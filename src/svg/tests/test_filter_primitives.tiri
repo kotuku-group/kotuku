@@ -4019,3 +4019,256 @@ end
    assert(imageDifference(lit_bmp, restored_bmp) is 0,
       'Lit paving filter graph must survive SVG save and reload identically')
 end
+
+----------------------------------------------------------------------------------------------------------------------
+-- xvg:feGradientMap namespace requirement, attribute parsing, href resolution, invalid fallbacks, and round-trips.
+
+global function gradientMapFX(SVG:obj, Index:num):obj
+   local _, filter = check SVG.scene.mtFindDef('f')
+   return obj.find(filter.children('GradientMapFX')[Index ?? 0])
+end
+
+@Test global function GradientMapRequiresKotukuNamespace()
+   local declarations = 'xmlns:k="http://www.kotuku.dev/xmlns/svg" xmlns:foreign="urn:foreign"'
+   local svg <close> = document('<feGradientMap channel="R"/><foreign:feGradientMap channel="G"/>' ..
+      '<xvg:feGradientMap channel="B"/><k:feGradientMap channel="A"/>', nil, 64, declarations)
+   assert(effectXML(svg) is '<xvg:feGradientMap in="SourceGraphic" channel="A"/>',
+      f'Only the element bound to the Kotuku namespace must be parsed: {effectXML(svg)}')
+end
+
+@Test global function GradientMapParsesAttributesAndRejectsInvalidValues()
+   local full <close> = document('<xvg:feGradientMap in="SourceGraphic" channel="red" inputMin="-0.5" ' ..
+      'inputMax="1.5" repeat="2.5" offset="0.25" reverse="true" spreadMethod="mirror" alphaMode="ramp" ' ..
+      'colormap="cmap:viridis"/>', nil, 64, KOTUKU_NS)
+   local fx = gradientMapFX(full)
+   assert((fx.channel is MCH_RED) and (fx.inputMin is -0.5) and (fx.inputMax is 1.5) and (fx.repeat is 2.5) and
+      (fx.offset is 0.25) and (fx.reverse is 1) and (fx.spreadMethod is VSPREAD_REFLECT) and
+      (fx.alphaMode is GMA_RAMP) and (fx.colourMap is 'cmap:viridis'),
+      f'Valid xvg:feGradientMap attributes were not applied: {effectXML(full)}')
+
+   local clamp_alias <close> = document('<xvg:feGradientMap spreadMethod="clamp"/>', nil, 64, KOTUKU_NS)
+   assert(gradientMapFX(clamp_alias).spreadMethod is VSPREAD_PAD, 'spreadMethod="clamp" must map to PAD')
+
+   for attr in values(array<str> {
+      'channel="bogus"', 'inputMin="bad"', 'inputMax="NaN"', 'repeat="0"', 'repeat="-2"', 'offset="bad"',
+      'reverse="maybe"', 'spreadMethod="unknown"', 'alphaMode="unknown"', 'interpolation="unknown"',
+      'hueMethod="unknown"', 'colormap="cmap:missing"', 'gradient="missing"', 'href="#missing"'
+   }) do
+      local malformed <close> = document(f'<xvg:feGradientMap {attr}/>', nil, 64, KOTUKU_NS)
+      assert(effectXML(malformed) is '<xvg:feGradientMap in="SourceGraphic"/>',
+         f'{attr} must warn and leave every default in place: {effectXML(malformed)}')
+   end
+end
+
+@Test global function GradientMapRejectsScalarStripBeforeBinding()
+   local content = '<rect width="16" height="16" fill="red" filter="url(#f)"/>'
+   local scalar = '<xvg:feCellular xvg:outputMode="height" result="height"/>'
+   local mapping = '<xvg:feGradientMap in="SourceGraphic" channel="R" colormap="cmap:viridis"'
+   local expected <close> = document(scalar .. mapping .. '/>', content, 16, KOTUKU_NS)
+   local invalid <close> = document(scalar .. mapping .. ' gradient="height"/>', content, 16, KOTUKU_NS)
+   local expected_bmp <close> = draw(expected, 16)
+   local actual_bmp <close> = draw(invalid, 16)
+   assert(effectXML(invalid) is effectXML(expected), 'A scalar strip must leave the colourmap binding intact')
+   assert(imageDifference(actual_bmp, expected_bmp) is 0, 'A scalar strip must leave the filter rendering intact')
+end
+
+@Test global function GradientMapUsesLaterStopAtFirstOffset()
+   local content = '<rect width="16" height="16" fill="black" filter="url(#f)"/>'
+   local stops = '<stop offset="0" stop-color="red"/><stop offset="0" stop-color="lime"/>' ..
+      '<stop offset="1" stop-color="blue"/>'
+   for interpolation in values(array<str> { 'default', 'oklab', 'oklch' }) do
+      local svg <close> = document(f'<xvg:feGradientMap channel="R" interpolation="{interpolation}">' ..
+         f'{stops}</xvg:feGradientMap>', content, 16, KOTUKU_NS)
+      local bmp <close> = draw(svg, 16)
+      local p = mGfx.ReadRGBPixel(bmp, 8, 8)
+      assert((p.red is 0) and (p.green is 255) and (p.blue is 0) and (p.alpha is 255),
+         f'{interpolation} must select the later stop at offset 0, got {p.red},{p.green},{p.blue},{p.alpha}')
+   end
+end
+
+@Test global function GradientMapHrefInheritanceAndOverrides()
+   local svg_base = [[<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+      xmlns:xvg="http://www.kotuku.dev/xmlns/svg" width="32" height="32">
+      <defs>
+         <filter id="f_chain" filterUnits="userSpaceOnUse" x="0" y="0" width="32" height="32"
+            color-interpolation-filters="sRGB">
+            <xvg:feGradientMap in="SourceGraphic" channel="R" href="#g_chain"/>
+         </filter>
+         <filter id="f_xlink" filterUnits="userSpaceOnUse" x="0" y="0" width="32" height="32"
+            color-interpolation-filters="sRGB">
+            <xvg:feGradientMap in="SourceGraphic" channel="R" xlink:href="#g_base"/>
+         </filter>
+         <filter id="f_prec" filterUnits="userSpaceOnUse" x="0" y="0" width="32" height="32"
+            color-interpolation-filters="sRGB">
+            <xvg:feGradientMap in="SourceGraphic" channel="R" xlink:href="#g_other" href="#g_base"/>
+         </filter>
+         <filter id="f_override" filterUnits="userSpaceOnUse" x="0" y="0" width="32" height="32"
+            color-interpolation-filters="sRGB">
+            <xvg:feGradientMap in="SourceGraphic" channel="R" href="#g_other">
+               <stop offset="0" stop-color="#ff0000"/>
+               <stop offset="1" stop-color="#0000ff"/>
+            </xvg:feGradientMap>
+         </filter>
+         <filter id="f_cmap_href" filterUnits="userSpaceOnUse" x="0" y="0" width="32" height="32"
+            color-interpolation-filters="sRGB">
+            <xvg:feGradientMap in="SourceGraphic" channel="R" href="#g_cmap"/>
+         </filter>
+         <filter id="f_cmap_dir" filterUnits="userSpaceOnUse" x="0" y="0" width="32" height="32"
+            color-interpolation-filters="sRGB">
+            <xvg:feGradientMap in="SourceGraphic" channel="R" colormap="cmap:viridis"/>
+         </filter>
+         <filter id="f_cycle" filterUnits="userSpaceOnUse" x="0" y="0" width="32" height="32"
+            color-interpolation-filters="sRGB">
+            <xvg:feGradientMap in="SourceGraphic" href="#cyc_a"/>
+         </filter>
+         <filter id="f_nongrad" filterUnits="userSpaceOnUse" x="0" y="0" width="32" height="32"
+            color-interpolation-filters="sRGB">
+            <xvg:feGradientMap in="SourceGraphic" href="#not_grad"/>
+         </filter>
+         <filter id="f_empty" filterUnits="userSpaceOnUse" x="0" y="0" width="32" height="32"
+            color-interpolation-filters="sRGB">
+            <xvg:feGradientMap in="SourceGraphic" href="#empty_grad"/>
+         </filter>
+         <filter id="f_default" filterUnits="userSpaceOnUse" x="0" y="0" width="32" height="32"
+            color-interpolation-filters="sRGB">
+            <xvg:feGradientMap in="SourceGraphic"/>
+         </filter>
+         <rect id="not_grad" width="4" height="4"/>
+         <linearGradient id="empty_grad"/>
+         <linearGradient id="cyc_a" href="#cyc_b"/>
+         <linearGradient id="cyc_b" href="#cyc_a"/>
+         <linearGradient id="g_other">
+            <stop offset="0" stop-color="#00ff00"/>
+            <stop offset="1" stop-color="#ffff00"/>
+         </linearGradient>
+         <linearGradient id="g_cmap" href="url(#cmap:viridis)"/>
+         <linearGradient id="g_chain" href="#g_base"/>
+         <linearGradient id="g_base">
+            <stop offset="0" stop-color="#ff0000"/>
+            <stop offset="1" stop-color="#0000ff"/>
+         </linearGradient>
+      </defs>
+      <rect width="32" height="32" fill="#800000" filter="url(#FID)"/>
+   </svg>]]
+
+   function renderCase(FID:str):obj
+      local svg <close> = obj.new('svg', { statement=svg_base.replace('#FID', f'#{FID}') })
+      return draw(svg, 32)
+   end
+
+   local chain <close> = renderCase('f_chain')
+   assert(imageDifference(chain, renderCase('f_xlink')) is 0, 'Chained forward href must match xlink:href')
+   assert(imageDifference(chain, renderCase('f_prec')) is 0, 'href must take precedence over xlink:href')
+   assert(imageDifference(chain, renderCase('f_override')) is 0, 'Child stops must override href ramp')
+   assert(imageDifference(renderCase('f_cmap_href'), renderCase('f_cmap_dir')) is 0,
+      'Colourmap-backed gradient href must match colormap attribute')
+
+   local def <close> = renderCase('f_default')
+   assert(imageDifference(def, renderCase('f_cycle')) is 0, 'Cyclic gradient href must fall back to default ramp')
+   assert(imageDifference(def, renderCase('f_nongrad')) is 0, 'Non-gradient href must fall back to default ramp')
+   assert(imageDifference(def, renderCase('f_empty')) is 0, 'Empty gradient href must fall back to default ramp')
+
+   -- SVG parameter resolution inside an href-referenced gradient
+   local param_svg <close> = obj.new('svg')
+   param_svg.statement = [[<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
+      width="16" height="16">
+      <defs>
+         <linearGradient id="pgrad">
+            <stop offset="0" stop-color="param(lo) #000000"/>
+            <stop offset="1" stop-color="param(hi) #ffffff"/>
+         </linearGradient>
+         <filter id="f" filterUnits="userSpaceOnUse" x="0" y="0" width="16" height="16"
+            color-interpolation-filters="sRGB">
+            <xvg:feGradientMap in="SourceGraphic" channel="R" href="#pgrad"/>
+         </filter>
+      </defs>
+      <rect width="16" height="16" fill="#ff0000" filter="url(#f)"/>
+   </svg>]]
+   check param_svg.acSetKey('lo', '#000000')
+   check param_svg.acSetKey('hi', '#00ff80')
+   check param_svg.init()
+   local pbmp <close> = draw(param_svg, 16)
+   local pp = mGfx.ReadRGBPixel(pbmp, 8, 8)
+   assert((pp.red is 0) and (pp.green is 255) and (pp.blue is 128) and (pp.alpha is 255),
+      f'ParamGuard must resolve param() inside href gradient, got {pp.red},{pp.green},{pp.blue},{pp.alpha}')
+end
+
+@Test global function GradientMapXMLDefAndSaveRoundTrip()
+   local defs = [[
+      <linearGradient id="rt_ramp">
+         <stop offset="0" stop-color="#102040" stop-opacity="0.5"/>
+         <stop offset="0.4" stop-color="#d06020" stop-opacity="0.9"/>
+         <stop offset="1" stop-color="#f0f4ff" stop-opacity="1"/>
+      </linearGradient>
+      <linearGradient id="strip_grad" x1="0" y1="0" x2="1" y2="0">
+         <stop offset="0" stop-color="#201050"/>
+         <stop offset="1" stop-color="#f0d040"/>
+      </linearGradient>
+      <rect id="strip_src" width="64" height="8" fill="url(#strip_grad)"/>]]
+   local effects = [[
+      <xvg:feCellular seed="3" mode="f1" cellSize="20" xvg:outputMode="height" result="h"/>
+      <xvg:feGradientMap in="h" href="#rt_ramp" inputMin="0.1" inputMax="0.9" repeat="2" offset="0.15"
+         reverse="true" spreadMethod="mirror" alphaMode="ramp" x="0" y="0" width="32" height="64" result="left"/>
+      <feImage href="#strip_src" x="0" y="0" width="64" height="8" preserveAspectRatio="none" result="strip"/>
+      <xvg:feGradientMap in="h" gradient="strip" spreadMethod="repeat" repeat="1.5"
+         x="32" y="0" width="32" height="64" result="right"/>
+      <feMerge><feMergeNode in="left"/><feMergeNode in="right"/></feMerge>]]
+   local svg <close> = document(effects, f'<defs>{defs}</defs><rect width="64" height="64" filter="url(#f)"/>',
+      64, KOTUKU_NS, 'filterUnits="userSpaceOnUse"')
+
+   local original <close> = draw(svg, 64)
+   local xml = effectXML(svg)
+   for expected in values(array<str> {
+      'xvg:feGradientMap', 'inputMin="0.1"', 'inputMax="0.9"', 'repeat="2"', 'offset="0.15"', 'reverse="true"',
+      'spreadMethod="reflect"', 'alphaMode="ramp"', '<stop offset="0.4"', 'gradient="effect2"', 'spreadMethod="repeat"'
+   }) do
+      assert(xml.find(expected, 0, true), f'EffectXML must emit {expected}: {xml}')
+   end
+
+   local reloaded <close> = document(xml, f'<defs>{defs}</defs><rect width="64" height="64" filter="url(#f)"/>',
+      64, KOTUKU_NS, 'filterUnits="userSpaceOnUse"')
+   assert(effectXML(reloaded) is xml, f'Re-parsed EffectXML must serialise identically: {effectXML(reloaded)}')
+   local diff = imageDifference(original, draw(reloaded, 64))
+   assert(diff is 0, f'EffectXML round-trip must render identically (max difference {diff})')
+
+   local saved <close> = obj.new('svg', { statement=saveFilterDocument(svg) })
+   assert(imageDifference(original, draw(saved, 64)) is 0,
+      'Saved SVG with xvg:feGradientMap must render identically after reload')
+end
+
+@Test global function GradientMapOKLabAndOKLCHRoundTrip()
+   local stops = '<stop offset="0" stop-color="#1a4cff"/><stop offset="1" stop-color="#ffe033"/>'
+   local content = '<rect width="32" height="32" fill="#808080" filter="url(#f)"/>'
+
+   local srgb <close> = document(f'<xvg:feGradientMap channel="R">{stops}</xvg:feGradientMap>',
+      content, 32, KOTUKU_NS, 'filterUnits="userSpaceOnUse"')
+   local oklab <close> = document(f'<xvg:feGradientMap channel="R" interpolation="oklab">{stops}</xvg:feGradientMap>',
+      content, 32, KOTUKU_NS, 'filterUnits="userSpaceOnUse"')
+   local shorter <close> = document(f'<xvg:feGradientMap channel="R" interpolation="oklch">{stops}</xvg:feGradientMap>',
+      content, 32, KOTUKU_NS, 'filterUnits="userSpaceOnUse"')
+   local longer <close> = document(
+      f'<xvg:feGradientMap channel="R" interpolation="oklch" hueMethod="longer">{stops}</xvg:feGradientMap>',
+      content, 32, KOTUKU_NS, 'filterUnits="userSpaceOnUse"')
+
+   local bmp_srgb <close> = draw(srgb, 32)
+   local bmp_oklab <close> = draw(oklab, 32)
+   local bmp_short <close> = draw(shorter, 32)
+   local bmp_long <close> = draw(longer, 32)
+
+   assert(imageDifference(bmp_srgb, bmp_oklab) > 10, 'OKLab must differ visibly from sRGB on blue->yellow')
+   assert(imageDifference(bmp_short, bmp_long) > 60, 'OKLCH longer arc must differ visibly from shorter arc')
+
+   local xml_long = effectXML(longer)
+   assert(xml_long.find('interpolation="oklch"', 0, true) and xml_long.find('hueMethod="longer"', 0, true),
+      f'OKLCH longer EffectXML mismatch: {xml_long}')
+   local xml_oklab = effectXML(oklab)
+   assert(xml_oklab.find('interpolation="oklab"', 0, true) and (not xml_oklab.find('hueMethod=', 0, true)),
+      f'OKLab EffectXML must omit hueMethod: {xml_oklab}')
+
+   local reloaded <close> = document(xml_long, content, 32, KOTUKU_NS, 'filterUnits="userSpaceOnUse"')
+   assert(effectXML(reloaded) is xml_long, 'OKLCH EffectXML must round-trip identically')
+   assert(imageDifference(bmp_long, draw(reloaded, 32)) is 0, 'OKLCH EffectXML reload must render identically')
+
+   local saved <close> = obj.new('svg', { statement=saveFilterDocument(longer) })
+   assert(imageDifference(bmp_long, draw(saved, 32)) is 0, 'Saved SVG OKLCH xvg:feGradientMap must render identically')
+end

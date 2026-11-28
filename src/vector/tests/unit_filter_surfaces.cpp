@@ -2135,6 +2135,359 @@ static bool test_filter_paving()
 
 //********************************************************************************************************************
 
+static bool test_gradientmap_float_precision()
+{
+   auto fixture_class = register_filter_test_class<extFilterSurfaceTest>();
+   filter_test_scene scene(10, 4);
+   if ((not fixture_class.ok()) or (not scene.ready())) return false;
+   const auto owner = fl::Owner(scene.Filter->UID);
+
+   auto scalar = extFilterSurfaceTest::create::local(owner, fl::X(0), fl::Y(0), fl::Width(10), fl::Height(4));
+   auto gmap = extGradientMapFX::create::local(owner, fl::Input(scalar));
+   if ((not scalar) or (not gmap)) return false;
+
+   const std::array<float, 7> samples { -2.0f, -0.75f, 0.5f, 1.75f, 3.0f, -5.0f, 10.0f };
+   scalar->FilterExtension = &glHeightTestProducer;
+   scalar->DrawRoutine = [&](extFilterEffect *Effect) {
+      return write_test_height(Effect, [&](int X, int) -> float {
+         return ((X >= 0) and (X < int(samples.size()))) ? samples[X] : 0.5f;
+      });
+   };
+
+   const std::array<GradientStop, 2> stops {{
+      { 0.0, FRGB(1.0f, 0.0f, 0.0f, 1.0f) },
+      { 1.0, FRGB(0.0f, 0.0f, 1.0f, 1.0f) }
+   }};
+   std::span<const GradientStop> stop_span(stops);
+   if ((GRADIENTMAPFX_SET_InputMin(gmap, -2.0) != ERR::Okay) or
+       (GRADIENTMAPFX_SET_InputMax(gmap, 3.0) != ERR::Okay) or
+       (GRADIENTMAPFX_SET_Stops(gmap, stop_span) != ERR::Okay)) return false;
+
+   scene.Filter->ColourSpace = VCS::SRGB;
+   filter_render_result output;
+   if (not filter_test_expect(scene.draw(output) IS ERR::Okay, "Signed SCALAR_F32 sRGB GradientMapFX draw failed.")) {
+      return false;
+   }
+   const int ox = -output.OriginX;
+   if ((not filter_test_pixel(output.Bitmap, ox + 0, 1, { 255, 0, 0, 255 })) or
+       (not filter_test_pixel(output.Bitmap, ox + 1, 1, { 191, 0, 64, 255 })) or
+       (not filter_test_pixel(output.Bitmap, ox + 2, 1, { 128, 0, 128, 255 })) or
+       (not filter_test_pixel(output.Bitmap, ox + 3, 1, { 64, 0, 191, 255 })) or
+       (not filter_test_pixel(output.Bitmap, ox + 4, 1, { 0, 0, 255, 255 })) or
+       (not filter_test_pixel(output.Bitmap, ox + 5, 1, { 255, 0, 0, 255 })) or
+       (not filter_test_pixel(output.Bitmap, ox + 6, 1, { 0, 0, 255, 255 }))) return false;
+
+   scene.Filter->ColourSpace = VCS::LINEAR_RGB;
+   filter_modified(scene.Filter);
+   if (not filter_test_expect(scene.draw(output) IS ERR::Okay, "Signed SCALAR_F32 linear GradientMapFX draw failed.")) {
+      return false;
+   }
+   const uint8_t lin_mid = glLinearRGB.invert16(uint16_t(std::lround(0.5 * 65535.0)));
+   return filter_test_pixel(output.Bitmap, -output.OriginX + 2, 1, { lin_mid, 0, lin_mid, 255 });
+}
+
+static bool test_gradientmap_hard_and_subbyte_stops()
+{
+   auto fixture_class = register_filter_test_class<extFilterSurfaceTest>();
+   filter_test_scene scene(8, 4);
+   if ((not fixture_class.ok()) or (not scene.ready())) return false;
+   const auto owner = fl::Owner(scene.Filter->UID);
+
+   auto scalar = extFilterSurfaceTest::create::local(owner, fl::X(0), fl::Y(0), fl::Width(8), fl::Height(4));
+   auto gmap = extGradientMapFX::create::local(owner, fl::Input(scalar));
+   if ((not scalar) or (not gmap)) return false;
+
+   const std::array<float, 5> samples { 0.499f, 0.5f, 0.5f + (1.0f / 1024.0f), 0.5f + (2.0f / 1024.0f), 0.503f };
+   scalar->FilterExtension = &glHeightTestProducer;
+   scalar->DrawRoutine = [&](extFilterEffect *Effect) {
+      return write_test_height(Effect, [&](int X, int) -> float {
+         return ((X >= 0) and (X < int(samples.size()))) ? samples[X] : 0.0f;
+      });
+   };
+
+   // Hard stop at 0.5: 0.499 stays on the left segment (red), 0.500 selects the right stop (green).
+   const std::array<GradientStop, 4> hard_stops {{
+      { 0.0, FRGB(0.0f, 0.0f, 0.0f, 1.0f) },
+      { 0.5, FRGB(1.0f, 0.0f, 0.0f, 1.0f) },
+      { 0.5, FRGB(0.0f, 1.0f, 0.0f, 1.0f) },
+      { 1.0, FRGB(0.0f, 0.0f, 1.0f, 1.0f) }
+   }};
+   std::span<const GradientStop> hard_span(hard_stops);
+   if (GRADIENTMAPFX_SET_Stops(gmap, hard_span) != ERR::Okay) return false;
+
+   scene.Filter->ColourSpace = VCS::SRGB;
+   filter_render_result output;
+   if (not filter_test_expect(scene.draw(output) IS ERR::Okay, "Hard-stop GradientMapFX draw failed.")) return false;
+   const int ox = -output.OriginX;
+   if ((not filter_test_pixel(output.Bitmap, ox + 0, 1, { 254, 0, 0, 255 })) or
+       (not filter_test_pixel(output.Bitmap, ox + 1, 1, { 0, 255, 0, 255 }))) return false;
+
+   // Sub-1/255 stop interval [0.5, 0.5 + 2/1024]: width 0.001953125 < 1/255 must resolve 0, 0.5, 1 distinctly.
+   const std::array<GradientStop, 4> narrow_stops {{
+      { 0.0,                  FRGB(0.0f, 0.0f, 0.0f, 1.0f) },
+      { 0.5,                  FRGB(0.0f, 0.0f, 0.0f, 1.0f) },
+      { 0.5 + (2.0 / 1024.0), FRGB(1.0f, 1.0f, 1.0f, 1.0f) },
+      { 1.0,                  FRGB(1.0f, 1.0f, 1.0f, 1.0f) }
+   }};
+   std::span<const GradientStop> narrow_span(narrow_stops);
+   if (GRADIENTMAPFX_SET_Stops(gmap, narrow_span) != ERR::Okay) return false;
+
+   if (not filter_test_expect(scene.draw(output) IS ERR::Okay, "Sub-byte stop GradientMapFX draw failed.")) {
+      return false;
+   }
+   return filter_test_pixel(output.Bitmap, ox + 1, 1, { 0, 0, 0, 255 }) and
+      filter_test_pixel(output.Bitmap, ox + 2, 1, { 128, 128, 128, 255 }) and
+      filter_test_pixel(output.Bitmap, ox + 3, 1, { 255, 255, 255, 255 });
+}
+
+static bool test_gradientmap_uncovered_and_nonfinite()
+{
+   auto fixture_class = register_filter_test_class<extFilterSurfaceTest>();
+   filter_test_scene scene(8, 4);
+   if ((not fixture_class.ok()) or (not scene.ready())) return false;
+   const auto owner = fl::Owner(scene.Filter->UID);
+
+   auto scalar = extFilterSurfaceTest::create::local(owner, fl::X(1), fl::Y(0), fl::Width(5), fl::Height(4));
+   auto gmap = extGradientMapFX::create::local(owner, fl::Input(scalar),
+      fl::X(0), fl::Y(0), fl::Width(8), fl::Height(4));
+   if ((not scalar) or (not gmap)) return false;
+
+   scalar->FilterExtension = &glHeightTestProducer;
+   scalar->DrawRoutine = [](extFilterEffect *Effect) {
+      return write_test_height(Effect, [](int X, int) -> float {
+         if (X IS 1) return INVALID_FILTER_SAMPLE;
+         if (X IS 2) return std::numeric_limits<float>::infinity();
+         if (X IS 3) return -std::numeric_limits<float>::infinity();
+         if (X IS 4) return 0.5f;
+         return 0.0f;
+      });
+   };
+
+   const std::array<GradientStop, 2> stops {{
+      { 0.0, FRGB(1.0f, 0.0f, 0.0f, 1.0f) },
+      { 1.0, FRGB(0.0f, 0.0f, 1.0f, 1.0f) }
+   }};
+   std::span<const GradientStop> stop_span(stops);
+   if ((GRADIENTMAPFX_SET_Stops(gmap, stop_span) != ERR::Okay) or
+       (GRADIENTMAPFX_SET_AlphaMode(gmap, GMA::RAMP) != ERR::Okay)) return false;
+
+   filter_render_result output;
+   if (not filter_test_expect(scene.draw(output) IS ERR::Okay, "Uncovered/non-finite GradientMapFX draw failed.")) {
+      return false;
+   }
+   const int ox = -output.OriginX;
+   return filter_test_pixel(output.Bitmap, ox + 0, 1, { 0, 0, 0, 0 }) and
+      filter_test_pixel(output.Bitmap, ox + 1, 1, { 0, 0, 0, 0 }) and
+      filter_test_pixel(output.Bitmap, ox + 2, 1, { 0, 0, 0, 0 }) and
+      filter_test_pixel(output.Bitmap, ox + 3, 1, { 0, 0, 0, 0 }) and
+      filter_test_pixel(output.Bitmap, ox + 4, 1, { 128, 0, 128, 255 }) and
+      filter_test_pixel(output.Bitmap, ox + 6, 1, { 0, 0, 0, 0 });
+}
+
+static bool test_gradientmap_whole_producer_strip_clipped()
+{
+   auto fixture_class = register_filter_test_class<extFilterSurfaceTest>();
+   filter_test_scene scene(32, 8);
+   if ((not fixture_class.ok()) or (not scene.ready())) return false;
+   const auto owner = fl::Owner(scene.Filter->UID);
+
+   // A horizontal gradient strip spanning x = [0, 32) whose right end lies outside an 8-pixel clipped draw.
+   auto strip = extFilterSurfaceTest::create::local(owner, fl::X(0), fl::Y(0), fl::Width(32), fl::Height(4));
+   auto scalar = extFilterSurfaceTest::create::local(owner, fl::X(0), fl::Y(0), fl::Width(32), fl::Height(8));
+   auto gmap = extGradientMapFX::create::local(owner, fl::Input(scalar),
+      fl::X(0), fl::Y(0), fl::Width(32), fl::Height(8));
+   if ((not strip) or (not scalar) or (not gmap)) return false;
+
+   strip->DrawRoutine = [](extFilterEffect *Effect) {
+      auto bmp = Effect->Target;
+      const auto step = active_filter_step(Effect);
+      if ((not bmp) or (not step)) return ERR::InvalidState;
+      const auto &render = *Effect->Filter->Render;
+      const auto &fmt = *bmp->ColourFormat;
+      const uint8_t r = fmt.RedPos >> 3, g = fmt.GreenPos >> 3, b = fmt.BluePos >> 3, a = fmt.AlphaPos >> 3;
+      for (int y = bmp->Clip.Top; y < bmp->Clip.Bottom; y++) {
+         auto row = bmp->Data + std::ptrdiff_t(y) * bmp->LineWidth;
+         for (int x = bmp->Clip.Left; x < bmp->Clip.Right; x++) {
+            const int sx = render.VectorClip.left + x;
+            const double t = std::clamp(double(sx) / 31.0, 0.0, 1.0);
+            auto px = row + std::ptrdiff_t(x) * 4;
+            px[r] = uint8_t(std::lround(t * 255.0));
+            px[g] = 0;
+            px[b] = uint8_t(std::lround((1.0 - t) * 255.0));
+            px[a] = 255;
+         }
+      }
+      return ERR::Okay;
+   };
+
+   scalar->FilterExtension = &glHeightTestProducer;
+   scalar->DrawRoutine = [](extFilterEffect *Effect) {
+      return write_test_height(Effect, [](int, int) -> float { return 0.75f; });
+   };
+
+   if (GRADIENTMAPFX_SET_Gradient(gmap, strip) != ERR::Okay) return false;
+
+   filter_render_result full_out;
+   if (not filter_test_expect(scene.draw(full_out) IS ERR::Okay, "Unclipped WholeProducer draw failed.")) return false;
+   const auto &fmt = *full_out.Bitmap->ColourFormat;
+   const auto full_px = full_out.Bitmap->Data + 2 * full_out.Bitmap->LineWidth +
+      std::ptrdiff_t(2 - full_out.OriginX) * 4;
+   const std::array<uint8_t, 4> expected {
+      full_px[fmt.RedPos >> 3], full_px[fmt.GreenPos >> 3], full_px[fmt.BluePos >> 3], full_px[fmt.AlphaPos >> 3]
+   };
+   if (not filter_test_expect((std::abs(int(expected[0]) - 191) <= 1) and (std::abs(int(expected[2]) - 64) <= 1) and
+       (expected[3] IS 255), "Unclipped strip sample did not match t = 0.75.")) return false;
+
+   // Shrink the scene page so x >= 8 is clipped out of the output; WholeProducer must still render the full strip.
+   scene.Scene->PageWidth = 8;
+   scene.Scene->PageHeight = 8;
+   filter_render_result clip_out;
+   if (not filter_test_expect(scene.draw(clip_out) IS ERR::Okay, "Clipped WholeProducer draw failed.")) return false;
+   return filter_test_pixel(clip_out.Bitmap, 2 - clip_out.OriginX, 2, expected);
+}
+
+static bool test_gradientmap_format_rejection()
+{
+   constexpr filter_effect_extension vector_producer { {}, filter_surface_format::VECTOR_F32 };
+   auto fixture_class = register_filter_test_class<extFilterSurfaceTest>();
+   filter_test_scene scene(8, 4);
+   if ((not fixture_class.ok()) or (not scene.ready())) return false;
+   const auto owner = fl::Owner(scene.Filter->UID);
+
+   auto vec_src = extFilterSurfaceTest::create::local(owner);
+   auto scalar_src = extFilterSurfaceTest::create::local(owner);
+   auto gmap = extGradientMapFX::create::local(owner, fl::Input(vec_src));
+   if ((not vec_src) or (not scalar_src) or (not gmap)) return false;
+
+   vec_src->FilterExtension = &vector_producer;
+   vec_src->DrawRoutine = [](extFilterEffect *) { return ERR::Okay; };
+   scalar_src->FilterExtension = &glHeightTestProducer;
+   scalar_src->DrawRoutine = [](extFilterEffect *Effect) {
+      return write_test_height(Effect, [](int, int) { return 0.5f; });
+   };
+
+   filter_render_result output;
+   if (not filter_test_expect(scene.draw(output) IS ERR::NoSupport,
+       "GradientMapFX must reject VECTOR_F32 as its primary input.")) return false;
+
+   if (FILTEREFFECT_SET_Input(gmap, scalar_src) != ERR::Okay) return false;
+   if (not filter_test_expect(GRADIENTMAPFX_SET_Gradient(gmap, scalar_src) IS ERR::NoSupport,
+       "GradientMapFX must reject a SCALAR_F32 strip before binding it.")) return false;
+
+   return filter_test_expect(scene.draw(output) IS ERR::Okay,
+      "Rejecting the strip must leave the SCALAR_F32 primary input usable.");
+}
+
+static bool test_gradientmap_oklab_oklch()
+{
+   auto fixture_class = register_filter_test_class<extFilterSurfaceTest>();
+   filter_test_scene scene(8, 4);
+   if ((not fixture_class.ok()) or (not scene.ready())) return false;
+   const auto owner = fl::Owner(scene.Filter->UID);
+
+   auto scalar = extFilterSurfaceTest::create::local(owner, fl::X(0), fl::Y(0), fl::Width(8), fl::Height(4));
+   auto gmap = extGradientMapFX::create::local(owner, fl::Input(scalar));
+   if ((not scalar) or (not gmap)) return false;
+
+   const std::array<float, 5> samples { 0.0f, 0.25f, 0.5f, 0.75f, 1.0f };
+   scalar->FilterExtension = &glHeightTestProducer;
+   scalar->DrawRoutine = [&](extFilterEffect *Effect) {
+      return write_test_height(Effect, [&](int X, int) -> float {
+         return ((X >= 0) and (X < int(samples.size()))) ? samples[X] : 0.0f;
+      });
+   };
+
+   auto encode_ref = [](const agg::rgba &C) -> std::array<uint8_t, 4> {
+      const uint8_t a = uint8_t(std::lround(std::clamp(C.a, 0.0, 1.0) * 255.0));
+      if (not a) return { 0, 0, 0, 0 };
+      return {
+         glLinearRGB.invert16(uint16_t(std::lround(std::clamp(C.r, 0.0, 1.0) * 65535.0))),
+         glLinearRGB.invert16(uint16_t(std::lround(std::clamp(C.g, 0.0, 1.0) * 65535.0))),
+         glLinearRGB.invert16(uint16_t(std::lround(std::clamp(C.b, 0.0, 1.0) * 65535.0))),
+         a
+      };
+   };
+
+   // 1. Chromatic blue -> yellow across OKLAB and all 4 OKLCH hue arcs must match GradientOKSegment bit-for-bit.
+   const FRGB blue(0.1f, 0.3f, 1.0f, 1.0f), yellow(1.0f, 0.88f, 0.2f, 1.0f);
+   const std::array<GradientStop, 2> chromatic_stops {{ { 0.0, blue }, { 1.0, yellow } }};
+   std::span<const GradientStop> chromatic_span(chromatic_stops);
+   if (GRADIENTMAPFX_SET_Stops(gmap, chromatic_span) != ERR::Okay) return false;
+   const auto lab0 = oklab::from_linear_rgb(extended_srgb_to_linear(blue.Red),
+      extended_srgb_to_linear(blue.Green), extended_srgb_to_linear(blue.Blue));
+   const auto lab1 = oklab::from_linear_rgb(extended_srgb_to_linear(yellow.Red),
+      extended_srgb_to_linear(yellow.Green), extended_srgb_to_linear(yellow.Blue));
+
+   struct ok_case { GCI Interp; GHM Hue; };
+   const std::array<ok_case, 5> cases {{
+      { GCI::OKLAB, GHM::SHORTER },
+      { GCI::OKLCH, GHM::SHORTER },
+      { GCI::OKLCH, GHM::LONGER },
+      { GCI::OKLCH, GHM::INCREASING },
+      { GCI::OKLCH, GHM::DECREASING }
+   }};
+
+   // Set filter ColourSpace to SRGB to prove OKLAB/OKLCH takes precedence over SRGB for stop interpolation.
+   scene.Filter->ColourSpace = VCS::SRGB;
+   filter_render_result output;
+   for (const auto &c : cases) {
+      if ((GRADIENTMAPFX_SET_Interpolation(gmap, c.Interp) != ERR::Okay) or
+          (GRADIENTMAPFX_SET_HueMethod(gmap, c.Hue) != ERR::Okay)) return false;
+      if (not filter_test_expect(scene.draw(output) IS ERR::Okay, "OKLab/OKLCH draw failed.")) return false;
+      const GradientOKSegment ref(lab0, lab1, 1.0, 1.0, c.Interp, c.Hue);
+      const int ox = -output.OriginX;
+      for (int i = 0; i < int(samples.size()); i++) {
+         if (not filter_test_pixel(output.Bitmap, ox + i, 1, encode_ref(ref.sample(samples[i])))) return false;
+      }
+   }
+
+   // 2. Powerless-hue borrowing (achromatic grey -> red) under OKLCH LONGER borrows red hue with no hue loop.
+   const FRGB grey(0.5f, 0.5f, 0.5f, 1.0f), red(1.0f, 0.0f, 0.0f, 1.0f);
+   const std::array<GradientStop, 2> achromatic_stops {{ { 0.0, grey }, { 1.0, red } }};
+   std::span<const GradientStop> achromatic_span(achromatic_stops);
+   if ((GRADIENTMAPFX_SET_Stops(gmap, achromatic_span) != ERR::Okay) or
+       (GRADIENTMAPFX_SET_Interpolation(gmap, GCI::OKLCH) != ERR::Okay) or
+       (GRADIENTMAPFX_SET_HueMethod(gmap, GHM::LONGER) != ERR::Okay)) return false;
+   if (not filter_test_expect(scene.draw(output) IS ERR::Okay, "Powerless-hue OKLCH draw failed.")) return false;
+   const auto grey_lab = oklab::from_linear_rgb(extended_srgb_to_linear(0.5),
+      extended_srgb_to_linear(0.5), extended_srgb_to_linear(0.5));
+   const auto red_lab = oklab::from_linear_rgb(1.0, 0.0, 0.0);
+   const GradientOKSegment achromatic_ref(grey_lab, red_lab, 1.0, 1.0, GCI::OKLCH, GHM::LONGER);
+   if (not filter_test_pixel(output.Bitmap, -output.OriginX + 2, 1, encode_ref(achromatic_ref.sample(0.5)))) {
+      return false;
+   }
+
+   // 3. Premultiplied alpha fade to transparent (opaque blue -> transparent red) holds blue hue at t = 0.5.
+   const FRGB solid_blue(0.0f, 0.0f, 1.0f, 1.0f), clear_red(1.0f, 0.0f, 0.0f, 0.0f);
+   const std::array<GradientStop, 2> fade_stops {{ { 0.0, solid_blue }, { 1.0, clear_red } }};
+   std::span<const GradientStop> fade_span(fade_stops);
+   if ((GRADIENTMAPFX_SET_Stops(gmap, fade_span) != ERR::Okay) or
+       (GRADIENTMAPFX_SET_Interpolation(gmap, GCI::OKLAB) != ERR::Okay)) return false;
+   if (not filter_test_expect(scene.draw(output) IS ERR::Okay, "Premultiplied OKLab fade draw failed.")) return false;
+   const GradientOKSegment fade_ref(oklab::from_linear_rgb(0.0, 0.0, 1.0), red_lab, 1.0, 0.0,
+      GCI::OKLAB, GHM::SHORTER);
+   if (not filter_test_pixel(output.Bitmap, -output.OriginX + 2, 1, encode_ref(fade_ref.sample(0.5)))) {
+      return false;
+   }
+
+   // 4. Wide-gamut extended-sRGB stop exercises local-MINDE sRGB gamut mapping cleanly.
+   const FRGB wide_stop(1.3f, -0.15f, 0.0f, 1.0f), cyan_stop(0.0f, 1.0f, 1.0f, 1.0f);
+   const std::array<GradientStop, 2> gamut_stops {{ { 0.0, wide_stop }, { 1.0, cyan_stop } }};
+   std::span<const GradientStop> gamut_span(gamut_stops);
+   if ((GRADIENTMAPFX_SET_Stops(gmap, gamut_span) != ERR::Okay) or
+       (GRADIENTMAPFX_SET_Interpolation(gmap, GCI::OKLCH) != ERR::Okay) or
+       (GRADIENTMAPFX_SET_HueMethod(gmap, GHM::SHORTER) != ERR::Okay)) return false;
+   if (not filter_test_expect(scene.draw(output) IS ERR::Okay, "Gamut-mapped OKLCH draw failed.")) return false;
+   const auto wide_lab = oklab::from_linear_rgb(extended_srgb_to_linear(wide_stop.Red),
+      extended_srgb_to_linear(wide_stop.Green), extended_srgb_to_linear(wide_stop.Blue));
+   const auto cyan_lab = oklab::from_linear_rgb(0.0, 1.0, 1.0);
+   const GradientOKSegment gamut_ref(wide_lab, cyan_lab, 1.0, 1.0, GCI::OKLCH, GHM::SHORTER);
+   return filter_test_pixel(output.Bitmap, -output.OriginX + 0, 1, encode_ref(map_oklab_to_linear_rgb(wide_lab, 1.0)))
+      and filter_test_pixel(output.Bitmap, -output.OriginX + 2, 1, encode_ref(gamut_ref.sample(0.5)));
+}
+
+//********************************************************************************************************************
+
 void vector_filter_unit_tests(std::string_view Options, int &Passed, int &Total)
 {
    if (Options IS "filter:named") {
@@ -2166,5 +2519,14 @@ void vector_filter_unit_tests(std::string_view Options, int &Passed, int &Total)
       if (test_paving_colour()) Passed++;
       if (test_paving_periods()) Passed++;
       if (test_filter_paving()) Passed++;
+   }
+   else if (Options IS "filter:gradientmap") {
+      Total += 6;
+      if (test_gradientmap_float_precision()) Passed++;
+      if (test_gradientmap_hard_and_subbyte_stops()) Passed++;
+      if (test_gradientmap_uncovered_and_nonfinite()) Passed++;
+      if (test_gradientmap_whole_producer_strip_clipped()) Passed++;
+      if (test_gradientmap_format_rejection()) Passed++;
+      if (test_gradientmap_oklab_oklch()) Passed++;
    }
 }

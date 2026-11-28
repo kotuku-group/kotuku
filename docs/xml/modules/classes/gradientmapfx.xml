@@ -1,0 +1,235 @@
+<?xml version="1.0"?>
+<?xml-stylesheet type="text/xsl" href="class.xsl"?>
+
+<book>
+  <info>
+    <name>GradientMapFX</name>
+    <type>class</type>
+    <module>Vector</module>
+    <comment>Maps scalar fields or RGBA image channels through a colour ramp.</comment>
+    <version>1</version>
+    <id>0f38a930</id>
+    <idstring>GRADIENTMAPFX</idstring>
+    <category>Graphics</category>
+    <copyright>Paul Manias © 2010-2026</copyright>
+    <description>
+<p>GradientMapFX maps an upstream scalar field (<code>SCALAR_F32</code>) or a selected channel or luminance of an RGBA8 image through a colour ramp supplied by explicit <fl>Stops</fl>, a named <fl>ColourMap</fl>, or the horizontal centre row of an upstream RGBA8 <fl>Gradient</fl> filter effect, producing an RGBA8 image.  When no ramp source is active, a default black-to-white ramp from <code>(0, 0, 0, 1)</code> to <code>(1, 1, 1, 1)</code> is used.</p>
+<p>For RGBA8 inputs, <fl>Channel</fl> selects whether linear Rec. 709 luminance (<code>LUMINANCE</code>, the default), a colour channel (<code>RED</code>, <code>GREEN</code>, <code>BLUE</code>), or the <code>ALPHA</code> channel supplies the scalar input value.  For <code>SCALAR_F32</code> inputs, <fl>Channel</fl> is ignored and uncovered or non-finite samples render as transparent black.</p>
+<p>Scalar inputs are normalised across the range <fl>InputMin</fl> to <fl>InputMax</fl>, scaled by <fl>Repeat</fl>, shifted by <fl>Offset</fl>, folded into <code>[0, 1]</code> according to <fl>SpreadMethod</fl> (<code>PAD</code>, <code>REPEAT</code> or <code>REFLECT</code>), and optionally reversed with <fl>Reverse</fl>. Setting <fl>InputMin</fl> greater than <fl>InputMax</fl> inverts the input domain; equal values are rejected at draw time with <code>ERR::InvalidValue</code>.</p>
+<p>Ramps are evaluated in floating point within the effect's working colour space (<code>SRGB</code> or <code>LINEAR_RGB</code>), quantising to RGBA8 only when writing output pixels.  When <fl>Stops</fl> is active, <fl>Interpolation</fl> can select perceptual CSS Color 4 <code>OKLAB</code> or <code>OKLCH</code> interpolation (with <fl>HueMethod</fl> controlling the <code>OKLCH</code> hue arc), taking precedence over the working colour space for stop interpolation.  <fl>AlphaMode</fl> selects how the input alpha or coverage combines with the sampled ramp alpha (<code>MULTIPLY</code>, <code>INPUT</code> or <code>RAMP</code>).</p></description>
+    <source>
+      <file path="filters/">filter_gradientmap.cpp</file>
+    </source>
+  </info>
+
+  <actions>
+    <action>
+      <name>Draw</name>
+      <comment>Render the effect to the target bitmap.</comment>
+      <prototype>ERR acDraw(*Object, DOUBLE X, DOUBLE Y, DOUBLE Width, DOUBLE Height)</prototype>
+      <tiriPrototype>err = Object.acDraw(X:num, Y:num, Width:num, Height:num)</tiriPrototype>
+      <input>
+        <param type="INT" name="X">The X position of the region to be drawn.</param>
+        <param type="INT" name="Y">The Y position of the region to be drawn.</param>
+        <param type="INT" name="Width">The width of the region to be drawn.</param>
+        <param type="INT" name="Height">The height of the region to be drawn.</param>
+      </input>
+      <description>
+<p>Draw fails with <code>ERR::InvalidState</code> if the target bitmap is missing or does not use a 32-bit pixel format, with <code>ERR::InvalidValue</code> if <fl>InputMin</fl> and <fl>InputMax</fl> are equal or a numeric parameter is invalid, and with <code>ERR::NoSupport</code> if the primary input surface format is not supported.</p>
+      </description>
+    </action>
+
+  </actions>
+
+  <fields>
+    <field>
+      <name>AlphaMode</name>
+      <comment>Controls how the input alpha or coverage combines with the sampled ramp alpha.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="GMA">GMA</type>
+      <description>
+<p>Defaults to <code>MULTIPLY</code>.  When <code>RAMP</code> is selected and the primary input is an RGBA8 image, fully transparent input pixels evaluate the ramp at scalar value 0.</p>
+<types lookup="GMA"/>
+      </description>
+    </field>
+
+    <field>
+      <name>Channel</name>
+      <comment>Selects the channel or luminance extracted from an RGBA8 primary input.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="MCH">MCH</type>
+      <description>
+<p>Defaults to <code>LUMINANCE</code> (linear Rec. 709 luminance).  <code>RED</code>, <code>GREEN</code> and <code>BLUE</code> follow the effect's working colour space, and <code>ALPHA</code> reads the stored alpha byte.  Ignored when the primary input is a <code>SCALAR_F32</code> surface.</p>
+<types lookup="MCH"/>
+      </description>
+    </field>
+
+    <field>
+      <name>ColourMap</name>
+      <comment>Selects a named colourmap as the active colour ramp.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>STRING</type>
+      <description>
+<p>Supply a registered colourmap name such as <code>cmap:viridis</code>.  An empty string clears the colourmap and restores the default black-to-white ramp if no other ramp source is active.  Setting a valid colourmap clears <fl>Stops</fl> and <fl>Gradient</fl>; an unknown name returns <code>ERR::NotFound</code> and leaves the active ramp unchanged.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>Gradient</name>
+      <comment>Optional upstream RGBA8 effect supplying a horizontal colour ramp strip.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type class="FilterEffect">*FilterEffect</type>
+      <description>
+<p>Bind an earlier RGBA8 image-producing effect in the same filter to sample its horizontal centre row as the colour ramp.  Setting a valid producer clears <fl>Stops</fl> and <fl>ColourMap</fl> and updates the filter pipeline graph.  Setting <code>NULL</code> clears the binding and restores the default black-to-white ramp if no other ramp source is active.  Invalid references (such as self-references or effects owned by another filter) fail without modifying the active ramp.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>HueMethod</name>
+      <comment>Selects the hue arc used when <fl>Interpolation</fl> is <code>OKLCH</code>.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="GHM">GHM</type>
+      <description>
+<p>Defaults to <code>SHORTER</code>.  Only applies when <fl>Stops</fl> is active and <fl>Interpolation</fl> is <code>OKLCH</code>; ignored for <code>ColourMap</code> and <code>Gradient</code> ramps.</p>
+<types lookup="GHM"/>
+      </description>
+    </field>
+
+    <field>
+      <name>InputMax</name>
+      <comment>Upper bound of the input scalar range mapped to ramp position 1.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>Must be finite; defaults to 1.0.  Setting <fl>InputMin</fl> greater than InputMax inverts the input domain.  Equal values are rejected at draw time with <code>ERR::InvalidValue</code>.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>InputMin</name>
+      <comment>Lower bound of the input scalar range mapped to ramp position 0.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>Must be finite; defaults to 0.0.  Setting InputMin greater than <fl>InputMax</fl> inverts the input domain.  Equal values are rejected at draw time with <code>ERR::InvalidValue</code>.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>Interpolation</name>
+      <comment>Selects the colour interpolation space for stop-based ramps.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="GCI">GCI</type>
+      <description>
+<p>Defaults to <code>DEFAULT</code>, which follows the effect's working colour space (<code>SRGB</code> or <code>LINEAR_RGB</code>).  <code>OKLAB</code> and <code>OKLCH</code> take precedence over the working colour space when <fl>Stops</fl> is active, and are ignored by <fl>ColourMap</fl> and <fl>Gradient</fl> ramps.</p>
+<types lookup="GCI"/>
+      </description>
+    </field>
+
+    <field>
+      <name>Offset</name>
+      <comment>Additive shift applied to the scaled ramp coordinate before <fl>SpreadMethod</fl>.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>Must be finite; defaults to 0.0.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>Repeat</name>
+      <comment>Frequency multiplier applied to the normalised input scalar before <fl>Offset</fl> and <fl>SpreadMethod</fl>.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>Must be finite and strictly positive; defaults to 1.0.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>Reverse</name>
+      <comment>Reverses the sampled ramp position (<code>1 - t</code>) when non-zero.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>INT</type>
+      <description>
+<p>Defaults to 0 (false).  Non-zero values are normalised to 1.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>SpreadMethod</name>
+      <comment>Controls how ramp coordinates outside <code>[0, 1]</code> are mapped.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="VSPREAD">VSPREAD</type>
+      <description>
+<p>Defaults to <code>PAD</code>.  Only <code>PAD</code>, <code>REPEAT</code> and <code>REFLECT</code> are accepted; other values return <code>ERR::OutOfRange</code>.</p>
+<types lookup="VSPREAD"/>
+      </description>
+    </field>
+
+    <field>
+      <name>Stops</name>
+      <comment>Explicit colour ramp stops evaluated in the effect's working colour space.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>kt::vector&lt;GradientStop&gt;</type>
+      <description>
+<p>An empty span clears the stops and restores the default black-to-white ramp if no other ramp source is active.  A non-empty span requires at least two stops with finite RGBA components and finite offsets in <code>[0, 1]</code> in non-decreasing order (hard stops with equal adjacent offsets are permitted).  Invalid inputs return <code>ERR::InvalidValue</code> and leave the active ramp unchanged.  Setting valid stops clears <fl>ColourMap</fl> and <fl>Gradient</fl>.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>XMLDef</name>
+      <comment>Describes the primitive using the <class name="FilterEffect" field="XMLDef">FilterEffect.XMLDef</class> format.</comment>
+      <access read="G">Get</access>
+      <type>STRING</type>
+      <tags>caller-owns-result</tags>
+    </field>
+
+  </fields>
+  <types>
+    <constants lookup="GCI" comment="Colour interpolation for gradient stops.">
+      <const name="DEFAULT">Follow the gradient's ColourSpace.</const>
+      <const name="OKLAB">Interpolate in OKLab.</const>
+      <const name="OKLCH">Interpolate in OKLCH.</const>
+    </constants>
+
+    <constants lookup="GHM" comment="Hue interpolation for OKLCH gradients.">
+      <const name="DECREASING">Follow decreasing hue angles.</const>
+      <const name="INCREASING">Follow increasing hue angles.</const>
+      <const name="LONGER">Follow the longer hue arc.</const>
+      <const name="SHORTER">Follow the shorter hue arc.</const>
+    </constants>
+
+    <constants lookup="GMA" comment="Alpha combination modes for GradientMapFX.">
+      <const name="INPUT">Preserve the input coverage or alpha and ignore the ramp alpha.</const>
+      <const name="MULTIPLY">Multiply the input coverage or alpha by the sampled ramp alpha.  This is the default.</const>
+      <const name="RAMP">Use the sampled ramp alpha and ignore the input alpha.</const>
+    </constants>
+
+    <constants lookup="MCH" comment="Channel selection for scalar maps, such as height, ambient occlusion and roughness maps.">
+      <const name="ALPHA">The alpha channel.</const>
+      <const name="BLUE">The blue channel.</const>
+      <const name="GREEN">The green channel, which is the roughness channel of a packed ORM map.</const>
+      <const name="LUMINANCE">The luminance of the stored red, green and blue values, weighted 0.2126, 0.7152 and 0.0722.</const>
+      <const name="RED">The red channel.  This is the default, and the occlusion channel of a packed ORM map.</const>
+    </constants>
+
+    <constants lookup="VSPREAD" comment="Spread method options define the method to use for tiling filled graphics.">
+      <const name="CLIP">Do not scale the graphic.  Clip it if it extends past imposed boundaries.</const>
+      <const name="PAD">Scale the graphic to the object bounds.</const>
+      <const name="REFLECT">Tile the graphic, reflecting the image alternately on the X and Y axis.</const>
+      <const name="REFLECT_X">Tile the graphic, reflecting the image alternately on the X axis only.</const>
+      <const name="REFLECT_Y">Tile the graphic, reflecting the image alternately on the Y axis only.</const>
+      <const name="REPEAT">Tile the graphic repeatedly.</const>
+      <const name="UNDEFINED">Either the default setting will be applied or the setting will be inherited from a parent object.</const>
+    </constants>
+
+  </types>
+  <structs>
+    <struct name="GradientStop" comment="Describes a colour stop for the Gradient Stops field.">
+      <field name="Offset" type="DOUBLE">An offset in the range of 0 - 1.0</field>
+      <field name="RGB" type="struct FRGB">A floating point RGB value.</field>
+    </struct>
+
+  </structs>
+</book>

@@ -351,6 +351,57 @@ custom colour ramp instead.</li>
   &lt;/xvg:feLighting&gt;
 &lt;/filter&gt;
 </pre>
+<p>The <code>xvg:feGradientMap</code> element maps a floating-point scalar field (<code>SCALAR_F32</code>) or a selected channel or luminance of an RGBA8 image through a colour ramp with <class name="GradientMapFX">GradientMapFX</class>.  Its own attributes are unprefixed:</p>
+<list type="bullet">
+<li><code>in</code>: the primary input surface, following standard SVG filter rules (<code>SourceGraphic</code>, <code>SourceAlpha</code>,
+<code>BackgroundImage</code>, <code>BackgroundAlpha</code>, <code>FillPaint</code>, <code>StrokePaint</code> or an earlier <code>result</code>).  Defaults to the previous
+effect or <code>SourceGraphic</code>.</li>
+<li><code>channel</code>: selects the scalar extracted from an RGBA8 input: <code>luminance</code> (the default, linear Rec. 709 luminance),
+<code>R</code> (or <code>red</code>), <code>G</code> (or <code>green</code>), <code>B</code> (or <code>blue</code>) or <code>A</code> (or <code>alpha</code>).  Ignored for <code>SCALAR_F32</code> inputs.  Sets
+<class name="GradientMapFX" field="Channel">GradientMapFX.Channel</class>.</li>
+<li><code>colormap</code>: a named colour map such as <code>cmap:viridis</code>.  Sets <class name="GradientMapFX" field="ColourMap">GradientMapFX.ColourMap</class>.</li>
+<li><code>gradient</code>: the name of an earlier RGBA8 filter <code>result</code> in the same filter whose horizontal centre row supplies
+the colour ramp.  Sets <class name="GradientMapFX" field="Gradient">GradientMapFX.Gradient</class>.</li>
+<li><code>href</code> and <code>xlink:href</code>: a fragment reference (<code>#id</code>) to a named stop-based gradient element (<code>linearGradient</code>,
+<code>radialGradient</code>, <code>conicGradient</code>, <code>diamondGradient</code>, <code>contourGradient</code> or <code>distalGradient</code>), or a <code>url(#cmap:...)</code>
+colourmap reference.  Resolved at parse time by following gradient <code>href</code> inheritance chains and copying the resolved
+stops or colourmap into <class name="GradientMapFX">GradientMapFX</class>.  When both are present, <code>href</code> takes precedence over <code>xlink:href</code>.</li>
+<li>Child <code>stop</code> elements: standard SVG <code>&lt;stop offset=&quot;...&quot; stop-color=&quot;...&quot; stop-opacity=&quot;...&quot;/&gt;</code> elements
+defining explicit ramp stops.  When at least two valid stops (or a single solid-colour stop) are present, they replace
+any ramp selected by <code>href</code>, <code>colormap</code> or <code>gradient</code>.  Sets <class name="GradientMapFX" field="Stops">GradientMapFX.Stops</class>.</li>
+<li><code>inputMin</code> and <code>inputMax</code>: finite numbers defining the input scalar range mapped to ramp positions 0 and 1
+(defaults <code>0</code> and <code>1</code>).  Setting <code>inputMin</code> greater than <code>inputMax</code> inverts the domain; equal values fail at draw
+time.  Sets <class name="GradientMapFX" field="InputMin">GradientMapFX.InputMin</class> and <class name="GradientMapFX" field="InputMax">GradientMapFX.InputMax</class>.</li>
+<li><code>repeat</code> and <code>offset</code>: finite numbers scaling and shifting the normalised ramp coordinate before spreading
+(defaults <code>1</code> and <code>0</code>; <code>repeat</code> must be positive).  Sets <class name="GradientMapFX" field="Repeat">GradientMapFX.Repeat</class> and <class name="GradientMapFX" field="Offset">GradientMapFX.Offset</class>.</li>
+<li><code>reverse</code>: <code>true</code> or <code>false</code> (the default) to invert the final ramp position (<code>1 - t</code>).  Sets
+<class name="GradientMapFX" field="Reverse">GradientMapFX.Reverse</class>.</li>
+<li><code>spreadMethod</code>: <code>pad</code> (or <code>clamp</code>, the default), <code>repeat</code> or <code>reflect</code> (or <code>mirror</code>).  Sets
+<class name="GradientMapFX" field="SpreadMethod">GradientMapFX.SpreadMethod</class>.</li>
+<li><code>alphaMode</code>: <code>multiply</code> (the default), <code>input</code> or <code>ramp</code>.  Sets <class name="GradientMapFX" field="AlphaMode">GradientMapFX.AlphaMode</class>.</li>
+<li><code>interpolation</code>: <code>default</code> (the default, following <code>color-interpolation-filters</code>), <code>oklab</code> or <code>oklch</code>.  Applies
+to stop-based ramps; ignored for <code>colormap</code> and <code>gradient</code> strips.  Sets <class name="GradientMapFX" field="Interpolation">GradientMapFX.Interpolation</class>.</li>
+<li><code>hueMethod</code>: <code>shorter</code> (the default), <code>longer</code>, <code>increasing</code> or <code>decreasing</code>.  Selects the hue arc when
+<code>interpolation=&quot;oklch&quot;</code>.  Sets <class name="GradientMapFX" field="HueMethod">GradientMapFX.HueMethod</class>.</li>
+</list>
+<p>The shared <code>x</code>, <code>y</code>, <code>width</code>, <code>height</code>, <code>result</code> and <code>color-interpolation-filters</code> attributes apply as they do to standard primitives.  When no ramp source is specified, a default black-to-white ramp is used.  An invalid attribute value or unresolved <code>href</code> logs a warning and leaves the field unchanged without dropping the filter.  Other renderers do not draw the element.</p>
+<pre>&lt;defs xmlns:xvg=&quot;http://www.kotuku.dev/xmlns/svg&quot;&gt;
+  &lt;linearGradient id=&quot;terrain_ramp&quot;&gt;
+    &lt;stop offset=&quot;0&quot; stop-color=&quot;#143252&quot;/&gt;
+    &lt;stop offset=&quot;0.35&quot; stop-color=&quot;#2e6f56&quot;/&gt;
+    &lt;stop offset=&quot;0.72&quot; stop-color=&quot;#8c7a62&quot;/&gt;
+    &lt;stop offset=&quot;1&quot; stop-color=&quot;#f4f6f8&quot;/&gt;
+  &lt;/linearGradient&gt;
+  &lt;filter id=&quot;terrain&quot;&gt;
+    &lt;xvg:feFractalNoise type=&quot;fractalNoise&quot; baseFrequency=&quot;0.015&quot; numOctaves=&quot;5&quot; normalise=&quot;true&quot;
+        xvg:outputMode=&quot;height&quot; result=&quot;height&quot;/&gt;
+    &lt;xvg:feGradientMap in=&quot;height&quot; href=&quot;#terrain_ramp&quot; result=&quot;albedo&quot;/&gt;
+    &lt;xvg:feLighting in=&quot;height&quot; in2=&quot;albedo&quot; surfaceScale=&quot;14&quot; specularConstant=&quot;0.2&quot;&gt;
+      &lt;feDistantLight azimuth=&quot;225&quot; elevation=&quot;38&quot;/&gt;
+    &lt;/xvg:feLighting&gt;
+  &lt;/filter&gt;
+&lt;/defs&gt;
+</pre>
 <p>Animation timing is controlled through the <fl>FrameRate</fl> field, with callback support via <fl>FrameCallback</fl> for custom rendering workflows.  The implementation maintains compatibility with the complete SVG specification while providing enhanced programmatic access unique to Kotuku.</p>
 <p>Please refer to the W3C's online documentation for exhaustive information on the SVG standard.</p></description>
     <source>

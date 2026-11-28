@@ -363,6 +363,7 @@ end
 @Test global function Composite()          hashTestSVG('filters/composite.svg', 0x3f7457eb) end
 @Test global function CompositeClamp()     hashTestSVG('filters/composite_linear_clamp.svg', 0x137886b9) end
 @Test global function Convolve()           pHashTestSVG('filters/convolve.svg', array<byte> { 28,28,240,225,65,158,207,99 }, 6, true) end
+@Test global function GradientMap()        hashTestSVG('filters/gradient_map.svg', 0x6803a862) end
 @Test global function ConvolveUnit2()      hashTestSVG('filters/kernel_unit_length_2.svg', 0x580ae3ba) end
 @Test global function ConvolveUnit05()     hashTestSVG('filters/kernel_unit_length_0_5.svg', 0xb071bda1) end
 @Test global function RockyLighting()      hashTestSVG('filters/rocky_lighting.svg', 0x4199c499) end

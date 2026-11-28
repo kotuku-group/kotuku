@@ -141,6 +141,7 @@ struct filter_input_contract {
    filter_bitmap_conversion BitmapConversion = filter_bitmap_conversion::NONE; // Numerical-to-RGBA8 adapter for images
    bool TransparentFallback = false; // Colour channels of RGBA8 map pixels with zero alpha read as the Fallback
    bool NativeOnly = false; // A numerical input requires a native producer rather than RGBA8 map channels
+   bool ValidateProducerFormat = false; // Check the producer format before assigning a reference.
    // Any output pixel can read any pixel of the producer's subregion, which is then always processed in full.
    bool WholeProducer = false;
 };
@@ -442,7 +443,7 @@ static void clear_filter_references(extFilterEffect *, objFilterEffect * = nullp
 static void update_filter_links(extVectorFilter *);
 static ERR check_filter_reference(extFilterEffect *, objFilterEffect *, filter_input_role, size_t = 0,
    const filter_positions * = nullptr);
-static ERR validate_native_filter_input(const extFilterEffect *, const filter_named_input &, objFilterEffect *);
+static ERR validate_filter_input_format(const extFilterEffect *, const filter_named_input &, objFilterEffect *);
 static ERR set_named_filter_input(extFilterEffect *, std::string_view, VSF, objFilterEffect * = nullptr);
 static ERR get_filter_map(extFilterEffect *, std::string_view, filter_map_view &);
 
@@ -1115,6 +1116,7 @@ static ERR render_scalar_to_filter(extFilterEffect *Effect, int Width, int Heigh
 #include "filter_convolve.cpp"
 #include "filter_displacement.cpp"
 #include "filter_flood.cpp"
+#include "filter_gradientmap.cpp"
 #include "filter_image.cpp"
 #include "filter_lighting.cpp"
 #include "filter_merge.cpp"
@@ -1190,8 +1192,8 @@ static ERR set_named_filter_input(extFilterEffect *Effect, std::string_view Name
    if (Source IS VSF::REFERENCE) {
       if (auto error = check_filter_reference(Effect, Reference, filter_input_role::NAMED, slot - inputs.begin());
           error != ERR::Okay) return error;
-      if (slot->Contract.NativeOnly) {
-         if (auto error = validate_native_filter_input(Effect, *slot, Reference); error != ERR::Okay) return error;
+      if (slot->Contract.NativeOnly or slot->Contract.ValidateProducerFormat) {
+         if (auto error = validate_filter_input_format(Effect, *slot, Reference); error != ERR::Okay) return error;
       }
    }
    else if ((Source < VSF::GRAPHIC) or (Source > VSF::BKGD_ALPHA)) {
@@ -1349,6 +1351,13 @@ static filter_operation describe_filter_operation(const extFilterEffect *Effect)
       case CLASSID::FLOODFX:
          return { GENERATOR };
 
+      case CLASSID::GRADIENTMAPFX:
+         return {
+            .Inputs = SINGLE,
+            .Primary = filter_input_kind::SCALAR_MAP,
+            .Format = filter_surface_format::RGBA8
+         };
+
       case CLASSID::IMAGEFX:
          return {
             .Inputs = GENERATOR,
@@ -1460,10 +1469,10 @@ static bool supports_filter_input(filter_surface_format Format, const filter_inp
 }
 
 //********************************************************************************************************************
-// Validate native-only assignments before replacing the existing binding.  Format-preserving effects take their
-// format from an earlier producer, so a single backwards scan resolves their input chain.
+// Validate an assignment before replacing the existing binding.  Format-preserving effects use RGBA8 for
+// standard sources and inherit the format of referenced sources, resolved by a single backwards scan.
 
-static ERR validate_native_filter_input(const extFilterEffect *Effect, const filter_named_input &Slot,
+static ERR validate_filter_input_format(const extFilterEffect *Effect, const filter_named_input &Slot,
    objFilterEffect *Reference)
 {
    const auto &effects = Effect->Filter->Effects;
@@ -1475,7 +1484,12 @@ static ERR validate_native_filter_input(const extFilterEffect *Effect, const fil
          const auto format = producer->FilterExtension ? producer->FilterExtension->Format : operation.Format;
          return supports_filter_input(format, Slot.Contract) ? ERR::Okay : ERR::NoSupport;
       }
-      if (producer->SourceType != VSF::REFERENCE) return ERR::NoSupport;
+      if (producer->SourceType != VSF::REFERENCE) {
+         if ((producer->SourceType < VSF::GRAPHIC) or (producer->SourceType > VSF::BKGD_ALPHA)) {
+            return ERR::NoSupport;
+         }
+         return supports_filter_input(filter_surface_format::RGBA8, Slot.Contract) ? ERR::Okay : ERR::NoSupport;
+      }
       Reference = producer->Input;
    }
    return ERR::InvalidValue;
@@ -3195,6 +3209,7 @@ static ERR describe_filter_xml(extFilterEffect *Effect, filter_xml_element &Elem
       case CLASSID::CONVOLVEFX:     error = convolve_xml(*(extConvolveFX *)Effect, Element); break;
       case CLASSID::DISPLACEMENTFX: error = displacement_xml(*(extDisplacementFX *)Effect, Element); break;
       case CLASSID::FLOODFX:        error = flood_xml(*(extFloodFX *)Effect, Element); break;
+      case CLASSID::GRADIENTMAPFX:  error = gradientmap_xml(*(extGradientMapFX *)Effect, Element); break;
       case CLASSID::IMAGEFX:        error = image_xml(*(extImageFX *)Effect, Element); break;
       case CLASSID::LIGHTINGFX:     error = lighting_xml(*(extLightingFX *)Effect, Element); break;
       case CLASSID::MERGEFX:        Element.Name = "feMerge"; break;
@@ -3317,6 +3332,15 @@ static ERR bind_filter_xml(std::span<extFilterEffect * const> Effects, std::span
                if (input.Source IS VSF::NONE) continue;
                if (input.Source != VSF::REFERENCE) return ERR::NoSupport;
                if (auto error = bind(attributes[slot], input.Source, input.Reference); error != ERR::Okay) {
+                  return error;
+               }
+            }
+         }
+         else if (effect->classID() IS CLASSID::GRADIENTMAPFX) {
+            const auto &gradient = ((const extGradientMapFX *)effect)->GradientInput;
+            if (gradient.Source != VSF::NONE) {
+               if (gradient.Source != VSF::REFERENCE) return ERR::NoSupport;
+               if (auto error = bind("gradient", gradient.Source, gradient.Reference); error != ERR::Okay) {
                   return error;
                }
             }

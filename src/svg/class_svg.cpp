@@ -541,6 +541,66 @@ an integer, and `checker` or `basketWeave` with an odd non-zero `period`.  Other
 &lt;/filter&gt;
 </pre>
 
+The `xvg:feGradientMap` element maps a floating-point scalar field (`SCALAR_F32`) or a selected channel or luminance
+of an RGBA8 image through a colour ramp with @GradientMapFX.  Its own attributes are unprefixed:
+
+<list type="bullet">
+<li>`in`: the primary input surface, following standard SVG filter rules (`SourceGraphic`, `SourceAlpha`,
+`BackgroundImage`, `BackgroundAlpha`, `FillPaint`, `StrokePaint` or an earlier `result`).  Defaults to the previous
+effect or `SourceGraphic`.</li>
+<li>`channel`: selects the scalar extracted from an RGBA8 input: `luminance` (the default, linear Rec. 709 luminance),
+`R` (or `red`), `G` (or `green`), `B` (or `blue`) or `A` (or `alpha`).  Ignored for `SCALAR_F32` inputs.  Sets
+@GradientMapFX.Channel.</li>
+<li>`colormap`: a named colour map such as `cmap:viridis`.  Sets @GradientMapFX.ColourMap.</li>
+<li>`gradient`: the name of an earlier RGBA8 filter `result` in the same filter whose horizontal centre row supplies
+the colour ramp.  Sets @GradientMapFX.Gradient.</li>
+<li>`href` and `xlink:href`: a fragment reference (`#id`) to a named stop-based gradient element (`linearGradient`,
+`radialGradient`, `conicGradient`, `diamondGradient`, `contourGradient` or `distalGradient`), or a `url(#cmap:...)`
+colourmap reference.  Resolved at parse time by following gradient `href` inheritance chains and copying the resolved
+stops or colourmap into @GradientMapFX.  When both are present, `href` takes precedence over `xlink:href`.</li>
+<li>Child `stop` elements: standard SVG `&lt;stop offset="..." stop-color="..." stop-opacity="..."/&gt;` elements
+defining explicit ramp stops.  When at least two valid stops (or a single solid-colour stop) are present, they replace
+any ramp selected by `href`, `colormap` or `gradient`.  Sets @GradientMapFX.Stops.</li>
+<li>`inputMin` and `inputMax`: finite numbers defining the input scalar range mapped to ramp positions 0 and 1
+(defaults `0` and `1`).  Setting `inputMin` greater than `inputMax` inverts the domain; equal values fail at draw
+time.  Sets @GradientMapFX.InputMin and @GradientMapFX.InputMax.</li>
+<li>`repeat` and `offset`: finite numbers scaling and shifting the normalised ramp coordinate before spreading
+(defaults `1` and `0`; `repeat` must be positive).  Sets @GradientMapFX.Repeat and @GradientMapFX.Offset.</li>
+<li>`reverse`: `true` or `false` (the default) to invert the final ramp position (`1 - t`).  Sets
+@GradientMapFX.Reverse.</li>
+<li>`spreadMethod`: `pad` (or `clamp`, the default), `repeat` or `reflect` (or `mirror`).  Sets
+@GradientMapFX.SpreadMethod.</li>
+<li>`alphaMode`: `multiply` (the default), `input` or `ramp`.  Sets @GradientMapFX.AlphaMode.</li>
+<li>`interpolation`: `default` (the default, following `color-interpolation-filters`), `oklab` or `oklch`.  Applies
+to stop-based ramps; ignored for `colormap` and `gradient` strips.  Sets @GradientMapFX.Interpolation.</li>
+<li>`hueMethod`: `shorter` (the default), `longer`, `increasing` or `decreasing`.  Selects the hue arc when
+`interpolation="oklch"`.  Sets @GradientMapFX.HueMethod.</li>
+</list>
+
+The shared `x`, `y`, `width`, `height`, `result` and `color-interpolation-filters` attributes apply as they do to
+standard primitives.  When no ramp source is specified, a default black-to-white ramp is used.  An invalid attribute
+value or unresolved `href` logs a warning and leaves the field unchanged without dropping the filter.  Other renderers
+do not draw the element.
+
+<pre>
+&lt;defs xmlns:xvg="http://www.kotuku.dev/xmlns/svg"&gt;
+  &lt;linearGradient id="terrain_ramp"&gt;
+    &lt;stop offset="0" stop-color="#143252"/&gt;
+    &lt;stop offset="0.35" stop-color="#2e6f56"/&gt;
+    &lt;stop offset="0.72" stop-color="#8c7a62"/&gt;
+    &lt;stop offset="1" stop-color="#f4f6f8"/&gt;
+  &lt;/linearGradient&gt;
+  &lt;filter id="terrain"&gt;
+    &lt;xvg:feFractalNoise type="fractalNoise" baseFrequency="0.015" numOctaves="5" normalise="true"
+        xvg:outputMode="height" result="height"/&gt;
+    &lt;xvg:feGradientMap in="height" href="#terrain_ramp" result="albedo"/&gt;
+    &lt;xvg:feLighting in="height" in2="albedo" surfaceScale="14" specularConstant="0.2"&gt;
+      &lt;feDistantLight azimuth="225" elevation="38"/&gt;
+    &lt;/xvg:feLighting&gt;
+  &lt;/filter&gt;
+&lt;/defs&gt;
+</pre>
+
 Animation timing is controlled through the #FrameRate field, with callback support via #FrameCallback for custom
 rendering workflows.  The implementation maintains compatibility with the complete SVG specification while providing
 enhanced programmatic access unique to Kotuku.
