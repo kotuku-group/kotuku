@@ -3,10 +3,9 @@
 -CLASS-
 PavingFX: Generates structured masonry, paving, tile and checker arrangements.
 
-PavingFX is a source effect that takes no primary input.  It partitions the pattern plane into rectangular elements
-separated by joints according to #Layout (`RUNNING`, `STACK`, `BASKET_WEAVE`, `HERRINGBONE` or `CHECKER`), and
-evaluates each sample solely from its position in primitive units.  Clipped, partial and full redraws therefore
-produce identical values.
+PavingFX is a source effect that takes no primary input.  It partitions the pattern plane into elements separated
+by joints according to #Layout and evaluates each sample solely from its position in primitive units.  Clipped,
+partial and full redraws therefore produce identical values.
 
 Element dimensions are given by #ElementWidth and #ElementHeight, positioned by #OriginX and #OriginY, and rotated
 about the origin by #Angle.  Percentages in #ElementWidth and #OriginX refer to the width of the filter region, and
@@ -19,15 +18,21 @@ regions.
 an integer `k >= 2`.  With the default `ElementWidth = 25%` and `ElementHeight = 12.5%`, this holds automatically on
 square filter regions and in `BOUNDING_BOX` primitive units.
 
+`FLEMISH` alternates full-width stretchers and half-width headers, staggering neighbouring courses so headers
+are centred over stretchers.  `HEXAGON` uses point-up hexagons with bounds given by #ElementWidth and #ElementHeight.
+For regular hexagons, use a width-to-height ratio of sqrt(3) / 2.  `OCTAGON` uses octagons of those dimensions with
+diamond-shaped inserts.  Use equal dimensions for regular octagons and square inserts.  `ASHLAR` uses #Seed to
+vary stone widths between half and one and a half times #ElementWidth, with constant course height.
+
 #Mode selects the generated field:
 
 <list type="bullet">
-<li>`COLOUR`: Draws elements using #ElementColour (and #AlternateColour for odd-parity cells in `CHECKER`) or an
-upstream #ElementMap, separated by joints using #JointColour or an upstream #JointMap.  Per-element perceptual OKLCH
-variation is controlled by #HueVariation, #ChromaVariation, #LightVariation and #Seed.  Edges between elements and
-joints are analytically anti-aliased when #JointWidth is positive, and #EdgeSoftness widens that transition into a
-fringe that blends elements into their joints, shaped by #EdgeProfile.  For thin joints, coverage includes the elements
-on either side of the joint and limits the sampling footprint to the shortest element dimension per axis.</li>
+<li>`COLOUR`: Draws elements using #ElementColour (and #AlternateColour for odd-parity cells in `CHECKER` and
+diamond inserts in `OCTAGON`) or an upstream #ElementMap, separated by joints using #JointColour or an upstream
+#JointMap.  #HueVariation, #ChromaVariation, #LightVariation and #Seed control per-element OKLCH variation.
+Edges between elements and joints are analytically anti-aliased when #JointWidth is positive.  #EdgeSoftness
+widens that transition, and #EdgeProfile shapes it.  For thin joints, coverage includes the elements on either
+side of the joint and caps the sampling footprint at the scale of the layout.</li>
 <li>`HEIGHT`: Produces a bevelled relief field rising from #JointHeightValue in joints to `#ElementHeightValue` plus
 seeded #HeightVariation on element interiors, shaped across #BevelWidth by #BevelProfile.</li>
 <li>`MASK`: Produces element coverage in [0, 1], with analytic edge anti-aliasing when #JointWidth is positive,
@@ -43,9 +48,9 @@ be combined with `OutputMode = HEIGHT`.
 #PeriodX and #PeriodY wrap element keys so that seeded variation and `ID` output repeat without seams.  Natural repeat
 vectors in pattern units are `(W, 0)` and `(RowOffset * W, H)` for `RUNNING`, `(W, 0)` and `(0, H)` for `STACK`,
 `(2W, 0)` and `(0, 2H)` for `CHECKER`, `(2W, 0)` and `(0, 2W)` for `BASKET_WEAVE`, and `(2W, 0)` and `(0, 2W)`
-(axis-aligned) for `HERRINGBONE`.  A periodic pattern cannot be rotated (`Angle` must be a multiple of 360), a
-periodic `RUNNING` layout requires `PeriodY * RowOffset` to be an integer, and periodic `CHECKER` and `BASKET_WEAVE`
-layouts require even non-zero periods.
+(axis-aligned) for `HERRINGBONE`.  See #PeriodX for the repeat dimensions of the remaining layouts.  A periodic
+pattern cannot be rotated (`Angle` must be a multiple of 360), a periodic `RUNNING` layout requires
+`PeriodY * RowOffset` to be an integer, and periodic `CHECKER` and `BASKET_WEAVE` layouts require even non-zero periods.
 
 SVG documents can use the effect with the `xvg:fePaving` element.  Refer to the @SVG class for its attributes.
 
@@ -54,9 +59,6 @@ SVG documents can use the effect with the `xvg:fePaving` element.  Refer to the 
 TODO: Support ParameterMaps (a filter input that varies a field per sample) for JointWidth, BevelWidth,
 ElementHeightValue, JointHeightValue, HueVariation, ChromaVariation, LightVariation and HeightVariation, once a
 binding facility shared by the filter classes has been designed.
-
-Additional `LAY` arrangements: `FLEMISH` (alternating stretcher/header bond), `HEXAGON` (hexagonal pavers /
-honeycomb), `OCTAGON` (octagon-and-dot tiles), and random-length ashlar.
 
 Mortar recession noise and per-element random UV offset/flip for `ElementMap` in `LOCAL` mode.
 
@@ -805,7 +807,7 @@ static ERR update_paving_colour(extPavingFX *Self, FRGB &Field, const FRGB *Valu
 /*********************************************************************************************************************
 
 -FIELD-
-AlternateColour: The colour of odd-parity cells in the `CHECKER` layout.
+AlternateColour: The colour of odd-parity `CHECKER` cells and `OCTAGON` diamond inserts.
 
 Stored in straight sRGB RGBA format with components clamped to [0, 1].  Defaults to `#6b635a` (opaque).  Ignored by
 layouts other than `CHECKER`, and replaced by #ElementMap when bound.
@@ -905,8 +907,8 @@ static ERR PAVINGFX_SET_ColourMap(extPavingFX *Self, const std::string_view &Val
 CornerRadius: Radius of circular corner rounding on each element, in pattern units.
 
 The value must be finite and non-negative.  A percentage refers to the normalised diagonal of the filter region.
-Defaults to 0 (sharp 90-degree corners).  Values larger than half the interior element width or height (after
-subtracting #JointWidth) are clamped so rounded corners never self-intersect.
+Defaults to 0 (sharp corners).  The radius is clamped to the distance from the centre to the nearest edge after
+subtracting the joint inset.  Polygonal layouts approximate the circular arcs with tangent segments.
 
 *********************************************************************************************************************/
 
@@ -946,10 +948,10 @@ Lookup: GEZ
 
 Selects the easing curve applied to element coverage across the edge in `COLOUR` and `MASK` modes.  With the default
 `LINEAR` profile, coverage ramps evenly across the band set by #EdgeSoftness.  `IN_OUT`, `CUBIC_IN_OUT` and
-`CIRCLE_IN_OUT` hold the element and joint colours longer at either side and blend more steeply through the middle,
-which gives a softer looking fringe that keeps 50% coverage on the element edge.  The `IN` profiles keep joint colour
-over more of the band so that the fringe falls on the element side of the edge, and the `OUT` profiles move it into
-the joint instead.
+`CIRCLE_IN_OUT` hold the element and joint colours longer at either side and blend more steeply through the middle.
+These profiles preserve 50% coverage wherever the linear ramp yields 50%.  The `IN` profiles keep joint colour over
+more of the band so that the fringe falls on the element side of the edge, and the `OUT` profiles move it into the
+joint instead.
 
 Where a thin joint is covered by more than one element, the profile shapes their combined coverage and each element
 keeps its share of the result.  When #EdgeSoftness is narrower than an output pixel, the profile shapes the one-pixel
@@ -1176,13 +1178,13 @@ static ERR PAVINGFX_SET_JointWidth(extPavingFX *Self, Unit &Value)
 Layout: Selects the tiling arrangement of elements.
 Lookup: LAY
 
-Supported layouts are `RUNNING` (the default), `STACK`, `BASKET_WEAVE`, `HERRINGBONE` and `CHECKER`.
+Defaults to `RUNNING`.
 
 *********************************************************************************************************************/
 
 static ERR PAVINGFX_SET_Layout(extPavingFX *Self, LAY Value)
 {
-   if ((int(Value) < int(LAY::RUNNING)) or (int(Value) > int(LAY::CHECKER))) return ERR::OutOfRange;
+   if ((int(Value) < int(LAY::RUNNING)) or (int(Value) > int(LAY::ASHLAR))) return ERR::OutOfRange;
    return update_paving(Self, Self->Layout, Value);
 }
 
@@ -1283,8 +1285,9 @@ static ERR PAVINGFX_SET_OutputMode(extPavingFX *Self, FOM Value)
 PeriodX: Repeats the pattern horizontally after this number of layout cells.
 
 Periods count elements for `RUNNING`, `STACK` and `CHECKER`, square macro-cells of side `ElementWidth` for
-`BASKET_WEAVE`, and `2 * ElementWidth` fundamental tiles for `HERRINGBONE`.  The value must lie in [0, 1048576],
-and 0, the default, disables horizontal repetition.
+`BASKET_WEAVE`, and `2 * ElementWidth` fundamental tiles for `HERRINGBONE`.  With W = #ElementWidth and
+H = #ElementHeight, the repeat cells are 1.5W by 2H for `FLEMISH`, W by 1.5H for `HEXAGON`, and W by H for
+`OCTAGON` and `ASHLAR`.  The value must lie in [0, 1048576], and 0, the default, disables horizontal repetition.
 
 *********************************************************************************************************************/
 
@@ -1343,7 +1346,7 @@ static ERR PAVINGFX_SET_RowOffset(extPavingFX *Self, double Value)
 /*********************************************************************************************************************
 
 -FIELD-
-Seed: Selects deterministic per-element appearance and height variation.
+Seed: Selects deterministic appearance, height variation and `ASHLAR` stone widths.
 
 Any 64-bit integer is accepted, including 0, which is the default.  The same seed always produces the same pattern.
 
@@ -1392,7 +1395,9 @@ static ERR paving_xml(const extPavingFX &Effect, filter_xml_element &Element)
 
    Element.Name = "xvg:fePaving";
 
-   static constexpr std::string_view layouts[] = { "running", "stack", "basketWeave", "herringbone", "checker" };
+   static constexpr std::string_view layouts[] = {
+      "running", "stack", "basketWeave", "herringbone", "checker", "flemish", "hexagon", "octagon", "ashlar"
+   };
    if (Effect.Layout != LAY::RUNNING) Element.attribute("layout", layouts[int(Effect.Layout)]);
 
    static constexpr std::string_view modes[] = { "colour", "height", "mask", "id" };

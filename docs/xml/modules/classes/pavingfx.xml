@@ -13,17 +13,18 @@
     <category>Graphics</category>
     <copyright>Paul Manias © 2010-2026</copyright>
     <description>
-<p>PavingFX is a source effect that takes no primary input.  It partitions the pattern plane into rectangular elements separated by joints according to <fl>Layout</fl> (<code>RUNNING</code>, <code>STACK</code>, <code>BASKET_WEAVE</code>, <code>HERRINGBONE</code> or <code>CHECKER</code>), and evaluates each sample solely from its position in primitive units.  Clipped, partial and full redraws therefore produce identical values.</p>
+<p>PavingFX is a source effect that takes no primary input.  It partitions the pattern plane into elements separated by joints according to <fl>Layout</fl> and evaluates each sample solely from its position in primitive units.  Clipped, partial and full redraws therefore produce identical values.</p>
 <p>Element dimensions are given by <fl>ElementWidth</fl> and <fl>ElementHeight</fl>, positioned by <fl>OriginX</fl> and <fl>OriginY</fl>, and rotated about the origin by <fl>Angle</fl>.  Percentages in <fl>ElementWidth</fl> and <fl>OriginX</fl> refer to the width of the filter region, and percentages in <fl>ElementHeight</fl> and <fl>OriginY</fl> refer to its height.  Percentages in <fl>JointWidth</fl>, <fl>BevelWidth</fl>, <fl>CornerRadius</fl> and <fl>EdgeSoftness</fl> refer to the normalised diagonal of the filter region (<code>sqrt((width^2 + height^2) / 2)</code>), so horizontal and vertical joints, bevels, rounded corners and edge fringes share the same scale on non-square regions.</p>
 <p><code>BASKET_WEAVE</code> and <code>HERRINGBONE</code> require the resolved <code>ElementWidth / ElementHeight</code> ratio to lie within <code>1e-4</code> of an integer <code>k &gt;= 2</code>.  With the default <code>ElementWidth = 25%</code> and <code>ElementHeight = 12.5%</code>, this holds automatically on square filter regions and in <code>BOUNDING_BOX</code> primitive units.</p>
+<p><code>FLEMISH</code> alternates full-width stretchers and half-width headers, staggering neighbouring courses so headers are centred over stretchers.  <code>HEXAGON</code> uses point-up hexagons with bounds given by <fl>ElementWidth</fl> and <fl>ElementHeight</fl>. For regular hexagons, use a width-to-height ratio of sqrt(3) / 2.  <code>OCTAGON</code> uses octagons of those dimensions with diamond-shaped inserts.  Use equal dimensions for regular octagons and square inserts.  <code>ASHLAR</code> uses <fl>Seed</fl> to vary stone widths between half and one and a half times <fl>ElementWidth</fl>, with constant course height.</p>
 <p><fl>Mode</fl> selects the generated field:</p>
 <list type="bullet">
-<li><code>COLOUR</code>: Draws elements using <fl>ElementColour</fl> (and <fl>AlternateColour</fl> for odd-parity cells in <code>CHECKER</code>) or an
-upstream <fl>ElementMap</fl>, separated by joints using <fl>JointColour</fl> or an upstream <fl>JointMap</fl>.  Per-element perceptual OKLCH
-variation is controlled by <fl>HueVariation</fl>, <fl>ChromaVariation</fl>, <fl>LightVariation</fl> and <fl>Seed</fl>.  Edges between elements and
-joints are analytically anti-aliased when <fl>JointWidth</fl> is positive, and <fl>EdgeSoftness</fl> widens that transition into a
-fringe that blends elements into their joints, shaped by <fl>EdgeProfile</fl>.  For thin joints, coverage includes the elements
-on either side of the joint and limits the sampling footprint to the shortest element dimension per axis.</li>
+<li><code>COLOUR</code>: Draws elements using <fl>ElementColour</fl> (and <fl>AlternateColour</fl> for odd-parity cells in <code>CHECKER</code> and
+diamond inserts in <code>OCTAGON</code>) or an upstream <fl>ElementMap</fl>, separated by joints using <fl>JointColour</fl> or an upstream
+<fl>JointMap</fl>.  <fl>HueVariation</fl>, <fl>ChromaVariation</fl>, <fl>LightVariation</fl> and <fl>Seed</fl> control per-element OKLCH variation.
+Edges between elements and joints are analytically anti-aliased when <fl>JointWidth</fl> is positive.  <fl>EdgeSoftness</fl>
+widens that transition, and <fl>EdgeProfile</fl> shapes it.  For thin joints, coverage includes the elements on either
+side of the joint and caps the sampling footprint at the scale of the layout.</li>
 <li><code>HEIGHT</code>: Produces a bevelled relief field rising from <fl>JointHeightValue</fl> in joints to <code><fl>ElementHeightValue</fl></code> plus
 seeded <fl>HeightVariation</fl> on element interiors, shaped across <fl>BevelWidth</fl> by <fl>BevelProfile</fl>.</li>
 <li><code>MASK</code>: Produces element coverage in [0, 1], with analytic edge anti-aliasing when <fl>JointWidth</fl> is positive,
@@ -31,7 +32,7 @@ widened by <fl>EdgeSoftness</fl> and shaped by <fl>EdgeProfile</fl>.</li>
 <li><code>ID</code>: Produces a discrete seeded hash in [0, 1) per element, and 0 in joints.</li>
 </list>
 <p>In <code>IMAGE</code> <fl>OutputMode</fl>, scalar modes (<code>HEIGHT</code>, <code>MASK</code> and <code>ID</code>) clamp values to [0, 1] and draw opaque greyscale in the effect's colour space, or through <fl>ColourMap</fl> or <fl>Stops</fl>.  Set <fl>OutputMode</fl> to <code>HEIGHT</code> to emit an unclamped floating-point scalar surface for numerical consumers such as <class name="LightingFX">LightingFX</class> or <class name="CompositeFX">CompositeFX</class>.  <code>Mode = COLOUR</code> cannot be combined with <code>OutputMode = HEIGHT</code>.</p>
-<p><fl>PeriodX</fl> and <fl>PeriodY</fl> wrap element keys so that seeded variation and <code>ID</code> output repeat without seams.  Natural repeat vectors in pattern units are <code>(W, 0)</code> and <code>(RowOffset * W, H)</code> for <code>RUNNING</code>, <code>(W, 0)</code> and <code>(0, H)</code> for <code>STACK</code>, <code>(2W, 0)</code> and <code>(0, 2H)</code> for <code>CHECKER</code>, <code>(2W, 0)</code> and <code>(0, 2W)</code> for <code>BASKET_WEAVE</code>, and <code>(2W, 0)</code> and <code>(0, 2W)</code> (axis-aligned) for <code>HERRINGBONE</code>.  A periodic pattern cannot be rotated (<code>Angle</code> must be a multiple of 360), a periodic <code>RUNNING</code> layout requires <code>PeriodY * RowOffset</code> to be an integer, and periodic <code>CHECKER</code> and <code>BASKET_WEAVE</code> layouts require even non-zero periods.</p>
+<p><fl>PeriodX</fl> and <fl>PeriodY</fl> wrap element keys so that seeded variation and <code>ID</code> output repeat without seams.  Natural repeat vectors in pattern units are <code>(W, 0)</code> and <code>(RowOffset * W, H)</code> for <code>RUNNING</code>, <code>(W, 0)</code> and <code>(0, H)</code> for <code>STACK</code>, <code>(2W, 0)</code> and <code>(0, 2H)</code> for <code>CHECKER</code>, <code>(2W, 0)</code> and <code>(0, 2W)</code> for <code>BASKET_WEAVE</code>, and <code>(2W, 0)</code> and <code>(0, 2W)</code> (axis-aligned) for <code>HERRINGBONE</code>.  See <fl>PeriodX</fl> for the repeat dimensions of the remaining layouts.  A periodic pattern cannot be rotated (<code>Angle</code> must be a multiple of 360), a periodic <code>RUNNING</code> layout requires <code>PeriodY * RowOffset</code> to be an integer, and periodic <code>CHECKER</code> and <code>BASKET_WEAVE</code> layouts require even non-zero periods.</p>
 <p>SVG documents can use the effect with the <code>xvg:fePaving</code> element.  Refer to the <class name="SVG">SVG</class> class for its attributes.</p></description>
     <source>
       <file path="filters/">filter_paving.cpp</file>
@@ -60,7 +61,7 @@ widened by <fl>EdgeSoftness</fl> and shaped by <fl>EdgeProfile</fl>.</li>
   <fields>
     <field>
       <name>AlternateColour</name>
-      <comment>The colour of odd-parity cells in the <code>CHECKER</code> layout.</comment>
+      <comment>The colour of odd-parity <code>CHECKER</code> cells and <code>OCTAGON</code> diamond inserts.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>struct FRGB</type>
       <description>
@@ -125,7 +126,7 @@ widened by <fl>EdgeSoftness</fl> and shaped by <fl>EdgeProfile</fl>.</li>
       <access read="R" write="S">Read/Set</access>
       <type>UNIT</type>
       <description>
-<p>The value must be finite and non-negative.  A percentage refers to the normalised diagonal of the filter region. Defaults to 0 (sharp 90-degree corners).  Values larger than half the interior element width or height (after subtracting <fl>JointWidth</fl>) are clamped so rounded corners never self-intersect.</p>
+<p>The value must be finite and non-negative.  A percentage refers to the normalised diagonal of the filter region. Defaults to 0 (sharp corners).  The radius is clamped to the distance from the centre to the nearest edge after subtracting the joint inset.  Polygonal layouts approximate the circular arcs with tangent segments.</p>
       </description>
     </field>
 
@@ -135,7 +136,7 @@ widened by <fl>EdgeSoftness</fl> and shaped by <fl>EdgeProfile</fl>.</li>
       <access read="R" write="S">Read/Set</access>
       <type lookup="GEZ">GEZ</type>
       <description>
-<p>Selects the easing curve applied to element coverage across the edge in <code>COLOUR</code> and <code>MASK</code> modes.  With the default <code>LINEAR</code> profile, coverage ramps evenly across the band set by <fl>EdgeSoftness</fl>.  <code>IN_OUT</code>, <code>CUBIC_IN_OUT</code> and <code>CIRCLE_IN_OUT</code> hold the element and joint colours longer at either side and blend more steeply through the middle, which gives a softer looking fringe that keeps 50% coverage on the element edge.  The <code>IN</code> profiles keep joint colour over more of the band so that the fringe falls on the element side of the edge, and the <code>OUT</code> profiles move it into the joint instead.</p>
+<p>Selects the easing curve applied to element coverage across the edge in <code>COLOUR</code> and <code>MASK</code> modes.  With the default <code>LINEAR</code> profile, coverage ramps evenly across the band set by <fl>EdgeSoftness</fl>.  <code>IN_OUT</code>, <code>CUBIC_IN_OUT</code> and <code>CIRCLE_IN_OUT</code> hold the element and joint colours longer at either side and blend more steeply through the middle. These profiles preserve 50% coverage wherever the linear ramp yields 50%.  The <code>IN</code> profiles keep joint colour over more of the band so that the fringe falls on the element side of the edge, and the <code>OUT</code> profiles move it into the joint instead.</p>
 <p>Where a thin joint is covered by more than one element, the profile shapes their combined coverage and each element keeps its share of the result.  When <fl>EdgeSoftness</fl> is narrower than an output pixel, the profile shapes the one-pixel anti-aliasing ramp instead.  <code>HEIGHT</code> and <code>ID</code> modes are unaffected; see <fl>BevelProfile</fl> for the relief.</p>
 <types lookup="GEZ"/>
       </description>
@@ -279,7 +280,7 @@ widened by <fl>EdgeSoftness</fl> and shaped by <fl>EdgeProfile</fl>.</li>
       <access read="R" write="S">Read/Set</access>
       <type lookup="LAY">LAY</type>
       <description>
-<p>Supported layouts are <code>RUNNING</code> (the default), <code>STACK</code>, <code>BASKET_WEAVE</code>, <code>HERRINGBONE</code> and <code>CHECKER</code>.</p>
+<p>Defaults to <code>RUNNING</code>.</p>
 <types lookup="LAY"/>
       </description>
     </field>
@@ -342,7 +343,7 @@ widened by <fl>EdgeSoftness</fl> and shaped by <fl>EdgeProfile</fl>.</li>
       <access read="R" write="S">Read/Set</access>
       <type>INT</type>
       <description>
-<p>Periods count elements for <code>RUNNING</code>, <code>STACK</code> and <code>CHECKER</code>, square macro-cells of side <code>ElementWidth</code> for <code>BASKET_WEAVE</code>, and <code>2 * ElementWidth</code> fundamental tiles for <code>HERRINGBONE</code>.  The value must lie in [0, 1048576], and 0, the default, disables horizontal repetition.</p>
+<p>Periods count elements for <code>RUNNING</code>, <code>STACK</code> and <code>CHECKER</code>, square macro-cells of side <code>ElementWidth</code> for <code>BASKET_WEAVE</code>, and <code>2 * ElementWidth</code> fundamental tiles for <code>HERRINGBONE</code>.  With W = <fl>ElementWidth</fl> and H = <fl>ElementHeight</fl>, the repeat cells are 1.5W by 2H for <code>FLEMISH</code>, W by 1.5H for <code>HEXAGON</code>, and W by H for <code>OCTAGON</code> and <code>ASHLAR</code>.  The value must lie in [0, 1048576], and 0, the default, disables horizontal repetition.</p>
       </description>
     </field>
 
@@ -379,7 +380,7 @@ widened by <fl>EdgeSoftness</fl> and shaped by <fl>EdgeProfile</fl>.</li>
 
     <field>
       <name>Seed</name>
-      <comment>Selects deterministic per-element appearance and height variation.</comment>
+      <comment>Selects deterministic appearance, height variation and <code>ASHLAR</code> stone widths.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>INT64</type>
       <description>
@@ -427,9 +428,13 @@ widened by <fl>EdgeSoftness</fl> and shaped by <fl>EdgeProfile</fl>.</li>
     </constants>
 
     <constants lookup="LAY" comment="Arrangement styles for PavingFX.">
+      <const name="ASHLAR">Straight courses of seeded, variable-length rectangular stones.</const>
       <const name="BASKET_WEAVE">Alternating horizontal and vertical packs of elements in square macro-cells.</const>
       <const name="CHECKER">Regular grid with alternating ElementColour and AlternateColour parity.</const>
+      <const name="FLEMISH">Staggered courses of alternating full-width stretchers and half-width headers.</const>
       <const name="HERRINGBONE">Interlocking perpendicular elements in a zig-zag weave.</const>
+      <const name="HEXAGON">Interlocking hexagonal tiles in staggered rows.</const>
+      <const name="OCTAGON">Octagonal tiles with smaller diamond-shaped inserts.</const>
       <const name="RUNNING">Horizontal courses shifted by RowOffset per row.</const>
       <const name="STACK">Regular axis-aligned grid of rectangular elements.</const>
     </constants>

@@ -244,7 +244,11 @@
     'STACK: Regular axis-aligned grid of rectangular elements.',
     'BASKET_WEAVE: Alternating horizontal and vertical packs of elements in square macro-cells.',
     'HERRINGBONE: Interlocking perpendicular elements in a zig-zag weave.',
-    'CHECKER: Regular grid with alternating ElementColour and AlternateColour parity.')
+    'CHECKER: Regular grid with alternating ElementColour and AlternateColour parity.',
+    'FLEMISH: Staggered courses of alternating full-width stretchers and half-width headers.',
+    'HEXAGON: Interlocking hexagonal tiles in staggered rows.',
+    'OCTAGON: Octagonal tiles with smaller diamond-shaped inserts.',
+    'ASHLAR: Straight courses of seeded, variable-length rectangular stones.')
 
   enums('LMD', { type='int', start=0, comment='Content modes for PavingFX.' },
     'COLOUR: Draw coloured elements and joints, with optional ElementMap, JointMap and OKLCH variation.',

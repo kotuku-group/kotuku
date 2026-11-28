@@ -2819,6 +2819,10 @@ ERR svgState::parse_fe_paving(objVectorFilter *Filter, XTag &Tag) noexcept
             else if (iequals("basketWeave", text)) fx->setLayout(LAY::BASKET_WEAVE);
             else if (iequals("herringbone", text)) fx->setLayout(LAY::HERRINGBONE);
             else if (iequals("checker", text)) fx->setLayout(LAY::CHECKER);
+            else if (iequals("flemish", text)) fx->setLayout(LAY::FLEMISH);
+            else if (iequals("hexagon", text)) fx->setLayout(LAY::HEXAGON);
+            else if (iequals("octagon", text)) fx->setLayout(LAY::OCTAGON);
+            else if (iequals("ashlar", text)) fx->setLayout(LAY::ASHLAR);
             else valid = false;
             break;
          }

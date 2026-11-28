@@ -3911,8 +3911,7 @@ end
    assert(mGfx.ReadRGBPixel(original, 10, 10).alpha is 255, 'The merged paving result must be drawn')
 end
 
--- Periodic paving repeats seamlessly across one period tile when paired with feTile, across running, basket-weave
--- and herringbone layouts, and preserves periodic boundaries under whole-turn rotations.
+-- Periodic paving repeats seamlessly when paired with feTile and preserves boundaries under whole-turn rotations.
 
 @Test global function PavingPeriodTilesSeamlessly()
    local filter_units = 'filterUnits="userSpaceOnUse"'
@@ -3922,12 +3921,22 @@ end
       { layout='basketWeave', attrs='layout="basketWeave" seed="15" elementSize="16 8" period="2 2" ' ..
          'jointWidth="2" elementColor="#6a8490" hueVariation="24" lightVariation="0.12"', w=32, h=32 },
       { layout='herringbone', attrs='layout="herringbone" seed="16" elementSize="16 8" period="1 1" ' ..
-         'jointWidth="2" elementColor="#9a7d56" hueVariation="24" lightVariation="0.12"', w=32, h=32 }
+         'jointWidth="2" elementColor="#9a7d56" hueVariation="24" lightVariation="0.12"', w=32, h=32 },
+      { layout='flemish', attrs='layout="flemish" seed="17" elementSize="16 8" period="2 1" ' ..
+         'jointWidth="0.2" lightVariation="0.12"', w=48, h=16 },
+      { layout='hexagon', attrs='layout="hexagon" seed="18" elementSize="16 16" period="2 1" ' ..
+         'jointWidth="0.2" cornerRadius="2" lightVariation="0.12"', w=32, h=24 },
+      { layout='octagon', attrs='layout="octagon" seed="19" elementSize="16" period="2 2" ' ..
+         'jointWidth="0.2" cornerRadius="2" lightVariation="0.12"', w=32, h=32 },
+      { layout='ashlar', attrs='layout="ashlar" seed="20" elementSize="16 8" period="3 2" ' ..
+         'jointWidth="0.2" lightVariation="0.12"', w=48, h=16 }
    } do
       local tiled_svg <close> = document(
          f'<xvg:fePaving {case.attrs} x="0" y="0" width="{case.w}" height="{case.h}"/><feTile/>',
          nil, 64, KOTUKU_NS, filter_units)
       local field_svg <close> = document(f'<xvg:fePaving {case.attrs}/>', nil, 64, KOTUKU_NS, filter_units)
+      local xml = effectXML(field_svg)
+      assert(xml.find(f'layout="{case.layout}"') or (case.layout is 'running'), f'Unexpected XMLDef {xml}')
       local tiled <close> = draw(tiled_svg, 64)
       local reference <close> = draw(field_svg, 64)
       local diff = imageDifference(tiled, reference)
