@@ -307,10 +307,11 @@ instead.</li>
 </pre>
 <p>The <code>xvg:fePaving</code> element generates structured brickwork, paving, tile and checker arrangements with <class name="PavingFX">PavingFX</class>.  It takes no primary input, though it can sample earlier filter results as optional element or joint textures in <code>colour</code> mode.  Its own attributes are unprefixed:</p>
 <list type="bullet">
-<li><code>layout</code>: <code>running</code> (the default), <code>stack</code>, <code>basketWeave</code>, <code>herringbone</code> or <code>checker</code>.  Sets <class name="PavingFX" field="Layout">PavingFX.Layout</class>.</li>
+<li><code>layout</code>: <code>running</code> (the default), <code>stack</code>, <code>basketWeave</code>, <code>herringbone</code>, <code>checker</code>, <code>flemish</code>, <code>hexagon</code>,
+<code>octagon</code> or <code>ashlar</code>.  Sets <class name="PavingFX" field="Layout">PavingFX.Layout</class>.</li>
 <li><code>mode</code>: <code>colour</code> (or <code>color</code>, the default), <code>height</code>, <code>mask</code> or <code>id</code>.  Sets <class name="PavingFX" field="Mode">PavingFX.Mode</class>.</li>
-<li><code>seed</code>: a 64-bit integer that selects deterministic per-element appearance and height variation.  Sets
-<class name="PavingFX" field="Seed">PavingFX.Seed</class>.</li>
+<li><code>seed</code>: a 64-bit integer that selects deterministic per-element appearance and height variation, and the stone
+widths in <code>ashlar</code>.  Sets <class name="PavingFX" field="Seed">PavingFX.Seed</class>.</li>
 <li><code>elementSize</code>: the nominal element width and optional height before rotation.  The height defaults to the width,
 and a percentage refers to the filter region.  The default is <code>25% 12.5%</code>.  Sets <class name="PavingFX" field="ElementWidth">PavingFX.ElementWidth</class> and
 <class name="PavingFX" field="ElementHeight">PavingFX.ElementHeight</class>.</li>
@@ -318,9 +319,11 @@ and a percentage refers to the filter region.  The default is <code>25% 12.5%</c
 Y defaults to X.  Sets <class name="PavingFX" field="OriginX">PavingFX.OriginX</class> and <class name="PavingFX" field="OriginY">PavingFX.OriginY</class>.</li>
 <li><code>jointWidth</code>, <code>bevelWidth</code> and <code>cornerRadius</code>: lengths for the mortar gap (default <code>1%</code>), interior edge bevel
 (default <code>1%</code>) and element corner rounding (default <code>0</code>).  Sets <class name="PavingFX" field="JointWidth">PavingFX.JointWidth</class>, <class name="PavingFX" field="BevelWidth">PavingFX.BevelWidth</class> and
-<class name="PavingFX" field="CornerRadius">_PavingFX.CornerRadius_</class>.</li>
-<li><code>bevelProfile</code>: <code>linear</code> (the default), <code>in</code>, <code>out</code>, <code>inOut</code>, <code>cubicIn</code>, <code>cubicOut</code>, <code>cubicInOut</code>, <code>circleIn</code>,
-<code>circleOut</code> or <code>circleInOut</code>.  Sets <class name="PavingFX" field="BevelProfile">PavingFX.BevelProfile</class>.</li>
+<class name="PavingFX" field="CornerRadius">PavingFX.CornerRadius</class>.</li>
+<li><code>edgeSoftness</code>: the width of the fringe over which elements blend into joints (default <code>0</code>, a one-pixel edge).
+Sets <class name="PavingFX" field="EdgeSoftness">PavingFX.EdgeSoftness</class>.</li>
+<li><code>bevelProfile</code> and <code>edgeProfile</code>: <code>linear</code> (the default), <code>in</code>, <code>out</code>, <code>inOut</code>, <code>cubicIn</code>, <code>cubicOut</code>,
+<code>cubicInOut</code>, <code>circleIn</code>, <code>circleOut</code> or <code>circleInOut</code>.  Sets <class name="PavingFX" field="BevelProfile">PavingFX.BevelProfile</class> and <class name="PavingFX" field="EdgeProfile">PavingFX.EdgeProfile</class>.</li>
 <li><code>angle</code>, <code>rowOffset</code>, <code>elementHeight</code>, <code>jointHeight</code>, <code>hueVariation</code>, <code>chromaVariation</code>, <code>lightVariation</code> and
 <code>heightVariation</code>: numbers that set <class name="PavingFX" field="Angle">PavingFX.Angle</class>, <class name="PavingFX" field="RowOffset">PavingFX.RowOffset</class>, <class name="PavingFX" field="ElementHeightValue">PavingFX.ElementHeightValue</class>,
 <class name="PavingFX" field="JointHeightValue">PavingFX.JointHeightValue</class>, <class name="PavingFX" field="HueVariation">PavingFX.HueVariation</class>, <class name="PavingFX" field="ChromaVariation">PavingFX.ChromaVariation</class>, <class name="PavingFX" field="LightVariation">PavingFX.LightVariation</class> and

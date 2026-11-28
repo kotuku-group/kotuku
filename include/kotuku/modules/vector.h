@@ -799,6 +799,10 @@ enum class LAY : int {
    BASKET_WEAVE = 2,
    HERRINGBONE = 3,
    CHECKER = 4,
+   FLEMISH = 5,
+   HEXAGON = 6,
+   OCTAGON = 7,
+   ASHLAR = 8,
 };
 
 // Content modes for PavingFX.

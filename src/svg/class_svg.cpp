@@ -487,10 +487,11 @@ takes no primary input, though it can sample earlier filter results as optional 
 mode.  Its own attributes are unprefixed:
 
 <list type="bullet">
-<li>`layout`: `running` (the default), `stack`, `basketWeave`, `herringbone` or `checker`.  Sets @PavingFX.Layout.</li>
+<li>`layout`: `running` (the default), `stack`, `basketWeave`, `herringbone`, `checker`, `flemish`, `hexagon`,
+`octagon` or `ashlar`.  Sets @PavingFX.Layout.</li>
 <li>`mode`: `colour` (or `color`, the default), `height`, `mask` or `id`.  Sets @PavingFX.Mode.</li>
-<li>`seed`: a 64-bit integer that selects deterministic per-element appearance and height variation.  Sets
-@PavingFX.Seed.</li>
+<li>`seed`: a 64-bit integer that selects deterministic per-element appearance and height variation, and the stone
+widths in `ashlar`.  Sets @PavingFX.Seed.</li>
 <li>`elementSize`: the nominal element width and optional height before rotation.  The height defaults to the width,
 and a percentage refers to the filter region.  The default is `25% 12.5%`.  Sets @PavingFX.ElementWidth and
 @PavingFX.ElementHeight.</li>
