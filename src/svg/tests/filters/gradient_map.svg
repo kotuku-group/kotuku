@@ -1,0 +1,185 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- GradientMapFX through xvg:feGradientMap.
+
+Row 1: lit terrain height map coloured with inline stops, cellular cracks with hard stops, herringbone tile heights
+reusing stops via href="#terracotta_ramp", and RGBA8 luminance recolouring with a named colourmap.
+Row 2: topographic contour bands with spreadMethod="repeat", mirrored cellular ripples with spreadMethod="reflect" and
+reverse="true", alpha-channel remapping with alphaMode="ramp", and ridged noise coloured from an upstream feImage
+gradient strip.
+Row 3: stop interpolation comparison on the same blue-to-yellow ramp (sRGB, linearRGB, oklab, and oklch longer arc).
+
+Each tile is a 220 x 220 filter region in its own user space. -->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" width="980" height="740"
+  viewBox="0 0 980 740">
+  <defs>
+    <linearGradient id="terracotta_ramp">
+      <stop offset="0" stop-color="#2a1d19"/>
+      <stop offset="0.3" stop-color="#7c3824"/>
+      <stop offset="0.68" stop-color="#cf6f3c"/>
+      <stop offset="1" stop-color="#f6dec0"/>
+    </linearGradient>
+
+    <linearGradient id="blue_yellow_ramp">
+      <stop offset="0" stop-color="#1a4cff"/>
+      <stop offset="1" stop-color="#ffe033"/>
+    </linearGradient>
+
+    <linearGradient id="linear_ramp_src" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#000000"/>
+      <stop offset="1" stop-color="#ffffff"/>
+    </linearGradient>
+
+    <linearGradient id="swatch_grad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0b132b"/>
+      <stop offset="0.35" stop-color="#3a506b"/>
+      <stop offset="0.7" stop-color="#5bc0be"/>
+      <stop offset="1" stop-color="#f4f7f5"/>
+    </linearGradient>
+
+    <radialGradient id="alpha_disc" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="1"/>
+      <stop offset="0.7" stop-color="#ffffff" stop-opacity="0.5"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </radialGradient>
+
+    <linearGradient id="strip_grad" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#0e1b33"/>
+      <stop offset="0.35" stop-color="#1e6f7a"/>
+      <stop offset="0.72" stop-color="#d49b3b"/>
+      <stop offset="1" stop-color="#fff4d2"/>
+    </linearGradient>
+
+    <rect id="custom_strip" width="220" height="20" fill="url(#strip_grad)"/>
+
+    <filter id="terrain" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feFractalNoise seed="7" type="fractalNoise" baseFrequency="0.015" numOctaves="5" normalise="true"
+        xvg:outputMode="height" result="height"/>
+      <xvg:feGradientMap in="height" result="albedo">
+        <stop offset="0" stop-color="#122b4a"/>
+        <stop offset="0.36" stop-color="#22577a"/>
+        <stop offset="0.42" stop-color="#d8c39e"/>
+        <stop offset="0.54" stop-color="#3a6b4c"/>
+        <stop offset="0.76" stop-color="#7c6e5c"/>
+        <stop offset="0.92" stop-color="#e8ecef"/>
+        <stop offset="1" stop-color="#ffffff"/>
+      </xvg:feGradientMap>
+      <xvg:feLighting in="height" in2="albedo" surfaceScale="14" diffuseConstant="1" specularConstant="0.2"
+        specularExponent="16" ambient="#30343a">
+        <feDistantLight azimuth="225" elevation="38"/>
+      </xvg:feLighting>
+    </filter>
+
+    <filter id="cellular_cracks" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feCellular seed="9" mode="f2-f1" cellSize="42" numOctaves="2" persistence="0.45"
+        xvg:outputMode="height" result="cracks"/>
+      <xvg:feGradientMap in="cracks" inputMin="0" inputMax="0.6">
+        <stop offset="0" stop-color="#ff6b1a"/>
+        <stop offset="0.14" stop-color="#ffd166"/>
+        <stop offset="0.28" stop-color="#2b303a"/>
+        <stop offset="0.55" stop-color="#4e5968"/>
+        <stop offset="1" stop-color="#8b95a5"/>
+      </xvg:feGradientMap>
+    </filter>
+
+    <filter id="href_ramp" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:fePaving seed="17" layout="herringbone" mode="height" elementSize="44 22" jointWidth="3" bevelWidth="6"
+        bevelProfile="circleOut" heightVariation="0.2" xvg:outputMode="height" result="tiles"/>
+      <xvg:feGradientMap in="tiles" href="#terracotta_ramp"/>
+    </filter>
+
+    <filter id="luminance_recolour" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feGradientMap in="SourceGraphic" channel="luminance" colormap="cmap:magma"/>
+    </filter>
+
+    <filter id="contour_repeat" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feFractalNoise seed="5" type="fractalNoise" baseFrequency="0.012" numOctaves="3" normalise="true"
+        xvg:outputMode="height" result="elev"/>
+      <xvg:feGradientMap in="elev" repeat="6" offset="0.1" spreadMethod="repeat" colormap="cmap:icefire"/>
+    </filter>
+
+    <filter id="contour_reflect" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feCellular seed="14" mode="f1" cellSize="55" xvg:outputMode="height" result="cells"/>
+      <xvg:feGradientMap in="cells" repeat="4" spreadMethod="reflect" reverse="true" href="#terracotta_ramp"/>
+    </filter>
+
+    <filter id="alpha_ramp" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feGradientMap in="SourceGraphic" channel="A" alphaMode="ramp">
+        <stop offset="0" stop-color="#1b263b" stop-opacity="0.15"/>
+        <stop offset="0.25" stop-color="#415a77" stop-opacity="0.75"/>
+        <stop offset="0.6" stop-color="#00b4d8" stop-opacity="1"/>
+        <stop offset="1" stop-color="#fefae0" stop-opacity="0.9"/>
+      </xvg:feGradientMap>
+    </filter>
+
+    <filter id="gradient_strip" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <feImage href="#custom_strip" x="0" y="0" width="220" height="20" preserveAspectRatio="none" result="strip"/>
+      <xvg:feFractalNoise seed="21" type="ridged" baseFrequency="0.018" numOctaves="4" normalise="true"
+        xvg:outputMode="height" result="ridges"/>
+      <xvg:feGradientMap in="ridges" gradient="strip"/>
+    </filter>
+
+    <filter id="interp_srgb" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feGradientMap in="SourceGraphic" channel="R" href="#blue_yellow_ramp"/>
+    </filter>
+
+    <filter id="interp_linear" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="linearRGB">
+      <xvg:feGradientMap in="SourceGraphic" channel="R" href="#blue_yellow_ramp"/>
+    </filter>
+
+    <filter id="interp_oklab" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feGradientMap in="SourceGraphic" channel="R" interpolation="oklab" href="#blue_yellow_ramp"/>
+    </filter>
+
+    <filter id="interp_oklch" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feGradientMap in="SourceGraphic" channel="R" interpolation="oklch" hueMethod="longer"
+        href="#blue_yellow_ramp"/>
+    </filter>
+  </defs>
+
+  <rect width="100%" height="100%" fill="#262a30"/>
+
+  <g transform="translate(20 20)"><rect width="220" height="220" filter="url(#terrain)"/></g>
+  <g transform="translate(260 20)"><rect width="220" height="220" filter="url(#cellular_cracks)"/></g>
+  <g transform="translate(500 20)"><rect width="220" height="220" filter="url(#href_ramp)"/></g>
+  <g transform="translate(740 20)">
+    <g filter="url(#luminance_recolour)">
+      <rect width="220" height="220" fill="url(#swatch_grad)"/>
+      <circle cx="110" cy="110" r="68" fill="#d0d8e0" fill-opacity="0.7"/>
+      <circle cx="80" cy="85" r="28" fill="#182030"/>
+    </g>
+  </g>
+
+  <g transform="translate(20 260)"><rect width="220" height="220" filter="url(#contour_repeat)"/></g>
+  <g transform="translate(260 260)"><rect width="220" height="220" filter="url(#contour_reflect)"/></g>
+  <g transform="translate(500 260)">
+    <rect width="220" height="220" fill="#181c22"/>
+    <circle cx="110" cy="110" r="95" fill="url(#alpha_disc)" filter="url(#alpha_ramp)"/>
+  </g>
+  <g transform="translate(740 260)"><rect width="220" height="220" filter="url(#gradient_strip)"/></g>
+
+  <g transform="translate(20 500)">
+    <rect width="220" height="220" fill="url(#linear_ramp_src)" filter="url(#interp_srgb)"/>
+  </g>
+  <g transform="translate(260 500)">
+    <rect width="220" height="220" fill="url(#linear_ramp_src)" filter="url(#interp_linear)"/>
+  </g>
+  <g transform="translate(500 500)">
+    <rect width="220" height="220" fill="url(#linear_ramp_src)" filter="url(#interp_oklab)"/>
+  </g>
+  <g transform="translate(740 500)">
+    <rect width="220" height="220" fill="url(#linear_ramp_src)" filter="url(#interp_oklch)"/>
+  </g>
+</svg>

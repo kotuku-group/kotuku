@@ -38,6 +38,7 @@ class objCompositeFX;
 class objConvolveFX;
 class objDisplacementFX;
 class objFloodFX;
+class objGradientMapFX;
 class objLightingFX;
 class objMergeFX;
 class objMorphologyFX;
@@ -788,6 +789,15 @@ enum class CDM : int {
    NIL = 0,
    AUTO = 0,
    MANUAL = 1,
+};
+
+// Alpha combination modes for GradientMapFX.
+
+enum class GMA : int {
+   NIL = 0,
+   MULTIPLY = 0,
+   INPUT = 1,
+   RAMP = 2,
 };
 
 // Arrangement styles for PavingFX.
@@ -3684,6 +3694,170 @@ class objFloodFX : public objFilterEffect {
    inline ERR setOpacity(const double Value) noexcept {
       auto field = &this->Class->Dictionary[19];
       return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+};
+
+// GradientMapFX class definition
+
+#define VER_GRADIENTMAPFX (1.000000)
+
+class objGradientMapFX : public objFilterEffect {
+   public:
+   static constexpr CLASSID CLASS_ID = CLASSID::GRADIENTMAPFX;
+   static constexpr CSTRING CLASS_NAME = "GradientMapFX";
+
+   using create = kt::Create<objGradientMapFX>;
+   objGradientMapFX(objMetaClass *pClass, OBJECTID pUID) noexcept : objFilterEffect(pClass, pUID) {}
+
+   // Action stubs
+
+   inline ERR draw() noexcept { return Action(AC::Draw, this, nullptr); }
+   inline ERR drawArea(int X, int Y, int Width, int Height) noexcept {
+      struct acDraw args = { X, Y, Width, Height };
+      return Action(AC::Draw, this, &args);
+   }
+   inline ERR init() noexcept { return InitObject(this); }
+
+   // Customised field getting
+
+   inline ERR getStops(std::span<GradientStop> &Value) noexcept {
+      auto ktv = (kt::vector<GradientStop> *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 32);
+      Value = std::span<GradientStop>(ktv->data(), ktv->size());
+      return ERR::Okay;
+   }
+
+   inline ERR getChannel(MCH &Value) noexcept {
+      Value = *((MCH *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 88));
+      return ERR::Okay;
+   }
+
+   inline ERR getSpreadMethod(VSPREAD &Value) noexcept {
+      Value = *((VSPREAD *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 92));
+      return ERR::Okay;
+   }
+
+   inline ERR getAlphaMode(GMA &Value) noexcept {
+      Value = *((GMA *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 96));
+      return ERR::Okay;
+   }
+
+   inline ERR getInterpolation(GCI &Value) noexcept {
+      Value = *((GCI *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 100));
+      return ERR::Okay;
+   }
+
+   inline ERR getHueMethod(GHM &Value) noexcept {
+      Value = *((GHM *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 104));
+      return ERR::Okay;
+   }
+
+   inline ERR getGradient(objFilterEffect * &Value) noexcept {
+      auto field = &this->Class->Dictionary[21];
+      return field->GetValue(this, &Value);
+   }
+
+   inline ERR getColourMap(std::string_view &Value) noexcept {
+      Value = *((std::string *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 0));
+      return ERR::Okay;
+   }
+
+   inline ERR getInputMin(double &Value) noexcept {
+      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 56));
+      return ERR::Okay;
+   }
+
+   inline ERR getInputMax(double &Value) noexcept {
+      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 64));
+      return ERR::Okay;
+   }
+
+   inline ERR getRepeat(double &Value) noexcept {
+      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 72));
+      return ERR::Okay;
+   }
+
+   inline ERR getOffset(double &Value) noexcept {
+      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 80));
+      return ERR::Okay;
+   }
+
+   inline ERR getReverse(int &Value) noexcept {
+      Value = *((int *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 108));
+      return ERR::Okay;
+   }
+
+   inline ERR getXMLDef(std::string &Value) noexcept {
+      auto field = &this->Class->Dictionary[5];
+      return field->GetValue(this, &Value);
+   }
+
+
+   // Customised field setting
+
+   inline ERR setStops(const std::span<const GradientStop> Value) noexcept {
+      auto field = &this->Class->Dictionary[30];
+      return field->WriteValue(this, field, 0x00001310, &Value);
+   }
+
+   inline ERR setChannel(const MCH Value) noexcept {
+      auto field = &this->Class->Dictionary[27];
+      return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
+   inline ERR setSpreadMethod(const VSPREAD Value) noexcept {
+      auto field = &this->Class->Dictionary[26];
+      return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
+   inline ERR setAlphaMode(const GMA Value) noexcept {
+      auto field = &this->Class->Dictionary[18];
+      return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
+   inline ERR setInterpolation(const GCI Value) noexcept {
+      auto field = &this->Class->Dictionary[28];
+      return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
+   inline ERR setHueMethod(const GHM Value) noexcept {
+      auto field = &this->Class->Dictionary[25];
+      return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
+   inline ERR setGradient(objFilterEffect * Value) noexcept {
+      auto field = &this->Class->Dictionary[21];
+      return field->WriteValue(this, field, 0x08100309, Value);
+   }
+
+   inline ERR setColourMap(const std::string_view &Value) noexcept {
+      auto field = &this->Class->Dictionary[22];
+      return field->WriteValue(this, field, 0x00804300, &Value);
+   }
+
+   inline ERR setInputMin(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[19];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setInputMax(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[23];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setRepeat(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[24];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setOffset(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[29];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setReverse(const int Value) noexcept {
+      auto field = &this->Class->Dictionary[20];
+      return field->WriteValue(this, field, FD_INT, &Value);
    }
 
 };

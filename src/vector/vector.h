@@ -83,7 +83,7 @@ extern OBJECTPTR clVectorImage, clVectorPattern, clVector;
 extern OBJECTPTR clVectorSpiral, clVectorShape, clVectorTransition, clImageFX, clSourceFX, clWaveFunctionFX;
 extern OBJECTPTR clBlurFX, clColourFX, clCompositeFX, clConvolveFX, clFilterEffect, clDisplacementFX;
 extern OBJECTPTR clFloodFX, clMergeFX, clMorphologyFX, clOffsetFX, clTurbulenceFX, clRemapFX, clLightingFX, clTileFX;
-extern OBJECTPTR clCellularFX, clPavingFX;
+extern OBJECTPTR clCellularFX, clPavingFX, clGradientMapFX;
 extern OBJECTPTR glVectorModule;
 
 typedef agg::pod_auto_array<agg::rgba8, 256> GRADIENT_TABLE;
@@ -1209,6 +1209,7 @@ extern ERR init_filter(void);
 extern ERR init_filtereffect(void);
 extern ERR init_floodfx(void);
 extern ERR init_gradient(void);
+extern ERR init_gradientmapfx(void);
 extern ERR init_image(void);
 extern ERR init_imagefx(void);
 extern ERR init_lightingfx(void);

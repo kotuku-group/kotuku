@@ -2957,6 +2957,204 @@ ERR svgState::parse_fe_paving(objVectorFilter *Filter, XTag &Tag) noexcept
 }
 
 //********************************************************************************************************************
+// Resolves an SVG href / xlink:href on <xvg:feGradientMap> to a stop-based gradient declaration (or url(#cmap:...))
+// and copies its resolved stops or colourmap into the effect at parse time.  Follows gradient href inheritance chains
+// with cycle protection and active SVG parameter scopes.
+
+bool svgState::resolve_gradient_map_href(const std::string &Value, objGradientMapFX *Effect, kt::Log &Log) noexcept
+{
+   if (Value.starts_with("url(#cmap:")) {
+      const auto end = Value.find(')');
+      if (end != std::string::npos) {
+         const auto cmap = Value.substr(5, end - 5);
+         if (Effect->setColourMap(cmap) IS ERR::Okay) return true;
+      }
+      Log.warning("Invalid colourmap reference '%s' on xvg:feGradientMap.", Value.c_str());
+      return false;
+   }
+
+   auto other = find_href_tag(Self, Value);
+   if (not other) {
+      Log.warning("Gradient reference '%s' not found on xvg:feGradientMap.", Value.c_str());
+      return false;
+   }
+
+   const auto tag = svg_tag_hash(*other);
+   if ((tag != SVF_linearGradient) and (tag != SVF_radialGradient) and (tag != SVF_conicGradient) and
+       (tag != SVF_diamondGradient) and (tag != SVF_contourGradient) and (tag != SVF_distalGradient)) {
+      Log.warning("Gradient reference '%s' does not target a stop-based gradient element.", Value.c_str());
+      return false;
+   }
+
+   if (std::ranges::find(m_gradient_refs, other) != m_gradient_refs.end()) {
+      Log.warning("Cyclic gradient reference '%s' on xvg:feGradientMap.", Value.c_str());
+      return false;
+   }
+
+   m_gradient_refs.push_back(other);
+   auto restore_refs = deferred_call([this] { m_gradient_refs.pop_back(); });
+   std::optional<ParamScope> paint_scope;
+   if (m_param_scope) paint_scope = param_values_only(*m_param_scope);
+   ParamGuard param_guard(Self, *other, paint_scope ? &*paint_scope : nullptr);
+
+   if (other->hasChildTags()) {
+      auto stops = process_gradient_stops(*other);
+      if (stops.size() >= 2) {
+         if (Effect->setStops(stops) IS ERR::Okay) return true;
+         Log.warning("Invalid gradient stops in reference '%s' on xvg:feGradientMap.", Value.c_str());
+         return false;
+      }
+   }
+
+   std::string next_href;
+   for (int a = 1; a < std::ssize(other->Attribs); a++) {
+      const auto &val = other->Attribs[a].Value;
+      if (val.empty()) continue;
+      const auto hash = strhash(other->Attribs[a].Name);
+      if (hash IS SVF_href) { next_href = val; break; }
+      else if ((hash IS SVF_xlink_href) and next_href.empty()) next_href = val;
+   }
+
+   if (not next_href.empty()) return resolve_gradient_map_href(next_href, Effect, Log);
+
+   Log.warning("Gradient reference '%s' defines no colour stops.", Value.c_str());
+   return false;
+}
+
+//********************************************************************************************************************
+// <xvg:feGradientMap> maps a scalar field or an RGBA8 image channel through a colour ramp.  Class attributes are
+// unprefixed; invalid values are reported and leave the field's default in place.
+
+ERR svgState::parse_fe_gradient_map(objVectorFilter *Filter, XTag &Tag) noexcept
+{
+   kt::Log log(__FUNCTION__);
+   objGradientMapFX *fx;
+
+   if (NewObject(CLASSID::GRADIENTMAPFX, &fx) != ERR::Okay) return ERR::NewObject;
+   SetOwner(fx, Filter);
+
+   auto set_number = [&](std::string_view Value, auto Setter) {
+      const auto number = kt::font_traits::parse_number(Value);
+      return number and ((fx->*Setter)(*number) IS ERR::Okay);
+   };
+
+   // SVG 2 href takes precedence over xlink:href when both are present.
+   bool has_href = false;
+   for (int a = 1; a < std::ssize(Tag.Attribs); a++) {
+      if ((not Tag.Attribs[a].Value.empty()) and (strhash(Tag.Attribs[a].Name) IS SVF_href)) {
+         has_href = true;
+         break;
+      }
+   }
+
+   std::string result_name;
+   for (int a = 1; a < std::ssize(Tag.Attribs); a++) {
+      auto &val = Tag.Attribs[a].Value;
+      if (val.empty()) continue;
+
+      bool valid = true;
+      switch (strhash(Tag.Attribs[a].Name)) {
+         case SVF_in: parse_input_source(Self, fx, val); break;
+
+         case SVF_channel:
+            if (auto channel = read_map_channel(val)) fx->setChannel(*channel);
+            else valid = false;
+            break;
+
+         case SVF_colormap: valid = (fx->setColourMap(val) IS ERR::Okay); break;
+
+         case SVF_gradient: {
+            const auto input = Self->Effects.find(val);
+            valid = (input != Self->Effects.end()) and (fx->setGradient(input->second) IS ERR::Okay);
+            break;
+         }
+
+         case SVF_href:
+            resolve_gradient_map_href(val, fx, log);
+            break;
+
+         case SVF_xlink_href:
+            if (not has_href) resolve_gradient_map_href(val, fx, log);
+            break;
+
+         case SVF_inputMin: valid = set_number(val, &objGradientMapFX::setInputMin); break;
+         case SVF_inputMax: valid = set_number(val, &objGradientMapFX::setInputMax); break;
+         case SVF_repeat:   valid = set_number(val, &objGradientMapFX::setRepeat); break;
+         case SVF_offset:   valid = set_number(val, &objGradientMapFX::setOffset); break;
+
+         case SVF_reverse: {
+            const auto text = kt::font_traits::trim(std::string_view(val));
+            if (iequals("true", text)) fx->setReverse(true);
+            else if (iequals("false", text)) fx->setReverse(false);
+            else valid = false;
+            break;
+         }
+
+         case SVF_spreadMethod: {
+            const auto text = kt::font_traits::trim(std::string_view(val));
+            if (iequals("pad", text) or iequals("clamp", text)) fx->setSpreadMethod(VSPREAD::PAD);
+            else if (iequals("repeat", text)) fx->setSpreadMethod(VSPREAD::REPEAT);
+            else if (iequals("reflect", text) or iequals("mirror", text)) fx->setSpreadMethod(VSPREAD::REFLECT);
+            else valid = false;
+            break;
+         }
+
+         case SVF_alphaMode: {
+            const auto text = kt::font_traits::trim(std::string_view(val));
+            if (iequals("multiply", text)) fx->setAlphaMode(GMA::MULTIPLY);
+            else if (iequals("input", text)) fx->setAlphaMode(GMA::INPUT);
+            else if (iequals("ramp", text)) fx->setAlphaMode(GMA::RAMP);
+            else valid = false;
+            break;
+         }
+
+         case SVF_interpolation: {
+            const auto text = kt::font_traits::trim(std::string_view(val));
+            if (iequals("default", text)) fx->setInterpolation(GCI::DEFAULT);
+            else if (iequals("oklab", text)) fx->setInterpolation(GCI::OKLAB);
+            else if (iequals("oklch", text)) fx->setInterpolation(GCI::OKLCH);
+            else valid = false;
+            break;
+         }
+
+         case SVF_hueMethod: {
+            const auto text = kt::font_traits::trim(std::string_view(val));
+            if (iequals("shorter", text)) fx->setHueMethod(GHM::SHORTER);
+            else if (iequals("longer", text)) fx->setHueMethod(GHM::LONGER);
+            else if (iequals("increasing", text)) fx->setHueMethod(GHM::INCREASING);
+            else if (iequals("decreasing", text)) fx->setHueMethod(GHM::DECREASING);
+            else valid = false;
+            break;
+         }
+
+         case SVF_x:      fx->setX(SVGUnit(val)); break;
+         case SVF_y:      fx->setY(SVGUnit(val)); break;
+         case SVF_width:  fx->setWidth(SVGUnit(val)); break;
+         case SVF_height: fx->setHeight(SVGUnit(val)); break;
+         case SVF_result: result_name = val; break;
+      }
+
+      if (not valid) log.warning("Invalid %s '%s' on %s.", Tag.Attribs[a].Name.c_str(), val.c_str(), Tag.name());
+   }
+
+   apply_primitive_colour_space(fx, Tag);
+   if (!fx->init()) {
+      if (!result_name.empty()) parse_result(Self, fx, result_name);
+
+      if (Tag.hasChildTags()) {
+         auto stops = process_gradient_stops(Tag);
+         if (stops.size() >= 2) fx->setStops(stops);
+      }
+
+      return ERR::Okay;
+   }
+   else {
+      FreeResource(fx);
+      return ERR::Init;
+   }
+}
+
+//********************************************************************************************************************
 
 ERR svgState::parse_fe_wavefunction(objVectorFilter *Filter, XTag &Tag) noexcept
 {
@@ -3932,6 +4130,14 @@ void svgState::proc_filter(XTag &Tag) noexcept
                case SVF_kotuku_fePaving:
                   if ((child.NamespaceID IS glKotukuNamespace) or (child.NamespaceID IS glKotukuSVGNamespace)) {
                      parse_fe_paving(filter, child);
+                     break;
+                  }
+                  log.warning("Filter element '%s' not recognised.", child.name());
+                  break;
+
+               case SVF_kotuku_feGradientMap:
+                  if ((child.NamespaceID IS glKotukuNamespace) or (child.NamespaceID IS glKotukuSVGNamespace)) {
+                     parse_fe_gradient_map(filter, child);
                      break;
                   }
                   log.warning("Filter element '%s' not recognised.", child.name());
