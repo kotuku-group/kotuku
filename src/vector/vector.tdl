@@ -531,7 +531,8 @@ struct KeyValue;
     'FlushMatrix',
     'TracePath',
     'SetFontHinting',
-    'GetFontFeatures')
+    'GetFontFeatures',
+    'GetFilter')
 
   c_insert([[
 

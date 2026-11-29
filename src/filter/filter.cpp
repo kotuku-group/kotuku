@@ -772,8 +772,8 @@ static ERR render_to_filter(extFilterEffect *Self, objBitmap *Bitmap, ARF Aspect
          TClipRectangle<double> dest { 0, 0, double(width), double(height) };
          forward.transform(&dest.left, &dest.top);
          forward.transform(&dest.right, &dest.bottom);
-         const auto &lut = Self->Filter->Render->Services->get_filter(SampleMethod, img_transform, 0);
-         render_bilinear_upscale(*Bitmap, *Self->Target, img_transform, lut, dest, Crop);
+         auto lut = (const agg::image_filter_lut *)vec::GetFilter(SampleMethod, img_transform.sx, img_transform.sy, 0);
+         render_bilinear_upscale(*Bitmap, *Self->Target, img_transform, *lut, dest, Crop);
          return ERR::Okay;
       }
 
@@ -831,9 +831,9 @@ static ERR render_to_filter(extFilterEffect *Self, objBitmap *Bitmap, ARF Aspect
          render(spangen);
       }
       else {
-         const auto &ifilter = Self->Filter->Render->Services->get_filter(SampleMethod, img_transform, 0);
+         auto ifilter = (const agg::image_filter_lut *)vec::GetFilter(SampleMethod, img_transform.sx, img_transform.sy, 0);
          agg::span_image_filter_rgba<decltype(source), agg::span_interpolator_linear<>>
-            spangen(source, interpolator, ifilter, false);
+            spangen(source, interpolator, *ifilter, false);
          render(spangen);
       }
    }
@@ -1121,16 +1121,17 @@ static ERR render_scalar_to_filter(extFilterEffect *Effect, int Width, int Heigh
 
    TClipRectangle<double> bounds { 0, 0, double(Width), double(Height) };
    if (not transform_filter_region(bounds, forward)) return ERR::OutOfRange;
+
    const auto &clip = layout.Valid;
-   const int left = int(std::clamp(std::floor(bounds.left), double(clip.left), double(clip.right)));
-   const int right = int(std::clamp(std::ceil(bounds.right), double(clip.left), double(clip.right)));
-   const int top = int(std::clamp(std::floor(bounds.top), double(clip.top), double(clip.bottom)));
+   const int left   = int(std::clamp(std::floor(bounds.left), double(clip.left), double(clip.right)));
+   const int right  = int(std::clamp(std::ceil(bounds.right), double(clip.left), double(clip.right)));
+   const int top    = int(std::clamp(std::floor(bounds.top), double(clip.top), double(clip.bottom)));
    const int bottom = int(std::clamp(std::ceil(bounds.bottom), double(clip.top), double(clip.bottom)));
 
-   const bool nearest = Method IS VSM::NEIGHBOUR;
+   const bool nearest  = Method IS VSM::NEIGHBOUR;
    const bool bilinear = (Method IS VSM::BILINEAR) or (Method IS VSM::AUTO);
-   const auto services = Effect->Filter->Render->Services;
-   const auto kernel = (nearest or bilinear) ? nullptr : &services->get_filter(Method, inverse, 0);
+   auto kernel = (nearest or bilinear) ? (agg::image_filter_lut *)nullptr : (agg::image_filter_lut *)vec::GetFilter(Method, inverse.sx, inverse.sy, 0);
+
    auto tap = [&](int X, int Y) {
       return Tap(std::clamp(X, 0, Width - 1), std::clamp(Y, 0, Height - 1));
    };
@@ -1140,8 +1141,11 @@ static ERR render_scalar_to_filter(extFilterEffect *Effect, int Width, int Heigh
       for (int x = left; x < right; x++) {
          double sx, sy;
          map_filter_pixel_centre(inverse, x, y, sx, sy);
+
          // Pixels outside the image (including letterboxing) retain the surface's invalid sample.
+
          if (not ((sx >= 0) and (sx < Width) and (sy >= 0) and (sy < Height))) continue;
+
          if (nearest) {
             row[x] = float(tap(int(sx), int(sy)));
             continue;
@@ -1151,23 +1155,27 @@ static ERR render_scalar_to_filter(extFilterEffect *Effect, int Width, int Heigh
          sy -= 0.5;
          const int ix = int(std::floor(sx)), iy = int(std::floor(sy));
          const double fx = sx - ix, fy = sy - iy;
+
          if (bilinear) {
             if ((fx IS 0.0) and (fy IS 0.0)) {
                row[x] = float(tap(ix, iy));
                continue;
             }
+
             const double a = std::lerp(tap(ix, iy), tap(ix + 1, iy), fx);
             const double b = std::lerp(tap(ix, iy + 1), tap(ix + 1, iy + 1), fx);
             row[x] = float(std::lerp(a, b, fy));
          }
          else {
             // Use the image kernel weights, accumulating the height itself without integer rounding.
+
             const auto weights = kernel->weight_array();
             const int start = kernel->start(), diameter = kernel->diameter();
             constexpr int subpixel_scale = agg::image_subpixel_scale;
             const int phase_x = agg::image_subpixel_mask - int(fx * subpixel_scale);
             const int phase_y = agg::image_subpixel_mask - int(fy * subpixel_scale);
             double height = 0;
+
             for (int ky = 0; ky < diameter; ky++) {
                const double wy = weights[phase_y + ky * subpixel_scale];
                for (int kx = 0; kx < diameter; kx++) {
@@ -1175,11 +1183,13 @@ static ERR render_scalar_to_filter(extFilterEffect *Effect, int Width, int Heigh
                   height += wx * wy * tap(ix + start + kx, iy + start + ky);
                }
             }
+
             constexpr double scale = agg::image_filter_scale;
             row[x] = float(std::clamp(height / (scale * scale), 0.0, Maximum));
          }
       }
    }
+
    return ERR::Okay;
 }
 
@@ -1214,18 +1224,22 @@ static ERR filter_input_error(const extFilterEffect *Effect, filter_input_role R
    CSTRING Reason, OBJECTID Producer = 0)
 {
    kt::Log log("FilterPlan");
+
    const auto class_name = Effect->Class->ClassName.c_str();
+
    if (Role IS filter_input_role::NAMED) {
       log.warning("%s #%d %s: %s (producer #%d).", class_name, Effect->UID,
          Effect->FilterExtension->Inputs[Slot].Name, Reason, Producer);
       return Error;
    }
+
    if ((Role IS filter_input_role::MERGE) or (Role IS filter_input_role::PARAMETER)) {
       const auto field = (Role IS filter_input_role::MERGE) ? "SourceList" : "Parameter";
       log.warning("%s #%d %s[%zu]: %s (producer #%d).", class_name, Effect->UID, field, Slot, Reason, Producer);
    }
    else log.warning("%s #%d %s: %s (producer #%d).", class_name, Effect->UID,
       (Role IS filter_input_role::MIX) ? "Mix" : "Input", Reason, Producer);
+
    return Error;
 }
 

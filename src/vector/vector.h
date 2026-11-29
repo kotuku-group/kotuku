@@ -745,8 +745,6 @@ struct vector_render_services {
    void (*calc_local_boundary)(extVector *, TClipRectangle<double> &);
    void (*calc_full_boundary)(extVector *, TClipRectangle<double> &, bool IncludeSiblings, bool IncludeTransforms,
       bool IncludeStrokes);
-   void (*gen_vector_path)(extVector *);
-   const agg::image_filter_lut & (*get_filter)(VSM, agg::trans_affine &, double Kernel);
 };
 
 struct filter_render_request {
@@ -1271,7 +1269,6 @@ extern bool valid_path_commands(std::span<const PathCommand>);
 extern ERR scene_input_events(const InputEvent *, int);
 extern void send_feedback(extVector *, FM, OBJECTPTR = nullptr);
 extern void apply_focus(extVectorScene *, extVector *);
-extern const agg::image_filter_lut & get_filter(VSM, agg::trans_affine &, double Kernel = 0);
 
 extern void render_scene_from_viewport(extVectorScene *, objBitmap *, objVectorViewport *);
 

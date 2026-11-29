@@ -4649,6 +4649,7 @@ struct VectorBase {
    ERR (*_TracePath)(APTR Path, FUNCTION *Callback, double Scale);
    ERR (*_SetFontHinting)(const std::string_view &Family, int Hint);
    ERR (*_GetFontFeatures)(APTR Handle, std::string *Result);
+   APTR (*_GetFilter)(VSM Method, double SX, double SY, double Kernel);
 #endif // KOTUKU_STATIC
 };
 
@@ -4691,6 +4692,7 @@ inline ERR FlushMatrix(struct VectorMatrix *Matrix) { return VectorBase->_FlushM
 inline ERR TracePath(APTR Path, FUNCTION *Callback, double Scale) { return VectorBase->_TracePath(Path,Callback,Scale); }
 inline ERR SetFontHinting(const std::string_view &Family, int Hint) { return VectorBase->_SetFontHinting(Family,Hint); }
 inline ERR GetFontFeatures(APTR Handle, std::string *Result) { return VectorBase->_GetFontFeatures(Handle,Result); }
+inline APTR GetFilter(VSM Method, double SX, double SY, double Kernel) { return VectorBase->_GetFilter(Method,SX,SY,Kernel); }
 } // namespace
 #else
 namespace vec {
@@ -4730,6 +4732,7 @@ extern ERR FlushMatrix(struct VectorMatrix *Matrix);
 extern ERR TracePath(APTR Path, FUNCTION *Callback, double Scale);
 extern ERR SetFontHinting(const std::string_view &Family, int Hint);
 extern ERR GetFontFeatures(APTR Handle, std::string *Result);
+extern APTR GetFilter(VSM Method, double SX, double SY, double Kernel);
 } // namespace
 #endif // KOTUKU_STATIC
 
