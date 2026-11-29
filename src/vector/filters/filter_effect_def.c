@@ -61,11 +61,13 @@ static ERR FILTEREFFECT_Free(extFilterEffect *Self) {
 
 static const struct ActionArray clFilterEffectActions[] = {
    { AC::Free, FILTEREFFECT_Free },
+   { AC::GetKey, FILTEREFFECT_GetKey },
    { AC::Init, FILTEREFFECT_Init },
    { AC::MoveToBack, FILTEREFFECT_MoveToBack },
    { AC::MoveToFront, FILTEREFFECT_MoveToFront },
    { AC::New, FILTEREFFECT_New },
    { AC::NewOwner, FILTEREFFECT_NewOwner },
+   { AC::SetKey, FILTEREFFECT_SetKey },
    { AC::NIL, nullptr }
 };
 

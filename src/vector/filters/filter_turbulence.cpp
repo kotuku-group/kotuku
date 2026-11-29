@@ -14,8 +14,9 @@ The effect implements the SVG `feTurbulence` primitive.  Kōtuku extends it with
 (#Persistence, #Lacunarity and #Normalise), the mapping of the result (#Amplitude and #Offset), the noise domain
 (#OriginX, #OriginY and #Angle), seamless repetition (#PeriodX and #PeriodY), animation (#Phase and #PhasePeriod),
 colour ramps (#ColourMap and #Stops) and two further #Type functions, `BILLOW` and `RIDGED`.  Each extension field
-defaults to the value that reproduces SVG output exactly.  The #Compliance field declares whether the extensions are
-permitted.
+defaults to the value that reproduces SVG output exactly.  #Persistence and #Phase can also be varied per pixel through
+parameter maps configured with @FilterEffect.SetKey() or `xvg:param` child elements.  The #Compliance field declares
+whether the extensions are permitted.
 
 The following order is used for applying the pseudo random numbers.  An initial seed value is computed based on
 #Seed.  Then the implementation computes the lattice points for R, then continues getting additional pseudo random
@@ -23,15 +24,6 @@ numbers relative to the last generated pseudo random number and computes the lat
 and A.
 
 -END-
-
-TODO: Support ParameterMaps (a filter input that varies a field per sample) for Persistence, Amplitude, Offset and
-Phase, once a binding facility shared by the filter classes has been designed (CellularFX has the same TODO).  Draw
-fixes these values once per draw: noise_sum() takes Persistence as its octave ratio, the mapping holds Amplitude,
-Offset and the Normalise total derived from Persistence, and Phase is reduced by PhasePeriod and range-checked before
-a zero phase is dispatched to noise2().  They must become per-sample arguments.  A Phase map must force the
-animated noise3() path, which accepts a per-pixel phase at no extra cost, and the OutOfRange check must use the
-largest phase that the map can supply in the drawn area.  A mapped field counts as an extension under Compliance,
-and the mapping's Extended flag must be set whenever Amplitude or Offset is mapped.
 
 *********************************************************************************************************************/
 
@@ -83,6 +75,18 @@ struct turbulence_mapping {
    }
 };
 
+enum turbulence_param : uint16_t {
+   TURB_PARAM_PERSISTENCE, TURB_PARAM_PHASE
+};
+
+static constexpr std::array glTurbulenceParams {
+   filter_param_desc { "Persistence", "persistence", TURB_PARAM_PERSISTENCE,
+      filter_param_kind::DOUBLE, filter_param_cadence::PIXEL, 0.0, 1.0 },
+   filter_param_desc { "Phase", "phase", TURB_PARAM_PHASE,
+      filter_param_kind::DOUBLE, filter_param_cadence::PIXEL,
+      -std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity() }
+};
+
 class extTurbulenceFX : public extFilterEffect {
    public:
    static constexpr CLASSID CLASS_ID = CLASSID::TURBULENCEFX;
@@ -110,7 +114,17 @@ class extTurbulenceFX : public extFilterEffect {
    int    PeriodY = 0;
    int    PhasePeriod = 0;
    double Phase = 0;
+   filter_effect_extension Extension = {
+      {}, filter_surface_format::RGBA8, nullptr, glTurbulenceParams, &params_active
+   };
    std::unique_ptr<GradientColours> Colours;
+
+   static bool params_active(const extFilterEffect *Effect) {
+      const auto self = (const extTurbulenceFX *)Effect;
+      if (self->Compliance IS FXC::NONE) return true;
+      if ((self->Compliance IS FXC::SVG1) or (self->Compliance IS FXC::SVG2)) return false;
+      return (not self->Filter) or (not self->Filter->Scene) or (self->Filter->Scene->Compliance IS VSC::NONE);
+   }
    objBitmap *Bitmap = nullptr;
    double Gradient[GSIZE][LSIZE][GSUBSIZE];
    int    Lattice[LSIZE];
@@ -238,13 +252,14 @@ class extTurbulenceFX : public extFilterEffect {
    template <bool Periodic = false, bool Animated = false>
    double noise_sum(uint8_t Channel, double X, double Y, double FrequencyX, double FrequencyY,
       int StitchWidth, int StitchHeight, int WrapX, int WrapY, int PeriodX = 0, int PeriodY = 0, double Z = 0,
-      int ZPeriod = 0) const {
+      int ZPeriod = 0, double OctavePersistence = -1.0) const {
       double sum = 0.0;
       double vx = X * FrequencyX;
       double vy = Y * FrequencyY;
       double vz = Z;
       double ratio = 1.0;
       double weight = 1.0; // RIDGED weights each octave by the one before it
+      const double octave_persistence = (OctavePersistence >= 0.0) ? OctavePersistence : Persistence;
       // Draw rejects a stitched or periodic stack of several octaves with a fractional lacunarity.
       const int stitch_lacunarity = int(Lacunarity);
       for (int n=0; n < Octaves; n++) {
@@ -271,7 +286,7 @@ class extTurbulenceFX : public extFilterEffect {
          }
          vx *= Lacunarity;
          vy *= Lacunarity;
-         ratio *= Persistence;
+         ratio *= octave_persistence;
          if (Stitch) {
             // Equivalent to the SVG update '2 * Wrap - PerlinN' when the lacunarity is 2.
             StitchWidth *= stitch_lacunarity;
@@ -318,6 +333,7 @@ class extTurbulenceFX : public extFilterEffect {
 
    extTurbulenceFX(objMetaClass *ClassPtr, OBJECTID ObjectID) noexcept : extFilterEffect(ClassPtr, ObjectID) {
       SourceType = VSF::NONE;
+      FilterExtension = &Extension;
    }
 };
 
@@ -504,7 +520,20 @@ static ERR TURBULENCEFX_Draw(extTurbulenceFX *Self, struct acDraw *Args)
       if (angle != 0) domain.rotate(-angle * agg::pi / 180.0);
    }
 
-   if (not scalar) {
+   const bool mapped = has_param_maps(Self);
+   filter_param_sampler persistence_map, phase_map;
+   if (mapped) {
+      if (auto error = prepare_param_sampler(Self, TURB_PARAM_PERSISTENCE, Self->Persistence, persistence_map);
+          error != ERR::Okay) return error;
+      if (auto error = prepare_param_sampler(Self, TURB_PARAM_PHASE, Self->Phase, phase_map);
+          error != ERR::Okay) return error;
+      Self->Dirty = true;
+   }
+
+   objBitmap *dest_bitmap = Self->Target;
+   const bool use_cache = (not scalar) and (not mapped);
+
+   if (use_cache) {
       if (not Self->Bitmap) {
          Self->Dirty = true;
          if (not (Self->Bitmap = objBitmap::create::local(fl::Name("turbulence_bmp"),
@@ -524,184 +553,219 @@ static ERR TURBULENCEFX_Draw(extTurbulenceFX *Self, struct acDraw *Args)
           (Self->CacheColourSpace != effect_colour_space(Self)) or
           (Self->CacheRegion.left != region.left) or (Self->CacheRegion.top != region.top) or
           (Self->CacheRegion.right != region.right) or (Self->CacheRegion.bottom != region.bottom)) Self->Dirty = true;
+
+      if (not Self->Dirty) return gfx::CopyArea(Self->Bitmap, Self->Target, BAF::NIL, 0, 0, width, height, 0, 0);
+      dest_bitmap = Self->Bitmap;
    }
 
-   if (scalar or Self->Dirty) {
-      const bool linear_rgb = effect_colour_space(Self) IS VCS::LINEAR_RGB;
-      double fx = Self->FX, fy = Self->FY;
-      int stitch_width = 0, stitch_height = 0, wrap_x = PerlinN, wrap_y = PerlinN;
-      if (Self->Stitch) {
-         // The tile origin is the primitive subregion's top-left and its period is its width and height,
-         // both in primitive units.  Neither depends on the processing bitmap's clip or origin.
-         auto stitch_frequency = [](double Frequency, double Size) {
-            if (Frequency IS 0) return Frequency;
-            const double low = std::floor(Size * Frequency) / Size;
-            const double high = std::ceil(Size * Frequency) / Size;
-            return ((low > 0) and (Frequency / low < high / Frequency)) ? low : high;
-         };
-         fx = stitch_frequency(fx, region_width);
-         fy = stitch_frequency(fy, region_height);
-      }
+   const bool linear_rgb = effect_colour_space(Self) IS VCS::LINEAR_RGB;
+   double fx = Self->FX, fy = Self->FY;
+   int stitch_width = 0, stitch_height = 0, wrap_x = PerlinN, wrap_y = PerlinN;
+   if (Self->Stitch) {
+      // The tile origin is the primitive subregion's top-left and its period is its width and height,
+      // both in primitive units.  Neither depends on the processing bitmap's clip or origin.
+      auto stitch_frequency = [](double Frequency, double Size) {
+         if (Frequency IS 0) return Frequency;
+         const double low = std::floor(Size * Frequency) / Size;
+         const double high = std::ceil(Size * Frequency) / Size;
+         return ((low > 0) and (Frequency / low < high / Frequency)) ? low : high;
+      };
+      fx = stitch_frequency(fx, region_width);
+      fy = stitch_frequency(fy, region_height);
+   }
 
-      const int octaves = std::max(Self->Octaves, 0);
-      const double lacunarity = Self->Lacunarity;
+   const int octaves = std::max(Self->Octaves, 0);
+   const double lacunarity = Self->Lacunarity;
 
-      // Leave room for PerlinN, the adjacent lattice point and the stitched subtraction.
+   // Leave room for PerlinN, the adjacent lattice point and the stitched subtraction.
 
-      constexpr double limit = std::numeric_limits<int>::max() / 4.0;
-      const double finest = std::pow(lacunarity, std::max(octaves - 1, 0));
-      const auto lattice_fits = [finest](double Extent, double Frequency) {
-         return Extent * std::abs(Frequency) * finest < limit;
+   constexpr double limit = std::numeric_limits<int>::max() / 4.0;
+   const double finest = std::pow(lacunarity, std::max(octaves - 1, 0));
+   const auto lattice_fits = [finest](double Extent, double Frequency) {
+      return Extent * std::abs(Frequency) * finest < limit;
+   };
+
+   // Measure the sampled area in domain coordinates.  Without a domain transform the corners give the same
+   // extents as the sample bounds.
+
+   double extent_x = 0, extent_y = 0;
+   for (auto [x, y] : { std::pair(samples.left, samples.top), std::pair(samples.right, samples.top),
+         std::pair(samples.left, samples.bottom), std::pair(samples.right, samples.bottom) }) {
+      if (has_domain) domain.transform(&x, &y);
+      extent_x = std::max(extent_x, std::abs(x));
+      extent_y = std::max(extent_y, std::abs(y));
+   }
+   if ((not lattice_fits(extent_x, fx)) or (not lattice_fits(extent_y, fy))) return ERR::OutOfRange;
+
+   const bool periodic = (Self->PeriodX > 0) or (Self->PeriodY > 0);
+   if ((double(Self->PeriodX) * finest >= limit) or (double(Self->PeriodY) * finest >= limit)) {
+      return ERR::OutOfRange;
+   }
+
+   // A phase period loops the z lattice exactly, so the phase can be reduced to a single loop.  The z = 0 layer is
+   // the 2-D noise, so a phase of zero takes the 2-D path.
+
+   const int phase_period = Self->PhasePeriod;
+   const double phase = phase_period ? std::fmod(Self->Phase, double(phase_period)) : Self->Phase;
+   const bool animated = phase != 0;
+   double max_abs_phase = std::abs(phase);
+   if (phase_map.Bound and (not phase_period)) {
+      double phase_min, phase_max;
+      param_range_bounds(Self, TURB_PARAM_PHASE, Self->Phase, phase_min, phase_max);
+      max_abs_phase = std::max(std::abs(phase_min), std::abs(phase_max));
+   }
+   if ((not (max_abs_phase * finest < limit)) or (double(phase_period) * finest >= limit)) return ERR::OutOfRange;
+
+   if (Self->Stitch) {
+      // The counters use the full authored tile and are scaled by the lacunarity even after the final sample.
+
+      const double growth = std::pow(lacunarity, octaves);
+      const auto prepare_axis = [growth](double Origin, double Size, double Frequency, int &Period, int &Wrap) {
+         const double period = std::trunc(Size * Frequency + 0.5);
+         const double wrap = std::trunc(Origin * Frequency + PerlinN + period);
+         if ((not (std::abs(period) * growth < limit)) or
+             (not (std::abs(wrap - PerlinN) * growth < limit))) return false;
+         Period = int(period);
+         Wrap = int(wrap);
+         return true;
       };
 
-      // Measure the sampled area in domain coordinates.  Without a domain transform the corners give the same
-      // extents as the sample bounds.
+      // Stitching requires an unrotated domain, so the tile origin is the subregion relative to the origin.
 
-      double extent_x = 0, extent_y = 0;
-      for (auto [x, y] : { std::pair(samples.left, samples.top), std::pair(samples.right, samples.top),
-            std::pair(samples.left, samples.bottom), std::pair(samples.right, samples.bottom) }) {
-         if (has_domain) domain.transform(&x, &y);
-         extent_x = std::max(extent_x, std::abs(x));
-         extent_y = std::max(extent_y, std::abs(y));
-      }
-      if ((not lattice_fits(extent_x, fx)) or (not lattice_fits(extent_y, fy))) return ERR::OutOfRange;
-
-      const bool periodic = (Self->PeriodX > 0) or (Self->PeriodY > 0);
-      if ((double(Self->PeriodX) * finest >= limit) or (double(Self->PeriodY) * finest >= limit)) {
-         return ERR::OutOfRange;
-      }
-
-      // A phase period loops the z lattice exactly, so the phase can be reduced to a single loop.  The z = 0 layer is
-      // the 2-D noise, so a phase of zero takes the 2-D path.
-
-      const int phase_period = Self->PhasePeriod;
-      const double phase = phase_period ? std::fmod(Self->Phase, double(phase_period)) : Self->Phase;
-      const bool animated = phase != 0;
-      if ((not (std::abs(phase) * finest < limit)) or (double(phase_period) * finest >= limit)) return ERR::OutOfRange;
-
-      if (Self->Stitch) {
-         // The counters use the full authored tile and are scaled by the lacunarity even after the final sample.
-
-         const double growth = std::pow(lacunarity, octaves);
-         const auto prepare_axis = [growth](double Origin, double Size, double Frequency, int &Period, int &Wrap) {
-            const double period = std::trunc(Size * Frequency + 0.5);
-            const double wrap = std::trunc(Origin * Frequency + PerlinN + period);
-            if ((not (std::abs(period) * growth < limit)) or
-                (not (std::abs(wrap - PerlinN) * growth < limit))) return false;
-            Period = int(period);
-            Wrap = int(wrap);
-            return true;
-         };
-
-         // Stitching requires an unrotated domain, so the tile origin is the subregion relative to the origin.
-
-         if ((not prepare_axis(region_x - domain_x, region_width, fx, stitch_width, wrap_x)) or
-             (not prepare_axis(region_y - domain_y, region_height, fy, stitch_height, wrap_y))) return ERR::OutOfRange;
-      }
-
-      turbulence_mapping mapping;
-      mapping.Extended = (Self->Type IS TB::BILLOW) or (Self->Type IS TB::RIDGED) or (Self->Normalise) or
-         (Self->Amplitude != 1.0) or (Self->Offset != 0.0);
-      mapping.Centred = (Self->Type IS TB::NOISE) or (Self->Type IS TB::BILLOW);
-      mapping.Amplitude = Self->Amplitude;
-      mapping.Offset = Self->Offset;
-      if (Self->Normalise) {
-         double weight = 1.0;
-         for (int n=0; n < octaves; n++) {
-            mapping.Total += weight;
-            weight *= Self->Persistence;
-         }
-      }
-
-      int thread_count = std::thread::hardware_concurrency();
-      if (thread_count > height/4) thread_count = height/4;
-      if (thread_count < 1) thread_count = 1;
-      BS::thread_pool pool(thread_count);
-
-      for (int i=0; i < thread_count; i++) {
-         pool.detach_task([=, start = (height * i) / thread_count, end = (height * (i + 1)) / thread_count]() {
-            auto render = [&](auto WritePixel) {
-               for (int y=start; y < end; ++y) {
-                  for (int x=0; x < width; ++x) {
-                     double px, py;
-                     map_filter_pixel_centre(sampling, x, y, px, py);
-                     const bool covered = (px >= region.left) and (px < region.right) and
-                        (py >= region.top) and (py < region.bottom);
-
-                     if (has_domain) domain.transform(&px, &py);
-
-                     auto sum = [&](uint8_t Channel) {
-                        if (animated) {
-                           if (periodic) {
-                              return Self->noise_sum<true, true>(Channel, px, py, fx, fy, 0, 0, 0, 0,
-                                 Self->PeriodX, Self->PeriodY, phase, phase_period);
-                           }
-
-                           return Self->noise_sum<false, true>(Channel, px, py, fx, fy, stitch_width, stitch_height,
-                              wrap_x, wrap_y, 0, 0, phase, phase_period);
-                        }
-
-                        if (periodic) {
-                           return Self->noise_sum<true>(Channel, px, py, fx, fy, 0, 0, 0, 0,
-                              Self->PeriodX, Self->PeriodY);
-                        }
-
-                        return Self->noise_sum(Channel, px, py, fx, fy, stitch_width, stitch_height, wrap_x, wrap_y);
-                     };
-
-                     WritePixel(x, y, covered, sum);
-                  }
-               }
-            };
-
-            if (scalar) {
-               render([&](int X, int Y, bool Covered, auto Sum) {
-                  auto row = heights + std::ptrdiff_t(Y) * (layout.Stride / sizeof(float));
-                  const double value = Covered ? Self->scalar_value(Sum(3), mapping) : 0.0;
-                  row[X] = float(std::clamp(value, 0.0, 1.0));
-               });
-            }
-            else {
-               const auto bitmap = Self->Bitmap;
-               const auto colours = Self->Colours.get();
-               const uint8_t a = bitmap->ColourFormat->AlphaPos>>3;
-               const uint8_t r = bitmap->ColourFormat->RedPos>>3;
-               const uint8_t g = bitmap->ColourFormat->GreenPos>>3;
-               const uint8_t b = bitmap->ColourFormat->BluePos>>3;
-               render([&](int X, int Y, bool Covered, auto Sum) {
-                  auto pixel = bitmap->Data + std::ptrdiff_t(Y) * bitmap->LineWidth + std::ptrdiff_t(X) * 4;
-                  if (not Covered) {
-                     pixel[r] = pixel[g] = pixel[b] = pixel[a] = 0;
-                     return;
-                  }
-
-                  if (colours) {
-                     // A ramp is drawn from the alpha lattice only, as for HEIGHT output.
-                     write_colour_ramp_pixel(*colours, Self->scalar_value(Sum(3), mapping), pixel, r, g, b, a);
-                     return;
-                  }
-
-                  const auto red = Self->image_channel(Sum(0), mapping);
-                  const auto green = Self->image_channel(Sum(1), mapping);
-                  const auto blue = Self->image_channel(Sum(2), mapping);
-                  pixel[r] = linear_rgb ? glLinearRGB.invert(red) : red;
-                  pixel[g] = linear_rgb ? glLinearRGB.invert(green) : green;
-                  pixel[b] = linear_rgb ? glLinearRGB.invert(blue) : blue;
-                  pixel[a] = Self->image_channel(Sum(3), mapping);
-               });
-            }
-         });
-      }
-
-      pool.wait();
-      if (scalar) return ERR::Okay;
-      Self->CacheTransform = sampling;
-      Self->CacheDomain = domain;
-      Self->CacheRegion = region;
-      Self->CacheColourSpace = effect_colour_space(Self);
-      Self->Dirty = false;
+      if ((not prepare_axis(region_x - domain_x, region_width, fx, stitch_width, wrap_x)) or
+          (not prepare_axis(region_y - domain_y, region_height, fy, stitch_height, wrap_y))) return ERR::OutOfRange;
    }
 
+   turbulence_mapping mapping;
+   mapping.Extended = (Self->Type IS TB::BILLOW) or (Self->Type IS TB::RIDGED) or (Self->Normalise) or
+      (Self->Amplitude != 1.0) or (Self->Offset != 0.0);
+   mapping.Centred = (Self->Type IS TB::NOISE) or (Self->Type IS TB::BILLOW);
+   mapping.Amplitude = Self->Amplitude;
+   mapping.Offset = Self->Offset;
+   if (Self->Normalise) {
+      double weight = 1.0;
+      for (int n=0; n < octaves; n++) {
+         mapping.Total += weight;
+         weight *= Self->Persistence;
+      }
+   }
+
+   const int origin_px = render.VectorClip.left;
+   const int origin_py = render.VectorClip.top;
+
+   int thread_count = std::thread::hardware_concurrency();
+   if (thread_count > height/4) thread_count = height/4;
+   if (thread_count < 1) thread_count = 1;
+   BS::thread_pool pool(thread_count);
+
+   for (int i=0; i < thread_count; i++) {
+      pool.detach_task([=, &persistence_map, &phase_map,
+         start = (height * i) / thread_count, end = (height * (i + 1)) / thread_count]() {
+         auto render = [&](auto WritePixel) {
+            for (int y=start; y < end; ++y) {
+               const int sy = origin_py + y;
+               for (int x=0; x < width; ++x) {
+                  double px, py;
+                  map_filter_pixel_centre(sampling, x, y, px, py);
+                  const bool covered = (px >= region.left) and (px < region.right) and
+                     (py >= region.top) and (py < region.bottom);
+
+                  if (has_domain) domain.transform(&px, &py);
+
+                  double pixel_persistence = Self->Persistence;
+                  double pixel_phase = phase;
+                  bool pixel_animated = animated;
+                  turbulence_mapping pixel_mapping = mapping;
+                  if (covered and mapped) {
+                     const int sx = origin_px + x;
+                     if (persistence_map.Bound) {
+                        pixel_persistence = std::clamp(persistence_map.sample_pixel(sx, sy), 0.0, 1.0);
+                        if (Self->Normalise) {
+                           double total = 0.0, weight = 1.0;
+                           for (int n=0; n < octaves; n++) {
+                              total += weight;
+                              weight *= pixel_persistence;
+                           }
+                           pixel_mapping.Total = total;
+                        }
+                     }
+                     if (phase_map.Bound) {
+                        const double raw_phase = phase_map.sample_pixel(sx, sy);
+                        pixel_phase = phase_period ? std::fmod(raw_phase, double(phase_period)) : raw_phase;
+                        pixel_animated = pixel_phase != 0.0;
+                     }
+                  }
+
+                  auto sum = [&](uint8_t Channel) {
+                     if (pixel_animated) {
+                        if (periodic) {
+                           return Self->noise_sum<true, true>(Channel, px, py, fx, fy, 0, 0, 0, 0,
+                              Self->PeriodX, Self->PeriodY, pixel_phase, phase_period, pixel_persistence);
+                        }
+
+                        return Self->noise_sum<false, true>(Channel, px, py, fx, fy, stitch_width, stitch_height,
+                           wrap_x, wrap_y, 0, 0, pixel_phase, phase_period, pixel_persistence);
+                     }
+
+                     if (periodic) {
+                        return Self->noise_sum<true>(Channel, px, py, fx, fy, 0, 0, 0, 0,
+                           Self->PeriodX, Self->PeriodY, 0, 0, pixel_persistence);
+                     }
+
+                     return Self->noise_sum(Channel, px, py, fx, fy, stitch_width, stitch_height, wrap_x, wrap_y,
+                        0, 0, 0, 0, pixel_persistence);
+                  };
+
+                  WritePixel(x, y, covered, sum, pixel_mapping);
+               }
+            }
+         };
+
+         if (scalar) {
+            render([&](int X, int Y, bool Covered, auto Sum, const turbulence_mapping &PixelMapping) {
+               auto row = heights + std::ptrdiff_t(Y) * (layout.Stride / sizeof(float));
+               const double value = Covered ? Self->scalar_value(Sum(3), PixelMapping) : 0.0;
+               row[X] = float(std::clamp(value, 0.0, 1.0));
+            });
+         }
+         else {
+            const auto colours = Self->Colours.get();
+            const uint8_t a = dest_bitmap->ColourFormat->AlphaPos>>3;
+            const uint8_t r = dest_bitmap->ColourFormat->RedPos>>3;
+            const uint8_t g = dest_bitmap->ColourFormat->GreenPos>>3;
+            const uint8_t b = dest_bitmap->ColourFormat->BluePos>>3;
+            render([&](int X, int Y, bool Covered, auto Sum, const turbulence_mapping &PixelMapping) {
+               auto pixel = dest_bitmap->Data + std::ptrdiff_t(Y) * dest_bitmap->LineWidth + std::ptrdiff_t(X) * 4;
+               if (not Covered) {
+                  pixel[r] = pixel[g] = pixel[b] = pixel[a] = 0;
+                  return;
+               }
+
+               if (colours) {
+                  // A ramp is drawn from the alpha lattice only, as for HEIGHT output.
+                  write_colour_ramp_pixel(*colours, Self->scalar_value(Sum(3), PixelMapping), pixel, r, g, b, a);
+                  return;
+               }
+
+               const auto red = Self->image_channel(Sum(0), PixelMapping);
+               const auto green = Self->image_channel(Sum(1), PixelMapping);
+               const auto blue = Self->image_channel(Sum(2), PixelMapping);
+               pixel[r] = linear_rgb ? glLinearRGB.invert(red) : red;
+               pixel[g] = linear_rgb ? glLinearRGB.invert(green) : green;
+               pixel[b] = linear_rgb ? glLinearRGB.invert(blue) : blue;
+               pixel[a] = Self->image_channel(Sum(3), PixelMapping);
+            });
+         }
+      });
+   }
+
+   pool.wait();
+   if (scalar or (not use_cache)) return ERR::Okay;
+   Self->CacheTransform = sampling;
+   Self->CacheDomain = domain;
+   Self->CacheRegion = region;
+   Self->CacheColourSpace = effect_colour_space(Self);
+   Self->Dirty = false;
    return gfx::CopyArea(Self->Bitmap, Self->Target, BAF::NIL, 0, 0, width, height, 0, 0);
 }
 
@@ -903,6 +967,7 @@ static ERR TURBULENCEFX_SET_Compliance(extTurbulenceFX *Self, FXC Value)
    if (Self->initialised() and svg_compliance(Value) and turbulence_extension(Self)) return ERR::InvalidState;
    if (Self->Compliance != Value) {
       Self->Compliance = Value;
+      if (Self->Filter) Self->Filter->GraphRevision++;
       turbulence_modified(Self);
    }
    return ERR::Okay;
@@ -1265,6 +1330,8 @@ static ERR TURBULENCEFX_SET_OutputMode(extTurbulenceFX *Self, FOM Value)
 
    if (Self->OutputMode != Value) {
       Self->OutputMode = Value;
+      Self->Extension.Format = (Value IS FOM::HEIGHT) ?
+         filter_surface_format::SCALAR_F32 : filter_surface_format::RGBA8;
       if (Self->Filter) Self->Filter->GraphRevision++;
    }
 
@@ -1280,7 +1347,8 @@ XMLDef: Describes the primitive using the @FilterEffect.XMLDef format.
 The element that is written depends on the resolved #Compliance.  If the compliance resolves to `SVG1` or `SVG2`, the
 primitive is written as a standard `feTurbulence` element.  If #Compliance is explicitly `NONE`, it is always written
 as `xvg:feFractalNoise`, so that the declaration survives a round trip.  If #Compliance is `INHERIT` and resolves to
-`NONE`, `feTurbulence` is written when every extension field is at its default, and `xvg:feFractalNoise` otherwise.
+`NONE`, active parameter maps or non-default extension fields select `xvg:feFractalNoise`.  The default is
+`feTurbulence`.
 
 In each case, `HEIGHT` output is described by an `xvg:outputMode` attribute.  The `xvg:feFractalNoise` element only
 includes attributes whose fields differ from their defaults.
@@ -1291,7 +1359,7 @@ includes attributes whose fields differ from their defaults.
 static ERR turbulence_xml(const extTurbulenceFX &Effect, filter_xml_element &Element)
 {
    const bool extended = (Effect.Compliance IS FXC::NONE) or
-      ((turbulence_compliance(&Effect) IS VSC::NONE) and turbulence_extension(&Effect));
+      ((turbulence_compliance(&Effect) IS VSC::NONE) and (turbulence_extension(&Effect) or has_param_maps(&Effect)));
 
    if (not extended) {
       Element.Name = "feTurbulence";

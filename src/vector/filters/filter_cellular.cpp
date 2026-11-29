@@ -1,9 +1,3 @@
-// TODO: Support ParameterMaps (a filter input that varies a field per sample) for Jitter, HeightMin, HeightMax and
-// Persistence, once a binding facility shared by the filter classes has been designed.  cellular_sampler fixes these
-// values at construction (m_half_jitter, the height limits and the octave weights), so they must become per-sample
-// arguments.  The exact search stops on bounds derived from Jitter and the height range, so it must use the largest
-// value that each map can supply in the drawn area, or the worst case of Jitter 1 and the full [-4, 4] height range.
-
 /*********************************************************************************************************************
 
 -CLASS-
@@ -48,6 +42,8 @@ exceed 2^52, beyond which cell positions are not exact.
 Samples are taken once at each pixel centre, so the hard edges of `CELL` and `F2_F1` output are not antialiased.
 
 SVG documents can use the effect with the `xvg:feCellular` element.  Refer to the @SVG class for its attributes.
+#Jitter, #HeightMin, #HeightMax and #Persistence can also be varied per pixel through parameter maps configured with
+@FilterEffect.SetKey() or `xvg:param` child elements.
 
 -END-
 
@@ -55,6 +51,21 @@ SVG documents can use the effect with the `xvg:feCellular` element.  Refer to th
 
 #include "cellular_noise.h"
 #include "filter_colour_ramp.h"
+
+enum cellular_param : uint16_t {
+   CELL_PARAM_JITTER, CELL_PARAM_HEIGHT_MIN, CELL_PARAM_HEIGHT_MAX, CELL_PARAM_PERSISTENCE
+};
+
+static constexpr std::array glCellularParams {
+   filter_param_desc { "Jitter", "jitter", CELL_PARAM_JITTER,
+      filter_param_kind::DOUBLE, filter_param_cadence::PIXEL, 0.0, 1.0 },
+   filter_param_desc { "HeightMin", "heightMin", CELL_PARAM_HEIGHT_MIN,
+      filter_param_kind::DOUBLE, filter_param_cadence::PIXEL, -CELLULAR_MAX_HEIGHT, CELLULAR_MAX_HEIGHT },
+   filter_param_desc { "HeightMax", "heightMax", CELL_PARAM_HEIGHT_MAX,
+      filter_param_kind::DOUBLE, filter_param_cadence::PIXEL, -CELLULAR_MAX_HEIGHT, CELLULAR_MAX_HEIGHT },
+   filter_param_desc { "Persistence", "persistence", CELL_PARAM_PERSISTENCE,
+      filter_param_kind::DOUBLE, filter_param_cadence::PIXEL, 0.0, 1.0 }
+};
 
 class extCellularFX : public extFilterEffect {
    public:
@@ -84,6 +95,8 @@ class extCellularFX : public extFilterEffect {
    int PeriodY = 0;
    FOM OutputMode = FOM::IMAGE;
 
+   filter_effect_extension Extension = { {}, filter_surface_format::RGBA8, nullptr, glCellularParams };
+
    std::unique_ptr<GradientColours> Colours;
    objBitmap *Bitmap = nullptr;
    bool Dirty = true;
@@ -110,6 +123,7 @@ class extCellularFX : public extFilterEffect {
 
    extCellularFX(objMetaClass *ClassPtr, OBJECTID ObjectID) noexcept : extFilterEffect(ClassPtr, ObjectID) {
       SourceType = VSF::NONE;
+      FilterExtension = &Extension;
    }
 
    ~extCellularFX() {
@@ -247,7 +261,24 @@ static ERR CELLULARFX_Draw(extCellularFX *Self, struct acDraw *Args)
    }
    if (not sampler.lattice_fits(extent)) return ERR::OutOfRange;
 
-   if (not scalar) {
+   const bool mapped = has_param_maps(Self);
+   filter_param_sampler jitter_map, height_min_map, height_max_map, persistence_map;
+   if (mapped) {
+      if (auto error = prepare_param_sampler(Self, CELL_PARAM_JITTER, Self->Jitter, jitter_map);
+          error != ERR::Okay) return error;
+      if (auto error = prepare_param_sampler(Self, CELL_PARAM_HEIGHT_MIN, Self->HeightMin, height_min_map);
+          error != ERR::Okay) return error;
+      if (auto error = prepare_param_sampler(Self, CELL_PARAM_HEIGHT_MAX, Self->HeightMax, height_max_map);
+          error != ERR::Okay) return error;
+      if (auto error = prepare_param_sampler(Self, CELL_PARAM_PERSISTENCE, Self->Persistence, persistence_map);
+          error != ERR::Okay) return error;
+      Self->Dirty = true;
+   }
+
+   objBitmap *dest_bitmap = Self->Target;
+   const bool use_cache = (not scalar) and (not mapped);
+
+   if (use_cache) {
       if (not Self->Bitmap) {
          Self->Dirty = true;
          if (not (Self->Bitmap = objBitmap::create::local(fl::Name("cellular_bmp"),
@@ -272,10 +303,13 @@ static ERR CELLULARFX_Draw(extCellularFX *Self, struct acDraw *Args)
       }
 
       if (not Self->Dirty) return gfx::CopyArea(Self->Bitmap, Self->Target, BAF::NIL, 0, 0, width, height, 0, 0);
+      dest_bitmap = Self->Bitmap;
    }
 
    const bool linear_rgb = effect_colour_space(Self) IS VCS::LINEAR_RGB;
    const auto colours = Self->Colours.get();
+   const int origin_px = render.VectorClip.left;
+   const int origin_py = render.VectorClip.top;
 
    int thread_count = std::thread::hardware_concurrency();
    if (thread_count > height / 4) thread_count = height / 4;
@@ -283,10 +317,12 @@ static ERR CELLULARFX_Draw(extCellularFX *Self, struct acDraw *Args)
    BS::thread_pool pool(thread_count);
 
    for (int i=0; i < thread_count; i++) {
-      pool.detach_task([=, &sampler, start = (height * i) / thread_count, end = (height * (i + 1)) / thread_count]() {
+      pool.detach_task([=, &sampler, &jitter_map, &height_min_map, &height_max_map, &persistence_map,
+         start = (height * i) / thread_count, end = (height * (i + 1)) / thread_count]() {
          // Calls WritePixel(X, Y, Covered, Value) for each pixel in the band.  Value is meaningless when uncovered.
          auto draw_band = [&](auto WritePixel) {
             for (int y=start; y < end; ++y) {
+               const int sy = origin_py + y;
                for (int x=0; x < width; ++x) {
                   double px, py;
                   map_filter_pixel_centre(sampling, x, y, px, py);
@@ -295,7 +331,15 @@ static ERR CELLULARFX_Draw(extCellularFX *Self, struct acDraw *Args)
                   double value = 0;
                   if (covered) {
                      lattice.transform(&px, &py);
-                     value = sampler.sample(px, py);
+                     if (mapped) {
+                        const int sx = origin_px + x;
+                        value = sampler.sample(px, py,
+                           jitter_map.sample_pixel(sx, sy),
+                           height_min_map.sample_pixel(sx, sy),
+                           height_max_map.sample_pixel(sx, sy),
+                           persistence_map.sample_pixel(sx, sy));
+                     }
+                     else value = sampler.sample(px, py);
                   }
                   WritePixel(x, y, covered, value);
                }
@@ -309,13 +353,12 @@ static ERR CELLULARFX_Draw(extCellularFX *Self, struct acDraw *Args)
             });
          }
          else {
-            const auto bitmap = Self->Bitmap;
-            const uint8_t a = bitmap->ColourFormat->AlphaPos>>3;
-            const uint8_t r = bitmap->ColourFormat->RedPos>>3;
-            const uint8_t g = bitmap->ColourFormat->GreenPos>>3;
-            const uint8_t b = bitmap->ColourFormat->BluePos>>3;
+            const uint8_t a = dest_bitmap->ColourFormat->AlphaPos>>3;
+            const uint8_t r = dest_bitmap->ColourFormat->RedPos>>3;
+            const uint8_t g = dest_bitmap->ColourFormat->GreenPos>>3;
+            const uint8_t b = dest_bitmap->ColourFormat->BluePos>>3;
             draw_band([&](int X, int Y, bool Covered, double Value) {
-               auto pixel = bitmap->Data + std::ptrdiff_t(Y) * bitmap->LineWidth + std::ptrdiff_t(X) * 4;
+               auto pixel = dest_bitmap->Data + std::ptrdiff_t(Y) * dest_bitmap->LineWidth + std::ptrdiff_t(X) * 4;
                if (not Covered) {
                   pixel[r] = pixel[g] = pixel[b] = pixel[a] = 0;
                   return;
@@ -333,7 +376,7 @@ static ERR CELLULARFX_Draw(extCellularFX *Self, struct acDraw *Args)
    }
    pool.wait();
 
-   if (scalar) return ERR::Okay;
+   if (scalar or (not use_cache)) return ERR::Okay;
 
    Self->CacheTransform = sampling;
    Self->CacheRegion = region;
@@ -573,6 +616,8 @@ static ERR CELLULARFX_SET_OutputMode(extCellularFX *Self, FOM Value)
 
    if (Self->OutputMode != Value) {
       Self->OutputMode = Value;
+      Self->Extension.Format = (Value IS FOM::HEIGHT) ?
+         filter_surface_format::SCALAR_F32 : filter_surface_format::RGBA8;
       if (Self->Filter) Self->Filter->GraphRevision++;
       cellular_modified(Self);
    }

@@ -3551,8 +3551,8 @@ end
       'Export and reload must preserve both ways of making a layer inactive')
 end
 
--- xvg:feFractalNoise creates a TurbulenceFX with its Kōtuku extensions enabled, whereas feTurbulence is always strict
--- SVG.  These tests are global for the same reason as the CellularFX tests.
+-- xvg:feFractalNoise explicitly enables the Kōtuku extensions to TurbulenceFX.  Ordinary feTurbulence retains
+-- SVG compliance.  These tests are global for the same reason as the CellularFX tests.
 
 global function turbulenceFX(SVG:obj!, Index:num):obj
    local _, filter = check SVG.scene.mtFindDef('f')
@@ -4271,4 +4271,176 @@ end
 
    local saved <close> = obj.new('svg', { statement=saveFilterDocument(longer) })
    assert(imageDifference(bmp_long, draw(saved, 32)) is 0, 'Saved SVG OKLCH xvg:feGradientMap must render identically')
+end
+
+@Test global function StrictSVGIgnoresFilterParameterMaps()
+   local parameter = '<xvg:param target="persistence" in="SourceAlpha" min="0.2" max="0.8"/>'
+   for version in values(array<str> { 'svg1', 'svg2' }) do
+      local attributes = KOTUKU_NS .. f' xvg:compliance="{version}"'
+      for primitive in values(array<str> { 'feTurbulence', 'xvg:feFractalNoise', 'xvg:feCellular', 'xvg:fePaving' }) do
+         local plain <close> = document(f'<{primitive}/>', nil, 64, attributes)
+         local mapped <close> = document(f'<{primitive}>{parameter}</{primitive}>', nil, 64, attributes)
+         assert(effectXML(mapped) is effectXML(plain), f'{version} must ignore parameter maps on {primitive}')
+      end
+   end
+end
+
+@Test global function InvalidFilterParameterChildrenLeaveConstantsActive()
+   local namespaced = 'xmlns:k="http://www.kotuku.dev/xmlns/svg" ' ..
+      'xmlns:legacy="http://www.kotuku.dev/namespaces/kotuku"'
+   local plain <close> = document('<k:feFractalNoise/><feFlood result="later"/>', nil, 64, namespaced)
+   local expected = effectXML(plain)
+   for children in values(array<str> {
+      '<param target="persistence" in="SourceAlpha" min="0.2" max="0.8"/>',
+      '<xvg:param target="persistence" in="SourceAlpha" min="0.2" max="0.8"/>',
+      '<k:param target="persistence" in="SourceAlpha" min="0.2" max="0.8" unknown="value"/>',
+      '<k:param target="persistence" in="SourceAlpha" max="0.8"/>',
+      '<k:param target="persistence" in="later" min="0.2" max="0.8"/>',
+      '<k:param target="persistence" in="SourceAlpha" min="0.2" max="0.8"/>' ..
+         '<legacy:param target="Persistence" in="SourceAlpha" min="0.3" max="0.7"/>'
+   }) do
+      local svg <close> = document(f'<k:feFractalNoise>{children}</k:feFractalNoise><feFlood result="later"/>',
+         nil, 64, namespaced)
+      assert(effectXML(svg) is expected, f'Unexpected map from {children}')
+   end
+
+   local plain_paving <close> = document('<k:fePaving/>', nil, 64, namespaced)
+   local alias_dup <close> = document(
+      '<k:fePaving>' ..
+      '<k:param target="ElementHeightValue" in="SourceAlpha" min="0.2" max="0.8"/>' ..
+      '<k:param target="elementHeight" in="SourceAlpha" min="0.4" max="0.9"/>' ..
+      '</k:fePaving>', nil, 64, namespaced)
+   assert(effectXML(alias_dup) is effectXML(plain_paving),
+      'Duplicate parameter targets using field and XML aliases must leave constant field active')
+end
+
+@Test global function FilterParameterMapsRoundTripInSVG()
+   local content = '<rect width="64" height="64" fill="white" filter="url(#f)"/>'
+   local cases = {
+      {
+         name='cellular',
+         unmapped='<xvg:feCellular seed="9" cellSize="16" mode="peaks" numOctaves="2" jitter="0.5"/>',
+         mapped=[[
+            <feFlood flood-color="#000000" x="0" y="0" width="32" height="64" result="left"/>
+            <feFlood flood-color="#ffffff" x="32" y="0" width="32" height="64" result="right"/>
+            <feMerge result="mask"><feMergeNode in="left"/><feMergeNode in="right"/></feMerge>
+            <xvg:feCellular seed="9" cellSize="16" mode="peaks" numOctaves="2" jitter="0.5">
+               <xvg:param target="jitter" in="mask" min="0" max="1"/>
+               <xvg:param target="persistence" in="mask" min="0.8" max="0.2" channel="red" transfer="linear"/>
+            </xvg:feCellular>
+         ]]
+      },
+      {
+         name='fractalNoise',
+         unmapped='<xvg:feFractalNoise baseFrequency="0.06" numOctaves="3" seed="5" normalise="true"/>',
+         mapped=[[
+            <feFlood flood-color="#000000" x="0" y="0" width="32" height="64" result="left"/>
+            <feFlood flood-color="#ffffff" x="32" y="0" width="32" height="64" result="right"/>
+            <feMerge result="mask"><feMergeNode in="left"/><feMergeNode in="right"/></feMerge>
+            <xvg:feFractalNoise baseFrequency="0.06" numOctaves="3" seed="5" normalise="true">
+               <xvg:param target="persistence" in="mask" min="0.1" max="0.9"/>
+               <xvg:param target="phase" in="mask" min="0" max="1.5"/>
+            </xvg:feFractalNoise>
+         ]]
+      },
+      {
+         name='feTurbulence',
+         unmapped='<feTurbulence type="fractalNoise" baseFrequency="0.06" numOctaves="3" seed="5"/>',
+         mapped=[[
+            <feFlood flood-color="#404040" result="mask"/>
+            <feTurbulence type="fractalNoise" baseFrequency="0.06" numOctaves="3" seed="5">
+               <xvg:param target="phase" in="mask" min="0" max="2"/>
+            </feTurbulence>
+         ]]
+      },
+      {
+         name='paving',
+         unmapped='<xvg:fePaving seed="7" layout="running" mode="height" elementSize="16 8" ' ..
+            'jointWidth="2" bevelWidth="2"/>',
+         mapped=[[
+            <xvg:feCellular seed="3" cellSize="32" xvg:outputMode="height" result="mask"/>
+            <xvg:fePaving seed="7" layout="running" mode="height" elementSize="16 8" jointWidth="2" bevelWidth="2">
+               <xvg:param target="jointWidth" in="mask" min="1%" max="5%"/>
+               <xvg:param target="bevelWidth" in="mask" min="1%" max="4%"/>
+               <xvg:param target="elementHeight" in="mask" min="0.4" max="1"/>
+               <xvg:param target="jointHeight" in="mask" min="0" max="0.1"/>
+            </xvg:fePaving>
+         ]]
+      }
+   }
+
+   for _, entry in cases do
+      local plain <close> = document(entry.unmapped, content, 64, KOTUKU_NS, 'filterUnits="userSpaceOnUse"')
+      local mapped <close> = document(entry.mapped, content, 64, KOTUKU_NS, 'filterUnits="userSpaceOnUse"')
+      local bmp_plain <close> = draw(plain, 64)
+      local bmp_mapped <close> = draw(mapped, 64)
+      assert(imageDifference(bmp_plain, bmp_mapped) > 0, f'{entry.name}: mapped SVG must differ from unmapped baseline')
+
+      local xml = effectXML(mapped)
+      assert(xml.find('<xvg:param ', 0, true), f'{entry.name}: EffectXML must emit xvg:param children: {xml}')
+
+      local reloaded <close> = document(xml, content, 64, KOTUKU_NS, 'filterUnits="userSpaceOnUse"')
+      assert(effectXML(reloaded) is xml, f'{entry.name}: EffectXML must round-trip identically')
+      assert(imageDifference(bmp_mapped, draw(reloaded, 64)) is 0,
+         f'{entry.name}: EffectXML reload must render pixel-identically')
+
+      local saved <close> = obj.new('svg', { statement=saveFilterDocument(mapped) })
+      assert(imageDifference(bmp_mapped, draw(saved, 64)) is 0,
+         f'{entry.name}: Saved SVG document must render pixel-identically')
+   end
+
+   -- Strict SVG1 / SVG2 scenes ignore <xvg:param> on feTurbulence and render identically to the unmapped primitive.
+   local strict_plain = '<feTurbulence type="fractalNoise" baseFrequency="0.06" numOctaves="3" seed="5"/>'
+   local strict_mapped = '<feFlood flood-color="#ffffff" result="mask"/>' ..
+      '<feTurbulence type="fractalNoise" baseFrequency="0.06" numOctaves="3" seed="5">' ..
+      '<xvg:param target="phase" in="mask" min="0" max="2"/>' ..
+      '<xvg:param target="persistence" in="mask" min="0.1" max="0.9"/>' ..
+      '</feTurbulence>'
+   for version in values(array<str> { 'svg1', 'svg2' }) do
+      local attrs = KOTUKU_NS .. f' xvg:compliance="{version}"'
+      local plain <close> = document(strict_plain, content, 64, attrs, 'filterUnits="userSpaceOnUse"')
+      local mapped <close> = document(strict_mapped, content, 64, attrs, 'filterUnits="userSpaceOnUse"')
+      assert(imageDifference(draw(plain, 64), draw(mapped, 64)) is 0,
+         f'{version} must ignore parameter maps during rendering')
+   end
+end
+
+@Test global function PavingParameterMapUsesBoundedSourceCapture()
+   function render(Width:num, HeightValue:num, Binding:str):obj
+      local svg <close> = obj.new('svg', { statement=f'<svg xmlns="http://www.w3.org/2000/svg" {KOTUKU_NS} ' ..
+         'width="64" height="64"><filter id="f" x="0" y="0" width="100000" height="64" ' ..
+         'filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">' ..
+         '<xvg:fePaving layout="stack" mode="height" elementSize="512 8" jointWidth="0" ' ..
+         f'elementHeight="{HeightValue}">' ..
+         f'{Binding}</xvg:fePaving></filter><rect width="{Width}" height="64" filter="url(#f)"/></svg>' })
+      return draw(svg, 64)
+   end
+
+   local binding = '<xvg:param target="elementHeight" in="SourceAlpha" min="0.25" max="0.75" channel="alpha"/>'
+   for width in values(array<int> { 64, 512 }) do
+      local expected <close> = render(width, width is 64 ? 0.25 : 0.75, '')
+      local actual <close> = render(width, 0.5, binding)
+      assert(imageDifference(expected, actual) is 0, f'Expected SourceAlpha at the off-page paving centre ({width})')
+   end
+end
+
+@Test global function AlphaParameterMapRespectsRotatedProducerBounds()
+   function render(Channel:str, Opacity:num, MaxValue:num):obj
+      local producer = '<feFlood x="24" y="24" width="16" height="16" flood-color="white" ' ..
+         f'flood-opacity="{Opacity}" result="mask"/>'
+      local effect = '<xvg:feCellular seed="9" cellSize="16" mode="peaks" jitter="0.5">' ..
+         f'<xvg:param target="jitter" in="mask" min="0" max="{MaxValue}" channel="{Channel}"/></xvg:feCellular>'
+      local svg <close> = document(producer .. effect,
+         '<rect width="64" height="64" transform="rotate(45 32 32)" filter="url(#f)"/>',
+         64, KOTUKU_NS, 'filterUnits="userSpaceOnUse"')
+      return draw(svg, 64)
+   end
+
+   local white_red <close> = render('red', 1, 1)
+   local white_alpha <close> = render('alpha', 1, 1)
+   assert(imageDifference(white_red, white_alpha) is 0, 'Both channels must use fallback outside the rotated producer')
+
+   local clear_alpha <close> = render('alpha', 0, 1)
+   local zero_map <close> = render('red', 1, 0)
+   assert(imageDifference(clear_alpha, zero_map) is 0, 'Zero alpha inside the producer must use the minimum endpoint')
 end

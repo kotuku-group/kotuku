@@ -152,6 +152,7 @@ inline ERR cellular_check(const cellular_params &Params)
 
 class cellular_sampler {
    using eval_fn = double (*)(const cellular_sampler &, const cellular_layer &, double, double);
+   using eval_mapped_fn = double (*)(const cellular_layer &, double, double, double, double, double);
 
    cellular_params m_params;
    cellular_layer m_layers[CELLULAR_MAX_OCTAVES];
@@ -160,23 +161,33 @@ class cellular_sampler {
    double m_half_jitter;
    double m_amplitude_scale;
    eval_fn m_eval;
+   eval_mapped_fn m_eval_mapped;
 
    // Lower bound of the distance from (X, Y) to any feature of cell (I, J), using the box that contains every
    // possible feature position.
 
-   template <WLM Metric> double cell_bound(double X, double Y, int64_t I, int64_t J) const {
+   template <WLM Metric>
+   static double cell_bound_at(double X, double Y, int64_t I, int64_t J, double HalfJitter) {
       const double cx = double(I) + 0.5;
       const double cy = double(J) + 0.5;
-      const double gx = std::max(0.0, std::abs(X - cx) - m_half_jitter);
-      const double gy = std::max(0.0, std::abs(Y - cy) - m_half_jitter);
+      const double gx = std::max(0.0, std::abs(X - cx) - HalfJitter);
+      const double gy = std::max(0.0, std::abs(Y - cy) - HalfJitter);
       return cellular_distance<Metric>(gx, gy);
+   }
+
+   template <WLM Metric> double cell_bound(double X, double Y, int64_t I, int64_t J) const {
+      return cell_bound_at<Metric>(X, Y, I, J, m_half_jitter);
    }
 
    // Lower bound of the distance from a sample in cell (I0, J0) to any feature in ring Ring or beyond.  Every metric
    // is at least the Chebyshev distance, which is at least the gap on the axis that is Ring cells away.
 
+   static double ring_bound_at(int Ring, double HalfJitter) {
+      return double(Ring) - 0.5 - HalfJitter;
+   }
+
    double ring_bound(int Ring) const {
-      return double(Ring) - 0.5 - m_half_jitter;
+      return ring_bound_at(Ring, m_half_jitter);
    }
 
    // Calls Visit(I, J) for every cell in the square ring Ring cells away from (I0, J0).
@@ -257,6 +268,64 @@ class cellular_sampler {
       else return best;
    }
 
+   template <WLM Metric, cellular_mode Mode>
+   static double evaluate_mapped(const cellular_layer &Layer, double X, double Y, double Jitter,
+      double HeightMin, double HeightMax) {
+      const auto i0 = int64_t(std::floor(X));
+      const auto j0 = int64_t(std::floor(Y));
+      const double half_jitter = Jitter * 0.5;
+
+      [[maybe_unused]] double f1 = std::numeric_limits<double>::infinity();
+      [[maybe_unused]] double f2 = std::numeric_limits<double>::infinity();
+      [[maybe_unused]] double best;
+      [[maybe_unused]] uint64_t best_key = 0;
+
+      if constexpr (Mode IS cellular_mode::PEAKS) best = -std::numeric_limits<double>::infinity();
+      else best = std::numeric_limits<double>::infinity();
+
+      auto threshold = [&]() -> double {
+         if constexpr ((Mode IS cellular_mode::F1) or (Mode IS cellular_mode::CELL)) return f1;
+         else if constexpr ((Mode IS cellular_mode::F2) or (Mode IS cellular_mode::F2_F1)) return f2;
+         else if constexpr (Mode IS cellular_mode::WEIGHTED) return best + HeightMax;
+         else return HeightMax - best;
+      };
+
+      auto visit = [&](int64_t I, int64_t J) {
+         if (cell_bound_at<Metric>(X, Y, I, J, half_jitter) >= threshold()) return;
+
+         const uint64_t key = cellular_cell_key(Layer.Seed, cellular_wrap(I, Layer.PeriodX),
+            cellular_wrap(J, Layer.PeriodY));
+         const double fx = double(I) + 0.5 + Jitter * (cellular_hash(key, 0) - 0.5);
+         const double fy = double(J) + 0.5 + Jitter * (cellular_hash(key, 1) - 0.5);
+         const double dist = cellular_distance<Metric>(std::abs(X - fx), std::abs(Y - fy));
+
+         if constexpr ((Mode IS cellular_mode::WEIGHTED) or (Mode IS cellular_mode::PEAKS)) {
+            const double height = HeightMin + ((HeightMax - HeightMin) * cellular_hash(key, 2));
+            if constexpr (Mode IS cellular_mode::WEIGHTED) best = std::min(best, dist - height);
+            else best = std::max(best, height - dist);
+         }
+         else if (dist < f1) {
+            f2 = f1;
+            f1 = dist;
+            if constexpr (Mode IS cellular_mode::CELL) best_key = key;
+         }
+         else if (dist < f2) f2 = dist;
+      };
+
+      int ring = 0;
+      do {
+         visit_ring(i0, j0, ring, visit);
+         ring++;
+         assert(ring < CELLULAR_MAX_RINGS);
+      } while ((ring_bound_at(ring, half_jitter) < threshold()) and (ring < CELLULAR_MAX_RINGS));
+
+      if constexpr (Mode IS cellular_mode::F1) return f1;
+      else if constexpr (Mode IS cellular_mode::F2) return f2;
+      else if constexpr (Mode IS cellular_mode::F2_F1) return f2 - f1;
+      else if constexpr (Mode IS cellular_mode::CELL) return cellular_hash(best_key, 3);
+      else return best;
+   }
+
    template <WLM Metric> static eval_fn select_mode(cellular_mode Mode) {
       switch (Mode) {
          case cellular_mode::F2_F1:    return &evaluate<Metric, cellular_mode::F2_F1>;
@@ -265,6 +334,17 @@ class cellular_sampler {
          case cellular_mode::PEAKS:    return &evaluate<Metric, cellular_mode::PEAKS>;
          case cellular_mode::CELL:     return &evaluate<Metric, cellular_mode::CELL>;
          default:                      return &evaluate<Metric, cellular_mode::F1>;
+      }
+   }
+
+   template <WLM Metric> static eval_mapped_fn select_mode_mapped(cellular_mode Mode) {
+      switch (Mode) {
+         case cellular_mode::F2_F1:    return &evaluate_mapped<Metric, cellular_mode::F2_F1>;
+         case cellular_mode::F2:       return &evaluate_mapped<Metric, cellular_mode::F2>;
+         case cellular_mode::WEIGHTED: return &evaluate_mapped<Metric, cellular_mode::WEIGHTED>;
+         case cellular_mode::PEAKS:    return &evaluate_mapped<Metric, cellular_mode::PEAKS>;
+         case cellular_mode::CELL:     return &evaluate_mapped<Metric, cellular_mode::CELL>;
+         default:                      return &evaluate_mapped<Metric, cellular_mode::F1>;
       }
    }
 
@@ -296,9 +376,18 @@ public:
       }
       m_amplitude_scale = 1.0 / total;
 
-      if (Params.Metric IS WLM::MANHATTAN) m_eval = select_mode<WLM::MANHATTAN>(Params.Mode);
-      else if (Params.Metric IS WLM::CHEBYSHEV) m_eval = select_mode<WLM::CHEBYSHEV>(Params.Mode);
-      else m_eval = select_mode<WLM::EUCLIDEAN>(Params.Mode);
+      if (Params.Metric IS WLM::MANHATTAN) {
+         m_eval = select_mode<WLM::MANHATTAN>(Params.Mode);
+         m_eval_mapped = select_mode_mapped<WLM::MANHATTAN>(Params.Mode);
+      }
+      else if (Params.Metric IS WLM::CHEBYSHEV) {
+         m_eval = select_mode<WLM::CHEBYSHEV>(Params.Mode);
+         m_eval_mapped = select_mode_mapped<WLM::CHEBYSHEV>(Params.Mode);
+      }
+      else {
+         m_eval = select_mode<WLM::EUCLIDEAN>(Params.Mode);
+         m_eval_mapped = select_mode_mapped<WLM::EUCLIDEAN>(Params.Mode);
+      }
    }
 
    const cellular_params & params() const { return m_params; }
@@ -346,5 +435,27 @@ public:
          total += layer.Amplitude * m_eval(*this, layer, X * layer.Frequency, Y * layer.Frequency);
       }
       return total * m_amplitude_scale;
+   }
+
+   // Per-sample mapped evaluation for parameter maps.  Matches sample() identically when given the constant parameters.
+
+   double sample(double X, double Y, double Jitter, double HeightMin, double HeightMax, double Persistence) const {
+      const double jitter = std::clamp(Jitter, 0.0, 1.0);
+      const double h_min = std::clamp(std::min(HeightMin, HeightMax), -CELLULAR_MAX_HEIGHT, CELLULAR_MAX_HEIGHT);
+      const double h_max = std::clamp(std::max(HeightMin, HeightMax), -CELLULAR_MAX_HEIGHT, CELLULAR_MAX_HEIGHT);
+      if (m_octaves IS 1) return m_eval_mapped(m_layers[0], X, Y, jitter, h_min, h_max);
+
+      const double persistence = std::clamp(Persistence, 0.0, 1.0);
+      double amplitude = 1.0;
+      double weight_total = 0.0;
+      double total = 0.0;
+      for (int k=0; k < m_octaves; k++) {
+         if (amplitude IS 0.0) break;
+         const auto &layer = m_layers[k];
+         total += amplitude * m_eval_mapped(layer, X * layer.Frequency, Y * layer.Frequency, jitter, h_min, h_max);
+         weight_total += amplitude;
+         amplitude *= persistence;
+      }
+      return total * (1.0 / weight_total);
    }
 };

@@ -25,8 +25,7 @@ alpha (`MULTIPLY`, `INPUT` or `RAMP`).
 
 -END-
 
-TODO: Support ParameterMaps (a filter input that varies a field per sample) for InputMin, InputMax, Repeat and Offset
-once a binding facility shared by the filter classes has been designed.
+TODO: Ramp easing (`GEZ`): `Gradient` also supports `Easing` (`GEZ`) between stops.
 
 *********************************************************************************************************************/
 
@@ -1056,9 +1055,8 @@ static const FieldArray clGradientMapFXFields[] = {
    { "HueMethod",     FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, GRADIENTMAPFX_SET_HueMethod, &clGradientMapFXGHM },
    { "Reverse",       FDF_INT|FDF_RW, nullptr, GRADIENTMAPFX_SET_Reverse },
    // Virtual fields
-   { "Gradient",     FDF_VIRTUAL|FDF_OBJECT|FDF_RW|FDF_PURE, GRADIENTMAPFX_GET_Gradient,
-      GRADIENTMAPFX_SET_Gradient, CLASSID::FILTEREFFECT },
-   { "XMLDef",       FDF_VIRTUAL|FDF_CPPSTRING|FDF_STORE|FDF_R|FDF_PURE, FILTEREFFECT_GET_XMLDef },
+   { "Gradient",      FDF_VIRTUAL|FDF_OBJECT|FDF_RW|FDF_PURE, GRADIENTMAPFX_GET_Gradient, GRADIENTMAPFX_SET_Gradient, CLASSID::FILTEREFFECT },
+   { "XMLDef",        FDF_VIRTUAL|FDF_CPPSTRING|FDF_STORE|FDF_R|FDF_PURE, FILTEREFFECT_GET_XMLDef },
    END_FIELD
 };
 

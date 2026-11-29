@@ -2488,6 +2488,472 @@ static bool test_gradientmap_oklab_oklch()
 
 //********************************************************************************************************************
 
+static constexpr std::array glTestFilterParams {
+   filter_param_desc { "Jitter", "jitter", 0, filter_param_kind::DOUBLE, filter_param_cadence::PIXEL, 0, 1 },
+   filter_param_desc { "Width", "mapWidth", 1, filter_param_kind::UNIT, filter_param_cadence::POINT, 0,
+      std::numeric_limits<double>::infinity(), FEM::CLAMP }
+};
+static constexpr filter_effect_extension glTestFilterParamExtension { .Params = glTestFilterParams };
+
+static bool test_filter_param_keys()
+{
+   filter_test_scene scene;
+   if (not scene.ready()) return false;
+   const auto owner = fl::Owner(scene.Filter->UID);
+   auto producer = extFloodFX::create::local(owner, fl::Name("noise"));
+   auto consumer = extFloodFX::create::local(owner, fl::Name("bricks"));
+   if ((not producer) or (not consumer)) return false;
+   consumer->FilterExtension = &glTestFilterParamExtension;
+
+   std::string value;
+   const auto revision = scene.Filter->GraphRevision;
+   const auto share_version = scene.Scene->ShareVersion;
+   const auto producer_key = "#" + std::to_string(producer->UID);
+   const auto consumer_key = "#" + std::to_string(consumer->UID);
+   const auto canonical = "in=" + producer_key + " min=3% max=0.5% channel=red transfer=linear edge=repeat";
+   if (not filter_test_expect(acSetKey(scene.Filter, "bricks.mapWidth",
+       " Transfer=LINEAR  MAX=0.5% In=noise Min=3% Channel=Red Edge=Repeat ") IS ERR::Okay and
+       acGetKey(consumer, "WIDTH", value) IS ERR::Okay and (value IS canonical) and
+       (scene.Filter->GraphRevision > revision) and (scene.Scene->ShareVersion > share_version),
+       "The filter action did not store, invalidate or format the effect's binding.")) return false;
+   if (not filter_test_expect(acSetKey(consumer, "Width", value) IS ERR::Okay and
+       acGetKey(scene.Filter, consumer_key + ".mapWidth", value) IS ERR::Okay and (value IS canonical),
+       "The canonical binding failed to round-trip through an object ID.")) return false;
+   if (not filter_test_expect(acSetKey(consumer, "jitter", "ALPHA .75 +0.25 alpha stored transparent") IS ERR::Okay and
+       acGetKey(consumer, "Jitter", value) IS ERR::Okay and
+       (value IS "in=SourceAlpha min=0.75 max=0.25 channel=alpha") and
+       acGetKey(consumer, "", value) IS ERR::Okay and (value IS "Width,Jitter") and
+       acGetKey(scene.Filter, "", value) IS ERR::Okay and
+       (value IS consumer_key + ".Width," + consumer_key + ".Jitter"),
+       "Positional parsing, inverted endpoints or key enumeration failed.")) return false;
+
+   struct test_case { std::string_view Key, Value; ERR Error; };
+   const test_case invalid[] = {
+      { "", "none", ERR::NullArgs },
+      { "Other", "SourceGraphic 0 1", ERR::NoSupport },
+      { "Jitter", "noise 0% 1", ERR::InvalidValue },
+      { "Jitter", "noise -0.1 1", ERR::OutOfRange },
+      { "Jitter", "noise 0 1.1", ERR::OutOfRange },
+      { "Jitter", "noise NaN 1", ERR::InvalidValue },
+      { "Jitter", "noise 0 inf", ERR::InvalidValue },
+      { "Jitter", "noise 0 1.0cm", ERR::Syntax },
+      { "Width", "noise -1% 1", ERR::OutOfRange },
+      { "Width", "in=noise min=1 MIN=0 max=2", ERR::Syntax },
+      { "Width", "in=noise max=2", ERR::Syntax },
+      { "Width", "in= min=1 max=2", ERR::Syntax },
+      { "Width", "in=noise min=1 max=2 bogus=0", ERR::Syntax },
+      { "Width", "noise 0 1 red stored clamp extra", ERR::Syntax },
+      { "Width", "noise 0 1 luminance stored", ERR::InvalidValue },
+      { "Width", "noise 0 1 alpha linear", ERR::InvalidValue },
+      { "Width", "missing 0 1", ERR::Search }
+   };
+   for (const auto &entry : invalid) {
+      if (acSetKey(consumer, entry.Key, entry.Value) != entry.Error) {
+         kt::Log("FilterTest").warning("Unexpected error for parameter input '%.*s'.",
+            int(entry.Value.size()), entry.Value.data());
+         return false;
+      }
+   }
+
+   if (SetName(producer, "bricks") != ERR::Okay) return false;
+   return filter_test_expect(acSetKey(scene.Filter, "bricks.Width", "none") IS ERR::InvalidValue and
+      acSetKey(consumer, "Width", "bricks 0 1") IS ERR::InvalidValue and
+      acGetKey(consumer, "Width", value) IS ERR::Okay and (value IS canonical) and
+      acSetKey(scene.Filter, consumer_key + ".Width", " NONE ") IS ERR::Okay and
+      acSetKey(consumer, "Width", "") IS ERR::Okay and acGetKey(consumer, "Width", value) IS ERR::Search and
+      acSetKey(consumer, "Jitter", "") IS ERR::Okay and acGetKey(scene.Filter, "", value) IS ERR::Okay and
+      value.empty(),
+      "Ambiguous or malformed assignments changed the binding, or clearing failed.");
+}
+
+static bool test_filter_param_dependencies()
+{
+   constexpr filter_effect_extension vectors { .Format = filter_surface_format::VECTOR_F32 };
+   constexpr filter_effect_extension guarded {
+      .Params = glTestFilterParams,
+      .ParamsActive = +[](const extFilterEffect *Effect) { return Effect->Filter->Scene->Compliance IS VSC::NONE; }
+   };
+   auto fixture_class = register_filter_test_class<extFilterSurfaceTest>();
+   filter_test_scene scene;
+   if ((not fixture_class.ok()) or (not scene.ready())) return false;
+   extVectorFilter::create other({ fl::Owner(scene.Scene->UID) });
+   if (not other.ok()) return false;
+   const auto owner = fl::Owner(scene.Filter->UID);
+   auto foreign = extFloodFX::create::local(fl::Owner(other->UID));
+   auto vector = extFilterSurfaceTest::create::local(owner, fl::Name("vectors"));
+   auto producer = extFloodFX::create::local(owner, fl::Name("producer"));
+   auto consumer = extFloodFX::create::local(owner, fl::Name("consumer"));
+   if ((not foreign) or (not vector) or (not producer) or (not consumer)) return false;
+   vector->FilterExtension = &vectors;
+   producer->FilterExtension = consumer->FilterExtension = &guarded;
+   if (not filter_test_expect(acSetKey(consumer, "Jitter", "vectors 0 1") IS ERR::NoSupport and
+       acSetKey(consumer, "Jitter", "consumer 0 1") IS ERR::Recursion and
+       acSetKey(producer, "Jitter", "consumer 0 1") IS ERR::InvalidValue and
+       acSetKey(consumer, "Jitter", "#" + std::to_string(foreign->UID) + " 0 1") IS ERR::InvalidValue,
+       "Parameter maps accepted an invalid producer.")) return false;
+   if (FreeResource(vector) != ERR::Okay) return false;
+
+   if (acSetKey(consumer, "Jitter", "producer 0 1") != ERR::Okay) return false;
+   filter_plan plan;
+   if (not filter_test_expect(prepare_filter_plan(scene.Filter, plan) IS ERR::Okay and
+       (plan.Steps.front().Consumers IS 1) and (plan.Final->Inputs.size() IS 1) and
+       (plan.Final->Inputs.front().Role IS filter_input_role::PARAMETER) and
+       (not plan.Final->Inputs.front().Contract.ContributesRegion),
+       "The parameter binding was omitted from the plan or changed primitive subregion rules.")) return false;
+
+   filter_render_result output;
+   if (not filter_test_expect(acMoveToFront(producer) IS ERR::Okay and scene.draw(output) IS ERR::InvalidValue and
+       acSetKey(producer, "Jitter", "consumer 0 1") IS ERR::Okay and scene.draw(output) IS ERR::Recursion,
+       "Reordering failed to diagnose a forward reference or cycle through parameters.")) return false;
+   scene.Scene->Compliance = VSC::SVG2;
+   if (not filter_test_expect(scene.draw(output) IS ERR::Okay and (not has_param_maps(consumer)),
+       "An inactive parameter map introduced a graph dependency.")) return false;
+   scene.Scene->Compliance = VSC::NONE;
+
+   const auto revision = scene.Filter->GraphRevision;
+   const auto share_version = scene.Scene->ShareVersion;
+   std::string value;
+   if (not filter_test_expect(SetOwner(producer, other.get()) IS ERR::Okay and
+       acGetKey(producer, "", value) IS ERR::Okay and value.empty() and
+       acGetKey(consumer, "Jitter", value) IS ERR::Search and (scene.Filter->GraphRevision > revision) and
+       (scene.Scene->ShareVersion > share_version), "Reparenting did not detach both sides of the binding.")) {
+      return false;
+   }
+
+   if (not filter_test_expect(acSetKey(consumer, "Jitter", "SourceAlpha 0 1 alpha") IS ERR::Okay,
+       "Could not bind a shared standard source.")) return false;
+   filter_plan standard_plan;
+   if (not filter_test_expect(prepare_filter_plan(scene.Filter, standard_plan) IS ERR::Okay and
+       (standard_plan.standard_source(VSF::GRAPHIC).Consumers IS 1) and
+       (standard_plan.standard_source(VSF::ALPHA).Consumers IS 1),
+       "SourceAlpha did not retain the shared SourceGraphic capture.")) return false;
+   return filter_test_expect(VECTORFILTER_Clear(scene.Filter) IS ERR::Okay and scene.Filter->ParamMaps.empty(),
+      "Clearing the filter retained its parameter table.");
+}
+
+static bool test_filter_param_samples()
+{
+   auto fixture_class = register_filter_test_class<extFilterSurfaceTest>();
+   filter_test_scene scene;
+   if ((not fixture_class.ok()) or (not scene.ready())) return false;
+   const auto owner = fl::Owner(scene.Filter->UID);
+   auto scalar = extFilterSurfaceTest::create::local(owner, fl::X(1), fl::Width(3), fl::Name("scalar"));
+   auto bitmap = extFloodFX::create::local(owner, fl::X(1), fl::Width(3), fl::Name("bitmap"));
+   auto consumer = extFilterSurfaceTest::create::local(owner, kt::FieldValue("SourceType", int(VSF::GRAPHIC)));
+   if ((not scalar) or (not bitmap) or (not consumer)) return false;
+   scalar->FilterExtension = &glHeightTestProducer;
+   scalar->DrawRoutine = [](extFilterEffect *Effect) {
+      return write_test_height(Effect, [](int X, int) {
+         if (X IS 1) return 0.25f;
+         if (X IS 2) return 0.75f;
+         return INVALID_FILTER_SAMPLE;
+      });
+   };
+   consumer->FilterExtension = &glTestFilterParamExtension;
+   FRGB colour(128.0f / 255.0f, 64.0f / 255.0f, 0, 0.5f);
+   if (FLOODFX_SET_Colour(bitmap, &colour) != ERR::Okay) return false;
+
+   constexpr double constant = 0.6;
+   std::array<double, 4> expected { constant, 0.75, 0.25, constant };
+   bool check_point = true;
+   consumer->DrawRoutine = [&](extFilterEffect *Effect) {
+      filter_param_sampler pixel, point;
+      if (auto error = prepare_param_sampler(Effect, 0, constant, pixel); error != ERR::Okay) return error;
+      for (int x = 0; x < int(expected.size()); x++) {
+         if (not filter_test_expect(std::abs(pixel.sample_pixel(x, 1) - expected[x]) < 1e-6,
+             "Parameter pixel sampled the wrong value.")) return ERR::InvalidValue;
+      }
+      if (auto error = prepare_param_sampler(Effect, 1, 7, point, 20); error != ERR::Okay) return error;
+      double min, max;
+      param_range_bounds(Effect, 1, 7, min, max, 20);
+      if (check_point) {
+         if (not filter_test_expect(point.Bound and (point.sample_point(0.5, 1.5) IS 3) and
+             (point.sample_point(2.0, 1.5) IS 4) and (point.sample_point(2.5, 1.5) IS 5) and
+             (point.sample_point(3.0, 1.5) IS 7) and (min IS 2) and (max IS 7),
+             "Point sampling lost valid taps, invalid fallback or scaled endpoints.")) return ERR::InvalidValue;
+      }
+      else if (not filter_test_expect((not point.Bound) and (point.sample_pixel(1, 1) IS 7) and
+               (min IS 7) and (max IS 7), "An unbound sampler did not restore its constant.")) return ERR::InvalidValue;
+      return ERR::Okay;
+   };
+
+   filter_render_result output;
+   if (not filter_test_expect(acSetKey(consumer, "Jitter", "scalar 1 0 blue linear") IS ERR::Okay and
+       acSetKey(consumer, "Width", "scalar 10% 6") IS ERR::Okay and scene.draw(output) IS ERR::Okay,
+       "Scalar parameter maps failed to render.")) return false;
+   if (not filter_test_expect(FreeResource(scalar) IS ERR::Okay and (not has_param_maps(consumer)),
+       "Removing a producer retained its parameter bindings.")) return false;
+   check_point = false;
+   constexpr double linear_red = 0.2158605, linear_green = 0.05126946;
+   const struct { std::string_view Options; double Weight; } cases[] = {
+      { "red", 128.0 / 255.0 },
+      { "green", 64.0 / 255.0 },
+      { "red linear", linear_red },
+      { "luminance", 0.2126 * linear_red + 0.7152 * linear_green },
+      { "alpha", 127.0 / 255.0 }
+   };
+   for (const auto &entry : cases) {
+      expected = { constant, entry.Weight, entry.Weight, entry.Weight };
+      if (acSetKey(consumer, "Jitter", std::string("bitmap 0 1 ") + std::string(entry.Options)) != ERR::Okay or
+          scene.draw(output) != ERR::Okay) return false;
+      if (not filter_test_expect(not bitmap->Target, "A consumed bitmap producer retained its target.")) return false;
+   }
+
+   colour.Alpha = 0;
+   if (FLOODFX_SET_Colour(bitmap, &colour) != ERR::Okay) return false;
+   expected.fill(constant);
+   if (acSetKey(consumer, "Jitter", "bitmap 0 1 red") != ERR::Okay or scene.draw(output) != ERR::Okay) return false;
+   expected = { constant, 0, 0, 0 };
+   if (acSetKey(consumer, "Jitter", "bitmap 0 1 alpha") != ERR::Okay or scene.draw(output) != ERR::Okay) return false;
+   expected.fill(constant);
+   return FreeResource(bitmap) IS ERR::Okay and scene.draw(output) IS ERR::Okay;
+}
+
+//********************************************************************************************************************
+
+static bool test_filter_param_xml()
+{
+   filter_test_scene scene;
+   if (not scene.ready()) return false;
+   const auto owner = fl::Owner(scene.Filter->UID);
+   auto producer = extFloodFX::create::local(owner, fl::Name("noise"));
+   auto consumer = extCellularFX::create::local(owner);
+   if ((not producer) or (not consumer)) return false;
+   consumer->FilterExtension = &glTestFilterParamExtension;
+
+   constexpr std::string_view width =
+      R"(<xvg:param target="mapWidth" in="effect0" min="3%" max="0.5%" )"
+      R"(channel="red" transfer="linear" edge="mirror"/>)";
+   constexpr std::string_view jitter = R"(<xvg:param target="jitter" in="SourceAlpha" min="1" max="0"/>)";
+   std::string primitive, graph, unmapped;
+   if (consumer->getXMLDef(unmapped) != ERR::Okay) return false;
+   if (not filter_test_expect(acSetKey(consumer, "Width", "noise 3% 0.5% red linear mirror") IS ERR::Okay and
+       acSetKey(consumer, "Jitter", "SourceAlpha 1 0 luminance linear transparent") IS ERR::Okay and
+       consumer->getXMLDef(primitive) IS ERR::Okay and scene.Filter->getEffectXML(graph) IS ERR::Okay,
+       "Could not serialise a parameter map on a primitive with no named inputs.")) return false;
+   if (not filter_test_expect(primitive.starts_with("<xvg:feCellular") and
+       primitive.ends_with("</xvg:feCellular>") and (primitive.find(width) != primitive.npos) and
+       (primitive.find(jitter) != primitive.npos) and graph.starts_with("<feFlood ") and
+       (graph.find("result=\"effect0\"") < graph.find("<xvg:feCellular")) and (graph.find(primitive) != graph.npos),
+       "Parameter children, options or automatic producer result names were serialised incorrectly.")) return false;
+
+   if (not filter_test_expect(acMoveToFront(producer) IS ERR::Okay and
+       scene.Filter->getEffectXML(graph) IS ERR::InvalidValue and consumer->getXMLDef(primitive) IS ERR::InvalidValue,
+       "Parameter-map export accepted a forward reference.")) return false;
+   return filter_test_expect(acSetKey(consumer, "Width", "") IS ERR::Okay and
+      acSetKey(consumer, "Jitter", "") IS ERR::Okay and consumer->getXMLDef(primitive) IS ERR::Okay and
+      (primitive IS unmapped), "Removing maps did not restore the original XMLDef.");
+}
+
+//********************************************************************************************************************
+
+static bool test_filter_param_effects()
+{
+   // Verify paving_sampler::element_centre() round-trips through locate() for every layout.
+   for (int layout_id = int(LAY::RUNNING); layout_id <= int(LAY::ASHLAR); layout_id++) {
+      const paving_params params {
+         .Layout = paving_layout(layout_id),
+         .ElementWidth = 16.0,
+         .ElementHeight = 8.0,
+         .JointWidth = 2.0,
+         .Seed = 37
+      };
+      const paving_sampler sampler(params, 1.0, 1.0);
+      for (double qy = -11.3; qy <= 21.7; qy += 5.5) {
+         for (double qx = -13.7; qx <= 25.9; qx += 6.2) {
+            const auto sample = sampler.locate(qx, qy);
+            const auto centre = sampler.element_centre(sample);
+            const auto round_trip = sampler.locate(centre.X, centre.Y);
+            if (not filter_test_expect((round_trip.KeyX IS sample.KeyX) and (round_trip.KeyY IS sample.KeyY) and
+                (round_trip.KeyZ IS sample.KeyZ) and (round_trip.Parity IS sample.Parity) and
+                (round_trip.Vertical IS sample.Vertical),
+                "paving_sampler::element_centre() did not map back to the owning element.")) return false;
+         }
+      }
+   }
+
+   auto fixture_class = register_filter_test_class<extFilterSurfaceTest>();
+   if (not fixture_class.ok()) return false;
+
+   auto capture_heights = [&](auto Configure, std::vector<float> &Out) -> bool {
+      filter_test_scene scene(16, 8);
+      if (not scene.ready()) return false;
+      scene.Filter->X = Unit(0.0);
+      scene.Filter->Width = Unit(16.0);
+      const auto owner = fl::Owner(scene.Filter->UID);
+
+      auto mask = extFilterSurfaceTest::create::local(owner, fl::Name("mask"));
+      if (not mask) return false;
+      mask->FilterExtension = &glHeightTestProducer;
+      mask->DrawRoutine = [](extFilterEffect *Effect) {
+         return write_test_height(Effect, [](int X, int) { return (X < 8) ? 0.0f : 1.0f; });
+      };
+
+      extFilterEffect *target = Configure(scene.Filter, mask);
+      if (not target) return false;
+
+      std::array<filter_named_input, 1> probe_inputs {{
+         { "Input", { .Kind = filter_input_kind::SCALAR_MAP, .ContributesRegion = false, .NativeOnly = true },
+            VSF::REFERENCE, target }
+      }};
+      filter_effect_extension probe_ext { .Inputs = probe_inputs };
+      auto probe = extFilterSurfaceTest::create::local(owner);
+      if (not probe) return false;
+      probe->FilterExtension = &probe_ext;
+      Out.assign(16 * 8, 0.0f);
+      probe->DrawRoutine = [&](extFilterEffect *Effect) {
+         filter_map_view view;
+         if (auto error = get_filter_map(Effect, "Input", view); error != ERR::Okay) return error;
+         for (int y = 0; y < 8; y++) {
+            for (int x = 0; x < 16; x++) Out[y * 16 + x] = view.sample(x + 0.5, y + 0.5)[0];
+         }
+         return ERR::Okay;
+      };
+
+      filter_render_result output;
+      return filter_test_expect(scene.draw(output) IS ERR::Okay, "Scalar parameter-map probe draw failed.");
+   };
+
+   // 1. CellularFX: float-exact mapped vs constant HEIGHT output (including inverted HeightMin > HeightMax swap).
+   auto make_cellular = [](extVectorFilter *Filter, double Jitter, double HMin, double HMax,
+      double Persistence) -> extCellularFX * {
+      auto fx = extCellularFX::create::local(fl::Owner(Filter->UID));
+      if (not fx) return nullptr;
+      Unit cell(8.0);
+      if ((CELLULARFX_SET_Seed(fx, 7) != ERR::Okay) or
+          (CELLULARFX_SET_CellWidth(fx, cell) != ERR::Okay) or
+          (CELLULARFX_SET_CellHeight(fx, cell) != ERR::Okay) or
+          (CELLULARFX_SET_WorleyMode(fx, WLF::PEAKS) != ERR::Okay) or
+          (CELLULARFX_SET_Octaves(fx, 3) != ERR::Okay) or
+          (CELLULARFX_SET_Jitter(fx, Jitter) != ERR::Okay) or
+          (CELLULARFX_SET_HeightMin(fx, HMin) != ERR::Okay) or
+          (CELLULARFX_SET_HeightMax(fx, HMax) != ERR::Okay) or
+          (CELLULARFX_SET_Persistence(fx, Persistence) != ERR::Okay) or
+          (CELLULARFX_SET_OutputMode(fx, FOM::HEIGHT) != ERR::Okay)) return nullptr;
+      return fx;
+   };
+
+   std::vector<float> cell_mapped, cell_low, cell_high;
+   if (not capture_heights([&](extVectorFilter *Filter, extFilterEffect *) -> extFilterEffect * {
+      auto fx = make_cellular(Filter, 0.5, 0.0, 1.0, 0.5);
+      if (not fx) return nullptr;
+      if ((acSetKey(fx, "Jitter", "mask 0 0.75") != ERR::Okay) or
+          (acSetKey(fx, "HeightMin", "mask 0.2 -0.6") != ERR::Okay) or
+          (acSetKey(fx, "HeightMax", "mask -0.3 1.4") != ERR::Okay) or
+          (acSetKey(fx, "Persistence", "mask 0.25 0.8") != ERR::Okay)) return nullptr;
+      return fx;
+   }, cell_mapped)) return false;
+
+   if (not capture_heights([&](extVectorFilter *Filter, extFilterEffect *) -> extFilterEffect * {
+      return make_cellular(Filter, 0.0, 0.2, -0.3, 0.25);
+   }, cell_low)) return false;
+
+   if (not capture_heights([&](extVectorFilter *Filter, extFilterEffect *) -> extFilterEffect * {
+      return make_cellular(Filter, 0.75, -0.6, 1.4, 0.8);
+   }, cell_high)) return false;
+
+   for (int y = 0; y < 8; y++) {
+      for (int x = 0; x < 16; x++) {
+         const float expected = (x < 8) ? cell_low[y * 16 + x] : cell_high[y * 16 + x];
+         if (not filter_test_expect(std::abs(cell_mapped[y * 16 + x] - expected) < 1e-6f,
+             "CellularFX mapped HEIGHT did not match constant endpoint.")) return false;
+      }
+   }
+
+   // 2. TurbulenceFX: float-exact mapped Persistence (with Normalise) and Phase in HEIGHT mode.
+   auto make_turbulence = [](extVectorFilter *Filter, double Persistence, double Phase) -> extTurbulenceFX * {
+      auto fx = extTurbulenceFX::create::local(fl::Owner(Filter->UID));
+      if (not fx) return nullptr;
+      if ((TURBULENCEFX_SET_Type(fx, TB::NOISE) != ERR::Okay) or
+          (TURBULENCEFX_SET_Octaves(fx, 3) != ERR::Okay) or
+          (TURBULENCEFX_SET_Seed(fx, 11) != ERR::Okay) or
+          (TURBULENCEFX_SET_FX(fx, 0.08) != ERR::Okay) or
+          (TURBULENCEFX_SET_FY(fx, 0.08) != ERR::Okay) or
+          (TURBULENCEFX_SET_Normalise(fx, 1) != ERR::Okay) or
+          (TURBULENCEFX_SET_Persistence(fx, Persistence) != ERR::Okay) or
+          (TURBULENCEFX_SET_Phase(fx, Phase) != ERR::Okay) or
+          (TURBULENCEFX_SET_OutputMode(fx, FOM::HEIGHT) != ERR::Okay)) return nullptr;
+      return fx;
+   };
+
+   std::vector<float> turb_mapped, turb_low, turb_high;
+   if (not capture_heights([&](extVectorFilter *Filter, extFilterEffect *) -> extFilterEffect * {
+      auto fx = make_turbulence(Filter, 0.5, 0.0);
+      if (not fx) return nullptr;
+      if ((acSetKey(fx, "Persistence", "mask 0.2 0.85") != ERR::Okay) or
+          (acSetKey(fx, "Phase", "mask 0 1.25") != ERR::Okay)) return nullptr;
+      return fx;
+   }, turb_mapped)) return false;
+
+   if (not capture_heights([&](extVectorFilter *Filter, extFilterEffect *) -> extFilterEffect * {
+      return make_turbulence(Filter, 0.2, 0.0);
+   }, turb_low)) return false;
+
+   if (not capture_heights([&](extVectorFilter *Filter, extFilterEffect *) -> extFilterEffect * {
+      return make_turbulence(Filter, 0.85, 1.25);
+   }, turb_high)) return false;
+
+   for (int y = 0; y < 8; y++) {
+      for (int x = 0; x < 16; x++) {
+         const float expected = (x < 8) ? turb_low[y * 16 + x] : turb_high[y * 16 + x];
+         if (not filter_test_expect(std::abs(turb_mapped[y * 16 + x] - expected) < 1e-6f,
+             "TurbulenceFX mapped HEIGHT did not match constant endpoint.")) return false;
+      }
+   }
+
+   // 3. PavingFX: float-exact mapped JointWidth, BevelWidth, ElementHeightValue, JointHeightValue, HeightVariation.
+   auto make_paving = [](extVectorFilter *Filter, double JointW, double BevelW, double ElemH, double JointH,
+      double HeightVar) -> extPavingFX * {
+      auto fx = extPavingFX::create::local(fl::Owner(Filter->UID));
+      if (not fx) return nullptr;
+      Unit size(8.0), joint(JointW), bevel(BevelW);
+      if ((PAVINGFX_SET_Layout(fx, LAY::STACK) != ERR::Okay) or
+          (PAVINGFX_SET_Mode(fx, LMD::HEIGHT) != ERR::Okay) or
+          (PAVINGFX_SET_Seed(fx, 19) != ERR::Okay) or
+          (PAVINGFX_SET_ElementWidth(fx, size) != ERR::Okay) or
+          (PAVINGFX_SET_ElementHeight(fx, size) != ERR::Okay) or
+          (PAVINGFX_SET_JointWidth(fx, joint) != ERR::Okay) or
+          (PAVINGFX_SET_BevelWidth(fx, bevel) != ERR::Okay) or
+          (PAVINGFX_SET_ElementHeightValue(fx, ElemH) != ERR::Okay) or
+          (PAVINGFX_SET_JointHeightValue(fx, JointH) != ERR::Okay) or
+          (PAVINGFX_SET_HeightVariation(fx, HeightVar) != ERR::Okay) or
+          (PAVINGFX_SET_OutputMode(fx, FOM::HEIGHT) != ERR::Okay)) return nullptr;
+      return fx;
+   };
+
+   std::vector<float> pav_mapped, pav_low, pav_high;
+   if (not capture_heights([&](extVectorFilter *Filter, extFilterEffect *) -> extFilterEffect * {
+      auto fx = make_paving(Filter, 1.0, 2.0, 1.0, 0.0, 0.0);
+      if (not fx) return nullptr;
+      if ((acSetKey(fx, "JointWidth", "mask 1 3") != ERR::Okay) or
+          (acSetKey(fx, "BevelWidth", "mask 1 2") != ERR::Okay) or
+          (acSetKey(fx, "ElementHeightValue", "mask 0.4 1.2") != ERR::Okay) or
+          (acSetKey(fx, "JointHeightValue", "mask -0.2 0.1") != ERR::Okay) or
+          (acSetKey(fx, "HeightVariation", "mask 0 0.25") != ERR::Okay)) return nullptr;
+      return fx;
+   }, pav_mapped)) return false;
+
+   if (not capture_heights([&](extVectorFilter *Filter, extFilterEffect *) -> extFilterEffect * {
+      return make_paving(Filter, 1.0, 1.0, 0.4, -0.2, 0.0);
+   }, pav_low)) return false;
+
+   if (not capture_heights([&](extVectorFilter *Filter, extFilterEffect *) -> extFilterEffect * {
+      return make_paving(Filter, 3.0, 2.0, 1.2, 0.1, 0.25);
+   }, pav_high)) return false;
+
+   for (int y = 0; y < 8; y++) {
+      for (int x = 0; x < 16; x++) {
+         const float expected = (x < 8) ? pav_low[y * 16 + x] : pav_high[y * 16 + x];
+         if (not filter_test_expect(std::abs(pav_mapped[y * 16 + x] - expected) < 1e-6f,
+             "PavingFX mapped HEIGHT did not match constant endpoint.")) return false;
+      }
+   }
+
+   return true;
+}
+
+//********************************************************************************************************************
+
 void vector_filter_unit_tests(std::string_view Options, int &Passed, int &Total)
 {
    if (Options IS "filter:named") {
@@ -2528,5 +2994,13 @@ void vector_filter_unit_tests(std::string_view Options, int &Passed, int &Total)
       if (test_gradientmap_whole_producer_strip_clipped()) Passed++;
       if (test_gradientmap_format_rejection()) Passed++;
       if (test_gradientmap_oklab_oklch()) Passed++;
+   }
+   else if (Options IS "filter:parameters") {
+      Total += 5;
+      if (test_filter_param_keys()) Passed++;
+      if (test_filter_param_dependencies()) Passed++;
+      if (test_filter_param_samples()) Passed++;
+      if (test_filter_param_xml()) Passed++;
+      if (test_filter_param_effects()) Passed++;
    }
 }

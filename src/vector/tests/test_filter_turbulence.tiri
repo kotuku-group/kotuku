@@ -1062,3 +1062,131 @@ end
    assert(xml.startsWith('xvg:feFractalNoise'), f'A phase must select xvg:feFractalNoise: {xml}')
    assert(xml.find('phase="0.75"') and xml.find('phasePeriod="3"'), f'The phase fields must be written: {xml}')
 end
+
+@Test function ParameterMapsModulateAndRespectCompliance()
+   function paramScene(Compliance:num):<obj, obj>
+      local scene = obj.new('VectorScene', { pageWidth=SIZE, pageHeight=SIZE, compliance=Compliance ?? VSC_NONE })
+      local root = scene.new('VectorViewport', { width=SIZE, height=SIZE, colourSpace=VCS_SRGB })
+      local filter = scene.new('VectorFilter', {
+         units=VUNIT_USERSPACE, primitiveUnits=VUNIT_USERSPACE, x=0, y=0, width=SIZE, height=SIZE,
+         colourSpace=VCS_SRGB
+      })
+      check scene.mtAddDef('noise', filter)
+      root.new('VectorRectangle', { width=SIZE, height=SIZE, fill='white', filter='url(#noise)' })
+      return scene, filter
+   end
+
+   function drawBitmap(Scene:obj):obj
+      local bitmap = obj.new('Bitmap', { width=SIZE, height=SIZE, bitsPerPixel=32,
+         flags=BMF_ALPHA_CHANNEL, bkgd='0,0,0,0', blendMode=BLM_NONE })
+      check bitmap.acClear()
+      Scene.bitmap = bitmap
+      check Scene.acDraw()
+      Scene.bitmap = nil
+      return bitmap
+   end
+
+   -- Constant-map equivalence for Persistence (with Normalise) and Phase (with PhasePeriod).
+   local ref_scene <close>, ref_filter = paramScene()
+   ref_filter.new('TurbulenceFX', {
+      type=TB_NOISE, octaves=4, seed=11, fx=0.05, fy=0.06, normalise=1,
+      persistence=0.75, phase=0.6, phasePeriod=2
+   })
+   local expected <close> = drawBitmap(ref_scene)
+
+   local map_scene <close>, map_filter = paramScene()
+   local mask = map_filter.new('FloodFX', { colour='1,1,1,1' })
+   local fx = map_filter.new('TurbulenceFX', {
+      type=TB_NOISE, octaves=4, seed=11, fx=0.05, fy=0.06, normalise=1,
+      persistence=0.25, phase=0.0, phasePeriod=2
+   })
+   check fx.acSetKey('Persistence', f'#{mask.id} 0.1 0.75')
+   check fx.acSetKey('Phase', f'#{mask.id} 0.0 2.6') -- wraps by phasePeriod=2 to 0.6
+   local mapped <close> = drawBitmap(map_scene)
+   assert(crc(mapped) is crc(expected), 'Constant-mapped TurbulenceFX must match constant fields byte-for-byte')
+
+   -- Spatial two-half modulation (left black = min, right white = max) and inverted Min > Max.
+   local split_scene <close>, split_filter = paramScene()
+   local left_half = split_filter.new('FloodFX', { colour='0,0,0,1', x=0, y=0, width=SIZE / 2, height=SIZE })
+   local right_half = split_filter.new('FloodFX', { colour='1,1,1,1', x=SIZE / 2, y=0, width=SIZE / 2, height=SIZE })
+   local halves = split_filter.new('CompositeFX', { input=right_half, mix=left_half, operator=OP_OVER })
+   local split_fx = split_filter.new('TurbulenceFX', {
+      type=TB_NOISE, octaves=4, seed=11, fx=0.05, fy=0.06, persistence=0.5, phase=0.0
+   })
+   check split_fx.acSetKey('Persistence', f'#{halves.id} 0.1 0.9')
+   check split_fx.acSetKey('Phase', f'#{halves.id} 0.0 1.25')
+   local forward <close> = drawBitmap(split_scene)
+
+   local low_scene <close>, low_filter = paramScene()
+   low_filter.new('TurbulenceFX', {
+      type=TB_NOISE, octaves=4, seed=11, fx=0.05, fy=0.06, persistence=0.1, phase=0.0
+   })
+   local low_ref <close> = drawBitmap(low_scene)
+
+   local high_scene <close>, high_filter = paramScene()
+   high_filter.new('TurbulenceFX', {
+      type=TB_NOISE, octaves=4, seed=11, fx=0.05, fy=0.06, persistence=0.9, phase=1.25
+   })
+   local high_ref <close> = drawBitmap(high_scene)
+
+   for y in {0 to SIZE} do
+      for x in {0 to SIZE} do
+         local a = mGfx.ReadRGBPixel(forward, x, y)
+         local b = mGfx.ReadRGBPixel((x < SIZE / 2) ? low_ref : high_ref, x, y)
+         assert((a.red is b.red) and (a.green is b.green) and (a.blue is b.blue) and (a.alpha is b.alpha),
+            f'TurbulenceFX mapped pixel {x},{y} did not match endpoint reference')
+      end
+   end
+
+   check split_fx.acSetKey('Persistence', f'#{halves.id} 0.9 0.1')
+   check split_fx.acSetKey('Phase', f'#{halves.id} 1.25 0.0')
+   local inverted <close> = drawBitmap(split_scene)
+   for y in {0 to SIZE} do
+      for x in {0 to SIZE} do
+         local a = mGfx.ReadRGBPixel(inverted, x, y)
+         local b = mGfx.ReadRGBPixel((x < SIZE / 2) ? high_ref : low_ref, x, y)
+         assert((a.red is b.red) and (a.green is b.green) and (a.blue is b.blue) and (a.alpha is b.alpha),
+            f'TurbulenceFX inverted mapped pixel {x},{y} did not match swapped endpoint reference')
+      end
+   end
+
+   -- Strict SVG compliance ignores bound parameter maps and preserves feTurbulence XMLDef.
+   local plain_scene <close>, plain_filter = paramScene(VSC_SVG2)
+   plain_filter.new('TurbulenceFX', {
+      type=TB_NOISE, octaves=4, seed=11, fx=0.05, fy=0.06
+   })
+   local plain_ref <close> = drawBitmap(plain_scene)
+
+   local strict_scene <close>, strict_filter = paramScene(VSC_SVG2)
+   local strict_mask = strict_filter.new('FloodFX', { colour='1,1,1,1' })
+   local strict_fx = strict_filter.new('TurbulenceFX', {
+      type=TB_NOISE, octaves=4, seed=11, fx=0.05, fy=0.06
+   })
+   check strict_fx.acSetKey('Persistence', f'#{strict_mask.id} 0.1 0.9')
+   check strict_fx.acSetKey('Phase', f'#{strict_mask.id} 0.0 1.25')
+   assert(strict_fx.xmlDef.startsWith('feTurbulence '),
+      f'SVG2 TurbulenceFX must export feTurbulence: {strict_fx.xmlDef}')
+   local strict_bmp <close> = drawBitmap(strict_scene)
+   assert(crc(strict_bmp) is crc(plain_ref), 'SVG2 TurbulenceFX must ignore parameter maps')
+
+   -- Unbinding via setKey and producer deletion restores constant output and caching.
+   local mid_scene <close>, mid_filter = paramScene()
+   mid_filter.new('TurbulenceFX', {
+      type=TB_NOISE, octaves=4, seed=11, fx=0.05, fy=0.06, persistence=0.5, phase=0.0
+   })
+   local mid_ref <close> = drawBitmap(mid_scene)
+
+   check split_fx.acSetKey('Persistence', '')
+   check split_fx.acSetKey('Phase', '')
+   local unbound <close> = drawBitmap(split_scene)
+   assert(crc(unbound) is crc(mid_ref), 'Clearing TurbulenceFX maps must restore constant output')
+
+   check split_fx.acSetKey('Phase', f'#{halves.id} 0.0 1.25')
+   local remapped <close> = drawBitmap(split_scene)
+   assert(crc(remapped) != crc(mid_ref), 'Rebinding Phase map must modulate TurbulenceFX output')
+   halves.free()
+   local after_delete <close> = drawBitmap(split_scene)
+   local after_delete_cached <close> = drawBitmap(split_scene)
+   assert(crc(after_delete) is crc(mid_ref), 'Deleting producer must detach TurbulenceFX parameter map')
+   assert(crc(after_delete_cached) is crc(mid_ref), 'Repeated draw after unbinding must remain identical')
+end

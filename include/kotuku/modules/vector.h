@@ -2491,9 +2491,19 @@ class objFilterEffect : public Object {
 
    // Action stubs
 
+   inline ERR getKey(std::string_view Key, std::string &Value) noexcept {
+      struct acGetKey args = { Key, &Value };
+      auto error = Action(AC::GetKey, this, &args);
+      if (error != ERR::Okay) Value.clear();
+      return error;
+   }
    inline ERR init() noexcept { return InitObject(this); }
    inline ERR moveToBack() noexcept { return Action(AC::MoveToBack, this, nullptr); }
    inline ERR moveToFront() noexcept { return Action(AC::MoveToFront, this, nullptr); }
+   inline ERR acSetKey(std::string_view FieldName, std::string_view Value) noexcept {
+      struct acSetKey args = { FieldName, Value };
+      return Action(AC::SetKey, this, &args);
+   }
 
    // Customised field getting
 
@@ -5429,7 +5439,17 @@ class objVectorFilter : public Object {
    // Action stubs
 
    inline ERR clear() noexcept { return Action(AC::Clear, this, nullptr); }
+   inline ERR getKey(std::string_view Key, std::string &Value) noexcept {
+      struct acGetKey args = { Key, &Value };
+      auto error = Action(AC::GetKey, this, &args);
+      if (error != ERR::Okay) Value.clear();
+      return error;
+   }
    inline ERR init() noexcept { return InitObject(this); }
+   inline ERR acSetKey(std::string_view FieldName, std::string_view Value) noexcept {
+      struct acSetKey args = { FieldName, Value };
+      return Action(AC::SetKey, this, &args);
+   }
 
    // Customised field getting
 

@@ -1481,20 +1481,6 @@ static void write_lfx_features(std::ostream &Stream, LFX Features)
    }
 }
 
-//********************************************************************************************************************
-// Converts a public channel selection to the channel of a map input contract.
-
-static filter_map_channel map_channel(MCH Channel)
-{
-   switch (Channel) {
-      case MCH::GREEN:     return filter_map_channel::GREEN;
-      case MCH::BLUE:      return filter_map_channel::BLUE;
-      case MCH::ALPHA:     return filter_map_channel::ALPHA;
-      case MCH::LUMINANCE: return filter_map_channel::LUMINANCE;
-      default:             return filter_map_channel::RED;
-   }
-}
-
 //*********************************************************************************************************************
 
 ERR extLightingFX::draw()

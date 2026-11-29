@@ -279,7 +279,7 @@ instead.</li>
   &lt;/xvg:feLighting&gt;
 &lt;/filter&gt;
 </pre>
-<p>The <code>feTurbulence</code> element always follows the SVG standard: its <class name="TurbulenceFX" field="Compliance">TurbulenceFX.Compliance</class> is set to the scene's <code>SVG1</code> or <code>SVG2</code> compliance, or to <code>SVG2</code> in a document that permits Kōtuku features, and it accepts no extension attributes other than <code>xvg:outputMode</code>.  The <code>xvg:feFractalNoise</code> element creates the same <class name="TurbulenceFX">TurbulenceFX</class> with its Kōtuku extensions enabled, even in a document that declares <code>xvg:compliance</code>.  It takes no input, and its own attributes are unprefixed:</p>
+<p>The <code>feTurbulence</code> element defaults to the SVG noise algorithm.  Its <class name="TurbulenceFX" field="Compliance">TurbulenceFX.Compliance</class> is set to the scene's <code>SVG1</code> or <code>SVG2</code> compliance, or to <code>SVG2</code> in a document that permits Kōtuku features.  A valid parameter map enables the Kōtuku extensions in a scene that permits them.  The <code>xvg:feFractalNoise</code> element explicitly enables those extensions.  It accepts the following unprefixed attributes.</p>
 <list type="bullet">
 <li><code>baseFrequency</code>, <code>numOctaves</code>, <code>seed</code> and <code>stitchTiles</code>: as for <code>feTurbulence</code>.  The vertical frequency defaults
 to the horizontal one.</li>
@@ -351,6 +351,8 @@ custom colour ramp instead.</li>
   &lt;/xvg:feLighting&gt;
 &lt;/filter&gt;
 </pre>
+<p>Filter primitives with mappable controls accept <code>xvg:param</code> children in <code>http://www.kotuku.dev/xmlns/svg</code>.  The unprefixed <code>target</code> attribute names the control.  Set <code>in</code> to the <code>result</code> of an earlier primitive or to <code>SourceGraphic</code>, <code>SourceAlpha</code>, <code>BackgroundImage</code> or <code>BackgroundAlpha</code>.  The required <code>min</code> and <code>max</code> values correspond to a source sample of 0 and 1 respectively. Length controls accept percentages.  The optional <code>channel</code>, <code>transfer</code> and <code>edge</code> attributes use the same values as <class name="FilterEffect" method="SetKey">FilterEffect.SetKey()</class>.  Each target can be mapped once per primitive.  Invalid declarations leave the constant field value in effect.</p>
+<p>The SVG parser ignores these children in <code>SVG1</code> and <code>SVG2</code> scenes.  <class name="VectorFilter" field="EffectXML">VectorFilter.EffectXML</class> includes parameter maps and the result names of their referenced producers.</p>
 <p>The <code>xvg:feGradientMap</code> element maps a floating-point scalar field (<code>SCALAR_F32</code>) or a selected channel or luminance of an RGBA8 image through a colour ramp with <class name="GradientMapFX">GradientMapFX</class>.  Its own attributes are unprefixed:</p>
 <list type="bullet">
 <li><code>in</code>: the primary input surface, following standard SVG filter rules (<code>SourceGraphic</code>, <code>SourceAlpha</code>,

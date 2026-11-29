@@ -440,11 +440,10 @@ octaves and a fractional `lacunarity`.  Other renderers do not draw the element.
 &lt;/filter&gt;
 </pre>
 
-The `feTurbulence` element always follows the SVG standard: its @TurbulenceFX.Compliance is set to the scene's
-`SVG1` or `SVG2` compliance, or to `SVG2` in a document that permits Kōtuku features, and it accepts no extension
-attributes other than `xvg:outputMode`.  The `xvg:feFractalNoise` element creates the same @TurbulenceFX with its
-Kōtuku extensions enabled, even in a document that declares `xvg:compliance`.  It takes no input, and its own
-attributes are unprefixed:
+The `feTurbulence` element defaults to the SVG noise algorithm.  Its @TurbulenceFX.Compliance is set to the scene's
+`SVG1` or `SVG2` compliance, or to `SVG2` in a document that permits Kōtuku features.  A valid parameter map
+enables the Kōtuku extensions in a scene that permits them.  The `xvg:feFractalNoise` element explicitly enables
+those extensions.  It accepts the following unprefixed attributes.
 
 <list type="bullet">
 <li>`baseFrequency`, `numOctaves`, `seed` and `stitchTiles`: as for `feTurbulence`.  The vertical frequency defaults
@@ -540,6 +539,17 @@ an integer, and `checker` or `basketWeave` with an odd non-zero `period`.  Other
   &lt;/xvg:feLighting&gt;
 &lt;/filter&gt;
 </pre>
+
+Filter primitives with mappable controls accept `xvg:param` children in
+<code>http://www.kotuku.dev/xmlns/svg</code>.  The unprefixed `target` attribute names the control.  Set `in` to
+the `result` of an earlier primitive or to `SourceGraphic`, `SourceAlpha`, `BackgroundImage` or
+`BackgroundAlpha`.  The required `min` and `max` values correspond to a source sample of 0 and 1 respectively.
+Length controls accept percentages.  The optional `channel`, `transfer` and `edge` attributes use the same
+values as @FilterEffect.SetKey().  Each target can be mapped once per primitive.  Invalid declarations leave the
+constant field value in effect.
+
+The SVG parser ignores these children in `SVG1` and `SVG2` scenes.  @VectorFilter.EffectXML includes parameter
+maps and the result names of their referenced producers.
 
 The `xvg:feGradientMap` element maps a floating-point scalar field (`SCALAR_F32`) or a selected channel or luminance
 of an RGBA8 image through a colour ramp with @GradientMapFX.  Its own attributes are unprefixed:

@@ -11,9 +11,10 @@
 
 inline double filter_pixel_centre(int Index) { return double(Index) + 0.5; }
 
-inline int filter_edge_index(int64_t Index, int Start, int End, FEM Mode)
+template<class T>
+inline T filter_edge_index(int64_t Index, T Start, T End, FEM Mode)
 {
-   if ((Index >= Start) and (Index < End)) return int(Index);
+   if ((Index >= Start) and (Index < End)) return T(Index);
    if ((Mode IS FEM::TRANSPARENT) or (Start >= End)) return -1;
    if (Mode IS FEM::CLAMP) return (Index < Start) ? Start : End - 1;
 
@@ -22,7 +23,7 @@ inline int filter_edge_index(int64_t Index, int Start, int End, FEM Mode)
    auto offset = ((Index % period) - Start) % period;
    if (offset < 0) offset += period;
    if (offset >= length) offset = period - 1 - offset;
-   return int(Start + offset);
+   return T(Start + offset);
 }
 
 enum class filter_interpolation { NEAREST, BILINEAR };

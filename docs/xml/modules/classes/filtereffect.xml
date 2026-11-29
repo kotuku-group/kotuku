@@ -15,13 +15,39 @@
     <description>
 <p>The FilterEffect class provides base-class functionality for effect classes.  FilterEffect objects must not be instantiated directly by the client.</p>
 <p>The documented fields and actions here are integral to all effects that utilise this class.</p>
-<p>The <fl>Target</fl> bitmap is available while the effect renders and while a later effect still needs its result. After the last consumer finishes, the renderer clears <fl>Target</fl> and can reuse the storage.  The final effect's target remains available through scene composition and can be retained internally until the next draw.</p></description>
+<p>The <fl>Target</fl> bitmap is available while the effect renders and while a later effect still needs its result. After the last consumer finishes, the renderer clears <fl>Target</fl> and can reuse the storage.  The final effect's target remains available through scene composition and can be retained internally until the next draw.</p>
+<p>For effects that support parameter maps, use <code>SetKey</code> with a case-insensitive parameter name.  A binding takes <code>in=source min=value max=value</code> with optional <code>channel</code>, <code>transfer</code> and <code>edge</code> settings.  The positional form is <code>source min max [channel] [transfer] [edge]</code>. Use <code>SourceGraphic</code>, <code>SourceAlpha</code>, <code>BackgroundImage</code> or <code>BackgroundAlpha</code>, or identify an earlier effect by its unique name or numeric object ID prefixed with <code>#</code>.</p>
+<p>The map interpolates between the two endpoints.  Length parameters accept percentages.  Pass an empty value or <code>none</code> to restore the constant field value.  <code>GetKey</code> returns the canonical binding or lists the configured parameters when the key is empty.</p></description>
     <source>
       <file path="filters/">filter_effect.cpp</file>
     </source>
   </info>
 
   <actions>
+    <action>
+      <name>GetKey</name>
+      <comment>Read the parameter map bound to an effect parameter.</comment>
+      <prototype>ERR acGetKey(*Object, std::string_view Key, std::string &amp;Value)</prototype>
+      <tiriPrototype>err, str = Object.acGetKey(Key:str)</tiriPrototype>
+      <input>
+        <param type="STRVIEW" name="Key">The name of a key value.</param>
+        <param type="STRING" name="Value">Pointer to a buffer space large enough to hold the retrieved value.</param>
+      </input>
+      <description>
+<p>GetKey reports the parameter maps configured with <action>SetKey</action>.  Name a mappable parameter in the Key to retrieve its binding in canonical key-value form, for example <code>in=#4021 min=0 max=10% channel=red</code>.  The <code>in</code>, <code>min</code> and <code>max</code> settings are always present.  The <code>channel</code>, <code>transfer</code> and <code>edge</code> settings are included only when they differ from their defaults. Standard sources are reported by their full names, such as <code>SourceGraphic</code>, and references to other effects are reported by numeric object ID prefixed with <code>#</code>.  The result can be passed back to <action>SetKey</action> unchanged.</p>
+<p>Parameter names are case-insensitive and accept either the field name or the SVG attribute name of the parameter, e.g. <code>JointWidth</code> or <code>jointWidth</code>.</p>
+<p>Pass an empty Key to retrieve a comma-separated list of the parameters that currently have a binding, e.g. <code>JointWidth,HueVariation</code>.  The list uses field names and is empty if no parameters are bound.</p>
+      </description>
+      <result>
+        <error code="Okay">Operation successful.</error>
+        <error code="Search">The named parameter has no binding.</error>
+        <error code="NoSupport">The effect does not support a parameter map for the named parameter.</error>
+        <error code="TimeOut">The parent VectorFilter is locked by another thread, e.g. while it is being drawn.</error>
+        <error code="InvalidState">The effect is not attached to a live VectorFilter.</error>
+        <error code="NullArgs">Function call missing argument value(s)</error>
+      </result>
+    </action>
+
     <action>
       <name>MoveToBack</name>
       <comment>Move an effect to the back of the VectorFilter's list order.</comment>
@@ -34,6 +60,49 @@
       <comment>Move an effect to the front of the VectorFilter's list order.</comment>
       <prototype>ERR acMoveToFront(*Object)</prototype>
       <tiriPrototype>err = Object.acMoveToFront()</tiriPrototype>
+    </action>
+
+    <action>
+      <name>SetKey</name>
+      <comment>Bind a parameter map to an effect parameter, or remove an existing binding.</comment>
+      <prototype>ERR acSetKey(*Object, std::string_view Key, std::string_view Value)</prototype>
+      <tiriPrototype>err = Object.acSetKey(Key:str, Value:str)</tiriPrototype>
+      <input>
+        <param type="STRVIEW" name="Key">The name of the target key.</param>
+        <param type="STRVIEW" name="Value">The string value to associate with Key.</param>
+      </input>
+      <description>
+<p>A parameter map replaces the constant value of an effect parameter with a value that varies by pixel.  Each pixel samples one channel of a source image and interpolates between two endpoints: a sample of 0 produces the <code>min</code> value and a sample of 1 produces the <code>max</code> value.  Setting <code>min</code> higher than <code>max</code> inverts the map.  Pixels that have no sample use the constant field value.  Only some effects support parameter maps, and each documents the parameters that can be mapped.</p>
+<p>The Key names the parameter to bind.  Names are case-insensitive and accept either the field name or the SVG attribute name of the parameter, e.g. <code>JointWidth</code> or <code>jointWidth</code>.</p>
+<p>The Value is a whitespace-separated list of settings in either key-value form or positional form.  The two forms cannot be mixed, and the form is chosen by the first setting.</p>
+<pre>in=SourceGraphic min=2 max=12 channel=red edge=clamp
+SourceGraphic 2 12 red stored clamp</pre>
+<p>The positional order is <code>in min max [channel] [transfer] [edge]</code>.  The <code>in</code>, <code>min</code> and <code>max</code> settings are mandatory, and each setting may appear only once.</p>
+<types type="Setting">
+<type name="in">The source image.  Use <code>SourceGraphic</code>, <code>SourceAlpha</code>, <code>BackgroundImage</code> or <code>BackgroundAlpha</code> (these names are case-sensitive), or identify an earlier effect in the same filter by its unique name or by its numeric object ID prefixed with <code>#</code>.</type>
+<type name="min">The parameter value for a sample of 0.  An optional leading <code>+</code> is permitted.  Length parameters also accept percentages.  The value must lie within the parameter's permitted range.</type>
+<type name="max">The parameter value for a sample of 1, following the same rules as <code>min</code>.</type>
+<type name="channel">The channel to sample: <code>red</code>, <code>green</code>, <code>blue</code>, <code>alpha</code> or <code>luminance</code>.  The default is <code>luminance</code>.</type>
+<type name="transfer">How colour samples are decoded: <code>stored</code> uses the stored value and <code>linear</code> converts sRGB values to linear light.  The default is <code>linear</code> for <code>luminance</code> and <code>stored</code> for the other channels.  The <code>luminance</code> and <code>alpha</code> channels accept only their default.</type>
+<type name="edge">Sampling outside the source bounds: <code>transparent</code>, <code>clamp</code>, <code>repeat</code> or <code>mirror</code>.  The default is set by the parameter.</type>
+</types>
+<p>Option names and values, other than standard source names, are case-insensitive.  A new binding replaces any existing binding for the same parameter.  Pass an empty Value or <code>none</code> to remove the binding and restore the constant field value.  Removing a binding that does not exist is not an error.</p>
+<p>Bindings cannot be changed while the parent filter is rendering.  A successful change marks the effect as modified so that the filter is redrawn.  Use <action>GetKey</action> to read a binding back in canonical form.</p>
+      </description>
+      <result>
+        <error code="Okay">Operation successful.</error>
+        <error code="InUse">The parent VectorFilter is currently rendering.</error>
+        <error code="Search">No effect in the filter matches the &lt;code&gt;in&lt;/code&gt; reference.</error>
+        <error code="NoSupport">The parameter cannot be mapped, or the referenced effect's output format is incompatible.</error>
+        <error code="TimeOut">The parent VectorFilter is locked by another thread, e.g. while it is being drawn.</error>
+        <error code="OutOfRange">An endpoint lies outside the parameter's permitted range.</error>
+        <error code="ArrayFull">The filter has reached its limit of parameter bindings.</error>
+        <error code="Syntax">The Value is malformed, a setting is repeated, or a mandatory setting is missing.</error>
+        <error code="InvalidState">The effect is not attached to a live VectorFilter.</error>
+        <error code="NullArgs">The Key is empty.</error>
+        <error code="Recursion">The effect references itself.</error>
+        <error code="InvalidValue">An option or percentage is invalid, or the reference is ambiguous or not an earlier live sibling.</error>
+      </result>
     </action>
 
   </actions>
@@ -153,7 +222,7 @@
       <access read="G">Get</access>
       <type>STRING</type>
       <description>
-<p>For most primitives the string contains the element name and attributes, without angle brackets.  Lighting and component transfer return complete elements.  Merge and wave function also return complete elements when they have child nodes.  Use <class name="VectorFilter" field="EffectXML">VectorFilter.EffectXML</class> for a complete pipeline with input and result attributes.  A merge node's input names refer to the result names in that fragment.</p>
+<p>For most primitives the string contains the element name and attributes, without angle brackets.  Lighting and component transfer return complete elements.  Merge and wave function also return complete elements when they have child nodes, as do primitives with <code>xvg:param</code> children.  Use <class name="VectorFilter" field="EffectXML">VectorFilter.EffectXML</class> for a complete pipeline with input and result attributes.  Merge nodes and parameter maps use result names from that fragment.</p>
 <p>Expressions specific to Kōtuku use the Kōtuku XML namespace.  Declare the <code>kotuku</code> prefix and, for image references, the <code>xlink</code> prefix on the enclosing document.  Unsupported effects and resources return <code>ERR::NoSupport</code>.</p>
       </description>
       <tags>caller-owns-result</tags>

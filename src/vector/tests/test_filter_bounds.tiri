@@ -617,3 +617,10 @@ end
    local restored <close> = draw(scene)
    assert(mGfx.ReadRGBPixel(restored, 30, 30).blue is 255, 'The viewport must render when scale is restored')
 end
+
+@Test function NativeParameterMapTests()
+   local passed, total = mod.test('vector', 'filter:parameters')
+   if total > 0 then
+      assert(passed is total, f'Native parameter-map tests failed ({passed}/{total})')
+   end
+end

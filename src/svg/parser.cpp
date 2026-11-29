@@ -2549,6 +2549,7 @@ ERR svgState::parse_fe_displacement_map(objVectorFilter *Filter, XTag &Tag) noex
                if (auto convention = read_normal_convention(val, true)) fx->setNormalConvention(*convention);
                else valid = false;
             }
+
             if (not valid) log.warning("Invalid %s '%s' on %s.", Tag.Attribs[a].Name.c_str(), val.c_str(), Tag.name());
             break;
          }
@@ -2561,7 +2562,9 @@ ERR svgState::parse_fe_displacement_map(objVectorFilter *Filter, XTag &Tag) noex
          log.warning("Unsupported displacement resampleMethod.");
       }
    }
+
    apply_primitive_colour_space(fx, Tag);
+
    if (!fx->init()) {
       if (!result_name.empty()) parse_result(Self, fx, result_name);
       return ERR::Okay;
@@ -2581,13 +2584,16 @@ static bool valid_effect_length(std::string_view Value) noexcept
    constexpr std::string_view suffixes[] = { "", "%", "px", "em", "ex", "in", "cm", "mm", "pt", "pc" };
    auto text = Value;
    if (text.starts_with('+')) text.remove_prefix(1);
+
    double number;
    const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), number);
    if (error != std::errc()) return false;
+
    const auto suffix = text.substr(end - text.data());
    return std::ranges::find(suffixes, suffix) != std::end(suffixes);
 }
 
+//********************************************************************************************************************
 // Reads a whole-cell repeat period for a Kōtuku source effect, in the range of the CellularFX and TurbulenceFX
 // periods.
 
@@ -2596,6 +2602,116 @@ static bool read_effect_period(std::string_view Value, int &Period) noexcept
    constexpr int max_period = 1 << 20;
    const auto [end, error] = std::from_chars(Value.data(), Value.data() + Value.size(), Period);
    return (error IS std::errc()) and (end IS Value.data() + Value.size()) and (Period >= 0) and (Period <= max_period);
+}
+
+//********************************************************************************************************************
+// Read all declarations before applying them so a duplicate target leaves the constant field in effect.
+
+bool svgState::parse_fe_param_maps(objVectorFilter *Filter, objFilterEffect *Effect, const XTag &Tag) noexcept
+{
+   if (Self->Scene and (Self->Scene->Compliance != VSC::NONE)) return false;
+
+   enum { TARGET, IN, MIN, MAX, CHANNEL, TRANSFER, EDGE, COUNT };
+   constexpr std::array<std::string_view, COUNT> attributes {
+      "target", "in", "min", "max", "channel", "transfer", "edge"
+   };
+
+   struct param_map {
+      std::array<std::string_view, COUNT> Values = {};
+      int Line;
+      bool Valid = true;
+   };
+
+   ankerl::unordered_dense::map<std::string, param_map> maps;
+
+   kt::Log log(__FUNCTION__);
+
+   for (const auto &child : Tag.Children) {
+      if (((child.NamespaceID != glKotukuNamespace) and (child.NamespaceID != glKotukuSVGNamespace)) or
+          (svg_tag_hash(child) != SVF_kotuku_param)) continue;
+
+      param_map map { .Line = child.LineNo };
+      for (size_t i = 1; i < child.Attribs.size(); i++) {
+         const auto &attribute = child.Attribs[i];
+
+         if ((attribute.Name IS "xmlns") or attribute.Name.starts_with("xmlns:")) continue;
+
+         const auto name = std::ranges::find(attributes, attribute.Name);
+         if (name IS attributes.end()) {
+            map.Valid = false;
+            continue;
+         }
+
+         auto &value = map.Values[name - attributes.begin()];
+         if (value.data()) map.Valid = false;
+         value = kt::font_traits::trim(std::string_view(attribute.Value));
+         if (value.empty() or (value.find_first_of(" \t\r\n\f\v=") != value.npos)) map.Valid = false;
+      }
+
+      const auto target = map.Values[TARGET];
+      if (target.empty() or map.Values[IN].empty() or map.Values[MIN].empty() or map.Values[MAX].empty()) {
+         map.Valid = false;
+      }
+
+      if (not map.Valid) log.warning("Invalid <%s> attributes at line %d.", child.name(), child.LineNo);
+
+      if (target.empty()) continue;
+
+      std::string key(target);
+      for (auto &c : key) c = char(std::tolower(uint8_t(c)));
+      auto [position, inserted] = maps.try_emplace(std::move(key), map);
+
+      if (not inserted) {
+         position->second.Valid = false;
+         log.warning("Duplicate <%s> target '%.*s' at line %d.", child.name(), int(target.size()), target.data(),
+            child.LineNo);
+      }
+   }
+
+   std::vector<std::string_view> duplicates;
+   for (const auto &[key, map] : maps) {
+      if (not map.Valid) continue;
+
+      std::string existing;
+      if (acGetKey(Effect, map.Values[TARGET], existing) IS ERR::Okay) {
+         log.warning("Duplicate <xvg:param> target '%.*s' at line %d.", int(map.Values[TARGET].size()),
+            map.Values[TARGET].data(), map.Line);
+         duplicates.push_back(map.Values[TARGET]);
+         continue;
+      }
+
+      const auto source = map.Values[IN];
+      std::string specification = "in=";
+
+      if ((source IS "SourceGraphic") or (source IS "SourceAlpha") or (source IS "BackgroundImage") or
+          (source IS "BackgroundAlpha")) specification += source;
+      else {
+         const auto producer = Self->Effects.find(std::string(source));
+         if ((producer IS Self->Effects.end()) or (producer->second->Owner != Filter)) {
+            log.warning("Unknown parameter map source '%.*s' at line %d.", int(source.size()), source.data(), map.Line);
+            continue;
+         }
+         specification += '#';
+         specification += std::to_string(producer->second->UID);
+      }
+
+      for (size_t i = MIN; i < COUNT; i++) {
+         if (map.Values[i].empty()) continue;
+         specification += ' ';
+         specification += attributes[i];
+         specification += '=';
+         specification += map.Values[i];
+      }
+
+      if (auto error = acSetKey(Effect, map.Values[TARGET], specification); error != ERR::Okay) {
+         log.warning("Invalid parameter map for '%s' at line %d: %s.", key.c_str(), map.Line, GetErrorMsg(error));
+      }
+   }
+
+   for (const auto target : duplicates) acSetKey(Effect, target, "none");
+
+   std::string bound;
+   return (acGetKey(Effect, "", bound) IS ERR::Okay) and (not bound.empty());
 }
 
 //********************************************************************************************************************
@@ -2719,6 +2835,7 @@ ERR svgState::parse_fe_cellular(objVectorFilter *Filter, XTag &Tag) noexcept
 
    apply_primitive_colour_space(fx, Tag);
    if (!fx->init()) {
+      parse_fe_param_maps(Filter, fx, Tag);
       if (!result_name.empty()) parse_result(Self, fx, result_name);
 
       if (Tag.hasChildTags()) {
@@ -2853,10 +2970,10 @@ ERR svgState::parse_fe_paving(objVectorFilter *Filter, XTag &Tag) noexcept
             valid = set_units(val, &objPavingFX::setOriginX, &objPavingFX::setOriginY, false);
             break;
 
-         case SVF_jointWidth:      valid = set_unit(val, &objPavingFX::setJointWidth); break;
-         case SVF_bevelWidth:      valid = set_unit(val, &objPavingFX::setBevelWidth); break;
-         case SVF_cornerRadius:    valid = set_unit(val, &objPavingFX::setCornerRadius); break;
-         case SVF_edgeSoftness:    valid = set_unit(val, &objPavingFX::setEdgeSoftness); break;
+         case SVF_jointWidth:   valid = set_unit(val, &objPavingFX::setJointWidth); break;
+         case SVF_bevelWidth:   valid = set_unit(val, &objPavingFX::setBevelWidth); break;
+         case SVF_cornerRadius: valid = set_unit(val, &objPavingFX::setCornerRadius); break;
+         case SVF_edgeSoftness: valid = set_unit(val, &objPavingFX::setEdgeSoftness); break;
 
          case SVF_bevelProfile:
             if (auto profile = parse_profile(val)) fx->setBevelProfile(*profile);
@@ -2941,6 +3058,7 @@ ERR svgState::parse_fe_paving(objVectorFilter *Filter, XTag &Tag) noexcept
 
    apply_primitive_colour_space(fx, Tag);
    if (!fx->init()) {
+      parse_fe_param_maps(Filter, fx, Tag);
       if (!result_name.empty()) parse_result(Self, fx, result_name);
 
       if (Tag.hasChildTags()) {
@@ -3187,9 +3305,11 @@ ERR svgState::parse_fe_wavefunction(objVectorFilter *Filter, XTag &Tag) noexcept
    if (const auto value = find_kotuku_attrib(Self, Tag, "outputMode"); value and iequals(*value, "height")) {
       fx->setOutputMode(FOM::HEIGHT);
    }
+
    if (const auto value = find_kotuku_attrib(Self, Tag, "normalisation"); value and iequals(*value, "raw")) {
       fx->setNormalisation(WFN::RAW);
    }
+
    for (const auto name : { "centreX", "centreY" }) {
       if (const auto value = find_kotuku_attrib(Self, Tag, name)) {
          const auto text = kt::font_traits::trim(std::string_view(*value));
@@ -3542,8 +3662,8 @@ ERR svgState::parse_fe_turbulence(objVectorFilter *Filter, XTag &Tag) noexcept
    if (NewObject(CLASSID::TURBULENCEFX, &fx) != ERR::Okay) return ERR::NewObject;
    SetOwner(fx, Filter);
 
-   // The element declares SVG expectations, so the Kōtuku extensions of TurbulenceFX are disabled even if the scene
-   // permits them.  xvg:feFractalNoise is the extended form.
+   // Preserve the standard kernel for ordinary feTurbulence.  A valid parameter map can opt in to extensions in
+   // a scene that permits them.
 
    fx->setCompliance(((Self->Scene) and (Self->Scene->Compliance IS VSC::SVG1)) ? FXC::SVG1 : FXC::SVG2);
 
@@ -3588,6 +3708,12 @@ ERR svgState::parse_fe_turbulence(objVectorFilter *Filter, XTag &Tag) noexcept
 
    apply_primitive_colour_space(fx, Tag);
    if (!fx->init()) {
+      if (parse_fe_param_maps(Filter, fx, Tag)) {
+         if (auto error = fx->setCompliance(FXC::NONE); error != ERR::Okay) {
+            FreeResource(fx);
+            return log.warning(error);
+         }
+      }
       if (!result_name.empty()) parse_result(Self, fx, result_name);
       return ERR::Okay;
    }
@@ -3733,6 +3859,7 @@ ERR svgState::parse_fe_fractal_noise(objVectorFilter *Filter, XTag &Tag) noexcep
 
    apply_primitive_colour_space(fx, Tag);
    if (!fx->init()) {
+      parse_fe_param_maps(Filter, fx, Tag);
       if (!result_name.empty()) parse_result(Self, fx, result_name);
 
       if (Tag.hasChildTags()) {
