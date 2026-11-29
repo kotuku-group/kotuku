@@ -1,0 +1,269 @@
+<?xml version="1.0"?>
+<?xml-stylesheet type="text/xsl" href="class.xsl"?>
+
+<book>
+  <info>
+    <name>MathFX</name>
+    <type>class</type>
+    <module>Vector</module>
+    <comment>Pointwise mathematical field and colour filter effect.</comment>
+    <version>1</version>
+    <id>17563394</id>
+    <idstring>MATHFX</idstring>
+    <category>Graphics</category>
+    <copyright>Paul Manias © 2010-2026</copyright>
+    <description>
+<p>MathFX evaluates mathematical operators pointwise across up to three operands (<code>Input</code>, <code>Mix</code>, and <code>Third</code>, with constant fallbacks <fl>ValueA</fl>, <fl>ValueB</fl>, and <fl>ValueC</fl>).  Operands may be scalar fields (<code>SCALAR_F32</code>), 2D vector fields (<code>VECTOR_F32</code>), or colour images (<code>RGBA8</code>).  <fl>OutputMode</fl> selects whether the result is written as a <code>SCALAR</code> (<code>SCALAR_F32</code>) field, a <code>VECTOR</code> (<code>VECTOR_F32</code>) field, or an <code>IMAGE</code> (<code>RGBA8</code>).</p>
+<p>Operand A is read from the ordinary <code>Input</code> binding, operand B from <code>Mix</code> and operand C from <fl>Third</fl>.  Setting a binding to <code>NONE</code> selects the matching constant, so a MathFX with <code>SourceType</code> of <code>NONE</code> acts as a generator. Unary operators read A only, and binary operators read A and B.  Bindings that the <fl>Operator</fl> does not read are ignored, including when they are unset or refer to a removed effect.</p>
+<header>Operators</header>
+<p>All angles are in radians.  Arithmetic uses double precision.</p>
+<types type="Operator">
+<type name="ADD, SUBTRACT, MULTIPLY, DIVIDE"><code>A + B</code>, <code>A - B</code>, <code>A * B</code>, <code>A / B</code>.</type>
+<type name="MODULO">Floored modulo <code>A - B * floor(A / B)</code>, in <code>[0, B)</code> when B is positive and <code>(B, 0]</code> when B is negative.</type>
+<type name="MIN, MAX, POW, HYPOT"><code>min(A, B)</code>, <code>max(A, B)</code>, <code>pow(A, B)</code> with <code>0^0 = 1</code>, <code>hypot(A, B)</code>.</type>
+<type name="SQRT, EXP, LOG">Square root, natural exponent and natural logarithm of A.</type>
+<type name="NEGATE, ABS, SIGN"><code>-A</code>, <code>|A|</code>, and -1, 0 or 1 according to the sign of A.</type>
+<type name="FLOOR, CEIL, ROUND, FRACT">Rounding of A.  <code>ROUND</code> rounds halfway cases away from zero, and <code>FRACT</code> returns <code>A - floor(A)</code> in <code>[0, 1)</code>.</type>
+<type name="SIN, COS, TAN, ASIN, ACOS, ATAN">Trigonometric functions of A.</type>
+<type name="ATAN2"><code>atan2(A, B)</code> with A as the Y component.  <code>atan2(0, 0)</code> is 0.</type>
+<type name="LESS, LESS_EQUAL, GREATER, GREATER_EQUAL, EQUAL, NOT_EQUAL">1 if the comparison of A with B holds, otherwise 0.</type>
+<type name="LERP"><code>A + C * (B - A)</code>.  C is not clamped, so extrapolation is permitted.</type>
+<type name="CLAMP">Clamps A to the range <code>[B, C]</code>.</type>
+<type name="SMOOTHSTEP">Smoothstep of A between the edges B and C.  Descending edges (B greater than C) invert the ramp.</type>
+<type name="SELECT">B where A is non-zero, otherwise C.</type>
+<type name="PACK">Assembles the scalars of A and B into a 2D vector.</type>
+<type name="VEC_X, VEC_Y">The X or Y component of the vector A.</type>
+<type name="LENGTH, DOT">The length of the vector A, and the dot product of the vectors A and B.</type>
+<type name="NORMALISE">The unit vector in the direction of A.</type>
+</types>
+<header>Reading operands</header>
+<p>Samples outside of an input's valid region, and non-finite numerical samples, read as zero.  Scalars are read from <code>SCALAR_F32</code> directly, from the X component of <code>VECTOR_F32</code>, and from <code>RGBA8</code> through <fl>Channel</fl>.  Constants supply their first value.</p>
+<p>Componentwise operators in <code>VECTOR</code> mode broadcast a scalar <code>s</code> to <code>(s, s)</code>, and a single constant value likewise. The vector operators <code>VEC_X</code>, <code>VEC_Y</code>, <code>LENGTH</code>, <code>DOT</code> and <code>NORMALISE</code> embed a scalar as <code>(s, 0)</code> instead. Constants with two or more values supply <code>(x, y)</code>.</p>
+<p>In <code>IMAGE</code> mode, componentwise operators evaluate colour channels in the effect's working colour space and are not clamped until the result is stored.  <code>RGBA8</code> inputs are read as straight-alpha colour, <code>SCALAR_F32</code> as <code>(s, s, s, s)</code> and <code>VECTOR_F32</code> as <code>(x, y, 0, 1)</code>.  Constants of one, two, three and four values are read as <code>(v, v, v, v)</code>, <code>(x, y, 0, 1)</code>, <code>(r, g, b, 1)</code> and <code>(r, g, b, a)</code> respectively.  <fl>AlphaMode</fl> controls the output alpha.  <code>PACK</code> and <code>NORMALISE</code> write <code>(x, y, 0)</code>, and the scalar vector operators write their result to all three colour channels.</p>
+<header>Output and domain errors</header>
+<p><code>SCALAR</code> and <code>VECTOR</code> results are stored as signed, unclamped 32-bit floats.  <code>PACK</code> and <code>NORMALISE</code> produce vectors and fail with <code>ERR::InvalidValue</code> in <code>SCALAR</code> mode.  An invalid domain (for instance <code>DIVIDE</code> by zero, <code>LOG</code> of a non-positive value, <code>CLAMP</code> with B greater than C, or <code>NORMALISE</code> of a zero vector) or a result that is not finite within the output format is handled by <fl>DomainPolicy</fl>.  Only pixels within the primitive subregion are evaluated.</p></description>
+    <source>
+      <file path="filters/">filter_math.cpp</file>
+    </source>
+  </info>
+
+  <actions>
+    <action>
+      <name>Draw</name>
+      <comment>Render the mathematical filter effect to the active target surface.</comment>
+      <prototype>ERR acDraw(*Object, DOUBLE X, DOUBLE Y, DOUBLE Width, DOUBLE Height)</prototype>
+      <tiriPrototype>err = Object.acDraw(X:num, Y:num, Width:num, Height:num)</tiriPrototype>
+      <input>
+        <param type="INT" name="X">The X position of the region to be drawn.</param>
+        <param type="INT" name="Y">The Y position of the region to be drawn.</param>
+        <param type="INT" name="Width">The width of the region to be drawn.</param>
+        <param type="INT" name="Height">The height of the region to be drawn.</param>
+      </input>
+    </action>
+
+  </actions>
+
+  <fields>
+    <field>
+      <name>AlphaMode</name>
+      <comment>Controls output alpha handling when <fl>OutputMode</fl> is <code>IMAGE</code>.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="MAM">MAM</type>
+      <description>
+<p>Defaults to <code>PRESERVE</code>.  Ignored when <fl>OutputMode</fl> is <code>SCALAR</code> or <code>VECTOR</code>.</p>
+<types lookup="MAM"/>
+      </description>
+    </field>
+
+    <field>
+      <name>Channel</name>
+      <comment>Selects the scalar channel extracted from <code>RGBA8</code> inputs.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="MCH">MCH</type>
+      <description>
+<p>Defaults to <code>LUMINANCE</code>.  Ignored for numerical (<code>SCALAR_F32</code> / <code>VECTOR_F32</code>) inputs and for direct colour operations in <code>IMAGE</code> mode.</p>
+<types lookup="MCH"/>
+      </description>
+    </field>
+
+    <field>
+      <name>DomainPolicy</name>
+      <comment>Selects how invalid mathematical domains and non-finite results are handled.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="MDP">MDP</type>
+      <description>
+<p>Defaults to <code>ZERO</code>, substituting <code>0.0</code> for affected components.  Set to <code>ERROR</code> to fail drawing with <code>ERR::OutOfRange</code> on the first invalid domain or non-finite result within the primitive subregion.</p>
+<types lookup="MDP"/>
+      </description>
+    </field>
+
+    <field>
+      <name>Operator</name>
+      <comment>Selects the mathematical operation evaluated per pixel.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="MTH">MTH</type>
+      <description>
+<p>Defaults to <code>ADD</code>.</p>
+<types lookup="MTH"/>
+      </description>
+    </field>
+
+    <field>
+      <name>OutputMode</name>
+      <comment>Selects the output surface format (<code>SCALAR</code>, <code>VECTOR</code>, or <code>IMAGE</code>).</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="FOM">FOM</type>
+      <description>
+<p>Defaults to <code>SCALAR</code> (<code>HEIGHT</code>), producing a single-component <code>SCALAR_F32</code> surface.  <code>NATIVE</code> is rejected with <code>ERR::OutOfRange</code>.</p>
+<types lookup="FOM"/>
+      </description>
+    </field>
+
+    <field>
+      <name>Third</name>
+      <comment>Optional upstream filter effect supplying operand C for ternary operators.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type class="FilterEffect">*FilterEffect</type>
+      <description>
+<p>Setting a non-null producer sets <fl>ThirdType</fl> to <code>REFERENCE</code>.  Setting <code>NULL</code> clears the reference and sets <fl>ThirdType</fl> to <code>NONE</code>.  Ignored by unary and binary operators.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>ThirdType</name>
+      <comment>Selects a standard source or <code>NONE</code> for operand C of ternary operators.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type lookup="VSF">VSF</type>
+      <description>
+<p>Defaults to <code>NONE</code>, falling back to <fl>ValueC</fl>.  Setting <code>NONE</code> or a supported standard source (<code>GRAPHIC</code>, <code>ALPHA</code>, <code>BKGD</code>, <code>BKGD_ALPHA</code>) clears <fl>Third</fl>.  Setting <code>REFERENCE</code> requires <fl>Third</fl> to be bound before drawing.</p>
+<types lookup="VSF"/>
+      </description>
+    </field>
+
+    <field>
+      <name>ValueA</name>
+      <comment>Constant fallback for operand A when <code>SourceType</code> is <code>NONE</code>.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type>DOUBLE []</type>
+      <description>
+<p>Accepts between one and four finite double values; defaults to <code>{ 0.0 }</code>.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>ValueB</name>
+      <comment>Constant fallback for operand B when <code>MixType</code> is <code>NONE</code>.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type>DOUBLE []</type>
+      <description>
+<p>Accepts between one and four finite double values; defaults to <code>{ 1.0 }</code>.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>ValueC</name>
+      <comment>Constant fallback for operand C when <fl>ThirdType</fl> is <code>NONE</code>.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type>DOUBLE []</type>
+      <description>
+<p>Accepts between one and four finite double values; defaults to <code>{ 0.5 }</code>.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>XMLDef</name>
+      <comment>Describes the primitive using the <class name="FilterEffect" field="XMLDef">FilterEffect.XMLDef</class> format.</comment>
+      <access read="G">Get</access>
+      <type>STRING</type>
+      <tags>caller-owns-result</tags>
+    </field>
+
+  </fields>
+  <types>
+    <constants lookup="FOM" comment="Output modes for numerical filter effects.">
+      <const name="HEIGHT">Produce a single-component SCALAR_F32 floating-point surface for numerical filter inputs.</const>
+      <const name="IMAGE">Produce the usual RGBA8 colour image.</const>
+      <const name="NATIVE">BlurFX preserves its input format, including scalar and vector floats.</const>
+      <const name="VECTOR">Produce a two-component VECTOR_F32 floating-point surface.</const>
+    </constants>
+
+    <constants lookup="MAM" comment="Alpha handling modes for MathFX image output.">
+      <const name="COMPONENT">Evaluate all four RGBA channels through the operator.</const>
+      <const name="OPAQUE">Evaluate RGB through the operator and force output alpha to 1.0.</const>
+      <const name="PRESERVE">Evaluate RGB through the operator and preserve operand A alpha.</const>
+    </constants>
+
+    <constants lookup="MCH" comment="Channel selection for scalar maps, such as height, ambient occlusion and roughness maps.">
+      <const name="ALPHA">The alpha channel.</const>
+      <const name="BLUE">The blue channel.</const>
+      <const name="GREEN">The green channel, which is the roughness channel of a packed ORM map.</const>
+      <const name="LUMINANCE">The luminance of the stored red, green and blue values, weighted 0.2126, 0.7152 and 0.0722.</const>
+      <const name="RED">The red channel.  This is the default, and the occlusion channel of a packed ORM map.</const>
+    </constants>
+
+    <constants lookup="MDP" comment="Domain error policy for MathFX.">
+      <const name="ERROR">Fail drawing with ERR::OutOfRange on the first invalid domain or non-finite result.</const>
+      <const name="ZERO">Substitute 0.0 for components with invalid domains or non-finite results.</const>
+    </constants>
+
+    <constants lookup="MTH" comment="Mathematical operators for MathFX.">
+      <const name="ABS">Componentwise absolute value (fabs(A)).</const>
+      <const name="ACOS">Componentwise arccosine in radians (acos(A)).</const>
+      <const name="ADD">Componentwise addition (A + B).</const>
+      <const name="ASIN">Componentwise arcsine in radians (asin(A)).</const>
+      <const name="ATAN">Componentwise arctangent in radians (atan(A)).</const>
+      <const name="ATAN2">Componentwise two-argument arctangent in radians (atan2(A, B)).</const>
+      <const name="CEIL">Componentwise ceiling (ceil(A)).</const>
+      <const name="CLAMP">Componentwise clamp of A to the range [B, C].</const>
+      <const name="COS">Componentwise cosine in radians (cos(A)).</const>
+      <const name="DIVIDE">Componentwise division (A / B).</const>
+      <const name="DOT">Compute the 2D dot product of vectors A and B (Ax * Bx + Ay * By).</const>
+      <const name="EQUAL">Componentwise comparison ((A == B) ? 1 : 0).</const>
+      <const name="EXP">Componentwise natural exponential (exp(A)).</const>
+      <const name="FLOOR">Componentwise floor (floor(A)).</const>
+      <const name="FRACT">Componentwise fractional part (A - floor(A)).</const>
+      <const name="GREATER">Componentwise comparison ((A &gt; B) ? 1 : 0).</const>
+      <const name="GREATER_EQUAL">Componentwise comparison ((A &gt;= B) ? 1 : 0).</const>
+      <const name="HYPOT">Componentwise hypotenuse (hypot(A, B)).</const>
+      <const name="LENGTH">Compute the Euclidean length of 2D vector A (hypot(Ax, Ay)).</const>
+      <const name="LERP">Componentwise linear interpolation (A + C * (B - A)).</const>
+      <const name="LESS">Componentwise comparison ((A &lt; B) ? 1 : 0).</const>
+      <const name="LESS_EQUAL">Componentwise comparison ((A &lt;= B) ? 1 : 0).</const>
+      <const name="LOG">Componentwise natural logarithm (ln(A)).</const>
+      <const name="MAX">Componentwise maximum of A and B.</const>
+      <const name="MIN">Componentwise minimum of A and B.</const>
+      <const name="MODULO">Floored Euclidean modulo (A - B * floor(A / B)).</const>
+      <const name="MULTIPLY">Componentwise multiplication (A * B).</const>
+      <const name="NEGATE">Componentwise negation (-A).</const>
+      <const name="NORMALISE">Normalise 2D vector A to unit length.</const>
+      <const name="NOT_EQUAL">Componentwise comparison ((A != B) ? 1 : 0).</const>
+      <const name="PACK">Assemble scalar inputs A and B into a 2D vector (scalar(A), scalar(B)).</const>
+      <const name="POW">Componentwise exponentiation (pow(A, B)).</const>
+      <const name="ROUND">Componentwise rounding halfway away from zero (round(A)).</const>
+      <const name="SELECT">Componentwise conditional selection ((A != 0) ? B : C).</const>
+      <const name="SIGN">Componentwise sign (-1, 0, or 1).</const>
+      <const name="SIN">Componentwise sine in radians (sin(A)).</const>
+      <const name="SMOOTHSTEP">Componentwise Hermite smoothstep of A between edges B and C.</const>
+      <const name="SQRT">Componentwise square root (sqrt(A)).</const>
+      <const name="SUBTRACT">Componentwise subtraction (A - B).</const>
+      <const name="TAN">Componentwise tangent in radians (tan(A)).</const>
+      <const name="VEC_X">Extract the X component of 2D vector A.</const>
+      <const name="VEC_Y">Extract the Y component of 2D vector A.</const>
+    </constants>
+
+    <constants lookup="VSF" comment="Filter source types.">
+      <const name="ALPHA">As for <code>GRAPHIC</code> except that only the alpha channel is used.</const>
+      <const name="BKGD">An image snapshot of the SVG document under the filter region at the time that the filter element was invoked.</const>
+      <const name="BKGD_ALPHA">As for <code>BKGD</code> but only the alpha channel is used.</const>
+      <const name="FILL">The value of the fill property on the target element for the filter effect.</const>
+      <const name="GRAPHIC">Represents the graphics elements that were the original input into the filter element.</const>
+      <const name="IGNORE">The filter does not require an input source.</const>
+      <const name="PREVIOUS">Use the previous effect as input, or source graphic if no previous effect.</const>
+      <const name="REFERENCE">This value is an assigned name for the filter primitive in the form of a custom-ident. If supplied, then graphics that result from processing this filter primitive can be referenced by an in attribute on a subsequent filter primitive within the same filter element. If no value is provided, the output will only be available for re-use as the implicit input into the next filter primitive if that filter primitive provides no value for its in attribute.</const>
+      <const name="STROKE">The value of the stroke property on the target element for the filter effect.</const>
+    </constants>
+
+  </types>
+  <structs>
+  </structs>
+</book>

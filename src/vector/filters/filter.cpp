@@ -90,7 +90,7 @@ struct filter_surface {
 
 enum class filter_input_role { INPUT, MIX, MERGE, NAMED, PARAMETER };
 enum class filter_inputs { GENERATOR, SINGLE, DUAL, MERGE };
-enum class filter_input_kind { IMAGE, SCALAR_MAP, VECTOR_MAP };
+enum class filter_input_kind { IMAGE, SCALAR_MAP, VECTOR_MAP, ANY };
 enum class filter_access { POINTWISE, BOUNDED, FULL_INPUT };
 enum class filter_map_channel { RED, GREEN, BLUE, ALPHA, LUMINANCE };
 enum class filter_bitmap_conversion { NONE, UNIT_CHANNELS };
@@ -135,6 +135,8 @@ struct filter_operation {
    bool InputFormat = false; // The result takes the format of the Input producer, overriding Format and Primary
    bool InputRegion = true;  // The Input binding contributes to the default primitive subregion
    filter_input_kind Secondary = filter_input_kind::IMAGE; // Contract kind of the Mix binding of DUAL effects
+   bool PrimaryOptional = false;   // Allow SourceType == VSF::NONE on Input
+   bool SecondaryOptional = false; // Allow MixType == VSF::NONE on Mix
 };
 
 //********************************************************************************************************************
@@ -546,6 +548,7 @@ static ERR get_source_graphic(extVectorFilter *, filter_surface_view &);
 static ERR get_numeric_target(extFilterEffect *, filter_surface_view &, float *&);
 static ERR get_named_filter_bitmap(extFilterEffect *, std::string_view, filter_surface_view &);
 static const filter_input * planned_named_input(const extFilterEffect *, std::string_view);
+static ERR read_filter_input(extFilterEffect *, const filter_input &, filter_surface_view &);
 static ERR working_input(extFilterEffect *, const filter_surface_view &, CS, filter_alpha, filter_surface_view &);
 static ERR premultiplied_input(extFilterEffect *, const filter_surface_view &, CS, filter_surface_view &);
 static ERR draw_filter_capture(const extVectorFilter *, extVectorScene *, extVector *, objBitmap *, int, int);
@@ -1238,6 +1241,7 @@ static ERR render_scalar_to_filter(extFilterEffect *Effect, int Width, int Heigh
 #include "filter_gradientmap.cpp"
 #include "filter_image.cpp"
 #include "filter_lighting.cpp"
+#include "filter_math.cpp"
 #include "filter_merge.cpp"
 #include "filter_morphology.cpp"
 #include "filter_offset.cpp"
@@ -1509,6 +1513,18 @@ static filter_operation describe_filter_operation(const extFilterEffect *Effect)
          };
       }
 
+      case CLASSID::MATHFX: {
+         const auto math = (const extMathFX *)Effect;
+         return {
+            .Inputs = (math_operator_arity(math->Operator) >= 2) ? DUAL : SINGLE,
+            .Primary = filter_input_kind::ANY,
+            .Format = math_output_format(math->OutputMode),
+            .Secondary = filter_input_kind::ANY,
+            .PrimaryOptional = true,
+            .SecondaryOptional = true
+         };
+      }
+
       case CLASSID::MERGEFX:
          return { MERGE };
 
@@ -1593,6 +1609,7 @@ static bool supports_filter_input(filter_surface_format Format, const filter_inp
       case IMAGE: return (Format IS RGBA8) or (Contract.BitmapConversion IS filter_bitmap_conversion::UNIT_CHANNELS);
       case SCALAR_MAP: return (Format IS SCALAR_F32) or ((not Contract.NativeOnly) and (Format IS RGBA8));
       case VECTOR_MAP: return (Format IS VECTOR_F32) or ((not Contract.NativeOnly) and (Format IS RGBA8));
+      case ANY: return true;
    }
    return false;
 }
@@ -2080,6 +2097,7 @@ static ERR prepare_filter_plan(extVectorFilter *Filter, filter_plan &Plan)
       auto add_input = [&](VSF Type, objFilterEffect *Reference, filter_input_role Role, size_t Slot = 0,
                            const filter_input_contract &Contract = {}) -> ERR {
          if ((Role != filter_input_role::PARAMETER) and (Contract.Kind != filter_input_kind::IMAGE) and
+             (Contract.Kind != filter_input_kind::ANY) and
              ((not std::isfinite(Contract.Fallback[0])) or (not std::isfinite(Contract.Fallback[1])))) {
             return filter_input_error(effect, Role, Slot, ERR::InvalidValue, "non-finite fallback");
          }
@@ -2109,9 +2127,8 @@ static ERR prepare_filter_plan(extVectorFilter *Filter, filter_plan &Plan)
                Plan.standard_source(Type).Consumers++;
                break;
             case VSF::NONE:
-               if ((Role IS filter_input_role::MERGE) or
-                   ((Role IS filter_input_role::NAMED) and
-                    (Contract.Optional or (Contract.Kind != filter_input_kind::IMAGE)))) break;
+               if (Contract.Optional or (Role IS filter_input_role::MERGE) or
+                   ((Role IS filter_input_role::NAMED) and (Contract.Kind != filter_input_kind::IMAGE))) break;
                return filter_input_error(effect, Role, Slot, ERR::FieldNotSet, "input is required");
             default: {
                char reason[64];
@@ -2141,12 +2158,13 @@ static ERR prepare_filter_plan(extVectorFilter *Filter, filter_plan &Plan)
          case filter_inputs::DUAL:
          case filter_inputs::SINGLE:
             if (auto error = add_input(effect->SourceType, effect->Input, filter_input_role::INPUT, 0,
-                { .Kind = operation.Primary, .ContributesRegion = operation.InputRegion }); error != ERR::Okay) {
+                { .Kind = operation.Primary, .ContributesRegion = operation.InputRegion,
+                  .Optional = operation.PrimaryOptional }); error != ERR::Okay) {
                return error;
             }
             if (operation.Inputs IS filter_inputs::DUAL) {
                if (auto error = add_input(effect->MixType, effect->Mix, filter_input_role::MIX, 0,
-                   { .Kind = operation.Secondary }); error != ERR::Okay) {
+                   { .Kind = operation.Secondary, .Optional = operation.SecondaryOptional }); error != ERR::Okay) {
                   return error;
                }
             }
@@ -2706,7 +2724,9 @@ static ERR get_filter_map(extFilterEffect *Effect, std::string_view Name, filter
    const auto input = planned_named_input(Effect, Name);
    if (not input) return ERR::InvalidState;
 
-   if (input->Contract.Kind IS filter_input_kind::IMAGE) return ERR::NoSupport;
+   if ((input->Contract.Kind IS filter_input_kind::IMAGE) or (input->Contract.Kind IS filter_input_kind::ANY)) {
+      return ERR::NoSupport;
+   }
 
    Output.Contract = input->Contract;
    if (input->Source IS VSF::NONE) return ERR::Okay;
@@ -3573,7 +3593,7 @@ ERR render_filter(extVectorFilter *Self, extVectorViewport *Viewport, extVector 
 
    kt::SwitchContext context(Self);
 
-   const auto revision = Self->GraphRevision;
+   const uint64_t revision = Self->GraphRevision;
    bool expanded;
    auto error = render_filter_pass(Self, Viewport, Vector, BkgdBitmap, ColourSpace, Output, BkgdOriginX,
       BkgdOriginY, false, expanded);
@@ -3875,6 +3895,7 @@ static ERR describe_filter_xml(extFilterEffect *Effect, filter_xml_element &Elem
       case CLASSID::GRADIENTMAPFX:  error = gradientmap_xml(*(extGradientMapFX *)Effect, Element); break;
       case CLASSID::IMAGEFX:        error = image_xml(*(extImageFX *)Effect, Element); break;
       case CLASSID::LIGHTINGFX:     error = lighting_xml(*(extLightingFX *)Effect, Element); break;
+      case CLASSID::MATHFX:         error = math_xml(*(extMathFX *)Effect, Element); break;
       case CLASSID::MERGEFX:        Element.Name = "feMerge"; break;
       case CLASSID::MORPHOLOGYFX:   error = morphology_xml(*(extMorphologyFX *)Effect, Element); break;
       case CLASSID::OFFSETFX:       error = offset_xml(*(extOffsetFX *)Effect, Element); break;
@@ -3908,12 +3929,12 @@ static ERR bind_filter_xml_input(filter_xml_element &Element, CSTRING Attribute,
    std::string_view ReferencePrefix = {})
 {
    switch (Source) {
-      case VSF::GRAPHIC: Element.attribute(Attribute, "SourceGraphic"); break;
-      case VSF::ALPHA: Element.attribute(Attribute, "SourceAlpha"); break;
-      case VSF::BKGD: Element.attribute(Attribute, "BackgroundImage"); break;
+      case VSF::GRAPHIC:    Element.attribute(Attribute, "SourceGraphic"); break;
+      case VSF::ALPHA:      Element.attribute(Attribute, "SourceAlpha"); break;
+      case VSF::BKGD:       Element.attribute(Attribute, "BackgroundImage"); break;
       case VSF::BKGD_ALPHA: Element.attribute(Attribute, "BackgroundAlpha"); break;
-      case VSF::FILL: Element.attribute(Attribute, "FillPaint"); break;
-      case VSF::STROKE: Element.attribute(Attribute, "StrokePaint"); break;
+      case VSF::FILL:       Element.attribute(Attribute, "FillPaint"); break;
+      case VSF::STROKE:     Element.attribute(Attribute, "StrokePaint"); break;
       case VSF::REFERENCE: {
          if (not Producer) return ERR::FieldNotSet;
          const auto position = Positions.find(Producer);
@@ -3980,21 +4001,47 @@ static ERR bind_filter_xml(std::span<extFilterEffect * const> Effects, std::span
       };
 
       const auto operation = describe_filter_operation(effect);
-      if ((operation.Inputs IS filter_inputs::SINGLE) or (operation.Inputs IS filter_inputs::DUAL)) {
+      if (effect->classID() IS CLASSID::MATHFX) {
+         // Unset operands fall back to constants.  An explicit in="none" prevents the implicit previous result.
+
+         const auto math = (const extMathFX *)effect;
+         const int arity = math_operator_arity(math->Operator);
+
+         if (effect->SourceType IS VSF::NONE) element.attribute("in", "none");
+         else if (auto error = bind("in", effect->SourceType, effect->Input); error != ERR::Okay) return error;
+
+         if ((arity >= 2) and (effect->MixType != VSF::NONE)) {
+            if (auto error = bind("in2", effect->MixType, effect->Mix); error != ERR::Okay) return error;
+         }
+
+         if ((arity >= 3) and (math->ThirdInput.Source != VSF::NONE)) {
+            if (auto error = bind("in3", math->ThirdInput.Source, math->ThirdInput.Reference); error != ERR::Okay) {
+               return error;
+            }
+         }
+      }
+      else if ((operation.Inputs IS filter_inputs::SINGLE) or (operation.Inputs IS filter_inputs::DUAL)) {
          if (auto error = bind("in", effect->SourceType, effect->Input); error != ERR::Okay) return error;
       }
-      if (operation.Inputs IS filter_inputs::DUAL) {
+
+      if ((operation.Inputs IS filter_inputs::DUAL) and (effect->classID() != CLASSID::MATHFX)) {
          if (auto error = bind("in2", effect->MixType, effect->Mix); error != ERR::Okay) return error;
       }
       else if ((effect->classID() IS CLASSID::LIGHTINGFX) and (effect->MixType != VSF::NONE)) {
          if (auto error = bind("xvg:albedo", effect->MixType, effect->Mix); error != ERR::Okay) return error;
       }
+
       if (operation.Inputs IS filter_inputs::MERGE) {
          if (auto error = bind_merge_xml(*(extMergeFX *)effect, element, positions, i, Elements);
              error != ERR::Okay) return error;
       }
+
       if (effect->classID() IS CLASSID::DISPLACEMENTFX) {
-         if (((const extDisplacementFX *)effect)->VectorMap.Reference) return ERR::NoSupport;
+         const auto &map = ((const extDisplacementFX *)effect)->VectorMap;
+         if (map.Source != VSF::NONE) {
+            if (map.Source != VSF::REFERENCE) return ERR::NoSupport;
+            if (auto error = bind("xvg:vectorMap", map.Source, map.Reference); error != ERR::Okay) return error;
+         }
       }
       else if (effect->classID() IS CLASSID::COMPOSITEFX) {
          const auto &mask = ((extCompositeFX *)effect)->AmountMask;
@@ -4002,11 +4049,16 @@ static ERR bind_filter_xml(std::span<extFilterEffect * const> Effects, std::span
             if (auto error = bind("xvg:amountMask", mask.Source, mask.Reference); error != ERR::Okay) return error;
          }
       }
+      else if (effect->classID() IS CLASSID::MATHFX) {
+         // Operands were bound above.
+      }
       else if (effect->FilterExtension and (not effect->FilterExtension->Inputs.empty())) {
          if (effect->classID() IS CLASSID::PAVINGFX) {
             const CSTRING attributes[] = { "elementMap", "jointMap" };
             const auto inputs = effect->FilterExtension->Inputs;
+
             if (inputs.size() != std::size(attributes)) return ERR::NoSupport;
+
             for (size_t slot = 0; slot < inputs.size(); slot++) {
                const auto &input = inputs[slot];
                if (input.Source IS VSF::NONE) continue;
@@ -4027,11 +4079,14 @@ static ERR bind_filter_xml(std::span<extFilterEffect * const> Effects, std::span
          }
          else {
             if (effect->classID() != CLASSID::LIGHTINGFX) return ERR::NoSupport;
+
             const bool combined = ((const extLightingFX *)effect)->Type IS LT::COMBINED;
             const CSTRING attributes[] = { "xvg:normalMap", "xvg:occlusionMap", "xvg:roughnessMap",
                combined ? "xvg:matcap" : "xvg:combinedMatcap" };
             const auto inputs = effect->FilterExtension->Inputs;
+
             if (inputs.size() != std::size(attributes)) return ERR::NoSupport;
+
             for (size_t slot = 0; slot < inputs.size(); slot++) {
                const auto &input = inputs[slot];
                if (input.Source IS VSF::NONE) continue;
@@ -4044,11 +4099,14 @@ static ERR bind_filter_xml(std::span<extFilterEffect * const> Effects, std::span
             }
          }
       }
+
       if (effect->ColourSpace IS VCS::SRGB) element.attribute("color-interpolation-filters", "sRGB");
       else if (effect->ColourSpace IS VCS::LINEAR_RGB) element.attribute("color-interpolation-filters", "linearRGB");
+
       if (auto error = bind_filter_param_xml(active_filter_params(effect), element, positions, i, Elements);
           error != ERR::Okay) return error;
    }
+
    return ERR::Okay;
 }
 

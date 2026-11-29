@@ -4444,3 +4444,130 @@ end
    local zero_map <close> = render('red', 1, 0)
    assert(imageDifference(clear_alpha, zero_map) is 0, 'Zero alpha inside the producer must use the minimum endpoint')
 end
+
+----------------------------------------------------------------------------------------------------------------------
+-- xvg:feMath and xvg:vectorMap.
+
+global function mathDocument(Effects:str, Attribs:str):obj
+   return document(Effects, '<rect width="64" height="64" fill="white" filter="url(#f)"/>', 64,
+      f'{KOTUKU_NS} {Attribs ?? ""}')
+end
+
+global function mathPixel(SVG:obj!, X:num, Y:num):table
+   local bmp <close> = draw(SVG, 64)
+   local p = mGfx.ReadRGBPixel(bmp, X ?? 20, Y ?? 20)
+   return { red=p.red, green=p.green, blue=p.blue, alpha=p.alpha }
+end
+
+-- Renders a document, then reloads its EffectXML and checks that the reload renders identically.
+
+global function mathRoundTrip(Effects:str, Label:str):str
+   local svg <close> = mathDocument(Effects)
+   local _, filter = check svg.scene.mtFindDef('f')
+   local xml:str = filter.effectXML
+   local loaded <close> = mathDocument(xml)
+   local diff = imageDifference(draw(svg, 64), draw(loaded, 64))
+   assert(diff is 0, f'{Label}: EffectXML must re-parse to an identical render (max difference {diff}): {xml}')
+   return xml
+end
+
+@Test global function MathParsesOperandsAndConstants()
+   local cases = {
+      { '<xvg:feMath in="none" valueA="0.25, 0.5 0.75 1" valueB="0.25" xvg:outputMode="image"/>',
+        { 128, 191, 255, 255 }, 'Comma and space separated constants' },
+      { '<xvg:feMath in="none" valueA="0.3" operator="MULTIPLY" valueB="2" result="a"/>' ..
+        '<xvg:feMath in="a" valueB="0" outputMode="colour" alphaMode="opaque"/>',
+        { 153, 153, 153, 255 }, 'Case-insensitive operator and unprefixed outputMode' },
+      { '<xvg:feMath in="none" valueA="0.3" valueB="0" result="x"/>' ..
+        '<xvg:feMath in="none" valueA="-0.4" valueB="0" result="y"/>' ..
+        '<xvg:feMath in="x" in2="y" operator="pack" xvg:outputMode="vector" result="v"/>' ..
+        '<xvg:feMath in="v" operator="length" xvg:outputMode="image" alphaMode="opaque"/>',
+        { 128, 128, 128, 255 }, 'Vector PACK and LENGTH' },
+      { '<xvg:feMath in="none" valueA="0.2" valueB="0" result="lo"/>' ..
+        '<xvg:feMath in="none" valueA="0.8" valueB="0" result="hi"/>' ..
+        '<xvg:feMath in="none" valueA="0" in2="hi" in3="lo" operator="select" xvg:outputMode="image" ' ..
+        'alphaMode="opaque"/>', { 51, 51, 51, 255 }, 'SELECT reads in3' },
+      { '<xvg:feMath in="SourceGraphic" operator="multiply" valueB="0.5" xvg:outputMode="image"/>',
+        { 128, 128, 128, 255 }, 'SourceGraphic operand' },
+      { '<xvg:feMath in="none" valueA="0.6 0.8" operator="normalize" xvg:outputMode="vector" result="n"/>' ..
+        '<xvg:feMath in="n" operator="vecY" xvg:outputMode="image" alphaMode="opaque"/>',
+        { 204, 204, 204, 255 }, 'The normalize alias' }
+   }
+
+   for case in values(cases) do
+      local svg <close> = mathDocument(case[0])
+      local p = mathPixel(svg)
+      local e = case[1]
+      assert((p.red is e[0]) and (p.green is e[1]) and (p.blue is e[2]) and (p.alpha is e[3]),
+         f'{case[2]}: expected {e[0]},{e[1]},{e[2]},{e[3]}, got {p.red},{p.green},{p.blue},{p.alpha}')
+      mathRoundTrip(case[0], case[2])
+   end
+end
+
+-- in="none" on the first primitive must survive export, otherwise a reload would read SourceGraphic.
+
+@Test global function MathExportsExplicitNoneAndGatedInputs()
+   local xml = mathRoundTrip('<xvg:feMath in="none" valueA="0.5" operator="sqrt" in2="SourceAlpha" ' ..
+      'in3="SourceGraphic" xvg:outputMode="image" alphaMode="opaque"/>', 'Unary operator')
+   assert(xml.find('in="none"', 0, true), f'in="none" must be exported: {xml}')
+   assert((not xml.find('in2=', 0, true)) and (not xml.find('in3=', 0, true)),
+      f'A unary operator must not export in2 or in3: {xml}')
+
+   xml = mathRoundTrip('<xvg:feMath in="none" valueA="0.5" operator="lerp" in2="SourceAlpha" ' ..
+      'in3="SourceGraphic" xvg:outputMode="image" alphaMode="opaque" domainPolicy="error" channel="G"/>',
+      'Ternary operator')
+   assert(xml.find('in2="SourceAlpha"', 0, true) and xml.find('in3="SourceGraphic"', 0, true),
+      f'A ternary operator must export in2 and in3: {xml}')
+   assert(xml.find('domainPolicy="error"', 0, true) and xml.find('channel="G"', 0, true),
+      f'Non-default attributes must be exported: {xml}')
+end
+
+-- Invalid values are reported and leave the defaults in place without dropping the filter.
+
+@Test global function MathInvalidAttributesKeepDefaults()
+   local svg <close> = mathDocument('<xvg:feMath operator="bogus" valueB="1 2 3 4 5" channel="purple" ' ..
+      'alphaMode="none" domainPolicy="maybe" xvg:outputMode="image"/>')
+   local _, filter = check svg.scene.mtFindDef('f')
+   local xml:str = filter.effectXML
+   assert(xml is '<xvg:feMath in="SourceGraphic" xvg:outputMode="image"/>', f'Defaults must be retained: {xml}')
+   local p = mathPixel(svg)
+   assert((p.red is 255) and (p.alpha is 255), f'The filter must still draw, got {p.red},{p.alpha}')
+end
+
+@Test global function MathUnsupportedPaintInputsKeepDefaults()
+   for paint in values(array<str> { 'FillPaint', 'StrokePaint' }) do
+      local cases = {
+         { f'in="{paint}" operator="multiply" valueB="0.5"', 128 },
+         { f'in="none" in2="{paint}" operator="multiply" valueA="0.25"', 64 },
+         { f'in="none" in3="{paint}" operator="select" valueC="0.75"', 191 }
+      }
+
+      for case in values(cases) do
+         local svg <close> = mathDocument(f'<xvg:feMath {case[0]} outputMode="image" alphaMode="opaque"/>')
+         local p = mathPixel(svg)
+         local expected = case[1]
+         assert((p.red is expected) and (p.green is expected) and (p.blue is expected) and (p.alpha is 255),
+            f'{case[0]} should keep the default input, got {p.red},{p.green},{p.blue},{p.alpha}')
+      end
+   end
+end
+
+-- A vector field from xvg:feMath displaces through xvg:vectorMap, and the binding survives EffectXML.
+
+@Test global function MathVectorMapDisplacement()
+   local effects = '<xvg:feMath in="none" valueA="0.5" valueB="0" xvg:outputMode="vector" result="v"/>' ..
+      '<feDisplacementMap in="SourceGraphic" scale="8" xvg:vectorMap="v"/>'
+   local content = '<rect width="32" height="64" fill="red" filter="url(#f)"/>'
+   local svg <close> = document(effects, content, 64, KOTUKU_NS, 'filterUnits="userSpaceOnUse"')
+   local bmp <close> = draw(svg, 64)
+   -- Each pixel samples 4 px to its right, so the red edge moves from x=32 to x=28.
+   assert(mGfx.ReadRGBPixel(bmp, 27, 20).red is 255, 'Pixels left of the moved edge must stay red')
+   assert(mGfx.ReadRGBPixel(bmp, 29, 20).alpha is 0, 'Pixels right of the moved edge must be empty')
+
+   local _, filter = check svg.scene.mtFindDef('f')
+   local xml:str = filter.effectXML
+   assert(xml.find('xvg:vectorMap="effect0"', 0, true), f'xvg:vectorMap must be exported: {xml}')
+   local loaded <close> = document(xml, content, 64, KOTUKU_NS, 'filterUnits="userSpaceOnUse"')
+   local diff = imageDifference(bmp, draw(loaded, 64))
+   assert(diff is 0, f'xvg:vectorMap must re-parse to an identical render (max difference {diff}): {xml}')
+end

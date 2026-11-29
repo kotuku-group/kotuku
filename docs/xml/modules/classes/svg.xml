@@ -253,6 +253,7 @@ the diffuse light instead, as a lit sphere for painted, toon and clay looks.  Se
 &lt;/filter&gt;
 </pre>
 <p>To refract through a normal map loaded by <code>feImage</code>, add <code>xvg:normalConvention</code> to <code>feDisplacementMap</code> with the map's convention, <code>y-down</code> or <code>y-up</code>.  The map is then read as signed normal components in either colour space, as lighting reads it, rather than as colour.  The default, <code>auto</code>, does this only for the result of <code>xvg:feNormalMap</code>.  Sets <class name="DisplacementFX" field="NormalConvention">DisplacementFX.NormalConvention</class>.</p>
+<p>Set <code>xvg:vectorMap</code> on <code>feDisplacementMap</code> to the <code>result</code> of an earlier primitive that writes a two-component vector field, such as <code>xvg:feMath</code> with <code>xvg:outputMode=&quot;vector&quot;</code>.  Its signed X and Y components are multiplied by the displacement scale, replacing <code>in2</code> and the channel selectors.  Sets <class name="DisplacementFX" field="VectorMap">DisplacementFX.VectorMap</class>.</p>
 <p>The <code>xvg:feCellular</code> element generates a cellular (Worley) texture with <class name="CellularFX">CellularFX</class>, for stone, cracks, cells and foam.  It takes no input.  Its own attributes are unprefixed:</p>
 <list type="bullet">
 <li><code>seed</code>: a 64-bit integer that selects the feature positions, heights and cell values.  Sets <class name="CellularFX" field="Seed">CellularFX.Seed</class>.</li>
@@ -401,6 +402,50 @@ to stop-based ramps; ignored for <code>colormap</code> and <code>gradient</code>
     &lt;xvg:feLighting in=&quot;height&quot; in2=&quot;albedo&quot; surfaceScale=&quot;14&quot; specularConstant=&quot;0.2&quot;&gt;
       &lt;feDistantLight azimuth=&quot;225&quot; elevation=&quot;38&quot;/&gt;
     &lt;/xvg:feLighting&gt;
+  &lt;/filter&gt;
+&lt;/defs&gt;
+</pre>
+<p>The <code>xvg:feMath</code> element evaluates a pointwise mathematical operator with <class name="MathFX">MathFX</class>, to shape scalar fields, build masks, assemble vector fields and perform unclamped colour arithmetic.  Its own attributes are unprefixed:</p>
+<list type="bullet">
+<li><code>in</code>, <code>in2</code> and <code>in3</code> specify operands A, B and C.  Each accepts <code>SourceGraphic</code>, <code>SourceAlpha</code>,
+<code>BackgroundImage</code>, <code>BackgroundAlpha</code>, an earlier <code>result</code>, or <code>none</code> to use the operand's constant.
+<code>in</code> defaults to the previous effect or <code>SourceGraphic</code>.  <code>in2</code> and <code>in3</code> default to <code>none</code>.
+<code>FillPaint</code> and <code>StrokePaint</code> log a warning and leave the default binding in place.  An unresolved result name
+prevents the filter from rendering if the operator uses that operand.  Sets <class name="FilterEffect" field="Input">FilterEffect.Input</class>, <class name="FilterEffect" field="Mix">FilterEffect.Mix</class>
+and <class name="MathFX" field="Third">MathFX.Third</class>.</li>
+<li><code>operator</code>: a case-insensitive operator name: <code>add</code> (the default), <code>subtract</code>, <code>multiply</code>, <code>divide</code>, <code>modulo</code>,
+<code>min</code>, <code>max</code>, <code>pow</code>, <code>hypot</code>, <code>sqrt</code>, <code>exp</code>, <code>log</code>, <code>negate</code>, <code>abs</code>, <code>sign</code>, <code>floor</code>, <code>ceil</code>, <code>round</code>, <code>fract</code>,
+<code>sin</code>, <code>cos</code>, <code>tan</code>, <code>asin</code>, <code>acos</code>, <code>atan</code>, <code>atan2</code>, <code>less</code>, <code>lessEqual</code>, <code>greater</code>, <code>greaterEqual</code>, <code>equal</code>,
+<code>notEqual</code>, <code>lerp</code>, <code>clamp</code>, <code>smoothstep</code>, <code>select</code>, <code>pack</code>, <code>vecX</code>, <code>vecY</code>, <code>length</code>, <code>dot</code> or <code>normalise</code> (or
+<code>normalize</code>).  Angles are in radians.  Sets <class name="MathFX" field="Operator">MathFX.Operator</class>.</li>
+<li><code>valueA</code>, <code>valueB</code> and <code>valueC</code>: one to four finite numbers separated by whitespace or commas, used when the
+matching operand is <code>none</code> (defaults <code>0</code>, <code>1</code> and <code>0.5</code>).  Sets <class name="MathFX" field="ValueA">MathFX.ValueA</class>, <class name="MathFX" field="ValueB">MathFX.ValueB</class> and
+<class name="MathFX" field="ValueC">MathFX.ValueC</class>.</li>
+<li><code>xvg:outputMode</code>: <code>scalar</code> (or <code>height</code>, the default), <code>vector</code>, or <code>image</code> (or <code>colour</code>).  An unprefixed
+<code>outputMode</code> is also accepted.  Sets <class name="MathFX" field="OutputMode">MathFX.OutputMode</class>.</li>
+<li><code>channel</code>: the scalar read from an RGBA8 operand when a scalar is needed: <code>luminance</code> (the default), <code>R</code>, <code>G</code>,
+<code>B</code> or <code>A</code>.  Sets <class name="MathFX" field="Channel">MathFX.Channel</class>.</li>
+<li><code>alphaMode</code>: <code>preserve</code> (the default), <code>component</code> or <code>opaque</code>, for <code>image</code> output.  Sets <class name="MathFX" field="AlphaMode">MathFX.AlphaMode</class>.</li>
+<li><code>domainPolicy</code>: <code>zero</code> (the default) writes zero for an undefined result such as division by zero; <code>error</code> fails
+the filter instead.  Sets <class name="MathFX" field="DomainPolicy">MathFX.DomainPolicy</class>.</li>
+</list>
+<p>The shared <code>x</code>, <code>y</code>, <code>width</code>, <code>height</code>, <code>result</code> and <code>color-interpolation-filters</code> attributes apply as they do to standard primitives.  Invalid settings such as an unknown operator or a malformed constant log a warning and retain their defaults.  Other renderers do not draw the element.</p>
+<p>The first filter below shapes a cellular distance field into concentric rings.  The second packs two noise fields into a vector field that drives a displacement.</p>
+<pre>&lt;defs xmlns:xvg=&quot;http://www.kotuku.dev/xmlns/svg&quot;&gt;
+  &lt;filter id=&quot;rings&quot;&gt;
+    &lt;xvg:feCellular seed=&quot;3&quot; cellSize=&quot;22%&quot; mode=&quot;f1&quot; xvg:outputMode=&quot;height&quot; result=&quot;dist&quot;/&gt;
+    &lt;xvg:feMath in=&quot;dist&quot; operator=&quot;multiply&quot; valueB=&quot;18.85&quot; result=&quot;phase&quot;/&gt;
+    &lt;xvg:feMath in=&quot;phase&quot; operator=&quot;sin&quot; result=&quot;wave&quot;/&gt;
+    &lt;xvg:feMath in=&quot;wave&quot; operator=&quot;multiply&quot; valueB=&quot;0.5&quot; result=&quot;half&quot;/&gt;
+    &lt;xvg:feMath in=&quot;half&quot; operator=&quot;add&quot; valueB=&quot;0.5&quot; result=&quot;bands&quot;/&gt;
+    &lt;xvg:feGradientMap in=&quot;bands&quot; colormap=&quot;cmap:viridis&quot;/&gt;
+  &lt;/filter&gt;
+  &lt;filter id=&quot;swirl&quot;&gt;
+    &lt;feTurbulence baseFrequency=&quot;0.02&quot; seed=&quot;1&quot; xvg:outputMode=&quot;height&quot; result=&quot;nx&quot;/&gt;
+    &lt;feTurbulence baseFrequency=&quot;0.02&quot; seed=&quot;2&quot; xvg:outputMode=&quot;height&quot; result=&quot;ny&quot;/&gt;
+    &lt;xvg:feMath in=&quot;nx&quot; in2=&quot;ny&quot; operator=&quot;pack&quot; xvg:outputMode=&quot;vector&quot; result=&quot;flow&quot;/&gt;
+    &lt;xvg:feMath in=&quot;flow&quot; operator=&quot;subtract&quot; valueB=&quot;0.5&quot; xvg:outputMode=&quot;vector&quot; result=&quot;offsets&quot;/&gt;
+    &lt;feDisplacementMap in=&quot;SourceGraphic&quot; scale=&quot;24&quot; xvg:vectorMap=&quot;offsets&quot;/&gt;
   &lt;/filter&gt;
 &lt;/defs&gt;
 </pre>

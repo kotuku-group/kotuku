@@ -238,6 +238,69 @@
     ~int(MTC) MatcapMode
   ]])
 
+  enums('MTH', { type='int', start=0, comment='Mathematical operators for MathFX.' },
+    'ADD: Componentwise addition (A + B).',
+    'SUBTRACT: Componentwise subtraction (A - B).',
+    'MULTIPLY: Componentwise multiplication (A * B).',
+    'DIVIDE: Componentwise division (A / B).',
+    'MODULO: Floored Euclidean modulo (A - B * floor(A / B)).',
+    'MIN: Componentwise minimum of A and B.',
+    'MAX: Componentwise maximum of A and B.',
+    'POW: Componentwise exponentiation (pow(A, B)).',
+    'HYPOT: Componentwise hypotenuse (hypot(A, B)).',
+    'SQRT: Componentwise square root (sqrt(A)).',
+    'EXP: Componentwise natural exponential (exp(A)).',
+    'LOG: Componentwise natural logarithm (ln(A)).',
+    'NEGATE: Componentwise negation (-A).',
+    'ABS: Componentwise absolute value (fabs(A)).',
+    'SIGN: Componentwise sign (-1, 0, or 1).',
+    'FLOOR: Componentwise floor (floor(A)).',
+    'CEIL: Componentwise ceiling (ceil(A)).',
+    'ROUND: Componentwise rounding halfway away from zero (round(A)).',
+    'FRACT: Componentwise fractional part (A - floor(A)).',
+    'SIN: Componentwise sine in radians (sin(A)).',
+    'COS: Componentwise cosine in radians (cos(A)).',
+    'TAN: Componentwise tangent in radians (tan(A)).',
+    'ASIN: Componentwise arcsine in radians (asin(A)).',
+    'ACOS: Componentwise arccosine in radians (acos(A)).',
+    'ATAN: Componentwise arctangent in radians (atan(A)).',
+    'ATAN2: Componentwise two-argument arctangent in radians (atan2(A, B)).',
+    'LESS: Componentwise comparison ((A < B) ? 1 : 0).',
+    'LESS_EQUAL: Componentwise comparison ((A <= B) ? 1 : 0).',
+    'GREATER: Componentwise comparison ((A > B) ? 1 : 0).',
+    'GREATER_EQUAL: Componentwise comparison ((A >= B) ? 1 : 0).',
+    'EQUAL: Componentwise comparison ((A == B) ? 1 : 0).',
+    'NOT_EQUAL: Componentwise comparison ((A != B) ? 1 : 0).',
+    'LERP: Componentwise linear interpolation (A + C * (B - A)).',
+    'CLAMP: Componentwise clamp of A to the range [B, C].',
+    'SMOOTHSTEP: Componentwise Hermite smoothstep of A between edges B and C.',
+    'SELECT: Componentwise conditional selection ((A != 0) ? B : C).',
+    'PACK: Assemble scalar inputs A and B into a 2D vector (scalar(A), scalar(B)).',
+    'VEC_X: Extract the X component of 2D vector A.',
+    'VEC_Y: Extract the Y component of 2D vector A.',
+    'LENGTH: Compute the Euclidean length of 2D vector A (hypot(Ax, Ay)).',
+    'DOT: Compute the 2D dot product of vectors A and B (Ax * Bx + Ay * By).',
+    'NORMALISE: Normalise 2D vector A to unit length.')
+
+  enums('MAM', { type='int', start=0, comment='Alpha handling modes for MathFX image output.' },
+    'PRESERVE: Evaluate RGB through the operator and preserve operand A alpha.',
+    'COMPONENT: Evaluate all four RGBA channels through the operator.',
+    'OPAQUE: Evaluate RGB through the operator and force output alpha to 1.0.')
+
+  enums('MDP', { type='int', start=0, comment='Domain error policy for MathFX.' },
+    'ZERO: Substitute 0.0 for components with invalid domains or non-finite results.',
+    'ERROR: Fail drawing with ERR::OutOfRange on the first invalid domain or non-finite result.')
+
+  klass('MathFX',         { base='FilterEffect', src='filters/filter_math.cpp', output='filters/filter_math_def.c', comment='Mathematical field and colour filter support class.', extended=true, references={ 'MTH', 'FOM', 'MCH', 'MAM', 'MDP', 'VSF' } }, [[
+    ~int(MTH) Operator
+    ~int(FOM) OutputMode
+    ~int(MCH) Channel
+    ~int(MAM) AlphaMode
+    ~int(MDP) DomainPolicy
+    ~obj(FilterEffect) Third
+    ~int(VSF) ThirdType
+  ]])
+
   klass('MergeFX',        { base='FilterEffect', src='filters/filter_merge.cpp', output='filters/filter_merge_def.c', comment='Merge filter support class.', extended=true }, [[
     ~array(struct(MergeSource)) SourceList
     ~array(struct(MergeLayer)) Layers

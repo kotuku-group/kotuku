@@ -44,7 +44,9 @@ static const struct FieldDef clPavingFXGEZ[] = {
 static const struct FieldDef clPavingFXFOM[] = {
    { "Image", 0x00000000 },
    { "Height", 0x00000001 },
+   { "Scalar", 0x00000001 },
    { "Native", 0x00000002 },
+   { "Vector", 0x00000003 },
    { nullptr, 0 }
 };
 

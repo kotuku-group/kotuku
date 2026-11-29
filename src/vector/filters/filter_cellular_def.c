@@ -20,7 +20,9 @@ static const struct FieldDef clCellularFXWLM[] = {
 static const struct FieldDef clCellularFXFOM[] = {
    { "Image", 0x00000000 },
    { "Height", 0x00000001 },
+   { "Scalar", 0x00000001 },
    { "Native", 0x00000002 },
+   { "Vector", 0x00000003 },
    { nullptr, 0 }
 };
 
