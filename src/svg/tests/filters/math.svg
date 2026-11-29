@@ -1,0 +1,145 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- MathFX through xvg:feMath.
+
+Row 1: concentric rings from a cellular distance field (multiply, sin, multiply-add), a lit ridged height map
+(1 - abs(2x - 1) then pow), soft periodic bands (fract and smoothstep), and a two-colour mask from a comparison feeding
+select.
+Row 2: masked lerp between an image and a flood, a per-channel pow curve in linearRGB, a packed vector field driving
+feDisplacementMap through xvg:vectorMap, and a normalised flow field shown as colour.
+
+Each tile is a 220 x 220 filter region in its own user space. -->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" width="980" height="500"
+  viewBox="0 0 980 500">
+  <defs>
+    <linearGradient id="swatch_grad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0b132b"/>
+      <stop offset="0.35" stop-color="#3a506b"/>
+      <stop offset="0.7" stop-color="#5bc0be"/>
+      <stop offset="1" stop-color="#f4f7f5"/>
+    </linearGradient>
+
+    <linearGradient id="sunset_grad" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#3d1c5c"/>
+      <stop offset="0.5" stop-color="#c8553d"/>
+      <stop offset="1" stop-color="#f2d0a4"/>
+    </linearGradient>
+
+    <pattern id="grid" patternUnits="userSpaceOnUse" width="20" height="20">
+      <rect width="20" height="20" fill="#f4f1de"/>
+      <rect width="20" height="4" fill="#3d405b"/>
+      <rect width="4" height="20" fill="#e07a5f"/>
+    </pattern>
+
+    <!-- Row 1 -->
+
+    <filter id="rings" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feCellular seed="3" mode="f1" cellSize="70" xvg:outputMode="height" result="dist"/>
+      <xvg:feMath in="dist" operator="multiply" valueB="18.8495559" result="phase"/>
+      <xvg:feMath in="phase" operator="sin" result="wave"/>
+      <xvg:feMath in="wave" operator="multiply" valueB="0.5" result="half"/>
+      <xvg:feMath in="half" operator="add" valueB="0.5" result="bands"/>
+      <xvg:feGradientMap in="bands" colormap="cmap:viridis"/>
+    </filter>
+
+    <filter id="ridges" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feFractalNoise seed="11" type="fractalNoise" baseFrequency="0.014" numOctaves="5" normalise="true"
+        xvg:outputMode="height" result="noise"/>
+      <xvg:feMath in="noise" operator="multiply" valueB="2" result="n2"/>
+      <xvg:feMath in="n2" operator="subtract" valueB="1" result="signed"/>
+      <xvg:feMath in="signed" operator="abs" result="folded"/>
+      <xvg:feMath in="none" valueA="1" in2="folded" operator="subtract" result="ridge"/>
+      <xvg:feMath in="ridge" operator="pow" valueB="3" result="height"/>
+      <xvg:feGradientMap in="height" result="albedo">
+        <stop offset="0" stop-color="#1d2d44"/>
+        <stop offset="0.45" stop-color="#3e5c76"/>
+        <stop offset="0.8" stop-color="#a7bed3"/>
+        <stop offset="1" stop-color="#f0ebd8"/>
+      </xvg:feGradientMap>
+      <xvg:feLighting in="height" in2="albedo" surfaceScale="18" diffuseConstant="1" specularConstant="0.25"
+        specularExponent="20" ambient="#303640">
+        <feDistantLight azimuth="235" elevation="40"/>
+      </xvg:feLighting>
+    </filter>
+
+    <filter id="soft_bands" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feFractalNoise seed="4" type="fractalNoise" baseFrequency="0.01" numOctaves="3" normalise="true"
+        xvg:outputMode="height" result="elev"/>
+      <xvg:feMath in="elev" operator="multiply" valueB="6" result="scaled"/>
+      <xvg:feMath in="scaled" operator="fract" result="saw"/>
+      <xvg:feMath in="saw" operator="smoothstep" valueB="0.35" valueC="0.65" result="steps"/>
+      <xvg:feGradientMap in="steps" colormap="cmap:icefire"/>
+    </filter>
+
+    <filter id="mask_select" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feFractalNoise seed="8" type="fractalNoise" baseFrequency="0.02" numOctaves="4" normalise="true"
+        xvg:outputMode="height" result="noise"/>
+      <xvg:feMath in="noise" operator="greater" valueB="0.5" result="mask"/>
+      <feFlood flood-color="#2a9d8f" result="teal"/>
+      <feFlood flood-color="#e9c46a" result="sand"/>
+      <xvg:feMath in="mask" in2="teal" in3="sand" operator="select" xvg:outputMode="image"/>
+    </filter>
+
+    <!-- Row 2 -->
+
+    <filter id="masked_lerp" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feCellular seed="21" mode="f2-f1" cellSize="48" xvg:outputMode="height" result="edges"/>
+      <xvg:feMath in="edges" operator="smoothstep" valueB="0.02" valueC="0.12" result="weight"/>
+      <feFlood flood-color="#14213d" result="ink"/>
+      <xvg:feMath in="ink" in2="SourceGraphic" in3="weight" operator="lerp" xvg:outputMode="image"/>
+    </filter>
+
+    <filter id="linear_gamma" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="linearRGB">
+      <xvg:feMath in="SourceGraphic" operator="pow" valueB="0.45 0.6 0.8 1" xvg:outputMode="image"/>
+    </filter>
+
+    <filter id="vector_displace" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feFractalNoise seed="1" type="fractalNoise" baseFrequency="0.02" numOctaves="2" normalise="true"
+        xvg:outputMode="height" result="nx"/>
+      <xvg:feFractalNoise seed="2" type="fractalNoise" baseFrequency="0.02" numOctaves="2" normalise="true"
+        xvg:outputMode="height" result="ny"/>
+      <xvg:feMath in="nx" in2="ny" operator="pack" xvg:outputMode="vector" result="flow"/>
+      <xvg:feMath in="flow" operator="subtract" valueB="0.5" xvg:outputMode="vector" result="offsets"/>
+      <feDisplacementMap in="SourceGraphic" scale="40" xvg:vectorMap="offsets"/>
+    </filter>
+
+    <filter id="flow_colour" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feFractalNoise seed="5" type="fractalNoise" baseFrequency="0.015" numOctaves="3" normalise="true"
+        xvg:outputMode="height" result="nx"/>
+      <xvg:feFractalNoise seed="6" type="fractalNoise" baseFrequency="0.015" numOctaves="3" normalise="true"
+        xvg:outputMode="height" result="ny"/>
+      <xvg:feMath in="nx" in2="ny" operator="pack" xvg:outputMode="vector" result="packed"/>
+      <xvg:feMath in="packed" operator="subtract" valueB="0.5" xvg:outputMode="vector" result="centred"/>
+      <xvg:feMath in="centred" operator="normalise" xvg:outputMode="vector" result="unit"/>
+      <xvg:feMath in="unit" operator="multiply" valueB="0.5" xvg:outputMode="vector" result="halved"/>
+      <xvg:feMath in="halved" operator="add" valueB="0.5" xvg:outputMode="vector" result="biased"/>
+      <xvg:feMath in="biased" operator="add" valueB="0 0 0.6" xvg:outputMode="image" alphaMode="opaque"/>
+    </filter>
+  </defs>
+
+  <rect width="980" height="500" fill="#101418"/>
+
+  <g transform="translate(20 20)"><rect width="220" height="220" filter="url(#rings)"/></g>
+  <g transform="translate(260 20)"><rect width="220" height="220" filter="url(#ridges)"/></g>
+  <g transform="translate(500 20)"><rect width="220" height="220" filter="url(#soft_bands)"/></g>
+  <g transform="translate(740 20)"><rect width="220" height="220" filter="url(#mask_select)"/></g>
+
+  <g transform="translate(20 260)">
+    <rect width="220" height="220" fill="url(#swatch_grad)" filter="url(#masked_lerp)"/>
+  </g>
+  <g transform="translate(260 260)">
+    <rect width="220" height="220" fill="url(#sunset_grad)" filter="url(#linear_gamma)"/>
+  </g>
+  <g transform="translate(500 260)">
+    <rect width="220" height="220" fill="url(#grid)" filter="url(#vector_displace)"/>
+  </g>
+  <g transform="translate(740 260)"><rect width="220" height="220" filter="url(#flow_colour)"/></g>
+</svg>

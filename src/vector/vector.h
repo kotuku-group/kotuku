@@ -83,7 +83,7 @@ extern OBJECTPTR clVectorImage, clVectorPattern, clVector;
 extern OBJECTPTR clVectorSpiral, clVectorShape, clVectorTransition, clImageFX, clSourceFX, clWaveFunctionFX;
 extern OBJECTPTR clBlurFX, clColourFX, clCompositeFX, clConvolveFX, clFilterEffect, clDisplacementFX;
 extern OBJECTPTR clFloodFX, clMergeFX, clMorphologyFX, clOffsetFX, clTurbulenceFX, clRemapFX, clLightingFX, clTileFX;
-extern OBJECTPTR clCellularFX, clPavingFX, clGradientMapFX;
+extern OBJECTPTR clCellularFX, clPavingFX, clGradientMapFX, clMathFX;
 extern OBJECTPTR glVectorModule;
 
 typedef agg::pod_auto_array<agg::rgba8, 256> GRADIENT_TABLE;
@@ -747,7 +747,7 @@ class extVectorFilter : public objVectorFilter {
    extVectorScene *SourceScene = nullptr; // Internal scene for rendering SourceGraphic.
    extVectorScene *Scene;                 // Scene that owns the filter.
    filter_render_context *Render = nullptr;
-   uint64_t GraphRevision = 0;
+   std::atomic_uint64_t GraphRevision = 0;
    std::vector<extFilterEffect *> Effects; // Authoritative order of owned effects.
    std::vector<filter_param_binding> ParamMaps; // Grouped by consumer UID.
    filter_surface *FreeSurfaces = nullptr;
@@ -965,7 +965,7 @@ class extVectorScene : public objVectorScene {
    double DropX, DropY; // Drop coordinates relative to DropTargetID, captured before delivery.
    int InputHandle;
    PTC Cursor; // Current cursor image
-   uint64_t ShareVersion; // Incremented whenever a shareable object has been modified.
+   std::atomic_uint64_t ShareVersion; // Incremented whenever a shareable object has been modified.
    bool RefreshCursor;
    bool SubtreeDirty; // True if any vector in this scene's tree has been marked dirty since the last completed draw.
    bool ProcessingMessages;
@@ -1229,6 +1229,7 @@ extern ERR init_gradientmapfx(void);
 extern ERR init_image(void);
 extern ERR init_imagefx(void);
 extern ERR init_lightingfx(void);
+extern ERR init_mathfx(void);
 extern ERR init_mergefx(void);
 extern ERR init_morphfx(void);
 extern ERR init_offsetfx(void);

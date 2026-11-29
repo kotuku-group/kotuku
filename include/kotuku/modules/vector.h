@@ -40,6 +40,7 @@ class objDisplacementFX;
 class objFloodFX;
 class objGradientMapFX;
 class objLightingFX;
+class objMathFX;
 class objMergeFX;
 class objMorphologyFX;
 class objOffsetFX;
@@ -444,13 +445,15 @@ enum class VPF : uint32_t {
 
 DEFINE_ENUM_FLAG_OPERATORS(VPF)
 
-// Output modes for ImageFX, TurbulenceFX, BlurFX, WaveFunctionFX and CellularFX.
+// Output modes for numerical filter effects.
 
 enum class FOM : int {
    NIL = 0,
    IMAGE = 0,
    HEIGHT = 1,
+   SCALAR = 1,
    NATIVE = 2,
+   VECTOR = 3,
 };
 
 // WaveFunctionFX normalisation.
@@ -798,6 +801,71 @@ enum class GMA : int {
    MULTIPLY = 0,
    INPUT = 1,
    RAMP = 2,
+};
+
+// Mathematical operators for MathFX.
+
+enum class MTH : int {
+   NIL = 0,
+   ADD = 0,
+   SUBTRACT = 1,
+   MULTIPLY = 2,
+   DIVIDE = 3,
+   MODULO = 4,
+   MIN = 5,
+   MAX = 6,
+   POW = 7,
+   HYPOT = 8,
+   SQRT = 9,
+   EXP = 10,
+   LOG = 11,
+   NEGATE = 12,
+   ABS = 13,
+   SIGN = 14,
+   FLOOR = 15,
+   CEIL = 16,
+   ROUND = 17,
+   FRACT = 18,
+   SIN = 19,
+   COS = 20,
+   TAN = 21,
+   ASIN = 22,
+   ACOS = 23,
+   ATAN = 24,
+   ATAN2 = 25,
+   LESS = 26,
+   LESS_EQUAL = 27,
+   GREATER = 28,
+   GREATER_EQUAL = 29,
+   EQUAL = 30,
+   NOT_EQUAL = 31,
+   LERP = 32,
+   CLAMP = 33,
+   SMOOTHSTEP = 34,
+   SELECT = 35,
+   PACK = 36,
+   VEC_X = 37,
+   VEC_Y = 38,
+   LENGTH = 39,
+   DOT = 40,
+   NORMALISE = 41,
+};
+
+// Alpha handling modes for MathFX image output.
+
+enum class MAM : int {
+   NIL = 0,
+   PRESERVE = 0,
+   COMPONENT = 1,
+   OPAQUE = 2,
+};
+
+// Domain error policy for MathFX.
+
+enum class MDP : int {
+   NIL = 0,
+   ZERO = 0,
+   ERROR = 1,
 };
 
 // Arrangement styles for PavingFX.
@@ -4265,6 +4333,139 @@ class objLightingFX : public objFilterEffect {
    inline ERR setUnitY(const double Value) noexcept {
       auto field = &this->Class->Dictionary[20];
       return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+};
+
+// MathFX class definition
+
+#define VER_MATHFX (1.000000)
+
+class objMathFX : public objFilterEffect {
+   public:
+   static constexpr CLASSID CLASS_ID = CLASSID::MATHFX;
+   static constexpr CSTRING CLASS_NAME = "MathFX";
+
+   using create = kt::Create<objMathFX>;
+   objMathFX(objMetaClass *pClass, OBJECTID pUID) noexcept : objFilterEffect(pClass, pUID) {}
+
+   // Action stubs
+
+   inline ERR draw() noexcept { return Action(AC::Draw, this, nullptr); }
+   inline ERR drawArea(int X, int Y, int Width, int Height) noexcept {
+      struct acDraw args = { X, Y, Width, Height };
+      return Action(AC::Draw, this, &args);
+   }
+   inline ERR init() noexcept { return InitObject(this); }
+
+   // Customised field getting
+
+   inline ERR getOperator(MTH &Value) noexcept {
+      Value = *((MTH *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 0));
+      return ERR::Okay;
+   }
+
+   inline ERR getOutputMode(FOM &Value) noexcept {
+      Value = *((FOM *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 4));
+      return ERR::Okay;
+   }
+
+   inline ERR getChannel(MCH &Value) noexcept {
+      Value = *((MCH *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 8));
+      return ERR::Okay;
+   }
+
+   inline ERR getAlphaMode(MAM &Value) noexcept {
+      Value = *((MAM *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 12));
+      return ERR::Okay;
+   }
+
+   inline ERR getDomainPolicy(MDP &Value) noexcept {
+      Value = *((MDP *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 16));
+      return ERR::Okay;
+   }
+
+   inline ERR getThird(objFilterEffect * &Value) noexcept {
+      auto field = &this->Class->Dictionary[18];
+      return field->GetValue(this, &Value);
+   }
+
+   inline ERR getThirdType(VSF &Value) noexcept {
+      auto field = &this->Class->Dictionary[20];
+      return field->GetValue(this, &Value);
+   }
+
+   inline ERR getValueA(std::span<double> &Value) noexcept {
+      auto field = &this->Class->Dictionary[25];
+      return field->GetValue(this, &Value);
+   }
+
+   inline ERR getValueB(std::span<double> &Value) noexcept {
+      auto field = &this->Class->Dictionary[24];
+      return field->GetValue(this, &Value);
+   }
+
+   inline ERR getValueC(std::span<double> &Value) noexcept {
+      auto field = &this->Class->Dictionary[23];
+      return field->GetValue(this, &Value);
+   }
+
+   inline ERR getXMLDef(std::string &Value) noexcept {
+      auto field = &this->Class->Dictionary[5];
+      return field->GetValue(this, &Value);
+   }
+
+
+   // Customised field setting
+
+   inline ERR setOperator(const MTH Value) noexcept {
+      auto field = &this->Class->Dictionary[21];
+      return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
+   inline ERR setOutputMode(const FOM Value) noexcept {
+      auto field = &this->Class->Dictionary[26];
+      return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
+   inline ERR setChannel(const MCH Value) noexcept {
+      auto field = &this->Class->Dictionary[27];
+      return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
+   inline ERR setAlphaMode(const MAM Value) noexcept {
+      auto field = &this->Class->Dictionary[19];
+      return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
+   inline ERR setDomainPolicy(const MDP Value) noexcept {
+      auto field = &this->Class->Dictionary[22];
+      return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
+   inline ERR setThird(objFilterEffect * Value) noexcept {
+      auto field = &this->Class->Dictionary[18];
+      return field->WriteValue(this, field, 0x08100309, Value);
+   }
+
+   inline ERR setThirdType(const VSF Value) noexcept {
+      auto field = &this->Class->Dictionary[20];
+      return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
+   inline ERR setValueA(std::span<const double> Value) noexcept {
+      auto field = &this->Class->Dictionary[25];
+      return field->WriteValue(this, field, 0x80101308, &Value);
+   }
+
+   inline ERR setValueB(std::span<const double> Value) noexcept {
+      auto field = &this->Class->Dictionary[24];
+      return field->WriteValue(this, field, 0x80101308, &Value);
+   }
+
+   inline ERR setValueC(std::span<const double> Value) noexcept {
+      auto field = &this->Class->Dictionary[23];
+      return field->WriteValue(this, field, 0x80101308, &Value);
    }
 
 };

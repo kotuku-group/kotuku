@@ -255,10 +255,11 @@
 
   </fields>
   <types>
-    <constants lookup="FOM" comment="Output modes for ImageFX, TurbulenceFX, BlurFX, WaveFunctionFX and CellularFX.">
-      <const name="HEIGHT">Produce a linear floating-point scalar surface for numerical filter inputs.</const>
-      <const name="IMAGE">Produce the usual RGBA image.  This is the default.</const>
+    <constants lookup="FOM" comment="Output modes for numerical filter effects.">
+      <const name="HEIGHT">Produce a single-component SCALAR_F32 floating-point surface for numerical filter inputs.</const>
+      <const name="IMAGE">Produce the usual RGBA8 colour image.</const>
       <const name="NATIVE">BlurFX preserves its input format, including scalar and vector floats.</const>
+      <const name="VECTOR">Produce a two-component VECTOR_F32 floating-point surface.</const>
     </constants>
 
     <constants lookup="WLF" comment="Worley field modes.">

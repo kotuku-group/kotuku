@@ -37,6 +37,7 @@
       <class>GradientVoronoi</class>
       <class>ImageFX</class>
       <class>LightingFX</class>
+      <class>MathFX</class>
       <class>MergeFX</class>
       <class>MorphologyFX</class>
       <class>OffsetFX</class>

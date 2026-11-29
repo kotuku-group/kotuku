@@ -2549,6 +2549,11 @@ ERR svgState::parse_fe_displacement_map(objVectorFilter *Filter, XTag &Tag) noex
                if (auto convention = read_normal_convention(val, true)) fx->setNormalConvention(*convention);
                else valid = false;
             }
+            else if (local IS "vectorMap") {
+               // A VECTOR_F32 result such as the output of xvg:feMath with outputMode="vector".
+               auto input = Self->Effects.find(val);
+               valid = (input != Self->Effects.end()) and (fx->setVectorMap(input->second) IS ERR::Okay);
+            }
 
             if (not valid) log.warning("Invalid %s '%s' on %s.", Tag.Attribs[a].Name.c_str(), val.c_str(), Tag.name());
             break;
@@ -3264,6 +3269,172 @@ ERR svgState::parse_fe_gradient_map(objVectorFilter *Filter, XTag &Tag) noexcept
          if (stops.size() >= 2) fx->setStops(stops);
       }
 
+      return ERR::Okay;
+   }
+   else {
+      FreeResource(fx);
+      return ERR::Init;
+   }
+}
+
+//********************************************************************************************************************
+// Reads 1 to 4 finite numbers separated by whitespace or commas, as used by xvg:feMath valueA, valueB and valueC.
+
+static bool read_math_values(std::string_view Value, std::vector<double> &Values) noexcept
+{
+   Values.clear();
+   size_t i = 0;
+   while (i < Value.size()) {
+      while ((i < Value.size()) and ((Value[i] IS ',') or std::isspace((unsigned char)Value[i]))) i++;
+      if (i >= Value.size()) break;
+      const auto start = i;
+      while ((i < Value.size()) and (Value[i] != ',') and (not std::isspace((unsigned char)Value[i]))) i++;
+      const auto number = kt::font_traits::parse_number(Value.substr(start, i - start));
+      if ((not number) or (Values.size() >= 4)) return false;
+      Values.push_back(*number);
+   }
+   return not Values.empty();
+}
+
+//********************************************************************************************************************
+// Operator names for xvg:feMath, in MTH order.  Matching is case-insensitive.
+
+static std::optional<MTH> read_math_operator(std::string_view Value) noexcept
+{
+   static constexpr std::string_view names[] = {
+      "add", "subtract", "multiply", "divide", "modulo", "min", "max", "pow", "hypot", "sqrt", "exp", "log",
+      "negate", "abs", "sign", "floor", "ceil", "round", "fract", "sin", "cos", "tan", "asin", "acos", "atan",
+      "atan2", "less", "lessEqual", "greater", "greaterEqual", "equal", "notEqual", "lerp", "clamp", "smoothstep",
+      "select", "pack", "vecX", "vecY", "length", "dot", "normalise"
+   };
+   static_assert(std::size(names) IS size_t(MTH::NORMALISE) + 1);
+
+   Value = kt::font_traits::trim(Value);
+   if (iequals(Value, "normalize")) return MTH::NORMALISE;
+   for (size_t i = 0; i < std::size(names); i++) {
+      if (iequals(Value, names[i])) return MTH(i);
+   }
+   return std::nullopt;
+}
+
+//********************************************************************************************************************
+// <xvg:feMath> evaluates pointwise arithmetic over scalar fields, vector fields and colour images with MathFX.
+// Class attributes are unprefixed.  The shared outputMode attribute also accepts the Kōtuku namespace.
+// Each of in, in2 and in3 accepts 'none' to use its operand's constant.
+
+ERR svgState::parse_fe_math(objVectorFilter *Filter, XTag &Tag) noexcept
+{
+   kt::Log log(__FUNCTION__);
+   objMathFX *fx;
+
+   if (NewObject(CLASSID::MATHFX, &fx) != ERR::Okay) return ERR::NewObject;
+   SetOwner(fx, Filter);
+
+   auto set_operand = [&](const std::string &Value, auto SetType, auto SetProducer) {
+      auto set_type = [&](VSF Type) { return (fx->*SetType)(Type) IS ERR::Okay; };
+
+      switch (strhash(Value)) {
+         case SVF_none:            return set_type(VSF::NONE);
+         case SVF_SourceGraphic:   return set_type(VSF::GRAPHIC);
+         case SVF_SourceAlpha:     return set_type(VSF::ALPHA);
+         case SVF_BackgroundImage: return set_type(VSF::BKGD);
+         case SVF_BackgroundAlpha: return set_type(VSF::BKGD_ALPHA);
+         case SVF_FillPaint:
+         case SVF_StrokePaint:     return false;
+         default:                  break;
+      }
+
+      if (auto input = Self->Effects.find(Value); input != Self->Effects.end()) {
+         return (fx->*SetProducer)(input->second) IS ERR::Okay;
+      }
+
+      // Preserve the unresolved binding so the planner rejects it if the operator needs it.
+      set_type(VSF::REFERENCE);
+      return false;
+   };
+
+   auto set_values = [&](std::string_view Value, auto Setter) {
+      std::vector<double> values;
+      return read_math_values(Value, values) and ((fx->*Setter)(values) IS ERR::Okay);
+   };
+
+   std::string result_name;
+   for (int a=1; a < std::ssize(Tag.Attribs); a++) {
+      auto &val = Tag.Attribs[a].Value;
+      if (val.empty()) continue;
+
+      bool valid = true;
+      switch(strhash(Tag.Attribs[a].Name)) {
+         case SVF_in:
+            valid = set_operand(val, &objMathFX::setSourceType, &objMathFX::setInput);
+            break;
+
+         case SVF_in2:
+            valid = set_operand(val, &objMathFX::setMixType, &objMathFX::setMix);
+            break;
+
+         case SVF_in3:
+            valid = set_operand(val, &objMathFX::setThirdType, &objMathFX::setThird);
+            break;
+
+         case SVF_operator:
+            if (const auto op = read_math_operator(val)) fx->setOperator(*op);
+            else valid = false;
+            break;
+
+         case SVF_valueA: valid = set_values(val, &objMathFX::setValueA); break;
+         case SVF_valueB: valid = set_values(val, &objMathFX::setValueB); break;
+         case SVF_valueC: valid = set_values(val, &objMathFX::setValueC); break;
+
+         case SVF_channel:
+            if (const auto channel = read_map_channel(val)) fx->setChannel(*channel);
+            else valid = false;
+            break;
+
+         case SVF_alphaMode: {
+            const auto text = kt::font_traits::trim(std::string_view(val));
+            if (iequals("preserve", text)) fx->setAlphaMode(MAM::PRESERVE);
+            else if (iequals("component", text)) fx->setAlphaMode(MAM::COMPONENT);
+            else if (iequals("opaque", text)) fx->setAlphaMode(MAM::OPAQUE);
+            else valid = false;
+            break;
+         }
+
+         case SVF_domainPolicy: {
+            const auto text = kt::font_traits::trim(std::string_view(val));
+            if (iequals("zero", text)) fx->setDomainPolicy(MDP::ZERO);
+            else if (iequals("error", text)) fx->setDomainPolicy(MDP::ERROR);
+            else valid = false;
+            break;
+         }
+
+         case SVF_x:      fx->setX(SVGUnit(val)); break;
+         case SVF_y:      fx->setY(SVGUnit(val)); break;
+         case SVF_width:  fx->setWidth(SVGUnit(val)); break;
+         case SVF_height: fx->setHeight(SVGUnit(val)); break;
+         case SVF_result: result_name = val; break;
+
+         default: {
+            const auto &name = Tag.Attribs[a].Name;
+            if ((name IS "outputMode") or (kotuku_attrib(Self, Tag, name) IS "outputMode")) {
+               const auto text = kt::font_traits::trim(std::string_view(val));
+               if (iequals("scalar", text) or iequals("height", text)) fx->setOutputMode(FOM::SCALAR);
+               else if (iequals("vector", text)) fx->setOutputMode(FOM::VECTOR);
+               else if (iequals("image", text) or iequals("colour", text) or iequals("color", text)) {
+                  fx->setOutputMode(FOM::IMAGE);
+               }
+               else valid = false;
+            }
+            break;
+         }
+      }
+
+      if (not valid) log.warning("Invalid %s '%s' on %s.", Tag.Attribs[a].Name.c_str(), val.c_str(), Tag.name());
+   }
+
+   apply_primitive_colour_space(fx, Tag);
+   if (!fx->init()) {
+      if (!result_name.empty()) parse_result(Self, fx, result_name);
       return ERR::Okay;
    }
    else {
@@ -4265,6 +4436,14 @@ void svgState::proc_filter(XTag &Tag) noexcept
                case SVF_kotuku_feGradientMap:
                   if ((child.NamespaceID IS glKotukuNamespace) or (child.NamespaceID IS glKotukuSVGNamespace)) {
                      parse_fe_gradient_map(filter, child);
+                     break;
+                  }
+                  log.warning("Filter element '%s' not recognised.", child.name());
+                  break;
+
+               case SVF_kotuku_feMath:
+                  if ((child.NamespaceID IS glKotukuNamespace) or (child.NamespaceID IS glKotukuSVGNamespace)) {
+                     parse_fe_math(filter, child);
                      break;
                   }
                   log.warning("Filter element '%s' not recognised.", child.name());

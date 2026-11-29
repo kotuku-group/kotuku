@@ -403,6 +403,10 @@ map's convention, `y-down` or `y-up`.  The map is then read as signed normal com
 lighting reads it, rather than as colour.  The default, `auto`, does this only for the result of
 `xvg:feNormalMap`.  Sets @DisplacementFX.NormalConvention.
 
+Set `xvg:vectorMap` on `feDisplacementMap` to the `result` of an earlier primitive that writes a two-component vector
+field, such as `xvg:feMath` with `xvg:outputMode="vector"`.  Its signed X and Y components are multiplied by the
+displacement scale, replacing `in2` and the channel selectors.  Sets @DisplacementFX.VectorMap.
+
 The `xvg:feCellular` element generates a cellular (Worley) texture with @CellularFX, for stone, cracks, cells and
 foam.  It takes no input.  Its own attributes are unprefixed:
 
@@ -607,6 +611,60 @@ do not draw the element.
     &lt;xvg:feLighting in="height" in2="albedo" surfaceScale="14" specularConstant="0.2"&gt;
       &lt;feDistantLight azimuth="225" elevation="38"/&gt;
     &lt;/xvg:feLighting&gt;
+  &lt;/filter&gt;
+&lt;/defs&gt;
+</pre>
+
+The `xvg:feMath` element evaluates a pointwise mathematical operator with @MathFX, to shape scalar fields, build
+masks, assemble vector fields and perform unclamped colour arithmetic.  Its own attributes are unprefixed:
+
+<list type="bullet">
+<li>`in`, `in2` and `in3` specify operands A, B and C.  Each accepts `SourceGraphic`, `SourceAlpha`,
+`BackgroundImage`, `BackgroundAlpha`, an earlier `result`, or `none` to use the operand's constant.
+`in` defaults to the previous effect or `SourceGraphic`.  `in2` and `in3` default to `none`.
+`FillPaint` and `StrokePaint` log a warning and leave the default binding in place.  An unresolved result name
+prevents the filter from rendering if the operator uses that operand.  Sets @FilterEffect.Input, @FilterEffect.Mix
+and @MathFX.Third.</li>
+<li>`operator`: a case-insensitive operator name: `add` (the default), `subtract`, `multiply`, `divide`, `modulo`,
+`min`, `max`, `pow`, `hypot`, `sqrt`, `exp`, `log`, `negate`, `abs`, `sign`, `floor`, `ceil`, `round`, `fract`,
+`sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `less`, `lessEqual`, `greater`, `greaterEqual`, `equal`,
+`notEqual`, `lerp`, `clamp`, `smoothstep`, `select`, `pack`, `vecX`, `vecY`, `length`, `dot` or `normalise` (or
+`normalize`).  Angles are in radians.  Sets @MathFX.Operator.</li>
+<li>`valueA`, `valueB` and `valueC`: one to four finite numbers separated by whitespace or commas, used when the
+matching operand is `none` (defaults `0`, `1` and `0.5`).  Sets @MathFX.ValueA, @MathFX.ValueB and
+@MathFX.ValueC.</li>
+<li>`xvg:outputMode`: `scalar` (or `height`, the default), `vector`, or `image` (or `colour`).  An unprefixed
+`outputMode` is also accepted.  Sets @MathFX.OutputMode.</li>
+<li>`channel`: the scalar read from an RGBA8 operand when a scalar is needed: `luminance` (the default), `R`, `G`,
+`B` or `A`.  Sets @MathFX.Channel.</li>
+<li>`alphaMode`: `preserve` (the default), `component` or `opaque`, for `image` output.  Sets @MathFX.AlphaMode.</li>
+<li>`domainPolicy`: `zero` (the default) writes zero for an undefined result such as division by zero; `error` fails
+the filter instead.  Sets @MathFX.DomainPolicy.</li>
+</list>
+
+The shared `x`, `y`, `width`, `height`, `result` and `color-interpolation-filters` attributes apply as they do to
+standard primitives.  Invalid settings such as an unknown operator or a malformed constant log a warning and retain
+their defaults.  Other renderers do not draw the element.
+
+The first filter below shapes a cellular distance field into concentric rings.  The second packs two noise fields
+into a vector field that drives a displacement.
+
+<pre>
+&lt;defs xmlns:xvg="http://www.kotuku.dev/xmlns/svg"&gt;
+  &lt;filter id="rings"&gt;
+    &lt;xvg:feCellular seed="3" cellSize="22%" mode="f1" xvg:outputMode="height" result="dist"/&gt;
+    &lt;xvg:feMath in="dist" operator="multiply" valueB="18.85" result="phase"/&gt;
+    &lt;xvg:feMath in="phase" operator="sin" result="wave"/&gt;
+    &lt;xvg:feMath in="wave" operator="multiply" valueB="0.5" result="half"/&gt;
+    &lt;xvg:feMath in="half" operator="add" valueB="0.5" result="bands"/&gt;
+    &lt;xvg:feGradientMap in="bands" colormap="cmap:viridis"/&gt;
+  &lt;/filter&gt;
+  &lt;filter id="swirl"&gt;
+    &lt;feTurbulence baseFrequency="0.02" seed="1" xvg:outputMode="height" result="nx"/&gt;
+    &lt;feTurbulence baseFrequency="0.02" seed="2" xvg:outputMode="height" result="ny"/&gt;
+    &lt;xvg:feMath in="nx" in2="ny" operator="pack" xvg:outputMode="vector" result="flow"/&gt;
+    &lt;xvg:feMath in="flow" operator="subtract" valueB="0.5" xvg:outputMode="vector" result="offsets"/&gt;
+    &lt;feDisplacementMap in="SourceGraphic" scale="24" xvg:vectorMap="offsets"/&gt;
   &lt;/filter&gt;
 &lt;/defs&gt;
 </pre>
