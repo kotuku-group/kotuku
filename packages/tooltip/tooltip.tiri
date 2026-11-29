@@ -75,15 +75,17 @@ gui.tooltip = function(Options:table)
 
    if (glLastTip != 0) and obj.find(glLastTip) then return nil end
 
-   local self = setmetatable(entity { -- Public interface
-      }, {
-         __gc = function()
-            &surface?.free()
-         end
-      })
+   self = setmetatable(entity { -- Public interface
+   }, {
+      __gc = function()
+         &surface?.free()
+      end
+   })
 
    using self do
-      theme = Options.theme ?? gui.getTheme(Options.target).tooltip
+      theme = gui.getTheme(Options.target).tooltip
+      if Options.theme then theme = table.merge(theme, Options.theme) end
+      theme.path ?= gui.paths.rectangle
 
       -- The system pointer does not exist until a display has been shown, and never exists in headless mode.
 
@@ -104,12 +106,13 @@ gui.tooltip = function(Options:table)
 
       glLastTip = &surface.id
 
-      &scene = &surface.new('VectorScene', { flags = VPF_RESIZE, surface = &surface })
-
+      &scene = &surface.new('VectorScene', { surface = &surface })
       &viewport = &scene.new('VectorViewport', { })
 
-      &box = &viewport.new('VectorRectangle', table.merge({
-         x = 1, y = 1, xOffset = 1, yOffset = 1,
+      inset = theme.bkgd.strokeWidth is <num> ? math.ceil(theme.bkgd.strokeWidth * .5) : 0
+
+      &bkgd = &viewport.new('VectorPath', table.merge({
+         x = inset, y = inset, xOffset = inset, yOffset = inset
       }, theme.bkgd))
 
       font = choose #Options.text from
@@ -148,6 +151,8 @@ gui.tooltip = function(Options:table)
          width  = (pad * 2) + &text.textWidth,
          y      = ptr.y - &surface.height
       }
+
+      &bkgd.sequence = theme.path({ width = &viewport.width - (inset * 2), height = &viewport.height - (inset * 2) }).path
 
       &text.y = math.floor((line_height * 0.5) + (&text.displaySize * 0.5))
 
@@ -256,7 +261,7 @@ gui.hoverTip = function(Options:table!)
          &tooltip = gui.tooltip({ target = &target, text = text, maxWidth = &maxWidth, theme = &theme })
       end
 
-      -- Start the delay, or restart it if it is already running.
+      -- Start the delay, or restart it if already running.
 
       &start = function()
          if &delay <= 0 then

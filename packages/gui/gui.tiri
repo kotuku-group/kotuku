@@ -1297,15 +1297,16 @@ function darkTheme(Palette:table!, Edge:table!, Icon:func!):table
          iconHighlight = Icon('fill(pearl)')
       },
       tooltip = {
-         bkgd = { fill = Palette.bkgd, cornerX = gui.pixel('4pt'), cornerY = gui.rpixel('4pt'), strokeWidth = 2, stroke = Palette.edge },
+         path = gui.paths.rectangle,
+         bkgd = { fill = Palette.bkgd, strokeWidth = gui.rpixel('2px'), stroke = Palette.edge },
          text = { fill = Palette.text }
       },
       window = {
-         bkgd   = { fill = Palette.neutral },
-         text   = table.merge({ fill = Palette.text }, gui.fonts.window),
-         stroke = { stroke = modifyAlpha(Palette.text, 0.25), strokeWidth = 2 }, -- Stroking of direct lines/paths (not widget edges)
-         icon   = Icon('fill(pearl)'),
-         tabPing  = { stroke = 'rgb(220 30 30 / 0.85)', strokeWidth = gui.rpixel('2dp') } -- Tab ping ring
+         bkgd    = { fill = Palette.neutral },
+         text    = table.merge({ fill = Palette.text }, gui.fonts.window),
+         stroke  = { stroke = modifyAlpha(Palette.text, 0.25), strokeWidth = 2 }, -- Stroking of direct lines/paths (not widget edges)
+         icon    = Icon('fill(pearl)'),
+         tabPing = { stroke = 'rgb(220 30 30 / 0.85)', strokeWidth = gui.rpixel('2dp') } -- Tab ping ring
       },
       desktop = {
          bkgd = 'rgb(160 160 160)'
@@ -1318,17 +1319,9 @@ function lightTheme(Palette:table!, Edge:table!, Icon:func!):table
       scheme  = 'light',
       palette = Palette,
       page = {
-         bkgd = {
-            fill = Palette.bkgd
-         },
-         border = {
-            stroke      = Palette.mid,
-            strokeWidth = gui.rpixel('1.5dp')
-         },
-         borderFocus = {
-            stroke = Palette.contrast,
-            strokeWidth = 2
-         },
+         bkgd              = { fill = Palette.bkgd },
+         border            = { stroke = Palette.mid, strokeWidth = gui.rpixel('1.5dp') },
+         borderFocus       = { stroke = Palette.contrast, strokeWidth = 2 },
          text              = table.merge({ fill = Palette.text }, gui.fonts.page),
          textHighlight     = Palette.altText,
          textHighlightBkgd = Palette.contrast,
@@ -1438,15 +1431,16 @@ function lightTheme(Palette:table!, Edge:table!, Icon:func!):table
          iconHighlight = Icon('fill(pearl)')
       },
       tooltip = {
-         bkgd = { fill = Palette.bkgd, cornerX = 4, cornerY = 4, strokeWidth = gui.rpixel('2px'), stroke = Palette.edge },
+         path = gui.paths.rectangle,
+         bkgd = { fill = Palette.bkgd, strokeWidth = gui.rpixel('2px'), stroke = Palette.edge },
          text = { fill = Palette.text }
       },
       window = {
-         bkgd   = { fill = Palette.neutral },
-         text   = table.merge({ fill = Palette.text }, gui.fonts.window),
-         stroke = { stroke = modifyAlpha(Palette.inverse, 0.5), strokeWidth = gui.rpixel('2px') },
-         icon   = Icon('fill(carbon)'),
-         tabPing  = { stroke = Palette.prime, strokeWidth = gui.rpixel('3dp') } -- Tab ping ring
+         bkgd    = { fill = Palette.neutral },
+         text    = table.merge({ fill = Palette.text }, gui.fonts.window),
+         stroke  = { stroke = modifyAlpha(Palette.inverse, 0.5), strokeWidth = gui.rpixel('2px') },
+         icon    = Icon('fill(carbon)'),
+         tabPing = { stroke = Palette.prime, strokeWidth = gui.rpixel('3dp') } -- Tab ping ring
       },
       desktop = {
          bkgd = 'rgb(160 160 160)'

@@ -1,5 +1,7 @@
 -- VectorPath generators for widgets.  Each returns a table with the sequence string in its path field.
--- All functions follow the same function signature of (Viewport, Options):table.
+-- All functions follow the same function signature of (Viewport, Options):table.  The Viewport does not necessarily
+-- have to be a VectorViewport, but must have 'width' and 'height' fields.
+--
 -- Options:
 --   fix [string]: Fix dynamic size calculations to 'width', 'height' or 'diagonal'.  `nil` is proportional
 --
@@ -29,7 +31,7 @@ gui.paths.plain = function():table
 end
 
 @NoDiscard
-gui.paths.ellipse = function(Viewport:obj!, Options:table):table
+gui.paths.ellipse = function(Viewport:any!, Options:table):table
    w = Viewport.width
    h = Viewport.height
    cx = w * .5
@@ -50,7 +52,7 @@ gui.paths.ellipse = function(Viewport:obj!, Options:table):table
 end
 
 @NoDiscard
-gui.paths.rectangle = function(Viewport:obj!, Options:table):table
+gui.paths.rectangle = function(Viewport:any!, Options:table):table
    r = cornerRadius(math.min(Viewport.width, Viewport.height))
 
    if r is 0 then return { path='M 0 0 H ~0 V ~0 H 0 Z' } end
@@ -62,7 +64,7 @@ gui.paths.rectangle = function(Viewport:obj!, Options:table):table
 end
 
 @NoDiscard
-gui.paths.boombox = function(Viewport:obj!, Options:table):table
+gui.paths.boombox = function(Viewport:any!, Options:table):table
    if Viewport.width <= 40 then
       return gui.paths.rectangle(Viewport)
    end
@@ -75,7 +77,7 @@ gui.paths.boombox = function(Viewport:obj!, Options:table):table
 end
 
 @NoDiscard
-gui.paths.slant = function(Viewport:obj!, Options:table):table
+gui.paths.slant = function(Viewport:any!, Options:table):table
    w = Viewport.width
    h = Viewport.height
    if w <= 0 or h <= 0 then return { path='' } end
@@ -97,7 +99,7 @@ gui.paths.slant = function(Viewport:obj!, Options:table):table
 end
 
 @NoDiscard
-gui.paths.taper = function(Viewport:obj!, Options:table):table
+gui.paths.taper = function(Viewport:any!, Options:table):table
    w = Viewport.width
    h = Viewport.height
    if w <= 0 or h <= 0 then return { path='' } end
@@ -124,7 +126,7 @@ gui.paths.taper = function(Viewport:obj!, Options:table):table
 end
 
 @NoDiscard
-gui.paths.bevel = function(Viewport:obj!, Options:table):table
+gui.paths.bevel = function(Viewport:any!, Options:table):table
    w = Viewport.width
    h = Viewport.height
    if w <= 0 or h <= 0 then return { path='' } end
@@ -139,7 +141,7 @@ gui.paths.bevel = function(Viewport:obj!, Options:table):table
 end
 
 @NoDiscard
-gui.paths.softSlant = function(Viewport:obj!, Options:table):table
+gui.paths.softSlant = function(Viewport:any!, Options:table):table
    w = Viewport.width
    h = Viewport.height
    if w <= 0 or h <= 0 then return { path='' } end
@@ -170,7 +172,7 @@ gui.paths.softSlant = function(Viewport:obj!, Options:table):table
 end
 
 @NoDiscard
-gui.paths.butt = function(Viewport:obj!, Options:table):table
+gui.paths.butt = function(Viewport:any!, Options:table):table
    w = Viewport.width
    h = Viewport.height
    if w <= 0 or h <= 0 then return { path='' } end
@@ -191,7 +193,7 @@ end
 gui.paths.div = {}
 
 @NoDiscard
-gui.paths.div.arrowhead = function(Viewport:obj!, Options:table):table
+gui.paths.div.arrowhead = function(Viewport:any!, Options:table):table
    w = Viewport.width
    h = Viewport.height
    if w <= 0 or h <= 0 then return { path='' } end
