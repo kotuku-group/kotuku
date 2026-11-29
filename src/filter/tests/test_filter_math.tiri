@@ -1,0 +1,701 @@
+   include 'vector', 'filter'
+   module display as mGfx
+   module vector as mVec
+
+-- Field defaults and validation, constant values, Third bindings, scalar, vector and colour pipelines, domain
+-- policies, XMLDef/EffectXML serialisation, repeated draws across clients, and C++ unit tests for MathFX.
+
+SIZE <const> = 16
+
+function makeScene(ColourSpace:num):<obj, obj>
+   local scene = obj.new('VectorScene', { pageWidth=SIZE, pageHeight=SIZE, compliance=VSC_NONE })
+   local root = scene.new('VectorViewport', { width=SIZE, height=SIZE, colourSpace=VCS_SRGB })
+   local filter = scene.new('VectorFilter', {
+      units=VUNIT_USERSPACE, primitiveUnits=VUNIT_USERSPACE,
+      x=0, y=0, width=SIZE, height=SIZE, colourSpace=ColourSpace ?? VCS_SRGB
+   })
+   check scene.mtAddDef('math', filter)
+   root.new('VectorRectangle', { width=SIZE, height=SIZE, fill='white', filter='url(#math)' })
+   return scene, filter
+end
+
+function drawScene(Scene:obj):obj
+   local bitmap = obj.new('Bitmap', { width=SIZE, height=SIZE, bitsPerPixel=32,
+      flags=BMF_ALPHA_CHANNEL, bkgd='0,0,255,255', blendMode=BLM_NONE })
+   check bitmap.acClear()
+   Scene.bitmap = bitmap
+   check Scene.acDraw()
+   Scene.bitmap = nil
+   return bitmap
+end
+
+-- ReadRGBPixel() reuses its result, so the channels are copied.
+
+function pixel(Bitmap:obj, X:num, Y:num):table
+   local p = mGfx.ReadRGBPixel(Bitmap, X ?? 8, Y ?? 8)
+   return { red=p.red, green=p.green, blue=p.blue, alpha=p.alpha }
+end
+
+function centre(Scene:obj):table
+   return pixel(drawScene(Scene))
+end
+
+function same(P:table, R:num, G:num, B:num, A:num, Tolerance:num):bool
+   local t = Tolerance ?? 0
+   return (math.abs(P.red - R) <= t) and (math.abs(P.green - G) <= t) and (math.abs(P.blue - B) <= t) and
+      (math.abs(P.alpha - A) <= t)
+end
+
+function show(P:table):str
+   return f'{P.red},{P.green},{P.blue},{P.alpha}'
+end
+
+function expectError(Fn:func, ExpectedErr:num, Label:str)
+   local err = ERR_Okay
+   try
+      Fn()
+   except e
+      err = e.code
+   end
+   assert(err is ExpectedErr, f'{Label}: expected error {ExpectedErr}, got {err}')
+end
+
+function sameList(A:array<double>, B:table):bool
+   if #A != #B then return false end
+   for i in {0 to #A} do
+      if A[i] != B[i] then return false end
+   end
+   return true
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Test function DefaultsAndValidation()
+   local scene <close>, filter = makeScene()
+   local fx = filter.new('MathFX', {})
+
+   assert(fx.operator is MTH_ADD, f'Default operator must be ADD, got {fx.operator}')
+   assert(fx.outputMode is FOM_SCALAR, f'Default outputMode must be SCALAR, got {fx.outputMode}')
+   assert(fx.channel is MCH_LUMINANCE, f'Default channel must be LUMINANCE, got {fx.channel}')
+   assert(fx.alphaMode is MAM_PRESERVE, f'Default alphaMode must be PRESERVE, got {fx.alphaMode}')
+   assert(fx.domainPolicy is MDP_ZERO, f'Default domainPolicy must be ZERO, got {fx.domainPolicy}')
+   assert(sameList(fx.valueA, { 0 }), 'Default valueA must be { 0 }')
+   assert(sameList(fx.valueB, { 1 }), 'Default valueB must be { 1 }')
+   assert(sameList(fx.valueC, { 0.5 }), 'Default valueC must be { 0.5 }')
+   assert(fx.third is nil, 'Default third must be nil')
+   assert(fx.thirdType is VSF_NONE, f'Default thirdType must be NONE, got {fx.thirdType}')
+   assert(fx.xmlDef is 'xvg:feMath', f'Default XMLDef mismatch: {fx.xmlDef}')
+
+   expectError(function() fx.operator = 99 end, ERR_OutOfRange, 'Invalid operator')
+   expectError(function() fx.outputMode = FOM_NATIVE end, ERR_OutOfRange, 'NATIVE outputMode')
+   expectError(function() fx.channel = 99 end, ERR_OutOfRange, 'Invalid channel')
+   expectError(function() fx.alphaMode = 99 end, ERR_OutOfRange, 'Invalid alphaMode')
+   expectError(function() fx.domainPolicy = 99 end, ERR_OutOfRange, 'Invalid domainPolicy')
+   expectError(function() fx.thirdType = VSF_FILL end, ERR_NoSupport, 'FILL thirdType')
+   expectError(function() fx.thirdType = 99 end, ERR_OutOfRange, 'Invalid thirdType')
+   expectError(function() fx.valueA = { } end, ERR_InvalidValue, 'Empty valueA')
+   expectError(function() fx.valueB = { 1, 2, 3, 4, 5 } end, ERR_InvalidValue, 'Five values in valueB')
+   expectError(function() fx.valueC = { 1, 0 / 0 } end, ERR_InvalidValue, 'NaN in valueC')
+   expectError(function() fx.valueA = { 1 / 0 } end, ERR_InvalidValue, 'Infinity in valueA')
+
+   -- Failed writes leave the previous values in place.
+   assert(sameList(fx.valueA, { 0 }) and sameList(fx.valueB, { 1 }) and sameList(fx.valueC, { 0.5 }),
+      'A rejected value list must not change the field')
+   assert(fx.operator is MTH_ADD, 'A rejected operator must not change the field')
+
+   fx.valueA = { 0.25, -0.5, 0.75, 1 }
+   fx.valueB = { 2, 3 }
+   assert(sameList(fx.valueA, { 0.25, -0.5, 0.75, 1 }), 'valueA must return all four values')
+   assert(sameList(fx.valueB, { 2, 3 }), 'valueB must return exactly the values written')
+
+   fx.operator = MTH_NORMALISE
+   fx.outputMode = FOM_VECTOR
+   fx.alphaMode = MAM_OPAQUE
+   fx.domainPolicy = MDP_ERROR
+   fx.channel = MCH_ALPHA
+   assert((fx.operator is MTH_NORMALISE) and (fx.outputMode is FOM_VECTOR) and (fx.alphaMode is MAM_OPAQUE) and
+      (fx.domainPolicy is MDP_ERROR) and (fx.channel is MCH_ALPHA), 'Valid enum writes must read back')
+end
+
+@Test function ThirdBindings()
+   local scene <close>, filter = makeScene()
+   local producer = filter.new('MathFX', { sourceType=VSF_NONE })
+   local fx = filter.new('MathFX', { operator=MTH_SELECT })
+
+   fx.third = producer
+   assert(fx.third.id is producer.id, 'third must return the bound producer')
+   assert(fx.thirdType is VSF_REFERENCE, f'Binding a producer must set REFERENCE, got {fx.thirdType}')
+
+   fx.thirdType = VSF_ALPHA
+   assert(fx.thirdType is VSF_ALPHA, 'A standard source must replace the reference')
+   assert(fx.third is nil, 'A standard source must clear the reference')
+
+   fx.third = producer
+   fx.third = nil
+   assert((fx.third is nil) and (fx.thirdType is VSF_NONE), 'Clearing third must restore NONE')
+
+   expectError(function() fx.third = fx end, ERR_Recursion, 'Self-reference in third')
+
+   -- Freeing a bound producer clears the binding.
+   fx.third = producer
+   producer.free()
+   assert((fx.third is nil) and (fx.thirdType is VSF_NONE), 'Freeing the producer must clear third')
+end
+
+@Test function ScalarPipeline()
+   local scene <close>, filter = makeScene()
+   -- (0.3 * 2) - 0.1 = 0.5, then LERP towards valueB 0 by valueC 0.5 gives 0.25.
+   local a = filter.new('MathFX', { sourceType=VSF_NONE, valueA={0.3}, operator=MTH_MULTIPLY, valueB={2} })
+   local b = filter.new('MathFX', { input=a, operator=MTH_SUBTRACT, valueB={0.1} })
+   local c = filter.new('MathFX', { input=b, operator=MTH_LERP, mixType=VSF_NONE, valueB={0}, valueC={0.5} })
+   local out = filter.new('MathFX', { input=c, valueB={0}, outputMode=FOM_IMAGE, alphaMode=MAM_OPAQUE })
+   local p = centre(scene)
+   assert(same(p, 64, 64, 64, 255), f'Scalar chain must give 0.25 grey (64), got {show(p)}')
+
+   -- A signed intermediate is retained: 0.5 - 1 = -0.5, then ABS gives 0.5.
+   c.{ operator=MTH_SUBTRACT, valueB={1} }
+   out.operator = MTH_ABS
+   p = centre(scene)
+   assert(same(p, 128, 128, 128, 255), f'Signed scalar values must survive between effects, got {show(p)}')
+end
+
+@Test function VectorPipeline()
+   local scene <close>, filter = makeScene()
+   local x = filter.new('MathFX', { sourceType=VSF_NONE, valueA={0.3}, valueB={0} })
+   local y = filter.new('MathFX', { sourceType=VSF_NONE, valueA={-0.4}, valueB={0} })
+   local v = filter.new('MathFX', { input=x, mix=y, operator=MTH_PACK, outputMode=FOM_VECTOR })
+   local out = filter.new('MathFX', { input=v, operator=MTH_LENGTH, outputMode=FOM_IMAGE, alphaMode=MAM_OPAQUE })
+
+   local p = centre(scene)
+   assert(same(p, 128, 128, 128, 255), f'LENGTH of (0.3, -0.4) must be 0.5, got {show(p)}')
+
+   out.operator = MTH_VEC_Y
+   p = centre(scene)
+   assert(same(p, 0, 0, 0, 255), f'VEC_Y of a negative component clamps to 0 in RGBA8, got {show(p)}')
+
+   -- In IMAGE mode a vector reads as (x, y, 0, 1).
+   out.operator = MTH_NEGATE
+   p = centre(scene)
+   assert(same(p, 0, 102, 0, 255), f'NEGATE of (0.3, -0.4) must give (0, 0.4, 0), got {show(p)}')
+
+end
+
+@Test function ColourPipeline()
+   for case in values({ { VCS_SRGB, 128 }, { VCS_LINEAR_RGB, 188 } }) do
+      local scene <close>, filter = makeScene(case[0])
+      filter.new('MathFX', { sourceType=VSF_GRAPHIC, operator=MTH_MULTIPLY, valueB={0.5},
+         outputMode=FOM_IMAGE })
+      local p = centre(scene)
+      assert(same(p, case[1], case[1], case[1], 255, 1),
+         f'Half of white in colour space {case[0]} must be {case[1]}, got {show(p)}')
+   end
+
+   -- RGBA8 intermediates are clamped: white * 3 is stored as 1, so subtracting 2.5 gives 0 rather than 0.5.
+   local scene <close>, filter = makeScene()
+   local up = filter.new('MathFX', { operator=MTH_MULTIPLY, valueB={3}, outputMode=FOM_IMAGE })
+   local down = filter.new('MathFX', { input=up, operator=MTH_SUBTRACT, valueB={2.5, 2.5, 2.5, 0},
+      outputMode=FOM_IMAGE })
+   local p = centre(scene)
+   assert(same(p, 0, 0, 0, 255), f'RGBA8 intermediates must be clamped at the bitmap boundary, got {show(p)}')
+
+   -- A channel of an image becomes a scalar field.
+   down.{ input=nil, sourceType=VSF_NONE, valueA={0.2, 0.4, 0.6, 1}, operator=MTH_ADD, valueB={0} }
+   local field = filter.new('MathFX', { input=down, channel=MCH_GREEN, valueB={0} })
+   filter.new('MathFX', { input=field, valueB={0}, outputMode=FOM_IMAGE, alphaMode=MAM_OPAQUE })
+   p = centre(scene)
+   assert(same(p, 102, 102, 102, 255), f'The green channel must be extracted, got {show(p)}')
+end
+
+@Test function SelectAndThirdSource()
+   local scene <close>, filter = makeScene()
+   local low = filter.new('MathFX', { sourceType=VSF_NONE, valueA={0.2}, valueB={0} })
+   local high = filter.new('MathFX', { sourceType=VSF_NONE, valueA={0.8}, valueB={0} })
+   local fx = filter.new('MathFX', { sourceType=VSF_NONE, valueA={1}, mix=high, operator=MTH_SELECT,
+      outputMode=FOM_IMAGE, alphaMode=MAM_OPAQUE })
+   fx.third = low
+
+   local p = centre(scene)
+   assert(same(p, 204, 204, 204, 255), f'SELECT with A != 0 must read B, got {show(p)}')
+   fx.valueA = { 0 }
+   p = centre(scene)
+   assert(same(p, 51, 51, 51, 255), f'SELECT with A = 0 must read Third, got {show(p)}')
+   fx.third = nil
+   p = centre(scene)
+   assert(same(p, 128, 128, 128, 255), f'An unset Third must use valueC (0.5), got {show(p)}')
+end
+
+@Test function DomainPolicies()
+   local scene <close>, filter = makeScene()
+   local fx = filter.new('MathFX', { sourceType=VSF_NONE, valueA={0.5, 0.5, 0.5, 1}, operator=MTH_DIVIDE,
+      valueB={1, 0, 1, 1}, outputMode=FOM_IMAGE })
+   local p = centre(scene)
+   assert(same(p, 128, 0, 128, 255), f'MDP_ZERO must zero the failed component only, got {show(p)}')
+
+   fx.domainPolicy = MDP_ERROR
+   p = centre(scene)
+   assert(not same(p, 128, 0, 128, 255), f'MDP_ERROR must fail the filter, got {show(p)}')
+
+   fx.valueB = { 1 }
+   p = centre(scene)
+   assert(same(p, 128, 128, 128, 255), f'A valid result must draw under MDP_ERROR, got {show(p)}')
+end
+
+@Test function XMLDefAndEffectXML()
+   local scene <close>, filter = makeScene()
+   local a = filter.new('MathFX', { sourceType=VSF_NONE, valueA={0.25, 0.5}, operator=MTH_PACK,
+      outputMode=FOM_VECTOR })
+   local b = filter.new('MathFX', { input=a, operator=MTH_NORMALISE, outputMode=FOM_IMAGE, alphaMode=MAM_OPAQUE,
+      domainPolicy=MDP_ERROR, channel=MCH_RED })
+   b.mixType = VSF_ALPHA
+   b.thirdType = VSF_GRAPHIC
+
+   assert(a.xmlDef is 'xvg:feMath operator="pack" valueA="0.25 0.5" xvg:outputMode="vector"',
+      f'XMLDef mismatch: {a.xmlDef}')
+   assert(b.xmlDef is 'xvg:feMath operator="normalise" xvg:outputMode="image" channel="R" alphaMode="opaque" ' ..
+      'domainPolicy="error"', f'XMLDef mismatch: {b.xmlDef}')
+
+   local xml:str = filter.effectXML
+   assert(xml.find('<xvg:feMath in="none" result="effect0"', 0, true), f'in="none" must be explicit: {xml}')
+   assert(xml.find('in="effect0"', 0, true), f'The vector producer must be referenced: {xml}')
+   assert(not xml.find('in2=', 0, true), f'A unary operator must not export in2: {xml}')
+   assert(not xml.find('in3=', 0, true), f'A unary operator must not export in3: {xml}')
+
+   b.operator = MTH_LERP
+   xml = filter.effectXML
+   assert(xml.find('in2="SourceAlpha"', 0, true) and xml.find('in3="SourceGraphic"', 0, true),
+      f'A ternary operator must export in2 and in3: {xml}')
+end
+
+@Test function RepeatedDrawsAcrossClients()
+   local scene <close> = obj.new('VectorScene', { pageWidth=SIZE * 2, pageHeight=SIZE, compliance=VSC_NONE })
+   local root = scene.new('VectorViewport', { width=SIZE * 2, height=SIZE })
+   local filter = scene.new('VectorFilter', { units=VUNIT_BOUNDING_BOX, primitiveUnits=VUNIT_USERSPACE,
+      colourSpace=VCS_SRGB })
+   check scene.mtAddDef('shared', filter)
+   filter.new('MathFX', { sourceType=VSF_GRAPHIC, operator=MTH_MULTIPLY, valueB={0.5, 1, 0.25, 1},
+      outputMode=FOM_IMAGE })
+   root.new('VectorRectangle', { width=SIZE, height=SIZE, fill='white', filter='url(#shared)' })
+   root.new('VectorRectangle', { x=SIZE, width=SIZE, height=SIZE, fill='rgb(255,0,255)', filter='url(#shared)' })
+
+   for i in {1 to 4} do
+      local bitmap = obj.new('Bitmap', { width=SIZE * 2, height=SIZE, bitsPerPixel=32,
+         flags=BMF_ALPHA_CHANNEL, bkgd='0,0,0,0', blendMode=BLM_NONE })
+      check bitmap.acClear()
+      scene.bitmap = bitmap
+      check scene.acDraw()
+      scene.bitmap = nil
+      local left, right = pixel(bitmap, 8, 8), pixel(bitmap, SIZE + 8, 8)
+      assert(same(left, 128, 255, 64, 255), f'Draw {i}: first client gave {show(left)}')
+      assert(same(right, 128, 0, 64, 255), f'Draw {i}: second client gave {show(right)}')
+   end
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Numerical results are verified without 8-bit quantisation by a chain that ends the filter: it subtracts the
+-- expected value, sums the absolute differences of both components and outputs white if the sum exceeds the
+-- tolerance.  A passing draw is opaque black, and a rejected draw leaves the blue background.
+
+function newCheck(Filter:obj, Result:obj):table
+   local diff = Filter.new('MathFX', { input=Result, operator=MTH_SUBTRACT, valueB={0} })
+   local abs = Filter.new('MathFX', { input=diff, operator=MTH_ABS })
+   local sum = Filter.new('MathFX', { input=abs, operator=MTH_DOT, valueB={1, 1} })
+   local fail = Filter.new('MathFX', { input=sum, operator=MTH_GREATER, valueB={0}, outputMode=FOM_IMAGE,
+      alphaMode=MAM_OPAQUE })
+   return { diff=diff, abs=abs, fail=fail, effects=array<obj> { diff, abs, sum, fail } }
+end
+
+-- One expected value checks a scalar result, two check a vector.
+
+function expectValue(Check:table, Expected:table, Tolerance:num)
+   local mode = (#Expected > 1) ? FOM_VECTOR : FOM_SCALAR
+   Check.diff.{ valueB=Expected, outputMode=mode }
+   Check.abs.outputMode = mode
+   Check.fail.valueB = { Tolerance }
+end
+
+function freeCheck(Check:table)
+   for fx in values(Check.effects) do fx.free() end
+end
+
+function verdict(Scene:obj):str
+   local p = centre(Scene)
+   if same(p, 0, 0, 0, 255) then return 'pass' end
+   if same(p, 0, 0, 255, 255) then return 'rejected' end
+   return f'mismatch ({show(p)})'
+end
+
+-- A generated field that holds Value throughout its primitive subregion.
+
+function constant(Filter:obj, Value:num):obj
+   return Filter.new('MathFX', { sourceType=VSF_NONE, valueA={ Value }, valueB={0} })
+end
+
+function tolerance(Expected:num):num
+   return 1e-6 * math.max(1, math.abs(Expected))
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Every componentwise operator against analytic values on scalar fields, under both domain policies.  Each case
+-- supplies four samples per operand; the errors mask flags the samples that are domain errors and read as zero.
+
+@Test function OperatorsMatchAnalyticValues()
+   local pi = math.pi
+   local e = math.exp(1)
+   local zero = { 0, 0, 0, 0 }
+   local cases = array<table> {
+      { name='add', op=MTH_ADD, a={ 1, -2.5, 1e3, 0.25 }, b={ 2, 0.5, -1e3, 0.25 }, want={ 3, -2, 0, 0.5 } },
+      { name='subtract', op=MTH_SUBTRACT, a={ 1, -2.5, 3, 0 }, b={ 2, 0.5, 3, -0.0 }, want={ -1, -3, 0, 0 } },
+      { name='multiply', op=MTH_MULTIPLY, a={ 2, -3, 0.5, 1e20 }, b={ 3, 2, -4, 1e20 }, want={ 6, -6, -2, 0 },
+        errors=8 },
+      { name='multiply underflow', op=MTH_MULTIPLY, a={ -1e-30, 1e-30, -1e-30, 1e-30 },
+        b={ 1e-30, -1e-30, -1e-30, 1e-30 }, want=zero },
+      { name='divide', op=MTH_DIVIDE, a={ 1, -3, 0, 5 }, b={ 4, 2, 0, -0.5 }, want={ 0.25, -1.5, 0, -10 }, errors=4 },
+      { name='modulo', op=MTH_MODULO, a={ 5.5, -1, -0.5, 3 }, b={ 2, 3, -2, 0 }, want={ 1.5, 2, -0.5, 0 }, errors=8 },
+      { name='modulo small', op=MTH_MODULO, a={ -1e-17, 7, -7, 0 }, b={ 1, -3, -3, 1 }, want={ 0, -2, -1, 0 } },
+      { name='modulo large', op=MTH_MODULO, a={ 2**60, 2**60, -(2**60), -(2**60) }, b={ 3, -3, 3, -3 },
+        want={ 1, -2, 2, -1 } },
+      { name='min', op=MTH_MIN, a={ 1, -2, 3, 0 }, b={ 2, -3, 3, -0.0 }, want={ 1, -3, 3, 0 } },
+      { name='max', op=MTH_MAX, a={ 1, -2, 3, 4 }, b={ 2, -3, 3, -5 }, want={ 2, -2, 3, 4 } },
+      { name='pow', op=MTH_POW, a={ 2, -2, 0, 0 }, b={ 3, 2, 0, -1 }, want={ 8, 4, 1, 0 }, errors=8 },
+      { name='pow fractional', op=MTH_POW, a={ -2, 0, 9, 2 }, b={ 0.5, -1, 0.5, -2 }, want={ 0, 0, 3, 0.25 },
+        errors=3 },
+      { name='hypot', op=MTH_HYPOT, a={ 3, -5, 0, 3e38 }, b={ 4, 12, 0, 3e38 }, want={ 5, 13, 0, 0 }, errors=8 },
+      { name='sqrt', op=MTH_SQRT, a={ 4, 0, 2.25, -1 }, want={ 2, 0, 1.5, 0 }, errors=8 },
+      { name='exp', op=MTH_EXP, a={ 0, 1, -1, 1000 }, want={ 1, e, 1 / e, 0 }, errors=8 },
+      { name='log', op=MTH_LOG, a={ 1, e, 0.5, 0 }, want={ 0, 1, -0.69314718055994531, 0 }, errors=8 },
+      { name='negate', op=MTH_NEGATE, a={ 1, -2, 0, 3.5 }, want={ -1, 2, 0, -3.5 } },
+      { name='abs', op=MTH_ABS, a={ -1.5, 2, 0, -0.0 }, want={ 1.5, 2, 0, 0 } },
+      { name='sign', op=MTH_SIGN, a={ -3, 0, 4, -0.0001 }, want={ -1, 0, 1, -1 } },
+      { name='floor', op=MTH_FLOOR, a={ 1.5, -1.5, 2, -0.25 }, want={ 1, -2, 2, -1 } },
+      { name='ceil', op=MTH_CEIL, a={ 1.5, -1.5, 2, -0.25 }, want={ 2, -1, 2, 0 } },
+      { name='round', op=MTH_ROUND, a={ 0.5, -0.5, 1.49, 2.5 }, want={ 1, -1, 1, 3 } },
+      { name='fract', op=MTH_FRACT, a={ 1.25, -0.25, 3, -1e-17 }, want={ 0.25, 0.75, 0, 0 } },
+      { name='sin', op=MTH_SIN, a={ 0, pi / 2, pi / 6, -pi / 2 }, want={ 0, 1, 0.5, -1 } },
+      { name='cos', op=MTH_COS, a={ 0, pi, pi / 3, 2 * pi }, want={ 1, -1, 0.5, 1 } },
+      { name='tan', op=MTH_TAN, a={ 0, pi / 4, -pi / 4, 1 }, want={ 0, 1, -1, 1.5574077246549023 } },
+      { name='asin', op=MTH_ASIN, a={ 0, 1, -0.5, 1.5 }, want={ 0, pi / 2, -pi / 6, 0 }, errors=8 },
+      { name='acos', op=MTH_ACOS, a={ 1, -1, 0.5, -2 }, want={ 0, pi, pi / 3, 0 }, errors=8 },
+      { name='atan', op=MTH_ATAN, a={ 0, 1, -1, 1e10 }, want={ 0, pi / 4, -pi / 4, pi / 2 } },
+      { name='atan2', op=MTH_ATAN2, a={ 1, 0, -1, 0 }, b={ 1, -1, 0, 0 }, want={ pi / 4, pi, -pi / 2, 0 } },
+      { name='less', op=MTH_LESS, a={ 1, 2, 3, -1 }, b={ 2, 2, 2, 0 }, want={ 1, 0, 0, 1 } },
+      { name='lessEqual', op=MTH_LESS_EQUAL, a={ 1, 2, 3, -1 }, b={ 2, 2, 2, 0 }, want={ 1, 1, 0, 1 } },
+      { name='greater', op=MTH_GREATER, a={ 1, 2, 3, -1 }, b={ 2, 2, 2, 0 }, want={ 0, 0, 1, 0 } },
+      { name='greaterEqual', op=MTH_GREATER_EQUAL, a={ 1, 2, 3, -1 }, b={ 2, 2, 2, 0 }, want={ 0, 1, 1, 0 } },
+      { name='equal', op=MTH_EQUAL, a={ 1, 2, 3, -1 }, b={ 2, 2, 2, 0 }, want={ 0, 1, 0, 0 } },
+      { name='notEqual', op=MTH_NOT_EQUAL, a={ 1, 2, 3, -1 }, b={ 2, 2, 2, 0 }, want={ 1, 0, 1, 1 } },
+      { name='lerp', op=MTH_LERP, a={ 0, 10, 1, -1 }, b={ 10, 20, 3, 1 }, c={ 0.5, -0.5, 2, 0.25 },
+        want={ 5, 5, 5, -0.5 } },
+      { name='clamp', op=MTH_CLAMP, a={ -1, 0.5, 2, 0.5 }, b={ 0, 0, 0, 1 }, c={ 1, 1, 1, 0 },
+        want={ 0, 0.5, 1, 0 }, errors=8 },
+      { name='smoothstep', op=MTH_SMOOTHSTEP, a={ 0.25, 0.5, 0.25, 0.5 }, b={ 0, 0, 1, 0.5 }, c={ 1, 1, 0, 0.5 },
+        want={ 0.15625, 0.5, 0.84375, 0 }, errors=8 },
+      { name='select', op=MTH_SELECT, a={ 1, 0, -2, 0 }, b={ 5, 5, 5, 5 }, c={ 7, 7, 7, 7 }, want={ 5, 7, 5, 7 } }
+   }
+
+   local scene <close>, filter = makeScene()
+   local fa = constant(filter, 0)
+   local fb = constant(filter, 0)
+   local fc = constant(filter, 0)
+   local op = filter.new('MathFX', { input=fa, mix=fb })
+   op.third = fc
+   local chain = newCheck(filter, op)
+
+   for _, case in cases do
+      op.operator = case.op
+      for x in {0 to 4} do
+         local errors = case.errors ?? 0
+         local domain_error = (errors & (1 << x)) != 0
+         local expected = domain_error ? 0 : case.want[x]
+         fa.valueA = { case.a[x] }
+         fb.valueA = { case.b ? case.b[x] : 0 }
+         fc.valueA = { case.c ? case.c[x] : 0 }
+         expectValue(chain, { expected }, tolerance(expected))
+
+         op.domainPolicy = MDP_ZERO
+         local result = verdict(scene)
+         assert(result is 'pass', f'{case.name} sample {x}: expected {expected}, got {result}')
+
+         op.domainPolicy = MDP_ERROR
+         result = verdict(scene)
+         if domain_error then
+            assert(result is 'rejected', f'{case.name} sample {x} must fail under MDP_ERROR, got {result}')
+         else
+            assert(result is 'pass', f'{case.name} sample {x} must draw under MDP_ERROR, got {result}')
+         end
+      end
+   end
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- PACK, the 2D structural operators, NORMALISE, broadcasting and embedding on vector fields.
+
+@Test function VectorOperatorsMatchAnalyticValues()
+   -- Sample X has the vector (xs[X], ys[X]).
+   local xs = { 3, -1.5, 0, 0.6 }
+   local ys = { 4, 2, 0, -0.8 }
+   local cases = array<table> {
+      { name='vecX', op=MTH_VEC_X, mode=FOM_SCALAR, b={ 1 }, want={ { 3 }, { -1.5 }, { 0 }, { 0.6 } } },
+      { name='vecY', op=MTH_VEC_Y, mode=FOM_SCALAR, b={ 1 }, want={ { 4 }, { 2 }, { 0 }, { -0.8 } } },
+      { name='length', op=MTH_LENGTH, mode=FOM_SCALAR, b={ 1 }, want={ { 5 }, { 2.5 }, { 0 }, { 1 } } },
+      { name='length as vector', op=MTH_LENGTH, mode=FOM_VECTOR, b={ 1 },
+        want={ { 5, 5 }, { 2.5, 2.5 }, { 0, 0 }, { 1, 1 } } },
+      -- A two-value constant is a vector, so DOT reads (2, -1).
+      { name='dot', op=MTH_DOT, mode=FOM_SCALAR, b={ 2, -1 }, want={ { 2 }, { -5 }, { 0 }, { 2 } } },
+      -- A one-value constant is embedded as (s, 0) by structural operators.
+      { name='dot embed', op=MTH_DOT, mode=FOM_SCALAR, b={ 2 }, want={ { 6 }, { -3 }, { 0 }, { 1.2 } } },
+      { name='normalise', op=MTH_NORMALISE, mode=FOM_VECTOR, b={ 1 },
+        want={ { 0.6, 0.8 }, { -0.6, 0.8 }, { 0, 0 }, { 0.6, -0.8 } }, errors=4 },
+      -- Componentwise operators broadcast a one-value constant to (s, s) and keep signs.
+      { name='multiply broadcast', op=MTH_MULTIPLY, mode=FOM_VECTOR, b={ -2 },
+        want={ { -6, -8 }, { 3, -4 }, { 0, 0 }, { -1.2, 1.6 } } },
+      { name='multiply underflow', op=MTH_MULTIPLY, mode=FOM_VECTOR, b={ -1e-100 },
+        want={ { 0, 0 }, { 0, 0 }, { 0, 0 }, { 0, 0 } } },
+      { name='add vector', op=MTH_ADD, mode=FOM_VECTOR, b={ 1, -1 },
+        want={ { 4, 3 }, { -0.5, 1 }, { 1, -1 }, { 1.6, -1.8 } } },
+      -- Every sample divides its Y component by zero.
+      { name='divide', op=MTH_DIVIDE, mode=FOM_VECTOR, b={ 2, 0 },
+        want={ { 1.5, 0 }, { -0.75, 0 }, { 0, 0 }, { 0.3, 0 } }, errors=15 }
+   }
+
+   local scene <close>, filter = makeScene()
+   local fx = constant(filter, 0)
+   local fy = constant(filter, 0)
+   local pack = filter.new('MathFX', { input=fx, mix=fy, operator=MTH_PACK, outputMode=FOM_VECTOR })
+   local op = filter.new('MathFX', { input=pack })
+   local chain = newCheck(filter, op)
+
+   for _, case in cases do
+      op.{ operator=case.op, outputMode=case.mode, valueB=case.b }
+      for x in {0 to 4} do
+         local domain_error = ((case.errors ?? 0) & (1 << x)) != 0
+         local expected = case.want[x]
+         fx.valueA = { xs[x] }
+         fy.valueA = { ys[x] }
+         local tol = 0
+         for v in values(expected) do tol += tolerance(v) end
+         expectValue(chain, expected, tol)
+
+         op.domainPolicy = MDP_ZERO
+         local result = verdict(scene)
+         local want = (#expected > 1) ? f'{expected[0]},{expected[1]}' : f'{expected[0]}'
+         assert(result is 'pass', f'{case.name} sample {x}: expected {want}, got {result}')
+
+         op.domainPolicy = MDP_ERROR
+         result = verdict(scene)
+         assert(result is (domain_error ? 'rejected' : 'pass'),
+            f'{case.name} sample {x} gave the wrong MDP_ERROR result: {result}')
+      end
+   end
+
+   -- A scalar field embedded by a structural operator reads as (s, 0), so LENGTH is its magnitude.
+
+   fx.valueA = { -1.5 }
+   op.{ input=fx, operator=MTH_LENGTH, outputMode=FOM_SCALAR, domainPolicy=MDP_ZERO }
+   expectValue(chain, { 1.5 }, tolerance(1.5))
+   assert(verdict(scene) is 'pass', 'LENGTH of a scalar field must embed it as (s, 0)')
+
+   -- PACK and NORMALISE produce vectors, so SCALAR output is rejected at draw time.
+
+   op.input = pack
+   for vector_op in values(array<int> { MTH_PACK, MTH_NORMALISE }) do
+      op.operator = vector_op
+      assert(verdict(scene) is 'rejected', f'Operator {vector_op} must be rejected in SCALAR mode')
+   end
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- RGBA8 operands and IMAGE output: alpha modes, colour spaces, channel extraction and mixed input formats.
+
+@Test function ImageOperandsAlphaModesAndChannels()
+   local scene <close>, filter = makeScene(VCS_SRGB)
+   local flood = filter.new('FloodFX', { colour='0.2,0.4,0.6,1' })
+   local field = constant(filter, 2)
+   local fx = filter.new('MathFX', { input=flood, operator=MTH_MULTIPLY, valueB={2}, outputMode=FOM_IMAGE })
+
+   local expectPixel = function(Label:str, R:num, G:num, B:num, A:num, Tolerance:num)
+      local p = centre(scene)
+      assert(same(p, R, G, B, A, Tolerance), f'{Label}: expected {R},{G},{B},{A}, got {show(p)}')
+   end
+
+   -- sRGB arithmetic on straight colour, clamped at the output.  A one-value constant applies to every channel
+   -- including alpha, which PRESERVE then replaces with A's alpha.
+
+   expectPixel('multiply', 102, 204, 255, 255)
+   fx.{ operator=MTH_ADD, valueB={ -0.1, 0.1, 0.5 } }
+   expectPixel('add rgb', 26, 128, 255, 255, 1)
+
+   -- COMPONENT takes alpha from the operator's fourth lane; OPAQUE forces it to 1.
+
+   fx.{ valueB={ 0, 0, 0, -0.5 }, alphaMode=MAM_COMPONENT }
+   expectPixel('component alpha', 51, 102, 153, 128)
+   fx.{ operator=MTH_MULTIPLY, valueB={ 1, 1, 1, 0 } }
+   expectPixel('zero alpha', 0, 0, 0, 0)
+   fx.alphaMode = MAM_OPAQUE
+   expectPixel('opaque alpha', 51, 102, 153, 255)
+
+   -- PRESERVE keeps the input's alpha; unpremultiplied colour is used for the arithmetic.
+
+   flood.opacity = 0.5
+   fx.{ alphaMode=MAM_PRESERVE, valueB={2} }
+   expectPixel('preserve alpha', 102, 204, 255, 128, 1)
+   flood.opacity = 1
+
+   -- LINEAR_RGB decodes each channel before the arithmetic and encodes the result.
+
+   filter.colourSpace = VCS_LINEAR_RGB
+   flood.colour = '1,1,1,1'
+   fx.valueB = { 0.5 }
+   expectPixel('linear multiply', 188, 188, 188, 255, 1)
+   filter.colourSpace = VCS_SRGB
+   expectPixel('srgb multiply', 128, 128, 128, 255)
+
+   -- Channel extraction from an RGBA8 operand in SCALAR mode.  Luminance is linear Rec. 709 in either colour space.
+
+   flood.colour = '0.2,0.4,0.6,1'
+   fx.{ outputMode=FOM_SCALAR, operator=MTH_ADD, valueB={0} }
+   local values_check = newCheck(filter, fx)
+   -- Luminance decodes each channel through a 16-bit linear table.
+   local decode = function(Byte:num):num
+      local c = Byte / 255
+      local linear = (c <= 0.04045) ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4
+      return math.floor(linear * 65535 + 0.5) / 65535
+   end
+   local channels = array<table> {
+      { MCH_RED, 51 / 255 }, { MCH_GREEN, 102 / 255 }, { MCH_BLUE, 153 / 255 }, { MCH_ALPHA, 1 },
+      { MCH_LUMINANCE, (0.2126 * decode(51)) + (0.7152 * decode(102)) + (0.0722 * decode(153)) }
+   }
+   for _, entry in channels do
+      fx.channel = entry[0]
+      expectValue(values_check, { entry[1] }, tolerance(entry[1]))
+      local result = verdict(scene)
+      assert(result is 'pass', f'Channel {entry[0]} must read {entry[1]}, got {result}')
+   end
+   freeCheck(values_check)
+
+   -- RGBA8 multiplied by a scalar field broadcasts the scalar to all four lanes; the image's alpha is kept.
+
+   fx.{ mix=field, operator=MTH_MULTIPLY, outputMode=FOM_IMAGE }
+   expectPixel('image * scalar', 102, 204, 255, 255)
+
+   -- The reverse: a scalar field as A reads as (s, s, s, s).  A numerical A is opaque, so PRESERVE gives 1.
+
+   fx.{ input=field, mix=flood }
+   expectPixel('scalar * image', 102, 204, 255, 255)
+
+   -- A constant-only generator with no inputs.  Operand A has four values, so its fourth is the preserved alpha.
+
+   fx.{ sourceType=VSF_NONE, mixType=VSF_NONE, valueA={ 0.25, 0.5, 0.75, 0.5 }, valueB={ 0.25 }, operator=MTH_ADD }
+   expectPixel('generator', 128, 191, 255, 128)
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Input wiring: inactive bindings, removal of a producer, forward references, the subregion guard and final output.
+
+@Test function InputWiringAndSubregionGuard()
+   local scene <close>, filter = makeScene(VCS_SRGB)
+   local source = filter.new('MathFX', { sourceType=VSF_NONE })
+   local fx = filter.new('MathFX', { input=source })
+   local view = filter.new('MathFX', { input=fx, valueB={0}, outputMode=FOM_IMAGE, alphaMode=MAM_OPAQUE })
+
+   -- A stale REFERENCE binding without a producer is ignored while the operator does not read the slot.
+
+   fx.{ thirdType=VSF_REFERENCE, operator=MTH_SQRT, mixType=VSF_REFERENCE }
+   assert(verdict(scene) != 'rejected', 'A unary MathFX must not validate its inactive inputs')
+   fx.operator = MTH_ADD
+   assert(verdict(scene) is 'rejected', 'A binary MathFX must reject an unresolved Mix')
+   fx.mixType = VSF_NONE
+   assert(verdict(scene) != 'rejected', 'A binary MathFX must not validate its inactive Third')
+   fx.operator = MTH_LERP
+   assert(verdict(scene) is 'rejected', 'A ternary MathFX must reject an unresolved Third')
+   expectError(function() fx.third = fx end, ERR_Recursion, 'Third self-reference')
+
+   -- A producer that follows its consumer is a forward reference.  It writes RGBA8 so that it can be the final
+   -- effect.  Freeing it clears the binding and the constant applies again.
+
+   local third = filter.new('MathFX', { sourceType=VSF_NONE, outputMode=FOM_IMAGE })
+   fx.third = third
+   assert(verdict(scene) is 'rejected', 'A forward Third reference must be rejected')
+   third.free()
+   assert((fx.third is nil) and (fx.thirdType is VSF_NONE), 'Freeing the Third producer must clear the binding')
+   assert(verdict(scene) != 'rejected', 'Third must fall back to its constant')
+
+   -- Third bound to an earlier producer is read.  The source generates 0 + 1, the early producer 2 + 2, so LERP
+   -- gives 1 + 4 * (3 - 1).  The consumer must follow its producers in the filter's effect list.
+
+   view.free()
+   local early = filter.new('MathFX', { sourceType=VSF_NONE, valueA={2}, valueB={2} })
+   local consumer = filter.new('MathFX', { input=source, operator=MTH_LERP, valueB={3} })
+   consumer.third = early
+   local chain = newCheck(filter, consumer)
+   expectValue(chain, { 9 }, tolerance(9))
+   assert(verdict(scene) is 'pass', 'LERP must read Third from an earlier producer')
+   freeCheck(chain)
+
+   -- MathFX may not be the final effect while it writes a numerical surface.
+
+   assert(verdict(scene) is 'rejected', 'A numerical MathFX must not be accepted as the result')
+   consumer.outputMode = FOM_IMAGE
+   assert(verdict(scene) != 'rejected', 'An IMAGE MathFX must draw as the final effect')
+
+   -- Pixels outside of the primitive subregion are not evaluated, so they cannot raise domain errors.  The field is
+   -- zero (a LOG domain error) except within X 2..5.
+
+   local ones = filter.new('MathFX', { sourceType=VSF_NONE, valueA={1}, valueB={0}, x=2, y=0, width=4, height=SIZE })
+   local field = filter.new('MathFX', { input=ones, valueB={0}, x=0, y=0, width=SIZE, height=SIZE })
+   local guarded = filter.new('MathFX', { input=field, operator=MTH_LOG, domainPolicy=MDP_ERROR, outputMode=FOM_IMAGE,
+      alphaMode=MAM_OPAQUE, x=2, y=0, width=4, height=SIZE })
+   local p = pixel(drawScene(scene), 3, 8)
+   assert(same(p, 0, 0, 0, 255), f'Pixels outside the subregion must not raise a domain error, got {show(p)}')
+   guarded.x = 1
+   p = pixel(drawScene(scene), 3, 8)
+   assert(same(p, 0, 0, 255, 255), f'A domain error inside the subregion must fail the draw, got {show(p)}')
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- MathFX vector fields drive DisplacementFX.VectorMap.  Samples outside of the field's subregion are neutral.
+
+@Test function VectorFieldsDriveDisplacement()
+   local scene <close>, filter = makeScene()
+   local image = filter.new('FloodFX', { colour='1,0,0,1', x=3, y=2, width=1, height=1 })
+   local mix = filter.new('FloodFX', { })
+   local field = filter.new('MathFX', { sourceType=VSF_NONE, operator=MTH_PACK, outputMode=FOM_VECTOR,
+      valueA={ -0.5 }, valueB={ 0.5 }, x=4, y=1, width=1, height=1 })
+   local fx = filter.new('DisplacementFX', { input=image, mix=mix, scale=2, neutralX=1, neutralY=1 })
+   fx.vectorMap = field
+
+   -- The signed vector at (4, 1) samples the image at (3, 2).  Elsewhere the displacement is zero, so the image is
+   -- also drawn at its own position.  NeutralX and NeutralY only apply to the dormant colour map.
+
+   local bitmap = drawScene(scene)
+   local p = pixel(bitmap, 4, 1)
+   assert(same(p, 255, 0, 0, 255), f'The signed vector must displace (4, 1) to the image, got {show(p)}')
+   p = pixel(bitmap, 3, 2)
+   assert(same(p, 255, 0, 0, 255), f'Samples outside the field must not displace, got {show(p)}')
+
+   expectError(function() fx.vectorMap = image end, ERR_NoSupport, 'RGBA8 vectorMap')
+   assert(fx.vectorMap?.id is field.id, 'A rejected RGBA8 producer must not replace the vectorMap')
+
+   fx.vectorMap = nil
+   bitmap = drawScene(scene)
+   p = pixel(bitmap, 4, 1)
+   assert(same(p, 0, 0, 0, 0), f'Without a vectorMap the colour map is neutral at (4, 1), got {show(p)}')
+   p = pixel(bitmap, 3, 2)
+   assert(same(p, 255, 0, 0, 255), f'Without a vectorMap the image stays in place, got {show(p)}')
+
+   -- A field that covers the whole region displaces every pixel by (-1, +1).
+
+   field.{ x=0, y=0, width=SIZE, height=SIZE }
+   fx.vectorMap = field
+   bitmap = drawScene(scene)
+   p = pixel(bitmap, 4, 1)
+   assert(same(p, 255, 0, 0, 255), f'Every pixel must sample the image at (-1, +1), got {show(p)}')
+   p = pixel(bitmap, 3, 2)
+   assert(same(p, 0, 0, 0, 0), f'(3, 2) must sample outside the image, got {show(p)}')
+end
+
+@Test function NativeUnitTests()
+   local passed, total = mod.test('filter', 'filter:math')
+   if total > 0 then
+      assert(passed is total, f'Native filter:math unit tests failed ({passed}/{total})')
+   end
+end

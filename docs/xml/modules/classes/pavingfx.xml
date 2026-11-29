@@ -5,7 +5,7 @@
   <info>
     <name>PavingFX</name>
     <type>class</type>
-    <module>Vector</module>
+    <module>Filter</module>
     <comment>Generates structured masonry, paving, tile and checker arrangements.</comment>
     <version>1</version>
     <id>cdfab118</id>
@@ -35,7 +35,7 @@ widened by <fl>EdgeSoftness</fl> and shaped by <fl>EdgeProfile</fl>.</li>
 <p><fl>PeriodX</fl> and <fl>PeriodY</fl> wrap element keys so that seeded variation and <code>ID</code> output repeat without seams.  Natural repeat vectors in pattern units are <code>(W, 0)</code> and <code>(RowOffset * W, H)</code> for <code>RUNNING</code>, <code>(W, 0)</code> and <code>(0, H)</code> for <code>STACK</code>, <code>(2W, 0)</code> and <code>(0, 2H)</code> for <code>CHECKER</code>, <code>(2W, 0)</code> and <code>(0, 2W)</code> for <code>BASKET_WEAVE</code>, and <code>(2W, 0)</code> and <code>(0, 2W)</code> (axis-aligned) for <code>HERRINGBONE</code>.  See <fl>PeriodX</fl> for the repeat dimensions of the remaining layouts.  A periodic pattern cannot be rotated (<code>Angle</code> must be a multiple of 360), a periodic <code>RUNNING</code> layout requires <code>PeriodY * RowOffset</code> to be an integer, and periodic <code>CHECKER</code> and <code>BASKET_WEAVE</code> layouts require even non-zero periods.</p>
 <p>SVG documents can use the effect with the <code>xvg:fePaving</code> element.  Refer to the <class name="SVG">SVG</class> class for its attributes. <fl>JointWidth</fl>, <fl>BevelWidth</fl>, <fl>ElementHeightValue</fl>, <fl>JointHeightValue</fl>, <fl>HueVariation</fl>, <fl>ChromaVariation</fl>, <fl>LightVariation</fl> and <fl>HeightVariation</fl> can also be varied per element through parameter maps configured with <class name="FilterEffect" method="SetKey">FilterEffect.SetKey()</class> or <code>xvg:param</code> child elements.</p></description>
     <source>
-      <file path="filters/">filter_paving.cpp</file>
+      <file path="classes/">filter_paving.cpp</file>
     </source>
   </info>
 
@@ -470,10 +470,5 @@ widened by <fl>EdgeSoftness</fl> and shaped by <fl>EdgeProfile</fl>.</li>
 
   </types>
   <structs>
-    <struct name="GradientStop" comment="Describes a colour stop for the Gradient Stops field.">
-      <field name="Offset" type="DOUBLE">An offset in the range of 0 - 1.0</field>
-      <field name="RGB" type="struct FRGB">A floating point RGB value.</field>
-    </struct>
-
   </structs>
 </book>

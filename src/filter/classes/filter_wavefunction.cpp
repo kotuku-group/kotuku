@@ -27,7 +27,7 @@ SVG documents can use the effect with the `xvg:feWaveFunction` element.
 
 *********************************************************************************************************************/
 
-#include "filter_colour_ramp.h"
+#include "../filter_colour_ramp.h"
 
 class extWaveFunctionFX : public extFilterEffect {
    public:

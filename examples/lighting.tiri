@@ -66,7 +66,7 @@ Compliance of NONE.  In diffuse and specular modes, disabling the features and u
 ambient settings selects standard SVG lighting.
 --]]
 
-   include 'vector', 'svg', 'xml', 'scintilla'
+   include 'vector', 'filter', 'svg', 'xml', 'scintilla'
    import 'gui', 'gui/window', 'gui/combobox', 'gui/slider', 'gui/toggle', 'gui/scrollbar'
 
    local glWindow, glViewport, glPreview, glSurfaceHost, glSurface, glMarker, glStatus, glEditor, glSVG, glEditTimer

@@ -5,7 +5,7 @@
   <info>
     <name>MorphologyFX</name>
     <type>class</type>
-    <module>Vector</module>
+    <module>Filter</module>
     <comment>Applies the morphology filter effect.</comment>
     <version>1</version>
     <id>1fc5b95b</id>
@@ -17,7 +17,7 @@
 <p>The radii are measured in the filter's primitive units.  When <class name="VectorFilter" field="PrimitiveUnits">VectorFilter.PrimitiveUnits</class> is <code>BOUNDING_BOX</code>, the radii scale with the dimensions of the filtered vector's bounding box by default.  If <class name="VectorFilter" field="AspectRatio">VectorFilter.AspectRatio</class> is <code>NONE</code>, both radii scale with the normalised diagonal of the bounding box.  The renderer applies the magnitude of the vector's transform scale on each axis and converts the resulting radii to whole pixels.  The kernel stays aligned to the bitmap axes.  Its width and height are twice the respective pixel radii plus one.</p>
 <p>Dilation takes the maximum value in the kernel and erosion takes the minimum.  The default bitmap mode applies the operator to each component independently.  Alpha-only mode retains the straight RGB of the centre pixel and changes only its alpha.  Numerical inputs retain their scalar or vector float format and use component-wise minima or maxima without colour conversion.  Invalid numerical samples are skipped.  An empty numerical neighbourhood yields an invalid sample.</p></description>
     <source>
-      <file path="filters/">filter_morphology.cpp</file>
+      <file path="classes/">filter_morphology.cpp</file>
     </source>
   </info>
 

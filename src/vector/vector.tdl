@@ -17,6 +17,8 @@ struct KeyValue;
     loadFile(glPath .. 'common-graphics.tdl')
   end)
 
+  loadFile('./vector_constants.tdl')
+
   flags('ARC', { comment='Options for drawing arcs.' },
     'LARGE: The arc will take the longest available drawing path rather than the shortest.',
     'SWEEP: Inverts the default behaviour in generating the arc path (go clockwise).')
@@ -32,69 +34,6 @@ struct KeyValue;
      "JOIN_PATHS: When appending a new path, use a join operation to connect the tail end to the head.",
      "ISOLATED: Enables isolation mode, which results in a bitmap buffer being allocated for the vector and its children while drawing.",
      "STICK_TO_BACK: Keeps the vector at the back of the Z-order.")
-
-  enums("LS", { type="int", comment="Light source identifiers." },
-    "DISTANT: Distant light source.",
-    "SPOT: Spot light source.",
-    "POINT: Point light source.")
-
-  enums("LT", { type="int", start=0, comment="Lighting algorithm for the LightingFX class." },
-    "DIFFUSE: Select diffuse lighting.",
-    "SPECULAR: Select specular lighting.",
-    "COMBINED: Light an albedo with diffuse, specular and ambient light in a single pass, producing a finished surface.",
-    "NORMAL: Write the surface normals to RGB for use as a displacement map.")
-
-  enums("NMC", { type="int", start=0, comment="Axis conventions for normal maps read by LightingFX and DisplacementFX." },
-    "AUTO: DisplacementFX only.  Read the map as a normal map only if it was written by LightingFX with type NORMAL, otherwise as colour.",
-    "Y_DOWN: Green encodes Y in image axes, increasing downwards.  Used by DirectX and by LightingFX's NORMAL type.",
-    "Y_UP: Green encodes Y increasing upwards, as in OpenGL.  The green component is negated when read.")
-
-  enums("MCH", { type="int", start=0, comment="Channel selection for scalar maps, such as height, ambient occlusion and roughness maps." },
-    "RED: The red channel.  This is the default, and the occlusion channel of a packed ORM map.",
-    "GREEN: The green channel, which is the roughness channel of a packed ORM map.",
-    "BLUE: The blue channel.",
-    "ALPHA: The alpha channel.",
-    "LUMINANCE: The luminance of the stored red, green and blue values, weighted 0.2126, 0.7152 and 0.0722.")
-
-  enums("MTC", { type="int", start=0, comment="Uses of the matcap of LightingFX's COMBINED type; refer to LightingFX.MatcapMode." },
-    "REFLECT: Add the matcap to the specular light as a reflection of the environment.  This is the default.",
-    "LIGHT: Use the matcap as the diffuse light, in place of the diffuse light of the light sources.")
-
-  flags("LFX", { comment="Enhanced lighting features for the LightingFX class.  These apply only when the enhanced pipeline is in use; refer to LightingFX.Features." },
-    "DEQUANTISE: Smooth areas that vary by no more than one alpha level, removing the terraces of 8-bit heights.",
-    "SHARPEN: Measure slopes with a 4th-order gradient that keeps more of the detail in narrow features.  If not set, the SVG Sobel kernel is used.",
-    "CAVITY: Darken narrow creases and pits in proportion to their curvature.",
-    "DETAIL: Give fine detail more relief than broad shapes.",
-    "SHADOWS: Distant lights cast shadows from raised areas of the surface.",
-    "SPECULAR_AA: Widen specular highlights where the surface varies within a pixel, preventing sparkle at high exponents.",
-    "DEQUANTISE_WIDE: Reconstruct gently sloping terraces in 8-bit heights before DEQUANTISE smooths other samples.",
-    "LOCAL_SHADOWS: Point and spot lights cast shadows from raised areas of the surface.",
-    { ALL = "DEQUANTISE|SHARPEN|CAVITY|DETAIL|SHADOWS|SPECULAR_AA|DEQUANTISE_WIDE|LOCAL_SHADOWS" })
-
-  flags("LOF", { comment="Options for a light of the LightingFX class; refer to LightOptions." },
-    "COLOUR: The light uses its own Colour in place of the colour of the effect.",
-    "NO_SHADOWS: The light casts no shadows.")
-
-  enums("VUNIT", { type="int", start=0 },
-    "UNDEFINED: Either the default setting will be applied or the setting will be inherited from a parent object.",
-    "BOUNDING_BOX: Coordinates are scaled to the object's bounding box.",
-    "USERSPACE: Coordinates are scaled to the current viewport.",
-    "END: Private")
-
-  enums("VSPREAD", { type="int", start=0, comment="Spread method options define the method to use for tiling filled graphics." },
-    "UNDEFINED: Either the default setting will be applied or the setting will be inherited from a parent object.",
-    "PAD: Scale the graphic to the object bounds.",
-    "REFLECT: Tile the graphic, reflecting the image alternately on the X and Y axis.",
-    "REPEAT: Tile the graphic repeatedly.",
-    "REFLECT_X: Tile the graphic, reflecting the image alternately on the X axis only.",
-    "REFLECT_Y: Tile the graphic, reflecting the image alternately on the Y axis only.",
-    "CLIP: Do not scale the graphic.  Clip it if it extends past imposed boundaries.",
-    "END: Private")
-
-  enums("EM", { type="int", start=1, "Edge mode options for the convolve effect." },
-    "DUPLICATE: The input image is extended along its borders by duplicating the color values at its edges.",
-    "WRAP: The input image is extended by taking the color values from the opposite edge of the image.",
-    "NONE: The input image is extended with colour values of zero.")
 
   enums("PE", { type="int", start=1 }, "Move", "MoveRel", "Line", "LineRel", "HLine", "HLineRel", "VLine", "VLineRel",
     "Curve", "CurveRel", "Smooth", "SmoothRel", "QuadCurve", "QuadCurveRel", "QuadSmooth", "QuadSmoothRel",
@@ -126,15 +65,6 @@ struct KeyValue;
     "HIDDEN: All content is clipped to within the viewport's boundary.",
     "SCROLL: All content is clipped to within the viewport's boundary.  A mechanism to scroll the viewport's content may be provided to the user (SVG capability not currently implemented).",
     "INHERIT: The overflow state is inherited from the parent.")
-
-  -- NB: There is a code dependency on the CMP order for RGBA being maintained at 0, 1, 2, 3.
-
-  enums("CMP", { type="int", start=-1, comment="Component selection for RemapFX methods." },
-    "ALL: All colour channels.",
-    "RED: The red colour channel.",
-    "GREEN: The green colour channel.",
-    "BLUE: The blue colour channel.",
-    "ALPHA: The alpha channel.")
 
   enums("VLJ", { type="int", start=0, comment="Options for the look of line joins." },
     "MITER: The default.  A sharp corner is used to join path segments.  The corner is formed by extending the outer edges of the stroke at the tangents of the path segments until they intersect. If the ‘stroke-miterlimit’ is exceeded, the line join falls back to BEVEL.",
@@ -202,11 +132,6 @@ struct KeyValue;
     "Y_MID: Align the source so that it is morphed along the middle of the target path.",
     "Y_MAX: Align the source so that it is morphed along the bottom of the target path.")
 
-  enums("VCS", { type="int", start=0, comment="Colour space options." },
-    "INHERIT: Inherit the colour space option from the parent vector.",
-    "SRGB: Operate on sRGB-encoded values directly.  This is the fastest option, and is the SVG default for `color-interpolation`.",
-    "LINEAR_RGB: Operate in linear light.  This produces higher quality results, and is the SVG default for `color-interpolation-filters`.")
-
   enums("WVC", { type="int", start=1, comment="Wave options." },
     "TOP: Close the path across the top of its area.",
     "BOTTOM: Close the path across the bottom of its area.")
@@ -223,18 +148,6 @@ struct KeyValue;
     "SMOOTHSTEP: Smoothstep decay with ease-in and ease-out.",
     "EXPONENTIAL: Exponential decay, weighted strongly towards the start of the wave.")
 
-  enums("CM", { type="int", start=0, comment="Colour modes for ColourFX." },
-    "NONE: Do nothing.",
-    "MATRIX: Process the supplied 5x4 matrix values.",
-    "SATURATE: Adjust colour saturation with the first parameter defining the multiplier.",
-    "HUE_ROTATE: Rotate the hue by 0 - 360 degrees, controlled by the first parameter.",
-    "LUMINANCE_ALPHA: Converts each RGB value to greyscale, which then overrides the alpha channel.",
-    "CONTRAST: Adjust contrast using the first parameter to define the intensity from -1.0 to 1.0.",
-    "BRIGHTNESS: Adjust brightness using the first parameter to define the intensity.",
-    "HUE: Adjust the hue by 0 - 360 degrees using the first parameter.",
-    "DESATURATE: Desaturate the input completely so that it is rendered in greyscale.",
-    "COLOURISE: Colourise the input with the first 3 parameters used as RGB multipliers and the fourth parameter controlling intensity from 0 - 1.0.")
-
   flags("VPF", { comment="Optional flags for the VectorScene object." },
     "BITMAP_SIZED: Automatically adjust the @VectorScene.PageWidth and @VectorScene.PageHeight to match the target @Bitmap.Width and @Bitmap.Height.",
     "RENDER_TIME: Compute the drawing frame-rate for the `RenderTime` field.",
@@ -245,47 +158,10 @@ struct KeyValue;
     "MANUAL_RENDER: Clear and draw a locked bitmap without callbacks. Call Flush and expose manually.",
     "DROP_TARGETS: Route drag and drop operations from the @VectorScene.Surface to the registered @VectorViewport under the pointer.")
 
-  enums("FOM", { type="int", start=0, comment="Output modes for numerical filter effects." },
-    "IMAGE: Produce the usual RGBA8 colour image.",
-    "HEIGHT|SCALAR: Produce a single-component SCALAR_F32 floating-point surface for numerical filter inputs.",
-    "NATIVE: BlurFX preserves its input format, including scalar and vector floats.",
-    "VECTOR: Produce a two-component VECTOR_F32 floating-point surface.")
-
-  enums("WFN", { type="int", start=0, comment="WaveFunctionFX normalisation." },
-    "MAXIMUM: Scales the largest generated sample to one. This is the default.",
-    "RAW: Preserve the magnitude of the generated samples.")
-
-  enums("TB", { type="int", start=0, "Function identifier for TurbulenceFX." },
-    "TURBULENCE: Use the standard turbulence function.",
-    "NOISE: Use the fractal noise function.",
-    "BILLOW: Sum rescaled absolute noise, giving rounded, cloud-like lobes.",
-    "RIDGED: Use a ridged multifractal, giving sharp crests.")
-
-  enums("VSM", { type="int", start=0, comments="Options for the VectorScene SampleMethod." },
-    "AUTO: Selects a resampling method automatically.  The choice depends on the operation.",
-    "NEIGHBOUR: Nearest neighbour is the fastest sampler at the cost of poor quality.",
-    "BILINEAR: Bilinear is a common algorithm that produces a reasonable quality image quickly.",
-    "BICUBIC: Produces a similar result to `BILINEAR` at a slightly higher CPU cost and a marginally sharper after-effect.",
-    "SPLINE16: About twice as slow as `BILINEAR`, this method samples a 4x4 area and produces a considerably better result, and is a good choice for enlarging images without producing artifacts when contrasting colours are present.",
-    "KAISER: Uses a Kaiser-windowed filter, giving smooth interpolation with low ringing and a cost close to `BILINEAR`.",
-    "QUADRIC: Uses a quadratic filter with a modest kernel, giving smoother results than `BILINEAR` with limited extra cost.",
-    "GAUSSIAN: Uses a Gaussian filter that softens the result, reducing aliasing at the cost of sharp edge detail.",
-    "BESSEL: Uses a broad Bessel filter that can preserve detail during resampling, but is slower than the smaller-kernel methods.",
-    "MITCHELL: Uses a Mitchell-Netravali filter, balancing sharpness and smoothness at a cost similar to `BICUBIC`.",
-    "SINC: Five times slower than `BILINEAR`, the final result is of very good quality.",
-    "LANCZOS: This well known algorithm may serve as a point of comparison for evaluating the results of other methods.  It shares characteristics with `SINC` and `BLACKMAN`.",
-    "BLACKMAN: Five times slower than `BILINEAR`, the final result will be less sharp than SINC.")
-
   enums("VSC", { type="int", start=0, comments="Standards compliance options for the VectorScene Compliance field." },
     "NONE: Kotuku's default behaviour, which extends standards where they produce poor results.",
     "SVG1: Follow the SVG 1.1 standard where it differs from the default behaviour.",
     "SVG2: Follow the SVG 2 standard where it differs from the default behaviour.")
-
-  enums("FXC", { type="int", start=0, comments="Standards compliance options for filter effects." },
-    "INHERIT: Use the Compliance of the scene that owns the filter, or `NONE` if there is no scene.",
-    "NONE: Kotuku extensions to the standard are permitted.",
-    "SVG1: SVG 1.1 restrictions apply.",
-    "SVG2: SVG 2 restrictions apply.")
 
   enums("RQ", { type="int", start=0, comments="Options for determining the quality of a rendered path." },
     "AUTO: The default option is chosen by the system.",
@@ -300,17 +176,6 @@ struct KeyValue;
     "TRANSFORM: The transform matrix must be recalculated.  This includes movement, e.g. changing the `CX, CY` of an ellipse.",
     { ALL = "FINAL_PATH|BASE_PATH|TRANSFORM" },
     { DIRTY = "FINAL_PATH|BASE_PATH|TRANSFORM" })
-
-  flags("ARF", { comment="Aspect ratios control alignment, scaling and clipping." },
-    "X_MIN: Align to the left.",
-    "X_MID: Align to the horizontal center.",
-    "X_MAX: Align to the right.",
-    "Y_MIN: Align to the top.",
-    "Y_MID: Align to the vertical center.",
-    "Y_MAX: Align to the bottom.",
-    "MEET: Aspect ratio is preserved. The entire viewbox will be visible in the viewport.  The viewbox is scaled up as much as possible.",
-    "SLICE: Aspect ratio is preserved. The viewbox can extend beyond the viewport's edges on one axis.  The viewbox is scaled up as much as possible.",
-    "NONE: Scale the viewbox to match the size of the viewport.  Aspect ratio is not preserved.")
 
   flags("VBF", { comment="Options for vecGetBoundary()." },
      "INCLUSIVE: The result will be inclusive of all paths that belong to children of the queried vector.",
@@ -520,8 +385,6 @@ struct KeyValue;
    }
   ]])
 
-  loadFile('./vectorfilter.tdl')
-
   klass('VectorClip', { src='vectors/clip.cpp', output='vectors/clip_def.cpp', extended=true }, [[
     obj(VectorViewport) Viewport # Hosts the Vector objects that will contribute to the clip path.
     string SID
@@ -668,7 +531,8 @@ struct KeyValue;
     'FlushMatrix',
     'TracePath',
     'SetFontHinting',
-    'GetFontFeatures')
+    'GetFontFeatures',
+    'GetFilter')
 
   c_insert([[
 

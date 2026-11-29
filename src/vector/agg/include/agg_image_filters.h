@@ -74,7 +74,6 @@ private:
     pod_array<int16> m_weight_array;
 };
 
-//--------------------------------------------------------image_filter
 template<class FilterF> class image_filter : public image_filter_lut {
 public:
     image_filter() {
@@ -84,7 +83,6 @@ private:
     FilterF m_filter_function;
 };
 
-//-----------------------------------------------image_filter_bilinear
 struct image_filter_bilinear {
     static constexpr double radius() { return 1.0; }
     static constexpr double calc_weight(double x) {
@@ -92,8 +90,6 @@ struct image_filter_bilinear {
     }
 };
 
-
-//-----------------------------------------------image_filter_hanning
 struct image_filter_hanning
 {
     static constexpr double radius() { return 1.0; }
@@ -103,8 +99,6 @@ struct image_filter_hanning
     }
 };
 
-
-//-----------------------------------------------image_filter_hamming
 struct image_filter_hamming
 {
     static constexpr double radius() { return 1.0; }
@@ -114,7 +108,6 @@ struct image_filter_hamming
     }
 };
 
-//-----------------------------------------------image_filter_hermite
 struct image_filter_hermite
 {
     static constexpr double radius() { return 1.0; }
@@ -124,7 +117,6 @@ struct image_filter_hermite
     }
 };
 
-//------------------------------------------------image_filter_quadric
 struct image_filter_quadric
 {
     static constexpr double radius() { return 1.5; }
@@ -265,8 +257,6 @@ private:
     double m_radius;
 };
 
-
-//-----------------------------------------------image_filter_lanczos
 class image_filter_lanczos
 {
 public:
@@ -284,8 +274,6 @@ private:
     double m_radius;
 };
 
-
-//----------------------------------------------image_filter_blackman
 class image_filter_blackman
 {
 public:

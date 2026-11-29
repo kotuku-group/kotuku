@@ -13,42 +13,6 @@
     "SMOOTHSTEP: Smoothstep fall-off - S-curve; brightest, holds the inner half.",
     "CLEAR:      Disables the gradient.")
 
-  enums("GEZ", { type="int", start=0, comment="Gradient easing functions." },
-    "LINEAR:        Linear interpolation (no easing) - the default.",
-    "IN:            Ease-in (slow start).",
-    "OUT:           Ease-out (slow end).",
-    "IN_OUT:        Smoothstep-style ease-in and ease-out.",
-    "CUBIC_IN:      Cubic ease-in.",
-    "CUBIC_OUT:     Cubic ease-out.",
-    "CUBIC_IN_OUT:  Cubic ease-in and ease-out.",
-    "CIRCLE_IN:     Circular ease-in, following a quarter circle.  The slope is vertical at the end.",
-    "CIRCLE_OUT:    Circular ease-out, following a quarter circle.  The slope is vertical at the start.",
-    "CIRCLE_IN_OUT: Circular ease-in and ease-out.  The slope is vertical at the midpoint.")
-
-  enums("GCI", { type="int", start=0, comment="Colour interpolation for gradient stops." },
-    "DEFAULT: Follow the gradient's ColourSpace.",
-    "OKLAB: Interpolate in OKLab.",
-    "OKLCH: Interpolate in OKLCH.")
-
-  enums("GHM", { type="int", start=0, comment="Hue interpolation for OKLCH gradients." },
-    "SHORTER: Follow the shorter hue arc.",
-    "LONGER: Follow the longer hue arc.",
-    "INCREASING: Follow increasing hue angles.",
-    "DECREASING: Follow decreasing hue angles.")
-
-  enums("WLF", { type="int", start=0, comment="Worley field modes." },
-    "F1: Distance to nearest point.",
-    "F2_F1: Distance between the nearest and second-nearest points.",
-    "F2: Distance to second-nearest point.",
-    "WEIGHTED: Additively-weighted Voronoi using per-point heights.",
-    "PEAKS: Additive peaks or terrain using per-point heights.",
-    "CELL: Seeded value of the nearest point, constant within each cell.  Supported by CellularFX only.")
-
-  enums("WLM", { type="int", start=0, comment="Worley distance metrics." },
-    "EUCLIDEAN",
-    "MANHATTAN",
-    "CHEBYSHEV")
-
   flags('VGF', { comment='Gradient flags' },
     'SCALED_X1: X1 is scaled',
     'SCALED_Y1: Y1 is scaled',
@@ -70,11 +34,6 @@
     'FIXED_FY: FY is fixed',
     'FIXED_RADIUS: Radius is fixed',
     'FIXED_FOCAL_RADIUS: Focal radius is fixed')
-
-  structdef('GradientStop', { comment='Describes a colour stop for the Gradient Stops field.' }, [[
-    double Offset     # An offset in the range of 0 - 1.0
-    struct(FRGB) RGB  # A floating point RGB value.
-  ]])
 
   structdef('GouraudVertex', { comment='Describes a coloured vertex for the GradientGouraud Vertices field.' }, [[
     double X             # The X coordinate of the vertex.

@@ -209,7 +209,7 @@ terms and several light sources; refer to the SVG class for details.
 *********************************************************************************************************************/
 
 #include <charconv>
-#include "filter_local_shadows.h"
+#include "../filter_local_shadows.h"
 
 #define USE_SIMD 1
 

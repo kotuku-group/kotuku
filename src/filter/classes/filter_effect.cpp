@@ -27,6 +27,7 @@ the configured parameters when the key is empty.
 *********************************************************************************************************************/
 
 /*********************************************************************************************************************
+
 -ACTION-
 GetKey: Read the parameter map bound to an effect parameter.
 
@@ -56,6 +57,7 @@ TimeOut: The parent VectorFilter is locked by another thread, e.g. while it is b
 NoSupport: The effect does not support a parameter map for the named parameter.
 Search: The named parameter has no binding.
 -END-
+
 *********************************************************************************************************************/
 
 static ERR FILTEREFFECT_GetKey(extFilterEffect *Self, struct acGetKey *Args)
@@ -69,74 +71,6 @@ static ERR FILTEREFFECT_GetKey(extFilterEffect *Self, struct acGetKey *Args)
    if (auto error = filter->lock(0); error != ERR::Okay) return error;
    const auto unlock = kt::Defer([&]() { filter->unlock(); });
    return get_filter_param(Self, Args->Key, *Args->Value);
-}
-
-/*********************************************************************************************************************
--ACTION-
-SetKey: Bind a parameter map to an effect parameter, or remove an existing binding.
-
-A parameter map replaces the constant value of an effect parameter with a value that varies by pixel.  Each pixel
-samples one channel of a source image and interpolates between two endpoints: a sample of 0 produces the
-<code>min</code> value and a sample of 1 produces the <code>max</code> value.  Setting <code>min</code> higher than
-<code>max</code> inverts the map.  Pixels that have no sample use the constant field value.  Only some effects support
-parameter maps, and each documents the parameters that can be mapped.
-
-The Key names the parameter to bind.  Names are case-insensitive and accept either the field name or the SVG
-attribute name of the parameter, e.g. <code>JointWidth</code> or <code>jointWidth</code>.
-
-The Value is a whitespace-separated list of settings in either key-value form or positional form.  The two forms
-cannot be mixed, and the form is chosen by the first setting.
-
-<pre>in=SourceGraphic min=2 max=12 channel=red edge=clamp
-SourceGraphic 2 12 red stored clamp</pre>
-
-The positional order is <code>in min max [channel] [transfer] [edge]</code>.  The <code>in</code>, <code>min</code>
-and <code>max</code> settings are mandatory, and each setting may appear only once.
-
-<types type="Setting">
-<type name="in">The source image.  Use <code>SourceGraphic</code>, <code>SourceAlpha</code>, <code>BackgroundImage</code> or <code>BackgroundAlpha</code> (these names are case-sensitive), or identify an earlier effect in the same filter by its unique name or by its numeric object ID prefixed with <code>#</code>.</type>
-<type name="min">The parameter value for a sample of 0.  An optional leading <code>+</code> is permitted.  Length parameters also accept percentages.  The value must lie within the parameter's permitted range.</type>
-<type name="max">The parameter value for a sample of 1, following the same rules as <code>min</code>.</type>
-<type name="channel">The channel to sample: <code>red</code>, <code>green</code>, <code>blue</code>, <code>alpha</code> or <code>luminance</code>.  The default is <code>luminance</code>.</type>
-<type name="transfer">How colour samples are decoded: <code>stored</code> uses the stored value and <code>linear</code> converts sRGB values to linear light.  The default is <code>linear</code> for <code>luminance</code> and <code>stored</code> for the other channels.  The <code>luminance</code> and <code>alpha</code> channels accept only their default.</type>
-<type name="edge">Sampling outside the source bounds: <code>transparent</code>, <code>clamp</code>, <code>repeat</code> or <code>mirror</code>.  The default is set by the parameter.</type>
-</types>
-
-Option names and values, other than standard source names, are case-insensitive.  A new binding replaces any
-existing binding for the same parameter.  Pass an empty Value or <code>none</code> to remove the binding and
-restore the constant field value.  Removing a binding that does not exist is not an error.
-
-Bindings cannot be changed while the parent filter is rendering.  A successful change marks the effect as modified
-so that the filter is redrawn.  Use #GetKey() to read a binding back in canonical form.
-
--INPUT-
-strview Key: The name of a mappable parameter.
-strview Value: The binding definition, or an empty string or <code>none</code> to remove the binding.
-
--ERRORS-
-Okay
-NullArgs: The Key is empty.
-InvalidState: The effect is not attached to a live VectorFilter.
-TimeOut: The parent VectorFilter is locked by another thread, e.g. while it is being drawn.
-InUse: The parent VectorFilter is currently rendering.
-NoSupport: The parameter cannot be mapped, or the referenced effect's output format is incompatible.
-Syntax: The Value is malformed, a setting is repeated, or a mandatory setting is missing.
-InvalidValue: An option or percentage is invalid, or the reference is ambiguous or not an earlier live sibling.
-OutOfRange: An endpoint lies outside the parameter's permitted range.
-Search: No effect in the filter matches the <code>in</code> reference.
-Recursion: The effect references itself.
-ArrayFull: The filter has reached its limit of parameter bindings.
--END-
-*********************************************************************************************************************/
-
-static ERR FILTEREFFECT_SetKey(extFilterEffect *Self, struct acSetKey *Args)
-{
-   if (not Args) return ERR::NullArgs;
-   auto filter = Self->Filter;
-   if (not filter) return ERR::InvalidState;
-   if (auto error = filter->lock(0); error != ERR::Okay) return error;
-   const auto unlock = kt::Defer([&]() { filter->unlock(); });
-   return set_filter_param(Self, Args->Key, Args->Value);
 }
 
 //********************************************************************************************************************
@@ -215,6 +149,76 @@ static ERR FILTEREFFECT_NewOwner(extFilterEffect *Self, struct acNewOwner *Args)
    }
 
    return ERR::Okay;
+}
+
+/*********************************************************************************************************************
+
+-ACTION-
+SetKey: Bind a parameter map to an effect parameter, or remove an existing binding.
+
+A parameter map replaces the constant value of an effect parameter with a value that varies by pixel.  Each pixel
+samples one channel of a source image and interpolates between two endpoints: a sample of 0 produces the
+<code>min</code> value and a sample of 1 produces the <code>max</code> value.  Setting <code>min</code> higher than
+<code>max</code> inverts the map.  Pixels that have no sample use the constant field value.  Only some effects support
+parameter maps, and each documents the parameters that can be mapped.
+
+The Key names the parameter to bind.  Names are case-insensitive and accept either the field name or the SVG
+attribute name of the parameter, e.g. <code>JointWidth</code> or <code>jointWidth</code>.
+
+The Value is a whitespace-separated list of settings in either key-value form or positional form.  The two forms
+cannot be mixed, and the form is chosen by the first setting.
+
+<pre>in=SourceGraphic min=2 max=12 channel=red edge=clamp
+SourceGraphic 2 12 red stored clamp</pre>
+
+The positional order is <code>in min max [channel] [transfer] [edge]</code>.  The <code>in</code>, <code>min</code>
+and <code>max</code> settings are mandatory, and each setting may appear only once.
+
+<types type="Setting">
+<type name="in">The source image.  Use <code>SourceGraphic</code>, <code>SourceAlpha</code>, <code>BackgroundImage</code> or <code>BackgroundAlpha</code> (these names are case-sensitive), or identify an earlier effect in the same filter by its unique name or by its numeric object ID prefixed with <code>#</code>.</type>
+<type name="min">The parameter value for a sample of 0.  An optional leading <code>+</code> is permitted.  Length parameters also accept percentages.  The value must lie within the parameter's permitted range.</type>
+<type name="max">The parameter value for a sample of 1, following the same rules as <code>min</code>.</type>
+<type name="channel">The channel to sample: <code>red</code>, <code>green</code>, <code>blue</code>, <code>alpha</code> or <code>luminance</code>.  The default is <code>luminance</code>.</type>
+<type name="transfer">How colour samples are decoded: <code>stored</code> uses the stored value and <code>linear</code> converts sRGB values to linear light.  The default is <code>linear</code> for <code>luminance</code> and <code>stored</code> for the other channels.  The <code>luminance</code> and <code>alpha</code> channels accept only their default.</type>
+<type name="edge">Sampling outside the source bounds: <code>transparent</code>, <code>clamp</code>, <code>repeat</code> or <code>mirror</code>.  The default is set by the parameter.</type>
+</types>
+
+Option names and values, other than standard source names, are case-insensitive.  A new binding replaces any
+existing binding for the same parameter.  Pass an empty Value or <code>none</code> to remove the binding and
+restore the constant field value.  Removing a binding that does not exist is not an error.
+
+Bindings cannot be changed while the parent filter is rendering.  A successful change marks the effect as modified
+so that the filter is redrawn.  Use #GetKey() to read a binding back in canonical form.
+
+-INPUT-
+strview Key: The name of a mappable parameter.
+strview Value: The binding definition, or an empty string or <code>none</code> to remove the binding.
+
+-ERRORS-
+Okay
+NullArgs: The Key is empty.
+InvalidState: The effect is not attached to a live VectorFilter.
+TimeOut: The parent VectorFilter is locked by another thread, e.g. while it is being drawn.
+InUse: The parent VectorFilter is currently rendering.
+NoSupport: The parameter cannot be mapped, or the referenced effect's output format is incompatible.
+Syntax: The Value is malformed, a setting is repeated, or a mandatory setting is missing.
+InvalidValue: An option or percentage is invalid, or the reference is ambiguous or not an earlier live sibling.
+OutOfRange: An endpoint lies outside the parameter's permitted range.
+Search: No effect in the filter matches the <code>in</code> reference.
+Recursion: The effect references itself.
+ArrayFull: The filter has reached its limit of parameter bindings.
+-END-
+
+*********************************************************************************************************************/
+
+static ERR FILTEREFFECT_SetKey(extFilterEffect *Self, struct acSetKey *Args)
+{
+   if (not Args) return ERR::NullArgs;
+   auto filter = Self->Filter;
+   if (not filter) return ERR::InvalidState;
+   if (auto error = filter->lock(0); error != ERR::Okay) return error;
+   const auto unlock = kt::Defer([&]() { filter->unlock(); });
+   return set_filter_param(Self, Args->Key, Args->Value);
 }
 
 /*********************************************************************************************************************

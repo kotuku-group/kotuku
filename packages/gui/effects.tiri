@@ -16,7 +16,7 @@
 --
 -- Future candidates: halo(), inset()
 
-   include 'vector'
+   include 'vector', 'filter'
 
    module vector as mVec
 

@@ -1,5 +1,5 @@
 // Shared CSS Color 4 OKLab / OKLCH stop interpolation and local-MINDE sRGB gamut mapping, used by both Gradient
-// colour tables (painters/gradient.cpp) and GradientMapFX (filters/filter_gradientmap.cpp).
+// colour tables (painters/gradient.cpp) and GradientMapFX (filter/filter_gradientmap.cpp).
 
 #pragma once
 

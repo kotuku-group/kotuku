@@ -5,7 +5,7 @@
   <info>
     <name>CellularFX</name>
     <type>class</type>
-    <module>Vector</module>
+    <module>Filter</module>
     <comment>Generates cellular (Worley) noise for stone, foam, cracks, cells and similar textures.</comment>
     <version>1</version>
     <id>e4ba7db9</id>
@@ -23,7 +23,7 @@
 <p>Samples are taken once at each pixel centre, so the hard edges of <code>CELL</code> and <code>F2_F1</code> output are not antialiased.</p>
 <p>SVG documents can use the effect with the <code>xvg:feCellular</code> element.  Refer to the <class name="SVG">SVG</class> class for its attributes. <fl>Jitter</fl>, <fl>HeightMin</fl>, <fl>HeightMax</fl> and <fl>Persistence</fl> can also be varied per pixel through parameter maps configured with <class name="FilterEffect" method="SetKey">FilterEffect.SetKey()</class> or <code>xvg:param</code> child elements.</p></description>
     <source>
-      <file path="filters/">filter_cellular.cpp</file>
+      <file path="classes/">filter_cellular.cpp</file>
     </source>
   </info>
 
@@ -279,10 +279,5 @@
 
   </types>
   <structs>
-    <struct name="GradientStop" comment="Describes a colour stop for the Gradient Stops field.">
-      <field name="Offset" type="DOUBLE">An offset in the range of 0 - 1.0</field>
-      <field name="RGB" type="struct FRGB">A floating point RGB value.</field>
-    </struct>
-
   </structs>
 </book>

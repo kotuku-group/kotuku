@@ -1,4 +1,4 @@
-   include 'vector', 'display'
+   include 'vector', 'filter', 'display'
    module display as mGfx
 
 -- Tests for pattern fills applied to a VectorViewport.  The source tile is 20x20 and green, with a red 10x10 marker in

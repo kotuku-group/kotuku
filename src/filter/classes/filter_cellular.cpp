@@ -49,8 +49,8 @@ SVG documents can use the effect with the `xvg:feCellular` element.  Refer to th
 
 *********************************************************************************************************************/
 
-#include "cellular_noise.h"
-#include "filter_colour_ramp.h"
+#include "../cellular_noise.h"
+#include "../filter_colour_ramp.h"
 
 enum cellular_param : uint16_t {
    CELL_PARAM_JITTER, CELL_PARAM_HEIGHT_MIN, CELL_PARAM_HEIGHT_MAX, CELL_PARAM_PERSISTENCE

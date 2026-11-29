@@ -18,6 +18,7 @@
 #cmakedefine INC_MOD_BACKSTAGE
 #cmakedefine INC_MOD_DISPLAY
 #cmakedefine INC_MOD_DOCUMENT
+#cmakedefine INC_MOD_FILTER
 #cmakedefine INC_MOD_FONT
 #cmakedefine INC_MOD_HTTP
 #cmakedefine INC_MOD_JPEG

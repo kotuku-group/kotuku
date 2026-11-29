@@ -21,16 +21,12 @@ JUMPTABLE_FONT
 
 OBJECTPTR clVectorScene = nullptr, clVectorViewport = nullptr, clVectorGroup = nullptr, clVectorColour = nullptr;
 OBJECTPTR clVectorEllipse = nullptr, clVectorRectangle = nullptr, clVectorPath = nullptr, clVectorWave = nullptr;
-OBJECTPTR clVectorFilter = nullptr, clVectorPolygon = nullptr, clVectorText = nullptr, clVectorClip = nullptr;
+OBJECTPTR clVectorPolygon = nullptr, clVectorText = nullptr, clVectorClip = nullptr;
 OBJECTPTR clGradient = nullptr, clGradientLinear = nullptr, clGradientRadial = nullptr, clGradientConic = nullptr;
 OBJECTPTR clGradientDiamond = nullptr, clGradientContour = nullptr, clGradientGouraud = nullptr, clGradientMesh = nullptr;
 OBJECTPTR clGradientDiffusion = nullptr, clGradientDistal = nullptr, clGradientVoronoi = nullptr;
 OBJECTPTR clVectorImage = nullptr, clVectorPattern = nullptr, clVector = nullptr;
-OBJECTPTR clVectorSpiral = nullptr, clVectorShape = nullptr, clVectorTransition = nullptr, clImageFX = nullptr;
-OBJECTPTR clBlurFX = nullptr, clColourFX = nullptr, clCompositeFX = nullptr, clConvolveFX = nullptr, clFilterEffect = nullptr;
-OBJECTPTR clFloodFX = nullptr, clMergeFX = nullptr, clMorphologyFX = nullptr, clOffsetFX = nullptr, clTurbulenceFX = nullptr;
-OBJECTPTR clSourceFX = nullptr, clRemapFX = nullptr, clLightingFX = nullptr, clDisplacementFX = nullptr, clWaveFunctionFX = nullptr;
-OBJECTPTR clTileFX = nullptr, clCellularFX = nullptr, clPavingFX = nullptr, clGradientMapFX = nullptr, clMathFX = nullptr;
+OBJECTPTR clVectorSpiral = nullptr, clVectorShape = nullptr, clVectorTransition = nullptr;
 
 static OBJECTPTR modDisplay = nullptr;
 static OBJECTPTR modFont = nullptr;
@@ -83,7 +79,6 @@ static ERR MODInit(OBJECTPTR argModule, struct CoreBase *argCoreBase)
    if ((error = init_vector()) != ERR::Okay) return error;
    if ((error = init_colour()) != ERR::Okay) return error;
    if ((error = init_clip()) != ERR::Okay) return error;
-   if ((error = init_filter()) != ERR::Okay) return error;
    if ((error = init_gradient()) != ERR::Okay) return error;
    if ((error = init_group()) != ERR::Okay) return error;
    if ((error = init_image()) != ERR::Okay) return error;
@@ -99,28 +94,6 @@ static ERR MODInit(OBJECTPTR argModule, struct CoreBase *argCoreBase)
    if ((error = init_transition()) != ERR::Okay) return error;
    if ((error = init_viewport()) != ERR::Okay) return error;
    if ((error = init_wave()) != ERR::Okay) return error;
-   // Effects
-   if ((error = init_filtereffect()) != ERR::Okay) return error;
-   if ((error = init_imagefx()) != ERR::Okay) return error;
-   if ((error = init_sourcefx()) != ERR::Okay) return error;
-   if ((error = init_blurfx()) != ERR::Okay) return error;
-   if ((error = init_colourfx()) != ERR::Okay) return error;
-   if ((error = init_compositefx()) != ERR::Okay) return error;
-   if ((error = init_convolvefx()) != ERR::Okay) return error;
-   if ((error = init_floodfx()) != ERR::Okay) return error;
-   if ((error = init_mergefx()) != ERR::Okay) return error;
-   if ((error = init_morphfx()) != ERR::Okay) return error;
-   if ((error = init_offsetfx()) != ERR::Okay) return error;
-   if ((error = init_tilefx()) != ERR::Okay) return error;
-   if ((error = init_turbulencefx()) != ERR::Okay) return error;
-   if ((error = init_remapfx()) != ERR::Okay) return error;
-   if ((error = init_lightingfx()) != ERR::Okay) return error;
-   if ((error = init_displacementfx()) != ERR::Okay) return error;
-   if ((error = init_wavefunctionfx()) != ERR::Okay) return error;
-   if ((error = init_cellularfx()) != ERR::Okay) return error;
-   if ((error = init_pavingfx()) != ERR::Okay) return error;
-   if ((error = init_gradientmapfx()) != ERR::Okay) return error;
-   if ((error = init_mathfx()) != ERR::Okay) return error;
 
    // Mount the pattern collection used by url(#pattern:Name) paint references.  Caller-owned mappings are preserved,
    // even when their destination is currently unavailable.
@@ -203,35 +176,12 @@ static ERR MODExpunge(void)
    if (clVectorGroup)      { FreeResource(clVectorGroup);      clVectorGroup = nullptr; }
    if (clVectorViewport)   { FreeResource(clVectorViewport);   clVectorViewport = nullptr; }
    if (clVectorPattern)    { FreeResource(clVectorPattern);    clVectorPattern = nullptr; }
-   if (clVectorFilter)     { FreeResource(clVectorFilter);     clVectorFilter = nullptr; }
    if (clVectorImage)      { FreeResource(clVectorImage);      clVectorImage = nullptr; }
    if (clVectorWave)       { FreeResource(clVectorWave);       clVectorWave = nullptr; }
    if (clVectorTransition) { FreeResource(clVectorTransition); clVectorTransition = nullptr; }
 
-   if (clImageFX)          { FreeResource(clImageFX);          clImageFX = nullptr; }
-   if (clSourceFX)         { FreeResource(clSourceFX);         clSourceFX = nullptr; }
-   if (clBlurFX)           { FreeResource(clBlurFX);           clBlurFX = nullptr; }
-   if (clColourFX)         { FreeResource(clColourFX);         clColourFX = nullptr; }
-   if (clCompositeFX)      { FreeResource(clCompositeFX);      clCompositeFX = nullptr; }
-   if (clConvolveFX)       { FreeResource(clConvolveFX);       clConvolveFX = nullptr; }
-   if (clFloodFX)          { FreeResource(clFloodFX);          clFloodFX = nullptr; }
-   if (clMergeFX)          { FreeResource(clMergeFX);          clMergeFX = nullptr; }
-   if (clMorphologyFX)     { FreeResource(clMorphologyFX);     clMorphologyFX = nullptr; }
-   if (clOffsetFX)         { FreeResource(clOffsetFX);         clOffsetFX = nullptr; }
-   if (clTileFX)           { FreeResource(clTileFX);           clTileFX = nullptr; }
-   if (clTurbulenceFX)     { FreeResource(clTurbulenceFX);     clTurbulenceFX = nullptr; }
-   if (clRemapFX)          { FreeResource(clRemapFX);          clRemapFX = nullptr; }
-   if (clLightingFX)       { FreeResource(clLightingFX);       clLightingFX = nullptr; }
-   if (clDisplacementFX)   { FreeResource(clDisplacementFX);   clDisplacementFX = nullptr; }
-   if (clWaveFunctionFX)   { FreeResource(clWaveFunctionFX);   clWaveFunctionFX = nullptr; }
-   if (clCellularFX)       { FreeResource(clCellularFX);       clCellularFX = nullptr; }
-   if (clPavingFX)         { FreeResource(clPavingFX);         clPavingFX = nullptr; }
-   if (clGradientMapFX)    { FreeResource(clGradientMapFX);    clGradientMapFX = nullptr; }
-   if (clMathFX)           { FreeResource(clMathFX);           clMathFX = nullptr; }
-
    // Base-classes
 
-   if (clFilterEffect)     { FreeResource(clFilterEffect);     clFilterEffect = nullptr; }
    if (clVector)           { FreeResource(clVector);           clVector = nullptr; }
 
    return ERR::Okay;
@@ -260,7 +210,6 @@ extern ERR MODOpen(OBJECTPTR Module);
 
 static ModHeader::STRUCTS glStructures = {
    { "GradientStop", { sizeof(GradientStop), alignof(GradientStop) } },
-   { "MergeSource",  { sizeof(MergeSource),  alignof(MergeSource)  } },
    { "PathCommand",  { sizeof(PathCommand),  alignof(PathCommand)  } },
    { "Transition",   { sizeof(Transition),   alignof(Transition)   } },
    { "VectorMatrix", { sizeof(VectorMatrix), alignof(VectorMatrix) } },
@@ -271,9 +220,7 @@ static void MODTest(std::string_view Options, int *Passed, int *Total)
 {
 #ifdef UNIT_TESTS
    extern void vector_input_unit_tests(std::string_view, int &, int &);
-   extern void vector_filter_unit_tests(std::string_view, int &, int &);
    vector_input_unit_tests(Options, *Passed, *Total);
-   vector_filter_unit_tests(Options, *Passed, *Total);
 #endif
 }
 

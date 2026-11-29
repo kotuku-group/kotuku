@@ -1,0 +1,702 @@
+   include 'svg', 'vector', 'filter'
+   module display as mGfx
+
+SIZE <const> = 32
+-- VSF is internal. The SourceType field returns the numeric lookup value for SourceGraphic.
+GRAPHIC_INPUT <const> = 1
+EFFECT_INPUT <const> = 7
+
+function newScene():<obj, obj>
+   local scene = obj.new('VectorScene', { pageWidth=SIZE, pageHeight=SIZE })
+   local root = scene.new('VectorViewport', { width=SIZE, height=SIZE })
+   local filter = scene.new('VectorFilter', {
+      units=VUNIT_USERSPACE, primitiveUnits=VUNIT_USERSPACE, x=0, y=0, width=SIZE, height=SIZE,
+      colourSpace=VCS_SRGB
+   })
+   check scene.mtAddDef('fx', filter)
+   root.new('VectorRectangle', { x=4, y=10, width=4, height=8, fill='#ff000080', filter='url(#fx)' })
+   return scene, filter
+end
+
+function draw(Scene:obj):obj
+   local bmp = obj.new('bitmap', {
+      width=SIZE, height=SIZE, bitsPerPixel=32, flags=BMF_ALPHA_CHANNEL, bkgd='0,0,0,255', blendMode=BLM_NONE
+   })
+   check bmp.acClear()
+   Scene.bitmap = bmp
+   check Scene.acDraw()
+   return bmp
+end
+
+function assertPixel(Bitmap:obj, X:num, Y:num, Red:num, Blue:num, Alpha:num)
+   local p = mGfx.ReadRGBPixel(Bitmap, X, Y)
+   assert((p.red is Red) and (p.green is 0) and (p.blue is Blue) and (math.abs(p.alpha - Alpha) <= 1),
+      f'Pixel {X},{Y}: expected {Red},0,{Blue},{Alpha}, got {p.red},{p.green},{p.blue},{p.alpha}')
+end
+
+function assertRejectedDraw(Scene:obj, Effects:array<obj>)
+   local bmp <close> = draw(Scene)
+   for x in {0 to SIZE} do
+      assertPixel(bmp, x, 12, 0, 0, 255)
+   end
+   for effect in values(Effects) do
+      assert(effect.target is nil, f'Rejected draw must clear effect #{effect.id} target')
+   end
+end
+
+function assertBindingRejected(Consumer:obj, Producer:obj)
+   local rejected = false
+   try
+      Consumer.input = Producer
+   except
+      rejected = true
+   end
+   assert(rejected, 'The invalid input assignment must fail')
+end
+
+@Test function ImplicitLinearChain()
+   local scene <close>, filter = newScene()
+   local first = filter.new('OffsetFX', { xOffset=4 })
+   local last = filter.new('OffsetFX', { xOffset=6 })
+   assert(first.sourceType is GRAPHIC_INPUT, 'The first implicit input must use SourceGraphic')
+   assert(last.input?.id is first.id, 'The second implicit input must resolve to the preceding effect')
+
+   local bmp <close> = draw(scene)
+   assertPixel(bmp, 15, 12, 255, 0, 128)
+   assertPixel(bmp, 5, 12, 0, 0, 0)
+   assertPixel(bmp, 9, 12, 0, 0, 0)
+   assertPixel(bmp, 18, 12, 0, 0, 0)
+end
+
+@Test function SharedProducerAndOrderedMerge()
+   local svg <close> = obj.new('svg', { statement=[[
+      <svg xmlns="http://www.w3.org/2000/svg" width="32" height="32">
+         <defs>
+            <filter id="fx" filterUnits="userSpaceOnUse" x="0" y="0" width="32" height="32"
+               color-interpolation-filters="sRGB">
+               <feOffset dx="4" result="producer"/>
+               <feOffset in="producer" dx="2" result="left"/>
+               <feOffset in="producer" dx="10" result="right"/>
+               <feFlood x="12" y="10" width="8" height="8" flood-color="blue" result="overlay"/>
+               <feMerge>
+                  <feMergeNode in="left"/>
+                  <feMergeNode in="right"/>
+                  <feMergeNode in="overlay"/>
+               </feMerge>
+            </filter>
+         </defs>
+         <rect x="4" y="10" width="4" height="8" fill="#ff000080" filter="url(#fx)"/>
+      </svg>
+   ]] })
+   local scene = svg.scene
+   scene.{ pageWidth=SIZE, pageHeight=SIZE }
+
+   local bmp <close> = draw(scene)
+   assertPixel(bmp, 11, 12, 255, 0, 128) -- Left branch only.
+   assertPixel(bmp, 13, 12, 0, 255, 255) -- The last merge source overlays the left branch.
+   assertPixel(bmp, 19, 12, 0, 255, 255) -- The last merge source overlays the right branch.
+   assertPixel(bmp, 21, 12, 255, 0, 128) -- Right branch only.
+   assertPixel(bmp, 9, 12, 0, 0, 0)
+end
+
+@Test function FloodUsesItsOwnRegionAndColour()
+   local scene <close>, filter = newScene()
+   local flood = filter.new('FloodFX', {
+      x=12, y=10, width=4, height=8, colour=struct<FRGB> { red=0, green=0, blue=1, alpha=1 }
+   })
+   assert(flood.acDraw() is ERR_InvalidState, 'Effect draw must require an active filter render')
+
+   local bmp <close> = draw(scene)
+   assert(flood.acDraw() is ERR_InvalidState, 'A completed draw must detach the effect from its render context')
+   assertPixel(bmp, 13, 12, 0, 255, 255)
+   assertPixel(bmp, 5, 12, 0, 0, 0)
+   assertPixel(bmp, 16, 12, 0, 0, 0)
+end
+
+@Test function MovingAnEffectKeepsResolvedInputs()
+   local scene <close>, filter = newScene()
+   local producer = filter.new('OffsetFX', { xOffset=4 })
+   local consumer = filter.new('OffsetFX', { xOffset=6 })
+   local other = filter.new('FloodFX', {
+      x=20, y=10, width=4, height=8, colour=struct<FRGB> { red=0, green=0, blue=1, alpha=1 }
+   })
+   filter.new('CompositeFX', { operator=OP_OVER, input=consumer, mix=other })
+
+   check other.acMoveToBack()
+   assert(producer.prev?.id is other.id, 'MoveToBack must put the independent producer first')
+   assert(producer.sourceType is GRAPHIC_INPUT, 'Moving another effect must preserve the resolved SourceGraphic input')
+   assert(consumer.input?.id is producer.id, 'Movement must preserve the resolved previous input')
+
+   local bmp <close> = draw(scene)
+   assertPixel(bmp, 15, 12, 255, 0, 128)
+   assertPixel(bmp, 21, 12, 0, 255, 255)
+end
+
+@Test function DeleteRepairAndClear()
+   local scene <close>, filter = newScene()
+   local producer = filter.new('OffsetFX', { xOffset=4 })
+   local consumer = filter.new('OffsetFX', { input=producer, xOffset=6 })
+   local composite = filter.new('CompositeFX', { input=consumer, mix=producer, operator=OP_OVER })
+   do
+      local initial <close> = draw(scene)
+      assertPixel(initial, 9, 12, 255, 0, 128)
+      assertPixel(initial, 15, 12, 255, 0, 128)
+   end
+
+   local deleted_id = producer.id
+   producer.free()
+   assert(obj.find(deleted_id) is nil, 'The deleted effect must be freed')
+   assert(consumer.input is nil, 'Deleting a producer must detach the consumer input')
+   assert(composite.mix is nil, 'Deleting a producer must detach the mix input')
+   assertRejectedDraw(scene, array<obj> { consumer, composite })
+
+   local replacement = filter.new('OffsetFX', { sourceType='Graphic', xOffset=8 })
+   check replacement.acMoveToBack()
+   consumer.input = replacement
+   composite.mix = replacement
+   do
+      local repaired <close> = draw(scene)
+      assertPixel(repaired, 13, 12, 255, 0, 128)
+      assertPixel(repaired, 19, 12, 255, 0, 128)
+      assertPixel(repaired, 9, 12, 0, 0, 0)
+   end
+
+   for iteration in {0 to 2} do
+      local ids = array<int> { replacement.id, consumer.id, composite.id }
+      check filter.acClear()
+      for id in values(ids) do
+         assert(obj.find(id) is nil, f'Clear must free effect {id}')
+      end
+      replacement = filter.new('OffsetFX', { xOffset=2 + iteration })
+      consumer = filter.new('OffsetFX', { xOffset=3 })
+      composite = filter.new('CompositeFX', { input=consumer, mix=replacement, operator=OP_OVER })
+      local rebuilt <close> = draw(scene)
+      assertPixel(rebuilt, 7 + iteration, 12, 255, 0, 128)
+      assertPixel(rebuilt, 11 + iteration, 12, 255, 0, 128)
+      assertPixel(rebuilt, 5 + iteration, 12, 0, 0, 0)
+   end
+end
+
+@Test function LastAuthoredEffectOwnsTheOutput()
+   local scene <close>, filter = newScene()
+   filter.new('FloodFX', { colour=struct<FRGB> { red=1, green=0, blue=0, alpha=1 } })
+   filter.new('FloodFX', { colour=struct<FRGB> { red=0, green=0, blue=1, alpha=0.5 } })
+
+   local bmp <close> = draw(scene)
+   assertPixel(bmp, 15, 12, 0, 255, 127)
+end
+
+@Test function LongChainReusesReleasedTargets()
+   local scene <close>, filter = newScene()
+   local targets = { }
+   local distinct = 0
+   function observe(Effect:obj)
+      Effect.subscribe('Draw', function()
+         local id = Effect.target.id
+         if not targets[id] then
+            targets[id] = true
+            distinct++
+         end
+      end)
+   end
+
+   local first = filter.new('OffsetFX', { xOffset=4 })
+   observe(first)
+   local last = first
+   for i in {0 to 300} do
+      last = filter.new('OffsetFX', { input=last })
+      observe(last)
+   end
+
+   for i in {0 to 2} do
+      local bmp <close> = draw(scene)
+      assertPixel(bmp, 9, 12, 255, 0, 128)
+      assertPixel(bmp, 5, 12, 0, 0, 0)
+      assert(last.target and first.target is nil, 'Only the final result should remain published')
+      assert(distinct <= 3, f'The chain should use at most three target bitmaps across both draws, got {distinct}')
+   end
+   assert(distinct >= 2, 'A consumer must draw into a different bitmap from its input')
+
+   local old_target_id = last.target.id
+   filter.{ width=16, height=16 }
+   local smaller <close> = draw(scene)
+   assertPixel(smaller, 9, 12, 255, 0, 128)
+   assert(obj.find(old_target_id) is nil, 'A smaller draw should release oversized pool storage')
+end
+
+@Test function LargeMarginsSurviveUntilComposition()
+   local scene <close> = obj.new('VectorScene', { pageWidth=16384, pageHeight=1024 })
+   local root = scene.new('VectorViewport', { width=SIZE, height=SIZE })
+   local filter = scene.new('VectorFilter', {
+      units=VUNIT_USERSPACE, primitiveUnits=VUNIT_USERSPACE, x=-4, y=0, width=16388, height=1024
+   })
+   check scene.mtAddDef('fx', filter)
+   local effect = filter.new('OffsetFX', { xOffset=4 })
+   root.new('VectorRectangle', { x=-2, y=10, width=4, height=8, fill='red', filter='url(#fx)' })
+
+   local bmp <close> = draw(scene)
+   assertPixel(bmp, 2, 12, 255, 0, 255)
+   assertPixel(bmp, 5, 12, 255, 0, 255)
+   assertPixel(bmp, 6, 12, 0, 0, 0)
+   assert(effect.target is nil, 'A target above the retention limit must be released after composition')
+end
+
+@Test function RecycledTargetClearsUnwrittenPixels()
+   local scene <close>, filter = newScene()
+   filter.new('FloodFX', { colour=struct<FRGB> { red=1, green=0, blue=0, alpha=1 } })
+   filter.new('FloodFX', { colour=struct<FRGB> { red=1, green=0, blue=0, alpha=1 } })
+   filter.new('FloodFX', {
+      x=12, y=10, width=4, height=8, colour=struct<FRGB> { red=0, green=0, blue=1, alpha=0.5 }
+   })
+
+   local bmp <close> = draw(scene)
+   assertPixel(bmp, 13, 12, 0, 255, 127)
+   assertPixel(bmp, 5, 12, 0, 0, 0)
+   assertPixel(bmp, 16, 12, 0, 0, 0)
+end
+
+@Test function SourceAlphaSharesTheEarlierGraphicCapture()
+   local scene <close>, filter = newScene()
+   local rect = scene.viewport.child
+   local graphic = filter.new('OffsetFX', { sourceType='Graphic' })
+   graphic.subscribe('Draw', function() rect.fill = 'blue' end)
+   defer graphic.unsubscribe('Draw') end
+
+   filter.new('OffsetFX', { sourceType='Alpha', width=0 })
+   local alpha = filter.new('OffsetFX', { sourceType='Alpha' })
+   filter.new('CompositeFX', { input=graphic, mix=alpha, operator=OP_IN })
+   filter.new('CompositeFX', { mixType='Alpha', operator=OP_IN })
+
+   local bmp <close> = draw(scene)
+   assertPixel(bmp, 5, 12, 255, 0, 32)
+end
+
+@Test function OverBudgetRegionCanBeRepaired()
+   local scene <close>, filter = newScene()
+   local effect = filter.new('OffsetFX', { xOffset=4 })
+   do
+      local bmp <close> = draw(scene)
+      assertPixel(bmp, 9, 12, 255, 0, 128)
+   end
+
+   scene.{ pageWidth=9000, pageHeight=9000 }
+   filter.{ width=9000, height=9000 }
+   assertRejectedDraw(scene, array<obj> { effect })
+
+   -- Each bitmap fits on its own. The target and SourceGraphic together exceed the live budget.
+   scene.{ pageWidth=8192, pageHeight=4097 }
+   filter.{ width=8192, height=4097 }
+   assertRejectedDraw(scene, array<obj> { effect })
+
+   check filter.acClear()
+   scene.{ pageWidth=SIZE, pageHeight=SIZE }
+   filter.{ width=SIZE, height=SIZE }
+   filter.new('OffsetFX', { xOffset=6 })
+   local repaired <close> = draw(scene)
+   assertPixel(repaired, 11, 12, 255, 0, 128)
+   assertPixel(repaired, 5, 12, 0, 0, 0)
+end
+
+@Test function InvalidOrderCycleAndBrokenLinksCanBeRepaired()
+   local scene <close>, filter = newScene()
+   local first = filter.new('OffsetFX', { xOffset=4 })
+   local last = filter.new('OffsetFX', { xOffset=6 })
+   local effects = array<obj> { first, last }
+   do
+      local bmp <close> = draw(scene)
+      assertPixel(bmp, 15, 12, 255, 0, 128)
+   end
+
+   check first.acMoveToFront()
+   assert(last.prev is nil and last.next?.id is first.id, 'Moving the head must preserve both effects in order')
+   assertRejectedDraw(scene, effects)
+
+   first.input = last
+   assertRejectedDraw(scene, effects)
+   assertBindingRejected(first, first)
+
+   first.sourceType = 'Graphic'
+   check first.acMoveToBack()
+   last.next = last
+   assertRejectedDraw(scene, effects)
+   check last.acMoveToFront()
+
+   local repaired <close> = draw(scene)
+   assertPixel(repaired, 15, 12, 255, 0, 128)
+end
+
+@Test function SourceKindChangesApplyOnTheNextDraw()
+   local scene <close>, filter = newScene()
+   local producer = filter.new('OffsetFX', { xOffset=4 })
+   local last = filter.new('CompositeFX', { input=producer, mixType='Graphic', operator=OP_OVER })
+   do
+      local bmp <close> = draw(scene)
+      assertPixel(bmp, 5, 12, 255, 0, 128)
+   end
+
+   last.mixType = 'Reference'
+   assertRejectedDraw(scene, array<obj> { producer, last })
+   last.mix = producer
+   last.sourceType = 'Fill'
+   assertRejectedDraw(scene, array<obj> { producer, last })
+
+   last.sourceType = 'Graphic'
+   last.mixType = 'Graphic'
+   do
+      local bmp <close> = draw(scene)
+      assertPixel(bmp, 5, 12, 255, 0, 192)
+      assertPixel(bmp, 9, 12, 0, 0, 0)
+   end
+
+   last.mixType = 'Reference'
+   do
+      local bmp <close> = draw(scene)
+      assertPixel(bmp, 5, 12, 255, 0, 128)
+      assertPixel(bmp, 9, 12, 255, 0, 128)
+   end
+
+   last.mixType = 'Graphic'
+   producer.free()
+   assert(last.input is nil and last.mix is nil, 'Deletion must detach dormant references')
+   last.mixType = 'Reference'
+   assertRejectedDraw(scene, array<obj> { last })
+end
+
+@Test function ReparentingDetachesDependenciesInBothDirections()
+   local scene <close>, filter = newScene()
+   local other_scene <close>, other = newScene()
+   local first = filter.new('OffsetFX', { xOffset=4 })
+   local middle = filter.new('OffsetFX', { xOffset=2 })
+   local last = filter.new('OffsetFX', { xOffset=4 })
+
+   middle.owner = other
+   assert(middle.owner?.id is other.id, 'The effect must become a child of the new filter')
+   assert(last.prev?.id is first.id, 'The old filter must relink its effects')
+   assert(middle.input is nil and last.input is nil, 'Ownership changes must detach both directions')
+   assertBindingRejected(last, middle)
+   assertRejectedDraw(scene, array<obj> { first, last })
+   assertRejectedDraw(other_scene, array<obj> { middle })
+
+   last.input = first
+   middle.sourceType = 'Graphic'
+   local repaired <close> = draw(scene)
+   assertPixel(repaired, 13, 12, 255, 0, 128)
+   local moved <close> = draw(other_scene)
+   assertPixel(moved, 7, 12, 255, 0, 128)
+end
+
+@Test function DuplicateMergeReferencesCanBeReplacedAndDeleted()
+   local scene <close>, filter = newScene()
+   local producer = filter.new('OffsetFX', { xOffset=10 })
+   local source = struct<MergeSource> { sourceType=EFFECT_INPUT, effect=producer }
+   local merge = filter.new('MergeFX', { sourceList={source, source} })
+   do
+      local bmp <close> = draw(scene)
+      assertPixel(bmp, 15, 12, 255, 0, 192)
+   end
+
+   merge.sourceList = { source }
+   do
+      local bmp <close> = draw(scene)
+      assertPixel(bmp, 15, 12, 255, 0, 128)
+   end
+
+   merge.sourceList = { source, source }
+   producer.free()
+   assertRejectedDraw(scene, array<obj> { merge })
+   local replacement = filter.new('OffsetFX', { sourceType='Graphic', xOffset=10 })
+   check replacement.acMoveToBack()
+   local new_source = struct<MergeSource> { sourceType=EFFECT_INPUT, effect=replacement }
+   merge.sourceList = { new_source, new_source }
+   local repaired <close> = draw(scene)
+   assertPixel(repaired, 15, 12, 255, 0, 192)
+end
+
+@Test function UnknownSVGReferencesFailBeforeAnyEffectDraws()
+   for malformed in values(array<str> {
+      '<feOffset in="missing"/>',
+      '<feComposite in2="missing" operator="over"/>',
+      '<feMerge><feMergeNode in="valid"/><feMergeNode in="missing"/></feMerge>'
+   }) do
+      local svg <close> = obj.new('svg', { statement=
+         '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32">' ..
+         '<defs><filter id="fx" filterUnits="userSpaceOnUse" x="0" y="0" width="32" height="32">' ..
+         '<feFlood flood-color="red" result="valid"/>' .. malformed .. '</filter></defs>' ..
+         '<rect width="32" height="32" fill="white" filter="url(#fx)"/></svg>' })
+      local scene = svg.scene
+      scene.{ pageWidth=SIZE, pageHeight=SIZE }
+      local _, filter = check scene.mtFindDef('fx')
+      local producer = obj.find(filter.children('FloodFX')[0])
+      local draws = 0
+      producer.subscribe('Draw', function() draws++ end)
+      defer producer.unsubscribe('Draw') end
+      local bmp <close> = draw(scene)
+      assertPixel(bmp, 15, 12, 0, 0, 255)
+      assert(draws is 0, 'A missing SVG input must reject the plan before any effects run')
+   end
+end
+
+@Test function MutationDuringDrawDiscardsThePartialResult()
+   local scene <close>, filter = newScene()
+   local first = filter.new('OffsetFX', { xOffset=4 })
+   local middle = filter.new('OffsetFX', { xOffset=2 })
+   local last = filter.new('OffsetFX', { xOffset=6 })
+   do
+      local bmp <close> = draw(scene)
+      assertPixel(bmp, 17, 12, 255, 0, 128)
+   end
+
+   do
+      first.subscribe('Draw', function() last.input = first end)
+      defer first.unsubscribe('Draw') end
+      assertRejectedDraw(scene, array<obj> { first, middle, last })
+   end
+
+   local repaired <close> = draw(scene)
+   assertPixel(repaired, 15, 12, 255, 0, 128)
+   assertPixel(repaired, 17, 12, 255, 0, 128)
+   assertPixel(repaired, 18, 12, 0, 0, 0)
+end
+
+@Test function ClearDetachesEffectsWithDeferredDestruction()
+   local scene <close>, filter = newScene()
+   local locked = filter.new('OffsetFX', { xOffset=4 })
+   local last = filter.new('OffsetFX', { xOffset=6 })
+   do
+      local bmp <close> = draw(scene)
+      assertPixel(bmp, 15, 12, 255, 0, 128)
+   end
+
+   local last_id = last.id
+   with locked do
+      check filter.acClear()
+      assert(obj.find(last_id) is nil, 'Unlocked effects must be freed during Clear')
+      filter.new('OffsetFX', { xOffset=2 })
+      local rebuilt <close> = draw(scene)
+      assertPixel(rebuilt, 7, 12, 255, 0, 128)
+      assertPixel(rebuilt, 15, 12, 0, 0, 0)
+   end
+end
+
+@Test function DeletionDuringTargetAllocationDiscardsThePlan()
+   local scene <close>, filter = newScene()
+   local producer = filter.new('OffsetFX', { xOffset=4 })
+   local last = filter.new('OffsetFX', { xOffset=6 })
+   local producer_id = producer.id
+
+   do
+      filter.subscribe('NewChild', function() producer.free() end)
+      defer filter.unsubscribe('NewChild') end
+      assertRejectedDraw(scene, array<obj> { last })
+   end
+
+   assert(obj.find(producer_id) is nil, 'The allocation callback must free the producer')
+   assert(last.input is nil, 'The surviving effect must lose its reference')
+   last.sourceType = 'Graphic'
+   local repaired <close> = draw(scene)
+   assertPixel(repaired, 11, 12, 255, 0, 128)
+end
+
+function assertSamePixel(Actual:obj, Expected:obj, X:num, Y:num, Label:str)
+   local pixel = mGfx.ReadRGBPixel(Actual, X, Y)
+   local red, green, blue, alpha = pixel.red, pixel.green, pixel.blue, pixel.alpha
+   local e = mGfx.ReadRGBPixel(Expected, X, Y)
+   assert((red is e.red) and (green is e.green) and (blue is e.blue) and (alpha is e.alpha),
+      f'{Label} at {X},{Y}. Expected {e.red},{e.green},{e.blue},{e.alpha}, got {red},{green},{blue},{alpha}')
+end
+
+@Test function ConvertedBranchesPreserveTheProducer()
+   for colour_space in values(array<int> { VCS_SRGB, VCS_LINEAR_RGB }) do
+      local scene <close>, filter = newScene()
+      filter.colourSpace = colour_space
+      local producer = filter.new('FloodFX', {
+         colour=struct<FRGB> { red=0.31, green=0.44, blue=0.59, alpha=0.19 }
+      })
+      local observer = filter.new('OffsetFX', { input=producer })
+      local expected <close> = draw(scene)
+      assert(mGfx.ReadRGBPixel(expected, 12, 12).alpha > 0, 'Control producer must contain translucent pixels')
+
+      local blur = filter.new('BlurFX', { input=producer, sx=2, sy=2 })
+      local convolve = filter.new('ConvolveFX', {
+         input=producer, matrixColumns=1, matrixRows=1, matrix='1', unitX=2, unitY=2
+      })
+      local blend = filter.new('CompositeFX', { input=producer, mix=producer, operator=OP_MULTIPLY })
+      check observer.acMoveToFront()
+      do
+         local actual <close> = draw(scene)
+         assertSamePixel(actual, expected, 12, 12, 'Observer after three converting effects')
+         assert(producer.target is nil, 'The renderer must detach a producer after its last consumer')
+      end
+
+      for effect in values(array<obj> { blur, convolve, blend }) do
+         check effect.acMoveToFront()
+      end
+      filter.new('OffsetFX', { input=observer })
+      local actual <close> = draw(scene)
+      assertSamePixel(actual, expected, 12, 12, 'Observer before three converting effects')
+      assert(producer.target is nil, 'Reordering must still release the producer after its last consumer')
+   end
+end
+
+@Test function BlendWithAliasedInputsMatchesIndependentInputs()
+   local scene <close>, filter = newScene()
+   local colour = struct<FRGB> { red=0.31, green=0.44, blue=0.59, alpha=0.19 }
+   local producer = filter.new('FloodFX', { colour=colour })
+   local distinct = filter.new('FloodFX', { colour=colour })
+   local blend = filter.new('CompositeFX', { input=producer, mix=distinct, operator=OP_MULTIPLY })
+   local expected <close> = draw(scene)
+   blend.mix = producer
+   local actual <close> = draw(scene)
+   assert(mGfx.ReadRGBPixel(expected, 12, 12).alpha > 0, 'Blend control must produce visible pixels')
+   assertSamePixel(actual, expected, 12, 12, 'Both blend inputs use the same producer')
+end
+
+@Test function NestedFilterFailureRestoresTheScene()
+   local scene <close> = obj.new('VectorScene', { pageWidth=SIZE, pageHeight=SIZE })
+   local root = scene.new('VectorViewport', { width=SIZE, height=SIZE })
+   function addFilter(Name:str, Offset:num):<obj, obj>
+      local filter = scene.new('VectorFilter', {
+         units=VUNIT_USERSPACE, primitiveUnits=VUNIT_USERSPACE, x=0, y=0, width=SIZE, height=SIZE
+      })
+      check scene.mtAddDef(Name, filter)
+      return filter, filter.new('OffsetFX', { xOffset=Offset })
+   end
+
+   local outer, outer_effect = addFilter('outer', 2)
+   local inner, inner_effect = addFilter('inner', 4)
+   local group = root.new('VectorGroup', { filter='url(#outer)' })
+   local nested = group.new('VectorGroup', { filter='url(#inner)' })
+   local rect = nested.new('VectorRectangle', { x=4, y=10, width=4, height=8, fill='#ff000080' })
+   local sibling = root.new('VectorRectangle', { x=22, y=10, width=4, height=8, fill='blue' })
+
+   local expected <close> = draw(scene)
+   assertPixel(expected, 11, 12, 255, 0, 128)
+   assertPixel(expected, 23, 12, 0, 255, 255)
+
+   -- The outer filter is suppressed in its own capture. Requesting it in the inner capture is re-entry.
+   rect.filter = 'url(#outer)'
+   do
+      local failed <close> = draw(scene)
+      assert(outer_effect.target is nil and inner_effect.target is nil, 'Both failed draws must clear their targets')
+      assertPixel(failed, 11, 12, 0, 0, 255)
+      assertPixel(failed, 23, 12, 0, 255, 255)
+      assert(group.next?.id is sibling.id, 'Failed capture must restore the outer group sibling link')
+   end
+
+   rect.filter = ''
+   local recovered <close> = draw(scene)
+   assertSamePixel(recovered, expected, 11, 12, 'Nested filters after repairing a failed capture')
+   assertSamePixel(recovered, expected, 23, 12, 'Sibling after repairing a failed capture')
+end
+
+@Test function VectorSourceReflectsEditsAndColourSpaceChanges()
+   local svg <close> = obj.new('svg', { statement=[[
+      <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="32" height="32">
+         <defs>
+            <g id="phase2_source">
+               <rect id="phase2_source_child" x="4" y="10" width="8" height="8" fill="red"/>
+               <rect x="4" y="10" width="8" height="8" fill="#0000ff80"/>
+            </g>
+            <filter id="fx" filterUnits="userSpaceOnUse" x="0" y="0" width="32" height="32"
+                  color-interpolation-filters="sRGB">
+               <feImage xlink:href="#phase2_source" preserveAspectRatio="none"/>
+            </filter>
+         </defs>
+         <rect width="32" height="32" filter="url(#fx)"/>
+      </svg>
+   ]] })
+   local scene = svg.scene
+   scene.{ pageWidth=SIZE, pageHeight=SIZE }
+   local _, filter = check scene.mtFindDef('fx')
+   local effect = obj.find(filter.children('SourceFX')[0])
+   local initial <close> = draw(scene)
+   local p = mGfx.ReadRGBPixel(effect.target, 6, 12)
+   local red, blue = p.red, p.blue
+   assert((red > 0) and (blue > 0) and (p.alpha is 255), 'Control blends the two source children')
+
+   filter.colourSpace = VCS_LINEAR_RGB
+   local linear <close> = draw(scene)
+   local q = mGfx.ReadRGBPixel(effect.target, 6, 12)
+   assert((q.red > red) and (q.blue > blue),
+      f'Vector source must use the current filter colour space. sRGB {red},{blue}, linear {q.red},{q.blue}')
+
+   local child = obj.find('phase2_source_child')
+   child.fill = 'blue'
+   local changed <close> = draw(scene)
+   assertPixel(effect.target, 6, 12, 0, 255, 255)
+   assertPixel(changed, 6, 12, 0, 255, 255)
+end
+
+@Test function SharedFilterCapturesEachClient()
+   local scene <close>, filter = newScene()
+   local root = scene.viewport
+   filter.{ units=VUNIT_BOUNDING_BOX, x=0, y=0, width='175%', height='100%' }
+   local second = root.new('VectorRectangle', {
+      x=16, y=10, width=4, height=8, fill='#0000ff60', filter='url(#fx)'
+   })
+   filter.new('OffsetFX', { xOffset=2 })
+   local initial <close> = draw(scene)
+   assertPixel(initial, 7, 12, 255, 0, 128)
+   assertPixel(initial, 19, 12, 0, 255, 96)
+
+   second.x = 22
+   local changed <close> = draw(scene)
+   assertSamePixel(changed, initial, 7, 12, 'The first client stays in place')
+   assertPixel(changed, 19, 12, 0, 0, 255)
+   assertPixel(changed, 25, 12, 0, 255, 96)
+end
+
+
+@Test function LinearBackgroundKeepsItsColourWhenCopied()
+   local scene <close> = obj.new('VectorScene', { pageWidth=SIZE, pageHeight=SIZE })
+   local root = scene.new('VectorViewport', { width=SIZE, height=SIZE })
+   local filter = scene.new('VectorFilter', {
+      units=VUNIT_USERSPACE, primitiveUnits=VUNIT_USERSPACE, x=0, y=0, width=SIZE, height=SIZE
+   })
+   check scene.mtAddDef('background', filter)
+   filter.new('OffsetFX', { sourceType='Bkgd', xOffset=8 })
+   root.new('VectorRectangle', { x=4, y=10, width=4, height=8, fill='#806040' })
+   root.new('VectorRectangle', { width=SIZE, height=SIZE, filter='url(#background)' })
+   local bmp <close> = obj.new('Bitmap', {
+      width=SIZE, height=SIZE, bitsPerPixel=32, flags=BMF_ALPHA_CHANNEL, colourSpace=CS_LINEAR_RGB
+   })
+   check bmp.acClear()
+   scene.bitmap = bmp
+   check scene.acDraw()
+
+   local original = mGfx.ReadRGBPixel(bmp, 5, 12)
+   local red, green, blue = original.red, original.green, original.blue
+   assert((red > 0) and (original.alpha is 255), 'Control must contain the linear-encoded background')
+   local copied = mGfx.ReadRGBPixel(bmp, 13, 12)
+   assert((math.abs(copied.red - red) <= 1) and (math.abs(copied.green - green) <= 1)
+      and (math.abs(copied.blue - blue) <= 1) and (copied.alpha is 255),
+      f'Expected linear background {red},{green},{blue}, got {copied.red},{copied.green},{copied.blue}')
+end
+
+@Test function VectorSourceUsesTheCurrentViewportForPercentages()
+   local svg <close> = obj.new('svg', { statement=[[
+      <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="32" height="32">
+         <defs>
+            <g id="relative_source">
+               <rect x="50%" width="50%" height="100%" fill="red"/>
+            </g>
+            <filter id="fx" filterUnits="userSpaceOnUse" x="0" y="0" width="32" height="32">
+               <feImage xlink:href="#relative_source" x="4" y="8" width="12" height="12" preserveAspectRatio="none"/>
+            </filter>
+         </defs>
+         <rect width="32" height="32" filter="url(#fx)"/>
+      </svg>
+   ]] })
+   local scene = svg.scene
+   scene.{ pageWidth=SIZE, pageHeight=SIZE }
+   local _, filter = check scene.mtFindDef('fx')
+   local effect = obj.find(filter.children('SourceFX')[0])
+   local initial <close> = draw(scene)
+   assertPixel(effect.target, 9, 12, 0, 0, 0)
+   assertPixel(effect.target, 11, 12, 255, 0, 255)
+
+   effect.width = 20
+   local resized <close> = draw(scene)
+   assertPixel(effect.target, 11, 12, 0, 0, 0)
+   assertPixel(effect.target, 15, 12, 255, 0, 255)
+end

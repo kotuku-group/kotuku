@@ -681,6 +681,80 @@ ERR FlushMatrix(VectorMatrix *Matrix)
 /*********************************************************************************************************************
 
 -FUNCTION-
+GetFilter: Private.  Returns a precomputed image resampling filter for a given sampling method.
+
+This function returns the weight lookup table for the sampling method in `Method`, for use when transforming bitmap
+images.  `VSM::AUTO` resolves to bilinear sampling, and unrecognised values fall back to bicubic.
+
+The `SX` and `SY` scale factors and the `Kernel` value apply only to `VSM::SINC`, `VSM::LANCZOS` and `VSM::BLACKMAN`.
+For these methods, a `Kernel` of zero or less selects a radius automatically from the scale factors.  A base radius of
+`3.0` is used, increasing as the image is reduced in size.  The kernel radius is clamped to the range `2.0` to `8.0`
+and rounded to the nearest `0.25`.
+
+Tables are cached per thread and are computed only once for each combination of method and kernel radius.  The
+returned table remains valid for the lifetime of the calling thread and must not be freed by the caller.
+
+-INPUT-
+int(VSM) Method: The sampling method to use.
+double SX: The horizontal scale factor of the transform, where `1.0` is unscaled.
+double SY: The vertical scale factor of the transform, where `1.0` is unscaled.
+double Kernel: The kernel radius for SINC, LANCZOS and BLACKMAN filters.  Set to zero to compute it from `SX` and `SY`.
+
+-RESULT-
+ptr: A reference to an `agg::image_filter_lut` class is returned.
+
+-TAGS-
+private, non-null-result
+
+*********************************************************************************************************************/
+
+APTR GetFilter(VSM Method, double SX, double SY, double Kernel)
+{
+   if ((Method < VSM::AUTO) or (Method > VSM::BLACKMAN) or (Method IS VSM::NEIGHBOUR)) Method = VSM::BICUBIC;
+
+   double kernel = 0;
+
+   if ((Method IS VSM::SINC) or (Method IS VSM::LANCZOS) or (Method IS VSM::BLACKMAN)) {
+      // For auto kernel calculation, use larger kernel sizes when shrinking.  A base-level of 3.0 is used so that
+      // the use of advanced filter algorithms is justified for the client.
+
+      double k;
+      if (Kernel > 0.0) k = Kernel;
+      else k = 3.0 + (1.0 / svg_diag(SX, SY));
+
+      // Quantised to 0.25 steps; visually indistinguishable and it bounds the cache size.
+      kernel = std::round(std::clamp(k, 2.0, 8.0) * 4.0) * 0.25;
+   }
+
+   // LUT construction is deterministic for a given method and kernel, so tables are computed once and
+   // cached.  Thread-local storage keeps the cache lock-free
+
+   thread_local std::unordered_map<int, agg::image_filter_lut> cache;
+   const int key = (int(Method) << 8) | int(kernel * 4.0);
+   if (auto it = cache.find(key); it != cache.end()) return (agg::image_filter_lut *)&it->second;
+
+   auto &filter = cache[key];
+   switch(Method) {
+      case VSM::AUTO:
+      case VSM::BILINEAR:  filter.calculate(agg::image_filter_bilinear(), true); break;
+      case VSM::BICUBIC:   filter.calculate(agg::image_filter_bicubic(), true); break;
+      case VSM::SPLINE16:  filter.calculate(agg::image_filter_spline16(), true); break;
+      case VSM::KAISER:    filter.calculate(agg::image_filter_kaiser(), true); break;
+      case VSM::QUADRIC:   filter.calculate(agg::image_filter_quadric(), true); break;
+      case VSM::GAUSSIAN:  filter.calculate(agg::image_filter_gaussian(), true); break;
+      case VSM::BESSEL:    filter.calculate(agg::image_filter_bessel(), true); break;
+      case VSM::MITCHELL:  filter.calculate(agg::image_filter_mitchell(), true); break;
+      case VSM::SINC:      filter.calculate(agg::image_filter_sinc(kernel), true); break;
+      case VSM::LANCZOS:   filter.calculate(agg::image_filter_lanczos(kernel), true); break;
+      case VSM::BLACKMAN:  filter.calculate(agg::image_filter_blackman(kernel), true); break;
+      default:             filter.calculate(agg::image_filter_bicubic(), true); break;
+   }
+   return (agg::image_filter_lut *)&filter;
+}
+
+/*********************************************************************************************************************
+
+-FUNCTION-
 GetVertex: Retrieves the next vertex from a generated path.
 
 The coordinates of the next vertex are returned in `X` and `Y`.  The return value is the internal command value for

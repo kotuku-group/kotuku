@@ -66,7 +66,7 @@ Custom piecewise-linear `BevelProfile` curves once a shared filter `Profile` typ
 *********************************************************************************************************************/
 
 #include "paving_pattern.h"
-#include "filter_colour_ramp.h"
+#include "../filter_colour_ramp.h"
 
 enum paving_param : uint16_t {
    PAVING_PARAM_JOINT_WIDTH,

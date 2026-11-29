@@ -5,7 +5,7 @@
   <info>
     <name>CompositeFX</name>
     <type>class</type>
-    <module>Vector</module>
+    <module>Filter</module>
     <comment>Composite two sources together with a mixing algorithm.</comment>
     <version>1</version>
     <id>a1aa4f67</id>
@@ -16,7 +16,7 @@
 <p>This filter combines the <class name="FilterEffect" field="Input">FilterEffect.Input</class> and <class name="FilterEffect" field="Mix">FilterEffect.Mix</class> sources using either one of the Porter-Duff compositing operations, or a colour blending algorithm.  The Input has priority and will be placed in the foreground for ordered operations such as <code>ATOP</code> and <code>OVER</code>.</p>
 <p>Set <fl>OutputMode</fl> to <code>HEIGHT</code> to combine height maps in floating point, for enhanced <class name="LightingFX">LightingFX</class>.  Heights can then be built in stages without the 8-bit quantisation of an image result, for example by blurring a shape into a smooth height and adding fine relief from <class name="TurbulenceFX">TurbulenceFX</class> to it afterwards, so that the relief is not blurred.</p></description>
     <source>
-      <file path="filters/">filter_composite.cpp</file>
+      <file path="classes/">filter_composite.cpp</file>
     </source>
   </info>
 

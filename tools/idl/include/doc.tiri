@@ -446,12 +446,21 @@ end
 ----------------------------------------------------------------------------------------------------------------------
 
 global function saveDocuments()
-   -- Save module functions, if any
+   -- Save module functions and structures, if any.  A module without functions, such as Filters, still needs a
+   -- module document when it defines public structures.
 
    outPath = glDocPath ?? 'sdk:docs/xml/modules/'
    if not outPath.endsWith('/') then outPath ..= '/' end
 
-   if glFunctions?? then
+   local public_structs = false
+   for struct in values(glStructures) do
+      if not struct.restrict?? then
+         public_structs = true
+         break
+      end
+   end
+
+   if glFunctions?? or public_structs then
       collectStructureTypeReferences(glReferences, true)
       out = docModuleHeader()
       for _, func in ipairs(glFunctions) do

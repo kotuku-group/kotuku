@@ -18,9 +18,9 @@
 #include <span>
 #include <utility>
 #include <kotuku/modules/vector.h>
-#include "cellular_noise.h"
-#include "../easing.h"
-#include "../oklab.h"
+#include "../cellular_noise.h"
+#include "../../vector/easing.h"
+#include "../../vector/oklab.h"
 
 // Layout values match the public LAY enumeration.
 

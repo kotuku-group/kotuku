@@ -15,6 +15,7 @@ extern "C" ModHeader * register_mp3_module();
 extern "C" ModHeader * register_network_module();
 extern "C" ModHeader * register_crypto_module();
 extern "C" ModHeader * register_image_module();
+extern "C" ModHeader * register_filter_module();
 extern "C" ModHeader * register_regex_module();
 extern "C" ModHeader * register_scintilla_module();
 extern "C" ModHeader * register_svg_module();
@@ -48,6 +49,10 @@ static void register_static_modules(void)
 
    #ifdef INC_MOD_TIRI
    glStaticModules["tiri"] = register_tiri_module();
+   #endif
+
+   #ifdef INC_MOD_FILTER
+   glStaticModules["filter"] = register_filter_module();
    #endif
 
    #ifdef INC_MOD_FONT

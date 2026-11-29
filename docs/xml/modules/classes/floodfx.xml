@@ -5,7 +5,7 @@
   <info>
     <name>FloodFX</name>
     <type>class</type>
-    <module>Vector</module>
+    <module>Filter</module>
     <comment>Applies the flood filter effect.</comment>
     <version>1</version>
     <id>a8f5fda8</id>
@@ -15,7 +15,7 @@
     <description>
 <p>The FloodFX class is an output-only effect that fills its target area with a single colour value.</p></description>
     <source>
-      <file path="filters/">filter_flood.cpp</file>
+      <file path="classes/">filter_flood.cpp</file>
     </source>
   </info>
 

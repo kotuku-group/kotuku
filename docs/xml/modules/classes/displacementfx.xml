@@ -5,7 +5,7 @@
   <info>
     <name>DisplacementFX</name>
     <type>class</type>
-    <module>Vector</module>
+    <module>Filter</module>
     <comment>Applies the displacement map filter effect.</comment>
     <version>1</version>
     <id>e3c51df2</id>
@@ -17,7 +17,7 @@
 <p>The filter colour space applies to the RGB components of <class name="FilterEffect" field="Mix">FilterEffect.Mix</class>.  Alpha is read unchanged and colour channels are read in straight-alpha form.  The source image is sampled in its own colour space with alpha-weighted bilinear interpolation by default.</p>
 <p>A normal map supplied directly by <class name="LightingFX">LightingFX</class> with type <code>NORMAL</code> is read as signed data.  Select red for X and green for Y.  A component of 128, or a transparent normal-map pixel, gives zero displacement along that axis.  Set <fl>NormalConvention</fl> to read normal maps from other sources, such as <class name="ImageFX">ImageFX</class>.</p></description>
     <source>
-      <file path="filters/">filter_displacement.cpp</file>
+      <file path="classes/">filter_displacement.cpp</file>
     </source>
   </info>
 

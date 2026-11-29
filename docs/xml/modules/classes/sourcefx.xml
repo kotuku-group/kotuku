@@ -5,7 +5,7 @@
   <info>
     <name>SourceFX</name>
     <type>class</type>
-    <module>Vector</module>
+    <module>Filter</module>
     <comment>Renders a source vector in the effect pipeline.</comment>
     <version>1</version>
     <id>04f3ecaf</id>
@@ -21,7 +21,7 @@
 <pre>&lt;feImage href=&quot;#heightMap&quot; x=&quot;0&quot; y=&quot;0&quot; width=&quot;1000&quot; height=&quot;600&quot;/&gt;
 </pre></description>
     <source>
-      <file path="filters/">filter_source.cpp</file>
+      <file path="classes/">filter_source.cpp</file>
     </source>
   </info>
 

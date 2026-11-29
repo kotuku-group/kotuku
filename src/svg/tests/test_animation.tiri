@@ -1,7 +1,7 @@
 -- $TIRI
 -- Flute tests for SVG animation playback control.
 
-   include 'vector', 'display'
+   include 'vector', 'filter', 'display'
    module display as mGfx
 
 glWhite = struct<RGB8> { red = 255, green = 255, blue = 255, alpha = 255 }

@@ -1,0 +1,220 @@
+   include 'vector', 'filter'
+   module display as mGfx
+
+-- Parameter-map bindings through SetKey and GetKey: parsing, canonical formatting, key enumeration, validation of
+-- producers, graph order, reparenting, clearing and XML serialisation.
+--
+-- PavingFX.JointWidth is a unit parameter with a CLAMP default edge, and PavingFX.LightVariation and CellularFX.Jitter
+-- are plain values in the range [0, 1].
+
+SIZE <const> = 8
+
+function makeScene():<obj, obj>
+   local scene = obj.new('VectorScene', { pageWidth=SIZE, pageHeight=SIZE, compliance=VSC_NONE })
+   local root = scene.new('VectorViewport', { width=SIZE, height=SIZE, colourSpace=VCS_SRGB })
+   local filter = scene.new('VectorFilter', {
+      units=VUNIT_USERSPACE, primitiveUnits=VUNIT_USERSPACE, x=0, y=0, width=SIZE, height=SIZE,
+      colourSpace=VCS_SRGB
+   })
+   check scene.mtAddDef('fx', filter)
+   root.new('VectorRectangle', { width=SIZE, height=SIZE, fill='white', filter='url(#fx)' })
+   return scene, filter
+end
+
+-- A rejected filter leaves the blue background untouched.
+
+function rejected(Scene:obj):bool
+   local bitmap <close> = obj.new('Bitmap', { width=SIZE, height=SIZE, bitsPerPixel=32,
+      flags=BMF_ALPHA_CHANNEL, bkgd='0,0,255,255', blendMode=BLM_NONE })
+   check bitmap.acClear()
+   Scene.bitmap = bitmap
+   check Scene.acDraw()
+   Scene.bitmap = nil
+   local p = mGfx.ReadRGBPixel(bitmap, 4, 4)
+   return (p.red is 0) and (p.green is 0) and (p.blue is 255) and (p.alpha is 255)
+end
+
+function getKey(Object:obj, Key:str):<num, str>
+   local err, value = Object.acGetKey(Key)
+   return err, value
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Test function KeysParseFormatAndEnumerate()
+   local scene <close>, filter = makeScene()
+   local producer = filter.new('FloodFX', { name='noise' })
+   local consumer = filter.new('PavingFX', { name='bricks' })
+   local producer_key = f'#{producer.id}'
+   local consumer_key = f'#{consumer.id}'
+   local canonical = f'in={producer_key} min=3% max=0.5% channel=red transfer=linear edge=repeat'
+
+   -- The filter addresses an effect by name and the parameter by its XML name.  Options are case insensitive,
+   -- may be given in any order and are formatted canonically, with the producer resolved to its ID.
+
+   check filter.acSetKey('bricks.jointWidth', ' Transfer=LINEAR  MAX=0.5% In=noise Min=3% Channel=Red Edge=Repeat ')
+   local err, value = getKey(consumer, 'JOINTWIDTH')
+   assert((err is ERR_Okay) and (value is canonical), f'The effect must report the canonical binding, got {value}')
+
+   check consumer.acSetKey('JointWidth', value)
+   err, value = getKey(filter, f'{consumer_key}.jointWidth')
+   assert((err is ERR_Okay) and (value is canonical), f'The canonical binding must round-trip by ID, got {value}')
+
+   -- Positional options, inverted endpoints and a non-default edge.
+
+   check consumer.acSetKey('lightvariation', 'ALPHA .75 +0.25 alpha stored transparent')
+   err, value = getKey(consumer, 'LightVariation')
+   assert(value is 'in=SourceAlpha min=0.75 max=0.25 channel=alpha edge=transparent',
+      f'Positional parsing or inverted endpoints failed, got {value}')
+
+   err, value = getKey(consumer, '')
+   assert(value is 'JointWidth,LightVariation', f'The effect must list its bound parameters, got {value}')
+   err, value = getKey(filter, '')
+   assert(value is f'{consumer_key}.JointWidth,{consumer_key}.LightVariation',
+      f'The filter must list every bound parameter, got {value}')
+end
+
+@Test function InvalidAssignmentsReportTheirErrors()
+   local scene <close>, filter = makeScene()
+   filter.new('FloodFX', { name='noise' })
+   local consumer = filter.new('PavingFX', { name='bricks' })
+
+   local cases = array<table> {
+      { '', 'none', ERR_NullArgs },
+      { 'Other', 'SourceGraphic 0 1', ERR_NoSupport },
+      { 'LightVariation', 'noise 0% 1', ERR_InvalidValue },
+      { 'LightVariation', 'noise -0.1 1', ERR_OutOfRange },
+      { 'LightVariation', 'noise 0 1.1', ERR_OutOfRange },
+      { 'LightVariation', 'noise NaN 1', ERR_InvalidValue },
+      { 'LightVariation', 'noise 0 inf', ERR_InvalidValue },
+      { 'LightVariation', 'noise 0 1.0cm', ERR_Syntax },
+      { 'JointWidth', 'noise -1% 1', ERR_OutOfRange },
+      { 'JointWidth', 'in=noise min=1 MIN=0 max=2', ERR_Syntax },
+      { 'JointWidth', 'in=noise max=2', ERR_Syntax },
+      { 'JointWidth', 'in= min=1 max=2', ERR_Syntax },
+      { 'JointWidth', 'in=noise min=1 max=2 bogus=0', ERR_Syntax },
+      { 'JointWidth', 'noise 0 1 red stored clamp extra', ERR_Syntax },
+      { 'JointWidth', 'noise 0 1 luminance stored', ERR_InvalidValue },
+      { 'JointWidth', 'noise 0 1 alpha linear', ERR_InvalidValue },
+      { 'JointWidth', 'missing 0 1', ERR_Search }
+   }
+   for _, case in cases do
+      local err = consumer.acSetKey(case[0], case[1])
+      assert(err is case[2], f'{case[0]}="{case[1]}": expected error {case[2]}, got {err}')
+   end
+   local _, value = getKey(consumer, '')
+   assert((value ?? '') is '', f'Rejected assignments must not bind anything, got {value}')
+end
+
+@Test function AmbiguousNamesAreRejectedAndBindingsClear()
+   local scene <close>, filter = makeScene()
+   local producer = filter.new('FloodFX', { name='noise' })
+   local consumer = filter.new('PavingFX', { name='bricks' })
+   local consumer_key = f'#{consumer.id}'
+   check consumer.acSetKey('JointWidth', 'noise 3% 0.5%')
+   check consumer.acSetKey('LightVariation', 'SourceAlpha 0 1')
+   local _, canonical = getKey(consumer, 'JointWidth')
+
+   -- Two effects named 'bricks' make both the target and the producer ambiguous.
+
+   producer.name = 'bricks'
+   assert(filter.acSetKey('bricks.jointWidth', 'none') is ERR_InvalidValue, 'An ambiguous target must be rejected')
+   assert(consumer.acSetKey('JointWidth', 'bricks 0 1') is ERR_InvalidValue, 'An ambiguous producer must be rejected')
+   local err, value = getKey(consumer, 'JointWidth')
+   assert(value is canonical, f'Rejected assignments must keep the binding, got {value}')
+
+   -- 'none' and an empty value both clear a binding.
+
+   check filter.acSetKey(f'{consumer_key}.jointWidth', ' NONE ')
+   assert(consumer.acGetKey('JointWidth') is ERR_Search, 'NONE must clear the binding')
+   check consumer.acSetKey('LightVariation', '')
+   err, value = getKey(filter, '')
+   assert((err is ERR_Okay) and ((value ?? '') is ''), f'Clearing every binding must leave no keys, got {value}')
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Producers must be earlier image or scalar results in the same filter.
+
+@Test function ProducersFollowGraphRules()
+   local scene <close>, filter = makeScene()
+   local other_scene <close>, other = makeScene()
+   local foreign = other.new('FloodFX', { })
+   local vectors = filter.new('MathFX', { name='vectors', sourceType=VSF_NONE, operator=MTH_PACK,
+      outputMode=FOM_VECTOR })
+   local producer = filter.new('CellularFX', { name='producer' })
+   local consumer = filter.new('CellularFX', { name='consumer' })
+
+   assert(consumer.acSetKey('Jitter', 'vectors 0 1') is ERR_NoSupport, 'A vector producer must be rejected')
+   assert(consumer.acSetKey('Jitter', 'consumer 0 1') is ERR_Recursion, 'A self-reference must be rejected')
+   assert(producer.acSetKey('Jitter', 'consumer 0 1') is ERR_InvalidValue, 'A forward reference must be rejected')
+   assert(consumer.acSetKey('Jitter', f'#{foreign.id} 0 1') is ERR_InvalidValue,
+      'A producer in another filter must be rejected')
+   vectors.free()
+
+   check consumer.acSetKey('Jitter', 'producer 0 1')
+   assert(not rejected(scene), 'A valid parameter map must draw')
+
+   -- Reordering creates a forward reference, then a cycle, both of which are diagnosed at draw time.
+
+   check producer.acMoveToFront()
+   assert(rejected(scene), 'A reordered producer must be diagnosed as a forward reference')
+   check producer.acSetKey('Jitter', 'consumer 0 1')
+   assert(rejected(scene), 'A cycle through parameter maps must be rejected')
+
+   -- Moving the producer to another filter detaches both sides of the binding.
+
+   producer.owner = other
+   local err, value = getKey(producer, '')
+   assert((value ?? '') is '', f'The moved producer must lose its own bindings, got {value}')
+   assert(consumer.acGetKey('Jitter') is ERR_Search, 'The consumer must lose its binding to the moved producer')
+   assert(not rejected(scene), 'The detached consumer must draw')
+
+   check consumer.acSetKey('Jitter', 'SourceAlpha 0 1 alpha')
+   assert(not rejected(scene), 'A standard source must be accepted as a producer')
+   check filter.acClear()
+   err, value = getKey(filter, '')
+   assert((value ?? '') is '', f'Clearing the filter must remove its parameter table, got {value}')
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Test function MapsSerialiseAsParamChildren()
+   local scene <close>, filter = makeScene()
+   local producer = filter.new('FloodFX', { name='noise' })
+   local consumer = filter.new('CellularFX', { })
+   local unmapped = consumer.xmlDef
+
+   -- CellularFX has no named inputs, so the maps are its only children.  The producer receives an automatic
+   -- result name.
+
+   check consumer.acSetKey('Jitter', 'noise 0.3 0.05 red linear mirror')
+   check consumer.acSetKey('HeightMin', 'SourceAlpha 1 0 luminance linear transparent')
+   local jitter = '<xvg:param target="jitter" in="effect0" min="0.3" max="0.05" channel="red" transfer="linear" ' ..
+      'edge="mirror"/>'
+   -- SourceAlpha has only an alpha channel, so the channel and transfer options are not written for it.
+   local height = '<xvg:param target="heightMin" in="SourceAlpha" min="1" max="0"/>'
+   local primitive:str = consumer.xmlDef
+   local graph:str = filter.effectXML
+   assert(primitive.startsWith('<xvg:feCellular') and primitive.endsWith('</xvg:feCellular>'),
+      f'Maps must turn XMLDef into an element with children: {primitive}')
+   assert(primitive.find(jitter, 0, true) and primitive.find(height, 0, true),
+      f'Map options were serialised incorrectly: {primitive}')
+   assert(graph.startsWith('<feFlood ') and
+      (graph.find('result="effect0"', 0, true) < graph.find('<xvg:feCellular', 0, true)) and
+      graph.find(primitive, 0, true), f'The producer must be named before its consumer: {graph}')
+
+   -- A forward reference cannot be exported.
+
+   check producer.acMoveToFront()
+   local failed = false
+   try
+      local _ = filter.effectXML
+   except
+      failed = true
+   end
+   assert(failed, 'EffectXML must fail for a forward parameter reference')
+
+   check consumer.acSetKey('Jitter', '')
+   check consumer.acSetKey('HeightMin', '')
+   assert(consumer.xmlDef is unmapped, f'Removing the maps must restore the XMLDef, got {consumer.xmlDef}')
+end
