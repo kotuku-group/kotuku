@@ -37,7 +37,8 @@ target_precompile_headers (${MOD} PRIVATE
 
 target_link_libraries (${MOD} PRIVATE vector_common linear_rgb unicode ${MATH_LINK})
 
-# The precompiled vector.h must have the same layout as in the Vector module, so the compile definitions match.
+# Use the Vector jump table while retaining the private class layouts from vector.h.
+target_compile_definitions (${MOD} PRIVATE KOTUKU_VECTOR_CLIENT)
 
 add_dependencies (${MOD} vector)
 

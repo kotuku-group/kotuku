@@ -20,6 +20,7 @@ The Filter module provides the @VectorFilter class and the effect classes that b
 
 JUMPTABLE_CORE
 JUMPTABLE_DISPLAY
+JUMPTABLE_VECTOR
 
 OBJECTPTR clVectorFilter = nullptr, clFilterEffect = nullptr, clImageFX = nullptr, clSourceFX = nullptr;
 OBJECTPTR clBlurFX = nullptr, clColourFX = nullptr, clCompositeFX = nullptr, clConvolveFX = nullptr;
@@ -29,6 +30,7 @@ OBJECTPTR clDisplacementFX = nullptr, clWaveFunctionFX = nullptr, clCellularFX =
 OBJECTPTR clGradientMapFX = nullptr, clMathFX = nullptr;
 
 static OBJECTPTR modDisplay = nullptr;
+static OBJECTPTR glModVector = nullptr;
 
 //********************************************************************************************************************
 
@@ -37,6 +39,7 @@ static ERR MODInit(OBJECTPTR argModule, struct CoreBase *argCoreBase)
    CoreBase = argCoreBase;
 
    if (objModule::load("display", &modDisplay, &DisplayBase) != ERR::Okay) return ERR::InitModule;
+   if (objModule::load("vector", &glModVector, &VectorBase) != ERR::Okay) return ERR::InitModule;
 
    ERR error;
    if ((error = init_filter()) != ERR::Okay) return error;
@@ -96,6 +99,7 @@ static ERR MODExpunge(void)
 
    if (clFilterEffect)     { FreeResource(clFilterEffect);     clFilterEffect = nullptr; }
 
+   if (glModVector) { FreeResource(glModVector); glModVector = nullptr; }
    if (modDisplay) { FreeResource(modDisplay); modDisplay = nullptr; }
    return ERR::Okay;
 }

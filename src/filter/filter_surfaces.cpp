@@ -1,0 +1,250 @@
+// Surface storage: acquisition, recycling and numeric targets.  Part of the filter.cpp unity build.
+
+//********************************************************************************************************************
+// Trim idle storage only.  The draw owns every checked-out slot, and the renderer owns the final slot until
+// composition returns.  Keep the most recently released slots first.
+
+static void trim_filter_surfaces(extVectorFilter *Self, size_t Limit)
+{
+   const auto excess = Self->SurfaceBytes > Limit ? Self->SurfaceBytes - Limit : 0;
+   if (not excess) return;
+
+   size_t idle_bytes = 0;
+   for (auto slot = Self->FreeSurfaces; slot; slot = slot->Next) idle_bytes += slot->Bytes;
+   size_t keep = idle_bytes > excess ? idle_bytes - excess : 0;
+
+   for (auto link = &Self->FreeSurfaces; *link;) {
+      auto slot = *link;
+      if (slot->Bytes <= keep) {
+         keep -= slot->Bytes;
+         link = &slot->Next;
+      }
+      else {
+         *link = slot->Next;
+         Self->SurfaceBytes -= slot->Bytes;
+         delete slot;
+      }
+   }
+}
+
+//********************************************************************************************************************
+// Checks out a surface of exactly Bytes from the free list, or allocates a new one.  The content of the surface is
+// undefined.  Allocation is refused if the live storage of the draw would exceed MAX_FILTER_SURFACE_BYTES.
+
+static ERR acquire_filter_surface(extVectorFilter *Self, size_t Bytes, filter_surface *&Surface,
+   bool Numerical = false)
+{
+   auto &render = *Self->Render;
+   if ((not Bytes) or (Bytes > MAX_FILTER_SURFACE_BYTES - render.LiveBytes)) {
+      kt::Log("FilterStorage").warning("Filter #%d needs %zu additional bytes with %zu live (limit %zu).",
+         Self->UID, Bytes, render.LiveBytes, MAX_FILTER_SURFACE_BYTES);
+      return ERR::AllocMemory;
+   }
+
+   auto link = &Self->FreeSurfaces;
+   while (*link and (((*link)->Bytes != Bytes) or ((*link)->Numerical != Numerical))) link = &(*link)->Next;
+   if (*link) {
+      Surface = *link;
+      *link = Surface->Next;
+      render.Reuses++;
+   }
+   else {
+      trim_filter_surfaces(Self, MAX_FILTER_SURFACE_BYTES - Bytes);
+      auto surface = std::unique_ptr<filter_surface>(new (std::nothrow) filter_surface);
+      if (not surface) return ERR::AllocMemory;
+
+      surface->Data.reset(new (std::nothrow) uint8_t[Bytes]);
+      if (not surface->Data) return ERR::AllocMemory;
+      surface->Bytes = Bytes;
+      surface->Numerical = Numerical;
+      Self->SurfaceBytes += Bytes;
+      render.Allocations++;
+      render.AllocatedBytes += Bytes;
+      Surface = surface.release();
+   }
+
+   Surface->Next = nullptr;
+   render.LiveBytes += Bytes;
+   render.PeakLiveBytes = std::max(render.PeakLiveBytes, render.LiveBytes);
+   render.LiveSurfaces++;
+   render.PeakLiveSurfaces = std::max(render.PeakLiveSurfaces, render.LiveSurfaces);
+   return ERR::Okay;
+}
+
+//********************************************************************************************************************
+// Returns a surface to the front of the free list and clears the caller's pointer.
+
+static void release_filter_surface(extVectorFilter *Self, filter_surface *&Surface)
+{
+   if (not Surface) return;
+   auto slot = std::exchange(Surface, nullptr);
+   if (auto render = Self->Render; render) {
+      render->LiveBytes -= slot->Bytes;
+      render->LiveSurfaces--;
+   }
+   slot->Next = Self->FreeSurfaces;
+   Self->FreeSurfaces = slot;
+}
+
+//********************************************************************************************************************
+// Releases each surface in a linked List, up to but not including Stop.
+
+static void release_filter_surfaces(extVectorFilter *Self, filter_surface *&List, const filter_surface *Stop)
+{
+   while (List != Stop) {
+      auto slot = List;
+      List = slot->Next;
+      release_filter_surface(Self, slot);
+   }
+}
+
+//********************************************************************************************************************
+// Every bitmap exposes a fully initialised, tightly packed RGBA8 rectangle.  Targets in particular may blend or
+// write only a primitive subregion, so initialise the entire processing region before making it addressable.
+
+static ERR bind_filter_bitmap(extVectorFilter *Self, filter_surface &Surface, objBitmap *&Bitmap,
+   CSTRING Name = "dummy_fx_bitmap")
+{
+   const auto clip = Self->Render->scratch_clip();
+   Bitmap = Surface.BitmapID ? (objBitmap *)GetObjectPtr(Surface.BitmapID) : nullptr;
+   if (not Bitmap) {
+      Bitmap = objBitmap::create::local(fl::Name(Name), fl::Owner(Self->UID), fl::Width(clip.right),
+         fl::Height(clip.bottom), fl::BitsPerPixel(32), fl::Flags(BMF::ALPHA_CHANNEL|BMF::NO_DATA));
+      if (not Bitmap) return ERR::CreateObject;
+      Surface.BitmapID = Bitmap->UID;
+   }
+
+   Bitmap->Width = clip.right;
+   Bitmap->Height = clip.bottom;
+   Bitmap->Clip = { 0, 0, clip.right, clip.bottom };
+   Bitmap->ByteWidth = Bitmap->LineWidth = Self->Render->BitmapStride;
+   Bitmap->Size = Bitmap->PlaneMod = int(Surface.Bytes);
+   Bitmap->ColourSpace = CS::SRGB;
+   Bitmap->BlendMode = BLM::AUTO;
+   Bitmap->Opacity = 255;
+   Bitmap->Flags &= ~BMF::PREMUL;
+   Bitmap->Data = Surface.Data.get();
+   Bitmap->CreatorMeta = Bitmap->Data;
+   std::memset(Bitmap->Data, 0, Surface.Bytes);
+   return ERR::Okay;
+}
+
+//********************************************************************************************************************
+// Acquires a surface sized for the processing region and binds a cleared RGBA8 bitmap to it.
+
+static ERR acquire_filter_bitmap(extVectorFilter *Self, filter_surface *&Surface, objBitmap *&Bitmap,
+   CSTRING Name = "dummy_fx_bitmap")
+{
+   if (auto error = acquire_filter_surface(Self, Self->Render->BitmapBytes, Surface); error != ERR::Okay) return error;
+   return bind_filter_bitmap(Self, *Surface, Bitmap, Name);
+}
+
+//********************************************************************************************************************
+// As for acquire_filter_bitmap(), but the surface is pushed onto List so that the caller can release it in bulk.
+
+static ERR get_filter_bitmap(extVectorFilter *Self, filter_surface *&List, objBitmap *&Bitmap)
+{
+   filter_surface *surface = nullptr;
+   auto error = acquire_filter_bitmap(Self, surface, Bitmap);
+   if (surface) {
+      surface->Next = List;
+      List = surface;
+   }
+   return error;
+}
+
+//********************************************************************************************************************
+// Computes the stride and total size of a Width x Height surface, rejecting sizes that exceed the surface limit.
+
+static ERR filter_surface_size(int Width, int Height, size_t PixelBytes, size_t &Bytes, int &Stride)
+{
+   if ((Width <= 0) or (Height <= 0)) return ERR::NothingDone;
+
+   if (size_t(Width) > size_t(std::numeric_limits<int>::max()) / PixelBytes) return ERR::OutOfRange;
+
+   const size_t stride = size_t(Width) * PixelBytes;
+   if (size_t(Height) > MAX_FILTER_SURFACE_BYTES / stride) return ERR::AllocMemory;
+
+   Stride = int(stride);
+   Bytes = stride * size_t(Height);
+   return ERR::Okay;
+}
+
+//********************************************************************************************************************
+// Acquires the output surface for a numerical effect.  Every sample is initialised to INVALID_FILTER_SAMPLE so that
+// pixels the effect does not write are treated as invalid by readers.
+
+static ERR acquire_numeric_target(extVectorFilter *Filter, filter_step &Step)
+{
+   const auto &render = *Filter->Render;
+   const auto clip = render.scratch_clip();
+   size_t bytes;
+   int stride;
+
+   const size_t pixel_bytes = filter_components(Step.Format) * sizeof(float);
+   if (auto error = filter_surface_size(clip.width(), clip.height(), pixel_bytes, bytes, stride); error != ERR::Okay) {
+      return error;
+   }
+
+   if (auto error = acquire_filter_surface(Filter, bytes, Step.Surface, true); error != ERR::Okay) return error;
+
+   std::fill_n((float *)Step.Surface->Data.get(), bytes / sizeof(float), INVALID_FILTER_SAMPLE);
+
+   Step.Result = {
+      .Data = Step.Surface->Data.get(),
+      .Width = clip.right, .Height = clip.bottom, .Stride = stride,
+      .OriginX = render.VectorClip.left, .OriginY = render.VectorClip.top,
+      .Valid = clip, .Format = Step.Format
+   };
+
+   return ERR::Okay;
+}
+
+//********************************************************************************************************************
+// Returns the layout and float storage of the active numerical effect's output.  Fails with ERR::NoSupport for
+// effects that produce RGBA8 output.
+
+static ERR get_numeric_target(extFilterEffect *Effect, filter_surface_view &Layout, float *&Data)
+{
+   Layout = {};
+   Data = nullptr;
+   const auto step = active_filter_step(Effect);
+   if (not step) return ERR::InvalidState;
+   if (step->Format IS filter_surface_format::RGBA8) return ERR::NoSupport;
+
+   Layout = step->Result;
+   Data = (float *)step->Surface->Data.get();
+   return ERR::Okay;
+}
+
+//********************************************************************************************************************
+// Consumes one planned use of a standard source, releasing its storage after the last use.
+
+static void consume_filter_source(extVectorFilter *Self, filter_standard_source &Source)
+{
+   if (not --Source.Consumers) {
+      Source.View = {};
+      release_filter_surface(Self, Source.Surface);
+   }
+}
+
+//********************************************************************************************************************
+// Effect-local arrays must initialise every element they read.  They are released along with converted input views
+// after the current effect returns, including when the effect fails.
+
+template<class T>
+static ERR get_filter_scratch(extFilterEffect *Effect, size_t Count, T *&Data)
+{
+   if (not active_filter_step(Effect)) return ERR::InvalidState;
+   if (Count > MAX_FILTER_SURFACE_BYTES / sizeof(T)) return ERR::AllocMemory;
+
+   auto filter = Effect->Filter;
+   filter_surface *surface;
+   if (auto error = acquire_filter_surface(filter, Count * sizeof(T), surface); error != ERR::Okay) return error;
+   auto &working = filter->Render->WorkingSurfaces;
+   surface->Next = working;
+   working = surface;
+   if (not active_filter_step(Effect)) return ERR::InvalidState;
+   Data = (T *)surface->Data.get();
+   return ERR::Okay;
+}
