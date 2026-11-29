@@ -462,6 +462,17 @@ class paving_sampler {
    bool m_polygonal;
    paving_polygon m_tile, m_dot;
    static constexpr double OCTAGON_CUT = 0.29289321881345248;  // 1 / (2 + sqrt(2))
+   static constexpr double OCTAGON_FLAT = 0.5 - OCTAGON_CUT;
+   static constexpr std::array<paving_point, 6> HEXAGON_OUTLINE {{
+      { 0, -0.5 }, { 0.5, -0.25 }, { 0.5, 0.25 }, { 0, 0.5 }, { -0.5, 0.25 }, { -0.5, -0.25 }
+   }};
+   static constexpr std::array<paving_point, 8> OCTAGON_OUTLINE {{
+      { -OCTAGON_FLAT, -0.5 }, { OCTAGON_FLAT, -0.5 }, { 0.5, -OCTAGON_FLAT }, { 0.5, OCTAGON_FLAT },
+      { OCTAGON_FLAT, 0.5 }, { -OCTAGON_FLAT, 0.5 }, { -0.5, OCTAGON_FLAT }, { -0.5, -OCTAGON_FLAT }
+   }};
+   static constexpr std::array<paving_point, 4> DOT_OUTLINE {{
+      { 0, -OCTAGON_CUT }, { OCTAGON_CUT, 0 }, { 0, OCTAGON_CUT }, { -OCTAGON_CUT, 0 }
+   }};
 
    double ashlar_boundary(int64_t X, int64_t Y) const {
       if (m_wrap_x > 0) X = paving_floor_mod(X, m_wrap_x);
@@ -470,23 +481,25 @@ class paving_sampler {
    }
 
    void init_polygons() {
-      constexpr paving_point hexagon[] {
-         { 0, -0.5 }, { 0.5, -0.25 }, { 0.5, 0.25 }, { 0, 0.5 }, { -0.5, 0.25 }, { -0.5, -0.25 }
-      };
-      constexpr double flat = 0.5 - OCTAGON_CUT;
-      constexpr paving_point octagon[] {
-         { -flat, -0.5 }, { flat, -0.5 }, { 0.5, -flat }, { 0.5, flat }, { flat, 0.5 }, { -flat, 0.5 },
-         { -0.5, flat }, { -0.5, -flat }
-      };
-      constexpr paving_point dot[] { { 0, -OCTAGON_CUT }, { OCTAGON_CUT, 0 }, { 0, OCTAGON_CUT }, { -OCTAGON_CUT, 0 } };
-
       if (m_params.Layout IS paving_layout::HEXAGON) {
-         m_tile.init(hexagon, m_length, m_thickness, m_half_joint, m_params.CornerRadius);
+         m_tile.init(HEXAGON_OUTLINE, m_length, m_thickness, m_half_joint, m_params.CornerRadius);
       }
       else {
-         m_tile.init(octagon, m_length, m_thickness, m_half_joint, m_params.CornerRadius);
-         m_dot.init(dot, m_length, m_thickness, m_half_joint, m_params.CornerRadius);
+         m_tile.init(OCTAGON_OUTLINE, m_length, m_thickness, m_half_joint, m_params.CornerRadius);
+         m_dot.init(DOT_OUTLINE, m_length, m_thickness, m_half_joint, m_params.CornerRadius);
       }
+   }
+
+   paving_polygon polygon_for_joint(int Type, double HalfJoint) const {
+      const double half_joint = std::max(HalfJoint, 0.0);
+      if (half_joint IS m_half_joint) return Type ? m_dot : m_tile;
+      paving_polygon poly;
+      if (m_params.Layout IS paving_layout::HEXAGON) {
+         poly.init(HEXAGON_OUTLINE, m_length, m_thickness, half_joint, m_params.CornerRadius);
+      }
+      else if (Type) poly.init(DOT_OUTLINE, m_length, m_thickness, half_joint, m_params.CornerRadius);
+      else poly.init(OCTAGON_OUTLINE, m_length, m_thickness, half_joint, m_params.CornerRadius);
+      return poly;
    }
 
    // Tile centres in lattice coordinates, where the nominal element spans one unit on each axis.
@@ -553,6 +566,56 @@ class paving_sampler {
       return shaped;
    }
 
+   template<class HalfJointFn, class Visitor>
+   double visit_polygon_coverage_mapped(const paving_sample &Sample, double RX, double RY,
+      HalfJointFn HalfJointOf, Visitor Visit) const {
+      const auto local = polygon_local(Sample);
+      const auto owner = polygon_for_joint(Sample.Parity, HalfJointOf(Sample));
+      if (owner.interior(local) >= std::hypot(RX, RY)) {
+         Visit(Sample, 1.0);
+         return 1.0;
+      }
+
+      paving_sample elements[18];
+      double weights[18];
+      int count = 0;
+      double total = 0.0;
+      const int types = (m_params.Layout IS paving_layout::OCTAGON) ? 2 : 1;
+      const auto centre = polygon_centre(Sample.KeyX, Sample.KeyY, Sample.Parity);
+      for (int y=-1; y <= 1; ++y) {
+         for (int x=-1; x <= 1; ++x) {
+            for (int type=0; type < types; ++type) {
+               const auto key_x = Sample.KeyX + x, key_y = Sample.KeyY + y;
+               const auto other = polygon_centre(key_x, key_y, type);
+               const paving_point point { local.X + (centre.X - other.X) * m_length,
+                  local.Y + (centre.Y - other.Y) * m_thickness };
+               const double scale = polygon_scale(type);
+               const double width = m_length * scale, height = m_thickness * scale;
+               if ((std::abs(point.X) >= width * 0.5 + RX) or (std::abs(point.Y) >= height * 0.5 + RY)) continue;
+
+               auto element = Sample;
+               element.KeyX = key_x;
+               element.KeyY = key_y;
+               element.KeyZ = element.Parity = type;
+               const double weight = polygon_for_joint(type, HalfJointOf(element)).coverage(point, RX, RY);
+               if (weight <= 0.0) continue;
+
+               element.U = std::clamp(point.X / width + 0.5, 0.0, 1.0);
+               element.V = std::clamp(point.Y / height + 0.5, 0.0, 1.0);
+               elements[count] = element;
+               weights[count++] = weight;
+               total += weight;
+            }
+         }
+      }
+
+      const double shaped = shape(std::min(total, 1.0));
+      if (total > 0.0) {
+         for (int i=0; i < count; ++i) Visit(elements[i], weights[i] * (shaped / total));
+      }
+      return shaped;
+   }
+
    // Map linear box-filtered coverage through EdgeProfile.
 
    double shape(double Coverage) const {
@@ -561,6 +624,35 @@ class paving_sampler {
 
    double rectangle_radius(double Width) const {
       return std::min(m_corner_radius, std::max(0.0, std::min(Width, m_thickness) * 0.5 - m_half_joint));
+   }
+
+   double rectangle_radius_for(double Width, double HalfJoint) const {
+      return std::min(m_params.CornerRadius, std::max(0.0, std::min(Width, m_thickness) * 0.5 - HalfJoint));
+   }
+
+   double element_coverage_for(double Width, double U, double V, double RU, double RV, double HalfJoint) const {
+      const double half_joint = std::max(HalfJoint, 0.0);
+      if (half_joint >= std::min(Width, m_thickness) * 0.5) return 0.0;
+      auto overlap = [half_joint](double Centre, double Size, double Radius) {
+         const double first = std::max((half_joint - Centre) / Radius, -1.0);
+         const double last = std::min(((Size - Centre) - half_joint) / Radius, 1.0);
+         return std::max(0.0, (last - first) * 0.5);
+      };
+
+      const double box = overlap(U, Width, RU) * overlap(V, m_thickness, RV);
+      const double radius = rectangle_radius_for(Width, half_joint);
+      if ((box <= 0.0) or (radius <= 0.0)) return box;
+      const double ex = std::min(U, Width - U) - half_joint;
+      const double ey = std::min(V, m_thickness - V) - half_joint;
+      if ((ex >= radius) or (ey >= radius)) return box;
+      const double cx = radius - ex;
+      const double cy = radius - ey;
+      const double dist = std::hypot(cx, cy);
+      const double aa_u = RU * 2.0, aa_v = RV * 2.0;
+      const double aa = (dist > 1e-12) ?
+         std::hypot((cx / dist) * aa_u, (cy / dist) * aa_v) : std::min(aa_u, aa_v);
+      const double arc = std::clamp(((radius - dist) / aa) + 0.5, 0.0, 1.0);
+      return std::min(box, arc);
    }
 
    double element_coverage(double Width, double U, double V, double RU, double RV) const {
@@ -755,16 +847,85 @@ public:
       return paving_element_key(m_params.Seed, x, y, Sample.KeyZ);
    }
 
-   paving_variation variation(uint64_t Key) const {
+   // Centre of the element in pattern units, derived directly from its integer keys so every pixel in the element
+   // samples the exact same point.
+
+   paving_point element_centre(const paving_sample &Sample) const {
+      switch (m_params.Layout) {
+         case paving_layout::RUNNING:
+            return {
+               (double(Sample.KeyX) + (double(Sample.KeyY) * m_params.RowOffset) + 0.5) * m_length,
+               (double(Sample.KeyY) + 0.5) * m_thickness
+            };
+
+         case paving_layout::BASKET_WEAVE:
+            if (Sample.Vertical) {
+               return {
+                  (double(Sample.KeyX) * m_length) + ((double(Sample.KeyZ) + 0.5) * m_thickness),
+                  (double(Sample.KeyY) + 0.5) * m_length
+               };
+            }
+            return {
+               (double(Sample.KeyX) + 0.5) * m_length,
+               (double(Sample.KeyY) * m_length) + ((double(Sample.KeyZ) + 0.5) * m_thickness)
+            };
+
+         case paving_layout::HERRINGBONE:
+            if (Sample.Vertical) {
+               return {
+                  (double(Sample.KeyX) + 0.5) * m_thickness,
+                  (double(Sample.KeyY) * m_thickness) + (0.5 * m_length)
+               };
+            }
+            return {
+               (double(Sample.KeyX) * m_thickness) + (0.5 * m_length),
+               (double(Sample.KeyY) + 0.5) * m_thickness
+            };
+
+         case paving_layout::FLEMISH: {
+            const double offset = (Sample.KeyY & 1) ? 0.75 : 0.0;
+            const double start = offset + (double(Sample.KeyX) * 1.5) + (Sample.KeyZ ? 1.0 : 0.0);
+            const double half_w = Sample.KeyZ ? 0.25 : 0.5;
+            return { (start + half_w) * m_length, (double(Sample.KeyY) + 0.5) * m_thickness };
+         }
+
+         case paving_layout::ASHLAR: {
+            const double left = ashlar_boundary(Sample.KeyX, Sample.KeyY);
+            const double right = 1.0 + ashlar_boundary(Sample.KeyX + 1, Sample.KeyY);
+            return {
+               (double(Sample.KeyX) + ((left + right) * 0.5)) * m_length,
+               (double(Sample.KeyY) + 0.5) * m_thickness
+            };
+         }
+
+         case paving_layout::HEXAGON:
+         case paving_layout::OCTAGON: {
+            const auto c = polygon_centre(Sample.KeyX, Sample.KeyY, Sample.Parity);
+            return { c.X * m_length, c.Y * m_thickness };
+         }
+
+         case paving_layout::STACK:
+         case paving_layout::CHECKER:
+         default:
+            return { (double(Sample.KeyX) + 0.5) * m_length, (double(Sample.KeyY) + 0.5) * m_thickness };
+      }
+   }
+
+   paving_variation variation(uint64_t Key, double HueVar, double ChromaVar, double LightVar, double HeightVar) const {
       const double hue_unit = cellular_hash(Key, 1);
       return {
          .Id      = cellular_hash(Key, 0),
-         .Hue     = ((hue_unit * 2.0) - 1.0) * m_params.HueVariation,
-         .Chroma  = ((cellular_hash(Key, 2) * 2.0) - 1.0) * m_params.ChromaVariation,
-         .Light   = ((cellular_hash(Key, 3) * 2.0) - 1.0) * m_params.LightVariation,
-         .Height  = ((cellular_hash(Key, 4) * 2.0) - 1.0) * m_params.HeightVariation,
+         .Hue     = ((hue_unit * 2.0) - 1.0) * HueVar,
+         .Chroma  = ((cellular_hash(Key, 2) * 2.0) - 1.0) * ChromaVar,
+         .Light   = ((cellular_hash(Key, 3) * 2.0) - 1.0) * LightVar,
+         .Height  = ((cellular_hash(Key, 4) * 2.0) - 1.0) * HeightVar,
          .HueUnit = hue_unit
       };
+   }
+
+   paving_variation variation(uint64_t Key) const {
+      return variation(Key, m_params.HueVariation, m_params.ChromaVariation, m_params.LightVariation,
+         m_params.HeightVariation);
    }
 
    // Signed distance from the rounded element edge into the interior; zero or less inside the joint or corner pocket.
@@ -778,6 +939,24 @@ public:
          return radius - std::hypot(radius - ex, radius - ey);
       }
       return std::min(ex, ey);
+   }
+
+   double interior(const paving_sample &Sample, double HalfJoint) const {
+      const double half_joint = std::max(HalfJoint, 0.0);
+      if (m_polygonal) return polygon_for_joint(Sample.Parity, half_joint).interior(polygon_local(Sample));
+      const double min_half = std::min(Sample.Width, m_thickness) * 0.5;
+      if (half_joint >= min_half) return -1.0;
+      const double ex = std::min(Sample.LX, Sample.Width - Sample.LX) - half_joint;
+      const double ey = std::min(Sample.LY, m_thickness - Sample.LY) - half_joint;
+      const double radius = rectangle_radius_for(Sample.Width, half_joint);
+      if ((radius > 0.0) and (ex < radius) and (ey < radius)) {
+         return radius - std::hypot(radius - ex, radius - ey);
+      }
+      return std::min(ex, ey);
+   }
+
+   std::pair<double, double> mapped_coverage_radius() const {
+      return { std::min(m_aa_x, m_min_size) * 0.5, std::min(m_aa_y, m_min_size) * 0.5 };
    }
 
    // Limit the footprint to one shortest element dimension per axis.  Every rectangle it overlaps then
@@ -872,6 +1051,71 @@ public:
       return coverage;
    }
 
+   template<class HalfJointFn, class Visitor>
+   double visit_coverage_mapped(const paving_sample &Sample, double MinJointWidth, double MaxJointWidth,
+      HalfJointFn HalfJointOf, Visitor Visit) const {
+      if ((MaxJointWidth <= 0.0) and (m_params.CornerRadius <= 0.0)) {
+         Visit(Sample, 1.0);
+         return 1.0;
+      }
+
+      const auto [rx, ry] = mapped_coverage_radius();
+      if (m_polygonal) return visit_polygon_coverage_mapped(Sample, rx, ry, HalfJointOf, Visit);
+
+      const double sample_hj = std::max(HalfJointOf(Sample), 0.0);
+      const double dx = std::min(Sample.LX, Sample.Width - Sample.LX);
+      const double dy = std::min(Sample.LY, m_thickness - Sample.LY);
+      const double ru = Sample.Vertical ? ry : rx;
+      const double rv = Sample.Vertical ? rx : ry;
+      const double radius = rectangle_radius_for(Sample.Width, sample_hj);
+
+      if ((sample_hj < std::min(Sample.Width, m_thickness) * 0.5) and
+          (dx - sample_hj >= ru) and (dy - sample_hj >= rv) and
+          ((radius <= 0.0) or (dx - sample_hj - ru >= radius) or (dy - sample_hj - rv >= radius))) {
+         Visit(Sample, 1.0);
+         return 1.0;
+      }
+
+      if (((dx >= ru) and (dy >= rv)) or ((MinJointWidth > 0.0) and (MinJointWidth >= std::max(rx * 2.0, ry * 2.0)))) {
+         const double coverage = shape(element_coverage_for(Sample.Width, Sample.LX, Sample.LY, ru, rv, sample_hj));
+         if (coverage > 0.0) Visit(Sample, coverage);
+         return coverage;
+      }
+
+      paving_sample seen[4];
+      paving_sample found[4];
+      double weights[4];
+      int count = 0, contributors = 0;
+      double coverage = 0.0;
+      for (double y : { -ry, ry }) {
+         for (double x : { -rx, rx }) {
+            auto element = locate(Sample.QX + x, Sample.QY + y);
+            auto same = [&](const paving_sample &Other) {
+               return (Other.KeyX IS element.KeyX) and (Other.KeyY IS element.KeyY) and
+                  (Other.KeyZ IS element.KeyZ);
+            };
+            if (std::any_of(seen, seen + count, same)) continue;
+            seen[count++] = element;
+
+            const double u = element.LX - (element.Vertical ? y : x);
+            const double v = element.LY - (element.Vertical ? x : y);
+            const double weight = element_coverage_for(element.Width, u, v,
+               element.Vertical ? ry : rx, element.Vertical ? rx : ry, HalfJointOf(element));
+            if (weight <= 0.0) continue;
+            element.U = std::clamp(u / element.Width, 0.0, 1.0);
+            element.V = std::clamp(v / m_thickness, 0.0, 1.0);
+            found[contributors] = element;
+            weights[contributors++] = weight;
+            coverage += weight;
+         }
+      }
+
+      const double shaped = shape(std::min(coverage, 1.0));
+      const double scale = (m_shaped_edge and (coverage > 0.0)) ? shaped / coverage : 1.0;
+      for (int i=0; i < contributors; i++) Visit(found[i], weights[i] * scale);
+      return shaped;
+   }
+
    double coverage(const paving_sample &Sample) const {
       return visit_coverage(Sample, [](const paving_sample &, double) {});
    }
@@ -887,6 +1131,16 @@ public:
       return std::lerp(m_params.JointHeightValue, element, t);
    }
 
+   double height_mapped(const paving_sample &Sample, double HalfJoint, double BevelWidth, double ElementHeight,
+      double JointHeight, double HeightOffset) const {
+      const double s = interior(Sample, HalfJoint);
+      if (s <= 0) return JointHeight;
+      const double element = ElementHeight + HeightOffset;
+      if (BevelWidth <= 0) return element;
+      const double t = paving_ease(m_params.BevelProfile, std::min(s / BevelWidth, 1.0));
+      return std::lerp(JointHeight, element, t);
+   }
+
    // Discrete element ID: the element hash inside elements, zero in joints.
 
    double id(const paving_sample &Sample, double ElementId) const {
@@ -895,5 +1149,9 @@ public:
          return 0.0;
       }
       return (interior(Sample) >= 0) ? ElementId : 0.0;
+   }
+
+   double id_mapped(const paving_sample &Sample, double ElementId, double HalfJoint) const {
+      return (interior(Sample, HalfJoint) >= 0.0) ? ElementId : 0.0;
    }
 };

@@ -18,6 +18,7 @@
 </pre>
 <p>Filter pipelines are constructed from effects based on the <class name="FilterEffect">FilterEffect</class> class, such as <class name="CompositeFX">CompositeFX</class> and <class name="FloodFX">FloodFX</class>. Construct a new pipeline by creating effect objects and placing them under the ownership of the VectorFilter that will be supporting them.  The VectorFilter will detect the filter objects and they will be processed in the order in which they are added.  It is most optimal to create each pipeline in advance, and a new VectorFilter object should be created for each pipeline as necessary.</p>
 <p>Each reference must name an earlier effect owned by the same filter.  Before drawing the pipeline, the renderer validates the inputs and effect order.  If validation fails, it logs the affected effect and omits the filter's output.  The last effect supplies the rendered result.  Use <class name="MergeFX">MergeFX</class> to combine multiple branches.</p>
+<p>For effects that support parameter maps, use <code>SetKey</code> with <code>effect.parameter</code>.  Identify the effect by its unique object name or by its numeric object ID prefixed with <code>#</code>. <code>GetKey</code> returns the canonical binding.  Pass an empty key to list configured bindings by effect ID.</p>
 <p>The filter's output is composited into the target with the blend mode resolved for the client vector, as described for <class name="Vector" field="ColourSpace">Vector.ColourSpace</class>, and the filter's <fl>Opacity</fl> is applied at the same time.  The filter's own <fl>ColourSpace</fl> governs effect processing only and does not affect how the output is composited.</p>
 <p>Effects can read content that lies beyond the edges of the page, within the filter region, so a filtered vector that touches or crosses a page edge is processed as if the page were larger.  Samples outside of the filter region are transparent black.  The output is clipped to the page and any clipping imposed by container viewports.</p>
 <p>If the processing region or the pipeline exceeds an internal resource limit, the renderer logs the failure and omits the filter output.  Processing margins are preserved for successful renders.</p>
@@ -34,6 +35,56 @@
       <comment>Removes all filter effects and releases their working storage.</comment>
       <prototype>ERR acClear(*Object)</prototype>
       <tiriPrototype>err = Object.acClear()</tiriPrototype>
+    </action>
+
+    <action>
+      <name>GetKey</name>
+      <comment>Read the parameter maps bound to the filter's effects.</comment>
+      <prototype>ERR acGetKey(*Object, std::string_view Key, std::string &amp;Value)</prototype>
+      <tiriPrototype>err, str = Object.acGetKey(Key:str)</tiriPrototype>
+      <input>
+        <param type="STRVIEW" name="Key">The name of a key value.</param>
+        <param type="STRING" name="Value">Pointer to a buffer space large enough to hold the retrieved value.</param>
+      </input>
+      <description>
+<p>GetKey reports parameter maps on behalf of the filter's effects, so that a binding can be read without first acquiring the effect.  The Key takes the form <code>effect.parameter</code>, where the effect is identified by its unique object name or by its numeric object ID prefixed with <code>#</code>, e.g. <code>bricks.JointWidth</code> or <code>#4021.jointWidth</code>.  The Key is split at its last full stop, so effect names that contain a full stop are permitted.  Effect names and parameter names are case-insensitive.</p>
+<p>The binding is returned in the canonical form described for <class name="FilterEffect" method="GetKey">FilterEffect.GetKey()</class>, e.g. <code>in=SourceGraphic min=2 max=12</code>.</p>
+<p>Pass an empty Key to retrieve a comma-separated list of every binding in the filter, e.g. <code>#4021.JointWidth,#4021.HueVariation,#4025.Jitter</code>.  Each entry names the effect by object ID and the parameter by field name, and can be used as a Key.  The list is empty if no parameters are bound.</p>
+      </description>
+      <result>
+        <error code="Okay">Operation successful.</error>
+        <error code="Search">No effect matches the reference, or the named parameter has no binding.</error>
+        <error code="NoSupport">The effect does not support a parameter map for the named parameter.</error>
+        <error code="NullArgs">The Key has no full stop, or the effect or parameter part is empty.</error>
+        <error code="InvalidValue">The effect name is ambiguous, or the object ID does not refer to an effect of this filter.</error>
+      </result>
+    </action>
+
+    <action>
+      <name>SetKey</name>
+      <comment>Bind a parameter map to a parameter of one of the filter's effects, or remove an existing binding.</comment>
+      <prototype>ERR acSetKey(*Object, std::string_view Key, std::string_view Value)</prototype>
+      <tiriPrototype>err = Object.acSetKey(Key:str, Value:str)</tiriPrototype>
+      <input>
+        <param type="STRVIEW" name="Key">The name of the target key.</param>
+        <param type="STRVIEW" name="Value">The string value to associate with Key.</param>
+      </input>
+      <description>
+<p>SetKey configures parameter maps on behalf of the filter's effects, which is convenient when the effects are identified by name.  The Key takes the form <code>effect.parameter</code>, where the effect is identified by its unique object name or by its numeric object ID prefixed with <code>#</code>, e.g. <code>bricks.JointWidth</code> or <code>#4021.jointWidth</code>.  The Key is split at its last full stop, so effect names that contain a full stop are permitted.  Effect names and parameter names are case-insensitive.</p>
+<p>The Value and the behaviour of the binding are identical to <class name="FilterEffect" method="SetKey">FilterEffect.SetKey()</class>, which describes the settings in full.  For example, the following binds the joint width of a paving effect to the red channel of an earlier effect:</p>
+<pre>filter.acSetKey('bricks.JointWidth', 'in=noise min=1 max=6 channel=red')</pre>
+<p>Pass an empty Value or <code>none</code> to remove the binding.  Use <action>GetKey</action> to read a binding back in canonical form.</p>
+      </description>
+      <result>
+        <error code="Okay">Operation successful.</error>
+        <error code="InUse">The filter is currently rendering.</error>
+        <error code="Search">No effect matches the reference, or the &lt;code&gt;in&lt;/code&gt; setting names an unknown effect.</error>
+        <error code="NoSupport">The effect does not support a parameter map for the named parameter.</error>
+        <error code="OutOfRange">An endpoint lies outside the parameter's permitted range.</error>
+        <error code="Syntax">The Value is malformed.</error>
+        <error code="NullArgs">The Key has no full stop, or the effect or parameter part is empty.</error>
+        <error code="InvalidValue">The effect reference is ambiguous or not an effect of this filter, or the Value is invalid.</error>
+      </result>
     </action>
 
   </actions>
@@ -73,7 +124,7 @@
       <access read="G">Get</access>
       <type>STRING</type>
       <description>
-<p>The fragment contains complete elements in pipeline order, including primitive bounds, input references and any required Kōtuku extensions.  Embed it in an SVG filter element with the required Kōtuku and XLink namespace declarations.  Result names are derived from the authored pipeline order and are local to this fragment.</p>
+<p>The fragment contains complete elements in pipeline order, including primitive bounds, input references and any required Kōtuku extensions.  Embed it in an SVG filter element with the required Kōtuku and XLink namespace declarations.  Result names are derived from the authored pipeline order and are local to this fragment. Parameter maps are included as <code>xvg:param</code> children, with the same result names used for their sources.</p>
 <p>An unsupported effect or resource returns <code>ERR::NoSupport</code>.  File-backed resources must have a document-relative reference.  A vector source must be a named definition in the filter's scene.  A broken input binding returns an error.  An empty filter produces an empty fragment.</p>
       </description>
       <tags>caller-owns-result</tags>

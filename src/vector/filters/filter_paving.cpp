@@ -53,14 +53,13 @@ pattern cannot be rotated (`Angle` must be a multiple of 360), a periodic `RUNNI
 `PeriodY * RowOffset` to be an integer, and periodic `CHECKER` and `BASKET_WEAVE` layouts require even non-zero periods.
 
 SVG documents can use the effect with the `xvg:fePaving` element.  Refer to the @SVG class for its attributes.
+#JointWidth, #BevelWidth, #ElementHeightValue, #JointHeightValue, #HueVariation, #ChromaVariation, #LightVariation and
+#HeightVariation can also be varied per element through parameter maps configured with @FilterEffect.SetKey() or
+`xvg:param` child elements.
 
 -END-
 
-TODO: Support ParameterMaps (a filter input that varies a field per sample) for JointWidth, BevelWidth,
-ElementHeightValue, JointHeightValue, HueVariation, ChromaVariation, LightVariation and HeightVariation, once a
-binding facility shared by the filter classes has been designed.
-
-Mortar recession noise and per-element random UV offset/flip for `ElementMap` in `LOCAL` mode.
+TODO: Mortar recession noise and per-element random UV offset/flip for `ElementMap` in `LOCAL` mode.
 
 Custom piecewise-linear `BevelProfile` curves once a shared filter `Profile` type is introduced.
 
@@ -68,6 +67,38 @@ Custom piecewise-linear `BevelProfile` curves once a shared filter `Profile` typ
 
 #include "paving_pattern.h"
 #include "filter_colour_ramp.h"
+
+enum paving_param : uint16_t {
+   PAVING_PARAM_JOINT_WIDTH,
+   PAVING_PARAM_BEVEL_WIDTH,
+   PAVING_PARAM_ELEMENT_HEIGHT,
+   PAVING_PARAM_JOINT_HEIGHT,
+   PAVING_PARAM_HUE_VARIATION,
+   PAVING_PARAM_CHROMA_VARIATION,
+   PAVING_PARAM_LIGHT_VARIATION,
+   PAVING_PARAM_HEIGHT_VARIATION
+};
+
+static constexpr std::array glPavingParams {
+   filter_param_desc { "JointWidth", "jointWidth", PAVING_PARAM_JOINT_WIDTH,
+      filter_param_kind::UNIT, filter_param_cadence::POINT, 0.0, std::numeric_limits<double>::infinity(), FEM::CLAMP },
+   filter_param_desc { "BevelWidth", "bevelWidth", PAVING_PARAM_BEVEL_WIDTH,
+      filter_param_kind::UNIT, filter_param_cadence::POINT, 0.0, std::numeric_limits<double>::infinity(), FEM::CLAMP },
+   filter_param_desc { "ElementHeightValue", "elementHeight", PAVING_PARAM_ELEMENT_HEIGHT,
+      filter_param_kind::DOUBLE, filter_param_cadence::POINT,
+      -std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity(), FEM::CLAMP },
+   filter_param_desc { "JointHeightValue", "jointHeight", PAVING_PARAM_JOINT_HEIGHT,
+      filter_param_kind::DOUBLE, filter_param_cadence::POINT,
+      -std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity(), FEM::CLAMP },
+   filter_param_desc { "HueVariation", "hueVariation", PAVING_PARAM_HUE_VARIATION,
+      filter_param_kind::DOUBLE, filter_param_cadence::POINT, 0.0, 180.0, FEM::CLAMP },
+   filter_param_desc { "ChromaVariation", "chromaVariation", PAVING_PARAM_CHROMA_VARIATION,
+      filter_param_kind::DOUBLE, filter_param_cadence::POINT, 0.0, 0.4, FEM::CLAMP },
+   filter_param_desc { "LightVariation", "lightVariation", PAVING_PARAM_LIGHT_VARIATION,
+      filter_param_kind::DOUBLE, filter_param_cadence::POINT, 0.0, 1.0, FEM::CLAMP },
+   filter_param_desc { "HeightVariation", "heightVariation", PAVING_PARAM_HEIGHT_VARIATION,
+      filter_param_kind::DOUBLE, filter_param_cadence::POINT, 0.0, 100.0, FEM::CLAMP }
+};
 
 constexpr FRGB DEFAULT_ELEMENT_COLOUR   = { 168.0f / 255.0f, 155.0f / 255.0f, 140.0f / 255.0f, 1.0f };
 constexpr FRGB DEFAULT_JOINT_COLOUR     = { 69.0f / 255.0f,  65.0f / 255.0f,  60.0f / 255.0f,  1.0f };
@@ -120,7 +151,9 @@ class extPavingFX : public extFilterEffect {
    }};
    filter_named_input &ElementMap = MapInputs[0];
    filter_named_input &JointMap   = MapInputs[1];
-   filter_effect_extension Extension = { std::span(MapInputs), filter_surface_format::RGBA8, &slot_active };
+   filter_effect_extension Extension = {
+      std::span(MapInputs), filter_surface_format::RGBA8, &slot_active, glPavingParams
+   };
 
    static bool slot_active(const extFilterEffect *Effect, size_t Slot) {
       return ((const extPavingFX *)Effect)->Mode IS LMD::COLOUR;
@@ -383,9 +416,13 @@ static ERR PAVINGFX_Draw(extPavingFX *Self, struct acDraw *Args)
    }
 
    if (scalar and (Self->Mode IS LMD::HEIGHT)) {
+      double elem_min, elem_max, joint_min, joint_max, var_min, var_max;
+      param_range_bounds(Self, PAVING_PARAM_ELEMENT_HEIGHT, Self->ElementHeightValue, elem_min, elem_max);
+      param_range_bounds(Self, PAVING_PARAM_JOINT_HEIGHT, Self->JointHeightValue, joint_min, joint_max);
+      param_range_bounds(Self, PAVING_PARAM_HEIGHT_VARIATION, Self->HeightVariation, var_min, var_max);
       constexpr double limit = std::numeric_limits<float>::max();
-      if ((std::abs(Self->JointHeightValue) > limit) or
-          (std::abs(Self->ElementHeightValue) > limit - Self->HeightVariation)) return ERR::OutOfRange;
+      if ((std::max(std::abs(joint_min), std::abs(joint_max)) > limit) or
+          (std::max(std::abs(elem_min), std::abs(elem_max)) > limit - var_max)) return ERR::OutOfRange;
    }
 
    const auto &render = *Self->Filter->Render;
@@ -481,6 +518,14 @@ static ERR PAVINGFX_Draw(extPavingFX *Self, struct acDraw *Args)
    if (angle != 0.0) pattern.rotate(-angle * agg::pi / 180.0);
    if (not finite_transform(pattern)) return ERR::InvalidValue;
 
+   agg::trans_affine pattern_to_scene;
+   if (angle != 0.0) pattern_to_scene.rotate(angle * agg::pi / 180.0);
+   pattern_to_scene.translate(orig_x, orig_y);
+   pattern_to_scene.scale(unit_width, unit_height);
+   pattern_to_scene.translate(unit_ox, unit_oy);
+   pattern_to_scene *= render.ToScene;
+   if (not finite_transform(pattern_to_scene)) return ERR::InvalidValue;
+
    // Compute directional 1-pixel anti-aliasing footprints from the combined pixel-to-pattern Jacobian.  The sampler
    // widens them to EdgeSoftness when that is larger.
 
@@ -492,6 +537,31 @@ static ERR PAVINGFX_Draw(extPavingFX *Self, struct acDraw *Args)
 
    const paving_sampler sampler(params, aa_x, aa_y);
 
+   const bool mapped = has_param_maps(Self);
+   filter_param_sampler joint_w_map, bevel_w_map, elem_h_map, joint_h_map;
+   filter_param_sampler hue_var_map, chroma_var_map, light_var_map, height_var_map;
+   double min_joint_w = joint_w, max_joint_w = joint_w;
+   if (mapped) {
+      if (auto error = prepare_param_sampler(Self, PAVING_PARAM_JOINT_WIDTH, joint_w, joint_w_map, diagonal);
+          error != ERR::Okay) return error;
+      if (auto error = prepare_param_sampler(Self, PAVING_PARAM_BEVEL_WIDTH, bevel_w, bevel_w_map, diagonal);
+          error != ERR::Okay) return error;
+      if (auto error = prepare_param_sampler(Self, PAVING_PARAM_ELEMENT_HEIGHT, Self->ElementHeightValue, elem_h_map);
+          error != ERR::Okay) return error;
+      if (auto error = prepare_param_sampler(Self, PAVING_PARAM_JOINT_HEIGHT, Self->JointHeightValue, joint_h_map);
+          error != ERR::Okay) return error;
+      if (auto error = prepare_param_sampler(Self, PAVING_PARAM_HUE_VARIATION, Self->HueVariation, hue_var_map);
+          error != ERR::Okay) return error;
+      if (auto error = prepare_param_sampler(Self, PAVING_PARAM_CHROMA_VARIATION, Self->ChromaVariation,
+          chroma_var_map); error != ERR::Okay) return error;
+      if (auto error = prepare_param_sampler(Self, PAVING_PARAM_LIGHT_VARIATION, Self->LightVariation, light_var_map);
+          error != ERR::Okay) return error;
+      if (auto error = prepare_param_sampler(Self, PAVING_PARAM_HEIGHT_VARIATION, Self->HeightVariation,
+          height_var_map); error != ERR::Okay) return error;
+      param_range_bounds(Self, PAVING_PARAM_JOINT_WIDTH, joint_w, min_joint_w, max_joint_w, diagonal);
+      Self->Dirty = true;
+   }
+
    double min_qx = DBL_MAX, min_qy = DBL_MAX, max_qx = -DBL_MAX, max_qy = -DBL_MAX;
    for (auto [x, y] : { std::pair(samples.left, samples.top), std::pair(samples.right, samples.top),
          std::pair(samples.left, samples.bottom), std::pair(samples.right, samples.bottom) }) {
@@ -502,7 +572,7 @@ static ERR PAVINGFX_Draw(extPavingFX *Self, struct acDraw *Args)
       max_qy = std::max(max_qy, y);
    }
    if ((Self->Mode IS LMD::COLOUR) or (Self->Mode IS LMD::MASK)) {
-      const auto [rx, ry] = sampler.coverage_radius();
+      const auto [rx, ry] = joint_w_map.Bound ? sampler.mapped_coverage_radius() : sampler.coverage_radius();
       min_qx -= rx;
       max_qx += rx;
       min_qy -= ry;
@@ -525,7 +595,7 @@ static ERR PAVINGFX_Draw(extPavingFX *Self, struct acDraw *Args)
    }
 
    objBitmap *dest_bitmap = Self->Target;
-   const bool use_cache = (not scalar) and (not has_upstream);
+   const bool use_cache = (not scalar) and (not has_upstream) and (not mapped);
 
    if (use_cache) {
       if (not Self->Bitmap) {
@@ -562,6 +632,9 @@ static ERR PAVINGFX_Draw(extPavingFX *Self, struct acDraw *Args)
    const bool local_fill = Self->FillMode IS LFM::LOCAL;
    const VSM resample = Self->ResampleMethod;
    const LMD mode = Self->Mode;
+   const bool any_colour_var_mapped = hue_var_map.Bound or chroma_var_map.Bound or light_var_map.Bound;
+   const bool any_height_mapped = joint_w_map.Bound or bevel_w_map.Bound or elem_h_map.Bound or
+      joint_h_map.Bound or height_var_map.Bound;
 
    const paving_rgba elem_solid  = paving_working_colour(Self->ElementColour, linear_rgb);
    const paving_rgba alt_solid   = paving_working_colour(Self->AlternateColour, linear_rgb);
@@ -578,18 +651,53 @@ static ERR PAVINGFX_Draw(extPavingFX *Self, struct acDraw *Args)
    BS::thread_pool pool(thread_count);
 
    for (int i=0; i < thread_count; i++) {
-      pool.detach_task([=, &sampler, &elem_map, &joint_map,
+      pool.detach_task([=, &sampler, &elem_map, &joint_map, &joint_w_map, &bevel_w_map, &elem_h_map, &joint_h_map,
+         &hue_var_map, &chroma_var_map, &light_var_map, &height_var_map,
          start = (height * i) / thread_count, end = (height * (i + 1)) / thread_count]() {
+
+         auto element_scene_centre = [&](const paving_sample &Element) -> std::pair<double, double> {
+            auto c = sampler.element_centre(Element);
+            pattern_to_scene.transform(&c.X, &c.Y);
+            return { c.X, c.Y };
+         };
+
+         auto half_joint_of = [&](const paving_sample &Element) -> double {
+            if (not joint_w_map.Bound) return joint_w * 0.5;
+            const auto [sx, sy] = element_scene_centre(Element);
+            return std::max(joint_w_map.sample_point(sx, sy), 0.0) * 0.5;
+         };
 
          auto eval_scalar = [&](const paving_sample &Sample) -> double {
             switch (mode) {
                case LMD::HEIGHT: {
+                  if (any_height_mapped) {
+                     const auto [sx, sy] = element_scene_centre(Sample);
+                     const double hj = joint_w_map.Bound ? std::max(joint_w_map.sample_point(sx, sy), 0.0) * 0.5 :
+                        joint_w * 0.5;
+                     const double bw = bevel_w_map.Bound ? std::max(bevel_w_map.sample_point(sx, sy), 0.0) : bevel_w;
+                     const double eh = elem_h_map.Bound ? elem_h_map.sample_point(sx, sy) : params.ElementHeightValue;
+                     const double jh = joint_h_map.Bound ? joint_h_map.sample_point(sx, sy) : params.JointHeightValue;
+                     const double hv = height_var_map.Bound ?
+                        height_var_map.sample_point(sx, sy) : params.HeightVariation;
+                     const double dz = (hv != 0.0) ?
+                        sampler.variation(sampler.element_key(Sample), 0.0, 0.0, 0.0, hv).Height : 0.0;
+                     return sampler.height_mapped(Sample, hj, bw, eh, jh, dz);
+                  }
                   const double dz = height_varied ? sampler.variation(sampler.element_key(Sample)).Height : 0.0;
                   return sampler.height(Sample, dz);
                }
                case LMD::MASK:
+                  if (joint_w_map.Bound) {
+                     return sampler.visit_coverage_mapped(Sample, min_joint_w, max_joint_w, half_joint_of,
+                        [](const paving_sample &, double) {});
+                  }
                   return sampler.coverage(Sample);
                case LMD::ID:
+                  if (joint_w_map.Bound) {
+                     const double hj = half_joint_of(Sample);
+                     return (sampler.interior(Sample, hj) >= 0.0) ?
+                        sampler.id_mapped(Sample, cellular_hash(sampler.element_key(Sample), 0), hj) : 0.0;
+                  }
                   return (sampler.interior(Sample) >= 0.0) ?
                      sampler.id(Sample, cellular_hash(sampler.element_key(Sample), 0)) : 0.0;
                default:
@@ -646,29 +754,47 @@ static ERR PAVINGFX_Draw(extPavingFX *Self, struct acDraw *Args)
          }
 
          auto eval_element = [&](const paving_sample &Sample, int X, int Y) -> paving_rgba {
+            double hv = params.HueVariation, cv = params.ChromaVariation, lv = params.LightVariation;
+            bool elem_varied = varied;
+            bool elem_hue_varied = hue_varied;
+            if (any_colour_var_mapped) {
+               const auto [sx, sy] = element_scene_centre(Sample);
+               hv = hue_var_map.sample_point(sx, sy);
+               cv = chroma_var_map.sample_point(sx, sy);
+               lv = light_var_map.sample_point(sx, sy);
+               elem_varied = (hv != 0.0) or (cv != 0.0) or (lv != 0.0);
+               elem_hue_varied = hv != 0.0;
+            }
+
             if (elem_map.Bound) {
                uint8_t bytes[4];
                const bool opaque = local_fill ?
                   elem_map.read_local_bytes(Sample.U, Sample.V, resample, bytes) :
                   elem_map.read_continuous_bytes(X, Y, bytes);
                if (not opaque) return { 0.0, 0.0, 0.0, 0.0 };
-               if (not varied) return elem_map.decode_working(bytes);
+               if (not elem_varied) return elem_map.decode_working(bytes);
 
-               const auto var = sampler.variation(sampler.element_key(Sample));
+               const auto var = any_colour_var_mapped ?
+                  sampler.variation(sampler.element_key(Sample), hv, cv, lv, 0.0) :
+                  sampler.variation(sampler.element_key(Sample));
                const auto base_lch = paving_lch_from_linear(elem_map.ToLinear[bytes[elem_map.R]],
                   elem_map.ToLinear[bytes[elem_map.G]], elem_map.ToLinear[bytes[elem_map.B]]);
-               const auto lin = paving_adjust_oklch(base_lch, var.Light, var.Chroma, var.Hue, var.HueUnit, hue_varied);
+               const auto lin = paving_adjust_oklch(base_lch, var.Light, var.Chroma, var.Hue, var.HueUnit,
+                  elem_hue_varied);
                const double alpha = double(bytes[elem_map.A]) * (1.0 / 255.0);
                if (linear_rgb) return { lin.r, lin.g, lin.b, alpha };
                return { paving_linear_to_srgb(lin.r), paving_linear_to_srgb(lin.g),
                   paving_linear_to_srgb(lin.b), alpha };
             }
 
-            if (not varied) return Sample.Parity ? alt_solid : elem_solid;
+            if (not elem_varied) return Sample.Parity ? alt_solid : elem_solid;
 
-            const auto var = sampler.variation(sampler.element_key(Sample));
+            const auto var = any_colour_var_mapped ?
+               sampler.variation(sampler.element_key(Sample), hv, cv, lv, 0.0) :
+               sampler.variation(sampler.element_key(Sample));
             const auto &base_lch = Sample.Parity ? alt_lch : elem_lch;
-            const auto lin = paving_adjust_oklch(base_lch, var.Light, var.Chroma, var.Hue, var.HueUnit, hue_varied);
+            const auto lin = paving_adjust_oklch(base_lch, var.Light, var.Chroma, var.Hue, var.HueUnit,
+               elem_hue_varied);
             const double alpha = Sample.Parity ? alt_solid.a : elem_solid.a;
             if (linear_rgb) return { lin.r, lin.g, lin.b, alpha };
             return { paving_linear_to_srgb(lin.r), paving_linear_to_srgb(lin.g),
@@ -702,14 +828,18 @@ static ERR PAVINGFX_Draw(extPavingFX *Self, struct acDraw *Args)
                };
 
                bool full_element = false;
-               const double coverage = sampler.visit_coverage(sample, [&](const paving_sample &Element, double Weight) {
+               auto visit_colour = [&](const paving_sample &Element, double Weight) {
                   const auto colour = eval_element(Element, x, y);
                   if (Weight IS 1.0) {
                      out = colour;
                      full_element = true;
                   }
                   else accumulate(colour, Weight);
-               });
+               };
+
+               const double coverage = joint_w_map.Bound ?
+                  sampler.visit_coverage_mapped(sample, min_joint_w, max_joint_w, half_joint_of, visit_colour) :
+                  sampler.visit_coverage(sample, visit_colour);
 
                if (coverage <= 0.0) out = eval_joint(x, y);
                else if (not full_element) {

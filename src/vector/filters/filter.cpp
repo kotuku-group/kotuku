@@ -24,6 +24,10 @@ Each reference must name an earlier effect owned by the same filter.  Before dra
 validates the inputs and effect order.  If validation fails, it logs the affected effect and omits the filter's
 output.  The last effect supplies the rendered result.  Use @MergeFX to combine multiple branches.
 
+For effects that support parameter maps, use <code>SetKey</code> with <code>effect.parameter</code>.  Identify the
+effect by its unique object name or by its numeric object ID prefixed with <code>#</code>.
+<code>GetKey</code> returns the canonical binding.  Pass an empty key to list configured bindings by effect ID.
+
 The filter's output is composited into the target with the blend mode resolved for the client vector, as described
 for @Vector.ColourSpace, and the filter's #Opacity is applied at the same time.  The filter's own #ColourSpace
 governs effect processing only and does not affect how the output is composited.
@@ -84,14 +88,24 @@ struct filter_surface {
 //********************************************************************************************************************
 // Enumerations that describe how effects consume their inputs.
 
-enum class filter_input_role { INPUT, MIX, MERGE, NAMED };
+enum class filter_input_role { INPUT, MIX, MERGE, NAMED, PARAMETER };
 enum class filter_inputs { GENERATOR, SINGLE, DUAL, MERGE };
 enum class filter_input_kind { IMAGE, SCALAR_MAP, VECTOR_MAP };
 enum class filter_access { POINTWISE, BOUNDED, FULL_INPUT };
 enum class filter_map_channel { RED, GREEN, BLUE, ALPHA, LUMINANCE };
-enum class filter_map_transfer { STORED, LINEAR };
 enum class filter_bitmap_conversion { NONE, UNIT_CHANNELS };
 using filter_map_value = std::array<float, 2>;
+
+static filter_map_channel map_channel(MCH Channel)
+{
+   switch (Channel) {
+      case MCH::GREEN:     return filter_map_channel::GREEN;
+      case MCH::BLUE:      return filter_map_channel::BLUE;
+      case MCH::ALPHA:     return filter_map_channel::ALPHA;
+      case MCH::LUMINANCE: return filter_map_channel::LUMINANCE;
+      default:             return filter_map_channel::RED;
+   }
+}
 
 static_assert((sizeof(float) IS 4) and std::numeric_limits<float>::is_iec559);
 constexpr float INVALID_FILTER_SAMPLE = std::numeric_limits<float>::quiet_NaN();
@@ -130,17 +144,17 @@ struct filter_operation {
 struct filter_input_contract {
    filter_input_kind Kind = filter_input_kind::IMAGE; // An RGBA8 image, or a scalar or vector map
    bool ContributesRegion = true; // If true, the input is considered when defaulting the primitive subregion
-   bool Optional = false; // An image binding can be unset if the consumer supplies its own fallback
+   bool Optional = false;         // An image binding can be unset if the consumer supplies its own fallback
    // RGBA8 channels that supply the map's X and Y components.  YChannel applies to vector maps only.
    filter_map_channel XChannel = filter_map_channel::ALPHA, YChannel = filter_map_channel::ALPHA;
    filter_map_transfer Transfer = filter_map_transfer::STORED; // LINEAR decodes sRGB colour channels before use
-   filter_map_value Fallback = {}; // Map value for an unset input and for invalid or out-of-bounds samples
+   filter_map_value Fallback = {};     // Map value for an unset input and for invalid or out-of-bounds samples
    filter_interpolation Interpolation = filter_interpolation::NEAREST; // Map sampling between pixel centres
-   FEM Edge = FEM::TRANSPARENT; // Edge mode for map samples outside of the producer's valid region
-   filter_sampling Sampling = {}; // Reach of the input, added to the pipeline's processing margin
+   FEM Edge = FEM::TRANSPARENT;        // Edge mode for map samples outside of the producer's valid region
+   filter_sampling Sampling = {};      // Reach of the input, added to the pipeline's processing margin
    filter_bitmap_conversion BitmapConversion = filter_bitmap_conversion::NONE; // Numerical-to-RGBA8 adapter for images
-   bool TransparentFallback = false; // Colour channels of RGBA8 map pixels with zero alpha read as the Fallback
-   bool NativeOnly = false; // A numerical input requires a native producer rather than RGBA8 map channels
+   bool TransparentFallback = false;    // Colour channels of RGBA8 map pixels with zero alpha read as the Fallback
+   bool NativeOnly = false;             // A numerical input requires a native producer rather than RGBA8 map channels
    bool ValidateProducerFormat = false; // Check the producer format before assigning a reference.
    // Any output pixel can read any pixel of the producer's subregion, which is then always processed in full.
    bool WholeProducer = false;
@@ -158,8 +172,23 @@ struct filter_named_input {
 };
 
 //********************************************************************************************************************
-// Optional extension for effects that declare named inputs or produce numerical output.  Slot names, contracts and
-// the output format are fixed by the effect.  Its Draw action writes the result.
+
+enum class filter_param_kind : uint8_t { DOUBLE, UNIT };
+enum class filter_param_cadence : uint8_t { PIXEL, POINT };
+
+struct filter_param_desc {
+   CSTRING Name;
+   CSTRING XMLName;
+   uint16_t ParamID;
+   filter_param_kind Kind;
+   filter_param_cadence Cadence;
+   double MinLimit;
+   double MaxLimit;
+   FEM DefaultEdge = FEM::TRANSPARENT;
+};
+
+//********************************************************************************************************************
+// Optional extension for effects that declare named inputs or parameter maps, or produce numerical output.
 
 struct filter_effect_extension {
    std::span<filter_named_input> Inputs = {}; // Named input slots, owned by the effect
@@ -167,6 +196,8 @@ struct filter_effect_extension {
    // Optional.  Returns false for a slot that the effect's current settings do not read, which the planner then
    // treats as unset so that its binding is neither validated nor drawn for.  Null if every slot is read.
    bool (*Active)(const extFilterEffect *, size_t Slot) = nullptr;
+   std::span<const filter_param_desc> Params = {};
+   bool (*ParamsActive)(const extFilterEffect *) = nullptr; // Optional guard for the current effect settings
 };
 
 enum class filter_alpha { STRAIGHT, PREMULTIPLIED };
@@ -215,7 +246,7 @@ struct filter_step;
 struct filter_input {
    VSF Source;               // Source kind, or VSF::REFERENCE for a producer
    filter_input_role Role;   // The effect field that declared the binding
-   size_t Slot;              // SourceList index for MERGE, named slot index for NAMED, otherwise zero
+   size_t Slot;              // SourceList index, named slot index, parameter ID or zero
    filter_step *Producer;    // Producing step for references, otherwise null
    filter_input_contract Contract; // Requirements copied from the consumer
 };
@@ -273,12 +304,12 @@ struct filter_render_context {
    VCS ClientColourSpace;             // The client's resolved colour space, used when capturing SourceGraphic
    uint64_t Revision;                 // Filter GraphRevision when the draw started.  A mismatch aborts the draw.
    bool Bounded = false;  // Limit processing to the page and margin, and tiles, even where effects need more
-   bool Expanded = false; // True if processing extends beyond the page and margin for the entire region or a whole
-                          // named input, which a bounded retry can avoid
+   bool Expanded = false; // True if processing includes extra input coverage that a bounded retry can omit
    filter_plan Plan;
-   const filter_step *ActiveStep = nullptr; // Step currently drawing, otherwise null
-   TClipRectangle<int> VectorClip = { 0 }; // Processing rectangle in scene pixels.  Left/top are the bitmap origin.
-   TClipRectangle<double> ClientBounds = { 0.0 }; // Unrounded bounds of the subtree in client user coordinates.
+   const filter_step *ActiveStep = nullptr;           // Step currently drawing, otherwise null
+   TClipRectangle<int> VectorClip = { 0 };            // Processing rectangle in scene pixels.  Left/top are the bitmap origin.
+   TClipRectangle<double> FilterClip = { 0.0 };       // Full filter bounds in scene pixels, before processing limits.
+   TClipRectangle<double> ClientBounds = { 0.0 };     // Unrounded bounds of the subtree in client user coordinates.
    TClipRectangle<double> ClientPathBounds = { 0.0 }; // Client path alone in user coordinates.
    TClipRectangle<double> SceneBounds = { 0.0 };   // Unrounded subtree bounds in scene coordinates for per-axis units.
    TClipRectangle<double> FilterRegion = { 0.0 };  // Default primitive region in client user coordinates.
@@ -290,10 +321,10 @@ struct filter_render_context {
    agg::trans_affine ToScene;      // Client user coordinates to scene coordinates.
    agg::trans_affine Transform;    // Client user coordinates to local bitmap coordinates.
    agg::trans_affine Inverse;      // Local bitmap coordinates to client user coordinates.
-   filter_surface *WorkingSurfaces = nullptr; // Scratch and converted inputs, released after each step
-   int BitmapStride = 0;   // Row stride of RGBA8 surfaces covering VectorClip
-   size_t BitmapBytes = 0; // Size of RGBA8 surfaces covering VectorClip
-   size_t LiveBytes = 0, PeakLiveBytes = 0; // Checked-out surface storage, enforced by MAX_FILTER_SURFACE_BYTES
+   filter_surface *WorkingSurfaces = nullptr;     // Scratch and converted inputs, released after each step
+   int BitmapStride = 0;                          // Row stride of RGBA8 surfaces covering VectorClip
+   size_t BitmapBytes = 0;                        // Size of RGBA8 surfaces covering VectorClip
+   size_t LiveBytes = 0, PeakLiveBytes = 0;       // Checked-out surface storage, enforced by MAX_FILTER_SURFACE_BYTES
    size_t LiveSurfaces = 0, PeakLiveSurfaces = 0; // Checked-out surface count
    size_t Allocations = 0, AllocatedBytes = 0, Reuses = 0; // Storage statistics for diagnostic logging
 
@@ -345,21 +376,36 @@ static bool read_numeric_sample(const filter_surface_view &Source, int X, int Y,
 struct filter_map_view {
    filter_surface_view Source;
    filter_input_contract Contract;
+   TClipRectangle<int64_t> ParameterBounds = { int64_t(0) }; // Addressing domain independent of the captured pixels.
+   const TClipRectangle<double> *ProducerRegion = nullptr;
+   const agg::trans_affine *ToProducer = nullptr;
 
    // Scene coordinates use pixel centres at Origin + local index + 0.5.
 
-   filter_map_value sample(double X, double Y) const {
+   template<bool Parameter = false>
+   filter_map_value sample(double X, double Y, const double *LUT = nullptr) const {
       if (not Source.Data) return Contract.Fallback;
       const double x = X - Source.OriginX - 0.5, y = Y - Source.OriginY - 0.5;
       constexpr double limit = 0x1p52;
       if (not ((x > -limit) and (x < limit) and (y > -limit) and (y < limit))) return Contract.Fallback;
 
       if (Contract.Interpolation IS filter_interpolation::NEAREST) {
-         return tap(int64_t(std::nearbyint(x)), int64_t(std::nearbyint(y)));
+         return tap<Parameter>(int64_t(std::nearbyint(x)), int64_t(std::nearbyint(y)), LUT);
       }
 
       const int64_t x0 = int64_t(std::floor(x)), y0 = int64_t(std::floor(y));
       const double tx = x - double(x0), ty = y - double(y0);
+      if constexpr (Parameter) {
+         auto blend = [](double A, double B, double Weight) -> double {
+            if (not Weight) return A;
+            if ((not std::isfinite(A)) or (not std::isfinite(B))) return INVALID_FILTER_SAMPLE;
+            return std::lerp(A, B, Weight);
+         };
+         const auto top = blend(tap<true>(x0, y0, LUT)[0], tap<true>(x0 + 1, y0, LUT)[0], tx);
+         const auto bottom = blend(tap<true>(x0, y0 + 1, LUT)[0], tap<true>(x0 + 1, y0 + 1, LUT)[0], tx);
+         return { float(blend(top, bottom, ty)), 0.0f };
+      }
+
       const auto p00 = tap(x0, y0), p10 = tap(x0 + 1, y0), p01 = tap(x0, y0 + 1), p11 = tap(x0 + 1, y0 + 1);
       filter_map_value value;
       for (size_t i = 0; i < value.size(); i++) {
@@ -371,10 +417,34 @@ struct filter_map_view {
    }
 
    private:
-   filter_map_value tap(int64_t X, int64_t Y) const {
-      const int x = filter_edge_index(X, Source.Valid.left, Source.Valid.right, Contract.Edge);
-      const int y = filter_edge_index(Y, Source.Valid.top, Source.Valid.bottom, Contract.Edge);
-      if ((x < 0) or (y < 0)) return Contract.Fallback;
+   friend struct filter_param_sampler;
+
+   static double decode_srgb(double Value) {
+      return Value <= 0.04045 ? Value / 12.92 : std::pow((Value + 0.055) / 1.055, 2.4);
+   }
+
+   template<bool Parameter = false>
+   filter_map_value tap(int64_t X, int64_t Y, const double *LUT = nullptr) const {
+      int x, y;
+      if constexpr (Parameter) {
+         const auto sx = filter_edge_index(X, ParameterBounds.left, ParameterBounds.right, Contract.Edge);
+         const auto sy = filter_edge_index(Y, ParameterBounds.top, ParameterBounds.bottom, Contract.Edge);
+         if ((sx < Source.Valid.left) or (sx >= Source.Valid.right) or
+             (sy < Source.Valid.top) or (sy >= Source.Valid.bottom)) return Contract.Fallback;
+         x = int(sx);
+         y = int(sy);
+
+         if (ProducerRegion) {
+            double px = filter_pixel_centre(x), py = filter_pixel_centre(y);
+            ToProducer->transform(&px, &py);
+            if (not ProducerRegion->hit_test(px, py)) return Contract.Fallback;
+         }
+      }
+      else {
+         x = filter_edge_index(X, Source.Valid.left, Source.Valid.right, Contract.Edge);
+         y = filter_edge_index(Y, Source.Valid.top, Source.Valid.bottom, Contract.Edge);
+         if ((x < 0) or (y < 0)) return Contract.Fallback;
+      }
 
       if (Source.Format != filter_surface_format::RGBA8) {
          filter_map_value value;
@@ -387,13 +457,16 @@ struct filter_map_view {
       const bool empty = Contract.TransparentFallback and (not pixel[format.AlphaPos >> 3]);
 
       auto colour = [&](int Shift) {
+         if constexpr (Parameter) {
+            if (LUT) return LUT[pixel[Shift >> 3]];
+         }
          double value = double(pixel[Shift >> 3]) / 255.0;
          if (Source.Alpha IS filter_alpha::PREMULTIPLIED) {
             value = alpha > 0.0 ? std::min(1.0, value / alpha) : 0.0;
          }
 
          if ((Contract.Transfer IS filter_map_transfer::LINEAR) and (Source.Encoding IS CS::SRGB)) {
-            value = value <= 0.04045 ? value / 12.92 : std::pow((value + 0.055) / 1.055, 2.4);
+            value = decode_srgb(value);
          }
          return value;
       };
@@ -423,6 +496,47 @@ struct filter_map_view {
 };
 
 //********************************************************************************************************************
+// Prepared once per draw.  Coordinates in both sampling functions are in scene device pixels.  sample_pixel()
+// uses an integer pixel index, and sample_point() uses the continuous coordinate system of filter_map_view.
+
+struct filter_param_sampler {
+   filter_map_view Map = {};
+   double Constant = 0.0;
+   double Min = 0.0, Max = 0.0;
+   bool Bound = false;
+   bool UseLUT = false;
+   std::array<double, 256> LUT = {};
+
+   void prepare_lut() {
+      UseLUT = (Map.Source.Format IS filter_surface_format::RGBA8) and
+         (Map.Source.Alpha IS filter_alpha::STRAIGHT) and (Map.Contract.XChannel != filter_map_channel::ALPHA);
+      if (not UseLUT) return;
+      const bool linear = (Map.Contract.Transfer IS filter_map_transfer::LINEAR) and
+         (Map.Source.Encoding IS CS::SRGB);
+      for (size_t i = 0; i < LUT.size(); i++) {
+         const auto stored = double(i) / 255.0;
+         LUT[i] = linear ? Map.decode_srgb(stored) : stored;
+      }
+   }
+
+   double eval_unit(float Sample) const {
+      if (not std::isfinite(Sample)) return Constant;
+      return std::lerp(Min, Max, std::clamp(double(Sample), 0.0, 1.0));
+   }
+
+   double sample_pixel(int X, int Y) const {
+      if ((not Bound) or (not Map.Source.Data)) return Constant;
+      return eval_unit(Map.tap<true>(int64_t(X) - Map.Source.OriginX, int64_t(Y) - Map.Source.OriginY,
+         UseLUT ? LUT.data() : nullptr)[0]);
+   }
+
+   double sample_point(double X, double Y) const {
+      if (not Bound) return Constant;
+      return eval_unit(Map.sample<true>(X, Y, UseLUT ? LUT.data() : nullptr)[0]);
+   }
+};
+
+//********************************************************************************************************************
 // Forward declarations.
 
 static bool transform_filter_region(TClipRectangle<double> &, const agg::trans_affine &);
@@ -443,9 +557,14 @@ static void clear_filter_references(extFilterEffect *, objFilterEffect * = nullp
 static void update_filter_links(extVectorFilter *);
 static ERR check_filter_reference(extFilterEffect *, objFilterEffect *, filter_input_role, size_t = 0,
    const filter_positions * = nullptr);
-static ERR validate_filter_input_format(const extFilterEffect *, const filter_named_input &, objFilterEffect *);
+static ERR validate_filter_input_format(const extFilterEffect *, const filter_input_contract &, objFilterEffect *);
 static ERR set_named_filter_input(extFilterEffect *, std::string_view, VSF, objFilterEffect * = nullptr);
 static ERR get_filter_map(extFilterEffect *, std::string_view, filter_map_view &);
+static ERR set_filter_param(extFilterEffect *, std::string_view, std::string_view);
+static ERR get_filter_param(extFilterEffect *, std::string_view, std::string &);
+static ERR prepare_param_sampler(extFilterEffect *, uint16_t, double, filter_param_sampler &, double = 1.0);
+static void param_range_bounds(const extFilterEffect *, uint16_t, double, double &, double &, double = 1.0);
+static bool has_param_maps(const extFilterEffect *);
 
 //********************************************************************************************************************
 // Returns true if every component of the transform is finite.
@@ -879,7 +998,6 @@ static void write_filter_xml_colour(filter_xml_element &Element, std::string_vie
 }
 
 //********************************************************************************************************************
-
 // View boxes for ImageFX and SourceFX are stored as { x, y, width, height }.  A view box is active when it
 // has an area; a zero width and height selects the entire source.
 
@@ -991,39 +1109,40 @@ static VCS effect_colour_space(const extFilterEffect *Effect)
    return (Effect->ColourSpace != VCS::INHERIT) ? Effect->ColourSpace : Effect->Filter->ColourSpace;
 }
 
-// Resolve the addressing domain of a referenced image from its primitive bounds and the available pixels.
+// Resolve the addressing domain of a referenced surface from its primitive bounds and the available pixels.
+
+template<class T>
+static TClipRectangle<T> filter_producer_region(const agg::trans_affine &Transform,
+   const TClipRectangle<double> &Subregion, const TClipRectangle<T> &Clip)
+{
+   const TClipRectangle<T> empty = { Clip.left, Clip.top, Clip.left, Clip.top };
+   if ((not Subregion.valid()) or (not Clip.valid())) return empty;
+
+   auto path = Subregion.as_path(Transform);
+   const auto bounds = get_bounds(path);
+   if ((not bounds.valid()) or (not finite_region(bounds))) return empty;
+
+   // Primitive clipping includes the left and top edges in user space.  Reflection can put those edges on the
+   // far side of the bitmap, so account for which bounds include a pixel centre that falls exactly on the edge.
+   auto limit = [](double Coordinate, bool RoundPastCentre, T Low, T High) {
+      const auto centre = Coordinate - 0.5;
+      const auto index = RoundPastCentre ? std::floor(centre) + 1 : std::ceil(centre);
+      return T(std::clamp(index, double(Low), double(High)));
+   };
+   const TClipRectangle<T> region = {
+      limit(bounds.left, (Transform.sx < 0) or (Transform.shx < 0), Clip.left, Clip.right),
+      limit(bounds.top, (Transform.shy < 0) or (Transform.sy < 0), Clip.top, Clip.bottom),
+      limit(bounds.right, (Transform.sx <= 0) and (Transform.shx <= 0), Clip.left, Clip.right),
+      limit(bounds.bottom, (Transform.shy <= 0) and (Transform.sy <= 0), Clip.top, Clip.bottom)
+   };
+   return region.valid() ? region : empty;
+}
 
 static TClipRectangle<int> filter_input_region(const extFilterEffect *Effect, const filter_surface_view &Source,
    const filter_step *Producer, FEM Edge)
 {
-   const auto &clip = Source.Valid;
-   if ((Edge IS FEM::TRANSPARENT) or (not Producer)) {
-      return clip;
-   }
-
-   const auto &sub = Producer->Subregion;
-   const TClipRectangle<int> empty = { clip.left, clip.top, clip.left, clip.top };
-   if (not sub.valid()) return empty;
-
-   const auto &transform = Effect->Filter->Render->Transform;
-   auto path = sub.as_path(transform);
-   const auto bounds = get_bounds(path);
-   if (not bounds.valid()) return empty;
-
-   // Primitive clipping includes the left and top edges in user space.  Reflection can put those edges on the
-   // far side of the bitmap, so account for which bounds include a pixel centre that falls exactly on the edge.
-   auto limit = [](double Coordinate, bool RoundPastCentre, int Low, int High) {
-      const auto centre = Coordinate - 0.5;
-      const auto index = RoundPastCentre ? std::floor(centre) + 1 : std::ceil(centre);
-      return int(std::clamp(index, double(Low), double(High)));
-   };
-   const TClipRectangle<int> region = {
-      limit(bounds.left, (transform.sx < 0) or (transform.shx < 0), clip.left, clip.right),
-      limit(bounds.top, (transform.shy < 0) or (transform.sy < 0), clip.top, clip.bottom),
-      limit(bounds.right, (transform.sx <= 0) and (transform.shx <= 0), clip.left, clip.right),
-      limit(bounds.bottom, (transform.shy <= 0) and (transform.sy <= 0), clip.top, clip.bottom)
-   };
-   return region.valid() ? region : empty;
+   return ((Edge IS FEM::TRANSPARENT) or (not Producer)) ? Source.Valid :
+      filter_producer_region(Effect->Filter->Render->Transform, Producer->Subregion, Source.Valid);
 }
 
 //********************************************************************************************************************
@@ -1142,13 +1261,12 @@ static ERR filter_input_error(const extFilterEffect *Effect, filter_input_role R
          Effect->FilterExtension->Inputs[Slot].Name, Reason, Producer);
       return Error;
    }
-   const auto field = (Role IS filter_input_role::MIX) ? "Mix" :
-      ((Role IS filter_input_role::MERGE) ? "SourceList" : "Input");
-   if (Role IS filter_input_role::MERGE) {
-      log.warning("%s #%d %s[%zu]: %s (producer #%d).", class_name, Effect->UID, field, Slot, Reason,
-         Producer);
+   if ((Role IS filter_input_role::MERGE) or (Role IS filter_input_role::PARAMETER)) {
+      const auto field = (Role IS filter_input_role::MERGE) ? "SourceList" : "Parameter";
+      log.warning("%s #%d %s[%zu]: %s (producer #%d).", class_name, Effect->UID, field, Slot, Reason, Producer);
    }
-   else log.warning("%s #%d %s: %s (producer #%d).", class_name, Effect->UID, field, Reason, Producer);
+   else log.warning("%s #%d %s: %s (producer #%d).", class_name, Effect->UID,
+      (Role IS filter_input_role::MIX) ? "Mix" : "Input", Reason, Producer);
    return Error;
 }
 
@@ -1193,7 +1311,8 @@ static ERR set_named_filter_input(extFilterEffect *Effect, std::string_view Name
       if (auto error = check_filter_reference(Effect, Reference, filter_input_role::NAMED, slot - inputs.begin());
           error != ERR::Okay) return error;
       if (slot->Contract.NativeOnly or slot->Contract.ValidateProducerFormat) {
-         if (auto error = validate_filter_input_format(Effect, *slot, Reference); error != ERR::Okay) return error;
+         if (auto error = validate_filter_input_format(Effect, slot->Contract, Reference);
+             error != ERR::Okay) return error;
       }
    }
    else if ((Source < VSF::GRAPHIC) or (Source > VSF::BKGD_ALPHA)) {
@@ -1215,7 +1334,9 @@ static ERR set_named_filter_input(extFilterEffect *Effect, std::string_view Name
 static void clear_filter_references(extFilterEffect *Effect, objFilterEffect *Producer)
 {
    if ((not Producer) or (Effect->Input IS Producer)) Effect->Input = nullptr;
+
    if ((not Producer) or (Effect->Mix IS Producer)) Effect->Mix = nullptr;
+
    if (Effect->classID() IS CLASSID::MERGEFX) {
       auto merge = (extMergeFX *)Effect;
       for (size_t i = 0; i < merge->Layers.size(); i++) {
@@ -1225,6 +1346,7 @@ static void clear_filter_references(extFilterEffect *Effect, objFilterEffect *Pr
          }
       }
    }
+
    if (auto extension = Effect->FilterExtension; extension) {
       for (auto &input : extension->Inputs) {
          if ((not Producer) or (input.Reference IS Producer)) {
@@ -1259,6 +1381,13 @@ static void unlink_filter_effect(extFilterEffect *Effect)
 
    std::erase(filter->Effects, Effect);
    for (auto consumer : filter->Effects) clear_filter_references(consumer, Effect);
+   std::erase_if(filter->ParamMaps, [&](const filter_param_binding &Binding) {
+      if (Binding.Consumer IS Effect) return true;
+      if (Binding.Reference != Effect) return false;
+      effect_modified(Binding.Consumer);
+      return true;
+   });
+
    Effect->Filter = nullptr;
    Effect->Prev = Effect->Next = nullptr;
    Effect->Target = nullptr;
@@ -1472,7 +1601,7 @@ static bool supports_filter_input(filter_surface_format Format, const filter_inp
 // Validate an assignment before replacing the existing binding.  Format-preserving effects use RGBA8 for
 // standard sources and inherit the format of referenced sources, resolved by a single backwards scan.
 
-static ERR validate_filter_input_format(const extFilterEffect *Effect, const filter_named_input &Slot,
+static ERR validate_filter_input_format(const extFilterEffect *Effect, const filter_input_contract &Contract,
    objFilterEffect *Reference)
 {
    const auto &effects = Effect->Filter->Effects;
@@ -1482,17 +1611,328 @@ static ERR validate_filter_input_format(const extFilterEffect *Effect, const fil
       const auto operation = describe_filter_operation(producer);
       if (not operation.InputFormat) {
          const auto format = producer->FilterExtension ? producer->FilterExtension->Format : operation.Format;
-         return supports_filter_input(format, Slot.Contract) ? ERR::Okay : ERR::NoSupport;
+         return supports_filter_input(format, Contract) ? ERR::Okay : ERR::NoSupport;
       }
       if (producer->SourceType != VSF::REFERENCE) {
          if ((producer->SourceType < VSF::GRAPHIC) or (producer->SourceType > VSF::BKGD_ALPHA)) {
             return ERR::NoSupport;
          }
-         return supports_filter_input(filter_surface_format::RGBA8, Slot.Contract) ? ERR::Okay : ERR::NoSupport;
+         return supports_filter_input(filter_surface_format::RGBA8, Contract) ? ERR::Okay : ERR::NoSupport;
       }
       Reference = producer->Input;
    }
    return ERR::InvalidValue;
+}
+
+//********************************************************************************************************************
+// Parameter maps share a single table grouped by consumer.  The descriptor span is static for each effect class.
+
+static auto filter_param_bindings(const extFilterEffect *Effect)
+{
+   auto &maps = Effect->Filter->ParamMaps;
+   return std::ranges::equal_range(maps, Effect->UID, {}, [](const filter_param_binding &Binding) {
+      return Binding.Consumer->UID;
+   });
+}
+
+static std::span<const filter_param_binding> active_filter_params(const extFilterEffect *Effect)
+{
+   const auto extension = Effect->FilterExtension;
+   if ((not extension) or extension->Params.empty() or (not Effect->Filter) or Effect->Filter->ParamMaps.empty() or
+       (extension->ParamsActive and (not extension->ParamsActive(Effect)))) return {};
+   return std::span(filter_param_bindings(Effect));
+}
+
+static bool has_param_maps(const extFilterEffect *Effect)
+{
+   return not active_filter_params(Effect).empty();
+}
+
+static const filter_param_binding * active_filter_param(const extFilterEffect *Effect, uint16_t ParamID)
+{
+   const auto maps = active_filter_params(Effect);
+   const auto binding = std::ranges::find_if(maps, [&](const filter_param_binding &Binding) {
+      return Binding.Desc->ParamID IS ParamID;
+   });
+   return (binding != maps.end()) ? &*binding : nullptr;
+}
+
+static const filter_param_desc * find_filter_param(const extFilterEffect *Effect, std::string_view Name)
+{
+   if (not Effect->FilterExtension) return nullptr;
+   const auto params = Effect->FilterExtension->Params;
+   const auto desc = std::ranges::find_if(params, [&](const filter_param_desc &Desc) {
+      return kt::iequals(Desc.Name, Name) or kt::iequals(Desc.XMLName, Name);
+   });
+   return desc != params.end() ? &*desc : nullptr;
+}
+
+static ERR find_filter_effect(const extVectorFilter *Filter, std::string_view Key, extFilterEffect *&Result)
+{
+   Result = nullptr;
+   if (Key.empty()) return ERR::NullArgs;
+   OBJECTID id = 0;
+   if (Key.starts_with('#')) {
+      Key.remove_prefix(1);
+      const auto end = Key.data() + Key.size();
+      const auto parsed = std::from_chars(Key.data(), end, id);
+      if ((parsed.ec != std::errc()) or (parsed.ptr != end) or (id <= 0)) return ERR::Search;
+   }
+
+   for (const auto effect : Filter->Effects) {
+      if ((effect->Owner != Filter) or effect->collecting()) continue;
+      if (id ? (effect->UID IS id) : kt::iequals(effect->Name, Key)) {
+         if (Result) {
+            kt::Log("FilterParameter").warning("Effect name '%.*s' is ambiguous in filter #%d.",
+               int(Key.size()), Key.data(), Filter->UID);
+            return ERR::InvalidValue;
+         }
+         Result = effect;
+         if (id) break;
+      }
+   }
+   if (Result) return ERR::Okay;
+   return (id and GetObjectPtr(id)) ? ERR::InvalidValue : ERR::Search;
+}
+
+static constexpr std::array glParamSources {
+   std::string_view("SourceGraphic"), std::string_view("SourceAlpha"),
+   std::string_view("BackgroundImage"), std::string_view("BackgroundAlpha")
+};
+static constexpr std::array glParamSourceAliases {
+   std::string_view("GRAPHIC"), std::string_view("ALPHA"), std::string_view("BKGD"), std::string_view("BKGD_ALPHA")
+};
+static constexpr std::array glParamChannels {
+   std::string_view("red"), std::string_view("green"), std::string_view("blue"),
+   std::string_view("alpha"), std::string_view("luminance")
+};
+static constexpr std::array glParamTransfers { std::string_view("stored"), std::string_view("linear") };
+static constexpr std::array glParamEdges {
+   std::string_view("transparent"), std::string_view("clamp"), std::string_view("repeat"), std::string_view("mirror")
+};
+
+static filter_map_transfer default_param_transfer(MCH Channel)
+{
+   return (Channel IS MCH::LUMINANCE) ? filter_map_transfer::LINEAR : filter_map_transfer::STORED;
+}
+
+static filter_input_contract filter_param_contract(const filter_param_binding &Binding)
+{
+   const bool point = Binding.Desc->Cadence IS filter_param_cadence::POINT;
+   const bool wrap = (Binding.Edge IS FEM::REPEAT) or (Binding.Edge IS FEM::MIRROR);
+   return {
+      .Kind = filter_input_kind::SCALAR_MAP,
+      .ContributesRegion = false,
+      .Optional = true,
+      .XChannel = map_channel(Binding.Channel),
+      .Transfer = Binding.Transfer,
+      .Fallback = { INVALID_FILTER_SAMPLE, 0.0f },
+      .Interpolation = point ? filter_interpolation::BILINEAR : filter_interpolation::NEAREST,
+      .Edge = Binding.Edge,
+      .Sampling = { .EntireRegion = point and wrap and (Binding.Source != VSF::REFERENCE) },
+      .TransparentFallback = Binding.Channel != MCH::ALPHA,
+      .WholeProducer = point or (Binding.Edge != FEM::TRANSPARENT)
+   };
+}
+
+static ERR parse_filter_param_endpoint(std::string_view Token, const filter_param_desc &Desc, Unit &Value)
+{
+   const bool scaled = Token.ends_with('%');
+   if (scaled) {
+      if (Desc.Kind != filter_param_kind::UNIT) return ERR::InvalidValue;
+      Token.remove_suffix(1);
+   }
+
+   if (Token.starts_with('+')) {
+      Token.remove_prefix(1);
+      if (Token.starts_with('-')) return ERR::Syntax;
+   }
+   if (Token.empty()) return ERR::Syntax;
+   double number;
+   const auto end = Token.data() + Token.size();
+   const auto parsed = std::from_chars(Token.data(), end, number);
+   if (parsed.ptr != end) return ERR::Syntax;
+   if (parsed.ec IS std::errc::result_out_of_range) return ERR::OutOfRange;
+   if (parsed.ec != std::errc()) return ERR::Syntax;
+   if (not std::isfinite(number)) return ERR::InvalidValue;
+   if (scaled) number /= 100.0;
+   if ((number < Desc.MinLimit) or (number > Desc.MaxLimit)) return ERR::OutOfRange;
+   Value = Unit(number, scaled ? FD_SCALED : 0);
+   return ERR::Okay;
+}
+
+static constexpr char glParamWhitespace[] = " \t\r\n\f\v";
+
+static ERR parse_filter_param(std::string_view Value, filter_param_binding &Binding)
+{
+   enum option { IN, MIN, MAX, CHANNEL, TRANSFER, EDGE, COUNT };
+   constexpr std::array<std::string_view, COUNT> keys { "in", "min", "max", "channel", "transfer", "edge" };
+   std::array<std::string_view, COUNT> tokens = {};
+   const bool key_value = Value.substr(0, Value.find_first_of(glParamWhitespace)).find('=') != Value.npos;
+   size_t index = 0;
+   while (not Value.empty()) {
+      const auto split = Value.find_first_of(glParamWhitespace);
+      auto token = Value.substr(0, split);
+      if (key_value) {
+         const auto equals = token.find('=');
+         if (equals IS std::string_view::npos) return ERR::Syntax;
+         const auto key = token.substr(0, equals);
+         const auto it = std::ranges::find_if(keys, [&](auto Name) { return kt::iequals(Name, key); });
+         if (it IS keys.end()) return ERR::Syntax;
+         index = it - keys.begin();
+         token.remove_prefix(equals + 1);
+      }
+      if ((index >= tokens.size()) or token.empty() or (token.find('=') != token.npos) or
+          (not tokens[index].empty())) {
+         return ERR::Syntax;
+      }
+      tokens[index++] = token;
+      if (split IS std::string_view::npos) break;
+      Value.remove_prefix(Value.find_first_not_of(glParamWhitespace, split));
+   }
+   if (tokens[IN].empty() or tokens[MIN].empty() or tokens[MAX].empty()) return ERR::Syntax;
+
+   if (auto error = parse_filter_param_endpoint(tokens[MIN], *Binding.Desc, Binding.Min); error != ERR::Okay) {
+      return error;
+   }
+   if (auto error = parse_filter_param_endpoint(tokens[MAX], *Binding.Desc, Binding.Max); error != ERR::Okay) {
+      return error;
+   }
+
+   auto read_option = [](auto &Setting, std::string_view Token, const auto &Names) {
+      if (Token.empty()) return true;
+      const auto it = std::ranges::find_if(Names, [&](auto Name) { return kt::iequals(Name, Token); });
+      if (it IS Names.end()) return false;
+      Setting = std::remove_reference_t<decltype(Setting)>(it - Names.begin());
+      return true;
+   };
+   Binding.Edge = Binding.Desc->DefaultEdge;
+   if ((not read_option(Binding.Edge, tokens[EDGE], glParamEdges)) or
+       (not read_option(Binding.Channel, tokens[CHANNEL], glParamChannels))) return ERR::InvalidValue;
+   Binding.Transfer = default_param_transfer(Binding.Channel);
+   if (not read_option(Binding.Transfer, tokens[TRANSFER], glParamTransfers)) return ERR::InvalidValue;
+   if (((Binding.Channel IS MCH::LUMINANCE) or (Binding.Channel IS MCH::ALPHA)) and
+       (Binding.Transfer != default_param_transfer(Binding.Channel))) return ERR::InvalidValue;
+
+   for (size_t i = 0; i < glParamSources.size(); i++) {
+      if ((tokens[IN] IS glParamSources[i]) or (tokens[IN] IS glParamSourceAliases[i])) {
+         Binding.Source = VSF(size_t(VSF::GRAPHIC) + i);
+         return ERR::Okay;
+      }
+   }
+
+   auto effect = Binding.Consumer;
+   extFilterEffect *producer;
+   auto error = find_filter_effect(effect->Filter, tokens[IN], producer);
+   if (error != ERR::Okay) return error;
+   if ((error = check_filter_reference(effect, producer, filter_input_role::PARAMETER, Binding.Desc->ParamID)) !=
+       ERR::Okay) return error;
+   Binding.Source = VSF::REFERENCE;
+   Binding.Reference = producer;
+   return validate_filter_input_format(effect, filter_param_contract(Binding), producer);
+}
+
+static ERR set_filter_param(extFilterEffect *Effect, std::string_view Key, std::string_view Value)
+{
+   auto filter = Effect->Filter;
+   if ((not filter) or (Effect->Owner != filter) or Effect->collecting()) return ERR::InvalidState;
+   if (Key.empty()) return ERR::NullArgs;
+   if (filter->Render or filter->Composing) return ERR::InUse;
+   const auto desc = find_filter_param(Effect, Key);
+   if (not desc) return ERR::NoSupport;
+
+   auto &maps = filter->ParamMaps;
+   const auto bindings = filter_param_bindings(Effect);
+   const auto binding = std::ranges::find(bindings, desc, &filter_param_binding::Desc);
+   Value = Value.substr(0, Value.find_last_not_of(glParamWhitespace) + 1);
+   Value.remove_prefix(std::min(Value.size(), Value.find_first_not_of(glParamWhitespace)));
+   if (Value.empty() or kt::iequals(Value, "none")) {
+      if (binding IS bindings.end()) return ERR::Okay;
+      maps.erase(binding);
+   }
+   else {
+      filter_param_binding parsed { .Consumer = Effect, .Desc = desc };
+      if (auto error = parse_filter_param(Value, parsed); error != ERR::Okay) return error;
+      if (binding != bindings.end()) *binding = parsed;
+      else {
+         if (maps.size() >= MAX_FILTER_INPUTS) return ERR::ArrayFull;
+         maps.insert(binding, parsed);
+      }
+   }
+   filter->GraphRevision++;
+   effect_modified(Effect);
+   return ERR::Okay;
+}
+
+static std::string format_filter_param_endpoint(const Unit &Endpoint)
+{
+   double number = Endpoint.Value;
+   if (Endpoint.scaled()) {
+      number = std::clamp(number * 100.0, std::numeric_limits<double>::lowest(), std::numeric_limits<double>::max());
+      // Multiplication can round to an adjacent percentage.  Preserve the scaled value when it is parsed again.
+      if (number / 100.0 != Endpoint.Value) {
+         number = std::nextafter(number, (number / 100.0 < Endpoint.Value) ?
+            std::numeric_limits<double>::infinity() : -std::numeric_limits<double>::infinity());
+      }
+   }
+   char buffer[64];
+   const auto formatted = std::to_chars(buffer, buffer + sizeof(buffer), number, std::chars_format::general);
+   std::string value(buffer, formatted.ptr);
+   if (Endpoint.scaled()) value += '%';
+   return value;
+}
+
+template<class ATTRIBUTE>
+static void write_filter_param_attributes(const filter_param_binding &Binding, ATTRIBUTE Attribute)
+{
+   Attribute("min", format_filter_param_endpoint(Binding.Min));
+   Attribute("max", format_filter_param_endpoint(Binding.Max));
+   if (Binding.Channel != MCH::LUMINANCE) Attribute("channel", glParamChannels[size_t(Binding.Channel)]);
+   if (Binding.Transfer != default_param_transfer(Binding.Channel)) {
+      Attribute("transfer", glParamTransfers[size_t(Binding.Transfer)]);
+   }
+   if (Binding.Edge != Binding.Desc->DefaultEdge) Attribute("edge", glParamEdges[size_t(Binding.Edge)]);
+}
+
+static ERR get_filter_param(extFilterEffect *Effect, std::string_view Key, std::string &Value)
+{
+   if ((not Effect->Filter) or (Effect->Owner != Effect->Filter) or Effect->collecting()) return ERR::InvalidState;
+   const auto bindings = filter_param_bindings(Effect);
+   if (Key.empty()) {
+      Value.clear();
+      for (const auto &binding : bindings) {
+         if (not Value.empty()) Value += ',';
+         Value += binding.Desc->Name;
+      }
+      return ERR::Okay;
+   }
+
+   const auto desc = find_filter_param(Effect, Key);
+   if (not desc) return ERR::NoSupport;
+   const auto binding = std::ranges::find(bindings, desc, &filter_param_binding::Desc);
+   if (binding IS bindings.end()) return ERR::Search;
+   Value = "in=";
+   if (binding->Reference) {
+      Value += '#';
+      Value += std::to_string(binding->Reference->UID);
+   }
+   else Value += glParamSources[size_t(binding->Source) - size_t(VSF::GRAPHIC)];
+   write_filter_param_attributes(*binding, [&](std::string_view Name, std::string_view Setting) {
+      Value += ' ';
+      Value += Name;
+      Value += '=';
+      Value += Setting;
+   });
+   return ERR::Okay;
+}
+
+static ERR resolve_filter_param_key(extVectorFilter *Filter, std::string_view &Key, extFilterEffect *&Effect)
+{
+   const auto split = Key.rfind('.');
+   if ((split IS std::string_view::npos) or (split + 1 IS Key.size())) return ERR::NullArgs;
+   const auto error = find_filter_effect(Filter, Key.substr(0, split), Effect);
+   Key.remove_prefix(split + 1);
+   return error;
 }
 
 //********************************************************************************************************************
@@ -1615,6 +2055,9 @@ static ERR prepare_filter_plan(extVectorFilter *Filter, filter_plan &Plan)
       if (extension) {
          if (extension->Inputs.size() > MAX_FILTER_INPUTS - input_count) return log.warning(ERR::ArrayFull);
          input_count += extension->Inputs.size();
+         const auto maps = active_filter_params(effect);
+         if (maps.size() > MAX_FILTER_INPUTS - input_count) return log.warning(ERR::ArrayFull);
+         input_count += maps.size();
       }
    }
 
@@ -1636,7 +2079,7 @@ static ERR prepare_filter_plan(extVectorFilter *Filter, filter_plan &Plan)
 
       auto add_input = [&](VSF Type, objFilterEffect *Reference, filter_input_role Role, size_t Slot = 0,
                            const filter_input_contract &Contract = {}) -> ERR {
-         if ((Contract.Kind != filter_input_kind::IMAGE) and
+         if ((Role != filter_input_role::PARAMETER) and (Contract.Kind != filter_input_kind::IMAGE) and
              ((not std::isfinite(Contract.Fallback[0])) or (not std::isfinite(Contract.Fallback[1])))) {
             return filter_input_error(effect, Role, Slot, ERR::InvalidValue, "non-finite fallback");
          }
@@ -1724,6 +2167,10 @@ static ERR prepare_filter_plan(extVectorFilter *Filter, filter_plan &Plan)
       }
 
       if (auto extension = effect->FilterExtension; extension) {
+         for (const auto &binding : active_filter_params(effect)) {
+            if (auto error = add_input(binding.Source, binding.Reference, filter_input_role::PARAMETER,
+                binding.Desc->ParamID, filter_param_contract(binding)); error != ERR::Okay) return error;
+         }
          for (size_t slot = 0; slot < extension->Inputs.size(); slot++) {
             const auto &input = extension->Inputs[slot];
             const bool active = (not extension->Active) or extension->Active(effect, slot);
@@ -1912,6 +2359,7 @@ static ERR acquire_filter_surface(extVectorFilter *Self, size_t Bytes, filter_su
       trim_filter_surfaces(Self, MAX_FILTER_SURFACE_BYTES - Bytes);
       auto surface = std::unique_ptr<filter_surface>(new (std::nothrow) filter_surface);
       if (not surface) return ERR::AllocMemory;
+
       surface->Data.reset(new (std::nothrow) uint8_t[Bytes]);
       if (not surface->Data) return ERR::AllocMemory;
       surface->Bytes = Bytes;
@@ -2238,11 +2686,13 @@ static const filter_input * planned_named_input(const extFilterEffect *Effect, s
 {
    const auto step = active_filter_step(Effect);
    if ((not step) or (not Effect->FilterExtension)) return nullptr;
+
    const auto named = Effect->FilterExtension->Inputs;
    const auto inputs = step->Inputs.last(named.size());
    for (size_t i = 0; i < named.size(); i++) {
       if (Name IS named[i].Name) return &inputs[i];
    }
+
    return nullptr;
 }
 
@@ -2255,10 +2705,79 @@ static ERR get_filter_map(extFilterEffect *Effect, std::string_view Name, filter
    Output = {};
    const auto input = planned_named_input(Effect, Name);
    if (not input) return ERR::InvalidState;
+
    if (input->Contract.Kind IS filter_input_kind::IMAGE) return ERR::NoSupport;
+
    Output.Contract = input->Contract;
    if (input->Source IS VSF::NONE) return ERR::Okay;
    return read_filter_input(Effect, *input, Output.Source);
+}
+
+//********************************************************************************************************************
+// UnitReference is the primitive-space length used by the effect to resolve its corresponding constant Unit field.
+
+static void param_range_bounds(const extFilterEffect *Effect, uint16_t ParamID, double Constant,
+   double &OutMin, double &OutMax, double UnitReference)
+{
+   OutMin = OutMax = Constant;
+   if (const auto binding = active_filter_param(Effect, ParamID)) {
+      const auto min = filter_length(binding->Min, UnitReference, Constant);
+      const auto max = filter_length(binding->Max, UnitReference, Constant);
+      OutMin = std::min({ Constant, min, max });
+      OutMax = std::max({ Constant, min, max });
+   }
+}
+
+//********************************************************************************************************************
+static ERR prepare_param_sampler(extFilterEffect *Effect, uint16_t ParamID, double Constant,
+   filter_param_sampler &Output, double UnitReference)
+{
+   Output.Constant = Constant;
+   Output.Bound = false;
+   const auto step = active_filter_step(Effect);
+
+   if (not step) return ERR::InvalidState;
+
+   const auto input = std::ranges::find_if(step->Inputs, [&](const filter_input &Input) {
+      return (Input.Role IS filter_input_role::PARAMETER) and (Input.Slot IS ParamID);
+   });
+
+   if (input IS step->Inputs.end()) return ERR::Okay;
+
+   const auto binding = active_filter_param(Effect, ParamID);
+   if (not binding) return ERR::InvalidState;
+
+   Output.Min = filter_length(binding->Min, UnitReference, Constant);
+   Output.Max = filter_length(binding->Max, UnitReference, Constant);
+   if ((not std::isfinite(Output.Min)) or (not std::isfinite(Output.Max))) return ERR::OutOfRange;
+
+   Output.Map.Contract = input->Contract;
+   if (auto error = read_filter_input(Effect, *input, Output.Map.Source); error != ERR::Okay) return error;
+
+   const auto &render = *Effect->Filter->Render;
+   const auto &source = Output.Map.Source;
+   auto local_edge = [](double Coordinate, int Origin) {
+      constexpr double limit = 0x1p53; // Beyond the range of coordinates accepted by point sampling.
+      return int64_t(std::clamp(std::trunc(Coordinate) - Origin, -limit, limit));
+   };
+   TClipRectangle<int64_t> address = {
+      local_edge(render.FilterClip.left, source.OriginX), local_edge(render.FilterClip.top, source.OriginY),
+      local_edge(render.FilterClip.right, source.OriginX), local_edge(render.FilterClip.bottom, source.OriginY)
+   };
+   Output.Map.ProducerRegion = nullptr;
+   if (const auto producer = input->Producer) {
+      const auto &transform = render.Transform;
+      address = filter_producer_region(transform, producer->Subregion, address);
+      if (((transform.sx != 0) and (transform.shx != 0)) or ((transform.sy != 0) and (transform.shy != 0))) {
+         Output.Map.ProducerRegion = &producer->Subregion;
+         Output.Map.ToProducer = &render.Inverse;
+      }
+   }
+   Output.Map.ParameterBounds = address;
+
+   Output.prepare_lut();
+   Output.Bound = true;
+   return ERR::Okay;
 }
 
 //********************************************************************************************************************
@@ -2457,11 +2976,40 @@ static ERR get_source_graphic(extVectorFilter *Self, filter_surface_view &Output
 //********************************************************************************************************************
 // Sum the sampling margins across the pipeline.  Reference tiles are included separately using their geometry.
 
-static ERR filter_reach(const filter_plan &Plan, double &ReachX, double &ReachY, bool &EntireRegion)
+static std::pair<double, double> paving_map_reach(const extPavingFX &Effect, const filter_render_context &Render)
+{
+   const bool bounding_box = Render.PrimitiveUnits IS VUNIT::BOUNDING_BOX;
+   const double scale_x = bounding_box ? Render.ClientBounds.width() : 1.0;
+   const double scale_y = bounding_box ? Render.ClientBounds.height() : 1.0;
+   if ((scale_x <= 0) or (scale_y <= 0)) return {};
+
+   double width = filter_length(Effect.ElementWidth, Render.FilterRegion.width() / scale_x, Effect.ElementWidth.Value);
+   double height = filter_length(Effect.ElementHeight, Render.FilterRegion.height() / scale_y,
+      Effect.ElementHeight.Value);
+   if ((not std::isfinite(width)) or (not std::isfinite(height)) or (width <= 0) or (height <= 0)) return {};
+   if ((Effect.Layout IS LAY::BASKET_WEAVE) or (Effect.Layout IS LAY::HERRINGBONE)) {
+      width = height = std::max(width, height);
+   }
+
+   // A contributing element's centre lies within half its size plus the coverage radius.  Allow for the wider
+   // Ashlar elements and the extra pixel read by bilinear interpolation.
+   agg::trans_affine to_scene;
+   to_scene.rotate(std::fmod(Effect.Angle, 360.0) * agg::pi / 180.0);
+   to_scene.scale(scale_x, scale_y);
+   to_scene *= Render.ToScene;
+   return { 1.5 * (std::abs(to_scene.sx) * width + std::abs(to_scene.shx) * height) + 1,
+      1.5 * (std::abs(to_scene.shy) * width + std::abs(to_scene.sy) * height) + 1 };
+}
+
+//********************************************************************************************************************
+
+static ERR filter_reach(const filter_render_context &Render, double &ReachX, double &ReachY,
+   double &PointReachX, double &PointReachY, bool &EntireRegion)
 {
    ReachX = ReachY = 0;
+   PointReachX = PointReachY = 0;
    EntireRegion = false;
-   for (const auto &step : Plan.Steps) {
+   for (const auto &step : Render.Plan.Steps) {
       const auto sampling = step.Operation.Sampling(step);
       const auto valid = [](const filter_sampling &Sampling) {
          const bool unbounded = Sampling.Access IS filter_access::FULL_INPUT;
@@ -2477,8 +3025,9 @@ static ERR filter_reach(const filter_plan &Plan, double &ReachX, double &ReachY,
 
       double reach_x = sampling.X, reach_y = sampling.Y;
       EntireRegion = EntireRegion or sampling.EntireRegion;
+      bool point_sampled = false;
       for (const auto &input : step.Inputs) {
-         if (input.Role != filter_input_role::NAMED) continue;
+         if ((input.Role != filter_input_role::NAMED) and (input.Role != filter_input_role::PARAMETER)) continue;
          const auto &reach = input.Contract.Sampling;
          if (not valid(reach)) {
             return filter_input_error(step.Effect, input.Role, input.Slot, ERR::InvalidValue,
@@ -2490,10 +3039,17 @@ static ERR filter_reach(const filter_plan &Plan, double &ReachX, double &ReachY,
          reach_x = std::max(reach_x, reach.X);
          reach_y = std::max(reach_y, reach.Y);
          EntireRegion = EntireRegion or reach.EntireRegion;
+         point_sampled = point_sampled or ((input.Role IS filter_input_role::PARAMETER) and
+            (input.Contract.Interpolation IS filter_interpolation::BILINEAR));
       }
 
       ReachX += reach_x;
       ReachY += reach_y;
+      if (point_sampled and (step.Effect->classID() IS CLASSID::PAVINGFX)) {
+         const auto [x, y] = paving_map_reach(*(const extPavingFX *)step.Effect, Render);
+         PointReachX += x;
+         PointReachY += y;
+      }
    }
    return ERR::Okay;
 }
@@ -2526,9 +3082,9 @@ static TClipRectangle<double> resolve_subregion(const filter_render_context &, c
 
 //********************************************************************************************************************
 // Reserve the producers whose entire subregion an effect can read, with the sampling margin they may need, even when
-// they are off-page.  These are the tiles of TileFX and named inputs declared with WholeProducer.  The subregion of a
-// named input is only included if Fits accepts the result, otherwise the effect reads the processed part of it.
-// Returns true if a named input was included.
+// they are off-page.  These are the tiles of TileFX and inputs declared with WholeProducer.  The subregion of a
+// named input or parameter map is only included if Fits accepts the result, otherwise the effect reads the processed
+// part of it.  Returns true if an optional expansion was included.
 
 template<class FITS>
 static bool include_whole_inputs(filter_render_context &Render, const TClipRectangle<double> &Region,
@@ -2539,7 +3095,7 @@ static bool include_whole_inputs(filter_render_context &Render, const TClipRecta
       return nullptr;
    };
    auto whole_producer = [](const filter_input &Input) {
-      return (Input.Role IS filter_input_role::NAMED) and Input.Contract.WholeProducer and Input.Producer;
+      return Input.Contract.WholeProducer and Input.Producer;
    };
    auto &steps = Render.Plan.Steps;
    if (std::ranges::none_of(steps, [&](const filter_step &Step) {
@@ -2563,10 +3119,11 @@ static bool include_whole_inputs(filter_render_context &Render, const TClipRecta
       return bounds;
    };
 
-   // Reserve all required tiles before checking whether optional named inputs fit.
+   // Reserve required tiles before checking whether optional inputs fit.
    for (const auto &step : steps) {
+      if (not step.Subregion.valid()) continue;
       const auto producer = tile_producer(step);
-      if ((not producer) or (not step.Subregion.valid()) or (not producer->Subregion.valid())) continue;
+      if ((not producer) or (not producer->Subregion.valid())) continue;
 
       // The output lies inside the original tile, so this step only reads at the current pixel.
       const auto &output = step.Subregion;
@@ -2599,7 +3156,7 @@ static bool include_whole_inputs(filter_render_context &Render, const TClipRecta
 // Computes the processing rectangle in scene device pixels.  The filter region is extended by the pipeline's
 // sampling reach.  Effects that need the whole filter region use it directly when its processing surface fits.
 // Otherwise the processing rectangle is limited to the visible page plus a bounded margin, the source tiles and the
-// subregions of whole named inputs that fit.
+// subregions of whole inputs that fit.  Off-centre parameter reads can extend the page margin when space allows.
 
 static ERR set_clip_region(extVectorFilter *Self)
 {
@@ -2653,9 +3210,12 @@ static ERR set_clip_region(extVectorFilter *Self)
    const double page_width = viewport->Scene->PageWidth, page_height = viewport->Scene->PageHeight;
    if ((page_width <= 0) or (page_height <= 0)) return ERR::NothingDone;
 
-   double reach_x, reach_y;
+   render.FilterClip = region;
+
+   double reach_x, reach_y, point_reach_x, point_reach_y;
    bool entire_region;
-   if (auto error = filter_reach(render.Plan, reach_x, reach_y, entire_region); error != ERR::Okay) return error;
+   if (auto error = filter_reach(render, reach_x, reach_y, point_reach_x, point_reach_y, entire_region);
+       error != ERR::Okay) return error;
 
    // True if Clip can be allocated as a processing surface.
 
@@ -2676,12 +3236,20 @@ static ERR set_clip_region(extVectorFilter *Self)
       const double margin_y = std::ceil(std::min(reach_y, max_margin));
       clip.shrinking({ -margin_x, -margin_y, page_width + margin_x, page_height + margin_y });
       if (not clip.valid()) return ERR::NothingDone;
-      // Whole named inputs are left out of a bounded retry, as they are the likely cause of its failure.
-
-      const auto fits_named = [&](const TClipRectangle<double> &Clip) {
+      const auto fits_expansion = [&](const TClipRectangle<double> &Clip) {
          return (not render.Bounded) and allocatable(Clip);
       };
-      if (include_whole_inputs(render, region, margin_x, margin_y, clip, fits_named)) render.Expanded = true;
+      if (include_whole_inputs(render, region, margin_x, margin_y, clip, fits_expansion)) render.Expanded = true;
+      if ((point_reach_x > 0) or (point_reach_y > 0)) {
+         const double map_x = margin_x + std::ceil(point_reach_x), map_y = margin_y + std::ceil(point_reach_y);
+         auto map_clip = region;
+         map_clip.shrinking({ -map_x, -map_y, page_width + map_x, page_height + map_y });
+         map_clip.expanding(clip);
+         if ((map_clip.as_array() != clip.as_array()) and fits_expansion(map_clip)) {
+            clip = map_clip;
+            render.Expanded = true;
+         }
+      }
    }
 
    if ((clip.left < std::numeric_limits<int>::min()) or (clip.top < std::numeric_limits<int>::min()) or
@@ -3045,6 +3613,7 @@ static ERR VECTORFILTER_Clear(extVectorFilter *Self)
    if (Self->Render or Self->Composing) return log.warning(ERR::InUse);
 
    auto detached = std::exchange(Self->Effects, {});
+   Self->ParamMaps.clear();
    std::vector<OBJECTID> ids;
    ids.reserve(detached.size());
    for (auto effect : detached) {
@@ -3081,6 +3650,100 @@ static ERR VECTORFILTER_Clear(extVectorFilter *Self)
 extVectorFilter::~extVectorFilter()
 {
    VECTORFILTER_Clear(this);
+}
+
+/*********************************************************************************************************************
+-ACTION-
+GetKey: Read the parameter maps bound to the filter's effects.
+
+GetKey reports parameter maps on behalf of the filter's effects, so that a binding can be read without first
+acquiring the effect.  The Key takes the form <code>effect.parameter</code>, where the effect is identified by its
+unique object name or by its numeric object ID prefixed with <code>#</code>, e.g. <code>bricks.JointWidth</code> or
+<code>#4021.jointWidth</code>.  The Key is split at its last full stop, so effect names that contain a full stop are
+permitted.  Effect names and parameter names are case-insensitive.
+
+The binding is returned in the canonical form described for @FilterEffect.GetKey(), e.g.
+<code>in=SourceGraphic min=2 max=12</code>.
+
+Pass an empty Key to retrieve a comma-separated list of every binding in the filter, e.g.
+<code>#4021.JointWidth,#4021.HueVariation,#4025.Jitter</code>.  Each entry names the effect by object ID and the
+parameter by field name, and can be used as a Key.  The list is empty if no parameters are bound.
+
+-INPUT-
+strview Key: An <code>effect.parameter</code> reference, or an empty string to list all bindings.
+&str Value: The binding or binding list is returned here.
+
+-ERRORS-
+Okay
+NullArgs: The Key has no full stop, or the effect or parameter part is empty.
+Search: No effect matches the reference, or the named parameter has no binding.
+InvalidValue: The effect name is ambiguous, or the object ID does not refer to an effect of this filter.
+NoSupport: The effect does not support a parameter map for the named parameter.
+-END-
+*********************************************************************************************************************/
+
+static ERR VECTORFILTER_GetKey(extVectorFilter *Self, struct acGetKey *Args)
+{
+   if ((not Args) or (not Args->Value)) return ERR::NullArgs;
+   auto &value = *Args->Value;
+   auto key = Args->Key;
+   if (key.empty()) {
+      value.clear();
+      for (const auto &binding : Self->ParamMaps) {
+         if (not value.empty()) value += ',';
+         value += '#';
+         value += std::to_string(binding.Consumer->UID);
+         value += '.';
+         value += binding.Desc->Name;
+      }
+      return ERR::Okay;
+   }
+   extFilterEffect *effect;
+   if (auto error = resolve_filter_param_key(Self, key, effect); error != ERR::Okay) return error;
+   return get_filter_param(effect, key, value);
+}
+
+/*********************************************************************************************************************
+-ACTION-
+SetKey: Bind a parameter map to a parameter of one of the filter's effects, or remove an existing binding.
+
+SetKey configures parameter maps on behalf of the filter's effects, which is convenient when the effects are
+identified by name.  The Key takes the form <code>effect.parameter</code>, where the effect is identified by its
+unique object name or by its numeric object ID prefixed with <code>#</code>, e.g. <code>bricks.JointWidth</code> or
+<code>#4021.jointWidth</code>.  The Key is split at its last full stop, so effect names that contain a full stop are
+permitted.  Effect names and parameter names are case-insensitive.
+
+The Value and the behaviour of the binding are identical to @FilterEffect.SetKey(), which describes the settings in
+full.  For example, the following binds the joint width of a paving effect to the red channel of an earlier effect:
+
+<pre>filter.acSetKey('bricks.JointWidth', 'in=noise min=1 max=6 channel=red')</pre>
+
+Pass an empty Value or <code>none</code> to remove the binding.  Use #GetKey() to read a binding back in canonical
+form.
+
+-INPUT-
+strview Key: An <code>effect.parameter</code> reference.
+strview Value: The binding definition, or an empty string or <code>none</code> to remove the binding.
+
+-ERRORS-
+Okay
+NullArgs: The Key has no full stop, or the effect or parameter part is empty.
+Search: No effect matches the reference, or the <code>in</code> setting names an unknown effect.
+InvalidValue: The effect reference is ambiguous or not an effect of this filter, or the Value is invalid.
+InUse: The filter is currently rendering.
+NoSupport: The effect does not support a parameter map for the named parameter.
+Syntax: The Value is malformed.
+OutOfRange: An endpoint lies outside the parameter's permitted range.
+-END-
+*********************************************************************************************************************/
+
+static ERR VECTORFILTER_SetKey(extVectorFilter *Self, struct acSetKey *Args)
+{
+   if (not Args) return ERR::NullArgs;
+   auto key = Args->Key;
+   extFilterEffect *effect;
+   if (auto error = resolve_filter_param_key(Self, key, effect); error != ERR::Okay) return error;
+   return set_filter_param(effect, key, Args->Value);
 }
 
 //********************************************************************************************************************
@@ -3288,6 +3951,23 @@ static ERR bind_merge_xml(const extMergeFX &Effect, filter_xml_element &Element,
 
 //********************************************************************************************************************
 
+static ERR bind_filter_param_xml(std::span<const filter_param_binding> Bindings, filter_xml_element &Element,
+   const filter_positions &Positions, size_t Consumer, std::span<filter_xml_element> Graph = {})
+{
+   for (const auto &binding : Bindings) {
+      auto &node = Element.child("xvg:param");
+      node.attribute("target", binding.Desc->XMLName);
+      if (auto error = bind_filter_xml_input(node, "in", binding.Source, binding.Reference, Positions, Consumer,
+          Graph); error != ERR::Okay) return error;
+      write_filter_param_attributes(binding, [&](std::string_view Name, std::string_view Value) {
+         node.attribute(Name, Value);
+      });
+   }
+   return ERR::Okay;
+}
+
+//********************************************************************************************************************
+
 static ERR bind_filter_xml(std::span<extFilterEffect * const> Effects, std::span<filter_xml_element> Elements)
 {
    const auto positions = filter_xml_positions(Effects);
@@ -3322,7 +4002,7 @@ static ERR bind_filter_xml(std::span<extFilterEffect * const> Effects, std::span
             if (auto error = bind("xvg:amountMask", mask.Source, mask.Reference); error != ERR::Okay) return error;
          }
       }
-      else if (effect->FilterExtension) {
+      else if (effect->FilterExtension and (not effect->FilterExtension->Inputs.empty())) {
          if (effect->classID() IS CLASSID::PAVINGFX) {
             const CSTRING attributes[] = { "elementMap", "jointMap" };
             const auto inputs = effect->FilterExtension->Inputs;
@@ -3366,6 +4046,8 @@ static ERR bind_filter_xml(std::span<extFilterEffect * const> Effects, std::span
       }
       if (effect->ColourSpace IS VCS::SRGB) element.attribute("color-interpolation-filters", "sRGB");
       else if (effect->ColourSpace IS VCS::LINEAR_RGB) element.attribute("color-interpolation-filters", "linearRGB");
+      if (auto error = bind_filter_param_xml(active_filter_params(effect), element, positions, i, Elements);
+          error != ERR::Okay) return error;
    }
    return ERR::Okay;
 }
@@ -3375,12 +4057,18 @@ static ERR bind_filter_xml(std::span<extFilterEffect * const> Effects, std::span
 static ERR FILTEREFFECT_GET_XMLDef(extFilterEffect *Self, std::string &Value)
 {
    filter_xml_element element;
-   if (Self->classID() IS CLASSID::MERGEFX) {
+   const bool merge = Self->classID() IS CLASSID::MERGEFX;
+   const auto bindings = active_filter_params(Self);
+   if (merge or (not bindings.empty())) {
       if (not Self->Filter) return ERR::InvalidState;
       const auto positions = filter_xml_positions(Self->Filter->Effects);
       const auto position = positions.find(Self);
       if (position IS positions.end()) return ERR::InvalidState;
-      if (auto error = bind_merge_xml(*(extMergeFX *)Self, element, positions, position->second);
+      if (merge) {
+         if (auto error = bind_merge_xml(*(extMergeFX *)Self, element, positions, position->second);
+             error != ERR::Okay) return error;
+      }
+      if (auto error = bind_filter_param_xml(bindings, element, positions, position->second);
           error != ERR::Okay) return error;
    }
    if (auto error = describe_filter_xml(Self, element); error != ERR::Okay) return error;
@@ -3399,6 +4087,7 @@ EffectXML: Serialises the filter's primitives as an XML fragment.
 The fragment contains complete elements in pipeline order, including primitive bounds, input references and any
 required Kōtuku extensions.  Embed it in an SVG filter element with the required Kōtuku and XLink namespace
 declarations.  Result names are derived from the authored pipeline order and are local to this fragment.
+Parameter maps are included as <code>xvg:param</code> children, with the same result names used for their sources.
 
 An unsupported effect or resource returns `ERR::NoSupport`.  File-backed resources must have a document-relative
 reference.  A vector source must be a named definition in the filter's scene.  A broken input binding returns an

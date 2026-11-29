@@ -351,6 +351,7 @@ private:
    ERR  parse_fe_morphology(objVectorFilter *, XTag &) noexcept;
    ERR  parse_fe_offset(objVectorFilter *, XTag &) noexcept;
    ERR  parse_fe_paving(objVectorFilter *, XTag &) noexcept;
+   bool parse_fe_param_maps(objVectorFilter *, objFilterEffect *, const XTag &) noexcept;
    ERR  parse_fe_source(objVectorFilter *, XTag &, std::string_view) noexcept;
    ERR  parse_fe_tile(objVectorFilter *, XTag &) noexcept;
    ERR  parse_fe_turbulence(objVectorFilter *, XTag &) noexcept;
@@ -589,6 +590,7 @@ static constexpr auto SVF_kotuku_feLighting   = strhash("xvg:feLighting");
 static constexpr auto SVF_kotuku_feNormalMap  = strhash("xvg:feNormalMap");
 static constexpr auto SVF_kotuku_fePaving     = strhash("xvg:fePaving");
 static constexpr auto SVF_kotuku_guidePath    = strhash("xvg:guidePath");
+static constexpr auto SVF_kotuku_param        = strhash("xvg:param");
 static constexpr auto SVF_kotuku_pathTransition = strhash("xvg:pathTransition");
 static constexpr auto SVF_kotuku_shape        = strhash("xvg:shape");
 static constexpr auto SVF_kotuku_spiral       = strhash("xvg:spiral");
@@ -895,6 +897,7 @@ static uint32_t svg_tag_hash(const XTag &Tag) noexcept
          case SVF_fePaving:       return SVF_kotuku_fePaving;
          case SVF_feWaveFunction: return SVF_feWaveFunction;
          case SVF_guidePath:      return SVF_kotuku_guidePath;
+         case SVF_param:          return SVF_kotuku_param;
          case SVF_pathTransition: return SVF_kotuku_pathTransition;
          case SVF_shape:          return SVF_kotuku_shape;
          case SVF_spiral:         return SVF_kotuku_spiral;

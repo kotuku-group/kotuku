@@ -97,6 +97,7 @@ class extVector;
 class extVectorScene;
 class extFilterEffect;
 struct filter_effect_extension;
+struct filter_param_desc;
 struct filter_render_context;
 struct filter_surface;
 class extVectorViewport;
@@ -725,6 +726,20 @@ class extVectorPattern : public objVectorPattern, public SceneDef {
    ~extVectorPattern();
 };
 
+enum class filter_map_transfer { STORED, LINEAR };
+
+struct filter_param_binding {
+   extFilterEffect *Consumer = nullptr;
+   const filter_param_desc *Desc = nullptr;
+   VSF Source = VSF::NONE;
+   objFilterEffect *Reference = nullptr;
+   MCH Channel = MCH::LUMINANCE;
+   filter_map_transfer Transfer = filter_map_transfer::LINEAR;
+   FEM Edge = FEM::TRANSPARENT;
+   Unit Min = Unit(0.0);
+   Unit Max = Unit(1.0);
+};
+
 class extVectorFilter : public objVectorFilter {
    public:
    using create = kt::Create<extVectorFilter>;
@@ -734,6 +749,7 @@ class extVectorFilter : public objVectorFilter {
    filter_render_context *Render = nullptr;
    uint64_t GraphRevision = 0;
    std::vector<extFilterEffect *> Effects; // Authoritative order of owned effects.
+   std::vector<filter_param_binding> ParamMaps; // Grouped by consumer UID.
    filter_surface *FreeSurfaces = nullptr;
    filter_surface *LastOutput = nullptr;
    size_t SurfaceBytes = 0;

@@ -264,3 +264,89 @@ end
    assert(fx.xmlDef.find('cellSize="10" ') and fx.xmlDef.find('period="5 0"') and
       fx.xmlDef.find('colormap="cmap:viridis"'), f'XMLDef was: {fx.xmlDef}')
 end
+
+@Test function ParameterMapsModulateAndMatchConstants()
+   -- Constant-map equivalence across Jitter, HeightMin, HeightMax and Persistence.
+   local const_scene <close>, const_filter = cellScene()
+   const_filter.new('CellularFX', {
+      seed=17, cellWidth=16, cellHeight=16, worleyMode=WLF_PEAKS, octaves=3,
+      jitter=0.4, heightMin=-0.5, heightMax=1.5, persistence=0.7
+   })
+   local expected <close> = drawCells(const_scene)
+
+   local map_scene <close>, map_filter = cellScene()
+   local mask = map_filter.new('FloodFX', { colour='1,1,1,1' })
+   local fx = map_filter.new('CellularFX', {
+      seed=17, cellWidth=16, cellHeight=16, worleyMode=WLF_PEAKS, octaves=3,
+      jitter=0.9, heightMin=0.0, heightMax=1.0, persistence=0.2
+   })
+   check fx.acSetKey('Jitter', f'#{mask.id} 0.0 0.4')
+   check fx.acSetKey('HeightMin', f'#{mask.id} 1.0 -0.5')
+   check fx.acSetKey('HeightMax', f'#{mask.id} 0.2 1.5')
+   check fx.acSetKey('Persistence', f'#{mask.id} 0.1 0.7')
+   local mapped <close> = drawCells(map_scene)
+   assert(mSys.GenCRC32(0, mapped.data, mapped.size) is mSys.GenCRC32(0, expected.data, expected.size),
+      'Constant-mapped CellularFX must be byte-identical to constant fields')
+
+   -- Spatial modulation with a two-half mask (black left, white right) and inverted Min > Max.
+   local split_scene <close>, split_filter = cellScene()
+   local left_half = split_filter.new('FloodFX', { colour='0,0,0,1', x=0, y=0, width=SIZE / 2, height=SIZE })
+   local right_half = split_filter.new('FloodFX', { colour='1,1,1,1', x=SIZE / 2, y=0, width=SIZE / 2, height=SIZE })
+   local halves = split_filter.new('CompositeFX', { input=right_half, mix=left_half, operator=OP_OVER })
+   local split_fx = split_filter.new('CellularFX', {
+      seed=5, cellWidth=16, cellHeight=16, worleyMode=WLF_F1, jitter=0.5
+   })
+   check split_fx.acSetKey('Jitter', f'#{halves.id} 0.0 1.0')
+   local forward <close> = drawCells(split_scene)
+
+   local low_scene <close>, low_filter = cellScene()
+   low_filter.new('CellularFX', { seed=5, cellWidth=16, cellHeight=16, worleyMode=WLF_F1, jitter=0.0 })
+   local low_ref <close> = drawCells(low_scene)
+
+   local high_scene <close>, high_filter = cellScene()
+   high_filter.new('CellularFX', { seed=5, cellWidth=16, cellHeight=16, worleyMode=WLF_F1, jitter=1.0 })
+   local high_ref <close> = drawCells(high_scene)
+
+   for y in {0 to SIZE} do
+      for x in {0 to SIZE} do
+         local actual = pixel(forward, x, y)
+         local ref = pixel((x < SIZE / 2) ? low_ref : high_ref, x, y)
+         assert((actual.red is ref.red) and (actual.green is ref.green) and (actual.blue is ref.blue),
+            f'Forward mapped pixel {x},{y} did not match endpoint reference')
+      end
+   end
+
+   check split_fx.acSetKey('Jitter', f'#{halves.id} 1.0 0.0')
+   local inverted <close> = drawCells(split_scene)
+   for y in {0 to SIZE} do
+      for x in {0 to SIZE} do
+         local actual = pixel(inverted, x, y)
+         local ref = pixel((x < SIZE / 2) ? high_ref : low_ref, x, y)
+         assert((actual.red is ref.red) and (actual.green is ref.green) and (actual.blue is ref.blue),
+            f'Inverted mapped pixel {x},{y} did not match swapped endpoint reference')
+      end
+   end
+
+   -- Unbinding via setKey('', '') and via producer deletion restores the constant field and caching.
+   local mid_scene <close>, mid_filter = cellScene()
+   mid_filter.new('CellularFX', { seed=5, cellWidth=16, cellHeight=16, worleyMode=WLF_F1, jitter=0.5 })
+   local mid_ref <close> = drawCells(mid_scene)
+
+   check split_fx.acSetKey('Jitter', '')
+   local unbound <close> = drawCells(split_scene)
+   assert(mSys.GenCRC32(0, unbound.data, unbound.size) is mSys.GenCRC32(0, mid_ref.data, mid_ref.size),
+      'Clearing parameter map must restore constant CellularFX output')
+
+   check split_fx.acSetKey('Jitter', f'#{halves.id} 0.0 1.0')
+   local remapped <close> = drawCells(split_scene)
+   assert(mSys.GenCRC32(0, remapped.data, remapped.size) != mSys.GenCRC32(0, mid_ref.data, mid_ref.size),
+      'Rebinding parameter map must modulate CellularFX output again')
+   halves.free()
+   local after_delete <close> = drawCells(split_scene)
+   local after_delete_cached <close> = drawCells(split_scene)
+   assert(mSys.GenCRC32(0, after_delete.data, after_delete.size) is mSys.GenCRC32(0, mid_ref.data, mid_ref.size),
+      'Deleting producer must detach CellularFX parameter map and restore constant output')
+   assert(mSys.GenCRC32(0, after_delete_cached.data, after_delete_cached.size) is
+      mSys.GenCRC32(0, mid_ref.data, mid_ref.size),
+      'Repeated draw after unbinding must remain identical')
+end

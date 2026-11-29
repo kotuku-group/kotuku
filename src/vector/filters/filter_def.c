@@ -40,10 +40,12 @@ static ERR VECTORFILTER_Free(extVectorFilter *Self) {
 static const struct ActionArray clVectorFilterActions[] = {
    { AC::Clear, VECTORFILTER_Clear },
    { AC::Free, VECTORFILTER_Free },
+   { AC::GetKey, VECTORFILTER_GetKey },
    { AC::Init, VECTORFILTER_Init },
    { AC::New, VECTORFILTER_New },
    { AC::NewChild, VECTORFILTER_NewChild },
    { AC::NewOwner, VECTORFILTER_NewOwner },
+   { AC::SetKey, VECTORFILTER_SetKey },
    { AC::NIL, nullptr }
 };
 

@@ -12,9 +12,134 @@ The #Target bitmap is available while the effect renders and while a later effec
 After the last consumer finishes, the renderer clears #Target and can reuse the storage.  The final effect's
 target remains available through scene composition and can be retained internally until the next draw.
 
+For effects that support parameter maps, use <code>SetKey</code> with a case-insensitive parameter name.  A binding
+takes <code>in=source min=value max=value</code> with optional <code>channel</code>, <code>transfer</code> and
+<code>edge</code> settings.  The positional form is <code>source min max [channel] [transfer] [edge]</code>.
+Use <code>SourceGraphic</code>, <code>SourceAlpha</code>, <code>BackgroundImage</code> or <code>BackgroundAlpha</code>,
+or identify an earlier effect by its unique name or numeric object ID prefixed with <code>#</code>.
+
+The map interpolates between the two endpoints.  Length parameters accept percentages.  Pass an empty value or
+<code>none</code> to restore the constant field value.  <code>GetKey</code> returns the canonical binding or lists
+the configured parameters when the key is empty.
+
 -END-
 
 *********************************************************************************************************************/
+
+/*********************************************************************************************************************
+-ACTION-
+GetKey: Read the parameter map bound to an effect parameter.
+
+GetKey reports the parameter maps configured with #SetKey().  Name a mappable parameter in the Key to retrieve its
+binding in canonical key-value form, for example <code>in=#4021 min=0 max=10% channel=red</code>.  The
+<code>in</code>, <code>min</code> and <code>max</code> settings are always present.  The <code>channel</code>,
+<code>transfer</code> and <code>edge</code> settings are included only when they differ from their defaults.
+Standard sources are reported by their full names, such as <code>SourceGraphic</code>, and references to other
+effects are reported by numeric object ID prefixed with <code>#</code>.  The result can be passed back to #SetKey()
+unchanged.
+
+Parameter names are case-insensitive and accept either the field name or the SVG attribute name of the parameter,
+e.g. <code>JointWidth</code> or <code>jointWidth</code>.
+
+Pass an empty Key to retrieve a comma-separated list of the parameters that currently have a binding, e.g.
+<code>JointWidth,HueVariation</code>.  The list uses field names and is empty if no parameters are bound.
+
+-INPUT-
+strview Key: The name of a mappable parameter, or an empty string to list the bound parameters.
+&str Value: The binding or parameter list is returned here.
+
+-ERRORS-
+Okay
+NullArgs
+InvalidState: The effect is not attached to a live VectorFilter.
+TimeOut: The parent VectorFilter is locked by another thread, e.g. while it is being drawn.
+NoSupport: The effect does not support a parameter map for the named parameter.
+Search: The named parameter has no binding.
+-END-
+*********************************************************************************************************************/
+
+static ERR FILTEREFFECT_GetKey(extFilterEffect *Self, struct acGetKey *Args)
+{
+   if ((not Args) or (not Args->Value)) return ERR::NullArgs;
+   auto filter = Self->Filter;
+   if (not filter) return ERR::InvalidState;
+
+   // Drawing locks the filter before the effect.  Avoid waiting for the parent while holding the child lock.
+
+   if (auto error = filter->lock(0); error != ERR::Okay) return error;
+   const auto unlock = kt::Defer([&]() { filter->unlock(); });
+   return get_filter_param(Self, Args->Key, *Args->Value);
+}
+
+/*********************************************************************************************************************
+-ACTION-
+SetKey: Bind a parameter map to an effect parameter, or remove an existing binding.
+
+A parameter map replaces the constant value of an effect parameter with a value that varies by pixel.  Each pixel
+samples one channel of a source image and interpolates between two endpoints: a sample of 0 produces the
+<code>min</code> value and a sample of 1 produces the <code>max</code> value.  Setting <code>min</code> higher than
+<code>max</code> inverts the map.  Pixels that have no sample use the constant field value.  Only some effects support
+parameter maps, and each documents the parameters that can be mapped.
+
+The Key names the parameter to bind.  Names are case-insensitive and accept either the field name or the SVG
+attribute name of the parameter, e.g. <code>JointWidth</code> or <code>jointWidth</code>.
+
+The Value is a whitespace-separated list of settings in either key-value form or positional form.  The two forms
+cannot be mixed, and the form is chosen by the first setting.
+
+<pre>in=SourceGraphic min=2 max=12 channel=red edge=clamp
+SourceGraphic 2 12 red stored clamp</pre>
+
+The positional order is <code>in min max [channel] [transfer] [edge]</code>.  The <code>in</code>, <code>min</code>
+and <code>max</code> settings are mandatory, and each setting may appear only once.
+
+<types type="Setting">
+<type name="in">The source image.  Use <code>SourceGraphic</code>, <code>SourceAlpha</code>, <code>BackgroundImage</code> or <code>BackgroundAlpha</code> (these names are case-sensitive), or identify an earlier effect in the same filter by its unique name or by its numeric object ID prefixed with <code>#</code>.</type>
+<type name="min">The parameter value for a sample of 0.  An optional leading <code>+</code> is permitted.  Length parameters also accept percentages.  The value must lie within the parameter's permitted range.</type>
+<type name="max">The parameter value for a sample of 1, following the same rules as <code>min</code>.</type>
+<type name="channel">The channel to sample: <code>red</code>, <code>green</code>, <code>blue</code>, <code>alpha</code> or <code>luminance</code>.  The default is <code>luminance</code>.</type>
+<type name="transfer">How colour samples are decoded: <code>stored</code> uses the stored value and <code>linear</code> converts sRGB values to linear light.  The default is <code>linear</code> for <code>luminance</code> and <code>stored</code> for the other channels.  The <code>luminance</code> and <code>alpha</code> channels accept only their default.</type>
+<type name="edge">Sampling outside the source bounds: <code>transparent</code>, <code>clamp</code>, <code>repeat</code> or <code>mirror</code>.  The default is set by the parameter.</type>
+</types>
+
+Option names and values, other than standard source names, are case-insensitive.  A new binding replaces any
+existing binding for the same parameter.  Pass an empty Value or <code>none</code> to remove the binding and
+restore the constant field value.  Removing a binding that does not exist is not an error.
+
+Bindings cannot be changed while the parent filter is rendering.  A successful change marks the effect as modified
+so that the filter is redrawn.  Use #GetKey() to read a binding back in canonical form.
+
+-INPUT-
+strview Key: The name of a mappable parameter.
+strview Value: The binding definition, or an empty string or <code>none</code> to remove the binding.
+
+-ERRORS-
+Okay
+NullArgs: The Key is empty.
+InvalidState: The effect is not attached to a live VectorFilter.
+TimeOut: The parent VectorFilter is locked by another thread, e.g. while it is being drawn.
+InUse: The parent VectorFilter is currently rendering.
+NoSupport: The parameter cannot be mapped, or the referenced effect's output format is incompatible.
+Syntax: The Value is malformed, a setting is repeated, or a mandatory setting is missing.
+InvalidValue: An option or percentage is invalid, or the reference is ambiguous or not an earlier live sibling.
+OutOfRange: An endpoint lies outside the parameter's permitted range.
+Search: No effect in the filter matches the <code>in</code> reference.
+Recursion: The effect references itself.
+ArrayFull: The filter has reached its limit of parameter bindings.
+-END-
+*********************************************************************************************************************/
+
+static ERR FILTEREFFECT_SetKey(extFilterEffect *Self, struct acSetKey *Args)
+{
+   if (not Args) return ERR::NullArgs;
+   auto filter = Self->Filter;
+   if (not filter) return ERR::InvalidState;
+   if (auto error = filter->lock(0); error != ERR::Okay) return error;
+   const auto unlock = kt::Defer([&]() { filter->unlock(); });
+   return set_filter_param(Self, Args->Key, Args->Value);
+}
+
+//********************************************************************************************************************
 
 static ERR FILTEREFFECT_Init(extFilterEffect *Self)
 {
@@ -134,8 +259,6 @@ effect alone.  Effects in different colour spaces can be chained freely, because
 sRGB and decodes its inputs in its own colour space.  This field is the SVG equivalent of the
 `color-interpolation-filters` property on a filter primitive.
 
--END-
-
 *********************************************************************************************************************/
 
 static ERR FILTEREFFECT_GET_ColourSpace(extFilterEffect *Self, VCS &Value)
@@ -158,6 +281,17 @@ static ERR FILTEREFFECT_SET_ColourSpace(extFilterEffect *Self, VCS Value)
 Height: Primitive height of the effect area.
 
 The `(Width, Height)` field values define the dimensions of the effect within the target clipping area.
+
+*********************************************************************************************************************/
+
+static ERR FILTEREFFECT_SET_Height(extFilterEffect *Self, Unit &Value)
+{
+   Self->Height = Value;
+   effect_modified(Self);
+   return ERR::Okay;
+}
+
+/*********************************************************************************************************************
 
 -FIELD-
 Mix: Reference to another effect to be used as a mixer with Input.
@@ -195,12 +329,34 @@ Lookup: VSF
 Some effects support a secondary mix input for compositing, such as the @CompositeFX class.  If the mixing source is
 a reference to another effect, set the #Mix field instead and this field will be set to `REFERENCE` automatically.
 
+*********************************************************************************************************************/
+
+static ERR FILTEREFFECT_SET_MixType(extFilterEffect *Self, VSF Value)
+{
+   Self->MixType = Value;
+   effect_modified(Self);
+   return ERR::Okay;
+}
+
+/*********************************************************************************************************************
+
 -FIELD-
 SourceType: Specifies an input source for the effect algorithm, if required.
 Lookup: VSF
 
 If an effect requires an input source for processing, it must be specified here.  If the source is a reference to
 another effect, set the #Input field instead and this field will be set to `REFERENCE` automatically.
+
+*********************************************************************************************************************/
+
+static ERR FILTEREFFECT_SET_SourceType(extFilterEffect *Self, VSF Value)
+{
+   Self->SourceType = Value;
+   effect_modified(Self);
+   return ERR::Okay;
+}
+
+/*********************************************************************************************************************
 
 -FIELD-
 Width: Primitive width of the effect area.
@@ -211,25 +367,41 @@ If a primitive subregion value is undefined, it defaults to the union of the sub
 inputs.  If the effect has no referenced inputs, or uses a standard input such as `SourceGraphic`, the default is the
 filter region.  Output that falls outside of the primitive subregion is cleared.
 
+*********************************************************************************************************************/
+
+static ERR FILTEREFFECT_SET_Width(extFilterEffect *Self, Unit &Value)
+{
+   Self->Width = Value;
+   effect_modified(Self);
+   return ERR::Okay;
+}
+
+/*********************************************************************************************************************
+
 -FIELD-
 X: Primitive X coordinate for the effect.
 
 The (X,Y) field values define the offset of the effect within the target clipping area.  Undefined values default
 as described for #Width.
 
--FIELD-
-Y: Primitive Y coordinate for the effect.
+*********************************************************************************************************************/
 
-The (X,Y) field values define the offset of the effect within the target clipping area.
--END-
+static ERR FILTEREFFECT_SET_X(extFilterEffect *Self, Unit &Value)
+{
+   Self->X = Value;
+   effect_modified(Self);
+   return ERR::Okay;
+}
+
+/*********************************************************************************************************************
 
 -FIELD-
 XMLDef: Describes an individual filter primitive in SVG syntax.
 
 For most primitives the string contains the element name and attributes, without angle brackets.  Lighting
 and component transfer return complete elements.  Merge and wave function also return complete elements
-when they have child nodes.  Use @VectorFilter.EffectXML for a complete pipeline with input and result
-attributes.  A merge node's input names refer to the result names in that fragment.
+when they have child nodes, as do primitives with <code>xvg:param</code> children.  Use @VectorFilter.EffectXML for a
+complete pipeline with input and result attributes.  Merge nodes and parameter maps use result names from that fragment.
 
 Expressions specific to Kōtuku use the Kōtuku XML namespace.  Declare the `kotuku` prefix and, for image
 references, the `xlink` prefix on the enclosing document.  Unsupported effects and resources return
@@ -240,20 +412,15 @@ references, the `xlink` prefix on the enclosing document.  Unsupported effects a
 
 static ERR FILTEREFFECT_GET_XMLDef(extFilterEffect *Self, std::string &Value);
 
-#include "filter_effect_def.c"
+/*********************************************************************************************************************
 
-//********************************************************************************************************************
-// Writable fields that would otherwise be written directly report their changes, so that buffered viewports redraw
-// the filter's clients.
+-FIELD-
+Y: Primitive Y coordinate for the effect.
 
-static ERR FILTEREFFECT_SET_X(extFilterEffect *Self, Unit &Value)
-{
-   Self->X = Value;
-   effect_modified(Self);
-   return ERR::Okay;
-}
+The (X,Y) field values define the offset of the effect within the target clipping area.
+-END-
 
-//********************************************************************************************************************
+*********************************************************************************************************************/
 
 static ERR FILTEREFFECT_SET_Y(extFilterEffect *Self, Unit &Value)
 {
@@ -264,41 +431,7 @@ static ERR FILTEREFFECT_SET_Y(extFilterEffect *Self, Unit &Value)
 
 //********************************************************************************************************************
 
-static ERR FILTEREFFECT_SET_Width(extFilterEffect *Self, Unit &Value)
-{
-   Self->Width = Value;
-   effect_modified(Self);
-   return ERR::Okay;
-}
-
-//********************************************************************************************************************
-
-static ERR FILTEREFFECT_SET_Height(extFilterEffect *Self, Unit &Value)
-{
-   Self->Height = Value;
-   effect_modified(Self);
-   return ERR::Okay;
-}
-
-//********************************************************************************************************************
-
-static ERR FILTEREFFECT_SET_SourceType(extFilterEffect *Self, VSF Value)
-{
-   Self->SourceType = Value;
-   effect_modified(Self);
-   return ERR::Okay;
-}
-
-//********************************************************************************************************************
-
-static ERR FILTEREFFECT_SET_MixType(extFilterEffect *Self, VSF Value)
-{
-   Self->MixType = Value;
-   effect_modified(Self);
-   return ERR::Okay;
-}
-
-//********************************************************************************************************************
+#include "filter_effect_def.c"
 
 static const FieldArray clFilterEffectFields[] = {
    { "Next",        FDF_OBJECT|FDF_RW, nullptr, nullptr, CLASSID::FILTEREFFECT },
