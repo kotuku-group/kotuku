@@ -1,3 +1,4 @@
+
 #include "filter.h"
 
 //#define EXPORT_FILTER_BITMAP
@@ -7,27 +8,27 @@
 
 //********************************************************************************************************************
 
-#include "filter_effect.cpp"
-#include "filter_blur.cpp"
-#include "filter_cellular.cpp"
-#include "filter_colourmatrix.cpp"
-#include "filter_composite.cpp"
-#include "filter_convolve.cpp"
-#include "filter_displacement.cpp"
-#include "filter_flood.cpp"
-#include "filter_gradientmap.cpp"
-#include "filter_image.cpp"
-#include "filter_lighting.cpp"
-#include "filter_math.cpp"
-#include "filter_merge.cpp"
-#include "filter_morphology.cpp"
-#include "filter_offset.cpp"
-#include "filter_paving.cpp"
-#include "filter_remap.cpp"
-#include "filter_source.cpp"
-#include "filter_tile.cpp"
-#include "filter_turbulence.cpp"
-#include "filter_wavefunction.cpp"
+#include "classes/filter_effect.cpp"
+#include "classes/filter_blur.cpp"
+#include "classes/filter_cellular.cpp"
+#include "classes/filter_colourmatrix.cpp"
+#include "classes/filter_composite.cpp"
+#include "classes/filter_convolve.cpp"
+#include "classes/filter_displacement.cpp"
+#include "classes/filter_flood.cpp"
+#include "classes/filter_gradientmap.cpp"
+#include "classes/filter_image.cpp"
+#include "classes/filter_lighting.cpp"
+#include "classes/filter_math.cpp"
+#include "classes/filter_merge.cpp"
+#include "classes/filter_morphology.cpp"
+#include "classes/filter_offset.cpp"
+#include "classes/filter_paving.cpp"
+#include "classes/filter_remap.cpp"
+#include "classes/filter_source.cpp"
+#include "classes/filter_tile.cpp"
+#include "classes/filter_turbulence.cpp"
+#include "classes/filter_wavefunction.cpp"
 
 #include "filter_links.cpp"
 #include "filter_operations.cpp"
@@ -273,10 +274,4 @@ static const filter_interface glFilterInterface = { render_filter, finish_filter
 
 //********************************************************************************************************************
 
-#include "filter_class.cpp"
-
-//********************************************************************************************************************
-
-#ifdef UNIT_TESTS
-#include "tests/unit_filter_surfaces.cpp"
-#endif
+#include "classes/filter_class.cpp"
