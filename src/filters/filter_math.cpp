@@ -118,6 +118,7 @@ class extMathFX : public extFilterEffect {
    using create = kt::Create<extMathFX>;
 
    // Exported concrete fields are declared first, in the order of clMathFXFields, so offsets match.
+
    MTH Operator     = MTH::ADD;
    FOM OutputMode   = FOM::SCALAR;
    MCH Channel      = MCH::LUMINANCE;
@@ -125,6 +126,7 @@ class extMathFX : public extFilterEffect {
    MDP DomainPolicy = MDP::ZERO;
 
    // Internal storage for virtual fields.
+
    std::array<double, 4> ValueA = { 0.0, 0.0, 0.0, 0.0 };
    std::array<double, 4> ValueB = { 1.0, 0.0, 0.0, 0.0 };
    std::array<double, 4> ValueC = { 0.5, 0.0, 0.0, 0.0 };
@@ -137,7 +139,9 @@ class extMathFX : public extFilterEffect {
          .Optional = true
       } }
    }};
+
    filter_named_input &ThirdInput = MapInputs[0];
+
    filter_effect_extension Extension = {
       std::span(MapInputs),
       filter_surface_format::SCALAR_F32,

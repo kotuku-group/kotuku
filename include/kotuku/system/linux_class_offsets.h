@@ -15,6 +15,10 @@ inline constexpr int32_t CLASS_OFFSET = 96;
 // Display module start
 // Display module end
 
+// Filters module start
+inline constexpr int32_t CLASS_OFFSET_FILTEREFFECT = 256;
+// Filters module end
+
 // Image module start
 // Image module end
 
@@ -32,7 +36,6 @@ inline constexpr int32_t CLASS_OFFSET_NETSOCKET = 384;
 // Script module end
 
 // Vector module start
-inline constexpr int32_t CLASS_OFFSET_FILTEREFFECT = 256;
 inline constexpr int32_t CLASS_OFFSET_GRADIENT = 296;
 inline constexpr int32_t CLASS_OFFSET_VECTOR = 952;
 // Vector module end

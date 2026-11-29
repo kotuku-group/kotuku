@@ -1,0 +1,119 @@
+/*********************************************************************************************************************
+
+The source code of the Kotuku project is made publicly available under the terms described in the LICENSE.TXT file
+that is distributed with this package.  Please refer to it for further information on licensing.
+
+**********************************************************************************************************************
+
+-MODULE-
+Filters: Filter effects for vector graphics.
+
+The Filters module provides the @VectorFilter class and the effect classes that build its pipelines, such as
+@BlurFX, @CompositeFX and @LightingFX.  It exports no functions.  Filters are used by setting the Filter field of a
+@Vector to the name of a @VectorFilter that is registered with the @VectorScene.
+
+-END-
+
+*********************************************************************************************************************/
+
+#include "idl.h"
+
+JUMPTABLE_CORE
+JUMPTABLE_DISPLAY
+
+OBJECTPTR clVectorFilter = nullptr, clFilterEffect = nullptr, clImageFX = nullptr, clSourceFX = nullptr;
+OBJECTPTR clBlurFX = nullptr, clColourFX = nullptr, clCompositeFX = nullptr, clConvolveFX = nullptr;
+OBJECTPTR clFloodFX = nullptr, clMergeFX = nullptr, clMorphologyFX = nullptr, clOffsetFX = nullptr;
+OBJECTPTR clTileFX = nullptr, clTurbulenceFX = nullptr, clRemapFX = nullptr, clLightingFX = nullptr;
+OBJECTPTR clDisplacementFX = nullptr, clWaveFunctionFX = nullptr, clCellularFX = nullptr, clPavingFX = nullptr;
+OBJECTPTR clGradientMapFX = nullptr, clMathFX = nullptr;
+
+static OBJECTPTR modDisplay = nullptr;
+
+//********************************************************************************************************************
+
+static ERR MODInit(OBJECTPTR argModule, struct CoreBase *argCoreBase)
+{
+   CoreBase = argCoreBase;
+
+   if (objModule::load("display", &modDisplay, &DisplayBase) != ERR::Okay) return ERR::InitModule;
+
+   ERR error;
+   if ((error = init_filter()) != ERR::Okay) return error;
+   if ((error = init_filtereffect()) != ERR::Okay) return error; // Base class of the effects
+   if ((error = init_imagefx()) != ERR::Okay) return error;
+   if ((error = init_sourcefx()) != ERR::Okay) return error;
+   if ((error = init_blurfx()) != ERR::Okay) return error;
+   if ((error = init_colourfx()) != ERR::Okay) return error;
+   if ((error = init_compositefx()) != ERR::Okay) return error;
+   if ((error = init_convolvefx()) != ERR::Okay) return error;
+   if ((error = init_floodfx()) != ERR::Okay) return error;
+   if ((error = init_mergefx()) != ERR::Okay) return error;
+   if ((error = init_morphfx()) != ERR::Okay) return error;
+   if ((error = init_offsetfx()) != ERR::Okay) return error;
+   if ((error = init_tilefx()) != ERR::Okay) return error;
+   if ((error = init_turbulencefx()) != ERR::Okay) return error;
+   if ((error = init_remapfx()) != ERR::Okay) return error;
+   if ((error = init_lightingfx()) != ERR::Okay) return error;
+   if ((error = init_displacementfx()) != ERR::Okay) return error;
+   if ((error = init_wavefunctionfx()) != ERR::Okay) return error;
+   if ((error = init_cellularfx()) != ERR::Okay) return error;
+   if ((error = init_pavingfx()) != ERR::Okay) return error;
+   if ((error = init_gradientmapfx()) != ERR::Okay) return error;
+   if ((error = init_mathfx()) != ERR::Okay) return error;
+   return ERR::Okay;
+}
+
+//********************************************************************************************************************
+
+static ERR MODExpunge(void)
+{
+   // Sub-classes
+
+   if (clImageFX)          { FreeResource(clImageFX);          clImageFX = nullptr; }
+   if (clSourceFX)         { FreeResource(clSourceFX);         clSourceFX = nullptr; }
+   if (clBlurFX)           { FreeResource(clBlurFX);           clBlurFX = nullptr; }
+   if (clColourFX)         { FreeResource(clColourFX);         clColourFX = nullptr; }
+   if (clCompositeFX)      { FreeResource(clCompositeFX);      clCompositeFX = nullptr; }
+   if (clConvolveFX)       { FreeResource(clConvolveFX);       clConvolveFX = nullptr; }
+   if (clFloodFX)          { FreeResource(clFloodFX);          clFloodFX = nullptr; }
+   if (clMergeFX)          { FreeResource(clMergeFX);          clMergeFX = nullptr; }
+   if (clMorphologyFX)     { FreeResource(clMorphologyFX);     clMorphologyFX = nullptr; }
+   if (clOffsetFX)         { FreeResource(clOffsetFX);         clOffsetFX = nullptr; }
+   if (clTileFX)           { FreeResource(clTileFX);           clTileFX = nullptr; }
+   if (clTurbulenceFX)     { FreeResource(clTurbulenceFX);     clTurbulenceFX = nullptr; }
+   if (clRemapFX)          { FreeResource(clRemapFX);          clRemapFX = nullptr; }
+   if (clLightingFX)       { FreeResource(clLightingFX);       clLightingFX = nullptr; }
+   if (clDisplacementFX)   { FreeResource(clDisplacementFX);   clDisplacementFX = nullptr; }
+   if (clWaveFunctionFX)   { FreeResource(clWaveFunctionFX);   clWaveFunctionFX = nullptr; }
+   if (clCellularFX)       { FreeResource(clCellularFX);       clCellularFX = nullptr; }
+   if (clPavingFX)         { FreeResource(clPavingFX);         clPavingFX = nullptr; }
+   if (clGradientMapFX)    { FreeResource(clGradientMapFX);    clGradientMapFX = nullptr; }
+   if (clMathFX)           { FreeResource(clMathFX);           clMathFX = nullptr; }
+   if (clVectorFilter)     { FreeResource(clVectorFilter);     clVectorFilter = nullptr; }
+
+   // Base-classes
+
+   if (clFilterEffect)     { FreeResource(clFilterEffect);     clFilterEffect = nullptr; }
+
+   if (modDisplay) { FreeResource(modDisplay); modDisplay = nullptr; }
+   return ERR::Okay;
+}
+
+//********************************************************************************************************************
+
+static void MODTest(std::string_view Options, int *Passed, int *Total)
+{
+#ifdef UNIT_TESTS
+   vector_filter_unit_tests(Options, *Passed, *Total);
+#endif
+}
+
+//********************************************************************************************************************
+
+static ModHeader::STRUCTS glStructures = {
+   { "MergeSource", { sizeof(MergeSource), alignof(MergeSource) } }
+};
+
+KOTUKU_MOD(MODInit, nullptr, nullptr, MODExpunge, MODTest, MOD_IDL, &glStructures)
+extern "C" struct ModHeader * register_filters_module() { return &ModHeader; }

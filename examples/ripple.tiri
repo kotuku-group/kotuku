@@ -33,7 +33,7 @@ the same technique as the original C++ implementation.  Use light to add specula
 
    import 'gui', 'gui/window', 'gui/slider', 'gui/combobox', 'gui/toggle', 'options'
 
-   include 'display', 'vector'
+   include 'display', 'vector', 'filters'
 
    parser = options({
       name        = 'Ripple',

@@ -1,3 +1,104 @@
+--$TIRI:Include
+
+module({ name='Filters', copyright='Paul Manias © 2010-2026', version=1.0, timestamp=20240611, src='filters.cpp' }, function()
+  c_include('<kotuku/modules/vector.h>')
+
+  restrict(function()
+    loadFile(glPath .. 'common.tdl')
+    loadFile(glPath .. 'common-graphics.tdl')
+    loadFile('../vector/vector_constants.tdl')
+  end)
+
+  enums("LS", { type="int", comment="Light source identifiers." },
+    "DISTANT: Distant light source.",
+    "SPOT: Spot light source.",
+    "POINT: Point light source.")
+
+  enums("LT", { type="int", start=0, comment="Lighting algorithm for the LightingFX class." },
+    "DIFFUSE: Select diffuse lighting.",
+    "SPECULAR: Select specular lighting.",
+    "COMBINED: Light an albedo with diffuse, specular and ambient light in a single pass, producing a finished surface.",
+    "NORMAL: Write the surface normals to RGB for use as a displacement map.")
+
+  enums("NMC", { type="int", start=0, comment="Axis conventions for normal maps read by LightingFX and DisplacementFX." },
+    "AUTO: DisplacementFX only.  Read the map as a normal map only if it was written by LightingFX with type NORMAL, otherwise as colour.",
+    "Y_DOWN: Green encodes Y in image axes, increasing downwards.  Used by DirectX and by LightingFX's NORMAL type.",
+    "Y_UP: Green encodes Y increasing upwards, as in OpenGL.  The green component is negated when read.")
+
+  enums("MCH", { type="int", start=0, comment="Channel selection for scalar maps, such as height, ambient occlusion and roughness maps." },
+    "RED: The red channel.  This is the default, and the occlusion channel of a packed ORM map.",
+    "GREEN: The green channel, which is the roughness channel of a packed ORM map.",
+    "BLUE: The blue channel.",
+    "ALPHA: The alpha channel.",
+    "LUMINANCE: The luminance of the stored red, green and blue values, weighted 0.2126, 0.7152 and 0.0722.")
+
+  enums("MTC", { type="int", start=0, comment="Uses of the matcap of LightingFX's COMBINED type; refer to LightingFX.MatcapMode." },
+    "REFLECT: Add the matcap to the specular light as a reflection of the environment.  This is the default.",
+    "LIGHT: Use the matcap as the diffuse light, in place of the diffuse light of the light sources.")
+
+  flags("LFX", { comment="Enhanced lighting features for the LightingFX class.  These apply only when the enhanced pipeline is in use; refer to LightingFX.Features." },
+    "DEQUANTISE: Smooth areas that vary by no more than one alpha level, removing the terraces of 8-bit heights.",
+    "SHARPEN: Measure slopes with a 4th-order gradient that keeps more of the detail in narrow features.  If not set, the SVG Sobel kernel is used.",
+    "CAVITY: Darken narrow creases and pits in proportion to their curvature.",
+    "DETAIL: Give fine detail more relief than broad shapes.",
+    "SHADOWS: Distant lights cast shadows from raised areas of the surface.",
+    "SPECULAR_AA: Widen specular highlights where the surface varies within a pixel, preventing sparkle at high exponents.",
+    "DEQUANTISE_WIDE: Reconstruct gently sloping terraces in 8-bit heights before DEQUANTISE smooths other samples.",
+    "LOCAL_SHADOWS: Point and spot lights cast shadows from raised areas of the surface.",
+    { ALL = "DEQUANTISE|SHARPEN|CAVITY|DETAIL|SHADOWS|SPECULAR_AA|DEQUANTISE_WIDE|LOCAL_SHADOWS" })
+
+  flags("LOF", { comment="Options for a light of the LightingFX class; refer to LightOptions." },
+    "COLOUR: The light uses its own Colour in place of the colour of the effect.",
+    "NO_SHADOWS: The light casts no shadows.")
+
+  enums("EM", { type="int", start=1, "Edge mode options for the convolve effect." },
+    "DUPLICATE: The input image is extended along its borders by duplicating the color values at its edges.",
+    "WRAP: The input image is extended by taking the color values from the opposite edge of the image.",
+    "NONE: The input image is extended with colour values of zero.")
+
+  -- NB: There is a code dependency on the CMP order for RGBA being maintained at 0, 1, 2, 3.
+
+  enums("CMP", { type="int", start=-1, comment="Component selection for RemapFX methods." },
+    "ALL: All colour channels.",
+    "RED: The red colour channel.",
+    "GREEN: The green colour channel.",
+    "BLUE: The blue colour channel.",
+    "ALPHA: The alpha channel.")
+
+  enums("CM", { type="int", start=0, comment="Colour modes for ColourFX." },
+    "NONE: Do nothing.",
+    "MATRIX: Process the supplied 5x4 matrix values.",
+    "SATURATE: Adjust colour saturation with the first parameter defining the multiplier.",
+    "HUE_ROTATE: Rotate the hue by 0 - 360 degrees, controlled by the first parameter.",
+    "LUMINANCE_ALPHA: Converts each RGB value to greyscale, which then overrides the alpha channel.",
+    "CONTRAST: Adjust contrast using the first parameter to define the intensity from -1.0 to 1.0.",
+    "BRIGHTNESS: Adjust brightness using the first parameter to define the intensity.",
+    "HUE: Adjust the hue by 0 - 360 degrees using the first parameter.",
+    "DESATURATE: Desaturate the input completely so that it is rendered in greyscale.",
+    "COLOURISE: Colourise the input with the first 3 parameters used as RGB multipliers and the fourth parameter controlling intensity from 0 - 1.0.")
+
+  enums("FOM", { type="int", start=0, comment="Output modes for numerical filter effects." },
+    "IMAGE: Produce the usual RGBA8 colour image.",
+    "HEIGHT|SCALAR: Produce a single-component SCALAR_F32 floating-point surface for numerical filter inputs.",
+    "NATIVE: BlurFX preserves its input format, including scalar and vector floats.",
+    "VECTOR: Produce a two-component VECTOR_F32 floating-point surface.")
+
+  enums("WFN", { type="int", start=0, comment="WaveFunctionFX normalisation." },
+    "MAXIMUM: Scales the largest generated sample to one. This is the default.",
+    "RAW: Preserve the magnitude of the generated samples.")
+
+  enums("TB", { type="int", start=0, "Function identifier for TurbulenceFX." },
+    "TURBULENCE: Use the standard turbulence function.",
+    "NOISE: Use the fractal noise function.",
+    "BILLOW: Sum rescaled absolute noise, giving rounded, cloud-like lobes.",
+    "RIDGED: Use a ridged multifractal, giving sharp crests.")
+
+  enums("FXC", { type="int", start=0, comments="Standards compliance options for filter effects." },
+    "INHERIT: Use the Compliance of the scene that owns the filter, or `NONE` if there is no scene.",
+    "NONE: Kotuku extensions to the standard are permitted.",
+    "SVG1: SVG 1.1 restrictions apply.",
+    "SVG2: SVG 2 restrictions apply.")
+
 
   enums("VFA", { type="int", comment="Define the aspect ratio for VectorFilter unit scaling." },
      "MEET: Scale X/Y values independently and in relation to the width/height of the bounding box.",
@@ -57,7 +158,7 @@
     "MINUS|SUBTRACT: The input colour value is subtracted from the mix.",
     "OVERLAY: Combines the multiply and screen blend modes, with the mix determining tonal strength.")
 
-  klass('FilterEffect', { src='filters/filter_effect.cpp', output='filters/filter_effect_def.c', references={ 'VSF', 'VCS' }, extended=true }, [[
+  klass('FilterEffect', { src='filter_effect.cpp', output='filter_effect_def.c', references={ 'VSF', 'VCS' }, extended=true }, [[
     obj(FilterEffect) Next  # Next filter in the chain.
     obj(FilterEffect) Prev  # Previous filter in the chain.
     obj(Bitmap) Target      # Target bitmap for rendering the effect.
@@ -149,23 +250,23 @@
     { id=10, name='Reload' }
   })
 
-  klass('ImageFX',        { base='FilterEffect', src='filters/filter_image.cpp', output='filters/filter_image_def.c', comment='Image filter support class.', extended=true, references={ 'VSM', 'FOM', 'MCH' } }, [[
+  klass('ImageFX',        { base='FilterEffect', src='filter_image.cpp', output='filter_image_def.c', comment='Image filter support class.', extended=true, references={ 'VSM', 'FOM', 'MCH' } }, [[
     ~int(VSM) ResampleMethod
     ~int(ARF) AspectRatio
     ~int(FOM) OutputMode
     ~int(MCH) HeightChannel
   ]])
 
-  klass('SourceFX',       { base='FilterEffect', src='filters/filter_source.cpp', output='filters/filter_source_def.c', comment='Source filter support class.', extended=true }, [[
+  klass('SourceFX',       { base='FilterEffect', src='filter_source.cpp', output='filter_source_def.c', comment='Source filter support class.', extended=true }, [[
     ~int(ARF) AspectRatio
   ]])
 
-  klass('BlurFX',         { base='FilterEffect', src='filters/filter_blur.cpp', output='filters/filter_blur_def.c', comment='Blur filter support class.', extended=true, references={ 'FEM', 'FOM' } }, [[
+  klass('BlurFX',         { base='FilterEffect', src='filter_blur.cpp', output='filter_blur_def.c', comment='Blur filter support class.', extended=true, references={ 'FEM', 'FOM' } }, [[
     ~int(FEM) EdgeMode
     ~int(FOM) OutputMode
   ]])
 
-  klass('CellularFX',     { base='FilterEffect', src='filters/filter_cellular.cpp', output='filters/filter_cellular_def.c', comment='Cellular noise filter support class.', extended=true, references={ 'WLF', 'WLM', 'FOM' } }, [[
+  klass('CellularFX',     { base='FilterEffect', src='filter_cellular.cpp', output='filter_cellular_def.c', comment='Cellular noise filter support class.', extended=true, references={ 'WLF', 'WLM', 'FOM' } }, [[
     ~vector(struct(GradientStop)) Stops
     ~int(WLF) WorleyMode
     ~int(WLM) WorleyMetric
@@ -176,11 +277,11 @@
     { id=10, name='SetAdjustment' }
   })
 
-  klass('ColourFX',       { base='FilterEffect', src='filters/filter_colourmatrix.cpp', output='filters/filter_colourmatrix_def.c', comment='Colour filter support class.', extended=true, references={ 'CM' } }, [[
+  klass('ColourFX',       { base='FilterEffect', src='filter_colourmatrix.cpp', output='filter_colourmatrix_def.c', comment='Colour filter support class.', extended=true, references={ 'CM' } }, [[
     ~int(CM) Mode
   ]])
 
-  klass('CompositeFX',    { base='FilterEffect', src='filters/filter_composite.cpp', output='filters/filter_composite_def.c', comment='Composite filter support class.', extended=true, references={ 'OP', 'FOM' } }, [[
+  klass('CompositeFX',    { base='FilterEffect', src='filter_composite.cpp', output='filter_composite_def.c', comment='Composite filter support class.', extended=true, references={ 'OP', 'FOM' } }, [[
     ~int(OP) Operator
     ~double Amount
     ~obj(FilterEffect) AmountMask
@@ -195,12 +296,12 @@
     { id=10, name='SetKernel' }
   })
 
-  klass('ConvolveFX',     { base='FilterEffect', src='filters/filter_convolve.cpp', output='filters/filter_convolve_def.c', comment='Convolve filter support class.', extended=true, references={ 'EM', 'CDM' } }, [[
+  klass('ConvolveFX',     { base='FilterEffect', src='filter_convolve.cpp', output='filter_convolve_def.c', comment='Convolve filter support class.', extended=true, references={ 'EM', 'CDM' } }, [[
     ~int(EM) EdgeMode
     ~int(CDM) DivisorMode
   ]])
 
-  klass('DisplacementFX', { base='FilterEffect', src='filters/filter_displacement.cpp', output='filters/filter_displacement_def.c', comment='Displacement filter support class.', extended=true, references= { 'CMP', 'VSM', 'NMC', 'FEM' } }, [[
+  klass('DisplacementFX', { base='FilterEffect', src='filter_displacement.cpp', output='filter_displacement_def.c', comment='Displacement filter support class.', extended=true, references= { 'CMP', 'VSM', 'NMC', 'FEM' } }, [[
     ~int(VSM) ResampleMethod
     ~int(CMP) XChannel
     ~int(CMP) YChannel
@@ -208,7 +309,7 @@
     ~int(FEM) EdgeMode
   ]])
 
-  klass('FloodFX',        { base='FilterEffect', src='filters/filter_flood.cpp', output='filters/filter_flood_def.c', comment='Flood filter support class.', extended=true }, [[
+  klass('FloodFX',        { base='FilterEffect', src='filter_flood.cpp', output='filter_flood_def.c', comment='Flood filter support class.', extended=true }, [[
     ~struct(FRGB) Colour
   ]])
 
@@ -217,7 +318,7 @@
     'INPUT: Preserve the input coverage or alpha and ignore the ramp alpha.',
     'RAMP: Use the sampled ramp alpha and ignore the input alpha.')
 
-  klass('GradientMapFX',  { base='FilterEffect', src='filters/filter_gradientmap.cpp', output='filters/filter_gradientmap_def.c', comment='Colour-mapping filter support class.', extended=true, references={ 'MCH', 'VSPREAD', 'GMA', 'GCI', 'GHM' } }, [[
+  klass('GradientMapFX',  { base='FilterEffect', src='filter_gradientmap.cpp', output='filter_gradientmap_def.c', comment='Colour-mapping filter support class.', extended=true, references={ 'MCH', 'VSPREAD', 'GMA', 'GCI', 'GHM' } }, [[
     ~vector(struct(GradientStop)) Stops
     ~int(MCH) Channel
     ~int(VSPREAD) SpreadMethod
@@ -227,7 +328,7 @@
     ~obj(FilterEffect) Gradient
   ]])
 
-  klass('LightingFX',     { base='FilterEffect', src='filters/filter_lighting.cpp', output='filters/filter_lighting_def.c', comment='Lighting filter support class.', extended=true, references={ 'LT', 'LFX', 'LOF', 'NMC', 'MCH', 'MTC', 'LightOptions', 'LightGeometry', 'LS' } }, [[
+  klass('LightingFX',     { base='FilterEffect', src='filter_lighting.cpp', output='filter_lighting_def.c', comment='Lighting filter support class.', extended=true, references={ 'LT', 'LFX', 'LOF', 'NMC', 'MCH', 'MTC', 'LightOptions', 'LightGeometry', 'LS' } }, [[
     ~struct(FRGB) Colour
     ~int(LT) Type
     ~int(LFX) Features
@@ -291,7 +392,7 @@
     'ZERO: Substitute 0.0 for components with invalid domains or non-finite results.',
     'ERROR: Fail drawing with ERR::OutOfRange on the first invalid domain or non-finite result.')
 
-  klass('MathFX',         { base='FilterEffect', src='filters/filter_math.cpp', output='filters/filter_math_def.c', comment='Mathematical field and colour filter support class.', extended=true, references={ 'MTH', 'FOM', 'MCH', 'MAM', 'MDP', 'VSF' } }, [[
+  klass('MathFX',         { base='FilterEffect', src='filter_math.cpp', output='filter_math_def.c', comment='Mathematical field and colour filter support class.', extended=true, references={ 'MTH', 'FOM', 'MCH', 'MAM', 'MDP', 'VSF' } }, [[
     ~int(MTH) Operator
     ~int(FOM) OutputMode
     ~int(MCH) Channel
@@ -301,18 +402,18 @@
     ~int(VSF) ThirdType
   ]])
 
-  klass('MergeFX',        { base='FilterEffect', src='filters/filter_merge.cpp', output='filters/filter_merge_def.c', comment='Merge filter support class.', extended=true }, [[
+  klass('MergeFX',        { base='FilterEffect', src='filter_merge.cpp', output='filter_merge_def.c', comment='Merge filter support class.', extended=true }, [[
     ~array(struct(MergeSource)) SourceList
     ~array(struct(MergeLayer)) Layers
   ]])
 
-  klass('MorphologyFX',   { base='FilterEffect', src='filters/filter_morphology.cpp', output='filters/filter_morphology_def.c', comment='Morphology filter support class.', extended=true, references={ 'MOP', 'MKS', 'MCM' } }, [[
+  klass('MorphologyFX',   { base='FilterEffect', src='filter_morphology.cpp', output='filter_morphology_def.c', comment='Morphology filter support class.', extended=true, references={ 'MOP', 'MKS', 'MCM' } }, [[
     ~int(MOP) Operator
     ~int(MKS) KernelShape
     ~int(MCM) ChannelMode
   ]])
 
-  klass('OffsetFX',       { base='FilterEffect', src='filters/filter_offset.cpp', output='filters/filter_offset_def.c',
+  klass('OffsetFX',       { base='FilterEffect', src='filter_offset.cpp', output='filter_offset_def.c',
     comment='Offset filter support class.', extended=true, references={ 'VSM' } }, [[
     ~int(VSM) ResampleMethod
   ]])
@@ -338,7 +439,7 @@
     'LOCAL: Map ElementMap across each element in its own local coordinates, rotating with the element.',
     'CONTINUOUS: Sample ElementMap continuously in output coordinates across the pattern.')
 
-  klass('PavingFX',       { base='FilterEffect', src='filters/filter_paving.cpp', output='filters/filter_paving_def.c', comment='Procedural masonry, paving, tile and checker filter class.', extended=true, references={ 'LAY', 'LMD', 'LFM', 'GEZ', 'FOM', 'VSM' } }, [[
+  klass('PavingFX',       { base='FilterEffect', src='filter_paving.cpp', output='filter_paving_def.c', comment='Procedural masonry, paving, tile and checker filter class.', extended=true, references={ 'LAY', 'LMD', 'LFM', 'GEZ', 'FOM', 'VSM' } }, [[
     ~vector(struct(GradientStop)) Stops
     ~struct(FRGB) ElementColour
     ~struct(FRGB) JointColour
@@ -354,23 +455,23 @@
     ~obj(FilterEffect) JointMap
   ]])
 
-  klass('RemapFX',        { base='FilterEffect', src='filters/filter_remap.cpp', output='filters/filter_remap_def.c', comment='Remap filter support class.', extended=true }, [[
+  klass('RemapFX',        { base='FilterEffect', src='filter_remap.cpp', output='filter_remap_def.c', comment='Remap filter support class.', extended=true }, [[
     ~struct(RemapTransfer) RedTransfer
     ~struct(RemapTransfer) GreenTransfer
     ~struct(RemapTransfer) BlueTransfer
     ~struct(RemapTransfer) AlphaTransfer
   ]])
 
-  klass('TileFX',         { base='FilterEffect', src='filters/filter_tile.cpp', output='filters/filter_tile_def.c', comment='Tile filter support class.', extended=true })
+  klass('TileFX',         { base='FilterEffect', src='filter_tile.cpp', output='filter_tile_def.c', comment='Tile filter support class.', extended=true })
 
-  klass('TurbulenceFX',   { base='FilterEffect', src='filters/filter_turbulence.cpp', output='filters/filter_turbulence_def.c', comment='Turbulence filter support class.', references={ 'TB', 'FOM', 'FXC' }, extended=true }, [[
+  klass('TurbulenceFX',   { base='FilterEffect', src='filter_turbulence.cpp', output='filter_turbulence_def.c', comment='Turbulence filter support class.', references={ 'TB', 'FOM', 'FXC' }, extended=true }, [[
     ~vector(struct(GradientStop)) Stops
     ~int(TB) Type
     ~int(FXC) Compliance
     ~int(FOM) OutputMode
   ]])
 
-  klass('WaveFunctionFX',   { base='FilterEffect', src='filters/filter_wavefunction.cpp', output='filters/filter_wavefunction_def.c', comment='WaveFunction filter support class.', references={ 'FOM', 'WFN', 'VSM' }, extended=true }, [[
+  klass('WaveFunctionFX',   { base='FilterEffect', src='filter_wavefunction.cpp', output='filter_wavefunction_def.c', comment='WaveFunction filter support class.', references={ 'FOM', 'WFN', 'VSM' }, extended=true }, [[
     ~vector(struct(GradientStop)) Stops
     ~int(ARF) AspectRatio
     ~int(FOM) OutputMode
@@ -378,7 +479,7 @@
     ~int(VSM) ResampleMethod
   ]])
 
-  klass('VectorFilter',   { src='filters/filter.cpp', output='filters/filter_def.c', extended=true }, [[
+  klass('VectorFilter',   { src='filter.cpp', output='filter_def.c', extended=true }, [[
     unit X                    # Left-most position of filter area
     unit Y                    # Top-most position of filter area
     unit Width                # Width of filter area
@@ -392,3 +493,4 @@
     int(VCS) ColourSpace      # Operating colour space for RGB values
     int(VFA) AspectRatio      # Aspect ratio to use when scaling X/Y values
   ]])
+end)

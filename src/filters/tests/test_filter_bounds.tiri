@@ -1,4 +1,4 @@
-   include 'display', 'vector'
+   include 'display', 'vector', 'filters'
    module display as mGfx
    module vector as mVec
 
@@ -619,7 +619,7 @@ end
 end
 
 @Test function NativeParameterMapTests()
-   local passed, total = mod.test('vector', 'filter:parameters')
+   local passed, total = mod.test('filters', 'filter:parameters')
    if total > 0 then
       assert(passed is total, f'Native parameter-map tests failed ({passed}/{total})')
    end

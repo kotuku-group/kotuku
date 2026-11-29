@@ -5,7 +5,7 @@
   <info>
     <name>WaveFunctionFX</name>
     <type>class</type>
-    <module>Vector</module>
+    <module>Filters</module>
     <comment>Generates decorative wave-function plots as colour images or scalar fields.</comment>
     <version>1</version>
     <id>37b24361</id>
@@ -19,7 +19,7 @@
 <p>By default the magnitude is scaled so that the largest sample is one; see <fl>Normalisation</fl>.  In <code>IMAGE</code> mode the samples are drawn in greyscale, or through the colour ramp defined by <fl>ColourMap</fl> or <fl>Stops</fl>.  Set <fl>OutputMode</fl> to <code>HEIGHT</code> to produce a floating-point scalar field for numerical inputs, such as the height map of an enhanced <class name="LightingFX">LightingFX</class> or the amount mask of a <class name="CompositeFX">CompositeFX</class>.</p>
 <p>SVG documents can use the effect with the <code>xvg:feWaveFunction</code> element.</p></description>
     <source>
-      <file path="filters/">filter_wavefunction.cpp</file>
+      <file>filter_wavefunction.cpp</file>
     </source>
   </info>
 
@@ -227,10 +227,5 @@
 
   </types>
   <structs>
-    <struct name="GradientStop" comment="Describes a colour stop for the Gradient Stops field.">
-      <field name="Offset" type="DOUBLE">An offset in the range of 0 - 1.0</field>
-      <field name="RGB" type="struct FRGB">A floating point RGB value.</field>
-    </struct>
-
   </structs>
 </book>

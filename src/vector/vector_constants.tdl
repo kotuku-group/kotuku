@@ -1,0 +1,92 @@
+--$TIRI:Include
+
+-- Vector definitions that are shared with the Filters module.  vector.tdl loads this file to emit the definitions,
+-- and filters.tdl loads it under restrict() so that its classes can reference them without emitting them again.
+
+  enums("VUNIT", { type="int", start=0 },
+    "UNDEFINED: Either the default setting will be applied or the setting will be inherited from a parent object.",
+    "BOUNDING_BOX: Coordinates are scaled to the object's bounding box.",
+    "USERSPACE: Coordinates are scaled to the current viewport.",
+    "END: Private")
+
+  enums("VSPREAD", { type="int", start=0, comment="Spread method options define the method to use for tiling filled graphics." },
+    "UNDEFINED: Either the default setting will be applied or the setting will be inherited from a parent object.",
+    "PAD: Scale the graphic to the object bounds.",
+    "REFLECT: Tile the graphic, reflecting the image alternately on the X and Y axis.",
+    "REPEAT: Tile the graphic repeatedly.",
+    "REFLECT_X: Tile the graphic, reflecting the image alternately on the X axis only.",
+    "REFLECT_Y: Tile the graphic, reflecting the image alternately on the Y axis only.",
+    "CLIP: Do not scale the graphic.  Clip it if it extends past imposed boundaries.",
+    "END: Private")
+
+  enums("VCS", { type="int", start=0, comment="Colour space options." },
+    "INHERIT: Inherit the colour space option from the parent vector.",
+    "SRGB: Operate on sRGB-encoded values directly.  This is the fastest option, and is the SVG default for `color-interpolation`.",
+    "LINEAR_RGB: Operate in linear light.  This produces higher quality results, and is the SVG default for `color-interpolation-filters`.")
+
+  enums("VSM", { type="int", start=0, comments="Options for the VectorScene SampleMethod." },
+    "AUTO: Selects a resampling method automatically.  The choice depends on the operation.",
+    "NEIGHBOUR: Nearest neighbour is the fastest sampler at the cost of poor quality.",
+    "BILINEAR: Bilinear is a common algorithm that produces a reasonable quality image quickly.",
+    "BICUBIC: Produces a similar result to `BILINEAR` at a slightly higher CPU cost and a marginally sharper after-effect.",
+    "SPLINE16: About twice as slow as `BILINEAR`, this method samples a 4x4 area and produces a considerably better result, and is a good choice for enlarging images without producing artifacts when contrasting colours are present.",
+    "KAISER: Uses a Kaiser-windowed filter, giving smooth interpolation with low ringing and a cost close to `BILINEAR`.",
+    "QUADRIC: Uses a quadratic filter with a modest kernel, giving smoother results than `BILINEAR` with limited extra cost.",
+    "GAUSSIAN: Uses a Gaussian filter that softens the result, reducing aliasing at the cost of sharp edge detail.",
+    "BESSEL: Uses a broad Bessel filter that can preserve detail during resampling, but is slower than the smaller-kernel methods.",
+    "MITCHELL: Uses a Mitchell-Netravali filter, balancing sharpness and smoothness at a cost similar to `BICUBIC`.",
+    "SINC: Five times slower than `BILINEAR`, the final result is of very good quality.",
+    "LANCZOS: This well known algorithm may serve as a point of comparison for evaluating the results of other methods.  It shares characteristics with `SINC` and `BLACKMAN`.",
+    "BLACKMAN: Five times slower than `BILINEAR`, the final result will be less sharp than SINC.")
+
+  flags("ARF", { comment="Aspect ratios control alignment, scaling and clipping." },
+    "X_MIN: Align to the left.",
+    "X_MID: Align to the horizontal center.",
+    "X_MAX: Align to the right.",
+    "Y_MIN: Align to the top.",
+    "Y_MID: Align to the vertical center.",
+    "Y_MAX: Align to the bottom.",
+    "MEET: Aspect ratio is preserved. The entire viewbox will be visible in the viewport.  The viewbox is scaled up as much as possible.",
+    "SLICE: Aspect ratio is preserved. The viewbox can extend beyond the viewport's edges on one axis.  The viewbox is scaled up as much as possible.",
+    "NONE: Scale the viewbox to match the size of the viewport.  Aspect ratio is not preserved.")
+
+  enums("GEZ", { type="int", start=0, comment="Gradient easing functions." },
+    "LINEAR:        Linear interpolation (no easing) - the default.",
+    "IN:            Ease-in (slow start).",
+    "OUT:           Ease-out (slow end).",
+    "IN_OUT:        Smoothstep-style ease-in and ease-out.",
+    "CUBIC_IN:      Cubic ease-in.",
+    "CUBIC_OUT:     Cubic ease-out.",
+    "CUBIC_IN_OUT:  Cubic ease-in and ease-out.",
+    "CIRCLE_IN:     Circular ease-in, following a quarter circle.  The slope is vertical at the end.",
+    "CIRCLE_OUT:    Circular ease-out, following a quarter circle.  The slope is vertical at the start.",
+    "CIRCLE_IN_OUT: Circular ease-in and ease-out.  The slope is vertical at the midpoint.")
+
+  enums("GCI", { type="int", start=0, comment="Colour interpolation for gradient stops." },
+    "DEFAULT: Follow the gradient's ColourSpace.",
+    "OKLAB: Interpolate in OKLab.",
+    "OKLCH: Interpolate in OKLCH.")
+
+  enums("GHM", { type="int", start=0, comment="Hue interpolation for OKLCH gradients." },
+    "SHORTER: Follow the shorter hue arc.",
+    "LONGER: Follow the longer hue arc.",
+    "INCREASING: Follow increasing hue angles.",
+    "DECREASING: Follow decreasing hue angles.")
+
+  enums("WLF", { type="int", start=0, comment="Worley field modes." },
+    "F1: Distance to nearest point.",
+    "F2_F1: Distance between the nearest and second-nearest points.",
+    "F2: Distance to second-nearest point.",
+    "WEIGHTED: Additively-weighted Voronoi using per-point heights.",
+    "PEAKS: Additive peaks or terrain using per-point heights.",
+    "CELL: Seeded value of the nearest point, constant within each cell.  Supported by CellularFX only.")
+
+  enums("WLM", { type="int", start=0, comment="Worley distance metrics." },
+    "EUCLIDEAN",
+    "MANHATTAN",
+    "CHEBYSHEV")
+
+  structdef('GradientStop', { comment='Describes a colour stop for the Gradient Stops field.' }, [[
+    double Offset     # An offset in the range of 0 - 1.0
+    struct(FRGB) RGB  # A floating point RGB value.
+  ]])

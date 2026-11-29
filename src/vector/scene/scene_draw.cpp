@@ -413,6 +413,13 @@ const agg::image_filter_lut & get_filter(VSM Method, agg::trans_affine &Transfor
 }
 
 //********************************************************************************************************************
+// Vector functions made available to the Filters module.  See vector_render_services in vector.h.
+
+const vector_render_services glVectorRenderServices = {
+   calc_local_boundary, calc_full_boundary, gen_vector_path, get_filter
+};
+
+//********************************************************************************************************************
 // A generic drawing function for VMImage and VMPattern, this is used to fill vectors with bitmap images.
 // Optimium drawing speed is ensured by only using the chosen SampleMethod if the transform is complex.
 
@@ -1013,12 +1020,13 @@ void SceneRenderer::draw_vectors(extVector *CurrentVector, VectorState &ParentSt
          ScopedObjectAccess access(filter);
          auto error = access.error;
          if (access.granted()) {
-            error = container ? render_filter(filter, container, shape, mBitmap, state.mColourSpace, output,
-               mBitmapOriginX, mBitmapOriginY) : ERR::InvalidState;
+            const filter_render_request request = { container, shape, mBitmap, state.mColourSpace, mBitmapOriginX,
+               mBitmapOriginY, &glVectorRenderServices };
+            error = container ? filter->Interface->render(filter, request, output) : ERR::InvalidState;
          }
          if (error IS ERR::Okay) {
             copy_filter_bitmap(output, state.mBlendMode, state.mOpacity);
-            finish_filter_composition(filter);
+            filter->Interface->finish_composition(filter);
          }
          else if (error != ERR::NothingDone) {
             log.warning("Filter #%d for vector #%d skipped: %s.", filter_id, shape->UID, GetErrorMsg(error));
@@ -1601,16 +1609,4 @@ void SimpleVector::DrawPath(objBitmap *Bitmap, double StrokeWidth, OBJECTPTR Str
       }
       else log.warning("The StrokeStyle is not supported.");
    }
-}
-
-//********************************************************************************************************************
-
-void agg::pixfmt_psl::setBitmap(objBitmap &Bitmap, BLM BlendMode) noexcept
-{
-   if (BlendMode IS BLM::AUTO) {
-      if (Bitmap.ColourSpace IS CS::LINEAR_RGB) BlendMode = BLM::LINEAR;
-      else BlendMode = Bitmap.BlendMode;
-   }
-
-   rawBitmap(Bitmap.Data, Bitmap.Clip.Right, Bitmap.Clip.Bottom, Bitmap.LineWidth, Bitmap.BitsPerPixel, *Bitmap.ColourFormat, BlendMode);
 }

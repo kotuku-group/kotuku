@@ -76,14 +76,11 @@ static const double INV_SQRT2   = 1.0 / SQRT2;
 
 extern OBJECTPTR clVectorScene, clVectorViewport, clVectorGroup, clVectorColour;
 extern OBJECTPTR clVectorEllipse, clVectorRectangle, clVectorPath, clVectorWave;
-extern OBJECTPTR clVectorFilter, clVectorPolygon, clVectorText, clVectorClip;
+extern OBJECTPTR clVectorPolygon, clVectorText, clVectorClip;
 extern OBJECTPTR clGradient, clGradientLinear, clGradientRadial, clGradientConic, clGradientDiamond, clGradientContour;
 extern OBJECTPTR clGradientGouraud, clGradientMesh, clGradientDiffusion, clGradientDistal, clGradientVoronoi;
 extern OBJECTPTR clVectorImage, clVectorPattern, clVector;
-extern OBJECTPTR clVectorSpiral, clVectorShape, clVectorTransition, clImageFX, clSourceFX, clWaveFunctionFX;
-extern OBJECTPTR clBlurFX, clColourFX, clCompositeFX, clConvolveFX, clFilterEffect, clDisplacementFX;
-extern OBJECTPTR clFloodFX, clMergeFX, clMorphologyFX, clOffsetFX, clTurbulenceFX, clRemapFX, clLightingFX, clTileFX;
-extern OBJECTPTR clCellularFX, clPavingFX, clGradientMapFX, clMathFX;
+extern OBJECTPTR clVectorSpiral, clVectorShape, clVectorTransition;
 extern OBJECTPTR glVectorModule;
 
 typedef agg::pod_auto_array<agg::rgba8, 256> GRADIENT_TABLE;
@@ -96,6 +93,7 @@ extern const int * small_text_gamma();
 class extVector;
 class extVectorScene;
 class extFilterEffect;
+class extVectorFilter;
 struct filter_effect_extension;
 struct filter_param_desc;
 struct filter_render_context;
@@ -372,6 +370,7 @@ public:
 constexpr int TB_NOISE = 1;
 
 #include <kotuku/modules/vector.h>
+#include <kotuku/modules/filters.h>
 
 //********************************************************************************************************************
 // Gouraud gradient mesh.  A set of coloured vertices (GouraudVertex, declared in the generated header above)
@@ -726,6 +725,49 @@ class extVectorPattern : public objVectorPattern, public SceneDef {
    ~extVectorPattern();
 };
 
+//********************************************************************************************************************
+// Interfaces between the Vector and Filters modules.  Neither module exports functions to the other, so calls in each
+// direction go through a table of function pointers.
+//
+// vector_render_services: Vector functions that a filter needs while it renders.  Vector passes its table with every
+// render request, and each scene also references it (VectorScene::Services) for code that runs outside of a request.
+//
+// filter_interface: The filter rendering entry points, assigned to each VectorFilter by the module that implements the
+// class.  A filter object only exists while its class is registered, so the table is always valid for a live filter.
+
+struct filter_render_result {
+   objBitmap *Bitmap = nullptr;
+   int OriginX = 0, OriginY = 0;
+   double Opacity = 0;
+};
+
+struct vector_render_services {
+   void (*calc_local_boundary)(extVector *, TClipRectangle<double> &);
+   void (*calc_full_boundary)(extVector *, TClipRectangle<double> &, bool IncludeSiblings, bool IncludeTransforms,
+      bool IncludeStrokes);
+   void (*gen_vector_path)(extVector *);
+   const agg::image_filter_lut & (*get_filter)(VSM, agg::trans_affine &, double Kernel);
+};
+
+struct filter_render_request {
+   extVectorViewport *Viewport = nullptr; // The client's nearest viewport
+   extVector *Vector = nullptr;           // The vector that the filter is applied to
+   objBitmap *BkgdBitmap = nullptr;       // Destination bitmap, for SourceGraphic and background sources
+   VCS ColourSpace = VCS::SRGB;           // The client's resolved colour space
+   int BkgdOriginX = 0, BkgdOriginY = 0;  // Scene device-pixel position of BkgdBitmap (0,0)
+   const vector_render_services *Services = nullptr;
+};
+
+// The caller holds the filter lock through rendering and composition, and must call finish_composition() after a
+// successful render.
+
+struct filter_interface {
+   ERR (*render)(extVectorFilter *, const filter_render_request &, filter_render_result &);
+   void (*finish_composition)(extVectorFilter *);
+};
+
+extern const vector_render_services glVectorRenderServices; // Defined by the Vector module
+
 enum class filter_map_transfer { STORED, LINEAR };
 
 struct filter_param_binding {
@@ -755,18 +797,9 @@ class extVectorFilter : public objVectorFilter {
    size_t SurfaceBytes = 0;
    bool Composing = false;
 
-   extVectorFilter(objMetaClass *ClassPtr, OBJECTID ObjectID) noexcept : objVectorFilter(ClassPtr, ObjectID) {
-      Units          = VUNIT::BOUNDING_BOX;
-      PrimitiveUnits = VUNIT::UNDEFINED;
-      Opacity        = 1.0;
-      X              = Unit(-0.1, FD_SCALED); // -10% default as per SVG requirements
-      Y              = Unit(-0.1, FD_SCALED);
-      Width          = Unit(1.2, FD_SCALED);  // +120% default as per SVG requirements
-      Height         = Unit(1.2, FD_SCALED);
-      AspectRatio    = VFA::MEET; // Scale X/Y values independently
-      ColourSpace    = VCS::SRGB; // Our preferred colour-space is sRGB for speed.  Note that the SVG class will change this to linear by default.
-   }
+   const filter_interface *Interface = nullptr; // Assigned by the module that implements the class
 
+   extVectorFilter(objMetaClass *ClassPtr, OBJECTID ObjectID) noexcept; // Defined by the implementing module
    ~extVectorFilter();
 
 };
@@ -974,6 +1007,7 @@ class extVectorScene : public objVectorScene {
    uint8_t BufferCount; // Active tally of viewports that are buffered.
    filter_capture *FilterCapture = nullptr; // Set only while drawing the raw content for a filter.
    int RenderOriginX = 0, RenderOriginY = 0; // Scene coordinates that map to (0,0) of the target bitmap.
+   const vector_render_services *Services = &glVectorRenderServices; // For filter code that runs outside a draw
 
    extVectorScene(objMetaClass *ClassPtr, OBJECTID ObjectID) :
       objVectorScene(ClassPtr, ObjectID), ShareVersion(1), SubtreeDirty(true) {
@@ -1214,34 +1248,12 @@ extern ERR read_numseq(std::string_view &, std::initializer_list<double *>);
 extern double read_unit(CSTRING &, bool &);
 extern void next_value(std::string_view &);
 extern bool read_transform_unit(std::string_view &, double &);
-extern ERR init_blurfx(void);
-extern ERR init_cellularfx(void);
 extern ERR init_colour(void);
-extern ERR init_colourfx(void);
-extern ERR init_compositefx(void);
-extern ERR init_convolvefx(void);
-extern ERR init_displacementfx(void);
-extern ERR init_filter(void);
-extern ERR init_filtereffect(void);
-extern ERR init_floodfx(void);
 extern ERR init_gradient(void);
-extern ERR init_gradientmapfx(void);
 extern ERR init_image(void);
-extern ERR init_imagefx(void);
-extern ERR init_lightingfx(void);
-extern ERR init_mathfx(void);
-extern ERR init_mergefx(void);
-extern ERR init_morphfx(void);
-extern ERR init_offsetfx(void);
 extern ERR init_pattern(void);
-extern ERR init_pavingfx(void);
-extern ERR init_remapfx(void);
-extern ERR init_sourcefx(void);
-extern ERR init_tilefx(void);
 extern ERR init_transition(void);
-extern ERR init_turbulencefx(void);
 extern ERR init_vectorscene(void);
-extern ERR init_wavefunctionfx(void);
 
 extern void apply_parent_transforms(extVector *, agg::trans_affine &);
 extern void apply_transition(extVectorTransition *, double, agg::trans_affine &);
@@ -1259,15 +1271,6 @@ extern GRADIENT_TABLE * get_fill_gradient_table(extPainter &, double);
 extern GRADIENT_TABLE * get_stroke_gradient_table(extVector &);
 extern ERR read_path(std::vector<PathCommand> &, std::string_view, bool EdgeOffsets);
 extern bool valid_path_commands(std::span<const PathCommand>);
-struct filter_render_result {
-   objBitmap *Bitmap = nullptr;
-   int OriginX = 0, OriginY = 0;
-   double Opacity = 0;
-};
-
-extern ERR render_filter(extVectorFilter *, extVectorViewport *, extVector *, objBitmap *, VCS,
-   filter_render_result &, int, int);
-extern void finish_filter_composition(extVectorFilter *);
 extern ERR scene_input_events(const InputEvent *, int);
 extern void send_feedback(extVector *, FM, OBJECTPTR = nullptr);
 extern void apply_focus(extVectorScene *, extVector *);

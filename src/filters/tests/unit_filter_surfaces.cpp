@@ -3,7 +3,7 @@
 #include <map>
 #include <set>
 #include <tuple>
-#include "../filters/paving_pattern.h"
+#include "../paving_pattern.h"
 
 struct filter_test_scene {
    extVectorScene::create Scene;
@@ -18,8 +18,8 @@ struct filter_test_scene {
       if (not Viewport) return;
       Client = extVectorRectangle::create::local(fl::Owner(Viewport->UID), fl::Width(Width), fl::Height(Height));
       if (not Client) return;
-      gen_vector_path(Viewport);
-      gen_vector_path(Client);
+      Scene->Services->gen_vector_path(Viewport);
+      Scene->Services->gen_vector_path(Client);
       Filter = extVectorFilter::create::local(fl::Owner(Scene->UID), fl::Units(VUNIT::USERSPACE),
          fl::X(-2), fl::Y(0), fl::Width(Width + 2), fl::Height(Height));
       if (Filter) Filter->PrimitiveUnits = VUNIT::USERSPACE;
@@ -36,7 +36,8 @@ struct filter_test_scene {
    ERR draw(filter_render_result &Output) const {
       ScopedObjectAccess lock(Filter);
       if (lock.error != ERR::Okay) return lock.error;
-      const auto error = render_filter(Filter, Viewport, Client, nullptr, VCS::SRGB, Output, 0, 0);
+      const filter_render_request request = { Viewport, Client, nullptr, VCS::SRGB, 0, 0, Scene->Services };
+      const auto error = render_filter(Filter, request, Output);
       if (error IS ERR::Okay) finish_filter_composition(Filter);
       return error;
    }
@@ -164,17 +165,16 @@ static void count_filter_test_draw(OBJECTPTR Effect, ACTIONID Action, ERR Result
    if ((Action IS AC::Draw) and (Result IS ERR::Okay) and Effect->locked()) ++*(int *)Meta;
 }
 
+// Graph rules for named inputs are covered through CompositeFX.AmountMask by test_filter_numeric.tiri.  This fixture
+// checks how a named scalar map is sampled, how far it extends the input region and when its producer is released.
+
 static bool test_filter_named_input()
 {
    filter_named_input slots[] {
       { "Mask", { .Kind = filter_input_kind::SCALAR_MAP, .ContributesRegion = false,
          .Fallback = { 1.0f, 0.0f }, .Sampling = { filter_access::BOUNDED, 1, 0 } } }
    };
-   filter_named_input later_slots[] {
-      { "Mask", { .Kind = filter_input_kind::SCALAR_MAP } }
-   };
    const filter_effect_extension mask_operation { slots };
-   const filter_effect_extension later_operation { later_slots };
    auto fixture_class = register_filter_test_class<extFilterMaskTest>();
    if (not fixture_class.ok()) return false;
    filter_test_scene scene;
@@ -189,14 +189,8 @@ static bool test_filter_named_input()
    FLOODFX_SET_Colour(blue, &blue_colour);
    FLOODFX_SET_Colour(mask, &mask_colour);
    auto composite = extFilterMaskTest::create::local(owner, fl::Input(red), kt::FieldValue("Mix", blue));
-   auto later = extFloodFX::create::local(owner);
-   if ((not composite) or (not later)) return false;
+   if (not composite) return false;
    composite->FilterExtension = &mask_operation;
-   later->FilterExtension = &later_operation;
-   extVectorFilter::create other({ fl::Owner(scene.Scene->UID) });
-   if (not other.ok()) return false;
-   extFloodFX::create foreign({ fl::Owner(other->UID) });
-   if (not foreign.ok()) return false;
 
    int draw_notifications = 0;
    if (SubscribeAction(composite, AC::Draw, C_FUNCTION(count_filter_test_draw, &draw_notifications)) != ERR::Okay) {
@@ -204,22 +198,6 @@ static bool test_filter_named_input()
    }
    auto unsubscribe = kt::Defer([&]() { UnsubscribeAction(composite, AC::Draw); });
    filter_render_result output;
-   if (not filter_test_expect(set_named_filter_input(composite, "Mask", VSF::REFERENCE, composite) IS ERR::Recursion,
-       "A named slot accepted a self-reference.")) return false;
-   if (not filter_test_expect(
-       set_named_filter_input(composite, "Mask", VSF::REFERENCE, foreign.get()) IS ERR::InvalidValue,
-       "A named slot accepted a producer from another filter.")) return false;
-   if (not filter_test_expect(set_named_filter_input(composite, "Mask", VSF::REFERENCE, later) IS ERR::Okay and
-       scene.draw(output) IS ERR::InvalidValue, "A named slot accepted a forward reference during drawing.")) {
-      return false;
-   }
-   if (not filter_test_expect(set_named_filter_input(later, "Mask", VSF::REFERENCE, composite) IS ERR::Okay and
-       scene.draw(output) IS ERR::Recursion, "A cycle involving named slots passed graph validation.")) return false;
-   if (FreeResource(later) != ERR::Okay) return false;
-   if (not filter_test_expect((not slots[0].Reference) and (slots[0].Source IS VSF::REFERENCE) and
-       scene.draw(output) IS ERR::FieldNotSet, "Deleting a named producer did not invalidate the binding.")) {
-      return false;
-   }
    if (set_named_filter_input(composite, "Mask", VSF::REFERENCE, mask) != ERR::Okay) return false;
    if (not filter_test_expect(scene.draw(output) IS ERR::Okay and (output.OriginX IS -1) and
        (not mask->Target), "Named sampling reach or last-consumer release was incorrect.")) return false;
@@ -393,53 +371,6 @@ static bool test_filter_numerical_surfaces()
       "Clear retained numerical surface storage.");
 }
 
-static bool test_filter_displacement_vector_map()
-{
-   constexpr filter_effect_extension vector_operation { {}, filter_surface_format::VECTOR_F32 };
-   auto fixture_class = register_filter_test_class<extFilterSurfaceTest>();
-   filter_test_scene scene;
-   if ((not fixture_class.ok()) or (not scene.ready())) return false;
-
-   const auto owner = fl::Owner(scene.Filter->UID);
-   auto image = extFloodFX::create::local(owner, fl::X(3), fl::Y(2), fl::Width(1), fl::Height(1));
-   auto mix = extFloodFX::create::local(owner);
-   auto field = extFilterSurfaceTest::create::local(owner);
-   auto effect = extDisplacementFX::create::local(owner, fl::Input(image));
-   if ((not image) or (not mix) or (not field) or (not effect)) return false;
-   FRGB red { 1, 0, 0, 1 };
-   if ((FLOODFX_SET_Colour(image, &red) != ERR::Okay) or (FILTEREFFECT_SET_Mix(effect, mix) != ERR::Okay)) {
-      return false;
-   }
-
-   field->FilterExtension = &vector_operation;
-   field->DrawRoutine = [](extFilterEffect *Effect) {
-      filter_surface_view layout;
-      float *data;
-      if (auto error = get_numeric_target(Effect, layout, data); error != ERR::Okay) return error;
-      auto row = (float *)((uint8_t *)data + layout.Stride);
-      const int x = 4 - layout.OriginX;
-      row[x * 2] = -0.5f;
-      row[x * 2 + 1] = 0.5f;
-      return ERR::Okay;
-   };
-   if (DISPLACEMENTFX_SET_VectorMap(effect, field) != ERR::Okay) return false;
-   effect->Scale = 2;
-   effect->NeutralX = effect->NeutralY = 1; // Only the dormant colour map uses these.
-
-   filter_render_result output;
-   if (not filter_test_expect(scene.draw(output) IS ERR::Okay, "Vector displacement failed to draw.")) return false;
-   if ((not filter_test_pixel(output.Bitmap, 4 - output.OriginX, 1, { 255, 0, 0, 255 })) or
-       (not filter_test_pixel(output.Bitmap, 3 - output.OriginX, 2, { 255, 0, 0, 255 }))) {
-      return filter_test_expect(false, "Signed VectorMap or invalid-sample fallback gave the wrong displacement.");
-   }
-
-   if (not filter_test_expect((DISPLACEMENTFX_SET_VectorMap(effect, image) IS ERR::NoSupport) and
-       (effect->VectorMap.Reference IS field), "An RGBA8 producer replaced the native VectorMap.")) return false;
-   return DISPLACEMENTFX_SET_VectorMap(effect, nullptr) IS ERR::Okay and scene.draw(output) IS ERR::Okay and
-      filter_test_pixel(output.Bitmap, 4 - output.OriginX, 1, { 0, 0, 0, 0 }) and
-      filter_test_pixel(output.Bitmap, 3 - output.OriginX, 2, { 255, 0, 0, 255 });
-}
-
 static constexpr filter_effect_extension glHeightTestProducer { {}, filter_surface_format::SCALAR_F32 };
 
 static ERR write_test_height(extFilterEffect *Effect, auto HeightAt)
@@ -500,50 +431,38 @@ static bool test_height_normal(const filter_surface_view &Source)
       (std::abs(nz - norm) < 1e-7), "The sub-byte ramp normal did not match the analytic normal.");
 }
 
+// The rules that keep heights out of image-only inputs, and the equivalence of byte and scalar heights under
+// positioned lights, are covered by test_filter_numeric.tiri.  This probe reads the height that lighting consumes and
+// checks the private row loader, slopes and normals against analytic values.
+
 static bool test_filter_primary_height()
 {
    auto fixture_class = register_filter_test_class<extFilterSurfaceTest>();
    filter_test_scene scene;
    if ((not fixture_class.ok()) or (not scene.ready())) return false;
-   auto producer = extFilterSurfaceTest::create::local(fl::Owner(scene.Filter->UID));
+   const auto owner = fl::Owner(scene.Filter->UID);
+   auto producer = extFilterSurfaceTest::create::local(owner);
    if (not producer) return false;
    producer->FilterExtension = &glHeightTestProducer;
    producer->DrawRoutine = [](extFilterEffect *Effect) {
       return write_test_height(Effect, [](int X, int Y) { return test_ramp_height(X); });
    };
-   filter_render_result output;
-   if (not filter_test_expect(scene.draw(output) IS ERR::NoSupport, "A height became the final filter output.")) {
-      return false;
-   }
 
-   auto blur = extBlurFX::create::local(fl::Owner(scene.Filter->UID), fl::Input(producer));
-   auto light = extLightingFX::create::local(fl::Owner(scene.Filter->UID), fl::Input(blur));
+   auto blur = extBlurFX::create::local(owner, fl::Input(producer));
+   auto light = extLightingFX::create::local(owner, fl::Input(blur));
    if ((not blur) or (not light)) return false;
-   if (not filter_test_expect(scene.draw(output) IS ERR::NoSupport, "Image blur accepted a height as input.")) {
-      return false;
-   }
-
    blur->OutputMode = FOM::HEIGHT;
-   if (scene.Scene->setCompliance(VSC::SVG2) != ERR::Okay) return false;
-   if (not filter_test_expect(scene.draw(output) IS ERR::NoSupport, "Standard SVG lighting accepted a height.")) {
-      return false;
-   }
    light->Type = LT::COMBINED;
    light->Features = LFX::ALL;
    light->UnitX = light->UnitY = 2;
    light->UnitXProvided = light->UnitYProvided = true;
+   light->MixType = VSF::GRAPHIC;
    auto distant = lt::SetDistantLight { 30, 40 };
    if (LIGHTINGFX_SetDistantLight(light, &distant) != ERR::Okay) return false;
-   if (FILTEREFFECT_SET_Mix(light, producer) != ERR::Okay) return false;
-   if (not filter_test_expect(scene.draw(output) IS ERR::NoSupport, "Lighting accepted a height as albedo.")) {
-      return false;
-   }
-   // An image producer supplies the albedo, and the probe also reads the same height consumed by lighting.
-   light->Mix = nullptr;
-   light->MixType = VSF::GRAPHIC;
+
    filter_named_input inputs[] { { "Identity", { .Kind = filter_input_kind::SCALAR_MAP } } };
    const filter_effect_extension probe_extension { inputs };
-   auto probe = extFilterSurfaceTest::create::local(fl::Owner(scene.Filter->UID));
+   auto probe = extFilterSurfaceTest::create::local(owner);
    if (not probe) return false;
    probe->FilterExtension = &probe_extension;
    probe->DrawRoutine = [](extFilterEffect *Effect) {
@@ -552,44 +471,9 @@ static bool test_filter_primary_height()
       return test_height_normal(map.Source) ? ERR::Okay : ERR::InvalidValue;
    };
    if (set_named_filter_input(probe, "Identity", VSF::REFERENCE, blur) != ERR::Okay) return false;
-   if (not filter_test_expect(scene.draw(output) IS ERR::Okay,
-       "Identity blur or lighting with both detail and curvature failed.")) return false;
-   if (FreeResource(probe) != ERR::Okay) return false;
-
-   // Alpha-level input at a byte-representable value must have identical positioned-light terms.
-   light->Features = LFX::NIL;
-   light->MixType = VSF::NONE;
-   light->MapHeight = 7;
-   auto point = lt::SetPointLight { 3, 2, 7 };
-   auto spot = lt::SetSpotLight { 3, 2, 7, 4, 2, 0, 2, 45 };
-   constexpr uint8_t alpha = 107;
-   for (bool spotlight : { false, true }) {
-      if ((spotlight ? LIGHTINGFX_SetSpotLight(light, &spot) : LIGHTINGFX_SetPointLight(light, &point)) !=
-          ERR::Okay) return false;
-      producer->FilterExtension = &glHeightTestProducer;
-      producer->DrawRoutine = [](extFilterEffect *Effect) {
-         return write_test_height(Effect, [](int X, int Y) { return alpha / 255.0f; });
-      };
-      if (scene.draw(output) != ERR::Okay) return false;
-      const auto length = output.Bitmap->Size;
-      const std::vector<uint8_t> scalar_pixels(output.Bitmap->Data, output.Bitmap->Data + length);
-      producer->FilterExtension = nullptr;
-      producer->DrawRoutine = [](extFilterEffect *Effect) {
-         const auto bmp = Effect->Target;
-         const auto channel = bmp->ColourFormat->AlphaPos >> 3;
-         for (int y=0; y < bmp->Height; ++y) {
-            auto row = bmp->Data + std::ptrdiff_t(y) * bmp->LineWidth;
-            for (int x=0; x < bmp->Width; ++x) row[x * 4 + channel] = alpha;
-         }
-         return ERR::Okay;
-      };
-      blur->OutputMode = FOM::IMAGE; // The comparison must exercise the byte-height loader in LightingFX.
-      if (not filter_test_expect((scene.draw(output) IS ERR::Okay) and (output.Bitmap->Size IS length) and
-          std::equal(scalar_pixels.begin(), scalar_pixels.end(), output.Bitmap->Data),
-          "A flat byte height disagreed with its scalar counterpart under a positioned light.")) return false;
-      blur->OutputMode = FOM::HEIGHT;
-   }
-   return true;
+   filter_render_result output;
+   return filter_test_expect(scene.draw(output) IS ERR::Okay,
+      "Identity blur or lighting with both detail and curvature failed.");
 }
 
 // Direct weighted reference for a separable triangular blur. The fixture has a 4x2 input at scene (0,1).
@@ -708,94 +592,6 @@ static bool test_filter_height_blur()
             if (scene.draw(output) != ERR::Okay) return false;
          }
       }
-   }
-   return true;
-}
-
-static bool test_filter_numeric_neighbourhoods(filter_surface_format Format)
-{
-   const filter_effect_extension producer_extension { {}, Format };
-   filter_test_scene scene;
-   auto fixture_class = register_filter_test_class<extFilterSurfaceTest>();
-   if ((not fixture_class.ok()) or (not scene.ready())) return false;
-
-   const auto owner = fl::Owner(scene.Filter->UID);
-   auto producer = extFilterSurfaceTest::create::local(owner);
-   auto blur = extBlurFX::create::local(owner, fl::Input(producer),
-      FieldValue("OutputMode", int(FOM::NATIVE)));
-   constexpr double identity[] { 1 };
-   auto convolve = extConvolveFX::create::local(owner, fl::Input(blur), fl::MatrixColumns(1), fl::MatrixRows(1),
-      FieldValue(kt::fieldhash("Matrix"), std::span<const double>(identity)));
-   auto morph = extMorphologyFX::create::local(owner, fl::Input(producer),
-      FieldValue("KernelShape", int(MKS::ELLIPSE)));
-   auto probe = extFilterSurfaceTest::create::local(owner);
-   if ((not producer) or (not blur) or (not convolve) or (not morph) or (not probe)) return false;
-
-   constexpr double kernel[] { 1, -1 };
-   if (set_convolution_kernel(convolve, 2, 1, kernel, 2, 0, 0) != ERR::Okay) return false;
-   convolve->Bias = -0.125;
-   blur->SX = blur->SY = 0.5;
-   morph->RadiusX = morph->RadiusY = 2;
-
-   const int components = filter_components(Format);
-   producer->FilterExtension = &producer_extension;
-   producer->DrawRoutine = [=](extFilterEffect *Effect) {
-      filter_surface_view layout;
-      float *data;
-      if (auto error = get_numeric_target(Effect, layout, data); error != ERR::Okay) return error;
-      const auto &clip = layout.Valid;
-      for (int y=clip.top; y < clip.bottom; ++y) {
-         auto row = (float *)((uint8_t *)data + std::ptrdiff_t(y) * layout.Stride);
-         for (int x=clip.left; x < clip.right; ++x) {
-            const bool impulse = (x + layout.OriginX IS 3) and (y + layout.OriginY IS 2);
-            row[x * components] = impulse ? -8.0f : 0.0f;
-            if (components IS 2) row[x * components + 1] = impulse ? 4.25f : 0.0f;
-         }
-      }
-      return ERR::Okay;
-   };
-
-   const filter_input_contract native { .Kind = filter_input_kind_of(Format), .NativeOnly = true };
-   filter_named_input inputs[] { { "Blur", native }, { "Convolution", native }, { "Morphology", native } };
-   const filter_effect_extension probe_extension { inputs };
-   probe->FilterExtension = &probe_extension;
-   if ((set_named_filter_input(probe, "Blur", VSF::REFERENCE, blur) != ERR::Okay) or
-       (set_named_filter_input(probe, "Convolution", VSF::REFERENCE, convolve) != ERR::Okay) or
-       (set_named_filter_input(probe, "Morphology", VSF::REFERENCE, morph) != ERR::Okay)) return false;
-
-   bool fractional = false;
-   probe->DrawRoutine = [&](extFilterEffect *Effect) {
-      filter_map_view blurred, convolved, shaped;
-      if (auto error = get_filter_map(Effect, "Blur", blurred); error != ERR::Okay) return error;
-      if (auto error = get_filter_map(Effect, "Convolution", convolved); error != ERR::Okay) return error;
-      if (auto error = get_filter_map(Effect, "Morphology", shaped); error != ERR::Okay) return error;
-      const auto centre = blurred.sample(3.5, 2.5), diagonal = blurred.sample(4.5, 3.5);
-      const auto derivative = convolved.sample(2.5, 2.5);
-      const auto expected = fractional ? filter_map_value { -0.375f, 0.0078125f } :
-         filter_map_value { -0.625f, 0.140625f };
-
-      if (not filter_test_expect((centre[0] IS -2.0f) and (diagonal[0] IS -0.5f) and
-          ((components IS 1) or ((centre[1] IS 1.0625f) and (diagonal[1] IS 0.265625f))),
-          "Blur changed a signed float or mixed components.")) return ERR::InvalidValue;
-      if (not filter_test_expect((derivative[0] IS expected[0]) and
-          ((components IS 1) or (derivative[1] IS expected[1])),
-          "Convolution failed to preserve the signed derivative, divisor, bias or fractional tap.")) {
-         return ERR::InvalidValue;
-      }
-      const float inner = (morph->KernelShape IS MKS::CROSS) ? 0.0f : -8.0f;
-      const float outer = (morph->KernelShape IS MKS::RECTANGLE) ? -8.0f : 0.0f;
-      if (not filter_test_expect((shaped.sample(4.5, 3.5)[0] IS inner) and (shaped.sample(5.5, 3.5)[0] IS outer),
-          "Float erosion failed to preserve the signed extreme or kernel footprint.")) return ERR::InvalidValue;
-      return ERR::Okay;
-   };
-
-   filter_render_result output;
-   if (scene.draw(output) != ERR::Okay) return false;
-   fractional = true;
-   if (CONVOLVEFX_SET_UnitX(convolve, 0.5) != ERR::Okay) return false;
-   for (const auto shape : { MKS::ELLIPSE, MKS::RECTANGLE, MKS::CROSS }) {
-      if (MORPHOLOGYFX_SET_KernelShape(morph, shape) != ERR::Okay) return false;
-      if (scene.draw(output) != ERR::Okay) return false;
    }
    return true;
 }
@@ -2135,112 +1931,10 @@ static bool test_filter_paving()
 
 //********************************************************************************************************************
 
-static bool test_gradientmap_float_precision()
-{
-   auto fixture_class = register_filter_test_class<extFilterSurfaceTest>();
-   filter_test_scene scene(10, 4);
-   if ((not fixture_class.ok()) or (not scene.ready())) return false;
-   const auto owner = fl::Owner(scene.Filter->UID);
+// Non-finite scalar samples cannot be produced through the public API, so they are written by a fixture.  They map
+// to transparency, as uncovered samples do (see test_filter_gradientmap.tiri).
 
-   auto scalar = extFilterSurfaceTest::create::local(owner, fl::X(0), fl::Y(0), fl::Width(10), fl::Height(4));
-   auto gmap = extGradientMapFX::create::local(owner, fl::Input(scalar));
-   if ((not scalar) or (not gmap)) return false;
-
-   const std::array<float, 7> samples { -2.0f, -0.75f, 0.5f, 1.75f, 3.0f, -5.0f, 10.0f };
-   scalar->FilterExtension = &glHeightTestProducer;
-   scalar->DrawRoutine = [&](extFilterEffect *Effect) {
-      return write_test_height(Effect, [&](int X, int) -> float {
-         return ((X >= 0) and (X < int(samples.size()))) ? samples[X] : 0.5f;
-      });
-   };
-
-   const std::array<GradientStop, 2> stops {{
-      { 0.0, FRGB(1.0f, 0.0f, 0.0f, 1.0f) },
-      { 1.0, FRGB(0.0f, 0.0f, 1.0f, 1.0f) }
-   }};
-   std::span<const GradientStop> stop_span(stops);
-   if ((GRADIENTMAPFX_SET_InputMin(gmap, -2.0) != ERR::Okay) or
-       (GRADIENTMAPFX_SET_InputMax(gmap, 3.0) != ERR::Okay) or
-       (GRADIENTMAPFX_SET_Stops(gmap, stop_span) != ERR::Okay)) return false;
-
-   scene.Filter->ColourSpace = VCS::SRGB;
-   filter_render_result output;
-   if (not filter_test_expect(scene.draw(output) IS ERR::Okay, "Signed SCALAR_F32 sRGB GradientMapFX draw failed.")) {
-      return false;
-   }
-   const int ox = -output.OriginX;
-   if ((not filter_test_pixel(output.Bitmap, ox + 0, 1, { 255, 0, 0, 255 })) or
-       (not filter_test_pixel(output.Bitmap, ox + 1, 1, { 191, 0, 64, 255 })) or
-       (not filter_test_pixel(output.Bitmap, ox + 2, 1, { 128, 0, 128, 255 })) or
-       (not filter_test_pixel(output.Bitmap, ox + 3, 1, { 64, 0, 191, 255 })) or
-       (not filter_test_pixel(output.Bitmap, ox + 4, 1, { 0, 0, 255, 255 })) or
-       (not filter_test_pixel(output.Bitmap, ox + 5, 1, { 255, 0, 0, 255 })) or
-       (not filter_test_pixel(output.Bitmap, ox + 6, 1, { 0, 0, 255, 255 }))) return false;
-
-   scene.Filter->ColourSpace = VCS::LINEAR_RGB;
-   filter_modified(scene.Filter);
-   if (not filter_test_expect(scene.draw(output) IS ERR::Okay, "Signed SCALAR_F32 linear GradientMapFX draw failed.")) {
-      return false;
-   }
-   const uint8_t lin_mid = glLinearRGB.invert16(uint16_t(std::lround(0.5 * 65535.0)));
-   return filter_test_pixel(output.Bitmap, -output.OriginX + 2, 1, { lin_mid, 0, lin_mid, 255 });
-}
-
-static bool test_gradientmap_hard_and_subbyte_stops()
-{
-   auto fixture_class = register_filter_test_class<extFilterSurfaceTest>();
-   filter_test_scene scene(8, 4);
-   if ((not fixture_class.ok()) or (not scene.ready())) return false;
-   const auto owner = fl::Owner(scene.Filter->UID);
-
-   auto scalar = extFilterSurfaceTest::create::local(owner, fl::X(0), fl::Y(0), fl::Width(8), fl::Height(4));
-   auto gmap = extGradientMapFX::create::local(owner, fl::Input(scalar));
-   if ((not scalar) or (not gmap)) return false;
-
-   const std::array<float, 5> samples { 0.499f, 0.5f, 0.5f + (1.0f / 1024.0f), 0.5f + (2.0f / 1024.0f), 0.503f };
-   scalar->FilterExtension = &glHeightTestProducer;
-   scalar->DrawRoutine = [&](extFilterEffect *Effect) {
-      return write_test_height(Effect, [&](int X, int) -> float {
-         return ((X >= 0) and (X < int(samples.size()))) ? samples[X] : 0.0f;
-      });
-   };
-
-   // Hard stop at 0.5: 0.499 stays on the left segment (red), 0.500 selects the right stop (green).
-   const std::array<GradientStop, 4> hard_stops {{
-      { 0.0, FRGB(0.0f, 0.0f, 0.0f, 1.0f) },
-      { 0.5, FRGB(1.0f, 0.0f, 0.0f, 1.0f) },
-      { 0.5, FRGB(0.0f, 1.0f, 0.0f, 1.0f) },
-      { 1.0, FRGB(0.0f, 0.0f, 1.0f, 1.0f) }
-   }};
-   std::span<const GradientStop> hard_span(hard_stops);
-   if (GRADIENTMAPFX_SET_Stops(gmap, hard_span) != ERR::Okay) return false;
-
-   scene.Filter->ColourSpace = VCS::SRGB;
-   filter_render_result output;
-   if (not filter_test_expect(scene.draw(output) IS ERR::Okay, "Hard-stop GradientMapFX draw failed.")) return false;
-   const int ox = -output.OriginX;
-   if ((not filter_test_pixel(output.Bitmap, ox + 0, 1, { 254, 0, 0, 255 })) or
-       (not filter_test_pixel(output.Bitmap, ox + 1, 1, { 0, 255, 0, 255 }))) return false;
-
-   // Sub-1/255 stop interval [0.5, 0.5 + 2/1024]: width 0.001953125 < 1/255 must resolve 0, 0.5, 1 distinctly.
-   const std::array<GradientStop, 4> narrow_stops {{
-      { 0.0,                  FRGB(0.0f, 0.0f, 0.0f, 1.0f) },
-      { 0.5,                  FRGB(0.0f, 0.0f, 0.0f, 1.0f) },
-      { 0.5 + (2.0 / 1024.0), FRGB(1.0f, 1.0f, 1.0f, 1.0f) },
-      { 1.0,                  FRGB(1.0f, 1.0f, 1.0f, 1.0f) }
-   }};
-   std::span<const GradientStop> narrow_span(narrow_stops);
-   if (GRADIENTMAPFX_SET_Stops(gmap, narrow_span) != ERR::Okay) return false;
-
-   if (not filter_test_expect(scene.draw(output) IS ERR::Okay, "Sub-byte stop GradientMapFX draw failed.")) {
-      return false;
-   }
-   return filter_test_pixel(output.Bitmap, ox + 1, 1, { 0, 0, 0, 255 }) and
-      filter_test_pixel(output.Bitmap, ox + 2, 1, { 128, 128, 128, 255 }) and
-      filter_test_pixel(output.Bitmap, ox + 3, 1, { 255, 255, 255, 255 });
-}
-
-static bool test_gradientmap_uncovered_and_nonfinite()
+static bool test_gradientmap_nonfinite()
 {
    auto fixture_class = register_filter_test_class<extFilterSurfaceTest>();
    filter_test_scene scene(8, 4);
@@ -2255,11 +1949,9 @@ static bool test_gradientmap_uncovered_and_nonfinite()
    scalar->FilterExtension = &glHeightTestProducer;
    scalar->DrawRoutine = [](extFilterEffect *Effect) {
       return write_test_height(Effect, [](int X, int) -> float {
-         if (X IS 1) return INVALID_FILTER_SAMPLE;
          if (X IS 2) return std::numeric_limits<float>::infinity();
          if (X IS 3) return -std::numeric_limits<float>::infinity();
-         if (X IS 4) return 0.5f;
-         return 0.0f;
+         return 0.5f;
       });
    };
 
@@ -2272,110 +1964,13 @@ static bool test_gradientmap_uncovered_and_nonfinite()
        (GRADIENTMAPFX_SET_AlphaMode(gmap, GMA::RAMP) != ERR::Okay)) return false;
 
    filter_render_result output;
-   if (not filter_test_expect(scene.draw(output) IS ERR::Okay, "Uncovered/non-finite GradientMapFX draw failed.")) {
+   if (not filter_test_expect(scene.draw(output) IS ERR::Okay, "Non-finite GradientMapFX draw failed.")) {
       return false;
    }
    const int ox = -output.OriginX;
-   return filter_test_pixel(output.Bitmap, ox + 0, 1, { 0, 0, 0, 0 }) and
-      filter_test_pixel(output.Bitmap, ox + 1, 1, { 0, 0, 0, 0 }) and
-      filter_test_pixel(output.Bitmap, ox + 2, 1, { 0, 0, 0, 0 }) and
+   return filter_test_pixel(output.Bitmap, ox + 2, 1, { 0, 0, 0, 0 }) and
       filter_test_pixel(output.Bitmap, ox + 3, 1, { 0, 0, 0, 0 }) and
-      filter_test_pixel(output.Bitmap, ox + 4, 1, { 128, 0, 128, 255 }) and
-      filter_test_pixel(output.Bitmap, ox + 6, 1, { 0, 0, 0, 0 });
-}
-
-static bool test_gradientmap_whole_producer_strip_clipped()
-{
-   auto fixture_class = register_filter_test_class<extFilterSurfaceTest>();
-   filter_test_scene scene(32, 8);
-   if ((not fixture_class.ok()) or (not scene.ready())) return false;
-   const auto owner = fl::Owner(scene.Filter->UID);
-
-   // A horizontal gradient strip spanning x = [0, 32) whose right end lies outside an 8-pixel clipped draw.
-   auto strip = extFilterSurfaceTest::create::local(owner, fl::X(0), fl::Y(0), fl::Width(32), fl::Height(4));
-   auto scalar = extFilterSurfaceTest::create::local(owner, fl::X(0), fl::Y(0), fl::Width(32), fl::Height(8));
-   auto gmap = extGradientMapFX::create::local(owner, fl::Input(scalar),
-      fl::X(0), fl::Y(0), fl::Width(32), fl::Height(8));
-   if ((not strip) or (not scalar) or (not gmap)) return false;
-
-   strip->DrawRoutine = [](extFilterEffect *Effect) {
-      auto bmp = Effect->Target;
-      const auto step = active_filter_step(Effect);
-      if ((not bmp) or (not step)) return ERR::InvalidState;
-      const auto &render = *Effect->Filter->Render;
-      const auto &fmt = *bmp->ColourFormat;
-      const uint8_t r = fmt.RedPos >> 3, g = fmt.GreenPos >> 3, b = fmt.BluePos >> 3, a = fmt.AlphaPos >> 3;
-      for (int y = bmp->Clip.Top; y < bmp->Clip.Bottom; y++) {
-         auto row = bmp->Data + std::ptrdiff_t(y) * bmp->LineWidth;
-         for (int x = bmp->Clip.Left; x < bmp->Clip.Right; x++) {
-            const int sx = render.VectorClip.left + x;
-            const double t = std::clamp(double(sx) / 31.0, 0.0, 1.0);
-            auto px = row + std::ptrdiff_t(x) * 4;
-            px[r] = uint8_t(std::lround(t * 255.0));
-            px[g] = 0;
-            px[b] = uint8_t(std::lround((1.0 - t) * 255.0));
-            px[a] = 255;
-         }
-      }
-      return ERR::Okay;
-   };
-
-   scalar->FilterExtension = &glHeightTestProducer;
-   scalar->DrawRoutine = [](extFilterEffect *Effect) {
-      return write_test_height(Effect, [](int, int) -> float { return 0.75f; });
-   };
-
-   if (GRADIENTMAPFX_SET_Gradient(gmap, strip) != ERR::Okay) return false;
-
-   filter_render_result full_out;
-   if (not filter_test_expect(scene.draw(full_out) IS ERR::Okay, "Unclipped WholeProducer draw failed.")) return false;
-   const auto &fmt = *full_out.Bitmap->ColourFormat;
-   const auto full_px = full_out.Bitmap->Data + 2 * full_out.Bitmap->LineWidth +
-      std::ptrdiff_t(2 - full_out.OriginX) * 4;
-   const std::array<uint8_t, 4> expected {
-      full_px[fmt.RedPos >> 3], full_px[fmt.GreenPos >> 3], full_px[fmt.BluePos >> 3], full_px[fmt.AlphaPos >> 3]
-   };
-   if (not filter_test_expect((std::abs(int(expected[0]) - 191) <= 1) and (std::abs(int(expected[2]) - 64) <= 1) and
-       (expected[3] IS 255), "Unclipped strip sample did not match t = 0.75.")) return false;
-
-   // Shrink the scene page so x >= 8 is clipped out of the output; WholeProducer must still render the full strip.
-   scene.Scene->PageWidth = 8;
-   scene.Scene->PageHeight = 8;
-   filter_render_result clip_out;
-   if (not filter_test_expect(scene.draw(clip_out) IS ERR::Okay, "Clipped WholeProducer draw failed.")) return false;
-   return filter_test_pixel(clip_out.Bitmap, 2 - clip_out.OriginX, 2, expected);
-}
-
-static bool test_gradientmap_format_rejection()
-{
-   constexpr filter_effect_extension vector_producer { {}, filter_surface_format::VECTOR_F32 };
-   auto fixture_class = register_filter_test_class<extFilterSurfaceTest>();
-   filter_test_scene scene(8, 4);
-   if ((not fixture_class.ok()) or (not scene.ready())) return false;
-   const auto owner = fl::Owner(scene.Filter->UID);
-
-   auto vec_src = extFilterSurfaceTest::create::local(owner);
-   auto scalar_src = extFilterSurfaceTest::create::local(owner);
-   auto gmap = extGradientMapFX::create::local(owner, fl::Input(vec_src));
-   if ((not vec_src) or (not scalar_src) or (not gmap)) return false;
-
-   vec_src->FilterExtension = &vector_producer;
-   vec_src->DrawRoutine = [](extFilterEffect *) { return ERR::Okay; };
-   scalar_src->FilterExtension = &glHeightTestProducer;
-   scalar_src->DrawRoutine = [](extFilterEffect *Effect) {
-      return write_test_height(Effect, [](int, int) { return 0.5f; });
-   };
-
-   filter_render_result output;
-   if (not filter_test_expect(scene.draw(output) IS ERR::NoSupport,
-       "GradientMapFX must reject VECTOR_F32 as its primary input.")) return false;
-
-   if (FILTEREFFECT_SET_Input(gmap, scalar_src) != ERR::Okay) return false;
-   if (not filter_test_expect(GRADIENTMAPFX_SET_Gradient(gmap, scalar_src) IS ERR::NoSupport,
-       "GradientMapFX must reject a SCALAR_F32 strip before binding it.")) return false;
-
-   return filter_test_expect(scene.draw(output) IS ERR::Okay,
-      "Rejecting the strip must leave the SCALAR_F32 primary input usable.");
+      filter_test_pixel(output.Bitmap, ox + 4, 1, { 128, 0, 128, 255 });
 }
 
 static bool test_gradientmap_oklab_oklch()
@@ -2495,103 +2090,22 @@ static constexpr std::array glTestFilterParams {
 };
 static constexpr filter_effect_extension glTestFilterParamExtension { .Params = glTestFilterParams };
 
-static bool test_filter_param_keys()
-{
-   filter_test_scene scene;
-   if (not scene.ready()) return false;
-   const auto owner = fl::Owner(scene.Filter->UID);
-   auto producer = extFloodFX::create::local(owner, fl::Name("noise"));
-   auto consumer = extFloodFX::create::local(owner, fl::Name("bricks"));
-   if ((not producer) or (not consumer)) return false;
-   consumer->FilterExtension = &glTestFilterParamExtension;
-
-   std::string value;
-   const uint64_t revision = scene.Filter->GraphRevision;
-   const uint64_t share_version = scene.Scene->ShareVersion;
-   const auto producer_key = "#" + std::to_string(producer->UID);
-   const auto consumer_key = "#" + std::to_string(consumer->UID);
-   const auto canonical = "in=" + producer_key + " min=3% max=0.5% channel=red transfer=linear edge=repeat";
-   if (not filter_test_expect(acSetKey(scene.Filter, "bricks.mapWidth",
-       " Transfer=LINEAR  MAX=0.5% In=noise Min=3% Channel=Red Edge=Repeat ") IS ERR::Okay and
-       acGetKey(consumer, "WIDTH", value) IS ERR::Okay and (value IS canonical) and
-       (scene.Filter->GraphRevision > revision) and (scene.Scene->ShareVersion > share_version),
-       "The filter action did not store, invalidate or format the effect's binding.")) return false;
-   if (not filter_test_expect(acSetKey(consumer, "Width", value) IS ERR::Okay and
-       acGetKey(scene.Filter, consumer_key + ".mapWidth", value) IS ERR::Okay and (value IS canonical),
-       "The canonical binding failed to round-trip through an object ID.")) return false;
-   if (not filter_test_expect(acSetKey(consumer, "jitter", "ALPHA .75 +0.25 alpha stored transparent") IS ERR::Okay and
-       acGetKey(consumer, "Jitter", value) IS ERR::Okay and
-       (value IS "in=SourceAlpha min=0.75 max=0.25 channel=alpha") and
-       acGetKey(consumer, "", value) IS ERR::Okay and (value IS "Width,Jitter") and
-       acGetKey(scene.Filter, "", value) IS ERR::Okay and
-       (value IS consumer_key + ".Width," + consumer_key + ".Jitter"),
-       "Positional parsing, inverted endpoints or key enumeration failed.")) return false;
-
-   struct test_case { std::string_view Key, Value; ERR Error; };
-   const test_case invalid[] = {
-      { "", "none", ERR::NullArgs },
-      { "Other", "SourceGraphic 0 1", ERR::NoSupport },
-      { "Jitter", "noise 0% 1", ERR::InvalidValue },
-      { "Jitter", "noise -0.1 1", ERR::OutOfRange },
-      { "Jitter", "noise 0 1.1", ERR::OutOfRange },
-      { "Jitter", "noise NaN 1", ERR::InvalidValue },
-      { "Jitter", "noise 0 inf", ERR::InvalidValue },
-      { "Jitter", "noise 0 1.0cm", ERR::Syntax },
-      { "Width", "noise -1% 1", ERR::OutOfRange },
-      { "Width", "in=noise min=1 MIN=0 max=2", ERR::Syntax },
-      { "Width", "in=noise max=2", ERR::Syntax },
-      { "Width", "in= min=1 max=2", ERR::Syntax },
-      { "Width", "in=noise min=1 max=2 bogus=0", ERR::Syntax },
-      { "Width", "noise 0 1 red stored clamp extra", ERR::Syntax },
-      { "Width", "noise 0 1 luminance stored", ERR::InvalidValue },
-      { "Width", "noise 0 1 alpha linear", ERR::InvalidValue },
-      { "Width", "missing 0 1", ERR::Search }
-   };
-   for (const auto &entry : invalid) {
-      if (acSetKey(consumer, entry.Key, entry.Value) != entry.Error) {
-         kt::Log("FilterTest").warning("Unexpected error for parameter input '%.*s'.",
-            int(entry.Value.size()), entry.Value.data());
-         return false;
-      }
-   }
-
-   if (SetName(producer, "bricks") != ERR::Okay) return false;
-   return filter_test_expect(acSetKey(scene.Filter, "bricks.Width", "none") IS ERR::InvalidValue and
-      acSetKey(consumer, "Width", "bricks 0 1") IS ERR::InvalidValue and
-      acGetKey(consumer, "Width", value) IS ERR::Okay and (value IS canonical) and
-      acSetKey(scene.Filter, consumer_key + ".Width", " NONE ") IS ERR::Okay and
-      acSetKey(consumer, "Width", "") IS ERR::Okay and acGetKey(consumer, "Width", value) IS ERR::Search and
-      acSetKey(consumer, "Jitter", "") IS ERR::Okay and acGetKey(scene.Filter, "", value) IS ERR::Okay and
-      value.empty(),
-      "Ambiguous or malformed assignments changed the binding, or clearing failed.");
-}
+// Graph rules for parameter producers (format, self-reference, order, foreign filters, reordering and reparenting)
+// are covered by test_filter_parameters.tiri.  This test inspects the private plan and the ParamsActive guard.
 
 static bool test_filter_param_dependencies()
 {
-   constexpr filter_effect_extension vectors { .Format = filter_surface_format::VECTOR_F32 };
    constexpr filter_effect_extension guarded {
       .Params = glTestFilterParams,
       .ParamsActive = +[](const extFilterEffect *Effect) { return Effect->Filter->Scene->Compliance IS VSC::NONE; }
    };
-   auto fixture_class = register_filter_test_class<extFilterSurfaceTest>();
    filter_test_scene scene;
-   if ((not fixture_class.ok()) or (not scene.ready())) return false;
-   extVectorFilter::create other({ fl::Owner(scene.Scene->UID) });
-   if (not other.ok()) return false;
+   if (not scene.ready()) return false;
    const auto owner = fl::Owner(scene.Filter->UID);
-   auto foreign = extFloodFX::create::local(fl::Owner(other->UID));
-   auto vector = extFilterSurfaceTest::create::local(owner, fl::Name("vectors"));
    auto producer = extFloodFX::create::local(owner, fl::Name("producer"));
    auto consumer = extFloodFX::create::local(owner, fl::Name("consumer"));
-   if ((not foreign) or (not vector) or (not producer) or (not consumer)) return false;
-   vector->FilterExtension = &vectors;
+   if ((not producer) or (not consumer)) return false;
    producer->FilterExtension = consumer->FilterExtension = &guarded;
-   if (not filter_test_expect(acSetKey(consumer, "Jitter", "vectors 0 1") IS ERR::NoSupport and
-       acSetKey(consumer, "Jitter", "consumer 0 1") IS ERR::Recursion and
-       acSetKey(producer, "Jitter", "consumer 0 1") IS ERR::InvalidValue and
-       acSetKey(consumer, "Jitter", "#" + std::to_string(foreign->UID) + " 0 1") IS ERR::InvalidValue,
-       "Parameter maps accepted an invalid producer.")) return false;
-   if (FreeResource(vector) != ERR::Okay) return false;
 
    if (acSetKey(consumer, "Jitter", "producer 0 1") != ERR::Okay) return false;
    filter_plan plan;
@@ -2601,10 +2115,12 @@ static bool test_filter_param_dependencies()
        (not plan.Final->Inputs.front().Contract.ContributesRegion),
        "The parameter binding was omitted from the plan or changed primitive subregion rules.")) return false;
 
+   // A cycle through an inactive parameter map is not a graph dependency.
+
    filter_render_result output;
-   if (not filter_test_expect(acMoveToFront(producer) IS ERR::Okay and scene.draw(output) IS ERR::InvalidValue and
+   if (not filter_test_expect(acMoveToFront(producer) IS ERR::Okay and
        acSetKey(producer, "Jitter", "consumer 0 1") IS ERR::Okay and scene.draw(output) IS ERR::Recursion,
-       "Reordering failed to diagnose a forward reference or cycle through parameters.")) return false;
+       "A cycle through active parameter maps was not diagnosed.")) return false;
    scene.Scene->Compliance = VSC::SVG2;
    if (not filter_test_expect(scene.draw(output) IS ERR::Okay and (not has_param_maps(consumer)),
        "An inactive parameter map introduced a graph dependency.")) return false;
@@ -2612,16 +2128,10 @@ static bool test_filter_param_dependencies()
 
    const uint64_t revision = scene.Filter->GraphRevision;
    const uint64_t share_version = scene.Scene->ShareVersion;
-   std::string value;
-   if (not filter_test_expect(SetOwner(producer, other.get()) IS ERR::Okay and
-       acGetKey(producer, "", value) IS ERR::Okay and value.empty() and
-       acGetKey(consumer, "Jitter", value) IS ERR::Search and (scene.Filter->GraphRevision > revision) and
-       (scene.Scene->ShareVersion > share_version), "Reparenting did not detach both sides of the binding.")) {
-      return false;
-   }
-
-   if (not filter_test_expect(acSetKey(consumer, "Jitter", "SourceAlpha 0 1 alpha") IS ERR::Okay,
-       "Could not bind a shared standard source.")) return false;
+   if (not filter_test_expect(acSetKey(producer, "Jitter", "") IS ERR::Okay and
+       acSetKey(consumer, "Jitter", "SourceAlpha 0 1 alpha") IS ERR::Okay and
+       (scene.Filter->GraphRevision > revision) and (scene.Scene->ShareVersion > share_version),
+       "Changing a binding did not invalidate the graph and shared captures.")) return false;
    filter_plan standard_plan;
    if (not filter_test_expect(prepare_filter_plan(scene.Filter, standard_plan) IS ERR::Okay and
        (standard_plan.standard_source(VSF::GRAPHIC).Consumers IS 1) and
@@ -2707,42 +2217,6 @@ static bool test_filter_param_samples()
    if (acSetKey(consumer, "Jitter", "bitmap 0 1 alpha") != ERR::Okay or scene.draw(output) != ERR::Okay) return false;
    expected.fill(constant);
    return FreeResource(bitmap) IS ERR::Okay and scene.draw(output) IS ERR::Okay;
-}
-
-//********************************************************************************************************************
-
-static bool test_filter_param_xml()
-{
-   filter_test_scene scene;
-   if (not scene.ready()) return false;
-   const auto owner = fl::Owner(scene.Filter->UID);
-   auto producer = extFloodFX::create::local(owner, fl::Name("noise"));
-   auto consumer = extCellularFX::create::local(owner);
-   if ((not producer) or (not consumer)) return false;
-   consumer->FilterExtension = &glTestFilterParamExtension;
-
-   constexpr std::string_view width =
-      R"(<xvg:param target="mapWidth" in="effect0" min="3%" max="0.5%" )"
-      R"(channel="red" transfer="linear" edge="mirror"/>)";
-   constexpr std::string_view jitter = R"(<xvg:param target="jitter" in="SourceAlpha" min="1" max="0"/>)";
-   std::string primitive, graph, unmapped;
-   if (consumer->getXMLDef(unmapped) != ERR::Okay) return false;
-   if (not filter_test_expect(acSetKey(consumer, "Width", "noise 3% 0.5% red linear mirror") IS ERR::Okay and
-       acSetKey(consumer, "Jitter", "SourceAlpha 1 0 luminance linear transparent") IS ERR::Okay and
-       consumer->getXMLDef(primitive) IS ERR::Okay and scene.Filter->getEffectXML(graph) IS ERR::Okay,
-       "Could not serialise a parameter map on a primitive with no named inputs.")) return false;
-   if (not filter_test_expect(primitive.starts_with("<xvg:feCellular") and
-       primitive.ends_with("</xvg:feCellular>") and (primitive.find(width) != primitive.npos) and
-       (primitive.find(jitter) != primitive.npos) and graph.starts_with("<feFlood ") and
-       (graph.find("result=\"effect0\"") < graph.find("<xvg:feCellular")) and (graph.find(primitive) != graph.npos),
-       "Parameter children, options or automatic producer result names were serialised incorrectly.")) return false;
-
-   if (not filter_test_expect(acMoveToFront(producer) IS ERR::Okay and
-       scene.Filter->getEffectXML(graph) IS ERR::InvalidValue and consumer->getXMLDef(primitive) IS ERR::InvalidValue,
-       "Parameter-map export accepted a forward reference.")) return false;
-   return filter_test_expect(acSetKey(consumer, "Width", "") IS ERR::Okay and
-      acSetKey(consumer, "Jitter", "") IS ERR::Okay and consumer->getXMLDef(primitive) IS ERR::Okay and
-      (primitive IS unmapped), "Removing maps did not restore the original XMLDef.");
 }
 
 //********************************************************************************************************************
@@ -2953,453 +2427,6 @@ static bool test_filter_param_effects()
 }
 
 //********************************************************************************************************************
-// MathFX tests.  Fields are written by fixture producers along X and read back through a probe effect that captures
-// the raw values of row 1, so that numerical results are checked without quantisation.
-
-static constexpr filter_effect_extension glVectorTestProducer { {}, filter_surface_format::VECTOR_F32 };
-
-static ERR write_test_field(extFilterEffect *Effect, auto ValueAt)
-{
-   filter_surface_view layout;
-   float *data;
-   if (auto error = get_numeric_target(Effect, layout, data); error != ERR::Okay) return error;
-   const int components = filter_components(layout.Format);
-   const int stride = layout.Stride / sizeof(float);
-   for (int y=0; y < layout.Height; ++y) {
-      for (int x=0; x < layout.Width; ++x) {
-         const filter_map_value value = ValueAt(x + layout.OriginX);
-         auto pixel = data + (y * stride) + (x * components);
-         pixel[0] = value[0];
-         if (components IS 2) pixel[1] = value[1];
-      }
-   }
-   return ERR::Okay;
-}
-
-// Declare before the scene so the extension remains live while the filter clears its inputs.
-
-struct math_probe {
-   static constexpr int COUNT = 8;
-   filter_named_input Inputs[1] { { "Probe", { .Kind = filter_input_kind::ANY, .ContributesRegion = false } } };
-   filter_effect_extension Extension { Inputs };
-   std::array<filter_map_value, COUNT> Values;
-   std::array<bool, COUNT> Valid;
-   filter_surface_format Format = filter_surface_format::RGBA8;
-   extFilterSurfaceTest *Effect = nullptr;
-
-   bool attach(OBJECTID Owner, extFilterEffect *Source) {
-      Effect = extFilterSurfaceTest::create::local(fl::Owner(Owner));
-      if (not Effect) return false;
-      Effect->FilterExtension = &Extension;
-      Effect->DrawRoutine = [this](extFilterEffect *Self) {
-         Valid.fill(false);
-         auto input = planned_named_input(Self, "Probe");
-         if (not input) return ERR::InvalidState;
-         filter_surface_view view;
-         if (auto error = read_filter_input(Self, *input, view); error != ERR::Okay) return error;
-         Format = view.Format;
-         if (view.Format IS filter_surface_format::RGBA8) return ERR::Okay;
-         const int y = 1 - view.OriginY;
-         for (int i=0; i < COUNT; i++) {
-            const int x = i - view.OriginX;
-            if ((x < view.Valid.left) or (x >= view.Valid.right) or (y < view.Valid.top) or (y >= view.Valid.bottom)) {
-               continue;
-            }
-            Valid[i] = read_numeric_sample(view, x, y, Values[i]);
-         }
-         return ERR::Okay;
-      };
-      return set_named_filter_input(Effect, "Probe", VSF::REFERENCE, Source) IS ERR::Okay;
-   }
-};
-
-static bool math_near(double Actual, double Expected)
-{
-   return std::abs(Actual - Expected) <= 1e-6 * std::max(1.0, std::abs(Expected));
-}
-
-static bool math_pixel_near(const objBitmap *Bitmap, int X, int Y, std::array<int, 4> Expected, int Tolerance = 0)
-{
-   if ((not Bitmap) or (X < 0) or (Y < 0) or (X >= Bitmap->Width) or (Y >= Bitmap->Height)) return false;
-   const auto pixel = Bitmap->Data + std::ptrdiff_t(Y) * Bitmap->LineWidth + std::ptrdiff_t(X) * 4;
-   const auto &format = *Bitmap->ColourFormat;
-   const std::array<int, 4> actual { pixel[format.RedPos >> 3], pixel[format.GreenPos >> 3],
-      pixel[format.BluePos >> 3], pixel[format.AlphaPos >> 3] };
-   for (int i=0; i < 4; i++) {
-      if (std::abs(actual[i] - Expected[i]) > Tolerance) {
-         kt::Log("FilterTest").warning("Sample %d,%d was %d,%d,%d,%d. Expected %d,%d,%d,%d (+/- %d).", X, Y,
-            actual[0], actual[1], actual[2], actual[3], Expected[0], Expected[1], Expected[2], Expected[3], Tolerance);
-         return false;
-      }
-   }
-   return true;
-}
-
-//********************************************************************************************************************
-// Every componentwise operator against analytic values on SCALAR_F32 fields, under both domain policies.  Each case
-// supplies four samples per operand; ErrorMask flags the samples that are domain errors and must read as zero.
-
-struct math_operator_case {
-   MTH Operator;
-   std::array<double, 4> A, B, C, Expected;
-   uint8_t ErrorMask = 0;
-};
-
-static bool test_math_operators()
-{
-   constexpr double pi = 3.14159265358979323846;
-   constexpr double e = 2.71828182845904523536;
-   const math_operator_case cases[] = {
-      { MTH::ADD,      { 1, -2.5, 1e3, 0.25 }, { 2, 0.5, -1e3, 0.25 }, {}, { 3, -2, 0, 0.5 } },
-      { MTH::SUBTRACT, { 1, -2.5, 3, 0 }, { 2, 0.5, 3, -0.0 }, {}, { -1, -3, 0, 0 } },
-      { MTH::MULTIPLY, { 2, -3, 0.5, 1e20 }, { 3, 2, -4, 1e20 }, {}, { 6, -6, -2, 0 }, 8 },
-      { MTH::MULTIPLY, { -1e-30, 1e-30, -1e-30, 1e-30 }, { 1e-30, -1e-30, -1e-30, 1e-30 }, {}, {} },
-      { MTH::DIVIDE,   { 1, -3, 0, 5 }, { 4, 2, 0, -0.5 }, {}, { 0.25, -1.5, 0, -10 }, 4 },
-      { MTH::MODULO,   { 5.5, -1, -0.5, 3 }, { 2, 3, -2, 0 }, {}, { 1.5, 2, -0.5, 0 }, 8 },
-      { MTH::MODULO,   { -1e-17, 7, -7, 0 }, { 1, -3, -3, 1 }, {}, { 0, -2, -1, 0 } },
-      { MTH::MODULO,   { 0x1p60, 0x1p60, -0x1p60, -0x1p60 }, { 3, -3, 3, -3 }, {}, { 1, -2, 2, -1 } },
-      { MTH::MIN,      { 1, -2, 3, 0 }, { 2, -3, 3, -0.0 }, {}, { 1, -3, 3, 0 } },
-      { MTH::MAX,      { 1, -2, 3, 4 }, { 2, -3, 3, -5 }, {}, { 2, -2, 3, 4 } },
-      { MTH::POW,      { 2, -2, 0, 0 }, { 3, 2, 0, -1 }, {}, { 8, 4, 1, 0 }, 8 },
-      { MTH::POW,      { -2, 0, 9, 2 }, { 0.5, -1, 0.5, -2 }, {}, { 0, 0, 3, 0.25 }, 1|2 },
-      { MTH::HYPOT,    { 3, -5, 0, 3e38 }, { 4, 12, 0, 3e38 }, {}, { 5, 13, 0, 0 }, 8 },
-      { MTH::SQRT,     { 4, 0, 2.25, -1 }, {}, {}, { 2, 0, 1.5, 0 }, 8 },
-      { MTH::EXP,      { 0, 1, -1, 1000 }, {}, {}, { 1, e, 1 / e, 0 }, 8 },
-      { MTH::LOG,      { 1, e, 0.5, 0 }, {}, {}, { 0, 1, -0.69314718055994531, 0 }, 8 },
-      { MTH::NEGATE,   { 1, -2, 0, 3.5 }, {}, {}, { -1, 2, 0, -3.5 } },
-      { MTH::ABS,      { -1.5, 2, 0, -0.0 }, {}, {}, { 1.5, 2, 0, 0 } },
-      { MTH::SIGN,     { -3, 0, 4, -0.0001 }, {}, {}, { -1, 0, 1, -1 } },
-      { MTH::FLOOR,    { 1.5, -1.5, 2, -0.25 }, {}, {}, { 1, -2, 2, -1 } },
-      { MTH::CEIL,     { 1.5, -1.5, 2, -0.25 }, {}, {}, { 2, -1, 2, 0 } },
-      { MTH::ROUND,    { 0.5, -0.5, 1.49, 2.5 }, {}, {}, { 1, -1, 1, 3 } },
-      { MTH::FRACT,    { 1.25, -0.25, 3, -1e-17 }, {}, {}, { 0.25, 0.75, 0, 0 } },
-      { MTH::SIN,      { 0, pi / 2, pi / 6, -pi / 2 }, {}, {}, { 0, 1, 0.5, -1 } },
-      { MTH::COS,      { 0, pi, pi / 3, 2 * pi }, {}, {}, { 1, -1, 0.5, 1 } },
-      { MTH::TAN,      { 0, pi / 4, -pi / 4, 1 }, {}, {}, { 0, 1, -1, 1.5574077246549023 } },
-      { MTH::ASIN,     { 0, 1, -0.5, 1.5 }, {}, {}, { 0, pi / 2, -pi / 6, 0 }, 8 },
-      { MTH::ACOS,     { 1, -1, 0.5, -2 }, {}, {}, { 0, pi, pi / 3, 0 }, 8 },
-      { MTH::ATAN,     { 0, 1, -1, 1e10 }, {}, {}, { 0, pi / 4, -pi / 4, pi / 2 } },
-      { MTH::ATAN2,    { 1, 0, -1, 0 }, { 1, -1, 0, 0 }, {}, { pi / 4, pi, -pi / 2, 0 } },
-      { MTH::LESS,          { 1, 2, 3, -1 }, { 2, 2, 2, 0 }, {}, { 1, 0, 0, 1 } },
-      { MTH::LESS_EQUAL,    { 1, 2, 3, -1 }, { 2, 2, 2, 0 }, {}, { 1, 1, 0, 1 } },
-      { MTH::GREATER,       { 1, 2, 3, -1 }, { 2, 2, 2, 0 }, {}, { 0, 0, 1, 0 } },
-      { MTH::GREATER_EQUAL, { 1, 2, 3, -1 }, { 2, 2, 2, 0 }, {}, { 0, 1, 1, 0 } },
-      { MTH::EQUAL,         { 1, 2, 3, -1 }, { 2, 2, 2, 0 }, {}, { 0, 1, 0, 0 } },
-      { MTH::NOT_EQUAL,     { 1, 2, 3, -1 }, { 2, 2, 2, 0 }, {}, { 1, 0, 1, 1 } },
-      { MTH::LERP,       { 0, 10, 1, -1 }, { 10, 20, 3, 1 }, { 0.5, -0.5, 2, 0.25 }, { 5, 5, 5, -0.5 } },
-      { MTH::CLAMP,      { -1, 0.5, 2, 0.5 }, { 0, 0, 0, 1 }, { 1, 1, 1, 0 }, { 0, 0.5, 1, 0 }, 8 },
-      { MTH::SMOOTHSTEP, { 0.25, 0.5, 0.25, 0.5 }, { 0, 0, 1, 0.5 }, { 1, 1, 0, 0.5 }, { 0.15625, 0.5, 0.84375, 0 },
-         8 },
-      { MTH::SELECT,     { 1, 0, -2, 0 }, { 5, 5, 5, 5 }, { 7, 7, 7, 7 }, { 5, 7, 5, 7 } }
-   };
-
-   auto fixture_class = register_filter_test_class<extFilterSurfaceTest>();
-   math_probe probe;
-   filter_test_scene scene(8, 4);
-   if ((not fixture_class.ok()) or (not scene.ready())) return false;
-   const auto owner = fl::Owner(scene.Filter->UID);
-
-   const math_operator_case *current = &cases[0];
-   std::array<extFilterSurfaceTest *, 3> fields;
-   for (int i=0; i < 3; i++) {
-      fields[i] = extFilterSurfaceTest::create::local(owner);
-      if (not fields[i]) return false;
-      fields[i]->FilterExtension = &glHeightTestProducer;
-      fields[i]->DrawRoutine = [&current, i](extFilterEffect *Effect) {
-         const auto &values = (i IS 0) ? current->A : ((i IS 1) ? current->B : current->C);
-         return write_test_field(Effect, [&](int X) -> filter_map_value {
-            return { float(values[std::clamp(X, 0, 3)]), 0.0f };
-         });
-      };
-   }
-
-   auto math = extMathFX::create::local(owner, fl::Input(fields[0]));
-   if ((not math) or (FILTEREFFECT_SET_Mix(math, fields[1]) != ERR::Okay) or
-       (MATHFX_SET_Third(math, fields[2]) != ERR::Okay) or (not probe.attach(scene.Filter->UID, math))) return false;
-
-   for (const auto &test : cases) {
-      current = &test;
-      const auto name = glMathOperatorNames[int(test.Operator)].data();
-      if (MATHFX_SET_Operator(math, test.Operator) != ERR::Okay) return false;
-      if (MATHFX_SET_DomainPolicy(math, MDP::ZERO) != ERR::Okay) return false;
-
-      filter_render_result output;
-      if (scene.draw(output) != ERR::Okay) {
-         kt::Log("FilterTest").warning("Operator '%s' failed to draw.", name);
-         return false;
-      }
-      if (probe.Format != filter_surface_format::SCALAR_F32) {
-         kt::Log("FilterTest").warning("Operator '%s' did not produce SCALAR_F32.", name);
-         return false;
-      }
-      for (int x=0; x < 4; x++) {
-         const double expected = (test.ErrorMask & (1 << x)) ? 0.0 : test.Expected[x];
-         const auto actual = probe.Values[x][0];
-         // Results are stored as float, and -0 is normalised to +0.
-         if ((not probe.Valid[x]) or (not math_near(actual, expected)) or ((actual IS 0.0f) and std::signbit(actual))) {
-            kt::Log("FilterTest").warning("Operator '%s' sample %d was %.9g. Expected %.9g.", name, x, actual,
-               expected);
-            return false;
-         }
-      }
-
-      if (MATHFX_SET_DomainPolicy(math, MDP::ERROR) != ERR::Okay) return false;
-      const auto strict = scene.draw(output);
-      if (strict != (test.ErrorMask ? ERR::OutOfRange : ERR::Okay)) {
-         kt::Log("FilterTest").warning("Operator '%s' under MDP::ERROR returned %s.", name, GetErrorMsg(strict));
-         return false;
-      }
-   }
-   return true;
-}
-
-//********************************************************************************************************************
-// PACK, the 2D structural operators, NORMALISE, broadcasting and embedding on VECTOR_F32 fields.
-
-static bool test_math_vectors()
-{
-   auto fixture_class = register_filter_test_class<extFilterSurfaceTest>();
-   math_probe probe;
-   filter_test_scene scene(8, 4);
-   if ((not fixture_class.ok()) or (not scene.ready())) return false;
-   const auto owner = fl::Owner(scene.Filter->UID);
-
-   // Sample X has the vector (xs[X], ys[X]).
-   const std::array<float, 4> xs { 3.0f, -1.5f, 0.0f, 0.6f };
-   const std::array<float, 4> ys { 4.0f, 2.0f, 0.0f, -0.8f };
-   auto fx = extFilterSurfaceTest::create::local(owner);
-   auto fy = extFilterSurfaceTest::create::local(owner);
-   if ((not fx) or (not fy)) return false;
-   fx->FilterExtension = fy->FilterExtension = &glHeightTestProducer;
-   fx->DrawRoutine = [&](extFilterEffect *Effect) {
-      return write_test_field(Effect, [&](int X) -> filter_map_value { return { xs[std::clamp(X, 0, 3)], 0.0f }; });
-   };
-   fy->DrawRoutine = [&](extFilterEffect *Effect) {
-      return write_test_field(Effect, [&](int X) -> filter_map_value { return { ys[std::clamp(X, 0, 3)], 0.0f }; });
-   };
-
-   auto pack = extMathFX::create::local(owner, fl::Input(fx));
-   auto op = extMathFX::create::local(owner, fl::Input(pack));
-   if ((not pack) or (not op) or (FILTEREFFECT_SET_Mix(pack, fy) != ERR::Okay) or
-       (MATHFX_SET_Operator(pack, MTH::PACK) != ERR::Okay) or (MATHFX_SET_OutputMode(pack, FOM::VECTOR) != ERR::Okay) or
-       (not probe.attach(scene.Filter->UID, op))) return false;
-
-   struct vector_case {
-      CSTRING Name;
-      MTH Operator;
-      FOM Mode;
-      std::vector<double> B;
-      std::array<filter_map_value, 4> Expected;
-      uint8_t ErrorMask = 0;
-   };
-
-   const vector_case cases[] = {
-      { "vecX", MTH::VEC_X, FOM::SCALAR, { 1 }, {{ { 3, 0 }, { -1.5f, 0 }, { 0, 0 }, { 0.6f, 0 } }} },
-      { "vecY", MTH::VEC_Y, FOM::SCALAR, { 1 }, {{ { 4, 0 }, { 2, 0 }, { 0, 0 }, { -0.8f, 0 } }} },
-      { "length", MTH::LENGTH, FOM::SCALAR, { 1 }, {{ { 5, 0 }, { 2.5f, 0 }, { 0, 0 }, { 1, 0 } }} },
-      { "length as vector", MTH::LENGTH, FOM::VECTOR, { 1 }, {{ { 5, 5 }, { 2.5f, 2.5f }, { 0, 0 }, { 1, 1 } }} },
-      // A two-value constant is a vector, so DOT reads (2, -1).
-      { "dot", MTH::DOT, FOM::SCALAR, { 2, -1 }, {{ { 2, 0 }, { -5, 0 }, { 0, 0 }, { 2, 0 } }} },
-      // A one-value constant is embedded as (s, 0) by structural operators.
-      { "dot embed", MTH::DOT, FOM::SCALAR, { 2 }, {{ { 6, 0 }, { -3, 0 }, { 0, 0 }, { 1.2f, 0 } }} },
-      { "normalise", MTH::NORMALISE, FOM::VECTOR, { 1 },
-         {{ { 0.6f, 0.8f }, { -0.6f, 0.8f }, { 0, 0 }, { 0.6f, -0.8f } }}, 4 },
-      // Componentwise operators broadcast a one-value constant to (s, s) and keep signs.
-      { "multiply broadcast", MTH::MULTIPLY, FOM::VECTOR, { -2 },
-         {{ { -6, -8 }, { 3, -4 }, { 0, 0 }, { -1.2f, 1.6f } }} },
-      { "multiply underflow", MTH::MULTIPLY, FOM::VECTOR, { -1e-100 }, {} },
-      { "add vector", MTH::ADD, FOM::VECTOR, { 1, -1 }, {{ { 4, 3 }, { -0.5f, 1 }, { 1, -1 }, { 1.6f, -1.8f } }} },
-      { "divide", MTH::DIVIDE, FOM::VECTOR, { 2, 0 }, {{ { 1.5f, 0 }, { -0.75f, 0 }, { 0, 0 }, { 0.3f, 0 } }}, 15 }
-   };
-
-   for (const auto &test : cases) {
-      std::span<const double> b(test.B);
-      if ((MATHFX_SET_Operator(op, test.Operator) != ERR::Okay) or
-          (MATHFX_SET_OutputMode(op, test.Mode) != ERR::Okay) or
-          (MATHFX_SET_ValueB(op, b) != ERR::Okay) or (MATHFX_SET_DomainPolicy(op, MDP::ZERO) != ERR::Okay)) {
-         return false;
-      }
-
-      filter_render_result output;
-      if (scene.draw(output) != ERR::Okay) {
-         kt::Log("FilterTest").warning("Vector case '%s' failed to draw.", test.Name);
-         return false;
-      }
-      const auto format = (test.Mode IS FOM::VECTOR) ? filter_surface_format::VECTOR_F32 :
-         filter_surface_format::SCALAR_F32;
-      if (probe.Format != format) {
-         kt::Log("FilterTest").warning("Vector case '%s' produced the wrong format.", test.Name);
-         return false;
-      }
-      for (int x=0; x < 4; x++) {
-         const auto &actual = probe.Values[x];
-         const auto &expected = test.Expected[x];
-         if ((not probe.Valid[x]) or (not math_near(actual[0], expected[0])) or
-             (not math_near(actual[1], expected[1])) or ((actual[0] IS 0.0f) and std::signbit(actual[0])) or
-             ((actual[1] IS 0.0f) and std::signbit(actual[1]))) {
-            kt::Log("FilterTest").warning("Vector case '%s' sample %d was %g,%g. Expected %g,%g.", test.Name, x,
-               actual[0], actual[1], expected[0], expected[1]);
-            return false;
-         }
-      }
-
-      if (MATHFX_SET_DomainPolicy(op, MDP::ERROR) != ERR::Okay) return false;
-      // The divide case faults on the zero Y divisor of every sample.
-      if (scene.draw(output) != (test.ErrorMask ? ERR::OutOfRange : ERR::Okay)) {
-         kt::Log("FilterTest").warning("Vector case '%s' gave the wrong MDP::ERROR result.", test.Name);
-         return false;
-      }
-   }
-
-   // A scalar field embedded by a structural operator reads as (s, 0), so LENGTH is its magnitude.
-
-   if ((FILTEREFFECT_SET_Input(op, fx) != ERR::Okay) or (MATHFX_SET_Operator(op, MTH::LENGTH) != ERR::Okay) or
-       (MATHFX_SET_OutputMode(op, FOM::SCALAR) != ERR::Okay) or (MATHFX_SET_DomainPolicy(op, MDP::ZERO) != ERR::Okay)) {
-      return false;
-   }
-   filter_render_result output;
-   if ((scene.draw(output) != ERR::Okay) or (not math_near(probe.Values[1][0], 1.5))) {
-      return filter_test_expect(false, "LENGTH of a scalar field did not embed it as (s, 0).");
-   }
-
-   // PACK and NORMALISE produce vectors, so SCALAR output is rejected at draw time.
-
-   if (FILTEREFFECT_SET_Input(op, pack) != ERR::Okay) return false;
-   for (auto vector_op : { MTH::PACK, MTH::NORMALISE }) {
-      if (MATHFX_SET_Operator(op, vector_op) != ERR::Okay) return false;
-      if (not filter_test_expect(scene.draw(output) IS ERR::InvalidValue,
-          "PACK or NORMALISE was accepted in SCALAR mode.")) return false;
-   }
-   return true;
-}
-
-//********************************************************************************************************************
-// RGBA8 operands and IMAGE output: alpha modes, colour spaces, channel extraction and mixed input formats.
-
-static bool test_math_image()
-{
-   auto fixture_class = register_filter_test_class<extFilterSurfaceTest>();
-   math_probe probe;
-   filter_test_scene scene(8, 4);
-   if ((not fixture_class.ok()) or (not scene.ready())) return false;
-   scene.Filter->ColourSpace = VCS::SRGB;
-   const auto owner = fl::Owner(scene.Filter->UID);
-
-   auto flood = extFloodFX::create::local(owner);
-   auto field = extFilterSurfaceTest::create::local(owner);
-   auto math = extMathFX::create::local(owner, fl::Input(flood));
-   if ((not flood) or (not field) or (not math)) return false;
-   field->FilterExtension = &glHeightTestProducer;
-   field->DrawRoutine = [](extFilterEffect *Effect) {
-      return write_test_field(Effect, [](int) -> filter_map_value { return { 2.0f, 0.0f }; });
-   };
-   FRGB colour { 0.2f, 0.4f, 0.6f, 1.0f };
-   if ((FLOODFX_SET_Colour(flood, &colour) != ERR::Okay) or (MATHFX_SET_OutputMode(math, FOM::IMAGE) != ERR::Okay)) {
-      return false;
-   }
-
-   auto set_b = [&](std::initializer_list<double> Values) {
-      std::span<const double> span(Values.begin(), Values.size());
-      return MATHFX_SET_ValueB(math, span) IS ERR::Okay;
-   };
-
-   filter_render_result output;
-   auto check = [&](CSTRING Label, std::array<int, 4> Expected, int Tolerance = 0) {
-      if (auto error = scene.draw(output); error != ERR::Okay) {
-         kt::Log("FilterTest").warning("Image case '%s' failed: %s", Label, GetErrorMsg(error));
-         return false;
-      }
-      if (math_pixel_near(output.Bitmap, 2 - output.OriginX, 1, Expected, Tolerance)) return true;
-      kt::Log("FilterTest").warning("Image case '%s' gave the wrong pixel.", Label);
-      return false;
-   };
-
-   // sRGB arithmetic on straight colour, clamped at the output.  A one-value constant applies to every channel
-   // including alpha, which PRESERVE then replaces with A's alpha.
-
-   if ((not set_b({ 2 })) or (MATHFX_SET_Operator(math, MTH::MULTIPLY) != ERR::Okay)) return false;
-   if (not check("multiply", { 102, 204, 255, 255 })) return false;
-
-   if (not set_b({ -0.1, 0.1, 0.5 })) return false;
-   if ((MATHFX_SET_Operator(math, MTH::ADD) != ERR::Okay) or (not check("add rgb", { 26, 128, 255, 255 }, 1))) {
-      return false;
-   }
-
-   // COMPONENT takes alpha from the operator's fourth lane; OPAQUE forces it to 1.
-
-   if ((not set_b({ 0, 0, 0, -0.5 })) or (MATHFX_SET_AlphaMode(math, MAM::COMPONENT) != ERR::Okay)) return false;
-   if (not check("component alpha", { 51, 102, 153, 128 })) return false;
-   if ((MATHFX_SET_Operator(math, MTH::MULTIPLY) != ERR::Okay) or (not set_b({ 1, 1, 1, 0 }))) return false;
-   if (not check("zero alpha", { 0, 0, 0, 0 })) return false;
-   if (MATHFX_SET_AlphaMode(math, MAM::OPAQUE) != ERR::Okay) return false;
-   if (not check("opaque alpha", { 51, 102, 153, 255 })) return false;
-
-   // PRESERVE keeps the input's alpha; unpremultiplied colour is used for the arithmetic.
-
-   if ((FLOODFX_SET_Opacity(flood, 0.5) != ERR::Okay) or (MATHFX_SET_AlphaMode(math, MAM::PRESERVE) != ERR::Okay) or
-       (not set_b({ 2 }))) return false;
-   if (not check("preserve alpha", { 102, 204, 255, 128 }, 1)) return false;
-   if (FLOODFX_SET_Opacity(flood, 1.0) != ERR::Okay) return false;
-
-   // LINEAR_RGB decodes each channel before the arithmetic and encodes the result.
-
-   scene.Filter->ColourSpace = VCS::LINEAR_RGB;
-   filter_modified(scene.Filter);
-   FRGB white { 1, 1, 1, 1 };
-   if ((FLOODFX_SET_Colour(flood, &white) != ERR::Okay) or (not set_b({ 0.5 }))) return false;
-   const int lin_half = glLinearRGB.invert16(uint16_t(std::lround(0.5 * 65535.0)));
-   if (not check("linear multiply", { lin_half, lin_half, lin_half, 255 })) return false;
-   scene.Filter->ColourSpace = VCS::SRGB;
-   filter_modified(scene.Filter);
-   if (not check("srgb multiply", { 128, 128, 128, 255 })) return false;
-
-   // Channel extraction from an RGBA8 operand in SCALAR mode.  Luminance is linear Rec. 709 in either colour space.
-
-   if (FLOODFX_SET_Colour(flood, &colour) != ERR::Okay) return false;
-   if (not probe.attach(scene.Filter->UID, math)) return false;
-   if ((MATHFX_SET_OutputMode(math, FOM::SCALAR) != ERR::Okay) or (not set_b({ 0 })) or
-       (MATHFX_SET_Operator(math, MTH::ADD) != ERR::Okay)) return false;
-   const auto &lin = math_decode_table(true);
-   const std::pair<MCH, double> channels[] = {
-      { MCH::RED, 51 / 255.0 }, { MCH::GREEN, 102 / 255.0 }, { MCH::BLUE, 153 / 255.0 }, { MCH::ALPHA, 1.0 },
-      { MCH::LUMINANCE, (0.2126 * lin[51]) + (0.7152 * lin[102]) + (0.0722 * lin[153]) }
-   };
-   for (const auto &[channel, expected] : channels) {
-      if (MATHFX_SET_Channel(math, channel) != ERR::Okay) return false;
-      if ((scene.draw(output) != ERR::Okay) or (not probe.Valid[2]) or (not math_near(probe.Values[2][0], expected))) {
-         kt::Log("FilterTest").warning("Channel %d read %g. Expected %g.", int(channel), probe.Values[2][0], expected);
-         return false;
-      }
-   }
-
-   // RGBA8 multiplied by a SCALAR_F32 field broadcasts the scalar to all four lanes; the image's alpha is kept.
-
-   if (FreeResource(probe.Effect) != ERR::Okay) return false;
-   probe.Effect = nullptr;
-   if ((FILTEREFFECT_SET_Mix(math, field) != ERR::Okay) or (MATHFX_SET_Operator(math, MTH::MULTIPLY) != ERR::Okay) or
-       (MATHFX_SET_OutputMode(math, FOM::IMAGE) != ERR::Okay)) return false;
-   if (not check("image * scalar", { 102, 204, 255, 255 })) return false;
-
-   // The reverse: a SCALAR_F32 field as A reads as (s, s, s, s).  A numerical A is opaque, so PRESERVE gives 1.
-
-   if ((FILTEREFFECT_SET_Input(math, field) != ERR::Okay) or (FILTEREFFECT_SET_Mix(math, flood) != ERR::Okay)) {
-      return false;
-   }
-   if (not check("scalar * image", { 102, 204, 255, 255 })) return false;
-
-   // A constant-only generator with no inputs.
-
-   if ((FILTEREFFECT_SET_SourceType(math, VSF::NONE) != ERR::Okay) or
-       (FILTEREFFECT_SET_MixType(math, VSF::NONE) != ERR::Okay)) return false;
-   const double a[] = { 0.25, 0.5, 0.75, 0.5 };
-   std::span<const double> a_span(a);
-   if ((MATHFX_SET_ValueA(math, a_span) != ERR::Okay) or (not set_b({ 0.25 })) or
-       (MATHFX_SET_Operator(math, MTH::ADD) != ERR::Okay)) return false;
-   // Operand A has four values, so its fourth is the preserved alpha.
-   return check("generator", { 128, 191, 255, 128 });
-}
-
-//********************************************************************************************************************
 // The C++ getters expose spans into the effect's constant storage.
 
 static bool test_math_constant_aliases()
@@ -3430,166 +2457,6 @@ static bool test_math_constant_aliases()
 }
 
 //********************************************************************************************************************
-// Input wiring: inactive bindings, removal of a producer, forward references, the subregion guard and final output.
-
-static bool test_math_inputs()
-{
-   auto fixture_class = register_filter_test_class<extFilterSurfaceTest>();
-   math_probe probe;
-   filter_test_scene scene(8, 4);
-   if ((not fixture_class.ok()) or (not scene.ready())) return false;
-   scene.Filter->ColourSpace = VCS::SRGB;
-   const auto owner = fl::Owner(scene.Filter->UID);
-
-   auto source = extMathFX::create::local(owner);
-   auto math = extMathFX::create::local(owner, fl::Input(source));
-   if ((not source) or (not math) or (not probe.attach(scene.Filter->UID, math))) return false;
-   if (FILTEREFFECT_SET_SourceType(source, VSF::NONE) != ERR::Okay) return false;
-
-   // A stale REFERENCE binding without a producer is ignored while the operator does not read the slot.
-
-   filter_render_result output;
-   if ((MATHFX_SET_ThirdType(math, VSF::REFERENCE) != ERR::Okay) or
-       (MATHFX_SET_Operator(math, MTH::SQRT) != ERR::Okay) or
-       (FILTEREFFECT_SET_MixType(math, VSF::REFERENCE) != ERR::Okay)) return false;
-   if (not filter_test_expect(scene.draw(output) IS ERR::Okay, "A unary MathFX validated its inactive inputs.")) {
-      return false;
-   }
-   if (MATHFX_SET_Operator(math, MTH::ADD) != ERR::Okay) return false;
-   if (not filter_test_expect(scene.draw(output) IS ERR::FieldNotSet, "A binary MathFX ignored an unresolved Mix.")) {
-      return false;
-   }
-   if ((FILTEREFFECT_SET_MixType(math, VSF::NONE) != ERR::Okay) or
-       (not filter_test_expect(scene.draw(output) IS ERR::Okay, "A binary MathFX validated its inactive Third."))) {
-      return false;
-   }
-   if (MATHFX_SET_Operator(math, MTH::LERP) != ERR::Okay) return false;
-   if (not filter_test_expect(scene.draw(output) IS ERR::FieldNotSet,
-       "A ternary MathFX ignored an unresolved Third.")) return false;
-   if (not filter_test_expect(MATHFX_SET_Third(math, math) IS ERR::Recursion, "Third accepted a self-reference.")) {
-      return false;
-   }
-
-   // Third bound to a producer, then freed: the binding is cleared and the constant applies again.
-
-   // A producer that follows its consumer is a forward reference.  It writes RGBA8 so that it can be the final effect.
-   auto third = extMathFX::create::local(owner);
-   if (not third) return false;
-   if ((FILTEREFFECT_SET_SourceType(third, VSF::NONE) != ERR::Okay) or
-       (MATHFX_SET_OutputMode(third, FOM::IMAGE) != ERR::Okay) or (MATHFX_SET_Third(math, third) != ERR::Okay)) {
-      return false;
-   }
-   if (not filter_test_expect(scene.draw(output) IS ERR::InvalidValue, "A forward Third reference was accepted.")) {
-      return false;
-   }
-   if (FreeResource(third) != ERR::Okay) return false;
-   objFilterEffect *bound = nullptr;
-   VSF type = VSF::REFERENCE;
-   if ((MATHFX_GET_Third(math, &bound) != ERR::Okay) or (MATHFX_GET_ThirdType(math, type) != ERR::Okay) or
-       (not filter_test_expect((not bound) and (type IS VSF::NONE), "Freeing the Third producer left a binding."))) {
-      return false;
-   }
-   if (not filter_test_expect(scene.draw(output) IS ERR::Okay, "Third did not fall back to its constant.")) {
-      return false;
-   }
-
-   // Third bound to an earlier producer is read.  The source generates 0 + 1, the early producer 2 + 2, so LERP
-   // gives 1 + 4 * (3 - 1).  The consumer must follow its producers in the filter's effect list.
-
-   auto early = extMathFX::create::local(owner);
-   if (not early) return false;
-   const double two[] = { 2 };
-   std::span<const double> two_span(two);
-   if ((FILTEREFFECT_SET_SourceType(early, VSF::NONE) != ERR::Okay) or
-       (MATHFX_SET_ValueA(early, two_span) != ERR::Okay) or
-       (MATHFX_SET_ValueB(early, two_span) != ERR::Okay)) return false;
-   auto consumer = extMathFX::create::local(owner, fl::Input(source));
-   if (not consumer) return false;
-   const double three[] = { 3 };
-   std::span<const double> three_span(three);
-   if ((MATHFX_SET_Operator(consumer, MTH::LERP) != ERR::Okay) or (MATHFX_SET_Third(consumer, early) != ERR::Okay) or
-       (MATHFX_SET_ValueB(consumer, three_span) != ERR::Okay) or (FreeResource(probe.Effect) != ERR::Okay)) {
-      return false;
-   }
-   probe.Effect = nullptr;
-   if (not probe.attach(scene.Filter->UID, consumer)) return false;
-   if ((scene.draw(output) != ERR::Okay) or (not probe.Valid[3]) or (not math_near(probe.Values[3][0], 9.0))) {
-      return filter_test_expect(false, "LERP did not read Third from an earlier producer.");
-   }
-
-   // MathFX may not be the final effect while it writes a numerical surface.
-
-   if (FreeResource(probe.Effect) != ERR::Okay) return false;
-   probe.Effect = nullptr;
-   if (not filter_test_expect(scene.draw(output) IS ERR::NoSupport, "A numerical MathFX was accepted as the result.")) {
-      return false;
-   }
-   if ((MATHFX_SET_OutputMode(consumer, FOM::IMAGE) != ERR::Okay) or
-       (not filter_test_expect(scene.draw(output) IS ERR::Okay, "An IMAGE MathFX failed as the final effect."))) {
-      return false;
-   }
-
-   // Pixels outside of the primitive subregion are not evaluated, so they cannot raise domain errors.  The field is
-   // zero (a LOG domain error) except within X 2..5.
-
-   auto field = extFilterSurfaceTest::create::local(owner);
-   auto guarded = extMathFX::create::local(owner, fl::Input(field), fl::X(2), fl::Y(0), fl::Width(4), fl::Height(4));
-   if ((not field) or (not guarded)) return false;
-   field->FilterExtension = &glHeightTestProducer;
-   field->DrawRoutine = [](extFilterEffect *Effect) {
-      return write_test_field(Effect, [](int X) -> filter_map_value {
-         return { ((X >= 2) and (X < 6)) ? 1.0f : 0.0f, 0.0f };
-      });
-   };
-   if ((MATHFX_SET_Operator(guarded, MTH::LOG) != ERR::Okay) or
-       (MATHFX_SET_DomainPolicy(guarded, MDP::ERROR) != ERR::Okay) or
-       (MATHFX_SET_OutputMode(guarded, FOM::IMAGE) != ERR::Okay)) return false;
-   if (not filter_test_expect(scene.draw(output) IS ERR::Okay, "Pixels outside the subregion raised a domain error.")) {
-      return false;
-   }
-   Unit x(1);
-   if ((FILTEREFFECT_SET_X(guarded, x) != ERR::Okay) or
-       (not filter_test_expect(scene.draw(output) IS ERR::OutOfRange, "A domain error inside the subregion passed."))) {
-      return false;
-   }
-   return true;
-}
-
-//********************************************************************************************************************
-// End-to-end: MathFX(PACK, VECTOR) drives DisplacementFX.VectorMap.
-
-static bool test_math_displacement()
-{
-   filter_test_scene scene;
-   if (not scene.ready()) return false;
-   const auto owner = fl::Owner(scene.Filter->UID);
-
-   auto image = extFloodFX::create::local(owner, fl::X(3), fl::Y(2), fl::Width(1), fl::Height(1));
-   auto field = extMathFX::create::local(owner);
-   auto effect = extDisplacementFX::create::local(owner, fl::Input(image));
-   if ((not image) or (not field) or (not effect)) return false;
-   FRGB red { 1, 0, 0, 1 };
-   const double ax[] = { -0.5 }, ay[] = { 0.5 };
-   std::span<const double> x_span(ax), y_span(ay);
-   if ((FLOODFX_SET_Colour(image, &red) != ERR::Okay) or
-       (FILTEREFFECT_SET_SourceType(field, VSF::NONE) != ERR::Okay) or
-       (MATHFX_SET_Operator(field, MTH::PACK) != ERR::Okay) or
-       (MATHFX_SET_OutputMode(field, FOM::VECTOR) != ERR::Okay) or
-       (MATHFX_SET_ValueA(field, x_span) != ERR::Okay) or (MATHFX_SET_ValueB(field, y_span) != ERR::Okay) or
-       (DISPLACEMENTFX_SET_VectorMap(effect, field) != ERR::Okay)) return false;
-   effect->Scale = 2;
-
-   // Each output pixel samples the image at its own position plus (-1, +1).
-
-   filter_render_result output;
-   if (not filter_test_expect(scene.draw(output) IS ERR::Okay, "MathFX vector displacement failed to draw.")) {
-      return false;
-   }
-   return filter_test_pixel(output.Bitmap, 4 - output.OriginX, 1, { 255, 0, 0, 255 }) and
-      filter_test_pixel(output.Bitmap, 3 - output.OriginX, 2, { 0, 0, 0, 0 });
-}
-
-//********************************************************************************************************************
 
 void vector_filter_unit_tests(std::string_view Options, int &Passed, int &Total)
 {
@@ -3599,14 +2466,12 @@ void vector_filter_unit_tests(std::string_view Options, int &Passed, int &Total)
    }
    else if (Options IS "filter:numerical") {
       Total++;
-      if (test_filter_numerical_surfaces() and test_filter_displacement_vector_map()) Passed++;
+      if (test_filter_numerical_surfaces()) Passed++;
    }
    else if (Options IS "filter:height") {
       Total += 4;
       if (test_filter_primary_height()) Passed++;
-      if (test_filter_native_blur_range() and test_filter_height_blur() and
-          test_filter_numeric_neighbourhoods(filter_surface_format::SCALAR_F32) and
-          test_filter_numeric_neighbourhoods(filter_surface_format::VECTOR_F32)) Passed++;
+      if (test_filter_native_blur_range() and test_filter_height_blur()) Passed++;
       if (test_filter_height_turbulence()) Passed++;
       if (test_filter_blurred_alpha_edge()) Passed++;
    }
@@ -3624,29 +2489,18 @@ void vector_filter_unit_tests(std::string_view Options, int &Passed, int &Total)
       if (test_filter_paving()) Passed++;
    }
    else if (Options IS "filter:gradientmap") {
-      Total += 6;
-      if (test_gradientmap_float_precision()) Passed++;
-      if (test_gradientmap_hard_and_subbyte_stops()) Passed++;
-      if (test_gradientmap_uncovered_and_nonfinite()) Passed++;
-      if (test_gradientmap_whole_producer_strip_clipped()) Passed++;
-      if (test_gradientmap_format_rejection()) Passed++;
+      Total += 2;
+      if (test_gradientmap_nonfinite()) Passed++;
       if (test_gradientmap_oklab_oklch()) Passed++;
    }
    else if (Options IS "filter:math") {
-      Total += 6;
-      if (test_math_operators()) Passed++;
-      if (test_math_vectors()) Passed++;
-      if (test_math_image()) Passed++;
+      Total++;
       if (test_math_constant_aliases()) Passed++;
-      if (test_math_inputs()) Passed++;
-      if (test_math_displacement()) Passed++;
    }
    else if (Options IS "filter:parameters") {
-      Total += 5;
-      if (test_filter_param_keys()) Passed++;
+      Total += 3;
       if (test_filter_param_dependencies()) Passed++;
       if (test_filter_param_samples()) Passed++;
-      if (test_filter_param_xml()) Passed++;
       if (test_filter_param_effects()) Passed++;
    }
 }

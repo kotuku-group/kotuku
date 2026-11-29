@@ -5,7 +5,7 @@
   <info>
     <name>ConvolveFX</name>
     <type>class</type>
-    <module>Vector</module>
+    <module>Filters</module>
     <comment>Applies a matrix convolution filter effect.</comment>
     <version>1</version>
     <id>aee06992</id>
@@ -28,7 +28,7 @@
 <p>Convolution uses the device-pixel grid by default.  Set <fl>UnitX</fl> and <fl>UnitY</fl> to specify the kernel spacing in primitive units.  When that grid differs from the device-pixel grid, the effect resamples the input for convolution and then resamples the result back to device pixels.  Use <method>SetKernel</method> to change the kernel dimensions at runtime.</p>
 <p>Scalar and vector float inputs produce the same surface format.  The kernel operates on each component independently, with bilinear taps at fractional positions.  It uses the same anchor, divisor and edge mode as image convolution. Missing or invalid samples contribute zero.  Bias is added directly in the field's units.  Float output bypasses colour conversion, alpha handling and clamping.  Results outside the finite float range are invalid samples.</p></description>
     <source>
-      <file path="filters/">filter_convolve.cpp</file>
+      <file>filter_convolve.cpp</file>
     </source>
   </info>
 

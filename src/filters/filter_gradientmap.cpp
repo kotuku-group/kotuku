@@ -29,7 +29,7 @@ TODO: Ramp easing (`GEZ`): `Gradient` also supports `Easing` (`GEZ`) between sto
 
 *********************************************************************************************************************/
 
-#include "../gradient_oklab.h"
+#include "../vector/gradient_oklab.h"
 
 class extGradientMapFX : public extFilterEffect {
    public:

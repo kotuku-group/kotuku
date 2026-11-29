@@ -5,7 +5,7 @@
   <info>
     <name>LightingFX</name>
     <type>class</type>
-    <module>Vector</module>
+    <module>Filters</module>
     <comment>Enables the application of lighting effects.</comment>
     <version>1</version>
     <id>1025452f</id>
@@ -89,7 +89,7 @@ narrower.  A shadow can be cast from anywhere in the filter region, so the effec
 <p>A point or spot light with a range fades to nothing at that distance.  It is at its full strength at the point of the surface nearest to it, and falls from there with the square of the distance, multiplied by a smooth window that reaches zero at the range.  A light without a range is not attenuated, as in SVG.</p>
 <p>SVG documents can set <fl>Features</fl>, <fl>Cavity</fl>, <fl>Detail</fl>, <fl>Penumbra</fl>, <fl>Ambient</fl> and the options of each light with <code>xvg:</code> attributes, and the <code>COMBINED</code> type is available as the <code>xvg:feLighting</code> element, which also accepts the material terms and several light sources; refer to the SVG class for details.</p></description>
     <source>
-      <file path="filters/">filter_lighting.cpp</file>
+      <file>filter_lighting.cpp</file>
     </source>
   </info>
 

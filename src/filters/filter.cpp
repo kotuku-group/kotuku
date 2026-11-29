@@ -50,7 +50,7 @@ It is a requirement that VectorFilter objects are owned by the @VectorScene they
 
 #include <bs_thread_pool.h>
 #include "filter_sampling.h"
-#include "../../link/filter_resource.h"
+#include "../link/filter_resource.h"
 
 //#define EXPORT_FILTER_BITMAP
 
@@ -304,6 +304,7 @@ struct filter_render_context {
    objBitmap *BkgdBitmap;             // Destination bitmap; null unless SourceGraphic or a background source is read
    int BkgdOriginX, BkgdOriginY;      // Scene device-pixel position of BkgdBitmap (0,0)
    VCS ClientColourSpace;             // The client's resolved colour space, used when capturing SourceGraphic
+   const vector_render_services *Services; // Vector module functions, supplied with the render request
    uint64_t Revision;                 // Filter GraphRevision when the draw started.  A mismatch aborts the draw.
    bool Bounded = false;  // Limit processing to the page and margin, and tiles, even where effects need more
    bool Expanded = false; // True if processing includes extra input coverage that a bounded retry can omit
@@ -750,6 +751,7 @@ static void render_bilinear_upscale(objBitmap &Bitmap, objBitmap &Target, const 
    constexpr int MIN_ROWS_PER_WORKER = 4;
    const size_t thread_count = std::min({ size_t(std::thread::hardware_concurrency()),
       size_t(height / MIN_ROWS_PER_WORKER), (size_t(width) * height) / MIN_PIXELS_PER_WORKER });
+
    if (thread_count < 2) render_rows(top, bottom);
    else {
       BS::thread_pool pool(thread_count);
@@ -820,8 +822,8 @@ static ERR render_to_filter(extFilterEffect *Self, objBitmap *Bitmap, ARF Aspect
          TClipRectangle<double> dest { 0, 0, double(width), double(height) };
          forward.transform(&dest.left, &dest.top);
          forward.transform(&dest.right, &dest.bottom);
-         render_bilinear_upscale(*Bitmap, *Self->Target, img_transform, get_filter(SampleMethod, img_transform),
-            dest, Crop);
+         const auto &lut = Self->Filter->Render->Services->get_filter(SampleMethod, img_transform, 0);
+         render_bilinear_upscale(*Bitmap, *Self->Target, img_transform, lut, dest, Crop);
          return ERR::Okay;
       }
 
@@ -834,12 +836,14 @@ static ERR render_to_filter(extFilterEffect *Self, objBitmap *Bitmap, ARF Aspect
          { 0, 0 }, { double(width), 0 },
          { double(width), double(height) }, { 0, double(height) }
       };
+
       for (int i=0; i < 4; i++) {
          double x = corners[i][0], y = corners[i][1];
          forward.transform(&x, &y);
          if (i IS 0) raster.move_to(x, y);
          else raster.line_to(x, y);
       }
+
       raster.close_polygon();
 
       agg::renderer_base<agg::pixfmt_psl> render_base;
@@ -877,7 +881,7 @@ static ERR render_to_filter(extFilterEffect *Self, objBitmap *Bitmap, ARF Aspect
          render(spangen);
       }
       else {
-         const agg::image_filter_lut &ifilter = get_filter(SampleMethod, img_transform);
+         const auto &ifilter = Self->Filter->Render->Services->get_filter(SampleMethod, img_transform, 0);
          agg::span_image_filter_rgba<decltype(source), agg::span_interpolator_linear<>>
             spangen(source, interpolator, ifilter, false);
          render(spangen);
@@ -893,7 +897,7 @@ static ERR render_to_filter(extFilterEffect *Self, objBitmap *Bitmap, ARF Aspect
 // SSE2 detection is shared via link/simd.h.  Filter effects use FILTER_SSE2 to guard their SIMD rendering
 // paths, falling back to scalar code on other architectures.
 
-#include "../../link/simd.h"
+#include "../link/simd.h"
 
 #ifdef KOTUKU_SSE2
    #define FILTER_SSE2 1
@@ -1175,7 +1179,8 @@ static ERR render_scalar_to_filter(extFilterEffect *Effect, int Width, int Heigh
 
    const bool nearest = Method IS VSM::NEIGHBOUR;
    const bool bilinear = (Method IS VSM::BILINEAR) or (Method IS VSM::AUTO);
-   const auto kernel = (nearest or bilinear) ? nullptr : &get_filter(Method, inverse);
+   const auto services = Effect->Filter->Render->Services;
+   const auto kernel = (nearest or bilinear) ? nullptr : &services->get_filter(Method, inverse, 0);
    auto tap = [&](int X, int Y) {
       return Tap(std::clamp(X, 0, Width - 1), std::clamp(Y, 0, Height - 1));
    };
@@ -2288,7 +2293,7 @@ static ERR prepare_filter_geometry(extVectorFilter *Self)
    const TClipRectangle<double> initial_bounds { std::numeric_limits<double>::max(),
       std::numeric_limits<double>::max(), 0, 0 };
    auto bounds = initial_bounds;
-   calc_local_boundary(client, bounds);
+   render.Services->calc_local_boundary(client, bounds);
    if ((Self->GraphRevision != render.Revision) or Self->collecting() or client->collecting()) {
       return ERR::InvalidState;
    }
@@ -2301,7 +2306,7 @@ static ERR prepare_filter_geometry(extVectorFilter *Self)
    render.ClientPathBounds = client->Bounds;
    if ((render.FilterUnits IS VUNIT::BOUNDING_BOX) and (render.AspectRatio != VFA::NONE)) {
       render.SceneBounds = initial_bounds;
-      calc_full_boundary(client, render.SceneBounds, false, true);
+      render.Services->calc_full_boundary(client, render.SceneBounds, false, true, false);
    }
 
    const double bound_x = std::round(bounds.left), bound_y = std::round(bounds.top);
@@ -2749,6 +2754,7 @@ static void param_range_bounds(const extFilterEffect *Effect, uint16_t ParamID, 
 }
 
 //********************************************************************************************************************
+
 static ERR prepare_param_sampler(extFilterEffect *Effect, uint16_t ParamID, double Constant,
    filter_param_sampler &Output, double UnitReference)
 {
@@ -3403,20 +3409,21 @@ static bool normal_map_result(const filter_step &Step)
 //********************************************************************************************************************
 // A single attempt at the draw.  If Bounded is true, processing is limited to the page, margin and source tiles.
 
-static ERR render_filter_pass(extVectorFilter *Self, extVectorViewport *Viewport, extVector *Vector,
-   objBitmap *BkgdBitmap, VCS ColourSpace, filter_render_result &Output, int BkgdOriginX, int BkgdOriginY,
-   bool Bounded, bool &Expanded)
+static ERR render_filter_pass(extVectorFilter *Self, const filter_render_request &Request,
+   filter_render_result &Output, bool Bounded, bool &Expanded)
 {
    kt::Log log(__FUNCTION__);
    Expanded = false;
    const bool diagnostics = GetResource(RES::LOG_LEVEL) >= 6;
+   auto Vector = Request.Vector;
 
    filter_render_context render = {};
    render.ClientVector      = Vector;
-   render.ClientViewport    = Viewport;
-   render.BkgdOriginX       = BkgdOriginX;
-   render.BkgdOriginY       = BkgdOriginY;
-   render.ClientColourSpace = ColourSpace;
+   render.ClientViewport    = Request.Viewport;
+   render.BkgdOriginX       = Request.BkgdOriginX;
+   render.BkgdOriginY       = Request.BkgdOriginY;
+   render.ClientColourSpace = Request.ColourSpace;
+   render.Services          = Request.Services;
    render.Revision          = Self->GraphRevision;
    render.Bounded           = Bounded;
 
@@ -3455,7 +3462,7 @@ static ERR render_filter_pass(extVectorFilter *Self, extVectorViewport *Viewport
       Vector->Class->ClassName.c_str(), Vector->UID, vector_name);
 
    if (plan.standard_source(VSF::GRAPHIC).Consumers or plan.standard_source(VSF::BKGD).Consumers or
-       plan.standard_source(VSF::BKGD_ALPHA).Consumers) render.BkgdBitmap = BkgdBitmap;
+       plan.standard_source(VSF::BKGD_ALPHA).Consumers) render.BkgdBitmap = Request.BkgdBitmap;
 
    if (auto error = prepare_filter_geometry(Self); error != ERR::Okay) return error;
    if (graph_changed()) return log.warning(ERR::InvalidState);
@@ -3580,13 +3587,12 @@ static ERR render_filter_pass(extVectorFilter *Self, extVectorViewport *Viewport
 // An expanded draw that runs out of storage is repeated with processing limited to the page, margin and source
 // tiles.  Scratch storage can depend on the effect's inputs as well as the clip, so use the draw's live allocations.
 
-ERR render_filter(extVectorFilter *Self, extVectorViewport *Viewport, extVector *Vector,
-   objBitmap *BkgdBitmap, VCS ColourSpace, filter_render_result &Output, int BkgdOriginX, int BkgdOriginY)
+static ERR render_filter(extVectorFilter *Self, const filter_render_request &Request, filter_render_result &Output)
 {
    kt::Log log(__FUNCTION__);
 
    Output = {};
-   if ((not Vector) or (not Viewport)) return log.warning(ERR::NullArgs);
+   if ((not Request.Vector) or (not Request.Viewport) or (not Request.Services)) return log.warning(ERR::NullArgs);
 
    if (Self->collecting()) return ERR::MarkedForDeletion;
    if (Self->Render or Self->Composing) return ERR::Recursion;
@@ -3595,21 +3601,19 @@ ERR render_filter(extVectorFilter *Self, extVectorViewport *Viewport, extVector 
 
    const uint64_t revision = Self->GraphRevision;
    bool expanded;
-   auto error = render_filter_pass(Self, Viewport, Vector, BkgdBitmap, ColourSpace, Output, BkgdOriginX,
-      BkgdOriginY, false, expanded);
+   auto error = render_filter_pass(Self, Request, Output, false, expanded);
    if ((error != ERR::AllocMemory) or (not expanded) or (Self->GraphRevision != revision) or
        Self->collecting()) return error;
 
    log.detail("Filter #%d ran out of storage with an expanded clip; retrying with a bounded clip.", Self->UID);
-   return render_filter_pass(Self, Viewport, Vector, BkgdBitmap, ColourSpace, Output, BkgdOriginX, BkgdOriginY,
-      true, expanded);
+   return render_filter_pass(Self, Request, Output, true, expanded);
 }
 
 //********************************************************************************************************************
 // Ends the composition that follows a successful render_filter().  An oversized final surface is freed immediately
 // rather than retained for the next draw.
 
-void finish_filter_composition(extVectorFilter *Self)
+static void finish_filter_composition(extVectorFilter *Self)
 {
    if (Self->LastOutput->Bytes > MAX_RETAINED_FILTER_BYTES) {
       for (auto effect : Self->Effects) effect->Target = nullptr;
@@ -3620,773 +3624,14 @@ void finish_filter_composition(extVectorFilter *Self)
    Self->Composing = false;
 }
 
-/*********************************************************************************************************************
--ACTION-
-Clear: Removes all filter effects and releases their working storage.
--END-
-*********************************************************************************************************************/
-
-static ERR VECTORFILTER_Clear(extVectorFilter *Self)
-{
-   kt::Log log;
-
-   if (Self->Render or Self->Composing) return log.warning(ERR::InUse);
-
-   auto detached = std::exchange(Self->Effects, {});
-   Self->ParamMaps.clear();
-   std::vector<OBJECTID> ids;
-   ids.reserve(detached.size());
-   for (auto effect : detached) {
-      ids.push_back(effect->UID);
-      clear_filter_references(effect);
-      effect->Filter = nullptr;
-      effect->Prev = effect->Next = nullptr;
-      effect->Target = nullptr;
-   }
-
-   Self->GraphRevision++;
-   filter_modified(Self);
-   release_filter_surface(Self, Self->LastOutput);
-   auto surfaces = std::exchange(Self->FreeSurfaces, nullptr);
-   Self->SurfaceBytes = 0;
-   auto source_scene = std::exchange(Self->SourceScene, nullptr);
-   while (surfaces) {
-      auto slot = surfaces;
-      surfaces = slot->Next;
-      delete slot;
-   }
-   if (source_scene) FreeResource(source_scene);
-
-   // Callbacks and deferred destruction can change ownership while the detached effects are being freed.
-   for (auto id : ids) {
-      if (auto effect = GetObjectPtr(id); effect and (effect->Owner IS Self)) FreeResource(id);
-   }
-
-   return ERR::Okay;
-}
+static const filter_interface glFilterInterface = { render_filter, finish_filter_composition };
 
 //********************************************************************************************************************
 
-extVectorFilter::~extVectorFilter()
-{
-   VECTORFILTER_Clear(this);
-}
-
-/*********************************************************************************************************************
--ACTION-
-GetKey: Read the parameter maps bound to the filter's effects.
-
-GetKey reports parameter maps on behalf of the filter's effects, so that a binding can be read without first
-acquiring the effect.  The Key takes the form <code>effect.parameter</code>, where the effect is identified by its
-unique object name or by its numeric object ID prefixed with <code>#</code>, e.g. <code>bricks.JointWidth</code> or
-<code>#4021.jointWidth</code>.  The Key is split at its last full stop, so effect names that contain a full stop are
-permitted.  Effect names and parameter names are case-insensitive.
-
-The binding is returned in the canonical form described for @FilterEffect.GetKey(), e.g.
-<code>in=SourceGraphic min=2 max=12</code>.
-
-Pass an empty Key to retrieve a comma-separated list of every binding in the filter, e.g.
-<code>#4021.JointWidth,#4021.HueVariation,#4025.Jitter</code>.  Each entry names the effect by object ID and the
-parameter by field name, and can be used as a Key.  The list is empty if no parameters are bound.
-
--INPUT-
-strview Key: An <code>effect.parameter</code> reference, or an empty string to list all bindings.
-&str Value: The binding or binding list is returned here.
-
--ERRORS-
-Okay
-NullArgs: The Key has no full stop, or the effect or parameter part is empty.
-Search: No effect matches the reference, or the named parameter has no binding.
-InvalidValue: The effect name is ambiguous, or the object ID does not refer to an effect of this filter.
-NoSupport: The effect does not support a parameter map for the named parameter.
--END-
-*********************************************************************************************************************/
-
-static ERR VECTORFILTER_GetKey(extVectorFilter *Self, struct acGetKey *Args)
-{
-   if ((not Args) or (not Args->Value)) return ERR::NullArgs;
-   auto &value = *Args->Value;
-   auto key = Args->Key;
-   if (key.empty()) {
-      value.clear();
-      for (const auto &binding : Self->ParamMaps) {
-         if (not value.empty()) value += ',';
-         value += '#';
-         value += std::to_string(binding.Consumer->UID);
-         value += '.';
-         value += binding.Desc->Name;
-      }
-      return ERR::Okay;
-   }
-   extFilterEffect *effect;
-   if (auto error = resolve_filter_param_key(Self, key, effect); error != ERR::Okay) return error;
-   return get_filter_param(effect, key, value);
-}
-
-/*********************************************************************************************************************
--ACTION-
-SetKey: Bind a parameter map to a parameter of one of the filter's effects, or remove an existing binding.
-
-SetKey configures parameter maps on behalf of the filter's effects, which is convenient when the effects are
-identified by name.  The Key takes the form <code>effect.parameter</code>, where the effect is identified by its
-unique object name or by its numeric object ID prefixed with <code>#</code>, e.g. <code>bricks.JointWidth</code> or
-<code>#4021.jointWidth</code>.  The Key is split at its last full stop, so effect names that contain a full stop are
-permitted.  Effect names and parameter names are case-insensitive.
-
-The Value and the behaviour of the binding are identical to @FilterEffect.SetKey(), which describes the settings in
-full.  For example, the following binds the joint width of a paving effect to the red channel of an earlier effect:
-
-<pre>filter.acSetKey('bricks.JointWidth', 'in=noise min=1 max=6 channel=red')</pre>
-
-Pass an empty Value or <code>none</code> to remove the binding.  Use #GetKey() to read a binding back in canonical
-form.
-
--INPUT-
-strview Key: An <code>effect.parameter</code> reference.
-strview Value: The binding definition, or an empty string or <code>none</code> to remove the binding.
-
--ERRORS-
-Okay
-NullArgs: The Key has no full stop, or the effect or parameter part is empty.
-Search: No effect matches the reference, or the <code>in</code> setting names an unknown effect.
-InvalidValue: The effect reference is ambiguous or not an effect of this filter, or the Value is invalid.
-InUse: The filter is currently rendering.
-NoSupport: The effect does not support a parameter map for the named parameter.
-Syntax: The Value is malformed.
-OutOfRange: An endpoint lies outside the parameter's permitted range.
--END-
-*********************************************************************************************************************/
-
-static ERR VECTORFILTER_SetKey(extVectorFilter *Self, struct acSetKey *Args)
-{
-   if (not Args) return ERR::NullArgs;
-   auto key = Args->Key;
-   extFilterEffect *effect;
-   if (auto error = resolve_filter_param_key(Self, key, effect); error != ERR::Okay) return error;
-   return set_filter_param(effect, key, Args->Value);
-}
+#include "filter_class.cpp"
 
 //********************************************************************************************************************
-
-static ERR VECTORFILTER_Init(extVectorFilter *Self)
-{
-   kt::Log log;
-
-   if ((int(Self->Units) <= 0) or (int(Self->Units) >= int(VUNIT::END))) {
-      return log.warning(ERR::OutOfRange);
-   }
-
-   if (not Self->Scene) {
-      if (Self->Owner->classID() IS CLASSID::VECTORSCENE) Self->Scene = (extVectorScene *)Self->Owner;
-      else return log.warning(ERR::UnsupportedOwner);
-   }
-
-   return ERR::Okay;
-}
-
-//********************************************************************************************************************
-
-static ERR VECTORFILTER_NewChild(extVectorFilter *Self, struct acNewChild *Args)
-{
-   if ((not Args) or (not Args->Object)) return ERR::NullArgs;
-   if (Self->collecting()) return ERR::MarkedForDeletion;
-
-   if (Args->Object->Class->BaseClassID IS CLASSID::FILTEREFFECT) {
-      auto effect = (extFilterEffect *)Args->Object;
-      if (effect->Filter IS Self) return ERR::Okay;
-      if (effect->Filter) {
-         clear_filter_references(effect);
-         unlink_filter_effect(effect);
-      }
-
-      auto prev = Self->Effects.empty() ? nullptr : Self->Effects.back();
-      Self->Effects.push_back(effect);
-      effect->Filter = Self;
-      effect->Prev = prev;
-      effect->Next = nullptr;
-      if (prev) prev->Next = effect;
-      Self->GraphRevision++;
-   }
-
-   return ERR::Okay;
-}
-
-//********************************************************************************************************************
-
-static ERR VECTORFILTER_NewOwner(extVectorFilter *Self, struct acNewOwner *Args)
-{
-   if (Args->NewOwner->classID() IS CLASSID::VECTORSCENE) {
-      Self->Scene = (extVectorScene *)Args->NewOwner;
-   }
-   return ERR::Okay;
-}
-
-/*********************************************************************************************************************
-
--FIELD-
-AspectRatio: Selects per-axis or diagonal scaling for bounding box units.
-
-AspectRatio affects the filter region when #Units is `BOUNDING_BOX`, and the effects that support it when
-#PrimitiveUnits is `BOUNDING_BOX`.  The default is `MEET`, which scales horizontal values by the width of the bounding
-box and vertical values by its height, as per the SVG standard.
-
-The `NONE` option is a Kōtuku extension that scales all values by the normalised diagonal of the bounding box, i.e.
-`sqrt(width^2 + height^2) / sqrt(2)`.  This is the same formula used by a scaled stroke width.  A blur radius or
-offset then covers the same distance on both axes for any shape, which is preferable for effects such as glows and
-drop shadows.  For the filter region, the #X, #Y, #Width and #Height values are measured from the edges of the
-bounding box, so the default region adds a margin of 10% of the normalised diagonal to every side.
-
-The following effects support `NONE`: @BlurFX, @LightingFX and @OffsetFX.
-
-*********************************************************************************************************************/
-
-static ERR VECTORFILTER_SET_AspectRatio(extVectorFilter *Self, VFA Value)
-{
-   Self->AspectRatio = Value;
-   filter_modified(Self);
-   return ERR::Okay;
-}
-
-/*********************************************************************************************************************
-
--FIELD-
-ColourSpace: The colour space of the filter graphics (SRGB or linear RGB).
-
-By default, colour filters are processed in SRGB format.  This is the same colour space as used by the rest of the
-graphics system, which means that no special conversion is necessary prior to and post filter processing.  However,
-linear RGB is better suited for producing high quality results at a cost of speed.
-
-Intermediate images are always stored in sRGB encoding.  When `LINEAR_RGB` is selected, effects that honour this
-setting decode their inputs, process them in linear RGB and encode the result for storage.  These are @BlurFX,
-@ColourFX, @ConvolveFX, @DisplacementFX (for the displacement map), @LightingFX, @MergeFX, @MorphologyFX, @RemapFX
-and the `ARITHMETIC` operator of @CompositeFX.  The other @CompositeFX operators that mix colour components always do so
-in linear RGB.
-Colours that are input values, such as the colour of a @FloodFX, are stored as given and are not converted.
-
-This setting applies only to the processing of effects within the pipeline.  The composite of the filter's output into
-the target is governed by the client vector's @Vector.ColourSpace.
-
-An effect can override this setting with its own @FilterEffect.ColourSpace, which is the SVG equivalent of
-`color-interpolation-filters` on a filter primitive.
-
-The SVG standard defaults to linear RGB for filter effects, so the SVG parser selects `LINEAR_RGB` unless the
-`color-interpolation-filters` attribute states otherwise.  Filters created through the API retain the SRGB default.
-
-*********************************************************************************************************************/
-
-static ERR VECTORFILTER_SET_ColourSpace(extVectorFilter *Self, VCS Value)
-{
-   Self->ColourSpace = Value;
-   filter_modified(Self);
-   return ERR::Okay;
-}
-
-static ERR describe_filter_xml(extFilterEffect *Effect, filter_xml_element &Element)
-{
-   ERR error = ERR::Okay;
-   switch (Effect->classID()) {
-      case CLASSID::BLURFX:         error = blur_xml(*(extBlurFX *)Effect, Element); break;
-      case CLASSID::CELLULARFX:     error = cellular_xml(*(extCellularFX *)Effect, Element); break;
-      case CLASSID::COLOURFX:       error = colour_xml(*(extColourFX *)Effect, Element); break;
-      case CLASSID::COMPOSITEFX:    error = composite_xml(*(extCompositeFX *)Effect, Element); break;
-      case CLASSID::CONVOLVEFX:     error = convolve_xml(*(extConvolveFX *)Effect, Element); break;
-      case CLASSID::DISPLACEMENTFX: error = displacement_xml(*(extDisplacementFX *)Effect, Element); break;
-      case CLASSID::FLOODFX:        error = flood_xml(*(extFloodFX *)Effect, Element); break;
-      case CLASSID::GRADIENTMAPFX:  error = gradientmap_xml(*(extGradientMapFX *)Effect, Element); break;
-      case CLASSID::IMAGEFX:        error = image_xml(*(extImageFX *)Effect, Element); break;
-      case CLASSID::LIGHTINGFX:     error = lighting_xml(*(extLightingFX *)Effect, Element); break;
-      case CLASSID::MATHFX:         error = math_xml(*(extMathFX *)Effect, Element); break;
-      case CLASSID::MERGEFX:        Element.Name = "feMerge"; break;
-      case CLASSID::MORPHOLOGYFX:   error = morphology_xml(*(extMorphologyFX *)Effect, Element); break;
-      case CLASSID::OFFSETFX:       error = offset_xml(*(extOffsetFX *)Effect, Element); break;
-      case CLASSID::PAVINGFX:       error = paving_xml(*(extPavingFX *)Effect, Element); break;
-      case CLASSID::REMAPFX:        error = remap_xml(*(extRemapFX *)Effect, Element); break;
-      case CLASSID::SOURCEFX:       error = source_xml(*(extSourceFX *)Effect, Element); break;
-      case CLASSID::TILEFX:         Element.Name = "feTile"; break;
-      case CLASSID::TURBULENCEFX:   error = turbulence_xml(*(extTurbulenceFX *)Effect, Element); break;
-      case CLASSID::WAVEFUNCTIONFX: error = wavefunction_xml(*(extWaveFunctionFX *)Effect, Element); break;
-      default: return ERR::NoSupport;
-   }
-   if (error != ERR::Okay) return error;
-
-   write_filter_xml_subregion(Element, *Effect);
-   return ERR::Okay;
-}
-
-//********************************************************************************************************************
-
-static filter_positions filter_xml_positions(std::span<extFilterEffect * const> Effects)
-{
-   filter_positions positions;
-   for (size_t i = 0; i < Effects.size(); i++) positions.emplace(Effects[i], i);
-   return positions;
-}
-
-//********************************************************************************************************************
-
-static ERR bind_filter_xml_input(filter_xml_element &Element, CSTRING Attribute, VSF Source, objFilterEffect *Producer,
-   const filter_positions &Positions, size_t Consumer, std::span<filter_xml_element> Graph,
-   std::string_view ReferencePrefix = {})
-{
-   switch (Source) {
-      case VSF::GRAPHIC:    Element.attribute(Attribute, "SourceGraphic"); break;
-      case VSF::ALPHA:      Element.attribute(Attribute, "SourceAlpha"); break;
-      case VSF::BKGD:       Element.attribute(Attribute, "BackgroundImage"); break;
-      case VSF::BKGD_ALPHA: Element.attribute(Attribute, "BackgroundAlpha"); break;
-      case VSF::FILL:       Element.attribute(Attribute, "FillPaint"); break;
-      case VSF::STROKE:     Element.attribute(Attribute, "StrokePaint"); break;
-      case VSF::REFERENCE: {
-         if (not Producer) return ERR::FieldNotSet;
-         const auto position = Positions.find(Producer);
-         if ((position IS Positions.end()) or (position->second >= Consumer)) return ERR::InvalidValue;
-         const auto name = "effect" + std::to_string(position->second);
-         if (not Graph.empty()) Graph[position->second].Result = name;
-         Element.attribute(Attribute, std::string(ReferencePrefix) + name);
-         break;
-      }
-      case VSF::NONE: return ERR::FieldNotSet;
-      default: return ERR::NoSupport;
-   }
-   return ERR::Okay;
-}
-
-//********************************************************************************************************************
-
-static ERR bind_merge_xml(const extMergeFX &Effect, filter_xml_element &Element, const filter_positions &Positions,
-   size_t Consumer, std::span<filter_xml_element> Graph = {})
-{
-   for (size_t i = 0; i < Effect.Layers.size(); i++) {
-      const auto &layer = Effect.Layers[i];
-      const auto &source = Effect.SourceList[i];
-      auto &node = Element.child("feMergeNode");
-      if (layer.Opacity != 1.0) node.attribute("xvg:opacity", layer.Opacity);
-      if (not layer.Enabled) node.attribute("xvg:enabled", "false");
-      const bool unresolved = (source.SourceType IS VSF::REFERENCE) and (not source.Effect);
-      const bool inactive = (not layer.Enabled) or (layer.Opacity IS 0);
-      if ((source.SourceType IS VSF::NONE) or (unresolved and inactive)) node.attribute("xvg:source", "none");
-      else if (auto error = bind_filter_xml_input(node, "in", source.SourceType, source.Effect, Positions,
-          Consumer, Graph); error != ERR::Okay) return error;
-   }
-   return ERR::Okay;
-}
-
-//********************************************************************************************************************
-
-static ERR bind_filter_param_xml(std::span<const filter_param_binding> Bindings, filter_xml_element &Element,
-   const filter_positions &Positions, size_t Consumer, std::span<filter_xml_element> Graph = {})
-{
-   for (const auto &binding : Bindings) {
-      auto &node = Element.child("xvg:param");
-      node.attribute("target", binding.Desc->XMLName);
-      if (auto error = bind_filter_xml_input(node, "in", binding.Source, binding.Reference, Positions, Consumer,
-          Graph); error != ERR::Okay) return error;
-      write_filter_param_attributes(binding, [&](std::string_view Name, std::string_view Value) {
-         node.attribute(Name, Value);
-      });
-   }
-   return ERR::Okay;
-}
-
-//********************************************************************************************************************
-
-static ERR bind_filter_xml(std::span<extFilterEffect * const> Effects, std::span<filter_xml_element> Elements)
-{
-   const auto positions = filter_xml_positions(Effects);
-   for (size_t i = 0; i < Effects.size(); i++) {
-      auto effect = Effects[i];
-      auto &element = Elements[i];
-
-      auto bind = [&](CSTRING Attribute, VSF Source, objFilterEffect *Producer, std::string_view Prefix = {}) {
-         return bind_filter_xml_input(element, Attribute, Source, Producer, positions, i, Elements, Prefix);
-      };
-
-      const auto operation = describe_filter_operation(effect);
-      if (effect->classID() IS CLASSID::MATHFX) {
-         // Unset operands fall back to constants.  An explicit in="none" prevents the implicit previous result.
-
-         const auto math = (const extMathFX *)effect;
-         const int arity = math_operator_arity(math->Operator);
-
-         if (effect->SourceType IS VSF::NONE) element.attribute("in", "none");
-         else if (auto error = bind("in", effect->SourceType, effect->Input); error != ERR::Okay) return error;
-
-         if ((arity >= 2) and (effect->MixType != VSF::NONE)) {
-            if (auto error = bind("in2", effect->MixType, effect->Mix); error != ERR::Okay) return error;
-         }
-
-         if ((arity >= 3) and (math->ThirdInput.Source != VSF::NONE)) {
-            if (auto error = bind("in3", math->ThirdInput.Source, math->ThirdInput.Reference); error != ERR::Okay) {
-               return error;
-            }
-         }
-      }
-      else if ((operation.Inputs IS filter_inputs::SINGLE) or (operation.Inputs IS filter_inputs::DUAL)) {
-         if (auto error = bind("in", effect->SourceType, effect->Input); error != ERR::Okay) return error;
-      }
-
-      if ((operation.Inputs IS filter_inputs::DUAL) and (effect->classID() != CLASSID::MATHFX)) {
-         if (auto error = bind("in2", effect->MixType, effect->Mix); error != ERR::Okay) return error;
-      }
-      else if ((effect->classID() IS CLASSID::LIGHTINGFX) and (effect->MixType != VSF::NONE)) {
-         if (auto error = bind("xvg:albedo", effect->MixType, effect->Mix); error != ERR::Okay) return error;
-      }
-
-      if (operation.Inputs IS filter_inputs::MERGE) {
-         if (auto error = bind_merge_xml(*(extMergeFX *)effect, element, positions, i, Elements);
-             error != ERR::Okay) return error;
-      }
-
-      if (effect->classID() IS CLASSID::DISPLACEMENTFX) {
-         const auto &map = ((const extDisplacementFX *)effect)->VectorMap;
-         if (map.Source != VSF::NONE) {
-            if (map.Source != VSF::REFERENCE) return ERR::NoSupport;
-            if (auto error = bind("xvg:vectorMap", map.Source, map.Reference); error != ERR::Okay) return error;
-         }
-      }
-      else if (effect->classID() IS CLASSID::COMPOSITEFX) {
-         const auto &mask = ((extCompositeFX *)effect)->AmountMask;
-         if (mask.Source != VSF::NONE) {
-            if (auto error = bind("xvg:amountMask", mask.Source, mask.Reference); error != ERR::Okay) return error;
-         }
-      }
-      else if (effect->classID() IS CLASSID::MATHFX) {
-         // Operands were bound above.
-      }
-      else if (effect->FilterExtension and (not effect->FilterExtension->Inputs.empty())) {
-         if (effect->classID() IS CLASSID::PAVINGFX) {
-            const CSTRING attributes[] = { "elementMap", "jointMap" };
-            const auto inputs = effect->FilterExtension->Inputs;
-
-            if (inputs.size() != std::size(attributes)) return ERR::NoSupport;
-
-            for (size_t slot = 0; slot < inputs.size(); slot++) {
-               const auto &input = inputs[slot];
-               if (input.Source IS VSF::NONE) continue;
-               if (input.Source != VSF::REFERENCE) return ERR::NoSupport;
-               if (auto error = bind(attributes[slot], input.Source, input.Reference); error != ERR::Okay) {
-                  return error;
-               }
-            }
-         }
-         else if (effect->classID() IS CLASSID::GRADIENTMAPFX) {
-            const auto &gradient = ((const extGradientMapFX *)effect)->GradientInput;
-            if (gradient.Source != VSF::NONE) {
-               if (gradient.Source != VSF::REFERENCE) return ERR::NoSupport;
-               if (auto error = bind("gradient", gradient.Source, gradient.Reference); error != ERR::Okay) {
-                  return error;
-               }
-            }
-         }
-         else {
-            if (effect->classID() != CLASSID::LIGHTINGFX) return ERR::NoSupport;
-
-            const bool combined = ((const extLightingFX *)effect)->Type IS LT::COMBINED;
-            const CSTRING attributes[] = { "xvg:normalMap", "xvg:occlusionMap", "xvg:roughnessMap",
-               combined ? "xvg:matcap" : "xvg:combinedMatcap" };
-            const auto inputs = effect->FilterExtension->Inputs;
-
-            if (inputs.size() != std::size(attributes)) return ERR::NoSupport;
-
-            for (size_t slot = 0; slot < inputs.size(); slot++) {
-               const auto &input = inputs[slot];
-               if (input.Source IS VSF::NONE) continue;
-               if (input.Source != VSF::REFERENCE) return ERR::NoSupport;
-               // The matcap attribute also accepts a path, so its result reference takes a '#' prefix.
-               const std::string_view prefix = (&input IS &((const extLightingFX *)effect)->MatcapEffect) ? "#" : "";
-               if (auto error = bind(attributes[slot], input.Source, input.Reference, prefix); error != ERR::Okay) {
-                  return error;
-               }
-            }
-         }
-      }
-
-      if (effect->ColourSpace IS VCS::SRGB) element.attribute("color-interpolation-filters", "sRGB");
-      else if (effect->ColourSpace IS VCS::LINEAR_RGB) element.attribute("color-interpolation-filters", "linearRGB");
-
-      if (auto error = bind_filter_param_xml(active_filter_params(effect), element, positions, i, Elements);
-          error != ERR::Okay) return error;
-   }
-
-   return ERR::Okay;
-}
-
-//********************************************************************************************************************
-
-static ERR FILTEREFFECT_GET_XMLDef(extFilterEffect *Self, std::string &Value)
-{
-   filter_xml_element element;
-   const bool merge = Self->classID() IS CLASSID::MERGEFX;
-   const auto bindings = active_filter_params(Self);
-   if (merge or (not bindings.empty())) {
-      if (not Self->Filter) return ERR::InvalidState;
-      const auto positions = filter_xml_positions(Self->Filter->Effects);
-      const auto position = positions.find(Self);
-      if (position IS positions.end()) return ERR::InvalidState;
-      if (merge) {
-         if (auto error = bind_merge_xml(*(extMergeFX *)Self, element, positions, position->second);
-             error != ERR::Okay) return error;
-      }
-      if (auto error = bind_filter_param_xml(bindings, element, positions, position->second);
-          error != ERR::Okay) return error;
-   }
-   if (auto error = describe_filter_xml(Self, element); error != ERR::Okay) return error;
-   std::string xml;
-   const bool fragment = (not element.Complete) and element.Children.empty();
-   if (auto error = element.write(xml, fragment); error != ERR::Okay) return error;
-   Value = std::move(xml);
-   return ERR::Okay;
-}
-
-/*********************************************************************************************************************
-
--FIELD-
-EffectXML: Serialises the filter's primitives as an XML fragment.
-
-The fragment contains complete elements in pipeline order, including primitive bounds, input references and any
-required Kōtuku extensions.  Embed it in an SVG filter element with the required Kōtuku and XLink namespace
-declarations.  Result names are derived from the authored pipeline order and are local to this fragment.
-Parameter maps are included as <code>xvg:param</code> children, with the same result names used for their sources.
-
-An unsupported effect or resource returns `ERR::NoSupport`.  File-backed resources must have a document-relative
-reference.  A vector source must be a named definition in the filter's scene.  A broken input binding returns an
-error.  An empty filter produces an empty fragment.
--END-
-
-*********************************************************************************************************************/
-
-static ERR VECTORFILTER_GET_EffectXML(extVectorFilter *Self, std::string &Value)
-{
-   std::vector<filter_xml_element> elements(Self->Effects.size());
-   if (auto error = bind_filter_xml(Self->Effects, elements); error != ERR::Okay) return error;
-
-   std::string xml;
-   for (size_t i = 0; i < elements.size(); i++) {
-      auto &element = elements[i];
-      if (not element.Result.empty()) element.attribute("result", element.Result);
-      if (auto error = describe_filter_xml(Self->Effects[i], element); error != ERR::Okay) return error;
-      if (auto error = element.write(xml); error != ERR::Okay) return error;
-   }
-   Value = std::move(xml);
-   return ERR::Okay;
-}
-
-/*********************************************************************************************************************
-
--FIELD-
-Height: The height of the filter area.  Can be expressed as a fixed or scaled coordinate.
-
-The height of the filter area is expressed here as a fixed or scaled coordinate.  The #Width and Height effectively
-restrain the working space for the effect processing, making them an important consideration for efficiency.
-
-The coordinate system for the width and height depends on the value for #Units.  In bounding-box mode, the
-#AspectRatio determines whether the value is relative to the bounding box or its normalised diagonal.
-
-The default values for #Width and Height is `120%`, as per the SVG standard.  This provides a buffer space for the
-filter algorithms to work with, and is usually a sufficient default.
-
-*********************************************************************************************************************/
-
-static ERR VECTORFILTER_SET_Height(extVectorFilter *Self, Unit &Value)
-{
-   if (Value > 0) {
-      Self->Height = Value;
-      filter_modified(Self);
-      return ERR::Okay;
-   }
-   else return ERR::InvalidValue;
-}
-
-/*********************************************************************************************************************
--FIELD-
-Inherit: Inherit attributes from a VectorFilter referenced here.
-
-Attributes can be inherited from another filter by referencing that gradient in this field.  This feature is provided
-primarily for the purpose of simplifying SVG compatibility and its use may result in an unnecessary performance penalty.
-
-*********************************************************************************************************************/
-
-static ERR VECTORFILTER_SET_Inherit(extVectorFilter *Self, extVectorFilter *Value)
-{
-   if (Value) {
-      if (Value->Class->BaseClassID IS CLASSID::VECTORFILTER) Self->Inherit = Value;
-      else return ERR::InvalidValue;
-   }
-   else Self->Inherit = nullptr;
-   filter_modified(Self);
-   return ERR::Okay;
-}
-
-/*********************************************************************************************************************
--FIELD-
-Opacity: The opacity of the filter.
-
-The opacity of the filter is defined as a value between 0.0 and 1.0, with 1.0 being fully opaque.  The default value
-is 1.0.
-
-*********************************************************************************************************************/
-
-static ERR VECTORFILTER_SET_Opacity(extVectorFilter *Self, double Value)
-{
-   Self->Opacity = std::clamp(Value, 0.0, 1.0);
-   filter_modified(Self);
-   return ERR::Okay;
-}
-
-/*********************************************************************************************************************
-
--FIELD-
-PrimitiveUnits: Alters the behaviour of some effects that support alternative position calculations.
-
-PrimitiveUnits alters the behaviour of some effects when their dimensions are calculated.  The default value is
-`USERSPACE`.  When set to `BOUNDING_BOX`, the effect may calculate its dimensions strictly based on the client vector
-using a scaled coordinate space of `(0, 0, 100%, 100%)`.
-
-*********************************************************************************************************************/
-
-static ERR VECTORFILTER_SET_PrimitiveUnits(extVectorFilter *Self, VUNIT Value)
-{
-   Self->PrimitiveUnits = Value;
-   filter_modified(Self);
-   return ERR::Okay;
-}
-
-/*********************************************************************************************************************
-
--FIELD-
-ResX: Stores the requested horizontal filter resolution for compatibility.
-
-Filter surfaces are sized in scene device pixels.  This field and #ResY have no effect on rendering.
-
--FIELD-
-ResY: Stores the requested vertical filter resolution for compatibility.
-
-Filter surfaces are sized in scene device pixels.  This field and #ResX have no effect on rendering.
-
--FIELD-
-Units: Defines the coordinate system for #X, #Y, #Width and #Height.
-
-The default coordinate system is `BOUNDING_BOX`, which positions the filter within the client vector.
-The alternative is `USERSPACE`, which positions the filter relative to the client vector's nearest viewport.
-
-*********************************************************************************************************************/
-
-static ERR VECTORFILTER_SET_Units(extVectorFilter *Self, VUNIT Value)
-{
-   Self->Units = Value;
-   filter_modified(Self);
-   return ERR::Okay;
-}
-
-/*********************************************************************************************************************
-
--FIELD-
-Width: The width of the filter area.  Can be expressed as a fixed or scaled coordinate.
-
-The width of the filter area is expressed here as a fixed or scaled coordinate.  The Width and #Height effectively
-restrain the working space for the effect processing, making them an important consideration for efficiency.
-
-The coordinate system for the width and height depends on the value for #Units.  In bounding-box mode, the
-#AspectRatio determines whether the value is relative to the bounding box or its normalised diagonal.
-
-The default values for #Width and Height is `120%`, as per the SVG standard.  This provides a buffer space for the
-filter algorithms to work with, and is usually a sufficient default.
-
-*********************************************************************************************************************/
-
-static ERR VECTORFILTER_SET_Width(extVectorFilter *Self, Unit &Value)
-{
-   if (Value > 0) {
-      Self->Width = Value;
-      filter_modified(Self);
-      return ERR::Okay;
-   }
-   else return ERR::InvalidValue;
-}
-
-/*********************************************************************************************************************
--FIELD-
-X: X coordinate for the filter.
-
-The meaning of the (X, #Y) field values depend on the value for #Units.  In userspace mode, the filter position will be
-relative to the client vector's parent viewport.  In bounding-box mode, the filter position is relative to the
-vector's position, and the #AspectRatio determines whether the value is relative to the bounding box or its
-normalised diagonal.  It is important to note that coordinates are measured before any transforms are applied.
-
-The default values for X and #Y is `10%`, as per the SVG standard.  This provides a buffer space for the filter
-algorithms to work with, and is usually a sufficient default.
-
-*********************************************************************************************************************/
-
-static ERR VECTORFILTER_SET_X(extVectorFilter *Self, Unit &Value)
-{
-   Self->X = Value;
-   filter_modified(Self);
-   return ERR::Okay;
-}
-
-/*********************************************************************************************************************
-
--FIELD-
-Y: Y coordinate for the filter.
-
-The meaning of the (#X, Y) field values depend on the value for #Units.  In userspace mode, the filter position will be
-relative to the client vector's parent viewport.  In bounding-box mode, the filter position is relative to the
-vector's position, and the #AspectRatio determines whether the value is relative to the bounding box or its
-normalised diagonal.  It is important to note that coordinates are measured before any transforms are applied.
-
-The default values for #X and Y is `10%`, as per the SVG standard.  This provides a buffer space for the filter
-algorithms to work with, and is usually a sufficient default.
-
--END-
-*********************************************************************************************************************/
-
-static ERR VECTORFILTER_SET_Y(extVectorFilter *Self, Unit &Value)
-{
-   Self->Y = Value;
-   filter_modified(Self);
-   return ERR::Okay;
-}
-
-//********************************************************************************************************************
-
-#include "filter_def.c"
-
-//********************************************************************************************************************
-
-static const FieldArray clFilterFields[] = {
-   { "X",              FDF_UNIT|FDF_RW, nullptr, VECTORFILTER_SET_X },
-   { "Y",              FDF_UNIT|FDF_RW, nullptr, VECTORFILTER_SET_Y },
-   { "Width",          FDF_UNIT|FDF_RW, nullptr, VECTORFILTER_SET_Width },
-   { "Height",         FDF_UNIT|FDF_RW, nullptr, VECTORFILTER_SET_Height },
-   { "Opacity",        FDF_DOUBLE|FDF_RW, nullptr, VECTORFILTER_SET_Opacity },
-   { "Inherit",        FDF_OBJECT|FDF_RW, nullptr, VECTORFILTER_SET_Inherit },
-   { "ResX",           FDF_INT|FDF_RI },
-   { "ResY",           FDF_INT|FDF_RI },
-   { "Units",          FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, VECTORFILTER_SET_Units, &clVectorFilterUnits },
-   { "PrimitiveUnits", FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, VECTORFILTER_SET_PrimitiveUnits, &clVectorFilterPrimitiveUnits },
-   { "ColourSpace",    FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, VECTORFILTER_SET_ColourSpace, &clVectorFilterColourSpace },
-   { "AspectRatio",    FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, VECTORFILTER_SET_AspectRatio, &clVectorFilterAspectRatio },
-   // Virtual fields
-   { "EffectXML",      FDF_VIRTUAL|FDF_CPPSTRING|FDF_STORE|FDF_R|FDF_PURE, VECTORFILTER_GET_EffectXML },
-   END_FIELD
-};
-
-//********************************************************************************************************************
-
-ERR init_filter(void)
-{
-   clVectorFilter = objMetaClass::create::global(
-      fl::BaseClassID(CLASSID::VECTORFILTER),
-      fl::Name("VectorFilter"),
-      fl::Category(CCF::GRAPHICS),
-      fl::Actions(clVectorFilterActions),
-      fl::Fields(clFilterFields),
-      fl::Size(sizeof(extVectorFilter)),
-      fl::Path(MOD_PATH));
-
-   return clVectorFilter ? ERR::Okay : ERR::AddClass;
-}
 
 #ifdef UNIT_TESTS
-#include "../tests/unit_filter_surfaces.cpp"
+#include "tests/unit_filter_surfaces.cpp"
 #endif

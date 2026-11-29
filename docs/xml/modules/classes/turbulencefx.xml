@@ -5,7 +5,7 @@
   <info>
     <name>TurbulenceFX</name>
     <type>class</type>
-    <module>Vector</module>
+    <module>Filters</module>
     <comment>A filter effect that utilises the Perlin turbulence function.</comment>
     <version>1</version>
     <id>f7852711</id>
@@ -18,7 +18,7 @@
 <p>The effect implements the SVG <code>feTurbulence</code> primitive.  Kōtuku extends it with control over the octave stack (<fl>Persistence</fl>, <fl>Lacunarity</fl> and <fl>Normalise</fl>), the mapping of the result (<fl>Amplitude</fl> and <fl>Offset</fl>), the noise domain (<fl>OriginX</fl>, <fl>OriginY</fl> and <fl>Angle</fl>), seamless repetition (<fl>PeriodX</fl> and <fl>PeriodY</fl>), animation (<fl>Phase</fl> and <fl>PhasePeriod</fl>), colour ramps (<fl>ColourMap</fl> and <fl>Stops</fl>) and two further <fl>Type</fl> functions, <code>BILLOW</code> and <code>RIDGED</code>.  Each extension field defaults to the value that reproduces SVG output exactly.  <fl>Persistence</fl> and <fl>Phase</fl> can also be varied per pixel through parameter maps configured with <class name="FilterEffect" method="SetKey">FilterEffect.SetKey()</class> or <code>xvg:param</code> child elements.  The <fl>Compliance</fl> field declares whether the extensions are permitted.</p>
 <p>The following order is used for applying the pseudo random numbers.  An initial seed value is computed based on <fl>Seed</fl>.  Then the implementation computes the lattice points for R, then continues getting additional pseudo random numbers relative to the last generated pseudo random number and computes the lattice points for G, and so on for B and A.</p></description>
     <source>
-      <file path="filters/">filter_turbulence.cpp</file>
+      <file>filter_turbulence.cpp</file>
     </source>
   </info>
 
@@ -330,10 +330,5 @@ lobes resemble cumulus cloud.</type>
 
   </types>
   <structs>
-    <struct name="GradientStop" comment="Describes a colour stop for the Gradient Stops field.">
-      <field name="Offset" type="DOUBLE">An offset in the range of 0 - 1.0</field>
-      <field name="RGB" type="struct FRGB">A floating point RGB value.</field>
-    </struct>
-
   </structs>
 </book>

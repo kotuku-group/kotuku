@@ -15,14 +15,6 @@
       <file path="src/vector/">vector_readpainter.cpp</file>
     </source>
     <classes>
-      <class>BlurFX</class>
-      <class>CellularFX</class>
-      <class>ColourFX</class>
-      <class>CompositeFX</class>
-      <class>ConvolveFX</class>
-      <class>DisplacementFX</class>
-      <class>FilterEffect</class>
-      <class>FloodFX</class>
       <class>Gradient</class>
       <class>GradientConic</class>
       <class>GradientContour</class>
@@ -31,26 +23,13 @@
       <class>GradientDistal</class>
       <class>GradientGouraud</class>
       <class>GradientLinear</class>
-      <class>GradientMapFX</class>
       <class>GradientMesh</class>
       <class>GradientRadial</class>
       <class>GradientVoronoi</class>
-      <class>ImageFX</class>
-      <class>LightingFX</class>
-      <class>MathFX</class>
-      <class>MergeFX</class>
-      <class>MorphologyFX</class>
-      <class>OffsetFX</class>
-      <class>PavingFX</class>
-      <class>RemapFX</class>
-      <class>SourceFX</class>
-      <class>TileFX</class>
-      <class>TurbulenceFX</class>
       <class>Vector</class>
       <class>VectorClip</class>
       <class>VectorColour</class>
       <class>VectorEllipse</class>
-      <class>VectorFilter</class>
       <class>VectorGroup</class>
       <class>VectorImage</class>
       <class>VectorPath</class>
@@ -64,7 +43,6 @@
       <class>VectorTransition</class>
       <class>VectorViewport</class>
       <class>VectorWave</class>
-      <class>WaveFunctionFX</class>
     </classes>
   </info>
 
@@ -925,17 +903,6 @@ follow a <code>url()</code> reference.</li>
       <const name="TOUCH">Contact input from a touch device; the Value field carries the contact ID</const>
     </constants>
 
-    <constants lookup="LOF" comment="Options for a light of the LightingFX class; refer to LightOptions.">
-      <const name="COLOUR">The light uses its own Colour in place of the colour of the effect.</const>
-      <const name="NO_SHADOWS">The light casts no shadows.</const>
-    </constants>
-
-    <constants lookup="LS" comment="Light source identifiers.">
-      <const name="DISTANT">Distant light source.</const>
-      <const name="POINT">Point light source.</const>
-      <const name="SPOT">Spot light source.</const>
-    </constants>
-
     <constants lookup="PCO" comment="PathCommand options.">
       <const name="LARGE_ARC">Equivalent to the large-arc-flag in SVG, it ensures that the arc follows the longest drawing path.</const>
       <const name="SWEEP">Equivalent to the sweep-flag in SVG, it inverts the default behaviour in generating arc paths.</const>
@@ -969,28 +936,6 @@ follow a <code>url()</code> reference.</li>
       <const name="VLineRel"/>
     </constants>
 
-    <constants lookup="RFT" comment="Remap transfer function.">
-      <const name="DISCRETE"/>
-      <const name="GAMMA"/>
-      <const name="IDENTITY"/>
-      <const name="INVERT"/>
-      <const name="LINEAR"/>
-      <const name="MASK"/>
-      <const name="TABLE"/>
-    </constants>
-
-    <constants lookup="VSF" comment="Filter source types.">
-      <const name="ALPHA">As for <code>GRAPHIC</code> except that only the alpha channel is used.</const>
-      <const name="BKGD">An image snapshot of the SVG document under the filter region at the time that the filter element was invoked.</const>
-      <const name="BKGD_ALPHA">As for <code>BKGD</code> but only the alpha channel is used.</const>
-      <const name="FILL">The value of the fill property on the target element for the filter effect.</const>
-      <const name="GRAPHIC">Represents the graphics elements that were the original input into the filter element.</const>
-      <const name="IGNORE">The filter does not require an input source.</const>
-      <const name="PREVIOUS">Use the previous effect as input, or source graphic if no previous effect.</const>
-      <const name="REFERENCE">This value is an assigned name for the filter primitive in the form of a custom-ident. If supplied, then graphics that result from processing this filter primitive can be referenced by an in attribute on a subsequent filter primitive within the same filter element. If no value is provided, the output will only be available for re-use as the implicit input into the next filter primitive if that filter primitive provides no value for its in attribute.</const>
-      <const name="STROKE">The value of the stroke property on the target element for the filter effect.</const>
-    </constants>
-
   </types>
   <structs>
     <struct name="DiffusionCurveRecord" comment="Describes one curve for the GradientDiffusion Curves field.">
@@ -1017,39 +962,6 @@ follow a <code>url()</code> reference.</li>
     <struct name="GradientStop" comment="Describes a colour stop for the Gradient Stops field.">
       <field name="Offset" type="DOUBLE">An offset in the range of 0 - 1.0</field>
       <field name="RGB" type="struct FRGB">A floating point RGB value.</field>
-    </struct>
-
-    <struct name="LightGeometry" comment="Type, position and direction of one light of LightingFX, read by GetLight() and applied by SetLight().">
-      <field name="Type" type="LS" lookup="LS">The kind of light.  SetLight() requires the light's current type.</field>
-      <field name="Azimuth" type="DOUBLE">Distant lights: direction angle on the XY plane (clockwise), in degrees from the X axis.</field>
-      <field name="Elevation" type="DOUBLE">Distant lights: direction angle from the XY plane towards the Z axis, in degrees.</field>
-      <field name="X" type="DOUBLE">Point and spot lights: X location of the light source.</field>
-      <field name="Y" type="DOUBLE">Point and spot lights: Y location of the light source.</field>
-      <field name="Z" type="DOUBLE">Point and spot lights: Z location of the light source.</field>
-      <field name="PX" type="DOUBLE">Spot lights: X location of the light source's target.</field>
-      <field name="PY" type="DOUBLE">Spot lights: Y location of the light source's target.</field>
-      <field name="PZ" type="DOUBLE">Spot lights: Z location of the light source's target.</field>
-      <field name="Exponent" type="DOUBLE">Spot lights: exponent controlling the focus of the light.</field>
-      <field name="ConeAngle" type="DOUBLE">Spot lights: limiting cone angle in degrees, or 0 for no cone.</field>
-    </struct>
-
-    <struct name="LightOptions" comment="Options for one light of LightingFX, applied by SetLightOptions().">
-      <field name="Colour" type="struct FRGB">Colour of the light if Flags includes COLOUR, in the colour space of LightingFX.Colour.  Alpha is ignored.</field>
-      <field name="Intensity" type="DOUBLE">Multiplies the colour of the light.  Zero or greater; 1 leaves the light unchanged.</field>
-      <field name="Range" type="DOUBLE">Distance at which a point or spot light reaches zero, in the units of its z coordinate, or 0 for an unlimited light.</field>
-      <field name="Flags" type="LOF" lookup="LOF">Optional settings.</field>
-    </struct>
-
-    <struct name="MergeLayer" comment="Weighted input source for MergeFX.">
-      <field name="SourceType" type="VSF" lookup="VSF">Input source type.</field>
-      <field name="EffectID" type="INT">Object ID of the producer for REFERENCE.</field>
-      <field name="Opacity" type="DOUBLE">Normalised layer opacity.</field>
-      <field name="Enabled" type="INT">Set to TRUE to render the layer.</field>
-    </struct>
-
-    <struct name="MergeSource" comment="Input source declaration for MergeFX">
-      <field name="SourceType" type="VSF" lookup="VSF">The type of the required source.</field>
-      <field name="Effect" type="objFilterEffect *">Effect pointer if the <code>SourceType</code> is <code>REFERENCE</code>.</field>
     </struct>
 
     <struct name="MeshControl" comment="Describes one control point for the GradientMesh.">
@@ -1086,18 +998,6 @@ follow a <code>url()</code> reference.</li>
       <field name="X3" type="DOUBLE">The X3 coordinate for curve-to or smooth-curve-to</field>
       <field name="Y3" type="DOUBLE">The Y3 coordinate for curve-to or smooth-curve-to</field>
       <field name="Angle" type="DOUBLE">Arc angle</field>
-    </struct>
-
-    <struct name="RemapTransfer" comment="Mathematical configuration of a RemapFX channel.">
-      <field name="Values" type="DOUBLE" size="1024">Samples for TABLE and DISCRETE.</field>
-      <field name="Count" type="INT">Number of active samples.</field>
-      <field name="Type" type="RFT" lookup="RFT">Transfer function.</field>
-      <field name="Slope" type="DOUBLE">LINEAR coefficient.</field>
-      <field name="Intercept" type="DOUBLE">LINEAR offset.</field>
-      <field name="Amplitude" type="DOUBLE">GAMMA amplitude.</field>
-      <field name="Exponent" type="DOUBLE">GAMMA exponent.</field>
-      <field name="Offset" type="DOUBLE">GAMMA offset.</field>
-      <field name="Mask" type="INT">MASK bit mask in [0, 255].</field>
     </struct>
 
     <struct name="Transition" comment="For VectorTransition definitions">

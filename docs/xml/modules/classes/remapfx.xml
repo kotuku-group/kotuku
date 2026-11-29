@@ -5,7 +5,7 @@
   <info>
     <name>RemapFX</name>
     <type>class</type>
-    <module>Vector</module>
+    <module>Filters</module>
     <comment>Provides pixel remapping; equivalent to feComponentTransfer in SVG.</comment>
     <version>1</version>
     <id>b227c685</id>
@@ -16,7 +16,7 @@
 <p>The RemapFX class provides an implementation of the <code>feComponentTransfer</code> functionality in SVG.</p>
 <p>Internally the pixel rendering process is implemented using pixel lookup tables.  As such this particular effect carries minimal overhead compared to most other effect classes.</p></description>
     <source>
-      <file path="filters/">filter_remap.cpp</file>
+      <file>filter_remap.cpp</file>
     </source>
   </info>
 

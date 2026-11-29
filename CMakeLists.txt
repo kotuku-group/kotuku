@@ -119,6 +119,7 @@ option (DISABLE_JPEG      "Disable JPEG support" OFF)
 option (DISABLE_SCINTILLA "Disable Scintilla API" OFF)
 option (DISABLE_SVG       "Disable SVG support" OFF)
 option (DISABLE_VECTOR    "Disable Vector API" OFF)
+option (DISABLE_FILTERS   "Disable vector filter effects" OFF)
 option (DISABLE_WEBSOCKET "Disable WebSocket API" OFF)
 option (DISABLE_WEBRTC "Disable WebRTC support" OFF)
 option (DISABLE_XSLT      "Disable XSLT API" OFF)
@@ -1224,6 +1225,15 @@ if (NOT DISABLE_VECTOR AND NOT DISABLE_DISPLAY AND NOT DISABLE_FONT)
    list (APPEND LIB_LIST vector)
 endif ()
 
+if (NOT DISABLE_FILTERS AND NOT DISABLE_VECTOR AND NOT DISABLE_DISPLAY AND NOT DISABLE_FONT)
+   add_subdirectory (src/filters)
+   list (APPEND LIB_LIST filters)
+
+   if (TARGET svg)
+      add_dependencies (svg filters) # SVG documents use the filter classes
+   endif ()
+endif ()
+
 list (APPEND LIB_LIST ${REQUIRED_MODS})
 
 add_subdirectory (src/link)
@@ -1246,6 +1256,7 @@ add_subdirectory (tools/tiri_lsp)
 
 add_generated_header_dependencies (display xml_defs regex_defs image_defs)
 add_generated_header_dependencies (document display_defs font_defs svg_defs xml_defs xquery_defs)
+add_generated_header_dependencies (filters display_defs font_defs image_defs vector_defs xml_defs)
 add_generated_header_dependencies (font display_defs xml_defs)
 add_generated_header_dependencies (http network_defs)
 add_generated_header_dependencies (init-unix core_defs)
@@ -1259,10 +1270,11 @@ add_generated_header_dependencies (mp3 audio_defs)
 add_generated_header_dependencies (origo_cmd core_defs display_defs)
 add_generated_header_dependencies (image display_defs)
 add_generated_header_dependencies (scintilla display_defs font_defs vector_defs xml_defs)
-add_generated_header_dependencies (svg display_defs image_defs vector_defs xml_defs)
+add_generated_header_dependencies (svg display_defs filters_defs image_defs vector_defs xml_defs)
 add_generated_header_dependencies (tiri core_defs display_defs regex_defs xml_defs)
 add_generated_header_dependencies (unicode core_defs)
-add_generated_header_dependencies (vector display_defs font_defs image_defs xml_defs)
+add_generated_header_dependencies (vector display_defs filters_defs font_defs image_defs xml_defs)
+add_generated_header_dependencies (vector_common display_defs filters_defs font_defs image_defs xml_defs vector_defs)
 add_generated_header_dependencies (xml xquery_defs)
 add_generated_header_dependencies (xquery regex_defs xml_defs)
 resolve_generated_header_dependencies ()
@@ -1447,6 +1459,7 @@ if (KOTUKU_INSTALL)
 
       install (FILES
          "${PROJECT_SOURCE_DIR}/examples/benchmark_particles.tiri"
+         "${PROJECT_SOURCE_DIR}/examples/cellular.tiri"
          "${PROJECT_SOURCE_DIR}/examples/gamepad.tiri"
          "${PROJECT_SOURCE_DIR}/examples/gradients.tiri"
          "${PROJECT_SOURCE_DIR}/examples/image_filtering.tiri"
