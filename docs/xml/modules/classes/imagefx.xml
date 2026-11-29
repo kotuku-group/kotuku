@@ -21,7 +21,7 @@
 <p>Setting <fl>OutputMode</fl> to <code>HEIGHT</code> produces a floating-point map for effects such as <class name="TileFX">TileFX</class> and <class name="LightingFX">LightingFX</class>. A <code>BMF::GREYSCALE</code> bitmap supplies its full 16-bit samples, including when loaded from a 16-bit greyscale PNG. For other formats, <fl>HeightChannel</fl> selects the stored channel to read, with red as the default.  Heights are normalised to the range 0 to 1 and resampled without colour-space conversion.</p>
 <p>Technically the ImageFX object is represented by a new viewport, the bounds of which are defined by attributes <code>X</code>, <code>Y</code>, <code>Width</code> and <code>Height</code>.  The placement and scaling of the referenced image is controlled by the <fl>AspectRatio</fl> field.</p></description>
     <source>
-      <file>filter_image.cpp</file>
+      <file path="classes/">filter_image.cpp</file>
     </source>
   </info>
 

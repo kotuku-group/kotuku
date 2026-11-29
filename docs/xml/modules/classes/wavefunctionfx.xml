@@ -19,7 +19,7 @@
 <p>By default the magnitude is scaled so that the largest sample is one; see <fl>Normalisation</fl>.  In <code>IMAGE</code> mode the samples are drawn in greyscale, or through the colour ramp defined by <fl>ColourMap</fl> or <fl>Stops</fl>.  Set <fl>OutputMode</fl> to <code>HEIGHT</code> to produce a floating-point scalar field for numerical inputs, such as the height map of an enhanced <class name="LightingFX">LightingFX</class> or the amount mask of a <class name="CompositeFX">CompositeFX</class>.</p>
 <p>SVG documents can use the effect with the <code>xvg:feWaveFunction</code> element.</p></description>
     <source>
-      <file>filter_wavefunction.cpp</file>
+      <file path="classes/">filter_wavefunction.cpp</file>
     </source>
   </info>
 

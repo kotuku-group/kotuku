@@ -1,7 +1,5 @@
 // Helpers for serialising effects to SVG filter XML.  Part of the filter.cpp unity build.
 
-//********************************************************************************************************************
-
 struct filter_xml_element {
    std::string_view Name;
    std::string Result;

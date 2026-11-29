@@ -18,7 +18,7 @@
 <p>Scalar inputs are normalised across the range <fl>InputMin</fl> to <fl>InputMax</fl>, scaled by <fl>Repeat</fl>, shifted by <fl>Offset</fl>, folded into <code>[0, 1]</code> according to <fl>SpreadMethod</fl> (<code>PAD</code>, <code>REPEAT</code> or <code>REFLECT</code>), and optionally reversed with <fl>Reverse</fl>. Setting <fl>InputMin</fl> greater than <fl>InputMax</fl> inverts the input domain; equal values are rejected at draw time with <code>ERR::InvalidValue</code>.</p>
 <p>Ramps are evaluated in floating point within the effect's working colour space (<code>SRGB</code> or <code>LINEAR_RGB</code>), quantising to RGBA8 only when writing output pixels.  When <fl>Stops</fl> is active, <fl>Interpolation</fl> can select perceptual CSS Color 4 <code>OKLAB</code> or <code>OKLCH</code> interpolation (with <fl>HueMethod</fl> controlling the <code>OKLCH</code> hue arc), taking precedence over the working colour space for stop interpolation.  <fl>AlphaMode</fl> selects how the input alpha or coverage combines with the sampled ramp alpha (<code>MULTIPLY</code>, <code>INPUT</code> or <code>RAMP</code>).</p></description>
     <source>
-      <file>filter_gradientmap.cpp</file>
+      <file path="classes/">filter_gradientmap.cpp</file>
     </source>
   </info>
 

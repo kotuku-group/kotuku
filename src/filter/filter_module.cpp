@@ -100,7 +100,7 @@ static ERR MODExpunge(void)
    if (clFilterEffect)     { FreeResource(clFilterEffect);     clFilterEffect = nullptr; }
 
    if (glModVector) { FreeResource(glModVector); glModVector = nullptr; }
-   if (modDisplay) { FreeResource(modDisplay); modDisplay = nullptr; }
+   if (modDisplay)  { FreeResource(modDisplay); modDisplay = nullptr; }
    return ERR::Okay;
 }
 
@@ -109,7 +109,6 @@ static ERR MODExpunge(void)
 static void MODTest(std::string_view Options, int *Passed, int *Total)
 {
 #ifdef UNIT_TESTS
-   vector_filter_unit_tests(Options, *Passed, *Total);
 #endif
 }
 

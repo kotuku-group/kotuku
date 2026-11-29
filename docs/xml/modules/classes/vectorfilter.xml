@@ -25,7 +25,7 @@
 <p>It is important to note that filter effects are CPU intensive tasks and real-time performance may be disappointing. If this is an issue, consider pre-rendering the filter effects in advance and caching the results in memory or files.</p>
 <p>It is a requirement that VectorFilter objects are owned by the <class name="VectorScene">VectorScene</class> they are targeting.</p></description>
     <source>
-      <file>filter_class.cpp</file>
+      <file path="classes/">filter_class.cpp</file>
     </source>
   </info>
 

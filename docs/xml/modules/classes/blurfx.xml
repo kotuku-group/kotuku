@@ -17,7 +17,7 @@
 <p>If both <fl>SX</fl> and <fl>SY</fl> are zero, the effect copies its input.</p>
 <p>The blur is not restricted to whole pixels.  It changes continuously with the standard deviation and the display scale, so a blur that covers less than a pixel still softens the input.</p></description>
     <source>
-      <file>filter_blur.cpp</file>
+      <file path="classes/">filter_blur.cpp</file>
     </source>
   </info>
 

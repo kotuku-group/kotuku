@@ -43,7 +43,7 @@
 <header>Output and domain errors</header>
 <p><code>SCALAR</code> and <code>VECTOR</code> results are stored as signed, unclamped 32-bit floats.  <code>PACK</code> and <code>NORMALISE</code> produce vectors and fail with <code>ERR::InvalidValue</code> in <code>SCALAR</code> mode.  An invalid domain (for instance <code>DIVIDE</code> by zero, <code>LOG</code> of a non-positive value, <code>CLAMP</code> with B greater than C, or <code>NORMALISE</code> of a zero vector) or a result that is not finite within the output format is handled by <fl>DomainPolicy</fl>.  Only pixels within the primitive subregion are evaluated.</p></description>
     <source>
-      <file>filter_math.cpp</file>
+      <file path="classes/">filter_math.cpp</file>
     </source>
   </info>
 

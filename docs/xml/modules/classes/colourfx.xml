@@ -17,7 +17,7 @@
 <p>SVG requires that the calculations are performed on non-premultiplied colour values.  If the input graphics consists of premultiplied colour values, those values are automatically converted into non-premultiplied colour values for this operation.</p>
 <p>The matrix is applied in the effect's colour space, which is the parent <class name="VectorFilter">VectorFilter</class>'s ColourSpace unless <class name="FilterEffect" field="ColourSpace">FilterEffect.ColourSpace</class> overrides it.  If set to <code>LINEAR_RGB</code> (the SVG default) then pixel values are converted to linear RGB prior to transformation and back to sRGB on output, otherwise the transformation is performed directly on the sRGB values.</p></description>
     <source>
-      <file>filter_colourmatrix.cpp</file>
+      <file path="classes/">filter_colourmatrix.cpp</file>
     </source>
   </info>
 

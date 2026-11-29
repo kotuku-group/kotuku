@@ -158,7 +158,7 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     "MINUS|SUBTRACT: The input colour value is subtracted from the mix.",
     "OVERLAY: Combines the multiply and screen blend modes, with the mix determining tonal strength.")
 
-  klass('FilterEffect', { src='filter_effect.cpp', output='filter_effect_def.c', references={ 'VSF', 'VCS' }, extended=true }, [[
+  klass('FilterEffect', { src='classes/filter_effect.cpp', output='classes/filter_effect_def.c', references={ 'VSF', 'VCS' }, extended=true }, [[
     obj(FilterEffect) Next  # Next filter in the chain.
     obj(FilterEffect) Prev  # Previous filter in the chain.
     obj(Bitmap) Target      # Target bitmap for rendering the effect.
@@ -250,23 +250,23 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     { id=10, name='Reload' }
   })
 
-  klass('ImageFX',        { base='FilterEffect', src='filter_image.cpp', output='filter_image_def.c', comment='Image filter support class.', extended=true, references={ 'VSM', 'FOM', 'MCH' } }, [[
+  klass('ImageFX',        { base='FilterEffect', src='classes/filter_image.cpp', output='classes/filter_image_def.c', comment='Image filter support class.', extended=true, references={ 'VSM', 'FOM', 'MCH' } }, [[
     ~int(VSM) ResampleMethod
     ~int(ARF) AspectRatio
     ~int(FOM) OutputMode
     ~int(MCH) HeightChannel
   ]])
 
-  klass('SourceFX',       { base='FilterEffect', src='filter_source.cpp', output='filter_source_def.c', comment='Source filter support class.', extended=true }, [[
+  klass('SourceFX',       { base='FilterEffect', src='classes/filter_source.cpp', output='classes/filter_source_def.c', comment='Source filter support class.', extended=true }, [[
     ~int(ARF) AspectRatio
   ]])
 
-  klass('BlurFX',         { base='FilterEffect', src='filter_blur.cpp', output='filter_blur_def.c', comment='Blur filter support class.', extended=true, references={ 'FEM', 'FOM' } }, [[
+  klass('BlurFX',         { base='FilterEffect', src='classes/filter_blur.cpp', output='classes/filter_blur_def.c', comment='Blur filter support class.', extended=true, references={ 'FEM', 'FOM' } }, [[
     ~int(FEM) EdgeMode
     ~int(FOM) OutputMode
   ]])
 
-  klass('CellularFX',     { base='FilterEffect', src='filter_cellular.cpp', output='filter_cellular_def.c', comment='Cellular noise filter support class.', extended=true, references={ 'WLF', 'WLM', 'FOM' } }, [[
+  klass('CellularFX',     { base='FilterEffect', src='classes/filter_cellular.cpp', output='classes/filter_cellular_def.c', comment='Cellular noise filter support class.', extended=true, references={ 'WLF', 'WLM', 'FOM' } }, [[
     ~vector(struct(GradientStop)) Stops
     ~int(WLF) WorleyMode
     ~int(WLM) WorleyMetric
@@ -277,11 +277,11 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     { id=10, name='SetAdjustment' }
   })
 
-  klass('ColourFX',       { base='FilterEffect', src='filter_colourmatrix.cpp', output='filter_colourmatrix_def.c', comment='Colour filter support class.', extended=true, references={ 'CM' } }, [[
+  klass('ColourFX',       { base='FilterEffect', src='classes/filter_colourmatrix.cpp', output='classes/filter_colourmatrix_def.c', comment='Colour filter support class.', extended=true, references={ 'CM' } }, [[
     ~int(CM) Mode
   ]])
 
-  klass('CompositeFX',    { base='FilterEffect', src='filter_composite.cpp', output='filter_composite_def.c', comment='Composite filter support class.', extended=true, references={ 'OP', 'FOM' } }, [[
+  klass('CompositeFX',    { base='FilterEffect', src='classes/filter_composite.cpp', output='classes/filter_composite_def.c', comment='Composite filter support class.', extended=true, references={ 'OP', 'FOM' } }, [[
     ~int(OP) Operator
     ~double Amount
     ~obj(FilterEffect) AmountMask
@@ -296,12 +296,12 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     { id=10, name='SetKernel' }
   })
 
-  klass('ConvolveFX',     { base='FilterEffect', src='filter_convolve.cpp', output='filter_convolve_def.c', comment='Convolve filter support class.', extended=true, references={ 'EM', 'CDM' } }, [[
+  klass('ConvolveFX',     { base='FilterEffect', src='classes/filter_convolve.cpp', output='classes/filter_convolve_def.c', comment='Convolve filter support class.', extended=true, references={ 'EM', 'CDM' } }, [[
     ~int(EM) EdgeMode
     ~int(CDM) DivisorMode
   ]])
 
-  klass('DisplacementFX', { base='FilterEffect', src='filter_displacement.cpp', output='filter_displacement_def.c', comment='Displacement filter support class.', extended=true, references= { 'CMP', 'VSM', 'NMC', 'FEM' } }, [[
+  klass('DisplacementFX', { base='FilterEffect', src='classes/filter_displacement.cpp', output='classes/filter_displacement_def.c', comment='Displacement filter support class.', extended=true, references= { 'CMP', 'VSM', 'NMC', 'FEM' } }, [[
     ~int(VSM) ResampleMethod
     ~int(CMP) XChannel
     ~int(CMP) YChannel
@@ -309,7 +309,7 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     ~int(FEM) EdgeMode
   ]])
 
-  klass('FloodFX',        { base='FilterEffect', src='filter_flood.cpp', output='filter_flood_def.c', comment='Flood filter support class.', extended=true }, [[
+  klass('FloodFX',        { base='FilterEffect', src='classes/filter_flood.cpp', output='classes/filter_flood_def.c', comment='Flood filter support class.', extended=true }, [[
     ~struct(FRGB) Colour
   ]])
 
@@ -318,7 +318,7 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     'INPUT: Preserve the input coverage or alpha and ignore the ramp alpha.',
     'RAMP: Use the sampled ramp alpha and ignore the input alpha.')
 
-  klass('GradientMapFX',  { base='FilterEffect', src='filter_gradientmap.cpp', output='filter_gradientmap_def.c', comment='Colour-mapping filter support class.', extended=true, references={ 'MCH', 'VSPREAD', 'GMA', 'GCI', 'GHM' } }, [[
+  klass('GradientMapFX',  { base='FilterEffect', src='classes/filter_gradientmap.cpp', output='classes/filter_gradientmap_def.c', comment='Colour-mapping filter support class.', extended=true, references={ 'MCH', 'VSPREAD', 'GMA', 'GCI', 'GHM' } }, [[
     ~vector(struct(GradientStop)) Stops
     ~int(MCH) Channel
     ~int(VSPREAD) SpreadMethod
@@ -328,7 +328,7 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     ~obj(FilterEffect) Gradient
   ]])
 
-  klass('LightingFX',     { base='FilterEffect', src='filter_lighting.cpp', output='filter_lighting_def.c', comment='Lighting filter support class.', extended=true, references={ 'LT', 'LFX', 'LOF', 'NMC', 'MCH', 'MTC', 'LightOptions', 'LightGeometry', 'LS' } }, [[
+  klass('LightingFX',     { base='FilterEffect', src='classes/filter_lighting.cpp', output='classes/filter_lighting_def.c', comment='Lighting filter support class.', extended=true, references={ 'LT', 'LFX', 'LOF', 'NMC', 'MCH', 'MTC', 'LightOptions', 'LightGeometry', 'LS' } }, [[
     ~struct(FRGB) Colour
     ~int(LT) Type
     ~int(LFX) Features
@@ -392,7 +392,7 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     'ZERO: Substitute 0.0 for components with invalid domains or non-finite results.',
     'ERROR: Fail drawing with ERR::OutOfRange on the first invalid domain or non-finite result.')
 
-  klass('MathFX',         { base='FilterEffect', src='filter_math.cpp', output='filter_math_def.c', comment='Mathematical field and colour filter support class.', extended=true, references={ 'MTH', 'FOM', 'MCH', 'MAM', 'MDP', 'VSF' } }, [[
+  klass('MathFX',         { base='FilterEffect', src='classes/filter_math.cpp', output='classes/filter_math_def.c', comment='Mathematical field and colour filter support class.', extended=true, references={ 'MTH', 'FOM', 'MCH', 'MAM', 'MDP', 'VSF' } }, [[
     ~int(MTH) Operator
     ~int(FOM) OutputMode
     ~int(MCH) Channel
@@ -402,18 +402,18 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     ~int(VSF) ThirdType
   ]])
 
-  klass('MergeFX',        { base='FilterEffect', src='filter_merge.cpp', output='filter_merge_def.c', comment='Merge filter support class.', extended=true }, [[
+  klass('MergeFX',        { base='FilterEffect', src='classes/filter_merge.cpp', output='classes/filter_merge_def.c', comment='Merge filter support class.', extended=true }, [[
     ~array(struct(MergeSource)) SourceList
     ~array(struct(MergeLayer)) Layers
   ]])
 
-  klass('MorphologyFX',   { base='FilterEffect', src='filter_morphology.cpp', output='filter_morphology_def.c', comment='Morphology filter support class.', extended=true, references={ 'MOP', 'MKS', 'MCM' } }, [[
+  klass('MorphologyFX',   { base='FilterEffect', src='classes/filter_morphology.cpp', output='classes/filter_morphology_def.c', comment='Morphology filter support class.', extended=true, references={ 'MOP', 'MKS', 'MCM' } }, [[
     ~int(MOP) Operator
     ~int(MKS) KernelShape
     ~int(MCM) ChannelMode
   ]])
 
-  klass('OffsetFX',       { base='FilterEffect', src='filter_offset.cpp', output='filter_offset_def.c',
+  klass('OffsetFX',       { base='FilterEffect', src='classes/filter_offset.cpp', output='classes/filter_offset_def.c',
     comment='Offset filter support class.', extended=true, references={ 'VSM' } }, [[
     ~int(VSM) ResampleMethod
   ]])
@@ -439,7 +439,7 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     'LOCAL: Map ElementMap across each element in its own local coordinates, rotating with the element.',
     'CONTINUOUS: Sample ElementMap continuously in output coordinates across the pattern.')
 
-  klass('PavingFX',       { base='FilterEffect', src='filter_paving.cpp', output='filter_paving_def.c', comment='Procedural masonry, paving, tile and checker filter class.', extended=true, references={ 'LAY', 'LMD', 'LFM', 'GEZ', 'FOM', 'VSM' } }, [[
+  klass('PavingFX',       { base='FilterEffect', src='classes/filter_paving.cpp', output='classes/filter_paving_def.c', comment='Procedural masonry, paving, tile and checker filter class.', extended=true, references={ 'LAY', 'LMD', 'LFM', 'GEZ', 'FOM', 'VSM' } }, [[
     ~vector(struct(GradientStop)) Stops
     ~struct(FRGB) ElementColour
     ~struct(FRGB) JointColour
@@ -455,23 +455,23 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     ~obj(FilterEffect) JointMap
   ]])
 
-  klass('RemapFX',        { base='FilterEffect', src='filter_remap.cpp', output='filter_remap_def.c', comment='Remap filter support class.', extended=true }, [[
+  klass('RemapFX',        { base='FilterEffect', src='classes/filter_remap.cpp', output='classes/filter_remap_def.c', comment='Remap filter support class.', extended=true }, [[
     ~struct(RemapTransfer) RedTransfer
     ~struct(RemapTransfer) GreenTransfer
     ~struct(RemapTransfer) BlueTransfer
     ~struct(RemapTransfer) AlphaTransfer
   ]])
 
-  klass('TileFX',         { base='FilterEffect', src='filter_tile.cpp', output='filter_tile_def.c', comment='Tile filter support class.', extended=true })
+  klass('TileFX',         { base='FilterEffect', src='classes/filter_tile.cpp', output='classes/filter_tile_def.c', comment='Tile filter support class.', extended=true })
 
-  klass('TurbulenceFX',   { base='FilterEffect', src='filter_turbulence.cpp', output='filter_turbulence_def.c', comment='Turbulence filter support class.', references={ 'TB', 'FOM', 'FXC' }, extended=true }, [[
+  klass('TurbulenceFX',   { base='FilterEffect', src='classes/filter_turbulence.cpp', output='classes/filter_turbulence_def.c', comment='Turbulence filter support class.', references={ 'TB', 'FOM', 'FXC' }, extended=true }, [[
     ~vector(struct(GradientStop)) Stops
     ~int(TB) Type
     ~int(FXC) Compliance
     ~int(FOM) OutputMode
   ]])
 
-  klass('WaveFunctionFX',   { base='FilterEffect', src='filter_wavefunction.cpp', output='filter_wavefunction_def.c', comment='WaveFunction filter support class.', references={ 'FOM', 'WFN', 'VSM' }, extended=true }, [[
+  klass('WaveFunctionFX',   { base='FilterEffect', src='classes/filter_wavefunction.cpp', output='classes/filter_wavefunction_def.c', comment='WaveFunction filter support class.', references={ 'FOM', 'WFN', 'VSM' }, extended=true }, [[
     ~vector(struct(GradientStop)) Stops
     ~int(ARF) AspectRatio
     ~int(FOM) OutputMode
@@ -479,7 +479,7 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     ~int(VSM) ResampleMethod
   ]])
 
-  klass('VectorFilter',   { src='filter_class.cpp', output='filter_def.c', extended=true }, [[
+  klass('VectorFilter',   { src='classes/filter_class.cpp', output='classes/filter_def.c', extended=true }, [[
     unit X                    # Left-most position of filter area
     unit Y                    # Top-most position of filter area
     unit Width                # Width of filter area

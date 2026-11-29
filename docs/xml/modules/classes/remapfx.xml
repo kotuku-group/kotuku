@@ -16,7 +16,7 @@
 <p>The RemapFX class provides an implementation of the <code>feComponentTransfer</code> functionality in SVG.</p>
 <p>Internally the pixel rendering process is implemented using pixel lookup tables.  As such this particular effect carries minimal overhead compared to most other effect classes.</p></description>
     <source>
-      <file>filter_remap.cpp</file>
+      <file path="classes/">filter_remap.cpp</file>
     </source>
   </info>
 
