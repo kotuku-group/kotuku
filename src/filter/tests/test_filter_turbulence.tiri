@@ -1,4 +1,4 @@
-   include 'vector', 'filters'
+   include 'vector', 'filter'
    module display as mGfx
    module vector as mVec
 

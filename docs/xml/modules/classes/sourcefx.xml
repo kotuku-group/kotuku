@@ -5,7 +5,7 @@
   <info>
     <name>SourceFX</name>
     <type>class</type>
-    <module>Filters</module>
+    <module>Filter</module>
     <comment>Renders a source vector in the effect pipeline.</comment>
     <version>1</version>
     <id>04f3ecaf</id>

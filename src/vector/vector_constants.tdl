@@ -1,7 +1,7 @@
 --$TIRI:Include
 
--- Vector definitions that are shared with the Filters module.  vector.tdl loads this file to emit the definitions,
--- and filters.tdl loads it under restrict() so that its classes can reference them without emitting them again.
+-- Vector definitions that are shared with the Filter module.  vector.tdl loads this file to emit the definitions,
+-- and filter.tdl loads it under restrict() so that its classes can reference them without emitting them again.
 
   enums("VUNIT", { type="int", start=0 },
     "UNDEFINED: Either the default setting will be applied or the setting will be inherited from a parent object.",

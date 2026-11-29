@@ -1,5 +1,5 @@
 // GradientColours builds the 256 entry colour ramps used by gradients and by the colour ramps of filter effects.  It
-// is compiled into the vector_common library so that the Vector and Filters modules can both construct ramps.  This
+// is compiled into the vector_common library so that the Vector and Filter modules can both construct ramps.  This
 // file must not reference Vector module globals.
 
 // vector.h is supplied as the precompiled header of vector_common.

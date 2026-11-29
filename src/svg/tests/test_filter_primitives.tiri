@@ -1,6 +1,6 @@
 -- SVG filter regressions: normalised matrix offsets, named merge outputs and turbulence coordinates/colour space.
 
-   include 'svg', 'vector', 'filters', 'display', 'image'
+   include 'svg', 'vector', 'filter', 'display', 'image'
    module display as mGfx
 
 function draw(SVG:obj, Size:num):obj

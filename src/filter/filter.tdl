@@ -1,6 +1,6 @@
 --$TIRI:Include
 
-module({ name='Filters', copyright='Paul Manias © 2010-2026', version=1.0, timestamp=20240611, src='filters.cpp' }, function()
+module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, timestamp=20240611, src='filter_module.cpp' }, function()
   c_include('<kotuku/modules/vector.h>')
 
   restrict(function()
@@ -479,7 +479,7 @@ module({ name='Filters', copyright='Paul Manias © 2010-2026', version=1.0, time
     ~int(VSM) ResampleMethod
   ]])
 
-  klass('VectorFilter',   { src='filter.cpp', output='filter_def.c', extended=true }, [[
+  klass('VectorFilter',   { src='filter_class.cpp', output='filter_def.c', extended=true }, [[
     unit X                    # Left-most position of filter area
     unit Y                    # Top-most position of filter area
     unit Width                # Width of filter area

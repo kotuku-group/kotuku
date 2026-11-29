@@ -1,0 +1,2530 @@
+-- $TIRI
+-- Measurement harness for LightingFX.  The 'detail' set is Phase 0 of the surface detail plan
+-- (3_lighting_filter_detail.md) and the 'materials' set is Phase 0 of
+-- docs/plans/graphics/2_lighting_materials_and_svg.md.  The 'material' set holds the reference surfaces of the material
+-- terms (Phase 5 of that plan); its metrics are described at the start of its section.
+--
+-- Every bump map is rendered once per scene Compliance mode.  SVG1 and SVG2 select the SVG lighting algorithm and
+-- NONE selects the enhanced algorithm, so the two columns are identical until an enhancement exists.  Results are
+-- printed as tables and comparison images are saved with the SVG2 render on the left and NONE on the right.
+--
+--   origo src/filter/tests/lighting_harness.tiri [set=all|detail|materials|material|heights|lights|local] [bench=0]
+--      [out=temp:lighting_harness/] [images=1] --gfx-driver=headless
+--
+-- bench=N times the lighting chain at 1024x768 over N interleaved rounds.  Only Release timings are meaningful.
+--
+-- The 'local' set is Phase 7 (2_lighting_local_shadows.md): shadows of point lights over the shadow block, against an
+-- analytic oracle and against a distant light at increasing distances, and with bench=N the cost of the positioned
+-- sweep against the distant sweep.  It is not part of 'all'.  Point lights cast shadows with the
+-- 'local-shadows' feature, which is part of the default 'all'.
+--
+-- The 'lights' set is Phase 6 of the roadmap (2_lighting_phase_6_multiple_lights.md).  It saves a reference of a warm
+-- key light and a cool ranged fill, and with bench=N it times the cost of a second light against the first.
+--
+-- Metrics of the 'materials' set:
+--
+--   dark     Banding of light below about 10% of full scale in LINEAR_RGB filters: the distinct output levels along
+--            the centre row and the largest step between neighbouring pixels, against the ideal of encoding the exact
+--            light to sRGB with rounding.  'ramp' is a curved height lit at a low elevation, 'flat' is a flat surface
+--            under a low point light (no height quantisation), and 'penumbra' is the edge of a block's shadow.
+--   chain    The standard recipe for a lit surface: diffuse light multiplied by an albedo, plus specular light.  The
+--            NONE render is the reference for the combined shading mode.
+--   bright   The same chain with a diffuse constant that clamps, against the result of clamping once on output.
+--   optin    A standalone document that declares the Kotuku namespace and sets xvg:features, rendered through the
+--            SVG class's own scene, against the same filter configured through the API.
+--   combined The combined shading mode (xvg:feLighting) against the chain, and against a model of the chain that
+--            adds the specular light as SVG intends: albedo x diffuse + specular, computed in linear space from the
+--            separate 8-bit light maps.  The real chain's arithmetic composite premultiplies the specular map by its
+--            alpha (its brightest channel), so it adds less specular light than the model.  Also the over-bright
+--            chain, and the alpha of the combined result over a transparent albedo.
+--
+-- Metrics of the 'detail' set:
+--
+--   band     First harmonic of the lit output over a sinusoidal height field, divided by the ideal value for the
+--            measured input amplitude.  This is the fraction of slope kept at each period.  Every band uses a
+--            surfaceScale that gives a peak slope of 0.3, so the light stays in its near-linear range.
+--   ramp     Standard deviation of the light over a gentle ramp of 0.25 alpha levels per pixel.  A plane is lit
+--            evenly, so all of the deviation is terracing.
+--   flat     Light on a flat surface.  Both modes must give the same value.
+--   smooth   Difference between the modes on a blurred disc, which has no fine detail.
+--   shadow   Light on the far side of a block, as a fraction of the light on open ground, and the length of the
+--            shadow.  The SVG algorithm casts no shadow.
+--   halo     Light 1-3 px inside both block edges, compared with its flat interior.  Detail must not create slopes
+--            on the flat top beside a hard edge.
+--   grooves  Light at the centre of 1, 2 and 4 px grooves in a plate, lit from overhead, as a fraction of the light on
+--            the plate.  The SVG algorithm sees no slope at the centre of a narrow groove, so it stays fully lit.
+--   specular Sparkle and brightness of high-exponent specular light on the coarse_paper noise and a smooth disc.
+--   images   Difference between the modes on real bump maps, the mean brightness of each mode, and the percentage
+--            of channels that are more than DARKER_LEVELS darker in NONE.
+
+   include 'vector', 'filter', 'display'
+   module display as mGfx
+   import 'gui'
+
+OUT_FOLDER <const> = arg('out', 'temp:lighting_harness/')
+SAVE_IMAGES <const> = arg('images', '1') is '1'
+SVG_FILTERS <const> = arg('svg', 'src/svg/tests/filters/')
+SET <const> = arg('set', 'all')
+BENCH_ROUNDS <const> = tonumber(arg('bench', '0')) ?? 0
+RUN_DETAIL <const> = (SET is 'all') or (SET is 'detail')
+RUN_MATERIALS <const> = (SET is 'all') or (SET is 'materials')
+RUN_MATERIAL <const> = (SET is 'all') or (SET is 'material')
+RUN_HEIGHTS <const> = (SET is 'all') or (SET is 'heights')
+RUN_LIGHTS <const> = (SET is 'all') or (SET is 'lights')
+RUN_LOCAL <const> = SET is 'local'
+
+MODES <const> = array<table> {
+   { name='svg2', compliance=VSC_SVG2 },
+   { name='none', compliance=VSC_NONE }
+}
+
+SLOPE <const> = 0.3        -- Peak slope of every band, as seen by the light
+AMPLITUDE <const> = 0.35   -- Nominal alpha amplitude of the sinusoid, around a mean of 0.5
+ELEVATION <const> = 45     -- Light elevation for the bands, in degrees
+
+-- The SVG normal uses a Sobel kernel whose weights sum to 8 with a factor of 1/4, so its slopes are twice the true
+-- height gradient.  The enhanced algorithm keeps this gain so that broad shapes are lit the same in both modes.  The
+-- ideal light is computed with the same gain, so that the band response measures only the loss of detail.
+
+SVG_GAIN <const> = 2
+KOTUKU_NS <const> = 'xmlns:xvg="http://www.kotuku.dev/xmlns/svg"'
+MARGIN <const> = 12        -- Pixels excluded from measurement at the page edges
+DARKER_LEVELS <const> = 24 -- A channel this much darker in NONE than in SVG2 counts as a new dark region
+
+----------------------------------------------------------------------------------------------------------------------
+-- Rendering.  Content is SVG markup for the body of the document.  The scene is given the Compliance of Mode, which
+-- the SVG class leaves untouched because it does not create the scene.
+
+-- The Kotuku namespace is declared so that bodies can use extensions; it does not change the Compliance of a target
+-- scene.  BlendMode BLM_NONE copies the filter's RGBA result to the bitmap without blending.
+
+function renderSVG(Mode:table!, Width:num!, Height:num!, Body:str!, Prepare:func, BlendMode:num):obj
+   local scene = obj.new('VectorScene', { pageWidth=Width, pageHeight=Height, compliance=Mode.compliance })
+   scene.new('VectorViewport', { x=0, y=0, width='100%', height='100%', colourSpace=VCS_SRGB })
+   obj.new('svg', { target=scene, statement=f'<svg xmlns="http://www.w3.org/2000/svg" {KOTUKU_NS} ' ..
+      f'width="{Width}" height="{Height}" viewBox="0 0 {Width} {Height}">{Body}</svg>' })
+   if Prepare then Prepare(scene) end
+   local bmp = obj.new('bitmap', { width=Width, height=Height, bitsPerPixel=32, bkgd='0,0,0,255',
+      blendMode=BlendMode ?? BLM_AUTO })
+   bmp.acClear()
+   scene.bitmap = bmp
+   check scene.acDraw()
+   scene.free()
+   return bmp
+end
+
+-- Renders an SVG file at its own size into a page of Width x Height.
+
+function renderFile(Mode:table!, Path:str!, Width:num!, Height:num!):obj
+   local scene = obj.new('VectorScene', { pageWidth=Width, pageHeight=Height, compliance=Mode.compliance })
+   scene.new('VectorViewport', { x=0, y=0, width='100%', height='100%', colourSpace=VCS_SRGB })
+   obj.new('svg', { target=scene, path=Path })
+   local bmp = obj.new('bitmap', { width=Width, height=Height, bitsPerPixel=32, bkgd='255,255,255,255' })
+   bmp.acClear()
+   scene.bitmap = bmp
+   check scene.acDraw()
+   scene.free()
+   return bmp
+end
+
+-- Renders a GUI icon with the emboss effect, magnified so that the result can be inspected.
+
+function renderEmboss(Mode:table!, Size:num!):obj
+   local magnify, pad = 4, 4
+   local view = Size + (pad * 2)
+   local page = view * magnify
+   local scene = obj.new('VectorScene', { pageWidth=page, pageHeight=page, compliance=Mode.compliance })
+   local root = scene.new('VectorViewport', {
+      width=page, height=page, viewX=0, viewY=0, viewWidth=view, viewHeight=view
+   })
+   local vp = root.new('VectorViewport', { x=pad, y=pad, width=Size, height=Size })
+   obj.new('svg', { target=vp, path='icons:tools/paste.svg' })
+   gui.applyFillEffect('fill(pearl) emboss()', vp)
+   local bmp = obj.new('bitmap', { width=page, height=page, bitsPerPixel=32, bkgd='0,0,0,255' })
+   bmp.acClear()
+   scene.bitmap = bmp
+   check scene.acDraw()
+   scene.free()
+   return bmp
+end
+
+-- Lights are grey, so the red channel carries the light value.
+
+function grey(Bitmap:obj!, X:num!, Y:num!):num
+   return mGfx.ReadRGBPixel(Bitmap, X, Y).red
+end
+
+function pixels(Bitmap:obj!):array<int>
+   local result = array<int>
+   for y in {0 to Bitmap.height} do
+      for x in {0 to Bitmap.width} do
+         local p = mGfx.ReadRGBPixel(Bitmap, x, y)
+         result.push(p.red)
+         result.push(p.green)
+         result.push(p.blue)
+      end
+   end
+   return result
+end
+
+function alphas(Bitmap:obj!):array<int>
+   local result = array<int>
+   for y in {0 to Bitmap.height} do
+      for x in {0 to Bitmap.width} do result.push(mGfx.ReadRGBPixel(Bitmap, x, y).alpha) end
+   end
+   return result
+end
+
+function lightingFilter(Region:str!, Effect:str!):str
+   return f'<filter id="fx" filterUnits="userSpaceOnUse" {Region} color-interpolation-filters="sRGB">' ..
+      Effect .. '</filter>'
+end
+
+function diffuse(Scale:num!, Azimuth:num!, Elevation:num!, Input:str):str
+   local source = Input ?? 'SourceGraphic'
+   return f'<feDiffuseLighting in="{source}" surfaceScale="{Scale}" diffuseConstant="1" lighting-color="white">' ..
+      f'<feDistantLight azimuth="{Azimuth}" elevation="{Elevation}"/></feDiffuseLighting>'
+end
+
+function saveImages(Name:str!, Bitmaps:array<obj>!)
+   if not SAVE_IMAGES then return end
+   local w, h = Bitmaps[0].width, Bitmaps[0].height
+   local gap = 4
+   local pic = obj.new('image', { width=(w * #Bitmaps) + (gap * (#Bitmaps - 1)), height=h, bitsPerPixel=32,
+      flags='NEW' })
+   pic.bitmap.bkgd = '255,0,255,255'
+   pic.bitmap.acClear()
+   for i, bmp in Bitmaps do
+      check bmp.mtCopyArea(pic.bitmap, nil, 0, 0, w, h, i * (w + gap), 0)
+   end
+   local file = obj.new('file', { flags=FL_NEW|FL_WRITE, path=OUT_FOLDER .. Name .. '.png' })
+   check pic.acSaveImage(file)
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Sinusoidal height bands.  The height is a repeating gradient of white with a sampled cosine in stop-opacity.  The
+-- gradient is rotated by Angle and the light shines along the same direction.
+
+BAND_WIDTH <const> = 256
+BAND_HEIGHT <const> = 64
+
+function bandBody(Period:num!, Angle:num!, Scale:num):str
+   local stops = ''
+   for k in {0 into 16} do
+      local alpha = 0.5 + (AMPLITUDE * math.cos(2 * math.pi * k / 16))
+      stops ..= f'<stop offset="{k / 16}" stop-color="white" stop-opacity="{alpha}"/>'
+   end
+   local body:str = f'<defs><linearGradient id="g" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="{Period}" ' ..
+      f'y2="0" spreadMethod="repeat" gradientTransform="rotate({Angle})">{stops}</linearGradient>'
+   if Scale then
+      body ..= lightingFilter(f'x="0" y="0" width="{BAND_WIDTH}" height="{BAND_HEIGHT}"',
+         diffuse(Scale, Angle, ELEVATION))
+   end
+   body ..= '</defs>'
+   local filter = Scale ? ' filter="url(#fx)"' : ''
+   return body .. f'<rect width="{BAND_WIDTH}" height="{BAND_HEIGHT}" fill="url(#g)"{filter}/>'
+end
+
+-- Amplitude of the first harmonic of Period along the direction Angle, over the measured region.  The mean is
+-- removed and a Hann window is applied across X, so that the region need not hold a whole number of periods.
+
+function harmonic(Bitmap:obj!, Period:num!, Angle:num!):num
+   local rad = Angle * math.pi / 180
+   local dx, dy = math.cos(rad), math.sin(rad)
+   local x0, x1, y0, y1 = MARGIN, BAND_WIDTH - MARGIN, MARGIN, BAND_HEIGHT - MARGIN
+
+   local values = array<double>
+   local mean = 0
+   for y in {y0 to y1} do
+      for x in {x0 to x1} do
+         local v = grey(Bitmap, x, y)
+         values.push(v)
+         mean += v
+      end
+   end
+   mean /= #values
+
+   local sc, ss, wsum, i = 0, 0, 0, 0
+   for y in {y0 to y1} do
+      for x in {x0 to x1} do
+         local w = 0.5 - (0.5 * math.cos(2 * math.pi * (x - x0 + 0.5) / (x1 - x0)))
+         local u = (((x + 0.5) * dx) + ((y + 0.5) * dy)) * 2 * math.pi / Period
+         local v = (values[i] - mean) * w
+         sc += v * math.cos(u)
+         ss += v * math.sin(u)
+         wsum += w
+         i++
+      end
+   end
+   return 2 * math.sqrt((sc * sc) + (ss * ss)) / wsum
+end
+
+-- Diffuse light for a slope G along the light's direction.
+
+function litSlope(G:num!):num
+   local el = ELEVATION * math.pi / 180
+   return 255 * (math.sin(el) - (G * math.cos(el))) / math.sqrt(1 + (G * G))
+end
+
+function measureBands(Results:table!)
+   local periods = array<double> { 2, 3, 4, 5, 6, 8, 12, 16, 32 }
+   for _, angle in array<double> { 0, 45 } do
+      for _, period in periods do
+         local scale = SLOPE / (SVG_GAIN * AMPLITUDE * 2 * math.pi / period)
+
+         local height_bmp = renderSVG(MODES[0], BAND_WIDTH, BAND_HEIGHT, bandBody(period, angle))
+         local amplitude = harmonic(height_bmp, period, angle) / 255
+         local slope = SVG_GAIN * amplitude * scale * 2 * math.pi / period
+         local ideal = (litSlope(-slope) - litSlope(slope)) / 2
+
+         local row = { key=f'band {angle}deg {period}px', input=amplitude / AMPLITUDE }
+         for _, mode in MODES do
+            local lit = renderSVG(mode, BAND_WIDTH, BAND_HEIGHT, bandBody(period, angle, scale))
+            row[mode.name] = harmonic(lit, period, angle) / ideal
+            if (period is 4) and (angle is 0) then
+               Results.images[f'band_{period}px'] ?= array<obj>
+               Results.images[f'band_{period}px'].push(lit)
+            end
+         end
+         Results.bands.push(row)
+      end
+   end
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- A ramp of 64 alpha levels over 256 pixels, lit from the side so that the terraces modulate the light.
+
+function measureRamp(Results:table!)
+   local w, h = 256, 48
+   for _, scale in array<double> { 4, 16 } do
+      local top = 0.3 + (64 / 255)
+      local filter = lightingFilter(f'x="0" y="0" width="{w}" height="{h}"', diffuse(scale, 0, ELEVATION))
+      local body = f'<defs><linearGradient id="g" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="{w}" y2="0">' ..
+         '<stop offset="0" stop-color="white" stop-opacity="0.3"/>' ..
+         f'<stop offset="1" stop-color="white" stop-opacity="{top}"/></linearGradient>{filter}</defs>' ..
+         f'<rect width="{w}" height="{h}" fill="url(#g)" filter="url(#fx)"/>'
+
+      local row = { key=f'ramp scale {scale}' }
+      for _, mode in MODES do
+         local bmp = renderSVG(mode, w, h, body)
+         local sum, sum_sq, n, lo, hi = 0, 0, 0, 255, 0
+         for y in {MARGIN to h - MARGIN} do
+            for x in {MARGIN to w - MARGIN} do
+               local v = grey(bmp, x, y)
+               sum += v
+               sum_sq += v * v
+               n++
+               lo = math.min(lo, v)
+               hi = math.max(hi, v)
+            end
+         end
+         local mean = sum / n
+         row[mode.name] = math.sqrt(math.max(0, (sum_sq / n) - (mean * mean)))
+         row[mode.name .. '_range'] = hi - lo
+      end
+      Results.ramps.push(row)
+   end
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+function measureFlat(Results:table!)
+   local size = 32
+   local region = f'x="0" y="0" width="{size}" height="{size}"'
+   local cases = {
+      diffuse = lightingFilter(region, diffuse(4, 0, ELEVATION)),
+      specular = lightingFilter(region, '<feSpecularLighting in="SourceGraphic" surfaceScale="4" ' ..
+         'specularConstant="1" specularExponent="20" lighting-color="white">' ..
+         f'<feDistantLight azimuth="0" elevation="{ELEVATION}"/></feSpecularLighting>')
+   }
+
+   for name, filter in cases do
+      local row = { key=f'flat {name}' }
+      for _, mode in MODES do
+         local bmp = renderSVG(mode, size, size,
+            f'<defs>{filter}</defs><rect width="{size}" height="{size}" fill="white" filter="url(#fx)"/>')
+         row[mode.name] = grey(bmp, size / 2, size / 2)
+      end
+      Results.flats.push(row)
+   end
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- A blurred disc has only broad slopes.  Changes here are changes to content that has no fine detail.
+
+function compare(Results:table!, Name:str!, Bitmaps:array<obj>!)
+   local a = pixels(Bitmaps[0])
+   local b = pixels(Bitmaps[1])
+   local max_diff, sum, sum_a, sum_b, darker = 0, 0, 0, 0, 0
+   for i in {0 to #a} do
+      local d = math.abs(a[i] - b[i])
+      max_diff = math.max(max_diff, d)
+      sum += d
+      sum_a += a[i]
+      sum_b += b[i]
+      if a[i] - b[i] > DARKER_LEVELS then darker++ end
+   end
+   Results.diffs.push({ key=Name, max=max_diff, mean=sum / #a, svg2=sum_a / #a, none=sum_b / #a,
+      darker=100 * darker / #a })
+   saveImages(Name, Bitmaps)
+end
+
+function measureSmooth(Results:table!)
+   local size = 128
+   local filter = lightingFilter(f'x="0" y="0" width="{size}" height="{size}"',
+      '<feGaussianBlur in="SourceGraphic" stdDeviation="6" result="b"/>' .. diffuse(5, 225, 45, 'b'))
+   local renders = array<obj>
+   for _, mode in MODES do
+      renders.push(renderSVG(mode, size, size,
+         f'<defs>{filter}</defs><circle cx="64" cy="64" r="36" fill="white" filter="url(#fx)"/>'))
+   end
+   compare(Results, 'smooth_disc', renders)
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- A block 16 units above the ground, lit from +X at 30 degrees, should cast a shadow about 27.7 pixels long towards
+-- -X.
+
+function measureShadow(Results:table!)
+   local w, h, scale, elevation = 160, 64, 20, 30
+   local bx, by, bs = 96, 22, 20
+   local filter = lightingFilter(f'x="0" y="0" width="{w}" height="{h}"', diffuse(scale, 0, elevation))
+   local body = f'<defs>{filter}</defs><g filter="url(#fx)">' ..
+      f'<rect width="{w}" height="{h}" fill="white" fill-opacity="0.2"/>' ..
+      f'<rect x="{bx}" y="{by}" width="{bs}" height="{bs}" fill="white"/></g>'
+
+   local expected = (scale * 0.8) / math.tan(elevation * math.pi / 180)
+   local row = { key='shadow', expected=expected }
+   local renders = array<obj>
+   for _, mode in MODES do
+      local bmp = renderSVG(mode, w, h, body)
+      renders.push(bmp)
+
+      local ground, shade, n = 0, 0, 0
+      for y in {by + 4 to by + bs - 4} do
+         for x in {8 to 40} do ground += grey(bmp, x, y) end
+         for x in {math.floor(bx - expected) + 2 to bx - 2} do shade += grey(bmp, x, y) end
+         n++
+      end
+      ground /= n * 32
+      shade /= n * (bx - 2 - (math.floor(bx - expected) + 2))
+
+      -- Shadow length along the centre row: pixels left of the block lit at less than half the open ground.
+
+      local length = 0
+      local cy = by + (bs / 2)
+      for x in {bx - 2 to 0} do
+         if grey(bmp, x, cy) >= ground * 0.5 then break end
+         length++
+      end
+
+      row[mode.name] = shade / ground
+      row[mode.name .. '_length'] = length
+      row[mode.name .. '_interior'] = grey(bmp, bx + bs / 2, cy)
+      local shaded, lit = array<int>, array<int>
+      for offset in {1 into 3} do
+         shaded.push(grey(bmp, bx + offset, cy))
+         lit.push(grey(bmp, bx + bs - 1 - offset, cy))
+      end
+      row[mode.name .. '_shaded_edge'] = shaded
+      row[mode.name .. '_lit_edge'] = lit
+   end
+   Results.shadows.push(row)
+   saveImages('shadow_block', renders)
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Grooves of 1, 2 and 4 px cut 0.3 alpha deep into a plate, lit from overhead.  The plate has a level normal and is
+-- lit at the diffuse constant, so a groove can only show as a reduction of light.
+
+GROOVE_WIDTH <const> = 192
+GROOVE_HEIGHT <const> = 48
+GROOVES <const> = array<double> { 1, 2, 4 }
+
+-- Attrib is added to the lighting element.
+
+function grooveBody(Attrib:str):str
+   local w, h, scale, constant = GROOVE_WIDTH, GROOVE_HEIGHT, 4, 0.8
+   local attrib = Attrib ?? ''
+   local filter = lightingFilter(f'x="0" y="0" width="{w}" height="{h}"',
+      f'<feDiffuseLighting in="SourceGraphic" surfaceScale="{scale}" diffuseConstant="{constant}" ' ..
+      f'lighting-color="white"{attrib}><feDistantLight azimuth="0" elevation="90"/></feDiffuseLighting>')
+   -- The plate is built from pieces at 0.6 alpha with the grooves between them at 0.3, because translucent fills
+   -- would accumulate where they overlap.
+
+   local body = f'<defs>{filter}</defs><g filter="url(#fx)">'
+   local x = 0
+   for i, width in GROOVES do
+      local gx = 40 + (i * 56)
+      body ..= f'<rect x="{x}" width="{gx - x}" height="{h}" fill="white" fill-opacity="0.6"/>' ..
+         f'<rect x="{gx}" width="{width}" height="{h}" fill="white" fill-opacity="0.3"/>'
+      x = gx + width
+   end
+   return body .. f'<rect x="{x}" width="{w - x}" height="{h}" fill="white" fill-opacity="0.6"/></g>'
+end
+
+-- Light at the centre of each groove as a fraction of the plate.
+
+function grooveRatios(Bitmap:obj!):array<double>
+   local result = array<double>
+   local plate = grey(Bitmap, 20, GROOVE_HEIGHT / 2)
+   for i, width in GROOVES do
+      local x0 = 40 + (i * 56)
+      local centre = 0
+      local cols = (width > 2) ? 2 : width
+      local first = x0 + ((width - cols) / 2)
+      for x in {first to first + cols} do centre += grey(Bitmap, x, GROOVE_HEIGHT / 2) end
+      result.push((centre / cols) / plate)
+   end
+   return result
+end
+
+function measureGrooves(Results:table!)
+   local body = grooveBody()
+   local renders = array<obj>
+   local rows = {}
+   for _, mode in MODES do
+      local bmp = renderSVG(mode, GROOVE_WIDTH, GROOVE_HEIGHT, body)
+      renders.push(bmp)
+      for i, ratio in grooveRatios(bmp) do
+         rows[i] ?= { key=f'groove {GROOVES[i]}px' }
+         rows[i][mode.name] = ratio
+      end
+   end
+   for i in {0 to #GROOVES} do Results.grooves.push(rows[i]) end
+   saveImages('grooves', renders)
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- High-exponent specular light.  The coarse_paper noise has slopes that vary from pixel to pixel, so sharp normals
+-- turn its highlight into isolated bright pixels.  The smooth disc has no fine detail, so its highlight must keep its
+-- peak and total brightness.
+
+function specular(Scale:num!, Exponent:num!, Azimuth:num!, Elevation:num!, Input:str!):str
+   return f'<feSpecularLighting in="{Input}" surfaceScale="{Scale}" specularConstant="1" ' ..
+      f'specularExponent="{Exponent}" lighting-color="white">' ..
+      f'<feDistantLight azimuth="{Azimuth}" elevation="{Elevation}"/></feSpecularLighting>'
+end
+
+-- Sparkle: the mean absolute difference between each pixel and the mean of its four neighbours, and the number of
+-- pixels that are brighter than all eight neighbours by more than 32 levels.  Brightness is the mean and peak level.
+
+function sparkle(Bitmap:obj!):table
+   local w, h = Bitmap.width, Bitmap.height
+   local v = array<int>
+   for y in {0 to h} do
+      for x in {0 to w} do v.push(grey(Bitmap, x, y)) end
+   end
+   local hf, speckles, sum, peak, n = 0, 0, 0, 0, 0
+   for y in {MARGIN to h - MARGIN} do
+      for x in {MARGIN to w - MARGIN} do
+         local c = v[(y * w) + x]
+         local l, r, u, d = v[(y * w) + x - 1], v[(y * w) + x + 1], v[((y - 1) * w) + x], v[((y + 1) * w) + x]
+         hf += math.abs(c - ((l + r + u + d) / 4))
+         local brightest = math.max(l, r, u, d, v[((y - 1) * w) + x - 1], v[((y - 1) * w) + x + 1],
+            v[((y + 1) * w) + x - 1], v[((y + 1) * w) + x + 1])
+         if c - brightest > 32 then speckles++ end
+         sum += c
+         peak = math.max(peak, c)
+         n++
+      end
+   end
+   return { hf=hf / n, speckles=speckles, mean=sum / n, peak=peak }
+end
+
+function measureSpecular(Results:table!)
+   local size = 256
+   local region = f'x="0" y="0" width="{size}" height="{size}"'
+   for _, exponent in array<double> { 32, 128 } do
+      local filter = lightingFilter(region, '<feTurbulence type="fractalNoise" baseFrequency="0.03 0.06" ' ..
+         'numOctaves="10" result="noise"/>' .. specular(2, exponent, 45, 40, 'noise'))
+      local body = f'<defs>{filter}</defs><rect width="{size}" height="{size}" filter="url(#fx)"/>'
+      local row = { key=f'paper exponent {exponent}' }
+      local renders = array<obj>
+      for _, mode in MODES do
+         local bmp = renderSVG(mode, size, size, body)
+         renders.push(bmp)
+         row[mode.name] = sparkle(bmp)
+      end
+      Results.speculars.push(row)
+      saveImages(f'specular_paper_{exponent}', renders)
+   end
+
+   -- The disc's highlight is centred where the slope faces the half vector, away from its rim.
+
+   local disc = 128
+   for _, exponent in array<double> { 32, 128 } do
+      local filter = lightingFilter(f'x="0" y="0" width="{disc}" height="{disc}"',
+         '<feGaussianBlur in="SourceGraphic" stdDeviation="6" result="b"/>' .. specular(5, exponent, 225, 60, 'b'))
+      local body = f'<defs>{filter}</defs><circle cx="64" cy="64" r="36" fill="white" filter="url(#fx)"/>'
+      local row = { key=f'disc exponent {exponent}' }
+      local renders = array<obj>
+      for _, mode in MODES do
+         local bmp = renderSVG(mode, disc, disc, body)
+         renders.push(bmp)
+         row[mode.name] = sparkle(bmp)
+      end
+      Results.speculars.push(row)
+      saveImages(f'specular_disc_{exponent}', renders)
+   end
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+function measureImages(Results:table!)
+   for _, file in array<str> { 'rocky_lighting', 'moon-surface', 'coarse_paper' } do
+      local renders = array<obj>
+      for _, mode in MODES do
+         renders.push(renderFile(mode, SVG_FILTERS .. file .. '.svg', 512, 512))
+      end
+      compare(Results, file, renders)
+   end
+
+   for _, size in array<double> { 24, 48 } do
+      local renders = array<obj>
+      for _, mode in MODES do renders.push(renderEmboss(mode, size)) end
+      compare(Results, f'emboss_{size}px', renders)
+   end
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Materials set.  Filters run in LINEAR_RGB, the SVG default, unless stated otherwise.
+
+function linearFilter(Width:num!, Height:num!, Effect:str!):str
+   return f'<filter id="fx" filterUnits="userSpaceOnUse" x="0" y="0" width="{Width}" height="{Height}" ' ..
+      f'color-interpolation-filters="linearRGB">{Effect}</filter>'
+end
+
+-- sRGB level (0 - 255) to linear (0 - 1), and linear (clamped to 0 - 1) to an unrounded sRGB level.
+
+function toLinear(Level:num!):num
+   local c = Level / 255
+   if c <= 0.04045 then return c / 12.92 end
+   return ((c + 0.055) / 1.055) ** 2.4
+end
+
+function toSRGB(Linear:num!):num
+   local c = math.clamp(Linear, 0, 1)
+   if c <= 0.0031308 then return 255 * c * 12.92 end
+   return 255 * ((1.055 * (c ** (1 / 2.4))) - 0.055)
+end
+
+-- Distinct levels and the largest step between neighbours in a sequence of levels.
+
+function levels(Values:array<double>!):table
+   local seen, count, step = {}, 0, 0
+   for i, v in Values do
+      if not seen[v] then
+         seen[v] = true
+         count++
+      end
+      if i > 0 then step = math.max(step, math.abs(v - Values[i - 1])) end
+   end
+   return { levels=count, step=step }
+end
+
+function rowValues(Bitmap:obj!, Y:num!, X0:num!, X1:num!):array<double>
+   local result = array<double>
+   for x in {X0 to X1} do result.push(grey(Bitmap, x, Y)) end
+   return result
+end
+
+DARK_WIDTH <const> = 512
+DARK_HEIGHT <const> = 48
+DARK_ELEVATION <const> = 6 -- Degrees; the light on level ground is sin(6) = 10.5% of full scale
+
+-- A curved ramp whose height is (x / w)^2 at full alpha range, so that its slope rises steadily from zero to
+-- tan(DARK_ELEVATION), where the light reaches zero.  The light shines from +X, down the slope.  The gradient has a
+-- stop every 4 pixels so that its piecewise slope is fine compared with the 8-bit height steps.
+
+function darkRampBody():table
+   local w, h = DARK_WIDTH, DARK_HEIGHT
+   local el = DARK_ELEVATION * math.pi / 180
+   local scale = math.tan(el) * w / (2 * SVG_GAIN)
+   local stops = array<str>
+   for k in {0 into 128} do
+      stops.push(f'<stop offset="{k / 128}" stop-color="white" stop-opacity="{(k / 128) ** 2}"/>')
+   end
+   local filter = linearFilter(w, h, f'<feDiffuseLighting in="SourceGraphic" surfaceScale="{scale}" ' ..
+      f'diffuseConstant="1" lighting-color="white"><feDistantLight azimuth="0" elevation="{DARK_ELEVATION}"/>' ..
+      '</feDiffuseLighting>')
+   local body = '<defs><linearGradient id="g" gradientUnits="userSpaceOnUse" x1="0" y1="0" ' ..
+      f'x2="{w}" y2="0">{stops.concat()}</linearGradient>{filter}</defs>' ..
+      f'<rect width="{w}" height="{h}" fill="url(#g)" filter="url(#fx)"/>'
+
+   local ideal = array<double>
+   for x in {MARGIN to w - MARGIN} do
+      local g = SVG_GAIN * scale * 2 * (x + 0.5) / (w * w)
+      local light = math.max(0, (math.sin(el) - (g * math.cos(el))) / math.sqrt(1 + (g * g)))
+      ideal.push(math.floor(toSRGB(light) + 0.5))
+   end
+   return { body=body, ideal=ideal }
+end
+
+-- A flat, opaque surface under a point light 100 px beyond its left edge and 10 px above it.  The normal is exactly
+-- vertical, so the light varies smoothly from about 10% to 1.6% with no contribution from height quantisation.
+
+function darkFlatBody():table
+   local w, h = DARK_WIDTH, DARK_HEIGHT
+   local lx, ly, lz, scale = -100, h / 2, 10, 1
+   local filter = linearFilter(w, h, f'<feDiffuseLighting in="SourceGraphic" surfaceScale="{scale}" ' ..
+      f'diffuseConstant="1" lighting-color="white"><fePointLight x="{lx}" y="{ly}" z="{lz}"/>' ..
+      '</feDiffuseLighting>')
+   local body = f'<defs>{filter}</defs><rect width="{w}" height="{h}" fill="white" filter="url(#fx)"/>'
+
+   local ideal = array<double>
+   local y, dz = math.floor(h / 2), lz - scale
+   for x in {MARGIN to w - MARGIN} do
+      local dx, dy = lx - (x + 0.5), ly - (y + 0.5)
+      ideal.push(math.floor(toSRGB(dz / math.sqrt((dx * dx) + (dy * dy) + (dz * dz))) + 0.5))
+   end
+   return { body=body, ideal=ideal }
+end
+
+function measureDark(Results:table!)
+   local y = math.floor(DARK_HEIGHT / 2)
+   for name, case in { ramp=darkRampBody(), flat=darkFlatBody() } do
+      local row = { key=f'dark {name}', ideal=levels(case.ideal), ideal_peak=case.ideal[0] }
+      local renders = array<obj>
+      for _, mode in MODES do
+         local bmp = renderSVG(mode, DARK_WIDTH, DARK_HEIGHT, case.body)
+         renders.push(bmp)
+         local row_values = rowValues(bmp, y, MARGIN, DARK_WIDTH - MARGIN)
+         row[mode.name] = levels(row_values)
+         row[mode.name].peak = row_values[0]
+      end
+      Results.dark.push(row)
+      saveImages(f'dark_{name}', renders)
+   end
+
+   -- A block 16 units above ground lit from +X at 10 degrees, so that its shadow is about 91 px long with a penumbra
+   -- of about 19 px.  Open ground receives 8.7% of full scale.  Only the enhanced algorithm casts shadows.
+
+   local w, h, scale, elevation = 288, 64, 20, 10
+   local bx, by, bs = 240, 22, 20
+   local filter = linearFilter(w, h, f'<feDiffuseLighting in="SourceGraphic" surfaceScale="{scale}" ' ..
+      f'diffuseConstant="0.5" lighting-color="white"><feDistantLight azimuth="0" elevation="{elevation}"/>' ..
+      '</feDiffuseLighting>')
+   local body = f'<defs>{filter}</defs><g filter="url(#fx)">' ..
+      f'<rect width="{w}" height="{h}" fill="white" fill-opacity="0.2"/>' ..
+      f'<rect x="{bx}" y="{by}" width="{bs}" height="{bs}" fill="white"/></g>'
+
+   local row = { key='dark penumbra' }
+   local renders = array<obj>
+   for _, mode in MODES do
+      local bmp = renderSVG(mode, w, h, body)
+      renders.push(bmp)
+      local row_values = rowValues(bmp, by + (bs / 2), MARGIN, bx - 2)
+      local stats = levels(row_values)
+      local ground, umbra = row_values[0], row_values[0]
+      for v in values(row_values) do umbra = math.min(umbra, v) end
+      local width = 0
+      for v in values(row_values) do
+         if (v > umbra) and (v < ground) then width++ end
+      end
+      stats.peak = ground
+      stats.width = width
+      row[mode.name] = stats
+   end
+   Results.dark.push(row)
+   saveImages('dark_penumbra', renders)
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- The lighting chain.  Heights come from fractal noise and the albedo is a diagonal gradient from amber to blue.  The
+-- light is warm, so that clamping a channel shows as a change of hue.  Stage selects how much of the chain is drawn:
+--
+--   chain     diffuse x albedo + specular
+--   multiply  diffuse x albedo
+--   diffuse   the diffuse light map
+--   specular  the specular light map
+--   inputs    the noise and albedo only, combined so that neither primitive is unused
+--   noise     the noise only
+--   combined  the combined shading mode, which is the chain in one primitive
+--   combined_noshadow  the combined mode without SHADOWS, to give the cost of one shadow sweep
+--   combined_metal, combined_fresnel, combined_wrap  the combined mode with one material term
+--   combined_material  the combined mode with all of the material terms
+--   combined_matcap  the combined mode with the studio matcap
+--   combined_aniso  the combined mode with an anisotropic highlight
+--   combined_litsphere  the combined mode with the studio matcap as the diffuse light (MatcapMode LIGHT)
+
+MATCAP_STUDIO <const> = 'src/svg/tests/filters/matcaps/studio.png'   -- Relative to the repository root, the working folder
+MATCAP_SOFTBOX <const> = 'src/svg/tests/filters/matcaps/softbox.png'
+
+CHAIN_WIDTH <const> = 256
+CHAIN_HEIGHT <const> = 192
+CHAIN_KD <const> = 0.9
+CHAIN_KS <const> = 0.5
+CHAIN_LIGHT <const> = '#ffcc99'
+BRIGHT_KD <const> = 3
+
+function chainBody(Width:num!, Height:num!, Stage:str!, Kd:num):str
+   local kd = Kd ?? CHAIN_KD
+   local light = f'<feDistantLight azimuth="225" elevation="35"/>'
+   local effects = '<feTurbulence type="fractalNoise" baseFrequency="0.04" numOctaves="3" seed="2" result="height"/>'
+   if Stage is 'noise' then
+      -- The noise is the result
+   elseif Stage is 'inputs' then
+      effects ..= '<feComposite in="SourceGraphic" in2="height" operator="arithmetic" k2="1" k3="0.001"/>'
+   elseif Stage.startsWith('combined') then
+      local extra = choose Stage from
+         'combined_noshadow' -> ' features="dequantise sharpen cavity detail specular-aa"'
+         'combined_metal' -> ' metalness="1"'
+         'combined_fresnel' -> ' fresnel="0.04"'
+         'combined_wrap' -> ' wrap="0.5"'
+         'combined_material' -> ' metalness="0.5" fresnel="0.04" wrap="0.5"'
+         'combined_matcap' -> f' matcap="{MATCAP_STUDIO}"'
+         'combined_aniso' -> ' anisotropy="0.8" anisotropyAngle="30"'
+         'combined_litsphere' -> f' matcap="{MATCAP_STUDIO}" matcapMode="light"'
+         else -> ''
+      end
+      effects ..= f'<xvg:feLighting in="height" in2="SourceGraphic" surfaceScale="6" diffuseConstant="{kd}" ' ..
+         f'specularConstant="{CHAIN_KS}" specularExponent="40" lighting-color="{CHAIN_LIGHT}"{extra}>{light}' ..
+         '</xvg:feLighting>'
+   else
+      local diffuse = f'<feDiffuseLighting in="height" surfaceScale="6" diffuseConstant="{kd}" ' ..
+         f'lighting-color="{CHAIN_LIGHT}" result="diffuse">{light}</feDiffuseLighting>'
+      local specular = f'<feSpecularLighting in="height" surfaceScale="6" specularConstant="{CHAIN_KS}" ' ..
+         f'specularExponent="40" lighting-color="{CHAIN_LIGHT}" result="specular">{light}</feSpecularLighting>'
+      local multiply = '<feComposite in="diffuse" in2="SourceGraphic" operator="arithmetic" k1="1" result="lit"/>'
+      if Stage is 'diffuse' then
+         effects ..= diffuse
+      elseif Stage is 'specular' then
+         effects ..= specular
+      elseif Stage is 'multiply' then
+         effects ..= diffuse .. multiply
+      else
+         effects ..= diffuse .. specular .. multiply ..
+            '<feComposite in="specular" in2="lit" operator="arithmetic" k2="1" k3="1"/>'
+      end
+   end
+   return '<defs><linearGradient id="albedo" x1="0" y1="0" x2="1" y2="1">' ..
+      '<stop offset="0" stop-color="#c8862e"/><stop offset="1" stop-color="#2f6f9a"/></linearGradient>' ..
+      f'{linearFilter(Width, Height, effects)}</defs>' ..
+      f'<rect width="{Width}" height="{Height}" fill="url(#albedo)" filter="url(#fx)"/>'
+end
+
+function albedoBody(Width:num!, Height:num!):str
+   return '<defs><linearGradient id="albedo" x1="0" y1="0" x2="1" y2="1">' ..
+      '<stop offset="0" stop-color="#c8862e"/><stop offset="1" stop-color="#2f6f9a"/></linearGradient></defs>' ..
+      f'<rect width="{Width}" height="{Height}" fill="url(#albedo)"/>'
+end
+
+-- Summary of a render: the mean of each channel, the percentage of pixels with a channel at 255 and with all three at
+-- 255, the mean HSV saturation, the standard deviation of luma (relief), and a checksum for detecting any change.
+
+function summarise(Pixels:array<int>!):table
+   local n = #Pixels / 3
+   local sum = array<double> { 0, 0, 0 }
+   local any, all, sat, checksum, luma, luma_sq = 0, 0, 0, 0, 0, 0
+   for i in {0 to n} do
+      local r, g, b = Pixels[i * 3], Pixels[(i * 3) + 1], Pixels[(i * 3) + 2]
+      sum[0] += r
+      sum[1] += g
+      sum[2] += b
+      if (r is 255) or (g is 255) or (b is 255) then any++ end
+      if (r is 255) and (g is 255) and (b is 255) then all++ end
+      local hi = math.max(r, g, b)
+      if hi > 0 then sat += (hi - math.min(r, g, b)) / hi end
+      local y = (0.2126 * r) + (0.7152 * g) + (0.0722 * b)
+      luma += y
+      luma_sq += y * y
+      checksum = ((checksum * 31) + r + (g * 7) + (b * 13)) % 1000000007
+   end
+   local mean_luma = luma / n
+   return { r=sum[0] / n, g=sum[1] / n, b=sum[2] / n, any=100 * any / n, all=100 * all / n, sat=sat / n,
+      relief=math.sqrt(math.max(0, (luma_sq / n) - (mean_luma * mean_luma))), checksum=checksum }
+end
+
+-- The diffuse x albedo stage as it would be if the light were clamped once, on output: each channel of the albedo
+-- multiplied by the KD = CHAIN_KD light map scaled up to Kd, in linear space.
+
+function idealMultiply(Albedo:array<int>!, Light:array<int>!, Kd:num!):array<int>
+   local result = array<int>
+   local factor = Kd / CHAIN_KD
+   for i in {0 to #Albedo} do
+      result.push(math.floor(toSRGB(toLinear(Albedo[i]) * toLinear(Light[i]) * factor) + 0.5))
+   end
+   return result
+end
+
+function difference(A:array<int>!, B:array<int>!):table
+   local sum, max_diff, over, over2 = 0, 0, 0, 0
+   for i in {0 to #A} do
+      local d = math.abs(A[i] - B[i])
+      sum += d
+      max_diff = math.max(max_diff, d)
+      if d > 4 then over++ end
+      if d > 2 then over2++ end
+   end
+   return { mean=sum / #A, max=max_diff, over=100 * over / #A, over2=100 * over2 / #A }
+end
+
+function toImage(Pixels:array<int>!, Width:num!, Height:num!):obj
+   local bmp = obj.new('bitmap', { width=Width, height=Height, bitsPerPixel=32, bkgd='0,0,0,255' })
+   bmp.acClear()
+   local rgb = struct<RGB8> { }
+   for y in {0 to Height} do
+      for x in {0 to Width} do
+         local i = ((y * Width) + x) * 3
+         rgb.{ red=Pixels[i], green=Pixels[i + 1], blue=Pixels[i + 2], alpha=255 }
+         mGfx.DrawRGBPixel(bmp, x, y, rgb)
+      end
+   end
+   return bmp
+end
+
+function measureChain(Results:table!)
+   local none = MODES[1]
+   local w, h = CHAIN_WIDTH, CHAIN_HEIGHT
+   local chain = renderSVG(none, w, h, chainBody(w, h, 'chain'))
+   local chain_px = pixels(chain)
+   Results.chain = summarise(chain_px)
+   saveImages('chain_reference', array<obj> { chain })
+
+   -- Over-bright: the same chain with a diffuse constant that clamps.
+
+   local albedo = pixels(renderSVG(none, w, h, albedoBody(w, h)))
+   local light = pixels(renderSVG(none, w, h, chainBody(w, h, 'diffuse')))
+   local bright_light = summarise(pixels(renderSVG(none, w, h, chainBody(w, h, 'diffuse', BRIGHT_KD))))
+   local multiply = pixels(renderSVG(none, w, h, chainBody(w, h, 'multiply')))
+   local bright_multiply = pixels(renderSVG(none, w, h, chainBody(w, h, 'multiply', BRIGHT_KD)))
+   local bright_chain = renderSVG(none, w, h, chainBody(w, h, 'chain', BRIGHT_KD))
+   local ideal = idealMultiply(albedo, light, BRIGHT_KD)
+
+   Results.bright = {
+      light = bright_light,
+      model = difference(multiply, idealMultiply(albedo, light, CHAIN_KD)),
+      multiply = summarise(bright_multiply),
+      ideal = summarise(ideal),
+      error = difference(bright_multiply, ideal),
+      chain = summarise(pixels(bright_chain))
+   }
+   saveImages('bright_chain', array<obj> { chain, bright_chain })
+   saveImages('bright_multiply', array<obj> { toImage(bright_multiply, w, h), toImage(ideal, w, h) })
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- The combined mode against the chain.  The models are built from the albedo, the diffuse light map (opaque) and the
+-- raw specular light map, read without blending so that its colour is not multiplied by its alpha.  Kd scales the
+-- CHAIN_KD diffuse light map, as for idealMultiply().
+--
+--   additive  albedo x diffuse + specular, as SVG intends and as the combined mode computes
+--   squared   albedo x diffuse + specular x alpha, which is what the chain's arithmetic composite computes
+
+function chainModel(Albedo:array<int>!, Diffuse:array<int>!, Specular:array<int>!, SpecAlpha:array<int>!, Kd:num!,
+   Squared:bool):array<int>
+   local result = array<int>
+   local factor = Kd / CHAIN_KD
+   for i in {0 to #Albedo} do
+      local spec = toLinear(Specular[i])
+      if Squared then spec *= SpecAlpha[math.floor(i / 3)] / 255 end
+      result.push(math.floor(toSRGB((toLinear(Albedo[i]) * toLinear(Diffuse[i]) * factor) + spec) + 0.5))
+   end
+   return result
+end
+
+-- A disc of albedo on a transparent background, so that the alpha of the combined result can be inspected where the
+-- albedo is transparent.
+
+function discBody(Width:num!, Height:num!):str
+   local light = '<feDistantLight azimuth="225" elevation="35"/>'
+   local effects = '<feTurbulence type="fractalNoise" baseFrequency="0.04" numOctaves="3" seed="2" result="height"/>' ..
+      f'<xvg:feLighting in="height" in2="SourceGraphic" surfaceScale="6" diffuseConstant="{CHAIN_KD}" ' ..
+      f'specularConstant="{CHAIN_KS}" specularExponent="40" lighting-color="{CHAIN_LIGHT}">{light}' ..
+      '</xvg:feLighting>'
+   return '<defs><linearGradient id="albedo" x1="0" y1="0" x2="1" y2="1">' ..
+      '<stop offset="0" stop-color="#c8862e"/><stop offset="1" stop-color="#2f6f9a"/></linearGradient>' ..
+      f'{linearFilter(Width, Height, effects)}</defs>' ..
+      f'<circle cx="{Width / 2}" cy="{Height / 2}" r="{Height / 3}" fill="url(#albedo)" filter="url(#fx)"/>'
+end
+
+function measureCombined(Results:table!)
+   local none = MODES[1]
+   local w, h = CHAIN_WIDTH, CHAIN_HEIGHT
+   local albedo = pixels(renderSVG(none, w, h, albedoBody(w, h)))
+   local diffuse = pixels(renderSVG(none, w, h, chainBody(w, h, 'diffuse')))
+   local spec_bmp = renderSVG(none, w, h, chainBody(w, h, 'specular'), nil, BLM_NONE)
+   local specular, spec_alpha = pixels(spec_bmp), alphas(spec_bmp)
+   local chain_bmp = renderSVG(none, w, h, chainBody(w, h, 'chain'))
+   local chain = pixels(chain_bmp)
+   local combined_bmp = renderSVG(none, w, h, chainBody(w, h, 'combined'))
+   local combined = pixels(combined_bmp)
+   local additive = chainModel(albedo, diffuse, specular, spec_alpha, CHAIN_KD)
+
+   Results.combined = {
+      summary = summarise(combined),
+      squared_check = difference(chain, chainModel(albedo, diffuse, specular, spec_alpha, CHAIN_KD, true)),
+      against_chain = difference(combined, chain),
+      against_model = difference(combined, additive),
+      model_against_chain = difference(additive, chain)
+   }
+   saveImages('combined', array<obj> { chain_bmp, combined_bmp, toImage(additive, w, h) })
+
+   -- Over-bright: kd BRIGHT_KD, against the model clamped once on output.
+
+   local bright_chain = renderSVG(none, w, h, chainBody(w, h, 'chain', BRIGHT_KD))
+   local bright_bmp = renderSVG(none, w, h, chainBody(w, h, 'combined', BRIGHT_KD))
+   local bright = pixels(bright_bmp)
+   local bright_model = chainModel(albedo, diffuse, specular, spec_alpha, BRIGHT_KD)
+   Results.combined.bright = summarise(bright)
+   Results.combined.bright_model = summarise(bright_model)
+   Results.combined.bright_chain = summarise(pixels(bright_chain))
+   Results.combined.bright_error = difference(bright, bright_model)
+   saveImages('combined_bright', array<obj> { bright_chain, bright_bmp, toImage(bright_model, w, h) })
+
+   -- Transparent albedo: outside the disc the result's alpha is the specular light's brightest channel.
+
+   local disc = renderSVG(none, w, h, discBody(w, h), nil, BLM_NONE)
+   local disc_alpha = alphas(disc)
+   local outside, lit, peak, sum = 0, 0, 0, 0
+   local cx, cy, r = w / 2, h / 2, (h / 3) + 2
+   for y in {0 to h} do
+      for x in {0 to w} do
+         if ((x - cx) ** 2) + ((y - cy) ** 2) > r * r then
+            local a = disc_alpha[(y * w) + x]
+            outside++
+            sum += a
+            if a > 0 then lit++ end
+            peak = math.max(peak, a)
+         end
+      end
+   end
+   Results.combined.disc = { mean=sum / outside, lit=100 * lit / outside, peak=peak }
+   saveImages('combined_disc', array<obj> { renderSVG(none, w, h, discBody(w, h)) })
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Opt-in: the shadow block under the enhanced features named in xvg:features, in a document that declares the
+-- Kotuku namespace and is drawn through the SVG class's own scene.  It is compared with renders in target scenes,
+-- where the features are set through the API.
+
+OPTIN_FEATURES <const> = 'shadows cavity'
+
+function optinBody(Width:num!, Height:num!, Attrib:str!):str
+   return f'<defs><filter id="fx" filterUnits="userSpaceOnUse" x="0" y="0" width="{Width}" height="{Height}" ' ..
+      'color-interpolation-filters="sRGB">' ..
+      f'<feDiffuseLighting in="SourceGraphic" surfaceScale="20" diffuseConstant="1" lighting-color="white"{Attrib}>' ..
+      '<feDistantLight azimuth="0" elevation="30"/></feDiffuseLighting></filter></defs>' ..
+      f'<g filter="url(#fx)"><rect width="{Width}" height="{Height}" fill="white" fill-opacity="0.2"/>' ..
+      '<rect x="96" y="22" width="20" height="20" fill="white"/>' ..
+      '<rect x="40" y="10" width="2" height="44" fill="white" fill-opacity="0.1"/></g>'
+end
+
+function setFeatures(Features:num!):func
+   return function(Scene:obj)
+      local _, vf = check Scene.mtFindDef('fx')
+      for id in values(vf.children('LightingFX')) do obj.find(id).features = Features end
+   end
+end
+
+function measureOptin(Results:table!)
+   local w, h = 160, 64
+   local svg = obj.new('svg', { statement='<svg xmlns="http://www.w3.org/2000/svg" ' ..
+      f'xmlns:xvg="http://www.kotuku.dev/xmlns/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}">' ..
+      optinBody(w, h, f' xvg:features="{OPTIN_FEATURES}"') .. '</svg>' })
+   local doc = obj.new('bitmap', { width=w, height=h, bitsPerPixel=32, bkgd='0,0,0,255' })
+   doc.acClear()
+   svg.scene.{ pageWidth=w, pageHeight=h, bitmap=doc }
+   check svg.scene.acDraw()
+
+   local body = optinBody(w, h, '')
+   local cases = array<table> {
+      { name='API NONE scene, Features SHADOWS|CAVITY', mode=MODES[1], prepare=setFeatures(LFX_SHADOWS|LFX_CAVITY) },
+      { name='API NONE scene, Features ALL', mode=MODES[1] },
+      { name='API NONE scene, Features NONE', mode=MODES[1], prepare=setFeatures(0) },
+      { name='API SVG2 scene', mode=MODES[0] }
+   }
+
+   local doc_px = pixels(doc)
+   Results.optin = { compliance=svg.scene.compliance, comparisons=array<table> }
+   local renders = array<obj> { doc }
+   for _, case in cases do
+      local bmp = renderSVG(case.mode, w, h, body, case.prepare)
+      renders.push(bmp)
+      local d = difference(doc_px, pixels(bmp))
+      d.name = case.name
+      Results.optin.comparisons.push(d)
+   end
+   svg.free()
+   saveImages('optin', renders)
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Material set (Phase 5 of 2_lighting_materials_and_svg.md; detail in 2_lighting_phase_5_material_terms.md).  Each
+-- term of xvg:feLighting has a reference surface, rendered beside the same surface with the default material.
+-- Filters run in LINEAR_RGB.  The albedo is a flood, so that the height can come from the content's alpha.
+--
+--   brass    Brushed brass: a vertical cylinder with stretched fractal noise for the brush marks, at metalness 0,
+--            0.5 and 1.  The hue of the highlights at metalness 1 under a white light is compared with the albedo's.
+--            A fourth render uses the physically based albedo of brass (follow-up 10) at metalness 1.
+--   ceramic  Glazed ceramic: a dome with a shallow relief, with Fresnel off, and on at f0 = 0.04 with the same ks and
+--            with a larger ks.  The Fresnel render is compared with the Fresnel-off render scaled by f0, which is
+--            what Fresnel reduces to where the surface faces the viewer, and the ratio is measured against slope.
+--   wax      A rounded blob lit from a low elevation, with wrap at 0, 0.25, 0.5 and 1, with and without SHADOWS.  The
+--            fraction of the blob that receives direct light and the brightness of flat ground are measured.
+--   chrome   A smooth hemisphere with the studio matcap at metalness 1 and ks 0, beside the same dome in brass with
+--            the matcap and analytic brass without it (Stage D), and the physically based brass with the matcap.
+--   steel    Brushed steel (follow-up 7): the hemisphere with horizontal brush marks in the height, at anisotropy 0,
+--            0.5 and 1 brushed along X, and at 1 brushed along Y.  The shape of the highlight is the ratio of the
+--            standard deviations in Y and X of its brightest 2% of pixels, which exceeds 1 for a vertical streak.
+--   matcap   The ceramic dome with the softbox matcap, Fresnel off and at f0 = 0.04, with ks 0 and with the Fresnel
+--            highlight.  The reflection that the matcap adds is measured in rings by distance from the dome's centre,
+--            and a smooth dome with a white matcap gives the Fresnel ratio against the Schlick model by slope.
+--   clay     Lit-sphere matcaps (follow-up 4, MatcapMode LIGHT): modelled clay lit analytically, with a clay matcap
+--            with and without shadows, and with a toon matcap.  A flat surface is compared with albedo x kd x the
+--            matcap's centre colour, and the shadows are measured as the pixels that they darken by more than 2
+--            levels against the render without SHADOWS.
+
+MAT_WIDTH <const> = 256
+MAT_HEIGHT <const> = 192
+BRASS <const> = '#b5893a'
+BRASS_PBR <const> = '#f5e4ae' -- Linear reflectance 0.910, 0.778, 0.423
+CERAMIC <const> = '#efe9dc'
+WAX <const> = '#e8c29a'
+
+-- Stops of a profile sampled at Segments + 1 points (17 by default), where Profile(t) gives the opacity at offset t.
+
+function profileStops(Profile:func, Segments:num):str
+   local n = Segments ?? 16
+   local stops = ''
+   for k in {0 into n} do
+      stops ..= f'<stop offset="{k / n}" stop-color="white" stop-opacity="{Profile(k / n)}"/>'
+   end
+   return stops
+end
+
+function domeProfile(T:num):num
+   return math.sqrt(math.max(0, 1 - (T * T)))
+end
+
+-- Body of a material reference: Content supplies the height (its alpha), Relief is an optional primitive whose alpha
+-- is added to it with the weight Depth, and Lighting holds the attributes and light of xvg:feLighting.
+
+function materialBody(Width:num!, Height:num!, Defs:str!, Content:str!, Relief:str, Depth:num, Albedo:str!,
+   Lighting:str!, Light:str!):str
+   local effects = ''
+   local source = 'SourceGraphic'
+   if Relief then
+      effects ..= Relief .. '<feComposite in="SourceGraphic" in2="relief" operator="arithmetic" ' ..
+         f'k2="{1 - Depth}" k3="{Depth}" result="height"/>'
+      source = 'height'
+   end
+   effects ..= f'<feFlood flood-color="{Albedo}" result="albedo"/>' ..
+      f'<xvg:feLighting in="{source}" in2="albedo" {Lighting}>{Light}</xvg:feLighting>'
+   return f'<defs>{Defs}{linearFilter(Width, Height, effects)}</defs><g filter="url(#fx)">{Content}</g>'
+end
+
+function brassBody(Width:num!, Height:num!, Attribs:str!, Colour:str!, Albedo:str):str
+   local stops = profileStops(T => domeProfile((2 * T) - 1))
+   return materialBody(Width, Height,
+      f'<linearGradient id="cyl" x1="0" y1="0" x2="1" y2="0">{stops}</linearGradient>',
+      f'<rect width="{Width}" height="{Height}" fill="url(#cyl)"/>',
+      '<feTurbulence type="fractalNoise" baseFrequency="0.3 0.015" numOctaves="2" seed="7" result="relief"/>', 0.03,
+      Albedo ?? BRASS, f'surfaceScale="40" diffuseConstant="0.9" specularConstant="0.8" specularExponent="60" ' ..
+      f'lighting-color="{Colour}" ambient="#303030" {Attribs}',
+      '<feDistantLight azimuth="225" elevation="40"/>')
+end
+
+CERAMIC_RADIUS <const> = 84
+
+function ceramicBody(Width:num!, Height:num!, Attribs:str!):str
+   return materialBody(Width, Height,
+      '<radialGradient id="dome" gradientUnits="userSpaceOnUse" ' ..
+      f'cx="{Width / 2}" cy="{Height / 2}" r="{CERAMIC_RADIUS}">{profileStops(domeProfile)}</radialGradient>',
+      f'<rect width="{Width}" height="{Height}" fill="url(#dome)"/>',
+      '<feTurbulence type="fractalNoise" baseFrequency="0.05" numOctaves="2" seed="3" result="relief"/>', 0.03,
+      CERAMIC, f'surfaceScale="40" diffuseConstant="0.85" specularExponent="120" ambient="#383838" {Attribs}',
+      '<feDistantLight azimuth="225" elevation="35"/>')
+end
+
+WAX_ELEVATION <const> = 15
+
+WAX_KD <const> = 0.9
+WAX_KS <const> = 0.15
+
+function waxBody(Width:num!, Height:num!, Attribs:str!, Kd:num, Ks:num):str
+   return materialBody(Width, Height,
+      f'<radialGradient id="blob">{profileStops(domeProfile)}</radialGradient>',
+      f'<ellipse cx="{Width * 0.3}" cy="{Height / 2}" rx="56" ry="64" fill="url(#blob)"/>' ..
+      f'<ellipse cx="{Width * 0.72}" cy="{Height / 2}" rx="40" ry="40" fill="url(#blob)"/>',
+      nil, nil, WAX, f'surfaceScale="24" diffuseConstant="{(Kd is nil) ? WAX_KD : Kd}" ' ..
+      f'specularConstant="{(Ks is nil) ? WAX_KS : Ks}" ' ..
+      'specularExponent="8" ' ..
+      f'ambient="#202020" {Attribs}',
+      f'<feDistantLight azimuth="0" elevation="{WAX_ELEVATION}"/>')
+end
+
+-- HSV hue in degrees and saturation of an 8-bit colour.
+
+function hueOf(R:num!, G:num!, B:num!):<num, num>
+   local hi, lo = math.max(R, G, B), math.min(R, G, B)
+   if hi is lo then return 0, 0 end
+   local d = hi - lo
+   local h
+   if hi is R then h = ((G - B) / d) % 6
+   elseif hi is G then h = ((B - R) / d) + 2
+   else h = ((R - G) / d) + 4 end
+   h *= 60
+   if h < 0 then h += 360 end
+   return h, d / hi
+end
+
+function hexColour(Hex:str!):<num, num, num>
+   return tonumber(Hex.sub(1, 3), 16), tonumber(Hex.sub(3, 5), 16), tonumber(Hex.sub(5, 7), 16)
+end
+
+-- Hue and saturation of the brightest Fraction of the pixels that have no clipped channel.
+
+function highlightHue(Pixels:array<int>!, Fraction:num!):table
+   local lumas = array<double>
+   local n = #Pixels / 3
+   for i in {0 to n} do
+      local r, g, b = Pixels[i * 3], Pixels[(i * 3) + 1], Pixels[(i * 3) + 2]
+      if (r < 255) and (g < 255) and (b < 255) then lumas.push((0.2126 * r) + (0.7152 * g) + (0.0722 * b)) end
+   end
+   lumas.sort()
+   local threshold = lumas[math.floor(#lumas * (1 - Fraction))]
+   local hues, sat, count = array<double>, 0, 0
+   for i in {0 to n} do
+      local r, g, b = Pixels[i * 3], Pixels[(i * 3) + 1], Pixels[(i * 3) + 2]
+      if (r < 255) and (g < 255) and (b < 255) and ((0.2126 * r) + (0.7152 * g) + (0.0722 * b) >= threshold) then
+         local h, s = hueOf(r, g, b)
+         hues.push(h)
+         sat += s
+         count++
+      end
+   end
+   return { hues=hues, sat=sat / math.max(count, 1), count=count, luma=threshold }
+end
+
+function measureBrass(Results:table!)
+   local none = MODES[1]
+   local w, h = MAT_WIDTH, MAT_HEIGHT
+   local warm = '#fff0d8'
+   local renders = array<obj>
+   Results.brass = array<table>
+   for _, m in array<double> { 0, 0.5, 1 } do
+      local attrib = (m is 0) ? '' : f'metalness="{m}"'
+      renders.push(renderSVG(none, w, h, brassBody(w, h, attrib, warm)))
+      local white = pixels(renderSVG(none, w, h, brassBody(w, h, attrib, 'white')))
+      local hl = highlightHue(white, 0.02)
+      Results.brass.push({ metalness=m, summary=summarise(pixels(renders[#renders - 1])), highlight=hl })
+   end
+
+   renders.push(renderSVG(none, w, h, brassBody(w, h, 'metalness="1"', warm, BRASS_PBR)))
+   local pbr_white = pixels(renderSVG(none, w, h, brassBody(w, h, 'metalness="1"', 'white', BRASS_PBR)))
+   Results.brass_pbr = { summary=summarise(pixels(renders[#renders - 1])), highlight=highlightHue(pbr_white, 0.02) }
+   saveImages('material_brass', renders)
+
+   local ar, ag, ab = hexColour(BRASS)
+   local albedo_hue, albedo_sat = hueOf(ar, ag, ab)
+   Results.brass_albedo = { hue=albedo_hue, sat=albedo_sat }
+   local worst, sum = 0, 0
+   local hues = Results.brass[2].highlight.hues
+   for _, hue in hues do
+      local d = math.abs(hue - albedo_hue)
+      worst = math.max(worst, d)
+      sum += d
+   end
+   Results.brass_hue = { mean=sum / math.max(#hues, 1), max=worst }
+end
+
+-- The ceramic dome.  The Fresnel term reduces to f0 where the shading normal faces the viewer, so the difference
+-- from the Fresnel-off render with ks x f0 shows how much the term adds on slopes.
+
+CERAMIC_F0 <const> = 0.04
+CERAMIC_KS <const> = 1
+CERAMIC_BRIGHT_KS <const> = 20
+
+function measureCeramic(Results:table!)
+   local none = MODES[1]
+   local w, h = MAT_WIDTH, MAT_HEIGHT
+   local off = renderSVG(none, w, h, ceramicBody(w, h, f'specularConstant="{CERAMIC_KS}"'))
+   local on = renderSVG(none, w, h, ceramicBody(w, h, f'specularConstant="{CERAMIC_KS}" fresnel="{CERAMIC_F0}"'))
+   local bright = renderSVG(none, w, h, ceramicBody(w, h,
+      f'specularConstant="{CERAMIC_BRIGHT_KS}" fresnel="{CERAMIC_F0}"'))
+   local scaled = renderSVG(none, w, h, ceramicBody(w, h, f'specularConstant="{CERAMIC_BRIGHT_KS * CERAMIC_F0}"'))
+   local metal = renderSVG(none, w, h, ceramicBody(w, h,
+      f'specularConstant="{CERAMIC_BRIGHT_KS}" fresnel="{CERAMIC_F0}" metalness="1"'))
+   saveImages('material_ceramic', array<obj> { off, on, bright, scaled })
+   saveImages('material_ceramic_metal', array<obj> { metal })
+
+   local bright_px, scaled_px = pixels(bright), pixels(scaled)
+   Results.ceramic = {
+      off = summarise(pixels(off)), on = summarise(pixels(on)), bright = summarise(bright_px),
+      scaled = summarise(scaled_px), against_scaled = difference(bright_px, scaled_px)
+   }
+
+   -- Where the two renders differ, by distance from the dome's centre
+
+   local cx, cy = w / 2, h / 2
+   Results.ceramic.rings = array<table>
+   for _, ring in array<table> { { 0, 0.5 }, { 0.5, 0.7 }, { 0.7, 0.85 }, { 0.85, 0.95 }, { 0.95, 1.0 } } do
+      local d = 0
+      local peak, count = 0, 0
+      for y in {0 to h} do
+         for x in {0 to w} do
+            local r = math.sqrt(((x - cx) ** 2) + ((y - cy) ** 2)) / CERAMIC_RADIUS
+            if (r >= ring[0]) and (r < ring[1]) then
+               local i = ((y * w) + x) * 3
+               for c in {0 to 3} do
+                  local diff = bright_px[i + c] - scaled_px[i + c]
+                  d += diff
+                  peak = math.max(peak, diff)
+               end
+               count++
+            end
+         end
+      end
+      Results.ceramic.rings.push({ from=ring[0], to=ring[1], mean=d / (count * 3), peak=peak })
+   end
+end
+
+-- Flat ground under the wax light: albedo x (ambient + kd x (sin E + w) / (1 + w)) + ks x (N.H)^8, where N.H is
+-- sin((90 + E) / 2) for a flat surface.
+
+function flatWax(Wrap:num!):num
+   local e = WAX_ELEVATION * math.pi / 180
+   local diffuse = WAX_KD * (math.sin(e) + Wrap) / (1 + Wrap)
+   local spec = WAX_KS * (math.sin((math.pi / 2 + e) / 2) ** 8)
+   return toSRGB((toLinear(232) * (toLinear(0x20) + diffuse)) + spec)
+end
+
+-- The wax blobs.  A pixel of a blob receives direct light if it is brighter than the same pixel lit by the ambient
+-- light alone (diffuse and specular constants of zero).  Flat ground is measured at the bottom-right corner.
+
+function measureWax(Results:table!)
+   local none = MODES[1]
+   local w, h = MAT_WIDTH, MAT_HEIGHT
+   local ambient = pixels(renderSVG(none, w, h, waxBody(w, h, '', 0, 0)))
+   local mask = pixels(renderSVG(none, w, h, '<defs><radialGradient id="blob">' .. profileStops(domeProfile) ..
+      f'</radialGradient></defs><ellipse cx="{w * 0.3}" cy="{h / 2}" rx="56" ry="64" fill="url(#blob)"/>' ..
+      f'<ellipse cx="{w * 0.72}" cy="{h / 2}" rx="40" ry="40" fill="url(#blob)"/>'))
+
+   Results.wax = array<table>
+   for _, shadows in array<any> { true, false } do
+      local renders = array<obj>
+      for _, wrap in array<double> { 0, 0.25, 0.5, 1 } do
+         local attribs = (wrap is 0) ? '' : f'wrap="{wrap}"'
+         if not shadows then attribs ..= ' features="dequantise sharpen cavity detail specular-aa"' end
+         local bmp = renderSVG(none, w, h, waxBody(w, h, attribs))
+         renders.push(bmp)
+         local px = pixels(bmp)
+         local blob, lit = 0, 0
+         for i in {0 to #px / 3} do
+            if mask[i * 3] > 8 then -- Inside a blob (height above about 3%)
+               blob++
+               if px[i * 3] > ambient[i * 3] + 2 then lit++ end
+            end
+         end
+         local ground = mGfx.ReadRGBPixel(bmp, w - 4, h - 4).red
+         Results.wax.push({ wrap=wrap, shadows=shadows, lit=100 * lit / blob, ground=ground,
+            expected=flatWax(wrap),
+            checksum=summarise(px).checksum })
+      end
+      saveImages(shadows ? 'material_wax' : 'material_wax_noshadow', renders)
+   end
+end
+
+-- A smooth hemisphere of radius DOME_RADIUS at the centre of the page.  With the SVG slope gain of 2, a surface scale
+-- of half the radius makes the height equal to the radius.  A matcap shows each change of slope between the gradient's
+-- linear segments as a ring, so the profile has DOME_SEGMENTS of them.
+
+DOME_RADIUS <const> = 84
+DOME_SEGMENTS <const> = 84
+
+function domeBody(Width:num!, Height:num!, Albedo:str!, Attribs:str!):str
+   return materialBody(Width, Height,
+      '<radialGradient id="dome" gradientUnits="userSpaceOnUse" ' ..
+      f'cx="{Width / 2}" cy="{Height / 2}" r="{DOME_RADIUS}">{profileStops(domeProfile, DOME_SEGMENTS)}' ..
+      '</radialGradient>', f'<rect width="{Width}" height="{Height}" fill="url(#dome)"/>', nil, nil, Albedo,
+      f'surfaceScale="{DOME_RADIUS / 2}" {Attribs}', '<feDistantLight azimuth="225" elevation="40"/>')
+end
+
+CHROME <const> = '#e4e4e4'
+
+function measureChrome(Results:table!)
+   local none = MODES[1]
+   local w, h = MAT_WIDTH, MAT_HEIGHT
+   local chrome = renderSVG(none, w, h, domeBody(w, h, CHROME,
+      f'diffuseConstant="0.9" specularConstant="0" metalness="1" ambient="#303030" matcap="{MATCAP_STUDIO}"'))
+   local brass_matcap = renderSVG(none, w, h, domeBody(w, h, BRASS,
+      'diffuseConstant="0.9" specularConstant="0.8" specularExponent="60" metalness="1" ambient="#303030" ' ..
+      f'lighting-color="#fff0d8" matcap="{MATCAP_STUDIO}"'))
+   local brass = renderSVG(none, w, h, domeBody(w, h, BRASS,
+      'diffuseConstant="0.9" specularConstant="0.8" specularExponent="60" metalness="1" ambient="#303030" ' ..
+      'lighting-color="#fff0d8"'))
+   local brass_pbr = renderSVG(none, w, h, domeBody(w, h, BRASS_PBR,
+      'diffuseConstant="0.9" specularConstant="0.8" specularExponent="60" metalness="1" ambient="#303030" ' ..
+      f'lighting-color="#fff0d8" matcap="{MATCAP_STUDIO}"'))
+   saveImages('material_chrome', array<obj> { chrome, brass_matcap, brass, brass_pbr })
+   Results.chrome = { chrome=summarise(pixels(chrome)), brass_matcap=summarise(pixels(brass_matcap)),
+      brass=summarise(pixels(brass)), brass_pbr=summarise(pixels(brass_pbr)) }
+end
+
+-- Brushed steel.  The albedo is steel's reflectance of about 0.56 in linear light, and the relief is fractal noise
+-- with a low frequency along X, which leaves fine grooves running horizontally.
+
+STEEL <const> = '#c4c7c9'
+
+function steelBody(Width:num!, Height:num!, Attribs:str!):str
+   return materialBody(Width, Height,
+      '<radialGradient id="dome" gradientUnits="userSpaceOnUse" ' ..
+      f'cx="{Width / 2}" cy="{Height / 2}" r="{DOME_RADIUS}">{profileStops(domeProfile, DOME_SEGMENTS)}' ..
+      '</radialGradient>', f'<rect width="{Width}" height="{Height}" fill="url(#dome)"/>',
+      '<feTurbulence type="fractalNoise" baseFrequency="0.01 0.4" numOctaves="2" seed="5" result="relief"/>', 0.02,
+      STEEL, f'surfaceScale="{DOME_RADIUS / 2}" diffuseConstant="0.9" specularConstant="0.8" ' ..
+      f'specularExponent="60" metalness="1" ambient="#303030" {Attribs}',
+      '<feDistantLight azimuth="225" elevation="40"/>')
+end
+
+-- Ratio of the standard deviations in Y and X of the brightest Fraction of the pixels, by luma.
+
+function highlightShape(Pixels:array<int>!, Width:num!, Fraction:num!):num
+   local n = #Pixels / 3
+   local lumas = array<double>
+   local function luma(I:num!):num
+      return (0.2126 * Pixels[I * 3]) + (0.7152 * Pixels[(I * 3) + 1]) + (0.0722 * Pixels[(I * 3) + 2])
+   end
+   for i in {0 to n} do lumas.push(luma(i)) end
+   lumas.sort()
+   local threshold = lumas[math.floor(n * (1 - Fraction))]
+   local count, sx, sy, sxx, syy = 0, 0, 0, 0, 0
+   for i in {0 to n} do
+      if luma(i) >= threshold then
+         local x, y = i % Width, math.floor(i / Width)
+         count++
+         sx += x
+         sy += y
+         sxx += x * x
+         syy += y * y
+      end
+   end
+   local vx = (sxx / count) - ((sx / count) ** 2)
+   local vy = (syy / count) - ((sy / count) ** 2)
+   return math.sqrt(vy / math.max(vx, 1e-9))
+end
+
+function measureSteel(Results:table!)
+   local none = MODES[1]
+   local w, h = MAT_WIDTH, MAT_HEIGHT
+   local renders = array<obj>
+   Results.steel = array<table>
+   for _, case in array<table> { { 0, 0 }, { 0.5, 0 }, { 1, 0 }, { 1, 90 } } do
+      local attribs = (case[0] is 0) ? '' : f'anisotropy="{case[0]}" anisotropyAngle="{case[1]}"'
+      local bmp = renderSVG(none, w, h, steelBody(w, h, attribs))
+      renders.push(bmp)
+      local px = pixels(bmp)
+      Results.steel.push({ anisotropy=case[0], angle=case[1], shape=highlightShape(px, w, 0.02),
+         summary=summarise(px) })
+   end
+   saveImages('material_steel', renders)
+end
+
+-- Sets the Matcap of the scene's first LightingFX to a white bitmap, for measuring the reflectance alone.
+
+function whiteMatcap(Scene:obj!)
+   local _, filter = check Scene.mtFindDef('fx')
+   local light = obj.find(filter.children('LightingFX')[0])
+   local bmp = obj.new('bitmap', { width=17, height=17, bitsPerPixel=32, flags=BMF_ALPHA_CHANNEL })
+   local rgb = struct<RGB8> { red=255, green=255, blue=255, alpha=255 }
+   for y in {0 to 17} do
+      for x in {0 to 17} do mGfx.DrawRGBPixel(bmp, x, y, rgb) end
+   end
+   light.matcap = bmp
+end
+
+MATCAP_RINGS <const> = array<table> { { 0, 0.5 }, { 0.5, 0.7 }, { 0.7, 0.85 }, { 0.85, 0.95 }, { 0.95, 1.0 } }
+
+function ringOf(X:num!, Y:num!, W:num!, H:num!, Radius:num!):num
+   local r = math.sqrt(((X - (W / 2)) ** 2) + ((Y - (H / 2)) ** 2)) / Radius
+   for i, ring in MATCAP_RINGS do
+      if (r >= ring[0]) and (r < ring[1]) then return i end
+   end
+   return -1
+end
+
+function measureMatcap(Results:table!)
+   local none = MODES[1]
+   local w, h = MAT_WIDTH, MAT_HEIGHT
+   local base = f'specularConstant="0"'
+   local plain = renderSVG(none, w, h, ceramicBody(w, h, base))
+   local off = renderSVG(none, w, h, ceramicBody(w, h, f'{base} matcap="{MATCAP_SOFTBOX}"'))
+   local on = renderSVG(none, w, h, ceramicBody(w, h, f'{base} fresnel="{CERAMIC_F0}" matcap="{MATCAP_SOFTBOX}"'))
+   local lit = renderSVG(none, w, h, ceramicBody(w, h,
+      f'specularConstant="{CERAMIC_BRIGHT_KS}" fresnel="{CERAMIC_F0}" matcap="{MATCAP_SOFTBOX}"'))
+   local studio = renderSVG(none, w, h, ceramicBody(w, h,
+      f'specularConstant="{CERAMIC_BRIGHT_KS}" fresnel="{CERAMIC_F0}" matcap="{MATCAP_STUDIO}"'))
+   saveImages('material_ceramic_matcap', array<obj> { off, on, lit, studio })
+
+   -- Mean reflection added by the matcap in each ring, in output levels, with Fresnel off and on.
+
+   local plain_px, off_px, on_px = pixels(plain), pixels(off), pixels(on)
+   local rings = array<table>
+   for _, ring in MATCAP_RINGS do rings.push({ from=ring[0], to=ring[1], off=0, on=0, count=0 }) end
+   for y in {0 to h} do
+      for x in {0 to w} do
+         local i = ringOf(x, y, w, h, CERAMIC_RADIUS)
+         if i >= 0 then
+            local k = ((y * w) + x) * 3
+            local r = rings[i]
+            for c in {0 to 3} do
+               r.off += off_px[k + c] - plain_px[k + c]
+               r.on += on_px[k + c] - plain_px[k + c]
+            end
+            r.count++
+         end
+      end
+   end
+   for _, r in rings do
+      r.off /= r.count * 3
+      r.on /= r.count * 3
+   end
+
+   -- The Fresnel ratio by slope on a smooth dome, without SPECULAR_AA so that the matcap and the highlight use the
+   -- same normal.  N.z is the highlight under an overhead light at exponent 1 divided by the white matcap's
+   -- reflection, which cancels the cavity term.  Filters run in LINEAR_RGB, so the levels are linearised.
+
+   local smooth = 'diffuseConstant="0" features="dequantise sharpen cavity detail shadows"'
+   local overhead = '<feDistantLight azimuth="225" elevation="90"/>'
+   local function dome(Attribs:str!, Prepare:func):array<int>
+      local body = materialBody(w, h,
+         '<radialGradient id="dome" gradientUnits="userSpaceOnUse" ' ..
+         f'cx="{w / 2}" cy="{h / 2}" r="{DOME_RADIUS}">{profileStops(domeProfile, DOME_SEGMENTS)}' ..
+         '</radialGradient>',
+         f'<rect width="{w}" height="{h}" fill="url(#dome)"/>', nil, nil, 'white',
+         f'surfaceScale="{DOME_RADIUS / 2}" specularExponent="1" {smooth} {Attribs}', overhead)
+      return pixels(renderSVG(none, w, h, body, Prepare))
+   end
+   local facing = dome('specularConstant="1"')
+   local white_off = dome('specularConstant="0"', whiteMatcap)
+   local white_on = dome(f'specularConstant="0" fresnel="{CERAMIC_F0}"', whiteMatcap)
+   local slopes = array<table>
+   for _, ring in MATCAP_RINGS do
+      slopes.push({ from=ring[0], to=ring[1], ratio=0, model=0, worst=0, count=0 })
+   end
+   for y in {0 to h} do
+      for x in {0 to w} do
+         local i = ringOf(x, y, w, h, DOME_RADIUS)
+         if i >= 0 then
+            local k = ((y * w) + x) * 3
+            local reflection = toLinear(white_off[k])
+            if reflection > 0.05 then
+               local nz = math.min(1, toLinear(facing[k]) / reflection)
+               local ratio = toLinear(white_on[k]) / reflection
+               local model = CERAMIC_F0 + ((1 - CERAMIC_F0) * ((1 - nz) ** 5))
+               local s = slopes[i]
+               s.ratio += ratio
+               s.model += model
+               s.worst = math.max(s.worst, math.abs(ratio - model))
+               s.count++
+            end
+         end
+      end
+   end
+   for _, s in slopes do
+      s.ratio /= math.max(s.count, 1)
+      s.model /= math.max(s.count, 1)
+   end
+
+   Results.matcap = { rings=rings, slopes=slopes, off=summarise(off_px), on=summarise(on_px),
+      lit=summarise(pixels(lit)), studio=summarise(pixels(studio)) }
+end
+
+-- Lit-sphere matcaps, painted here because the repository has no matcap tool yet (follow-up 11).  Shade(nx, ny, nz)
+-- returns the linear light of the sphere for a normal in image axes, and the result is encoded to sRGB.  Pixels
+-- outside the sphere take the colour of its rim, but are never read.  The size is odd, so that a flat surface reads the
+-- centre texel exactly.
+
+LIT_SPHERE <const> = 129
+
+function paintLitSphere(Shade:func!):obj
+   local bmp = obj.new('bitmap', { width=LIT_SPHERE, height=LIT_SPHERE, bitsPerPixel=32, flags=BMF_ALPHA_CHANNEL })
+   local rgb = struct<RGB8> { alpha=255 }
+   local c = (LIT_SPHERE - 1) / 2
+   for y in {0 to LIT_SPHERE} do
+      for x in {0 to LIT_SPHERE} do
+         local nx, ny = (x - c) / c, (y - c) / c
+         local r = math.sqrt((nx * nx) + (ny * ny))
+         if r > 1 then
+            nx /= r
+            ny /= r
+         end
+         local nz = math.sqrt(math.max(0, 1 - (nx * nx) - (ny * ny)))
+         local light = Shade(nx, ny, nz)
+         rgb.{ red=math.floor(toSRGB(light[0]) + 0.5), green=math.floor(toSRGB(light[1]) + 0.5),
+            blue=math.floor(toSRGB(light[2]) + 0.5) }
+         mGfx.DrawRGBPixel(bmp, x, y, rgb)
+      end
+   end
+   return bmp
+end
+
+-- The matcaps' key light is at the upper left, as is the light of the clay scene (azimuth 225).
+
+LIT_KEY <const> = array<double> { -0.55, -0.6, 0.58 }
+
+function keyLambert(NX:num!, NY:num!, NZ:num!):num
+   local l = LIT_KEY
+   local length = math.sqrt((l[0] * l[0]) + (l[1] * l[1]) + (l[2] * l[2]))
+   return ((NX * l[0]) + (NY * l[1]) + (NZ * l[2])) / length
+end
+
+-- Clay: a soft wrapped key light, warm light bounced from below and a cool rim.
+
+function clayShade(NX:num!, NY:num!, NZ:num!):array<double>
+   local key = math.clamp((keyLambert(NX, NY, NZ) + 0.35) / 1.35, 0, 1) ** 1.2
+   local bounce = math.max(0, NY) * 0.12
+   local rim = ((1 - NZ) ** 3) * 0.2
+   return array<double> { 0.035 + (0.86 * key) + bounce + (rim * 0.85), 0.035 + (0.84 * key) + (bounce * 0.85) +
+      (rim * 0.92), 0.035 + (0.8 * key) + (bounce * 0.7) + rim }
+end
+
+-- Toon: three hard bands and a hard rim.
+
+function toonShade(NX:num!, NY:num!, NZ:num!):array<double>
+   local nl = keyLambert(NX, NY, NZ)
+   local level = (nl > 0.75) ? 0.95 : ((nl > 0.3) ? 0.55 : 0.18)
+   if NZ < 0.22 then level += 0.25 end
+   return array<double> { level, level, level * 1.04 }
+end
+
+-- Sets the matcap of the scene's first LightingFX.
+
+function matcapSetter(Bitmap:obj!):func
+   return function(Scene)
+      local _, filter = check Scene.mtFindDef('fx')
+      obj.find(filter.children('LightingFX')[0]).matcap = Bitmap
+   end
+end
+
+CLAY <const> = '#c08a6a'
+CLAY_KD <const> = 0.9
+NO_SHADOWS <const> = 'features="dequantise dequantise-wide sharpen cavity detail specular-aa"'
+
+-- Two modelled lumps with tool marks, lit from the upper left at a low enough elevation to cast shadows on the
+-- ground.  Content holds the lumps; an empty string gives a flat surface.
+
+function clayBody(Width:num!, Height:num!, Attribs:str!, Content:str):str
+   return materialBody(Width, Height,
+      f'<radialGradient id="lump">{profileStops(domeProfile)}</radialGradient>',
+      Content ?? (f'<ellipse cx="{Width * 0.36}" cy="{Height * 0.46}" rx="58" ry="66" fill="url(#lump)"/>' ..
+      f'<ellipse cx="{Width * 0.74}" cy="{Height * 0.58}" rx="38" ry="38" fill="url(#lump)"/>'),
+      '<feTurbulence type="fractalNoise" baseFrequency="0.06" numOctaves="3" seed="11" result="relief"/>', 0.04,
+      CLAY, f'surfaceScale="30" diffuseConstant="{CLAY_KD}" {Attribs}',
+      '<feDistantLight azimuth="225" elevation="30"/>')
+end
+
+function measureClay(Results:table!)
+   local none = MODES[1]
+   local w, h = MAT_WIDTH, MAT_HEIGHT
+   local clay, toon = paintLitSphere(clayShade), paintLitSphere(toonShade)
+   local matte = 'specularConstant="0.15" specularExponent="12" ambient="#181818"'
+   local analytic = renderSVG(none, w, h, clayBody(w, h, matte))
+   local lit = renderSVG(none, w, h, clayBody(w, h, f'{matte} matcapMode="light"'), matcapSetter(clay))
+   local open = renderSVG(none, w, h, clayBody(w, h, f'{matte} matcapMode="light" {NO_SHADOWS}'),
+      matcapSetter(clay))
+   local cel = renderSVG(none, w, h, clayBody(w, h,
+      'specularConstant="0.6" specularExponent="80" matcapMode="light"'), matcapSetter(toon))
+   saveImages('material_clay', array<obj> { analytic, lit, open, cel })
+   saveImages('material_clay_matcaps', array<obj> { clay, toon })
+   saveImages('matcap_clay', array<obj> { clay }) -- Copied to examples/data/ for lit_matcapmode.svg
+   saveImages('matcap_toon', array<obj> { toon })
+
+   -- A flat surface without ambient or specular light gives albedo x kd x the centre texel, in linear light.
+
+   local flat = pixels(renderSVG(none, w, h, materialBody(w, h, '', '', nil, nil, CLAY,
+      f'diffuseConstant="{CLAY_KD}" specularConstant="0" matcapMode="light"',
+      '<feDistantLight azimuth="225" elevation="30"/>'), matcapSetter(clay)))
+   local centre = mGfx.ReadRGBPixel(clay, (LIT_SPHERE - 1) / 2, (LIT_SPHERE - 1) / 2)
+   local texel = array<int> { centre.red, centre.green, centre.blue }
+   local albedo = array<int> { 0xc0, 0x8a, 0x6a }
+   local k = (((h / 2) * w) + (w / 2)) * 3
+   local flat_result = array<table>
+   for c in {0 to 3} do
+      local expected = toSRGB(toLinear(albedo[c]) * CLAY_KD * toLinear(texel[c]))
+      flat_result.push({ got=flat[k + c], expected=expected })
+   end
+
+   -- Pixels darkened by the shadows, and their mean loss in levels.
+
+   local lit_px, open_px = pixels(lit), pixels(open)
+   local shadowed, loss = 0, 0
+   for i in {0 to #lit_px / 3} do
+      local drop = 0
+      for c in {0 to 3} do drop = math.max(drop, open_px[(i * 3) + c] - lit_px[(i * 3) + c]) end
+      if drop > 2 then
+         shadowed++
+         loss += drop
+      end
+   end
+
+   Results.clay = { analytic=summarise(pixels(analytic)), lit=summarise(lit_px), open=summarise(open_px),
+      toon=summarise(pixels(cel)), flat=flat_result, shadowed=100 * shadowed / (w * h),
+      loss=(shadowed > 0) ? loss / shadowed : 0 }
+end
+
+function printMaterial(Results:table!)
+   print('')
+   print(string.format('Brushed brass (%s, white light for hue; images use #fff0d8)', BRASS))
+   print(string.format('  albedo hue %.2f, saturation %.3f', Results.brass_albedo.hue, Results.brass_albedo.sat))
+   for _, b in Results.brass do
+      print(string.format('  metalness %.1f   mean RGB %.2f %.2f %.2f   relief %.2f   clipped %.2f%%   ' ..
+         'highlight (top 2%%) saturation %.3f   checksum %d', b.metalness, b.summary.r, b.summary.g, b.summary.b,
+         b.summary.relief, b.summary.any, b.highlight.sat, b.summary.checksum))
+   end
+   print(string.format('  metalness 1 highlight hue against albedo: mean %.2f, max %.2f degrees over %d pixels',
+      Results.brass_hue.mean, Results.brass_hue.max, #Results.brass[2].highlight.hues))
+   local pbr = Results.brass_pbr
+   print(string.format('  physically based %s at metalness 1   mean RGB %.2f %.2f %.2f   relief %.2f   ' ..
+      'clipped %.2f%%   highlight (top 2%%) saturation %.3f   checksum %d', BRASS_PBR, pbr.summary.r, pbr.summary.g,
+      pbr.summary.b, pbr.summary.relief, pbr.summary.any, pbr.highlight.sat, pbr.summary.checksum))
+
+   local c = Results.ceramic
+   print('')
+   print(string.format('Glazed ceramic (%s, exponent 120, f0 %.2f)', CERAMIC, CERAMIC_F0))
+   for _, case in array<table> {
+      { f'fresnel off, ks {CERAMIC_KS}', c.off }, { f'fresnel on,  ks {CERAMIC_KS}', c.on },
+      { f'fresnel on,  ks {CERAMIC_BRIGHT_KS}', c.bright },
+      { f'fresnel off, ks {CERAMIC_BRIGHT_KS * CERAMIC_F0}', c.scaled }
+   } do
+      local s = case[1]
+      print(string.format('  %-22s mean RGB %.2f %.2f %.2f   relief %.2f   clipped %.2f%%   checksum %d', case[0],
+         s.r, s.g, s.b, s.relief, s.any, s.checksum))
+   end
+   print(string.format('  fresnel on (ks %d) against off (ks %.1f): mean %.3f, max %d, >2 levels %.2f%%',
+      CERAMIC_BRIGHT_KS, CERAMIC_BRIGHT_KS * CERAMIC_F0, c.against_scaled.mean, c.against_scaled.max,
+      c.against_scaled.over2))
+   for _, r in c.rings do
+      print(string.format('    radius %.2f - %.2f: mean %+.3f, peak %d levels', r.from, r.to, r.mean, r.peak))
+   end
+
+   if Results.chrome then
+      print('')
+      print(string.format('Chrome and brass domes (studio matcap, metalness 1)'))
+      for _, case in array<table> { { 'chrome, ks 0', Results.chrome.chrome },
+         { 'brass with matcap', Results.chrome.brass_matcap }, { 'brass, analytic', Results.chrome.brass },
+         { f'{BRASS_PBR} with matcap', Results.chrome.brass_pbr } } do
+         local s = case[1]
+         print(string.format('  %-20s mean RGB %.2f %.2f %.2f   saturation %.3f   relief %.2f   clipped %.2f%%   ' ..
+            'checksum %d', case[0], s.r, s.g, s.b, s.sat, s.relief, s.any, s.checksum))
+      end
+   end
+
+   if Results.steel then
+      print('')
+      print(string.format('Brushed steel dome (%s, metalness 1, exponent 60; shape = sd(y) / sd(x) of the top 2%%)',
+         STEEL))
+      for _, r in Results.steel do
+         print(string.format('  anisotropy %.1f  angle %3d   shape %.2f   mean RGB %.2f %.2f %.2f   relief %.2f   ' ..
+            'clipped %.2f%%   checksum %d', r.anisotropy, r.angle, r.shape, r.summary.r, r.summary.g, r.summary.b,
+            r.summary.relief, r.summary.any, r.summary.checksum))
+      end
+   end
+
+   if Results.clay then
+      local cl = Results.clay
+      print('')
+      print(string.format('Clay (%s, kd %.1f) with lit-sphere matcaps (MatcapMode LIGHT)', CLAY, CLAY_KD))
+      for _, case in array<table> { { 'analytic', cl.analytic }, { 'clay matcap', cl.lit },
+         { 'clay, no shadows', cl.open }, { 'toon matcap', cl.toon } } do
+         local s = case[1]
+         print(string.format('  %-18s mean RGB %.2f %.2f %.2f   relief %.2f   clipped %.2f%%   checksum %d', case[0],
+            s.r, s.g, s.b, s.relief, s.any, s.checksum))
+      end
+      local f = cl.flat
+      print(string.format('  flat surface RGB %d %d %d   expected %.2f %.2f %.2f', f[0].got, f[1].got, f[2].got,
+         f[0].expected, f[1].expected, f[2].expected))
+      print(string.format('  shadows darken %.2f%% of the pixels by a mean of %.1f levels', cl.shadowed, cl.loss))
+   end
+
+   if Results.matcap then
+      local mc = Results.matcap
+      print('')
+      print(string.format('Ceramic with the softbox matcap (ks 0; f0 %.2f)', CERAMIC_F0))
+      for _, case in array<table> { { 'fresnel off', mc.off }, { 'fresnel on', mc.on },
+         { f'fresnel on, ks {CERAMIC_BRIGHT_KS}', mc.lit }, { 'studio, ks 20', mc.studio } } do
+         local s = case[1]
+         print(string.format('  %-18s mean RGB %.2f %.2f %.2f   relief %.2f   clipped %.2f%%   checksum %d', case[0],
+            s.r, s.g, s.b, s.relief, s.any, s.checksum))
+      end
+      print('  reflection added by the matcap (mean levels), by distance from the centre')
+      for _, r in mc.rings do
+         print(string.format('    radius %.2f - %.2f: fresnel off %+7.2f   on %+7.2f   on/off %.3f', r.from, r.to,
+            r.off, r.on, (r.off > 0) ? r.on / r.off : 0))
+      end
+      print('  white matcap on a smooth dome: Fresnel ratio (linear) against f0 + (1 - f0)(1 - N.z)^5')
+      for _, r in mc.slopes do
+         print(string.format('    radius %.2f - %.2f: ratio %.4f   model %.4f   worst %.4f   (%d pixels)', r.from,
+            r.to, r.ratio, r.model, r.worst, r.count))
+      end
+   end
+
+   print('')
+   print(string.format('Wax (%s, light elevation %d; lit = blob pixels brighter than ambient alone)', WAX,
+      WAX_ELEVATION))
+   for _, r in Results.wax do
+      print(string.format('  wrap %.2f  shadows %-5s  lit %6.2f%%   flat ground %3d (expected %.1f)   checksum %d',
+         r.wrap, tostring(r.shadows), r.lit, r.ground, r.expected, r.checksum))
+   end
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Draw cost of each stage of the chain at 1024x768.  Scenes are drawn in turn, BENCH_ROUNDS times each, and the best
+-- and median times are kept.  The noise stage is common to every other stage, so the time less the noise is the cost
+-- of the rest of the stage.
+
+function benchChain(Results:table!)
+   local w, h = 1024, 768
+   local stages = array<str> { 'noise', 'inputs', 'diffuse', 'specular', 'multiply', 'chain', 'combined',
+      'combined_noshadow', 'combined_metal', 'combined_fresnel', 'combined_wrap', 'combined_material',
+      'combined_matcap', 'combined_aniso', 'combined_litsphere' }
+   local scenes, times = {}, {}
+   for _, stage in stages do
+      local scene = obj.new('VectorScene', { pageWidth=w, pageHeight=h, compliance=VSC_NONE })
+      scene.new('VectorViewport', { x=0, y=0, width='100%', height='100%', colourSpace=VCS_SRGB })
+      obj.new('svg', { target=scene, statement=f'<svg xmlns="http://www.w3.org/2000/svg" {KOTUKU_NS} width="{w}" ' ..
+         f'height="{h}" viewBox="0 0 {w} {h}">{chainBody(w, h, stage)}</svg>' })
+      scene.bitmap = obj.new('bitmap', { width=w, height=h, bitsPerPixel=32, bkgd='0,0,0,255' })
+      check scene.acDraw() -- Warm-up
+      scenes[stage] = scene
+      times[stage] = array<double>
+   end
+
+   for round in {0 to BENCH_ROUNDS} do
+      for _, stage in stages do
+         local started = mSys.PreciseTime()
+         check scenes[stage].acDraw()
+         times[stage].push((mSys.PreciseTime() - started) / 1000)
+      end
+   end
+
+   Results.bench = array<table>
+   for _, stage in stages do
+      local t = times[stage]
+      t.sort()
+      Results.bench.push({ stage=stage, best=t[0], median=t[math.floor(#t / 2)] })
+      scenes[stage].free()
+   end
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+function fmt(Value:num):str
+   if Value is nil then return '-' end
+   return string.format('%.3f', Value)
+end
+
+function printDetail(Results:table!)
+   print('')
+   print('Band response (fraction of ideal slope kept; input = rendered amplitude / nominal)')
+   print(string.format('  %-20s %8s %8s %8s', 'band', 'input', 'svg2', 'none'))
+   for _, r in Results.bands do
+      print(string.format('  %-20s %8s %8s %8s', r.key, fmt(r.input), fmt(r.svg2), fmt(r.none)))
+   end
+
+   print('')
+   print('Ramp terracing (standard deviation of the light, and its range, in levels)')
+   for _, r in Results.ramps do
+      print(string.format('  %-20s svg2 %7s (%d)   none %7s (%d)', r.key, fmt(r.svg2), r.svg2_range, fmt(r.none),
+         r.none_range))
+   end
+
+   print('')
+   print('Flat surface (levels)')
+   for _, r in Results.flats do
+      print(string.format('  %-20s svg2 %4d   none %4d', r.key, r.svg2, r.none))
+   end
+
+   print('')
+   print('Shadow (shaded / open ground, and length in pixels)')
+   for _, r in Results.shadows do
+      print(string.format('  expected length %.1f   svg2 %s (%d)   none %s (%d)', r.expected, fmt(r.svg2),
+         r.svg2_length, fmt(r.none), r.none_length))
+   end
+
+   print('')
+   print('Block edge halos (levels 1-3 px inside the shaded / lit edge, against the flat interior)')
+   for _, r in Results.shadows do
+      for _, mode in MODES do
+         local shaded, lit = r[mode.name .. '_shaded_edge'], r[mode.name .. '_lit_edge']
+         print(string.format('  %-5s shaded %d / %d / %d   lit %d / %d / %d   interior %d', mode.name,
+            shaded[0], shaded[1], shaded[2], lit[0], lit[1], lit[2], r[mode.name .. '_interior']))
+      end
+   end
+
+   print('')
+   print('Grooves lit from overhead (groove centre / plate)')
+   for _, r in Results.grooves do
+      print(string.format('  %-20s svg2 %s   none %s', r.key, fmt(r.svg2), fmt(r.none)))
+   end
+
+   print('')
+   print('Specular sparkle (mean high-frequency level, isolated speckles) and brightness (mean, peak)')
+   for _, r in Results.speculars do
+      for _, mode in MODES do
+         local s = r[mode.name]
+         print(string.format('  %-20s %-5s hf %7s   speckles %5d   mean %7s   peak %3d', r.key, mode.name, fmt(s.hf),
+            s.speckles, fmt(s.mean), s.peak))
+      end
+   end
+
+   print('')
+   print('Difference between modes, and mean brightness of each mode (channel levels)')
+   for _, r in Results.diffs do
+      print(string.format('  %-20s max %4d   mean %s   brightness svg2 %7.2f   none %7.2f   darker %5.2f%%', r.key,
+         r.max, fmt(r.mean), r.svg2, r.none, r.darker))
+   end
+end
+
+function printMaterials(Results:table!)
+   print('')
+   print('Dark gradients in LINEAR_RGB (centre row: distinct levels, largest neighbour step, brightest level)')
+   for _, r in Results.dark do
+      local line = string.format('  %-14s', r.key)
+      for _, mode in MODES do
+         local s = r[mode.name]
+         line ..= string.format('   %s %3d levels, step %2d, peak %3d', mode.name, s.levels, s.step, s.peak)
+         if s.width then line ..= string.format(', penumbra %d px', s.width) end
+      end
+      if r.ideal then
+         line ..= string.format('   ideal %3d levels, step %2d, peak %3d', r.ideal.levels, r.ideal.step, r.ideal_peak)
+      end
+      print(line)
+   end
+
+   local c = Results.chain
+   print('')
+   print(string.format('Chain reference (NONE, %dx%d, kd %.1f, ks %.1f, light %s)', CHAIN_WIDTH, CHAIN_HEIGHT,
+      CHAIN_KD, CHAIN_KS, CHAIN_LIGHT))
+   print(string.format('  mean RGB %.2f %.2f %.2f   saturation %.3f   relief %.2f   clipped any %.2f%% all %.2f%%',
+      c.r, c.g, c.b, c.sat, c.relief, c.any, c.all))
+   print(string.format('  checksum %d', c.checksum))
+
+   local b = Results.bright
+   print('')
+   print(string.format('Over-bright (diffuse constant %d)', BRIGHT_KD))
+   print(string.format('  diffuse light map clipped: any channel %.2f%%, all channels %.2f%%', b.light.any,
+      b.light.all))
+   print(string.format('  model check at kd %.1f: mean %.3f, max %d, >4 levels %.2f%%', CHAIN_KD, b.model.mean,
+      b.model.max, b.model.over))
+   for _, case in array<table> { { 'chain', b.multiply }, { 'ideal', b.ideal } } do
+      local m = case[1]
+      print(string.format('  diffuse x albedo %5s: mean RGB %.2f %.2f %.2f, saturation %.3f, relief %.2f, ' ..
+         'clipped any %.2f%%', case[0], m.r, m.g, m.b, m.sat, m.relief, m.any))
+   end
+   print(string.format('  chain against ideal: mean %.2f, max %d, >4 levels %.2f%%', b.error.mean,
+      b.error.max, b.error.over))
+   print(string.format('  full chain: mean RGB %.2f %.2f %.2f, saturation %.3f, relief %.2f, clipped any %.2f%% ' ..
+      'all %.2f%%', b.chain.r, b.chain.g, b.chain.b, b.chain.sat, b.chain.relief, b.chain.any, b.chain.all))
+
+   print('')
+   print(string.format('Opt-in document (xvg:features="%s", own scene compliance %s)', OPTIN_FEATURES,
+      (Results.optin.compliance is VSC_NONE) ? 'NONE' : tostring(Results.optin.compliance)))
+   for _, d in Results.optin.comparisons do
+      print(string.format('  against %-42s max %3d   mean %7.3f   >4 levels %6.2f%%', d.name, d.max, d.mean, d.over))
+   end
+
+   local cm = Results.combined
+   print('')
+   print(string.format('Combined mode (xvg:feLighting, same parameters as the chain)'))
+   print(string.format('  mean RGB %.2f %.2f %.2f   saturation %.3f   relief %.2f   clipped any %.2f%%   checksum %d',
+      cm.summary.r, cm.summary.g, cm.summary.b, cm.summary.sat, cm.summary.relief, cm.summary.any,
+      cm.summary.checksum))
+   for _, case in array<table> {
+      { 'chain against its squared model', cm.squared_check },
+      { 'additive model against chain', cm.model_against_chain },
+      { 'combined against chain', cm.against_chain },
+      { 'combined against additive model', cm.against_model }
+   } do
+      local d = case[1]
+      print(string.format('  %-34s mean %6.3f   max %3d   >2 levels %6.2f%%   >4 levels %6.2f%%', case[0], d.mean,
+         d.max, d.over2, d.over))
+   end
+   print(string.format('  over-bright (kd %d): combined mean RGB %.2f %.2f %.2f, saturation %.3f, relief %.2f, ' ..
+      'clipped any %.2f%%', BRIGHT_KD, cm.bright.r, cm.bright.g, cm.bright.b, cm.bright.sat, cm.bright.relief,
+      cm.bright.any))
+   print(string.format('                      model    mean RGB %.2f %.2f %.2f, saturation %.3f, relief %.2f, ' ..
+      'clipped any %.2f%%', cm.bright_model.r, cm.bright_model.g, cm.bright_model.b, cm.bright_model.sat,
+      cm.bright_model.relief, cm.bright_model.any))
+   print(string.format('                      chain    mean RGB %.2f %.2f %.2f, saturation %.3f, relief %.2f, ' ..
+      'clipped any %.2f%%', cm.bright_chain.r, cm.bright_chain.g, cm.bright_chain.b, cm.bright_chain.sat,
+      cm.bright_chain.relief, cm.bright_chain.any))
+   print(string.format('                      combined against model: mean %.3f, max %d, >2 levels %.2f%%',
+      cm.bright_error.mean, cm.bright_error.max, cm.bright_error.over2))
+   print(string.format('  transparent albedo: alpha outside the disc mean %.2f, peak %d, non-zero on %.2f%% of pixels',
+      cm.disc.mean, cm.disc.peak, cm.disc.lit))
+
+   if Results.bench then
+      print('')
+      print(string.format('Chain cost at 1024x768 over %d rounds (ms, best / median)', BENCH_ROUNDS))
+      local noise = Results.bench[0]
+      for _, t in Results.bench do
+         print(string.format('  %-18s %8.2f / %8.2f   less noise %8.2f / %8.2f', t.stage, t.best, t.median,
+            t.best - noise.best, t.median - noise.median))
+      end
+   end
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Matched byte and float surfaces. A low-frequency octave gives a broad relief with slopes near or below one
+-- alpha level per pixel. The second source is an alpha step blurred into a gradual slope.
+
+function heightBody(Width:num!, Height:num!, Case:str!, UseFloat:bool!):str
+   local mode = UseFloat ? ' xvg:outputMode="height"' : ''
+   local source = Case is 'edge' ? 'SourceAlpha' : 'noise'
+   local effects = ''
+   if Case != 'edge' then
+      effects = '<feTurbulence type="fractalNoise" baseFrequency=".004 .005" seed="7" ' ..
+         f'result="noise"{mode}/>'
+   end
+   if Case != 'direct' then
+      local radius = Case is 'edge' ? '0 19.25' : '3.25 2.75'
+      effects ..= f'<feGaussianBlur in="{source}" stdDeviation="{radius}" result="blurred"{mode}/>'
+      source = 'blurred'
+   end
+   effects ..= f'<xvg:feLighting in="{source}" surfaceScale="45" metalness="1" specularConstant="0" ' ..
+      f'features="none" matcap="{MATCAP_STUDIO}"><feDistantLight azimuth="225" elevation="35"/>' ..
+      '</xvg:feLighting>'
+
+   local region = f'x="0" y="0" width="{Width}" height="{Height}"'
+   local shapes = f'<rect width="{Width}" height="{Height}" fill="white"/>'
+   if Case is 'edge' then
+      shapes = f'<rect y="{Height / 2}" width="{Width}" height="{Height / 2}" fill="white" fill-opacity=".75"/>'
+   end
+   return f'<defs>{lightingFilter(region, effects)}</defs><g filter="url(#fx)">{shapes}</g>'
+end
+
+function measureHeightImages()
+   local w, h = 512, 320
+   local none = MODES[1]
+   for _, name in array<str> { 'direct', 'blurred', 'edge' } do
+      local byte <close> = renderSVG(none, w, h, heightBody(w, h, name, false))
+      local height <close> = renderSVG(none, w, h, heightBody(w, h, name, true))
+      saveImages('height_' .. name, array<obj> { byte, height })
+      local byte_result = summarise(pixels(byte))
+      local height_result = summarise(pixels(height))
+      assert((byte_result.checksum != height_result.checksum) and (height_result.relief > 0), f'{name} lacks relief')
+      print(f'Height {name}: byte checksum {byte_result.checksum}, float checksum {height_result.checksum}')
+   end
+end
+
+-- Build all scenes before timing. Rotate the starting scene each round so neither representation always runs first.
+
+function benchHeights()
+   local w, h = 1024, 768
+   local stages = array<table>
+   for _, name in array<str> { 'direct', 'blurred', 'edge' } do
+      for _, use_float in array<any> { false, true } do
+         local scene = obj.new('VectorScene', { pageWidth=w, pageHeight=h, compliance=VSC_NONE })
+         scene.new('VectorViewport', { x=0, y=0, width='100%', height='100%', colourSpace=VCS_SRGB })
+         obj.new('svg', { target=scene, statement=f'<svg xmlns="http://www.w3.org/2000/svg" {KOTUKU_NS} ' ..
+            f'width="{w}" height="{h}">{heightBody(w, h, name, use_float)}</svg>' })
+         scene.bitmap = obj.new('bitmap', { width=w, height=h, bitsPerPixel=32, bkgd='0,0,0,255' })
+         stages.push({ scene=scene, name=name .. (use_float ? '/float' : '/byte'), times=array<double> })
+      end
+   end
+   for round in {0 into BENCH_ROUNDS} do
+      for offset in {0 to #stages} do
+         local stage = stages[(round + offset) % #stages]
+         local started = mSys.PreciseTime()
+         check stage.scene.acDraw()
+         local elapsed = (mSys.PreciseTime() - started) / 1000
+         if round is 0 then stage.first = elapsed
+         else stage.times.push(elapsed) end
+      end
+   end
+   print('Height benchmark at 1024 x 768 (ms)')
+   for _, stage in stages do
+      stage.times.sort()
+      print(string.format('  %-14s first %7.2f  repeated median %7.2f', stage.name, stage.first,
+         stage.times[math.floor(#stage.times / 2)]))
+      stage.scene.free()
+   end
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Multiple lights.  The chain's noise and albedo are lit by xvg:feLighting with a warm key light, a cool fill or
+-- both.  The fill is a point light low over the bottom-right corner with a range, so it fades out across the image.
+
+LIGHTS_KEY <const> = '<feDistantLight azimuth="225" elevation="35"/>'
+LIGHTS_SECOND <const> = '<feDistantLight azimuth="45" elevation="50" xvg:colour="#99bbff" xvg:intensity="0.6"/>'
+LIGHTS_NO_SHADOWS <const> = 'dequantise sharpen cavity detail specular-aa' -- Every feature except shadows
+
+function lightsFill(Width:num!, Height:num!):str
+   return f'<fePointLight x="{Width * 0.8}" y="{Height * 0.8}" z="{Height * 0.25}" xvg:colour="#6699ff" ' ..
+      f'xvg:intensity="0.9" xvg:range="{Width * 0.6}"/>'
+end
+
+function lightsBody(Width:num!, Height:num!, Lights:str!, Features:str):str
+   local features = Features ? f' features="{Features}"' : ''
+   local effects = '<feTurbulence type="fractalNoise" baseFrequency="0.04" numOctaves="3" seed="2" result="height"/>' ..
+      f'<xvg:feLighting in="height" in2="SourceGraphic" surfaceScale="6" diffuseConstant="{CHAIN_KD}" ' ..
+      f'specularConstant="{CHAIN_KS}" specularExponent="40" lighting-color="{CHAIN_LIGHT}"{features}>{Lights}' ..
+      '</xvg:feLighting>'
+   return '<defs><linearGradient id="albedo" x1="0" y1="0" x2="1" y2="1">' ..
+      '<stop offset="0" stop-color="#c8862e"/><stop offset="1" stop-color="#2f6f9a"/></linearGradient>' ..
+      f'{linearFilter(Width, Height, effects)}</defs>' ..
+      f'<rect width="{Width}" height="{Height}" fill="url(#albedo)" filter="url(#fx)"/>'
+end
+
+-- The reference: key alone, fill alone and both.  The fill alone has no light beyond its range, so the far corner
+-- holds the ambient level of zero.
+
+function measureLights()
+   local none = MODES[1]
+   local w, h = CHAIN_WIDTH, CHAIN_HEIGHT
+   local key = renderSVG(none, w, h, lightsBody(w, h, LIGHTS_KEY))
+   local fill = renderSVG(none, w, h, lightsBody(w, h, lightsFill(w, h)))
+   local both = renderSVG(none, w, h, lightsBody(w, h, LIGHTS_KEY .. lightsFill(w, h)))
+   saveImages('lights_reference', array<obj> { key, fill, both })
+
+   print('')
+   print(string.format('Multiple lights (NONE, %dx%d, warm key light and cool ranged fill, range %d)', w, h, w * 0.6))
+   for _, case in array<table> { { 'key', key }, { 'fill', fill }, { 'key + fill', both } } do
+      local s = summarise(pixels(case[1]))
+      print(string.format('  %-10s mean RGB %6.2f %6.2f %6.2f   saturation %.3f   relief %.2f   clipped %.2f%%   ' ..
+         'checksum %d', case[0], s.r, s.g, s.b, s.sat, s.relief, s.any, s.checksum))
+   end
+   local corner = mGfx.ReadRGBPixel(fill, 2, 2)
+   print(string.format('  fill beyond its range (top-left corner): %d %d %d', corner.red, corner.green, corner.blue))
+end
+
+-- Cost of a second light at 1024x768.  Every scene is built and drawn once before timing, and the starting scene
+-- rotates each round.  The cost of the first light is T1 - Tinputs and the added cost of the second is T2 - T1, both
+-- taken within a round; the medians of the deltas are compared.  The inputs stage also runs an arithmetic composite
+-- that the lighting stages do not, so the first light is also measured from the noise alone (T1 - Tnoise).
+
+function benchLights()
+   local w, h = 1024, 768
+   local second_ranged = f'<fePointLight x="{w * 0.8}" y="{h * 0.8}" z="{h * 0.25}" xvg:colour="#6699ff" ' ..
+      f'xvg:range="{w * 0.6}" xvg:shadows="false"/>'
+   local bodies = {
+      noise   = chainBody(w, h, 'noise'),
+      inputs  = chainBody(w, h, 'inputs'),
+      one     = lightsBody(w, h, LIGHTS_KEY, LIGHTS_NO_SHADOWS),
+      two     = lightsBody(w, h, LIGHTS_KEY .. LIGHTS_SECOND, LIGHTS_NO_SHADOWS),
+      ranged  = lightsBody(w, h, LIGHTS_KEY .. second_ranged, LIGHTS_NO_SHADOWS),
+      one_shadowed = lightsBody(w, h, LIGHTS_KEY, 'all'),
+      two_shadowed = lightsBody(w, h, LIGHTS_KEY .. LIGHTS_SECOND, 'all')
+   }
+   local names = array<str> { 'noise', 'inputs', 'one', 'two', 'ranged', 'one_shadowed', 'two_shadowed' }
+   local scenes, times = {}, {}
+   for _, name in names do
+      local scene = obj.new('VectorScene', { pageWidth=w, pageHeight=h, compliance=VSC_NONE })
+      scene.new('VectorViewport', { x=0, y=0, width='100%', height='100%', colourSpace=VCS_SRGB })
+      obj.new('svg', { target=scene, statement=f'<svg xmlns="http://www.w3.org/2000/svg" {KOTUKU_NS} width="{w}" ' ..
+         f'height="{h}" viewBox="0 0 {w} {h}">{bodies[name]}</svg>' })
+      scene.bitmap = obj.new('bitmap', { width=w, height=h, bitsPerPixel=32, bkgd='0,0,0,255' })
+      check scene.acDraw() -- Warm-up
+      scenes[name] = scene
+      times[name] = array<double>
+   end
+
+   local rounds = array<table>
+   for round in {0 to BENCH_ROUNDS} do
+      local t = {}
+      for offset in {0 to #names} do
+         local name = names[(round + offset) % #names]
+         local started = mSys.PreciseTime()
+         check scenes[name].acDraw()
+         t[name] = (mSys.PreciseTime() - started) / 1000
+         times[name].push(t[name])
+      end
+      rounds.push(t)
+   end
+
+   local function median(Values:array<double>!):num
+      Values.sort()
+      return Values[math.floor(#Values / 2)]
+   end
+
+   print('')
+   print(string.format('Light cost at %dx%d over %d interleaved rounds (ms, best / median)', w, h, BENCH_ROUNDS))
+   for _, name in names do
+      local t = times[name]
+      t.sort()
+      print(string.format('  %-14s %8.2f / %8.2f', name, t[0], t[math.floor(#t / 2)]))
+      scenes[name].free()
+   end
+
+   print('  median deltas within a round (ms)')
+   for _, case in array<table> {
+      { 'second light', 'one', 'two' }, { 'ranged second light', 'one', 'ranged' },
+      { 'shadowed second light', 'one_shadowed', 'two_shadowed' }
+   } do
+      local first, from_noise, added = array<double>, array<double>, array<double>
+      for _, t in rounds do
+         first.push(t[case[1]] - t.inputs)
+         from_noise.push(t[case[1]] - t.noise)
+         added.push(t[case[2]] - t[case[1]])
+      end
+      local f, n, a = median(first), median(from_noise), median(added)
+      print(string.format('    %-22s first light %7.2f   added %7.2f   ratio %5.1f%%   ' ..
+         '(from noise %7.2f, ratio %5.1f%%)', case[0], f, a, 100 * a / f, n, 100 * a / n))
+   end
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Shadows of point lights (Phase 7).  The block is that of measureShadow(): 160 x 64, ground 4 and top 20 in a
+-- surface scale of 20, block columns 96 - 115 and rows 22 - 41.  Light positions are in pixels, in the frame in which
+-- the sample of column X lies at X, so the block's cells span x = 95.5 to 115.5 and y = 21.5 to 41.5.
+
+LOCAL_W <const> = 160
+LOCAL_H <const> = 64
+LOCAL_ROW <const> = 32     -- Centre row of the block
+LOCAL_MIN_LIGHT <const> = 16 -- Unshadowed light below which visibility is not measured
+
+function localLight(X:num!, Y:num!, Z:num!, Shadows:bool!):str
+   local shadows = Shadows ? 'true' : 'false'
+   return f'<fePointLight x="{X}" y="{Y}" z="{Z}" xvg:shadows="{shadows}"/>'
+end
+
+function distantLight(Azimuth:num!, Elevation:num!, Shadows:bool!):str
+   local shadows = Shadows ? 'true' : 'false'
+   return f'<feDistantLight azimuth="{Azimuth}" elevation="{Elevation}" xvg:shadows="{shadows}"/>'
+end
+
+function localBody(Light:str!, Penumbra:num!):str
+   local effect = '<feDiffuseLighting in="SourceGraphic" surfaceScale="20" diffuseConstant="1" ' ..
+      f'lighting-color="white" xvg:features="all" xvg:penumbra="{Penumbra}">{Light}</feDiffuseLighting>'
+   local filter = lightingFilter(f'x="0" y="0" width="{LOCAL_W}" height="{LOCAL_H}"', effect)
+   return f'<defs>{filter}</defs>' ..
+      f'<g filter="url(#fx)"><rect width="{LOCAL_W}" height="{LOCAL_H}" fill="white" fill-opacity="0.2"/>' ..
+      '<rect x="96" y="22" width="20" height="20" fill="white"/></g>'
+end
+
+function reds(Bitmap:obj!):array<int>
+   local result = array<int>
+   for y in {0 to Bitmap.height} do
+      for x in {0 to Bitmap.width} do result.push(mGfx.ReadRGBPixel(Bitmap, x, y).red) end
+   end
+   return result
+end
+
+-- Visibility is the shadowed light divided by the same light without shadows, so that a change in incidence is not
+-- mistaken for shadow.  Pixels with too little unshadowed light are -1.
+
+function visibility(Shadowed:array<int>!, Open:array<int>!):array<double>
+   local result = array<double>
+   for i in {0 to #Shadowed} do
+      result.push((Open[i] >= LOCAL_MIN_LIGHT) ? (Shadowed[i] / Open[i]) : -1)
+   end
+   return result
+end
+
+-- Exact visibility of the block: the segment from the receiver to the light, beyond the receiver's own cell, is
+-- tested against the block's box.  The ground cannot shadow itself when the light is above it.
+
+function blockShadowed(X:num!, Y:num!, H:num!, LX:num!, LY:num!, LZ:num!):bool
+   local dx, dy = LX - X, LY - Y
+   local t0 = 1e30
+   if math.abs(dx) > 0 then t0 = math.min(t0, 0.5 / math.abs(dx)) end
+   if math.abs(dy) > 0 then t0 = math.min(t0, 0.5 / math.abs(dy)) end
+   if t0 >= 1 then return false end
+   local ta, tb = t0, 1
+   for _, slab in array<table> { { X, dx, 95.5, 115.5 }, { Y, dy, 21.5, 41.5 } } do
+      local origin, delta, lo, hi = slab[0], slab[1], slab[2], slab[3]
+      if math.abs(delta) < 1e-12 then
+         if (origin < lo) or (origin > hi) then return false end
+      else
+         local a, b = (lo - origin) / delta, (hi - origin) / delta
+         ta = math.max(ta, math.min(a, b))
+         tb = math.min(tb, math.max(a, b))
+      end
+   end
+   if ta >= tb then return false end
+   local za, zb = H + ((LZ - H) * ta), H + ((LZ - H) * tb)
+   return math.min(za, zb) < 20 - 1e-9
+end
+
+function blockOracle(LX:num!, LY:num!, LZ:num!):array<int>
+   local result = array<int>
+   for y in {0 to LOCAL_H} do
+      for x in {0 to LOCAL_W} do
+         local top = (x >= 96) and (x < 116) and (y >= 22) and (y < 42)
+         result.push(blockShadowed(x, y, top ? 20 : 4, LX, LY, LZ) ? 1 : 0)
+      end
+   end
+   return result
+end
+
+-- Chebyshev distance from pixel I to the nearest pixel whose oracle value differs.
+
+function edgeDistance(Oracle:array<int>!, I:num!):num
+   local x0, y0 = I % LOCAL_W, math.floor(I / LOCAL_W)
+   local v = Oracle[I]
+   for r in {1 to LOCAL_W} do
+      for y in {math.max(0, y0 - r) into math.min(LOCAL_H - 1, y0 + r)} do
+         for x in {math.max(0, x0 - r) into math.min(LOCAL_W - 1, x0 + r)} do
+            if (math.abs(x - x0) is r) or (math.abs(y - y0) is r) then
+               if Oracle[(y * LOCAL_W) + x] != v then return r end
+            end
+         end
+      end
+   end
+   return LOCAL_W
+end
+
+-- Last shadowed and first lit pixel on the centre row left of the block.  Pixels beside the block's wall face away
+-- from the light; Skip(X) is true for those that cannot be measured, which are passed over.
+
+function rowEnd(Shadowed:func, Skip:func):<num, num>
+   local last, lit = -1, -1
+   local start = 95
+   while Skip and (start > 0) and Skip(start) do start -= 1 end
+   for x in {start into 0} do
+      if Shadowed(x) then last = x else
+         lit = x
+         break
+      end
+   end
+   return last, lit
+end
+
+function visImage(Vis:array<double>!):obj
+   local px = array<int>
+   for _, v in Vis do
+      local level = (v < 0) ? 0 : math.floor(math.min(1, v) * 255 + 0.5)
+      px.push((v < 0) ? 96 : level)
+      px.push(level)
+      px.push(level)
+   end
+   return toImage(px, LOCAL_W, LOCAL_H)
+end
+
+function measureLocalBlock()
+   local none = MODES[1]
+   print('')
+   print('Point light shadows of the block (hard, centre row 32, shadow left of x = 96)')
+   local images = array<obj>
+   for _, case in array<table> { { 144, 52, 24 }, { 192, 52, 48 }, { 144, 16, -1 } } do
+      local lx, lz, length = case[0], case[1], case[2]
+      local shadowed = reds(renderSVG(none, LOCAL_W, LOCAL_H, localBody(localLight(lx, LOCAL_ROW, lz, true), 0)))
+      local open_bmp = renderSVG(none, LOCAL_W, LOCAL_H, localBody(localLight(lx, LOCAL_ROW, lz, false), 0))
+      local vis = visibility(shadowed, reds(open_bmp))
+      local oracle = blockOracle(lx, LOCAL_ROW, lz)
+
+      local last, lit = rowEnd(X => vis[(LOCAL_ROW * LOCAL_W) + X] < 0.5, X => vis[(LOCAL_ROW * LOCAL_W) + X] < 0)
+      local o_last, o_lit = rowEnd(X => oracle[(LOCAL_ROW * LOCAL_W) + X] is 1)
+
+      local mismatches, far, worst, unmeasured = 0, 0, 0, 0
+      for i in {0 to #vis} do
+         if vis[i] < 0 then
+            unmeasured++
+            continue
+         end
+         if ((vis[i] < 0.5) ? 1 : 0) != oracle[i] then
+            mismatches++
+            local d = edgeDistance(oracle, i)
+            if d > 1 then far++ end
+            worst = math.max(worst, d)
+         end
+      end
+
+      local expected = 'the left boundary'
+      local pass
+      if length >= 0 then
+         local geometric = 95.5 - length
+         local first_dark = math.ceil(geometric)
+         expected = string.format('%d / %d (geometric end %.1f)', first_dark, first_dark - 1, geometric)
+         pass = (math.abs(last - first_dark) <= 1) and (math.abs(lit - (first_dark - 1)) <= 1)
+      else
+         pass = lit is -1
+      end
+      print(string.format('  light (%d, %d, %d): last shadowed / first lit %d / %d, oracle %d / %d, expected %s  %s',
+         lx, LOCAL_ROW, lz, last, lit, o_last, o_lit, expected, pass ? 'PASS' : 'FAIL'))
+      print(string.format('     whole mask: %d mismatches, %d more than 1 px from the oracle edge (worst %d px), ' ..
+         '%d pixels too dark to measure', mismatches, far, worst, unmeasured))
+
+      local opx = array<double>
+      for _, v in oracle do opx.push(1 - v) end
+      images.push(visImage(vis))
+      images.push(visImage(opx))
+   end
+   saveImages('local_block_visibility', images)
+end
+
+-- A point light moved away along a distant light's direction, from the centre of the block on the ground, against
+-- the distant light.  Every other parameter is identical and the light has no range.
+
+function measureLocalDistant()
+   local none = MODES[1]
+   local ax, ay, az = 106, LOCAL_ROW, 4
+   print('')
+   print('Point light along a distant light direction from (106, 32, 4): max |difference| in 8-bit levels')
+   for _, cfg in array<table> { { 0, 30, 0 }, { 0, 30, 2 }, { 25, 30, 2 }, { 25, 30, 0 }, { 200, 20, 2 } } do
+      local azimuth, elevation, penumbra = cfg[0], cfg[1], cfg[2]
+      local distant = renderSVG(none, LOCAL_W, LOCAL_H, localBody(distantLight(azimuth, elevation, true), penumbra))
+      local distant_px = pixels(distant)
+      local distant_vis = visibility(reds(distant), reds(renderSVG(none, LOCAL_W, LOCAL_H,
+         localBody(distantLight(azimuth, elevation, false), penumbra))))
+      local a, e = azimuth * math.pi / 180, elevation * math.pi / 180
+      local saved = array<obj> { distant }
+      print(string.format('  azimuth %d, elevation %d, penumbra %d', azimuth, elevation, penumbra))
+      for _, distance in array<double> { 1e2, 1e3, 1e4, 1e5, 1e6 } do
+         local lx = ax + (distance * math.cos(e) * math.cos(a))
+         local ly = ay + (distance * math.cos(e) * math.sin(a))
+         local lz = az + (distance * math.sin(e))
+         local point = renderSVG(none, LOCAL_W, LOCAL_H, localBody(localLight(lx, ly, lz, true), penumbra))
+         local point_px = pixels(point)
+         local open = reds(renderSVG(none, LOCAL_W, LOCAL_H, localBody(localLight(lx, ly, lz, false), penumbra)))
+         local vis = visibility(reds(point), open)
+         local worst, at = 0, 0
+         for i in {0 to #point_px} do
+            local d = math.abs(point_px[i] - distant_px[i])
+            if d > worst then
+               worst = d
+               at = math.floor(i / 3)
+            end
+         end
+         local vis_worst = 0
+         for i in {0 to #vis} do
+            if (vis[i] >= 0) and (distant_vis[i] >= 0) then
+               vis_worst = math.max(vis_worst, math.abs(vis[i] - distant_vis[i]))
+            end
+         end
+         print(string.format('     distance %8.0f: max %3d at (%d, %d), max visibility difference %.3f  %s', distance,
+            worst, at % LOCAL_W, math.floor(at / LOCAL_W), vis_worst, (worst <= 2) ? 'within 2' : ''))
+         if distance >= 1e5 then saved.push(point) end
+      end
+      saveImages('local_distant_' .. azimuth .. '_' .. elevation .. '_' .. penumbra, saved)
+   end
+end
+
+-- Cost at 1024 x 768 over a noise height field: a distant light and point lights at three positions, each with and
+-- without shadows.  The scenes are drawn in rotating order, and the cost of each light's shadows is the difference
+-- between its two scenes within a round.
+
+function benchLocal()
+   local w, h = 1024, 768
+   local function body(Light:str!):str
+      local effects = '<feTurbulence type="fractalNoise" baseFrequency="0.008" numOctaves="3" seed="4" ' ..
+         'result="height"/><feDiffuseLighting in="height" surfaceScale="60" diffuseConstant="1" ' ..
+         f'lighting-color="white" xvg:features="all">{Light}</feDiffuseLighting>'
+      local filter = lightingFilter(f'x="0" y="0" width="{w}" height="{h}"', effects)
+      return f'<defs>{filter}</defs>' ..
+         f'<rect width="{w}" height="{h}" fill="white" filter="url(#fx)"/>'
+   end
+   local lights = {
+      distant = function(S) return distantLight(225, 35, S) end,
+      centre  = function(S) return localLight(512, 384, 300, S) end,
+      corner  = function(S) return localLight(120, 90, 200, S) end,
+      outside = function(S) return localLight(1500, 300, 500, S) end
+   }
+   local names = array<str>
+   for _, kind in array<str> { 'distant', 'centre', 'corner', 'outside' } do
+      names.push(kind)
+      names.push(kind .. '_open')
+   end
+   local scenes, times = {}, {}
+   for _, name in names do
+      local kind = name.split('_')[0]
+      local scene = obj.new('VectorScene', { pageWidth=w, pageHeight=h, compliance=VSC_NONE })
+      scene.new('VectorViewport', { x=0, y=0, width='100%', height='100%', colourSpace=VCS_SRGB })
+      local content = body(lights[kind](not name.endsWith('_open')))
+      obj.new('svg', { target=scene, statement=f'<svg xmlns="http://www.w3.org/2000/svg" {KOTUKU_NS} width="{w}" ' ..
+         f'height="{h}" viewBox="0 0 {w} {h}">{content}</svg>' })
+      scene.bitmap = obj.new('bitmap', { width=w, height=h, bitsPerPixel=32, bkgd='0,0,0,255' })
+      check scene.acDraw()
+      scenes[name] = scene
+      times[name] = array<double>
+   end
+
+   local rounds = array<table>
+   for round in {0 to BENCH_ROUNDS} do
+      local t = {}
+      for offset in {0 to #names} do
+         local name = names[(round + offset) % #names]
+         local started = mSys.PreciseTime()
+         check scenes[name].acDraw()
+         t[name] = (mSys.PreciseTime() - started) / 1000
+         times[name].push(t[name])
+      end
+      rounds.push(t)
+   end
+
+   local function median(Values:array<double>!):num
+      Values.sort()
+      return Values[math.floor(#Values / 2)]
+   end
+
+   print('')
+   print(string.format('Whole-draw cost at %dx%d over %d rounds (ms, best / median / spread)', w, h, BENCH_ROUNDS))
+   for _, name in names do
+      local t = times[name]
+      t.sort()
+      print(string.format('  %-14s %8.2f / %8.2f / %6.2f', name, t[0], t[math.floor(#t / 2)], t[#t - 1] - t[0]))
+      scenes[name].free()
+   end
+   print('  median paired shadow cost (shadowed - open, within a round), and its ratio to the distant cost')
+   local distant_cost = 0
+   for _, kind in array<str> { 'distant', 'centre', 'corner', 'outside' } do
+      local deltas = array<double>
+      for _, t in rounds do deltas.push(t[kind] - t[kind .. '_open']) end
+      local m = median(deltas)
+      if kind is 'distant' then distant_cost = m end
+      print(string.format('    %-8s %7.2f ms   ratio %5.2f', kind, m, m / distant_cost))
+   end
+end
+
+local results = {
+   bands=array<table>, ramps=array<table>, flats=array<table>, diffs=array<table>, shadows=array<table>,
+   grooves=array<table>, speculars=array<table>, dark=array<table>, images={}
+}
+
+local started = mSys.PreciseTime()
+if RUN_DETAIL then
+   measureBands(results)
+   measureRamp(results)
+   measureFlat(results)
+   measureSmooth(results)
+   measureShadow(results)
+   measureGrooves(results)
+   measureSpecular(results)
+   measureImages(results)
+   for name, renders in results.images do saveImages(name, renders) end
+   printDetail(results)
+end
+
+if RUN_MATERIALS then
+   measureDark(results)
+   measureChain(results)
+   measureCombined(results)
+   measureOptin(results)
+   if BENCH_ROUNDS > 0 then benchChain(results) end
+   printMaterials(results)
+end
+
+if RUN_MATERIAL then
+   measureBrass(results)
+   measureCeramic(results)
+   measureWax(results)
+   measureChrome(results)
+   measureSteel(results)
+   measureMatcap(results)
+   measureClay(results)
+   printMaterial(results)
+end
+
+if RUN_HEIGHTS then
+   if SAVE_IMAGES or (BENCH_ROUNDS is 0) then measureHeightImages() end
+   if BENCH_ROUNDS > 0 then benchHeights() end
+end
+
+if RUN_LIGHTS then
+   if SAVE_IMAGES or (BENCH_ROUNDS is 0) then measureLights() end
+   if BENCH_ROUNDS > 0 then benchLights() end
+end
+
+if RUN_LOCAL then
+   if BENCH_ROUNDS is 0 then
+      measureLocalBlock()
+      measureLocalDistant()
+   else benchLocal() end
+end
+
+print('')
+print(string.format('Completed in %.1f s.  Images saved to %s', (mSys.PreciseTime() - started) / 1000000,
+   SAVE_IMAGES ? OUT_FOLDER : '(disabled)'))

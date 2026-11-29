@@ -5,7 +5,7 @@
   <info>
     <name>FilterEffect</name>
     <type>class</type>
-    <module>Filters</module>
+    <module>Filter</module>
     <comment>FilterEffect is a support class for managing effects hosted by the VectorFilter class.</comment>
     <version>1</version>
     <id>4664cb23</id>

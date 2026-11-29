@@ -413,13 +413,6 @@ const agg::image_filter_lut & get_filter(VSM Method, agg::trans_affine &Transfor
 }
 
 //********************************************************************************************************************
-// Vector functions made available to the Filters module.  See vector_render_services in vector.h.
-
-const vector_render_services glVectorRenderServices = {
-   calc_local_boundary, calc_full_boundary, gen_vector_path, get_filter
-};
-
-//********************************************************************************************************************
 // A generic drawing function for VMImage and VMPattern, this is used to fill vectors with bitmap images.
 // Optimium drawing speed is ensured by only using the chosen SampleMethod if the transform is complex.
 
@@ -1020,8 +1013,18 @@ void SceneRenderer::draw_vectors(extVector *CurrentVector, VectorState &ParentSt
          ScopedObjectAccess access(filter);
          auto error = access.error;
          if (access.granted()) {
-            const filter_render_request request = { container, shape, mBitmap, state.mColourSpace, mBitmapOriginX,
-               mBitmapOriginY, &glVectorRenderServices };
+            static const vector_render_services glVectorRenderServices = {
+               calc_local_boundary, calc_full_boundary, gen_vector_path, get_filter
+            };
+
+            const filter_render_request request = {
+               container,
+               shape,
+               mBitmap,
+               state.mColourSpace,
+               mBitmapOriginX, mBitmapOriginY,
+               &glVectorRenderServices
+            };
             error = container ? filter->Interface->render(filter, request, output) : ERR::InvalidState;
          }
          if (error IS ERR::Okay) {

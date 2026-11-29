@@ -1,4 +1,4 @@
-// Pixel format support shared by the Vector and Filters modules through the vector_common library.  The transfer
+// Pixel format support shared by the Vector and Filter modules through the vector_common library.  The transfer
 // tables are read-only after static initialisation, so each module may carry its own copy.  This file must not
 // reference Vector module globals.
 

@@ -5,7 +5,7 @@
   <info>
     <name>GradientMapFX</name>
     <type>class</type>
-    <module>Filters</module>
+    <module>Filter</module>
     <comment>Maps scalar fields or RGBA image channels through a colour ramp.</comment>
     <version>1</version>
     <id>0f38a930</id>

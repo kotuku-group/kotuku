@@ -5,7 +5,7 @@
   <info>
     <name>ImageFX</name>
     <type>class</type>
-    <module>Filters</module>
+    <module>Filter</module>
     <comment>Renders a bitmap image in the effect pipeline.</comment>
     <version>1</version>
     <id>1208408a</id>

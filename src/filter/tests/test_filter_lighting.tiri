@@ -1,0 +1,2428 @@
+-- The detail boost must not invent slopes on flat pixels beside a hard step.  Check both sides of a raised block
+-- with the light along each axis, so the row and column gradients and both slope signs are exercised.
+
+   include 'vector', 'filter', 'display'
+   module display as mGfx
+   module vector as mVector
+
+PAGE <const> = 96
+BLOCK <const> = 28
+SIZE <const> = 40
+
+function renderBlock(Azimuth:num!):obj
+   local scene <close> = obj.new('VectorScene', { pageWidth=PAGE, pageHeight=PAGE, compliance=VSC_NONE })
+   scene.new('VectorViewport', { width='100%', height='100%', colourSpace=VCS_SRGB })
+   obj.new('svg', { target=scene, statement=
+      f'<svg xmlns="http://www.w3.org/2000/svg" width="{PAGE}" height="{PAGE}">' ..
+      f'<defs><filter id="fx" filterUnits="userSpaceOnUse" x="0" y="0" width="{PAGE}" height="{PAGE}" ' ..
+      'color-interpolation-filters="sRGB">' ..
+      '<feDiffuseLighting surfaceScale="20" diffuseConstant="1" lighting-color="white">' ..
+      f'<feDistantLight azimuth="{Azimuth}" elevation="30"/></feDiffuseLighting></filter></defs>' ..
+      f'<g filter="url(#fx)"><rect width="{PAGE}" height="{PAGE}" fill="white" fill-opacity="0.2"/>' ..
+      f'<rect x="{BLOCK}" y="{BLOCK}" width="{SIZE}" height="{SIZE}" fill="white"/></g></svg>' })
+   local bmp = obj.new('bitmap', { width=PAGE, height=PAGE, bitsPerPixel=32, bkgd='0,0,0,255' })
+   bmp.acClear()
+   scene.bitmap = bmp
+   check scene.acDraw()
+   return bmp
+end
+
+function assertFlat(Bitmap:obj!, X:num!, Y:num!, Label:str!)
+   local value = mGfx.ReadRGBPixel(Bitmap, X, Y).red
+   local interior = mGfx.ReadRGBPixel(Bitmap, PAGE / 2, PAGE / 2).red
+   assert(math.abs(interior - 127) <= 1, f'{Label}: flat interior must be 127 (got {interior})')
+   assert(math.abs(value - interior) <= 3,
+      f'{Label}: flat pixel at {X},{Y} must match interior {interior} within 3 levels (got {value})')
+end
+
+@Test function HardBlockHasNoDetailHalos()
+   for _, azimuth in array<int> { 0, 90, 180, 270 } do
+      local bmp <close> = renderBlock(azimuth)
+      local vertical = (azimuth is 90) or (azimuth is 270)
+      local positive = (azimuth is 0) or (azimuth is 90)
+      for offset in {1 into 3} do
+         for _, edge in array<int> { BLOCK + offset, BLOCK + SIZE - 1 - offset } do
+            assertFlat(bmp, vertical ? PAGE / 2 : edge, vertical ? edge : PAGE / 2,
+               f'{azimuth} degrees, block top')
+         end
+
+         -- Skip the first ground pixel: its concave corner is intentionally darkened by the cavity term.  The
+         -- ground beyond the lit edge is outside the cast shadow and must have no bright or black detail ring.
+
+         local edge = positive ? BLOCK + SIZE + offset : BLOCK - 1 - offset
+         assertFlat(bmp, vertical ? PAGE / 2 : edge, vertical ? edge : PAGE / 2,
+            f'{azimuth} degrees, lit ground')
+      end
+   end
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- LightingFX.Features selects the enhancements individually.  The block is built from objects so that the Features
+-- field can be set on the effect.  A low ridge above the block's shadow has creases shallow enough that their
+-- darkening varies with Cavity; the block's base is steep enough to reach the occlusion floor.
+
+RIDGE_X <const> = 12 -- In the columns that are excluded where only shadows may differ
+
+function renderFeatures(Compliance:num!, Features:num, Fields:table):obj
+   local scene <close> = obj.new('VectorScene', { pageWidth=PAGE, pageHeight=PAGE, compliance=Compliance })
+   local root = scene.new('VectorViewport', { width=PAGE, height=PAGE, colourSpace=VCS_SRGB })
+   local filter = scene.new('VectorFilter', {
+      units=VUNIT_USERSPACE, primitiveUnits=VUNIT_USERSPACE, x=0, y=0, width=PAGE, height=PAGE,
+      colourSpace=VCS_SRGB
+   })
+   local light = filter.new('LightingFX', { type=LT_DIFFUSE, constant=1, scale=20 })
+   if Features != nil then light.features = Features end
+   if Fields then
+      for k, v in Fields do light[k] = v end
+   end
+   check light.mtSetDistantLight(0, 30)
+   check scene.mtAddDef('fx', filter)
+
+   local group = root.new('VectorGroup', { filter='url(#fx)' })
+   group.new('VectorRectangle', { width=PAGE, height=PAGE, fill='rgba(255,255,255,0.2)' })
+   group.new('VectorRectangle', { x=BLOCK, y=BLOCK, width=SIZE, height=SIZE, fill='white' })
+   group.new('VectorRectangle', { x=RIDGE_X, y=4, width=2, height=16, fill='rgba(255,255,255,0.1)' })
+
+   local bmp = obj.new('bitmap', { width=PAGE, height=PAGE, bitsPerPixel=32, bkgd='0,0,0,255' })
+   bmp.acClear()
+   scene.bitmap = bmp
+   check scene.acDraw()
+   return bmp
+end
+
+-- Largest difference between two renders, ignoring columns from X0 to X1 when given.
+
+function maxDifference(A:obj!, B:obj!, X0:num, X1:num):num
+   local result = 0
+   for y in {0 to PAGE} do
+      for x in {0 to PAGE} do
+         if (X0 is nil) or (x < X0) or (x >= X1) then
+            result = math.max(result, math.abs(mGfx.ReadRGBPixel(A, x, y).red - mGfx.ReadRGBPixel(B, x, y).red))
+         end
+      end
+   end
+   return result
+end
+
+-- With the light at azimuth 0 and elevation 30, the block's shadow falls towards -X and is about 28 px long, which
+-- reaches the left edge of the page.  Columns left of the block are excluded when only the shadow may differ.
+
+SHADOW_X <const> = 0
+
+@Test function FeaturesDefaultToAll()
+   local scene <close> = obj.new('VectorScene', { pageWidth=PAGE, pageHeight=PAGE })
+   local filter = scene.new('VectorFilter', { })
+   local light = filter.new('LightingFX', { type=LT_DIFFUSE })
+   assert(light.features is LFX_ALL, f'Features must default to ALL (got {light.features})')
+
+   light.features = 'SHADOWS|CAVITY'
+   assert(light.features is (LFX_SHADOWS | LFX_CAVITY),
+      f'Features must accept named flags (got {light.features})')
+
+   try
+      light.features = 0x1000
+   except
+   success
+      assert(false, 'Features must reject undefined flags')
+   end
+   assert(light.features is (LFX_SHADOWS | LFX_CAVITY), 'A rejected value must leave Features unchanged')
+end
+
+@Test function NoFeaturesMatchesSVG()
+   local svg <close> = renderFeatures(VSC_SVG2)
+   local none <close> = renderFeatures(VSC_NONE, 0)
+   local diff = maxDifference(svg, none)
+   assert(diff is 0, f'Features of 0 must use the SVG algorithm exactly (max difference {diff})')
+
+   local enhanced <close> = renderFeatures(VSC_NONE)
+   assert(maxDifference(svg, enhanced) > 0, 'The default features must change the SVG result')
+end
+
+@Test function ShadowsCanBeDisabled()
+   local cy = BLOCK + (SIZE / 2)
+   local x = BLOCK - 4
+   local ground = mGfx.ReadRGBPixel(renderFeatures(VSC_SVG2), 4, cy).red
+
+   local all <close> = renderFeatures(VSC_NONE)
+   local shaded = mGfx.ReadRGBPixel(all, x, cy).red
+   assert(shaded < ground / 2, f'ALL must cast a shadow beside the block ({shaded} against ground {ground})')
+
+   local no_shadows <close> = renderFeatures(VSC_NONE, LFX_ALL & ~LFX_SHADOWS)
+   local lit = mGfx.ReadRGBPixel(no_shadows, x, cy).red
+   assert(math.abs(lit - ground) <= 1, f'Without SHADOWS the ground must be lit ({lit} against {ground})')
+end
+
+-- Without SHARPEN the gradient is the SVG Sobel kernel, so with only SHADOWS enabled the render must match SVG2
+-- everywhere except in the shadow.
+
+@Test function SharpenOffUsesSobel()
+   local svg <close> = renderFeatures(VSC_SVG2)
+   local shadows <close> = renderFeatures(VSC_NONE, LFX_SHADOWS)
+   local diff = maxDifference(svg, shadows, SHADOW_X, BLOCK)
+   assert(diff <= 1, f'Only the shadow may differ from SVG2 without SHARPEN (max difference {diff})')
+
+   local sharp <close> = renderFeatures(VSC_NONE, LFX_SHADOWS | LFX_SHARPEN)
+   assert(maxDifference(svg, sharp, SHADOW_X, BLOCK) > 1, 'SHARPEN must change the gradient at the block edges')
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- The strengths of CAVITY, DETAIL and SHADOWS are set by the Cavity, Detail and Penumbra fields.
+
+@Test function StrengthsHaveDefaultsAndLimits()
+   local scene <close> = obj.new('VectorScene', { pageWidth=PAGE, pageHeight=PAGE })
+   local filter = scene.new('VectorFilter', { })
+   local light = filter.new('LightingFX', { type=LT_DIFFUSE })
+   assert(light.cavity is 0.25, f'Cavity must default to 0.25 (got {light.cavity})')
+   assert(light.detail is 1.5, f'Detail must default to 1.5 (got {light.detail})')
+   assert(light.penumbra is 2, f'Penumbra must default to 2 (got {light.penumbra})')
+
+   light.{ cavity=0, detail=1, penumbra=0 }
+   assert((light.cavity is 0) and (light.detail is 1) and (light.penumbra is 0), 'The lower limits must be accepted')
+   light.{ cavity=0.6, detail=3, penumbra=10 }
+   assert((light.cavity is 0.6) and (light.detail is 3) and (light.penumbra is 10), 'Strengths must read back')
+
+   for _, case in array<table> {
+      { field='cavity', value=-0.1 }, { field='detail', value=0.99 }, { field='penumbra', value=-1 },
+      { field='cavity', value=math.huge }, { field='detail', value=0/0 }, { field='penumbra', value=math.huge }
+   } do
+      local before = light[case.field]
+      try
+         light[case.field] = case.value
+      except e when ERR_OutOfRange
+      success
+         raise f'{case.field} must reject {case.value}'
+      end
+      assert(light[case.field] is before, f'A rejected {case.field} must leave the value unchanged')
+   end
+end
+
+-- A Cavity of 0 and a Detail of 1 must give exactly the result of disabling their features.
+
+@Test function NeutralStrengthsMatchDisabledFeatures()
+   local no_cavity <close> = renderFeatures(VSC_NONE, LFX_ALL & ~LFX_CAVITY)
+   local zero_cavity <close> = renderFeatures(VSC_NONE, nil, { cavity=0 })
+   local diff = maxDifference(no_cavity, zero_cavity)
+   assert(diff is 0, f'A Cavity of 0 must match disabling CAVITY (max difference {diff})')
+
+   local all <close> = renderFeatures(VSC_NONE)
+   local strong <close> = renderFeatures(VSC_NONE, nil, { cavity=1 })
+   assert(maxDifference(all, strong) > 0, 'A stronger Cavity must change the result')
+
+   local no_detail <close> = renderFeatures(VSC_NONE, LFX_ALL & ~LFX_DETAIL)
+   local unit_detail <close> = renderFeatures(VSC_NONE, nil, { detail=1 })
+   diff = maxDifference(no_detail, unit_detail)
+   assert(diff is 0, f'A Detail of 1 must match disabling DETAIL (max difference {diff})')
+end
+
+-- The shadow edge lies about 28 px from the block, across the row through its centre.  A wider penumbra spreads the
+-- transition from shadow to light over more pixels, while a penumbra of 0 leaves a hard edge.
+
+function shadowEdgeWidth(Bitmap:obj!):num
+   local cy = BLOCK + (SIZE / 2)
+   local lit = mGfx.ReadRGBPixel(Bitmap, PAGE - 2, PAGE - 2).red
+   local dark = mGfx.ReadRGBPixel(Bitmap, BLOCK - 2, cy).red
+   local count = 0
+   for x in {0 to BLOCK} do
+      local v = mGfx.ReadRGBPixel(Bitmap, x, cy).red
+      if (v > dark + 2) and (v < lit - 2) then count++ end
+   end
+   return count
+end
+
+@Test function PenumbraSetsTheShadowEdge()
+   local hard <close> = renderFeatures(VSC_NONE, nil, { penumbra=0 })
+   local normal <close> = renderFeatures(VSC_NONE)
+   local soft <close> = renderFeatures(VSC_NONE, nil, { penumbra=8 })
+   local w0, w2, w8 = shadowEdgeWidth(hard), shadowEdgeWidth(normal), shadowEdgeWidth(soft)
+   assert((w0 <= w2) and (w2 < w8), f'The shadow edge must widen with Penumbra (0: {w0}, 2: {w2}, 8: {w8} px)')
+   assert(maxDifference(hard, soft, 0, BLOCK) is 0, 'Penumbra must only change the shadow')
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- A blurred disc that is drawn magnified covers each 8-bit height level with several pixels, so the heights form a
+-- staircase.  The enhanced features must not turn the steps into a stipple: the high-frequency energy of the lit
+-- disc, measured as the mean absolute Laplacian, may be no greater than that of the SVG algorithm.  Curvature and
+-- the 4th-order gradient both amplified the steps before they were scaled to the kernel unit.
+
+MAG_PAGE <const> = 160
+MAG_AREA <const> = MAG_PAGE * MAG_PAGE
+MAG_TOLERANCE <const> = 1.05 -- Allowance for differences in rounding
+
+function renderMagnified(Compliance:num!, Zoom:num!, Type:num!, Features:num):obj
+   local scene <close> = obj.new('VectorScene', { pageWidth=MAG_PAGE, pageHeight=MAG_PAGE, compliance=Compliance })
+   local root = scene.new('VectorViewport', { width=MAG_PAGE, height=MAG_PAGE, colourSpace=VCS_SRGB })
+   local size = MAG_PAGE / Zoom
+   local filter = scene.new('VectorFilter', {
+      units=VUNIT_USERSPACE, primitiveUnits=VUNIT_USERSPACE, x=0, y=0, width=size, height=size, colourSpace=VCS_SRGB
+   })
+   local blur = filter.new('BlurFX', { sx=1.5, sy=1.5, sourceType=2 }) -- 2 is VSF::ALPHA
+   local light = filter.new('LightingFX', { type=Type, constant=1, exponent=22, scale=5, input=blur })
+   if Features != nil then light.features = Features end
+   check light.mtSetDistantLight(225, 52)
+   check scene.mtAddDef('fx', filter)
+
+   local group = root.new('VectorGroup', { filter='url(#fx)' })
+   local _, matrix = check group.mtNewMatrix()
+   mVector.Scale(matrix, Zoom, Zoom)
+   group.new('VectorEllipse', { cx=size / 2, cy=size / 2, rx=size * 0.3, ry=size * 0.3, fill='white' })
+
+   local bmp = obj.new('bitmap', { width=MAG_PAGE, height=MAG_PAGE, bitsPerPixel=32, bkgd='0,0,0,255' })
+   bmp.acClear()
+   scene.bitmap = bmp
+   check scene.acDraw()
+   return bmp
+end
+
+-- Mean absolute Laplacian of the red channel inside the disc
+
+function roughness(Bitmap:obj!):num
+   local red = array<int, MAG_AREA>
+   for y in {0 to MAG_PAGE} do
+      for x in {0 to MAG_PAGE} do
+         red[(y * MAG_PAGE) + x] = mGfx.ReadRGBPixel(Bitmap, x, y).red
+      end
+   end
+
+   local centre = MAG_PAGE / 2
+   local radius = MAG_PAGE * 0.27
+   local total, count = 0, 0
+   for y in {1 to MAG_PAGE - 1} do
+      for x in {1 to MAG_PAGE - 1} do
+         if ((x - centre) ** 2) + ((y - centre) ** 2) < radius * radius then
+            local i = (y * MAG_PAGE) + x
+            total += math.abs((4 * red[i]) - red[i - 1] - red[i + 1] - red[i - MAG_PAGE] - red[i + MAG_PAGE])
+            count++
+         end
+      end
+   end
+   return total / count
+end
+
+@Test function MagnifiedReliefHasNoStipple()
+   for _, zoom in array<int> { 4, 8 } do
+      for _, type in array<int> { LT_DIFFUSE, LT_SPECULAR } do
+         local svg <close> = renderMagnified(VSC_SVG2, zoom, type)
+         local limit = roughness(svg) * MAG_TOLERANCE
+         for _, features in array<int> { LFX_ALL, LFX_CAVITY, LFX_SHARPEN } do
+            local enhanced <close> = renderMagnified(VSC_NONE, zoom, type, features)
+            local value = roughness(enhanced)
+            assert(value <= limit, f'Zoom {zoom}, type {type}, features {features}: roughness {value} must not ' ..
+               f'exceed the SVG algorithm ({limit / MAG_TOLERANCE})')
+         end
+      end
+   end
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Ambient light, Intensity and the COMBINED type.
+
+@Test function LightFieldsHaveDefaultsAndLimits()
+   local scene <close> = obj.new('VectorScene', { pageWidth=PAGE, pageHeight=PAGE })
+   local filter = scene.new('VectorFilter', { })
+   local light = filter.new('LightingFX', { type=LT_COMBINED })
+   assert(light.type is LT_COMBINED, f'The COMBINED type must be accepted (got {light.type})')
+   assert(light.specularConstant is 1, f'SpecularConstant must default to 1 (got {light.specularConstant})')
+   assert(light.intensity is 1, f'Intensity must default to 1 (got {light.intensity})')
+   local a:any = light.ambient
+   assert((a.red is 0) and (a.green is 0) and (a.blue is 0) and (a.alpha is 0),
+      'Ambient must default to transparent black')
+
+   light.{ specularConstant=0, intensity=0 }
+   assert((light.specularConstant is 0) and (light.intensity is 0), 'Zero must be accepted')
+   light.{ specularConstant=0.4, intensity=2.5 }
+   assert((light.specularConstant is 0.4) and (light.intensity is 2.5), 'Values must read back')
+   light.ambient = struct<FRGB> { red=0.25, green=0.5, blue=0.75, alpha=0.5 }
+   a = light.ambient
+   assert((a.red is 0.25) and (a.green is 0.5) and (a.blue is 0.75) and (a.alpha is 0.5), 'Ambient must read back')
+
+   for _, case in array<table> {
+      { field='specularConstant', value=-0.1 }, { field='intensity', value=-1 },
+      { field='specularConstant', value=math.huge }, { field='intensity', value=0/0 }
+   } do
+      local before = light[case.field]
+      try
+         light[case.field] = case.value
+      except e when ERR_OutOfRange
+      success
+         raise f'{case.field} must reject {case.value}'
+      end
+      assert(light[case.field] is before, f'A rejected {case.field} must leave the value unchanged')
+   end
+end
+
+-- For the diffuse type the intensity multiplies the light before it is limited to full strength, as Constant does.
+-- It is an extension, so it is ignored under SVG compliance.
+
+@Test function IntensityScalesTheLight()
+   local half_constant <close> = renderFeatures(VSC_NONE, nil, { constant=0.5 })
+   local half_intensity <close> = renderFeatures(VSC_NONE, nil, { intensity=0.5 })
+   local diff = maxDifference(half_constant, half_intensity)
+   assert(diff is 0, f'An Intensity of 0.5 must match a Constant of 0.5 (max difference {diff})')
+
+   local svg <close> = renderFeatures(VSC_SVG2)
+   local svg_intensity <close> = renderFeatures(VSC_SVG2, nil, { intensity=0.5 })
+   diff = maxDifference(svg, svg_intensity)
+   assert(diff is 0, f'Intensity must be ignored under SVG compliance (max difference {diff})')
+end
+
+-- Ambient light of 0.2 adds 51 levels to flat ground, lit or in shadow, but less in the concave corner at the foot of
+-- the block, where the cavity term reduces it.  Transparent ambient light changes nothing.
+
+@Test function AmbientIsAddedOutsideShadows()
+   local ambient = struct<FRGB> { red=0.2, green=0.2, blue=0.2, alpha=1 }
+   local plain <close> = renderFeatures(VSC_NONE)
+   local lit <close> = renderFeatures(VSC_NONE, nil, { ambient=ambient })
+   local cy = BLOCK + (SIZE / 2)
+
+   for _, point in array<table> { { x=BLOCK - 6, name='shadow' }, { x=PAGE - 4, name='lit ground' } } do
+      local before = mGfx.ReadRGBPixel(plain, point.x, cy).red
+      local after = mGfx.ReadRGBPixel(lit, point.x, cy).red
+      assert(math.abs(after - (before + 51)) <= 1,
+         f'{point.name}: ambient light must add 51 levels to {before} (got {after})')
+   end
+
+   local corner_before = mGfx.ReadRGBPixel(plain, BLOCK - 1, cy).red
+   local corner_after = mGfx.ReadRGBPixel(lit, BLOCK - 1, cy).red
+   assert(corner_after - corner_before < 45,
+      f'The cavity term must reduce the ambient light in the corner ({corner_before} to {corner_after})')
+
+   local clear <close> = renderFeatures(VSC_NONE, nil, { ambient=struct<FRGB> { red=1, green=1, blue=1, alpha=0 } })
+   local diff = maxDifference(plain, clear)
+   assert(diff is 0, f'Transparent ambient light must not change the result (max difference {diff})')
+
+   local svg <close> = renderFeatures(VSC_SVG2)
+   local svg_ambient <close> = renderFeatures(VSC_SVG2, nil, { ambient=ambient })
+   diff = maxDifference(svg, svg_ambient)
+   assert(diff is 0, f'Ambient light must be ignored under SVG compliance (max difference {diff})')
+end
+
+-- A flat surface under a distant light, which is overhead unless Elevation is given, so that N.L and N.H are both 1.
+-- The albedo is the left half of the page in the given colour, and the height is the alpha of the whole page, which is
+-- flat.
+-- Without an albedo the mix input is not set.  The bitmap is not blended, so that the result's alpha can be read.
+
+function renderCombined(Compliance:num!, Fields:table!, Albedo:str, Elevation:num):obj
+   local scene <close> = obj.new('VectorScene', { pageWidth=PAGE, pageHeight=PAGE, compliance=Compliance })
+   local root = scene.new('VectorViewport', { width=PAGE, height=PAGE, colourSpace=VCS_SRGB })
+   local filter = scene.new('VectorFilter', {
+      units=VUNIT_USERSPACE, primitiveUnits=VUNIT_USERSPACE, x=0, y=0, width=PAGE, height=PAGE,
+      colourSpace=VCS_SRGB
+   })
+   local height = filter.new('FloodFX', { colour=struct<FRGB> { red=1, green=1, blue=1, alpha=1 } })
+   local light = filter.new('LightingFX', { type=LT_COMBINED, scale=4, input=height })
+   if Albedo then light.mixType = 1 end -- 1 is VSF::GRAPHIC
+   for k, v in Fields do light[k] = v end
+   check light.mtSetDistantLight(0, Elevation ?? 90)
+   check scene.mtAddDef('fx', filter)
+
+   local group = root.new('VectorGroup', { filter='url(#fx)' })
+   group.new('VectorRectangle', { width=PAGE / 2, height=PAGE, fill=Albedo ?? 'white' })
+
+   local bmp = obj.new('bitmap', { width=PAGE, height=PAGE, bitsPerPixel=32, bkgd='0,0,0,255', blendMode=BLM_NONE })
+   bmp.acClear()
+   scene.bitmap = bmp
+   check scene.acDraw()
+   return bmp
+end
+
+function assertPixel(Bitmap:obj!, X:num!, Expected:table!, Label:str!)
+   local p = mGfx.ReadRGBPixel(Bitmap, X, PAGE / 2)
+   local got = { red=p.red, green=p.green, blue=p.blue, alpha=p.alpha }
+   for _, channel in array<str> { 'red', 'green', 'blue', 'alpha' } do
+      assert(math.abs(got[channel] - Expected[channel]) <= 1, f'{Label}: {channel} must be {Expected[channel]} ' ..
+         f'(got {got.red}, {got.green}, {got.blue}, {got.alpha})')
+   end
+end
+
+-- Without an albedo the result is the sum of the light terms: 0.5 + 0.25 = 0.75.  The combined type is an explicit
+-- extension, so it is drawn the same under SVG compliance.
+
+@Test function CombinedSumsTheLight()
+   local fields = { constant=0.5, specularConstant=0.25, exponent=10 }
+   for _, compliance in array<int> { VSC_NONE, VSC_SVG2 } do
+      local bmp <close> = renderCombined(compliance, fields)
+      assertPixel(bmp, PAGE * 0.75, { red=191, green=191, blue=191, alpha=255 }, f'Compliance {compliance}')
+   end
+end
+
+-- An albedo of (0.4, 0.2, 0.8) lit with kd 2 and ks 0.1: each channel is 2 x albedo + 0.1, which exceeds full
+-- strength only for blue.  The diffuse type would limit the light to 1 before applying it.  Ambient light of 0.1 adds
+-- 0.1 x albedo.  Beyond the albedo the result is the specular light, with alpha 0.1 and a white colour.
+
+@Test function CombinedLightsTheAlbedo()
+   local fields = { constant=2, specularConstant=0.1, exponent=10 }
+   local bmp <close> = renderCombined(VSC_NONE, fields, 'rgb(102,51,204)')
+   assertPixel(bmp, PAGE / 4, { red=230, green=128, blue=255, alpha=255 }, 'Albedo')
+   assertPixel(bmp, PAGE * 0.75, { red=255, green=255, blue=255, alpha=26 }, 'Beyond the albedo')
+
+   fields.ambient = struct<FRGB> { red=0.1, green=0.1, blue=0.1, alpha=1 }
+   local ambient <close> = renderCombined(VSC_NONE, fields, 'rgb(102,51,204)')
+   assertPixel(ambient, PAGE / 4, { red=240, green=133, blue=255, alpha=255 }, 'Albedo with ambient light')
+
+   fields.ambient = nil
+   fields.intensity = 0.5
+   local dim <close> = renderCombined(VSC_NONE, fields, 'rgb(102,51,204)')
+   assertPixel(dim, PAGE / 4, { red=115, green=64, blue=217, alpha=255 }, 'Albedo at half intensity')
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Material terms of the COMBINED type: Metalness, Fresnel, Wrap and Anisotropy.
+
+MATERIAL_FIELDS <const> = array<str> { 'metalness', 'fresnel', 'wrap', 'anisotropy' }
+
+@Test function MaterialFieldsHaveDefaultsAndLimits()
+   local scene <close> = obj.new('VectorScene', { pageWidth=PAGE, pageHeight=PAGE })
+   local filter = scene.new('VectorFilter', { })
+   local light = filter.new('LightingFX', { type=LT_COMBINED })
+   for _, field in MATERIAL_FIELDS do
+      assert(light[field] is 0, f'{field} must default to 0 (got {light[field]})')
+      light[field] = 1
+      assert(light[field] is 1, f'{field} must accept 1 (got {light[field]})')
+      light[field] = 0.35
+      assert(light[field] is 0.35, f'{field} must read back (got {light[field]})')
+      for _, value in array<double> { -0.01, 1.01, math.huge, 0/0 } do
+         try
+            light[field] = value
+         except e when ERR_OutOfRange
+         success
+            raise f'{field} must reject {value}'
+         end
+         assert(light[field] is 0.35, f'A rejected {field} must leave the value unchanged')
+      end
+   end
+end
+
+-- Largest difference in any channel between two PAGE x PAGE renders.
+
+function maxChannelDifference(A:obj!, B:obj!):num
+   local result = 0
+   for y in {0 to PAGE} do
+      for x in {0 to PAGE} do
+         local p = mGfx.ReadRGBPixel(A, x, y)
+         local r, g, b, a = p.red, p.green, p.blue, p.alpha
+         local q = mGfx.ReadRGBPixel(B, x, y)
+         result = math.max(result, math.abs(r - q.red), math.abs(g - q.green), math.abs(b - q.blue),
+            math.abs(a - q.alpha))
+      end
+   end
+   return result
+end
+
+-- The block scene with the combined type, which has shadows, cavities and a highlight.
+
+function combinedBlock(Fields:table):obj
+   local fields = { type=LT_COMBINED, constant=0.8, specularConstant=0.4, exponent=20,
+      ambient=struct<FRGB> { red=0.1, green=0.1, blue=0.1, alpha=1 } }
+   if Fields then
+      for k, v in Fields do fields[k] = v end
+   end
+   return renderFeatures(VSC_NONE, nil, fields)
+end
+
+-- Every term at its default, set explicitly or not, gives the Phase 3 result.  A term that is barely above its default
+-- selects the material path, which must agree with the Phase 3 path to within rounding.
+
+@Test function DefaultMaterialMatchesPhase3()
+   local reference <close> = combinedBlock()
+   for _, fields in array<table> { { metalness=0 }, { fresnel=0 }, { wrap=0 }, { anisotropy=0 },
+      { anisotropyAngle=45 }, { metalness=0, fresnel=0, wrap=0, anisotropy=0, anisotropyAngle=30 },
+      { matcapMode=MTC_REFLECT }, { matcapMode=MTC_LIGHT } } do
+      local bmp <close> = combinedBlock(fields)
+      local diff = maxChannelDifference(reference, bmp)
+      assert(diff is 0, f'Material terms at their defaults must not change the result (max difference {diff})')
+   end
+
+   for _, fields in array<table> { { metalness=1e-9 }, { wrap=1e-9 }, { metalness=1e-9, wrap=1e-9 } } do
+      local bmp <close> = combinedBlock(fields)
+      local diff = maxChannelDifference(reference, bmp)
+      assert(diff <= 1, f'The material path must match the Phase 3 path (max difference {diff})')
+   end
+end
+
+@Test function MaterialsIgnoredByStandardTypes()
+   for _, type in array<int> { LT_DIFFUSE, LT_SPECULAR } do
+      local plain <close> = renderFeatures(VSC_NONE, nil, { type=type })
+      local material <close> = renderFeatures(VSC_NONE, nil, { type=type, metalness=1, fresnel=0.5, wrap=1,
+         anisotropy=1, anisotropyAngle=45 })
+      local diff = maxChannelDifference(plain, material)
+      assert(diff is 0, f'Type {type} must ignore the material terms (max difference {diff})')
+   end
+end
+
+-- The albedo (0.4, 0.2, 0.8) under an overhead light with kd 2, ks 0.1 and ambient light of 0.1.  A metal has no
+-- diffuse light and reflects in the albedo's colour: 0.1 x albedo + 0.1 x albedo.  At metalness 0.5 the reflectance
+-- is (0.7, 0.6, 0.9) and the diffuse light is halved.  A metal has no highlight beyond the albedo.
+
+@Test function MetalnessTintsTheHighlight()
+   local fields = { constant=2, specularConstant=0.1, exponent=10, metalness=1,
+      ambient=struct<FRGB> { red=0.1, green=0.1, blue=0.1, alpha=1 } }
+   local metal <close> = renderCombined(VSC_NONE, fields, 'rgb(102,51,204)')
+   assertPixel(metal, PAGE / 4, { red=20, green=10, blue=41, alpha=255 }, 'Metal')
+   assertPixel(metal, PAGE * 0.75, { red=0, green=0, blue=0, alpha=0 }, 'Metal beyond the albedo')
+
+   fields.metalness = 0.5
+   local half <close> = renderCombined(VSC_NONE, fields, 'rgb(102,51,204)')
+   assertPixel(half, PAGE / 4, { red=130, green=71, blue=247, alpha=255 }, 'Metalness 0.5')
+   assertPixel(half, PAGE * 0.75, { red=255, green=255, blue=255, alpha=13 }, 'Metalness 0.5 beyond the albedo')
+end
+
+-- A ramp that rises along X across the page, as the alpha of the content.  With the SVG slope gain of 2, its slope
+-- is Scale / 48.  The albedo is a flood, kd is 0 and the specular exponent is 1, so that under an overhead light the
+-- specular light is ks x F x N.z.
+
+function renderRamp(Scale:num!, Elevation:num!, Fields:table!, Albedo:str, Content:str):obj
+   local scene <close> = obj.new('VectorScene', { pageWidth=PAGE, pageHeight=PAGE, compliance=VSC_NONE })
+   scene.new('VectorViewport', { width='100%', height='100%', colourSpace=VCS_SRGB })
+   obj.new('svg', { target=scene, statement=
+      '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" ' ..
+      f'width="{PAGE}" height="{PAGE}"><defs><linearGradient id="ramp">' ..
+      '<stop offset="0" stop-color="white" stop-opacity="0"/><stop offset="1" stop-color="white"/></linearGradient>' ..
+      f'<filter id="fx" filterUnits="userSpaceOnUse" x="0" y="0" width="{PAGE}" height="{PAGE}" ' ..
+      f'color-interpolation-filters="sRGB"><feFlood flood-color="{Albedo ?? "white"}" result="albedo"/>' ..
+      f'<xvg:feLighting in="SourceAlpha" in2="albedo" surfaceScale="{Scale}" diffuseConstant="0" ' ..
+      f'specularExponent="1"><feDistantLight azimuth="0" elevation="{Elevation}"/></xvg:feLighting></filter>' ..
+      '</defs>' .. (Content ?? f'<rect width="{PAGE}" height="{PAGE}" fill="url(#ramp)" filter="url(#fx)"/>') ..
+      '</svg>' })
+   local _, filter = check scene.mtFindDef('fx')
+   local light = obj.find(filter.children('LightingFX')[0])
+   for k, v in Fields do light[k] = v end
+
+   local bmp = obj.new('bitmap', { width=PAGE, height=PAGE, bitsPerPixel=32, bkgd='0,0,0,255', blendMode=BLM_NONE })
+   bmp.acClear()
+   scene.bitmap = bmp
+   check scene.acDraw()
+   return bmp
+end
+
+function rgba(Bitmap:obj!, X:num!, Y:num!):table
+   local p = mGfx.ReadRGBPixel(Bitmap, X, Y)
+   return { red=p.red, green=p.green, blue=p.blue, alpha=p.alpha }
+end
+
+-- On a flat surface the reflectance is exactly f0.  On a slope it is f0 + (1 - f0) (1 - N.z)^5, where N.z is read
+-- from the Fresnel-off render with ks 1.  A metal's reflectance rises from its albedo towards white, so its highlight
+-- loses saturation on steep slopes.
+
+@Test function FresnelBrightensSlopes()
+   local flat <close> = renderCombined(VSC_NONE, { constant=0, specularConstant=1, exponent=1, fresnel=0.25 })
+   assertPixel(flat, PAGE * 0.75, { red=64, green=64, blue=64, alpha=255 }, 'Flat surface at f0 0.25')
+
+   local f0, ks = 0.2, 3
+   local previous = 0
+   for _, scale in array<int> { 24, 48, 96, 144 } do
+      local off <close> = renderRamp(scale, 90, { specularConstant=1 })
+      local on <close> = renderRamp(scale, 90, { specularConstant=ks, fresnel=f0 })
+      local level = rgba(off, PAGE / 2, PAGE / 2).red
+      local nz = level / 255
+      local expected = ks * nz * (f0 + ((1 - f0) * ((1 - nz) ** 5))) * 255
+      local got = rgba(on, PAGE / 2, PAGE / 2).red
+      assert(math.abs(got - expected) <= 2, f'Scale {scale}: Fresnel must give {expected} (got {got}, N.z {nz})')
+      local reflectance = got / (ks * level)
+      assert(reflectance >= previous - 0.005, f'Scale {scale}: reflectance must rise with slope ({reflectance} ' ..
+         f'after {previous})')
+      previous = reflectance
+   end
+   assert(previous > f0 + 0.08, f'The steepest slope must reflect well above f0 (got {previous})')
+
+   local albedo = { 0.4, 0.2, 0.8 }
+   local saturations = array<double>
+   for _, scale in array<int> { 24, 144 } do
+      local off <close> = renderRamp(scale, 90, { specularConstant=1 })
+      local metal <close> = renderRamp(scale, 90, { specularConstant=1.2, fresnel=0.04, metalness=1 },
+         'rgb(102,51,204)')
+      local nz = rgba(off, PAGE / 2, PAGE / 2).red / 255
+      local p = rgba(metal, PAGE / 2, PAGE / 2)
+      local grazing = (1 - nz) ** 5
+      for i, channel in array<str> { 'red', 'green', 'blue' } do
+         local f = albedo[i] + ((1 - albedo[i]) * grazing)
+         local expected = 1.2 * nz * f * 255
+         assert(math.abs(p[channel] - expected) <= 2,
+            f'Scale {scale}: metal {channel} must be {expected} (got {p[channel]})')
+      end
+      saturations.push((p.blue - p.green) / p.blue)
+   end
+   assert(saturations[1] < saturations[0] - 0.1,
+      f'A metal highlight must desaturate on steep slopes ({saturations[0]} to {saturations[1]})')
+end
+
+-- On a flat surface lit from elevation E the diffuse light is kd (sin E + w) / (1 + w).  A ramp that faces 25 degrees
+-- past the terminator receives light only if asin(w) exceeds that angle.  The ramp lies in its own shadow, which must
+-- not block the wrapped light: shadows on faces that turn away from the light are cast by the light raised by the
+-- wrap angle.  Wrap scales the light on open ground and in a cast shadow equally, so the profile of the shadow's edge
+-- is unchanged.
+
+function meanRow(Bitmap:obj!, X0:num!, X1:num!):num
+   local total = 0
+   for x in {X0 to X1} do total += rgba(Bitmap, x, PAGE / 2).red end
+   return total / (X1 - X0)
+end
+
+@Test function WrapLightsPastTheTerminator()
+   local sin_e = math.sin(20 * math.pi / 180)
+   for _, wrap in array<double> { 0, 0.5, 1 } do
+      local bmp <close> = renderCombined(VSC_NONE, { constant=1, specularConstant=0, wrap=wrap }, nil, 20)
+      local level = math.floor((((sin_e + wrap) / (1 + wrap)) * 255) + 0.5)
+      assertPixel(bmp, PAGE * 0.75, { red=level, green=level, blue=level, alpha=255 }, f'Flat surface, wrap {wrap}')
+   end
+
+   local no_shadows = LFX_ALL & ~LFX_SHADOWS
+   local lit = array<double>
+   for _, wrap in array<double> { 0, 0.25, 0.5, 1 } do
+      local bmp <close> = renderRamp(48, 20, { constant=1, specularConstant=0, wrap=wrap, features=no_shadows })
+      lit.push(meanRow(bmp, 30, 66))
+   end
+   assert((lit[0] is 0) and (lit[1] <= 0.5),
+      f'A face 25 degrees past the terminator must be unlit below wrap 0.42 (got {lit[0]}, {lit[1]})')
+   assert((lit[2] > 5) and (lit[3] > lit[2] + 20), f'Wrap must light the face past the terminator (0.5: {lit[2]}, ' ..
+      f'1: {lit[3]})')
+
+   for i, wrap in array<double> { 0, 0.25, 0.5, 1 } do
+      local bmp <close> = renderRamp(48, 20, { constant=1, specularConstant=0, wrap=wrap })
+      local shaded = meanRow(bmp, 30, 66)
+      assert(math.abs(shaded - lit[i]) <= 1,
+         f'Wrap {wrap}: the face\'s own shadow must not block the wrapped light ({shaded} against {lit[i]})')
+   end
+
+   local plain <close> = renderFeatures(VSC_NONE, nil, { type=LT_COMBINED, specularConstant=0 })
+   local wrapped <close> = renderFeatures(VSC_NONE, nil, { type=LT_COMBINED, specularConstant=0, wrap=0.5 })
+   local cy = BLOCK + (SIZE / 2)
+   local ground0, ground1 = rgba(plain, PAGE - 4, cy).red, rgba(wrapped, PAGE - 4, cy).red
+   assert(ground1 > ground0, 'Wrap must brighten flat ground')
+   for x in {0 to BLOCK - 2} do
+      local a, b = rgba(plain, x, cy).red / ground0, rgba(wrapped, x, cy).red / ground1
+      assert(math.abs(a - b) <= 0.02, f'The cast shadow must keep its profile at x {x} ({a} against {b})')
+   end
+end
+
+-- The raised light still casts shadows.  A shallow ramp faces past the terminator and is lit by wrap 0.5, until a
+-- block beside it rises 57 to 72 degrees above the ramp, which is higher than the raised light (20 + 30 degrees).
+
+@Test function WrapKeepsHighCastShadows()
+   local ramp = '<defs><linearGradient id="low"><stop offset="0" stop-color="white" stop-opacity="0"/>' ..
+      '<stop offset="1" stop-color="white" stop-opacity="0.4"/></linearGradient></defs>' ..
+      '<g filter="url(#fx)"><rect width="60" height="96" fill="url(#low)"/>'
+   local fields = { constant=1, specularConstant=0, wrap=0.5 }
+   local open <close> = renderRamp(48, 20, fields, nil, ramp .. '</g>')
+   local block = '<rect x="66" width="30" height="96" fill="white"/>'
+   local blocked <close> = renderRamp(48, 20, fields, nil, ramp .. block .. '</g>')
+   local lit, shaded = meanRow(open, 44, 56), meanRow(blocked, 44, 56)
+   assert(lit > 20, f'Wrap must light the shallow ramp (got {lit})')
+   assert(shaded <= 1, f'The block must still shadow the ramp (got {shaded} against {lit} without it)')
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Matcaps of the COMBINED type.  Test matcaps are MATCAP pixels square, so that a flat surface reads the centre pixel
+-- exactly.  Paint(X, Y) returns the { red, green, blue, alpha } of a pixel.
+
+MATCAP <const> = 33
+MATCAP_CENTRE <const> = 16
+
+function newMatcap(Paint:func!):obj
+   local bmp = obj.new('bitmap', { width=MATCAP, height=MATCAP, bitsPerPixel=32, flags=BMF_ALPHA_CHANNEL })
+   local rgb = struct<RGB8> { }
+   for y in {0 to MATCAP} do
+      for x in {0 to MATCAP} do
+         local c = Paint(x, y)
+         rgb.{ red=c[0], green=c[1], blue=c[2], alpha=c[3] }
+         mGfx.DrawRGBPixel(bmp, x, y, rgb)
+      end
+   end
+   return bmp
+end
+
+-- Red, green, blue and yellow quadrants for up-left, up-right, down-left and down-right, with a grey centre row and
+-- column.
+
+function quadrantMatcap():obj
+   return newMatcap(function(X, Y)
+      if (X is MATCAP_CENTRE) or (Y is MATCAP_CENTRE) then return { 128, 128, 128, 255 } end
+      if Y < MATCAP_CENTRE then
+         return (X < MATCAP_CENTRE) ? { 255, 0, 0, 255 } : { 0, 255, 0, 255 }
+      else
+         return (X < MATCAP_CENTRE) ? { 0, 0, 255, 255 } : { 255, 255, 0, 255 }
+      end
+   end)
+end
+
+function whiteMatcap(Alpha:num):obj
+   local alpha = (Alpha is nil) ? 255 : Alpha
+   return newMatcap((X, Y) => { 255, 255, 255, alpha })
+end
+
+-- A hemisphere of radius DOME_RADIUS at the centre of the page, lit from overhead.  With the SVG slope gain of 2 a
+-- surface scale of DOME_RADIUS / 2 makes the height equal to the radius.  Without SPECULAR_AA the matcap and the
+-- highlight use the pixel's own normal.
+
+DOME_RADIUS <const> = 40
+NO_SPECULAR_AA <const> = LFX_ALL & ~LFX_SPECULAR_AA
+
+function domeContent():str
+   local stops = ''
+   for k in {0 into 16} do
+      local t = k / 16
+      stops ..= f'<stop offset="{t}" stop-color="white" stop-opacity="{math.sqrt(math.max(0, 1 - (t * t)))}"/>'
+   end
+   return f'<defs><radialGradient id="dome" gradientUnits="userSpaceOnUse" cx="{PAGE / 2}" cy="{PAGE / 2}" ' ..
+      f'r="{DOME_RADIUS}">{stops}</radialGradient></defs>' ..
+      f'<rect width="{PAGE}" height="{PAGE}" fill="url(#dome)" filter="url(#fx)"/>'
+end
+
+function renderDome(Fields:table!, Albedo:str):obj
+   return renderRamp(DOME_RADIUS / 2, 90, Fields, Albedo, domeContent())
+end
+
+-- On a flat surface every pixel takes the matcap's centre colour.  On the dome each quadrant takes the matching
+-- colour, which confirms that the top of the matcap colours faces that turn towards the top of the image.
+-- The normal comes from quantised dome alpha. Small height changes can alter the reflection intensity while
+-- channels absent from a matcap quadrant should stay near zero.
+
+@Test function MatcapIsIndexedByTheNormal()
+   local quadrants = quadrantMatcap()
+   local flat <close> = renderCombined(VSC_NONE, { constant=0, specularConstant=0, matcap=quadrants }, 'white')
+   for _, x in array<int> { 4, PAGE / 4, PAGE / 2 - 2 } do
+      assertPixel(flat, x, { red=128, green=128, blue=128, alpha=255 }, f'Flat surface at x {x}')
+   end
+   assertPixel(flat, PAGE * 0.75, { red=0, green=0, blue=0, alpha=0 }, 'No reflection beyond the albedo')
+
+   local dome <close> = renderDome({ specularConstant=0, matcap=quadrants })
+   local offset = 18
+   for _, case in array<table> {
+      { -1, -1, 'red', { 255, 0, 0 } }, { 1, -1, 'green', { 0, 255, 0 } },
+      { -1, 1, 'blue', { 0, 0, 255 } }, { 1, 1, 'yellow', { 255, 255, 0 } }
+   } do
+      local p = rgba(dome, (PAGE / 2) + (case[0] * offset), (PAGE / 2) + (case[1] * offset))
+      local got = { p.red, p.green, p.blue }
+      for c in {0 to 3} do
+         local tolerance = case[3][c] is 0 ? 2 : 8
+         assert(math.abs(got[c] - case[3][c]) <= tolerance,
+            f'The {case[2]} quadrant of the dome must take its matcap colour (got {p.red}, {p.green}, {p.blue})')
+      end
+   end
+
+   -- A transparent matcap adds nothing, and the result is the same as without a matcap.
+
+   local reference <close> = combinedBlock()
+   local clear <close> = combinedBlock({ matcap=whiteMatcap(0) })
+   local diff = maxChannelDifference(reference, clear)
+   assert(diff is 0, f'A transparent matcap must not change the result (max difference {diff})')
+
+   local half <close> = renderCombined(VSC_NONE, { constant=0, specularConstant=0, matcap=whiteMatcap(128) })
+   assertPixel(half, PAGE / 4, { red=128, green=128, blue=128, alpha=255 }, 'The matcap\'s alpha scales it')
+end
+
+-- With Fresnel, the reflection of a white matcap divided by its Fresnel-off value is f0 + (1 - f0) (1 - N.z)^5.  N.z is
+-- measured as the highlight under an overhead light at exponent 1 divided by the Fresnel-off reflection, which cancels
+-- the cavity term.  A metal reflects in its albedo's colour where it faces the viewer and turns white at the rim.
+
+@Test function MatcapReflectsWithFresnel()
+   local white = whiteMatcap()
+   local f0 = 0.25
+   local facing <close> = renderDome({ specularConstant=1, features=NO_SPECULAR_AA })
+   local off <close> = renderDome({ specularConstant=0, features=NO_SPECULAR_AA, matcap=white })
+   local on <close> = renderDome({ specularConstant=0, features=NO_SPECULAR_AA, matcap=white, fresnel=f0 })
+
+   local cy = PAGE / 2
+   local previous = 0
+   for _, r in array<int> { 0, 10, 20, 28, 33, 36, 38 } do
+      local x = (PAGE / 2) + r
+      local reflection = rgba(off, x, cy).red
+      local nz = rgba(facing, x, cy).red / reflection
+      local expected = reflection * (f0 + ((1 - f0) * ((1 - nz) ** 5)))
+      local got = rgba(on, x, cy).red
+      assert(math.abs(got - expected) <= 2, f'Radius {r}: Fresnel must give {expected} (got {got}, N.z {nz})')
+      local ratio = got / reflection
+      assert(ratio >= previous - 0.01, f'Radius {r}: the reflectance must rise towards the rim ({ratio} after ' ..
+         f'{previous})')
+      previous = ratio
+   end
+   assert(math.abs((rgba(on, PAGE / 2, cy).red / rgba(off, PAGE / 2, cy).red) - f0) < 0.01,
+      'The reflectance must be f0 where the surface faces the viewer')
+   assert(previous > f0 + 0.15, f'The reflectance must rise well above f0 near the rim (got {previous})')
+
+   local metal <close> = renderDome({ specularConstant=0, features=NO_SPECULAR_AA, matcap=white, fresnel=0.04,
+      metalness=1 }, 'rgb(102,51,204)')
+   local centre = rgba(metal, PAGE / 2, cy)
+   assertPixel(metal, PAGE / 2, { red=102, green=51, blue=204, alpha=255 }, 'A metal reflects its albedo')
+   local rim = rgba(metal, (PAGE / 2) + 38, cy)
+   local sat_centre = (centre.blue - centre.green) / centre.blue
+   local sat_rim = (rim.blue - rim.green) / rim.blue
+   assert(sat_rim < sat_centre - 0.1, f'A metal\'s reflection must turn white at the rim ({sat_centre} to {sat_rim})')
+end
+
+-- MatcapPath loads an image; a failure returns the error and keeps the current matcap, and the effect still draws.
+-- Setting a bitmap replaces a loaded image, and a bitmap that the client frees stays in use until it is replaced.
+
+@Test function MatcapLoadFailureKeepsTheEffect()
+   local scene <close> = obj.new('VectorScene', { pageWidth=PAGE, pageHeight=PAGE })
+   local filter = scene.new('VectorFilter', { })
+   local light = filter.new('LightingFX', { type=LT_COMBINED })
+   assert((light.matcap is nil) and (light.matcapPath is nil), 'There must be no matcap by default')
+
+   try
+      light.matcapPath = 'temp:lighting_no_such_matcap.png'
+   except e
+   success
+      raise 'An invalid matcap path must return an error'
+   end
+   assert(light.matcap is nil, 'A failed load must not set a matcap')
+
+   light.matcapPath = 'styles:matcaps/studio.png'
+   local loaded = light.matcap
+   assert(loaded != nil, 'MatcapPath must load the image')
+   assert(loaded.width is 256, f'The loaded matcap must be the image (width {loaded.width})')
+   assert(light.matcapPath is 'styles:matcaps/studio.png', 'MatcapPath must read back')
+
+   try
+      light.matcapPath = 'temp:lighting_no_such_matcap.png'
+   except e
+   success
+      raise 'An invalid matcap path must return an error'
+   end
+   assert(light.matcapPath is 'styles:matcaps/studio.png', 'A failed load must keep the current matcap')
+
+   local wide = obj.new('bitmap', { width=8, height=8, bitsPerPixel=24 })
+   try
+      light.matcap = wide
+   except e when ERR_InvalidValue
+   success
+      raise 'A matcap that is not 32-bit must be refused'
+   end
+
+   light.matcap = whiteMatcap()
+   assert(light.matcapPath is nil, 'Setting Matcap must clear MatcapPath')
+   light.matcapPath = ''
+   assert(light.matcap is nil, 'An empty MatcapPath must remove the matcap')
+
+   -- The effect draws normally after a failed load.
+
+   local fields = { constant=0.5, specularConstant=0.25, exponent=10 }
+   local reference <close> = renderCombined(VSC_NONE, fields)
+   fields.matcapPath = 'temp:lighting_no_such_matcap.png'
+   local failed:any
+   try
+      failed = renderCombined(VSC_NONE, fields)
+   except e
+   end
+   assert(failed is nil, 'Setting an invalid matcap path in a render must raise')
+
+   local scene2 <close> = obj.new('VectorScene', { pageWidth=PAGE, pageHeight=PAGE, compliance=VSC_NONE })
+   local root = scene2.new('VectorViewport', { width=PAGE, height=PAGE, colourSpace=VCS_SRGB })
+   local fx = scene2.new('VectorFilter', {
+      units=VUNIT_USERSPACE, primitiveUnits=VUNIT_USERSPACE, x=0, y=0, width=PAGE, height=PAGE,
+      colourSpace=VCS_SRGB
+   })
+   local height = fx.new('FloodFX', { colour=struct<FRGB> { red=1, green=1, blue=1, alpha=1 } })
+   local lfx = fx.new('LightingFX', { type=LT_COMBINED, scale=4, input=height, constant=0.5, specularConstant=0.25,
+      exponent=10 })
+   check lfx.mtSetDistantLight(0, 90)
+   check scene2.mtAddDef('fx', fx)
+   local group = root.new('VectorGroup', { filter='url(#fx)' })
+   group.new('VectorRectangle', { width=PAGE / 2, height=PAGE, fill='white' })
+   local bmp <close> = obj.new('bitmap', { width=PAGE, height=PAGE, bitsPerPixel=32, bkgd='0,0,0,255',
+      blendMode=BLM_NONE })
+   scene2.bitmap = bmp
+
+   try
+      lfx.matcapPath = 'temp:lighting_no_such_matcap.png'
+   except e
+   end
+   bmp.acClear()
+   check scene2.acDraw()
+   local diff = maxChannelDifference(reference, bmp)
+   assert(diff is 0, f'The effect must draw as before after a failed load (max difference {diff})')
+
+   -- A client bitmap that is freed while in use remains in use until it is replaced.
+
+   local client = newMatcap((X, Y) => { 0, 64, 0, 255 })
+   lfx.matcap = client
+   client.free()
+   client = nil
+   processing.collect('full')
+   bmp.acClear()
+   check scene2.acDraw()
+   local p = rgba(bmp, PAGE / 4, PAGE / 2)
+   assert(p.green > rgba(reference, PAGE / 4, PAGE / 2).green + 50,
+      f'A freed client matcap must stay in use until it is replaced (green {p.green})')
+
+   lfx.matcapPath = '' -- Removes the matcap, which releases the freed bitmap
+   bmp.acClear()
+   check scene2.acDraw()
+   diff = maxChannelDifference(reference, bmp)
+   assert(diff is 0, f'Removing the matcap must restore the result (max difference {diff})')
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- A matcap built from filter primitives and bound with MatcapEffect.  Floods reproduce quadrantMatcap() in a frame of
+-- MATCAP pixels at X, Y, with the grey centre row and column showing through between the quadrants.
+
+function floodMatcap(X:num!, Y:num!):str
+   local q = MATCAP_CENTRE
+   local function flood(Colour:str, FX:num, FY:num, Size:num, Result:str):str
+      return f'<feFlood flood-color="{Colour}" x="{X + FX}" y="{Y + FY}" width="{Size}" height="{Size}" ' ..
+         f'result="{Result}"/>'
+   end
+   return flood('rgb(128,128,128)', 0, 0, MATCAP, 'grey') .. flood('red', 0, 0, q, 'q0') ..
+      flood('lime', q + 1, 0, q, 'q1') .. flood('blue', 0, q + 1, q, 'q2') .. flood('yellow', q + 1, q + 1, q, 'q3') ..
+      f'<feMerge x="{X}" y="{Y}" width="{MATCAP}" height="{MATCAP}" result="matcap"><feMergeNode in="grey"/>' ..
+      '<feMergeNode in="q0"/><feMergeNode in="q1"/><feMergeNode in="q2"/><feMergeNode in="q3"/></feMerge>'
+end
+
+-- The dome of renderDome(), with the flood matcap in the filter.  The matcap is bound with the matcap attribute if
+-- Bind is true, and otherwise left unused.  Binding overrides the attribute's value.  Returns the scene, which the
+-- caller draws.
+
+function boundMatcapScene(Bind:bool, X:num, Y:num, Binding:str):obj
+   local binding = Binding ?? (Bind ? 'matcap="#matcap"' : '')
+   local scene = obj.new('VectorScene', { pageWidth=PAGE, pageHeight=PAGE, compliance=VSC_NONE })
+   scene.new('VectorViewport', { width='100%', height='100%', colourSpace=VCS_SRGB })
+   obj.new('svg', { target=scene, statement=
+      '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" ' ..
+      f'width="{PAGE}" height="{PAGE}"><defs>' ..
+      f'<filter id="fx" filterUnits="userSpaceOnUse" x="0" y="0" width="{PAGE}" height="{PAGE}" ' ..
+      'color-interpolation-filters="sRGB"><feFlood flood-color="white" result="albedo"/>' ..
+      floodMatcap(X ?? 0, Y ?? 0) ..
+      f'<xvg:feLighting in="SourceAlpha" in2="albedo" surfaceScale="{DOME_RADIUS / 2}" diffuseConstant="0" ' ..
+      f'specularConstant="0" specularExponent="1" {binding}>' ..
+      '<feDistantLight azimuth="0" elevation="90"/></xvg:feLighting></filter></defs>' ..
+      domeContent() .. '</svg>' })
+   return scene
+end
+
+function sceneLight(Scene:obj!):obj
+   local _, filter = check Scene.mtFindDef('fx')
+   return obj.find(filter.children('LightingFX')[0])
+end
+
+function drawScene(Scene:obj!):obj
+   local bmp = obj.new('bitmap', { width=PAGE, height=PAGE, bitsPerPixel=32, bkgd='0,0,0,255', blendMode=BLM_NONE })
+   bmp.acClear()
+   Scene.bitmap = bmp
+   check Scene.acDraw()
+   return bmp
+end
+
+-- The bound result gives the same output as the same matcap supplied as a bitmap, wherever its frame lies.
+
+@Test function MatcapEffectMatchesTheBitmap()
+   local scene <close> = boundMatcapScene(false)
+   sceneLight(scene).matcap = quadrantMatcap()
+   local reference <close> = drawScene(scene)
+   local plain <close> = boundMatcapScene(false)
+   local unlit <close> = drawScene(plain)
+   assert(maxChannelDifference(reference, unlit) > 100, 'The reference must show the matcap')
+
+   for _, frame in array<table> { { 0, 0 }, { 40, 51 } } do
+      local bound <close> = boundMatcapScene(true, frame[0], frame[1])
+      local fx = sceneLight(bound)
+      assert(fx.matcapEffect != nil, 'The matcap attribute must bind a result name')
+      assert(fx.matcapPath is nil, 'A bound result must not set MatcapPath')
+      local bmp <close> = drawScene(bound)
+      local diff = maxChannelDifference(reference, bmp)
+      assert(diff is 0, f'A bound matcap framed at {frame[0]},{frame[1]} must match the bitmap (max difference {diff})')
+   end
+end
+
+-- Only '#name' refers to a result.  A bare name is a path, even if a result has that name, and a missing result
+-- binds nothing.
+
+@Test function MatcapResultNeedsAHash()
+   for _, binding in array<str> { 'matcap="matcap"', 'matcap="#nothing"' } do
+      local scene <close> = boundMatcapScene(false, 0, 0, binding)
+      local light = sceneLight(scene)
+      assert((light.matcapEffect is nil) and (light.matcap is nil), f'{binding} must not set a matcap')
+   end
+end
+
+-- Renders the dome through a filter of Primitives, then a lighting element of the given Element name and attributes,
+-- lit from overhead.  The filter covers the page.
+
+function matcapProbe(Primitives:str!, Element:str!, Attributes:str!):obj
+   local scene <close> = obj.new('VectorScene', { pageWidth=PAGE, pageHeight=PAGE, compliance=VSC_NONE })
+   scene.new('VectorViewport', { width='100%', height='100%', colourSpace=VCS_SRGB })
+   obj.new('svg', { target=scene, statement=
+      '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" ' ..
+      f'width="{PAGE}" height="{PAGE}"><defs>' ..
+      f'<filter id="fx" filterUnits="userSpaceOnUse" x="0" y="0" width="{PAGE}" height="{PAGE}" ' ..
+      f'color-interpolation-filters="sRGB">{Primitives}<{Element} in="SourceAlpha" ' ..
+      f'surfaceScale="{DOME_RADIUS / 2}" {Attributes}><feDistantLight azimuth="0" elevation="60"/></{Element}>' ..
+      '</filter></defs>' .. domeContent() .. '</svg>' })
+   return drawScene(scene)
+end
+
+-- Only the COMBINED type reads the matcap.  A binding on another type, here to a height result that the matcap could
+-- not use, must leave the filter drawing as it does without one.
+
+@Test function UnusedMatcapBindingIsIgnored()
+   local height = '<feFlood flood-color="white" result="a"/><feComposite in="a" in2="a" operator="arithmetic" ' ..
+      'k2="1" xvg:outputMode="height" result="mat"/>'
+   local plain <close> = matcapProbe(height, 'feDiffuseLighting', 'diffuseConstant="1"')
+   local bound <close> = matcapProbe(height, 'feDiffuseLighting', 'diffuseConstant="1" xvg:combinedMatcap="#mat"')
+   assert(rgba(plain, PAGE / 2, PAGE / 2).alpha is 255, 'The unbound filter must draw')
+   local diff = maxChannelDifference(plain, bound)
+   assert(diff is 0, f'An unused matcap binding must not change the result (max difference {diff})')
+end
+
+-- A producer with an empty frame supplies no matcap, so LIGHT mode keeps the direct diffuse light.  This applies to a
+-- zero-width subregion and to one that lies outside of the processed area.
+
+@Test function EmptyMatcapFrameKeepsTheLight()
+   local attributes = 'diffuseConstant="1" specularConstant="0" specularExponent="1" matcapMode="light"'
+   local reference <close> = matcapProbe('', 'xvg:feLighting', attributes)
+   assert(rgba(reference, PAGE / 2, PAGE / 2).red > 100, 'The direct diffuse light must light the dome')
+   for _, region in array<str> { 'x="0" y="0" width="0" height="33"', 'x="-500" y="-500" width="33" height="33"' } do
+      local bmp <close> = matcapProbe(f'<feFlood flood-color="black" {region} result="mat"/>', 'xvg:feLighting',
+         attributes .. ' matcap="#mat"')
+      local diff = maxChannelDifference(reference, bmp)
+      assert(diff is 0, f'A matcap with an empty frame ({region}) must leave the light unchanged (max difference {diff})')
+   end
+end
+
+-- The dome through a filter of the given Region size in user units, which can be far larger than the page.
+
+function regionProbe(Region:num!, Primitives:str!, Attributes:str!, Light:str!):obj
+   local scene <close> = obj.new('VectorScene', { pageWidth=PAGE, pageHeight=PAGE, compliance=VSC_NONE })
+   scene.new('VectorViewport', { width='100%', height='100%', colourSpace=VCS_SRGB })
+   obj.new('svg', { target=scene, statement=
+      '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" ' ..
+      f'width="{PAGE}" height="{PAGE}"><defs>' ..
+      f'<filter id="fx" filterUnits="userSpaceOnUse" x="0" y="0" width="{Region}" height="{Region}" ' ..
+      f'color-interpolation-filters="sRGB">{Primitives}<xvg:feLighting in="SourceAlpha" ' ..
+      f'surfaceScale="{DOME_RADIUS / 2}" {Attributes}>{Light}</xvg:feLighting></filter></defs>' .. domeContent() ..
+      '</svg>' })
+   return drawScene(scene)
+end
+
+-- A matcap reads only its producer's subregion, so a filter region of 4096 x 4096 on a small page costs no more than
+-- the page.  Processing the whole region would exceed the filter's storage limit and skip the filter.
+
+@Test function MatcapDoesNotProcessTheEntireRegion()
+   local attributes = 'diffuseConstant="1" specularConstant="0" specularExponent="1" matcap="#matcap"'
+   local light = '<feDistantLight azimuth="0" elevation="60"/>'
+   local reference <close> = regionProbe(PAGE, floodMatcap(0, 0), attributes, light)
+   local large <close> = regionProbe(4096, floodMatcap(0, 0), attributes, light)
+   assert(rgba(reference, PAGE / 2, PAGE / 2).alpha is 255, 'The reference must draw')
+   local diff = maxChannelDifference(reference, large)
+   assert(diff is 0, f'A large filter region must not change the matcap result (max difference {diff})')
+
+   -- A producer without a subregion is framed by the filter region.  Too large to process, the draw falls back to
+   -- the page, which crops the frame, and must still draw.
+
+   local whole <close> = regionProbe(4096, '<feFlood flood-color="red" result="matcap"/>', attributes, light)
+   assert(rgba(whole, PAGE / 2, PAGE / 2).alpha is 255, 'A matcap framed by a huge filter region must still draw')
+end
+
+-- Local shadows read the entire filter region when its storage fits, as a 1024 x 1024 region does.  A 4096 x 4096
+-- region does not, so the draw is repeated for the page and margin instead of skipping the filter.  The content lies
+-- within the page, so the shadows are the same.  (A region close to the page's size gives different shadows, so the
+-- reference is not the page itself.)
+
+@Test function OversizedEntireRegionFallsBack()
+   local attributes = 'diffuseConstant="1" specularConstant="0" specularExponent="1" features="local-shadows"'
+   local light = '<fePointLight x="10" y="10" z="30"/>'
+   local reference <close> = regionProbe(1024, '', attributes, light)
+   local large <close> = regionProbe(4096, '', attributes, light)
+   assert(rgba(large, PAGE / 2, PAGE / 2).alpha is 255, 'An oversized entire region must still draw')
+   local diff = maxChannelDifference(reference, large)
+   assert(diff <= 1, f'Content within the page must cast the same shadows (max difference {diff})')
+end
+
+-- The bitmap, the path and the bound effect replace each other, and an empty value removes any of them.
+
+@Test function MatcapSourcesReplaceEachOther()
+   local scene <close> = boundMatcapScene(true)
+   local light = sceneLight(scene)
+   local producer = light.matcapEffect
+   assert((producer != nil) and (producer.width is MATCAP), 'MatcapEffect must read back the feMerge producer')
+
+   light.matcap = quadrantMatcap()
+   assert(light.matcapEffect is nil, 'Setting Matcap must clear MatcapEffect')
+   light.matcapEffect = producer
+   assert((light.matcap is nil) and (light.matcapEffect != nil), 'Setting MatcapEffect must clear Matcap')
+   light.matcapPath = 'styles:matcaps/studio.png'
+   assert(light.matcapEffect is nil, 'Setting MatcapPath must clear MatcapEffect')
+   light.matcapEffect = producer
+   assert(light.matcapPath is nil, 'Setting MatcapEffect must clear MatcapPath')
+
+   light.matcap = nil
+   assert(light.matcapEffect is nil, 'A nil Matcap must remove a bound matcap')
+   local plain <close> = drawScene(scene)
+   local unbound <close> = boundMatcapScene(false)
+   local reference <close> = drawScene(unbound)
+   assert(maxChannelDifference(reference, plain) is 0, 'Removing the bound matcap must restore the result')
+end
+
+-- XMLDef writes the binding as a result name that the parser resolves again.
+
+@Test function MatcapEffectRoundTrips()
+   local scene <close> = boundMatcapScene(true)
+   local light = sceneLight(scene)
+   local _, filter = check scene.mtFindDef('fx')
+   local xml = filter.effectXML
+   assert(xml.find('xvg:matcap="#effect', 0, true), f'EffectXML must write the matcap binding as #name: {xml}')
+
+   local copy <close> = obj.new('VectorScene', { pageWidth=PAGE, pageHeight=PAGE, compliance=VSC_NONE })
+   copy.new('VectorViewport', { width='100%', height='100%', colourSpace=VCS_SRGB })
+   obj.new('svg', { target=copy, statement=
+      '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" ' ..
+      f'width="{PAGE}" height="{PAGE}"><defs><filter id="fx" filterUnits="userSpaceOnUse" x="0" y="0" ' ..
+      f'width="{PAGE}" height="{PAGE}" color-interpolation-filters="sRGB">{xml}</filter></defs>' ..
+      domeContent() .. '</svg>' })
+   local _, copied = check copy.mtFindDef('fx')
+   local fx = sceneLight(copy)
+   assert(fx.matcapEffect != nil, f'The reloaded filter must bind the matcap: {xml}')
+
+   local a <close> = drawScene(scene)
+   local b <close> = drawScene(copy)
+   local diff = maxChannelDifference(a, b)
+   assert(diff is 0, f'The reloaded filter must draw the same (max difference {diff})')
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Multiple lights and attenuation.  Lights are described by tables: kind is 'distant', 'point' or 'spot', with the
+-- arguments of the matching Add method, and options holds the fields of SetLightOptions().  Tiri cannot assign the
+-- nested colour in a struct constructor, so a colour is given as an array of red, green and blue.
+
+function lightOptions(Options:table!):any
+   local result = struct<LightOptions> { intensity=(Options.intensity is nil) ? 1 : Options.intensity,
+      range=Options.range ?? 0, flags=Options.flags ?? 0 }
+   if Options.colour then
+      result.flags = result.flags | LOF_COLOUR
+      result.colour.red = Options.colour[0]
+      result.colour.green = Options.colour[1]
+      result.colour.blue = Options.colour[2]
+   end
+   return result
+end
+
+function addLights(Light:obj!, Lights:array<table>!)
+   for i, l in Lights do
+      if l.kind is 'distant' then
+         check Light.mtAddDistantLight(l.azimuth, l.elevation)
+      elseif l.kind is 'point' then
+         check Light.mtAddPointLight(l.x, l.y, l.z)
+      else
+         check Light.mtAddSpotLight(l.x, l.y, l.z, l.px, l.py, l.pz, l.exponent ?? 1, l.cone ?? 0)
+      end
+      if l.options then check Light.mtSetLightOptions(i, lightOptions(l.options)) end
+   end
+end
+
+-- The block scene lit by the combined type with an albedo from a flood.  Fields are applied before the lights.
+
+function renderLights(Lights:array<table>!, Fields:table, Space:num, Albedo:any):obj
+   local scene <close> = obj.new('VectorScene', { pageWidth=PAGE, pageHeight=PAGE, compliance=VSC_NONE })
+   local root = scene.new('VectorViewport', { width=PAGE, height=PAGE, colourSpace=VCS_SRGB })
+   local filter = scene.new('VectorFilter', {
+      units=VUNIT_USERSPACE, primitiveUnits=VUNIT_USERSPACE, x=0, y=0, width=PAGE, height=PAGE,
+      colourSpace=Space ?? VCS_SRGB
+   })
+   local albedo = filter.new('FloodFX', { colour=Albedo ?? struct<FRGB> { red=0.8, green=0.6, blue=0.4, alpha=1 } })
+   local light = filter.new('LightingFX', { type=LT_COMBINED, constant=0.6, specularConstant=0.3, exponent=20,
+      scale=20, sourceType=2, mix=albedo }) -- 2 is VSF::ALPHA
+   if Fields then
+      for k, v in Fields do light[k] = v end
+   end
+   addLights(light, Lights)
+   check scene.mtAddDef('fx', filter)
+
+   local group = root.new('VectorGroup', { filter='url(#fx)' })
+   group.new('VectorRectangle', { width=PAGE, height=PAGE, fill='rgba(255,255,255,0.2)' })
+   group.new('VectorRectangle', { x=BLOCK, y=BLOCK, width=SIZE, height=SIZE, fill='white' })
+   group.new('VectorEllipse', { cx=20, cy=74, rx=9, ry=6, fill='rgba(255,255,255,0.6)' })
+
+   local bmp = obj.new('bitmap', { width=PAGE, height=PAGE, bitsPerPixel=32, bkgd='0,0,0,255', blendMode=BLM_NONE })
+   bmp.acClear()
+   scene.bitmap = bmp
+   check scene.acDraw()
+   return bmp
+end
+
+KEY_LIGHT <const> = { kind='distant', azimuth=0, elevation=35, options={ colour=array<double> { 1, 0.6, 0.3 } } }
+FILL_LIGHT <const> = { kind='point', x=20, y=30, z=60,
+   options={ colour=array<double> { 0.3, 0.5, 1 }, intensity=0.8 } }
+SPOT_LIGHT <const> = { kind='spot', x=80, y=10, z=70, px=50, py=60, pz=0, exponent=2, cone=40 }
+
+-- Compares a render of several lights with the sum of renders of each light alone, at every channel where no single
+-- light and not the sum reaches full strength.  Each render rounds once, so the sum of N renders may differ from the
+-- rounded sum by up to N / 2 + 1 / 2 levels.  Returns the number of channels compared.
+
+function assertAdditive(Sum:obj!, Parts:array<obj>!, Label:str!):num
+   local tolerance = math.floor((#Parts + 1) / 2)
+   local compared = 0
+   for y in {0 to PAGE} do
+      for x in {0 to PAGE} do
+         local p = rgba(Sum, x, y)
+         local expected = { red=0, green=0, blue=0 }
+         local clamped = false
+         for _, part in Parts do
+            local q = rgba(part, x, y)
+            for _, c in array<str> { 'red', 'green', 'blue' } do
+               expected[c] += q[c]
+               if q[c] >= 255 then clamped = true end
+            end
+         end
+         for _, c in array<str> { 'red', 'green', 'blue' } do
+            if (not clamped) and (expected[c] < 254) then
+               assert(math.abs(p[c] - expected[c]) <= tolerance, f'{Label}: {c} at {x},{y} must be the sum ' ..
+                  f'{expected[c]} of the lights within {tolerance} (got {p[c]})')
+               compared++
+            end
+         end
+      end
+   end
+   return compared
+end
+
+@Test function LightsAddUp()
+   local key <close> = renderLights(array<table> { KEY_LIGHT })
+   local fill <close> = renderLights(array<table> { FILL_LIGHT })
+   local spot <close> = renderLights(array<table> { SPOT_LIGHT })
+
+   local pair <close> = renderLights(array<table> { KEY_LIGHT, FILL_LIGHT })
+   local count = assertAdditive(pair, array<obj> { key, fill }, 'Distant and point')
+   assert(count > PAGE * PAGE, f'Most channels must be compared (got {count})')
+
+   local all <close> = renderLights(array<table> { KEY_LIGHT, FILL_LIGHT, SPOT_LIGHT })
+   assertAdditive(all, array<obj> { key, fill, spot }, 'Distant, point and spot')
+
+   -- The order of the lights does not change the result beyond rounding.
+
+   local reversed <close> = renderLights(array<table> { SPOT_LIGHT, FILL_LIGHT, KEY_LIGHT })
+   local diff = maxChannelDifference(all, reversed)
+   assert(diff <= 1, f'The order of the lights must not change the result (max difference {diff})')
+
+   -- The same lights render identically every time.
+
+   local again <close> = renderLights(array<table> { KEY_LIGHT, FILL_LIGHT, SPOT_LIGHT })
+   diff = maxChannelDifference(all, again)
+   assert(diff is 0, f'Repeated renders must be identical (max difference {diff})')
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Anisotropic highlights.  At anisotropy a the exponent is e / (1 - 0.9a) along the brush direction and e (1 - 0.9a)
+-- across it.  Between the two it blends with the squared cosine of the angle, in the plane of the surface, between
+-- the brush direction and the half vector.
+
+@Test function AnisotropyAngleAcceptsAnyFiniteValue()
+   local scene <close> = obj.new('VectorScene', { pageWidth=PAGE, pageHeight=PAGE })
+   local filter = scene.new('VectorFilter', { })
+   local light = filter.new('LightingFX', { type=LT_COMBINED })
+   assert(light.anisotropyAngle is 0, f'anisotropyAngle must default to 0 (got {light.anisotropyAngle})')
+   for _, value in array<double> { 30, -45, 400 } do
+      light.anisotropyAngle = value
+      assert(light.anisotropyAngle is value, f'anisotropyAngle must read back {value} (got {light.anisotropyAngle})')
+   end
+   for _, value in array<double> { math.huge, -math.huge, 0/0 } do
+      try
+         light.anisotropyAngle = value
+      except e when ERR_OutOfRange
+      success
+         raise f'anisotropyAngle must reject {value}'
+      end
+      assert(light.anisotropyAngle is 400, 'A rejected anisotropyAngle must leave the value unchanged')
+   end
+end
+
+-- On a flat surface lit from azimuth 0 and elevation 60, the half vector is 15 degrees from the normal and points
+-- along X, so the squared cosine is cos^2 of the brush angle.  With e = 10 and a = 1 the exponent runs from 100 along
+-- the brushing to 1 across it.  An angle and the same angle plus 180 are equivalent.
+
+@Test function AnisotropyFollowsTheBrushDirection()
+   local nh = math.cos(15 * math.pi / 180)
+   local function expected(Exponent:num!):num
+      return math.floor(((nh ** Exponent) * 255) + 0.5)
+   end
+
+   local round <close> = renderCombined(VSC_NONE, { constant=0, specularConstant=1, exponent=10 }, nil, 60)
+   local level = expected(10)
+   assertPixel(round, PAGE * 0.75, { red=level, green=level, blue=level, alpha=255 }, 'Isotropic')
+
+   for _, angle in array<double> { 0, 30, 45, 90, 180, -90 } do
+      local c2 = math.cos(angle * math.pi / 180) ** 2
+      local bmp <close> = renderCombined(VSC_NONE, { constant=0, specularConstant=1, exponent=10, anisotropy=1,
+         anisotropyAngle=angle }, nil, 60)
+      level = expected(10 * (0.1 + ((10 - 0.1) * c2)))
+      assertPixel(bmp, PAGE * 0.75, { red=level, green=level, blue=level, alpha=255 }, f'Brushed at {angle}')
+   end
+
+   -- At a = 0.5 the exponents are e / 0.55 and 0.55 e.
+
+   local half <close> = renderCombined(VSC_NONE, { constant=0, specularConstant=1, exponent=10, anisotropy=0.5 },
+      nil, 60)
+   level = expected(10 / 0.55)
+   assertPixel(half, PAGE * 0.75, { red=level, green=level, blue=level, alpha=255 }, 'Anisotropy 0.5')
+
+   -- An overhead light puts the half vector on the normal of a flat surface, where the highlight is at its peak.
+
+   local overhead <close> = renderCombined(VSC_NONE, { constant=0, specularConstant=1, exponent=10, anisotropy=1 })
+   assertPixel(overhead, PAGE * 0.75, { red=255, green=255, blue=255, alpha=255 }, 'Overhead light')
+end
+
+-- Number of pixels from the dome's centre along a row (DX 1) or a column (DY 1) whose red channel is at least half of
+-- the centre's, counted in both directions.
+
+function halfWidth(Bitmap:obj!, DX:num!, DY:num!):num
+   local c = PAGE / 2
+   local threshold = rgba(Bitmap, c, c).red / 2
+   local count = 1
+   for _, sign in array<int> { -1, 1 } do
+      for i in {1 to DOME_RADIUS} do
+         if rgba(Bitmap, c + (sign * i * DX), c + (sign * i * DY)).red < threshold then break end
+         count++
+      end
+   end
+   return count
+end
+
+function highlightArea(Bitmap:obj!):num
+   local threshold = rgba(Bitmap, PAGE / 2, PAGE / 2).red / 2
+   local area = 0
+   for y in {0 to PAGE} do
+      for x in {0 to PAGE} do
+         if rgba(Bitmap, x, y).red >= threshold then area++ end
+      end
+   end
+   return area
+end
+
+-- On the dome under an overhead light, a highlight that is round without anisotropy is stretched across the brushing.
+-- At a = 0.5 its length is 1 / 0.55 = 1.8 times its width in terms of the normal's angle, and its area is about the
+-- same.  The dome's 8-bit profile is flattest at the centre, which narrows the measured width along the brushing:
+-- the highlight measures 20 x 8 pixels against 18 x 18 when round, so 1.5 is required.
+
+@Test function AnisotropyStretchesTheHighlightAcrossTheBrushing()
+   local fields = { specularConstant=1, exponent=40, features=NO_SPECULAR_AA }
+   local round <close> = renderDome(fields)
+   local row, column = halfWidth(round, 1, 0), halfWidth(round, 0, 1)
+   assert(math.abs(row - column) <= 1, f'The isotropic highlight must be round (row {row}, column {column})')
+   local area = highlightArea(round)
+
+   for _, case in array<table> { { 0, 0, 1 }, { 90, 1, 0 } } do
+      fields.{ anisotropy=0.5, anisotropyAngle=case[0] }
+      local brushed <close> = renderDome(fields)
+      local across = halfWidth(brushed, case[1], case[2])
+      local along = halfWidth(brushed, case[2], case[1])
+      assert(across >= 1.5 * along, f'Brushed at {case[0]}: the highlight must be stretched across the brushing ' ..
+         f'(across {across}, along {along})')
+      assert(along < row and across > row, f'Brushed at {case[0]}: the highlight must narrow along the brushing ' ..
+         f'and widen across it (across {across}, along {along}, round {row})')
+      local ratio = highlightArea(brushed) / area
+      assert(math.abs(ratio - 1) <= 0.15, f'Brushed at {case[0]}: the area must change little (ratio {ratio})')
+   end
+end
+
+-- The light of several lights uses the same exponents.  A second light with no intensity adds nothing, so the
+-- path for several lights matches the path for one.
+
+@Test function AnisotropyAppliesToEveryLight()
+   local fields = { anisotropy=0.8, anisotropyAngle=30, exponent=40 }
+   local single <close> = renderLights(array<table> { KEY_LIGHT }, fields)
+   local isotropic <close> = renderLights(array<table> { KEY_LIGHT }, { exponent=40 })
+   local changed = maxChannelDifference(single, isotropic)
+   assert(changed > 20, f'Anisotropy must change the highlights of the block scene (max difference {changed})')
+
+   local dark = { kind='distant', azimuth=90, elevation=45, options={ intensity=0 } }
+   local multiple <close> = renderLights(array<table> { KEY_LIGHT, dark }, fields)
+   local diff = maxChannelDifference(single, multiple)
+   assert(diff <= 1, f'Several lights must use the anisotropic exponent (max difference {diff})')
+end
+
+-- Two overhead lights of kd 0.7 on an albedo of (0.8, 0.4, 0.2) give 1.4 x albedo on flat ground.  Only red exceeds
+-- full strength; green and blue keep the sum, which a chain of separately clamped lights would not.
+
+@Test function BrightLightsClampOnce()
+   local fields = { constant=0.7, specularConstant=0 }
+   local albedo = struct<FRGB> { red=0.8, green=0.4, blue=0.2, alpha=1 }
+   local overhead = { kind='distant', azimuth=0, elevation=90 }
+   local single <close> = renderLights(array<table> { overhead }, fields, nil, albedo)
+   local double <close> = renderLights(array<table> { overhead, overhead }, fields, nil, albedo)
+   for _, x in array<int> { 6, PAGE / 2 } do
+      assertPixel(single, x, { red=143, green=71, blue=36, alpha=255 }, f'One light at {x}')
+      assertPixel(double, x, { red=255, green=143, blue=71, alpha=255 }, f'Two lights at {x}')
+   end
+end
+
+-- In a linear filter the light is summed in linear RGB and encoded once.  With no specular light the result's alpha
+-- is the albedo's, so the stored colour is the albedo's colour multiplied by the light, at every coverage.
+
+function toLinear(Code:num!):num
+   local c = Code / 255
+   return (c <= 0.04045) ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4
+end
+
+function toCode(Linear:num!):num
+   local c = (Linear <= 0.0031308) ? Linear * 12.92 : (1.055 * (Linear ** (1 / 2.4))) - 0.055
+   return math.floor((c * 255) + 0.5)
+end
+
+@Test function LinearLightsAddBeforeEncoding()
+   local fields = { constant=0.5, specularConstant=0 }
+   local albedo = struct<FRGB> { red=0.9, green=0.7, blue=0.5, alpha=0.5 }
+   local key <close> = renderLights(array<table> { KEY_LIGHT }, fields, VCS_LINEAR_RGB, albedo)
+   local fill <close> = renderLights(array<table> { FILL_LIGHT }, fields, VCS_LINEAR_RGB, albedo)
+   local pair <close> = renderLights(array<table> { KEY_LIGHT, FILL_LIGHT }, fields, VCS_LINEAR_RGB, albedo)
+
+   local compared = 0
+   for y in {0 to PAGE by 3} do
+      for x in {0 to PAGE by 3} do
+         local p, a, b = rgba(pair, x, y), rgba(key, x, y), rgba(fill, x, y)
+         assert(p.alpha is a.alpha, f'The alpha at {x},{y} must be the albedo\'s ({a.alpha}, got {p.alpha})')
+         for _, c in array<str> { 'red', 'green', 'blue' } do
+            local expected = toLinear(a[c]) + toLinear(b[c])
+            if expected < 0.95 then
+               local code = toCode(expected)
+               assert(math.abs(p[c] - code) <= 1, f'{c} at {x},{y} must encode the linear sum {code} within 1 ' ..
+                  f'(got {p[c]} from {a[c]} and {b[c]})')
+               compared++
+            end
+         end
+      end
+   end
+   assert(compared > 1000, f'Most channels must be compared (got {compared})')
+end
+
+-- Ambient light and the matcap do not depend on the lights, so they are added once however many lights there are.
+-- A light of zero intensity adds nothing.
+
+@Test function AmbientAndMatcapApplyOnce()
+   local fields = { ambient=struct<FRGB> { red=0.15, green=0.15, blue=0.15, alpha=1 }, matcap=whiteMatcap(),
+      fresnel=0.2 }
+   local off = { kind='point', x=60, y=40, z=50, options={ intensity=0 } }
+   local key_off = { kind='distant', azimuth=0, elevation=35, options={ intensity=0 } }
+
+   local one <close> = renderLights(array<table> { KEY_LIGHT }, fields)
+   local two <close> = renderLights(array<table> { KEY_LIGHT, off }, fields)
+   local diff = maxChannelDifference(one, two)
+   assert(diff <= 1, f'A light of zero intensity must not change the result (max difference {diff})')
+
+   local none <close> = renderLights(array<table> { key_off }, fields)
+   local none2 <close> = renderLights(array<table> { key_off, off }, fields)
+   diff = maxChannelDifference(none, none2)
+   assert(diff <= 1, f'Ambient light and the matcap must be applied once (max difference {diff})')
+   assert(rgba(none2, 6, PAGE / 2).red > 20, 'Ambient light and the matcap must remain without direct light')
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- MatcapMode LIGHT: the matcap is the diffuse light (a lit sphere) in place of the light sources' diffuse light.
+
+@Test function MatcapModeHasADefaultAndLimits()
+   local scene <close> = obj.new('VectorScene', { pageWidth=PAGE, pageHeight=PAGE })
+   local filter = scene.new('VectorFilter', { })
+   local light = filter.new('LightingFX', { type=LT_COMBINED })
+   assert(light.matcapMode is MTC_REFLECT, f'MatcapMode must default to REFLECT (got {light.matcapMode})')
+   light.matcapMode = 'Light'
+   assert(light.matcapMode is MTC_LIGHT, f'MatcapMode must accept LIGHT by name (got {light.matcapMode})')
+   for _, value in array<int> { -1, 2 } do
+      try
+         light.matcapMode = value
+      except e when ERR_OutOfRange
+      success
+         raise f'MatcapMode must reject {value}'
+      end
+      assert(light.matcapMode is MTC_LIGHT, 'A rejected MatcapMode must leave the value unchanged')
+   end
+end
+
+-- A flat surface takes albedo x kd x the matcap's centre colour exactly: 0.8 x 128 / 255 of (102, 51, 204) is
+-- (40.96, 20.48, 81.92).  The light's colour, intensity and elevation do not change it.  There is no light beyond the
+-- albedo, where a reflection would also be absent.
+
+@Test function LitSphereLightsAFlatSurface()
+   local fields = { constant=0.8, specularConstant=0, matcap=quadrantMatcap(), matcapMode=MTC_LIGHT }
+   local flat <close> = renderCombined(VSC_NONE, fields, 'rgb(102,51,204)', 35)
+   for _, x in array<int> { 4, PAGE / 4, PAGE / 2 - 2 } do
+      local p = rgba(flat, x, PAGE / 2)
+      assert((p.red is 41) and (p.green is 20) and (p.blue is 82) and (p.alpha is 255),
+         f'Flat surface at x {x} must be (41, 20, 82, 255) (got {p.red}, {p.green}, {p.blue}, {p.alpha})')
+   end
+   assertPixel(flat, PAGE * 0.75, { red=0, green=0, blue=0, alpha=0 }, 'No light beyond the albedo')
+
+   fields.colour = struct<FRGB> { red=1, green=0.2, blue=0.2, alpha=1 }
+   fields.intensity = 0.3
+   local tinted <close> = renderCombined(VSC_NONE, fields, 'rgb(102,51,204)', 70)
+   local diff = maxChannelDifference(flat, tinted)
+   assert(diff is 0, f'The light\'s colour, intensity and elevation must not change the matcap\'s light ({diff})')
+end
+
+-- Each quadrant of the dome takes its matcap colour from the pixel's own normal.
+
+@Test function LitSphereFollowsTheNormal()
+   local dome <close> = renderDome({ constant=1, specularConstant=0, matcap=quadrantMatcap(), matcapMode=MTC_LIGHT })
+   local offset = 18
+   for _, case in array<table> {
+      { -1, -1, 'red', { 255, 0, 0 } }, { 1, -1, 'green', { 0, 255, 0 } },
+      { -1, 1, 'blue', { 0, 0, 255 } }, { 1, 1, 'yellow', { 255, 255, 0 } }
+   } do
+      local p = rgba(dome, (PAGE / 2) + (case[0] * offset), (PAGE / 2) + (case[1] * offset))
+      local got = { p.red, p.green, p.blue }
+      for c in {0 to 3} do
+         local tolerance = case[3][c] is 0 ? 2 : 8
+         assert(math.abs(got[c] - case[3][c]) <= tolerance,
+            f'The {case[2]} quadrant must be lit in its matcap colour (got {p.red}, {p.green}, {p.blue})')
+      end
+   end
+end
+
+-- The light's highlight is unchanged and the matcap adds no reflection, so with kd 0 the result is the highlight
+-- alone, as without a matcap.
+
+@Test function LitSphereKeepsTheSpecularLight()
+   local fields = { constant=0, specularConstant=1, features=NO_SPECULAR_AA }
+   local reference <close> = renderDome(fields)
+   fields.matcap = quadrantMatcap()
+   fields.matcapMode = MTC_LIGHT
+   local lit <close> = renderDome(fields)
+   local diff = maxChannelDifference(reference, lit)
+   assert(diff <= 1, f'The highlight must be unchanged and the matcap must not reflect (max difference {diff})')
+end
+
+-- A face 25 degrees past the terminator of the key light is lit by the matcap, and is not darkened by its own shadow.
+-- A shadow cast onto flat ground keeps the profile that it has under the light's own diffuse light.
+
+@Test function LitSphereKeepsCastShadowsOnly()
+   local fields = { constant=1, specularConstant=0, matcap=whiteMatcap(), matcapMode=MTC_LIGHT }
+   local shadowed <close> = renderRamp(48, 20, fields)
+   fields.features = LFX_ALL & ~LFX_SHADOWS
+   local open <close> = renderRamp(48, 20, fields)
+   local lit, unshadowed = meanRow(shadowed, 30, 66), meanRow(open, 30, 66)
+   assert(lit >= 250, f'The matcap must light a face that turns away from the light (got {lit})')
+   assert(math.abs(lit - unshadowed) <= 1, f'The face\'s own shadow must not darken it ({lit} against {unshadowed})')
+
+   local plain <close> = renderFeatures(VSC_NONE, nil, { type=LT_COMBINED, specularConstant=0 })
+   local matcap <close> = renderFeatures(VSC_NONE, nil, { type=LT_COMBINED, specularConstant=0,
+      matcap=whiteMatcap(), matcapMode=MTC_LIGHT })
+   local cy = BLOCK + (SIZE / 2)
+   local ground0, ground1 = rgba(plain, PAGE - 4, cy).red, rgba(matcap, PAGE - 4, cy).red
+   assert(ground1 > ground0 + 100, f'The white matcap must light the ground fully ({ground1} against {ground0})')
+   local darkest = 1
+   for x in {0 to BLOCK - 2} do
+      local a, b = rgba(plain, x, cy).red / ground0, rgba(matcap, x, cy).red / ground1
+      assert(math.abs(a - b) <= 0.02, f'The cast shadow must keep its profile at x {x} ({a} against {b})')
+      darkest = math.min(darkest, b)
+   end
+   assert(darkest < 0.5, f'The block must cast a shadow on the matcap\'s light (darkest {darkest})')
+end
+
+-- With several lights the matcap replaces the diffuse light of all of them, once, and takes the shadow of the first
+-- light only.  A second light changes nothing without specular light, and the single-light path agrees with the
+-- path for several lights.
+
+@Test function LitSphereTakesTheKeyLightsShadow()
+   local fields = { specularConstant=0, matcap=whiteMatcap(), matcapMode=MTC_LIGHT }
+   local west = { kind='distant', azimuth=180, elevation=30 }
+   local one <close> = renderLights(array<table> { KEY_LIGHT }, fields)
+   local two <close> = renderLights(array<table> { KEY_LIGHT, west }, fields)
+   local diff = maxChannelDifference(one, two)
+   assert(diff <= 1, f'Further lights must not change the matcap\'s light (max difference {diff})')
+
+   local reversed <close> = renderLights(array<table> { west, KEY_LIGHT }, fields)
+   local cy = BLOCK + (SIZE / 2)
+   local east_side, west_side = BLOCK - 6, BLOCK + SIZE + 6
+   assert(rgba(one, east_side, cy).red < rgba(reversed, east_side, cy).red - 20,
+      'The shadow of the key light must darken the matcap\'s light')
+   assert(rgba(reversed, west_side, cy).red < rgba(one, west_side, cy).red - 20,
+      'The shadow must follow the first light')
+end
+
+-- Lights at azimuth 0 and 180 cast shadows on opposite sides of the block.  Each light's shadow can be disabled on
+-- its own, and disabling the SHADOWS feature disables both.
+
+@Test function ShadowsFollowEachLight()
+   local east = { kind='distant', azimuth=0, elevation=30 }
+   local west = { kind='distant', azimuth=180, elevation=30 }
+   local east_open = { kind='distant', azimuth=0, elevation=30, options={ flags=LOF_NO_SHADOWS } }
+   local west_open = { kind='distant', azimuth=180, elevation=30, options={ flags=LOF_NO_SHADOWS } }
+   local cy = BLOCK + (SIZE / 2)
+   local left, right = BLOCK - 6, BLOCK + SIZE + 5
+
+   local both <close> = renderLights(array<table> { east, west })
+   local east_only <close> = renderLights(array<table> { east })
+   local west_only <close> = renderLights(array<table> { west })
+   assert(rgba(east_only, left, cy).red + 20 < rgba(east_only, PAGE - 4, cy).red,
+      'The east light must shadow the west side of the block')
+   assert(rgba(west_only, right, cy).red + 20 < rgba(west_only, 4, cy).red,
+      'The west light must shadow the east side of the block')
+   assertAdditive(both, array<obj> { east_only, west_only }, 'Opposite shadows')
+
+   local unshadowed <close> = renderLights(array<table> { east_open, west })
+   local east_free <close> = renderLights(array<table> { east_open })
+   assert(rgba(unshadowed, left, cy).red > rgba(both, left, cy).red + 20,
+      'Disabling the east light\'s shadows must light the west side')
+   assertAdditive(unshadowed, array<obj> { east_free, west_only }, 'One light without shadows')
+   assert(math.abs(rgba(unshadowed, right, cy).red - rgba(both, right, cy).red) <= 1,
+      'The west light must keep its shadow')
+
+   local no_feature <close> = renderLights(array<table> { east, west }, { features=LFX_ALL & ~LFX_SHADOWS })
+   local no_switch <close> = renderLights(array<table> { east_open, west_open })
+   local diff = maxChannelDifference(no_feature, no_switch)
+   assert(diff is 0, f'Disabling SHADOWS must match disabling every light\'s shadows (max difference {diff})')
+end
+
+-- The list of lights follows the light methods.  A light method replaces the list, keeping the first light's
+-- intensity and resetting its options.  Further lights require the COMBINED type, and the type cannot leave COMBINED
+-- while there are several lights.  Invalid options leave the light unchanged.
+
+function lightTags(Light:obj!):array<str>
+   local result = array<str> { }
+   local xml = Light.xmlDef
+   local pos:num = xml.find('>') -- Skips the effect's own element
+   while true do
+      local start = xml.find('<fe', pos)
+      if start is nil then break end
+      local stop = xml.find('/>', start)
+      result.push(xml.sub(start, stop + 2))
+      pos = stop
+   end
+   return result
+end
+
+@Test function LightListFollowsTheMethods()
+   local scene <close> = obj.new('VectorScene', { pageWidth=PAGE, pageHeight=PAGE })
+   local filter = scene.new('VectorFilter', { })
+   local light = filter.new('LightingFX', { type=LT_DIFFUSE })
+
+   light.intensity = 0.5
+   check light.mtAddPointLight(1, 2, 3)
+   local tags = lightTags(light)
+   assert((#tags is 1) and tags[0].startsWith('<fePointLight'), f'The first light must replace the default ({tags})')
+   assert(light.intensity is 0.5, f'The first light must keep an Intensity set before it (got {light.intensity})')
+
+   local err:any = light.mtAddDistantLight(0, 30)
+   assert(err is ERR_InvalidState, f'A second light must require the COMBINED type (got {err})')
+   assert(#lightTags(light) is 1, 'A refused light must not be added')
+
+   light.type = LT_COMBINED
+   check light.mtAddDistantLight(0, 30)
+   check light.mtAddSpotLight(4, 5, 6, 7, 8, 0, 2, 30)
+   tags = lightTags(light)
+   assert((#tags is 3) and tags[0].startsWith('<fePointLight') and tags[1].startsWith('<feDistantLight') and
+      tags[2].startsWith('<feSpotLight'), f'Lights must be kept in order ({tags})')
+
+   try
+      light.type = LT_DIFFUSE
+   except e when ERR_InvalidState
+   success
+      raise 'The type must not leave COMBINED while there are several lights'
+   end
+   assert(light.type is LT_COMBINED, 'A refused type must leave the type unchanged')
+
+   check light.mtSetLightOptions(1, lightOptions({ colour=array<double> { 1, 0, 0 }, intensity=0.25,
+      flags=LOF_NO_SHADOWS }))
+   check light.mtSetLightOptions(2, lightOptions({ range=12.5 }))
+   tags = lightTags(light)
+   assert(tags[1].find('xvg:colour="rgb(255 0 0)"') and tags[1].find('xvg:intensity="0.25"') and
+      tags[1].find('xvg:shadows="false"'), f'The distant light must have its options ({tags[1]})')
+   assert(tags[2].find('xvg:range="12.5"') and (not tags[2].find('xvg:intensity')),
+      f'The spot light must have its range alone ({tags[2]})')
+
+   -- Each invalid update is refused and leaves every light unchanged.
+
+   local before = light.xmlDef
+   for _, case in array<table> {
+      { index=1, options={ intensity=-1 }, error=ERR_OutOfRange },
+      { index=2, options={ range=0/0 }, error=ERR_OutOfRange },
+      { index=2, options={ range=math.huge }, error=ERR_OutOfRange },
+      { index=1, options={ range=5 }, error=ERR_InvalidValue },
+      { index=0, options={ flags=0x100 }, error=ERR_InvalidValue },
+      { index=0, options={ colour=array<double> { 0/0, 0, 0 } }, error=ERR_InvalidValue },
+      { index=3, options={ }, error=ERR_OutOfRange },
+      { index=-1, options={ }, error=ERR_OutOfRange }
+   } do
+      err = light.mtSetLightOptions(case.index, lightOptions(case.options))
+      assert(err is case.error, f'Light {case.index}: {case.options} must fail with {case.error} (got {err})')
+      assert(light.xmlDef is before, f'A failed update of light {case.index} must not change the lights')
+   end
+
+   -- Intensity is the first light's, before and after the geometry is set.
+
+   light.intensity = 2
+   tags = lightTags(light)
+   assert(tags[0].find('xvg:intensity="2"') and tags[1].find('xvg:intensity="0.25"'),
+      f'Intensity must set the first light only ({tags})')
+
+   check light.mtSetDistantLight(45, 20)
+   tags = lightTags(light)
+   assert((#tags is 1) and tags[0].startsWith('<feDistantLight azimuth="45"'), f'Set must replace the lights ({tags})')
+   assert(light.intensity is 2, f'Set must keep the first light\'s intensity (got {light.intensity})')
+   assert(tags[0].find('xvg:intensity="2"') and (not tags[0].find('xvg:colour')),
+      f'Set must reset the other options ({tags[0]})')
+
+   light.type = LT_DIFFUSE
+   assert(light.type is LT_DIFFUSE, 'The type can change once there is one light')
+end
+
+-- GetLight() reports each light's geometry and SetLight() moves a light in place: the light keeps its position in
+-- the list and its options.  A different type, a non-finite value or an unknown index is refused and leaves every
+-- light unchanged.
+
+@Test function LightGeometryMovesALightInPlace()
+   local scene <close> = obj.new('VectorScene', { pageWidth=PAGE, pageHeight=PAGE })
+   local filter = scene.new('VectorFilter', { })
+   local light = filter.new('LightingFX', { type=LT_COMBINED })
+   addLights(light, array<table> {
+      { kind='distant', azimuth=30, elevation=40, options={ intensity=0.5 } },
+      { kind='point', x=1, y=2, z=3 },
+      { kind='spot', x=4, y=5, z=6, px=7, py=8, pz=9, exponent=2, cone=30, options={ range=12.5 } }
+   })
+
+   local g = struct<LightGeometry> { }
+   check light.mtGetLight(0, g)
+   assert((g.type is LS_DISTANT) and (g.azimuth is 30) and (g.elevation is 40) and (g.x is 0) and (g.px is 0),
+      f'Distant geometry: got type {g.type}, {g.azimuth}, {g.elevation}, x {g.x}, px {g.px}')
+   check light.mtGetLight(1, g)
+   assert((g.type is LS_POINT) and (g.x is 1) and (g.y is 2) and (g.z is 3) and (g.azimuth is 0) and
+      (g.px is 0) and (g.exponent is 0), f'Point geometry: got type {g.type}, {g.x}, {g.y}, {g.z}')
+   check light.mtGetLight(2, g)
+   assert((g.type is LS_SPOT) and (g.x is 4) and (g.y is 5) and (g.z is 6) and (g.px is 7) and (g.py is 8) and
+      (g.pz is 9) and (g.exponent is 2) and (g.coneAngle is 30), f'Spot geometry: got {g.px}, {g.exponent}')
+
+   g.{ x=40, y=50, z=60, px=70, py=80, pz=0, exponent=4, coneAngle=20 }
+   check light.mtSetLight(2, g)
+   local tags = lightTags(light)
+   assert((#tags is 3) and tags[2].startsWith('<feSpotLight x="40" y="50" z="60" pointsAtX="70" pointsAtY="80"'),
+      f'The spot light must move in place ({tags})')
+   assert(tags[2].find('specularExponent="4"') and tags[2].find('limitingConeAngle="20"') and
+      tags[2].find('xvg:range="12.5"'), f'The spot light must keep its range ({tags[2]})')
+
+   check light.mtGetLight(0, g)
+   g.{ azimuth=90, elevation=10 }
+   check light.mtSetLight(0, g)
+   tags = lightTags(light)
+   assert(tags[0].startsWith('<feDistantLight azimuth="90" elevation="10"') and
+      tags[0].find('xvg:intensity="0.5"'), f'The distant light must keep its intensity ({tags[0]})')
+   assert(tags[1].startsWith('<fePointLight x="1" y="2" z="3"'), f'Other lights must not change ({tags[1]})')
+
+   local before = light.xmlDef
+   for _, case in array<table> {
+      { index=1, geometry=struct<LightGeometry> { type=LS_SPOT, x=1, y=2, z=3 }, error=ERR_Mismatch },
+      { index=1, geometry=struct<LightGeometry> { type=LS_POINT, x=0/0, y=2, z=3 }, error=ERR_InvalidValue },
+      { index=2, geometry=struct<LightGeometry> { type=LS_SPOT, coneAngle=math.huge }, error=ERR_InvalidValue },
+      { index=0, geometry=struct<LightGeometry> { type=LS_DISTANT, elevation=0/0 }, error=ERR_InvalidValue },
+      { index=3, geometry=struct<LightGeometry> { type=LS_POINT }, error=ERR_OutOfRange },
+      { index=-1, geometry=struct<LightGeometry> { type=LS_POINT }, error=ERR_OutOfRange }
+   } do
+      local err:any = light.mtSetLight(case.index, case.geometry)
+      assert(err is case.error, f'Light {case.index} must fail with {case.error} (got {err})')
+      assert(light.xmlDef is before, f'A failed update of light {case.index} must not change the lights')
+   end
+
+   local err:any = light.mtGetLight(3, g)
+   assert(err is ERR_OutOfRange, f'GetLight must refuse an unknown index (got {err})')
+end
+
+-- A buffered viewport caches its content until the scene reports a change.  Each light method reports its change, so
+-- a filtered client inside the buffer is redrawn with the new light.
+
+@Test function LightChangesRedrawBufferedViewports()
+   local scene <close> = obj.new('VectorScene', { pageWidth=PAGE, pageHeight=PAGE })
+   local view = scene.new('VectorViewport', { width=PAGE, height=PAGE, buffered=true })
+   local filter = scene.new('VectorFilter', {
+      units=VUNIT_USERSPACE, primitiveUnits=VUNIT_USERSPACE, x=0, y=0, width=PAGE, height=PAGE
+   })
+   local light = filter.new('LightingFX', { type=LT_DIFFUSE, sourceType=2 }) -- 2 is VSF::ALPHA
+   check light.mtSetSpotLight(10, 48, 12, 10, 48, 0, 1, 20)
+   check scene.mtAddDef('fx', filter)
+   view.new('VectorRectangle', { width=PAGE, height=PAGE, fill='white', filter='url(#fx)' })
+   local bmp <close> = obj.new('bitmap', { width=PAGE, height=PAGE, bitsPerPixel=32 })
+   scene.bitmap = bmp
+
+   local function sample():<num, num>
+      check scene.acDraw()
+      return mGfx.ReadRGBPixel(bmp, 10, 48).red, mGfx.ReadRGBPixel(bmp, 86, 48).red
+   end
+
+   local left, right = sample()
+   assert((left > 200) and (right is 0), f'The light must start on the left (left {left}, right {right})')
+
+   local g = struct<LightGeometry> { }
+   check light.mtGetLight(0, g)
+   g.{ x=86, px=86 }
+   check light.mtSetLight(0, g)
+   left, right = sample()
+   assert((left is 0) and (right > 200), f'SetLight must redraw the buffer (left {left}, right {right})')
+
+   check light.mtSetSpotLight(10, 48, 12, 10, 48, 0, 1, 20)
+   left, right = sample()
+   assert((left > 200) and (right is 0), f'SetSpotLight must redraw the buffer (left {left}, right {right})')
+
+   -- SetSpotLight keeps the intensity of the first light, so this is the last step.
+
+   check light.mtSetLightOptions(0, lightOptions({ intensity=0 }))
+   left, right = sample()
+   assert(left is 0, f'SetLightOptions must redraw the buffer (left {left})')
+end
+
+-- A point light over a flat surface.  The surface has a height of PLANE_SCALE and the light is LIGHT_HEIGHT above it
+-- at the centre of the page, so the nearest sample is directly below the light.  With kd 1 and no specular light, a
+-- pixel at distance r from the centre receives N.L x attenuation, where N.L = LIGHT_HEIGHT / d.
+
+PLANE_SCALE <const> = 4
+LIGHT_HEIGHT <const> = 20
+RANGE <const> = 40
+
+function expectedPlane(R:num!, Height:num!, Range:num!):num
+   local d = math.sqrt((R * R) + (Height * Height))
+   if d >= Range then return 0 end
+   local t = math.max(0, math.min(1, (d - Height) / (Range - Height)))
+   local window = (1 - t) * (1 - t) * (1 + (2 * t))
+   return math.floor((((Height / d) * window * (Height * Height) / (d * d)) * 255) + 0.5)
+end
+
+-- Options: float selects native float heights, zoom scales the content, bbox gives the light in bounding box units of
+-- the page-sized plane, and fields are applied to the effect.
+
+function renderPlane(Setup:func!, Options:table):obj
+   local opts = Options ?? { }
+   local zoom = opts.zoom ?? 1
+   local size = PAGE / zoom
+   local scene <close> = obj.new('VectorScene', { pageWidth=PAGE, pageHeight=PAGE, compliance=VSC_NONE })
+   local root = scene.new('VectorViewport', { width=PAGE, height=PAGE, colourSpace=VCS_SRGB })
+   local filter = scene.new('VectorFilter', {
+      units=VUNIT_USERSPACE, primitiveUnits=opts.bbox ? VUNIT_BOUNDING_BOX : VUNIT_USERSPACE, x=0, y=0,
+      width=size, height=size, colourSpace=VCS_SRGB
+   })
+   local height:any
+   if opts.float then
+      local flood = filter.new('FloodFX', { colour=struct<FRGB> { red=1, green=1, blue=1, alpha=1 } })
+      height = filter.new('BlurFX', { sx=0.5, sy=0.5, input=flood, outputMode=FOM_HEIGHT, edgeMode=FEM_CLAMP })
+   else
+      height = filter.new('FloodFX', { colour=struct<FRGB> { red=1, green=1, blue=1, alpha=1 } })
+   end
+   local light = filter.new('LightingFX', { type=LT_COMBINED, constant=1, specularConstant=0, scale=PLANE_SCALE,
+      input=height })
+   if opts.fields then
+      for k, v in opts.fields do light[k] = v end
+   end
+   Setup(light)
+   check scene.mtAddDef('fx', filter)
+
+   local group = root.new('VectorGroup', { filter='url(#fx)' })
+   if zoom != 1 then
+      local _, matrix = check group.mtNewMatrix()
+      mVector.Scale(matrix, zoom, zoom)
+   end
+   group.new('VectorRectangle', { width=size, height=size, fill=opts.fill ?? 'white' })
+
+   local bmp = obj.new('bitmap', { width=PAGE, height=PAGE, bitsPerPixel=32, bkgd='0,0,0,255', blendMode=BLM_NONE })
+   bmp.acClear()
+   scene.bitmap = bmp
+   check scene.acDraw()
+   return bmp
+end
+
+function pointLight(X:num!, Y:num!, Z:num!, Options:table):func
+   return function(Light)
+      check Light.mtSetPointLight(X, Y, Z)
+      if Options then check Light.mtSetLightOptions(0, lightOptions(Options)) end
+   end
+end
+
+-- Checks the row through the centre against expectedPlane(), from the light to the edge of the page.
+
+function assertPlane(Bitmap:obj!, Label:str!)
+   local centre = PAGE / 2
+   for x in {centre to PAGE} do
+      local expected = expectedPlane(x - centre, LIGHT_HEIGHT, RANGE)
+      local got = rgba(Bitmap, x, centre).red
+      assert(math.abs(got - expected) <= 1, f'{Label}: pixel {x} must be {expected} (got {got})')
+   end
+   assert(rgba(Bitmap, centre, centre).red is 255, f'{Label}: the nearest sample must be lit at full strength')
+end
+
+@Test function RangeAttenuatesAPlane()
+   local centre = PAGE / 2
+   local z = PLANE_SCALE + LIGHT_HEIGHT
+   local ranged <close> = renderPlane(pointLight(centre, centre, z, { range=RANGE }))
+   assertPlane(ranged, 'Point light')
+
+   local float <close> = renderPlane(pointLight(centre, centre, z, { range=RANGE }), { float=true })
+   assertPlane(float, 'Float heights')
+
+   -- The same light rendered with a second light that has no intensity takes the path for several lights.
+
+   local multiple <close> = renderPlane(function(Light)
+      check Light.mtAddPointLight(centre, centre, z)
+      check Light.mtSetLightOptions(0, lightOptions({ range=RANGE }))
+      check Light.mtAddDistantLight(0, 45)
+      check Light.mtSetLightOptions(1, lightOptions({ intensity=0 }))
+   end)
+   assertPlane(multiple, 'Several lights')
+
+   -- The light is twice as far in pixels when the content is magnified by 2.
+
+   local zoomed <close> = renderPlane(pointLight(centre / 2, centre / 2, PLANE_SCALE + (LIGHT_HEIGHT / 2),
+      { range=RANGE / 2 }), { zoom=2 })
+   assertPlane(zoomed, 'Magnified')
+
+   -- A range of zero is unlimited, and so is a light without options.
+
+   local plain <close> = renderPlane(pointLight(centre, centre, z))
+   local zero <close> = renderPlane(pointLight(centre, centre, z, { range=0 }))
+   local diff = maxChannelDifference(plain, zero)
+   assert(diff is 0, f'A range of zero must not change the light (max difference {diff})')
+   assert(rgba(plain, PAGE - 1, centre).red > 0, 'An unlimited light must reach the edge of the page')
+end
+
+-- The attenuation multiplies a spot light's cone.  A light that touches the surface lights the coincident sample from
+-- directly above, and nothing else.  A light whose range does not reach the surface contributes nothing, leaving the
+-- ambient light alone.
+
+@Test function RangeLimitsSpotAndEdgeCases()
+   local centre = PAGE / 2
+   local z = PLANE_SCALE + LIGHT_HEIGHT
+   local spot = function(Options)
+      return function(Light)
+         check Light.mtSetSpotLight(centre, centre, z, centre, centre, 0, 1, 30)
+         if Options then check Light.mtSetLightOptions(0, lightOptions(Options)) end
+      end
+   end
+
+   local cone <close> = renderPlane(spot())
+   local ranged <close> = renderPlane(spot({ range=RANGE }))
+   local lit = 0
+   for x in {centre to PAGE} do
+      local plain = rgba(cone, x, centre).red
+      local factor = expectedPlane(x - centre, LIGHT_HEIGHT, RANGE) / 255 / (LIGHT_HEIGHT /
+         math.sqrt(((x - centre) ** 2) + (LIGHT_HEIGHT ** 2)))
+      local expected = plain * factor
+      local got = rgba(ranged, x, centre).red
+      assert(math.abs(got - expected) <= 1.5, f'Spot pixel {x} must be {expected} (got {got} from {plain})')
+      if plain > 0 then lit++ end
+   end
+   assert((lit > 5) and (lit < 20), f'The cone must limit the light ({lit} pixels lit)')
+
+   local touching <close> = renderPlane(pointLight(centre, centre, PLANE_SCALE, { range=RANGE }))
+   assert(rgba(touching, centre, centre).red is 255, 'A coincident sample must be lit from above')
+   for _, d in array<int> { 1, 2, 10 } do
+      local p = rgba(touching, centre + d, centre)
+      assert((p.red <= 1) and (p.alpha is 255), f'The light must be normalised to the coincident sample ({d}: {p.red})')
+   end
+
+   local ambient = { ambient=struct<FRGB> { red=0.2, green=0.2, blue=0.2, alpha=1 } }
+   local beyond <close> = renderPlane(pointLight(centre, centre, PLANE_SCALE + RANGE + 1, { range=RANGE }),
+      { fields=ambient })
+   for _, x in array<int> { 0, centre, PAGE - 1 } do
+      assert(rgba(beyond, x, centre).red is 51, f'A light out of range must add nothing at {x}')
+   end
+end
+
+-- A ramp rises one pixel per pixel along X, so a point light above it is nearest to the ramp at the foot of the
+-- perpendicular, not directly below.  The ratio of the ranged and unlimited renders is the attenuation, which is 1 at
+-- the nearest sample and falls with the distance from the light.
+
+function renderSlope(Setup:func!):obj
+   local scene <close> = obj.new('VectorScene', { pageWidth=PAGE, pageHeight=PAGE, compliance=VSC_NONE })
+   scene.new('VectorViewport', { width='100%', height='100%', colourSpace=VCS_SRGB })
+   obj.new('svg', { target=scene, statement=
+      '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" ' ..
+      f'width="{PAGE}" height="{PAGE}"><defs><linearGradient id="ramp">' ..
+      '<stop offset="0" stop-color="white" stop-opacity="0"/><stop offset="1" stop-color="white"/></linearGradient>' ..
+      f'<filter id="fx" filterUnits="userSpaceOnUse" x="0" y="0" width="{PAGE}" height="{PAGE}" ' ..
+      'color-interpolation-filters="sRGB">' ..
+      f'<xvg:feLighting in="SourceAlpha" surfaceScale="{PAGE}" diffuseConstant="1" specularConstant="0">' ..
+      '<feDistantLight azimuth="0" elevation="90"/></xvg:feLighting></filter></defs>' ..
+      f'<rect width="{PAGE}" height="{PAGE}" fill="url(#ramp)" filter="url(#fx)"/></svg>' })
+   local _, filter = check scene.mtFindDef('fx')
+   Setup(obj.find(filter.children('LightingFX')[0]))
+
+   local bmp = obj.new('bitmap', { width=PAGE, height=PAGE, bitsPerPixel=32, bkgd='0,0,0,255', blendMode=BLM_NONE })
+   bmp.acClear()
+   scene.bitmap = bmp
+   check scene.acDraw()
+   return bmp
+end
+
+@Test function RangeFindsTheNearestSampleOfASlope()
+   local lx, lz, range = 30, 70, 60
+   local unlimited <close> = renderSlope(pointLight(lx, PAGE / 2, lz))
+   local ranged <close> = renderSlope(pointLight(lx, PAGE / 2, lz, { range=range }))
+
+   -- Pixel centres are sampled, so the ramp's height at pixel x is x + 0.5.
+
+   local distance = (X) => math.sqrt(((X - lx) ** 2) + ((lz - (X + 0.5)) ** 2))
+   local nearest = math.huge
+   for x in {0 to PAGE} do nearest = math.min(nearest, distance(x)) end
+
+   local compared = 0
+   for x in {0 to PAGE} do
+      local plain = rgba(unlimited, x, PAGE / 2).red
+      if plain >= 80 then
+         local d = distance(x)
+         local expected = 0
+         if d < range then
+            local t = math.max(0, math.min(1, (d - nearest) / (range - nearest)))
+            expected = (1 - t) * (1 - t) * (1 + (2 * t)) * (nearest * nearest) / (d * d)
+         end
+         local ratio = rgba(ranged, x, PAGE / 2).red / plain
+         assert(math.abs(ratio - expected) <= 0.04, f'Attenuation at {x} must be {expected} (got {ratio})')
+         compared++
+      end
+   end
+   assert(compared > 20, f'Enough of the ramp must be lit to compare (got {compared})')
+   local below = rgba(ranged, lx, PAGE / 2).red / rgba(unlimited, lx, PAGE / 2).red
+   assert(below < 0.5, f'The sample below the light must not be the nearest (attenuation {below})')
+end
+
+-- A draw that is clipped to the page must give the same result as a full draw, although the sample nearest to the
+-- light lies beyond the page.  The block beyond the page is the nearest surface to the light; without it the light
+-- is brighter on the page.
+
+function renderOffPage(Page:num!, Block:bool):obj
+   local scene <close> = obj.new('VectorScene', { pageWidth=Page, pageHeight=PAGE, compliance=VSC_NONE })
+   local root = scene.new('VectorViewport', { width=Page, height=PAGE, colourSpace=VCS_SRGB })
+   local filter = scene.new('VectorFilter', {
+      units=VUNIT_USERSPACE, primitiveUnits=VUNIT_USERSPACE, x=0, y=0, width=160, height=PAGE, colourSpace=VCS_SRGB
+   })
+   local light = filter.new('LightingFX', { type=LT_COMBINED, constant=1, specularConstant=0.5, exponent=8,
+      scale=20 })
+   check light.mtSetPointLight(100, 48, 30)
+   check light.mtSetLightOptions(0, lightOptions({ range=50 }))
+   check scene.mtAddDef('fx', filter)
+
+   local group = root.new('VectorGroup', { filter='url(#fx)' })
+   group.new('VectorRectangle', { width=160, height=PAGE, fill='rgba(255,255,255,0.2)' })
+   group.new('VectorEllipse', { cx=40, cy=40, rx=20, ry=14, fill='rgba(255,255,255,0.7)' })
+   if Block then group.new('VectorRectangle', { x=110, y=30, width=20, height=36, fill='white' }) end
+
+   local bmp = obj.new('bitmap', { width=Page, height=PAGE, bitsPerPixel=32, bkgd='0,0,0,255', blendMode=BLM_NONE })
+   bmp.acClear()
+   scene.bitmap = bmp
+   check scene.acDraw()
+   return bmp
+end
+
+@Test function ClippedDrawsFindTheSameNearestSample()
+   local full <close> = renderOffPage(160, true)
+   local clipped <close> = renderOffPage(PAGE, true)
+   local diff = maxChannelDifference(full, clipped)
+   assert(diff is 0, f'A clipped draw must match the full draw (max difference {diff})')
+
+   local open <close> = renderOffPage(PAGE, false)
+   diff = maxChannelDifference(clipped, open)
+   assert(diff > 10, f'The block beyond the page must be the nearest sample (max difference {diff})')
+end
+
+function renderPlaneBox(Box:bool, Setup:func!):obj
+   local scene <close> = obj.new('VectorScene', { pageWidth=PAGE, pageHeight=PAGE, compliance=VSC_NONE })
+   local root = scene.new('VectorViewport', { width=PAGE, height=PAGE, colourSpace=VCS_SRGB })
+   local filter = scene.new('VectorFilter', {
+      units=VUNIT_USERSPACE, primitiveUnits=Box ? VUNIT_BOUNDING_BOX : VUNIT_USERSPACE, x=0, y=0, width=PAGE,
+      height=PAGE, colourSpace=VCS_SRGB
+   })
+   local light = filter.new('LightingFX', { type=LT_COMBINED, constant=1, specularConstant=0, scale=PLANE_SCALE })
+   Setup(light)
+   check scene.mtAddDef('fx', filter)
+
+   -- The filter is applied to the rectangle, as bounding box units are relative to the client's own path.
+
+   root.new('VectorRectangle', { x=8, y=28, width=80, height=40, fill='white', filter='url(#fx)' })
+
+   local bmp = obj.new('bitmap', { width=PAGE, height=PAGE, bitsPerPixel=32, bkgd='0,0,0,255', blendMode=BLM_NONE })
+   bmp.acClear()
+   scene.bitmap = bmp
+   check scene.acDraw()
+   return bmp
+end
+
+-- In bounding box units, a light's position follows the client's bounds and its z and range are scaled by the
+-- normalised diagonal of the bounds, as for SVG lights.  The plane is 80 x 40, so the diagonal is sqrt(4000).
+
+@Test function BoundingBoxRangeUsesTheDiagonal()
+   local diagonal = math.sqrt(((80 * 80) + (40 * 40)) / 2)
+   local user <close> = renderPlaneBox(false, function(Light)
+      check Light.mtSetPointLight(48, 48, 0.4 * diagonal)
+      check Light.mtSetLightOptions(0, lightOptions({ range=0.5 * diagonal }))
+   end)
+   local box <close> = renderPlaneBox(true, function(Light)
+      check Light.mtSetPointLight(0.5, 0.5, 0.4)
+      check Light.mtSetLightOptions(0, lightOptions({ range=0.5 }))
+   end)
+   local diff = maxChannelDifference(user, box)
+   assert(diff <= 1, f'Bounding box units must scale the range by the diagonal (max difference {diff})')
+   assert((rgba(box, 48, 48).red > 200) and (rgba(box, 86, 48).red is 0),
+      'The light must be limited to its range in bounding box units')
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Shadows of point and spot lights, cast with the LOCAL_SHADOWS feature, which is part of ALL.  The block of
+-- renderLights() rises from ground at 4 units to a top at 20 units.  A light at x 92 and z 70 on the block's centre
+-- row shines towards -X over the block's upstream edge at x 27.5, so the shadow on the ground ends (92 - 27.5) * 16 /
+-- (70 - 20) = 20.6 px beyond it, at x 6.9.  Visibility is the ratio of a shadowed render to the same render without
+-- shadows, so that the changing incidence of the light across the ground is not mistaken for shadow.
+
+LOCAL <const> = LFX_ALL
+LOCAL_X <const> = 92
+LOCAL_Z <const> = 70
+
+function localLight(Kind:str!, Options:table):table
+   if Kind is 'spot' then
+      return { kind='spot', x=LOCAL_X, y=48, z=LOCAL_Z, px=20, py=48, pz=0, exponent=1, cone=70, options=Options }
+   end
+   return { kind='point', x=LOCAL_X, y=48, z=LOCAL_Z, options=Options }
+end
+
+function visibility(Shadowed:obj!, Open:obj!, X:num!, Y:num!):num
+   local open = rgba(Open, X, Y).red
+   if open < 8 then return nil end
+   return rgba(Shadowed, X, Y).red / open
+end
+
+@Test function LocalShadowsAreInAll()
+   assert((LFX_ALL & LFX_LOCAL_SHADOWS) != 0, 'ALL must include LOCAL_SHADOWS')
+   local scene <close> = obj.new('VectorScene', { pageWidth=PAGE, pageHeight=PAGE })
+   local light = scene.new('VectorFilter', { }).new('LightingFX', { type=LT_DIFFUSE })
+   light.features = 'CAVITY|LOCAL_SHADOWS'
+   assert(light.features is (LFX_CAVITY | LFX_LOCAL_SHADOWS),
+      f'Features must accept LOCAL_SHADOWS (got {light.features})')
+
+   -- With the default features a point light casts shadows.  Without LOCAL_SHADOWS it casts none, as before the
+   -- feature existed.
+
+   local cy = BLOCK + (SIZE / 2)
+   local default <close> = renderLights(array<table> { localLight('point') }, { penumbra=0 })
+   local open <close> = renderLights(array<table> { localLight('point', { flags=LOF_NO_SHADOWS }) }, { penumbra=0 })
+   local v = visibility(default, open, 16, cy)
+   assert((v != nil) and (v < 0.05), f'A point light must cast shadows by default (visibility {v})')
+
+   local without <close> = renderLights(array<table> { localLight('point') },
+      { penumbra=0, features=LFX_ALL & ~LFX_LOCAL_SHADOWS })
+   local diff = maxChannelDifference(without, open)
+   assert(diff is 0, f'Point lights must not cast shadows without LOCAL_SHADOWS (max difference {diff})')
+end
+
+@Test function PointLightShadowsTheBlock()
+   local fields = { features=LOCAL, penumbra=0 }
+   local shadowed <close> = renderLights(array<table> { localLight('point') }, fields)
+   local open <close> = renderLights(array<table> { localLight('point', { flags=LOF_NO_SHADOWS }) }, fields)
+   local cy = BLOCK + (SIZE / 2)
+   for _, x in array<int> { 10, 16, 22, 25 } do
+      local v = visibility(shadowed, open, x, cy)
+      assert((v != nil) and (v < 0.05), f'The ground at x {x} must be in shadow (visibility {v})')
+   end
+   for _, x in array<int> { 2, 4 } do
+      local v = visibility(shadowed, open, x, cy)
+      assert((v != nil) and (v > 0.95), f'The ground at x {x} must be beyond the shadow (visibility {v})')
+   end
+
+   -- The block's top and the ground on the light's side see the light directly.
+
+   for _, x in array<int> { BLOCK + 4, BLOCK + SIZE - 4, PAGE - 12 } do
+      assert(math.abs(rgba(shadowed, x, cy).red - rgba(open, x, cy).red) <= 1, f'x {x} must be lit')
+   end
+
+   -- The rays from the light diverge, so the shadow spreads beyond the rows of the block, where a distant light
+   -- along the same axis casts none.  Rows further out are lit.
+
+   for _, y in array<int> { BLOCK - 2, BLOCK + SIZE + 1 } do
+      local v = visibility(shadowed, open, 10, y)
+      assert((v != nil) and (v < 0.05), f'The shadow must spread to x 10, y {y} (visibility {v})')
+   end
+   for _, y in array<int> { 12, PAGE - 12 } do
+      local v = visibility(shadowed, open, 10, y)
+      assert((v != nil) and (v > 0.95), f'The ground at x 10, y {y} must be lit (visibility {v})')
+   end
+
+   -- SHADOWS controls distant lights only.
+
+   local alone <close> = renderLights(array<table> { localLight('point') }, { features=LFX_LOCAL_SHADOWS,
+      penumbra=0 })
+   local v = visibility(alone, open, 16, cy)
+   assert((v != nil) and (v < 0.05), f'LOCAL_SHADOWS must not require SHADOWS (visibility {v})')
+end
+
+-- A wider penumbra spreads the end of the shadow over more pixels without moving its middle far.
+
+@Test function PenumbraSoftensLocalShadows()
+   local cy = BLOCK + (SIZE / 2)
+   local open <close> = renderLights(array<table> { localLight('point', { flags=LOF_NO_SHADOWS }) }, { features=LOCAL })
+   local function edge(Penumbra:num!):num
+      local bmp <close> = renderLights(array<table> { localLight('point') }, { features=LOCAL, penumbra=Penumbra })
+      local count = 0
+      for x in {0 to BLOCK - 1} do
+         local v = visibility(bmp, open, x, cy)
+         if (v != nil) and (v > 0.05) and (v < 0.95) then count++ end
+      end
+      return count
+   end
+   local hard, soft = edge(0), edge(8)
+   assert(hard <= 2, f'A penumbra of 0 must give a hard edge ({hard} px)')
+   assert(soft > hard + 2, f'A penumbra of 8 degrees must widen the edge ({soft} px against {hard})')
+end
+
+-- A spot light casts the same shadow inside its cone.  Point and spot lights at the same position share one map, and
+-- the result is the sum of each light alone.
+
+@Test function SpotLightsShareTheShadow()
+   local fields = { features=LOCAL, penumbra=0 }
+   local spot <close> = renderLights(array<table> { localLight('spot') }, fields)
+   local spot_open <close> = renderLights(array<table> { localLight('spot', { flags=LOF_NO_SHADOWS }) }, fields)
+   local cy = BLOCK + (SIZE / 2)
+   local v = visibility(spot, spot_open, 16, cy)
+   assert((v != nil) and (v < 0.05), f'The spot light must shadow the ground behind the block (visibility {v})')
+   v = visibility(spot, spot_open, 3, cy)
+   assert((v != nil) and (v > 0.95), f'The spot light must light the ground beyond the shadow (visibility {v})')
+
+   local point <close> = renderLights(array<table> { localLight('point') }, fields)
+   local both <close> = renderLights(array<table> { localLight('point'), localLight('spot') }, fields)
+   assertAdditive(both, array<obj> { point, spot }, 'Point and spot at one position')
+end
+
+-- An unshadowed fill and ambient light remain in the key light's shadow, and each light's switch is independent.
+
+@Test function LocalShadowsFollowEachLight()
+   local key = localLight('point')
+   local fill = { kind='point', x=4, y=48, z=40, options={ flags=LOF_NO_SHADOWS, intensity=0.5 } }
+   local fill_shadowed = { kind='point', x=4, y=48, z=40, options={ intensity=0.5 } }
+   local ambient = struct<FRGB> { red=0.1, green=0.1, blue=0.1, alpha=1 }
+   local fields = { features=LOCAL, penumbra=0 }
+   local cy = BLOCK + (SIZE / 2)
+
+   local key_only <close> = renderLights(array<table> { key }, fields)
+   local fill_only <close> = renderLights(array<table> { fill }, fields)
+   local pair <close> = renderLights(array<table> { key, fill }, fields)
+   assertAdditive(pair, array<obj> { key_only, fill_only }, 'Shadowed key and unshadowed fill')
+   assert(rgba(pair, 16, cy).red > rgba(key_only, 16, cy).red + 20, 'The fill must light the key light\'s shadow')
+
+   -- The fill casts its own shadow on the far side of the block when its switch is on.
+
+   local fill_cast <close> = renderLights(array<table> { fill_shadowed }, fields)
+   local x = BLOCK + SIZE + 4
+   assert(rgba(fill_cast, x, cy).red + 10 < rgba(fill_only, x, cy).red,
+      'A fill light with shadows must shadow the far side of the block')
+
+   fields.ambient = ambient
+   local lit <close> = renderLights(array<table> { key }, fields)
+   assert(rgba(lit, 16, cy).red >= rgba(key_only, 16, cy).red + 15, 'Ambient light must remain in the shadow')
+end
+
+-- With Wrap, a face that turns away from a point light takes its shadow from the light raised by the wrap angle, as
+-- for distant lights.  The ramp of renderRamp() faces 25 degrees past the terminator of a light at elevation 20.
+
+
+@Test function WrapLightsPastALocalTerminator()
+   local distance = 2000
+   local elevation = 20 * math.pi / 180
+   local lx, lz = (PAGE / 2) + (distance * math.cos(elevation)), 24 + (distance * math.sin(elevation))
+   local function render(Wrap:num!, Features:num!):obj
+      local scene <close> = obj.new('VectorScene', { pageWidth=PAGE, pageHeight=PAGE, compliance=VSC_NONE })
+      scene.new('VectorViewport', { width='100%', height='100%', colourSpace=VCS_SRGB })
+      obj.new('svg', { target=scene, statement=
+         '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" ' ..
+         f'width="{PAGE}" height="{PAGE}"><defs><linearGradient id="ramp">' ..
+         '<stop offset="0" stop-color="white" stop-opacity="0"/><stop offset="1" stop-color="white"/>' ..
+         f'</linearGradient><filter id="fx" filterUnits="userSpaceOnUse" x="0" y="0" width="{PAGE}" ' ..
+         f'height="{PAGE}" color-interpolation-filters="sRGB"><feFlood flood-color="white" result="albedo"/>' ..
+         '<xvg:feLighting in="SourceAlpha" in2="albedo" surfaceScale="48" diffuseConstant="1" ' ..
+         f'specularConstant="0" wrap="{Wrap}"><fePointLight x="{lx}" y="{PAGE / 2}" z="{lz}"/>' ..
+         f'</xvg:feLighting></filter></defs><rect width="{PAGE}" height="{PAGE}" fill="url(#ramp)" ' ..
+         'filter="url(#fx)"/></svg>' })
+      local _, filter = check scene.mtFindDef('fx')
+      obj.find(filter.children('LightingFX')[0]).features = Features
+      local bmp = obj.new('bitmap', { width=PAGE, height=PAGE, bitsPerPixel=32, bkgd='0,0,0,255',
+         blendMode=BLM_NONE })
+      bmp.acClear()
+      scene.bitmap = bmp
+      check scene.acDraw()
+      return bmp
+   end
+
+   local unshadowed = LFX_ALL & ~LFX_LOCAL_SHADOWS
+   local unlit <close> = render(0, unshadowed)
+   assert(meanRow(unlit, 30, 66) <= 0.5, 'Without wrap the face past the terminator must be unlit')
+   for _, wrap in array<double> { 0.5, 1 } do
+      local open <close> = render(wrap, unshadowed)
+      local shadowed <close> = render(wrap, LOCAL)
+      local lit, shaded = meanRow(open, 30, 66), meanRow(shadowed, 30, 66)
+      assert(lit > 5, f'Wrap {wrap} must light the face past the terminator (got {lit})')
+      assert(math.abs(shaded - lit) <= 1,
+         f'Wrap {wrap}: the face\'s own shadow must not block the wrapped light ({shaded} against {lit})')
+   end
+end
+
+-- A low light beyond the page casts the shadow of a block that is also beyond the page.  A draw clipped to the page
+-- must match a full draw, and moving the whole scene must move the result with it.
+
+function renderLocalOffPage(Page:num!, Origin:num!, Block:bool):obj
+   local scene <close> = obj.new('VectorScene', { pageWidth=Page, pageHeight=PAGE, compliance=VSC_NONE })
+   local root = scene.new('VectorViewport', { width=Page, height=PAGE, colourSpace=VCS_SRGB })
+   local filter = scene.new('VectorFilter', {
+      units=VUNIT_USERSPACE, primitiveUnits=VUNIT_USERSPACE, x=Origin, y=0, width=180, height=PAGE,
+      colourSpace=VCS_SRGB
+   })
+   local light = filter.new('LightingFX', { type=LT_COMBINED, constant=1, specularConstant=0.3, exponent=8,
+      scale=20, features=LOCAL })
+   check light.mtSetPointLight(Origin + 160, 48, 30)
+   check scene.mtAddDef('fx', filter)
+
+   local group = root.new('VectorGroup', { filter='url(#fx)' })
+   group.new('VectorRectangle', { x=Origin, width=180, height=PAGE, fill='rgba(255,255,255,0.2)' })
+   group.new('VectorEllipse', { cx=Origin + 40, cy=40, rx=20, ry=14, fill='rgba(255,255,255,0.7)' })
+   if Block then group.new('VectorRectangle', { x=Origin + 110, y=30, width=20, height=36, fill='white' }) end
+
+   local bmp = obj.new('bitmap', { width=Page, height=PAGE, bitsPerPixel=32, bkgd='0,0,0,255', blendMode=BLM_NONE })
+   bmp.acClear()
+   scene.bitmap = bmp
+   check scene.acDraw()
+   return bmp
+end
+
+@Test function ClippedDrawsCastTheSameLocalShadows()
+   local full <close> = renderLocalOffPage(200, 0, true)
+   local clipped <close> = renderLocalOffPage(PAGE, 0, true)
+   local diff = maxChannelDifference(full, clipped)
+   assert(diff is 0, f'A clipped draw must match the full draw (max difference {diff})')
+
+   -- The block's shadow reaches from x 110 to about x 46, so it covers the right of the page.
+
+   local open <close> = renderLocalOffPage(PAGE, 0, false)
+   assert(rgba(clipped, 80, 48).red + 20 < rgba(open, 80, 48).red,
+      'The block beyond the page must shadow the page')
+
+   local shifted <close> = renderLocalOffPage(PAGE, -16, true)
+   local worst = 0
+   for y in {0 to PAGE} do
+      for x in {0 to PAGE - 16} do
+         worst = math.max(worst, math.abs(rgba(shifted, x, y).red - rgba(full, x + 16, y).red))
+      end
+   end
+   assert(worst <= 1, f'Moving the scene must move the shadows with it (max difference {worst})')
+end
+
+-- In bounding box units the light's position follows the client's bounds and its z is scaled by the normalised
+-- diagonal, so the shadow matches the same light in user space.  Bounding box units are relative to the client's own
+-- path, so the ground and a wall from x 60 to 70 are drawn by one rectangle with a gradient.
+
+function renderLocalBox(Box:bool, Light:str!):obj
+   local scene <close> = obj.new('VectorScene', { pageWidth=PAGE, pageHeight=PAGE, compliance=VSC_NONE })
+   scene.new('VectorViewport', { width='100%', height='100%', colourSpace=VCS_SRGB })
+   local units = Box ? 'objectBoundingBox' : 'userSpaceOnUse'
+   obj.new('svg', { target=scene, statement=
+      '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" ' ..
+      f'width="{PAGE}" height="{PAGE}"><defs><linearGradient id="wall">' ..
+      '<stop offset="0.65" stop-color="white" stop-opacity="0.2"/><stop offset="0.65" stop-color="white"/>' ..
+      '<stop offset="0.775" stop-color="white"/><stop offset="0.775" stop-color="white" stop-opacity="0.2"/>' ..
+      f'</linearGradient><filter id="fx" filterUnits="userSpaceOnUse" x="0" y="0" width="{PAGE}" ' ..
+      f'height="{PAGE}" primitiveUnits="{units}" color-interpolation-filters="sRGB">' ..
+      '<feFlood flood-color="white" result="albedo"/><xvg:feLighting in="SourceAlpha" in2="albedo" ' ..
+      'surfaceScale="20" diffuseConstant="1" specularConstant="0" features="all local-shadows" penumbra="0">' ..
+      f'{Light}</xvg:feLighting></filter></defs>' ..
+      '<rect x="8" y="28" width="80" height="40" fill="url(#wall)" filter="url(#fx)"/></svg>' })
+   local bmp = obj.new('bitmap', { width=PAGE, height=PAGE, bitsPerPixel=32, bkgd='0,0,0,255', blendMode=BLM_NONE })
+   bmp.acClear()
+   scene.bitmap = bmp
+   check scene.acDraw()
+   return bmp
+end
+
+@Test function BoundingBoxLocalShadowsMatchUserSpace()
+   local diagonal = math.sqrt(((80 * 80) + (40 * 40)) / 2)
+   local user <close> = renderLocalBox(false, '<fePointLight x="84" y="48" z="40"/>')
+   local box <close> = renderLocalBox(true,
+      f'<fePointLight x="{(84 - 8) / 80}" y="{(48 - 28) / 40}" z="{40 / diagonal}"/>')
+   local diff = maxChannelDifference(user, box)
+   assert(diff <= 1, f'Bounding box units must cast the same shadow (max difference {diff})')
+
+   -- The wall's shadow ends about 19 px beyond its upstream edge at x 60.
+
+   assert(rgba(user, 50, 48).red + 20 < rgba(user, 30, 48).red, 'The wall must shadow the ground beside it')
+end

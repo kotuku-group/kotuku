@@ -5,7 +5,7 @@
   <info>
     <name>TurbulenceFX</name>
     <type>class</type>
-    <module>Filters</module>
+    <module>Filter</module>
     <comment>A filter effect that utilises the Perlin turbulence function.</comment>
     <version>1</version>
     <id>f7852711</id>

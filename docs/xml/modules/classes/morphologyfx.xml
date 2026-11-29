@@ -5,7 +5,7 @@
   <info>
     <name>MorphologyFX</name>
     <type>class</type>
-    <module>Filters</module>
+    <module>Filter</module>
     <comment>Applies the morphology filter effect.</comment>
     <version>1</version>
     <id>1fc5b95b</id>

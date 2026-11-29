@@ -5,7 +5,7 @@
   <info>
     <name>FloodFX</name>
     <type>class</type>
-    <module>Filters</module>
+    <module>Filter</module>
     <comment>Applies the flood filter effect.</comment>
     <version>1</version>
     <id>a8f5fda8</id>

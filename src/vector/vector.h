@@ -370,7 +370,7 @@ public:
 constexpr int TB_NOISE = 1;
 
 #include <kotuku/modules/vector.h>
-#include <kotuku/modules/filters.h>
+#include <kotuku/modules/filter.h>
 
 //********************************************************************************************************************
 // Gouraud gradient mesh.  A set of coloured vertices (GouraudVertex, declared in the generated header above)
@@ -726,7 +726,7 @@ class extVectorPattern : public objVectorPattern, public SceneDef {
 };
 
 //********************************************************************************************************************
-// Interfaces between the Vector and Filters modules.  Neither module exports functions to the other, so calls in each
+// Interfaces between the Vector and Filter modules.  Neither module exports functions to the other, so calls in each
 // direction go through a table of function pointers.
 //
 // vector_render_services: Vector functions that a filter needs while it renders.  Vector passes its table with every
@@ -765,8 +765,6 @@ struct filter_interface {
    ERR (*render)(extVectorFilter *, const filter_render_request &, filter_render_result &);
    void (*finish_composition)(extVectorFilter *);
 };
-
-extern const vector_render_services glVectorRenderServices; // Defined by the Vector module
 
 enum class filter_map_transfer { STORED, LINEAR };
 
@@ -1007,7 +1005,6 @@ class extVectorScene : public objVectorScene {
    uint8_t BufferCount; // Active tally of viewports that are buffered.
    filter_capture *FilterCapture = nullptr; // Set only while drawing the raw content for a filter.
    int RenderOriginX = 0, RenderOriginY = 0; // Scene coordinates that map to (0,0) of the target bitmap.
-   const vector_render_services *Services = &glVectorRenderServices; // For filter code that runs outside a draw
 
    extVectorScene(objMetaClass *ClassPtr, OBJECTID ObjectID) :
       objVectorScene(ClassPtr, ObjectID), ShareVersion(1), SubtreeDirty(true) {

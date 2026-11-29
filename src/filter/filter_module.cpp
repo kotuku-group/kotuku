@@ -6,9 +6,9 @@ that is distributed with this package.  Please refer to it for further informati
 **********************************************************************************************************************
 
 -MODULE-
-Filters: Filter effects for vector graphics.
+Filter: Filter effects for vector graphics.
 
-The Filters module provides the @VectorFilter class and the effect classes that build its pipelines, such as
+The Filter module provides the @VectorFilter class and the effect classes that build its pipelines, such as
 @BlurFX, @CompositeFX and @LightingFX.  It exports no functions.  Filters are used by setting the Filter field of a
 @Vector to the name of a @VectorFilter that is registered with the @VectorScene.
 
@@ -116,4 +116,4 @@ static ModHeader::STRUCTS glStructures = {
 };
 
 KOTUKU_MOD(MODInit, nullptr, nullptr, MODExpunge, MODTest, MOD_IDL, &glStructures)
-extern "C" struct ModHeader * register_filters_module() { return &ModHeader; }
+extern "C" struct ModHeader * register_filter_module() { return &ModHeader; }

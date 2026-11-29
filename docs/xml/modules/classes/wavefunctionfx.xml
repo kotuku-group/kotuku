@@ -5,7 +5,7 @@
   <info>
     <name>WaveFunctionFX</name>
     <type>class</type>
-    <module>Filters</module>
+    <module>Filter</module>
     <comment>Generates decorative wave-function plots as colour images or scalar fields.</comment>
     <version>1</version>
     <id>37b24361</id>

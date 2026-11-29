@@ -1,12 +1,12 @@
 #pragma once
 
-// Name:      filters.h
+// Name:      filter.h
 // Copyright: Paul Manias © 2010-2026
 // Generator: idl-c
 
 #include <kotuku/main.h>
 
-#define MODVERSION_FILTERS (1)
+#define MODVERSION_FILTER (1)
 
 #include <kotuku/modules/vector.h>
 

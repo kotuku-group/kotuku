@@ -5,7 +5,7 @@
   <info>
     <name>MergeFX</name>
     <type>class</type>
-    <module>Filters</module>
+    <module>Filter</module>
     <comment>Combines multiple effects in sequence.</comment>
     <version>1</version>
     <id>10ff4c63</id>

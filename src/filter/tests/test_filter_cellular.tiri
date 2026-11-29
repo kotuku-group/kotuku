@@ -1,4 +1,4 @@
-   include 'vector', 'filters'
+   include 'vector', 'filter'
    module display as mGfx
 
 -- Field ranges, draw-time validation, IMAGE output, HEIGHT consumers and the IMAGE cache of CellularFX.  The

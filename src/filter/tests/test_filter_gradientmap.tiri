@@ -1,0 +1,684 @@
+   include 'vector', 'filter'
+   module display as mGfx
+   module vector as mVec
+
+-- Field defaults, setter validation, ramp mutual exclusion, domain mapping, colour spaces, channels, alpha modes,
+-- upstream Gradient image strips, pipeline reuse, XMLDef/EffectXML serialisation, and C++ unit tests for GradientMapFX.
+
+SIZE <const> = 64
+
+function makeScene(ColourSpace:num, Width:num, Height:num):<obj, obj, obj>
+   local w = Width ?? SIZE
+   local h = Height ?? SIZE
+   local scene = obj.new('VectorScene', { pageWidth=w, pageHeight=h, compliance=VSC_NONE })
+   local root = scene.new('VectorViewport', { width=w, height=h, colourSpace=VCS_SRGB })
+   local filter = scene.new('VectorFilter', {
+      units=VUNIT_USERSPACE, primitiveUnits=VUNIT_USERSPACE,
+      x=0, y=0, width=w, height=h, colourSpace=ColourSpace ?? VCS_SRGB
+   })
+   check scene.mtAddDef('gmap', filter)
+   local rect = root.new('VectorRectangle', { width=w, height=h, fill='white', filter='url(#gmap)' })
+   return scene, filter, rect
+end
+
+function drawScene(Scene:obj, Width:num, Height:num):obj
+   local w = Width ?? Scene.pageWidth
+   local h = Height ?? Scene.pageHeight
+   local bitmap = obj.new('Bitmap', { width=w, height=h, bitsPerPixel=32,
+      flags=BMF_ALPHA_CHANNEL, bkgd='0,0,255,255', blendMode=BLM_NONE })
+   check bitmap.acClear()
+   Scene.bitmap = bitmap
+   check Scene.acDraw()
+   Scene.bitmap = nil
+   return bitmap
+end
+
+function pixel(Bitmap:obj, X:num, Y:num):table
+   local p = mGfx.ReadRGBPixel(Bitmap, X, Y)
+   return { red=p.red, green=p.green, blue=p.blue, alpha=p.alpha }
+end
+
+function isBackground(P:table):bool
+   return (P.red is 0) and (P.green is 0) and (P.blue is 255) and (P.alpha is 255)
+end
+
+function colour(R:num, G:num, B:num, A:num):struct<FRGB>
+   local c = struct<FRGB>
+   c.red = R
+   c.green = G
+   c.blue = B
+   c.alpha = (A is nil) and 1.0 or A
+   return c
+end
+
+function stop(Offset:num, R:num, G:num, B:num, A:num):struct<GradientStop>
+   local s = struct<GradientStop>
+   s.offset = Offset
+   s.rgb.red = R
+   s.rgb.green = G
+   s.rgb.blue = B
+   s.rgb.alpha = (A is nil) and 1.0 or A
+   return s
+end
+
+function near(A:num, B:num, Tolerance:num):bool
+   return math.abs(A - B) <= (Tolerance ?? 1)
+end
+
+function expectError(Fn:func, ExpectedErr:num, Label:str)
+   local err = ERR_Okay
+   try
+      Fn()
+   except e
+      err = e.code
+   end
+   assert(err is ExpectedErr, f'{Label}: expected error {ExpectedErr}, got {err}')
+end
+
+function srgbToLinear(V:num):num
+   if V <= 0.04045 then return V / 12.92 end
+   return ((V + 0.055) / 1.055) ** 2.4
+end
+
+function linearToSrgbByte(V:num):num
+   local c = math.max(0, math.min(1, V))
+   local s = (c <= 0.0031308) and (c * 12.92) or ((c ** (1.0 / 2.4)) * 1.055 - 0.055)
+   return math.floor(s * 255.0 + 0.5)
+end
+
+function signature(Bitmap:obj):str
+   local result = ''
+   for y in {2 to Bitmap.height by 7} do
+      for x in {2 to Bitmap.width by 7} do
+         local p = mGfx.ReadRGBPixel(Bitmap, x, y)
+         result ..= f'{p.red},{p.green},{p.blue},{p.alpha} '
+      end
+   end
+   return result
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Test function DefaultsAndValidation()
+   local scene <close>, filter = makeScene()
+   local fx = filter.new('GradientMapFX', {})
+
+   assert(fx.channel is MCH_LUMINANCE, f'Default channel must be LUMINANCE, got {fx.channel}')
+   assert(fx.inputMin is 0.0, f'Default inputMin must be 0, got {fx.inputMin}')
+   assert(fx.inputMax is 1.0, f'Default inputMax must be 1, got {fx.inputMax}')
+   assert(fx.repeat is 1.0, f'Default repeat must be 1, got {fx.repeat}')
+   assert(fx.offset is 0.0, f'Default offset must be 0, got {fx.offset}')
+   assert(fx.reverse is 0, f'Default reverse must be 0, got {fx.reverse}')
+   assert(fx.spreadMethod is VSPREAD_PAD, f'Default spreadMethod must be PAD, got {fx.spreadMethod}')
+   assert(fx.alphaMode is GMA_MULTIPLY, f'Default alphaMode must be MULTIPLY, got {fx.alphaMode}')
+   assert(fx.interpolation is GCI_DEFAULT, f'Default interpolation must be DEFAULT, got {fx.interpolation}')
+   assert(fx.hueMethod is GHM_SHORTER, f'Default hueMethod must be SHORTER, got {fx.hueMethod}')
+   assert(fx.colourMap is nil, f'Default colourMap must be nil, got {fx.colourMap}')
+   assert(fx.gradient is nil, 'Default gradient must be nil')
+   assert(fx.xmlDef is 'xvg:feGradientMap', f'Default XMLDef mismatch: {fx.xmlDef}')
+
+   -- Lookup and numeric validation
+   expectError(function() fx.channel = 99 end, ERR_OutOfRange, 'Invalid channel')
+   expectError(function() fx.spreadMethod = VSPREAD_CLIP end, ERR_OutOfRange, 'CLIP spreadMethod')
+   expectError(function() fx.alphaMode = 99 end, ERR_OutOfRange, 'Invalid alphaMode')
+   expectError(function() fx.interpolation = 99 end, ERR_OutOfRange, 'Invalid interpolation')
+   expectError(function() fx.hueMethod = 99 end, ERR_OutOfRange, 'Invalid hueMethod')
+   expectError(function() fx.repeat = 0 end, ERR_OutOfRange, 'Zero repeat')
+   expectError(function() fx.repeat = -1 end, ERR_OutOfRange, 'Negative repeat')
+   expectError(function() fx.inputMin = 0 / 0 end, ERR_InvalidValue, 'NaN inputMin')
+   expectError(function() fx.inputMax = 1 / 0 end, ERR_InvalidValue, 'Inf inputMax')
+   expectError(function() fx.repeat = 0 / 0 end, ERR_InvalidValue, 'NaN repeat')
+   expectError(function() fx.offset = -1 / 0 end, ERR_InvalidValue, 'Inf offset')
+
+   -- Reverse normalises non-zero to 1
+   fx.reverse = 42
+   assert(fx.reverse is 1, f'Reverse must normalise to 1, got {fx.reverse}')
+   fx.reverse = 0
+   assert(fx.reverse is 0, f'Reverse must reset to 0, got {fx.reverse}')
+
+   -- Establish valid ColourMap, then confirm failed setters leave active ramp intact
+   fx.colourMap = 'cmap:viridis'
+   assert(fx.colourMap is 'cmap:viridis', 'Valid colourMap must apply')
+
+   expectError(function() fx.colourMap = 'cmap:does_not_exist' end, ERR_NotFound, 'Unknown colourMap')
+   assert(fx.colourMap is 'cmap:viridis', 'Failed colourMap must preserve active ramp')
+
+   expectError(function() fx.stops = { stop(0, 1, 0, 0) } end, ERR_InvalidValue, 'Single stop')
+   expectError(function() fx.stops = { stop(0.6, 1, 0, 0), stop(0.4, 0, 0, 1) } end,
+      ERR_InvalidValue, 'Decreasing stop offsets')
+   expectError(function() fx.stops = { stop(-0.1, 1, 0, 0), stop(1.0, 0, 0, 1) } end,
+      ERR_InvalidValue, 'Negative stop offset')
+   expectError(function() fx.stops = { stop(0.0, 1, 0, 0), stop(1.1, 0, 0, 1) } end,
+      ERR_InvalidValue, 'Stop offset > 1')
+   expectError(function() fx.stops = { stop(0.0, 0 / 0, 0, 0), stop(1.0, 0, 0, 1) } end,
+      ERR_InvalidValue, 'Non-finite stop colour')
+   assert(fx.colourMap is 'cmap:viridis', 'Failed stops must preserve active colourMap')
+
+   -- Invalid Gradient assignments must preserve active ramp
+   local other_filter = scene.new('VectorFilter', { units=VUNIT_USERSPACE, width=SIZE, height=SIZE })
+   local foreign_flood = other_filter.new('FloodFX', {})
+   expectError(function() fx.gradient = fx end, ERR_Recursion, 'Self Gradient reference')
+   expectError(function() fx.gradient = foreign_flood end, ERR_InvalidValue, 'Foreign Gradient reference')
+   assert(fx.colourMap is 'cmap:viridis', 'Failed Gradient must preserve active colourMap')
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Test function ThreeWayRampMutualExclusion()
+   local scene <close>, filter, rect = makeScene(VCS_SRGB)
+   rect.fill = 'rgb(128,128,128)'
+   local strip = filter.new('FloodFX', { colour=colour(0, 1, 0, 1) })
+   local fx = filter.new('GradientMapFX', { sourceType=VSF_GRAPHIC, channel=MCH_RED })
+
+   -- Default black-to-white ramp maps 128 grey to 128 grey on RED channel
+   local bmp_def <close> = drawScene(scene)
+   local p_def = pixel(bmp_def, 16, 16)
+   assert(near(p_def.red, 128) and near(p_def.green, 128) and near(p_def.blue, 128) and (p_def.alpha is 255),
+      f'Default ramp must be greyscale identity, got {p_def.red},{p_def.green},{p_def.blue},{p_def.alpha}')
+
+   -- Stops -> ColourMap -> Gradient -> clear back to default
+   fx.stops = { stop(0, 1, 0, 0), stop(1, 0, 0, 1) }
+   assert((fx.colourMap is nil) and (fx.gradient is nil), 'Stops must clear ColourMap and Gradient')
+   local p_stops = pixel(drawScene(scene), 16, 16)
+   assert(near(p_stops.red, 128) and (p_stops.green is 0) and near(p_stops.blue, 128),
+      f'Stops ramp mismatch: {p_stops.red},{p_stops.green},{p_stops.blue}')
+
+   fx.colourMap = 'cmap:viridis'
+   assert((#fx.stops is 0) and (fx.gradient is nil), 'ColourMap must clear Stops and Gradient')
+
+   fx.gradient = strip
+   assert((fx.gradient.id is strip.id) and (#fx.stops is 0) and (fx.colourMap is nil),
+      'Gradient must clear Stops and ColourMap')
+   local p_grad = pixel(drawScene(scene), 16, 16)
+   assert((p_grad.red is 0) and (p_grad.green is 255) and (p_grad.blue is 0),
+      f'Green strip ramp mismatch: {p_grad.red},{p_grad.green},{p_grad.blue}')
+
+   -- Clearing Gradient restores default black-to-white ramp
+   fx.gradient = nil
+   assert(fx.gradient is nil, 'Clearing Gradient must set nil')
+   local p_restored = pixel(drawScene(scene), 16, 16)
+   assert(near(p_restored.red, 128) and near(p_restored.green, 128) and near(p_restored.blue, 128),
+      f'Clearing Gradient must restore default ramp, got {p_restored.red},{p_restored.green},{p_restored.blue}')
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Test function DomainValidationAndInversion()
+   local scene <close>, filter, rect = makeScene(VCS_SRGB)
+   rect.fill = 'rgb(64,64,64)'
+   local fx = filter.new('GradientMapFX', {
+      sourceType=VSF_GRAPHIC, channel=MCH_RED, inputMin=0.5, inputMax=0.5,
+      stops={ stop(0, 1, 0, 0), stop(1, 0, 0, 1) }
+   })
+
+   -- Equal InputMin == InputMax fails at draw time, leaving the blue background intact
+   local bmp_eq <close> = drawScene(scene)
+   assert(isBackground(pixel(bmp_eq, 16, 16)), 'Equal InputMin and InputMax must reject draw')
+
+   -- Inverted InputMin > InputMax reverses domain: s = 64/255 (~0.251) maps to (0.251 - 1.0) / -1.0 = 0.749
+   fx.inputMin = 1.0
+   fx.inputMax = 0.0
+   local p = pixel(drawScene(scene), 16, 16)
+   assert(near(p.red, 64) and (p.green is 0) and near(p.blue, 191) and (p.alpha is 255),
+      f'Inverted domain mismatch: got {p.red},{p.green},{p.blue},{p.alpha}')
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Test function ColourSpacesSRGBVsLinearRGB()
+   for _, case in array<table> {
+      { name='grey', stops={ stop(0, 0, 0, 0), stop(1, 1, 1, 1) },
+        srgb={ 128, 128, 128 }, lin={ linearToSrgbByte(0.5), linearToSrgbByte(0.5), linearToSrgbByte(0.5) } },
+      { name='rg', stops={ stop(0, 1, 0, 0), stop(1, 0, 1, 0) },
+        srgb={ 128, 128, 0 }, lin={ linearToSrgbByte(0.5), linearToSrgbByte(0.5), 0 } }
+   } do
+      local sc_s <close>, flt_s, rect_s = makeScene(VCS_SRGB)
+      rect_s.fill = 'rgb(128,128,128)'
+      flt_s.new('GradientMapFX', { sourceType=VSF_GRAPHIC, channel=MCH_RED, stops=case.stops })
+      local ps = pixel(drawScene(sc_s), 16, 16)
+      assert(near(ps.red, case.srgb[0]) and near(ps.green, case.srgb[1]) and near(ps.blue, case.srgb[2]),
+         f'{case.name} SRGB midpoint mismatch: got {ps.red},{ps.green},{ps.blue}')
+
+      -- In LINEAR_RGB, feed exact linear 0.5 via sRGB byte 188 (188/255 decoded ~= 0.5029)
+      local sc_l <close>, flt_l, rect_l = makeScene(VCS_LINEAR_RGB)
+      rect_l.fill = 'rgb(188,188,188)'
+      flt_l.new('GradientMapFX', { sourceType=VSF_GRAPHIC, channel=MCH_RED, stops=case.stops })
+      local pl = pixel(drawScene(sc_l), 16, 16)
+      assert(near(pl.red, case.lin[0], 2) and near(pl.green, case.lin[1], 2) and near(pl.blue, case.lin[2], 2),
+         f'{case.name} LINEAR_RGB mismatch: got {pl.red},{pl.green},{pl.blue}, ' ..
+         f'expected {case.lin[0]},{case.lin[1]},{case.lin[2]}')
+      assert(math.abs(pl.red - ps.red) > 40, f'{case.name}: LINEAR_RGB must differ measurably from SRGB')
+   end
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Test function ChannelExtractionAndLinearLuminance()
+   local scene <close>, filter, rect = makeScene(VCS_SRGB)
+   rect.fill = 'rgba(200, 100, 50, 0.7843137)' -- A ~= 200
+   local fx = filter.new('GradientMapFX', { sourceType=VSF_GRAPHIC, alphaMode=GMA_INPUT })
+
+   local expected_luma = math.floor((0.2126 * srgbToLinear(200 / 255) + 0.7152 * srgbToLinear(100 / 255) +
+      0.0722 * srgbToLinear(50 / 255)) * 255.0 + 0.5)
+
+   for _, case in array<table> {
+      { ch=MCH_RED,       val=200 },
+      { ch=MCH_GREEN,     val=100 },
+      { ch=MCH_BLUE,      val=50 },
+      { ch=MCH_ALPHA,     val=200 },
+      { ch=MCH_LUMINANCE, val=expected_luma }
+   } do
+      fx.channel = case.ch
+      local p = pixel(drawScene(scene), 16, 16)
+      assert(near(p.red, case.val) and near(p.green, case.val) and near(p.blue, case.val) and near(p.alpha, 200),
+         f'Channel {case.ch}: expected {case.val} (a=200), got {p.red},{p.green},{p.blue},{p.alpha}')
+   end
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Test function RepeatOffsetReverseAndSpreadMethods()
+   local scene <close>, filter, rect = makeScene(VCS_SRGB)
+   local fx = filter.new('GradientMapFX', { sourceType=VSF_GRAPHIC, channel=MCH_RED })
+
+   -- s = 0.6 (byte 153), repeat = 2, offset = 0.1 -> p = 1.3
+   rect.fill = 'rgb(153,0,0)'
+   fx.{ repeat=2.0, offset=0.1, reverse=0 }
+
+   fx.spreadMethod = VSPREAD_PAD -- clamp(1.3) = 1.0 -> 255
+   assert(pixel(drawScene(scene), 16, 16).red is 255, 'PAD must clamp > 1 to 1')
+
+   fx.spreadMethod = VSPREAD_REPEAT -- frac(1.3) = 0.3 -> ~77
+   local pr = pixel(drawScene(scene), 16, 16).red
+   assert(near(pr, 77), f'REPEAT(1.3) expected ~77, got {pr}')
+
+   fx.spreadMethod = VSPREAD_REFLECT -- reflect(1.3) = 0.7 -> ~179
+   local pm = pixel(drawScene(scene), 16, 16).red
+   assert(near(pm, 179), f'REFLECT(1.3) expected ~179, got {pm}')
+
+   -- Reverse flips 0.7 -> 0.3 -> ~77
+   fx.reverse = 1
+   local pmr = pixel(drawScene(scene), 16, 16).red
+   assert(near(pmr, 77), f'REFLECT(1.3)+Reverse expected ~77, got {pmr}')
+
+   -- Negative p = -0.3 under REPEAT -> 0.7 (~179) and REFLECT -> 0.3 (~77)
+   rect.fill = 'rgb(0,0,0)'
+   fx.{ repeat=1.0, offset=-0.3, reverse=0 }
+   fx.spreadMethod = VSPREAD_REPEAT
+   assert(near(pixel(drawScene(scene), 16, 16).red, 179), 'Negative REPEAT(-0.3) must wrap to 0.7')
+   fx.spreadMethod = VSPREAD_REFLECT
+   assert(near(pixel(drawScene(scene), 16, 16).red, 77), 'Negative REFLECT(-0.3) must mirror to 0.3')
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Test function AlphaModesRGBA8AndScalar()
+   local scene <close>, filter, rect = makeScene(VCS_SRGB)
+   local fx = filter.new('GradientMapFX', {
+      sourceType=VSF_GRAPHIC, channel=MCH_RED,
+      stops={ stop(0, 1, 0, 0, 0.5), stop(1, 0, 0, 1, 0.5) }
+   })
+
+   -- Semi-transparent input (a ~= 128)
+   rect.fill = 'rgba(255,0,0,0.5019608)'
+   fx.alphaMode = GMA_MULTIPLY
+   assert(near(pixel(drawScene(scene), 16, 16).alpha, 64), 'MULTIPLY on 0.5 * 0.5 must be ~64')
+   fx.alphaMode = GMA_INPUT
+   assert(near(pixel(drawScene(scene), 16, 16).alpha, 128), 'INPUT must preserve input alpha ~128')
+   fx.alphaMode = GMA_RAMP
+   assert(near(pixel(drawScene(scene), 16, 16).alpha, 128), 'RAMP must use ramp alpha ~128')
+
+   -- Fully transparent input (a = 0)
+   rect.fill = 'rgba(255,0,0,0)'
+   fx.alphaMode = GMA_MULTIPLY
+   local p0 = pixel(drawScene(scene), 16, 16)
+   assert((p0.red is 0) and (p0.alpha is 0), 'MULTIPLY on transparent pixel must output transparent black')
+   fx.alphaMode = GMA_RAMP
+   local pr = pixel(drawScene(scene), 16, 16)
+   assert((pr.red is 255) and near(pr.alpha, 128),
+      f'RAMP on transparent pixel must evaluate ramp at 0, got {pr.red},{pr.green},{pr.blue},{pr.alpha}')
+
+   -- SCALAR_F32 producer (CellularFX HEIGHT) with AlphaMode
+   local sc2 <close>, flt2 = makeScene(VCS_SRGB)
+   local cell = flt2.new('CellularFX', { seed=7, cellWidth=16, cellHeight=16, outputMode=FOM_HEIGHT })
+   local gm2 = flt2.new('GradientMapFX', {
+      input=cell, alphaMode=GMA_MULTIPLY,
+      stops={ stop(0, 1, 0, 0, 0.5), stop(1, 0, 0, 1, 0.5) }
+   })
+   assert(near(pixel(drawScene(sc2), 16, 16).alpha, 128), 'SCALAR_F32 covered MULTIPLY must use ramp alpha 128')
+   gm2.alphaMode = GMA_INPUT
+   assert(pixel(drawScene(sc2), 16, 16).alpha is 255, 'SCALAR_F32 covered INPUT must output opaque alpha 255')
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Test function UpstreamGradientStripAndLifecycle()
+   local scene <close>, filter, rect = makeScene(VCS_SRGB)
+   rect.fill = 'rgb(128,128,128)'
+
+   -- Build a horizontal linear-gradient strip in defs and capture it via SourceFX
+   local grad = scene.new('GradientLinear', {
+      x1=0, y1=0, x2=SIZE, y2=0, units=VUNIT_USERSPACE, colourSpace=VCS_SRGB,
+      stops={ stop(0, 1, 0, 0, 1), stop(1, 0, 0, 1, 1) }
+   })
+   check scene.mtAddDef('strip_grad', grad)
+   local strip_def = scene.new('VectorRectangle', { x=0, y=0, width=SIZE, height=8, fill='url(#strip_grad)' })
+   check scene.mtAddDef('strip_rect', strip_def)
+
+   -- Semi-transparent ImageFX strip: pixel 0 is transparent red (255,0,0,0), pixel 1 is opaque blue (0,0,255,255).
+   -- Created before gmap so both upstream strip producers precede their consumer in pipeline order.
+   local strip_bmp <close> = obj.new('Bitmap', {
+      width=2, height=2, bitsPerPixel=32, flags=BMF_ALPHA_CHANNEL, bkgd='0,0,0,0', blendMode=BLM_NONE
+   })
+   check strip_bmp.acClear()
+   local p_trans = struct<RGB8>; p_trans.red = 255; p_trans.green = 0; p_trans.blue = 0; p_trans.alpha = 0
+   local p_blue  = struct<RGB8>; p_blue.red  = 0;   p_blue.green  = 0; p_blue.blue  = 255; p_blue.alpha = 255
+   for sy in {0, 1} do
+      mGfx.DrawRGBPixel(strip_bmp, 0, sy, p_trans)
+      mGfx.DrawRGBPixel(strip_bmp, 1, sy, p_blue)
+   end
+   local img_strip = filter.new('ImageFX', { bitmap=strip_bmp, x=0, y=0, width=2, height=2, aspectRatio=ARF_NONE })
+
+   local strip_fx = filter.new('SourceFX', {
+      sourceName='strip_rect', x=0, y=0, width=SIZE, height=8, aspectRatio=ARF_NONE
+   })
+   local gmap = filter.new('GradientMapFX', {
+      sourceType=VSF_GRAPHIC, channel=MCH_RED, gradient=strip_fx
+   })
+
+   local p_grad = pixel(drawScene(scene), 16, 16)
+   assert(near(p_grad.red, 128, 4) and (p_grad.green is 0) and near(p_grad.blue, 128, 4) and (p_grad.alpha is 255),
+      f'LinearGradient strip midpoint mismatch: got {p_grad.red},{p_grad.green},{p_grad.blue},{p_grad.alpha}')
+
+   -- Alpha-weighted horizontal interpolation at t = 0.5 must yield pure blue with alpha ~128 (no red/black fringe).
+   gmap.gradient = img_strip
+
+   local p_alpha = pixel(drawScene(scene), 16, 16)
+   assert((p_alpha.red is 0) and (p_alpha.green is 0) and (p_alpha.blue is 255) and near(p_alpha.alpha, 128),
+      f'Semi-transparent strip must use alpha-weighted interpolation, ' ..
+      f'got {p_alpha.red},{p_alpha.green},{p_alpha.blue},{p_alpha.alpha}')
+
+   -- Deleting the active Gradient producer clears the optional binding and falls back cleanly to default ramp
+   img_strip.free()
+   assert(gmap.gradient is nil, 'Freeing Gradient producer must clear the Gradient field')
+   local p_fallback = pixel(drawScene(scene), 16, 16)
+   assert(near(p_fallback.red, 128) and near(p_fallback.green, 128) and near(p_fallback.blue, 128) and
+      (p_fallback.alpha is 255),
+      f'Post-delete fallback must restore default ramp, ' ..
+      f'got {p_fallback.red},{p_fallback.green},{p_fallback.blue},{p_fallback.alpha}')
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Test function DeterminismBranchReuseAndMultiClient()
+   local scene <close> = obj.new('VectorScene', { pageWidth=128, pageHeight=64, compliance=VSC_NONE })
+   local root = scene.new('VectorViewport', { width=128, height=64, colourSpace=VCS_SRGB })
+   local filter = scene.new('VectorFilter', {
+      units=VUNIT_USERSPACE, primitiveUnits=VUNIT_USERSPACE,
+      x=0, y=0, width=64, height=64, colourSpace=VCS_SRGB
+   })
+   check scene.mtAddDef('shared', filter)
+
+   -- Shared SCALAR_F32 producer feeds both GradientMapFX (albedo) and LightingFX (height)
+   local height = filter.new('CellularFX', { seed=11, cellWidth=20, cellHeight=20, outputMode=FOM_HEIGHT })
+   local albedo = filter.new('GradientMapFX', { input=height, colourMap='cmap:viridis' })
+   local lit = filter.new('LightingFX', {
+      type=LT_COMBINED, input=height, mix=albedo, scale=8, constant=1, specularConstant=0.2
+   })
+   check lit.mtSetDistantLight(225, 40)
+
+   root.new('VectorRectangle', { x=0, y=0, width=64, height=64, fill='white', filter='url(#shared)' })
+   local second = root.new('VectorRectangle', { x=0, y=0, width=64, height=64, fill='white', filter='url(#shared)' })
+   local _, mat = check second.mtNewMatrix()
+   check mVec.Translate(mat, 64, 0)
+
+   local bmp <close> = drawScene(scene, 128, 64)
+   -- Both client rectangles must render identically pixel-for-pixel
+   for y in {4 to 60 by 8} do
+      for x in {4 to 60 by 8} do
+         local a = pixel(bmp, x, y)
+         local b = pixel(bmp, x + 64, y)
+         assert((a.red is b.red) and (a.green is b.green) and (a.blue is b.blue) and (a.alpha is b.alpha),
+            f'Repeated client draw differed at ({x},{y})')
+      end
+   end
+   assert(pixel(bmp, 20, 20).alpha is 255, 'Shared-branch lit GradientMapFX output must be opaque')
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Test function XMLDefAndEffectXMLSerialisation()
+   local scene <close>, filter = makeScene()
+   local strip = filter.new('FloodFX', {})
+   local fx = filter.new('GradientMapFX', {
+      sourceType=VSF_GRAPHIC, channel=MCH_GREEN, inputMin=-1, inputMax=2, repeat=3, offset=0.25,
+      reverse=1, spreadMethod=VSPREAD_REFLECT, alphaMode=GMA_RAMP, colourMap='cmap:magma', x=2, width=40
+   })
+   local expected = 'xvg:feGradientMap channel="G" inputMin="-1" inputMax="2" repeat="3" offset="0.25" ' ..
+      'reverse="true" spreadMethod="reflect" alphaMode="ramp" colormap="cmap:magma" x="2" width="40"'
+   assert(fx.xmlDef is expected, f'XMLDef mismatch: {fx.xmlDef}')
+
+   fx.stops = { stop(0, 1, 0, 0, 0.5), stop(1, 0, 0, 1, 1) }
+   assert((not fx.xmlDef.find('colormap=')) and fx.xmlDef.find('<stop offset="0"'),
+      f'Stops XMLDef mismatch: {fx.xmlDef}')
+
+   fx.gradient = strip
+   local exml = filter.effectXML
+   assert(exml.find('result="effect0"') and exml.find('gradient="effect0"'),
+      f'EffectXML must bind gradient="effect0": {exml}')
+
+   -- Interpolation and HueMethod XMLDef emission rules
+   local flt2 = scene.new('VectorFilter', { units=VUNIT_USERSPACE, width=SIZE, height=SIZE })
+   local gm2 = flt2.new('GradientMapFX', { interpolation=GCI_DEFAULT, hueMethod=GHM_LONGER })
+   assert(gm2.xmlDef is 'xvg:feGradientMap', f'HueMethod must be omitted when Interpolation is DEFAULT: {gm2.xmlDef}')
+   gm2.interpolation = GCI_OKLAB
+   assert(gm2.xmlDef is 'xvg:feGradientMap interpolation="oklab"',
+      f'HueMethod must be omitted when Interpolation is OKLAB: {gm2.xmlDef}')
+   gm2.interpolation = GCI_OKLCH
+   assert(gm2.xmlDef is 'xvg:feGradientMap interpolation="oklch" hueMethod="longer"',
+      f'OKLCH with non-default HueMethod mismatch: {gm2.xmlDef}')
+   gm2.hueMethod = GHM_SHORTER
+   assert(gm2.xmlDef is 'xvg:feGradientMap interpolation="oklch"',
+      f'OKLCH with default SHORTER must omit hueMethod: {gm2.xmlDef}')
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Test function PerceptualInterpolationMatchesGradientLinear()
+   -- Compare GradientMapFX OKLAB / OKLCH against GradientLinear on the same stops and 0.5 midpoint.
+   local blue_yellow = { stop(0, 0.1, 0.3, 1.0, 1.0), stop(1, 1.0, 0.88, 0.2, 1.0) }
+
+   function sampleLinearGradient(Stops:table, Interp:num, Hue:num):table
+      local sc <close> = obj.new('VectorScene', { pageWidth=256, pageHeight=8, compliance=VSC_NONE })
+      local vp = sc.new('VectorViewport', { width=256, height=8, colourSpace=VCS_SRGB })
+      local grad = sc.new('GradientLinear', {
+         x1=0, y1=0, x2=255, y2=0, units=VUNIT_USERSPACE, colourSpace=VCS_SRGB,
+         interpolation=Interp, hueMethod=Hue, stops=Stops
+      })
+      check sc.mtAddDef('g', grad)
+      vp.new('VectorRectangle', { x=0, y=0, width=256, height=8, fill='url(#g)' })
+      local bmp <close> = drawScene(sc, 256, 8)
+      return pixel(bmp, 128, 4)
+   end
+
+   function sampleGradientMap(Stops:table, Interp:num, Hue:num, InputByte:num):table
+      local sc <close>, flt, rect = makeScene(VCS_SRGB)
+      local b = InputByte ?? 128
+      rect.fill = f'rgb({b},{b},{b})'
+      flt.new('GradientMapFX', {
+         sourceType=VSF_GRAPHIC, channel=MCH_RED, interpolation=Interp, hueMethod=Hue, stops=Stops
+      })
+      return pixel(drawScene(sc), 16, 16)
+   end
+
+   -- Match GradientLinear across OKLAB and all 4 OKLCH hue arcs (within 3 LSB for 256-entry gradient quantisation)
+   local p_short, p_long
+   for _, case in array<table> {
+      { name='oklab',      interp=GCI_OKLAB, hue=GHM_SHORTER },
+      { name='shorter',    interp=GCI_OKLCH, hue=GHM_SHORTER },
+      { name='longer',     interp=GCI_OKLCH, hue=GHM_LONGER },
+      { name='increasing', interp=GCI_OKLCH, hue=GHM_INCREASING },
+      { name='decreasing', interp=GCI_OKLCH, hue=GHM_DECREASING }
+   } do
+      local g = sampleLinearGradient(blue_yellow, case.interp, case.hue)
+      local m = sampleGradientMap(blue_yellow, case.interp, case.hue, 128)
+      assert(near(m.red, g.red, 3) and near(m.green, g.green, 3) and near(m.blue, g.blue, 3) and (m.alpha is 255),
+         f'{case.name}: GradientMapFX ({m.red},{m.green},{m.blue}) diverged from ' ..
+         f'GradientLinear ({g.red},{g.green},{g.blue})')
+      if case.name is 'shorter' then p_short = m
+      elseif case.name is 'longer' then p_long = m end
+   end
+
+   -- Shorter arc passes through green/teal while longer arc passes through magenta/pink
+   assert((p_short.green > p_long.green + 60) and (p_long.red > p_short.red + 60),
+      f'SHORTER ({p_short.red},{p_short.green},{p_short.blue}) and LONGER ' ..
+      f'({p_long.red},{p_long.green},{p_long.blue}) must traverse opposite hue arcs')
+
+   -- Powerless hue: white -> red borrows red's hue so OKLCH LONGER matches OKLCH SHORTER identically (no hue loop)
+   local white_red = { stop(0, 1, 1, 1, 1), stop(1, 1, 0, 0, 1) }
+   local p_achrom_short = sampleGradientMap(white_red, GCI_OKLCH, GHM_SHORTER, 128)
+   local p_achrom_long  = sampleGradientMap(white_red, GCI_OKLCH, GHM_LONGER, 128)
+   assert((p_achrom_long.red is p_achrom_short.red) and (p_achrom_long.green is p_achrom_short.green) and
+      (p_achrom_long.blue is p_achrom_short.blue) and (p_achrom_long.red > p_achrom_long.green),
+      f'Powerless hue must match SHORTER with no hue sweep: got {p_achrom_long.red},{p_achrom_long.green},' ..
+      f'{p_achrom_long.blue} vs {p_achrom_short.red},{p_achrom_short.green},{p_achrom_short.blue}')
+
+   -- Premultiplied alpha fade: opaque blue -> transparent red must hold blue at midpoint (red == 0)
+   local fade = { stop(0, 0, 0, 1, 1), stop(1, 1, 0, 0, 0) }
+   local p_fade = sampleGradientMap(fade, GCI_OKLAB, GHM_SHORTER, 128)
+   assert((p_fade.red is 0) and (p_fade.blue is 255) and near(p_fade.alpha, 128),
+      f'Premultiplied fade to transparent must stay pure blue: ' ..
+      f'got {p_fade.red},{p_fade.green},{p_fade.blue},{p_fade.alpha}')
+
+   -- ColourMap ignores Interpolation / HueMethod
+   local sc_cm <close>, flt_cm, rect_cm = makeScene(VCS_SRGB)
+   rect_cm.fill = 'rgb(128,128,128)'
+   local gm_cm = flt_cm.new('GradientMapFX', { sourceType=VSF_GRAPHIC, channel=MCH_RED, colourMap='cmap:viridis' })
+   local p_cm_def = pixel(drawScene(sc_cm), 16, 16)
+   gm_cm.{ interpolation=GCI_OKLCH, hueMethod=GHM_LONGER }
+   local p_cm_ok = pixel(drawScene(sc_cm), 16, 16)
+   assert((p_cm_def.red is p_cm_ok.red) and (p_cm_def.green is p_cm_ok.green) and (p_cm_def.blue is p_cm_ok.blue),
+      'ColourMap must ignore Interpolation and HueMethod')
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Scalar inputs are produced by a MathFX generator so that their values are not quantised to 8 bits.
+
+function scalarScene(ColourSpace:num, Width:num, Height:num):<obj, obj, obj, obj>
+   local scene, filter = makeScene(ColourSpace, Width ?? 8, Height ?? 4)
+   local source = filter.new('MathFX', { sourceType=VSF_NONE, valueA={0}, valueB={0} })
+   local gmap = filter.new('GradientMapFX', { input=source })
+   return scene, filter, source, gmap
+end
+
+function mapScalar(Scene:obj, Source:obj, Value:num):table
+   Source.valueA = { Value }
+   return pixel(drawScene(Scene), 2, 1)
+end
+
+function expectRGBA(P:table, R:num, G:num, B:num, A:num, Label:str)
+   assert((P.red is R) and (P.green is G) and (P.blue is B) and (P.alpha is A),
+      f'{Label}: expected {R},{G},{B},{A}, got {P.red},{P.green},{P.blue},{P.alpha}')
+end
+
+@Test function SignedScalarInputsKeepFloatPrecision()
+   local scene <close>, filter, source, gmap = scalarScene(VCS_SRGB)
+   gmap.{ inputMin=-2, inputMax=3, stops={ stop(0, 1, 0, 0, 1), stop(1, 0, 0, 1, 1) } }
+
+   -- Signed values outside of [0, 1] map through the domain, and values outside of the domain clamp.
+
+   local cases = array<table> {
+      { -2, 255, 0, 0 }, { -0.75, 191, 0, 64 }, { 0.5, 128, 0, 128 }, { 1.75, 64, 0, 191 }, { 3, 0, 0, 255 },
+      { -5, 255, 0, 0 }, { 10, 0, 0, 255 }
+   }
+   for _, c in cases do
+      expectRGBA(mapScalar(scene, source, c[0]), c[1], c[2], c[3], 255, f'sRGB value {c[0]}')
+   end
+
+   filter.colourSpace = VCS_LINEAR_RGB
+   local mid = linearToSrgbByte(0.5)
+   expectRGBA(mapScalar(scene, source, 0.5), mid, 0, mid, 255, 'Linear value 0.5')
+end
+
+@Test function HardAndSubByteStopsResolveScalarInputs()
+   local scene <close>, filter, source, gmap = scalarScene(VCS_SRGB)
+
+   -- Hard stop at 0.5: 0.499 stays on the left segment (red), 0.500 selects the right stop (green).
+
+   gmap.stops = { stop(0, 0, 0, 0, 1), stop(0.5, 1, 0, 0, 1), stop(0.5, 0, 1, 0, 1), stop(1, 0, 0, 1, 1) }
+   expectRGBA(mapScalar(scene, source, 0.499), 254, 0, 0, 255, 'Left of the hard stop')
+   expectRGBA(mapScalar(scene, source, 0.5), 0, 255, 0, 255, 'On the hard stop')
+
+   -- A stop interval of 2/1024 is narrower than 1/255, but must resolve its start, middle and end distinctly.
+
+   gmap.stops = { stop(0, 0, 0, 0, 1), stop(0.5, 0, 0, 0, 1), stop(0.5 + (2 / 1024), 1, 1, 1, 1), stop(1, 1, 1, 1, 1) }
+   expectRGBA(mapScalar(scene, source, 0.5), 0, 0, 0, 255, 'Start of the narrow interval')
+   expectRGBA(mapScalar(scene, source, 0.5 + (1 / 1024)), 128, 128, 128, 255, 'Middle of the narrow interval')
+   expectRGBA(mapScalar(scene, source, 0.5 + (2 / 1024)), 255, 255, 255, 255, 'End of the narrow interval')
+end
+
+@Test function UncoveredScalarSamplesAreTransparent()
+   local scene <close>, filter = makeScene(VCS_SRGB, 8, 4)
+   local source = filter.new('MathFX', { sourceType=VSF_NONE, valueA={0.5}, valueB={0}, x=4, y=0, width=1, height=4 })
+   filter.new('GradientMapFX', { input=source, alphaMode=GMA_RAMP, x=0, y=0, width=8, height=4,
+      stops={ stop(0, 1, 0, 0, 1), stop(1, 0, 0, 1, 1) } })
+
+   -- RAMP alpha would make an RGBA8 transparent pixel opaque, but a sample outside of the scalar input's
+   -- subregion has no value and stays transparent.
+
+   local bitmap = drawScene(scene)
+   expectRGBA(pixel(bitmap, 4, 1), 128, 0, 128, 255, 'Covered sample')
+   for x in values(array<int> { 0, 3, 5, 7 }) do
+      expectRGBA(pixel(bitmap, x, 1), 0, 0, 0, 0, f'Uncovered sample {x}')
+   end
+end
+
+@Test function ScalarStripAndVectorInputsAreRejected()
+   local scene <close>, filter = makeScene(VCS_SRGB, 8, 4)
+   local vectors = filter.new('MathFX', { sourceType=VSF_NONE, valueA={0.5}, valueB={0.5}, operator=MTH_PACK,
+      outputMode=FOM_VECTOR })
+   local scalar = filter.new('MathFX', { sourceType=VSF_NONE, valueA={0.5}, valueB={0} })
+   local gmap = filter.new('GradientMapFX', { input=vectors })
+
+   assert(isBackground(pixel(drawScene(scene), 2, 1)), 'A vector field must be rejected as the primary input')
+
+   gmap.input = scalar
+   expectError(function() gmap.gradient = scalar end, ERR_NoSupport, 'Scalar gradient strip')
+   assert(gmap.gradient is nil, 'A rejected strip must not be bound')
+   local p = pixel(drawScene(scene), 2, 1)
+   assert(not isBackground(p), 'Rejecting the strip must leave the scalar primary input usable')
+end
+
+@Test function GradientStripIgnoresTheClippedOutputArea()
+   local scene <close>, filter, rect = makeScene(VCS_SRGB, 32, 8)
+
+   -- A horizontal strip from blue to red across x = [0, 32).  The page is later narrowed so that most of the strip
+   -- lies outside of the drawn area, but the whole strip must still be rendered for the lookup.
+
+   local grad = scene.new('GradientLinear', {
+      x1=0, y1=0, x2=32, y2=0, units=VUNIT_USERSPACE, colourSpace=VCS_SRGB,
+      stops={ stop(0, 0, 0, 1, 1), stop(1, 1, 0, 0, 1) }
+   })
+   check scene.mtAddDef('strip_grad', grad)
+   local strip_def = scene.new('VectorRectangle', { x=0, y=0, width=32, height=4, fill='url(#strip_grad)' })
+   check scene.mtAddDef('strip_rect', strip_def)
+   local strip = filter.new('SourceFX', { sourceName='strip_rect', x=0, y=0, width=32, height=4, aspectRatio=ARF_NONE })
+   local source = filter.new('MathFX', { sourceType=VSF_NONE, valueA={0.75}, valueB={0} })
+   filter.new('GradientMapFX', { input=source, gradient=strip })
+
+   local full = pixel(drawScene(scene), 2, 2)
+   assert(near(full.red, 191, 3) and (full.green is 0) and near(full.blue, 64, 3) and (full.alpha is 255),
+      f'The unclipped strip must give t = 0.75, got {full.red},{full.green},{full.blue},{full.alpha}')
+
+   scene.{ pageWidth=8, pageHeight=8 }
+   expectRGBA(pixel(drawScene(scene), 2, 2), full.red, full.green, full.blue, full.alpha, 'Clipped draw')
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Test function NativeUnitTests()
+   local passed, total = mod.test('filter', 'filter:gradientmap')
+   if total > 0 then
+      assert(passed is total, f'Native filter:gradientmap unit tests failed ({passed}/{total})')
+   end
+end

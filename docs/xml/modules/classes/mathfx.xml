@@ -5,7 +5,7 @@
   <info>
     <name>MathFX</name>
     <type>class</type>
-    <module>Filters</module>
+    <module>Filter</module>
     <comment>Pointwise mathematical field and colour filter effect.</comment>
     <version>1</version>
     <id>17563394</id>

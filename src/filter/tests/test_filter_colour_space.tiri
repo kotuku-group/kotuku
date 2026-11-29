@@ -1,0 +1,281 @@
+-- Filter effects must operate in the colour space selected by VectorFilter.ColourSpace.  Filter bitmaps are always
+-- sRGB encoded, so SRGB processing uses the stored values directly and LINEAR_RGB processing decodes the inputs and
+-- encodes the result.  The arithmetic composite and lighting effects once operated in linear RGB whatever the setting.
+--
+-- Expected values are derived from the sRGB transfer functions rather than from the renderer.
+
+   include 'vector', 'filter', 'display'
+   module display as mGfx
+
+SIZE <const> = 20
+
+function toLinear(Value:num):num
+   if Value <= 0.04045 then return Value / 12.92 end
+   return ((Value + 0.055) / 1.055) ** 2.4
+end
+
+function toSRGB(Value:num):num
+   if Value <= 0.0031308 then return Value * 12.92 end
+   return (1.055 * (Value ** (1 / 2.4))) - 0.055
+end
+
+-- Renders a filter over Content and returns the centre pixel.  Build adds the effects to the filter and Content
+-- adds the filtered vectors to the host viewport.  The NONE target receives the filter output without blending, so
+-- translucent results can be read directly.
+
+function render(ColourSpace:num!, Build:func!, Content:func!, BlendMode:num):table
+   local scene <close> = obj.new('VectorScene', { pageWidth=SIZE, pageHeight=SIZE })
+   local root = scene.new('VectorViewport', { width=SIZE, height=SIZE })
+   local filter = scene.new('VectorFilter', {
+      units=VUNIT_USERSPACE, primitiveUnits=VUNIT_USERSPACE, x=0, y=0, width=SIZE, height=SIZE,
+      colourSpace=ColourSpace
+   })
+   Build(filter)
+   check scene.mtAddDef('fx', filter)
+   Content(root).filter = 'url(#fx)'
+
+   local bmp <close> = obj.new('bitmap', {
+      width=SIZE, height=SIZE, bitsPerPixel=32, bkgd='0,0,0,255', blendMode=BlendMode ?? BLM_AUTO
+   })
+   bmp.acClear()
+   scene.bitmap = bmp
+   check scene.acDraw()
+   local p = mGfx.ReadRGBPixel(bmp, SIZE / 2, SIZE / 2)
+   return { red=p.red, green=p.green, blue=p.blue, alpha=p.alpha }
+end
+
+function solid(Fill:str!):func
+   return function(Host:obj):obj
+      return Host.new('VectorRectangle', { width=SIZE, height=SIZE, fill=Fill })
+   end
+end
+
+function near(Actual:num, Expected:num, Tolerance:num):bool
+   return math.abs(Actual - Expected) <= (Tolerance ?? 1)
+end
+
+function fmt(Pixel:table):str
+   return f'{Pixel.red},{Pixel.green},{Pixel.blue},{Pixel.alpha}'
+end
+
+COLOUR_SPACES = { srgb=VCS_SRGB, linear=VCS_LINEAR_RGB }
+
+----------------------------------------------------------------------------------------------------------------------
+-- A flood colour is an input colour, so it is stored as given in both colour spaces.
+
+@Test function FloodIsAnInputColour()
+   local flood = function(Filter:obj)
+      Filter.new('FloodFX', { colour=struct<FRGB> { red=0.5, green=0.25, blue=1, alpha=1 } })
+   end
+
+   for name, cs in COLOUR_SPACES do
+      local p = render(cs, flood, solid('white'))
+      assert(near(p.red, 127.5) and near(p.green, 63.75) and (p.blue is 255),
+         f'A {name} flood must store its colour unchanged (got {fmt(p)})')
+   end
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Diffuse light falling straight onto a flat surface is kd * N.L * colour = 0.5 in the operation space.  Linear 0.5
+-- is encoded as sRGB 0.735 for storage.
+
+function halfLight(Filter:obj)
+   local light = Filter.new('LightingFX', { type=LT_DIFFUSE, constant=0.5, scale=1 })
+   check light.mtSetDistantLight(0, 90)
+end
+
+@Test function LightingUsesTheColourSpace()
+   local srgb = render(VCS_SRGB, halfLight, solid('white'))
+   assert(near(srgb.red, 127.5) and (srgb.green is srgb.red) and (srgb.alpha is 255),
+      f'sRGB lighting of 0.5 must store 0.5 (got {fmt(srgb)})')
+
+   local linear = render(VCS_LINEAR_RGB, halfLight, solid('white'))
+   local expected = toSRGB(0.5) * 255
+   assert(near(linear.red, expected) and (linear.green is linear.red) and (linear.alpha is 255),
+      f'Linear lighting of 0.5 must store {expected} (got {fmt(linear)})')
+end
+
+-- A coloured light is applied in the operation space.
+
+@Test function LightColourUsesTheColourSpace()
+   local orange = function(Filter:obj)
+      local light = Filter.new('LightingFX', {
+         type=LT_DIFFUSE, constant=1, scale=1, colour=struct<FRGB> { red=1, green=0.5, blue=0.25, alpha=1 }
+      })
+      check light.mtSetDistantLight(0, 90)
+   end
+
+   local srgb = render(VCS_SRGB, orange, solid('white'))
+   assert((srgb.red is 255) and near(srgb.green, 127.5) and near(srgb.blue, 63.75),
+      f'An sRGB light must keep its colour (got {fmt(srgb)})')
+
+   -- Linear light values are quantised to 8 bits before they are encoded, which loses precision in dark channels.
+
+   local linear = render(VCS_LINEAR_RGB, orange, solid('white'))
+   assert((linear.red is 255) and near(linear.green, 127.5) and near(linear.blue, 63.75, 3),
+      f'A linear light at full intensity must keep its colour (got {fmt(linear)})')
+end
+
+-- Changing the colour space of a filter that has already been drawn must take effect on the next draw.
+
+@Test function ColourSpaceChangesApplyOnRedraw()
+   local scene <close> = obj.new('VectorScene', { pageWidth=SIZE, pageHeight=SIZE })
+   local root = scene.new('VectorViewport', { width=SIZE, height=SIZE })
+   local filter = scene.new('VectorFilter', { units=VUNIT_USERSPACE, x=0, y=0, width=SIZE, height=SIZE })
+   halfLight(filter)
+   check scene.mtAddDef('fx', filter)
+   root.new('VectorRectangle', { width=SIZE, height=SIZE, fill='white', filter='url(#fx)' })
+   local bmp <close> = obj.new('bitmap', { width=SIZE, height=SIZE, bitsPerPixel=32, bkgd='0,0,0,255' })
+   scene.bitmap = bmp
+
+   local results = array<int>
+   for _, cs in array<int> { VCS_SRGB, VCS_LINEAR_RGB, VCS_SRGB } do
+      filter.colourSpace = cs
+      bmp.acClear()
+      check scene.acDraw()
+      results.push(mGfx.ReadRGBPixel(bmp, SIZE / 2, SIZE / 2).red)
+   end
+
+   assert(near(results[0], 127.5) and near(results[1], toSRGB(0.5) * 255) and (results[2] is results[0]),
+      f'Redraws must follow the colour space (got {results[0]}, {results[1]}, {results[2]})')
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Arithmetic composites: result = k1*i1*i2 + k2*i1 + k3*i2 + k4.  A flood multiplied with the source by k1 = 2 is
+-- neutral when the flood holds 0.5 in the operation space, which is sRGB 0.5 for SRGB and sRGB 0.735 for linear RGB.
+-- An sRGB 0.5 flood is linear 0.214, so linear multiplication by it darkens the source.
+
+SOURCE = { red=192, green=128, blue=64 }
+
+function floodMultiply(Level:num!):func
+   return function(Filter:obj)
+      local flood = Filter.new('FloodFX', { colour=struct<FRGB> { red=Level, green=Level, blue=Level, alpha=1 } })
+      Filter.new('CompositeFX', { operator=OP_ARITHMETIC, input=flood, mixType='Graphic', k1=2 })
+   end
+end
+
+function expectedProduct(Linear:bool, Level:num, Channel:num):num
+   local flood = math.floor((Level * 255) + 0.5) / 255 -- The flood is stored as an 8-bit value
+   if Linear then return math.min(1, toSRGB(2 * toLinear(flood) * toLinear(Channel / 255))) * 255 end
+   return math.min(1, 2 * flood * (Channel / 255)) * 255
+end
+
+@Test function ArithmeticMultiplyUsesTheColourSpace()
+   local source = solid(f'rgb({SOURCE.red},{SOURCE.green},{SOURCE.blue})')
+   local cases = {
+      { label='sRGB neutral', cs=VCS_SRGB, level=0.5 },
+      { label='linear neutral', cs=VCS_LINEAR_RGB, level=toSRGB(0.5) },
+      { label='linear with an sRGB flood', cs=VCS_LINEAR_RGB, level=0.5 },
+      { label='sRGB with a linear flood', cs=VCS_SRGB, level=toSRGB(0.5) }
+   }
+
+   for _, case in cases do
+      local p = render(case.cs, floodMultiply(case.level), source)
+      local linear = case.cs is VCS_LINEAR_RGB
+      for _, channel in array<str> { 'red', 'green', 'blue' } do
+         local expected = expectedProduct(linear, case.level, SOURCE[channel])
+         assert(near(p[channel], expected, 2),
+            f'{case.label}: {channel} must be {expected} (got {fmt(p)})')
+      end
+   end
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- An arithmetic composite with k3 = 1 passes its second input through unchanged, so a filtered group must match the
+-- same group drawn without the filter.  The group composites a translucent overlay over an opaque base.
+
+function overlayGroup(Base:str!, Overlay:str!):func
+   return function(Host:obj):obj
+      local group = Host.new('VectorGroup')
+      group.new('VectorRectangle', { width=SIZE, height=SIZE, fill=Base })
+      group.new('VectorRectangle', { width=SIZE, height=SIZE, fill=Overlay })
+      return group
+   end
+end
+
+function identity(Filter:obj)
+   Filter.new('CompositeFX', { operator=OP_ARITHMETIC, sourceType='Graphic', mixType='Graphic', k3=1 })
+end
+
+function unfiltered(Content:func!, BlendMode:num):table
+   local scene <close> = obj.new('VectorScene', { pageWidth=SIZE, pageHeight=SIZE })
+   local root = scene.new('VectorViewport', { width=SIZE, height=SIZE })
+   Content(root)
+   local bmp <close> = obj.new('bitmap', {
+      width=SIZE, height=SIZE, bitsPerPixel=32, bkgd='0,0,0,255', blendMode=BlendMode ?? BLM_AUTO
+   })
+   bmp.acClear()
+   scene.bitmap = bmp
+   check scene.acDraw()
+   local p = mGfx.ReadRGBPixel(bmp, SIZE / 2, SIZE / 2)
+   return { red=p.red, green=p.green, blue=p.blue, alpha=p.alpha }
+end
+
+function assertSame(Actual:table, Expected:table, Label:str)
+   assert(near(Actual.red, Expected.red) and near(Actual.green, Expected.green) and
+      near(Actual.blue, Expected.blue) and near(Actual.alpha, Expected.alpha),
+      f'{Label}: expected {fmt(Expected)}, got {fmt(Actual)}')
+end
+
+@Test function ArithmeticIdentityMatchesUnfiltered()
+   local contents = {
+      { label='black overlay', content=overlayGroup('#7c4a27', '#00000040') },
+      { label='coloured overlay', content=overlayGroup('#7c4a27', '#20c0ff80') },
+      { label='opaque control', content=overlayGroup('#7c4a27', '#20c0ff') }
+   }
+
+   for _, item in contents do
+      local expected = unfiltered(item.content)
+      for name, cs in COLOUR_SPACES do
+         assertSame(render(cs, identity, item.content), expected, f'{name} {item.label}')
+      end
+   end
+end
+
+-- Translucent output is copied to a NONE target as-is, so the identity must preserve both colour and alpha.
+
+@Test function ArithmeticIdentityPreservesTranslucency()
+   local content = solid('#c0804080')
+   local expected = unfiltered(content, BLM_NONE)
+   assert(near(expected.alpha, 128), f'The unfiltered pixel must be translucent (got {fmt(expected)})')
+   for name, cs in COLOUR_SPACES do
+      assertSame(render(cs, identity, content, BLM_NONE), expected, f'{name} translucent identity')
+   end
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- An emboss lights a blurred alpha bump map and mixes it with the fill: result = 1.2*light*fill + 0.4*fill.  On flat
+-- ground the light is 0.5 in the operation space, so the result equals the fill in both colour spaces.  The bevel at
+-- the edges must differ between the colour spaces.
+
+function emboss(Filter:obj)
+   Filter.new('BlurFX', { sourceType='Alpha', sx=2, sy=2 })
+   local light = Filter.new('LightingFX', { type=LT_DIFFUSE, scale=5, constant=0.5 / math.sin(math.rad(40)) })
+   check light.mtSetDistantLight(225, 40)
+   Filter.new('CompositeFX', { operator=OP_IN, mixType='Alpha' })
+   Filter.new('CompositeFX', { operator=OP_ARITHMETIC, mixType='Graphic', k1=1.2, k3=0.4 })
+end
+
+@Test function EmbossCancelsOnFlatGround()
+   local edges = { }
+   for name, cs in COLOUR_SPACES do
+      local scene <close> = obj.new('VectorScene', { pageWidth=60, pageHeight=60 })
+      local root = scene.new('VectorViewport', { width=60, height=60 })
+      local filter = scene.new('VectorFilter', { colourSpace=cs })
+      emboss(filter)
+      check scene.mtAddDef('fx', filter)
+      root.new('VectorRectangle', { x=10, y=10, width=40, height=40, fill='#957152', filter='url(#fx)' })
+      local bmp <close> = obj.new('bitmap', { width=60, height=60, bitsPerPixel=32, bkgd='0,0,0,255' })
+      bmp.acClear()
+      scene.bitmap = bmp
+      check scene.acDraw()
+
+      local p = mGfx.ReadRGBPixel(bmp, 30, 30)
+      assert(near(p.red, 149) and near(p.green, 113) and near(p.blue, 82),
+         f'{name}: flat ground must keep the fill colour (got {p.red},{p.green},{p.blue})')
+      edges[name] = mGfx.ReadRGBPixel(bmp, 30, 11).red
+   end
+
+   assert(edges.srgb > 149 and edges.linear > 149, 'The lit edge must be brighter than the fill')
+   assert(edges.srgb != edges.linear, f'The bevel must depend on the colour space (both {edges.srgb})')
+end

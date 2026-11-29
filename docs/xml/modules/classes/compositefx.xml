@@ -5,7 +5,7 @@
   <info>
     <name>CompositeFX</name>
     <type>class</type>
-    <module>Filters</module>
+    <module>Filter</module>
     <comment>Composite two sources together with a mixing algorithm.</comment>
     <version>1</version>
     <id>a1aa4f67</id>

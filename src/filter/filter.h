@@ -1,4 +1,4 @@
-// Private header for the Filters module.  The module implements VectorFilter, FilterEffect and the effect classes on
+// Private header for the Filter module.  The module implements VectorFilter, FilterEffect and the effect classes on
 // top of the Vector module's private structures (../vector/vector.h, supplied as the precompiled header).
 
 #pragma once

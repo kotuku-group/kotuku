@@ -5,7 +5,7 @@
   <info>
     <name>LightingFX</name>
     <type>class</type>
-    <module>Filters</module>
+    <module>Filter</module>
     <comment>Enables the application of lighting effects.</comment>
     <version>1</version>
     <id>1025452f</id>

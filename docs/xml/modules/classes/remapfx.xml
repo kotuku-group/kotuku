@@ -5,7 +5,7 @@
   <info>
     <name>RemapFX</name>
     <type>class</type>
-    <module>Filters</module>
+    <module>Filter</module>
     <comment>Provides pixel remapping; equivalent to feComponentTransfer in SVG.</comment>
     <version>1</version>
     <id>b227c685</id>

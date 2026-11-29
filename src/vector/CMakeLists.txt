@@ -14,7 +14,7 @@ idl_gen ("${MOD}.tdl" NAME ${MOD}_defs OUTPUT "${INCLUDE_OUTPUT}/modules/vector.
 idl_compile ("${MOD}.tdl" NAME ${MOD}_idl OUTPUT "${CMAKE_CURRENT_SOURCE_DIR}/idl.h"
    DEPENDS ${vector_tdl_dependencies})
 
-# vector_common holds the self-contained code that the Vector and Filters modules both need: the AGG sources, the
+# vector_common holds the self-contained code that the Vector and Filter modules both need: the AGG sources, the
 # colour maps, colour ramp construction, aspect ratio support and the pixel format.  It must not reference Vector
 # module globals.  Linking it as a static archive keeps KOTUKU_STATIC builds free of duplicate symbols, while each
 # modular library carries its own copy.

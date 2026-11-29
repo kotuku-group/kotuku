@@ -5,7 +5,7 @@
   <info>
     <name>OffsetFX</name>
     <type>class</type>
-    <module>Filters</module>
+    <module>Filter</module>
     <comment>A filter effect that offsets the position of an input source.</comment>
     <version>1</version>
     <id>188adbf9</id>

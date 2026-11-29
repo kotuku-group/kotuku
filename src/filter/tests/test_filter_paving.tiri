@@ -1,0 +1,892 @@
+   include 'vector', 'filter'
+   module display as mGfx
+   module vector as mVec
+
+-- Field defaults, setter validation, draw-time rules, COLOUR / HEIGHT / MASK / ID modes, ElementMap / JointMap
+-- bindings, colour-space behaviour, bevel profiles, caching and XML serialisation of PavingFX.
+
+SIZE <const> = 64
+
+function pavingScene(ColourSpace:num, PrimitiveUnits:num, Width:num, Height:num):<obj, obj, obj>
+   local w = Width ?? SIZE
+   local h = Height ?? SIZE
+   local scene = obj.new('VectorScene', { pageWidth=w, pageHeight=h, compliance=VSC_NONE })
+   local root = scene.new('VectorViewport', { width=w, height=h, colourSpace=VCS_SRGB })
+   local filter = scene.new('VectorFilter', {
+      units=VUNIT_USERSPACE, primitiveUnits=PrimitiveUnits ?? VUNIT_USERSPACE,
+      x=0, y=0, width=w, height=h, colourSpace=ColourSpace ?? VCS_SRGB
+   })
+   check scene.mtAddDef('paving', filter)
+   local rect = root.new('VectorRectangle', { width=w, height=h, fill='white', filter='url(#paving)' })
+   return scene, filter, rect
+end
+
+-- Draws over an opaque blue background, which remains wherever the filter is skipped.  The bitmap does not blend, so
+-- transparent filter output replaces the background.
+
+function drawScene(Scene:obj, Width:num, Height:num):obj
+   local w = Width ?? Scene.pageWidth
+   local h = Height ?? Scene.pageHeight
+   local bitmap = obj.new('Bitmap', { width=w, height=h, bitsPerPixel=32,
+      flags=BMF_ALPHA_CHANNEL, bkgd='0,0,255,255', blendMode=BLM_NONE })
+   check bitmap.acClear()
+   Scene.bitmap = bitmap
+   check Scene.acDraw()
+   Scene.bitmap = nil
+   return bitmap
+end
+
+function pixel(Bitmap:obj, X:num, Y:num):table
+   local p = mGfx.ReadRGBPixel(Bitmap, X, Y)
+   return { red=p.red, green=p.green, blue=p.blue, alpha=p.alpha }
+end
+
+function isBackground(P:table):bool
+   return (P.red is 0) and (P.green is 0) and (P.blue is 255) and (P.alpha is 255)
+end
+
+function colour(R:num, G:num, B:num, A:num):struct<FRGB>
+   local c = struct<FRGB>
+   c.red = R
+   c.green = G
+   c.blue = B
+   c.alpha = A ?? 1.0
+   return c
+end
+
+function stop(Offset:num, R:num, G:num, B:num):struct<GradientStop>
+   local s = struct<GradientStop>
+   s.offset = Offset
+   s.rgb.red = R
+   s.rgb.green = G
+   s.rgb.blue = B
+   s.rgb.alpha = 1.0
+   return s
+end
+
+function near(A:num, B:num, Tolerance:num):bool
+   return math.abs(A - B) <= (Tolerance ?? 1)
+end
+
+function signature(Bitmap:obj):str
+   local result = ''
+   for y in {2 to Bitmap.height by 7} do
+      for x in {2 to Bitmap.width by 7} do
+         local p = mGfx.ReadRGBPixel(Bitmap, x, y)
+         result ..= f'{p.red},{p.green},{p.blue},{p.alpha} '
+      end
+   end
+   return result
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Test function FieldsHaveTheDocumentedDefaults()
+   local scene <close>, filter = pavingScene()
+   local fx = filter.new('PavingFX', { })
+
+   assert(fx.seed is 0, 'Seed default')
+   assert(near(fx.elementWidth, 0.25, 1e-6) and near(fx.elementHeight, 0.125, 1e-6), 'Element size defaults')
+   assert((fx.originX is 0) and (fx.originY is 0), 'Origin defaults')
+   assert(near(fx.jointWidth, 0.01, 1e-6) and near(fx.bevelWidth, 0.01, 1e-6) and (fx.cornerRadius is 0) and
+      (fx.edgeSoftness is 0) and (fx.edgeProfile is GEZ_LINEAR), 'Joint, bevel, corner radius and edge defaults')
+   assert((fx.angle is 0) and (fx.rowOffset is 0.5), 'Angle and row offset defaults')
+   assert((fx.elementHeightValue is 1.0) and (fx.jointHeightValue is 0.0), 'Height value defaults')
+   assert((fx.hueVariation is 0) and (fx.chromaVariation is 0) and (fx.lightVariation is 0) and
+      (fx.heightVariation is 0), 'Variation defaults')
+   assert((fx.layout is LAY_RUNNING) and (fx.mode is LMD_COLOUR) and (fx.fillMode is LFM_LOCAL), 'Enum defaults')
+   assert((fx.bevelProfile is GEZ_LINEAR) and (fx.outputMode is FOM_IMAGE) and (fx.resampleMethod is VSM_BILINEAR),
+      'Profile and output defaults')
+   assert((fx.periodX is 0) and (fx.periodY is 0), 'Period defaults')
+   assert((fx.elementMap is nil) and (fx.jointMap is nil), 'Map defaults')
+
+   local ec = fx.elementColour
+   local jc = fx.jointColour
+   local ac = fx.alternateColour
+   assert(near(ec.red * 255, 168, 0.5) and near(ec.green * 255, 155, 0.5) and near(ec.blue * 255, 140, 0.5) and
+      (ec.alpha is 1), 'ElementColour default')
+   assert(near(jc.red * 255, 69, 0.5) and near(jc.green * 255, 65, 0.5) and near(jc.blue * 255, 60, 0.5) and
+      (jc.alpha is 1), 'JointColour default')
+   assert(near(ac.red * 255, 107, 0.5) and near(ac.green * 255, 99, 0.5) and near(ac.blue * 255, 90, 0.5) and
+      (ac.alpha is 1), 'AlternateColour default')
+
+   assert(fx.xmlDef is 'xvg:fePaving', f'Default fields must not be written to XMLDef, got {fx.xmlDef}')
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Test function SettersAcceptLookupsAndRejectInvalidValues()
+   local scene <close>, filter = pavingScene()
+   local fx = filter.new('PavingFX', { })
+
+   fx.layout = 'BasketWeave'
+   assert(fx.layout is LAY_BASKET_WEAVE, 'BasketWeave must be selectable by name')
+   fx.layout = 'Herringbone'
+   assert(fx.layout is LAY_HERRINGBONE, 'Herringbone must be selectable by name')
+   fx.layout = 'Flemish'
+   assert(fx.layout is LAY_FLEMISH, 'Flemish must be selectable by name')
+   fx.layout = 'Hexagon'
+   assert(fx.layout is LAY_HEXAGON, 'Hexagon must be selectable by name')
+   fx.layout = 'Octagon'
+   assert(fx.layout is LAY_OCTAGON, 'Octagon must be selectable by name')
+   fx.layout = 'Ashlar'
+   assert(fx.layout is LAY_ASHLAR, 'Ashlar must be selectable by name')
+   fx.mode = 'Height'
+   assert(fx.mode is LMD_HEIGHT, 'Mode HEIGHT must be selectable by name')
+   fx.mode = 'Mask'
+   assert(fx.mode is LMD_MASK, 'Mode MASK must be selectable by name')
+   fx.mode = 'Id'
+   assert(fx.mode is LMD_ID, 'Mode ID must be selectable by name')
+   fx.fillMode = 'Continuous'
+   assert(fx.fillMode is LFM_CONTINUOUS, 'FillMode CONTINUOUS must be selectable by name')
+   fx.bevelProfile = 'CircleOut'
+   assert(fx.bevelProfile is GEZ_CIRCLE_OUT, 'BevelProfile must be selectable by name')
+   fx.edgeProfile = 'CubicInOut'
+   assert(fx.edgeProfile is GEZ_CUBIC_IN_OUT, 'EdgeProfile must be selectable by name')
+   fx.outputMode = 'Height'
+   assert(fx.outputMode is FOM_HEIGHT, 'OutputMode HEIGHT must be selectable by name')
+   fx.resampleMethod = 'Neighbour'
+   assert(fx.resampleMethod is VSM_NEIGHBOUR, 'ResampleMethod NEIGHBOUR must be selectable by name')
+
+   fx.seed = -5000000000
+   assert(fx.seed is -5000000000, 'Seeds must not be truncated to 32 bits')
+
+   -- Out-of-range finite FRGB components clamp to [0, 1].
+   fx.elementColour = colour(1.5, -0.25, 0.5, 2.0)
+   local clamped = fx.elementColour
+   assert((clamped.red is 1) and (clamped.green is 0) and near(clamped.blue, 0.5, 1e-6) and (clamped.alpha is 1),
+      'FRGB components must clamp to [0, 1]')
+
+   local nan = 0 / 0
+   local inf = 1 / 0
+   local cases = {
+      { 'elementWidth', 0, ERR_OutOfRange }, { 'elementWidth', '-5%', ERR_OutOfRange },
+      { 'elementWidth', nan, ERR_InvalidValue }, { 'elementHeight', -1, ERR_OutOfRange },
+      { 'originX', nan, ERR_InvalidValue }, { 'originY', inf, ERR_InvalidValue },
+      { 'jointWidth', -0.1, ERR_OutOfRange }, { 'jointWidth', nan, ERR_InvalidValue },
+      { 'bevelWidth', -1, ERR_OutOfRange }, { 'bevelWidth', inf, ERR_InvalidValue },
+      { 'cornerRadius', -0.5, ERR_OutOfRange }, { 'cornerRadius', nan, ERR_InvalidValue },
+      { 'cornerRadius', inf, ERR_InvalidValue },
+      { 'edgeSoftness', -0.5, ERR_OutOfRange }, { 'edgeSoftness', nan, ERR_InvalidValue },
+      { 'angle', nan, ERR_InvalidValue }, { 'rowOffset', inf, ERR_InvalidValue },
+      { 'elementHeightValue', nan, ERR_InvalidValue }, { 'jointHeightValue', inf, ERR_InvalidValue },
+      { 'hueVariation', -1, ERR_OutOfRange }, { 'hueVariation', 180.1, ERR_OutOfRange },
+      { 'hueVariation', nan, ERR_InvalidValue },
+      { 'chromaVariation', -0.01, ERR_OutOfRange }, { 'chromaVariation', 0.41, ERR_OutOfRange },
+      { 'lightVariation', -0.01, ERR_OutOfRange }, { 'lightVariation', 1.01, ERR_OutOfRange },
+      { 'heightVariation', -0.01, ERR_OutOfRange }, { 'heightVariation', 100.1, ERR_OutOfRange },
+      { 'layout', LAY_ASHLAR + 1, ERR_OutOfRange }, { 'layout', -1, ERR_OutOfRange },
+      { 'mode', 4, ERR_OutOfRange }, { 'fillMode', 2, ERR_OutOfRange },
+      { 'bevelProfile', 10, ERR_OutOfRange }, { 'edgeProfile', 10, ERR_OutOfRange },
+      { 'outputMode', FOM_NATIVE, ERR_OutOfRange },
+      { 'resampleMethod', VSM_AUTO, ERR_OutOfRange }, { 'resampleMethod', VSM_BICUBIC, ERR_OutOfRange },
+      { 'periodX', -1, ERR_OutOfRange }, { 'periodY', 1048577, ERR_OutOfRange },
+      { 'colourMap', 'cmap:unknown', ERR_NotFound }
+   }
+
+   for _, entry in cases do
+      local field, value, expected = entry[0], entry[1], entry[2]
+      local before = fx.get(field)
+      local error = fx.set(field, value)
+      assert(error is expected, f'{field} = {value} returned {mSys.GetErrorMsg(error)}')
+      assert(fx.get(field) is before, f'A rejected {field} must keep its previous value')
+   end
+
+   -- Non-finite FRGB colour must be rejected without modifying the stored value.
+   try
+      fx.jointColour = colour(nan, 0.5, 0.5, 1.0)
+      raise 'Non-finite FRGB colour must be rejected'
+   except e when ERR_InvalidValue
+   end
+
+   try
+      fx.stops = array<struct<GradientStop>> { stop(0, 1, 0, 0) }
+      raise 'A single stop must be rejected'
+   except e when ERR_InvalidValue
+   end
+
+   -- Boundary values are accepted.
+   for _, entry in { { 'jointWidth', 0 }, { 'bevelWidth', 0 }, { 'hueVariation', 180 }, { 'chromaVariation', 0.4 },
+         { 'lightVariation', 1 }, { 'heightVariation', 100 }, { 'periodX', 1048576 }, { 'elementWidth', '0.5%' } } do
+      assert(fx.set(entry[0], entry[1]) is ERR_Okay, f'{entry[0]} = {entry[1]} must be accepted')
+   end
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Test function InvalidCombinationsFailAtDrawTime()
+   local scene <close>, filter = pavingScene()
+   local fx = filter.new('PavingFX', {
+      layout=LAY_BASKET_WEAVE, elementWidth=20, elementHeight=15, jointWidth=2
+   })
+
+   local repairs = {
+      -- Non-integer W/H for BASKET_WEAVE
+      { function() end, function() fx.elementHeight = 10 end },
+      -- Non-integer W/H for HERRINGBONE
+      { function() fx.{ layout=LAY_HERRINGBONE, elementWidth=15, elementHeight=10 } end,
+        function() fx.elementWidth = 20 end },
+      -- Rotated periodic
+      { function() fx.{ layout=LAY_STACK, elementWidth=16, elementHeight=16, periodX=2, angle=30 } end,
+        function() fx.angle = 360 end },
+      -- Incompatible RUNNING PeriodY * RowOffset
+      { function() fx.{ layout=LAY_RUNNING, angle=0, rowOffset=0.5, periodX=0, periodY=3 } end,
+        function() fx.periodY = 2 end },
+      -- Odd periodic CHECKER
+      { function() fx.{ layout=LAY_CHECKER, periodX=3, periodY=0 } end,
+        function() fx.periodX = 2 end },
+      -- Odd periodic BASKET_WEAVE
+      { function() fx.{ layout=LAY_BASKET_WEAVE, elementWidth=16, elementHeight=8, periodX=0, periodY=3 } end,
+        function() fx.periodY = 2 end }
+   }
+
+   for index, repair in repairs do
+      repair[0]()
+      local rejected <close> = drawScene(scene)
+      assert(isBackground(pixel(rejected, 20, 20)), f'Invalid combination {index} must not draw')
+      repair[1]()
+      local repaired <close> = drawScene(scene)
+      assert(not isBackground(pixel(repaired, 20, 20)), f'Repaired combination {index} must draw')
+   end
+
+   -- Mode COLOUR combined with OutputMode HEIGHT must fail even when consumed by a scalar reader.
+   local hscene <close>, hfilter = pavingScene()
+   local paving = hfilter.new('PavingFX', { mode=LMD_COLOUR, outputMode=FOM_HEIGHT, elementWidth=16, elementHeight=16 })
+   local red = hfilter.new('FloodFX', { colour='1,0,0,1' })
+   local blue = hfilter.new('FloodFX', { colour='0,0,1,1' })
+   hfilter.new('CompositeFX', { input=red, mix=blue, operator=OP_OVER, amountMask=paving })
+
+   local bad <close> = drawScene(hscene)
+   assert(isBackground(pixel(bad, 20, 20)), 'Mode COLOUR with OutputMode HEIGHT must fail at draw time')
+
+   paving.mode = LMD_HEIGHT
+   local good <close> = drawScene(hscene)
+   assert(not isBackground(pixel(good, 20, 20)), 'Switching to Mode HEIGHT must repair the draw')
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Test function DeterministicOutputAndClippedPartialRedraw()
+   local full_scene <close>, full_filter = pavingScene()
+   full_filter.new('PavingFX', {
+      layout=LAY_HERRINGBONE, elementWidth=16, elementHeight=8, jointWidth=2, angle=25, seed=99,
+      hueVariation=20, chromaVariation=0.05, lightVariation=0.1
+   })
+   local first <close> = drawScene(full_scene)
+   local second <close> = drawScene(full_scene)
+   assert(mSys.GenCRC32(0, first.data, first.size) is mSys.GenCRC32(0, second.data, second.size),
+      'Repeated draws must be byte-identical')
+
+   -- Render a smaller clipped page and compare every overlapping pixel against the full render.
+   local clip_w <const> = 37
+   local clip_h <const> = 29
+   local part_scene <close> = obj.new('VectorScene', { pageWidth=clip_w, pageHeight=clip_h, compliance=VSC_NONE })
+   local root = part_scene.new('VectorViewport', { width=clip_w, height=clip_h, colourSpace=VCS_SRGB })
+   local part_filter = part_scene.new('VectorFilter', {
+      units=VUNIT_USERSPACE, primitiveUnits=VUNIT_USERSPACE, x=0, y=0, width=SIZE, height=SIZE, colourSpace=VCS_SRGB
+   })
+   check part_scene.mtAddDef('paving', part_filter)
+   root.new('VectorRectangle', { width=SIZE, height=SIZE, fill='white', filter='url(#paving)' })
+   part_filter.new('PavingFX', {
+      layout=LAY_HERRINGBONE, elementWidth=16, elementHeight=8, jointWidth=2, angle=25, seed=99,
+      hueVariation=20, chromaVariation=0.05, lightVariation=0.1
+   })
+   local partial <close> = drawScene(part_scene, clip_w, clip_h)
+
+   for y in {0 to clip_h} do
+      for x in {0 to clip_w} do
+         local a = pixel(first, x, y)
+         local b = pixel(partial, x, y)
+         assert((a.red is b.red) and (a.green is b.green) and (a.blue is b.blue) and (a.alpha is b.alpha),
+            f'Clipped redraw diverged at {x},{y}')
+      end
+   end
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Test function ImageCacheRefreshesAfterEveryFieldChange()
+   local scene <close>, filter = pavingScene()
+   local fx = filter.new('PavingFX', {
+      layout=LAY_RUNNING, elementWidth=16, elementHeight=8, jointWidth=2, bevelWidth=2,
+      hueVariation=15, lightVariation=0.1, seed=5
+   })
+   local first <close> = drawScene(scene)
+   local previous = signature(first)
+   local again <close> = drawScene(scene)
+   assert(signature(again) is previous, 'An unchanged effect must redraw identically')
+
+   local changes = {
+      { 'seed', 17 },
+      { 'elementWidth', 20 },
+      { 'elementHeight', 10 },
+      { 'originX', 4 },
+      { 'originY', 3 },
+      { 'jointWidth', 4 },
+      { 'edgeSoftness', 3 },
+      { 'edgeProfile', GEZ_IN_OUT },
+      { 'angle', 18 },
+      { 'rowOffset', 0.25 },
+      { 'hueVariation', 60 },
+      { 'chromaVariation', 0.1 },
+      { 'lightVariation', 0.25 },
+      { 'elementColour', colour(0.8, 0.3, 0.2, 1) },
+      { 'jointColour', colour(0.1, 0.1, 0.2, 1) },
+      { 'layout', LAY_CHECKER },
+      { 'alternateColour', colour(0.2, 0.7, 0.3, 1) },
+      { 'angle', 0 },
+      { 'periodX', 2 },
+      { 'periodY', 2 },
+      { 'mode', LMD_HEIGHT },
+      { 'bevelWidth', 4 },
+      { 'bevelProfile', GEZ_CIRCLE_OUT },
+      { 'elementHeightValue', 0.8 },
+      { 'jointHeightValue', 0.2 },
+      { 'heightVariation', 0.3 },
+      { 'colourMap', 'cmap:viridis' },
+      { 'stops', array<struct<GradientStop>> { stop(0, 0, 0, 1), stop(1, 1, 1, 0) } }
+   }
+
+   for _, change in changes do
+      if change[0] is 'stops' then
+         fx.stops = change[1]
+      elseif (change[0] is 'elementColour') or (change[0] is 'jointColour') or (change[0] is 'alternateColour') then
+         fx[change[0]] = change[1]
+      else
+         check fx.set(change[0], change[1])
+      end
+      local bitmap <close> = drawScene(scene)
+      local current = signature(bitmap)
+      assert(current != previous, f'Changing {change[0]} must refresh the cached image')
+      previous = current
+   end
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Test function ElementMapLocalContinuousAndJointMap()
+   -- Build a two-half upstream texture in [0, 16) x [0, 16): left half red, right half green.
+   local scene <close>, filter = pavingScene()
+   local left_red = filter.new('FloodFX', { x=0, y=0, width=8, height=16, colour='1,0,0,1' })
+   local right_green = filter.new('FloodFX', { x=8, y=0, width=8, height=16, colour='0,1,0,1' })
+   local tex = filter.new('CompositeFX', {
+      x=0, y=0, width=16, height=16, input=left_red, mix=right_green, operator=OP_OVER
+   })
+   local joint_tex = filter.new('FloodFX', { colour='0,1,1,1' })
+
+   -- BASKET_WEAVE with W=32, H=16 (k=2): macro-cell (0,0) in [0,32)x[0,32) is horizontal (u along X),
+   -- macro-cell (1,0) in [32,64)x[0,32) is vertical (u along Y).
+   local fx = filter.new('PavingFX', {
+      layout=LAY_BASKET_WEAVE, elementWidth=32, elementHeight=16, jointWidth=4,
+      elementMap=tex, jointMap=joint_tex, fillMode=LFM_LOCAL, resampleMethod=VSM_NEIGHBOUR
+   })
+
+   local local_bmp <close> = drawScene(scene)
+   -- Horizontal brick in (0,0): u=0.25 at x=8,y=8 -> red; u=0.75 at x=24,y=8 -> green.
+   local h_left = pixel(local_bmp, 8, 8)
+   local h_right = pixel(local_bmp, 24, 8)
+   assert((h_left.red > 240) and (h_left.green < 15),
+      f'Horizontal brick left half must be red, got {h_left.red},{h_left.green}')
+   assert((h_right.green > 240) and (h_right.red < 15),
+      f'Horizontal brick right half must be green, got {h_right.red},{h_right.green}')
+
+   -- Vertical brick in (1,0): u runs along Y! At x=40, y=8 -> u=0.25 (red); at x=40, y=24 -> u=0.75 (green).
+   local v_top = pixel(local_bmp, 40, 8)
+   local v_bot = pixel(local_bmp, 40, 24)
+   assert((v_top.red > 240) and (v_top.green < 15),
+      f'Vertical brick top half must be red, got {v_top.red},{v_top.green}')
+   assert((v_bot.green > 240) and (v_bot.red < 15),
+      f'Vertical brick bottom half must be green, got {v_bot.red},{v_bot.green}')
+
+   -- Joint between bricks (y=0 is within half-joint 2 of edge y=0): must come from joint_tex (cyan).
+   local jt = pixel(local_bmp, 16, 0)
+   assert((jt.red < 15) and (jt.green > 240) and (jt.blue > 240),
+      f'Joint must use JointMap cyan, got {jt.red},{jt.green},{jt.blue}')
+
+   -- Switch to BILINEAR on the seam u=0.5 (x=16 -> sx=7.5, right between red pixel 7 and green pixel 8):
+   -- With elementWidth=32, x=15 has px=15.5, u=15.5/32 -> sx=7.25, so bilinear mixes red and green!
+   fx.resampleMethod = VSM_BILINEAR
+   local bilin_bmp <close> = drawScene(scene)
+   local seam = pixel(bilin_bmp, 15, 8)
+   assert((seam.red > 30) and (seam.green > 30),
+      f'Bilinear ElementMap must blend across texel boundary, got {seam.red},{seam.green}')
+
+   -- Upstream change must be reflected immediately without touching PavingFX.
+   joint_tex.colour = colour(1, 0, 1, 1)
+   local updated <close> = drawScene(scene)
+   local jt2 = pixel(updated, 16, 0)
+   assert((jt2.red > 240) and (jt2.green < 15) and (jt2.blue > 240),
+      f'Upstream JointMap edit must invalidate output, got {jt2.red},{jt2.green},{jt2.blue}')
+
+   -- CONTINUOUS fillMode samples tex directly at output (x, y): inside [0,8) red, [8,16) green, >=16 transparent.
+   fx.fillMode = LFM_CONTINUOUS
+   local cont_bmp <close> = drawScene(scene)
+   local c_in = pixel(cont_bmp, 4, 8)
+   local c_right = pixel(cont_bmp, 12, 8)
+   local c_out = pixel(cont_bmp, 24, 8)
+   assert((c_in.red > 240) and (c_in.green < 15), 'Continuous mode inside left half must be red')
+   assert((c_right.green > 240) and (c_right.red < 15), 'Continuous mode inside right half must be green')
+   assert(c_out.alpha is 0, f'Continuous mode outside producer subregion must be transparent, got alpha {c_out.alpha}')
+
+   -- Unbinding ElementMap and JointMap restores solid colours.
+   fx.elementMap = nil
+   fx.jointMap = nil
+   assert((fx.elementMap is nil) and (fx.jointMap is nil), 'Unbinding maps must clear references')
+   local solid_bmp <close> = drawScene(scene)
+   local s_el = pixel(solid_bmp, 8, 8)
+   assert(near(s_el.red, 168, 1) and near(s_el.green, 155, 1) and near(s_el.blue, 140, 1),
+      'Unbinding ElementMap must restore ElementColour')
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Test function ScalarModesFeedLightingBlurAndCompositeMask()
+   -- HEIGHT + FOM_HEIGHT -> BlurFX (FOM_HEIGHT) -> LightingFX.
+   local scene <close>, filter = pavingScene()
+   local paving = filter.new('PavingFX', {
+      layout=LAY_RUNNING, elementWidth=32, elementHeight=16, jointWidth=4, bevelWidth=4,
+      mode=LMD_HEIGHT, outputMode=FOM_HEIGHT, heightVariation=0.2, seed=11
+   })
+   local blur = filter.new('BlurFX', { input=paving, sx=1, sy=1, outputMode=FOM_HEIGHT })
+   local light = filter.new('LightingFX', { input=blur, type=LT_COMBINED, specularConstant=0, scale=14, features=0 })
+   check light.mtSetDistantLight(225, 45)
+   local lit <close> = drawScene(scene)
+   assert(not isBackground(pixel(lit, 16, 8)), 'Lit blurred paving height must render')
+   -- Bevel slopes facing vs opposing the light must produce different shading.
+   local slope_a = pixel(lit, 3, 8)
+   local slope_b = pixel(lit, 28, 8)
+   assert(slope_a.red != slope_b.red, f'Opposing bevels must shade differently ({slope_a.red} vs {slope_b.red})')
+
+   -- MASK + FOM_HEIGHT -> CompositeFX.AmountMask.
+   local mscene <close>, mfilter = pavingScene()
+   local mask = mfilter.new('PavingFX', {
+      layout=LAY_STACK, elementWidth=32, elementHeight=32, jointWidth=4,
+      mode=LMD_MASK, outputMode=FOM_HEIGHT
+   })
+   local red = mfilter.new('FloodFX', { colour='1,0,0,1' })
+   local blue = mfilter.new('FloodFX', { colour='0,0,1,1' })
+   mfilter.new('CompositeFX', { input=red, mix=blue, operator=OP_OVER, amountMask=mask })
+   local masked <close> = drawScene(mscene)
+   local inside = pixel(masked, 16, 16)
+   local joint = pixel(masked, 0, 16)
+   assert((inside.red > 250) and (inside.blue < 5),
+      f'Mask inside element must pick input red, got {inside.red},{inside.blue}')
+   assert((joint.blue > 250) and (joint.red < 5), f'Mask inside joint must pick mix blue, got {joint.red},{joint.blue}')
+
+   -- ID mode: constant per element, distinct across neighbours, zero in joints.
+   local iscene <close>, ifilter = pavingScene()
+   local idfx = ifilter.new('PavingFX', {
+      layout=LAY_STACK, elementWidth=32, elementHeight=32, jointWidth=4, mode=LMD_ID, seed=42
+   })
+   local id_bmp <close> = drawScene(iscene)
+   local a1 = pixel(id_bmp, 10, 10)
+   local a2 = pixel(id_bmp, 20, 20)
+   local b1 = pixel(id_bmp, 48, 16)
+   local j1 = pixel(id_bmp, 0, 16)
+   assert((a1.red is a2.red) and (a1.red is a1.green) and (a1.alpha is 255), 'ID must be constant within an element')
+   assert(a1.red != b1.red, 'Neighbouring elements must have distinct IDs')
+   assert((j1.red is 0) and (j1.green is 0) and (j1.blue is 0) and (j1.alpha is 255), 'ID must be zero in joints')
+
+   -- ColourMap and Stops colourise scalar IMAGE output.
+   idfx.colourMap = 'cmap:viridis'
+   local cmap_bmp <close> = drawScene(iscene)
+   local cp = pixel(cmap_bmp, 0, 16)
+   assert((cp.blue > cp.green) and (cp.alpha is 255), 'Zero ID through viridis must map to dark violet')
+   idfx.colourMap = ''
+   local grey_bmp <close> = drawScene(iscene)
+   local gp = pixel(grey_bmp, 0, 16)
+   assert((gp.red is 0) and (gp.green is 0) and (gp.blue is 0), 'Clearing colourMap must restore greyscale')
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Test function ColourSpacesAndBoundingBoxUnits()
+   -- Solid unblended element colours must produce matching sRGB output in both SRGB and LINEAR_RGB filters,
+   -- whereas scalar greyscale 0.5 encodes brighter in LINEAR_RGB (~188) than in SRGB (128).
+   local s_scene <close>, s_filter = pavingScene(VCS_SRGB)
+   local s_fx = s_filter.new('PavingFX', {
+      layout=LAY_STACK, elementWidth=32, elementHeight=32, jointWidth=0,
+      elementColour=colour(0.5, 0.25, 0.75, 1)
+   })
+   local l_scene <close>, l_filter = pavingScene(VCS_LINEAR_RGB)
+   local l_fx = l_filter.new('PavingFX', {
+      layout=LAY_STACK, elementWidth=32, elementHeight=32, jointWidth=0,
+      elementColour=colour(0.5, 0.25, 0.75, 1)
+   })
+
+   local s_col <close> = drawScene(s_scene)
+   local l_col <close> = drawScene(l_scene)
+   local ps = pixel(s_col, 16, 16)
+   local pl = pixel(l_col, 16, 16)
+   assert(near(ps.red, pl.red, 1) and near(ps.green, pl.green, 1) and near(ps.blue, pl.blue, 1),
+      f'Solid colours must match across spaces (sRGB={ps.red},{ps.green},{ps.blue} lin={pl.red},{pl.green},{pl.blue})')
+
+   -- Scalar HEIGHT = 0.5 in IMAGE mode: sRGB writes ~128, linearRGB encodes 0.5 to ~188.
+   s_fx.{ mode=LMD_HEIGHT, elementHeightValue=0.5, bevelWidth=0 }
+   l_fx.{ mode=LMD_HEIGHT, elementHeightValue=0.5, bevelWidth=0 }
+   local s_h <close> = drawScene(s_scene)
+   local l_h <close> = drawScene(l_scene)
+   assert(near(pixel(s_h, 16, 16).red, 128, 1), f'sRGB scalar 0.5 expected ~128, got {pixel(s_h, 16, 16).red}')
+   assert(near(pixel(l_h, 16, 16).red, 188, 2), f'Linear scalar 0.5 expected ~188, got {pixel(l_h, 16, 16).red}')
+
+   -- Anti-aliased joint boundary (cov = 0.5 between white element and black joint) blends brighter in LINEAR_RGB.
+   -- ElementWidth=32, JointWidth=1 -> half-joint=0.5 -> pixel x=0 has px=0.5 -> dx-j=0 -> cov=0.5!
+   s_fx.{ mode=LMD_COLOUR, jointWidth=1, elementColour=colour(1, 1, 1, 1), jointColour=colour(0, 0, 0, 1) }
+   l_fx.{ mode=LMD_COLOUR, jointWidth=1, elementColour=colour(1, 1, 1, 1), jointColour=colour(0, 0, 0, 1) }
+   local s_aa <close> = drawScene(s_scene)
+   local l_aa <close> = drawScene(l_scene)
+   local aa_s = pixel(s_aa, 0, 16).red
+   local aa_l = pixel(l_aa, 0, 16).red
+   assert(near(aa_s, 128, 2) and near(aa_l, 188, 2),
+      f'Half-coverage edge must blend to ~128 in sRGB ({aa_s}) and ~188 in linearRGB ({aa_l})')
+
+   -- BOUNDING_BOX vs USERSPACE on a non-square 96x48 rectangle with default 25% / 12.5% HERRINGBONE.
+   -- In BOUNDING_BOX, domain is 1x1 so 25% / 12.5% = 2 exactly (valid).
+   -- In USERSPACE, domain is 96x48 so 25% of 96 = 24, 12.5% of 48 = 6 -> ratio 4 (also integer!), so pick 96x64:
+   -- 25% of 96 = 24, 12.5% of 64 = 8 -> ratio 3 (integer!). Pick 96x50: 24 / 6.25 = 3.84 (non-integer!).
+   local bb_scene <close>, bb_filter = pavingScene(VCS_SRGB, VUNIT_BOUNDING_BOX, 96, 50)
+   bb_filter.new('PavingFX', { layout=LAY_HERRINGBONE })
+   local bb_bmp <close> = drawScene(bb_scene, 96, 50)
+   assert(not isBackground(pixel(bb_bmp, 48, 25)), 'Default HERRINGBONE must draw in BOUNDING_BOX on non-square client')
+
+   local us_scene <close>, us_filter = pavingScene(VCS_SRGB, VUNIT_USERSPACE, 96, 50)
+   us_filter.new('PavingFX', { layout=LAY_HERRINGBONE })
+   local us_bmp <close> = drawScene(us_scene, 96, 50)
+   assert(isBackground(pixel(us_bmp, 48, 25)), 'Non-integer ratio HERRINGBONE must fail in USERSPACE on 96x50')
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Test function ZeroJointWidthHasNoMortarHaloAndBevelProfilesDiffer()
+   -- Red and blue rotated CHECKER with bright green JointColour and JointWidth=0: green must stay 0 everywhere.
+   local scene <close>, filter = pavingScene()
+   filter.new('PavingFX', {
+      layout=LAY_CHECKER, elementWidth=16, elementHeight=16, jointWidth=0, angle=30,
+      elementColour=colour(1, 0, 0, 1), alternateColour=colour(0, 0, 1, 1), jointColour=colour(0, 1, 0, 1)
+   })
+   local bmp <close> = drawScene(scene)
+   for y in {0 to SIZE} do
+      for x in {0 to SIZE} do
+         local p = pixel(bmp, x, y)
+         assert(p.green is 0, f'Mortar halo leaked green={p.green} at {x},{y} with JointWidth=0')
+      end
+   end
+
+   -- Compare BevelProfile at the midpoint of a 16-pixel bevel (jointWidth=0, bevelWidth=16, element=64x64).
+   -- Pixel x=7 has px=7.5 -> s=7.5 -> t=7.5/16=0.46875.
+   local bscene <close>, bfilter = pavingScene()
+   local bfx = bfilter.new('PavingFX', {
+      layout=LAY_STACK, elementWidth=64, elementHeight=64, jointWidth=0, bevelWidth=16, mode=LMD_HEIGHT
+   })
+
+   bfx.bevelProfile = GEZ_CIRCLE_IN
+   local in_bmp <close> = drawScene(bscene)
+   local h_in = pixel(in_bmp, 7, 32).red
+
+   bfx.bevelProfile = GEZ_LINEAR
+   local lin_bmp <close> = drawScene(bscene)
+   local h_lin = pixel(lin_bmp, 7, 32).red
+
+   bfx.bevelProfile = GEZ_CIRCLE_OUT
+   local out_bmp <close> = drawScene(bscene)
+   local h_out = pixel(out_bmp, 7, 32).red
+
+   assert((h_in < h_lin) and (h_lin < h_out),
+      f'Bevel profiles must satisfy CIRCLE_IN ({h_in}) < LINEAR ({h_lin}) < CIRCLE_OUT ({h_out})')
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Test function CornerRadiusRoundsElementsBevelsAndInvalidatesCache()
+   local scene <close>, filter = pavingScene()
+   local fx = filter.new('PavingFX', {
+      layout=LAY_STACK, elementWidth=64, elementHeight=64, jointWidth=0, bevelWidth=8,
+      elementColour=colour(1, 0, 0, 1), jointColour=colour(0, 1, 0, 1)
+   })
+
+   local sharp <close> = drawScene(scene)
+   assert(pixel(sharp, 1, 1).red is 255 and pixel(sharp, 1, 1).green is 0, 'Sharp corner must be element colour')
+
+   -- Setting CornerRadius must invalidate the RGBA8 cache and round the corners into JointColour pockets while
+   -- keeping straight touching edges free of mortar.
+   fx.cornerRadius = 16
+   local rounded <close> = drawScene(scene)
+   local corner = pixel(rounded, 1, 1)
+   assert((corner.red is 0) and (corner.green is 255),
+      f'Corner pocket inside radius=16 must show joint colour, got {corner.red},{corner.green},{corner.blue}')
+   local edge = pixel(rounded, 32, 0)
+   assert((edge.red is 255) and (edge.green is 0),
+      f'Straight edge with JointWidth=0 must have no mortar halo, got {edge.red},{edge.green},{edge.blue}')
+   local centre = pixel(rounded, 32, 32)
+   assert((centre.red is 255) and (centre.green is 0), 'Element interior must remain element colour')
+
+   -- In HEIGHT mode, corner pockets sit at JointHeightValue while the arc curves the bevel inward.
+   fx.mode = LMD_HEIGHT
+   local height_bmp <close> = drawScene(scene)
+   assert(pixel(height_bmp, 1, 1).red is 0, 'Corner pocket height must equal JointHeightValue')
+   assert(pixel(height_bmp, 32, 32).red is 255, 'Element centre height must equal ElementHeightValue')
+   -- Point (6, 6) has dist to arc centre (16, 16) = hypot(10, 10) = 14.142 < 16 -> s = 1.858 -> inside bevel.
+   local bevel_h = pixel(height_bmp, 6, 6).red
+   assert((bevel_h > 20) and (bevel_h < 200), f'Bevel along rounded arc must interpolate smoothly, got {bevel_h}')
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+-- EdgeSoftness widens the one pixel element edge into a linear fringe of the given width, centred on the edge, in
+-- both COLOUR and MASK modes.  Elements are 32 wide with a 2 unit joint, so the left edge of the element starting at
+-- x = 0 lies at x = 1.
+
+@Test function EdgeSoftnessBlendsElementsIntoJoints()
+   local scene <close>, filter = pavingScene()
+   local fx = filter.new('PavingFX', {
+      layout=LAY_STACK, elementWidth=32, elementHeight=64, jointWidth=2, bevelWidth=4,
+      elementColour=colour(1, 0, 0, 1), jointColour=colour(0, 1, 0, 1)
+   })
+
+   local hard <close> = drawScene(scene)
+   assert(pixel(hard, 4, 32).red is 255 and pixel(hard, 4, 32).green is 0,
+      'Without EdgeSoftness, a pixel 3 units inside the edge must be pure element colour')
+
+   -- An 8 unit fringe spans x = -3 to 5.  Pixel 4 (centre 4.5) has element coverage 7.5 / 8, and pixel 1 (centre 1.5)
+   -- sees 4.5 / 8 of its own element plus 1.5 / 8 of the element across the joint.
+
+   fx.edgeSoftness = 8
+   local soft <close> = drawScene(scene)
+   local inner = pixel(soft, 4, 32)
+   assert(near(inner.red, 255 * 7.5 / 8, 2) and near(inner.green, 255 * 0.5 / 8, 2),
+      f'Pixel 4 must blend 15/16 element colour, got {inner.red},{inner.green},{inner.blue}')
+   local edge = pixel(soft, 1, 32)
+   assert(near(edge.red, 255 * 0.75, 2) and near(edge.green, 255 * 0.25, 2),
+      f'Pixel 1 must blend 3/4 element colour, got {edge.red},{edge.green},{edge.blue}')
+   local centre = pixel(soft, 16, 32)
+   assert((centre.red is 255) and (centre.green is 0), 'The element interior must remain pure element colour')
+
+   fx.mode = LMD_MASK
+   local mask <close> = drawScene(scene)
+   assert(near(pixel(mask, 4, 32).red, 255 * 7.5 / 8, 2), f'MASK coverage was {pixel(mask, 4, 32).red}')
+   assert(pixel(mask, 16, 32).red is 255, 'MASK interior coverage must be 1')
+
+   -- EdgeProfile shapes the ramp.  IN_OUT maps pixel 4's coverage of 15/16 to 0.98877, and pixel 1's combined
+   -- coverage of 3/4 to 0.84375.  Both neighbours are red, so pixel 1 is 0.84375 red in COLOUR mode.
+
+   fx.edgeProfile = GEZ_IN_OUT
+   local shaped_mask <close> = drawScene(scene)
+   assert(near(pixel(shaped_mask, 4, 32).red, 255 * 0.98877, 2) and
+      near(pixel(shaped_mask, 1, 32).red, 255 * 0.84375, 2),
+      f'Shaped MASK coverage was {pixel(shaped_mask, 4, 32).red} and {pixel(shaped_mask, 1, 32).red}')
+   assert(pixel(shaped_mask, 16, 32).red is 255, 'Shaped MASK interior coverage must be 1')
+
+   fx.mode = LMD_COLOUR
+   local shaped <close> = drawScene(scene)
+   local shaped_edge = pixel(shaped, 1, 32)
+   assert(near(shaped_edge.red, 255 * 0.84375, 2) and near(shaped_edge.green, 255 * 0.15625, 2),
+      f'Pixel 1 must blend 0.84375 element colour, got {shaped_edge.red},{shaped_edge.green},{shaped_edge.blue}')
+
+   -- HEIGHT mode does not use the coverage footprint.
+
+   fx.mode = LMD_HEIGHT
+   local soft_height <close> = drawScene(scene)
+   fx.{ edgeSoftness=0, edgeProfile=GEZ_LINEAR }
+   local hard_height <close> = drawScene(scene)
+   assert(signature(soft_height) is signature(hard_height), 'EdgeSoftness and EdgeProfile must not alter HEIGHT')
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Test function XMLDefAndEffectXMLSerialiseNonDefaultFieldsAndMaps()
+   local scene <close>, filter = pavingScene()
+   local elem_tex = filter.new('FloodFX', { colour='1,0,0,1' })
+   local joint_tex = filter.new('FloodFX', { colour='0,1,0,1' })
+   local fx = filter.new('PavingFX', {
+      layout='Herringbone', mode='Height', seed=-12, elementWidth=20, elementHeight=10, originX=2, originY=0,
+      jointWidth=2, bevelWidth=4, cornerRadius=3, edgeSoftness=1.5, bevelProfile='CircleOut',
+      edgeProfile='CubicIn', angle=15,
+      rowOffset=0.25,
+      elementHeightValue=2, jointHeightValue=-0.5, hueVariation=10, chromaVariation=0.05,
+      lightVariation=0.1, heightVariation=0.2,
+      elementColour=colour(1, 0, 0, 1), jointColour=colour(0, 1, 0, 1), alternateColour=colour(0, 0, 1, 1),
+      fillMode='Continuous', resampleMethod='Neighbour', periodX=4, periodY=4,
+      outputMode='Height', elementMap=elem_tex, jointMap=joint_tex, x=1, width=50
+   })
+
+   local expected = 'xvg:fePaving layout="herringbone" mode="height" seed="-12" elementSize="20 10" origin="2 0" ' ..
+      'jointWidth="2" bevelWidth="4" cornerRadius="3" edgeSoftness="1.5" bevelProfile="circleOut" ' ..
+      'edgeProfile="cubicIn" angle="15" ' ..
+      'rowOffset="0.25" ' ..
+      'elementHeight="2" jointHeight="-0.5" hueVariation="10" chromaVariation="0.05" lightVariation="0.1" ' ..
+      'heightVariation="0.2" elementColor="rgb(255 0 0)" jointColor="rgb(0 255 0)" alternateColor="rgb(0 0 255)" ' ..
+      'fillMode="continuous" resampleMethod="neighbour" period="4" xvg:outputMode="height" x="1" width="50"'
+   assert(fx.xmlDef is expected, f'XMLDef was: {fx.xmlDef}')
+
+   local effect_xml = filter.effectXML
+   assert(effect_xml.find('result="effect0"') and effect_xml.find('result="effect1"'),
+      f'EffectXML must name upstream results: {effect_xml}')
+   assert(effect_xml.find('elementMap="effect0"') and effect_xml.find('jointMap="effect1"'),
+      f'EffectXML must bind elementMap and jointMap: {effect_xml}')
+
+   fx.{ elementHeight=20, periodY=0, colourMap='cmap:viridis' }
+   assert(fx.xmlDef.find('elementSize="20" ') and fx.xmlDef.find('period="4 0"') and
+      fx.xmlDef.find('colormap="cmap:viridis"'), f'XMLDef was: {fx.xmlDef}')
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Test function ParameterMapsModulatePerElementAndMatchConstants()
+   -- Constant-map equivalence in COLOUR mode (JointWidth %, Hue/Chroma/Light variation) and HEIGHT mode
+   -- (JointWidth, BevelWidth, ElementHeightValue, JointHeightValue, HeightVariation).
+   for _, layout in { LAY_RUNNING, LAY_HEXAGON, LAY_OCTAGON } do
+      local const_scene <close>, const_filter = pavingScene()
+      const_filter.new('PavingFX', {
+         layout=layout, seed=13, elementWidth=16, elementHeight=16, jointWidth='4%', cornerRadius=1.5,
+         hueVariation=18, chromaVariation=0.06, lightVariation=0.12
+      })
+      local expected <close> = drawScene(const_scene)
+
+      local map_scene <close>, map_filter = pavingScene()
+      local mask = map_filter.new('FloodFX', { colour='1,1,1,1' })
+      local fx = map_filter.new('PavingFX', {
+         layout=layout, seed=13, elementWidth=16, elementHeight=16, jointWidth='1%', cornerRadius=1.5,
+         hueVariation=0, chromaVariation=0, lightVariation=0
+      })
+      check fx.acSetKey('JointWidth', f'#{mask.id} 1% 4%')
+      check fx.acSetKey('HueVariation', f'#{mask.id} 0 18')
+      check fx.acSetKey('ChromaVariation', f'#{mask.id} 0 0.06')
+      check fx.acSetKey('LightVariation', f'#{mask.id} 0 0.12')
+      local mapped <close> = drawScene(map_scene)
+      assert(mSys.GenCRC32(0, mapped.data, mapped.size) is mSys.GenCRC32(0, expected.data, expected.size),
+         f'Constant-mapped COLOUR PavingFX (layout {layout}) must match constant fields byte-for-byte')
+   end
+
+   -- Constant-map equivalence in HEIGHT mode.
+   local hconst_scene <close>, hconst_filter = pavingScene()
+   hconst_filter.new('PavingFX', {
+      layout=LAY_RUNNING, mode=LMD_HEIGHT, seed=21, elementWidth=16, elementHeight=8,
+      jointWidth=2, bevelWidth=3, elementHeightValue=0.85, jointHeightValue=0.15, heightVariation=0.1
+   })
+   local hexpected <close> = drawScene(hconst_scene)
+
+   local hmap_scene <close>, hmap_filter = pavingScene()
+   local hmask = hmap_filter.new('FloodFX', { colour='1,1,1,1' })
+   local hfx = hmap_filter.new('PavingFX', {
+      layout=LAY_RUNNING, mode=LMD_HEIGHT, seed=21, elementWidth=16, elementHeight=8,
+      jointWidth=1, bevelWidth=1, elementHeightValue=1.0, jointHeightValue=0.0, heightVariation=0.0
+   })
+   check hfx.acSetKey('JointWidth', f'#{hmask.id} 0.5 2')
+   check hfx.acSetKey('BevelWidth', f'#{hmask.id} 0.5 3')
+   check hfx.acSetKey('ElementHeightValue', f'#{hmask.id} 0.3 0.85')
+   check hfx.acSetKey('JointHeightValue', f'#{hmask.id} 0.0 0.15')
+   check hfx.acSetKey('HeightVariation', f'#{hmask.id} 0.0 0.1')
+   local hmapped <close> = drawScene(hmap_scene)
+   assert(mSys.GenCRC32(0, hmapped.data, hmapped.size) is mSys.GenCRC32(0, hexpected.data, hexpected.size),
+      'Constant-mapped HEIGHT PavingFX must match constant fields byte-for-byte')
+
+   -- Spatial modulation with a two-half mask (black left, white right) and inverted Min > Max.
+   -- Use STACK 16x16 so element centres at x=8,24 are strictly on left and x=40,56 strictly on right.
+   local split_scene <close>, split_filter = pavingScene()
+   local left_half = split_filter.new('FloodFX', { colour='0,0,0,1', x=0, y=0, width=SIZE / 2, height=SIZE })
+   local right_half = split_filter.new('FloodFX', { colour='1,1,1,1', x=SIZE / 2, y=0, width=SIZE / 2, height=SIZE })
+   local halves = split_filter.new('CompositeFX', { input=right_half, mix=left_half, operator=OP_OVER })
+   local split_fx = split_filter.new('PavingFX', {
+      layout=LAY_STACK, mode=LMD_HEIGHT, elementWidth=16, elementHeight=16,
+      jointWidth=2, bevelWidth=2, elementHeightValue=0.5, jointHeightValue=0.0
+   })
+   check split_fx.acSetKey('JointWidth', f'#{halves.id} 1 4')
+   check split_fx.acSetKey('ElementHeightValue', f'#{halves.id} 0.3 0.9')
+   local forward <close> = drawScene(split_scene)
+
+   -- Interior of left tile (8, 8) must reflect 0.3 height; interior of right tile (40, 8) must reflect 0.9 height.
+   assert(near(pixel(forward, 8, 8).red, 255 * 0.3, 1),
+      f'Left tile interior height expected ~77, got {pixel(forward, 8, 8).red}')
+   assert(near(pixel(forward, 40, 8).red, 255 * 0.9, 1),
+      f'Right tile interior height expected ~230, got {pixel(forward, 40, 8).red}')
+   -- At x=1 (1.5 px from left edge): narrow joint (half_joint=0.5) is interior, wide joint (half_joint=2.0) is joint.
+   assert(pixel(forward, 1, 8).red > 0, 'Left tile narrow joint must have non-zero height 1.5px from edge')
+   assert(pixel(forward, 33, 8).red is 0, 'Right tile wide joint must be pure joint 1.5px from edge')
+
+   -- Inverted range swaps left and right.
+   check split_fx.acSetKey('JointWidth', f'#{halves.id} 4 1')
+   check split_fx.acSetKey('ElementHeightValue', f'#{halves.id} 0.9 0.3')
+   local inverted <close> = drawScene(split_scene)
+   assert(near(pixel(inverted, 8, 8).red, 255 * 0.9, 1),
+      f'Inverted left tile height expected ~230, got {pixel(inverted, 8, 8).red}')
+   assert(near(pixel(inverted, 40, 8).red, 255 * 0.3, 1),
+      f'Inverted right tile height expected ~77, got {pixel(inverted, 40, 8).red}')
+   assert(pixel(inverted, 1, 8).red is 0, 'Inverted left tile wide joint must be pure joint 1.5px from edge')
+   assert(pixel(inverted, 33, 8).red > 0, 'Inverted right tile narrow joint must have non-zero height 1.5px from edge')
+
+   -- Overly wide mapped JointWidth must safely erode tiles to pure joint without negative widths.
+   check split_fx.acSetKey('JointWidth', f'#{halves.id} 2 24')
+   local eroded <close> = drawScene(split_scene)
+   assert(pixel(eroded, 40, 8).red is 0, 'Tile with JointWidth >= element dimension must erode to joint')
+   assert(pixel(eroded, 8, 8).red > 0, 'Adjacent tile with narrow JointWidth must remain intact')
+
+   -- Unbinding via setKey and via producer deletion restores constant output and caching.
+   local mid_scene <close>, mid_filter = pavingScene()
+   mid_filter.new('PavingFX', {
+      layout=LAY_STACK, mode=LMD_HEIGHT, elementWidth=16, elementHeight=16,
+      jointWidth=2, bevelWidth=2, elementHeightValue=0.5, jointHeightValue=0.0
+   })
+   local mid_ref <close> = drawScene(mid_scene)
+
+   check split_fx.acSetKey('JointWidth', '')
+   check split_fx.acSetKey('ElementHeightValue', '')
+   local unbound <close> = drawScene(split_scene)
+   assert(mSys.GenCRC32(0, unbound.data, unbound.size) is mSys.GenCRC32(0, mid_ref.data, mid_ref.size),
+      'Clearing PavingFX parameter maps must restore constant output')
+
+   check split_fx.acSetKey('JointWidth', f'#{halves.id} 1 4')
+   local remapped <close> = drawScene(split_scene)
+   assert(mSys.GenCRC32(0, remapped.data, remapped.size) != mSys.GenCRC32(0, mid_ref.data, mid_ref.size),
+      'Rebinding PavingFX JointWidth must modulate output again')
+   halves.free()
+   local after_delete <close> = drawScene(split_scene)
+   local after_delete_cached <close> = drawScene(split_scene)
+   assert(mSys.GenCRC32(0, after_delete.data, after_delete.size) is mSys.GenCRC32(0, mid_ref.data, mid_ref.size),
+      'Deleting producer must detach PavingFX parameter map and restore constant output')
+   assert(mSys.GenCRC32(0, after_delete_cached.data, after_delete_cached.size) is
+      mSys.GenCRC32(0, mid_ref.data, mid_ref.size),
+      'Repeated draw after unbinding must remain identical')
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Test function ParameterMapsStayDeterministicAcrossClippedRedraws()
+   function buildMappedScene(PageW:num, PageH:num, Layout:num):obj
+      local scene = obj.new('VectorScene', { pageWidth=PageW, pageHeight=PageH, compliance=VSC_NONE })
+      local root = scene.new('VectorViewport', { width=PageW, height=PageH, colourSpace=VCS_SRGB })
+      local filter = scene.new('VectorFilter', {
+         units=VUNIT_USERSPACE, primitiveUnits=VUNIT_USERSPACE, x=0, y=0, width=SIZE, height=SIZE,
+         colourSpace=VCS_SRGB
+      })
+      check scene.mtAddDef('paving', filter)
+      root.new('VectorRectangle', { width=SIZE, height=SIZE, fill='white', filter='url(#paving)' })
+      local mask = filter.new('CellularFX', {
+         seed=3, cellWidth=32, cellHeight=32, worleyMode=WLF_F1, outputMode=FOM_HEIGHT
+      })
+      local paving = filter.new('PavingFX', {
+         layout=Layout, elementWidth=16, elementHeight=8, jointWidth=2, angle=23, seed=42,
+         cornerRadius=1, hueVariation=15, lightVariation=0.1
+      })
+      check paving.acSetKey('JointWidth', f'#{mask.id} 0.5 4')
+      check paving.acSetKey('LightVariation', f'#{mask.id} 0 0.25')
+      return scene
+   end
+
+   local clip_w <const> = 35
+   local clip_h <const> = 27
+   for _, layout in { LAY_HERRINGBONE, LAY_HEXAGON } do
+      local full_scene <close> = buildMappedScene(SIZE, SIZE, layout)
+      local part_scene <close> = buildMappedScene(clip_w, clip_h, layout)
+      local full_bmp <close> = drawScene(full_scene, SIZE, SIZE)
+      local part_bmp <close> = drawScene(part_scene, clip_w, clip_h)
+
+      for y in {0 to clip_h} do
+         for x in {0 to clip_w} do
+            local a = pixel(full_bmp, x, y)
+            local b = pixel(part_bmp, x, y)
+            assert((a.red is b.red) and (a.green is b.green) and (a.blue is b.blue) and (a.alpha is b.alpha),
+               f'Layout {layout} clipped pixel {x},{y} differed: {a.red},{a.green},{a.blue} vs {b.red},{b.green},{b.blue}')
+         end
+      end
+   end
+end
