@@ -43,15 +43,17 @@
 #ifdef UNIT_TESTS
 #include "tests/unit_filter_sampling.cpp"
 #include "tests/unit_filter_lookup.cpp"
+#include "tests/unit_filter_tile.cpp"
 
 //********************************************************************************************************************
-// Runs the native unit tests through MODTest().  Options names a single suite, e.g. "filter:sampling" or
-// "filter:lookup", or is empty to run every suite.
+// Runs the native unit tests through MODTest().  Options names a single suite, e.g. "filter:sampling",
+// "filter:lookup" or "filter:tile", or is empty to run every suite.
 
 void filter_unit_tests(std::string_view Options, int &Passed, int &Total)
 {
    if (Options.empty() or (Options IS "filter:sampling")) filter_sampling_unit_tests(Passed, Total);
    if (Options.empty() or (Options IS "filter:lookup")) filter_lookup_unit_tests(Passed, Total);
+   if (Options.empty() or (Options IS "filter:tile")) filter_tile_unit_tests(Passed, Total);
 }
 #endif
 

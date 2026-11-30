@@ -13,11 +13,25 @@
     <category>Graphics</category>
     <copyright>Paul Manias © 2010-2026</copyright>
     <description>
-<p>TileFX takes the primitive subregion of its <class name="FilterEffect" field="Input">FilterEffect.Input</class> as a tile and repeats it across its own primitive subregion, as for the SVG <code>feTile</code> element.  The tile lattice is anchored at the top-left of the input's subregion, so the tile appears at its original position and the copies extend from it in every direction.</p>
-<p>The input's subregion is typically set with <class name="FilterEffect" field="X">FilterEffect.X</class>, <class name="FilterEffect" field="Y">FilterEffect.Y</class>, <class name="FilterEffect" field="Width">FilterEffect.Width</class> and <class name="FilterEffect" field="Height">FilterEffect.Height</class> on the producer, e.g. a <class name="FloodFX">FloodFX</class> or <class name="OffsetFX">OffsetFX</class> limited to a small rectangle.  A standard source such as <code>SourceGraphic</code> covers the filter region, so tiling it has no visible effect.</p>
-<p>Unlike other effects, the default primitive subregion of a TileFX is the full filter region rather than the subregion of its input, so that a TileFX without an explicit subregion fills the filter region.</p>
+<p>TileFX takes a rectangle of its <class name="FilterEffect" field="Input">FilterEffect.Input</class> as a tile and repeats it across its own primitive subregion.  With its fields at their defaults it implements the SVG <code>feTile</code> element: the tile is the primitive subregion of the input, and the copies are aligned to the tile's own position, so the tile appears where it was drawn and the copies extend from it in every direction.  Kōtuku extensions select an explicit tile, move the lattice of copies and reflect alternate copies, so that TileFX can also repeat texture patches that were not prepared as tiles.</p>
+<p>Unlike other effects, the default primitive subregion of a TileFX is the full filter region rather than the subregion of its input, so that a TileFX without an explicit subregion fills the filter region.  Set <class name="FilterEffect" field="X">FilterEffect.X</class>, <class name="FilterEffect" field="Y">FilterEffect.Y</class>, <class name="FilterEffect" field="Width">FilterEffect.Width</class> and <class name="FilterEffect" field="Height">FilterEffect.Height</class> to limit the area that is filled.</p>
+<header>Source tile</header>
+<p>By default the tile is the primitive subregion of the input's producer, typically set with <class name="FilterEffect" field="X">FilterEffect.X</class>, <class name="FilterEffect" field="Y">FilterEffect.Y</class>, <class name="FilterEffect" field="Width">FilterEffect.Width</class> and <class name="FilterEffect" field="Height">FilterEffect.Height</class> on a <class name="FloodFX">FloodFX</class>, <class name="ImageFX">ImageFX</class> or <class name="OffsetFX">OffsetFX</class> that is limited to a small rectangle.  A standard source such as <code>SourceGraphic</code> covers the filter region, so tiling it has no visible effect unless a tile is selected.</p>
+<p><fl>TileX</fl>, <fl>TileY</fl>, <fl>TileWidth</fl> and <fl>TileHeight</fl> select a different rectangle, so that part of a producer or a patch of a standard source can be repeated directly.  Each of them falls back independently to the default rectangle, and they are interpreted as for <class name="FilterEffect" field="X">FilterEffect.X</class>, including fractions of the bounding box when <class name="VectorFilter" field="PrimitiveUnits">VectorFilter.PrimitiveUnits</class> is <code>BOUNDING_BOX</code>.  A patch of a standard source is rendered for the tile even when it lies outside of the visible page. Parts of the tile that lie outside of the input's subregion, or outside of the filter region for a standard source, are transparent black (or invalid for numerical data), and repeat as gaps.</p>
+<header>Lattice</header>
+<p>The copies are laid out on a lattice whose period is the size of the tile.  <fl>OriginX</fl> and <fl>OriginY</fl> give the position of a lattice point, at which an unshifted copy of the tile starts, and default to the top-left corner of the tile. For a user-space position <code>p</code> on one axis, with the tile starting at <code>t</code>, of size <code>w</code>, and the origin at <code>o</code>, the source position is <code>t + ((p - o) mod w)</code>.  Moving the origin moves the copies without changing which pixels are read. The lattice is fixed in user space, so limiting the TileFX's own subregion does not move it.</p>
+<p>With a <fl>RepeatMode</fl> of <code>MIRROR</code>, alternate copies are reflected horizontally and vertically, so that tiles whose opposite edges do not match still join continuously.  The copy at the origin is unreflected, and in a tile of whole pixels the edge pixel is repeated on both sides of each join.  <code>REPEAT</code> does not repair discontinuities that are already present between opposite edges of the tile.</p>
+<header>Data kinds</header>
 <p>The result has the same data kind as the input.  Colour images are copied without colour conversion, so a tiled normal map produced by a <class name="LightingFX">LightingFX</class> of type <code>NORMAL</code> is still recognised as a normal map.  Scalar heights produced in the <code>HEIGHT</code> output mode of <class name="ImageFX">ImageFX</class>, <class name="TurbulenceFX">TurbulenceFX</class> or <class name="BlurFX">BlurFX</class> remain floating-point values, so they can be tiled at full precision before they are lit.</p>
-<p>If the tile covers a whole number of device pixels, every pixel of the output is an exact copy of a pixel in the tile. Otherwise, for example when the client is scaled or rotated, the tile is resampled with bilinear interpolation. Interpolation wraps across the edges of the tile, so the copies join without seams.  Repetition does not repair discontinuities that are already present between opposite edges of the tile.</p></description>
+<p>Mirrored copies of directional data are reflected with the image: vectors and normal maps point the way that the reflected surface faces, as described for <fl>RepeatMode</fl>.  To mirror a height field, tile the height and derive normals or lighting from the result.  To mirror a normal map that is already available, tile the normal map itself.</p>
+<header>Sampling</header>
+<p>If the tile covers a whole number of device pixels and the lattice is offset from it by a whole number of pixels, every pixel of the output is an exact copy of a pixel in the tile.  Otherwise, for example when the client is scaled or rotated, the tile is resampled as set by <fl>ResampleMethod</fl>.  Bilinear interpolation wraps (or reflects) across the edges of the tile in the tile's own coordinates, so the copies join without seams under any transform.</p>
+<p>When the client is rotated or skewed and the TileFX's subregion covers the whole filter region, output pixels in the corners of the filter region's bounding box, outside of the rotated region, also receive copies.  A smaller subregion is clipped precisely.  To keep the corners empty, set an explicit subregion or clip the client in its own coordinate space.</p>
+<header>SVG</header>
+<p>The extension fields are written to <code>feTile</code> as <code>xvg:</code> attributes, which renderers without Kōtuku extensions ignore. See <fl>XMLDef</fl> and the <class name="SVG">SVG</class> class.  This example repeats a mirrored 32 x 32 patch of the source graphic:</p>
+<pre>&lt;feTile in=&quot;SourceGraphic&quot; xvg:tileX=&quot;40&quot; xvg:tileY=&quot;40&quot; xvg:tileWidth=&quot;32&quot; xvg:tileHeight=&quot;32&quot;
+  xvg:repeatMode=&quot;mirror&quot;/&gt;
+</pre></description>
     <source>
       <file path="classes/">filter_tile.cpp</file>
     </source>
@@ -41,14 +55,133 @@
 
   <fields>
     <field>
+      <name>OriginX</name>
+      <comment>The horizontal position of a lattice point, at which an unshifted copy of the tile starts.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>UNIT</type>
+      <description>
+<p>The copies of the tile are laid out on a lattice whose period is the size of the tile.  OriginX moves the lattice horizontally without changing which pixels are read: the copy whose left edge lies at OriginX shows the tile from its left edge.  Origins that differ by a whole number of tile widths give the same output.</p>
+<p>Lengths and percentages are interpreted as for <class name="FilterEffect" field="X">FilterEffect.X</class>.  If undefined, the origin is the left edge of the resolved tile, so that the tile appears at its own position.  An undefined value reads as NaN; set NaN to restore the default.  Infinite values are rejected with <code>ERR::InvalidValue</code>.</p>
+<p>If the origin's offset from the tile is not a whole number of device pixels, the output is resampled according to <fl>ResampleMethod</fl>.  If <fl>RepeatMode</fl> is <code>MIRROR</code>, the lattice repeats every two tiles, so moving the origin by one tile width swaps the reflected and unreflected copies.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>OriginY</name>
+      <comment>The vertical position of a lattice point, at which an unshifted copy of the tile starts.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>UNIT</type>
+      <description>
+<p>The vertical counterpart of <fl>OriginX</fl>.  If undefined, the origin is the top edge of the resolved tile.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>RepeatMode</name>
+      <comment>Selects ordinary or mirrored repetition of the tile.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="FEM">FEM</type>
+      <description>
+<p><code>REPEAT</code> (the default) places identical copies of the tile on the lattice.  <code>MIRROR</code> reflects alternate copies horizontally and vertically, so that every join between copies is a reflection of the tile's edge and the copies join continuously even when opposite edges of the tile do not match.  The copy that starts at <fl>OriginX</fl> and <fl>OriginY</fl> is unreflected.  In a tile of whole pixels, the edge pixel is repeated on both sides of each join.</p>
+<p>Mirrored copies of directional data are reflected with the image.  Vectors in <code>VECTOR_F32</code> results have their X component negated in horizontally reflected copies and their Y component negated in vertically reflected copies. Normal maps written by <class name="LightingFX">LightingFX</class> with type <code>NORMAL</code> are reflected in the same way about the neutral value of 128, taking account of the client's transform.  Scalar data and ordinary colour images are copied unchanged.</p>
+<p>Other @FEM values return <code>ERR::OutOfRange</code>.</p>
+<types lookup="FEM"/>
+      </description>
+    </field>
+
+    <field>
+      <name>ResampleMethod</name>
+      <comment>Controls interpolation when the tile does not map to whole pixels.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="VSM">VSM</type>
+      <description>
+<p>The tile is resampled when its copies do not fall on the pixel grid, for example when the client is scaled or rotated, or when the tile or the lattice origin has fractional pixel dimensions.  <code>BILINEAR</code> (the default) interpolates between the four nearest pixels and wraps or reflects across the tile edges, so that the copies join without seams.  <code>AUTO</code> is equivalent to <code>BILINEAR</code>.  <code>NEIGHBOUR</code> reads the single pixel nearest to each sample position, so the output contains only values that are present in the tile.</p>
+<p>Tiles of whole pixels at a whole-pixel origin are copied exactly with either method.  Setting any other value returns <code>ERR::NoSupport</code>.</p>
+<types lookup="VSM"/>
+      </description>
+    </field>
+
+    <field>
+      <name>TileHeight</name>
+      <comment>The height of the source tile, and the vertical period of the lattice.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>UNIT</type>
+      <description>
+<p>The vertical counterpart of <fl>TileWidth</fl>.  If undefined, the height of the input's subregion is used.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>TileWidth</name>
+      <comment>The width of the source tile, and the horizontal period of the lattice.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>UNIT</type>
+      <description>
+<p>TileWidth sets the width of the rectangle that is read from the input, which is also the horizontal distance between copies.  Lengths and percentages are interpreted as for <class name="FilterEffect" field="Width">FilterEffect.Width</class>.  If undefined, the width of the input's subregion is used, or the width of the filter region for a standard source.</p>
+<p>The value must be finite and greater than zero, otherwise <code>ERR::OutOfRange</code> is returned.  An undefined value reads as NaN; set NaN to restore the default.  A tile that resolves to an empty rectangle at draw time, e.g. a percentage of an empty bounding box, produces no output.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>TileX</name>
+      <comment>The left edge of the source tile.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>UNIT</type>
+      <description>
+<p>The source tile is the rectangle of the input that is repeated.  By default it is the primitive subregion of the <class name="FilterEffect" field="Input">FilterEffect.Input</class>, or the filter region for a standard source such as <code>SourceGraphic</code>.  Setting TileX, <fl>TileY</fl>, <fl>TileWidth</fl> and <fl>TileHeight</fl> selects a different rectangle, so that part of a producer or a patch of a standard source can be repeated without first limiting it with an <class name="OffsetFX">OffsetFX</class>.</p>
+<p>Each of the four fields falls back independently to the corresponding edge or size of the default rectangle, in the same way as <class name="FilterEffect" field="X">FilterEffect.X</class> falls back to the input's subregion.  Setting TileWidth alone narrows the period while keeping the left edge of the input.</p>
+<p>Lengths and percentages are interpreted as for <class name="FilterEffect" field="X">FilterEffect.X</class>: in user units, with percentages of the viewport, or as fractions of the bounding box if <class name="VectorFilter" field="PrimitiveUnits">VectorFilter.PrimitiveUnits</class> is <code>BOUNDING_BOX</code>.  An undefined value reads as NaN; set NaN to restore the default.  Infinite values are rejected with <code>ERR::InvalidValue</code>.</p>
+<p>Parts of the tile that lie outside of the input's subregion, or outside of the filter region for a standard source, are transparent black (or invalid for numerical data), and repeat as gaps.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>TileY</name>
+      <comment>The top edge of the source tile.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>UNIT</type>
+      <description>
+<p>The vertical counterpart of <fl>TileX</fl>.  If undefined, the top edge of the input's subregion is used.</p>
+      </description>
+    </field>
+
+    <field>
       <name>XMLDef</name>
       <comment>Describes the primitive using the <class name="FilterEffect" field="XMLDef">FilterEffect.XMLDef</class> format.</comment>
       <access read="G">Get</access>
       <type>STRING</type>
+      <description>
+<p>The primitive is written as a standard <code>feTile</code> element.  Fields that differ from their defaults are written as Kōtuku extension attributes: <code>xvg:tileX</code>, <code>xvg:tileY</code>, <code>xvg:tileWidth</code>, <code>xvg:tileHeight</code>, <code>xvg:originX</code>, <code>xvg:originY</code>, <code>xvg:repeatMode</code> and <code>xvg:resampleMethod</code>.  SVG renderers that do not recognise them repeat the input's subregion as for plain <code>feTile</code>.</p>
+      </description>
       <tags>caller-owns-result</tags>
     </field>
 
   </fields>
+  <types>
+    <constants lookup="FEM" comment="Filter input edge addressing modes.">
+      <const name="CLAMP">Extend the nearest edge sample.</const>
+      <const name="MIRROR">Reflect alternating copies of the input, repeating the edge sample at each join.</const>
+      <const name="REPEAT">Wrap samples to the opposite edge.</const>
+      <const name="TRANSPARENT">Sample transparent black outside the input.</const>
+    </constants>
+
+    <constants lookup="VSM">
+      <const name="AUTO">Selects a resampling method automatically.  The choice depends on the operation.</const>
+      <const name="BESSEL">Uses a broad Bessel filter that can preserve detail during resampling, but is slower than the smaller-kernel methods.</const>
+      <const name="BICUBIC">Produces a similar result to <code>BILINEAR</code> at a slightly higher CPU cost and a marginally sharper after-effect.</const>
+      <const name="BILINEAR">Bilinear is a common algorithm that produces a reasonable quality image quickly.</const>
+      <const name="BLACKMAN">Five times slower than <code>BILINEAR</code>, the final result will be less sharp than SINC.</const>
+      <const name="GAUSSIAN">Uses a Gaussian filter that softens the result, reducing aliasing at the cost of sharp edge detail.</const>
+      <const name="KAISER">Uses a Kaiser-windowed filter, giving smooth interpolation with low ringing and a cost close to <code>BILINEAR</code>.</const>
+      <const name="LANCZOS">This well known algorithm may serve as a point of comparison for evaluating the results of other methods.  It shares characteristics with <code>SINC</code> and <code>BLACKMAN</code>.</const>
+      <const name="MITCHELL">Uses a Mitchell-Netravali filter, balancing sharpness and smoothness at a cost similar to <code>BICUBIC</code>.</const>
+      <const name="NEIGHBOUR">Nearest neighbour is the fastest sampler at the cost of poor quality.</const>
+      <const name="QUADRIC">Uses a quadratic filter with a modest kernel, giving smoother results than <code>BILINEAR</code> with limited extra cost.</const>
+      <const name="SINC">Five times slower than <code>BILINEAR</code>, the final result is of very good quality.</const>
+      <const name="SPLINE16">About twice as slow as <code>BILINEAR</code>, this method samples a 4x4 area and produces a considerably better result, and is a good choice for enlarging images without producing artifacts when contrasting colours are present.</const>
+    </constants>
+
+  </types>
   <structs>
   </structs>
 </book>

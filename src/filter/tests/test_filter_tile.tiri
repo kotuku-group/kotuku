@@ -1,0 +1,697 @@
+   include 'vector', 'filter'
+   module display as mGfx
+   module vector as mVec
+
+-- TileFX source rectangles and lattice origins: field defaults and validation, compatibility of explicit defaults with
+-- the feTile behaviour for colour, scalar and vector data, sub-rectangles, tiles beyond the producer, patches of
+-- SourceGraphic on and off the page, origin shifts, independent fallbacks, bounding-box units, clip independence,
+-- seamless resampling under scaling and rotation, mirrored repetition with directional flips, and NEIGHBOUR
+-- resampling.  The C++ unit tests run from test_filter_unit_tests.tiri.
+
+SIZE <const> = 16
+
+-- A 16x16 scene of 2x2 cells with distinct colours inside a filtered group.  Transform applies to the group.
+
+function makeScene(Transform:str, PrimitiveUnits:num):<obj, obj>
+   local scene = obj.new('VectorScene', { pageWidth=SIZE, pageHeight=SIZE, compliance=VSC_NONE })
+   local root = scene.new('VectorViewport', { width=SIZE, height=SIZE, colourSpace=VCS_SRGB })
+   local filter = scene.new('VectorFilter', {
+      units=VUNIT_USERSPACE, primitiveUnits=PrimitiveUnits ?? VUNIT_USERSPACE, x=0, y=0, width=SIZE, height=SIZE,
+      colourSpace=VCS_SRGB
+   })
+   check scene.mtAddDef('f', filter)
+   local group = root.new('VectorGroup', { filter='url(#f)' })
+   if Transform then
+      local _, matrix = check group.mtNewMatrix(false)
+      check mVec.ParseTransform(matrix, Transform)
+   end
+   for cy in {0 to 8} do
+      for cx in {0 to 8} do
+         group.new('VectorRectangle', { x=cx * 2, y=cy * 2, width=2, height=2,
+            fill=f'rgb({cx * 32 + 15},{cy * 32 + 15},{((cx + cy) % 4) * 64 + 31})' })
+      end
+   end
+   return scene, filter
+end
+
+-- Every pixel of a render as 'r,g,b,a', indexed by y * SIZE + x.  ReadRGBPixel() reuses its result, so each pixel
+-- is converted before the next read.
+
+function render(Scene:obj):table
+   local bitmap <close> = obj.new('Bitmap', { width=SIZE, height=SIZE, bitsPerPixel=32,
+      flags=BMF_ALPHA_CHANNEL, bkgd='0,0,0,0', blendMode=BLM_NONE })
+   check bitmap.acClear()
+   Scene.bitmap = bitmap
+   check Scene.acDraw()
+   Scene.bitmap = nil
+   local pixels = {}
+   for y in {0 to SIZE} do
+      for x in {0 to SIZE} do
+         local p = mGfx.ReadRGBPixel(bitmap, x, y)
+         pixels[y * SIZE + x] = f'{p.red},{p.green},{p.blue},{p.alpha}'
+      end
+   end
+   return pixels
+end
+
+function at(Pixels:table, X:num, Y:num):str
+   return Pixels[Y * SIZE + X]
+end
+
+-- Adds the producer of Kind ('image', 'scalar' or 'vector') limited to Region { x, y, width, height }, or the whole
+-- filter region if Region is nil.  Returns the producer, or nil for SourceGraphic when Kind is 'source'.  Vectors are
+-- positions centred on zero, so that reflected components remain visible after addOutput() offsets them by 0.5.
+
+function addProducer(Filter:obj, Kind:str, Region:table):obj
+   local fields = Region ? { x=Region[0], y=Region[1], width=Region[2], height=Region[3] } : {}
+   if Kind is 'source' then return nil end
+   if Kind is 'image' then
+      fields.sourceType = VSF_GRAPHIC
+      return Filter.new('OffsetFX', fields)
+   end
+   local position = Filter.new('MathFX', { operator=MTH_POSITION, outputMode=FOM_VECTOR })
+   if Kind is 'vector' then
+      fields.input = position
+      fields.operator = MTH_SUBTRACT
+      fields.valueB = { 0.5, 0.5 }
+      fields.outputMode = FOM_VECTOR
+      return Filter.new('MathFX', fields)
+   end
+   fields.input = position
+   fields.operator = MTH_VEC_X
+   return Filter.new('MathFX', fields)
+end
+
+-- Numerical results are drawn as an image: scalars as grey, vectors in red and green.
+
+function addOutput(Filter:obj, Kind:str, Input:obj)
+   if (Kind is 'image') or (Kind is 'source') then return end
+   local offset = (Kind is 'vector') ? { 0.5, 0.5 } : { 0 }
+   Filter.new('MathFX', { input=Input, operator=MTH_ADD, valueB=offset, outputMode=FOM_IMAGE, alphaMode=MAM_OPAQUE })
+end
+
+-- Renders a TileFX with Fields over a producer of Kind limited to Region.  Options can set transform and units.
+
+function tiled(Fields:table, Kind:str, Region:table, Options:table):table
+   local options = Options ?? {}
+   local scene <close>, filter = makeScene(options.transform, options.units)
+   local producer = addProducer(filter, Kind, Region)
+   local fx = filter.new('TileFX', producer ? { input=producer } : { sourceType=VSF_GRAPHIC })
+   for name, value in pairs(Fields) do fx[name] = value end
+   addOutput(filter, Kind, fx)
+   return render(scene)
+end
+
+-- The untiled input over the whole filter region.
+
+function reference(Kind:str, Options:table):table
+   local options = Options ?? {}
+   local scene <close>, filter = makeScene(options.transform, options.units)
+   local producer = addProducer(filter, (Kind is 'source') ? 'image' : Kind)
+   addOutput(filter, Kind, producer)
+   return render(scene)
+end
+
+-- Value modulo Period in [0, Period).
+
+function wrap(Value:num, Period:num):num
+   return Value - (Period * math.floor(Value / Period))
+end
+
+-- Checks that every pixel of Tiled is the reference pixel at the tile position given by the lattice.  Tile is
+-- { x, y, width, height } and Origin is { x, y }.  Readable(SX, SY) is false for source pixels that must be
+-- transparent.
+
+function assertLattice(Tiled:table, Reference:table, Tile:table, Origin:table, Label:str, Readable:func)
+   for y in {0 to SIZE} do
+      for x in {0 to SIZE} do
+         local sx = Tile[0] + wrap(x - Origin[0], Tile[2])
+         local sy = Tile[1] + wrap(y - Origin[1], Tile[3])
+         local expected = '0,0,0,0'
+         if (not Readable) or Readable(sx, sy) then expected = at(Reference, sx, sy) end
+         assert(at(Tiled, x, y) is expected,
+            f'{Label}: pixel {x},{y} is {at(Tiled, x, y)}, expected {expected} from {sx},{sy}')
+      end
+   end
+end
+
+-- Returns the tile pixel offset and whether the copy is reflected for a mirrored lattice, along one axis.
+
+function mirrorOffset(Offset:num, Size:num):<num, bool>
+   local copy = math.floor(Offset / Size)
+   local j = Offset - (copy * Size)
+   local flip = (copy % 2) != 0
+   return flip ? (Size - 1 - j) : j, flip
+end
+
+-- Checks every pixel of a mirrored render against the reference pixel at the mirrored tile position.  For vectors,
+-- the red (X) and green (Y) components of reflected copies are negated about the 0.5 output offset, within one level
+-- of rounding.
+
+function assertMirror(Tiled:table, Reference:table, Tile:table, Origin:table, Kind:str, Label:str)
+   for y in {0 to SIZE} do
+      for x in {0 to SIZE} do
+         local jx, flip_x = mirrorOffset(x - Origin[0], Tile[2])
+         local jy, flip_y = mirrorOffset(y - Origin[1], Tile[3])
+         local sx, sy = Tile[0] + jx, Tile[1] + jy
+         local expected = at(Reference, sx, sy)
+         local actual = at(Tiled, x, y)
+         if Kind is 'vector' then
+            local e, a = expected.split(','), actual.split(',')
+            local red, green = tonumber(e[0]), tonumber(e[1])
+            if flip_x then red = 255 - red end
+            if flip_y then green = 255 - green end
+            local ok = (math.abs(tonumber(a[0]) - red) <= 1) and (math.abs(tonumber(a[1]) - green) <= 1) and
+               (a[2] is e[2]) and (a[3] is e[3])
+            assert(ok, f'{Label}: pixel {x},{y} is {actual}, expected {red},{green},{e[2]},{e[3]} from {sx},{sy} ' ..
+               f'(flip {flip_x},{flip_y})')
+         else
+            assert(actual is expected, f'{Label}: pixel {x},{y} is {actual}, expected {expected} from {sx},{sy}')
+         end
+      end
+   end
+end
+
+function maxDifference(A:table, B:table):num
+   local result = 0
+   for i in {0 to SIZE * SIZE} do
+      if A[i] != B[i] then
+         local a, b = A[i].split(','), B[i].split(',')
+         for c in {0 to 4} do result = math.max(result, math.abs(tonumber(a[c]) - tonumber(b[c]))) end
+      end
+   end
+   return result
+end
+
+function expectError(Fn:func, ExpectedErr:num, Label:str)
+   local err = ERR_Okay
+   try
+      Fn()
+   except e
+      err = e.code
+   end
+   assert(err is ExpectedErr, f'{Label}: expected error {ExpectedErr}, got {err}')
+end
+
+function isNaN(Value:num):bool
+   return Value != Value
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Test function DefaultsAndValidation()
+   local scene <close>, filter = makeScene()
+   local fx = filter.new('TileFX', { sourceType=VSF_GRAPHIC })
+   for name in values(array<str> { 'tileX', 'tileY', 'tileWidth', 'tileHeight', 'originX', 'originY' }) do
+      assert(isNaN(fx[name]), f'{name} must be undefined by default, got {fx[name]}')
+   end
+
+   fx.tileX = 2
+   fx.tileWidth = '25%'
+   fx.originY = -3.5
+   assert((fx.tileX is 2) and (fx.tileWidth is 0.25) and (fx.originY is -3.5), 'Values must be stored')
+   fx.tileWidth = 0 / 0
+   assert(isNaN(fx.tileWidth), 'Setting NaN must restore the fallback')
+
+   expectError(function() fx.tileWidth = 0 end, ERR_OutOfRange, 'Zero tileWidth')
+   expectError(function() fx.tileHeight = -2 end, ERR_OutOfRange, 'Negative tileHeight')
+   expectError(function() fx.tileHeight = '-5%' end, ERR_OutOfRange, 'Negative percentage tileHeight')
+   expectError(function() fx.tileWidth = 1 / 0 end, ERR_OutOfRange, 'Infinite tileWidth')
+   expectError(function() fx.tileX = 1 / 0 end, ERR_InvalidValue, 'Infinite tileX')
+   expectError(function() fx.originX = -1 / 0 end, ERR_InvalidValue, 'Infinite originX')
+   assert(fx.tileX is 2, 'A rejected value must not replace the field')
+   assert(fx.xmlDef is 'feTile xvg:tileX="2" xvg:originY="-3.5"', f'XMLDef must write defined fields: {fx.xmlDef}')
+
+   assert(fx.repeatMode is FEM_REPEAT, f'repeatMode must default to REPEAT, got {fx.repeatMode}')
+   assert(fx.resampleMethod is VSM_BILINEAR, f'resampleMethod must default to BILINEAR, got {fx.resampleMethod}')
+   fx.repeatMode = 'Mirror'
+   fx.resampleMethod = 'Neighbour'
+   assert((fx.repeatMode is FEM_MIRROR) and (fx.resampleMethod is VSM_NEIGHBOUR), 'Lookup names must be accepted')
+   fx.resampleMethod = VSM_AUTO
+   expectError(function() fx.repeatMode = FEM_TRANSPARENT end, ERR_OutOfRange, 'TRANSPARENT repeatMode')
+   expectError(function() fx.repeatMode = FEM_CLAMP end, ERR_OutOfRange, 'CLAMP repeatMode')
+   expectError(function() fx.resampleMethod = VSM_BICUBIC end, ERR_NoSupport, 'BICUBIC resampleMethod')
+   expectError(function() fx.resampleMethod = VSM_LANCZOS end, ERR_NoSupport, 'LANCZOS resampleMethod')
+   assert((fx.repeatMode is FEM_MIRROR) and (fx.resampleMethod is VSM_AUTO), 'Rejected values must not be stored')
+   assert(fx.xmlDef is f'feTile xvg:tileX="2" xvg:originY="-3.5" xvg:repeatMode="mirror" ' ..
+      f'xvg:resampleMethod="{VSM_AUTO}"', f'XMLDef must write non-default modes: {fx.xmlDef}')
+end
+
+-- Setting every field to its resolved default must not change the output, for every data kind and transform.
+
+@Test function ExplicitDefaultsMatchTheBaseline()
+   local region = { 3, 5, 7, 6 }
+   local explicit = { tileX=3, tileY=5, tileWidth=7, tileHeight=6, originX=3, originY=5 }
+   for transform in values(array<str> { '', 'translate(0.5 0.25)', 'scale(1.3)', 'rotate(30 8 8)',
+         'matrix(-1 0 0 1 16 0)' }) do
+      local options = { transform=(transform != '') ? transform : nil }
+      for kind in values(array<str> { 'image', 'scalar', 'vector' }) do
+         local baseline = tiled({}, kind, region, options)
+         local diff = maxDifference(tiled(explicit, kind, region, options), baseline)
+         assert(diff is 0, f'Explicit defaults must match the baseline for {kind} under "{transform}" ({diff})')
+      end
+
+      local source = tiled({}, 'source', nil, options)
+      local whole = tiled({ tileX=0, tileY=0, tileWidth=SIZE, tileHeight=SIZE, originX=0, originY=0 }, 'source', nil,
+         options)
+      assert(maxDifference(whole, source) is 0, f'The filter region tile must match SourceGraphic under "{transform}"')
+   end
+end
+
+-- A sub-rectangle of a producer repeats only that part, with the sub-rectangle's size as the period.
+
+@Test function SubRectangleRepeatsWithItsPeriod()
+   local tile = { 4, 2, 6, 8 }
+   local fields = { tileX=4, tileY=2, tileWidth=6, tileHeight=8 }
+   for kind in values(array<str> { 'image', 'scalar', 'vector' }) do
+      assertLattice(tiled(fields, kind, { 0, 0, SIZE, SIZE }), reference(kind), tile, tile, f'Sub-rectangle {kind}')
+   end
+end
+
+-- Parts of the tile outside of the producer's subregion repeat as transparent gaps.
+
+@Test function TileBeyondTheProducerRepeatsGaps()
+   local tile = { 2, 4, 12, 8 }
+   local p = tiled({ tileX=2, tileWidth=12 }, 'image', { 4, 4, 8, 8 })
+   assertLattice(p, reference('image'), tile, tile, 'Gaps', function(SX, SY)
+      return (SX >= 4) and (SX < 12)
+   end)
+end
+
+-- A patch of SourceGraphic tiles without an intermediate producer.
+
+@Test function SourceGraphicPatchTiles()
+   local tile = { 4, 6, 4, 6 }
+   local p = tiled({ tileX=4, tileY=6, tileWidth=4, tileHeight=6 }, 'source')
+   assertLattice(p, reference('image'), tile, tile, 'SourceGraphic patch')
+
+   -- A patch that extends beyond the filter region reads nothing there.
+   local edge = tiled({ tileX=12, tileWidth=8 }, 'source')
+   assertLattice(edge, reference('image'), { 12, 0, 8, SIZE }, { 12, 0 }, 'Patch beyond the filter region',
+      function(SX, SY) return SX < SIZE end)
+end
+
+-- A patch of SourceGraphic that lies off the page is still rendered, so that its copies reach the page.
+
+@Test function OffPageSourceGraphicPatchTiles()
+   local scene <close> = obj.new('VectorScene', { pageWidth=SIZE, pageHeight=SIZE, compliance=VSC_NONE })
+   local root = scene.new('VectorViewport', { width=SIZE, height=SIZE, colourSpace=VCS_SRGB })
+   local filter = scene.new('VectorFilter', {
+      units=VUNIT_USERSPACE, primitiveUnits=VUNIT_USERSPACE, x=0, y=0, width=1000, height=SIZE, colourSpace=VCS_SRGB
+   })
+   check scene.mtAddDef('f', filter)
+   local group = root.new('VectorGroup', { filter='url(#f)' })
+   group.new('VectorRectangle', { x=900, y=0, width=4, height=SIZE, fill='#00ff00' })
+   group.new('VectorRectangle', { x=904, y=0, width=4, height=SIZE, fill='#0000ff' })
+   filter.new('TileFX', { sourceType=VSF_GRAPHIC, tileX=900, tileWidth=8, x=0, y=0, width=SIZE, height=SIZE })
+   local p = render(scene)
+   for x in {0 to SIZE} do
+      local expected = (wrap(x - 900, 8) < 4) ? '0,255,0,255' : '0,0,255,255'
+      assert(at(p, x, 7) is expected, f'Off-page patch at pixel {x},7 is {at(p, x, 7)}, expected {expected}')
+   end
+end
+
+-- Whole-pixel origins translate the output exactly, and origins a whole number of periods apart are identical.
+
+@Test function OriginShiftsTheLattice()
+   local tile = { 4, 2, 6, 8 }
+   local base = { tileX=4, tileY=2, tileWidth=6, tileHeight=8 }
+   local function withOrigin(X:num, Y:num):table
+      local fields = table.clone(base)
+      fields.originX = X
+      fields.originY = Y
+      return fields
+   end
+
+   for kind in values(array<str> { 'image', 'vector' }) do
+      local ref = reference(kind)
+      local shifted = tiled(withOrigin(7, -1), kind, { 0, 0, SIZE, SIZE })
+      assertLattice(shifted, ref, tile, { 7, -1 }, f'Shifted origin {kind}')
+      local congruent = tiled(withOrigin(7 + 18, -1 - 24), kind, { 0, 0, SIZE, SIZE })
+      assert(maxDifference(congruent, shifted) is 0, f'Congruent origins must be identical for {kind}')
+      local negative = tiled(withOrigin(7 - 30, -1 + 8), kind, { 0, 0, SIZE, SIZE })
+      assert(maxDifference(negative, shifted) is 0, f'Negative congruent origins must be identical for {kind}')
+   end
+
+   -- The origin is independent of the tile: moving the tile with a fixed origin changes what is read, not where
+   -- copies start.
+   local moved = tiled({ tileX=6, tileY=2, tileWidth=6, tileHeight=8, originX=4, originY=2 }, 'image',
+      { 0, 0, SIZE, SIZE })
+   assertLattice(moved, reference('image'), { 6, 2, 6, 8 }, { 4, 2 }, 'Moved tile with a fixed origin')
+end
+
+-- Each field falls back independently, and clearing a field restores its fallback.
+
+@Test function FieldsFallBackIndependently()
+   local region = { 2, 3, 10, 8 }
+   local ref = reference('image')
+   local width_only = tiled({ tileWidth=4 }, 'image', region)
+   assertLattice(width_only, ref, { 2, 3, 4, 8 }, { 2, 3 }, 'tileWidth alone')
+   local x_only = tiled({ tileX=4 }, 'image', region)
+   assertLattice(x_only, ref, { 4, 3, 10, 8 }, { 4, 3 }, 'tileX alone', function(SX, SY) return SX < 12 end)
+   local origin_only = tiled({ originY=5 }, 'image', region)
+   assertLattice(origin_only, ref, { 2, 3, 10, 8 }, { 2, 5 }, 'originY alone')
+
+   local cleared = tiled({ tileX=4, tileWidth=3, originY=5 }, 'image', region)
+   local baseline = tiled({}, 'image', region)
+   local scene <close>, filter = makeScene()
+   local fx = filter.new('TileFX', { input=addProducer(filter, 'image', region), tileX=4, tileWidth=3, originY=5 })
+   assert(maxDifference(render(scene), cleared) is 0, 'The fields must be applied')
+   fx.tileX = 0 / 0
+   fx.tileWidth = 0 / 0
+   fx.originY = 0 / 0
+   assert(maxDifference(render(scene), baseline) is 0, 'Clearing every field must restore the default output')
+end
+
+-- Lengths follow the primitive subregion units: viewport percentages in user space, and fractions of the bounding
+-- box with BOUNDING_BOX primitive units.  The client's bounding box is the 16x16 scene.
+
+@Test function UnitsFollowThePrimitiveSubregion()
+   local expected = tiled({ tileX=4, tileY=2, tileWidth=8, tileHeight=4, originX=6, originY=1 }, 'source')
+   local percent = tiled({ tileX='25%', tileY='12.5%', tileWidth='50%', tileHeight='25%', originX='37.5%',
+      originY='6.25%' }, 'source')
+   assert(maxDifference(percent, expected) is 0, 'Percentages must refer to the viewport')
+
+   local box = tiled({ tileX=0.25, tileY=0.125, tileWidth=0.5, tileHeight=0.25, originX=0.375, originY=0.0625 },
+      'source', nil, { units=VUNIT_BOUNDING_BOX })
+   assert(maxDifference(box, expected) is 0, 'BOUNDING_BOX lengths must be fractions of the bounding box')
+end
+
+-- The effect subregion clips the output without moving the lattice.
+
+@Test function SubregionDoesNotMoveTheLattice()
+   local fields = { tileX=4, tileY=2, tileWidth=6, tileHeight=8, originX=1, originY=3 }
+   local full = tiled(fields, 'image', { 0, 0, SIZE, SIZE })
+   for clip in values(array<table> { { 5, 1, 7, 9 }, { 0, 6, 11, 4 }, { 9, 9, 7, 7 } }) do
+      local clipped_fields = table.clone(fields)
+      clipped_fields.x = clip[0]
+      clipped_fields.y = clip[1]
+      clipped_fields.width = clip[2]
+      clipped_fields.height = clip[3]
+      local p = tiled(clipped_fields, 'image', { 0, 0, SIZE, SIZE })
+      for y in {0 to SIZE} do
+         for x in {0 to SIZE} do
+            local inside = (x >= clip[0]) and (x < clip[0] + clip[2]) and (y >= clip[1]) and (y < clip[1] + clip[3])
+            local expected = inside ? at(full, x, y) : '0,0,0,0'
+            assert(at(p, x, y) is expected, f'Clip {clip[0]},{clip[1]}: pixel {x},{y} is {at(p, x, y)}')
+         end
+      end
+   end
+end
+
+-- An opaque producer tiled from a fractional sub-rectangle with a fractional origin has no seams under scaling,
+-- reflection and rotation.
+
+@Test function ShiftedFractionalTilesHaveNoSeams()
+   for _, mode in array<int> { FEM_REPEAT, FEM_MIRROR } do
+      for transform in values(array<str> { 'scale(1.3)', 'matrix(-1.1 0 0 0.9 16 0)', 'rotate(30 8 8)' }) do
+         local scene <close>, filter = makeScene(transform)
+         local flood = filter.new('FloodFX', { colour='0,1,0,1' })
+         filter.new('TileFX', { input=flood, tileX=3.3, tileY=2.7, tileWidth=5.4, tileHeight=4.6, originX=1.1,
+            originY=-0.6, repeatMode=mode })
+         local p = render(scene)
+         for i in {0 to SIZE * SIZE} do
+            local x, y = i % SIZE, math.floor(i / SIZE)
+            -- Only test pixels well inside the transformed filter region.
+            local ux, uy = x + 0.5, y + 0.5
+            if transform is 'rotate(30 8 8)' then
+               local a = math.rad(-30)
+               ux, uy = 8 + (ux - 8) * math.cos(a) - (uy - 8) * math.sin(a), 8 + (ux - 8) * math.sin(a) +
+                  (uy - 8) * math.cos(a)
+            elseif transform is 'scale(1.3)' then
+               ux, uy = ux / 1.3, uy / 1.3
+            else
+               ux, uy = (16 - ux) / 1.1, uy / 0.9
+            end
+            if (ux > 1) and (ux < SIZE - 1) and (uy > 1) and (uy < SIZE - 1) then
+               assert(p[i] is '0,255,0,255', f'Seam at {x},{y} under "{transform}" (mode {mode}): {p[i]}')
+            end
+         end
+      end
+   end
+end
+
+@Test function QuarterTurnMatchesTheAxisAlignedLattice()
+   local fields = { tileX=4, tileY=2, tileWidth=6, tileHeight=5, originX=7, originY=-1 }
+   for kind in values(array<str> { 'image', 'vector' }) do
+      local plain = tiled(fields, kind, { 0, 0, SIZE, SIZE })
+      local turned = tiled(fields, kind, { 0, 0, SIZE, SIZE }, { transform='rotate(90 8 8)' })
+      for y in {0 to SIZE} do
+         for x in {0 to SIZE} do
+            local ux, uy = math.floor(8 + (y + 0.5 - 8)), math.floor(8 - (x + 0.5 - 8))
+            assert(at(turned, x, y) is at(plain, ux, uy),
+               f'Turned {kind} pixel {x},{y} is {at(turned, x, y)}, expected {at(plain, ux, uy)} from {ux},{uy}')
+         end
+      end
+   end
+end
+
+-- SourceGraphic is limited to the filter region, so a patch that extends past it reads nothing there, even where
+-- the client is drawn on the page.
+
+@Test function PatchBeyondTheFilterRegionReadsNothing()
+   local scene <close>, filter = makeScene()
+   filter.width = 12
+   filter.new('TileFX', { sourceType=VSF_GRAPHIC, tileX=8, tileWidth=8 })
+   local p = render(scene)
+   local ref = reference('image')
+   for y in {0 to SIZE} do
+      for x in {0 to 12} do
+         local sx = 8 + wrap(x - 8, 8)
+         local expected = (sx < 12) ? at(ref, sx, y) : '0,0,0,0'
+         assert(at(p, x, y) is expected, f'Pixel {x},{y} is {at(p, x, y)}, expected {expected} from {sx},{y}')
+      end
+   end
+end
+
+@Test function ShearedSourcePatchRespectsTheFilterRegion()
+   local transform = 'matrix(1 0 1 1 0 0)'
+   local ref = reference('image', { transform=transform })
+   for method in values(array<int> { VSM_NEIGHBOUR, VSM_BILINEAR }) do
+      local scene <close>, filter = makeScene(transform)
+      filter.width = 12
+      local tile = filter.new('TileFX', { sourceType=VSF_GRAPHIC, tileX=10, tileWidth=4, resampleMethod=method })
+      local p = render(scene)
+
+      -- At y=1 the pixel centres at x=3 and x=5 land at user x=2 and x=4.
+      -- Their tile positions are user x=10 (device pixel 11) and x=12 (outside the filter).
+      assert(at(p, 3, 1) is at(ref, 11, 1), 'The part of the tile inside the filter region must repeat')
+      assert(at(p, 5, 1) is '0,0,0,0', f'Outside-source pixel is {at(p, 5, 1)} with method {method}')
+
+      tile.tileX = 12
+      p = render(scene)
+      assert(at(p, 3, 1) is '0,0,0,0', 'A tile wholly outside the filter region must be transparent')
+   end
+end
+
+@Test function ShearedTileWithoutPixelCentresReadsNothing()
+   -- The shear maps every device pixel centre to an integer user-space x.  The tile spans x=4.2 to x=4.8.
+   local options = { transform='matrix(1 0 1 1 0 0)' }
+   for method in values(array<int> { VSM_NEIGHBOUR, VSM_BILINEAR }) do
+      local fields = { tileX=4.2, tileWidth=0.6, tileY=2, tileHeight=8, resampleMethod=method }
+      local p = tiled(fields, 'source', nil, options)
+      assert(at(p, 8, 4) is '0,0,0,0', f'Empty-tile pixel is {at(p, 8, 4)} with method {method}')
+   end
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Mirrored repetition and resampling.
+
+-- Alternate copies are reflected about each join, the copy at the origin is unreflected, scalar data is copied
+-- unchanged, and vectors are negated along each reflected axis.
+
+@Test function MirrorReflectsAlternateCopies()
+   local tile = { 4, 2, 6, 8 }
+   for kind in values(array<str> { 'image', 'scalar', 'vector' }) do
+      local ref = reference(kind)
+      local fields = { tileX=4, tileY=2, tileWidth=6, tileHeight=8, repeatMode=FEM_MIRROR }
+      assertMirror(tiled(fields, kind, { 0, 0, SIZE, SIZE }), ref, tile, tile, kind, f'Mirror {kind}')
+
+      fields.originX = 7
+      fields.originY = -1
+      assertMirror(tiled(fields, kind, { 0, 0, SIZE, SIZE }), ref, tile, { 7, -1 }, kind, f'Shifted mirror {kind}')
+
+      -- One tile from the origin the copy is reflected, two tiles on it is not.
+      fields.originX = 7 + 6
+      assertMirror(tiled(fields, kind, { 0, 0, SIZE, SIZE }), ref, tile, { 13, -1 }, kind, f'Odd origin {kind}')
+      fields.originX = 7 + 12
+      assertMirror(tiled(fields, kind, { 0, 0, SIZE, SIZE }), ref, tile, { 7, -1 }, kind, f'Even origin {kind}')
+   end
+end
+
+-- A reflected client mirrors the output pixels, and a quarter turn (the general sampling path) maps pixels to
+-- pixels.  Vector outputs are user-space values, so in both cases the render is the turned axis-aligned render.
+
+@Test function MirrorFollowsTheClientTransform()
+   local fields = { tileX=4, tileY=2, tileWidth=6, tileHeight=5, originX=7, originY=-1, repeatMode=FEM_MIRROR }
+   for kind in values(array<str> { 'image', 'vector' }) do
+      local plain = tiled(fields, kind, { 0, 0, SIZE, SIZE })
+      local reflected = tiled(fields, kind, { 0, 0, SIZE, SIZE }, { transform='matrix(-1 0 0 1 16 0)' })
+      local turned = tiled(fields, kind, { 0, 0, SIZE, SIZE }, { transform='rotate(90 8 8)' })
+      for y in {0 to SIZE} do
+         for x in {0 to SIZE} do
+            assert(at(reflected, x, y) is at(plain, SIZE - 1 - x, y),
+               f'Reflected {kind} pixel {x},{y} is {at(reflected, x, y)}, expected {at(plain, SIZE - 1 - x, y)}')
+            local ux, uy = y, SIZE - 1 - x
+            assert(at(turned, x, y) is at(plain, ux, uy),
+               f'Turned {kind} pixel {x},{y} is {at(turned, x, y)}, expected {at(plain, ux, uy)} from {ux},{uy}')
+         end
+      end
+   end
+end
+
+-- A mirrored normal map must match the normals derived from the equivalently mirrored height field.  The tile spans
+-- user units 4 to 12, so copies are reflected outside of that range.  Pixels at the joins are excluded,
+-- because the derived normals see the kink at the join that the copied normals do not, and so is the edge of the
+-- filter region, where derived normals lack neighbours.  Without rotation the normals match exactly.  Under rotate(30)
+-- the copied normals are resampled, while the derived normals come from a Sobel kernel that is not symmetric about a
+-- mirror axis oblique to the pixel grid.  Measured differences are 16 levels, against 3 for REPEAT copies, 89 when
+-- normals are flipped in user rather than bitmap axes, and 143 without flipping.
+
+function normalScene(Transform:str, MirrorNormals:bool):table
+   local scene <close>, filter = makeScene(Transform)
+   local height = filter.new('TurbulenceFX', { type=TB_NOISE, fx=0.2, fy=0.2, octaves=2, seed=7,
+      outputMode=FOM_HEIGHT })
+   local tile_fields = { tileX=4, tileY=4, tileWidth=8, tileHeight=8, repeatMode=FEM_MIRROR }
+   if MirrorNormals then
+      local normals = filter.new('LightingFX', { type=LT_NORMAL, input=height, scale=6, features=0 })
+      tile_fields.input = normals
+      filter.new('TileFX', tile_fields)
+   else
+      tile_fields.input = height
+      local tiled_height = filter.new('TileFX', tile_fields)
+      filter.new('LightingFX', { type=LT_NORMAL, input=tiled_height, scale=6, features=0 })
+   end
+   return render(scene)
+end
+
+@Test function MirroredNormalMapsMatchTheMirroredHeight()
+   -- User-space positions that are clear of the joins at 4 and 12 and of the filter region's edge.
+   local function clear(U:num):bool
+      return (U >= 1.5) and (U <= SIZE - 1.5) and (math.abs(U - 4) >= 1.5) and (math.abs(U - 12) >= 1.5)
+   end
+
+   for _, case in array<table> { { '', 0 }, { 'matrix(-1 0 0 1 16 0)', 0 }, { 'rotate(90 8 8)', 0 },
+         { 'rotate(30 8 8)', 24 } } do
+      local transform, tolerance = case[0], case[1]
+      local copied = normalScene((transform != '') ? transform : nil, true)
+      local derived = normalScene((transform != '') ? transform : nil, false)
+      local worst, checked, flipped = 0, 0, 0
+      for y in {0 to SIZE} do
+         for x in {0 to SIZE} do
+            local ux, uy = x + 0.5, y + 0.5
+            if transform is 'rotate(30 8 8)' then
+               local a = math.rad(-30)
+               ux, uy = 8 + (x + 0.5 - 8) * math.cos(a) - (y + 0.5 - 8) * math.sin(a),
+                  8 + (x + 0.5 - 8) * math.sin(a) + (y + 0.5 - 8) * math.cos(a)
+            elseif transform is 'rotate(90 8 8)' then
+               ux, uy = y + 0.5, SIZE - (x + 0.5)
+            elseif transform != '' then
+               ux = SIZE - ux
+            end
+            if clear(ux) and clear(uy) then
+               checked++
+               if (ux < 4) or (ux > 12) or (uy < 4) or (uy > 12) then flipped++ end
+               local a, b = at(copied, x, y).split(','), at(derived, x, y).split(',')
+               for c in {0 to 3} do worst = math.max(worst, math.abs(tonumber(a[c]) - tonumber(b[c]))) end
+            end
+         end
+      end
+      assert(flipped > 8, f'Too few reflected pixels were checked under "{transform}" ({flipped} of {checked})')
+      assert(worst <= tolerance,
+         f'Mirrored normals must match the mirrored height under "{transform}" (difference {worst})')
+   end
+end
+
+@Test function MirroredNormalsKeepTheirDirectionUnderShear()
+   -- Horizontal reflection maps (nx, ny, nz) to (-nx, 4*nx + ny, nz) in bitmap axes under this shear.
+   -- The transform maps pixel centres to pixel centres, so the test measures reflection without resampling error.
+   local p = normalScene('matrix(1 0 2 1 -16 0)', true)
+   local worst, checked = 0, 0
+   for y in {4 to 12} do
+      for x in {0 to SIZE} do
+         local ux = x - (2 * y) + 15
+         if (ux < 0) or (ux >= SIZE) or ((ux >= 4) and (ux < 12)) then continue end
+         local offset, _ = mirrorOffset(ux - 4, 8)
+         local source_x = 4 + offset + (2 * y) - 15
+         if (source_x < 0) or (source_x >= SIZE) then continue end
+         local src, dst = at(p, source_x, y).split(','), at(p, x, y).split(',')
+         if (src[3] != '255') or (dst[3] != '255') then continue end
+
+         local nx, ny, nz = tonumber(src[0]) - 128, tonumber(src[1]) - 128, tonumber(src[2]) - 128
+         nx, ny = -nx, (4 * nx) + ny
+         if math.abs(ny) <= 127 then continue end
+         local dx, dy, dz = tonumber(dst[0]) - 128, tonumber(dst[1]) - 128, tonumber(dst[2]) - 128
+         local dot = (nx * dx) + (ny * dy) + (nz * dz)
+         local lengths = math.sqrt(((nx ** 2) + (ny ** 2) + (nz ** 2)) * ((dx ** 2) + (dy ** 2) + (dz ** 2)))
+         assert(lengths > 0, 'Reflection must preserve a nonzero normal')
+         worst = math.max(worst, 1 - (dot / lengths))
+         checked++
+      end
+   end
+   assert(checked > 0, 'No reflected component exceeded the encoding range')
+   assert(worst < 0.001, f'Mirrored normal direction error is {worst}')
+end
+
+-- NEIGHBOUR reads only pixels that are present in the tile; BILINEAR blends them at fractional positions.
+
+@Test function NeighbourResamplingCopiesSourcePixels()
+   for transform in values(array<str> { '', 'scale(1.3)', 'rotate(30 8 8)' }) do
+      local options = { transform=(transform != '') ? transform : nil }
+      local ref = reference('image', options)
+      local present = {}
+      for i in {0 to SIZE * SIZE} do present[ref[i]] = true end
+      present['0,0,0,0'] = true
+
+      for _, mode in array<int> { FEM_REPEAT, FEM_MIRROR } do
+         local fields = { tileX=3.25, tileY=2.5, tileWidth=5.5, tileHeight=6.75, originX=1.4, originY=0.3,
+            repeatMode=mode }
+         local blended = 0
+         for i, value in pairs(tiled(fields, 'image', { 0, 0, SIZE, SIZE }, options)) do
+            if not present[value] then blended++ end
+         end
+         assert(blended > 0, f'BILINEAR must interpolate fractional tiles under "{transform}" (mode {mode})')
+
+         fields.resampleMethod = VSM_NEIGHBOUR
+         for i, value in pairs(tiled(fields, 'image', { 0, 0, SIZE, SIZE }, options)) do
+            assert(present[value], f'NEIGHBOUR pixel {i % SIZE},{math.floor(i / SIZE)} is {value}, which is not ' ..
+               f'in the source under "{transform}" (mode {mode})')
+         end
+      end
+   end
+
+   -- Whole-pixel tiles are exact copies with either method.
+   local fields = { tileX=4, tileY=2, tileWidth=6, tileHeight=8, originX=7, originY=-1 }
+   local bilinear = tiled(fields, 'image', { 0, 0, SIZE, SIZE })
+   fields.resampleMethod = VSM_NEIGHBOUR
+   assert(maxDifference(tiled(fields, 'image', { 0, 0, SIZE, SIZE }), bilinear) is 0,
+      'Whole-pixel tiles must not depend on the resampling method')
+end
+
+-- A tile of red, green and blue bands.  Mirrored joins place red against red and blue against blue, so bilinear taps
+-- that cross a join must be reflected back into the tile: wrapping them would blend red with blue.
+
+@Test function MirroredJoinsReflectTheirTaps()
+   for transform in values(array<str> { 'scale(1.3)', 'rotate(30 8 8)' }) do
+      local scene <close> = obj.new('VectorScene', { pageWidth=SIZE, pageHeight=SIZE, compliance=VSC_NONE })
+      local root = scene.new('VectorViewport', { width=SIZE, height=SIZE, colourSpace=VCS_SRGB })
+      local filter = scene.new('VectorFilter', {
+         units=VUNIT_USERSPACE, primitiveUnits=VUNIT_USERSPACE, x=-8, y=-8, width=32, height=32, colourSpace=VCS_SRGB
+      })
+      check scene.mtAddDef('f', filter)
+      local group = root.new('VectorGroup', { filter='url(#f)' })
+      local _, matrix = check group.mtNewMatrix(false)
+      check mVec.ParseTransform(matrix, transform)
+      group.new('VectorRectangle', { x=3, y=-8, width=3, height=32, fill='#ff0000' })
+      group.new('VectorRectangle', { x=6, y=-8, width=3, height=32, fill='#00ff00' })
+      group.new('VectorRectangle', { x=9, y=-8, width=3, height=32, fill='#0000ff' })
+      filter.new('TileFX', { sourceType=VSF_GRAPHIC, tileX=3.2, tileWidth=8.6, repeatMode=FEM_MIRROR })
+      local p = render(scene)
+      for i in {0 to SIZE * SIZE} do
+         local c = p[i].split(',')
+         local red, blue = tonumber(c[0]), tonumber(c[2])
+         assert((red < 32) or (blue < 32), f'Red and blue blend at {i % SIZE},{math.floor(i / SIZE)} under ' ..
+            f'"{transform}": {p[i]}')
+      end
+   end
+end

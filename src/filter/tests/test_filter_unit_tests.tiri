@@ -14,3 +14,9 @@ end
    assert(total > 0, 'No filter:lookup unit tests were run; the module must be built with UNIT_TESTS=ON.')
    assert(passed is total, f'Passed {passed} of {total} filter:lookup unit tests.  Use --log-api for details.')
 end
+
+@Test function TileUnitTests()
+   local passed, total = mod.test('filter', 'filter:tile')
+   assert(total > 0, 'No filter:tile unit tests were run; the module must be built with UNIT_TESTS=ON.')
+   assert(passed is total, f'Passed {passed} of {total} filter:tile unit tests.  Use --log-api for details.')
+end

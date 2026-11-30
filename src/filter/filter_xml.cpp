@@ -155,18 +155,24 @@ static void write_filter_xml_view_box(filter_xml_element &Element, const view_bo
 
 //********************************************************************************************************************
 
+// Writes a length if it is defined.  Percentages invert the conversion in Unit::read() to preserve pixel boundaries
+// on reload.
+
+static void write_filter_xml_unit(filter_xml_element &Element, std::string_view Name, const Unit &Length)
+{
+   if (not Length.defined()) return;
+   if (Length.scaled()) Element.attribute(Name, Element.number(Length.Value / 0.01) + '%');
+   else Element.attribute(Name, Length.Value);
+}
+
+//********************************************************************************************************************
+
 static void write_filter_xml_subregion(filter_xml_element &Element, const objFilterEffect &Effect)
 {
-   auto write_unit = [&](std::string_view Name, const Unit &Length) {
-      if (not Length.defined()) return;
-      // Invert the percentage conversion in Unit::read() to preserve pixel boundaries on reload.
-      if (Length.scaled()) Element.attribute(Name, Element.number(Length.Value / 0.01) + '%');
-      else Element.attribute(Name, Length.Value);
-   };
-   write_unit("x", Effect.X);
-   write_unit("y", Effect.Y);
-   write_unit("width", Effect.Width);
-   write_unit("height", Effect.Height);
+   write_filter_xml_unit(Element, "x", Effect.X);
+   write_filter_xml_unit(Element, "y", Effect.Y);
+   write_filter_xml_unit(Element, "width", Effect.Width);
+   write_filter_xml_unit(Element, "height", Effect.Height);
 }
 
 //********************************************************************************************************************

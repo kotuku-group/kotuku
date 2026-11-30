@@ -1310,6 +1310,17 @@ function effectXML(SVG:obj!):str
    return filter.effectXML
 end
 
+function saveFilterDocument(SVG:obj!):str
+   local exporter <close> = obj.new('svg', { target=SVG.scene })
+   local file <close> = obj.new('file', { flags=FL_READ|FL_WRITE|FL_NEW|FL_BUFFER })
+   check exporter.acSaveToObject(file, 0)
+   check file.acSeek(SEEK_START, 0)
+   local content = string.alloc(file.size)
+   local _, size = check file.acRead(content)
+   assert(size is file.size, 'The complete saved SVG must be readable')
+   return content
+end
+
 -- A key light, a coloured fill with a range and a spot light, separated by descriptive elements.
 
 MIXED_LIGHTS <const> = '<desc>Key, fill and spot</desc>' ..
@@ -2868,6 +2879,129 @@ end
    assert(mGfx.ReadRGBPixel(original, 17, 14).green is 255, 'The tiled flood must be drawn')
 end
 
+----------------------------------------------------------------------------------------------------------------------
+-- Kōtuku extension attributes on feTile.  The 8 x 8 patch of the source graphic at (8, 8) is lime on its left half
+-- and blue on its right, so that reflected copies can be told apart from repeated ones.  The rest of the graphic is
+-- red, which must never be read.
+
+global TILE_PATCH_CONTENT <const> = '<g filter="url(#f)"><rect width="64" height="64" fill="red"/>' ..
+   '<rect x="8" y="8" width="4" height="8" fill="lime"/><rect x="12" y="8" width="4" height="8" fill="blue"/></g>'
+
+global TILE_PATCH <const> = 'in="SourceGraphic" xvg:tileX="8" xvg:tileY="8" xvg:tileWidth="8" xvg:tileHeight="8"'
+
+global function tileDocument(Attribs:str, Content:str, Declarations:str):obj
+   return document(f'<feTile {Attribs}/>', Content ?? TILE_PATCH_CONTENT, 64, Declarations ?? KOTUKU_NS,
+      'filterUnits="userSpaceOnUse"')
+end
+
+global function isNaN(Value:num):bool
+   return Value != Value
+end
+
+global function tileFX(SVG:obj!):obj
+   local _, filter = check SVG.scene.mtFindDef('f')
+   return obj.find(filter.children('TileFX')[0])
+end
+
+-- Returns 'L' for lime, 'B' for blue and '?' for anything else at each pixel of row 12 from 0 to 31.
+
+global function tileRow(SVG:obj!):str
+   local bmp <close> = draw(SVG, 64)
+   local row = ''
+   for x in {0 to 32} do
+      local p = mGfx.ReadRGBPixel(bmp, x, 12)
+      if (p.red is 0) and (p.green is 255) and (p.blue is 0) and (p.alpha is 255) then row ..= 'L'
+      elseif (p.red is 0) and (p.green is 0) and (p.blue is 255) and (p.alpha is 255) then row ..= 'B'
+      else row ..= '?' end
+   end
+   return row
+end
+
+@Test global function TileExtensionAttributesSetTheFields()
+   local svg <close> = tileDocument('in="SourceGraphic" xvg:tileX="8" xvg:tileY="12.5%" xvg:tileWidth="8" ' ..
+      f'xvg:tileHeight="25%" xvg:originX="3" xvg:originY="-2.5" xvg:repeatMode="mirror" ' ..
+      f'xvg:resampleMethod="{VSM_NEIGHBOUR}"')
+   local fx = tileFX(svg)
+   assert((fx.tileX is 8) and (fx.tileY is 0.125) and (fx.tileWidth is 8) and (fx.tileHeight is 0.25),
+      f'Tile rectangle: {fx.tileX}, {fx.tileY}, {fx.tileWidth}, {fx.tileHeight}')
+   assert((fx.originX is 3) and (fx.originY is -2.5), f'Origin: {fx.originX}, {fx.originY}')
+   assert(fx.repeatMode is FEM_MIRROR, f'repeatMode: {fx.repeatMode}')
+   assert(fx.resampleMethod is VSM_NEIGHBOUR, f'resampleMethod: {fx.resampleMethod}')
+
+   local plain <close> = tileDocument('in="SourceGraphic"')
+   fx = tileFX(plain)
+   assert(isNaN(fx.tileX) and isNaN(fx.tileWidth) and isNaN(fx.originX), 'Omitted attributes must stay undefined')
+   assert((fx.repeatMode is FEM_REPEAT) and (fx.resampleMethod is VSM_BILINEAR), 'Omitted modes must keep defaults')
+   assert(not fx.xmlDef.find('xvg:'), f'A plain feTile must not write extension attributes: {fx.xmlDef}')
+end
+
+@Test global function TileExtensionInvalidValuesKeepTheDefaults()
+   local svg <close> = tileDocument('in="SourceGraphic" xvg:tileX="8" xvg:tileWidth="-4" xvg:tileHeight="0" ' ..
+      f'xvg:repeatMode="clamp" xvg:resampleMethod="{VSM_BICUBIC}"')
+   local fx = tileFX(svg)
+   assert(fx, 'Invalid extension values must not prevent the primitive from being created')
+   assert((fx.tileX is 8) and isNaN(fx.tileWidth) and isNaN(fx.tileHeight),
+      f'Invalid sizes must leave the fallback: {fx.tileWidth}, {fx.tileHeight}')
+   assert(fx.repeatMode is FEM_REPEAT, 'Unknown repeat modes must leave REPEAT')
+   assert(fx.resampleMethod is VSM_BILINEAR, 'Unsupported resampling must leave BILINEAR')
+end
+
+-- The patch repeats with an 8 pixel period from its own position, reflects alternate copies when mirrored, and
+-- follows a moved origin.
+
+@Test global function TileExtensionsRepeatASourcePatch()
+   local cases = {
+      { attribs=TILE_PATCH, row='LLLLBBBBLLLLBBBBLLLLBBBBLLLLBBBB' },
+      { attribs=TILE_PATCH .. ' xvg:repeatMode="mirror"', row='BBBBLLLLLLLLBBBBBBBBLLLLLLLLBBBB' },
+      { attribs=TILE_PATCH .. ' xvg:originX="10"', row='BBLLLLBBBBLLLLBBBBLLLLBBBBLLLLBB' },
+      { attribs=TILE_PATCH .. ' xvg:originX="18" xvg:repeatMode="mirror"',
+        row='LLLLLLBBBBBBBBLLLLLLLLBBBBBBBBLL' }
+   }
+   for _, case in cases do
+      local svg <close> = tileDocument(case.attribs)
+      local row = tileRow(svg)
+      assert(row is case.row, f'{case.attribs}: expected {case.row}, got {row}')
+   end
+end
+
+-- Attributes in another namespace are ignored, as by renderers without the extensions, so the standard source fills
+-- the region unchanged.
+
+@Test global function TileExtensionsRequireTheKotukuNamespace()
+   local foreign = 'xmlns:xvg="http://example.com/other"'
+   local plain <close> = draw(tileDocument('in="SourceGraphic"', nil, foreign), 64)
+   local svg <close> = tileDocument(TILE_PATCH .. ' xvg:repeatMode="mirror"', nil, foreign)
+   assert(isNaN(tileFX(svg).tileX), 'Attributes in a foreign namespace must be ignored')
+   local diff = imageDifference(plain, draw(svg, 64))
+   assert(diff is 0, f'Foreign attributes must render as plain feTile (max difference {diff})')
+end
+
+-- Every extension attribute survives EffectXML and a saved document.  The fractional scale makes the output depend
+-- on the resampling method and the fractional origin.
+
+@Test global function TileExtensionsRoundTrip()
+   local attribs = 'in="SourceGraphic" xvg:tileX="8" xvg:tileY="12.5%" xvg:tileWidth="8" xvg:tileHeight="6" ' ..
+      f'xvg:originX="3" xvg:originY="-2.5" xvg:repeatMode="mirror" xvg:resampleMethod="{VSM_NEIGHBOUR}"'
+   local content = '<g transform="translate(1.3 0.7) scale(1.27)">' .. TILE_PATCH_CONTENT .. '</g>'
+   local svg <close> = tileDocument(attribs, content)
+   local original <close> = draw(svg, 64)
+
+   local fx = tileFX(svg)
+   assert(fx.xmlDef.find(attribs.sub(#'in="SourceGraphic" '), 0, true), f'XMLDef was: {fx.xmlDef}')
+
+   local xml = effectXML(svg)
+   local loaded <close> = document(xml, content, 64, KOTUKU_NS, 'filterUnits="userSpaceOnUse"')
+   local diff = imageDifference(original, draw(loaded, 64))
+   assert(diff is 0, f'The extensions must survive EffectXML (max difference {diff}): {xml}')
+
+   local saved <close> = obj.new('SVG', { statement=saveFilterDocument(svg) })
+   diff = imageDifference(original, draw(saved, 64))
+   assert(diff is 0, f'The extensions must survive a saved document (max difference {diff})')
+
+   fx.resampleMethod = VSM_BILINEAR
+   assert(imageDifference(original, draw(svg, 64)) > 0, 'The fixture must depend on the resampling method')
+end
+
 @Test function OffsetUsesAffineVector()
    local settings = 'filterUnits="userSpaceOnUse"'
    for transform in values(array<str> { 'matrix(0 1 -1 0 56 3)', 'matrix(1 .5 1 1 4 3)' }) do
@@ -2984,17 +3118,6 @@ end
 end
 
 ----------------------------------------------------------------------------------------------------------------------
-
-function saveFilterDocument(SVG:obj!):str
-   local exporter <close> = obj.new('svg', { target=SVG.scene })
-   local file <close> = obj.new('file', { flags=FL_READ|FL_WRITE|FL_NEW|FL_BUFFER })
-   check exporter.acSaveToObject(file, 0)
-   check file.acSeek(SEEK_START, 0)
-   local content = string.alloc(file.size)
-   local _, size = check file.acRead(content)
-   assert(size is file.size, 'The complete saved SVG must be readable')
-   return content
-end
 
 @Test function MorphologyShapeAndChannelsRoundTrip()
    local settings = 'filterUnits="userSpaceOnUse"'

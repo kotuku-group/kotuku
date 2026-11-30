@@ -348,7 +348,7 @@ static ERR describe_filter_xml(extFilterEffect *Effect, filter_xml_element &Elem
       case CLASSID::PAVINGFX:       error = paving_xml(*(extPavingFX *)Effect, Element); break;
       case CLASSID::REMAPFX:        error = remap_xml(*(extRemapFX *)Effect, Element); break;
       case CLASSID::SOURCEFX:       error = source_xml(*(extSourceFX *)Effect, Element); break;
-      case CLASSID::TILEFX:         Element.Name = "feTile"; break;
+      case CLASSID::TILEFX:         error = tile_xml(*(extTileFX *)Effect, Element); break;
       case CLASSID::TURBULENCEFX:   error = turbulence_xml(*(extTurbulenceFX *)Effect, Element); break;
       case CLASSID::WAVEFUNCTIONFX: error = wavefunction_xml(*(extWaveFunctionFX *)Effect, Element); break;
       default: return ERR::NoSupport;

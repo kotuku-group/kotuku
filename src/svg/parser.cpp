@@ -1628,6 +1628,7 @@ ERR svgState::parse_fe_offset(objVectorFilter *Filter, XTag &Tag) noexcept
 
 //********************************************************************************************************************
 // feTile repeats the primitive subregion of its input across its own subregion, which defaults to the filter region.
+// Kōtuku extension attributes select an explicit tile rectangle, lattice origin, mirrored repetition and resampling.
 
 ERR svgState::parse_fe_tile(objVectorFilter *Filter, XTag &Tag) noexcept
 {
@@ -1636,6 +1637,11 @@ ERR svgState::parse_fe_tile(objVectorFilter *Filter, XTag &Tag) noexcept
 
    if (NewObject(CLASSID::TILEFX, &fx) != ERR::Okay) return ERR::NewObject;
    SetOwner(fx, Filter);
+
+   auto report = [&](std::string_view Name, const std::string &Value, ERR Error) {
+      if (Error != ERR::Okay) log.warning("Invalid feTile %.*s value '%s'.", int(Name.size()), Name.data(),
+         Value.c_str());
+   };
 
    std::string result_name;
    for (int a=1; a < std::ssize(Tag.Attribs); a++) {
@@ -1649,9 +1655,26 @@ ERR svgState::parse_fe_tile(objVectorFilter *Filter, XTag &Tag) noexcept
          case SVF_height: fx->setHeight(SVGUnit(val)); break;
          case SVF_in:     parse_input_source(Self, fx, val); break;
          case SVF_result: result_name = val; break;
+
+         default: {
+            const auto local = kotuku_attrib(Self, Tag, Tag.Attribs[a].Name);
+            if (local IS "tileX") report(local, val, fx->setTileX(SVGUnit(val)));
+            else if (local IS "tileY") report(local, val, fx->setTileY(SVGUnit(val)));
+            else if (local IS "tileWidth") report(local, val, fx->setTileWidth(SVGUnit(val)));
+            else if (local IS "tileHeight") report(local, val, fx->setTileHeight(SVGUnit(val)));
+            else if (local IS "originX") report(local, val, fx->setOriginX(SVGUnit(val)));
+            else if (local IS "originY") report(local, val, fx->setOriginY(SVGUnit(val)));
+            else if (local IS "repeatMode") {
+               if (iequals("mirror", val)) fx->setRepeatMode(FEM::MIRROR);
+               else if (iequals("repeat", val)) fx->setRepeatMode(FEM::REPEAT);
+               else log.warning("Unsupported feTile repeatMode '%s'.", val.c_str());
+            }
+            break;
+         }
       }
    }
 
+   parse_filter_resampling(Self, Tag, fx);
    apply_primitive_colour_space(fx, Tag);
    if (!fx->init()) {
       if (!result_name.empty()) parse_result(Self, fx, result_name);

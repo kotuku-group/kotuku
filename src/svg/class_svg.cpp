@@ -227,6 +227,27 @@ are resampled.
 &lt;feTile in="normalTile" result="normals"/&gt;
 </pre>
 
+Kōtuku extension attributes on `feTile` select the tile and arrange its copies.  They are ignored by other SVG
+renderers, which repeat the input's subregion as for plain `feTile`.
+
+<list type="bullet">
+<li>`xvg:tileX`, `xvg:tileY`, `xvg:tileWidth` and `xvg:tileHeight`: the rectangle of the input that is repeated,
+interpreted as for `x`, `y`, `width` and `height`.  Each one that is omitted falls back to the input's subregion, or
+to the filter region for a standard source, so a patch of `SourceGraphic` can be repeated directly.  Sets
+@TileFX.TileX, @TileFX.TileY, @TileFX.TileWidth and @TileFX.TileHeight.</li>
+<li>`xvg:originX` and `xvg:originY`: the position at which an unshifted copy of the tile starts.  The default is the
+corner of the tile.  Sets @TileFX.OriginX and @TileFX.OriginY.</li>
+<li>`xvg:repeatMode`: `repeat` (the default) or `mirror`, which reflects alternate copies so that tiles with
+mismatched opposite edges join continuously.  Sets @TileFX.RepeatMode.</li>
+<li>`xvg:resampleMethod`: the numeric @VSM value for tiles that do not map to whole pixels, as written by
+@VectorFilter.EffectXML.  Sets @TileFX.ResampleMethod.</li>
+</list>
+
+<pre>
+&lt;feTile in="SourceGraphic" xvg:tileX="40" xvg:tileY="40" xvg:tileWidth="32" xvg:tileHeight="32"
+  xvg:repeatMode="mirror"/&gt;
+</pre>
+
 <header>Lighting Extensions</header>
 
 Declaring a Kōtuku namespace enables the enhanced lighting of @LightingFX by default (see #Init).
