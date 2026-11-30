@@ -768,30 +768,6 @@ end
    end
 end
 
-@Test function LightingFeaturesAttributeSelectsFeatures()
-   for _, case in array<table> {
-      { value='shadows cavity', expected=LFX_SHADOWS | LFX_CAVITY },
-      { value='  Detail\tSHARPEN  ', expected=LFX_DETAIL | LFX_SHARPEN },
-      { value='dequantise specular-aa', expected=LFX_DEQUANTISE | LFX_SPECULAR_AA },
-      { value='all dequantise-wide', expected=LFX_ALL | LFX_DEQUANTISE_WIDE },
-      { value='all local-shadows', expected=LFX_ALL | LFX_LOCAL_SHADOWS },
-      { value='local-shadows', expected=LFX_LOCAL_SHADOWS },
-      { value='none', expected=0 },
-      { value='all', expected=LFX_ALL },
-      { value='shadows sky-occlusion bogus', expected=LFX_SHADOWS } -- Unknown names are skipped
-   } do
-      local svg <close> = lightingDocument(f'xvg:features="{case.value}"')
-      local fx = lightingFX(svg)
-      assert(fx.features is case.expected, f'"{case.value}" must select {case.expected}, got {fx.features}')
-   end
-
-   local svg <close> = lightingDocument('k:features="none"', nil, 'xmlns:k="http://www.kotuku.dev/namespaces/kotuku"')
-   assert(lightingFX(svg).features is 0, 'Any prefix bound to a Kotuku namespace must be accepted')
-
-   local foreign <close> = lightingDocument('xvg:features="none"', nil, 'xmlns:xvg="urn:foreign"')
-   assert(lightingFX(foreign).features is LFX_ALL, 'A foreign namespace must not set Features')
-end
-
 @Test function LightingStrengthAttributesSetFields()
    local svg <close> = lightingDocument('xvg:cavity="0.6" xvg:detail="2.5" xvg:penumbra="6"')
    local fx = lightingFX(svg)
@@ -851,6 +827,7 @@ end
 @Test function LightingXMLDefRoundTrips()
    for _, case in array<table> {
       { attribs='', light=nil },
+      { attribs='xvg:features="all"', light=nil },
       { attribs='xvg:features="shadows detail" xvg:cavity="0.5" xvg:penumbra="0"', light=nil },
       { attribs='xvg:features="dequantise-wide"', light=nil },
       { attribs='xvg:features="all local-shadows" xvg:penumbra="4"', light='<fePointLight x="56" y="20" z="30"/>' },

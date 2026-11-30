@@ -14,10 +14,9 @@ idl_gen ("${MOD}.tdl" NAME ${MOD}_defs OUTPUT "${INCLUDE_OUTPUT}/modules/vector.
 idl_compile ("${MOD}.tdl" NAME ${MOD}_idl OUTPUT "${CMAKE_CURRENT_SOURCE_DIR}/idl.h"
    DEPENDS ${vector_tdl_dependencies})
 
-# vector_common holds the self-contained code that the Vector and Filter modules both need: the AGG sources, the
-# colour maps, colour ramp construction, aspect ratio support and the pixel format.  It must not reference Vector
-# module globals.  Linking it as a static archive keeps KOTUKU_STATIC builds free of duplicate symbols, while each
-# modular library carries its own copy.
+# Vector and Filter share affine transforms and curve flattening for AGG path iteration, as well as aspect ratio
+# support, colour maps, colour ramps and the pixel format.  Keep these implementations independent of Vector module
+# globals.  The static archive supplies one copy to a static build and a local copy to each modular library.
 
 add_library (vector_common STATIC)
 
@@ -26,27 +25,13 @@ set_target_properties (vector_common PROPERTIES
    CXX_STANDARD_REQUIRED ON
    POSITION_INDEPENDENT_CODE ON)
 
-set (vector_common_sources
+target_sources (vector_common PRIVATE
    "${CMAKE_CURRENT_SOURCE_DIR}/aspect_ratio.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/colourmaps.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/pixfmt.cpp"
-   "${CMAKE_CURRENT_SOURCE_DIR}/painters/gradient_colours.cpp")
-
-target_sources (vector_common PRIVATE
-   ${vector_common_sources}
-   #"${CMAKE_CURRENT_SOURCE_DIR}/agg/src/agg_arrowhead.cpp"
-   "${CMAKE_CURRENT_SOURCE_DIR}/agg/src/agg_bezier_arc.cpp"
+   "${CMAKE_CURRENT_SOURCE_DIR}/painters/gradient_colours.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/agg/src/agg_curves.cpp"
-   "${CMAKE_CURRENT_SOURCE_DIR}/agg/src/agg_vcgen_contour.cpp"
-   "${CMAKE_CURRENT_SOURCE_DIR}/agg/src/agg_vcgen_dash.cpp"
-   #"${CMAKE_CURRENT_SOURCE_DIR}/agg/src/agg_vcgen_markers_term.cpp"
-   "${CMAKE_CURRENT_SOURCE_DIR}/agg/src/agg_vcgen_smooth_poly1.cpp"
-   "${CMAKE_CURRENT_SOURCE_DIR}/agg/src/agg_vcgen_stroke.cpp"
-   "${CMAKE_CURRENT_SOURCE_DIR}/agg/src/agg_image_filters.cpp"
-   "${CMAKE_CURRENT_SOURCE_DIR}/agg/src/agg_line_aa_basics.cpp"
-   "${CMAKE_CURRENT_SOURCE_DIR}/agg/src/agg_line_profile_aa.cpp"
-   "${CMAKE_CURRENT_SOURCE_DIR}/agg/src/agg_trans_affine.cpp"
-   "${CMAKE_CURRENT_SOURCE_DIR}/agg/src/agg_trans_single_path.cpp")
+   "${CMAKE_CURRENT_SOURCE_DIR}/agg/src/agg_trans_affine.cpp")
 
 target_include_directories (vector_common PRIVATE
    "${PROJECT_SOURCE_DIR}/include"
@@ -55,8 +40,6 @@ target_include_directories (vector_common PRIVATE
 # vector.h has no include guard, so the split-out sources receive it as the precompiled header, as in the module.
 
 target_precompile_headers (vector_common PRIVATE "vector.h")
-set_source_files_properties (${vector_common_sources} PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
-set_target_properties (vector_common PROPERTIES UNITY_BUILD ON UNITY_BUILD_BATCH_SIZE 8)
 
 if (MSVC)
    target_compile_options (vector_common PRIVATE /GS-)
@@ -97,7 +80,17 @@ set (vector_sources
    "${CMAKE_CURRENT_SOURCE_DIR}/painters/painters.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/transformers/transformers.cpp")
 
-target_sources (${MOD} PRIVATE ${vector_sources})
+target_sources (${MOD} PRIVATE
+   ${vector_sources}
+   "${CMAKE_CURRENT_SOURCE_DIR}/agg/src/agg_bezier_arc.cpp"
+   "${CMAKE_CURRENT_SOURCE_DIR}/agg/src/agg_vcgen_contour.cpp"
+   "${CMAKE_CURRENT_SOURCE_DIR}/agg/src/agg_vcgen_dash.cpp"
+   "${CMAKE_CURRENT_SOURCE_DIR}/agg/src/agg_vcgen_smooth_poly1.cpp"
+   "${CMAKE_CURRENT_SOURCE_DIR}/agg/src/agg_vcgen_stroke.cpp"
+   "${CMAKE_CURRENT_SOURCE_DIR}/agg/src/agg_image_filters.cpp"
+   "${CMAKE_CURRENT_SOURCE_DIR}/agg/src/agg_line_aa_basics.cpp"
+   "${CMAKE_CURRENT_SOURCE_DIR}/agg/src/agg_line_profile_aa.cpp"
+   "${CMAKE_CURRENT_SOURCE_DIR}/agg/src/agg_trans_single_path.cpp")
 
 target_include_directories (${MOD} PRIVATE
    "${CMAKE_CURRENT_SOURCE_DIR}/agg/include")
@@ -107,8 +100,9 @@ target_include_directories (${MOD} PRIVATE
 target_precompile_headers(${MOD} PRIVATE
    "vector.h" "font.h")
 
-# Keep the main sources separate so an edit does not rebuild unrelated module implementations.
+# Batch the AGG sources and keep module implementations separate for incremental builds.
 set_source_files_properties(${vector_sources} PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
+set_target_properties (${MOD} PROPERTIES UNITY_BUILD ON)
 
 target_link_libraries (${MOD} PUBLIC unicode)
 target_link_libraries (${MOD} PUBLIC linear_rgb)
