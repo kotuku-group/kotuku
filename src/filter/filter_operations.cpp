@@ -108,10 +108,19 @@ static filter_operation describe_filter_operation(const extFilterEffect *Effect)
          };
       }
 
+      case CLASSID::LOOKUPFX:
+         return {
+            .Inputs = SINGLE,
+            .Sampling = effect_sampling<extLookupFX>,
+            .InputFormat = true,
+            .InputRegion = false
+         };
+
       case CLASSID::MATHFX: {
          const auto math = (const extMathFX *)Effect;
+         const int arity = math_operator_arity(math->Operator);
          return {
-            .Inputs = (math_operator_arity(math->Operator) >= 2) ? DUAL : SINGLE,
+            .Inputs = (arity >= 2) ? DUAL : ((arity IS 1) ? SINGLE : GENERATOR),
             .Primary = filter_input_kind::ANY,
             .Format = math_output_format(math->OutputMode),
             .Secondary = filter_input_kind::ANY,

@@ -22,6 +22,7 @@ class objDisplacementFX;
 class objFloodFX;
 class objGradientMapFX;
 class objLightingFX;
+class objLookupFX;
 class objMathFX;
 class objMergeFX;
 class objMorphologyFX;
@@ -294,6 +295,14 @@ enum class GMA : int {
    RAMP = 2,
 };
 
+// Coordinate interpretation for LookupFX maps.
+
+enum class LCM : int {
+   NIL = 0,
+   NORMALISED = 0,
+   PRIMITIVE = 1,
+};
+
 // Mathematical operators for MathFX.
 
 enum class MTH : int {
@@ -340,6 +349,7 @@ enum class MTH : int {
    LENGTH = 39,
    DOT = 40,
    NORMALISE = 41,
+   POSITION = 42,
 };
 
 // Alpha handling modes for MathFX image output.
@@ -2192,6 +2202,159 @@ class objLightingFX : public objFilterEffect {
    inline ERR setUnitY(const double Value) noexcept {
       auto field = &this->Class->Dictionary[20];
       return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+};
+
+// LookupFX class definition
+
+#define VER_LOOKUPFX (1.000000)
+
+class objLookupFX : public objFilterEffect {
+   public:
+   static constexpr CLASSID CLASS_ID = CLASSID::LOOKUPFX;
+   static constexpr CSTRING CLASS_NAME = "LookupFX";
+
+   using create = kt::Create<objLookupFX>;
+   objLookupFX(objMetaClass *pClass, OBJECTID pUID) noexcept : objFilterEffect(pClass, pUID) {}
+
+   // Action stubs
+
+   inline ERR draw() noexcept { return Action(AC::Draw, this, nullptr); }
+   inline ERR drawArea(int X, int Y, int Width, int Height) noexcept {
+      struct acDraw args = { X, Y, Width, Height };
+      return Action(AC::Draw, this, &args);
+   }
+   inline ERR init() noexcept { return InitObject(this); }
+
+   // Customised field getting
+
+   inline ERR getScaleX(double &Value) noexcept {
+      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 0));
+      return ERR::Okay;
+   }
+
+   inline ERR getScaleY(double &Value) noexcept {
+      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 8));
+      return ERR::Okay;
+   }
+
+   inline ERR getOffsetX(double &Value) noexcept {
+      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 16));
+      return ERR::Okay;
+   }
+
+   inline ERR getOffsetY(double &Value) noexcept {
+      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 24));
+      return ERR::Okay;
+   }
+
+   inline ERR getCoordinateMode(LCM &Value) noexcept {
+      Value = *((LCM *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 32));
+      return ERR::Okay;
+   }
+
+   inline ERR getXChannel(MCH &Value) noexcept {
+      Value = *((MCH *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 36));
+      return ERR::Okay;
+   }
+
+   inline ERR getYChannel(MCH &Value) noexcept {
+      Value = *((MCH *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 40));
+      return ERR::Okay;
+   }
+
+   inline ERR getEdgeMode(FEM &Value) noexcept {
+      Value = *((FEM *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 44));
+      return ERR::Okay;
+   }
+
+   inline ERR getResampleMethod(VSM &Value) noexcept {
+      Value = *((VSM *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 48));
+      return ERR::Okay;
+   }
+
+   inline ERR getXMap(objFilterEffect * &Value) noexcept {
+      auto field = &this->Class->Dictionary[18];
+      return field->GetValue(this, &Value);
+   }
+
+   inline ERR getYMap(objFilterEffect * &Value) noexcept {
+      auto field = &this->Class->Dictionary[28];
+      return field->GetValue(this, &Value);
+   }
+
+   inline ERR getCoordinates(objFilterEffect * &Value) noexcept {
+      auto field = &this->Class->Dictionary[27];
+      return field->GetValue(this, &Value);
+   }
+
+   inline ERR getXMLDef(std::string &Value) noexcept {
+      auto field = &this->Class->Dictionary[5];
+      return field->GetValue(this, &Value);
+   }
+
+
+   // Customised field setting
+
+   inline ERR setScaleX(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[24];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setScaleY(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[25];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setOffsetX(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[22];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setOffsetY(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[26];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setCoordinateMode(const LCM Value) noexcept {
+      auto field = &this->Class->Dictionary[21];
+      return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
+   inline ERR setXChannel(const MCH Value) noexcept {
+      auto field = &this->Class->Dictionary[19];
+      return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
+   inline ERR setYChannel(const MCH Value) noexcept {
+      auto field = &this->Class->Dictionary[23];
+      return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
+   inline ERR setEdgeMode(const FEM Value) noexcept {
+      auto field = &this->Class->Dictionary[29];
+      return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
+   inline ERR setResampleMethod(const VSM Value) noexcept {
+      auto field = &this->Class->Dictionary[20];
+      return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
+   inline ERR setXMap(objFilterEffect * Value) noexcept {
+      auto field = &this->Class->Dictionary[18];
+      return field->WriteValue(this, field, 0x08100309, Value);
+   }
+
+   inline ERR setYMap(objFilterEffect * Value) noexcept {
+      auto field = &this->Class->Dictionary[28];
+      return field->WriteValue(this, field, 0x08100309, Value);
+   }
+
+   inline ERR setCoordinates(objFilterEffect * Value) noexcept {
+      auto field = &this->Class->Dictionary[27];
+      return field->WriteValue(this, field, 0x08100309, Value);
    }
 
 };

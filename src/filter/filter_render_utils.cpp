@@ -369,6 +369,29 @@ static TClipRectangle<int> filter_input_region(const extFilterEffect *Effect, co
 }
 
 //********************************************************************************************************************
+// Returns true if the edge mode of an input must be applied in its source region's own coordinates with a
+// filter_tap_resolver.  That is the case when the mode extends the input and the client is rotated or skewed, so that
+// the region does not fill the device rectangle that filter_input_region() addresses.
+
+static bool filter_resolves_taps(const agg::trans_affine &Transform, FEM Edge)
+{
+   return (Edge != FEM::TRANSPARENT) and ((Transform.shx != 0) or (Transform.shy != 0));
+}
+
+// Builds the tap resolver for a source region in client user coordinates.  OriginX and OriginY convert local bitmap
+// pixel indices to the sample indices of the input.
+
+static filter_tap_resolver filter_region_resolver(const agg::trans_affine &Transform,
+   const TClipRectangle<double> &Region, int OriginX, int OriginY, FEM Edge)
+{
+   const double width = Region.width(), height = Region.height();
+   return { Transform.sx * width, Transform.shx * height,
+      (Transform.sx * Region.left) + (Transform.shx * Region.top) + Transform.tx - 0.5 + OriginX,
+      Transform.shy * width, Transform.sy * height,
+      (Transform.shy * Region.left) + (Transform.sy * Region.top) + Transform.ty - 0.5 + OriginY, Edge };
+}
+
+//********************************************************************************************************************
 // Fit a scalar grid like a bitmap, retaining float precision and leaving uncovered pixels invalid.
 
 template<class Sample>

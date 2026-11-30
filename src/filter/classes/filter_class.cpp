@@ -340,6 +340,7 @@ static ERR describe_filter_xml(extFilterEffect *Effect, filter_xml_element &Elem
       case CLASSID::GRADIENTMAPFX:  error = gradientmap_xml(*(extGradientMapFX *)Effect, Element); break;
       case CLASSID::IMAGEFX:        error = image_xml(*(extImageFX *)Effect, Element); break;
       case CLASSID::LIGHTINGFX:     error = lighting_xml(*(extLightingFX *)Effect, Element); break;
+      case CLASSID::LOOKUPFX:       error = lookup_xml(*(extLookupFX *)Effect, Element); break;
       case CLASSID::MATHFX:         error = math_xml(*(extMathFX *)Effect, Element); break;
       case CLASSID::MERGEFX:        Element.Name = "feMerge"; break;
       case CLASSID::MORPHOLOGYFX:   error = morphology_xml(*(extMorphologyFX *)Effect, Element); break;
@@ -452,8 +453,11 @@ static ERR bind_filter_xml(std::span<extFilterEffect * const> Effects, std::span
          const auto math = (const extMathFX *)effect;
          const int arity = math_operator_arity(math->Operator);
 
-         if (effect->SourceType IS VSF::NONE) element.attribute("in", "none");
-         else if (auto error = bind("in", effect->SourceType, effect->Input); error != ERR::Okay) return error;
+         // A generating operator reads no operands, so its input is not exported.
+         if (arity >= 1) {
+            if (effect->SourceType IS VSF::NONE) element.attribute("in", "none");
+            else if (auto error = bind("in", effect->SourceType, effect->Input); error != ERR::Okay) return error;
+         }
 
          if ((arity >= 2) and (effect->MixType != VSF::NONE)) {
             if (auto error = bind("in2", effect->MixType, effect->Mix); error != ERR::Okay) return error;
@@ -496,6 +500,15 @@ static ERR bind_filter_xml(std::span<extFilterEffect * const> Effects, std::span
       }
       else if (effect->classID() IS CLASSID::MATHFX) {
          // Operands were bound above.
+      }
+      else if (effect->classID() IS CLASSID::LOOKUPFX) {
+         const auto lookup = (const extLookupFX *)effect;
+         for (const auto &[attribute, map] : { std::pair { "xMap", &lookup->XMapInput },
+             std::pair { "yMap", &lookup->YMapInput }, std::pair { "coordinates", &lookup->CoordinatesInput } }) {
+            if (map->Source IS VSF::NONE) continue;
+            if (map->Source != VSF::REFERENCE) return ERR::NoSupport;
+            if (auto error = bind(attribute, map->Source, map->Reference); error != ERR::Okay) return error;
+         }
       }
       else if (effect->FilterExtension and (not effect->FilterExtension->Inputs.empty())) {
          if (effect->classID() IS CLASSID::PAVINGFX) {

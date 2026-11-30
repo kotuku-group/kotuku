@@ -449,6 +449,46 @@ the filter instead.  Sets <class name="MathFX" field="DomainPolicy">MathFX.Domai
   &lt;/filter&gt;
 &lt;/defs&gt;
 </pre>
+<p>The <code>xvg:feLookup</code> element samples its input at coordinates supplied by earlier results, with <class name="LookupFX">LookupFX</class>.  Where <code>feDisplacementMap</code> offsets each output position, <code>xvg:feLookup</code> replaces it, which suits coordinate remaps, ST map images and nonlinear repetition.  An axis without a map uses the output position, so the element also scales, flips and repeats its input on its own.  Its attributes are unprefixed:</p>
+<list type="bullet">
+<li><code>in</code>: the input to sample, as for standard primitives.  A scalar or vector field keeps its data kind.  Sets
+<class name="FilterEffect" field="Input">FilterEffect.Input</class>.</li>
+<li><code>xMap</code> and <code>yMap</code>: earlier <code>result</code> names that supply the X and Y coordinates as scalar fields or as a channel of
+a colour image.  Sets <class name="LookupFX" field="XMap">LookupFX.XMap</class> and <class name="LookupFX" field="YMap">LookupFX.YMap</class>.</li>
+<li><code>coordinates</code>: an earlier <code>result</code> that supplies both coordinates, as a vector field or as two channels of a
+colour image.  It cannot be combined with <code>xMap</code> or <code>yMap</code>; whichever appears later on the element is ignored with
+a warning.  Sets <class name="LookupFX" field="Coordinates">LookupFX.Coordinates</class>.</li>
+<li><code>xChannelSelector</code> and <code>yChannelSelector</code>: the colour image channel for each coordinate: <code>R</code>, <code>G</code>, <code>B</code>, <code>A</code> or
+<code>luminance</code>.  The defaults are <code>R</code> and <code>G</code>, the layout of ST and UV map images.  Channel values are read as stored,
+without colour space conversion.  Sets <class name="LookupFX" field="XChannel">LookupFX.XChannel</class> and <class name="LookupFX" field="YChannel">LookupFX.YChannel</class>.</li>
+<li><code>coordinateMode</code>: <code>normalised</code> (or <code>normalized</code>, the default), where (0, 0) and (1, 1) are the corners of the
+input's subregion, or <code>primitive</code> for the filter's primitive units.  Sets <class name="LookupFX" field="CoordinateMode">LookupFX.CoordinateMode</class>.</li>
+<li><code>scaleX</code>, <code>scaleY</code>, <code>offsetX</code> and <code>offsetY</code>: finite numbers that scale each coordinate and then offset it, in the
+units of <code>coordinateMode</code>.  The defaults are <code>1</code>, <code>1</code>, <code>0</code> and <code>0</code>.  Sets the same-named <class name="LookupFX">LookupFX</class> fields.</li>
+<li><code>edgeMode</code>: <code>transparent</code> (the default), <code>clamp</code>, <code>repeat</code> or <code>mirror</code>, for coordinates beyond the input's
+subregion.  The <code>feConvolveMatrix</code> keywords <code>none</code>, <code>duplicate</code> and <code>wrap</code> are accepted as aliases of
+<code>transparent</code>, <code>clamp</code> and <code>repeat</code>.  Sets <class name="LookupFX" field="EdgeMode">LookupFX.EdgeMode</class>.</li>
+<li><code>image-rendering</code>: <code>optimizeSpeed</code> selects nearest-neighbour sampling; the default is bilinear.  The numeric
+<code>xvg:resampleMethod</code> attribute is also accepted, as written by <class name="VectorFilter" field="EffectXML">VectorFilter.EffectXML</class>.  Sets
+<class name="LookupFX" field="ResampleMethod">LookupFX.ResampleMethod</class>.</li>
+</list>
+<p>The shared <code>x</code>, <code>y</code>, <code>width</code>, <code>height</code>, <code>result</code> and <code>color-interpolation-filters</code> attributes apply as they do to standard primitives.  The default subregion follows the coordinate maps rather than the input, so a small texture looked up through a full-size map fills the map's area.  Map samples that are invalid, outside the map's subregion or fully transparent give transparent output pixels.  Invalid attribute values log a warning and retain their defaults.  Other renderers do not draw the element.</p>
+<p>The first filter below mirrors its source horizontally.  The second repeats a texture tile at a rate that follows a cellular distance field.  The third applies an ST map image, whose red and green channels give the source position of each pixel.</p>
+<pre>&lt;defs xmlns:xvg=&quot;http://www.kotuku.dev/xmlns/svg&quot;&gt;
+  &lt;filter id=&quot;mirror&quot;&gt;
+    &lt;xvg:feLookup in=&quot;SourceGraphic&quot; scaleX=&quot;-1&quot; offsetX=&quot;1&quot;/&gt;
+  &lt;/filter&gt;
+  &lt;filter id=&quot;cells&quot;&gt;
+    &lt;feImage href=&quot;tile.png&quot; width=&quot;20%&quot; height=&quot;20%&quot; result=&quot;tile&quot;/&gt;
+    &lt;xvg:feCellular seed=&quot;5&quot; cellSize=&quot;25%&quot; mode=&quot;f1&quot; xvg:outputMode=&quot;height&quot; result=&quot;dist&quot;/&gt;
+    &lt;xvg:feLookup in=&quot;tile&quot; xMap=&quot;dist&quot; yMap=&quot;dist&quot; scaleX=&quot;6&quot; scaleY=&quot;3&quot; edgeMode=&quot;repeat&quot;/&gt;
+  &lt;/filter&gt;
+  &lt;filter id=&quot;stmap&quot;&gt;
+    &lt;feImage href=&quot;lens_stmap.png&quot; result=&quot;st&quot;/&gt;
+    &lt;xvg:feLookup in=&quot;SourceGraphic&quot; coordinates=&quot;st&quot; edgeMode=&quot;clamp&quot;/&gt;
+  &lt;/filter&gt;
+&lt;/defs&gt;
+</pre>
 <p>Animation timing is controlled through the <fl>FrameRate</fl> field, with callback support via <fl>FrameCallback</fl> for custom rendering workflows.  The implementation maintains compatibility with the complete SVG specification while providing enhanced programmatic access unique to Kotuku.</p>
 <p>Please refer to the W3C's online documentation for exhaustive information on the SVG standard.</p></description>
     <source>

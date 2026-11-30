@@ -1,0 +1,169 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- LookupFX through xvg:feLookup.
+
+Row 1: a polar remap that wraps a checked texture around the centre, an inverse polar remap that unrolls concentric
+rings and spokes into horizontal and vertical lines, a swirl, and a lens bulge.  Each coordinate field is built with
+xvg:feMath from the position operator.
+Row 2: a 44 x 44 texture tile repeated at a rate that follows a cellular distance field, an ST map image whose red
+and green channels hold source positions, a mirrored 3 x 3 repeat without maps, and a fractal noise height field
+swirled at full float precision before a gradient map colours it.
+
+Each tile is a 220 x 220 filter region in its own user space. -->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" width="980" height="500"
+  viewBox="0 0 980 500">
+  <defs>
+    <pattern id="checks" patternUnits="userSpaceOnUse" width="22" height="22">
+      <rect width="22" height="22" fill="#f4f1de"/>
+      <rect width="11" height="11" fill="#3d405b"/>
+      <rect x="11" y="11" width="11" height="11" fill="#e07a5f"/>
+    </pattern>
+
+    <!-- A checked texture with a green band along the top and a gold band along the left, so that orientation
+      survives the remap. -->
+    <g id="texture">
+      <rect width="220" height="220" fill="url(#checks)"/>
+      <rect width="220" height="44" fill="#81b29a" opacity="0.85"/>
+      <rect width="33" height="220" fill="#f2cc8f" opacity="0.85"/>
+    </g>
+
+    <!-- Rings and spokes around the centre of the tile. -->
+    <g id="target">
+      <rect width="220" height="220" fill="#14213d"/>
+      <g fill="none" stroke-width="7">
+        <circle cx="110" cy="110" r="22" stroke="#fca311"/>
+        <circle cx="110" cy="110" r="44" stroke="#e5e5e5"/>
+        <circle cx="110" cy="110" r="66" stroke="#fca311"/>
+        <circle cx="110" cy="110" r="88" stroke="#e5e5e5"/>
+      </g>
+      <g stroke="#2ec4b6" stroke-width="5">
+        <line x1="110" y1="0" x2="110" y2="220"/>
+        <line x1="0" y1="110" x2="220" y2="110"/>
+        <line x1="32" y1="32" x2="188" y2="188"/>
+        <line x1="188" y1="32" x2="32" y2="188"/>
+      </g>
+    </g>
+
+    <!-- Row 1 -->
+
+    <filter id="polar" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feMath operator="position" xvg:outputMode="vector" result="pos"/>
+      <xvg:feMath in="pos" operator="subtract" valueB="0.5" xvg:outputMode="vector" result="d"/>
+      <xvg:feMath in="d" operator="vecX" result="dx"/>
+      <xvg:feMath in="d" operator="vecY" result="dy"/>
+      <xvg:feMath in="dy" in2="dx" operator="atan2" result="angle"/>
+      <xvg:feMath in="d" operator="length" result="radius"/>
+      <xvg:feLookup in="SourceGraphic" xMap="angle" yMap="radius" scaleX="0.1591549" offsetX="0.5" scaleY="2"
+        edgeMode="repeat"/>
+    </filter>
+
+    <!-- Output X is the angle and output Y the radius: the source is sampled at
+      0.5 + 0.5 y (cos 2 pi x, sin 2 pi x). -->
+    <filter id="inverse_polar" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feMath operator="position" xvg:outputMode="vector" result="pos"/>
+      <xvg:feMath in="pos" operator="vecX" result="u"/>
+      <xvg:feMath in="pos" operator="vecY" result="v"/>
+      <xvg:feMath in="u" operator="multiply" valueB="6.2831853" result="angle"/>
+      <xvg:feMath in="v" operator="multiply" valueB="0.5" result="radius"/>
+      <xvg:feMath in="angle" operator="cos" result="c"/>
+      <xvg:feMath in="angle" operator="sin" result="s"/>
+      <xvg:feMath in="c" in2="s" operator="pack" xvg:outputMode="vector" result="dir"/>
+      <xvg:feMath in="dir" in2="radius" operator="multiply" xvg:outputMode="vector" result="offset"/>
+      <xvg:feMath in="offset" operator="add" valueB="0.5" xvg:outputMode="vector" result="coords"/>
+      <xvg:feLookup in="SourceGraphic" coordinates="coords"/>
+    </filter>
+
+    <!-- The angle turns by up to 3 radians at the centre, falling smoothly to none at radius 0.5. -->
+    <filter id="swirl" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feMath operator="position" xvg:outputMode="vector" result="pos"/>
+      <xvg:feMath in="pos" operator="subtract" valueB="0.5" xvg:outputMode="vector" result="d"/>
+      <xvg:feMath in="d" operator="vecX" result="dx"/>
+      <xvg:feMath in="d" operator="vecY" result="dy"/>
+      <xvg:feMath in="dy" in2="dx" operator="atan2" result="angle"/>
+      <xvg:feMath in="d" operator="length" result="radius"/>
+      <xvg:feMath in="radius" operator="smoothstep" valueB="0" valueC="0.5" result="falloff"/>
+      <xvg:feMath in="none" valueA="1" in2="falloff" operator="subtract" result="weight"/>
+      <xvg:feMath in="weight" operator="multiply" valueB="3" result="twist"/>
+      <xvg:feMath in="angle" in2="twist" operator="add" result="turned"/>
+      <xvg:feMath in="turned" operator="cos" result="c"/>
+      <xvg:feMath in="turned" operator="sin" result="s"/>
+      <xvg:feMath in="c" in2="s" operator="pack" xvg:outputMode="vector" result="dir"/>
+      <xvg:feMath in="dir" in2="radius" operator="multiply" xvg:outputMode="vector" result="offset"/>
+      <xvg:feMath in="offset" operator="add" valueB="0.5" xvg:outputMode="vector" result="coords"/>
+      <xvg:feLookup in="SourceGraphic" coordinates="coords"/>
+    </filter>
+
+    <!-- Inside radius 0.5 each offset d from the centre samples d (2|d|)^0.8, which magnifies the centre. -->
+    <filter id="lens" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feMath operator="position" xvg:outputMode="vector" result="pos"/>
+      <xvg:feMath in="pos" operator="subtract" valueB="0.5" xvg:outputMode="vector" result="d"/>
+      <xvg:feMath in="d" operator="length" result="radius"/>
+      <xvg:feMath in="radius" operator="multiply" valueB="2" result="r2"/>
+      <xvg:feMath in="r2" operator="pow" valueB="0.8" result="gain"/>
+      <xvg:feMath in="radius" operator="less" valueB="0.5" result="inside"/>
+      <xvg:feMath in="inside" in2="gain" valueC="1" operator="select" result="factor"/>
+      <xvg:feMath in="d" in2="factor" operator="multiply" xvg:outputMode="vector" result="offset"/>
+      <xvg:feMath in="offset" operator="add" valueB="0.5" xvg:outputMode="vector" result="coords"/>
+      <xvg:feLookup in="SourceGraphic" coordinates="coords"/>
+    </filter>
+
+    <!-- Row 2 -->
+
+    <filter id="cells" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <feOffset in="SourceGraphic" x="44" y="44" width="44" height="44" result="tile"/>
+      <xvg:feCellular seed="5" cellSize="55" mode="f1" xvg:outputMode="height" result="dist"/>
+      <xvg:feLookup in="tile" xMap="dist" yMap="dist" scaleX="6" scaleY="3" edgeMode="repeat"/>
+    </filter>
+
+    <filter id="stmap" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <feImage href="lookup_stmap.png" x="0" y="0" width="220" height="220" preserveAspectRatio="none" result="st"/>
+      <xvg:feLookup in="SourceGraphic" coordinates="st" edgeMode="clamp"/>
+    </filter>
+
+    <filter id="mirror_tiles" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feLookup in="SourceGraphic" scaleX="3" scaleY="3" edgeMode="mirror"/>
+    </filter>
+
+    <filter id="warped_height" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feFractalNoise seed="9" type="fractalNoise" baseFrequency="0.02" numOctaves="4" normalise="true"
+        xvg:outputMode="height" result="height"/>
+      <xvg:feMath operator="position" xvg:outputMode="vector" result="pos"/>
+      <xvg:feMath in="pos" operator="subtract" valueB="0.5" xvg:outputMode="vector" result="d"/>
+      <xvg:feMath in="d" operator="vecX" result="dx"/>
+      <xvg:feMath in="d" operator="vecY" result="dy"/>
+      <xvg:feMath in="dy" in2="dx" operator="atan2" result="angle"/>
+      <xvg:feMath in="d" operator="length" result="radius"/>
+      <xvg:feMath in="radius" operator="smoothstep" valueB="0" valueC="0.5" result="falloff"/>
+      <xvg:feMath in="none" valueA="1" in2="falloff" operator="subtract" result="weight"/>
+      <xvg:feMath in="weight" operator="multiply" valueB="5" result="twist"/>
+      <xvg:feMath in="angle" in2="twist" operator="add" result="turned"/>
+      <xvg:feMath in="turned" operator="cos" result="c"/>
+      <xvg:feMath in="turned" operator="sin" result="s"/>
+      <xvg:feMath in="c" in2="s" operator="pack" xvg:outputMode="vector" result="dir"/>
+      <xvg:feMath in="dir" in2="radius" operator="multiply" xvg:outputMode="vector" result="offset"/>
+      <xvg:feMath in="offset" operator="add" valueB="0.5" xvg:outputMode="vector" result="coords"/>
+      <xvg:feLookup in="height" coordinates="coords" result="warped"/>
+      <xvg:feGradientMap in="warped" colormap="cmap:viridis"/>
+    </filter>
+  </defs>
+
+  <rect width="980" height="500" fill="#101418"/>
+
+  <g transform="translate(20 20)"><use href="#texture" filter="url(#polar)"/></g>
+  <g transform="translate(260 20)"><use href="#target" filter="url(#inverse_polar)"/></g>
+  <g transform="translate(500 20)"><use href="#texture" filter="url(#swirl)"/></g>
+  <g transform="translate(740 20)"><use href="#texture" filter="url(#lens)"/></g>
+
+  <g transform="translate(20 260)"><use href="#texture" filter="url(#cells)"/></g>
+  <g transform="translate(260 260)"><use href="#texture" filter="url(#stmap)"/></g>
+  <g transform="translate(500 260)"><use href="#target" filter="url(#mirror_tiles)"/></g>
+  <g transform="translate(740 260)"><rect width="220" height="220" filter="url(#warped_height)"/></g>
+</svg>

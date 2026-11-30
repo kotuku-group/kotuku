@@ -339,6 +339,25 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     ~int(MTC) MatcapMode
   ]])
 
+  enums('LCM', { type='int', start=0, comment='Coordinate interpretation for LookupFX maps.' },
+    'NORMALISED: Coordinates are fractions of the source region, where (0, 0) is the top-left corner and (1, 1) the bottom-right corner.',
+    'PRIMITIVE: Coordinates are in the primitive units of the filter, as for the X and Y fields of an effect.')
+
+  klass('LookupFX',       { base='FilterEffect', src='classes/filter_lookup.cpp', output='classes/filter_lookup_def.c', comment='Coordinate lookup filter support class.', extended=true, references={ 'LCM', 'MCH', 'FEM', 'VSM' } }, [[
+    ~double ScaleX
+    ~double ScaleY
+    ~double OffsetX
+    ~double OffsetY
+    ~int(LCM) CoordinateMode
+    ~int(MCH) XChannel
+    ~int(MCH) YChannel
+    ~int(FEM) EdgeMode
+    ~int(VSM) ResampleMethod
+    ~obj(FilterEffect) XMap
+    ~obj(FilterEffect) YMap
+    ~obj(FilterEffect) Coordinates
+  ]])
+
   enums('MTH', { type='int', start=0, comment='Mathematical operators for MathFX.' },
     'ADD: Componentwise addition (A + B).',
     'SUBTRACT: Componentwise subtraction (A - B).',
@@ -381,7 +400,8 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     'VEC_Y: Extract the Y component of 2D vector A.',
     'LENGTH: Compute the Euclidean length of 2D vector A (hypot(Ax, Ay)).',
     'DOT: Compute the 2D dot product of vectors A and B (Ax * Bx + Ay * By).',
-    'NORMALISE: Normalise 2D vector A to unit length.')
+    'NORMALISE: Normalise 2D vector A to unit length.',
+    'POSITION: Generate the position of each pixel as a 2D vector, where (0, 0) is the top-left corner of the primitive subregion and (1, 1) the bottom-right corner.')
 
   enums('MAM', { type='int', start=0, comment='Alpha handling modes for MathFX image output.' },
     'PRESERVE: Evaluate RGB through the operator and preserve operand A alpha.',

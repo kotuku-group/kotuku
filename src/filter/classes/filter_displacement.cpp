@@ -22,6 +22,10 @@ A normal map supplied directly by @LightingFX with type `NORMAL` is read as sign
 X and green for Y.  A component of 128, or a transparent normal-map pixel, gives zero displacement along
 that axis.  Set #NormalConvention to read normal maps from other sources, such as @ImageFX.
 
+When the client is rotated or skewed, the `CLAMP`, `REPEAT` and `MIRROR` edge modes clamp, wrap or mirror in the
+source region's own coordinates, so that displaced samples continue across its rotated edges.  The source region is
+the primitive subregion of @FilterEffect.Input, or the filter region for a standard source.
+
 -END-
 
 *********************************************************************************************************************/
@@ -85,7 +89,8 @@ static ERR DISPLACEMENTFX_Draw(extDisplacementFX *Self, struct acDraw *Args)
    if ((width <= 0) or (height <= 0)) return ERR::Okay;
 
    const auto edge = Self->EdgeMode;
-   const auto region = filter_input_region(Self, source, step->Inputs.front().Producer, edge);
+   const auto producer = step->Inputs.front().Producer;
+   const auto region = filter_input_region(Self, source, producer, edge);
    const filter_rgba_sampler input { source.Data, source.Stride, region.left, region.top, region.right, region.bottom };
 
    const auto x_channel = Self->XChannel, y_channel = Self->YChannel;
@@ -142,6 +147,15 @@ static ERR DISPLACEMENTFX_Draw(extDisplacementFX *Self, struct acDraw *Args)
    const int input_x = render.VectorClip.left - source.OriginX, input_y = render.VectorClip.top - source.OriginY;
    const int map_x = render.VectorClip.left - map.OriginX, map_y = render.VectorClip.top - map.OriginY;
    const bool nearest = Self->ResampleMethod IS VSM::NEIGHBOUR;
+
+   // A rotated or skewed source region does not fill its device rectangle, so edge modes other than TRANSPARENT
+   // resolve their taps in the region's own coordinates.  The source region is the primitive subregion of the
+   // producer, or the filter region for a standard source.
+
+   const auto &source_region = producer ? producer->Subregion : render.FilterRegion;
+   const bool resolve_taps = filter_resolves_taps(render.Transform, edge) and source_region.valid() and
+      finite_region(source_region);
+   const auto resolver = filter_region_resolver(render.Transform, source_region, input_x, input_y, edge);
    auto render_rows = [&](int StartY, int EndY) {
       for (int y = StartY; y < EndY; y++) {
          auto dest = target->Data + std::ptrdiff_t(y) * target->LineWidth + std::ptrdiff_t(clip.Left) * 4;
@@ -161,7 +175,8 @@ static ERR DISPLACEMENTFX_Draw(extDisplacementFX *Self, struct acDraw *Args)
 
             const double sample_x = double(x + input_x) + (xx * vx) + (yx * vy);
             const double sample_y = double(y + input_y) + (xy * vx) + (yy * vy);
-            if (nearest) input.sample<filter_interpolation::NEAREST>(dest, sample_x, sample_y, edge);
+            if (resolve_taps) input.sample(dest, sample_x, sample_y, resolver, nearest, straight ? alpha : -1);
+            else if (nearest) input.sample<filter_interpolation::NEAREST>(dest, sample_x, sample_y, edge);
             else input.sample<filter_interpolation::BILINEAR>(dest, sample_x, sample_y, edge, straight ? alpha : -1);
          }
       }

@@ -19,6 +19,7 @@
 #include "classes/filter_gradientmap.cpp"
 #include "classes/filter_image.cpp"
 #include "classes/filter_lighting.cpp"
+#include "classes/filter_lookup.cpp"
 #include "classes/filter_math.cpp"
 #include "classes/filter_merge.cpp"
 #include "classes/filter_morphology.cpp"
@@ -39,6 +40,21 @@
 #include "filter_inputs.cpp"
 #include "filter_regions.cpp"
 
+#ifdef UNIT_TESTS
+#include "tests/unit_filter_sampling.cpp"
+#include "tests/unit_filter_lookup.cpp"
+
+//********************************************************************************************************************
+// Runs the native unit tests through MODTest().  Options names a single suite, e.g. "filter:sampling" or
+// "filter:lookup", or is empty to run every suite.
+
+void filter_unit_tests(std::string_view Options, int &Passed, int &Total)
+{
+   if (Options.empty() or (Options IS "filter:sampling")) filter_sampling_unit_tests(Passed, Total);
+   if (Options.empty() or (Options IS "filter:lookup")) filter_lookup_unit_tests(Passed, Total);
+}
+#endif
+
 //********************************************************************************************************************
 // Returns true if an RGBA8 result stores normal components as data.  Tiling carries over the flag from its producer.
 
@@ -46,7 +62,8 @@ static bool normal_map_result(const filter_step &Step)
 {
    const auto effect = Step.Effect;
    if (effect->classID() IS CLASSID::LIGHTINGFX) return ((const extLightingFX *)effect)->Type IS LT::NORMAL;
-   if ((effect->classID() IS CLASSID::TILEFX) and (not Step.Inputs.empty())) {
+   if (((effect->classID() IS CLASSID::TILEFX) or (effect->classID() IS CLASSID::LOOKUPFX)) and
+       (not Step.Inputs.empty())) {
       if (auto producer = Step.Inputs.front().Producer; producer) return producer->Result.NormalMap;
    }
    return false;

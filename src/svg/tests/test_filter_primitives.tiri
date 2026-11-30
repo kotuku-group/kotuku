@@ -1887,6 +1887,63 @@ end
    end
 end
 
+-- Under a rotated client the input region does not fill its device rectangle.  Edge modes must extend the rotated
+-- 40-unit tile at user 12-52 rather than read the empty corners of its bounding box.  A red map shifts the tile by
+-- Scale / 2 along the client's X axis.
+
+@Test global function DisplacementEdgeModesFollowRotatedRegions()
+   local function render(Scale:num, Edge:str, Resampling:str):obj
+      local effects = '<feOffset in="SourceGraphic" x="12" y="12" width="40" height="40" result="tile"/>' ..
+         '<feFlood flood-color="red" result="map"/>' ..
+         f'<feDisplacementMap in="tile" in2="map" scale="{Scale}" xChannelSelector="R" yChannelSelector="A" ' ..
+         f'xvg:neutralY="1" xvg:edgeMode="{Edge}" image-rendering="{Resampling}"/>'
+      -- An opaque background, so that the abutting colour edges leave no seams in alpha.
+      local content = '<g transform="rotate(30 32 32)" filter="url(#f)"><rect width="64" height="64" fill="red"/>' ..
+         '<rect x="32" width="32" height="32" fill="lime"/><rect x="32" y="32" width="32" height="32" fill="blue"/></g>'
+      local svg <close> = document(effects, content, 64, KOTUKU_NS)
+      return draw(svg, 64)
+   end
+
+   -- Pixel centres at least one unit inside the rotated tile.
+   local function inside(X:num, Y:num):bool
+      local a = math.rad(-30)
+      local dx, dy = X + 0.5 - 32, Y + 0.5 - 32
+      local ux = 32 + dx * math.cos(a) - dy * math.sin(a)
+      local uy = 32 + dx * math.sin(a) + dy * math.cos(a)
+      return (ux >= 13) and (ux < 51) and (uy >= 13) and (uy < 51)
+   end
+
+   for edge in values(array<str> { 'clamp', 'repeat', 'mirror' }) do
+      local bmp <close> = render(32, edge, 'auto')
+      for y in {0 to 64} do
+         for x in {0 to 64} do
+            if inside(x, y) then
+               local alpha = mGfx.ReadRGBPixel(bmp, x, y).alpha
+               assert(alpha >= 250, f'Edge mode {edge} left a gap at {x},{y} (alpha {alpha})')
+            end
+         end
+      end
+   end
+
+   -- Nearest sampling is periodic: a shift by one period, which is 40 units for repeat and 80 for mirror, reads the
+   -- same pixels as no shift.
+   for edge, scale in { ['repeat']=80, ['mirror']=160 } do
+      local still <close> = render(0, edge, 'optimizeSpeed')
+      local shifted <close> = render(scale, edge, 'optimizeSpeed')
+      for y in {0 to 64} do
+         for x in {0 to 64} do
+            if inside(x, y) then
+               local p = mGfx.ReadRGBPixel(still, x, y)
+               local r, g, b, a = p.red, p.green, p.blue, p.alpha
+               local q = mGfx.ReadRGBPixel(shifted, x, y)
+               assert((r is q.red) and (g is q.green) and (b is q.blue) and (a is q.alpha),
+                  f'A {edge} shift by one period must reproduce pixel {x},{y}')
+            end
+         end
+      end
+   end
+end
+
 ----------------------------------------------------------------------------------------------------------------------
 -- Ambient occlusion maps.  The content is a horizontal ramp from black to white, published as 'ao'.  It is opaque,
 -- so the surface is flat, and the albedo is a flood.  Without direct light the result is albedo x ambient x ao.
@@ -4570,4 +4627,161 @@ end
    local loaded <close> = document(xml, content, 64, KOTUKU_NS, 'filterUnits="userSpaceOnUse"')
    local diff = imageDifference(bmp, draw(loaded, 64))
    assert(diff is 0, f'xvg:vectorMap must re-parse to an identical render (max difference {diff}): {xml}')
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- xvg:feLookup, declared global because of the 200-local limit.  The content is red on the left half and lime on
+-- the right, with blue over the top quarter of the right half.
+
+global LOOKUP_CONTENT = '<g filter="url(#f)"><rect width="32" height="64" fill="red"/>' ..
+   '<rect x="32" width="32" height="64" fill="lime"/><rect x="32" width="32" height="16" fill="blue"/></g>'
+
+global function lookupDocument(Effects:str, Attribs:str, Content:str):obj
+   return document(Effects, Content ?? LOOKUP_CONTENT, 64, f'{KOTUKU_NS} {Attribs ?? ""}')
+end
+
+global function lookupFX(SVG:obj!):obj
+   local _, filter = check SVG.scene.mtFindDef('f')
+   local ids = filter.children('LookupFX')
+   if (not ids) or (#ids is 0) then return nil end
+   return obj.find(ids[0])
+end
+
+global function lookupPixel(SVG:obj!, X:num, Y:num):str
+   local bmp <close> = draw(SVG, 64)
+   local p = mGfx.ReadRGBPixel(bmp, X, Y)
+   return f'{p.red},{p.green},{p.blue},{p.alpha}'
+end
+
+-- Renders Effects, reloads its EffectXML, and checks that the reload renders identically and exports the same XML.
+
+global function lookupRoundTrip(Effects:str, Label:str):str
+   local svg <close> = lookupDocument(Effects)
+   local xml = effectXML(svg)
+   local loaded <close> = lookupDocument(xml)
+   local diff = imageDifference(draw(svg, 64), draw(loaded, 64))
+   assert(diff is 0, f'{Label}: EffectXML must re-parse to an identical render (max difference {diff}): {xml}')
+   assert(effectXML(loaded) is xml, f'{Label}: the reloaded filter must export the same XML: {effectXML(loaded)}')
+   return xml
+end
+
+@Test global function LookupParsesAttributesAndAliases()
+   local svg <close> = lookupDocument('<xvg:feLookup in="SourceGraphic" xChannelSelector="B" ' ..
+      'yChannelSelector="luminance" coordinateMode="normalized" scaleX="2" scaleY="0.5" offsetX="0.25" ' ..
+      'offsetY="-0.5" edgeMode="wrap" image-rendering="optimizeSpeed" x="2" y="3" width="40" height="50"/>')
+   local fx = lookupFX(svg)
+   assert(fx, 'xvg:feLookup must create a LookupFX')
+   assert((fx.xChannel is MCH_BLUE) and (fx.yChannel is MCH_LUMINANCE), 'Channel selectors')
+   assert(fx.coordinateMode is LCM_NORMALISED, 'normalized is an alias of normalised')
+   assert((fx.scaleX is 2) and (fx.scaleY is 0.5) and (fx.offsetX is 0.25) and (fx.offsetY is -0.5), 'Scale and offset')
+   assert(fx.edgeMode is FEM_REPEAT, 'wrap is an alias of repeat')
+   assert(fx.resampleMethod is VSM_NEIGHBOUR, 'image-rendering="optimizeSpeed" selects NEIGHBOUR')
+
+   local aliases = { none=FEM_TRANSPARENT, transparent=FEM_TRANSPARENT, duplicate=FEM_CLAMP, clamp=FEM_CLAMP,
+      wrap=FEM_REPEAT, ['repeat']=FEM_REPEAT, mirror=FEM_MIRROR }
+   for alias, mode in pairs(aliases) do
+      local doc <close> = lookupDocument(f'<xvg:feLookup edgeMode="{alias}"/>')
+      assert(lookupFX(doc).edgeMode is mode, f'edgeMode="{alias}"')
+   end
+
+   local primitive <close> = lookupDocument('<xvg:feLookup coordinateMode="primitive" xvg:resampleMethod="0"/>')
+   assert(lookupFX(primitive).coordinateMode is LCM_PRIMITIVE, 'coordinateMode="primitive"')
+   assert(lookupFX(primitive).resampleMethod is VSM_AUTO, 'xvg:resampleMethod')
+
+   -- Only canonical names are exported.
+   local xml = lookupRoundTrip('<xvg:feLookup in="SourceGraphic" edgeMode="duplicate" coordinateMode="normalized"/>',
+      'Aliases')
+   assert(xml.find('edgeMode="clamp"', 0, true) and (not xml.find('coordinateMode', 0, true)),
+      f'Aliases must export canonical values: {xml}')
+end
+
+@Test global function LookupFlipRenders()
+   local svg <close> = lookupDocument('<xvg:feLookup in="SourceGraphic" scaleX="-1" offsetX="1"/>')
+   assert(lookupPixel(svg, 5, 30) is '0,255,0,255', 'The left half must read the right half')
+   assert(lookupPixel(svg, 5, 5) is '0,0,255,255', 'The top-left corner must read the blue quarter')
+   assert(lookupPixel(svg, 50, 30) is '255,0,0,255', 'The right half must read the left half')
+   lookupRoundTrip('<xvg:feLookup in="SourceGraphic" scaleX="-1" offsetX="1"/>', 'Flip')
+end
+
+-- Maps built with xvg:feMath are bound by result name and survive EffectXML.
+
+@Test global function LookupMapsFromFeMath()
+   local scalar = '<xvg:feMath in="none" valueA="0.75" valueB="0" result="mx"/>' ..
+      '<xvg:feLookup in="SourceGraphic" xMap="mx" image-rendering="optimizeSpeed"/>'
+   local svg <close> = lookupDocument(scalar)
+   assert(lookupPixel(svg, 3, 40) is '0,255,0,255', 'xMap 0.75 must read the right half')
+   assert(lookupPixel(svg, 3, 5) is '0,0,255,255', 'xMap must keep the identity Y coordinate')
+   local xml = lookupRoundTrip(scalar, 'xMap')
+   assert(xml.find('xMap="', 0, true), f'xMap must be exported: {xml}')
+
+   local ymap = '<xvg:feMath in="none" valueA="0.1" valueB="0" result="my"/>' ..
+      '<xvg:feLookup in="SourceGraphic" yMap="my"/>'
+   local ysvg <close> = lookupDocument(ymap)
+   assert(lookupPixel(ysvg, 50, 60) is '0,0,255,255', 'yMap 0.1 must read the top rows')
+   lookupRoundTrip(ymap, 'yMap')
+
+   -- x = 0.9 * 2 + 0.5 = 2.3 mirrors to 0.3 (red), and y = 0.9.
+   local vector = '<xvg:feMath in="none" valueA="0.9" valueB="0.9" operator="pack" xvg:outputMode="vector" ' ..
+      'result="v"/><xvg:feLookup in="SourceGraphic" coordinates="v" edgeMode="mirror" scaleX="2" offsetX="0.5"/>'
+   local vsvg <close> = lookupDocument(vector)
+   assert(lookupPixel(vsvg, 40, 3) is '255,0,0,255', 'coordinates with a mirrored edge')
+   xml = lookupRoundTrip(vector, 'coordinates')
+   assert(xml.find('coordinates="', 0, true), f'coordinates must be exported: {xml}')
+
+   -- The polar remap from the class documentation.
+   local polar = '<xvg:feMath operator="position" xvg:outputMode="vector" result="pos"/>' ..
+      '<xvg:feMath in="pos" operator="subtract" valueB="0.5" xvg:outputMode="vector" result="d"/>' ..
+      '<xvg:feMath in="d" operator="vecX" result="dx"/><xvg:feMath in="d" operator="vecY" result="dy"/>' ..
+      '<xvg:feMath in="dy" in2="dx" operator="atan2" result="angle"/>' ..
+      '<xvg:feMath in="d" operator="length" result="radius"/>' ..
+      '<xvg:feLookup in="SourceGraphic" xMap="angle" yMap="radius" scaleX="0.1591549" offsetX="0.5" scaleY="2" ' ..
+      'edgeMode="repeat"/>'
+   local psvg <close> = lookupDocument(polar)
+   -- Below and right of the centre the angle is about 0.59 radians, so u = 0.59 (the right half), and v = 0.92.  The
+   -- mirror position above the centre has a negative angle, which gives u = 0.41 (the left half).
+   assert(lookupPixel(psvg, 56, 48) is '0,255,0,255', 'Polar remap below and right of the centre')
+   assert(lookupPixel(psvg, 56, 16) is '255,0,0,255', 'Polar remap above and right of the centre')
+   lookupRoundTrip(polar, 'Polar')
+end
+
+-- A coordinates attribute after xMap conflicts with it and is dropped, and the filter still draws.
+
+@Test global function LookupConflictingMapIsDropped()
+   local svg <close> = lookupDocument('<xvg:feMath in="none" valueA="0.75" valueB="0" result="mx"/>' ..
+      '<xvg:feMath in="none" valueA="0.5" valueB="0.5" operator="pack" xvg:outputMode="vector" result="v"/>' ..
+      '<xvg:feLookup in="SourceGraphic" xMap="mx" coordinates="v"/>')
+   local fx = lookupFX(svg)
+   assert(fx.coordinates is nil, 'coordinates must be dropped after xMap')
+   assert(fx.xMap != nil, 'xMap must be kept')
+   assert(lookupPixel(svg, 3, 40) is '0,255,0,255', 'The filter must draw with xMap alone')
+end
+
+@Test global function LookupInvalidAttributesKeepDefaults()
+   local svg <close> = lookupDocument('<xvg:feLookup in="SourceGraphic" xChannelSelector="purple" ' ..
+      'coordinateMode="pixels" scaleX="abc" offsetY="inf" edgeMode="wobble" image-rendering="crisp" xMap="missing" ' ..
+      'xvg:resampleMethod="7"/>')
+   local xml = effectXML(svg)
+   assert(xml is '<xvg:feLookup in="SourceGraphic"/>', f'Invalid attributes must keep the defaults: {xml}')
+   assert(lookupPixel(svg, 5, 30) is '255,0,0,255', 'The filter must still draw as an identity lookup')
+end
+
+@Test global function LookupRequiresKotukuNamespace()
+   local default_ns <close> = lookupDocument('<feLookup xmlns="http://www.kotuku.dev/xmlns/svg" in="SourceGraphic" ' ..
+      'scaleX="-1" offsetX="1"/>')
+   assert(lookupFX(default_ns), 'feLookup in the Kotuku default namespace must be recognised')
+   assert(lookupPixel(default_ns, 5, 30) is '0,255,0,255', 'The default-namespace lookup must draw')
+
+   local plain <close> = obj.new('svg', { statement='<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64">' ..
+      '<filter id="f"><feLookup scaleX="-1"/></filter></svg>' })
+   assert(lookupFX(plain) is nil, 'feLookup without the Kotuku namespace must be ignored')
+end
+
+-- Like the other xvg: filter elements, xvg:feLookup draws in a document that declares svg2 compliance.
+
+@Test global function LookupDrawsUnderSVG2Compliance()
+   local svg <close> = lookupDocument('<xvg:feLookup in="SourceGraphic" scaleX="-1" offsetX="1"/>',
+      'xvg:compliance="svg2"')
+   assert(svg.scene.compliance is VSC_SVG2, 'The document must declare SVG2 compliance')
+   assert(lookupFX(svg), 'xvg:feLookup must be created')
+   assert(lookupPixel(svg, 5, 30) is '0,255,0,255', 'xvg:feLookup must draw in an svg2 document')
 end
