@@ -215,6 +215,15 @@ On an `feImage` with an external file reference, `xvg:outputMode="height"` suppl
 stored channel as `R` (default), `G`, `B`, `A` or `luminance`.  The values are resampled as heights without colour
 conversion.
 
+On an `feImage` that references an element with `href="#id"`, `xvg:outputMode="height"` captures branch alpha as
+a floating-point height.  Continuous gradient interpolation retains the small changes in slope used to light a
+hemispherical gradient (`easing="circleIn"` on a two-stop radial gradient).  See @SourceFX for the capture
+rules and 8-bit fallbacks.  This attribute is ignored in `SVG1` and `SVG2` compliance modes.
+
+<pre>
+&lt;feImage href="#clay" x="0" y="0" width="500" height="320" xvg:outputMode="height" result="height"/&gt;
+</pre>
+
 To repeat a map, limit the primitive that supplies it to a single tile with `x`, `y`, `width` and `height`, then pass
 its result to `feTile`.  The tile repeats across the subregion of `feTile`, which defaults to the filter region, with
 copies aligned to the tile's own position.  `feTile` keeps the data kind of its input: a normal map from

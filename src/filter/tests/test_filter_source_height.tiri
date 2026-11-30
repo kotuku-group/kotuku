@@ -1,0 +1,913 @@
+-- SourceFX floating-point height capture (OutputMode = HEIGHT):
+-- field defaults and limits, runtime switching, agreement with SourceAlpha across solid fills, strokes, outline text,
+-- nested opacity, clip paths and SVG <mask>, sub-level step survival, subregion zeroing and clipping, fallback
+-- exactness, and recursion rejection.
+
+   include 'svg', 'vector', 'filter', 'display'
+   module display as mGfx
+
+SIZE <const> = 64
+KOTUKU_NS <const> = 'xmlns:xvg="http://www.kotuku.dev/xmlns/svg"'
+
+function drawScene(Scene:obj!, Size:num, Bkgd:str):obj
+   local s = Size ?? SIZE
+   local bmp = obj.new('Bitmap', { width=s, height=s, bitsPerPixel=32,
+      flags=BMF_ALPHA_CHANNEL, bkgd=Bkgd ?? '0,0,0,0', blendMode=BLM_NONE })
+   check bmp.acClear()
+   Scene.{ pageWidth=s, pageHeight=s, bitmap=bmp }
+   check Scene.acDraw()
+   Scene.bitmap = nil
+   return bmp
+end
+
+function renderSVG(Defs:str!, FilterEffects:str!, Client:str, Size:num):obj
+   local s = Size ?? SIZE
+   local client = Client ?? f'<rect width="{s}" height="{s}" filter="url(#f)"/>'
+   local svg <close> = obj.new('SVG', { statement=f'<svg xmlns="http://www.w3.org/2000/svg" {KOTUKU_NS} ' ..
+      f'width="{s}" height="{s}" viewBox="0 0 {s} {s}"><defs>{Defs}' ..
+      f'<filter id="f" filterUnits="userSpaceOnUse" x="0" y="0" width="{s}" height="{s}" ' ..
+      f'color-interpolation-filters="sRGB">{FilterEffects}</filter></defs>{client}</svg>' })
+   return drawScene(svg.scene, s)
+end
+
+-- Packs a SCALAR_F32 result named Result into RG (16-bit precision) so every pixel can be read back as a float in
+-- [0, 1] without 8-bit quantisation.
+
+function packHeight(Result:str!):str
+   return f'<xvg:feMath in="{Result}" operator="clamp" valueB="0" valueC="1" result="_c"/>' ..
+      '<xvg:feMath in="_c" operator="multiply" valueB="255" result="_s"/>' ..
+      '<xvg:feMath in="_s" operator="floor" result="_fl"/>' ..
+      '<xvg:feMath in="_fl" operator="divide" valueB="255" result="_hi"/>' ..
+      '<xvg:feMath in="_s" operator="fract" result="_lo"/>' ..
+      '<xvg:feMath in="_hi" in2="_lo" operator="pack" outputMode="image" alphaMode="opaque"/>'
+end
+
+function readPackedHeight(Bitmap:obj!, X:num!, Y:num!):num
+   local p = mGfx.ReadRGBPixel(Bitmap, X, Y)
+   return (p.red + (p.green / 255)) / 255
+end
+
+function gradStop(Offset:num!, Alpha:num!):struct
+   local s = struct.new('GradientStop')
+   s.offset    = Offset
+   s.rgb.red   = 1.0
+   s.rgb.green = 1.0
+   s.rgb.blue  = 1.0
+   s.rgb.alpha = Alpha
+   return s
+end
+
+-- Verifies that round(height * 255) agrees with SourceAlpha within Tolerance levels at every pixel of a SIZE x SIZE
+-- render.  When AllowSeamShift is true (for discontinuous REPEAT/CLIP/hard-stop seams where AGG's 4-bit fixed-point
+-- truncation and double precision can land on opposite sides of a jump), a pixel also passes if it agrees with an
+-- immediate 3x3 neighbour in SourceAlpha.
+
+function assertAgreesWithSourceAlpha(Label:str!, Defs:str!, Tolerance:num, AllowSeamShift:bool)
+   local tol = Tolerance ?? 1
+   local height_bmp <close> = renderSVG(Defs,
+      f'<feImage href="#branch" x="0" y="0" width="{SIZE}" height="{SIZE}" xvg:outputMode="height" result="h"/>' ..
+      packHeight('h'))
+   local alpha_bmp <close> = renderSVG(Defs,
+      f'<feImage href="#branch" x="0" y="0" width="{SIZE}" height="{SIZE}"/>')
+
+   local worst, worst_x, worst_y, worst_h, worst_a = 0, 0, 0, 0, 0
+   local nonzero = 0
+   for y in {0 to SIZE} do
+      for x in {0 to SIZE} do
+         local h = readPackedHeight(height_bmp, x, y)
+         local h8 = math.floor((h * 255) + 0.5)
+         local a = mGfx.ReadRGBPixel(alpha_bmp, x, y).alpha
+         if a > 0 then nonzero++ end
+         local d = math.abs(h8 - a)
+         if (d > tol) and AllowSeamShift then
+            for ny in {math.max(0, y - 1) to math.min(SIZE, y + 2)} do
+               for nx in {math.max(0, x - 1) to math.min(SIZE, x + 2)} do
+                  local na = mGfx.ReadRGBPixel(alpha_bmp, nx, ny).alpha
+                  d = math.min(d, math.abs(h8 - na))
+               end
+            end
+         end
+         if d > worst then
+            worst, worst_x, worst_y, worst_h, worst_a = d, x, y, h8, a
+         end
+      end
+   end
+   assert(nonzero > 0, f'{Label}: test branch produced no visible alpha')
+   assert(worst <= tol,
+      f'{Label}: height vs SourceAlpha differed by {worst} levels at ({worst_x},{worst_y}): {worst_h} vs {worst_a}')
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Test function OutputModeDefaultsLimitsAndRuntimeSwitching()
+   local scene <close> = obj.new('VectorScene', { pageWidth=SIZE, pageHeight=SIZE, compliance=VSC_NONE })
+   local root = scene.new('VectorViewport', { width=SIZE, height=SIZE, colourSpace=VCS_SRGB })
+   local rect = scene.new('VectorRectangle', { x=8, y=8, width=48, height=48, fill='rgb(255,0,0)', fillOpacity=0.5 })
+   check scene.mtAddDef('src', rect)
+
+   local filter = scene.new('VectorFilter', {
+      units=VUNIT_USERSPACE, primitiveUnits=VUNIT_USERSPACE, x=0, y=0, width=SIZE, height=SIZE, colourSpace=VCS_SRGB
+   })
+   check scene.mtAddDef('f', filter)
+
+   local fx = filter.new('SourceFX', { sourceName='src', x=0, y=0, width=SIZE, height=SIZE })
+   assert(fx.outputMode is FOM_IMAGE, f'Default OutputMode must be IMAGE, got {fx.outputMode}')
+
+   for mode in values(array<int> { FOM_NATIVE, FOM_VECTOR, 99 }) do
+      local err = fx.set('outputMode', mode)
+      assert(err is ERR_OutOfRange, f'OutputMode {mode} must return ERR_OutOfRange, got {err}')
+   end
+   assert(fx.outputMode is FOM_IMAGE, 'Rejected mode writes must not change OutputMode')
+
+   -- Render in IMAGE mode first, then switch to HEIGHT at runtime and feed into MathFX -> IMAGE.
+
+   local probe = filter.new('MathFX', { input=fx, operator=MTH_ADD, valueB={0}, outputMode=FOM_IMAGE,
+      alphaMode=MAM_OPAQUE })
+   root.new('VectorRectangle', { width=SIZE, height=SIZE, filter='url(#f)' })
+
+   -- In IMAGE mode MathFX reads the red channel (255 -> 1.0) by default.
+   local img_bmp <close> = drawScene(scene)
+   assert(mGfx.ReadRGBPixel(img_bmp, 32, 32).red is 255, 'IMAGE mode must supply RGB channels to MathFX')
+
+   -- Switching to HEIGHT at runtime rebuilds the draw plan; MathFX now receives the scalar alpha (~128/255).
+   fx.outputMode = FOM_HEIGHT
+   assert(fx.outputMode is FOM_SCALAR, 'HEIGHT and SCALAR must be aliases')
+   local h_bmp <close> = drawScene(scene)
+   local got = mGfx.ReadRGBPixel(h_bmp, 32, 32).red
+   assert(math.abs(got - 128) <= 1, f'HEIGHT mode after runtime switch must supply ~128, got {got}')
+
+   -- Switching back to IMAGE restores RGB output.
+   fx.outputMode = FOM_IMAGE
+   local back_bmp <close> = drawScene(scene)
+   assert(mGfx.ReadRGBPixel(back_bmp, 32, 32).red is 255, 'Switching back to IMAGE must restore RGB output')
+end
+
+@Test function AgreementAcrossSolidStrokeTextOpacityClipsAndMasks()
+   -- Solid overlapping shapes (source-over composition)
+   assertAgreesWithSourceAlpha('solid_overlap',
+      '<g id="branch"><rect x="4" y="4" width="40" height="40" fill="white" fill-opacity="0.4"/>' ..
+      '<circle cx="38" cy="38" r="20" fill="white" fill-opacity="0.6"/></g>')
+
+   -- Solid stroke (AA and crisp)
+   assertAgreesWithSourceAlpha('stroke_aa',
+      '<g id="branch"><path d="M 8 12 L 56 52 M 56 12 L 8 52" fill="none" stroke="white" ' ..
+      'stroke-width="7" stroke-opacity="0.75" stroke-linecap="round"/></g>')
+   assertAgreesWithSourceAlpha('stroke_crisp',
+      '<g id="branch"><rect x="10" y="10" width="44" height="44" fill="none" stroke="white" ' ..
+      'stroke-width="5" stroke-opacity="0.5" shape-rendering="crispEdges"/></g>')
+
+   -- Outline text
+   assertAgreesWithSourceAlpha('outline_text',
+      '<g id="branch"><text x="6" y="46" font-family="Noto Sans" font-size="36" fill="white" ' ..
+      'fill-opacity="0.8">Ag</text></g>')
+
+   -- Nested group opacity
+   assertAgreesWithSourceAlpha('nested_opacity',
+      '<g id="branch" opacity="0.7"><g opacity="0.5">' ..
+      '<rect x="6" y="6" width="36" height="36" fill="white" fill-opacity="0.8"/>' ..
+      '<circle cx="40" cy="40" r="18" fill="white" fill-opacity="0.6"/></g></g>')
+
+   -- Clip path
+   assertAgreesWithSourceAlpha('clip_path',
+      '<clipPath id="cp"><circle cx="32" cy="32" r="22"/></clipPath>' ..
+      '<g id="branch" clip-path="url(#cp)"><rect x="4" y="4" width="56" height="56" fill="white" ' ..
+      'fill-opacity="0.7"/></g>')
+
+   -- SVG <mask>
+   assertAgreesWithSourceAlpha('svg_mask',
+      '<mask id="mk"><rect width="64" height="64" fill="#808080"/>' ..
+      '<circle cx="32" cy="32" r="18" fill="white"/></mask>' ..
+      '<g id="branch" mask="url(#mk)"><rect x="4" y="4" width="56" height="56" fill="white" ' ..
+      'fill-opacity="0.9"/></g>')
+end
+
+@Test function SubLevelOpacityStepSurvivesInHeightMode()
+   -- Two adjacent halves differing by 0.4 / 255 in fill-opacity.  In 8-bit alpha both round to 128; in float height
+   -- the exact 0.4 / 255 step survives.
+   local base = 128 / 255
+   local step = 0.4 / 255
+   local high = base + step
+   local defs = f'<g id="branch"><rect x="0" y="0" width="32" height="64" fill="white" fill-opacity="{base}"/>' ..
+      f'<rect x="32" y="0" width="32" height="64" fill="white" fill-opacity="{high}"/></g>'
+
+   -- Verify directly at 1e-6 precision using a MathFX check chain.
+   local check_left = f'<feImage href="#branch" x="0" y="0" width="64" height="64" xvg:outputMode="height" result="h"/>' ..
+      f'<xvg:feMath in="h" operator="subtract" valueB="{base}" result="d"/>' ..
+      '<xvg:feMath in="d" operator="abs" result="a"/>' ..
+      '<xvg:feMath in="a" operator="greater" valueB="1e-6" outputMode="image" alphaMode="opaque"/>'
+   local bmp_left <close> = renderSVG(defs, check_left)
+   assert(mGfx.ReadRGBPixel(bmp_left, 16, 32).red is 0, 'Left half must match base opacity within 1e-6')
+   assert(mGfx.ReadRGBPixel(bmp_left, 48, 32).red is 255, 'Right half must differ from base opacity by > 1e-6')
+
+   local check_right = f'<feImage href="#branch" x="0" y="0" width="64" height="64" xvg:outputMode="height" result="h"/>' ..
+      f'<xvg:feMath in="h" operator="subtract" valueB="{high}" result="d"/>' ..
+      '<xvg:feMath in="d" operator="abs" result="a"/>' ..
+      '<xvg:feMath in="a" operator="greater" valueB="1e-6" outputMode="image" alphaMode="opaque"/>'
+   local bmp_right <close> = renderSVG(defs, check_right)
+   assert(mGfx.ReadRGBPixel(bmp_right, 48, 32).red is 0, 'Right half must match base + 0.4/255 within 1e-6')
+
+   -- Lighting integration check: a steep surfaceScale makes the 0.4/255 step catch the light in HEIGHT mode,
+   -- whereas IMAGE mode quantises both halves to 128 and lights flat.
+   local function litSeamContrast(Mode:str!):num
+      local fx = f'<feImage href="#branch" x="0" y="0" width="64" height="64" xvg:outputMode="{Mode}" result="h"/>' ..
+         '<xvg:feLighting in="h" surfaceScale="2000" diffuseConstant="1" specularConstant="0" features="none">' ..
+         '<feDistantLight azimuth="0" elevation="45"/></xvg:feLighting>'
+      local bmp <close> = renderSVG(defs, fx)
+      local flat = mGfx.ReadRGBPixel(bmp, 10, 32).red
+      local peak = 0
+      for x in {29 to 35} do
+         peak = math.max(peak, math.abs(mGfx.ReadRGBPixel(bmp, x, 32).red - flat))
+      end
+      return peak
+   end
+
+   local img_contrast = litSeamContrast('image')
+   local height_contrast = litSeamContrast('height')
+   assert(img_contrast is 0, f'IMAGE mode must quantise a 0.4/255 step away, got contrast {img_contrast}')
+   assert(height_contrast >= 40, f'HEIGHT mode must light the 0.4/255 step, got contrast {height_contrast}')
+end
+
+@Test function UncoveredSubregionZeroedAndOutsideInvalid()
+   -- Subregion is [16, 16, 32, 32].  SourceFX places the branch's (0, 0) at the subregion's (16, 16), so a rect at
+   -- (4, 4, 12, 12) covers [20, 32) x [20, 32) inside [16, 48).  Uncovered pixels inside [16, 48) (e.g. 40, 40) must
+   -- be 0.0f; pixels outside [16, 48) (e.g. 4, 4) must be NaN (INVALID_FILTER_SAMPLE), which fails h == h in MathFX.
+   local defs = '<rect id="branch" x="4" y="4" width="12" height="12" fill="white" fill-opacity="0.5"/>'
+   local finite_check = '<feImage href="#branch" x="16" y="16" width="32" height="32" xvg:outputMode="height" result="h"/>' ..
+      '<xvg:feMath in="h" in2="h" operator="equal" outputMode="image" alphaMode="opaque"/>'
+   local finite_bmp <close> = renderSVG(defs, finite_check)
+   assert(mGfx.ReadRGBPixel(finite_bmp, 24, 24).red is 255, 'Covered pixel inside subregion must be finite')
+   assert(mGfx.ReadRGBPixel(finite_bmp, 40, 40).red is 255, 'Uncovered pixel inside subregion must be finite (0.0)')
+   assert(mGfx.ReadRGBPixel(finite_bmp, 4, 4).red is 0, 'Pixel outside subregion must be INVALID_FILTER_SAMPLE (NaN)')
+
+   local value_bmp <close> = renderSVG(defs,
+      '<feImage href="#branch" x="16" y="16" width="32" height="32" xvg:outputMode="height" result="h"/>' ..
+      packHeight('h'))
+   assert(readPackedHeight(value_bmp, 40, 40) is 0, 'Uncovered pixel inside subregion must equal 0.0')
+   assert(math.abs(readPackedHeight(value_bmp, 24, 24) - 0.5) < 1e-4, 'Covered pixel must equal 0.5')
+
+   -- When Source is unset (nil), the subregion must still be zeroed to 0.0f.
+   local scene <close> = obj.new('VectorScene', { pageWidth=SIZE, pageHeight=SIZE, compliance=VSC_NONE })
+   local root = scene.new('VectorViewport', { width=SIZE, height=SIZE, colourSpace=VCS_SRGB })
+   local filter = scene.new('VectorFilter', {
+      units=VUNIT_USERSPACE, primitiveUnits=VUNIT_USERSPACE, x=0, y=0, width=SIZE, height=SIZE, colourSpace=VCS_SRGB
+   })
+   check scene.mtAddDef('f', filter)
+   local fx = filter.new('SourceFX', { outputMode=FOM_HEIGHT, x=16, y=16, width=32, height=32 })
+   filter.new('MathFX', { input=fx, mix=fx, operator=MTH_EQUAL, outputMode=FOM_IMAGE, alphaMode=MAM_OPAQUE })
+   root.new('VectorRectangle', { width=SIZE, height=SIZE, filter='url(#f)' })
+   local unset_bmp <close> = drawScene(scene)
+   assert(mGfx.ReadRGBPixel(unset_bmp, 32, 32).red is 255, 'Unset Source inside subregion must be finite 0.0')
+   assert(mGfx.ReadRGBPixel(unset_bmp, 4, 4).red is 0, 'Unset Source outside subregion must be NaN')
+end
+
+@Test function FallbackBranchMatchesSourceAlphaExactly()
+   -- A pattern fill uses the 8-bit scratch fallback, so height must equal SourceAlpha / 255 exactly (0 level
+   -- difference at every pixel).
+   local defs = '<pattern id="pat" width="16" height="16" patternUnits="userSpaceOnUse">' ..
+      '<rect width="16" height="16" fill="white" fill-opacity="0.25"/>' ..
+      '<circle cx="8" cy="8" r="5" fill="white" fill-opacity="0.8"/></pattern>' ..
+      '<rect id="branch" x="4" y="4" width="56" height="56" fill="url(#pat)"/>'
+   assertAgreesWithSourceAlpha('fallback_pattern', defs, 0)
+end
+
+@Test function AnalyticGradientsAgreeWithSourceAlpha()
+   local stops = '<stop offset="0" stop-color="white" stop-opacity="0.2"/>' ..
+      '<stop offset="0.5" stop-color="white" stop-opacity="0.9"/>' ..
+      '<stop offset="1" stop-color="white" stop-opacity="0.2"/>'
+
+   -- Linear: objectBoundingBox and userSpaceOnUse, all spread methods, and gradientTransform
+   for spread in values({ 'pad', 'reflect', 'repeat', 'clip' }) do
+      local seam = (spread is 'repeat') or (spread is 'clip')
+      assertAgreesWithSourceAlpha(f'linear_bbox_{spread}',
+         f'<linearGradient id="g" x1="0.2" y1="0.1" x2="0.7" y2="0.6" spreadMethod="{spread}">{stops}</linearGradient>' ..
+         '<rect id="branch" x="4" y="4" width="56" height="56" fill="url(#g)"/>', 2, seam)
+      assertAgreesWithSourceAlpha(f'linear_user_{spread}',
+         f'<linearGradient id="g" gradientUnits="userSpaceOnUse" x1="12" y1="8" x2="42" y2="36" ' ..
+         f'spreadMethod="{spread}" gradientTransform="rotate(15 32 32)">{stops}</linearGradient>' ..
+         '<rect id="branch" x="4" y="4" width="56" height="56" fill="url(#g)"/>', 2, seam)
+   end
+
+   -- Radial: centred and displaced focal point, objectBoundingBox and userSpaceOnUse, all spread methods
+   for spread in values({ 'pad', 'reflect', 'repeat', 'clip' }) do
+      local seam = (spread is 'repeat') or (spread is 'clip')
+      assertAgreesWithSourceAlpha(f'radial_bbox_{spread}',
+         f'<radialGradient id="g" cx="0.5" cy="0.5" r="0.35" spreadMethod="{spread}">{stops}</radialGradient>' ..
+         '<rect id="branch" x="4" y="4" width="56" height="56" fill="url(#g)"/>', 2, seam)
+      assertAgreesWithSourceAlpha(f'radial_focus_user_{spread}',
+         f'<radialGradient id="g" gradientUnits="userSpaceOnUse" cx="32" cy="32" r="20" fx="24" fy="26" ' ..
+         f'spreadMethod="{spread}">{stops}</radialGradient>' ..
+         '<rect id="branch" x="4" y="4" width="56" height="56" fill="url(#g)"/>', 2, seam)
+   end
+
+   -- Radial with ContainFocal and FocalRadius (object API)
+   local function assertGradientObjectAgrees(Label:str!, BuildGradient:func!, Tolerance:num, AllowSeamShift:bool)
+      local tol = Tolerance ?? 2
+      local function runMode(Mode:num!):obj
+         local scene <close> = obj.new('VectorScene', { pageWidth=SIZE, pageHeight=SIZE, compliance=VSC_NONE })
+         local root = scene.new('VectorViewport', { width=SIZE, height=SIZE, colourSpace=VCS_SRGB })
+         local grad = BuildGradient(scene)
+         check scene.mtAddDef('g', grad)
+         local rect = scene.new('VectorRectangle', { x=4, y=4, width=56, height=56, fill='url(#g)' })
+         check scene.mtAddDef('branch', rect)
+         local filter = scene.new('VectorFilter', {
+            units=VUNIT_USERSPACE, primitiveUnits=VUNIT_USERSPACE, x=0, y=0, width=SIZE, height=SIZE,
+            colourSpace=VCS_SRGB
+         })
+         check scene.mtAddDef('f', filter)
+         local src = filter.new('SourceFX', { sourceName='branch', outputMode=Mode, x=0, y=0, width=SIZE, height=SIZE })
+         if Mode is FOM_HEIGHT then
+            local c = filter.new('MathFX', { input=src, operator=MTH_CLAMP, valueB={0}, valueC={1} })
+            local s = filter.new('MathFX', { input=c, operator=MTH_MULTIPLY, valueB={255} })
+            local fl = filter.new('MathFX', { input=s, operator=MTH_FLOOR })
+            local hi = filter.new('MathFX', { input=fl, operator=MTH_DIVIDE, valueB={255} })
+            local lo = filter.new('MathFX', { input=s, operator=MTH_FRACT })
+            filter.new('MathFX', { input=hi, mix=lo, operator=MTH_PACK, outputMode=FOM_IMAGE, alphaMode=MAM_OPAQUE })
+         end
+         root.new('VectorRectangle', { width=SIZE, height=SIZE, filter='url(#f)' })
+         return drawScene(scene)
+      end
+
+      local h_bmp <close> = runMode(FOM_HEIGHT)
+      local a_bmp <close> = runMode(FOM_IMAGE)
+      local worst, worst_x, worst_y, worst_h, worst_a, nonzero = 0, 0, 0, 0, 0, 0
+      for y in {0 to SIZE} do
+         for x in {0 to SIZE} do
+            local h8 = math.floor((readPackedHeight(h_bmp, x, y) * 255) + 0.5)
+            local a = mGfx.ReadRGBPixel(a_bmp, x, y).alpha
+            if a > 0 then nonzero++ end
+            local d = math.abs(h8 - a)
+            if (d > tol) and AllowSeamShift then
+               for ny in {math.max(0, y - 1) to math.min(SIZE, y + 2)} do
+                  for nx in {math.max(0, x - 1) to math.min(SIZE, x + 2)} do
+                     local na = mGfx.ReadRGBPixel(a_bmp, nx, ny).alpha
+                     d = math.min(d, math.abs(h8 - na))
+                  end
+               end
+            end
+            if d > worst then worst, worst_x, worst_y, worst_h, worst_a = d, x, y, h8, a end
+         end
+      end
+      assert(nonzero > 0, f'{Label}: produced no visible alpha')
+      assert(worst <= tol,
+         f'{Label}: height vs SourceAlpha differed by {worst} levels at ({worst_x},{worst_y}): {worst_h} vs {worst_a}')
+   end
+
+   local grad_stops = { gradStop(0.0, 30 / 255), gradStop(0.5, 230 / 255), gradStop(1.0, 80 / 255) }
+
+   -- Radial with ContainFocal + FocalRadius
+   assertGradientObjectAgrees('radial_contain_focal', function(Scene:obj!)
+      local g = Scene.new('GradientRadial', {
+         cx=0.5, cy=0.5, radius=0.35, fx=0.95, fy=0.95, focalRadius=0.45, containFocal=true
+      })
+      g.stops = grad_stops
+      return g
+   end, 2)
+
+   -- Diamond gradient (bounding box & userspace, all spread methods)
+   for spread in values(array<int> { VSPREAD_PAD, VSPREAD_REFLECT, VSPREAD_REPEAT, VSPREAD_CLIP }) do
+      local seam = (spread is VSPREAD_REPEAT) or (spread is VSPREAD_CLIP)
+      assertGradientObjectAgrees(f'diamond_bbox_{spread}', function(Scene:obj!)
+         local g = Scene.new('GradientDiamond', { cx=0.5, cy=0.5, radius=0.35, spreadMethod=spread })
+         g.stops = grad_stops
+         return g
+      end, 2, seam)
+      assertGradientObjectAgrees(f'diamond_user_{spread}', function(Scene:obj!)
+         local g = Scene.new('GradientDiamond', {
+            units=VUNIT_USERSPACE, cx=32, cy=32, radius=18, spreadMethod=spread
+         })
+         g.stops = grad_stops
+         return g
+      end, 2, seam)
+   end
+
+   -- Conic gradient (Span = 1.0 and Span = 0.4, all spread methods)
+   for spread in values(array<int> { VSPREAD_PAD, VSPREAD_REFLECT, VSPREAD_REPEAT, VSPREAD_CLIP }) do
+      local seam = (spread is VSPREAD_REPEAT) or (spread is VSPREAD_CLIP)
+      assertGradientObjectAgrees(f'conic_full_{spread}', function(Scene:obj!)
+         local g = Scene.new('GradientConic', { cx=0.5, cy=0.5, radius=0.5, span=1.0, spreadMethod=spread })
+         g.stops = grad_stops
+         return g
+      end, 2, seam)
+      assertGradientObjectAgrees(f'conic_span_{spread}', function(Scene:obj!)
+         local g = Scene.new('GradientConic', { cx=0.5, cy=0.5, radius=0.5, span=0.4, spreadMethod=spread })
+         g.stops = grad_stops
+         return g
+      end, 2, seam)
+   end
+
+   -- Gradient stroke
+   assertAgreesWithSourceAlpha('gradient_stroke',
+      f'<linearGradient id="g" x1="0" y1="0" x2="1" y2="1">{stops}</linearGradient>' ..
+      '<circle id="branch" cx="32" cy="32" r="20" fill="none" stroke="url(#g)" stroke-width="10" stroke-opacity="0.8"/>',
+      2)
+end
+
+@Test function AnalyticGradientStrokeInheritsGroupOpacity()
+   local defs = '<linearGradient id="g"><stop offset="0" stop-color="white"/>' ..
+      '<stop offset="1" stop-color="white"/></linearGradient>' ..
+      '<g id="branch" opacity="0.5"><circle cx="32" cy="32" r="20" fill="none" ' ..
+      'stroke="url(#g)" stroke-width="10"/></g>'
+   assertAgreesWithSourceAlpha('gradient_stroke_group_opacity', defs, 1)
+
+   local bmp <close> = renderSVG(defs, '<feImage href="#branch" width="64" height="64"/>')
+   local alpha = mGfx.ReadRGBPixel(bmp, 32, 12).alpha
+   assert(math.abs(alpha - 128) <= 1, f'Group opacity must reduce a covered gradient stroke to half alpha, got {alpha}')
+end
+
+@Test function GradientRampFeaturesAgreeWithSourceAlpha()
+   local stops = '<stop offset="0" stop-color="white" stop-opacity="0.1"/>' ..
+      '<stop offset="0.4" stop-color="white" stop-opacity="0.9"/>' ..
+      '<stop offset="1" stop-color="white" stop-opacity="0.2"/>'
+
+   -- Easing curves (AGG's 256-entry LUT truncates t*256 to an integer, shifting t by up to 1/255; on steep easing
+   -- slopes like circleIn near t->1 or out at t->0 on a 0.4 interval, that LUT truncation is 3-4 levels).
+   for easing in values({ 'circleIn', 'cubicInOut', 'out' }) do
+      local tol = (easing is 'circleIn') ? 5 : 4
+      assertAgreesWithSourceAlpha(f'easing_{easing}',
+         f'<linearGradient id="g" x1="0" y1="0" x2="1" y2="0" easing="{easing}">{stops}</linearGradient>' ..
+         '<rect id="branch" x="4" y="4" width="56" height="56" fill="url(#g)"/>', tol)
+   end
+
+   -- Gamma
+   for gamma in values({ '0.5', '2.2' }) do
+      assertAgreesWithSourceAlpha(f'gamma_{gamma}',
+         f'<linearGradient id="g" x1="0" y1="0" x2="1" y2="0" gamma="{gamma}">{stops}</linearGradient>' ..
+         '<rect id="branch" x="4" y="4" width="56" height="56" fill="url(#g)"/>', 2)
+   end
+
+   -- Resolution banding
+   for res in values({ '0.5', '0.85' }) do
+      assertAgreesWithSourceAlpha(f'resolution_{res}',
+         f'<linearGradient id="g" x1="0" y1="0" x2="1" y2="0" resolution="{res}">{stops}</linearGradient>' ..
+         '<rect id="branch" x="4" y="4" width="56" height="56" fill="url(#g)"/>', 2, true)
+   end
+
+   -- Hard stop
+   assertAgreesWithSourceAlpha('hard_stop',
+      '<linearGradient id="g" x1="0" y1="0" x2="1" y2="0">' ..
+      '<stop offset="0" stop-color="white" stop-opacity="0.2"/>' ..
+      '<stop offset="0.5" stop-color="white" stop-opacity="0.2"/>' ..
+      '<stop offset="0.5" stop-color="white" stop-opacity="0.8"/>' ..
+      '<stop offset="1" stop-color="white" stop-opacity="0.8"/></linearGradient>' ..
+      '<rect id="branch" x="4" y="4" width="56" height="56" fill="url(#g)"/>', 2, true)
+
+   -- ColourMap with Easing and Gamma
+   local scene_h <close> = obj.new('VectorScene', { pageWidth=SIZE, pageHeight=SIZE, compliance=VSC_NONE })
+   local root_h = scene_h.new('VectorViewport', { width=SIZE, height=SIZE, colourSpace=VCS_SRGB })
+   local grad = scene_h.new('GradientLinear', {
+      x1=0, y1=0, x2=1, y2=0, colourMap='cmap:viridis', easing=GEZ_CUBIC_IN, gamma=1.6
+   })
+   check scene_h.mtAddDef('g', grad)
+   local rect = scene_h.new('VectorRectangle', { x=4, y=4, width=56, height=56, fill='url(#g)', fillOpacity=0.6 })
+   check scene_h.mtAddDef('branch', rect)
+   local filter = scene_h.new('VectorFilter', {
+      units=VUNIT_USERSPACE, primitiveUnits=VUNIT_USERSPACE, x=0, y=0, width=SIZE, height=SIZE, colourSpace=VCS_SRGB
+   })
+   check scene_h.mtAddDef('f', filter)
+   local fx = filter.new('SourceFX', { sourceName='branch', outputMode=FOM_HEIGHT, x=0, y=0, width=SIZE, height=SIZE })
+   filter.new('MathFX', { input=fx, operator=MTH_ADD, valueB={0}, outputMode=FOM_IMAGE, alphaMode=MAM_OPAQUE })
+   root_h.new('VectorRectangle', { width=SIZE, height=SIZE, filter='url(#f)' })
+   local cmap_bmp <close> = drawScene(scene_h)
+   local got = mGfx.ReadRGBPixel(cmap_bmp, 32, 32).red
+   assert(math.abs(got - 153) <= 1, f'ColourMap gradient with 0.6 opacity must render ~153, got {got}')
+end
+
+@Test function FloatGradientPreservesAnalyticDomeAndSubLevelRamp()
+   -- 1. A 2-stop circleIn radial dome matches analytic sqrt(1 - (d/r)^2) well below 1/255.
+   local defs = '<radialGradient id="dome" gradientUnits="userSpaceOnUse" cx="32" cy="32" r="24" easing="circleIn">' ..
+      '<stop offset="0" stop-color="white" stop-opacity="1"/>' ..
+      '<stop offset="1" stop-color="white" stop-opacity="0"/></radialGradient>' ..
+      '<circle id="branch" cx="32" cy="32" r="24" fill="url(#dome)"/>'
+
+   local bmp <close> = renderSVG(defs,
+      '<feImage href="#branch" x="0" y="0" width="64" height="64" xvg:outputMode="height" result="h"/>' ..
+      packHeight('h'))
+
+   local max_err = 0
+   for y in {12 to 52} do
+      for x in {12 to 52} do
+         local dx = (x + 0.5) - 32
+         local dy = (y + 0.5) - 32
+         local t = math.sqrt((dx * dx) + (dy * dy)) / 24
+         if t <= 0.9 then
+            local expected = math.sqrt(1 - (t * t))
+            local got = readPackedHeight(bmp, x, y)
+            local err = math.abs(got - expected)
+            if err > max_err then max_err = err end
+         end
+      end
+   end
+   -- 16-bit packed readback has ~1.5e-5 quantisation; analytic float dome error must stay under 1e-4 (vs ~2e-3 for 8-bit).
+   assert(max_err < 1e-4, f'Float circleIn radial dome must match sqrt(1 - t^2) within 1e-4, got {max_err}')
+
+   -- 2. A shallow linear ramp spanning 0.500 to 0.502 (~0.5 of an 8-bit step) stays strictly monotonic across 40px.
+   local shallow_defs = '<linearGradient id="g" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="64" y2="0">' ..
+      '<stop offset="0" stop-color="white" stop-opacity="0.500"/>' ..
+      '<stop offset="1" stop-color="white" stop-opacity="0.502"/></linearGradient>' ..
+      '<rect id="branch" x="0" y="0" width="64" height="64" fill="url(#g)"/>'
+   local shallow_bmp <close> = renderSVG(shallow_defs,
+      '<feImage href="#branch" x="0" y="0" width="64" height="64" xvg:outputMode="height" result="h"/>' ..
+      packHeight('h'))
+
+   local prev = readPackedHeight(shallow_bmp, 8, 32)
+   local steps_up = 0
+   for x in {9 to 56} do
+      local cur = readPackedHeight(shallow_bmp, x, 32)
+      assert(cur >= prev, f'Shallow float ramp regressed at x={x}: {cur} < {prev}')
+      if cur > prev then steps_up++ end
+      prev = cur
+   end
+   assert(steps_up >= 40, f'Shallow float ramp must resolve sub-8-bit steps continuously, got {steps_up} steps')
+end
+
+@Test function FieldCacheGradientsAgreeWithSourceAlpha()
+   -- Contour, Distal and Voronoi gradients use the 8-bit scratch fallback and match SourceAlpha / 255 exactly.
+   local grad_stops = { gradStop(0.0, 1.0), gradStop(1.0, 40 / 255) }
+
+   for item in values({
+      { name='contour', cls='GradientContour', cfg={} },
+      { name='distal',  cls='GradientDistal',  cfg={ radius=12 } },
+      { name='voronoi', cls='GradientVoronoi', cfg={ seed=42, pointCount=12 } }
+   }) do
+      local function runMode(Mode:num!):obj
+         local scene <close> = obj.new('VectorScene', { pageWidth=SIZE, pageHeight=SIZE, compliance=VSC_NONE })
+         local root = scene.new('VectorViewport', { width=SIZE, height=SIZE, colourSpace=VCS_SRGB })
+         local grad = scene.new(item.cls, item.cfg)
+         grad.stops = grad_stops
+         check scene.mtAddDef('g', grad)
+         local rect = scene.new('VectorRectangle', { x=14, y=14, width=36, height=36, fill='url(#g)' })
+         check scene.mtAddDef('branch', rect)
+         local filter = scene.new('VectorFilter', {
+            units=VUNIT_USERSPACE, primitiveUnits=VUNIT_USERSPACE, x=0, y=0, width=SIZE, height=SIZE,
+            colourSpace=VCS_SRGB
+         })
+         check scene.mtAddDef('f', filter)
+         local src = filter.new('SourceFX', { sourceName='branch', outputMode=Mode, x=0, y=0, width=SIZE, height=SIZE })
+         if Mode is FOM_HEIGHT then
+            local c = filter.new('MathFX', { input=src, operator=MTH_CLAMP, valueB={0}, valueC={1} })
+            local s = filter.new('MathFX', { input=c, operator=MTH_MULTIPLY, valueB={255} })
+            local fl = filter.new('MathFX', { input=s, operator=MTH_FLOOR })
+            local hi = filter.new('MathFX', { input=fl, operator=MTH_DIVIDE, valueB={255} })
+            local lo = filter.new('MathFX', { input=s, operator=MTH_FRACT })
+            filter.new('MathFX', { input=hi, mix=lo, operator=MTH_PACK, outputMode=FOM_IMAGE, alphaMode=MAM_OPAQUE })
+         end
+         root.new('VectorRectangle', { width=SIZE, height=SIZE, filter='url(#f)' })
+         return drawScene(scene)
+      end
+
+      local h_bmp <close> = runMode(FOM_HEIGHT)
+      local a_bmp <close> = runMode(FOM_IMAGE)
+      local worst, nonzero = 0, 0
+      for y in {0 to SIZE} do
+         for x in {0 to SIZE} do
+            local h8 = math.floor((readPackedHeight(h_bmp, x, y) * 255) + 0.5)
+            local a = mGfx.ReadRGBPixel(a_bmp, x, y).alpha
+            if a > 0 then nonzero++ end
+            worst = math.max(worst, math.abs(h8 - a))
+         end
+      end
+      assert(nonzero > 0, f'{item.name}: produced no visible alpha')
+      assert(worst is 0, f'{item.name}: fallback height must match SourceAlpha exactly, worst diff {worst}')
+   end
+end
+
+@Test function GouraudAndMeshGradientsPreserve16BitHeightAndAgreeWithSourceAlpha()
+   local function gouraudVertex(X:num!, Y:num!, Alpha:num!):struct
+      local v = struct.new('GouraudVertex')
+      v.x = X
+      v.y = Y
+      v.colour.red = 1.0
+      v.colour.green = 1.0
+      v.colour.blue = 1.0
+      v.colour.alpha = Alpha
+      return v
+   end
+
+   local function runScenePair(BuildBranch:func!):<obj, obj>
+      local function runMode(Mode:num!):obj
+         local scene <close> = obj.new('VectorScene', { pageWidth=SIZE, pageHeight=SIZE, compliance=VSC_NONE })
+         local root = scene.new('VectorViewport', { width=SIZE, height=SIZE, colourSpace=VCS_SRGB })
+         local branch = BuildBranch(scene)
+         check scene.mtAddDef('branch', branch)
+         local filter = scene.new('VectorFilter', {
+            units=VUNIT_USERSPACE, primitiveUnits=VUNIT_USERSPACE, x=0, y=0, width=SIZE, height=SIZE,
+            colourSpace=VCS_SRGB
+         })
+         check scene.mtAddDef('f', filter)
+         local src = filter.new('SourceFX', { sourceName='branch', outputMode=Mode, x=0, y=0, width=SIZE, height=SIZE })
+         if Mode is FOM_HEIGHT then
+            local c = filter.new('MathFX', { input=src, operator=MTH_CLAMP, valueB={0}, valueC={1} })
+            local s = filter.new('MathFX', { input=c, operator=MTH_MULTIPLY, valueB={255} })
+            local fl = filter.new('MathFX', { input=s, operator=MTH_FLOOR })
+            local hi = filter.new('MathFX', { input=fl, operator=MTH_DIVIDE, valueB={255} })
+            local lo = filter.new('MathFX', { input=s, operator=MTH_FRACT })
+            filter.new('MathFX', { input=hi, mix=lo, operator=MTH_PACK, outputMode=FOM_IMAGE, alphaMode=MAM_OPAQUE })
+         end
+         root.new('VectorRectangle', { width=SIZE, height=SIZE, filter='url(#f)' })
+         return drawScene(scene)
+      end
+      return runMode(FOM_HEIGHT), runMode(FOM_IMAGE)
+   end
+
+   local function assertPairAgrees(Label:str!, BuildBranch:func!, Tolerance:num)
+      local tol = Tolerance ?? 1
+      local h_bmp <close>, a_bmp <close> = runScenePair(BuildBranch)
+      local worst, worst_x, worst_y, worst_h, worst_a, nonzero = 0, 0, 0, 0, 0, 0
+      for y in {0 to SIZE} do
+         for x in {0 to SIZE} do
+            local h8 = math.floor((readPackedHeight(h_bmp, x, y) * 255) + 0.5)
+            local a = mGfx.ReadRGBPixel(a_bmp, x, y).alpha
+            if a > 0 then nonzero++ end
+            local d = math.abs(h8 - a)
+            if d > worst then worst, worst_x, worst_y, worst_h, worst_a = d, x, y, h8, a end
+         end
+      end
+      assert(nonzero > 0, f'{Label}: produced no visible alpha')
+      assert(worst <= tol,
+         f'{Label}: height vs SourceAlpha differed by {worst} levels at ({worst_x},{worst_y}): {worst_h} vs {worst_a}')
+   end
+
+   -- 1. Translucent non-overlapping Gouraud quad (compound path)
+   assertPairAgrees('gouraud_compound_quad', function(Scene:obj!)
+      local g = Scene.new('GradientGouraud', {
+         units=VUNIT_USERSPACE,
+         vertices={
+            gouraudVertex(4, 4, 0.1), gouraudVertex(60, 4, 0.9), gouraudVertex(60, 60, 0.7),
+            gouraudVertex(4, 4, 0.1), gouraudVertex(60, 60, 0.7), gouraudVertex(4, 60, 0.3)
+         }
+      })
+      check Scene.mtAddDef('g', g)
+      return Scene.new('VectorRectangle', { x=4, y=4, width=56, height=56, fill='url(#g)' })
+   end, 1)
+
+   -- 2. Overlapping translucent Gouraud triangles (ordered dilated path)
+   assertPairAgrees('gouraud_overlapping', function(Scene:obj!)
+      local g = Scene.new('GradientGouraud', {
+         units=VUNIT_USERSPACE,
+         vertices={
+            gouraudVertex(6, 6, 0.4), gouraudVertex(54, 16, 0.6), gouraudVertex(24, 58, 0.3),
+            gouraudVertex(16, 10, 0.5), gouraudVertex(58, 52, 0.7), gouraudVertex(10, 48, 0.4)
+         }
+      })
+      check Scene.mtAddDef('g', g)
+      return Scene.new('VectorRectangle', { x=4, y=4, width=56, height=56, fill='url(#g)' })
+   end, 2)
+
+   -- 3. Gouraud stroke
+   assertPairAgrees('gouraud_stroke', function(Scene:obj!)
+      local g = Scene.new('GradientGouraud', {
+         units=VUNIT_USERSPACE,
+         vertices={
+            gouraudVertex(0, 0, 0.2), gouraudVertex(64, 0, 0.9), gouraudVertex(64, 64, 0.8),
+            gouraudVertex(0, 0, 0.2), gouraudVertex(64, 64, 0.8), gouraudVertex(0, 64, 0.4)
+         }
+      })
+      check Scene.mtAddDef('g', g)
+      return Scene.new('VectorEllipse', { cx=32, cy=32, radiusX=20, radiusY=20, stroke='url(#g)', strokeWidth=8 })
+   end, 2)
+
+   -- 4. Translucent Mesh gradient (bilinear Coons patch)
+   local function makeAlphaPatch():struct
+      local patch = struct.new('MeshPatchRecord')
+      local function edge(Name:str!, X0:num!, Y0:num!, X1:num!, Y1:num!)
+         local dx, dy = X1 - X0, Y1 - Y0
+         patch[Name].startX = X0
+         patch[Name].startY = Y0
+         patch[Name].x1 = X0 + (dx / 3)
+         patch[Name].y1 = Y0 + (dy / 3)
+         patch[Name].x2 = X0 + (dx * 2 / 3)
+         patch[Name].y2 = Y0 + (dy * 2 / 3)
+         patch[Name].endX = X1
+         patch[Name].endY = Y1
+      end
+      edge('top', 4, 4, 60, 4)
+      edge('right', 60, 4, 60, 60)
+      edge('bottom', 60, 60, 4, 60)
+      edge('left', 4, 60, 4, 4)
+      for name, a in pairs({ topLeft=0.15, topRight=0.85, bottomRight=0.65, bottomLeft=0.35 }) do
+         patch[name].red = 1.0
+         patch[name].green = 1.0
+         patch[name].blue = 1.0
+         patch[name].alpha = a
+      end
+      return patch
+   end
+
+   -- Note: AGG's 8-bit compound rgba8::add() uses (a * cover) >> 8, which loses ~2-3 levels across shared triangle
+   -- edges compared to exact float coverage summation; height matches the exact analytic bilinear value (204 vs 201).
+   assertPairAgrees('mesh_bilinear', function(Scene:obj!)
+      local g = Scene.new('GradientMesh', {
+         units=VUNIT_USERSPACE, rows=1, columns=1, patches={ makeAlphaPatch() }
+      })
+      check Scene.mtAddDef('g', g)
+      return Scene.new('VectorRectangle', { x=4, y=4, width=56, height=56, fill='url(#g)' })
+   end, 3)
+
+   -- 5. 16-bit precision check: a shallow Gouraud ramp from 0.500 to 0.502 (~0.5 of an 8-bit step) stays monotonic.
+   local shallow_h <close>, _ <close> = runScenePair(function(Scene:obj!)
+      local g = Scene.new('GradientGouraud', {
+         units=VUNIT_USERSPACE,
+         vertices={
+            gouraudVertex(0, 0, 0.500), gouraudVertex(64, 0, 0.502), gouraudVertex(64, 64, 0.502),
+            gouraudVertex(0, 0, 0.500), gouraudVertex(64, 64, 0.502), gouraudVertex(0, 64, 0.500)
+         }
+      })
+      check Scene.mtAddDef('g', g)
+      return Scene.new('VectorRectangle', { x=0, y=0, width=64, height=64, fill='url(#g)' })
+   end)
+
+   local prev = readPackedHeight(shallow_h, 8, 32)
+   local steps_up = 0
+   for x in {9 to 56} do
+      local cur = readPackedHeight(shallow_h, x, 32)
+      assert(cur >= prev, f'Shallow 16-bit Gouraud ramp regressed at x={x}: {cur} < {prev}')
+      if cur > prev then steps_up++ end
+      prev = cur
+   end
+   assert(steps_up >= 40, f'Shallow 16-bit Gouraud ramp must resolve sub-8-bit steps, got {steps_up} steps')
+end
+
+@Test function FallbackVectorTypesAgreeWithSourceAlpha()
+   -- 1. Nested filter inside a height capture renders through its normal RGBA8 path and matches SourceAlpha exactly.
+   assertAgreesWithSourceAlpha('nested_filter',
+      '<filter id="inner" filterUnits="userSpaceOnUse" x="0" y="0" width="64" height="64">' ..
+      '<feGaussianBlur in="SourceGraphic" stdDeviation="2"/></filter>' ..
+      '<g id="branch"><rect x="16" y="16" width="32" height="32" fill="white" fill-opacity="0.7" ' ..
+      'filter="url(#inner)"/></g>', 0)
+
+   -- 2. Isolated group (blend mode / isolation)
+   assertAgreesWithSourceAlpha('isolated_group',
+      '<g id="branch" isolation="isolate" opacity="0.8">' ..
+      '<rect x="8" y="8" width="34" height="34" fill="white" fill-opacity="0.5"/>' ..
+      '<circle cx="38" cy="38" r="18" fill="white" fill-opacity="0.6"/></g>', 0)
+
+   -- Helper for object-API fallback checks
+   local function assertBranchAgrees(Label:str!, BuildBranch:func!, Tolerance:num)
+      local tol = Tolerance ?? 0
+      local function runMode(Mode:num!):obj
+         local scene <close> = obj.new('VectorScene', { pageWidth=SIZE, pageHeight=SIZE, compliance=VSC_NONE })
+         local root = scene.new('VectorViewport', { width=SIZE, height=SIZE, colourSpace=VCS_SRGB })
+         local branch = BuildBranch(scene)
+         check scene.mtAddDef('branch', branch)
+         local filter = scene.new('VectorFilter', {
+            units=VUNIT_USERSPACE, primitiveUnits=VUNIT_USERSPACE, x=0, y=0, width=SIZE, height=SIZE,
+            colourSpace=VCS_SRGB
+         })
+         check scene.mtAddDef('f', filter)
+         local src = filter.new('SourceFX', { sourceName='branch', outputMode=Mode, x=0, y=0, width=SIZE, height=SIZE })
+         if Mode is FOM_HEIGHT then
+            local c = filter.new('MathFX', { input=src, operator=MTH_CLAMP, valueB={0}, valueC={1} })
+            local s = filter.new('MathFX', { input=c, operator=MTH_MULTIPLY, valueB={255} })
+            local fl = filter.new('MathFX', { input=s, operator=MTH_FLOOR })
+            local hi = filter.new('MathFX', { input=fl, operator=MTH_DIVIDE, valueB={255} })
+            local lo = filter.new('MathFX', { input=s, operator=MTH_FRACT })
+            filter.new('MathFX', { input=hi, mix=lo, operator=MTH_PACK, outputMode=FOM_IMAGE, alphaMode=MAM_OPAQUE })
+         end
+         root.new('VectorRectangle', { width=SIZE, height=SIZE, filter='url(#f)' })
+         return drawScene(scene)
+      end
+
+      local h_bmp <close> = runMode(FOM_HEIGHT)
+      local a_bmp <close> = runMode(FOM_IMAGE)
+      local worst, worst_x, worst_y, worst_h, worst_a, nonzero = 0, 0, 0, 0, 0, 0
+      for y in {0 to SIZE} do
+         for x in {0 to SIZE} do
+            local h8 = math.floor((readPackedHeight(h_bmp, x, y) * 255) + 0.5)
+            local a = mGfx.ReadRGBPixel(a_bmp, x, y).alpha
+            if a > 0 then nonzero++ end
+            local d = math.abs(h8 - a)
+            if d > worst then worst, worst_x, worst_y, worst_h, worst_a = d, x, y, h8, a end
+         end
+      end
+      assert(nonzero > 0, f'{Label}: produced no visible alpha')
+      assert(worst <= tol,
+         f'{Label}: fallback height differed by {worst} levels at ({worst_x},{worst_y}): {worst_h} vs {worst_a}')
+   end
+
+   -- 3. Image fill (VectorImage)
+   local src_bmp <close> = obj.new('Bitmap', { width=32, height=32, bitsPerPixel=32, flags=BMF_ALPHA_CHANNEL })
+   local rgb = struct<RGB8> { }
+   for y in {0 to 32} do
+      for x in {0 to 32} do
+         rgb.{ red=255, green=255, blue=255, alpha=math.floor(((x + y) / 62) * 255) }
+         mGfx.DrawRGBPixel(src_bmp, x, y, rgb)
+      end
+   end
+   assertBranchAgrees('vector_image', function(Scene:obj!)
+      local vimg = Scene.new('VectorImage', { bitmap=src_bmp, units=VUNIT_BOUNDING_BOX })
+      check Scene.mtAddDef('img', vimg)
+      return Scene.new('VectorRectangle', { x=8, y=8, width=48, height=48, fill='url(#img)' })
+   end, 0)
+
+   -- 4. Diffusion gradient fill
+   assertBranchAgrees('diffusion_gradient', function(Scene:obj!)
+      local rec = struct.new('DiffusionCurveRecord')
+      rec.curve.{ startX=32, startY=4, x1=32, y1=22, x2=32, y2=42, endX=32, endY=60 }
+      rec.leftStart.{ red=1, green=1, blue=1, alpha=0.25 }
+      rec.leftEnd.{ red=1, green=1, blue=1, alpha=0.25 }
+      rec.rightStart.{ red=1, green=1, blue=1, alpha=0.85 }
+      rec.rightEnd.{ red=1, green=1, blue=1, alpha=0.85 }
+      local g = Scene.new('GradientDiffusion', { units=VUNIT_USERSPACE, curves={ rec } })
+      check Scene.mtAddDef('diff', g)
+      return Scene.new('VectorRectangle', { x=4, y=4, width=56, height=56, fill='url(#diff)' })
+   end, 0)
+
+   -- 5. Buffered viewport (created under root so Scene.Viewport stays root, with buffered=true at init)
+   do
+      local function runBuffered(Mode:num!):obj
+         local scene <close> = obj.new('VectorScene', { pageWidth=SIZE, pageHeight=SIZE, compliance=VSC_NONE })
+         local root = scene.new('VectorViewport', { width=SIZE, height=SIZE, colourSpace=VCS_SRGB })
+         local vp = root.new('VectorViewport', { x=6, y=6, width=52, height=52, buffered=true })
+         vp.new('VectorRectangle', { x=4, y=4, width=32, height=32, fill='white', fillOpacity=0.5 })
+         vp.new('VectorEllipse', { cx=34, cy=34, radiusX=14, radiusY=14, fill='white', fillOpacity=0.7 })
+         check scene.mtAddDef('branch', vp)
+         local filter = scene.new('VectorFilter', {
+            units=VUNIT_USERSPACE, primitiveUnits=VUNIT_USERSPACE, x=0, y=0, width=SIZE, height=SIZE,
+            colourSpace=VCS_SRGB
+         })
+         check scene.mtAddDef('f', filter)
+         local src = filter.new('SourceFX', { sourceName='branch', outputMode=Mode, x=0, y=0, width=SIZE, height=SIZE })
+         if Mode is FOM_HEIGHT then
+            local c = filter.new('MathFX', { input=src, operator=MTH_CLAMP, valueB={0}, valueC={1} })
+            local s = filter.new('MathFX', { input=c, operator=MTH_MULTIPLY, valueB={255} })
+            local fl = filter.new('MathFX', { input=s, operator=MTH_FLOOR })
+            local hi = filter.new('MathFX', { input=fl, operator=MTH_DIVIDE, valueB={255} })
+            local lo = filter.new('MathFX', { input=s, operator=MTH_FRACT })
+            filter.new('MathFX', { input=hi, mix=lo, operator=MTH_PACK, outputMode=FOM_IMAGE, alphaMode=MAM_OPAQUE })
+         end
+         root.new('VectorRectangle', { width=SIZE, height=SIZE, filter='url(#f)' })
+         return drawScene(scene, SIZE)
+      end
+
+      local h_bmp <close> = runBuffered(FOM_HEIGHT)
+      local a_bmp <close> = runBuffered(FOM_IMAGE)
+      local worst, nonzero = 0, 0
+      for y in {0 to SIZE} do
+         for x in {0 to SIZE} do
+            local h8 = math.floor((readPackedHeight(h_bmp, x, y) * 255) + 0.5)
+            local a = mGfx.ReadRGBPixel(a_bmp, x, y).alpha
+            if a > 0 then nonzero++ end
+            worst = math.max(worst, math.abs(h8 - a))
+         end
+      end
+      assert(nonzero > 0, 'buffered_viewport: produced no visible alpha')
+      assert(worst is 0, f'buffered_viewport: fallback height differed by {worst} levels')
+   end
+
+   -- 6. Bitmap font (DisableFillColour)
+   assertBranchAgrees('bitmap_font', function(Scene:obj!)
+      return Scene.new('VectorText', {
+         x=6, y=38, face='Clean', fontSize=16, string='Hi', fill='white', fillOpacity=0.8
+      })
+   end, 0)
+end
+
+@Test function NestedFiltersReadTheBranchBackdrop()
+   local filter_open = '<filter id="inner" filterUnits="userSpaceOnUse" x="0" y="0" width="64" height="64" ' ..
+      'color-interpolation-filters="sRGB">'
+   local branch = '<g id="branch"><rect x="0" y="8" width="20" height="32" fill="blue"/>' ..
+      '<rect x="32" y="8" width="20" height="32" fill="white" filter="url(#inner)"/></g>'
+   local alpha_defs = filter_open .. '<feOffset in="BackgroundAlpha" dx="32"/></filter>' .. branch
+   local colour_defs = filter_open .. '<feOffset in="BackgroundImage" dx="32" result="shift"/>' ..
+      '<feColorMatrix in="shift" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 1 0 0"/>' ..
+      '</filter>' .. branch
+
+   for defs in values({ alpha_defs, colour_defs }) do
+      assertAgreesWithSourceAlpha('nested_filter_backdrop', defs, 0)
+      local bmp <close> = renderSVG(defs, '<feImage href="#branch" width="64" height="64"/>')
+      assert(mGfx.ReadRGBPixel(bmp, 40, 20).alpha is 255, 'The nested filter must read the earlier blue rectangle')
+   end
+end
+
+@Test function RecursiveHeightSourceIsRejected()
+   local scene <close> = obj.new('VectorScene', { pageWidth=SIZE, pageHeight=SIZE, compliance=VSC_NONE })
+   local root = scene.new('VectorViewport', { width=SIZE, height=SIZE, colourSpace=VCS_SRGB })
+   local asset = scene.new('VectorRectangle', { x=0, y=0, width=SIZE, height=SIZE, fill='white', fillOpacity=0.5 })
+   check scene.mtAddDef('asset', asset)
+
+   local filter = scene.new('VectorFilter', {
+      units=VUNIT_USERSPACE, primitiveUnits=VUNIT_USERSPACE, x=0, y=0, width=SIZE, height=SIZE, colourSpace=VCS_SRGB
+   })
+   check scene.mtAddDef('f', filter)
+   local fx = filter.new('SourceFX', { sourceName='asset', outputMode=FOM_HEIGHT, x=0, y=0, width=SIZE, height=SIZE })
+   filter.new('MathFX', { input=fx, operator=MTH_ADD, valueB={0}, outputMode=FOM_IMAGE, alphaMode=MAM_OPAQUE })
+
+   local client = root.new('VectorRectangle', { width=SIZE, height=SIZE, filter='url(#f)' })
+   fx.source = client
+
+   local bmp <close> = obj.new('Bitmap', { width=SIZE, height=SIZE, bitsPerPixel=32,
+      flags=BMF_ALPHA_CHANNEL, bkgd='96,17,0,255', blendMode=BLM_NONE })
+   check bmp.acClear()
+   scene.{ pageWidth=SIZE, pageHeight=SIZE, bitmap=bmp }
+   check scene.acDraw()
+   local p = mGfx.ReadRGBPixel(bmp, 32, 32)
+   assert((p.red is 96) and (p.green is 17), 'A recursive HEIGHT source must leave the destination intact')
+
+   -- Replacing the recursive source restores normal height rendering.
+   fx.sourceName = 'asset'
+   check bmp.acClear()
+   check scene.acDraw()
+   local restored = mGfx.ReadRGBPixel(bmp, 32, 32)
+   assert(math.abs(restored.red - 128) <= 1, f'Replacing a recursive source must render ~128, got {restored.red}')
+   scene.bitmap = nil
+end

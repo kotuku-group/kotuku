@@ -767,6 +767,11 @@ class objSourceFX : public objFilterEffect {
       return ERR::Okay;
    }
 
+   inline ERR getOutputMode(FOM &Value) noexcept {
+      auto field = &this->Class->Dictionary[21];
+      return field->GetValue(this, &Value);
+   }
+
    inline ERR getSource(OBJECTPTR &Value) noexcept {
       auto field = &this->Class->Dictionary[19];
       return field->GetValue(this, &Value);
@@ -790,8 +795,13 @@ class objSourceFX : public objFilterEffect {
       return field->WriteValue(this, field, FD_INT, &Value);
    }
 
-   inline ERR setSourceName(const std::string_view &Value) noexcept {
+   inline ERR setOutputMode(const FOM Value) noexcept {
       auto field = &this->Class->Dictionary[21];
+      return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
+   inline ERR setSourceName(const std::string_view &Value) noexcept {
+      auto field = &this->Class->Dictionary[22];
       return field->WriteValue(this, field, 0x00804208, &Value);
    }
 

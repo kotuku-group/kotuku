@@ -727,17 +727,27 @@ static ERR VECTORSCENE_Draw(extVectorScene *Self, struct acDraw *Args)
 {
    kt::Log log;
 
-   if (not Self->Bitmap) return log.warning(ERR::FieldNotSet);
+   const bool height_capture = Self->FilterCapture and Self->FilterCapture->HeightTarget;
+   if ((not Self->Bitmap) and (not height_capture)) return log.warning(ERR::FieldNotSet);
 
    if ((Self->Flags & VPF::MANUAL_RENDER) != VPF::NIL) {
+      if (height_capture) {
+         render_scene_from_viewport(Self, nullptr, Self->Viewport);
+         return ERR::Okay;
+      }
+
       // Surface exposure also locks its bitmap.  Do not acquire the surface or dispatch callbacks while holding
       // this lock: surface drawing uses the opposite lock order and script callbacks belong on the main thread.
+
       kt::ScopedObjectLock<objBitmap> bitmap(Self->Bitmap->UID);
       if (not bitmap.granted()) return bitmap.error;
+
       auto clip = bitmap->Clip;
       bitmap->Clip = { 0, 0, bitmap->Width, bitmap->Height };
+
       gfx::DrawRectangle(*bitmap, 0, 0, bitmap->Width, bitmap->Height, 0, BAF::FILL);
       render_scene_from_viewport(Self, *bitmap, Self->Viewport);
+
       bitmap->Clip = clip;
       return ERR::Okay;
    }
@@ -762,7 +772,7 @@ static ERR VECTORSCENE_Draw(extVectorScene *Self, struct acDraw *Args)
 
          render_scene_from_viewport(Self, Self->Bitmap, Self->Viewport);
 
-         if (process_resize_msgs(Self) and Self->Bitmap) {
+         if (process_resize_msgs(Self) and (Self->Bitmap or height_capture)) {
             // Resize callbacks may have dirtied vectors, so redraw the backing bitmap before it is exposed.
             render_scene_from_viewport(Self, Self->Bitmap, Self->Viewport);
          }

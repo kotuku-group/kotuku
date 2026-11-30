@@ -165,7 +165,7 @@ void SceneRenderer::ClipBuffer::draw_clips(SceneRenderer &Render, extVector *Sha
                                  fill_mesh(state, node->Bounds, Render.view_width(), Render.view_height(),
                                     *(extGradientMesh *)gradient, state.mOpacity * node->FillOpacity, rb, Raster, t);
                               }
-                              else if (auto table = get_fill_gradient_table(Fill, state.mOpacity * node->FillOpacity)) {
+                              else if (auto table = get_gradient_table(Fill, state.mOpacity * node->FillOpacity)) {
                                  fill_gradient(state, node->Bounds, &node->BasePath, t,
                                     Render.view_width(), Render.view_height(), *gradient, table, rb, Raster);
                               }
