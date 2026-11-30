@@ -21,9 +21,8 @@ inline double extended_srgb_to_linear(double Value)
 // CSS Color 4, Binary Search Gamut Mapping with Local MINDE.
 // https://www.w3.org/TR/css-color-4/#binsearch
 
-inline agg::rgba map_oklab_to_linear_rgb(const oklab::Lab &Colour, double Alpha)
+inline agg::rgba map_oklab_to_linear_rgb(const oklab::Lab &Colour, double Alpha, double JND = 0.02)
 {
-   constexpr double jnd = 0.02;
    constexpr double epsilon = 0.0001;
 
    if (Colour.l >= 1.0) return { 1.0, 1.0, 1.0, Alpha };
@@ -48,7 +47,7 @@ inline agg::rgba map_oklab_to_linear_rgb(const oklab::Lab &Colour, double Alpha)
    if (in_gamut(rgb)) return { rgb.r, rgb.g, rgb.b, Alpha };
 
    auto clipped = clip(rgb);
-   if (delta(Colour, clipped) < jnd) return clipped;
+   if (delta(Colour, clipped) < JND) return clipped;
 
    const double chroma = std::hypot(Colour.a, Colour.b);
    if (not std::isfinite(chroma)) return clipped;
@@ -67,8 +66,8 @@ inline agg::rgba map_oklab_to_linear_rgb(const oklab::Lab &Colour, double Alpha)
 
       clipped = clip(candidate);
       const double difference = delta(current, clipped);
-      if (difference < jnd) {
-         if (jnd - difference < epsilon) return clipped;
+      if (difference < JND) {
+         if (JND - difference < epsilon) return clipped;
          min_in_gamut = false;
          min_chroma = mid;
       }

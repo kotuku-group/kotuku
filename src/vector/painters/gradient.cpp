@@ -296,6 +296,10 @@ The OKLab and OKLCH modes follow CSS Color 4.  Colour components are premultipli
 a fade from a colour to transparent keeps its colour instead of darkening.  Interpolated colours that fall outside
 the sRGB gamut are mapped back into it by reducing chroma while preserving lightness and hue.
 
+`PIGMENT` uses the Kubelka-Munk model to mix adjacent sRGB stop colours as pigments.  It takes precedence
+over #ColourSpace.  Stop opacity weights each pigment's contribution, and the output alpha is interpolated separately
+at the eased position.  A fully transparent stop contributes no pigment.
+
 #Easing and #Gamma continue to apply in every mode.  Gradients sourced from #ColourMap, and Gouraud, mesh and
 diffusion gradients, ignore this field.
 
@@ -303,7 +307,7 @@ diffusion gradients, ignore this field.
 
 static ERR GRADIENT_SET_Interpolation(extGradient *Self, GCI Value)
 {
-   if ((Value < GCI::DEFAULT) or (Value > GCI::OKLCH)) return ERR::OutOfRange;
+   if ((Value < GCI::DEFAULT) or (Value > GCI::PIGMENT)) return ERR::OutOfRange;
    const auto old_interpolation = Self->Interpolation;
    if (old_interpolation IS Value) return ERR::Okay;
 

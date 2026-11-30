@@ -43,6 +43,7 @@ static const struct FieldDef clGradientInterpolation[] = {
    { "Default", 0x00000000 },
    { "Oklab", 0x00000001 },
    { "Oklch", 0x00000002 },
+   { "Pigment", 0x00000003 },
    { nullptr, 0 }
 };
 

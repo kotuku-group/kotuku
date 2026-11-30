@@ -3,7 +3,7 @@
 // file must not reference Vector module globals.
 
 // vector.h is supplied as the precompiled header of vector_common.
-#include "../gradient_oklab.h"
+#include "../gradient_pigment.h"
 
 //********************************************************************************************************************
 // IEC 61966-2-1 transfer functions, mirrored for negative components in extended sRGB.
@@ -68,8 +68,9 @@ static void store_colour_ramp(GRADIENT_TABLE &Table, std::array<agg::rgba, 256> 
 GradientColours::GradientColours(const kt::vector<GradientStop> &Stops, VCS ColourSpace, GCI Interpolation,
    GHM HueMethod, double Alpha, double Resolution, double Gamma, GEZ Easing)
 {
-   const bool use_oklab = Interpolation != GCI::DEFAULT;
-   const bool linear = use_oklab or (ColourSpace IS VCS::LINEAR_RGB);
+   const bool use_oklab = (Interpolation IS GCI::OKLAB) or (Interpolation IS GCI::OKLCH);
+   const bool use_pigment = Interpolation IS GCI::PIGMENT;
+   const bool linear = use_oklab or use_pigment or (ColourSpace IS VCS::LINEAR_RGB);
    std::array<agg::rgba, 256> ramp;
    ramp.fill(agg::rgba(0, 0, 0, 0));
 
@@ -87,21 +88,27 @@ GradientColours::GradientColours(const kt::vector<GradientStop> &Stops, VCS Colo
    auto first = positions.begin();
    auto begin = gradient_stop_colour(Stops.front().RGB, linear);
    oklab::Lab begin_lab {};
+   std::optional<pigment::Stop> begin_pigment;
    if (use_oklab) {
       begin_lab = oklab::from_linear_rgb(begin.r, begin.g, begin.b);
       begin = map_oklab_to_linear_rgb(begin_lab, begin.a);
    }
+   else if (use_pigment) begin_pigment.emplace(begin);
+
    for (int stop=0; stop < std::ssize(Stops)-1; stop++) {
       const int i1 = stop_index(Stops[stop].Offset);
       const int i2 = stop_index(Stops[stop + 1].Offset);
       auto end = gradient_stop_colour(Stops[stop + 1].RGB, linear);
       std::optional<GradientOKSegment> segment;
+      std::optional<pigment::Stop> end_pigment;
       if (use_oklab) {
          const auto end_lab = oklab::from_linear_rgb(end.r, end.g, end.b);
          segment.emplace(begin_lab, end_lab, begin.a, end.a, Interpolation, HueMethod);
          end = map_oklab_to_linear_rgb(end_lab, end.a);
          begin_lab = end_lab;
       }
+      else if (use_pigment) end_pigment.emplace(end);
+
       auto start = std::lower_bound(first, positions.end(), double(i1));
       if (stop IS 0) std::fill(ramp.begin(), ramp.begin() + (start - first), begin);
 
@@ -109,7 +116,9 @@ GradientColours::GradientColours(const kt::vector<GradientStop> &Stops, VCS Colo
          const auto finish = std::upper_bound(start, positions.end(), double(i2));
          for (auto pos=start; pos != finish; ++pos) {
             const double blend = ease(Easing, (*pos - i1) / (i2 - i1));
-            ramp[pos - first] = segment ? segment->sample(blend) : interpolate_ramp_colour(begin, end, blend);
+            if (segment) ramp[pos - first] = segment->sample(blend);
+            else if (use_pigment) ramp[pos - first] = pigment::sample(*begin_pigment, *end_pigment, blend);
+            else ramp[pos - first] = interpolate_ramp_colour(begin, end, blend);
          }
       }
       else if (i1 IS i2) {
@@ -121,6 +130,7 @@ GradientColours::GradientColours(const kt::vector<GradientStop> &Stops, VCS Colo
          std::fill(ramp.begin() + (finish - first), ramp.end(), end);
       }
       begin = end;
+      if (use_pigment) begin_pigment = end_pigment;
    }
 
    store_colour_ramp(table, ramp, linear, Alpha, Resolution);

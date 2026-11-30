@@ -46,6 +46,9 @@ static void set_gradient_colour_space(XTag *Tag, objGradient *Gradient, ERR &Err
       case GCI::OKLAB:
          value = "oklab";
          break;
+      case GCI::PIGMENT:
+         value = "pigment";
+         break;
       case GCI::OKLCH:
          switch (Gradient->HueMethod) {
             case GHM::SHORTER:    value = "oklch"; break;

@@ -1946,6 +1946,21 @@ class objLightingFX : public objFilterEffect {
       return ERR::Okay;
    }
 
+   inline ERR getScale(double &Value) noexcept {
+      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 32));
+      return ERR::Okay;
+   }
+
+   inline ERR getUnitX(double &Value) noexcept {
+      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 40));
+      return ERR::Okay;
+   }
+
+   inline ERR getUnitY(double &Value) noexcept {
+      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 48));
+      return ERR::Okay;
+   }
+
    inline ERR getCavity(double &Value) noexcept {
       auto field = &this->Class->Dictionary[45];
       return field->GetValue(this, &Value);
@@ -2036,21 +2051,6 @@ class objLightingFX : public objFilterEffect {
       return field->GetValue(this, &Value);
    }
 
-   inline ERR getScale(double &Value) noexcept {
-      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 32));
-      return ERR::Okay;
-   }
-
-   inline ERR getUnitX(double &Value) noexcept {
-      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 40));
-      return ERR::Okay;
-   }
-
-   inline ERR getUnitY(double &Value) noexcept {
-      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 48));
-      return ERR::Okay;
-   }
-
    inline ERR getXMLDef(std::string &Value) noexcept {
       auto field = &this->Class->Dictionary[5];
       return field->GetValue(this, &Value);
@@ -2106,6 +2106,21 @@ class objLightingFX : public objFilterEffect {
 
    inline ERR setExponent(const double Value) noexcept {
       auto field = &this->Class->Dictionary[49];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setScale(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[25];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setUnitX(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[43];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setUnitY(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[20];
       return field->WriteValue(this, field, FD_DOUBLE, &Value);
    }
 
@@ -2197,21 +2212,6 @@ class objLightingFX : public objFilterEffect {
    inline ERR setRoughnessMap(OBJECTPTR Value) noexcept {
       auto field = &this->Class->Dictionary[48];
       return field->WriteValue(this, field, 0x08100309, Value);
-   }
-
-   inline ERR setScale(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[25];
-      return field->WriteValue(this, field, FD_DOUBLE, &Value);
-   }
-
-   inline ERR setUnitX(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[43];
-      return field->WriteValue(this, field, FD_DOUBLE, &Value);
-   }
-
-   inline ERR setUnitY(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[20];
-      return field->WriteValue(this, field, FD_DOUBLE, &Value);
    }
 
 };

@@ -852,6 +852,8 @@ Defaults to `DEFAULT`, which follows the effect's working colour space (`SRGB` o
 take precedence over the working colour space when #Stops is active, and are ignored by #ColourMap and #Gradient
 ramps.
 
+`PIGMENT` is reserved for @Gradient.Interpolation.  Setting it on this effect returns `ERR::OutOfRange`.
+
 *********************************************************************************************************************/
 
 static ERR GRADIENTMAPFX_SET_Interpolation(extGradientMapFX *Self, GCI Value)
