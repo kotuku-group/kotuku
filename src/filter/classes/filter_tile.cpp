@@ -58,10 +58,8 @@ every pixel of the output is an exact copy of a pixel in the tile.  Otherwise, f
 or rotated, the tile is resampled as set by #ResampleMethod.  Bilinear interpolation wraps (or reflects) across the
 edges of the tile in the tile's own coordinates, so the copies join without seams under any transform.
 
-When the client is rotated or skewed and the TileFX's subregion covers the whole filter region, output pixels in the
-corners of the filter region's bounding box, outside of the rotated region, also receive copies.  A smaller
-subregion is clipped precisely.  To keep the corners empty, set an explicit subregion or clip the client in its own
-coordinate space.
+When the client is rotated or skewed, the output is clipped to the intersection of the primitive subregion and
+the filter region in the client's user space.  The clip tests pixel centres.
 
 <header>SVG</header>
 

@@ -53,9 +53,9 @@ lookups that rotate the input, such as swirls and polar remaps, leave them point
 Lookups that compress the source, such as the centre of a swirl, a polar pole or a large repeat count, can alias
 because the input is sampled at a single point per output pixel.
 
-When the client is rotated or skewed, the `CLAMP`, `REPEAT` and `MIRROR` edge modes wrap, mirror or clamp in the
-source region's own coordinates, so interpolation continues across its rotated edges as it does for @TileFX.  Output
-pixels in the corners of the filter region's bounding box, outside the rotated region, receive the extended content.
+When the client is rotated or skewed, the `CLAMP`, `REPEAT` and `MIRROR` edge modes address samples in the source
+region's own coordinates, so interpolation continues across its transformed edges as it does for @TileFX.
+The output is clipped to the intersection of the primitive subregion and the filter region in the client's user space.
 
 Any output pixel can read any part of the input, so the full filter region is processed when it can be allocated.
 Otherwise processing is limited to the visible page and a margin, and lookups that land beyond it read as empty.

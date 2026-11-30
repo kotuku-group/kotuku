@@ -65,15 +65,10 @@ filter region in its own user space. -->
       </xvg:feLighting>
     </filter>
 
-    <!-- Filter output is not clipped to a rotated filter region, so the swatches are clipped to it in user space. -->
-    <clipPath id="square">
-      <rect width="160" height="160"/>
-    </clipPath>
-
-    <g id="swatch1" clip-path="url(#square)"><use xlink:href="#motif" filter="url(#patch)"/></g>
-    <g id="swatch2" clip-path="url(#square)"><use xlink:href="#motif" filter="url(#lattice)"/></g>
-    <g id="swatch3" clip-path="url(#square)"><rect width="160" height="160" fill="#b8a98f" filter="url(#stone)"/></g>
-    <g id="swatch4" clip-path="url(#square)"><rect width="160" height="160" fill="#4a8886" filter="url(#normals)"/></g>
+    <g id="swatch1"><use xlink:href="#motif" filter="url(#patch)"/></g>
+    <g id="swatch2"><use xlink:href="#motif" filter="url(#lattice)"/></g>
+    <g id="swatch3"><rect width="160" height="160" fill="#b8a98f" filter="url(#stone)"/></g>
+    <g id="swatch4"><rect width="160" height="160" fill="#4a8886" filter="url(#normals)"/></g>
   </defs>
 
   <rect width="1024" height="768" fill="#17232c"/>

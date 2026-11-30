@@ -356,20 +356,27 @@ static ERR compute_subregion(const filter_render_context &Render, filter_step &S
 }
 
 //********************************************************************************************************************
-// Test the pixel centres in user space.  The common case covers the entire filter region.
+// Clip each result before later primitives can sample it.  Use the same binary pixel-centre test for the
+// transformed filter region and primitive subregion.
 
 static void clip_to_subregion(const filter_render_context &Render, const filter_step &Step)
 {
-   const auto &sub = Step.Subregion;
-   auto region = Render.FilterRegion;
-   if (Step.Format != filter_surface_format::RGBA8) {
-      // The device-space processing rectangle can include padding around a transformed primitive.
-      region = { 0, 0, double(Step.Result.Width), double(Step.Result.Height) };
-      transform_filter_region(region, Render.Inverse);
+   auto sub = Step.Subregion;
+   if ((Render.Transform.shx != 0) or (Render.Transform.shy != 0)) {
+      // The processing rectangle includes corners outside the transformed filter region.
+      sub.shrinking(Render.FilterRegion);
    }
+   else {
+      auto region = Render.FilterRegion;
+      if (Step.Format != filter_surface_format::RGBA8) {
+         // Numerical surfaces can include padding around the primitive.
+         region = { 0, 0, double(Step.Result.Width), double(Step.Result.Height) };
+         transform_filter_region(region, Render.Inverse);
+      }
 
-   if ((sub.left <= region.left) and (sub.top <= region.top) and
-       (sub.right >= region.right) and (sub.bottom >= region.bottom)) return;
+      if ((sub.left <= region.left) and (sub.top <= region.top) and
+          (sub.right >= region.right) and (sub.bottom >= region.bottom)) return;
+   }
 
    auto clip_pixels = [&](const TClipRectangle<int> &Valid, auto ClearRow) {
       for (int y = Valid.top; y < Valid.bottom; y++) {
