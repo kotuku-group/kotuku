@@ -350,14 +350,16 @@ global function flags(Prefix, Options:table, ...)
    end
 
    out.push('')
-   if Options.module?? and (Options.module.lower() != glModule.name.lower()) then
+   local module_restricted = Options.module?? and (Options.module.lower() != (glModule.name ?? '').lower())
+   if module_restricted then
       -- Do nothing, module restriction imposed.
    elseif not glRestrict then
       for v in values(out) do glConstants.insert(v) end
    end
 
    glCustomTypes[Prefix] = {
-      prefix=Prefix, grouping='flags', list=lookup, comment=Options.comment, restrict=glRestrict
+      prefix=Prefix, grouping='flags', list=lookup, comment=Options.comment,
+      restrict=(glRestrict ?? Options.restrict ?? (module_restricted ? 'MODULE' : nil))
    }
 
    if not Options.weak then -- Promote strong-typing to other C++ definitions
@@ -533,7 +535,8 @@ global function constants(Prefix:str, Options:table, ...)
 
    out.push('')
 
-   if Options.module?? and (Options.module.lower() != glModule.name.lower()) then
+   local module_restricted = Options.module?? and (Options.module.lower() != (glModule.name ?? '').lower())
+   if module_restricted then
      -- Do nothing, module restriction imposed.
    elseif not glRestrict then
       for v in values(out) do glConstants.insert(v) end
@@ -541,7 +544,7 @@ global function constants(Prefix:str, Options:table, ...)
 
    glCustomTypes[Prefix] = {
       prefix=Prefix, grouping='constants', list=list, comment=Options.comment,
-      restrict=(glRestrict ?? Options.restrict),
+      restrict=(glRestrict ?? Options.restrict ?? (module_restricted ? 'MODULE' : nil)),
       type=Options.type -- Promotes strong-typing to other C++ definitions
    }
 end
@@ -594,18 +597,26 @@ global function enums(Prefix:str, Options:table, ...)
 
          inc++
       elseif type(va) is 'table' then -- The client provided a table of fixed values
+         local sorted = { }
          for name, client_val in pairs(va) do
             assert(type(client_val) is 'number', f'Client-provided enum values must be numeric, got {client_val}')
+            sorted.insert({ name = name, value = client_val })
+         end
 
+         sorted.sort(function(a,b)
+            return (a.value is b.value) ? a.name < b.name : a.value < b.value
+         end)
+
+         for v in values(sorted) do
             if Options.type then
-               out.push(f'   {name} = {client_val},')
+               out.push(f'   {v.name} = {v.value},')
             elseif Options.bits is 64 then
-               out.push(f'#define {Prefix}_{name} {client_val}LL')
+               out.push(f'#define {Prefix}_{v.name} {v.value}LL')
             else
-               out.push(f'#define {Prefix}_{name} {client_val}')
+               out.push(f'#define {Prefix}_{v.name} {v.value}')
             end
 
-            list.insert({ name=name, value=client_val })
+            list.insert({ name=v.name, value=v.value })
          end
       else
          raise 'Invalid enum type for "' .. Prefix .. '", expected string, got "' .. type(va) .. '"'
@@ -618,7 +629,8 @@ global function enums(Prefix:str, Options:table, ...)
 
    out.push('')
 
-   if Options.module?? and (Options.module.lower() != glModule.name.lower()) then
+   local module_restricted = Options.module?? and (Options.module.lower() != (glModule.name ?? '').lower())
+   if module_restricted then
      -- Do nothing, module restriction imposed.
    elseif not glRestrict then
       for v in values(out) do glConstants.insert(v) end
@@ -629,7 +641,7 @@ global function enums(Prefix:str, Options:table, ...)
       grouping = 'constants',
       list     = list,
       comment  = Options.comment,
-      restrict = (glRestrict ?? Options.restrict),
+      restrict = (glRestrict ?? Options.restrict ?? (module_restricted ? 'MODULE' : nil)),
       bits     = Options.bits,
       type     = Options.type -- Promotes strong-typing to other C++ definitions
    }
@@ -754,10 +766,6 @@ global function structdef(Name:str, Options:table, Def:str, Append:str)
             left = string.format('   %-' .. type_len .. 's;', (f.extType ?? f.type))
          end
 
-         if f.lookup then
-            glReferences['TYPE:' .. f.lookup] = 'struct:' .. full_name
-         end
-
          if f.comment?? then
             clean_comment = rx_comment_chars.replace(f.comment, '')
             out.push(string.format('%-' .. max_len .. 's // %s', left, clean_comment))
@@ -780,7 +788,8 @@ global function structdef(Name:str, Options:table, Def:str, Append:str)
          out.push('')
       end
 
-      if Options.module?? and (Options.module.lower() != glModule.name.lower()) then
+      local module_restricted = Options.module?? and (Options.module.lower() != (glModule.name ?? '').lower())
+      if module_restricted then
         -- Do nothing, module restriction imposed.
       elseif not glRestrict then
          for v in values(out) do glOutput.push(v) end
@@ -788,7 +797,7 @@ global function structdef(Name:str, Options:table, Def:str, Append:str)
 
       glStructures[Name] = {
          version = Options.version, type = Options.type, comment = Options.comment, fields = fields,
-         restrict = (glRestrict ?? Options.restrict), name = Name
+         restrict = (glRestrict ?? Options.restrict ?? (module_restricted ? 'MODULE' : nil)), name = Name
       }
    except ex
       glCurrentStructure = prevStruct
