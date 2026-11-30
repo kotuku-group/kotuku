@@ -335,9 +335,9 @@ static ERR premultiplied_input(extFilterEffect *Effect, const filter_surface_vie
 // scene will still detect an active instance, including indirect recursion through another filter.
 
 static ERR draw_filter_capture(const extVectorFilter *Suppressed, extVectorScene *Scene, extVector *Root,
-   objBitmap *Bitmap, int X, int Y)
+   objBitmap *Bitmap, int X, int Y, height_target *HeightTarget)
 {
-   filter_capture capture { Suppressed, Root };
+   filter_capture capture { Suppressed, Root, ERR::Okay, HeightTarget };
    auto saved_capture = std::exchange(Scene->FilterCapture, &capture);
    auto saved_bitmap = std::exchange(Scene->Bitmap, Bitmap);
    auto saved_x = std::exchange(Scene->RenderOriginX, X);

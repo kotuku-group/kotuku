@@ -8,10 +8,15 @@
 -- NONE selects the enhanced algorithm, so the two columns are identical until an enhancement exists.  Results are
 -- printed as tables and comparison images are saved with the SVG2 render on the left and NONE on the right.
 --
---   origo src/filter/tests/lighting_harness.tiri [set=all|detail|materials|material|heights|lights|local] [bench=0]
---      [out=temp:lighting_harness/] [images=1] --gfx-driver=headless
+--   origo src/filter/tests/lighting_harness.tiri [set=all|detail|materials|material|heights|lights|local|vector_height]
+--      [bench=0] [out=temp:lighting_harness/] [images=1] --gfx-driver=headless
 --
 -- bench=N times the lighting chain at 1024x768 over N interleaved rounds.  Only Release timings are meaningful.
+--
+-- The 'vector_height' set is Phase 0 of 2_vector_float_heights.md: vector-authored heights (the clay scene from
+-- examples/lit_matcapmode.svg, the easing="circleIn" chrome dome, and a 16-bit greyscale PNG analytic reference loaded
+-- through ImageFX HEIGHT) measured across SourceAlpha direct, DEQUANTISE_WIDE and float blur at 1, 2 and 2.5, with
+-- bench=N timing those variants at 1024x768.  It is not part of 'all'.
 --
 -- The 'local' set is Phase 7 (2_lighting_local_shadows.md): shadows of point lights over the shadow block, against an
 -- analytic oracle and against a distant light at increasing distances, and with bench=N the cost of the positioned
@@ -57,7 +62,7 @@
 --   images   Difference between the modes on real bump maps, the mean brightness of each mode, and the percentage
 --            of channels that are more than DARKER_LEVELS darker in NONE.
 
-   include 'vector', 'filter', 'display'
+   include 'vector', 'filter', 'display', 'image'
    module display as mGfx
    import 'gui'
 
@@ -72,6 +77,7 @@ RUN_MATERIAL <const> = (SET is 'all') or (SET is 'material')
 RUN_HEIGHTS <const> = (SET is 'all') or (SET is 'heights')
 RUN_LIGHTS <const> = (SET is 'all') or (SET is 'lights')
 RUN_LOCAL <const> = SET is 'local'
+RUN_VECTOR_HEIGHT <const> = SET is 'vector_height'
 
 MODES <const> = array<table> {
    { name='svg2', compliance=VSC_SVG2 },
@@ -2469,6 +2475,413 @@ function benchLocal()
    end
 end
 
+----------------------------------------------------------------------------------------------------------------------
+-- Vector-authored float heights (Phase 0 of 2_vector_float_heights.md).  Three heights:
+--   clay       The clay scene from examples/lit_matcapmode.svg, using its 2-stop easing="circleIn" dome.
+--   chrome     A chrome dome authored with easing="circleIn" (no piecewise-linear stop kinks).
+--   analytic   The same dome written as a 16-bit greyscale PNG and loaded through ImageFX HEIGHT.
+--
+-- Metrics on the dome (interior d <= 0.90 * R):
+--   rms_h      RMS height error against the exact analytic hemisphere sqrt(1 - t^2).
+--   rms_slope  RMS Sobel gradient error against the analytic dome's interior Sobel gradients.
+--   ring_sd    Standard deviation of lit luminance along circles about the dome centre, averaged over radii, under an
+--              overhead distant light (where true luminance is radially symmetric).
+--   chrome_hf  RMS radial second difference of lit luminance along 72 spokes on the studio-matcap chrome dome.
+
+-- Grouped in a single table so the file stays well below the 200 top-level local limit.
+
+local VH <const> = (function()
+   local clay_w, clay_h = 500, 320
+   local matcap_clay = 'examples/data/clay.png'
+   local dome_w, dome_h, dome_radius = 256, 192, 84
+   local no_wide = 'dequantise sharpen cavity detail shadows specular-aa local-shadows'
+
+   local dome_variants = array<table> {
+      { name='direct',          kind='direct',   features=no_wide },
+      { name='dequantise_wide', kind='direct',   features='all' },
+      { name='blur_1',          kind='blur',     sigma=1,   features='all' },
+      { name='blur_2',          kind='blur',     sigma=2,   features='all' },
+      { name='blur_2.5',        kind='blur',     sigma=2.5, features='all' },
+      { name='float_source',    kind='source',   features='all' },
+      { name='analytic_16',     kind='analytic', features='all' }
+   }
+
+   local clay_variants = array<table> {
+      { name='direct',          kind='direct',   features=no_wide },
+      { name='dequantise_wide', kind='direct',   features='all' },
+      { name='blur_1',          kind='blur',     sigma=1,   features='all' },
+      { name='blur_2',          kind='blur',     sigma=2,   features='all' },
+      { name='blur_2.5',        kind='blur',     sigma=2.5, features='all' },
+      { name='float_source',    kind='source',   features='all' }
+   }
+
+   -- Bench-only: the same fragment capture as float_source, drawn as an 8-bit IMAGE.  It isolates the cost of a
+   -- height capture from the cost of the rest of the chain (Phase 4 of 2_vector_float_heights.md).
+
+   local image_source = { name='image_source', kind='source', image=true, features='all' }
+
+   local function analyticHeight(X:num!, Y:num!, CX:num!, CY:num!, Radius:num!):num
+      local dx, dy = (X + 0.5) - CX, (Y + 0.5) - CY
+      local t = math.sqrt((dx * dx) + (dy * dy)) / Radius
+      if t >= 1 then return 0 end
+      return math.sqrt(math.max(0, 1 - (t * t)))
+   end
+
+   local function writeAnalyticDomePNG(Path:str!, Width:num!, Height:num!, Radius:num!)
+      local img <close> = obj.new('Image')
+      img.flags = PCF_NEW
+      img.bitmap.{ width=Width, height=Height, bitsPerPixel=16, flags=BMF_GREYSCALE }
+      check img.init()
+      local cx, cy = Width / 2, Height / 2
+      local buf = array<byte, img.bitmap.size>
+      local lw = img.bitmap.lineWidth
+      for y in {0 to Height} do
+         for x in {0 to Width} do
+            local v = math.floor((analyticHeight(x, y, cx, cy, Radius) * 65535) + 0.5)
+            local off = (y * lw) + (x * 2)
+            buf[off] = v & 0xff
+            buf[off + 1] = (v >> 8) & 0xff
+         end
+      end
+      check img.bitmap.acSeek(0, SEEK_START)
+      check img.bitmap.acWrite(buf)
+      local file <close> = obj.new('File', { path=Path, flags=FL_NEW|FL_WRITE })
+      check img.acSaveImage(file)
+   end
+
+   local function imagePathSetter(Path:str!):func
+      return function(Scene:obj)
+         local _, vf = check Scene.mtFindDef('fx')
+         obj.find(vf.children('ImageFX')[0]).path = Path
+      end
+   end
+
+   local function heightStage(Width:num!, Height:num!, Variant:table!):<str, str>
+      if Variant.kind is 'blur' then
+         return f'<feGaussianBlur in="SourceAlpha" stdDeviation="{Variant.sigma}" edgeMode="duplicate" ' ..
+            'xvg:outputMode="height" result="height"/>', 'height'
+      elseif Variant.kind is 'source' then
+         local mode = Variant.image ? '' : 'xvg:outputMode="height" '
+         return f'<feImage href="#height_src" x="0" y="0" width="{Width}" height="{Height}" ' ..
+            mode .. 'result="height"/>', 'height'
+      elseif Variant.kind is 'analytic' then
+         return f'<feImage x="0" y="0" width="{Width}" height="{Height}" preserveAspectRatio="none" ' ..
+            'xvg:outputMode="height" result="height"/>', 'height'
+      end
+      return '', 'SourceAlpha'
+   end
+
+   local function domeBody(Width:num!, Height:num!, Radius:num!, Variant:table!):str
+      local stage, source = heightStage(Width, Height, Variant)
+      local effects = stage .. f'<feFlood flood-color="{CHROME}" result="albedo"/>' ..
+         f'<xvg:feLighting in="{source}" in2="albedo" surfaceScale="{Radius / 2}" diffuseConstant="0.9" ' ..
+         f'specularConstant="0" metalness="1" ambient="#303030" matcap="{MATCAP_STUDIO}" ' ..
+         f'features="{Variant.features}"><feDistantLight azimuth="225" elevation="40"/></xvg:feLighting>'
+      local src_def = (Variant.kind is 'source')
+         ? f'<rect id="height_src" width="{Width}" height="{Height}" fill="url(#dome)"/>' : ''
+      local client = (Variant.kind is 'source')
+         ? f'<rect width="{Width}" height="{Height}" filter="url(#fx)"/>'
+         : f'<rect width="{Width}" height="{Height}" fill="url(#dome)" filter="url(#fx)"/>'
+      local defs = '<radialGradient id="dome" gradientUnits="userSpaceOnUse" ' ..
+         f'cx="{Width / 2}" cy="{Height / 2}" r="{Radius}" easing="circleIn">' ..
+         '<stop offset="0" stop-color="white" stop-opacity="1"/>' ..
+         '<stop offset="1" stop-color="white" stop-opacity="0"/></radialGradient>' ..
+         src_def .. linearFilter(Width, Height, effects)
+      return f'<defs>{defs}</defs>{client}'
+   end
+
+   local function overheadDomeBody(Width:num!, Height:num!, Radius:num!, Variant:table!):str
+      local stage, source = heightStage(Width, Height, Variant)
+      local effects = stage .. f'<feDiffuseLighting in="{source}" surfaceScale="{Radius / 2}" ' ..
+         f'diffuseConstant="1" lighting-color="white" xvg:features="{Variant.features}">' ..
+         '<feDistantLight azimuth="0" elevation="90"/></feDiffuseLighting>'
+      local filter = lightingFilter(f'x="0" y="0" width="{Width}" height="{Height}"', effects)
+      local src_def = (Variant.kind is 'source')
+         ? f'<rect id="height_src" width="{Width}" height="{Height}" fill="url(#dome)"/>' : ''
+      local client = (Variant.kind is 'source')
+         ? f'<rect width="{Width}" height="{Height}" filter="url(#fx)"/>'
+         : f'<rect width="{Width}" height="{Height}" fill="url(#dome)" filter="url(#fx)"/>'
+      local defs = '<radialGradient id="dome" gradientUnits="userSpaceOnUse" ' ..
+         f'cx="{Width / 2}" cy="{Height / 2}" r="{Radius}" easing="circleIn">' ..
+         '<stop offset="0" stop-color="white" stop-opacity="1"/>' ..
+         '<stop offset="1" stop-color="white" stop-opacity="0"/></radialGradient>' .. src_def .. filter
+      return f'<defs>{defs}</defs>{client}'
+   end
+
+   local function clayBody(Width:num!, Height:num!, Variant:table!):str
+      local sx, sy = Width / clay_w, Height / clay_h
+      local stage, source = heightStage(Width, Height, Variant)
+      local effects = '<feColorMatrix in="SourceGraphic" type="matrix" ' ..
+         'values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 0 1" result="albedo"/>' .. stage ..
+         f'<xvg:feLighting in="{source}" in2="albedo" surfaceScale="{40 * sy}" diffuseConstant="0.9" ' ..
+         f'ambient="#202020" specularConstant="0.15" specularExponent="12" matcap="{matcap_clay}" ' ..
+         f'matcapMode="light" features="{Variant.features}"><feDistantLight azimuth="225" elevation="30"/>' ..
+         '</xvg:feLighting>'
+      local filter = lightingFilter(f'x="0" y="0" width="{Width}" height="{Height}"', effects)
+      local shapes = f'<rect width="{Width}" height="{Height}" fill="#8a6f5c" fill-opacity="0.06"/>' ..
+         f'<ellipse cx="{175 * sx}" cy="{175 * sy}" rx="{92 * sx}" ry="{98 * sy}" fill="url(#dome)"/>' ..
+         f'<ellipse cx="{345 * sx}" cy="{115 * sy}" rx="{58 * sx}" ry="{58 * sy}" fill="url(#dome)"/>' ..
+         f'<ellipse cx="{370 * sx}" cy="{250 * sy}" rx="{80 * sx}" ry="{38 * sy}" fill="url(#dome)"/>'
+      local src_def = (Variant.kind is 'source') ? f'<g id="height_src">{shapes}</g>' : ''
+      local defs = '<radialGradient id="dome" easing="circleIn">' ..
+         '<stop offset="0" stop-color="#c08a6a" stop-opacity="1"/>' ..
+         '<stop offset="1" stop-color="#c08a6a" stop-opacity="0"/></radialGradient>' .. src_def .. filter
+      return f'<defs>{defs}</defs><g filter="url(#fx)">{shapes}</g>'
+   end
+
+   local function sampleDomeHeight(Width:num!, Height:num!, Radius:num!, Variant:table!,
+      AnalyticPath:str!):array<double>
+      local none = MODES[1]
+      local field = array<double>
+      if Variant.kind is 'direct' then
+         local defs = '<radialGradient id="dome" gradientUnits="userSpaceOnUse" ' ..
+            f'cx="{Width / 2}" cy="{Height / 2}" r="{Radius}" easing="circleIn">' ..
+            '<stop offset="0" stop-color="white" stop-opacity="1"/>' ..
+            '<stop offset="1" stop-color="white" stop-opacity="0"/></radialGradient>'
+         local bmp <close> = renderSVG(none, Width, Height,
+            f'<defs>{defs}</defs><rect width="{Width}" height="{Height}" fill="url(#dome)"/>', nil, BLM_NONE)
+         for y in {0 to Height} do
+            for x in {0 to Width} do field.push(mGfx.ReadRGBPixel(bmp, x, y).alpha / 255) end
+         end
+         return field
+      end
+
+      local stage, source = heightStage(Width, Height, Variant)
+      local pack = stage ..
+         f'<xvg:feMath in="{source}" operator="clamp" valueB="0" valueC="1" result="c"/>' ..
+         '<xvg:feMath in="c" operator="multiply" valueB="255" result="s"/>' ..
+         '<xvg:feMath in="s" operator="floor" result="fl"/>' ..
+         '<xvg:feMath in="fl" operator="divide" valueB="255" result="hi"/>' ..
+         '<xvg:feMath in="s" operator="fract" result="lo"/>' ..
+         '<xvg:feMath in="hi" in2="lo" operator="pack" outputMode="image" alphaMode="opaque"/>'
+      local filter = lightingFilter(f'x="0" y="0" width="{Width}" height="{Height}"', pack)
+      local src_def = (Variant.kind is 'source')
+         ? f'<rect id="height_src" width="{Width}" height="{Height}" fill="url(#dome)"/>' : ''
+      local defs = '<radialGradient id="dome" gradientUnits="userSpaceOnUse" ' ..
+         f'cx="{Width / 2}" cy="{Height / 2}" r="{Radius}" easing="circleIn">' ..
+         '<stop offset="0" stop-color="white" stop-opacity="1"/>' ..
+         '<stop offset="1" stop-color="white" stop-opacity="0"/></radialGradient>' .. src_def .. filter
+      local body = f'<defs>{defs}</defs><rect width="{Width}" height="{Height}" fill="url(#dome)" filter="url(#fx)"/>'
+      local prepare = (Variant.kind is 'analytic') ? imagePathSetter(AnalyticPath) : nil
+      local bmp <close> = renderSVG(none, Width, Height, body, prepare, BLM_NONE)
+      for y in {0 to Height} do
+         for x in {0 to Width} do
+            local p = mGfx.ReadRGBPixel(bmp, x, y)
+            field.push((p.red + (p.green / 255)) / 255)
+         end
+      end
+      return field
+   end
+
+   local function sobel(Field:array<double>!, Width:num!, X:num!, Y:num!):<num, num>
+      local r0, r1, r2 = (Y - 1) * Width, Y * Width, (Y + 1) * Width
+      local gx = (Field[r0 + X + 1] + (2 * Field[r1 + X + 1]) + Field[r2 + X + 1] -
+         Field[r0 + X - 1] - (2 * Field[r1 + X - 1]) - Field[r2 + X - 1]) / 8
+      local gy = (Field[r2 + X - 1] + (2 * Field[r2 + X]) + Field[r2 + X + 1] -
+         Field[r0 + X - 1] - (2 * Field[r0 + X]) - Field[r0 + X + 1]) / 8
+      return gx, gy
+   end
+
+   local function heightMetrics(Field:array<double>!, Analytic:array<double>!, Width:num!, Height:num!,
+      Radius:num!):<num, num>
+      local cx, cy = Width / 2, Height / 2
+      local limit = 0.90 * Radius
+      local sum_h, sum_s, n = 0, 0, 0
+      for y in {1 to Height - 1} do
+         for x in {1 to Width - 1} do
+            local dx, dy = (x + 0.5) - cx, (y + 0.5) - cy
+            if math.sqrt((dx * dx) + (dy * dy)) <= limit then
+               local i = (y * Width) + x
+               local dh = Field[i] - Analytic[i]
+               sum_h += dh * dh
+               local gx, gy = sobel(Field, Width, x, y)
+               local rx, ry = sobel(Analytic, Width, x, y)
+               local ex, ey = gx - rx, gy - ry
+               sum_s += (ex * ex) + (ey * ey)
+               n++
+            end
+         end
+      end
+      return math.sqrt(sum_h / n), math.sqrt(sum_s / n)
+   end
+
+   local function radialRingMetric(Bitmap:obj!, Radius:num!):num
+      local w, h = Bitmap.width, Bitmap.height
+      local cx, cy = w / 2, h / 2
+      local r_min, r_max = 8, math.floor(0.90 * Radius)
+      local sum, sum_sq, count = {}, {}, {}
+      for r in {r_min into r_max} do
+         sum[r] = 0
+         sum_sq[r] = 0
+         count[r] = 0
+      end
+      for y in {0 to h} do
+         for x in {0 to w} do
+            local dx, dy = (x + 0.5) - cx, (y + 0.5) - cy
+            local ri = math.floor(math.sqrt((dx * dx) + (dy * dy)) + 0.5)
+            if (ri >= r_min) and (ri <= r_max) then
+               local p = mGfx.ReadRGBPixel(Bitmap, x, y)
+               local luma = (0.2126 * p.red) + (0.7152 * p.green) + (0.0722 * p.blue)
+               sum[ri] += luma
+               sum_sq[ri] += luma * luma
+               count[ri] += 1
+            end
+         end
+      end
+      local sd_sum, rings = 0, 0
+      for r in {r_min into r_max} do
+         if count[r] > 1 then
+            local mean = sum[r] / count[r]
+            sd_sum += math.sqrt(math.max(0, (sum_sq[r] / count[r]) - (mean * mean)))
+            rings++
+         end
+      end
+      return sd_sum / math.max(rings, 1)
+   end
+
+   local function radialHF(Bitmap:obj!, Radius:num!):num
+      local w, h = Bitmap.width, Bitmap.height
+      local cx, cy = w / 2, h / 2
+      local luma = array<double>
+      for y in {0 to h} do
+         for x in {0 to w} do
+            local p = mGfx.ReadRGBPixel(Bitmap, x, y)
+            luma.push((0.2126 * p.red) + (0.7152 * p.green) + (0.0722 * p.blue))
+         end
+      end
+      local r_max = math.floor(0.90 * Radius) - 1
+      local hf_sum, spokes = 0, 72
+      for s in {0 to spokes} do
+         local a = (2 * math.pi * s) / spokes
+         local ca, sa = math.cos(a), math.sin(a)
+         local ss, cnt = 0, 0
+         for ri in {8 into r_max} do
+            local v0 = luma[(math.floor(cy + ((ri - 1) * sa)) * w) + math.floor(cx + ((ri - 1) * ca))]
+            local v1 = luma[(math.floor(cy + (ri * sa)) * w) + math.floor(cx + (ri * ca))]
+            local v2 = luma[(math.floor(cy + ((ri + 1) * sa)) * w) + math.floor(cx + ((ri + 1) * ca))]
+            local d2 = v2 - (2 * v1) + v0
+            ss += d2 * d2
+            cnt++
+         end
+         hf_sum += math.sqrt(ss / math.max(cnt, 1))
+      end
+      return hf_sum / spokes
+   end
+
+   local function measure()
+      local none = MODES[1]
+      local w, h, r = dome_w, dome_h, dome_radius
+      local png_path = OUT_FOLDER .. 'vector_height_analytic_dome.png'
+      writeAnalyticDomePNG(png_path, w, h, r)
+      defer if not SAVE_IMAGES then mSys.DeleteFile(png_path) end end
+
+      local analytic = array<double>
+      local cx, cy = w / 2, h / 2
+      for y in {0 to h} do
+         for x in {0 to w} do analytic.push(analyticHeight(x, y, cx, cy, r)) end
+      end
+
+      print('')
+      print(string.format('Vector height baselines: chrome dome (%dx%d, r=%d, easing="circleIn", studio matcap)',
+         w, h, r))
+      print(string.format('  %-18s %10s %10s %10s %10s %10s',
+         'variant', 'rms_h', 'rms_slope', 'ring_sd', 'chrome_hf', 'checksum'))
+      local dome_renders = array<obj>
+      local direct_field = nil
+      for _, variant in dome_variants do
+         local prepare = (variant.kind is 'analytic') ? imagePathSetter(png_path) : nil
+         local lit = renderSVG(none, w, h, domeBody(w, h, r, variant), prepare)
+         dome_renders.push(lit)
+         local overhead <close> = renderSVG(none, w, h, overheadDomeBody(w, h, r, variant), prepare)
+
+         local field
+         if variant.kind is 'direct' then
+            direct_field ?= sampleDomeHeight(w, h, r, variant, png_path)
+            field = direct_field
+         else
+            field = sampleDomeHeight(w, h, r, variant, png_path)
+         end
+         local rms_h, rms_slope = heightMetrics(field, analytic, w, h, r)
+         local ring_sd = radialRingMetric(overhead, r)
+         local chrome_hf = radialHF(lit, r)
+         local summary = summarise(pixels(lit))
+         print(string.format('  %-18s %10.6f %10.6f %10.3f %10.3f %10d',
+            variant.name, rms_h, rms_slope, ring_sd, chrome_hf, summary.checksum))
+      end
+      saveImages('vector_height_chrome', dome_renders)
+
+      print('')
+      print(string.format('Vector height baselines: clay scene (%dx%d, easing="circleIn", clay matcap)',
+         clay_w, clay_h))
+      print(string.format('  %-18s %10s %10s %10s', 'variant', 'relief', 'mean_r', 'checksum'))
+      local clay_renders = array<obj>
+      for _, variant in clay_variants do
+         local lit = renderSVG(none, clay_w, clay_h, clayBody(clay_w, clay_h, variant))
+         clay_renders.push(lit)
+         local summary = summarise(pixels(lit))
+         print(string.format('  %-18s %10.2f %10.2f %10d', variant.name, summary.relief, summary.r, summary.checksum))
+      end
+      saveImages('vector_height_clay', clay_renders)
+   end
+
+   local function bench()
+      local w, h = 1024, 768
+      local r = math.floor(h * dome_radius / dome_h)
+      local png_path = OUT_FOLDER .. 'vector_height_analytic_dome_1024.png'
+      writeAnalyticDomePNG(png_path, w, h, r)
+      defer mSys.DeleteFile(png_path) end
+
+      local stages = array<table>
+      local bench_dome, bench_clay = array<table>, array<table>
+      for _, variant in dome_variants do bench_dome.push(variant) end
+      for _, variant in clay_variants do bench_clay.push(variant) end
+      bench_dome.push(image_source)
+      bench_clay.push(image_source)
+      for _, variant in bench_dome do
+         local scene = obj.new('VectorScene', { pageWidth=w, pageHeight=h, compliance=VSC_NONE })
+         scene.new('VectorViewport', { x=0, y=0, width='100%', height='100%', colourSpace=VCS_SRGB })
+         obj.new('svg', { target=scene, statement=f'<svg xmlns="http://www.w3.org/2000/svg" {KOTUKU_NS} ' ..
+            f'width="{w}" height="{h}" viewBox="0 0 {w} {h}">{domeBody(w, h, r, variant)}</svg>' })
+         if variant.kind is 'analytic' then imagePathSetter(png_path)(scene) end
+         local bmp = obj.new('bitmap', { width=w, height=h, bitsPerPixel=32, bkgd='0,0,0,255' })
+         scene.bitmap = bmp
+         check scene.acDraw()
+         stages.push({ scene=scene, bitmap=bmp, name='chrome/' .. variant.name, times=array<double> })
+      end
+      for _, variant in bench_clay do
+         local scene = obj.new('VectorScene', { pageWidth=w, pageHeight=h, compliance=VSC_NONE })
+         scene.new('VectorViewport', { x=0, y=0, width='100%', height='100%', colourSpace=VCS_SRGB })
+         obj.new('svg', { target=scene, statement=f'<svg xmlns="http://www.w3.org/2000/svg" {KOTUKU_NS} ' ..
+            f'width="{w}" height="{h}" viewBox="0 0 {w} {h}">{clayBody(w, h, variant)}</svg>' })
+         local bmp = obj.new('bitmap', { width=w, height=h, bitsPerPixel=32, bkgd='0,0,0,255' })
+         scene.bitmap = bmp
+         check scene.acDraw()
+         stages.push({ scene=scene, bitmap=bmp, name='clay/' .. variant.name, times=array<double> })
+      end
+
+      for round in {0 to BENCH_ROUNDS} do
+         for offset in {0 to #stages} do
+            local stage = stages[(round + offset) % #stages]
+            local started = mSys.PreciseTime()
+            check stage.scene.acDraw()
+            stage.times.push((mSys.PreciseTime() - started) / 1000)
+         end
+      end
+
+      print('')
+      print(string.format('Vector height benchmark at %dx%d over %d interleaved rounds (ms, best / median)',
+         w, h, BENCH_ROUNDS))
+      for _, stage in stages do
+         stage.times.sort()
+         print(string.format('  %-24s %8.2f / %8.2f', stage.name, stage.times[0],
+            stage.times[math.floor(#stage.times / 2)]))
+         stage.scene.free()
+      end
+   end
+
+   return { measure=measure, bench=bench }
+end)()
+
 local results = {
    bands=array<table>, ramps=array<table>, flats=array<table>, diffs=array<table>, shadows=array<table>,
    grooves=array<table>, speculars=array<table>, dark=array<table>, images={}
@@ -2523,6 +2936,11 @@ if RUN_LOCAL then
       measureLocalBlock()
       measureLocalDistant()
    else benchLocal() end
+end
+
+if RUN_VECTOR_HEIGHT then
+   if SAVE_IMAGES or (BENCH_ROUNDS is 0) then VH.measure() end
+   if BENCH_ROUNDS > 0 then VH.bench() end
 end
 
 print('')

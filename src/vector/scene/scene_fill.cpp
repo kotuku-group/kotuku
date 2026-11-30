@@ -34,8 +34,81 @@ static void apply_gradient_transforms(const extGradient &Gradient, agg::trans_af
 
 //********************************************************************************************************************
 
+void SceneRenderer::render_height_fill(VectorState &State, extVector &Vector, agg::rasterizer_scanline_aa<> &Raster,
+   extPainter &Painter)
+{
+   if (Vector.FillRule IS VFR::NON_ZERO) Raster.filling_rule(agg::fill_non_zero);
+   else if (Vector.FillRule IS VFR::EVEN_ODD) Raster.filling_rule(agg::fill_even_odd);
+
+   if ((Painter.Colour.Alpha > 0) and (not Vector.DisableFillColour)) {
+      const double paint_alpha = Painter.Colour.Alpha * Vector.FillOpacity * State.mOpacity;
+      const bool binary = (Vector.PathQuality IS RQ::CRISP) or (Vector.PathQuality IS RQ::FAST);
+      render_height_solid(Raster, paint_alpha, binary);
+   }
+
+   if (Painter.Image) {
+      render_height_fallback("image fill", Vector, [&]() {
+         fill_image(State, Vector.Bounds, Vector.BasePath, Vector.Scene->SampleMethod,
+            build_fill_transform(Vector, Painter.Image->Units IS VUNIT::USERSPACE, State),
+            mView->vpFixedWidth, mView->vpFixedHeight, *((extVectorImage *)Painter.Image), mRenderBase, Raster,
+            Vector.FillOpacity * State.mOpacity, this);
+      });
+   }
+
+   if (Painter.Gradient) {
+      auto &gradient = *((extGradient *)Painter.Gradient);
+      const auto id = gradient.classID();
+      if ((id IS CLASSID::GRADIENTLINEAR) or (id IS CLASSID::GRADIENTRADIAL) or
+          (id IS CLASSID::GRADIENTDIAMOND) or (id IS CLASSID::GRADIENTCONIC)) {
+         render_height_gradient(Vector.Bounds,
+            build_fill_transform(Vector, gradient.Units IS VUNIT::USERSPACE, State),
+            mView->vpFixedWidth, mView->vpFixedHeight, gradient, State.mOpacity * Vector.FillOpacity, Raster);
+      }
+      else if (id IS CLASSID::GRADIENTGOURAUD) {
+         render_height_gouraud(Vector.Bounds, mView->vpFixedWidth, mView->vpFixedHeight,
+            (extGradientGouraud &)gradient, State.mOpacity * Vector.FillOpacity, Raster,
+            build_fill_transform(Vector, gradient.Units IS VUNIT::USERSPACE, State));
+      }
+      else if (id IS CLASSID::GRADIENTMESH) {
+         render_height_mesh(Vector.Bounds, mView->vpFixedWidth, mView->vpFixedHeight,
+            (extGradientMesh &)gradient, State.mOpacity * Vector.FillOpacity, Raster,
+            build_fill_transform(Vector, gradient.Units IS VUNIT::USERSPACE, State));
+      }
+      else {
+         render_height_fallback("gradient fill", Vector, [&]() {
+            if (id IS CLASSID::GRADIENTDIFFUSION) {
+               fill_diffusion(State, Vector.Bounds, mView->vpFixedWidth, mView->vpFixedHeight,
+                  (extGradientDiffusion &)gradient, State.mOpacity * Vector.FillOpacity, mRenderBase, Raster,
+                  build_fill_transform(Vector, gradient.Units IS VUNIT::USERSPACE, State), this);
+            }
+            else if (auto table = get_gradient_table(Painter, State.mOpacity * Vector.FillOpacity)) {
+               fill_gradient(State, Vector.Bounds, &Vector.BasePath,
+                  build_fill_transform(Vector, Painter.Gradient->Units IS VUNIT::USERSPACE, State),
+                  mView->vpFixedWidth, mView->vpFixedHeight, gradient, table, mRenderBase, Raster, this);
+            }
+         });
+      }
+   }
+
+   if (Painter.Pattern) {
+      render_height_fallback("pattern fill", Vector, [&]() {
+         fill_pattern(State, Vector.Bounds, &Vector.BasePath, Vector.Scene->SampleMethod,
+            build_fill_transform(Vector, Painter.Pattern->Units IS VUNIT::USERSPACE, State),
+            mView->vpFixedWidth, mView->vpFixedHeight, *((extVectorPattern *)Painter.Pattern), mRenderBase, Raster,
+            State.mOpacity * Vector.FillOpacity, this);
+      });
+   }
+}
+
+//********************************************************************************************************************
+
 void SceneRenderer::render_fill(VectorState &State, extVector &Vector, agg::rasterizer_scanline_aa<> &Raster, extPainter &Painter)
 {
+   if (mHeightTarget) {
+      render_height_fill(State, Vector, Raster, Painter);
+      return;
+   }
+
    // Think of the vector's path as representing a mask for the fill algorithm.  Any transforms applied to
    // an image/gradient fill are independent of the path.
 
@@ -95,7 +168,7 @@ void SceneRenderer::render_fill(VectorState &State, extVector &Vector, agg::rast
             State.mOpacity * Vector.FillOpacity, mRenderBase, Raster,
             build_fill_transform(Vector, gradient.Units IS VUNIT::USERSPACE, State), this);
       }
-      else if (auto table = get_fill_gradient_table(Painter, State.mOpacity * Vector.FillOpacity)) {
+      else if (auto table = get_gradient_table(Painter, State.mOpacity * Vector.FillOpacity)) {
          fill_gradient(State, Vector.Bounds, &Vector.BasePath,
             build_fill_transform(Vector, Painter.Gradient->Units IS VUNIT::USERSPACE, State),
             mView->vpFixedWidth, mView->vpFixedHeight, gradient, table, mRenderBase,
@@ -993,6 +1066,303 @@ static void fill_mesh(VectorState &State, const TClipRectangle<double> &Bounds, 
 }
 
 //********************************************************************************************************************
+// 16-bit alpha height rendering for Gouraud and mesh gradients.  Both share GouraudCache, whose vertices already
+// store 16-bit alpha in agg::rgba16.  Non-overlapping translucent meshes use AGG's compound rasteriser to partition
+// coverage along shared edges without double-blending, matching render_gouraud_triangles().
+
+struct height_alpha_sample {
+   float a = 0.0f;
+
+   void add(const height_alpha_sample &C, unsigned Cover) {
+      a += C.a * (float(Cover) * (1.0f / 255.0f));
+      if (a > 1.0f) a = 1.0f;
+   }
+};
+
+class GouraudHeightSpan : public agg::span_gouraud_rgba<agg::rgba16> {
+public:
+   GouraudHeightSpan(const GouraudTriangle &Triangle, double Dilation) :
+      agg::span_gouraud_rgba<agg::rgba16>(Triangle.colour[0], Triangle.colour[1], Triangle.colour[2],
+         Triangle.x[0], Triangle.y[0], Triangle.x[1], Triangle.y[1], Triangle.x[2], Triangle.y[2], Dilation) { }
+
+   void generate(height_alpha_sample *Span, int X, int Y, unsigned Length) {
+      agg::span_gouraud_rgba<agg::rgba16>::generate(Span, X, Y, Length,
+         [](uint16_t, uint16_t, uint16_t, uint16_t Alpha) {
+            return height_alpha_sample { float(Alpha) * (1.0f / 65535.0f) };
+         });
+   }
+};
+
+class GouraudHeightStyleHandler {
+public:
+   explicit GouraudHeightStyleHandler(const std::vector<GouraudTriangle> &Triangles) {
+      generators.reserve(Triangles.size());
+      for (auto &tri : Triangles) {
+         generators.emplace_back(tri, 0.0);
+         generators.back().prepare();
+      }
+   }
+
+   bool is_solid(unsigned) const { return false; }
+   height_alpha_sample color(unsigned) const { return { 0.0f }; }
+
+   void generate_span(height_alpha_sample *Span, int X, int Y, unsigned Len, unsigned Style) {
+      generators[Style].generate(Span, X, Y, Len);
+   }
+
+private:
+   std::vector<GouraudHeightSpan> generators;
+};
+
+struct height_gouraud_renderer {
+   using color_type = height_alpha_sample;
+
+   height_target *Target;
+   agg::rect_i Clip;
+   const scene_alpha_mask *Mask;
+
+   const agg::rect_i & clip_box() const { return Clip; }
+   int xmin() const { return Clip.x1; }
+   int xmax() const { return Clip.x2; }
+   int ymin() const { return Clip.y1; }
+   int ymax() const { return Clip.y2; }
+
+   void blend_hline(int, int, int, const color_type &, agg::cover_type) {}
+   void blend_solid_hspan(int, int, int, const color_type &, const agg::cover_type *) {}
+
+   void blend_color_hspan(int X, int Y, unsigned Len, const color_type *Colors,
+      const agg::cover_type *Covers, agg::cover_type Cover = agg::cover_full)
+   {
+      if ((Y < Clip.y1) or (Y > Clip.y2)) return;
+      const int x1 = std::max(X, Clip.x1);
+      const int x2 = std::min(X + int(Len) - 1, Clip.x2);
+      if (x1 > x2) return;
+
+      const int offset = x1 - X;
+      const int count = x2 - x1 + 1;
+      const color_type *c = Colors + offset;
+      float *dst = Target->Data + (std::ptrdiff_t(Y - Target->OriginY) * Target->Stride) + (x1 - Target->OriginX);
+
+      if (Covers) {
+         const agg::cover_type *cov = Covers + offset;
+         for (int i = 0; i < count; i++) {
+            uint8_t k = cov[i];
+            if (Mask) {
+               const uint8_t m = Mask->pixel(x1 + i, Y);
+               k = uint8_t((int(k) * int(m) + 127) / 255);
+            }
+            if (k > 0) {
+               const float src = c[i].a * (float(k) * (1.0f / 255.0f));
+               if (src > 0.0f) dst[i] = src + (dst[i] * (1.0f - src));
+            }
+         }
+      }
+      else {
+         const float base_cov = float(Cover) * (1.0f / 255.0f);
+         for (int i = 0; i < count; i++) {
+            float src = c[i].a * base_cov;
+            if (Mask) {
+               const uint8_t m = Mask->pixel(x1 + i, Y);
+               if (m IS 0) continue;
+               src *= float(m) * (1.0f / 255.0f);
+            }
+            if (src > 0.0f) dst[i] = src + (dst[i] * (1.0f - src));
+         }
+      }
+   }
+};
+
+struct mask_offset_renderer {
+   uint8_t *Data;
+   int Width, Height, OriginX, OriginY;
+   void prepare() {}
+   template<class Scanline> void render(const Scanline &Sl) {
+      const int y = Sl.y() - OriginY;
+      if ((y < 0) or (y >= Height)) return;
+      uint8_t *row = Data + (size_t(y) * size_t(Width));
+      unsigned num_spans = Sl.num_spans();
+      auto span = Sl.begin();
+      for (;;) {
+         const int x = span->x - OriginX;
+         int len = span->len;
+         const auto *covers = span->covers;
+         if (len < 0) {
+            len = -len;
+            const int x1 = std::max(x, 0);
+            const int x2 = std::min(x + len - 1, Width - 1);
+            if (x1 <= x2) memset(row + x1, *covers, size_t(x2 - x1 + 1));
+         }
+         else {
+            const int x1 = std::max(x, 0);
+            const int x2 = std::min(x + len - 1, Width - 1);
+            if (x1 <= x2) memcpy(row + x1, covers + (x1 - x), size_t(x2 - x1 + 1));
+         }
+         if (--num_spans IS 0) break;
+         ++span;
+      }
+   }
+};
+
+static bool build_height_gouraud_path_mask(agg::rasterizer_scanline_aa<> &Raster, const agg::rect_i &Clip,
+   SceneRenderer *Render, std::vector<uint8_t> &Bitmap, agg::rendering_buffer &Buffer)
+{
+   const int width  = Clip.x2 - Clip.x1 + 1;
+   const int height = Clip.y2 - Clip.y1 + 1;
+   if ((width <= 0) or (height <= 0)) return false;
+
+   Bitmap.assign(size_t(width) * size_t(height), 0);
+   Buffer.attach(Bitmap.data(), unsigned(width), unsigned(height), width);
+
+   mask_offset_renderer renderer { Bitmap.data(), width, height, Clip.x1, Clip.y1 };
+   if ((Render) and (not Render->clip_stack_empty())) {
+      auto alpha_mask = Render->clip_stack_top().mask();
+      agg::scanline_u8_am<scene_alpha_mask> masked_scanline(alpha_mask);
+      agg::render_scanlines(Raster, masked_scanline, renderer);
+   }
+   else {
+      agg::scanline_u8 scanline;
+      agg::render_scanlines(Raster, scanline, renderer);
+   }
+
+   return true;
+}
+
+static void render_height_gouraud_triangles(const GouraudCache &Cache, height_target *Target, const agg::rect_i &Clip,
+   agg::rendering_buffer &PathMaskBuffer)
+{
+   agg::span_allocator<height_alpha_sample> span_allocator;
+   scene_alpha_mask path_mask(PathMaskBuffer, Clip.x1, Clip.y1);
+
+   const bool compound = Cache.Translucent and (not Cache.Overlapping) and
+      (Cache.Triangles.size() <= GOURAUD_COMPOUND_STYLE_LIMIT);
+
+   if (compound) {
+      GouraudHeightStyleHandler handler(Cache.Triangles);
+
+      agg::rasterizer_compound_aa<> compound_raster;
+      compound_raster.clip_box(Clip.x1, Clip.y1, Clip.x2 + 1, Clip.y2 + 1);
+      compound_raster.layer_order(agg::layer_direct);
+
+      for (size_t i = 0; i < Cache.Triangles.size(); i++) {
+         auto &tri = Cache.Triangles[i];
+         const double area = ((tri.x[1] - tri.x[0]) * (tri.y[2] - tri.y[0])) -
+            ((tri.x[2] - tri.x[0]) * (tri.y[1] - tri.y[0]));
+         if (area > 0) compound_raster.styles(int(i), -1);
+         else compound_raster.styles(-1, int(i));
+         compound_raster.move_to_d(tri.x[0], tri.y[0]);
+         compound_raster.line_to_d(tri.x[1], tri.y[1]);
+         compound_raster.line_to_d(tri.x[2], tri.y[2]);
+         compound_raster.line_to_d(tri.x[0], tri.y[0]);
+      }
+
+      height_gouraud_renderer ren { Target, Clip, &path_mask };
+      agg::scanline_u8 scanline;
+      agg::render_scanlines_compound_layered(compound_raster, scanline, ren, span_allocator, handler);
+   }
+   else {
+      constexpr double DILATION = 0.5;
+      agg::rasterizer_scanline_aa<> triangle_raster;
+      triangle_raster.clip_box(Clip.x1, Clip.y1, Clip.x2 + 1, Clip.y2 + 1);
+      agg::scanline_u8_am<scene_alpha_mask> masked_scanline(path_mask);
+      height_gouraud_renderer ren { Target, Clip, nullptr };
+
+      for (auto &tri : Cache.Triangles) {
+         GouraudHeightSpan span_gen(tri, DILATION);
+         triangle_raster.reset();
+         triangle_raster.add_path(span_gen);
+         agg::render_scanlines_aa(triangle_raster, masked_scanline, ren, span_allocator, span_gen);
+      }
+   }
+}
+
+void SceneRenderer::render_height_gouraud(const TClipRectangle<double> &Bounds, double ViewWidth, double ViewHeight,
+   extGradientGouraud &Gradient, double Opacity, agg::rasterizer_scanline_aa<> &Raster,
+   const agg::trans_affine &Transform)
+{
+   if ((not Gradient.Gouraud) or (Gradient.Gouraud->Vertices.empty())) return;
+
+   const auto &mesh = *Gradient.Gouraud;
+   if (not gouraud_indices_valid(mesh)) return;
+
+   const auto &clip = mRenderBase.clip_box();
+   std::vector<uint8_t> path_mask;
+   agg::rendering_buffer path_mask_buffer;
+   if (not build_height_gouraud_path_mask(Raster, clip, this, path_mask, path_mask_buffer)) return;
+
+   const double c_width  = (Gradient.Units IS VUNIT::USERSPACE) ? ViewWidth  : Bounds.width();
+   const double c_height = (Gradient.Units IS VUNIT::USERSPACE) ? ViewHeight : Bounds.height();
+   const double x_offset = (Gradient.Units IS VUNIT::USERSPACE) ? 0 : Bounds.left;
+   const double y_offset = (Gradient.Units IS VUNIT::USERSPACE) ? 0 : Bounds.top;
+
+   agg::trans_affine transform;
+   if (Gradient.Units IS VUNIT::BOUNDING_BOX) {
+      transform.scale(c_width, c_height);
+      transform.translate(x_offset, y_offset);
+   }
+   apply_gradient_transforms(Gradient, transform, Bounds);
+   transform *= Transform;
+
+   const VCS colour_space = Gradient.ColourSpace;
+   const uint64_t mesh_hash = gouraud_mesh_fingerprint(mesh);
+   if (not Gradient.GouraudTriangles.matches(mesh_hash, transform, Opacity, colour_space)) {
+      rebuild_gouraud_cache(Gradient.GouraudTriangles, mesh, transform, Opacity, colour_space, mesh_hash);
+   }
+
+   render_height_gouraud_triangles(Gradient.GouraudTriangles, mHeightTarget, clip, path_mask_buffer);
+}
+
+void SceneRenderer::render_height_mesh(const TClipRectangle<double> &Bounds, double ViewWidth, double ViewHeight,
+   extGradientMesh &Gradient, double Opacity, agg::rasterizer_scanline_aa<> &Raster,
+   const agg::trans_affine &Transform)
+{
+   if ((not Gradient.Mesh) or (Gradient.Mesh->patches.empty())) return;
+
+   const auto &clip = mRenderBase.clip_box();
+   std::vector<uint8_t> path_mask;
+   agg::rendering_buffer path_mask_buffer;
+   if (not build_height_gouraud_path_mask(Raster, clip, this, path_mask, path_mask_buffer)) return;
+
+   const double c_width  = (Gradient.Units IS VUNIT::USERSPACE) ? ViewWidth  : Bounds.width();
+   const double c_height = (Gradient.Units IS VUNIT::USERSPACE) ? ViewHeight : Bounds.height();
+   const double x_offset = (Gradient.Units IS VUNIT::USERSPACE) ? 0 : Bounds.left;
+   const double y_offset = (Gradient.Units IS VUNIT::USERSPACE) ? 0 : Bounds.top;
+
+   agg::trans_affine transform;
+   if (Gradient.Units IS VUNIT::BOUNDING_BOX) {
+      transform.scale(c_width, c_height);
+      transform.translate(x_offset, y_offset);
+   }
+   apply_gradient_transforms(Gradient, transform, Bounds);
+   transform *= Transform;
+
+   const double resolution = std::clamp(Gradient.Resolution, 0.0, 1.0);
+   int segments = int(std::clamp(std::round(4.0 + (resolution * 28.0)), 1.0, 64.0));
+
+   auto translucent = [&]() {
+      if (Opacity < 1.0) return true;
+      for (auto &patch : Gradient.Mesh->patches) {
+         for (auto &corner : patch.corner) if (corner.Alpha < 1.0) return true;
+      }
+      return false;
+   };
+
+   if (translucent()) {
+      const size_t patches = Gradient.Mesh->patches.size();
+      while ((segments > 1) and ((patches * size_t(segments) * size_t(segments) * 2) > GOURAUD_COMPOUND_STYLE_LIMIT)) {
+         segments--;
+      }
+   }
+
+   const VCS colour_space = Gradient.ColourSpace;
+   const uint64_t mesh_hash = mesh_gradient_fingerprint(*Gradient.Mesh, segments);
+   if (not Gradient.MeshTriangles.matches(mesh_hash, transform, Opacity, colour_space)) {
+      rebuild_mesh_cache(Gradient.MeshTriangles, *Gradient.Mesh, transform, Opacity, colour_space, mesh_hash, segments);
+   }
+
+   render_height_gouraud_triangles(Gradient.MeshTriangles, mHeightTarget, clip, path_mask_buffer);
+}
+
+//********************************************************************************************************************
 // Diffusion curves fill.  The gradient's cached colour field (solved in painters/gradient_diffusion.cpp) is sampled
 // as an image through a bilinear span filter with the standard inverse fill transform, reusing the machinery of
 // fill_image().  Unlike the scalar span gradients there is no 1D colour ramp; every pixel receives a full RGBA value
@@ -1150,6 +1520,621 @@ static double field_scale(const agg::trans_affine &Transform, double Width, doub
 }
 
 //********************************************************************************************************************
+// Shared geometry setup for the analytic gradient types (linear, radial, diamond and conic).  Both the RGBA8
+// span_gradient path and the float height path call this helper so their coordinate transforms, unit conversions,
+// focal-point clamping and span lengths stay identical.
+
+constexpr int GRADIENT_MAX_SPAN = 256;
+
+enum class analytic_gradient_kind {
+   LINEAR,
+   RADIAL,
+   RADIAL_FOCUS,
+   DIAMOND,
+   CONIC
+};
+
+struct analytic_gradient_setup {
+   analytic_gradient_kind Kind = analytic_gradient_kind::LINEAR;
+   agg::trans_affine Transform;
+   double Span = 0.0;
+   double FocalRadius = 0.0;
+   double FocusX = 0.0;
+   double FocusY = 0.0;
+   double ConicSpan = 1.0;
+};
+
+static bool prepare_analytic_gradient(const TClipRectangle<double> &Bounds, const agg::trans_affine &Transform,
+   double ViewWidth, double ViewHeight, extGradient &Gradient, analytic_gradient_setup &Out)
+{
+   const double c_width  = Gradient.Units IS VUNIT::USERSPACE ? ViewWidth  : Bounds.width();
+   const double c_height = Gradient.Units IS VUNIT::USERSPACE ? ViewHeight : Bounds.height();
+   const double x_offset = Gradient.Units IS VUNIT::USERSPACE ? 0 : Bounds.left;
+   const double y_offset = Gradient.Units IS VUNIT::USERSPACE ? 0 : Bounds.top;
+
+   auto resolve_unit = [](Unit &Value, double Offset, double Span) {
+      return Value.scaled() ? Offset + (Span * Value) : Offset + Value;
+   };
+
+   auto resolve_span = [](Unit &Value, double Span) {
+      return Value.scaled() ? Span * Value : double(Value);
+   };
+
+   agg::trans_affine transform;
+   const auto id = Gradient.classID();
+
+   if (id IS CLASSID::GRADIENTLINEAR) {
+      auto &linear = (extGradientLinear &)Gradient;
+
+      // An undefined coordinate (NaN) leaves the gradient geometry incomplete, so there is nothing to render.
+      if (std::isnan(linear.X1) or std::isnan(linear.Y1) or std::isnan(linear.X2) or std::isnan(linear.Y2)) {
+         return false;
+      }
+
+      const auto span = GRADIENT_MAX_SPAN;
+      if (Gradient.Units IS VUNIT::BOUNDING_BOX) {
+         // NOTE: In this mode we are mapping a 1x1 gradient square into the target path, which means
+         // the gradient is stretched into position as a square.  We don't map the (X,Y) points to the
+         // bounding box and draw point-to-point.
+
+         const double x = x_offset + (c_width * linear.X1);
+         const double y = y_offset + (c_height * linear.Y1);
+
+         if (linear.CalcAngle) {
+            const double dx = linear.X2 - linear.X1;
+            const double dy = linear.Y2 - linear.Y1;
+            linear.Angle     = atan2(dy, dx);
+            linear.Length    = sqrt((dx * dx) + (dy * dy));
+            linear.CalcAngle = false;
+         }
+
+         transform.scale(linear.Length);
+         transform.rotate(linear.Angle);
+         transform.scale(c_width / span, c_height / span);
+         transform.translate(x, y);
+      }
+      else {
+         TClipRectangle<double> area;
+         area.left   = resolve_unit(linear.X1, x_offset, c_width);
+         area.right  = resolve_unit(linear.X2, x_offset, c_width);
+         area.top    = resolve_unit(linear.Y1, y_offset, c_height);
+         area.bottom = resolve_unit(linear.Y2, y_offset, c_height);
+
+         if (linear.CalcAngle) {
+            const double dx = area.width();
+            const double dy = area.height();
+            linear.Angle     = atan2(dy, dx);
+            linear.Length    = sqrt((dx * dx) + (dy * dy));
+            linear.CalcAngle = false;
+         }
+
+         transform.scale(linear.Length / span);
+         transform.rotate(linear.Angle);
+         transform.translate(area.left, area.top);
+      }
+
+      apply_gradient_transforms(Gradient, transform, Bounds);
+      transform *= Transform;
+      transform.invert();
+
+      Out.Kind      = analytic_gradient_kind::LINEAR;
+      Out.Transform = transform;
+      Out.Span      = span;
+      return true;
+   }
+   else if (id IS CLASSID::GRADIENTRADIAL) {
+      auto &radial = (extGradientRadial &)Gradient;
+
+      if (std::isnan(radial.CX) or std::isnan(radial.CY) or std::isnan(radial.Radius)) return false;
+
+      agg::point_d c, f;
+
+      double radial_col_span = radial.Radius;
+      double focal_radius = radial.FocalRadius;
+      if (focal_radius <= 0) focal_radius = radial_col_span;
+
+      if (Gradient.Units IS VUNIT::BOUNDING_BOX) {
+         // NOTE: In this mode we are stretching a 1x1 gradient square into the target path.
+
+         c.x = radial.CX;
+         c.y = radial.CY;
+         f.x = radial.FX.defined() ? double(radial.FX) : c.x;
+         f.y = radial.FY.defined() ? double(radial.FY) : c.y;
+
+         transform.translate(c);
+         transform.scale(c_width, c_height);
+         transform.translate(x_offset, y_offset);
+         apply_gradient_transforms(Gradient, transform, Bounds);
+         transform *= Transform;
+         transform.invert();
+
+         // Increase the gradient scale from 1.0 in order for AGG to draw a smooth gradient.
+
+         radial_col_span *= GRADIENT_MAX_SPAN;
+         transform.scale(GRADIENT_MAX_SPAN);
+         focal_radius *= GRADIENT_MAX_SPAN;
+
+         c.x *= GRADIENT_MAX_SPAN;
+         c.y *= GRADIENT_MAX_SPAN;
+         f.x *= GRADIENT_MAX_SPAN;
+         f.y *= GRADIENT_MAX_SPAN;
+      }
+      else {
+         c.x = resolve_unit(radial.CX, x_offset, c_width);
+         c.y = resolve_unit(radial.CY, y_offset, c_height);
+         f.x = radial.FX.defined() ? resolve_unit(radial.FX, x_offset, c_width) : c.x;
+         f.y = radial.FY.defined() ? resolve_unit(radial.FY, y_offset, c_height) : c.y;
+
+         const double average_view_size = (ViewWidth + ViewHeight) * 0.5;
+         radial_col_span = resolve_span(radial.Radius, average_view_size);
+         if (radial.FocalRadius > 0) focal_radius = resolve_span(radial.FocalRadius, average_view_size);
+         else focal_radius = radial_col_span;
+
+         transform.translate(c);
+         apply_gradient_transforms(Gradient, transform, Bounds);
+         transform *= Transform;
+         transform.invert();
+      }
+
+      Out.Transform = transform;
+      Out.Span      = radial_col_span;
+
+      if ((c.x IS f.x) and (c.y IS f.y)) {
+         Out.Kind = analytic_gradient_kind::RADIAL;
+      }
+      else {
+         // SVG requires the focal point to be within the base radius; this is enforced when ContainFocal is set.
+         if (radial.ContainFocal) {
+            agg::point_d d = { f.x - c.x, f.y - c.y };
+            const double sqr_radius = radial_col_span * radial_col_span;
+            const double outside = ((d.x * d.x) / sqr_radius) + ((d.y * d.y) / sqr_radius);
+
+            if (outside > 1.0) {
+               const double k = std::sqrt(1.0 / outside);
+               f.x = c.x + (d.x * k);
+               f.y = c.y + (d.y * k);
+            }
+         }
+
+         Out.Kind        = analytic_gradient_kind::RADIAL_FOCUS;
+         Out.FocalRadius = focal_radius;
+         Out.FocusX      = f.x - c.x;
+         Out.FocusY      = f.y - c.y;
+      }
+      return true;
+   }
+   else if (id IS CLASSID::GRADIENTDIAMOND) {
+      auto &diamond = (extGradientDiamond &)Gradient;
+
+      if (std::isnan(diamond.CX) or std::isnan(diamond.CY) or std::isnan(diamond.Radius)) return false;
+
+      agg::point_d c;
+      c.x = resolve_unit(diamond.CX, x_offset, c_width);
+      c.y = resolve_unit(diamond.CY, y_offset, c_height);
+
+      double radial_col_span = diamond.Radius;
+      if (Gradient.Units IS VUNIT::USERSPACE) {
+         if (diamond.Radius.scaled()) radial_col_span = (ViewWidth + ViewHeight) * diamond.Radius * 0.5;
+         else transform *= agg::trans_affine_scaling(diamond.Radius * 0.01);
+      }
+      else { // Align to vector's bounding box; set radial_col_span to the wider of the width/height.
+         if (c_height > c_width) {
+            radial_col_span = c_height * diamond.Radius;
+            transform.scaleX(c_width / c_height);
+         }
+         else {
+            radial_col_span = c_width * diamond.Radius;
+            transform.scaleY(c_height / c_width);
+         }
+      }
+
+      transform.translate(c);
+      apply_gradient_transforms(Gradient, transform, Bounds);
+      transform *= Transform;
+      transform.invert();
+
+      Out.Kind      = analytic_gradient_kind::DIAMOND;
+      Out.Transform = transform;
+      Out.Span      = radial_col_span;
+      return true;
+   }
+   else if (id IS CLASSID::GRADIENTCONIC) {
+      auto &conic = (extGradientConic &)Gradient;
+
+      if (std::isnan(conic.CX) or std::isnan(conic.CY) or std::isnan(conic.Radius)) return false;
+
+      agg::point_d c;
+      c.x = resolve_unit(conic.CX, x_offset, c_width);
+      c.y = resolve_unit(conic.CY, y_offset, c_height);
+
+      double radial_col_span = conic.Radius;
+      if (Gradient.Units IS VUNIT::USERSPACE) {
+         if (conic.Radius.scaled()) radial_col_span = (ViewWidth + ViewHeight) * conic.Radius * 0.5;
+         else transform *= agg::trans_affine_scaling(conic.Radius * 0.01);
+      }
+      else { // Bounding box
+         if (c_height > c_width) {
+            radial_col_span = c_height * conic.Radius;
+            transform.scaleX(c_width / c_height);
+         }
+         else {
+            radial_col_span = c_width * conic.Radius;
+            transform.scaleY(c_height / c_width);
+         }
+      }
+
+      transform.translate(c);
+      apply_gradient_transforms(Gradient, transform, Bounds);
+      transform *= Transform;
+      transform.invert();
+
+      Out.Kind      = analytic_gradient_kind::CONIC;
+      Out.Transform = transform;
+      Out.Span      = radial_col_span;
+      Out.ConicSpan = conic.Span;
+      return true;
+   }
+
+   return false;
+}
+
+//********************************************************************************************************************
+// Float-precision alpha ramp evaluator for height captures.  Interpolates stop opacity directly from the gradient's
+// stop list (or ColourMap) in double precision, applying Gamma, per-interval Easing (gez_ease) and Resolution.
+
+struct height_gradient_ramp {
+   struct stop_entry {
+      double Offset;
+      double Alpha;
+   };
+
+   std::vector<stop_entry> Stops;
+   const std::array<FRGB, 256> *ColourMap = nullptr;
+   std::array<float, 256> BandedTable;
+   double Gamma = 1.0;
+   double Opacity = 1.0;
+   GEZ Easing = GEZ::LINEAR;
+   bool Banded = false;
+
+   bool init(const extGradient &Gradient, double RenderOpacity) {
+      Opacity = std::clamp(RenderOpacity, 0.0, 1.0);
+      if (Opacity <= 0.0) return false;
+
+      Gamma  = Gradient.Gamma;
+      Easing = Gradient.Easing;
+      Stops.clear();
+      ColourMap = nullptr;
+      Banded = false;
+
+      if (not Gradient.Stops.empty()) {
+         Stops.reserve(Gradient.Stops.size());
+         for (const auto &stop : Gradient.Stops) {
+            Stops.push_back({ std::clamp(double(stop.Offset), 0.0, 1.0),
+               std::clamp(double(stop.RGB.Alpha), 0.0, 1.0) });
+         }
+      }
+      else if (not Gradient.ColourMap.empty()) {
+         if (auto it = glColourMaps.find(Gradient.ColourMap); it != glColourMaps.end()) {
+            ColourMap = &it->second;
+         }
+         else return false;
+      }
+      else return false;
+
+      const int block_size = std::max(1, int((1.0 - Gradient.Resolution) * 256.0));
+      if (block_size > 1) {
+         Banded = true;
+         std::array<double, 256> raw;
+         for (int i = 0; i < 256; i++) raw[i] = eval_continuous(double(i) / 255.0);
+
+         for (int i = 0; i < 256; i += block_size) {
+            const int end = std::min(i + block_size, 256);
+            double value = raw[i];
+            if (end - i > 1) {
+               double sum = 0.0;
+               for (int j = i; j < end; j++) sum += raw[j] * raw[j];
+               value = std::sqrt(sum / double(end - i));
+            }
+            const float f = float(std::clamp(value, 0.0, 1.0));
+            for (int j = i; j < end; j++) BandedTable[j] = f;
+         }
+      }
+
+      return true;
+   }
+
+   double eval_continuous(double T) const {
+      const double pos = (Gamma IS 1.0) ? T : std::pow(T, Gamma);
+      double alpha = 0.0;
+
+      if (not Stops.empty()) {
+         if (Stops.size() IS 1) alpha = Stops[0].Alpha;
+         else if (pos < Stops.front().Offset) alpha = Stops.front().Alpha;
+         else {
+            size_t hi = 1;
+            while ((hi < Stops.size()) and (Stops[hi].Offset <= pos)) hi++;
+            if (hi >= Stops.size()) alpha = Stops.back().Alpha;
+            else {
+               const auto &s0 = Stops[hi - 1];
+               const auto &s1 = Stops[hi];
+               const double span = s1.Offset - s0.Offset;
+               const double frac = (span > 0.0) ? ((pos - s0.Offset) / span) : 0.0;
+               alpha = std::lerp(s0.Alpha, s1.Alpha, gez_ease(Easing, frac));
+            }
+         }
+      }
+      else if (ColourMap) {
+         const double source = ((Gamma IS 1.0) and (Easing IS GEZ::LINEAR))
+            ? (T * 255.0)
+            : (gez_ease(Easing, pos) * 255.0);
+         const int idx = std::clamp(int(source), 0, 255);
+         const double frac = source - double(idx);
+         const double a0 = std::clamp(double((*ColourMap)[idx].Alpha), 0.0, 1.0);
+         const double a1 = std::clamp(double((*ColourMap)[std::min(idx + 1, 255)].Alpha), 0.0, 1.0);
+         alpha = std::lerp(a0, a1, frac);
+      }
+
+      return std::clamp(alpha * Opacity, 0.0, 1.0);
+   }
+
+   inline float eval(double T) const {
+      if (Banded) {
+         int idx = int(T * 256.0);
+         if (idx < 0) idx = 0;
+         else if (idx > 255) idx = 255;
+         return BandedTable[idx];
+      }
+      return float(eval_continuous(T));
+   }
+};
+
+//********************************************************************************************************************
+
+template<VSPREAD Spread>
+static inline double apply_height_spread(double T)
+{
+   if (not std::isfinite(T)) return -1.0;
+   if constexpr (Spread IS VSPREAD::CLIP) {
+      return ((T >= 0.0) and (T < 1.0)) ? T : -1.0;
+   }
+   else if constexpr (Spread IS VSPREAD::REPEAT) {
+      return T - std::floor(T);
+   }
+   else if constexpr (Spread IS VSPREAD::REFLECT) {
+      double m = std::fmod(T, 2.0);
+      if (m < 0.0) m += 2.0;
+      return (m >= 1.0) ? (2.0 - m) : m;
+   }
+   else {
+      if (T <= 0.0) return 0.0;
+      if (T >= 1.0) return 1.0;
+      return T;
+   }
+}
+
+template<class EvalFn>
+struct height_gradient_renderer {
+   height_target *Target;
+   agg::rect_i Clip;
+   agg::trans_affine Transform;
+   const height_gradient_ramp *Ramp;
+   EvalFn Eval;
+
+   void prepare() {}
+
+   template<class Scanline>
+   void render(const Scanline &Sl) {
+      const int y = Sl.y();
+      if ((y < Clip.y1) or (y > Clip.y2)) return;
+
+      float *row = Target->Data + (std::ptrdiff_t(y - Target->OriginY) * Target->Stride);
+      unsigned num_spans = Sl.num_spans();
+      auto span = Sl.begin();
+
+      const double sx = Transform.sx;
+      const double shy = Transform.shy;
+      const double row_gx = ((double(y) + 0.5) * Transform.shx) + Transform.tx;
+      const double row_gy = ((double(y) + 0.5) * Transform.sy) + Transform.ty;
+
+      for (;;) {
+         const int x = span->x;
+         int len = span->len;
+         const auto *covers = span->covers;
+
+         if (len < 0) {
+            len = -len;
+            const int x1 = std::max(x, Clip.x1);
+            const int x2 = std::min(x + len - 1, Clip.x2);
+            const uint8_t cov = *covers;
+            if ((x1 <= x2) and (cov > 0)) {
+               float *dst = row + (x1 - Target->OriginX);
+               const int count = x2 - x1 + 1;
+               double gx = ((double(x1) + 0.5) * sx) + row_gx;
+               double gy = ((double(x1) + 0.5) * shy) + row_gy;
+               if (cov IS 255) {
+                  for (int i = 0; i < count; i++, gx += sx, gy += shy) {
+                     const double t = Eval(gx, gy);
+                     if (t >= 0.0) {
+                        const float src = Ramp->eval(t);
+                        if (src > 0.0f) dst[i] = src + (dst[i] * (1.0f - src));
+                     }
+                  }
+               }
+               else {
+                  const float cov_f = float(cov) * (1.0f / 255.0f);
+                  for (int i = 0; i < count; i++, gx += sx, gy += shy) {
+                     const double t = Eval(gx, gy);
+                     if (t >= 0.0) {
+                        const float src = Ramp->eval(t) * cov_f;
+                        if (src > 0.0f) dst[i] = src + (dst[i] * (1.0f - src));
+                     }
+                  }
+               }
+            }
+         }
+         else {
+            const int x1 = std::max(x, Clip.x1);
+            const int x2 = std::min(x + len - 1, Clip.x2);
+            if (x1 <= x2) {
+               const auto *c = covers + (x1 - x);
+               float *dst = row + (x1 - Target->OriginX);
+               const int count = x2 - x1 + 1;
+               double gx = ((double(x1) + 0.5) * sx) + row_gx;
+               double gy = ((double(x1) + 0.5) * shy) + row_gy;
+               for (int i = 0; i < count; i++, gx += sx, gy += shy) {
+                  const uint8_t cov = c[i];
+                  if (cov > 0) {
+                     const double t = Eval(gx, gy);
+                     if (t >= 0.0) {
+                        const float a = Ramp->eval(t);
+                        if (a > 0.0f) {
+                           const float src = (cov IS 255) ? a : (a * (float(cov) * (1.0f / 255.0f)));
+                           dst[i] = src + (dst[i] * (1.0f - src));
+                        }
+                     }
+                  }
+               }
+            }
+         }
+
+         if (--num_spans IS 0) break;
+         ++span;
+      }
+   }
+};
+
+//********************************************************************************************************************
+
+void SceneRenderer::render_height_gradient(const TClipRectangle<double> &Bounds, const agg::trans_affine &Transform,
+   double ViewWidth, double ViewHeight, extGradient &Gradient, double Opacity, agg::rasterizer_scanline_aa<> &Raster)
+{
+   height_gradient_ramp ramp;
+   if (not ramp.init(Gradient, Opacity)) return;
+
+   analytic_gradient_setup setup;
+   if (not prepare_analytic_gradient(Bounds, Transform, ViewWidth, ViewHeight, Gradient, setup)) return;
+
+   auto render_eval = [&]<class EvalFn>(EvalFn &&Eval) {
+      height_gradient_renderer<std::decay_t<EvalFn>> renderer {
+         mHeightTarget, mRenderBase.clip_box(), setup.Transform, &ramp, std::forward<EvalFn>(Eval)
+      };
+
+      if (not mClipStack.empty()) {
+         auto alpha_mask = mClipStack.top().mask();
+         agg::scanline_u8_am<scene_alpha_mask> masked_scanline(alpha_mask);
+         agg::render_scanlines(Raster, masked_scanline, renderer);
+      }
+      else agg::render_scanlines(Raster, mScanLine, renderer);
+   };
+
+   auto dispatch_spread = [&]<class RawFn>(RawFn &&Raw) {
+      if (Gradient.SpreadMethod IS VSPREAD::REFLECT) {
+         render_eval([raw = std::forward<RawFn>(Raw)](double X, double Y) {
+            return apply_height_spread<VSPREAD::REFLECT>(raw(X, Y));
+         });
+      }
+      else if (Gradient.SpreadMethod IS VSPREAD::REPEAT) {
+         render_eval([raw = std::forward<RawFn>(Raw)](double X, double Y) {
+            return apply_height_spread<VSPREAD::REPEAT>(raw(X, Y));
+         });
+      }
+      else if (Gradient.SpreadMethod IS VSPREAD::CLIP) {
+         render_eval([raw = std::forward<RawFn>(Raw)](double X, double Y) {
+            return apply_height_spread<VSPREAD::CLIP>(raw(X, Y));
+         });
+      }
+      else {
+         render_eval([raw = std::forward<RawFn>(Raw)](double X, double Y) {
+            return apply_height_spread<VSPREAD::PAD>(raw(X, Y));
+         });
+      }
+   };
+
+   const double inv_span = (setup.Span > 0.0) ? (1.0 / setup.Span) : 0.0;
+
+   if (setup.Kind IS analytic_gradient_kind::LINEAR) {
+      dispatch_spread([inv_span](double X, double) {
+         return X * inv_span;
+      });
+   }
+   else if (setup.Kind IS analytic_gradient_kind::RADIAL) {
+      dispatch_spread([inv_span](double X, double Y) {
+         return std::sqrt((X * X) + (Y * Y)) * inv_span;
+      });
+   }
+   else if (setup.Kind IS analytic_gradient_kind::RADIAL_FOCUS) {
+      const double r = setup.FocalRadius;
+      double fx = setup.FocusX;
+      double fy = setup.FocusY;
+      const double r2 = r * r;
+      double denom = r2 - ((fx * fx) + (fy * fy));
+      if (std::abs(denom) < 1e-9) {
+         const double step = 1.0 / double(agg::gradient_subpixel_scale);
+         if (fx < 0.0) fx += step;
+         else if (fx > 0.0) fx -= step;
+         if (fy < 0.0) fy += step;
+         else if (fy > 0.0) fy -= step;
+         denom = r2 - ((fx * fx) + (fy * fy));
+      }
+      const double mul = (denom != 0.0) ? (r / denom) : 0.0;
+
+      dispatch_spread([fx, fy, r2, mul, inv_span](double X, double Y) {
+         const double dx = X - fx;
+         const double dy = Y - fy;
+         const double d2 = (dx * fy) - (dy * fx);
+         const double d3 = (r2 * ((dx * dx) + (dy * dy))) - (d2 * d2);
+         return (((dx * fx) + (dy * fy) + std::sqrt(std::fabs(d3))) * mul) * inv_span;
+      });
+   }
+   else if (setup.Kind IS analytic_gradient_kind::DIAMOND) {
+      dispatch_spread([inv_span](double X, double Y) {
+         const double ax = std::fabs(X);
+         const double ay = std::fabs(Y);
+         return ((ax > ay) ? ax : ay) * inv_span;
+      });
+   }
+   else if (setup.Kind IS analytic_gradient_kind::CONIC) {
+      const double cspan = ((setup.ConicSpan <= 0.0) or (setup.ConicSpan > 1.0)) ? 1.0 : setup.ConicSpan;
+      if (Gradient.SpreadMethod IS VSPREAD::REFLECT) {
+         if (setup.ConicSpan < 1.0) {
+            const double inv_angle = 1.0 / (agg::pi * cspan);
+            render_eval([inv_angle](double X, double Y) {
+               double angle = std::atan2(Y, X);
+               if (angle < 0.0) angle += agg::pi * 2.0;
+               return apply_height_spread<VSPREAD::REFLECT>(angle * inv_angle);
+            });
+         }
+         else {
+            render_eval([](double X, double Y) {
+               return apply_height_spread<VSPREAD::PAD>(std::fabs(std::atan2(Y, X)) / agg::pi);
+            });
+         }
+      }
+      else if (Gradient.SpreadMethod IS VSPREAD::REPEAT) {
+         const double inv_angle = 1.0 / (agg::pi * 2.0 * cspan);
+         render_eval([inv_angle](double X, double Y) {
+            double angle = std::atan2(Y, X);
+            if (angle < 0.0) angle += agg::pi * 2.0;
+            return apply_height_spread<VSPREAD::REPEAT>(angle * inv_angle);
+         });
+      }
+      else if (Gradient.SpreadMethod IS VSPREAD::CLIP) {
+         const double inv_angle = 1.0 / (agg::pi * 2.0 * cspan);
+         render_eval([inv_angle](double X, double Y) {
+            double angle = std::atan2(Y, X);
+            if (angle < 0.0) angle += agg::pi * 2.0;
+            return apply_height_spread<VSPREAD::CLIP>(angle * inv_angle);
+         });
+      }
+      else {
+         render_eval([](double X, double Y) {
+            return apply_height_spread<VSPREAD::PAD>(std::fabs(std::atan2(Y, X)) / agg::pi);
+         });
+      }
+   }
+}
+
+//********************************************************************************************************************
 // Gradient fills.
 
 static void fill_gradient(VectorState &State, const TClipRectangle<double> &Bounds, agg::path_storage *Path,
@@ -1157,19 +2142,13 @@ static void fill_gradient(VectorState &State, const TClipRectangle<double> &Boun
    GRADIENT_TABLE *Table, agg::renderer_base<agg::pixfmt_psl> &RenderBase,
    agg::rasterizer_scanline_aa<> &Raster, SceneRenderer *Render)
 {
-   constexpr int MAX_SPAN = 256;
    typedef agg::span_interpolator_linear<> interpolator_type;
    typedef agg::span_allocator<agg::rgba8> span_allocator_type;
-   typedef agg::pod_auto_array<agg::rgba8, MAX_SPAN> color_array_type;
+   typedef agg::pod_auto_array<agg::rgba8, GRADIENT_MAX_SPAN> color_array_type;
 
    agg::trans_affine   transform;
    interpolator_type   span_interpolator(transform);
    span_allocator_type span_allocator;
-
-   const double c_width = Gradient.Units IS VUNIT::USERSPACE ? ViewWidth : Bounds.width();
-   const double c_height = Gradient.Units IS VUNIT::USERSPACE ? ViewHeight : Bounds.height();
-   const double x_offset = Gradient.Units IS VUNIT::USERSPACE ? 0 : Bounds.left;
-   const double y_offset = Gradient.Units IS VUNIT::USERSPACE ? 0 : Bounds.top;
 
    Path->approximation_scale(Transform.scale());
 
@@ -1198,295 +2177,72 @@ static void fill_gradient(VectorState &State, const TClipRectangle<double> &Boun
       }
    };
 
-   auto resolve_unit = [](Unit &Value, double Offset, double Span) {
-      return Value.scaled() ? Offset + (Span * Value) : Offset + Value;
-   };
-
    auto resolve_span = [](Unit &Value, double Span) {
       return Value.scaled() ? Span * Value : double(Value);
    };
 
-   if (Gradient.classID() IS CLASSID::GRADIENTLINEAR) {
-      auto &linear = (extGradientLinear &)Gradient;
+   const auto id = Gradient.classID();
+   if ((id IS CLASSID::GRADIENTLINEAR) or (id IS CLASSID::GRADIENTRADIAL) or
+       (id IS CLASSID::GRADIENTDIAMOND) or (id IS CLASSID::GRADIENTCONIC)) {
+      analytic_gradient_setup setup;
+      if (not prepare_analytic_gradient(Bounds, Transform, ViewWidth, ViewHeight, Gradient, setup)) return;
 
-      // An undefined coordinate (NaN) leaves the gradient geometry incomplete, so there is nothing to render.
-      if (std::isnan(linear.X1) or std::isnan(linear.Y1) or std::isnan(linear.X2) or std::isnan(linear.Y2)) return;
+      transform = setup.Transform;
 
-      auto span = MAX_SPAN;
-      if (Gradient.Units IS VUNIT::BOUNDING_BOX) {
-         // NOTE: In this mode we are mapping a 1x1 gradient square into the target path, which means
-         // the gradient is stretched into position as a square.  We don't map the (X,Y) points to the
-         // bounding box and draw point-to-point.
-
-         const double x = x_offset + (c_width * linear.X1);
-         const double y = y_offset + (c_height * linear.Y1);
-
-         if (linear.CalcAngle) {
-            const double dx = linear.X2 - linear.X1;
-            const double dy = linear.Y2 - linear.Y1;
-            linear.Angle     = atan2(dy, dx);
-            linear.Length    = sqrt((dx * dx) + (dy * dy));
-            linear.CalcAngle = false;
+      auto render_spread = [&]<class GradientFunc>(GradientFunc &Func) {
+         if (Gradient.SpreadMethod IS VSPREAD::REFLECT) {
+            agg::gradient_reflect_adaptor<GradientFunc> spread_method(Func);
+            render_gradient(spread_method, 0, setup.Span);
          }
-
-         transform.scale(linear.Length);
-         transform.rotate(linear.Angle);
-         transform.scale(c_width / span, c_height / span);
-         transform.translate(x, y);
-      }
-      else {
-         TClipRectangle<double> area;
-         area.left = resolve_unit(linear.X1, x_offset, c_width);
-         area.right = resolve_unit(linear.X2, x_offset, c_width);
-         area.top = resolve_unit(linear.Y1, y_offset, c_height);
-         area.bottom = resolve_unit(linear.Y2, y_offset, c_height);
-
-         if (linear.CalcAngle) {
-            const double dx = area.width();
-            const double dy = area.height();
-            linear.Angle     = atan2(dy, dx);
-            linear.Length    = sqrt((dx * dx) + (dy * dy));
-            linear.CalcAngle = false;
+         else if (Gradient.SpreadMethod IS VSPREAD::REPEAT) {
+            agg::gradient_repeat_adaptor<GradientFunc> spread_method(Func);
+            render_gradient(spread_method, 0, setup.Span);
          }
+         else if (Gradient.SpreadMethod IS VSPREAD::CLIP) {
+            agg::gradient_clip_adaptor<GradientFunc> spread_method(Func);
+            render_gradient(spread_method, 0, setup.Span);
+         }
+         else render_gradient(Func, 0, setup.Span);
+      };
 
-         transform.scale(linear.Length / span);
-         transform.rotate(linear.Angle);
-         transform.translate(area.left, area.top);
+      if (setup.Kind IS analytic_gradient_kind::LINEAR) {
+         agg::gradient_x gradient_func;
+         render_spread(gradient_func);
       }
-
-      apply_gradient_transforms(Gradient, transform, Bounds);
-      transform *= Transform;
-      transform.invert();
-
-      agg::gradient_x gradient_func;
-
-      if (Gradient.SpreadMethod IS VSPREAD::REFLECT) {
-         agg::gradient_reflect_adaptor<agg::gradient_x> spread_method(gradient_func);
-         render_gradient(spread_method, 0, span);
-      }
-      else if (Gradient.SpreadMethod IS VSPREAD::REPEAT) {
-         agg::gradient_repeat_adaptor<agg::gradient_x> spread_method(gradient_func);
-         render_gradient(spread_method, 0, span);
-      }
-      else if (Gradient.SpreadMethod IS VSPREAD::CLIP) {
-         agg::gradient_clip_adaptor<agg::gradient_x> spread_method(gradient_func);
-         render_gradient(spread_method, 0, span);
-      }
-      else render_gradient(gradient_func, 0, span);
-   }
-   else if (Gradient.classID() IS CLASSID::GRADIENTRADIAL) {
-      auto &radial = (extGradientRadial &)Gradient;
-
-      if (std::isnan(radial.CX) or std::isnan(radial.CY) or std::isnan(radial.Radius)) return;
-
-      agg::point_d c, f;
-
-      double radial_col_span = radial.Radius;
-      double focal_radius = radial.FocalRadius;
-      if (focal_radius <= 0) focal_radius = radial_col_span;
-
-      if (Gradient.Units IS VUNIT::BOUNDING_BOX) {
-         // NOTE: In this mode we are stretching a 1x1 gradient square into the target path.
-
-         c.x = radial.CX;
-         c.y = radial.CY;
-         f.x = radial.FX.defined() ? double(radial.FX) : c.x;
-         f.y = radial.FY.defined() ? double(radial.FY) : c.y;
-
-         transform.translate(c);
-         transform.scale(c_width, c_height);
-         transform.translate(x_offset, y_offset);
-         apply_gradient_transforms(Gradient, transform, Bounds);
-         transform *= Transform;
-         transform.invert();
-
-         // Increase the gradient scale from 1.0 in order for AGG to draw a smooth gradient.
-
-         radial_col_span *= MAX_SPAN;
-         transform.scale(MAX_SPAN);
-         focal_radius *= MAX_SPAN;
-
-         c.x *= MAX_SPAN;
-         c.y *= MAX_SPAN;
-         f.x *= MAX_SPAN;
-         f.y *= MAX_SPAN;
-      }
-      else {
-         c.x = resolve_unit(radial.CX, x_offset, c_width);
-         c.y = resolve_unit(radial.CY, y_offset, c_height);
-         f.x = radial.FX.defined() ? resolve_unit(radial.FX, x_offset, c_width) : c.x;
-         f.y = radial.FY.defined() ? resolve_unit(radial.FY, y_offset, c_height) : c.y;
-
-         const double average_view_size = (ViewWidth + ViewHeight) * 0.5;
-         radial_col_span = resolve_span(radial.Radius, average_view_size);
-         if (radial.FocalRadius > 0) focal_radius = resolve_span(radial.FocalRadius, average_view_size);
-         else focal_radius = radial_col_span;
-
-         transform.translate(c);
-         apply_gradient_transforms(Gradient, transform, Bounds);
-         transform *= Transform;
-         transform.invert();
-      }
-
-      if ((c.x IS f.x) and (c.y IS f.y)) {
-         // Standard radial gradient, where the focal point is the same as the gradient center
-
+      else if (setup.Kind IS analytic_gradient_kind::RADIAL) {
          agg::gradient_radial gradient_func;
-
-         if (Gradient.SpreadMethod IS VSPREAD::REFLECT) {
-            agg::gradient_reflect_adaptor<agg::gradient_radial> spread_method(gradient_func);
-            render_gradient(spread_method, 0, radial_col_span);
-         }
-         else if (Gradient.SpreadMethod IS VSPREAD::REPEAT) {
-            agg::gradient_repeat_adaptor<agg::gradient_radial> spread_method(gradient_func);
-            render_gradient(spread_method, 0, radial_col_span);
-         }
-         else if (Gradient.SpreadMethod IS VSPREAD::CLIP) {
-            agg::gradient_clip_adaptor<agg::gradient_radial> spread_method(gradient_func);
-            render_gradient(spread_method, 0, radial_col_span);
-         }
-         else render_gradient(gradient_func, 0, radial_col_span);
+         render_spread(gradient_func);
       }
-      else {
-         // Radial gradient with a displaced focal point (uses agg::gradient_radial_focus).
-         // The FocalRadius allows the client to alter the border region at which the focal
-         // calculations are being made.
-         //
-         // SVG requires the focal point to be within the base radius, this can be enforced by setting CONTAIN_FOCAL.
-
-         if (radial.ContainFocal) {
-            agg::point_d d = { f.x - c.x, f.y - c.y };
-            const double sqr_radius = radial_col_span * radial_col_span;
-            const double outside = ((d.x * d.x) / sqr_radius) + ((d.y * d.y) / sqr_radius);
-
-            if (outside > 1.0) {
-               const double k = std::sqrt(1.0 / outside);
-               f.x = c.x + (d.x * k);
-               f.y = c.y + (d.y * k);
+      else if (setup.Kind IS analytic_gradient_kind::RADIAL_FOCUS) {
+         agg::gradient_radial_focus gradient_func(setup.FocalRadius, setup.FocusX, setup.FocusY);
+         render_spread(gradient_func);
+      }
+      else if (setup.Kind IS analytic_gradient_kind::DIAMOND) {
+         agg::gradient_diamond gradient_func;
+         render_spread(gradient_func);
+      }
+      else if (setup.Kind IS analytic_gradient_kind::CONIC) {
+         agg::gradient_conic gradient_func;
+         if (Gradient.SpreadMethod IS VSPREAD::REFLECT) {
+            if (setup.ConicSpan < 1.0) {
+               agg::gradient_conic_reflect_span span_func(setup.ConicSpan);
+               agg::gradient_reflect_adaptor<agg::gradient_conic_reflect_span> spread_method(span_func);
+               render_gradient(spread_method, 0, setup.Span);
             }
-         }
-
-         agg::gradient_radial_focus gradient_func(focal_radius, f.x - c.x, f.y - c.y);
-
-         if (Gradient.SpreadMethod IS VSPREAD::REFLECT) {
-            agg::gradient_reflect_adaptor<agg::gradient_radial_focus> spread_method(gradient_func);
-            render_gradient(spread_method, 0, radial_col_span);
+            else render_gradient(gradient_func, 0, setup.Span);
          }
          else if (Gradient.SpreadMethod IS VSPREAD::REPEAT) {
-            agg::gradient_repeat_adaptor<agg::gradient_radial_focus> spread_method(gradient_func);
-            render_gradient(spread_method, 0, radial_col_span);
+            agg::gradient_conic_span span_func(setup.ConicSpan);
+            agg::gradient_repeat_adaptor<agg::gradient_conic_span> spread_method(span_func);
+            render_gradient(spread_method, 0, setup.Span);
          }
          else if (Gradient.SpreadMethod IS VSPREAD::CLIP) {
-            agg::gradient_clip_adaptor<agg::gradient_radial_focus> spread_method(gradient_func);
-            render_gradient(spread_method, 0, radial_col_span);
+            agg::gradient_conic_span span_func(setup.ConicSpan);
+            agg::gradient_clip_adaptor<agg::gradient_conic_span> spread_method(span_func);
+            render_gradient(spread_method, 0, setup.Span);
          }
-         else render_gradient(gradient_func, 0, radial_col_span);
+         else render_gradient(gradient_func, 0, setup.Span);
       }
-   }
-   else if (Gradient.classID() IS CLASSID::GRADIENTDIAMOND) {
-      auto &diamond = (extGradientDiamond &)Gradient;
-
-      if (std::isnan(diamond.CX) or std::isnan(diamond.CY) or std::isnan(diamond.Radius)) return;
-
-      agg::point_d c;
-
-      c.x = resolve_unit(diamond.CX, x_offset, c_width);
-      c.y = resolve_unit(diamond.CY, y_offset, c_height);
-
-      // Standard diamond gradient, where the focal point is the same as the gradient center
-
-      double radial_col_span = diamond.Radius;
-      if (Gradient.Units IS VUNIT::USERSPACE) {
-         if (diamond.Radius.scaled()) radial_col_span = (ViewWidth + ViewHeight) * diamond.Radius * 0.5;
-         else transform *= agg::trans_affine_scaling(diamond.Radius * 0.01);
-      }
-      else { // Align to vector's bounding box
-         // Set radial_col_span to the wider of the width/height
-         if (c_height > c_width) {
-            radial_col_span = c_height * diamond.Radius;
-            transform.scaleX(c_width / c_height);
-         }
-         else {
-            radial_col_span = c_width * diamond.Radius;
-            transform.scaleY(c_height / c_width);
-         }
-      }
-
-      agg::gradient_diamond gradient_func;
-
-      transform.translate(c);
-      apply_gradient_transforms(Gradient, transform, Bounds);
-      transform *= Transform;
-      transform.invert();
-
-      if (Gradient.SpreadMethod IS VSPREAD::REFLECT) {
-         agg::gradient_reflect_adaptor<agg::gradient_diamond> spread_method(gradient_func);
-         render_gradient(spread_method, 0, radial_col_span);
-      }
-      else if (Gradient.SpreadMethod IS VSPREAD::REPEAT) {
-         agg::gradient_repeat_adaptor<agg::gradient_diamond> spread_method(gradient_func);
-         render_gradient(spread_method, 0, radial_col_span);
-      }
-      else if (Gradient.SpreadMethod IS VSPREAD::CLIP) {
-         agg::gradient_clip_adaptor<agg::gradient_diamond> spread_method(gradient_func);
-         render_gradient(spread_method, 0, radial_col_span);
-      }
-      else render_gradient(gradient_func, 0, radial_col_span);
-   }
-   else if (Gradient.classID() IS CLASSID::GRADIENTCONIC) {
-      auto &conic = (extGradientConic &)Gradient;
-
-      if (std::isnan(conic.CX) or std::isnan(conic.CY) or std::isnan(conic.Radius)) return;
-
-      agg::point_d c;
-
-      c.x = resolve_unit(conic.CX, x_offset, c_width);
-      c.y = resolve_unit(conic.CY, y_offset, c_height);
-
-      // Standard conic gradient, where the focal point is the same as the gradient center
-
-      double radial_col_span = conic.Radius;
-      if (Gradient.Units IS VUNIT::USERSPACE) {
-         if (conic.Radius.scaled()) radial_col_span = (ViewWidth + ViewHeight) * conic.Radius * 0.5;
-         else transform *= agg::trans_affine_scaling(conic.Radius * 0.01);
-      }
-      else { // Bounding box
-         // Set radial_col_span to the wider of the width/height
-         if (c_height > c_width) {
-            radial_col_span = c_height * conic.Radius;
-            transform.scaleX(c_width / c_height);
-         }
-         else {
-            radial_col_span = c_width * conic.Radius;
-            transform.scaleY(c_height / c_width);
-         }
-      }
-
-      agg::gradient_conic gradient_func;
-      transform.translate(c);
-      apply_gradient_transforms(Gradient, transform, Bounds);
-      transform *= Transform;
-      transform.invert();
-
-      if (Gradient.SpreadMethod IS VSPREAD::REFLECT) {
-         if (conic.Span < 1.0) {
-            agg::gradient_conic_reflect_span span_func(conic.Span);
-            agg::gradient_reflect_adaptor<agg::gradient_conic_reflect_span> spread_method(span_func);
-            render_gradient(spread_method, 0, radial_col_span);
-         }
-         else render_gradient(gradient_func, 0, radial_col_span);
-      }
-      else if (Gradient.SpreadMethod IS VSPREAD::REPEAT) {
-         agg::gradient_conic_span span_func(conic.Span);
-         agg::gradient_repeat_adaptor<agg::gradient_conic_span> spread_method(span_func);
-         render_gradient(spread_method, 0, radial_col_span);
-      }
-      else if (Gradient.SpreadMethod IS VSPREAD::CLIP) {
-         agg::gradient_conic_span span_func(conic.Span);
-         agg::gradient_clip_adaptor<agg::gradient_conic_span> spread_method(span_func);
-         render_gradient(spread_method, 0, radial_col_span);
-      }
-      else render_gradient(gradient_func, 0, radial_col_span);
    }
    else if (Gradient.classID() IS CLASSID::GRADIENTCONTOUR) {
       auto &contour = (extGradientContour &)Gradient;

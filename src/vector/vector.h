@@ -756,6 +756,7 @@ struct filter_render_request {
    VCS ColourSpace = VCS::SRGB;           // The client's resolved colour space
    int BkgdOriginX = 0, BkgdOriginY = 0;  // Scene device-pixel position of BkgdBitmap (0,0)
    const vector_render_services *Services = nullptr;
+   bool *NeedsBackdrop = nullptr;        // Allows a height capture to retry with a colour backdrop.
 };
 
 // The caller holds the filter lock through rendering and composition, and must call finish_composition() after a
@@ -963,10 +964,22 @@ inline bool TabOrderedVector::operator()(const extVector *a, const extVector *b)
    else return a->TabOrder < b->TabOrder;
 }
 
+struct height_target {
+   float *Data = nullptr; // Float buffer addressed at (0, 0) = (OriginX, OriginY) in scene coordinates.
+   int Width = 0;         // Width of the float buffer in pixels.
+   int Height = 0;        // Height of the float buffer in pixels.
+   int Stride = 0;        // Row stride in floats.
+   int OriginX = 0;       // Scene X coordinate of Data[0].
+   int OriginY = 0;       // Scene Y coordinate of Data[0].
+   TClipRectangle<int> Clip { 0, 0, 0, 0 }; // Local clip rectangle within [0, Width) x [0, Height).
+   bool NeedsBackdrop = false;
+};
+
 struct filter_capture {
    const extVectorFilter *SuppressedFilter;
    extVector *Root; // Draw only this branch under the private viewport.
    ERR Error = ERR::Okay;
+   height_target *HeightTarget = nullptr; // Non-null when capturing directly into a SCALAR_F32 float target.
 };
 
 class extVectorScene : public objVectorScene {
@@ -1264,8 +1277,7 @@ extern ERR convert_to_aggpath(extVectorPath *, std::vector<PathCommand> &, agg::
 extern void debug_tree(extVector *, int &);
 extern void gen_vector_path(extVector *);
 extern void gen_vector_tree(extVector *);
-extern GRADIENT_TABLE * get_fill_gradient_table(extPainter &, double);
-extern GRADIENT_TABLE * get_stroke_gradient_table(extVector &);
+extern GRADIENT_TABLE * get_gradient_table(extPainter &, double);
 extern ERR read_path(std::vector<PathCommand> &, std::string_view, bool EdgeOffsets);
 extern bool valid_path_commands(std::span<const PathCommand>);
 extern ERR scene_input_events(const InputEvent *, int);

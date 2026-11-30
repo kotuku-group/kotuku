@@ -126,13 +126,19 @@ static ERR render_filter_pass(extVectorFilter *Self, const filter_render_request
    log.msg(VLF::BRANCH|VLF::DETAIL, "Rendering '%s' filter content for %s #%d '%s'.", filter_name,
       Vector->Class->ClassName.c_str(), Vector->UID, vector_name);
 
-   if (plan.standard_source(VSF::GRAPHIC).Consumers or plan.standard_source(VSF::BKGD).Consumers or
-       plan.standard_source(VSF::BKGD_ALPHA).Consumers) render.BkgdBitmap = Request.BkgdBitmap;
+   const bool uses_backdrop = plan.standard_source(VSF::BKGD).Consumers or
+      plan.standard_source(VSF::BKGD_ALPHA).Consumers;
+   if (plan.standard_source(VSF::GRAPHIC).Consumers or uses_backdrop) render.BkgdBitmap = Request.BkgdBitmap;
 
    if (auto error = prepare_filter_geometry(Self); error != ERR::Okay) return error;
    if (graph_changed()) return log.warning(ERR::InvalidState);
    if (auto error = set_clip_region(Self); error != ERR::Okay) return error;
    if (graph_changed()) return log.warning(ERR::InvalidState);
+
+   if (uses_backdrop and Request.NeedsBackdrop) {
+      *Request.NeedsBackdrop = true;
+      return ERR::NothingDone;
+   }
 
    Expanded = render.Expanded;
 

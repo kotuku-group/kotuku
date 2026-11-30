@@ -22,6 +22,26 @@ Set #ViewBox to render a section of the branch, such as one cell of a vector atl
 user coordinates of the source vector, becomes the view box of the viewport and is fitted to the subregion according
 to #AspectRatio.  Artwork outside the section is clipped.
 
+Set #OutputMode to `HEIGHT` to capture branch alpha in a floating-point `SCALAR_F32` height surface.  Coverage,
+paint alpha, opacity and clip masks contribute to each sample, which is composited source-over from `0.0`.
+Uncovered pixels inside the primitive subregion hold `0.0`.  Analytic gradients use continuous coordinates and
+interpolate stop alpha at floating-point precision.  Their values can differ from `IMAGE` alpha, especially near
+hard stops and steep easing curves.  Coverage and compositing can also produce differences, for example along
+shared mesh edges.
+
+Images, patterns, bitmap fonts, nested filters, isolated groups and buffered viewports can use 8-bit rendering
+paths.  If a nested filter needs `BackgroundImage` or `BackgroundAlpha` from the height target, the branch is
+redrawn in RGBA8 to provide the backdrop.  The resulting alpha is then copied to the height surface.
+
+In SVG, a dome drawn with a hemispherical gradient can be lit directly with the captured height:
+
+<pre>
+&lt;feImage href="#clay" x="0" y="0" width="500" height="320" xvg:outputMode="height" result="height"/&gt;
+&lt;xvg:feLighting in="height" in2="SourceGraphic" surfaceScale="40"&gt;
+  &lt;feDistantLight azimuth="225" elevation="30"/&gt;
+&lt;/xvg:feLighting&gt;
+</pre>
+
 Changes to the source branch, including its destruction, are detected automatically and cause buffered viewports
 that use the filter to be redrawn.
 
@@ -49,6 +69,7 @@ class extSourceFX : public extFilterEffect {
    using create = kt::Create<extSourceFX>;
 
    ARF  AspectRatio = ARF::X_MID|ARF::Y_MID|ARF::MEET; // Aspect ratio flags.
+   FOM  OutputMode = FOM::IMAGE;
    objVector *Source = nullptr; // The vector branch to render as source graphic.
    extVectorScene *Scene = nullptr;
    view_box ViewBox { 0, 0, 0, 0 }; // Optional crop in source user space; zero size disables it.
@@ -87,7 +108,7 @@ static void set_source_parent_view(extVector *Vector, extVectorViewport *View)
 
 /*********************************************************************************************************************
 -ACTION-
-Draw: Render the source vector to the target bitmap.
+Draw: Render the source vector to the target surface.
 -END-
 *********************************************************************************************************************/
 
@@ -95,8 +116,25 @@ static ERR SOURCEFX_Draw(extSourceFX *Self, struct acDraw *Args)
 {
    const auto step = active_filter_step(Self);
    if (not step) return ERR::InvalidState;
+
+   const bool height_mode = Self->OutputMode IS FOM::HEIGHT;
+   height_target target;
+   if (height_mode) {
+      filter_surface_view layout;
+      float *data;
+      if (auto error = get_numeric_target(Self, layout, data); error != ERR::Okay) return error;
+
+      const int float_stride = layout.Stride / int(sizeof(float));
+      for (int y = layout.Valid.top; y < layout.Valid.bottom; y++) {
+         std::fill_n(data + (std::ptrdiff_t(y) * float_stride) + layout.Valid.left,
+            layout.Valid.width(), 0.0f);
+      }
+
+      target = { data, layout.Width, layout.Height, float_stride, 0, 0, layout.Valid };
+   }
+
    validate_object_link(Self->Source);
-   if (not Self->Source) return ERR::Okay; // A missing vector produces transparent pixels.
+   if (not Self->Source) return ERR::Okay; // A missing vector produces transparent pixels (or 0.0f in height mode).
 
    auto filter = Self->Filter;
    auto &render = *filter->Render;
@@ -185,8 +223,37 @@ static ERR SOURCEFX_Draw(extSourceFX *Self, struct acDraw *Args)
    set_source_parent_view(source, viewport);
    mark_children(source, RC::DIRTY);
 
-   auto error = draw_filter_capture(nullptr, scene, source, Self->Target, 0, 0);
+   auto error = height_mode ?
+      draw_filter_capture(nullptr, scene, source, nullptr, 0, 0, &target) :
+      draw_filter_capture(nullptr, scene, source, Self->Target, 0, 0);
    if (error != ERR::Okay) return error;
+
+   if (target.NeedsBackdrop) {
+      if (source->collecting() or (not active_filter_step(Self))) return ERR::InvalidState;
+
+      auto &working = render.WorkingSurfaces;
+      auto mark = working;
+      auto release = kt::Defer([&]() { release_filter_surfaces(filter, working, mark); });
+      objBitmap *scratch;
+      if ((error = get_filter_bitmap(filter, working, scratch)) != ERR::Okay) return error;
+      if (source->collecting() or (not active_filter_step(Self))) return ERR::InvalidState;
+
+      // A backdrop can contain artwork outside this primitive's valid subregion.
+      mark_children(source, RC::DIRTY);
+      if ((error = draw_filter_capture(nullptr, scene, source, scratch, 0, 0)) != ERR::Okay) return error;
+      if (not active_filter_step(Self)) return ERR::InvalidState;
+
+      const int alpha_offset = scratch->ColourFormat->AlphaPos >> 3;
+      for (int y = target.Clip.top; y < target.Clip.bottom; y++) {
+         const uint8_t *pixel = scratch->Data + (std::ptrdiff_t(y) * scratch->LineWidth) +
+            (std::ptrdiff_t(target.Clip.left) * 4) + alpha_offset;
+         float *height = target.Data + (std::ptrdiff_t(y) * target.Stride) + target.Clip.left;
+         for (int x = target.Clip.left; x < target.Clip.right; x++, pixel += 4) {
+            *height++ = float(*pixel) * (1.0f / 255.0f);
+         }
+      }
+   }
+
    return source->collecting() ? ERR::InvalidState : ERR::Okay;
 }
 
@@ -226,6 +293,38 @@ subregion.  Without a #ViewBox the source vector is drawn at its original size. 
 static ERR SOURCEFX_SET_AspectRatio(extSourceFX *Self, ARF Value)
 {
    Self->AspectRatio = Value;
+   effect_modified(Self);
+   return ERR::Okay;
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+OutputMode: Selects image or floating-point height output.
+Lookup: FOM
+
+The default `IMAGE` mode renders the source vector branch into an RGBA8 colour bitmap.  Setting `HEIGHT` (also known
+as `SCALAR`) captures its alpha in a floating-point `SCALAR_F32` surface for numerical filter inputs
+such as @LightingFX, @BlurFX, @CompositeFX and @MathFX.  `NATIVE` and `VECTOR` are rejected with `ERR::OutOfRange`.
+
+The field can be changed after initialisation; switching modes increments the filter's graph revision so the draw plan
+is rebuilt on the next draw.  In SVG, set `xvg:outputMode="height"` on a fragment-referencing `feImage` element.
+
+*********************************************************************************************************************/
+
+static ERR SOURCEFX_GET_OutputMode(extSourceFX *Self, FOM &Value)
+{
+   Value = Self->OutputMode;
+   return ERR::Okay;
+}
+
+static ERR SOURCEFX_SET_OutputMode(extSourceFX *Self, FOM Value)
+{
+   if ((Value != FOM::IMAGE) and (Value != FOM::HEIGHT)) return ERR::OutOfRange;
+   if (Self->OutputMode != Value) {
+      Self->OutputMode = Value;
+      if (Self->Filter) Self->Filter->GraphRevision++;
+   }
    effect_modified(Self);
    return ERR::Okay;
 }
@@ -381,6 +480,7 @@ static ERR source_xml(const extSourceFX &Effect, filter_xml_element &Element)
    Element.attribute("xlink:href", "#" + std::string(reference));
    write_filter_xml_aspect(Element, Effect.AspectRatio);
    write_filter_xml_view_box(Element, Effect.ViewBox);
+   if (Effect.OutputMode IS FOM::HEIGHT) Element.attribute("xvg:outputMode", "height");
    return ERR::Okay;
 }
 
@@ -390,6 +490,7 @@ static ERR source_xml(const extSourceFX &Effect, filter_xml_element &Element)
 
 static const FieldArray clSourceFXFields[] = {
    { "AspectRatio", FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, SOURCEFX_SET_AspectRatio, &clAspectRatio },
+   { "OutputMode",  FDF_VIRTUAL|FDF_INT|FDF_LOOKUP|FDF_RW|FDF_PURE, SOURCEFX_GET_OutputMode, SOURCEFX_SET_OutputMode, &clSourceFXFOM },
    { "SourceName",  FDF_VIRTUAL|FDF_CPPSTRING|FDF_W, nullptr, SOURCEFX_SET_SourceName },
    { "Source",      FDF_VIRTUAL|FDF_OBJECT|FDF_RW|FDF_PURE, SOURCEFX_GET_Source, SOURCEFX_SET_Source, CLASSID::VECTOR },
    { "ViewBox",     FDF_VIRTUAL|FDF_ARRAY|FDF_DOUBLE|FDF_RW|FDF_PURE, SOURCEFX_GET_ViewBox, SOURCEFX_SET_ViewBox },

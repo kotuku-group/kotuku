@@ -153,7 +153,11 @@ static filter_operation describe_filter_operation(const extFilterEffect *Effect)
          return { SINGLE };
 
       case CLASSID::SOURCEFX:
-         return { GENERATOR };
+         return {
+            .Inputs = GENERATOR,
+            .Format = ((const extSourceFX *)Effect)->OutputMode IS FOM::HEIGHT ?
+                      filter_surface_format::SCALAR_F32 : filter_surface_format::RGBA8
+         };
 
       case CLASSID::TILEFX:
          return {

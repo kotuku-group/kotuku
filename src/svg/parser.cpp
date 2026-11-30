@@ -4297,6 +4297,17 @@ ERR svgState::parse_fe_source(objVectorFilter *Filter, XTag &Tag, std::string_vi
          case SVF_preserveAspectRatio: fx->setAspectRatio(parse_aspect_ratio(val)); break;
          case SVF_externalResourcesRequired: required = iequals("true", val); break;
          case SVF_result: result_name = val; break;
+         default: {
+            if ((not Self->Scene) or (Self->Scene->Compliance IS VSC::NONE)) {
+               const auto local = kotuku_attrib(Self, Tag, Tag.Attribs[a].Name);
+               if (local IS "outputMode") {
+                  if (iequals("height", val)) fx->setOutputMode(FOM::HEIGHT);
+                  else if (iequals("image", val)) fx->setOutputMode(FOM::IMAGE);
+                  else log.warning("Invalid outputMode '%s' on %s.", val.c_str(), Tag.name());
+               }
+            }
+            break;
+         }
       }
    }
 

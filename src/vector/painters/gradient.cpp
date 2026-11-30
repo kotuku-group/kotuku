@@ -36,7 +36,7 @@ static ERR init_gradient_voronoi(void);
 // Return a gradient table for a vector with its opacity multiplier applied.  The table is cached with the vector so
 // that it does not need to be recalculated when required again.
 
-GRADIENT_TABLE * get_fill_gradient_table(extPainter &Painter, double Opacity)
+GRADIENT_TABLE * get_gradient_table(extPainter &Painter, double Opacity)
 {
    kt::Log log(__FUNCTION__);
 
@@ -71,43 +71,6 @@ GRADIENT_TABLE * get_fill_gradient_table(extPainter &Painter, double Opacity)
 
 //********************************************************************************************************************
 
-GRADIENT_TABLE * get_stroke_gradient_table(extVector &Vector)
-{
-   kt::Log log(__FUNCTION__);
-
-   GradientColours *cols = ((extGradient *)Vector.Stroke.Gradient)->Colours;
-   if (not cols) {
-      log.warning("No colour table referenced in stroke gradient %p for vector #%d.", Vector.Stroke.Gradient, Vector.UID);
-      return nullptr;
-   }
-
-   if ((Vector.StrokeOpacity IS 1.0) and (Vector.Opacity IS 1.0)) {
-      Vector.Stroke.GradientAlpha = 1.0;
-      return &cols->table;
-   }
-   else {
-      double opacity = Vector.StrokeOpacity * Vector.Opacity;
-      if ((Vector.Stroke.GradientTable) and (opacity IS Vector.Stroke.GradientAlpha)) {
-         return Vector.Stroke.GradientTable.get();
-      }
-
-      Vector.Stroke.GradientTable.reset(new (std::nothrow) GRADIENT_TABLE());
-      if (not Vector.Stroke.GradientTable) {
-         log.warning("Failed to allocate stroke gradient table");
-         return nullptr;
-      }
-      Vector.Stroke.GradientAlpha = opacity;
-
-      for (unsigned i=0; i < Vector.Stroke.GradientTable->size(); i++) {
-         (*Vector.Stroke.GradientTable)[i] = agg::rgba8(cols->table[i].r, cols->table[i].g, cols->table[i].b,
-            cols->table[i].a * opacity);
-      }
-
-      return Vector.Stroke.GradientTable.get();
-   }
-}
-
-//********************************************************************************************************************
 // Clear cached opacity-adjusted gradient tables on vectors that reference a modified shared gradient.
 
 static void invalidate_gradient_painter_table(extPainter &Painter, extGradient *Target)

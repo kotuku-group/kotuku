@@ -572,7 +572,8 @@ static const filter_input * planned_named_input(const extFilterEffect *, std::st
 static ERR read_filter_input(extFilterEffect *, const filter_input &, filter_surface_view &);
 static ERR working_input(extFilterEffect *, const filter_surface_view &, CS, filter_alpha, filter_surface_view &);
 static ERR premultiplied_input(extFilterEffect *, const filter_surface_view &, CS, filter_surface_view &);
-static ERR draw_filter_capture(const extVectorFilter *, extVectorScene *, extVector *, objBitmap *, int, int);
+static ERR draw_filter_capture(const extVectorFilter *, extVectorScene *, extVector *, objBitmap *, int, int,
+   height_target * = nullptr);
 static ERR get_filter_bitmap(extVectorFilter *, filter_surface *&, objBitmap *&);
 template<class T> static ERR get_filter_scratch(extFilterEffect *, size_t, T *&);
 static void release_filter_surfaces(extVectorFilter *, filter_surface *&, const filter_surface * = nullptr);

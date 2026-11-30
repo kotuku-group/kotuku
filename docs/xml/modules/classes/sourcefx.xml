@@ -16,6 +16,14 @@
 <p>SourceFX renders a vector branch into the filter primitive subregion.  The branch is selected with <fl>Source</fl>, or with <fl>SourceName</fl> for a definition registered in the scene.  The vector must belong to the same <class name="VectorScene">VectorScene</class> as the filter.  Either field can be set at any time, including after initialisation, to replace the branch.</p>
 <p>Technically the SourceFX object is represented by a new viewport, the bounds of which are defined by the primitive subregion set by the <code>X</code>, <code>Y</code>, <code>Width</code> and <code>Height</code> fields.  By default the branch is drawn at its original size with its origin at the top-left corner of the subregion, and it is clipped to the subregion.  The viewport has no view box in this case, so the <fl>AspectRatio</fl> field does not scale the vector.  This is how web browsers place an element referenced by the SVG <code>feImage</code> primitive.</p>
 <p>Set <fl>ViewBox</fl> to render a section of the branch, such as one cell of a vector atlas.  The section, given in the user coordinates of the source vector, becomes the view box of the viewport and is fitted to the subregion according to <fl>AspectRatio</fl>.  Artwork outside the section is clipped.</p>
+<p>Set <fl>OutputMode</fl> to <code>HEIGHT</code> to capture branch alpha in a floating-point <code>SCALAR_F32</code> height surface.  Coverage, paint alpha, opacity and clip masks contribute to each sample, which is composited source-over from <code>0.0</code>. Uncovered pixels inside the primitive subregion hold <code>0.0</code>.  Analytic gradients use continuous coordinates and interpolate stop alpha at floating-point precision.  Their values can differ from <code>IMAGE</code> alpha, especially near hard stops and steep easing curves.  Coverage and compositing can also produce differences, for example along shared mesh edges.</p>
+<p>Images, patterns, bitmap fonts, nested filters, isolated groups and buffered viewports can use 8-bit rendering paths.  If a nested filter needs <code>BackgroundImage</code> or <code>BackgroundAlpha</code> from the height target, the branch is redrawn in RGBA8 to provide the backdrop.  The resulting alpha is then copied to the height surface.</p>
+<p>In SVG, a dome drawn with a hemispherical gradient can be lit directly with the captured height:</p>
+<pre>&lt;feImage href=&quot;#clay&quot; x=&quot;0&quot; y=&quot;0&quot; width=&quot;500&quot; height=&quot;320&quot; xvg:outputMode=&quot;height&quot; result=&quot;height&quot;/&gt;
+&lt;xvg:feLighting in=&quot;height&quot; in2=&quot;SourceGraphic&quot; surfaceScale=&quot;40&quot;&gt;
+  &lt;feDistantLight azimuth=&quot;225&quot; elevation=&quot;30&quot;/&gt;
+&lt;/xvg:feLighting&gt;
+</pre>
 <p>Changes to the source branch, including its destruction, are detected automatically and cause buffered viewports that use the filter to be redrawn.</p>
 <p>If the subregion is not set, it defaults to the filter region.  The vector then moves with the filtered element: with a filter region that starts at (40, 40), a vector point at (0, 0) is drawn at (40, 40).  Maps drawn by other routes, such as a pattern fill, will not line up with it.  To draw the vector in the user space of the filtered element, set <code>X</code> and <code>Y</code> to 0 and set <code>Width</code> and <code>Height</code> so that the subregion covers the filter region.  This applies when the filter's primitive units are user space, which is the default.  In SVG:</p>
 <pre>&lt;feImage href=&quot;#heightMap&quot; x=&quot;0&quot; y=&quot;0&quot; width=&quot;1000&quot; height=&quot;600&quot;/&gt;
@@ -28,7 +36,7 @@
   <actions>
     <action>
       <name>Draw</name>
-      <comment>Render the source vector to the target bitmap.</comment>
+      <comment>Render the source vector to the target surface.</comment>
       <prototype>ERR acDraw(*Object, DOUBLE X, DOUBLE Y, DOUBLE Width, DOUBLE Height)</prototype>
       <tiriPrototype>err = Object.acDraw(X:num, Y:num, Width:num, Height:num)</tiriPrototype>
       <input>
@@ -61,6 +69,18 @@
       <description>
 <p>AspectRatio applies only when <fl>ViewBox</fl> is set, and controls how the selected section is fitted to the primitive subregion.  Without a <fl>ViewBox</fl> the source vector is drawn at its original size.  The default is <code>X_MID|Y_MID|MEET</code>.</p>
 <types lookup="ARF"/>
+      </description>
+    </field>
+
+    <field>
+      <name>OutputMode</name>
+      <comment>Selects image or floating-point height output.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type lookup="FOM">FOM</type>
+      <description>
+<p>The default <code>IMAGE</code> mode renders the source vector branch into an RGBA8 colour bitmap.  Setting <code>HEIGHT</code> (also known as <code>SCALAR</code>) captures its alpha in a floating-point <code>SCALAR_F32</code> surface for numerical filter inputs such as <class name="LightingFX">LightingFX</class>, <class name="BlurFX">BlurFX</class>, <class name="CompositeFX">CompositeFX</class> and <class name="MathFX">MathFX</class>.  <code>NATIVE</code> and <code>VECTOR</code> are rejected with <code>ERR::OutOfRange</code>.</p>
+<p>The field can be changed after initialisation; switching modes increments the filter's graph revision so the draw plan is rebuilt on the next draw.  In SVG, set <code>xvg:outputMode=&quot;height&quot;</code> on a fragment-referencing <code>feImage</code> element.</p>
+<types lookup="FOM"/>
       </description>
     </field>
 
@@ -119,6 +139,13 @@
       <const name="Y_MAX">Align to the bottom.</const>
       <const name="Y_MID">Align to the vertical center.</const>
       <const name="Y_MIN">Align to the top.</const>
+    </constants>
+
+    <constants lookup="FOM" comment="Output modes for numerical filter effects.">
+      <const name="HEIGHT">Produce a single-component SCALAR_F32 floating-point surface for numerical filter inputs.</const>
+      <const name="IMAGE">Produce the usual RGBA8 colour image.</const>
+      <const name="NATIVE">BlurFX preserves its input format, including scalar and vector floats.</const>
+      <const name="VECTOR">Produce a two-component VECTOR_F32 floating-point surface.</const>
     </constants>
 
   </types>
