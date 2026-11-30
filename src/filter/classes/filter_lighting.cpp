@@ -90,7 +90,7 @@ storage, so a result of 0.5 is stored as approximately 0.735.
 
 The SVG algorithm measures the slope of the bump map with a 3x3 kernel.  This softens fine detail and shows 8-bit
 steps on gentle slopes.  When the @VectorScene.Compliance of the scene is `NONE` (the default), the enhanced pipeline
-applies the features selected by the #Features field.  The default is `ALL`.
+applies the features selected by the #Features field.  The default enables `DETAIL`, `SHARPEN` and `SPECULAR_AA`.
 
 <list type="bullet">
 <li>`DEQUANTISE`: Heights are read as floating point values, and areas that vary by no more than one alpha level are
@@ -291,8 +291,9 @@ struct map_height {
    double x, y, xy;
 };
 
-// Default strengths of the enhanced features, also used to decide which values XMLDef writes.
+// Default enhanced lighting settings, also used to decide which values XMLDef writes.
 
+constexpr LFX DEFAULT_FEATURES = LFX::DETAIL|LFX::SHARPEN|LFX::SPECULAR_AA;
 constexpr double DEFAULT_CAVITY   = 0.25; // Occlusion per unit of curvature
 constexpr double DEFAULT_DETAIL   = 1.5;  // Slope multiplier for fine detail
 constexpr double DEFAULT_PENUMBRA = 2.0;  // Degrees either side of the light's elevation
@@ -458,7 +459,7 @@ class extLightingFX : public extFilterEffect {
    bool   Configured = false;          // True once a light method has replaced the implicit light
    LS     LightSource = LS::DISTANT;   // Kind of the first light, set per draw
    bool   UnitXProvided = false, UnitYProvided = false;
-   LFX    Features = LFX::ALL;         // Enhanced lighting features, applied when the scene's Compliance is NONE
+   LFX    Features = DEFAULT_FEATURES; // Enhanced lighting features
    double Cavity   = DEFAULT_CAVITY;   // Strength of the CAVITY feature
    double Detail   = DEFAULT_DETAIL;   // Strength of the DETAIL feature
    double Penumbra = DEFAULT_PENUMBRA; // Width of the shadow edge in degrees, for the SHADOWS feature
@@ -536,15 +537,8 @@ class extLightingFX : public extFilterEffect {
    // Releases the matcap, whether it was loaded from a path or supplied by the client.
 
    void release_matcap() {
-      if (MatcapPinned) {
-         Matcap->unpin(true);
-         MatcapPinned = false;
-      }
-
-      if (MatcapImage) {
-         FreeResource(MatcapImage);
-         MatcapImage = nullptr;
-      }
+      if (MatcapPinned) { Matcap->unpin(true); MatcapPinned = false; }
+      if (MatcapImage)  { FreeResource(MatcapImage); MatcapImage = nullptr; }
 
       Matcap = nullptr;
       MatcapPath.clear();
@@ -2316,9 +2310,8 @@ Features: Selects the enhancements applied to the SVG lighting algorithm.
 Lookup: LFX
 
 When the @VectorScene.Compliance of the scene is `NONE`, the lighting algorithm is extended with the features
-enabled here.  The default is `ALL`.  Each feature can be disabled independently, for instance to remove shadows
-from content that is lit from a low angle, or to tune the appearance of an effect that was designed for the SVG
-algorithm.  Disabling `SHARPEN` measures slopes with the same kernel as the SVG algorithm.
+enabled here.  The default enables `DETAIL`, `SHARPEN` and `SPECULAR_AA`.  Each feature can be set independently.
+Disabling `SHARPEN` measures slopes with the same kernel as the SVG algorithm.
 
 Both dequantisation modes apply to 8-bit alpha inputs only.  Together they give the smoothest result: the wide pass
 reconstructs shallow slopes whose terraces are up to sixteen pixels long, and `DEQUANTISE` smooths what remains.
@@ -3005,6 +2998,13 @@ determined by Scale in combination with #UnitX and #UnitY.  Refer to #UnitX for 
 
 *********************************************************************************************************************/
 
+static ERR LIGHTINGFX_SET_Scale(extLightingFX *Self, double Value)
+{
+   Self->MapHeight = Value;
+   effect_modified(Self);
+   return ERR::Okay;
+}
+
 /*********************************************************************************************************************
 
 -FIELD-
@@ -3156,9 +3156,8 @@ XMLDef: Returns an SVG element that describes the effect.
 The result is a complete element.  The lighting types use `feDiffuseLighting`, `feSpecularLighting` or
 `xvg:feLighting` and include their light sources.  The `NORMAL` type uses `xvg:feNormalMap` and includes
 the primitive subregion and surface settings.  Settings that SVG cannot express are written as `xvg:`
-attributes when they differ from their defaults.  These include `xvg:features` if #Features is not `ALL`, and
-`xvg:cavity`,
-`xvg:detail` and `xvg:penumbra` for #Cavity, #Detail and #Penumbra, `xvg:normalConvention` and
+attributes when they differ from their defaults.  These include `xvg:features` for #Features,
+`xvg:cavity`, `xvg:detail` and `xvg:penumbra` for #Cavity, #Detail and #Penumbra, `xvg:normalConvention` and
 `xvg:normalStrength` for #NormalConvention and #NormalStrength, `xvg:occlusionChannel` and
 `xvg:occlusionStrength` for #OcclusionChannel and #OcclusionStrength, `xvg:roughnessChannel` for
 #RoughnessChannel, and `xvg:ambient` for #Ambient.  The
@@ -3201,7 +3200,7 @@ static ERR lighting_xml(const extLightingFX &Effect, filter_xml_element &Element
    else if (Effect.UnitXProvided) Element.attribute(prefix + "kernelUnitX", Effect.UnitX);
    else if (Effect.UnitYProvided) Element.attribute(prefix + "kernelUnitY", Effect.UnitY);
 
-   if (Effect.Features != LFX::ALL) {
+   if (Effect.Features != DEFAULT_FEATURES) {
       std::ostringstream features;
       write_lfx_features(features, Effect.Features);
       Element.attribute(prefix + "features", features.str());
@@ -3292,38 +3291,32 @@ static ERR lighting_xml(const extLightingFX &Effect, filter_xml_element &Element
 #include "filter_lighting_enhanced.cpp"
 #include "filter_lighting_def.c"
 
-//********************************************************************************************************************
-// Writable fields that would otherwise be written directly report their changes, so that buffered viewports redraw
-// the filter's clients.
-
-static ERR LIGHTINGFX_SET_Scale(extLightingFX *Self, double Value)
-{
-   Self->MapHeight = Value;
-   effect_modified(Self);
-   return ERR::Okay;
-}
 static const FieldArray clLightingFXFields[] = {
-   { "Colour",    FDF_STRUCT|FDF_RW, nullptr, LIGHTINGFX_SET_Colour, "FRGB" },
-   { "Constant",  FDF_DOUBLE|FDF_RW, nullptr, LIGHTINGFX_SET_Constant },
-   { "Exponent",  FDF_DOUBLE|FDF_RW, nullptr, LIGHTINGFX_SET_Exponent },
-   { "Features",  FDF_VIRTUAL|FDF_INTFLAGS|FDF_RW, LIGHTINGFX_GET_Features, LIGHTINGFX_SET_Features, &clLightingFXLFX },
-   { "Cavity",    FDF_VIRTUAL|FDF_DOUBLE|FDF_RW|FDF_PURE, LIGHTINGFX_GET_Cavity, LIGHTINGFX_SET_Cavity },
-   { "Detail",    FDF_VIRTUAL|FDF_DOUBLE|FDF_RW|FDF_PURE, LIGHTINGFX_GET_Detail, LIGHTINGFX_SET_Detail },
-   { "Penumbra",  FDF_VIRTUAL|FDF_DOUBLE|FDF_RW|FDF_PURE, LIGHTINGFX_GET_Penumbra, LIGHTINGFX_SET_Penumbra },
-   { "Ambient",   FDF_VIRTUAL|FDF_STRUCT|FDF_RW|FDF_PURE, LIGHTINGFX_GET_Ambient, LIGHTINGFX_SET_Ambient, "FRGB" },
-   { "Intensity", FDF_VIRTUAL|FDF_DOUBLE|FDF_RW|FDF_PURE, LIGHTINGFX_GET_Intensity, LIGHTINGFX_SET_Intensity },
-   { "SpecularConstant", FDF_VIRTUAL|FDF_DOUBLE|FDF_RW|FDF_PURE, LIGHTINGFX_GET_SpecularConstant, LIGHTINGFX_SET_SpecularConstant },
-   { "Metalness",  FDF_VIRTUAL|FDF_DOUBLE|FDF_RW|FDF_PURE, LIGHTINGFX_GET_Metalness, LIGHTINGFX_SET_Metalness },
-   { "Fresnel",    FDF_VIRTUAL|FDF_DOUBLE|FDF_RW|FDF_PURE, LIGHTINGFX_GET_Fresnel, LIGHTINGFX_SET_Fresnel },
-   { "Wrap",       FDF_VIRTUAL|FDF_DOUBLE|FDF_RW|FDF_PURE, LIGHTINGFX_GET_Wrap, LIGHTINGFX_SET_Wrap },
-   { "Anisotropy", FDF_VIRTUAL|FDF_DOUBLE|FDF_RW|FDF_PURE, LIGHTINGFX_GET_Anisotropy, LIGHTINGFX_SET_Anisotropy },
-   { "AnisotropyAngle", FDF_VIRTUAL|FDF_DOUBLE|FDF_RW|FDF_PURE, LIGHTINGFX_GET_AnisotropyAngle, LIGHTINGFX_SET_AnisotropyAngle },
-   { "Matcap",     FDF_VIRTUAL|FDF_OBJECT|FDF_RW|FDF_PURE, LIGHTINGFX_GET_Matcap, LIGHTINGFX_SET_Matcap, CLASSID::BITMAP },
-   { "MatcapEffect", FDF_VIRTUAL|FDF_OBJECT|FDF_RW|FDF_PURE, LIGHTINGFX_GET_MatcapEffect, LIGHTINGFX_SET_MatcapEffect, CLASSID::FILTEREFFECT },
-   { "MatcapPath", FDF_VIRTUAL|FDF_CPPSTRING|FDF_RW|FDF_PURE, LIGHTINGFX_GET_MatcapPath, LIGHTINGFX_SET_MatcapPath },
-   { "MatcapMode", FDF_VIRTUAL|FDF_INT|FDF_LOOKUP|FDF_RW|FDF_PURE, LIGHTINGFX_GET_MatcapMode, LIGHTINGFX_SET_MatcapMode, &clLightingFXMTC },
-   { "MatcapRef",  FDF_SYSTEM|FDF_VIRTUAL|FDF_CPPSTRING|FDF_W|FDF_PURE, nullptr, LIGHTINGFX_SET_MatcapRef },
-   { "NormalMap",  FDF_VIRTUAL|FDF_OBJECT|FDF_RW|FDF_PURE, LIGHTINGFX_GET_NormalMap, LIGHTINGFX_SET_NormalMap, CLASSID::FILTEREFFECT },
+   { "Colour",            FDF_STRUCT|FDF_RW, nullptr, LIGHTINGFX_SET_Colour, "FRGB" },
+   { "Constant",          FDF_DOUBLE|FDF_RW, nullptr, LIGHTINGFX_SET_Constant },
+   { "Exponent",          FDF_DOUBLE|FDF_RW, nullptr, LIGHTINGFX_SET_Exponent },
+   { "Scale",             FDF_DOUBLE|FDF_RW, nullptr, LIGHTINGFX_SET_Scale },
+   { "UnitX",             FDF_DOUBLE|FDF_RW, nullptr, LIGHTINGFX_SET_UnitX },
+   { "UnitY",             FDF_DOUBLE|FDF_RW, nullptr, LIGHTINGFX_SET_UnitY },
+   { "Type",              FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, LIGHTINGFX_SET_Type, &clLightingFXLT },
+   { "Features",          FDF_VIRTUAL|FDF_INTFLAGS|FDF_RW, LIGHTINGFX_GET_Features, LIGHTINGFX_SET_Features, &clLightingFXLFX },
+   { "Cavity",            FDF_VIRTUAL|FDF_DOUBLE|FDF_RW|FDF_PURE, LIGHTINGFX_GET_Cavity, LIGHTINGFX_SET_Cavity },
+   { "Detail",            FDF_VIRTUAL|FDF_DOUBLE|FDF_RW|FDF_PURE, LIGHTINGFX_GET_Detail, LIGHTINGFX_SET_Detail },
+   { "Penumbra",          FDF_VIRTUAL|FDF_DOUBLE|FDF_RW|FDF_PURE, LIGHTINGFX_GET_Penumbra, LIGHTINGFX_SET_Penumbra },
+   { "Ambient",           FDF_VIRTUAL|FDF_STRUCT|FDF_RW|FDF_PURE, LIGHTINGFX_GET_Ambient, LIGHTINGFX_SET_Ambient, "FRGB" },
+   { "Intensity",         FDF_VIRTUAL|FDF_DOUBLE|FDF_RW|FDF_PURE, LIGHTINGFX_GET_Intensity, LIGHTINGFX_SET_Intensity },
+   { "SpecularConstant",  FDF_VIRTUAL|FDF_DOUBLE|FDF_RW|FDF_PURE, LIGHTINGFX_GET_SpecularConstant, LIGHTINGFX_SET_SpecularConstant },
+   { "Metalness",         FDF_VIRTUAL|FDF_DOUBLE|FDF_RW|FDF_PURE, LIGHTINGFX_GET_Metalness, LIGHTINGFX_SET_Metalness },
+   { "Fresnel",           FDF_VIRTUAL|FDF_DOUBLE|FDF_RW|FDF_PURE, LIGHTINGFX_GET_Fresnel, LIGHTINGFX_SET_Fresnel },
+   { "Wrap",              FDF_VIRTUAL|FDF_DOUBLE|FDF_RW|FDF_PURE, LIGHTINGFX_GET_Wrap, LIGHTINGFX_SET_Wrap },
+   { "Anisotropy",        FDF_VIRTUAL|FDF_DOUBLE|FDF_RW|FDF_PURE, LIGHTINGFX_GET_Anisotropy, LIGHTINGFX_SET_Anisotropy },
+   { "AnisotropyAngle",   FDF_VIRTUAL|FDF_DOUBLE|FDF_RW|FDF_PURE, LIGHTINGFX_GET_AnisotropyAngle, LIGHTINGFX_SET_AnisotropyAngle },
+   { "Matcap",            FDF_VIRTUAL|FDF_OBJECT|FDF_RW|FDF_PURE, LIGHTINGFX_GET_Matcap, LIGHTINGFX_SET_Matcap, CLASSID::BITMAP },
+   { "MatcapEffect",      FDF_VIRTUAL|FDF_OBJECT|FDF_RW|FDF_PURE, LIGHTINGFX_GET_MatcapEffect, LIGHTINGFX_SET_MatcapEffect, CLASSID::FILTEREFFECT },
+   { "MatcapPath",        FDF_VIRTUAL|FDF_CPPSTRING|FDF_RW|FDF_PURE, LIGHTINGFX_GET_MatcapPath, LIGHTINGFX_SET_MatcapPath },
+   { "MatcapMode",        FDF_VIRTUAL|FDF_INT|FDF_LOOKUP|FDF_RW|FDF_PURE, LIGHTINGFX_GET_MatcapMode, LIGHTINGFX_SET_MatcapMode, &clLightingFXMTC },
+   { "MatcapRef",         FDF_SYSTEM|FDF_VIRTUAL|FDF_CPPSTRING|FDF_W|FDF_PURE, nullptr, LIGHTINGFX_SET_MatcapRef },
+   { "NormalMap",         FDF_VIRTUAL|FDF_OBJECT|FDF_RW|FDF_PURE, LIGHTINGFX_GET_NormalMap, LIGHTINGFX_SET_NormalMap, CLASSID::FILTEREFFECT },
    { "NormalConvention",  FDF_VIRTUAL|FDF_INT|FDF_LOOKUP|FDF_RW|FDF_PURE, LIGHTINGFX_GET_NormalConvention, LIGHTINGFX_SET_NormalConvention, &clLightingFXNMC },
    { "NormalStrength",    FDF_VIRTUAL|FDF_DOUBLE|FDF_RW|FDF_PURE, LIGHTINGFX_GET_NormalStrength, LIGHTINGFX_SET_NormalStrength },
    { "OcclusionChannel",  FDF_VIRTUAL|FDF_INT|FDF_LOOKUP|FDF_RW|FDF_PURE, LIGHTINGFX_GET_OcclusionChannel, LIGHTINGFX_SET_OcclusionChannel, &clLightingFXMCH },
@@ -3331,11 +3324,7 @@ static const FieldArray clLightingFXFields[] = {
    { "OcclusionStrength", FDF_VIRTUAL|FDF_DOUBLE|FDF_RW|FDF_PURE, LIGHTINGFX_GET_OcclusionStrength, LIGHTINGFX_SET_OcclusionStrength },
    { "RoughnessChannel",  FDF_VIRTUAL|FDF_INT|FDF_LOOKUP|FDF_RW|FDF_PURE, LIGHTINGFX_GET_RoughnessChannel, LIGHTINGFX_SET_RoughnessChannel, &clLightingFXMCH },
    { "RoughnessMap",      FDF_VIRTUAL|FDF_OBJECT|FDF_RW|FDF_PURE, LIGHTINGFX_GET_RoughnessMap, LIGHTINGFX_SET_RoughnessMap, CLASSID::FILTEREFFECT },
-   { "Scale",      FDF_DOUBLE|FDF_RW, nullptr, LIGHTINGFX_SET_Scale },
-   { "UnitX",      FDF_DOUBLE|FDF_RW, nullptr, LIGHTINGFX_SET_UnitX },
-   { "UnitY",      FDF_DOUBLE|FDF_RW, nullptr, LIGHTINGFX_SET_UnitY },
-   { "Type",       FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, LIGHTINGFX_SET_Type, &clLightingFXLT },
-   { "XMLDef",     FDF_VIRTUAL|FDF_CPPSTRING|FDF_STORE|FDF_R|FDF_PURE, FILTEREFFECT_GET_XMLDef },
+   { "XMLDef",            FDF_VIRTUAL|FDF_CPPSTRING|FDF_STORE|FDF_R|FDF_PURE, FILTEREFFECT_GET_XMLDef },
    END_FIELD
 };
 
