@@ -428,7 +428,7 @@ setAction('Write', {
 -- produced so struct documentation does not contain dangling lookup attributes.
 
 function collectStructureTypeReferences(References:table, IncludeAll:bool)
-   References ?! return
+   if not References then return end
 
    for struct in values(glStructures) do
       if struct.restrict?? then
@@ -446,21 +446,12 @@ end
 ----------------------------------------------------------------------------------------------------------------------
 
 global function saveDocuments()
-   -- Save module functions and structures, if any.  A module without functions, such as Filters, still needs a
-   -- module document when it defines public structures.
+   -- Save module documentation when the module exports functions or explicitly opts in via module({ ..., doc=true }).
 
    outPath = glDocPath ?? 'sdk:docs/xml/modules/'
    if not outPath.endsWith('/') then outPath ..= '/' end
 
-   local public_structs = false
-   for struct in values(glStructures) do
-      if not struct.restrict?? then
-         public_structs = true
-         break
-      end
-   end
-
-   if glFunctions?? or public_structs then
+   if glFunctions?? or glModule.doc then
       collectStructureTypeReferences(glReferences, true)
       out = docModuleHeader()
       for _, func in ipairs(glFunctions) do
