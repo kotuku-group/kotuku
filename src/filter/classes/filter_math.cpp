@@ -10,8 +10,9 @@ constant fallbacks #ValueA, #ValueB, and #ValueC).  Operands may be scalar field
 
 Operand A is read from the ordinary `Input` binding, operand B from `Mix` and operand C from #Third.  Setting a
 binding to `NONE` selects the matching constant, so a MathFX with `SourceType` of `NONE` acts as a generator.
-Unary operators read A only, and binary operators read A and B.  Bindings that the #Operator does not read are
-ignored, including when they are unset or refer to a removed effect.
+Unary operators read A only, and binary operators read A and B.  `POSITION` reads no operands, so its default
+subregion is the filter region.  Bindings that the #Operator does not read are ignored, including when they are unset
+or refer to a removed effect.
 
 <header>Operators</header>
 
@@ -35,6 +36,9 @@ All angles are in radians.  Arithmetic uses double precision.
 <type name="VEC_X, VEC_Y">The X or Y component of the vector A.</type>
 <type name="LENGTH, DOT">The length of the vector A, and the dot product of the vectors A and B.</type>
 <type name="NORMALISE">The unit vector in the direction of A.</type>
+<type name="POSITION">The position of each pixel centre as a 2D vector, normalised to the primitive subregion so that
+(0, 0) is its top-left corner and (1, 1) its bottom-right corner.  The position is measured in the client's user
+space, so it follows the client's transform.  No operands are read.</type>
 </types>
 
 <header>Reading operands</header>
@@ -51,12 +55,13 @@ In `IMAGE` mode, componentwise operators evaluate colour channels in the effect'
 clamped until the result is stored.  `RGBA8` inputs are read as straight-alpha colour, `SCALAR_F32` as `(s, s, s, s)`
 and `VECTOR_F32` as `(x, y, 0, 1)`.  Constants of one, two, three and four values are read as `(v, v, v, v)`,
 `(x, y, 0, 1)`, `(r, g, b, 1)` and `(r, g, b, a)` respectively.  #AlphaMode controls the output alpha.  `PACK` and
-`NORMALISE` write `(x, y, 0)`, and the scalar vector operators write their result to all three colour channels.
+`NORMALISE` and `POSITION` write `(x, y, 0)`, and the scalar vector operators write their result to all three colour
+channels.
 
 <header>Output and domain errors</header>
 
-`SCALAR` and `VECTOR` results are stored as signed, unclamped 32-bit floats.  `PACK` and `NORMALISE` produce vectors
-and fail with `ERR::InvalidValue` in `SCALAR` mode.  An invalid domain (for instance `DIVIDE` by zero, `LOG` of a
+`SCALAR` and `VECTOR` results are stored as signed, unclamped 32-bit floats.  `PACK`, `NORMALISE` and `POSITION`
+produce vectors and fail with `ERR::InvalidValue` in `SCALAR` mode.  An invalid domain (for instance `DIVIDE` by zero, `LOG` of a
 non-positive value, `CLAMP` with B greater than C, or `NORMALISE` of a zero vector) or a result that is not finite
 within the output format is handled by #DomainPolicy.  Only pixels within the primitive subregion are evaluated.
 
@@ -67,6 +72,9 @@ within the output format is handled by #DomainPolicy.  Only pixels within the pr
 static int math_operator_arity(MTH Operator)
 {
    switch (Operator) {
+      case MTH::POSITION:
+         return 0;
+
       case MTH::SQRT:
       case MTH::EXP:
       case MTH::LOG:
@@ -185,10 +193,10 @@ static constexpr std::string_view glMathOperatorNames[] = {
    "add", "subtract", "multiply", "divide", "modulo", "min", "max", "pow", "hypot", "sqrt", "exp", "log", "negate",
    "abs", "sign", "floor", "ceil", "round", "fract", "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "less",
    "lessEqual", "greater", "greaterEqual", "equal", "notEqual", "lerp", "clamp", "smoothstep", "select", "pack",
-   "vecX", "vecY", "length", "dot", "normalise"
+   "vecX", "vecY", "length", "dot", "normalise", "position"
 };
 
-static_assert(std::size(glMathOperatorNames) IS size_t(MTH::NORMALISE) + 1);
+static_assert(std::size(glMathOperatorNames) IS size_t(MTH::POSITION) + 1);
 
 //********************************************************************************************************************
 // How an operand is read for the current operator and output mode.  See the -CLASS- documentation for the rules.
@@ -202,13 +210,14 @@ enum class math_read {
 
 // Operators are grouped by how they consume and produce vectors.
 
-enum class math_kind { COMPONENTWISE, PACK, STRUCTURAL, NORMALISE };
+enum class math_kind { COMPONENTWISE, PACK, STRUCTURAL, NORMALISE, POSITION };
 
 static math_kind math_operator_kind(MTH Operator)
 {
    switch (Operator) {
       case MTH::PACK:      return math_kind::PACK;
       case MTH::NORMALISE: return math_kind::NORMALISE;
+      case MTH::POSITION:  return math_kind::POSITION;
       case MTH::VEC_X:
       case MTH::VEC_Y:
       case MTH::LENGTH:
@@ -423,6 +432,8 @@ struct math_evaluator {
    int Arity;
    int Lanes; // Componentwise lanes
    std::array<math_operand, 3> Operands;
+   // POSITION: normalised position = (PositionX . (sx, sy, 1), PositionY . (sx, sy, 1)) for scene pixel centre (sx, sy)
+   std::array<double, 3> PositionX = {}, PositionY = {};
 
    bool valid(double Value) const {
       if (Mode IS FOM::IMAGE) return std::isfinite(Value);
@@ -430,9 +441,9 @@ struct math_evaluator {
    }
 
    bool evaluate(int SX, int SY, std::array<double, 4> &Out, double &Alpha) const {
-      std::array<double, 4> a, b = {}, c = {};
-      double alpha_a, alpha_ignored;
-      Operands[0].read(Read, SX, SY, a, alpha_a);
+      std::array<double, 4> a = {}, b = {}, c = {};
+      double alpha_a = 1.0, alpha_ignored;
+      if (Arity >= 1) Operands[0].read(Read, SX, SY, a, alpha_a);
       if (Arity >= 2) Operands[1].read(Read, SX, SY, b, alpha_ignored);
       if (Arity >= 3) Operands[2].read(Read, SX, SY, c, alpha_ignored);
 
@@ -485,6 +496,20 @@ struct math_evaluator {
             return ok;
          }
 
+         case math_kind::POSITION: {
+            const double sx = double(SX) + 0.5, sy = double(SY) + 0.5;
+            Out = { (PositionX[0] * sx) + (PositionX[1] * sy) + PositionX[2],
+               (PositionY[0] * sx) + (PositionY[1] * sy) + PositionY[2], 0.0, 0.0 };
+            for (int lane = 0; lane < 2; lane++) {
+               if (not valid(Out[lane])) {
+                  Out[lane] = 0.0;
+                  ok = false;
+               }
+            }
+            Alpha = 1.0;
+            return ok;
+         }
+
          case math_kind::STRUCTURAL: {
             double v;
             switch (Operator) {
@@ -523,7 +548,8 @@ static ERR MATHFX_Draw(extMathFX *Self, struct acDraw *Args)
    const auto &render = *Self->Filter->Render;
 
    const auto kind = math_operator_kind(Self->Operator);
-   if ((Self->OutputMode IS FOM::SCALAR) and ((kind IS math_kind::PACK) or (kind IS math_kind::NORMALISE))) {
+   if ((Self->OutputMode IS FOM::SCALAR) and
+       ((kind IS math_kind::PACK) or (kind IS math_kind::NORMALISE) or (kind IS math_kind::POSITION))) {
       log.warning("#%d: Operator '%s' produces a vector and cannot be used in SCALAR mode.", Self->UID,
          glMathOperatorNames[int(Self->Operator)].data());
       return ERR::InvalidValue;
@@ -593,6 +619,19 @@ static ERR MATHFX_Draw(extMathFX *Self, struct acDraw *Args)
          break;
       case math_kind::PACK: eval.Read = math_read::SCALAR; break;
       default:              eval.Read = math_read::EMBED; break;
+   }
+
+   if (kind IS math_kind::POSITION) {
+      // Scene pixel centre -> local bitmap coordinates -> client user coordinates -> normalised to the subregion.
+
+      const auto &sub = step->Subregion;
+      const auto &inv = render.Inverse;
+      const double width = sub.width(), height = sub.height();
+      const double ox = render.VectorClip.left, oy = render.VectorClip.top;
+      eval.PositionX = { inv.sx / width, inv.shx / width,
+         ((inv.tx - (inv.sx * ox) - (inv.shx * oy)) - sub.left) / width };
+      eval.PositionY = { inv.shy / height, inv.sy / height,
+         ((inv.ty - (inv.shy * ox) - (inv.sy * oy)) - sub.top) / height };
    }
 
    switch (Self->OutputMode) {
@@ -808,7 +847,7 @@ Defaults to `ADD`.
 
 static ERR MATHFX_SET_Operator(extMathFX *Self, MTH Value)
 {
-   if ((int(Value) < int(MTH::ADD)) or (int(Value) > int(MTH::NORMALISE))) return ERR::OutOfRange;
+   if ((int(Value) < int(MTH::ADD)) or (int(Value) > int(MTH::POSITION))) return ERR::OutOfRange;
    if (Self->Operator != Value) {
       const bool arity_changed = math_operator_arity(Self->Operator) != math_operator_arity(Value);
       Self->Operator = Value;

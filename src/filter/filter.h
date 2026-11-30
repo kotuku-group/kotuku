@@ -10,7 +10,7 @@
 extern OBJECTPTR clVectorFilter, clFilterEffect, clImageFX, clSourceFX, clBlurFX, clColourFX, clCompositeFX;
 extern OBJECTPTR clConvolveFX, clFloodFX, clMergeFX, clMorphologyFX, clOffsetFX, clTileFX, clTurbulenceFX;
 extern OBJECTPTR clRemapFX, clLightingFX, clDisplacementFX, clWaveFunctionFX, clCellularFX, clPavingFX;
-extern OBJECTPTR clGradientMapFX, clMathFX;
+extern OBJECTPTR clGradientMapFX, clMathFX, clLookupFX;
 
 extern ERR init_blurfx(void);
 extern ERR init_cellularfx(void);
@@ -24,6 +24,7 @@ extern ERR init_floodfx(void);
 extern ERR init_gradientmapfx(void);
 extern ERR init_imagefx(void);
 extern ERR init_lightingfx(void);
+extern ERR init_lookupfx(void);
 extern ERR init_mathfx(void);
 extern ERR init_mergefx(void);
 extern ERR init_morphfx(void);
@@ -36,7 +37,7 @@ extern ERR init_turbulencefx(void);
 extern ERR init_wavefunctionfx(void);
 
 #ifdef UNIT_TESTS
-extern void vector_filter_unit_tests(std::string_view, int &, int &);
+extern void filter_unit_tests(std::string_view, int &, int &);
 #endif
 
 //********************************************************************************************************************
@@ -145,6 +146,9 @@ struct filter_input_contract {
    bool ValidateProducerFormat = false; // Check the producer format before assigning a reference.
    // Any output pixel can read any pixel of the producer's subregion, which is then always processed in full.
    bool WholeProducer = false;
+   // The Fallback may be non-finite, so that the consumer can tell invalid samples from valid ones.  Requires
+   // NEAREST interpolation, which returns the Fallback unaltered rather than blending it with valid taps.
+   bool InvalidFallback = false;
 };
 
 //********************************************************************************************************************

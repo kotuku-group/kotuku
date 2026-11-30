@@ -1,0 +1,546 @@
+   include 'vector', 'filter'
+   module display as mGfx
+   module vector as mVec
+
+-- LookupFX: field defaults and validation, map bindings, identity under client transforms, affine lookups, coordinate
+-- modes, scalar, vector and RGBA8 maps, invalid map samples, default subregions, a polar remap, XMLDef/EffectXML,
+-- bounded processing, shared filters, TileFX and flip references, rotated edge modes, and the C++ unit tests.
+
+SIZE <const> = 16
+
+-- A 16x16 scene of five coloured blocks inside a filtered group.  Transform applies to the group.
+
+function makeScene(Transform:str, ColourSpace:num):<obj, obj>
+   local scene = obj.new('VectorScene', { pageWidth=SIZE, pageHeight=SIZE, compliance=VSC_NONE })
+   local root = scene.new('VectorViewport', { width=SIZE, height=SIZE, colourSpace=VCS_SRGB })
+   local filter = scene.new('VectorFilter', {
+      units=VUNIT_USERSPACE, primitiveUnits=VUNIT_USERSPACE, x=0, y=0, width=SIZE, height=SIZE,
+      colourSpace=ColourSpace ?? VCS_SRGB
+   })
+   check scene.mtAddDef('f', filter)
+   local group = root.new('VectorGroup', { filter='url(#f)' })
+   if Transform then
+      local _, matrix = check group.mtNewMatrix(false)
+      check mVec.ParseTransform(matrix, Transform)
+   end
+   group.new('VectorRectangle', { x=0, y=0, width=8, height=8, fill='#ff0000' })
+   group.new('VectorRectangle', { x=8, y=0, width=8, height=8, fill='#00ff00' })
+   group.new('VectorRectangle', { x=0, y=8, width=8, height=8, fill='#0000ff' })
+   group.new('VectorRectangle', { x=8, y=8, width=8, height=4, fill='#ffff00' })
+   group.new('VectorRectangle', { x=8, y=12, width=8, height=4, fill='#808080' })
+   return scene, filter
+end
+
+function drawScene(Scene:obj):obj
+   local bitmap = obj.new('Bitmap', { width=Scene.pageWidth, height=Scene.pageHeight, bitsPerPixel=32,
+      flags=BMF_ALPHA_CHANNEL, bkgd='0,0,0,0', blendMode=BLM_NONE })
+   check bitmap.acClear()
+   Scene.bitmap = bitmap
+   check Scene.acDraw()
+   Scene.bitmap = nil
+   return bitmap
+end
+
+-- Every pixel of a render as 'r,g,b,a', indexed by y * SIZE + x.  ReadRGBPixel() reuses its result, so each pixel
+-- is converted before the next read.
+
+function render(Scene:obj):table
+   local bitmap <close> = drawScene(Scene)
+   local pixels = {}
+   for y in {0 to SIZE} do
+      for x in {0 to SIZE} do
+         local p = mGfx.ReadRGBPixel(bitmap, x, y)
+         pixels[y * SIZE + x] = f'{p.red},{p.green},{p.blue},{p.alpha}'
+      end
+   end
+   return pixels
+end
+
+function at(Pixels:table, X:num, Y:num):str
+   return Pixels[Y * SIZE + X]
+end
+
+-- Renders the scene through a LookupFX with Fields.  Maps(Filter) can add producers and returns a table of map
+-- fields to assign, e.g. { xMap=producer }.
+
+function lookup(Fields:table, Transform:str, Maps:func, ColourSpace:num):table
+   local scene <close>, filter = makeScene(Transform, ColourSpace)
+   local maps = Maps ? Maps(filter) : {}
+   local fx = filter.new('LookupFX', Fields)
+   for name, producer in pairs(maps) do fx[name] = producer end
+   return render(scene)
+end
+
+function reference(Transform:str):table
+   local scene <close>, filter = makeScene(Transform)
+   filter.new('OffsetFX', { sourceType=VSF_GRAPHIC })
+   return render(scene)
+end
+
+-- True if the centre of page pixel Index lies inside the 16x16 region after rotate(30 8 8).
+
+function insideRotated(Index:num):bool
+   local dx, dy = (Index % SIZE) + 0.5 - 8, math.floor(Index / SIZE) + 0.5 - 8
+   local a = math.rad(-30)
+   local ux = 8 + dx * math.cos(a) - dy * math.sin(a)
+   local uy = 8 + dx * math.sin(a) + dy * math.cos(a)
+   return (ux >= 0) and (ux < SIZE) and (uy >= 0) and (uy < SIZE)
+end
+
+function expectError(Fn:func, ExpectedErr:num, Label:str)
+   local err = ERR_Okay
+   try
+      Fn()
+   except e
+      err = e.code
+   end
+   assert(err is ExpectedErr, f'{Label}: expected error {ExpectedErr}, got {err}')
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Test function DefaultsAndValidation()
+   local scene <close>, filter = makeScene()
+   local fx = filter.new('LookupFX', {})
+
+   assert((fx.scaleX is 1) and (fx.scaleY is 1) and (fx.offsetX is 0) and (fx.offsetY is 0),
+      'Scale must default to 1 and offset to 0')
+   assert(fx.coordinateMode is LCM_NORMALISED, f'Default coordinateMode must be NORMALISED, got {fx.coordinateMode}')
+   assert((fx.xChannel is MCH_RED) and (fx.yChannel is MCH_GREEN), 'Channels must default to RED and GREEN')
+   assert(fx.edgeMode is FEM_TRANSPARENT, f'Default edgeMode must be TRANSPARENT, got {fx.edgeMode}')
+   assert(fx.resampleMethod is VSM_BILINEAR, f'Default resampleMethod must be BILINEAR, got {fx.resampleMethod}')
+   assert((fx.xMap is nil) and (fx.yMap is nil) and (fx.coordinates is nil), 'Maps must default to nil')
+   assert(fx.xmlDef is 'xvg:feLookup', f'Default XMLDef mismatch: {fx.xmlDef}')
+
+   expectError(function() fx.scaleX = 1 / 0 end, ERR_InvalidValue, 'Infinite scaleX')
+   expectError(function() fx.scaleY = 0 / 0 end, ERR_InvalidValue, 'NaN scaleY')
+   expectError(function() fx.offsetX = -1 / 0 end, ERR_InvalidValue, 'Infinite offsetX')
+   expectError(function() fx.offsetY = 0 / 0 end, ERR_InvalidValue, 'NaN offsetY')
+   expectError(function() fx.coordinateMode = 5 end, ERR_OutOfRange, 'Invalid coordinateMode')
+   expectError(function() fx.xChannel = -1 end, ERR_OutOfRange, 'Invalid xChannel')
+   expectError(function() fx.yChannel = 9 end, ERR_OutOfRange, 'Invalid yChannel')
+   expectError(function() fx.edgeMode = 9 end, ERR_OutOfRange, 'Invalid edgeMode')
+   expectError(function() fx.resampleMethod = VSM_BICUBIC end, ERR_NoSupport, 'Bicubic resampling')
+   assert((fx.scaleX is 1) and (fx.offsetY is 0) and (fx.edgeMode is FEM_TRANSPARENT),
+      'Rejected values must not change the fields')
+
+   fx.{ scaleX=0, scaleY=-2.5, offsetX=0.75, offsetY=-1, coordinateMode=LCM_PRIMITIVE, xChannel=MCH_LUMINANCE,
+      yChannel=MCH_ALPHA, edgeMode=FEM_MIRROR, resampleMethod=VSM_NEIGHBOUR }
+   assert((fx.scaleX is 0) and (fx.scaleY is -2.5) and (fx.offsetX is 0.75) and (fx.offsetY is -1),
+      'Zero, negative and fractional values must be accepted')
+   assert((fx.coordinateMode is LCM_PRIMITIVE) and (fx.xChannel is MCH_LUMINANCE) and (fx.yChannel is MCH_ALPHA) and
+      (fx.edgeMode is FEM_MIRROR) and (fx.resampleMethod is VSM_NEIGHBOUR), 'Valid enum writes must read back')
+   fx.resampleMethod = VSM_AUTO
+   assert(fx.resampleMethod is VSM_AUTO, 'AUTO resampling must be accepted')
+end
+
+-- Coordinates cannot be bound with XMap or YMap (D6), a nil assignment clears a map, and freeing a producer clears
+-- the binding.
+
+@Test function MapBindings()
+   local scene <close>, filter = makeScene()
+   local a = filter.new('MathFX', { sourceType=VSF_NONE, valueA={ 0.5 } })
+   local b = filter.new('MathFX', { sourceType=VSF_NONE, valueA={ 0.5, 0.5 }, operator=MTH_PACK,
+      outputMode=FOM_VECTOR })
+   local fx = filter.new('LookupFX', { sourceType=VSF_GRAPHIC })
+
+   fx.xMap = a
+   assert(fx.xMap.id is a.id, 'xMap must return the bound producer')
+   expectError(function() fx.coordinates = b end, ERR_InvalidState, 'coordinates while xMap is bound')
+   assert(fx.coordinates is nil, 'A refused coordinates binding must not be kept')
+   fx.xMap = nil
+   assert(fx.xMap is nil, 'A nil assignment must clear xMap')
+
+   fx.coordinates = b
+   assert(fx.coordinates.id is b.id, 'coordinates must return the bound producer')
+   expectError(function() fx.xMap = a end, ERR_InvalidState, 'xMap while coordinates is bound')
+   expectError(function() fx.yMap = a end, ERR_InvalidState, 'yMap while coordinates is bound')
+   fx.coordinates = nil
+
+   fx.yMap = a
+   assert(fx.yMap.id is a.id, 'yMap must return the bound producer')
+   a.free()
+   assert(fx.yMap is nil, 'Freeing a producer must clear the binding')
+end
+
+-- Without maps, every edge mode and resample method returns the input exactly under any client transform.  Under
+-- rotation, edge modes other than TRANSPARENT fill the corners of the region's bounding box with repeated or clamped
+-- content, so only centres inside the region are compared there.
+
+@Test function IdentityUnderClientTransforms()
+   local transforms = array<str> { '', 'rotate(30 8 8)', 'scale(-1 1) translate(-16 0)',
+      'translate(0.5 0.25) scale(0.9)' }
+   for t in values(transforms) do
+      local transform = (t != '') ? t : nil
+      local ref = reference(transform)
+      for method in values(array<int> { VSM_BILINEAR, VSM_NEIGHBOUR }) do
+         for edge in values(array<int> { FEM_TRANSPARENT, FEM_CLAMP, FEM_REPEAT, FEM_MIRROR }) do
+            local out = lookup({ sourceType=VSF_GRAPHIC, resampleMethod=method, edgeMode=edge }, transform)
+            local extending = edge != FEM_TRANSPARENT
+            local diffs = 0
+            for i in {0 to SIZE * SIZE} do
+               if extending and (t is 'rotate(30 8 8)') and (not insideRotated(i)) then continue end
+               if out[i] != ref[i] then diffs++ end
+            end
+            assert(diffs is 0, f'Identity "{t}" method {method} edge {edge}: {diffs} pixels differ')
+         end
+      end
+   end
+end
+
+@Test function AffineLookups()
+   local ref = reference()
+
+   local flip = lookup({ sourceType=VSF_GRAPHIC, scaleX=-1, offsetX=1 })
+   for y in {0 to SIZE} do
+      for x in {0 to SIZE} do
+         assert(at(flip, x, y) is at(ref, SIZE - 1 - x, y), f'Flip at {x},{y}')
+      end
+   end
+
+   -- A zero scale picks one colour: 0.75, 0.9 is in the grey block.
+   local pick = lookup({ sourceType=VSF_GRAPHIC, scaleX=0, scaleY=0, offsetX=0.75, offsetY=0.9 })
+   for i in {0 to SIZE * SIZE} do
+      assert(pick[i] is '128,128,128,255', f'Colour picker at {i}: {pick[i]}')
+   end
+
+   local repeated = lookup({ sourceType=VSF_GRAPHIC, scaleX=2, scaleY=2, edgeMode=FEM_REPEAT,
+      resampleMethod=VSM_NEIGHBOUR })
+   for y in {0 to SIZE} do
+      for x in {0 to SIZE} do
+         assert(at(repeated, x, y) is at(ref, (2 * x) % SIZE, (2 * y) % SIZE), f'Repeat at {x},{y}')
+      end
+   end
+
+   local mirrored = lookup({ sourceType=VSF_GRAPHIC, scaleX=2, edgeMode=FEM_MIRROR, resampleMethod=VSM_NEIGHBOUR })
+   for x in {0 to SIZE} do
+      local sx = 2 * x
+      if sx >= SIZE then sx = 2 * SIZE - 1 - sx end
+      assert(at(mirrored, x, 4) is at(ref, sx, 4), f'Mirror at column {x}')
+   end
+
+   -- Without a wrapping edge, coordinates beyond the region are empty.
+   local beyond = lookup({ sourceType=VSF_GRAPHIC, scaleX=2, resampleMethod=VSM_NEIGHBOUR })
+   assert(at(beyond, 3, 4) is at(ref, 6, 4), 'Scaled lookup inside the region')
+   assert(at(beyond, 12, 4) is '0,0,0,0', 'Scaled lookup beyond the region must be transparent')
+end
+
+@Test function PrimitiveCoordinates()
+   local ref = reference()
+   local user = lookup({ sourceType=VSF_GRAPHIC, coordinateMode=LCM_PRIMITIVE, offsetX=8, offsetY=-4 })
+   assert(at(user, 2, 6) is at(ref, 10, 2), f'User-space offset: {at(user, 2, 6)}')
+   assert(at(user, 10, 6) is '0,0,0,0', 'User-space offset beyond the region must be transparent')
+
+   -- In bounding-box units, 0.5 is half the client's width.
+   local scene <close> = obj.new('VectorScene', { pageWidth=SIZE, pageHeight=SIZE, compliance=VSC_NONE })
+   local root = scene.new('VectorViewport', { width=SIZE, height=SIZE, colourSpace=VCS_SRGB })
+   local filter = scene.new('VectorFilter', { units=VUNIT_USERSPACE, primitiveUnits=VUNIT_BOUNDING_BOX,
+      x=0, y=0, width=SIZE, height=SIZE, colourSpace=VCS_SRGB })
+   check scene.mtAddDef('f', filter)
+   filter.new('LookupFX', { sourceType=VSF_GRAPHIC, coordinateMode=LCM_PRIMITIVE, offsetX=0.25 })
+   local group = root.new('VectorGroup', { filter='url(#f)' })
+   group.new('VectorRectangle', { x=4, y=0, width=4, height=16, fill='#ff0000' })
+   group.new('VectorRectangle', { x=8, y=0, width=4, height=16, fill='#00ff00' })
+   local p = render(scene)
+   assert(at(p, 6, 2) is '0,255,0,255', f'A quarter of the 8-unit box is 2 units: {at(p, 6, 2)}')
+   assert(at(p, 5, 2) is '255,0,0,255', f'Column 5 reads column 7: {at(p, 5, 2)}')
+end
+
+-- Scalar maps from MathFX supply single axes, and a PACK vector map supplies both.
+
+@Test function NumericalMaps()
+   local ref = reference()
+   local x_map = lookup({ sourceType=VSF_GRAPHIC, resampleMethod=VSM_NEIGHBOUR }, nil, function(Filter)
+      return { xMap=Filter.new('MathFX', { sourceType=VSF_NONE, valueA={ 4.5 / SIZE }, valueB={ 0 } }) }
+   end)
+   for y in {0 to SIZE} do
+      assert(at(x_map, 13, y) is at(ref, 4, y), f'xMap keeps the identity Y coordinate at row {y}')
+   end
+
+   local y_map = lookup({ sourceType=VSF_GRAPHIC, resampleMethod=VSM_NEIGHBOUR }, nil, function(Filter)
+      return { yMap=Filter.new('MathFX', { sourceType=VSF_NONE, valueA={ 13.5 / SIZE }, valueB={ 0 } }) }
+   end)
+   assert((at(y_map, 2, 0) is at(ref, 2, 13)) and (at(y_map, 12, 5) is at(ref, 12, 13)), 'yMap lookup')
+
+   local packed = lookup({ sourceType=VSF_GRAPHIC }, nil, function(Filter)
+      return { coordinates=Filter.new('MathFX', { sourceType=VSF_NONE, operator=MTH_PACK,
+         valueA={ 12.5 / SIZE }, valueB={ 13.5 / SIZE }, outputMode=FOM_VECTOR }) }
+   end)
+   assert((at(packed, 0, 0) is at(ref, 12, 13)) and (at(packed, 15, 15) is at(ref, 12, 13)), 'Coordinates lookup')
+
+   -- POSITION bound to Coordinates is an exact identity.
+   local position = lookup({ sourceType=VSF_GRAPHIC }, nil, function(Filter)
+      return { coordinates=Filter.new('MathFX', { operator=MTH_POSITION, outputMode=FOM_VECTOR }) }
+   end)
+   for i in {0 to SIZE * SIZE} do assert(position[i] is ref[i], f'POSITION identity at {i}') end
+end
+
+-- RGBA8 maps supply the selected channels as stored (D4): a blue byte of 135 is 135/255 of the region in both sRGB
+-- and linearRGB filters.  Decoding it from sRGB would give 0.245, which selects a different block.
+
+@Test function RGBA8MapChannels()
+   for cs in values(array<int> { VCS_SRGB, VCS_LINEAR_RGB }) do
+      local p = lookup({ sourceType=VSF_GRAPHIC, xChannel=MCH_BLUE, yChannel=MCH_BLUE, resampleMethod=VSM_NEIGHBOUR },
+         nil, function(Filter)
+            return { coordinates=Filter.new('FloodFX', { colour='0,0,0.53125,1' }) }
+         end, cs)
+      assert(at(p, 0, 0) is '255,255,0,255', f'Blue channel map in colour space {cs}: {at(p, 0, 0)}')
+   end
+
+   -- A green flood has a red channel of 0 and a luminance above 0.5.
+   local green = function(Filter) return { xMap=Filter.new('FloodFX', { colour='0,1,0,1' }) } end
+   local red = lookup({ sourceType=VSF_GRAPHIC, resampleMethod=VSM_NEIGHBOUR }, nil, green)
+   assert(at(red, 12, 3) is '255,0,0,255', f'The default RED channel reads 0: {at(red, 12, 3)}')
+   local luma = lookup({ sourceType=VSF_GRAPHIC, xChannel=MCH_LUMINANCE, resampleMethod=VSM_NEIGHBOUR }, nil, green)
+   assert(at(luma, 3, 3) is '0,255,0,255', f'LUMINANCE reads the green weight: {at(luma, 3, 3)}')
+
+   -- The default channels read X from red and Y from green.
+   local st = lookup({ sourceType=VSF_GRAPHIC, resampleMethod=VSM_NEIGHBOUR }, nil, function(Filter)
+      return { coordinates=Filter.new('FloodFX', { colour='0.78125,0.03125,0,1' }) }
+   end)
+   assert(at(st, 0, 15) is '0,255,0,255', f'ST map with red X and green Y: {at(st, 0, 15)}')
+end
+
+-- Map pixels outside the map's subregion are invalid and leave the output empty (D8), and the output subregion
+-- follows the maps rather than the input (D9).
+
+@Test function MapSubregions()
+   local ref = reference()
+   local p = lookup({ sourceType=VSF_GRAPHIC }, nil, function(Filter)
+      return { xMap=Filter.new('MathFX', { sourceType=VSF_NONE, valueA={ 8.5 / SIZE }, valueB={ 0 },
+         x=0, y=0, width=8, height=SIZE }) }
+   end)
+   assert(at(p, 3, 3) is at(ref, 8, 3), 'Lookup inside the map subregion')
+   assert((at(p, 12, 3) is '0,0,0,0') and (at(p, 12, 12) is '0,0,0,0'), 'Lookups outside the map subregion')
+
+   -- An input confined to the left half still fills the full region when repeated.
+   local scene <close>, filter = makeScene()
+   local tile = filter.new('FloodFX', { colour='1,0,0,1', x=0, y=0, width=8, height=SIZE })
+   filter.new('LookupFX', { input=tile, scaleX=2, edgeMode=FEM_REPEAT })
+   local q = render(scene)
+   assert(at(q, 12, 6) is '255,0,0,255', f'The default subregion must not follow the input: {at(q, 12, 6)}')
+end
+
+-- A polar remap built with MathFX matches an analytic nearest-neighbour calculation at every pixel.
+
+@Test function PolarRemap()
+   local ref = reference()
+   local out = lookup({ sourceType=VSF_GRAPHIC, resampleMethod=VSM_NEIGHBOUR, scaleX=1 / (2 * math.pi), offsetX=0.5,
+      scaleY=2 }, nil, function(Filter)
+      local pos = Filter.new('MathFX', { operator=MTH_POSITION, outputMode=FOM_VECTOR })
+      local d = Filter.new('MathFX', { input=pos, operator=MTH_SUBTRACT, valueB={ 0.5 }, outputMode=FOM_VECTOR })
+      local dx = Filter.new('MathFX', { input=d, operator=MTH_VEC_X })
+      local dy = Filter.new('MathFX', { input=d, operator=MTH_VEC_Y })
+      local angle = Filter.new('MathFX', { input=dy, mix=dx, operator=MTH_ATAN2 })
+      local radius = Filter.new('MathFX', { input=d, operator=MTH_LENGTH })
+      return { coordinates=Filter.new('MathFX', { input=angle, mix=radius, operator=MTH_PACK, outputMode=FOM_VECTOR }) }
+   end)
+
+   for y in {0 to SIZE} do
+      for x in {0 to SIZE} do
+         local dx, dy = (x + 0.5) / SIZE - 0.5, (y + 0.5) / SIZE - 0.5
+         local nx = math.atan2(dy, dx) / (2 * math.pi) + 0.5
+         local ny = 2 * math.sqrt(dx * dx + dy * dy)
+         local ix, iy = math.floor(nx * SIZE), math.floor(ny * SIZE)
+         local expected = ((ix >= 0) and (ix < SIZE) and (iy >= 0) and (iy < SIZE)) ? at(ref, ix, iy) : '0,0,0,0'
+         assert(at(out, x, y) is expected, f'Polar remap at {x},{y}: {at(out, x, y)}, expected {expected}')
+      end
+   end
+end
+
+@Test function XMLDefAndEffectXML()
+   local scene <close>, filter = makeScene()
+   local map = filter.new('MathFX', { sourceType=VSF_NONE, valueA={ 0.5, 0.5 }, operator=MTH_PACK,
+      outputMode=FOM_VECTOR })
+   local fx = filter.new('LookupFX', { sourceType=VSF_GRAPHIC, xChannel=MCH_BLUE, yChannel=MCH_LUMINANCE,
+      coordinateMode=LCM_PRIMITIVE, scaleX=2, scaleY=-1, offsetX=0.25, offsetY=1, edgeMode=FEM_MIRROR,
+      resampleMethod=VSM_NEIGHBOUR })
+   fx.coordinates = map
+
+   local def:str = fx.xmlDef
+   for attrib in values(array<str> { 'xChannelSelector="B"', 'yChannelSelector="luminance"',
+      'coordinateMode="primitive"', 'scaleX="2"', 'scaleY="-1"', 'offsetX="0.25"', 'offsetY="1"',
+      'edgeMode="mirror"', 'image-rendering="optimizeSpeed"' }) do
+      assert(def.find(attrib, 0, true), f'XMLDef must include {attrib}: {def}')
+   end
+   assert(def.startsWith('xvg:feLookup '), f'XMLDef element: {def}')
+
+   local xml:str = filter.effectXML
+   assert(xml.find('coordinates="effect0"', 0, true), f'EffectXML must reference the coordinate map: {xml}')
+   assert(not xml.find('xMap=', 0, true), f'Unbound maps must not be exported: {xml}')
+
+   fx.coordinates = nil
+   fx.xMap = map
+   fx.yMap = map
+   xml = filter.effectXML
+   assert(xml.find('xMap="effect0"', 0, true) and xml.find('yMap="effect0"', 0, true),
+      f'EffectXML must reference both scalar maps: {xml}')
+
+   -- Only non-default values are written.
+   fx.{ xChannel=MCH_RED, yChannel=MCH_GREEN, coordinateMode=LCM_NORMALISED, scaleX=1, scaleY=1, offsetX=0,
+      offsetY=0, edgeMode=FEM_TRANSPARENT, resampleMethod=VSM_BILINEAR }
+   assert(fx.xmlDef is 'xvg:feLookup', f'Default XMLDef: {fx.xmlDef}')
+end
+
+-- A filter without an input is refused when drawn and the client is not rendered.
+
+@Test function MissingInputIsRejected()
+   local p = lookup({ sourceType=VSF_NONE })
+   assert(at(p, 3, 3) != '255,0,0,255', f'A LookupFX without an input must not render: {at(p, 3, 3)}')
+end
+
+@Test function OffPageLookupUsesFullRegionForEveryEdgeMode()
+   local scene <close> = obj.new('VectorScene', { pageWidth=SIZE, pageHeight=SIZE, compliance=VSC_NONE })
+   local root = scene.new('VectorViewport', { width=SIZE, height=SIZE, colourSpace=VCS_SRGB })
+   local filter = scene.new('VectorFilter', { units=VUNIT_USERSPACE, primitiveUnits=VUNIT_USERSPACE, x=0, y=0,
+      width=64, height=SIZE, colourSpace=VCS_SRGB })
+   check scene.mtAddDef('f', filter)
+   local fx = filter.new('LookupFX', { sourceType=VSF_GRAPHIC, scaleX=0, scaleY=0, offsetX=0.8, offsetY=0.5 })
+   local group = root.new('VectorGroup', { filter='url(#f)' })
+   group.new('VectorRectangle', { x=0, y=0, width=32, height=SIZE, fill='#ff0000' })
+   group.new('VectorRectangle', { x=32, y=0, width=32, height=SIZE, fill='#00ff00' })
+
+   for edge in values(array<int> { FEM_TRANSPARENT, FEM_CLAMP, FEM_REPEAT, FEM_MIRROR }) do
+      fx.edgeMode = edge
+      local pixel = at(render(scene), 3, 3)
+      assert(pixel is '0,255,0,255', f'Edge mode {edge} should read the off-page green pixel, got {pixel}')
+   end
+end
+
+-- A filter region too large to process in full falls back to the page and a margin, and lookups that land beyond
+-- the processed pixels are transparent.
+
+@Test function BoundedProcessingReadsEmptyBeyondThePage()
+   local scene <close> = obj.new('VectorScene', { pageWidth=SIZE, pageHeight=SIZE, compliance=VSC_NONE })
+   local root = scene.new('VectorViewport', { width=SIZE, height=SIZE, colourSpace=VCS_SRGB })
+   local filter = scene.new('VectorFilter', { units=VUNIT_USERSPACE, primitiveUnits=VUNIT_USERSPACE, x=0, y=0,
+      width=20000, height=20000, colourSpace=VCS_SRGB })
+   check scene.mtAddDef('f', filter)
+   local fx = filter.new('LookupFX', { sourceType=VSF_GRAPHIC, scaleX=0, scaleY=0, offsetX=0.0002, offsetY=0.0002 })
+   local group = root.new('VectorGroup', { filter='url(#f)' })
+   group.new('VectorRectangle', { x=0, y=0, width=20000, height=20000, fill='#ff0000' })
+   group.new('VectorRectangle', { x=18000, y=0, width=2000, height=20000, fill='#00ff00' })
+
+   local near = render(scene)
+   assert(at(near, 3, 3) is '255,0,0,255', f'A lookup on the page must read the input: {at(near, 3, 3)}')
+   fx.offsetX = 0.95
+   local far = render(scene)
+   assert(at(far, 3, 3) is '0,0,0,0', f'A lookup beyond the processed pixels must be empty: {at(far, 3, 3)}')
+end
+
+-- One filter shared by two clients of different sizes, drawn repeatedly, flips each client within its own box.
+
+@Test function SharedFilterAcrossClients()
+   local scene <close> = obj.new('VectorScene', { pageWidth=SIZE, pageHeight=SIZE, compliance=VSC_NONE })
+   local root = scene.new('VectorViewport', { width=SIZE, height=SIZE, colourSpace=VCS_SRGB })
+   local filter = scene.new('VectorFilter', { units=VUNIT_BOUNDING_BOX, primitiveUnits=VUNIT_USERSPACE,
+      x=0, y=0, width=1, height=1, colourSpace=VCS_SRGB })
+   check scene.mtAddDef('f', filter)
+   filter.new('LookupFX', { sourceType=VSF_GRAPHIC, scaleX=-1, offsetX=1 })
+   local a = root.new('VectorGroup', { filter='url(#f)' })
+   a.new('VectorRectangle', { x=0, y=0, width=4, height=8, fill='#ff0000' })
+   a.new('VectorRectangle', { x=4, y=0, width=4, height=8, fill='#00ff00' })
+   local b = root.new('VectorGroup', { filter='url(#f)' })
+   b.new('VectorRectangle', { x=8, y=8, width=2, height=8, fill='#0000ff' })
+   b.new('VectorRectangle', { x=10, y=8, width=6, height=8, fill='#ffff00' })
+
+   for i in {0 to 3} do
+      local p = render(scene)
+      assert((at(p, 1, 3) is '0,255,0,255') and (at(p, 6, 3) is '255,0,0,255'), f'First client, draw {i}')
+      assert((at(p, 9, 12) is '255,255,0,255') and (at(p, 15, 12) is '0,0,255,255'), f'Second client, draw {i}')
+   end
+end
+
+-- A repeating tile drawn by TileFX, by LookupFX without maps, and by LookupFX through a POSITION ramp map.  The tile
+-- spans all four colour blocks.
+
+function tileScene(Transform:str, Mode:str, Edge:num):table
+   local scene <close>, filter = makeScene(Transform)
+   local tile = filter.new('OffsetFX', { sourceType=VSF_GRAPHIC, x=5, y=6, width=6, height=5 })
+   if Mode is 'tile' then
+      filter.new('TileFX', { input=tile })
+   elseif Mode is 'lookup' then
+      filter.new('LookupFX', { input=tile, edgeMode=Edge ?? FEM_REPEAT })
+   else
+      -- POSITION is normalised to the 16-unit filter region, so N = (16 P - 5) / 6 horizontally.
+      local position = filter.new('MathFX', { operator=MTH_POSITION, outputMode=FOM_VECTOR })
+      local fx = filter.new('LookupFX', { input=tile, edgeMode=FEM_REPEAT, scaleX=16 / 6, offsetX=-5 / 6,
+         scaleY=16 / 5, offsetY=-6 / 5 })
+      fx.coordinates = position
+   end
+   return render(scene)
+end
+
+function maxDifference(A:table, B:table):num
+   local result = 0
+   for i in {0 to SIZE * SIZE} do
+      if A[i] != B[i] then
+         local a, b = A[i].split(','), B[i].split(',')
+         for c in {0 to 4} do result = math.max(result, math.abs(tonumber(a[c]) - tonumber(b[c]))) end
+      end
+   end
+   return result
+end
+
+-- Analytic references (Phase 5): a lookup through a ramp map matches TileFX and a mirrored render where the tile
+-- edges fall on pixel boundaries.  At fractional edges the two effects differ only by rounding without a map.
+
+@Test function RampMapsMatchTileAndFlip()
+   for t in values(array<str> { '', 'translate(0.5 0.25)' }) do
+      local transform = (t != '') ? t : nil
+      local tiled = tileScene(transform, 'tile')
+      assert(maxDifference(tileScene(transform, 'lookup'), tiled) is 0, f'LookupFX repeat must match TileFX ("{t}")')
+      assert(maxDifference(tileScene(transform, 'ramp'), tiled) is 0, f'A ramp map lookup must match TileFX ("{t}")')
+   end
+   local scaled = maxDifference(tileScene('scale(1.3)', 'lookup'), tileScene('scale(1.3)', 'tile'))
+   assert(scaled <= 1, f'LookupFX repeat must match TileFX under scale(1.3) within rounding, differs by {scaled}')
+
+   local mirrored = reference('scale(-1 1) translate(-16 0)')
+   local flipped = lookup({ sourceType=VSF_GRAPHIC }, nil, function(Filter)
+      local position = Filter.new('MathFX', { operator=MTH_POSITION, outputMode=FOM_VECTOR })
+      local x = Filter.new('MathFX', { input=position, operator=MTH_VEC_X })
+      return { xMap=Filter.new('MathFX', { sourceType=VSF_NONE, valueA={ 1 }, mix=x, operator=MTH_SUBTRACT }) }
+   end)
+   assert(maxDifference(flipped, mirrored) is 0, 'A 1 - x ramp map must match the mirrored render')
+end
+
+@Test function ClampFindsNearestPixelInThinShearedSource()
+   local scene <close>, filter = makeScene('matrix(1 .2 0 1 0 0)')
+   local source = filter.new('FloodFX', { x=0, y=0.59, width=16, height=0.02, colour='1,0,0,1' })
+   local fx = filter.new('LookupFX', { input=source, scaleX=0, scaleY=0, offsetX=4.5 / 16, offsetY=0.5,
+      edgeMode=FEM_CLAMP, resampleMethod=VSM_NEIGHBOUR })
+   local inside = at(render(scene), 3, 3)
+   assert(inside is '255,0,0,255', f'The strip must contain a red pixel, got {inside}')
+
+   -- The clamped position is three columns away from the nearest pixel centre inside the strip.
+   fx.offsetX = 1.5 / 16
+   fx.offsetY = -10
+   local clamped = at(render(scene), 3, 3)
+   assert(clamped is inside, f'Clamp must find the nearest pixel in the strip, got {clamped}')
+end
+
+-- Under rotation the input's pixels do not fill their device bounding box.  Edge modes must wrap, mirror or clamp
+-- into the rotated region rather than read the empty corners of the box, which left seams and, for CLAMP, an empty
+-- result before the fix.  Seam pixels keep the partial coverage of the tile's own edge pixels, about 200.
+
+@Test function RotatedEdgeModesLeaveNoGaps()
+   for edge in values(array<int> { FEM_REPEAT, FEM_MIRROR, FEM_CLAMP }) do
+      local scene <close>, filter = makeScene('rotate(30 8 8)')
+      local tile = filter.new('OffsetFX', { sourceType=VSF_GRAPHIC, x=4, y=4, width=8, height=8 })
+      filter.new('LookupFX', { input=tile, edgeMode=edge, scaleX=2, scaleY=2, offsetX=-0.5, offsetY=-0.5 })
+      local out = render(scene)
+      for i in {0 to SIZE * SIZE} do
+         if insideRotated(i) then
+            local alpha = tonumber(out[i].split(',')[3])
+            assert(alpha >= 180, f'Edge mode {edge} left a gap at pixel {i % SIZE},{math.floor(i / SIZE)}: {out[i]}')
+         end
+      end
+   end
+end
+
+@Test function NativeUnitTests()
+   local passed, total = mod.test('filter', 'filter:lookup')
+   if total > 0 then
+      assert(passed is total, f'Native filter:lookup unit tests failed ({passed}/{total}).  Use --log-api for details.')
+   end
+end

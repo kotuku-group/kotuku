@@ -628,8 +628,10 @@ and @MathFX.Third.</li>
 <li>`operator`: a case-insensitive operator name: `add` (the default), `subtract`, `multiply`, `divide`, `modulo`,
 `min`, `max`, `pow`, `hypot`, `sqrt`, `exp`, `log`, `negate`, `abs`, `sign`, `floor`, `ceil`, `round`, `fract`,
 `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `less`, `lessEqual`, `greater`, `greaterEqual`, `equal`,
-`notEqual`, `lerp`, `clamp`, `smoothstep`, `select`, `pack`, `vecX`, `vecY`, `length`, `dot` or `normalise` (or
-`normalize`).  Angles are in radians.  Sets @MathFX.Operator.</li>
+`notEqual`, `lerp`, `clamp`, `smoothstep`, `select`, `pack`, `vecX`, `vecY`, `length`, `dot`, `normalise` (or
+`normalize`) or `position`.  Angles are in radians.  `position` reads no operands and generates the position of each
+pixel, normalised to the primitive subregion, as a vector, so it requires `xvg:outputMode="vector"` or `image`.  Sets
+@MathFX.Operator.</li>
 <li>`valueA`, `valueB` and `valueC`: one to four finite numbers separated by whitespace or commas, used when the
 matching operand is `none` (defaults `0`, `1` and `0.5`).  Sets @MathFX.ValueA, @MathFX.ValueB and
 @MathFX.ValueC.</li>
@@ -665,6 +667,72 @@ into a vector field that drives a displacement.
     &lt;xvg:feMath in="nx" in2="ny" operator="pack" xvg:outputMode="vector" result="flow"/&gt;
     &lt;xvg:feMath in="flow" operator="subtract" valueB="0.5" xvg:outputMode="vector" result="offsets"/&gt;
     &lt;feDisplacementMap in="SourceGraphic" scale="24" xvg:vectorMap="offsets"/&gt;
+  &lt;/filter&gt;
+&lt;/defs&gt;
+</pre>
+
+The `xvg:feLookup` element samples its input at coordinates supplied by earlier results, with @LookupFX.  Where
+`feDisplacementMap` offsets each output position, `xvg:feLookup` replaces it, which suits coordinate remaps, ST map
+images and nonlinear repetition.  An axis without a map uses the output position, so the element also scales, flips
+and repeats its input on its own.  Its attributes are unprefixed:
+
+<list type="bullet">
+<li>`in`: the input to sample, as for standard primitives.  A scalar or vector field keeps its data kind.  Sets
+@FilterEffect.Input.</li>
+<li>`xMap` and `yMap`: earlier `result` names that supply the X and Y coordinates as scalar fields or as a channel of
+a colour image.  Sets @LookupFX.XMap and @LookupFX.YMap.</li>
+<li>`coordinates`: an earlier `result` that supplies both coordinates, as a vector field or as two channels of a
+colour image.  It cannot be combined with `xMap` or `yMap`; whichever appears later on the element is ignored with
+a warning.  Sets @LookupFX.Coordinates.</li>
+<li>`xChannelSelector` and `yChannelSelector`: the colour image channel for each coordinate: `R`, `G`, `B`, `A` or
+`luminance`.  The defaults are `R` and `G`, the layout of ST and UV map images.  Channel values are read as stored,
+without colour space conversion.  Sets @LookupFX.XChannel and @LookupFX.YChannel.</li>
+<li>`coordinateMode`: `normalised` (or `normalized`, the default), where (0, 0) and (1, 1) are the corners of the
+input's subregion, or `primitive` for the filter's primitive units.  Sets @LookupFX.CoordinateMode.</li>
+<li>`scaleX`, `scaleY`, `offsetX` and `offsetY`: finite numbers that scale each coordinate and then offset it, in the
+units of `coordinateMode`.  The defaults are `1`, `1`, `0` and `0`.  Sets the same-named @LookupFX fields.</li>
+<li>`edgeMode`: `transparent` (the default), `clamp`, `repeat` or `mirror`, for coordinates beyond the input's
+subregion.  The `feConvolveMatrix` keywords `none`, `duplicate` and `wrap` are accepted as aliases of
+`transparent`, `clamp` and `repeat`.  Sets @LookupFX.EdgeMode.</li>
+<li>`image-rendering`: `optimizeSpeed` selects nearest-neighbour sampling; the default is bilinear.  The numeric
+`xvg:resampleMethod` attribute is also accepted, as written by @VectorFilter.EffectXML.  Sets
+@LookupFX.ResampleMethod.</li>
+</list>
+
+The shared `x`, `y`, `width`, `height`, `result` and `color-interpolation-filters` attributes apply as they do to
+standard primitives.  The default subregion follows the coordinate maps rather than the input, so a small texture
+looked up through a full-size map fills the map's area.  Map samples that are invalid, outside the map's subregion
+or fully transparent give transparent output pixels.  Invalid attribute values log a warning and retain their
+defaults.  Other renderers do not draw the element.
+
+The first filter below mirrors its source horizontally.  The second wraps its source around the centre of the filter
+region: `xvg:feMath` with the `position` operator generates the position of each pixel, which is converted to an
+angle and a radius that become the X and Y lookup coordinates.  The third repeats a texture tile at a rate that
+follows a cellular distance field.  The fourth applies an ST map image, whose red and green channels give the source
+position of each pixel.
+
+<pre>
+&lt;defs xmlns:xvg="http://www.kotuku.dev/xmlns/svg"&gt;
+  &lt;filter id="mirror"&gt;
+    &lt;xvg:feLookup in="SourceGraphic" scaleX="-1" offsetX="1"/&gt;
+  &lt;/filter&gt;
+  &lt;filter id="polar"&gt;
+    &lt;xvg:feMath operator="position" xvg:outputMode="vector" result="pos"/&gt;
+    &lt;xvg:feMath in="pos" operator="subtract" valueB="0.5" xvg:outputMode="vector" result="d"/&gt;
+    &lt;xvg:feMath in="d" operator="vecX" result="dx"/&gt;
+    &lt;xvg:feMath in="d" operator="vecY" result="dy"/&gt;
+    &lt;xvg:feMath in="dy" in2="dx" operator="atan2" result="angle"/&gt;
+    &lt;xvg:feMath in="d" operator="length" result="radius"/&gt;
+    &lt;xvg:feLookup in="SourceGraphic" xMap="angle" yMap="radius" scaleX="0.1591549" offsetX="0.5" scaleY="2"/&gt;
+  &lt;/filter&gt;
+  &lt;filter id="cells"&gt;
+    &lt;feImage href="tile.png" width="20%" height="20%" result="tile"/&gt;
+    &lt;xvg:feCellular seed="5" cellSize="25%" mode="f1" xvg:outputMode="height" result="dist"/&gt;
+    &lt;xvg:feLookup in="tile" xMap="dist" yMap="dist" scaleX="6" scaleY="3" edgeMode="repeat"/&gt;
+  &lt;/filter&gt;
+  &lt;filter id="stmap"&gt;
+    &lt;feImage href="lens_stmap.png" result="st"/&gt;
+    &lt;xvg:feLookup in="SourceGraphic" coordinates="st" edgeMode="clamp"/&gt;
   &lt;/filter&gt;
 &lt;/defs&gt;
 </pre>

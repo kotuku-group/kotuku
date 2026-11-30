@@ -266,6 +266,43 @@ end
       f'A ternary operator must export in2 and in3: {xml}')
 end
 
+-- POSITION generates pixel-centre positions normalised to its subregion.  It reads no operands, exports no input and
+-- cannot be used in SCALAR mode.
+
+@Test function PositionGenerator()
+   local scene <close>, filter = makeScene()
+   local pos = filter.new('MathFX', { operator=MTH_POSITION, outputMode=FOM_IMAGE, alphaMode=MAM_OPAQUE })
+   local bitmap = drawScene(scene)
+   local p = pixel(bitmap, 3, 12)
+   assert(same(p, 56, 199, 0, 255), f'POSITION at (3, 12) must be (3.5/16, 12.5/16), got {show(p)}')
+
+   assert(pos.xmlDef is 'xvg:feMath operator="position" xvg:outputMode="image" alphaMode="opaque"',
+      f'XMLDef mismatch: {pos.xmlDef}')
+   pos.sourceType = VSF_ALPHA
+   local xml:str = filter.effectXML
+   assert(not xml.find(' in=', 0, true), f'POSITION must not export an input: {xml}')
+
+   -- A subregion of x = 8 to 16 spans 0 to 1 across that half.
+
+   local half <close>, half_filter = makeScene()
+   local field = half_filter.new('MathFX', { operator=MTH_POSITION, outputMode=FOM_VECTOR, x=8, y=0, width=8,
+      height=SIZE })
+   half_filter.new('MathFX', { input=field, operator=MTH_VEC_X, outputMode=FOM_IMAGE, alphaMode=MAM_OPAQUE })
+   bitmap = drawScene(half)
+   p = pixel(bitmap, 8, 4)
+   assert(same(p, 16, 16, 16, 255), f'The subregion must start at 0.5/8, got {show(p)}')
+   p = pixel(bitmap, 15, 4)
+   assert(same(p, 239, 239, 239, 255), f'The subregion must end at 7.5/8, got {show(p)}')
+
+   -- SCALAR mode fails the filter, so the background shows through.
+
+   local scalar <close>, scalar_filter = makeScene()
+   local generator = scalar_filter.new('MathFX', { operator=MTH_POSITION })
+   scalar_filter.new('MathFX', { input=generator, valueB={0}, outputMode=FOM_IMAGE, alphaMode=MAM_OPAQUE })
+   p = centre(scalar)
+   assert(same(p, 0, 0, 255, 255), f'POSITION in SCALAR mode must not draw, got {show(p)}')
+end
+
 @Test function RepeatedDrawsAcrossClients()
    local scene <close> = obj.new('VectorScene', { pageWidth=SIZE * 2, pageHeight=SIZE, compliance=VSC_NONE })
    local root = scene.new('VectorViewport', { width=SIZE * 2, height=SIZE })

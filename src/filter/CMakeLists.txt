@@ -42,11 +42,17 @@ target_compile_definitions (${MOD} PRIVATE KOTUKU_VECTOR_CLIENT)
 
 add_dependencies (${MOD} vector)
 
+if (UNIT_TESTS)
+   target_compile_definitions (${MOD} PRIVATE UNIT_TESTS)
+   flute_test(filter_unit_tests "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_unit_tests.tiri")
+endif ()
+
 flute_test(filter_bounds "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_bounds.tiri")
 flute_test(filter_cellular "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_cellular.tiri")
 flute_test(filter_turbulence "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_turbulence.tiri")
 flute_test(filter_numeric "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_numeric.tiri")
 flute_test(filter_parameters "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_parameters.tiri")
+flute_test(filter_lookup "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_lookup.tiri")
 #flute_test(filter_paving "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_paving.tiri")
 #flute_test(filter_gradientmap "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_gradientmap.tiri")
 #flute_test(filter_math "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_math.tiri")

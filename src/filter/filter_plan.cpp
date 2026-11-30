@@ -147,7 +147,9 @@ static ERR prepare_filter_plan(extVectorFilter *Filter, filter_plan &Plan)
          if ((Role != filter_input_role::PARAMETER) and (Contract.Kind != filter_input_kind::IMAGE) and
              (Contract.Kind != filter_input_kind::ANY) and
              ((not std::isfinite(Contract.Fallback[0])) or (not std::isfinite(Contract.Fallback[1])))) {
-            return filter_input_error(effect, Role, Slot, ERR::InvalidValue, "non-finite fallback");
+            const bool permitted = Contract.InvalidFallback and
+               (Contract.Interpolation IS filter_interpolation::NEAREST);
+            if (not permitted) return filter_input_error(effect, Role, Slot, ERR::InvalidValue, "non-finite fallback");
          }
 
          filter_step *producer = nullptr;

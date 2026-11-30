@@ -25,6 +25,7 @@
       <class>GradientMapFX</class>
       <class>ImageFX</class>
       <class>LightingFX</class>
+      <class>LookupFX</class>
       <class>MathFX</class>
       <class>MergeFX</class>
       <class>MorphologyFX</class>

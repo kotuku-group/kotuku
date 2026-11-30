@@ -3305,9 +3305,9 @@ static std::optional<MTH> read_math_operator(std::string_view Value) noexcept
       "add", "subtract", "multiply", "divide", "modulo", "min", "max", "pow", "hypot", "sqrt", "exp", "log",
       "negate", "abs", "sign", "floor", "ceil", "round", "fract", "sin", "cos", "tan", "asin", "acos", "atan",
       "atan2", "less", "lessEqual", "greater", "greaterEqual", "equal", "notEqual", "lerp", "clamp", "smoothstep",
-      "select", "pack", "vecX", "vecY", "length", "dot", "normalise"
+      "select", "pack", "vecX", "vecY", "length", "dot", "normalise", "position"
    };
-   static_assert(std::size(names) IS size_t(MTH::NORMALISE) + 1);
+   static_assert(std::size(names) IS size_t(MTH::POSITION) + 1);
 
    Value = kt::font_traits::trim(Value);
    if (iequals(Value, "normalize")) return MTH::NORMALISE;
@@ -3430,6 +3430,111 @@ ERR svgState::parse_fe_math(objVectorFilter *Filter, XTag &Tag) noexcept
       }
 
       if (not valid) log.warning("Invalid %s '%s' on %s.", Tag.Attribs[a].Name.c_str(), val.c_str(), Tag.name());
+   }
+
+   apply_primitive_colour_space(fx, Tag);
+   if (!fx->init()) {
+      if (!result_name.empty()) parse_result(Self, fx, result_name);
+      return ERR::Okay;
+   }
+   else {
+      FreeResource(fx);
+      return ERR::Init;
+   }
+}
+
+//********************************************************************************************************************
+// <xvg:feLookup> samples its input at coordinates supplied by earlier results, with LookupFX.  Class attributes are
+// unprefixed.  Invalid values are reported and leave the field's default in place.  A coordinate map that conflicts
+// with one bound earlier on the element is reported and dropped.
+
+ERR svgState::parse_fe_lookup(objVectorFilter *Filter, XTag &Tag) noexcept
+{
+   kt::Log log(__FUNCTION__);
+   objLookupFX *fx;
+
+   if (NewObject(CLASSID::LOOKUPFX, &fx) != ERR::Okay) return ERR::NewObject;
+   SetOwner(fx, Filter);
+
+   auto set_number = [&](std::string_view Value, auto Setter) {
+      const auto number = kt::font_traits::parse_number(Value);
+      return number and ((fx->*Setter)(*number) IS ERR::Okay);
+   };
+
+   auto set_map = [&](const std::string &Value, auto Setter) {
+      const auto input = Self->Effects.find(Value);
+      return (input != Self->Effects.end()) and ((fx->*Setter)(input->second) IS ERR::Okay);
+   };
+
+   auto set_channel = [&](std::string_view Value, auto Setter) {
+      const auto channel = read_map_channel(Value);
+      return channel and ((fx->*Setter)(*channel) IS ERR::Okay);
+   };
+
+   std::string result_name;
+   for (int a = 1; a < std::ssize(Tag.Attribs); a++) {
+      auto &val = Tag.Attribs[a].Value;
+      if (val.empty()) continue;
+
+      bool valid = true;
+      switch (strhash(Tag.Attribs[a].Name)) {
+         case SVF_in: parse_input_source(Self, fx, val); break;
+
+         case SVF_xMap:        valid = set_map(val, &objLookupFX::setXMap); break;
+         case SVF_yMap:        valid = set_map(val, &objLookupFX::setYMap); break;
+         case SVF_coordinates: valid = set_map(val, &objLookupFX::setCoordinates); break;
+
+         case SVF_xChannelSelector: valid = set_channel(val, &objLookupFX::setXChannel); break;
+         case SVF_yChannelSelector: valid = set_channel(val, &objLookupFX::setYChannel); break;
+
+         case SVF_coordinateMode: {
+            const auto text = kt::font_traits::trim(std::string_view(val));
+            if (iequals("normalised", text) or iequals("normalized", text)) fx->setCoordinateMode(LCM::NORMALISED);
+            else if (iequals("primitive", text)) fx->setCoordinateMode(LCM::PRIMITIVE);
+            else valid = false;
+            break;
+         }
+
+         case SVF_scaleX:  valid = set_number(val, &objLookupFX::setScaleX); break;
+         case SVF_scaleY:  valid = set_number(val, &objLookupFX::setScaleY); break;
+         case SVF_offsetX: valid = set_number(val, &objLookupFX::setOffsetX); break;
+         case SVF_offsetY: valid = set_number(val, &objLookupFX::setOffsetY); break;
+
+         // The feConvolveMatrix keywords none, duplicate and wrap are accepted as aliases.
+
+         case SVF_edgeMode: {
+            const auto text = kt::font_traits::trim(std::string_view(val));
+            if (iequals("transparent", text) or iequals("none", text)) fx->setEdgeMode(FEM::TRANSPARENT);
+            else if (iequals("clamp", text) or iequals("duplicate", text)) fx->setEdgeMode(FEM::CLAMP);
+            else if (iequals("repeat", text) or iequals("wrap", text)) fx->setEdgeMode(FEM::REPEAT);
+            else if (iequals("mirror", text)) fx->setEdgeMode(FEM::MIRROR);
+            else valid = false;
+            break;
+         }
+
+         case SVF_image_rendering: {
+            if ("optimizeSpeed" IS val) fx->setResampleMethod(VSM::NEIGHBOUR);
+            else if ("optimizeQuality" IS val) fx->setResampleMethod(VSM::BILINEAR);
+            else if (("auto" IS val) or ("inherit" IS val)); // Leave as internal default
+            else valid = false;
+            break;
+         }
+
+         case SVF_x:      fx->setX(SVGUnit(val)); break;
+         case SVF_y:      fx->setY(SVGUnit(val)); break;
+         case SVF_width:  fx->setWidth(SVGUnit(val)); break;
+         case SVF_height: fx->setHeight(SVGUnit(val)); break;
+         case SVF_result: result_name = val; break;
+      }
+
+      if (not valid) log.warning("Invalid %s '%s' on %s.", Tag.Attribs[a].Name.c_str(), val.c_str(), Tag.name());
+   }
+
+   if (const auto value = find_kotuku_attrib(Self, Tag, "resampleMethod")) {
+      int method;
+      if ((not read_integer_value(*value, method)) or (fx->setResampleMethod(VSM(method)) != ERR::Okay)) {
+         log.warning("Unsupported resampleMethod '%s' on %s.", std::string(*value).c_str(), Tag.name());
+      }
    }
 
    apply_primitive_colour_space(fx, Tag);
@@ -4444,6 +4549,14 @@ void svgState::proc_filter(XTag &Tag) noexcept
                case SVF_kotuku_feMath:
                   if ((child.NamespaceID IS glKotukuNamespace) or (child.NamespaceID IS glKotukuSVGNamespace)) {
                      parse_fe_math(filter, child);
+                     break;
+                  }
+                  log.warning("Filter element '%s' not recognised.", child.name());
+                  break;
+
+               case SVF_kotuku_feLookup:
+                  if ((child.NamespaceID IS glKotukuNamespace) or (child.NamespaceID IS glKotukuSVGNamespace)) {
+                     parse_fe_lookup(filter, child);
                      break;
                   }
                   log.warning("Filter element '%s' not recognised.", child.name());

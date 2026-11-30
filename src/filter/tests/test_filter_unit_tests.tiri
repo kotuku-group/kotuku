@@ -1,0 +1,16 @@
+-- Call the compiled unit tests embedded in the Filter module.  The tests are only present in builds configured with
+-- UNIT_TESTS=ON; use --log-api to view their output.
+
+   include 'filter'
+
+@Test function SamplingUnitTests()
+   local passed, total = mod.test('filter', 'filter:sampling')
+   assert(total > 0, 'No filter:sampling unit tests were run; the module must be built with UNIT_TESTS=ON.')
+   assert(passed is total, f'Passed {passed} of {total} filter:sampling unit tests.  Use --log-api for details.')
+end
+
+@Test function LookupUnitTests()
+   local passed, total = mod.test('filter', 'filter:lookup')
+   assert(total > 0, 'No filter:lookup unit tests were run; the module must be built with UNIT_TESTS=ON.')
+   assert(passed is total, f'Passed {passed} of {total} filter:lookup unit tests.  Use --log-api for details.')
+end
