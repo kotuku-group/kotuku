@@ -2,8 +2,7 @@
 //   It is possible to reference in-built colourmaps via 'href'
 //   The fx,fy values can be placed outside of the radial gradient if 'focal="unbound"' is used
 //   The resolution value can be defined to lower the rate of colour sampling.
-//   Gradient color-interpolation accepts oklab and oklch, with optional shorter, longer, increasing or decreasing hue
-//   after oklch.  These modes apply to stop-based colour ramps.
+//   Stop-based gradients accept oklab, oklch and pigment for color-interpolation, with an optional hue arc after oklch.
 
 static ERR parse_gradient_interpolation(objGradient *Gradient, std::string_view Value)
 {
@@ -32,6 +31,10 @@ static ERR parse_gradient_interpolation(objGradient *Gradient, std::string_view 
    if (not method.empty()) return ERR::InvalidValue;
    if (iequals(space, "oklab")) {
       if (auto error = Gradient->setInterpolation(GCI::OKLAB); error != ERR::Okay) return error;
+      return Gradient->setHueMethod(GHM::SHORTER);
+   }
+   if (iequals(space, "pigment")) {
+      if (auto error = Gradient->setInterpolation(GCI::PIGMENT); error != ERR::Okay) return error;
       return Gradient->setHueMethod(GHM::SHORTER);
    }
 

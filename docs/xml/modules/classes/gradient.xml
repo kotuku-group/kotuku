@@ -96,6 +96,7 @@
       <description>
 <p><code>DEFAULT</code> interpolates in the colour space set by <fl>ColourSpace</fl>, with straight alpha.  <code>OKLAB</code> and <code>OKLCH</code> take precedence over <fl>ColourSpace</fl> and interpolate in a perceptually uniform colour space, which avoids the grey midpoint that sRGB produces between colours of distant hue.  <code>OKLAB</code> is the recommended choice for general use. <code>OKLCH</code> retains more chroma in the midpoint, and the hue path between stops is selected by <fl>HueMethod</fl>.</p>
 <p>The OKLab and OKLCH modes follow CSS Color 4.  Colour components are premultiplied by alpha during interpolation, so a fade from a colour to transparent keeps its colour instead of darkening.  Interpolated colours that fall outside the sRGB gamut are mapped back into it by reducing chroma while preserving lightness and hue.</p>
+<p><code>PIGMENT</code> uses the Kubelka-Munk model to mix adjacent sRGB stop colours as pigments.  It takes precedence over <fl>ColourSpace</fl>.  Stop opacity weights each pigment's contribution, and the output alpha is interpolated separately at the eased position.  A fully transparent stop contributes no pigment.</p>
 <p><fl>Easing</fl> and <fl>Gamma</fl> continue to apply in every mode.  Gradients sourced from <fl>ColourMap</fl>, and Gouraud, mesh and diffusion gradients, ignore this field.</p>
 <types lookup="GCI"/>
       </description>
@@ -203,6 +204,7 @@
       <const name="DEFAULT">Follow the gradient's ColourSpace.</const>
       <const name="OKLAB">Interpolate in OKLab.</const>
       <const name="OKLCH">Interpolate in OKLCH.</const>
+      <const name="PIGMENT">Mix Gradient stops as pigments using the Kubelka-Munk model.</const>
     </constants>
 
     <constants lookup="GEZ" comment="Gradient easing functions.">

@@ -65,7 +65,8 @@
   enums("GCI", { type="int", start=0, comment="Colour interpolation for gradient stops." },
     "DEFAULT: Follow the gradient's ColourSpace.",
     "OKLAB: Interpolate in OKLab.",
-    "OKLCH: Interpolate in OKLCH.")
+    "OKLCH: Interpolate in OKLCH.",
+    "PIGMENT: Mix Gradient stops as pigments using the Kubelka-Munk model.")
 
   enums("GHM", { type="int", start=0, comment="Hue interpolation for OKLCH gradients." },
     "SHORTER: Follow the shorter hue arc.",

@@ -122,6 +122,7 @@
       <type lookup="GCI">GCI</type>
       <description>
 <p>Defaults to <code>DEFAULT</code>, which follows the effect's working colour space (<code>SRGB</code> or <code>LINEAR_RGB</code>).  <code>OKLAB</code> and <code>OKLCH</code> take precedence over the working colour space when <fl>Stops</fl> is active, and are ignored by <fl>ColourMap</fl> and <fl>Gradient</fl> ramps.</p>
+<p><code>PIGMENT</code> is reserved for <class name="Gradient" field="Interpolation">Gradient.Interpolation</class>.  Setting it on this effect returns <code>ERR::OutOfRange</code>.</p>
 <types lookup="GCI"/>
       </description>
     </field>
@@ -191,6 +192,7 @@
       <const name="DEFAULT">Follow the gradient's ColourSpace.</const>
       <const name="OKLAB">Interpolate in OKLab.</const>
       <const name="OKLCH">Interpolate in OKLCH.</const>
+      <const name="PIGMENT">Mix Gradient stops as pigments using the Kubelka-Munk model.</const>
     </constants>
 
     <constants lookup="GHM" comment="Hue interpolation for OKLCH gradients.">

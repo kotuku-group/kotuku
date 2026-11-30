@@ -89,6 +89,8 @@ end
     <linearGradient id="increasing" href="#base" color-interpolation="oklch increasing hue"/>
     <linearGradient id="decreasing" href="#base" color-interpolation="oklch decreasing hue"/>
     <linearGradient id="lab" href="#base" color-interpolation="oklab"/>
+    <linearGradient id="pigment" href="#base" color-interpolation="pigment"/>
+    <linearGradient id="pigment_inherited" href="#pigment"/>
     <linearGradient id="linear" href="#base" color-interpolation="linearRGB"/>
     <radialGradient id="radial" r="40%" color-interpolation="oklch">
       <stop offset="0" stop-color="red"/>
@@ -102,6 +104,7 @@ end
 
    local saved = saveScene(scene, 'temp:svg_defs_gradient_interpolation.svg')
    assertContains(saved, 'color-interpolation="oklch"', 'The shorter hue arc should use bare oklch')
+   assertContains(saved, 'color-interpolation="pigment"', 'Pigment interpolation should be exported')
    assert(not saved.find('oklch shorter hue'), 'The shorter hue suffix should be omitted')
 
    local loaded = obj.new('VectorScene', { pageWidth=100, pageHeight=100 })
@@ -114,6 +117,8 @@ end
       { id='increasing', mode=GCI_OKLCH, hue=GHM_INCREASING },
       { id='decreasing', mode=GCI_OKLCH, hue=GHM_DECREASING },
       { id='lab', mode=GCI_OKLAB, hue=GHM_SHORTER },
+      { id='pigment', mode=GCI_PIGMENT, hue=GHM_SHORTER },
+      { id='pigment_inherited', mode=GCI_PIGMENT, hue=GHM_SHORTER },
       { id='radial', mode=GCI_OKLCH, hue=GHM_SHORTER },
       { id='from_radial', mode=GCI_OKLCH, hue=GHM_SHORTER }
    }

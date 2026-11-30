@@ -129,6 +129,7 @@ enum class GCI : int {
    DEFAULT = 0,
    OKLAB = 1,
    OKLCH = 2,
+   PIGMENT = 3,
 };
 
 // Hue interpolation for OKLCH gradients.

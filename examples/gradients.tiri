@@ -40,23 +40,23 @@ gouraudColours = array<array<double>> {
 -- Stop presets for demonstrating Interpolation and HueMethod.  Colour maps are pre-sampled and ignore both fields,
 -- so these pairs are chosen to show the most visible differences between sRGB, OKLab and OKLCH.
 
-function stop(Offset:num!, R:num!, G:num!, B:num!, Alpha:num):any
+function stop(Offset:num!, Colour:table!):any
    local s = struct.new('GradientStop')
    s.offset    = Offset
-   s.rgb.red   = R
-   s.rgb.green = G
-   s.rgb.blue  = B
-   s.rgb.alpha = Alpha is nil ? 1.0 : Alpha
+   s.rgb.red   = Colour.r
+   s.rgb.green = Colour.g
+   s.rgb.blue  = Colour.b
+   s.rgb.alpha = Colour.a is nil ? 1.0 : Colour.a
    return s
 end
 
 glStopPresets = {
-   ['Blue to Yellow']       = { stop(0, 0, 0, 1), stop(1, 1, 1, 0) },
-   ['Red to Cyan']          = { stop(0, 1, 0, 0), stop(1, 0, 1, 1) },
-   ['Red to Blue']          = { stop(0, 1, 0, 0), stop(1, 0, 0, 1) },
-   ['Green to Magenta']     = { stop(0, 0, 0.5, 0), stop(1, 1, 0, 1) },
-   ['Blue to White']        = { stop(0, 0, 0, 1), stop(1, 1, 1, 1) },
-   ['Red to Transparent']   = { stop(0, 1, 0, 0), stop(1, 1, 0, 0, 0) }
+   ['Blue to Yellow']       = { stop(0, gui.oklch(.628, .22, 233, 1).toRGB()), stop(1, gui.oklch(.879, .255, 99, 1).toRGB()) },
+   ['Red to Cyan']          = { stop(0, gui.oklch(.628, .219, 29, 1).toRGB()), stop(1, gui.oklch(.86, .14, 198, 1).toRGB()) },
+   ['Red to Blue']          = { stop(0, gui.oklch(.628, .219, 29, 1).toRGB()), stop(1, gui.oklch(.628, .22, 233, 1).toRGB()) },
+   ['Green to Magenta']     = { stop(0, gui.oklch(.557, .244, 160, 1).toRGB()), stop(1, gui.oklch(.594, .251, 345, 1).toRGB()) },
+   ['Blue to White']        = { stop(0, gui.oklch(.628, .22, 233, 1).toRGB()), stop(1, gui.nrgb(1, 1, 1, 1)) },
+   ['Red to Transparent']   = { stop(0, gui.oklch(.628, .219, 29, 1).toRGB()), stop(1, gui.oklch(.628, .219, 29, 0).toRGB()) }
 }
 
 -- glColours holds either a 'cmap:' name or a key of glStopPresets.
@@ -460,13 +460,14 @@ function buildScene()
       text   = 'Default',
       x      = win.margins.left,
       y      = row2_y,
-      items  = array<table> { { label='Default' }, { label='OKLab' }, { label='OKLCH' } },
+      items  = array<table> { { label='Default' }, { label='OKLab' }, { label='OKLCH' }, { label='Pigment' } },
       events = {
          activate = function(Item:table!)
             glInterpolation = choose Item.label from
-               'OKLab' -> GCI_OKLAB
-               'OKLCH' -> GCI_OKLCH
-               else    -> GCI_DEFAULT
+               'OKLab'   -> GCI_OKLAB
+               'OKLCH'   -> GCI_OKLCH
+               'Pigment' -> GCI_PIGMENT
+               else      -> GCI_DEFAULT
             end
             glActiveGradient.interpolation = glInterpolation
             refreshInterpolationControls()
