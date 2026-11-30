@@ -882,8 +882,7 @@ double extLightingFX::scaled_range(double Range) const
       const auto &bounds = render.ClientPathBounds;
       Range *= filter_render_context::normalised_diagonal(bounds.width(), bounds.height());
    }
-   const auto [sx, sy] = render.axis_scales();
-   return Range * std::hypot(sx * INV_SQRT2, sy * INV_SQRT2);
+   return Range * render.uniform_scale();
 }
 
 //********************************************************************************************************************
@@ -1496,9 +1495,7 @@ ERR extLightingFX::draw()
    LightColour = Linear ? LinearColour : Colour;
    LightSource = Lights.front().Kind;
 
-   const auto &render = *Filter->Render;
-   const auto &t = render.Transform;
-   const double scale = (t.sx IS t.sy) ? t.sx : filter_render_context::normalised_diagonal(t.sx, t.sy);
+   const double scale = Filter->Render->uniform_scale();
 
    // Light positions are prepared for this draw.  The SVG algorithm uses the first light and the effect's colour.
 

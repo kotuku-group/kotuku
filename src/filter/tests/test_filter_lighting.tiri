@@ -2426,3 +2426,80 @@ end
 
    assert(rgba(user, 50, 48).red + 20 < rgba(user, 30, 48).red, 'The wall must shadow the ground beside it')
 end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Client rotations must preserve the uniform surface scale instead of taking the diagonal matrix entries (cos theta),
+-- which flatten normals and lighting towards 90 degrees and invert them at 180 degrees.
+
+function renderRotatedLighting(Transform:str, Type:num!, Compliance:num!):obj
+   local size = 16
+   local scene <close> = obj.new('VectorScene', { pageWidth=size, pageHeight=size, compliance=Compliance })
+   local root = scene.new('VectorViewport', { width=size, height=size, colourSpace=VCS_SRGB })
+   local filter = scene.new('VectorFilter', {
+      units=VUNIT_USERSPACE, primitiveUnits=VUNIT_USERSPACE, x=0, y=0, width=size, height=size,
+      colourSpace=VCS_SRGB
+   })
+   local height = filter.new('TurbulenceFX', { type=TB_NOISE, fx=0.2, fy=0.2, octaves=2, seed=7,
+      outputMode=(Type is LT_NORMAL) ? FOM_HEIGHT : FOM_IMAGE })
+   local light = filter.new('LightingFX', { type=Type, input=height, scale=6, features=0 })
+   if Type != LT_NORMAL then check light.mtSetDistantLight(0, 45) end
+   check scene.mtAddDef('fx', filter)
+
+   local group = root.new('VectorGroup', { filter='url(#fx)' })
+   if Transform then
+      local _, matrix = check group.mtNewMatrix(false)
+      check mVector.ParseTransform(matrix, Transform)
+   end
+   group.new('VectorRectangle', { width=size, height=size, fill='white' })
+
+   local bmp = obj.new('bitmap', { width=size, height=size, bitsPerPixel=32, flags=BMF_ALPHA_CHANNEL,
+      bkgd='0,0,0,0', blendMode=BLM_NONE })
+   check bmp.acClear()
+   scene.bitmap = bmp
+   check scene.acDraw()
+   scene.bitmap = nil
+   return bmp
+end
+
+@Test function RotatedClientKeepsSurfaceScale()
+   local size = 16
+   local plain <close> = renderRotatedLighting(nil, LT_NORMAL, VSC_NONE)
+   local quarter <close> = renderRotatedLighting('rotate(90 8 8)', LT_NORMAL, VSC_NONE)
+   local half <close> = renderRotatedLighting('rotate(180 8 8)', LT_NORMAL, VSC_NONE)
+
+   local min_r, max_r, worst_90, worst_180 = 255, 0, 0, 0
+   for y in {2 to size - 2} do
+      for x in {2 to size - 2} do
+         local q = rgba(quarter, x, y)
+         local p90 = rgba(plain, y, size - 1 - x)
+         min_r, max_r = math.min(min_r, q.red), math.max(max_r, q.red)
+         worst_90 = math.max(worst_90,
+            math.abs(q.red - math.min(256 - p90.green, 255)),
+            math.abs(q.green - p90.red),
+            math.abs(q.blue - p90.blue))
+
+         local h = rgba(half, x, y)
+         local p180 = rgba(plain, size - 1 - x, size - 1 - y)
+         worst_180 = math.max(worst_180,
+            math.abs(h.red - math.min(256 - p180.red, 255)),
+            math.abs(h.green - math.min(256 - p180.green, 255)),
+            math.abs(h.blue - p180.blue))
+      end
+   end
+
+   assert(max_r - min_r > 100, f'Quarter-turned normal map must not flatten (red span {max_r - min_r})')
+   assert(worst_90 <= 1, f'Quarter-turned normals must match the rotated plain normals (max difference {worst_90})')
+   assert(worst_180 <= 1, f'Half-turned normals must match the rotated plain normals (max difference {worst_180})')
+
+   -- The SVG diffuse path shares the same draw scale and must not flatten under a quarter turn either.
+
+   local diffuse <close> = renderRotatedLighting('rotate(90 8 8)', LT_DIFFUSE, VSC_SVG2)
+   local d_min, d_max = 255, 0
+   for y in {2 to size - 2} do
+      for x in {2 to size - 2} do
+         local v = rgba(diffuse, x, y).red
+         d_min, d_max = math.min(d_min, v), math.max(d_max, v)
+      end
+   end
+   assert(d_max - d_min > 60, f'Quarter-turned diffuse lighting must not flatten (span {d_max - d_min})')
+end

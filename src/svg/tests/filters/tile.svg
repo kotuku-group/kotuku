@@ -1,0 +1,112 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- TileFX through the xvg: extension attributes of feTile.
+
+Columns: a 50 x 50 patch of SourceGraphic repeated directly with xvg:tileX, xvg:tileY, xvg:tileWidth and
+xvg:tileHeight; the same patch on a lattice whose origin is moved with xvg:originX and xvg:originY; a noise height
+that does not repeat seamlessly, mirrored with xvg:repeatMode before it is lit, so the stone joins without seams; and
+the normal map of an asymmetric bevel, mirrored after it is derived, so that the reflected copies are lit from the
+same direction as the original.
+
+Rows: the swatches at 1x, at a fractional scale of 1.27, and rotated by 30 degrees.  Each swatch is a 160 x 160
+filter region in its own user space. -->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+  xmlns:xvg="http://www.kotuku.dev/xmlns/svg" width="1024" height="768" viewBox="0 0 1024 768"
+  font-family="sans-serif">
+  <defs>
+    <!-- Only the patch from (15, 15) to (65, 65) is repeated.  The navy disc outside of it is not.  The coral square
+      and green triangle extend beyond the patch, so that its edges do not cut through anti-aliased edges of the
+      drawing, which would repeat as faint lines at a fractional scale. -->
+    <g id="motif">
+      <rect width="160" height="160" fill="#f4f1de"/>
+      <circle cx="96" cy="96" r="60" fill="#3d405b"/>
+      <rect x="10" y="10" width="60" height="60" fill="#e07a5f"/>
+      <path d="M10 10 H70 L10 70Z" fill="#81b29a"/>
+      <circle cx="48" cy="48" r="10" fill="#f2cc8f"/>
+    </g>
+
+    <!-- A wedge and a stud, placed away from the edges of the 64 x 64 tile so that the blur is not clipped. -->
+    <g id="bevel">
+      <path d="M14 14 H46 L14 46Z" fill="#000"/>
+      <circle cx="42" cy="42" r="7" fill="#000"/>
+    </g>
+
+    <filter id="patch" filterUnits="userSpaceOnUse" x="0" y="0" width="160" height="160"
+      color-interpolation-filters="sRGB">
+      <feTile in="SourceGraphic" xvg:tileX="15" xvg:tileY="15" xvg:tileWidth="50" xvg:tileHeight="50"/>
+    </filter>
+
+    <filter id="lattice" filterUnits="userSpaceOnUse" x="0" y="0" width="160" height="160"
+      color-interpolation-filters="sRGB">
+      <feTile in="SourceGraphic" xvg:tileX="15" xvg:tileY="15" xvg:tileWidth="50" xvg:tileHeight="50"
+        xvg:originX="40" xvg:originY="28"/>
+    </filter>
+
+    <filter id="stone" filterUnits="userSpaceOnUse" x="0" y="0" width="160" height="160"
+      color-interpolation-filters="linearRGB">
+      <feTurbulence type="fractalNoise" baseFrequency="0.05" numOctaves="4" seed="7" x="0" y="0" width="56"
+        height="56" xvg:outputMode="height" result="height"/>
+      <feTile in="height" xvg:repeatMode="mirror" result="tiled"/>
+      <xvg:feLighting in="tiled" in2="SourceGraphic" surfaceScale="12" features="none" diffuseConstant="1"
+        specularConstant="0.25" specularExponent="12" ambient="#3a342c">
+        <feDistantLight azimuth="225" elevation="40"/>
+      </xvg:feLighting>
+    </filter>
+
+    <filter id="normals" filterUnits="userSpaceOnUse" x="0" y="0" width="160" height="160"
+      color-interpolation-filters="linearRGB">
+      <feImage xlink:href="#bevel" x="0" y="0" width="64" height="64" result="shape"/>
+      <feGaussianBlur in="shape" stdDeviation="2" result="soft"/>
+      <xvg:feNormalMap in="soft" surfaceScale="6" features="none" result="bevelNormals"/>
+      <feTile in="bevelNormals" xvg:repeatMode="mirror" result="tiled"/>
+      <xvg:feLighting in="SourceAlpha" in2="SourceGraphic" surfaceScale="0" features="none" normalMap="tiled"
+        diffuseConstant=".85" specularConstant=".44" specularExponent="14" ambient="#536873">
+        <feDistantLight azimuth="225" elevation="38"/>
+      </xvg:feLighting>
+    </filter>
+
+    <!-- Filter output is not clipped to a rotated filter region, so the swatches are clipped to it in user space. -->
+    <clipPath id="square">
+      <rect width="160" height="160"/>
+    </clipPath>
+
+    <g id="swatch1" clip-path="url(#square)"><use xlink:href="#motif" filter="url(#patch)"/></g>
+    <g id="swatch2" clip-path="url(#square)"><use xlink:href="#motif" filter="url(#lattice)"/></g>
+    <g id="swatch3" clip-path="url(#square)"><rect width="160" height="160" fill="#b8a98f" filter="url(#stone)"/></g>
+    <g id="swatch4" clip-path="url(#square)"><rect width="160" height="160" fill="#4a8886" filter="url(#normals)"/></g>
+  </defs>
+
+  <rect width="1024" height="768" fill="#17232c"/>
+  <text x="20" y="34" font-size="24" fill="#f3f8f8">feTile extensions</text>
+
+  <g font-size="14" fill="#afc4cc" text-anchor="middle">
+    <text x="230" y="68">SourceGraphic patch</text>
+    <text x="450" y="68">Moved lattice origin</text>
+    <text x="670" y="68">Mirrored stone height</text>
+    <text x="890" y="68">Mirrored normal map</text>
+  </g>
+
+  <g font-size="14" fill="#afc4cc">
+    <text x="20" y="180">1&#215;</text>
+    <text x="20" y="410">Scale 1.27</text>
+    <text x="20" y="645">Rotate 30&#176;</text>
+  </g>
+
+  <!-- Row 1: 1x -->
+  <use xlink:href="#swatch1" transform="translate(150 95)"/>
+  <use xlink:href="#swatch2" transform="translate(370 95)"/>
+  <use xlink:href="#swatch3" transform="translate(590 95)"/>
+  <use xlink:href="#swatch4" transform="translate(810 95)"/>
+
+  <!-- Row 2: a fractional scale, so that the 50 unit tile covers 63.5 pixels -->
+  <use xlink:href="#swatch1" transform="translate(128.4 303.4) scale(1.27)"/>
+  <use xlink:href="#swatch2" transform="translate(348.4 303.4) scale(1.27)"/>
+  <use xlink:href="#swatch3" transform="translate(568.4 303.4) scale(1.27)"/>
+  <use xlink:href="#swatch4" transform="translate(788.4 303.4) scale(1.27)"/>
+
+  <!-- Row 3: rotated about the centre of each swatch -->
+  <use xlink:href="#swatch1" transform="translate(230 640) rotate(30) translate(-80 -80)"/>
+  <use xlink:href="#swatch2" transform="translate(450 640) rotate(30) translate(-80 -80)"/>
+  <use xlink:href="#swatch3" transform="translate(670 640) rotate(30) translate(-80 -80)"/>
+  <use xlink:href="#swatch4" transform="translate(890 640) rotate(30) translate(-80 -80)"/>
+</svg>

@@ -138,6 +138,22 @@ document, not from the element that references them.</li>
 <pre>&lt;feImage href=&quot;#normalMap&quot; x=&quot;0&quot; y=&quot;0&quot; width=&quot;512&quot; height=&quot;512&quot; result=&quot;normalTile&quot;/&gt;
 &lt;feTile in=&quot;normalTile&quot; result=&quot;normals&quot;/&gt;
 </pre>
+<p>Kōtuku extension attributes on <code>feTile</code> select the tile and arrange its copies.  They are ignored by other SVG renderers, which repeat the input's subregion as for plain <code>feTile</code>.</p>
+<list type="bullet">
+<li><code>xvg:tileX</code>, <code>xvg:tileY</code>, <code>xvg:tileWidth</code> and <code>xvg:tileHeight</code>: the rectangle of the input that is repeated,
+interpreted as for <code>x</code>, <code>y</code>, <code>width</code> and <code>height</code>.  Each one that is omitted falls back to the input's subregion, or
+to the filter region for a standard source, so a patch of <code>SourceGraphic</code> can be repeated directly.  Sets
+<class name="TileFX" field="TileX">TileFX.TileX</class>, <class name="TileFX" field="TileY">TileFX.TileY</class>, <class name="TileFX" field="TileWidth">TileFX.TileWidth</class> and <class name="TileFX" field="TileHeight">TileFX.TileHeight</class>.</li>
+<li><code>xvg:originX</code> and <code>xvg:originY</code>: the position at which an unshifted copy of the tile starts.  The default is the
+corner of the tile.  Sets <class name="TileFX" field="OriginX">TileFX.OriginX</class> and <class name="TileFX" field="OriginY">TileFX.OriginY</class>.</li>
+<li><code>xvg:repeatMode</code>: <code>repeat</code> (the default) or <code>mirror</code>, which reflects alternate copies so that tiles with
+mismatched opposite edges join continuously.  Sets <class name="TileFX" field="RepeatMode">TileFX.RepeatMode</class>.</li>
+<li><code>xvg:resampleMethod</code>: the numeric @VSM value for tiles that do not map to whole pixels, as written by
+<class name="VectorFilter" field="EffectXML">VectorFilter.EffectXML</class>.  Sets <class name="TileFX" field="ResampleMethod">TileFX.ResampleMethod</class>.</li>
+</list>
+<pre>&lt;feTile in=&quot;SourceGraphic&quot; xvg:tileX=&quot;40&quot; xvg:tileY=&quot;40&quot; xvg:tileWidth=&quot;32&quot; xvg:tileHeight=&quot;32&quot;
+  xvg:repeatMode=&quot;mirror&quot;/&gt;
+</pre>
 <header>Lighting Extensions</header>
 <p>Declaring a Kōtuku namespace enables the enhanced lighting of <class name="LightingFX">LightingFX</class> by default (see #Init). The attributes below configure <code>feDiffuseLighting</code> and <code>feSpecularLighting</code>.  Any prefix bound to the Kōtuku namespace can be used.</p>
 <list type="bullet">
@@ -416,8 +432,10 @@ and <class name="MathFX" field="Third">MathFX.Third</class>.</li>
 <li><code>operator</code>: a case-insensitive operator name: <code>add</code> (the default), <code>subtract</code>, <code>multiply</code>, <code>divide</code>, <code>modulo</code>,
 <code>min</code>, <code>max</code>, <code>pow</code>, <code>hypot</code>, <code>sqrt</code>, <code>exp</code>, <code>log</code>, <code>negate</code>, <code>abs</code>, <code>sign</code>, <code>floor</code>, <code>ceil</code>, <code>round</code>, <code>fract</code>,
 <code>sin</code>, <code>cos</code>, <code>tan</code>, <code>asin</code>, <code>acos</code>, <code>atan</code>, <code>atan2</code>, <code>less</code>, <code>lessEqual</code>, <code>greater</code>, <code>greaterEqual</code>, <code>equal</code>,
-<code>notEqual</code>, <code>lerp</code>, <code>clamp</code>, <code>smoothstep</code>, <code>select</code>, <code>pack</code>, <code>vecX</code>, <code>vecY</code>, <code>length</code>, <code>dot</code> or <code>normalise</code> (or
-<code>normalize</code>).  Angles are in radians.  Sets <class name="MathFX" field="Operator">MathFX.Operator</class>.</li>
+<code>notEqual</code>, <code>lerp</code>, <code>clamp</code>, <code>smoothstep</code>, <code>select</code>, <code>pack</code>, <code>vecX</code>, <code>vecY</code>, <code>length</code>, <code>dot</code>, <code>normalise</code> (or
+<code>normalize</code>) or <code>position</code>.  Angles are in radians.  <code>position</code> reads no operands and generates the position of each
+pixel, normalised to the primitive subregion, as a vector, so it requires <code>xvg:outputMode=&quot;vector&quot;</code> or <code>image</code>.  Sets
+<class name="MathFX" field="Operator">MathFX.Operator</class>.</li>
 <li><code>valueA</code>, <code>valueB</code> and <code>valueC</code>: one to four finite numbers separated by whitespace or commas, used when the
 matching operand is <code>none</code> (defaults <code>0</code>, <code>1</code> and <code>0.5</code>).  Sets <class name="MathFX" field="ValueA">MathFX.ValueA</class>, <class name="MathFX" field="ValueB">MathFX.ValueB</class> and
 <class name="MathFX" field="ValueC">MathFX.ValueC</class>.</li>
@@ -473,10 +491,19 @@ subregion.  The <code>feConvolveMatrix</code> keywords <code>none</code>, <code>
 <class name="LookupFX" field="ResampleMethod">LookupFX.ResampleMethod</class>.</li>
 </list>
 <p>The shared <code>x</code>, <code>y</code>, <code>width</code>, <code>height</code>, <code>result</code> and <code>color-interpolation-filters</code> attributes apply as they do to standard primitives.  The default subregion follows the coordinate maps rather than the input, so a small texture looked up through a full-size map fills the map's area.  Map samples that are invalid, outside the map's subregion or fully transparent give transparent output pixels.  Invalid attribute values log a warning and retain their defaults.  Other renderers do not draw the element.</p>
-<p>The first filter below mirrors its source horizontally.  The second repeats a texture tile at a rate that follows a cellular distance field.  The third applies an ST map image, whose red and green channels give the source position of each pixel.</p>
+<p>The first filter below mirrors its source horizontally.  The second wraps its source around the centre of the filter region: <code>xvg:feMath</code> with the <code>position</code> operator generates the position of each pixel, which is converted to an angle and a radius that become the X and Y lookup coordinates.  The third repeats a texture tile at a rate that follows a cellular distance field.  The fourth applies an ST map image, whose red and green channels give the source position of each pixel.</p>
 <pre>&lt;defs xmlns:xvg=&quot;http://www.kotuku.dev/xmlns/svg&quot;&gt;
   &lt;filter id=&quot;mirror&quot;&gt;
     &lt;xvg:feLookup in=&quot;SourceGraphic&quot; scaleX=&quot;-1&quot; offsetX=&quot;1&quot;/&gt;
+  &lt;/filter&gt;
+  &lt;filter id=&quot;polar&quot;&gt;
+    &lt;xvg:feMath operator=&quot;position&quot; xvg:outputMode=&quot;vector&quot; result=&quot;pos&quot;/&gt;
+    &lt;xvg:feMath in=&quot;pos&quot; operator=&quot;subtract&quot; valueB=&quot;0.5&quot; xvg:outputMode=&quot;vector&quot; result=&quot;d&quot;/&gt;
+    &lt;xvg:feMath in=&quot;d&quot; operator=&quot;vecX&quot; result=&quot;dx&quot;/&gt;
+    &lt;xvg:feMath in=&quot;d&quot; operator=&quot;vecY&quot; result=&quot;dy&quot;/&gt;
+    &lt;xvg:feMath in=&quot;dy&quot; in2=&quot;dx&quot; operator=&quot;atan2&quot; result=&quot;angle&quot;/&gt;
+    &lt;xvg:feMath in=&quot;d&quot; operator=&quot;length&quot; result=&quot;radius&quot;/&gt;
+    &lt;xvg:feLookup in=&quot;SourceGraphic&quot; xMap=&quot;angle&quot; yMap=&quot;radius&quot; scaleX=&quot;0.1591549&quot; offsetX=&quot;0.5&quot; scaleY=&quot;2&quot;/&gt;
   &lt;/filter&gt;
   &lt;filter id=&quot;cells&quot;&gt;
     &lt;feImage href=&quot;tile.png&quot; width=&quot;20%&quot; height=&quot;20%&quot; result=&quot;tile&quot;/&gt;

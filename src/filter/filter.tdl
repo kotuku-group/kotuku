@@ -1,6 +1,6 @@
 --$TIRI:Include
 
-module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, timestamp=20240611, src='filter_module.cpp' }, function()
+module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, timestamp=20240611, src='filter_module.cpp', doc=true }, function()
   c_include('<kotuku/modules/vector.h>')
 
   restrict(function()
@@ -482,7 +482,10 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     ~struct(RemapTransfer) AlphaTransfer
   ]])
 
-  klass('TileFX',         { base='FilterEffect', src='classes/filter_tile.cpp', output='classes/filter_tile_def.c', comment='Tile filter support class.', extended=true })
+  klass('TileFX',         { base='FilterEffect', src='classes/filter_tile.cpp', output='classes/filter_tile_def.c', comment='Tile filter support class.', extended=true, references={ 'FEM', 'VSM' } }, [[
+    ~int(FEM) RepeatMode
+    ~int(VSM) ResampleMethod
+  ]])
 
   klass('TurbulenceFX',   { base='FilterEffect', src='classes/filter_turbulence.cpp', output='classes/filter_turbulence_def.c', comment='Turbulence filter support class.', references={ 'TB', 'FOM', 'FXC' }, extended=true }, [[
     ~vector(struct(GradientStop)) Stops

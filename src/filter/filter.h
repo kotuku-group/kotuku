@@ -338,6 +338,11 @@ struct filter_render_context {
    std::pair<double, double> axis_scales() const {
       return { std::hypot(ToScene.sx, ToScene.shy), std::hypot(ToScene.shx, ToScene.sy) };
    }
+
+   double uniform_scale() const {
+      const auto [sx, sy] = axis_scales();
+      return (sx IS sy) ? sx : normalised_diagonal(sx, sy);
+   }
 };
 
 using filter_positions = std::unordered_map<objFilterEffect *, size_t>;
@@ -539,9 +544,25 @@ struct filter_param_sampler {
 #endif
 
 //********************************************************************************************************************
+// The resolved source tile and lattice of a TileFX step, in client user coordinates.  Shared by the draw path and
+// the planner so that both agree on which pixels are read.
+
+struct tile_geometry {
+   TClipRectangle<double> Tile = { 0.0 };      // The source tile; its size is the period of the lattice
+   TClipRectangle<double> Available = { 0.0 }; // Area holding content: producer subregion or filter region
+   double ShiftX = 0, ShiftY = 0; // Lattice offset from the tile's top-left, in [0, cycle) where the cycle is the
+                                  // tile size, or twice the tile size when mirrored
+   bool Mirror = false;           // Alternate copies are reflected
+
+   bool aligned() const { return (ShiftX IS 0.0) and (ShiftY IS 0.0); } // True if copies start at the tile corner
+};
+
+//********************************************************************************************************************
 // Forward declarations.
 
 static bool transform_filter_region(TClipRectangle<double> &, const agg::trans_affine &);
+static double filter_length(const Unit &, double, double);
+static bool resolve_tile_geometry(const filter_render_context &, const filter_step &, tile_geometry &);
 static ERR get_source_view(extFilterEffect *, filter_surface_view &, filter_input_role, size_t = 0);
 static ERR get_source_bitmap(extFilterEffect *, const objBitmap **, filter_input_role, size_t = 0);
 static ERR get_source_graphic(extVectorFilter *, filter_surface_view &);

@@ -108,34 +108,33 @@ static bool transform_filter_region(TClipRectangle<double> &Region, const agg::t
 static TClipRectangle<double> resolve_subregion(const filter_render_context &, const filter_step &);
 
 //********************************************************************************************************************
-// Reserve the producers whose entire subregion an effect can read, with the sampling margin they may need, even when
-// they are off-page.  These are the tiles of TileFX and inputs declared with WholeProducer.  The subregion of a
-// named input or parameter map is only included if Fits accepts the result, otherwise the effect reads the processed
-// part of it.  Returns true if an optional expansion was included.
+// Reserve the input areas that an effect can read in full, with the sampling margin they may need, even when they
+// are off-page.  These are the source tiles of TileFX, which can be patches of standard sources, and the subregions
+// of inputs declared with WholeProducer.  The subregion of a named input or parameter map is only included if Fits
+// accepts the result, otherwise the effect reads the processed part of it.  Returns true if an optional expansion was
+// included.
 
 template<class FITS>
 static bool include_whole_inputs(filter_render_context &Render, const TClipRectangle<double> &Region,
    double MarginX, double MarginY, TClipRectangle<double> &Clip, FITS Fits)
 {
-   auto tile_producer = [](const filter_step &Step) -> const filter_step * {
-      if (Step.Effect->classID() IS CLASSID::TILEFX) return Step.Inputs.front().Producer;
-      return nullptr;
+   auto is_tile = [](const filter_step &Step) {
+      return (Step.Effect->classID() IS CLASSID::TILEFX) and (not Step.Inputs.empty());
    };
    auto whole_producer = [](const filter_input &Input) {
       return Input.Contract.WholeProducer and Input.Producer;
    };
    auto &steps = Render.Plan.Steps;
    if (std::ranges::none_of(steps, [&](const filter_step &Step) {
-      return tile_producer(Step) or std::ranges::any_of(Step.Inputs, whole_producer);
+      return is_tile(Step) or std::ranges::any_of(Step.Inputs, whole_producer);
    })) return false;
 
    // Resolve in draw order so that a producer can inherit the subregion of an earlier effect.
    for (auto &step : steps) step.Subregion = resolve_subregion(Render, step);
 
-   // Returns the producer's subregion in scene pixels with the margin, or an invalid rectangle.
+   // Returns a user-space area in scene pixels with the margin, or an invalid rectangle.
 
-   auto producer_bounds = [&](const filter_step &Producer) -> TClipRectangle<double> {
-      auto bounds = Producer.Subregion;
+   auto area_bounds = [&](TClipRectangle<double> bounds) -> TClipRectangle<double> {
       if ((not bounds.valid()) or (not finite_region(bounds))) return { 0.0 };
       if (not transform_filter_region(bounds, Render.ToScene)) return { 0.0 };
       bounds.shrinking(Region);
@@ -146,18 +145,25 @@ static bool include_whole_inputs(filter_render_context &Render, const TClipRecta
       return bounds;
    };
 
-   // Reserve required tiles before checking whether optional inputs fit.
+   // Reserve required tiles before checking whether optional inputs fit.  Only the part of the tile that holds
+   // content is read: the producer's subregion, or the filter region for a standard source.
    for (const auto &step : steps) {
-      if (not step.Subregion.valid()) continue;
-      const auto producer = tile_producer(step);
-      if ((not producer) or (not producer->Subregion.valid())) continue;
+      if ((not step.Subregion.valid()) or (not is_tile(step))) continue;
+      tile_geometry geometry;
+      if (not resolve_tile_geometry(Render, step, geometry)) continue;
 
-      // The output lies inside the original tile, so this step only reads at the current pixel.
-      const auto &output = step.Subregion;
-      const auto &tile = producer->Subregion;
-      if ((output.left >= tile.left) and (output.top >= tile.top) and
+      // If the visible output lies inside the tile and copies start at the tile corner, this step only reads at the
+      // current pixel.
+      auto output = step.Subregion;
+      output.shrinking(Render.FilterRegion);
+      if (not output.valid()) continue;
+      const auto &tile = geometry.Tile;
+      if (geometry.aligned() and (output.left >= tile.left) and (output.top >= tile.top) and
           (output.right <= tile.right) and (output.bottom <= tile.bottom)) continue;
-      if (auto bounds = producer_bounds(*producer); bounds.valid()) Clip.expanding(bounds);
+
+      auto read = tile;
+      read.shrinking(geometry.Available);
+      if (auto bounds = area_bounds(read); bounds.valid()) Clip.expanding(bounds);
    }
 
    bool included = false;
@@ -165,7 +171,7 @@ static bool include_whole_inputs(filter_render_context &Render, const TClipRecta
       if (not step.Subregion.valid()) continue;
       for (const auto &input : step.Inputs) {
          if (not whole_producer(input)) continue;
-         const auto bounds = producer_bounds(*input.Producer);
+         const auto bounds = area_bounds(input.Producer->Subregion);
          if (not bounds.valid()) continue;
          auto expanded = Clip;
          expanded.expanding(bounds);
