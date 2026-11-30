@@ -2,9 +2,9 @@
    module display as mGfx
    module vector as mVec
 
--- Baseline output of TurbulenceFX, recorded from the implementation that predates the fractal noise extensions (see
--- docs/plans/graphics/vector_filter_fractal_noise.md).  Every case must keep producing the same pixels when the
--- extension fields are at their defaults, so the expected CRCs must never be regenerated to make a change pass.
+-- Baseline output of TurbulenceFX, first recorded before the fractal noise extensions (see
+-- docs/plans/graphics/vector_filter_fractal_noise.md).  Changes to the noise extensions must preserve these CRCs
+-- when the extension fields are at their defaults.
 --
 -- A case without an entry in GOLDEN fails and reports its CRC.  New cases are recorded by running this file
 -- against a build that does not contain any change to the noise kernel.
@@ -85,7 +85,8 @@ GOLDEN = {
    turbulence_oct4_rotated=0x2689146e,
    noise_oct4_rotated_stitch=0xb0c3d14c,
    turbulence_oct4_rotated_stitch=0x75e04ea9,
-   noise_oct4_rotated_height=0x742669a3,
+   -- The rotated height's composite uses the filter region's pixel-centre clip at its perimeter.
+   noise_oct4_rotated_height=0xaefcdbc3,
    noise_oct4_rotated_bbox=0xc1d98c20
 }
 

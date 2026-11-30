@@ -4908,3 +4908,28 @@ end
    assert(lookupFX(svg), 'xvg:feLookup must be created')
    assert(lookupPixel(svg, 5, 30) is '0,255,0,255', 'xvg:feLookup must draw in an svg2 document')
 end
+
+@Test global function FullRegionFilterOutputFollowsTheClientTransform()
+   local flood = '<feFlood x="24" y="24" width="16" height="16" flood-color="lime" result="tile"/>'
+   local cases = {
+      { name='Tile', effects=flood .. '<feTile in="tile"/>', alpha=255 },
+      { name='Oversized tile', effects=flood .. '<feTile in="tile" x="-4" y="-4" width="72" height="72"/>', alpha=255 },
+      { name='Lookup', effects=flood ..
+         '<xvg:feLookup in="tile" edgeMode="repeat" scaleX="4" scaleY="4" offsetX="-1.5" offsetY="-1.5"/>', alpha=255 },
+      { name='Displacement', effects=flood .. '<feFlood flood-color="gray" result="map"/>' ..
+         '<feDisplacementMap in="tile" in2="map" scale="1" xvg:edgeMode="repeat"/>', alpha=255 },
+      { name='Turbulence', effects='<feTurbulence type="fractalNoise" baseFrequency="0"/>', alpha=127 },
+      { name='Cellular', effects='<xvg:feCellular/>', alpha=255 }
+   }
+   for transform in values(array<str> { 'rotate(30 32 32)', 'skewX(30)' }) do
+      local content = f'<rect width="64" height="64" transform="{transform}" filter="url(#f)"/>'
+      for _, case in cases do
+         local svg <close> = document(case.effects, content, 64, KOTUKU_NS, 'filterUnits="userSpaceOnUse"')
+         local bmp <close> = draw(svg, 64)
+         local inside = mGfx.ReadRGBPixel(bmp, 32, 32).alpha
+         local corner = mGfx.ReadRGBPixel(bmp, 2, 16).alpha
+         assert(inside is case.alpha, f'{case.name} ({transform}) interior alpha is {inside}, expected {case.alpha}')
+         assert(corner is 0, f'{case.name} ({transform}) corner alpha is {corner}, expected 0')
+      end
+   end
+end

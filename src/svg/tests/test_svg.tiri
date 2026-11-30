@@ -366,7 +366,7 @@ end
 @Test global function GradientMap()        hashTestSVG('filters/gradient_map.svg', 0x6803a862) end
 @Test global function MathFilters()        hashTestSVG('filters/math.svg', 0x8e26d7d5) end
 @Test global function LookupFilters()      hashTestSVG('filters/lookup.svg', 0x25892394) end
-@Test global function TileFilters()        hashTestSVG('filters/tile.svg', 0xf42eedbc) end
+@Test global function TileFilters()        hashTestSVG('filters/tile.svg', 0x2d8dd773) end
 @Test global function ConvolveUnit2()      hashTestSVG('filters/kernel_unit_length_2.svg', 0x580ae3ba) end
 @Test global function ConvolveUnit05()     hashTestSVG('filters/kernel_unit_length_0_5.svg', 0xb071bda1) end
 @Test global function RockyLighting()      hashTestSVG('filters/rocky_lighting.svg', 0x4199c499) end
@@ -388,7 +388,7 @@ end
 @Test global function W3Gauss1()           hashTestSVG('filters/w3-filters-gauss-01-b.svg', 0x4c7b5e50) end
 @Test global function W3Gauss2()           hashTestSVG('filters/w3-filters-gauss-02-f.svg', 0x6cfe6032) end
 @Test global function W3Gauss3()           hashTestSVG('filters/w3-filters-gauss-03-f.svg', 0xd4cc8f68) end
-@Test global function W3Image()            hashTestSVG('filters/w3-image.svg', 0xfd5579d0) end
+@Test global function W3Image()            hashTestSVG('filters/w3-image.svg', 0x39cfd334) end
 @Test global function W3Morphology()       hashTestSVG('filters/w3-morphology.svg', 0xef0020f0) end
 @Test global function W3Offset()           hashTestSVG('filters/w3-offset.svg', 0x2a25b1d5) end
 @Test global function W3Tile()             hashTestSVG('filters/w3-filters-tile-01-b.svg', 0xa2c30052) end
