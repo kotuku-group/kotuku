@@ -554,13 +554,13 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     comment='Scattered motif filter support class.', extended=true,
     references={ 'VSF', 'OP', 'VSM', 'ScatterParticle' }
   }, [[
-    ~struct(FRGB) BackgroundColour
+    ~struct(FRGB) BkgdColour
     ~struct(FRGB) Tint
     ~int(OP) BlendMode
     ~int(VSM) ResampleMethod
     ~array(struct(ScatterParticle)) Particles
-    ~obj(FilterEffect) Background
-    ~int(VSF) BackgroundType
+    ~obj(FilterEffect) BkgdFilter
+    ~int(VSF) BkgdType
   ]])
 
   klass('TileFX', {

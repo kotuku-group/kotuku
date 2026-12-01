@@ -149,12 +149,12 @@ end
    assert(fx.tintAmount is 0, 'TintAmount default')
    assert(fx.blendMode is OP_OVER, 'BlendMode default')
    assert(fx.resampleMethod is VSM_BILINEAR, 'ResampleMethod default')
-   assert(fx.backgroundType is VSF_NONE, 'BackgroundType default')
-   assert(fx.background is nil, 'Background default')
+   assert(fx.bkgdType is VSF_NONE, 'BkgdType default')
+   assert(fx.bkgdFilter is nil, 'BkgdFilter default')
    assert(#fx.particles is 0, 'Particles default to an empty list')
    local tint = fx.tint
    assert((tint.red is 1) and (tint.green is 1) and (tint.blue is 1), 'Tint defaults to white')
-   assert(fx.backgroundColour.alpha is 0, 'BackgroundColour defaults to transparent')
+   assert(fx.bkgdColour.alpha is 0, 'BkgdColour defaults to transparent')
 
    fx.seed = -5000000000
    assert(fx.seed is -5000000000, 'Seeds must not be truncated to 32 bits')
@@ -184,7 +184,7 @@ end
       { 'blendMode', OP_XOR, ERR_NoSupport }, { 'blendMode', OP_ARITHMETIC, ERR_NoSupport },
       { 'blendMode', OP_IN, ERR_NoSupport }, { 'blendMode', OP_CONTRAST, ERR_NoSupport },
       { 'resampleMethod', VSM_BICUBIC, ERR_NoSupport },
-      { 'backgroundType', VSF_FILL, ERR_NoSupport }
+      { 'bkgdType', VSF_FILL, ERR_NoSupport }
    }
 
    for _, entry in cases do
@@ -201,7 +201,7 @@ end
    assert(fx.resampleMethod is VSM_NEIGHBOUR, 'NEIGHBOUR is accepted')
 
    try
-      fx.backgroundColour = colour(nan, 0.5, 0.5, 1.0)
+      fx.bkgdColour = colour(nan, 0.5, 0.5, 1.0)
       raise 'Non-finite FRGB colour must be rejected'
    except e when ERR_InvalidValue
    end
@@ -408,7 +408,7 @@ end
 
    fx.tintAmount = 0
    fx.opacity = 0.5
-   fx.backgroundColour = colour(0, 1, 0)
+   fx.bkgdColour = colour(0, 1, 0)
    r, g, b, a = rgba(render(scene), 8, 8)
    assert(near(r, 128) and (g is 255) and near(b, 128) and (a is 255), f'Opacity 0.5 over green: {r},{g},{b},{a}')
 end
@@ -421,7 +421,7 @@ end
    local red = flood(filter, colour(1, 0, 0), { 0, 0, 4, 4 })
    local fx = filter.new('ScatterFX', gridFields(16, 8))
    fx.particles = { particle(red, 1) }
-   fx.backgroundColour = colour(0, 1, 0)
+   fx.bkgdColour = colour(0, 1, 0)
 
    for _, field in { 'density', 'size', 'opacity' } do
       fx[field] = 0
@@ -444,25 +444,25 @@ end
    local yellow = filter.new('FloodFX', { colour=colour(1, 1, 0) })
    local fx = filter.new('ScatterFX', gridFields(16, 8))
    fx.particles = { particle(red, 1) }
-   fx.backgroundColour = colour(0, 1, 0)
+   fx.bkgdColour = colour(0, 1, 0)
 
-   fx.backgroundType = VSF_GRAPHIC
+   fx.bkgdType = VSF_GRAPHIC
    local pixels = render(scene)
    assert(at(pixels, 1, 1) is '255,255,255,255', f'SourceGraphic background, got {at(pixels, 1, 1)}')
    assert(at(pixels, 8, 8) is '255,0,0,255', f'Particles over SourceGraphic, got {at(pixels, 8, 8)}')
 
-   fx.background = yellow
-   assert(fx.backgroundType is VSF_REFERENCE, 'Setting Background selects REFERENCE')
+   fx.bkgdFilter = yellow
+   assert(fx.bkgdType is VSF_REFERENCE, 'Setting BkgdFilter selects REFERENCE')
    pixels = render(scene)
    assert(at(pixels, 1, 1) is '255,255,0,255', f'Referenced background, got {at(pixels, 1, 1)}')
    assert(at(pixels, 8, 8) is '255,0,0,255', f'Particles over a referenced background, got {at(pixels, 8, 8)}')
 
-   fx.background = nil
-   assert(fx.backgroundType is VSF_NONE, 'Clearing Background selects NONE')
+   fx.bkgdFilter = nil
+   assert(fx.bkgdType is VSF_NONE, 'Clearing BkgdFilter selects NONE')
    pixels = render(scene)
-   assert(at(pixels, 1, 1) is '0,255,0,255', f'BackgroundColour, got {at(pixels, 1, 1)}')
+   assert(at(pixels, 1, 1) is '0,255,0,255', f'BkgdColour, got {at(pixels, 1, 1)}')
 
-   fx.backgroundType = VSF_REFERENCE
+   fx.bkgdType = VSF_REFERENCE
    pixels = render(scene)
    assert(isBlue(pixels, 1, 1), 'A REFERENCE background without a producer must fail to draw')
 end
@@ -528,7 +528,7 @@ end
       local green = flood(filter, colour(0, 0.6, 0.2, 0.8), { 6, 0, 3, 3 })
       local fx = filter.new('ScatterFX', {
          cellWidth=10, cellHeight=10, size=9, density=1.5, aspectJitter=0.5, seed=Seed ?? 7,
-         backgroundColour=colour(0.1, 0.1, 0.3)
+         bkgdColour=colour(0.1, 0.1, 0.3)
       })
       fx.particles = { particle(red, 1), particle(green, 2) }
       return render(scene)
@@ -560,7 +560,7 @@ end
    local fx = filter.new('ScatterFX', gridFields(16, 8))
    fx.particles = { particle(white, 1) }
    fx.opacity = 0.5
-   fx.backgroundColour = colour(0, 0, 0)
+   fx.bkgdColour = colour(0, 0, 0)
    local r, g, b, a = rgba(render(scene), 8, 8)
    -- Half white over black in linear light encodes to sRGB 188.
    assert(near(r, 188) and near(g, 188) and near(b, 188) and (a is 255), f'Linear blend: {r},{g},{b},{a}')
@@ -686,7 +686,7 @@ end
 function periodicFields():table
    return {
       cellWidth=8, cellHeight=8, periodX=4, periodY=4, size=11, density=1.5, jitter=1, sizeJitter=0.3,
-      aspectJitter=0.4, layers=2, seed=99, backgroundColour=colour(0.1, 0.2, 0.3)
+      aspectJitter=0.4, layers=2, seed=99, bkgdColour=colour(0.1, 0.2, 0.3)
    }
 end
 
@@ -751,7 +751,7 @@ end
    local red = flood(filter, colour(1, 0, 0), { 0, 0, 4, 4 })
    local fx = filter.new('ScatterFX', gridFields(16, 8))
    fx.particles = { particle(red, 1) }
-   fx.backgroundColour = colour(0.5, 0.5, 0.5)
+   fx.bkgdColour = colour(0.5, 0.5, 0.5)
 
    local expected = {
       { OP_OVER, 255, 0, 0 }, { OP_ATOP, 255, 0, 0 }, { OP_MULTIPLY, 128, 0, 0 }, { OP_SCREEN, 255, 128, 128 },
@@ -778,12 +778,12 @@ end
 
    local clear = colour(0, 0, 0)
    clear.alpha = 0
-   fx.backgroundColour = clear
+   fx.bkgdColour = clear
    fx.blendMode = OP_ATOP
    local pixels = render(scene)
    assert(at(pixels, 8, 8) is '0,0,0,0', f'ATOP over transparency, got {at(pixels, 8, 8)}')
 
-   fx.backgroundColour = colour(1, 1, 1, 0.5)
+   fx.bkgdColour = colour(1, 1, 1, 0.5)
    fx.blendMode = OP_MINUS
    local r, g, b, a = rgba(render(scene), 8, 8)
    -- Premultiplied (0.5, 0.5, 0.5) minus (1, 0, 0) leaves (0, 0.5, 0.5) at the particle's full alpha.
@@ -833,7 +833,7 @@ end
    local scene <close>, filter = makeScene({ page=32 })
    filter.width = 70032
    local fx = filter.new('ScatterFX', gridFields(16, 8))
-   fx.backgroundColour = colour(1, 0, 0)
+   fx.bkgdColour = colour(1, 0, 0)
    local p = struct<ScatterParticle>
    p.sourceType = VSF_GRAPHIC
    p.weight = 1
@@ -927,7 +927,7 @@ end
       local white = flood(filter, colour(1, 1, 1), { 0, 0, SIZE, SIZE })
       local fx = filter.new('ScatterFX', {
          cellWidth=10, cellHeight=10, aspectJitter=0.5, seed=3, tint=colour(0, 0.5, 1),
-         backgroundColour=colour(0.1, 0.1, 0.3)
+         bkgdColour=colour(0.1, 0.1, 0.3)
       })
       fx.particles = { particle(red, 1), particle(green, 2) }
       if Mapped then
@@ -1008,7 +1008,7 @@ end
 
    -- Opacity: half over green on the left, opaque on the right.
 
-   fx.backgroundColour = colour(0, 1, 0)
+   fx.bkgdColour = colour(0, 1, 0)
    check fx.acSetKey('Opacity', f'{key} 0.5 1')
    pixels = render(scene)
    local r, g, b, a = rgba(pixels, 8, 8)
@@ -1018,7 +1018,7 @@ end
    check fx.acSetKey('Opacity', '')
    local clear = colour(0, 0, 0)
    clear.alpha = 0 -- colour() treats an alpha of 0 as unset
-   fx.backgroundColour = clear
+   fx.bkgdColour = clear
 
    -- TintAmount: untinted on the left, fully tinted by grey on the right.
 

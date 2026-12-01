@@ -26,8 +26,8 @@ particle's centre, before the particle's random variation is applied, so a parti
 map.  Raising the mapped density adds particles without moving existing ones.  Percentages in a mapped size refer to
 the normalised diagonal of the filter region, as for #Size.
 
-Particles are drawn over #Background, which can be an earlier effect or a standard source, or over the solid
-#BackgroundColour, which is transparent by default.
+Particles are drawn over #BkgdFilter, which can be an earlier effect or a standard source, or over the solid
+#BkgdColour, which is transparent by default.
 
 All placement decisions are a function of #Seed and the cell coordinates alone, so clipped, partial and full
 redraws produce identical pixels.
@@ -98,7 +98,7 @@ class extScatterFX : public extFilterEffect {
    double TintAmount = 0.0;
    double LayerScale = 0.5;
    double LayerOpacity = 0.5;
-   FRGB BackgroundColour = { 0.0f, 0.0f, 0.0f, 0.0f };
+   FRGB BkgdColour = { 0.0f, 0.0f, 0.0f, 0.0f };
    FRGB Tint = { 1.0f, 1.0f, 1.0f, 1.0f };
    OP BlendMode = OP::OVER;
    VSM ResampleMethod = VSM::BILINEAR;
@@ -662,11 +662,11 @@ static ERR SCATTERFX_Draw(extScatterFX *Self, struct acDraw *Args)
    auto working_colour = [&](float Value) {
       return float(linear_rgb ? scatter_srgb_to_linear(Value) : std::clamp(double(Value), 0.0, 1.0));
    };
-   const float bkgd_alpha = std::clamp(Self->BackgroundColour.Alpha, 0.0f, 1.0f);
+   const float bkgd_alpha = std::clamp(Self->BkgdColour.Alpha, 0.0f, 1.0f);
    const std::array<float, 4> bkgd_colour = {
-      working_colour(Self->BackgroundColour.Red) * bkgd_alpha,
-      working_colour(Self->BackgroundColour.Green) * bkgd_alpha,
-      working_colour(Self->BackgroundColour.Blue) * bkgd_alpha,
+      working_colour(Self->BkgdColour.Red) * bkgd_alpha,
+      working_colour(Self->BkgdColour.Green) * bkgd_alpha,
+      working_colour(Self->BkgdColour.Blue) * bkgd_alpha,
       bkgd_alpha
    };
    const double tint_r = working_colour(Self->Tint.Red);
@@ -1049,20 +1049,20 @@ static ERR SCATTERFX_SET_AspectJitter(extScatterFX *Self, double Value)
 /*********************************************************************************************************************
 
 -FIELD-
-Background: Optional earlier effect drawn beneath the particles.
+BkgdFilter: Optional earlier effect drawn beneath the particles.
 
 Bind an earlier effect in the same filter to draw the particles over its result.  Setting a non-null producer sets
-#BackgroundType to `REFERENCE`, and setting `NULL` sets it to `NONE`, which restores #BackgroundColour.
+#BkgdType to `REFERENCE`, and setting `NULL` sets it to `NONE`, which restores #BkgdColour.
 
 *********************************************************************************************************************/
 
-static ERR SCATTERFX_GET_Background(extScatterFX *Self, objFilterEffect **Value)
+static ERR SCATTERFX_GET_BkgdFilter(extScatterFX *Self, objFilterEffect **Value)
 {
    *Value = Self->BackgroundInput.Reference;
    return ERR::Okay;
 }
 
-static ERR SCATTERFX_SET_Background(extScatterFX *Self, objFilterEffect *Value)
+static ERR SCATTERFX_SET_BkgdFilter(extScatterFX *Self, objFilterEffect *Value)
 {
    if (not Value) {
       if ((Self->BackgroundInput.Source != VSF::NONE) or (Self->BackgroundInput.Reference != nullptr)) {
@@ -1076,37 +1076,37 @@ static ERR SCATTERFX_SET_Background(extScatterFX *Self, objFilterEffect *Value)
 /*********************************************************************************************************************
 
 -FIELD-
-BackgroundColour: Solid colour drawn beneath the particles when there is no #Background.
+BkgdColour: Solid colour drawn beneath the particles when there is no #BkgdFilter.
 
 Stored in straight sRGB RGBA format with components clamped to [0, 1].  Defaults to transparent.  Ignored unless
-#BackgroundType is `NONE`.
+#BkgdType is `NONE`.
 
 *********************************************************************************************************************/
 
-static ERR SCATTERFX_SET_BackgroundColour(extScatterFX *Self, FRGB *Value)
+static ERR SCATTERFX_SET_BkgdColour(extScatterFX *Self, FRGB *Value)
 {
-   return update_scatter_colour(Self, Self->BackgroundColour, Value);
+   return update_scatter_colour(Self, Self->BkgdColour, Value);
 }
 
 /*********************************************************************************************************************
 
 -FIELD-
-BackgroundType: Selects the source drawn beneath the particles.
+BkgdType: Selects the source drawn beneath the particles.
 Lookup: VSF
 
-Defaults to `NONE`, which draws #BackgroundColour.  Setting a standard source (`GRAPHIC`, `ALPHA`, `BKGD` or
-`BKGD_ALPHA`) draws the particles over that source and clears #Background.  Setting `REFERENCE` requires
-#Background to be bound before drawing.
+Defaults to `NONE`, which draws #BkgdColour.  Setting a standard source (`GRAPHIC`, `ALPHA`, `BKGD` or
+`BKGD_ALPHA`) draws the particles over that source and clears #BkgdFilter.  Setting `REFERENCE` requires
+#BkgdFilter to be bound before drawing.
 
 *********************************************************************************************************************/
 
-static ERR SCATTERFX_GET_BackgroundType(extScatterFX *Self, VSF &Value)
+static ERR SCATTERFX_GET_BkgdType(extScatterFX *Self, VSF &Value)
 {
    Value = Self->BackgroundInput.Source;
    return ERR::Okay;
 }
 
-static ERR SCATTERFX_SET_BackgroundType(extScatterFX *Self, VSF Value)
+static ERR SCATTERFX_SET_BkgdType(extScatterFX *Self, VSF Value)
 {
    if ((Value IS VSF::NONE) or ((Value >= VSF::GRAPHIC) and (Value <= VSF::BKGD_ALPHA))) {
       return set_named_filter_input(Self, Self->BackgroundInput.Name, Value, nullptr);
@@ -1628,9 +1628,9 @@ static ERR scatter_xml(const extScatterFX &Effect, filter_xml_element &Element)
 
    Element.Name = "xvg:feScatter";
 
-   if (Effect.BackgroundColour.Red or Effect.BackgroundColour.Green or Effect.BackgroundColour.Blue or
-       Effect.BackgroundColour.Alpha) {
-      write_filter_xml_colour(Element, "backgroundColor", Effect.BackgroundColour);
+   if (Effect.BkgdColour.Red or Effect.BkgdColour.Green or Effect.BkgdColour.Blue or
+       Effect.BkgdColour.Alpha) {
+      write_filter_xml_colour(Element, "backgroundColor", Effect.BkgdColour);
    }
 
    if (Effect.Seed) Element.attribute("seed", Effect.Seed);
@@ -1717,7 +1717,7 @@ static const FieldArray clScatterFXFields[] = {
    { "TintAmount",        FDF_DOUBLE|FDF_RW, nullptr, SCATTERFX_SET_TintAmount },
    { "LayerScale",        FDF_DOUBLE|FDF_RW, nullptr, SCATTERFX_SET_LayerScale },
    { "LayerOpacity",      FDF_DOUBLE|FDF_RW, nullptr, SCATTERFX_SET_LayerOpacity },
-   { "BackgroundColour",  FDF_STRUCT|FDF_RW, nullptr, SCATTERFX_SET_BackgroundColour, "FRGB" },
+   { "BkgdColour",        FDF_STRUCT|FDF_RW, nullptr, SCATTERFX_SET_BkgdColour, "FRGB" },
    { "Tint",              FDF_STRUCT|FDF_RW, nullptr, SCATTERFX_SET_Tint, "FRGB" },
    { "BlendMode",         FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, SCATTERFX_SET_BlendMode, &clScatterFXOP },
    { "ResampleMethod",    FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, SCATTERFX_SET_ResampleMethod, &clScatterFXVSM },
@@ -1726,8 +1726,8 @@ static const FieldArray clScatterFXFields[] = {
    { "PeriodY",           FDF_INT|FDF_RW, nullptr, SCATTERFX_SET_PeriodY },
    // Virtual fields
    { "Particles",         FDF_VIRTUAL|FDF_STRUCT|FDF_ARRAY|FDF_RW|FDF_PURE, SCATTERFX_GET_Particles, SCATTERFX_SET_Particles, "ScatterParticle" },
-   { "Background",        FDF_VIRTUAL|FDF_OBJECT|FDF_RW|FDF_PURE, SCATTERFX_GET_Background, SCATTERFX_SET_Background, CLASSID::FILTEREFFECT },
-   { "BackgroundType",    FDF_VIRTUAL|FDF_INT|FDF_LOOKUP|FDF_RW|FDF_PURE, SCATTERFX_GET_BackgroundType, SCATTERFX_SET_BackgroundType, &clScatterFXVSF },
+   { "BkgdFilter",        FDF_VIRTUAL|FDF_OBJECT|FDF_RW|FDF_PURE, SCATTERFX_GET_BkgdFilter, SCATTERFX_SET_BkgdFilter, CLASSID::FILTEREFFECT },
+   { "BkgdType",          FDF_VIRTUAL|FDF_INT|FDF_LOOKUP|FDF_RW|FDF_PURE, SCATTERFX_GET_BkgdType, SCATTERFX_SET_BkgdType, &clScatterFXVSF },
    { "XMLDef",            FDF_VIRTUAL|FDF_CPPSTRING|FDF_STORE|FDF_R|FDF_PURE, FILTEREFFECT_GET_XMLDef },
    END_FIELD
 };

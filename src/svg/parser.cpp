@@ -3180,16 +3180,16 @@ ERR svgState::parse_fe_scatter(objVectorFilter *Filter, XTag &Tag) noexcept
       switch(strhash(Tag.Attribs[a].Name)) {
          case strhash("background"): {
             const auto text = kt::font_traits::trim(std::string_view(val));
-            if (text IS "none") valid = fx->setBackgroundType(VSF::NONE) IS ERR::Okay;
-            else if (const auto source = standard_source(text)) valid = fx->setBackgroundType(*source) IS ERR::Okay;
+            if (text IS "none") valid = fx->setBkgdType(VSF::NONE) IS ERR::Okay;
+            else if (const auto source = standard_source(text)) valid = fx->setBkgdType(*source) IS ERR::Okay;
             else {
                const auto input = Self->Effects.find(std::string(text));
-               valid = (input != Self->Effects.end()) and (fx->setBackground(input->second) IS ERR::Okay);
+               valid = (input != Self->Effects.end()) and (fx->setBkgdFilter(input->second) IS ERR::Okay);
             }
             break;
          }
 
-         case strhash("backgroundColor"): valid = set_colour(val, &objScatterFX::setBackgroundColour); break;
+         case strhash("backgroundColor"): valid = set_colour(val, &objScatterFX::setBkgdColour); break;
          case strhash("tint"):            valid = set_colour(val, &objScatterFX::setTint); break;
 
          case SVF_seed: {

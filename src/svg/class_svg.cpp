@@ -594,8 +594,8 @@ fails to draw.  The element's own attributes are unprefixed:
 
 <list type="bullet">
 <li>`background`: `SourceGraphic`, `SourceAlpha`, `BackgroundImage`, `BackgroundAlpha` or the name of an earlier
-`result`, drawn beneath the particles.  Sets @ScatterFX.Background or @ScatterFX.BackgroundType.</li>
-<li>`backgroundColor` and `tint`: SVG colours (including `currentColor`) that set @ScatterFX.BackgroundColour and
+`result`, drawn beneath the particles.  Sets @ScatterFX.BkgdFilter or @ScatterFX.BkgdType.</li>
+<li>`backgroundColor` and `tint`: SVG colours (including `currentColor`) that set @ScatterFX.BkgdColour and
 @ScatterFX.Tint.  The background colour is transparent by default and the alpha of the tint is ignored.</li>
 <li>`seed`: a 64-bit integer that selects placement, motif choice, variation and stacking order.  Sets
 @ScatterFX.Seed.</li>

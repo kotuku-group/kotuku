@@ -5004,7 +5004,7 @@ end
    local svg <close> = document(effects, content, 64, KOTUKU_NS, 'filterUnits="userSpaceOnUse"')
    local _, filter = check svg.scene.mtFindDef('f')
    local fx = scatterFX(svg)
-   assert((fx.background.id is filter.children('FloodFX')[1]) and (fx.backgroundType is VSF_REFERENCE),
+   assert((fx.bkgdFilter.id is filter.children('FloodFX')[1]) and (fx.bkgdType is VSF_REFERENCE),
       'The background must bind to its earlier filter result')
    assert((#fx.particles is 3) and (fx.particles[0].effectID is filter.children('FloodFX')[0]) and
       (fx.particles[0].weight is 3) and (fx.particles[1].sourceType is VSF_GRAPHIC) and

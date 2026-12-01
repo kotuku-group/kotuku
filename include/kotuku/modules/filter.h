@@ -3227,7 +3227,7 @@ class objScatterFX : public objFilterEffect {
 
    // Customised field getting
 
-   inline ERR getBackgroundColour(struct FRGB * &Value) noexcept {
+   inline ERR getBkgdColour(struct FRGB * &Value) noexcept {
       Value = ((struct FRGB *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 168));
       return ERR::Okay;
    }
@@ -3248,17 +3248,17 @@ class objScatterFX : public objFilterEffect {
    }
 
    inline ERR getParticles(std::span<struct ScatterParticle> &Value) noexcept {
-      auto field = &this->Class->Dictionary[34];
+      auto field = &this->Class->Dictionary[36];
       return field->GetValue(this, &Value);
    }
 
-   inline ERR getBackground(objFilterEffect * &Value) noexcept {
+   inline ERR getBkgdFilter(objFilterEffect * &Value) noexcept {
       auto field = &this->Class->Dictionary[18];
       return field->GetValue(this, &Value);
    }
 
-   inline ERR getBackgroundType(VSF &Value) noexcept {
-      auto field = &this->Class->Dictionary[38];
+   inline ERR getBkgdType(VSF &Value) noexcept {
+      auto field = &this->Class->Dictionary[25];
       return field->GetValue(this, &Value);
    }
 
@@ -3365,8 +3365,8 @@ class objScatterFX : public objFilterEffect {
 
    // Customised field setting
 
-   inline ERR setBackgroundColour(const struct FRGB & Value) noexcept {
-      auto field = &this->Class->Dictionary[36];
+   inline ERR setBkgdColour(const struct FRGB & Value) noexcept {
+      auto field = &this->Class->Dictionary[23];
       return field->WriteValue(this, field, FD_STRUCT, &Value);
    }
 
@@ -3386,17 +3386,17 @@ class objScatterFX : public objFilterEffect {
    }
 
    inline ERR setParticles(std::span<const struct ScatterParticle> Value) noexcept {
-      auto field = &this->Class->Dictionary[34];
+      auto field = &this->Class->Dictionary[36];
       return field->WriteValue(this, field, 0x00101318, &Value);
    }
 
-   inline ERR setBackground(objFilterEffect * Value) noexcept {
+   inline ERR setBkgdFilter(objFilterEffect * Value) noexcept {
       auto field = &this->Class->Dictionary[18];
       return field->WriteValue(this, field, 0x08100309, Value);
    }
 
-   inline ERR setBackgroundType(const VSF Value) noexcept {
-      auto field = &this->Class->Dictionary[38];
+   inline ERR setBkgdType(const VSF Value) noexcept {
+      auto field = &this->Class->Dictionary[25];
       return field->WriteValue(this, field, FD_INT, &Value);
    }
 
@@ -3411,22 +3411,22 @@ class objScatterFX : public objFilterEffect {
    }
 
    inline ERR setCellHeight(const Unit Value) noexcept {
-      auto field = &this->Class->Dictionary[24];
+      auto field = &this->Class->Dictionary[26];
       return field->WriteValue(this, field, FD_UNIT, &Value);
    }
 
    inline ERR setOriginX(const Unit Value) noexcept {
-      auto field = &this->Class->Dictionary[32];
+      auto field = &this->Class->Dictionary[34];
       return field->WriteValue(this, field, FD_UNIT, &Value);
    }
 
    inline ERR setOriginY(const Unit Value) noexcept {
-      auto field = &this->Class->Dictionary[27];
+      auto field = &this->Class->Dictionary[29];
       return field->WriteValue(this, field, FD_UNIT, &Value);
    }
 
    inline ERR setSize(const Unit Value) noexcept {
-      auto field = &this->Class->Dictionary[23];
+      auto field = &this->Class->Dictionary[24];
       return field->WriteValue(this, field, FD_UNIT, &Value);
    }
 
@@ -3441,42 +3441,42 @@ class objScatterFX : public objFilterEffect {
    }
 
    inline ERR setSizeJitter(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[33];
-      return field->WriteValue(this, field, FD_DOUBLE, &Value);
-   }
-
-   inline ERR setRotation(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[30];
-      return field->WriteValue(this, field, FD_DOUBLE, &Value);
-   }
-
-   inline ERR setRotationJitter(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[31];
-      return field->WriteValue(this, field, FD_DOUBLE, &Value);
-   }
-
-   inline ERR setAspectJitter(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[25];
-      return field->WriteValue(this, field, FD_DOUBLE, &Value);
-   }
-
-   inline ERR setOpacity(const double Value) noexcept {
       auto field = &this->Class->Dictionary[35];
       return field->WriteValue(this, field, FD_DOUBLE, &Value);
    }
 
+   inline ERR setRotation(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[32];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setRotationJitter(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[33];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setAspectJitter(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[27];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setOpacity(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[37];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
    inline ERR setTintAmount(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[26];
+      auto field = &this->Class->Dictionary[28];
       return field->WriteValue(this, field, FD_DOUBLE, &Value);
    }
 
    inline ERR setLayerScale(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[29];
+      auto field = &this->Class->Dictionary[31];
       return field->WriteValue(this, field, FD_DOUBLE, &Value);
    }
 
    inline ERR setLayerOpacity(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[28];
+      auto field = &this->Class->Dictionary[30];
       return field->WriteValue(this, field, FD_DOUBLE, &Value);
    }
 
@@ -3491,7 +3491,7 @@ class objScatterFX : public objFilterEffect {
    }
 
    inline ERR setPeriodY(const int Value) noexcept {
-      auto field = &this->Class->Dictionary[37];
+      auto field = &this->Class->Dictionary[38];
       return field->WriteValue(this, field, FD_INT, &Value);
    }
 

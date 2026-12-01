@@ -17,7 +17,7 @@
 <p>Motifs are declared in <fl>Particles</fl>.  Each entry names an earlier effect in the same filter, such as <class name="SourceFX">SourceFX</class>, <class name="ImageFX">ImageFX</class> or <class name="FloodFX">FloodFX</class>, or a standard source such as <code>SourceGraphic</code>, optionally cropped to a rectangle.  The motif is read from the rendered result of that source, so every particle of an entry shares the same image.  Entries are selected at random in proportion to their weights.</p>
 <p>Particles are placed on a lattice of cells of <fl>CellWidth</fl> by <fl>CellHeight</fl>, anchored at <fl>OriginX</fl> and <fl>OriginY</fl>.  Each cell receives <fl>Density</fl> particles on average, each displaced at random within its cell by up to <fl>Jitter</fl>.  The longest side of each particle is <fl>Size</fl>, varied by <fl>SizeJitter</fl>, and the motif's aspect ratio is preserved unless <fl>AspectJitter</fl> is set.  <fl>Rotation</fl> and <fl>RotationJitter</fl> turn each particle about its centre.  <fl>Opacity</fl>, <fl>Tint</fl> and <fl>TintAmount</fl> control each particle's appearance.  Overlapping particles are stacked in a random order that is fixed by <fl>Seed</fl>.</p>
 <p><fl>Density</fl>, <fl>Size</fl>, <fl>Rotation</fl>, <fl>Opacity</fl> and <fl>TintAmount</fl> can also vary across the area through parameter maps configured with <class name="FilterEffect" method="SetKey">FilterEffect.SetKey()</class>, for example <code>fx.acSetKey('Density', 'noise 0 3')</code>.  Each map is sampled once at a particle's centre, before the particle's random variation is applied, so a particle is never cut by a change in the map.  Raising the mapped density adds particles without moving existing ones.  Percentages in a mapped size refer to the normalised diagonal of the filter region, as for <fl>Size</fl>.</p>
-<p>Particles are drawn over <fl>Background</fl>, which can be an earlier effect or a standard source, or over the solid <fl>BackgroundColour</fl>, which is transparent by default.</p>
+<p>Particles are drawn over <fl>BkgdFilter</fl>, which can be an earlier effect or a standard source, or over the solid <fl>BkgdColour</fl>, which is transparent by default.</p>
 <p>All placement decisions are a function of <fl>Seed</fl> and the cell coordinates alone, so clipped, partial and full redraws produce identical pixels.</p>
 <p>Lengths are in primitive units.  Percentages in <fl>CellWidth</fl> and <fl>OriginX</fl> refer to the width of the filter region, and percentages in <fl>CellHeight</fl> and <fl>OriginY</fl> refer to its height.  Percentages in <fl>Size</fl> refer to the normalised diagonal of the filter region (<code>sqrt((width^2 + height^2) / 2)</code>).  The particle sources do not contribute to the default primitive subregion, which is the filter region unless X, Y, Width and Height are set.</p>
 <p>In SVG, the effect is declared with the <code>xvg:feScatter</code> element, its motifs with <code>xvg:particle</code> children and its parameter maps with <code>xvg:param</code> children.  See <fl>XMLDef</fl> and the <class name="SVG">SVG</class> class for the attributes.</p>
@@ -58,32 +58,32 @@
     </field>
 
     <field>
-      <name>Background</name>
+      <name>BkgdColour</name>
+      <comment>Solid colour drawn beneath the particles when there is no <fl>BkgdFilter</fl>.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>struct FRGB</type>
+      <description>
+<p>Stored in straight sRGB RGBA format with components clamped to [0, 1].  Defaults to transparent.  Ignored unless <fl>BkgdType</fl> is <code>NONE</code>.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>BkgdFilter</name>
       <comment>Optional earlier effect drawn beneath the particles.</comment>
       <access read="G" write="S">Get/Set</access>
       <type class="FilterEffect">*FilterEffect</type>
       <description>
-<p>Bind an earlier effect in the same filter to draw the particles over its result.  Setting a non-null producer sets <fl>BackgroundType</fl> to <code>REFERENCE</code>, and setting <code>NULL</code> sets it to <code>NONE</code>, which restores <fl>BackgroundColour</fl>.</p>
+<p>Bind an earlier effect in the same filter to draw the particles over its result.  Setting a non-null producer sets <fl>BkgdType</fl> to <code>REFERENCE</code>, and setting <code>NULL</code> sets it to <code>NONE</code>, which restores <fl>BkgdColour</fl>.</p>
       </description>
     </field>
 
     <field>
-      <name>BackgroundColour</name>
-      <comment>Solid colour drawn beneath the particles when there is no <fl>Background</fl>.</comment>
-      <access read="R" write="S">Read/Set</access>
-      <type>struct FRGB</type>
-      <description>
-<p>Stored in straight sRGB RGBA format with components clamped to [0, 1].  Defaults to transparent.  Ignored unless <fl>BackgroundType</fl> is <code>NONE</code>.</p>
-      </description>
-    </field>
-
-    <field>
-      <name>BackgroundType</name>
+      <name>BkgdType</name>
       <comment>Selects the source drawn beneath the particles.</comment>
       <access read="G" write="S">Get/Set</access>
       <type lookup="VSF">VSF</type>
       <description>
-<p>Defaults to <code>NONE</code>, which draws <fl>BackgroundColour</fl>.  Setting a standard source (<code>GRAPHIC</code>, <code>ALPHA</code>, <code>BKGD</code> or <code>BKGD_ALPHA</code>) draws the particles over that source and clears <fl>Background</fl>.  Setting <code>REFERENCE</code> requires <fl>Background</fl> to be bound before drawing.</p>
+<p>Defaults to <code>NONE</code>, which draws <fl>BkgdColour</fl>.  Setting a standard source (<code>GRAPHIC</code>, <code>ALPHA</code>, <code>BKGD</code> or <code>BKGD_ALPHA</code>) draws the particles over that source and clears <fl>BkgdFilter</fl>.  Setting <code>REFERENCE</code> requires <fl>BkgdFilter</fl> to be bound before drawing.</p>
 <types lookup="VSF"/>
       </description>
     </field>
