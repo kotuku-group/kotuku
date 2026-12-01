@@ -2945,7 +2945,9 @@ ERR svgState::parse_fe_paving(objVectorFilter *Filter, XTag &Tag) noexcept
    auto read_colour = [this](std::string_view Value, FRGB &Colour) -> bool {
       const auto text = kt::font_traits::trim(Value);
       if (text.empty() or iequals("none", text)) return false;
-      if (iequals("currentColor", text)) return current_colour(Self->Scene->Viewport, Colour);
+      if ((iequals("currentColor", text)) or (iequals("currentColour", text))) {
+         return current_colour(Self->Scene->Viewport, Colour);
+      }
 
       VectorPainter painter;
       if (vec::ReadPainter(nullptr, text, &painter, nullptr) != ERR::Okay) return false;
@@ -3030,8 +3032,11 @@ ERR svgState::parse_fe_paving(objVectorFilter *Filter, XTag &Tag) noexcept
          case SVF_lightJitter:     valid = set_number(val, &objPavingFX::setLightJitter); break;
          case SVF_heightJitter:    valid = set_number(val, &objPavingFX::setHeightJitter); break;
 
+         case SVF_elementColour:
          case SVF_elementColor:    valid = set_colour(val, &objPavingFX::setElementColour); break;
+         case strhash("jointColour"):
          case SVF_jointColor:      valid = set_colour(val, &objPavingFX::setJointColour); break;
+         case SVF_alternateColour:
          case SVF_alternateColor:  valid = set_colour(val, &objPavingFX::setAlternateColour); break;
 
          case SVF_fillMode: {
@@ -3233,6 +3238,9 @@ ERR svgState::parse_fe_scatter(objVectorFilter *Filter, XTag &Tag) noexcept
          case strhash("aspectJitter"):      valid = set_number(val, &objScatterFX::setAspectJitter); break;
          case SVF_opacity:                  valid = set_number(val, &objScatterFX::setOpacity); break;
          case strhash("tintAmount"):        valid = set_number(val, &objScatterFX::setTintAmount); break;
+         case SVF_hueJitter:                valid = set_number(val, &objScatterFX::setHueJitter); break;
+         case SVF_chromaJitter:             valid = set_number(val, &objScatterFX::setChromaJitter); break;
+         case SVF_lightJitter:              valid = set_number(val, &objScatterFX::setLightJitter); break;
          case strhash("layerScale"):        valid = set_number(val, &objScatterFX::setLayerScale); break;
          case strhash("layerOpacity"):      valid = set_number(val, &objScatterFX::setLayerOpacity); break;
          case strhash("layers"):            valid = set_integer(val, &objScatterFX::setLayers); break;

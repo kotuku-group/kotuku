@@ -14,6 +14,8 @@
 #include <span>
 #include <vector>
 #include "../cellular_noise.h"
+#include "agg_color_rgba.h"
+#include "../../vector/gradient_oklab.h"
 
 constexpr size_t SCATTER_MAX_PARTICLES = 128;       // Maximum entries in ScatterFX.Particles
 constexpr double SCATTER_MAX_DENSITY = 16.0;        // Maximum candidates per cell per layer
@@ -25,6 +27,9 @@ constexpr int SCATTER_MAX_PERIOD = 1048576;         // Maximum PeriodX and Perio
 constexpr double SCATTER_MIN_LAYER_SCALE = 0.1;     // Minimum LayerScale
 constexpr double SCATTER_PERIOD_TOLERANCE = 1e-6;   // Allowed distance of a layer period from an integer
 constexpr double SCATTER_MIP_THRESHOLD = 1.5;       // Source texels per pixel above which mipmaps are sampled
+constexpr double SCATTER_MAX_HUE_JITTER = 180.0;    // Maximum HueJitter, in degrees
+constexpr double SCATTER_MAX_CHROMA_JITTER = 0.4;   // Maximum ChromaJitter, in OKLCH chroma
+constexpr double SCATTER_MAX_LIGHT_JITTER = 1.0;    // Maximum LightJitter, in OKLCH lightness
 
 // Indices of the uniform draws taken from a candidate key.
 
@@ -36,7 +41,10 @@ enum scatter_draw : int {
    SCATTER_U_SIZE = 5,     // Size variation
    SCATTER_U_ASPECT = 6,   // Aspect variation
    SCATTER_U_ROTATION = 7, // Rotation variation
-   SCATTER_Z_KEY = 8       // Stacking order
+   SCATTER_Z_KEY = 8,      // Stacking order
+   SCATTER_U_HUE = 9,      // OKLCH hue variation, also the hue given to neutral colours
+   SCATTER_U_CHROMA = 10,  // OKLCH chroma variation
+   SCATTER_U_LIGHT = 11    // OKLCH lightness variation
 };
 
 //********************************************************************************************************************
@@ -166,10 +174,12 @@ struct scatter_layer {
    int Layer = 0;
 };
 
-// Values that can vary across the plane, evaluated once at each candidate's centre.
+// Values that can vary across the plane, evaluated once at each candidate's centre.  The colour jitters are OKLCH
+// offsets: hue in degrees, chroma and lightness in OKLCH units.
 
 struct scatter_local {
    double Density, Size, Rotation, Opacity, TintAmount;
+   double HueJitter = 0, ChromaJitter = 0, LightJitter = 0;
 };
 
 // Width and height of a motif's source rectangle, used for its aspect ratio.
@@ -186,12 +196,18 @@ struct scatter_candidate {
    double Angle;         // Clockwise rotation in degrees
    double Opacity;       // [0, 1]
    double TintAmount;    // [0, 1]
+   double Hue;           // OKLCH hue offset in degrees, [-HueJitter, HueJitter]
+   double Chroma;        // OKLCH chroma offset, [-ChromaJitter, ChromaJitter]
+   double Light;         // OKLCH lightness offset, [-LightJitter, LightJitter]
+   double HueUnit;       // The unscaled hue draw in [0, 1), which picks the hue of neutral colours
    uint64_t ZKey;        // Stacking key
    int64_t I, J;         // Cell indices
    int64_t WI, WJ;       // Wrapped cell indices that keyed the cell
    uint32_t K;           // Candidate index within the cell
    uint32_t Motif;       // Selected Particles entry
    int Layer;
+   bool HueVaried;       // True if HueJitter was non-zero, so that neutral colours take the hue HueUnit
+   bool ColourVaried;    // True if any colour jitter was non-zero
 };
 
 //********************************************************************************************************************
@@ -253,6 +269,19 @@ inline void scatter_cell(const scatter_layer &Layer, const scatter_weights &Weig
       c.Angle = local.Rotation + (2.0 * scatter_unit(key, SCATTER_U_ROTATION) - 1.0) * Layer.RotationJitter;
       c.Opacity = std::clamp(local.Opacity, 0.0, 1.0) * Layer.OpacityScale;
       c.TintAmount = std::clamp(local.TintAmount, 0.0, 1.0);
+
+      // Colour draws use their own indices, so enabling colour variation leaves every other decision unchanged.
+
+      c.HueVaried = local.HueJitter != 0.0;
+      c.ColourVaried = c.HueVaried or (local.ChromaJitter != 0.0) or (local.LightJitter != 0.0);
+      if (c.ColourVaried) {
+         c.HueUnit = scatter_unit(key, SCATTER_U_HUE);
+         c.Hue = ((2.0 * c.HueUnit) - 1.0) * local.HueJitter;
+         c.Chroma = ((2.0 * scatter_unit(key, SCATTER_U_CHROMA)) - 1.0) * local.ChromaJitter;
+         c.Light = ((2.0 * scatter_unit(key, SCATTER_U_LIGHT)) - 1.0) * local.LightJitter;
+      }
+      else c.Hue = c.Chroma = c.Light = c.HueUnit = 0.0;
+
       c.ZKey = scatter_z_key(key);
       c.I = I;
       c.J = J;
@@ -422,4 +451,64 @@ inline bool scatter_mip_levels(double Rho, int Levels, int &Lower, int &Upper, f
    Upper = std::min(Lower + 1, Levels - 1);
    Mix = (Upper > Lower) ? float(lod - double(Lower)) : 0.0f;
    return true;
+}
+
+//********************************************************************************************************************
+// Per-particle OKLCH colour variation, prepared once per particle and applied to each of its pixels.  The hue offset
+// is held as a rotation of the OKLab (a, b) plane so that no trigonometry is needed per pixel.  Lightness is clamped
+// to [0, 1] and chroma to >= 0.  Neutral colours stay neutral unless the hue varies, in which case they take the
+// seeded hue HueUnit * 2pi.
+
+struct scatter_colour_shift {
+   double Light = 0, Chroma = 0;           // Additive OKLCH offsets
+   double HueCos = 1, HueSin = 0;          // Rotation of the hue of chromatic colours
+   double NeutralCos = 1, NeutralSin = 0;  // Hue given to neutral colours if HueVaried
+   bool HueVaried = false;
+};
+
+inline scatter_colour_shift scatter_prepare_shift(const scatter_candidate &Candidate)
+{
+   constexpr double TWO_PI = 6.283185307179586;
+   const double rotation = Candidate.Hue * (TWO_PI / 360.0);
+   const double neutral = Candidate.HueUnit * TWO_PI;
+   return {
+      .Light      = Candidate.Light,
+      .Chroma     = Candidate.Chroma,
+      .HueCos     = std::cos(rotation),
+      .HueSin     = std::sin(rotation),
+      .NeutralCos = std::cos(neutral),
+      .NeutralSin = std::sin(neutral),
+      .HueVaried  = Candidate.HueVaried
+   };
+}
+
+// Shifts a straight linear RGB colour in place.  Input channels are clamped to [0, 1] and so is the result.
+
+inline void scatter_shift_colour(const scatter_colour_shift &Shift, double &R, double &G, double &B)
+{
+   const auto lab = oklab::from_linear_rgb(std::clamp(R, 0.0, 1.0), std::clamp(G, 0.0, 1.0),
+      std::clamp(B, 0.0, 1.0));
+   const double l = std::clamp(lab.l + Shift.Light, 0.0, 1.0);
+   const double base_c = std::hypot(lab.a, lab.b);
+
+   double c, ca, sa;
+   if (base_c < 1e-6) { // Neutral
+      if (Shift.HueVaried) {
+         c = std::max(0.0, Shift.Chroma);
+         ca = Shift.NeutralCos;
+         sa = Shift.NeutralSin;
+      }
+      else c = ca = sa = 0.0;
+   }
+   else {
+      c = std::max(0.0, base_c + Shift.Chroma);
+      const double ua = lab.a / base_c, ub = lab.b / base_c;
+      ca = (ua * Shift.HueCos) - (ub * Shift.HueSin);
+      sa = (ub * Shift.HueCos) + (ua * Shift.HueSin);
+   }
+
+   const auto result = map_oklab_to_linear_rgb({ l, c * ca, c * sa }, 1.0);
+   R = std::clamp(result.r, 0.0, 1.0);
+   G = std::clamp(result.g, 0.0, 1.0);
+   B = std::clamp(result.b, 0.0, 1.0);
 }

@@ -17,11 +17,13 @@ Particles are placed on a lattice of cells of #CellWidth by #CellHeight, anchore
 cell receives #Density particles on average, each displaced at random within its cell by up to #Jitter.  The
 longest side of each particle is #Size, varied by #SizeJitter, and the motif's aspect ratio is preserved unless
 #AspectJitter is set.  #Rotation and #RotationJitter turn each particle about its centre.  #Opacity, #Tint and
-#TintAmount control each particle's appearance.  Overlapping particles are stacked in a random order that is fixed
-by #Seed.
+#TintAmount control each particle's appearance, and #HueJitter, #ChromaJitter and #LightJitter vary each particle's
+colour in the OKLCH colour space, so that a single motif can yield natural variation in foliage, minerals and
+confetti.  Overlapping particles are stacked in a random order that is fixed by #Seed.
 
-#Density, #Size, #Rotation, #Opacity and #TintAmount can also vary across the area through parameter maps configured
-with @FilterEffect.SetKey(), for example `fx.acSetKey('Density', 'noise 0 3')`.  Each map is sampled once at a
+#Density, #Size, #Rotation, #Opacity, #TintAmount, #HueJitter, #ChromaJitter and #LightJitter can also vary across
+the area through parameter maps configured with @FilterEffect.SetKey(), for example
+`fx.acSetKey('Density', 'noise 0 3')`.  Each map is sampled once at a
 particle's centre, before the particle's random variation is applied, so a particle is never cut by a change in the
 map.  Raising the mapped density adds particles without moving existing ones.  Percentages in a mapped size refer to
 the normalised diagonal of the filter region, as for #Size.
@@ -57,7 +59,10 @@ enum scatter_param : uint16_t {
    SCATTER_PARAM_SIZE,
    SCATTER_PARAM_ROTATION,
    SCATTER_PARAM_OPACITY,
-   SCATTER_PARAM_TINT_AMOUNT
+   SCATTER_PARAM_TINT_AMOUNT,
+   SCATTER_PARAM_HUE_JITTER,
+   SCATTER_PARAM_CHROMA_JITTER,
+   SCATTER_PARAM_LIGHT_JITTER
 };
 
 static constexpr std::array glScatterParams {
@@ -71,7 +76,13 @@ static constexpr std::array glScatterParams {
    filter_param_desc { "Opacity", "opacity", SCATTER_PARAM_OPACITY,
       filter_param_kind::DOUBLE, filter_param_cadence::POINT, 0.0, 1.0, FEM::CLAMP },
    filter_param_desc { "TintAmount", "tintAmount", SCATTER_PARAM_TINT_AMOUNT,
-      filter_param_kind::DOUBLE, filter_param_cadence::POINT, 0.0, 1.0, FEM::CLAMP }
+      filter_param_kind::DOUBLE, filter_param_cadence::POINT, 0.0, 1.0, FEM::CLAMP },
+   filter_param_desc { "HueJitter", "hueJitter", SCATTER_PARAM_HUE_JITTER,
+      filter_param_kind::DOUBLE, filter_param_cadence::POINT, 0.0, SCATTER_MAX_HUE_JITTER, FEM::CLAMP },
+   filter_param_desc { "ChromaJitter", "chromaJitter", SCATTER_PARAM_CHROMA_JITTER,
+      filter_param_kind::DOUBLE, filter_param_cadence::POINT, 0.0, SCATTER_MAX_CHROMA_JITTER, FEM::CLAMP },
+   filter_param_desc { "LightJitter", "lightJitter", SCATTER_PARAM_LIGHT_JITTER,
+      filter_param_kind::DOUBLE, filter_param_cadence::POINT, 0.0, SCATTER_MAX_LIGHT_JITTER, FEM::CLAMP }
 };
 
 class extScatterFX : public extFilterEffect {
@@ -96,6 +107,9 @@ class extScatterFX : public extFilterEffect {
    double AspectJitter = 0.0;
    double Opacity = 1.0;
    double TintAmount = 0.0;
+   double HueJitter = 0.0;
+   double ChromaJitter = 0.0;
+   double LightJitter = 0.0;
    double LayerScale = 0.5;
    double LayerOpacity = 0.5;
    FRGB BkgdColour = { 0.0f, 0.0f, 0.0f, 0.0f };
@@ -239,12 +253,14 @@ struct scatter_instance {
    agg::trans_affine ToSample; // Local pixel coordinates to sample indices of the motif
    double FootprintU, FootprintV; // Width of one pixel in UV units, for edge anti-aliasing
    float Opacity;
+   scatter_colour_shift Shift; // OKLCH variation, if Colour is true
    float TintR, TintG, TintB;  // Multipliers in the working colour space
    float MipMix;               // Weight of MipUpper relative to MipLower
    int Left, Top, Right, Bottom; // Half-open pixel bounds, clipped to the bitmap
    uint32_t Motif;
    int8_t MipLower, MipUpper;  // Mipmap levels, if Mip is true
    bool Mip;                   // True if the particle is minified enough to sample mipmaps
+   bool Colour;                // True if the particle's colour is shifted in OKLCH
 };
 
 // A band of the premultiplied float RGBA buffer, holding rows [Top, Bottom) of the processing bitmap.
@@ -253,6 +269,7 @@ struct scatter_band {
    float *Buffer;
    int Top, Bottom, Width;
    bool Nearest;
+   bool LinearRGB;             // True if the working colour space is linear RGB
 };
 
 //********************************************************************************************************************
@@ -416,11 +433,37 @@ static void scatter_draw_particle(const scatter_band &Band, const scatter_instan
          }
 
          const float scale = float(coverage) * Instance.Opacity;
-         src[3] *= scale;
-         if (not (src[3] > 0)) continue;
-         src[0] *= Instance.TintR * scale;
-         src[1] *= Instance.TintG * scale;
-         src[2] *= Instance.TintB * scale;
+         const float alpha = src[3] * scale;
+         if (not (alpha > 0)) continue;
+
+         if (Instance.Colour) {
+            // The tinted colour is shifted in OKLCH, which requires straight linear RGB.
+
+            const double inverse = 1.0 / double(src[3]);
+            double r = double(src[0]) * inverse * Instance.TintR;
+            double g = double(src[1]) * inverse * Instance.TintG;
+            double b = double(src[2]) * inverse * Instance.TintB;
+            if (not Band.LinearRGB) {
+               r = scatter_srgb_to_linear(r);
+               g = scatter_srgb_to_linear(g);
+               b = scatter_srgb_to_linear(b);
+            }
+            scatter_shift_colour(Instance.Shift, r, g, b);
+            if (not Band.LinearRGB) {
+               r = scatter_linear_to_srgb(r);
+               g = scatter_linear_to_srgb(g);
+               b = scatter_linear_to_srgb(b);
+            }
+            src[0] = float(r) * alpha;
+            src[1] = float(g) * alpha;
+            src[2] = float(b) * alpha;
+         }
+         else {
+            src[0] *= Instance.TintR * scale;
+            src[1] *= Instance.TintG * scale;
+            src[2] *= Instance.TintB * scale;
+         }
+         src[3] = alpha;
          scatter_composite<MODE>(dest, src);
       }
    }
@@ -547,6 +590,7 @@ static ERR SCATTERFX_Draw(extScatterFX *Self, struct acDraw *Args)
 
    const bool mapped = has_param_maps(Self);
    filter_param_sampler density_map, size_map, rotation_map, opacity_map, tint_map;
+   filter_param_sampler hue_map, chroma_map, light_map;
    double max_density = Self->Density, max_size = size, max_opacity = Self->Opacity;
    agg::trans_affine to_scene; // Primitive units to scene pixels
    if (mapped) {
@@ -559,6 +603,12 @@ static ERR SCATTERFX_Draw(extScatterFX *Self, struct acDraw *Args)
       if (auto error = prepare_param_sampler(Self, SCATTER_PARAM_OPACITY, Self->Opacity, opacity_map);
           error != ERR::Okay) return error;
       if (auto error = prepare_param_sampler(Self, SCATTER_PARAM_TINT_AMOUNT, Self->TintAmount, tint_map);
+          error != ERR::Okay) return error;
+      if (auto error = prepare_param_sampler(Self, SCATTER_PARAM_HUE_JITTER, Self->HueJitter, hue_map);
+          error != ERR::Okay) return error;
+      if (auto error = prepare_param_sampler(Self, SCATTER_PARAM_CHROMA_JITTER, Self->ChromaJitter, chroma_map);
+          error != ERR::Okay) return error;
+      if (auto error = prepare_param_sampler(Self, SCATTER_PARAM_LIGHT_JITTER, Self->LightJitter, light_map);
           error != ERR::Okay) return error;
 
       double lowest;
@@ -730,12 +780,14 @@ static ERR SCATTERFX_Draw(extScatterFX *Self, struct acDraw *Args)
          return ERR::OutOfRange;
       }
 
-      const scatter_local constants = { Self->Density, size, Self->Rotation, Self->Opacity, Self->TintAmount };
+      const scatter_local constants = { Self->Density, size, Self->Rotation, Self->Opacity, Self->TintAmount,
+         Self->HueJitter, Self->ChromaJitter, Self->LightJitter };
       auto local = [&](double X, double Y) -> scatter_local {
          if (not mapped) return constants;
          to_scene.transform(&X, &Y);
          return { density_map.sample_point(X, Y), size_map.sample_point(X, Y), rotation_map.sample_point(X, Y),
-            opacity_map.sample_point(X, Y), tint_map.sample_point(X, Y) };
+            opacity_map.sample_point(X, Y), tint_map.sample_point(X, Y), hue_map.sample_point(X, Y),
+            chroma_map.sample_point(X, Y), light_map.sample_point(X, Y) };
       };
       bool overflow = false;
 
@@ -809,6 +861,8 @@ static ERR SCATTERFX_Draw(extScatterFX *Self, struct acDraw *Args)
          instance.TintR = float(1.0 - t + t * tint_r);
          instance.TintG = float(1.0 - t + t * tint_g);
          instance.TintB = float(1.0 - t + t * tint_b);
+         instance.Colour = Candidate.ColourVaried;
+         if (instance.Colour) instance.Shift = scatter_prepare_shift(Candidate);
          instance.Left = int(left);
          instance.Top = int(top);
          instance.Right = int(right);
@@ -922,7 +976,7 @@ static ERR SCATTERFX_Draw(extScatterFX *Self, struct acDraw *Args)
 
       // Composite the band's particles in stacking order.
 
-      const scatter_band band = { Buffer, top, bottom, width, nearest };
+      const scatter_band band = { Buffer, top, bottom, width, nearest, linear_rgb };
       for (size_t e = band_start[Band]; e < band_start[Band + 1]; e++) {
          const auto &instance = instances[entries[e]];
          scatter_draw_particle(blend_mode, band, instance, motifs[instance.Motif]);
@@ -1213,6 +1267,23 @@ static ERR SCATTERFX_SET_CellWidth(extScatterFX *Self, Unit &Value)
 /*********************************************************************************************************************
 
 -FIELD-
+ChromaJitter: Maximum random OKLCH chroma offset of each particle.
+
+Each particle's colour receives a random chroma offset in `[-ChromaJitter, +ChromaJitter]`, applied in the OKLCH
+colour space after #Tint.  Chroma does not fall below zero.  Gamut mapping reduces chroma as needed and clips colours
+near the sRGB gamut boundary.  Neutral (grey) motifs stay neutral unless #HueJitter is also set.  The value must lie
+in [0, 0.4] and defaults to 0.  See #HueJitter for the cost of colour variation.
+
+*********************************************************************************************************************/
+
+static ERR SCATTERFX_SET_ChromaJitter(extScatterFX *Self, double Value)
+{
+   return update_scatter_range(Self, Self->ChromaJitter, Value, 0.0, SCATTER_MAX_CHROMA_JITTER);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
 Density: Expected number of particles per cell.
 
 The value must lie in [0, 16] and defaults to 1.  A whole number gives exactly that many particles in every cell, and
@@ -1224,6 +1295,28 @@ particles keep their positions.  A value of 0 draws the background alone.
 static ERR SCATTERFX_SET_Density(extScatterFX *Self, double Value)
 {
    return update_scatter_range(Self, Self->Density, Value, 0.0, SCATTER_MAX_DENSITY);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+HueJitter: Maximum random OKLCH hue rotation of each particle, in degrees.
+
+Each particle's colour is rotated by a random angle in `[-HueJitter, +HueJitter]` around the OKLCH hue circle, after
+#Tint is applied.  Every pixel of a particle receives the same offset, so a motif keeps its internal shading while
+copies of it differ in hue.  Neutral (grey) colours have no hue to rotate; when #HueJitter is non-zero they are given
+a random hue instead, which is only visible if #ChromaJitter is also set.  The value must lie in [0, 180] and
+defaults to 0.
+
+The offsets of #HueJitter, #ChromaJitter and #LightJitter are drawn from #Seed independently of placement, so
+enabling them never moves a particle or changes its motif.  Colour variation converts each drawn pixel to OKLCH and
+back, which makes particles noticeably more expensive to draw.
+
+*********************************************************************************************************************/
+
+static ERR SCATTERFX_SET_HueJitter(extScatterFX *Self, double Value)
+{
+   return update_scatter_range(Self, Self->HueJitter, Value, 0.0, SCATTER_MAX_HUE_JITTER);
 }
 
 /*********************************************************************************************************************
@@ -1291,6 +1384,22 @@ a whole number of that layer's cells; see #PeriodX.
 static ERR SCATTERFX_SET_LayerScale(extScatterFX *Self, double Value)
 {
    return update_scatter_range(Self, Self->LayerScale, Value, SCATTER_MIN_LAYER_SCALE, 1.0);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+LightJitter: Maximum random OKLCH lightness offset of each particle.
+
+Each particle's colour receives a random lightness offset in `[-LightJitter, +LightJitter]`, applied in the OKLCH
+colour space after #Tint, with the result clamped to [0, 1].  The value must lie in [0, 1] and defaults to 0.  See
+#HueJitter for the cost of colour variation.
+
+*********************************************************************************************************************/
+
+static ERR SCATTERFX_SET_LightJitter(extScatterFX *Self, double Value)
+{
+   return update_scatter_range(Self, Self->LightJitter, Value, 0.0, SCATTER_MAX_LIGHT_JITTER);
 }
 
 /*********************************************************************************************************************
@@ -1630,7 +1739,7 @@ static ERR scatter_xml(const extScatterFX &Effect, filter_xml_element &Element)
 
    if (Effect.BkgdColour.Red or Effect.BkgdColour.Green or Effect.BkgdColour.Blue or
        Effect.BkgdColour.Alpha) {
-      write_filter_xml_colour(Element, "backgroundColor", Effect.BkgdColour);
+      write_filter_xml_colour(Element, "backgroundColour", Effect.BkgdColour);
    }
 
    if (Effect.Seed) Element.attribute("seed", Effect.Seed);
@@ -1662,6 +1771,9 @@ static ERR scatter_xml(const extScatterFX &Effect, filter_xml_element &Element)
    }
 
    if (Effect.TintAmount != 0) Element.attribute("tintAmount", Effect.TintAmount);
+   if (Effect.HueJitter != 0) Element.attribute("hueJitter", Effect.HueJitter);
+   if (Effect.ChromaJitter != 0) Element.attribute("chromaJitter", Effect.ChromaJitter);
+   if (Effect.LightJitter != 0) Element.attribute("lightJitter", Effect.LightJitter);
    if (Effect.Layers != 1) Element.attribute("layers", Effect.Layers);
    if (Effect.LayerScale != 0.5) Element.attribute("layerScale", Effect.LayerScale);
    if (Effect.LayerOpacity != 0.5) Element.attribute("layerOpacity", Effect.LayerOpacity);
@@ -1676,8 +1788,8 @@ static ERR scatter_xml(const extScatterFX &Effect, filter_xml_element &Element)
       case OP::OVERLAY:    Element.attribute("blendMode", "overlay"); break;
       case OP::HARD_LIGHT: Element.attribute("blendMode", "hard-light"); break;
       case OP::SOFT_LIGHT: Element.attribute("blendMode", "soft-light"); break;
-      case OP::DODGE:      Element.attribute("blendMode", "color-dodge"); break;
-      case OP::BURN:       Element.attribute("blendMode", "color-burn"); break;
+      case OP::DODGE:      Element.attribute("blendMode", "colour-dodge"); break;
+      case OP::BURN:       Element.attribute("blendMode", "colour-burn"); break;
       case OP::DIFFERENCE: Element.attribute("blendMode", "difference"); break;
       case OP::EXCLUSION:  Element.attribute("blendMode", "exclusion"); break;
       case OP::PLUS:       Element.attribute("blendMode", "plus"); break;
@@ -1715,6 +1827,9 @@ static const FieldArray clScatterFXFields[] = {
    { "AspectJitter",      FDF_DOUBLE|FDF_RW, nullptr, SCATTERFX_SET_AspectJitter },
    { "Opacity",           FDF_DOUBLE|FDF_RW, nullptr, SCATTERFX_SET_Opacity },
    { "TintAmount",        FDF_DOUBLE|FDF_RW, nullptr, SCATTERFX_SET_TintAmount },
+   { "HueJitter",         FDF_DOUBLE|FDF_RW, nullptr, SCATTERFX_SET_HueJitter },
+   { "ChromaJitter",      FDF_DOUBLE|FDF_RW, nullptr, SCATTERFX_SET_ChromaJitter },
+   { "LightJitter",       FDF_DOUBLE|FDF_RW, nullptr, SCATTERFX_SET_LightJitter },
    { "LayerScale",        FDF_DOUBLE|FDF_RW, nullptr, SCATTERFX_SET_LayerScale },
    { "LayerOpacity",      FDF_DOUBLE|FDF_RW, nullptr, SCATTERFX_SET_LayerOpacity },
    { "BkgdColour",        FDF_STRUCT|FDF_RW, nullptr, SCATTERFX_SET_BkgdColour, "FRGB" },

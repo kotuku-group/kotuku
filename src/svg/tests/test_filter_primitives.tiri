@@ -4046,7 +4046,8 @@ end
    for _, expected in array<str> { 'layout="herringbone"', 'seed="-9007199254740993"', 'elementSize="16 8"',
       'origin="3 4.5"', 'jointWidth="2"', 'bevelWidth="3"', 'cornerRadius="1.5"', 'edgeSoftness="1.25"',
       'bevelProfile="circleOut"', 'edgeProfile="cubicInOut"',
-      'angle="30"', 'elementColor="rgb(192 80 48)"', 'jointColor="rgb(48 40 32)"', 'alternateColor="rgb(80 96 112)"',
+      'angle="30"', 'elementColour="rgb(192 80 48)"', 'jointColour="rgb(48 40 32)"',
+      'alternateColour="rgb(80 96 112)"',
       'hueJitter="15"', 'chromaJitter="0.05"', 'lightJitter="0.1"', 'fillMode="continuous"',
       'resampleMethod="neighbour"', 'elementMap="', 'jointMap="', 'mode="height"', 'elementSize="25% 12"',
       'rowOffset="0.25"', 'elementHeight="1.5"', 'jointHeight="-0.25"', 'heightJitter="0.2"',
@@ -4929,7 +4930,8 @@ end
    local invalid <close> = document('<xvg:feScatter background="missing" backgroundColor="bogus" tint="none" ' ..
       'seed="1.5" cellSize="0" origin="1 2 3" size="-1" density="17" jitter="2" sizeJitter="-0.1" ' ..
       'rotation="x" rotationJitter="-1" aspectJitter="0.96" opacity="1.5" tintAmount="nan" layers="9" ' ..
-      'layerScale="0.05" layerOpacity="2" blendMode="xor" period="-1" resampleMethod="cubic"/>', nil, 64, KOTUKU_NS)
+      'layerScale="0.05" layerOpacity="2" blendMode="xor" period="-1" resampleMethod="cubic" hueJitter="200" ' ..
+      'chromaJitter="0.5" lightJitter="-0.1"/>', nil, 64, KOTUKU_NS)
    assert(effectXML(invalid) is '<xvg:feScatter/>',
       f'Invalid attributes must leave every default in place: {effectXML(invalid)}')
 
@@ -4989,13 +4991,14 @@ end
    <feFlood flood-color="#204060" result="ground"/>
    <xvg:feScatter background="ground" seed="-9007199254740993" cellSize="16 12" origin="3 4.5" density="1.5"
       jitter="0.75" size="10" sizeJitter="0.3" rotation="15" rotationJitter="40" aspectJitter="0.25"
-      opacity="0.9" tint="#80ff80" tintAmount="0.5" layers="2" layerScale="0.75" layerOpacity="0.6"
-      blendMode="screen" resampleMethod="neighbour" x="0" y="0" width="32" height="64" result="left">
+      opacity="0.9" tint="#80ff80" tintAmount="0.5" hueJitter="25" chromaJitter="0.04" lightJitter="0.12"
+      layers="2" layerScale="0.75" layerOpacity="0.6" blendMode="screen" resampleMethod="neighbour" x="0" y="0"
+      width="32" height="64" result="left">
       <xvg:particle in="chip" weight="3"/>
       <xvg:particle in="SourceGraphic" rect="8 8 12 6"/>
       <xvg:particle in="none" weight="0"/>
    </xvg:feScatter>
-   <xvg:feScatter backgroundColour="rgb(250 240 220 / 0.5)" seed="7" cellSize="8" size="25%" period="4 2"
+   <xvg:feScatter backgroundColor="rgb(250 240 220 / 0.5)" seed="7" cellSize="8" size="25%" period="4 2"
       blendMode="multiply" resampleMethod="auto" x="32" y="0" width="32" height="64" result="right">
       <xvg:particle in="chip"/>
    </xvg:feScatter>
@@ -5016,10 +5019,11 @@ end
    for _, expected in array<str> { 'background="effect1"', 'seed="-9007199254740993"', 'cellSize="16 12"',
       'origin="3 4.5"', 'density="1.5"', 'jitter="0.75"', 'size="10"', 'sizeJitter="0.3"', 'rotation="15"',
       'rotationJitter="40"', 'aspectJitter="0.25"', 'opacity="0.9"', 'tint="rgb(128 255 128)"',
-      'tintAmount="0.5"', 'layers="2"', 'layerScale="0.75"', 'layerOpacity="0.6"', 'blendMode="screen"',
+      'tintAmount="0.5"', 'hueJitter="25"', 'chromaJitter="0.04"', 'lightJitter="0.12"', 'layers="2"',
+      'layerScale="0.75"', 'layerOpacity="0.6"', 'blendMode="screen"',
       'resampleMethod="neighbour"', '<xvg:particle in="effect0" weight="3"/>',
       '<xvg:particle in="SourceGraphic" rect="8 8 12 6"/>', '<xvg:particle in="none" weight="0"/>',
-      'backgroundColor="rgb(250 240 220 / 0.5)"', 'cellSize="8"', 'size="25%"', 'period="4 2"',
+      'backgroundColour="rgb(250 240 220 / 0.5)"', 'cellSize="8"', 'size="25%"', 'period="4 2"',
       'blendMode="multiply"', 'resampleMethod="auto"' } do
       assert(xml.find(expected, 0, true), f'EffectXML must write {expected}: {xml}')
    end
@@ -5047,9 +5051,14 @@ end
 
 @Test global function ScatterBlendModesRoundTrip()
    for name in values(array<str> { 'atop', 'multiply', 'screen', 'darken', 'lighten', 'overlay', 'hard-light',
-      'soft-light', 'color-dodge', 'color-burn', 'difference', 'exclusion', 'plus', 'minus' }) do
+      'soft-light', 'colour-dodge', 'colour-burn', 'difference', 'exclusion', 'plus', 'minus' }) do
       local svg <close> = document(f'<xvg:feScatter blendMode="{name}"/>', nil, 64, KOTUKU_NS)
       assert(effectXML(svg) is f'<xvg:feScatter blendMode="{name}"/>', f'{name}: {effectXML(svg)}')
+   end
+   for name in values(array<str> { 'color-dodge', 'color-burn' }) do
+      local svg <close> = document(f'<xvg:feScatter blendMode="{name}"/>', nil, 64, KOTUKU_NS)
+      local canonical = name.replace('color', 'colour')
+      assert(effectXML(svg) is f'<xvg:feScatter blendMode="{canonical}"/>', f'{name}: {effectXML(svg)}')
    end
    local over <close> = document('<xvg:feScatter blendMode="over"/>', nil, 64, KOTUKU_NS)
    assert(effectXML(over) is '<xvg:feScatter/>', 'OVER is the default and must not be written')
@@ -5084,7 +5093,10 @@ end
       '<xvg:param target="size" in="mask" min="4" max="14"/>' ..
       '<xvg:param target="rotation" in="mask" min="0" max="45"/>' ..
       '<xvg:param target="opacity" in="mask" min="1" max="0.5"/>' ..
-      '<xvg:param target="tintAmount" in="mask" min="0" max="1"/>'
+      '<xvg:param target="tintAmount" in="mask" min="0" max="1"/>' ..
+      '<xvg:param target="hueJitter" in="mask" min="0" max="60"/>' ..
+      '<xvg:param target="chromaJitter" in="mask" min="0.05" max="0"/>' ..
+      '<xvg:param target="lightJitter" in="mask" min="0" max="0.2"/>'
 
    local plain <close> = document(mask .. scatter.replace('{params}', ''), content, 64, KOTUKU_NS,
       'filterUnits="userSpaceOnUse"')
@@ -5094,7 +5106,8 @@ end
    assert(imageDifference(draw(plain, 64), bmp_mapped) > 0, 'The mapped scatter must differ from the plain one')
 
    local xml = effectXML(mapped)
-   for target in values(array<str> { 'density', 'size', 'rotation', 'opacity', 'tintAmount' }) do
+   for target in values(array<str> { 'density', 'size', 'rotation', 'opacity', 'tintAmount', 'hueJitter',
+      'chromaJitter', 'lightJitter' }) do
       assert(xml.find(f'<xvg:param target="{target}" in="effect2"', 0, true), f'EffectXML must map {target}: {xml}')
    end
 

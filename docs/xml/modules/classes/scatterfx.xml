@@ -15,8 +15,8 @@
     <description>
 <p>ScatterFX is a source effect that places copies of one or more pre-rendered motifs across its primitive subregion. Each copy, or particle, can vary in motif choice, position, size, rotation, aspect ratio and opacity, and can be tinted.  Use it for aggregate, terrazzo, foliage, flakes, confetti, debris, scratches and worn-surface overlays that cannot be produced cleanly by continuous noise or regular tiling.</p>
 <p>Motifs are declared in <fl>Particles</fl>.  Each entry names an earlier effect in the same filter, such as <class name="SourceFX">SourceFX</class>, <class name="ImageFX">ImageFX</class> or <class name="FloodFX">FloodFX</class>, or a standard source such as <code>SourceGraphic</code>, optionally cropped to a rectangle.  The motif is read from the rendered result of that source, so every particle of an entry shares the same image.  Entries are selected at random in proportion to their weights.</p>
-<p>Particles are placed on a lattice of cells of <fl>CellWidth</fl> by <fl>CellHeight</fl>, anchored at <fl>OriginX</fl> and <fl>OriginY</fl>.  Each cell receives <fl>Density</fl> particles on average, each displaced at random within its cell by up to <fl>Jitter</fl>.  The longest side of each particle is <fl>Size</fl>, varied by <fl>SizeJitter</fl>, and the motif's aspect ratio is preserved unless <fl>AspectJitter</fl> is set.  <fl>Rotation</fl> and <fl>RotationJitter</fl> turn each particle about its centre.  <fl>Opacity</fl>, <fl>Tint</fl> and <fl>TintAmount</fl> control each particle's appearance.  Overlapping particles are stacked in a random order that is fixed by <fl>Seed</fl>.</p>
-<p><fl>Density</fl>, <fl>Size</fl>, <fl>Rotation</fl>, <fl>Opacity</fl> and <fl>TintAmount</fl> can also vary across the area through parameter maps configured with <class name="FilterEffect" method="SetKey">FilterEffect.SetKey()</class>, for example <code>fx.acSetKey('Density', 'noise 0 3')</code>.  Each map is sampled once at a particle's centre, before the particle's random variation is applied, so a particle is never cut by a change in the map.  Raising the mapped density adds particles without moving existing ones.  Percentages in a mapped size refer to the normalised diagonal of the filter region, as for <fl>Size</fl>.</p>
+<p>Particles are placed on a lattice of cells of <fl>CellWidth</fl> by <fl>CellHeight</fl>, anchored at <fl>OriginX</fl> and <fl>OriginY</fl>.  Each cell receives <fl>Density</fl> particles on average, each displaced at random within its cell by up to <fl>Jitter</fl>.  The longest side of each particle is <fl>Size</fl>, varied by <fl>SizeJitter</fl>, and the motif's aspect ratio is preserved unless <fl>AspectJitter</fl> is set.  <fl>Rotation</fl> and <fl>RotationJitter</fl> turn each particle about its centre.  <fl>Opacity</fl>, <fl>Tint</fl> and <fl>TintAmount</fl> control each particle's appearance, and <fl>HueJitter</fl>, <fl>ChromaJitter</fl> and <fl>LightJitter</fl> vary each particle's colour in the OKLCH colour space, so that a single motif can yield natural variation in foliage, minerals and confetti.  Overlapping particles are stacked in a random order that is fixed by <fl>Seed</fl>.</p>
+<p><fl>Density</fl>, <fl>Size</fl>, <fl>Rotation</fl>, <fl>Opacity</fl>, <fl>TintAmount</fl>, <fl>HueJitter</fl>, <fl>ChromaJitter</fl> and <fl>LightJitter</fl> can also vary across the area through parameter maps configured with <class name="FilterEffect" method="SetKey">FilterEffect.SetKey()</class>, for example <code>fx.acSetKey('Density', 'noise 0 3')</code>.  Each map is sampled once at a particle's centre, before the particle's random variation is applied, so a particle is never cut by a change in the map.  Raising the mapped density adds particles without moving existing ones.  Percentages in a mapped size refer to the normalised diagonal of the filter region, as for <fl>Size</fl>.</p>
 <p>Particles are drawn over <fl>BkgdFilter</fl>, which can be an earlier effect or a standard source, or over the solid <fl>BkgdColour</fl>, which is transparent by default.</p>
 <p>All placement decisions are a function of <fl>Seed</fl> and the cell coordinates alone, so clipped, partial and full redraws produce identical pixels.</p>
 <p>Lengths are in primitive units.  Percentages in <fl>CellWidth</fl> and <fl>OriginX</fl> refer to the width of the filter region, and percentages in <fl>CellHeight</fl> and <fl>OriginY</fl> refer to its height.  Percentages in <fl>Size</fl> refer to the normalised diagonal of the filter region (<code>sqrt((width^2 + height^2) / 2)</code>).  The particle sources do not contribute to the default primitive subregion, which is the filter region unless X, Y, Width and Height are set.</p>
@@ -128,12 +128,33 @@
     </field>
 
     <field>
+      <name>ChromaJitter</name>
+      <comment>Maximum random OKLCH chroma offset of each particle.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>Each particle's colour receives a random chroma offset in <code>[-ChromaJitter, +ChromaJitter]</code>, applied in the OKLCH colour space after <fl>Tint</fl>.  Chroma does not fall below zero.  Gamut mapping reduces chroma as needed and clips colours near the sRGB gamut boundary.  Neutral (grey) motifs stay neutral unless <fl>HueJitter</fl> is also set.  The value must lie in [0, 0.4] and defaults to 0.  See <fl>HueJitter</fl> for the cost of colour variation.</p>
+      </description>
+    </field>
+
+    <field>
       <name>Density</name>
       <comment>Expected number of particles per cell.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
       <description>
 <p>The value must lie in [0, 16] and defaults to 1.  A whole number gives exactly that many particles in every cell, and the fractional part gives the probability of one more.  Raising the density only adds particles, so existing particles keep their positions.  A value of 0 draws the background alone.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>HueJitter</name>
+      <comment>Maximum random OKLCH hue rotation of each particle, in degrees.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>Each particle's colour is rotated by a random angle in <code>[-HueJitter, +HueJitter]</code> around the OKLCH hue circle, after <fl>Tint</fl> is applied.  Every pixel of a particle receives the same offset, so a motif keeps its internal shading while copies of it differ in hue.  Neutral (grey) colours have no hue to rotate; when <fl>HueJitter</fl> is non-zero they are given a random hue instead, which is only visible if <fl>ChromaJitter</fl> is also set.  The value must lie in [0, 180] and defaults to 0.</p>
+<p>The offsets of <fl>HueJitter</fl>, <fl>ChromaJitter</fl> and <fl>LightJitter</fl> are drawn from <fl>Seed</fl> independently of placement, so enabling them never moves a particle or changes its motif.  Colour variation converts each drawn pixel to OKLCH and back, which makes particles noticeably more expensive to draw.</p>
       </description>
     </field>
 
@@ -175,6 +196,16 @@
       <description>
 <p>Each layer scatters particles independently over its own lattice.  Layer <code>L</code> multiplies <fl>CellWidth</fl>, <fl>CellHeight</fl> and <fl>Size</fl> by <code>LayerScale^L</code> and particle opacity by <code>LayerOpacity^L</code>.  Layers are composited from the coarsest (layer 0) to the finest, so smaller particles lie on top.  Adding a layer never moves the particles of existing layers.</p>
 <p>The value must lie in [1, 8] and defaults to 1.  Rendering cost grows quickly with each layer, because a layer with half the cell size has four times as many cells.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>LightJitter</name>
+      <comment>Maximum random OKLCH lightness offset of each particle.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>Each particle's colour receives a random lightness offset in <code>[-LightJitter, +LightJitter]</code>, applied in the OKLCH colour space after <fl>Tint</fl>, with the result clamped to [0, 1].  The value must lie in [0, 1] and defaults to 0.  See <fl>HueJitter</fl> for the cost of colour variation.</p>
       </description>
     </field>
 

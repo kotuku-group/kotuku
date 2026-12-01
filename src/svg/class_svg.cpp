@@ -610,6 +610,8 @@ of the filter region.  The default is `10%`.  Sets @ScatterFX.Size.</li>
 @ScatterFX.SizeJitter, @ScatterFX.Rotation, @ScatterFX.RotationJitter, @ScatterFX.AspectJitter,
 @ScatterFX.Opacity, @ScatterFX.TintAmount, @ScatterFX.LayerScale and @ScatterFX.LayerOpacity.  Existing documents can
 use the former `Variation` suffix for the size, rotation and aspect jitter attributes.</li>
+<li>`hueJitter`, `chromaJitter` and `lightJitter`: numbers that vary each particle's colour in OKLCH, setting
+@ScatterFX.HueJitter (degrees), @ScatterFX.ChromaJitter and @ScatterFX.LightJitter.</li>
 <li>`layers`: the number of progressively smaller layers, 1 to 8.  Sets @ScatterFX.Layers.</li>
 <li>`blendMode`: `normal` (or `over`, the default), `atop`, `multiply`, `screen`, `darken`, `lighten`, `overlay`,
 `hard-light`, `soft-light`, `color-dodge`, `color-burn`, `difference`, `exclusion`, `plus` or `minus`.  Sets
@@ -621,10 +623,10 @@ vertical period defaults to the horizontal one.  Sets @ScatterFX.PeriodX and @Sc
 </list>
 
 The shared `x`, `y`, `width`, `height`, `result` and `color-interpolation-filters` attributes apply as they do to
-standard primitives.  `density`, `size`, `rotation`, `opacity` and `tintAmount` can be mapped with `xvg:param`
-children.  An invalid value is reported and the field keeps its default.  A `period` that does not divide evenly into
-every layer can only be checked when the filter is drawn, and the element then draws nothing.  Other renderers do not
-draw the element.
+standard primitives.  `density`, `size`, `rotation`, `opacity`, `tintAmount`, `hueJitter`, `chromaJitter` and
+`lightJitter` can be mapped with `xvg:param` children.  An invalid value is reported and the field keeps its
+default.  A `period` that does not divide evenly into every layer can only be checked when the filter is drawn, and
+the element then draws nothing.  Other renderers do not draw the element.
 
 <pre>
 &lt;filter id="terrazzo" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"&gt;

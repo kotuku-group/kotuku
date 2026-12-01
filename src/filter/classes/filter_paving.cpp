@@ -1571,13 +1571,13 @@ static ERR paving_xml(const extPavingFX &Effect, filter_xml_element &Element)
    if (Effect.HeightJitter != 0.0) Element.attribute("heightJitter", Effect.HeightJitter);
 
    if (not same_colour(Effect.ElementColour, DEFAULT_ELEMENT_COLOUR)) {
-      write_filter_xml_colour(Element, "elementColor", Effect.ElementColour);
+      write_filter_xml_colour(Element, "elementColour", Effect.ElementColour);
    }
    if (not same_colour(Effect.JointColour, DEFAULT_JOINT_COLOUR)) {
-      write_filter_xml_colour(Element, "jointColor", Effect.JointColour);
+      write_filter_xml_colour(Element, "jointColour", Effect.JointColour);
    }
    if (not same_colour(Effect.AlternateColour, DEFAULT_ALTERNATE_COLOUR)) {
-      write_filter_xml_colour(Element, "alternateColor", Effect.AlternateColour);
+      write_filter_xml_colour(Element, "alternateColour", Effect.AlternateColour);
    }
 
    if (Effect.FillMode IS LFM::CONTINUOUS) Element.attribute("fillMode", "continuous");
