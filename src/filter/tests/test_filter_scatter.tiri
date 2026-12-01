@@ -5,7 +5,8 @@
 -- ScatterFX: field defaults and validation, Particles validation and producer lifecycle, regular grids, aspect ratios,
 -- source rectangles, motif weights, tinting, opacity, background colours and sources, resampling, rotated clients,
 -- determinism and clip invariance, resource limits, layers, periodic wrapping, blend modes, off-page standard-source
--- patches, minification and parameter maps.  The C++ unit tests run from test_filter_unit_tests.tiri.
+-- patches, minification, OKLCH colour jitter and parameter maps.  The C++ unit tests run from
+-- test_filter_unit_tests.tiri.
 
 SIZE <const> = 64
 
@@ -147,6 +148,7 @@ end
    assert(fx.aspectJitter is 0, 'AspectJitter default')
    assert(fx.opacity is 1, 'Opacity default')
    assert(fx.tintAmount is 0, 'TintAmount default')
+   assert((fx.hueJitter is 0) and (fx.chromaJitter is 0) and (fx.lightJitter is 0), 'Colour jitters default to 0')
    assert(fx.blendMode is OP_OVER, 'BlendMode default')
    assert(fx.resampleMethod is VSM_BILINEAR, 'ResampleMethod default')
    assert(fx.bkgdType is VSF_NONE, 'BkgdType default')
@@ -181,6 +183,10 @@ end
       { 'aspectJitter', -0.1, ERR_OutOfRange }, { 'aspectJitter', 0.96, ERR_OutOfRange },
       { 'opacity', -0.1, ERR_OutOfRange }, { 'opacity', 1.1, ERR_OutOfRange },
       { 'tintAmount', -0.1, ERR_OutOfRange }, { 'tintAmount', 1.1, ERR_OutOfRange },
+      { 'hueJitter', -1, ERR_OutOfRange }, { 'hueJitter', 180.1, ERR_OutOfRange },
+      { 'hueJitter', nan, ERR_InvalidValue },
+      { 'chromaJitter', -0.01, ERR_OutOfRange }, { 'chromaJitter', 0.41, ERR_OutOfRange },
+      { 'lightJitter', -0.01, ERR_OutOfRange }, { 'lightJitter', 1.01, ERR_OutOfRange },
       { 'blendMode', OP_XOR, ERR_NoSupport }, { 'blendMode', OP_ARITHMETIC, ERR_NoSupport },
       { 'blendMode', OP_IN, ERR_NoSupport }, { 'blendMode', OP_CONTRAST, ERR_NoSupport },
       { 'resampleMethod', VSM_BICUBIC, ERR_NoSupport },
@@ -567,6 +573,114 @@ end
 end
 
 --********************************************************************************************************************
+-- Colour jitter shifts each particle's colour by one seeded OKLCH offset, after the tint.  It never moves a particle,
+-- every pixel of a particle shares the offset, and neutral motifs only gain a hue when HueJitter is set.  Grid
+-- particles of size 8 cover 4..12 within each 16 x 16 cell.
+
+@Test function ColourJitter()
+   local scene <close>, filter = makeScene()
+   local motif = flood(filter, colour(0.8, 0.35, 0.2), { 0, 0, 4, 4 })
+   local fx = filter.new('ScatterFX', gridFields(16, 8))
+   fx.particles = { particle(motif, 1) }
+   local baseline = render(scene)
+
+   -- Returns the distinct colours of the 16 particle centres, after checking that each particle is uniform and that
+   -- coverage matches the baseline everywhere.
+
+   local function particleColours(Pixels:table, Label:str):table
+      local distinct = {}
+      for y in {0 to SIZE} do
+         for x in {0 to SIZE} do
+            local _, _, _, a = rgba(Pixels, x, y)
+            local _, _, _, base_a = rgba(baseline, x, y)
+            assert(a is base_a, f'{Label}: coverage changed at {x},{y}')
+         end
+      end
+      for cy in {0 to 4} do
+         for cx in {0 to 4} do
+            local centre = at(Pixels, cx * 16 + 8, cy * 16 + 8)
+            assert(at(Pixels, cx * 16 + 5, cy * 16 + 10) is centre, f'{Label}: particle {cx},{cy} is not uniform')
+            distinct[centre] = true
+         end
+      end
+      return distinct
+   end
+
+   fx.hueJitter = 60
+   local hued = render(scene)
+   assert(table.size(particleColours(hued, 'HueJitter')) >= 8, 'HueJitter must give particles different colours')
+   local repeated = render(scene)
+   for y in {0 to SIZE} do
+      for x in {0 to SIZE} do
+         assert(at(repeated, x, y) is at(hued, x, y), f'A repeated draw differs at {x},{y}')
+      end
+   end
+
+   -- A neutral motif keeps its hue under lightness and chroma jitter alone, and only gains one with HueJitter.  Chroma
+   -- cannot fall below zero, so roughly half of the neutral particles stay grey when given a hue.
+
+   motif.colour = colour(0.5, 0.5, 0.5)
+   apply(fx, { hueJitter=0, chromaJitter=0, lightJitter=0.3 })
+   local pixels = render(scene)
+   local greys = particleColours(pixels, 'LightJitter')
+   assert(table.size(greys) >= 8, 'LightJitter must vary the lightness of particles')
+   for grey in pairs(greys) do
+      local parts = grey.split(',')
+      assert((parts[0] is parts[1]) and (parts[1] is parts[2]), f'LightJitter must keep greys neutral, got {grey}')
+   end
+
+   apply(fx, { chromaJitter=0.15, lightJitter=0 })
+   pixels = render(scene)
+   for y in {0 to SIZE} do
+      for x in {0 to SIZE} do
+         local r, g, b = rgba(pixels, x, y)
+         assert((r is g) and (g is b), f'ChromaJitter without HueJitter must keep greys neutral at {x},{y}')
+      end
+   end
+
+   fx.hueJitter = 1
+   local tinted = 0
+   for colour_text in pairs(particleColours(render(scene), 'Neutral hue')) do
+      local parts = colour_text.split(',')
+      if (parts[0] != parts[1]) or (parts[1] != parts[2]) then tinted++ end
+   end
+   assert(tinted >= 4, f'HueJitter must give neutral particles a hue, {tinted} were coloured')
+
+   -- Jitter follows the tint: white tinted green varies in hue, which it could not if it were shifted first.
+
+   motif.colour = colour(1, 1, 1)
+   apply(fx, { hueJitter=60, chromaJitter=0, tint=colour(0.2, 0.7, 0.2), tintAmount=1 })
+   assert(table.size(particleColours(render(scene), 'Tinted')) >= 8, 'HueJitter must vary the tinted colour')
+end
+
+--********************************************************************************************************************
+-- OKLCH offsets are applied in linear light, so the working colour space only changes rounding.  Linear RGBA8
+-- surfaces quantise dark values coarsely, hence the tolerance.
+
+@Test function ColourJitterIsIndependentOfColourSpace()
+   local function draw(Space:num):table
+      local scene <close>, filter = makeScene({ colourSpace=Space })
+      local motif = flood(filter, colour(0.3, 0.6, 0.9), { 0, 0, 4, 4 })
+      local fx = filter.new('ScatterFX', gridFields(16, 8))
+      apply(fx, { hueJitter=90, chromaJitter=0.05, lightJitter=0.2, seed=11 })
+      fx.particles = { particle(motif, 1) }
+      return render(scene)
+   end
+
+   local srgb = draw(VCS_SRGB)
+   local linear = draw(VCS_LINEAR_RGB)
+   for cy in {0 to 4} do
+      for cx in {0 to 4} do
+         local x, y = cx * 16 + 8, cy * 16 + 8
+         local r1, g1, b1, a1 = rgba(srgb, x, y)
+         local r2, g2, b2, a2 = rgba(linear, x, y)
+         assert(near(r1, r2, 3) and near(g1, g2, 3) and near(b1, b2, 3) and (a1 is a2),
+            f'Particle {cx},{cy}: sRGB {at(srgb, x, y)} vs linear {at(linear, x, y)}')
+      end
+   end
+end
+
+--********************************************************************************************************************
 
 @Test function CellLimit()
    local scene <close>, filter = makeScene()
@@ -932,6 +1046,9 @@ end
       fx.particles = { particle(red, 1), particle(green, 2) }
       if Mapped then
          apply(fx, { density=0, size=2, rotation=0, opacity=1, tintAmount=0 })
+         check fx.acSetKey('HueJitter', f'#{white.id} 0 30')
+         check fx.acSetKey('ChromaJitter', f'#{white.id} 0 0.05')
+         check fx.acSetKey('LightJitter', f'#{white.id} 0 0.1')
          local zero = Size.endsWith('%') ? '0%' : '0'
          check fx.acSetKey('Density', f'#{white.id} 0 1.5')
          check fx.acSetKey('Size', f'#{white.id} {zero} {Size}')
@@ -939,7 +1056,8 @@ end
          check fx.acSetKey('Opacity', f'#{white.id} 0 0.6')
          check fx.acSetKey('TintAmount', f'#{white.id} 0 0.7')
       else
-         apply(fx, { density=1.5, size=Size, rotation=30, opacity=0.6, tintAmount=0.7 })
+         apply(fx, { density=1.5, size=Size, rotation=30, opacity=0.6, tintAmount=0.7, hueJitter=30,
+            chromaJitter=0.05, lightJitter=0.1 })
       end
       return render(scene)
    end
@@ -1031,6 +1149,24 @@ end
    check fx.acSetKey('TintAmount', '')
    fx.tint = colour(1, 1, 1)
 
+   -- HueJitter: unchanged on the left, varied on the right.
+
+   check fx.acSetKey('HueJitter', f'{key} 0 90')
+   pixels = render(scene)
+   local changed = 0
+   for cy in {0 to 4} do
+      for cx in {0 to 4} do
+         local x, y = cx * 16 + 8, cy * 16 + 8
+         if x < 32 then
+            assert(at(pixels, x, y) is '255,0,0,255', f'Mapped HueJitter 0 at {x},{y}: {at(pixels, x, y)}')
+         elseif at(pixels, x, y) != '255,0,0,255' then
+            changed++
+         end
+      end
+   end
+   assert(changed >= 6, f'Mapped HueJitter 90 must vary the right half, {changed} of 8 changed')
+   check fx.acSetKey('HueJitter', '')
+
    -- Clearing every map, or removing the map's producer, restores the constant output.
 
    pixels = render(scene)
@@ -1070,6 +1206,7 @@ end
       check fx.acSetKey('Rotation', 'SourceGraphic -90 90 green')
       check fx.acSetKey('Opacity', 'SourceGraphic 1 0.3 blue')
       check fx.acSetKey('TintAmount', 'SourceGraphic 0 1 red')
+      check fx.acSetKey('LightJitter', 'SourceGraphic 0 0.3 green')
       return render(scene)
    end
 

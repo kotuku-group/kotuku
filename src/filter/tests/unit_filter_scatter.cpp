@@ -2,7 +2,8 @@
 
 Unit tests for ScatterFX candidate generation: key determinism, the fractional density rule and its expectation and
 monotonicity, weighted motif selection, size and aspect variation bounds, stacking order stability, cell range and
-lattice limits, analytic edge coverage, layer periods and periodic wrapping, blend modes and mipmap level selection.
+lattice limits, analytic edge coverage, layer periods and periodic wrapping, blend modes, mipmap level selection and
+OKLCH colour variation.
 Included by filter.cpp and run through MODTest() with the option "filter:scatter".
 
 *********************************************************************************************************************/
@@ -22,10 +23,11 @@ scatter_layer default_layer(int64_t Seed = 1)
 }
 
 std::vector<scatter_candidate> generate(const scatter_layer &Layer, const scatter_weights &Weights,
-   std::span<const scatter_extent> Extents, double Density, int64_t I0, int64_t I1, int64_t J0, int64_t J1)
+   std::span<const scatter_extent> Extents, double Density, int64_t I0, int64_t I1, int64_t J0, int64_t J1,
+   double HueJitter = 0, double ChromaJitter = 0, double LightJitter = 0)
 {
    std::vector<scatter_candidate> result;
-   const scatter_local local = { Density, 5, 0, 1, 0 };
+   const scatter_local local = { Density, 5, 0, 1, 0, HueJitter, ChromaJitter, LightJitter };
    for (int64_t j = J0; j <= J1; j++) {
       for (int64_t i = I0; i <= I1; i++) {
          scatter_cell(Layer, Weights, Extents, i, j, i, j, scatter_max_candidates(Density),
@@ -408,6 +410,98 @@ bool test_mips(kt::Log &Log)
    return true;
 }
 
+//********************************************************************************************************************
+// Colour jitter draws its own variates: enabling it leaves every other decision unchanged, offsets stay within their
+// bounds, and the precomputed rotation matches a per-pixel OKLCH hue adjustment.
+
+bool test_colour(kt::Log &Log)
+{
+   scatter_weights weights;
+   const double w[] = { 1.0, 2.0 };
+   CHECK(weights.build(w), "Weights failed");
+   const scatter_extent extents[] = { { 2, 1 }, { 1, 1 } };
+
+   const auto plain = generate(default_layer(), weights, extents, 2.5, -4, 4, -4, 4);
+   const auto varied = generate(default_layer(), weights, extents, 2.5, -4, 4, -4, 4, 40, 0.1, 0.2);
+   CHECK(plain.size() IS varied.size(), "Colour jitter changed the candidate count");
+
+   double hue_min = 0, hue_max = 0;
+   for (size_t i = 0; i < plain.size(); i++) {
+      const auto &p = plain[i], &v = varied[i];
+      CHECK(same_candidate(p, v) and (p.Opacity IS v.Opacity), "Colour jitter moved candidate %zu", i);
+      CHECK((not p.ColourVaried) and (not p.HueVaried) and (p.Hue IS 0) and (p.Chroma IS 0) and (p.Light IS 0),
+         "Candidate %zu without jitter must not vary", i);
+      CHECK(v.ColourVaried and v.HueVaried, "Candidate %zu must vary", i);
+      CHECK((std::abs(v.Hue) <= 40) and (std::abs(v.Chroma) <= 0.1) and (std::abs(v.Light) <= 0.2),
+         "Candidate %zu offsets out of range: %g %g %g", i, v.Hue, v.Chroma, v.Light);
+      CHECK((v.HueUnit >= 0) and (v.HueUnit < 1) and (std::abs(v.Hue - (2 * v.HueUnit - 1) * 40) < 1e-12),
+         "Candidate %zu hue does not follow its unit draw", i);
+      hue_min = std::min(hue_min, v.Hue);
+      hue_max = std::max(hue_max, v.Hue);
+   }
+   CHECK((hue_min < -30) and (hue_max > 30), "Hue offsets must span the range, got [%g, %g]", hue_min, hue_max);
+
+   // Lightness alone does not mark the hue as varied, so neutral colours remain neutral.
+
+   const auto light = generate(default_layer(), weights, extents, 1, 0, 0, 0, 0, 0, 0, 0.2);
+   CHECK((light.size() IS 1) and light[0].ColourVaried and (not light[0].HueVaried) and (light[0].Hue IS 0),
+      "LightJitter alone must not vary the hue");
+
+   // A zero shift is the identity for in-gamut colours, within the precision of the OKLab matrices.
+
+   scatter_candidate none = plain[0];
+   none.HueVaried = false;
+   none.Hue = none.Chroma = none.Light = 0;
+   const auto identity = scatter_prepare_shift(none);
+   for (auto [r, g, b] : { std::tuple(0.8, 0.3, 0.1), std::tuple(0.5, 0.5, 0.5), std::tuple(0.0, 1.0, 0.25) }) {
+      double sr = r, sg = g, sb = b;
+      scatter_shift_colour(identity, sr, sg, sb);
+      CHECK((std::abs(sr - r) < 1e-6) and (std::abs(sg - g) < 1e-6) and (std::abs(sb - b) < 1e-6),
+         "A zero shift changed %g,%g,%g to %g,%g,%g", r, g, b, sr, sg, sb);
+   }
+
+   // Gamut mapping must preserve saturated blue under very small hue shifts.
+
+   auto tiny_rotation = none;
+   tiny_rotation.HueVaried = true;
+   for (double degrees : { -0.000057, 0.000057 }) {
+      tiny_rotation.Hue = degrees;
+      double r = 0.0, g = 0.0, b = 1.0;
+      scatter_shift_colour(scatter_prepare_shift(tiny_rotation), r, g, b);
+      CHECK((r < 1e-5) and (g < 1e-5) and (b > 1.0 - 1e-5),
+         "A %g degree hue shift changed blue to %g,%g,%g", degrees, r, g, b);
+   }
+
+   // Compare against a polar hue adjustment followed by the same gamut mapping.
+
+   constexpr double turn = 2.0 * std::numbers::pi;
+   uint64_t state = 12345;
+   auto next = [&]() { state = cellular_mix(state + CELLULAR_GOLDEN); return cellular_unit(state); };
+   for (int i = 0; i < 2000; i++) {
+      double r = next(), g = next(), b = next();
+      if (i % 5 IS 0) g = b = r; // Neutral
+      scatter_candidate c = plain[0];
+      c.HueUnit = next();
+      c.Hue = ((2 * c.HueUnit) - 1) * 180;
+      c.Chroma = ((2 * next()) - 1) * 0.4;
+      c.Light = ((2 * next()) - 1) * 0.5;
+      c.HueVaried = (i % 3) != 0;
+      if (not c.HueVaried) c.Hue = 0;
+
+      const auto base = paving_lch_from_linear(r, g, b);
+      const double l = std::clamp(base.L + c.Light, 0.0, 1.0);
+      const double chroma = (base.Neutral and not c.HueVaried) ? 0.0 : std::max(0.0, base.C + c.Chroma);
+      const double hue = base.Neutral ? c.HueUnit * turn : base.H + c.Hue * (turn / 360.0);
+      const auto expected = map_oklab_to_linear_rgb({ l, chroma * std::cos(hue), chroma * std::sin(hue) }, 1.0);
+      scatter_shift_colour(scatter_prepare_shift(c), r, g, b);
+      CHECK((std::abs(r - expected.r) < 1e-6) and (std::abs(g - expected.g) < 1e-6) and (std::abs(b - expected.b) < 1e-6),
+         "Sample %d: %g,%g,%g differs from polar adjustment %g,%g,%g", i, r, g, b, expected.r, expected.g, expected.b);
+      CHECK((r >= 0) and (r <= 1) and (g >= 0) and (g <= 1) and (b >= 0) and (b <= 1),
+         "Sample %d is out of gamut", i);
+   }
+   return true;
+}
+
 } // namespace scatter_tests
 
 //********************************************************************************************************************
@@ -427,7 +521,8 @@ static void filter_scatter_unit_tests(int &Passed, int &Total)
       { "coverage", scatter_tests::test_coverage },
       { "periods", scatter_tests::test_periods },
       { "blend", scatter_tests::test_blend },
-      { "mips", scatter_tests::test_mips }
+      { "mips", scatter_tests::test_mips },
+      { "colour", scatter_tests::test_colour }
    };
 
    for (const auto &[name, test] : tests) {
