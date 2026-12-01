@@ -15,7 +15,7 @@
     <description>
 <p>ScatterFX is a source effect that places copies of one or more pre-rendered motifs across its primitive subregion. Each copy, or particle, can vary in motif choice, position, size, rotation, aspect ratio and opacity, and can be tinted.  Use it for aggregate, terrazzo, foliage, flakes, confetti, debris, scratches and worn-surface overlays that cannot be produced cleanly by continuous noise or regular tiling.</p>
 <p>Motifs are declared in <fl>Particles</fl>.  Each entry names an earlier effect in the same filter, such as <class name="SourceFX">SourceFX</class>, <class name="ImageFX">ImageFX</class> or <class name="FloodFX">FloodFX</class>, or a standard source such as <code>SourceGraphic</code>, optionally cropped to a rectangle.  The motif is read from the rendered result of that source, so every particle of an entry shares the same image.  Entries are selected at random in proportion to their weights.</p>
-<p>Particles are placed on a lattice of cells of <fl>CellWidth</fl> by <fl>CellHeight</fl>, anchored at <fl>OriginX</fl> and <fl>OriginY</fl>.  Each cell receives <fl>Density</fl> particles on average, each displaced at random within its cell by up to <fl>Jitter</fl>.  The longest side of each particle is <fl>Size</fl>, varied by <fl>SizeJitter</fl>, and the motif's aspect ratio is preserved unless <fl>AspectJitter</fl> is set.  <fl>Rotation</fl> and <fl>RotationJitter</fl> turn each particle about its centre.  <fl>Opacity</fl>, <fl>Tint</fl> and <fl>TintAmount</fl> control each particle's appearance, and <fl>HueJitter</fl>, <fl>ChromaJitter</fl> and <fl>LightJitter</fl> vary each particle's colour in the OKLCH colour space, so that a single motif can yield natural variation in foliage, minerals and confetti.  Overlapping particles are stacked in a random order that is fixed by <fl>Seed</fl>.</p>
+<p>Particles are placed on a lattice of cells of <fl>CellWidth</fl> by <fl>CellHeight</fl>, anchored at <fl>OriginX</fl> and <fl>OriginY</fl>.  Each cell receives <fl>Density</fl> particles on average, each displaced at random within its cell by up to <fl>Jitter</fl>.  The longest side of each particle is <fl>Size</fl>, varied by <fl>SizeJitter</fl>, and the motif's aspect ratio is preserved unless <fl>AspectJitter</fl> is set.  <fl>Rotation</fl> and <fl>RotationJitter</fl> turn each particle about its centre, and <fl>FlipX</fl> and <fl>FlipY</fl> mirror a random share of the particles so that asymmetric motifs appear in both orientations.  <fl>Opacity</fl>, <fl>Tint</fl> and <fl>TintAmount</fl> control each particle's appearance, and <fl>HueJitter</fl>, <fl>ChromaJitter</fl> and <fl>LightJitter</fl> vary each particle's colour in the OKLCH colour space, so that a single motif can yield natural variation in foliage, minerals and confetti.  Overlapping particles are stacked in a random order that is fixed by <fl>Seed</fl>.</p>
 <p><fl>Density</fl>, <fl>Size</fl>, <fl>Rotation</fl>, <fl>Opacity</fl>, <fl>TintAmount</fl>, <fl>HueJitter</fl>, <fl>ChromaJitter</fl> and <fl>LightJitter</fl> can also vary across the area through parameter maps configured with <class name="FilterEffect" method="SetKey">FilterEffect.SetKey()</class>, for example <code>fx.acSetKey('Density', 'noise 0 3')</code>.  Each map is sampled once at a particle's centre, before the particle's random variation is applied, so a particle is never cut by a change in the map.  Raising the mapped density adds particles without moving existing ones.  Percentages in a mapped size refer to the normalised diagonal of the filter region, as for <fl>Size</fl>.</p>
 <p>Particles are drawn over <fl>BkgdFilter</fl>, which can be an earlier effect or a standard source, or over the solid <fl>BkgdColour</fl>, which is transparent by default.</p>
 <p>All placement decisions are a function of <fl>Seed</fl> and the cell coordinates alone, so clipped, partial and full redraws produce identical pixels.</p>
@@ -144,6 +144,29 @@
       <type>DOUBLE</type>
       <description>
 <p>The value must lie in [0, 16] and defaults to 1.  A whole number gives exactly that many particles in every cell, and the fractional part gives the probability of one more.  Raising the density only adds particles, so existing particles keep their positions.  A value of 0 draws the background alone.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>FlipX</name>
+      <comment>Probability that a particle is mirrored horizontally.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>Each particle is reflected about its own vertical axis with this probability, before <fl>Rotation</fl> and <fl>RotationJitter</fl> turn it, so asymmetric motifs such as leaves, footprints and scratches appear in both orientations.  A value of 0.5 gives the greatest variety.  The value must lie in [0, 1] and defaults to 0, which never mirrors.</p>
+<p>The mirroring of <fl>FlipX</fl> and <fl>FlipY</fl> is drawn from <fl>Seed</fl> independently of placement, so enabling it never moves a particle or changes its motif, size, rotation or colour.  It does not add to the cost of drawing.</p>
+<p>When <fl>RotationJitter</fl> is 180, the default, a vertical flip looks the same as a horizontal flip combined with a half turn, so <fl>FlipX</fl> and <fl>FlipY</fl> have the same effect and setting both adds no variety.  Use <fl>FlipX</fl> alone for motifs that keep an upright orientation through a limited <fl>RotationJitter</fl>, and <fl>FlipY</fl> where motifs may also turn upside down.</p>
+<p>Mirroring reflects the motif's pixels only.  Motifs that encode directions in their colour channels, such as normal maps, are not corrected for the reflection, just as they are not corrected for rotation.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>FlipY</name>
+      <comment>Probability that a particle is mirrored vertically.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>Each particle is reflected about its own horizontal axis with this probability, before <fl>Rotation</fl> and <fl>RotationJitter</fl> turn it.  The value must lie in [0, 1] and defaults to 0, which never mirrors.  See <fl>FlipX</fl> for how mirroring interacts with rotation.</p>
       </description>
     </field>
 

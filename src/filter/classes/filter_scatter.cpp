@@ -16,7 +16,8 @@ selected at random in proportion to their weights.
 Particles are placed on a lattice of cells of #CellWidth by #CellHeight, anchored at #OriginX and #OriginY.  Each
 cell receives #Density particles on average, each displaced at random within its cell by up to #Jitter.  The
 longest side of each particle is #Size, varied by #SizeJitter, and the motif's aspect ratio is preserved unless
-#AspectJitter is set.  #Rotation and #RotationJitter turn each particle about its centre.  #Opacity, #Tint and
+#AspectJitter is set.  #Rotation and #RotationJitter turn each particle about its centre, and #FlipX and #FlipY
+mirror a random share of the particles so that asymmetric motifs appear in both orientations.  #Opacity, #Tint and
 #TintAmount control each particle's appearance, and #HueJitter, #ChromaJitter and #LightJitter vary each particle's
 colour in the OKLCH colour space, so that a single motif can yield natural variation in foliage, minerals and
 confetti.  Overlapping particles are stacked in a random order that is fixed by #Seed.
@@ -110,6 +111,8 @@ class extScatterFX : public extFilterEffect {
    double HueJitter = 0.0;
    double ChromaJitter = 0.0;
    double LightJitter = 0.0;
+   double FlipX = 0.0;
+   double FlipY = 0.0;
    double LayerScale = 0.5;
    double LayerOpacity = 0.5;
    FRGB BkgdColour = { 0.0f, 0.0f, 0.0f, 0.0f };
@@ -249,7 +252,7 @@ struct scatter_motif {
 // A particle prepared for rasterisation.  Coordinates are local pixel coordinates of the processing bitmap.
 
 struct scatter_instance {
-   agg::trans_affine ToUV;     // Local pixel coordinates to the particle's unit square
+   agg::trans_affine ToUV;     // Local pixel coordinates to the unmirrored unit square for coverage
    agg::trans_affine ToSample; // Local pixel coordinates to sample indices of the motif
    double FootprintU, FootprintV; // Width of one pixel in UV units, for edge anti-aliasing
    float Opacity;
@@ -261,6 +264,7 @@ struct scatter_instance {
    int8_t MipLower, MipUpper;  // Mipmap levels, if Mip is true
    bool Mip;                   // True if the particle is minified enough to sample mipmaps
    bool Colour;                // True if the particle's colour is shifted in OKLCH
+   bool FlipX, FlipY;          // Reflections to apply when sampling mipmaps
 };
 
 // A band of the premultiplied float RGBA buffer, holding rows [Top, Bottom) of the processing bitmap.
@@ -413,16 +417,18 @@ static void scatter_draw_particle(const scatter_band &Band, const scatter_instan
 
          float src[4];
          if (Instance.Mip) {
+            const double sample_u = Instance.FlipX ? 1.0 - u : u;
+            const double sample_v = Instance.FlipY ? 1.0 - v : v;
             if (Instance.MipLower IS 0) {
                const double sx = (st.sx * px) + (st.shx * py) + st.tx;
                const double sy = (st.shy * px) + (st.sy * py) + st.ty;
                Motif.read(src, sx, sy, false);
             }
-            else scatter_mip_sample(Motif.Mips[Instance.MipLower], u, v, src);
+            else scatter_mip_sample(Motif.Mips[Instance.MipLower], sample_u, sample_v, src);
 
             if (Instance.MipMix > 0) {
                float upper[4];
-               scatter_mip_sample(Motif.Mips[Instance.MipUpper], u, v, upper);
+               scatter_mip_sample(Motif.Mips[Instance.MipUpper], sample_u, sample_v, upper);
                for (int c = 0; c < 4; c++) src[c] += (upper[c] - src[c]) * Instance.MipMix;
             }
          }
@@ -761,6 +767,8 @@ static ERR SCATTERFX_Draw(extScatterFX *Self, struct acDraw *Args)
             .SizeJitter        = Self->SizeJitter,
             .RotationJitter    = Self->RotationJitter,
             .AspectJitter      = Self->AspectJitter,
+            .FlipX             = Self->FlipX,
+            .FlipY             = Self->FlipY,
             .OpacityScale      = std::pow(Self->LayerOpacity, double(l)),
             .Layer             = l
          };
@@ -824,7 +832,16 @@ static ERR SCATTERFX_Draw(extScatterFX *Self, struct acDraw *Args)
          scatter_instance instance;
          instance.ToUV = uv_to_local;
          if (not invert_filter_transform(instance.ToUV)) return;
+
+         // Apply reflections only when sampling, so nearest-neighbour coverage keeps the same half-open edges.
+
          instance.ToSample = instance.ToUV;
+         instance.FlipX = Candidate.FlipX;
+         instance.FlipY = Candidate.FlipY;
+         if (instance.FlipX or instance.FlipY) {
+            instance.ToSample.scale(instance.FlipX ? -1.0 : 1.0, instance.FlipY ? -1.0 : 1.0);
+            instance.ToSample.translate(double(instance.FlipX), double(instance.FlipY));
+         }
          instance.ToSample *= motif.UVToSample;
          if (not finite_transform(instance.ToSample)) return;
 
@@ -1300,6 +1317,48 @@ static ERR SCATTERFX_SET_Density(extScatterFX *Self, double Value)
 /*********************************************************************************************************************
 
 -FIELD-
+FlipX: Probability that a particle is mirrored horizontally.
+
+Each particle is reflected about its own vertical axis with this probability, before #Rotation and #RotationJitter
+turn it, so asymmetric motifs such as leaves, footprints and scratches appear in both orientations.  A value of 0.5
+gives the greatest variety.  The value must lie in [0, 1] and defaults to 0, which never mirrors.
+
+The mirroring of #FlipX and #FlipY is drawn from #Seed independently of placement, so enabling it never moves a
+particle or changes its motif, size, rotation or colour.  It does not add to the cost of drawing.
+
+When #RotationJitter is 180, the default, a vertical flip looks the same as a horizontal flip combined with a half
+turn, so #FlipX and #FlipY have the same effect and setting both adds no variety.  Use #FlipX alone for motifs that
+keep an upright orientation through a limited #RotationJitter, and #FlipY where motifs may also turn upside down.
+
+Mirroring reflects the motif's pixels only.  Motifs that encode directions in their colour channels, such as normal
+maps, are not corrected for the reflection, just as they are not corrected for rotation.
+
+*********************************************************************************************************************/
+
+static ERR SCATTERFX_SET_FlipX(extScatterFX *Self, double Value)
+{
+   return update_scatter_range(Self, Self->FlipX, Value, 0.0, 1.0);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+FlipY: Probability that a particle is mirrored vertically.
+
+Each particle is reflected about its own horizontal axis with this probability, before #Rotation and #RotationJitter
+turn it.  The value must lie in [0, 1] and defaults to 0, which never mirrors.  See #FlipX for how mirroring
+interacts with rotation.
+
+*********************************************************************************************************************/
+
+static ERR SCATTERFX_SET_FlipY(extScatterFX *Self, double Value)
+{
+   return update_scatter_range(Self, Self->FlipY, Value, 0.0, 1.0);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
 HueJitter: Maximum random OKLCH hue rotation of each particle, in degrees.
 
 Each particle's colour is rotated by a random angle in `[-HueJitter, +HueJitter]` around the OKLCH hue circle, after
@@ -1761,6 +1820,8 @@ static ERR scatter_xml(const extScatterFX &Effect, filter_xml_element &Element)
    if (Effect.Rotation != 0) Element.attribute("rotation", Effect.Rotation);
    if (Effect.RotationJitter != 180.0) Element.attribute("rotationJitter", Effect.RotationJitter);
    if (Effect.AspectJitter != 0) Element.attribute("aspectJitter", Effect.AspectJitter);
+   if (Effect.FlipX != 0) Element.attribute("flipX", Effect.FlipX);
+   if (Effect.FlipY != 0) Element.attribute("flipY", Effect.FlipY);
    if (Effect.Opacity != 1.0) Element.attribute("opacity", Effect.Opacity);
 
    // The alpha component of the tint is ignored, so only its colour is written.
@@ -1830,6 +1891,8 @@ static const FieldArray clScatterFXFields[] = {
    { "HueJitter",         FDF_DOUBLE|FDF_RW, nullptr, SCATTERFX_SET_HueJitter },
    { "ChromaJitter",      FDF_DOUBLE|FDF_RW, nullptr, SCATTERFX_SET_ChromaJitter },
    { "LightJitter",       FDF_DOUBLE|FDF_RW, nullptr, SCATTERFX_SET_LightJitter },
+   { "FlipX",             FDF_DOUBLE|FDF_RW, nullptr, SCATTERFX_SET_FlipX },
+   { "FlipY",             FDF_DOUBLE|FDF_RW, nullptr, SCATTERFX_SET_FlipY },
    { "LayerScale",        FDF_DOUBLE|FDF_RW, nullptr, SCATTERFX_SET_LayerScale },
    { "LayerOpacity",      FDF_DOUBLE|FDF_RW, nullptr, SCATTERFX_SET_LayerOpacity },
    { "BkgdColour",        FDF_STRUCT|FDF_RW, nullptr, SCATTERFX_SET_BkgdColour, "FRGB" },

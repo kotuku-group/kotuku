@@ -44,7 +44,9 @@ enum scatter_draw : int {
    SCATTER_Z_KEY = 8,      // Stacking order
    SCATTER_U_HUE = 9,      // OKLCH hue variation, also the hue given to neutral colours
    SCATTER_U_CHROMA = 10,  // OKLCH chroma variation
-   SCATTER_U_LIGHT = 11    // OKLCH lightness variation
+   SCATTER_U_LIGHT = 11,   // OKLCH lightness variation
+   SCATTER_U_FLIP_X = 12,  // Horizontal mirroring
+   SCATTER_U_FLIP_Y = 13   // Vertical mirroring
 };
 
 //********************************************************************************************************************
@@ -170,6 +172,8 @@ struct scatter_layer {
    double SizeJitter;          // [0, 1]
    double RotationJitter;      // Degrees, >= 0
    double AspectJitter;        // [0, SCATTER_MAX_ASPECT]
+   double FlipX = 0;           // Probability of mirroring a particle horizontally, [0, 1]
+   double FlipY = 0;           // Probability of mirroring a particle vertically, [0, 1]
    double OpacityScale;        // Multiplies the local opacity; LayerOpacity^L
    int Layer = 0;
 };
@@ -208,6 +212,7 @@ struct scatter_candidate {
    int Layer;
    bool HueVaried;       // True if HueJitter was non-zero, so that neutral colours take the hue HueUnit
    bool ColourVaried;    // True if any colour jitter was non-zero
+   bool FlipX, FlipY;    // True if the motif is mirrored about its own vertical or horizontal axis
 };
 
 //********************************************************************************************************************
@@ -281,6 +286,12 @@ inline void scatter_cell(const scatter_layer &Layer, const scatter_weights &Weig
          c.Light = ((2.0 * scatter_unit(key, SCATTER_U_LIGHT)) - 1.0) * local.LightJitter;
       }
       else c.Hue = c.Chroma = c.Light = c.HueUnit = 0.0;
+
+      // Mirroring draws also use their own indices.  A draw below the probability flips the motif, so a probability
+      // of 0 never flips and 1 always flips.
+
+      c.FlipX = scatter_unit(key, SCATTER_U_FLIP_X) < Layer.FlipX;
+      c.FlipY = scatter_unit(key, SCATTER_U_FLIP_Y) < Layer.FlipY;
 
       c.ZKey = scatter_z_key(key);
       c.I = I;

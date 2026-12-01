@@ -4931,7 +4931,7 @@ end
       'seed="1.5" cellSize="0" origin="1 2 3" size="-1" density="17" jitter="2" sizeJitter="-0.1" ' ..
       'rotation="x" rotationJitter="-1" aspectJitter="0.96" opacity="1.5" tintAmount="nan" layers="9" ' ..
       'layerScale="0.05" layerOpacity="2" blendMode="xor" period="-1" resampleMethod="cubic" hueJitter="200" ' ..
-      'chromaJitter="0.5" lightJitter="-0.1"/>', nil, 64, KOTUKU_NS)
+      'chromaJitter="0.5" lightJitter="-0.1" flipX="1.5" flipY="-0.5"/>', nil, 64, KOTUKU_NS)
    assert(effectXML(invalid) is '<xvg:feScatter/>',
       f'Invalid attributes must leave every default in place: {effectXML(invalid)}')
 
@@ -4991,9 +4991,9 @@ end
    <feFlood flood-color="#204060" result="ground"/>
    <xvg:feScatter background="ground" seed="-9007199254740993" cellSize="16 12" origin="3 4.5" density="1.5"
       jitter="0.75" size="10" sizeJitter="0.3" rotation="15" rotationJitter="40" aspectJitter="0.25"
-      opacity="0.9" tint="#80ff80" tintAmount="0.5" hueJitter="25" chromaJitter="0.04" lightJitter="0.12"
-      layers="2" layerScale="0.75" layerOpacity="0.6" blendMode="screen" resampleMethod="neighbour" x="0" y="0"
-      width="32" height="64" result="left">
+      flipX="0.5" flipY="0.25" opacity="0.9" tint="#80ff80" tintAmount="0.5" hueJitter="25" chromaJitter="0.04"
+      lightJitter="0.12" layers="2" layerScale="0.75" layerOpacity="0.6" blendMode="screen" resampleMethod="neighbour"
+      x="0" y="0" width="32" height="64" result="left">
       <xvg:particle in="chip" weight="3"/>
       <xvg:particle in="SourceGraphic" rect="8 8 12 6"/>
       <xvg:particle in="none" weight="0"/>
@@ -5018,7 +5018,8 @@ end
    local xml = effectXML(svg)
    for _, expected in array<str> { 'background="effect1"', 'seed="-9007199254740993"', 'cellSize="16 12"',
       'origin="3 4.5"', 'density="1.5"', 'jitter="0.75"', 'size="10"', 'sizeJitter="0.3"', 'rotation="15"',
-      'rotationJitter="40"', 'aspectJitter="0.25"', 'opacity="0.9"', 'tint="rgb(128 255 128)"',
+      'rotationJitter="40"', 'aspectJitter="0.25"', 'flipX="0.5"', 'flipY="0.25"', 'opacity="0.9"',
+      'tint="rgb(128 255 128)"',
       'tintAmount="0.5"', 'hueJitter="25"', 'chromaJitter="0.04"', 'lightJitter="0.12"', 'layers="2"',
       'layerScale="0.75"', 'layerOpacity="0.6"', 'blendMode="screen"',
       'resampleMethod="neighbour"', '<xvg:particle in="effect0" weight="3"/>',

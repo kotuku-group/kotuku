@@ -2,8 +2,8 @@
 
 Unit tests for ScatterFX candidate generation: key determinism, the fractional density rule and its expectation and
 monotonicity, weighted motif selection, size and aspect variation bounds, stacking order stability, cell range and
-lattice limits, analytic edge coverage, layer periods and periodic wrapping, blend modes, mipmap level selection and
-OKLCH colour variation.
+lattice limits, analytic edge coverage, layer periods and periodic wrapping, blend modes, mipmap level selection,
+OKLCH colour variation and random mirroring.
 Included by filter.cpp and run through MODTest() with the option "filter:scatter".
 
 *********************************************************************************************************************/
@@ -502,6 +502,67 @@ bool test_colour(kt::Log &Log)
    return true;
 }
 
+//********************************************************************************************************************
+// Mirroring draws its own variates: enabling it leaves every other decision unchanged, the flip rate follows the
+// probability, the two axes are independent, and probabilities of 0 and 1 never and always flip.
+
+bool test_flip(kt::Log &Log)
+{
+   scatter_weights weights;
+   const double w[] = { 1.0, 2.0 };
+   CHECK(weights.build(w), "Weights failed");
+   const scatter_extent extents[] = { { 2, 1 }, { 1, 1 } };
+
+   const auto plain = generate(default_layer(), weights, extents, 2.5, -20, 20, -20, 20);
+   for (size_t i = 0; i < plain.size(); i++) {
+      CHECK((not plain[i].FlipX) and (not plain[i].FlipY), "Candidate %zu flipped with zero probability", i);
+   }
+
+   auto always = default_layer();
+   always.FlipX = always.FlipY = 1.0;
+   const auto all = generate(always, weights, extents, 2.5, -20, 20, -20, 20);
+   CHECK(all.size() IS plain.size(), "Mirroring changed the candidate count");
+   for (size_t i = 0; i < all.size(); i++) {
+      CHECK(all[i].FlipX and all[i].FlipY, "Candidate %zu not flipped with probability 1", i);
+   }
+
+   auto half = default_layer();
+   half.FlipX = 0.5;
+   half.FlipY = 0.25;
+   const auto varied = generate(half, weights, extents, 2.5, -20, 20, -20, 20, 40, 0.1, 0.2);
+   const auto coloured = generate(default_layer(), weights, extents, 2.5, -20, 20, -20, 20, 40, 0.1, 0.2);
+   CHECK(varied.size() IS coloured.size(), "Mirroring changed the candidate count");
+
+   size_t flip_x = 0, flip_y = 0, both = 0;
+   for (size_t i = 0; i < varied.size(); i++) {
+      const auto &p = coloured[i], &v = varied[i];
+      CHECK(same_candidate(p, v) and (p.Opacity IS v.Opacity) and (p.Hue IS v.Hue) and (p.Chroma IS v.Chroma) and
+         (p.Light IS v.Light), "Mirroring changed candidate %zu", i);
+      if (v.FlipX) flip_x++;
+      if (v.FlipY) flip_y++;
+      if (v.FlipX and v.FlipY) both++;
+   }
+
+   // Several thousand candidates keep each rate within a few standard deviations of its probability.
+
+   const double n = double(varied.size());
+   CHECK(n > 3000, "Too few candidates: %g", n);
+   const double rate_x = double(flip_x) / n, rate_y = double(flip_y) / n, rate_both = double(both) / n;
+   CHECK(std::abs(rate_x - 0.5) < 0.03, "FlipX rate %g is not near 0.5", rate_x);
+   CHECK(std::abs(rate_y - 0.25) < 0.03, "FlipY rate %g is not near 0.25", rate_y);
+   CHECK(std::abs(rate_both - 0.125) < 0.03, "Joint flip rate %g suggests correlated axes", rate_both);
+
+   // Lowering a probability only removes flips, so a particle flipped at 0.25 is also flipped at 0.5.
+
+   auto quarter = default_layer();
+   quarter.FlipX = 0.25;
+   const auto fewer = generate(quarter, weights, extents, 2.5, -20, 20, -20, 20);
+   for (size_t i = 0; i < fewer.size(); i++) {
+      CHECK((not fewer[i].FlipX) or varied[i].FlipX, "Candidate %zu flipped at 0.25 but not at 0.5", i);
+   }
+   return true;
+}
+
 } // namespace scatter_tests
 
 //********************************************************************************************************************
@@ -522,7 +583,8 @@ static void filter_scatter_unit_tests(int &Passed, int &Total)
       { "periods", scatter_tests::test_periods },
       { "blend", scatter_tests::test_blend },
       { "mips", scatter_tests::test_mips },
-      { "colour", scatter_tests::test_colour }
+      { "colour", scatter_tests::test_colour },
+      { "flip", scatter_tests::test_flip }
    };
 
    for (const auto &[name, test] : tests) {
