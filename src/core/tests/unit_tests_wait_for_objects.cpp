@@ -278,6 +278,84 @@ static bool any_signal_timeout_check(kt::Log &Log)
 }
 
 //********************************************************************************************************************
+// A nested wait on an object that the enclosing wait monitors must be rejected with ERR::Recursion without disturbing
+// the enclosing wait, which must still be woken by a later signal to that object.  A nested wait on a different
+// object is permitted.
+
+static OBJECTPTR glNestedShared = nullptr;
+static OBJECTPTR glNestedOther = nullptr;
+static ERR glNestedSameResult = ERR::Okay;
+static ERR glNestedOtherResult = ERR::Okay;
+static size_t glNestedListSize = 0;
+
+static ERR nested_wait_timer(OBJECTPTR Subscriber, int64_t Elapsed, int64_t CurrentTime)
+{
+   ObjectSignal same[2] = { { glNestedShared }, { nullptr } };
+   glNestedSameResult = WaitForObjects(PMF::NIL, 1000, same);
+   glNestedListSize = glWFOList.size(); // Must still hold the enclosing wait's object
+
+   ObjectSignal other[2] = { { glNestedOther }, { nullptr } };
+   Action(AC::Signal, glNestedOther, nullptr);
+   glNestedOtherResult = WaitForObjects(PMF::NIL, 1000, other); // Pre-signalled, so it returns immediately
+
+   Action(AC::Signal, glNestedShared, nullptr);
+   return ERR::Terminate;
+}
+
+static bool nested_same_object_check(kt::Log &Log)
+{
+   if ((NewObject(CLASSID::TIME, NF::NIL, &glNestedShared) != ERR::Okay) or
+       (NewObject(CLASSID::TIME, NF::NIL, &glNestedOther) != ERR::Okay)) {
+      if (glNestedShared) FreeResource(glNestedShared->UID);
+      Log.warning("Failed to create objects for the nested wait check.");
+      return false;
+   }
+
+   if ((InitObject(glNestedShared) != ERR::Okay) or (InitObject(glNestedOther) != ERR::Okay)) {
+      Log.warning("Failed to initialise objects for the nested wait check.");
+      FreeResource(glNestedShared->UID);
+      FreeResource(glNestedOther->UID);
+      return false;
+   }
+
+   APTR timer = nullptr;
+   auto callback = C_FUNCTION(nested_wait_timer);
+   SubscribeTimer(0.02, &callback, &timer);
+
+   ObjectSignal signals[2] = { { glNestedShared }, { nullptr } };
+   auto error = WaitForObjects(PMF::NIL, 2000, signals);
+
+   bool okay = true;
+   if (glNestedSameResult != ERR::Recursion) {
+      Log.warning("Expected ERR::Recursion for a nested wait on the same object, got '%s'.",
+         GetErrorMsg(glNestedSameResult));
+      okay = false;
+   }
+   else if (glNestedListSize != 1) {
+      Log.warning("A rejected nested wait changed the enclosing wait's list (size %d).", int(glNestedListSize));
+      okay = false;
+   }
+   else if (glNestedOtherResult != ERR::Okay) {
+      Log.warning("A nested wait on a different object returned '%s'.", GetErrorMsg(glNestedOtherResult));
+      okay = false;
+   }
+   else if (error != ERR::Okay) {
+      Log.warning("The enclosing wait returned '%s' after the nested waits.", GetErrorMsg(error));
+      okay = false;
+   }
+   else if (not glWFOList.empty()) {
+      Log.warning("The monitored list was not cleared after the nested wait check.");
+      okay = false;
+   }
+
+   FreeResource(glNestedShared->UID);
+   FreeResource(glNestedOther->UID);
+   glNestedShared = nullptr;
+   glNestedOther = nullptr;
+   return okay;
+}
+
+//********************************************************************************************************************
 // A deferred notification can be drained while the child thread is still inside object_free(): NF::FREE is set but
 // the object has not yet left the registry.  The handler must treat a terminating object as completed rather than
 // leaving the entry monitored, because the consumed message was the only wake-up an indefinite wait would receive.
@@ -504,6 +582,9 @@ void wait_for_objects_unit_tests(int &Passed, int &Total)
 
    Total++;
    if (mid_free_window_check(log)) Passed++;
+
+   Total++;
+   if (nested_same_object_check(log)) Passed++;
 #ifdef __unix__
    for (int mode = 0; mode < 5; ++mode) {
       ++Total;

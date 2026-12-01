@@ -45,6 +45,7 @@ static std::atomic_size_t glQueuedMessages = 0;
 static bool glWFOAnySignal = false; // Main-thread state for the active WaitForObjects() call
 static bool glWFOSignalReceived = false;
 static int glWFOMsgDepth = -1; // tlMsgRecursion level of the ProcessMessages() loop owned by the active WaitForObjects()
+static std::vector<OBJECTID> glWFOActive; // Objects monitored by every active WaitForObjects() call, outermost first
 
 template <class T> inline APTR ResolveAddress(T *Pointer, int Offset) {
    return APTR(((int8_t *)Pointer) + Offset);
@@ -773,7 +774,9 @@ Note that if an object has been signalled prior to entry to this function, its s
 object will not be monitored.
 
 If this function is called recursively, the state of the earlier call will be preserved so that it will not be
-affected by subsequent calls.
+affected by subsequent calls.  A recursive call cannot monitor an object that an earlier call is still monitoring, and
+fails with `ERR::Recursion` before any messages are processed.  Signal a different object, such as a private object
+created for the nested wait, in that case.
 
 -INPUT-
 int(PMF) Flags: Optional flags are specified here.
@@ -810,7 +813,25 @@ ERR WaitForObjects(PMF Flags, int Timeout, ObjectSignal *ObjectSignals)
    // Message processing is only possible from the main thread (for system design and synchronisation reasons)
    if (!tlMainThread) return log.warning(ERR::OutsideMainThread);
 
+   // Every wait subscribes to its objects with the same context and callback, so a nested wait on an object that an
+   // active wait already monitors would remove that wait's subscriptions when it finishes, leaving it unable to
+   // wake.  The nested wait is rejected instead.  Nothing has been changed at this point.
+
+   if (ObjectSignals) {
+      for (int i=0; ObjectSignals[i].Object; i++) {
+         if (std::ranges::find(glWFOActive, ObjectSignals[i].Object->UID) != glWFOActive.end()) {
+            log.detail("Object #%d is already monitored by an active wait.", ObjectSignals[i].Object->UID);
+            return ERR::Recursion;
+         }
+      }
+   }
+
    log.branch("Flags: $%.8x, Timeout: %d, Signals: %p", int(Flags), Timeout, ObjectSignals);
+
+   auto active_size = glWFOActive.size();
+   if (ObjectSignals) {
+      for (int i=0; ObjectSignals[i].Object; i++) glWFOActive.push_back(ObjectSignals[i].Object->UID);
+   }
 
    // Set the current task as the context to ensure predictable behaviour.  Note: Don't use SwitchContext here as
    // it retains a lock on the task and we don't want that.
@@ -931,6 +952,7 @@ ERR WaitForObjects(PMF Flags, int Timeout, ObjectSignal *ObjectSignals)
    glWFOAnySignal = saved_any_signal;
    glWFOSignalReceived = saved_signal_received;
    glWFOMsgDepth = saved_msg_depth;
+   glWFOActive.resize(active_size);
 
    if ((error > ERR::ExceptionThreshold) and (error != ERR::Timeout)) log.warning(error);
 
