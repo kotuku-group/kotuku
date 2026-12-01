@@ -612,6 +612,8 @@ of the filter region.  The default is `10%`.  Sets @ScatterFX.Size.</li>
 use the former `Variation` suffix for the size, rotation and aspect jitter attributes.</li>
 <li>`hueJitter`, `chromaJitter` and `lightJitter`: numbers that vary each particle's colour in OKLCH, setting
 @ScatterFX.HueJitter (degrees), @ScatterFX.ChromaJitter and @ScatterFX.LightJitter.</li>
+<li>`flipX` and `flipY`: probabilities from 0 to 1 that each particle is mirrored about its own vertical or
+horizontal axis.  Set @ScatterFX.FlipX and @ScatterFX.FlipY.</li>
 <li>`layers`: the number of progressively smaller layers, 1 to 8.  Sets @ScatterFX.Layers.</li>
 <li>`blendMode`: `normal` (or `over`, the default), `atop`, `multiply`, `screen`, `darken`, `lighten`, `overlay`,
 `hard-light`, `soft-light`, `color-dodge`, `color-burn`, `difference`, `exclusion`, `plus` or `minus`.  Sets

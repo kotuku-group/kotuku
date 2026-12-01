@@ -403,6 +403,8 @@ of the filter region.  The default is <code>10%</code>.  Sets <class name="Scatt
 use the former <code>Variation</code> suffix for the size, rotation and aspect jitter attributes.</li>
 <li><code>hueJitter</code>, <code>chromaJitter</code> and <code>lightJitter</code>: numbers that vary each particle's colour in OKLCH, setting
 <class name="ScatterFX" field="HueJitter">ScatterFX.HueJitter</class> (degrees), <class name="ScatterFX" field="ChromaJitter">ScatterFX.ChromaJitter</class> and <class name="ScatterFX" field="LightJitter">ScatterFX.LightJitter</class>.</li>
+<li><code>flipX</code> and <code>flipY</code>: probabilities from 0 to 1 that each particle is mirrored about its own vertical or
+horizontal axis.  Set <class name="ScatterFX" field="FlipX">ScatterFX.FlipX</class> and <class name="ScatterFX" field="FlipY">ScatterFX.FlipY</class>.</li>
 <li><code>layers</code>: the number of progressively smaller layers, 1 to 8.  Sets <class name="ScatterFX" field="Layers">ScatterFX.Layers</class>.</li>
 <li><code>blendMode</code>: <code>normal</code> (or <code>over</code>, the default), <code>atop</code>, <code>multiply</code>, <code>screen</code>, <code>darken</code>, <code>lighten</code>, <code>overlay</code>,
 <code>hard-light</code>, <code>soft-light</code>, <code>color-dodge</code>, <code>color-burn</code>, <code>difference</code>, <code>exclusion</code>, <code>plus</code> or <code>minus</code>.  Sets

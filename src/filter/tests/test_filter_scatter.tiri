@@ -5,7 +5,7 @@
 -- ScatterFX: field defaults and validation, Particles validation and producer lifecycle, regular grids, aspect ratios,
 -- source rectangles, motif weights, tinting, opacity, background colours and sources, resampling, rotated clients,
 -- determinism and clip invariance, resource limits, layers, periodic wrapping, blend modes, off-page standard-source
--- patches, minification, OKLCH colour jitter and parameter maps.  The C++ unit tests run from
+-- patches, minification, OKLCH colour jitter, random mirroring and parameter maps.  The C++ unit tests run from
 -- test_filter_unit_tests.tiri.
 
 SIZE <const> = 64
@@ -149,6 +149,7 @@ end
    assert(fx.opacity is 1, 'Opacity default')
    assert(fx.tintAmount is 0, 'TintAmount default')
    assert((fx.hueJitter is 0) and (fx.chromaJitter is 0) and (fx.lightJitter is 0), 'Colour jitters default to 0')
+   assert((fx.flipX is 0) and (fx.flipY is 0), 'Flip probabilities default to 0')
    assert(fx.blendMode is OP_OVER, 'BlendMode default')
    assert(fx.resampleMethod is VSM_BILINEAR, 'ResampleMethod default')
    assert(fx.bkgdType is VSF_NONE, 'BkgdType default')
@@ -187,6 +188,8 @@ end
       { 'hueJitter', nan, ERR_InvalidValue },
       { 'chromaJitter', -0.01, ERR_OutOfRange }, { 'chromaJitter', 0.41, ERR_OutOfRange },
       { 'lightJitter', -0.01, ERR_OutOfRange }, { 'lightJitter', 1.01, ERR_OutOfRange },
+      { 'flipX', -0.01, ERR_OutOfRange }, { 'flipX', 1.01, ERR_OutOfRange }, { 'flipX', nan, ERR_InvalidValue },
+      { 'flipY', -0.01, ERR_OutOfRange }, { 'flipY', 1.01, ERR_OutOfRange }, { 'flipY', inf, ERR_InvalidValue },
       { 'blendMode', OP_XOR, ERR_NoSupport }, { 'blendMode', OP_ARITHMETIC, ERR_NoSupport },
       { 'blendMode', OP_IN, ERR_NoSupport }, { 'blendMode', OP_CONTRAST, ERR_NoSupport },
       { 'resampleMethod', VSM_BICUBIC, ERR_NoSupport },
@@ -556,6 +559,121 @@ end
       end
    end
    assert(changed, 'A different seed must change the result')
+end
+
+--********************************************************************************************************************
+-- FlipX and FlipY mirror the motif about its own axes, before rotation.  The motif has four coloured quadrants, and
+-- grid particles of size 8 cover 4..12 within each 16 x 16 cell, so each quadrant is sampled at its centre.
+
+function quadrantMotif(Filter:obj):obj
+   local tl = flood(Filter, colour(1, 0, 0), { 0, 0, 4, 4 })
+   local tr = flood(Filter, colour(0, 0, 1), { 4, 0, 4, 4 })
+   local bl = flood(Filter, colour(0, 1, 0), { 0, 4, 4, 4 })
+   local br = flood(Filter, colour(1, 1, 1), { 4, 4, 4, 4 })
+   local top = Filter.new('CompositeFX', { input=tl, mix=tr })
+   local bottom = Filter.new('CompositeFX', { input=bl, mix=br })
+   return Filter.new('CompositeFX', { input=top, mix=bottom })
+end
+
+-- The colours of the four quadrants of every particle in the render, as 'tl|tr|bl|br'.  All particles must agree.
+
+function quadrants(Pixels:table, Label:str):str
+   local result
+   for cy in {0 to SIZE by 16} do
+      for cx in {0 to SIZE by 16} do
+         local q = f'{at(Pixels, cx + 6, cy + 6)}|{at(Pixels, cx + 10, cy + 6)}|' ..
+            f'{at(Pixels, cx + 6, cy + 10)}|{at(Pixels, cx + 10, cy + 10)}'
+         if result is nil then result = q end
+         assert(q is result, f'{Label}: particle at {cx},{cy} is {q}, expected {result}')
+      end
+   end
+   return result
+end
+
+@Test function FlipMirrorsMotif()
+   local RED <const>, BLUE <const>, GREEN <const>, WHITE <const> = '255,0,0,255', '0,0,255,255', '0,255,0,255',
+      '255,255,255,255'
+   for _, method in { VSM_BILINEAR, VSM_NEIGHBOUR } do
+      local scene <close>, filter = makeScene()
+      local motif = quadrantMotif(filter)
+      local fx = filter.new('ScatterFX', gridFields(16, 8))
+      fx.resampleMethod = method
+      fx.particles = { particle(motif, 1) }
+
+      local cases = { { 0, 0 }, { 1, 0 }, { 0, 1 }, { 1, 1 } }
+      local expected = {
+         f'{RED}|{BLUE}|{GREEN}|{WHITE}', f'{BLUE}|{RED}|{WHITE}|{GREEN}',
+         f'{GREEN}|{WHITE}|{RED}|{BLUE}', f'{WHITE}|{GREEN}|{BLUE}|{RED}'
+      }
+      for i, case in cases do
+         apply(fx, { flipX=case[0], flipY=case[1] })
+         local label = f'Method {method}, flipX={case[0]}, flipY={case[1]}'
+         local got = quadrants(render(scene), label)
+         assert(got is expected[i], f'{label}: quadrants {got}, expected {expected[i]}')
+      end
+
+      -- Mirroring precedes rotation: after a quarter turn the motif's own horizontal axis lies vertically on the
+      -- page, so FlipX swaps the top and bottom rows of the rotated particle rather than its columns.
+
+      apply(fx, { flipX=0, flipY=0, rotation=90 })
+      local turned = quadrants(render(scene), 'Rotated').split('|')
+      fx.flipX = 1
+      local mirrored = quadrants(render(scene), 'Rotated and mirrored')
+      local rows_swapped = f'{turned[2]}|{turned[3]}|{turned[0]}|{turned[1]}'
+      assert(mirrored is rows_swapped, f'Method {method}: rotated FlipX gave {mirrored}, expected {rows_swapped}')
+   end
+end
+
+@Test function FlipPreservesNearestCoverage()
+   local scene <close>, filter = makeScene()
+   local motif = flood(filter, colour(1, 0, 0), { 0, 0, 8, 8 })
+   local fx = filter.new('ScatterFX', gridFields(16, 8))
+   fx.particles = { particle(motif, 1) }
+   apply(fx, { resampleMethod=VSM_NEIGHBOUR, originX=0.5, originY=0.5 })
+
+   -- The particle edges lie on pixel centres, so coverage depends on which edges are included.
+
+   local plain = render(scene)
+   assert(at(plain, 4, 4) is '255,0,0,255', 'The top-left edge must be included')
+   assert(at(plain, 12, 8) is '0,0,0,0', 'The right edge must be excluded')
+   assert(at(plain, 8, 12) is '0,0,0,0', 'The bottom edge must be excluded')
+
+   for _, flips in { { 1, 0 }, { 0, 1 }, { 1, 1 } } do
+      apply(fx, { flipX=flips[0], flipY=flips[1] })
+      local mirrored = render(scene)
+      for y in {0 to 16} do
+         for x in {0 to 16} do
+            assert(at(mirrored, x, y) is at(plain, x, y),
+               f'FlipX={flips[0]}, FlipY={flips[1]} changed coverage at {x},{y}')
+         end
+      end
+   end
+end
+
+-- With random flips, particles keep their positions and every particle shows one of the two mirror images.  Both
+-- orientations appear across the grid.
+
+@Test function FlipIsRandomAndKeepsPlacement()
+   local scene <close>, filter = makeScene()
+   local motif = quadrantMotif(filter)
+   local fx = filter.new('ScatterFX', gridFields(16, 8))
+   fx.resampleMethod = VSM_NEIGHBOUR
+   fx.particles = { particle(motif, 1) }
+   apply(fx, { seed=3, flipX=0.5 })
+   local pixels = render(scene)
+
+   local plain, mirrored = 0, 0
+   for cy in {0 to SIZE by 16} do
+      for cx in {0 to SIZE by 16} do
+         local tl = at(pixels, cx + 6, cy + 6)
+         local tr = at(pixels, cx + 10, cy + 6)
+         if (tl is '255,0,0,255') and (tr is '0,0,255,255') then plain++
+         elseif (tl is '0,0,255,255') and (tr is '255,0,0,255') then mirrored++
+         else raise f'Particle at {cx},{cy} has unexpected quadrants {tl} and {tr}' end
+         assert(at(pixels, cx + 2, cy + 2) is '0,0,0,0', f'Flipping must not move the particle in cell {cx},{cy}')
+      end
+   end
+   assert((plain > 0) and (mirrored > 0), f'FlipX 0.5 must give both orientations: {plain} plain, {mirrored} mirrored')
 end
 
 --********************************************************************************************************************
