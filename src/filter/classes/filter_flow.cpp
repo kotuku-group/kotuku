@@ -25,10 +25,12 @@ through the #ColourMap or #Stops ramp.  `LIC` mode supports `HEIGHT` and `DIRECT
 Lengths are in primitive units.  Percentages in #CellWidth, #WavelengthX and #OriginX refer to the width of the
 filter region, percentages in #CellHeight, #WavelengthY and #OriginY refer to its height, and percentages in
 #StepLength and #StrandWidth refer to the normalised diagonal of the filter region (`sqrt((width^2 + height^2) / 2)`).
+Percentages in #MinSeparation refer to the resolved nominal #StrandWidth.
 #OriginX and #OriginY are measured from the top-left corner of the filter region.  In `LIC` mode #StrandWidth is the
 grain scale and #Steps is the number of steps traced in each direction.
 
-#PeriodX and #PeriodY repeat the output after a whole number of cells.  The built-in field must then repeat too:
+#PeriodX and #PeriodY repeat the output after a whole number of cells when strand separation is disabled.  The
+built-in field must then repeat too:
 `PeriodX * CellWidth` must be a whole multiple of #WavelengthX (likewise for Y), and #Lacunarity must be an integer if
 #Octaves is greater than 1.  In `LIC` mode the grain is rounded to a whole number of grain cells per period.
 
@@ -39,8 +41,9 @@ cut by a change in the map.  `LIC` mode samples the maps at each output pixel.  
 #StrandWidth refer to the normalised diagonal of the filter region.
 
 All seeding and integration decisions depend only on #Seed and cell coordinates, so clipped, partial and full redraws
-produce identical pixels.  Streamline cost grows with the number of strands and their steps, so prefer `LIC` mode
-once strand spacing approaches the pixel scale.
+produce identical pixels.  With #MinSeparation enabled, strands are accepted in a deterministic pass across the full
+filter region so these redraws use the same set of strands.  Streamline cost grows with the number of strands and
+their steps, so prefer `LIC` mode once strand spacing approaches the pixel scale.
 
 In SVG, the effect is declared with the `xvg:feFlow` element and its parameter maps with `xvg:param` children.  See
 #XMLDef and the @SVG class for the attributes.
@@ -94,6 +97,7 @@ class extFlowFX : public extFilterEffect {
    Unit CellHeight = Unit(0.04, FD_SCALED);
    Unit StepLength = Unit(0.01, FD_SCALED);
    Unit StrandWidth = Unit(0.008, FD_SCALED);
+   Unit MinSeparation = Unit(0.0, FD_SCALED);
    double Persistence = 0.5;
    double Lacunarity = 2.0;
    double Angle = 0.0;
@@ -138,6 +142,10 @@ class extFlowFX : public extFilterEffect {
    };
 
    std::unique_ptr<GradientColours> Colours; // Sampled ramp of ColourMap or Stops for COLOUR content
+
+   filter_sampling sampling() const {
+      return { .EntireRegion = (Mode IS FLM::STREAMLINES) and (MinSeparation.Value > 0.0) };
+   }
 
    extFlowFX(objMetaClass *ClassPtr, OBJECTID ObjectID) noexcept : extFilterEffect(ClassPtr, ObjectID) {
       SourceType = VSF::NONE;
@@ -534,6 +542,8 @@ static ERR FLOWFX_Draw(extFlowFX *Self, struct acDraw *Args)
    const double orig_y = domain.top + filter_length(Self->OriginY, domain_h, Self->OriginY.Value);
    const double step_len = filter_length(Self->StepLength, domain_diag, Self->StepLength.Value);
    const double strand_w = filter_length(Self->StrandWidth, domain_diag, Self->StrandWidth.Value);
+   const double separation = lic ? 0.0 : filter_length(Self->MinSeparation, strand_w, Self->MinSeparation.Value);
+   if (not std::isfinite(separation)) return ERR::OutOfRange;
 
    if ((not region.valid()) or (cell_w <= 0.0) or (cell_h <= 0.0) or (wave_x <= 0.0) or (wave_y <= 0.0) or
        (step_len <= 0.0) or (strand_w <= 0.0)) {
@@ -667,11 +677,24 @@ static ERR FLOWFX_Draw(extFlowFX *Self, struct acDraw *Args)
    const double px_in_prim = std::max(std::hypot(to_primitive.sx, to_primitive.shx),
       std::hypot(to_primitive.shy, to_primitive.sy));
 
-   // Map the target clip's four corners into primitive coordinates and expand by conservative max_reach.
+   // Global separation needs a stable candidate range and full coverage for any field and parameter inputs.
+   // Otherwise, map the target clip's four corners into primitive coordinates for local seeding.
 
-   TClipRectangle<double> samples = { filter_pixel_centre(0), filter_pixel_centre(0),
-      filter_pixel_centre(width - 1), filter_pixel_centre(height - 1) };
-   if (not transform_filter_region(samples, to_primitive)) return ERR::InvalidValue;
+   TClipRectangle<double> samples = domain;
+   if (separation > 0.0) {
+      const auto &full = render.FilterClip;
+      const auto &actual = render.VectorClip;
+      if ((actual.left != full.left) or (actual.top != full.top) or
+          (actual.right != full.right) or (actual.bottom != full.bottom)) {
+         log.warning("#%d: MinSeparation requires the full filter region.", Self->UID);
+         return ERR::OutOfRange;
+      }
+   }
+   else {
+      samples = { filter_pixel_centre(0), filter_pixel_centre(0), filter_pixel_centre(width - 1),
+         filter_pixel_centre(height - 1) };
+      if (not transform_filter_region(samples, to_primitive)) return ERR::InvalidValue;
+   }
 
    const double max_radius = 0.5 * (1.0 + Self->WidthJitter) * map_max(FLOW_PARAM_STRAND_WIDTH) * dev_scale;
    if (not (max_radius <= std::numeric_limits<float>::max())) return ERR::OutOfRange;
@@ -748,6 +771,8 @@ static ERR FLOWFX_Draw(extFlowFX *Self, struct acDraw *Args)
 
    if (strands.empty()) return clear_target();
 
+   flow_separation spacing(separation);
+
    // A clip-invariant strand order makes OVER stacking, ID/DIRECTION tie-breaks and ADD summation independent of
    // the drawn area.
 
@@ -767,15 +792,29 @@ static ERR FLOWFX_Draw(extFlowFX *Self, struct acDraw *Args)
    std::vector<flow_segment> segments;
    segments.reserve(std::min(strands.size() * size_t(Self->Steps), size_t(65536)));
 
+   const FLK content = Self->Content;
+   const FLC combine = Self->CombineMode;
+   const bool ignore_zero_height = (combine != FLC::OVER) and
+      ((content IS FLK::HEIGHT) or (content IS FLK::ID) or direction);
+
    for (size_t si = 0; si < strands.size(); si++) {
       const auto &strand = strands[si];
-      flow_trace_streamline(strand.X, strand.Y, strand.Steps, step_len, Self->Bidirectional != FALSE,
-         [&](double X, double Y) {
-            return field(X, Y, strand.AngleRad, strand.FieldStrength);
-         }, poly);
+      if ((separation > 0.0) and ignore_zero_height and (strand.PeakHeight <= 0.0)) continue;
+      auto direction_at = [&](double X, double Y) {
+         return field(X, Y, strand.AngleRad, strand.FieldStrength);
+      };
+      if (separation > 0.0) {
+         flow_trace_streamline(strand.X, strand.Y, strand.Steps, step_len, Self->Bidirectional != FALSE,
+            direction_at, poly, [&](double AX, double AY, double BX, double BY) {
+               return spacing.allows({ { AX, AY }, { BX, BY } });
+            });
+      }
+      else flow_trace_streamline(strand.X, strand.Y, strand.Steps, step_len, Self->Bidirectional != FALSE,
+         direction_at, poly);
 
       if (poly.size() < 2) continue;
 
+      const size_t first_segment = segments.size();
       const double radius = 0.5 * strand.Width * dev_scale;
       const double pad = std::max(0.5, radius) + 1.0;
 
@@ -830,6 +869,13 @@ static ERR FLOWFX_Draw(extFlowFX *Self, struct acDraw *Args)
          prev_x = cur_x;
          prev_y = cur_y;
       }
+
+      // Strands that cannot contribute anywhere in the full region do not reserve space.
+      if ((separation > 0.0) and (segments.size() > first_segment) and (not spacing.add(poly))) {
+         log.warning("#%d: More than %zu segments would be indexed for MinSeparation.", Self->UID,
+            FLOW_MAX_SEGMENTS);
+         return ERR::OutOfRange;
+      }
    }
 
    if (segments.empty()) return clear_target();
@@ -863,8 +909,6 @@ static ERR FLOWFX_Draw(extFlowFX *Self, struct acDraw *Args)
    // premultiplied red, green and blue.  Strand buffers merge the segments of one strand before compositing
    // so that a strand never overlaps itself at segment joins.
 
-   const FLK content = Self->Content;
-   const FLC combine = Self->CombineMode;
    const bool fast_max = (combine IS FLC::MAX) and (content IS FLK::HEIGHT);
    const bool colour = content IS FLK::COLOUR;
    const int payloads = direction ? 2 : ((content IS FLK::ID) ? 1 : (colour ? 3 : 0));
@@ -1490,6 +1534,30 @@ static ERR FLOWFX_SET_Lacunarity(extFlowFX *Self, double Value)
 /*********************************************************************************************************************
 
 -FIELD-
+MinSeparation: Minimum distance between streamline centre lines.
+
+The value is a finite, non-negative length in primitive units.  A value of `100%` equals the resolved #StrandWidth
+before parameter maps and #WidthJitter are applied.  The default is zero, which disables separation.  `LIC` ignores
+this field.
+
+With a positive value, each new strand stops in either direction before coming closer than this distance to an
+earlier strand.  Acceptance follows #Stacking order and requires processing the full filter region.  Choose a
+distance at least as large as the rendered strand width to keep the bodies of similarly sized strands apart.
+#PeriodX and #PeriodY still repeat the seed lattice and built-in field, while strand acceptance depends on the
+full region.
+
+*********************************************************************************************************************/
+
+static ERR FLOWFX_SET_MinSeparation(extFlowFX *Self, Unit &Value)
+{
+   if (not std::isfinite(Value.Value)) return ERR::InvalidValue;
+   if (Value.Value < 0.0) return ERR::OutOfRange;
+   return update_flow_unit(Self, Self->MinSeparation, Value, false);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
 Mode: Selects streamline or line integral convolution rendering.
 Lookup: FLM
 
@@ -1599,10 +1667,10 @@ static ERR FLOWFX_SET_PeakHeight(extFlowFX *Self, double Value)
 -FIELD-
 PeriodX: Horizontal repeat period, in seeding cells.
 
-A value greater than 0 makes the output repeat every `PeriodX * CellWidth` so that it can be tiled seamlessly with
-@TileFX.  The value must lie in [0, 1048576] and defaults to 0, which disables wrapping.  The built-in field must also
-repeat: `PeriodX * CellWidth` must be a whole multiple of #WavelengthX, and #Lacunarity must be a whole number if
-#Octaves is greater than 1.  Otherwise drawing fails with `ERR::InvalidValue`.
+A value greater than 0 repeats the seed lattice and built-in field every `PeriodX * CellWidth`.  This supports
+seamless tiling with @TileFX when #MinSeparation is disabled.  The value must lie in [0, 1048576] and defaults to 0,
+which disables wrapping.  `PeriodX * CellWidth` must be a whole multiple of #WavelengthX, and #Lacunarity must be a
+whole number if #Octaves is greater than 1.  Otherwise drawing fails with `ERR::InvalidValue`.
 
 *********************************************************************************************************************/
 
@@ -1617,8 +1685,8 @@ static ERR FLOWFX_SET_PeriodX(extFlowFX *Self, int Value)
 -FIELD-
 PeriodY: Vertical repeat period, in seeding cells.
 
-A value greater than 0 makes the output repeat every `PeriodY * CellHeight`.  The value must lie in [0, 1048576] and
-defaults to 0, which disables wrapping.  The same conditions as #PeriodX apply to #WavelengthY.
+A value greater than 0 repeats the seed lattice and built-in field every `PeriodY * CellHeight`.  The value must lie
+in [0, 1048576] and defaults to 0, which disables wrapping.  The same conditions as #PeriodX apply to #WavelengthY.
 
 *********************************************************************************************************************/
 
@@ -1903,6 +1971,7 @@ static ERR flow_xml(const extFlowFX &Effect, filter_xml_element &Element)
    unit("cellHeight", Effect.CellHeight, 0.04);
    unit("stepLength", Effect.StepLength, 0.01);
    unit("strandWidth", Effect.StrandWidth, 0.008);
+   if (Effect.MinSeparation.Value > 0.0) write_filter_xml_unit(Element, "minSeparation", Effect.MinSeparation);
 
    if (Effect.Seed != 0) Element.attribute("seed", Effect.Seed);
    if (Effect.Octaves != 2) Element.attribute("octaves", Effect.Octaves);
@@ -1941,6 +2010,7 @@ static const FieldArray clFlowFXFields[] = {
    { "CellHeight",    FDF_UNIT|FDF_RW, nullptr, FLOWFX_SET_CellHeight },
    { "StepLength",    FDF_UNIT|FDF_RW, nullptr, FLOWFX_SET_StepLength },
    { "StrandWidth",   FDF_UNIT|FDF_RW, nullptr, FLOWFX_SET_StrandWidth },
+   { "MinSeparation", FDF_UNIT|FDF_RW, nullptr, FLOWFX_SET_MinSeparation },
    { "Persistence",   FDF_DOUBLE|FDF_RW, nullptr, FLOWFX_SET_Persistence },
    { "Lacunarity",    FDF_DOUBLE|FDF_RW, nullptr, FLOWFX_SET_Lacunarity },
    { "Angle",         FDF_DOUBLE|FDF_RW, nullptr, FLOWFX_SET_Angle },

@@ -88,6 +88,7 @@ static filter_operation describe_filter_operation(const extFilterEffect *Effect)
          else if (flow->OutputMode IS FOM::IMAGE) format = filter_surface_format::RGBA8;
          return {
             .Inputs = GENERATOR,
+            .Sampling = effect_sampling<extFlowFX>,
             .Format = format,
             .NumericClipValue = 0.0f
          };

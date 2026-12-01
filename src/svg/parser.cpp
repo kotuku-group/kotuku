@@ -3472,6 +3472,7 @@ ERR svgState::parse_fe_flow(objVectorFilter *Filter, XTag &Tag) noexcept
          case strhash("cellHeight"):
          case strhash("stepLength"):
          case strhash("strandWidth"):
+         case strhash("minSeparation"):
             valid = valid_effect_length(value);
             if (valid) {
                const auto length = SVGUnit(value);

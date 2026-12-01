@@ -11,13 +11,17 @@ FlowFX traces that field and a reversed greyscale ramp draws the strands in blac
     <!-- One angle per horizontal row. -->
     <filter id="random_rows" filterUnits="userSpaceOnUse" x="0" y="0" width="520" height="520"
       color-interpolation-filters="sRGB">
+
       <xvg:feCellular seed="4" mode="cell" cellSize="100% 12" jitter="0"
-        xvg:outputMode="height" result="cell_values"/>
+        outputMode="height" result="cell_values"/>
+
       <xvg:feMath in="cell_values" operator="multiply" valueB="0.5" result="angles"/>
+
       <xvg:feFlow mode="streamlines" fieldMode="inputAngle" field="angles" fieldStrength="1" seed="31"
         cellWidth="10" cellHeight="10" density="0.9" steps="105" stepLength="1.5"
         stepsJitter=".25" strandWidth=".095%" widthJitter=".25" taper=".85" bidirectional="true"
         content="coverage" result="coverage"/>
+
       <xvg:feGradientMap in="coverage" inputMax="0.85">
         <stop offset="0" stop-color="white"/>
         <stop offset="1" stop-color="black"/>
@@ -27,13 +31,17 @@ FlowFX traces that field and a reversed greyscale ramp draws the strands in blac
     <!-- One angle per square cell. -->
     <filter id="random_cells" filterUnits="userSpaceOnUse" x="0" y="0" width="520" height="520"
       color-interpolation-filters="sRGB">
+
       <xvg:feCellular seed="9" mode="cell" cellSize="11" jitter="0"
-        xvg:outputMode="height" result="cell_values"/>
+        outputMode="height" result="cell_values"/>
+
       <xvg:feMath in="cell_values" operator="multiply" valueB="0.5" result="angles"/>
+
       <xvg:feFlow mode="streamlines" fieldMode="inputAngle" field="angles" fieldStrength="1" seed="11"
         cellWidth="7" cellHeight="7" density="0.64" steps="43" stepLength="1.25"
         stepsJitter=".25" strandWidth=".100%" widthJitter=".25" taper=".85" bidirectional="true"
         content="coverage" result="coverage"/>
+
       <xvg:feGradientMap in="coverage" inputMax="0.82">
         <stop offset="0" stop-color="white"/>
         <stop offset="1" stop-color="black"/>

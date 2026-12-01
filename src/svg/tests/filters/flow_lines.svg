@@ -16,7 +16,7 @@ Each tile uses a 420 x 420 filter region in its own user space.
         cellWidth="3.5%" cellHeight="3.5%" density=".8" jitter="1"
         steps="150" stepLength=".55%" stepsJitter=".25" bidirectional="true"
         strandWidth=".20%" widthJitter=".25" taper=".8"
-        content="coverage" xvg:outputMode="image"/>
+        content="coverage" outputMode="image"/>
     </filter>
 
     <!-- One seed per cell, with uniform strand length and width, gives more regular spacing. -->
@@ -27,7 +27,7 @@ Each tile uses a 420 x 420 filter region in its own user space.
         cellWidth="3.6%" cellHeight="3.6%" density="1" jitter="0"
         steps="116" stepLength=".5%" stepsJitter="0" bidirectional="true"
         strandWidth=".18%" widthJitter="0" taper="1"
-        content="coverage" xvg:outputMode="image"/>
+        content="coverage" outputMode="image"/>
     </filter>
 
     <!-- Shorter wavelengths and extra octaves put smaller bends into the longer waves. -->
@@ -38,7 +38,7 @@ Each tile uses a 420 x 420 filter region in its own user space.
         cellWidth="3.5%" cellHeight="3.5%" density="1.3" jitter="1"
         steps="116" stepLength=".43%" stepsJitter=".35" bidirectional="true"
         strandWidth=".19%" widthJitter=".3" taper=".75"
-        content="coverage" xvg:outputMode="image"/>
+        content="coverage" outputMode="image"/>
     </filter>
 
     <!-- The curl field produces eddies around which the lines wind. -->
@@ -49,7 +49,7 @@ Each tile uses a 420 x 420 filter region in its own user space.
         cellWidth="3.6%" cellHeight="3.6%" density=".75" jitter="1"
         steps="150" stepLength=".55%" stepsJitter=".25" bidirectional="true"
         strandWidth=".23%" widthJitter=".25" taper=".65"
-        content="coverage" xvg:outputMode="image"/>
+        content="coverage" outputMode="image"/>
     </filter>
 
     <!-- Fewer steps and tapered ends make the individual strokes visible. -->
@@ -60,7 +60,7 @@ Each tile uses a 420 x 420 filter region in its own user space.
         cellWidth="3.1%" cellHeight="3.1%" density="1.5" jitter="1"
         steps="22" stepLength=".45%" stepsJitter=".5" bidirectional="true"
         strandWidth=".4%" widthJitter=".45" taper="0" easing="cubicIn"
-        content="coverage" xvg:outputMode="image"/>
+        content="coverage" outputMode="image"/>
     </filter>
 
     <!-- A reversed ramp maps empty space to white and the densest bundles to black. -->
@@ -70,7 +70,7 @@ Each tile uses a 420 x 420 filter region in its own user space.
         wavelengthX="75%" wavelengthY="71%" octaves="1"
         cellWidth="4%" cellHeight="4%" density=".55" jitter="1"
         steps="150" stepLength=".55%" stepsJitter=".25" bidirectional="true"
-        strandWidth=".17%" widthJitter=".25" taper=".8"
+        strandWidth=".17%" widthJitter=".25" taper=".8" minSeparation="600%"
         content="coverage" result="coverage"/>
       <xvg:feGradientMap in="coverage">
         <stop offset="0" stop-color="white"/>

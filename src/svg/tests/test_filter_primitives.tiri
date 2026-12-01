@@ -5175,7 +5175,8 @@ end
 
 @Test global function FlowStandardFieldAndInvalidAttributes()
    local svg <close> = document('<xvg:feFlow fieldMode="inputAngle" field="SourceAlpha" fieldChannel="alpha" ' ..
-      'outputMode="image" strandWidth="broken" steps="4294967298" bidirectional="maybe" periodY="-1"/>',
+      'outputMode="image" strandWidth="broken" minSeparation="-2%" steps="4294967298" bidirectional="maybe" ' ..
+      'periodY="-1"/>',
       nil, 64, KOTUKU_NS)
    local _, filter = check svg.scene.mtFindDef('f')
    local fx = obj.find(filter.children('FlowFX')[0])
@@ -5224,7 +5225,8 @@ end
    local producer = '<xvg:feFlow mode="lic" content="direction" xvg:outputMode="vector" result="direction"/>' ..
       '<feFlood flood-color="white" flood-opacity="0.5" result="widthMap"/>'
    local flow = '<xvg:feFlow field="direction" fieldMode="inputVector" seed="-5000000000" outputMode="image" ' ..
-      'cellWidth="12.5%" cellHeight="6" strandWidth="1" steps="10" stepLength="1.25" bidirectional="false" ' ..
+      'cellWidth="12.5%" cellHeight="6" strandWidth="1" minSeparation="160%" steps="10" stepLength="1.25" ' ..
+      'bidirectional="false" ' ..
       'profile="cosine" combineMode="add" x="2" y="2" width="60" height="60" color-interpolation-filters="sRGB">'
    local parameter = '<xvg:param target="strandWidth" in="widthMap" min="3%" max="7%" channel="alpha"/>'
    local units = 'filterUnits="userSpaceOnUse"'
@@ -5238,7 +5240,8 @@ end
    local definition = fx.xmlDef
    for attribute in values(array<str> {
       'field="effect0"', 'fieldMode="inputVector"', 'seed="-5000000000"', 'xvg:outputMode="image"',
-      'cellWidth="12.5%"', 'cellHeight="6"', 'stepLength="1.25"', 'bidirectional="false"', 'profile="cosine"',
+      'cellWidth="12.5%"', 'cellHeight="6"', 'stepLength="1.25"', 'minSeparation="160%"', 'bidirectional="false"',
+      'profile="cosine"',
       'combineMode="add"', 'x="2" y="2" width="60" height="60"',
       '<xvg:param target="strandWidth" in="effect1"'
    }) do

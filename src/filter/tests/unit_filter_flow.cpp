@@ -238,6 +238,72 @@ bool test_rk2_integrator(kt::Log &Log)
 }
 
 //********************************************************************************************************************
+// Separation checks whole segments, including crossings and endpoints.
+
+bool test_streamline_separation(kt::Log &Log)
+{
+   flow_separation spacing(2.0);
+   const std::vector<flow_vertex> occupied { { 0.0, -4.0, 0.0 }, { 0.0, 4.0, 1.0 } };
+   FLOW_CHECK(spacing.add(occupied), "The first segment must fit in the index");
+   FLOW_CHECK(not spacing.allows({ { -4.0, 0.0 }, { 4.0, 0.0 } }),
+      "An interior crossing must be blocked even with distant endpoints");
+   FLOW_CHECK(not spacing.allows({ { -1.0, 0.0 }, { -1.0, 0.0 } }),
+      "A seed within the separation distance must be blocked");
+   FLOW_CHECK(spacing.allows({ { 2.0, -4.0 }, { 2.0, 4.0 } }), "Exact minimum spacing must be allowed");
+   FLOW_CHECK(not spacing.allows({ { 1.0, 5.0 }, { 1.0, 7.0 } }), "The end of an earlier strand must block");
+   FLOW_CHECK(spacing.allows({ { 1.5, 5.5 }, { 1.5, 7.0 } }), "Euclidean distance beyond an end must be respected");
+
+   const std::vector<flow_vertex> right { { 10.0, -4.0, 0.0 }, { 10.0, 4.0, 1.0 } };
+   FLOW_CHECK(spacing.add(right), "The second segment must fit in the index");
+   std::vector<flow_vertex> poly;
+   const auto horizontal = [](double, double) { return flow_vec2 { 1.0, 0.0 }; };
+   const auto clear = [&](double AX, double AY, double BX, double BY) {
+      return spacing.allows({ { AX, AY }, { BX, BY } });
+   };
+
+   flow_trace_streamline(5.0, 0.0, 8, 2.0, true, horizontal, poly, clear);
+   FLOW_CHECK(poly.size() IS 3, "The trace must stop independently at each end");
+   FLOW_CHECK((poly.front().X IS 3.0) and (poly.back().X IS 7.0), "The last clear RK2 vertices must be retained");
+   FLOW_CHECK((poly.front().T IS -1.0) and (poly.back().T IS 1.0), "Taper must span the surviving trace");
+   flow_trace_streamline(1.0, 0.0, 8, 2.0, true, horizontal, poly, clear);
+   FLOW_CHECK(poly.empty(), "A seed within the spacing limit must be rejected");
+   return true;
+}
+
+//********************************************************************************************************************
+// Long, densely packed parallel segments must stay searchable after ordered insertion, on either axis.
+
+bool test_dense_streamline_separation(kt::Log &Log)
+{
+   constexpr int rows = 2048;
+   constexpr double pitch = 0.125;
+   constexpr double half_length = 256.0;
+
+   for (const bool vertical : { false, true }) {
+      flow_separation spacing(0.03125);
+      const auto point = [vertical](double Along, double Across) {
+         return vertical ? flow_vec2 { Across, Along } : flow_vec2 { Along, Across };
+      };
+
+      for (int row = 0; row < rows; row++) {
+         const double across = row * pitch;
+         const auto a = point(-half_length, across), b = point(half_length, across);
+         FLOW_CHECK(spacing.allows({ a, b }), "A parallel strand at row %d must fit", row);
+         const std::array<flow_vertex, 2> vertices { { { a.X, a.Y, 0.0 }, { b.X, b.Y, 1.0 } } };
+         FLOW_CHECK(spacing.add(vertices), "Indexing row %d must succeed", row);
+      }
+
+      for (int row = 0; row < rows; row++) {
+         const double across = row * pitch;
+         const auto a = point(0.0, across - 0.0625), b = point(0.0, across + 0.0625);
+         FLOW_CHECK(not spacing.allows({ a, b }), "A crossing in row %d must be blocked", row);
+         FLOW_CHECK(spacing.allows({ b, b }), "A seed between rows %d and %d must fit", row, row + 1);
+      }
+   }
+   return true;
+}
+
+//********************************************************************************************************************
 // Deterministic seeding, fractional density monotonicity, cell range, and clip-invariant stacking order.
 
 bool test_seeding_and_order(kt::Log &Log)
@@ -649,6 +715,8 @@ static void filter_flow_unit_tests(int &Passed, int &Total)
       { "direction_modes", flow_tests::test_direction_modes },
       { "profiles_and_taper", flow_tests::test_profiles_and_taper },
       { "rk2_integrator", flow_tests::test_rk2_integrator },
+      { "streamline_separation", flow_tests::test_streamline_separation },
+      { "dense_streamline_separation", flow_tests::test_dense_streamline_separation },
       { "seeding_and_order", flow_tests::test_seeding_and_order },
       { "blend_direction", flow_tests::test_blend_direction },
       { "curl_blend_continuity", flow_tests::test_curl_blend_continuity },
