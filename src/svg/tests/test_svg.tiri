@@ -414,6 +414,7 @@ end
 @Test global function WaveFunction()       hashTestSVG('filters/wavefunction.svg', 0x15eb44f3) end
 @Test global function Cellular()           hashTestSVG('filters/cellular.svg', 0x43e696bb) end
 @Test global function FractalNoise()       hashTestSVG('filters/fractal_noise.svg', 0xc8f30fd0) end
+@Test global function Scatter()            hashTestSVG('filters/scatter.svg', 0xd5ee4c48) end
 
 @Test global function Transformations()   hashTestSVG('transforms/transformations.svg', 0xe9dfef80) end
 @Test global function W3AspectRatio()     hashTestSVG('transforms/w3-aspectratio.svg', 0xa81f7400) end

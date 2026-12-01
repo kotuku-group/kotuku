@@ -111,6 +111,7 @@ static ERR prepare_filter_plan(extVectorFilter *Filter, filter_plan &Plan)
          case filter_inputs::SINGLE: count = 1; break;
          case filter_inputs::DUAL: count = 2; break;
          case filter_inputs::MERGE: count = ((extMergeFX *)effect)->Layers.size(); break;
+         case filter_inputs::SCATTER: count = ((extScatterFX *)effect)->Particles.size(); break;
       }
 
       if (count > MAX_FILTER_INPUTS - input_count) return log.warning(ERR::ArrayFull);
@@ -229,6 +230,18 @@ static ERR prepare_filter_plan(extVectorFilter *Filter, filter_plan &Plan)
                if (auto error = add_input(source, producer, filter_input_role::MERGE, j); error != ERR::Okay) {
                   return error;
                }
+            }
+            break;
+         }
+         case filter_inputs::SCATTER: {
+            // Dormant entries are planned as unset inputs, so that they consume no bindings or surfaces.
+            const auto scatter = (extScatterFX *)effect;
+            for (size_t j = 0; j < scatter->Particles.size(); j++) {
+               const bool active = scatter_particle_active(scatter->Particles[j]);
+               const auto source = active ? scatter->Particles[j].SourceType : VSF::NONE;
+               const auto producer = active ? scatter->Producers[j] : nullptr;
+               if (auto error = add_input(source, producer, filter_input_role::PARTICLE, j,
+                   glScatterParticleContract); error != ERR::Okay) return error;
             }
             break;
          }

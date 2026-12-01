@@ -29,6 +29,31 @@ static std::pair<double, double> paving_map_reach(const extPavingFX &Effect, con
 }
 
 //********************************************************************************************************************
+// A drawn particle's centre lies within its largest radius of the pixels that it covers, plus the anti-aliased fringe
+// added to its bounds.  Allow one more pixel for the bilinear sampling of the map at that centre.
+
+static std::pair<double, double> scatter_map_reach(const extScatterFX &Effect, const filter_render_context &Render)
+{
+   const bool bounding_box = Render.PrimitiveUnits IS VUNIT::BOUNDING_BOX;
+   const double scale_x = bounding_box ? Render.ClientBounds.width() : 1.0;
+   const double scale_y = bounding_box ? Render.ClientBounds.height() : 1.0;
+   if ((scale_x <= 0) or (scale_y <= 0)) return {};
+
+   const double diagonal = filter_render_context::normalised_diagonal(Render.FilterRegion.width() / scale_x,
+      Render.FilterRegion.height() / scale_y);
+   double min_size, max_size;
+   param_range_bounds(&Effect, SCATTER_PARAM_SIZE, filter_length(Effect.Size, diagonal, Effect.Size.Value),
+      min_size, max_size, diagonal);
+   const double radius = scatter_max_radius(max_size, Effect.SizeVariation);
+   if ((not std::isfinite(radius)) or (radius <= 0)) return {};
+
+   agg::trans_affine to_scene;
+   to_scene.scale(scale_x, scale_y);
+   to_scene *= Render.ToScene;
+   return { radius * std::hypot(to_scene.sx, to_scene.shx) + 3, radius * std::hypot(to_scene.shy, to_scene.sy) + 3 };
+}
+
+//********************************************************************************************************************
 
 static ERR filter_reach(const filter_render_context &Render, double &ReachX, double &ReachY,
    double &PointReachX, double &PointReachY, bool &EntireRegion)
@@ -77,6 +102,11 @@ static ERR filter_reach(const filter_render_context &Render, double &ReachX, dou
          PointReachX += x;
          PointReachY += y;
       }
+      else if (point_sampled and (step.Effect->classID() IS CLASSID::SCATTERFX)) {
+         const auto [x, y] = scatter_map_reach(*(const extScatterFX *)step.Effect, Render);
+         PointReachX += x;
+         PointReachY += y;
+      }
    }
    return ERR::Okay;
 }
@@ -110,9 +140,9 @@ static TClipRectangle<double> resolve_subregion(const filter_render_context &, c
 //********************************************************************************************************************
 // Reserve the input areas that an effect can read in full, with the sampling margin they may need, even when they
 // are off-page.  These are the source tiles of TileFX, which can be patches of standard sources, and the subregions
-// of inputs declared with WholeProducer.  The subregion of a named input or parameter map is only included if Fits
-// accepts the result, otherwise the effect reads the processed part of it.  Returns true if an optional expansion was
-// included.
+// of inputs declared with WholeProducer.  ScatterFX can also read standard sources over the filter region or a
+// source rectangle.  Optional expansions are included only if Fits accepts the result.  Returns true if an
+// optional expansion was included.
 
 template<class FITS>
 static bool include_whole_inputs(filter_render_context &Render, const TClipRectangle<double> &Region,
@@ -121,12 +151,15 @@ static bool include_whole_inputs(filter_render_context &Render, const TClipRecta
    auto is_tile = [](const filter_step &Step) {
       return (Step.Effect->classID() IS CLASSID::TILEFX) and (not Step.Inputs.empty());
    };
+   auto is_scatter = [](const filter_step &Step) {
+      return Step.Effect->classID() IS CLASSID::SCATTERFX;
+   };
    auto whole_producer = [](const filter_input &Input) {
       return Input.Contract.WholeProducer and Input.Producer;
    };
    auto &steps = Render.Plan.Steps;
    if (std::ranges::none_of(steps, [&](const filter_step &Step) {
-      return is_tile(Step) or std::ranges::any_of(Step.Inputs, whole_producer);
+      return is_tile(Step) or is_scatter(Step) or std::ranges::any_of(Step.Inputs, whole_producer);
    })) return false;
 
    // Resolve in draw order so that a producer can inherit the subregion of an earlier effect.
@@ -167,19 +200,51 @@ static bool include_whole_inputs(filter_render_context &Render, const TClipRecta
    }
 
    bool included = false;
+   auto include_if_fits = [&](const TClipRectangle<double> &Area) {
+      const auto bounds = area_bounds(Area);
+      if (not bounds.valid()) return;
+      auto expanded = Clip;
+      expanded.expanding(bounds);
+      if (expanded.as_array() IS Clip.as_array()) return;
+      if (not Fits(expanded)) return;
+      Clip = expanded;
+      included = true;
+   };
+
+   // Standard-source motifs can read beyond the page.  Referenced producers are reserved below as whole inputs.
+   for (const auto &step : steps) {
+      if ((not step.Subregion.valid()) or (not is_scatter(step))) continue;
+      const auto &scatter = *(const extScatterFX *)step.Effect;
+
+      double unit_ox = 0, unit_oy = 0, unit_width = 1, unit_height = 1;
+      if (Render.PrimitiveUnits IS VUNIT::BOUNDING_BOX) {
+         unit_ox = Render.ClientBounds.left;
+         unit_oy = Render.ClientBounds.top;
+         unit_width = Render.ClientBounds.width();
+         unit_height = Render.ClientBounds.height();
+         if ((unit_width <= 0) or (unit_height <= 0)) continue;
+      }
+
+      for (size_t i = 0; (i < scatter.Particles.size()) and (i < step.Inputs.size()); i++) {
+         const auto &input = step.Inputs[i];
+         if ((input.Role != filter_input_role::PARTICLE) or (input.Producer) or (input.Source IS VSF::NONE) or
+             (input.Source IS VSF::REFERENCE)) continue;
+         const auto &particle = scatter.Particles[i];
+         auto read = Render.FilterRegion;
+         if ((particle.Width > 0) and (particle.Height > 0)) {
+            read = { unit_ox + particle.X * unit_width, unit_oy + particle.Y * unit_height,
+               unit_ox + (particle.X + particle.Width) * unit_width,
+               unit_oy + (particle.Y + particle.Height) * unit_height };
+            read.shrinking(Render.FilterRegion);
+         }
+         include_if_fits(read);
+      }
+   }
+
    for (const auto &step : steps) {
       if (not step.Subregion.valid()) continue;
       for (const auto &input : step.Inputs) {
-         if (not whole_producer(input)) continue;
-         const auto bounds = area_bounds(input.Producer->Subregion);
-         if (not bounds.valid()) continue;
-         auto expanded = Clip;
-         expanded.expanding(bounds);
-         if ((expanded.left IS Clip.left) and (expanded.top IS Clip.top) and (expanded.right IS Clip.right) and
-             (expanded.bottom IS Clip.bottom)) continue;
-         if (not Fits(expanded)) continue;
-         Clip = expanded;
-         included = true;
+         if (whole_producer(input)) include_if_fits(input.Producer->Subregion);
       }
    }
    return included;

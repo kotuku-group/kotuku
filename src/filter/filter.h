@@ -10,7 +10,7 @@
 extern OBJECTPTR clVectorFilter, clFilterEffect, clImageFX, clSourceFX, clBlurFX, clColourFX, clCompositeFX;
 extern OBJECTPTR clConvolveFX, clFloodFX, clMergeFX, clMorphologyFX, clOffsetFX, clTileFX, clTurbulenceFX;
 extern OBJECTPTR clRemapFX, clLightingFX, clDisplacementFX, clWaveFunctionFX, clCellularFX, clPavingFX;
-extern OBJECTPTR clGradientMapFX, clMathFX, clLookupFX;
+extern OBJECTPTR clGradientMapFX, clMathFX, clLookupFX, clScatterFX;
 
 extern ERR init_blurfx(void);
 extern ERR init_cellularfx(void);
@@ -31,6 +31,7 @@ extern ERR init_morphfx(void);
 extern ERR init_offsetfx(void);
 extern ERR init_pavingfx(void);
 extern ERR init_remapfx(void);
+extern ERR init_scatterfx(void);
 extern ERR init_sourcefx(void);
 extern ERR init_tilefx(void);
 extern ERR init_turbulencefx(void);
@@ -74,8 +75,8 @@ struct filter_surface {
 //********************************************************************************************************************
 // Enumerations that describe how effects consume their inputs.
 
-enum class filter_input_role { INPUT, MIX, MERGE, NAMED, PARAMETER };
-enum class filter_inputs { GENERATOR, SINGLE, DUAL, MERGE };
+enum class filter_input_role { INPUT, MIX, MERGE, NAMED, PARAMETER, PARTICLE };
+enum class filter_inputs { GENERATOR, SINGLE, DUAL, MERGE, SCATTER };
 enum class filter_input_kind { IMAGE, SCALAR_MAP, VECTOR_MAP, ANY };
 enum class filter_access { POINTWISE, BOUNDED, FULL_INPUT };
 enum class filter_map_channel { RED, GREEN, BLUE, ALPHA, LUMINANCE };

@@ -4910,3 +4910,208 @@ end
       end
    end
 end
+
+----------------------------------------------------------------------------------------------------------------------
+-- ScatterFX through xvg:feScatter.  Declared global because the main chunk is at Tiri's 200-local limit.
+
+global function scatterFX(SVG:obj!):obj
+   local _, filter = check SVG.scene.mtFindDef('f')
+   return obj.find(filter.children('ScatterFX')[0])
+end
+
+-- A default xvg:feScatter writes no attributes, and invalid attributes or particle settings log warnings without
+-- altering any default.
+
+@Test global function ScatterRejectsInvalidAttributes()
+   local svg <close> = document('<xvg:feScatter/>', nil, 64, KOTUKU_NS)
+   assert(effectXML(svg) is '<xvg:feScatter/>', f'A default element must write no attributes: {effectXML(svg)}')
+
+   local invalid <close> = document('<xvg:feScatter background="missing" backgroundColor="bogus" tint="none" ' ..
+      'seed="1.5" cellSize="0" origin="1 2 3" size="-1" density="17" jitter="2" sizeVariation="-0.1" ' ..
+      'rotation="x" rotationVariation="-1" aspectVariation="0.96" opacity="1.5" tintAmount="nan" layers="9" ' ..
+      'layerScale="0.05" layerOpacity="2" blendMode="xor" period="-1" resampleMethod="cubic"/>', nil, 64, KOTUKU_NS)
+   assert(effectXML(invalid) is '<xvg:feScatter/>',
+      f'Invalid attributes must leave every default in place: {effectXML(invalid)}')
+
+   for attr in values(array<str> { 'cellSize="16 0"', 'cellSize="16 bad"', 'cellSize="8pxjunk"', 'origin="3 bad"',
+      'size="4pxjunk"', 'layers="2.5"', 'layers="0"', 'blendMode="arithmetic"', 'blendMode="in"', 'period="4 -1"',
+      'period="4 1048577"' }) do
+      local malformed <close> = document(f'<xvg:feScatter {attr}/>', nil, 64, KOTUKU_NS)
+      assert(effectXML(malformed) is '<xvg:feScatter/>', f'{attr} must leave every default in place')
+   end
+
+   local particles <close> = document('<feFlood result="a"/><xvg:feScatter>' ..
+      '<xvg:particle in="a" weight="-1" rect="0 0 4"/><xvg:particle in="a" weight="x" rect="0 0 0 4"/>' ..
+      '<xvg:particle in="a" rect="1 2 3 4 5"/><particle in="a"/></xvg:feScatter>', nil, 64, KOTUKU_NS)
+   local list = scatterFX(particles).particles
+   assert(#list is 3, f'Only xvg:particle children declare particles, got {#list}')
+   for i in {0 to 3} do
+      assert((list[i].weight is 1) and (list[i].width is 0) and (list[i].height is 0),
+         f'Invalid weights and rectangles must keep their defaults ({i})')
+   end
+
+   local aliases <close> = document('<xvg:feScatter resampleMethod="neighbor" blendMode="normal" ' ..
+      'tint="currentColor" cellSize="+8px,25%" origin="-2px 3em" size="0.5em"/>', nil, 64, KOTUKU_NS)
+   local fx = scatterFX(aliases)
+   assert((fx.resampleMethod is VSM_NEIGHBOUR) and (fx.blendMode is OP_OVER), 'Aliases must be accepted')
+   assert((fx.tint.red is 0) and (fx.tint.green is 0) and (fx.tint.blue is 0),
+      'currentColor must resolve to the document default colour')
+   assert(effectXML(aliases) is
+      '<xvg:feScatter cellSize="8 25%" origin="-2 48" size="8" tint="rgb(0 0 0)" resampleMethod="neighbour"/>',
+      f'Valid SVG units must be resolved: {effectXML(aliases)}')
+end
+
+@Test global function ScatterRequiresKotukuNamespace()
+   local declarations = 'xmlns:k="http://www.kotuku.dev/xmlns/svg" xmlns:foreign="urn:foreign"'
+   local svg <close> = document('<feScatter seed="1"/><foreign:feScatter seed="2"/>' ..
+      '<k:feScatter seed="3"><foreign:particle in="SourceGraphic"/><k:particle/></k:feScatter>', nil, 64,
+      declarations)
+   assert(effectXML(svg) is '<xvg:feScatter seed="3"><xvg:particle in="SourceGraphic"/></xvg:feScatter>',
+      f'Only elements bound to the Kotuku namespace must be parsed: {effectXML(svg)}')
+end
+
+-- An unknown particle input leaves the effect without particles, so the filter is rejected as for feMerge.
+
+@Test global function ScatterWithAnUnknownParticleInputRejectsTheFilter()
+   local svg <close> = document('<feFlood flood-color="red" result="red"/><xvg:feScatter>' ..
+      '<xvg:particle in="red"/><xvg:particle in="missing"/></xvg:feScatter>', nil, 64, KOTUKU_NS)
+   assert(#scatterFX(svg).particles is 0, 'An unknown input must leave the effect without particles')
+   local bmp <close> = draw(svg, 64)
+   assertRGBA(mGfx.ReadRGBPixel(bmp, 20, 20), 0, 0, 0, 255, 'An unresolved particle input must invalidate the filter')
+end
+
+-- Every attribute, particle and background binding round-trips through EffectXML and an SVG save/reload to produce
+-- identical markup and pixels.
+
+@Test global function ScatterXMLDefRoundTrips()
+   local effects = [[
+   <feFlood flood-color="#d04020" x="0" y="0" width="8" height="5" result="chip"/>
+   <feFlood flood-color="#204060" result="ground"/>
+   <xvg:feScatter background="ground" seed="-9007199254740993" cellSize="16 12" origin="3 4.5" density="1.5"
+      jitter="0.75" size="10" sizeVariation="0.3" rotation="15" rotationVariation="40" aspectVariation="0.25"
+      opacity="0.9" tint="#80ff80" tintAmount="0.5" layers="2" layerScale="0.75" layerOpacity="0.6"
+      blendMode="screen" resampleMethod="neighbour" x="0" y="0" width="32" height="64" result="left">
+      <xvg:particle in="chip" weight="3"/>
+      <xvg:particle in="SourceGraphic" rect="8 8 12 6"/>
+      <xvg:particle in="none" weight="0"/>
+   </xvg:feScatter>
+   <xvg:feScatter backgroundColor="rgb(250 240 220 / 0.5)" seed="7" cellSize="8" size="25%" period="4 2"
+      blendMode="multiply" resampleMethod="auto" x="32" y="0" width="32" height="64" result="right">
+      <xvg:particle in="chip"/>
+   </xvg:feScatter>
+   <feMerge><feMergeNode in="left"/><feMergeNode in="right"/></feMerge>]]
+   local content = '<rect width="64" height="64" fill="#e0c040" filter="url(#f)"/>'
+   local svg <close> = document(effects, content, 64, KOTUKU_NS, 'filterUnits="userSpaceOnUse"')
+   local _, filter = check svg.scene.mtFindDef('f')
+   local fx = scatterFX(svg)
+   assert((fx.background.id is filter.children('FloodFX')[1]) and (fx.backgroundType is VSF_REFERENCE),
+      'The background must bind to its earlier filter result')
+   assert((#fx.particles is 3) and (fx.particles[0].effectID is filter.children('FloodFX')[0]) and
+      (fx.particles[0].weight is 3) and (fx.particles[1].sourceType is VSF_GRAPHIC) and
+      (fx.particles[1].width is 12) and (fx.particles[2].sourceType is VSF_NONE),
+      'Particle children must set the Particles list')
+
+   local original <close> = draw(svg, 64)
+   local xml = effectXML(svg)
+   for _, expected in array<str> { 'background="effect1"', 'seed="-9007199254740993"', 'cellSize="16 12"',
+      'origin="3 4.5"', 'density="1.5"', 'jitter="0.75"', 'size="10"', 'sizeVariation="0.3"', 'rotation="15"',
+      'rotationVariation="40"', 'aspectVariation="0.25"', 'opacity="0.9"', 'tint="rgb(128 255 128)"',
+      'tintAmount="0.5"', 'layers="2"', 'layerScale="0.75"', 'layerOpacity="0.6"', 'blendMode="screen"',
+      'resampleMethod="neighbour"', '<xvg:particle in="effect0" weight="3"/>',
+      '<xvg:particle in="SourceGraphic" rect="8 8 12 6"/>', '<xvg:particle in="none" weight="0"/>',
+      'backgroundColor="rgb(250 240 220 / 0.5)"', 'cellSize="8"', 'size="25%"', 'period="4 2"',
+      'blendMode="multiply"', 'resampleMethod="auto"' } do
+      assert(xml.find(expected, 0, true), f'EffectXML must write {expected}: {xml}')
+   end
+
+   local loaded <close> = document(xml, content, 64, KOTUKU_NS, 'filterUnits="userSpaceOnUse"')
+   assert(effectXML(loaded) is xml, f'Re-parsed EffectXML must serialise identically: {effectXML(loaded)}')
+   local diff = imageDifference(original, draw(loaded, 64))
+   assert(diff is 0, f'EffectXML must re-parse to an identical render (max difference {diff})')
+
+   local restored <close> = obj.new('svg', { statement=saveFilterDocument(svg) })
+   assert(effectXML(restored) is xml, 'The scatter settings must survive an SVG save and reload')
+   diff = imageDifference(original, draw(restored, 64))
+   assert(diff is 0, f'The saved scatter effects must render identically after reload (max difference {diff})')
+
+   local plain <close> = document('', content, 64, KOTUKU_NS, 'filterUnits="userSpaceOnUse"')
+   assert(imageDifference(original, draw(plain, 64)) > 0, 'The scatter filter must change the output')
+
+   -- XMLDef describes the primitive on its own, with its particles and an unresolved result name for references.
+
+   assert(fx.xmlDef.startsWith('<xvg:feScatter background="effect1" seed='), f'XMLDef: {fx.xmlDef}')
+   assert(fx.xmlDef.find('<xvg:particle in="effect0" weight="3"/>', 0, true), f'XMLDef particles: {fx.xmlDef}')
+end
+
+-- Every supported blend mode round-trips by name; the default writes nothing.
+
+@Test global function ScatterBlendModesRoundTrip()
+   for name in values(array<str> { 'atop', 'multiply', 'screen', 'darken', 'lighten', 'overlay', 'hard-light',
+      'soft-light', 'color-dodge', 'color-burn', 'difference', 'exclusion', 'plus', 'minus' }) do
+      local svg <close> = document(f'<xvg:feScatter blendMode="{name}"/>', nil, 64, KOTUKU_NS)
+      assert(effectXML(svg) is f'<xvg:feScatter blendMode="{name}"/>', f'{name}: {effectXML(svg)}')
+   end
+   local over <close> = document('<xvg:feScatter blendMode="over"/>', nil, 64, KOTUKU_NS)
+   assert(effectXML(over) is '<xvg:feScatter/>', 'OVER is the default and must not be written')
+end
+
+-- A dormant particle whose producer is removed is written as in="none" so the export stays valid.
+
+@Test global function DormantScatterParticleExportsAfterProducerRemoval()
+   local svg <close> = document('<feFlood flood-color="red" result="red"/><feFlood flood-color="blue" ' ..
+      'result="blue"/><xvg:feScatter><xvg:particle in="red"/><xvg:particle in="blue" weight="0"/>' ..
+      '</xvg:feScatter>', nil, 64, KOTUKU_NS)
+   local _, filter = check svg.scene.mtFindDef('f')
+   obj.find(filter.children('FloodFX')[1]).free()
+   local fx = scatterFX(svg)
+   assert((fx.particles[1].effectID is 0) and (fx.particles[1].sourceType is VSF_REFERENCE),
+      'Removing the producer must clear its particle reference')
+   assert(effectXML(svg).find('<xvg:particle in="effect0"/><xvg:particle in="none" weight="0"/>', 0, true),
+      f'The dormant particle must be written with in="none": {effectXML(svg)}')
+end
+
+-- Parameter maps on xvg:feScatter round-trip, and strict scenes parse the element but ignore its maps.
+
+@Test global function ScatterParameterMapsRoundTripInSVG()
+   local content = '<rect width="64" height="64" fill="white" filter="url(#f)"/>'
+   local scatter = '<feFlood flood-color="#ff0000" x="0" y="0" width="8" height="8" result="dot"/>' ..
+      '<xvg:feScatter seed="3" cellSize="16" size="10" tint="#00ff00"><xvg:particle in="dot"/>{params}' ..
+      '</xvg:feScatter>'
+   local mask = '<feFlood flood-color="#000000" x="0" y="0" width="32" height="64" result="left"/>' ..
+      '<feFlood flood-color="#ffffff" x="32" y="0" width="32" height="64" result="right"/>' ..
+      '<feMerge result="mask"><feMergeNode in="left"/><feMergeNode in="right"/></feMerge>'
+   local params = '<xvg:param target="density" in="mask" min="0.5" max="2"/>' ..
+      '<xvg:param target="size" in="mask" min="4" max="14"/>' ..
+      '<xvg:param target="rotation" in="mask" min="0" max="45"/>' ..
+      '<xvg:param target="opacity" in="mask" min="1" max="0.5"/>' ..
+      '<xvg:param target="tintAmount" in="mask" min="0" max="1"/>'
+
+   local plain <close> = document(mask .. scatter.replace('{params}', ''), content, 64, KOTUKU_NS,
+      'filterUnits="userSpaceOnUse"')
+   local mapped <close> = document(mask .. scatter.replace('{params}', params), content, 64, KOTUKU_NS,
+      'filterUnits="userSpaceOnUse"')
+   local bmp_mapped <close> = draw(mapped, 64)
+   assert(imageDifference(draw(plain, 64), bmp_mapped) > 0, 'The mapped scatter must differ from the plain one')
+
+   local xml = effectXML(mapped)
+   for target in values(array<str> { 'density', 'size', 'rotation', 'opacity', 'tintAmount' }) do
+      assert(xml.find(f'<xvg:param target="{target}" in="effect2"', 0, true), f'EffectXML must map {target}: {xml}')
+   end
+
+   local reloaded <close> = document(xml, content, 64, KOTUKU_NS, 'filterUnits="userSpaceOnUse"')
+   assert(effectXML(reloaded) is xml, 'Mapped EffectXML must round-trip identically')
+   assert(imageDifference(bmp_mapped, draw(reloaded, 64)) is 0, 'The reloaded maps must render identically')
+
+   local saved <close> = obj.new('svg', { statement=saveFilterDocument(mapped) })
+   assert(imageDifference(bmp_mapped, draw(saved, 64)) is 0, 'The saved document must render identically')
+
+   for version in values(array<str> { 'svg1', 'svg2' }) do
+      local attrs = KOTUKU_NS .. f' xvg:compliance="{version}"'
+      local strict_plain <close> = document(mask .. scatter.replace('{params}', ''), content, 64, attrs,
+         'filterUnits="userSpaceOnUse"')
+      local strict_mapped <close> = document(mask .. scatter.replace('{params}', params), content, 64, attrs,
+         'filterUnits="userSpaceOnUse"')
+      assert(effectXML(strict_mapped) is effectXML(strict_plain), f'{version} must ignore the scatter maps')
+      assert(scatterFX(strict_mapped), f'{version} must still parse xvg:feScatter')
+   end
+end

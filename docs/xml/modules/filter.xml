@@ -32,6 +32,7 @@
       <class>OffsetFX</class>
       <class>PavingFX</class>
       <class>RemapFX</class>
+      <class>ScatterFX</class>
       <class>SourceFX</class>
       <class>TileFX</class>
       <class>TurbulenceFX</class>
@@ -119,6 +120,16 @@
       <field name="Exponent" type="DOUBLE">GAMMA exponent.</field>
       <field name="Offset" type="DOUBLE">GAMMA offset.</field>
       <field name="Mask" type="INT">MASK bit mask in [0, 255].</field>
+    </struct>
+
+    <struct name="ScatterParticle" comment="Motif source declaration for ScatterFX.">
+      <field name="SourceType" type="VSF" lookup="VSF">Input source type (REFERENCE, GRAPHIC, ALPHA, BKGD, BKGD_ALPHA, or NONE).</field>
+      <field name="EffectID" type="INT">Object ID of an earlier FilterEffect when SourceType is REFERENCE.</field>
+      <field name="X" type="DOUBLE">Optional source rectangle left in primitive units.</field>
+      <field name="Y" type="DOUBLE">Optional source rectangle top in primitive units.</field>
+      <field name="Width" type="DOUBLE">Optional source rectangle width in primitive units; 0 selects the full source subregion.</field>
+      <field name="Height" type="DOUBLE">Optional source rectangle height in primitive units; 0 selects the full source subregion.</field>
+      <field name="Weight" type="DOUBLE">Non-negative selection weight.  Zero disables the entry without removing it.</field>
     </struct>
 
   </structs>

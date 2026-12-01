@@ -347,6 +347,7 @@ static ERR describe_filter_xml(extFilterEffect *Effect, filter_xml_element &Elem
       case CLASSID::OFFSETFX:       error = offset_xml(*(extOffsetFX *)Effect, Element); break;
       case CLASSID::PAVINGFX:       error = paving_xml(*(extPavingFX *)Effect, Element); break;
       case CLASSID::REMAPFX:        error = remap_xml(*(extRemapFX *)Effect, Element); break;
+      case CLASSID::SCATTERFX:      error = scatter_xml(*(extScatterFX *)Effect, Element); break;
       case CLASSID::SOURCEFX:       error = source_xml(*(extSourceFX *)Effect, Element); break;
       case CLASSID::TILEFX:         error = tile_xml(*(extTileFX *)Effect, Element); break;
       case CLASSID::TURBULENCEFX:   error = turbulence_xml(*(extTurbulenceFX *)Effect, Element); break;
@@ -412,6 +413,37 @@ static ERR bind_merge_xml(const extMergeFX &Effect, filter_xml_element &Element,
       if ((source.SourceType IS VSF::NONE) or (unresolved and inactive)) node.attribute("xvg:source", "none");
       else if (auto error = bind_filter_xml_input(node, "in", source.SourceType, source.Effect, Positions,
           Consumer, Graph); error != ERR::Okay) return error;
+   }
+   return ERR::Okay;
+}
+
+//********************************************************************************************************************
+// ScatterFX writes its background as an attribute and each particle as an xvg:particle child.  A dormant entry whose
+// producer has been removed is written with in="none".
+
+static ERR bind_scatter_xml(const extScatterFX &Effect, filter_xml_element &Element, const filter_positions &Positions,
+   size_t Consumer, std::span<filter_xml_element> Graph = {})
+{
+   const auto &background = Effect.BackgroundInput;
+   if (background.Source != VSF::NONE) {
+      if (auto error = bind_filter_xml_input(Element, "background", background.Source, background.Reference,
+          Positions, Consumer, Graph); error != ERR::Okay) return error;
+   }
+
+   for (size_t i = 0; i < Effect.Particles.size(); i++) {
+      const auto &particle = Effect.Particles[i];
+      auto &node = Element.child("xvg:particle");
+      const bool unresolved = (particle.SourceType IS VSF::REFERENCE) and (not Effect.Producers[i]);
+      if ((particle.SourceType IS VSF::NONE) or (unresolved and (particle.Weight IS 0))) node.attribute("in", "none");
+      else if (auto error = bind_filter_xml_input(node, "in", particle.SourceType, Effect.Producers[i], Positions,
+          Consumer, Graph); error != ERR::Okay) return error;
+
+      if ((particle.Width > 0) and (particle.Height > 0)) {
+         node.attribute("rect", node.number(particle.X) + ' ' + node.number(particle.Y) + ' ' +
+            node.number(particle.Width) + ' ' + node.number(particle.Height));
+      }
+      if (particle.Weight != 1.0) node.attribute("weight", particle.Weight);
+      if (not node.Valid) return ERR::InvalidValue;
    }
    return ERR::Okay;
 }
@@ -510,6 +542,10 @@ static ERR bind_filter_xml(std::span<extFilterEffect * const> Effects, std::span
             if (auto error = bind(attribute, map->Source, map->Reference); error != ERR::Okay) return error;
          }
       }
+      else if (effect->classID() IS CLASSID::SCATTERFX) {
+         if (auto error = bind_scatter_xml(*(extScatterFX *)effect, element, positions, i, Elements);
+             error != ERR::Okay) return error;
+      }
       else if (effect->FilterExtension and (not effect->FilterExtension->Inputs.empty())) {
          if (effect->classID() IS CLASSID::PAVINGFX) {
             const CSTRING attributes[] = { "elementMap", "jointMap" };
@@ -574,14 +610,19 @@ static ERR FILTEREFFECT_GET_XMLDef(extFilterEffect *Self, std::string &Value)
 {
    filter_xml_element element;
    const bool merge = Self->classID() IS CLASSID::MERGEFX;
+   const bool scatter = Self->classID() IS CLASSID::SCATTERFX;
    const auto bindings = active_filter_params(Self);
-   if (merge or (not bindings.empty())) {
+   if (merge or scatter or (not bindings.empty())) {
       if (not Self->Filter) return ERR::InvalidState;
       const auto positions = filter_xml_positions(Self->Filter->Effects);
       const auto position = positions.find(Self);
       if (position IS positions.end()) return ERR::InvalidState;
       if (merge) {
          if (auto error = bind_merge_xml(*(extMergeFX *)Self, element, positions, position->second);
+             error != ERR::Okay) return error;
+      }
+      if (scatter) {
+         if (auto error = bind_scatter_xml(*(extScatterFX *)Self, element, positions, position->second);
              error != ERR::Okay) return error;
       }
       if (auto error = bind_filter_param_xml(bindings, element, positions, position->second);

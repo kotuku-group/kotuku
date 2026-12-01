@@ -2,7 +2,7 @@
    module display as mGfx
 
 -- Parameter-map bindings through SetKey and GetKey: parsing, canonical formatting, key enumeration, validation of
--- producers, graph order, reparenting, clearing and XML serialisation.
+-- producers, graph order, reparenting, clearing, XML serialisation and the ScatterFX parameter domains.
 --
 -- PavingFX.JointWidth is a unit parameter with a CLAMP default edge, and PavingFX.LightVariation and CellularFX.Jitter
 -- are plain values in the range [0, 1].
@@ -217,4 +217,46 @@ end
    check consumer.acSetKey('Jitter', '')
    check consumer.acSetKey('HeightMin', '')
    assert(consumer.xmlDef is unmapped, f'Removing the maps must restore the XMLDef, got {consumer.xmlDef}')
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- ScatterFX maps Density, Size, Rotation, Opacity and TintAmount.  Each range must lie within the field's domain, and
+-- only Size accepts percentages.
+
+@Test function ScatterParametersFollowTheirFieldDomains()
+   local scene <close>, filter = makeScene()
+   local producer = filter.new('FloodFX', { name='noise' })
+   local consumer = filter.new('ScatterFX', { name='scatter' })
+
+   local cases = array<table> {
+      { 'Density', 'noise 0 16.5', ERR_OutOfRange },
+      { 'Density', 'noise -1 1', ERR_OutOfRange },
+      { 'Density', 'noise 0% 1', ERR_InvalidValue },
+      { 'Size', 'noise -1 4', ERR_OutOfRange },
+      { 'Rotation', 'noise 0% 90', ERR_InvalidValue },
+      { 'Opacity', 'noise 0 1.1', ERR_OutOfRange },
+      { 'TintAmount', 'noise -0.1 1', ERR_OutOfRange },
+      { 'Jitter', 'noise 0 1', ERR_NoSupport },
+      { 'Density', 'noise 16 0', ERR_Okay },
+      { 'Size', 'noise 2% 4.5', ERR_Okay },
+      { 'Rotation', 'noise -720 720', ERR_Okay },
+      { 'Opacity', 'noise 1 0', ERR_Okay },
+      { 'TintAmount', 'noise 0 1', ERR_Okay }
+   }
+   for _, case in cases do
+      local err = consumer.acSetKey(case[0], case[1])
+      assert(err is case[2], f'{case[0]}="{case[1]}": expected error {case[2]}, got {err}')
+   end
+
+   local _, value = getKey(consumer, '')
+   assert(value is 'Density,Size,Rotation,Opacity,TintAmount', f'ScatterFX must list its bound parameters, got {value}')
+   _, value = getKey(filter, 'scatter.size')
+   assert(value is f'in=#{producer.id} min=2% max=4.5', f'The Size binding must keep its units, got {value}')
+
+   local particle = struct<ScatterParticle>
+   particle.sourceType = VSF_REFERENCE
+   particle.effectID = producer.id
+   particle.weight = 1
+   consumer.particles = { particle }
+   assert(not rejected(scene), 'A ScatterFX with every parameter mapped must draw')
 end

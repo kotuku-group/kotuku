@@ -20,3 +20,9 @@ end
    assert(total > 0, 'No filter:tile unit tests were run; the module must be built with UNIT_TESTS=ON.')
    assert(passed is total, f'Passed {passed} of {total} filter:tile unit tests.  Use --log-api for details.')
 end
+
+@Test function ScatterUnitTests()
+   local passed, total = mod.test('filter', 'filter:scatter')
+   assert(total > 0, 'No filter:scatter unit tests were run; the module must be built with UNIT_TESTS=ON.')
+   assert(passed is total, f'Passed {passed} of {total} filter:scatter unit tests.  Use --log-api for details.')
+end

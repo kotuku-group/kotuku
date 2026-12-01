@@ -3103,6 +3103,260 @@ ERR svgState::parse_fe_paving(objVectorFilter *Filter, XTag &Tag) noexcept
 }
 
 //********************************************************************************************************************
+// <xvg:feScatter> places copies of motifs across its subregion with ScatterFX.  Motifs are declared by
+// <xvg:particle> children, each reading an input like feMergeNode (the previous result if 'in' is absent).  Invalid
+// attribute values are reported and leave the field's default in place.  An unknown particle input leaves the
+// effect without particles, so the filter fails to draw rather than silently dropping a motif.
+
+ERR svgState::parse_fe_scatter(objVectorFilter *Filter, XTag &Tag) noexcept
+{
+   kt::Log log(__FUNCTION__);
+   objScatterFX *fx;
+
+   if (NewObject(CLASSID::SCATTERFX, &fx) != ERR::Okay) return ERR::NewObject;
+   SetOwner(fx, Filter);
+
+   auto set_number = [&](std::string_view Value, auto Setter) {
+      const auto number = kt::font_traits::parse_number(kt::font_traits::trim(Value));
+      return number and ((fx->*Setter)(*number) IS ERR::Okay);
+   };
+
+   auto set_integer = [&](std::string_view Value, auto Setter) {
+      const auto text = kt::font_traits::trim(Value);
+      int number;
+      const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), number);
+      return (error IS std::errc()) and (end IS text.data() + text.size()) and ((fx->*Setter)(number) IS ERR::Okay);
+   };
+
+   auto read_length = [&](std::string_view Value, Unit &Length) {
+      if (not valid_effect_length(Value)) return false;
+      Length = SVGUnit(Value);
+      return std::isfinite(Length.Value);
+   };
+
+   // Both values are checked before either is set, so that an invalid pair leaves both defaults in place.
+
+   auto set_units = [&](std::string_view Value, auto SetX, auto SetY, bool Positive) {
+      std::string_view x, y;
+      Unit length_x, length_y;
+      if ((not read_value_pair(Value, x, y)) or (not read_length(x, length_x)) or (not read_length(y, length_y))) {
+         return false;
+      }
+      if (Positive and ((length_x.Value <= 0) or (length_y.Value <= 0))) return false;
+      return ((fx->*SetX)(length_x) IS ERR::Okay) and ((fx->*SetY)(length_y) IS ERR::Okay);
+   };
+
+   auto set_colour = [&](std::string_view Value, auto Setter) {
+      const auto text = kt::font_traits::trim(Value);
+      FRGB colour;
+      if (text.empty() or iequals("none", text)) return false;
+      if (iequals("currentColor", text)) {
+         if (not current_colour(Self->Scene->Viewport, colour)) return false;
+      }
+      else {
+         VectorPainter painter;
+         if (vec::ReadPainter(nullptr, text, &painter, nullptr) != ERR::Okay) return false;
+         colour = painter.Colour;
+      }
+      return (fx->*Setter)(colour) IS ERR::Okay;
+   };
+
+   auto standard_source = [](std::string_view Value) -> std::optional<VSF> {
+      switch (strhash(Value)) {
+         case SVF_SourceGraphic:   return VSF::GRAPHIC;
+         case SVF_SourceAlpha:     return VSF::ALPHA;
+         case SVF_BackgroundImage: return VSF::BKGD;
+         case SVF_BackgroundAlpha: return VSF::BKGD_ALPHA;
+         default:                  return std::nullopt;
+      }
+   };
+
+   std::string result_name;
+   for (int a=1; a < std::ssize(Tag.Attribs); a++) {
+      auto &val = Tag.Attribs[a].Value;
+      if (val.empty()) continue;
+
+      bool valid = true;
+      switch(strhash(Tag.Attribs[a].Name)) {
+         case strhash("background"): {
+            const auto text = kt::font_traits::trim(std::string_view(val));
+            if (text IS "none") valid = fx->setBackgroundType(VSF::NONE) IS ERR::Okay;
+            else if (const auto source = standard_source(text)) valid = fx->setBackgroundType(*source) IS ERR::Okay;
+            else {
+               const auto input = Self->Effects.find(std::string(text));
+               valid = (input != Self->Effects.end()) and (fx->setBackground(input->second) IS ERR::Okay);
+            }
+            break;
+         }
+
+         case strhash("backgroundColor"): valid = set_colour(val, &objScatterFX::setBackgroundColour); break;
+         case strhash("tint"):            valid = set_colour(val, &objScatterFX::setTint); break;
+
+         case SVF_seed: {
+            const auto text = kt::font_traits::trim(std::string_view(val));
+            int64_t seed;
+            const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), seed);
+            valid = (error IS std::errc()) and (end IS text.data() + text.size()) and (fx->setSeed(seed) IS ERR::Okay);
+            break;
+         }
+
+         case SVF_cellSize:
+            valid = set_units(val, &objScatterFX::setCellWidth, &objScatterFX::setCellHeight, true);
+            break;
+
+         case SVF_origin:
+            valid = set_units(val, &objScatterFX::setOriginX, &objScatterFX::setOriginY, false);
+            break;
+
+         case strhash("size"): {
+            Unit length;
+            valid = read_length(kt::font_traits::trim(std::string_view(val)), length) and
+               (fx->setSize(length) IS ERR::Okay);
+            break;
+         }
+
+         case strhash("density"):           valid = set_number(val, &objScatterFX::setDensity); break;
+         case SVF_jitter:                   valid = set_number(val, &objScatterFX::setJitter); break;
+         case strhash("sizeVariation"):     valid = set_number(val, &objScatterFX::setSizeVariation); break;
+         case strhash("rotation"):          valid = set_number(val, &objScatterFX::setRotation); break;
+         case strhash("rotationVariation"): valid = set_number(val, &objScatterFX::setRotationVariation); break;
+         case strhash("aspectVariation"):   valid = set_number(val, &objScatterFX::setAspectVariation); break;
+         case SVF_opacity:                  valid = set_number(val, &objScatterFX::setOpacity); break;
+         case strhash("tintAmount"):        valid = set_number(val, &objScatterFX::setTintAmount); break;
+         case strhash("layerScale"):        valid = set_number(val, &objScatterFX::setLayerScale); break;
+         case strhash("layerOpacity"):      valid = set_number(val, &objScatterFX::setLayerOpacity); break;
+         case strhash("layers"):            valid = set_integer(val, &objScatterFX::setLayers); break;
+
+         case strhash("blendMode"): {
+            const auto text = kt::font_traits::trim(std::string_view(val));
+            static constexpr std::pair<std::string_view, OP> modes[] = {
+               { "normal", OP::OVER }, { "over", OP::OVER }, { "atop", OP::ATOP }, { "multiply", OP::MULTIPLY },
+               { "screen", OP::SCREEN }, { "darken", OP::DARKEN }, { "lighten", OP::LIGHTEN },
+               { "overlay", OP::OVERLAY }, { "hard-light", OP::HARD_LIGHT }, { "soft-light", OP::SOFT_LIGHT },
+               { "color-dodge", OP::DODGE }, { "color-burn", OP::BURN }, { "difference", OP::DIFFERENCE },
+               { "exclusion", OP::EXCLUSION }, { "plus", OP::PLUS }, { "minus", OP::MINUS }
+            };
+            const auto mode = std::ranges::find(modes, text, &std::pair<std::string_view, OP>::first);
+            valid = (mode != std::end(modes)) and (fx->setBlendMode(mode->second) IS ERR::Okay);
+            break;
+         }
+
+         case SVF_resampleMethod: {
+            const auto text = kt::font_traits::trim(std::string_view(val));
+            if (iequals("auto", text)) fx->setResampleMethod(VSM::AUTO);
+            else if (iequals("neighbour", text) or iequals("neighbor", text)) fx->setResampleMethod(VSM::NEIGHBOUR);
+            else if (iequals("bilinear", text)) fx->setResampleMethod(VSM::BILINEAR);
+            else valid = false;
+            break;
+         }
+
+         case SVF_period: {
+            std::string_view x, y;
+            int px, py;
+            valid = read_value_pair(val, x, y) and read_effect_period(x, px) and read_effect_period(y, py) and
+               (fx->setPeriodX(px) IS ERR::Okay) and (fx->setPeriodY(py) IS ERR::Okay);
+            break;
+         }
+
+         case SVF_x:      fx->setX(SVGUnit(val)); break;
+         case SVF_y:      fx->setY(SVGUnit(val)); break;
+         case SVF_width:  fx->setWidth(SVGUnit(val)); break;
+         case SVF_height: fx->setHeight(SVGUnit(val)); break;
+         case SVF_result: result_name = val; break;
+      }
+
+      if (not valid) log.warning("Invalid %s '%s' on %s.", Tag.Attribs[a].Name.c_str(), val.c_str(), Tag.name());
+   }
+
+   // Particle declarations.  Invalid weights and rectangles keep their defaults; an unknown input is fatal.
+
+   std::vector<ScatterParticle> particles;
+   bool resolved = true;
+   for (auto &child : Tag.Children) {
+      if (not child.isTag()) continue;
+      const auto hash = svg_tag_hash(child);
+      if (hash IS SVF_kotuku_param) continue;
+      if ((hash != SVF_kotuku_particle) or ((child.NamespaceID != glKotukuNamespace) and
+          (child.NamespaceID != glKotukuSVGNamespace))) {
+         log.warning("Unrecognised %s child node '%s'", Tag.name(), child.name());
+         continue;
+      }
+
+      ScatterParticle particle { VSF::GRAPHIC, 0, 0, 0, 0, 0, 1.0 };
+      if (auto in = child.attrib("in")) {
+         const auto text = kt::font_traits::trim(std::string_view(*in));
+         if (text IS "none") particle.SourceType = VSF::NONE;
+         else if (const auto source = standard_source(text)) particle.SourceType = *source;
+         else {
+            particle.SourceType = VSF::REFERENCE;
+            if (const auto input = Self->Effects.find(std::string(text)); input != Self->Effects.end()) {
+               particle.EffectID = input->second->UID;
+            }
+            else {
+               log.warning("Invalid particle 'in' reference '%.*s' at line %d", int(text.size()), text.data(),
+                  child.LineNo);
+               resolved = false;
+            }
+         }
+      }
+      else if (fx->Prev) {
+         particle.SourceType = VSF::REFERENCE;
+         particle.EffectID = fx->Prev->UID;
+      }
+
+      if (auto weight = child.attrib("weight")) {
+         const auto number = kt::font_traits::parse_number(kt::font_traits::trim(std::string_view(*weight)));
+         if (number and std::isfinite(*number) and (*number >= 0)) particle.Weight = *number;
+         else log.warning("Invalid particle weight '%s' at line %d", weight->c_str(), child.LineNo);
+      }
+
+      if (auto rect = child.attrib("rect")) {
+         std::array<double, 4> values;
+         size_t count = 0;
+         auto text = kt::font_traits::trim(std::string_view(*rect));
+         while ((not text.empty()) and (count <= values.size())) {
+            const auto end = text.find_first_of(" \t\r\n,");
+            const auto number = kt::font_traits::parse_number(text.substr(0, end));
+            if ((not number) or (not std::isfinite(*number)) or (count IS values.size())) {
+               count = 0;
+               break;
+            }
+            values[count++] = *number;
+            text = (end IS std::string_view::npos) ? std::string_view() :
+               kt::font_traits::trim(text.substr(end + 1));
+         }
+
+         if ((count IS values.size()) and (values[2] > 0) and (values[3] > 0)) {
+            particle.X = values[0];
+            particle.Y = values[1];
+            particle.Width = values[2];
+            particle.Height = values[3];
+         }
+         else log.warning("Invalid particle rect '%s' at line %d", rect->c_str(), child.LineNo);
+      }
+
+      particles.push_back(particle);
+   }
+
+   if (resolved and (not particles.empty())) {
+      if (auto error = fx->setParticles(particles); error != ERR::Okay) {
+         log.warning("Invalid %s particles: %s", Tag.name(), GetErrorMsg(error));
+      }
+   }
+
+   apply_primitive_colour_space(fx, Tag);
+   if (!fx->init()) {
+      parse_fe_param_maps(Filter, fx, Tag);
+      if (!result_name.empty()) parse_result(Self, fx, result_name);
+      return ERR::Okay;
+   }
+   else {
+      FreeResource(fx);
+      return ERR::Init;
+   }
+}
+
+//********************************************************************************************************************
 // Resolves an SVG href / xlink:href on <xvg:feGradientMap> to a stop-based gradient declaration (or url(#cmap:...))
 // and copies its resolved stops or colourmap into the effect at parse time.  Follows gradient href inheritance chains
 // with cycle protection and active SVG parameter scopes.
@@ -4567,6 +4821,14 @@ void svgState::proc_filter(XTag &Tag) noexcept
                case SVF_kotuku_fePaving:
                   if ((child.NamespaceID IS glKotukuNamespace) or (child.NamespaceID IS glKotukuSVGNamespace)) {
                      parse_fe_paving(filter, child);
+                     break;
+                  }
+                  log.warning("Filter element '%s' not recognised.", child.name());
+                  break;
+
+               case SVF_kotuku_feScatter:
+                  if ((child.NamespaceID IS glKotukuNamespace) or (child.NamespaceID IS glKotukuSVGNamespace)) {
+                     parse_fe_scatter(filter, child);
                      break;
                   }
                   log.warning("Filter element '%s' not recognised.", child.name());

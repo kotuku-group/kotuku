@@ -152,6 +152,9 @@ static filter_operation describe_filter_operation(const extFilterEffect *Effect)
       case CLASSID::REMAPFX:
          return { SINGLE };
 
+      case CLASSID::SCATTERFX:
+         return { .Inputs = SCATTER, .Format = filter_surface_format::RGBA8 };
+
       case CLASSID::SOURCEFX:
          return {
             .Inputs = GENERATOR,

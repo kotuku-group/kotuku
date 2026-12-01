@@ -188,6 +188,16 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     int      Enabled     # Set to TRUE to render the layer.
   ]])
 
+  structdef('ScatterParticle', { comment='Motif source declaration for ScatterFX.' }, [[
+    int(VSF) SourceType  # Input source type (REFERENCE, GRAPHIC, ALPHA, BKGD, BKGD_ALPHA, or NONE).
+    int      EffectID    # Object ID of an earlier FilterEffect when SourceType is REFERENCE.
+    double   X           # Optional source rectangle left in primitive units.
+    double   Y           # Optional source rectangle top in primitive units.
+    double   Width       # Optional source rectangle width in primitive units; 0 selects the full source subregion.
+    double   Height      # Optional source rectangle height in primitive units; 0 selects the full source subregion.
+    double   Weight      # Non-negative selection weight.  Zero disables the entry without removing it.
+  ]])
+
   enums('RFT', { type='int', start=0, comment='Remap transfer function.' },
     'IDENTITY', 'DISCRETE', 'LINEAR', 'GAMMA', 'TABLE', 'INVERT', 'MASK')
 
@@ -537,6 +547,20 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     ~struct(RemapTransfer) GreenTransfer
     ~struct(RemapTransfer) BlueTransfer
     ~struct(RemapTransfer) AlphaTransfer
+  ]])
+
+  klass('ScatterFX', {
+    base='FilterEffect', src='classes/filter_scatter.cpp', output='classes/filter_scatter_def.c',
+    comment='Scattered motif filter support class.', extended=true,
+    references={ 'VSF', 'OP', 'VSM', 'ScatterParticle' }
+  }, [[
+    ~struct(FRGB) BackgroundColour
+    ~struct(FRGB) Tint
+    ~int(OP) BlendMode
+    ~int(VSM) ResampleMethod
+    ~array(struct(ScatterParticle)) Particles
+    ~obj(FilterEffect) Background
+    ~int(VSF) BackgroundType
   ]])
 
   klass('TileFX', {
