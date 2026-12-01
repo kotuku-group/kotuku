@@ -16,7 +16,7 @@ scatter_layer default_layer(int64_t Seed = 1)
 {
    return {
       .Seed = scatter_layer_seed(Seed, 0), .OriginX = 0, .OriginY = 0, .CellWidth = 10, .CellHeight = 10,
-      .Jitter = 1, .SizeScale = 1, .SizeVariation = 0.25, .RotationVariation = 180, .AspectVariation = 0.5,
+      .Jitter = 1, .SizeScale = 1, .SizeJitter = 0.25, .RotationJitter = 180, .AspectJitter = 0.5,
       .OpacityScale = 1, .Layer = 0
    };
 }

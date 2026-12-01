@@ -15,8 +15,8 @@ selected at random in proportion to their weights.
 
 Particles are placed on a lattice of cells of #CellWidth by #CellHeight, anchored at #OriginX and #OriginY.  Each
 cell receives #Density particles on average, each displaced at random within its cell by up to #Jitter.  The
-longest side of each particle is #Size, varied by #SizeVariation, and the motif's aspect ratio is preserved unless
-#AspectVariation is set.  #Rotation and #RotationVariation turn each particle about its centre.  #Opacity, #Tint and
+longest side of each particle is #Size, varied by #SizeJitter, and the motif's aspect ratio is preserved unless
+#AspectJitter is set.  #Rotation and #RotationJitter turn each particle about its centre.  #Opacity, #Tint and
 #TintAmount control each particle's appearance.  Overlapping particles are stacked in a random order that is fixed
 by #Seed.
 
@@ -90,10 +90,10 @@ class extScatterFX : public extFilterEffect {
    Unit Size = Unit(0.1, FD_SCALED);
    double Density = 1.0;
    double Jitter = 1.0;
-   double SizeVariation = 0.25;
+   double SizeJitter = 0.25;
    double Rotation = 0.0;
-   double RotationVariation = 180.0;
-   double AspectVariation = 0.0;
+   double RotationJitter = 180.0;
+   double AspectJitter = 0.0;
    double Opacity = 1.0;
    double TintAmount = 0.0;
    double LayerScale = 0.5;
@@ -708,14 +708,14 @@ static ERR SCATTERFX_Draw(extScatterFX *Self, struct acDraw *Args)
             .CellHeight        = cell_h * scale,
             .Jitter            = Self->Jitter,
             .SizeScale         = scale,
-            .SizeVariation     = Self->SizeVariation,
-            .RotationVariation = Self->RotationVariation,
-            .AspectVariation   = Self->AspectVariation,
+            .SizeJitter        = Self->SizeJitter,
+            .RotationJitter    = Self->RotationJitter,
+            .AspectJitter      = Self->AspectJitter,
             .OpacityScale      = std::pow(Self->LayerOpacity, double(l)),
             .Layer             = l
          };
 
-         const double radius = scatter_max_radius(max_size * scale, Self->SizeVariation) + 1.5 * pixel;
+         const double radius = scatter_max_radius(max_size * scale, Self->SizeJitter) + 1.5 * pixel;
          if (not scatter_cells(layers[l], samples.left, samples.top, samples.right, samples.bottom, radius,
              ranges[l])) {
             log.warning("#%d: Lattice coordinates of the drawn area exceed 2^52.", Self->UID);
@@ -1033,7 +1033,7 @@ static ERR update_scatter_colour(extScatterFX *Self, FRGB &Field, const FRGB *Va
 /*********************************************************************************************************************
 
 -FIELD-
-AspectVariation: Maximum fractional random squeeze of one axis of each particle.
+AspectJitter: Maximum fractional random squeeze of one axis of each particle.
 
 Each particle shrinks either its height or its width by a random fraction of up to this value, so that the motif's
 proportions vary while its longest side never exceeds the varied #Size.  The value must lie in [0, 0.95] and
@@ -1041,9 +1041,9 @@ defaults to 0, which preserves the motif's aspect ratio.
 
 *********************************************************************************************************************/
 
-static ERR SCATTERFX_SET_AspectVariation(extScatterFX *Self, double Value)
+static ERR SCATTERFX_SET_AspectJitter(extScatterFX *Self, double Value)
 {
-   return update_scatter_range(Self, Self->AspectVariation, Value, 0.0, SCATTER_MAX_ASPECT);
+   return update_scatter_range(Self, Self->AspectJitter, Value, 0.0, SCATTER_MAX_ASPECT);
 }
 
 /*********************************************************************************************************************
@@ -1516,18 +1516,18 @@ static ERR SCATTERFX_SET_Rotation(extScatterFX *Self, double Value)
 /*********************************************************************************************************************
 
 -FIELD-
-RotationVariation: Maximum random rotation of each particle away from #Rotation, in degrees.
+RotationJitter: Maximum random rotation of each particle away from #Rotation, in degrees.
 
-Each particle is rotated by a random angle within `±RotationVariation` of #Rotation.  The value must be finite and
+Each particle is rotated by a random angle within `±RotationJitter` of #Rotation.  The value must be finite and
 zero or greater.  Defaults to 180, which gives every orientation.
 
 *********************************************************************************************************************/
 
-static ERR SCATTERFX_SET_RotationVariation(extScatterFX *Self, double Value)
+static ERR SCATTERFX_SET_RotationJitter(extScatterFX *Self, double Value)
 {
    if (not std::isfinite(Value)) return ERR::InvalidValue;
    if (Value < 0) return ERR::OutOfRange;
-   return update_scatter(Self, Self->RotationVariation, Value);
+   return update_scatter(Self, Self->RotationJitter, Value);
 }
 
 /*********************************************************************************************************************
@@ -1563,16 +1563,16 @@ static ERR SCATTERFX_SET_Size(extScatterFX *Self, Unit &Value)
 /*********************************************************************************************************************
 
 -FIELD-
-SizeVariation: Maximum fractional random change in the size of each particle.
+SizeJitter: Maximum fractional random change in the size of each particle.
 
-Each particle's size is multiplied by a random factor in `1 ± SizeVariation`.  The value must lie in [0, 1] and
+Each particle's size is multiplied by a random factor in `1 ± SizeJitter`.  The value must lie in [0, 1] and
 defaults to 0.25.
 
 *********************************************************************************************************************/
 
-static ERR SCATTERFX_SET_SizeVariation(extScatterFX *Self, double Value)
+static ERR SCATTERFX_SET_SizeJitter(extScatterFX *Self, double Value)
 {
-   return update_scatter_range(Self, Self->SizeVariation, Value, 0.0, 1.0);
+   return update_scatter_range(Self, Self->SizeJitter, Value, 0.0, 1.0);
 }
 
 /*********************************************************************************************************************
@@ -1648,10 +1648,10 @@ static ERR scatter_xml(const extScatterFX &Effect, filter_xml_element &Element)
    if (Effect.Density != 1.0) Element.attribute("density", Effect.Density);
    if (Effect.Jitter != 1.0) Element.attribute("jitter", Effect.Jitter);
    if (not same_length(Effect.Size, Unit(0.1, FD_SCALED))) Element.attribute("size", length(Effect.Size));
-   if (Effect.SizeVariation != 0.25) Element.attribute("sizeVariation", Effect.SizeVariation);
+   if (Effect.SizeJitter != 0.25) Element.attribute("sizeJitter", Effect.SizeJitter);
    if (Effect.Rotation != 0) Element.attribute("rotation", Effect.Rotation);
-   if (Effect.RotationVariation != 180.0) Element.attribute("rotationVariation", Effect.RotationVariation);
-   if (Effect.AspectVariation != 0) Element.attribute("aspectVariation", Effect.AspectVariation);
+   if (Effect.RotationJitter != 180.0) Element.attribute("rotationJitter", Effect.RotationJitter);
+   if (Effect.AspectJitter != 0) Element.attribute("aspectJitter", Effect.AspectJitter);
    if (Effect.Opacity != 1.0) Element.attribute("opacity", Effect.Opacity);
 
    // The alpha component of the tint is ignored, so only its colour is written.
@@ -1709,10 +1709,10 @@ static const FieldArray clScatterFXFields[] = {
    { "Size",              FDF_UNIT|FDF_RW, nullptr, SCATTERFX_SET_Size },
    { "Density",           FDF_DOUBLE|FDF_RW, nullptr, SCATTERFX_SET_Density },
    { "Jitter",            FDF_DOUBLE|FDF_RW, nullptr, SCATTERFX_SET_Jitter },
-   { "SizeVariation",     FDF_DOUBLE|FDF_RW, nullptr, SCATTERFX_SET_SizeVariation },
+   { "SizeJitter",        FDF_DOUBLE|FDF_RW, nullptr, SCATTERFX_SET_SizeJitter },
    { "Rotation",          FDF_DOUBLE|FDF_RW, nullptr, SCATTERFX_SET_Rotation },
-   { "RotationVariation", FDF_DOUBLE|FDF_RW, nullptr, SCATTERFX_SET_RotationVariation },
-   { "AspectVariation",   FDF_DOUBLE|FDF_RW, nullptr, SCATTERFX_SET_AspectVariation },
+   { "RotationJitter",    FDF_DOUBLE|FDF_RW, nullptr, SCATTERFX_SET_RotationJitter },
+   { "AspectJitter",      FDF_DOUBLE|FDF_RW, nullptr, SCATTERFX_SET_AspectJitter },
    { "Opacity",           FDF_DOUBLE|FDF_RW, nullptr, SCATTERFX_SET_Opacity },
    { "TintAmount",        FDF_DOUBLE|FDF_RW, nullptr, SCATTERFX_SET_TintAmount },
    { "LayerScale",        FDF_DOUBLE|FDF_RW, nullptr, SCATTERFX_SET_LayerScale },

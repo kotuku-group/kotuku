@@ -131,7 +131,7 @@ The binding is returned in the canonical form described for @FilterEffect.GetKey
 <code>in=SourceGraphic min=2 max=12</code>.
 
 Pass an empty Key to retrieve a comma-separated list of every binding in the filter, e.g.
-<code>#4021.JointWidth,#4021.HueVariation,#4025.Jitter</code>.  Each entry names the effect by object ID and the
+<code>#4021.JointWidth,#4021.HueJitter,#4025.Jitter</code>.  Each entry names the effect by object ID and the
 parameter by field name, and can be used as a Key.  The list is empty if no parameters are bound.
 
 -INPUT-

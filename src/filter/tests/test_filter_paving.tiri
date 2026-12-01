@@ -92,8 +92,8 @@ end
       (fx.edgeSoftness is 0) and (fx.edgeProfile is GEZ_LINEAR), 'Joint, bevel, corner radius and edge defaults')
    assert((fx.angle is 0) and (fx.rowOffset is 0.5), 'Angle and row offset defaults')
    assert((fx.elementHeightValue is 1.0) and (fx.jointHeightValue is 0.0), 'Height value defaults')
-   assert((fx.hueVariation is 0) and (fx.chromaVariation is 0) and (fx.lightVariation is 0) and
-      (fx.heightVariation is 0), 'Variation defaults')
+   assert((fx.hueJitter is 0) and (fx.chromaJitter is 0) and (fx.lightJitter is 0) and
+      (fx.heightJitter is 0), 'Jitter defaults')
    assert((fx.layout is LAY_RUNNING) and (fx.mode is LMD_COLOUR) and (fx.fillMode is LFM_LOCAL), 'Enum defaults')
    assert((fx.bevelProfile is GEZ_LINEAR) and (fx.outputMode is FOM_IMAGE) and (fx.resampleMethod is VSM_BILINEAR),
       'Profile and output defaults')
@@ -170,11 +170,11 @@ end
       { 'edgeSoftness', -0.5, ERR_OutOfRange }, { 'edgeSoftness', nan, ERR_InvalidValue },
       { 'angle', nan, ERR_InvalidValue }, { 'rowOffset', inf, ERR_InvalidValue },
       { 'elementHeightValue', nan, ERR_InvalidValue }, { 'jointHeightValue', inf, ERR_InvalidValue },
-      { 'hueVariation', -1, ERR_OutOfRange }, { 'hueVariation', 180.1, ERR_OutOfRange },
-      { 'hueVariation', nan, ERR_InvalidValue },
-      { 'chromaVariation', -0.01, ERR_OutOfRange }, { 'chromaVariation', 0.41, ERR_OutOfRange },
-      { 'lightVariation', -0.01, ERR_OutOfRange }, { 'lightVariation', 1.01, ERR_OutOfRange },
-      { 'heightVariation', -0.01, ERR_OutOfRange }, { 'heightVariation', 100.1, ERR_OutOfRange },
+      { 'hueJitter', -1, ERR_OutOfRange }, { 'hueJitter', 180.1, ERR_OutOfRange },
+      { 'hueJitter', nan, ERR_InvalidValue },
+      { 'chromaJitter', -0.01, ERR_OutOfRange }, { 'chromaJitter', 0.41, ERR_OutOfRange },
+      { 'lightJitter', -0.01, ERR_OutOfRange }, { 'lightJitter', 1.01, ERR_OutOfRange },
+      { 'heightJitter', -0.01, ERR_OutOfRange }, { 'heightJitter', 100.1, ERR_OutOfRange },
       { 'layout', LAY_ASHLAR + 1, ERR_OutOfRange }, { 'layout', -1, ERR_OutOfRange },
       { 'mode', 4, ERR_OutOfRange }, { 'fillMode', 2, ERR_OutOfRange },
       { 'bevelProfile', 10, ERR_OutOfRange }, { 'edgeProfile', 10, ERR_OutOfRange },
@@ -206,8 +206,8 @@ end
    end
 
    -- Boundary values are accepted.
-   for _, entry in { { 'jointWidth', 0 }, { 'bevelWidth', 0 }, { 'hueVariation', 180 }, { 'chromaVariation', 0.4 },
-         { 'lightVariation', 1 }, { 'heightVariation', 100 }, { 'periodX', 1048576 }, { 'elementWidth', '0.5%' } } do
+   for _, entry in { { 'jointWidth', 0 }, { 'bevelWidth', 0 }, { 'hueJitter', 180 }, { 'chromaJitter', 0.4 },
+         { 'lightJitter', 1 }, { 'heightJitter', 100 }, { 'periodX', 1048576 }, { 'elementWidth', '0.5%' } } do
       assert(fx.set(entry[0], entry[1]) is ERR_Okay, f'{entry[0]} = {entry[1]} must be accepted')
    end
 end
@@ -270,7 +270,7 @@ end
    local full_scene <close>, full_filter = pavingScene()
    full_filter.new('PavingFX', {
       layout=LAY_HERRINGBONE, elementWidth=16, elementHeight=8, jointWidth=2, angle=25, seed=99,
-      hueVariation=20, chromaVariation=0.05, lightVariation=0.1
+      hueJitter=20, chromaJitter=0.05, lightJitter=0.1
    })
    local first <close> = drawScene(full_scene)
    local second <close> = drawScene(full_scene)
@@ -289,7 +289,7 @@ end
    root.new('VectorRectangle', { width=SIZE, height=SIZE, fill='white', filter='url(#paving)' })
    part_filter.new('PavingFX', {
       layout=LAY_HERRINGBONE, elementWidth=16, elementHeight=8, jointWidth=2, angle=25, seed=99,
-      hueVariation=20, chromaVariation=0.05, lightVariation=0.1
+      hueJitter=20, chromaJitter=0.05, lightJitter=0.1
    })
    local partial <close> = drawScene(part_scene, clip_w, clip_h)
 
@@ -309,7 +309,7 @@ end
    local scene <close>, filter = pavingScene()
    local fx = filter.new('PavingFX', {
       layout=LAY_RUNNING, elementWidth=16, elementHeight=8, jointWidth=2, bevelWidth=2,
-      hueVariation=15, lightVariation=0.1, seed=5
+      hueJitter=15, lightJitter=0.1, seed=5
    })
    local first <close> = drawScene(scene)
    local previous = signature(first)
@@ -327,9 +327,9 @@ end
       { 'edgeProfile', GEZ_IN_OUT },
       { 'angle', 18 },
       { 'rowOffset', 0.25 },
-      { 'hueVariation', 60 },
-      { 'chromaVariation', 0.1 },
-      { 'lightVariation', 0.25 },
+      { 'hueJitter', 60 },
+      { 'chromaJitter', 0.1 },
+      { 'lightJitter', 0.25 },
       { 'elementColour', colour(0.8, 0.3, 0.2, 1) },
       { 'jointColour', colour(0.1, 0.1, 0.2, 1) },
       { 'layout', LAY_CHECKER },
@@ -342,7 +342,7 @@ end
       { 'bevelProfile', GEZ_CIRCLE_OUT },
       { 'elementHeightValue', 0.8 },
       { 'jointHeightValue', 0.2 },
-      { 'heightVariation', 0.3 },
+      { 'heightJitter', 0.3 },
       { 'colourMap', 'cmap:viridis' },
       { 'stops', array<struct<GradientStop>> { stop(0, 0, 0, 1), stop(1, 1, 1, 0) } }
    }
@@ -445,7 +445,7 @@ end
    local scene <close>, filter = pavingScene()
    local paving = filter.new('PavingFX', {
       layout=LAY_RUNNING, elementWidth=32, elementHeight=16, jointWidth=4, bevelWidth=4,
-      mode=LMD_HEIGHT, outputMode=FOM_HEIGHT, heightVariation=0.2, seed=11
+      mode=LMD_HEIGHT, outputMode=FOM_HEIGHT, heightJitter=0.2, seed=11
    })
    local blur = filter.new('BlurFX', { input=paving, sx=1, sy=1, outputMode=FOM_HEIGHT })
    local light = filter.new('LightingFX', { input=blur, type=LT_COMBINED, specularConstant=0, scale=14, features=0 })
@@ -702,8 +702,8 @@ end
       jointWidth=2, bevelWidth=4, cornerRadius=3, edgeSoftness=1.5, bevelProfile='CircleOut',
       edgeProfile='CubicIn', angle=15,
       rowOffset=0.25,
-      elementHeightValue=2, jointHeightValue=-0.5, hueVariation=10, chromaVariation=0.05,
-      lightVariation=0.1, heightVariation=0.2,
+      elementHeightValue=2, jointHeightValue=-0.5, hueJitter=10, chromaJitter=0.05,
+      lightJitter=0.1, heightJitter=0.2,
       elementColour=colour(1, 0, 0, 1), jointColour=colour(0, 1, 0, 1), alternateColour=colour(0, 0, 1, 1),
       fillMode='Continuous', resampleMethod='Neighbour', periodX=4, periodY=4,
       outputMode='Height', elementMap=elem_tex, jointMap=joint_tex, x=1, width=50
@@ -713,8 +713,8 @@ end
       'jointWidth="2" bevelWidth="4" cornerRadius="3" edgeSoftness="1.5" bevelProfile="circleOut" ' ..
       'edgeProfile="cubicIn" angle="15" ' ..
       'rowOffset="0.25" ' ..
-      'elementHeight="2" jointHeight="-0.5" hueVariation="10" chromaVariation="0.05" lightVariation="0.1" ' ..
-      'heightVariation="0.2" elementColor="rgb(255 0 0)" jointColor="rgb(0 255 0)" alternateColor="rgb(0 0 255)" ' ..
+      'elementHeight="2" jointHeight="-0.5" hueJitter="10" chromaJitter="0.05" lightJitter="0.1" ' ..
+      'heightJitter="0.2" elementColor="rgb(255 0 0)" jointColor="rgb(0 255 0)" alternateColor="rgb(0 0 255)" ' ..
       'fillMode="continuous" resampleMethod="neighbour" period="4" xvg:outputMode="height" x="1" width="50"'
    assert(fx.xmlDef is expected, f'XMLDef was: {fx.xmlDef}')
 
@@ -733,12 +733,12 @@ end
 
 @Test function ParameterMapsModulatePerElementAndMatchConstants()
    -- Constant-map equivalence in COLOUR mode (JointWidth %, Hue/Chroma/Light variation) and HEIGHT mode
-   -- (JointWidth, BevelWidth, ElementHeightValue, JointHeightValue, HeightVariation).
+   -- (JointWidth, BevelWidth, ElementHeightValue, JointHeightValue, HeightJitter).
    for _, layout in { LAY_RUNNING, LAY_HEXAGON, LAY_OCTAGON } do
       local const_scene <close>, const_filter = pavingScene()
       const_filter.new('PavingFX', {
          layout=layout, seed=13, elementWidth=16, elementHeight=16, jointWidth='4%', cornerRadius=1.5,
-         hueVariation=18, chromaVariation=0.06, lightVariation=0.12
+         hueJitter=18, chromaJitter=0.06, lightJitter=0.12
       })
       local expected <close> = drawScene(const_scene)
 
@@ -746,12 +746,12 @@ end
       local mask = map_filter.new('FloodFX', { colour='1,1,1,1' })
       local fx = map_filter.new('PavingFX', {
          layout=layout, seed=13, elementWidth=16, elementHeight=16, jointWidth='1%', cornerRadius=1.5,
-         hueVariation=0, chromaVariation=0, lightVariation=0
+         hueJitter=0, chromaJitter=0, lightJitter=0
       })
       check fx.acSetKey('JointWidth', f'#{mask.id} 1% 4%')
-      check fx.acSetKey('HueVariation', f'#{mask.id} 0 18')
-      check fx.acSetKey('ChromaVariation', f'#{mask.id} 0 0.06')
-      check fx.acSetKey('LightVariation', f'#{mask.id} 0 0.12')
+      check fx.acSetKey('HueJitter', f'#{mask.id} 0 18')
+      check fx.acSetKey('ChromaJitter', f'#{mask.id} 0 0.06')
+      check fx.acSetKey('LightJitter', f'#{mask.id} 0 0.12')
       local mapped <close> = drawScene(map_scene)
       assert(mSys.GenCRC32(0, mapped.data, mapped.size) is mSys.GenCRC32(0, expected.data, expected.size),
          f'Constant-mapped COLOUR PavingFX (layout {layout}) must match constant fields byte-for-byte')
@@ -761,7 +761,7 @@ end
    local hconst_scene <close>, hconst_filter = pavingScene()
    hconst_filter.new('PavingFX', {
       layout=LAY_RUNNING, mode=LMD_HEIGHT, seed=21, elementWidth=16, elementHeight=8,
-      jointWidth=2, bevelWidth=3, elementHeightValue=0.85, jointHeightValue=0.15, heightVariation=0.1
+      jointWidth=2, bevelWidth=3, elementHeightValue=0.85, jointHeightValue=0.15, heightJitter=0.1
    })
    local hexpected <close> = drawScene(hconst_scene)
 
@@ -769,13 +769,13 @@ end
    local hmask = hmap_filter.new('FloodFX', { colour='1,1,1,1' })
    local hfx = hmap_filter.new('PavingFX', {
       layout=LAY_RUNNING, mode=LMD_HEIGHT, seed=21, elementWidth=16, elementHeight=8,
-      jointWidth=1, bevelWidth=1, elementHeightValue=1.0, jointHeightValue=0.0, heightVariation=0.0
+      jointWidth=1, bevelWidth=1, elementHeightValue=1.0, jointHeightValue=0.0, heightJitter=0.0
    })
    check hfx.acSetKey('JointWidth', f'#{hmask.id} 0.5 2')
    check hfx.acSetKey('BevelWidth', f'#{hmask.id} 0.5 3')
    check hfx.acSetKey('ElementHeightValue', f'#{hmask.id} 0.3 0.85')
    check hfx.acSetKey('JointHeightValue', f'#{hmask.id} 0.0 0.15')
-   check hfx.acSetKey('HeightVariation', f'#{hmask.id} 0.0 0.1')
+   check hfx.acSetKey('HeightJitter', f'#{hmask.id} 0.0 0.1')
    local hmapped <close> = drawScene(hmap_scene)
    assert(mSys.GenCRC32(0, hmapped.data, hmapped.size) is mSys.GenCRC32(0, hexpected.data, hexpected.size),
       'Constant-mapped HEIGHT PavingFX must match constant fields byte-for-byte')
@@ -865,10 +865,10 @@ end
       })
       local paving = filter.new('PavingFX', {
          layout=Layout, elementWidth=16, elementHeight=8, jointWidth=2, angle=23, seed=42,
-         cornerRadius=1, hueVariation=15, lightVariation=0.1
+         cornerRadius=1, hueJitter=15, lightJitter=0.1
       })
       check paving.acSetKey('JointWidth', f'#{mask.id} 0.5 4')
-      check paving.acSetKey('LightVariation', f'#{mask.id} 0 0.25')
+      check paving.acSetKey('LightJitter', f'#{mask.id} 0 0.25')
       return scene
    end
 

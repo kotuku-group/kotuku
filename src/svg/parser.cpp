@@ -3017,10 +3017,10 @@ ERR svgState::parse_fe_paving(objVectorFilter *Filter, XTag &Tag) noexcept
          case SVF_rowOffset:       valid = set_number(val, &objPavingFX::setRowOffset); break;
          case SVF_elementHeight:   valid = set_number(val, &objPavingFX::setElementHeightValue); break;
          case SVF_jointHeight:     valid = set_number(val, &objPavingFX::setJointHeightValue); break;
-         case SVF_hueVariation:    valid = set_number(val, &objPavingFX::setHueVariation); break;
-         case SVF_chromaVariation: valid = set_number(val, &objPavingFX::setChromaVariation); break;
-         case SVF_lightVariation:  valid = set_number(val, &objPavingFX::setLightVariation); break;
-         case SVF_heightVariation: valid = set_number(val, &objPavingFX::setHeightVariation); break;
+         case SVF_hueJitter:       valid = set_number(val, &objPavingFX::setHueJitter); break;
+         case SVF_chromaJitter:    valid = set_number(val, &objPavingFX::setChromaJitter); break;
+         case SVF_lightJitter:     valid = set_number(val, &objPavingFX::setLightJitter); break;
+         case SVF_heightJitter:    valid = set_number(val, &objPavingFX::setHeightJitter); break;
 
          case SVF_elementColor:    valid = set_colour(val, &objPavingFX::setElementColour); break;
          case SVF_jointColor:      valid = set_colour(val, &objPavingFX::setJointColour); break;
@@ -3217,10 +3217,10 @@ ERR svgState::parse_fe_scatter(objVectorFilter *Filter, XTag &Tag) noexcept
 
          case strhash("density"):           valid = set_number(val, &objScatterFX::setDensity); break;
          case SVF_jitter:                   valid = set_number(val, &objScatterFX::setJitter); break;
-         case strhash("sizeVariation"):     valid = set_number(val, &objScatterFX::setSizeVariation); break;
+         case strhash("sizeJitter"):        valid = set_number(val, &objScatterFX::setSizeJitter); break;
          case strhash("rotation"):          valid = set_number(val, &objScatterFX::setRotation); break;
-         case strhash("rotationVariation"): valid = set_number(val, &objScatterFX::setRotationVariation); break;
-         case strhash("aspectVariation"):   valid = set_number(val, &objScatterFX::setAspectVariation); break;
+         case strhash("rotationJitter"):    valid = set_number(val, &objScatterFX::setRotationJitter); break;
+         case strhash("aspectJitter"):      valid = set_number(val, &objScatterFX::setAspectJitter); break;
          case SVF_opacity:                  valid = set_number(val, &objScatterFX::setOpacity); break;
          case strhash("tintAmount"):        valid = set_number(val, &objScatterFX::setTintAmount); break;
          case strhash("layerScale"):        valid = set_number(val, &objScatterFX::setLayerScale); break;

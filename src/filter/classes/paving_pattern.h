@@ -64,10 +64,10 @@ struct paving_params {
    double Angle = 0;              // Degrees; only checked against the periods here
    double ElementHeightValue = 1.0;
    double JointHeightValue = 0.0;
-   double HueVariation = 0;       // Degrees, [0, 180]
-   double ChromaVariation = 0;    // OKLCH chroma, [0, 0.4]
-   double LightVariation = 0;     // OKLCH lightness, [0, 1]
-   double HeightVariation = 0;    // Height units, [0, 100]
+   double HueJitter = 0;          // Degrees, [0, 180]
+   double ChromaJitter = 0;       // OKLCH chroma, [0, 0.4]
+   double LightJitter = 0;        // OKLCH lightness, [0, 1]
+   double HeightJitter = 0;       // Height units, [0, 100]
    GEZ BevelProfile = GEZ::LINEAR;
    GEZ EdgeProfile = GEZ::LINEAR;   // Shapes the element-to-joint coverage ramp
    int64_t Seed = 0;
@@ -75,7 +75,7 @@ struct paving_params {
    int PeriodY = 0;
 
    bool colour_varied() const {
-      return (HueVariation != 0.0) or (ChromaVariation != 0.0) or (LightVariation != 0.0);
+      return (HueJitter != 0.0) or (ChromaJitter != 0.0) or (LightJitter != 0.0);
    }
 };
 
@@ -97,10 +97,10 @@ struct paving_sample {
 
 struct paving_variation {
    double Id;         // [0, 1)
-   double Hue;        // Degrees, [-HueVariation, HueVariation]
-   double Chroma;     // [-ChromaVariation, ChromaVariation]
-   double Light;      // [-LightVariation, LightVariation]
-   double Height;     // [-HeightVariation, HeightVariation]
+   double Hue;        // Degrees, [-HueJitter, HueJitter]
+   double Chroma;     // [-ChromaJitter, ChromaJitter]
+   double Light;      // [-LightJitter, LightJitter]
+   double Height;     // [-HeightJitter, HeightJitter]
    double HueUnit;    // The unscaled hue variate in [0, 1), used to pick a hue for neutral colours
 };
 
@@ -924,8 +924,8 @@ public:
    }
 
    paving_variation variation(uint64_t Key) const {
-      return variation(Key, m_params.HueVariation, m_params.ChromaVariation, m_params.LightVariation,
-         m_params.HeightVariation);
+      return variation(Key, m_params.HueJitter, m_params.ChromaJitter, m_params.LightJitter,
+         m_params.HeightJitter);
    }
 
    // Signed distance from the rounded element edge into the interior; zero or less inside the joint or corner pocket.

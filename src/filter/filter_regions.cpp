@@ -44,7 +44,7 @@ static std::pair<double, double> scatter_map_reach(const extScatterFX &Effect, c
    double min_size, max_size;
    param_range_bounds(&Effect, SCATTER_PARAM_SIZE, filter_length(Effect.Size, diagonal, Effect.Size.Value),
       min_size, max_size, diagonal);
-   const double radius = scatter_max_radius(max_size, Effect.SizeVariation);
+   const double radius = scatter_max_radius(max_size, Effect.SizeJitter);
    if ((not std::isfinite(radius)) or (radius <= 0)) return {};
 
    agg::trans_affine to_scene;
