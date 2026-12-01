@@ -13,11 +13,11 @@ lit by feLighting.
 
       <xvg:feFlow seed="9" angle="80" fieldStrength="0.6" wavelengthX="70%" wavelengthY="50%" cellWidth="5%"
         cellHeight="5%" density="1.5" steps="48" stepLength="1.2%" strandWidth="2.4%" combineMode="over"
-        result="height" taper=".25" easing="cubicOut" bidirectional="true"/>
+        result="height" taper=".25" easing="cubicOut" bidirectional="true" minSeparation="0"/>
 
       <xvg:feFlow seed="9" angle="80" fieldStrength="0.6" wavelengthX="70%" wavelengthY="50%" cellWidth="5%"
         cellHeight="5%" density="1.5" steps="48" stepLength="1.2%" strandWidth="2.4%" combineMode="over"
-        content="id" result="id" taper=".25" easing="cubicOut" bidirectional="true"/>
+        content="id" result="id" taper=".25" easing="cubicOut" bidirectional="true" minSeparation="0"/>
 
       <xvg:feGradientMap in="id" result="albedo">
         <stop offset="0" stop-color="red"/>

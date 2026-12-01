@@ -8,6 +8,8 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <span>
+#include <type_traits>
 #include <vector>
 #include <kotuku/modules/filter.h>
 #include "../cellular_noise.h"
@@ -353,15 +355,21 @@ struct flow_vertex {
    double T = 0.0;
 };
 
-template <class FieldFn>
+template <class FieldFn, class AcceptFn = std::nullptr_t>
 inline void flow_trace_streamline(double SeedX, double SeedY, int Steps, double StepLength, bool Bidirectional,
-   FieldFn &&Field, std::vector<flow_vertex> &Out)
+   FieldFn &&Field, std::vector<flow_vertex> &Out, AcceptFn Accept = nullptr)
 {
    Out.clear();
    if ((Steps < 1) or (not (StepLength > 0.0))) return;
 
+   constexpr bool separated = not std::is_same_v<AcceptFn, std::nullptr_t>;
+   if constexpr (separated) {
+      if (not Accept(SeedX, SeedY, SeedX, SeedY)) return;
+   }
+
    const int bwd_steps = Bidirectional ? (Steps / 2) : 0;
    const int fwd_steps = Steps - bwd_steps;
+   int first = 0, last = Steps;
    Out.resize(size_t(Steps) + 1);
 
    // Place seed at index bwd_steps.
@@ -372,9 +380,16 @@ inline void flow_trace_streamline(double SeedX, double SeedY, int Steps, double 
    for (int s = 1; s <= bwd_steps; s++) {
       const flow_vec2 v1 = Field(px, py);
       const flow_vec2 v2 = Field(px - (0.5 * StepLength * v1.X), py - (0.5 * StepLength * v1.Y));
-      px -= StepLength * v2.X;
-      py -= StepLength * v2.Y;
       const int idx = bwd_steps - s;
+      const double x = px - StepLength * v2.X, y = py - StepLength * v2.Y;
+      if constexpr (separated) {
+         if (not Accept(px, py, x, y)) {
+            first = idx + 1;
+            break;
+         }
+      }
+      px = x;
+      py = y;
       Out[idx] = { px, py, -double(s) / double(bwd_steps) };
    }
 
@@ -384,10 +399,29 @@ inline void flow_trace_streamline(double SeedX, double SeedY, int Steps, double 
    for (int s = 1; s <= fwd_steps; s++) {
       const flow_vec2 v1 = Field(px, py);
       const flow_vec2 v2 = Field(px + (0.5 * StepLength * v1.X), py + (0.5 * StepLength * v1.Y));
-      px += StepLength * v2.X;
-      py += StepLength * v2.Y;
       const int idx = bwd_steps + s;
+      const double x = px + StepLength * v2.X, y = py + StepLength * v2.Y;
+      if constexpr (separated) {
+         if (not Accept(px, py, x, y)) {
+            last = idx - 1;
+            break;
+         }
+      }
+      px = x;
+      py = y;
       Out[idx] = { px, py, double(s) / double(fwd_steps) };
+   }
+
+   if constexpr (separated) {
+      // Taper each surviving half all the way to its new tip.
+      if (first > 0) {
+         for (int i = first; i < bwd_steps; i++) Out[i].T = double(i - bwd_steps) / double(bwd_steps - first);
+      }
+      if (last < Steps) {
+         for (int i = bwd_steps + 1; i <= last; i++) Out[i].T = double(i - bwd_steps) / double(last - bwd_steps);
+      }
+      Out.resize(size_t(last) + 1);
+      Out.erase(Out.begin(), Out.begin() + first);
    }
 }
 
@@ -429,6 +463,148 @@ inline bool flow_cells(double OriginX, double OriginY, double CellWidth, double 
    Range.J1 = int64_t(std::floor(y1));
    return true;
 }
+
+//********************************************************************************************************************
+// Centreline geometry for the separation index.  Bounds can have zero width or height.
+
+inline bool flow_bounds_within(const TClipRectangle<double> &A, const TClipRectangle<double> &B, double Separation)
+{
+   return (A.left - B.right < Separation) and (B.left - A.right < Separation) and
+      (A.top - B.bottom < Separation) and (B.top - A.bottom < Separation);
+}
+
+struct flow_centreline {
+   flow_vec2 A, B;
+
+   TClipRectangle<double> bounds() const {
+      return { std::min(A.X, B.X), std::min(A.Y, B.Y), std::max(A.X, B.X), std::max(A.Y, B.Y) };
+   }
+
+   double side(flow_vec2 Point) const {
+      const double dx = B.X - A.X, dy = B.Y - A.Y;
+      const double length = std::hypot(dx, dy);
+      if (length <= 0.0) return 0.0;
+      return (dx / length) * (Point.Y - A.Y) - (dy / length) * (Point.X - A.X);
+   }
+
+   double distance(flow_vec2 Point) const {
+      const double dx = B.X - A.X, dy = B.Y - A.Y;
+      const double x = Point.X - A.X, y = Point.Y - A.Y;
+      const double length = std::hypot(dx, dy);
+      if (length <= 0.0) return std::hypot(x, y);
+      const double tx = dx / length, ty = dy / length;
+      const double along = (x * tx) + (y * ty);
+      if (along <= 0.0) return std::hypot(x, y);
+      if (along >= length) return std::hypot(Point.X - B.X, Point.Y - B.Y);
+      return std::abs((tx * y) - (ty * x));
+   }
+
+   bool within(const flow_centreline &Other, double Separation) const {
+      const auto opposite = [](double L, double R) {
+         return ((L < 0.0) and (R > 0.0)) or ((R < 0.0) and (L > 0.0));
+      };
+      // Interior crossings have zero distance even when all four endpoints are far apart.
+      return (opposite(side(Other.A), side(Other.B)) and opposite(Other.side(A), Other.side(B))) or
+         (distance(Other.A) < Separation) or (distance(Other.B) < Separation) or
+         (Other.distance(A) < Separation) or (Other.distance(B) < Separation);
+   }
+};
+
+//********************************************************************************************************************
+// Incremental bounding box hierarchy.  Insert into the branch that grows least and rotate to keep the tree
+// balanced.  Independent X and Y bounds let long, close parallel segments be pruned along their narrow axis.
+
+class flow_separation {
+   struct branch {
+      TClipRectangle<double> Bounds;
+      int Left, Right, Height;
+   };
+
+   // Non-negative indices address branches.  The leaf for segment i has index -1-i.
+   std::vector<branch> m_branches;
+   std::vector<flow_centreline> m_segments;
+   int m_root = -1;
+   const double m_distance;
+
+   TClipRectangle<double> bounds(int Index) const {
+      return (Index < 0) ? m_segments[-1 - Index].bounds() : m_branches[Index].Bounds;
+   }
+
+   int height(int Index) const {
+      return (Index < 0) ? 0 : m_branches[Index].Height;
+   }
+
+   double growth(int Index, const TClipRectangle<double> &Extra) const {
+      const auto box = bounds(Index);
+      return std::max(0.0, box.left - Extra.left) + std::max(0.0, Extra.right - box.right) +
+         std::max(0.0, box.top - Extra.top) + std::max(0.0, Extra.bottom - box.bottom);
+   }
+
+   void refit(int Root, int Left, int Right) {
+      auto box = bounds(Left);
+      box.expanding(bounds(Right));
+      m_branches[Root] = { box, Left, Right, 1 + std::max(height(Left), height(Right)) };
+   }
+
+   int insert(int Root, int Leaf, const TClipRectangle<double> &Box) {
+      if (Root < 0) {
+         const int parent = int(m_branches.size());
+         m_branches.emplace_back();
+         refit(parent, Root, Leaf);
+         return parent;
+      }
+
+      int left = m_branches[Root].Left, right = m_branches[Root].Right;
+      const double left_growth = growth(left, Box), right_growth = growth(right, Box);
+      if ((left_growth < right_growth) or ((left_growth IS right_growth) and (height(left) <= height(right)))) {
+         left = insert(left, Leaf, Box);
+      }
+      else right = insert(right, Leaf, Box);
+
+      if (height(left) < height(right)) std::swap(left, right);
+      if (height(left) > height(right) + 1) {
+         // Promote the taller branch and move one grandchild under the old root.  Move the shorter one to
+         // maintain balance, breaking ties by which grandchild fits better with the other branch.
+         int near = m_branches[left].Left, far = m_branches[left].Right;
+         if ((height(near) > height(far)) or ((height(near) IS height(far)) and
+             (growth(right, bounds(near)) > growth(right, bounds(far))))) std::swap(near, far);
+         refit(Root, near, right);
+         refit(left, far, Root);
+         return left;
+      }
+
+      refit(Root, left, right);
+      return Root;
+   }
+
+   bool blocks(int Index, const flow_centreline &Line, const TClipRectangle<double> &Box) const {
+      if (not flow_bounds_within(bounds(Index), Box, m_distance)) return false;
+      if (Index < 0) return Line.within(m_segments[-1 - Index], m_distance);
+      const auto &branch = m_branches[Index];
+      return blocks(branch.Left, Line, Box) or blocks(branch.Right, Line, Box);
+   }
+
+   public:
+   explicit flow_separation(double Separation) : m_distance(Separation) { }
+
+   bool allows(const flow_centreline &Line) const {
+      if ((not std::isfinite(Line.A.X)) or (not std::isfinite(Line.A.Y)) or
+          (not std::isfinite(Line.B.X)) or (not std::isfinite(Line.B.Y))) return false;
+      return m_segments.empty() or (not blocks(m_root, Line, Line.bounds()));
+   }
+
+   bool add(std::span<const flow_vertex> Vertices) {
+      if (Vertices.empty()) return true;
+      if (Vertices.size() - 1 > FLOW_MAX_SEGMENTS - m_segments.size()) return false;
+      for (size_t i = 1; i < Vertices.size(); i++) {
+         const flow_centreline line { { Vertices[i - 1].X, Vertices[i - 1].Y }, { Vertices[i].X, Vertices[i].Y } };
+         m_segments.push_back(line);
+         const int leaf = -int(m_segments.size());
+         m_root = (leaf IS -1) ? leaf : insert(m_root, leaf, line.bounds());
+      }
+      return true;
+   }
+};
 
 struct flow_seed_config {
    uint64_t SeedBase = 0;

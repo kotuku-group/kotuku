@@ -137,6 +137,7 @@ end
    assert(fx.steps is 24, 'Steps default')
    assert(fx.bidirectional is 1, 'Bidirectional defaults to TRUE')
    assert(fx.stepsJitter is 0.25, 'StepsJitter default')
+   assert(fx.minSeparation is 0, 'MinSeparation defaults to disabled')
    assert(fx.widthJitter is 0.2, 'WidthJitter default')
    assert(fx.taper is 1, 'Taper default')
    assert(fx.easing is GEZ_LINEAR, 'Easing defaults to LINEAR')
@@ -167,6 +168,8 @@ end
       { 'cellHeight', -1, ERR_OutOfRange }, { 'cellHeight', nan, ERR_InvalidValue },
       { 'stepLength', 0, ERR_OutOfRange }, { 'stepLength', -1, ERR_OutOfRange },
       { 'strandWidth', 0, ERR_OutOfRange }, { 'strandWidth', -0.5, ERR_OutOfRange },
+      { 'minSeparation', -1, ERR_OutOfRange }, { 'minSeparation', '-5%', ERR_OutOfRange },
+      { 'minSeparation', nan, ERR_InvalidValue }, { 'minSeparation', inf, ERR_InvalidValue },
       { 'octaves', 0, ERR_OutOfRange }, { 'octaves', 9, ERR_OutOfRange },
       { 'persistence', -0.1, ERR_OutOfRange }, { 'persistence', 1.1, ERR_OutOfRange },
       { 'lacunarity', 0.5, ERR_OutOfRange }, { 'lacunarity', 8.5, ERR_OutOfRange },
@@ -1127,7 +1130,7 @@ end
 end
 
 @Test function MappedAndStandardFieldClipInvariance()
-   local function draw(Page:num, Units:num, Mode:num, Combine:num, External:bool):table
+   local function draw(Page:num, Units:num, Mode:num, Combine:num, External:bool, Spacing:any):table
       local scene <close>, filter = makeScene({
          page=Page, primitiveUnits=Units, transform='skewX(16) scale(1.1 0.9)', gradient=true
       })
@@ -1135,7 +1138,7 @@ end
          mode=Mode, outputMode=FOM_IMAGE, combineMode=Combine, seed=19, cellWidth='13%', cellHeight='17%',
          strandWidth='1%', steps=14, stepsJitter=0.5, stepLength='2.2%', bidirectional=false,
          fieldMode=External ? FLD_INPUT_ANGLE : FLD_PERLIN_ANGLE, fieldType=External ? VSF_GRAPHIC : VSF_NONE,
-         fieldChannel=MCH_RED
+         fieldChannel=MCH_RED, minSeparation=Spacing ?? 0
       })
       if not External then
          check fx.acSetKey('Density', 'SourceGraphic 1.7 0.5 red')
@@ -1164,6 +1167,83 @@ end
             end
          end
       end
+      for _, external in { false, true } do
+         local full = draw(SIZE, units, FLM_STREAMLINES, FLC_MAX, external, '600%')
+         local clipped = draw(33, units, FLM_STREAMLINES, FLC_MAX, external, '600%')
+         for y in {0 to 33} do
+            for x in {0 to 33} do
+               assert(at(clipped, x, y) is at(full, x, y),
+                  f'Separated strands differ with units {units}, external {external} at ({x},{y})')
+            end
+         end
+         assert(not isBlue(clipped, 20, 20), 'The clipped separated effect must draw')
+      end
+   end
+end
+
+@Test function GlobalStreamlineSeparation()
+   local function draw(Page:num, Spacing:any, Mode:num, Width:any):table
+      local scene <close>, filter = makeScene({ page=Page })
+      filter.new('FlowFX', ridgeFields({
+         mode=Mode, originX=0.5, originY=0.5, cellHeight=6, density=2, strandWidth=Width ?? 2, peakHeight=0.4,
+         combineMode=FLC_ADD, minSeparation=Spacing
+      }))
+      return render(scene)
+   end
+
+   local unspaced = draw(SIZE, 0, FLM_STREAMLINES)
+   local spaced = draw(SIZE, 9.5, FLM_STREAMLINES)
+   local scaled = draw(SIZE, '475%', FLM_STREAMLINES, '3.125%')
+   local clipped = draw(33, 9.5, FLM_STREAMLINES)
+   local lic = draw(SIZE, 0, FLM_LIC)
+   local lic_spaced = draw(SIZE, 10, FLM_LIC)
+   local strands, reduced = 0, 0
+
+   for y in {0 to SIZE} do
+      for x in {0 to SIZE} do
+         assert(not isBlue(spaced, x, y), 'Separated streamlines must draw')
+         local height = rgba(spaced, x, y)
+         if height > 0 then strands++ end
+         if height < rgba(unspaced, x, y) then reduced++ end
+         assert(height <= 102, 'Separated strands must contribute at most one ridge per pixel')
+         assert(at(spaced, x, y) is at(scaled, x, y), 'Percentage spacing must use the resolved strand width')
+         assert(at(lic, x, y) is at(lic_spaced, x, y), 'MinSeparation must have no effect in LIC mode')
+         if (x < 33) and (y < 33) then
+            assert(at(clipped, x, y) is at(spaced, x, y), f'Separated redraw differs at ({x},{y})')
+         end
+      end
+   end
+
+   assert(strands > 0, 'Separated streamlines must retain visible strands')
+   assert(reduced > 0, 'Separation must remove some of the original overlaps')
+end
+
+@Test function ZeroHeightDoesNotBlockSeparatedRidges()
+   local function draw(MapField:str, Combine:num):table
+      local scene <close>, filter = makeScene()
+      local black = filter.new('FloodFX', { colour='0,0,0,1' })
+      local white = filter.new('FloodFX', { colour='1,1,1,1', y=30, height=6 })
+      local mask = filter.new('CompositeFX', { input=white, mix=black, operator=OP_OVER })
+      local fx = filter.new('FlowFX', ridgeFields({
+         stacking=FLS_FLOW, cellHeight=6, originY=0.5, stepLength=4, minSeparation=40, combineMode=Combine,
+         peakHeight=MapField is 'PeakHeight' ? 0 : 1, density=MapField is 'Density' ? 0 : 1
+      }))
+      check fx.acSetKey(MapField, f'#{mask.id} 0 1 red')
+      return render(scene)
+   end
+
+   for _, combine in { FLC_MAX, FLC_ADD } do
+      local height = draw('PeakHeight', combine)
+      local density = draw('Density', combine)
+      local visible = 0
+      for y in {0 to SIZE} do
+         for x in {0 to SIZE} do
+            assert(not isBlue(height, x, y), 'Separated height effect must draw')
+            assert(at(height, x, y) is at(density, x, y), f'A zero-height strand blocked a ridge at ({x},{y})')
+            if rgba(height, x, y) > 0 then visible++ end
+         end
+      end
+      assert(visible > 0, 'The unmasked ridges must remain visible')
    end
 end
 

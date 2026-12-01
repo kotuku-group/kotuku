@@ -25,11 +25,11 @@ stacking="flow" draws blades rooted lower down in front, so that each blade hide
       </xvg:feFractalNoise>
 
       <xvg:feFlow seed="21" angle="-90" fieldStrength="0.12" wavelengthX="30%" wavelengthY="300%" cellWidth="1%"
-        cellHeight="2%" density="2.5" steps="14" stepLength="0.7%" stepsJitter="0.4" strandWidth="1%"
+        cellHeight="2%" density="2.5" steps="14" stepLength="0.7%" stepsJitter="0.4" strandWidth=".5%"
         widthJitter="0.35" taper="0" easing="cubicIn" bidirectional="false" profile="flat" combineMode="over"
-        stacking="flow" content="colour" xvg:outputMode="image" result="blades">
+        stacking="flow" content="colour" outputMode="image" result="blades">
         <xvg:param target="angle" in="lean" min="-125" max="-55" channel="red"/>
-        <stop offset="0" stop-color="#1d3311"/>
+        <stop offset="0" stop-color="#335e1c"/>
         <stop offset="0.15" stop-color="#2f5a1c"/>
         <stop offset="0.3" stop-color="#4f7d24"/>
         <stop offset="0.45" stop-color="#3a6b2a"/>
@@ -39,7 +39,7 @@ stacking="flow" draws blades rooted lower down in front, so that each blade hide
         <stop offset="1" stop-color="#5e8c2e"/>
       </xvg:feFlow>
 
-      <feFlood flood-color="#1d3311" result="soil"/>
+      <feFlood flood-color="#2a4b18" result="soil"/>
       <feComposite in="blades" in2="soil" operator="over"/>
     </filter>
   </defs>

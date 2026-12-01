@@ -22,7 +22,7 @@ Fine tails blend towards the average tone, so the stops span a wide range from d
 
       <xvg:feFlow seed="9" angle="80" fieldStrength="0.3" wavelengthX="90%" wavelengthY="50%" cellWidth="3%"
         cellHeight="3%" density="10" steps="28" stepLength="2.2%" strandWidth=".5%" combineMode="over"
-        stacking="flow" taper="0" bidirectional="true" easing="cubicOut" content="colour" xvg:outputMode="image"
+        stacking="flow" taper="0" bidirectional="true" easing="cubicOut" content="colour" outputMode="image"
         result="strands">
         <stop offset="0" stop-color="#2a170a"/>
         <stop offset="0.35" stop-color="#7a4b22"/>

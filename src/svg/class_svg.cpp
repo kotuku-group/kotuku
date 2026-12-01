@@ -670,8 +670,10 @@ The unprefixed `outputMode` is also accepted.  Sets @FlowFX.OutputMode.</li>
 <li>`wavelengthX`, `wavelengthY`, `originX`, `originY`, `cellWidth` and `cellHeight`: lengths that set the
 corresponding @FlowFX fields.  Percentages in X lengths refer to the width of the filter region and percentages in Y
 lengths to its height.</li>
-<li>`stepLength` and `strandWidth`: lengths that set @FlowFX.StepLength and @FlowFX.StrandWidth.  Percentages refer
-to the normalised diagonal of the filter region.</li>
+<li>`stepLength` and `strandWidth` set @FlowFX.StepLength and @FlowFX.StrandWidth.  Their percentages refer to the
+normalised diagonal of the filter region.</li>
+<li>`minSeparation` sets @FlowFX.MinSeparation.  A percentage is relative to the resolved nominal `strandWidth`.
+A positive value limits how close streamline centre lines can get and requires the full filter region.</li>
 <li>`seed`: a 64-bit integer.  Sets @FlowFX.Seed.</li>
 <li>`octaves`, `steps`, `periodX` and `periodY`: integers that set @FlowFX.Octaves, @FlowFX.Steps, @FlowFX.PeriodX
 and @FlowFX.PeriodY.</li>

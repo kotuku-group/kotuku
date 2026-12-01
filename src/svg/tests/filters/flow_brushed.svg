@@ -1,14 +1,10 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- FlowFX through xvg:feFlow.
-
-Brushed metal sheen from mode="lic".
-
-The tile is a 220 x 220 filter region in its own user space. -->
+<!-- Brushed metal sheen from mode="lic" -->
 
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" width="260" height="260"
   viewBox="0 0 260 260">
   <defs>
-    <filter id="brushed" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220">
+    <filter id="brushed" filterUnits="userSpaceOnUse" x="0" y="0" width="260" height="260">
       <xvg:feFlow seed="5" mode="lic" angle="-20" fieldStrength="0.15" wavelengthX="100%" wavelengthY="100%"
         steps="40" stepLength="0.5%" strandWidth="0.35%" result="height"/>
 
@@ -21,7 +17,5 @@ The tile is a 220 x 220 filter region in its own user space. -->
     </filter>
   </defs>
 
-  <rect width="100%" height="100%" fill="#808080"/>
-
-  <g transform="translate(20 20)"><rect width="220" height="220" filter="url(#brushed)"/></g>
+  <rect width="260" height="260" filter="url(#brushed)"/>
 </svg>
