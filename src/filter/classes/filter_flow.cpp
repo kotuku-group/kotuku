@@ -1,0 +1,1991 @@
+/*********************************************************************************************************************
+
+-CLASS-
+FlowFX: Synthesises directional height maps and fibre fields along a 2D vector or angle field.
+
+FlowFX is a generator effect that renders a 2D direction field in one of two #Mode settings.  `STREAMLINES` traces
+curves from a deterministic seeding lattice and splats analytical cross-section height profiles, which suits flowing
+hair locks, combed fur, felt, wool and coarse fibres.  `LIC` (line integral convolution) smears a fine seeded grain
+along the field at every pixel, which suits brushed metal, silk sheen, velvet and dense undercoat where individual
+strands approach the pixel scale.
+
+The direction field is built in (#FieldMode `CURL` or `PERLIN_ANGLE`), or read from an earlier result or standard
+source through #FieldFilter or #FieldType.  `INPUT_VECTOR` reads a `VECTOR_F32` direction, or the red and green
+channels of an `RGBA8` image decoded as `(2R - 1, 2G - 1)`.  `INPUT_ANGLE` reads a `SCALAR_F32` value, or the
+#FieldChannel of an image, as an angle in turns: `[0, 1)` covers `[0, 360)` degrees clockwise from `+X`.  Directions
+are in primitive coordinates.  #FieldStrength blends the field with the base direction given by #Angle.
+
+By default FlowFX outputs a `SCALAR_F32` height field (`OutputMode = HEIGHT`) so results feed directly into
+@LightingFX, @GradientMapFX, @DisplacementFX and @CompositeFX without 8-bit quantisation.  Setting #OutputMode to
+`IMAGE` renders an opaque greyscale `RGBA8` preview.  #Content selects what is rendered: the `HEIGHT` map, a
+per-strand `ID` in `[0, 1)` for colour variation, the accumulated strand `COVERAGE` in `[0, 1]`, the unit tangent
+`DIRECTION` as a `VECTOR_F32` surface (which requires `OutputMode = VECTOR`), or anti-aliased `COLOUR` strands drawn
+through the #ColourMap or #Stops ramp.  `LIC` mode supports `HEIGHT` and `DIRECTION` only.
+
+Lengths are in primitive units.  Percentages in #CellWidth, #WavelengthX and #OriginX refer to the width of the
+filter region, percentages in #CellHeight, #WavelengthY and #OriginY refer to its height, and percentages in
+#StepLength and #StrandWidth refer to the normalised diagonal of the filter region (`sqrt((width^2 + height^2) / 2)`).
+#OriginX and #OriginY are measured from the top-left corner of the filter region.  In `LIC` mode #StrandWidth is the
+grain scale and #Steps is the number of steps traced in each direction.
+
+#PeriodX and #PeriodY repeat the output after a whole number of cells.  The built-in field must then repeat too:
+`PeriodX * CellWidth` must be a whole multiple of #WavelengthX (likewise for Y), and #Lacunarity must be an integer if
+#Octaves is greater than 1.  In `LIC` mode the grain is rounded to a whole number of grain cells per period.
+
+#Density, #StrandWidth, #Angle, #FieldStrength and #PeakHeight can also vary across the area through parameter maps
+configured with @FilterEffect.SetKey(), for example `fx.acSetKey('Angle', 'noise -45 45')`.  In `STREAMLINES` mode
+each map is sampled once at a strand's seed, before the strand's random variation is applied, so a strand is never
+cut by a change in the map.  `LIC` mode samples the maps at each output pixel.  Percentages in a mapped
+#StrandWidth refer to the normalised diagonal of the filter region.
+
+All seeding and integration decisions depend only on #Seed and cell coordinates, so clipped, partial and full redraws
+produce identical pixels.  Streamline cost grows with the number of strands and their steps, so prefer `LIC` mode
+once strand spacing approaches the pixel scale.
+
+In SVG, the effect is declared with the `xvg:feFlow` element and its parameter maps with `xvg:param` children.  See
+#XMLDef and the @SVG class for the attributes.
+
+-END-
+
+*********************************************************************************************************************/
+
+#include "flow_field.h"
+#include "../filter_colour_ramp.h"
+#include <numeric>
+
+enum flow_param : uint16_t {
+   FLOW_PARAM_DENSITY,
+   FLOW_PARAM_STRAND_WIDTH,
+   FLOW_PARAM_ANGLE,
+   FLOW_PARAM_FIELD_STRENGTH,
+   FLOW_PARAM_PEAK_HEIGHT
+};
+
+static constexpr std::array glFlowParams {
+   filter_param_desc { "Density", "density", FLOW_PARAM_DENSITY,
+      filter_param_kind::DOUBLE, filter_param_cadence::POINT, 0.0, FLOW_MAX_DENSITY, FEM::CLAMP },
+   filter_param_desc { "StrandWidth", "strandWidth", FLOW_PARAM_STRAND_WIDTH, filter_param_kind::UNIT,
+      filter_param_cadence::POINT, std::numeric_limits<double>::denorm_min(),
+      std::numeric_limits<double>::infinity(), FEM::CLAMP },
+   filter_param_desc { "Angle", "angle", FLOW_PARAM_ANGLE, filter_param_kind::DOUBLE, filter_param_cadence::POINT,
+      -std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity(), FEM::CLAMP },
+   filter_param_desc { "FieldStrength", "fieldStrength", FLOW_PARAM_FIELD_STRENGTH,
+      filter_param_kind::DOUBLE, filter_param_cadence::POINT, 0.0, 1.0, FEM::CLAMP },
+   filter_param_desc { "PeakHeight", "peakHeight", FLOW_PARAM_PEAK_HEIGHT, filter_param_kind::DOUBLE,
+      filter_param_cadence::POINT, 0.0, std::numeric_limits<double>::infinity(), FEM::CLAMP }
+};
+
+class extFlowFX : public extFilterEffect {
+   public:
+   static constexpr CLASSID CLASS_ID = CLASSID::FLOWFX;
+   static constexpr CSTRING CLASS_NAME = "FlowFX";
+   using create = kt::Create<extFlowFX>;
+
+   // Exported fields are declared first, in the order of the field table, so that their concrete offsets match it.
+   // Eight-byte aligned fields precede four-byte aligned fields to avoid padding between them.
+   std::string ColourMap;
+   kt::vector<GradientStop> Stops;
+   int64_t Seed = 0;
+   Unit WavelengthX = Unit(0.25, FD_SCALED);
+   Unit WavelengthY = Unit(0.25, FD_SCALED);
+   Unit OriginX = Unit(0.0, FD_SCALED);
+   Unit OriginY = Unit(0.0, FD_SCALED);
+   Unit CellWidth = Unit(0.04, FD_SCALED);
+   Unit CellHeight = Unit(0.04, FD_SCALED);
+   Unit StepLength = Unit(0.01, FD_SCALED);
+   Unit StrandWidth = Unit(0.008, FD_SCALED);
+   double Persistence = 0.5;
+   double Lacunarity = 2.0;
+   double Angle = 0.0;
+   double FieldStrength = 1.0;
+   double Density = 1.0;
+   double Jitter = 1.0;
+   double StepsJitter = 0.25;
+   double WidthJitter = 0.2;
+   double Taper = 1.0;
+   double PeakHeight = 1.0;
+   double HeightJitter = 0.15;
+   FLM Mode = FLM::STREAMLINES;
+   FLD FieldMode = FLD::CURL;
+   MCH FieldChannel = MCH::LUMINANCE;
+   FLP Profile = FLP::CYLINDER;
+   FLC CombineMode = FLC::MAX;
+   FLK Content = FLK::HEIGHT;
+   FOM OutputMode = FOM::HEIGHT;
+   GEZ Easing = GEZ::LINEAR;
+   FLS Stacking = FLS::RANDOM;
+   int Octaves = 2;
+   int Steps = 24;
+   int Bidirectional = TRUE;
+   int PeriodX = 0;
+   int PeriodY = 0;
+
+   std::array<filter_named_input, 1> MapInputs = {{
+      { "Field", { .Kind = filter_input_kind::VECTOR_MAP, .ContributesRegion = false, .Optional = true,
+         .XChannel = filter_map_channel::RED, .YChannel = filter_map_channel::GREEN,
+         .Interpolation = filter_interpolation::BILINEAR, .Edge = FEM::CLAMP, .WholeProducer = true } }
+   }};
+   filter_named_input &FieldInput = MapInputs[0];
+
+   static bool slot_active(const extFilterEffect *Effect, size_t Slot) {
+      if (Slot != 0) return false;
+      const auto flow = (const extFlowFX *)Effect;
+      return (flow->FieldMode IS FLD::INPUT_VECTOR) or (flow->FieldMode IS FLD::INPUT_ANGLE);
+   }
+
+   filter_effect_extension Extension = {
+      std::span(MapInputs), filter_surface_format::SCALAR_F32, slot_active, glFlowParams
+   };
+
+   std::unique_ptr<GradientColours> Colours; // Sampled ramp of ColourMap or Stops for COLOUR content
+
+   extFlowFX(objMetaClass *ClassPtr, OBJECTID ObjectID) noexcept : extFilterEffect(ClassPtr, ObjectID) {
+      SourceType = VSF::NONE;
+      FilterExtension = &Extension;
+   }
+};
+
+//********************************************************************************************************************
+
+static double flow_trace_reach(const extFlowFX &Effect, double StepLength)
+{
+   if (Effect.Mode IS FLM::LIC) {
+      // Fractional grain taps can require the midpoint of the step after the last whole tap.
+      return (Effect.Content IS FLK::DIRECTION) ? 0.0 : (double(Effect.Steps) + 0.5) * StepLength;
+   }
+   const double steps = std::min(double(FLOW_MAX_STEPS),
+      std::ceil(double(Effect.Steps) * (1.0 + Effect.StepsJitter)));
+   return (Effect.Bidirectional ? std::ceil(steps * 0.5) : steps) * StepLength;
+}
+
+static double flow_device_scale(const agg::trans_affine &Transform)
+{
+   const double sx = std::hypot(Transform.sx, Transform.shy);
+   const double sy = std::hypot(Transform.shx, Transform.sy);
+   return (sx IS sy) ? sx : filter_render_context::normalised_diagonal(sx, sy);
+}
+
+//********************************************************************************************************************
+
+static void update_flow_format(extFlowFX *Self)
+{
+   if ((Self->Content IS FLK::DIRECTION) or (Self->OutputMode IS FOM::VECTOR)) {
+      Self->Extension.Format = filter_surface_format::VECTOR_F32;
+   }
+   else if (Self->OutputMode IS FOM::IMAGE) Self->Extension.Format = filter_surface_format::RGBA8;
+   else Self->Extension.Format = filter_surface_format::SCALAR_F32;
+}
+
+// Vectors are interpolated bilinearly by the map view.  Angles are read at the nearest pixel centres and
+// interpolated as unit vectors by flow_direction_field, which avoids a false sweep across the 0/360 degree wrap.
+
+static void update_flow_field_contract(extFlowFX *Self)
+{
+   auto &contract = Self->FieldInput.Contract;
+   contract.Edge = FEM::CLAMP;
+   if (Self->FieldMode IS FLD::INPUT_ANGLE) {
+      contract.Kind = filter_input_kind::SCALAR_MAP;
+      contract.XChannel = map_channel(Self->FieldChannel);
+      contract.Interpolation = filter_interpolation::NEAREST;
+   }
+   else {
+      contract.Kind = filter_input_kind::VECTOR_MAP;
+      contract.XChannel = filter_map_channel::RED;
+      contract.YChannel = filter_map_channel::GREEN;
+      contract.Interpolation = filter_interpolation::BILINEAR;
+   }
+}
+
+//********************************************************************************************************************
+// Unit flow direction at a point in primitive coordinates, from the built-in noise field or an external map.  The
+// external map is sampled at the scene pixel that the point projects to.  Vectors and angles are expressed in
+// primitive coordinates (angles clockwise from +X), and are blended with the base direction by the field strength.
+
+struct flow_direction_field {
+   const flow_field_sampler *Builtin = nullptr; // Built-in CURL or PERLIN_ANGLE field
+   const filter_map_view *Map = nullptr;        // External INPUT_VECTOR or INPUT_ANGLE field
+   agg::trans_affine ToScene;                   // Primitive coordinates to scene pixels
+   bool Angle = false;                          // The map holds angles in [0, 1) rather than vectors
+   bool Encoded = false;                        // RGBA8 vector channels store (v + 1) / 2
+
+   flow_vec2 operator()(double X, double Y, double AngleRad, double FieldStrength) const {
+      if (Builtin) return Builtin->eval_direction(X, Y, AngleRad, FieldStrength);
+
+      const flow_vec2 u0 = { std::cos(AngleRad), std::sin(AngleRad) };
+      if (FieldStrength <= 0.0) return u0;
+
+      double sx = X, sy = Y;
+      ToScene.transform(&sx, &sy);
+      if (Angle) return flow_blend_direction(u0, sample_angle(sx, sy), FieldStrength);
+
+      const auto value = Map->sample(sx, sy);
+      double vx = value[0], vy = value[1];
+      if (Encoded) {
+         vx = (2.0 * vx) - 1.0;
+         vy = (2.0 * vy) - 1.0;
+      }
+      return flow_blend_direction(u0, { vx, vy }, FieldStrength, flow_vector_weight({ vx, vy }));
+   }
+
+   // Bilinear blend of the unit vectors of the four angle samples around scene point (SX, SY).
+
+   flow_vec2 sample_angle(double SX, double SY) const {
+      const double x = SX - 0.5, y = SY - 0.5;
+      if ((not (std::abs(x) < FLOW_LATTICE_LIMIT)) or (not (std::abs(y) < FLOW_LATTICE_LIMIT))) return { };
+      const double fx = std::floor(x), fy = std::floor(y);
+      const double tx = x - fx, ty = y - fy;
+
+      flow_vec2 sum;
+      for (int j = 0; j < 2; j++) {
+         for (int i = 0; i < 2; i++) {
+            const double weight = (i ? tx : (1.0 - tx)) * (j ? ty : (1.0 - ty));
+            if (weight <= 0.0) continue;
+            const double turns = Map->sample(fx + double(i) + 0.5, fy + double(j) + 0.5)[0];
+            if (not std::isfinite(turns)) continue;
+            const double theta = turns * FLOW_TWO_PI;
+            sum.X += weight * std::cos(theta);
+            sum.Y += weight * std::sin(theta);
+         }
+      }
+      return sum;
+   }
+};
+
+//********************************************************************************************************************
+// A projected streamline segment in local device coordinates, ready for banded capsule splatting.  (TX, TY) is the
+// unit tangent of the segment in primitive coordinates.  TA and TB are the seed-relative taper positions of its ends,
+// and TMin is the strand's backward tip: -1 for a bidirectional trace and 0 for a forward-only trace.
+
+struct flow_segment {
+   float AX, AY;
+   float BX, BY;
+   float TA, TB, TMin;
+   float Radius;
+   float Peak;
+   float TX, TY;
+   float ID;
+   uint32_t StrandIndex;
+   int Left, Top, Right, Bottom;
+};
+
+//********************************************************************************************************************
+// Writes results to the target: zero outside the primitive subregion for numerical surfaces, and transparent black
+// outside it for RGBA8 (which is opaque greyscale inside).
+
+struct flow_writer {
+   extFlowFX *Effect;
+   bool Numeric;
+   float *Data = nullptr;
+   std::ptrdiff_t RowFloats = 0;
+   uint8_t R = 0, G = 0, B = 0, A = 0;
+   bool LinearRGB = false;
+
+   flow_writer(extFlowFX *Self, bool IsNumeric, float *Floats, const filter_surface_view &Layout, bool Linear) :
+      Effect(Self), Numeric(IsNumeric), Data(Floats), LinearRGB(Linear) {
+      if (Numeric) RowFloats = Layout.Stride / std::ptrdiff_t(sizeof(float));
+      else {
+         const auto &fmt = *Self->Target->ColourFormat;
+         R = fmt.RedPos >> 3;
+         G = fmt.GreenPos >> 3;
+         B = fmt.BluePos >> 3;
+         A = fmt.AlphaPos >> 3;
+      }
+   }
+
+   void scalar(int X, int Y, bool Inside, float Value) const {
+      if (Numeric) {
+         Data[(std::ptrdiff_t(Y) * RowFloats) + X] = Inside ? Value : 0.0f;
+         return;
+      }
+
+      uint8_t *pixel = Effect->Target->Data + (std::ptrdiff_t(Y) * Effect->Target->LineWidth) +
+         (std::ptrdiff_t(X) * 4);
+      if (not Inside) {
+         pixel[R] = pixel[G] = pixel[B] = pixel[A] = 0;
+         return;
+      }
+      const double clamped = std::clamp(double(Value), 0.0, 1.0);
+      const uint8_t g = LinearRGB ? glLinearRGB.invert16(uint16_t(std::lround(clamped * 65535.0))) :
+         uint8_t(std::lround(clamped * 255.0));
+      pixel[R] = g;
+      pixel[G] = g;
+      pixel[B] = g;
+      pixel[A] = 255;
+   }
+
+   // Writes a premultiplied colour (PR, PG, PB, PA) as a straight-alpha pixel.
+
+   void colour(int X, int Y, bool Inside, float PR, float PG, float PB, float PA) const {
+      uint8_t *pixel = Effect->Target->Data + (std::ptrdiff_t(Y) * Effect->Target->LineWidth) +
+         (std::ptrdiff_t(X) * 4);
+      const auto alpha = Inside ? uint8_t(std::lround(std::clamp(PA * 255.0f, 0.0f, 255.0f))) : uint8_t(0);
+      if (not alpha) {
+         pixel[R] = pixel[G] = pixel[B] = pixel[A] = 0;
+         return;
+      }
+      const float inv = 255.0f / PA;
+      pixel[R] = uint8_t(std::lround(std::clamp(PR * inv, 0.0f, 255.0f)));
+      pixel[G] = uint8_t(std::lround(std::clamp(PG * inv, 0.0f, 255.0f)));
+      pixel[B] = uint8_t(std::lround(std::clamp(PB * inv, 0.0f, 255.0f)));
+      pixel[A] = alpha;
+   }
+
+   void vector(int X, int Y, bool Inside, float VX, float VY) const {
+      float *out = Data + (std::ptrdiff_t(Y) * RowFloats) + (std::ptrdiff_t(X) * 2);
+      out[0] = Inside ? VX : 0.0f;
+      out[1] = Inside ? VY : 0.0f;
+   }
+};
+
+//********************************************************************************************************************
+// Evaluates one capsule segment at local pixel centre (QX, QY).  Returns false if outside the anti-aliased edge.
+
+static inline bool flow_eval_capsule(const flow_segment &Seg, float QX, float QY, double Taper, GEZ Easing,
+   FLP Profile, float &OutHeight, float &OutAlpha)
+{
+   const float dx = Seg.BX - Seg.AX;
+   const float dy = Seg.BY - Seg.AY;
+   const float len2 = (dx * dx) + (dy * dy);
+   float projection = 0.0f;
+   if (len2 > 1e-12f) projection = (((QX - Seg.AX) * dx) + ((QY - Seg.AY) * dy)) / len2;
+   const float u = std::clamp(projection, 0.0f, 1.0f);
+
+   const float cx = Seg.AX + (u * dx);
+   const float cy = Seg.AY + (u * dy);
+   const float d = std::hypot(QX - cx, QY - cy);
+
+   // Width and height scale together along the strand.  The seed-relative position comes from the unclamped
+   // projection, so that a cap reaching past an interior joint or the seed takes the width of the strand beyond it
+   // rather than the width at the joint.  Clamping to [TMin, 1] keeps full caps at the tips.  A strand narrower than a
+   // pixel is drawn at a radius of 0.5 with its coverage reduced in proportion, so that a taper to zero ends in a fine
+   // point.
+
+   const double t = std::clamp(double(Seg.TA) + (double(projection) * double(Seg.TB - Seg.TA)), double(Seg.TMin),
+      1.0);
+   const double tau = flow_taper(t, Taper, Easing);
+   const double radius = double(Seg.Radius) * tau;
+   if (radius <= 0.0) return false;
+   const double r = std::max(0.5, radius);
+   const double alpha = std::clamp((r + 0.5) - double(d), 0.0, 1.0) * (radius / r);
+   if (alpha <= 0.0) return false;
+
+   const double q = double(d) / r;
+   const double h = flow_profile_height(Profile, q) * double(Seg.Peak) * tau;
+   OutHeight = float(h);
+   OutAlpha = float(alpha);
+   return true;
+}
+
+//********************************************************************************************************************
+// Runs Work(Y0, Y1) over row ranges of the target, in parallel when worthwhile.
+
+template <class Fn> static void flow_parallel_rows(int Height, Fn &&Work)
+{
+   constexpr int ROWS = 16;
+   const int chunks = (Height + ROWS - 1) / ROWS;
+   const int threads = std::clamp(int(std::thread::hardware_concurrency()), 1, std::max(1, chunks));
+   if (threads <= 1) {
+      Work(0, Height);
+      return;
+   }
+
+   BS::thread_pool pool(threads);
+   for (int c = 0; c < chunks; c++) {
+      pool.detach_task([&, c]() { Work(c * ROWS, std::min(Height, (c + 1) * ROWS)); });
+   }
+   pool.wait();
+}
+
+/*********************************************************************************************************************
+-ACTION-
+Draw: Render the effect to the target bitmap.
+
+Draw fails with `ERR::FieldNotSet` if an `INPUT_VECTOR` or `INPUT_ANGLE` #FieldMode has no field, with
+`ERR::InvalidValue` if #Content and #OutputMode disagree or a periodic built-in field cannot repeat, and with
+`ERR::NoSupport` for `ID` or `COVERAGE` content in `LIC` mode.  It fails with `ERR::OutOfRange` rather than dropping
+strands if more than 500,000 cells, 100,000 strands or 2,000,000 segments would be processed.
+-END-
+*********************************************************************************************************************/
+
+static ERR FLOWFX_Draw(extFlowFX *Self, struct acDraw *Args)
+{
+   kt::Log log(__FUNCTION__);
+
+   if ((not Self->Filter) or (not Self->Filter->Render)) return ERR::InvalidState;
+   const auto &render = *Self->Filter->Render;
+   const auto step = render.ActiveStep;
+   if (not step) return ERR::InvalidState;
+
+   // Validate Content / OutputMode compatibility.
+
+   if ((Self->Content IS FLK::DIRECTION) != (Self->OutputMode IS FOM::VECTOR)) {
+      return log.warning(ERR::InvalidValue);
+   }
+
+   const bool lic = Self->Mode IS FLM::LIC;
+   if (lic and ((Self->Content IS FLK::ID) or (Self->Content IS FLK::COVERAGE) or (Self->Content IS FLK::COLOUR))) {
+      log.warning("#%d: LIC mode supports HEIGHT and DIRECTION content only.", Self->UID);
+      return ERR::NoSupport;
+   }
+
+   if (Self->Content IS FLK::COLOUR) {
+      if (Self->OutputMode != FOM::IMAGE) {
+         log.warning("#%d: COLOUR content requires OutputMode IMAGE.", Self->UID);
+         return ERR::InvalidValue;
+      }
+      if (Self->CombineMode != FLC::OVER) {
+         log.warning("#%d: COLOUR content requires CombineMode OVER.", Self->UID);
+         return ERR::InvalidValue;
+      }
+   }
+
+   // An external field must be bound when FieldMode is INPUT_VECTOR or INPUT_ANGLE.
+
+   const bool external = (Self->FieldMode IS FLD::INPUT_VECTOR) or (Self->FieldMode IS FLD::INPUT_ANGLE);
+   filter_map_view field_map;
+   if (external) {
+      const auto input = planned_named_input(Self, Self->FieldInput.Name);
+      if ((not input) or (input->Source IS VSF::NONE)) {
+         log.warning("#%d: FieldMode %s requires FieldFilter or FieldType.", Self->UID,
+            (Self->FieldMode IS FLD::INPUT_ANGLE) ? "INPUT_ANGLE" : "INPUT_VECTOR");
+         return ERR::FieldNotSet;
+      }
+      if (auto error = get_filter_map(Self, Self->FieldInput.Name, field_map); error != ERR::Okay) return error;
+      if (not field_map.Source.Data) return ERR::InvalidState;
+   }
+
+   const bool numeric = Self->OutputMode != FOM::IMAGE;
+   filter_surface_view layout;
+   float *floats = nullptr;
+   if (numeric) {
+      if (auto error = get_numeric_target(Self, layout, floats); error != ERR::Okay) return error;
+   }
+   else if ((not Self->Target) or (Self->Target->BytesPerPixel != 4)) return ERR::InvalidState;
+
+   const auto clip = render.scratch_clip();
+   const int width = clip.right;
+   const int height = clip.bottom;
+   if ((width <= 0) or (height <= 0)) return ERR::Okay;
+
+   const bool direction = Self->Content IS FLK::DIRECTION;
+   const flow_writer writer(Self, numeric, floats, layout, effect_colour_space(Self) IS VCS::LINEAR_RGB);
+
+   // Express the primitive subregion, filter region and transforms in primitiveUnits.
+
+   double origin_x = 0.0, origin_y = 0.0, unit_width = 1.0, unit_height = 1.0;
+   if (render.PrimitiveUnits IS VUNIT::BOUNDING_BOX) {
+      const auto &bounds = render.ClientBounds;
+      origin_x = bounds.left;
+      origin_y = bounds.top;
+      unit_width = bounds.width();
+      unit_height = bounds.height();
+      if ((unit_width <= 0.0) or (unit_height <= 0.0)) return ERR::Okay;
+   }
+
+   auto to_primitive_rect = [&](const TClipRectangle<double> &Area) -> TClipRectangle<double> {
+      return { (Area.left - origin_x) / unit_width, (Area.top - origin_y) / unit_height,
+         (Area.right - origin_x) / unit_width, (Area.bottom - origin_y) / unit_height };
+   };
+   const auto region = to_primitive_rect(step->Subregion);
+   const auto domain = to_primitive_rect(render.FilterRegion);
+
+   agg::trans_affine to_scene;
+   to_scene.scale(unit_width, unit_height);
+   to_scene.translate(origin_x, origin_y);
+   to_scene *= render.ToScene;
+
+   auto to_local = to_scene;
+   to_local.translate(-double(render.VectorClip.left), -double(render.VectorClip.top));
+   agg::trans_affine to_primitive = to_local;
+   if ((not finite_region(region)) or (not finite_region(domain)) or
+       (not finite_transform(to_local)) or (not invert_filter_transform(to_primitive))) {
+      return ERR::InvalidValue;
+   }
+
+   auto inside_region = [&](int X, int Y) {
+      double px, py;
+      map_filter_pixel_centre(to_primitive, X, Y, px, py);
+      return (px >= region.left) and (px < region.right) and (py >= region.top) and (py < region.bottom);
+   };
+
+   // Clears the target to zero inside the subregion (opaque black for RGBA8, or transparent for COLOUR content).
+
+   auto clear_target = [&]() {
+      for (int y = 0; y < height; y++) {
+         for (int x = 0; x < width; x++) {
+            const bool inside = inside_region(x, y);
+            if (direction) writer.vector(x, y, inside, 0.0f, 0.0f);
+            else if (Self->Content IS FLK::COLOUR) writer.colour(x, y, inside, 0.0f, 0.0f, 0.0f, 0.0f);
+            else writer.scalar(x, y, inside, 0.0f);
+         }
+      }
+      return ERR::Okay;
+   };
+
+   const double domain_w = domain.width();
+   const double domain_h = domain.height();
+   const double domain_diag = filter_render_context::normalised_diagonal(domain_w, domain_h);
+
+   const double cell_w = filter_length(Self->CellWidth, domain_w, Self->CellWidth.Value);
+   const double cell_h = filter_length(Self->CellHeight, domain_h, Self->CellHeight.Value);
+   const double wave_x = filter_length(Self->WavelengthX, domain_w, Self->WavelengthX.Value);
+   const double wave_y = filter_length(Self->WavelengthY, domain_h, Self->WavelengthY.Value);
+   const double orig_x = domain.left + filter_length(Self->OriginX, domain_w, Self->OriginX.Value);
+   const double orig_y = domain.top + filter_length(Self->OriginY, domain_h, Self->OriginY.Value);
+   const double step_len = filter_length(Self->StepLength, domain_diag, Self->StepLength.Value);
+   const double strand_w = filter_length(Self->StrandWidth, domain_diag, Self->StrandWidth.Value);
+
+   if ((not region.valid()) or (cell_w <= 0.0) or (cell_h <= 0.0) or (wave_x <= 0.0) or (wave_y <= 0.0) or
+       (step_len <= 0.0) or (strand_w <= 0.0)) {
+      return clear_target();
+   }
+
+   const bool mapped = has_param_maps(Self);
+   const std::array constants { Self->Density, strand_w, Self->Angle, Self->FieldStrength, Self->PeakHeight };
+   std::array<filter_param_sampler, glFlowParams.size()> maps;
+   for (const auto &param : glFlowParams) {
+      const auto id = param.ParamID;
+      if (mapped) {
+         const double reference = (id IS FLOW_PARAM_STRAND_WIDTH) ? domain_diag : 1.0;
+         if (auto error = prepare_param_sampler(Self, id, constants[id], maps[id], reference);
+             error != ERR::Okay) return error;
+      }
+      else maps[id].Constant = constants[id];
+   }
+
+   // A periodic built-in field must repeat over the seeding period.  External fields are used as given.
+
+   int64_t noise_period_x = 0, noise_period_y = 0;
+   if (not external) {
+      if ((not flow_noise_period(Self->PeriodX, cell_w, wave_x, Self->Octaves, Self->Lacunarity, noise_period_x)) or
+          (not flow_noise_period(Self->PeriodY, cell_h, wave_y, Self->Octaves, Self->Lacunarity, noise_period_y))) {
+         log.warning("#%d: The field noise cannot repeat over the period.  PeriodX * CellWidth and "
+            "PeriodY * CellHeight must be whole multiples of WavelengthX and WavelengthY, and Lacunarity must be an "
+            "integer if Octaves > 1.", Self->UID);
+         return ERR::InvalidValue;
+      }
+   }
+
+   // Build the direction field.
+
+   const flow_field_params field_params = {
+      .FieldMode = Self->FieldMode,
+      .Seed = Self->Seed,
+      .OriginX = orig_x,
+      .OriginY = orig_y,
+      .WavelengthX = wave_x,
+      .WavelengthY = wave_y,
+      .Octaves = Self->Octaves,
+      .Persistence = Self->Persistence,
+      .Lacunarity = Self->Lacunarity,
+      .NoisePeriodX = noise_period_x,
+      .NoisePeriodY = noise_period_y
+   };
+   const flow_field_sampler sampler(field_params);
+
+   flow_direction_field field;
+   if (external) {
+      field.Map = &field_map;
+      field.Angle = Self->FieldMode IS FLD::INPUT_ANGLE;
+      field.Encoded = field_map.Source.Format IS filter_surface_format::RGBA8;
+      field.ToScene = to_scene;
+   }
+   else field.Builtin = &sampler;
+
+   //-----------------------------------------------------------------------------------------------------------------
+   // LIC: convolve a seeded grain along the field at every pixel.  The grain lattice spacing is StrandWidth.
+
+   if (lic) {
+      const flow_lic_kernel step_kernel(direction ? 0 : Self->Steps);
+      const uint64_t grain_seed = flow_seed_base(int64_t(uint64_t(Self->Seed) + 1));
+
+      flow_parallel_rows(height, [&](int Y0, int Y1) {
+         flow_grain_noise grain { .Seed = grain_seed, .OriginX = orig_x, .OriginY = orig_y };
+         flow_lic_kernel kernel = step_kernel;
+         double last_width = 0.0;
+         for (int y = Y0; y < Y1; y++) {
+            const int scene_y = render.VectorClip.top + y;
+            for (int x = 0; x < width; x++) {
+               double px, py;
+               map_filter_pixel_centre(to_primitive, x, y, px, py);
+               const bool inside = (px >= region.left) and (px < region.right) and
+                  (py >= region.top) and (py < region.bottom);
+               if (not inside) {
+                  if (direction) writer.vector(x, y, false, 0.0f, 0.0f);
+                  else writer.scalar(x, y, false, 0.0f);
+                  continue;
+               }
+               const int scene_x = render.VectorClip.left + x;
+               const double angle = maps[FLOW_PARAM_ANGLE].sample_pixel(scene_x, scene_y) * FLOW_DEG_TO_RAD;
+               const double strength = maps[FLOW_PARAM_FIELD_STRENGTH].sample_pixel(scene_x, scene_y);
+               auto direction_at = [&](double X, double Y) { return field(X, Y, angle, strength); };
+               if (direction) {
+                  const auto v = direction_at(px, py);
+                  writer.vector(x, y, true, float(v.X), float(v.Y));
+               }
+               else {
+                  const double peak = maps[FLOW_PARAM_PEAK_HEIGHT].sample_pixel(scene_x, scene_y);
+                  const double grain_width = maps[FLOW_PARAM_STRAND_WIDTH].sample_pixel(scene_x, scene_y);
+                  if ((peak <= 0.0) or (grain_width <= 0.0)) {
+                     writer.scalar(x, y, true, 0.0f);
+                     continue;
+                  }
+                  if (grain_width != last_width) {
+                     double spacing_x, spacing_y;
+                     flow_grain_axis(grain_width, Self->PeriodX, cell_w, spacing_x, grain.PeriodX);
+                     flow_grain_axis(grain_width, Self->PeriodY, cell_h, spacing_y, grain.PeriodY);
+                     grain.InvSpacingX = 1.0 / spacing_x;
+                     grain.InvSpacingY = 1.0 / spacing_y;
+                     kernel.set_grain(std::min(spacing_x, spacing_y) / step_len,
+                        std::midpoint(spacing_x, spacing_y) / step_len);
+                     last_width = grain_width;
+                  }
+                  const double sample = flow_lic_sample(px, py, step_len, kernel, grain, direction_at);
+                  writer.scalar(x, y, true, float(flow_lic_height(sample, peak)));
+               }
+            }
+         }
+      });
+      return ERR::Okay;
+   }
+
+   //-----------------------------------------------------------------------------------------------------------------
+   // STREAMLINES
+
+   auto map_max = [&](flow_param Param) {
+      const auto &map = maps[Param];
+      return map.Bound ? std::max({ map.Constant, map.Min, map.Max }) : map.Constant;
+   };
+   const double max_density = map_max(FLOW_PARAM_DENSITY);
+   if ((max_density <= 0.0) or ((Self->Content IS FLK::HEIGHT) and (map_max(FLOW_PARAM_PEAK_HEIGHT) <= 0.0))) {
+      return clear_target();
+   }
+
+   // Device-pixel scale for converting primitive widths and AA fringes.
+
+   const double dev_scale = flow_device_scale(to_scene);
+   const double px_in_prim = std::max(std::hypot(to_primitive.sx, to_primitive.shx),
+      std::hypot(to_primitive.shy, to_primitive.sy));
+
+   // Map the target clip's four corners into primitive coordinates and expand by conservative max_reach.
+
+   TClipRectangle<double> samples = { filter_pixel_centre(0), filter_pixel_centre(0),
+      filter_pixel_centre(width - 1), filter_pixel_centre(height - 1) };
+   if (not transform_filter_region(samples, to_primitive)) return ERR::InvalidValue;
+
+   const double max_radius = 0.5 * (1.0 + Self->WidthJitter) * map_max(FLOW_PARAM_STRAND_WIDTH) * dev_scale;
+   if (not (max_radius <= std::numeric_limits<float>::max())) return ERR::OutOfRange;
+   const double max_reach = flow_trace_reach(*Self, step_len) + (std::max(0.5, max_radius) + 1.0) * px_in_prim;
+
+   flow_cell_range range;
+   if (not flow_cells(orig_x, orig_y, cell_w, cell_h, samples.left, samples.top, samples.right, samples.bottom,
+       max_reach, range)) {
+      return ERR::OutOfRange;
+   }
+   if (range.count() > double(FLOW_MAX_CELLS)) {
+      log.warning("#%d: Seeding range requires %.0f cells (limit %" PRId64 ").", Self->UID, range.count(),
+         FLOW_MAX_CELLS);
+      return ERR::OutOfRange;
+   }
+
+   // Generate deterministic strand seeds.  Periodic lattices hash wrapped cell indices, so that every copy of a
+   // strand shares its parameters and, over the periodic field, its trajectory.
+
+   const flow_seed_config seed_cfg = {
+      .SeedBase = flow_seed_base(Self->Seed),
+      .OriginX = orig_x,
+      .OriginY = orig_y,
+      .CellWidth = cell_w,
+      .CellHeight = cell_h,
+      .Jitter = Self->Jitter,
+      .Steps = Self->Steps,
+      .StepsJitter = Self->StepsJitter,
+      .WidthJitter = Self->WidthJitter,
+      .HeightJitter = Self->HeightJitter
+   };
+
+   const flow_local_params const_local = {
+      .Density = Self->Density,
+      .Width = strand_w,
+      .AngleDeg = Self->Angle,
+      .FieldStrength = Self->FieldStrength,
+      .PeakHeight = Self->PeakHeight
+   };
+
+   const int max_candidates = flow_max_candidates(max_density);
+   std::vector<flow_strand_seed> strands;
+   bool strand_overflow = false;
+
+   for (int64_t j = range.J0; (j <= range.J1) and (not strand_overflow); j++) {
+      const int64_t wj = cellular_wrap(j, Self->PeriodY);
+      for (int64_t i = range.I0; (i <= range.I1) and (not strand_overflow); i++) {
+         flow_cell_seeds(seed_cfg, i, j, cellular_wrap(i, Self->PeriodX), wj, max_candidates,
+            [&](double X, double Y) {
+               if (not mapped) return const_local;
+               to_scene.transform(&X, &Y);
+               return flow_local_params {
+                  .Density = maps[FLOW_PARAM_DENSITY].sample_point(X, Y),
+                  .Width = maps[FLOW_PARAM_STRAND_WIDTH].sample_point(X, Y),
+                  .AngleDeg = maps[FLOW_PARAM_ANGLE].sample_point(X, Y),
+                  .FieldStrength = maps[FLOW_PARAM_FIELD_STRENGTH].sample_point(X, Y),
+                  .PeakHeight = maps[FLOW_PARAM_PEAK_HEIGHT].sample_point(X, Y)
+               };
+            },
+            [&](const flow_strand_seed &Seed) {
+               if (strands.size() >= FLOW_MAX_STRANDS) {
+                  strand_overflow = true;
+                  return;
+               }
+               strands.push_back(Seed);
+            });
+      }
+   }
+
+   if (strand_overflow) {
+      log.warning("#%d: More than %zu strands would be traced.", Self->UID, FLOW_MAX_STRANDS);
+      return ERR::OutOfRange;
+   }
+
+   if (strands.empty()) return clear_target();
+
+   // A clip-invariant strand order makes OVER stacking, ID/DIRECTION tie-breaks and ADD summation independent of
+   // the drawn area.
+
+   if (Self->Stacking IS FLS::FLOW) {
+      const double angle = Self->Angle * FLOW_DEG_TO_RAD;
+      const double dx = std::cos(angle), dy = std::sin(angle);
+      std::sort(strands.begin(), strands.end(), [dx, dy](const flow_strand_seed &A, const flow_strand_seed &B) {
+         return flow_before_along(A, B, dx, dy);
+      });
+   }
+   else std::sort(strands.begin(), strands.end(), flow_before);
+
+   // Integrate streamlines into device-space capsule segments.
+
+   std::vector<flow_vertex> poly;
+   poly.reserve(size_t(FLOW_MAX_STEPS) + 1);
+   std::vector<flow_segment> segments;
+   segments.reserve(std::min(strands.size() * size_t(Self->Steps), size_t(65536)));
+
+   for (size_t si = 0; si < strands.size(); si++) {
+      const auto &strand = strands[si];
+      flow_trace_streamline(strand.X, strand.Y, strand.Steps, step_len, Self->Bidirectional != FALSE,
+         [&](double X, double Y) {
+            return field(X, Y, strand.AngleRad, strand.FieldStrength);
+         }, poly);
+
+      if (poly.size() < 2) continue;
+
+      const double radius = 0.5 * strand.Width * dev_scale;
+      const double pad = std::max(0.5, radius) + 1.0;
+
+      double prev_x = poly[0].X, prev_y = poly[0].Y;
+      to_local.transform(&prev_x, &prev_y);
+
+      for (size_t v = 1; v < poly.size(); v++) {
+         double cur_x = poly[v].X, cur_y = poly[v].Y;
+         to_local.transform(&cur_x, &cur_y);
+
+         const double min_x = std::min(prev_x, cur_x) - pad;
+         const double max_x = std::max(prev_x, cur_x) + pad;
+         const double min_y = std::min(prev_y, cur_y) - pad;
+         const double max_y = std::max(prev_y, cur_y) + pad;
+
+         const int left   = int(std::clamp(std::floor(min_x), 0.0, double(width)));
+         const int right  = int(std::clamp(std::ceil(max_x), 0.0, double(width)));
+         const int top    = int(std::clamp(std::floor(min_y), 0.0, double(height)));
+         const int bottom = int(std::clamp(std::ceil(max_y), 0.0, double(height)));
+
+         if ((left < right) and (top < bottom)) {
+            if (segments.size() >= FLOW_MAX_SEGMENTS) {
+               log.warning("#%d: More than %zu segments would be rasterised.", Self->UID, FLOW_MAX_SEGMENTS);
+               return ERR::OutOfRange;
+            }
+
+            const double tdx = poly[v].X - poly[v - 1].X;
+            const double tdy = poly[v].Y - poly[v - 1].Y;
+            const double tlen = std::hypot(tdx, tdy);
+
+            segments.push_back({
+               .AX = float(prev_x),
+               .AY = float(prev_y),
+               .BX = float(cur_x),
+               .BY = float(cur_y),
+               .TA = float(poly[v - 1].T),
+               .TB = float(poly[v].T),
+               .TMin = float(poly.front().T),
+               .Radius = float(radius),
+               .Peak = float(strand.PeakHeight),
+               .TX = (tlen > 0.0) ? float(tdx / tlen) : 0.0f,
+               .TY = (tlen > 0.0) ? float(tdy / tlen) : 0.0f,
+               .ID = strand.StrandID,
+               .StrandIndex = uint32_t(si),
+               .Left = left,
+               .Top = top,
+               .Right = right,
+               .Bottom = bottom
+            });
+         }
+
+         prev_x = cur_x;
+         prev_y = cur_y;
+      }
+   }
+
+   if (segments.empty()) return clear_target();
+
+   // Bin segments into horizontal bands (CSR index), preserving strand order in each band.
+
+   constexpr int FLOW_BAND_HEIGHT = 32;
+   const int band_height = std::min(FLOW_BAND_HEIGHT, height);
+   const int bands = (height + band_height - 1) / band_height;
+
+   std::vector<size_t> band_start(size_t(bands) + 1, 0);
+   for (const auto &seg : segments) {
+      for (int b = seg.Top / band_height; b <= (seg.Bottom - 1) / band_height; b++) band_start[b + 1]++;
+   }
+   for (int b = 0; b < bands; b++) band_start[b + 1] += band_start[b];
+
+   uint32_t *entries = nullptr;
+   if (const auto total = band_start[bands]; total > 0) {
+      if (auto error = get_filter_scratch(Self, total, entries); error != ERR::Okay) return error;
+      std::vector<size_t> cursor(band_start.begin(), band_start.end() - 1);
+      for (size_t i = 0; i < segments.size(); i++) {
+         const auto &seg = segments[i];
+         for (int b = seg.Top / band_height; b <= (seg.Bottom - 1) / band_height; b++) {
+            entries[cursor[b]++] = uint32_t(i);
+         }
+      }
+   }
+
+   // Per-worker band buffers.  Dst holds the height or coverage, or the winning contribution when tracking a
+   // payload (strand ID, or tangent X and Y).  For COLOUR content, Dst holds the alpha and the payloads hold the
+   // premultiplied red, green and blue.  Strand buffers merge the segments of one strand before compositing
+   // so that a strand never overlaps itself at segment joins.
+
+   const FLK content = Self->Content;
+   const FLC combine = Self->CombineMode;
+   const bool fast_max = (combine IS FLC::MAX) and (content IS FLK::HEIGHT);
+   const bool colour = content IS FLK::COLOUR;
+   const int payloads = direction ? 2 : ((content IS FLK::ID) ? 1 : (colour ? 3 : 0));
+   const int strand_floats = fast_max ? 0 : (direction ? 4 : 2);
+
+   const size_t band_pixels = size_t(width) * size_t(band_height);
+   const size_t floats_per_pixel = size_t(1 + payloads + strand_floats);
+   const size_t bytes_per_worker = band_pixels * ((floats_per_pixel * sizeof(float)) +
+      (fast_max ? 0 : sizeof(uint32_t)));
+
+   int threads = std::clamp(int(std::thread::hardware_concurrency()), 1, bands);
+   threads = std::clamp(int((64 * 1024 * 1024) / std::max(size_t(1), bytes_per_worker)), 1, threads);
+
+   float *worker_floats = nullptr;
+   if (auto error = get_filter_scratch(Self, band_pixels * floats_per_pixel * size_t(threads), worker_floats);
+       error != ERR::Okay) return error;
+
+   uint32_t *stamp_buffers = nullptr;
+   if (not fast_max) {
+      if (auto error = get_filter_scratch(Self, band_pixels * size_t(threads), stamp_buffers); error != ERR::Okay) {
+         return error;
+      }
+   }
+
+   const double taper = Self->Taper;
+   const GEZ easing = Self->Easing;
+   const FLP profile = Self->Profile;
+
+   // Strand colours for COLOUR content, looked up by strand ID.  Without a ramp, strands are drawn in greyscale.
+
+   const GradientColours *ramp = Self->Colours.get();
+   auto strand_colour = [ramp](float ID) -> std::array<float, 4> {
+      if (not ramp) return { ID, ID, ID, 1.0f };
+      const auto &rgb = ramp->table[uint8_t(std::lround(std::clamp(double(ID), 0.0, 1.0) * 255.0))];
+      return { rgb.r * (1.0f / 255.0f), rgb.g * (1.0f / 255.0f), rgb.b * (1.0f / 255.0f), rgb.a * (1.0f / 255.0f) };
+   };
+
+   auto render_band = [&](int Worker, int Band, std::vector<int32_t> &Touched) {
+      const int top = Band * band_height;
+      const int bottom = std::min(height, top + band_height);
+      const int rows = bottom - top;
+      const size_t active_pixels = size_t(width) * size_t(rows);
+
+      float *dst = worker_floats + (band_pixels * floats_per_pixel * size_t(Worker));
+      float *pay0 = (payloads > 0) ? dst + band_pixels : nullptr;
+      float *pay1 = (payloads > 1) ? dst + (band_pixels * 2) : nullptr;
+      float *pay2 = (payloads > 2) ? dst + (band_pixels * 3) : nullptr;
+
+      std::fill_n(dst, active_pixels, 0.0f);
+      if (pay0) std::fill_n(pay0, active_pixels, 0.0f);
+      if (pay1) std::fill_n(pay1, active_pixels, 0.0f);
+      if (pay2) std::fill_n(pay2, active_pixels, 0.0f);
+
+      const size_t e_begin = band_start[Band];
+      const size_t e_end = band_start[Band + 1];
+
+      // Composites one strand's merged height H, alpha A and tangent (TX, TY) at band pixel Idx.
+
+      auto composite = [&](int32_t Idx, float H, float A, float TX, float TY, float ID) {
+         switch (content) {
+            case FLK::HEIGHT:
+               if (combine IS FLC::OVER) dst[Idx] = (H * A) + (dst[Idx] * (1.0f - A));
+               else if (combine IS FLC::ADD) dst[Idx] += H * A;
+               else dst[Idx] = std::max(dst[Idx], H * A);
+               break;
+
+            case FLK::COVERAGE:
+               dst[Idx] = A + (dst[Idx] * (1.0f - A));
+               break;
+
+            case FLK::COLOUR: {
+               // Strands arrive in stacking order, so each one is composited over those beneath it.
+               const auto rgba = strand_colour(ID);
+               const float a = A * rgba[3];
+               const float keep = 1.0f - a;
+               dst[Idx] = a + (dst[Idx] * keep);
+               pay0[Idx] = (rgba[0] * a) + (pay0[Idx] * keep);
+               pay1[Idx] = (rgba[1] * a) + (pay1[Idx] * keep);
+               pay2[Idx] = (rgba[2] * a) + (pay2[Idx] * keep);
+               break;
+            }
+
+            case FLK::ID:
+            case FLK::DIRECTION: {
+               bool wins;
+               if (combine IS FLC::OVER) wins = A >= 0.5f;
+               else {
+                  const float v = H * A;
+                  wins = v > dst[Idx];
+                  if (wins) dst[Idx] = v;
+               }
+               if (wins) {
+                  if (direction) {
+                     pay0[Idx] = TX;
+                     pay1[Idx] = TY;
+                  }
+                  else pay0[Idx] = ID;
+               }
+               break;
+            }
+         }
+      };
+
+      if (fast_max) {
+         for (size_t e = e_begin; e < e_end; e++) {
+            const auto &seg = segments[entries[e]];
+            const int y0 = std::max(top, seg.Top);
+            const int y1 = std::min(bottom, seg.Bottom);
+            for (int y = y0; y < y1; y++) {
+               const float qy = float(y) + 0.5f;
+               float *row = dst + std::ptrdiff_t(y - top) * width;
+               for (int x = seg.Left; x < seg.Right; x++) {
+                  float h, a;
+                  if (flow_eval_capsule(seg, float(x) + 0.5f, qy, taper, easing, profile, h, a)) {
+                     const float v = h * a;
+                     if (v > row[x]) row[x] = v;
+                  }
+               }
+            }
+         }
+      }
+      else {
+         float *sh = dst + (band_pixels * size_t(1 + payloads));
+         float *sa = sh + band_pixels;
+         float *stx = direction ? sa + band_pixels : nullptr;
+         float *sty = direction ? stx + band_pixels : nullptr;
+         uint32_t *stamp = stamp_buffers + (band_pixels * size_t(Worker));
+         std::fill_n(stamp, active_pixels, uint32_t(0));
+         uint32_t cur_stamp = 0;
+
+         size_t e = e_begin;
+         while (e < e_end) {
+            const uint32_t strand_idx = segments[entries[e]].StrandIndex;
+            size_t e_next = e + 1;
+            while ((e_next < e_end) and (segments[entries[e_next]].StrandIndex IS strand_idx)) e_next++;
+
+            if (((e_next - e) IS 1) and (content IS FLK::HEIGHT)) {
+               const auto &seg = segments[entries[e]];
+               const int y0 = std::max(top, seg.Top);
+               const int y1 = std::min(bottom, seg.Bottom);
+               for (int y = y0; y < y1; y++) {
+                  const float qy = float(y) + 0.5f;
+                  const int32_t row_off = (y - top) * width;
+                  for (int x = seg.Left; x < seg.Right; x++) {
+                     float h, a;
+                     if (flow_eval_capsule(seg, float(x) + 0.5f, qy, taper, easing, profile, h, a)) {
+                        composite(row_off + x, h, a, 0.0f, 0.0f, 0.0f);
+                     }
+                  }
+               }
+            }
+            else {
+               Touched.clear();
+               cur_stamp++;
+               for (size_t s = e; s < e_next; s++) {
+                  const auto &seg = segments[entries[s]];
+                  const int y0 = std::max(top, seg.Top);
+                  const int y1 = std::min(bottom, seg.Bottom);
+                  for (int y = y0; y < y1; y++) {
+                     const float qy = float(y) + 0.5f;
+                     const int32_t row_off = (y - top) * width;
+                     for (int x = seg.Left; x < seg.Right; x++) {
+                        float h, a;
+                        if (not flow_eval_capsule(seg, float(x) + 0.5f, qy, taper, easing, profile, h, a)) continue;
+                        const int32_t idx = row_off + x;
+                        if (stamp[idx] != cur_stamp) {
+                           stamp[idx] = cur_stamp;
+                           sh[idx] = h;
+                           sa[idx] = a;
+                           if (direction) {
+                              stx[idx] = seg.TX;
+                              sty[idx] = seg.TY;
+                           }
+                           Touched.push_back(idx);
+                        }
+                        else {
+                           if (h > sh[idx]) {
+                              sh[idx] = h;
+                              if (direction) {
+                                 stx[idx] = seg.TX;
+                                 sty[idx] = seg.TY;
+                              }
+                           }
+                           if (a > sa[idx]) sa[idx] = a;
+                        }
+                     }
+                  }
+               }
+
+               const float id = segments[entries[e]].ID;
+               for (const int32_t idx : Touched) {
+                  composite(idx, sh[idx], sa[idx], direction ? stx[idx] : 0.0f, direction ? sty[idx] : 0.0f, id);
+               }
+            }
+            e = e_next;
+         }
+      }
+
+      // Write the finished band to the target.
+
+      for (int y = top; y < bottom; y++) {
+         const std::ptrdiff_t row_off = std::ptrdiff_t(y - top) * width;
+         for (int x = 0; x < width; x++) {
+            const bool inside = inside_region(x, y);
+            const auto i = row_off + x;
+            if (direction) writer.vector(x, y, inside, pay0[i], pay1[i]);
+            else if (colour) writer.colour(x, y, inside, pay0[i], pay1[i], pay2[i], dst[i]);
+            else writer.scalar(x, y, inside, (content IS FLK::ID) ? pay0[i] : dst[i]);
+         }
+      }
+   };
+
+   if (threads <= 1) {
+      std::vector<int32_t> touched;
+      for (int band = 0; band < bands; band++) render_band(0, band, touched);
+   }
+   else {
+      BS::thread_pool pool(threads);
+      for (int worker = 0; worker < threads; worker++) {
+         pool.detach_task([&, worker]() {
+            std::vector<int32_t> touched;
+            for (int band = worker; band < bands; band += threads) {
+               render_band(worker, band, touched);
+            }
+         });
+      }
+      pool.wait();
+   }
+
+   return ERR::Okay;
+}
+
+//********************************************************************************************************************
+// Field update helpers.
+
+template <class T> static ERR update_flow(extFlowFX *Self, T &Field, T Value)
+{
+   if (Field != Value) {
+      Field = Value;
+      effect_modified(Self);
+   }
+   return ERR::Okay;
+}
+
+static ERR update_flow_range(extFlowFX *Self, double &Field, double Value, double Min, double Max)
+{
+   if (not std::isfinite(Value)) return ERR::InvalidValue;
+   if ((Value < Min) or (Value > Max)) return ERR::OutOfRange;
+   return update_flow(Self, Field, Value);
+}
+
+static ERR update_flow_unit(extFlowFX *Self, Unit &Field, const Unit &Value, bool Positive)
+{
+   if (not std::isfinite(Value.Value)) return ERR::InvalidValue;
+   if (Positive and (Value.Value <= 0.0)) return ERR::OutOfRange;
+   if ((Field.Value != Value.Value) or (Field.Type != Value.Type)) {
+      Field = Value;
+      effect_modified(Self);
+   }
+   return ERR::Okay;
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+Angle: Base flow direction, in degrees clockwise from +X.
+
+The direction that strands follow where the field has no influence.  #FieldStrength blends the field direction with
+this base direction, so `FieldStrength = 0` gives straight parallel strands at this angle.  The value must be finite
+and defaults to 0, which points along +X.  This control accepts a parameter map, which bends the flow across the area.
+
+*********************************************************************************************************************/
+
+static ERR FLOWFX_SET_Angle(extFlowFX *Self, double Value)
+{
+   if (not std::isfinite(Value)) return ERR::InvalidValue;
+   return update_flow(Self, Self->Angle, Value);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+Bidirectional: Traces each streamline both ways from its seed.
+
+When `TRUE` (the default), half of each strand's steps are traced backward from its seed and half forward, so strands
+are centred on the seeding lattice.  When `FALSE`, every step is traced forward and the strands start at their seeds.
+Ignored in `LIC` mode, which always traces #Steps in each direction.
+
+*********************************************************************************************************************/
+
+static ERR FLOWFX_SET_Bidirectional(extFlowFX *Self, int Value)
+{
+   return update_flow(Self, Self->Bidirectional, Value ? TRUE : FALSE);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+CellHeight: Vertical spacing of the streamline seeding lattice.
+
+Percentages refer to the height of the filter region.  The value must be finite and greater than zero, and defaults to
+`4%`.  Each cell receives #Density candidate strands on average.  #PeriodY counts whole cells of this height.  Ignored
+in `LIC` mode, except to size the period.
+
+*********************************************************************************************************************/
+
+static ERR FLOWFX_SET_CellHeight(extFlowFX *Self, Unit &Value)
+{
+   return update_flow_unit(Self, Self->CellHeight, Value, true);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+CellWidth: Horizontal spacing of the streamline seeding lattice.
+
+Percentages refer to the width of the filter region.  The value must be finite and greater than zero, and defaults to
+`4%`.  Each cell receives #Density candidate strands on average.  #PeriodX counts whole cells of this width.  Ignored in
+`LIC` mode, except to size the period.
+
+*********************************************************************************************************************/
+
+static ERR FLOWFX_SET_CellWidth(extFlowFX *Self, Unit &Value)
+{
+   return update_flow_unit(Self, Self->CellWidth, Value, true);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+ColourMap: Colours `COLOUR` content through a pre-defined colour ramp.
+
+Each strand is drawn in the colour that its strand ID, in `[0, 1)`, selects from the named colourmap.  The following
+colourmaps from the matplotlib and seaborn projects are supported: `cmap:crest`, `cmap:flare`, `cmap:icefire`,
+`cmap:inferno`, `cmap:magma`, `cmap:mako`, `cmap:plasma`, `cmap:rocket`, `cmap:viridis`.
+
+Setting a colourmap replaces custom #Stops.  Set an empty string to clear the ramp and draw strands in greyscale.
+Other content ignores the ramp.  Unknown names fail with `ERR::NotFound`.
+
+*********************************************************************************************************************/
+
+static ERR FLOWFX_SET_ColourMap(extFlowFX *Self, const std::string_view &Value)
+{
+   if (auto error = set_colour_ramp_map(*Self, Value); error != ERR::Okay) return error;
+   effect_modified(Self);
+   return ERR::Okay;
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+CombineMode: Selects how overlapping strands combine in `STREAMLINES` mode.
+Lookup: FLC
+
+`MAX` (the default) keeps the highest strand at each pixel and is independent of drawing order.  `OVER` stacks strands
+in the order selected by #Stacking, so that upper strands occlude lower ones with anti-aliased edges, which suits
+layered hair.  `ADD` sums the strands, which suits soft felt and fur where crossings build up height.
+
+For `ID` and `DIRECTION` content, `MAX` and `ADD` report the strand that contributes the most height at each pixel,
+and `OVER` reports the top-most strand.  `COVERAGE` content ignores this setting.  `COLOUR` content requires `OVER`,
+as colours can only be layered.
+
+*********************************************************************************************************************/
+
+static ERR FLOWFX_SET_CombineMode(extFlowFX *Self, FLC Value)
+{
+   if ((int(Value) < int(FLC::MAX)) or (int(Value) > int(FLC::ADD))) return ERR::OutOfRange;
+   return update_flow(Self, Self->CombineMode, Value);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+Content: Selects what the effect renders.
+Lookup: FLK
+
+`HEIGHT` (the default) renders the strand height map.  `ID` renders a deterministic per-strand value in `[0, 1)`, and
+0 on the background, which can be fed to @GradientMapFX to colour individual strands.  `COVERAGE` renders the
+accumulated strand mask in `[0, 1]`, independent of #PeakHeight.  `DIRECTION` renders the unit tangent of the strands,
+or of the field in `LIC` mode, and requires #OutputMode to be `VECTOR`.
+
+`COLOUR` renders each strand in the colour that its ID selects from the #ColourMap or #Stops ramp, or in greyscale if
+neither is set.  Strands are layered in their `OVER` stacking order, and their anti-aliased edges blend with the
+strands beneath them, so edges stay smooth where `ID` content must choose a single strand at each pixel.  The
+background is transparent, so the result can serve directly as the albedo for @LightingFX or be composited over a
+backdrop.  `COLOUR` requires #OutputMode `IMAGE` and #CombineMode `OVER`.  Drawing fails with `ERR::InvalidValue`
+otherwise.
+
+`LIC` mode supports `HEIGHT` and `DIRECTION` only.  Drawing fails with `ERR::NoSupport` for other content in `LIC`
+mode, and with `ERR::InvalidValue` if `DIRECTION` and `VECTOR` are not used together.
+
+*********************************************************************************************************************/
+
+static ERR FLOWFX_SET_Content(extFlowFX *Self, FLK Value)
+{
+   if ((int(Value) < int(FLK::HEIGHT)) or (int(Value) > int(FLK::COLOUR))) return ERR::OutOfRange;
+   if (Self->Content != Value) {
+      Self->Content = Value;
+      update_flow_format(Self);
+      if (Self->Filter) Self->Filter->GraphRevision++;
+      effect_modified(Self);
+   }
+   return ERR::Okay;
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+Density: Average number of candidate strands in each seeding cell.
+
+Fractional values accept a share of the candidates, so `0.5` seeds a strand in about half of the cells.  The value
+must lie in [0, 16] and defaults to 1.  A density of 0 produces empty output.  Raising the density adds strands without
+moving existing ones.  This control accepts a parameter map, which is sampled at each candidate's seed.  Ignored in
+`LIC` mode.
+
+*********************************************************************************************************************/
+
+static ERR FLOWFX_SET_Density(extFlowFX *Self, double Value)
+{
+   return update_flow_range(Self, Self->Density, Value, 0.0, FLOW_MAX_DENSITY);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+Easing: Shapes the change in strand width from the seed to the #Taper at the tips.
+Lookup: GEZ
+
+The width of each strand changes from its full #StrandWidth at the seed to #Taper times that width at the tips.  The
+easing curve remaps the distance from the seed before the width is interpolated, so it controls where the narrowing
+happens.  `LINEAR` (the default) narrows evenly.  The `IN` curves hold the width and narrow late, so `CUBIC_IN` with a
+#Taper of 0 gives grass blades with a sharp tip, and `CIRCLE_IN` gives a rounded, elliptical tip.  The `OUT` curves
+narrow early and leave a long fine tail, which suits hair and whiskers.  The `IN_OUT` curves hold the width near the
+seed and near the tips and narrow in between.  A #Bidirectional strand applies the curve to each half, so `CUBIC_IN`
+gives a cigar and `OUT` a narrow body with fine tails.  Height follows the width.  Has no effect when #Taper is 1, and
+ignored in `LIC` mode.
+
+*********************************************************************************************************************/
+
+static ERR FLOWFX_SET_Easing(extFlowFX *Self, GEZ Value)
+{
+   if ((int(Value) < int(GEZ::LINEAR)) or (int(Value) > int(GEZ::CIRCLE_IN_OUT))) return ERR::OutOfRange;
+   return update_flow(Self, Self->Easing, Value);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+FieldChannel: Selects the channel read as an angle from an image field.
+Lookup: MCH
+
+Used when #FieldMode is `INPUT_ANGLE` and the field is an `RGBA8` image.  Accepts `RED`, `GREEN`, `BLUE`, `ALPHA` and
+`LUMINANCE` (the default).  The channel value in `[0, 1)` maps to `[0, 360)` degrees.  Ignored for `SCALAR_F32` fields
+and in other field modes.
+
+*********************************************************************************************************************/
+
+static ERR FLOWFX_SET_FieldChannel(extFlowFX *Self, MCH Value)
+{
+   if ((int(Value) < int(MCH::RED)) or (int(Value) > int(MCH::LUMINANCE))) return ERR::OutOfRange;
+   if (Self->FieldChannel != Value) {
+      Self->FieldChannel = Value;
+      update_flow_field_contract(Self);
+      if (Self->Filter) Self->Filter->GraphRevision++;
+      effect_modified(Self);
+   }
+   return ERR::Okay;
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+FieldFilter: Optional earlier effect that supplies the direction field.
+
+Bind an earlier effect in the same filter to steer the flow when #FieldMode is `INPUT_VECTOR` or `INPUT_ANGLE`.  The
+producer is sampled bilinearly with clamped edges, and its whole result is computed even when only part of the FlowFX
+is drawn.  Setting a non-null producer sets #FieldType to `REFERENCE`, and setting `NULL` sets it to `NONE`.
+
+The field does not contribute to the default primitive subregion.  A `DIRECTION` output from another FlowFX can be
+used directly, so that one flow steers another.
+
+*********************************************************************************************************************/
+
+static ERR FLOWFX_GET_FieldFilter(extFlowFX *Self, objFilterEffect **Value)
+{
+   *Value = Self->FieldInput.Reference;
+   return ERR::Okay;
+}
+
+static ERR FLOWFX_SET_FieldFilter(extFlowFX *Self, objFilterEffect *Value)
+{
+   return set_named_filter_input(Self, "Field", Value ? VSF::REFERENCE : VSF::NONE, Value);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+FieldMode: Selects the source of the direction field.
+Lookup: FLD
+
+`CURL` (the default) uses the curl of a built-in Perlin potential.  The result is divergence-free, so strands stay
+evenly spaced and roughly parallel without clumping, which suits combed hair and fibres.  `PERLIN_ANGLE` maps built-in
+Perlin noise directly to angles.  This is the classic generative flow field, but strands can converge where the angle
+folds back on itself.  Both built-in fields are shaped by #WavelengthX, #WavelengthY, #Octaves, #Persistence,
+#Lacunarity and #Seed.
+
+`INPUT_VECTOR` and `INPUT_ANGLE` read the field from #FieldFilter or #FieldType.  Drawing fails with
+`ERR::FieldNotSet` if neither is set.  See the class description for how the inputs are decoded.
+
+*********************************************************************************************************************/
+
+static ERR FLOWFX_SET_FieldMode(extFlowFX *Self, FLD Value)
+{
+   if ((int(Value) < int(FLD::CURL)) or (int(Value) > int(FLD::INPUT_ANGLE))) return ERR::OutOfRange;
+   if (Self->FieldMode != Value) {
+      Self->FieldMode = Value;
+      update_flow_field_contract(Self);
+      if (Self->Filter) Self->Filter->GraphRevision++;
+      effect_modified(Self);
+   }
+   return ERR::Okay;
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+FieldStrength: Blends the field direction with the base #Angle.
+
+A value of 1 (the default) follows the field, and 0 ignores it and gives straight parallel flow along #Angle.  The
+value must lie in [0, 1].  This control accepts a parameter map.
+
+Intermediate values add the field to the base direction in proportion to the field's local strength, so strands bend
+less where the field is weak and turn smoothly where it reverses.  The built-in field pulls as strongly as the base
+direction at its typical strength, and an external vector pulls in proportion to its length, so a unit vector pulls as
+strongly as the base direction.  Angles read in `INPUT_ANGLE` mode are unit vectors.
+
+*********************************************************************************************************************/
+
+static ERR FLOWFX_SET_FieldStrength(extFlowFX *Self, double Value)
+{
+   return update_flow_range(Self, Self->FieldStrength, Value, 0.0, 1.0);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+FieldType: Selects a standard source or earlier effect as the direction field.
+Lookup: VSF
+
+Defaults to `NONE`.  Setting a standard source (`GRAPHIC`, `ALPHA`, `BKGD` or `BKGD_ALPHA`) reads the field from that
+source and clears #FieldFilter.  Setting `REFERENCE` requires #FieldFilter to be bound before drawing.  Other values
+fail with `ERR::NoSupport`.  Only used when #FieldMode is `INPUT_VECTOR` or `INPUT_ANGLE`.
+
+*********************************************************************************************************************/
+
+static ERR FLOWFX_GET_FieldType(extFlowFX *Self, VSF &Value)
+{
+   Value = Self->FieldInput.Source;
+   return ERR::Okay;
+}
+
+static ERR FLOWFX_SET_FieldType(extFlowFX *Self, VSF Value)
+{
+   switch (Value) {
+      case VSF::NONE:
+      case VSF::GRAPHIC:
+      case VSF::ALPHA:
+      case VSF::BKGD:
+      case VSF::BKGD_ALPHA:
+         return set_named_filter_input(Self, "Field", Value, nullptr);
+      case VSF::REFERENCE:
+         return set_named_filter_input(Self, "Field", Value, Self->FieldInput.Reference);
+      default:
+         return ERR::NoSupport;
+   }
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+HeightJitter: Maximum fractional random variation in strand height.
+
+Each strand's peak height is #PeakHeight scaled by a random factor within `1 ± HeightJitter`.  The value must lie in
+[0, 1] and defaults to 0.15.  Ignored in `LIC` mode.
+
+*********************************************************************************************************************/
+
+static ERR FLOWFX_SET_HeightJitter(extFlowFX *Self, double Value)
+{
+   return update_flow_range(Self, Self->HeightJitter, Value, 0.0, 1.0);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+Jitter: Random displacement of each strand seed within its cell.
+
+A value of 0 seeds strands at the centre of each cell, giving a regular grid, and 1 (the default) places them
+anywhere in the cell.  The value must lie in [0, 1].  Ignored in `LIC` mode.
+
+*********************************************************************************************************************/
+
+static ERR FLOWFX_SET_Jitter(extFlowFX *Self, double Value)
+{
+   return update_flow_range(Self, Self->Jitter, Value, 0.0, 1.0);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+Lacunarity: Frequency multiplier between octaves of the built-in field.
+
+The value must lie in [1, 8] and defaults to 2.  It must be a whole number if #Octaves is greater than 1 and the
+output is periodic.  Ignored when #FieldMode reads an external field.
+
+*********************************************************************************************************************/
+
+static ERR FLOWFX_SET_Lacunarity(extFlowFX *Self, double Value)
+{
+   return update_flow_range(Self, Self->Lacunarity, Value, 1.0, 8.0);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+Mode: Selects streamline or line integral convolution rendering.
+Lookup: FLM
+
+`STREAMLINES` (the default) traces discrete strands from a seeding lattice and draws a height profile across each
+one, which suits hair, fur and coarse fibres.  `LIC` smears a fine seeded grain along the field at every pixel, which
+suits brushed metal, silk and dense undercoat where strands would be smaller than a pixel.  Prefer `LIC` when strand
+spacing approaches the pixel scale, as streamline cost grows with the number of strands and steps.
+
+*********************************************************************************************************************/
+
+static ERR FLOWFX_SET_Mode(extFlowFX *Self, FLM Value)
+{
+   if ((Value != FLM::STREAMLINES) and (Value != FLM::LIC)) return ERR::OutOfRange;
+   return update_flow(Self, Self->Mode, Value);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+Octaves: Number of noise octaves in the built-in field.
+
+The value must lie in [1, 8] and defaults to 2.  Each octave adds detail at #Lacunarity times the frequency and
+#Persistence times the amplitude of the previous one.  Ignored when #FieldMode reads an external field.
+
+*********************************************************************************************************************/
+
+static ERR FLOWFX_SET_Octaves(extFlowFX *Self, int Value)
+{
+   if ((Value < 1) or (Value > FLOW_MAX_OCTAVES)) return ERR::OutOfRange;
+   return update_flow(Self, Self->Octaves, Value);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+OriginX: Horizontal origin of the seeding lattice and built-in field.
+
+Measured from the left edge of the filter region.  Percentages refer to the width of the filter region.  The value must
+be finite and defaults to `0%`.  Changing the origin translates the whole pattern.
+
+*********************************************************************************************************************/
+
+static ERR FLOWFX_SET_OriginX(extFlowFX *Self, Unit &Value)
+{
+   return update_flow_unit(Self, Self->OriginX, Value, false);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+OriginY: Vertical origin of the seeding lattice and built-in field.
+
+Measured from the top edge of the filter region.  Percentages refer to the height of the filter region.  The value must
+be finite and defaults to `0%`.  Changing the origin translates the whole pattern.
+
+*********************************************************************************************************************/
+
+static ERR FLOWFX_SET_OriginY(extFlowFX *Self, Unit &Value)
+{
+   return update_flow_unit(Self, Self->OriginY, Value, false);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+OutputMode: Selects the format of the output surface.
+Lookup: FOM
+
+`HEIGHT` (the default) produces a `SCALAR_F32` surface that can feed @LightingFX, @GradientMapFX and other numerical
+inputs without 8-bit quantisation.  `IMAGE` produces an opaque greyscale `RGBA8` image with values clamped to `[0,
+1]`.  `VECTOR` produces a `VECTOR_F32` surface and must be used with `DIRECTION` #Content.
+
+*********************************************************************************************************************/
+
+static ERR FLOWFX_SET_OutputMode(extFlowFX *Self, FOM Value)
+{
+   if ((Value != FOM::HEIGHT) and (Value != FOM::IMAGE) and (Value != FOM::VECTOR)) return ERR::OutOfRange;
+   if (Self->OutputMode != Value) {
+      Self->OutputMode = Value;
+      update_flow_format(Self);
+      if (Self->Filter) Self->Filter->GraphRevision++;
+      effect_modified(Self);
+   }
+   return ERR::Okay;
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+PeakHeight: Nominal peak height of the strands.
+
+Height is measured at the centre of a strand's cross-section at its seed, before #HeightJitter is applied.  #Taper
+scales it along the strand.  In `LIC` mode the grain is scaled to `[0, PeakHeight]`.  The value must be finite and zero
+or greater, and defaults to 1.  A height of 0 produces an empty height field.  This control accepts a parameter map.
+
+*********************************************************************************************************************/
+
+static ERR FLOWFX_SET_PeakHeight(extFlowFX *Self, double Value)
+{
+   if (not std::isfinite(Value)) return ERR::InvalidValue;
+   if (Value < 0.0) return ERR::OutOfRange;
+   return update_flow(Self, Self->PeakHeight, Value);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+PeriodX: Horizontal repeat period, in seeding cells.
+
+A value greater than 0 makes the output repeat every `PeriodX * CellWidth` so that it can be tiled seamlessly with
+@TileFX.  The value must lie in [0, 1048576] and defaults to 0, which disables wrapping.  The built-in field must also
+repeat: `PeriodX * CellWidth` must be a whole multiple of #WavelengthX, and #Lacunarity must be a whole number if
+#Octaves is greater than 1.  Otherwise drawing fails with `ERR::InvalidValue`.
+
+*********************************************************************************************************************/
+
+static ERR FLOWFX_SET_PeriodX(extFlowFX *Self, int Value)
+{
+   if ((Value < 0) or (Value > FLOW_MAX_PERIOD)) return ERR::OutOfRange;
+   return update_flow(Self, Self->PeriodX, Value);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+PeriodY: Vertical repeat period, in seeding cells.
+
+A value greater than 0 makes the output repeat every `PeriodY * CellHeight`.  The value must lie in [0, 1048576] and
+defaults to 0, which disables wrapping.  The same conditions as #PeriodX apply to #WavelengthY.
+
+*********************************************************************************************************************/
+
+static ERR FLOWFX_SET_PeriodY(extFlowFX *Self, int Value)
+{
+   if ((Value < 0) or (Value > FLOW_MAX_PERIOD)) return ERR::OutOfRange;
+   return update_flow(Self, Self->PeriodY, Value);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+Persistence: Amplitude multiplier between octaves of the built-in field.
+
+The value must lie in [0, 1] and defaults to 0.5.  Lower values give smoother flow.  Ignored when #FieldMode reads an
+external field.
+
+*********************************************************************************************************************/
+
+static ERR FLOWFX_SET_Persistence(extFlowFX *Self, double Value)
+{
+   return update_flow_range(Self, Self->Persistence, Value, 0.0, 1.0);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+Profile: Selects the cross-section height profile of each strand.
+Lookup: FLP
+
+`CYLINDER` (the default) gives a semicircular ridge with natural cylindrical highlights under @LightingFX.  `PARABOLA`
+and `COSINE` give smooth arches, `LINEAR` gives a triangular ridge, and `FLAT` gives a constant height with an
+anti-aliased edge, which suits masks.  Ignored in `LIC` mode.
+
+*********************************************************************************************************************/
+
+static ERR FLOWFX_SET_Profile(extFlowFX *Self, FLP Value)
+{
+   if ((int(Value) < int(FLP::CYLINDER)) or (int(Value) > int(FLP::FLAT))) return ERR::OutOfRange;
+   return update_flow(Self, Self->Profile, Value);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+Seed: Selects the built-in field, strand placement and per-strand variation.
+
+Any 64-bit value is accepted.  Defaults to 0.  The same seed always produces the same output, and clipped, partial and
+full redraws produce identical pixels.
+
+*********************************************************************************************************************/
+
+static ERR FLOWFX_SET_Seed(extFlowFX *Self, int64_t Value)
+{
+   return update_flow(Self, Self->Seed, Value);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+Stacking: Selects the order in which strands are stacked.
+Lookup: FLS
+
+`RANDOM` (the default) stacks strands in a random order fixed by #Seed.  `FLOW` stacks them by the position of their
+seeds along the base #Angle: a strand seeded further along the flow lies beneath one seeded further back.  For grass
+growing up the image (an #Angle of -90), blades rooted lower down are drawn in front, so that each blade hides the
+roots of those behind it as it would in a lawn seen from the side.  A parameter map on #Angle does not affect the
+order.
+
+The order decides which strand is on top where strands overlap with #CombineMode `OVER` and for `COLOUR` content, and
+which strand wins a tie for `ID` and `DIRECTION` content.  Both orders are independent of the drawn area, and both
+repeat with #PeriodX and #PeriodY.  Ignored in `LIC` mode.
+
+*********************************************************************************************************************/
+
+static ERR FLOWFX_SET_Stacking(extFlowFX *Self, FLS Value)
+{
+   if ((int(Value) < int(FLS::RANDOM)) or (int(Value) > int(FLS::FLOW))) return ERR::OutOfRange;
+   return update_flow(Self, Self->Stacking, Value);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+StepLength: Distance moved along the field at each integration step.
+
+Percentages refer to the normalised diagonal of the filter region.  The value must be finite and greater than zero,
+and defaults to `1%`.  A strand's length is approximately `Steps * StepLength`.  Shorter steps follow tight curves more
+accurately at a higher cost.
+
+*********************************************************************************************************************/
+
+static ERR FLOWFX_SET_StepLength(extFlowFX *Self, Unit &Value)
+{
+   return update_flow_unit(Self, Self->StepLength, Value, true);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+Steps: Number of integration steps for each strand.
+
+The value must lie in [1, 256] and defaults to 24.  In `STREAMLINES` mode this is the nominal number of steps in each
+strand, varied by #StepsJitter.  In `LIC` mode it is the number of steps traced in each direction from every pixel, so
+the kernel covers `2 * Steps * StepLength`.  The grain is sampled at most half a grain cell apart along the trace, with
+extra samples interpolated between steps, so a #StepLength longer than the grain costs no extra field evaluations and
+does not alias.
+
+*********************************************************************************************************************/
+
+static ERR FLOWFX_SET_Steps(extFlowFX *Self, int Value)
+{
+   if ((Value < 1) or (Value > FLOW_MAX_STEPS)) return ERR::OutOfRange;
+   return update_flow(Self, Self->Steps, Value);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+StepsJitter: Maximum fractional random variation in strand length.
+
+Each strand's step count is #Steps scaled by a random factor within `1 ± StepsJitter`.  The value must lie in [0, 1]
+and defaults to 0.25.  Ignored in `LIC` mode.
+
+*********************************************************************************************************************/
+
+static ERR FLOWFX_SET_StepsJitter(extFlowFX *Self, double Value)
+{
+   return update_flow_range(Self, Self->StepsJitter, Value, 0.0, 1.0);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+Stops: Colours `COLOUR` content through a custom colour ramp.
+
+Each strand is drawn in the colour that its strand ID, in `[0, 1)`, selects from the gradient defined by the stops.
+Because neighbouring strands have unrelated IDs, stops placed in an irregular order of tone give the most natural
+variation.  At least two stops are required, or the setter fails with `ERR::InvalidValue`.
+
+Setting stops replaces any named #ColourMap.  Set an empty array to clear the ramp and draw strands in greyscale.
+Other content ignores the ramp.
+
+*********************************************************************************************************************/
+
+static ERR FLOWFX_SET_Stops(extFlowFX *Self, std::span<const GradientStop> &Value)
+{
+   if (auto error = set_colour_ramp_stops(*Self, Value); error != ERR::Okay) return error;
+   effect_modified(Self);
+   return ERR::Okay;
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+StrandWidth: Nominal strand diameter, or the grain scale in `LIC` mode.
+
+Percentages refer to the normalised diagonal of the filter region.  The value must be finite and greater than zero, and
+defaults to `0.8%`.  In `STREAMLINES` mode this is the width of each strand at its seed, its widest point, before
+#WidthJitter is applied.  #Taper sets the width at the tips.  In `LIC` mode it is the size of the grain cells smeared
+along the field.  This control accepts a parameter map, whose percentages also refer to the normalised diagonal.
+
+*********************************************************************************************************************/
+
+static ERR FLOWFX_SET_StrandWidth(extFlowFX *Self, Unit &Value)
+{
+   return update_flow_unit(Self, Self->StrandWidth, Value, true);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+Taper: Width at the tips of each strand, as a fraction of its width at the seed.
+
+Each strand is at its full #StrandWidth at its seed and narrows towards its tips to `Taper` times that width, following
+the #Easing curve, which is linear by default.  Height falls in proportion to width.  A value of 0 brings strands to a
+fine point, which suits grass blades and hair tips, and 1 (the default) keeps them at full width and height to rounded
+ends.  The value must lie in [0, 1].
+
+When #Bidirectional is `FALSE`, the seed is the start of the strand, so the strand narrows from one end to the other.
+When `TRUE` (the default), the seed lies at the middle of the strand and both halves narrow towards their tips, giving
+a `Taper` to #StrandWidth to `Taper` progression.  Ignored in `LIC` mode.
+
+*********************************************************************************************************************/
+
+static ERR FLOWFX_SET_Taper(extFlowFX *Self, double Value)
+{
+   return update_flow_range(Self, Self->Taper, Value, 0.0, FLOW_MAX_TAPER);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+WavelengthX: Horizontal wavelength of the first octave of the built-in field.
+
+Percentages refer to the width of the filter region.  The value must be finite and greater than zero, and defaults to
+`25%`.  Larger values give broader sweeps.  Ignored when #FieldMode reads an external field.
+
+*********************************************************************************************************************/
+
+static ERR FLOWFX_SET_WavelengthX(extFlowFX *Self, Unit &Value)
+{
+   return update_flow_unit(Self, Self->WavelengthX, Value, true);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+WavelengthY: Vertical wavelength of the first octave of the built-in field.
+
+Percentages refer to the height of the filter region.  The value must be finite and greater than zero, and defaults to
+`25%`.  Ignored when #FieldMode reads an external field.
+
+*********************************************************************************************************************/
+
+static ERR FLOWFX_SET_WavelengthY(extFlowFX *Self, Unit &Value)
+{
+   return update_flow_unit(Self, Self->WavelengthY, Value, true);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+WidthJitter: Maximum fractional random variation in strand width.
+
+Each strand's width is #StrandWidth scaled by a random factor within `1 ± WidthJitter`.  The value must lie in [0,
+0.95] and defaults to 0.2.  Ignored in `LIC` mode.
+
+*********************************************************************************************************************/
+
+static ERR FLOWFX_SET_WidthJitter(extFlowFX *Self, double Value)
+{
+   return update_flow_range(Self, Self->WidthJitter, Value, 0.0, FLOW_MAX_WIDTH_JITTER);
+}
+/*********************************************************************************************************************
+
+-FIELD-
+XMLDef: Describes the primitive using the @FilterEffect.XMLDef format.
+
+The element is `xvg:feFlow`, with lower camel-case attributes named after the fields, a `field` attribute for the
+direction field, an `xvg:param` child for each parameter map, and a `colormap` attribute or `stop` children for the
+colour ramp.  Fields at their default values are omitted.
+-END-
+
+*********************************************************************************************************************/
+
+#include "filter_flow_def.c"
+
+static ERR flow_xml(const extFlowFX &Effect, filter_xml_element &Element)
+{
+   auto unit = [&](std::string_view Name, const Unit &Value, double Default) {
+      if ((Value.Value != Default) or (not Value.scaled())) write_filter_xml_unit(Element, Name, Value);
+   };
+
+   auto choice = [&](std::string_view Name, auto Value, auto Default, const FieldDef *Choices) {
+      if (Value IS Default) return;
+      for (auto option = Choices; option->Name; option++) {
+         if (option->Value != int(Value)) continue;
+         std::string text(option->Name);
+         text.front() = char(std::tolower(uint8_t(text.front())));
+         Element.attribute(Name, text);
+         return;
+      }
+      Element.Valid = false;
+   };
+
+   Element.Name = "xvg:feFlow";
+
+   choice("mode", Effect.Mode, FLM::STREAMLINES, clFlowFXFLM);
+   choice("fieldMode", Effect.FieldMode, FLD::CURL, clFlowFXFLD);
+   choice("fieldChannel", Effect.FieldChannel, MCH::LUMINANCE, clFlowFXMCH);
+   choice("profile", Effect.Profile, FLP::CYLINDER, clFlowFXFLP);
+   choice("combineMode", Effect.CombineMode, FLC::MAX, clFlowFXFLC);
+   choice("content", Effect.Content, FLK::HEIGHT, clFlowFXFLK);
+   choice("xvg:outputMode", Effect.OutputMode, FOM::HEIGHT, clFlowFXFOM);
+
+   unit("wavelengthX", Effect.WavelengthX, 0.25);
+   unit("wavelengthY", Effect.WavelengthY, 0.25);
+   unit("originX", Effect.OriginX, 0.0);
+   unit("originY", Effect.OriginY, 0.0);
+   unit("cellWidth", Effect.CellWidth, 0.04);
+   unit("cellHeight", Effect.CellHeight, 0.04);
+   unit("stepLength", Effect.StepLength, 0.01);
+   unit("strandWidth", Effect.StrandWidth, 0.008);
+
+   if (Effect.Seed != 0) Element.attribute("seed", Effect.Seed);
+   if (Effect.Octaves != 2) Element.attribute("octaves", Effect.Octaves);
+   if (Effect.Persistence != 0.5) Element.attribute("persistence", Effect.Persistence);
+   if (Effect.Lacunarity != 2.0) Element.attribute("lacunarity", Effect.Lacunarity);
+   if (Effect.Angle != 0.0) Element.attribute("angle", Effect.Angle);
+   if (Effect.FieldStrength != 1.0) Element.attribute("fieldStrength", Effect.FieldStrength);
+   if (Effect.Density != 1.0) Element.attribute("density", Effect.Density);
+   if (Effect.Jitter != 1.0) Element.attribute("jitter", Effect.Jitter);
+   if (Effect.Steps != 24) Element.attribute("steps", Effect.Steps);
+   if (not Effect.Bidirectional) Element.attribute("bidirectional", "false");
+   if (Effect.StepsJitter != 0.25) Element.attribute("stepsJitter", Effect.StepsJitter);
+   if (Effect.WidthJitter != 0.2) Element.attribute("widthJitter", Effect.WidthJitter);
+   if (Effect.Taper != 1.0) Element.attribute("taper", Effect.Taper);
+   choice("easing", Effect.Easing, GEZ::LINEAR, clFlowFXGEZ);
+   choice("stacking", Effect.Stacking, FLS::RANDOM, clFlowFXFLS);
+   if (Effect.PeakHeight != 1.0) Element.attribute("peakHeight", Effect.PeakHeight);
+   if (Effect.HeightJitter != 0.15) Element.attribute("heightJitter", Effect.HeightJitter);
+   if (Effect.PeriodX != 0) Element.attribute("periodX", Effect.PeriodX);
+   if (Effect.PeriodY != 0) Element.attribute("periodY", Effect.PeriodY);
+
+   return colour_ramp_xml(Effect, Element);
+}
+
+//********************************************************************************************************************
+
+static const FieldArray clFlowFXFields[] = {
+   { "ColourMap",     FDF_CPPSTRING|FDF_RW, nullptr, FLOWFX_SET_ColourMap },
+   { "Stops",         FDF_VECTOR|FDF_STRUCT|FDF_RW, nullptr, FLOWFX_SET_Stops, "GradientStop" },
+   { "Seed",          FDF_INT64|FDF_RW, nullptr, FLOWFX_SET_Seed },
+   { "WavelengthX",   FDF_UNIT|FDF_RW, nullptr, FLOWFX_SET_WavelengthX },
+   { "WavelengthY",   FDF_UNIT|FDF_RW, nullptr, FLOWFX_SET_WavelengthY },
+   { "OriginX",       FDF_UNIT|FDF_RW, nullptr, FLOWFX_SET_OriginX },
+   { "OriginY",       FDF_UNIT|FDF_RW, nullptr, FLOWFX_SET_OriginY },
+   { "CellWidth",     FDF_UNIT|FDF_RW, nullptr, FLOWFX_SET_CellWidth },
+   { "CellHeight",    FDF_UNIT|FDF_RW, nullptr, FLOWFX_SET_CellHeight },
+   { "StepLength",    FDF_UNIT|FDF_RW, nullptr, FLOWFX_SET_StepLength },
+   { "StrandWidth",   FDF_UNIT|FDF_RW, nullptr, FLOWFX_SET_StrandWidth },
+   { "Persistence",   FDF_DOUBLE|FDF_RW, nullptr, FLOWFX_SET_Persistence },
+   { "Lacunarity",    FDF_DOUBLE|FDF_RW, nullptr, FLOWFX_SET_Lacunarity },
+   { "Angle",         FDF_DOUBLE|FDF_RW, nullptr, FLOWFX_SET_Angle },
+   { "FieldStrength", FDF_DOUBLE|FDF_RW, nullptr, FLOWFX_SET_FieldStrength },
+   { "Density",       FDF_DOUBLE|FDF_RW, nullptr, FLOWFX_SET_Density },
+   { "Jitter",        FDF_DOUBLE|FDF_RW, nullptr, FLOWFX_SET_Jitter },
+   { "StepsJitter",   FDF_DOUBLE|FDF_RW, nullptr, FLOWFX_SET_StepsJitter },
+   { "WidthJitter",   FDF_DOUBLE|FDF_RW, nullptr, FLOWFX_SET_WidthJitter },
+   { "Taper",         FDF_DOUBLE|FDF_RW, nullptr, FLOWFX_SET_Taper },
+   { "PeakHeight",    FDF_DOUBLE|FDF_RW, nullptr, FLOWFX_SET_PeakHeight },
+   { "HeightJitter",  FDF_DOUBLE|FDF_RW, nullptr, FLOWFX_SET_HeightJitter },
+   { "Mode",          FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, FLOWFX_SET_Mode, &clFlowFXFLM },
+   { "FieldMode",     FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, FLOWFX_SET_FieldMode, &clFlowFXFLD },
+   { "FieldChannel",  FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, FLOWFX_SET_FieldChannel, &clFlowFXMCH },
+   { "Profile",       FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, FLOWFX_SET_Profile, &clFlowFXFLP },
+   { "CombineMode",   FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, FLOWFX_SET_CombineMode, &clFlowFXFLC },
+   { "Content",       FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, FLOWFX_SET_Content, &clFlowFXFLK },
+   { "OutputMode",    FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, FLOWFX_SET_OutputMode, &clFlowFXFOM },
+   { "Easing",        FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, FLOWFX_SET_Easing, &clFlowFXGEZ },
+   { "Stacking",      FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, FLOWFX_SET_Stacking, &clFlowFXFLS },
+   { "Octaves",       FDF_INT|FDF_RW, nullptr, FLOWFX_SET_Octaves },
+   { "Steps",         FDF_INT|FDF_RW, nullptr, FLOWFX_SET_Steps },
+   { "Bidirectional", FDF_INT|FDF_RW, nullptr, FLOWFX_SET_Bidirectional },
+   { "PeriodX",       FDF_INT|FDF_RW, nullptr, FLOWFX_SET_PeriodX },
+   { "PeriodY",       FDF_INT|FDF_RW, nullptr, FLOWFX_SET_PeriodY },
+   // Virtual fields
+   { "FieldFilter",   FDF_VIRTUAL|FDF_OBJECT|FDF_RW|FDF_PURE, FLOWFX_GET_FieldFilter, FLOWFX_SET_FieldFilter, CLASSID::FILTEREFFECT },
+   { "FieldType",     FDF_VIRTUAL|FDF_INT|FDF_LOOKUP|FDF_RW|FDF_PURE, FLOWFX_GET_FieldType, FLOWFX_SET_FieldType, &clFlowFXVSF },
+   { "XMLDef",        FDF_VIRTUAL|FDF_CPPSTRING|FDF_STORE|FDF_R|FDF_PURE, FILTEREFFECT_GET_XMLDef },
+   END_FIELD
+};
+
+//********************************************************************************************************************
+
+ERR init_flowfx(void)
+{
+   clFlowFX = objMetaClass::create::global(
+      fl::BaseClassID(CLASSID::FILTEREFFECT),
+      fl::ClassID(CLASSID::FLOWFX),
+      fl::Name("FlowFX"),
+      fl::Category(CCF::GRAPHICS),
+      fl::Actions(clFlowFXActions),
+      fl::Fields(clFlowFXFields),
+      fl::Size(sizeof(extFlowFX)),
+      fl::Path(MOD_PATH));
+
+   return clFlowFX ? ERR::Okay : ERR::AddClass;
+}

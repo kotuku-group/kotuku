@@ -2069,7 +2069,7 @@ identifier has no effect.</li>
 <p>WaitForObjects() acts as a front-end to <function>ProcessMessages</function>, with an ability to wait for a list of objects that are expected to signal an end to their activities.  An object can be signalled via the Signal() action, or via termination. By default, this function will only return once ALL of the objects are signalled or a time-out occurs.  Use the <code>PMF::ANY_SIGNAL</code> flag to return once ANY of the objects are signalled.</p>
 <p>It is guaranteed that the message queue will be consumed by <function>ProcessMessages</function> at least once before this function returns.</p>
 <p>Note that if an object has been signalled prior to entry to this function, its signal flag will be cleared and the object will not be monitored.</p>
-<p>If this function is called recursively, the state of the earlier call will be preserved so that it will not be affected by subsequent calls.</p>
+<p>If this function is called recursively, the state of the earlier call will be preserved so that it will not be affected by subsequent calls.  A recursive call cannot monitor an object that an earlier call is still monitoring, and fails with <code>ERR::Recursion</code> before any messages are processed.  Signal a different object, such as a private object created for the nested wait, in that case.</p>
     </description>
     <result type="ERR">
       <error code="Okay">Operation successful.</error>

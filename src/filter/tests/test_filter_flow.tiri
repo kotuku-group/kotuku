@@ -1,0 +1,1193 @@
+   include 'vector', 'filter'
+   module display as mGfx
+   module vector as mVec
+
+-- FlowFX: field defaults and validation, StrandWidth vs inherited Width separation, zero/empty output, analytic
+-- straight ridges, cross-section profiles, tapering, MAX/OVER/ADD combine modes, CURL vs PERLIN_ANGLE determinism, clip
+-- invariance across partial redraws, SCALAR_F32 height output feeding LightingFX, resource-budget guards, external
+-- INPUT_VECTOR / INPUT_ANGLE fields, LIC mode, periodic tiling, rotated clients, ID / COVERAGE / DIRECTION / COLOUR
+-- content
+-- and parameter maps.
+
+SIZE <const> = 64
+
+function makeScene(Options:table):<obj, obj>
+   local options = Options ?? {}
+   local page = options.page ?? SIZE
+   local scene = obj.new('VectorScene', { pageWidth=page, pageHeight=page, compliance=VSC_NONE })
+   local root = scene.new('VectorViewport', { width=page, height=page, colourSpace=VCS_SRGB })
+   local filter = scene.new('VectorFilter', {
+      units=VUNIT_USERSPACE, primitiveUnits=options.primitiveUnits ?? VUNIT_USERSPACE, x=0, y=0, width=SIZE,
+      height=SIZE, colourSpace=options.colourSpace ?? VCS_SRGB
+   })
+   check scene.mtAddDef('f', filter)
+   local fill = 'white'
+   if options.gradient then
+      local function stop(Offset:num, Red:num):struct<GradientStop>
+         local result = struct<GradientStop>
+         result.offset = Offset
+         result.rgb.red = Red
+         result.rgb.alpha = 1
+         return result
+      end
+      check scene.mtAddDef('ramp', scene.new('GradientLinear', {
+         units=VUNIT_USERSPACE, x1=0, y1=0, x2=SIZE, y2=SIZE,
+         stops=array<struct<GradientStop>> { stop(0, 0.1), stop(1, 0.8) }
+      }))
+      fill = 'url(#ramp)'
+   end
+   local rect = root.new('VectorRectangle', { width=SIZE, height=SIZE, fill=fill, filter='url(#f)' })
+   if options.transform then
+      local _, matrix = check rect.mtNewMatrix(false)
+      check mVec.ParseTransform(matrix, options.transform)
+   end
+   return scene, filter
+end
+
+-- Draws over an opaque blue background, which remains wherever the filter fails.
+
+function drawScene(Scene:obj):obj
+   local bitmap = obj.new('Bitmap', { width=Scene.pageWidth, height=Scene.pageHeight, bitsPerPixel=32,
+      flags=BMF_ALPHA_CHANNEL, bkgd='0,0,255,255', blendMode=BLM_NONE })
+   check bitmap.acClear()
+   Scene.bitmap = bitmap
+   check Scene.acDraw()
+   Scene.bitmap = nil
+   return bitmap
+end
+
+function render(Scene:obj):table
+   local bitmap <close> = drawScene(Scene)
+   local pixels = {}
+   for y in {0 to bitmap.height} do
+      for x in {0 to bitmap.width} do
+         local p = mGfx.ReadRGBPixel(bitmap, x, y)
+         pixels[y * bitmap.width + x] = f'{p.red},{p.green},{p.blue},{p.alpha}'
+      end
+   end
+   pixels.width = bitmap.width
+   pixels.height = bitmap.height
+   return pixels
+end
+
+function at(Pixels:table, X:num, Y:num):str
+   return Pixels[Y * Pixels.width + X]
+end
+
+function rgba(Pixels:table, X:num, Y:num):<num, num, num, num>
+   local parts = at(Pixels, X, Y).split(',')
+   return tonumber(parts[0]), tonumber(parts[1]), tonumber(parts[2]), tonumber(parts[3])
+end
+
+function isBlue(Pixels:table, X:num, Y:num):bool
+   return at(Pixels, X, Y) is '0,0,255,255'
+end
+
+-- True if every channel of two pixels differs by at most Tolerance.
+
+function near(A:table, AX:num, AY:num, B:table, BX:num, BY:num, Tolerance:num):bool
+   local r1, g1, b1, a1 = rgba(A, AX, AY)
+   local r2, g2, b2, a2 = rgba(B, BX, BY)
+   return (math.abs(r1 - r2) <= Tolerance) and (math.abs(g1 - g2) <= Tolerance) and
+      (math.abs(b1 - b2) <= Tolerance) and (math.abs(a1 - a2) <= Tolerance)
+end
+
+-- Straight unvaried strands of FLAT profile along Angle, one per 16 x 16 cell, centred on the cells.
+
+function ridgeFields(Extra:table):table
+   local fields = {
+      outputMode=FOM_IMAGE, fieldStrength=0, angle=0, jitter=0, stepsJitter=0, widthJitter=0, heightJitter=0,
+      taper=1, cellWidth=16, cellHeight=16, steps=16, stepLength=2, strandWidth=6, profile=FLP_FLAT,
+      combineMode=FLC_MAX, peakHeight=1
+   }
+   for k, v in Extra ?? {} do fields[k] = v end
+   return fields
+end
+
+-- Ends the filter with a check that outputs opaque black where a vector result equals Expected, and white elsewhere.
+
+function vectorCheck(Filter:obj, Result:obj, Expected:table)
+   local diff = Filter.new('MathFX', { input=Result, operator=MTH_SUBTRACT, valueB=Expected, outputMode=FOM_VECTOR })
+   local abs = Filter.new('MathFX', { input=diff, operator=MTH_ABS, outputMode=FOM_VECTOR })
+   local sum = Filter.new('MathFX', { input=abs, operator=MTH_DOT, valueB={1, 1} })
+   Filter.new('MathFX', { input=sum, operator=MTH_GREATER, valueB={1e-4}, outputMode=FOM_IMAGE,
+      alphaMode=MAM_OPAQUE })
+end
+
+--********************************************************************************************************************
+
+@Test function DefaultsAndValidation()
+   local scene <close>, filter = makeScene()
+   local fx = filter.new('FlowFX', { })
+
+   assert(fx.sourceType is VSF_NONE, 'FlowFX takes no primary input')
+   assert(fx.mode is FLM_STREAMLINES, 'Mode defaults to STREAMLINES')
+   assert(fx.fieldMode is FLD_CURL, 'FieldMode defaults to CURL')
+   assert(fx.fieldType is VSF_NONE, 'FieldType defaults to NONE')
+   assert(fx.fieldFilter is nil, 'FieldFilter defaults to nil')
+   assert(fx.fieldChannel is MCH_LUMINANCE, 'FieldChannel defaults to LUMINANCE')
+   assert(fx.octaves is 2, 'Octaves default')
+   assert(fx.persistence is 0.5, 'Persistence default')
+   assert(fx.lacunarity is 2, 'Lacunarity default')
+   assert(fx.angle is 0, 'Angle default')
+   assert(fx.fieldStrength is 1, 'FieldStrength default')
+   assert(fx.seed is 0, 'Seed default')
+   assert(fx.density is 1, 'Density default')
+   assert(fx.jitter is 1, 'Jitter default')
+   assert(fx.steps is 24, 'Steps default')
+   assert(fx.bidirectional is 1, 'Bidirectional defaults to TRUE')
+   assert(fx.stepsJitter is 0.25, 'StepsJitter default')
+   assert(fx.widthJitter is 0.2, 'WidthJitter default')
+   assert(fx.taper is 1, 'Taper default')
+   assert(fx.easing is GEZ_LINEAR, 'Easing defaults to LINEAR')
+   assert(fx.stacking is FLS_RANDOM, 'Stacking defaults to RANDOM')
+   assert(fx.profile is FLP_CYLINDER, 'Profile defaults to CYLINDER')
+   assert(fx.combineMode is FLC_MAX, 'CombineMode defaults to MAX')
+   assert(fx.peakHeight is 1, 'PeakHeight default')
+   assert(fx.heightJitter is 0.15, 'HeightJitter default')
+   assert((fx.periodX is 0) and (fx.periodY is 0), 'Periods default to 0')
+   assert(fx.content is FLK_HEIGHT, 'Content defaults to HEIGHT')
+   assert(fx.outputMode is FOM_HEIGHT, 'OutputMode defaults to HEIGHT')
+
+   -- 64-bit seed and distinct StrandWidth vs inherited FilterEffect.Width.
+
+   fx.seed = -5000000000
+   assert(fx.seed is -5000000000, 'Seeds must not be truncated to 32 bits')
+   fx.width = 48
+   fx.strandWidth = 3
+   assert((fx.width is 48) and (fx.strandWidth is 3), 'StrandWidth must not shadow FilterEffect.Width')
+
+   local nan = 0 / 0
+   local inf = 1 / 0
+   local cases = {
+      { 'wavelengthX', 0, ERR_OutOfRange }, { 'wavelengthX', -2, ERR_OutOfRange }, { 'wavelengthX', nan, ERR_InvalidValue },
+      { 'wavelengthY', 0, ERR_OutOfRange }, { 'wavelengthY', inf, ERR_InvalidValue },
+      { 'originX', nan, ERR_InvalidValue }, { 'originY', inf, ERR_InvalidValue },
+      { 'cellWidth', 0, ERR_OutOfRange }, { 'cellWidth', '-5%', ERR_OutOfRange },
+      { 'cellHeight', -1, ERR_OutOfRange }, { 'cellHeight', nan, ERR_InvalidValue },
+      { 'stepLength', 0, ERR_OutOfRange }, { 'stepLength', -1, ERR_OutOfRange },
+      { 'strandWidth', 0, ERR_OutOfRange }, { 'strandWidth', -0.5, ERR_OutOfRange },
+      { 'octaves', 0, ERR_OutOfRange }, { 'octaves', 9, ERR_OutOfRange },
+      { 'persistence', -0.1, ERR_OutOfRange }, { 'persistence', 1.1, ERR_OutOfRange },
+      { 'lacunarity', 0.5, ERR_OutOfRange }, { 'lacunarity', 8.5, ERR_OutOfRange },
+      { 'angle', nan, ERR_InvalidValue }, { 'angle', inf, ERR_InvalidValue },
+      { 'fieldStrength', -0.1, ERR_OutOfRange }, { 'fieldStrength', 1.1, ERR_OutOfRange },
+      { 'density', -0.1, ERR_OutOfRange }, { 'density', 16.5, ERR_OutOfRange }, { 'density', nan, ERR_InvalidValue },
+      { 'jitter', -0.1, ERR_OutOfRange }, { 'jitter', 1.1, ERR_OutOfRange },
+      { 'steps', 0, ERR_OutOfRange }, { 'steps', 257, ERR_OutOfRange },
+      { 'stepsJitter', -0.1, ERR_OutOfRange }, { 'stepsJitter', 1.1, ERR_OutOfRange },
+      { 'widthJitter', -0.1, ERR_OutOfRange }, { 'widthJitter', 0.96, ERR_OutOfRange },
+      { 'taper', -0.1, ERR_OutOfRange }, { 'taper', 1.01, ERR_OutOfRange }, { 'easing', 10, ERR_OutOfRange },
+      { 'stacking', 2, ERR_OutOfRange },
+      { 'peakHeight', -0.1, ERR_OutOfRange }, { 'peakHeight', nan, ERR_InvalidValue },
+      { 'heightJitter', -0.1, ERR_OutOfRange }, { 'heightJitter', 1.1, ERR_OutOfRange },
+      { 'periodX', -1, ERR_OutOfRange }, { 'periodX', 1048577, ERR_OutOfRange },
+      { 'periodY', -1, ERR_OutOfRange }, { 'periodY', 1048577, ERR_OutOfRange },
+      { 'fieldType', VSF_FILL, ERR_NoSupport },
+      { 'outputMode', FOM_NATIVE, ERR_OutOfRange }
+   }
+
+   for _, entry in cases do
+      local field, value, expected = entry[0], entry[1], entry[2]
+      local before = fx.get(field)
+      local error = fx.set(field, value)
+      assert(error is expected, f'{field} = {value} returned {mSys.GetErrorMsg(error)}')
+      assert(fx.get(field) is before, f'A rejected {field} must keep its previous value')
+   end
+end
+
+--********************************************************************************************************************
+
+@Test function ZeroAndEmptyOutput()
+   for _, zero_field in { 'density', 'peakHeight' } do
+      local scene <close>, filter = makeScene()
+      local cfg = { outputMode=FOM_IMAGE, cellWidth=8, cellHeight=8, strandWidth=4 }
+      cfg[zero_field] = 0
+      filter.new('FlowFX', cfg)
+
+      local pixels = render(scene)
+      for y in {0 to SIZE} do
+         for x in {0 to SIZE} do
+            assert(at(pixels, x, y) is '0,0,0,255', f'{zero_field}=0 must yield opaque black at ({x},{y}), got {at(pixels, x, y)}')
+         end
+      end
+   end
+end
+
+--********************************************************************************************************************
+
+@Test function AnalyticStraightRidges()
+   -- Horizontal ridges: cells at y = 8, 24, 40, 56 (cellHeight = 16, jitter = 0), horizontal strands along Angle = 0.
+   local scene_h <close>, filter_h = makeScene()
+   filter_h.new('FlowFX', {
+      outputMode=FOM_IMAGE, fieldStrength=0, angle=0, jitter=0, stepsJitter=0, widthJitter=0, heightJitter=0,
+      taper=1, cellWidth=16, cellHeight=16, steps=16, stepLength=2, strandWidth=6, profile=FLP_FLAT,
+      combineMode=FLC_MAX, peakHeight=1
+   })
+   local px_h = render(scene_h)
+
+   -- Along ridge centre y=8, pixels are white; along gap y=0 and y=16, pixels are black.
+   for x in {4 to SIZE - 4} do
+      local r, g, b, a = rgba(px_h, x, 8)
+      assert((r is 255) and (g is 255) and (b is 255) and (a is 255),
+         f'Expected white on horizontal ridge at ({x},8), got {at(px_h, x, 8)}')
+      assert(at(px_h, x, 16) is '0,0,0,255', f'Expected black in gap at ({x},16), got {at(px_h, x, 16)}')
+   end
+
+   -- Vertical ridges (Angle = 90) must be the exact transpose of Angle = 0.
+   local scene_v <close>, filter_v = makeScene()
+   filter_v.new('FlowFX', {
+      outputMode=FOM_IMAGE, fieldStrength=0, angle=90, jitter=0, stepsJitter=0, widthJitter=0, heightJitter=0,
+      taper=1, cellWidth=16, cellHeight=16, steps=16, stepLength=2, strandWidth=6, profile=FLP_FLAT,
+      combineMode=FLC_MAX, peakHeight=1
+   })
+   local px_v = render(scene_v)
+
+   for y in {4 to SIZE - 4} do
+      assert(at(px_v, 8, y) is '255,255,255,255', f'Expected white on vertical ridge at (8,{y}), got {at(px_v, 8, y)}')
+      assert(at(px_v, 16, y) is '0,0,0,255', f'Expected black in vertical gap at (16,{y}), got {at(px_v, 16, y)}')
+   end
+end
+
+--********************************************************************************************************************
+
+@Test function ProfilesAndCombineModes()
+   -- Single horizontal strand at y = 32.5 (cellHeight = 64, originY = 0.5, jitter = 0), radius = 8 (strandWidth = 16).
+   -- Sample at pixel (32, 32) centre (32.5, 32.5) where q = 0, and pixel (32, 36) centre (32.5, 36.5) where q = 0.5.
+   local half_values = {}
+   for _, prof in { FLP_FLAT, FLP_CYLINDER, FLP_PARABOLA, FLP_COSINE, FLP_LINEAR } do
+      local scene <close>, filter = makeScene()
+      filter.new('FlowFX', {
+         outputMode=FOM_IMAGE, fieldStrength=0, angle=0, jitter=0, stepsJitter=0, widthJitter=0, heightJitter=0,
+         taper=1, originY=0.5, cellWidth=64, cellHeight=64, steps=16, stepLength=2, strandWidth=16, profile=prof,
+         combineMode=FLC_MAX, peakHeight=1
+      })
+      local pixels = render(scene)
+      local centre = rgba(pixels, 32, 32)
+      local half = rgba(pixels, 32, 36)
+      assert(centre >= 250, f'Profile {prof} centre should be near 255, got {centre}')
+      half_values[prof] = half
+   end
+
+   assert(half_values[FLP_FLAT] > half_values[FLP_CYLINDER], 'FLAT must exceed CYLINDER at half radius')
+   assert(half_values[FLP_CYLINDER] > half_values[FLP_PARABOLA], 'CYLINDER must exceed PARABOLA at half radius')
+   assert(half_values[FLP_PARABOLA] > half_values[FLP_LINEAR], 'PARABOLA must exceed LINEAR at half radius')
+
+   -- Combine modes MAX, OVER, ADD on overlapping strands with peakHeight = 0.4.
+   local max_sum, add_sum, over_nonzero = 0, 0, 0
+   for _, mode in { FLC_MAX, FLC_OVER, FLC_ADD } do
+      local scene <close>, filter = makeScene()
+      filter.new('FlowFX', {
+         outputMode=FOM_IMAGE, seed=11, cellWidth=8, cellHeight=8, density=2, steps=16, stepLength=2,
+         strandWidth=5, peakHeight=0.4, combineMode=mode
+      })
+      local pixels = render(scene)
+      local total = 0
+      for y in {0 to SIZE} do
+         for x in {0 to SIZE} do
+            assert(not isBlue(pixels, x, y), f'Combine mode {mode} failed to draw')
+            local r = rgba(pixels, x, y)
+            total += r
+            if (mode is FLC_OVER) and (r > 0) then over_nonzero++ end
+         end
+      end
+      if mode is FLC_MAX then max_sum = total
+      elseif mode is FLC_ADD then add_sum = total end
+   end
+
+   assert(add_sum > max_sum, f'ADD total ({add_sum}) must exceed MAX total ({max_sum}) when strands overlap')
+   assert(over_nonzero > 100, 'OVER mode must render visible strands')
+end
+
+--********************************************************************************************************************
+
+@Test function TaperNarrowsTowardsTheEnd()
+   -- One forward strand along y = 32.5 from its seed at x = 0 to x = 48 (originX = -32 centres the seed on the left
+   -- edge), starting at a radius of 8.  T is x / 48 along the strand, and the radius at T is 8 * (1 + (Taper - 1) * T).
+   local function strand(Taper:num, Content:num, Easing:any):table
+      local scene <close>, filter = makeScene()
+      filter.new('FlowFX', ridgeFields({
+         taper=Taper, content=Content, easing=Easing ?? GEZ_LINEAR, bidirectional=false, originX=-32, originY=0.5,
+         cellWidth=64, cellHeight=64, steps=24, stepLength=2, strandWidth=16
+      }))
+      return render(scene)
+   end
+
+   local function value(Pixels:table, X:num, Y:num):num
+      local r = rgba(Pixels, X, Y)
+      return r
+   end
+
+   -- Taper = 0: full width at the start, half width at the middle, a fine point at the end.
+   local cov = strand(0, FLK_COVERAGE)
+   assert(value(cov, 4, 26) is 255, f'The start must keep its full width, got {at(cov, 4, 26)}')
+   assert(value(cov, 24, 30) is 255, f'The middle must be covered within half width, got {at(cov, 24, 30)}')
+   assert(value(cov, 24, 26) is 0, f'The middle must be narrower than the start, got {at(cov, 24, 26)}')
+   assert(value(cov, 44, 29) is 0, f'The end must be narrow, got {at(cov, 44, 29)}')
+   local tip = value(cov, 46, 32)
+   assert((tip > 0) and (tip < 200), f'A sub-pixel tip must fade rather than clamp to full coverage, got {tip}')
+   assert(value(cov, 52, 32) is 0, f'Nothing may be drawn beyond the end, got {at(cov, 52, 32)}')
+
+   -- Taper = 0.5: the end keeps half its starting radius.
+   cov = strand(0.5, FLK_COVERAGE)
+   assert(value(cov, 44, 29) is 255, f'Taper 0.5 must keep a radius above 3 at x = 44, got {at(cov, 44, 29)}')
+   assert(value(cov, 44, 26) is 0, f'Taper 0.5 must narrow below a radius of 6 at x = 44, got {at(cov, 44, 26)}')
+
+   -- Taper = 1: full width to the end.
+   cov = strand(1, FLK_COVERAGE)
+   assert(value(cov, 44, 26) is 255, f'Taper 1 must keep its full width to the end, got {at(cov, 44, 26)}')
+
+   -- Height falls in proportion to width.  Pixel centre x = 24.5 gives T = 0.51 and an expected height near 125.
+   local height = strand(0, FLK_HEIGHT)
+   local start = value(height, 0, 32)
+   local middle = value(height, 24, 32)
+   assert(start >= 250, f'The start must be at full height, got {start}')
+   assert(math.abs(middle - 125) <= 3, f'The middle must be at about half height, got {middle}')
+
+   -- Easing remaps T before the width is interpolated.  At pixel centre x = 24.5 (T = 0.51), CUBIC_IN keeps a radius
+   -- of 8 * (1 - T^3) = 6.9 and OUT narrows to 8 * (1 - T)^2 = 1.9.  Lookup names are accepted as for any lookup.
+   cov = strand(0, FLK_COVERAGE, 'CubicIn')
+   assert(value(cov, 24, 26) is 255, f'CUBIC_IN must hold the width at the middle, got {at(cov, 24, 26)}')
+   assert(value(cov, 4, 26) is 255, f'CUBIC_IN must start at full width, got {at(cov, 4, 26)}')
+   assert(value(cov, 52, 32) is 0, f'CUBIC_IN must still end at the strand end, got {at(cov, 52, 32)}')
+
+   cov = strand(0, FLK_COVERAGE, GEZ_OUT)
+   assert(value(cov, 24, 30) < 255, f'OUT must narrow early, got {at(cov, 24, 30)}')
+   assert(value(cov, 24, 32) is 255, f'OUT must still cover the centre line, got {at(cov, 24, 32)}')
+
+   height = strand(0, FLK_HEIGHT, GEZ_CUBIC_IN)
+   middle = value(height, 24, 32)
+   assert(math.abs(middle - 221) <= 3, f'Height must follow the eased width, got {middle}')
+
+   -- Easing has no effect without a taper.
+   local plain = strand(1, FLK_HEIGHT)
+   local eased = strand(1, FLK_HEIGHT, GEZ_CIRCLE_IN)
+   for x in {0 to 48} do
+      assert(at(plain, x, 32) is at(eased, x, 32), f'Easing must not change an untapered strand at x = {x}')
+   end
+end
+
+--********************************************************************************************************************
+
+@Test function BidirectionalTaperIsSymmetric()
+   -- One bidirectional strand along y = 32.5 with its seed at x = 32, traced 12 steps of 2 each way to x = 8 and 56.
+   -- Pixel centres x + 0.5 and 63.5 - x are mirror images about the seed.
+   local function strand(Easing:num):table
+      local scene <close>, filter = makeScene()
+      filter.new('FlowFX', ridgeFields({
+         taper=0, easing=Easing, content=FLK_COVERAGE, originY=0.5, cellWidth=64, cellHeight=64, steps=24,
+         stepLength=2, strandWidth=16
+      }))
+      return render(scene)
+   end
+
+   for _, easing in { GEZ_LINEAR, GEZ_CUBIC_IN, GEZ_OUT } do
+      local cov = strand(easing)
+      for _, x in { 31, 32 } do
+         assert(rgba(cov, x, 26) is 255, f'Easing {easing}: the seed must be at full width, got {at(cov, x, 26)}')
+      end
+      for _, x in { 9, 54 } do
+         assert(rgba(cov, x, 32) > 0, f'Easing {easing}: the strand must reach its tip at x = {x}')
+         assert(rgba(cov, x, 29) is 0, f'Easing {easing}: the strand must be narrow at its tip at x = {x}')
+      end
+      for _, x in { 4, 59 } do
+         assert(at(cov, x, 32) is '0,0,0,255', f'Easing {easing}: nothing may be drawn past a tip at x = {x}')
+      end
+      for x in {6 to 32} do
+         for y in {22 to 43} do
+            assert(near(cov, x, y, cov, 63 - x, y, 1),
+               f'Easing {easing}: coverage must mirror about the seed at ({x},{y}), {at(cov, x, y)} vs ' ..
+               f'{at(cov, 63 - x, y)}')
+         end
+      end
+   end
+
+   -- At pixel centre x = 12.5 (|T| = 0.8125), LINEAR has narrowed to a radius of 1.5 and CUBIC_IN holds 3.7, so only
+   -- CUBIC_IN covers (12, 30) at a distance of 2 from the centre line.
+   assert(rgba(strand(GEZ_LINEAR), 12, 30) is 0, 'LINEAR must narrow towards the backward tip')
+   assert(rgba(strand(GEZ_CUBIC_IN), 12, 30) is 255, 'CUBIC_IN must hold the width longer on the backward half')
+end
+
+--********************************************************************************************************************
+
+@Test function FieldModesAndDeterminism()
+   local function renderMode(FieldMode:num, Seed:num):table
+      local scene <close>, filter = makeScene()
+      filter.new('FlowFX', {
+         outputMode=FOM_IMAGE, fieldMode=FieldMode, seed=Seed, cellWidth=8, cellHeight=8,
+         steps=16, stepLength=1.5, strandWidth=3
+      })
+      return render(scene)
+   end
+
+   local curl_a = renderMode(FLD_CURL, 7)
+   local curl_b = renderMode(FLD_CURL, 7)
+   local curl_c = renderMode(FLD_CURL, 8)
+   local angle_a = renderMode(FLD_PERLIN_ANGLE, 7)
+
+   local diff_seed, diff_mode, nonzero = 0, 0, 0
+   for y in {0 to SIZE} do
+      for x in {0 to SIZE} do
+         assert(at(curl_a, x, y) is at(curl_b, x, y), f'Same seed must be deterministic at ({x},{y})')
+         if at(curl_a, x, y) != at(curl_c, x, y) then diff_seed++ end
+         if at(curl_a, x, y) != at(angle_a, x, y) then diff_mode++ end
+         if rgba(curl_a, x, y) > 0 then nonzero++ end
+      end
+   end
+
+   assert(nonzero > 100, 'CURL mode must render visible strands')
+   assert(diff_seed > 100, 'Different seeds must produce different patterns')
+   assert(diff_mode > 100, 'CURL and PERLIN_ANGLE must produce different patterns')
+end
+
+--********************************************************************************************************************
+
+@Test function ClipInvariance()
+   for _, mode in { FLC_MAX, FLC_OVER, FLC_ADD } do
+      local scene_full <close>, filter_full = makeScene({ page=SIZE })
+      filter_full.new('FlowFX', {
+         outputMode=FOM_IMAGE, seed=23, cellWidth=8, cellHeight=8, density=1.5, steps=16, stepLength=1.5,
+         strandWidth=3, combineMode=mode
+      })
+      local full = render(scene_full)
+
+      local clip_size = 32
+      local scene_clip <close>, filter_clip = makeScene({ page=clip_size })
+      filter_clip.new('FlowFX', {
+         outputMode=FOM_IMAGE, seed=23, cellWidth=8, cellHeight=8, density=1.5, steps=16, stepLength=1.5,
+         strandWidth=3, combineMode=mode
+      })
+      local clipped = render(scene_clip)
+
+      for y in {0 to clip_size} do
+         for x in {0 to clip_size} do
+            assert(at(clipped, x, y) is at(full, x, y),
+               f'Clip invariance failed for mode {mode} at ({x},{y}): {at(clipped, x, y)} vs {at(full, x, y)}')
+         end
+      end
+   end
+end
+
+--********************************************************************************************************************
+
+@Test function HeightOutputFeedsLighting()
+   local scene <close>, filter = makeScene()
+   local flow = filter.new('FlowFX', {
+      outputMode=FOM_HEIGHT, seed=5, cellWidth=8, cellHeight=8, steps=16, stepLength=1.5, strandWidth=4
+   })
+   local light = filter.new('LightingFX', {
+      type=LT_DIFFUSE, sourceType=VSF_REFERENCE, input=flow, scale=8, constant=1.0
+   })
+   check light.mtSetDistantLight(45, 45)
+
+   local pixels = render(scene)
+   local min_r, max_r = 255, 0
+   for y in {2 to SIZE - 2} do
+      for x in {2 to SIZE - 2} do
+         assert(not isBlue(pixels, x, y), f'FlowFX HEIGHT -> LightingFX failed at ({x},{y})')
+         local r = rgba(pixels, x, y)
+         if r < min_r then min_r = r end
+         if r > max_r then max_r = r end
+      end
+   end
+
+   assert(max_r - min_r > 20, f'Expected lit relief contrast from FlowFX height map, got range [{min_r}, {max_r}]')
+end
+
+--********************************************************************************************************************
+
+@Test function ValidationAndResourceBudgets()
+   -- Incompatible Content / OutputMode fails cleanly (blue background retained).
+   do
+      local scene <close>, filter = makeScene()
+      filter.new('FlowFX', { content=FLK_DIRECTION, outputMode=FOM_HEIGHT })
+      local pixels = render(scene)
+      assert(isBlue(pixels, 16, 16), 'Incompatible Content/OutputMode must fail draw')
+   end
+
+   -- Exceeding FLOW_MAX_CELLS fails cleanly with ERR_OutOfRange (blue background retained).
+   do
+      local scene <close>, filter = makeScene()
+      filter.new('FlowFX', {
+         outputMode=FOM_IMAGE, cellWidth=0.05, cellHeight=0.05, steps=1, stepLength=0.1, strandWidth=0.1
+      })
+      local pixels = render(scene)
+      assert(isBlue(pixels, 16, 16), 'Exceeding FLOW_MAX_CELLS must fail draw')
+   end
+end
+
+--********************************************************************************************************************
+-- A constant external field reproduces the built-in base direction exactly: a VECTOR_F32 (0, 1) field, a SCALAR_F32
+-- angle of 0.25 turns and an RGBA8 vector all trace the same vertical ridges as Angle = 90.
+
+@Test function ExternalFields()
+   local scene_ref <close>, filter_ref = makeScene()
+   filter_ref.new('FlowFX', ridgeFields({ angle=90 }))
+   local reference = render(scene_ref)
+
+   local scene_v <close>, filter_v = makeScene()
+   local vectors = filter_v.new('MathFX', { sourceType=VSF_NONE, valueA={0, 1}, valueB={0, 0}, outputMode=FOM_VECTOR })
+   filter_v.new('FlowFX', ridgeFields({ fieldMode=FLD_INPUT_VECTOR, fieldFilter=vectors, fieldStrength=1 }))
+   local from_vector = render(scene_v)
+
+   local scene_a <close>, filter_a = makeScene()
+   local angles = filter_a.new('MathFX', { sourceType=VSF_NONE, valueA={0.25}, valueB={0} })
+   local flow_a = filter_a.new('FlowFX', ridgeFields({ fieldMode=FLD_INPUT_ANGLE, fieldFilter=angles,
+      fieldStrength=1 }))
+   assert(flow_a.fieldType is VSF_REFERENCE, 'Setting FieldFilter must set FieldType to REFERENCE')
+   local from_angle = render(scene_a)
+
+   for y in {0 to SIZE} do
+      for x in {0 to SIZE} do
+         assert(near(from_vector, x, y, reference, x, y, 1),
+            f'INPUT_VECTOR differs at ({x},{y}): {at(from_vector, x, y)} vs {at(reference, x, y)}')
+         assert(near(from_angle, x, y, reference, x, y, 1),
+            f'INPUT_ANGLE differs at ({x},{y}): {at(from_angle, x, y)} vs {at(reference, x, y)}')
+      end
+   end
+
+   -- RGBA8 vectors are decoded as (2R - 1, 2G - 1).  G = 255 with R = 128 is within 0.25 degrees of vertical.
+
+   local scene_c <close>, filter_c = makeScene()
+   local flood = filter_c.new('FloodFX', { colour=struct<FRGB> { red=128 / 255, green=1, blue=0, alpha=1 } })
+   filter_c.new('FlowFX', ridgeFields({ fieldMode=FLD_INPUT_VECTOR, fieldFilter=flood, fieldStrength=1 }))
+   local from_image = render(scene_c)
+   for y in {4 to SIZE - 4} do
+      assert(at(from_image, 8, y) is '255,255,255,255',
+         f'Expected a vertical ridge at (8,{y}), got {at(from_image, 8, y)}')
+      assert(at(from_image, 16, y) is '0,0,0,255', f'Expected a vertical gap at (16,{y}), got {at(from_image, 16, y)}')
+   end
+
+   -- FieldStrength blends the external direction with Angle: 0 ignores the field entirely.
+
+   local scene_s <close>, filter_s = makeScene()
+   local zero_vectors = filter_s.new('MathFX', { sourceType=VSF_NONE, valueA={0, 1}, valueB={0, 0},
+      outputMode=FOM_VECTOR })
+   filter_s.new('FlowFX', ridgeFields({ fieldMode=FLD_INPUT_VECTOR, fieldFilter=zero_vectors, fieldStrength=0 }))
+   local ignored = render(scene_s)
+   for x in {4 to SIZE - 4} do
+      assert(at(ignored, x, 8) is '255,255,255,255', f'FieldStrength 0 must follow Angle 0 at ({x},8)')
+   end
+
+   -- A standard source is accepted as the field.
+
+   local scene_g <close>, filter_g = makeScene()
+   filter_g.new('FlowFX', { outputMode=FOM_IMAGE, fieldMode=FLD_INPUT_ANGLE, fieldType=VSF_GRAPHIC,
+      fieldChannel=MCH_RED, cellWidth=8, cellHeight=8, strandWidth=3 })
+   assert(not isBlue(render(scene_g), 16, 16), 'SourceGraphic must be usable as an angle field')
+end
+
+--********************************************************************************************************************
+
+@Test function MissingExternalFieldFails()
+   for _, mode in { FLD_INPUT_VECTOR, FLD_INPUT_ANGLE } do
+      for _, lic in { FLM_STREAMLINES, FLM_LIC } do
+         local scene <close>, filter = makeScene()
+         filter.new('FlowFX', { outputMode=FOM_IMAGE, fieldMode=mode, mode=lic })
+         assert(isBlue(render(scene), 16, 16), f'FieldMode {mode} without a field must fail to draw (mode {lic})')
+      end
+   end
+
+   -- A field that is bound and then cleared reverts to NONE.
+
+   local scene <close>, filter = makeScene()
+   local vectors = filter.new('MathFX', { sourceType=VSF_NONE, valueA={0, 1}, valueB={0, 0}, outputMode=FOM_VECTOR })
+   local fx = filter.new('FlowFX', { outputMode=FOM_IMAGE, fieldMode=FLD_INPUT_VECTOR, fieldFilter=vectors })
+   assert(fx.fieldFilter.id is vectors.id, 'FieldFilter must read back')
+   fx.fieldFilter = nil
+   assert(fx.fieldType is VSF_NONE, 'Clearing FieldFilter must reset FieldType')
+   assert(isBlue(render(scene), 16, 16), 'A cleared field must fail to draw')
+end
+
+--********************************************************************************************************************
+-- LIC output is deterministic, centred on PeakHeight / 2 with stable contrast, independent of the drawn area, and
+-- supports HEIGHT and DIRECTION content only.
+
+@Test function LineIntegralConvolution()
+   local function lic(Extra:table, Page:num):table
+      local scene <close>, filter = makeScene({ page=Page ?? SIZE })
+      local fields = { mode=FLM_LIC, outputMode=FOM_IMAGE, seed=9, strandWidth=2, stepLength=1, steps=16 }
+      for k, v in Extra ?? {} do fields[k] = v end
+      filter.new('FlowFX', fields)
+      return render(scene)
+   end
+
+   local function stats(Pixels:table):<num, num>
+      local sum, sum_sq, n = 0, 0, 0
+      for y in {0 to Pixels.height} do
+         for x in {0 to Pixels.width} do
+            local r, g, b, a = rgba(Pixels, x, y)
+            assert((r is g) and (g is b) and (a is 255),
+               f'LIC must be opaque grey at ({x},{y}), got {at(Pixels, x, y)}')
+            sum += r
+            sum_sq += r * r
+            n++
+         end
+      end
+      local mean = sum / n
+      return mean, math.sqrt((sum_sq / n) - (mean * mean))
+   end
+
+   local a = lic()
+   local b = lic()
+   local partial = lic(nil, 32)
+   for y in {0 to SIZE} do
+      for x in {0 to SIZE} do
+         assert(at(a, x, y) is at(b, x, y), f'LIC must be deterministic at ({x},{y})')
+         if (x < 32) and (y < 32) then
+            assert(at(partial, x, y) is at(a, x, y), f'LIC clip invariance failed at ({x},{y})')
+         end
+      end
+   end
+
+   -- Contrast is normalised analytically, so different kernel lengths and step lengths give similar statistics.
+
+   for _, extra in { {}, { steps=48 }, { stepLength=3 }, { fieldMode=FLD_PERLIN_ANGLE } } do
+      local mean, sd = stats(lic(extra))
+      assert((mean > 100) and (mean < 155), f'LIC mean {mean} should be near 128')
+      assert((sd > 30) and (sd < 75), f'LIC standard deviation {sd} should be near 51')
+   end
+
+   -- A different seed changes the grain.
+
+   local c = lic({ seed=10 })
+   local diff = 0
+   for y in {0 to SIZE} do
+      for x in {0 to SIZE} do
+         if at(a, x, y) != at(c, x, y) then diff++ end
+      end
+   end
+   assert(diff > (SIZE * SIZE) / 2, 'A different seed must change the LIC grain')
+
+   -- PeakHeight scales the output.
+
+   local mean_half = stats(lic({ peakHeight=0.5 }))
+   assert((mean_half > 50) and (mean_half < 78), f'PeakHeight 0.5 should halve the mean, got {mean_half}')
+
+   -- With FieldStrength 0 and Angle 0, the grain is smeared horizontally: rows vary less along X than along Y.
+
+   local straight = lic({ fieldStrength=0, angle=0, steps=24 })
+   local dx, dy = 0, 0
+   for y in {0 to SIZE - 1} do
+      for x in {0 to SIZE - 1} do
+         local v = rgba(straight, x, y)
+         dx += math.abs(rgba(straight, x + 1, y) - v)
+         dy += math.abs(rgba(straight, x, y + 1) - v)
+      end
+   end
+   assert(dx * 3 < dy, f'Horizontal LIC must be smooth along X ({dx}) relative to Y ({dy})')
+
+   -- ID, COVERAGE and COLOUR content are not supported in LIC mode.
+
+   for _, content in { FLK_ID, FLK_COVERAGE, FLK_COLOUR } do
+      local scene <close>, filter = makeScene()
+      filter.new('FlowFX', { mode=FLM_LIC, outputMode=FOM_IMAGE, content=content, combineMode=FLC_OVER })
+      assert(isBlue(render(scene), 16, 16), f'LIC with content {content} must fail to draw')
+   end
+
+   -- DIRECTION content outputs the field tangent directly.
+
+   local scene <close>, filter = makeScene()
+   local flow = filter.new('FlowFX', { mode=FLM_LIC, content=FLK_DIRECTION, outputMode=FOM_VECTOR, fieldStrength=0,
+      angle=90 })
+   vectorCheck(filter, flow, {0, 1})
+   local tangents = render(scene)
+   for y in {0 to SIZE} do
+      for x in {0 to SIZE} do
+         assert(at(tangents, x, y) is '0,0,0,255', f'LIC tangent at ({x},{y}) must be (0, 1), got {at(tangents, x, y)}')
+      end
+   end
+end
+
+--********************************************************************************************************************
+-- A periodic FlowFX repeats exactly every Period cells, and one period fed to TileFX reproduces the full output.
+
+@Test function PeriodicTiling()
+   local function periodic(Extra:table, Region:num):table
+      local scene <close>, filter = makeScene()
+      local fields = { outputMode=FOM_IMAGE, seed=4, cellWidth=8, cellHeight=8, periodX=4, periodY=4,
+         wavelengthX=16, wavelengthY=32, strandWidth=3, stepLength=1.5, steps=20, density=1.5 }
+      for k, v in Extra ?? {} do fields[k] = v end
+      if Region then
+         fields.x = 0
+         fields.y = 0
+         fields.width = Region
+         fields.height = Region
+      end
+      local fx = filter.new('FlowFX', fields)
+      if Region then filter.new('TileFX', { input=fx }) end
+      return render(scene)
+   end
+
+   for _, extra in { {}, { combineMode=FLC_OVER }, { mode=FLM_LIC, strandWidth=1.5, stepLength=1 } } do
+      local full = periodic(extra)
+      local crossing = false
+      for y in {0 to 32} do
+         for x in {0 to SIZE} do
+            assert(near(full, x, y, full, x, y + 32, 1), f'Pixel ({x},{y}) must repeat vertically ({extra.mode})')
+            if x < 32 then
+               assert(near(full, x, y, full, x + 32, y, 1), f'Pixel ({x},{y}) must repeat horizontally ({extra.mode})')
+            end
+            if (x is 0) and (rgba(full, x, y) > 0) then crossing = true end
+         end
+      end
+      assert(crossing, 'The test needs strands that cross the period boundary')
+
+      local tiled = periodic(extra, 32)
+      for y in {0 to SIZE} do
+         for x in {0 to SIZE} do
+            assert(near(tiled, x, y, full, x, y, 1),
+               f'Tiled pixel ({x},{y}) is {at(tiled, x, y)}, expected {at(full, x, y)} ({extra.mode})')
+         end
+      end
+   end
+
+   -- The built-in field must repeat over the period: 4 cells of 8 = 32 is not a multiple of a 12 wavelength, and an
+   -- octave stack requires an integer Lacunarity.
+
+   for _, extra in { { wavelengthX=12 }, { octaves=2, lacunarity=2.5 } } do
+      local scene <close>, filter = makeScene()
+      local fields = { outputMode=FOM_IMAGE, cellWidth=8, cellHeight=8, periodX=4, periodY=4, wavelengthX=16,
+         wavelengthY=16 }
+      for k, v in extra do fields[k] = v end
+      filter.new('FlowFX', fields)
+      assert(isBlue(render(scene), 16, 16), 'A field that cannot repeat over the period must fail to draw')
+   end
+
+   -- External fields are not validated against the period.
+
+   local scene <close>, filter = makeScene()
+   local vectors = filter.new('MathFX', { sourceType=VSF_NONE, valueA={1, 0}, valueB={0, 0}, outputMode=FOM_VECTOR })
+   filter.new('FlowFX', { outputMode=FOM_IMAGE, fieldMode=FLD_INPUT_VECTOR, fieldFilter=vectors, cellWidth=8,
+      cellHeight=8, periodX=4, wavelengthX=12 })
+   assert(not isBlue(render(scene), 16, 16), 'A periodic external field must draw')
+end
+
+--********************************************************************************************************************
+-- Rotating the client 90 degrees about the centre turns horizontal ridges into the vertical ridges of Angle = 90.
+
+@Test function RotatedClient()
+   local scene_v <close>, filter_v = makeScene()
+   filter_v.new('FlowFX', ridgeFields({ angle=90 }))
+   local vertical = render(scene_v)
+
+   for _, mode in { FLM_STREAMLINES, FLM_LIC } do
+      local scene_r <close>, filter_r = makeScene({ transform='rotate(90 32 32)' })
+      filter_r.new('FlowFX', ridgeFields({ angle=0, mode=mode }))
+      local rotated = render(scene_r)
+      if mode is FLM_STREAMLINES then
+         for y in {0 to SIZE} do
+            for x in {0 to SIZE} do
+               assert(near(rotated, x, y, vertical, x, y, 2),
+                  f'Rotated pixel ({x},{y}) is {at(rotated, x, y)}, expected {at(vertical, x, y)}')
+            end
+         end
+      else
+         assert(not isBlue(rotated, 16, 16), 'LIC must draw under a rotated client')
+      end
+   end
+
+   -- A skewed client draws and remains clip invariant.
+
+   local scene_s <close>, filter_s = makeScene({ transform='skewX(20)' })
+   filter_s.new('FlowFX', { outputMode=FOM_IMAGE, seed=3, cellWidth=8, cellHeight=8, strandWidth=3 })
+   local skewed = render(scene_s)
+   local scene_p <close>, filter_p = makeScene({ transform='skewX(20)', page=32 })
+   filter_p.new('FlowFX', { outputMode=FOM_IMAGE, seed=3, cellWidth=8, cellHeight=8, strandWidth=3 })
+   local skewed_part = render(scene_p)
+   for y in {0 to 32} do
+      for x in {0 to 32} do
+         assert(at(skewed_part, x, y) is at(skewed, x, y), f'Skewed clip invariance failed at ({x},{y})')
+      end
+   end
+end
+
+--********************************************************************************************************************
+-- ID, COVERAGE and DIRECTION content for streamlines.
+
+function stop(Offset:num, Red:num, Green:num, Blue:num):struct<GradientStop>
+   local result = struct<GradientStop>
+   result.offset = Offset
+   result.rgb.red = Red
+   result.rgb.green = Green
+   result.rgb.blue = Blue
+   result.rgb.alpha = 1
+   return result
+end
+
+-- Crossing strands from the built-in field, so that edges overlap other strands at many angles.
+
+function crossingFields(Extra:table):table
+   local fields = {
+      outputMode=FOM_IMAGE, combineMode=FLC_OVER, seed=7, cellWidth=12, cellHeight=12, density=2, steps=12,
+      stepLength=2, strandWidth=5, wavelengthX=24, wavelengthY=24
+   }
+   for k, v in Extra ?? {} do fields[k] = v end
+   return fields
+end
+
+@Test function ColourContent()
+   -- COLOUR requires IMAGE output and OVER combining.
+   -- Note that `??` treats a zero value as unset, so each case states both fields.
+   local invalid = {
+      { output=FOM_HEIGHT, combine=FLC_OVER }, { output=FOM_IMAGE, combine=FLC_MAX },
+      { output=FOM_IMAGE, combine=FLC_ADD }
+   }
+   for _, case in invalid do
+      local scene <close>, filter = makeScene()
+      filter.new('FlowFX', crossingFields({ content=FLK_COLOUR, outputMode=case.output, combineMode=case.combine }))
+      assert(isBlue(render(scene), 16, 16),
+         f'COLOUR with OutputMode {case.output} and CombineMode {case.combine} must fail to draw')
+   end
+
+   -- With a single-colour ramp, the alpha is the strand coverage and the colour is unpremultiplied at every edge.
+   local red = array<struct<GradientStop>> { stop(0, 1, 0, 0), stop(1, 1, 0, 0) }
+   local scene_c <close>, filter_c = makeScene()
+   filter_c.new('FlowFX', crossingFields({ content=FLK_COLOUR, stops=red }))
+   local colour = render(scene_c)
+   local scene_v <close>, filter_v = makeScene()
+   filter_v.new('FlowFX', crossingFields({ content=FLK_COVERAGE }))
+   local coverage = render(scene_v)
+   local partial = 0
+   for y in {0 to SIZE} do
+      for x in {0 to SIZE} do
+         local r, g, b, a = rgba(colour, x, y)
+         local c = rgba(coverage, x, y)
+         assert(math.abs(a - c) <= 1, f'COLOUR alpha must equal the coverage at ({x},{y}), got {a} vs {c}')
+         if a > 0 then
+            assert((r is 255) and (g is 0) and (b is 0),
+               f'Edge colour must be unpremultiplied at ({x},{y}), got {r},{g},{b}')
+         else
+            assert(at(colour, x, y) is '0,0,0,0', f'The background must be transparent at ({x},{y})')
+         end
+         if (a > 0) and (a < 255) then partial++ end
+      end
+   end
+   assert(partial > 50, f'Strand edges must be anti-aliased, found {partial} partial pixels')
+
+   -- Overlapping horizontal strands at y = 4.25 + 8k with a radius of 4.5, so that every strand's edge falls across
+   -- the strand beneath it with a coverage of 0.25 or 0.75.  ID content must choose one strand at the edge, while the
+   -- greyscale COLOUR fallback blends the two.
+   local bands = { content=FLK_COLOUR, combineMode=FLC_OVER, originY=0.25, cellWidth=64, cellHeight=8, steps=32,
+      strandWidth=9 }
+   local scene_g <close>, filter_g = makeScene()
+   filter_g.new('FlowFX', ridgeFields(bands))
+   local grey = render(scene_g)
+   bands.content = FLK_ID
+   local scene_i <close>, filter_i = makeScene()
+   filter_i.new('FlowFX', ridgeFields(bands))
+   local ids = render(scene_i)
+   local blends = 0
+   for y in {9 to SIZE - 9} do
+      local above, below = rgba(ids, 32, y - 1), rgba(ids, 32, y + 1)
+      local v = rgba(grey, 32, y)
+      local id = rgba(ids, 32, y)
+      local interior = true
+      for _, dy in { -2, -1, 1, 2 } do
+         if rgba(ids, 32, y + dy) != id then interior = false end
+      end
+      if interior then
+         assert(math.abs(v - id) <= 1, f'Interior COLOUR at y = {y} must match the strand ID, got {v} vs {id}')
+      end
+      if math.abs(above - below) >= 16 then
+         local low, high = math.min(above, below), math.max(above, below)
+         if (v > low + 2) and (v < high - 2) then blends++ end
+      end
+   end
+   assert(blends >= 3, f'COLOUR must blend overlapping strands at their edges, found {blends} blended pixels')
+
+   -- Colourmaps are accepted by name, and unknown names are rejected.
+   local scene_m <close>, filter_m = makeScene()
+   local fx = filter_m.new('FlowFX', crossingFields({ content=FLK_COLOUR, colourMap='cmap:viridis' }))
+   assert(fx.colourMap is 'cmap:viridis', 'ColourMap must be retained')
+   assert(fx.xmlDef.find('colormap="cmap:viridis"'), f'XMLDef must describe the colourmap: {fx.xmlDef}')
+   local pixels = render(scene_m)
+   local coloured = false
+   for y in {0 to SIZE} do
+      for x in {0 to SIZE} do
+         local r, g, b = rgba(pixels, x, y)
+         if (r != g) or (g != b) then coloured = true end
+      end
+   end
+   assert(coloured, 'A colourmap must colour the strands')
+   local error = fx.set('colourMap', 'cmap:missing')
+   assert(error is ERR_NotFound, f'An unknown colourmap must fail with ERR_NotFound, got {mSys.GetErrorMsg(error)}')
+   assert(fx.colourMap is 'cmap:viridis', 'A rejected colourmap must keep the previous ramp')
+end
+
+@Test function StackingFollowsTheFlow()
+   -- A column of upward strands at x = 32 seeded at y = 8, 24, 40 and 56, each 24 long, so that strand k covers
+   -- y_k - 24 to y_k and overlaps the strand above it between y_k - 24 and y_k - 16.  Pixel y_k - 12 shows strand k
+   -- alone.  With FLOW stacking, strand k must be on top in the overlap at y_k - 20 for every seed.
+   local function column(Seed:num, Stacking:num):table
+      local scene <close>, filter = makeScene()
+      filter.new('FlowFX', ridgeFields({
+         seed=Seed, stacking=Stacking, content=FLK_COLOUR, combineMode=FLC_OVER, angle=-90, bidirectional=false,
+         cellWidth=64, cellHeight=16, steps=12, stepLength=2, strandWidth=4
+      }))
+      return render(scene)
+   end
+
+   local random_differs = false
+   for seed in {1 to 7} do
+      local flow = column(seed, FLS_FLOW)
+      local random = column(seed, FLS_RANDOM)
+      for _, root in { 24, 40, 56 } do
+         assert(at(flow, 32, root - 20) is at(flow, 32, root - 12),
+            f'Seed {seed}: the strand rooted at y = {root} must be in front of the one above it')
+         if at(random, 32, root - 20) != at(random, 32, root - 12) then random_differs = true end
+      end
+   end
+   assert(random_differs, 'RANDOM stacking must put some strands behind the strand above them')
+end
+
+@Test function ContentModes()
+   -- ID: one deterministic value in (0, 1) for every pixel of a strand, and 0 in the gaps.  Each row holds a single
+   -- strand that spans the page.
+
+   local scene_i <close>, filter_i = makeScene()
+   filter_i.new('FlowFX', ridgeFields({ content=FLK_ID, cellWidth=64, steps=32 }))
+   local ids = render(scene_i)
+   local distinct = {}
+   for _, row in { 8, 24, 40, 56 } do
+      local first = at(ids, 4, row)
+      assert(first != '0,0,0,255', f'Strand row {row} must have a non-zero ID')
+      for x in {4 to SIZE - 4} do
+         assert(at(ids, x, row) is first, f'The ID must be constant along the strand at ({x},{row})')
+         assert(at(ids, x, row - 8) is '0,0,0,255', f'Gaps must have ID 0 at ({x},{row - 8})')
+      end
+      distinct[first] = true
+   end
+   local count = 0
+   for _ in distinct do count++ end
+   assert(count > 1, 'Different strands must have different IDs')
+
+   -- ID is independent of PeakHeight, and every combine mode resolves a winner.
+
+   for _, mode in { FLC_MAX, FLC_OVER, FLC_ADD } do
+      local scene <close>, filter = makeScene()
+      filter.new('FlowFX', ridgeFields({ content=FLK_ID, cellWidth=64, steps=32, peakHeight=0.3, combineMode=mode }))
+      local pixels = render(scene)
+      for x in {4 to SIZE - 4} do
+         assert(at(pixels, x, 8) is at(ids, x, 8), f'ID must not depend on PeakHeight or combine mode {mode}')
+      end
+   end
+
+   -- COVERAGE: 1 on strands and 0 in the gaps, regardless of PeakHeight.
+
+   local scene_c <close>, filter_c = makeScene()
+   filter_c.new('FlowFX', ridgeFields({ content=FLK_COVERAGE, peakHeight=0, profile=FLP_CYLINDER }))
+   local cover = render(scene_c)
+   for x in {4 to SIZE - 4} do
+      assert(at(cover, x, 8) is '255,255,255,255',
+         f'Coverage must be 1 on the strand at ({x},8), got {at(cover, x, 8)}')
+      assert(at(cover, x, 16) is '0,0,0,255', f'Coverage must be 0 in the gap at ({x},16)')
+   end
+
+   -- Coverage of overlapping strands accumulates but never exceeds 1.
+
+   local scene_o <close>, filter_o = makeScene()
+   filter_o.new('FlowFX', { content=FLK_COVERAGE, outputMode=FOM_IMAGE, seed=2, density=4, cellWidth=8, cellHeight=8,
+      strandWidth=3 })
+   local dense = render(scene_o)
+   local full = 0
+   for y in {0 to SIZE} do
+      for x in {0 to SIZE} do
+         if at(dense, x, y) is '255,255,255,255' then full++ end
+      end
+   end
+   assert(full > 500, f'Dense coverage must saturate, got {full} full pixels')
+
+   -- DIRECTION: the unit tangent (0, 1) on vertical strands, and (0, 0) in the gaps.
+
+   for _, expect in { { 8, {0, 1}, '0,0,0,255' }, { 16, {0, 0}, '0,0,0,255' }, { 16, {0, 1}, '255,255,255,255' } } do
+      local scene <close>, filter = makeScene()
+      local flow = filter.new('FlowFX', ridgeFields({ angle=90, content=FLK_DIRECTION, outputMode=FOM_VECTOR }))
+      vectorCheck(filter, flow, expect[1])
+      local pixels = render(scene)
+      local column = expect[0]
+      for y in {4 to SIZE - 4} do
+         assert(at(pixels, column, y) is expect[2],
+            f'Tangent check {column} ({expect[1][0]}, {expect[1][1]}) at ({column},{y}) got {at(pixels, column, y)}')
+      end
+   end
+
+   -- Content and OutputMode must agree.
+
+   for _, pair in { { FLK_ID, FOM_VECTOR }, { FLK_COVERAGE, FOM_VECTOR }, { FLK_DIRECTION, FOM_IMAGE } } do
+      local scene <close>, filter = makeScene()
+      filter.new('FlowFX', { content=pair[0], outputMode=pair[1] })
+      assert(isBlue(render(scene), 16, 16), f'Content {pair[0]} with OutputMode {pair[1]} must fail to draw')
+   end
+end
+
+--********************************************************************************************************************
+
+@Test function ConstantMapsMatchFields()
+   local function draw(Mode:num, Width:str, Mapped:bool):table
+      local scene <close>, filter = makeScene()
+      local white = filter.new('FloodFX', { colour='1,1,1,1' })
+      local fx = filter.new('FlowFX', {
+         mode=Mode, outputMode=FOM_IMAGE, seed=17, cellWidth=10, cellHeight=8, stepLength=1.5, steps=12,
+         density=Mapped ? 0 : 1.5, strandWidth=Mapped ? '1' : Width, angle=Mapped ? 0 : 35,
+         fieldStrength=Mapped ? 0 : 0.7, peakHeight=Mapped ? 0 : 0.8
+      })
+      if Mapped then
+         check fx.acSetKey('Density', f'#{white.id} 0 1.5')
+         check fx.acSetKey('StrandWidth', f'#{white.id} 1 {Width}')
+         check fx.acSetKey('Angle', f'#{white.id} 0 35')
+         check fx.acSetKey('FieldStrength', f'#{white.id} 0 0.7')
+         check fx.acSetKey('PeakHeight', f'#{white.id} 0 0.8')
+      end
+      return render(scene)
+   end
+
+   for _, mode in { FLM_STREAMLINES, FLM_LIC } do
+      for _, width in { '5', '8%' } do
+         local expected = draw(mode, width, false)
+         local mapped = draw(mode, width, true)
+         local varied = false
+         for y in {0 to SIZE} do
+            for x in {0 to SIZE} do
+               assert(not isBlue(mapped, x, y), f'Mapped mode {mode} failed to draw at ({x},{y})')
+               assert(at(mapped, x, y) is at(expected, x, y),
+                  f'Mapped mode {mode}, width {width} differs from constant fields at ({x},{y})')
+               if at(mapped, x, y) != at(mapped, 0, 0) then varied = true end
+            end
+         end
+         assert(varied, f'Mapped mode {mode} must produce a height pattern')
+      end
+   end
+end
+
+-- The black and white halves select the two endpoints of each map.
+
+function flowHalfMap(Filter:obj):obj
+   local black = Filter.new('FloodFX', { colour='0,0,0,1', width=SIZE / 2 })
+   local white = Filter.new('FloodFX', { colour='1,1,1,1', x=SIZE / 2, width=SIZE / 2 })
+   return Filter.new('CompositeFX', { input=white, mix=black, operator=OP_OVER })
+end
+
+@Test function MapsVaryStreamlinesAtTheirSeeds()
+   local function draw(Key:str, Range:str):table
+      local scene <close>, filter = makeScene()
+      local map = flowHalfMap(filter)
+      local fx = filter.new('FlowFX', ridgeFields({ steps=6, stepLength=2 }))
+      check fx.acSetKey(Key, f'#{map.id} {Range}')
+      return render(scene)
+   end
+
+   local density = draw('Density', '1 0')
+   assert(at(density, 8, 8) is '255,255,255,255', 'The black half must retain its strands with an inverted range')
+   assert(at(density, 40, 8) is '0,0,0,255', 'The white half must have zero density with an inverted range')
+
+   local width = draw('StrandWidth', '2 10')
+   assert(at(width, 8, 11) is '0,0,0,255', 'A narrow strand must not cover pixels three rows from its centre')
+   assert(at(width, 40, 11) is '255,255,255,255', 'A wide strand must cover pixels three rows from its centre')
+
+   local angle = draw('Angle', '90 0')
+   assert(at(angle, 8, 13) is '255,255,255,255', 'The black half must have a vertical strand')
+   assert(at(angle, 13, 8) is '0,0,0,255', 'The black half must have no horizontal strand')
+   assert(at(angle, 40, 13) is '0,0,0,255', 'The white half must have no vertical strand')
+   assert(at(angle, 45, 8) is '255,255,255,255', 'The white half must have a horizontal strand')
+
+   local peak = draw('PeakHeight', '0.25 0.75')
+   assert(at(peak, 8, 8) is '64,64,64,255', 'The black half must rise to one-quarter height')
+   assert(at(peak, 40, 8) is '191,191,191,255', 'The white half must rise to three-quarter height')
+end
+
+@Test function LicMapsUseTheOutputPixel()
+   local function draw(White:bool, Mapped:bool):table
+      local scene <close>, filter = makeScene()
+      local map = Mapped ? flowHalfMap(filter) : nil
+      local fx = filter.new('FlowFX', {
+         mode=FLM_LIC, outputMode=FOM_IMAGE, seed=23, steps=8, stepLength=2,
+         angle=White ? 20 : 70, fieldStrength=White ? 0.9 : 0.1, strandWidth=White ? 7 : 2,
+         peakHeight=White ? 0.85 : 0.4
+      })
+      if Mapped then
+         check fx.acSetKey('Angle', f'#{map.id} 70 20')
+         check fx.acSetKey('FieldStrength', f'#{map.id} 0.1 0.9')
+         check fx.acSetKey('StrandWidth', f'#{map.id} 2 7')
+         check fx.acSetKey('PeakHeight', f'#{map.id} 0.4 0.85')
+      end
+      return render(scene)
+   end
+
+   local left = draw(false, false)
+   local right = draw(true, false)
+   local mapped = draw(false, true)
+   for y in {0 to SIZE} do
+      for x in {0 to SIZE} do
+         local expected = x < SIZE / 2 ? left : right
+         assert(not isBlue(mapped, x, y), f'Mapped LIC failed to draw at ({x},{y})')
+         assert(at(mapped, x, y) is at(expected, x, y), f'Mapped LIC differs from its local fields at ({x},{y})')
+      end
+   end
+end
+
+@Test function MappedAndStandardFieldClipInvariance()
+   local function draw(Page:num, Units:num, Mode:num, Combine:num, External:bool):table
+      local scene <close>, filter = makeScene({
+         page=Page, primitiveUnits=Units, transform='skewX(16) scale(1.1 0.9)', gradient=true
+      })
+      local fx = filter.new('FlowFX', {
+         mode=Mode, outputMode=FOM_IMAGE, combineMode=Combine, seed=19, cellWidth='13%', cellHeight='17%',
+         strandWidth='1%', steps=14, stepsJitter=0.5, stepLength='2.2%', bidirectional=false,
+         fieldMode=External ? FLD_INPUT_ANGLE : FLD_PERLIN_ANGLE, fieldType=External ? VSF_GRAPHIC : VSF_NONE,
+         fieldChannel=MCH_RED
+      })
+      if not External then
+         check fx.acSetKey('Density', 'SourceGraphic 1.7 0.5 red')
+         check fx.acSetKey('StrandWidth', 'SourceGraphic 24% 6% red')
+         check fx.acSetKey('Angle', 'SourceGraphic -80 75 red')
+         check fx.acSetKey('FieldStrength', 'SourceGraphic 0.2 0.9 red')
+         check fx.acSetKey('PeakHeight', 'SourceGraphic 0.3 0.9 red')
+      end
+      return render(scene)
+   end
+
+   for _, units in { VUNIT_USERSPACE, VUNIT_BOUNDING_BOX } do
+      for _, combine in { FLC_MAX, FLC_OVER, FLC_ADD } do
+         for _, mode in { FLM_STREAMLINES, FLM_LIC } do
+            if (mode is FLM_LIC) and (combine != FLC_MAX) then continue end
+            for _, external in { false, true } do
+               local full = draw(SIZE, units, mode, combine, external)
+               local clipped = draw(33, units, mode, combine, external)
+               for y in {0 to 33} do
+                  for x in {0 to 33} do
+                     assert(at(clipped, x, y) is at(full, x, y),
+                        f'Units {units}, mode {mode}, combine {combine}, external {external} differ at ({x},{y})')
+                  end
+               end
+               assert(not isBlue(clipped, 20, 20), 'The clipped effect must draw')
+            end
+         end
+      end
+   end
+end
+
+@Test function FractionalLICTapsRespectTheClip()
+   local function draw(Page:num):table
+      local scene <close>, filter = makeScene({ page=Page, gradient=true })
+      local _, ramp = check scene.mtFindDef('ramp')
+      ramp.y2 = 0
+      ramp.stops = array<struct<GradientStop>> {
+         stop(0, 0, 0, 0), stop(0.85, 0, 0, 0), stop(0.91, 0.375, 0, 0), stop(1, 0.375, 0, 0)
+      }
+      filter.new('FlowFX', {
+         mode=FLM_LIC, outputMode=FOM_IMAGE, fieldMode=FLD_INPUT_ANGLE, fieldType=VSF_GRAPHIC,
+         fieldChannel=MCH_RED, steps=2, stepLength=14, strandWidth=3, seed=19
+      })
+      return render(scene)
+   end
+
+   local full = draw(SIZE)
+   local clipped = draw(24)
+   for y in {0 to 24} do
+      for x in {0 to 24} do
+         assert(not isBlue(clipped, x, y), 'The clipped effect must draw')
+         assert(at(clipped, x, y) is at(full, x, y), f'Fractional LIC taps differ after clipping at ({x},{y})')
+      end
+   end
+end

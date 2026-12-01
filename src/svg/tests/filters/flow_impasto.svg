@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- FlowFX through xvg:feFlow.
+
+An impasto effect stacked with combineMode="over", coloured per strand by content="id" through feGradientMap and
+lit by feLighting.
+-->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" width="500" height="500"
+  viewBox="0 0 500 500">
+  <defs>
+    <filter id="hair" filterUnits="userSpaceOnUse" x="0" y="0" width="500" height="500"
+      color-interpolation-filters="sRGB">
+
+      <xvg:feFlow seed="9" angle="80" fieldStrength="0.6" wavelengthX="70%" wavelengthY="50%" cellWidth="5%"
+        cellHeight="5%" density="1.5" steps="48" stepLength="1.2%" strandWidth="2.4%" combineMode="over"
+        result="height" taper=".25" easing="cubicOut" bidirectional="true"/>
+
+      <xvg:feFlow seed="9" angle="80" fieldStrength="0.6" wavelengthX="70%" wavelengthY="50%" cellWidth="5%"
+        cellHeight="5%" density="1.5" steps="48" stepLength="1.2%" strandWidth="2.4%" combineMode="over"
+        content="id" result="id" taper=".25" easing="cubicOut" bidirectional="true"/>
+
+      <xvg:feGradientMap in="id" result="albedo">
+        <stop offset="0" stop-color="red"/>
+        <stop offset="0.4" stop-color="green"/>
+        <stop offset="0.75" stop-color="purple"/>
+        <stop offset="1" stop-color="yellow"/>
+      </xvg:feGradientMap>
+
+      <xvg:feLighting in="height" in2="albedo" surfaceScale=".4" diffuseConstant="1" specularConstant="0.6"
+        specularExponent="24" ambient="#202020">
+        <feDistantLight azimuth="225" elevation="50"/>
+      </xvg:feLighting>
+    </filter>
+  </defs>
+
+  <rect width="500" height="500" filter="url(#hair)"/>
+</svg>

@@ -428,6 +428,47 @@ a height result.  The unprefixed <code>outputMode</code> is also accepted.  Sets
   &lt;/xvg:feScatter&gt;
 &lt;/filter&gt;
 </pre>
+<p>The <code>xvg:feFlow</code> element traces fibres along a direction field with <class name="FlowFX">FlowFX</class>, for hair, fur, felt, wool, wood grain, brushed metal and silk.  It takes no primary input.  Its own attributes are unprefixed:</p>
+<list type="bullet">
+<li><code>mode</code>: <code>streamlines</code> (the default), which draws discrete strands, or <code>lic</code>, which smears a fine grain along
+the field at every pixel.  Sets <class name="FlowFX" field="Mode">FlowFX.Mode</class>.</li>
+<li><code>fieldMode</code>: <code>curl</code> (the default), <code>perlinAngle</code>, <code>inputVector</code> or <code>inputAngle</code>.  Sets <class name="FlowFX" field="FieldMode">FlowFX.FieldMode</class>.</li>
+<li><code>field</code>: <code>SourceGraphic</code>, <code>SourceAlpha</code>, <code>BackgroundImage</code>, <code>BackgroundAlpha</code>, <code>none</code> or the name of an earlier
+<code>result</code> that supplies the direction field for the <code>input</code> field modes.  Sets <class name="FlowFX" field="FieldFilter">FlowFX.FieldFilter</class> or
+<class name="FlowFX" field="FieldType">FlowFX.FieldType</class>.</li>
+<li><code>fieldChannel</code>: <code>red</code>, <code>green</code>, <code>blue</code>, <code>alpha</code> or <code>luminance</code> (the default), read as an angle from an image
+field.  Sets <class name="FlowFX" field="FieldChannel">FlowFX.FieldChannel</class>.</li>
+<li><code>profile</code>: <code>cylinder</code> (the default), <code>parabola</code>, <code>cosine</code>, <code>linear</code> or <code>flat</code>.  Sets <class name="FlowFX" field="Profile">FlowFX.Profile</class>.</li>
+<li><code>combineMode</code>: <code>max</code> (the default), <code>over</code> or <code>add</code>.  Sets <class name="FlowFX" field="CombineMode">FlowFX.CombineMode</class>.</li>
+<li><code>content</code>: <code>height</code> (the default), <code>id</code>, <code>direction</code>, <code>coverage</code> or <code>colour</code>.  Sets <class name="FlowFX" field="Content">FlowFX.Content</class>.</li>
+<li><code>colormap</code>: a named colourmap such as <code>cmap:viridis</code> for <code>colour</code> content.  Sets <class name="FlowFX" field="ColourMap">FlowFX.ColourMap</class>.  Child <code>stop</code>
+elements set <class name="FlowFX" field="Stops">FlowFX.Stops</class> instead.</li>
+<li><code>easing</code>: <code>linear</code> (the default), <code>in</code>, <code>out</code>, <code>inOut</code>, <code>cubicIn</code>, <code>cubicOut</code>, <code>cubicInOut</code>, <code>circleIn</code>,
+<code>circleOut</code> or <code>circleInOut</code>, which shapes the change in width set by <code>taper</code>.  Sets <class name="FlowFX" field="Easing">FlowFX.Easing</class>.</li>
+<li><code>stacking</code>: <code>random</code> (the default) or <code>flow</code>.  Sets <class name="FlowFX" field="Stacking">FlowFX.Stacking</class>.</li>
+<li><code>xvg:outputMode</code>: <code>height</code> (the default), <code>image</code> or <code>vector</code>.  <code>vector</code> is required with <code>direction</code> content.
+The unprefixed <code>outputMode</code> is also accepted.  Sets <class name="FlowFX" field="OutputMode">FlowFX.OutputMode</class>.</li>
+<li><code>wavelengthX</code>, <code>wavelengthY</code>, <code>originX</code>, <code>originY</code>, <code>cellWidth</code> and <code>cellHeight</code>: lengths that set the
+corresponding <class name="FlowFX">FlowFX</class> fields.  Percentages in X lengths refer to the width of the filter region and percentages in Y
+lengths to its height.</li>
+<li><code>stepLength</code> and <code>strandWidth</code>: lengths that set <class name="FlowFX" field="StepLength">FlowFX.StepLength</class> and <class name="FlowFX" field="StrandWidth">FlowFX.StrandWidth</class>.  Percentages refer
+to the normalised diagonal of the filter region.</li>
+<li><code>seed</code>: a 64-bit integer.  Sets <class name="FlowFX" field="Seed">FlowFX.Seed</class>.</li>
+<li><code>octaves</code>, <code>steps</code>, <code>periodX</code> and <code>periodY</code>: integers that set <class name="FlowFX" field="Octaves">FlowFX.Octaves</class>, <class name="FlowFX" field="Steps">FlowFX.Steps</class>, <class name="FlowFX" field="PeriodX">FlowFX.PeriodX</class>
+and <class name="FlowFX" field="PeriodY">FlowFX.PeriodY</class>.</li>
+<li><code>bidirectional</code>: <code>true</code> (the default) or <code>false</code>.  Sets <class name="FlowFX" field="Bidirectional">FlowFX.Bidirectional</class>.</li>
+<li><code>persistence</code>, <code>lacunarity</code>, <code>angle</code>, <code>fieldStrength</code>, <code>density</code>, <code>jitter</code>, <code>stepsJitter</code>, <code>widthJitter</code>,
+<code>taper</code>, <code>peakHeight</code> and <code>heightJitter</code>: numbers that set the corresponding <class name="FlowFX">FlowFX</class> fields.</li>
+</list>
+<p>Choice values are matched without regard to case.  The shared <code>x</code>, <code>y</code>, <code>width</code>, <code>height</code>, <code>result</code> and <code>color-interpolation-filters</code> attributes apply as they do to standard primitives.  <code>density</code>, <code>strandWidth</code>, <code>angle</code>, <code>fieldStrength</code> and <code>peakHeight</code> can be mapped with <code>xvg:param</code> children.  An invalid value is reported and the field keeps its default.  Other renderers do not draw the element.</p>
+<pre>&lt;filter id=&quot;hair&quot; xmlns:xvg=&quot;http://www.kotuku.dev/xmlns/svg&quot;&gt;
+  &lt;xvg:feFlow seed=&quot;9&quot; angle=&quot;70&quot; cellWidth=&quot;3%&quot; cellHeight=&quot;3%&quot; steps=&quot;40&quot; combineMode=&quot;over&quot;
+      result=&quot;height&quot;/&gt;
+  &lt;feDiffuseLighting in=&quot;height&quot; surfaceScale=&quot;4&quot; lighting-color=&quot;#d8a868&quot;&gt;
+    &lt;feDistantLight azimuth=&quot;225&quot; elevation=&quot;45&quot;/&gt;
+  &lt;/feDiffuseLighting&gt;
+&lt;/filter&gt;
+</pre>
 <p>Filter primitives with mappable controls accept <code>xvg:param</code> children in <code>http://www.kotuku.dev/xmlns/svg</code>.  The unprefixed <code>target</code> attribute names the control.  Set <code>in</code> to the <code>result</code> of an earlier primitive or to <code>SourceGraphic</code>, <code>SourceAlpha</code>, <code>BackgroundImage</code> or <code>BackgroundAlpha</code>.  The required <code>min</code> and <code>max</code> values correspond to a source sample of 0 and 1 respectively. Length controls accept percentages.  The optional <code>channel</code>, <code>transfer</code> and <code>edge</code> attributes use the same values as <class name="FilterEffect" method="SetKey">FilterEffect.SetKey()</class>.  Each target can be mapped once per primitive.  Invalid declarations leave the constant field value in effect.</p>
 <p>The SVG parser ignores these children in <code>SVG1</code> and <code>SVG2</code> scenes.  <class name="VectorFilter" field="EffectXML">VectorFilter.EffectXML</class> includes parameter maps and the result names of their referenced producers.</p>
 <p>The <code>xvg:feGradientMap</code> element maps a floating-point scalar field (<code>SCALAR_F32</code>) or a selected channel or luminance of an RGBA8 image through a colour ramp with <class name="GradientMapFX">GradientMapFX</class>.  Its own attributes are unprefixed:</p>

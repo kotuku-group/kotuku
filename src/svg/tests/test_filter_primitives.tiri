@@ -5165,3 +5165,98 @@ end
       assert(scatterFX(strict_mapped), f'{version} must still parse xvg:feScatter')
    end
 end
+
+@Test global function FlowRequiresKotukuNamespace()
+   local declarations = 'xmlns:k="http://www.kotuku.dev/namespaces/kotuku" xmlns:xvg="urn:foreign"'
+   local svg <close> = document('<feFlow seed="1"/><xvg:feFlow seed="2"/><k:feFlow seed="3"/>',
+      nil, 64, declarations)
+   assert(effectXML(svg) is '<xvg:feFlow seed="3"/>', f'FlowFX namespace mismatch: {effectXML(svg)}')
+end
+
+@Test global function FlowStandardFieldAndInvalidAttributes()
+   local svg <close> = document('<xvg:feFlow fieldMode="inputAngle" field="SourceAlpha" fieldChannel="alpha" ' ..
+      'outputMode="image" strandWidth="broken" steps="4294967298" bidirectional="maybe" periodY="-1"/>',
+      nil, 64, KOTUKU_NS)
+   local _, filter = check svg.scene.mtFindDef('f')
+   local fx = obj.find(filter.children('FlowFX')[0])
+   local definition = 'xvg:feFlow field="SourceAlpha" fieldMode="inputAngle" fieldChannel="alpha" ' ..
+      'xvg:outputMode="image"'
+   assert(fx.xmlDef is definition, f'FlowFX XMLDef with a standard field: {fx.xmlDef}')
+   assert(effectXML(svg) is f'<{definition}/>', f'FlowFX EffectXML with a standard field: {effectXML(svg)}')
+end
+
+@Test global function FlowTaperEasingStackingRoundTrip()
+   local svg <close> = document('<xvg:feFlow taper="0" easing="cubicIn" stacking="flow"/>' ..
+      '<xvg:feFlow taper="0.5" easing="sideways" stacking="upwards"/>',
+      nil, 64, KOTUKU_NS)
+   local _, filter = check svg.scene.mtFindDef('f')
+   local effects = filter.children('FlowFX')
+   local eased = obj.find(effects[0])
+   local invalid = obj.find(effects[1])
+   assert(eased.easing is GEZ_CUBIC_IN, f'easing="cubicIn" must set Easing, got {eased.easing}')
+   assert(eased.stacking is FLS_FLOW, f'stacking="flow" must set Stacking, got {eased.stacking}')
+   assert(eased.xmlDef is 'xvg:feFlow taper="0" easing="cubicIn" stacking="flow"',
+      f'FlowFX XMLDef with easing and stacking: {eased.xmlDef}')
+   assert(invalid.easing is GEZ_LINEAR, 'An invalid easing must leave the default in place')
+   assert(invalid.stacking is FLS_RANDOM, 'An invalid stacking must leave the default in place')
+   assert(invalid.xmlDef is 'xvg:feFlow taper="0.5"', f'FlowFX XMLDef after an invalid easing: {invalid.xmlDef}')
+end
+
+@Test global function FlowColourRampRoundTrip()
+   local common = 'content="colour" combineMode="over" xvg:outputMode="image"'
+   local svg <close> = document(f'<xvg:feFlow {common}><stop offset="0" stop-color="#ff0000"/>' ..
+      f'<stop offset="1" stop-color="#0000ff"/></xvg:feFlow><xvg:feFlow {common} colormap="cmap:viridis"/>',
+      nil, 64, KOTUKU_NS)
+   local _, filter = check svg.scene.mtFindDef('f')
+   local effects = filter.children('FlowFX')
+   local stops = obj.find(effects[0])
+   local mapped = obj.find(effects[1])
+   local prefix = 'xvg:feFlow combineMode="over" content="colour" xvg:outputMode="image"'
+   assert(stops.content is FLK_COLOUR, 'content="colour" must set Content')
+   assert(#stops.stops is 2, 'Child stop elements must set Stops')
+   assert(stops.xmlDef is f'<{prefix}><stop offset="0" stop-color="rgb(255 0 0)"/>' ..
+      '<stop offset="1" stop-color="rgb(0 0 255)"/></xvg:feFlow>', f'FlowFX XMLDef with stops: {stops.xmlDef}')
+   assert(mapped.colourMap is 'cmap:viridis', 'colormap must set ColourMap')
+   assert(mapped.xmlDef is f'{prefix} colormap="cmap:viridis"', f'FlowFX XMLDef with a colourmap: {mapped.xmlDef}')
+end
+
+@Test global function FlowFieldAndParameterMapsRoundTripInSVG()
+   local producer = '<xvg:feFlow mode="lic" content="direction" xvg:outputMode="vector" result="direction"/>' ..
+      '<feFlood flood-color="white" flood-opacity="0.5" result="widthMap"/>'
+   local flow = '<xvg:feFlow field="direction" fieldMode="inputVector" seed="-5000000000" outputMode="image" ' ..
+      'cellWidth="12.5%" cellHeight="6" strandWidth="1" steps="10" stepLength="1.25" bidirectional="false" ' ..
+      'profile="cosine" combineMode="add" x="2" y="2" width="60" height="60" color-interpolation-filters="sRGB">'
+   local parameter = '<xvg:param target="strandWidth" in="widthMap" min="3%" max="7%" channel="alpha"/>'
+   local units = 'filterUnits="userSpaceOnUse"'
+   local plain <close> = document(producer .. flow .. '</xvg:feFlow>', nil, 64, KOTUKU_NS, units)
+   local mapped <close> = document(producer .. flow .. parameter .. '</xvg:feFlow>', nil, 64, KOTUKU_NS, units)
+
+   local _, filter = check mapped.scene.mtFindDef('f')
+   local fx = obj.find(filter.children('FlowFX')[1])
+   local xml = effectXML(mapped)
+   assert(xml.find('content="direction" xvg:outputMode="vector"', 0, true), f'Direction producer: {xml}')
+   local definition = fx.xmlDef
+   for attribute in values(array<str> {
+      'field="effect0"', 'fieldMode="inputVector"', 'seed="-5000000000"', 'xvg:outputMode="image"',
+      'cellWidth="12.5%"', 'cellHeight="6"', 'stepLength="1.25"', 'bidirectional="false"', 'profile="cosine"',
+      'combineMode="add"', 'x="2" y="2" width="60" height="60"',
+      '<xvg:param target="strandWidth" in="effect1"'
+   }) do
+      assert(definition.find(attribute, 0, true), f'FlowFX XMLDef is missing {attribute}: {definition}')
+   end
+   assert(definition.startsWith('<xvg:feFlow ') and definition.endsWith('</xvg:feFlow>'),
+      f'FlowFX XMLDef must include its parameter children: {definition}')
+
+   local plain_bmp <close> = draw(plain, 64)
+   local mapped_bmp <close> = draw(mapped, 64)
+   assert(imageDifference(plain_bmp, mapped_bmp) > 0, 'The strand width map must affect rendering')
+
+   local reloaded <close> = document(xml, nil, 64, KOTUKU_NS, units)
+   local reloaded_bmp <close> = draw(reloaded, 64)
+   assert(effectXML(reloaded) is xml, 'FlowFX EffectXML must round-trip identically')
+   assert(imageDifference(mapped_bmp, reloaded_bmp) is 0, 'The reloaded FlowFX graph must render identically')
+
+   local saved <close> = obj.new('svg', { statement=saveFilterDocument(mapped) })
+   local saved_bmp <close> = draw(saved, 64)
+   assert(imageDifference(mapped_bmp, saved_bmp) is 0, 'Saved SVG must preserve the FlowFX graph')
+end

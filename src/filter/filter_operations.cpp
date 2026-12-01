@@ -79,6 +79,20 @@ static filter_operation describe_filter_operation(const extFilterEffect *Effect)
       case CLASSID::FLOODFX:
          return { GENERATOR };
 
+      case CLASSID::FLOWFX: {
+         const auto flow = (const extFlowFX *)Effect;
+         auto format = filter_surface_format::SCALAR_F32;
+         if ((flow->Content IS FLK::DIRECTION) or (flow->OutputMode IS FOM::VECTOR)) {
+            format = filter_surface_format::VECTOR_F32;
+         }
+         else if (flow->OutputMode IS FOM::IMAGE) format = filter_surface_format::RGBA8;
+         return {
+            .Inputs = GENERATOR,
+            .Format = format,
+            .NumericClipValue = 0.0f
+         };
+      }
+
       case CLASSID::GRADIENTMAPFX:
          return {
             .Inputs = SINGLE,

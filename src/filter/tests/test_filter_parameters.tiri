@@ -260,3 +260,41 @@ end
    consumer.particles = { particle }
    assert(not rejected(scene), 'A ScatterFX with every parameter mapped must draw')
 end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Test function FlowParametersFollowTheirFieldDomains()
+   local scene <close>, filter = makeScene()
+   local producer = filter.new('FloodFX', { name='mask', colour='1,1,1,1' })
+   local consumer = filter.new('FlowFX', { name='flow', outputMode=FOM_IMAGE })
+
+   local cases = array<table> {
+      { 'Density', 'mask 0 17', ERR_OutOfRange },
+      { 'Density', 'mask -1 1', ERR_OutOfRange },
+      { 'StrandWidth', 'mask 0 2', ERR_OutOfRange },
+      { 'StrandWidth', 'mask 2% -1%', ERR_OutOfRange },
+      { 'Angle', 'mask 0% 90', ERR_InvalidValue },
+      { 'FieldStrength', 'mask 0 1.1', ERR_OutOfRange },
+      { 'PeakHeight', 'mask 0 -0.1', ERR_OutOfRange },
+      { 'Width', 'mask 1 2', ERR_NoSupport },
+      { 'Density', 'mask 16 0', ERR_Okay },
+      { 'StrandWidth', 'mask 10% 2', ERR_Okay },
+      { 'Angle', 'mask -720 720', ERR_Okay },
+      { 'FieldStrength', 'mask 1 0', ERR_Okay },
+      { 'PeakHeight', 'mask 0 2', ERR_Okay }
+   }
+   for _, case in cases do
+      local err = consumer.acSetKey(case[0], case[1])
+      assert(err is case[2], f'{case[0]}="{case[1]}": expected error {case[2]}, got {err}')
+   end
+
+   local _, value = getKey(consumer, '')
+   assert(value is 'Density,StrandWidth,Angle,FieldStrength,PeakHeight', f'Unexpected FlowFX bindings: {value}')
+   _, value = getKey(filter, 'flow.strandWidth')
+   assert(value is f'in=#{producer.id} min=10% max=2', f'StrandWidth must keep its units and default edge: {value}')
+   assert(not rejected(scene), 'A FlowFX with every parameter mapped must draw')
+
+   check filter.acSetKey('flow.strandWidth', 'none')
+   local err, _ = getKey(consumer, 'StrandWidth')
+   assert(err is ERR_Search, 'Clearing the map must restore the StrandWidth field')
+end

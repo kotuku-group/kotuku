@@ -28,6 +28,7 @@ OBJECTPTR clFloodFX = nullptr, clMergeFX = nullptr, clMorphologyFX = nullptr, cl
 OBJECTPTR clTileFX = nullptr, clTurbulenceFX = nullptr, clRemapFX = nullptr, clLightingFX = nullptr;
 OBJECTPTR clDisplacementFX = nullptr, clWaveFunctionFX = nullptr, clCellularFX = nullptr, clPavingFX = nullptr;
 OBJECTPTR clGradientMapFX = nullptr, clMathFX = nullptr, clLookupFX = nullptr, clScatterFX = nullptr;
+OBJECTPTR clFlowFX = nullptr;
 
 static OBJECTPTR modDisplay = nullptr;
 static OBJECTPTR glModVector = nullptr;
@@ -66,6 +67,7 @@ static ERR MODInit(OBJECTPTR argModule, struct CoreBase *argCoreBase)
    if ((error = init_mathfx()) != ERR::Okay) return error;
    if ((error = init_lookupfx()) != ERR::Okay) return error;
    if ((error = init_scatterfx()) != ERR::Okay) return error;
+   if ((error = init_flowfx()) != ERR::Okay) return error;
    return ERR::Okay;
 }
 
@@ -97,6 +99,7 @@ static ERR MODExpunge(void)
    if (clMathFX)           { FreeResource(clMathFX);           clMathFX = nullptr; }
    if (clLookupFX)         { FreeResource(clLookupFX);         clLookupFX = nullptr; }
    if (clScatterFX)        { FreeResource(clScatterFX);        clScatterFX = nullptr; }
+   if (clFlowFX)           { FreeResource(clFlowFX);           clFlowFX = nullptr; }
    if (clVectorFilter)     { FreeResource(clVectorFilter);     clVectorFilter = nullptr; }
 
    // Base-classes

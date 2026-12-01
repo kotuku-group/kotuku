@@ -32,7 +32,7 @@
 #include "ankerl/unordered_dense.h"
 #endif
 
-#define CORE_BUILD_DATE 20261130
+#define CORE_BUILD_DATE 20261201
 class objMetaClass;
 
 // Predefined cursor styles

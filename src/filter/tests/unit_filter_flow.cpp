@@ -1,0 +1,669 @@
+/*********************************************************************************************************************
+
+Unit tests for FlowFX math core (flow_field.h): periodic 2D Perlin potential with analytic derivatives, divergence-free
+curl, direction-field modes, cross-section profiles and taper, RK2 midpoint streamline integration, fractional-density
+seeding determinism, clip-invariant stacking order, external-direction blending, periodic noise validation, and the
+LIC grain, kernel normalisation, anti-aliased sampling and convolution.
+Included by filter.cpp and run through MODTest() with the option "filter:flow".
+
+*********************************************************************************************************************/
+
+namespace flow_tests {
+
+#define FLOW_CHECK(Condition, Format, ...) \
+   if (not (Condition)) { Log.error("Line %d: " Format, __LINE__ __VA_OPT__(,) __VA_ARGS__); return false; }
+
+//********************************************************************************************************************
+// Analytic partial derivatives of the Perlin potential must match central finite differences, and periodic domains
+// must repeat both value and derivatives seamlessly.
+
+bool test_perlin_derivatives(kt::Log &Log)
+{
+   const flow_field_params params = {
+      .FieldMode = FLD::CURL,
+      .Seed = 42,
+      .OriginX = 3.5,
+      .OriginY = -2.25,
+      .WavelengthX = 12.0,
+      .WavelengthY = 7.5,
+      .Octaves = 3,
+      .Persistence = 0.5,
+      .Lacunarity = 2.0
+   };
+   const flow_field_sampler sampler(params);
+
+   constexpr double h = 1e-5;
+   for (int j = -4; j <= 4; j++) {
+      for (int i = -4; i <= 4; i++) {
+         const double x = double(i) * 2.3 + 0.37;
+         const double y = double(j) * 1.9 - 0.61;
+         const auto p = sampler.eval_potential(x, y);
+         const double num_dx = (sampler.eval_potential(x + h, y).Value - sampler.eval_potential(x - h, y).Value) / (2.0 * h);
+         const double num_dy = (sampler.eval_potential(x, y + h).Value - sampler.eval_potential(x, y - h).Value) / (2.0 * h);
+
+         FLOW_CHECK(std::abs(p.Dx - num_dx) < 1e-6, "Dx mismatch at (%g, %g): analytic=%g numeric=%g", x, y, p.Dx, num_dx);
+         FLOW_CHECK(std::abs(p.Dy - num_dy) < 1e-6, "Dy mismatch at (%g, %g): analytic=%g numeric=%g", x, y, p.Dy, num_dy);
+      }
+   }
+
+   // Periodic wrapping repeats value and partial derivatives exactly.
+
+   auto periodic = params;
+   periodic.NoisePeriodX = 4;
+   periodic.NoisePeriodY = 3;
+   const flow_field_sampler p_sampler(periodic);
+   const double px_span = double(periodic.NoisePeriodX) * periodic.WavelengthX;
+   const double py_span = double(periodic.NoisePeriodY) * periodic.WavelengthY;
+
+   for (int k = 0; k < 10; k++) {
+      const double x = double(k) * 3.17 - 5.0;
+      const double y = double(k) * 2.41 + 1.2;
+      const auto a = p_sampler.eval_potential(x, y);
+      const auto bx = p_sampler.eval_potential(x + px_span, y);
+      const auto by = p_sampler.eval_potential(x, y + py_span);
+
+      FLOW_CHECK(std::abs(a.Value - bx.Value) < 1e-12 and std::abs(a.Dx - bx.Dx) < 1e-12 and std::abs(a.Dy - bx.Dy) < 1e-12,
+         "Horizontal periodicity mismatch at (%g, %g)", x, y);
+      FLOW_CHECK(std::abs(a.Value - by.Value) < 1e-12 and std::abs(a.Dx - by.Dx) < 1e-12 and std::abs(a.Dy - by.Dy) < 1e-12,
+         "Vertical periodicity mismatch at (%g, %g)", x, y);
+   }
+
+   return true;
+}
+
+//********************************************************************************************************************
+// The Perlin potential has no contribution where the lattice coordinates cannot be sampled.
+
+bool test_perlin_lattice_bounds(kt::Log &Log)
+{
+   const flow_field_sampler sampler({ .WavelengthX = 1e-20, .WavelengthY = 1e-20 });
+   constexpr double infinity = std::numeric_limits<double>::infinity();
+   constexpr double nan = std::numeric_limits<double>::quiet_NaN();
+
+   for (const auto &point : { flow_vec2 { 1.0, 0.0 }, flow_vec2 { 0.0, -1.0 },
+         flow_vec2 { infinity, 0.0 }, flow_vec2 { 0.0, nan } }) {
+      const auto p = sampler.eval_potential(point.X, point.Y);
+      FLOW_CHECK((p.Value IS 0.0) and (p.Dx IS 0.0) and (p.Dy IS 0.0),
+         "Expected a zero potential and derivatives outside the lattice at (%g, %g)", point.X, point.Y);
+   }
+
+   return true;
+}
+
+//********************************************************************************************************************
+// The raw curl vector c = (dP/dy, -dP/dx) must be divergence-free everywhere.
+
+bool test_curl_divergence_free(kt::Log &Log)
+{
+   const flow_field_params params = {
+      .FieldMode = FLD::CURL,
+      .Seed = 1337,
+      .OriginX = 0.0,
+      .OriginY = 0.0,
+      .WavelengthX = 16.0,
+      .WavelengthY = 10.0,
+      .Octaves = 4,
+      .Persistence = 0.5,
+      .Lacunarity = 2.0
+   };
+   const flow_field_sampler sampler(params);
+
+   constexpr double h = 1e-4;
+   for (int j = -3; j <= 3; j++) {
+      for (int i = -3; i <= 3; i++) {
+         const double x = double(i) * 3.7 + 0.43;
+         const double y = double(j) * 2.9 - 0.19;
+         const auto cx_p = sampler.raw_curl(x + h, y).X;
+         const auto cx_m = sampler.raw_curl(x - h, y).X;
+         const auto cy_p = sampler.raw_curl(x, y + h).Y;
+         const auto cy_m = sampler.raw_curl(x, y - h).Y;
+         const double div = ((cx_p - cx_m) + (cy_p - cy_m)) / (2.0 * h);
+         FLOW_CHECK(std::abs(div) < 1e-6, "Non-zero curl divergence %g at (%g, %g)", div, x, y);
+      }
+   }
+
+   return true;
+}
+
+//********************************************************************************************************************
+// Direction evaluation: FieldStrength=0 gives exact Angle, FieldStrength=1 gives unit vectors.
+
+bool test_direction_modes(kt::Log &Log)
+{
+   flow_field_params curl_params = {
+      .FieldMode = FLD::CURL, .Seed = 7, .WavelengthX = 10.0, .WavelengthY = 10.0, .Octaves = 2
+   };
+   flow_field_params angle_params = curl_params;
+   angle_params.FieldMode = FLD::PERLIN_ANGLE;
+
+   const flow_field_sampler curl_s(curl_params);
+   const flow_field_sampler angle_s(angle_params);
+
+   const double rad = 35.0 * FLOW_DEG_TO_RAD;
+   const auto v0_c = curl_s.eval_direction(4.2, 7.1, rad, 0.0);
+   const auto v0_a = angle_s.eval_direction(4.2, 7.1, rad, 0.0);
+   FLOW_CHECK(std::abs(v0_c.X - std::cos(rad)) < 1e-12 and std::abs(v0_c.Y - std::sin(rad)) < 1e-12,
+      "CURL FieldStrength=0 must equal base angle");
+   FLOW_CHECK(std::abs(v0_a.X - std::cos(rad)) < 1e-12 and std::abs(v0_a.Y - std::sin(rad)) < 1e-12,
+      "PERLIN_ANGLE FieldStrength=0 must equal base angle");
+
+   int differed = 0;
+   for (int i = 0; i < 16; i++) {
+      const double x = double(i) * 1.7 + 0.3;
+      const double y = double(i) * 2.1 - 0.5;
+      const auto vc = curl_s.eval_direction(x, y, rad, 1.0);
+      const auto va = angle_s.eval_direction(x, y, rad, 1.0);
+      FLOW_CHECK(std::abs(std::hypot(vc.X, vc.Y) - 1.0) < 1e-12, "CURL direction must be unit length");
+      FLOW_CHECK(std::abs(std::hypot(va.X, va.Y) - 1.0) < 1e-12, "PERLIN_ANGLE direction must be unit length");
+      if ((std::abs(vc.X - va.X) > 1e-3) or (std::abs(vc.Y - va.Y) > 1e-3)) differed++;
+   }
+   FLOW_CHECK(differed > 0, "CURL and PERLIN_ANGLE should produce distinct directions");
+
+   return true;
+}
+
+//********************************************************************************************************************
+// Cross-section profiles and linear longitudinal taper.
+
+bool test_profiles_and_taper(kt::Log &Log)
+{
+   for (const FLP prof : { FLP::CYLINDER, FLP::PARABOLA, FLP::COSINE, FLP::LINEAR, FLP::FLAT }) {
+      FLOW_CHECK(std::abs(flow_profile_height(prof, 0.0) - 1.0) < 1e-12, "Profile centre must be 1.0");
+   }
+
+   FLOW_CHECK(std::abs(flow_profile_height(FLP::CYLINDER, 0.5) - std::sqrt(0.75)) < 1e-12, "CYLINDER at 0.5");
+   FLOW_CHECK(std::abs(flow_profile_height(FLP::PARABOLA, 0.5) - 0.75) < 1e-12, "PARABOLA at 0.5");
+   FLOW_CHECK(std::abs(flow_profile_height(FLP::COSINE, 0.5) - 0.5) < 1e-12, "COSINE at 0.5");
+   FLOW_CHECK(std::abs(flow_profile_height(FLP::LINEAR, 0.5) - 0.5) < 1e-12, "LINEAR at 0.5");
+   FLOW_CHECK(std::abs(flow_profile_height(FLP::FLAT, 0.5) - 1.0) < 1e-12, "FLAT at 0.5");
+
+   FLOW_CHECK(flow_profile_height(FLP::CYLINDER, 1.0) IS 0.0, "CYLINDER at 1.0");
+   FLOW_CHECK(flow_profile_height(FLP::PARABOLA, 1.0) IS 0.0, "PARABOLA at 1.0");
+   FLOW_CHECK(flow_profile_height(FLP::COSINE, 1.0) IS 0.0, "COSINE at 1.0");
+   FLOW_CHECK(flow_profile_height(FLP::LINEAR, 1.0) IS 0.0, "LINEAR at 1.0");
+   FLOW_CHECK(flow_profile_height(FLP::FLAT, 1.0) IS 1.0, "FLAT at 1.0");
+
+   FLOW_CHECK(flow_taper(0.0, 1.0) IS 1.0 and flow_taper(1.0, 1.0) IS 1.0, "Taper=1 must stay 1.0");
+   FLOW_CHECK(flow_taper(0.0, 0.0) IS 1.0, "The seed must always be full width");
+   FLOW_CHECK(flow_taper(-1.0, 0.0) IS 0.0, "Taper=0 must end at a point at the backward tip");
+   FLOW_CHECK(std::abs(flow_taper(-0.5, 0.25, GEZ::CUBIC_IN) - flow_taper(0.5, 0.25, GEZ::CUBIC_IN)) < 1e-12,
+      "The taper must be symmetric about the seed");
+   FLOW_CHECK(flow_taper(1.0, 0.0) IS 0.0, "Taper=0 must end at a point");
+   FLOW_CHECK(std::abs(flow_taper(0.5, 0.0) - 0.5) < 1e-12, "Taper=0 must be half width at the middle");
+   FLOW_CHECK(std::abs(flow_taper(1.0, 0.25) - 0.25) < 1e-12, "The end width must equal the taper");
+   FLOW_CHECK(std::abs(flow_taper(0.5, 0.25) - 0.625) < 1e-12, "The taper must be linear along the strand");
+
+   for (int e = int(GEZ::LINEAR); e <= int(GEZ::CIRCLE_IN_OUT); e++) {
+      FLOW_CHECK(flow_taper(0.0, 0.25, GEZ(e)) IS 1.0, "Every easing must start at full width");
+      FLOW_CHECK(std::abs(flow_taper(1.0, 0.25, GEZ(e)) - 0.25) < 1e-12, "Every easing must end at the taper");
+   }
+   FLOW_CHECK(std::abs(flow_taper(0.5, 0.0, GEZ::CUBIC_IN) - 0.875) < 1e-12, "CUBIC_IN must hold the width late");
+   FLOW_CHECK(std::abs(flow_taper(0.5, 0.0, GEZ::OUT) - 0.25) < 1e-12, "OUT must narrow early");
+
+   return true;
+}
+
+//********************************************************************************************************************
+// RK2 midpoint streamline integrator: straight lines and circular vortex accuracy.
+
+bool test_rk2_integrator(kt::Log &Log)
+{
+   std::vector<flow_vertex> poly;
+   auto horiz = [](double, double) -> flow_vec2 { return { 1.0, 0.0 }; };
+
+   flow_trace_streamline(10.0, 5.0, 4, 2.0, true, horiz, poly);
+   FLOW_CHECK(poly.size() IS 5, "Expected 5 vertices, got %zu", poly.size());
+   FLOW_CHECK(std::abs(poly.front().X - 6.0) < 1e-12 and std::abs(poly.back().X - 14.0) < 1e-12,
+      "Bidirectional horizontal span must be [6, 14]");
+   FLOW_CHECK(std::abs(poly[2].X - 10.0) < 1e-12 and poly[2].T IS 0.0, "Bidirectional seed must be centred at index 2");
+   FLOW_CHECK((poly.front().T IS -1.0) and (std::abs(poly[1].T + 0.5) < 1e-12) and (poly.back().T IS 1.0),
+      "Bidirectional taper positions must run from -1 at the backward tip to 1 at the forward tip");
+
+   flow_trace_streamline(10.0, 5.0, 4, 2.0, false, horiz, poly);
+   FLOW_CHECK(poly.size() IS 5, "Forward trace must have 5 vertices");
+   FLOW_CHECK(std::abs(poly.front().X - 10.0) < 1e-12 and std::abs(poly.back().X - 18.0) < 1e-12,
+      "Forward horizontal span must be [10, 18]");
+   FLOW_CHECK((poly.front().T IS 0.0) and (poly.back().T IS 1.0), "Forward taper positions must run from 0 to 1");
+
+   // Circular vortex field: (-y/r, x/r).  Starting at (10, 0), RK2 keeps radius close to 10.
+   auto vortex = [](double X, double Y) -> flow_vec2 {
+      const double r = std::hypot(X, Y);
+      return (r > 1e-9) ? flow_vec2 { -Y / r, X / r } : flow_vec2 { 0.0, 1.0 };
+   };
+   flow_trace_streamline(10.0, 0.0, 20, 0.5, false, vortex, poly);
+   const double end_r = std::hypot(poly.back().X, poly.back().Y);
+   FLOW_CHECK(std::abs(end_r - 10.0) < 0.01, "RK2 vortex radius drift too large: %g", end_r);
+
+   return true;
+}
+
+//********************************************************************************************************************
+// Deterministic seeding, fractional density monotonicity, cell range, and clip-invariant stacking order.
+
+bool test_seeding_and_order(kt::Log &Log)
+{
+   const flow_seed_config cfg = {
+      .SeedBase = flow_seed_base(99),
+      .OriginX = 0.0,
+      .OriginY = 0.0,
+      .CellWidth = 10.0,
+      .CellHeight = 10.0,
+      .Jitter = 1.0,
+      .Steps = 24,
+      .StepsJitter = 0.25,
+      .WidthJitter = 0.2,
+      .HeightJitter = 0.15
+   };
+
+   auto gen = [&](double Density, int64_t I0, int64_t I1, int64_t J0, int64_t J1) {
+      std::vector<flow_strand_seed> out;
+      const flow_local_params local = { Density, 2.0, 0.0, 1.0, 1.0 };
+      const int max_c = flow_max_candidates(Density);
+      for (int64_t j = J0; j <= J1; j++) {
+         for (int64_t i = I0; i <= I1; i++) {
+            flow_cell_seeds(cfg, i, j, i, j, max_c,
+               [&](double, double) { return local; },
+               [&](const flow_strand_seed &S) { out.push_back(S); });
+         }
+      }
+      return out;
+   };
+
+   // Integer density gives exact count.
+   const auto exact = gen(2.0, 0, 9, 0, 9);
+   FLOW_CHECK(exact.size() IS 200, "Density 2 over 100 cells gave %zu", exact.size());
+
+   // Fractional density monotonicity: raising density only adds seeds.
+   const auto low = gen(0.35, 0, 49, 0, 49);
+   const double mean = double(low.size()) / 2500.0;
+   FLOW_CHECK(std::abs(mean - 0.35) < 0.03, "Density 0.35 mean was %g", mean);
+
+   const auto high = gen(0.75, 0, 49, 0, 49);
+   FLOW_CHECK(high.size() >= low.size(), "Raising density lost seeds");
+   size_t h = 0;
+   for (const auto &s : low) {
+      while ((h < high.size()) and (not ((high[h].I IS s.I) and (high[h].J IS s.J) and (high[h].K IS s.K)))) h++;
+      FLOW_CHECK(h < high.size(), "Seed (%" PRId64 ", %" PRId64 ", %u) lost when density increased", s.I, s.J, s.K);
+      FLOW_CHECK((high[h].X IS s.X) and (high[h].Y IS s.Y) and (high[h].ZKey IS s.ZKey),
+         "Retained seed moved when density increased");
+   }
+
+   // Clip-invariant stacking order.
+   auto all = gen(2.0, -3, 3, -3, 3);
+   std::vector<flow_strand_seed> sub;
+   for (const auto &s : all) if ((s.I >= 0) and (s.J <= 1)) sub.push_back(s);
+   std::sort(all.begin(), all.end(), flow_before);
+   std::sort(sub.begin(), sub.end(), flow_before);
+
+   size_t p = 0;
+   for (const auto &s : all) {
+      if ((s.I >= 0) and (s.J <= 1)) {
+         FLOW_CHECK((p < sub.size()) and (sub[p].I IS s.I) and (sub[p].J IS s.J) and (sub[p].K IS s.K),
+            "Subset order mismatch at %zu", p);
+         p++;
+      }
+   }
+   FLOW_CHECK(p IS sub.size(), "Subset order count mismatch");
+
+   // Stacking along a direction: seeds further along (0, -1), i.e. higher up, come first and so lie beneath.  The
+   // order is clip-invariant, and seeds at the same position fall back to flow_before().
+   auto along = [](const flow_strand_seed &A, const flow_strand_seed &B) { return flow_before_along(A, B, 0.0, -1.0); };
+   auto by_y = gen(2.0, -3, 3, -3, 3);
+   std::sort(by_y.begin(), by_y.end(), along);
+   for (size_t i = 1; i < by_y.size(); i++) {
+      FLOW_CHECK(by_y[i - 1].Y <= by_y[i].Y, "Seeds further along the direction must be stacked first");
+   }
+   std::vector<flow_strand_seed> sub_y;
+   for (const auto &s : by_y) if ((s.I >= 0) and (s.J <= 1)) sub_y.push_back(s);
+   auto sorted_sub = sub_y;
+   std::sort(sorted_sub.begin(), sorted_sub.end(), along);
+   for (size_t i = 0; i < sub_y.size(); i++) {
+      const auto &a = sub_y[i], &b = sorted_sub[i];
+      FLOW_CHECK((a.I IS b.I) and (a.J IS b.J) and (a.K IS b.K), "Directional subset order mismatch at %zu", i);
+   }
+   flow_strand_seed tie_a = by_y[0], tie_b = by_y[1];
+   tie_b.X = tie_a.X;
+   tie_b.Y = tie_a.Y;
+   FLOW_CHECK(flow_before_along(tie_a, tie_b, 0.0, -1.0) IS flow_before(tie_a, tie_b),
+      "Equal positions must fall back to the random order");
+
+   // Cell range expansion.
+   flow_cell_range range;
+   FLOW_CHECK(flow_cells(0.0, 0.0, 10.0, 10.0, 0.0, 0.0, 30.0, 20.0, 5.0, range), "flow_cells failed");
+   FLOW_CHECK((range.I0 IS -1) and (range.I1 IS 3) and (range.J0 IS -1) and (range.J1 IS 2),
+      "Unexpected expanded range %" PRId64 "..%" PRId64 ", %" PRId64 "..%" PRId64,
+      range.I0, range.I1, range.J0, range.J1);
+
+   return true;
+}
+
+//********************************************************************************************************************
+// Direction blending weights the field by its magnitude, falls back to the base direction for degenerate input, and
+// is unit length for every strength.
+
+bool test_blend_direction(kt::Log &Log)
+{
+   const flow_vec2 u0 = { 1.0, 0.0 };
+
+   auto r = flow_blend_direction(u0, { 0.0, 5.0 }, 1.0);
+   FLOW_CHECK((std::abs(r.X) < 1e-12) and (std::abs(r.Y - 1.0) < 1e-12), "Full strength must follow the field");
+
+   r = flow_blend_direction(u0, { 0.0, 5.0 }, 0.0);
+   FLOW_CHECK((r.X IS 1.0) and (r.Y IS 0.0), "Zero strength must return the base direction");
+
+   r = flow_blend_direction(u0, { 0.0, 1e-9 }, 1.0);
+   FLOW_CHECK((r.X IS 1.0) and (r.Y IS 0.0), "A degenerate field must return the base direction");
+
+   r = flow_blend_direction(u0, { std::numeric_limits<double>::quiet_NaN(), 1.0 }, 1.0);
+   FLOW_CHECK((r.X IS 1.0) and (r.Y IS 0.0), "A non-finite field must return the base direction");
+
+   r = flow_blend_direction(u0, { -1.0, 0.0 }, 0.5);
+   FLOW_CHECK((r.X IS 1.0) and (r.Y IS 0.0), "Opposing vectors at half strength must return the base direction");
+
+   for (int k = 1; k < 10; k++) {
+      const double s = double(k) / 10.0;
+      r = flow_blend_direction(u0, { 0.3, -0.8 }, s);
+      FLOW_CHECK(std::abs(std::hypot(r.X, r.Y) - 1.0) < 1e-12, "Blend at strength %g is not unit length", s);
+      FLOW_CHECK(r.Y < 0.0, "Blend at strength %g must turn towards the field", s);
+   }
+
+   // A weaker field pulls less, and full strength follows any field with a positive weight.
+
+   const auto weak = flow_blend_direction(u0, { 0.0, 1.0 }, 0.5, 0.25);
+   const auto strong = flow_blend_direction(u0, { 0.0, 1.0 }, 0.5, 2.0);
+   FLOW_CHECK((weak.Y > 0.0) and (weak.Y < strong.Y), "A weaker field must deflect less");
+   r = flow_blend_direction(u0, { 0.0, 1.0 }, 1.0, 0.01);
+   FLOW_CHECK(std::abs(r.Y - 1.0) < 1e-12, "Full strength must follow a weak field");
+
+   // A field that reverses by shrinking through zero must not flip the blended direction.  Normalising the field
+   // alone turns the direction abruptly from one side of U0 to the other at t = 0.
+
+   flow_vec2 prev = u0;
+   for (int k = -100; k <= 100; k++) {
+      const flow_vec2 v = { 0.0, double(k) / 100.0 };
+      r = flow_blend_direction(u0, v, 0.3, flow_vector_weight(v));
+      const double turn = std::acos(std::clamp((r.X * prev.X) + (r.Y * prev.Y), -1.0, 1.0));
+      FLOW_CHECK((k IS -100) or (turn < 0.02), "Blend turned %g rad as the field passed t = %g", turn,
+         double(k) / 100.0);
+      prev = r;
+   }
+   return true;
+}
+
+//********************************************************************************************************************
+// The built-in curl blended at an intermediate strength must turn smoothly everywhere.  Normalising the curl before
+// blending kinked strands along every ridge of the potential, where the curl reverses as it passes through zero.
+
+bool test_curl_blend_continuity(kt::Log &Log)
+{
+   const flow_field_sampler sampler({ .FieldMode = FLD::CURL, .Seed = 9, .Octaves = 2 });
+   const double h = 1.0 / 512.0;
+   const double rad = 1.4;
+   double worst = 0.0;
+   for (int j = 0; j < 512; j++) {
+      for (int i = 0; i < 512; i++) {
+         const double x = double(i) * h;
+         const double y = double(j) * h;
+         const auto a = sampler.eval_direction(x, y, rad, 0.3);
+         const auto b = sampler.eval_direction(x + h, y, rad, 0.3);
+         const auto c = sampler.eval_direction(x, y + h, rad, 0.3);
+         worst = std::max({ worst, std::acos(std::clamp((a.X * b.X) + (a.Y * b.Y), -1.0, 1.0)),
+            std::acos(std::clamp((a.X * c.X) + (a.Y * c.Y), -1.0, 1.0)) });
+      }
+   }
+   FLOW_CHECK(worst < 0.1, "Curl blend turned %g rad within 1/512 of a wavelength", worst);
+   return true;
+}
+
+//********************************************************************************************************************
+// The built-in noise must repeat over the seeding period: the period length must be a whole number of wavelengths
+// and octave stacks need an integer Lacunarity.
+
+bool test_noise_period(kt::Log &Log)
+{
+   int64_t period;
+   FLOW_CHECK(flow_noise_period(0, 8.0, 12.0, 3, 2.5, period) and (period IS 0), "Period 0 must disable wrapping");
+   FLOW_CHECK(flow_noise_period(4, 8.0, 16.0, 2, 2.0, period) and (period IS 2), "32 / 16 must give 2 noise cells");
+   FLOW_CHECK(flow_noise_period(25, 2.56, 16.0, 1, 2.5, period) and (period IS 4),
+      "Floating-point percentages that divide exactly must be accepted");
+   FLOW_CHECK(not flow_noise_period(4, 8.0, 12.0, 1, 2.0, period), "32 / 12 must be rejected");
+   FLOW_CHECK(not flow_noise_period(1, 8.0, 16.0, 1, 2.0, period), "Half a wavelength must be rejected");
+   FLOW_CHECK(not flow_noise_period(4, 8.0, 16.0, 2, 2.5, period), "A fractional Lacunarity must be rejected");
+   FLOW_CHECK(flow_noise_period(4, 8.0, 16.0, 1, 2.5, period), "A single octave ignores Lacunarity");
+
+   // A periodic sampler built from the resolved period repeats its direction field over the seeding period.
+
+   flow_field_params params = { .FieldMode = FLD::CURL, .Seed = 77, .OriginX = 1.25, .OriginY = -3.0,
+      .WavelengthX = 16.0, .WavelengthY = 32.0, .Octaves = 3, .Persistence = 0.6, .Lacunarity = 3.0 };
+   FLOW_CHECK(flow_noise_period(6, 8.0, 16.0, 3, 3.0, params.NoisePeriodX), "X period failed");
+   FLOW_CHECK(flow_noise_period(8, 8.0, 32.0, 3, 3.0, params.NoisePeriodY), "Y period failed");
+   const flow_field_sampler sampler(params);
+   for (int k = 0; k < 12; k++) {
+      const double x = (double(k) * 3.7) - 9.0, y = (double(k) * 2.3) + 4.0;
+      const auto a = sampler.eval_direction(x, y, 0.3, 0.8);
+      const auto b = sampler.eval_direction(x + 48.0, y - 64.0, 0.3, 0.8);
+      FLOW_CHECK((std::abs(a.X - b.X) < 1e-9) and (std::abs(a.Y - b.Y) < 1e-9),
+         "Periodic direction differs at (%g, %g)", x, y);
+   }
+   return true;
+}
+
+//********************************************************************************************************************
+// Grain noise is bounded, periodic when requested, and its variance matches FLOW_GRAIN_SIGMA.  The axis resolver
+// rounds the grain to a whole number of lattice cells per period.
+
+bool test_grain_noise(kt::Log &Log)
+{
+   double spacing;
+   int64_t period;
+   flow_grain_axis(2.0, 0, 8.0, spacing, period);
+   FLOW_CHECK((spacing IS 2.0) and (period IS 0), "A non-periodic axis must keep the grain scale");
+   flow_grain_axis(3.0, 4, 8.0, spacing, period);
+   FLOW_CHECK((period IS 11) and (std::abs(spacing - (32.0 / 11.0)) < 1e-12), "32 / 3 must round to 11 cells");
+   flow_grain_axis(100.0, 1, 8.0, spacing, period);
+   FLOW_CHECK((period IS 1) and (spacing IS 8.0), "A grain larger than the period must use one cell");
+
+   flow_grain_noise grain = { .Seed = flow_seed_base(5), .OriginX = 0.5, .OriginY = -1.5, .InvSpacingX = 0.5,
+      .InvSpacingY = 0.25, .PeriodX = 7, .PeriodY = 3 };
+
+   double sum = 0.0, sum_sq = 0.0;
+   int n = 0;
+   for (int j = 0; j < 400; j++) {
+      for (int i = 0; i < 400; i++) {
+         const double x = (double(i) * 0.731) + 0.1, y = (double(j) * 1.379) - 0.2;
+         const double v = grain.eval(x, y);
+         FLOW_CHECK((v >= -1.0) and (v <= 1.0), "Grain %g out of range at (%g, %g)", v, x, y);
+         if ((i < 20) and (j < 20)) {
+            const double w = grain.eval(x + 14.0, y - 12.0); // One period: 7 cells of 2 and 3 cells of 4
+            FLOW_CHECK(std::abs(v - w) < 1e-12, "Grain does not repeat at (%g, %g)", x, y);
+         }
+         sum += v;
+         sum_sq += v * v;
+         n++;
+      }
+   }
+
+   // The periodic lattice has only 21 values, so check the variance on an aperiodic grain.
+
+   grain.PeriodX = grain.PeriodY = 0;
+   sum = sum_sq = 0.0;
+   n = 0;
+   for (int j = 0; j < 600; j++) {
+      for (int i = 0; i < 600; i++) {
+         const double v = grain.eval((double(i) * 0.731) + 0.1, (double(j) * 1.379) - 0.2);
+         sum += v;
+         sum_sq += v * v;
+         n++;
+      }
+   }
+   const double mean = sum / double(n);
+   const double sd = std::sqrt((sum_sq / double(n)) - (mean * mean));
+   FLOW_CHECK(std::abs(mean) < 0.02, "Grain mean %g should be near zero", mean);
+   FLOW_CHECK(std::abs(sd - FLOW_GRAIN_SIGMA) < 0.02, "Grain deviation %g should be near %g", sd, FLOW_GRAIN_SIGMA);
+   return true;
+}
+
+//********************************************************************************************************************
+// The kernel's analytic normalisation gives the convolved grain unit variance whether the taps are independent or
+// strongly correlated.  A straight horizontal field makes the trace exact.
+
+bool test_lic_normalisation(kt::Log &Log)
+{
+   FLOW_CHECK(std::abs(flow_grain_correlation(0.0) - 1.0) < 1e-6, "Correlation at lag 0 must be 1");
+   FLOW_CHECK(flow_grain_correlation(2.0) IS 0.0, "Correlation at lag 2 must be 0");
+   FLOW_CHECK((flow_grain_correlation(0.5) < 1.0) and (flow_grain_correlation(0.5) > flow_grain_correlation(1.0)),
+      "Correlation must decrease with lag");
+   FLOW_CHECK(std::abs(flow_grain_correlation(1.0) - 25.0 / 181.0) < 1e-12,
+      "Correlation at lag 1 must match the integral of the overlapping tails");
+
+   const flow_grain_noise grain = { .Seed = flow_seed_base(11), .InvSpacingX = 1.0, .InvSpacingY = 1.0 };
+   auto horizontal = [](double, double) { return flow_vec2 { 1.0, 0.0 }; };
+
+   for (const auto &[steps, step] : { std::pair { 8, 0.25 }, std::pair { 24, 0.5 }, std::pair { 16, 1.0 },
+        std::pair { 32, 2.0 } }) {
+      flow_lic_kernel kernel(steps);
+      kernel.set_grain(1.0 / step, 1.0 / step);
+      FLOW_CHECK(kernel.Steps IS steps, "Kernel has %d steps, expected %d", kernel.Steps, steps);
+      FLOW_CHECK(kernel.Weight[0] IS 1.0, "The centre weight must be 1");
+      FLOW_CHECK(kernel.TapStep * step <= FLOW_LIC_MAX_SAMPLE + 1e-12,
+         "Taps are %g grain cells apart (steps %d, step %g)", kernel.TapStep * step, steps, step);
+
+      double sum = 0.0, sum_sq = 0.0;
+      int n = 0;
+      for (int j = 0; j < 300; j++) {
+         for (int i = 0; i < 40; i++) {
+            // Rows four grain cells apart and columns spaced beyond the kernel length are independent.
+            // Fractional lattice offsets vary from sample to sample so that the variance is averaged over the
+            // cell, as it is across an image.
+            const double fx = cellular_unit(cellular_cell_key(1, i, j));
+            const double fy = cellular_unit(cellular_cell_key(2, i, j));
+            const double v = flow_lic_sample((double(i) * ((2.0 * steps * step) + 3.0)) + fx,
+               (double(j) * 4.0) + fy, step, kernel, grain, horizontal);
+            sum += v;
+            sum_sq += v * v;
+            n++;
+         }
+      }
+      const double mean = sum / double(n);
+      const double sd = std::sqrt((sum_sq / double(n)) - (mean * mean));
+      FLOW_CHECK(std::abs(mean) < 0.15, "LIC mean %g should be near zero (steps %d, step %g)", mean, steps, step);
+      FLOW_CHECK(std::abs(sd - 1.0) < 0.15, "LIC deviation %g should be near 1 (steps %d, step %g)", sd, steps, step);
+   }
+
+   FLOW_CHECK(flow_lic_height(0.0, 2.0) IS 1.0, "A zero sample must map to PeakHeight / 2");
+   FLOW_CHECK(flow_lic_height(100.0, 2.0) IS 2.0, "Large samples must clamp to PeakHeight");
+   FLOW_CHECK(flow_lic_height(-100.0, 2.0) IS 0.0, "Small samples must clamp to 0");
+   FLOW_CHECK(std::abs(flow_lic_height(FLOW_LIC_RANGE * 0.5, 1.0) - 0.75) < 1e-12, "Half the range must map to 0.75");
+   return true;
+}
+
+//********************************************************************************************************************
+// A field step longer than the grain must not alias.  Undersampled taps made the output repeat at the step length,
+// so that a half-step shift decorrelated the output while a whole-step shift did not, which drew strands as twisted
+// cords.  Properly sampled, the output varies smoothly along the streamline at the scale of the kernel.
+
+bool test_lic_step_aliasing(kt::Log &Log)
+{
+   const flow_grain_noise grain = { .Seed = flow_seed_base(5), .InvSpacingX = 1.0, .InvSpacingY = 1.0 };
+   auto horizontal = [](double, double) { return flow_vec2 { 1.0, 0.0 }; };
+
+   for (const auto &[steps, step] : { std::pair { 40, 1.43 }, std::pair { 16, 3.0 } }) {
+      flow_lic_kernel kernel(steps);
+      kernel.set_grain(1.0 / step, 1.0 / step);
+      FLOW_CHECK(kernel.TapStep < 1.0, "Grain finer than the step must be sampled between field steps");
+
+      auto correlation = [&](double Shift) {
+         double sa = 0.0, sb = 0.0, saa = 0.0, sbb = 0.0, sab = 0.0;
+         const int n = 2000;
+         for (int i = 0; i < n; i++) {
+            const double x = cellular_unit(cellular_cell_key(3, i, 0)) * 1000.0;
+            const double y = double(i) * 4.0;
+            const double a = flow_lic_sample(x, y, step, kernel, grain, horizontal);
+            const double b = flow_lic_sample(x + Shift, y, step, kernel, grain, horizontal);
+            sa += a; sb += b; saa += a * a; sbb += b * b; sab += a * b;
+         }
+         const double cov = (sab / n) - ((sa / n) * (sb / n));
+         return cov / std::sqrt(((saa / n) - ((sa / n) * (sa / n))) * ((sbb / n) - ((sb / n) * (sb / n))));
+      };
+
+      const double half = correlation(0.5 * step);
+      const double whole = correlation(step);
+      FLOW_CHECK(half > 0.95, "Half-step correlation %g must be high (steps %d, step %g)", half, steps, step);
+      FLOW_CHECK(half >= whole, "Half-step correlation %g must not fall below whole-step correlation %g", half,
+         whole);
+   }
+   return true;
+}
+
+// The taps, weights and normalisation vary continuously with the grain width, so a smoothly mapped StrandWidth
+// cannot produce seams.  Taps on the field steps reproduce the step kernel exactly.
+
+bool test_lic_width_continuity(kt::Log &Log)
+{
+   auto horizontal = [](double, double) { return flow_vec2 { 0.8, 0.6 }; };
+   const int steps = 24;
+   const double step = 1.0;
+   flow_lic_kernel kernel(steps);
+
+   kernel.set_grain(4.0, 4.0);
+   FLOW_CHECK(kernel.TapStep IS 1.0, "Coarse grain must keep taps on the field steps");
+   FLOW_CHECK(int(kernel.Weight.size()) IS steps + 1, "Coarse grain must use %d taps per side", steps);
+
+   // The grain is held fixed so that only the kernel's response to the width is measured.
+
+   const flow_grain_noise grain = { .Seed = flow_seed_base(9), .InvSpacingX = 1.0, .InvSpacingY = 1.0 };
+   double max_jump = 0.0, max_norm_jump = 0.0, previous = 0.0, previous_norm = 0.0;
+   for (int i = 0; i <= 400; i++) {
+      const double spacing = 0.5 + (double(i) * 0.005); // Crosses TapStep = 1 at spacing 2
+      kernel.set_grain(spacing, spacing);
+      const double v = flow_lic_sample(7.25, -3.5, step, kernel, grain, horizontal);
+      if (i > 0) {
+         max_jump = std::max(max_jump, std::abs(v - previous));
+         max_norm_jump = std::max(max_norm_jump, std::abs(kernel.Norm / previous_norm - 1.0));
+      }
+      previous = v;
+      previous_norm = kernel.Norm;
+   }
+   FLOW_CHECK(max_jump < 0.05, "A 0.005 change in grain width changed the output by %g", max_jump);
+   FLOW_CHECK(max_norm_jump < 0.01, "A 0.005 change in grain width changed the normalisation by %g",
+      max_norm_jump);
+   FLOW_CHECK(FLOW_LIC_MAX_SAMPLES >= 4 * FLOW_MAX_STEPS, "The tap cap must allow four taps per maximum step");
+   return true;
+}
+
+#undef FLOW_CHECK
+
+} // namespace flow_tests
+
+//********************************************************************************************************************
+
+static void filter_flow_unit_tests(int &Passed, int &Total)
+{
+   kt::Log log("FilterFlowTests");
+   log.branch("Running FlowFX unit tests...");
+
+   static constexpr std::pair<CSTRING, bool (*)(kt::Log &)> tests[] = {
+      { "perlin_derivatives", flow_tests::test_perlin_derivatives },
+      { "perlin_lattice_bounds", flow_tests::test_perlin_lattice_bounds },
+      { "curl_divergence_free", flow_tests::test_curl_divergence_free },
+      { "direction_modes", flow_tests::test_direction_modes },
+      { "profiles_and_taper", flow_tests::test_profiles_and_taper },
+      { "rk2_integrator", flow_tests::test_rk2_integrator },
+      { "seeding_and_order", flow_tests::test_seeding_and_order },
+      { "blend_direction", flow_tests::test_blend_direction },
+      { "curl_blend_continuity", flow_tests::test_curl_blend_continuity },
+      { "noise_period", flow_tests::test_noise_period },
+      { "grain_noise", flow_tests::test_grain_noise },
+      { "lic_normalisation", flow_tests::test_lic_normalisation },
+      { "lic_step_aliasing", flow_tests::test_lic_step_aliasing },
+      { "lic_width_continuity", flow_tests::test_lic_width_continuity }
+   };
+
+   for (const auto &[name, test] : tests) {
+      Total++;
+      if (test(log)) Passed++;
+      else log.error("Test '%s' failed.", name);
+   }
+
+   log.msg("Passed %d of %d FlowFX tests.", Passed, Total);
+}

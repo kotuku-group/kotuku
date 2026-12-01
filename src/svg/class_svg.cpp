@@ -645,6 +645,56 @@ the element then draws nothing.  Other renderers do not draw the element.
 &lt;/filter&gt;
 </pre>
 
+The `xvg:feFlow` element traces fibres along a direction field with @FlowFX, for hair, fur, felt, wool, wood grain,
+brushed metal and silk.  It takes no primary input.  Its own attributes are unprefixed:
+
+<list type="bullet">
+<li>`mode`: `streamlines` (the default), which draws discrete strands, or `lic`, which smears a fine grain along
+the field at every pixel.  Sets @FlowFX.Mode.</li>
+<li>`fieldMode`: `curl` (the default), `perlinAngle`, `inputVector` or `inputAngle`.  Sets @FlowFX.FieldMode.</li>
+<li>`field`: `SourceGraphic`, `SourceAlpha`, `BackgroundImage`, `BackgroundAlpha`, `none` or the name of an earlier
+`result` that supplies the direction field for the `input` field modes.  Sets @FlowFX.FieldFilter or
+@FlowFX.FieldType.</li>
+<li>`fieldChannel`: `red`, `green`, `blue`, `alpha` or `luminance` (the default), read as an angle from an image
+field.  Sets @FlowFX.FieldChannel.</li>
+<li>`profile`: `cylinder` (the default), `parabola`, `cosine`, `linear` or `flat`.  Sets @FlowFX.Profile.</li>
+<li>`combineMode`: `max` (the default), `over` or `add`.  Sets @FlowFX.CombineMode.</li>
+<li>`content`: `height` (the default), `id`, `direction`, `coverage` or `colour`.  Sets @FlowFX.Content.</li>
+<li>`colormap`: a named colourmap such as `cmap:viridis` for `colour` content.  Sets @FlowFX.ColourMap.  Child `stop`
+elements set @FlowFX.Stops instead.</li>
+<li>`easing`: `linear` (the default), `in`, `out`, `inOut`, `cubicIn`, `cubicOut`, `cubicInOut`, `circleIn`,
+`circleOut` or `circleInOut`, which shapes the change in width set by `taper`.  Sets @FlowFX.Easing.</li>
+<li>`stacking`: `random` (the default) or `flow`.  Sets @FlowFX.Stacking.</li>
+<li>`xvg:outputMode`: `height` (the default), `image` or `vector`.  `vector` is required with `direction` content.
+The unprefixed `outputMode` is also accepted.  Sets @FlowFX.OutputMode.</li>
+<li>`wavelengthX`, `wavelengthY`, `originX`, `originY`, `cellWidth` and `cellHeight`: lengths that set the
+corresponding @FlowFX fields.  Percentages in X lengths refer to the width of the filter region and percentages in Y
+lengths to its height.</li>
+<li>`stepLength` and `strandWidth`: lengths that set @FlowFX.StepLength and @FlowFX.StrandWidth.  Percentages refer
+to the normalised diagonal of the filter region.</li>
+<li>`seed`: a 64-bit integer.  Sets @FlowFX.Seed.</li>
+<li>`octaves`, `steps`, `periodX` and `periodY`: integers that set @FlowFX.Octaves, @FlowFX.Steps, @FlowFX.PeriodX
+and @FlowFX.PeriodY.</li>
+<li>`bidirectional`: `true` (the default) or `false`.  Sets @FlowFX.Bidirectional.</li>
+<li>`persistence`, `lacunarity`, `angle`, `fieldStrength`, `density`, `jitter`, `stepsJitter`, `widthJitter`,
+`taper`, `peakHeight` and `heightJitter`: numbers that set the corresponding @FlowFX fields.</li>
+</list>
+
+Choice values are matched without regard to case.  The shared `x`, `y`, `width`, `height`, `result` and
+`color-interpolation-filters` attributes apply as they do to standard primitives.  `density`, `strandWidth`, `angle`,
+`fieldStrength` and `peakHeight` can be mapped with `xvg:param` children.  An invalid value is reported and the field
+keeps its default.  Other renderers do not draw the element.
+
+<pre>
+&lt;filter id="hair" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"&gt;
+  &lt;xvg:feFlow seed="9" angle="70" cellWidth="3%" cellHeight="3%" steps="40" combineMode="over"
+      result="height"/&gt;
+  &lt;feDiffuseLighting in="height" surfaceScale="4" lighting-color="#d8a868"&gt;
+    &lt;feDistantLight azimuth="225" elevation="45"/&gt;
+  &lt;/feDiffuseLighting&gt;
+&lt;/filter&gt;
+</pre>
+
 Filter primitives with mappable controls accept `xvg:param` children in
 <code>http://www.kotuku.dev/xmlns/svg</code>.  The unprefixed `target` attribute names the control.  Set `in` to
 the `result` of an earlier primitive or to `SourceGraphic`, `SourceAlpha`, `BackgroundImage` or

@@ -3395,6 +3395,178 @@ ERR svgState::parse_fe_scatter(objVectorFilter *Filter, XTag &Tag) noexcept
 }
 
 //********************************************************************************************************************
+// <xvg:feFlow> generates fibres from a built-in direction field or an explicit 'field' input.
+
+ERR svgState::parse_fe_flow(objVectorFilter *Filter, XTag &Tag) noexcept
+{
+   kt::Log log(__FUNCTION__);
+   objFlowFX *fx;
+
+   if (NewObject(CLASSID::FLOWFX, &fx) != ERR::Okay) return ERR::NewObject;
+   if (auto error = SetOwner(fx, Filter); error != ERR::Okay) {
+      FreeResource(fx);
+      return error;
+   }
+
+   std::string_view field_source;
+   std::string result_name;
+   for (size_t i = 1; i < Tag.Attribs.size(); i++) {
+      const auto &attribute = Tag.Attribs[i];
+      auto name = std::string_view(attribute.Name);
+      const auto value = kt::font_traits::trim(std::string_view(attribute.Value));
+      if (kotuku_attrib(Self, Tag, name) IS "outputMode") name = "outputMode";
+
+      auto find_field = [&]() { return FindField(fx, kt::fieldhash(name), nullptr); };
+      auto set = [&](auto Value) {
+         const auto field = find_field();
+         return field and (fx->set(field, Value) IS ERR::Okay);
+      };
+
+      bool valid = true;
+      switch (strhash(name)) {
+         case strhash("field"):
+            field_source = value;
+            valid = not value.empty();
+            break;
+
+         case SVF_colormap:
+         case SVF_colourmap:
+            valid = fx->setColourMap(value) IS ERR::Okay;
+            break;
+
+         case SVF_result:
+            result_name = attribute.Value;
+            break;
+
+         case SVF_mode:
+         case strhash("fieldMode"):
+         case strhash("fieldChannel"):
+         case strhash("profile"):
+         case strhash("combineMode"):
+         case strhash("content"):
+         case strhash("easing"):
+         case strhash("stacking"):
+         case strhash("outputMode"): {
+            valid = false;
+            if (const auto field = find_field()) {
+               // Require a named choice.  The generic string setter also accepts numeric values.
+               for (auto choice = (const FieldDef *)field->Arg; choice and choice->Name; choice++) {
+                  if (iequals(value, choice->Name)) {
+                     valid = fx->set(field, choice->Value) IS ERR::Okay;
+                     break;
+                  }
+               }
+            }
+            break;
+         }
+
+         case SVF_x:
+         case SVF_y:
+         case SVF_width:
+         case SVF_height:
+         case strhash("wavelengthX"):
+         case strhash("wavelengthY"):
+         case strhash("originX"):
+         case strhash("originY"):
+         case strhash("cellWidth"):
+         case strhash("cellHeight"):
+         case strhash("stepLength"):
+         case strhash("strandWidth"):
+            valid = valid_effect_length(value);
+            if (valid) {
+               const auto length = SVGUnit(value);
+               valid = std::isfinite(length.Value) and set(length);
+            }
+            break;
+
+         case SVF_seed:
+         case strhash("octaves"):
+         case strhash("steps"):
+         case strhash("periodX"):
+         case strhash("periodY"): {
+            auto text = value;
+            if (text.starts_with('+')) text.remove_prefix(1);
+            int64_t number;
+            const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), number);
+            valid = (error IS std::errc()) and (end IS text.data() + text.size());
+            if (valid) valid = (name IS "seed") ? set(number) : (std::in_range<int>(number) and set(int(number)));
+            break;
+         }
+
+         case strhash("bidirectional"):
+            if (iequals(value, "true") or (value IS "1")) valid = set(true);
+            else if (iequals(value, "false") or (value IS "0")) valid = set(false);
+            else valid = false;
+            break;
+
+         case SVF_angle:
+         case SVF_jitter:
+         case strhash("persistence"):
+         case strhash("lacunarity"):
+         case strhash("fieldStrength"):
+         case strhash("density"):
+         case strhash("stepsJitter"):
+         case strhash("widthJitter"):
+         case strhash("taper"):
+         case strhash("peakHeight"):
+         case strhash("heightJitter"): {
+            const auto number = kt::font_traits::parse_number(value);
+            valid = number and set(*number);
+            break;
+         }
+      }
+
+      if (not valid) {
+         log.warning("Invalid %s '%s' on %s.", attribute.Name.c_str(), attribute.Value.c_str(), Tag.name());
+      }
+   }
+
+   if (not field_source.empty()) {
+      ERR error = ERR::Okay;
+      auto source = VSF::REFERENCE;
+      switch (strhash(field_source)) {
+         case strhash("none"):     source = VSF::NONE; break;
+         case SVF_SourceGraphic:   source = VSF::GRAPHIC; break;
+         case SVF_SourceAlpha:     source = VSF::ALPHA; break;
+         case SVF_BackgroundImage: source = VSF::BKGD; break;
+         case SVF_BackgroundAlpha: source = VSF::BKGD_ALPHA; break;
+      }
+
+      if (source IS VSF::REFERENCE) {
+         const auto input = Self->Effects.find(std::string(field_source));
+         const auto field = FindField(fx, kt::fieldhash("FieldFilter"), nullptr);
+         if (input IS Self->Effects.end()) error = ERR::Search;
+         else if (not field) error = ERR::UnsupportedField;
+         else error = fx->set(field, (const void *)input->second);
+      }
+      else if (const auto field = FindField(fx, kt::fieldhash("FieldType"), nullptr)) {
+         error = fx->set(field, int(source));
+      }
+      else error = ERR::UnsupportedField;
+
+      if (error != ERR::Okay) {
+         log.warning("Invalid field '%.*s' on %s. %s", int(field_source.size()), field_source.data(), Tag.name(),
+            GetErrorMsg(error));
+      }
+   }
+
+   apply_primitive_colour_space(fx, Tag);
+   if (auto error = fx->init(); error != ERR::Okay) {
+      FreeResource(fx);
+      return error;
+   }
+
+   parse_fe_param_maps(Filter, fx, Tag);
+   if (not result_name.empty()) parse_result(Self, fx, result_name);
+
+   if (Tag.hasChildTags()) {
+      auto stops = process_gradient_stops(Tag);
+      if (stops.size() >= 2) fx->setStops(stops);
+   }
+   return ERR::Okay;
+}
+
+//********************************************************************************************************************
 // Resolves an SVG href / xlink:href on <xvg:feGradientMap> to a stop-based gradient declaration (or url(#cmap:...))
 // and copies its resolved stops or colourmap into the effect at parse time.  Follows gradient href inheritance chains
 // with cycle protection and active SVG parameter scopes.
@@ -4215,7 +4387,7 @@ ERR svgState::parse_fe_flood(objVectorFilter *Filter, XTag &Tag) noexcept
          case SVF_flood_color:
          case SVF_flood_colour: {
             VectorPainter painter;
-            if (iequals("currentColor", val)) {
+            if (iequals("currentColor", val) or iequals("currentColour", val)) {
                if (current_colour(Self->Scene->Viewport, painter.Colour)) error = fx->setColour(painter.Colour);
             }
             else if (!vec::ReadPainter(nullptr, val, &painter, nullptr)) error = fx->setColour(painter.Colour);
@@ -4878,6 +5050,14 @@ void svgState::proc_filter(XTag &Tag) noexcept
                   log.warning("Filter element '%s' not recognised.", child.name());
                   break;
 
+               case SVF_kotuku_feFlow:
+                  if ((child.NamespaceID IS glKotukuNamespace) or (child.NamespaceID IS glKotukuSVGNamespace)) {
+                     parse_fe_flow(filter, child);
+                     break;
+                  }
+                  log.warning("Filter element '%s' not recognised.", child.name());
+                  break;
+
                case SVF_kotuku_feGradientMap:
                   if ((child.NamespaceID IS glKotukuNamespace) or (child.NamespaceID IS glKotukuSVGNamespace)) {
                      parse_fe_gradient_map(filter, child);
@@ -5192,6 +5372,7 @@ ERR svgState::process_tag(XTag &Tag, XTag &ParentTag, OBJECTPTR Parent, objVecto
       case SVF_diffusionGradient: process_inherit_refs(Tag); break;
       case SVF_symbol:           proc_symbol(Tag); break;
       case SVF_animate:          proc_animate(Tag, ParentTag, Parent); break;
+      case SVF_animateColour:
       case SVF_animateColor:     proc_animate_colour(Tag, ParentTag, Parent); break;
       case SVF_animateTransform: proc_animate_transform(Tag, Parent); break;
       case SVF_animateMotion:    proc_animate_motion(Tag, Parent); break;

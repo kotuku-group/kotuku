@@ -337,6 +337,7 @@ static ERR describe_filter_xml(extFilterEffect *Effect, filter_xml_element &Elem
       case CLASSID::CONVOLVEFX:     error = convolve_xml(*(extConvolveFX *)Effect, Element); break;
       case CLASSID::DISPLACEMENTFX: error = displacement_xml(*(extDisplacementFX *)Effect, Element); break;
       case CLASSID::FLOODFX:        error = flood_xml(*(extFloodFX *)Effect, Element); break;
+      case CLASSID::FLOWFX:         error = flow_xml(*(extFlowFX *)Effect, Element); break;
       case CLASSID::GRADIENTMAPFX:  error = gradientmap_xml(*(extGradientMapFX *)Effect, Element); break;
       case CLASSID::IMAGEFX:        error = image_xml(*(extImageFX *)Effect, Element); break;
       case CLASSID::LIGHTINGFX:     error = lighting_xml(*(extLightingFX *)Effect, Element); break;
@@ -450,6 +451,16 @@ static ERR bind_scatter_xml(const extScatterFX &Effect, filter_xml_element &Elem
 
 //********************************************************************************************************************
 
+static ERR bind_flow_xml(const extFlowFX &Effect, filter_xml_element &Element, const filter_positions &Positions,
+   size_t Consumer, std::span<filter_xml_element> Graph = {})
+{
+   const auto &field = Effect.FieldInput;
+   if (field.Source IS VSF::NONE) return ERR::Okay;
+   return bind_filter_xml_input(Element, "field", field.Source, field.Reference, Positions, Consumer, Graph);
+}
+
+//********************************************************************************************************************
+
 static ERR bind_filter_param_xml(std::span<const filter_param_binding> Bindings, filter_xml_element &Element,
    const filter_positions &Positions, size_t Consumer, std::span<filter_xml_element> Graph = {})
 {
@@ -546,6 +557,10 @@ static ERR bind_filter_xml(std::span<extFilterEffect * const> Effects, std::span
          if (auto error = bind_scatter_xml(*(extScatterFX *)effect, element, positions, i, Elements);
              error != ERR::Okay) return error;
       }
+      else if (effect->classID() IS CLASSID::FLOWFX) {
+         if (auto error = bind_flow_xml(*(extFlowFX *)effect, element, positions, i, Elements);
+             error != ERR::Okay) return error;
+      }
       else if (effect->FilterExtension and (not effect->FilterExtension->Inputs.empty())) {
          if (effect->classID() IS CLASSID::PAVINGFX) {
             const CSTRING attributes[] = { "elementMap", "jointMap" };
@@ -611,23 +626,31 @@ static ERR FILTEREFFECT_GET_XMLDef(extFilterEffect *Self, std::string &Value)
    filter_xml_element element;
    const bool merge = Self->classID() IS CLASSID::MERGEFX;
    const bool scatter = Self->classID() IS CLASSID::SCATTERFX;
+   const auto flow = (Self->classID() IS CLASSID::FLOWFX) ? (const extFlowFX *)Self : nullptr;
    const auto bindings = active_filter_params(Self);
-   if (merge or scatter or (not bindings.empty())) {
+   filter_positions positions;
+   size_t consumer = 0;
+   if (merge or scatter or (not bindings.empty()) or (flow and (flow->FieldInput.Source IS VSF::REFERENCE))) {
       if (not Self->Filter) return ERR::InvalidState;
-      const auto positions = filter_xml_positions(Self->Filter->Effects);
+      positions = filter_xml_positions(Self->Filter->Effects);
       const auto position = positions.find(Self);
       if (position IS positions.end()) return ERR::InvalidState;
-      if (merge) {
-         if (auto error = bind_merge_xml(*(extMergeFX *)Self, element, positions, position->second);
-             error != ERR::Okay) return error;
-      }
-      if (scatter) {
-         if (auto error = bind_scatter_xml(*(extScatterFX *)Self, element, positions, position->second);
-             error != ERR::Okay) return error;
-      }
-      if (auto error = bind_filter_param_xml(bindings, element, positions, position->second);
+      consumer = position->second;
+   }
+   if (merge) {
+      if (auto error = bind_merge_xml(*(extMergeFX *)Self, element, positions, consumer);
           error != ERR::Okay) return error;
    }
+   else if (scatter) {
+      if (auto error = bind_scatter_xml(*(extScatterFX *)Self, element, positions, consumer);
+          error != ERR::Okay) return error;
+   }
+   else if (flow) {
+      if (auto error = bind_flow_xml(*flow, element, positions, consumer);
+          error != ERR::Okay) return error;
+   }
+   if (auto error = bind_filter_param_xml(bindings, element, positions, consumer);
+       error != ERR::Okay) return error;
    if (auto error = describe_filter_xml(Self, element); error != ERR::Okay) return error;
    std::string xml;
    const bool fragment = (not element.Complete) and element.Children.empty();
