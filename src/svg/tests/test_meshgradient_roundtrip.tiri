@@ -664,17 +664,20 @@ end
 
 @Test function CurrentColorResolvesInDefinitionContext()
    local path = 'temp:meshgradient_definition_context.svg'
-   io.writeAll(path, definitionContextMesh())
    glFiles.push(path)
 
-   local scene, gradient = loadMesh(path)
-   assert(#gradient.patches is 1, 'Definition-context mesh should parse')
+   for spelling in values(array<str> { 'currentColor', 'currentColour' }) do
+      io.writeAll(path, definitionContextMesh().replace('currentColor', spelling))
 
-   -- currentColor must be baked from the enclosing <g color="#008000">, not the referencing rect's colour.
-   local patch = gradient.patches[0]
-   assertChannel(patch.topRight.red, 0, 'definition-context currentColor red')
-   assertChannel(patch.topRight.green, 128 / 255, 'definition-context currentColor green')
-   assertChannel(patch.topRight.blue, 0, 'definition-context currentColor blue')
+      local scene, gradient = loadMesh(path)
+      assert(#gradient.patches is 1, 'Definition-context mesh should parse')
+
+      -- The stop must take its colour from the enclosing <g color="#008000">.
+      local patch = gradient.patches[0]
+      assertChannel(patch.topRight.red, 0, f'definition-context {spelling} red')
+      assertChannel(patch.topRight.green, 128 / 255, f'definition-context {spelling} green')
+      assertChannel(patch.topRight.blue, 0, f'definition-context {spelling} blue')
+   end
 end
 
 @Test function NonRectangularMeshFlattensToSingleRowOnSave()

@@ -116,36 +116,38 @@ void svgState::process_inherit_refs(XTag &Tag) noexcept
    for (int a=1; a < std::ssize(Tag.Attribs); a++) {
       if (iequals("inherit", Tag.Attribs[a].Value)) {
          switch (strhash(Tag.Attribs[a].Name)) {
+            case SVF_stop_colour:
             case SVF_stop_color:
-               Tag.Attribs[a].Value = m_stop_color;
+               Tag.Attribs[a].Value = m_stop_colour;
                break;
             case SVF_stop_opacity: Tag.Attribs[a].Value = std::to_string(m_stop_opacity); break;
          }
       }
-      else if (iequals("currentColor", Tag.Attribs[a].Value)) {
-         Tag.Attribs[a].Value = m_color;
+      else if ((iequals("currentColor", Tag.Attribs[a].Value)) or (iequals("currentColour", Tag.Attribs[a].Value))) {
+         Tag.Attribs[a].Value = m_colour;
       }
    }
 
    // Replace all use of currentColor in child tags
 
-   std::function<void(kt::vector<XTag> &, const std::string &)> process_color;
+   std::function<void(kt::vector<XTag> &, const std::string &)> process_colour;
 
-   process_color = [&process_color](kt::vector<XTag> &Tags, const std::string &Colour) {
+   process_colour = [&process_colour](kt::vector<XTag> &Tags, const std::string &Colour) {
       for (auto &scan : Tags) {
          if (!scan.isTag()) continue;
          for (int a=1; a < std::ssize(scan.Attribs); a++) {
-            if (iequals("currentColor", scan.Attribs[a].Value)) {
-               scan.Attribs[a].Value = Colour;
+            auto &value = scan.Attribs[a].Value;
+            if ((iequals("currentColor", value)) or (iequals("currentColour", value))) {
+               value = Colour;
             }
          }
 
-         if (!scan.Children.empty()) process_color(scan.Children, Colour);
+         if (!scan.Children.empty()) process_colour(scan.Children, Colour);
       }
    };
 
    if (!Tag.Children.empty()) {
-      process_color(Tag.Children, m_color);
+      process_colour(Tag.Children, m_colour);
    }
 }
 
@@ -1170,15 +1172,16 @@ void svgState::applyTag(const XTag &Tag) noexcept
 
    if (Tag.Children.empty()) {
       // If the tag has no children then few tags are worth saving to the state. E.g.
-      // 'color' is only required for the 'currentColor' value.
+      // 'colour' is only required for the 'currentColour' value.
       for (int a=1; a < std::ssize(Tag.Attribs); a++) {
          auto &val = Tag.Attribs[a].Value;
          if (val.empty()) continue;
 
          switch (strhash(Tag.Attribs[a].Name)) {
+            case SVF_colour:
             case SVF_color:
                if ("inherit" IS val) break;
-               m_color = val;
+               m_colour = val;
                break;
          }
       }
@@ -1190,29 +1193,33 @@ void svgState::applyTag(const XTag &Tag) noexcept
       if (val.empty()) continue;
 
       switch (strhash(Tag.Attribs[a].Name)) {
-         case SVF_color: // Affects 'currentColor'
+         case SVF_colour:
+         case SVF_color: // Affects 'currentColour'
             if ("inherit" IS val) break;
-            m_color = val;
+            m_colour = val;
             break;
 
          // Within a parameter scope, inherited paint server references must point to the scoped instance.
 
          case SVF_fill:
             if ("inherit" IS val);
-            else if ("currentColor" IS val) m_fill = m_color;
+            else if ("currentColour" IS val) m_fill = m_colour;
+            else if ("currentColor" IS val) m_fill = m_colour;
             else if (m_param_scope) m_fill = resolve_paint_server(val);
             else m_fill = val;
             break;
 
          case SVF_stroke:
             if ("inherit" IS val);
-            else if ("currentColor" IS val) m_stroke = m_color;
+            else if ("currentColour" IS val) m_stroke = m_colour;
+            else if ("currentColor" IS val) m_stroke = m_colour;
             else if (m_param_scope) m_stroke = resolve_paint_server(val);
             else m_stroke = val;
             if (!m_stroke_width) m_stroke_width = 1;
             break;
 
-         case SVF_stop_color: m_stop_color = val; break;
+         case SVF_stop_colour:
+         case SVF_stop_color: m_stop_colour = val; break;
          case SVF_display:    m_display = val; break;
          case SVF_visibility: m_visibility = val; break;
 
@@ -2840,6 +2847,7 @@ ERR svgState::parse_fe_cellular(objVectorFilter *Filter, XTag &Tag) noexcept
             break;
          }
 
+         case SVF_colourmap:
          case SVF_colormap: valid = (fx->setColourMap(val) IS ERR::Okay); break;
          case SVF_x:        fx->setX(SVGUnit(val)); break;
          case SVF_y:        fx->setY(SVGUnit(val)); break;
@@ -3062,6 +3070,7 @@ ERR svgState::parse_fe_paving(objVectorFilter *Filter, XTag &Tag) noexcept
             break;
          }
 
+         case SVF_colourmap:
          case SVF_colormap: valid = (fx->setColourMap(val) IS ERR::Okay); break;
          case SVF_x:        fx->setX(SVGUnit(val)); break;
          case SVF_y:        fx->setY(SVGUnit(val)); break;
@@ -3180,16 +3189,17 @@ ERR svgState::parse_fe_scatter(objVectorFilter *Filter, XTag &Tag) noexcept
       switch(strhash(Tag.Attribs[a].Name)) {
          case strhash("background"): {
             const auto text = kt::font_traits::trim(std::string_view(val));
-            if (text IS "none") valid = fx->setBackgroundType(VSF::NONE) IS ERR::Okay;
-            else if (const auto source = standard_source(text)) valid = fx->setBackgroundType(*source) IS ERR::Okay;
+            if (text IS "none") valid = fx->setBkgdType(VSF::NONE) IS ERR::Okay;
+            else if (const auto source = standard_source(text)) valid = fx->setBkgdType(*source) IS ERR::Okay;
             else {
                const auto input = Self->Effects.find(std::string(text));
-               valid = (input != Self->Effects.end()) and (fx->setBackground(input->second) IS ERR::Okay);
+               valid = (input != Self->Effects.end()) and (fx->setBkgdFilter(input->second) IS ERR::Okay);
             }
             break;
          }
 
-         case strhash("backgroundColor"): valid = set_colour(val, &objScatterFX::setBackgroundColour); break;
+         case strhash("backgroundColour"):
+         case strhash("backgroundColor"): valid = set_colour(val, &objScatterFX::setBkgdColour); break;
          case strhash("tint"):            valid = set_colour(val, &objScatterFX::setTint); break;
 
          case SVF_seed: {
@@ -3233,6 +3243,7 @@ ERR svgState::parse_fe_scatter(objVectorFilter *Filter, XTag &Tag) noexcept
                { "normal", OP::OVER }, { "over", OP::OVER }, { "atop", OP::ATOP }, { "multiply", OP::MULTIPLY },
                { "screen", OP::SCREEN }, { "darken", OP::DARKEN }, { "lighten", OP::LIGHTEN },
                { "overlay", OP::OVERLAY }, { "hard-light", OP::HARD_LIGHT }, { "soft-light", OP::SOFT_LIGHT },
+               { "colour-dodge", OP::DODGE }, { "colour-burn", OP::BURN },
                { "color-dodge", OP::DODGE }, { "color-burn", OP::BURN }, { "difference", OP::DIFFERENCE },
                { "exclusion", OP::EXCLUSION }, { "plus", OP::PLUS }, { "minus", OP::MINUS }
             };
@@ -3461,6 +3472,7 @@ ERR svgState::parse_fe_gradient_map(objVectorFilter *Filter, XTag &Tag) noexcept
             else valid = false;
             break;
 
+         case SVF_colourmap:
          case SVF_colormap: valid = (fx->setColourMap(val) IS ERR::Okay); break;
 
          case SVF_gradient: {
@@ -3850,6 +3862,7 @@ ERR svgState::parse_fe_wavefunction(objVectorFilter *Filter, XTag &Tag) noexcept
          case SVF_y:        fx->setY(SVGUnit(val)); break;
          case SVF_width:    fx->setWidth(SVGUnit(val)); break;
          case SVF_height:   fx->setHeight(SVGUnit(val)); break;
+         case SVF_colourmap:
          case SVF_colormap: fx->setColourMap(val); break;
          case SVF_result:   result_name = val; break;
       }
@@ -4053,8 +4066,10 @@ ERR svgState::parse_fe_composite(objVectorFilter *Filter, XTag &Tag) noexcept
                case SVF_invertRGB:  fx->setOperator(OP::INVERT_RGB); break;
                case SVF_invert:     fx->setOperator(OP::INVERT); break;
                case SVF_contrast:   fx->setOperator(OP::CONTRAST); break;
+               case strhash("colour-dodge"):
                case strhash("color-dodge"):
                case SVF_dodge:      fx->setOperator(OP::DODGE); break;
+               case strhash("colour-burn"):
                case strhash("color-burn"):
                case SVF_burn:       fx->setOperator(OP::BURN); break;
                case strhash("hard-light"):
@@ -4394,6 +4409,7 @@ ERR svgState::parse_fe_fractal_noise(objVectorFilter *Filter, XTag &Tag) noexcep
          case SVF_phase:       valid = set_number(val, &objTurbulenceFX::setPhase); break;
          case SVF_phasePeriod: valid = set_integer(val, &objTurbulenceFX::setPhasePeriod); break;
 
+         case SVF_colourmap:
          case SVF_colormap: valid = (fx->setColourMap(val) IS ERR::Okay); break;
          case SVF_x:        fx->setX(SVGUnit(val)); break;
          case SVF_y:        fx->setY(SVGUnit(val)); break;
@@ -4751,6 +4767,7 @@ void svgState::proc_filter(XTag &Tag) noexcept
                break;
             }
 
+            case SVF_colour_interpolation_filters:
             case SVF_color_interpolation_filters: // The default is linearRGB
                if ("auto" IS val) filter->setColourSpace(VCS::LINEAR_RGB);
                else if ("sRGB" IS val) filter->setColourSpace(VCS::SRGB);
@@ -6282,7 +6299,7 @@ void svgState::proc_svg(XTag &Tag, OBJECTPTR Parent, objVector * &Vector) noexce
             else if (iequals("sRGB", val)) viewport->setColourSpace(VCS::SRGB);
             else if (iequals("linearRGB", val)) viewport->setColourSpace(VCS::LINEAR_RGB);
             else if (iequals("inherit", val)) viewport->setColourSpace(VCS::INHERIT);
-            else log.warning("Invalid color-interpolation value '%s' at line %d", val.c_str(), Tag.LineNo);
+            else log.warning("Invalid colour-interpolation value '%s' at line %d", val.c_str(), Tag.LineNo);
             break;
 
          case SVF_zoomAndPan:
@@ -6419,8 +6436,8 @@ ERR svgState::proc_animate(XTag &Tag, XTag &ParentTag, OBJECTPTR Parent) noexcep
       auto hash = strhash(Tag.Attribs[a].Name);
       switch (hash) {
          default:
-            if (value == "currentColor") {
-               set_anim_property(anim, Tag, hash, m_color);
+            if ((value IS "currentColor") or (value IS "currentColour")) {
+               set_anim_property(anim, Tag, hash, m_colour);
             }
             else set_anim_property(anim, Tag, hash, value);
             break;
@@ -6451,8 +6468,8 @@ ERR svgState::proc_set(XTag &Tag, XTag &ParentTag, OBJECTPTR Parent) noexcept
       auto hash = strhash(Tag.Attribs[a].Name);
       switch (hash) {
          default:
-            if (value == "currentColor") {
-               set_anim_property(anim, Tag, hash, m_color);
+            if ((value IS "currentColor") or (value IS "currentColour")) {
+               set_anim_property(anim, Tag, hash, m_colour);
             }
             else set_anim_property(anim, Tag, hash, value);
             break;
@@ -6486,8 +6503,8 @@ ERR svgState::proc_animate_colour(XTag &Tag, XTag &ParentTag, OBJECTPTR Parent) 
       auto hash = strhash(Tag.Attribs[a].Name);
       switch (hash) {
          default:
-            if (value == "currentColor") {
-               set_anim_property(anim, Tag, hash, m_color);
+            if ((value IS "currentColor") or (value IS "currentColour")) {
+               set_anim_property(anim, Tag, hash, m_colour);
             }
             else set_anim_property(anim, Tag, hash, value);
             break;
@@ -7565,7 +7582,7 @@ ERR svgState::set_property(objVector *Vector, uint32_t Hash, XTag &Tag, const st
          else if (iequals("sRGB", StrValue)) Vector->setColourSpace(VCS::SRGB);
          else if (iequals("linearRGB", StrValue)) Vector->setColourSpace(VCS::LINEAR_RGB);
          else if (iequals("inherit", StrValue)) Vector->setColourSpace(VCS::INHERIT);
-         else log.warning("Invalid color-interpolation value '%s' at line %d", StrValue.c_str(), Tag.LineNo);
+         else log.warning("Invalid colour-interpolation value '%s' at line %d", StrValue.c_str(), Tag.LineNo);
          break;
 
       case SVF_stroke_linejoin:
@@ -7666,12 +7683,13 @@ ERR svgState::set_property(objVector *Vector, uint32_t Hash, XTag &Tag, const st
 
       case SVF_filter:       Vector->setFilter(StrValue); break;
 
+      case SVF_colour:
       case SVF_color:
          // Handled by svgState::applyTag() for inherited currentColor.
          break;
 
       case SVF_stroke:
-         if (iequals("currentColor", StrValue)) {
+         if ((iequals("currentColor", StrValue)) or (iequals("currentColour", StrValue))) {
             FRGB rgb;
             if (current_colour(Vector, rgb)) Vector->setStrokeColour(rgb);
          }
@@ -7679,7 +7697,7 @@ ERR svgState::set_property(objVector *Vector, uint32_t Hash, XTag &Tag, const st
          break;
 
       case SVF_fill:
-         if (iequals("currentColor", StrValue)) {
+         if ((iequals("currentColor", StrValue)) or (iequals("currentColour", StrValue))) {
             FRGB rgb;
             if (current_colour(Vector, rgb)) Vector->setFillColour(rgb);
          }

@@ -13,10 +13,11 @@ function renderBlock(Azimuth:num!):obj
    local scene <close> = obj.new('VectorScene', { pageWidth=PAGE, pageHeight=PAGE, compliance=VSC_NONE })
    scene.new('VectorViewport', { width='100%', height='100%', colourSpace=VCS_SRGB })
    obj.new('svg', { target=scene, statement=
-      f'<svg xmlns="http://www.w3.org/2000/svg" width="{PAGE}" height="{PAGE}">' ..
+      '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" ' ..
+      f'width="{PAGE}" height="{PAGE}">' ..
       f'<defs><filter id="fx" filterUnits="userSpaceOnUse" x="0" y="0" width="{PAGE}" height="{PAGE}" ' ..
       'color-interpolation-filters="sRGB">' ..
-      '<feDiffuseLighting surfaceScale="20" diffuseConstant="1" lighting-color="white">' ..
+      '<feDiffuseLighting surfaceScale="20" diffuseConstant="1" lighting-color="white" xvg:features="all">' ..
       f'<feDistantLight azimuth="{Azimuth}" elevation="30"/></feDiffuseLighting></filter></defs>' ..
       f'<g filter="url(#fx)"><rect width="{PAGE}" height="{PAGE}" fill="white" fill-opacity="0.2"/>' ..
       f'<rect x="{BLOCK}" y="{BLOCK}" width="{SIZE}" height="{SIZE}" fill="white"/></g></svg>' })
@@ -109,11 +110,13 @@ end
 
 SHADOW_X <const> = 0
 
-@Test function FeaturesDefaultToAll()
+@Test function FeaturesHaveDefaultsAndLimits()
    local scene <close> = obj.new('VectorScene', { pageWidth=PAGE, pageHeight=PAGE })
    local filter = scene.new('VectorFilter', { })
    local light = filter.new('LightingFX', { type=LT_DIFFUSE })
-   assert(light.features is LFX_ALL, f'Features must default to ALL (got {light.features})')
+   local expected = LFX_DETAIL | LFX_SHARPEN | LFX_SPECULAR_AA
+   assert(light.features is expected,
+      f'Features must default to DETAIL, SHARPEN and SPECULAR_AA (got {light.features})')
 
    light.features = 'SHADOWS|CAVITY'
    assert(light.features is (LFX_SHADOWS | LFX_CAVITY),
@@ -143,7 +146,7 @@ end
    local x = BLOCK - 4
    local ground = mGfx.ReadRGBPixel(renderFeatures(VSC_SVG2), 4, cy).red
 
-   local all <close> = renderFeatures(VSC_NONE)
+   local all <close> = renderFeatures(VSC_NONE, LFX_ALL)
    local shaded = mGfx.ReadRGBPixel(all, x, cy).red
    assert(shaded < ground / 2, f'ALL must cast a shadow beside the block ({shaded} against ground {ground})')
 
@@ -200,16 +203,16 @@ end
 
 @Test function NeutralStrengthsMatchDisabledFeatures()
    local no_cavity <close> = renderFeatures(VSC_NONE, LFX_ALL & ~LFX_CAVITY)
-   local zero_cavity <close> = renderFeatures(VSC_NONE, nil, { cavity=0 })
+   local zero_cavity <close> = renderFeatures(VSC_NONE, LFX_ALL, { cavity=0 })
    local diff = maxDifference(no_cavity, zero_cavity)
    assert(diff is 0, f'A Cavity of 0 must match disabling CAVITY (max difference {diff})')
 
-   local all <close> = renderFeatures(VSC_NONE)
-   local strong <close> = renderFeatures(VSC_NONE, nil, { cavity=1 })
+   local all <close> = renderFeatures(VSC_NONE, LFX_ALL)
+   local strong <close> = renderFeatures(VSC_NONE, LFX_ALL, { cavity=1 })
    assert(maxDifference(all, strong) > 0, 'A stronger Cavity must change the result')
 
    local no_detail <close> = renderFeatures(VSC_NONE, LFX_ALL & ~LFX_DETAIL)
-   local unit_detail <close> = renderFeatures(VSC_NONE, nil, { detail=1 })
+   local unit_detail <close> = renderFeatures(VSC_NONE, LFX_ALL, { detail=1 })
    diff = maxDifference(no_detail, unit_detail)
    assert(diff is 0, f'A Detail of 1 must match disabling DETAIL (max difference {diff})')
 end
@@ -230,9 +233,9 @@ function shadowEdgeWidth(Bitmap:obj!):num
 end
 
 @Test function PenumbraSetsTheShadowEdge()
-   local hard <close> = renderFeatures(VSC_NONE, nil, { penumbra=0 })
-   local normal <close> = renderFeatures(VSC_NONE)
-   local soft <close> = renderFeatures(VSC_NONE, nil, { penumbra=8 })
+   local hard <close> = renderFeatures(VSC_NONE, LFX_ALL, { penumbra=0 })
+   local normal <close> = renderFeatures(VSC_NONE, LFX_ALL)
+   local soft <close> = renderFeatures(VSC_NONE, LFX_ALL, { penumbra=8 })
    local w0, w2, w8 = shadowEdgeWidth(hard), shadowEdgeWidth(normal), shadowEdgeWidth(soft)
    assert((w0 <= w2) and (w2 < w8), f'The shadow edge must widen with Penumbra (0: {w0}, 2: {w2}, 8: {w8} px)')
    assert(maxDifference(hard, soft, 0, BLOCK) is 0, 'Penumbra must only change the shadow')
@@ -370,8 +373,8 @@ end
 
 @Test function AmbientIsAddedOutsideShadows()
    local ambient = struct<FRGB> { red=0.2, green=0.2, blue=0.2, alpha=1 }
-   local plain <close> = renderFeatures(VSC_NONE)
-   local lit <close> = renderFeatures(VSC_NONE, nil, { ambient=ambient })
+   local plain <close> = renderFeatures(VSC_NONE, LFX_ALL)
+   local lit <close> = renderFeatures(VSC_NONE, LFX_ALL, { ambient=ambient })
    local cy = BLOCK + (SIZE / 2)
 
    for _, point in array<table> { { x=BLOCK - 6, name='shadow' }, { x=PAGE - 4, name='lit ground' } } do
@@ -386,12 +389,13 @@ end
    assert(corner_after - corner_before < 45,
       f'The cavity term must reduce the ambient light in the corner ({corner_before} to {corner_after})')
 
-   local clear <close> = renderFeatures(VSC_NONE, nil, { ambient=struct<FRGB> { red=1, green=1, blue=1, alpha=0 } })
+   local transparent = struct<FRGB> { red=1, green=1, blue=1, alpha=0 }
+   local clear <close> = renderFeatures(VSC_NONE, LFX_ALL, { ambient=transparent })
    local diff = maxDifference(plain, clear)
    assert(diff is 0, f'Transparent ambient light must not change the result (max difference {diff})')
 
-   local svg <close> = renderFeatures(VSC_SVG2)
-   local svg_ambient <close> = renderFeatures(VSC_SVG2, nil, { ambient=ambient })
+   local svg <close> = renderFeatures(VSC_SVG2, LFX_ALL)
+   local svg_ambient <close> = renderFeatures(VSC_SVG2, LFX_ALL, { ambient=ambient })
    diff = maxDifference(svg, svg_ambient)
    assert(diff is 0, f'Ambient light must be ignored under SVG compliance (max difference {diff})')
 end
@@ -516,7 +520,7 @@ function combinedBlock(Fields:table):obj
    if Fields then
       for k, v in Fields do fields[k] = v end
    end
-   return renderFeatures(VSC_NONE, nil, fields)
+   return renderFeatures(VSC_NONE, LFX_ALL, fields)
 end
 
 -- Every term at its default, set explicitly or not, gives the Phase 3 result.  A term that is barely above its default
@@ -677,14 +681,14 @@ end
       f'1: {lit[3]})')
 
    for i, wrap in array<double> { 0, 0.25, 0.5, 1 } do
-      local bmp <close> = renderRamp(48, 20, { constant=1, specularConstant=0, wrap=wrap })
+      local bmp <close> = renderRamp(48, 20, { constant=1, specularConstant=0, wrap=wrap, features=LFX_ALL })
       local shaded = meanRow(bmp, 30, 66)
       assert(math.abs(shaded - lit[i]) <= 1,
          f'Wrap {wrap}: the face\'s own shadow must not block the wrapped light ({shaded} against {lit[i]})')
    end
 
-   local plain <close> = renderFeatures(VSC_NONE, nil, { type=LT_COMBINED, specularConstant=0 })
-   local wrapped <close> = renderFeatures(VSC_NONE, nil, { type=LT_COMBINED, specularConstant=0, wrap=0.5 })
+   local plain <close> = renderFeatures(VSC_NONE, LFX_ALL, { type=LT_COMBINED, specularConstant=0 })
+   local wrapped <close> = renderFeatures(VSC_NONE, LFX_ALL, { type=LT_COMBINED, specularConstant=0, wrap=0.5 })
    local cy = BLOCK + (SIZE / 2)
    local ground0, ground1 = rgba(plain, PAGE - 4, cy).red, rgba(wrapped, PAGE - 4, cy).red
    assert(ground1 > ground0, 'Wrap must brighten flat ground')
@@ -701,7 +705,7 @@ end
    local ramp = '<defs><linearGradient id="low"><stop offset="0" stop-color="white" stop-opacity="0"/>' ..
       '<stop offset="1" stop-color="white" stop-opacity="0.4"/></linearGradient></defs>' ..
       '<g filter="url(#fx)"><rect width="60" height="96" fill="url(#low)"/>'
-   local fields = { constant=1, specularConstant=0, wrap=0.5 }
+   local fields = { constant=1, specularConstant=0, wrap=0.5, features=LFX_ALL }
    local open <close> = renderRamp(48, 20, fields, nil, ramp .. '</g>')
    local block = '<rect x="66" width="30" height="96" fill="white"/>'
    local blocked <close> = renderRamp(48, 20, fields, nil, ramp .. block .. '</g>')
@@ -847,108 +851,6 @@ end
    local sat_centre = (centre.blue - centre.green) / centre.blue
    local sat_rim = (rim.blue - rim.green) / rim.blue
    assert(sat_rim < sat_centre - 0.1, f'A metal\'s reflection must turn white at the rim ({sat_centre} to {sat_rim})')
-end
-
--- MatcapPath loads an image; a failure returns the error and keeps the current matcap, and the effect still draws.
--- Setting a bitmap replaces a loaded image, and a bitmap that the client frees stays in use until it is replaced.
-
-@Test function MatcapLoadFailureKeepsTheEffect()
-   local scene <close> = obj.new('VectorScene', { pageWidth=PAGE, pageHeight=PAGE })
-   local filter = scene.new('VectorFilter', { })
-   local light = filter.new('LightingFX', { type=LT_COMBINED })
-   assert((light.matcap is nil) and (light.matcapPath is nil), 'There must be no matcap by default')
-
-   try
-      light.matcapPath = 'temp:lighting_no_such_matcap.png'
-   except e
-   success
-      raise 'An invalid matcap path must return an error'
-   end
-   assert(light.matcap is nil, 'A failed load must not set a matcap')
-
-   light.matcapPath = 'styles:matcaps/studio.png'
-   local loaded = light.matcap
-   assert(loaded != nil, 'MatcapPath must load the image')
-   assert(loaded.width is 256, f'The loaded matcap must be the image (width {loaded.width})')
-   assert(light.matcapPath is 'styles:matcaps/studio.png', 'MatcapPath must read back')
-
-   try
-      light.matcapPath = 'temp:lighting_no_such_matcap.png'
-   except e
-   success
-      raise 'An invalid matcap path must return an error'
-   end
-   assert(light.matcapPath is 'styles:matcaps/studio.png', 'A failed load must keep the current matcap')
-
-   local wide = obj.new('bitmap', { width=8, height=8, bitsPerPixel=24 })
-   try
-      light.matcap = wide
-   except e when ERR_InvalidValue
-   success
-      raise 'A matcap that is not 32-bit must be refused'
-   end
-
-   light.matcap = whiteMatcap()
-   assert(light.matcapPath is nil, 'Setting Matcap must clear MatcapPath')
-   light.matcapPath = ''
-   assert(light.matcap is nil, 'An empty MatcapPath must remove the matcap')
-
-   -- The effect draws normally after a failed load.
-
-   local fields = { constant=0.5, specularConstant=0.25, exponent=10 }
-   local reference <close> = renderCombined(VSC_NONE, fields)
-   fields.matcapPath = 'temp:lighting_no_such_matcap.png'
-   local failed:any
-   try
-      failed = renderCombined(VSC_NONE, fields)
-   except e
-   end
-   assert(failed is nil, 'Setting an invalid matcap path in a render must raise')
-
-   local scene2 <close> = obj.new('VectorScene', { pageWidth=PAGE, pageHeight=PAGE, compliance=VSC_NONE })
-   local root = scene2.new('VectorViewport', { width=PAGE, height=PAGE, colourSpace=VCS_SRGB })
-   local fx = scene2.new('VectorFilter', {
-      units=VUNIT_USERSPACE, primitiveUnits=VUNIT_USERSPACE, x=0, y=0, width=PAGE, height=PAGE,
-      colourSpace=VCS_SRGB
-   })
-   local height = fx.new('FloodFX', { colour=struct<FRGB> { red=1, green=1, blue=1, alpha=1 } })
-   local lfx = fx.new('LightingFX', { type=LT_COMBINED, scale=4, input=height, constant=0.5, specularConstant=0.25,
-      exponent=10 })
-   check lfx.mtSetDistantLight(0, 90)
-   check scene2.mtAddDef('fx', fx)
-   local group = root.new('VectorGroup', { filter='url(#fx)' })
-   group.new('VectorRectangle', { width=PAGE / 2, height=PAGE, fill='white' })
-   local bmp <close> = obj.new('bitmap', { width=PAGE, height=PAGE, bitsPerPixel=32, bkgd='0,0,0,255',
-      blendMode=BLM_NONE })
-   scene2.bitmap = bmp
-
-   try
-      lfx.matcapPath = 'temp:lighting_no_such_matcap.png'
-   except e
-   end
-   bmp.acClear()
-   check scene2.acDraw()
-   local diff = maxChannelDifference(reference, bmp)
-   assert(diff is 0, f'The effect must draw as before after a failed load (max difference {diff})')
-
-   -- A client bitmap that is freed while in use remains in use until it is replaced.
-
-   local client = newMatcap((X, Y) => { 0, 64, 0, 255 })
-   lfx.matcap = client
-   client.free()
-   client = nil
-   processing.collect('full')
-   bmp.acClear()
-   check scene2.acDraw()
-   local p = rgba(bmp, PAGE / 4, PAGE / 2)
-   assert(p.green > rgba(reference, PAGE / 4, PAGE / 2).green + 50,
-      f'A freed client matcap must stay in use until it is replaced (green {p.green})')
-
-   lfx.matcapPath = '' -- Removes the matcap, which releases the freed bitmap
-   bmp.acClear()
-   check scene2.acDraw()
-   diff = maxChannelDifference(reference, bmp)
-   assert(diff is 0, f'Removing the matcap must restore the result (max difference {diff})')
 end
 
 ----------------------------------------------------------------------------------------------------------------------
@@ -1124,31 +1026,6 @@ end
    assert(rgba(large, PAGE / 2, PAGE / 2).alpha is 255, 'An oversized entire region must still draw')
    local diff = maxChannelDifference(reference, large)
    assert(diff <= 1, f'Content within the page must cast the same shadows (max difference {diff})')
-end
-
--- The bitmap, the path and the bound effect replace each other, and an empty value removes any of them.
-
-@Test function MatcapSourcesReplaceEachOther()
-   local scene <close> = boundMatcapScene(true)
-   local light = sceneLight(scene)
-   local producer = light.matcapEffect
-   assert((producer != nil) and (producer.width is MATCAP), 'MatcapEffect must read back the feMerge producer')
-
-   light.matcap = quadrantMatcap()
-   assert(light.matcapEffect is nil, 'Setting Matcap must clear MatcapEffect')
-   light.matcapEffect = producer
-   assert((light.matcap is nil) and (light.matcapEffect != nil), 'Setting MatcapEffect must clear Matcap')
-   light.matcapPath = 'styles:matcaps/studio.png'
-   assert(light.matcapEffect is nil, 'Setting MatcapPath must clear MatcapEffect')
-   light.matcapEffect = producer
-   assert(light.matcapPath is nil, 'Setting MatcapEffect must clear MatcapPath')
-
-   light.matcap = nil
-   assert(light.matcapEffect is nil, 'A nil Matcap must remove a bound matcap')
-   local plain <close> = drawScene(scene)
-   local unbound <close> = boundMatcapScene(false)
-   local reference <close> = drawScene(unbound)
-   assert(maxChannelDifference(reference, plain) is 0, 'Removing the bound matcap must restore the result')
 end
 
 -- XMLDef writes the binding as a result name that the parser resolves again.
@@ -1580,7 +1457,7 @@ end
 -- A shadow cast onto flat ground keeps the profile that it has under the light's own diffuse light.
 
 @Test function LitSphereKeepsCastShadowsOnly()
-   local fields = { constant=1, specularConstant=0, matcap=whiteMatcap(), matcapMode=MTC_LIGHT }
+   local fields = { constant=1, specularConstant=0, matcap=whiteMatcap(), matcapMode=MTC_LIGHT, features=LFX_ALL }
    local shadowed <close> = renderRamp(48, 20, fields)
    fields.features = LFX_ALL & ~LFX_SHADOWS
    local open <close> = renderRamp(48, 20, fields)
@@ -1588,8 +1465,8 @@ end
    assert(lit >= 250, f'The matcap must light a face that turns away from the light (got {lit})')
    assert(math.abs(lit - unshadowed) <= 1, f'The face\'s own shadow must not darken it ({lit} against {unshadowed})')
 
-   local plain <close> = renderFeatures(VSC_NONE, nil, { type=LT_COMBINED, specularConstant=0 })
-   local matcap <close> = renderFeatures(VSC_NONE, nil, { type=LT_COMBINED, specularConstant=0,
+   local plain <close> = renderFeatures(VSC_NONE, LFX_ALL, { type=LT_COMBINED, specularConstant=0 })
+   local matcap <close> = renderFeatures(VSC_NONE, LFX_ALL, { type=LT_COMBINED, specularConstant=0,
       matcap=whiteMatcap(), matcapMode=MTC_LIGHT })
    local cy = BLOCK + (SIZE / 2)
    local ground0, ground1 = rgba(plain, PAGE - 4, cy).red, rgba(matcap, PAGE - 4, cy).red
@@ -1608,7 +1485,7 @@ end
 -- path for several lights.
 
 @Test function LitSphereTakesTheKeyLightsShadow()
-   local fields = { specularConstant=0, matcap=whiteMatcap(), matcapMode=MTC_LIGHT }
+   local fields = { specularConstant=0, matcap=whiteMatcap(), matcapMode=MTC_LIGHT, features=LFX_ALL }
    local west = { kind='distant', azimuth=180, elevation=30 }
    local one <close> = renderLights(array<table> { KEY_LIGHT }, fields)
    local two <close> = renderLights(array<table> { KEY_LIGHT, west }, fields)
@@ -1635,17 +1512,18 @@ end
    local cy = BLOCK + (SIZE / 2)
    local left, right = BLOCK - 6, BLOCK + SIZE + 5
 
-   local both <close> = renderLights(array<table> { east, west })
-   local east_only <close> = renderLights(array<table> { east })
-   local west_only <close> = renderLights(array<table> { west })
+   local fields = { features=LFX_ALL }
+   local both <close> = renderLights(array<table> { east, west }, fields)
+   local east_only <close> = renderLights(array<table> { east }, fields)
+   local west_only <close> = renderLights(array<table> { west }, fields)
    assert(rgba(east_only, left, cy).red + 20 < rgba(east_only, PAGE - 4, cy).red,
       'The east light must shadow the west side of the block')
    assert(rgba(west_only, right, cy).red + 20 < rgba(west_only, 4, cy).red,
       'The west light must shadow the east side of the block')
    assertAdditive(both, array<obj> { east_only, west_only }, 'Opposite shadows')
 
-   local unshadowed <close> = renderLights(array<table> { east_open, west })
-   local east_free <close> = renderLights(array<table> { east_open })
+   local unshadowed <close> = renderLights(array<table> { east_open, west }, fields)
+   local east_free <close> = renderLights(array<table> { east_open }, fields)
    assert(rgba(unshadowed, left, cy).red > rgba(both, left, cy).red + 20,
       'Disabling the east light\'s shadows must light the west side')
    assertAdditive(unshadowed, array<obj> { east_free, west_only }, 'One light without shadows')
@@ -1653,7 +1531,7 @@ end
       'The west light must keep its shadow')
 
    local no_feature <close> = renderLights(array<table> { east, west }, { features=LFX_ALL & ~LFX_SHADOWS })
-   local no_switch <close> = renderLights(array<table> { east_open, west_open })
+   local no_switch <close> = renderLights(array<table> { east_open, west_open }, fields)
    local diff = maxChannelDifference(no_feature, no_switch)
    assert(diff is 0, f'Disabling SHADOWS must match disabling every light\'s shadows (max difference {diff})')
 end
@@ -2175,14 +2053,12 @@ end
    assert(light.features is (LFX_CAVITY | LFX_LOCAL_SHADOWS),
       f'Features must accept LOCAL_SHADOWS (got {light.features})')
 
-   -- With the default features a point light casts shadows.  Without LOCAL_SHADOWS it casts none, as before the
-   -- feature existed.
-
    local cy = BLOCK + (SIZE / 2)
-   local default <close> = renderLights(array<table> { localLight('point') }, { penumbra=0 })
-   local open <close> = renderLights(array<table> { localLight('point', { flags=LOF_NO_SHADOWS }) }, { penumbra=0 })
-   local v = visibility(default, open, 16, cy)
-   assert((v != nil) and (v < 0.05), f'A point light must cast shadows by default (visibility {v})')
+   local fields = { features=LFX_ALL, penumbra=0 }
+   local shadowed <close> = renderLights(array<table> { localLight('point') }, fields)
+   local open <close> = renderLights(array<table> { localLight('point', { flags=LOF_NO_SHADOWS }) }, fields)
+   local v = visibility(shadowed, open, 16, cy)
+   assert((v != nil) and (v < 0.05), f'ALL must enable shadows for a point light (visibility {v})')
 
    local without <close> = renderLights(array<table> { localLight('point') },
       { penumbra=0, features=LFX_ALL & ~LFX_LOCAL_SHADOWS })

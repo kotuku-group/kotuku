@@ -28,11 +28,14 @@ static ERR parse_gradient_interpolation(objGradient *Gradient, std::string_view 
       if (auto error = Gradient->setHueMethod(hue_method); error != ERR::Okay) return error;
       return Gradient->setInterpolation(GCI::OKLCH);
    }
+
    if (not method.empty()) return ERR::InvalidValue;
+
    if (iequals(space, "oklab")) {
       if (auto error = Gradient->setInterpolation(GCI::OKLAB); error != ERR::Okay) return error;
       return Gradient->setHueMethod(GHM::SHORTER);
    }
+
    if (iequals(space, "pigment")) {
       if (auto error = Gradient->setInterpolation(GCI::PIGMENT); error != ERR::Okay) return error;
       return Gradient->setHueMethod(GHM::SHORTER);
@@ -56,6 +59,7 @@ static ERR gradient_defaults(extSVG *Self, objGradient *Gradient, uint32_t Attri
          Gradient->setResolution(svtonum<double>(Value));
          return ERR::Okay;
 
+      case SVF_colour_interpolation:
       case SVF_color_interpolation:
          return parse_gradient_interpolation(Gradient, Value);
 
@@ -76,6 +80,8 @@ static ERR gradient_defaults(extSVG *Self, objGradient *Gradient, uint32_t Attri
          return ERR::Okay;
 
       // Ignored attributes (sometimes defined to propagate to child tags)
+      case SVF_colour:
+      case SVF_stop_colour:
       case SVF_color:
       case SVF_stop_color:
       case SVF_stop_opacity:
@@ -132,19 +138,19 @@ FRGB svgState::resolve_stop_colour(const XTag &Tag) noexcept
       auto &value = Tag.Attribs[a].Value;
       if (value.empty()) continue;
 
-      if (iequals("stop-color", name)) {
+      if ((iequals("stop-color", name)) or (iequals("stop-colour", name))) {
          VectorPainter painter;
          if (iequals("inherit", value)) {
-            if (not m_stop_color.empty()) {
-               vec::ReadPainter(Self->Scene, m_stop_color, &painter, nullptr);
+            if (not m_stop_colour.empty()) {
+               vec::ReadPainter(Self->Scene, m_stop_colour, &painter, nullptr);
                colour = painter.Colour;
             }
             // With no inherited value, 'inherit' resolves to the initial stop-color.  It must still
             // overwrite any colour set by an earlier attribute (style declarations arrive last and win).
             else colour = FRGB(0,0,0,1);
          }
-         else if (iequals("currentColor", value)) {
-            vec::ReadPainter(Self->Scene, m_color, &painter, nullptr);
+         else if ((iequals("currentColor", value)) or (iequals("currentColour", value))) {
+            vec::ReadPainter(Self->Scene, m_colour, &painter, nullptr);
             colour = painter.Colour;
          }
          else {
@@ -200,6 +206,7 @@ const kt::vector<GradientStop> svgState::process_gradient_stops(const XTag &Tag)
                else last_stop = stop.Offset;
             }
             else if (iequals("stop-color", name));   // Resolved by resolve_stop_colour()
+            else if (iequals("stop-colour", name));  // Resolved by resolve_stop_colour()
             else if (iequals("stop-opacity", name)); // Resolved by resolve_stop_colour()
             else if (iequals("id", name)) {
                log.trace("Use of id attribute in <stop/> ignored.");

@@ -4995,7 +4995,7 @@ end
       <xvg:particle in="SourceGraphic" rect="8 8 12 6"/>
       <xvg:particle in="none" weight="0"/>
    </xvg:feScatter>
-   <xvg:feScatter backgroundColor="rgb(250 240 220 / 0.5)" seed="7" cellSize="8" size="25%" period="4 2"
+   <xvg:feScatter backgroundColour="rgb(250 240 220 / 0.5)" seed="7" cellSize="8" size="25%" period="4 2"
       blendMode="multiply" resampleMethod="auto" x="32" y="0" width="32" height="64" result="right">
       <xvg:particle in="chip"/>
    </xvg:feScatter>
@@ -5004,7 +5004,7 @@ end
    local svg <close> = document(effects, content, 64, KOTUKU_NS, 'filterUnits="userSpaceOnUse"')
    local _, filter = check svg.scene.mtFindDef('f')
    local fx = scatterFX(svg)
-   assert((fx.background.id is filter.children('FloodFX')[1]) and (fx.backgroundType is VSF_REFERENCE),
+   assert((fx.bkgdFilter.id is filter.children('FloodFX')[1]) and (fx.bkgdType is VSF_REFERENCE),
       'The background must bind to its earlier filter result')
    assert((#fx.particles is 3) and (fx.particles[0].effectID is filter.children('FloodFX')[0]) and
       (fx.particles[0].weight is 3) and (fx.particles[1].sourceType is VSF_GRAPHIC) and
