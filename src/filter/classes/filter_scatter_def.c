@@ -58,6 +58,15 @@ static const struct FieldDef clScatterFXVSM[] = {
    { nullptr, 0 }
 };
 
+static const struct FieldDef clScatterFXFOM[] = {
+   { "Image", 0x00000000 },
+   { "Height", 0x00000001 },
+   { "Scalar", 0x00000001 },
+   { "Native", 0x00000002 },
+   { "Vector", 0x00000003 },
+   { nullptr, 0 }
+};
+
 static ERR SCATTERFX_New(extScatterFX *Self) {
    new (Self) extScatterFX(Self->Class, Self->UID);
    return ERR::Okay;

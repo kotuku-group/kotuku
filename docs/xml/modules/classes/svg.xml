@@ -413,6 +413,9 @@ horizontal axis.  Set <class name="ScatterFX" field="FlipX">ScatterFX.FlipX</cla
 vertical period defaults to the horizontal one.  Sets <class name="ScatterFX" field="PeriodX">ScatterFX.PeriodX</class> and <class name="ScatterFX" field="PeriodY">ScatterFX.PeriodY</class>.</li>
 <li><code>resampleMethod</code>: <code>bilinear</code> (the default), <code>neighbour</code> (or <code>neighbor</code>) or <code>auto</code>.  Sets
 <class name="ScatterFX" field="ResampleMethod">ScatterFX.ResampleMethod</class>.</li>
+<li><code>xvg:outputMode</code>: <code>image</code> (the default) or <code>height</code>, which produces a floating-point height map from the alpha of
+the particles for effects such as <code>feDiffuseLighting</code>.  The <code>background</code> then supplies the base height and can name
+a height result.  The unprefixed <code>outputMode</code> is also accepted.  Sets <class name="ScatterFX" field="OutputMode">ScatterFX.OutputMode</class>.</li>
 </list>
 <p>The shared <code>x</code>, <code>y</code>, <code>width</code>, <code>height</code>, <code>result</code> and <code>color-interpolation-filters</code> attributes apply as they do to standard primitives.  <code>density</code>, <code>size</code>, <code>rotation</code>, <code>opacity</code>, <code>tintAmount</code>, <code>hueJitter</code>, <code>chromaJitter</code> and <code>lightJitter</code> can be mapped with <code>xvg:param</code> children.  An invalid value is reported and the field keeps its default.  A <code>period</code> that does not divide evenly into every layer can only be checked when the filter is drawn, and the element then draws nothing.  Other renderers do not draw the element.</p>
 <pre>&lt;filter id=&quot;terrazzo&quot; xmlns:xvg=&quot;http://www.kotuku.dev/xmlns/svg&quot;&gt;

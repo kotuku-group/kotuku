@@ -1,0 +1,221 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- ScatterFX height output (xvg:outputMode="height") driving xvg:feLighting.
+
+Most tiles pair two xvg:feScatter primitives with the same seed, lattice and variation, so that their particles
+coincide.  One draws the colours (the albedo) and the other, in height mode, draws the relief from the alpha of its
+motifs.  The motifs of the two can differ, provided that they have the same proportions.
+
+Row 1: pebbles whose domed height comes from a radial alpha gradient, stacked with OVER; metallic flakes with flat
+tops, whose overlaps form visible steps; and leaves with OKLCH colour jitter scattered over a feTurbulence height,
+which supplies the base height through the background attribute.
+Row 2: OVER (left half), which stacks overlapping domes, against LIGHTEN (right half), which merges them, under white
+light; terrazzo chips raised by a height whose opacity map comes from fractal noise, so that wear varies across the
+floor; and a 55 x 55 periodic two-layer relief repeated by feTile (no seams may be visible).
+
+Each tile is a 220 x 220 filter region in its own user space, lit from the top left. -->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" width="740" height="500"
+  viewBox="0 0 740 500">
+  <defs>
+    <!-- A hemispherical alpha profile for domed motifs. -->
+    <radialGradient id="dome">
+      <stop offset="0" stop-color="#fff" stop-opacity="1"/>
+      <stop offset="0.4" stop-color="#fff" stop-opacity="0.92"/>
+      <stop offset="0.6" stop-color="#fff" stop-opacity="0.8"/>
+      <stop offset="0.8" stop-color="#fff" stop-opacity="0.6"/>
+      <stop offset="0.92" stop-color="#fff" stop-opacity="0.39"/>
+      <stop offset="1" stop-color="#fff" stop-opacity="0"/>
+    </radialGradient>
+
+    <filter id="pebbles" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+
+      <xvg:feScatter seed="6" cellSize="30" density="1" size="30" sizeJitter="0.4" aspectJitter="0.2" layers="4"
+        layerOpacity="1" backgroundColour="#4b4239" result="albedo">
+        <xvg:particle in="SourceGraphic" rect="0 0 20 14" weight="3"/>
+        <xvg:particle in="SourceGraphic" rect="20 0 16 16" weight="2"/>
+        <xvg:particle in="SourceGraphic" rect="36 0 14 10"/>
+      </xvg:feScatter>
+
+      <xvg:feScatter seed="6" cellSize="30" density="1" size="30" sizeJitter="0.4" aspectJitter="0.2" layers="4"
+        layerOpacity="1" xvg:outputMode="height" result="height">
+        <xvg:particle in="SourceGraphic" rect="0 20 20 14" weight="3"/>
+        <xvg:particle in="SourceGraphic" rect="20 20 16 16" weight="2"/>
+        <xvg:particle in="SourceGraphic" rect="36 20 14 10"/>
+      </xvg:feScatter>
+
+      <xvg:feLighting in="height" in2="albedo" surfaceScale="2" diffuseConstant="1.1" specularConstant="0.05"
+        specularExponent="24" ambient="#484848">
+        <feDistantLight azimuth="225" elevation="40"/>
+      </xvg:feLighting>
+    </filter>
+
+    <filter id="flakes" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+
+      <feFlood flood-color="#d8ac48" x="0" y="0" width="12" height="7" result="gold"/>
+      <feFlood flood-color="#c4c8cc" x="0" y="0" width="9" height="9" result="silver"/>
+      <feFlood flood-color="#c07838" x="0" y="0" width="14" height="5" result="copper"/>
+      <feFlood flood-opacity="0.35" x="0" y="0" width="12" height="7" result="gold_h"/>
+      <feFlood flood-opacity="0.35" x="0" y="0" width="9" height="9" result="silver_h"/>
+      <feFlood flood-opacity="0.35" x="0" y="0" width="14" height="5" result="copper_h"/>
+
+      <xvg:feScatter seed="14" cellSize="26" density="2" size="24" sizeJitter="0.3" aspectJitter="0.3"
+        backgroundColour="#3a3d44" result="albedo">
+        <xvg:particle in="gold" weight="2"/>
+        <xvg:particle in="silver" weight="2"/>
+        <xvg:particle in="copper"/>
+      </xvg:feScatter>
+
+      <xvg:feScatter seed="14" cellSize="26" density="2" size="24" sizeJitter="0.3" aspectJitter="0.3"
+        xvg:outputMode="height" result="height">
+        <xvg:particle in="gold_h" weight="2"/>
+        <xvg:particle in="silver_h" weight="2"/>
+        <xvg:particle in="copper_h"/>
+      </xvg:feScatter>
+
+      <xvg:feLighting in="height" in2="albedo" surfaceScale="2" metalness="0.85" specularConstant=".9"
+        specularExponent="20" ambient="#505050">
+        <feDistantLight azimuth="225" elevation="40"/>
+        <fePointLight x="170" y="50" z="120" xvg:intensity="1.3"/>
+      </xvg:feLighting>
+    </filter>
+
+    <filter id="leaves" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+
+      <feTurbulence type="fractalNoise" baseFrequency="0.03" numOctaves="1" seed="4" xvg:outputMode="height"
+        result="ground"/>
+
+      <xvg:feScatter seed="21" cellSize="30" density="1.3" size="30" sizeJitter="0.35" layers="2" layerScale="0.6"
+        layerOpacity="1" hueJitter="30" lightJitter="0.1" backgroundColour="#5a4630" result="albedo">
+        <xvg:particle in="SourceGraphic" rect="0 0 30 20"/>
+      </xvg:feScatter>
+
+      <xvg:feScatter background="ground" seed="21" cellSize="30" density="1.3" size="30" sizeJitter="0.35"
+        layers="2" layerScale="0.6" layerOpacity="1" opacity="1" xvg:outputMode="height" result="height">
+        <xvg:particle in="SourceGraphic" rect="0 0 30 20"/>
+      </xvg:feScatter>
+
+      <xvg:feLighting in="height" in2="albedo" surfaceScale=".2" specularConstant="0.1" specularExponent="16"
+        ambient="#303030">
+        <feDistantLight azimuth="225" elevation="40"/>
+      </xvg:feLighting>
+    </filter>
+
+    <filter id="stacking" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+
+      <xvg:feScatter seed="3" cellSize="24" density="3" size="22" sizeJitter="0.3" xvg:outputMode="height"
+        result="over">
+        <xvg:particle in="SourceGraphic" rect="0 0 16 16"/>
+      </xvg:feScatter>
+
+      <xvg:feScatter seed="3" cellSize="24" density="3" size="22" sizeJitter="0.3" blendMode="lighten"
+        xvg:outputMode="height" result="lighten">
+        <xvg:particle in="SourceGraphic" rect="0 0 16 16"/>
+      </xvg:feScatter>
+
+      <xvg:feLighting in="over" surfaceScale="8" specularConstant="0.3" specularExponent="20" ambient="#383838"
+        x="0" y="0" width="110" height="220" result="lit_over">
+        <feDistantLight azimuth="225" elevation="40"/>
+      </xvg:feLighting>
+
+      <xvg:feLighting in="lighten" surfaceScale="8" specularConstant="0.3" specularExponent="20" ambient="#383838"
+        x="110" y="0" width="110" height="220" result="lit_lighten">
+        <feDistantLight azimuth="225" elevation="40"/>
+      </xvg:feLighting>
+
+      <feMerge><feMergeNode in="lit_over"/><feMergeNode in="lit_lighten"/></feMerge>
+    </filter>
+
+    <filter id="wear" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+
+      <xvg:feFractalNoise seed="9" type="fractalNoise" baseFrequency="0.012" numOctaves="2" normalise="true"
+        result="wear">
+        <stop offset="0.35" stop-color="#000000"/>
+        <stop offset="0.65" stop-color="#ffffff"/>
+      </xvg:feFractalNoise>
+
+      <xvg:feScatter seed="4" cellSize="20" density="1.4" size="14" sizeJitter="0.5" aspectJitter="0.35"
+        layers="2" layerOpacity="1" backgroundColour="#e6dfd0" result="albedo">
+        <xvg:particle in="SourceGraphic" rect="0 0 20 14" weight="3"/>
+        <xvg:particle in="SourceGraphic" rect="20 0 16 16" weight="2"/>
+        <xvg:particle in="SourceGraphic" rect="36 0 12 12"/>
+      </xvg:feScatter>
+
+      <xvg:feScatter seed="4" cellSize="20" density="1.4" size="14" sizeJitter="0.5" aspectJitter="0.35"
+        layers="2" layerOpacity="1" xvg:outputMode="height" result="height">
+        <xvg:particle in="SourceGraphic" rect="0 0 20 14" weight="3"/>
+        <xvg:particle in="SourceGraphic" rect="20 0 16 16" weight="2"/>
+        <xvg:particle in="SourceGraphic" rect="36 0 12 12"/>
+        <xvg:param target="opacity" in="wear" min="0" max="1" channel="red"/>
+      </xvg:feScatter>
+
+      <xvg:feLighting in="height" in2="albedo" surfaceScale="1" specularConstant="0.5" specularExponent="20"
+        ambient="#404040">
+        <feDistantLight azimuth="225" elevation="50"/>
+      </xvg:feLighting>
+    </filter>
+
+    <filter id="periodic" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+
+      <feFlood flood-color="#f6bd60" x="0" y="0" width="10" height="10" result="sand"/>
+
+      <feFlood flood-color="#84a59d" x="0" y="0" width="12" height="5" result="sage"/>
+
+      <xvg:feScatter seed="17" cellSize="13.75" period="4" density="1" size="14" sizeJitter="0.4" layers="2"
+        layerOpacity="1" backgroundColour="#33413e" x="0" y="0" width="55" height="55" result="albedo_tile">
+        <xvg:particle in="sand"/><xvg:particle in="sage"/>
+      </xvg:feScatter>
+
+      <xvg:feScatter seed="17" cellSize="13.75" period="4" density="1" size="14" sizeJitter="0.4" layers="2"
+        layerOpacity="0.6" xvg:outputMode="height" x="0" y="0" width="55" height="55" result="height_tile">
+        <xvg:particle in="sand"/><xvg:particle in="sage"/>
+      </xvg:feScatter>
+
+      <feTile in="albedo_tile" result="albedo"/>
+
+      <feTile in="height_tile" result="height"/>
+
+      <xvg:feLighting in="height" in2="albedo" surfaceScale="4" specularConstant="0.4" specularExponent="24"
+        ambient="#404040">
+        <feDistantLight azimuth="225" elevation="40"/>
+      </xvg:feLighting>
+    </filter>
+  </defs>
+
+  <rect width="100%" height="100%" fill="#808080"/>
+
+  <!-- Each motif sheet is the SourceGraphic of its filter, so it is never drawn directly. -->
+
+  <g transform="translate(20 20)" filter="url(#pebbles)">
+    <ellipse cx="10" cy="7" rx="10" ry="7" fill="#9a8a78"/>
+    <circle cx="28" cy="8" r="8" fill="#6f7378"/>
+    <ellipse cx="43" cy="5" rx="7" ry="5" fill="#c9b48e"/>
+    <ellipse cx="10" cy="27" rx="10" ry="7" fill="url(#dome)"/>
+    <circle cx="28" cy="28" r="8" fill="url(#dome)"/>
+    <ellipse cx="43" cy="25" rx="7" ry="5" fill="url(#dome)"/>
+  </g>
+
+  <g transform="translate(260 20)"><rect width="220" height="220" filter="url(#flakes)"/></g>
+
+  <g transform="translate(500 20)" filter="url(#leaves)">
+    <path d="M0,10 C6,0 22,0 30,10 C22,20 6,20 0,10 Z" fill="#c8a03a"/>
+    <path d="M1,10 L29,10" stroke="#8a6a20" stroke-width="1"/>
+  </g>
+
+  <g transform="translate(20 260)" filter="url(#stacking)">
+    <circle cx="8" cy="8" r="8" fill="url(#dome)"/>
+  </g>
+
+  <g transform="translate(260 260)" filter="url(#wear)">
+    <polygon points="1,3 12,0 19,6 15,13 3,12" fill="#b4472e"/>
+    <polygon points="20,4 30,0 36,9 28,16 21,13" fill="#2e4f6e"/>
+    <circle cx="42" cy="6" r="5.5" fill="#d9a441"/>
+  </g>
+
+  <g transform="translate(500 260)"><rect width="220" height="220" filter="url(#periodic)"/></g>
+</svg>

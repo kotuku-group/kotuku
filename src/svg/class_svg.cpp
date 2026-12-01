@@ -622,6 +622,9 @@ horizontal axis.  Set @ScatterFX.FlipX and @ScatterFX.FlipY.</li>
 vertical period defaults to the horizontal one.  Sets @ScatterFX.PeriodX and @ScatterFX.PeriodY.</li>
 <li>`resampleMethod`: `bilinear` (the default), `neighbour` (or `neighbor`) or `auto`.  Sets
 @ScatterFX.ResampleMethod.</li>
+<li>`xvg:outputMode`: `image` (the default) or `height`, which produces a floating-point height map from the alpha of
+the particles for effects such as `feDiffuseLighting`.  The `background` then supplies the base height and can name
+a height result.  The unprefixed `outputMode` is also accepted.  Sets @ScatterFX.OutputMode.</li>
 </list>
 
 The shared `x`, `y`, `width`, `height`, `result` and `color-interpolation-filters` attributes apply as they do to

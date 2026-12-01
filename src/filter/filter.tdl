@@ -552,12 +552,13 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
   klass('ScatterFX', {
     base='FilterEffect', src='classes/filter_scatter.cpp', output='classes/filter_scatter_def.c',
     comment='Scattered motif filter support class.', extended=true,
-    references={ 'VSF', 'OP', 'VSM', 'ScatterParticle' }
+    references={ 'VSF', 'OP', 'VSM', 'FOM', 'ScatterParticle' }
   }, [[
     ~struct(FRGB) BkgdColour
     ~struct(FRGB) Tint
     ~int(OP) BlendMode
     ~int(VSM) ResampleMethod
+    ~int(FOM) OutputMode
     ~array(struct(ScatterParticle)) Particles
     ~obj(FilterEffect) BkgdFilter
     ~int(VSF) BkgdType

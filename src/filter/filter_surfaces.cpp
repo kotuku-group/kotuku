@@ -171,8 +171,8 @@ static ERR filter_surface_size(int Width, int Height, size_t PixelBytes, size_t 
 }
 
 //********************************************************************************************************************
-// Acquires the output surface for a numerical effect.  Every sample is initialised to INVALID_FILTER_SAMPLE so that
-// pixels the effect does not write are treated as invalid by readers.
+// Acquires the output surface for a numerical effect and fills it with the effect's clipping value.  This also
+// supplies the result when drawing is skipped for an empty primitive subregion.
 
 static ERR acquire_numeric_target(extVectorFilter *Filter, filter_step &Step)
 {
@@ -188,7 +188,7 @@ static ERR acquire_numeric_target(extVectorFilter *Filter, filter_step &Step)
 
    if (auto error = acquire_filter_surface(Filter, bytes, Step.Surface, true); error != ERR::Okay) return error;
 
-   std::fill_n((float *)Step.Surface->Data.get(), bytes / sizeof(float), INVALID_FILTER_SAMPLE);
+   std::fill_n((float *)Step.Surface->Data.get(), bytes / sizeof(float), Step.Operation.NumericClipValue);
 
    Step.Result = {
       .Data = Step.Surface->Data.get(),

@@ -465,9 +465,10 @@ static void clip_to_subregion(const filter_render_context &Render, const filter_
       const auto &view = Step.Result;
       auto data = Step.Surface->Data.get();
       const int components = filter_components(Step.Format);
+      const float fill = Step.Operation.NumericClipValue;
       clip_pixels(view.Valid, [&](int Y) {
          auto row = (float *)(data + std::ptrdiff_t(Y) * view.Stride);
-         return [=](int X) { std::fill_n(row + std::ptrdiff_t(X) * components, components, INVALID_FILTER_SAMPLE); };
+         return [=](int X) { std::fill_n(row + std::ptrdiff_t(X) * components, components, fill); };
       });
    }
 }

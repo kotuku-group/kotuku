@@ -4937,7 +4937,7 @@ end
 
    for attr in values(array<str> { 'cellSize="16 0"', 'cellSize="16 bad"', 'cellSize="8pxjunk"', 'origin="3 bad"',
       'size="4pxjunk"', 'layers="2.5"', 'layers="0"', 'blendMode="arithmetic"', 'blendMode="in"', 'period="4 -1"',
-      'period="4 1048577"' }) do
+      'period="4 1048577"', 'xvg:outputMode="vector"', 'outputMode="native"' }) do
       local malformed <close> = document(f'<xvg:feScatter {attr}/>', nil, 64, KOTUKU_NS)
       assert(effectXML(malformed) is '<xvg:feScatter/>', f'{attr} must leave every default in place')
    end
@@ -5046,6 +5046,42 @@ end
 
    assert(fx.xmlDef.startsWith('<xvg:feScatter background="effect1" seed='), f'XMLDef: {fx.xmlDef}')
    assert(fx.xmlDef.find('<xvg:particle in="effect0" weight="3"/>', 0, true), f'XMLDef particles: {fx.xmlDef}')
+end
+
+-- HEIGHT output: the background names a native height declared before the output mode, which must still bind
+-- because the output mode is applied first.  The result lights through xvg:feLighting.
+
+@Test global function ScatterHeightOutputRoundTrips()
+   local effects = [[
+   <feFlood flood-color="#000" flood-opacity="0.6" x="0" y="0" width="6" height="6" result="pebble"/>
+   <feTurbulence type="fractalNoise" baseFrequency=".05" xvg:outputMode="height" result="ground"/>
+   <xvg:feScatter background="ground" seed="3" cellSize="12" size="9" layers="2" blendMode="lighten"
+      xvg:outputMode="height" result="relief">
+      <xvg:particle in="pebble"/>
+   </xvg:feScatter>
+   <xvg:feLighting in="relief" surfaceScale="12" specularConstant="0" features="none">
+      <feDistantLight azimuth="135" elevation="40"/>
+   </xvg:feLighting>]]
+   local svg <close> = document(effects, nil, 64, KOTUKU_NS)
+   local fx = scatterFX(svg)
+   assert(fx.outputMode is FOM_HEIGHT, 'xvg:outputMode="height" must set OutputMode')
+   assert((fx.bkgdType is VSF_REFERENCE) and (fx.bkgdFilter != nil), 'A native height background must bind')
+
+   local original <close> = draw(svg, 64)
+   assert(mGfx.ReadRGBPixel(original, 32, 32).alpha is 255, 'The scattered relief must light')
+
+   local xml = effectXML(svg)
+   for _, expected in array<str> { 'xvg:outputMode="height"', 'background="effect1"', 'blendMode="lighten"' } do
+      assert(xml.find(expected, 0, true), f'EffectXML must write {expected}: {xml}')
+   end
+   local loaded <close> = document(xml, nil, 64, KOTUKU_NS)
+   assert(effectXML(loaded) is xml, f'Re-parsed EffectXML must serialise identically: {effectXML(loaded)}')
+   assert(imageDifference(original, draw(loaded, 64)) is 0, 'EffectXML must re-parse to an identical render')
+
+   local unprefixed <close> = document('<xvg:feScatter outputMode="height"/>', nil, 64, KOTUKU_NS)
+   assert(scatterFX(unprefixed).outputMode is FOM_HEIGHT, 'The unprefixed outputMode must be accepted')
+   local image <close> = document('<xvg:feScatter xvg:outputMode="image"/>', nil, 64, KOTUKU_NS)
+   assert(effectXML(image) is '<xvg:feScatter/>', f'IMAGE is the default and writes nothing: {effectXML(image)}')
 end
 
 -- Every supported blend mode round-trips by name; the default writes nothing.

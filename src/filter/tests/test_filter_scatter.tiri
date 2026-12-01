@@ -5,8 +5,8 @@
 -- ScatterFX: field defaults and validation, Particles validation and producer lifecycle, regular grids, aspect ratios,
 -- source rectangles, motif weights, tinting, opacity, background colours and sources, resampling, rotated clients,
 -- determinism and clip invariance, resource limits, layers, periodic wrapping, blend modes, off-page standard-source
--- patches, minification, OKLCH colour jitter, random mirroring and parameter maps.  The C++ unit tests run from
--- test_filter_unit_tests.tiri.
+-- patches, minification, OKLCH colour jitter, random mirroring, parameter maps and HEIGHT output.  The C++ unit tests
+-- run from test_filter_unit_tests.tiri.
 
 SIZE <const> = 64
 
@@ -158,6 +158,7 @@ end
    local tint = fx.tint
    assert((tint.red is 1) and (tint.green is 1) and (tint.blue is 1), 'Tint defaults to white')
    assert(fx.bkgdColour.alpha is 0, 'BkgdColour defaults to transparent')
+   assert(fx.outputMode is FOM_IMAGE, 'OutputMode defaults to IMAGE')
 
    fx.seed = -5000000000
    assert(fx.seed is -5000000000, 'Seeds must not be truncated to 32 bits')
@@ -193,7 +194,8 @@ end
       { 'blendMode', OP_XOR, ERR_NoSupport }, { 'blendMode', OP_ARITHMETIC, ERR_NoSupport },
       { 'blendMode', OP_IN, ERR_NoSupport }, { 'blendMode', OP_CONTRAST, ERR_NoSupport },
       { 'resampleMethod', VSM_BICUBIC, ERR_NoSupport },
-      { 'bkgdType', VSF_FILL, ERR_NoSupport }
+      { 'bkgdType', VSF_FILL, ERR_NoSupport },
+      { 'outputMode', FOM_NATIVE, ERR_OutOfRange }, { 'outputMode', FOM_VECTOR, ERR_OutOfRange }
    }
 
    for _, entry in cases do
@@ -1341,4 +1343,224 @@ end
       end
       assert(drawn, f'Units {units}: the mapped scatter must draw')
    end
+end
+
+--********************************************************************************************************************
+-- HEIGHT output.  Heights are read back through a final MathFX that scales them by HEIGHT_SCALE into opaque grey, so
+-- a grey level of 255 represents a height of 1 / HEIGHT_SCALE.  A blue pixel means that the filter failed to draw.
+
+HEIGHT_SCALE <const> = 0.25
+
+function heightScene(Options:table):<obj, obj, obj>
+   local scene, filter = makeScene(Options)
+   local motif = flood(filter, colour(1, 0, 0, 0.5), { 0, 0, 8, 8 })
+   local fx = filter.new('ScatterFX', gridFields(16, 12))
+   fx.outputMode = FOM_HEIGHT
+   fx.particles = { particle(motif) }
+   return scene, filter, fx
+end
+
+-- Appends the readback chain.  Call after every other effect has been added.
+
+function readHeights(Filter:obj, Source:obj)
+   Filter.new('MathFX', { input=Source, operator=MTH_MULTIPLY, valueB={ HEIGHT_SCALE }, outputMode=FOM_IMAGE,
+      alphaMode=MAM_OPAQUE })
+end
+
+-- The height at a pixel, or nil if the filter failed to draw.
+
+function heightAt(Pixels:table, X:num, Y:num):num
+   if isBlue(Pixels, X, Y) then return nil end
+   local r = rgba(Pixels, X, Y)
+   return r / (255 * HEIGHT_SCALE)
+end
+
+function heightNear(Pixels:table, X:num, Y:num, Expected:num, Label:str)
+   local h = heightAt(Pixels, X, Y)
+   assert(h != nil, f'{Label}: the filter must draw')
+   assert(math.abs(h - Expected) <= 1 / (255 * HEIGHT_SCALE), f'{Label}: height at {X},{Y} is {h}, expected {Expected}')
+end
+
+@Test function HeightOutputSelection()
+   local scene <close>, filter, fx = heightScene()
+   fx.outputMode = 'Image'
+   assert(fx.outputMode is FOM_IMAGE, 'OutputMode IMAGE must be selectable by name')
+   fx.outputMode = 'Height'
+   assert(fx.outputMode is FOM_HEIGHT, 'OutputMode HEIGHT must be selectable by name')
+   assert(isBlue(render(scene), 8, 8), 'A height cannot be the final result of a filter')
+   readHeights(filter, fx)
+   assert(not isBlue(render(scene), 8, 8), 'A height read by a later effect must draw')
+end
+
+-- One opaque-alpha-0.5 particle centred in each 16 x 16 cell, covering 2..14 on each axis.
+
+@Test function HeightStacksMotifAlpha()
+   local scene <close>, filter, fx = heightScene()
+   readHeights(filter, fx)
+
+   local pixels = render(scene)
+   heightNear(pixels, 8, 8, 0.5, 'Single particle')
+   heightNear(pixels, 40, 24, 0.5, 'Single particle in another cell')
+   heightNear(pixels, 0, 0, 0, 'Between particles')
+   heightNear(pixels, 15, 8, 0, 'Beyond the particle edge')
+
+   fx.density = 2
+   pixels = render(scene)
+   heightNear(pixels, 8, 8, 1, 'OVER must stack two coincident particles')
+
+   fx.blendMode = OP_PLUS
+   local plus = render(scene)
+   for y in {0 to SIZE} do
+      for x in {0 to SIZE} do
+         assert(at(plus, x, y) is at(pixels, x, y), f'PLUS must match OVER at {x},{y}')
+      end
+   end
+
+   fx.blendMode = OP_LIGHTEN
+   pixels = render(scene)
+   heightNear(pixels, 8, 8, 0.5, 'LIGHTEN must keep the greater height rather than stack')
+   heightNear(pixels, 0, 0, 0, 'LIGHTEN between particles')
+
+   fx.blendMode = OP_OVER
+   fx.opacity = 0.5
+   pixels = render(scene)
+   heightNear(pixels, 8, 8, 0.5, 'Opacity must scale each particle height')
+
+   fx.blendMode = OP_MULTIPLY
+   assert(isBlue(render(scene), 8, 8), 'Blend modes without a height meaning must fail to draw')
+end
+
+-- Layer 1 has 8 x 8 cells and 6 pixel particles at LayerOpacity 0.5, so its particles add 0.25 to layer 0.
+
+@Test function HeightLayersAndColourIndependence()
+   local scene <close>, filter, fx = heightScene()
+   fx.{ layers=2, layerOpacity=0.5 }
+   readHeights(filter, fx)
+   local pixels = render(scene)
+   heightNear(pixels, 4, 4, 0.75, 'A layer 1 particle must stack on layer 0')
+   heightNear(pixels, 0, 0, 0, 'Between particles of both layers')
+   heightNear(pixels, 4, 12, 0.75, 'Another overlap')
+
+   -- Colour controls must not change heights.
+
+   fx.{ tint=colour(0, 1, 0), tintAmount=1, hueJitter=90, chromaJitter=0.2, lightJitter=0.5 }
+   local varied = render(scene)
+   for y in {0 to SIZE} do
+      for x in {0 to SIZE} do
+         assert(at(varied, x, y) is at(pixels, x, y), f'Colour controls changed the height at {x},{y}')
+      end
+   end
+end
+
+@Test function HeightBackgroundSuppliesTheBase()
+   -- A constant base from the alpha of BkgdColour.
+
+   do
+      local scene <close>, filter, fx = heightScene()
+      fx.bkgdColour = colour(1, 1, 1, 0.25)
+      readHeights(filter, fx)
+      local pixels = render(scene)
+      heightNear(pixels, 0, 0, 0.25, 'BkgdColour alpha base')
+      heightNear(pixels, 8, 8, 0.75, 'Particles must add to the base')
+   end
+
+   -- The alpha of an image background.
+
+   do
+      local scene <close>, filter = makeScene()
+      local base = flood(filter, colour(0, 0, 1, 0.2), { 0, 0, SIZE, SIZE })
+      local motif = flood(filter, colour(1, 0, 0, 0.5), { 0, 0, 8, 8 })
+      local fx = filter.new('ScatterFX', gridFields(16, 12))
+      fx.{ outputMode=FOM_HEIGHT, bkgdFilter=base }
+      fx.particles = { particle(motif) }
+      readHeights(filter, fx)
+      local pixels = render(scene)
+      heightNear(pixels, 0, 0, 0.2, 'Image alpha base')
+      heightNear(pixels, 8, 8, 0.7, 'Particles over an image base')
+   end
+
+   -- A native scalar background, which only HEIGHT mode accepts.
+
+   do
+      local scene <close>, filter = makeScene()
+      local base = filter.new('MathFX', { sourceType=VSF_NONE, valueA={ 1.5 }, valueB={0} })
+      local motif = flood(filter, colour(1, 0, 0, 0.5), { 0, 0, 8, 8 })
+      local fx = filter.new('ScatterFX', gridFields(16, 12))
+      fx.particles = { particle(motif) }
+
+      try
+         fx.bkgdFilter = base
+         raise 'IMAGE mode must reject a scalar background'
+      except e when ERR_NoSupport
+      end
+      assert(fx.bkgdFilter is nil, 'A rejected background must leave BkgdFilter unset')
+
+      fx.outputMode = FOM_HEIGHT
+      fx.bkgdFilter = base
+      readHeights(filter, fx)
+      local pixels = render(scene)
+      heightNear(pixels, 0, 0, 1.5, 'Scalar base heights are not clamped')
+      heightNear(pixels, 8, 8, 2, 'Particles over a scalar base')
+
+      fx.outputMode = FOM_IMAGE
+      assert(isBlue(render(scene), 0, 0), 'IMAGE mode with a scalar background bound must fail to draw')
+   end
+end
+
+-- Pixels outside of the primitive subregion are zero, including the base.
+
+@Test function HeightOutsideSubregionIsZero()
+   local scene <close>, filter, fx = heightScene()
+   fx.{ x=0, y=0, width=32, height=SIZE, bkgdColour=colour(0, 0, 0, 0.25) }
+   filter.new('MathFX', { input=fx, operator=MTH_MULTIPLY, valueB={ HEIGHT_SCALE }, outputMode=FOM_IMAGE,
+      alphaMode=MAM_PRESERVE, x=0, y=0, width=SIZE, height=SIZE })
+   local pixels = render(scene)
+   heightNear(pixels, 8, 8, 0.75, 'Inside the subregion')
+   assert(at(pixels, 40, 8) is '0,0,0,255', 'Outside the subregion must be a valid zero height')
+
+   fx.width = 0
+   pixels = render(scene)
+   assert(at(pixels, 8, 8) is '0,0,0,255', 'An empty subregion must still supply valid zero heights')
+end
+
+-- Clipped draws of a layered, skewed, periodic height must match the full draw.
+
+@Test function HeightClipInvariance()
+   local function draw(Page:num):table
+      local scene <close>, filter = makeScene({ page=Page, transform='skewX(12)' })
+      local a = flood(filter, colour(1, 0, 0, 0.6), { 0, 0, 6, 4 })
+      local b = flood(filter, colour(0, 1, 0, 0.3), { 6, 0, 3, 3 })
+      local fx = filter.new('ScatterFX', { cellWidth=10, cellHeight=10, layers=2, seed=9, density=1.7,
+         aspectJitter=0.3, flipX=0.5, outputMode=FOM_HEIGHT, periodX=4, bkgdColour=colour(0, 0, 0, 0.1) })
+      fx.particles = { particle(a, 1), particle(b, 2) }
+      readHeights(filter, fx)
+      return render(scene)
+   end
+
+   local full = draw(SIZE)
+   local clipped = draw(37)
+   local varied = false
+   for y in {0 to 37} do
+      for x in {0 to 37} do
+         assert(at(clipped, x, y) is at(full, x, y),
+            f'Clipped height differs at {x},{y}: {at(clipped, x, y)} vs {at(full, x, y)}')
+         if at(full, x, y) != at(full, 0, 0) then varied = true end
+      end
+   end
+   assert(varied, 'The scattered height must vary')
+end
+
+-- A scattered height drives LightingFX directly.  Flat ground and flat particle tops light identically under a
+-- light from straight above, while particle edges are shaded.
+
+@Test function HeightDrivesLighting()
+   local scene <close>, filter, fx = heightScene()
+   fx.density = 1
+   local light = filter.new('LightingFX', { input=fx, type=LT_DIFFUSE, scale=8 })
+   check light.mtSetDistantLight(0, 60)
+   local pixels = render(scene)
+   assert(not isBlue(pixels, 8, 8), 'LightingFX must accept the scattered height')
+   assert(at(pixels, 8, 8) is at(pixels, 0, 0),
+      f'Flat areas must light alike: {at(pixels, 8, 8)} vs {at(pixels, 0, 0)}')
+   assert(at(pixels, 2, 8) != at(pixels, 8, 8), 'The particle edge must be shaded differently from its top')
 end
