@@ -1,0 +1,1089 @@
+   include 'vector', 'filter'
+   module display as mGfx
+   module vector as mVec
+
+-- ScatterFX: field defaults and validation, Particles validation and producer lifecycle, regular grids, aspect ratios,
+-- source rectangles, motif weights, tinting, opacity, background colours and sources, resampling, rotated clients,
+-- determinism and clip invariance, resource limits, layers, periodic wrapping, blend modes, off-page standard-source
+-- patches, minification and parameter maps.  The C++ unit tests run from test_filter_unit_tests.tiri.
+
+SIZE <const> = 64
+
+-- A filter covering SIZE x SIZE, applied to a white rectangle of that size.  The page can be smaller than the filter
+-- region, which limits processing to the page.  Transform applies to the rectangle.  PrimitiveUnits defaults to
+-- USERSPACE.  Gradient fills the rectangle with a diagonal black to white ramp, so that SourceGraphic varies.
+
+function makeScene(Options:table):<obj, obj>
+   local options = Options ?? {}
+   local page = options.page ?? SIZE
+   local scene = obj.new('VectorScene', { pageWidth=page, pageHeight=page, compliance=VSC_NONE })
+   local root = scene.new('VectorViewport', { width=page, height=page, colourSpace=VCS_SRGB })
+   local filter = scene.new('VectorFilter', {
+      units=VUNIT_USERSPACE, primitiveUnits=options.primitiveUnits ?? VUNIT_USERSPACE, x=0, y=0, width=SIZE,
+      height=SIZE, colourSpace=options.colourSpace ?? VCS_SRGB
+   })
+   check scene.mtAddDef('f', filter)
+   local fill = 'white'
+   if options.gradient then
+      local function stop(Offset:num, Value:num):struct<GradientStop>
+         local s = struct<GradientStop>
+         s.offset = Offset
+         s.rgb.red = Value
+         s.rgb.green = Value
+         s.rgb.blue = Value
+         s.rgb.alpha = 1.0
+         return s
+      end
+      check scene.mtAddDef('g', scene.new('GradientLinear', { units=VUNIT_USERSPACE, x1=0, y1=0, x2=SIZE, y2=SIZE,
+         stops=array<struct<GradientStop>> { stop(0, 0), stop(1, 1) } }))
+      fill = 'url(#g)'
+   end
+   local rect = root.new('VectorRectangle', { width=SIZE, height=SIZE, fill=fill, filter='url(#f)' })
+   if options.transform then
+      local _, matrix = check rect.mtNewMatrix(false)
+      check mVec.ParseTransform(matrix, options.transform)
+   end
+   return scene, filter
+end
+
+-- Draws over an opaque blue background, which remains wherever the filter fails.  The bitmap does not blend, so
+-- transparent filter output replaces the background.
+
+function drawScene(Scene:obj):obj
+   local bitmap = obj.new('Bitmap', { width=Scene.pageWidth, height=Scene.pageHeight, bitsPerPixel=32,
+      flags=BMF_ALPHA_CHANNEL, bkgd='0,0,255,255', blendMode=BLM_NONE })
+   check bitmap.acClear()
+   Scene.bitmap = bitmap
+   check Scene.acDraw()
+   Scene.bitmap = nil
+   return bitmap
+end
+
+-- Every pixel of a render as 'r,g,b,a', indexed by y * width + x.  ReadRGBPixel() reuses its result, so each pixel
+-- is converted before the next read.
+
+function render(Scene:obj):table
+   local bitmap <close> = drawScene(Scene)
+   local pixels = {}
+   for y in {0 to bitmap.height} do
+      for x in {0 to bitmap.width} do
+         local p = mGfx.ReadRGBPixel(bitmap, x, y)
+         pixels[y * bitmap.width + x] = f'{p.red},{p.green},{p.blue},{p.alpha}'
+      end
+   end
+   pixels.width = bitmap.width
+   return pixels
+end
+
+function at(Pixels:table, X:num, Y:num):str
+   return Pixels[Y * Pixels.width + X]
+end
+
+function rgba(Pixels:table, X:num, Y:num):<num, num, num, num>
+   local parts = at(Pixels, X, Y).split(',')
+   return tonumber(parts[0]), tonumber(parts[1]), tonumber(parts[2]), tonumber(parts[3])
+end
+
+function colour(R:num, G:num, B:num, A:num):struct<FRGB>
+   local c = struct<FRGB>
+   c.red = R
+   c.green = G
+   c.blue = B
+   c.alpha = A ?? 1.0
+   return c
+end
+
+function near(A:num, B:num, Tolerance:num):bool
+   return math.abs(A - B) <= (Tolerance ?? 1)
+end
+
+function particle(Effect:obj, Weight:num, Rect:table):struct<ScatterParticle>
+   local p = struct<ScatterParticle>
+   p.sourceType = VSF_REFERENCE
+   p.effectID = Effect.id
+   p.weight = (Weight is nil) ? 1 : Weight
+   if Rect then
+      p.x = Rect[0]
+      p.y = Rect[1]
+      p.width = Rect[2]
+      p.height = Rect[3]
+   end
+   return p
+end
+
+-- A solid motif of the given colour in the subregion { x, y, width, height }.
+
+function flood(Filter:obj, Colour:struct<FRGB>, Region:table):obj
+   return Filter.new('FloodFX', { colour=Colour, x=Region[0], y=Region[1], width=Region[2], height=Region[3] })
+end
+
+-- A regular grid: one unrotated, unvaried particle of the given size centred in each Cell x Cell cell.
+
+function gridFields(Cell:num, Size:num):table
+   return { cellWidth=Cell, cellHeight=Cell, size=Size, jitter=0, sizeVariation=0, rotationVariation=0, density=1 }
+end
+
+function apply(Effect:obj, Fields:table)
+   for name, value in pairs(Fields) do Effect[name] = value end
+end
+
+function isBlue(Pixels:table, X:num, Y:num):bool
+   return at(Pixels, X, Y) is '0,0,255,255'
+end
+
+--********************************************************************************************************************
+
+@Test function DefaultsAndValidation()
+   local scene <close>, filter = makeScene()
+   local fx = filter.new('ScatterFX', { })
+
+   assert(fx.sourceType is VSF_NONE, 'ScatterFX takes no primary input')
+   assert(fx.seed is 0, 'Seed default')
+   assert(fx.density is 1, 'Density default')
+   assert(fx.jitter is 1, 'Jitter default')
+   assert(fx.sizeVariation is 0.25, 'SizeVariation default')
+   assert(fx.rotation is 0, 'Rotation default')
+   assert(fx.rotationVariation is 180, 'RotationVariation default')
+   assert(fx.aspectVariation is 0, 'AspectVariation default')
+   assert(fx.opacity is 1, 'Opacity default')
+   assert(fx.tintAmount is 0, 'TintAmount default')
+   assert(fx.blendMode is OP_OVER, 'BlendMode default')
+   assert(fx.resampleMethod is VSM_BILINEAR, 'ResampleMethod default')
+   assert(fx.backgroundType is VSF_NONE, 'BackgroundType default')
+   assert(fx.background is nil, 'Background default')
+   assert(#fx.particles is 0, 'Particles default to an empty list')
+   local tint = fx.tint
+   assert((tint.red is 1) and (tint.green is 1) and (tint.blue is 1), 'Tint defaults to white')
+   assert(fx.backgroundColour.alpha is 0, 'BackgroundColour defaults to transparent')
+
+   fx.seed = -5000000000
+   assert(fx.seed is -5000000000, 'Seeds must not be truncated to 32 bits')
+   fx.cellWidth = '25%'
+   fx.size = 6
+
+   fx.tint = colour(1.5, -0.25, 0.5, 2.0)
+   local clamped = fx.tint
+   assert((clamped.red is 1) and (clamped.green is 0) and near(clamped.blue, 0.5, 1e-6),
+      'FRGB components must clamp to [0, 1]')
+
+   local nan = 0 / 0
+   local inf = 1 / 0
+   local cases = {
+      { 'cellWidth', 0, ERR_OutOfRange }, { 'cellWidth', '-5%', ERR_OutOfRange },
+      { 'cellWidth', nan, ERR_InvalidValue }, { 'cellHeight', -1, ERR_OutOfRange },
+      { 'originX', nan, ERR_InvalidValue }, { 'originY', inf, ERR_InvalidValue },
+      { 'size', -1, ERR_OutOfRange }, { 'size', inf, ERR_InvalidValue },
+      { 'density', -0.1, ERR_OutOfRange }, { 'density', 16.5, ERR_OutOfRange }, { 'density', nan, ERR_InvalidValue },
+      { 'jitter', -0.1, ERR_OutOfRange }, { 'jitter', 1.1, ERR_OutOfRange },
+      { 'sizeVariation', -0.1, ERR_OutOfRange }, { 'sizeVariation', 1.1, ERR_OutOfRange },
+      { 'rotation', nan, ERR_InvalidValue }, { 'rotationVariation', -1, ERR_OutOfRange },
+      { 'rotationVariation', inf, ERR_InvalidValue },
+      { 'aspectVariation', -0.1, ERR_OutOfRange }, { 'aspectVariation', 0.96, ERR_OutOfRange },
+      { 'opacity', -0.1, ERR_OutOfRange }, { 'opacity', 1.1, ERR_OutOfRange },
+      { 'tintAmount', -0.1, ERR_OutOfRange }, { 'tintAmount', 1.1, ERR_OutOfRange },
+      { 'blendMode', OP_XOR, ERR_NoSupport }, { 'blendMode', OP_ARITHMETIC, ERR_NoSupport },
+      { 'blendMode', OP_IN, ERR_NoSupport }, { 'blendMode', OP_CONTRAST, ERR_NoSupport },
+      { 'resampleMethod', VSM_BICUBIC, ERR_NoSupport },
+      { 'backgroundType', VSF_FILL, ERR_NoSupport }
+   }
+
+   for _, entry in cases do
+      local field, value, expected = entry[0], entry[1], entry[2]
+      local before = fx.get(field)
+      local error = fx.set(field, value)
+      assert(error is expected, f'{field} = {value} returned {mSys.GetErrorMsg(error)}')
+      assert(fx.get(field) is before, f'A rejected {field} must keep its previous value')
+   end
+
+   fx.resampleMethod = VSM_AUTO
+   assert(fx.resampleMethod is VSM_AUTO, 'AUTO is accepted')
+   fx.resampleMethod = VSM_NEIGHBOUR
+   assert(fx.resampleMethod is VSM_NEIGHBOUR, 'NEIGHBOUR is accepted')
+
+   try
+      fx.backgroundColour = colour(nan, 0.5, 0.5, 1.0)
+      raise 'Non-finite FRGB colour must be rejected'
+   except e when ERR_InvalidValue
+   end
+end
+
+--********************************************************************************************************************
+
+@Test function ParticlesValidation()
+   local scene <close>, filter = makeScene()
+   local red = flood(filter, colour(1, 0, 0), { 0, 0, 4, 4 })
+   local fx = filter.new('ScatterFX', { })
+
+   local function expect(List:table, Expected:num, Label:str)
+      local code = ERR_Okay
+      try
+         fx.particles = List
+      except e
+         code = e.code
+      end
+      assert(code is Expected, f'{Label}: returned {mSys.GetErrorMsg(code)}')
+   end
+
+   fx.particles = { particle(red, 2) }
+   assert(#fx.particles is 1, 'A valid list is stored')
+   assert(fx.particles[0].weight is 2, 'Weight is stored')
+
+   -- Rejected lists leave the previous list intact.
+
+   local nan = 0 / 0
+   local bad = particle(red, -1)
+   expect({ bad }, ERR_OutOfRange, 'Negative weight')
+   bad = particle(red, nan)
+   expect({ bad }, ERR_InvalidValue, 'Non-finite weight')
+   bad = particle(red, 1, { 0, 0, 4, 0 })
+   expect({ bad }, ERR_OutOfRange, 'A rectangle with one zero dimension')
+   bad = particle(red, 1, { 0, 0, -4, -4 })
+   expect({ bad }, ERR_OutOfRange, 'A rectangle with a negative size')
+   bad = particle(red, 1, { nan, 0, 4, 4 })
+   expect({ bad }, ERR_InvalidValue, 'A non-finite rectangle')
+   expect({ particle(red, 0) }, ERR_InvalidValue, 'A list without an active entry')
+
+   bad = particle(red, 1)
+   bad.effectID = 0
+   expect({ bad }, ERR_DoesNotExist, 'An active reference without an EffectID')
+   bad.effectID = fx.id
+   expect({ bad }, ERR_Recursion, 'A self-reference')
+   bad.sourceType = VSF_FILL
+   expect({ bad }, ERR_NoSupport, 'An unsupported source type')
+
+   local later = flood(filter, colour(0, 1, 0), { 0, 0, 4, 4 })
+   expect({ particle(later, 1) }, ERR_InvalidValue, 'A producer that follows the ScatterFX')
+
+   local many = {}
+   for i in {0 to 129} do many[i] = particle(red, 1) end
+   expect(many, ERR_ArrayFull, 'More than 128 entries')
+
+   assert((#fx.particles is 1) and (fx.particles[0].weight is 2), 'Rejected lists must keep the previous list')
+
+   -- Dormant entries are retained, including a reference without an EffectID.  Standard sources reset EffectID.
+
+   local dormant = particle(red, 0)
+   dormant.effectID = 0
+   local graphic = particle(red, 1)
+   graphic.sourceType = VSF_GRAPHIC
+   fx.particles = { dormant, graphic }
+   assert(#fx.particles is 2, 'Dormant entries are retained')
+   assert(fx.particles[1].effectID is 0, 'EffectID is reset for standard sources')
+
+   -- An empty list clears the particles.
+   fx.particles = { }
+   assert(#fx.particles is 0, 'An empty list clears Particles')
+end
+
+--********************************************************************************************************************
+
+@Test function EmptyParticlesFailToDraw()
+   local scene <close>, filter = makeScene()
+   filter.new('ScatterFX', gridFields(16, 8))
+   local pixels = render(scene)
+   assert(isBlue(pixels, 8, 8), 'A ScatterFX without particles must fail to draw')
+end
+
+--********************************************************************************************************************
+
+@Test function ProducerRemovalClearsReference()
+   local scene <close>, filter = makeScene()
+   local red = flood(filter, colour(1, 0, 0), { 0, 0, 4, 4 })
+   local fx = filter.new('ScatterFX', gridFields(16, 8))
+   fx.particles = { particle(red, 1) }
+   local pixels = render(scene)
+   assert(at(pixels, 8, 8) is '255,0,0,255', f'The motif must be drawn, got {at(pixels, 8, 8)}')
+
+   red.free()
+   assert(fx.particles[0].effectID is 0, 'Removing a producer clears its EffectID')
+   assert(fx.particles[0].sourceType is VSF_REFERENCE, 'The entry remains a reference')
+   pixels = render(scene)
+   assert(isBlue(pixels, 8, 8), 'A broken reference must fail to draw')
+end
+
+--********************************************************************************************************************
+-- With Jitter, variation and rotation disabled, particles form an exact grid of squares centred in each cell.
+
+@Test function RegularGrid()
+   for _, method in { VSM_BILINEAR, VSM_NEIGHBOUR } do
+      local scene <close>, filter = makeScene()
+      local red = flood(filter, colour(1, 0, 0), { 0, 0, 4, 4 })
+      local fx = filter.new('ScatterFX', gridFields(16, 8))
+      fx.resampleMethod = method
+      fx.particles = { particle(red, 1) }
+      local pixels = render(scene)
+
+      for y in {0 to SIZE} do
+         for x in {0 to SIZE} do
+            local inside = ((x % 16) >= 4) and ((x % 16) < 12) and ((y % 16) >= 4) and ((y % 16) < 12)
+            local expected = inside ? '255,0,0,255' : '0,0,0,0'
+            assert(at(pixels, x, y) is expected,
+               f'Method {method}: pixel {x},{y} is {at(pixels, x, y)}, expected {expected}')
+         end
+      end
+   end
+end
+
+--********************************************************************************************************************
+-- Size is the longest side, so a 2:1 motif is drawn 8x4.  A source rectangle selects part of the producer.
+
+@Test function AspectRatioAndSourceRectangle()
+   local scene <close>, filter = makeScene()
+   local red = flood(filter, colour(1, 0, 0), { 0, 0, 4, 4 })
+   local blue = flood(filter, colour(0, 0, 1), { 4, 0, 4, 4 })
+   local pair = filter.new('CompositeFX', { input=red, mix=blue })
+   local fx = filter.new('ScatterFX', gridFields(16, 8))
+   fx.particles = { particle(pair, 1) }
+   local pixels = render(scene)
+
+   assert(at(pixels, 5, 6) is '255,0,0,255', f'Left half of the motif is red, got {at(pixels, 5, 6)}')
+   assert(at(pixels, 10, 9) is '0,0,255,255', f'Right half of the motif is blue, got {at(pixels, 10, 9)}')
+   assert(at(pixels, 8, 5) is '0,0,0,0', f'The motif is 4 units high, got {at(pixels, 8, 5)}')
+   assert(at(pixels, 8, 10) is '0,0,0,0', f'The motif is 4 units high, got {at(pixels, 8, 10)}')
+
+   fx.particles = { particle(pair, 1, { 4, 0, 4, 4 }) }
+   pixels = render(scene)
+   for y in {4 to 12} do
+      for x in {4 to 12} do
+         assert(at(pixels, x, y) is '0,0,255,255', f'Rectangle: pixel {x},{y} is {at(pixels, x, y)}')
+      end
+   end
+end
+
+--********************************************************************************************************************
+
+@Test function MotifWeights()
+   local scene <close>, filter = makeScene()
+   local red = flood(filter, colour(1, 0, 0), { 0, 0, 4, 4 })
+   local blue = flood(filter, colour(0, 0, 1), { 4, 0, 4, 4 })
+   local fx = filter.new('ScatterFX', gridFields(8, 4))
+
+   local function count(Pixels:table):<num, num>
+      local reds, blues = 0, 0
+      for y in {0 to 8} do
+         for x in {0 to 8} do
+            local px = at(Pixels, x * 8 + 4, y * 8 + 4)
+            if px is '255,0,0,255' then reds++ elseif px is '0,0,255,255' then blues++ end
+         end
+      end
+      return reds, blues
+   end
+
+   fx.particles = { particle(red, 1), particle(blue, 0) }
+   local reds, blues = count(render(scene))
+   assert((reds is 64) and (blues is 0), f'A zero weight is never selected: {reds} red, {blues} blue')
+
+   fx.particles = { particle(red, 1), particle(blue, 1) }
+   reds, blues = count(render(scene))
+   assert((reds + blues is 64) and (reds > 16) and (blues > 16), f'Equal weights: {reds} red, {blues} blue')
+
+   fx.particles = { particle(red, 1e308), particle(blue, 1e308) }
+   local large_reds, large_blues = count(render(scene))
+   assert((large_reds is reds) and (large_blues is blues), 'Large finite weights keep the same selection ratio')
+
+   fx.particles = { particle(red, 1), particle(blue, 9) }
+   reds, blues = count(render(scene))
+   assert((reds + blues is 64) and (blues > reds * 3), f'Weights 1:9: {reds} red, {blues} blue')
+end
+
+--********************************************************************************************************************
+
+@Test function TintAndOpacity()
+   local scene <close>, filter = makeScene()
+   local white = flood(filter, colour(1, 1, 1), { 0, 0, 4, 4 })
+   local fx = filter.new('ScatterFX', gridFields(16, 8))
+   fx.particles = { particle(white, 1) }
+   fx.tint = colour(1, 0, 0)
+
+   local pixels = render(scene)
+   assert(at(pixels, 8, 8) is '255,255,255,255', f'TintAmount 0 preserves the motif, got {at(pixels, 8, 8)}')
+
+   fx.tintAmount = 1
+   pixels = render(scene)
+   assert(at(pixels, 8, 8) is '255,0,0,255', f'TintAmount 1 multiplies by the tint, got {at(pixels, 8, 8)}')
+
+   fx.tintAmount = 0.5
+   local r, g, b, a = rgba(render(scene), 8, 8)
+   assert((r is 255) and near(g, 128) and near(b, 128) and (a is 255), f'TintAmount 0.5: {r},{g},{b},{a}')
+
+   fx.tintAmount = 0
+   fx.opacity = 0.5
+   fx.backgroundColour = colour(0, 1, 0)
+   r, g, b, a = rgba(render(scene), 8, 8)
+   assert(near(r, 128) and (g is 255) and near(b, 128) and (a is 255), f'Opacity 0.5 over green: {r},{g},{b},{a}')
+end
+
+--********************************************************************************************************************
+-- Density, Size or Opacity of zero leave the background untouched.
+
+@Test function BackgroundOnly()
+   local scene <close>, filter = makeScene()
+   local red = flood(filter, colour(1, 0, 0), { 0, 0, 4, 4 })
+   local fx = filter.new('ScatterFX', gridFields(16, 8))
+   fx.particles = { particle(red, 1) }
+   fx.backgroundColour = colour(0, 1, 0)
+
+   for _, field in { 'density', 'size', 'opacity' } do
+      fx[field] = 0
+      local pixels = render(scene)
+      for y in {0 to SIZE by 3} do
+         for x in {0 to SIZE by 3} do
+            assert(at(pixels, x, y) is '0,255,0,255', f'{field} 0: pixel {x},{y} is {at(pixels, x, y)}')
+         end
+      end
+      fx[field] = 1
+      if field is 'size' then fx.size = 8 end
+   end
+end
+
+--********************************************************************************************************************
+
+@Test function BackgroundSources()
+   local scene <close>, filter = makeScene()
+   local red = flood(filter, colour(1, 0, 0), { 0, 0, 4, 4 })
+   local yellow = filter.new('FloodFX', { colour=colour(1, 1, 0) })
+   local fx = filter.new('ScatterFX', gridFields(16, 8))
+   fx.particles = { particle(red, 1) }
+   fx.backgroundColour = colour(0, 1, 0)
+
+   fx.backgroundType = VSF_GRAPHIC
+   local pixels = render(scene)
+   assert(at(pixels, 1, 1) is '255,255,255,255', f'SourceGraphic background, got {at(pixels, 1, 1)}')
+   assert(at(pixels, 8, 8) is '255,0,0,255', f'Particles over SourceGraphic, got {at(pixels, 8, 8)}')
+
+   fx.background = yellow
+   assert(fx.backgroundType is VSF_REFERENCE, 'Setting Background selects REFERENCE')
+   pixels = render(scene)
+   assert(at(pixels, 1, 1) is '255,255,0,255', f'Referenced background, got {at(pixels, 1, 1)}')
+   assert(at(pixels, 8, 8) is '255,0,0,255', f'Particles over a referenced background, got {at(pixels, 8, 8)}')
+
+   fx.background = nil
+   assert(fx.backgroundType is VSF_NONE, 'Clearing Background selects NONE')
+   pixels = render(scene)
+   assert(at(pixels, 1, 1) is '0,255,0,255', f'BackgroundColour, got {at(pixels, 1, 1)}')
+
+   fx.backgroundType = VSF_REFERENCE
+   pixels = render(scene)
+   assert(isBlue(pixels, 1, 1), 'A REFERENCE background without a producer must fail to draw')
+end
+
+--********************************************************************************************************************
+-- NEIGHBOUR draws hard edges.  BILINEAR anti-aliases the edges of rotated particles.
+
+@Test function RotatedEdges()
+   local function alphas(Method:num):<num, num>
+      local scene <close>, filter = makeScene()
+      local red = flood(filter, colour(1, 0, 0), { 0, 0, 4, 4 })
+      local fx = filter.new('ScatterFX', gridFields(16, 10))
+      fx.rotation = 30
+      fx.resampleMethod = Method
+      fx.particles = { particle(red, 1) }
+      local pixels = render(scene)
+      local partial, opaque = 0, 0
+      for y in {0 to SIZE} do
+         for x in {0 to SIZE} do
+            local r, g, b, a = rgba(pixels, x, y)
+            if (a > 0) and (a < 255) then partial++ elseif a is 255 then opaque++ end
+         end
+      end
+      return partial, opaque
+   end
+
+   local partial, opaque = alphas(VSM_NEIGHBOUR)
+   assert((partial is 0) and (opaque > 0), f'NEIGHBOUR: {partial} partial and {opaque} opaque pixels')
+   partial, opaque = alphas(VSM_BILINEAR)
+   assert((partial > 0) and (opaque > 0), f'BILINEAR: {partial} partial and {opaque} opaque pixels')
+end
+
+--********************************************************************************************************************
+-- A grid that is symmetric about the centre is unchanged by rotating the client 90 degrees about the centre, which
+-- samples the motif through the rotated path.
+
+@Test function RotatedClient()
+   local function draw(Transform:str):table
+      local scene <close>, filter = makeScene({ transform=Transform })
+      local red = flood(filter, colour(1, 0, 0), { 0, 0, 4, 4 })
+      local fx = filter.new('ScatterFX', gridFields(16, 8))
+      fx.particles = { particle(red, 1) }
+      return render(scene)
+   end
+
+   local plain = draw(nil)
+   local rotated = draw('rotate(90 32 32)')
+   for y in {0 to SIZE} do
+      for x in {0 to SIZE} do
+         assert(at(rotated, x, y) is at(plain, x, y),
+            f'Pixel {x},{y} is {at(rotated, x, y)}, expected {at(plain, x, y)}')
+      end
+   end
+end
+
+--********************************************************************************************************************
+-- Rendering is deterministic, a smaller page renders identical pixels, and the seed changes the result.
+
+@Test function DeterminismAndClipInvariance()
+   local function draw(Page:num, Seed:num):table
+      local scene <close>, filter = makeScene({ page=Page })
+      local red = flood(filter, colour(1, 0, 0), { 0, 0, 6, 4 })
+      local green = flood(filter, colour(0, 0.6, 0.2, 0.8), { 6, 0, 3, 3 })
+      local fx = filter.new('ScatterFX', {
+         cellWidth=10, cellHeight=10, size=9, density=1.5, aspectVariation=0.5, seed=Seed ?? 7,
+         backgroundColour=colour(0.1, 0.1, 0.3)
+      })
+      fx.particles = { particle(red, 1), particle(green, 2) }
+      return render(scene)
+   end
+
+   local full = draw(SIZE)
+   local again = draw(SIZE)
+   local clipped = draw(37)
+   local reseeded = draw(SIZE, 8)
+   local changed = false
+   for y in {0 to SIZE} do
+      for x in {0 to SIZE} do
+         assert(at(again, x, y) is at(full, x, y), f'Repeated draw differs at {x},{y}')
+         if (x < 37) and (y < 37) then
+            assert(at(clipped, x, y) is at(full, x, y),
+               f'Clipped draw differs at {x},{y}: {at(clipped, x, y)} vs {at(full, x, y)}')
+         end
+         if at(reseeded, x, y) != at(full, x, y) then changed = true end
+      end
+   end
+   assert(changed, 'A different seed must change the result')
+end
+
+--********************************************************************************************************************
+
+@Test function LinearColourSpace()
+   local scene <close>, filter = makeScene({ colourSpace=VCS_LINEAR_RGB })
+   local white = flood(filter, colour(1, 1, 1), { 0, 0, 4, 4 })
+   local fx = filter.new('ScatterFX', gridFields(16, 8))
+   fx.particles = { particle(white, 1) }
+   fx.opacity = 0.5
+   fx.backgroundColour = colour(0, 0, 0)
+   local r, g, b, a = rgba(render(scene), 8, 8)
+   -- Half white over black in linear light encodes to sRGB 188.
+   assert(near(r, 188) and near(g, 188) and near(b, 188) and (a is 255), f'Linear blend: {r},{g},{b},{a}')
+end
+
+--********************************************************************************************************************
+
+@Test function CellLimit()
+   local scene <close>, filter = makeScene()
+   local red = flood(filter, colour(1, 0, 0), { 0, 0, 4, 4 })
+   local fx = filter.new('ScatterFX', { cellWidth=0.05, cellHeight=0.05, size=0.04 })
+   fx.particles = { particle(red, 1) }
+   local pixels = render(scene)
+   assert(isBlue(pixels, 8, 8), 'Exceeding the cell limit must fail to draw')
+end
+
+--********************************************************************************************************************
+
+@Test function LayerAndPeriodValidation()
+   local scene <close>, filter = makeScene()
+   local fx = filter.new('ScatterFX', { })
+   assert(fx.layers is 1, 'Layers default')
+   assert(fx.layerScale is 0.5, 'LayerScale default')
+   assert(fx.layerOpacity is 0.5, 'LayerOpacity default')
+   assert((fx.periodX is 0) and (fx.periodY is 0), 'Periods default to 0')
+
+   local nan = 0 / 0
+   local cases = {
+      { 'layers', 0, ERR_OutOfRange }, { 'layers', 9, ERR_OutOfRange },
+      { 'layerScale', 0.05, ERR_OutOfRange }, { 'layerScale', 1.1, ERR_OutOfRange },
+      { 'layerScale', nan, ERR_InvalidValue }, { 'layerOpacity', -0.1, ERR_OutOfRange },
+      { 'layerOpacity', 1.1, ERR_OutOfRange }, { 'periodX', -1, ERR_OutOfRange },
+      { 'periodX', 1048577, ERR_OutOfRange }, { 'periodY', -1, ERR_OutOfRange }
+   }
+   for _, entry in cases do
+      local field, value, expected = entry[0], entry[1], entry[2]
+      local before = fx.get(field)
+      local error = fx.set(field, value)
+      assert(error is expected, f'{field} = {value} returned {mSys.GetErrorMsg(error)}')
+      assert(fx.get(field) is before, f'A rejected {field} must keep its previous value')
+   end
+
+   fx.layers = 8
+   fx.layerScale = 0.1
+   fx.periodX = 1048576
+   assert((fx.layers is 8) and (fx.layerScale is 0.1) and (fx.periodX is 1048576), 'Limits are accepted')
+
+   for _, mode in { OP_OVER, OP_ATOP, OP_MULTIPLY, OP_SCREEN, OP_DARKEN, OP_LIGHTEN, OP_OVERLAY, OP_HARD_LIGHT,
+      OP_SOFT_LIGHT, OP_DODGE, OP_BURN, OP_DIFFERENCE, OP_EXCLUSION, OP_PLUS, OP_MINUS } do
+      local error = fx.set('blendMode', mode)
+      assert((error is ERR_Okay) and (fx.blendMode is mode), f'BlendMode {mode} must be accepted')
+   end
+end
+
+--********************************************************************************************************************
+-- A period that is not a whole number of cells in every layer fails to draw.
+
+@Test function PeriodMustSuitEveryLayer()
+   local scene <close>, filter = makeScene()
+   local red = flood(filter, colour(1, 0, 0), { 0, 0, 4, 4 })
+   local fx = filter.new('ScatterFX', gridFields(16, 8))
+   fx.particles = { particle(red, 1) }
+   fx.periodX = 3
+   fx.layers = 2
+   fx.layerScale = 0.4
+   assert(isBlue(render(scene), 8, 8), 'PeriodX 3 is 7.5 cells in layer 1 and must fail')
+
+   fx.layerScale = 0.5
+   assert(at(render(scene), 8, 8) is '255,0,0,255', 'PeriodX 3 is 6 cells in layer 1')
+end
+
+--********************************************************************************************************************
+-- Layer 1 of a grid has half-size particles on a half-size lattice, drawn over layer 0 with LayerOpacity applied.
+
+@Test function Layers()
+   local scene <close>, filter = makeScene()
+   local red = flood(filter, colour(1, 0, 0), { 0, 0, 4, 4 })
+   local fx = filter.new('ScatterFX', gridFields(16, 8))
+   fx.particles = { particle(red, 1) }
+   fx.layerOpacity = 1
+
+   local pixels = render(scene)
+   assert(at(pixels, 2, 2) is '0,0,0,0', f'Layer 0 alone leaves 2,2 empty, got {at(pixels, 2, 2)}')
+
+   fx.layers = 2
+   pixels = render(scene)
+   -- Layer 1 has 8 unit cells with particles of 4 units centred at 4 + 8k.
+   assert(at(pixels, 2, 2) is '255,0,0,255', f'Layer 1 draws at 2,2, got {at(pixels, 2, 2)}')
+   assert(at(pixels, 1, 1) is '0,0,0,0', f'Layer 1 particles are 4 units, got {at(pixels, 1, 1)}')
+   assert(at(pixels, 8, 8) is '255,0,0,255', f'Layer 0 remains, got {at(pixels, 8, 8)}')
+
+   fx.layerOpacity = 0.5
+   local r, g, b, a = rgba(render(scene), 2, 2)
+   assert((r is 255) and near(a, 128), f'LayerOpacity 0.5 halves layer 1: {r},{g},{b},{a}')
+
+   -- Adding a layer does not move the particles of earlier layers.
+
+   local function layer0(Layers:num):table
+      fx.layers = Layers
+      fx.jitter = 1
+      fx.layerScale = 0.25
+      fx.size = 6
+      return render(scene)
+   end
+   local one = layer0(1)
+   local three = layer0(3)
+   local kept = 0
+   for y in {0 to SIZE} do
+      for x in {0 to SIZE} do
+         if at(one, x, y) is '255,0,0,255' then
+            assert(at(three, x, y) is '255,0,0,255', f'Layer 0 particle lost at {x},{y}')
+            kept++
+         end
+      end
+   end
+   assert(kept > 0, 'Layer 0 must draw particles')
+end
+
+--********************************************************************************************************************
+-- A periodic scatter repeats exactly every PeriodX * CellWidth units, including particles that cross the period
+-- boundary, and a TileFX of one period matches the larger periodic scatter.
+
+function periodicFields():table
+   return {
+      cellWidth=8, cellHeight=8, periodX=4, periodY=4, size=11, density=1.5, jitter=1, sizeVariation=0.3,
+      aspectVariation=0.4, layers=2, seed=99, backgroundColour=colour(0.1, 0.2, 0.3)
+   }
+end
+
+@Test function PeriodicRepeat()
+   local scene <close>, filter = makeScene()
+   local red = flood(filter, colour(1, 0, 0), { 0, 0, 6, 4 })
+   local green = flood(filter, colour(0, 0.8, 0.2, 0.7), { 6, 0, 3, 3 })
+   local fx = filter.new('ScatterFX', periodicFields())
+   fx.particles = { particle(red, 1), particle(green, 1) }
+   local pixels = render(scene)
+
+   local crossing = false
+   for y in {0 to SIZE} do
+      for x in {0 to 32} do
+         local r1, g1, b1, a1 = rgba(pixels, x, y)
+         local r2, g2, b2, a2 = rgba(pixels, x + 32, y)
+         assert(near(r1, r2) and near(g1, g2) and near(b1, b2) and near(a1, a2),
+            f'Pixel {x},{y} {at(pixels, x, y)} differs from {x + 32},{y} {at(pixels, x + 32, y)}')
+         if (x is 0) and (at(pixels, x, y) != '26,51,77,255') then crossing = true end
+      end
+   end
+   for y in {0 to 32} do
+      for x in {0 to SIZE} do
+         local r1, g1, b1, a1 = rgba(pixels, x, y)
+         local r2, g2, b2, a2 = rgba(pixels, x, y + 32)
+         assert(near(r1, r2) and near(g1, g2) and near(b1, b2) and near(a1, a2), f'Pixel {x},{y} repeats vertically')
+      end
+   end
+   assert(crossing, 'The test needs particles that cross the period boundary')
+
+   -- One period, tiled.
+
+   local tscene <close>, tfilter = makeScene()
+   local tred = flood(tfilter, colour(1, 0, 0), { 0, 0, 6, 4 })
+   local tgreen = flood(tfilter, colour(0, 0.8, 0.2, 0.7), { 6, 0, 3, 3 })
+   local fields = periodicFields()
+   fields.x = 0
+   fields.y = 0
+   fields.width = 32
+   fields.height = 32
+   local tile = tfilter.new('ScatterFX', fields)
+   tile.particles = { particle(tred, 1), particle(tgreen, 1) }
+   tfilter.new('TileFX', { input=tile })
+   local tiled = render(tscene)
+
+   for y in {0 to SIZE} do
+      for x in {0 to SIZE} do
+         local r1, g1, b1, a1 = rgba(pixels, x, y)
+         local r2, g2, b2, a2 = rgba(tiled, x, y)
+         assert(near(r1, r2) and near(g1, g2) and near(b1, b2) and near(a1, a2),
+            f'Tiled pixel {x},{y} is {at(tiled, x, y)}, expected {at(pixels, x, y)}')
+      end
+   end
+end
+
+--********************************************************************************************************************
+-- Each blend mode composites an opaque red particle over a grey background following the W3C formulas, and leaves
+-- the background unchanged outside the particles.
+
+@Test function BlendModes()
+   local scene <close>, filter = makeScene()
+   local red = flood(filter, colour(1, 0, 0), { 0, 0, 4, 4 })
+   local fx = filter.new('ScatterFX', gridFields(16, 8))
+   fx.particles = { particle(red, 1) }
+   fx.backgroundColour = colour(0.5, 0.5, 0.5)
+
+   local expected = {
+      { OP_OVER, 255, 0, 0 }, { OP_ATOP, 255, 0, 0 }, { OP_MULTIPLY, 128, 0, 0 }, { OP_SCREEN, 255, 128, 128 },
+      { OP_DARKEN, 128, 0, 0 }, { OP_LIGHTEN, 255, 128, 128 }, { OP_OVERLAY, 255, 0, 0 },
+      { OP_HARD_LIGHT, 255, 0, 0 }, { OP_SOFT_LIGHT, 180, 64, 64 }, { OP_DODGE, 255, 128, 128 },
+      { OP_BURN, 128, 0, 0 }, { OP_DIFFERENCE, 128, 128, 128 }, { OP_EXCLUSION, 128, 128, 128 },
+      { OP_PLUS, 255, 128, 128 }, { OP_MINUS, 0, 128, 128 }
+   }
+
+   for _, entry in expected do
+      fx.blendMode = entry[0]
+      local pixels = render(scene)
+      local r, g, b, a = rgba(pixels, 8, 8)
+      assert(near(r, entry[1]) and near(g, entry[2]) and near(b, entry[3]) and (a is 255),
+         f'Mode {entry[0]}: got {r},{g},{b},{a}, expected {entry[1]},{entry[2]},{entry[3]}')
+      for _, point in { { 1, 1 }, { 3, 8 }, { 12, 12 }, { 30, 2 } } do
+         local br, bg, bb, ba = rgba(pixels, point[0], point[1])
+         assert(near(br, 128) and near(bg, 128) and near(bb, 128) and (ba is 255),
+            f'Mode {entry[0]} changed the background at {point[0]},{point[1]}: {br},{bg},{bb},{ba}')
+      end
+   end
+
+   -- ATOP draws nothing over a transparent background, and MINUS does not cut holes.
+
+   local clear = colour(0, 0, 0)
+   clear.alpha = 0
+   fx.backgroundColour = clear
+   fx.blendMode = OP_ATOP
+   local pixels = render(scene)
+   assert(at(pixels, 8, 8) is '0,0,0,0', f'ATOP over transparency, got {at(pixels, 8, 8)}')
+
+   fx.backgroundColour = colour(1, 1, 1, 0.5)
+   fx.blendMode = OP_MINUS
+   local r, g, b, a = rgba(render(scene), 8, 8)
+   -- Premultiplied (0.5, 0.5, 0.5) minus (1, 0, 0) leaves (0, 0.5, 0.5) at the particle's full alpha.
+   assert((r is 0) and near(g, 128) and near(b, 128) and (a is 255), f'MINUS keeps the greater alpha: {r},{g},{b},{a}')
+end
+
+--********************************************************************************************************************
+-- A standard-source particle rectangle that lies off the page is still rendered for the motif.
+
+@Test function OffPageStandardSourcePatch()
+   local scene <close>, filter = makeScene({ page=32 })
+   local fx = filter.new('ScatterFX', gridFields(16, 8))
+   local p = struct<ScatterParticle>
+   p.sourceType = VSF_GRAPHIC
+   p.weight = 1
+   p.x = 48
+   p.y = 48
+   p.width = 8
+   p.height = 8
+   fx.particles = { p }
+   local pixels = render(scene)
+   assert(at(pixels, 8, 8) is '255,255,255,255', f'The off-page patch must be drawn, got {at(pixels, 8, 8)}')
+   assert(at(pixels, 1, 1) is '0,0,0,0', f'Outside the particles is transparent, got {at(pixels, 1, 1)}')
+end
+
+@Test function WholeStandardSourceMotifIsClipInvariant()
+   local function draw(Page:num):table
+      local scene <close>, filter = makeScene({ page=Page, gradient=true })
+      local fx = filter.new('ScatterFX', gridFields(16, 8))
+      local p = struct<ScatterParticle>
+      p.sourceType = VSF_GRAPHIC
+      p.weight = 1
+      fx.particles = { p }
+      return render(scene)
+   end
+
+   local full = draw(SIZE)
+   local clipped = draw(32)
+   for y in {0 to 32} do
+      for x in {0 to 32} do
+         assert(at(clipped, x, y) is at(full, x, y), f'Clipped standard-source motif differs at {x},{y}')
+      end
+   end
+end
+
+@Test function DistantStandardSourcePatchKeepsVisibleOutput()
+   local scene <close>, filter = makeScene({ page=32 })
+   filter.width = 70032
+   local fx = filter.new('ScatterFX', gridFields(16, 8))
+   fx.backgroundColour = colour(1, 0, 0)
+   local p = struct<ScatterParticle>
+   p.sourceType = VSF_GRAPHIC
+   p.weight = 1
+   p.x = 70000
+   p.width = 8
+   p.height = 8
+   fx.particles = { p }
+   local pixels = render(scene)
+   assert(at(pixels, 1, 1) is '255,0,0,255', 'A distant motif must leave the visible background intact')
+end
+
+--********************************************************************************************************************
+-- Layers, periods, a blend mode and a skewed client are clip invariant.
+
+@Test function SkewedLayeredClipInvariance()
+   local function draw(Page:num):table
+      local scene <close>, filter = makeScene({ page=Page, transform='skewX(12)' })
+      local red = flood(filter, colour(1, 0, 0), { 0, 0, 6, 4 })
+      local green = flood(filter, colour(0, 0.8, 0.2, 0.7), { 6, 0, 3, 3 })
+      local fields = periodicFields()
+      fields.blendMode = OP_SCREEN
+      local fx = filter.new('ScatterFX', fields)
+      fx.particles = { particle(red, 1), particle(green, 1) }
+      return render(scene)
+   end
+
+   local full = draw(SIZE)
+   local clipped = draw(37)
+   local drawn = false
+   for y in {0 to 37} do
+      for x in {0 to 37} do
+         assert(at(clipped, x, y) is at(full, x, y),
+            f'Clipped draw differs at {x},{y}: {at(clipped, x, y)} vs {at(full, x, y)}')
+         if at(full, x, y) != '0,0,0,0' then drawn = true end
+      end
+   end
+   assert(drawn, 'The skewed scatter must draw')
+end
+
+--********************************************************************************************************************
+-- A motif of one-unit red and blue stripes minified 8 times averages to purple with mipmaps.  NEIGHBOUR samples
+-- single stripes, which confirms that the test can detect aliasing.
+
+@Test function MinificationIsFiltered()
+   local function maxDifference(Method:num):num
+      local scene <close>, filter = makeScene()
+      local function source(Effect:obj):struct
+         return struct<MergeSource> { sourceType=VSF_REFERENCE, effect=Effect }
+      end
+      local layers = { source(flood(filter, colour(0, 0, 1), { 0, 0, 16, 16 })) }
+      for k in {0 to 8} do layers[k + 1] = source(flood(filter, colour(1, 0, 0), { k * 2, 0, 1, 16 })) end
+      local stripes = filter.new('MergeFX', { sourceList=layers })
+      local fields = gridFields(8, 2)
+      fields.jitter = 1
+      local fx = filter.new('ScatterFX', fields)
+      fx.resampleMethod = Method
+      fx.particles = { particle(stripes, 1) }
+      local pixels = render(scene)
+      local difference = 0
+      for y in {0 to SIZE} do
+         for x in {0 to SIZE} do
+            local r, g, b, a = rgba(pixels, x, y)
+            if a > 0 then difference = math.max(difference, math.abs(r - b)) end
+         end
+      end
+      return difference
+   end
+
+   local filtered = maxDifference(VSM_BILINEAR)
+   assert(filtered < 24, f'Mipmapped particles must be purple, max |r - b| is {filtered}')
+   local aliased = maxDifference(VSM_NEIGHBOUR)
+   assert(aliased > 200, f'NEIGHBOUR must alias, max |r - b| is {aliased}')
+end
+
+--********************************************************************************************************************
+-- Parameter maps.  A map that is black on the left half of the filter region and white on the right.
+
+function halves(Filter:obj):obj
+   local left = flood(Filter, colour(0, 0, 0), { 0, 0, SIZE / 2, SIZE })
+   local right = flood(Filter, colour(1, 1, 1), { SIZE / 2, 0, SIZE / 2, SIZE })
+   return Filter.new('CompositeFX', { input=right, mix=left, operator=OP_OVER })
+end
+
+-- A white map produces the maximum of each range everywhere, which must match the same constant fields exactly.
+
+@Test function ConstantMapsMatchFields()
+   local function draw(Mapped:bool, Size:str):table
+      local scene <close>, filter = makeScene()
+      local red = flood(filter, colour(1, 0, 0), { 0, 0, 6, 4 })
+      local green = flood(filter, colour(0, 0.6, 0.2, 0.8), { 6, 0, 3, 3 })
+      local white = flood(filter, colour(1, 1, 1), { 0, 0, SIZE, SIZE })
+      local fx = filter.new('ScatterFX', {
+         cellWidth=10, cellHeight=10, aspectVariation=0.5, seed=3, tint=colour(0, 0.5, 1),
+         backgroundColour=colour(0.1, 0.1, 0.3)
+      })
+      fx.particles = { particle(red, 1), particle(green, 2) }
+      if Mapped then
+         apply(fx, { density=0, size=2, rotation=0, opacity=1, tintAmount=0 })
+         local zero = Size.endsWith('%') ? '0%' : '0'
+         check fx.acSetKey('Density', f'#{white.id} 0 1.5')
+         check fx.acSetKey('Size', f'#{white.id} {zero} {Size}')
+         check fx.acSetKey('Rotation', f'#{white.id} 0 30')
+         check fx.acSetKey('Opacity', f'#{white.id} 0 0.6')
+         check fx.acSetKey('TintAmount', f'#{white.id} 0 0.7')
+      else
+         apply(fx, { density=1.5, size=Size, rotation=30, opacity=0.6, tintAmount=0.7 })
+      end
+      return render(scene)
+   end
+
+   for _, size in { '9', '14%' } do
+      local expected = draw(false, size)
+      local mapped = draw(true, size)
+      local drawn = false
+      for y in {0 to SIZE} do
+         for x in {0 to SIZE} do
+            assert(at(mapped, x, y) is at(expected, x, y),
+               f'Size {size}: mapped pixel {x},{y} is {at(mapped, x, y)}, expected {at(expected, x, y)}')
+            if at(expected, x, y) != at(expected, 0, 0) then drawn = true end
+         end
+      end
+      assert(drawn, f'Size {size}: the constant scatter must draw particles')
+   end
+end
+
+--********************************************************************************************************************
+-- Each mapped parameter takes the map's value at the particle centre.  Grid centres at x = 8 and 24 lie on the black
+-- half of the map, and x = 40 and 56 on the white half.
+
+@Test function MapsVaryParticlesAcrossTheArea()
+   local scene <close>, filter = makeScene()
+   local map = halves(filter)
+   local red = flood(filter, colour(1, 0, 0), { 0, 0, 4, 4 })
+   local fx = filter.new('ScatterFX', gridFields(16, 8))
+   fx.particles = { particle(red, 1) }
+   local key = f'#{map.id}'
+   local baseline = render(scene)
+
+   -- Density: no particles on the left and one per cell on the right, swapped by an inverted range.
+
+   check fx.acSetKey('Density', f'{key} 0 1')
+   local pixels = render(scene)
+   assert((at(pixels, 8, 8) is '0,0,0,0') and (at(pixels, 24, 8) is '0,0,0,0'),
+      f'Density 0 must draw nothing, got {at(pixels, 8, 8)}')
+   assert((at(pixels, 40, 8) is '255,0,0,255') and (at(pixels, 56, 56) is '255,0,0,255'),
+      f'Density 1 must draw every cell, got {at(pixels, 40, 8)}')
+
+   check fx.acSetKey('Density', f'{key} 1 0')
+   pixels = render(scene)
+   assert((at(pixels, 8, 8) is '255,0,0,255') and (at(pixels, 40, 8) is '0,0,0,0'),
+      f'An inverted density range must swap the halves, got {at(pixels, 8, 8)} and {at(pixels, 40, 8)}')
+   check fx.acSetKey('Density', '')
+
+   -- Size: 4 on the left, covering x 6..10 at (8, 8), and 12 on the right, covering x 34..46 at (40, 8).
+
+   check fx.acSetKey('Size', f'{key} 4 12')
+   pixels = render(scene)
+   for _, case in { { 5, '0,0,0,0' }, { 6, '255,0,0,255' }, { 9, '255,0,0,255' }, { 10, '0,0,0,0' },
+         { 33, '0,0,0,0' }, { 34, '255,0,0,255' }, { 45, '255,0,0,255' }, { 46, '0,0,0,0' } } do
+      assert(at(pixels, case[0], 8) is case[1], f'Mapped size: pixel {case[0]},8 is {at(pixels, case[0], 8)}')
+   end
+   check fx.acSetKey('Size', '')
+
+   -- Rotation: the corner pixel of an unrotated particle is outside the same particle turned by 45 degrees.
+
+   check fx.acSetKey('Rotation', f'{key} 0 45')
+   pixels = render(scene)
+   assert(at(pixels, 4, 4) is '255,0,0,255', f'The left particle must be unrotated, got {at(pixels, 4, 4)}')
+   assert(at(pixels, 36, 4) is '0,0,0,0', f'The right particle must be rotated, got {at(pixels, 36, 4)}')
+   assert(at(pixels, 40, 8) is '255,0,0,255', f'The rotated particle must be drawn, got {at(pixels, 40, 8)}')
+   check fx.acSetKey('Rotation', '')
+
+   -- Opacity: half over green on the left, opaque on the right.
+
+   fx.backgroundColour = colour(0, 1, 0)
+   check fx.acSetKey('Opacity', f'{key} 0.5 1')
+   pixels = render(scene)
+   local r, g, b, a = rgba(pixels, 8, 8)
+   assert(near(r, 128) and near(g, 128) and (b is 0) and (a is 255),
+      f'Mapped opacity 0.5: {r},{g},{b},{a}')
+   assert(at(pixels, 40, 8) is '255,0,0,255', f'Mapped opacity 1: {at(pixels, 40, 8)}')
+   check fx.acSetKey('Opacity', '')
+   local clear = colour(0, 0, 0)
+   clear.alpha = 0 -- colour() treats an alpha of 0 as unset
+   fx.backgroundColour = clear
+
+   -- TintAmount: untinted on the left, fully tinted by grey on the right.
+
+   fx.tint = colour(0.5, 0.5, 0.5)
+   check fx.acSetKey('TintAmount', f'{key} 0 1')
+   pixels = render(scene)
+   r, g, b, a = rgba(pixels, 40, 8)
+   assert(at(pixels, 8, 8) is '255,0,0,255', f'Mapped TintAmount 0: {at(pixels, 8, 8)}')
+   assert(near(r, 128) and (g is 0) and (b is 0) and (a is 255), f'Mapped TintAmount 1: {r},{g},{b},{a}')
+   check fx.acSetKey('TintAmount', '')
+   fx.tint = colour(1, 1, 1)
+
+   -- Clearing every map, or removing the map's producer, restores the constant output.
+
+   pixels = render(scene)
+   for y in {0 to SIZE} do
+      for x in {0 to SIZE} do
+         assert(at(pixels, x, y) is at(baseline, x, y), f'Unbound output differs at {x},{y}')
+      end
+   end
+
+   check fx.acSetKey('Density', f'{key} 0 1')
+   map.free()
+   pixels = render(scene)
+   for y in {0 to SIZE} do
+      for x in {0 to SIZE} do
+         assert(at(pixels, x, y) is at(baseline, x, y), f'Output after removing the producer differs at {x},{y}')
+      end
+   end
+end
+
+--********************************************************************************************************************
+-- Maps are sampled at particle centres that can lie beyond the page, so a clipped draw must still match the full draw.
+-- Large mapped sizes near the page edge depend on the map's reach.  Every map reads SourceGraphic, which has no
+-- producer subregion to reserve, so only the reach makes it available at centres beyond the page.
+
+@Test function MappedClipInvariance()
+   local function draw(Page:num, Units:num):table
+      local scene <close>, filter = makeScene({ page=Page, transform='skewX(12)', primitiveUnits=Units, gradient=true })
+      local u = (Units is VUNIT_BOUNDING_BOX) ? 1 / SIZE : 1
+      local red = flood(filter, colour(1, 0, 0), { 0, 0, 6 * u, 4 * u })
+      local green = flood(filter, colour(0, 0.8, 0.2, 0.7), { 6 * u, 0, 3 * u, 3 * u })
+      local fx = filter.new('ScatterFX', {
+         cellWidth=10 * u, cellHeight=10 * u, layers=2, seed=5, tint=colour(0, 0, 1), aspectVariation=0.3
+      })
+      fx.particles = { particle(red, 1), particle(green, 1) }
+      check fx.acSetKey('Density', 'SourceGraphic 2.5 0.5 red')
+      check fx.acSetKey('Size', 'SourceGraphic 8% 25% red')
+      check fx.acSetKey('Rotation', 'SourceGraphic -90 90 green')
+      check fx.acSetKey('Opacity', 'SourceGraphic 1 0.3 blue')
+      check fx.acSetKey('TintAmount', 'SourceGraphic 0 1 red')
+      return render(scene)
+   end
+
+   for _, units in { VUNIT_USERSPACE, VUNIT_BOUNDING_BOX } do
+      local full = draw(SIZE, units)
+      local clipped = draw(37, units)
+      local drawn = false
+      for y in {0 to 37} do
+         for x in {0 to 37} do
+            assert(at(clipped, x, y) is at(full, x, y),
+               f'Units {units}: clipped draw differs at {x},{y}: {at(clipped, x, y)} vs {at(full, x, y)}')
+            if at(full, x, y) != '0,0,0,0' then drawn = true end
+         end
+      end
+      assert(drawn, f'Units {units}: the mapped scatter must draw')
+   end
+end

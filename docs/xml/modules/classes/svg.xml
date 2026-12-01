@@ -371,6 +371,54 @@ custom colour ramp instead.</li>
   &lt;/xvg:feLighting&gt;
 &lt;/filter&gt;
 </pre>
+<p>The <code>xvg:feScatter</code> element places copies of one or more motifs across its subregion with <class name="ScatterFX">ScatterFX</class>, for terrazzo, aggregate, foliage, flakes, confetti and debris.  It takes no primary input.  Each motif is declared by an <code>xvg:particle</code> child with the following unprefixed attributes:</p>
+<list type="bullet">
+<li><code>in</code>: the source of the motif, following standard SVG filter rules (<code>SourceGraphic</code>, <code>SourceAlpha</code>,
+<code>BackgroundImage</code>, <code>BackgroundAlpha</code> or an earlier <code>result</code>).  Defaults to the previous effect or <code>SourceGraphic</code>.
+<code>none</code> declares a dormant entry.</li>
+<li><code>rect</code>: an optional source rectangle as <code>x y width height</code> in primitive units.  The whole subregion of the
+source is used by default.</li>
+<li><code>weight</code>: a number of 0 or more that sets the relative likelihood of the motif being chosen.  The default is
+1, and 0 disables the entry.</li>
+</list>
+<p>The entries set <class name="ScatterFX" field="Particles">ScatterFX.Particles</class>.  An unknown <code>in</code> result leaves the element without particles, so the filter fails to draw.  The element's own attributes are unprefixed:</p>
+<list type="bullet">
+<li><code>background</code>: <code>SourceGraphic</code>, <code>SourceAlpha</code>, <code>BackgroundImage</code>, <code>BackgroundAlpha</code> or the name of an earlier
+<code>result</code>, drawn beneath the particles.  Sets <class name="ScatterFX" field="Background">ScatterFX.Background</class> or <class name="ScatterFX" field="BackgroundType">ScatterFX.BackgroundType</class>.</li>
+<li><code>backgroundColor</code> and <code>tint</code>: SVG colours (including <code>currentColor</code>) that set <class name="ScatterFX" field="BackgroundColour">ScatterFX.BackgroundColour</class> and
+<class name="ScatterFX" field="Tint">ScatterFX.Tint</class>.  The background colour is transparent by default and the alpha of the tint is ignored.</li>
+<li><code>seed</code>: a 64-bit integer that selects placement, motif choice, variation and stacking order.  Sets
+<class name="ScatterFX" field="Seed">ScatterFX.Seed</class>.</li>
+<li><code>cellSize</code>: the cell width and optional height.  The height defaults to the width, and a percentage refers to the
+filter region.  The default is <code>12.5%</code>.  Sets <class name="ScatterFX" field="CellWidth">ScatterFX.CellWidth</class> and <class name="ScatterFX" field="CellHeight">ScatterFX.CellHeight</class>.</li>
+<li><code>origin</code>: the X and optional Y position of the lattice, relative to the filter region's top-left corner.  Y
+defaults to X.  Sets <class name="ScatterFX" field="OriginX">ScatterFX.OriginX</class> and <class name="ScatterFX" field="OriginY">ScatterFX.OriginY</class>.</li>
+<li><code>size</code>: the nominal length of the longest side of each particle.  A percentage refers to the normalised diagonal
+of the filter region.  The default is <code>10%</code>.  Sets <class name="ScatterFX" field="Size">ScatterFX.Size</class>.</li>
+<li><code>density</code>, <code>jitter</code>, <code>sizeVariation</code>, <code>rotation</code>, <code>rotationVariation</code>, <code>aspectVariation</code>, <code>opacity</code>,
+<code>tintAmount</code>, <code>layerScale</code> and <code>layerOpacity</code>: numbers that set <class name="ScatterFX" field="Density">ScatterFX.Density</class>, <class name="ScatterFX" field="Jitter">ScatterFX.Jitter</class>,
+<class name="ScatterFX" field="SizeVariation">ScatterFX.SizeVariation</class>, <class name="ScatterFX" field="Rotation">ScatterFX.Rotation</class>, <class name="ScatterFX" field="RotationVariation">ScatterFX.RotationVariation</class>, <class name="ScatterFX" field="AspectVariation">ScatterFX.AspectVariation</class>,
+<class name="ScatterFX" field="Opacity">ScatterFX.Opacity</class>, <class name="ScatterFX" field="TintAmount">ScatterFX.TintAmount</class>, <class name="ScatterFX" field="LayerScale">ScatterFX.LayerScale</class> and <class name="ScatterFX" field="LayerOpacity">ScatterFX.LayerOpacity</class>.</li>
+<li><code>layers</code>: the number of progressively smaller layers, 1 to 8.  Sets <class name="ScatterFX" field="Layers">ScatterFX.Layers</class>.</li>
+<li><code>blendMode</code>: <code>normal</code> (or <code>over</code>, the default), <code>atop</code>, <code>multiply</code>, <code>screen</code>, <code>darken</code>, <code>lighten</code>, <code>overlay</code>,
+<code>hard-light</code>, <code>soft-light</code>, <code>color-dodge</code>, <code>color-burn</code>, <code>difference</code>, <code>exclusion</code>, <code>plus</code> or <code>minus</code>.  Sets
+<class name="ScatterFX" field="BlendMode">ScatterFX.BlendMode</class>.</li>
+<li><code>period</code>: whole numbers of cells after which the scatter repeats horizontally and, optionally, vertically.  The
+vertical period defaults to the horizontal one.  Sets <class name="ScatterFX" field="PeriodX">ScatterFX.PeriodX</class> and <class name="ScatterFX" field="PeriodY">ScatterFX.PeriodY</class>.</li>
+<li><code>resampleMethod</code>: <code>bilinear</code> (the default), <code>neighbour</code> (or <code>neighbor</code>) or <code>auto</code>.  Sets
+<class name="ScatterFX" field="ResampleMethod">ScatterFX.ResampleMethod</class>.</li>
+</list>
+<p>The shared <code>x</code>, <code>y</code>, <code>width</code>, <code>height</code>, <code>result</code> and <code>color-interpolation-filters</code> attributes apply as they do to standard primitives.  <code>density</code>, <code>size</code>, <code>rotation</code>, <code>opacity</code> and <code>tintAmount</code> can be mapped with <code>xvg:param</code> children.  An invalid value is reported and the field keeps its default.  A <code>period</code> that does not divide evenly into every layer can only be checked when the filter is drawn, and the element then draws nothing.  Other renderers do not draw the element.</p>
+<pre>&lt;filter id=&quot;terrazzo&quot; xmlns:xvg=&quot;http://www.kotuku.dev/xmlns/svg&quot;&gt;
+  &lt;feFlood flood-color=&quot;#c8563c&quot; x=&quot;0&quot; y=&quot;0&quot; width=&quot;12&quot; height=&quot;9&quot; result=&quot;chip&quot;/&gt;
+  &lt;feFlood flood-color=&quot;#3c6e8c&quot; x=&quot;0&quot; y=&quot;0&quot; width=&quot;7&quot; height=&quot;7&quot; result=&quot;fleck&quot;/&gt;
+  &lt;xvg:feScatter seed=&quot;4&quot; cellSize=&quot;16&quot; size=&quot;12&quot; sizeVariation=&quot;0.4&quot; aspectVariation=&quot;0.3&quot; layers=&quot;2&quot;
+      backgroundColor=&quot;#ece6da&quot;&gt;
+    &lt;xvg:particle in=&quot;chip&quot; weight=&quot;2&quot;/&gt;
+    &lt;xvg:particle in=&quot;fleck&quot;/&gt;
+  &lt;/xvg:feScatter&gt;
+&lt;/filter&gt;
+</pre>
 <p>Filter primitives with mappable controls accept <code>xvg:param</code> children in <code>http://www.kotuku.dev/xmlns/svg</code>.  The unprefixed <code>target</code> attribute names the control.  Set <code>in</code> to the <code>result</code> of an earlier primitive or to <code>SourceGraphic</code>, <code>SourceAlpha</code>, <code>BackgroundImage</code> or <code>BackgroundAlpha</code>.  The required <code>min</code> and <code>max</code> values correspond to a source sample of 0 and 1 respectively. Length controls accept percentages.  The optional <code>channel</code>, <code>transfer</code> and <code>edge</code> attributes use the same values as <class name="FilterEffect" method="SetKey">FilterEffect.SetKey()</class>.  Each target can be mapped once per primitive.  Invalid declarations leave the constant field value in effect.</p>
 <p>The SVG parser ignores these children in <code>SVG1</code> and <code>SVG2</code> scenes.  <class name="VectorFilter" field="EffectXML">VectorFilter.EffectXML</class> includes parameter maps and the result names of their referenced producers.</p>
 <p>The <code>xvg:feGradientMap</code> element maps a floating-point scalar field (<code>SCALAR_F32</code>) or a selected channel or luminance of an RGBA8 image through a colour ramp with <class name="GradientMapFX">GradientMapFX</class>.  Its own attributes are unprefixed:</p>

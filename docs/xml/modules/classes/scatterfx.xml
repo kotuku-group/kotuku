@@ -1,0 +1,407 @@
+<?xml version="1.0"?>
+<?xml-stylesheet type="text/xsl" href="class.xsl"?>
+
+<book>
+  <info>
+    <name>ScatterFX</name>
+    <type>class</type>
+    <module>Filter</module>
+    <comment>Distributes copies of image motifs across an area with controlled random variation.</comment>
+    <version>1</version>
+    <id>64b2de85</id>
+    <idstring>SCATTERFX</idstring>
+    <category>Graphics</category>
+    <copyright>Paul Manias © 2010-2026</copyright>
+    <description>
+<p>ScatterFX is a source effect that places copies of one or more pre-rendered motifs across its primitive subregion. Each copy, or particle, can vary in motif choice, position, size, rotation, aspect ratio and opacity, and can be tinted.  Use it for aggregate, terrazzo, foliage, flakes, confetti, debris, scratches and worn-surface overlays that cannot be produced cleanly by continuous noise or regular tiling.</p>
+<p>Motifs are declared in <fl>Particles</fl>.  Each entry names an earlier effect in the same filter, such as <class name="SourceFX">SourceFX</class>, <class name="ImageFX">ImageFX</class> or <class name="FloodFX">FloodFX</class>, or a standard source such as <code>SourceGraphic</code>, optionally cropped to a rectangle.  The motif is read from the rendered result of that source, so every particle of an entry shares the same image.  Entries are selected at random in proportion to their weights.</p>
+<p>Particles are placed on a lattice of cells of <fl>CellWidth</fl> by <fl>CellHeight</fl>, anchored at <fl>OriginX</fl> and <fl>OriginY</fl>.  Each cell receives <fl>Density</fl> particles on average, each displaced at random within its cell by up to <fl>Jitter</fl>.  The longest side of each particle is <fl>Size</fl>, varied by <fl>SizeVariation</fl>, and the motif's aspect ratio is preserved unless <fl>AspectVariation</fl> is set.  <fl>Rotation</fl> and <fl>RotationVariation</fl> turn each particle about its centre.  <fl>Opacity</fl>, <fl>Tint</fl> and <fl>TintAmount</fl> control each particle's appearance.  Overlapping particles are stacked in a random order that is fixed by <fl>Seed</fl>.</p>
+<p><fl>Density</fl>, <fl>Size</fl>, <fl>Rotation</fl>, <fl>Opacity</fl> and <fl>TintAmount</fl> can also vary across the area through parameter maps configured with <class name="FilterEffect" method="SetKey">FilterEffect.SetKey()</class>, for example <code>fx.acSetKey('Density', 'noise 0 3')</code>.  Each map is sampled once at a particle's centre, before the particle's random variation is applied, so a particle is never cut by a change in the map.  Raising the mapped density adds particles without moving existing ones.  Percentages in a mapped size refer to the normalised diagonal of the filter region, as for <fl>Size</fl>.</p>
+<p>Particles are drawn over <fl>Background</fl>, which can be an earlier effect or a standard source, or over the solid <fl>BackgroundColour</fl>, which is transparent by default.</p>
+<p>All placement decisions are a function of <fl>Seed</fl> and the cell coordinates alone, so clipped, partial and full redraws produce identical pixels.</p>
+<p>Lengths are in primitive units.  Percentages in <fl>CellWidth</fl> and <fl>OriginX</fl> refer to the width of the filter region, and percentages in <fl>CellHeight</fl> and <fl>OriginY</fl> refer to its height.  Percentages in <fl>Size</fl> refer to the normalised diagonal of the filter region (<code>sqrt((width^2 + height^2) / 2)</code>).  The particle sources do not contribute to the default primitive subregion, which is the filter region unless X, Y, Width and Height are set.</p>
+<p>In SVG, the effect is declared with the <code>xvg:feScatter</code> element, its motifs with <code>xvg:particle</code> children and its parameter maps with <code>xvg:param</code> children.  See <fl>XMLDef</fl> and the <class name="SVG">SVG</class> class for the attributes.</p>
+<p>Rendering cost grows with the number of particles and the area each one covers.  The draw fails with <code>ERR::OutOfRange</code> rather than dropping particles if more than one million cells or 250,000 particles would be processed.</p></description>
+    <source>
+      <file path="classes/">filter_scatter.cpp</file>
+    </source>
+  </info>
+
+  <actions>
+    <action>
+      <name>Draw</name>
+      <comment>Render the effect to the target bitmap.</comment>
+      <prototype>ERR acDraw(*Object, DOUBLE X, DOUBLE Y, DOUBLE Width, DOUBLE Height)</prototype>
+      <tiriPrototype>err = Object.acDraw(X:num, Y:num, Width:num, Height:num)</tiriPrototype>
+      <input>
+        <param type="INT" name="X">The X position of the region to be drawn.</param>
+        <param type="INT" name="Y">The Y position of the region to be drawn.</param>
+        <param type="INT" name="Width">The width of the region to be drawn.</param>
+        <param type="INT" name="Height">The height of the region to be drawn.</param>
+      </input>
+      <description>
+<p>Draw fails with <code>ERR::FieldNotSet</code> if <fl>Particles</fl> is empty, with <code>ERR::InvalidValue</code> if <fl>PeriodX</fl> or <fl>PeriodY</fl> is not a whole number of cells in every layer, and with <code>ERR::OutOfRange</code> if the lattice coordinates of the drawn area exceed 2^52, if more than one million cells would be enumerated across all layers, or if more than 250,000 particles would be drawn.</p>
+      </description>
+    </action>
+
+  </actions>
+
+  <fields>
+    <field>
+      <name>AspectVariation</name>
+      <comment>Maximum fractional random squeeze of one axis of each particle.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>Each particle shrinks either its height or its width by a random fraction of up to this value, so that the motif's proportions vary while its longest side never exceeds the varied <fl>Size</fl>.  The value must lie in [0, 0.95] and defaults to 0, which preserves the motif's aspect ratio.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>Background</name>
+      <comment>Optional earlier effect drawn beneath the particles.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type class="FilterEffect">*FilterEffect</type>
+      <description>
+<p>Bind an earlier effect in the same filter to draw the particles over its result.  Setting a non-null producer sets <fl>BackgroundType</fl> to <code>REFERENCE</code>, and setting <code>NULL</code> sets it to <code>NONE</code>, which restores <fl>BackgroundColour</fl>.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>BackgroundColour</name>
+      <comment>Solid colour drawn beneath the particles when there is no <fl>Background</fl>.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>struct FRGB</type>
+      <description>
+<p>Stored in straight sRGB RGBA format with components clamped to [0, 1].  Defaults to transparent.  Ignored unless <fl>BackgroundType</fl> is <code>NONE</code>.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>BackgroundType</name>
+      <comment>Selects the source drawn beneath the particles.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type lookup="VSF">VSF</type>
+      <description>
+<p>Defaults to <code>NONE</code>, which draws <fl>BackgroundColour</fl>.  Setting a standard source (<code>GRAPHIC</code>, <code>ALPHA</code>, <code>BKGD</code> or <code>BKGD_ALPHA</code>) draws the particles over that source and clears <fl>Background</fl>.  Setting <code>REFERENCE</code> requires <fl>Background</fl> to be bound before drawing.</p>
+<types lookup="VSF"/>
+      </description>
+    </field>
+
+    <field>
+      <name>BlendMode</name>
+      <comment>Selects how each particle is composited over the particles and background beneath it.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="OP">OP</type>
+      <description>
+<p>Each particle is composited onto the background and the particles stacked beneath it, in the working colour space of the effect.  The default is <code>OVER</code>.  The following operators are supported, all of which leave the destination unchanged where a particle is transparent:</p>
+<types type="Operator">
+<type name="OVER">Draws the particle over the destination.</type>
+<type name="ATOP">Draws the particle only where the destination is opaque, preserving the destination's alpha.</type>
+<type name="MULTIPLY, SCREEN, DARKEN, LIGHTEN, OVERLAY, HARD_LIGHT, SOFT_LIGHT, DODGE, BURN, DIFFERENCE, EXCLUSION">The separable blend modes of the W3C Compositing and Blending specification.  The result is drawn over the destination with the combined alpha of both.</type>
+<type name="PLUS">Adds the particle to the destination, clamping each channel to 1.</type>
+<type name="MINUS">Subtracts the particle's colour from the destination's colour.  The result's alpha is the greater of the two alphas, so particles do not cut transparent holes.</type>
+</types>
+<p><code>IN</code>, <code>OUT</code>, <code>XOR</code>, <code>ARITHMETIC</code>, <code>INVERT</code>, <code>INVERT_RGB</code> and <code>CONTRAST</code> fail with <code>ERR::NoSupport</code>, because they would alter the destination outside of each particle.</p>
+<types lookup="OP"/>
+      </description>
+    </field>
+
+    <field>
+      <name>CellHeight</name>
+      <comment>Vertical spacing of the placement lattice.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>UNIT</type>
+      <description>
+<p>The value must be finite and greater than zero.  A percentage refers to the height of the filter region.  Defaults to <code>12.5%</code>.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>CellWidth</name>
+      <comment>Horizontal spacing of the placement lattice.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>UNIT</type>
+      <description>
+<p>The value must be finite and greater than zero.  A percentage refers to the width of the filter region.  Defaults to <code>12.5%</code>.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>Density</name>
+      <comment>Expected number of particles per cell.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>The value must lie in [0, 16] and defaults to 1.  A whole number gives exactly that many particles in every cell, and the fractional part gives the probability of one more.  Raising the density only adds particles, so existing particles keep their positions.  A value of 0 draws the background alone.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>Jitter</name>
+      <comment>Random displacement of each particle within its cell.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>The value must lie in [0, 1] and defaults to 1.  At 0, particles are centred in their cells, giving a regular grid. At 1, a particle's centre can lie anywhere in its cell.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>LayerOpacity</name>
+      <comment>Multiplies particle opacity between consecutive layers.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>Particles of layer <code>L</code> have their opacity multiplied by <code>LayerOpacity^L</code>, so finer layers can fade into the coarser layers beneath them.  The value must lie in [0, 1] and defaults to 0.5.  It has no effect unless <fl>Layers</fl> is greater than 1.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>LayerScale</name>
+      <comment>Multiplies cell size and particle size between consecutive layers.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>The value must lie in [0.1, 1] and defaults to 0.5, which halves the cells and particles of each successive layer. It has no effect unless <fl>Layers</fl> is greater than 1.  If <fl>PeriodX</fl> or <fl>PeriodY</fl> is set, the period of every layer must be a whole number of that layer's cells; see <fl>PeriodX</fl>.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>Layers</name>
+      <comment>Number of progressively smaller scatter layers.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>INT</type>
+      <description>
+<p>Each layer scatters particles independently over its own lattice.  Layer <code>L</code> multiplies <fl>CellWidth</fl>, <fl>CellHeight</fl> and <fl>Size</fl> by <code>LayerScale^L</code> and particle opacity by <code>LayerOpacity^L</code>.  Layers are composited from the coarsest (layer 0) to the finest, so smaller particles lie on top.  Adding a layer never moves the particles of existing layers.</p>
+<p>The value must lie in [1, 8] and defaults to 1.  Rendering cost grows quickly with each layer, because a layer with half the cell size has four times as many cells.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>Opacity</name>
+      <comment>Multiplies the opacity of every particle.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>The value must lie in [0, 1] and defaults to 1.  The background is not affected.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>OriginX</name>
+      <comment>Horizontal origin of the placement lattice.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>UNIT</type>
+      <description>
+<p>The value must be finite and defaults to 0.  It is measured from the left edge of the filter region, and a percentage refers to the width of the filter region.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>OriginY</name>
+      <comment>Vertical origin of the placement lattice.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>UNIT</type>
+      <description>
+<p>The value must be finite and defaults to 0.  It is measured from the top edge of the filter region, and a percentage refers to the height of the filter region.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>Particles</name>
+      <comment>The motifs to scatter, with their selection weights.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type>ScatterParticle[]</type>
+      <description>
+<p>The list is an array of ScatterParticle structures.  Assigning an array replaces the entire list.  The new list is validated before it is applied, so the existing list is retained if an error is returned.</p>
+<struct lookup="ScatterParticle"/>
+<p>The SourceType of an entry is <code>REFERENCE</code>, <code>GRAPHIC</code>, <code>ALPHA</code>, <code>BKGD</code>, <code>BKGD_ALPHA</code> or <code>NONE</code>.  A <code>REFERENCE</code> entry requires the EffectID of an earlier effect in the same filter that produces a colour image.  The EffectID is reset to zero for all other source types.</p>
+<p>X, Y, Width and Height optionally select a rectangle of the source in primitive units.  Set Width and Height to 0 to use the whole subregion of a referenced effect, or the whole filter region for a standard source.  Otherwise both must be greater than zero.</p>
+<p>Each particle selects an entry at random with a probability in proportion to its Weight, which must be finite and zero or greater.  An entry with a Weight of 0 or a SourceType of <code>NONE</code> is retained but is never selected and does not read its source, so that entries can be toggled without rebuilding the list.  A non-empty list must have at least one active entry.  The list is limited to 128 entries.</p>
+<p>If a referenced effect is removed from the filter, the EffectID of its entry is reset to zero and the SourceType remains <code>REFERENCE</code>, so drawing fails until a new list is assigned.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>PeriodX</name>
+      <comment>Repeats the scatter horizontally after this number of cells.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>INT</type>
+      <description>
+<p>When set, the particles of each cell are repeated every <code>PeriodX</code> cells across the lattice, so the output tiles seamlessly with a horizontal period of <code>PeriodX * CellWidth</code> primitive units, measured from <fl>OriginX</fl>.  Particles that cross the period boundary reappear at the opposite edge.  Feed the result to <class name="TileFX">TileFX</class> with a tile of that size to repeat it efficiently.</p>
+<p>The value counts cells of the base layer, must lie in [0, 1048576] and defaults to 0, which disables horizontal repetition.  With several <fl>Layers</fl>, <code>PeriodX / LayerScale^L</code> must be a whole number for every layer <code>L</code>, which is always true for the default <fl>LayerScale</fl> of 0.5.  Otherwise drawing fails with <code>ERR::InvalidValue</code>.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>PeriodY</name>
+      <comment>Repeats the scatter vertically after this number of cells.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>INT</type>
+      <description>
+<p>The value counts cells of the base layer, must lie in [0, 1048576] and defaults to 0, which disables vertical repetition.  The vertical period is <code>PeriodY * CellHeight</code> primitive units, measured from <fl>OriginY</fl>.  See <fl>PeriodX</fl>.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>ResampleMethod</name>
+      <comment>Selects interpolation when motifs are resized and rotated.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="VSM">VSM</type>
+      <description>
+<p>Accepts <code>AUTO</code>, <code>NEIGHBOUR</code> and <code>BILINEAR</code> (the default).  <code>AUTO</code> is drawn as <code>BILINEAR</code>, which also anti-aliases the edges of each particle.  <code>NEIGHBOUR</code> reads the nearest motif pixel and gives particles hard edges.  Other values fail with <code>ERR::NoSupport</code>.</p>
+<types lookup="VSM"/>
+      </description>
+    </field>
+
+    <field>
+      <name>Rotation</name>
+      <comment>Nominal clockwise rotation of each particle, in degrees.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>The value must be finite and defaults to 0.  Particles rotate about their centres.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>RotationVariation</name>
+      <comment>Maximum random rotation of each particle away from <fl>Rotation</fl>, in degrees.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>Each particle is rotated by a random angle within <code>±RotationVariation</code> of <fl>Rotation</fl>.  The value must be finite and zero or greater.  Defaults to 180, which gives every orientation.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>Seed</name>
+      <comment>Selects deterministic placement, motif choice, variation and stacking order.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>INT64</type>
+      <description>
+<p>Any 64-bit integer is accepted, including 0, which is the default.  The same seed always produces the same result.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>Size</name>
+      <comment>Nominal length of the longest side of each particle.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>UNIT</type>
+      <description>
+<p>The motif's aspect ratio is preserved, so its shorter side is scaled in proportion.  The value must be finite and zero or greater.  A percentage refers to the normalised diagonal of the filter region.  Defaults to <code>10%</code>.  A value of 0 draws no particles.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>SizeVariation</name>
+      <comment>Maximum fractional random change in the size of each particle.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>Each particle's size is multiplied by a random factor in <code>1 ± SizeVariation</code>.  The value must lie in [0, 1] and defaults to 0.25.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>Tint</name>
+      <comment>Colour that multiplies the colour of each particle.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>struct FRGB</type>
+      <description>
+<p>Stored in straight sRGB RGBA format with components clamped to [0, 1].  The alpha component is ignored.  Defaults to white.  <fl>TintAmount</fl> controls the strength of the tint.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>TintAmount</name>
+      <comment>Strength of the <fl>Tint</fl> applied to each particle.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>The value must lie in [0, 1] and defaults to 0.  At 0 particles keep the colours of their motif, and at 1 the motif colours are multiplied by <fl>Tint</fl>.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>XMLDef</name>
+      <comment>Describes the primitive using the <class name="FilterEffect" field="XMLDef">FilterEffect.XMLDef</class> format.</comment>
+      <access read="G">Get</access>
+      <type>STRING</type>
+      <description>
+<p>The element is <code>xvg:feScatter</code>.  Each <fl>Particles</fl> entry is written as an <code>xvg:particle</code> child with <code>in</code>, <code>rect</code> and <code>weight</code> attributes, and each parameter map as an <code>xvg:param</code> child.  Fields at their default values are omitted.</p>
+      </description>
+      <tags>caller-owns-result</tags>
+    </field>
+
+  </fields>
+  <types>
+    <constants lookup="OP" comment="Operators for CompositionFX.">
+      <const name="ARITHMETIC">The SVG 'arithmetic' blending algorithm.</const>
+      <const name="ATOP">The Porter-Duff 'atop' operator; the mix alpha channel has priority and the input channel does not occlude.</const>
+      <const name="BURN">Gives a darker result than <code>MULTIPLY</code> by increasing the contrast between the input and mix colours.</const>
+      <const name="CONTRAST">Adjust the mix contrast using the input colour values as the contrast strength.</const>
+      <const name="DARKEN">Use the darker colour components of the mix and input values.</const>
+      <const name="DIFFERENCE">Output the difference between the input and mix colours.</const>
+      <const name="DODGE">Gives a brighter result than <code>SCREEN</code> by decreasing the contrast between the input and mix colours.</const>
+      <const name="EXCLUSION">Produce the difference between the mix and input values around a reference point of mid-grey.</const>
+      <const name="HARD_LIGHT">Apply <code>MULTIPLY</code> or <code>SCREEN</code> according to the input colour, producing a high-contrast result.</const>
+      <const name="IN">The Porter-Duff 'in' operator; the input alpha channel has priority and the mix channel is secondary.</const>
+      <const name="INVERT">Invert the mix colour components using the input alpha channel as the strength.</const>
+      <const name="INVERT_RGB">Invert the mix colour components using the input colour channels as the per-channel strength.</const>
+      <const name="LIGHTEN">Use the lighter colour components of the mix and input values.</const>
+      <const name="MINUS">The input colour value is subtracted from the mix.</const>
+      <const name="MULTIPLY">Multiplies the input and mix colour components, producing a darker result unless one source is white.</const>
+      <const name="OUT">The Porter-Duff 'out' operator; the mix alpha channel is inversed with the input channel.</const>
+      <const name="OVER">The Porter-Duff 'over' operator, this is the default operation for standard alpha blending.</const>
+      <const name="OVERLAY">Combines the multiply and screen blend modes, with the mix determining tonal strength.</const>
+      <const name="PLUS">Add the input and mix colour values together.</const>
+      <const name="SCREEN">Produces a result brighter than the input.</const>
+      <const name="SOFT_LIGHT">Apply a softer variant of <code>HARD_LIGHT</code>, subtly darkening or lightening the mix from the input colour.</const>
+      <const name="XOR">The Porter-Duff 'xor' operator; blend as normal but occlusion occurs when input and mix alpha channels interact.</const>
+    </constants>
+
+    <constants lookup="VSF" comment="Filter source types.">
+      <const name="ALPHA">As for <code>GRAPHIC</code> except that only the alpha channel is used.</const>
+      <const name="BKGD">An image snapshot of the SVG document under the filter region at the time that the filter element was invoked.</const>
+      <const name="BKGD_ALPHA">As for <code>BKGD</code> but only the alpha channel is used.</const>
+      <const name="FILL">The value of the fill property on the target element for the filter effect.</const>
+      <const name="GRAPHIC">Represents the graphics elements that were the original input into the filter element.</const>
+      <const name="IGNORE">The filter does not require an input source.</const>
+      <const name="PREVIOUS">Use the previous effect as input, or source graphic if no previous effect.</const>
+      <const name="REFERENCE">This value is an assigned name for the filter primitive in the form of a custom-ident. If supplied, then graphics that result from processing this filter primitive can be referenced by an in attribute on a subsequent filter primitive within the same filter element. If no value is provided, the output will only be available for re-use as the implicit input into the next filter primitive if that filter primitive provides no value for its in attribute.</const>
+      <const name="STROKE">The value of the stroke property on the target element for the filter effect.</const>
+    </constants>
+
+    <constants lookup="VSM">
+      <const name="AUTO">Selects a resampling method automatically.  The choice depends on the operation.</const>
+      <const name="BESSEL">Uses a broad Bessel filter that can preserve detail during resampling, but is slower than the smaller-kernel methods.</const>
+      <const name="BICUBIC">Produces a similar result to <code>BILINEAR</code> at a slightly higher CPU cost and a marginally sharper after-effect.</const>
+      <const name="BILINEAR">Bilinear is a common algorithm that produces a reasonable quality image quickly.</const>
+      <const name="BLACKMAN">Five times slower than <code>BILINEAR</code>, the final result will be less sharp than SINC.</const>
+      <const name="GAUSSIAN">Uses a Gaussian filter that softens the result, reducing aliasing at the cost of sharp edge detail.</const>
+      <const name="KAISER">Uses a Kaiser-windowed filter, giving smooth interpolation with low ringing and a cost close to <code>BILINEAR</code>.</const>
+      <const name="LANCZOS">This well known algorithm may serve as a point of comparison for evaluating the results of other methods.  It shares characteristics with <code>SINC</code> and <code>BLACKMAN</code>.</const>
+      <const name="MITCHELL">Uses a Mitchell-Netravali filter, balancing sharpness and smoothness at a cost similar to <code>BICUBIC</code>.</const>
+      <const name="NEIGHBOUR">Nearest neighbour is the fastest sampler at the cost of poor quality.</const>
+      <const name="QUADRIC">Uses a quadratic filter with a modest kernel, giving smoother results than <code>BILINEAR</code> with limited extra cost.</const>
+      <const name="SINC">Five times slower than <code>BILINEAR</code>, the final result is of very good quality.</const>
+      <const name="SPLINE16">About twice as slow as <code>BILINEAR</code>, this method samples a 4x4 area and produces a considerably better result, and is a good choice for enlarging images without producing artifacts when contrasting colours are present.</const>
+    </constants>
+
+  </types>
+  <structs>
+    <struct name="ScatterParticle" comment="Motif source declaration for ScatterFX.">
+      <field name="SourceType" type="VSF" lookup="VSF">Input source type (REFERENCE, GRAPHIC, ALPHA, BKGD, BKGD_ALPHA, or NONE).</field>
+      <field name="EffectID" type="INT">Object ID of an earlier FilterEffect when SourceType is REFERENCE.</field>
+      <field name="X" type="DOUBLE">Optional source rectangle left in primitive units.</field>
+      <field name="Y" type="DOUBLE">Optional source rectangle top in primitive units.</field>
+      <field name="Width" type="DOUBLE">Optional source rectangle width in primitive units; 0 selects the full source subregion.</field>
+      <field name="Height" type="DOUBLE">Optional source rectangle height in primitive units; 0 selects the full source subregion.</field>
+      <field name="Weight" type="DOUBLE">Non-negative selection weight.  Zero disables the entry without removing it.</field>
+    </struct>
+
+  </structs>
+</book>

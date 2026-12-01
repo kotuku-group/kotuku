@@ -26,6 +26,7 @@
 #include "classes/filter_offset.cpp"
 #include "classes/filter_paving.cpp"
 #include "classes/filter_remap.cpp"
+#include "classes/filter_scatter.cpp"
 #include "classes/filter_source.cpp"
 #include "classes/filter_tile.cpp"
 #include "classes/filter_turbulence.cpp"
@@ -44,16 +45,18 @@
 #include "tests/unit_filter_sampling.cpp"
 #include "tests/unit_filter_lookup.cpp"
 #include "tests/unit_filter_tile.cpp"
+#include "tests/unit_filter_scatter.cpp"
 
 //********************************************************************************************************************
 // Runs the native unit tests through MODTest().  Options names a single suite, e.g. "filter:sampling",
-// "filter:lookup" or "filter:tile", or is empty to run every suite.
+// "filter:lookup", "filter:tile" or "filter:scatter", or is empty to run every suite.
 
 void filter_unit_tests(std::string_view Options, int &Passed, int &Total)
 {
    if (Options.empty() or (Options IS "filter:sampling")) filter_sampling_unit_tests(Passed, Total);
    if (Options.empty() or (Options IS "filter:lookup")) filter_lookup_unit_tests(Passed, Total);
    if (Options.empty() or (Options IS "filter:tile")) filter_tile_unit_tests(Passed, Total);
+   if (Options.empty() or (Options IS "filter:scatter")) filter_scatter_unit_tests(Passed, Total);
 }
 #endif
 

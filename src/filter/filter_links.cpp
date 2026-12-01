@@ -16,8 +16,10 @@ static ERR filter_input_error(const extFilterEffect *Effect, filter_input_role R
       return Error;
    }
 
-   if ((Role IS filter_input_role::MERGE) or (Role IS filter_input_role::PARAMETER)) {
-      const auto field = (Role IS filter_input_role::MERGE) ? "SourceList" : "Parameter";
+   if ((Role IS filter_input_role::MERGE) or (Role IS filter_input_role::PARAMETER) or
+       (Role IS filter_input_role::PARTICLE)) {
+      const auto field = (Role IS filter_input_role::MERGE) ? "SourceList" :
+         ((Role IS filter_input_role::PARTICLE) ? "Particles" : "Parameter");
       log.warning("%s #%d %s[%zu]: %s (producer #%d).", class_name, Effect->UID, field, Slot, Reason, Producer);
    }
    else log.warning("%s #%d %s: %s (producer #%d).", class_name, Effect->UID,
@@ -99,6 +101,16 @@ static void clear_filter_references(extFilterEffect *Effect, objFilterEffect *Pr
          if ((not Producer) or (merge->SourceList[i].Effect IS Producer)) {
             merge->Layers[i].EffectID = 0;
             merge->SourceList[i].Effect = nullptr;
+         }
+      }
+   }
+
+   if (Effect->classID() IS CLASSID::SCATTERFX) {
+      auto scatter = (extScatterFX *)Effect;
+      for (size_t i = 0; i < scatter->Particles.size(); i++) {
+         if ((not Producer) or (scatter->Producers[i] IS Producer)) {
+            scatter->Particles[i].EffectID = 0;
+            scatter->Producers[i] = nullptr;
          }
       }
    }

@@ -574,6 +574,68 @@ an integer, and `checker` or `basketWeave` with an odd non-zero `period`.  Other
 &lt;/filter&gt;
 </pre>
 
+The `xvg:feScatter` element places copies of one or more motifs across its subregion with @ScatterFX, for
+terrazzo, aggregate, foliage, flakes, confetti and debris.  It takes no primary input.  Each motif is declared by an
+`xvg:particle` child with the following unprefixed attributes:
+
+<list type="bullet">
+<li>`in`: the source of the motif, following standard SVG filter rules (`SourceGraphic`, `SourceAlpha`,
+`BackgroundImage`, `BackgroundAlpha` or an earlier `result`).  Defaults to the previous effect or `SourceGraphic`.
+`none` declares a dormant entry.</li>
+<li>`rect`: an optional source rectangle as `x y width height` in primitive units.  The whole subregion of the
+source is used by default.</li>
+<li>`weight`: a number of 0 or more that sets the relative likelihood of the motif being chosen.  The default is
+1, and 0 disables the entry.</li>
+</list>
+
+The entries set @ScatterFX.Particles.  An unknown `in` result leaves the element without particles, so the filter
+fails to draw.  The element's own attributes are unprefixed:
+
+<list type="bullet">
+<li>`background`: `SourceGraphic`, `SourceAlpha`, `BackgroundImage`, `BackgroundAlpha` or the name of an earlier
+`result`, drawn beneath the particles.  Sets @ScatterFX.Background or @ScatterFX.BackgroundType.</li>
+<li>`backgroundColor` and `tint`: SVG colours (including `currentColor`) that set @ScatterFX.BackgroundColour and
+@ScatterFX.Tint.  The background colour is transparent by default and the alpha of the tint is ignored.</li>
+<li>`seed`: a 64-bit integer that selects placement, motif choice, variation and stacking order.  Sets
+@ScatterFX.Seed.</li>
+<li>`cellSize`: the cell width and optional height.  The height defaults to the width, and a percentage refers to the
+filter region.  The default is `12.5%`.  Sets @ScatterFX.CellWidth and @ScatterFX.CellHeight.</li>
+<li>`origin`: the X and optional Y position of the lattice, relative to the filter region's top-left corner.  Y
+defaults to X.  Sets @ScatterFX.OriginX and @ScatterFX.OriginY.</li>
+<li>`size`: the nominal length of the longest side of each particle.  A percentage refers to the normalised diagonal
+of the filter region.  The default is `10%`.  Sets @ScatterFX.Size.</li>
+<li>`density`, `jitter`, `sizeVariation`, `rotation`, `rotationVariation`, `aspectVariation`, `opacity`,
+`tintAmount`, `layerScale` and `layerOpacity`: numbers that set @ScatterFX.Density, @ScatterFX.Jitter,
+@ScatterFX.SizeVariation, @ScatterFX.Rotation, @ScatterFX.RotationVariation, @ScatterFX.AspectVariation,
+@ScatterFX.Opacity, @ScatterFX.TintAmount, @ScatterFX.LayerScale and @ScatterFX.LayerOpacity.</li>
+<li>`layers`: the number of progressively smaller layers, 1 to 8.  Sets @ScatterFX.Layers.</li>
+<li>`blendMode`: `normal` (or `over`, the default), `atop`, `multiply`, `screen`, `darken`, `lighten`, `overlay`,
+`hard-light`, `soft-light`, `color-dodge`, `color-burn`, `difference`, `exclusion`, `plus` or `minus`.  Sets
+@ScatterFX.BlendMode.</li>
+<li>`period`: whole numbers of cells after which the scatter repeats horizontally and, optionally, vertically.  The
+vertical period defaults to the horizontal one.  Sets @ScatterFX.PeriodX and @ScatterFX.PeriodY.</li>
+<li>`resampleMethod`: `bilinear` (the default), `neighbour` (or `neighbor`) or `auto`.  Sets
+@ScatterFX.ResampleMethod.</li>
+</list>
+
+The shared `x`, `y`, `width`, `height`, `result` and `color-interpolation-filters` attributes apply as they do to
+standard primitives.  `density`, `size`, `rotation`, `opacity` and `tintAmount` can be mapped with `xvg:param`
+children.  An invalid value is reported and the field keeps its default.  A `period` that does not divide evenly into
+every layer can only be checked when the filter is drawn, and the element then draws nothing.  Other renderers do not
+draw the element.
+
+<pre>
+&lt;filter id="terrazzo" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"&gt;
+  &lt;feFlood flood-color="#c8563c" x="0" y="0" width="12" height="9" result="chip"/&gt;
+  &lt;feFlood flood-color="#3c6e8c" x="0" y="0" width="7" height="7" result="fleck"/&gt;
+  &lt;xvg:feScatter seed="4" cellSize="16" size="12" sizeVariation="0.4" aspectVariation="0.3" layers="2"
+      backgroundColor="#ece6da"&gt;
+    &lt;xvg:particle in="chip" weight="2"/&gt;
+    &lt;xvg:particle in="fleck"/&gt;
+  &lt;/xvg:feScatter&gt;
+&lt;/filter&gt;
+</pre>
+
 Filter primitives with mappable controls accept `xvg:param` children in
 <code>http://www.kotuku.dev/xmlns/svg</code>.  The unprefixed `target` attribute names the control.  Set `in` to
 the `result` of an earlier primitive or to `SourceGraphic`, `SourceAlpha`, `BackgroundImage` or

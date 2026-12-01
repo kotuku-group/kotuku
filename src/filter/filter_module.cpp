@@ -27,7 +27,7 @@ OBJECTPTR clBlurFX = nullptr, clColourFX = nullptr, clCompositeFX = nullptr, clC
 OBJECTPTR clFloodFX = nullptr, clMergeFX = nullptr, clMorphologyFX = nullptr, clOffsetFX = nullptr;
 OBJECTPTR clTileFX = nullptr, clTurbulenceFX = nullptr, clRemapFX = nullptr, clLightingFX = nullptr;
 OBJECTPTR clDisplacementFX = nullptr, clWaveFunctionFX = nullptr, clCellularFX = nullptr, clPavingFX = nullptr;
-OBJECTPTR clGradientMapFX = nullptr, clMathFX = nullptr, clLookupFX = nullptr;
+OBJECTPTR clGradientMapFX = nullptr, clMathFX = nullptr, clLookupFX = nullptr, clScatterFX = nullptr;
 
 static OBJECTPTR modDisplay = nullptr;
 static OBJECTPTR glModVector = nullptr;
@@ -65,6 +65,7 @@ static ERR MODInit(OBJECTPTR argModule, struct CoreBase *argCoreBase)
    if ((error = init_gradientmapfx()) != ERR::Okay) return error;
    if ((error = init_mathfx()) != ERR::Okay) return error;
    if ((error = init_lookupfx()) != ERR::Okay) return error;
+   if ((error = init_scatterfx()) != ERR::Okay) return error;
    return ERR::Okay;
 }
 
@@ -95,6 +96,7 @@ static ERR MODExpunge(void)
    if (clGradientMapFX)    { FreeResource(clGradientMapFX);    clGradientMapFX = nullptr; }
    if (clMathFX)           { FreeResource(clMathFX);           clMathFX = nullptr; }
    if (clLookupFX)         { FreeResource(clLookupFX);         clLookupFX = nullptr; }
+   if (clScatterFX)        { FreeResource(clScatterFX);        clScatterFX = nullptr; }
    if (clVectorFilter)     { FreeResource(clVectorFilter);     clVectorFilter = nullptr; }
 
    // Base-classes
@@ -118,7 +120,8 @@ static void MODTest(std::string_view Options, int *Passed, int *Total)
 //********************************************************************************************************************
 
 static ModHeader::STRUCTS glStructures = {
-   { "MergeSource", { sizeof(MergeSource), alignof(MergeSource) } }
+   { "MergeSource", { sizeof(MergeSource), alignof(MergeSource) } },
+   { "ScatterParticle", { sizeof(ScatterParticle), alignof(ScatterParticle) } }
 };
 
 KOTUKU_MOD(MODInit, nullptr, nullptr, MODExpunge, MODTest, MOD_IDL, &glStructures)
