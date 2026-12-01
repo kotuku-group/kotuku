@@ -21,19 +21,19 @@
 <list type="bullet">
 <li><code>COLOUR</code>: Draws elements using <fl>ElementColour</fl> (and <fl>AlternateColour</fl> for odd-parity cells in <code>CHECKER</code> and
 diamond inserts in <code>OCTAGON</code>) or an upstream <fl>ElementMap</fl>, separated by joints using <fl>JointColour</fl> or an upstream
-<fl>JointMap</fl>.  <fl>HueVariation</fl>, <fl>ChromaVariation</fl>, <fl>LightVariation</fl> and <fl>Seed</fl> control per-element OKLCH variation.
+<fl>JointMap</fl>.  <fl>HueJitter</fl>, <fl>ChromaJitter</fl>, <fl>LightJitter</fl> and <fl>Seed</fl> control per-element OKLCH variation.
 Edges between elements and joints are analytically anti-aliased when <fl>JointWidth</fl> is positive.  <fl>EdgeSoftness</fl>
 widens that transition, and <fl>EdgeProfile</fl> shapes it.  For thin joints, coverage includes the elements on either
 side of the joint and caps the sampling footprint at the scale of the layout.</li>
 <li><code>HEIGHT</code>: Produces a bevelled relief field rising from <fl>JointHeightValue</fl> in joints to <code><fl>ElementHeightValue</fl></code> plus
-seeded <fl>HeightVariation</fl> on element interiors, shaped across <fl>BevelWidth</fl> by <fl>BevelProfile</fl>.</li>
+seeded <fl>HeightJitter</fl> on element interiors, shaped across <fl>BevelWidth</fl> by <fl>BevelProfile</fl>.</li>
 <li><code>MASK</code>: Produces element coverage in [0, 1], with analytic edge anti-aliasing when <fl>JointWidth</fl> is positive,
 widened by <fl>EdgeSoftness</fl> and shaped by <fl>EdgeProfile</fl>.</li>
 <li><code>ID</code>: Produces a discrete seeded hash in [0, 1) per element, and 0 in joints.</li>
 </list>
 <p>In <code>IMAGE</code> <fl>OutputMode</fl>, scalar modes (<code>HEIGHT</code>, <code>MASK</code> and <code>ID</code>) clamp values to [0, 1] and draw opaque greyscale in the effect's colour space, or through <fl>ColourMap</fl> or <fl>Stops</fl>.  Set <fl>OutputMode</fl> to <code>HEIGHT</code> to emit an unclamped floating-point scalar surface for numerical consumers such as <class name="LightingFX">LightingFX</class> or <class name="CompositeFX">CompositeFX</class>.  <code>Mode = COLOUR</code> cannot be combined with <code>OutputMode = HEIGHT</code>.</p>
 <p><fl>PeriodX</fl> and <fl>PeriodY</fl> wrap element keys so that seeded variation and <code>ID</code> output repeat without seams.  Natural repeat vectors in pattern units are <code>(W, 0)</code> and <code>(RowOffset * W, H)</code> for <code>RUNNING</code>, <code>(W, 0)</code> and <code>(0, H)</code> for <code>STACK</code>, <code>(2W, 0)</code> and <code>(0, 2H)</code> for <code>CHECKER</code>, <code>(2W, 0)</code> and <code>(0, 2W)</code> for <code>BASKET_WEAVE</code>, and <code>(2W, 0)</code> and <code>(0, 2W)</code> (axis-aligned) for <code>HERRINGBONE</code>.  See <fl>PeriodX</fl> for the repeat dimensions of the remaining layouts.  A periodic pattern cannot be rotated (<code>Angle</code> must be a multiple of 360), a periodic <code>RUNNING</code> layout requires <code>PeriodY * RowOffset</code> to be an integer, and periodic <code>CHECKER</code> and <code>BASKET_WEAVE</code> layouts require even non-zero periods.</p>
-<p>SVG documents can use the effect with the <code>xvg:fePaving</code> element.  Refer to the <class name="SVG">SVG</class> class for its attributes. <fl>JointWidth</fl>, <fl>BevelWidth</fl>, <fl>ElementHeightValue</fl>, <fl>JointHeightValue</fl>, <fl>HueVariation</fl>, <fl>ChromaVariation</fl>, <fl>LightVariation</fl> and <fl>HeightVariation</fl> can also be varied per element through parameter maps configured with <class name="FilterEffect" method="SetKey">FilterEffect.SetKey()</class> or <code>xvg:param</code> child elements.</p></description>
+<p>SVG documents can use the effect with the <code>xvg:fePaving</code> element.  Refer to the <class name="SVG">SVG</class> class for its attributes. <fl>JointWidth</fl>, <fl>BevelWidth</fl>, <fl>ElementHeightValue</fl>, <fl>JointHeightValue</fl>, <fl>HueJitter</fl>, <fl>ChromaJitter</fl>, <fl>LightJitter</fl> and <fl>HeightJitter</fl> can also be varied per element through parameter maps configured with <class name="FilterEffect" method="SetKey">FilterEffect.SetKey()</class> or <code>xvg:param</code> child elements.</p></description>
     <source>
       <file path="classes/">filter_paving.cpp</file>
     </source>
@@ -101,12 +101,12 @@ widened by <fl>EdgeSoftness</fl> and shaped by <fl>EdgeProfile</fl>.</li>
     </field>
 
     <field>
-      <name>ChromaVariation</name>
+      <name>ChromaJitter</name>
       <comment>Maximum seeded per-element OKLCH chroma offset.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
       <description>
-<p>Each element receives a deterministic offset in <code>[-ChromaVariation, +ChromaVariation]</code>.  The value must lie in the range [0, 0.4] and defaults to 0.</p>
+<p>Each element receives a deterministic offset in <code>[-ChromaJitter, +ChromaJitter]</code>.  The value must lie in the range [0, 0.4] and defaults to 0.</p>
       </description>
     </field>
 
@@ -179,7 +179,7 @@ widened by <fl>EdgeSoftness</fl> and shaped by <fl>EdgeProfile</fl>.</li>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
       <description>
-<p>The value must be finite and defaults to 1.0.  Each element's interior height is offset by up to <fl>HeightVariation</fl>.</p>
+<p>The value must be finite and defaults to 1.0.  Each element's interior height is offset by up to <fl>HeightJitter</fl>.</p>
       </description>
     </field>
 
@@ -215,22 +215,22 @@ widened by <fl>EdgeSoftness</fl> and shaped by <fl>EdgeProfile</fl>.</li>
     </field>
 
     <field>
-      <name>HeightVariation</name>
+      <name>HeightJitter</name>
       <comment>Maximum seeded per-element height offset in <code>HEIGHT</code> mode.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
       <description>
-<p>Each element's interior height is offset by a deterministic value in <code>[-HeightVariation, +HeightVariation]</code>.  The value must lie in the range [0, 100] and defaults to 0.</p>
+<p>Each element's interior height is offset by a deterministic value in <code>[-HeightJitter, +HeightJitter]</code>.  The value must lie in the range [0, 100] and defaults to 0.</p>
       </description>
     </field>
 
     <field>
-      <name>HueVariation</name>
+      <name>HueJitter</name>
       <comment>Maximum seeded per-element OKLCH hue shift, in degrees.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
       <description>
-<p>Each element receives a deterministic hue offset in <code>[-HueVariation, +HueVariation]</code>.  For achromatic base colours, a positive HueVariation assigns a uniformly distributed seeded hue when combined with <fl>ChromaVariation</fl>.  The value must lie in the range [0, 180] and defaults to 0.</p>
+<p>Each element receives a deterministic hue offset in <code>[-HueJitter, +HueJitter]</code>.  For achromatic base colours, a positive HueJitter assigns a uniformly distributed seeded hue when combined with <fl>ChromaJitter</fl>.  The value must lie in the range [0, 180] and defaults to 0.</p>
       </description>
     </field>
 
@@ -286,12 +286,12 @@ widened by <fl>EdgeSoftness</fl> and shaped by <fl>EdgeProfile</fl>.</li>
     </field>
 
     <field>
-      <name>LightVariation</name>
+      <name>LightJitter</name>
       <comment>Maximum seeded per-element OKLCH lightness offset.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
       <description>
-<p>Each element receives a deterministic lightness offset in <code>[-LightVariation, +LightVariation]</code>, clamped to [0, 1]. The value must lie in the range [0, 1] and defaults to 0.</p>
+<p>Each element receives a deterministic lightness offset in <code>[-LightJitter, +LightJitter]</code>, clamped to [0, 1]. The value must lie in the range [0, 1] and defaults to 0.</p>
       </description>
     </field>
 

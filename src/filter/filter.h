@@ -177,6 +177,7 @@ struct filter_param_desc {
    double MinLimit;
    double MaxLimit;
    FEM DefaultEdge = FEM::TRANSPARENT;
+   CSTRING LegacyXMLName = nullptr;
 };
 
 //********************************************************************************************************************

@@ -38,7 +38,8 @@ static const filter_param_desc * find_filter_param(const extFilterEffect *Effect
    if (not Effect->FilterExtension) return nullptr;
    const auto params = Effect->FilterExtension->Params;
    const auto desc = std::ranges::find_if(params, [&](const filter_param_desc &Desc) {
-      return kt::iequals(Desc.Name, Name) or kt::iequals(Desc.XMLName, Name);
+      return kt::iequals(Desc.Name, Name) or kt::iequals(Desc.XMLName, Name) or
+         (Desc.LegacyXMLName and kt::iequals(Desc.LegacyXMLName, Name));
    });
    return desc != params.end() ? &*desc : nullptr;
 }

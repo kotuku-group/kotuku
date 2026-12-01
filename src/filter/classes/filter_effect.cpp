@@ -43,7 +43,7 @@ Parameter names are case-insensitive and accept either the field name or the SVG
 e.g. <code>JointWidth</code> or <code>jointWidth</code>.
 
 Pass an empty Key to retrieve a comma-separated list of the parameters that currently have a binding, e.g.
-<code>JointWidth,HueVariation</code>.  The list uses field names and is empty if no parameters are bound.
+<code>JointWidth,HueJitter</code>.  The list uses field names and is empty if no parameters are bound.
 
 -INPUT-
 strview Key: The name of a mappable parameter, or an empty string to list the bound parameters.

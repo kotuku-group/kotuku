@@ -120,7 +120,7 @@ end
 -- A regular grid: one unrotated, unvaried particle of the given size centred in each Cell x Cell cell.
 
 function gridFields(Cell:num, Size:num):table
-   return { cellWidth=Cell, cellHeight=Cell, size=Size, jitter=0, sizeVariation=0, rotationVariation=0, density=1 }
+   return { cellWidth=Cell, cellHeight=Cell, size=Size, jitter=0, sizeJitter=0, rotationJitter=0, density=1 }
 end
 
 function apply(Effect:obj, Fields:table)
@@ -141,10 +141,10 @@ end
    assert(fx.seed is 0, 'Seed default')
    assert(fx.density is 1, 'Density default')
    assert(fx.jitter is 1, 'Jitter default')
-   assert(fx.sizeVariation is 0.25, 'SizeVariation default')
+   assert(fx.sizeJitter is 0.25, 'SizeJitter default')
    assert(fx.rotation is 0, 'Rotation default')
-   assert(fx.rotationVariation is 180, 'RotationVariation default')
-   assert(fx.aspectVariation is 0, 'AspectVariation default')
+   assert(fx.rotationJitter is 180, 'RotationJitter default')
+   assert(fx.aspectJitter is 0, 'AspectJitter default')
    assert(fx.opacity is 1, 'Opacity default')
    assert(fx.tintAmount is 0, 'TintAmount default')
    assert(fx.blendMode is OP_OVER, 'BlendMode default')
@@ -175,10 +175,10 @@ end
       { 'size', -1, ERR_OutOfRange }, { 'size', inf, ERR_InvalidValue },
       { 'density', -0.1, ERR_OutOfRange }, { 'density', 16.5, ERR_OutOfRange }, { 'density', nan, ERR_InvalidValue },
       { 'jitter', -0.1, ERR_OutOfRange }, { 'jitter', 1.1, ERR_OutOfRange },
-      { 'sizeVariation', -0.1, ERR_OutOfRange }, { 'sizeVariation', 1.1, ERR_OutOfRange },
-      { 'rotation', nan, ERR_InvalidValue }, { 'rotationVariation', -1, ERR_OutOfRange },
-      { 'rotationVariation', inf, ERR_InvalidValue },
-      { 'aspectVariation', -0.1, ERR_OutOfRange }, { 'aspectVariation', 0.96, ERR_OutOfRange },
+      { 'sizeJitter', -0.1, ERR_OutOfRange }, { 'sizeJitter', 1.1, ERR_OutOfRange },
+      { 'rotation', nan, ERR_InvalidValue }, { 'rotationJitter', -1, ERR_OutOfRange },
+      { 'rotationJitter', inf, ERR_InvalidValue },
+      { 'aspectJitter', -0.1, ERR_OutOfRange }, { 'aspectJitter', 0.96, ERR_OutOfRange },
       { 'opacity', -0.1, ERR_OutOfRange }, { 'opacity', 1.1, ERR_OutOfRange },
       { 'tintAmount', -0.1, ERR_OutOfRange }, { 'tintAmount', 1.1, ERR_OutOfRange },
       { 'blendMode', OP_XOR, ERR_NoSupport }, { 'blendMode', OP_ARITHMETIC, ERR_NoSupport },
@@ -527,7 +527,7 @@ end
       local red = flood(filter, colour(1, 0, 0), { 0, 0, 6, 4 })
       local green = flood(filter, colour(0, 0.6, 0.2, 0.8), { 6, 0, 3, 3 })
       local fx = filter.new('ScatterFX', {
-         cellWidth=10, cellHeight=10, size=9, density=1.5, aspectVariation=0.5, seed=Seed ?? 7,
+         cellWidth=10, cellHeight=10, size=9, density=1.5, aspectJitter=0.5, seed=Seed ?? 7,
          backgroundColour=colour(0.1, 0.1, 0.3)
       })
       fx.particles = { particle(red, 1), particle(green, 2) }
@@ -685,8 +685,8 @@ end
 
 function periodicFields():table
    return {
-      cellWidth=8, cellHeight=8, periodX=4, periodY=4, size=11, density=1.5, jitter=1, sizeVariation=0.3,
-      aspectVariation=0.4, layers=2, seed=99, backgroundColour=colour(0.1, 0.2, 0.3)
+      cellWidth=8, cellHeight=8, periodX=4, periodY=4, size=11, density=1.5, jitter=1, sizeJitter=0.3,
+      aspectJitter=0.4, layers=2, seed=99, backgroundColour=colour(0.1, 0.2, 0.3)
    }
 end
 
@@ -926,7 +926,7 @@ end
       local green = flood(filter, colour(0, 0.6, 0.2, 0.8), { 6, 0, 3, 3 })
       local white = flood(filter, colour(1, 1, 1), { 0, 0, SIZE, SIZE })
       local fx = filter.new('ScatterFX', {
-         cellWidth=10, cellHeight=10, aspectVariation=0.5, seed=3, tint=colour(0, 0.5, 1),
+         cellWidth=10, cellHeight=10, aspectJitter=0.5, seed=3, tint=colour(0, 0.5, 1),
          backgroundColour=colour(0.1, 0.1, 0.3)
       })
       fx.particles = { particle(red, 1), particle(green, 2) }
@@ -1062,7 +1062,7 @@ end
       local red = flood(filter, colour(1, 0, 0), { 0, 0, 6 * u, 4 * u })
       local green = flood(filter, colour(0, 0.8, 0.2, 0.7), { 6 * u, 0, 3 * u, 3 * u })
       local fx = filter.new('ScatterFX', {
-         cellWidth=10 * u, cellHeight=10 * u, layers=2, seed=5, tint=colour(0, 0, 1), aspectVariation=0.3
+         cellWidth=10 * u, cellHeight=10 * u, layers=2, seed=5, tint=colour(0, 0, 1), aspectJitter=0.3
       })
       fx.particles = { particle(red, 1), particle(green, 1) }
       check fx.acSetKey('Density', 'SourceGraphic 2.5 0.5 red')

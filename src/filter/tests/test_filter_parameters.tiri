@@ -4,7 +4,7 @@
 -- Parameter-map bindings through SetKey and GetKey: parsing, canonical formatting, key enumeration, validation of
 -- producers, graph order, reparenting, clearing, XML serialisation and the ScatterFX parameter domains.
 --
--- PavingFX.JointWidth is a unit parameter with a CLAMP default edge, and PavingFX.LightVariation and CellularFX.Jitter
+-- PavingFX.JointWidth is a unit parameter with a CLAMP default edge, and PavingFX.LightJitter and CellularFX.Jitter
 -- are plain values in the range [0, 1].
 
 SIZE <const> = 8
@@ -62,15 +62,15 @@ end
 
    -- Positional options, inverted endpoints and a non-default edge.
 
-   check consumer.acSetKey('lightvariation', 'ALPHA .75 +0.25 alpha stored transparent')
-   err, value = getKey(consumer, 'LightVariation')
+   check consumer.acSetKey('lightjitter', 'ALPHA .75 +0.25 alpha stored transparent')
+   err, value = getKey(consumer, 'LightJitter')
    assert(value is 'in=SourceAlpha min=0.75 max=0.25 channel=alpha edge=transparent',
       f'Positional parsing or inverted endpoints failed, got {value}')
 
    err, value = getKey(consumer, '')
-   assert(value is 'JointWidth,LightVariation', f'The effect must list its bound parameters, got {value}')
+   assert(value is 'JointWidth,LightJitter', f'The effect must list its bound parameters, got {value}')
    err, value = getKey(filter, '')
-   assert(value is f'{consumer_key}.JointWidth,{consumer_key}.LightVariation',
+   assert(value is f'{consumer_key}.JointWidth,{consumer_key}.LightJitter',
       f'The filter must list every bound parameter, got {value}')
 end
 
@@ -82,12 +82,12 @@ end
    local cases = array<table> {
       { '', 'none', ERR_NullArgs },
       { 'Other', 'SourceGraphic 0 1', ERR_NoSupport },
-      { 'LightVariation', 'noise 0% 1', ERR_InvalidValue },
-      { 'LightVariation', 'noise -0.1 1', ERR_OutOfRange },
-      { 'LightVariation', 'noise 0 1.1', ERR_OutOfRange },
-      { 'LightVariation', 'noise NaN 1', ERR_InvalidValue },
-      { 'LightVariation', 'noise 0 inf', ERR_InvalidValue },
-      { 'LightVariation', 'noise 0 1.0cm', ERR_Syntax },
+      { 'LightJitter', 'noise 0% 1', ERR_InvalidValue },
+      { 'LightJitter', 'noise -0.1 1', ERR_OutOfRange },
+      { 'LightJitter', 'noise 0 1.1', ERR_OutOfRange },
+      { 'LightJitter', 'noise NaN 1', ERR_InvalidValue },
+      { 'LightJitter', 'noise 0 inf', ERR_InvalidValue },
+      { 'LightJitter', 'noise 0 1.0cm', ERR_Syntax },
       { 'JointWidth', 'noise -1% 1', ERR_OutOfRange },
       { 'JointWidth', 'in=noise min=1 MIN=0 max=2', ERR_Syntax },
       { 'JointWidth', 'in=noise max=2', ERR_Syntax },
@@ -112,7 +112,7 @@ end
    local consumer = filter.new('PavingFX', { name='bricks' })
    local consumer_key = f'#{consumer.id}'
    check consumer.acSetKey('JointWidth', 'noise 3% 0.5%')
-   check consumer.acSetKey('LightVariation', 'SourceAlpha 0 1')
+   check consumer.acSetKey('LightJitter', 'SourceAlpha 0 1')
    local _, canonical = getKey(consumer, 'JointWidth')
 
    -- Two effects named 'bricks' make both the target and the producer ambiguous.
@@ -127,7 +127,7 @@ end
 
    check filter.acSetKey(f'{consumer_key}.jointWidth', ' NONE ')
    assert(consumer.acGetKey('JointWidth') is ERR_Search, 'NONE must clear the binding')
-   check consumer.acSetKey('LightVariation', '')
+   check consumer.acSetKey('LightJitter', '')
    err, value = getKey(filter, '')
    assert((err is ERR_Okay) and ((value ?? '') is ''), f'Clearing every binding must leave no keys, got {value}')
 end

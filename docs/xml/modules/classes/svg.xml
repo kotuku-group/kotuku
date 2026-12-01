@@ -344,10 +344,11 @@ Y defaults to X.  Sets <class name="PavingFX" field="OriginX">PavingFX.OriginX</
 Sets <class name="PavingFX" field="EdgeSoftness">PavingFX.EdgeSoftness</class>.</li>
 <li><code>bevelProfile</code> and <code>edgeProfile</code>: <code>linear</code> (the default), <code>in</code>, <code>out</code>, <code>inOut</code>, <code>cubicIn</code>, <code>cubicOut</code>,
 <code>cubicInOut</code>, <code>circleIn</code>, <code>circleOut</code> or <code>circleInOut</code>.  Sets <class name="PavingFX" field="BevelProfile">PavingFX.BevelProfile</class> and <class name="PavingFX" field="EdgeProfile">PavingFX.EdgeProfile</class>.</li>
-<li><code>angle</code>, <code>rowOffset</code>, <code>elementHeight</code>, <code>jointHeight</code>, <code>hueVariation</code>, <code>chromaVariation</code>, <code>lightVariation</code> and
-<code>heightVariation</code>: numbers that set <class name="PavingFX" field="Angle">PavingFX.Angle</class>, <class name="PavingFX" field="RowOffset">PavingFX.RowOffset</class>, <class name="PavingFX" field="ElementHeightValue">PavingFX.ElementHeightValue</class>,
-<class name="PavingFX" field="JointHeightValue">PavingFX.JointHeightValue</class>, <class name="PavingFX" field="HueVariation">PavingFX.HueVariation</class>, <class name="PavingFX" field="ChromaVariation">PavingFX.ChromaVariation</class>, <class name="PavingFX" field="LightVariation">PavingFX.LightVariation</class> and
-<class name="PavingFX" field="HeightVariation">PavingFX.HeightVariation</class>.</li>
+<li><code>angle</code>, <code>rowOffset</code>, <code>elementHeight</code>, <code>jointHeight</code>, <code>hueJitter</code>, <code>chromaJitter</code>, <code>lightJitter</code> and
+<code>heightJitter</code>: numbers that set <class name="PavingFX" field="Angle">PavingFX.Angle</class>, <class name="PavingFX" field="RowOffset">PavingFX.RowOffset</class>, <class name="PavingFX" field="ElementHeightValue">PavingFX.ElementHeightValue</class>,
+<class name="PavingFX" field="JointHeightValue">PavingFX.JointHeightValue</class>, <class name="PavingFX" field="HueJitter">PavingFX.HueJitter</class>, <class name="PavingFX" field="ChromaJitter">PavingFX.ChromaJitter</class>, <class name="PavingFX" field="LightJitter">PavingFX.LightJitter</class> and
+<class name="PavingFX" field="HeightJitter">PavingFX.HeightJitter</class>.  Existing documents can use the former <code>Variation</code> suffix for these four attributes and
+parameter targets.</li>
 <li><code>elementColor</code>, <code>jointColor</code> and <code>alternateColor</code>: SVG colours (including <code>currentColor</code>) that set
 <class name="PavingFX" field="ElementColour">PavingFX.ElementColour</class>, <class name="PavingFX" field="JointColour">PavingFX.JointColour</class> and <class name="PavingFX" field="AlternateColour">PavingFX.AlternateColour</class>.</li>
 <li><code>elementMap</code> and <code>jointMap</code>: names of earlier filter results sampled inside elements and joints in <code>colour</code> mode.
@@ -363,9 +364,9 @@ custom colour ramp instead.</li>
 <p>The shared <code>x</code>, <code>y</code>, <code>width</code>, <code>height</code>, <code>result</code> and <code>color-interpolation-filters</code> attributes apply as they do to standard primitives.  <code>xvg:outputMode=&quot;height&quot;</code> produces a floating-point scalar result for enhanced lighting and other numerical consumers, and must keep its prefix.  An invalid value is reported and the field keeps its default.  Some combinations can only be checked when the filter is drawn, and the element then draws nothing: <code>mode=&quot;colour&quot;</code> with <code>xvg:outputMode=&quot;height&quot;</code>, <code>basketWeave</code> or <code>herringbone</code> with a non-integer width-to-height ratio below 2, a <code>period</code> with an <code>angle</code> that is not a multiple of 360, <code>running</code> with a vertical <code>period</code> where <code>periodY * rowOffset</code> is not an integer, and <code>checker</code> or <code>basketWeave</code> with an odd non-zero <code>period</code>.  Other renderers do not draw the element.</p>
 <pre>&lt;filter id=&quot;bricks&quot; xmlns:xvg=&quot;http://www.kotuku.dev/xmlns/svg&quot;&gt;
   &lt;xvg:fePaving seed=&quot;7&quot; elementSize=&quot;48 24&quot; jointWidth=&quot;3&quot; bevelWidth=&quot;4&quot; elementColor=&quot;#b25a42&quot;
-      jointColor=&quot;#c8c0b4&quot; hueVariation=&quot;8&quot; lightVariation=&quot;0.06&quot; result=&quot;albedo&quot;/&gt;
+      jointColor=&quot;#c8c0b4&quot; hueJitter=&quot;8&quot; lightJitter=&quot;0.06&quot; result=&quot;albedo&quot;/&gt;
   &lt;xvg:fePaving seed=&quot;7&quot; mode=&quot;height&quot; elementSize=&quot;48 24&quot; jointWidth=&quot;3&quot; bevelWidth=&quot;4&quot; bevelProfile=&quot;circleOut&quot;
-      heightVariation=&quot;0.15&quot; xvg:outputMode=&quot;height&quot; result=&quot;height&quot;/&gt;
+      heightJitter=&quot;0.15&quot; xvg:outputMode=&quot;height&quot; result=&quot;height&quot;/&gt;
   &lt;xvg:feLighting in=&quot;height&quot; in2=&quot;albedo&quot; surfaceScale=&quot;10&quot; specularConstant=&quot;0.2&quot;&gt;
     &lt;feDistantLight azimuth=&quot;225&quot; elevation=&quot;45&quot;/&gt;
   &lt;/xvg:feLighting&gt;
@@ -395,10 +396,11 @@ filter region.  The default is <code>12.5%</code>.  Sets <class name="ScatterFX"
 defaults to X.  Sets <class name="ScatterFX" field="OriginX">ScatterFX.OriginX</class> and <class name="ScatterFX" field="OriginY">ScatterFX.OriginY</class>.</li>
 <li><code>size</code>: the nominal length of the longest side of each particle.  A percentage refers to the normalised diagonal
 of the filter region.  The default is <code>10%</code>.  Sets <class name="ScatterFX" field="Size">ScatterFX.Size</class>.</li>
-<li><code>density</code>, <code>jitter</code>, <code>sizeVariation</code>, <code>rotation</code>, <code>rotationVariation</code>, <code>aspectVariation</code>, <code>opacity</code>,
+<li><code>density</code>, <code>jitter</code>, <code>sizeJitter</code>, <code>rotation</code>, <code>rotationJitter</code>, <code>aspectJitter</code>, <code>opacity</code>,
 <code>tintAmount</code>, <code>layerScale</code> and <code>layerOpacity</code>: numbers that set <class name="ScatterFX" field="Density">ScatterFX.Density</class>, <class name="ScatterFX" field="Jitter">ScatterFX.Jitter</class>,
-<class name="ScatterFX" field="SizeVariation">ScatterFX.SizeVariation</class>, <class name="ScatterFX" field="Rotation">ScatterFX.Rotation</class>, <class name="ScatterFX" field="RotationVariation">ScatterFX.RotationVariation</class>, <class name="ScatterFX" field="AspectVariation">ScatterFX.AspectVariation</class>,
-<class name="ScatterFX" field="Opacity">ScatterFX.Opacity</class>, <class name="ScatterFX" field="TintAmount">ScatterFX.TintAmount</class>, <class name="ScatterFX" field="LayerScale">ScatterFX.LayerScale</class> and <class name="ScatterFX" field="LayerOpacity">ScatterFX.LayerOpacity</class>.</li>
+<class name="ScatterFX" field="SizeJitter">ScatterFX.SizeJitter</class>, <class name="ScatterFX" field="Rotation">ScatterFX.Rotation</class>, <class name="ScatterFX" field="RotationJitter">ScatterFX.RotationJitter</class>, <class name="ScatterFX" field="AspectJitter">ScatterFX.AspectJitter</class>,
+<class name="ScatterFX" field="Opacity">ScatterFX.Opacity</class>, <class name="ScatterFX" field="TintAmount">ScatterFX.TintAmount</class>, <class name="ScatterFX" field="LayerScale">ScatterFX.LayerScale</class> and <class name="ScatterFX" field="LayerOpacity">ScatterFX.LayerOpacity</class>.  Existing documents can
+use the former <code>Variation</code> suffix for the size, rotation and aspect jitter attributes.</li>
 <li><code>layers</code>: the number of progressively smaller layers, 1 to 8.  Sets <class name="ScatterFX" field="Layers">ScatterFX.Layers</class>.</li>
 <li><code>blendMode</code>: <code>normal</code> (or <code>over</code>, the default), <code>atop</code>, <code>multiply</code>, <code>screen</code>, <code>darken</code>, <code>lighten</code>, <code>overlay</code>,
 <code>hard-light</code>, <code>soft-light</code>, <code>color-dodge</code>, <code>color-burn</code>, <code>difference</code>, <code>exclusion</code>, <code>plus</code> or <code>minus</code>.  Sets
@@ -412,7 +414,7 @@ vertical period defaults to the horizontal one.  Sets <class name="ScatterFX" fi
 <pre>&lt;filter id=&quot;terrazzo&quot; xmlns:xvg=&quot;http://www.kotuku.dev/xmlns/svg&quot;&gt;
   &lt;feFlood flood-color=&quot;#c8563c&quot; x=&quot;0&quot; y=&quot;0&quot; width=&quot;12&quot; height=&quot;9&quot; result=&quot;chip&quot;/&gt;
   &lt;feFlood flood-color=&quot;#3c6e8c&quot; x=&quot;0&quot; y=&quot;0&quot; width=&quot;7&quot; height=&quot;7&quot; result=&quot;fleck&quot;/&gt;
-  &lt;xvg:feScatter seed=&quot;4&quot; cellSize=&quot;16&quot; size=&quot;12&quot; sizeVariation=&quot;0.4&quot; aspectVariation=&quot;0.3&quot; layers=&quot;2&quot;
+  &lt;xvg:feScatter seed=&quot;4&quot; cellSize=&quot;16&quot; size=&quot;12&quot; sizeJitter=&quot;0.4&quot; aspectJitter=&quot;0.3&quot; layers=&quot;2&quot;
       backgroundColor=&quot;#ece6da&quot;&gt;
     &lt;xvg:particle in=&quot;chip&quot; weight=&quot;2&quot;/&gt;
     &lt;xvg:particle in=&quot;fleck&quot;/&gt;

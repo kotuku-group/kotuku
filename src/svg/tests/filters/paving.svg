@@ -16,16 +16,16 @@ Each tile is a 220 x 220 filter region in its own user space. -->
     <filter id="bricks" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
       color-interpolation-filters="sRGB">
       <xvg:fePaving seed="7" layout="running" elementSize="55 27.5" period="4 8" jointWidth="3"
-        elementColor="#a84a36" jointColor="#c8bfb2" hueVariation="8" chromaVariation="0.03" lightVariation="0.08"/>
+        elementColor="#a84a36" jointColor="#c8bfb2" hueJitter="8" chromaJitter="0.03" lightJitter="0.08"/>
     </filter>
 
     <filter id="herringbone" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
       color-interpolation-filters="sRGB">
       <xvg:fePaving seed="11" layout="herringbone" elementSize="44 22" jointWidth="2.5" bevelWidth="4"
-        angle="45" origin="110 110" elementColor="#9b8a76" jointColor="#423d37" hueVariation="6"
-        chromaVariation="0.02" lightVariation="0.07" result="albedo"/>
+        angle="45" origin="110 110" elementColor="#9b8a76" jointColor="#423d37" hueJitter="6"
+        chromaJitter="0.02" lightJitter="0.07" result="albedo"/>
       <xvg:fePaving seed="11" layout="herringbone" mode="height" elementSize="44 22" jointWidth="2.5"
-        bevelWidth="4" bevelProfile="circleOut" angle="45" origin="110 110" heightVariation="0.18"
+        bevelWidth="4" bevelProfile="circleOut" angle="45" origin="110 110" heightJitter="0.18"
         xvg:outputMode="height" result="height"/>
       <xvg:feLighting in="height" in2="albedo" surfaceScale="12" diffuseConstant="1" specularConstant="0.25"
         specularExponent="14" ambient="#343434">
@@ -46,13 +46,13 @@ Each tile is a 220 x 220 filter region in its own user space. -->
         <stop offset="1" stop-color="#585149"/>
       </xvg:feCellular>
       <xvg:fePaving seed="19" layout="basketWeave" elementSize="55 27.5" period="4 4" jointWidth="2.5"
-        fillMode="local" elementMap="grain" jointMap="grout" hueVariation="5" lightVariation="0.05"/>
+        fillMode="local" elementMap="grain" jointMap="grout" hueJitter="5" lightJitter="0.05"/>
     </filter>
 
     <filter id="checker" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
       color-interpolation-filters="sRGB">
       <xvg:fePaving seed="23" layout="checker" elementSize="27.5" period="8 8" jointWidth="2" elementColor="#e6dfd3"
-        alternateColor="#2f3b44" jointColor="#8a8278" lightVariation="0.04"/>
+        alternateColor="#2f3b44" jointColor="#8a8278" lightJitter="0.04"/>
     </filter>
 
     <filter id="bevel_circle_in" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
@@ -88,7 +88,7 @@ Each tile is a 220 x 220 filter region in its own user space. -->
     <filter id="height_ramp" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
       color-interpolation-filters="sRGB">
       <xvg:fePaving seed="41" layout="running" mode="height" elementSize="44 22" period="5 10" jointWidth="3"
-        bevelWidth="6" bevelProfile="cubicInOut" heightVariation="0.25">
+        bevelWidth="6" bevelProfile="cubicInOut" heightJitter="0.25">
         <stop offset="0" stop-color="#1a2232"/>
         <stop offset="0.35" stop-color="#3c6e8c"/>
         <stop offset="0.8" stop-color="#c2d8a8"/>
@@ -121,7 +121,7 @@ Each tile is a 220 x 220 filter region in its own user space. -->
     <filter id="periodic" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
       color-interpolation-filters="sRGB">
       <xvg:fePaving seed="61" layout="running" elementSize="27.5 13.75" period="2 4" jointWidth="2"
-        elementColor="#b05c44" jointColor="#d0c8bc" hueVariation="18" lightVariation="0.1"
+        elementColor="#b05c44" jointColor="#d0c8bc" hueJitter="18" lightJitter="0.1"
         x="0" y="0" width="55" height="55"/>
       <feTile/>
     </filter>

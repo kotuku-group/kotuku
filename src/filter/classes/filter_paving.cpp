@@ -29,12 +29,12 @@ vary stone widths between half and one and a half times #ElementWidth, with cons
 <list type="bullet">
 <li>`COLOUR`: Draws elements using #ElementColour (and #AlternateColour for odd-parity cells in `CHECKER` and
 diamond inserts in `OCTAGON`) or an upstream #ElementMap, separated by joints using #JointColour or an upstream
-#JointMap.  #HueVariation, #ChromaVariation, #LightVariation and #Seed control per-element OKLCH variation.
+#JointMap.  #HueJitter, #ChromaJitter, #LightJitter and #Seed control per-element OKLCH variation.
 Edges between elements and joints are analytically anti-aliased when #JointWidth is positive.  #EdgeSoftness
 widens that transition, and #EdgeProfile shapes it.  For thin joints, coverage includes the elements on either
 side of the joint and caps the sampling footprint at the scale of the layout.</li>
 <li>`HEIGHT`: Produces a bevelled relief field rising from #JointHeightValue in joints to `#ElementHeightValue` plus
-seeded #HeightVariation on element interiors, shaped across #BevelWidth by #BevelProfile.</li>
+seeded #HeightJitter on element interiors, shaped across #BevelWidth by #BevelProfile.</li>
 <li>`MASK`: Produces element coverage in [0, 1], with analytic edge anti-aliasing when #JointWidth is positive,
 widened by #EdgeSoftness and shaped by #EdgeProfile.</li>
 <li>`ID`: Produces a discrete seeded hash in [0, 1) per element, and 0 in joints.</li>
@@ -53,8 +53,8 @@ pattern cannot be rotated (`Angle` must be a multiple of 360), a periodic `RUNNI
 `PeriodY * RowOffset` to be an integer, and periodic `CHECKER` and `BASKET_WEAVE` layouts require even non-zero periods.
 
 SVG documents can use the effect with the `xvg:fePaving` element.  Refer to the @SVG class for its attributes.
-#JointWidth, #BevelWidth, #ElementHeightValue, #JointHeightValue, #HueVariation, #ChromaVariation, #LightVariation and
-#HeightVariation can also be varied per element through parameter maps configured with @FilterEffect.SetKey() or
+#JointWidth, #BevelWidth, #ElementHeightValue, #JointHeightValue, #HueJitter, #ChromaJitter, #LightJitter and
+#HeightJitter can also be varied per element through parameter maps configured with @FilterEffect.SetKey() or
 `xvg:param` child elements.
 
 -END-
@@ -73,10 +73,10 @@ enum paving_param : uint16_t {
    PAVING_PARAM_BEVEL_WIDTH,
    PAVING_PARAM_ELEMENT_HEIGHT,
    PAVING_PARAM_JOINT_HEIGHT,
-   PAVING_PARAM_HUE_VARIATION,
-   PAVING_PARAM_CHROMA_VARIATION,
-   PAVING_PARAM_LIGHT_VARIATION,
-   PAVING_PARAM_HEIGHT_VARIATION
+   PAVING_PARAM_HUE_JITTER,
+   PAVING_PARAM_CHROMA_JITTER,
+   PAVING_PARAM_LIGHT_JITTER,
+   PAVING_PARAM_HEIGHT_JITTER
 };
 
 static constexpr std::array glPavingParams {
@@ -90,14 +90,14 @@ static constexpr std::array glPavingParams {
    filter_param_desc { "JointHeightValue", "jointHeight", PAVING_PARAM_JOINT_HEIGHT,
       filter_param_kind::DOUBLE, filter_param_cadence::POINT,
       -std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity(), FEM::CLAMP },
-   filter_param_desc { "HueVariation", "hueVariation", PAVING_PARAM_HUE_VARIATION,
-      filter_param_kind::DOUBLE, filter_param_cadence::POINT, 0.0, 180.0, FEM::CLAMP },
-   filter_param_desc { "ChromaVariation", "chromaVariation", PAVING_PARAM_CHROMA_VARIATION,
-      filter_param_kind::DOUBLE, filter_param_cadence::POINT, 0.0, 0.4, FEM::CLAMP },
-   filter_param_desc { "LightVariation", "lightVariation", PAVING_PARAM_LIGHT_VARIATION,
-      filter_param_kind::DOUBLE, filter_param_cadence::POINT, 0.0, 1.0, FEM::CLAMP },
-   filter_param_desc { "HeightVariation", "heightVariation", PAVING_PARAM_HEIGHT_VARIATION,
-      filter_param_kind::DOUBLE, filter_param_cadence::POINT, 0.0, 100.0, FEM::CLAMP }
+   filter_param_desc { "HueJitter", "hueJitter", PAVING_PARAM_HUE_JITTER,
+      filter_param_kind::DOUBLE, filter_param_cadence::POINT, 0.0, 180.0, FEM::CLAMP, "hueVariation" },
+   filter_param_desc { "ChromaJitter", "chromaJitter", PAVING_PARAM_CHROMA_JITTER,
+      filter_param_kind::DOUBLE, filter_param_cadence::POINT, 0.0, 0.4, FEM::CLAMP, "chromaVariation" },
+   filter_param_desc { "LightJitter", "lightJitter", PAVING_PARAM_LIGHT_JITTER,
+      filter_param_kind::DOUBLE, filter_param_cadence::POINT, 0.0, 1.0, FEM::CLAMP, "lightVariation" },
+   filter_param_desc { "HeightJitter", "heightJitter", PAVING_PARAM_HEIGHT_JITTER,
+      filter_param_kind::DOUBLE, filter_param_cadence::POINT, 0.0, 100.0, FEM::CLAMP, "heightVariation" }
 };
 
 constexpr FRGB DEFAULT_ELEMENT_COLOUR   = { 168.0f / 255.0f, 155.0f / 255.0f, 140.0f / 255.0f, 1.0f };
@@ -127,10 +127,10 @@ class extPavingFX : public extFilterEffect {
    double RowOffset = 0.5;
    double ElementHeightValue = 1.0;
    double JointHeightValue = 0.0;
-   double HueVariation = 0.0;
-   double ChromaVariation = 0.0;
-   double LightVariation = 0.0;
-   double HeightVariation = 0.0;
+   double HueJitter = 0.0;
+   double ChromaJitter = 0.0;
+   double LightJitter = 0.0;
+   double HeightJitter = 0.0;
    FRGB ElementColour = DEFAULT_ELEMENT_COLOUR;
    FRGB JointColour = DEFAULT_JOINT_COLOUR;
    FRGB AlternateColour = DEFAULT_ALTERNATE_COLOUR;
@@ -419,7 +419,7 @@ static ERR PAVINGFX_Draw(extPavingFX *Self, struct acDraw *Args)
       double elem_min, elem_max, joint_min, joint_max, var_min, var_max;
       param_range_bounds(Self, PAVING_PARAM_ELEMENT_HEIGHT, Self->ElementHeightValue, elem_min, elem_max);
       param_range_bounds(Self, PAVING_PARAM_JOINT_HEIGHT, Self->JointHeightValue, joint_min, joint_max);
-      param_range_bounds(Self, PAVING_PARAM_HEIGHT_VARIATION, Self->HeightVariation, var_min, var_max);
+      param_range_bounds(Self, PAVING_PARAM_HEIGHT_JITTER, Self->HeightJitter, var_min, var_max);
       constexpr double limit = std::numeric_limits<float>::max();
       if ((std::max(std::abs(joint_min), std::abs(joint_max)) > limit) or
           (std::max(std::abs(elem_min), std::abs(elem_max)) > limit - var_max)) return ERR::OutOfRange;
@@ -495,10 +495,10 @@ static ERR PAVINGFX_Draw(extPavingFX *Self, struct acDraw *Args)
       .Angle              = angle,
       .ElementHeightValue = Self->ElementHeightValue,
       .JointHeightValue   = Self->JointHeightValue,
-      .HueVariation       = Self->HueVariation,
-      .ChromaVariation    = Self->ChromaVariation,
-      .LightVariation     = Self->LightVariation,
-      .HeightVariation    = Self->HeightVariation,
+      .HueJitter          = Self->HueJitter,
+      .ChromaJitter       = Self->ChromaJitter,
+      .LightJitter        = Self->LightJitter,
+      .HeightJitter       = Self->HeightJitter,
       .BevelProfile       = Self->BevelProfile,
       .EdgeProfile        = Self->EdgeProfile,
       .Seed               = Self->Seed,
@@ -550,13 +550,13 @@ static ERR PAVINGFX_Draw(extPavingFX *Self, struct acDraw *Args)
           error != ERR::Okay) return error;
       if (auto error = prepare_param_sampler(Self, PAVING_PARAM_JOINT_HEIGHT, Self->JointHeightValue, joint_h_map);
           error != ERR::Okay) return error;
-      if (auto error = prepare_param_sampler(Self, PAVING_PARAM_HUE_VARIATION, Self->HueVariation, hue_var_map);
+      if (auto error = prepare_param_sampler(Self, PAVING_PARAM_HUE_JITTER, Self->HueJitter, hue_var_map);
           error != ERR::Okay) return error;
-      if (auto error = prepare_param_sampler(Self, PAVING_PARAM_CHROMA_VARIATION, Self->ChromaVariation,
+      if (auto error = prepare_param_sampler(Self, PAVING_PARAM_CHROMA_JITTER, Self->ChromaJitter,
           chroma_var_map); error != ERR::Okay) return error;
-      if (auto error = prepare_param_sampler(Self, PAVING_PARAM_LIGHT_VARIATION, Self->LightVariation, light_var_map);
+      if (auto error = prepare_param_sampler(Self, PAVING_PARAM_LIGHT_JITTER, Self->LightJitter, light_var_map);
           error != ERR::Okay) return error;
-      if (auto error = prepare_param_sampler(Self, PAVING_PARAM_HEIGHT_VARIATION, Self->HeightVariation,
+      if (auto error = prepare_param_sampler(Self, PAVING_PARAM_HEIGHT_JITTER, Self->HeightJitter,
           height_var_map); error != ERR::Okay) return error;
       param_range_bounds(Self, PAVING_PARAM_JOINT_WIDTH, joint_w, min_joint_w, max_joint_w, diagonal);
       Self->Dirty = true;
@@ -627,8 +627,8 @@ static ERR PAVINGFX_Draw(extPavingFX *Self, struct acDraw *Args)
 
    const auto colours = Self->Colours.get();
    const bool varied = params.colour_varied();
-   const bool hue_varied = params.HueVariation != 0.0;
-   const bool height_varied = params.HeightVariation != 0.0;
+   const bool hue_varied = params.HueJitter != 0.0;
+   const bool height_varied = params.HeightJitter != 0.0;
    const bool local_fill = Self->FillMode IS LFM::LOCAL;
    const VSM resample = Self->ResampleMethod;
    const LMD mode = Self->Mode;
@@ -678,7 +678,7 @@ static ERR PAVINGFX_Draw(extPavingFX *Self, struct acDraw *Args)
                      const double eh = elem_h_map.Bound ? elem_h_map.sample_point(sx, sy) : params.ElementHeightValue;
                      const double jh = joint_h_map.Bound ? joint_h_map.sample_point(sx, sy) : params.JointHeightValue;
                      const double hv = height_var_map.Bound ?
-                        height_var_map.sample_point(sx, sy) : params.HeightVariation;
+                        height_var_map.sample_point(sx, sy) : params.HeightJitter;
                      const double dz = (hv != 0.0) ?
                         sampler.variation(sampler.element_key(Sample), 0.0, 0.0, 0.0, hv).Height : 0.0;
                      return sampler.height_mapped(Sample, hj, bw, eh, jh, dz);
@@ -754,7 +754,7 @@ static ERR PAVINGFX_Draw(extPavingFX *Self, struct acDraw *Args)
          }
 
          auto eval_element = [&](const paving_sample &Sample, int X, int Y) -> paving_rgba {
-            double hv = params.HueVariation, cv = params.ChromaVariation, lv = params.LightVariation;
+            double hv = params.HueJitter, cv = params.ChromaJitter, lv = params.LightJitter;
             bool elem_varied = varied;
             bool elem_hue_varied = hue_varied;
             if (any_colour_var_mapped) {
@@ -1001,16 +1001,16 @@ static ERR PAVINGFX_SET_BevelWidth(extPavingFX *Self, Unit &Value)
 /*********************************************************************************************************************
 
 -FIELD-
-ChromaVariation: Maximum seeded per-element OKLCH chroma offset.
+ChromaJitter: Maximum seeded per-element OKLCH chroma offset.
 
-Each element receives a deterministic offset in `[-ChromaVariation, +ChromaVariation]`.  The value must lie in the
+Each element receives a deterministic offset in `[-ChromaJitter, +ChromaJitter]`.  The value must lie in the
 range [0, 0.4] and defaults to 0.
 
 *********************************************************************************************************************/
 
-static ERR PAVINGFX_SET_ChromaVariation(extPavingFX *Self, double Value)
+static ERR PAVINGFX_SET_ChromaJitter(extPavingFX *Self, double Value)
 {
-   return update_paving_range(Self, Self->ChromaVariation, Value, 0.0, 0.4);
+   return update_paving_range(Self, Self->ChromaJitter, Value, 0.0, 0.4);
 }
 
 /*********************************************************************************************************************
@@ -1129,7 +1129,7 @@ static ERR PAVINGFX_SET_ElementHeight(extPavingFX *Self, Unit &Value)
 -FIELD-
 ElementHeightValue: The nominal scalar height of element interiors in `HEIGHT` mode.
 
-The value must be finite and defaults to 1.0.  Each element's interior height is offset by up to #HeightVariation.
+The value must be finite and defaults to 1.0.  Each element's interior height is offset by up to #HeightJitter.
 
 *********************************************************************************************************************/
 
@@ -1206,32 +1206,32 @@ static ERR PAVINGFX_SET_FillMode(extPavingFX *Self, LFM Value)
 /*********************************************************************************************************************
 
 -FIELD-
-HeightVariation: Maximum seeded per-element height offset in `HEIGHT` mode.
+HeightJitter: Maximum seeded per-element height offset in `HEIGHT` mode.
 
-Each element's interior height is offset by a deterministic value in `[-HeightVariation, +HeightVariation]`.  The
+Each element's interior height is offset by a deterministic value in `[-HeightJitter, +HeightJitter]`.  The
 value must lie in the range [0, 100] and defaults to 0.
 
 *********************************************************************************************************************/
 
-static ERR PAVINGFX_SET_HeightVariation(extPavingFX *Self, double Value)
+static ERR PAVINGFX_SET_HeightJitter(extPavingFX *Self, double Value)
 {
-   return update_paving_range(Self, Self->HeightVariation, Value, 0.0, 100.0);
+   return update_paving_range(Self, Self->HeightJitter, Value, 0.0, 100.0);
 }
 
 /*********************************************************************************************************************
 
 -FIELD-
-HueVariation: Maximum seeded per-element OKLCH hue shift, in degrees.
+HueJitter: Maximum seeded per-element OKLCH hue shift, in degrees.
 
-Each element receives a deterministic hue offset in `[-HueVariation, +HueVariation]`.  For achromatic base colours,
-a positive HueVariation assigns a uniformly distributed seeded hue when combined with #ChromaVariation.  The value
+Each element receives a deterministic hue offset in `[-HueJitter, +HueJitter]`.  For achromatic base colours,
+a positive HueJitter assigns a uniformly distributed seeded hue when combined with #ChromaJitter.  The value
 must lie in the range [0, 180] and defaults to 0.
 
 *********************************************************************************************************************/
 
-static ERR PAVINGFX_SET_HueVariation(extPavingFX *Self, double Value)
+static ERR PAVINGFX_SET_HueJitter(extPavingFX *Self, double Value)
 {
-   return update_paving_range(Self, Self->HueVariation, Value, 0.0, 180.0);
+   return update_paving_range(Self, Self->HueJitter, Value, 0.0, 180.0);
 }
 
 /*********************************************************************************************************************
@@ -1321,16 +1321,16 @@ static ERR PAVINGFX_SET_Layout(extPavingFX *Self, LAY Value)
 /*********************************************************************************************************************
 
 -FIELD-
-LightVariation: Maximum seeded per-element OKLCH lightness offset.
+LightJitter: Maximum seeded per-element OKLCH lightness offset.
 
-Each element receives a deterministic lightness offset in `[-LightVariation, +LightVariation]`, clamped to [0, 1].
+Each element receives a deterministic lightness offset in `[-LightJitter, +LightJitter]`, clamped to [0, 1].
 The value must lie in the range [0, 1] and defaults to 0.
 
 *********************************************************************************************************************/
 
-static ERR PAVINGFX_SET_LightVariation(extPavingFX *Self, double Value)
+static ERR PAVINGFX_SET_LightJitter(extPavingFX *Self, double Value)
 {
-   return update_paving_range(Self, Self->LightVariation, Value, 0.0, 1.0);
+   return update_paving_range(Self, Self->LightJitter, Value, 0.0, 1.0);
 }
 
 /*********************************************************************************************************************
@@ -1565,10 +1565,10 @@ static ERR paving_xml(const extPavingFX &Effect, filter_xml_element &Element)
    if (Effect.RowOffset != 0.5) Element.attribute("rowOffset", Effect.RowOffset);
    if (Effect.ElementHeightValue != 1.0) Element.attribute("elementHeight", Effect.ElementHeightValue);
    if (Effect.JointHeightValue != 0.0) Element.attribute("jointHeight", Effect.JointHeightValue);
-   if (Effect.HueVariation != 0.0) Element.attribute("hueVariation", Effect.HueVariation);
-   if (Effect.ChromaVariation != 0.0) Element.attribute("chromaVariation", Effect.ChromaVariation);
-   if (Effect.LightVariation != 0.0) Element.attribute("lightVariation", Effect.LightVariation);
-   if (Effect.HeightVariation != 0.0) Element.attribute("heightVariation", Effect.HeightVariation);
+   if (Effect.HueJitter != 0.0) Element.attribute("hueJitter", Effect.HueJitter);
+   if (Effect.ChromaJitter != 0.0) Element.attribute("chromaJitter", Effect.ChromaJitter);
+   if (Effect.LightJitter != 0.0) Element.attribute("lightJitter", Effect.LightJitter);
+   if (Effect.HeightJitter != 0.0) Element.attribute("heightJitter", Effect.HeightJitter);
 
    if (not same_colour(Effect.ElementColour, DEFAULT_ELEMENT_COLOUR)) {
       write_filter_xml_colour(Element, "elementColor", Effect.ElementColour);
@@ -1613,10 +1613,10 @@ static const FieldArray clPavingFXFields[] = {
    { "RowOffset",          FDF_DOUBLE|FDF_RW, nullptr, PAVINGFX_SET_RowOffset },
    { "ElementHeightValue", FDF_DOUBLE|FDF_RW, nullptr, PAVINGFX_SET_ElementHeightValue },
    { "JointHeightValue",   FDF_DOUBLE|FDF_RW, nullptr, PAVINGFX_SET_JointHeightValue },
-   { "HueVariation",       FDF_DOUBLE|FDF_RW, nullptr, PAVINGFX_SET_HueVariation },
-   { "ChromaVariation",    FDF_DOUBLE|FDF_RW, nullptr, PAVINGFX_SET_ChromaVariation },
-   { "LightVariation",     FDF_DOUBLE|FDF_RW, nullptr, PAVINGFX_SET_LightVariation },
-   { "HeightVariation",    FDF_DOUBLE|FDF_RW, nullptr, PAVINGFX_SET_HeightVariation },
+   { "HueJitter",          FDF_DOUBLE|FDF_RW, nullptr, PAVINGFX_SET_HueJitter },
+   { "ChromaJitter",       FDF_DOUBLE|FDF_RW, nullptr, PAVINGFX_SET_ChromaJitter },
+   { "LightJitter",        FDF_DOUBLE|FDF_RW, nullptr, PAVINGFX_SET_LightJitter },
+   { "HeightJitter",       FDF_DOUBLE|FDF_RW, nullptr, PAVINGFX_SET_HeightJitter },
    { "ElementColour",      FDF_STRUCT|FDF_RW, nullptr, PAVINGFX_SET_ElementColour, "FRGB" },
    { "JointColour",        FDF_STRUCT|FDF_RW, nullptr, PAVINGFX_SET_JointColour, "FRGB" },
    { "AlternateColour",    FDF_STRUCT|FDF_RW, nullptr, PAVINGFX_SET_AlternateColour, "FRGB" },

@@ -17,7 +17,7 @@
 
 constexpr size_t SCATTER_MAX_PARTICLES = 128;       // Maximum entries in ScatterFX.Particles
 constexpr double SCATTER_MAX_DENSITY = 16.0;        // Maximum candidates per cell per layer
-constexpr double SCATTER_MAX_ASPECT = 0.95;         // Maximum AspectVariation
+constexpr double SCATTER_MAX_ASPECT = 0.95;         // Maximum AspectJitter
 constexpr int64_t SCATTER_MAX_CELLS = 1000000;      // Maximum cells enumerated in one draw, across all layers
 constexpr size_t SCATTER_MAX_INSTANCES = 250000;    // Maximum particles drawn in one draw
 constexpr int SCATTER_MAX_LAYERS = 8;               // Maximum ScatterFX.Layers
@@ -159,9 +159,9 @@ struct scatter_layer {
    double CellWidth, CellHeight;
    double Jitter;              // [0, 1]
    double SizeScale;           // Multiplies the local size; LayerScale^L
-   double SizeVariation;       // [0, 1]
-   double RotationVariation;   // Degrees, >= 0
-   double AspectVariation;     // [0, SCATTER_MAX_ASPECT]
+   double SizeJitter;          // [0, 1]
+   double RotationJitter;      // Degrees, >= 0
+   double AspectJitter;        // [0, SCATTER_MAX_ASPECT]
    double OpacityScale;        // Multiplies the local opacity; LayerOpacity^L
    int Layer = 0;
 };
@@ -198,7 +198,7 @@ struct scatter_candidate {
 // Applies size and aspect variation to a motif of the given extent.  The longest side of the result never exceeds
 // the varied size, so the circumradius is bounded by scatter_max_radius().
 
-inline void scatter_dimensions(double Size, double SizeVariation, double AspectVariation, const scatter_extent &Extent,
+inline void scatter_dimensions(double Size, double SizeJitter, double AspectJitter, const scatter_extent &Extent,
    double SizeDraw, double AspectDraw, double &Width, double &Height)
 {
    Width = Height = 0;
@@ -206,21 +206,21 @@ inline void scatter_dimensions(double Size, double SizeVariation, double AspectV
    if ((not std::isfinite(longest)) or (not (longest > 0)) or (not (Extent.Width > 0)) or
        (not (Extent.Height > 0))) return;
 
-   const double size = std::max(0.0, Size * (1.0 + (2.0 * SizeDraw - 1.0) * SizeVariation));
+   const double size = std::max(0.0, Size * (1.0 + (2.0 * SizeDraw - 1.0) * SizeJitter));
    if (not std::isfinite(size)) return;
    Width = size * (Extent.Width / longest);
    Height = size * (Extent.Height / longest);
 
-   const double a = (2.0 * AspectDraw - 1.0) * std::clamp(AspectVariation, 0.0, SCATTER_MAX_ASPECT);
+   const double a = (2.0 * AspectDraw - 1.0) * std::clamp(AspectJitter, 0.0, SCATTER_MAX_ASPECT);
    if (a >= 0) Height *= 1.0 - a;
    else Width *= 1.0 + a;
 }
 
 // The largest distance from a particle's centre to any of its corners.
 
-inline double scatter_max_radius(double MaxSize, double SizeVariation)
+inline double scatter_max_radius(double MaxSize, double SizeJitter)
 {
-   return 0.5 * std::sqrt(2.0) * std::max(0.0, MaxSize) * (1.0 + std::max(0.0, SizeVariation));
+   return 0.5 * std::sqrt(2.0) * std::max(0.0, MaxSize) * (1.0 + std::max(0.0, SizeJitter));
 }
 
 //********************************************************************************************************************
@@ -248,9 +248,9 @@ inline void scatter_cell(const scatter_layer &Layer, const scatter_weights &Weig
 
       c.Motif = Weights.select(scatter_unit(key, SCATTER_U_MOTIF));
       const scatter_extent extent = (c.Motif < Extents.size()) ? Extents[c.Motif] : scatter_extent { 0, 0 };
-      scatter_dimensions(local.Size * Layer.SizeScale, Layer.SizeVariation, Layer.AspectVariation, extent,
+      scatter_dimensions(local.Size * Layer.SizeScale, Layer.SizeJitter, Layer.AspectJitter, extent,
          scatter_unit(key, SCATTER_U_SIZE), scatter_unit(key, SCATTER_U_ASPECT), c.Width, c.Height);
-      c.Angle = local.Rotation + (2.0 * scatter_unit(key, SCATTER_U_ROTATION) - 1.0) * Layer.RotationVariation;
+      c.Angle = local.Rotation + (2.0 * scatter_unit(key, SCATTER_U_ROTATION) - 1.0) * Layer.RotationJitter;
       c.Opacity = std::clamp(local.Opacity, 0.0, 1.0) * Layer.OpacityScale;
       c.TintAmount = std::clamp(local.TintAmount, 0.0, 1.0);
       c.ZKey = scatter_z_key(key);

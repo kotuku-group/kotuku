@@ -36,7 +36,7 @@
       <description>
 <p>GetKey reports the parameter maps configured with <action>SetKey</action>.  Name a mappable parameter in the Key to retrieve its binding in canonical key-value form, for example <code>in=#4021 min=0 max=10% channel=red</code>.  The <code>in</code>, <code>min</code> and <code>max</code> settings are always present.  The <code>channel</code>, <code>transfer</code> and <code>edge</code> settings are included only when they differ from their defaults. Standard sources are reported by their full names, such as <code>SourceGraphic</code>, and references to other effects are reported by numeric object ID prefixed with <code>#</code>.  The result can be passed back to <action>SetKey</action> unchanged.</p>
 <p>Parameter names are case-insensitive and accept either the field name or the SVG attribute name of the parameter, e.g. <code>JointWidth</code> or <code>jointWidth</code>.</p>
-<p>Pass an empty Key to retrieve a comma-separated list of the parameters that currently have a binding, e.g. <code>JointWidth,HueVariation</code>.  The list uses field names and is empty if no parameters are bound.</p>
+<p>Pass an empty Key to retrieve a comma-separated list of the parameters that currently have a binding, e.g. <code>JointWidth,HueJitter</code>.  The list uses field names and is empty if no parameters are bound.</p>
       </description>
       <result>
         <error code="Okay">Operation successful.</error>

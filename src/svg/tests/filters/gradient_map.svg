@@ -87,7 +87,7 @@ Each tile is a 220 x 220 filter region in its own user space. -->
     <filter id="href_ramp" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
       color-interpolation-filters="sRGB">
       <xvg:fePaving seed="17" layout="herringbone" mode="height" elementSize="44 22" jointWidth="3" bevelWidth="6"
-        bevelProfile="circleOut" heightVariation="0.2" xvg:outputMode="height" result="tiles"/>
+        bevelProfile="circleOut" heightJitter="0.2" xvg:outputMode="height" result="tiles"/>
       <xvg:feGradientMap in="tiles" href="#terracotta_ramp"/>
     </filter>
 

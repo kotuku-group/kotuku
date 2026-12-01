@@ -3966,8 +3966,8 @@ end
    local invalid <close> = document('<xvg:fePaving layout="hex" mode="albedo" seed="1.5" elementSize="0" ' ..
       'origin="1 2 3" jointWidth="-1" bevelWidth="-2px" cornerRadius="-1px" edgeSoftness="-1" ' ..
       'bevelProfile="bounce" edgeProfile="ease" angle="x" ' ..
-      'rowOffset="nan" elementHeight="inf" jointHeight="x" hueVariation="200" chromaVariation="0.5" ' ..
-      'lightVariation="-0.1" heightVariation="101" elementColor="bogus" jointColor="none" alternateColor="bad" ' ..
+      'rowOffset="nan" elementHeight="inf" jointHeight="x" hueJitter="200" chromaJitter="0.5" ' ..
+      'lightJitter="-0.1" heightJitter="101" elementColor="bogus" jointColor="none" alternateColor="bad" ' ..
       'fillMode="stretch" resampleMethod="cubic" period="-1" elementMap="missing" jointMap="missing" ' ..
       'colormap="cmap:unknown" xvg:outputMode="vector"/>', nil, 64, KOTUKU_NS)
    assert(effectXML(invalid) is '<xvg:fePaving/>',
@@ -4017,11 +4017,11 @@ end
    <xvg:fePaving layout="herringbone" seed="-9007199254740993" elementSize="16 8" origin="3 4.5" jointWidth="2"
       bevelWidth="3" cornerRadius="1.5" edgeSoftness="1.25" bevelProfile="circleOut" edgeProfile=" cubicInOut "
       angle="30" elementColor="#c05030"
-      jointColor="#302820" alternateColor="#506070" hueVariation="15" chromaVariation="0.05" lightVariation="0.1"
+      jointColor="#302820" alternateColor="#506070" hueJitter="15" chromaJitter="0.05" lightJitter="0.1"
       fillMode="continuous" resampleMethod="neighbour" elementMap="brickTex" jointMap="mortarTex" x="0" y="0"
       width="32" height="32" result="mapped"/>
    <xvg:fePaving layout="running" mode="height" seed="11" elementSize="25% 12" rowOffset="0.25" elementHeight="1.5"
-      jointHeight="-0.25" heightVariation="0.2" bevelProfile="cubicInOut" xvg:outputMode="height" result="height"/>
+      jointHeight="-0.25" heightJitter="0.2" bevelProfile="cubicInOut" xvg:outputMode="height" result="height"/>
    <xvg:feLighting in="height" in2="mapped" surfaceScale="6" diffuseConstant="1" result="lit">
       <feDistantLight azimuth="45" elevation="40"/>
    </xvg:feLighting>
@@ -4047,9 +4047,9 @@ end
       'origin="3 4.5"', 'jointWidth="2"', 'bevelWidth="3"', 'cornerRadius="1.5"', 'edgeSoftness="1.25"',
       'bevelProfile="circleOut"', 'edgeProfile="cubicInOut"',
       'angle="30"', 'elementColor="rgb(192 80 48)"', 'jointColor="rgb(48 40 32)"', 'alternateColor="rgb(80 96 112)"',
-      'hueVariation="15"', 'chromaVariation="0.05"', 'lightVariation="0.1"', 'fillMode="continuous"',
+      'hueJitter="15"', 'chromaJitter="0.05"', 'lightJitter="0.1"', 'fillMode="continuous"',
       'resampleMethod="neighbour"', 'elementMap="', 'jointMap="', 'mode="height"', 'elementSize="25% 12"',
-      'rowOffset="0.25"', 'elementHeight="1.5"', 'jointHeight="-0.25"', 'heightVariation="0.2"',
+      'rowOffset="0.25"', 'elementHeight="1.5"', 'jointHeight="-0.25"', 'heightJitter="0.2"',
       'bevelProfile="cubicInOut"', 'xvg:outputMode="height"', 'layout="checker"', 'mode="id"',
       'elementSize="12"', 'period="4 2"', 'colormap="cmap:viridis"', 'layout="basketWeave"', 'mode="mask"',
       '<stop offset="0.5"' } do
@@ -4074,19 +4074,19 @@ end
    local filter_units = 'filterUnits="userSpaceOnUse"'
    for _, case in array<table> {
       { layout='running', attrs='layout="running" seed="14" elementSize="16 8" rowOffset="0.5" period="2 2" ' ..
-         'jointWidth="2" elementColor="#b85a40" hueVariation="24" lightVariation="0.12"', w=32, h=16 },
+         'jointWidth="2" elementColor="#b85a40" hueJitter="24" lightJitter="0.12"', w=32, h=16 },
       { layout='basketWeave', attrs='layout="basketWeave" seed="15" elementSize="16 8" period="2 2" ' ..
-         'jointWidth="2" elementColor="#6a8490" hueVariation="24" lightVariation="0.12"', w=32, h=32 },
+         'jointWidth="2" elementColor="#6a8490" hueJitter="24" lightJitter="0.12"', w=32, h=32 },
       { layout='herringbone', attrs='layout="herringbone" seed="16" elementSize="16 8" period="1 1" ' ..
-         'jointWidth="2" elementColor="#9a7d56" hueVariation="24" lightVariation="0.12"', w=32, h=32 },
+         'jointWidth="2" elementColor="#9a7d56" hueJitter="24" lightJitter="0.12"', w=32, h=32 },
       { layout='flemish', attrs='layout="flemish" seed="17" elementSize="16 8" period="2 1" ' ..
-         'jointWidth="0.2" lightVariation="0.12"', w=48, h=16 },
+         'jointWidth="0.2" lightJitter="0.12"', w=48, h=16 },
       { layout='hexagon', attrs='layout="hexagon" seed="18" elementSize="16 16" period="2 1" ' ..
-         'jointWidth="0.2" cornerRadius="2" lightVariation="0.12"', w=32, h=24 },
+         'jointWidth="0.2" cornerRadius="2" lightJitter="0.12"', w=32, h=24 },
       { layout='octagon', attrs='layout="octagon" seed="19" elementSize="16" period="2 2" ' ..
-         'jointWidth="0.2" cornerRadius="2" lightVariation="0.12"', w=32, h=32 },
+         'jointWidth="0.2" cornerRadius="2" lightJitter="0.12"', w=32, h=32 },
       { layout='ashlar', attrs='layout="ashlar" seed="20" elementSize="16 8" period="3 2" ' ..
-         'jointWidth="0.2" lightVariation="0.12"', w=48, h=16 }
+         'jointWidth="0.2" lightJitter="0.12"', w=48, h=16 }
    } do
       local tiled_svg <close> = document(
          f'<xvg:fePaving {case.attrs} x="0" y="0" width="{case.w}" height="{case.h}"/><feTile/>',
@@ -4116,7 +4116,7 @@ end
       assert(varied, f'{case.layout}: the periodic paving field must vary within one period')
    end
 
-   local field = 'layout="running" seed="9" elementSize="16 8" period="2 2" jointWidth="2" hueVariation="20"'
+   local field = 'layout="running" seed="9" elementSize="16 8" period="2 2" jointWidth="2" hueJitter="20"'
    local base_svg <close> = document(f'<xvg:fePaving {field}/>', nil, 64, KOTUKU_NS, filter_units)
    local base_bmp <close> = draw(base_svg, 64)
    for angle in values(array<int> { 360, -720 }) do
@@ -4154,9 +4154,9 @@ end
 @Test global function PavingAlbedoAndHeightDriveLighting()
    local common = 'seed="21" layout="herringbone" elementSize="24 12" jointWidth="2" bevelWidth="3" angle="45" ' ..
       'origin="32 32"'
-   local albedo = f'<xvg:fePaving {common} elementColor="#b06848" jointColor="#4a443c" hueVariation="10" ' ..
-      'lightVariation="0.08" result="albedo"/>'
-   local height = f'<xvg:fePaving {common} mode="height" bevelProfile="circleOut" heightVariation="0.2" ' ..
+   local albedo = f'<xvg:fePaving {common} elementColor="#b06848" jointColor="#4a443c" hueJitter="10" ' ..
+      'lightJitter="0.08" result="albedo"/>'
+   local height = f'<xvg:fePaving {common} mode="height" bevelProfile="circleOut" heightJitter="0.2" ' ..
       'xvg:outputMode="height" result="height"/>'
    local lighting = '<xvg:feLighting in="height" in2="albedo" surfaceScale="10" diffuseConstant="1" ' ..
       'specularConstant="0.25" specularExponent="16" ambient="#303030">' ..
@@ -4927,8 +4927,8 @@ end
    assert(effectXML(svg) is '<xvg:feScatter/>', f'A default element must write no attributes: {effectXML(svg)}')
 
    local invalid <close> = document('<xvg:feScatter background="missing" backgroundColor="bogus" tint="none" ' ..
-      'seed="1.5" cellSize="0" origin="1 2 3" size="-1" density="17" jitter="2" sizeVariation="-0.1" ' ..
-      'rotation="x" rotationVariation="-1" aspectVariation="0.96" opacity="1.5" tintAmount="nan" layers="9" ' ..
+      'seed="1.5" cellSize="0" origin="1 2 3" size="-1" density="17" jitter="2" sizeJitter="-0.1" ' ..
+      'rotation="x" rotationJitter="-1" aspectJitter="0.96" opacity="1.5" tintAmount="nan" layers="9" ' ..
       'layerScale="0.05" layerOpacity="2" blendMode="xor" period="-1" resampleMethod="cubic"/>', nil, 64, KOTUKU_NS)
    assert(effectXML(invalid) is '<xvg:feScatter/>',
       f'Invalid attributes must leave every default in place: {effectXML(invalid)}')
@@ -4988,7 +4988,7 @@ end
    <feFlood flood-color="#d04020" x="0" y="0" width="8" height="5" result="chip"/>
    <feFlood flood-color="#204060" result="ground"/>
    <xvg:feScatter background="ground" seed="-9007199254740993" cellSize="16 12" origin="3 4.5" density="1.5"
-      jitter="0.75" size="10" sizeVariation="0.3" rotation="15" rotationVariation="40" aspectVariation="0.25"
+      jitter="0.75" size="10" sizeJitter="0.3" rotation="15" rotationJitter="40" aspectJitter="0.25"
       opacity="0.9" tint="#80ff80" tintAmount="0.5" layers="2" layerScale="0.75" layerOpacity="0.6"
       blendMode="screen" resampleMethod="neighbour" x="0" y="0" width="32" height="64" result="left">
       <xvg:particle in="chip" weight="3"/>
@@ -5014,8 +5014,8 @@ end
    local original <close> = draw(svg, 64)
    local xml = effectXML(svg)
    for _, expected in array<str> { 'background="effect1"', 'seed="-9007199254740993"', 'cellSize="16 12"',
-      'origin="3 4.5"', 'density="1.5"', 'jitter="0.75"', 'size="10"', 'sizeVariation="0.3"', 'rotation="15"',
-      'rotationVariation="40"', 'aspectVariation="0.25"', 'opacity="0.9"', 'tint="rgb(128 255 128)"',
+      'origin="3 4.5"', 'density="1.5"', 'jitter="0.75"', 'size="10"', 'sizeJitter="0.3"', 'rotation="15"',
+      'rotationJitter="40"', 'aspectJitter="0.25"', 'opacity="0.9"', 'tint="rgb(128 255 128)"',
       'tintAmount="0.5"', 'layers="2"', 'layerScale="0.75"', 'layerOpacity="0.6"', 'blendMode="screen"',
       'resampleMethod="neighbour"', '<xvg:particle in="effect0" weight="3"/>',
       '<xvg:particle in="SourceGraphic" rect="8 8 12 6"/>', '<xvg:particle in="none" weight="0"/>',

@@ -2797,7 +2797,7 @@ class objPavingFX : public objFilterEffect {
    }
 
    inline ERR getJointMap(objFilterEffect * &Value) noexcept {
-      auto field = &this->Class->Dictionary[49];
+      auto field = &this->Class->Dictionary[48];
       return field->GetValue(this, &Value);
    }
 
@@ -2871,22 +2871,22 @@ class objPavingFX : public objFilterEffect {
       return ERR::Okay;
    }
 
-   inline ERR getHueVariation(double &Value) noexcept {
+   inline ERR getHueJitter(double &Value) noexcept {
       Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 224));
       return ERR::Okay;
    }
 
-   inline ERR getChromaVariation(double &Value) noexcept {
+   inline ERR getChromaJitter(double &Value) noexcept {
       Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 232));
       return ERR::Okay;
    }
 
-   inline ERR getLightVariation(double &Value) noexcept {
+   inline ERR getLightJitter(double &Value) noexcept {
       Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 240));
       return ERR::Okay;
    }
 
-   inline ERR getHeightVariation(double &Value) noexcept {
+   inline ERR getHeightJitter(double &Value) noexcept {
       Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 248));
       return ERR::Okay;
    }
@@ -2930,12 +2930,12 @@ class objPavingFX : public objFilterEffect {
    }
 
    inline ERR setLayout(const LAY Value) noexcept {
-      auto field = &this->Class->Dictionary[39];
+      auto field = &this->Class->Dictionary[40];
       return field->WriteValue(this, field, FD_INT, &Value);
    }
 
    inline ERR setMode(const LMD Value) noexcept {
-      auto field = &this->Class->Dictionary[38];
+      auto field = &this->Class->Dictionary[39];
       return field->WriteValue(this, field, FD_INT, &Value);
    }
 
@@ -2945,7 +2945,7 @@ class objPavingFX : public objFilterEffect {
    }
 
    inline ERR setBevelProfile(const GEZ Value) noexcept {
-      auto field = &this->Class->Dictionary[29];
+      auto field = &this->Class->Dictionary[30];
       return field->WriteValue(this, field, FD_INT, &Value);
    }
 
@@ -2970,7 +2970,7 @@ class objPavingFX : public objFilterEffect {
    }
 
    inline ERR setJointMap(objFilterEffect * Value) noexcept {
-      auto field = &this->Class->Dictionary[49];
+      auto field = &this->Class->Dictionary[48];
       return field->WriteValue(this, field, 0x08100309, Value);
    }
 
@@ -2990,12 +2990,12 @@ class objPavingFX : public objFilterEffect {
    }
 
    inline ERR setElementHeight(const Unit Value) noexcept {
-      auto field = &this->Class->Dictionary[30];
+      auto field = &this->Class->Dictionary[31];
       return field->WriteValue(this, field, FD_UNIT, &Value);
    }
 
    inline ERR setOriginX(const Unit Value) noexcept {
-      auto field = &this->Class->Dictionary[40];
+      auto field = &this->Class->Dictionary[41];
       return field->WriteValue(this, field, FD_UNIT, &Value);
    }
 
@@ -3010,12 +3010,12 @@ class objPavingFX : public objFilterEffect {
    }
 
    inline ERR setBevelWidth(const Unit Value) noexcept {
-      auto field = &this->Class->Dictionary[28];
+      auto field = &this->Class->Dictionary[29];
       return field->WriteValue(this, field, FD_UNIT, &Value);
    }
 
    inline ERR setCornerRadius(const Unit Value) noexcept {
-      auto field = &this->Class->Dictionary[31];
+      auto field = &this->Class->Dictionary[32];
       return field->WriteValue(this, field, FD_UNIT, &Value);
    }
 
@@ -3025,12 +3025,12 @@ class objPavingFX : public objFilterEffect {
    }
 
    inline ERR setAngle(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[26];
+      auto field = &this->Class->Dictionary[27];
       return field->WriteValue(this, field, FD_DOUBLE, &Value);
    }
 
    inline ERR setRowOffset(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[25];
+      auto field = &this->Class->Dictionary[26];
       return field->WriteValue(this, field, FD_DOUBLE, &Value);
    }
 
@@ -3044,28 +3044,28 @@ class objPavingFX : public objFilterEffect {
       return field->WriteValue(this, field, FD_DOUBLE, &Value);
    }
 
-   inline ERR setHueVariation(const double Value) noexcept {
+   inline ERR setHueJitter(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[25];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setChromaJitter(const double Value) noexcept {
       auto field = &this->Class->Dictionary[24];
       return field->WriteValue(this, field, FD_DOUBLE, &Value);
    }
 
-   inline ERR setChromaVariation(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[41];
+   inline ERR setLightJitter(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[49];
       return field->WriteValue(this, field, FD_DOUBLE, &Value);
    }
 
-   inline ERR setLightVariation(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[48];
-      return field->WriteValue(this, field, FD_DOUBLE, &Value);
-   }
-
-   inline ERR setHeightVariation(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[32];
+   inline ERR setHeightJitter(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[38];
       return field->WriteValue(this, field, FD_DOUBLE, &Value);
    }
 
    inline ERR setPeriodX(const int Value) noexcept {
-      auto field = &this->Class->Dictionary[27];
+      auto field = &this->Class->Dictionary[28];
       return field->WriteValue(this, field, FD_INT, &Value);
    }
 
@@ -3248,7 +3248,7 @@ class objScatterFX : public objFilterEffect {
    }
 
    inline ERR getParticles(std::span<struct ScatterParticle> &Value) noexcept {
-      auto field = &this->Class->Dictionary[33];
+      auto field = &this->Class->Dictionary[34];
       return field->GetValue(this, &Value);
    }
 
@@ -3258,7 +3258,7 @@ class objScatterFX : public objFilterEffect {
    }
 
    inline ERR getBackgroundType(VSF &Value) noexcept {
-      auto field = &this->Class->Dictionary[37];
+      auto field = &this->Class->Dictionary[38];
       return field->GetValue(this, &Value);
    }
 
@@ -3302,7 +3302,7 @@ class objScatterFX : public objFilterEffect {
       return ERR::Okay;
    }
 
-   inline ERR getSizeVariation(double &Value) noexcept {
+   inline ERR getSizeJitter(double &Value) noexcept {
       Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 104));
       return ERR::Okay;
    }
@@ -3312,12 +3312,12 @@ class objScatterFX : public objFilterEffect {
       return ERR::Okay;
    }
 
-   inline ERR getRotationVariation(double &Value) noexcept {
+   inline ERR getRotationJitter(double &Value) noexcept {
       Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 120));
       return ERR::Okay;
    }
 
-   inline ERR getAspectVariation(double &Value) noexcept {
+   inline ERR getAspectJitter(double &Value) noexcept {
       Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 128));
       return ERR::Okay;
    }
@@ -3366,17 +3366,17 @@ class objScatterFX : public objFilterEffect {
    // Customised field setting
 
    inline ERR setBackgroundColour(const struct FRGB & Value) noexcept {
-      auto field = &this->Class->Dictionary[35];
+      auto field = &this->Class->Dictionary[36];
       return field->WriteValue(this, field, FD_STRUCT, &Value);
    }
 
    inline ERR setTint(const struct FRGB & Value) noexcept {
-      auto field = &this->Class->Dictionary[41];
+      auto field = &this->Class->Dictionary[42];
       return field->WriteValue(this, field, FD_STRUCT, &Value);
    }
 
    inline ERR setBlendMode(const OP Value) noexcept {
-      auto field = &this->Class->Dictionary[38];
+      auto field = &this->Class->Dictionary[39];
       return field->WriteValue(this, field, FD_INT, &Value);
    }
 
@@ -3386,7 +3386,7 @@ class objScatterFX : public objFilterEffect {
    }
 
    inline ERR setParticles(std::span<const struct ScatterParticle> Value) noexcept {
-      auto field = &this->Class->Dictionary[33];
+      auto field = &this->Class->Dictionary[34];
       return field->WriteValue(this, field, 0x00101318, &Value);
    }
 
@@ -3396,22 +3396,22 @@ class objScatterFX : public objFilterEffect {
    }
 
    inline ERR setBackgroundType(const VSF Value) noexcept {
-      auto field = &this->Class->Dictionary[37];
+      auto field = &this->Class->Dictionary[38];
       return field->WriteValue(this, field, FD_INT, &Value);
    }
 
    inline ERR setSeed(const int64_t Value) noexcept {
-      auto field = &this->Class->Dictionary[39];
+      auto field = &this->Class->Dictionary[40];
       return field->WriteValue(this, field, FD_INT64, &Value);
    }
 
    inline ERR setCellWidth(const Unit Value) noexcept {
-      auto field = &this->Class->Dictionary[42];
+      auto field = &this->Class->Dictionary[43];
       return field->WriteValue(this, field, FD_UNIT, &Value);
    }
 
    inline ERR setCellHeight(const Unit Value) noexcept {
-      auto field = &this->Class->Dictionary[25];
+      auto field = &this->Class->Dictionary[24];
       return field->WriteValue(this, field, FD_UNIT, &Value);
    }
 
@@ -3426,7 +3426,7 @@ class objScatterFX : public objFilterEffect {
    }
 
    inline ERR setSize(const Unit Value) noexcept {
-      auto field = &this->Class->Dictionary[24];
+      auto field = &this->Class->Dictionary[23];
       return field->WriteValue(this, field, FD_UNIT, &Value);
    }
 
@@ -3436,32 +3436,32 @@ class objScatterFX : public objFilterEffect {
    }
 
    inline ERR setJitter(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[40];
+      auto field = &this->Class->Dictionary[41];
       return field->WriteValue(this, field, FD_DOUBLE, &Value);
    }
 
-   inline ERR setSizeVariation(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[43];
+   inline ERR setSizeJitter(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[33];
       return field->WriteValue(this, field, FD_DOUBLE, &Value);
    }
 
    inline ERR setRotation(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[31];
-      return field->WriteValue(this, field, FD_DOUBLE, &Value);
-   }
-
-   inline ERR setRotationVariation(const double Value) noexcept {
       auto field = &this->Class->Dictionary[30];
       return field->WriteValue(this, field, FD_DOUBLE, &Value);
    }
 
-   inline ERR setAspectVariation(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[23];
+   inline ERR setRotationJitter(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[31];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setAspectJitter(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[25];
       return field->WriteValue(this, field, FD_DOUBLE, &Value);
    }
 
    inline ERR setOpacity(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[34];
+      auto field = &this->Class->Dictionary[35];
       return field->WriteValue(this, field, FD_DOUBLE, &Value);
    }
 
@@ -3491,7 +3491,7 @@ class objScatterFX : public objFilterEffect {
    }
 
    inline ERR setPeriodY(const int Value) noexcept {
-      auto field = &this->Class->Dictionary[36];
+      auto field = &this->Class->Dictionary[37];
       return field->WriteValue(this, field, FD_INT, &Value);
    }
 

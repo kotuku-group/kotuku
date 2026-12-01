@@ -537,10 +537,11 @@ Y defaults to X.  Sets @PavingFX.OriginX and @PavingFX.OriginY.</li>
 Sets @PavingFX.EdgeSoftness.</li>
 <li>`bevelProfile` and `edgeProfile`: `linear` (the default), `in`, `out`, `inOut`, `cubicIn`, `cubicOut`,
 `cubicInOut`, `circleIn`, `circleOut` or `circleInOut`.  Sets @PavingFX.BevelProfile and @PavingFX.EdgeProfile.</li>
-<li>`angle`, `rowOffset`, `elementHeight`, `jointHeight`, `hueVariation`, `chromaVariation`, `lightVariation` and
-`heightVariation`: numbers that set @PavingFX.Angle, @PavingFX.RowOffset, @PavingFX.ElementHeightValue,
-@PavingFX.JointHeightValue, @PavingFX.HueVariation, @PavingFX.ChromaVariation, @PavingFX.LightVariation and
-@PavingFX.HeightVariation.</li>
+<li>`angle`, `rowOffset`, `elementHeight`, `jointHeight`, `hueJitter`, `chromaJitter`, `lightJitter` and
+`heightJitter`: numbers that set @PavingFX.Angle, @PavingFX.RowOffset, @PavingFX.ElementHeightValue,
+@PavingFX.JointHeightValue, @PavingFX.HueJitter, @PavingFX.ChromaJitter, @PavingFX.LightJitter and
+@PavingFX.HeightJitter.  Existing documents can use the former `Variation` suffix for these four attributes and
+parameter targets.</li>
 <li>`elementColor`, `jointColor` and `alternateColor`: SVG colours (including `currentColor`) that set
 @PavingFX.ElementColour, @PavingFX.JointColour and @PavingFX.AlternateColour.</li>
 <li>`elementMap` and `jointMap`: names of earlier filter results sampled inside elements and joints in `colour` mode.
@@ -565,9 +566,9 @@ an integer, and `checker` or `basketWeave` with an odd non-zero `period`.  Other
 <pre>
 &lt;filter id="bricks" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"&gt;
   &lt;xvg:fePaving seed="7" elementSize="48 24" jointWidth="3" bevelWidth="4" elementColor="#b25a42"
-      jointColor="#c8c0b4" hueVariation="8" lightVariation="0.06" result="albedo"/&gt;
+      jointColor="#c8c0b4" hueJitter="8" lightJitter="0.06" result="albedo"/&gt;
   &lt;xvg:fePaving seed="7" mode="height" elementSize="48 24" jointWidth="3" bevelWidth="4" bevelProfile="circleOut"
-      heightVariation="0.15" xvg:outputMode="height" result="height"/&gt;
+      heightJitter="0.15" xvg:outputMode="height" result="height"/&gt;
   &lt;xvg:feLighting in="height" in2="albedo" surfaceScale="10" specularConstant="0.2"&gt;
     &lt;feDistantLight azimuth="225" elevation="45"/&gt;
   &lt;/xvg:feLighting&gt;
@@ -604,10 +605,11 @@ filter region.  The default is `12.5%`.  Sets @ScatterFX.CellWidth and @ScatterF
 defaults to X.  Sets @ScatterFX.OriginX and @ScatterFX.OriginY.</li>
 <li>`size`: the nominal length of the longest side of each particle.  A percentage refers to the normalised diagonal
 of the filter region.  The default is `10%`.  Sets @ScatterFX.Size.</li>
-<li>`density`, `jitter`, `sizeVariation`, `rotation`, `rotationVariation`, `aspectVariation`, `opacity`,
+<li>`density`, `jitter`, `sizeJitter`, `rotation`, `rotationJitter`, `aspectJitter`, `opacity`,
 `tintAmount`, `layerScale` and `layerOpacity`: numbers that set @ScatterFX.Density, @ScatterFX.Jitter,
-@ScatterFX.SizeVariation, @ScatterFX.Rotation, @ScatterFX.RotationVariation, @ScatterFX.AspectVariation,
-@ScatterFX.Opacity, @ScatterFX.TintAmount, @ScatterFX.LayerScale and @ScatterFX.LayerOpacity.</li>
+@ScatterFX.SizeJitter, @ScatterFX.Rotation, @ScatterFX.RotationJitter, @ScatterFX.AspectJitter,
+@ScatterFX.Opacity, @ScatterFX.TintAmount, @ScatterFX.LayerScale and @ScatterFX.LayerOpacity.  Existing documents can
+use the former `Variation` suffix for the size, rotation and aspect jitter attributes.</li>
 <li>`layers`: the number of progressively smaller layers, 1 to 8.  Sets @ScatterFX.Layers.</li>
 <li>`blendMode`: `normal` (or `over`, the default), `atop`, `multiply`, `screen`, `darken`, `lighten`, `overlay`,
 `hard-light`, `soft-light`, `color-dodge`, `color-burn`, `difference`, `exclusion`, `plus` or `minus`.  Sets
@@ -628,7 +630,7 @@ draw the element.
 &lt;filter id="terrazzo" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"&gt;
   &lt;feFlood flood-color="#c8563c" x="0" y="0" width="12" height="9" result="chip"/&gt;
   &lt;feFlood flood-color="#3c6e8c" x="0" y="0" width="7" height="7" result="fleck"/&gt;
-  &lt;xvg:feScatter seed="4" cellSize="16" size="12" sizeVariation="0.4" aspectVariation="0.3" layers="2"
+  &lt;xvg:feScatter seed="4" cellSize="16" size="12" sizeJitter="0.4" aspectJitter="0.3" layers="2"
       backgroundColor="#ece6da"&gt;
     &lt;xvg:particle in="chip" weight="2"/&gt;
     &lt;xvg:particle in="fleck"/&gt;
