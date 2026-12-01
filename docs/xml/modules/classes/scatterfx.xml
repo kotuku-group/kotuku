@@ -18,6 +18,7 @@
 <p>Particles are placed on a lattice of cells of <fl>CellWidth</fl> by <fl>CellHeight</fl>, anchored at <fl>OriginX</fl> and <fl>OriginY</fl>.  Each cell receives <fl>Density</fl> particles on average, each displaced at random within its cell by up to <fl>Jitter</fl>.  The longest side of each particle is <fl>Size</fl>, varied by <fl>SizeJitter</fl>, and the motif's aspect ratio is preserved unless <fl>AspectJitter</fl> is set.  <fl>Rotation</fl> and <fl>RotationJitter</fl> turn each particle about its centre, and <fl>FlipX</fl> and <fl>FlipY</fl> mirror a random share of the particles so that asymmetric motifs appear in both orientations.  <fl>Opacity</fl>, <fl>Tint</fl> and <fl>TintAmount</fl> control each particle's appearance, and <fl>HueJitter</fl>, <fl>ChromaJitter</fl> and <fl>LightJitter</fl> vary each particle's colour in the OKLCH colour space, so that a single motif can yield natural variation in foliage, minerals and confetti.  Overlapping particles are stacked in a random order that is fixed by <fl>Seed</fl>.</p>
 <p><fl>Density</fl>, <fl>Size</fl>, <fl>Rotation</fl>, <fl>Opacity</fl>, <fl>TintAmount</fl>, <fl>HueJitter</fl>, <fl>ChromaJitter</fl> and <fl>LightJitter</fl> can also vary across the area through parameter maps configured with <class name="FilterEffect" method="SetKey">FilterEffect.SetKey()</class>, for example <code>fx.acSetKey('Density', 'noise 0 3')</code>.  Each map is sampled once at a particle's centre, before the particle's random variation is applied, so a particle is never cut by a change in the map.  Raising the mapped density adds particles without moving existing ones.  Percentages in a mapped size refer to the normalised diagonal of the filter region, as for <fl>Size</fl>.</p>
 <p>Particles are drawn over <fl>BkgdFilter</fl>, which can be an earlier effect or a standard source, or over the solid <fl>BkgdColour</fl>, which is transparent by default.</p>
+<p>Set <fl>OutputMode</fl> to <code>HEIGHT</code> to produce a floating-point height map instead of a colour image, so that scattered aggregate, pebbles and flakes can be lit directly by <class name="LightingFX">LightingFX</class>.  Each particle contributes the alpha of its motif as its height, and overlapping particles stack.  See <fl>OutputMode</fl>.</p>
 <p>All placement decisions are a function of <fl>Seed</fl> and the cell coordinates alone, so clipped, partial and full redraws produce identical pixels.</p>
 <p>Lengths are in primitive units.  Percentages in <fl>CellWidth</fl> and <fl>OriginX</fl> refer to the width of the filter region, and percentages in <fl>CellHeight</fl> and <fl>OriginY</fl> refer to its height.  Percentages in <fl>Size</fl> refer to the normalised diagonal of the filter region (<code>sqrt((width^2 + height^2) / 2)</code>).  The particle sources do not contribute to the default primitive subregion, which is the filter region unless X, Y, Width and Height are set.</p>
 <p>In SVG, the effect is declared with the <code>xvg:feScatter</code> element, its motifs with <code>xvg:particle</code> children and its parameter maps with <code>xvg:param</code> children.  See <fl>XMLDef</fl> and the <class name="SVG">SVG</class> class for the attributes.</p>
@@ -40,7 +41,7 @@
         <param type="INT" name="Height">The height of the region to be drawn.</param>
       </input>
       <description>
-<p>Draw fails with <code>ERR::FieldNotSet</code> if <fl>Particles</fl> is empty, with <code>ERR::InvalidValue</code> if <fl>PeriodX</fl> or <fl>PeriodY</fl> is not a whole number of cells in every layer, and with <code>ERR::OutOfRange</code> if the lattice coordinates of the drawn area exceed 2^52, if more than one million cells would be enumerated across all layers, or if more than 250,000 particles would be drawn.</p>
+<p>Draw fails with <code>ERR::FieldNotSet</code> if <fl>Particles</fl> is empty, with <code>ERR::InvalidValue</code> if <fl>PeriodX</fl> or <fl>PeriodY</fl> is not a whole number of cells in every layer, and with <code>ERR::OutOfRange</code> if the lattice coordinates of the drawn area exceed 2^52, if more than one million cells would be enumerated across all layers, or if more than 250,000 particles would be drawn.  In <code>HEIGHT</code> <fl>OutputMode</fl>, a <fl>BlendMode</fl> other than <code>OVER</code>, <code>PLUS</code> or <code>LIGHTEN</code> fails with <code>ERR::NoSupport</code>.</p>
       </description>
     </action>
 
@@ -263,6 +264,25 @@
     </field>
 
     <field>
+      <name>OutputMode</name>
+      <comment>Selects a colour image or a floating-point height map.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="FOM">FOM</type>
+      <description>
+<p><code>IMAGE</code>, the default, draws coloured particles to an RGBA8 image.  <code>HEIGHT</code> writes a floating-point <code>SCALAR_F32</code> height map for numerical consumers such as <class name="LightingFX">LightingFX</class>, <class name="CompositeFX">CompositeFX</class> and <class name="MathFX">MathFX</class>.  A <code>HEIGHT</code> effect cannot be the final step in a filter.  Other values fail with <code>ERR::OutOfRange</code>.</p>
+<p>In <code>HEIGHT</code> mode, the height of a particle at each pixel is the alpha of its motif, multiplied by <fl>Opacity</fl> (including its parameter map), <code>LayerOpacity^L</code> and the anti-aliased coverage of the particle's edges.  A motif with a soft alpha profile, such as a radial gradient, therefore produces a domed particle, while an opaque motif produces a flat-topped one.  Colour, <fl>Tint</fl>, <fl>TintAmount</fl> and the OKLCH colour jitters are ignored.  <fl>BlendMode</fl> selects how particles combine:</p>
+<types type="Operator">
+<type name="OVER, PLUS">Particle heights are added to the height beneath them, so that overlapping particles stack and the edges of upper particles remain visible.  This is the default.</type>
+<type name="LIGHTEN">Each pixel keeps the greater of its current height and the particle's height, so that overlapping particles merge rather than stack.</type>
+</types>
+<p>Other blend modes fail with <code>ERR::NoSupport</code> when drawn.  Heights are not clamped, so stacked particles can exceed 1.</p>
+<p>The background supplies the base height.  With <fl>BkgdType</fl> set to <code>NONE</code>, the base is the alpha of <fl>BkgdColour</fl>, which is 0 by default.  Otherwise <fl>BkgdFilter</fl> or the standard source is read as a native scalar height, such as the <code>HEIGHT</code> output of <class name="TurbulenceFX">TurbulenceFX</class>, or as the alpha of an image.  Pixels outside of the primitive subregion are 0.</p>
+<p>The input requirement of <fl>BkgdFilter</fl> follows the output mode: a native scalar producer can be bound only while <code>OutputMode</code> is <code>HEIGHT</code>.  Set the output mode first, and note that returning to <code>IMAGE</code> with a scalar background still bound makes the filter fail to draw.  In SVG, the mode is set with <code>xvg:outputMode=&quot;height&quot;</code>.</p>
+<types lookup="FOM"/>
+      </description>
+    </field>
+
+    <field>
       <name>Particles</name>
       <comment>The motifs to scatter, with their selection weights.</comment>
       <access read="G" write="S">Get/Set</access>
@@ -392,6 +412,13 @@
 
   </fields>
   <types>
+    <constants lookup="FOM" comment="Output modes for numerical filter effects.">
+      <const name="HEIGHT">Produce a single-component SCALAR_F32 floating-point surface for numerical filter inputs.</const>
+      <const name="IMAGE">Produce the usual RGBA8 colour image.</const>
+      <const name="NATIVE">BlurFX preserves its input format, including scalar and vector floats.</const>
+      <const name="VECTOR">Produce a two-component VECTOR_F32 floating-point surface.</const>
+    </constants>
+
     <constants lookup="OP" comment="Operators for CompositionFX.">
       <const name="ARITHMETIC">The SVG 'arithmetic' blending algorithm.</const>
       <const name="ATOP">The Porter-Duff 'atop' operator; the mix alpha channel has priority and the input channel does not occlude.</const>

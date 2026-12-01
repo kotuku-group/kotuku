@@ -124,6 +124,7 @@ struct filter_operation {
    filter_input_kind Secondary = filter_input_kind::IMAGE; // Contract kind of the Mix binding of DUAL effects
    bool PrimaryOptional = false;   // Allow SourceType == VSF::NONE on Input
    bool SecondaryOptional = false; // Allow MixType == VSF::NONE on Mix
+   float NumericClipValue = INVALID_FILTER_SAMPLE; // Fill value for unrendered or clipped numerical pixels
 };
 
 //********************************************************************************************************************

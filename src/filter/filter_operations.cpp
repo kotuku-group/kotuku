@@ -153,7 +153,12 @@ static filter_operation describe_filter_operation(const extFilterEffect *Effect)
          return { SINGLE };
 
       case CLASSID::SCATTERFX:
-         return { .Inputs = SCATTER, .Format = filter_surface_format::RGBA8 };
+         return {
+            .Inputs = SCATTER,
+            .Format = ((const extScatterFX *)Effect)->OutputMode IS FOM::HEIGHT ?
+                      filter_surface_format::SCALAR_F32 : filter_surface_format::RGBA8,
+            .NumericClipValue = 0.0f
+         };
 
       case CLASSID::SOURCEFX:
          return {

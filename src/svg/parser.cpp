@@ -3185,6 +3185,23 @@ ERR svgState::parse_fe_scatter(objVectorFilter *Filter, XTag &Tag) noexcept
       }
    };
 
+   // The output mode is applied first, because it decides whether the background can be a native height.
+
+   auto output_mode = [&](const std::string &Name) {
+      return (Name IS "outputMode") or (kotuku_attrib(Self, Tag, Name) IS "outputMode");
+   };
+
+   for (int a=1; a < std::ssize(Tag.Attribs); a++) {
+      if (not output_mode(Tag.Attribs[a].Name)) continue;
+      const auto text = kt::font_traits::trim(std::string_view(Tag.Attribs[a].Value));
+      if (iequals("height", text)) fx->setOutputMode(FOM::HEIGHT);
+      else if (iequals("image", text)) fx->setOutputMode(FOM::IMAGE);
+      else {
+         log.warning("Invalid %s '%s' on %s.", Tag.Attribs[a].Name.c_str(), Tag.Attribs[a].Value.c_str(),
+            Tag.name());
+      }
+   }
+
    std::string result_name;
    for (int a=1; a < std::ssize(Tag.Attribs); a++) {
       auto &val = Tag.Attribs[a].Value;

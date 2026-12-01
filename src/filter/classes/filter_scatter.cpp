@@ -32,6 +32,10 @@ the normalised diagonal of the filter region, as for #Size.
 Particles are drawn over #BkgdFilter, which can be an earlier effect or a standard source, or over the solid
 #BkgdColour, which is transparent by default.
 
+Set #OutputMode to `HEIGHT` to produce a floating-point height map instead of a colour image, so that scattered
+aggregate, pebbles and flakes can be lit directly by @LightingFX.  Each particle contributes the alpha of its motif as
+its height, and overlapping particles stack.  See #OutputMode.
+
 All placement decisions are a function of #Seed and the cell coordinates alone, so clipped, partial and full
 redraws produce identical pixels.
 
@@ -48,6 +52,17 @@ Rendering cost grows with the number of particles and the area each one covers. 
 processed.
 
 -END-
+
+TODO: Optional overlap prevention through a minimum particle distance (for example a `Spacing` field, as a fraction of
+each particle's radius).  Candidates are generated per cell with no knowledge of their neighbours, so overlap can
+currently only be avoided with `Density <= 1` and `sqrt(2) * Size * (1 + SizeJitter) <= (1 - Jitter) * cell`.  A
+clip-invariant implementation would generate every candidate in the surrounding cells (enough to cover the largest
+possible particle reach) and reject a candidate whose footprint comes within the minimum distance of a neighbour with
+a higher priority, using the existing per-candidate hash (such as the stacking key) as the priority, in the manner of
+hash-ordered Poisson disc sampling.  Points to resolve: rejection removes particles, so the effective density falls
+below `Density` and changes where parameter maps vary the density or size; whether the test spans all `Layers` or only
+particles of the same layer; periodic wrapping of neighbour cells; distance measured between bounding circles or
+oriented rectangles; and the extra cost of generating neighbour candidates.
 
 *********************************************************************************************************************/
 
@@ -122,6 +137,7 @@ class extScatterFX : public extFilterEffect {
    int Layers = 1;
    int PeriodX = 0;
    int PeriodY = 0;
+   FOM OutputMode = FOM::IMAGE;
 
    std::vector<ScatterParticle> Particles;
    std::vector<objFilterEffect *> Producers; // Resolved EffectID of each REFERENCE entry, otherwise null
@@ -385,6 +401,56 @@ static ERR scatter_build_mips(extScatterFX *Self, scatter_motif &Motif)
 }
 
 //********************************************************************************************************************
+// Samples a particle at a pixel centre as premultiplied working-space RGBA and computes its edge coverage there.
+// Returns false if the pixel centre lies outside of the particle.
+
+static inline bool scatter_sample_particle(const scatter_band &Band, const scatter_instance &Instance,
+   const scatter_motif &Motif, double PX, double PY, float *Output, float &Coverage)
+{
+   const auto &uv = Instance.ToUV;
+   const auto &st = Instance.ToSample;
+   const double u = (uv.sx * PX) + (uv.shx * PY) + uv.tx;
+   const double v = (uv.shy * PX) + (uv.sy * PY) + uv.ty;
+
+   double coverage;
+   if (Band.Nearest) {
+      if ((u < 0) or (u >= 1) or (v < 0) or (v >= 1)) return false;
+      coverage = 1.0;
+   }
+   else {
+      coverage = scatter_edge_coverage(u, Instance.FootprintU);
+      if (coverage <= 0) return false;
+      coverage *= scatter_edge_coverage(v, Instance.FootprintV);
+      if (coverage <= 0) return false;
+   }
+
+   if (Instance.Mip) {
+      const double sample_u = Instance.FlipX ? 1.0 - u : u;
+      const double sample_v = Instance.FlipY ? 1.0 - v : v;
+      if (Instance.MipLower IS 0) {
+         const double sx = (st.sx * PX) + (st.shx * PY) + st.tx;
+         const double sy = (st.shy * PX) + (st.sy * PY) + st.ty;
+         Motif.read(Output, sx, sy, false);
+      }
+      else scatter_mip_sample(Motif.Mips[Instance.MipLower], sample_u, sample_v, Output);
+
+      if (Instance.MipMix > 0) {
+         float upper[4];
+         scatter_mip_sample(Motif.Mips[Instance.MipUpper], sample_u, sample_v, upper);
+         for (int c = 0; c < 4; c++) Output[c] += (upper[c] - Output[c]) * Instance.MipMix;
+      }
+   }
+   else {
+      const double sx = (st.sx * PX) + (st.shx * PY) + st.tx;
+      const double sy = (st.shy * PX) + (st.sy * PY) + st.ty;
+      Motif.read(Output, sx, sy, Band.Nearest);
+   }
+
+   Coverage = float(coverage);
+   return true;
+}
+
+//********************************************************************************************************************
 // Composites one particle onto the rows of a band.
 
 template<scatter_mode MODE>
@@ -392,53 +458,15 @@ static void scatter_draw_particle(const scatter_band &Band, const scatter_instan
    const scatter_motif &Motif)
 {
    const int y0 = std::max(Band.Top, Instance.Top), y1 = std::min(Band.Bottom, Instance.Bottom);
-   const auto &uv = Instance.ToUV;
-   const auto &st = Instance.ToSample;
 
    for (int y = y0; y < y1; y++) {
       const double py = filter_pixel_centre(y);
       auto dest = Band.Buffer + (std::ptrdiff_t(y - Band.Top) * Band.Width + Instance.Left) * 4;
       for (int x = Instance.Left; x < Instance.Right; x++, dest += 4) {
-         const double px = filter_pixel_centre(x);
-         const double u = (uv.sx * px) + (uv.shx * py) + uv.tx;
-         const double v = (uv.shy * px) + (uv.sy * py) + uv.ty;
+         float src[4], coverage;
+         if (not scatter_sample_particle(Band, Instance, Motif, filter_pixel_centre(x), py, src, coverage)) continue;
 
-         double coverage;
-         if (Band.Nearest) {
-            if ((u < 0) or (u >= 1) or (v < 0) or (v >= 1)) continue;
-            coverage = 1.0;
-         }
-         else {
-            coverage = scatter_edge_coverage(u, Instance.FootprintU);
-            if (coverage <= 0) continue;
-            coverage *= scatter_edge_coverage(v, Instance.FootprintV);
-            if (coverage <= 0) continue;
-         }
-
-         float src[4];
-         if (Instance.Mip) {
-            const double sample_u = Instance.FlipX ? 1.0 - u : u;
-            const double sample_v = Instance.FlipY ? 1.0 - v : v;
-            if (Instance.MipLower IS 0) {
-               const double sx = (st.sx * px) + (st.shx * py) + st.tx;
-               const double sy = (st.shy * px) + (st.sy * py) + st.ty;
-               Motif.read(src, sx, sy, false);
-            }
-            else scatter_mip_sample(Motif.Mips[Instance.MipLower], sample_u, sample_v, src);
-
-            if (Instance.MipMix > 0) {
-               float upper[4];
-               scatter_mip_sample(Motif.Mips[Instance.MipUpper], sample_u, sample_v, upper);
-               for (int c = 0; c < 4; c++) src[c] += (upper[c] - src[c]) * Instance.MipMix;
-            }
-         }
-         else {
-            const double sx = (st.sx * px) + (st.shx * py) + st.tx;
-            const double sy = (st.shy * px) + (st.sy * py) + st.ty;
-            Motif.read(src, sx, sy, Band.Nearest);
-         }
-
-         const float scale = float(coverage) * Instance.Opacity;
+         const float scale = coverage * Instance.Opacity;
          const float alpha = src[3] * scale;
          if (not (alpha > 0)) continue;
 
@@ -475,6 +503,32 @@ static void scatter_draw_particle(const scatter_band &Band, const scatter_instan
    }
 }
 
+//********************************************************************************************************************
+// Accumulates the height of one particle onto the rows of a single-channel band.  The height of a particle is its
+// motif's alpha, scaled by its edge coverage and opacity.  Heights are summed, or the greater height is kept if
+// MAXIMUM is true.
+
+template<bool MAXIMUM>
+static void scatter_draw_height(const scatter_band &Band, const scatter_instance &Instance,
+   const scatter_motif &Motif)
+{
+   const int y0 = std::max(Band.Top, Instance.Top), y1 = std::min(Band.Bottom, Instance.Bottom);
+
+   for (int y = y0; y < y1; y++) {
+      const double py = filter_pixel_centre(y);
+      auto dest = Band.Buffer + std::ptrdiff_t(y - Band.Top) * Band.Width + Instance.Left;
+      for (int x = Instance.Left; x < Instance.Right; x++, dest++) {
+         float src[4], coverage;
+         if (not scatter_sample_particle(Band, Instance, Motif, filter_pixel_centre(x), py, src, coverage)) continue;
+
+         const float height = src[3] * coverage * Instance.Opacity;
+         if (not (height > 0)) continue;
+         if constexpr (MAXIMUM) *dest = std::max(*dest, height);
+         else *dest += height;
+      }
+   }
+}
+
 static void scatter_draw_particle(scatter_mode Mode, const scatter_band &Band, const scatter_instance &Instance,
    const scatter_motif &Motif)
 {
@@ -506,7 +560,7 @@ Draw: Render the effect to the target bitmap.
 Draw fails with `ERR::FieldNotSet` if #Particles is empty, with `ERR::InvalidValue` if #PeriodX or #PeriodY is not a
 whole number of cells in every layer, and with `ERR::OutOfRange` if the lattice coordinates of the drawn area exceed
 2^52, if more than one million cells would be enumerated across all layers, or if more than 250,000 particles would
-be drawn.
+be drawn.  In `HEIGHT` #OutputMode, a #BlendMode other than `OVER`, `PLUS` or `LIGHTEN` fails with `ERR::NoSupport`.
 -END-
 *********************************************************************************************************************/
 
@@ -516,7 +570,14 @@ static ERR SCATTERFX_Draw(extScatterFX *Self, struct acDraw *Args)
 
    const auto step = active_filter_step(Self);
    if (not step) return ERR::InvalidState;
-   if ((not Self->Target) or (Self->Target->BytesPerPixel != 4)) return ERR::InvalidState;
+
+   const bool scalar = step->Format IS filter_surface_format::SCALAR_F32;
+   filter_surface_view layout;
+   float *heights = nullptr;
+   if (scalar) {
+      if (auto error = get_numeric_target(Self, layout, heights); error != ERR::Okay) return error;
+   }
+   else if ((not Self->Target) or (Self->Target->BytesPerPixel != 4)) return ERR::InvalidState;
 
    if (Self->Particles.empty()) {
       log.warning("#%d: Particles must be set before drawing.", Self->UID);
@@ -527,6 +588,11 @@ static ERR SCATTERFX_Draw(extScatterFX *Self, struct acDraw *Args)
 
    scatter_mode blend_mode;
    if (not scatter_blend_mode(Self->BlendMode, blend_mode)) return ERR::InvalidState;
+   if (scalar and (blend_mode != scatter_mode::OVER) and (blend_mode != scatter_mode::PLUS) and
+       (blend_mode != scatter_mode::LIGHTEN)) {
+      log.warning("#%d: HEIGHT output supports the OVER, PLUS and LIGHTEN blend modes only.", Self->UID);
+      return ERR::NoSupport;
+   }
 
    // Each layer's period must be a whole number of its own cells, or the layer would leave a seam.
 
@@ -701,17 +767,28 @@ static ERR SCATTERFX_Draw(extScatterFX *Self, struct acDraw *Args)
       return ERR::FieldNotSet;
    }
 
-   // The background, read pointwise.
+   // The background, read pointwise.  In HEIGHT mode it supplies the base height: a native scalar, or the alpha of
+   // an image.
 
    scatter_image background;
+   filter_surface_view base;
    bool has_background = false;
    if (const auto input = planned_named_input(Self, Self->BackgroundInput.Name); input and
        (input->Source != VSF::NONE)) {
-      filter_surface_view raw;
-      if (auto error = get_named_filter_bitmap(Self, Self->BackgroundInput.Name, raw); error != ERR::Okay) {
-         return error;
+      if (scalar) {
+         if (auto error = read_filter_input(Self, *input, base); error != ERR::Okay) return error;
+         if (not base.Data) return ERR::InvalidState;
+         if ((base.Format IS filter_surface_format::RGBA8) and
+             ((not base.Bitmap) or (base.Bitmap->BytesPerPixel != 4))) return ERR::InvalidState;
+         if (base.Format IS filter_surface_format::VECTOR_F32) return ERR::NoSupport;
       }
-      if (auto error = scatter_prepare_image(Self, raw, linear_rgb, background); error != ERR::Okay) return error;
+      else {
+         filter_surface_view raw;
+         if (auto error = get_named_filter_bitmap(Self, Self->BackgroundInput.Name, raw); error != ERR::Okay) {
+            return error;
+         }
+         if (auto error = scatter_prepare_image(Self, raw, linear_rgb, background); error != ERR::Okay) return error;
+      }
       has_background = true;
    }
 
@@ -878,7 +955,7 @@ static ERR SCATTERFX_Draw(extScatterFX *Self, struct acDraw *Args)
          instance.TintR = float(1.0 - t + t * tint_r);
          instance.TintG = float(1.0 - t + t * tint_g);
          instance.TintB = float(1.0 - t + t * tint_b);
-         instance.Colour = Candidate.ColourVaried;
+         instance.Colour = (not scalar) and Candidate.ColourVaried;
          if (instance.Colour) instance.Shift = scatter_prepare_shift(Candidate);
          instance.Left = int(left);
          instance.Top = int(top);
@@ -945,9 +1022,10 @@ static ERR SCATTERFX_Draw(extScatterFX *Self, struct acDraw *Args)
       }
    }
 
-   // One premultiplied float RGBA band buffer per worker, limited to 64MB in total.
+   // One premultiplied float RGBA band buffer per worker, or a single height channel in HEIGHT mode, limited to 64MB
+   // in total.
 
-   const size_t band_floats = size_t(width) * size_t(band_height) * 4;
+   const size_t band_floats = size_t(width) * size_t(band_height) * (scalar ? 1 : 4);
    int threads = std::clamp(int(std::thread::hardware_concurrency()), 1, bands);
    threads = std::clamp(int((64 * 1024 * 1024) / (band_floats * sizeof(float))), 1, threads);
 
@@ -956,12 +1034,65 @@ static ERR SCATTERFX_Draw(extScatterFX *Self, struct acDraw *Args)
       return error;
    }
 
-   const auto target = Self->Target;
-   const auto &target_format = *target->ColourFormat;
-   const uint8_t tr = target_format.RedPos >> 3, tg = target_format.GreenPos >> 3;
-   const uint8_t tb = target_format.BluePos >> 3, ta = target_format.AlphaPos >> 3;
+   // Pixel centres outside of the primitive subregion are cleared.
+
+   auto inside_region = [&](int X, int Y) {
+      double px, py;
+      map_filter_pixel_centre(to_primitive, X, Y, px, py);
+      return (px >= region.left) and (px < region.right) and (py >= region.top) and (py < region.bottom);
+   };
+
+   // The base height of a pixel in HEIGHT mode.  Pixels outside of the background, and invalid samples, are zero.
+
+   const float base_constant = std::clamp(Self->BkgdColour.Alpha, 0.0f, 1.0f);
+   auto base_height = [&](int X, int Y) -> float {
+      if (not has_background) return base_constant;
+      if ((X < base.Valid.left) or (X >= base.Valid.right) or (Y < base.Valid.top) or (Y >= base.Valid.bottom)) {
+         return 0.0f;
+      }
+      if (base.Format IS filter_surface_format::RGBA8) {
+         return float(base.row(Y)[std::ptrdiff_t(X) * 4 + (base.Bitmap->ColourFormat->AlphaPos >> 3)]) *
+            (1.0f / 255.0f);
+      }
+      filter_map_value value;
+      return read_numeric_sample(base, X, Y, value) ? value[0] : 0.0f;
+   };
+
+   auto render_heights = [&](float *Buffer, int Band) {
+      const int top = Band * band_height;
+      const int bottom = std::min(height, top + band_height);
+
+      for (int y = top; y < bottom; y++) {
+         auto dest = Buffer + std::ptrdiff_t(y - top) * width;
+         for (int x = 0; x < width; x++) dest[x] = base_height(x, y);
+      }
+
+      const scatter_band band = { Buffer, top, bottom, width, nearest, linear_rgb };
+      const bool maximum = blend_mode IS scatter_mode::LIGHTEN;
+      for (size_t e = band_start[Band]; e < band_start[Band + 1]; e++) {
+         const auto &instance = instances[entries[e]];
+         if (maximum) scatter_draw_height<true>(band, instance, motifs[instance.Motif]);
+         else scatter_draw_height<false>(band, instance, motifs[instance.Motif]);
+      }
+
+      for (int y = top; y < bottom; y++) {
+         auto src = Buffer + std::ptrdiff_t(y - top) * width;
+         auto row = heights + std::ptrdiff_t(y) * (layout.Stride / std::ptrdiff_t(sizeof(float)));
+         for (int x = 0; x < width; x++) row[x] = inside_region(x, y) ? src[x] : 0.0f;
+      }
+   };
 
    auto render_band = [&](float *Buffer, int Band) {
+      if (scalar) {
+         render_heights(Buffer, Band);
+         return;
+      }
+
+      const auto target = Self->Target;
+      const auto &target_format = *target->ColourFormat;
+      const uint8_t tr = target_format.RedPos >> 3, tg = target_format.GreenPos >> 3;
+      const uint8_t tb = target_format.BluePos >> 3, ta = target_format.AlphaPos >> 3;
+
       const int top = Band * band_height;
       const int bottom = std::min(height, top + band_height);
 
@@ -1007,11 +1138,9 @@ static ERR SCATTERFX_Draw(extScatterFX *Self, struct acDraw *Args)
          auto row = target->Data + std::ptrdiff_t(y) * target->LineWidth;
          for (int x = 0; x < width; x++, src += 4) {
             auto pixel = row + std::ptrdiff_t(x) * 4;
-            double px, py;
-            map_filter_pixel_centre(to_primitive, x, y, px, py);
             const float alpha = std::clamp(src[3], 0.0f, 1.0f);
             const auto a = uint8_t(std::lround(alpha * 255.0f));
-            if ((not a) or (px < region.left) or (px >= region.right) or (py < region.top) or (py >= region.bottom)) {
+            if ((not a) or (not inside_region(x, y))) {
                pixel[tr] = pixel[tg] = pixel[tb] = pixel[ta] = 0;
                continue;
             }
@@ -1546,6 +1675,53 @@ static ERR SCATTERFX_SET_PeriodY(extScatterFX *Self, int Value)
 /*********************************************************************************************************************
 
 -FIELD-
+OutputMode: Selects a colour image or a floating-point height map.
+Lookup: FOM
+
+`IMAGE`, the default, draws coloured particles to an RGBA8 image.  `HEIGHT` writes a floating-point `SCALAR_F32`
+height map for numerical consumers such as @LightingFX, @CompositeFX and @MathFX.  A `HEIGHT` effect cannot be the
+final step in a filter.  Other values fail with `ERR::OutOfRange`.
+
+In `HEIGHT` mode, the height of a particle at each pixel is the alpha of its motif, multiplied by #Opacity (including
+its parameter map), `LayerOpacity^L` and the anti-aliased coverage of the particle's edges.  A motif with a soft alpha
+profile, such as a radial gradient, therefore produces a domed particle, while an opaque motif produces a flat-topped
+one.  Colour, #Tint, #TintAmount and the OKLCH colour jitters are ignored.  #BlendMode selects how particles combine:
+
+<types type="Operator">
+<type name="OVER, PLUS">Particle heights are added to the height beneath them, so that overlapping particles stack and the edges of upper particles remain visible.  This is the default.</type>
+<type name="LIGHTEN">Each pixel keeps the greater of its current height and the particle's height, so that overlapping particles merge rather than stack.</type>
+</types>
+
+Other blend modes fail with `ERR::NoSupport` when drawn.  Heights are not clamped, so stacked particles can exceed 1.
+
+The background supplies the base height.  With #BkgdType set to `NONE`, the base is the alpha of #BkgdColour, which
+is 0 by default.  Otherwise #BkgdFilter or the standard source is read as a native scalar height, such as the
+`HEIGHT` output of @TurbulenceFX, or as the alpha of an image.  Pixels outside of the primitive subregion are 0.
+
+The input requirement of #BkgdFilter follows the output mode: a native scalar producer can be bound only while
+`OutputMode` is `HEIGHT`.  Set the output mode first, and note that returning to `IMAGE` with a scalar background
+still bound makes the filter fail to draw.  In SVG, the mode is set with `xvg:outputMode="height"`.
+
+*********************************************************************************************************************/
+
+static ERR SCATTERFX_SET_OutputMode(extScatterFX *Self, FOM Value)
+{
+   if ((Value != FOM::IMAGE) and (Value != FOM::HEIGHT)) return ERR::OutOfRange;
+
+   if (Self->OutputMode != Value) {
+      Self->OutputMode = Value;
+      const bool scalar = Value IS FOM::HEIGHT;
+      Self->Extension.Format = scalar ? filter_surface_format::SCALAR_F32 : filter_surface_format::RGBA8;
+      Self->BackgroundInput.Contract.Kind = scalar ? filter_input_kind::SCALAR_MAP : filter_input_kind::IMAGE;
+      if (Self->Filter) Self->Filter->GraphRevision++;
+      effect_modified(Self);
+   }
+   return ERR::Okay;
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
 Particles: The motifs to scatter, with their selection weights.
 
 The list is an array of ScatterParticle structures.  Assigning an array replaces the entire list.  The new list is
@@ -1866,6 +2042,8 @@ static ERR scatter_xml(const extScatterFX &Effect, filter_xml_element &Element)
    if (Effect.ResampleMethod IS VSM::AUTO) Element.attribute("resampleMethod", "auto");
    else if (Effect.ResampleMethod IS VSM::NEIGHBOUR) Element.attribute("resampleMethod", "neighbour");
 
+   if (Effect.OutputMode IS FOM::HEIGHT) Element.attribute("xvg:outputMode", "height");
+
    return ERR::Okay;
 }
 
@@ -1902,6 +2080,7 @@ static const FieldArray clScatterFXFields[] = {
    { "Layers",            FDF_INT|FDF_RW, nullptr, SCATTERFX_SET_Layers },
    { "PeriodX",           FDF_INT|FDF_RW, nullptr, SCATTERFX_SET_PeriodX },
    { "PeriodY",           FDF_INT|FDF_RW, nullptr, SCATTERFX_SET_PeriodY },
+   { "OutputMode",        FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, SCATTERFX_SET_OutputMode, &clScatterFXFOM },
    // Virtual fields
    { "Particles",         FDF_VIRTUAL|FDF_STRUCT|FDF_ARRAY|FDF_RW|FDF_PURE, SCATTERFX_GET_Particles, SCATTERFX_SET_Particles, "ScatterParticle" },
    { "BkgdFilter",        FDF_VIRTUAL|FDF_OBJECT|FDF_RW|FDF_PURE, SCATTERFX_GET_BkgdFilter, SCATTERFX_SET_BkgdFilter, CLASSID::FILTEREFFECT },
