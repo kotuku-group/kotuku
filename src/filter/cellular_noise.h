@@ -115,6 +115,21 @@ inline int64_t cellular_wrap(int64_t Index, int64_t Period)
    return (result < 0) ? result + Period : result;
 }
 
+// Converts a period in base cells to a whole number of scaled cells.  Zero disables wrapping.
+
+inline bool cellular_layer_period(int Period, double Scale, int MaxPeriod, int64_t &Result)
+{
+   Result = 0;
+   if (Period IS 0) return true;
+   if ((Period < 0) or (not (Scale > 0.0)) or (not std::isfinite(Scale))) return false;
+   const double cells = double(Period) / Scale;
+   const double whole = std::round(cells);
+   if ((not std::isfinite(cells)) or (std::abs(cells - whole) > 1e-6)) return false;
+   if ((whole < 1.0) or (whole > double(MaxPeriod))) return false;
+   Result = int64_t(whole);
+   return true;
+}
+
 //********************************************************************************************************************
 // Distance metrics.  Dx and Dy must be non-negative.
 

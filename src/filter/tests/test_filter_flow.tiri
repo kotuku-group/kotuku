@@ -6,8 +6,7 @@
 -- straight ridges, cross-section profiles, tapering, MAX/OVER/ADD combine modes, CURL vs PERLIN_ANGLE determinism, clip
 -- invariance across partial redraws, SCALAR_F32 height output feeding LightingFX, resource-budget guards, external
 -- INPUT_VECTOR / INPUT_ANGLE fields, LIC mode, periodic tiling, rotated clients, ID / COVERAGE / DIRECTION / COLOUR
--- content
--- and parameter maps.
+-- content, coarse-to-fine layers and parameter maps.
 
 SIZE <const> = 64
 
@@ -138,6 +137,8 @@ end
    assert(fx.bidirectional is 1, 'Bidirectional defaults to TRUE')
    assert(fx.stepsJitter is 0.25, 'StepsJitter default')
    assert(fx.minSeparation is 0, 'MinSeparation defaults to disabled')
+   assert(fx.layers is 1, 'Layers default to one')
+   assert(fx.layerScale is 0.5, 'LayerScale defaults to one half')
    assert(fx.widthJitter is 0.2, 'WidthJitter default')
    assert(fx.taper is 1, 'Taper default')
    assert(fx.easing is GEZ_LINEAR, 'Easing defaults to LINEAR')
@@ -170,6 +171,9 @@ end
       { 'strandWidth', 0, ERR_OutOfRange }, { 'strandWidth', -0.5, ERR_OutOfRange },
       { 'minSeparation', -1, ERR_OutOfRange }, { 'minSeparation', '-5%', ERR_OutOfRange },
       { 'minSeparation', nan, ERR_InvalidValue }, { 'minSeparation', inf, ERR_InvalidValue },
+      { 'layers', 0, ERR_OutOfRange }, { 'layers', 9, ERR_OutOfRange },
+      { 'layerScale', 0.09, ERR_OutOfRange }, { 'layerScale', 1.01, ERR_OutOfRange },
+      { 'layerScale', nan, ERR_InvalidValue }, { 'layerScale', inf, ERR_InvalidValue },
       { 'octaves', 0, ERR_OutOfRange }, { 'octaves', 9, ERR_OutOfRange },
       { 'persistence', -0.1, ERR_OutOfRange }, { 'persistence', 1.1, ERR_OutOfRange },
       { 'lacunarity', 0.5, ERR_OutOfRange }, { 'lacunarity', 8.5, ERR_OutOfRange },
@@ -197,6 +201,53 @@ end
       assert(error is expected, f'{field} = {value} returned {mSys.GetErrorMsg(error)}')
       assert(fx.get(field) is before, f'A rejected {field} must keep its previous value')
    end
+end
+
+--********************************************************************************************************************
+
+@Test function CoarseToFineLayers()
+   local scene <close>, filter = makeScene()
+   local fx = filter.new('FlowFX', ridgeFields({
+      originX=0.5, originY=0.5, steps=2, bidirectional=false, strandWidth=10, combineMode=FLC_OVER
+   }))
+
+   local coarse = render(scene)
+   fx.layerScale = 0.6
+   local single = render(scene)
+   for y in {0 to SIZE} do
+      for x in {0 to SIZE} do
+         assert(at(single, x, y) is at(coarse, x, y), 'A single layer ignores LayerScale')
+      end
+   end
+
+   fx.{ layers=2, layerScale=0.5 }
+   local layered = render(scene)
+   assert(rgba(coarse, 4, 4) is 0, 'This pixel must be between primary strands')
+   assert(math.abs(rgba(layered, 4, 4) - 128) <= 1, 'A fine strand must halve the peak height')
+   assert(rgba(coarse, 5, 5) is 255, 'The coarse strand must cover this pixel by itself')
+   assert(math.abs(rgba(layered, 5, 5) - 128) <= 1, 'The fine strand must cover the coarse strand in OVER mode')
+   assert(rgba(layered, 9, 4) is 255, 'The fine strand must end after two half-length steps and its cap')
+   assert(rgba(layered, 5, 1) is 0, 'The fine strand must halve the base width')
+
+   fx.minSeparation = 6
+   local separated = render(scene)
+   assert(at(separated, 5, 5) is at(layered, 5, 5), 'Coarse strands must not block fine strands')
+
+   fx.minSeparation = 0
+   check fx.acSetKey('StrandWidth', 'SourceGraphic 10 10 red')
+   check fx.acSetKey('PeakHeight', 'SourceGraphic 1 1 red')
+   local mapped = render(scene)
+   for y in {0 to SIZE} do
+      for x in {0 to SIZE} do
+         assert(at(mapped, x, y) is at(layered, x, y), 'Mapped width and height must scale with the layer')
+      end
+   end
+
+   fx.{ content=FLK_ID, layers=1, layerScale=1 }
+   local base_ids = render(scene)
+   fx.layers = 2
+   local layered_ids = render(scene)
+   assert(at(base_ids, 9, 8) != at(layered_ids, 9, 8), 'Layers of equal size must still generate independent IDs')
 end
 
 --********************************************************************************************************************
@@ -517,6 +568,16 @@ end
       local pixels = render(scene)
       assert(isBlue(pixels, 16, 16), 'Exceeding FLOW_MAX_CELLS must fail draw')
    end
+
+   -- Each layer is below the cell limit, but three layers exceed it in total.
+   do
+      local scene <close>, filter = makeScene()
+      local fx = filter.new('FlowFX', { outputMode=FOM_IMAGE, cellWidth=0.16, cellHeight=0.16, density=0.001,
+         steps=1, stepLength=0.1, strandWidth=0.1, layers=2, layerScale=1 })
+      assert(not isBlue(render(scene), 16, 16), 'Two layers must fit the cell budget')
+      fx.layers = 3
+      assert(isBlue(render(scene), 16, 16), 'The cell budget must count all layers together')
+   end
 end
 
 --********************************************************************************************************************
@@ -722,7 +783,8 @@ end
       return render(scene)
    end
 
-   for _, extra in { {}, { combineMode=FLC_OVER }, { mode=FLM_LIC, strandWidth=1.5, stepLength=1 } } do
+   for _, extra in { {}, { combineMode=FLC_OVER }, { combineMode=FLC_OVER, layers=3 },
+      { mode=FLM_LIC, strandWidth=1.5, stepLength=1 } } do
       local full = periodic(extra)
       local crossing = false
       for y in {0 to 32} do
@@ -742,6 +804,16 @@ end
             assert(near(tiled, x, y, full, x, y, 1),
                f'Tiled pixel ({x},{y}) is {at(tiled, x, y)}, expected {at(full, x, y)} ({extra.mode})')
          end
+      end
+   end
+
+   local invalid_layers = periodic({ layers=2, layerScale=0.3 })
+   assert(isBlue(invalid_layers, 16, 16), 'Each layer must fit a whole number of cells into the base period')
+   local lic = periodic({ mode=FLM_LIC })
+   local lic_layers = periodic({ mode=FLM_LIC, layers=2, layerScale=0.3 })
+   for y in {0 to SIZE} do
+      for x in {0 to SIZE} do
+         assert(at(lic, x, y) is at(lic_layers, x, y), 'LIC must ignore layer settings')
       end
    end
 
@@ -1135,7 +1207,7 @@ end
          page=Page, primitiveUnits=Units, transform='skewX(16) scale(1.1 0.9)', gradient=true
       })
       local fx = filter.new('FlowFX', {
-         mode=Mode, outputMode=FOM_IMAGE, combineMode=Combine, seed=19, cellWidth='13%', cellHeight='17%',
+         mode=Mode, outputMode=FOM_IMAGE, combineMode=Combine, seed=19, cellWidth='13%', cellHeight='17%', layers=2,
          strandWidth='1%', steps=14, stepsJitter=0.5, stepLength='2.2%', bidirectional=false,
          fieldMode=External ? FLD_INPUT_ANGLE : FLD_PERLIN_ANGLE, fieldType=External ? VSF_GRAPHIC : VSF_NONE,
          fieldChannel=MCH_RED, minSeparation=Spacing ?? 0

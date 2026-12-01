@@ -20,6 +20,8 @@ constexpr int FLOW_MAX_STEPS = 256;
 constexpr double FLOW_MAX_DENSITY = 16.0;
 constexpr double FLOW_MAX_WIDTH_JITTER = 0.95;
 constexpr double FLOW_MAX_TAPER = 1.0;
+constexpr int FLOW_MAX_LAYERS = 8;
+constexpr double FLOW_MIN_LAYER_SCALE = 0.1;
 constexpr int FLOW_MAX_PERIOD = 1048576;
 constexpr double FLOW_PERIOD_TOLERANCE = 1e-6;
 constexpr int64_t FLOW_MAX_CELLS = 500000;
@@ -85,7 +87,7 @@ struct flow_noise_layer {
 
 inline uint64_t flow_seed_base(int64_t Seed)
 {
-   return cellular_mix(uint64_t(Seed) + CELLULAR_GOLDEN);
+   return cellular_octave_seed(Seed, 0);
 }
 
 inline uint64_t flow_candidate_key(uint64_t SeedBase, int64_t WI, int64_t WJ, int K)

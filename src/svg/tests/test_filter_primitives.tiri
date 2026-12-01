@@ -5221,12 +5221,22 @@ end
    assert(mapped.xmlDef is f'{prefix} colormap="cmap:viridis"', f'FlowFX XMLDef with a colourmap: {mapped.xmlDef}')
 end
 
+@Test global function FlowLayerAttributes()
+   local defaulted <close> = document('<xvg:feFlow layers="1" layerScale="0.5"/>', nil, 64, KOTUKU_NS)
+   assert(effectXML(defaulted) is '<xvg:feFlow/>', 'Default layer attributes must be omitted')
+
+   for attr in values(array<str> { 'layers="2.5"', 'layers="9"', 'layerScale="0.05"', 'layerScale="0.5junk"' }) do
+      local invalid <close> = document(f'<xvg:feFlow {attr}/>', nil, 64, KOTUKU_NS)
+      assert(effectXML(invalid) is '<xvg:feFlow/>', f'{attr} must leave the default in place')
+   end
+end
+
 @Test global function FlowFieldAndParameterMapsRoundTripInSVG()
    local producer = '<xvg:feFlow mode="lic" content="direction" xvg:outputMode="vector" result="direction"/>' ..
       '<feFlood flood-color="white" flood-opacity="0.5" result="widthMap"/>'
    local flow = '<xvg:feFlow field="direction" fieldMode="inputVector" seed="-5000000000" outputMode="image" ' ..
       'cellWidth="12.5%" cellHeight="6" strandWidth="1" minSeparation="160%" steps="10" stepLength="1.25" ' ..
-      'bidirectional="false" ' ..
+      'bidirectional="false" layers="2" layerScale="0.6" ' ..
       'profile="cosine" combineMode="add" x="2" y="2" width="60" height="60" color-interpolation-filters="sRGB">'
    local parameter = '<xvg:param target="strandWidth" in="widthMap" min="3%" max="7%" channel="alpha"/>'
    local units = 'filterUnits="userSpaceOnUse"'
@@ -5241,7 +5251,7 @@ end
    for attribute in values(array<str> {
       'field="effect0"', 'fieldMode="inputVector"', 'seed="-5000000000"', 'xvg:outputMode="image"',
       'cellWidth="12.5%"', 'cellHeight="6"', 'stepLength="1.25"', 'minSeparation="160%"', 'bidirectional="false"',
-      'profile="cosine"',
+      'profile="cosine"', 'layers="2"', 'layerScale="0.6"',
       'combineMode="add"', 'x="2" y="2" width="60" height="60"',
       '<xvg:param target="strandWidth" in="effect1"'
    }) do
