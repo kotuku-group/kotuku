@@ -4995,7 +4995,7 @@ end
       <xvg:particle in="SourceGraphic" rect="8 8 12 6"/>
       <xvg:particle in="none" weight="0"/>
    </xvg:feScatter>
-   <xvg:feScatter backgroundColor="rgb(250 240 220 / 0.5)" seed="7" cellSize="8" size="25%" period="4 2"
+   <xvg:feScatter backgroundColour="rgb(250 240 220 / 0.5)" seed="7" cellSize="8" size="25%" period="4 2"
       blendMode="multiply" resampleMethod="auto" x="32" y="0" width="32" height="64" result="right">
       <xvg:particle in="chip"/>
    </xvg:feScatter>

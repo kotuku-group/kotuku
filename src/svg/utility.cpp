@@ -97,9 +97,9 @@ static FRGB hsl_to_rgb(HSV Colour)
 
 bool svgState::current_colour(objVector *Vector, FRGB &RGB) noexcept
 {
-   if (not m_color.empty()) {
+   if (not m_colour.empty()) {
       VectorPainter painter;
-      if (!vec::ReadPainter(nullptr, m_color, &painter, nullptr)) {
+      if (!vec::ReadPainter(nullptr, m_colour, &painter, nullptr)) {
          RGB = painter.Colour;
          return true;
       }

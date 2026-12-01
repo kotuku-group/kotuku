@@ -222,8 +222,8 @@ class extSVG : public objSVG {
 };
 
 struct svgState {
-   std::string m_color;       // currentColor value, initialised to SVG.Colour
-   std::string m_stop_color;
+   std::string m_colour;       // currentColor value, initialised to SVG.Colour
+   std::string m_stop_colour;
    std::string m_fill;        // Defaults to rgb(0,0,0)
    std::string m_stroke;      // Empty by default
    std::string m_font_size;
@@ -261,7 +261,7 @@ private:
    inline Unit SVGUnit(std::string_view Value) const { return Unit(Value, m_font_size_px, Unit::DefaultDPI); }
 
 public:
-   svgState(class extSVG *pSVG) : m_color(pSVG->Colour), m_fill("rgb(0,0,0)"), m_font_size("12pt"), m_font_family("Noto Sans"), m_font_size_px(16), m_stroke_width(0),
+   svgState(class extSVG *pSVG) : m_colour(pSVG->Colour), m_fill("rgb(0,0,0)"), m_font_size("12pt"), m_font_family("Noto Sans"), m_font_size_px(16), m_stroke_width(0),
       m_fill_opacity(-1), m_stop_opacity(-1), m_font_weight(0), m_path_quality(RQ::AUTO),
       m_line_join(VLJ::NIL), m_line_cap(VLC::NIL), m_inner_join(VIJ::NIL),
       Self(pSVG), Scene(pSVG->Scene) { }
@@ -370,6 +370,7 @@ static constexpr auto SVF_additive            = strhash("additive");
 static constexpr auto SVF_align               = strhash("align");
 static constexpr auto SVF_alphaMode           = strhash("alphaMode");
 static constexpr auto SVF_alternateColor      = strhash("alternateColor");
+static constexpr auto SVF_alternateColour     = strhash("alternateColour");
 static constexpr auto SVF_amplitude           = strhash("amplitude");
 static constexpr auto SVF_angle               = strhash("angle");
 static constexpr auto SVF_animate             = strhash("animate");
@@ -420,10 +421,11 @@ static constexpr auto SVF_color               = strhash("color");
 static constexpr auto SVF_color_interpolation = strhash("color-interpolation");
 static constexpr auto SVF_color_interpolation_filters = strhash("color-interpolation-filters");
 static constexpr auto SVF_colormap            = strhash("colormap");
-static constexpr auto SVF_colour              = strhash("colour");
+static constexpr auto SVF_colour               = strhash("colour");
 static constexpr auto SVF_colour_interpolation = strhash("colour-interpolation");
+static constexpr auto SVF_colour_interpolation_filters = strhash("colour-interpolation-filters");
+static constexpr auto SVF_colourmap            = strhash("colourmap");
 static constexpr auto SVF_colourise           = strhash("colourise");
-static constexpr auto SVF_colourmap           = strhash("colourmap");
 static constexpr auto SVF_coordinateMode      = strhash("coordinateMode");
 static constexpr auto SVF_coordinates         = strhash("coordinates");
 static constexpr auto SVF_condensed           = strhash("condensed");
@@ -461,6 +463,7 @@ static constexpr auto SVF_edgeMode            = strhash("edgeMode");
 static constexpr auto SVF_edgeProfile         = strhash("edgeProfile");
 static constexpr auto SVF_edgeSoftness        = strhash("edgeSoftness");
 static constexpr auto SVF_elementColor        = strhash("elementColor");
+static constexpr auto SVF_elementColour       = strhash("elementColour");
 static constexpr auto SVF_elementHeight       = strhash("elementHeight");
 static constexpr auto SVF_elementMap          = strhash("elementMap");
 static constexpr auto SVF_elementSize         = strhash("elementSize");
@@ -758,6 +761,7 @@ static constexpr auto SVF_stdDeviation        = strhash("stdDeviation");
 static constexpr auto SVF_step                = strhash("step");
 static constexpr auto SVF_stitchTiles         = strhash("stitchTiles");
 static constexpr auto SVF_stop_color          = strhash("stop-color");
+static constexpr auto SVF_stop_colour         = strhash("stop-colour");
 static constexpr auto SVF_stop_opacity        = strhash("stop-opacity");
 static constexpr auto SVF_string              = strhash("string");
 static constexpr auto SVF_stroke              = strhash("stroke");

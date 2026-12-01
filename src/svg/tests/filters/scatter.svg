@@ -17,7 +17,7 @@ Each tile is a 220 x 220 filter region in its own user space. -->
     <filter id="terrazzo" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
       color-interpolation-filters="sRGB">
       <xvg:feScatter seed="4" cellSize="24" density="1.2" size="16" sizeJitter="0.5" aspectJitter="0.35"
-        layers="3" layerScale="0.5" layerOpacity="1" backgroundColor="#ebe4d6">
+        layers="3" layerScale="0.5" layerOpacity="1" backgroundColour="#ebe4d6">
         <xvg:particle in="SourceGraphic" rect="0 0 20 14" weight="3"/>
         <xvg:particle in="SourceGraphic" rect="20 0 16 16" weight="2"/>
         <xvg:particle in="SourceGraphic" rect="36 0 12 12"/>
@@ -31,7 +31,7 @@ Each tile is a 220 x 220 filter region in its own user space. -->
       <feFlood flood-color="#2a9d8f" x="0" y="0" width="14" height="4" result="teal"/>
       <feFlood flood-color="#ffffff" x="0" y="0" width="6" height="6" result="white"/>
       <xvg:feScatter seed="12" cellSize="18" density="1.4" size="11" sizeJitter="0.3" aspectJitter="0.5"
-        backgroundColor="#1d2333">
+        backgroundColour="#1d2333">
         <xvg:particle in="red" weight="2"/>
         <xvg:particle in="yellow"/>
         <xvg:particle in="teal" weight="2"/>
@@ -47,7 +47,7 @@ Each tile is a 220 x 220 filter region in its own user space. -->
         <stop offset="0.65" stop-color="#ffffff"/>
       </xvg:feFractalNoise>
       <xvg:feScatter seed="21" cellSize="34" density="1.2" size="34" sizeJitter="0.35" layers="2"
-        layerScale="0.6" layerOpacity="1" tint="#f0a030" backgroundColor="#1f3a24">
+        layerScale="0.6" layerOpacity="1" tint="#f0a030" backgroundColour="#1f3a24">
         <xvg:particle in="SourceGraphic" rect="0 0 30 20"/>
         <xvg:param target="tintAmount" in="sun" min="0" max="1" channel="red"/>
       </xvg:feScatter>
@@ -116,7 +116,7 @@ Each tile is a 220 x 220 filter region in its own user space. -->
       <feFlood flood-color="#f6bd60" x="0" y="0" width="10" height="10" result="sand"/>
       <feFlood flood-color="#84a59d" x="0" y="0" width="12" height="5" result="sage"/>
       <xvg:feScatter seed="17" cellSize="13.75" period="4" density="1" size="12" sizeJitter="0.4" layers="2"
-        layerOpacity="0.9" backgroundColor="#33413e" x="0" y="0" width="55" height="55" result="tile">
+        layerOpacity="0.9" backgroundColour="#33413e" x="0" y="0" width="55" height="55" result="tile">
         <xvg:particle in="sand"/><xvg:particle in="sage"/>
       </xvg:feScatter>
       <feTile in="tile"/>
