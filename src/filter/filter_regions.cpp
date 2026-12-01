@@ -54,6 +54,41 @@ static std::pair<double, double> scatter_map_reach(const extScatterFX &Effect, c
 }
 
 //********************************************************************************************************************
+// A contributing strand can read maps at its seed and the field at any point on its trace.  LIC reads maps at the
+// output pixel and the external field along the kernel.  Include the pixel footprint and bilinear fringe.
+
+static std::pair<double, double> flow_map_reach(const extFlowFX &Effect, const filter_render_context &Render,
+   bool StandardField)
+{
+   const bool bounding_box = Render.PrimitiveUnits IS VUNIT::BOUNDING_BOX;
+   const double scale_x = bounding_box ? Render.ClientBounds.width() : 1.0;
+   const double scale_y = bounding_box ? Render.ClientBounds.height() : 1.0;
+   if ((scale_x <= 0.0) or (scale_y <= 0.0)) return {};
+
+   const double diagonal = filter_render_context::normalised_diagonal(Render.FilterRegion.width() / scale_x,
+      Render.FilterRegion.height() / scale_y);
+   const double step_length = filter_length(Effect.StepLength, diagonal, Effect.StepLength.Value);
+   double reach = flow_trace_reach(Effect, step_length);
+   double fringe = 2.0;
+   agg::trans_affine to_scene;
+   to_scene.scale(scale_x, scale_y);
+   to_scene *= Render.ToScene;
+
+   if (Effect.Mode IS FLM::STREAMLINES) {
+      double min_width, max_width;
+      param_range_bounds(&Effect, FLOW_PARAM_STRAND_WIDTH,
+         filter_length(Effect.StrandWidth, diagonal, Effect.StrandWidth.Value), min_width, max_width, diagonal);
+      const double radius = 0.5 * (1.0 + Effect.WidthJitter) * max_width * flow_device_scale(to_scene);
+      fringe += std::max(0.5, radius);
+      if (StandardField) reach *= 2.0;
+   }
+   else if (not StandardField) return {};
+
+   return { reach * std::hypot(to_scene.sx, to_scene.shx) + fringe,
+      reach * std::hypot(to_scene.shy, to_scene.sy) + fringe };
+}
+
+//********************************************************************************************************************
 
 static ERR filter_reach(const filter_render_context &Render, double &ReachX, double &ReachY,
    double &PointReachX, double &PointReachY, bool &EntireRegion)
@@ -78,6 +113,7 @@ static ERR filter_reach(const filter_render_context &Render, double &ReachX, dou
       double reach_x = sampling.X, reach_y = sampling.Y;
       EntireRegion = EntireRegion or sampling.EntireRegion;
       bool point_sampled = false;
+      bool standard_field = false;
       for (const auto &input : step.Inputs) {
          if ((input.Role != filter_input_role::NAMED) and (input.Role != filter_input_role::PARAMETER)) continue;
          const auto &reach = input.Contract.Sampling;
@@ -93,6 +129,8 @@ static ERR filter_reach(const filter_render_context &Render, double &ReachX, dou
          EntireRegion = EntireRegion or reach.EntireRegion;
          point_sampled = point_sampled or ((input.Role IS filter_input_role::PARAMETER) and
             (input.Contract.Interpolation IS filter_interpolation::BILINEAR));
+         standard_field = standard_field or ((input.Role IS filter_input_role::NAMED) and
+            (input.Source != VSF::REFERENCE));
       }
 
       ReachX += reach_x;
@@ -104,6 +142,11 @@ static ERR filter_reach(const filter_render_context &Render, double &ReachX, dou
       }
       else if (point_sampled and (step.Effect->classID() IS CLASSID::SCATTERFX)) {
          const auto [x, y] = scatter_map_reach(*(const extScatterFX *)step.Effect, Render);
+         PointReachX += x;
+         PointReachY += y;
+      }
+      else if ((point_sampled or standard_field) and (step.Effect->classID() IS CLASSID::FLOWFX)) {
+         const auto [x, y] = flow_map_reach(*(const extFlowFX *)step.Effect, Render, standard_field);
          PointReachX += x;
          PointReachY += y;
       }

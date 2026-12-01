@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- FlowFX through xvg:feFlow.
+Dense felt from short perlinAngle strands summed with combineMode="add".
+-->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" width="260" height="260"
+  viewBox="0 0 260 260">
+  <defs>
+    <filter id="fur" filterUnits="userSpaceOnUse" x="0" y="0" width="260" height="260"
+      color-interpolation-filters="sRGB">
+
+      <xvg:feFlow seed="3" fieldMode="perlinAngle" wavelengthX="15%" wavelengthY="15%" octaves="3" cellWidth="2%"
+        cellHeight="2%" density="3" steps="10" stepLength="0.8%" strandWidth=".9%" stepsJitter="0.5" taper=".4"
+        profile="cosine" combineMode="add" peakHeight="0.35" result="height" bidirectional="true"/>
+
+      <xvg:feGradientMap in="height" inputMin="0" inputMax="1.5" result="albedo">
+        <stop offset="0" stop-color="#3b1a1f"/>
+        <stop offset="0.5" stop-color="#8e2f3c"/>
+        <stop offset="1" stop-color="#d9707c"/>
+      </xvg:feGradientMap>
+      <xvg:feLighting in="height" in2="albedo" surfaceScale=".1" diffuseConstant="1" specularConstant="0.1"
+        specularExponent="8" ambient="#303030">
+        <feDistantLight azimuth="225" elevation="55"/>
+      </xvg:feLighting>
+    </filter>
+  </defs>
+
+  <rect width="100%" height="100%" fill="#808080"/>
+
+  <rect width="260" height="260" filter="url(#fur)"/>
+</svg>

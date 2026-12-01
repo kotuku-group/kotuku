@@ -322,6 +322,39 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     'LOCAL: Map ElementMap across each element in its own local coordinates, rotating with the element.',
     'CONTINUOUS: Sample ElementMap continuously in output coordinates across the pattern.')
 
+  enums('FLM', { type='int', start=0, comment='Rendering modes for FlowFX.' },
+    'STREAMLINES: Trace discrete curves from a seeded lattice and splat analytical height profiles.',
+    'LIC: Convolve a high-frequency noise field along the flow field per pixel for ultra-fine grain.')
+
+  enums('FLD', { type='int', start=0, comment='Direction-field sources for FlowFX.' },
+    'CURL: Divergence-free curl of a built-in scalar Perlin potential; keeps strands naturally parallel.',
+    'PERLIN_ANGLE: Map built-in Perlin noise directly to flow angles (classic Tyler Hobbs flow field).',
+    'INPUT_VECTOR: Sample a 2D direction vector from FieldFilter (VECTOR_F32 or RG channels).',
+    'INPUT_ANGLE: Sample a scalar angle from FieldFilter (SCALAR_F32 or FieldChannel mapped to [0, 360) degrees).')
+
+  enums('FLP', { type='int', start=0, comment='Cross-section height profiles for FlowFX streamlines.' },
+    'CYLINDER: Semicircular ridge sqrt(1 - d^2); produces natural cylindrical highlights under LightingFX.',
+    'PARABOLA: Smooth parabolic arch 1 - d^2.',
+    'COSINE: Raised cosine arch 0.5 * (1 + cos(pi * d)).',
+    'LINEAR: Triangular tent ridge 1 - |d|.',
+    'FLAT: Constant height across the strand width with an anti-aliased edge.')
+
+  enums('FLC', { type='int', start=0, comment='Overlap compositing modes for FlowFX streamlines.' },
+    'MAX: Retain the highest strand sample at each pixel (order-independent).',
+    'OVER: Layer strands in deterministic random z-order with anti-aliased edge occlusion.',
+    'ADD: Sum overlapping strand heights.')
+
+  enums('FLS', { type='int', start=0, comment='Strand stacking orders for FlowFX.' },
+    'RANDOM: Stack strands in a random order fixed by the seed.',
+    'FLOW: Stack strands by seed position along the base angle, with seeds further along the flow stacked beneath.')
+
+  enums('FLK', { type='int', start=0, comment='Output content types for FlowFX.' },
+    'HEIGHT: Surface height map (SCALAR_F32 when OutputMode is HEIGHT, greyscale RGBA8 when IMAGE).',
+    'ID: Deterministic per-strand hash in [0, 1) for colour variation, and 0 on background.',
+    'DIRECTION: Unit tangent direction (tx, ty) as a VECTOR_F32 surface.',
+    'COVERAGE: Accumulated strand mask in [0, 1].',
+    'COLOUR: Anti-aliased RGBA8 image of strands coloured through the ColourMap or Stops ramp by strand ID.')
+
   methods('LightingFX', 'LT', {
     { id=10, name='SetDistantLight' },
     { id=12, name='SetPointLight' },
@@ -423,6 +456,25 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     comment='Flood filter support class.', extended=true
   }, [[
     ~struct(FRGB) Colour
+  ]])
+
+  klass('FlowFX', {
+    base='FilterEffect', src='classes/filter_flow.cpp', output='classes/filter_flow_def.c',
+    comment='Directional flow-field streamline and fibre filter support class.', extended=true,
+    references={ 'FLM', 'FLD', 'FLP', 'FLC', 'FLK', 'VSF', 'MCH', 'FOM', 'GEZ', 'FLS' }
+  }, [[
+    ~vector(struct(GradientStop)) Stops
+    ~int(FLM) Mode
+    ~int(FLD) FieldMode
+    ~obj(FilterEffect) FieldFilter
+    ~int(VSF) FieldType
+    ~int(MCH) FieldChannel
+    ~int(FLP) Profile
+    ~int(FLC) CombineMode
+    ~int(FLK) Content
+    ~int(FOM) OutputMode
+    ~int(GEZ) Easing
+    ~int(FLS) Stacking
   ]])
 
   klass('GradientMapFX', {

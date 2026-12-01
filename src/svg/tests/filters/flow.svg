@@ -1,0 +1,96 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- FlowFX through xvg:feFlow.
+
+Concentric contour flow steered by an external inputVector field, built by adding a vertical red ramp to a
+horizontal green ramp so that (2R - 1, 2G - 1) circles the centre;
+
+a 55 x 55 periodic flow tile repeated by feTile and then lit (no seams may be visible);
+
+and wood grain from mode="lic" with the angle bent by a fractal noise map.
+
+Each tile is a 220 x 220 filter region in its own user space. -->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" width="740" height="260"
+  viewBox="0 0 740 260">
+  <defs>
+    <linearGradient id="red_ramp" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ff0000"/>
+      <stop offset="1" stop-color="#000000"/>
+    </linearGradient>
+    <linearGradient id="green_ramp" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#000000"/>
+      <stop offset="1" stop-color="#00ff00"/>
+    </linearGradient>
+    <rect id="red_field" width="220" height="220" fill="url(#red_ramp)"/>
+    <rect id="green_field" width="220" height="220" fill="url(#green_ramp)"/>
+
+    <filter id="contour" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <feImage href="#red_field" x="0" y="0" width="220" height="220" result="red"/>
+      <feImage href="#green_field" x="0" y="0" width="220" height="220" result="green"/>
+      <feComposite in="red" in2="green" operator="arithmetic" k2="1" k3="1" result="field"/>
+      <xvg:feFlow seed="14" fieldMode="inputVector" field="field" cellWidth="5%" cellHeight="5%" steps="36"
+        stepLength="1.2%" strandWidth="1.8%" combineMode="over" result="height"/>
+      <xvg:feFlow seed="14" fieldMode="inputVector" field="field" cellWidth="5%" cellHeight="5%" steps="36"
+        stepLength="1.2%" strandWidth="1.8%" combineMode="over" content="id" result="id"/>
+
+      <xvg:feGradientMap in="id" result="albedo">
+        <stop offset="0" stop-color="#1b4965"/>
+        <stop offset="0.5" stop-color="#5fa8d3"/>
+        <stop offset="1" stop-color="#cae9ff"/>
+      </xvg:feGradientMap>
+
+      <xvg:feLighting in="height" in2="albedo" surfaceScale="4" diffuseConstant="1" specularConstant="0.4"
+        specularExponent="20" ambient="#202428">
+        <feDistantLight azimuth="225" elevation="50"/>
+      </xvg:feLighting>
+    </filter>
+
+    <filter id="periodic" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feFlow seed="21" angle="45" fieldStrength="0.6" wavelengthX="55" wavelengthY="55" cellWidth="6.875" cellHeight="6.875" periodX="8"
+        periodY="8" density="1.5" steps="20" stepLength="1.2" strandWidth="2.4" combineMode="over" x="0" y="0"
+        width="55" height="55" result="tile"/>
+
+      <feTile in="tile" result="height"/>
+
+      <feFlood flood-color="#d4b483" result="albedo"/>
+
+      <xvg:feLighting in="height" in2="albedo" surfaceScale="1" diffuseConstant="1" specularConstant="0.3"
+        specularExponent="16" ambient="#2a2420">
+        <feDistantLight azimuth="225" elevation="50"/>
+      </xvg:feLighting>
+    </filter>
+
+    <filter id="bark" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feFractalNoise seed="2" type="fractalNoise" baseFrequency="0.01" numOctaves="8" normalise="true"
+        result="bend">
+        <stop offset="0.3" stop-color="#000000"/>
+        <stop offset="0.7" stop-color="#ffffff"/>
+      </xvg:feFractalNoise>
+
+      <xvg:feFlow seed="8" mode="lic" fieldStrength="0" steps="48" stepLength="1%" strandWidth="1.2%"
+        result="height">
+        <xvg:param target="angle" in="bend" min="-25" max="25" channel="red"/>
+      </xvg:feFlow>
+
+      <xvg:feGradientMap in="height" result="albedo">
+        <stop offset="0" stop-color="#4b2a14"/>
+        <stop offset="0.5" stop-color="#8b5a2f"/>
+        <stop offset="1" stop-color="#c99560"/>
+      </xvg:feGradientMap>
+
+      <xvg:feLighting in="height" in2="albedo" surfaceScale=".8" diffuseConstant="1" specularConstant="0.1"
+        specularExponent="20" ambient="#302820">
+        <feDistantLight azimuth="225" elevation="50"/>
+      </xvg:feLighting>
+    </filter>
+  </defs>
+
+  <rect width="100%" height="100%" fill="#808080"/>
+
+  <g transform="translate(20 20)"><rect width="220" height="220" filter="url(#contour)"/></g>
+  <g transform="translate(260 20)"><rect width="220" height="220" filter="url(#periodic)"/></g>
+  <g transform="translate(500 20)"><rect width="220" height="220" filter="url(#bark)"/></g>
+</svg>

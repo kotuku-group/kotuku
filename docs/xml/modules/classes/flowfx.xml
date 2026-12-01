@@ -1,0 +1,544 @@
+<?xml version="1.0"?>
+<?xml-stylesheet type="text/xsl" href="class.xsl"?>
+
+<book>
+  <info>
+    <name>FlowFX</name>
+    <type>class</type>
+    <module>Filter</module>
+    <comment>Synthesises directional height maps and fibre fields along a 2D vector or angle field.</comment>
+    <version>1</version>
+    <id>1fde4618</id>
+    <idstring>FLOWFX</idstring>
+    <category>Graphics</category>
+    <copyright>Paul Manias © 2010-2026</copyright>
+    <description>
+<p>FlowFX is a generator effect that renders a 2D direction field in one of two <fl>Mode</fl> settings.  <code>STREAMLINES</code> traces curves from a deterministic seeding lattice and splats analytical cross-section height profiles, which suits flowing hair locks, combed fur, felt, wool and coarse fibres.  <code>LIC</code> (line integral convolution) smears a fine seeded grain along the field at every pixel, which suits brushed metal, silk sheen, velvet and dense undercoat where individual strands approach the pixel scale.</p>
+<p>The direction field is built in (<fl>FieldMode</fl> <code>CURL</code> or <code>PERLIN_ANGLE</code>), or read from an earlier result or standard source through <fl>FieldFilter</fl> or <fl>FieldType</fl>.  <code>INPUT_VECTOR</code> reads a <code>VECTOR_F32</code> direction, or the red and green channels of an <code>RGBA8</code> image decoded as <code>(2R - 1, 2G - 1)</code>.  <code>INPUT_ANGLE</code> reads a <code>SCALAR_F32</code> value, or the <fl>FieldChannel</fl> of an image, as an angle in turns: <code>[0, 1)</code> covers <code>[0, 360)</code> degrees clockwise from <code>+X</code>.  Directions are in primitive coordinates.  <fl>FieldStrength</fl> blends the field with the base direction given by <fl>Angle</fl>.</p>
+<p>By default FlowFX outputs a <code>SCALAR_F32</code> height field (<code>OutputMode = HEIGHT</code>) so results feed directly into <class name="LightingFX">LightingFX</class>, <class name="GradientMapFX">GradientMapFX</class>, <class name="DisplacementFX">DisplacementFX</class> and <class name="CompositeFX">CompositeFX</class> without 8-bit quantisation.  Setting <fl>OutputMode</fl> to <code>IMAGE</code> renders an opaque greyscale <code>RGBA8</code> preview.  <fl>Content</fl> selects what is rendered: the <code>HEIGHT</code> map, a per-strand <code>ID</code> in <code>[0, 1)</code> for colour variation, the accumulated strand <code>COVERAGE</code> in <code>[0, 1]</code>, the unit tangent <code>DIRECTION</code> as a <code>VECTOR_F32</code> surface (which requires <code>OutputMode = VECTOR</code>), or anti-aliased <code>COLOUR</code> strands drawn through the <fl>ColourMap</fl> or <fl>Stops</fl> ramp.  <code>LIC</code> mode supports <code>HEIGHT</code> and <code>DIRECTION</code> only.</p>
+<p>Lengths are in primitive units.  Percentages in <fl>CellWidth</fl>, <fl>WavelengthX</fl> and <fl>OriginX</fl> refer to the width of the filter region, percentages in <fl>CellHeight</fl>, <fl>WavelengthY</fl> and <fl>OriginY</fl> refer to its height, and percentages in <fl>StepLength</fl> and <fl>StrandWidth</fl> refer to the normalised diagonal of the filter region (<code>sqrt((width^2 + height^2) / 2)</code>). <fl>OriginX</fl> and <fl>OriginY</fl> are measured from the top-left corner of the filter region.  In <code>LIC</code> mode <fl>StrandWidth</fl> is the grain scale and <fl>Steps</fl> is the number of steps traced in each direction.</p>
+<p><fl>PeriodX</fl> and <fl>PeriodY</fl> repeat the output after a whole number of cells.  The built-in field must then repeat too: <code>PeriodX * CellWidth</code> must be a whole multiple of <fl>WavelengthX</fl> (likewise for Y), and <fl>Lacunarity</fl> must be an integer if <fl>Octaves</fl> is greater than 1.  In <code>LIC</code> mode the grain is rounded to a whole number of grain cells per period.</p>
+<p><fl>Density</fl>, <fl>StrandWidth</fl>, <fl>Angle</fl>, <fl>FieldStrength</fl> and <fl>PeakHeight</fl> can also vary across the area through parameter maps configured with <class name="FilterEffect" method="SetKey">FilterEffect.SetKey()</class>, for example <code>fx.acSetKey('Angle', 'noise -45 45')</code>.  In <code>STREAMLINES</code> mode each map is sampled once at a strand's seed, before the strand's random variation is applied, so a strand is never cut by a change in the map.  <code>LIC</code> mode samples the maps at each output pixel.  Percentages in a mapped <fl>StrandWidth</fl> refer to the normalised diagonal of the filter region.</p>
+<p>All seeding and integration decisions depend only on <fl>Seed</fl> and cell coordinates, so clipped, partial and full redraws produce identical pixels.  Streamline cost grows with the number of strands and their steps, so prefer <code>LIC</code> mode once strand spacing approaches the pixel scale.</p>
+<p>In SVG, the effect is declared with the <code>xvg:feFlow</code> element and its parameter maps with <code>xvg:param</code> children.  See <fl>XMLDef</fl> and the <class name="SVG">SVG</class> class for the attributes.</p></description>
+    <source>
+      <file path="classes/">filter_flow.cpp</file>
+    </source>
+  </info>
+
+  <actions>
+    <action>
+      <name>Draw</name>
+      <comment>Render the effect to the target bitmap.</comment>
+      <prototype>ERR acDraw(*Object, DOUBLE X, DOUBLE Y, DOUBLE Width, DOUBLE Height)</prototype>
+      <tiriPrototype>err = Object.acDraw(X:num, Y:num, Width:num, Height:num)</tiriPrototype>
+      <input>
+        <param type="INT" name="X">The X position of the region to be drawn.</param>
+        <param type="INT" name="Y">The Y position of the region to be drawn.</param>
+        <param type="INT" name="Width">The width of the region to be drawn.</param>
+        <param type="INT" name="Height">The height of the region to be drawn.</param>
+      </input>
+      <description>
+<p>Draw fails with <code>ERR::FieldNotSet</code> if an <code>INPUT_VECTOR</code> or <code>INPUT_ANGLE</code> <fl>FieldMode</fl> has no field, with <code>ERR::InvalidValue</code> if <fl>Content</fl> and <fl>OutputMode</fl> disagree or a periodic built-in field cannot repeat, and with <code>ERR::NoSupport</code> for <code>ID</code> or <code>COVERAGE</code> content in <code>LIC</code> mode.  It fails with <code>ERR::OutOfRange</code> rather than dropping strands if more than 500,000 cells, 100,000 strands or 2,000,000 segments would be processed.</p>
+      </description>
+    </action>
+
+  </actions>
+
+  <fields>
+    <field>
+      <name>Angle</name>
+      <comment>Base flow direction, in degrees clockwise from +X.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>The direction that strands follow where the field has no influence.  <fl>FieldStrength</fl> blends the field direction with this base direction, so <code>FieldStrength = 0</code> gives straight parallel strands at this angle.  The value must be finite and defaults to 0, which points along +X.  This control accepts a parameter map, which bends the flow across the area.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>Bidirectional</name>
+      <comment>Traces each streamline both ways from its seed.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>INT</type>
+      <description>
+<p>When <code>TRUE</code> (the default), half of each strand's steps are traced backward from its seed and half forward, so strands are centred on the seeding lattice.  When <code>FALSE</code>, every step is traced forward and the strands start at their seeds. Ignored in <code>LIC</code> mode, which always traces <fl>Steps</fl> in each direction.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>CellHeight</name>
+      <comment>Vertical spacing of the streamline seeding lattice.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>UNIT</type>
+      <description>
+<p>Percentages refer to the height of the filter region.  The value must be finite and greater than zero, and defaults to <code>4%</code>.  Each cell receives <fl>Density</fl> candidate strands on average.  <fl>PeriodY</fl> counts whole cells of this height.  Ignored in <code>LIC</code> mode, except to size the period.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>CellWidth</name>
+      <comment>Horizontal spacing of the streamline seeding lattice.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>UNIT</type>
+      <description>
+<p>Percentages refer to the width of the filter region.  The value must be finite and greater than zero, and defaults to <code>4%</code>.  Each cell receives <fl>Density</fl> candidate strands on average.  <fl>PeriodX</fl> counts whole cells of this width.  Ignored in <code>LIC</code> mode, except to size the period.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>ColourMap</name>
+      <comment>Colours <code>COLOUR</code> content through a pre-defined colour ramp.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>STRING</type>
+      <description>
+<p>Each strand is drawn in the colour that its strand ID, in <code>[0, 1)</code>, selects from the named colourmap.  The following colourmaps from the matplotlib and seaborn projects are supported: <code>cmap:crest</code>, <code>cmap:flare</code>, <code>cmap:icefire</code>, <code>cmap:inferno</code>, <code>cmap:magma</code>, <code>cmap:mako</code>, <code>cmap:plasma</code>, <code>cmap:rocket</code>, <code>cmap:viridis</code>.</p>
+<p>Setting a colourmap replaces custom <fl>Stops</fl>.  Set an empty string to clear the ramp and draw strands in greyscale. Other content ignores the ramp.  Unknown names fail with <code>ERR::NotFound</code>.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>CombineMode</name>
+      <comment>Selects how overlapping strands combine in <code>STREAMLINES</code> mode.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="FLC">FLC</type>
+      <description>
+<p><code>MAX</code> (the default) keeps the highest strand at each pixel and is independent of drawing order.  <code>OVER</code> stacks strands in the order selected by <fl>Stacking</fl>, so that upper strands occlude lower ones with anti-aliased edges, which suits layered hair.  <code>ADD</code> sums the strands, which suits soft felt and fur where crossings build up height.</p>
+<p>For <code>ID</code> and <code>DIRECTION</code> content, <code>MAX</code> and <code>ADD</code> report the strand that contributes the most height at each pixel, and <code>OVER</code> reports the top-most strand.  <code>COVERAGE</code> content ignores this setting.  <code>COLOUR</code> content requires <code>OVER</code>, as colours can only be layered.</p>
+<types lookup="FLC"/>
+      </description>
+    </field>
+
+    <field>
+      <name>Content</name>
+      <comment>Selects what the effect renders.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="FLK">FLK</type>
+      <description>
+<p><code>HEIGHT</code> (the default) renders the strand height map.  <code>ID</code> renders a deterministic per-strand value in <code>[0, 1)</code>, and 0 on the background, which can be fed to <class name="GradientMapFX">GradientMapFX</class> to colour individual strands.  <code>COVERAGE</code> renders the accumulated strand mask in <code>[0, 1]</code>, independent of <fl>PeakHeight</fl>.  <code>DIRECTION</code> renders the unit tangent of the strands, or of the field in <code>LIC</code> mode, and requires <fl>OutputMode</fl> to be <code>VECTOR</code>.</p>
+<p><code>COLOUR</code> renders each strand in the colour that its ID selects from the <fl>ColourMap</fl> or <fl>Stops</fl> ramp, or in greyscale if neither is set.  Strands are layered in their <code>OVER</code> stacking order, and their anti-aliased edges blend with the strands beneath them, so edges stay smooth where <code>ID</code> content must choose a single strand at each pixel.  The background is transparent, so the result can serve directly as the albedo for <class name="LightingFX">LightingFX</class> or be composited over a backdrop.  <code>COLOUR</code> requires <fl>OutputMode</fl> <code>IMAGE</code> and <fl>CombineMode</fl> <code>OVER</code>.  Drawing fails with <code>ERR::InvalidValue</code> otherwise.</p>
+<p><code>LIC</code> mode supports <code>HEIGHT</code> and <code>DIRECTION</code> only.  Drawing fails with <code>ERR::NoSupport</code> for other content in <code>LIC</code> mode, and with <code>ERR::InvalidValue</code> if <code>DIRECTION</code> and <code>VECTOR</code> are not used together.</p>
+<types lookup="FLK"/>
+      </description>
+    </field>
+
+    <field>
+      <name>Density</name>
+      <comment>Average number of candidate strands in each seeding cell.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>Fractional values accept a share of the candidates, so <code>0.5</code> seeds a strand in about half of the cells.  The value must lie in [0, 16] and defaults to 1.  A density of 0 produces empty output.  Raising the density adds strands without moving existing ones.  This control accepts a parameter map, which is sampled at each candidate's seed.  Ignored in <code>LIC</code> mode.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>Easing</name>
+      <comment>Shapes the change in strand width from the seed to the <fl>Taper</fl> at the tips.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="GEZ">GEZ</type>
+      <description>
+<p>The width of each strand changes from its full <fl>StrandWidth</fl> at the seed to <fl>Taper</fl> times that width at the tips.  The easing curve remaps the distance from the seed before the width is interpolated, so it controls where the narrowing happens.  <code>LINEAR</code> (the default) narrows evenly.  The <code>IN</code> curves hold the width and narrow late, so <code>CUBIC_IN</code> with a <fl>Taper</fl> of 0 gives grass blades with a sharp tip, and <code>CIRCLE_IN</code> gives a rounded, elliptical tip.  The <code>OUT</code> curves narrow early and leave a long fine tail, which suits hair and whiskers.  The <code>IN_OUT</code> curves hold the width near the seed and near the tips and narrow in between.  A <fl>Bidirectional</fl> strand applies the curve to each half, so <code>CUBIC_IN</code> gives a cigar and <code>OUT</code> a narrow body with fine tails.  Height follows the width.  Has no effect when <fl>Taper</fl> is 1, and ignored in <code>LIC</code> mode.</p>
+<types lookup="GEZ"/>
+      </description>
+    </field>
+
+    <field>
+      <name>FieldChannel</name>
+      <comment>Selects the channel read as an angle from an image field.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="MCH">MCH</type>
+      <description>
+<p>Used when <fl>FieldMode</fl> is <code>INPUT_ANGLE</code> and the field is an <code>RGBA8</code> image.  Accepts <code>RED</code>, <code>GREEN</code>, <code>BLUE</code>, <code>ALPHA</code> and <code>LUMINANCE</code> (the default).  The channel value in <code>[0, 1)</code> maps to <code>[0, 360)</code> degrees.  Ignored for <code>SCALAR_F32</code> fields and in other field modes.</p>
+<types lookup="MCH"/>
+      </description>
+    </field>
+
+    <field>
+      <name>FieldFilter</name>
+      <comment>Optional earlier effect that supplies the direction field.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type class="FilterEffect">*FilterEffect</type>
+      <description>
+<p>Bind an earlier effect in the same filter to steer the flow when <fl>FieldMode</fl> is <code>INPUT_VECTOR</code> or <code>INPUT_ANGLE</code>.  The producer is sampled bilinearly with clamped edges, and its whole result is computed even when only part of the FlowFX is drawn.  Setting a non-null producer sets <fl>FieldType</fl> to <code>REFERENCE</code>, and setting <code>NULL</code> sets it to <code>NONE</code>.</p>
+<p>The field does not contribute to the default primitive subregion.  A <code>DIRECTION</code> output from another FlowFX can be used directly, so that one flow steers another.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>FieldMode</name>
+      <comment>Selects the source of the direction field.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="FLD">FLD</type>
+      <description>
+<p><code>CURL</code> (the default) uses the curl of a built-in Perlin potential.  The result is divergence-free, so strands stay evenly spaced and roughly parallel without clumping, which suits combed hair and fibres.  <code>PERLIN_ANGLE</code> maps built-in Perlin noise directly to angles.  This is the classic generative flow field, but strands can converge where the angle folds back on itself.  Both built-in fields are shaped by <fl>WavelengthX</fl>, <fl>WavelengthY</fl>, <fl>Octaves</fl>, <fl>Persistence</fl>, <fl>Lacunarity</fl> and <fl>Seed</fl>.</p>
+<p><code>INPUT_VECTOR</code> and <code>INPUT_ANGLE</code> read the field from <fl>FieldFilter</fl> or <fl>FieldType</fl>.  Drawing fails with <code>ERR::FieldNotSet</code> if neither is set.  See the class description for how the inputs are decoded.</p>
+<types lookup="FLD"/>
+      </description>
+    </field>
+
+    <field>
+      <name>FieldStrength</name>
+      <comment>Blends the field direction with the base <fl>Angle</fl>.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>A value of 1 (the default) follows the field, and 0 ignores it and gives straight parallel flow along <fl>Angle</fl>.  The value must lie in [0, 1].  This control accepts a parameter map.</p>
+<p>Intermediate values add the field to the base direction in proportion to the field's local strength, so strands bend less where the field is weak and turn smoothly where it reverses.  The built-in field pulls as strongly as the base direction at its typical strength, and an external vector pulls in proportion to its length, so a unit vector pulls as strongly as the base direction.  Angles read in <code>INPUT_ANGLE</code> mode are unit vectors.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>FieldType</name>
+      <comment>Selects a standard source or earlier effect as the direction field.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type lookup="VSF">VSF</type>
+      <description>
+<p>Defaults to <code>NONE</code>.  Setting a standard source (<code>GRAPHIC</code>, <code>ALPHA</code>, <code>BKGD</code> or <code>BKGD_ALPHA</code>) reads the field from that source and clears <fl>FieldFilter</fl>.  Setting <code>REFERENCE</code> requires <fl>FieldFilter</fl> to be bound before drawing.  Other values fail with <code>ERR::NoSupport</code>.  Only used when <fl>FieldMode</fl> is <code>INPUT_VECTOR</code> or <code>INPUT_ANGLE</code>.</p>
+<types lookup="VSF"/>
+      </description>
+    </field>
+
+    <field>
+      <name>HeightJitter</name>
+      <comment>Maximum fractional random variation in strand height.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>Each strand's peak height is <fl>PeakHeight</fl> scaled by a random factor within <code>1 ± HeightJitter</code>.  The value must lie in [0, 1] and defaults to 0.15.  Ignored in <code>LIC</code> mode.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>Jitter</name>
+      <comment>Random displacement of each strand seed within its cell.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>A value of 0 seeds strands at the centre of each cell, giving a regular grid, and 1 (the default) places them anywhere in the cell.  The value must lie in [0, 1].  Ignored in <code>LIC</code> mode.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>Lacunarity</name>
+      <comment>Frequency multiplier between octaves of the built-in field.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>The value must lie in [1, 8] and defaults to 2.  It must be a whole number if <fl>Octaves</fl> is greater than 1 and the output is periodic.  Ignored when <fl>FieldMode</fl> reads an external field.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>Mode</name>
+      <comment>Selects streamline or line integral convolution rendering.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="FLM">FLM</type>
+      <description>
+<p><code>STREAMLINES</code> (the default) traces discrete strands from a seeding lattice and draws a height profile across each one, which suits hair, fur and coarse fibres.  <code>LIC</code> smears a fine seeded grain along the field at every pixel, which suits brushed metal, silk and dense undercoat where strands would be smaller than a pixel.  Prefer <code>LIC</code> when strand spacing approaches the pixel scale, as streamline cost grows with the number of strands and steps.</p>
+<types lookup="FLM"/>
+      </description>
+    </field>
+
+    <field>
+      <name>Octaves</name>
+      <comment>Number of noise octaves in the built-in field.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>INT</type>
+      <description>
+<p>The value must lie in [1, 8] and defaults to 2.  Each octave adds detail at <fl>Lacunarity</fl> times the frequency and <fl>Persistence</fl> times the amplitude of the previous one.  Ignored when <fl>FieldMode</fl> reads an external field.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>OriginX</name>
+      <comment>Horizontal origin of the seeding lattice and built-in field.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>UNIT</type>
+      <description>
+<p>Measured from the left edge of the filter region.  Percentages refer to the width of the filter region.  The value must be finite and defaults to <code>0%</code>.  Changing the origin translates the whole pattern.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>OriginY</name>
+      <comment>Vertical origin of the seeding lattice and built-in field.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>UNIT</type>
+      <description>
+<p>Measured from the top edge of the filter region.  Percentages refer to the height of the filter region.  The value must be finite and defaults to <code>0%</code>.  Changing the origin translates the whole pattern.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>OutputMode</name>
+      <comment>Selects the format of the output surface.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="FOM">FOM</type>
+      <description>
+<p><code>HEIGHT</code> (the default) produces a <code>SCALAR_F32</code> surface that can feed <class name="LightingFX">LightingFX</class>, <class name="GradientMapFX">GradientMapFX</class> and other numerical inputs without 8-bit quantisation.  <code>IMAGE</code> produces an opaque greyscale <code>RGBA8</code> image with values clamped to <code>[0, 1]</code>.  <code>VECTOR</code> produces a <code>VECTOR_F32</code> surface and must be used with <code>DIRECTION</code> <fl>Content</fl>.</p>
+<types lookup="FOM"/>
+      </description>
+    </field>
+
+    <field>
+      <name>PeakHeight</name>
+      <comment>Nominal peak height of the strands.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>Height is measured at the centre of a strand's cross-section at its seed, before <fl>HeightJitter</fl> is applied.  <fl>Taper</fl> scales it along the strand.  In <code>LIC</code> mode the grain is scaled to <code>[0, PeakHeight]</code>.  The value must be finite and zero or greater, and defaults to 1.  A height of 0 produces an empty height field.  This control accepts a parameter map.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>PeriodX</name>
+      <comment>Horizontal repeat period, in seeding cells.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>INT</type>
+      <description>
+<p>A value greater than 0 makes the output repeat every <code>PeriodX * CellWidth</code> so that it can be tiled seamlessly with <class name="TileFX">TileFX</class>.  The value must lie in [0, 1048576] and defaults to 0, which disables wrapping.  The built-in field must also repeat: <code>PeriodX * CellWidth</code> must be a whole multiple of <fl>WavelengthX</fl>, and <fl>Lacunarity</fl> must be a whole number if <fl>Octaves</fl> is greater than 1.  Otherwise drawing fails with <code>ERR::InvalidValue</code>.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>PeriodY</name>
+      <comment>Vertical repeat period, in seeding cells.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>INT</type>
+      <description>
+<p>A value greater than 0 makes the output repeat every <code>PeriodY * CellHeight</code>.  The value must lie in [0, 1048576] and defaults to 0, which disables wrapping.  The same conditions as <fl>PeriodX</fl> apply to <fl>WavelengthY</fl>.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>Persistence</name>
+      <comment>Amplitude multiplier between octaves of the built-in field.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>The value must lie in [0, 1] and defaults to 0.5.  Lower values give smoother flow.  Ignored when <fl>FieldMode</fl> reads an external field.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>Profile</name>
+      <comment>Selects the cross-section height profile of each strand.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="FLP">FLP</type>
+      <description>
+<p><code>CYLINDER</code> (the default) gives a semicircular ridge with natural cylindrical highlights under <class name="LightingFX">LightingFX</class>.  <code>PARABOLA</code> and <code>COSINE</code> give smooth arches, <code>LINEAR</code> gives a triangular ridge, and <code>FLAT</code> gives a constant height with an anti-aliased edge, which suits masks.  Ignored in <code>LIC</code> mode.</p>
+<types lookup="FLP"/>
+      </description>
+    </field>
+
+    <field>
+      <name>Seed</name>
+      <comment>Selects the built-in field, strand placement and per-strand variation.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>INT64</type>
+      <description>
+<p>Any 64-bit value is accepted.  Defaults to 0.  The same seed always produces the same output, and clipped, partial and full redraws produce identical pixels.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>Stacking</name>
+      <comment>Selects the order in which strands are stacked.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="FLS">FLS</type>
+      <description>
+<p><code>RANDOM</code> (the default) stacks strands in a random order fixed by <fl>Seed</fl>.  <code>FLOW</code> stacks them by the position of their seeds along the base <fl>Angle</fl>: a strand seeded further along the flow lies beneath one seeded further back.  For grass growing up the image (an <fl>Angle</fl> of -90), blades rooted lower down are drawn in front, so that each blade hides the roots of those behind it as it would in a lawn seen from the side.  A parameter map on <fl>Angle</fl> does not affect the order.</p>
+<p>The order decides which strand is on top where strands overlap with <fl>CombineMode</fl> <code>OVER</code> and for <code>COLOUR</code> content, and which strand wins a tie for <code>ID</code> and <code>DIRECTION</code> content.  Both orders are independent of the drawn area, and both repeat with <fl>PeriodX</fl> and <fl>PeriodY</fl>.  Ignored in <code>LIC</code> mode.</p>
+<types lookup="FLS"/>
+      </description>
+    </field>
+
+    <field>
+      <name>StepLength</name>
+      <comment>Distance moved along the field at each integration step.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>UNIT</type>
+      <description>
+<p>Percentages refer to the normalised diagonal of the filter region.  The value must be finite and greater than zero, and defaults to <code>1%</code>.  A strand's length is approximately <code>Steps * StepLength</code>.  Shorter steps follow tight curves more accurately at a higher cost.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>Steps</name>
+      <comment>Number of integration steps for each strand.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>INT</type>
+      <description>
+<p>The value must lie in [1, 256] and defaults to 24.  In <code>STREAMLINES</code> mode this is the nominal number of steps in each strand, varied by <fl>StepsJitter</fl>.  In <code>LIC</code> mode it is the number of steps traced in each direction from every pixel, so the kernel covers <code>2 * Steps * StepLength</code>.  The grain is sampled at most half a grain cell apart along the trace, with extra samples interpolated between steps, so a <fl>StepLength</fl> longer than the grain costs no extra field evaluations and does not alias.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>StepsJitter</name>
+      <comment>Maximum fractional random variation in strand length.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>Each strand's step count is <fl>Steps</fl> scaled by a random factor within <code>1 ± StepsJitter</code>.  The value must lie in [0, 1] and defaults to 0.25.  Ignored in <code>LIC</code> mode.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>Stops</name>
+      <comment>Colours <code>COLOUR</code> content through a custom colour ramp.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>kt::vector&lt;GradientStop&gt;</type>
+      <description>
+<p>Each strand is drawn in the colour that its strand ID, in <code>[0, 1)</code>, selects from the gradient defined by the stops. Because neighbouring strands have unrelated IDs, stops placed in an irregular order of tone give the most natural variation.  At least two stops are required, or the setter fails with <code>ERR::InvalidValue</code>.</p>
+<p>Setting stops replaces any named <fl>ColourMap</fl>.  Set an empty array to clear the ramp and draw strands in greyscale. Other content ignores the ramp.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>StrandWidth</name>
+      <comment>Nominal strand diameter, or the grain scale in <code>LIC</code> mode.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>UNIT</type>
+      <description>
+<p>Percentages refer to the normalised diagonal of the filter region.  The value must be finite and greater than zero, and defaults to <code>0.8%</code>.  In <code>STREAMLINES</code> mode this is the width of each strand at its seed, its widest point, before <fl>WidthJitter</fl> is applied.  <fl>Taper</fl> sets the width at the tips.  In <code>LIC</code> mode it is the size of the grain cells smeared along the field.  This control accepts a parameter map, whose percentages also refer to the normalised diagonal.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>Taper</name>
+      <comment>Width at the tips of each strand, as a fraction of its width at the seed.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>Each strand is at its full <fl>StrandWidth</fl> at its seed and narrows towards its tips to <code>Taper</code> times that width, following the <fl>Easing</fl> curve, which is linear by default.  Height falls in proportion to width.  A value of 0 brings strands to a fine point, which suits grass blades and hair tips, and 1 (the default) keeps them at full width and height to rounded ends.  The value must lie in [0, 1].</p>
+<p>When <fl>Bidirectional</fl> is <code>FALSE</code>, the seed is the start of the strand, so the strand narrows from one end to the other. When <code>TRUE</code> (the default), the seed lies at the middle of the strand and both halves narrow towards their tips, giving a <code>Taper</code> to <fl>StrandWidth</fl> to <code>Taper</code> progression.  Ignored in <code>LIC</code> mode.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>WavelengthX</name>
+      <comment>Horizontal wavelength of the first octave of the built-in field.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>UNIT</type>
+      <description>
+<p>Percentages refer to the width of the filter region.  The value must be finite and greater than zero, and defaults to <code>25%</code>.  Larger values give broader sweeps.  Ignored when <fl>FieldMode</fl> reads an external field.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>WavelengthY</name>
+      <comment>Vertical wavelength of the first octave of the built-in field.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>UNIT</type>
+      <description>
+<p>Percentages refer to the height of the filter region.  The value must be finite and greater than zero, and defaults to <code>25%</code>.  Ignored when <fl>FieldMode</fl> reads an external field.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>WidthJitter</name>
+      <comment>Maximum fractional random variation in strand width.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>Each strand's width is <fl>StrandWidth</fl> scaled by a random factor within <code>1 ± WidthJitter</code>.  The value must lie in [0, 0.95] and defaults to 0.2.  Ignored in <code>LIC</code> mode.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>XMLDef</name>
+      <comment>Describes the primitive using the <class name="FilterEffect" field="XMLDef">FilterEffect.XMLDef</class> format.</comment>
+      <access read="G">Get</access>
+      <type>STRING</type>
+      <description>
+<p>The element is <code>xvg:feFlow</code>, with lower camel-case attributes named after the fields, a <code>field</code> attribute for the direction field, an <code>xvg:param</code> child for each parameter map, and a <code>colormap</code> attribute or <code>stop</code> children for the colour ramp.  Fields at their default values are omitted.</p>
+      </description>
+      <tags>caller-owns-result</tags>
+    </field>
+
+  </fields>
+  <types>
+    <constants lookup="FLC" comment="Overlap compositing modes for FlowFX streamlines.">
+      <const name="ADD">Sum overlapping strand heights.</const>
+      <const name="MAX">Retain the highest strand sample at each pixel (order-independent).</const>
+      <const name="OVER">Layer strands in deterministic random z-order with anti-aliased edge occlusion.</const>
+    </constants>
+
+    <constants lookup="FLD" comment="Direction-field sources for FlowFX.">
+      <const name="CURL">Divergence-free curl of a built-in scalar Perlin potential; keeps strands naturally parallel.</const>
+      <const name="INPUT_ANGLE">Sample a scalar angle from FieldFilter (SCALAR_F32 or FieldChannel mapped to [0, 360) degrees).</const>
+      <const name="INPUT_VECTOR">Sample a 2D direction vector from FieldFilter (VECTOR_F32 or RG channels).</const>
+      <const name="PERLIN_ANGLE">Map built-in Perlin noise directly to flow angles (classic Tyler Hobbs flow field).</const>
+    </constants>
+
+    <constants lookup="FLK" comment="Output content types for FlowFX.">
+      <const name="COLOUR">Anti-aliased RGBA8 image of strands coloured through the ColourMap or Stops ramp by strand ID.</const>
+      <const name="COVERAGE">Accumulated strand mask in [0, 1].</const>
+      <const name="DIRECTION">Unit tangent direction (tx, ty) as a VECTOR_F32 surface.</const>
+      <const name="HEIGHT">Surface height map (SCALAR_F32 when OutputMode is HEIGHT, greyscale RGBA8 when IMAGE).</const>
+      <const name="ID">Deterministic per-strand hash in [0, 1) for colour variation, and 0 on background.</const>
+    </constants>
+
+    <constants lookup="FLM" comment="Rendering modes for FlowFX.">
+      <const name="LIC">Convolve a high-frequency noise field along the flow field per pixel for ultra-fine grain.</const>
+      <const name="STREAMLINES">Trace discrete curves from a seeded lattice and splat analytical height profiles.</const>
+    </constants>
+
+    <constants lookup="FLP" comment="Cross-section height profiles for FlowFX streamlines.">
+      <const name="COSINE">Raised cosine arch 0.5 * (1 + cos(pi * d)).</const>
+      <const name="CYLINDER">Semicircular ridge sqrt(1 - d^2); produces natural cylindrical highlights under LightingFX.</const>
+      <const name="FLAT">Constant height across the strand width with an anti-aliased edge.</const>
+      <const name="LINEAR">Triangular tent ridge 1 - |d|.</const>
+      <const name="PARABOLA">Smooth parabolic arch 1 - d^2.</const>
+    </constants>
+
+    <constants lookup="FLS" comment="Strand stacking orders for FlowFX.">
+      <const name="FLOW">Stack strands by seed position along the base angle, with seeds further along the flow stacked beneath.</const>
+      <const name="RANDOM">Stack strands in a random order fixed by the seed.</const>
+    </constants>
+
+    <constants lookup="FOM" comment="Output modes for numerical filter effects.">
+      <const name="HEIGHT">Produce a single-component SCALAR_F32 floating-point surface for numerical filter inputs.</const>
+      <const name="IMAGE">Produce the usual RGBA8 colour image.</const>
+      <const name="NATIVE">BlurFX preserves its input format, including scalar and vector floats.</const>
+      <const name="VECTOR">Produce a two-component VECTOR_F32 floating-point surface.</const>
+    </constants>
+
+    <constants lookup="GEZ" comment="Gradient easing functions.">
+      <const name="CIRCLE_IN">Circular ease-in, following a quarter circle.  The slope is vertical at the end.</const>
+      <const name="CIRCLE_IN_OUT">Circular ease-in and ease-out.  The slope is vertical at the midpoint.</const>
+      <const name="CIRCLE_OUT">Circular ease-out, following a quarter circle.  The slope is vertical at the start.</const>
+      <const name="CUBIC_IN">Cubic ease-in.</const>
+      <const name="CUBIC_IN_OUT">Cubic ease-in and ease-out.</const>
+      <const name="CUBIC_OUT">Cubic ease-out.</const>
+      <const name="IN">Ease-in (slow start).</const>
+      <const name="IN_OUT">Smoothstep-style ease-in and ease-out.</const>
+      <const name="LINEAR">Linear interpolation (no easing) - the default.</const>
+      <const name="OUT">Ease-out (slow end).</const>
+    </constants>
+
+    <constants lookup="MCH" comment="Channel selection for scalar maps, such as height, ambient occlusion and roughness maps.">
+      <const name="ALPHA">The alpha channel.</const>
+      <const name="BLUE">The blue channel.</const>
+      <const name="GREEN">The green channel, which is the roughness channel of a packed ORM map.</const>
+      <const name="LUMINANCE">The luminance of the stored red, green and blue values, weighted 0.2126, 0.7152 and 0.0722.</const>
+      <const name="RED">The red channel.  This is the default, and the occlusion channel of a packed ORM map.</const>
+    </constants>
+
+    <constants lookup="VSF" comment="Filter source types.">
+      <const name="ALPHA">As for <code>GRAPHIC</code> except that only the alpha channel is used.</const>
+      <const name="BKGD">An image snapshot of the SVG document under the filter region at the time that the filter element was invoked.</const>
+      <const name="BKGD_ALPHA">As for <code>BKGD</code> but only the alpha channel is used.</const>
+      <const name="FILL">The value of the fill property on the target element for the filter effect.</const>
+      <const name="GRAPHIC">Represents the graphics elements that were the original input into the filter element.</const>
+      <const name="IGNORE">The filter does not require an input source.</const>
+      <const name="PREVIOUS">Use the previous effect as input, or source graphic if no previous effect.</const>
+      <const name="REFERENCE">This value is an assigned name for the filter primitive in the form of a custom-ident. If supplied, then graphics that result from processing this filter primitive can be referenced by an in attribute on a subsequent filter primitive within the same filter element. If no value is provided, the output will only be available for re-use as the implicit input into the next filter primitive if that filter primitive provides no value for its in attribute.</const>
+      <const name="STROKE">The value of the stroke property on the target element for the filter effect.</const>
+    </constants>
+
+  </types>
+  <structs>
+  </structs>
+</book>

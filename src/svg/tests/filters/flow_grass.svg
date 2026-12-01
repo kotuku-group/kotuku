@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+Grass lawn.  Blades grow upward from their seeds (bidirectional="false") and content="colour" draws each one in a
+colour that its strand ID selects from the stops, with anti-aliased edges against the blades beneath it.  The blades
+are composited over a dark backdrop that shows through the gaps at their roots.  Lighting is flat, without a lighting
+stage.  A weak field with a long vertical
+wavelength keeps blades nearly straight, and a high-frequency noise map on 'angle' gives each blade its own lean.
+
+Each blade starts at its full strandWidth at the root and taper="0" narrows it to a fine point at the tip.
+easing="cubicIn" holds the width for most of the blade so that the narrowing happens near the tip.
+stacking="flow" draws blades rooted lower down in front, so that each blade hides the roots of those behind it.
+-->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" width="700" height="500"
+  viewBox="0 0 700 500">
+  <defs>
+    <filter id="grass" filterUnits="userSpaceOnUse" x="0" y="0" width="700" height="500"
+      color-interpolation-filters="sRGB">
+
+      <!-- High-frequency noise gives each blade an independent lean, sampled once at its seed. -->
+      <xvg:feFractalNoise seed="4" type="fractalNoise" baseFrequency="0.4" numOctaves="1" normalise="true"
+        result="lean">
+        <stop offset="0" stop-color="#000000"/>
+        <stop offset="1" stop-color="#ffffff"/>
+      </xvg:feFractalNoise>
+
+      <xvg:feFlow seed="21" angle="-90" fieldStrength="0.12" wavelengthX="30%" wavelengthY="300%" cellWidth="1%"
+        cellHeight="2%" density="2.5" steps="14" stepLength="0.7%" stepsJitter="0.4" strandWidth="1%"
+        widthJitter="0.35" taper="0" easing="cubicIn" bidirectional="false" profile="flat" combineMode="over"
+        stacking="flow" content="colour" xvg:outputMode="image" result="blades">
+        <xvg:param target="angle" in="lean" min="-125" max="-55" channel="red"/>
+        <stop offset="0" stop-color="#1d3311"/>
+        <stop offset="0.15" stop-color="#2f5a1c"/>
+        <stop offset="0.3" stop-color="#4f7d24"/>
+        <stop offset="0.45" stop-color="#3a6b2a"/>
+        <stop offset="0.6" stop-color="#6d9a35"/>
+        <stop offset="0.75" stop-color="#487a1f"/>
+        <stop offset="0.9" stop-color="#8aac45"/>
+        <stop offset="1" stop-color="#5e8c2e"/>
+      </xvg:feFlow>
+
+      <feFlood flood-color="#1d3311" result="soil"/>
+      <feComposite in="blades" in2="soil" operator="over"/>
+    </filter>
+  </defs>
+
+  <rect width="700" height="500" filter="url(#grass)"/>
+</svg>

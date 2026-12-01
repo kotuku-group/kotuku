@@ -16,6 +16,7 @@
 #include "classes/filter_convolve.cpp"
 #include "classes/filter_displacement.cpp"
 #include "classes/filter_flood.cpp"
+#include "classes/filter_flow.cpp"
 #include "classes/filter_gradientmap.cpp"
 #include "classes/filter_image.cpp"
 #include "classes/filter_lighting.cpp"
@@ -46,10 +47,11 @@
 #include "tests/unit_filter_lookup.cpp"
 #include "tests/unit_filter_tile.cpp"
 #include "tests/unit_filter_scatter.cpp"
+#include "tests/unit_filter_flow.cpp"
 
 //********************************************************************************************************************
 // Runs the native unit tests through MODTest().  Options names a single suite, e.g. "filter:sampling",
-// "filter:lookup", "filter:tile" or "filter:scatter", or is empty to run every suite.
+// "filter:lookup", "filter:tile", "filter:scatter" or "filter:flow", or is empty to run every suite.
 
 void filter_unit_tests(std::string_view Options, int &Passed, int &Total)
 {
@@ -57,6 +59,7 @@ void filter_unit_tests(std::string_view Options, int &Passed, int &Total)
    if (Options.empty() or (Options IS "filter:lookup")) filter_lookup_unit_tests(Passed, Total);
    if (Options.empty() or (Options IS "filter:tile")) filter_tile_unit_tests(Passed, Total);
    if (Options.empty() or (Options IS "filter:scatter")) filter_scatter_unit_tests(Passed, Total);
+   if (Options.empty() or (Options IS "filter:flow")) filter_flow_unit_tests(Passed, Total);
 }
 #endif
 
