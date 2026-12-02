@@ -201,6 +201,17 @@
     </field>
 
     <field>
+      <name>Flags</name>
+      <comment>Optional rendering flags for FlowFX.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="FLF">FLF</type>
+      <description>
+<p>Defaults to <code>NIL</code>.  Setting <code>SSAA</code> enables adaptive band-local supersampling (<code>2x</code> to <code>4x</code>) with a separable Mitchell-Netravali reconstruction filter for thin streamlines (<code>StrandWidth</code> below two device pixels), suppressing moiré interference when strands pack closely together.  <code>SSAA</code> applies to <code>HEIGHT</code>, <code>COVERAGE</code> and <code>COLOUR</code> content in <code>STREAMLINES</code> mode and is ignored for <code>ID</code>, <code>DIRECTION</code>, <code>LIC</code> and <code>FOLDS</code>.</p>
+<types lookup="FLF"/>
+      </description>
+    </field>
+
+    <field>
       <name>FoldLength</name>
       <comment>Distance over which folds rise and subside in <code>FOLDS</code> mode.</comment>
       <access read="R" write="S">Read/Set</access>
@@ -526,6 +537,10 @@ them, and <code>LINEAR</code> sharp pleats.</li>
       <const name="INPUT_ANGLE">Sample a scalar angle from FieldFilter (SCALAR_F32 or FieldChannel mapped to [0, 360) degrees).</const>
       <const name="INPUT_VECTOR">Sample a 2D direction vector from FieldFilter (VECTOR_F32 or RG channels).</const>
       <const name="PERLIN_ANGLE">Map built-in Perlin noise directly to flow angles (classic Tyler Hobbs flow field).</const>
+    </constants>
+
+    <constants lookup="FLF" comment="Optional rendering flags for FlowFX.">
+      <const name="SSAA">Enable adaptive band-local supersampling with Mitchell-Netravali downsampling for thin streamlines.</const>
     </constants>
 
     <constants lookup="FLK" comment="Output content types for FlowFX.">

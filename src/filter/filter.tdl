@@ -356,6 +356,9 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     'COVERAGE: Accumulated strand mask in [0, 1].',
     'COLOUR: Anti-aliased RGBA8 image of strands coloured through the ColourMap or Stops ramp by strand ID.')
 
+  flags('FLF', { comment='Optional rendering flags for FlowFX.' },
+    'SSAA: Enable adaptive band-local supersampling with Mitchell-Netravali downsampling for thin streamlines.')
+
   enums('WVP', { type='int', start=0, comment='Interlacing weave patterns for WeaveFX.' },
     'PLAIN: Classic 1/1 over-under tabby weave.',
     'TWILL: Diagonal ribbed weave controlled by FloatOver, FloatUnder and TwillStep.',
@@ -477,7 +480,7 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
   klass('FlowFX', {
     base='FilterEffect', src='classes/filter_flow.cpp', output='classes/filter_flow_def.c',
     comment='Directional flow-field streamline and fibre filter support class.', extended=true,
-    references={ 'FLM', 'FLD', 'FLP', 'FLC', 'FLK', 'VSF', 'MCH', 'FOM', 'GEZ', 'FLS' }
+    references={ 'FLM', 'FLD', 'FLP', 'FLC', 'FLK', 'VSF', 'MCH', 'FOM', 'GEZ', 'FLS', 'FLF' }
   }, [[
     ~vector(struct(GradientStop)) Stops
     ~int(FLM) Mode
@@ -491,6 +494,7 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     ~int(FOM) OutputMode
     ~int(GEZ) Easing
     ~int(FLS) Stacking
+    ~int(FLF) Flags
   ]])
 
   klass('GradientMapFX', {

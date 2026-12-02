@@ -92,6 +92,11 @@ static const struct FieldDef clFlowFXFLS[] = {
    { nullptr, 0 }
 };
 
+static const struct FieldDef clFlowFXFLF[] = {
+   { "Ssaa", 0x00000001 },
+   { nullptr, 0 }
+};
+
 static ERR FLOWFX_New(extFlowFX *Self) {
    new (Self) extFlowFX(Self->Class, Self->UID);
    return ERR::Okay;

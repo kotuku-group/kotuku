@@ -3407,6 +3407,7 @@ ERR svgState::parse_fe_flow(objVectorFilter *Filter, XTag &Tag) noexcept
       FreeResource(fx);
       return error;
    }
+   fx->setFlags(FLF::SSAA);
 
    std::string_view field_source;
    std::string result_name;

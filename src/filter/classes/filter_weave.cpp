@@ -61,6 +61,11 @@ In SVG, the effect is declared with the `xvg:feWeave` element and its parameter 
 
 -END-
 
+TODO:
+* Built-in yarn colour striping (`WarpAltColour` / `WeftAltColour` / `StripePattern`): Direct zero-graph gingham,
+  houndstooth, and simple tartan checks without constructing upstream stripe images.
+* `GapMap` named input: Optional textured backing beneath open pores (e.g. lace over velvet or printed lining).
+
 *********************************************************************************************************************/
 
 #include "weave_pattern.h"

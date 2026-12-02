@@ -463,6 +463,15 @@ enum class FLK : int {
    COLOUR = 4,
 };
 
+// Optional rendering flags for FlowFX.
+
+enum class FLF : uint32_t {
+   NIL = 0,
+   SSAA = 0x00000001,
+};
+
+DEFINE_ENUM_FLAG_OPERATORS(FLF)
+
 // Interlacing weave patterns for WeaveFX.
 
 enum class WVP : int {
@@ -1789,12 +1798,12 @@ class objFlowFX : public objFilterEffect {
    }
 
    inline ERR getFieldFilter(objFilterEffect * &Value) noexcept {
-      auto field = &this->Class->Dictionary[57];
+      auto field = &this->Class->Dictionary[58];
       return field->GetValue(this, &Value);
    }
 
    inline ERR getFieldType(VSF &Value) noexcept {
-      auto field = &this->Class->Dictionary[43];
+      auto field = &this->Class->Dictionary[44];
       return field->GetValue(this, &Value);
    }
 
@@ -1830,6 +1839,11 @@ class objFlowFX : public objFilterEffect {
 
    inline ERR getStacking(FLS &Value) noexcept {
       Value = *((FLS *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 352));
+      return ERR::Okay;
+   }
+
+   inline ERR getFlags(FLF &Value) noexcept {
+      Value = *((FLF *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 380));
       return ERR::Okay;
    }
 
@@ -1992,102 +2006,107 @@ class objFlowFX : public objFilterEffect {
    // Customised field setting
 
    inline ERR setStops(const std::span<const GradientStop> Value) noexcept {
-      auto field = &this->Class->Dictionary[59];
+      auto field = &this->Class->Dictionary[60];
       return field->WriteValue(this, field, 0x00001310, &Value);
    }
 
    inline ERR setMode(const FLM Value) noexcept {
-      auto field = &this->Class->Dictionary[40];
+      auto field = &this->Class->Dictionary[41];
       return field->WriteValue(this, field, FD_INT, &Value);
    }
 
    inline ERR setFieldMode(const FLD Value) noexcept {
-      auto field = &this->Class->Dictionary[47];
+      auto field = &this->Class->Dictionary[48];
       return field->WriteValue(this, field, FD_INT, &Value);
    }
 
    inline ERR setFieldFilter(objFilterEffect * Value) noexcept {
-      auto field = &this->Class->Dictionary[57];
+      auto field = &this->Class->Dictionary[58];
       return field->WriteValue(this, field, 0x08100309, Value);
    }
 
    inline ERR setFieldType(const VSF Value) noexcept {
-      auto field = &this->Class->Dictionary[43];
-      return field->WriteValue(this, field, FD_INT, &Value);
-   }
-
-   inline ERR setFieldChannel(const MCH Value) noexcept {
-      auto field = &this->Class->Dictionary[50];
-      return field->WriteValue(this, field, FD_INT, &Value);
-   }
-
-   inline ERR setProfile(const FLP Value) noexcept {
-      auto field = &this->Class->Dictionary[45];
-      return field->WriteValue(this, field, FD_INT, &Value);
-   }
-
-   inline ERR setCombineMode(const FLC Value) noexcept {
-      auto field = &this->Class->Dictionary[56];
-      return field->WriteValue(this, field, FD_INT, &Value);
-   }
-
-   inline ERR setContent(const FLK Value) noexcept {
-      auto field = &this->Class->Dictionary[31];
-      return field->WriteValue(this, field, FD_INT, &Value);
-   }
-
-   inline ERR setOutputMode(const FOM Value) noexcept {
       auto field = &this->Class->Dictionary[44];
       return field->WriteValue(this, field, FD_INT, &Value);
    }
 
-   inline ERR setEasing(const GEZ Value) noexcept {
-      auto field = &this->Class->Dictionary[21];
+   inline ERR setFieldChannel(const MCH Value) noexcept {
+      auto field = &this->Class->Dictionary[51];
       return field->WriteValue(this, field, FD_INT, &Value);
    }
 
-   inline ERR setStacking(const FLS Value) noexcept {
+   inline ERR setProfile(const FLP Value) noexcept {
+      auto field = &this->Class->Dictionary[46];
+      return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
+   inline ERR setCombineMode(const FLC Value) noexcept {
+      auto field = &this->Class->Dictionary[57];
+      return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
+   inline ERR setContent(const FLK Value) noexcept {
+      auto field = &this->Class->Dictionary[32];
+      return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
+   inline ERR setOutputMode(const FOM Value) noexcept {
+      auto field = &this->Class->Dictionary[45];
+      return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
+   inline ERR setEasing(const GEZ Value) noexcept {
       auto field = &this->Class->Dictionary[22];
       return field->WriteValue(this, field, FD_INT, &Value);
    }
 
+   inline ERR setStacking(const FLS Value) noexcept {
+      auto field = &this->Class->Dictionary[23];
+      return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
+   inline ERR setFlags(const FLF Value) noexcept {
+      auto field = &this->Class->Dictionary[21];
+      return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
    inline ERR setColourMap(const std::string_view &Value) noexcept {
-      auto field = &this->Class->Dictionary[34];
+      auto field = &this->Class->Dictionary[35];
       return field->WriteValue(this, field, 0x00804300, &Value);
    }
 
    inline ERR setSeed(const int64_t Value) noexcept {
-      auto field = &this->Class->Dictionary[52];
+      auto field = &this->Class->Dictionary[53];
       return field->WriteValue(this, field, FD_INT64, &Value);
    }
 
    inline ERR setWavelengthX(const Unit Value) noexcept {
-      auto field = &this->Class->Dictionary[30];
+      auto field = &this->Class->Dictionary[31];
       return field->WriteValue(this, field, FD_UNIT, &Value);
    }
 
    inline ERR setWavelengthY(const Unit Value) noexcept {
-      auto field = &this->Class->Dictionary[42];
+      auto field = &this->Class->Dictionary[43];
       return field->WriteValue(this, field, FD_UNIT, &Value);
    }
 
    inline ERR setOriginX(const Unit Value) noexcept {
-      auto field = &this->Class->Dictionary[41];
+      auto field = &this->Class->Dictionary[42];
       return field->WriteValue(this, field, FD_UNIT, &Value);
    }
 
    inline ERR setOriginY(const Unit Value) noexcept {
-      auto field = &this->Class->Dictionary[33];
+      auto field = &this->Class->Dictionary[34];
       return field->WriteValue(this, field, FD_UNIT, &Value);
    }
 
    inline ERR setCellWidth(const Unit Value) noexcept {
-      auto field = &this->Class->Dictionary[58];
+      auto field = &this->Class->Dictionary[59];
       return field->WriteValue(this, field, FD_UNIT, &Value);
    }
 
    inline ERR setCellHeight(const Unit Value) noexcept {
-      auto field = &this->Class->Dictionary[32];
+      auto field = &this->Class->Dictionary[33];
       return field->WriteValue(this, field, FD_UNIT, &Value);
    }
 
@@ -2097,7 +2116,7 @@ class objFlowFX : public objFilterEffect {
    }
 
    inline ERR setStrandWidth(const Unit Value) noexcept {
-      auto field = &this->Class->Dictionary[29];
+      auto field = &this->Class->Dictionary[30];
       return field->WriteValue(this, field, FD_UNIT, &Value);
    }
 
@@ -2107,22 +2126,22 @@ class objFlowFX : public objFilterEffect {
    }
 
    inline ERR setFoldLength(const Unit Value) noexcept {
-      auto field = &this->Class->Dictionary[39];
+      auto field = &this->Class->Dictionary[40];
       return field->WriteValue(this, field, FD_UNIT, &Value);
    }
 
    inline ERR setPersistence(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[46];
+      auto field = &this->Class->Dictionary[47];
       return field->WriteValue(this, field, FD_DOUBLE, &Value);
    }
 
    inline ERR setLacunarity(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[28];
+      auto field = &this->Class->Dictionary[29];
       return field->WriteValue(this, field, FD_DOUBLE, &Value);
    }
 
    inline ERR setAngle(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[26];
+      auto field = &this->Class->Dictionary[27];
       return field->WriteValue(this, field, FD_DOUBLE, &Value);
    }
 
@@ -2132,72 +2151,72 @@ class objFlowFX : public objFilterEffect {
    }
 
    inline ERR setDensity(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[24];
+      auto field = &this->Class->Dictionary[25];
       return field->WriteValue(this, field, FD_DOUBLE, &Value);
    }
 
    inline ERR setJitter(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[53];
-      return field->WriteValue(this, field, FD_DOUBLE, &Value);
-   }
-
-   inline ERR setStepsJitter(const double Value) noexcept {
       auto field = &this->Class->Dictionary[54];
       return field->WriteValue(this, field, FD_DOUBLE, &Value);
    }
 
+   inline ERR setStepsJitter(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[55];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
    inline ERR setWidthJitter(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[23];
+      auto field = &this->Class->Dictionary[24];
       return field->WriteValue(this, field, FD_DOUBLE, &Value);
    }
 
    inline ERR setTaper(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[48];
+      auto field = &this->Class->Dictionary[49];
       return field->WriteValue(this, field, FD_DOUBLE, &Value);
    }
 
    inline ERR setPeakHeight(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[37];
-      return field->WriteValue(this, field, FD_DOUBLE, &Value);
-   }
-
-   inline ERR setHeightJitter(const double Value) noexcept {
       auto field = &this->Class->Dictionary[38];
       return field->WriteValue(this, field, FD_DOUBLE, &Value);
    }
 
+   inline ERR setHeightJitter(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[39];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
    inline ERR setLayerScale(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[36];
+      auto field = &this->Class->Dictionary[37];
       return field->WriteValue(this, field, FD_DOUBLE, &Value);
    }
 
    inline ERR setOctaves(const int Value) noexcept {
-      auto field = &this->Class->Dictionary[51];
+      auto field = &this->Class->Dictionary[52];
       return field->WriteValue(this, field, FD_INT, &Value);
    }
 
    inline ERR setSteps(const int Value) noexcept {
-      auto field = &this->Class->Dictionary[35];
+      auto field = &this->Class->Dictionary[36];
       return field->WriteValue(this, field, FD_INT, &Value);
    }
 
    inline ERR setBidirectional(const int Value) noexcept {
-      auto field = &this->Class->Dictionary[55];
+      auto field = &this->Class->Dictionary[56];
       return field->WriteValue(this, field, FD_INT, &Value);
    }
 
    inline ERR setPeriodX(const int Value) noexcept {
-      auto field = &this->Class->Dictionary[27];
+      auto field = &this->Class->Dictionary[28];
       return field->WriteValue(this, field, FD_INT, &Value);
    }
 
    inline ERR setPeriodY(const int Value) noexcept {
-      auto field = &this->Class->Dictionary[49];
+      auto field = &this->Class->Dictionary[50];
       return field->WriteValue(this, field, FD_INT, &Value);
    }
 
    inline ERR setLayers(const int Value) noexcept {
-      auto field = &this->Class->Dictionary[25];
+      auto field = &this->Class->Dictionary[26];
       return field->WriteValue(this, field, FD_INT, &Value);
    }
 
