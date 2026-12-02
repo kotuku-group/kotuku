@@ -151,6 +151,7 @@ end
    assert((fx.periodX is 0) and (fx.periodY is 0), 'Periods default to 0')
    assert(fx.content is FLK_HEIGHT, 'Content defaults to HEIGHT')
    assert(fx.outputMode is FOM_HEIGHT, 'OutputMode defaults to HEIGHT')
+   assert(fx.flags is 0, 'Flags default to NIL')
 
    -- 64-bit seed and distinct StrandWidth vs inherited FilterEffect.Width.
 
@@ -194,7 +195,8 @@ end
       { 'periodX', -1, ERR_OutOfRange }, { 'periodX', 1048577, ERR_OutOfRange },
       { 'periodY', -1, ERR_OutOfRange }, { 'periodY', 1048577, ERR_OutOfRange },
       { 'fieldType', VSF_FILL, ERR_NoSupport },
-      { 'outputMode', FOM_NATIVE, ERR_OutOfRange }
+      { 'outputMode', FOM_NATIVE, ERR_OutOfRange },
+      { 'flags', 0x40, ERR_InvalidValue }
    }
 
    for _, entry in cases do
@@ -1513,4 +1515,83 @@ end
    assert(at(full, 31, 16) is '128,128,128,255', 'A subpixel fold at the width transition must fade to the mean')
    assert(at(full, 30, 16) != '128,128,128,255', 'The adjacent resolved fold must retain its relief')
    assert(at(partial, 31, 16) is at(full, 31, 16), 'The phase derivative must survive a partial redraw')
+end
+
+@Test function SupersamplingFlag()
+   local function draw(Page:num, Flags:num, Extra:table):table
+      local scene <close>, filter = makeScene({ page=Page, transform=Extra?.transform })
+      local cfg = {
+         outputMode=FOM_IMAGE, fieldMode=FLD_PERLIN_ANGLE, seed=7, angle=65, wavelengthX=40, wavelengthY=40,
+         octaves=1, cellWidth=3, cellHeight=3, density=1.2, steps=40, stepLength=1.0, strandWidth=0.75,
+         taper=0.8, content=FLK_COVERAGE, flags=Flags
+      }
+      for k, v in Extra ?? {} do
+         if k != 'transform' then cfg[k] = v end
+      end
+      filter.new('FlowFX', cfg)
+      return render(scene)
+   end
+
+   -- SSAA is opt-in: enabling FLF_SSAA changes thin-strand coverage while remaining clip-invariant.
+   local plain = draw(SIZE, 0)
+   local ssaa = draw(SIZE, FLF_SSAA)
+   local clipped = draw(33, FLF_SSAA)
+   local diff = 0
+   for y in {0 to SIZE} do
+      for x in {0 to SIZE} do
+         assert(not isBlue(ssaa, x, y), f'SSAA draw failed at ({x},{y})')
+         if at(plain, x, y) != at(ssaa, x, y) then diff++ end
+         if (x < 33) and (y < 33) then
+            assert(at(clipped, x, y) is at(ssaa, x, y), f'SSAA redraw differs on partial clip at ({x},{y})')
+         end
+      end
+   end
+   assert(diff > 0, 'FLF_SSAA must alter sub-pixel streamline output relative to default 1x rendering')
+
+   -- Skewed/scaled partial clip invariance with COLOUR content and FLF_SSAA.
+   local colour_full = draw(SIZE, FLF_SSAA, {
+      content=FLK_COLOUR, combineMode=FLC_OVER, colourMap='cmap:viridis', transform='skewX(12) scale(1.05 0.95)'
+   })
+   local colour_clip = draw(33, FLF_SSAA, {
+      content=FLK_COLOUR, combineMode=FLC_OVER, colourMap='cmap:viridis', transform='skewX(12) scale(1.05 0.95)'
+   })
+   for y in {0 to 33} do
+      for x in {0 to 33} do
+         assert(at(colour_clip, x, y) is at(colour_full, x, y), f'SSAA colour clip differs at ({x},{y})')
+      end
+   end
+
+   -- ID content ignores FLF_SSAA so discrete strand identifiers are never averaged.
+   local id_plain = draw(SIZE, 0, { content=FLK_ID })
+   local id_ssaa = draw(SIZE, FLF_SSAA, { content=FLK_ID })
+   for y in {0 to SIZE} do
+      for x in {0 to SIZE} do
+         assert(at(id_ssaa, x, y) is at(id_plain, x, y), f'ID content must ignore FLF_SSAA at ({x},{y})')
+      end
+   end
+end
+
+@Test function SupersamplingWidthMapFallback()
+   local function draw(Flags:num, Mapped:bool):table
+      local scene <close>, filter = makeScene()
+      local map = filter.new('FloodFX', { colour='1,1,1,0' })
+      local flow = filter.new('FlowFX', ridgeFields({
+         content=FLK_COVERAGE, strandWidth=0.75, flags=Flags
+      }))
+      if Mapped then check flow.acSetKey('StrandWidth', f'#{map.id} 3 4 red') end
+      return render(scene)
+   end
+
+   local plain = draw(0, false)
+   local ssaa = draw(FLF_SSAA, false)
+   local mapped = draw(FLF_SSAA, true)
+   local varied = false
+   for y in {0 to SIZE} do
+      for x in {0 to SIZE} do
+         if at(plain, x, y) != at(ssaa, x, y) then varied = true end
+         assert(at(mapped, x, y) is at(ssaa, x, y),
+            f'A transparent width map must use the same supersampling as the fallback width at ({x},{y})')
+      end
+   end
+   assert(varied, 'Supersampling must change coverage in this fixture')
 end

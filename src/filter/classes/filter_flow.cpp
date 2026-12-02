@@ -131,6 +131,7 @@ class extFlowFX : public extFilterEffect {
    int PeriodX = 0;
    int PeriodY = 0;
    int Layers = 1;
+   FLF Flags = FLF::NIL;
 
    std::array<filter_named_input, 1> MapInputs = {{
       { "Field", { .Kind = filter_input_kind::VECTOR_MAP, .ContributesRegion = false, .Optional = true,
@@ -391,6 +392,96 @@ static inline bool flow_eval_capsule(const flow_segment &Seg, float QX, float QY
    OutHeight = float(h);
    OutAlpha = float(alpha);
    return true;
+}
+
+//********************************************************************************************************************
+// Selects a band-local supersampling factor for thin streamlines so closely spaced strands are composited above
+// pixel resolution and low-pass filtered below Nyquist.  ID and DIRECTION outputs stay at 1x because discrete
+// identifiers and unit tangents cannot be linearly averaged.
+
+constexpr int FLOW_MAX_SS = 4;
+constexpr int FLOW_MAX_TAPS = FLOW_MAX_SS * 4;
+
+static int flow_supersample_factor(FLK Content, double MinWidthPx)
+{
+   if ((Content IS FLK::ID) or (Content IS FLK::DIRECTION)) return 1;
+   if (not (MinWidthPx < 2.0)) return 1;
+   if (MinWidthPx < 0.75) return 4;
+   if (MinWidthPx < 1.25) return 3;
+   return 2;
+}
+
+// Normalised 1D Mitchell-Netravali (B = 1/3, C = 1/3) reconstruction weights for supersampling factor SS with
+// HaloSub subpixels on each side.  Preserves thin-line sharpness in the passband while strongly attenuating
+// spatial frequencies above Nyquist.
+
+static int flow_downsample_weights(int SS, int HaloSub, float (&Weights)[FLOW_MAX_TAPS])
+{
+   constexpr double B = 1.0 / 3.0;
+   constexpr double C = 1.0 / 3.0;
+   const int taps = SS + (2 * HaloSub);
+   double sum = 0.0;
+   for (int k = 0; k < taps; k++) {
+      const double x = std::abs((double(k) + 0.5 - (0.5 * double(taps))) / double(SS));
+      double w = 0.0;
+      if (x < 1.0) {
+         w = (((12.0 - (9.0 * B) - (6.0 * C)) * x * x * x) +
+              ((-18.0 + (12.0 * B) + (6.0 * C)) * x * x) +
+              (6.0 - (2.0 * B))) / 6.0;
+      }
+      else if (x < 2.0) {
+         w = (((-B - (6.0 * C)) * x * x * x) +
+              (((6.0 * B) + (30.0 * C)) * x * x) +
+              (((-12.0 * B) - (48.0 * C)) * x) +
+              ((8.0 * B) + (24.0 * C))) / 6.0;
+      }
+      Weights[k] = float(w);
+      sum += w;
+   }
+   const float inv = (sum > 0.0) ? float(1.0 / sum) : 0.0f;
+   for (int k = 0; k < taps; k++) Weights[k] *= inv;
+   return taps;
+}
+
+// Resolves the minimum strand width (in primitive units) used to select the supersampling factor.  When a StrandWidth
+// parameter map is supplied by an earlier effect producer (WholeProducer = true, so its full region is available
+// identically on clipped and full redraws), scan the map if its range or fallback crosses a supersampling threshold.
+// This lets a constant map choose the same factor as the equivalent constant field.
+
+static double flow_min_width_for_ss(const filter_step &Step, const filter_param_sampler &WidthMap, double FinestScale,
+   double DevScale, FLK Content)
+{
+   const auto &src = WidthMap.Map.Source;
+   if ((not WidthMap.Bound) or (not src.Data)) return WidthMap.Constant;
+   const double low = std::min({ WidthMap.Min, WidthMap.Max, WidthMap.Constant });
+   const double high = std::max({ WidthMap.Min, WidthMap.Max, WidthMap.Constant });
+   const double scale = FinestScale * DevScale;
+   const int ss_low = flow_supersample_factor(Content, low * scale);
+   if (ss_low IS flow_supersample_factor(Content, high * scale)) return low;
+
+   const auto input = std::ranges::find_if(Step.Inputs, [](const filter_input &Input) {
+      return (Input.Role IS filter_input_role::PARAMETER) and (Input.Slot IS FLOW_PARAM_STRAND_WIDTH);
+   });
+   if ((input IS Step.Inputs.end()) or (not input->Producer)) return low;
+
+   const auto &bounds = WidthMap.Map.ParameterBounds;
+   if ((not bounds.valid()) or (bounds.left < 0) or (bounds.top < 0) or
+       (bounds.right > src.Width) or (bounds.bottom > src.Height)) return low;
+
+   // Transparent edge addressing can use the fallback beyond the pixels covered by this scan.
+   double min_w = (WidthMap.Map.Contract.Edge IS FEM::TRANSPARENT) ? WidthMap.Constant : high;
+   if (flow_supersample_factor(Content, min_w * scale) IS ss_low) return min_w;
+   for (int64_t y = bounds.top; y < bounds.bottom; y++) {
+      const int64_t sy = y + src.OriginY;
+      for (int64_t x = bounds.left; x < bounds.right; x++) {
+         const double w = WidthMap.sample_pixel(x + src.OriginX, sy);
+         if (w < min_w) {
+            min_w = w;
+            if (flow_supersample_factor(Content, min_w * scale) IS ss_low) return min_w;
+         }
+      }
+   }
+   return min_w;
 }
 
 //********************************************************************************************************************
@@ -813,6 +904,32 @@ static ERR FLOWFX_Draw(extFlowFX *Self, struct acDraw *Args)
    const double px_in_prim = std::max(std::hypot(to_primitive.sx, to_primitive.shx),
       std::hypot(to_primitive.shy, to_primitive.sy));
 
+   // Supersample thin streamlines in band-local space and low-pass filter to output resolution to prevent moire
+   // beating when closely spaced strands approach or exceed Nyquist.  Enabled only when FLF::SSAA is set.
+
+   int ss = 1;
+   constexpr int FLOW_BAND_HEIGHT = 32;
+   if ((Self->Flags & FLF::SSAA) != FLF::NIL) {
+      const double min_prim_width = flow_min_width_for_ss(*step, maps[FLOW_PARAM_STRAND_WIDTH], layers.back().Scale,
+         dev_scale, Self->Content);
+      const double min_width_px = std::max(0.0, min_prim_width * layers.back().Scale * dev_scale);
+      ss = flow_supersample_factor(Self->Content, min_width_px);
+      while (ss > 1) {
+         const int hs = (3 * ss) / 2;
+         const int64_t sub_w = (int64_t(width) * ss) + (2 * hs);
+         const int64_t sub_h = (int64_t(height) * ss) + (2 * hs);
+         const int bh = std::min(std::max(4, FLOW_BAND_HEIGHT / ss), height);
+         const int64_t bp = sub_w * ((int64_t(bh) * ss) + (2 * hs));
+         if ((sub_w <= std::numeric_limits<int>::max()) and (sub_h <= std::numeric_limits<int>::max()) and
+             (bp <= std::numeric_limits<int32_t>::max())) break;
+         ss--;
+      }
+   }
+   const int halo_sub = (ss > 1) ? ((3 * ss) / 2) : 0;
+   const int sub_width = (width * ss) + (2 * halo_sub);
+   const int sub_height = (height * ss) + (2 * halo_sub);
+   const double ss_scale = double(ss);
+
    // Global separation needs a stable candidate range and full coverage for any field and parameter inputs.
    // Otherwise, map the target clip's four corners into primitive coordinates for local seeding.
 
@@ -833,11 +950,14 @@ static ERR FLOWFX_Draw(extFlowFX *Self, struct acDraw *Args)
    }
 
    const double max_radius = 0.5 * (1.0 + Self->WidthJitter) * map_max(FLOW_PARAM_STRAND_WIDTH) * dev_scale;
-   if (not (max_radius <= std::numeric_limits<float>::max())) return ERR::OutOfRange;
+   if (not ((max_radius * ss_scale) <= std::numeric_limits<float>::max())) return ERR::OutOfRange;
+   const double halo_px = (ss > 1) ? (double(halo_sub) / ss_scale) + 0.5 : 0.0;
    double total_cells = 0.0;
    for (auto &layer : layers) {
-      const double reach = flow_trace_reach(*Self, step_len * layer.Scale) +
-         (std::max(0.5, max_radius * layer.Scale) + 1.0) * px_in_prim;
+      const double seg_pad_px = (ss > 1) ?
+         (std::max(0.5, max_radius * layer.Scale * ss_scale) + 1.0) / ss_scale :
+         (std::max(0.5, max_radius * layer.Scale) + 1.0);
+      const double reach = flow_trace_reach(*Self, step_len * layer.Scale) + ((seg_pad_px + halo_px) * px_in_prim);
       if (not flow_cells(orig_x, orig_y, cell_w * layer.Scale, cell_h * layer.Scale, samples.left, samples.top,
           samples.right, samples.bottom, reach, layer.Range)) return ERR::OutOfRange;
       total_cells += layer.Range.count();
@@ -955,25 +1075,29 @@ static ERR FLOWFX_Draw(extFlowFX *Self, struct acDraw *Args)
          if (poly.size() < 2) continue;
 
          const size_t first_segment = segments.size();
-         const double radius = 0.5 * strand.Width * dev_scale;
+         const double radius = 0.5 * strand.Width * dev_scale * ss_scale;
          const double pad = std::max(0.5, radius) + 1.0;
 
          double prev_x = poly[0].X, prev_y = poly[0].Y;
          to_local.transform(&prev_x, &prev_y);
+         prev_x = (prev_x * ss_scale) + double(halo_sub);
+         prev_y = (prev_y * ss_scale) + double(halo_sub);
 
          for (size_t v = 1; v < poly.size(); v++) {
             double cur_x = poly[v].X, cur_y = poly[v].Y;
             to_local.transform(&cur_x, &cur_y);
+            cur_x = (cur_x * ss_scale) + double(halo_sub);
+            cur_y = (cur_y * ss_scale) + double(halo_sub);
 
             const double min_x = std::min(prev_x, cur_x) - pad;
             const double max_x = std::max(prev_x, cur_x) + pad;
             const double min_y = std::min(prev_y, cur_y) - pad;
             const double max_y = std::max(prev_y, cur_y) + pad;
 
-            const int left   = int(std::clamp(std::floor(min_x), 0.0, double(width)));
-            const int right  = int(std::clamp(std::ceil(max_x), 0.0, double(width)));
-            const int top    = int(std::clamp(std::floor(min_y), 0.0, double(height)));
-            const int bottom = int(std::clamp(std::ceil(max_y), 0.0, double(height)));
+            const int left   = int(std::clamp(std::floor(min_x), 0.0, double(sub_width)));
+            const int right  = int(std::clamp(std::ceil(max_x), 0.0, double(sub_width)));
+            const int top    = int(std::clamp(std::floor(min_y), 0.0, double(sub_height)));
+            const int bottom = int(std::clamp(std::ceil(max_y), 0.0, double(sub_height)));
 
             if ((left < right) and (top < bottom)) {
                if (segments.size() >= FLOW_MAX_SEGMENTS) {
@@ -1024,15 +1148,19 @@ static ERR FLOWFX_Draw(extFlowFX *Self, struct acDraw *Args)
 
    if (segments.empty()) return clear_target();
 
-   // Bin segments into horizontal bands (CSR index), preserving strand order in each band.
+   // Bin segments into horizontal bands (CSR index), preserving strand order in each band.  When supersampling,
+   // each band includes a vertical halo of HaloSub subpixels on both sides so adjacent bands filter identically.
 
-   constexpr int FLOW_BAND_HEIGHT = 32;
-   const int band_height = std::min(FLOW_BAND_HEIGHT, height);
+   const int band_height = std::min(std::max(4, FLOW_BAND_HEIGHT / ss), height);
    const int bands = (height + band_height - 1) / band_height;
+   const int band_sub_step = band_height * ss;
+   const int max_sub_rows = band_sub_step + (2 * halo_sub);
 
    std::vector<size_t> band_start(size_t(bands) + 1, 0);
    for (const auto &seg : segments) {
-      for (int b = seg.Top / band_height; b <= (seg.Bottom - 1) / band_height; b++) band_start[b + 1]++;
+      const int b_first = std::max(0, seg.Top - (2 * halo_sub)) / band_sub_step;
+      const int b_last = std::min(bands - 1, (seg.Bottom - 1) / band_sub_step);
+      for (int b = b_first; b <= b_last; b++) band_start[b + 1]++;
    }
    for (int b = 0; b < bands; b++) band_start[b + 1] += band_start[b];
 
@@ -1042,7 +1170,9 @@ static ERR FLOWFX_Draw(extFlowFX *Self, struct acDraw *Args)
       std::vector<size_t> cursor(band_start.begin(), band_start.end() - 1);
       for (size_t i = 0; i < segments.size(); i++) {
          const auto &seg = segments[i];
-         for (int b = seg.Top / band_height; b <= (seg.Bottom - 1) / band_height; b++) {
+         const int b_first = std::max(0, seg.Top - (2 * halo_sub)) / band_sub_step;
+         const int b_last = std::min(bands - 1, (seg.Bottom - 1) / band_sub_step);
+         for (int b = b_first; b <= b_last; b++) {
             entries[cursor[b]++] = uint32_t(i);
          }
       }
@@ -1058,7 +1188,7 @@ static ERR FLOWFX_Draw(extFlowFX *Self, struct acDraw *Args)
    const int payloads = direction ? 2 : ((content IS FLK::ID) ? 1 : (colour ? 3 : 0));
    const int strand_floats = fast_max ? 0 : (direction ? 4 : 2);
 
-   const size_t band_pixels = size_t(width) * size_t(band_height);
+   const size_t band_pixels = size_t(sub_width) * size_t(max_sub_rows);
    const size_t floats_per_pixel = size_t(1 + payloads + strand_floats);
    const size_t bytes_per_worker = band_pixels * ((floats_per_pixel * sizeof(float)) +
       (fast_max ? 0 : sizeof(uint32_t)));
@@ -1077,6 +1207,9 @@ static ERR FLOWFX_Draw(extFlowFX *Self, struct acDraw *Args)
       }
    }
 
+   float weights[FLOW_MAX_TAPS] = { };
+   const int taps = (ss > 1) ? flow_downsample_weights(ss, halo_sub, weights) : 1;
+
    const double taper = Self->Taper;
    const GEZ easing = Self->Easing;
    const FLP profile = Self->Profile;
@@ -1090,11 +1223,13 @@ static ERR FLOWFX_Draw(extFlowFX *Self, struct acDraw *Args)
       return { rgb.r * (1.0f / 255.0f), rgb.g * (1.0f / 255.0f), rgb.b * (1.0f / 255.0f), rgb.a * (1.0f / 255.0f) };
    };
 
-   auto render_band = [&](int Worker, int Band, std::vector<int32_t> &Touched) {
+   auto render_band = [&](int Worker, int Band, std::vector<int32_t> &Touched, std::vector<float> &DownsampleRow) {
       const int top = Band * band_height;
       const int bottom = std::min(height, top + band_height);
-      const int rows = bottom - top;
-      const size_t active_pixels = size_t(width) * size_t(rows);
+      const int sub_top = top * ss;
+      const int sub_bottom = (bottom * ss) + (2 * halo_sub);
+      const int sub_rows = sub_bottom - sub_top;
+      const size_t active_pixels = size_t(sub_width) * size_t(sub_rows);
 
       float *dst = worker_floats + (band_pixels * floats_per_pixel * size_t(Worker));
       float *pay0 = (payloads > 0) ? dst + band_pixels : nullptr;
@@ -1159,11 +1294,11 @@ static ERR FLOWFX_Draw(extFlowFX *Self, struct acDraw *Args)
       if (fast_max) {
          for (size_t e = e_begin; e < e_end; e++) {
             const auto &seg = segments[entries[e]];
-            const int y0 = std::max(top, seg.Top);
-            const int y1 = std::min(bottom, seg.Bottom);
+            const int y0 = std::max(sub_top, seg.Top);
+            const int y1 = std::min(sub_bottom, seg.Bottom);
             for (int y = y0; y < y1; y++) {
                const float qy = float(y) + 0.5f;
-               float *row = dst + std::ptrdiff_t(y - top) * width;
+               float *row = dst + (std::ptrdiff_t(y - sub_top) * sub_width);
                for (int x = seg.Left; x < seg.Right; x++) {
                   float h, a;
                   if (flow_eval_capsule(seg, float(x) + 0.5f, qy, taper, easing, profile, h, a)) {
@@ -1191,11 +1326,11 @@ static ERR FLOWFX_Draw(extFlowFX *Self, struct acDraw *Args)
 
             if (((e_next - e) IS 1) and (content IS FLK::HEIGHT)) {
                const auto &seg = segments[entries[e]];
-               const int y0 = std::max(top, seg.Top);
-               const int y1 = std::min(bottom, seg.Bottom);
+               const int y0 = std::max(sub_top, seg.Top);
+               const int y1 = std::min(sub_bottom, seg.Bottom);
                for (int y = y0; y < y1; y++) {
                   const float qy = float(y) + 0.5f;
-                  const int32_t row_off = (y - top) * width;
+                  const int32_t row_off = (y - sub_top) * sub_width;
                   for (int x = seg.Left; x < seg.Right; x++) {
                      float h, a;
                      if (flow_eval_capsule(seg, float(x) + 0.5f, qy, taper, easing, profile, h, a)) {
@@ -1209,11 +1344,11 @@ static ERR FLOWFX_Draw(extFlowFX *Self, struct acDraw *Args)
                cur_stamp++;
                for (size_t s = e; s < e_next; s++) {
                   const auto &seg = segments[entries[s]];
-                  const int y0 = std::max(top, seg.Top);
-                  const int y1 = std::min(bottom, seg.Bottom);
+                  const int y0 = std::max(sub_top, seg.Top);
+                  const int y1 = std::min(sub_bottom, seg.Bottom);
                   for (int y = y0; y < y1; y++) {
                      const float qy = float(y) + 0.5f;
-                     const int32_t row_off = (y - top) * width;
+                     const int32_t row_off = (y - sub_top) * sub_width;
                      for (int x = seg.Left; x < seg.Right; x++) {
                         float h, a;
                         if (not flow_eval_capsule(seg, float(x) + 0.5f, qy, taper, easing, profile, h, a)) continue;
@@ -1251,31 +1386,85 @@ static ERR FLOWFX_Draw(extFlowFX *Self, struct acDraw *Args)
          }
       }
 
-      // Write the finished band to the target.
+      // Write the finished band to the target, applying separable low-pass downsampling when supersampled.
 
-      for (int y = top; y < bottom; y++) {
-         const std::ptrdiff_t row_off = std::ptrdiff_t(y - top) * width;
-         for (int x = 0; x < width; x++) {
-            const bool inside = inside_region(x, y);
-            const auto i = row_off + x;
-            if (direction) writer.vector(x, y, inside, pay0[i], pay1[i]);
-            else if (colour) writer.colour(x, y, inside, pay0[i], pay1[i], pay2[i], dst[i]);
-            else writer.scalar(x, y, inside, (content IS FLK::ID) ? pay0[i] : dst[i]);
+      if (ss IS 1) {
+         for (int y = top; y < bottom; y++) {
+            const std::ptrdiff_t row_off = std::ptrdiff_t(y - top) * width;
+            for (int x = 0; x < width; x++) {
+               const bool inside = inside_region(x, y);
+               const auto i = row_off + x;
+               if (direction) writer.vector(x, y, inside, pay0[i], pay1[i]);
+               else if (colour) writer.colour(x, y, inside, pay0[i], pay1[i], pay2[i], dst[i]);
+               else writer.scalar(x, y, inside, (content IS FLK::ID) ? pay0[i] : dst[i]);
+            }
+         }
+      }
+      else {
+         auto vertical_filter = [&](const float *Src, int SY0, float *Out) {
+            const float w0 = weights[0];
+            const float *row0 = Src + (std::ptrdiff_t(SY0) * sub_width);
+            for (int bx = 0; bx < sub_width; bx++) Out[bx] = row0[bx] * w0;
+            for (int k = 1; k < taps; k++) {
+               const float wk = weights[k];
+               const float *rowk = Src + (std::ptrdiff_t(SY0 + k) * sub_width);
+               for (int bx = 0; bx < sub_width; bx++) Out[bx] += rowk[bx] * wk;
+            }
+         };
+         auto horizontal_tap = [&](const float *Row, int X) {
+            const float *src = Row + (std::ptrdiff_t(X) * ss);
+            float sum = 0.0f;
+            for (int k = 0; k < taps; k++) sum += src[k] * weights[k];
+            return sum;
+         };
+
+         const size_t channels = colour ? 4 : 1;
+         DownsampleRow.resize(size_t(sub_width) * channels);
+         float *tmp_a = DownsampleRow.data();
+         float *tmp_r = colour ? tmp_a + sub_width : nullptr;
+         float *tmp_g = colour ? tmp_r + sub_width : nullptr;
+         float *tmp_b = colour ? tmp_g + sub_width : nullptr;
+
+         for (int y = top; y < bottom; y++) {
+            const int sy0 = (y - top) * ss;
+            vertical_filter(dst, sy0, tmp_a);
+            if (colour) {
+               vertical_filter(pay0, sy0, tmp_r);
+               vertical_filter(pay1, sy0, tmp_g);
+               vertical_filter(pay2, sy0, tmp_b);
+               for (int x = 0; x < width; x++) {
+                  const float pa = std::clamp(horizontal_tap(tmp_a, x), 0.0f, 1.0f);
+                  const float pr = std::clamp(horizontal_tap(tmp_r, x), 0.0f, pa);
+                  const float pg = std::clamp(horizontal_tap(tmp_g, x), 0.0f, pa);
+                  const float pb = std::clamp(horizontal_tap(tmp_b, x), 0.0f, pa);
+                  writer.colour(x, y, inside_region(x, y), pr, pg, pb, pa);
+               }
+            }
+            else {
+               const bool coverage = content IS FLK::COVERAGE;
+               for (int x = 0; x < width; x++) {
+                  float v = horizontal_tap(tmp_a, x);
+                  v = coverage ? std::clamp(v, 0.0f, 1.0f) : std::max(0.0f, v);
+                  writer.scalar(x, y, inside_region(x, y), v);
+               }
+            }
          }
       }
    };
 
    if (threads <= 1) {
       std::vector<int32_t> touched;
-      for (int band = 0; band < bands; band++) render_band(0, band, touched);
+      std::vector<float> downsample_row;
+      for (int band = 0; band < bands; band++) render_band(0, band, touched, downsample_row);
    }
    else {
       BS::thread_pool pool(threads);
       for (int worker = 0; worker < threads; worker++) {
          pool.detach_task([&, worker]() {
             std::vector<int32_t> touched;
+            std::vector<float> downsample_row;
             for (int band = worker; band < bands; band += threads) {
-               render_band(worker, band, touched);
+               render_band(worker, band, touched, downsample_row);
             }
          });
       }
@@ -1629,6 +1818,25 @@ static ERR FLOWFX_SET_FieldType(extFlowFX *Self, VSF Value)
       default:
          return ERR::NoSupport;
    }
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+Flags: Optional rendering flags for FlowFX.
+Lookup: FLF
+
+Defaults to `NIL`.  Setting `SSAA` enables adaptive band-local supersampling (`2x` to `4x`) with a separable
+Mitchell-Netravali reconstruction filter for thin streamlines (`StrandWidth` below two device pixels), suppressing
+moiré interference when strands pack closely together.  `SSAA` applies to `HEIGHT`, `COVERAGE` and `COLOUR` content
+in `STREAMLINES` mode and is ignored for `ID`, `DIRECTION`, `LIC` and `FOLDS`.
+
+*********************************************************************************************************************/
+
+static ERR FLOWFX_SET_Flags(extFlowFX *Self, FLF Value)
+{
+   if ((Value & ~FLF::SSAA) != FLF::NIL) return ERR::InvalidValue;
+   return update_flow(Self, Self->Flags, Value);
 }
 
 /*********************************************************************************************************************
@@ -2269,6 +2477,7 @@ static const FieldArray clFlowFXFields[] = {
    { "PeriodX",       FDF_INT|FDF_RW, nullptr, FLOWFX_SET_PeriodX },
    { "PeriodY",       FDF_INT|FDF_RW, nullptr, FLOWFX_SET_PeriodY },
    { "Layers",        FDF_INT|FDF_RW, nullptr, FLOWFX_SET_Layers },
+   { "Flags",         FDF_INTFLAGS|FDF_RW, nullptr, FLOWFX_SET_Flags, &clFlowFXFLF },
    // Virtual fields
    { "FieldFilter",   FDF_VIRTUAL|FDF_OBJECT|FDF_RW|FDF_PURE, FLOWFX_GET_FieldFilter, FLOWFX_SET_FieldFilter, CLASSID::FILTEREFFECT },
    { "FieldType",     FDF_VIRTUAL|FDF_INT|FDF_LOOKUP|FDF_RW|FDF_PURE, FLOWFX_GET_FieldType, FLOWFX_SET_FieldType, &clFlowFXVSF },
