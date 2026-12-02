@@ -59,6 +59,7 @@ In SVG, the effect is declared with the `xvg:feFlow` element and its parameter m
 
 #include "flow_field.h"
 #include "../filter_colour_ramp.h"
+#include <atomic>
 #include <numeric>
 
 enum flow_param : uint16_t {
@@ -226,15 +227,13 @@ struct flow_direction_field {
    bool Angle = false;                          // The map holds angles in [0, 1) rather than vectors
    bool Encoded = false;                        // RGBA8 vector channels store (v + 1) / 2
 
-   flow_vec2 operator()(double X, double Y, double AngleRad, double FieldStrength) const {
-      if (Builtin) return Builtin->eval_direction(X, Y, AngleRad, FieldStrength);
-
-      const flow_vec2 u0 = { std::cos(AngleRad), std::sin(AngleRad) };
-      if (FieldStrength <= 0.0) return u0;
+   flow_vec2 operator()(double X, double Y, const flow_base_direction &Base, double FieldStrength) const {
+      if (Builtin) return Builtin->eval_direction(X, Y, Base, FieldStrength);
+      if (FieldStrength <= 0.0) return Base.Unit;
 
       double sx = X, sy = Y;
       ToScene.transform(&sx, &sy);
-      if (Angle) return flow_blend_direction(u0, sample_angle(sx, sy), FieldStrength);
+      if (Angle) return flow_blend_direction(Base.Unit, sample_angle(sx, sy), FieldStrength);
 
       const auto value = Map->sample(sx, sy);
       double vx = value[0], vy = value[1];
@@ -242,7 +241,7 @@ struct flow_direction_field {
          vx = (2.0 * vx) - 1.0;
          vy = (2.0 * vy) - 1.0;
       }
-      return flow_blend_direction(u0, { vx, vy }, FieldStrength, flow_vector_weight({ vx, vy }));
+      return flow_blend_vector(Base.Unit, { vx, vy }, FieldStrength);
    }
 
    // Bilinear blend of the unit vectors of the four angle samples around scene point (SX, SY).
@@ -287,21 +286,118 @@ struct flow_segment {
 };
 
 //********************************************************************************************************************
-// Writes results to the target: zero outside the primitive subregion for numerical surfaces, and transparent black
-// outside it for RGBA8 (which is opaque greyscale inside).
+// FlowFX pixels sample the half-open primitive region at their centres.  Each affine coordinate is monotonic along
+// a scanline, so its accepted range can be found using the same comparisons as an individual pixel test.
+
+struct flow_span {
+   int Left, Right;
+};
+
+template<class Fn>
+static flow_span flow_clip_axis(int Size, double Low, double High, bool Increasing, const Fn &Project)
+{
+   if (not (Low < High)) return { 0, 0 };
+   const double left = Project(0), right = Project(Size - 1);
+   auto first = [&](const auto &Test) {
+      if (Test(left)) return 0;
+      if (not Test(right)) return Size;
+      int lo = 1, hi = Size - 1;
+      while (lo < hi) {
+         const int mid = lo + (hi - lo) / 2;
+         if (Test(Project(mid))) hi = mid;
+         else lo = mid + 1;
+      }
+      return lo;
+   };
+
+   if (Increasing) {
+      return { first([&](double P) { return P >= Low; }), first([&](double P) { return P >= High; }) };
+   }
+   return { first([&](double P) { return P < High; }), first([&](double P) { return P < Low; }) };
+}
+
+constexpr int FLOW_SCAN_BLOCK = 32;
+
+struct flow_region_clip {
+   agg::trans_affine Transform;
+   TClipRectangle<double> Region;
+   int Width;
+   int SceneX, SceneY;
+   bool AxisAligned;
+   flow_span XSpan{}, YSpan{};
+
+   flow_region_clip(const agg::trans_affine &Inverse, const TClipRectangle<double> &Bounds, int Width, int Height,
+      int SceneX, int SceneY) : Transform(Inverse), Region(Bounds), Width(Width), SceneX(SceneX), SceneY(SceneY),
+      AxisAligned((Inverse.shx IS 0.0) and (Inverse.shy IS 0.0)) {
+      if (AxisAligned) {
+         XSpan = flow_clip_axis(Width, Region.left, Region.right, Transform.sx >= 0.0,
+            [&](int X) { return (centre(X, SceneX) * Transform.sx) + Transform.tx; });
+         YSpan = flow_clip_axis(Height, Region.top, Region.bottom, Transform.sy >= 0.0,
+            [&](int Y) { return (centre(Y, SceneY) * Transform.sy) + Transform.ty; });
+      }
+   }
+
+   inline double centre(int Pixel, int Origin) { return double(int64_t(Origin) + Pixel) + 0.5; }
+
+   inline double project(double X, double Scale, double Row, double Translation) {
+      return ((X * Scale) + Row) + Translation;
+   }
+
+   flow_span span(int Y) const {
+      if (AxisAligned) return ((Y >= YSpan.Left) and (Y < YSpan.Right)) ? XSpan : flow_span{ 0, 0 };
+
+      const double qy = centre(Y, SceneY);
+      const double row_x = qy * Transform.shx, row_y = qy * Transform.sy;
+      const auto x_span = flow_clip_axis(Width, Region.left, Region.right, Transform.sx >= 0.0,
+         [&](int X) { return project(centre(X, SceneX), Transform.sx, row_x, Transform.tx); });
+      const auto y_span = flow_clip_axis(Width, Region.top, Region.bottom, Transform.shy >= 0.0,
+         [&](int X) { return project(centre(X, SceneX), Transform.shy, row_y, Transform.ty); });
+      const int left = std::max(x_span.Left, y_span.Left);
+      return { left, std::max(left, std::min(x_span.Right, y_span.Right)) };
+   }
+
+   template<class Fn>
+   void sample_row(int Y, flow_span Span, const Fn &Visit) const {
+      const double qy = centre(Y, SceneY);
+      if (AxisAligned) {
+         const double py = (qy * Transform.sy) + Transform.ty;
+         for (int x = Span.Left; x < Span.Right; x++) {
+            Visit(x, (centre(x, SceneX) * Transform.sx) + Transform.tx, py);
+         }
+      }
+      else {
+         const double row_x = qy * Transform.shx, row_y = qy * Transform.sy;
+         for (int x = Span.Left; x < Span.Right; x++) {
+            const double qx = centre(x, SceneX);
+            Visit(x, project(qx, Transform.sx, row_x, Transform.tx), project(qx, Transform.shy, row_y, Transform.ty));
+         }
+      }
+   }
+};
+
+//********************************************************************************************************************
+// Numerical rows are zero outside the primitive region.  Image rows are transparent there.
+
+enum class flow_output { SCALAR, VECTOR, SRGB, LINEAR_RGB, COLOUR };
 
 struct flow_writer {
-   extFlowFX *Effect;
-   bool Numeric;
+   flow_output Format;
    float *Data = nullptr;
-   std::ptrdiff_t RowFloats = 0;
+   uint8_t *Image = nullptr;
+   std::ptrdiff_t Stride = 0;
    uint8_t R = 0, G = 0, B = 0, A = 0;
-   bool LinearRGB = false;
 
-   flow_writer(extFlowFX *Self, bool IsNumeric, float *Floats, const filter_surface_view &Layout, bool Linear) :
-      Effect(Self), Numeric(IsNumeric), Data(Floats), LinearRGB(Linear) {
-      if (Numeric) RowFloats = Layout.Stride / std::ptrdiff_t(sizeof(float));
+   flow_writer(extFlowFX *Self, bool IsNumeric, float *Floats, const filter_surface_view &Layout, bool Linear) {
+      if (IsNumeric) {
+         Format = (Self->Content IS FLK::DIRECTION) ? flow_output::VECTOR : flow_output::SCALAR;
+         Data = Floats;
+         Stride = Layout.Stride / std::ptrdiff_t(sizeof(float));
+      }
       else {
+         Format = (Self->Content IS FLK::COLOUR) ? flow_output::COLOUR :
+            (Linear ? flow_output::LINEAR_RGB : flow_output::SRGB);
+         Image = Self->Target->Data;
+         Stride = Self->Target->LineWidth;
          const auto &fmt = *Self->Target->ColourFormat;
          R = fmt.RedPos >> 3;
          G = fmt.GreenPos >> 3;
@@ -310,88 +406,169 @@ struct flow_writer {
       }
    }
 
-   void scalar(int X, int Y, bool Inside, float Value) const {
-      if (Numeric) {
-         Data[(std::ptrdiff_t(Y) * RowFloats) + X] = Inside ? Value : 0.0f;
-         return;
+   template<class Fn>
+   void dispatch(const Fn &Run) const {
+      switch (Format) {
+         case flow_output::SCALAR:     Run.template operator()<flow_output::SCALAR>(); break;
+         case flow_output::VECTOR:     Run.template operator()<flow_output::VECTOR>(); break;
+         case flow_output::SRGB:       Run.template operator()<flow_output::SRGB>(); break;
+         case flow_output::LINEAR_RGB: Run.template operator()<flow_output::LINEAR_RGB>(); break;
+         case flow_output::COLOUR:     Run.template operator()<flow_output::COLOUR>(); break;
       }
+   }
 
-      uint8_t *pixel = Effect->Target->Data + (std::ptrdiff_t(Y) * Effect->Target->LineWidth) +
-         (std::ptrdiff_t(X) * 4);
-      if (not Inside) {
-         pixel[R] = pixel[G] = pixel[B] = pixel[A] = 0;
-         return;
+   template<flow_output Output>
+   auto row(int Y) const {
+      const auto offset = std::ptrdiff_t(Y) * Stride;
+      if constexpr ((Output IS flow_output::SCALAR) or (Output IS flow_output::VECTOR)) return Data + offset;
+      else return Image + offset;
+   }
+
+   template<flow_output Output>
+   void clear(auto *Row, int Left, int Right) const {
+      if constexpr (Output IS flow_output::SCALAR) std::fill_n(Row + Left, Right - Left, 0.0f);
+      else if constexpr (Output IS flow_output::VECTOR) {
+         std::fill_n(Row + (std::ptrdiff_t(Left) * 2), std::ptrdiff_t(Right - Left) * 2, 0.0f);
       }
-      const double clamped = std::clamp(double(Value), 0.0, 1.0);
-      const uint8_t g = LinearRGB ? glLinearRGB.invert16(uint16_t(std::lround(clamped * 65535.0))) :
-         uint8_t(std::lround(clamped * 255.0));
-      pixel[R] = g;
-      pixel[G] = g;
-      pixel[B] = g;
-      pixel[A] = 255;
+      else std::fill_n(Row + (std::ptrdiff_t(Left) * 4), std::ptrdiff_t(Right - Left) * 4, uint8_t(0));
+   }
+
+   template<flow_output Output>
+   void scalar(auto *Row, int X, float Value) const {
+      if constexpr (Output IS flow_output::SCALAR) Row[X] = Value;
+      else {
+         uint8_t *pixel = Row + (std::ptrdiff_t(X) * 4);
+         const double v = std::clamp(double(Value), 0.0, 1.0);
+         uint8_t grey = 0;
+         if (v > 0.0) {
+            if constexpr (Output IS flow_output::LINEAR_RGB) grey = glLinearRGB.invert16(uint16_t(v * 65535.0 + 0.5));
+            else grey = uint8_t(v * 255.0 + 0.5);
+         }
+         pixel[R] = pixel[G] = pixel[B] = grey;
+         pixel[A] = 255;
+      }
+   }
+
+   static uint8_t colour_byte(float Value) {
+      return (Value > 0.0f) ? uint8_t(double(std::min(Value, 255.0f)) + 0.5) : uint8_t(0);
    }
 
    // Writes a premultiplied colour (PR, PG, PB, PA) as a straight-alpha pixel.
 
-   void colour(int X, int Y, bool Inside, float PR, float PG, float PB, float PA) const {
-      uint8_t *pixel = Effect->Target->Data + (std::ptrdiff_t(Y) * Effect->Target->LineWidth) +
-         (std::ptrdiff_t(X) * 4);
-      const auto alpha = Inside ? uint8_t(std::lround(std::clamp(PA * 255.0f, 0.0f, 255.0f))) : uint8_t(0);
+   void colour(uint8_t *Row, int X, float PR, float PG, float PB, float PA) const {
+      uint8_t *pixel = Row + (std::ptrdiff_t(X) * 4);
+      const uint8_t alpha = colour_byte(PA * 255.0f);
       if (not alpha) {
          pixel[R] = pixel[G] = pixel[B] = pixel[A] = 0;
          return;
       }
+
       const float inv = 255.0f / PA;
-      pixel[R] = uint8_t(std::lround(std::clamp(PR * inv, 0.0f, 255.0f)));
-      pixel[G] = uint8_t(std::lround(std::clamp(PG * inv, 0.0f, 255.0f)));
-      pixel[B] = uint8_t(std::lround(std::clamp(PB * inv, 0.0f, 255.0f)));
+      pixel[R] = colour_byte(PR * inv);
+      pixel[G] = colour_byte(PG * inv);
+      pixel[B] = colour_byte(PB * inv);
       pixel[A] = alpha;
    }
 
-   void vector(int X, int Y, bool Inside, float VX, float VY) const {
-      float *out = Data + (std::ptrdiff_t(Y) * RowFloats) + (std::ptrdiff_t(X) * 2);
-      out[0] = Inside ? VX : 0.0f;
-      out[1] = Inside ? VY : 0.0f;
+   void vector(float *Row, int X, float VX, float VY) const {
+      float *out = Row + (std::ptrdiff_t(X) * 2);
+      out[0] = VX;
+      out[1] = VY;
    }
 };
 
 //********************************************************************************************************************
-// Evaluates one capsule segment at local pixel centre (QX, QY).  Returns false if outside the anti-aliased edge.
+// Select the easing curve once for the draw.  Untapered capsules need no easing.
 
-static inline bool flow_eval_capsule(const flow_segment &Seg, float QX, float QY, double Taper, GEZ Easing,
-   FLP Profile, float &OutHeight, float &OutAlpha)
+using flow_ease_fn = double (*)(double);
+
+static flow_ease_fn flow_easing(GEZ Easing)
 {
-   const float dx = Seg.BX - Seg.AX;
-   const float dy = Seg.BY - Seg.AY;
-   const float len2 = (dx * dx) + (dy * dy);
-   float projection = 0.0f;
-   if (len2 > 1e-12f) projection = (((QX - Seg.AX) * dx) + ((QY - Seg.AY) * dy)) / len2;
-   const float u = std::clamp(projection, 0.0f, 1.0f);
+   auto fn = []<GEZ Curve>() -> flow_ease_fn { return [](double T) { return gez_ease(Curve, T); }; };
+   switch (Easing) {
+      case GEZ::IN:            return fn.operator()<GEZ::IN>();
+      case GEZ::OUT:           return fn.operator()<GEZ::OUT>();
+      case GEZ::IN_OUT:        return fn.operator()<GEZ::IN_OUT>();
+      case GEZ::CUBIC_IN:      return fn.operator()<GEZ::CUBIC_IN>();
+      case GEZ::CUBIC_OUT:     return fn.operator()<GEZ::CUBIC_OUT>();
+      case GEZ::CUBIC_IN_OUT:  return fn.operator()<GEZ::CUBIC_IN_OUT>();
+      case GEZ::CIRCLE_IN:     return fn.operator()<GEZ::CIRCLE_IN>();
+      case GEZ::CIRCLE_OUT:    return fn.operator()<GEZ::CIRCLE_OUT>();
+      case GEZ::CIRCLE_IN_OUT: return fn.operator()<GEZ::CIRCLE_IN_OUT>();
+      default:                return fn.operator()<GEZ::LINEAR>();
+   }
+}
 
-   const float cx = Seg.AX + (u * dx);
-   const float cy = Seg.AY + (u * dy);
-   const float d = std::hypot(QX - cx, QY - cy);
+struct flow_capsule_prep {
+   double DX, DY, InvLen2, DeltaT;
+   double Radius, InvRadius, CoverageScale, Peak, Outer2;
+};
 
-   // Width and height scale together along the strand.  The seed-relative position comes from the unclamped
-   // projection, so that a cap reaching past an interior joint or the seed takes the width of the strand beyond it
-   // rather than the width at the joint.  Clamping to [TMin, 1] keeps full caps at the tips.  A strand narrower than a
-   // pixel is drawn at a radius of 0.5 with its coverage reduced in proportion, so that a taper to zero ends in a fine
-   // point.
+// Walks the portion of one capsule in a band.  Periodic reseeding of the projection limits roundoff even for long
+// segments.  Blocks start on the scene subpixel grid so partial redraws use the same anchors.
 
-   const double t = std::clamp(double(Seg.TA) + (double(projection) * double(Seg.TB - Seg.TA)), double(Seg.TMin),
-      1.0);
-   const double tau = flow_taper(t, Taper, Easing);
-   const double radius = double(Seg.Radius) * tau;
-   if (radius <= 0.0) return false;
-   const double r = std::max(0.5, radius);
-   const double alpha = std::clamp((r + 0.5) - double(d), 0.0, 1.0) * (radius / r);
-   if (alpha <= 0.0) return false;
+template<bool Tapered, FLP Profile, class Fn>
+static void flow_scan_capsule(const flow_segment &Seg, int Top, int Bottom, int Width, int64_t SceneSubX,
+   double Taper, flow_ease_fn Ease, const Fn &Visit)
+{
+   if (Seg.Radius <= 0.0f) return;
+   const auto dx = double(Seg.BX) - Seg.AX, dy = double(Seg.BY) - Seg.AY;
+   const double len2 = (dx * dx) + (dy * dy);
+   const double max_radius = std::max(0.5, double(Seg.Radius));
+   const double outer = max_radius + 0.5;
+   const flow_capsule_prep prep { dx, dy, (len2 > 1e-12) ? 1.0 / len2 : 0.0, double(Seg.TB - Seg.TA),
+      max_radius, 1.0 / max_radius, Seg.Radius / max_radius, Seg.Peak, outer * outer };
+   const double step = prep.DX * prep.InvLen2;
 
-   const double q = double(d) / r;
-   const double h = flow_profile_height(Profile, q) * double(Seg.Peak) * tau;
-   OutHeight = float(h);
-   OutAlpha = float(alpha);
-   return true;
+   const int y0 = std::max(Top, Seg.Top), y1 = std::min(Bottom, Seg.Bottom);
+   for (int y = y0; y < y1; y++) {
+      const double qy = (double(y) + 0.5) - Seg.AY;
+      const double proj_y = qy * prep.DY;
+      const int32_t row = (y - Top) * Width;
+      int x = Seg.Left;
+      while (x < Seg.Right) {
+         const int offset = int(uint64_t(SceneSubX + x) % FLOW_SCAN_BLOCK);
+         const int end = x + std::min(Seg.Right - x, FLOW_SCAN_BLOCK - offset);
+         const double anchor = (double(x - offset) + 0.5) - Seg.AX;
+         double qx = anchor + offset;
+         double projection = (((anchor * prep.DX) + proj_y) * prep.InvLen2) + (offset * step);
+         for (; x < end; x++, qx += 1.0, projection += step) {
+            const double u = std::clamp(projection, 0.0, 1.0);
+            const double px = qx - (u * prep.DX), py = qy - (u * prep.DY);
+            const double d2 = (px * px) + (py * py);
+            if (not (d2 < prep.Outer2)) continue;
+
+            double tau = 1.0, r = prep.Radius, inv_r = prep.InvRadius, coverage = prep.CoverageScale;
+            if constexpr (Tapered) {
+               // Use the unclamped projection for taper, extending the width beyond interior joints while keeping
+               // the tip width at the caps.  Subpixel strands retain coverage proportional to their width.
+               const double t = std::clamp(double(Seg.TA) + (projection * prep.DeltaT), double(Seg.TMin), 1.0);
+               tau = 1.0 + ((Taper - 1.0) * Ease(std::min(std::abs(t), 1.0)));
+               const double radius = Seg.Radius * tau;
+               if (radius <= 0.0) continue;
+               r = std::max(0.5, radius);
+               inv_r = 1.0 / r;
+               coverage = radius * inv_r;
+            }
+
+            const double inner = r - 0.5;
+            if constexpr ((Profile IS FLP::PARABOLA) or (Profile IS FLP::FLAT)) {
+               if (d2 <= inner * inner) {
+                  double h = 1.0;
+                  if constexpr (Profile IS FLP::PARABOLA) h -= (d2 * inv_r) * inv_r;
+                  Visit(row + x, float(h * prep.Peak * tau), float(coverage));
+                  continue;
+               }
+            }
+            const double d = std::sqrt(d2);
+            const double alpha = std::min(1.0, (r + 0.5) - d) * coverage;
+            if (alpha <= 0.0) continue;
+
+            const double h = flow_profile_height<Profile>(d * inv_r) * prep.Peak * tau;
+            Visit(row + x, float(h), float(alpha));
+         }
+      }
+   }
 }
 
 //********************************************************************************************************************
@@ -590,6 +767,7 @@ static ERR FLOWFX_Draw(extFlowFX *Self, struct acDraw *Args)
    if ((width <= 0) or (height <= 0)) return ERR::Okay;
 
    const bool direction = Self->Content IS FLK::DIRECTION;
+   const bool colour = Self->Content IS FLK::COLOUR;
    const flow_writer writer(Self, numeric, floats, layout, effect_colour_space(Self) IS VCS::LINEAR_RGB);
 
    // Express the primitive subregion, filter region and transforms in primitiveUnits.
@@ -624,23 +802,32 @@ static ERR FLOWFX_Draw(extFlowFX *Self, struct acDraw *Args)
       return ERR::InvalidValue;
    }
 
-   auto inside_region = [&](int X, int Y) {
-      double px, py;
-      map_filter_pixel_centre(to_primitive, X, Y, px, py);
-      return (px >= region.left) and (px < region.right) and (py >= region.top) and (py < region.bottom);
+   auto from_scene = to_scene;
+   const bool use_scene_coords = invert_filter_transform(from_scene);
+   const flow_region_clip region_clip(use_scene_coords ? from_scene : to_primitive, region, width, height,
+      use_scene_coords ? render.VectorClip.left : 0, use_scene_coords ? render.VectorClip.top : 0);
+
+   auto clear_outside = [&]<flow_output Output>(auto *Row, flow_span Span) {
+      writer.clear<Output>(Row, 0, Span.Left);
+      writer.clear<Output>(Row, Span.Right, width);
    };
 
-   // Clears the target to zero inside the subregion (opaque black for RGBA8, or transparent for COLOUR content).
+   // Empty numeric and colour rows are zero.  Greyscale image rows remain opaque inside the subregion.
 
-   auto clear_target = [&]() {
-      for (int y = 0; y < height; y++) {
-         for (int x = 0; x < width; x++) {
-            const bool inside = inside_region(x, y);
-            if (direction) writer.vector(x, y, inside, 0.0f, 0.0f);
-            else if (Self->Content IS FLK::COLOUR) writer.colour(x, y, inside, 0.0f, 0.0f, 0.0f, 0.0f);
-            else writer.scalar(x, y, inside, 0.0f);
+   auto clear_rows = [&](int Top, int Bottom) {
+      writer.dispatch([&]<flow_output Output>() {
+         for (int y = Top; y < Bottom; y++) {
+            auto *row = writer.row<Output>(y);
+            writer.clear<Output>(row, 0, width);
+            if constexpr ((Output IS flow_output::SRGB) or (Output IS flow_output::LINEAR_RGB)) {
+               const auto span = region_clip.span(y);
+               for (int x = span.Left; x < span.Right; x++) row[std::ptrdiff_t(x) * 4 + writer.A] = 255;
+            }
          }
-      }
+      });
+   };
+   auto clear_target = [&]() {
+      clear_rows(0, height);
       return ERR::Okay;
    };
 
@@ -716,6 +903,8 @@ static ERR FLOWFX_Draw(extFlowFX *Self, struct acDraw *Args)
       field.ToScene = to_scene;
    }
    else field.Builtin = &sampler;
+   const auto &angle_map = maps[FLOW_PARAM_ANGLE];
+   const flow_base_direction base_direction(angle_map.Constant * FLOW_DEG_TO_RAD);
 
    // FOLDS: contour the stream function of the CURL field at every pixel, so that the crests follow the streamlines.
    // StrandWidth is the crest spacing where the field moves at the speed of the base flow.  A fold that is finer
@@ -738,76 +927,78 @@ static ERR FLOWFX_Draw(extFlowFX *Self, struct acDraw *Args)
          .Profile = Self->Profile,
          .Mean = flow_fold_mean(Self->Profile)
       };
-      const auto &angle_map = maps[FLOW_PARAM_ANGLE];
       const auto &strength_map = maps[FLOW_PARAM_FIELD_STRENGTH];
       const auto &spacing_map = maps[FLOW_PARAM_STRAND_WIDTH];
       const bool mapped_phase = angle_map.Bound or strength_map.Bound or spacing_map.Bound;
 
-      flow_parallel_rows(height, [&](int Y0, int Y1) {
-         for (int y = Y0; y < Y1; y++) {
-            const int64_t scene_y = int64_t(render.VectorClip.top) + y;
-            for (int x = 0; x < width; x++) {
-               double px, py;
-               map_filter_pixel_centre(to_primitive, x, y, px, py);
-               const bool inside = (px >= region.left) and (px < region.right) and
-                  (py >= region.top) and (py < region.bottom);
-               if (not inside) {
-                  if (direction) writer.vector(x, y, false, 0.0f, 0.0f);
-                  else writer.scalar(x, y, false, 0.0f);
-                  continue;
-               }
-               const int64_t scene_x = int64_t(render.VectorClip.left) + x;
-               const double angle = angle_map.sample_pixel(scene_x, scene_y) * FLOW_DEG_TO_RAD;
-               const double strength = strength_map.sample_pixel(scene_x, scene_y);
-               const double spacing = spacing_map.sample_pixel(scene_x, scene_y);
-               const auto stream = sampler.eval_stream(px, py, angle, strength);
-               const double peak = direction ? 0.0 : maps[FLOW_PARAM_PEAK_HEIGHT].sample_pixel(scene_x, scene_y);
-               if ((not direction) and ((peak <= 0.0) or (spacing <= 0.0) or (not std::isfinite(stream.Value)))) {
-                  writer.scalar(x, y, true, 0.0f);
-                  continue;
-               }
-               const double phase = stream.Value / spacing;
+      writer.dispatch([&]<flow_output Output>() {
+         if constexpr (Output != flow_output::COLOUR) {
+            flow_parallel_rows(height, [&](int Y0, int Y1) {
+               for (int y = Y0; y < Y1; y++) {
+                  auto *row = writer.row<Output>(y);
+                  const auto span = region_clip.span(y);
+                  clear_outside.template operator()<Output>(row, span);
+                  const int64_t scene_y = int64_t(render.VectorClip.top) + y;
+                  region_clip.sample_row(y, span, [&](int X, double PX, double PY) {
+                     const int64_t scene_x = int64_t(render.VectorClip.left) + X;
+                     const auto base = angle_map.Bound ? flow_base_direction(
+                        angle_map.sample_pixel(scene_x, scene_y) * FLOW_DEG_TO_RAD) : base_direction;
+                     const double strength = strength_map.sample_pixel(scene_x, scene_y);
+                     const double spacing = spacing_map.sample_pixel(scene_x, scene_y);
+                     const auto stream = sampler.eval_stream(PX, PY, base, strength);
+                     double peak = 0.0;
+                     if constexpr (Output != flow_output::VECTOR) {
+                        peak = maps[FLOW_PARAM_PEAK_HEIGHT].sample_pixel(scene_x, scene_y);
+                        if ((peak <= 0.0) or (spacing <= 0.0) or (not std::isfinite(stream.Value))) {
+                           writer.scalar<Output>(row, X, 0.0f);
+                           return;
+                        }
+                     }
+                     const double phase = stream.Value / spacing;
 
-               // Start with the analytical stream gradient.  Estimate the map contribution by varying the map
-               // samples at a fixed primitive position, so high-frequency detail in the stream is not differenced.
-               // Keep the gradient scaled by spacing: a magnitude of one gives the nominal pitch.
-               double dx = stream.Dx, dy = stream.Dy;
-               if (mapped_phase and std::isfinite(phase)) {
-                  auto map_phase = [&](int64_t X, int64_t Y) {
-                     const double a = angle_map.sample_pixel(X, Y) * FLOW_DEG_TO_RAD;
-                     const double s = strength_map.sample_pixel(X, Y);
-                     const double w = spacing_map.sample_pixel(X, Y);
-                     const double value = ((a IS angle) and (s IS strength)) ? stream.Value :
-                        sampler.eval_stream(px, py, a, s).Value;
-                     const double sample = value / w;
-                     return std::isfinite(sample) ? sample : phase;
-                  };
-                  const double map_dx = (0.5 * spacing) *
-                     (map_phase(scene_x + 1, scene_y) - map_phase(scene_x - 1, scene_y));
-                  const double map_dy = (0.5 * spacing) *
-                     (map_phase(scene_x, scene_y + 1) - map_phase(scene_x, scene_y - 1));
-                  dx += (to_scene.sx * map_dx) + (to_scene.shy * map_dy);
-                  dy += (to_scene.shx * map_dx) + (to_scene.sy * map_dy);
-               }
+                     // Vary the maps at a fixed primitive position to leave the analytic stream gradient intact.
+                     // Keep the gradient scaled by spacing so magnitude one gives the nominal pitch.
+                     double dx = stream.Dx, dy = stream.Dy;
+                     if (mapped_phase and std::isfinite(phase)) {
+                        auto map_phase = [&](int64_t X, int64_t Y) {
+                           const double a = angle_map.Bound ?
+                              angle_map.sample_pixel(X, Y) * FLOW_DEG_TO_RAD : base.Angle;
+                           const double s = strength_map.sample_pixel(X, Y);
+                           const double w = spacing_map.sample_pixel(X, Y);
+                           const double value = ((a IS base.Angle) and (s IS strength)) ? stream.Value :
+                              sampler.eval_stream(PX, PY, (a IS base.Angle) ? base : flow_base_direction(a), s).Value;
+                           const double sample = value / w;
+                           return std::isfinite(sample) ? sample : phase;
+                        };
+                        const double map_dx = (0.5 * spacing) *
+                           (map_phase(scene_x + 1, scene_y) - map_phase(scene_x - 1, scene_y));
+                        const double map_dy = (0.5 * spacing) *
+                           (map_phase(scene_x, scene_y + 1) - map_phase(scene_x, scene_y - 1));
+                        dx += (to_scene.sx * map_dx) + (to_scene.shy * map_dy);
+                        dy += (to_scene.shx * map_dx) + (to_scene.sy * map_dy);
+                     }
 
-               const double speed = std::hypot(dx, dy);
-               if (direction) {
-                  if (std::isfinite(speed) and (speed > FLOW_CURL_EPSILON)) {
-                     writer.vector(x, y, true, float(dy / speed), float(-dx / speed));
-                  }
-                  else writer.vector(x, y, true, float(std::cos(angle)), float(std::sin(angle)));
-                  continue;
+                     const double speed = flow_direction_length({ dx, dy });
+                     if constexpr (Output IS flow_output::VECTOR) {
+                        if (std::isfinite(speed) and (speed > FLOW_CURL_EPSILON)) {
+                           writer.vector(row, X, float(dy / speed), float(-dx / speed));
+                        }
+                        else writer.vector(row, X, float(base.Unit.X), float(base.Unit.Y));
+                     }
+                     else {
+                        const double cycles_per_pixel = std::hypot((to_primitive.sx * dx) + (to_primitive.shy * dy),
+                           (to_primitive.shx * dx) + (to_primitive.sy * dy)) / spacing;
+                        const double fade = std::isfinite(cycles_per_pixel) ?
+                           std::clamp((cycles_per_pixel - 0.25) * 4.0, 0.0, 1.0) : 1.0;
+                        const double coverage = maps[FLOW_PARAM_DENSITY].sample_pixel(scene_x, scene_y);
+                        const double pitch_ratio =
+                           (speed > FLOW_CURL_EPSILON) ? (1.0 / speed) : FLOW_FOLD_MAX_PITCH_GAIN;
+                        writer.scalar<Output>(row, X,
+                           float(peak * shaper.height(PX, PY, phase, pitch_ratio, coverage, fade)));
+                     }
+                  });
                }
-
-               const double cycles_per_pixel = std::hypot((to_primitive.sx * dx) + (to_primitive.shy * dy),
-                  (to_primitive.shx * dx) + (to_primitive.sy * dy)) / spacing;
-               const double fade = std::isfinite(cycles_per_pixel) ?
-                  std::clamp((cycles_per_pixel - 0.25) * 4.0, 0.0, 1.0) : 1.0;
-               const double coverage = maps[FLOW_PARAM_DENSITY].sample_pixel(scene_x, scene_y);
-               const double pitch_ratio = (speed > FLOW_CURL_EPSILON) ? (1.0 / speed) : FLOW_FOLD_MAX_PITCH_GAIN;
-               writer.scalar(x, y, true,
-                  float(peak * shaper.height(px, py, phase, pitch_ratio, coverage, fade)));
-            }
+            });
          }
       });
       return ERR::Okay;
@@ -816,53 +1007,102 @@ static ERR FLOWFX_Draw(extFlowFX *Self, struct acDraw *Args)
    // LIC: convolve a seeded grain along the field at every pixel.  The grain lattice spacing is StrandWidth.
 
    if (lic) {
-      const flow_lic_kernel step_kernel(direction ? 0 : Self->Steps);
-      const uint64_t grain_seed = flow_seed_base(int64_t(uint64_t(Self->Seed) + 1));
+      const auto &width_map = maps[FLOW_PARAM_STRAND_WIDTH];
+      const bool mapped_width = (not direction) and width_map.Bound;
+      flow_grain_noise base_grain {
+         .Seed = flow_seed_base(int64_t(uint64_t(Self->Seed) + 1)), .OriginX = orig_x, .OriginY = orig_y
+      };
+      flow_lic_kernel base_kernel(direction ? 0 : Self->Steps);
 
-      flow_parallel_rows(height, [&](int Y0, int Y1) {
-         flow_grain_noise grain { .Seed = grain_seed, .OriginX = orig_x, .OriginY = orig_y };
-         flow_lic_kernel kernel = step_kernel;
-         double last_width = 0.0;
+      auto configure_grain = [&](double Width, flow_grain_noise &Grain, flow_lic_kernel &Kernel) {
+         double spacing_x, spacing_y;
+         flow_grain_axis(Width, Self->PeriodX, cell_w, spacing_x, Grain.PeriodX);
+         flow_grain_axis(Width, Self->PeriodY, cell_h, spacing_y, Grain.PeriodY);
+         Grain.InvSpacingX = 1.0 / spacing_x;
+         Grain.InvSpacingY = 1.0 / spacing_y;
+         Kernel.set_grain(std::min(spacing_x, spacing_y) / step_len, std::midpoint(spacing_x, spacing_y) / step_len);
+      };
+      if ((not direction) and (not mapped_width)) configure_grain(width_map.Constant, base_grain, base_kernel);
+
+      auto render_rows = [&]<flow_output Output>(int Y0, int Y1, const auto &SampleHeight) {
          for (int y = Y0; y < Y1; y++) {
-            const int scene_y = render.VectorClip.top + y;
-            for (int x = 0; x < width; x++) {
-               double px, py;
-               map_filter_pixel_centre(to_primitive, x, y, px, py);
-               const bool inside = (px >= region.left) and (px < region.right) and
-                  (py >= region.top) and (py < region.bottom);
-               if (not inside) {
-                  if (direction) writer.vector(x, y, false, 0.0f, 0.0f);
-                  else writer.scalar(x, y, false, 0.0f);
-                  continue;
-               }
-               const int scene_x = render.VectorClip.left + x;
-               const double angle = maps[FLOW_PARAM_ANGLE].sample_pixel(scene_x, scene_y) * FLOW_DEG_TO_RAD;
+            auto *row = writer.row<Output>(y);
+            const auto span = region_clip.span(y);
+            clear_outside.template operator()<Output>(row, span);
+            const int64_t scene_y = int64_t(render.VectorClip.top) + y;
+            region_clip.sample_row(y, span, [&](int X, double PX, double PY) {
+               const int64_t scene_x = int64_t(render.VectorClip.left) + X;
+               const auto base = angle_map.Bound ?
+                  flow_base_direction(angle_map.sample_pixel(scene_x, scene_y) * FLOW_DEG_TO_RAD) : base_direction;
                const double strength = maps[FLOW_PARAM_FIELD_STRENGTH].sample_pixel(scene_x, scene_y);
-               auto direction_at = [&](double X, double Y) { return field(X, Y, angle, strength); };
-               if (direction) {
-                  const auto v = direction_at(px, py);
-                  writer.vector(x, y, true, float(v.X), float(v.Y));
+               auto direction_at = [&](double X, double Y) { return field(X, Y, base, strength); };
+               if constexpr (Output IS flow_output::VECTOR) {
+                  const auto v = direction_at(PX, PY);
+                  writer.vector(row, X, float(v.X), float(v.Y));
                }
                else {
                   const double peak = maps[FLOW_PARAM_PEAK_HEIGHT].sample_pixel(scene_x, scene_y);
-                  const double grain_width = maps[FLOW_PARAM_STRAND_WIDTH].sample_pixel(scene_x, scene_y);
-                  if ((peak <= 0.0) or (grain_width <= 0.0)) {
-                     writer.scalar(x, y, true, 0.0f);
-                     continue;
-                  }
-                  if (grain_width != last_width) {
-                     double spacing_x, spacing_y;
-                     flow_grain_axis(grain_width, Self->PeriodX, cell_w, spacing_x, grain.PeriodX);
-                     flow_grain_axis(grain_width, Self->PeriodY, cell_h, spacing_y, grain.PeriodY);
-                     grain.InvSpacingX = 1.0 / spacing_x;
-                     grain.InvSpacingY = 1.0 / spacing_y;
-                     kernel.set_grain(std::min(spacing_x, spacing_y) / step_len,
-                        std::midpoint(spacing_x, spacing_y) / step_len);
-                     last_width = grain_width;
-                  }
-                  const double sample = flow_lic_sample(px, py, step_len, kernel, grain, direction_at);
-                  writer.scalar(x, y, true, float(flow_lic_height(sample, peak)));
+                  const float value = (peak <= 0.0) ? 0.0f : SampleHeight(PX, PY, scene_x, scene_y, peak, direction_at);
+                  writer.scalar<Output>(row, X, value);
                }
+            });
+         }
+      };
+
+      constexpr int ROWS_PER_CHUNK = 16;
+      constexpr size_t MIN_PIXELS_PER_WORKER = 1024;
+      constexpr size_t MIN_PIXEL_STEPS_PER_WORKER = 32 * 1024;
+      const int chunks = 1 + ((height - 1) / ROWS_PER_CHUNK);
+      const size_t steps = size_t(std::max(1, base_kernel.Steps));
+      const size_t pixels_per_worker = std::max(MIN_PIXELS_PER_WORKER, MIN_PIXEL_STEPS_PER_WORKER / steps);
+      const size_t threads = std::min({ size_t(std::thread::hardware_concurrency()), size_t(chunks),
+         (size_t(width) * size_t(height)) / pixels_per_worker });
+      std::atomic<int> next_chunk{0};
+
+      auto render_chunks = [&]<flow_output Output>(const auto &SampleHeight) {
+         if (threads < 2) render_rows.template operator()<Output>(0, height, SampleHeight);
+         else {
+            for (int c = next_chunk.fetch_add(1, std::memory_order_relaxed); c < chunks;
+                 c = next_chunk.fetch_add(1, std::memory_order_relaxed)) {
+               const int y = c * ROWS_PER_CHUNK;
+               render_rows.template operator()<Output>(y, y + std::min(ROWS_PER_CHUNK, height - y), SampleHeight);
+            }
+         }
+      };
+
+      writer.dispatch([&]<flow_output Output>() {
+         if constexpr (Output != flow_output::COLOUR) {
+            auto render_worker = [&]() {
+               if (mapped_width) {
+                  auto grain = base_grain;
+                  auto kernel = base_kernel;
+                  double last_width = 0.0;
+                  render_chunks.template operator()<Output>(
+                     [&](double PX, double PY, int64_t SceneX, int64_t SceneY, double Peak, const auto &DirectionAt) {
+                        const double grain_width = width_map.sample_pixel(SceneX, SceneY);
+                        if (grain_width <= 0.0) return 0.0f;
+                        if (grain_width != last_width) {
+                           configure_grain(grain_width, grain, kernel);
+                           last_width = grain_width;
+                        }
+                        return float(flow_lic_height(
+                           flow_lic_sample(PX, PY, step_len, kernel, grain, DirectionAt), Peak));
+                     });
+               }
+               else {
+                  render_chunks.template operator()<Output>(
+                     [&](double PX, double PY, int64_t, int64_t, double Peak, const auto &DirectionAt) {
+                        return float(flow_lic_height(
+                           flow_lic_sample(PX, PY, step_len, base_kernel, base_grain, DirectionAt), Peak));
+                     });
+               }
+            };
+
+            if (threads < 2) render_worker();
+            else {
+               BS::thread_pool pool(threads);
+               for (size_t worker = 0; worker < threads; worker++) pool.detach_task(render_worker);
+               pool.wait();
             }
          }
       });
@@ -986,8 +1226,10 @@ static ERR FLOWFX_Draw(extFlowFX *Self, struct acDraw *Args)
 
    const FLK content = Self->Content;
    const FLC combine = Self->CombineMode;
+   const bool fast_max = (combine IS FLC::MAX) and (content IS FLK::HEIGHT);
    const bool ignore_zero_height = (combine != FLC::OVER) and
       ((content IS FLK::HEIGHT) or (content IS FLK::ID) or direction);
+   seed_cfg.NeedStrandID = colour or (content IS FLK::ID);
    const int max_candidates = flow_max_candidates(max_density);
 
    // Append segments in coarse-to-fine order.  Each layer has its own stacking order and separation index.
@@ -998,9 +1240,11 @@ static ERR FLOWFX_Draw(extFlowFX *Self, struct acDraw *Args)
       const double scale = layer.Scale;
       const double layer_step = step_len * scale;
       const double layer_separation = Self->MinSeparation.scaled() ? separation * scale : separation;
+      const bool sort_strands = (not fast_max) or (layer_separation > 0.0);
       seed_cfg.SeedBase = cellular_octave_seed(Self->Seed, l);
       seed_cfg.CellWidth = cell_w * scale;
       seed_cfg.CellHeight = cell_h * scale;
+      seed_cfg.NeedZKey = sort_strands;
       strands.clear();
 
       const flow_local_params const_local = {
@@ -1033,8 +1277,8 @@ static ERR FLOWFX_Draw(extFlowFX *Self, struct acDraw *Args)
                      strand_overflow = true;
                      return;
                   }
-                  strands.push_back(Seed);
                   strand_count++;
+                  if ((not ignore_zero_height) or (Seed.PeakHeight > 0.0)) strands.push_back(Seed);
                });
          }
       }
@@ -1043,25 +1287,27 @@ static ERR FLOWFX_Draw(extFlowFX *Self, struct acDraw *Args)
          return ERR::OutOfRange;
       }
 
-      // Preserve the relative strand order on partial redraws for OVER, ID/DIRECTION tie-breaks and ADD.
+      // Preserve relative strand order on partial redraws when stacking or separation depends on it.
 
-      if (Self->Stacking IS FLS::FLOW) {
-         const double angle = Self->Angle * FLOW_DEG_TO_RAD;
-         const double dx = std::cos(angle), dy = std::sin(angle);
-         std::sort(strands.begin(), strands.end(), [dx, dy](const flow_strand_seed &A, const flow_strand_seed &B) {
-            return flow_before_along(A, B, dx, dy);
-         });
+      if (sort_strands) {
+         if (Self->Stacking IS FLS::FLOW) {
+            const double dx = base_direction.Unit.X, dy = base_direction.Unit.Y;
+            std::sort(strands.begin(), strands.end(), [dx, dy](const flow_strand_seed &A, const flow_strand_seed &B) {
+               return flow_before_along(A, B, dx, dy);
+            });
+         }
+         else std::sort(strands.begin(), strands.end(), flow_before);
       }
-      else std::sort(strands.begin(), strands.end(), flow_before);
 
-      if (segments.empty()) segments.reserve(std::min(strands.size() * size_t(Self->Steps), size_t(65536)));
+      const size_t estimated_segments = strands.size() * size_t(Self->Steps);
+      if (segments.empty()) segments.reserve(std::min(estimated_segments, size_t(65536)));
 
-      flow_separation spacing(layer_separation);
+      flow_separation spacing(layer_separation, estimated_segments);
 
       for (const auto &strand : strands) {
-         if ((layer_separation > 0.0) and ignore_zero_height and (strand.PeakHeight <= 0.0)) continue;
+         const auto base = angle_map.Bound ? flow_base_direction(strand.AngleRad) : base_direction;
          auto direction_at = [&](double X, double Y) {
-            return field(X, Y, strand.AngleRad, strand.FieldStrength);
+            return field(X, Y, base, strand.FieldStrength);
          };
          if (layer_separation > 0.0) {
             flow_trace_streamline(strand.X, strand.Y, strand.Steps, layer_step, Self->Bidirectional != FALSE,
@@ -1105,9 +1351,19 @@ static ERR FLOWFX_Draw(extFlowFX *Self, struct acDraw *Args)
                   return ERR::OutOfRange;
                }
 
-               const double tdx = poly[v].X - poly[v - 1].X;
-               const double tdy = poly[v].Y - poly[v - 1].Y;
-               const double tlen = std::hypot(tdx, tdy);
+               float tx = 0.0f, ty = 0.0f;
+               if (direction) {
+                  const double tdx = poly[v].X - poly[v - 1].X;
+                  const double tdy = poly[v].Y - poly[v - 1].Y;
+                  const double len2 = (tdx * tdx) + (tdy * tdy);
+                  // Scale via hypot when squaring a primitive-space delta can lose range.
+                  const double len = ((len2 >= std::numeric_limits<double>::min()) and std::isfinite(len2)) ?
+                     std::sqrt(len2) : std::hypot(tdx, tdy);
+                  if (len > 0.0) {
+                     tx = float(tdx / len);
+                     ty = float(tdy / len);
+                  }
+               }
 
                segments.push_back({
                   .AX = float(prev_x),
@@ -1119,8 +1375,8 @@ static ERR FLOWFX_Draw(extFlowFX *Self, struct acDraw *Args)
                   .TMin = float(poly.front().T),
                   .Radius = float(radius),
                   .Peak = float(strand.PeakHeight),
-                  .TX = (tlen > 0.0) ? float(tdx / tlen) : 0.0f,
-                  .TY = (tlen > 0.0) ? float(tdy / tlen) : 0.0f,
+                  .TX = tx,
+                  .TY = ty,
                   .ID = strand.StrandID,
                   .StrandIndex = uint32_t(first_segment),
                   .Left = left,
@@ -1162,7 +1418,11 @@ static ERR FLOWFX_Draw(extFlowFX *Self, struct acDraw *Args)
       const int b_last = std::min(bands - 1, (seg.Bottom - 1) / band_sub_step);
       for (int b = b_first; b <= b_last; b++) band_start[b + 1]++;
    }
-   for (int b = 0; b < bands; b++) band_start[b + 1] += band_start[b];
+   int occupied_bands = 0;
+   for (int b = 0; b < bands; b++) {
+      if (band_start[b + 1] > 0) occupied_bands++;
+      band_start[b + 1] += band_start[b];
+   }
 
    uint32_t *entries = nullptr;
    if (const auto total = band_start[bands]; total > 0) {
@@ -1183,8 +1443,6 @@ static ERR FLOWFX_Draw(extFlowFX *Self, struct acDraw *Args)
    // premultiplied red, green and blue.  Strand buffers merge the segments of one strand before compositing
    // so that a strand never overlaps itself at segment joins.
 
-   const bool fast_max = (combine IS FLC::MAX) and (content IS FLK::HEIGHT);
-   const bool colour = content IS FLK::COLOUR;
    const int payloads = direction ? 2 : ((content IS FLK::ID) ? 1 : (colour ? 3 : 0));
    const int strand_floats = fast_max ? 0 : (direction ? 4 : 2);
 
@@ -1193,8 +1451,10 @@ static ERR FLOWFX_Draw(extFlowFX *Self, struct acDraw *Args)
    const size_t bytes_per_worker = band_pixels * ((floats_per_pixel * sizeof(float)) +
       (fast_max ? 0 : sizeof(uint32_t)));
 
-   int threads = std::clamp(int(std::thread::hardware_concurrency()), 1, bands);
-   threads = std::clamp(int((64 * 1024 * 1024) / std::max(size_t(1), bytes_per_worker)), 1, threads);
+   constexpr size_t MIN_ENTRIES_PER_WORKER = 256;
+   const size_t worker_limit = std::min({ size_t(std::thread::hardware_concurrency()), size_t(occupied_bands),
+      band_start.back() / MIN_ENTRIES_PER_WORKER, (64 * 1024 * 1024) / bytes_per_worker });
+   const int threads = int(std::max(size_t(1), worker_limit));
 
    float *worker_floats = nullptr;
    if (auto error = get_filter_scratch(Self, band_pixels * floats_per_pixel * size_t(threads), worker_floats);
@@ -1211,7 +1471,8 @@ static ERR FLOWFX_Draw(extFlowFX *Self, struct acDraw *Args)
    const int taps = (ss > 1) ? flow_downsample_weights(ss, halo_sub, weights) : 1;
 
    const double taper = Self->Taper;
-   const GEZ easing = Self->Easing;
+   const auto ease = (taper < 1.0) ? flow_easing(Self->Easing) : nullptr;
+   const int64_t scene_sub_x = (int64_t(render.VectorClip.left) * ss) - halo_sub;
    const FLP profile = Self->Profile;
 
    // Strand colours for COLOUR content, looked up by strand ID.  Without a ramp, strands are drawn in greyscale.
@@ -1223,9 +1484,100 @@ static ERR FLOWFX_Draw(extFlowFX *Self, struct acDraw *Args)
       return { rgb.r * (1.0f / 255.0f), rgb.g * (1.0f / 255.0f), rgb.b * (1.0f / 255.0f), rgb.a * (1.0f / 255.0f) };
    };
 
-   auto render_band = [&](int Worker, int Band, std::vector<int32_t> &Touched, std::vector<float> &DownsampleRow) {
+   // Write the finished band, applying separable low-pass downsampling when supersampled.
+   auto write_band = [&](int Top, int Bottom, const float *Dst, const float *Pay0, const float *Pay1,
+      const float *Pay2, std::vector<float> &DownsampleRow) {
+      auto vertical_filter = [&](const float *Src, int SY0, float *Out) {
+         const float w0 = weights[0];
+         const float *row0 = Src + (std::ptrdiff_t(SY0) * sub_width);
+         for (int bx = 0; bx < sub_width; bx++) Out[bx] = row0[bx] * w0;
+         for (int k = 1; k < taps; k++) {
+            const float wk = weights[k];
+            const float *rowk = Src + (std::ptrdiff_t(SY0 + k) * sub_width);
+            for (int bx = 0; bx < sub_width; bx++) Out[bx] += rowk[bx] * wk;
+         }
+      };
+      auto horizontal_tap = [&](const float *Row, int X) {
+         const float *src = Row + (std::ptrdiff_t(X) * ss);
+         float sum = 0.0f;
+         for (int k = 0; k < taps; k++) sum += src[k] * weights[k];
+         return sum;
+      };
+
+      writer.dispatch([&]<flow_output Output>() {
+         if constexpr (Output != flow_output::VECTOR) {
+            if (ss > 1) {
+               constexpr bool is_colour = Output IS flow_output::COLOUR;
+               constexpr size_t channels = is_colour ? 4 : 1;
+               DownsampleRow.resize(size_t(sub_width) * channels);
+               float *tmp_a = DownsampleRow.data();
+               const bool coverage = content IS FLK::COVERAGE;
+               for (int y = Top; y < Bottom; y++) {
+                  auto *row = writer.row<Output>(y);
+                  const auto span = region_clip.span(y);
+                  clear_outside.template operator()<Output>(row, span);
+                  if (span.Left IS span.Right) continue;
+
+                  const int sy0 = (y - Top) * ss;
+                  vertical_filter(Dst, sy0, tmp_a);
+                  if constexpr (is_colour) {
+                     float *tmp_r = tmp_a + sub_width, *tmp_g = tmp_r + sub_width, *tmp_b = tmp_g + sub_width;
+                     vertical_filter(Pay0, sy0, tmp_r);
+                     vertical_filter(Pay1, sy0, tmp_g);
+                     vertical_filter(Pay2, sy0, tmp_b);
+                     for (int x = span.Left; x < span.Right; x++) {
+                        const float pa = std::clamp(horizontal_tap(tmp_a, x), 0.0f, 1.0f);
+                        const float pr = std::clamp(horizontal_tap(tmp_r, x), 0.0f, pa);
+                        const float pg = std::clamp(horizontal_tap(tmp_g, x), 0.0f, pa);
+                        const float pb = std::clamp(horizontal_tap(tmp_b, x), 0.0f, pa);
+                        writer.colour(row, x, pr, pg, pb, pa);
+                     }
+                  }
+                  else {
+                     for (int x = span.Left; x < span.Right; x++) {
+                        const float v = horizontal_tap(tmp_a, x);
+                        writer.scalar<Output>(row, x, coverage ? std::clamp(v, 0.0f, 1.0f) : std::max(0.0f, v));
+                     }
+                  }
+               }
+               return;
+            }
+         }
+
+         const float *values = (content IS FLK::ID) ? Pay0 : Dst;
+         for (int y = Top; y < Bottom; y++) {
+            auto *row = writer.row<Output>(y);
+            const auto span = region_clip.span(y);
+            clear_outside.template operator()<Output>(row, span);
+            const auto offset = std::ptrdiff_t(y - Top) * width;
+            if constexpr (Output IS flow_output::SCALAR) {
+               std::copy_n(values + offset + span.Left, span.Right - span.Left, row + span.Left);
+            }
+            else {
+               for (int x = span.Left; x < span.Right; x++) {
+                  const auto i = offset + x;
+                  if constexpr (Output IS flow_output::VECTOR) writer.vector(row, x, Pay0[i], Pay1[i]);
+                  else if constexpr (Output IS flow_output::COLOUR) {
+                     writer.colour(row, x, Pay0[i], Pay1[i], Pay2[i], Dst[i]);
+                  }
+                  else writer.scalar<Output>(row, x, values[i]);
+               }
+            }
+         }
+      });
+   };
+
+   auto render_band = [&]<bool Tapered, FLP Profile>(int Worker, int Band, std::vector<int32_t> &Touched,
+      std::vector<float> &DownsampleRow) {
       const int top = Band * band_height;
       const int bottom = std::min(height, top + band_height);
+      const size_t e_begin = band_start[Band];
+      const size_t e_end = band_start[Band + 1];
+      if (e_begin IS e_end) {
+         clear_rows(top, bottom);
+         return;
+      }
+
       const int sub_top = top * ss;
       const int sub_bottom = (bottom * ss) + (2 * halo_sub);
       const int sub_rows = sub_bottom - sub_top;
@@ -1241,12 +1593,10 @@ static ERR FLOWFX_Draw(extFlowFX *Self, struct acDraw *Args)
       if (pay1) std::fill_n(pay1, active_pixels, 0.0f);
       if (pay2) std::fill_n(pay2, active_pixels, 0.0f);
 
-      const size_t e_begin = band_start[Band];
-      const size_t e_end = band_start[Band + 1];
-
       // Composites one strand's merged height H, alpha A and tangent (TX, TY) at band pixel Idx.
 
-      auto composite = [&](int32_t Idx, float H, float A, float TX, float TY, float ID) {
+      auto composite = [&](int32_t Idx, float H, float A, float TX, float TY, float ID,
+         const std::array<float, 4> &RGBA) {
          switch (content) {
             case FLK::HEIGHT:
                if (combine IS FLC::OVER) dst[Idx] = (H * A) + (dst[Idx] * (1.0f - A));
@@ -1260,13 +1610,12 @@ static ERR FLOWFX_Draw(extFlowFX *Self, struct acDraw *Args)
 
             case FLK::COLOUR: {
                // Strands arrive in stacking order, so each one is composited over those beneath it.
-               const auto rgba = strand_colour(ID);
-               const float a = A * rgba[3];
+               const float a = A * RGBA[3];
                const float keep = 1.0f - a;
                dst[Idx] = a + (dst[Idx] * keep);
-               pay0[Idx] = (rgba[0] * a) + (pay0[Idx] * keep);
-               pay1[Idx] = (rgba[1] * a) + (pay1[Idx] * keep);
-               pay2[Idx] = (rgba[2] * a) + (pay2[Idx] * keep);
+               pay0[Idx] = (RGBA[0] * a) + (pay0[Idx] * keep);
+               pay1[Idx] = (RGBA[1] * a) + (pay1[Idx] * keep);
+               pay2[Idx] = (RGBA[2] * a) + (pay2[Idx] * keep);
                break;
             }
 
@@ -1291,22 +1640,16 @@ static ERR FLOWFX_Draw(extFlowFX *Self, struct acDraw *Args)
          }
       };
 
+      auto scan = [&](const flow_segment &Seg, const auto &Visit) {
+         flow_scan_capsule<Tapered, Profile>(Seg, sub_top, sub_bottom, sub_width, scene_sub_x, taper, ease, Visit);
+      };
+
       if (fast_max) {
          for (size_t e = e_begin; e < e_end; e++) {
-            const auto &seg = segments[entries[e]];
-            const int y0 = std::max(sub_top, seg.Top);
-            const int y1 = std::min(sub_bottom, seg.Bottom);
-            for (int y = y0; y < y1; y++) {
-               const float qy = float(y) + 0.5f;
-               float *row = dst + (std::ptrdiff_t(y - sub_top) * sub_width);
-               for (int x = seg.Left; x < seg.Right; x++) {
-                  float h, a;
-                  if (flow_eval_capsule(seg, float(x) + 0.5f, qy, taper, easing, profile, h, a)) {
-                     const float v = h * a;
-                     if (v > row[x]) row[x] = v;
-                  }
-               }
-            }
+            scan(segments[entries[e]], [&](int32_t Idx, float H, float A) {
+               const float v = H * A;
+               if (v > dst[Idx]) dst[Idx] = v;
+            });
          }
       }
       else {
@@ -1320,156 +1663,92 @@ static ERR FLOWFX_Draw(extFlowFX *Self, struct acDraw *Args)
 
          size_t e = e_begin;
          while (e < e_end) {
-            const uint32_t strand_idx = segments[entries[e]].StrandIndex;
+            const auto &first = segments[entries[e]];
             size_t e_next = e + 1;
-            while ((e_next < e_end) and (segments[entries[e_next]].StrandIndex IS strand_idx)) e_next++;
+            while ((e_next < e_end) and (segments[entries[e_next]].StrandIndex IS first.StrandIndex)) e_next++;
+            const auto rgba = colour ? strand_colour(first.ID) : std::array<float, 4>{};
 
-            if (((e_next - e) IS 1) and (content IS FLK::HEIGHT)) {
-               const auto &seg = segments[entries[e]];
-               const int y0 = std::max(sub_top, seg.Top);
-               const int y1 = std::min(sub_bottom, seg.Bottom);
-               for (int y = y0; y < y1; y++) {
-                  const float qy = float(y) + 0.5f;
-                  const int32_t row_off = (y - sub_top) * sub_width;
-                  for (int x = seg.Left; x < seg.Right; x++) {
-                     float h, a;
-                     if (flow_eval_capsule(seg, float(x) + 0.5f, qy, taper, easing, profile, h, a)) {
-                        composite(row_off + x, h, a, 0.0f, 0.0f, 0.0f);
-                     }
-                  }
-               }
+            if ((e_next - e) IS 1) {
+               scan(first, [&](int32_t Idx, float H, float A) {
+                  composite(Idx, H, A, first.TX, first.TY, first.ID, rgba);
+               });
             }
             else {
                Touched.clear();
                cur_stamp++;
                for (size_t s = e; s < e_next; s++) {
                   const auto &seg = segments[entries[s]];
-                  const int y0 = std::max(sub_top, seg.Top);
-                  const int y1 = std::min(sub_bottom, seg.Bottom);
-                  for (int y = y0; y < y1; y++) {
-                     const float qy = float(y) + 0.5f;
-                     const int32_t row_off = (y - sub_top) * sub_width;
-                     for (int x = seg.Left; x < seg.Right; x++) {
-                        float h, a;
-                        if (not flow_eval_capsule(seg, float(x) + 0.5f, qy, taper, easing, profile, h, a)) continue;
-                        const int32_t idx = row_off + x;
-                        if (stamp[idx] != cur_stamp) {
-                           stamp[idx] = cur_stamp;
-                           sh[idx] = h;
-                           sa[idx] = a;
-                           if (direction) {
-                              stx[idx] = seg.TX;
-                              sty[idx] = seg.TY;
-                           }
-                           Touched.push_back(idx);
+                  scan(seg, [&](int32_t Idx, float H, float A) {
+                     if (stamp[Idx] != cur_stamp) {
+                        stamp[Idx] = cur_stamp;
+                        sh[Idx] = H;
+                        sa[Idx] = A;
+                        if (direction) {
+                           stx[Idx] = seg.TX;
+                           sty[Idx] = seg.TY;
                         }
-                        else {
-                           if (h > sh[idx]) {
-                              sh[idx] = h;
-                              if (direction) {
-                                 stx[idx] = seg.TX;
-                                 sty[idx] = seg.TY;
-                              }
-                           }
-                           if (a > sa[idx]) sa[idx] = a;
-                        }
+                        Touched.push_back(Idx);
                      }
-                  }
+                     else {
+                        if (H > sh[Idx]) {
+                           sh[Idx] = H;
+                           if (direction) {
+                              stx[Idx] = seg.TX;
+                              sty[Idx] = seg.TY;
+                           }
+                        }
+                        if (A > sa[Idx]) sa[Idx] = A;
+                     }
+                  });
                }
 
-               const float id = segments[entries[e]].ID;
                for (const int32_t idx : Touched) {
-                  composite(idx, sh[idx], sa[idx], direction ? stx[idx] : 0.0f, direction ? sty[idx] : 0.0f, id);
+                  composite(idx, sh[idx], sa[idx], direction ? stx[idx] : 0.0f, direction ? sty[idx] : 0.0f,
+                     first.ID, rgba);
                }
             }
             e = e_next;
          }
       }
 
-      // Write the finished band to the target, applying separable low-pass downsampling when supersampled.
+      write_band(top, bottom, dst, pay0, pay1, pay2, DownsampleRow);
+   };
 
-      if (ss IS 1) {
-         for (int y = top; y < bottom; y++) {
-            const std::ptrdiff_t row_off = std::ptrdiff_t(y - top) * width;
-            for (int x = 0; x < width; x++) {
-               const bool inside = inside_region(x, y);
-               const auto i = row_off + x;
-               if (direction) writer.vector(x, y, inside, pay0[i], pay1[i]);
-               else if (colour) writer.colour(x, y, inside, pay0[i], pay1[i], pay2[i], dst[i]);
-               else writer.scalar(x, y, inside, (content IS FLK::ID) ? pay0[i] : dst[i]);
-            }
+   auto render_bands = [&]<bool Tapered, FLP Profile>() {
+      if (threads <= 1) {
+         std::vector<int32_t> touched;
+         std::vector<float> downsample_row;
+         for (int band = 0; band < bands; band++) {
+            render_band.template operator()<Tapered, Profile>(0, band, touched, downsample_row);
          }
       }
       else {
-         auto vertical_filter = [&](const float *Src, int SY0, float *Out) {
-            const float w0 = weights[0];
-            const float *row0 = Src + (std::ptrdiff_t(SY0) * sub_width);
-            for (int bx = 0; bx < sub_width; bx++) Out[bx] = row0[bx] * w0;
-            for (int k = 1; k < taps; k++) {
-               const float wk = weights[k];
-               const float *rowk = Src + (std::ptrdiff_t(SY0 + k) * sub_width);
-               for (int bx = 0; bx < sub_width; bx++) Out[bx] += rowk[bx] * wk;
-            }
-         };
-         auto horizontal_tap = [&](const float *Row, int X) {
-            const float *src = Row + (std::ptrdiff_t(X) * ss);
-            float sum = 0.0f;
-            for (int k = 0; k < taps; k++) sum += src[k] * weights[k];
-            return sum;
-         };
-
-         const size_t channels = colour ? 4 : 1;
-         DownsampleRow.resize(size_t(sub_width) * channels);
-         float *tmp_a = DownsampleRow.data();
-         float *tmp_r = colour ? tmp_a + sub_width : nullptr;
-         float *tmp_g = colour ? tmp_r + sub_width : nullptr;
-         float *tmp_b = colour ? tmp_g + sub_width : nullptr;
-
-         for (int y = top; y < bottom; y++) {
-            const int sy0 = (y - top) * ss;
-            vertical_filter(dst, sy0, tmp_a);
-            if (colour) {
-               vertical_filter(pay0, sy0, tmp_r);
-               vertical_filter(pay1, sy0, tmp_g);
-               vertical_filter(pay2, sy0, tmp_b);
-               for (int x = 0; x < width; x++) {
-                  const float pa = std::clamp(horizontal_tap(tmp_a, x), 0.0f, 1.0f);
-                  const float pr = std::clamp(horizontal_tap(tmp_r, x), 0.0f, pa);
-                  const float pg = std::clamp(horizontal_tap(tmp_g, x), 0.0f, pa);
-                  const float pb = std::clamp(horizontal_tap(tmp_b, x), 0.0f, pa);
-                  writer.colour(x, y, inside_region(x, y), pr, pg, pb, pa);
+         std::atomic<int> next_band{0};
+         BS::thread_pool pool(threads);
+         for (int worker = 0; worker < threads; worker++) {
+            pool.detach_task([&, worker]() {
+               std::vector<int32_t> touched;
+               std::vector<float> downsample_row;
+               for (int band = next_band.fetch_add(1, std::memory_order_relaxed); band < bands;
+                    band = next_band.fetch_add(1, std::memory_order_relaxed)) {
+                  render_band.template operator()<Tapered, Profile>(worker, band, touched, downsample_row);
                }
-            }
-            else {
-               const bool coverage = content IS FLK::COVERAGE;
-               for (int x = 0; x < width; x++) {
-                  float v = horizontal_tap(tmp_a, x);
-                  v = coverage ? std::clamp(v, 0.0f, 1.0f) : std::max(0.0f, v);
-                  writer.scalar(x, y, inside_region(x, y), v);
-               }
-            }
+            });
          }
+         pool.wait();
       }
    };
-
-   if (threads <= 1) {
-      std::vector<int32_t> touched;
-      std::vector<float> downsample_row;
-      for (int band = 0; band < bands; band++) render_band(0, band, touched, downsample_row);
-   }
-   else {
-      BS::thread_pool pool(threads);
-      for (int worker = 0; worker < threads; worker++) {
-         pool.detach_task([&, worker]() {
-            std::vector<int32_t> touched;
-            std::vector<float> downsample_row;
-            for (int band = worker; band < bands; band += threads) {
-               render_band(worker, band, touched, downsample_row);
-            }
-         });
+   auto render_profile = [&]<bool Tapered>() {
+      switch (profile) {
+         case FLP::FLAT:     render_bands.template operator()<Tapered, FLP::FLAT>(); break;
+         case FLP::PARABOLA: render_bands.template operator()<Tapered, FLP::PARABOLA>(); break;
+         case FLP::COSINE:   render_bands.template operator()<Tapered, FLP::COSINE>(); break;
+         case FLP::LINEAR:   render_bands.template operator()<Tapered, FLP::LINEAR>(); break;
+         case FLP::CYLINDER: render_bands.template operator()<Tapered, FLP::CYLINDER>(); break;
       }
-      pool.wait();
-   }
+   };
+   if (ease) render_profile.operator()<true>();
+   else render_profile.operator()<false>();
 
    return ERR::Okay;
 }

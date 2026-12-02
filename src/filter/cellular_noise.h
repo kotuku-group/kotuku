@@ -94,9 +94,19 @@ inline uint64_t cellular_octave_seed(int64_t Seed, int Octave)
    return cellular_mix(uint64_t(Seed) + (uint64_t(Octave) + 1) * CELLULAR_GOLDEN);
 }
 
+inline uint64_t cellular_column_key(uint64_t Seed, int64_t I)
+{
+   return cellular_mix(Seed + uint64_t(I) * 0xd1b54a32d192ed03ULL);
+}
+
+inline uint64_t cellular_row_key(uint64_t ColumnKey, int64_t J)
+{
+   return cellular_mix(ColumnKey + uint64_t(J) * 0xaef17502108ef2d9ULL);
+}
+
 inline uint64_t cellular_cell_key(uint64_t Seed, int64_t I, int64_t J)
 {
-   return cellular_mix(cellular_mix(Seed + uint64_t(I) * 0xd1b54a32d192ed03ULL) + uint64_t(J) * 0xaef17502108ef2d9ULL);
+   return cellular_row_key(cellular_column_key(Seed, I), J);
 }
 
 // Output N (0-based) of the splitmix64 sequence seeded by Key.
