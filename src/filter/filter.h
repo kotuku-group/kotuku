@@ -526,9 +526,9 @@ struct filter_param_sampler {
       return std::lerp(Min, Max, std::clamp(double(Sample), 0.0, 1.0));
    }
 
-   double sample_pixel(int X, int Y) const {
+   double sample_pixel(int64_t X, int64_t Y) const {
       if ((not Bound) or (not Map.Source.Data)) return Constant;
-      return eval_unit(Map.tap<true>(int64_t(X) - Map.Source.OriginX, int64_t(Y) - Map.Source.OriginY,
+      return eval_unit(Map.tap<true>(X - Map.Source.OriginX, Y - Map.Source.OriginY,
          UseLUT ? LUT.data() : nullptr)[0]);
    }
 

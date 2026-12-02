@@ -343,7 +343,109 @@ public:
       const double weight = std::hypot(p.Dx / m_inv_wx, p.Dy / m_inv_wy) * (1.0 / FLOW_CURL_REFERENCE);
       return flow_blend_direction(u0, { p.Dy, -p.Dx }, FieldStrength, weight);
    }
+
+   // Stream function of the built-in CURL field for FOLDS mode, with its exact partial derivatives.  The contours of
+   // the returned value are the streamlines that eval_direction() traces, and its gradient magnitude is the speed of
+   // the unnormalised field, so contours crowd where the flow is fast.
+   //
+   // With equal wavelengths the curl blend is linear: (1 - s) * u0 + (s * W / REF) * curl(P) for s = FieldStrength.
+   // The base direction u0 = (cos a, sin a) has the stream function y * cos(a) - x * sin(a), so the stream function of
+   // the blend is (1 - s) * (y * cos(a) - x * sin(a)) + (s * W / REF) * P.  Unequal wavelengths make the pull weight
+   // direction-dependent, which this approximates with their geometric mean.
+
+   flow_potential_sample eval_stream(double X, double Y, double AngleRad, double FieldStrength) const {
+      const double s = std::clamp(FieldStrength, 0.0, 1.0);
+      const double ca = std::cos(AngleRad), sa = std::sin(AngleRad);
+      const double base = 1.0 - s;
+      const double pull = s / (std::sqrt(m_inv_wx * m_inv_wy) * FLOW_CURL_REFERENCE);
+      const auto p = (s > 0.0) ? eval_potential(X, Y) : flow_potential_sample { };
+      return {
+         .Value = (base * ((Y * ca) - (X * sa))) + (pull * p.Value),
+         .Dx = (-base * sa) + (pull * p.Dx),
+         .Dy = (base * ca) + (pull * p.Dy)
+      };
+   }
 };
+
+//********************************************************************************************************************
+// Cross-section of a periodic fold field at Phase, where whole phases are ridge crests and half phases are troughs.
+
+inline double flow_fold_ridge(FLP Profile, double Phase)
+{
+   return flow_profile_height(Profile, 2.0 * std::abs(Phase - std::round(Phase)));
+}
+
+// Shapes the folds of FOLDS mode so that they read as cloth rather than contour lines.
+//
+// The surface rests at the mean of the cross-section, which is where flat cloth sits, and folds rise and dip around it.
+// Each crest n has its own depth, reduced by up to HeightJitter, and its own envelope: a smooth noise of wavelength
+// FoldLength, offset per crest, that raises the fold over a Coverage fraction of its length and lets it subside
+// elsewhere.  The amplitude between two crests is a smoothstep blend of theirs, so neighbouring folds vary
+// independently without seams.  Folds are also scaled by their local pitch relative to the nominal spacing, as buckled
+// cloth keeps a near-constant slope: crowded folds are shallow and broad folds are deep.  The result lies in [0, 1].
+
+constexpr double FLOW_FOLD_MAX_PITCH_GAIN = 1.5;
+constexpr double FLOW_FOLD_ENVELOPE_BAND = 0.15;
+
+struct flow_fold_shaper {
+   const flow_field_sampler *Envelope = nullptr; // Single-octave noise with wavelength FoldLength
+   uint64_t SeedBase = 0;
+   double FoldLength = 1.0;
+   double HeightJitter = 0.0;
+   FLP Profile = FLP::COSINE;
+   double Mean = 0.0; // flow_fold_mean(Profile)
+
+   // Amplitude of crest N at (X, Y), in [0, 1].
+
+   double crest_amplitude(int64_t N, double X, double Y, double Coverage) const {
+      const uint64_t key = cellular_mix(SeedBase + uint64_t(N) * CELLULAR_GOLDEN);
+      double amplitude = 1.0 - (HeightJitter * cellular_unit(key));
+
+      if ((Coverage < 1.0) and Envelope) {
+         if (not (Coverage > 0.0)) return 0.0;
+         // Offset each crest by a hashed whole number of envelope wavelengths, decorrelating neighbouring folds.
+         const double ox = double(int64_t(cellular_mix(key + 1) % 4096)) * FoldLength;
+         const double oy = double(int64_t(cellular_mix(key + 2) % 4096)) * FoldLength;
+         const double v = Envelope->eval_potential(X + ox + (0.37 * FoldLength), Y + oy + (0.61 * FoldLength)).Value;
+         // Sweep the entire noise range and the smoothing band so the envelope reaches both coverage endpoints.
+         constexpr double noise_limit = 0.5;
+         constexpr double threshold_limit = noise_limit + FLOW_FOLD_ENVELOPE_BAND;
+         const double threshold = std::lerp(threshold_limit, -threshold_limit, Coverage);
+         const double t = std::clamp((std::clamp(v, -noise_limit, noise_limit) - threshold +
+            FLOW_FOLD_ENVELOPE_BAND) / (2.0 * FLOW_FOLD_ENVELOPE_BAND),
+            0.0, 1.0);
+         amplitude *= t * t * (3.0 - (2.0 * t));
+      }
+      return amplitude;
+   }
+
+   // Phase is the stream value divided by the spacing, with crests at whole phases.  PitchRatio is the local crest
+   // spacing over the nominal spacing.  Fade blends the cross-section to its mean as folds approach the pixel scale.
+
+   double height(double X, double Y, double Phase, double PitchRatio, double Coverage, double Fade) const {
+      const double lower = std::floor(Phase);
+      if (not (std::abs(lower) < FLOW_LATTICE_LIMIT)) return Mean;
+      const auto n = int64_t(lower);
+      const double f = Phase - lower;
+      const double w = f * f * (3.0 - (2.0 * f));
+      const double a0 = crest_amplitude(n, X, Y, Coverage);
+      const double a1 = crest_amplitude(n + 1, X, Y, Coverage);
+      double amplitude = a0 + ((a1 - a0) * w);
+      amplitude *= std::clamp(PitchRatio, 0.0, FLOW_FOLD_MAX_PITCH_GAIN) / FLOW_FOLD_MAX_PITCH_GAIN;
+      amplitude *= 1.0 - Fade;
+      return Mean + (amplitude * (flow_fold_ridge(Profile, Phase) - Mean));
+   }
+};
+
+// Mean height of a fold cross-section over one period, which a fold blurred below the pixel scale converges to.
+
+inline double flow_fold_mean(FLP Profile)
+{
+   constexpr int SAMPLES = 256;
+   double sum = 0.0;
+   for (int i = 0; i < SAMPLES; i++) sum += flow_fold_ridge(Profile, (double(i) + 0.5) / double(SAMPLES));
+   return sum / double(SAMPLES);
+}
 
 //********************************************************************************************************************
 // RK2 midpoint streamline integrator.  Traces forward and (optionally) backward from (SeedX, SeedY) so the returned

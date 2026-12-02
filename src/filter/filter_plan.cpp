@@ -249,8 +249,16 @@ static ERR prepare_filter_plan(extVectorFilter *Filter, filter_plan &Plan)
 
       if (auto extension = effect->FilterExtension; extension) {
          for (const auto &binding : active_filter_params(effect)) {
-            if (auto error = add_input(binding.Source, binding.Reference, filter_input_role::PARAMETER,
-                binding.Desc->ParamID, filter_param_contract(binding)); error != ERR::Okay) return error;
+            const auto id = binding.Desc->ParamID;
+            auto contract = filter_param_contract(binding);
+            if ((effect->classID() IS CLASSID::FLOWFX) and (((const extFlowFX *)effect)->Mode IS FLM::FOLDS) and
+                ((id IS FLOW_PARAM_ANGLE) or (id IS FLOW_PARAM_FIELD_STRENGTH) or (id IS FLOW_PARAM_STRAND_WIDTH))) {
+               // The fold phase gradient reads neighbouring map pixels.
+               contract.Sampling.Access = filter_access::BOUNDED;
+               contract.Sampling.X = contract.Sampling.Y = 1;
+            }
+            if (auto error = add_input(binding.Source, binding.Reference, filter_input_role::PARAMETER, id, contract);
+                error != ERR::Okay) return error;
          }
          for (size_t slot = 0; slot < extension->Inputs.size(); slot++) {
             const auto &input = extension->Inputs[slot];

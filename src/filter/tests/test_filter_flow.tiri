@@ -6,7 +6,7 @@
 -- straight ridges, cross-section profiles, tapering, MAX/OVER/ADD combine modes, CURL vs PERLIN_ANGLE determinism, clip
 -- invariance across partial redraws, SCALAR_F32 height output feeding LightingFX, resource-budget guards, external
 -- INPUT_VECTOR / INPUT_ANGLE fields, LIC mode, periodic tiling, rotated clients, ID / COVERAGE / DIRECTION / COLOUR
--- content, coarse-to-fine layers and parameter maps.
+-- content, coarse-to-fine layers, parameter maps and FOLDS mode.
 
 SIZE <const> = 64
 
@@ -137,6 +137,7 @@ end
    assert(fx.bidirectional is 1, 'Bidirectional defaults to TRUE')
    assert(fx.stepsJitter is 0.25, 'StepsJitter default')
    assert(fx.minSeparation is 0, 'MinSeparation defaults to disabled')
+   assert(fx.foldLength is 0.4, 'FoldLength defaults to 40%')
    assert(fx.layers is 1, 'Layers default to one')
    assert(fx.layerScale is 0.5, 'LayerScale defaults to one half')
    assert(fx.widthJitter is 0.2, 'WidthJitter default')
@@ -171,6 +172,8 @@ end
       { 'strandWidth', 0, ERR_OutOfRange }, { 'strandWidth', -0.5, ERR_OutOfRange },
       { 'minSeparation', -1, ERR_OutOfRange }, { 'minSeparation', '-5%', ERR_OutOfRange },
       { 'minSeparation', nan, ERR_InvalidValue }, { 'minSeparation', inf, ERR_InvalidValue },
+      { 'foldLength', 0, ERR_OutOfRange }, { 'foldLength', '-5%', ERR_OutOfRange },
+      { 'foldLength', nan, ERR_InvalidValue }, { 'mode', 3, ERR_OutOfRange },
       { 'layers', 0, ERR_OutOfRange }, { 'layers', 9, ERR_OutOfRange },
       { 'layerScale', 0.09, ERR_OutOfRange }, { 'layerScale', 1.01, ERR_OutOfRange },
       { 'layerScale', nan, ERR_InvalidValue }, { 'layerScale', inf, ERR_InvalidValue },
@@ -1342,4 +1345,172 @@ end
          assert(at(clipped, x, y) is at(full, x, y), f'Fractional LIC taps differ after clipping at ({x},{y})')
       end
    end
+end
+
+--********************************************************************************************************************
+-- FOLDS mode contours the stream function of the CURL field.  With FieldStrength 0 and Angle 0 the stream function
+-- is y, so COSINE folds are horizontal, repeat every StrandWidth and rest at the profile mean of 0.5.
+
+function folds(Extra:table, Page:num):table
+   local scene <close>, filter = makeScene({ page=Page ?? SIZE })
+   local fields = { mode=FLM_FOLDS, outputMode=FOM_IMAGE, seed=7, strandWidth=12, profile=FLP_COSINE,
+      fieldStrength=0.5, wavelengthX=40, wavelengthY=40, density=0.6, foldLength=24, heightJitter=0.5 }
+   for k, v in Extra ?? {} do fields[k] = v end
+   filter.new('FlowFX', fields)
+   return render(scene)
+end
+
+function differences(A:table, B:table):num
+   local diff = 0
+   for y in {0 to SIZE} do
+      for x in {0 to SIZE} do
+         if at(A, x, y) != at(B, x, y) then diff++ end
+      end
+   end
+   return diff
+end
+
+@Test function FoldsFollowTheStreamFunction()
+   local straight = folds({ fieldStrength=0, angle=0, strandWidth=16, density=1, heightJitter=0 })
+   for y in {0 to SIZE} do
+      for x in {0 to SIZE} do
+         local r, g, b, a = rgba(straight, x, y)
+         assert((r is g) and (g is b) and (a is 255),
+            f'Folds must be opaque grey at ({x},{y}), got {at(straight, x, y)}')
+         assert(at(straight, x, y) is at(straight, 0, y), f'Straight folds must be constant along X at ({x},{y})')
+         if y + 16 < SIZE then
+            assert(at(straight, x, y) is at(straight, x, y + 16), f'Straight folds must repeat every 16 rows at {y}')
+         end
+      end
+   end
+
+   -- Crests lie at y = 0 and troughs at y = 8.  Folds at the nominal spacing span [1/6, 5/6] of PeakHeight, leaving
+   -- room for deeper folds where the flow slows.
+
+   local crest = rgba(straight, 0, 0)
+   local trough = rgba(straight, 0, 7)
+   assert(math.abs(crest - 211) <= 1, f'Crest row must be near 211, got {crest}')
+   assert(math.abs(trough - 44) <= 1, f'Trough row must be near 44, got {trough}')
+
+   -- Without raised folds the cloth is flat at the COSINE mean.
+
+   local flat = folds({ density=0 })
+   for y in {0 to SIZE} do
+      for x in {0 to SIZE} do
+         assert(at(flat, x, y) is '128,128,128,255', f'Flat cloth must rest at 128 at ({x},{y}), got {at(flat, x, y)}')
+      end
+   end
+
+   -- DIRECTION content outputs the unit tangent of the stream contours: S = -x for Angle 90, a flow along +Y.
+
+   local scene <close>, filter = makeScene()
+   local flow = filter.new('FlowFX', { mode=FLM_FOLDS, content=FLK_DIRECTION, outputMode=FOM_VECTOR,
+      fieldStrength=0, angle=90 })
+   vectorCheck(filter, flow, {0, 1})
+   local tangents = render(scene)
+   for y in {0 to SIZE} do
+      for x in {0 to SIZE} do
+         assert(at(tangents, x, y) is '0,0,0,255',
+            f'Fold tangent at ({x},{y}) must be (0, 1), got {at(tangents, x, y)}')
+      end
+   end
+end
+
+@Test function FoldsAreDeterministicAndClipInvariant()
+   local a = folds()
+   local b = folds()
+   local partial = folds(nil, 32)
+   for y in {0 to SIZE} do
+      for x in {0 to SIZE} do
+         assert(not isBlue(a, x, y), f'Folds failed to draw at ({x},{y})')
+         assert(at(a, x, y) is at(b, x, y), f'Folds must be deterministic at ({x},{y})')
+         if (x < 32) and (y < 32) then
+            assert(at(partial, x, y) is at(a, x, y), f'Folds clip invariance failed at ({x},{y})')
+         end
+      end
+   end
+
+   assert(differences(a, folds({ seed=8 })) > (SIZE * SIZE) / 4, 'A different seed must change the folds')
+   assert(differences(a, folds({ foldLength=60 })) > (SIZE * SIZE) / 8, 'FoldLength must change where folds subside')
+   assert(differences(a, folds({ density=1 })) > (SIZE * SIZE) / 8, 'Density must change how much of each fold rises')
+end
+
+@Test function FoldsValidation()
+   local function fails(Fields:table, Message:str)
+      local scene <close>, filter = makeScene()
+      local fields = { mode=FLM_FOLDS, outputMode=FOM_IMAGE }
+      for k, v in Fields do fields[k] = v end
+      filter.new('FlowFX', fields)
+      assert(isBlue(render(scene), 16, 16), Message)
+   end
+
+   fails({ fieldMode=FLD_PERLIN_ANGLE }, 'FOLDS mode must require the CURL field')
+   fails({ periodX=4 }, 'FOLDS mode must reject PeriodX')
+   fails({ periodY=4 }, 'FOLDS mode must reject PeriodY')
+   for _, content in { FLK_ID, FLK_COVERAGE, FLK_COLOUR } do
+      fails({ content=content, combineMode=FLC_OVER }, f'FOLDS mode with content {content} must fail to draw')
+   end
+end
+
+@Test function FoldMapsUseTheOutputPixel()
+   local function draw(White:bool, Mapped:bool):table
+      local scene <close>, filter = makeScene()
+      local map = Mapped ? flowHalfMap(filter) : nil
+      local fx = filter.new('FlowFX', {
+         mode=FLM_FOLDS, outputMode=FOM_IMAGE, seed=23, wavelengthX=40, wavelengthY=40, foldLength=20,
+         angle=White ? 20 : 70, fieldStrength=White ? 0.6 : 0.2, strandWidth=White ? 9 : 5,
+         peakHeight=White ? 0.85 : 0.4, density=White ? 0.8 : 0.3
+      })
+      if Mapped then
+         check fx.acSetKey('Angle', f'#{map.id} 70 20')
+         check fx.acSetKey('FieldStrength', f'#{map.id} 0.2 0.6')
+         check fx.acSetKey('StrandWidth', f'#{map.id} 5 9')
+         check fx.acSetKey('PeakHeight', f'#{map.id} 0.4 0.85')
+         check fx.acSetKey('Density', f'#{map.id} 0.3 0.8')
+      end
+      return render(scene)
+   end
+
+   local left = draw(false, false)
+   local right = draw(true, false)
+   local mapped = draw(false, true)
+   for y in {0 to SIZE} do
+      for x in {0 to SIZE} do
+         local expected = x < SIZE / 2 ? left : right
+         assert(not isBlue(mapped, x, y), f'Mapped folds failed to draw at ({x},{y})')
+         if (x != SIZE / 2 - 1) and (x != SIZE / 2) then
+            assert(at(mapped, x, y) is at(expected, x, y),
+               f'Mapped folds differ from their local fields at ({x},{y})')
+         end
+      end
+   end
+end
+
+@Test function MappedFoldPhaseControlsTangentAndAntialiasing()
+   local function draw(Page:num, Direction:bool):table
+      local scene <close>, filter = makeScene({ page=Page })
+      local map = flowHalfMap(filter)
+      local flow = filter.new('FlowFX', {
+         mode=FLM_FOLDS, fieldStrength=0, profile=FLP_COSINE, heightJitter=0,
+         content=Direction ? FLK_DIRECTION : FLK_HEIGHT, outputMode=Direction ? FOM_VECTOR : FOM_IMAGE
+      })
+      check flow.acSetKey('StrandWidth', f'#{map.id} 8 16')
+      if Direction then
+         -- At (31,16), S = 16.5.  The centred X difference of the mapped phase is -16.5/32,
+         -- and its Y derivative is 1/8.  Rotating this gradient gives the tangent (1, 4.125) before normalisation.
+         local length = math.sqrt(1 + 4.125 ** 2)
+         vectorCheck(filter, flow, {1 / length, 4.125 / length})
+      end
+      return render(scene)
+   end
+
+   local tangents = draw(SIZE, true)
+   assert(at(tangents, 31, 16) is '0,0,0,255', 'The tangent must follow the mapped fold phase')
+   assert(at(tangents, 30, 16) is '255,255,255,255', 'The adjacent constant-width tangent must be horizontal')
+
+   local full = draw(SIZE, false)
+   local partial = draw(32, false)
+   assert(at(full, 31, 16) is '128,128,128,255', 'A subpixel fold at the width transition must fade to the mean')
+   assert(at(full, 30, 16) != '128,128,128,255', 'The adjacent resolved fold must retain its relief')
+   assert(at(partial, 31, 16) is at(full, 31, 16), 'The phase derivative must survive a partial redraw')
 end

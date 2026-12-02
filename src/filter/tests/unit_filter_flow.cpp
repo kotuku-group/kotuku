@@ -3,7 +3,8 @@
 Unit tests for FlowFX math core (flow_field.h): periodic 2D Perlin potential with analytic derivatives, divergence-free
 curl, direction-field modes, cross-section profiles and taper, RK2 midpoint streamline integration, fractional-density
 seeding determinism, clip-invariant stacking order, external-direction blending, periodic noise validation, and the
-LIC grain, kernel normalisation, anti-aliased sampling and convolution.
+LIC grain, kernel normalisation, anti-aliased sampling and convolution, and the FOLDS stream function and fold
+shaping.
 Included by filter.cpp and run through MODTest() with the option "filter:flow".
 
 *********************************************************************************************************************/
@@ -697,6 +698,117 @@ bool test_lic_width_continuity(kt::Log &Log)
    return true;
 }
 
+//********************************************************************************************************************
+// The FOLDS stream function has exact derivatives, and with equal wavelengths its contours are the streamlines that
+// eval_direction() traces: the CURL direction is the normalised rotated gradient (dS/dy, -dS/dx) at every strength.
+
+bool test_fold_stream(kt::Log &Log)
+{
+   const flow_field_sampler sampler({ .FieldMode = FLD::CURL, .Seed = 31, .OriginX = 2.0, .OriginY = -1.0,
+      .WavelengthX = 24.0, .WavelengthY = 24.0, .Octaves = 3, .Persistence = 0.5, .Lacunarity = 2.0 });
+
+   constexpr double h = 1e-5;
+   for (const double strength : { 0.0, 0.3, 0.68, 1.0 }) {
+      for (const double angle : { 0.0, 0.7, 2.9 }) {
+         for (int k = 0; k < 40; k++) {
+            const double x = (double(k) * 7.31) - 60.0;
+            const double y = (double(k % 7) * 11.7) - 30.0;
+            const auto s = sampler.eval_stream(x, y, angle, strength);
+            const double num_dx = (sampler.eval_stream(x + h, y, angle, strength).Value -
+               sampler.eval_stream(x - h, y, angle, strength).Value) / (2.0 * h);
+            const double num_dy = (sampler.eval_stream(x, y + h, angle, strength).Value -
+               sampler.eval_stream(x, y - h, angle, strength).Value) / (2.0 * h);
+            FLOW_CHECK(std::abs(s.Dx - num_dx) < 1e-5, "Stream Dx mismatch at (%g, %g): %g vs %g", x, y, s.Dx, num_dx);
+            FLOW_CHECK(std::abs(s.Dy - num_dy) < 1e-5, "Stream Dy mismatch at (%g, %g): %g vs %g", x, y, s.Dy, num_dy);
+
+            const double speed = std::hypot(s.Dx, s.Dy);
+            if (speed < 1e-3) continue; // Near a stagnation point the direction is ill-conditioned
+            const auto d = sampler.eval_direction(x, y, angle, strength);
+            const double tx = s.Dy / speed, ty = -s.Dx / speed;
+            FLOW_CHECK(std::abs(d.X - tx) < 1e-9 and std::abs(d.Y - ty) < 1e-9,
+               "Stream contour (%g, %g) must follow the CURL direction (%g, %g) at strength %g, angle %g",
+               tx, ty, d.X, d.Y, strength, angle);
+         }
+      }
+   }
+
+   // At zero strength the stream function is the base flow's alone, and contours are parallel at unit spacing.
+
+   const auto base = sampler.eval_stream(5.0, 9.0, 0.0, 0.0);
+   FLOW_CHECK((base.Value IS 9.0) and (base.Dx IS 0.0) and (base.Dy IS 1.0),
+      "Zero strength along +X must give S = y, got %g (%g, %g)", base.Value, base.Dx, base.Dy);
+   return true;
+}
+
+//********************************************************************************************************************
+// Fold cross-sections peak at whole phases, their means are exact, and the shaped height is continuous across crests
+// and troughs while every fold varies independently.  The result stays in [0, 1], subsides to the mean where folds
+// are absent or blurred away, and folds deepen where they spread out.
+
+bool test_fold_shaper(kt::Log &Log)
+{
+   FLOW_CHECK(flow_fold_ridge(FLP::COSINE, 3.0) IS 1.0, "Crests must lie at whole phases");
+   FLOW_CHECK(std::abs(flow_fold_ridge(FLP::COSINE, 3.5)) < 1e-12, "Troughs must lie at half phases");
+   FLOW_CHECK(std::abs(flow_fold_mean(FLP::COSINE) - 0.5) < 1e-6, "COSINE mean must be 0.5");
+   FLOW_CHECK(std::abs(flow_fold_mean(FLP::LINEAR) - 0.5) < 1e-6, "LINEAR mean must be 0.5");
+   FLOW_CHECK(std::abs(flow_fold_mean(FLP::CYLINDER) - (FLOW_PI / 4.0)) < 1e-3, "CYLINDER mean must be pi / 4");
+
+   const flow_field_sampler envelope({ .FieldMode = FLD::CURL, .Seed = 12, .WavelengthX = 40.0, .WavelengthY = 40.0,
+      .Octaves = 1 });
+
+   for (const auto profile : { FLP::COSINE, FLP::LINEAR, FLP::CYLINDER, FLP::PARABOLA }) {
+      const flow_fold_shaper shaper = { .Envelope = &envelope, .SeedBase = flow_seed_base(5), .FoldLength = 40.0,
+         .HeightJitter = 0.6, .Profile = profile, .Mean = flow_fold_mean(profile) };
+
+      // Sweep the phase across many folds at a fixed point.  Steps of 1e-4 phase change a smooth result by little,
+      // except within the steep trough of a CYLINDER cross-section.
+
+      const double tolerance = (profile IS FLP::CYLINDER) ? 0.05 : 0.002;
+      double previous = shaper.height(17.0, -4.0, -6.0, 1.0, 0.5, 0.0);
+      bool varied = false;
+      for (int i = 1; i <= 120000; i++) {
+         const double phase = -6.0 + (double(i) * 1e-4);
+         const double v = shaper.height(17.0, -4.0, phase, 1.0, 0.5, 0.0);
+         FLOW_CHECK((v >= 0.0) and (v <= 1.0), "Height %g at phase %g must lie in [0, 1]", v, phase);
+         FLOW_CHECK(std::abs(v - previous) < tolerance, "Height jumped %g -> %g at phase %g (profile %d)", previous,
+            v, phase, int(profile));
+         if (std::abs(v - shaper.Mean) > 0.05) varied = true;
+         previous = v;
+      }
+      FLOW_CHECK(varied, "Folds must rise above the mean somewhere");
+
+      // Crests differ from one another, and the result is deterministic.
+
+      double lo = 1.0, hi = 0.0;
+      for (int n = 0; n < 32; n++) {
+         const double crest = shaper.height(17.0, -4.0, double(n), 1.0, 1.0, 0.0);
+         FLOW_CHECK(crest IS shaper.height(17.0, -4.0, double(n), 1.0, 1.0, 0.0), "Folds must be deterministic");
+         lo = std::min(lo, crest);
+         hi = std::max(hi, crest);
+      }
+      FLOW_CHECK(hi - lo > 0.05, "HeightJitter must vary crest heights, range %g", hi - lo);
+
+      FLOW_CHECK(shaper.height(3.0, 2.0, 0.0, 1.0, 0.0, 0.0) IS shaper.Mean, "Zero coverage must leave flat cloth");
+      FLOW_CHECK(std::abs(shaper.height(3.0, 2.0, 0.0, 1.0, 1.0, 1.0) - shaper.Mean) < 1e-12,
+         "Fully faded folds must rest at the mean");
+      const double narrow = std::abs(shaper.height(3.0, 2.0, 0.0, 0.5, 1.0, 0.0) - shaper.Mean);
+      const double wide = std::abs(shaper.height(3.0, 2.0, 0.0, 1.5, 1.0, 0.0) - shaper.Mean);
+      FLOW_CHECK(wide > narrow * 2.9, "Widely spaced folds must be deeper (%g vs %g)", wide, narrow);
+   }
+
+   const flow_fold_shaper coverage_shaper = { .Envelope = &envelope, .SeedBase = flow_seed_base(5),
+      .FoldLength = 40.0 };
+   for (int n = 0; n < 32; n++) {
+      for (int x = 0; x < 80; x++) {
+         const double near_empty = coverage_shaper.crest_amplitude(n, x, 12.0, 1e-6);
+         const double near_full = coverage_shaper.crest_amplitude(n, x, 12.0, 1.0 - 1e-6);
+         FLOW_CHECK(near_empty < 1e-8, "Fold amplitude must approach zero as density falls to zero: %g", near_empty);
+         FLOW_CHECK(1.0 - near_full < 1e-8, "Fold amplitude must approach one as density rises to one: %g", near_full);
+      }
+   }
+   return true;
+}
+
 #undef FLOW_CHECK
 
 } // namespace flow_tests
@@ -724,7 +836,9 @@ static void filter_flow_unit_tests(int &Passed, int &Total)
       { "grain_noise", flow_tests::test_grain_noise },
       { "lic_normalisation", flow_tests::test_lic_normalisation },
       { "lic_step_aliasing", flow_tests::test_lic_step_aliasing },
-      { "lic_width_continuity", flow_tests::test_lic_width_continuity }
+      { "lic_width_continuity", flow_tests::test_lic_width_continuity },
+      { "fold_stream", flow_tests::test_fold_stream },
+      { "fold_shaper", flow_tests::test_fold_shaper }
    };
 
    for (const auto &[name, test] : tests) {

@@ -13,13 +13,13 @@
     <category>Graphics</category>
     <copyright>Paul Manias © 2010-2026</copyright>
     <description>
-<p>FlowFX is a generator effect that renders a 2D direction field in one of two <fl>Mode</fl> settings.  <code>STREAMLINES</code> traces curves from a deterministic seeding lattice and splats analytical cross-section height profiles, which suits flowing hair locks, combed fur, felt, wool and coarse fibres.  <code>LIC</code> (line integral convolution) smears a fine seeded grain along the field at every pixel, which suits brushed metal, silk sheen, velvet and dense undercoat where individual strands approach the pixel scale.</p>
+<p>FlowFX is a generator effect that renders a 2D direction field in one of three <fl>Mode</fl> settings.  <code>STREAMLINES</code> traces curves from a deterministic seeding lattice and splats analytical cross-section height profiles, which suits flowing hair locks, combed fur, felt, wool and coarse fibres.  <code>LIC</code> (line integral convolution) smears a fine seeded grain along the field at every pixel, which suits brushed metal, silk sheen, velvet and dense undercoat where individual strands approach the pixel scale.  <code>FOLDS</code> raises cloth-like folds whose crests follow the streamlines of the <code>CURL</code> field, which gives displacement maps for draped satin, pleats, crepe and creased linen.</p>
 <p>The direction field is built in (<fl>FieldMode</fl> <code>CURL</code> or <code>PERLIN_ANGLE</code>), or read from an earlier result or standard source through <fl>FieldFilter</fl> or <fl>FieldType</fl>.  <code>INPUT_VECTOR</code> reads a <code>VECTOR_F32</code> direction, or the red and green channels of an <code>RGBA8</code> image decoded as <code>(2R - 1, 2G - 1)</code>.  <code>INPUT_ANGLE</code> reads a <code>SCALAR_F32</code> value, or the <fl>FieldChannel</fl> of an image, as an angle in turns: <code>[0, 1)</code> covers <code>[0, 360)</code> degrees clockwise from <code>+X</code>.  Directions are in primitive coordinates.  <fl>FieldStrength</fl> blends the field with the base direction given by <fl>Angle</fl>.</p>
-<p>By default FlowFX outputs a <code>SCALAR_F32</code> height field (<code>OutputMode = HEIGHT</code>) so results feed directly into <class name="LightingFX">LightingFX</class>, <class name="GradientMapFX">GradientMapFX</class>, <class name="DisplacementFX">DisplacementFX</class> and <class name="CompositeFX">CompositeFX</class> without 8-bit quantisation.  Setting <fl>OutputMode</fl> to <code>IMAGE</code> renders an opaque greyscale <code>RGBA8</code> preview.  <fl>Content</fl> selects what is rendered: the <code>HEIGHT</code> map, a per-strand <code>ID</code> in <code>[0, 1)</code> for colour variation, the accumulated strand <code>COVERAGE</code> in <code>[0, 1]</code>, the unit tangent <code>DIRECTION</code> as a <code>VECTOR_F32</code> surface (which requires <code>OutputMode = VECTOR</code>), or anti-aliased <code>COLOUR</code> strands drawn through the <fl>ColourMap</fl> or <fl>Stops</fl> ramp.  <code>LIC</code> mode supports <code>HEIGHT</code> and <code>DIRECTION</code> only.</p>
-<p>Lengths are in primitive units.  Percentages in <fl>CellWidth</fl>, <fl>WavelengthX</fl> and <fl>OriginX</fl> refer to the width of the filter region, percentages in <fl>CellHeight</fl>, <fl>WavelengthY</fl> and <fl>OriginY</fl> refer to its height, and percentages in <fl>StepLength</fl> and <fl>StrandWidth</fl> refer to the normalised diagonal of the filter region (<code>sqrt((width^2 + height^2) / 2)</code>). Percentages in <fl>MinSeparation</fl> refer to the resolved nominal <fl>StrandWidth</fl>. <fl>OriginX</fl> and <fl>OriginY</fl> are measured from the top-left corner of the filter region.  In <code>LIC</code> mode <fl>StrandWidth</fl> is the grain scale and <fl>Steps</fl> is the number of steps traced in each direction.</p>
+<p>By default FlowFX outputs a <code>SCALAR_F32</code> height field (<code>OutputMode = HEIGHT</code>) so results feed directly into <class name="LightingFX">LightingFX</class>, <class name="GradientMapFX">GradientMapFX</class>, <class name="DisplacementFX">DisplacementFX</class> and <class name="CompositeFX">CompositeFX</class> without 8-bit quantisation.  Setting <fl>OutputMode</fl> to <code>IMAGE</code> renders an opaque greyscale <code>RGBA8</code> preview.  <fl>Content</fl> selects what is rendered: the <code>HEIGHT</code> map, a per-strand <code>ID</code> in <code>[0, 1)</code> for colour variation, the accumulated strand <code>COVERAGE</code> in <code>[0, 1]</code>, the unit tangent <code>DIRECTION</code> as a <code>VECTOR_F32</code> surface (which requires <code>OutputMode = VECTOR</code>), or anti-aliased <code>COLOUR</code> strands drawn through the <fl>ColourMap</fl> or <fl>Stops</fl> ramp.  <code>LIC</code> and <code>FOLDS</code> modes support <code>HEIGHT</code> and <code>DIRECTION</code> only.</p>
+<p>Lengths are in primitive units.  Percentages in <fl>CellWidth</fl>, <fl>WavelengthX</fl> and <fl>OriginX</fl> refer to the width of the filter region, percentages in <fl>CellHeight</fl>, <fl>WavelengthY</fl> and <fl>OriginY</fl> refer to its height, and percentages in <fl>StepLength</fl>, <fl>StrandWidth</fl> and <fl>FoldLength</fl> refer to the normalised diagonal of the filter region (<code>sqrt((width^2 + height^2) / 2)</code>). Percentages in <fl>MinSeparation</fl> refer to the resolved nominal <fl>StrandWidth</fl>. <fl>OriginX</fl> and <fl>OriginY</fl> are measured from the top-left corner of the filter region.  In <code>LIC</code> mode <fl>StrandWidth</fl> is the grain scale and <fl>Steps</fl> is the number of steps traced in each direction.</p>
 <p><fl>Layers</fl> and <fl>LayerScale</fl> add finer strands over the primary locks in <code>STREAMLINES</code> mode.  Each layer seeds its own strands along the same direction field.</p>
 <p><fl>PeriodX</fl> and <fl>PeriodY</fl> repeat the output after a whole number of cells when strand separation is disabled.  The built-in field must then repeat too: <code>PeriodX * CellWidth</code> must be a whole multiple of <fl>WavelengthX</fl> (likewise for Y), and <fl>Lacunarity</fl> must be an integer if <fl>Octaves</fl> is greater than 1.  In <code>LIC</code> mode the grain is rounded to a whole number of grain cells per period.</p>
-<p><fl>Density</fl>, <fl>StrandWidth</fl>, <fl>Angle</fl>, <fl>FieldStrength</fl> and <fl>PeakHeight</fl> can also vary across the area through parameter maps configured with <class name="FilterEffect" method="SetKey">FilterEffect.SetKey()</class>, for example <code>fx.acSetKey('Angle', 'noise -45 45')</code>.  In <code>STREAMLINES</code> mode each map is sampled once at a strand's seed, before the strand's random variation is applied, so a strand is never cut by a change in the map.  <code>LIC</code> mode samples the maps at each output pixel.  Percentages in a mapped <fl>StrandWidth</fl> refer to the normalised diagonal of the filter region.</p>
+<p><fl>Density</fl>, <fl>StrandWidth</fl>, <fl>Angle</fl>, <fl>FieldStrength</fl> and <fl>PeakHeight</fl> can also vary across the area through parameter maps configured with <class name="FilterEffect" method="SetKey">FilterEffect.SetKey()</class>, for example <code>fx.acSetKey('Angle', 'noise -45 45')</code>.  In <code>STREAMLINES</code> mode each map is sampled once at a strand's seed, before the strand's random variation is applied, so a strand is never cut by a change in the map.  <code>LIC</code> and <code>FOLDS</code> modes sample the maps at each output pixel.  Percentages in a mapped <fl>StrandWidth</fl> refer to the normalised diagonal of the filter region.</p>
 <p>All seeding and integration decisions depend only on <fl>Seed</fl> and cell coordinates, so clipped, partial and full redraws produce identical pixels.  With <fl>MinSeparation</fl> enabled, strands are accepted in a deterministic pass across the full filter region so these redraws use the same set of strands.  Streamline cost grows with the number of strands and their steps, so prefer <code>LIC</code> mode once strand spacing approaches the pixel scale.</p>
 <p>In SVG, the effect is declared with the <code>xvg:feFlow</code> element and its parameter maps with <code>xvg:param</code> children.  See <fl>XMLDef</fl> and the <class name="SVG">SVG</class> class for the attributes.</p></description>
     <source>
@@ -40,7 +40,7 @@
         <param type="INT" name="Height">The height of the region to be drawn.</param>
       </input>
       <description>
-<p>Draw fails with <code>ERR::FieldNotSet</code> if an <code>INPUT_VECTOR</code> or <code>INPUT_ANGLE</code> <fl>FieldMode</fl> has no field, with <code>ERR::InvalidValue</code> if <fl>Content</fl> and <fl>OutputMode</fl> disagree or a periodic field or seeding lattice cannot repeat, and with <code>ERR::NoSupport</code> for <code>ID</code>, <code>COVERAGE</code> or <code>COLOUR</code> content in <code>LIC</code> mode.  A draw exceeding 500,000 cells, 100,000 strands or 2,000,000 segments across all layers fails with <code>ERR::OutOfRange</code>.</p>
+<p>Draw fails with <code>ERR::FieldNotSet</code> if an <code>INPUT_VECTOR</code> or <code>INPUT_ANGLE</code> <fl>FieldMode</fl> has no field, with <code>ERR::InvalidValue</code> if <fl>Content</fl> and <fl>OutputMode</fl> disagree or a periodic field or seeding lattice cannot repeat, and with <code>ERR::NoSupport</code> for <code>ID</code>, <code>COVERAGE</code> or <code>COLOUR</code> content in <code>LIC</code> or <code>FOLDS</code> mode.  <code>FOLDS</code> mode also fails with <code>ERR::NoSupport</code> if <fl>FieldMode</fl> is not <code>CURL</code> or <fl>PeriodX</fl> or <fl>PeriodY</fl> is set.  A draw exceeding 500,000 cells, 100,000 strands or 2,000,000 segments across all layers fails with <code>ERR::OutOfRange</code>.</p>
       </description>
     </action>
 
@@ -118,7 +118,7 @@
       <description>
 <p><code>HEIGHT</code> (the default) renders the strand height map.  <code>ID</code> renders a deterministic per-strand value in <code>[0, 1)</code>, and 0 on the background, which can be fed to <class name="GradientMapFX">GradientMapFX</class> to colour individual strands.  <code>COVERAGE</code> renders the accumulated strand mask in <code>[0, 1]</code>, independent of <fl>PeakHeight</fl>.  <code>DIRECTION</code> renders the unit tangent of the strands, or of the field in <code>LIC</code> mode, and requires <fl>OutputMode</fl> to be <code>VECTOR</code>.</p>
 <p><code>COLOUR</code> renders each strand in the colour that its ID selects from the <fl>ColourMap</fl> or <fl>Stops</fl> ramp, or in greyscale if neither is set.  Strands are layered in their <code>OVER</code> stacking order, and their anti-aliased edges blend with the strands beneath them, so edges stay smooth where <code>ID</code> content must choose a single strand at each pixel.  The background is transparent, so the result can serve directly as the albedo for <class name="LightingFX">LightingFX</class> or be composited over a backdrop.  <code>COLOUR</code> requires <fl>OutputMode</fl> <code>IMAGE</code> and <fl>CombineMode</fl> <code>OVER</code>.  Drawing fails with <code>ERR::InvalidValue</code> otherwise.</p>
-<p><code>LIC</code> mode supports <code>HEIGHT</code> and <code>DIRECTION</code> only.  Drawing fails with <code>ERR::NoSupport</code> for other content in <code>LIC</code> mode, and with <code>ERR::InvalidValue</code> if <code>DIRECTION</code> and <code>VECTOR</code> are not used together.</p>
+<p><code>LIC</code> and <code>FOLDS</code> modes support <code>HEIGHT</code> and <code>DIRECTION</code> only.  Drawing fails with <code>ERR::NoSupport</code> for other content in those modes, and with <code>ERR::InvalidValue</code> if <code>DIRECTION</code> and <code>VECTOR</code> are not used together.</p>
 <types lookup="FLK"/>
       </description>
     </field>
@@ -129,7 +129,7 @@
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
       <description>
-<p>Fractional values accept a share of the candidates, so <code>0.5</code> seeds a strand in about half of the cells.  The value must lie in [0, 16] and defaults to 1.  A density of 0 produces empty output.  Raising the density adds strands without moving existing ones.  This control accepts a parameter map, which is sampled at each candidate's seed.  Ignored in <code>LIC</code> mode.</p>
+<p>Fractional values accept a share of the candidates, so <code>0.5</code> seeds a strand in about half of the cells.  The value must lie in [0, 16] and defaults to 1.  A density of 0 produces empty output.  Raising the density adds strands without moving existing ones.  This control accepts a parameter map, which is sampled at each candidate's seed.  Ignored in <code>LIC</code> mode.  In <code>FOLDS</code> mode it is the fraction of each fold's length that is raised, where 1 or more raises every fold along its full length, and its parameter map is sampled at each pixel.</p>
       </description>
     </field>
 
@@ -201,12 +201,22 @@
     </field>
 
     <field>
+      <name>FoldLength</name>
+      <comment>Distance over which folds rise and subside in <code>FOLDS</code> mode.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>UNIT</type>
+      <description>
+<p>Percentages refer to the normalised diagonal of the filter region.  The value must be finite and greater than zero, and defaults to <code>40%</code>.  Each fold is raised over a <fl>Density</fl> fraction of its length and subsides elsewhere, through a smooth noise of this wavelength that differs for every fold.  Short lengths give scattered, crumpled wrinkles, and long lengths give folds that run across the region.  Only <code>FOLDS</code> mode uses this field.</p>
+      </description>
+    </field>
+
+    <field>
       <name>HeightJitter</name>
       <comment>Maximum fractional random variation in strand height.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
       <description>
-<p>Each strand's peak height is <fl>PeakHeight</fl> scaled by a random factor within <code>1 ± HeightJitter</code>.  The value must lie in [0, 1] and defaults to 0.15.  Ignored in <code>LIC</code> mode.</p>
+<p>Each strand's peak height is <fl>PeakHeight</fl> scaled by a random factor within <code>1 ± HeightJitter</code>.  The value must lie in [0, 1] and defaults to 0.15.  Ignored in <code>LIC</code> mode.  In <code>FOLDS</code> mode each fold's depth is reduced by a random fraction of up to <code>HeightJitter</code>.</p>
       </description>
     </field>
 
@@ -264,11 +274,24 @@
 
     <field>
       <name>Mode</name>
-      <comment>Selects streamline or line integral convolution rendering.</comment>
+      <comment>Selects streamline, line integral convolution or fold rendering.</comment>
       <access read="R" write="S">Read/Set</access>
       <type lookup="FLM">FLM</type>
       <description>
 <p><code>STREAMLINES</code> (the default) traces discrete strands from a seeding lattice and draws a height profile across each one, which suits hair, fur and coarse fibres.  <code>LIC</code> smears a fine seeded grain along the field at every pixel, which suits brushed metal, silk and dense undercoat where strands would be smaller than a pixel.  Prefer <code>LIC</code> when strand spacing approaches the pixel scale, as streamline cost grows with the number of strands and steps.</p>
+<p><code>FOLDS</code> raises cloth-like folds whose crests follow the streamlines of the <code>CURL</code> field, as a height map for <class name="DisplacementFX">DisplacementFX</class> or <class name="LightingFX">LightingFX</class>.  It contours the stream function of the field at every pixel, so it traces nothing and is the cheapest mode.  The surface rests at the mean height of the <fl>Profile</fl>, which is where flat cloth sits, and folds rise and dip around it within <code>[0, PeakHeight]</code>.  The controls are:</p>
+<list type="bullet">
+<li><fl>StrandWidth</fl>: the spacing between fold crests where the field moves at the speed of the base flow.  Folds crowd
+together and become shallower where the flow is faster, and spread out and deepen where it is slower, as buckled cloth
+keeps a near-constant slope.</li>
+<li><fl>Density</fl>: the fraction of each fold's length that is raised, in [0, 1].  Elsewhere the fold subsides into flat
+cloth.  Values of 1 or more raise every fold along its full length.</li>
+<li><fl>FoldLength</fl>: the distance over which folds rise and subside.</li>
+<li><fl>HeightJitter</fl>: the random variation in depth between neighbouring folds.</li>
+<li><fl>Profile</fl>: the cross-section.  <code>COSINE</code> gives soft drapes, <code>CYLINDER</code> rounded folds with sharp creases between
+them, and <code>LINEAR</code> sharp pleats.</li>
+</list>
+<p>Each fold varies independently of its neighbours without seams, and folds finer than about two pixels fade to the flat level rather than aliasing.  With unequal <fl>WavelengthX</fl> and <fl>WavelengthY</fl>, or with an <fl>Angle</fl> or <fl>FieldStrength</fl> parameter map, the crests closely approximate the streamlines rather than following them exactly.  <fl>FieldStrength</fl> values of about 0.3 to 0.6 give drapes, while stronger fields form closed rings around eddies.  <code>FOLDS</code> mode requires <code>FieldMode = CURL</code>, supports <code>HEIGHT</code> and <code>DIRECTION</code> content only, and does not support <fl>PeriodX</fl> or <fl>PeriodY</fl>.</p>
 <types lookup="FLM"/>
       </description>
     </field>
@@ -320,7 +343,7 @@
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
       <description>
-<p>Height is measured at the centre of a strand's cross-section at its seed, before <fl>HeightJitter</fl> is applied.  <fl>Taper</fl> scales it along the strand.  In <code>LIC</code> mode the grain is scaled to <code>[0, PeakHeight]</code>.  The value must be finite and zero or greater, and defaults to 1.  A height of 0 produces an empty height field.  This control accepts a parameter map.</p>
+<p>Height is measured at the centre of a strand's cross-section at its seed, before <fl>HeightJitter</fl> is applied.  <fl>Taper</fl> scales it along the strand.  In <code>LIC</code> and <code>FOLDS</code> modes the output is scaled to <code>[0, PeakHeight]</code>.  The value must be finite and zero or greater, and defaults to 1.  A height of 0 produces an empty height field.  This control accepts a parameter map.</p>
       </description>
     </field>
 
@@ -360,7 +383,7 @@
       <access read="R" write="S">Read/Set</access>
       <type lookup="FLP">FLP</type>
       <description>
-<p><code>CYLINDER</code> (the default) gives a semicircular ridge with natural cylindrical highlights under <class name="LightingFX">LightingFX</class>.  <code>PARABOLA</code> and <code>COSINE</code> give smooth arches, <code>LINEAR</code> gives a triangular ridge, and <code>FLAT</code> gives a constant height with an anti-aliased edge, which suits masks.  Ignored in <code>LIC</code> mode.</p>
+<p><code>CYLINDER</code> (the default) gives a semicircular ridge with natural cylindrical highlights under <class name="LightingFX">LightingFX</class>.  <code>PARABOLA</code> and <code>COSINE</code> give smooth arches, <code>LINEAR</code> gives a triangular ridge, and <code>FLAT</code> gives a constant height with an anti-aliased edge, which suits masks.  In <code>FOLDS</code> mode it is the cross-section of each fold, from crest to crest. Ignored in <code>LIC</code> mode.</p>
 <types lookup="FLP"/>
       </description>
     </field>
@@ -430,11 +453,11 @@
 
     <field>
       <name>StrandWidth</name>
-      <comment>Nominal strand diameter, or the grain scale in <code>LIC</code> mode.</comment>
+      <comment>Nominal strand diameter, the grain scale in <code>LIC</code> mode, or the fold spacing in <code>FOLDS</code> mode.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>UNIT</type>
       <description>
-<p>Percentages refer to the normalised diagonal of the filter region.  The value must be finite and greater than zero, and defaults to <code>0.8%</code>.  In <code>STREAMLINES</code> mode this is the width of each strand at its seed, its widest point, before <fl>WidthJitter</fl> is applied.  <fl>Taper</fl> sets the width at the tips.  In <code>LIC</code> mode it is the size of the grain cells smeared along the field.  This control accepts a parameter map, whose percentages also refer to the normalised diagonal.</p>
+<p>Percentages refer to the normalised diagonal of the filter region.  The value must be finite and greater than zero, and defaults to <code>0.8%</code>.  In <code>STREAMLINES</code> mode this is the width of each strand at its seed, its widest point, before <fl>WidthJitter</fl> is applied.  <fl>Taper</fl> sets the width at the tips.  In <code>LIC</code> mode it is the size of the grain cells smeared along the field.  In <code>FOLDS</code> mode it is the distance between fold crests where the field moves at the speed of the base flow.  This control accepts a parameter map, whose percentages also refer to the normalised diagonal.</p>
       </description>
     </field>
 
@@ -514,6 +537,7 @@
     </constants>
 
     <constants lookup="FLM" comment="Rendering modes for FlowFX.">
+      <const name="FOLDS">Raise cloth-like folds that run along the streamlines of the CURL field, evaluated per pixel.</const>
       <const name="LIC">Convolve a high-frequency noise field along the flow field per pixel for ultra-fine grain.</const>
       <const name="STREAMLINES">Trace discrete curves from a seeded lattice and splat analytical height profiles.</const>
     </constants>
