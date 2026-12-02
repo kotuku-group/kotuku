@@ -28,7 +28,9 @@ stacking="flow" draws blades rooted lower down in front, so that each blade hide
         cellHeight="2%" density="2.5" steps="14" stepLength="0.7%" stepsJitter="0.4" strandWidth=".5%"
         widthJitter="0.35" taper="0" easing="cubicIn" bidirectional="false" profile="flat" combineMode="over"
         stacking="flow" content="colour" outputMode="image" result="blades">
+
         <xvg:param target="angle" in="lean" min="-125" max="-55" channel="red"/>
+
         <stop offset="0" stop-color="#335e1c"/>
         <stop offset="0.15" stop-color="#2f5a1c"/>
         <stop offset="0.3" stop-color="#4f7d24"/>
@@ -40,6 +42,7 @@ stacking="flow" draws blades rooted lower down in front, so that each blade hide
       </xvg:feFlow>
 
       <feFlood flood-color="#2a4b18" result="soil"/>
+
       <feComposite in="blades" in2="soil" operator="over"/>
     </filter>
   </defs>

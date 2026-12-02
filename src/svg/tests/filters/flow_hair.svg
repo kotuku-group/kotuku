@@ -31,7 +31,9 @@ Fine tails blend towards the average tone, so the stops span a wide range from d
       </xvg:feFlow>
 
       <!-- The strands are drawn over the darkest tone, which shows through any gaps between them. -->
+
       <feFlood flood-color="#2a170a" result="scalp"/>
+
       <feComposite in="strands" in2="scalp" operator="over" result="albedo"/>
 
       <xvg:feLighting in="height" in2="albedo" surfaceScale=".08" diffuseConstant=".8" specularConstant="0.5"

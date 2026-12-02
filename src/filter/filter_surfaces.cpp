@@ -31,8 +31,7 @@ static void trim_filter_surfaces(extVectorFilter *Self, size_t Limit)
 // Checks out a surface of exactly Bytes from the free list, or allocates a new one.  The content of the surface is
 // undefined.  Allocation is refused if the live storage of the draw would exceed MAX_FILTER_SURFACE_BYTES.
 
-static ERR acquire_filter_surface(extVectorFilter *Self, size_t Bytes, filter_surface *&Surface,
-   bool Numerical = false)
+static ERR acquire_filter_surface(extVectorFilter *Self, size_t Bytes, filter_surface *&Surface, bool Numerical)
 {
    auto &render = *Self->Render;
    if ((not Bytes) or (Bytes > MAX_FILTER_SURFACE_BYTES - render.LiveBytes)) {

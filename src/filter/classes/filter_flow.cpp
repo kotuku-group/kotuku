@@ -216,6 +216,48 @@ static void update_flow_field_contract(extFlowFX *Self)
 }
 
 //********************************************************************************************************************
+// Unit vectors of decoded INPUT_ANGLE samples, which keep trigonometry out of the tracing loops.  Straight RGBA8
+// channels are decoded through a table of the 256 byte values.  Other maps are decoded once per source pixel.  Both
+// hold the exact values that sample_angle() would otherwise compute.  Invalid samples are NaN and are skipped.
+
+constexpr double FLOW_ANGLE_INDEX_LIMIT = 0x1p40; // Lattice coordinates indexed exactly by the decoded table
+
+static flow_vec2 flow_angle_unit(double Turns)
+{
+   if (not std::isfinite(Turns)) {
+      return { std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::quiet_NaN() };
+   }
+   const double theta = Turns * FLOW_TWO_PI;
+   return { std::cos(theta), std::sin(theta) };
+}
+
+struct flow_angle_table {
+   std::array<flow_vec2, 256> Units;  // Unit vector of each channel byte, for RGBA8 Data
+   flow_vec2 Fallback;                // Unit vector of the contract fallback, for empty RGBA8 pixels
+   const flow_vec2 *Pixels = nullptr; // Decoded unit vectors over the valid region, row by row
+   filter_surface *Storage = nullptr; // Checked-out storage for Pixels
+   const uint8_t *Data = nullptr;     // RGBA8 source pixels decoded through Units
+   std::ptrdiff_t Stride = 0;         // Source row stride in bytes
+   int Channel = 0, Alpha = 0;        // Byte offsets of the angle channel and alpha in an RGBA8 pixel
+   bool CheckEmpty = false;           // Colour channels of pixels with zero alpha read as the fallback
+   TClipRectangle<int> Valid = { 0 }; // Half-open source region, in local source pixels
+   int64_t OriginX = 0, OriginY = 0;  // Scene position of source pixel (0, 0)
+
+   bool active() const { return Pixels or Data; }
+
+   // Source pixel (X, Y), clamped to the valid region in the manner of FEM::CLAMP.
+
+   flow_vec2 unit(int64_t X, int64_t Y) const {
+      const int x = int(std::clamp(X, int64_t(Valid.left), int64_t(Valid.right) - 1));
+      const int y = int(std::clamp(Y, int64_t(Valid.top), int64_t(Valid.bottom) - 1));
+      if (Pixels) return Pixels[(std::ptrdiff_t(y - Valid.top) * Valid.width()) + (x - Valid.left)];
+      const uint8_t *pixel = Data + (std::ptrdiff_t(y) * Stride) + (std::ptrdiff_t(x) * 4);
+      if (CheckEmpty and (not pixel[Alpha])) return Fallback;
+      return Units[pixel[Channel]];
+   }
+};
+
+//********************************************************************************************************************
 // Unit flow direction at a point in primitive coordinates, from the built-in noise field or an external map.  The
 // external map is sampled at the scene pixel that the point projects to.  Vectors and angles are expressed in
 // primitive coordinates (angles clockwise from +X), and are blended with the base direction by the field strength.
@@ -223,6 +265,7 @@ static void update_flow_field_contract(extFlowFX *Self)
 struct flow_direction_field {
    const flow_field_sampler *Builtin = nullptr; // Built-in CURL or PERLIN_ANGLE field
    const filter_map_view *Map = nullptr;        // External INPUT_VECTOR or INPUT_ANGLE field
+   const flow_angle_table *Angles = nullptr;    // Decoded INPUT_ANGLE samples, if prepared
    agg::trans_affine ToScene;                   // Primitive coordinates to scene pixels
    bool Angle = false;                          // The map holds angles in [0, 1) rather than vectors
    bool Encoded = false;                        // RGBA8 vector channels store (v + 1) / 2
@@ -253,6 +296,22 @@ struct flow_direction_field {
       const double tx = x - fx, ty = y - fy;
 
       flow_vec2 sum;
+      if (Angles and (std::abs(fx) < FLOW_ANGLE_INDEX_LIMIT) and (std::abs(fy) < FLOW_ANGLE_INDEX_LIMIT)) {
+         // Integer lattice indices are exact here, matching the nearest-pixel taps of the map view.
+         const int64_t ix = int64_t(fx) - Angles->OriginX, iy = int64_t(fy) - Angles->OriginY;
+         for (int j = 0; j < 2; j++) {
+            for (int i = 0; i < 2; i++) {
+               const double weight = (i ? tx : (1.0 - tx)) * (j ? ty : (1.0 - ty));
+               if (weight <= 0.0) continue;
+               const auto unit = Angles->unit(ix + i, iy + j);
+               if (std::isnan(unit.X)) continue;
+               sum.X += weight * unit.X;
+               sum.Y += weight * unit.Y;
+            }
+         }
+         return sum;
+      }
+
       for (int j = 0; j < 2; j++) {
          for (int i = 0; i < 2; i++) {
             const double weight = (i ? tx : (1.0 - tx)) * (j ? ty : (1.0 - ty));
@@ -337,9 +396,9 @@ struct flow_region_clip {
       }
    }
 
-   inline double centre(int Pixel, int Origin) { return double(int64_t(Origin) + Pixel) + 0.5; }
+   static double centre(int Pixel, int Origin) { return double(int64_t(Origin) + Pixel) + 0.5; }
 
-   inline double project(double X, double Scale, double Row, double Translation) {
+   static double project(double X, double Scale, double Row, double Translation) {
       return ((X * Scale) + Row) + Translation;
    }
 
@@ -504,6 +563,85 @@ struct flow_capsule_prep {
    double Radius, InvRadius, CoverageScale, Peak, Outer2;
 };
 
+// Bounds the pixels of each row that can lie within the outer radius of a capsule.  The capsule is the union of the
+// discs at its ends and the slab between them, so each row meets it in the union of three intervals.  The slab's
+// limit between the ends is dropped when the capsule is less than one pixel wide in x, which only widens the span,
+// and the span is padded by one pixel on each side so that rounding cannot exclude a pixel that the distance test
+// accepts.  Computing a span costs about as much as testing a few pixels, so the bounding box is retained unless it
+// is at least FLOW_TIGHT_SPAN_SAVING pixels wider than the slab's interval on a row.  The threshold was chosen from
+// instruction counts: short strands gain little, but long diagonal segments scan far fewer pixels.  Near-horizontal
+// capsules fill their bounding box, and coordinates beyond the float integer range are not narrowed.
+
+constexpr double FLOW_TIGHT_SPAN_SAVING = 4.0;
+
+struct flow_capsule_rows {
+   bool Active = false;
+   bool Proj = false;
+   double DX = 0, DY = 0, Outer2 = 0;
+   double PerpSlope = 0, PerpHalf = 0; // Within the outer radius of the axis: qx = qy * PerpSlope -/+ PerpHalf
+   double ProjSlope = 0, ProjLo = 0, ProjHi = 0; // Between the ends: qx = qy * ProjSlope + [ProjLo, ProjHi]
+
+   flow_capsule_rows(const flow_segment &Seg, const flow_capsule_prep &Prep, double Outer) {
+      constexpr double LIMIT = 0x1p24;
+      if (not (std::abs(Prep.DY) >= 1.0)) return;
+      if (not ((std::abs(Seg.AX) < LIMIT) and (std::abs(Seg.AY) < LIMIT) and (std::abs(Seg.BX) < LIMIT) and
+         (std::abs(Seg.BY) < LIMIT) and (Outer < LIMIT))) return;
+
+      DX = Prep.DX;
+      DY = Prep.DY;
+      const double len2 = (DX * DX) + (DY * DY);
+      PerpSlope = DX / DY;
+      PerpHalf = Outer * std::sqrt(len2) / std::abs(DY);
+      if (double(Seg.Right - Seg.Left) - (2.0 * PerpHalf) < FLOW_TIGHT_SPAN_SAVING) return;
+
+      Active = true;
+      Outer2 = Prep.Outer2;
+      if (std::abs(DX) >= 1.0) {
+         Proj = true;
+         ProjSlope = -DY / DX;
+         const double span = len2 / DX;
+         ProjLo = std::min(0.0, span);
+         ProjHi = std::max(0.0, span);
+      }
+   }
+
+   // Narrows [Left, Right) to the pixels of the row at QY (relative to the capsule's start) that the capsule can
+   // reach.  The pixel at x has qx = x + 0.5 - AX.
+
+   void span(const flow_segment &Seg, double QY, int &Left, int &Right) const {
+      constexpr double INF = std::numeric_limits<double>::infinity();
+      double lo = INF, hi = -INF;
+      auto disc = [&](double CX, double CY) {
+         const double h2 = Outer2 - (CY * CY);
+         if (h2 > 0.0) {
+            const double h = std::sqrt(h2);
+            lo = std::min(lo, CX - h);
+            hi = std::max(hi, CX + h);
+         }
+      };
+      disc(0.0, QY);
+      disc(DX, QY - DY);
+
+      const double centre = QY * PerpSlope;
+      double slab_lo = centre - PerpHalf, slab_hi = centre + PerpHalf;
+      if (Proj) {
+         const double origin = QY * ProjSlope;
+         slab_lo = std::max(slab_lo, origin + ProjLo);
+         slab_hi = std::min(slab_hi, origin + ProjHi);
+      }
+      if (slab_lo < slab_hi) {
+         lo = std::min(lo, slab_lo);
+         hi = std::max(hi, slab_hi);
+      }
+
+      const double offset = double(Seg.AX) - 0.5;
+      const double first = std::floor(lo + offset) - 1.0;
+      const double last = std::floor(hi + offset) + 2.0;
+      if (first > double(Left)) Left = (first < double(Right)) ? int(first) : Right;
+      if (last < double(Right)) Right = (last > double(Left)) ? int(last) : Left;
+   }
+};
+
 // Walks the portion of one capsule in a band.  Periodic reseeding of the projection limits roundoff even for long
 // segments.  Blocks start on the scene subpixel grid so partial redraws use the same anchors.
 
@@ -521,54 +659,69 @@ static void flow_scan_capsule(const flow_segment &Seg, int Top, int Bottom, int 
    const double step = prep.DX * prep.InvLen2;
 
    const int y0 = std::max(Top, Seg.Top), y1 = std::min(Bottom, Seg.Bottom);
-   for (int y = y0; y < y1; y++) {
-      const double qy = (double(y) + 0.5) - Seg.AY;
-      const double proj_y = qy * prep.DY;
-      const int32_t row = (y - Top) * Width;
-      int x = Seg.Left;
-      while (x < Seg.Right) {
-         const int offset = int(uint64_t(SceneSubX + x) % FLOW_SCAN_BLOCK);
-         const int end = x + std::min(Seg.Right - x, FLOW_SCAN_BLOCK - offset);
-         const double anchor = (double(x - offset) + 0.5) - Seg.AX;
-         double qx = anchor + offset;
-         double projection = (((anchor * prep.DX) + proj_y) * prep.InvLen2) + (offset * step);
-         for (; x < end; x++, qx += 1.0, projection += step) {
-            const double u = std::clamp(projection, 0.0, 1.0);
-            const double px = qx - (u * prep.DX), py = qy - (u * prep.DY);
-            const double d2 = (px * px) + (py * py);
-            if (not (d2 < prep.Outer2)) continue;
+   auto scan_rows = [&](const auto &Span) {
+      for (int y = y0; y < y1; y++) {
+         const double qy = (double(y) + 0.5) - Seg.AY;
+         const double proj_y = qy * prep.DY;
+         const int32_t row = (y - Top) * Width;
+         int x = Seg.Left, x_end = Seg.Right;
+         Span(qy, x, x_end);
+         while (x < x_end) {
+            const int offset = int(uint64_t(SceneSubX + x) % FLOW_SCAN_BLOCK);
+            const int end = x + std::min(x_end - x, FLOW_SCAN_BLOCK - offset);
+            const double anchor = (double(x - offset) + 0.5) - Seg.AX;
+            double qx = anchor + offset;
+            double projection = (((anchor * prep.DX) + proj_y) * prep.InvLen2) + (offset * step);
+            for (; x < end; x++, qx += 1.0, projection += step) {
+               const double u = std::clamp(projection, 0.0, 1.0);
+               const double px = qx - (u * prep.DX), py = qy - (u * prep.DY);
+               const double d2 = (px * px) + (py * py);
+               if (not (d2 < prep.Outer2)) continue;
 
-            double tau = 1.0, r = prep.Radius, inv_r = prep.InvRadius, coverage = prep.CoverageScale;
-            if constexpr (Tapered) {
-               // Use the unclamped projection for taper, extending the width beyond interior joints while keeping
-               // the tip width at the caps.  Subpixel strands retain coverage proportional to their width.
-               const double t = std::clamp(double(Seg.TA) + (projection * prep.DeltaT), double(Seg.TMin), 1.0);
-               tau = 1.0 + ((Taper - 1.0) * Ease(std::min(std::abs(t), 1.0)));
-               const double radius = Seg.Radius * tau;
-               if (radius <= 0.0) continue;
-               r = std::max(0.5, radius);
-               inv_r = 1.0 / r;
-               coverage = radius * inv_r;
-            }
-
-            const double inner = r - 0.5;
-            if constexpr ((Profile IS FLP::PARABOLA) or (Profile IS FLP::FLAT)) {
-               if (d2 <= inner * inner) {
-                  double h = 1.0;
-                  if constexpr (Profile IS FLP::PARABOLA) h -= (d2 * inv_r) * inv_r;
-                  Visit(row + x, float(h * prep.Peak * tau), float(coverage));
-                  continue;
+               double tau = 1.0, r = prep.Radius, inv_r = prep.InvRadius, coverage = prep.CoverageScale;
+               if constexpr (Tapered) {
+                  // Use the unclamped projection for taper, extending the width beyond interior joints while keeping
+                  // the tip width at the caps.  Subpixel strands retain coverage proportional to their width.
+                  const double t = std::clamp(double(Seg.TA) + (projection * prep.DeltaT), double(Seg.TMin), 1.0);
+                  tau = 1.0 + ((Taper - 1.0) * Ease(std::min(std::abs(t), 1.0)));
+                  const double radius = Seg.Radius * tau;
+                  if (radius <= 0.0) continue;
+                  r = std::max(0.5, radius);
+                  inv_r = 1.0 / r;
+                  coverage = radius * inv_r;
                }
-            }
-            const double d = std::sqrt(d2);
-            const double alpha = std::min(1.0, (r + 0.5) - d) * coverage;
-            if (alpha <= 0.0) continue;
 
-            const double h = flow_profile_height<Profile>(d * inv_r) * prep.Peak * tau;
-            Visit(row + x, float(h), float(alpha));
+               const double inner = r - 0.5;
+               if constexpr ((Profile IS FLP::PARABOLA) or (Profile IS FLP::FLAT)) {
+                  if (d2 <= inner * inner) {
+                     double h = 1.0;
+                     if constexpr (Profile IS FLP::PARABOLA) h -= (d2 * inv_r) * inv_r;
+                     Visit(row + x, float(h * prep.Peak * tau), float(coverage));
+                     continue;
+                  }
+               }
+               const double d = std::sqrt(d2);
+               const double alpha = std::min(1.0, (r + 0.5) - d) * coverage;
+               if (alpha <= 0.0) continue;
+
+               const double h = flow_profile_height<Profile>(d * inv_r) * prep.Peak * tau;
+               Visit(row + x, float(h), float(alpha));
+            }
          }
       }
+   };
+
+   // Wide capsules scan only the part of each row that can lie within the outer radius (see flow_capsule_rows).
+   // The span always exceeds the capsule's width, which rules out most short segments before any setup.
+
+   if (double(Seg.Right - Seg.Left) - (2.0 * outer) >= FLOW_TIGHT_SPAN_SAVING) {
+      const flow_capsule_rows rows(Seg, prep, outer);
+      if (rows.Active) {
+         scan_rows([&](double QY, int &Left, int &Right) { rows.span(Seg, QY, Left, Right); });
+         return;
+      }
    }
+   scan_rows([](double, int &, int &) { });
 }
 
 //********************************************************************************************************************
@@ -679,6 +832,90 @@ template <class Fn> static void flow_parallel_rows(int Height, Fn &&Work)
       pool.detach_task([&, c]() { Work(c * ROWS, std::min(Height, (c + 1) * ROWS)); });
    }
    pool.wait();
+}
+
+//********************************************************************************************************************
+// Prepares Table to decode the INPUT_ANGLE map without trigonometry.  Straight RGBA8 channels use a 256-entry table
+// and are always prepared.  Other maps are decoded per pixel, which is done only when Evaluations, the expected
+// number of field samples, exceeds a quarter of the map's pixels and the storage fits comfortably in the budget.
+// Table is left inactive if neither applies, and sample_angle() then decodes each tap itself.
+
+static void prepare_flow_angles(extFlowFX *Self, const filter_map_view &Map, size_t Evaluations,
+   flow_angle_table &Table)
+{
+   if (Table.active()) return;
+   const auto &source = Map.Source;
+   const auto &contract = Map.Contract;
+   if ((not source.Data) or (source.Valid.left >= source.Valid.right) or (source.Valid.top >= source.Valid.bottom) or
+       (contract.Interpolation != filter_interpolation::NEAREST) or (contract.Edge != FEM::CLAMP)) return;
+
+   Table.Valid = source.Valid;
+   Table.OriginX = source.OriginX;
+   Table.OriginY = source.OriginY;
+
+   const auto channel = contract.XChannel;
+   const bool byte_channel = (source.Format IS filter_surface_format::RGBA8) and source.Bitmap and
+      (channel != filter_map_channel::LUMINANCE) and
+      ((source.Alpha IS filter_alpha::STRAIGHT) or (channel IS filter_map_channel::ALPHA));
+
+   if (byte_channel) {
+      // Decode every byte value through a one-pixel copy of the map, so that the conversion is the map view's own.
+      const auto &format = *source.Bitmap->ColourFormat;
+      const int alpha = format.AlphaPos >> 3;
+      int offset = alpha;
+      if (channel IS filter_map_channel::RED) offset = format.RedPos >> 3;
+      else if (channel IS filter_map_channel::GREEN) offset = format.GreenPos >> 3;
+      else if (channel IS filter_map_channel::BLUE) offset = format.BluePos >> 3;
+
+      std::array<uint8_t, 4> pixel;
+      filter_map_view probe = Map;
+      probe.Source.Data = pixel.data();
+      probe.Source.Width = 1;
+      probe.Source.Height = 1;
+      probe.Source.Stride = 4;
+      probe.Source.OriginX = 0;
+      probe.Source.OriginY = 0;
+      probe.Source.Valid = { 0, 0, 1, 1 };
+      for (size_t b = 0; b < Table.Units.size(); b++) {
+         pixel.fill(0);
+         pixel[alpha] = 255;
+         pixel[offset] = uint8_t(b);
+         Table.Units[b] = flow_angle_unit(probe.sample(0.5, 0.5)[0]);
+      }
+
+      Table.Fallback = flow_angle_unit(contract.Fallback[0]);
+      Table.Channel = offset;
+      Table.Alpha = alpha;
+      Table.CheckEmpty = contract.TransparentFallback and (channel != filter_map_channel::ALPHA);
+      Table.Stride = source.Stride;
+      Table.Data = source.Data;
+      return;
+   }
+
+   const int width = source.Valid.width(), height = source.Valid.height();
+   const size_t pixels = size_t(width) * size_t(height);
+   if (Evaluations < pixels / 4) return;
+
+   const size_t bytes = pixels * sizeof(flow_vec2);
+   const size_t live = Self->Filter->Render->LiveBytes;
+   if ((live > MAX_FILTER_SURFACE_BYTES) or (bytes > (MAX_FILTER_SURFACE_BYTES - live) / 4)) return;
+
+   if (acquire_filter_surface(Self->Filter, bytes, Table.Storage) != ERR::Okay) return;
+   auto *units = (flow_vec2 *)Table.Storage->Data.get();
+
+   // Pixel centres map to whole local indices in the view, so each tap reads exactly one source pixel.
+
+   flow_parallel_rows(height, [&](int Y0, int Y1) {
+      for (int y = Y0; y < Y1; y++) {
+         const double sy = double(int64_t(source.OriginY) + source.Valid.top + y) + 0.5;
+         auto *row = units + (std::ptrdiff_t(y) * width);
+         for (int x = 0; x < width; x++) {
+            const double sx = double(int64_t(source.OriginX) + source.Valid.left + x) + 0.5;
+            row[x] = flow_angle_unit(Map.sample(sx, sy)[0]);
+         }
+      }
+   });
+   Table.Pixels = units;
 }
 
 /*********************************************************************************************************************
@@ -896,6 +1133,8 @@ static ERR FLOWFX_Draw(extFlowFX *Self, struct acDraw *Args)
    const flow_field_sampler sampler(field_params);
 
    flow_direction_field field;
+   flow_angle_table angle_table;
+   auto release_angles = kt::Defer([&]() { release_filter_surface(Self->Filter, angle_table.Storage); });
    if (external) {
       field.Map = &field_map;
       field.Angle = Self->FieldMode IS FLD::INPUT_ANGLE;
@@ -905,6 +1144,18 @@ static ERR FLOWFX_Draw(extFlowFX *Self, struct acDraw *Args)
    else field.Builtin = &sampler;
    const auto &angle_map = maps[FLOW_PARAM_ANGLE];
    const flow_base_direction base_direction(angle_map.Constant * FLOW_DEG_TO_RAD);
+
+   // Decodes the INPUT_ANGLE map ahead of tracing when Evaluations field samples are expected.  Fields with no
+   // positive strength never read the map.
+
+   const auto &strength_param = maps[FLOW_PARAM_FIELD_STRENGTH];
+   const bool reads_angles = field.Angle and ((strength_param.Constant > 0.0) or
+      (strength_param.Bound and ((strength_param.Min > 0.0) or (strength_param.Max > 0.0))));
+   auto prepare_angles = [&](size_t Evaluations) {
+      if (not reads_angles) return;
+      prepare_flow_angles(Self, field_map, Evaluations, angle_table);
+      if (angle_table.active()) field.Angles = &angle_table;
+   };
 
    // FOLDS: contour the stream function of the CURL field at every pixel, so that the crests follow the streamlines.
    // StrandWidth is the crest spacing where the field moves at the speed of the base flow.  A fold that is finer
@@ -1013,6 +1264,9 @@ static ERR FLOWFX_Draw(extFlowFX *Self, struct acDraw *Args)
          .Seed = flow_seed_base(int64_t(uint64_t(Self->Seed) + 1)), .OriginX = orig_x, .OriginY = orig_y
       };
       flow_lic_kernel base_kernel(direction ? 0 : Self->Steps);
+
+      // Each grain tap takes one RK2 step of two field samples, in both directions along the field.
+      prepare_angles(size_t(width) * size_t(height) * (direction ? size_t(1) : size_t(4) * size_t(Self->Steps)));
 
       auto configure_grain = [&](double Width, flow_grain_noise &Grain, flow_lic_kernel &Kernel) {
          double spacing_x, spacing_y;
@@ -1223,6 +1477,7 @@ static ERR FLOWFX_Draw(extFlowFX *Self, struct acDraw *Args)
    std::vector<flow_strand_seed> strands;
    size_t strand_count = 0;
    size_t indexed_segments = 0;
+   uint32_t strand_base = 0; // Strand indices used by earlier layers
 
    const FLK content = Self->Content;
    const FLC combine = Self->CombineMode;
@@ -1231,6 +1486,99 @@ static ERR FLOWFX_Draw(extFlowFX *Self, struct acDraw *Args)
       ((content IS FLK::HEIGHT) or (content IS FLK::ID) or direction);
    seed_cfg.NeedStrandID = colour or (content IS FLK::ID);
    const int max_candidates = flow_max_candidates(max_density);
+   const bool bidirectional = Self->Bidirectional != FALSE;
+
+   auto segment_overflow = [&]() {
+      log.warning("#%d: More than %zu segments would be rasterised.", Self->UID, FLOW_MAX_SEGMENTS);
+      return ERR::OutOfRange;
+   };
+
+   // Traces Strand into Poly.  Accept is null, or tests each step against the separation index.  Safe to call
+   // concurrently with distinct Poly vectors.
+
+   auto trace_strand = [&](const flow_strand_seed &Strand, double LayerStep, std::vector<flow_vertex> &Poly,
+      const auto &Accept) {
+      const auto base = angle_map.Bound ? flow_base_direction(Strand.AngleRad) : base_direction;
+      auto direction_at = [&](double X, double Y) { return field(X, Y, base, Strand.FieldStrength); };
+      flow_trace_streamline(Strand.X, Strand.Y, Strand.Steps, LayerStep, bidirectional, direction_at, Poly, Accept);
+   };
+
+   // Projects the traced Poly of Strand into band coordinates.  Emit accepts each segment that touches the target
+   // and can stop projection if the draw reaches its segment limit.  StrandIndex lets bands merge a strand's segments.
+
+   auto project_strand = [&](const flow_strand_seed &Strand, uint32_t StrandIndex,
+      const std::vector<flow_vertex> &Poly, const auto &Emit) {
+      const double radius = 0.5 * Strand.Width * dev_scale * ss_scale;
+      const double pad = std::max(0.5, radius) + 1.0;
+
+      double prev_x = Poly[0].X, prev_y = Poly[0].Y;
+      to_local.transform(&prev_x, &prev_y);
+      prev_x = (prev_x * ss_scale) + double(halo_sub);
+      prev_y = (prev_y * ss_scale) + double(halo_sub);
+
+      for (size_t v = 1; v < Poly.size(); v++) {
+         double cur_x = Poly[v].X, cur_y = Poly[v].Y;
+         to_local.transform(&cur_x, &cur_y);
+         cur_x = (cur_x * ss_scale) + double(halo_sub);
+         cur_y = (cur_y * ss_scale) + double(halo_sub);
+
+         const double min_x = std::min(prev_x, cur_x) - pad;
+         const double max_x = std::max(prev_x, cur_x) + pad;
+         const double min_y = std::min(prev_y, cur_y) - pad;
+         const double max_y = std::max(prev_y, cur_y) + pad;
+
+         const int left   = int(std::clamp(std::floor(min_x), 0.0, double(sub_width)));
+         const int right  = int(std::clamp(std::ceil(max_x), 0.0, double(sub_width)));
+         const int top    = int(std::clamp(std::floor(min_y), 0.0, double(sub_height)));
+         const int bottom = int(std::clamp(std::ceil(max_y), 0.0, double(sub_height)));
+
+         if ((left < right) and (top < bottom)) {
+            float tx = 0.0f, ty = 0.0f;
+            if (direction) {
+               const double tdx = Poly[v].X - Poly[v - 1].X;
+               const double tdy = Poly[v].Y - Poly[v - 1].Y;
+               const double len2 = (tdx * tdx) + (tdy * tdy);
+               // Scale via hypot when squaring a primitive-space delta can lose range.
+               const double len = ((len2 >= std::numeric_limits<double>::min()) and std::isfinite(len2)) ?
+                  std::sqrt(len2) : std::hypot(tdx, tdy);
+               if (len > 0.0) {
+                  tx = float(tdx / len);
+                  ty = float(tdy / len);
+               }
+            }
+
+            if (not Emit(flow_segment {
+               .AX = float(prev_x),
+               .AY = float(prev_y),
+               .BX = float(cur_x),
+               .BY = float(cur_y),
+               .TA = float(Poly[v - 1].T),
+               .TB = float(Poly[v].T),
+               .TMin = float(Poly.front().T),
+               .Radius = float(radius),
+               .Peak = float(Strand.PeakHeight),
+               .TX = tx,
+               .TY = ty,
+               .ID = Strand.StrandID,
+               .StrandIndex = StrandIndex,
+               .Left = left,
+               .Top = top,
+               .Right = right,
+               .Bottom = bottom
+            })) return false;
+         }
+
+         prev_x = cur_x;
+         prev_y = cur_y;
+      }
+      return true;
+   };
+
+   auto append_segment = [&](const flow_segment &Segment) {
+      if (segments.size() >= FLOW_MAX_SEGMENTS) return false;
+      segments.push_back(Segment);
+      return true;
+   };
 
    // Append segments in coarse-to-fine order.  Each layer has its own stacking order and separation index.
 
@@ -1301,107 +1649,110 @@ static ERR FLOWFX_Draw(extFlowFX *Self, struct acDraw *Args)
 
       const size_t estimated_segments = strands.size() * size_t(Self->Steps);
       if (segments.empty()) segments.reserve(std::min(estimated_segments, size_t(65536)));
+      prepare_angles(estimated_segments * 2); // Each RK2 step takes two field samples
 
-      flow_separation spacing(layer_separation, estimated_segments);
+      if (layer_separation > 0.0) {
+         // Each strand is tested against the strands accepted before it, so tracing is serial.
+         flow_separation spacing(layer_separation, estimated_segments);
+         for (size_t s = 0; s < strands.size(); s++) {
+            const auto &strand = strands[s];
+            trace_strand(strand, layer_step, poly, [&](double AX, double AY, double BX, double BY) {
+               return spacing.allows({ { AX, AY }, { BX, BY } });
+            });
+            if (poly.size() < 2) continue;
 
-      for (const auto &strand : strands) {
-         const auto base = angle_map.Bound ? flow_base_direction(strand.AngleRad) : base_direction;
-         auto direction_at = [&](double X, double Y) {
-            return field(X, Y, base, strand.FieldStrength);
-         };
-         if (layer_separation > 0.0) {
-            flow_trace_streamline(strand.X, strand.Y, strand.Steps, layer_step, Self->Bidirectional != FALSE,
-               direction_at, poly, [&](double AX, double AY, double BX, double BY) {
-                  return spacing.allows({ { AX, AY }, { BX, BY } });
-               });
-         }
-         else flow_trace_streamline(strand.X, strand.Y, strand.Steps, layer_step, Self->Bidirectional != FALSE,
-            direction_at, poly);
+            const size_t first_segment = segments.size();
+            if (not project_strand(strand, strand_base + uint32_t(s), poly, append_segment)) return segment_overflow();
 
-         if (poly.size() < 2) continue;
-
-         const size_t first_segment = segments.size();
-         const double radius = 0.5 * strand.Width * dev_scale * ss_scale;
-         const double pad = std::max(0.5, radius) + 1.0;
-
-         double prev_x = poly[0].X, prev_y = poly[0].Y;
-         to_local.transform(&prev_x, &prev_y);
-         prev_x = (prev_x * ss_scale) + double(halo_sub);
-         prev_y = (prev_y * ss_scale) + double(halo_sub);
-
-         for (size_t v = 1; v < poly.size(); v++) {
-            double cur_x = poly[v].X, cur_y = poly[v].Y;
-            to_local.transform(&cur_x, &cur_y);
-            cur_x = (cur_x * ss_scale) + double(halo_sub);
-            cur_y = (cur_y * ss_scale) + double(halo_sub);
-
-            const double min_x = std::min(prev_x, cur_x) - pad;
-            const double max_x = std::max(prev_x, cur_x) + pad;
-            const double min_y = std::min(prev_y, cur_y) - pad;
-            const double max_y = std::max(prev_y, cur_y) + pad;
-
-            const int left   = int(std::clamp(std::floor(min_x), 0.0, double(sub_width)));
-            const int right  = int(std::clamp(std::ceil(max_x), 0.0, double(sub_width)));
-            const int top    = int(std::clamp(std::floor(min_y), 0.0, double(sub_height)));
-            const int bottom = int(std::clamp(std::ceil(max_y), 0.0, double(sub_height)));
-
-            if ((left < right) and (top < bottom)) {
-               if (segments.size() >= FLOW_MAX_SEGMENTS) {
-                  log.warning("#%d: More than %zu segments would be rasterised.", Self->UID, FLOW_MAX_SEGMENTS);
+            // Strands that cannot contribute anywhere in the full region do not reserve space.
+            if (segments.size() > first_segment) {
+               indexed_segments += poly.size() - 1;
+               if ((indexed_segments > FLOW_MAX_SEGMENTS) or (not spacing.add(poly))) {
+                  log.warning("#%d: More than %zu segments would be indexed for MinSeparation.", Self->UID,
+                     FLOW_MAX_SEGMENTS);
                   return ERR::OutOfRange;
                }
-
-               float tx = 0.0f, ty = 0.0f;
-               if (direction) {
-                  const double tdx = poly[v].X - poly[v - 1].X;
-                  const double tdy = poly[v].Y - poly[v - 1].Y;
-                  const double len2 = (tdx * tdx) + (tdy * tdy);
-                  // Scale via hypot when squaring a primitive-space delta can lose range.
-                  const double len = ((len2 >= std::numeric_limits<double>::min()) and std::isfinite(len2)) ?
-                     std::sqrt(len2) : std::hypot(tdx, tdy);
-                  if (len > 0.0) {
-                     tx = float(tdx / len);
-                     ty = float(tdy / len);
-                  }
-               }
-
-               segments.push_back({
-                  .AX = float(prev_x),
-                  .AY = float(prev_y),
-                  .BX = float(cur_x),
-                  .BY = float(cur_y),
-                  .TA = float(poly[v - 1].T),
-                  .TB = float(poly[v].T),
-                  .TMin = float(poly.front().T),
-                  .Radius = float(radius),
-                  .Peak = float(strand.PeakHeight),
-                  .TX = tx,
-                  .TY = ty,
-                  .ID = strand.StrandID,
-                  .StrandIndex = uint32_t(first_segment),
-                  .Left = left,
-                  .Top = top,
-                  .Right = right,
-                  .Bottom = bottom
-               });
-            }
-
-            prev_x = cur_x;
-            prev_y = cur_y;
-         }
-
-         // Strands that cannot contribute anywhere in the full region do not reserve space.
-         if ((layer_separation > 0.0) and (segments.size() > first_segment)) {
-            indexed_segments += poly.size() - 1;
-            if ((indexed_segments > FLOW_MAX_SEGMENTS) or (not spacing.add(poly))) {
-               log.warning("#%d: More than %zu segments would be indexed for MinSeparation.", Self->UID,
-                  FLOW_MAX_SEGMENTS);
-               return ERR::OutOfRange;
             }
          }
       }
+      else {
+         // Unseparated strands are independent.  Contiguous chunks of strands are traced in parallel and their
+         // segments are appended in chunk order, which reproduces the serial result exactly.
+
+         constexpr size_t MIN_STRANDS_PER_WORKER = 128;
+         constexpr size_t MIN_STEPS_PER_WORKER = 4096;
+         constexpr size_t MAX_BATCH_SEGMENTS = 65536;
+         constexpr size_t MAX_TRACE_WORKERS = 64;
+         const size_t workers = std::min({ size_t(std::thread::hardware_concurrency()),
+            strands.size() / MIN_STRANDS_PER_WORKER, estimated_segments / MIN_STEPS_PER_WORKER,
+            MAX_TRACE_WORKERS });
+
+         if (workers < 2) {
+            for (size_t s = 0; s < strands.size(); s++) {
+               trace_strand(strands[s], layer_step, poly, nullptr);
+               if (poly.size() < 2) continue;
+               if (not project_strand(strands[s], strand_base + uint32_t(s), poly, append_segment)) {
+                  return segment_overflow();
+               }
+            }
+         }
+         else {
+            // Reuse bounded output slots for successive batches.  A strand emits at most Steps segments, so all
+            // worker storage can be allocated before dispatch and projection never grows a buffer on a worker.
+
+            const size_t max_steps = std::ranges::max_element(strands, {}, &flow_strand_seed::Steps)->Steps;
+            const size_t chunk_size = std::min(MIN_STEPS_PER_WORKER, MAX_BATCH_SEGMENTS / workers) / max_steps;
+            const size_t chunk_capacity = chunk_size * max_steps;
+            const size_t batch_size = workers * chunk_size;
+            auto batch = std::unique_ptr<flow_segment[]>(new (std::nothrow) flow_segment[workers * chunk_capacity]);
+            if (not batch) return ERR::AllocMemory;
+            std::vector<std::vector<flow_vertex>> traces(workers);
+            for (auto &trace : traces) trace.reserve(max_steps + 1);
+            std::vector<size_t> counts(workers);
+
+            BS::thread_pool pool(workers);
+            for (size_t first = 0; first < strands.size(); first += batch_size) {
+               const size_t chunks = std::min(workers, 1 + ((strands.size() - first - 1) / chunk_size));
+               for (size_t c = 0; c < chunks; c++) {
+                  const size_t start = first + (c * chunk_size);
+                  pool.detach_task([&, c, start]() {
+                     auto &trace = traces[c];
+                     auto *out = batch.get() + (c * chunk_capacity);
+                     size_t count = 0;
+                     auto emit = [&](const flow_segment &Segment) {
+                        out[count++] = Segment;
+                        return true;
+                     };
+
+                     const size_t end = std::min(strands.size(), start + chunk_size);
+                     for (size_t s = start; s < end; s++) {
+                        trace_strand(strands[s], layer_step, trace, nullptr);
+                        if (trace.size() >= 2) project_strand(strands[s], strand_base + uint32_t(s), trace, emit);
+                     }
+                     counts[c] = count;
+                  });
+               }
+               pool.wait();
+
+               const size_t added = std::accumulate(counts.begin(), counts.begin() + chunks, size_t(0));
+               if (added > FLOW_MAX_SEGMENTS - segments.size()) return segment_overflow();
+               const size_t required = segments.size() + added;
+               if (required > segments.capacity()) {
+                  segments.reserve(std::min(FLOW_MAX_SEGMENTS, std::max(required, segments.capacity() * 2)));
+               }
+               for (size_t c = 0; c < chunks; c++) {
+                  const auto *out = batch.get() + (c * chunk_capacity);
+                  segments.insert(segments.end(), out, out + counts[c]);
+               }
+            }
+         }
+      }
+
+      strand_base += uint32_t(strands.size());
    }
 
+   // Band indexing and rasterisation share the surface budget and no longer need the decoded angles.
+   release_filter_surface(Self->Filter, angle_table.Storage);
    if (segments.empty()) return clear_target();
 
    // Bin segments into horizontal bands (CSR index), preserving strand order in each band.  When supersampling,

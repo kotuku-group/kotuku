@@ -581,6 +581,8 @@ static ERR draw_filter_capture(const extVectorFilter *, extVectorScene *, extVec
    height_target * = nullptr);
 static ERR get_filter_bitmap(extVectorFilter *, filter_surface *&, objBitmap *&);
 template<class T> static ERR get_filter_scratch(extFilterEffect *, size_t, T *&);
+static ERR acquire_filter_surface(extVectorFilter *, size_t, filter_surface *&, bool = false);
+static void release_filter_surface(extVectorFilter *, filter_surface *&);
 static void release_filter_surfaces(extVectorFilter *, filter_surface *&, const filter_surface * = nullptr);
 static void unlink_filter_effect(extFilterEffect *);
 static void clear_filter_references(extFilterEffect *, objFilterEffect * = nullptr);

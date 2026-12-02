@@ -705,6 +705,112 @@ bool test_lic_width_continuity(kt::Log &Log)
    return true;
 }
 
+// The row spans of a wide capsule must contain every pixel within its outer radius, including near-horizontal,
+// near-vertical, very short and very thick capsules, and must narrow the rows of long diagonal capsules.
+
+bool test_capsule_row_span(kt::Log &Log)
+{
+   constexpr int SIZE = 400;
+   int capsules = 0, narrowed = 0;
+   for (int i = 0; i < 3000; i++) {
+      auto unit = [&](int K) { return cellular_unit(cellular_cell_key(K, i, 17)); };
+      const double radius = 0.2 + (12.0 * unit(1) * unit(1));
+      const double length = ((i % 5) IS 0) ? 2.0 * unit(2) : 150.0 * unit(2);
+      double angle = FLOW_TWO_PI * unit(3);
+      if ((i % 7) IS 0) angle = 1e-3 * (unit(3) - 0.5);
+      else if ((i % 11) IS 0) angle = (0.5 * FLOW_PI) + (1e-3 * (unit(3) - 0.5));
+      const double ax = 50.0 + (300.0 * unit(4)), ay = 50.0 + (300.0 * unit(5));
+
+      flow_segment seg = { };
+      seg.AX = float(ax);
+      seg.AY = float(ay);
+      seg.BX = float(ax + (length * std::cos(angle)));
+      seg.BY = float(ay + (length * std::sin(angle)));
+      seg.Radius = float(radius);
+      const double pad = std::max(0.5, radius) + 1.0;
+      seg.Left = int(std::clamp(std::floor(std::min(seg.AX, seg.BX) - pad), 0.0, double(SIZE)));
+      seg.Right = int(std::clamp(std::ceil(std::max(seg.AX, seg.BX) + pad), 0.0, double(SIZE)));
+      seg.Top = int(std::clamp(std::floor(std::min(seg.AY, seg.BY) - pad), 0.0, double(SIZE)));
+      seg.Bottom = int(std::clamp(std::ceil(std::max(seg.AY, seg.BY) + pad), 0.0, double(SIZE)));
+
+      const auto dx = double(seg.BX) - seg.AX, dy = double(seg.BY) - seg.AY;
+      const double len2 = (dx * dx) + (dy * dy);
+      const double max_radius = std::max(0.5, double(seg.Radius));
+      const double outer = max_radius + 0.5;
+      const flow_capsule_prep prep { dx, dy, (len2 > 1e-12) ? 1.0 / len2 : 0.0, 0.0, max_radius, 1.0 / max_radius,
+         1.0, 1.0, outer * outer };
+      const flow_capsule_rows rows(seg, prep, outer);
+      if (not rows.Active) continue;
+      capsules++;
+
+      for (int y = seg.Top; y < seg.Bottom; y++) {
+         const double qy = (double(y) + 0.5) - seg.AY;
+         int left = seg.Left, right = seg.Right;
+         rows.span(seg, qy, left, right);
+         if ((right - left) < (seg.Right - seg.Left) - 2) narrowed++;
+         for (int x = seg.Left; x < seg.Right; x++) {
+            const double qx = (double(x) + 0.5) - seg.AX;
+            const double u = std::clamp(((qx * dx) + (qy * dy)) * prep.InvLen2, 0.0, 1.0);
+            const double px = qx - (u * dx), py = qy - (u * dy);
+            const double d2 = (px * px) + (py * py);
+            FLOW_CHECK((not (d2 < prep.Outer2 * (1.0 + 1e-9))) or ((x >= left) and (x < right)),
+               "Capsule %d excludes pixel (%d, %d) at distance %g of %g from row span [%d, %d)", i, x, y,
+               std::sqrt(d2), outer, left, right);
+         }
+      }
+   }
+   FLOW_CHECK(capsules > 1000, "Only %d capsules used row spans", capsules);
+   FLOW_CHECK(narrowed > 10000, "Only %d rows were narrowed", narrowed);
+   return true;
+}
+
+// set_grain() generates the fine tap weights by rotation and sums the weight products of each lag from running
+// totals.  Both must match a direct evaluation of the window and the correlation sums, including anisotropic grain
+// with lags beyond the half kernel and the finest tap spacing.
+
+bool test_lic_grain_kernel(kt::Log &Log)
+{
+   struct grain_case { int Steps; double Sample, Norm; };
+   const grain_case cases[] = {
+      { 24, 0.8, 0.8 }, { 24, 0.03, 0.03 }, { 8, 0.25, 1.7 }, { 40, 0.05, 2.5 }, { 3, 0.4, 0.4 },
+      { FLOW_MAX_STEPS, 1e-6, 1e-6 }, { FLOW_MAX_STEPS, 0.01, 20.0 }, { 16, 1.99, 1.99 }, { 4, 0.5, 10.0 }
+   };
+
+   for (const auto &test : cases) {
+      flow_lic_kernel kernel(test.Steps);
+      kernel.set_grain(test.Sample, test.Norm);
+      FLOW_CHECK(kernel.TapStep < 1.0, "Case %d/%g must use fine taps", test.Steps, test.Sample);
+      FLOW_CHECK(kernel.Weight[0] IS 1.0, "The centre weight must be 1");
+
+      const int half = kernel.taps();
+      double max_weight_error = 0.0;
+      for (int k = 0; k <= half; k++) {
+         const double expected = kernel.window(double(k) * kernel.TapStep);
+         max_weight_error = std::max(max_weight_error, std::abs(kernel.Weight[k] - expected));
+      }
+      FLOW_CHECK(max_weight_error < 1e-12, "Weights differ from the window by %g (case %d/%g)", max_weight_error,
+         test.Steps, test.Sample);
+
+      const double ratio = kernel.TapStep / test.Norm;
+      double variance = 0.0;
+      for (int lag = 0; lag <= 2 * half; lag++) {
+         const double distance = double(lag) * ratio;
+         if (distance >= 2.0) break;
+         double products = 0.0;
+         for (int i = -half; i + lag <= half; i++) {
+            products += kernel.window(double(std::abs(i)) * kernel.TapStep) *
+               kernel.window(double(std::abs(i + lag)) * kernel.TapStep);
+         }
+         variance += ((lag IS 0) ? 1.0 : 2.0) * products * flow_grain_correlation(distance);
+      }
+      const double expected_norm = 1.0 / (FLOW_GRAIN_SIGMA * std::sqrt(variance));
+      FLOW_CHECK(std::abs(kernel.Norm / expected_norm - 1.0) < 1e-12,
+         "Norm %.17g differs from %.17g (case %d/%g/%g)", kernel.Norm, expected_norm, test.Steps, test.Sample,
+         test.Norm);
+   }
+   return true;
+}
+
 //********************************************************************************************************************
 // The FOLDS stream function has exact derivatives, and with equal wavelengths its contours are the streamlines that
 // eval_direction() traces: the CURL direction is the normalised rotated gradient (dS/dy, -dS/dx) at every strength.
@@ -899,6 +1005,8 @@ static void filter_flow_unit_tests(int &Passed, int &Total)
       { "lic_normalisation", flow_tests::test_lic_normalisation },
       { "lic_step_aliasing", flow_tests::test_lic_step_aliasing },
       { "lic_width_continuity", flow_tests::test_lic_width_continuity },
+      { "lic_grain_kernel", flow_tests::test_lic_grain_kernel },
+      { "capsule_row_span", flow_tests::test_capsule_row_span },
       { "fold_stream", flow_tests::test_fold_stream },
       { "fold_shaper", flow_tests::test_fold_shaper },
       { "region_clip", flow_tests::test_region_clip }

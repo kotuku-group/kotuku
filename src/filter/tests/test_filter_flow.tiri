@@ -583,6 +583,14 @@ end
       fx.layers = 3
       assert(isBlue(render(scene), 16, 16), 'The cell budget must count all layers together')
    end
+
+   -- The 128 x 128 interior seeds each project 128 short segments, exceeding the cap across tracing batches.
+   do
+      local scene <close>, filter = makeScene()
+      filter.new('FlowFX', ridgeFields({ cellWidth=0.5, cellHeight=0.5, steps=128, stepLength=0.001,
+         strandWidth=1 }))
+      assert(isBlue(render(scene), 16, 16), 'Exceeding the segment budget must fail the whole draw')
+   end
 end
 
 --********************************************************************************************************************
