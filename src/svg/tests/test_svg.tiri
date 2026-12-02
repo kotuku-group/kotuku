@@ -366,6 +366,7 @@ end
 @Test global function GradientMap()        hashTestSVG('filters/gradient_map.svg', 0x48b95012) end
 @Test global function MathFilters()        hashTestSVG('filters/math.svg', 0x5d9f5dbd) end
 @Test global function LookupFilters()      hashTestSVG('filters/lookup.svg', 0x25892394) end
+@Test global function RefractionFilters()  hashTestSVG('filters/refraction.svg', 0xc5105ecc) end
 @Test global function TileFilters()        hashTestSVG('filters/tile.svg', 0x2d8dd773) end
 @Test global function ConvolveUnit2()      hashTestSVG('filters/kernel_unit_length_2.svg', 0x580ae3ba) end
 @Test global function ConvolveUnit05()     hashTestSVG('filters/kernel_unit_length_0_5.svg', 0xb071bda1) end

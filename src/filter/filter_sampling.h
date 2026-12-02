@@ -94,10 +94,11 @@ struct filter_tap_resolver {
    }
 
    // Replaces an outside tap with the nearest in-region pixel selected by the edge mode.  Returns false if
-   // there is no such tap in reach of the captured source.  TRANSPARENT leaves the tap unchanged.
+   // there is no such tap in reach of the captured source.  TRANSPARENT rejects outside taps.
 
    bool resolve(int64_t &X, int64_t &Y, int Left, int Top, int Right, int Bottom) const {
-      if ((Edge IS FEM::TRANSPARENT) or inside(X, Y)) return true;
+      if (inside(X, Y)) return true;
+      if (Edge IS FEM::TRANSPARENT) return false;
       double nx, ny;
       to_normalised(double(X), double(Y), nx, ny);
       if (Edge IS FEM::CLAMP) {

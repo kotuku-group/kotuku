@@ -9,10 +9,22 @@
    assert(passed is total, f'Passed {passed} of {total} filter:sampling unit tests.  Use --log-api for details.')
 end
 
+@Test function DerivativeUnitTests()
+   local passed, total = mod.test('filter', 'filter:derivatives')
+   assert(total > 0, 'No filter:derivatives unit tests were run. Enable UNIT_TESTS when building the module.')
+   assert(passed is total, f'Passed {passed} of {total} filter:derivatives unit tests.  Use --log-api for details.')
+end
+
 @Test function LookupUnitTests()
    local passed, total = mod.test('filter', 'filter:lookup')
    assert(total > 0, 'No filter:lookup unit tests were run; the module must be built with UNIT_TESTS=ON.')
    assert(passed is total, f'Passed {passed} of {total} filter:lookup unit tests.  Use --log-api for details.')
+end
+
+@Test function RefractionUnitTests()
+   local passed, total = mod.test('filter', 'filter:refraction')
+   assert(total > 0, 'No filter:refraction unit tests were run. Enable UNIT_TESTS when building the module.')
+   assert(passed is total, f'Passed {passed} of {total} filter:refraction unit tests.  Use --log-api for details.')
 end
 
 @Test function TileUnitTests()

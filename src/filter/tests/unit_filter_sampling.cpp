@@ -268,7 +268,11 @@ bool test_resolver_exact(kt::Log &Log)
    CHECK(r.inside(0, 0) and r.inside(3, 3), "Corner pixels are inside");
    CHECK((not r.inside(-1, 0)) and (not r.inside(4, 0)) and (not r.inside(0, 4)), "Neighbours are outside");
 
-   CHECK(resolve(FEM::TRANSPARENT, -3, 9) IS tap(-3, 9), "TRANSPARENT leaves a tap unchanged");
+   const filter_tap_resolver transparent(4, 0, -0.5, 0, 4, -0.5, FEM::TRANSPARENT);
+   int64_t x = 4, y = 1;
+   CHECK(not transparent.resolve(x, y, 0, 0, 4, 4), "TRANSPARENT rejects an outside tap");
+   x = 3;
+   CHECK(transparent.resolve(x, y, 0, 0, 4, 4) and (x IS 3) and (y IS 1), "TRANSPARENT preserves an inside tap");
    CHECK(resolve(FEM::REPEAT, 2, 1) IS tap(2, 1), "An inside tap is unchanged");
    CHECK(resolve(FEM::REPEAT, 4, 1) IS tap(0, 1), "REPEAT right");
    CHECK(resolve(FEM::REPEAT, -1, 2) IS tap(3, 2), "REPEAT left");

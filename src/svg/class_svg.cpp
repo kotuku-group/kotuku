@@ -965,6 +965,82 @@ position of each pixel.
 &lt;/defs&gt;
 </pre>
 
+The `xvg:feRefraction` element refracts its input through a transparent surface defined by a height field, with
+@RefractionFX.  The slope of the surface bends each viewing ray by Snell's law, so a raised dome magnifies like a
+convex lens and ripples distort like the surface of water.  Its attributes are unprefixed:
+
+<list type="bullet">
+<li>`in`: the colour image beneath the surface, as for standard primitives.  Sets @FilterEffect.Input.</li>
+<li>`heightMap`: the source of the height field, as an earlier `result` name or one of `SourceGraphic`,
+`SourceAlpha`, `BackgroundImage` and `BackgroundAlpha`.  A height map is required; the filter is not drawn without
+one.  Floating-point heights, such as those from `xvg:outputMode="height"`, are read directly.  Sets
+@RefractionFX.HeightMap or @RefractionFX.HeightMapType.</li>
+<li>`heightChannel`: the channel read from a colour height map: `R`, `G`, `B`, `A` or `luminance` (the default).
+Sets @RefractionFX.HeightChannel.</li>
+<li>`heightScale`: the physical height of a height value of 1, as a non-negative length.  A percentage refers to
+the normalised diagonal of the filter region.  The default is `10%`.  Sets @RefractionFX.HeightScale.</li>
+<li>`thickness`: a non-negative base thickness beneath the surface, measured as for `heightScale`.  The default is
+`0`.  Sets @RefractionFX.Thickness.</li>
+<li>`outsideIOR` and `insideIOR`: positive refractive indices of the surrounding medium and of the surface layer.
+The defaults are `1` (air) and `1.5` (glass).  Equal indices reproduce the input unchanged.  The filter is not drawn
+if `insideIOR` is less than `outsideIOR`.  Sets @RefractionFX.OutsideIOR and @RefractionFX.InsideIOR.</li>
+<li>`kernelUnitLength`: one or two positive lengths giving the horizontal and vertical spacing of the height samples
+that measure the slope.  The vertical spacing defaults to the horizontal one.  A percentage refers to the width or
+height of the filter region.  `unitX` and `unitY` set one axis each.  Without these, neighbouring device pixels are
+sampled.  Sets @RefractionFX.UnitX and @RefractionFX.UnitY.</li>
+<li>`edgeMode` and `heightEdgeMode`: `transparent`, `clamp`, `repeat` or `mirror`, for rays that leave the input's
+subregion and for height samples beyond the height map's subregion respectively.  The defaults are `transparent`
+and `clamp`.  The `feConvolveMatrix` keywords `none`, `duplicate` and `wrap` are accepted as aliases.  Sets
+@RefractionFX.EdgeMode and @RefractionFX.HeightEdgeMode.</li>
+<li>`image-rendering`: `optimizeSpeed` selects nearest-neighbour sampling of the input; the default is bilinear.  The
+numeric `xvg:resampleMethod` attribute is also accepted, as written by @VectorFilter.EffectXML.  Sets
+@RefractionFX.ResampleMethod.</li>
+</list>
+
+`heightScale` and `thickness` accept parameter maps through `xvg:param` children, which vary the strength of the
+refraction across the surface without adding slope at the edges of the map.  The shared `x`, `y`, `width`,
+`height`, `result` and `color-interpolation-filters` attributes apply as they do to standard primitives.  Invalid
+attribute values log a warning and retain their defaults.  Other renderers do not draw the element.
+
+The first filter below refracts its source through rippled water and lights the ripples from the same height
+field, using the refracted image as the surface colour of `xvg:feLighting`.  The second builds a spherical cap with
+`xvg:feMath` and magnifies the source through it.  The third fades fluted glass in from left to right by mapping
+`heightScale` from the horizontal position.
+
+<pre>
+&lt;defs xmlns:xvg="http://www.kotuku.dev/xmlns/svg"&gt;
+  &lt;filter id="water"&gt;
+    &lt;feTurbulence type="fractalNoise" baseFrequency="0.025 0.05" numOctaves="3" xvg:outputMode="height"
+      result="height"/&gt;
+    &lt;xvg:feRefraction in="SourceGraphic" heightMap="height" heightScale="40" thickness="4" insideIOR="1.33"
+      edgeMode="mirror" result="refracted"/&gt;
+    &lt;xvg:feLighting in="height" in2="refracted" surfaceScale="10" specularConstant="0.6" specularExponent="40"&gt;
+      &lt;feDistantLight azimuth="225" elevation="50"/&gt;
+    &lt;/xvg:feLighting&gt;
+  &lt;/filter&gt;
+  &lt;filter id="lens" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"&gt;
+    &lt;xvg:feMath operator="position" xvg:outputMode="vector" result="pos"/&gt;
+    &lt;xvg:feMath in="pos" operator="subtract" valueB="0.5" xvg:outputMode="vector" result="d"/&gt;
+    &lt;xvg:feMath in="d" operator="length" result="r"/&gt;
+    &lt;xvg:feMath in="r" in2="r" operator="multiply" result="r2"/&gt;
+    &lt;xvg:feMath in="none" valueA="0.16" in2="r2" operator="subtract" result="cap"/&gt;
+    &lt;xvg:feMath in="cap" operator="max" valueB="0" result="inside"/&gt;
+    &lt;xvg:feMath in="inside" operator="sqrt" result="dome"/&gt;
+    &lt;xvg:feRefraction in="SourceGraphic" heightMap="dome" heightScale="220"/&gt;
+  &lt;/filter&gt;
+  &lt;filter id="fluted"&gt;
+    &lt;xvg:feMath operator="position" xvg:outputMode="vector" result="pos"/&gt;
+    &lt;xvg:feMath in="pos" operator="vecX" result="u"/&gt;
+    &lt;xvg:feMath in="u" operator="multiply" valueB="37.699112" result="phase"/&gt;
+    &lt;xvg:feMath in="phase" operator="sin" result="wave"/&gt;
+    &lt;xvg:feMath in="wave" operator="abs" result="ridges"/&gt;
+    &lt;xvg:feRefraction in="SourceGraphic" heightMap="ridges" heightScale="0" thickness="20" edgeMode="clamp"&gt;
+      &lt;xvg:param target="heightScale" in="u" min="0" max="30"/&gt;
+    &lt;/xvg:feRefraction&gt;
+  &lt;/filter&gt;
+&lt;/defs&gt;
+</pre>
+
 Animation timing is controlled through the #FrameRate field, with callback support via #FrameCallback for custom
 rendering workflows.  The implementation maintains compatibility with the complete SVG specification while providing
 enhanced programmatic access unique to Kotuku.

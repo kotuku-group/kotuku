@@ -11,6 +11,7 @@ extern OBJECTPTR clVectorFilter, clFilterEffect, clImageFX, clSourceFX, clBlurFX
 extern OBJECTPTR clConvolveFX, clFloodFX, clMergeFX, clMorphologyFX, clOffsetFX, clTileFX, clTurbulenceFX;
 extern OBJECTPTR clRemapFX, clLightingFX, clDisplacementFX, clWaveFunctionFX, clCellularFX, clPavingFX;
 extern OBJECTPTR clGradientMapFX, clMathFX, clLookupFX, clScatterFX, clFlowFX, clWeaveFX;
+extern OBJECTPTR clRefractionFX;
 
 extern ERR init_blurfx(void);
 extern ERR init_cellularfx(void);
@@ -26,6 +27,7 @@ extern ERR init_gradientmapfx(void);
 extern ERR init_imagefx(void);
 extern ERR init_lightingfx(void);
 extern ERR init_lookupfx(void);
+extern ERR init_refractionfx(void);
 extern ERR init_mathfx(void);
 extern ERR init_mergefx(void);
 extern ERR init_morphfx(void);
@@ -136,7 +138,7 @@ struct filter_operation {
 struct filter_input_contract {
    filter_input_kind Kind = filter_input_kind::IMAGE; // An RGBA8 image, or a scalar or vector map
    bool ContributesRegion = true; // If true, the input is considered when defaulting the primitive subregion
-   bool Optional = false;         // An image binding can be unset if the consumer supplies its own fallback
+   bool Optional = false;         // The binding can be unset if the consumer supplies its own fallback
    // RGBA8 channels that supply the map's X and Y components.  YChannel applies to vector maps only.
    filter_map_channel XChannel = filter_map_channel::ALPHA, YChannel = filter_map_channel::ALPHA;
    filter_map_transfer Transfer = filter_map_transfer::STORED; // LINEAR decodes sRGB colour channels before use
@@ -418,6 +420,62 @@ struct filter_map_view {
       return value;
    }
 
+   // Straight-alpha colour bytes can use the same transfer table for every channel and pixel.
+
+   bool prepare_colour_lut(std::array<double, 256> &LUT) const {
+      if ((Source.Format != filter_surface_format::RGBA8) or (Source.Alpha != filter_alpha::STRAIGHT) or
+          (Contract.XChannel IS filter_map_channel::ALPHA)) return false;
+      const bool linear = (Contract.Transfer IS filter_map_transfer::LINEAR) and (Source.Encoding IS CS::SRGB);
+      for (size_t i = 0; i < LUT.size(); i++) {
+         const auto stored = double(i) / 255.0;
+         LUT[i] = linear ? decode_srgb(stored) : stored;
+      }
+      return true;
+   }
+
+   // Extracts the configured channels from a pixel whose address has already been resolved.
+
+   filter_map_value rgba_sample(const uint8_t *Pixel, const double *LUT = nullptr) const {
+      const auto &format = *Source.Bitmap->ColourFormat;
+      const double alpha = double(Pixel[format.AlphaPos >> 3]) / 255.0;
+      const bool empty = Contract.TransparentFallback and (not Pixel[format.AlphaPos >> 3]);
+
+      auto colour = [&](int Shift) {
+         if (LUT) return LUT[Pixel[Shift >> 3]];
+         double value = double(Pixel[Shift >> 3]) / 255.0;
+         if (Source.Alpha IS filter_alpha::PREMULTIPLIED) {
+            value = alpha > 0.0 ? std::min(1.0, value / alpha) : 0.0;
+         }
+
+         if ((Contract.Transfer IS filter_map_transfer::LINEAR) and (Source.Encoding IS CS::SRGB)) {
+            value = decode_srgb(value);
+         }
+         return value;
+      };
+
+      auto channel = [&](filter_map_channel Channel) -> float {
+         using enum filter_map_channel;
+         switch (Channel) {
+            case RED: return float(colour(format.RedPos));
+            case GREEN: return float(colour(format.GreenPos));
+            case BLUE: return float(colour(format.BluePos));
+            case ALPHA: return float(alpha);
+            case LUMINANCE:
+               return float(0.2126 * colour(format.RedPos) + 0.7152 * colour(format.GreenPos) +
+                  0.0722 * colour(format.BluePos));
+         }
+         return 0.0f;
+      };
+
+      auto component = [&](filter_map_channel Channel, size_t Index) -> float {
+         if (empty and (Channel != filter_map_channel::ALPHA)) return Contract.Fallback[Index];
+         return channel(Channel);
+      };
+
+      return { component(Contract.XChannel, 0),
+         (Contract.Kind IS filter_input_kind::VECTOR_MAP) ? component(Contract.YChannel, 1) : 0.0f };
+   }
+
    private:
    friend struct filter_param_sampler;
 
@@ -453,47 +511,7 @@ struct filter_map_view {
          return read_numeric_sample(Source, x, y, value) ? value : Contract.Fallback;
       }
 
-      const auto pixel = Source.row(y) + std::ptrdiff_t(x) * 4;
-      const auto &format = *Source.Bitmap->ColourFormat;
-      const double alpha = double(pixel[format.AlphaPos >> 3]) / 255.0;
-      const bool empty = Contract.TransparentFallback and (not pixel[format.AlphaPos >> 3]);
-
-      auto colour = [&](int Shift) {
-         if constexpr (Parameter) {
-            if (LUT) return LUT[pixel[Shift >> 3]];
-         }
-         double value = double(pixel[Shift >> 3]) / 255.0;
-         if (Source.Alpha IS filter_alpha::PREMULTIPLIED) {
-            value = alpha > 0.0 ? std::min(1.0, value / alpha) : 0.0;
-         }
-
-         if ((Contract.Transfer IS filter_map_transfer::LINEAR) and (Source.Encoding IS CS::SRGB)) {
-            value = decode_srgb(value);
-         }
-         return value;
-      };
-
-      auto channel = [&](filter_map_channel Channel) -> float {
-         using enum filter_map_channel;
-         switch (Channel) {
-            case RED: return float(colour(format.RedPos));
-            case GREEN: return float(colour(format.GreenPos));
-            case BLUE: return float(colour(format.BluePos));
-            case ALPHA: return float(alpha);
-            case LUMINANCE:
-               return float(0.2126 * colour(format.RedPos) + 0.7152 * colour(format.GreenPos) +
-                  0.0722 * colour(format.BluePos));
-         }
-         return 0.0f;
-      };
-
-      auto component = [&](filter_map_channel Channel, size_t Index) -> float {
-         if (empty and (Channel != filter_map_channel::ALPHA)) return Contract.Fallback[Index];
-         return channel(Channel);
-      };
-
-      return { component(Contract.XChannel, 0),
-         (Contract.Kind IS filter_input_kind::VECTOR_MAP) ? component(Contract.YChannel, 1) : 0.0f };
+      return rgba_sample(Source.row(y) + std::ptrdiff_t(x) * 4, Parameter ? LUT : nullptr);
    }
 };
 
@@ -510,15 +528,7 @@ struct filter_param_sampler {
    std::array<double, 256> LUT = {};
 
    void prepare_lut() {
-      UseLUT = (Map.Source.Format IS filter_surface_format::RGBA8) and
-         (Map.Source.Alpha IS filter_alpha::STRAIGHT) and (Map.Contract.XChannel != filter_map_channel::ALPHA);
-      if (not UseLUT) return;
-      const bool linear = (Map.Contract.Transfer IS filter_map_transfer::LINEAR) and
-         (Map.Source.Encoding IS CS::SRGB);
-      for (size_t i = 0; i < LUT.size(); i++) {
-         const auto stored = double(i) / 255.0;
-         LUT[i] = linear ? Map.decode_srgb(stored) : stored;
-      }
+      UseLUT = Map.prepare_colour_lut(LUT);
    }
 
    double eval_unit(float Sample) const {
@@ -597,3 +607,4 @@ static ERR get_filter_param(extFilterEffect *, std::string_view, std::string &);
 static ERR prepare_param_sampler(extFilterEffect *, uint16_t, double, filter_param_sampler &, double = 1.0);
 static void param_range_bounds(const extFilterEffect *, uint16_t, double, double &, double &, double = 1.0);
 static bool has_param_maps(const extFilterEffect *);
+static const filter_param_binding * active_filter_param(const extFilterEffect *, uint16_t);

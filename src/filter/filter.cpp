@@ -4,6 +4,7 @@
 //#define EXPORT_FILTER_BITMAP
 
 #include "filter_render_utils.cpp"
+#include "filter_derivatives.h"
 #include "filter_xml.cpp"
 
 //********************************************************************************************************************
@@ -26,6 +27,7 @@
 #include "classes/filter_morphology.cpp"
 #include "classes/filter_offset.cpp"
 #include "classes/filter_paving.cpp"
+#include "classes/filter_refraction.cpp"
 #include "classes/filter_remap.cpp"
 #include "classes/filter_scatter.cpp"
 #include "classes/filter_source.cpp"
@@ -45,7 +47,9 @@
 
 #ifdef UNIT_TESTS
 #include "tests/unit_filter_sampling.cpp"
+#include "tests/unit_filter_derivatives.cpp"
 #include "tests/unit_filter_lookup.cpp"
+#include "tests/unit_filter_refraction.cpp"
 #include "tests/unit_filter_tile.cpp"
 #include "tests/unit_filter_scatter.cpp"
 #include "tests/unit_filter_flow.cpp"
@@ -53,12 +57,16 @@
 
 //********************************************************************************************************************
 // Runs the native unit tests through MODTest().  Options names a single suite, e.g. "filter:sampling",
-// "filter:lookup", "filter:tile", "filter:scatter", "filter:flow" or "filter:weave", or is empty to run every suite.
+// "filter:derivatives", "filter:lookup", "filter:refraction", "filter:tile", "filter:scatter", "filter:flow" or
+// "filter:weave".
+// An empty option runs every suite.
 
 void filter_unit_tests(std::string_view Options, int &Passed, int &Total)
 {
    if (Options.empty() or (Options IS "filter:sampling")) filter_sampling_unit_tests(Passed, Total);
+   if (Options.empty() or (Options IS "filter:derivatives")) filter_derivative_unit_tests(Passed, Total);
    if (Options.empty() or (Options IS "filter:lookup")) filter_lookup_unit_tests(Passed, Total);
+   if (Options.empty() or (Options IS "filter:refraction")) filter_refraction_unit_tests(Passed, Total);
    if (Options.empty() or (Options IS "filter:tile")) filter_tile_unit_tests(Passed, Total);
    if (Options.empty() or (Options IS "filter:scatter")) filter_scatter_unit_tests(Passed, Total);
    if (Options.empty() or (Options IS "filter:flow")) filter_flow_unit_tests(Passed, Total);

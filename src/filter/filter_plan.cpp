@@ -178,8 +178,7 @@ static ERR prepare_filter_plan(extVectorFilter *Filter, filter_plan &Plan)
                Plan.standard_source(Type).Consumers++;
                break;
             case VSF::NONE:
-               if (Contract.Optional or (Role IS filter_input_role::MERGE) or
-                   ((Role IS filter_input_role::NAMED) and (Contract.Kind != filter_input_kind::IMAGE))) break;
+               if (Contract.Optional or (Role IS filter_input_role::MERGE)) break;
                return filter_input_error(effect, Role, Slot, ERR::FieldNotSet, "input is required");
             default: {
                char reason[64];
@@ -263,8 +262,10 @@ static ERR prepare_filter_plan(extVectorFilter *Filter, filter_plan &Plan)
          for (size_t slot = 0; slot < extension->Inputs.size(); slot++) {
             const auto &input = extension->Inputs[slot];
             const bool active = (not extension->Active) or extension->Active(effect, slot);
+            auto contract = input.Contract;
+            if (not active) contract.Optional = true;
             if (auto error = add_input(active ? input.Source : VSF::NONE, active ? input.Reference : nullptr,
-                filter_input_role::NAMED, slot, input.Contract); error != ERR::Okay) return error;
+                filter_input_role::NAMED, slot, contract); error != ERR::Okay) return error;
          }
       }
 

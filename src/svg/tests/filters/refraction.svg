@@ -1,0 +1,156 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- RefractionFX through xvg:feRefraction.
+
+Row 1: rippled water over pebbles, lit by xvg:feLighting from the same floating-point height field; a convex glass
+lens magnifying a grid; fluted glass whose ridges are built with xvg:feMath; and glass blocks from xvg:fePaving
+heights.
+Row 2: ripples whose heightScale is mapped from zero on the left to full strength on the right with xvg:param; a
+gentle swell whose thickness is mapped to increase down the tile; edgeMode transparent (left) against mirror (right)
+when rays leave the input's subregion; and the lens filter applied to a client rotated by 20 degrees.
+
+Each tile is a 220 x 220 filter region in its own user space. -->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" width="980" height="500"
+  viewBox="0 0 980 500">
+  <defs>
+    <pattern id="grid" patternUnits="userSpaceOnUse" width="20" height="20">
+      <rect width="20" height="20" fill="#f4f1de"/>
+      <path d="M0 0.5 H20 M0.5 0 V20" stroke="#3d405b" stroke-width="1.5" fill="none"/>
+    </pattern>
+
+    <g id="pebbles">
+      <rect width="220" height="220" fill="#c9b48a"/>
+      <g stroke="#5b4a32" stroke-width="2">
+        <ellipse cx="30" cy="35" rx="22" ry="15" fill="#8d99ae"/>
+        <ellipse cx="95" cy="25" rx="18" ry="12" fill="#e9c46a"/>
+        <ellipse cx="160" cy="45" rx="26" ry="18" fill="#6d6875"/>
+        <ellipse cx="205" cy="110" rx="18" ry="24" fill="#b5838d"/>
+        <ellipse cx="60" cy="100" rx="25" ry="20" fill="#e76f51"/>
+        <ellipse cx="130" cy="110" rx="20" ry="16" fill="#2a9d8f"/>
+        <ellipse cx="25" cy="170" rx="18" ry="22" fill="#264653"/>
+        <ellipse cx="95" cy="180" rx="28" ry="18" fill="#f4a261"/>
+        <ellipse cx="170" cy="185" rx="22" ry="20" fill="#8d99ae"/>
+      </g>
+    </g>
+
+    <g id="gridded">
+      <rect width="220" height="220" fill="url(#grid)"/>
+      <circle cx="110" cy="110" r="30" fill="none" stroke="#e07a5f" stroke-width="6"/>
+      <rect x="95" y="95" width="30" height="30" fill="#81b29a"/>
+    </g>
+
+    <g id="shapes">
+      <rect width="220" height="220" fill="#14213d"/>
+      <circle cx="70" cy="80" r="45" fill="#fca311"/>
+      <rect x="110" y="40" width="80" height="120" rx="10" fill="#2ec4b6"/>
+      <path d="M20 200 L110 120 L200 200 Z" fill="#e5e5e5"/>
+    </g>
+
+    <!-- Row 1 -->
+
+    <filter id="water" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" baseFrequency="0.025 0.05" numOctaves="3" seed="7" xvg:outputMode="height"
+        result="height"/>
+      <xvg:feRefraction in="SourceGraphic" heightMap="height" heightScale="40" thickness="4" insideIOR="1.33"
+        edgeMode="mirror" result="refracted"/>
+      <xvg:feLighting in="height" in2="refracted" surfaceScale="10" diffuseConstant="0.6" specularConstant="0.6"
+        specularExponent="40" ambient="#a0a0a0">
+        <feDistantLight azimuth="225" elevation="50"/>
+      </xvg:feLighting>
+    </filter>
+
+    <!-- A spherical cap of radius 0.4 (88 units) from the centre: h = sqrt(max(0, 0.16 - r^2)). -->
+    <filter id="lens" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feMath operator="position" xvg:outputMode="vector" result="pos"/>
+      <xvg:feMath in="pos" operator="subtract" valueB="0.5" xvg:outputMode="vector" result="d"/>
+      <xvg:feMath in="d" operator="length" result="r"/>
+      <xvg:feMath in="r" in2="r" operator="multiply" result="r2"/>
+      <xvg:feMath in="none" valueA="0.16" in2="r2" operator="subtract" result="cap"/>
+      <xvg:feMath in="cap" operator="max" valueB="0" result="inside"/>
+      <xvg:feMath in="inside" operator="sqrt" result="dome"/>
+      <xvg:feRefraction in="SourceGraphic" heightMap="dome" heightScale="220" result="refracted"/>
+      <xvg:feLighting in="dome" in2="refracted" surfaceScale="220" diffuseConstant="1" specularConstant="0.8"
+        specularExponent="60" ambient="#b0b0b0">
+        <feDistantLight azimuth="225" elevation="55"/>
+      </xvg:feLighting>
+    </filter>
+
+    <!-- Rounded vertical ridges: h = |sin(12 pi x)|. -->
+    <filter id="fluted" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feMath operator="position" xvg:outputMode="vector" result="pos"/>
+      <xvg:feMath in="pos" operator="vecX" result="u"/>
+      <xvg:feMath in="u" operator="multiply" valueB="37.699112" result="phase"/>
+      <xvg:feMath in="phase" operator="sin" result="wave"/>
+      <xvg:feMath in="wave" operator="abs" result="ridges"/>
+      <xvg:feRefraction in="SourceGraphic" heightMap="ridges" heightScale="30" thickness="20" edgeMode="clamp"/>
+    </filter>
+
+    <filter id="blocks" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:fePaving layout="stack" mode="height" elementSize="55 55" jointWidth="3" bevelWidth="10"
+        bevelProfile="circleOut" xvg:outputMode="height" result="height"/>
+      <xvg:feRefraction in="SourceGraphic" heightMap="height" heightScale="30" thickness="4" insideIOR="1.5"
+        edgeMode="clamp" result="refracted"/>
+      <xvg:feLighting in="height" in2="refracted" surfaceScale="10" diffuseConstant="0.5" specularConstant="0.5"
+        specularExponent="30" ambient="#c0c0c0">
+        <feDistantLight azimuth="225" elevation="50"/>
+      </xvg:feLighting>
+    </filter>
+
+    <!-- Row 2 -->
+
+    <!-- Concentric ripples, h = sin(60 r), with heightScale mapped from 0 to 10 across the tile. -->
+    <filter id="masked" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feMath operator="position" xvg:outputMode="vector" result="pos"/>
+      <xvg:feMath in="pos" operator="vecX" result="fade"/>
+      <xvg:feMath in="pos" operator="subtract" valueB="0.5" xvg:outputMode="vector" result="d"/>
+      <xvg:feMath in="d" operator="length" result="r"/>
+      <xvg:feMath in="r" operator="multiply" valueB="60" result="phase"/>
+      <xvg:feMath in="phase" operator="sin" result="wave"/>
+      <xvg:feRefraction in="SourceGraphic" heightMap="wave" heightScale="0" thickness="10" edgeMode="mirror">
+        <xvg:param target="heightScale" in="fade" min="0" max="10"/>
+      </xvg:feRefraction>
+    </filter>
+
+    <!-- A swell whose base thickness grows from 0 at the top to 120 at the bottom. -->
+    <filter id="thick" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feMath operator="position" xvg:outputMode="vector" result="pos"/>
+      <xvg:feMath in="pos" operator="vecY" result="depth"/>
+      <feTurbulence type="fractalNoise" baseFrequency="0.03" numOctaves="2" seed="3" xvg:outputMode="height"
+        result="swell"/>
+      <xvg:feRefraction in="SourceGraphic" heightMap="swell" heightScale="30" edgeMode="mirror">
+        <xvg:param target="thickness" in="depth" min="0" max="120"/>
+      </xvg:feRefraction>
+    </filter>
+
+    <filter id="edges" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <feFlood flood-color="#101418" result="bg"/>
+      <feOffset in="SourceGraphic" x="30" y="30" width="160" height="160" result="picture"/>
+      <feTurbulence type="fractalNoise" baseFrequency="0.02" numOctaves="2" seed="11" xvg:outputMode="height"
+        result="height"/>
+      <xvg:feRefraction in="picture" heightMap="height" heightScale="40" thickness="10" x="0" y="0" width="110"
+        height="220" result="transparent"/>
+      <xvg:feRefraction in="picture" heightMap="height" heightScale="40" thickness="10" edgeMode="mirror" x="110"
+        y="0" width="110" height="220" result="mirror"/>
+      <feMerge><feMergeNode in="bg"/><feMergeNode in="transparent"/><feMergeNode in="mirror"/></feMerge>
+    </filter>
+  </defs>
+
+  <rect width="980" height="500" fill="#101418"/>
+
+  <g transform="translate(20 20)"><use href="#pebbles" filter="url(#water)"/></g>
+  <g transform="translate(260 20)"><use href="#gridded" filter="url(#lens)"/></g>
+  <g transform="translate(500 20)"><use href="#shapes" filter="url(#fluted)"/></g>
+  <g transform="translate(740 20)"><use href="#shapes" filter="url(#blocks)"/></g>
+
+  <g transform="translate(20 260)"><use href="#gridded" filter="url(#masked)"/></g>
+  <g transform="translate(260 260)"><use href="#pebbles" filter="url(#thick)"/></g>
+  <g transform="translate(500 260)"><use href="#gridded" filter="url(#edges)"/></g>
+  <g transform="translate(850 370) rotate(20) scale(0.7) translate(-110 -110)"><use href="#gridded" filter="url(#lens)"/></g>
+</svg>

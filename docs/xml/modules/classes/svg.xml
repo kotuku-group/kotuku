@@ -293,7 +293,7 @@ instead.</li>
 </list>
 <p>The shared <code>x</code>, <code>y</code>, <code>width</code>, <code>height</code>, <code>result</code> and <code>color-interpolation-filters</code> attributes apply as they do to standard primitives.  <code>xvg:outputMode=&quot;height&quot;</code> produces a floating-point height result for enhanced lighting and other numerical inputs, and must keep its prefix.  An invalid value is reported and the field keeps its default. Some combinations can only be checked when the filter is drawn, and the element then draws nothing: <code>mode=&quot;cell&quot;</code> with more than one octave, a <code>period</code> with an <code>angle</code> that is not a multiple of 360, and a <code>period</code> with several octaves and a fractional <code>lacunarity</code>.  Other renderers do not draw the element.</p>
 <pre>&lt;filter id=&quot;paving&quot; xmlns:xvg=&quot;http://www.kotuku.dev/xmlns/svg&quot;&gt;
-  &lt;xvg:feCellular seed=&quot;11&quot; mode=&quot;f2-f1&quot; cellSize=&quot;18%&quot; xvg:outputMode=&quot;height&quot; result=&quot;height&quot;/&gt;
+  &lt;xvg:feCellular seed=&quot;11&quot; mode=&quot;f2-f1&quot; cellSize=&quot;18%&quot; outputMode=&quot;height&quot; result=&quot;height&quot;/&gt;
   &lt;xvg:feLighting in=&quot;height&quot; in2=&quot;SourceGraphic&quot; surfaceScale=&quot;12&quot; specularConstant=&quot;0.3&quot;&gt;
     &lt;feDistantLight azimuth=&quot;225&quot; elevation=&quot;40&quot;/&gt;
   &lt;/xvg:feLighting&gt;
@@ -366,7 +366,7 @@ custom colour ramp instead.</li>
   &lt;xvg:fePaving seed=&quot;7&quot; elementSize=&quot;48 24&quot; jointWidth=&quot;3&quot; bevelWidth=&quot;4&quot; elementColor=&quot;#b25a42&quot;
       jointColor=&quot;#c8c0b4&quot; hueJitter=&quot;8&quot; lightJitter=&quot;0.06&quot; result=&quot;albedo&quot;/&gt;
   &lt;xvg:fePaving seed=&quot;7&quot; mode=&quot;height&quot; elementSize=&quot;48 24&quot; jointWidth=&quot;3&quot; bevelWidth=&quot;4&quot; bevelProfile=&quot;circleOut&quot;
-      heightJitter=&quot;0.15&quot; xvg:outputMode=&quot;height&quot; result=&quot;height&quot;/&gt;
+      heightJitter=&quot;0.15&quot; outputMode=&quot;height&quot; result=&quot;height&quot;/&gt;
   &lt;xvg:feLighting in=&quot;height&quot; in2=&quot;albedo&quot; surfaceScale=&quot;10&quot; specularConstant=&quot;0.2&quot;&gt;
     &lt;feDistantLight azimuth=&quot;225&quot; elevation=&quot;45&quot;/&gt;
   &lt;/xvg:feLighting&gt;
@@ -413,7 +413,7 @@ horizontal axis.  Set <class name="ScatterFX" field="FlipX">ScatterFX.FlipX</cla
 vertical period defaults to the horizontal one.  Sets <class name="ScatterFX" field="PeriodX">ScatterFX.PeriodX</class> and <class name="ScatterFX" field="PeriodY">ScatterFX.PeriodY</class>.</li>
 <li><code>resampleMethod</code>: <code>bilinear</code> (the default), <code>neighbour</code> (or <code>neighbor</code>) or <code>auto</code>.  Sets
 <class name="ScatterFX" field="ResampleMethod">ScatterFX.ResampleMethod</class>.</li>
-<li><code>xvg:outputMode</code>: <code>image</code> (the default) or <code>height</code>, which produces a floating-point height map from the alpha of
+<li><code>outputMode</code>: <code>image</code> (the default) or <code>height</code>, which produces a floating-point height map from the alpha of
 the particles for effects such as <code>feDiffuseLighting</code>.  The <code>background</code> then supplies the base height and can name
 a height result.  The unprefixed <code>outputMode</code> is also accepted.  Sets <class name="ScatterFX" field="OutputMode">ScatterFX.OutputMode</class>.</li>
 </list>
@@ -430,8 +430,8 @@ a height result.  The unprefixed <code>outputMode</code> is also accepted.  Sets
 </pre>
 <p>The <code>xvg:feFlow</code> element traces fibres along a direction field with <class name="FlowFX">FlowFX</class>, for hair, fur, felt, wool, wood grain, brushed metal and silk.  It takes no primary input.  Its own attributes are unprefixed:</p>
 <list type="bullet">
-<li><code>mode</code>: <code>streamlines</code> (the default), which draws discrete strands, or <code>lic</code>, which smears a fine grain along
-the field at every pixel.  Sets <class name="FlowFX" field="Mode">FlowFX.Mode</class>.</li>
+<li><code>mode</code>: <code>streamlines</code> (the default), which draws discrete strands, <code>lic</code>, which smears a fine grain along
+the field at every pixel, or <code>folds</code>, which raises cloth-like folds along the <code>curl</code> field.  Sets <class name="FlowFX" field="Mode">FlowFX.Mode</class>.</li>
 <li><code>fieldMode</code>: <code>curl</code> (the default), <code>perlinAngle</code>, <code>inputVector</code> or <code>inputAngle</code>.  Sets <class name="FlowFX" field="FieldMode">FlowFX.FieldMode</class>.</li>
 <li><code>field</code>: <code>SourceGraphic</code>, <code>SourceAlpha</code>, <code>BackgroundImage</code>, <code>BackgroundAlpha</code>, <code>none</code> or the name of an earlier
 <code>result</code> that supplies the direction field for the <code>input</code> field modes.  Sets <class name="FlowFX" field="FieldFilter">FlowFX.FieldFilter</class> or
@@ -446,13 +446,13 @@ elements set <class name="FlowFX" field="Stops">FlowFX.Stops</class> instead.</l
 <li><code>easing</code>: <code>linear</code> (the default), <code>in</code>, <code>out</code>, <code>inOut</code>, <code>cubicIn</code>, <code>cubicOut</code>, <code>cubicInOut</code>, <code>circleIn</code>,
 <code>circleOut</code> or <code>circleInOut</code>, which shapes the change in width set by <code>taper</code>.  Sets <class name="FlowFX" field="Easing">FlowFX.Easing</class>.</li>
 <li><code>stacking</code>: <code>random</code> (the default) or <code>flow</code>.  Sets <class name="FlowFX" field="Stacking">FlowFX.Stacking</class>.</li>
-<li><code>xvg:outputMode</code>: <code>height</code> (the default), <code>image</code> or <code>vector</code>.  <code>vector</code> is required with <code>direction</code> content.
+<li><code>outputMode</code>: <code>height</code> (the default), <code>image</code> or <code>vector</code>.  <code>vector</code> is required with <code>direction</code> content.
 The unprefixed <code>outputMode</code> is also accepted.  Sets <class name="FlowFX" field="OutputMode">FlowFX.OutputMode</class>.</li>
 <li><code>wavelengthX</code>, <code>wavelengthY</code>, <code>originX</code>, <code>originY</code>, <code>cellWidth</code> and <code>cellHeight</code>: lengths that set the
 corresponding <class name="FlowFX">FlowFX</class> fields.  Percentages in X lengths refer to the width of the filter region and percentages in Y
 lengths to its height.</li>
-<li><code>stepLength</code> and <code>strandWidth</code> set <class name="FlowFX" field="StepLength">FlowFX.StepLength</class> and <class name="FlowFX" field="StrandWidth">FlowFX.StrandWidth</class>.  Their percentages refer to the
-normalised diagonal of the filter region.</li>
+<li><code>stepLength</code>, <code>strandWidth</code> and <code>foldLength</code> set <class name="FlowFX" field="StepLength">FlowFX.StepLength</class>, <class name="FlowFX" field="StrandWidth">FlowFX.StrandWidth</class> and <class name="FlowFX" field="FoldLength">FlowFX.FoldLength</class>.
+Their percentages refer to the normalised diagonal of the filter region.</li>
 <li><code>layers</code> sets <class name="FlowFX" field="Layers">FlowFX.Layers</class>, the number of independently seeded streamline layers.  <code>layerScale</code> sets
 <class name="FlowFX" field="LayerScale">FlowFX.LayerScale</class>, the ratio for cell and strand dimensions between successive layers.  The defaults are 1 and
 0.5 respectively.</li>
@@ -485,7 +485,7 @@ and <class name="FlowFX" field="PeriodY">FlowFX.PeriodY</class>.</li>
 pattern default.  Set the corresponding <class name="WeaveFX">WeaveFX</class> fields.</li>
 <li><code>content</code>: <code>colour</code> (or <code>color</code>, the default), <code>height</code>, <code>mask</code>, <code>id</code> or <code>direction</code>.  Sets
 <class name="WeaveFX" field="Content">WeaveFX.Content</class>.</li>
-<li><code>xvg:outputMode</code>: <code>image</code> (the default), <code>height</code> or <code>vector</code>.  <code>vector</code> is required with <code>direction</code> content.
+<li><code>outputMode</code>: <code>image</code> (the default), <code>height</code> or <code>vector</code>.  <code>vector</code> is required with <code>direction</code> content.
 The unprefixed <code>outputMode</code> is also accepted.  Sets <class name="WeaveFX" field="OutputMode">WeaveFX.OutputMode</class>.</li>
 <li><code>profile</code>: <code>cylinder</code> (the default), <code>parabola</code>, <code>cosine</code>, <code>linear</code> or <code>flat</code>.  Sets <class name="WeaveFX" field="Profile">WeaveFX.Profile</class>.</li>
 <li><code>warpSpacing</code>, <code>weftSpacing</code>, <code>originX</code> and <code>originY</code>: lengths that set the corresponding <class name="WeaveFX">WeaveFX</class> fields.
@@ -516,15 +516,15 @@ fields.</li>
       warpColor=&quot;#2b4a7a&quot; weftColor=&quot;#e8e2d4&quot; twist=&quot;1.5&quot; slub=&quot;0.2&quot; seed=&quot;3&quot;/&gt;
 &lt;/filter&gt;
 </pre>
-<p>For a fuzzy nap, repeat the weave settings with <code>content=&quot;direction&quot;</code> and <code>xvg:outputMode=&quot;vector&quot;</code>, and name the result in the <code>field</code> of an <code>xvg:feFlow</code> with <code>fieldMode=&quot;inputVector&quot;</code>.  The fibres follow each yarn of the weave:</p>
+<p>For a fuzzy nap, repeat the weave settings with <code>content=&quot;direction&quot;</code> and <code>outputMode=&quot;vector&quot;</code>, and name the result in the <code>field</code> of an <code>xvg:feFlow</code> with <code>fieldMode=&quot;inputVector&quot;</code>.  The fibres follow each yarn of the weave:</p>
 <pre>&lt;filter id=&quot;wool&quot; xmlns:xvg=&quot;http://www.kotuku.dev/xmlns/svg&quot;&gt;
   &lt;xvg:feWeave pattern=&quot;twill&quot; warpSpacing=&quot;6&quot; weftSpacing=&quot;6&quot; warpColor=&quot;#6e2a2a&quot; weftColor=&quot;#4e1c1c&quot;
       result=&quot;cloth&quot;/&gt;
-  &lt;xvg:feWeave pattern=&quot;twill&quot; warpSpacing=&quot;6&quot; weftSpacing=&quot;6&quot; content=&quot;direction&quot; xvg:outputMode=&quot;vector&quot;
+  &lt;xvg:feWeave pattern=&quot;twill&quot; warpSpacing=&quot;6&quot; weftSpacing=&quot;6&quot; content=&quot;direction&quot; outputMode=&quot;vector&quot;
       result=&quot;yarns&quot;/&gt;
   &lt;xvg:feFlow fieldMode=&quot;inputVector&quot; field=&quot;yarns&quot; fieldStrength=&quot;1&quot; cellWidth=&quot;2.5&quot; cellHeight=&quot;2.5&quot;
       steps=&quot;10&quot; stepLength=&quot;0.8&quot; strandWidth=&quot;0.35&quot; taper=&quot;0.8&quot; bidirectional=&quot;true&quot; combineMode=&quot;over&quot;
-      content=&quot;colour&quot; xvg:outputMode=&quot;image&quot; result=&quot;fibres&quot;&gt;
+      content=&quot;colour&quot; outputMode=&quot;image&quot; result=&quot;fibres&quot;&gt;
     &lt;stop offset=&quot;0&quot; stop-color=&quot;#b8605a&quot;/&gt;&lt;stop offset=&quot;1&quot; stop-color=&quot;#f0b8a8&quot;/&gt;
   &lt;/xvg:feFlow&gt;
   &lt;feComponentTransfer in=&quot;fibres&quot; result=&quot;fuzz&quot;&gt;
@@ -578,7 +578,7 @@ to stop-based ramps; ignored for <code>colormap</code> and <code>gradient</code>
   &lt;/linearGradient&gt;
   &lt;filter id=&quot;terrain&quot;&gt;
     &lt;xvg:feFractalNoise type=&quot;fractalNoise&quot; baseFrequency=&quot;0.015&quot; numOctaves=&quot;5&quot; normalise=&quot;true&quot;
-        xvg:outputMode=&quot;height&quot; result=&quot;height&quot;/&gt;
+        outputMode=&quot;height&quot; result=&quot;height&quot;/&gt;
     &lt;xvg:feGradientMap in=&quot;height&quot; href=&quot;#terrain_ramp&quot; result=&quot;albedo&quot;/&gt;
     &lt;xvg:feLighting in=&quot;height&quot; in2=&quot;albedo&quot; surfaceScale=&quot;14&quot; specularConstant=&quot;0.2&quot;&gt;
       &lt;feDistantLight azimuth=&quot;225&quot; elevation=&quot;38&quot;/&gt;
@@ -616,7 +616,7 @@ the filter instead.  Sets <class name="MathFX" field="DomainPolicy">MathFX.Domai
 <p>The first filter below shapes a cellular distance field into concentric rings.  The second packs two noise fields into a vector field that drives a displacement.</p>
 <pre>&lt;defs xmlns:xvg=&quot;http://www.kotuku.dev/xmlns/svg&quot;&gt;
   &lt;filter id=&quot;rings&quot;&gt;
-    &lt;xvg:feCellular seed=&quot;3&quot; cellSize=&quot;22%&quot; mode=&quot;f1&quot; xvg:outputMode=&quot;height&quot; result=&quot;dist&quot;/&gt;
+    &lt;xvg:feCellular seed=&quot;3&quot; cellSize=&quot;22%&quot; mode=&quot;f1&quot; outputMode=&quot;height&quot; result=&quot;dist&quot;/&gt;
     &lt;xvg:feMath in=&quot;dist&quot; operator=&quot;multiply&quot; valueB=&quot;18.85&quot; result=&quot;phase&quot;/&gt;
     &lt;xvg:feMath in=&quot;phase&quot; operator=&quot;sin&quot; result=&quot;wave&quot;/&gt;
     &lt;xvg:feMath in=&quot;wave&quot; operator=&quot;multiply&quot; valueB=&quot;0.5&quot; result=&quot;half&quot;/&gt;
@@ -662,8 +662,8 @@ subregion.  The <code>feConvolveMatrix</code> keywords <code>none</code>, <code>
     &lt;xvg:feLookup in=&quot;SourceGraphic&quot; scaleX=&quot;-1&quot; offsetX=&quot;1&quot;/&gt;
   &lt;/filter&gt;
   &lt;filter id=&quot;polar&quot;&gt;
-    &lt;xvg:feMath operator=&quot;position&quot; xvg:outputMode=&quot;vector&quot; result=&quot;pos&quot;/&gt;
-    &lt;xvg:feMath in=&quot;pos&quot; operator=&quot;subtract&quot; valueB=&quot;0.5&quot; xvg:outputMode=&quot;vector&quot; result=&quot;d&quot;/&gt;
+    &lt;xvg:feMath operator=&quot;position&quot; outputMode=&quot;vector&quot; result=&quot;pos&quot;/&gt;
+    &lt;xvg:feMath in=&quot;pos&quot; operator=&quot;subtract&quot; valueB=&quot;0.5&quot; outputMode=&quot;vector&quot; result=&quot;d&quot;/&gt;
     &lt;xvg:feMath in=&quot;d&quot; operator=&quot;vecX&quot; result=&quot;dx&quot;/&gt;
     &lt;xvg:feMath in=&quot;d&quot; operator=&quot;vecY&quot; result=&quot;dy&quot;/&gt;
     &lt;xvg:feMath in=&quot;dy&quot; in2=&quot;dx&quot; operator=&quot;atan2&quot; result=&quot;angle&quot;/&gt;
@@ -672,12 +672,74 @@ subregion.  The <code>feConvolveMatrix</code> keywords <code>none</code>, <code>
   &lt;/filter&gt;
   &lt;filter id=&quot;cells&quot;&gt;
     &lt;feImage href=&quot;tile.png&quot; width=&quot;20%&quot; height=&quot;20%&quot; result=&quot;tile&quot;/&gt;
-    &lt;xvg:feCellular seed=&quot;5&quot; cellSize=&quot;25%&quot; mode=&quot;f1&quot; xvg:outputMode=&quot;height&quot; result=&quot;dist&quot;/&gt;
+    &lt;xvg:feCellular seed=&quot;5&quot; cellSize=&quot;25%&quot; mode=&quot;f1&quot; outputMode=&quot;height&quot; result=&quot;dist&quot;/&gt;
     &lt;xvg:feLookup in=&quot;tile&quot; xMap=&quot;dist&quot; yMap=&quot;dist&quot; scaleX=&quot;6&quot; scaleY=&quot;3&quot; edgeMode=&quot;repeat&quot;/&gt;
   &lt;/filter&gt;
   &lt;filter id=&quot;stmap&quot;&gt;
     &lt;feImage href=&quot;lens_stmap.png&quot; result=&quot;st&quot;/&gt;
     &lt;xvg:feLookup in=&quot;SourceGraphic&quot; coordinates=&quot;st&quot; edgeMode=&quot;clamp&quot;/&gt;
+  &lt;/filter&gt;
+&lt;/defs&gt;
+</pre>
+<p>The <code>xvg:feRefraction</code> element refracts its input through a transparent surface defined by a height field, with <class name="RefractionFX">RefractionFX</class>.  The slope of the surface bends each viewing ray by Snell's law, so a raised dome magnifies like a convex lens and ripples distort like the surface of water.  Its attributes are unprefixed:</p>
+<list type="bullet">
+<li><code>in</code>: the colour image beneath the surface, as for standard primitives.  Sets <class name="FilterEffect" field="Input">FilterEffect.Input</class>.</li>
+<li><code>heightMap</code>: the source of the height field, as an earlier <code>result</code> name or one of <code>SourceGraphic</code>,
+<code>SourceAlpha</code>, <code>BackgroundImage</code> and <code>BackgroundAlpha</code>.  A height map is required; the filter is not drawn without
+one.  Floating-point heights, such as those from <code>xvg:outputMode=&quot;height&quot;</code>, are read directly.  Sets
+<class name="RefractionFX" field="HeightMap">RefractionFX.HeightMap</class> or <class name="RefractionFX" field="HeightMapType">RefractionFX.HeightMapType</class>.</li>
+<li><code>heightChannel</code>: the channel read from a colour height map: <code>R</code>, <code>G</code>, <code>B</code>, <code>A</code> or <code>luminance</code> (the default).
+Sets <class name="RefractionFX" field="HeightChannel">RefractionFX.HeightChannel</class>.</li>
+<li><code>heightScale</code>: the physical height of a height value of 1, as a non-negative length.  A percentage refers to
+the normalised diagonal of the filter region.  The default is <code>10%</code>.  Sets <class name="RefractionFX" field="HeightScale">RefractionFX.HeightScale</class>.</li>
+<li><code>thickness</code>: a non-negative base thickness beneath the surface, measured as for <code>heightScale</code>.  The default is
+<code>0</code>.  Sets <class name="RefractionFX" field="Thickness">RefractionFX.Thickness</class>.</li>
+<li><code>outsideIOR</code> and <code>insideIOR</code>: positive refractive indices of the surrounding medium and of the surface layer.
+The defaults are <code>1</code> (air) and <code>1.5</code> (glass).  Equal indices reproduce the input unchanged.  The filter is not drawn
+if <code>insideIOR</code> is less than <code>outsideIOR</code>.  Sets <class name="RefractionFX" field="OutsideIOR">RefractionFX.OutsideIOR</class> and <class name="RefractionFX" field="InsideIOR">RefractionFX.InsideIOR</class>.</li>
+<li><code>kernelUnitLength</code>: one or two positive lengths giving the horizontal and vertical spacing of the height samples
+that measure the slope.  The vertical spacing defaults to the horizontal one.  A percentage refers to the width or
+height of the filter region.  <code>unitX</code> and <code>unitY</code> set one axis each.  Without these, neighbouring device pixels are
+sampled.  Sets <class name="RefractionFX" field="UnitX">RefractionFX.UnitX</class> and <class name="RefractionFX" field="UnitY">RefractionFX.UnitY</class>.</li>
+<li><code>edgeMode</code> and <code>heightEdgeMode</code>: <code>transparent</code>, <code>clamp</code>, <code>repeat</code> or <code>mirror</code>, for rays that leave the input's
+subregion and for height samples beyond the height map's subregion respectively.  The defaults are <code>transparent</code>
+and <code>clamp</code>.  The <code>feConvolveMatrix</code> keywords <code>none</code>, <code>duplicate</code> and <code>wrap</code> are accepted as aliases.  Sets
+<class name="RefractionFX" field="EdgeMode">RefractionFX.EdgeMode</class> and <class name="RefractionFX" field="HeightEdgeMode">RefractionFX.HeightEdgeMode</class>.</li>
+<li><code>image-rendering</code>: <code>optimizeSpeed</code> selects nearest-neighbour sampling of the input; the default is bilinear.  The
+numeric <code>xvg:resampleMethod</code> attribute is also accepted, as written by <class name="VectorFilter" field="EffectXML">VectorFilter.EffectXML</class>.  Sets
+<class name="RefractionFX" field="ResampleMethod">RefractionFX.ResampleMethod</class>.</li>
+</list>
+<p><code>heightScale</code> and <code>thickness</code> accept parameter maps through <code>xvg:param</code> children, which vary the strength of the refraction across the surface without adding slope at the edges of the map.  The shared <code>x</code>, <code>y</code>, <code>width</code>, <code>height</code>, <code>result</code> and <code>color-interpolation-filters</code> attributes apply as they do to standard primitives.  Invalid attribute values log a warning and retain their defaults.  Other renderers do not draw the element.</p>
+<p>The first filter below refracts its source through rippled water and lights the ripples from the same height field, using the refracted image as the surface colour of <code>xvg:feLighting</code>.  The second builds a spherical cap with <code>xvg:feMath</code> and magnifies the source through it.  The third fades fluted glass in from left to right by mapping <code>heightScale</code> from the horizontal position.</p>
+<pre>&lt;defs xmlns:xvg=&quot;http://www.kotuku.dev/xmlns/svg&quot;&gt;
+  &lt;filter id=&quot;water&quot;&gt;
+    &lt;feTurbulence type=&quot;fractalNoise&quot; baseFrequency=&quot;0.025 0.05&quot; numOctaves=&quot;3&quot; xvg:outputMode=&quot;height&quot;
+      result=&quot;height&quot;/&gt;
+    &lt;xvg:feRefraction in=&quot;SourceGraphic&quot; heightMap=&quot;height&quot; heightScale=&quot;40&quot; thickness=&quot;4&quot; insideIOR=&quot;1.33&quot;
+      edgeMode=&quot;mirror&quot; result=&quot;refracted&quot;/&gt;
+    &lt;xvg:feLighting in=&quot;height&quot; in2=&quot;refracted&quot; surfaceScale=&quot;10&quot; specularConstant=&quot;0.6&quot; specularExponent=&quot;40&quot;&gt;
+      &lt;feDistantLight azimuth=&quot;225&quot; elevation=&quot;50&quot;/&gt;
+    &lt;/xvg:feLighting&gt;
+  &lt;/filter&gt;
+  &lt;filter id=&quot;lens&quot; filterUnits=&quot;userSpaceOnUse&quot; x=&quot;0&quot; y=&quot;0&quot; width=&quot;220&quot; height=&quot;220&quot;&gt;
+    &lt;xvg:feMath operator=&quot;position&quot; xvg:outputMode=&quot;vector&quot; result=&quot;pos&quot;/&gt;
+    &lt;xvg:feMath in=&quot;pos&quot; operator=&quot;subtract&quot; valueB=&quot;0.5&quot; xvg:outputMode=&quot;vector&quot; result=&quot;d&quot;/&gt;
+    &lt;xvg:feMath in=&quot;d&quot; operator=&quot;length&quot; result=&quot;r&quot;/&gt;
+    &lt;xvg:feMath in=&quot;r&quot; in2=&quot;r&quot; operator=&quot;multiply&quot; result=&quot;r2&quot;/&gt;
+    &lt;xvg:feMath in=&quot;none&quot; valueA=&quot;0.16&quot; in2=&quot;r2&quot; operator=&quot;subtract&quot; result=&quot;cap&quot;/&gt;
+    &lt;xvg:feMath in=&quot;cap&quot; operator=&quot;max&quot; valueB=&quot;0&quot; result=&quot;inside&quot;/&gt;
+    &lt;xvg:feMath in=&quot;inside&quot; operator=&quot;sqrt&quot; result=&quot;dome&quot;/&gt;
+    &lt;xvg:feRefraction in=&quot;SourceGraphic&quot; heightMap=&quot;dome&quot; heightScale=&quot;220&quot;/&gt;
+  &lt;/filter&gt;
+  &lt;filter id=&quot;fluted&quot;&gt;
+    &lt;xvg:feMath operator=&quot;position&quot; xvg:outputMode=&quot;vector&quot; result=&quot;pos&quot;/&gt;
+    &lt;xvg:feMath in=&quot;pos&quot; operator=&quot;vecX&quot; result=&quot;u&quot;/&gt;
+    &lt;xvg:feMath in=&quot;u&quot; operator=&quot;multiply&quot; valueB=&quot;37.699112&quot; result=&quot;phase&quot;/&gt;
+    &lt;xvg:feMath in=&quot;phase&quot; operator=&quot;sin&quot; result=&quot;wave&quot;/&gt;
+    &lt;xvg:feMath in=&quot;wave&quot; operator=&quot;abs&quot; result=&quot;ridges&quot;/&gt;
+    &lt;xvg:feRefraction in=&quot;SourceGraphic&quot; heightMap=&quot;ridges&quot; heightScale=&quot;0&quot; thickness=&quot;20&quot; edgeMode=&quot;clamp&quot;&gt;
+      &lt;xvg:param target=&quot;heightScale&quot; in=&quot;u&quot; min=&quot;0&quot; max=&quot;30&quot;/&gt;
+    &lt;/xvg:feRefraction&gt;
   &lt;/filter&gt;
 &lt;/defs&gt;
 </pre>
