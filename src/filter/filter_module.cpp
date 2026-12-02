@@ -29,6 +29,7 @@ OBJECTPTR clTileFX = nullptr, clTurbulenceFX = nullptr, clRemapFX = nullptr, clL
 OBJECTPTR clDisplacementFX = nullptr, clWaveFunctionFX = nullptr, clCellularFX = nullptr, clPavingFX = nullptr;
 OBJECTPTR clGradientMapFX = nullptr, clMathFX = nullptr, clLookupFX = nullptr, clScatterFX = nullptr;
 OBJECTPTR clFlowFX = nullptr, clWeaveFX = nullptr;
+OBJECTPTR clRefractionFX = nullptr;
 
 static OBJECTPTR modDisplay = nullptr;
 static OBJECTPTR glModVector = nullptr;
@@ -66,6 +67,7 @@ static ERR MODInit(OBJECTPTR argModule, struct CoreBase *argCoreBase)
    if ((error = init_gradientmapfx()) != ERR::Okay) return error;
    if ((error = init_mathfx()) != ERR::Okay) return error;
    if ((error = init_lookupfx()) != ERR::Okay) return error;
+   if ((error = init_refractionfx()) != ERR::Okay) return error;
    if ((error = init_scatterfx()) != ERR::Okay) return error;
    if ((error = init_flowfx()) != ERR::Okay) return error;
    if ((error = init_weavefx()) != ERR::Okay) return error;
@@ -99,6 +101,7 @@ static ERR MODExpunge(void)
    if (clGradientMapFX)    { FreeResource(clGradientMapFX);    clGradientMapFX = nullptr; }
    if (clMathFX)           { FreeResource(clMathFX);           clMathFX = nullptr; }
    if (clLookupFX)         { FreeResource(clLookupFX);         clLookupFX = nullptr; }
+   if (clRefractionFX)     { FreeResource(clRefractionFX);     clRefractionFX = nullptr; }
    if (clScatterFX)        { FreeResource(clScatterFX);        clScatterFX = nullptr; }
    if (clFlowFX)           { FreeResource(clFlowFX);           clFlowFX = nullptr; }
    if (clWeaveFX)          { FreeResource(clWeaveFX);          clWeaveFX = nullptr; }

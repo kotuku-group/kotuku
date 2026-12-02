@@ -5439,3 +5439,174 @@ end
       assert(diff is 0, f'{case.attrs}: one tiled period must match the unbounded weave (max difference {diff})')
    end
 end
+
+----------------------------------------------------------------------------------------------------------------------
+-- xvg:feRefraction, declared global because of the 200-local limit.  The content is red on the left half and lime on
+-- the right.  RAMP_HEIGHT is a float height that rises from 0 to 1 across the 64 pixel filter region.
+
+global REFRACTION_CONTENT = '<g filter="url(#f)"><rect width="32" height="64" fill="red"/>' ..
+   '<rect x="32" width="32" height="64" fill="lime"/></g>'
+
+global RAMP_HEIGHT = '<xvg:feMath operator="position" xvg:outputMode="vector" result="pos"/>' ..
+   '<xvg:feMath in="pos" operator="vecX" result="ramp"/>'
+
+global function refractionDocument(Effects:str, Attribs:str):obj
+   return document(Effects, REFRACTION_CONTENT, 64, f'{KOTUKU_NS} {Attribs ?? ""}', 'filterUnits="userSpaceOnUse"')
+end
+
+global function refractionFX(SVG:obj!):obj
+   local _, filter = check SVG.scene.mtFindDef('f')
+   local ids = filter.children('RefractionFX')
+   if (not ids) or (#ids is 0) then return nil end
+   return obj.find(ids[0])
+end
+
+global function refractionPixel(SVG:obj!, X:num, Y:num):str
+   local bmp <close> = draw(SVG, 64)
+   local p = mGfx.ReadRGBPixel(bmp, X, Y)
+   return f'{p.red},{p.green},{p.blue},{p.alpha}'
+end
+
+-- Renders Effects, reloads its EffectXML and a saved copy of the document, and checks that both render identically
+-- and that the reload exports the same XML.
+
+global function refractionRoundTrip(Effects:str, Label:str):str
+   local svg <close> = refractionDocument(Effects)
+   local original <close> = draw(svg, 64)
+   local xml = effectXML(svg)
+   local loaded <close> = refractionDocument(xml)
+   local diff = imageDifference(original, draw(loaded, 64))
+   assert(diff is 0, f'{Label}: EffectXML must re-parse to an identical render (max difference {diff}): {xml}')
+   assert(effectXML(loaded) is xml, f'{Label}: the reloaded filter must export the same XML: {effectXML(loaded)}')
+
+   local saved <close> = obj.new('svg', { statement=saveFilterDocument(svg) })
+   diff = imageDifference(original, draw(saved, 64))
+   assert(diff is 0, f'{Label}: the saved document must render identically (max difference {diff})')
+   return xml
+end
+
+@Test global function RefractionParsesAttributesAndAliases()
+   local svg <close> = refractionDocument(RAMP_HEIGHT .. '<xvg:feRefraction in="SourceGraphic" heightMap="ramp" ' ..
+      'heightChannel="alpha" heightEdgeMode="wrap" edgeMode="duplicate" heightScale="12" thickness="5%" ' ..
+      'outsideIOR="1.33" insideIOR="2.42" kernelUnitLength="2 3" image-rendering="optimizeSpeed" ' ..
+      'x="2" y="3" width="40" height="50"/>')
+   local fx = refractionFX(svg)
+   assert(fx, 'xvg:feRefraction must create a RefractionFX')
+   assert((fx.heightMapType is VSF_REFERENCE) and fx.heightMap, 'heightMap must bind the earlier result')
+   assert(fx.heightChannel is MCH_ALPHA, 'heightChannel="alpha"')
+   assert(fx.heightEdgeMode is FEM_REPEAT, 'wrap is an alias of repeat')
+   assert(fx.edgeMode is FEM_CLAMP, 'duplicate is an alias of clamp')
+   assert((fx.heightScale is 12) and (fx.thickness is 0.05), f'Lengths: {fx.heightScale}, {fx.thickness}')
+   assert((fx.outsideIOR is 1.33) and (fx.insideIOR is 2.42), 'Refractive indices')
+   assert((fx.unitX is 2) and (fx.unitY is 3), 'kernelUnitLength with two values')
+   assert(fx.resampleMethod is VSM_NEIGHBOUR, 'image-rendering="optimizeSpeed" selects NEIGHBOUR')
+
+   local sources = { SourceGraphic=VSF_GRAPHIC, SourceAlpha=VSF_ALPHA, BackgroundImage=VSF_BKGD,
+      BackgroundAlpha=VSF_BKGD_ALPHA, none=VSF_NONE }
+   for name, source in pairs(sources) do
+      local doc <close> = refractionDocument(f'<xvg:feRefraction heightMap="{name}"/>')
+      assert(refractionFX(doc).heightMapType is source, f'heightMap="{name}"')
+   end
+
+   local single <close> = refractionDocument('<xvg:feRefraction kernelUnitLength="4" unitY="10%" ' ..
+      'xvg:resampleMethod="0"/>')
+   fx = refractionFX(single)
+   assert((fx.unitX is 4) and (fx.unitY is 0.1), 'A single kernelUnitLength sets both axes before unitY overrides one')
+   assert(fx.resampleMethod is VSM_AUTO, 'xvg:resampleMethod')
+
+   -- Only canonical names are exported, and one defined axis is written as unitX or unitY.
+   local xml = effectXML(single)
+   assert(xml.find('kernelUnitLength="4 10%"', 0, true), f'Two spacings export as kernelUnitLength: {xml}')
+   local axis <close> = refractionDocument('<xvg:feRefraction heightMap="SourceAlpha" unitX="3%" ' ..
+      'heightEdgeMode="none" edgeMode="wrap"/>')
+   xml = effectXML(axis)
+   assert(xml.find('unitX="3%"', 0, true) and (not xml.find('kernelUnitLength', 0, true)) and
+      xml.find('heightEdgeMode="transparent"', 0, true) and xml.find('edgeMode="repeat"', 0, true),
+      f'One spacing and the edge aliases must export canonically: {xml}')
+end
+
+-- A height that rises to the right tilts the surface so that rays sample further right, by the Snell's law
+-- displacement d q Nz / (eta + q Nz) * g.  With heightScale 64 the slope g is 1 and the depth d is the pixel's X
+-- position, so the pixel at X = 26 samples about 8 pixels to its right and crosses into the lime half, while the
+-- pixel at X = 10 moves about 3 pixels and stays red.
+
+@Test global function RefractionRampRendersAndRoundTrips()
+   local effects = RAMP_HEIGHT .. '<xvg:feRefraction in="SourceGraphic" heightMap="ramp" heightScale="64"/>'
+   local svg <close> = refractionDocument(effects)
+   assert(refractionPixel(svg, 26, 30) is '0,255,0,255', 'The refracted ray must cross into the lime half')
+   assert(refractionPixel(svg, 10, 30) is '255,0,0,255', 'A shallow ray must stay in the red half')
+   assert(refractionPixel(svg, 36, 30) is '0,255,0,255', 'The lime half must stay lime')
+
+   local identity <close> = refractionDocument(RAMP_HEIGHT ..
+      '<xvg:feRefraction in="SourceGraphic" heightMap="ramp" heightScale="64" outsideIOR="1.5"/>')
+   assert(refractionPixel(identity, 26, 30) is '255,0,0,255', 'Equal indices must reproduce the input')
+
+   local xml = refractionRoundTrip(effects, 'Ramp')
+   assert(xml.find('heightMap="effect1"', 0, true), f'heightMap must reference the ramp result: {xml}')
+
+   refractionRoundTrip(RAMP_HEIGHT .. '<xvg:feRefraction in="SourceGraphic" heightMap="ramp" heightScale="40" ' ..
+      'thickness="8" outsideIOR="1.1" insideIOR="1.9" kernelUnitLength="2" edgeMode="mirror" ' ..
+      'heightEdgeMode="mirror" image-rendering="optimizeSpeed" x="4" y="4" width="56" height="56"/>', 'Attributes')
+end
+
+@Test global function RefractionRespectsPrimitiveColourSpace()
+   local function sample(ColourSpace:str):<num, num, num>
+      local svg <close> = document(RAMP_HEIGHT ..
+         f'<xvg:feRefraction in="SourceGraphic" heightMap="ramp" heightScale="64" ' ..
+         f'color-interpolation-filters="{ColourSpace}"/>', REFRACTION_CONTENT, 64, KOTUKU_NS,
+         'filterUnits="userSpaceOnUse"')
+      local bmp <close> = draw(svg, 64)
+      local p = mGfx.ReadRGBPixel(bmp, 24, 30)
+      return p.red, p.green, p.alpha
+   end
+
+   local srgb_red, srgb_green, srgb_alpha = sample('sRGB')
+   local linear_red, linear_green, linear_alpha = sample('linearRGB')
+   assert((srgb_alpha is 255) and (linear_alpha is 255), 'Both samples must be opaque')
+   assert((srgb_red > 0) and (srgb_green > 0), 'Bilinear sampling must straddle the red and lime pixels')
+   assert((linear_red > srgb_red) and (linear_green > srgb_green),
+      'The linearRGB override must interpolate both channels in linear light')
+end
+
+-- Parameter maps are parsed from xvg:param children and survive EffectXML.  A height scale mapped to zero on the left
+-- half and 64 on the right leaves the left half undistorted.
+
+@Test global function RefractionParameterMapsRoundTrip()
+   local effects = RAMP_HEIGHT ..
+      '<feFlood flood-color="#000000" x="0" y="0" width="32" height="64" result="left"/>' ..
+      '<feFlood flood-color="#ffffff" x="32" y="0" width="32" height="64" result="right"/>' ..
+      '<feMerge result="mask"><feMergeNode in="left"/><feMergeNode in="right"/></feMerge>' ..
+      '<xvg:feRefraction in="SourceGraphic" heightMap="ramp" heightScale="0">' ..
+      '<xvg:param target="heightScale" in="mask" min="0" max="64"/>' ..
+      '<xvg:param target="thickness" in="mask" min="0" max="1%"/>' ..
+      '</xvg:feRefraction>'
+   local svg <close> = refractionDocument(effects)
+   local _, binding = check refractionFX(svg).acGetKey('heightScale')
+   assert(binding, 'The heightScale parameter map must be bound')
+   assert(refractionPixel(svg, 26, 30) is '255,0,0,255', 'A zero mapped height scale must leave the input unchanged')
+
+   local xml = refractionRoundTrip(effects, 'Parameter maps')
+   assert(xml.find('<xvg:param target="heightScale"', 0, true) and xml.find('<xvg:param target="thickness"', 0, true),
+      f'EffectXML must emit both parameter maps: {xml}')
+end
+
+@Test global function RefractionInvalidAttributesKeepDefaults()
+   local svg <close> = refractionDocument('<xvg:feRefraction in="SourceGraphic" heightMap="missing" ' ..
+      'heightChannel="purple" heightEdgeMode="wobble" edgeMode="sideways" heightScale="-1" thickness="abc" ' ..
+      'outsideIOR="0" insideIOR="inf" kernelUnitLength="0 2" unitX="-3" unitY="nan" image-rendering="crisp" ' ..
+      'xvg:resampleMethod="7"/>')
+   local xml = effectXML(svg)
+   assert(xml is '<xvg:feRefraction in="SourceGraphic"/>', f'Invalid attributes must keep the defaults: {xml}')
+   assert(refractionFX(svg).heightMapType is VSF_NONE, 'An unknown heightMap must leave the height source unbound')
+end
+
+@Test global function RefractionRequiresKotukuNamespace()
+   local default_ns <close> = refractionDocument(RAMP_HEIGHT .. '<feRefraction ' ..
+      'xmlns="http://www.kotuku.dev/xmlns/svg" in="SourceGraphic" heightMap="ramp" heightScale="64"/>')
+   assert(refractionFX(default_ns), 'feRefraction in the Kotuku default namespace must be recognised')
+   assert(refractionPixel(default_ns, 26, 30) is '0,255,0,255', 'The default-namespace refraction must draw')
+
+   local plain <close> = obj.new('svg', { statement='<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64">' ..
+      '<filter id="f"><feRefraction heightMap="SourceAlpha"/></filter></svg>' })
+   assert(refractionFX(plain) is nil, 'feRefraction without the Kotuku namespace must be ignored')
+end

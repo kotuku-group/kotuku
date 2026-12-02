@@ -1,0 +1,427 @@
+   include 'display', 'filter', 'vector'
+   module display as mGfx
+   module vector as mVec
+
+SIZE <const> = 32
+
+function makeScene(Transform:str, Size:num, Page:num, ExtraWidth:num):<obj, obj>
+   local size = Size ?? SIZE
+   local page = Page ?? size
+   local scene = obj.new('VectorScene', { pageWidth=page, pageHeight=page, compliance=VSC_NONE })
+   local root = scene.new('VectorViewport', { width=page, height=page, colourSpace=VCS_SRGB })
+   local filter = scene.new('VectorFilter', { units=VUNIT_USERSPACE, primitiveUnits=VUNIT_USERSPACE,
+      x=0, y=0, width=size, height=size, colourSpace=VCS_SRGB })
+   check scene.mtAddDef('refract', filter)
+   local group = root.new('VectorGroup', { filter='url(#refract)' })
+   if Transform then
+      local _, matrix = check group.mtNewMatrix(false)
+      check mVec.ParseTransform(matrix, Transform)
+   end
+
+   group.new('VectorRectangle', { width=size / 2, height=size, fill='red', fillOpacity=0.2 })
+   group.new('VectorRectangle', { x=size / 2, width=size / 2 + (ExtraWidth ?? 0), height=size, fill='green' })
+   return scene, filter
+end
+
+function drawScene(Scene:obj, Clip:table):obj
+   local bitmap = obj.new('Bitmap', { width=Scene.pageWidth, height=Scene.pageHeight, bitsPerPixel=32,
+      flags=BMF_ALPHA_CHANNEL, bkgd='0,0,0,0', blendMode=BLM_NONE })
+   check bitmap.acClear()
+   if Clip then check bitmap.mtSetClipRegion(Clip.left, Clip.top, Clip.right, Clip.bottom) end
+   Scene.bitmap = bitmap
+   check Scene.acDraw()
+   Scene.bitmap = nil
+   return bitmap
+end
+
+function positionImage(Filter:obj):obj
+   return Filter.new('MathFX', { operator=MTH_POSITION, outputMode=FOM_IMAGE, alphaMode=MAM_OPAQUE })
+end
+
+function scalarRamp(Filter:obj):obj
+   local position = Filter.new('MathFX', { operator=MTH_POSITION, outputMode=FOM_VECTOR })
+   return Filter.new('MathFX', { input=position, operator=MTH_VEC_X })
+end
+
+function pixel(Bitmap:obj, X:num, Y:num):num
+   local p = mGfx.ReadRGBPixel(Bitmap, X, Y)
+   return (p.alpha << 24) | (p.red << 16) | (p.green << 8) | p.blue
+end
+
+function red(Bitmap:obj, X:num, Y:num):num
+   return mGfx.ReadRGBPixel(Bitmap, X, Y).red
+end
+
+function assertEqualRegion(A:obj, B:obj, Left:num, Top:num, Right:num, Bottom:num)
+   for y in {Top to Bottom} do
+      for x in {Left to Right} do
+         assert(pixel(A, x, y) is pixel(B, x, y), f'Renders differ at ({x}, {y})')
+      end
+   end
+end
+
+function expectError(Assign:func, Expected:num, Label:str)
+   local actual = ERR_Okay
+   try
+      Assign()
+   except e
+      actual = e.code
+   end
+   assert(actual is Expected, f'{Label} returned {actual}, expected {Expected}')
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Test function DefaultsValidationAndBindingLifetime()
+   local scene <close>, filter = makeScene()
+   local height = scalarRamp(filter)
+   local vector = filter.new('MathFX', { operator=MTH_POSITION, outputMode=FOM_VECTOR })
+   local fx = filter.new('RefractionFX', { sourceType=VSF_GRAPHIC })
+   assert((fx.heightMap is nil) and (fx.heightMapType is VSF_NONE), 'Height source must default to NONE')
+   assert((fx.heightScale is 0.1) and (fx.thickness is 0), 'Default HeightScale and Thickness are 10% and 0')
+   assert((fx.outsideIOR is 1) and (fx.insideIOR is 1.5), 'Default indices are 1 and 1.5')
+   assert((fx.unitX != fx.unitX) and (fx.unitY != fx.unitY), 'Undefined sampling lengths must be NaN')
+   assert((fx.heightChannel is MCH_LUMINANCE) and (fx.heightEdgeMode is FEM_CLAMP), 'Default height sampling')
+   assert((fx.edgeMode is FEM_TRANSPARENT) and (fx.resampleMethod is VSM_BILINEAR), 'Default colour sampling')
+   assert(fx.xmlDef is 'xvg:feRefraction', f'Unexpected default XMLDef {fx.xmlDef}')
+
+   assert(fx.set('heightScale', -1) is ERR_OutOfRange, 'Negative HeightScale')
+   assert(fx.set('thickness', 1 / 0) is ERR_InvalidValue, 'Infinite Thickness')
+   assert(fx.set('outsideIOR', 0) is ERR_OutOfRange, 'Zero OutsideIOR')
+   assert(fx.set('insideIOR', 0 / 0) is ERR_InvalidValue, 'NaN InsideIOR')
+   assert(fx.set('unitX', 1 / 0) is ERR_OutOfRange, 'Infinite UnitX')
+   assert(fx.set('unitY', 0) is ERR_OutOfRange, 'Zero UnitY')
+   assert(fx.set('heightChannel', 5) is ERR_OutOfRange, 'Unknown channel')
+   assert(fx.set('heightEdgeMode', 4) is ERR_OutOfRange, 'Unknown height edge mode')
+   assert(fx.set('edgeMode', -1) is ERR_OutOfRange, 'Unknown input edge mode')
+   assert(fx.set('resampleMethod', VSM_BICUBIC) is ERR_NoSupport, 'Unsupported interpolation')
+   assert(fx.set('heightMapType', VSF_PREVIOUS) is ERR_NoSupport, 'PREVIOUS cannot be used for HeightMap')
+
+   fx.unitX = '25%'
+   assert(fx.xmlDef.find('unitX="25%"', 0, true), f'Incorrect percentage in {fx.xmlDef}')
+   fx.unitX = 0 / 0
+   assert(fx.unitX != fx.unitX, 'NaN must restore default spacing')
+
+   local other <close>, foreign = makeScene()
+   local foreign_height = scalarRamp(foreign)
+   expectError(function() fx.heightMap = foreign_height end, ERR_InvalidValue, 'Producer in another filter')
+   expectError(function() fx.heightMap = fx end, ERR_Recursion, 'Self-reference')
+   expectError(function() fx.heightMap = vector end, ERR_NoSupport, 'Vector height map')
+   fx.heightMap = height
+   assert((fx.heightMapType is VSF_REFERENCE) and (fx.heightMap.id is height.id), 'Bind a scalar height map')
+   fx.heightMap = nil
+   assert((fx.heightMapType is VSF_NONE) and (fx.heightMap is nil), 'Clear a referenced height map')
+   fx.heightMap = height
+   height.free()
+   assert(fx.heightMap is nil, 'Freeing the producer must clear the reference')
+   fx.heightMapType = VSF_ALPHA
+   local bitmap <close> = drawScene(scene)
+   assert(mGfx.ReadRGBPixel(bitmap, 4, 4).alpha > 0, 'A standard source restores the effect after freeing its map')
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Test function LinearRampAndResampling()
+   local scene <close>, filter = makeScene()
+   local input = positionImage(filter)
+   local height = scalarRamp(filter)
+   local fx = filter.new('RefractionFX', { input=input, heightMap=height, heightScale=16, thickness=5 })
+   local x, y = 12, 10
+
+   local incline = math.atan(16 / SIZE)
+   local angle = incline - math.asin(math.sin(incline) / 1.5)
+   local sample_x = x + (5 + 16 * (x + 0.5) / SIZE) * math.tan(angle)
+   local expected = 255 * (sample_x + 0.5) / SIZE
+
+   local bilinear <close> = drawScene(scene)
+   assert(math.abs(red(bilinear, x, y) - expected) <= 1, f'Incorrect Snell offset at ({x}, {y})')
+   fx.resampleMethod = VSM_AUTO
+   local automatic <close> = drawScene(scene)
+   assertEqualRegion(bilinear, automatic, 0, 0, SIZE, SIZE)
+
+   fx.resampleMethod = VSM_NEIGHBOUR
+   local nearest <close> = drawScene(scene)
+   local rounded = math.floor(sample_x + 0.5)
+   assert(math.abs(red(nearest, x, y) - 255 * (rounded + 0.5) / SIZE) <= 1, 'Nearest must read one texel')
+   assert(red(nearest, x, y) != red(bilinear, x, y), 'Nearest and bilinear must differ on a fractional offset')
+
+   fx.resampleMethod = VSM_BILINEAR
+   fx.unitX = 1.5
+   fx.unitY = '6.25%'
+   local spaced <close> = drawScene(scene)
+   assert(pixel(spaced, x, y) is pixel(bilinear, x, y), 'Explicit spacing must preserve a linear ramp slope')
+
+   filter.primitiveUnits = VUNIT_BOUNDING_BOX
+   fx.heightScale = 0.5
+   fx.thickness = 5 / SIZE
+   fx.unitX = '4.6875%'
+   local bounding_box <close> = drawScene(scene)
+   assertEqualRegion(spaced, bounding_box, 2, 2, SIZE - 2, SIZE - 2)
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Test function HeightChannelsAndIdentities()
+   local scene <close>, filter = makeScene()
+   local input = positionImage(filter)
+   local numeric = scalarRamp(filter)
+   local flat = filter.new('FloodFX', { colour='0.5,0.5,0.5,1' })
+   local fx = filter.new('RefractionFX', { input=input, heightMap=numeric, heightScale=16, thickness=24 })
+   local x, y = 12, 12
+
+   fx.insideIOR = 1
+   local identity <close> = drawScene(scene)
+   fx.insideIOR = 1.5
+   fx.heightScale = 0
+   local zero_scale <close> = drawScene(scene)
+   assertEqualRegion(identity, zero_scale, 0, 0, SIZE, SIZE)
+
+   fx.heightScale = 16
+   fx.heightMap = flat
+   local flat_map <close> = drawScene(scene)
+   assertEqualRegion(identity, flat_map, 0, 0, SIZE, SIZE)
+
+   fx.heightMap = numeric
+   fx.heightChannel = MCH_BLUE
+   local scalar <close> = drawScene(scene)
+   assert(red(scalar, x, y) > red(identity, x, y), 'Float heights must ignore channel selection')
+
+   fx.heightMap = input
+   for channel in values(array<int> { MCH_BLUE, MCH_ALPHA }) do
+      fx.heightChannel = channel
+      local colour <close> = drawScene(scene)
+      assertEqualRegion(identity, colour, 0, 0, SIZE, SIZE)
+   end
+
+   fx.heightChannel = MCH_RED
+   local red_map <close> = drawScene(scene)
+   assert(red(red_map, x, y) > red(identity, x, y), 'A red ramp must deflect horizontally')
+
+   fx.heightChannel = MCH_GREEN
+   local green_map <close> = drawScene(scene)
+   assert(red(green_map, x, y) is red(identity, x, y), 'A vertical ramp must preserve the horizontal position')
+   assert(mGfx.ReadRGBPixel(green_map, x, y).green > mGfx.ReadRGBPixel(identity, x, y).green,
+      'A green ramp must deflect vertically')
+
+   fx.heightChannel = MCH_LUMINANCE
+   local luma_map <close> = drawScene(scene)
+   assert(red(luma_map, x, y) > red(identity, x, y), 'Luminance must include the red ramp')
+   assert(mGfx.ReadRGBPixel(luma_map, x, y).green > mGfx.ReadRGBPixel(identity, x, y).green,
+      'Luminance must include the green ramp')
+
+   fx.heightMapType = VSF_ALPHA
+   fx.heightChannel = MCH_ALPHA
+   fx.thickness = 8
+   local standard <close> = drawScene(scene)
+   assert((fx.heightMap is nil) and (red(standard, 15, y) > red(identity, 15, y)), 'Use the SourceAlpha ridge')
+   assert(pixel(standard, 4, y) is pixel(identity, 4, y), 'A flat part of SourceAlpha must leave the input unchanged')
+
+   fx.heightMapType = VSF_GRAPHIC
+   local graphic <close> = drawScene(scene)
+   assertEqualRegion(standard, graphic, 0, 0, SIZE, SIZE)
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Test function ColourAndHeightEdges()
+   local scene <close>, filter = makeScene()
+   local input = positionImage(filter)
+   local height = scalarRamp(filter)
+   local fx = filter.new('RefractionFX', { input=input, heightMap=height, heightScale=16, thickness=45 })
+
+   local transparent <close> = drawScene(scene)
+   assert(pixel(transparent, 30, 10) is 0, 'A ray outside the input must be transparent')
+   fx.edgeMode = FEM_CLAMP
+   local clamped <close> = drawScene(scene)
+   fx.edgeMode = FEM_REPEAT
+   local repeated <close> = drawScene(scene)
+   fx.edgeMode = FEM_MIRROR
+   local mirrored <close> = drawScene(scene)
+   assert((red(clamped, 30, 10) > red(mirrored, 30, 10)) and
+      (red(mirrored, 30, 10) > red(repeated, 30, 10)), 'Clamp, mirror and repeat must address different input pixels')
+
+   fx.edgeMode = FEM_CLAMP
+   fx.unitX = 4
+   local previous = 256
+   for mode in values(array<int> { FEM_CLAMP, FEM_TRANSPARENT, FEM_MIRROR, FEM_REPEAT }) do
+      fx.heightEdgeMode = mode
+      local bitmap <close> = drawScene(scene)
+      local level = red(bitmap, 1, 10)
+      assert(level < previous, f'Unexpected height edge response in mode {mode} ({level} >= {previous})')
+      previous = level
+   end
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Test function TransformedAndPartialDrawsAgree()
+   local cases = array<table> {
+      { transform='rotate(23 136 136)', edgeX=255, edgeY=186 },
+      { transform='matrix(1 .12 .2 1 12 8)', edgeX=305, edgeY=175 }
+   }
+   for case in values(cases) do
+      local transform = case.transform
+      local scene <close>, filter = makeScene(transform, 272, 320)
+      local input = positionImage(filter)
+      local height = scalarRamp(filter)
+      local fx = filter.new('RefractionFX', { input=input, heightMap=height, heightScale='30%', thickness=60,
+         unitX=2.5, unitY=1.5, edgeMode=FEM_REPEAT, heightEdgeMode=FEM_MIRROR })
+      local full <close> = drawScene(scene)
+      -- This pixel is inside the device bounds but outside the primitive for both transforms.
+      local corner = pixel(full, 16, 250)
+      assert(corner is 0, f'Output must be clipped to the transformed primitive ({transform}, corner {corner})')
+      assert(red(full, 136, 136) > 0, 'The transformed output must contain colour')
+
+      -- These pixels are near the right edge in user space, and the rays exit that edge and wrap to the left.
+      local wrapped = mGfx.ReadRGBPixel(full, case.edgeX, case.edgeY)
+      assert((wrapped.alpha is 255) and (wrapped.red < 32), f'Ray must wrap inside the transformed input ({transform})')
+
+      local clip = { left=122, top=110, right=154, bottom=150 }
+      local partial <close> = drawScene(scene, clip)
+      assertEqualRegion(full, partial, clip.left, clip.top, clip.right, clip.bottom)
+
+      fx.insideIOR = 1
+      local identity <close> = drawScene(scene)
+      assert(red(full, 136, 136) > red(identity, 136, 136), 'Refraction must displace pixels after a transform')
+   end
+end
+
+@Test function TransformedSourceGraphicUsesTransparentEdges()
+   local scene <close>, filter = makeScene('matrix(1 0 1 1 16 16)', 32, 96, 32)
+   local height = scalarRamp(filter)
+   local fx = filter.new('RefractionFX', { sourceType=VSF_GRAPHIC, heightMap=height, heightScale=16, thickness=55 })
+
+   -- The ray leaves the sheared filter region through its right edge but stays inside the capture rectangle,
+   -- where the extended green rectangle is still opaque.
+   for method in values(array<int> { VSM_NEIGHBOUR, VSM_BILINEAR }) do
+      fx.resampleMethod = method
+      fx.edgeMode = FEM_TRANSPARENT
+      local transparent <close> = drawScene(scene)
+      assert(pixel(transparent, 53, 24) is 0, 'An outside ray must be transparent')
+
+      fx.edgeMode = FEM_CLAMP
+      local clamped <close> = drawScene(scene)
+      assert(mGfx.ReadRGBPixel(clamped, 53, 24).alpha is 255, 'The same ray must clamp to the opaque edge')
+   end
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Test function HeightProducerSharedWithLighting()
+   local scene <close>, filter = makeScene()
+   local height = filter.new('CellularFX', { outputMode=FOM_HEIGHT, jitter=0 })
+   local light = filter.new('LightingFX', { input=height, type=LT_NORMAL })
+   local fx = filter.new('RefractionFX', { input=light, heightMap=height, heightScale=12, thickness=8,
+      edgeMode=FEM_CLAMP })
+   local refracted <close> = drawScene(scene)
+   fx.insideIOR = 1
+   local normal <close> = drawScene(scene)
+
+   local different = 0
+   for y in {4 to SIZE - 4} do
+      for x in {4 to SIZE - 4} do
+         local p = mGfx.ReadRGBPixel(refracted, x, y)
+         assert(p.alpha is 255, 'Both consumers must be able to read the shared height')
+         if pixel(refracted, x, y) != pixel(normal, x, y) then different++ end
+      end
+   end
+   assert(different > 0, 'A shared height producer must drive both lighting and refraction')
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Test function MappedHeightScaleModulatesTheLocalSlopeAndDepth()
+   local scene <close>, filter = makeScene()
+   local input = positionImage(filter)
+   local height = scalarRamp(filter)
+   local position = filter.new('MathFX', { operator=MTH_POSITION, outputMode=FOM_VECTOR })
+   local mask = filter.new('MathFX', { name='mask', input=position, operator=MTH_VEC_Y })
+   local fx = filter.new('RefractionFX', { name='lens', input=input, heightMap=height, heightScale=0, thickness=12 })
+   local identity <close> = drawScene(scene)
+
+   assert(fx.acSetKey('heightScale', 'mask -1% 75%') is ERR_OutOfRange, 'Map endpoints must be non-negative')
+   check filter.acSetKey('lens.heightScale', 'mask 0% 75%')
+   local _, binding = check fx.acGetKey('HEIGHTSCALE')
+   assert(binding is f'in=#{mask.id} min=0% max=75%', f'Unexpected HeightScale binding {binding}')
+   check fx.acSetKey('HeightScale', binding)
+   local _, round_trip = check filter.acGetKey('lens.heightScale')
+   assert(round_trip is binding, 'The canonical HeightScale binding must round-trip')
+
+   local mapped <close> = drawScene(scene)
+   local x = 12
+   for y in values(array<int> { 3, 12, 24 }) do
+      local scale = 0.75 * (y + 0.5)
+      local incline = math.atan(scale / SIZE)
+      local angle = incline - math.asin(math.sin(incline) / 1.5)
+      local sample_x = x + (12 + scale * (x + 0.5) / SIZE) * math.tan(angle)
+      local expected = 255 * (sample_x + 0.5) / SIZE
+      assert(math.abs(red(mapped, x, y) - expected) <= 1, f'Incorrect mapped HeightScale at ({x}, {y})')
+      assert(mGfx.ReadRGBPixel(mapped, x, y).green is mGfx.ReadRGBPixel(identity, x, y).green,
+         'Varying HeightScale along Y must preserve the horizontal direction of the height slope')
+   end
+   assert(red(mapped, x, 24) > red(mapped, x, 3), 'The height scale ramp must increase the deflection')
+
+   fx.insideIOR = 1
+   local matched_ior <close> = drawScene(scene)
+   assertEqualRegion(identity, matched_ior, 0, 0, SIZE, SIZE)
+   fx.insideIOR = 1.5
+   check fx.acSetKey('heightScale', 'none')
+   local cleared <close> = drawScene(scene)
+   assertEqualRegion(identity, cleared, 0, 0, SIZE, SIZE)
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Test function MappedThicknessUsesTheFilterDiagonalAndConstantFallback()
+   local scene <close>, filter = makeScene()
+   filter.height = 24
+   local input = positionImage(filter)
+   local height = scalarRamp(filter)
+   local mask = filter.new('FloodFX', { name='mask', x=8, y=4, width=12, height=12, colour='white' })
+   local fx = filter.new('RefractionFX', { input=input, heightMap=height, heightScale=16, thickness='25%' })
+   local uniform <close> = drawScene(scene)
+   fx.thickness = math.sqrt((SIZE ** 2 + 24 ** 2) / 2) * 1.25
+   local thick <close> = drawScene(scene)
+   fx.thickness = 0
+   local thin <close> = drawScene(scene)
+   fx.thickness = '25%'
+
+   check fx.acSetKey('Thickness', 'mask 0% 125% luminance linear transparent')
+   local _, binding = check fx.acGetKey('thickness')
+   assert(binding is f'in=#{mask.id} min=0% max=125% edge=transparent', f'Unexpected Thickness binding {binding}')
+   check fx.acSetKey('thickness', binding)
+   local mapped <close> = drawScene(scene)
+   assertEqualRegion(thick, mapped, 8, 4, 20, 16)
+   assertEqualRegion(uniform, mapped, 8, 16, 20, 24)
+   assert(red(mapped, 12, 10) > red(uniform, 12, 10), 'A white map sample must increase the depth')
+
+   mask.colour = 'black'
+   local minimum <close> = drawScene(scene)
+   assertEqualRegion(thin, minimum, 8, 4, 20, 16)
+   assert(red(minimum, 12, 10) < red(uniform, 12, 10), 'A black map sample must use the minimum endpoint')
+
+   mask.colour = '1,1,1,0'
+   local invalid <close> = drawScene(scene)
+   assertEqualRegion(uniform, invalid, 0, 0, SIZE, 24)
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Test function MappedLengthsRespectBoundingBoxUnitsAndOffsetClips()
+   local scene <close>, filter = makeScene('matrix(1 .12 .2 1 12 8)', 272, 320)
+   local input = positionImage(filter)
+   local height = scalarRamp(filter)
+   local fx = filter.new('RefractionFX', { input=input, heightMap=height, heightScale=0, edgeMode=FEM_CLAMP })
+   local baseline <close> = drawScene(scene)
+   check fx.acSetKey('HeightScale', f'#{height.id} 10% 50%')
+   check fx.acSetKey('Thickness', f'#{height.id} 5% 40%')
+   local full <close> = drawScene(scene)
+   assert(red(full, 136, 136) > red(baseline, 136, 136), 'Both maps must drive the transformed render')
+
+   filter.primitiveUnits = VUNIT_BOUNDING_BOX
+   local box <close> = drawScene(scene)
+   local clip = { left=122, top=110, right=154, bottom=150 }
+   assertEqualRegion(full, box, clip.left, clip.top, clip.right, clip.bottom)
+   local partial <close> = drawScene(scene, clip)
+   assertEqualRegion(box, partial, clip.left, clip.top, clip.right, clip.bottom)
+end

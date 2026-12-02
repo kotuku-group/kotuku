@@ -32,6 +32,7 @@
       <class>MorphologyFX</class>
       <class>OffsetFX</class>
       <class>PavingFX</class>
+      <class>RefractionFX</class>
       <class>RemapFX</class>
       <class>ScatterFX</class>
       <class>SourceFX</class>

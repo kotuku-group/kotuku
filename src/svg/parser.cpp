@@ -4234,6 +4234,137 @@ ERR svgState::parse_fe_lookup(objVectorFilter *Filter, XTag &Tag) noexcept
 }
 
 //********************************************************************************************************************
+// <xvg:feRefraction> refracts its input through a height field, with RefractionFX.  Class attributes are unprefixed.
+// Invalid values are reported and leave the field's default in place.  'heightMap' accepts a standard source or an
+// earlier result.  'kernelUnitLength' sets both sample spacings; 'unitX' and 'unitY' set one each.
+
+ERR svgState::parse_fe_refraction(objVectorFilter *Filter, XTag &Tag) noexcept
+{
+   kt::Log log(__FUNCTION__);
+   objRefractionFX *fx;
+
+   if (NewObject(CLASSID::REFRACTIONFX, &fx) != ERR::Okay) return ERR::NewObject;
+   if (auto error = SetOwner(fx, Filter); error != ERR::Okay) {
+      FreeResource(fx);
+      return error;
+   }
+
+   auto set_number = [&](std::string_view Value, auto Setter) {
+      const auto number = kt::font_traits::parse_number(Value);
+      return number and ((fx->*Setter)(*number) IS ERR::Okay);
+   };
+
+   auto read_length = [&](std::string_view Value, Unit &Length) {
+      Value = kt::font_traits::trim(Value);
+      if (not valid_effect_length(Value)) return false;
+      Length = SVGUnit(Value);
+      return std::isfinite(Length.Value);
+   };
+
+   auto set_unit = [&](std::string_view Value, auto Setter) {
+      Unit length;
+      return read_length(Value, length) and ((fx->*Setter)(length) IS ERR::Okay);
+   };
+
+   // The feConvolveMatrix keywords none, duplicate and wrap are accepted as aliases.
+
+   auto set_edge = [&](std::string_view Value, auto Setter) {
+      const auto text = kt::font_traits::trim(Value);
+      std::optional<FEM> mode;
+      if (iequals("transparent", text) or iequals("none", text)) mode = FEM::TRANSPARENT;
+      else if (iequals("clamp", text) or iequals("duplicate", text)) mode = FEM::CLAMP;
+      else if (iequals("repeat", text) or iequals("wrap", text)) mode = FEM::REPEAT;
+      else if (iequals("mirror", text)) mode = FEM::MIRROR;
+      return mode and ((fx->*Setter)(*mode) IS ERR::Okay);
+   };
+
+   auto set_height_map = [&](std::string_view Value) {
+      const auto text = kt::font_traits::trim(Value);
+      switch (strhash(text)) {
+         case strhash("none"):     return fx->setHeightMapType(VSF::NONE) IS ERR::Okay;
+         case SVF_SourceGraphic:   return fx->setHeightMapType(VSF::GRAPHIC) IS ERR::Okay;
+         case SVF_SourceAlpha:     return fx->setHeightMapType(VSF::ALPHA) IS ERR::Okay;
+         case SVF_BackgroundImage: return fx->setHeightMapType(VSF::BKGD) IS ERR::Okay;
+         case SVF_BackgroundAlpha: return fx->setHeightMapType(VSF::BKGD_ALPHA) IS ERR::Okay;
+      }
+      const auto input = Self->Effects.find(std::string(text));
+      return (input != Self->Effects.end()) and (fx->setHeightMap(input->second) IS ERR::Okay);
+   };
+
+   std::string result_name;
+   for (int a = 1; a < std::ssize(Tag.Attribs); a++) {
+      auto &val = Tag.Attribs[a].Value;
+      if (val.empty()) continue;
+
+      bool valid = true;
+      switch (strhash(Tag.Attribs[a].Name)) {
+         case SVF_in: parse_input_source(Self, fx, val); break;
+
+         case strhash("heightMap"): valid = set_height_map(val); break;
+
+         case strhash("heightChannel"): {
+            const auto channel = read_map_channel(val);
+            valid = channel and (fx->setHeightChannel(*channel) IS ERR::Okay);
+            break;
+         }
+
+         case strhash("heightEdgeMode"): valid = set_edge(val, &objRefractionFX::setHeightEdgeMode); break;
+         case SVF_edgeMode:              valid = set_edge(val, &objRefractionFX::setEdgeMode); break;
+
+         case strhash("heightScale"): valid = set_unit(val, &objRefractionFX::setHeightScale); break;
+         case strhash("thickness"):   valid = set_unit(val, &objRefractionFX::setThickness); break;
+         case strhash("unitX"):       valid = set_unit(val, &objRefractionFX::setUnitX); break;
+         case strhash("unitY"):       valid = set_unit(val, &objRefractionFX::setUnitY); break;
+
+         case SVF_kernelUnitLength: {
+            std::string_view x, y;
+            Unit unit_x, unit_y;
+            valid = read_value_pair(val, x, y) and read_length(x, unit_x) and read_length(y, unit_y) and
+               (unit_x.Value > 0) and (unit_y.Value > 0) and
+               (fx->setUnitX(unit_x) IS ERR::Okay) and (fx->setUnitY(unit_y) IS ERR::Okay);
+            break;
+         }
+
+         case strhash("outsideIOR"): valid = set_number(val, &objRefractionFX::setOutsideIOR); break;
+         case strhash("insideIOR"):  valid = set_number(val, &objRefractionFX::setInsideIOR); break;
+
+         case SVF_image_rendering: {
+            if ("optimizeSpeed" IS val) fx->setResampleMethod(VSM::NEIGHBOUR);
+            else if ("optimizeQuality" IS val) fx->setResampleMethod(VSM::BILINEAR);
+            else if (("auto" IS val) or ("inherit" IS val)); // Leave as internal default
+            else valid = false;
+            break;
+         }
+
+         case SVF_x:      fx->setX(SVGUnit(val)); break;
+         case SVF_y:      fx->setY(SVGUnit(val)); break;
+         case SVF_width:  fx->setWidth(SVGUnit(val)); break;
+         case SVF_height: fx->setHeight(SVGUnit(val)); break;
+         case SVF_result: result_name = val; break;
+      }
+
+      if (not valid) log.warning("Invalid %s '%s' on %s.", Tag.Attribs[a].Name.c_str(), val.c_str(), Tag.name());
+   }
+
+   if (const auto value = find_kotuku_attrib(Self, Tag, "resampleMethod")) {
+      int method;
+      if ((not read_integer_value(*value, method)) or (fx->setResampleMethod(VSM(method)) != ERR::Okay)) {
+         log.warning("Unsupported resampleMethod '%s' on %s.", std::string(*value).c_str(), Tag.name());
+      }
+   }
+
+   apply_primitive_colour_space(fx, Tag);
+   if (auto error = fx->init(); error != ERR::Okay) {
+      FreeResource(fx);
+      return error;
+   }
+
+   parse_fe_param_maps(Filter, fx, Tag);
+   if (not result_name.empty()) parse_result(Self, fx, result_name);
+   return ERR::Okay;
+}
+
+//********************************************************************************************************************
 
 ERR svgState::parse_fe_wavefunction(objVectorFilter *Filter, XTag &Tag) noexcept
 {
@@ -5282,6 +5413,14 @@ void svgState::proc_filter(XTag &Tag) noexcept
                case SVF_kotuku_feLookup:
                   if ((child.NamespaceID IS glKotukuNamespace) or (child.NamespaceID IS glKotukuSVGNamespace)) {
                      parse_fe_lookup(filter, child);
+                     break;
+                  }
+                  log.warning("Filter element '%s' not recognised.", child.name());
+                  break;
+
+               case SVF_kotuku_feRefraction:
+                  if ((child.NamespaceID IS glKotukuNamespace) or (child.NamespaceID IS glKotukuSVGNamespace)) {
+                     parse_fe_refraction(filter, child);
                      break;
                   }
                   log.warning("Filter element '%s' not recognised.", child.name());

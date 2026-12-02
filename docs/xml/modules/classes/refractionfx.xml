@@ -1,0 +1,232 @@
+<?xml version="1.0"?>
+<?xml-stylesheet type="text/xsl" href="class.xsl"?>
+
+<book>
+  <info>
+    <name>RefractionFX</name>
+    <type>class</type>
+    <module>Filter</module>
+    <comment>Refracts a colour image through a surface defined by a height map.</comment>
+    <version>1</version>
+    <id>f8126d5f</id>
+    <idstring>REFRACTIONFX</idstring>
+    <category>Graphics</category>
+    <copyright>Paul Manias © 2010-2026</copyright>
+    <description>
+<p>RefractionFX models a transparent layer resting on the image supplied by <class name="FilterEffect" field="Input">FilterEffect.Input</class>, viewed from directly above.  The upper surface of the layer is shaped by the height field selected with <fl>HeightMap</fl> or <fl>HeightMapType</fl>.  At each output pixel the slope of the surface bends the viewing ray by Snell's law, according to the ratio of <fl>OutsideIOR</fl> to <fl>InsideIOR</fl>.  The ray then travels through the layer to the image beneath, which is sampled where the ray arrives.  Rays are bent towards higher ground, so a raised dome magnifies like a convex lens and ripples distort the image like the surface of water.</p>
+<p>The depth of the layer at each pixel is <fl>Thickness</fl> plus the height sample multiplied by <fl>HeightScale</fl>.  Deeper layers carry the bent ray further, so increasing either field strengthens the effect.  The slope is measured from neighbouring height samples, spaced by <fl>UnitX</fl> and <fl>UnitY</fl>.  The input passes through unchanged wherever the surface is flat, the depth is zero, or the height field has no coverage.</p>
+<p>A height map is required, even when the indices are equal.  Floating-point heights, such as those from effects with an <code>OutputMode</code> of <code>HEIGHT</code>, are read directly.  Colour height maps are read from the channel selected by <fl>HeightChannel</fl>.</p>
+<p>The client's transform applies to the refraction, including rotation and shear.  Bilinear interpolation uses the colour space selected by <class name="FilterEffect" field="ColourSpace">FilterEffect.ColourSpace</class> and weights the colours by alpha.  <fl>EdgeMode</fl> controls rays that leave the input's region and <fl>ResampleMethod</fl> selects the interpolation.</p>
+<p><fl>HeightScale</fl> and <fl>Thickness</fl> accept parameter maps configured with <class name="FilterEffect" method="SetKey">FilterEffect.SetKey()</class> or <code>xvg:param</code> child elements.  A mapped value scales the local depth and slope without adding slope at the edges of the map, so maps can vary the strength of the refraction across the surface.  Endpoints must not be negative, and percentages refer to the normalised diagonal of the filter region.</p>
+<p>SVG documents can use the effect with the <code>xvg:feRefraction</code> element.  Refer to the <class name="SVG">SVG</class> class for its attributes.</p></description>
+    <source>
+      <file path="classes/">filter_refraction.cpp</file>
+    </source>
+  </info>
+
+  <actions>
+    <action>
+      <name>Draw</name>
+      <comment>Render the refracted input to the target bitmap.</comment>
+      <prototype>ERR acDraw(*Object, DOUBLE X, DOUBLE Y, DOUBLE Width, DOUBLE Height)</prototype>
+      <tiriPrototype>err = Object.acDraw(X:num, Y:num, Width:num, Height:num)</tiriPrototype>
+      <input>
+        <param type="INT" name="X">The X position of the region to be drawn.</param>
+        <param type="INT" name="Y">The Y position of the region to be drawn.</param>
+        <param type="INT" name="Width">The width of the region to be drawn.</param>
+        <param type="INT" name="Height">The height of the region to be drawn.</param>
+      </input>
+    </action>
+
+  </actions>
+
+  <fields>
+    <field>
+      <name>EdgeMode</name>
+      <comment>Controls how <class name="FilterEffect" field="Input">FilterEffect.Input</class> is sampled when a refracted ray leaves its region.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="FEM">FEM</type>
+      <description>
+<p>The region is the primitive subregion of <class name="FilterEffect" field="Input">FilterEffect.Input</class>, or the filter region for a standard source.  The default is <code>TRANSPARENT</code>.  When the client is rotated or skewed, <code>CLAMP</code>, <code>REPEAT</code> and <code>MIRROR</code> operate in the region's own coordinates.</p>
+<types lookup="FEM"/>
+      </description>
+    </field>
+
+    <field>
+      <name>HeightChannel</name>
+      <comment>Selects the channel of a colour height map that supplies the height.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="MCH">MCH</type>
+      <description>
+<p>The default is <code>LUMINANCE</code>, which is computed in linear light.  The red, green, blue and alpha channels are read as stored, in the range 0 to 1.  Fully transparent pixels give a height of zero.  This field is ignored for floating-point height maps.</p>
+<types lookup="MCH"/>
+      </description>
+    </field>
+
+    <field>
+      <name>HeightEdgeMode</name>
+      <comment>Controls how slope is measured at the edges of the height field.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="FEM">FEM</type>
+      <description>
+<p>The slope at a pixel is measured from its neighbouring height samples.  This field controls neighbours that lie beyond the height map's subregion, and has no effect on the depth.  <code>TRANSPARENT</code> treats a missing neighbour as level with the pixel being measured.  The default is <code>CLAMP</code>.</p>
+<p>Pixels that are not themselves covered by the height map are never refracted, whatever the edge mode.</p>
+<types lookup="FEM"/>
+      </description>
+    </field>
+
+    <field>
+      <name>HeightMap</name>
+      <comment>Selects an earlier effect in the same filter to supply the height field.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type class="FilterEffect">*FilterEffect</type>
+      <description>
+<p>The effect must precede this one in the same <class name="VectorFilter">VectorFilter</class>, and must produce either a colour image or a floating-point scalar result.  Setting this field changes <fl>HeightMapType</fl> to <code>REFERENCE</code>, and setting it to <code>NULL</code> changes <fl>HeightMapType</fl> to <code>NONE</code>.  The reference is cleared automatically if the referenced effect is freed.</p>
+<p>Use <fl>HeightMapType</fl> instead to read the height from a standard source such as <code>SourceAlpha</code>.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>HeightMapType</name>
+      <comment>Selects the source of the height field.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type lookup="VSF">VSF</type>
+      <description>
+<p>Set a standard source of <code>GRAPHIC</code>, <code>ALPHA</code>, <code>BKGD</code> or <code>BKGD_ALPHA</code> to read the height from it, or <code>NONE</code> to remove the height field.  A standard source replaces any <fl>HeightMap</fl> reference.  The type changes to <code>REFERENCE</code> when <fl>HeightMap</fl> is set, and other types return <code>ERR::NoSupport</code>.  The default is <code>NONE</code>, and the filter cannot be drawn until a height source is selected.</p>
+<types lookup="VSF"/>
+      </description>
+    </field>
+
+    <field>
+      <name>HeightScale</name>
+      <comment>Converts the height sample to a physical height above <fl>Thickness</fl>.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>UNIT</type>
+      <description>
+<p>A height sample of 1 raises the surface by this distance.  HeightScale multiplies the slope of the surface as well as its height, so it is the main control of the strength of the refraction.  The value must be finite and not negative. Unless a parameter map is bound, a value of zero produces a flat surface that leaves the input unchanged.</p>
+<p>The value is expressed in <class name="VectorFilter" field="PrimitiveUnits">VectorFilter.PrimitiveUnits</class>, and in bounding box units it is a multiple of the normalised diagonal of the client's bounding box.  A percentage refers to the normalised diagonal of the filter region.  The default is <code>10%</code>.  This field accepts a parameter map.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>InsideIOR</name>
+      <comment>Sets the refractive index of the transparent layer.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>The value must be finite and greater than zero, and defaults to 1.5 (glass).  Water is approximately 1.33.  The refraction strengthens as the index rises above <fl>OutsideIOR</fl>, and equal indices reproduce the input unchanged.  Total internal reflection is not supported: if InsideIOR is less than <fl>OutsideIOR</fl>, drawing fails with <code>ERR::NoSupport</code>.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>OutsideIOR</name>
+      <comment>Sets the refractive index of the surrounding medium.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>The value must be finite and greater than zero, and defaults to 1 (air).  It must not exceed <fl>InsideIOR</fl> when the effect is drawn.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>ResampleMethod</name>
+      <comment>Selects the interpolation of the refracted colour image.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="VSM">VSM</type>
+      <description>
+<p>Use <code>NEIGHBOUR</code> for nearest-neighbour sampling or <code>BILINEAR</code> for alpha-weighted bilinear sampling.  The default is <code>BILINEAR</code>, which <code>AUTO</code> also selects.  Other values return <code>ERR::NoSupport</code>.</p>
+<types lookup="VSM"/>
+      </description>
+    </field>
+
+    <field>
+      <name>Thickness</name>
+      <comment>Sets the base thickness of the layer before the scaled height is added.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>UNIT</type>
+      <description>
+<p>Thickness deepens the layer evenly, so that the slope of the surface displaces the image further without changing the slope itself.  It has no effect where the surface is flat.  The value must be finite and not negative, and is measured in the same units as <fl>HeightScale</fl>.  The default is zero.  This field accepts a parameter map.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>UnitX</name>
+      <comment>Sets the horizontal spacing between height samples.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>UNIT</type>
+      <description>
+<p>The slope is measured from height samples taken this distance either side of each pixel.  Wider spacing smooths the slope and responds to broader features of the height field.  The value is expressed in <class name="VectorFilter" field="PrimitiveUnits">VectorFilter.PrimitiveUnits</class>, and in bounding box units it is a fraction of the client's bounding box width.  A percentage refers to the width of the filter region.</p>
+<p>The value must be greater than zero.  By default the spacing is undefined and reads as NaN, in which case neighbouring device pixels are sampled.  Write NaN to restore the default.  If only one axis is defined, the other is sampled at an interval of one device pixel.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>UnitY</name>
+      <comment>Sets the vertical spacing between height samples.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>UNIT</type>
+      <description>
+<p>The value is expressed in <class name="VectorFilter" field="PrimitiveUnits">VectorFilter.PrimitiveUnits</class>, and in bounding box units it is a fraction of the client's bounding box height.  A percentage refers to the height of the filter region.  Refer to <fl>UnitX</fl> for further details.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>XMLDef</name>
+      <comment>Describes the primitive using the <class name="FilterEffect" field="XMLDef">FilterEffect.XMLDef</class> format.</comment>
+      <access read="G">Get</access>
+      <type>STRING</type>
+      <description>
+<p>The element is <code>xvg:feRefraction</code>, with unprefixed attributes named after the fields.  Fields at their default values are omitted, and the sample spacing is written as <code>kernelUnitLength</code> when both axes are defined.  Use <class name="VectorFilter" field="EffectXML">VectorFilter.EffectXML</class> to include the <code>in</code> and <code>heightMap</code> references and any <code>xvg:param</code> children.</p>
+      </description>
+      <tags>caller-owns-result</tags>
+    </field>
+
+  </fields>
+  <types>
+    <constants lookup="FEM" comment="Filter input edge addressing modes.">
+      <const name="CLAMP">Extend the nearest edge sample.</const>
+      <const name="MIRROR">Reflect alternating copies of the input, repeating the edge sample at each join.</const>
+      <const name="REPEAT">Wrap samples to the opposite edge.</const>
+      <const name="TRANSPARENT">Sample transparent black outside the input.</const>
+    </constants>
+
+    <constants lookup="MCH" comment="Channel selection for scalar maps, such as height, ambient occlusion and roughness maps.">
+      <const name="ALPHA">The alpha channel.</const>
+      <const name="BLUE">The blue channel.</const>
+      <const name="GREEN">The green channel, which is the roughness channel of a packed ORM map.</const>
+      <const name="LUMINANCE">The luminance of the stored red, green and blue values, weighted 0.2126, 0.7152 and 0.0722.</const>
+      <const name="RED">The red channel.  This is the default, and the occlusion channel of a packed ORM map.</const>
+    </constants>
+
+    <constants lookup="VSF" comment="Filter source types.">
+      <const name="ALPHA">As for <code>GRAPHIC</code> except that only the alpha channel is used.</const>
+      <const name="BKGD">An image snapshot of the SVG document under the filter region at the time that the filter element was invoked.</const>
+      <const name="BKGD_ALPHA">As for <code>BKGD</code> but only the alpha channel is used.</const>
+      <const name="FILL">The value of the fill property on the target element for the filter effect.</const>
+      <const name="GRAPHIC">Represents the graphics elements that were the original input into the filter element.</const>
+      <const name="IGNORE">The filter does not require an input source.</const>
+      <const name="PREVIOUS">Use the previous effect as input, or source graphic if no previous effect.</const>
+      <const name="REFERENCE">This value is an assigned name for the filter primitive in the form of a custom-ident. If supplied, then graphics that result from processing this filter primitive can be referenced by an in attribute on a subsequent filter primitive within the same filter element. If no value is provided, the output will only be available for re-use as the implicit input into the next filter primitive if that filter primitive provides no value for its in attribute.</const>
+      <const name="STROKE">The value of the stroke property on the target element for the filter effect.</const>
+    </constants>
+
+    <constants lookup="VSM">
+      <const name="AUTO">Selects a resampling method automatically.  The choice depends on the operation.</const>
+      <const name="BESSEL">Uses a broad Bessel filter that can preserve detail during resampling, but is slower than the smaller-kernel methods.</const>
+      <const name="BICUBIC">Produces a similar result to <code>BILINEAR</code> at a slightly higher CPU cost and a marginally sharper after-effect.</const>
+      <const name="BILINEAR">Bilinear is a common algorithm that produces a reasonable quality image quickly.</const>
+      <const name="BLACKMAN">Five times slower than <code>BILINEAR</code>, the final result will be less sharp than SINC.</const>
+      <const name="GAUSSIAN">Uses a Gaussian filter that softens the result, reducing aliasing at the cost of sharp edge detail.</const>
+      <const name="KAISER">Uses a Kaiser-windowed filter, giving smooth interpolation with low ringing and a cost close to <code>BILINEAR</code>.</const>
+      <const name="LANCZOS">This well known algorithm may serve as a point of comparison for evaluating the results of other methods.  It shares characteristics with <code>SINC</code> and <code>BLACKMAN</code>.</const>
+      <const name="MITCHELL">Uses a Mitchell-Netravali filter, balancing sharpness and smoothness at a cost similar to <code>BICUBIC</code>.</const>
+      <const name="NEIGHBOUR">Nearest neighbour is the fastest sampler at the cost of poor quality.</const>
+      <const name="QUADRIC">Uses a quadratic filter with a modest kernel, giving smoother results than <code>BILINEAR</code> with limited extra cost.</const>
+      <const name="SINC">Five times slower than <code>BILINEAR</code>, the final result is of very good quality.</const>
+      <const name="SPLINE16">About twice as slow as <code>BILINEAR</code>, this method samples a 4x4 area and produces a considerably better result, and is a good choice for enlarging images without producing artifacts when contrasting colours are present.</const>
+    </constants>
+
+  </types>
+  <structs>
+  </structs>
+</book>

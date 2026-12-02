@@ -164,6 +164,9 @@ static filter_operation describe_filter_operation(const extFilterEffect *Effect)
                       filter_surface_format::SCALAR_F32 : filter_surface_format::RGBA8
          };
 
+      case CLASSID::REFRACTIONFX:
+         return { SINGLE, effect_sampling<extRefractionFX> };
+
       case CLASSID::REMAPFX:
          return { SINGLE };
 

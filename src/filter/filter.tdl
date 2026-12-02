@@ -611,6 +611,20 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     { id=16, name='SelectMask' }
   })
 
+  klass('RefractionFX', {
+    base='FilterEffect', src='classes/filter_refraction.cpp', output='classes/filter_refraction_def.c',
+    comment='Height-based refraction filter support class.', extended=true, references={ 'VSF', 'MCH', 'FEM', 'VSM' }
+  }, [[
+    ~double OutsideIOR
+    ~double InsideIOR
+    ~int(MCH) HeightChannel
+    ~int(FEM) HeightEdgeMode
+    ~int(FEM) EdgeMode
+    ~int(VSM) ResampleMethod
+    ~obj(FilterEffect) HeightMap
+    ~int(VSF) HeightMapType
+  ]])
+
   klass('RemapFX', {
     base='FilterEffect', src='classes/filter_remap.cpp', output='classes/filter_remap_def.c',
     comment='Remap filter support class.', extended=true
