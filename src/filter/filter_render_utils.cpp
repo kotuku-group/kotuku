@@ -1,6 +1,13 @@
 // Shared helpers for transforms, bitmap rendering and region mapping.  Part of the filter.cpp unity build.
 
 //********************************************************************************************************************
+
+static bool same_colour(const FRGB &A, const FRGB &B)
+{
+   return (A.Red IS B.Red) and (A.Green IS B.Green) and (A.Blue IS B.Blue) and (A.Alpha IS B.Alpha);
+}
+
+//********************************************************************************************************************
 // Returns true if every component of the transform is finite.
 
 static bool finite_transform(const agg::trans_affine &Transform)

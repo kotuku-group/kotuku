@@ -518,7 +518,7 @@
       <const name="STREAMLINES">Trace discrete curves from a seeded lattice and splat analytical height profiles.</const>
     </constants>
 
-    <constants lookup="FLP" comment="Cross-section height profiles for FlowFX streamlines.">
+    <constants lookup="FLP" comment="Cross-section height profiles for FlowFX strands and WeaveFX yarns.">
       <const name="COSINE">Raised cosine arch 0.5 * (1 + cos(pi * d)).</const>
       <const name="CYLINDER">Semicircular ridge sqrt(1 - d^2); produces natural cylindrical highlights under LightingFX.</const>
       <const name="FLAT">Constant height across the strand width with an anti-aliased edge.</const>

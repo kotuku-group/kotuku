@@ -34,6 +34,7 @@ class objScatterFX;
 class objTileFX;
 class objTurbulenceFX;
 class objWaveFunctionFX;
+class objWeaveFX;
 class objVectorFilter;
 
 // Light source identifiers.
@@ -396,7 +397,7 @@ enum class LMD : int {
    ID = 3,
 };
 
-// Texture coordinate modes for PavingFX.ElementMap.
+// Texture coordinate modes for paving and weave maps.
 
 enum class LFM : int {
    NIL = 0,
@@ -422,7 +423,7 @@ enum class FLD : int {
    INPUT_ANGLE = 3,
 };
 
-// Cross-section height profiles for FlowFX streamlines.
+// Cross-section height profiles for FlowFX strands and WeaveFX yarns.
 
 enum class FLP : int {
    NIL = 0,
@@ -459,6 +460,29 @@ enum class FLK : int {
    DIRECTION = 2,
    COVERAGE = 3,
    COLOUR = 4,
+};
+
+// Interlacing weave patterns for WeaveFX.
+
+enum class WVP : int {
+   NIL = 0,
+   PLAIN = 0,
+   TWILL = 1,
+   HERRINGBONE = 2,
+   SATIN = 3,
+   BASKET = 4,
+   CUSTOM = 5,
+};
+
+// Output content types for WeaveFX.
+
+enum class WVK : int {
+   NIL = 0,
+   COLOUR = 0,
+   HEIGHT = 1,
+   MASK = 2,
+   ID = 3,
+   DIRECTION = 4,
 };
 
 // FilterEffect class definition
@@ -4586,6 +4610,480 @@ class objWaveFunctionFX : public objFilterEffect {
    inline ERR setCentreY(const double Value) noexcept {
       auto field = &this->Class->Dictionary[29];
       return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+};
+
+// WeaveFX class definition
+
+#define VER_WEAVEFX (1.000000)
+
+class objWeaveFX : public objFilterEffect {
+   public:
+   static constexpr CLASSID CLASS_ID = CLASSID::WEAVEFX;
+   static constexpr CSTRING CLASS_NAME = "WeaveFX";
+
+   using create = kt::Create<objWeaveFX>;
+   objWeaveFX(objMetaClass *pClass, OBJECTID pUID) noexcept : objFilterEffect(pClass, pUID) {}
+
+   // Action stubs
+
+   inline ERR draw() noexcept { return Action(AC::Draw, this, nullptr); }
+   inline ERR drawArea(int X, int Y, int Width, int Height) noexcept {
+      struct acDraw args = { X, Y, Width, Height };
+      return Action(AC::Draw, this, &args);
+   }
+   inline ERR init() noexcept { return InitObject(this); }
+
+   // Customised field getting
+
+   inline ERR getStops(std::span<GradientStop> &Value) noexcept {
+      auto ktv = (kt::vector<GradientStop> *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 64);
+      Value = std::span<GradientStop>(ktv->data(), ktv->size());
+      return ERR::Okay;
+   }
+
+   inline ERR getWarpColour(struct FRGB * &Value) noexcept {
+      Value = ((struct FRGB *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 328));
+      return ERR::Okay;
+   }
+
+   inline ERR getWeftColour(struct FRGB * &Value) noexcept {
+      Value = ((struct FRGB *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 344));
+      return ERR::Okay;
+   }
+
+   inline ERR getGapColour(struct FRGB * &Value) noexcept {
+      Value = ((struct FRGB *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 360));
+      return ERR::Okay;
+   }
+
+   inline ERR getPattern(WVP &Value) noexcept {
+      Value = *((WVP *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 376));
+      return ERR::Okay;
+   }
+
+   inline ERR getProfile(FLP &Value) noexcept {
+      Value = *((FLP *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 380));
+      return ERR::Okay;
+   }
+
+   inline ERR getContent(WVK &Value) noexcept {
+      Value = *((WVK *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 384));
+      return ERR::Okay;
+   }
+
+   inline ERR getOutputMode(FOM &Value) noexcept {
+      Value = *((FOM *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 388));
+      return ERR::Okay;
+   }
+
+   inline ERR getFillMode(LFM &Value) noexcept {
+      Value = *((LFM *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 392));
+      return ERR::Okay;
+   }
+
+   inline ERR getResampleMethod(VSM &Value) noexcept {
+      Value = *((VSM *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 396));
+      return ERR::Okay;
+   }
+
+   inline ERR getWarpMap(objFilterEffect * &Value) noexcept {
+      auto field = &this->Class->Dictionary[39];
+      return field->GetValue(this, &Value);
+   }
+
+   inline ERR getWeftMap(objFilterEffect * &Value) noexcept {
+      auto field = &this->Class->Dictionary[57];
+      return field->GetValue(this, &Value);
+   }
+
+   inline ERR getColourMap(std::string_view &Value) noexcept {
+      Value = *((std::string *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 0));
+      return ERR::Okay;
+   }
+
+   inline ERR getDraft(std::string_view &Value) noexcept {
+      Value = *((std::string *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 32));
+      return ERR::Okay;
+   }
+
+   inline ERR getSeed(int64_t &Value) noexcept {
+      Value = *((int64_t *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 88));
+      return ERR::Okay;
+   }
+
+   inline ERR getWarpSpacing(Unit &Value) noexcept {
+      Value = *((Unit *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 96));
+      return ERR::Okay;
+   }
+
+   inline ERR getWeftSpacing(Unit &Value) noexcept {
+      Value = *((Unit *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 112));
+      return ERR::Okay;
+   }
+
+   inline ERR getWarpWidth(Unit &Value) noexcept {
+      Value = *((Unit *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 128));
+      return ERR::Okay;
+   }
+
+   inline ERR getWeftWidth(Unit &Value) noexcept {
+      Value = *((Unit *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 144));
+      return ERR::Okay;
+   }
+
+   inline ERR getOriginX(Unit &Value) noexcept {
+      Value = *((Unit *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 160));
+      return ERR::Okay;
+   }
+
+   inline ERR getOriginY(Unit &Value) noexcept {
+      Value = *((Unit *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 176));
+      return ERR::Okay;
+   }
+
+   inline ERR getWobbleScale(Unit &Value) noexcept {
+      Value = *((Unit *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 192));
+      return ERR::Okay;
+   }
+
+   inline ERR getAngle(double &Value) noexcept {
+      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 208));
+      return ERR::Okay;
+   }
+
+   inline ERR getCrimp(double &Value) noexcept {
+      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 216));
+      return ERR::Okay;
+   }
+
+   inline ERR getPeakHeight(double &Value) noexcept {
+      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 224));
+      return ERR::Okay;
+   }
+
+   inline ERR getGapHeight(double &Value) noexcept {
+      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 232));
+      return ERR::Okay;
+   }
+
+   inline ERR getHeightJitter(double &Value) noexcept {
+      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 240));
+      return ERR::Okay;
+   }
+
+   inline ERR getShading(double &Value) noexcept {
+      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 248));
+      return ERR::Okay;
+   }
+
+   inline ERR getHueJitter(double &Value) noexcept {
+      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 256));
+      return ERR::Okay;
+   }
+
+   inline ERR getChromaJitter(double &Value) noexcept {
+      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 264));
+      return ERR::Okay;
+   }
+
+   inline ERR getLightJitter(double &Value) noexcept {
+      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 272));
+      return ERR::Okay;
+   }
+
+   inline ERR getTwist(double &Value) noexcept {
+      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 280));
+      return ERR::Okay;
+   }
+
+   inline ERR getTwistDepth(double &Value) noexcept {
+      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 288));
+      return ERR::Okay;
+   }
+
+   inline ERR getFibreDepth(double &Value) noexcept {
+      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 296));
+      return ERR::Okay;
+   }
+
+   inline ERR getFibreScale(double &Value) noexcept {
+      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 304));
+      return ERR::Okay;
+   }
+
+   inline ERR getSlub(double &Value) noexcept {
+      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 312));
+      return ERR::Okay;
+   }
+
+   inline ERR getWobble(double &Value) noexcept {
+      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 320));
+      return ERR::Okay;
+   }
+
+   inline ERR getFloatOver(int &Value) noexcept {
+      Value = *((int *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 400));
+      return ERR::Okay;
+   }
+
+   inline ERR getFloatUnder(int &Value) noexcept {
+      Value = *((int *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 404));
+      return ERR::Okay;
+   }
+
+   inline ERR getTwillStep(int &Value) noexcept {
+      Value = *((int *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 408));
+      return ERR::Okay;
+   }
+
+   inline ERR getChevronWidth(int &Value) noexcept {
+      Value = *((int *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 412));
+      return ERR::Okay;
+   }
+
+   inline ERR getTwistPlies(int &Value) noexcept {
+      Value = *((int *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 416));
+      return ERR::Okay;
+   }
+
+   inline ERR getPeriodX(int &Value) noexcept {
+      Value = *((int *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 420));
+      return ERR::Okay;
+   }
+
+   inline ERR getPeriodY(int &Value) noexcept {
+      Value = *((int *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 424));
+      return ERR::Okay;
+   }
+
+   inline ERR getXMLDef(std::string &Value) noexcept {
+      auto field = &this->Class->Dictionary[5];
+      return field->GetValue(this, &Value);
+   }
+
+
+   // Customised field setting
+
+   inline ERR setStops(const std::span<const GradientStop> Value) noexcept {
+      auto field = &this->Class->Dictionary[61];
+      return field->WriteValue(this, field, 0x00001310, &Value);
+   }
+
+   inline ERR setWarpColour(const struct FRGB & Value) noexcept {
+      auto field = &this->Class->Dictionary[51];
+      return field->WriteValue(this, field, FD_STRUCT, &Value);
+   }
+
+   inline ERR setWeftColour(const struct FRGB & Value) noexcept {
+      auto field = &this->Class->Dictionary[37];
+      return field->WriteValue(this, field, FD_STRUCT, &Value);
+   }
+
+   inline ERR setGapColour(const struct FRGB & Value) noexcept {
+      auto field = &this->Class->Dictionary[30];
+      return field->WriteValue(this, field, FD_STRUCT, &Value);
+   }
+
+   inline ERR setPattern(const WVP Value) noexcept {
+      auto field = &this->Class->Dictionary[58];
+      return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
+   inline ERR setProfile(const FLP Value) noexcept {
+      auto field = &this->Class->Dictionary[52];
+      return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
+   inline ERR setContent(const WVK Value) noexcept {
+      auto field = &this->Class->Dictionary[33];
+      return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
+   inline ERR setOutputMode(const FOM Value) noexcept {
+      auto field = &this->Class->Dictionary[50];
+      return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
+   inline ERR setFillMode(const LFM Value) noexcept {
+      auto field = &this->Class->Dictionary[19];
+      return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
+   inline ERR setResampleMethod(const VSM Value) noexcept {
+      auto field = &this->Class->Dictionary[20];
+      return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
+   inline ERR setWarpMap(objFilterEffect * Value) noexcept {
+      auto field = &this->Class->Dictionary[39];
+      return field->WriteValue(this, field, 0x08100309, Value);
+   }
+
+   inline ERR setWeftMap(objFilterEffect * Value) noexcept {
+      auto field = &this->Class->Dictionary[57];
+      return field->WriteValue(this, field, 0x08100309, Value);
+   }
+
+   inline ERR setColourMap(const std::string_view &Value) noexcept {
+      auto field = &this->Class->Dictionary[42];
+      return field->WriteValue(this, field, 0x00804300, &Value);
+   }
+
+   inline ERR setDraft(const std::string_view &Value) noexcept {
+      auto field = &this->Class->Dictionary[41];
+      return field->WriteValue(this, field, 0x00804300, &Value);
+   }
+
+   inline ERR setSeed(const int64_t Value) noexcept {
+      auto field = &this->Class->Dictionary[56];
+      return field->WriteValue(this, field, FD_INT64, &Value);
+   }
+
+   inline ERR setWarpSpacing(const Unit Value) noexcept {
+      auto field = &this->Class->Dictionary[35];
+      return field->WriteValue(this, field, FD_UNIT, &Value);
+   }
+
+   inline ERR setWeftSpacing(const Unit Value) noexcept {
+      auto field = &this->Class->Dictionary[54];
+      return field->WriteValue(this, field, FD_UNIT, &Value);
+   }
+
+   inline ERR setWarpWidth(const Unit Value) noexcept {
+      auto field = &this->Class->Dictionary[55];
+      return field->WriteValue(this, field, FD_UNIT, &Value);
+   }
+
+   inline ERR setWeftWidth(const Unit Value) noexcept {
+      auto field = &this->Class->Dictionary[34];
+      return field->WriteValue(this, field, FD_UNIT, &Value);
+   }
+
+   inline ERR setOriginX(const Unit Value) noexcept {
+      auto field = &this->Class->Dictionary[49];
+      return field->WriteValue(this, field, FD_UNIT, &Value);
+   }
+
+   inline ERR setOriginY(const Unit Value) noexcept {
+      auto field = &this->Class->Dictionary[36];
+      return field->WriteValue(this, field, FD_UNIT, &Value);
+   }
+
+   inline ERR setWobbleScale(const Unit Value) noexcept {
+      auto field = &this->Class->Dictionary[45];
+      return field->WriteValue(this, field, FD_UNIT, &Value);
+   }
+
+   inline ERR setAngle(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[28];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setCrimp(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[43];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setPeakHeight(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[44];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setGapHeight(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[60];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setHeightJitter(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[46];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setShading(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[31];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setHueJitter(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[27];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setChromaJitter(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[24];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setLightJitter(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[59];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setTwist(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[18];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setTwistDepth(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[22];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setFibreDepth(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[21];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setFibreScale(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[25];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setSlub(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[32];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setWobble(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[38];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setFloatOver(const int Value) noexcept {
+      auto field = &this->Class->Dictionary[40];
+      return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
+   inline ERR setFloatUnder(const int Value) noexcept {
+      auto field = &this->Class->Dictionary[48];
+      return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
+   inline ERR setTwillStep(const int Value) noexcept {
+      auto field = &this->Class->Dictionary[26];
+      return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
+   inline ERR setChevronWidth(const int Value) noexcept {
+      auto field = &this->Class->Dictionary[47];
+      return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
+   inline ERR setTwistPlies(const int Value) noexcept {
+      auto field = &this->Class->Dictionary[23];
+      return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
+   inline ERR setPeriodX(const int Value) noexcept {
+      auto field = &this->Class->Dictionary[29];
+      return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
+   inline ERR setPeriodY(const int Value) noexcept {
+      auto field = &this->Class->Dictionary[53];
+      return field->WriteValue(this, field, FD_INT, &Value);
    }
 
 };

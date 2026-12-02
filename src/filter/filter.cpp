@@ -32,6 +32,7 @@
 #include "classes/filter_tile.cpp"
 #include "classes/filter_turbulence.cpp"
 #include "classes/filter_wavefunction.cpp"
+#include "classes/filter_weave.cpp"
 
 #include "filter_links.cpp"
 #include "filter_operations.cpp"
@@ -48,10 +49,11 @@
 #include "tests/unit_filter_tile.cpp"
 #include "tests/unit_filter_scatter.cpp"
 #include "tests/unit_filter_flow.cpp"
+#include "tests/unit_filter_weave.cpp"
 
 //********************************************************************************************************************
 // Runs the native unit tests through MODTest().  Options names a single suite, e.g. "filter:sampling",
-// "filter:lookup", "filter:tile", "filter:scatter" or "filter:flow", or is empty to run every suite.
+// "filter:lookup", "filter:tile", "filter:scatter", "filter:flow" or "filter:weave", or is empty to run every suite.
 
 void filter_unit_tests(std::string_view Options, int &Passed, int &Total)
 {
@@ -60,6 +62,7 @@ void filter_unit_tests(std::string_view Options, int &Passed, int &Total)
    if (Options.empty() or (Options IS "filter:tile")) filter_tile_unit_tests(Passed, Total);
    if (Options.empty() or (Options IS "filter:scatter")) filter_scatter_unit_tests(Passed, Total);
    if (Options.empty() or (Options IS "filter:flow")) filter_flow_unit_tests(Passed, Total);
+   if (Options.empty() or (Options IS "filter:weave")) filter_weave_unit_tests(Passed, Total);
 }
 #endif
 

@@ -179,17 +179,8 @@ class extPavingFX : public extFilterEffect {
 
 //********************************************************************************************************************
 
-static double paving_srgb_to_linear(double Value)
-{
-   const double v = std::clamp(Value, 0.0, 1.0);
-   return (v <= 0.04045) ? (v / 12.92) : std::pow((v + 0.055) / 1.055, 2.4);
-}
-
-static double paving_linear_to_srgb(double Value)
-{
-   const double v = std::clamp(Value, 0.0, 1.0);
-   return (v <= 0.0031308) ? (v * 12.92) : ((std::pow(v, 1.0 / 2.4) * 1.055) - 0.055);
-}
+static constexpr auto &paving_srgb_to_linear = filter_oklch::srgb_to_linear;
+static constexpr auto &paving_linear_to_srgb = filter_oklch::linear_to_srgb;
 
 struct paving_rgba {
    double r, g, b, a;
@@ -903,11 +894,6 @@ static ERR update_paving_unit(extPavingFX *Self, Unit &Field, const Unit &Value,
       paving_modified(Self);
    }
    return ERR::Okay;
-}
-
-static bool same_colour(const FRGB &A, const FRGB &B)
-{
-   return (A.Red IS B.Red) and (A.Green IS B.Green) and (A.Blue IS B.Blue) and (A.Alpha IS B.Alpha);
 }
 
 static ERR update_paving_colour(extPavingFX *Self, FRGB &Field, const FRGB *Value)

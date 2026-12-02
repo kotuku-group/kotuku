@@ -203,6 +203,13 @@ static filter_operation describe_filter_operation(const extFilterEffect *Effect)
                       filter_surface_format::SCALAR_F32 : filter_surface_format::RGBA8
          };
 
+      case CLASSID::WEAVEFX:
+         return {
+            .Inputs = GENERATOR,
+            .Format = ((const extWeaveFX *)Effect)->Extension.Format,
+            .NumericClipValue = 0.0f
+         };
+
       default:
          return {
             SINGLE,

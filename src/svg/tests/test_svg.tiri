@@ -420,6 +420,8 @@ end
 @Test global function FlowBrushed()        hashTestSVG('filters/flow_brushed.svg', 0xb8d5cf98) end
 @Test global function FlowGrass()          hashTestSVG('filters/flow_grass.svg', 0xda3a6b64) end
 @Test global function FlowImpasto()        hashTestSVG('filters/flow_impasto.svg', 0xc15c1fb5) end
+@Test global function Weave()              hashTestSVG('filters/weave.svg', 0x375da0f0) end
+@Test global function WeaveNap()           hashTestSVG('filters/weave_nap.svg', 0xd2b89708) end
 
 @Test global function Transformations()   hashTestSVG('transforms/transformations.svg', 0xe9dfef80) end
 @Test global function W3AspectRatio()     hashTestSVG('transforms/w3-aspectratio.svg', 0xa81f7400) end

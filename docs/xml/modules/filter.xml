@@ -39,6 +39,7 @@
       <class>TurbulenceFX</class>
       <class>VectorFilter</class>
       <class>WaveFunctionFX</class>
+      <class>WeaveFX</class>
     </classes>
   </info>
 

@@ -440,7 +440,7 @@ widened by <fl>EdgeSoftness</fl> and shaped by <fl>EdgeProfile</fl>.</li>
       <const name="STACK">Regular axis-aligned grid of rectangular elements.</const>
     </constants>
 
-    <constants lookup="LFM" comment="Texture coordinate modes for PavingFX.ElementMap.">
+    <constants lookup="LFM" comment="Texture coordinate modes for paving and weave maps.">
       <const name="CONTINUOUS">Sample ElementMap continuously in output coordinates across the pattern.</const>
       <const name="LOCAL">Map ElementMap across each element in its own local coordinates, rotating with the element.</const>
     </constants>

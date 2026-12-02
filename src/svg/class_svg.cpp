@@ -467,7 +467,7 @@ octaves and a fractional `lacunarity`.  Other renderers do not draw the element.
 
 <pre>
 &lt;filter id="paving" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"&gt;
-  &lt;xvg:feCellular seed="11" mode="f2-f1" cellSize="18%" xvg:outputMode="height" result="height"/&gt;
+  &lt;xvg:feCellular seed="11" mode="f2-f1" cellSize="18%" outputMode="height" result="height"/&gt;
   &lt;xvg:feLighting in="height" in2="SourceGraphic" surfaceScale="12" specularConstant="0.3"&gt;
     &lt;feDistantLight azimuth="225" elevation="40"/&gt;
   &lt;/xvg:feLighting&gt;
@@ -568,7 +568,7 @@ an integer, and `checker` or `basketWeave` with an odd non-zero `period`.  Other
   &lt;xvg:fePaving seed="7" elementSize="48 24" jointWidth="3" bevelWidth="4" elementColor="#b25a42"
       jointColor="#c8c0b4" hueJitter="8" lightJitter="0.06" result="albedo"/&gt;
   &lt;xvg:fePaving seed="7" mode="height" elementSize="48 24" jointWidth="3" bevelWidth="4" bevelProfile="circleOut"
-      heightJitter="0.15" xvg:outputMode="height" result="height"/&gt;
+      heightJitter="0.15" outputMode="height" result="height"/&gt;
   &lt;xvg:feLighting in="height" in2="albedo" surfaceScale="10" specularConstant="0.2"&gt;
     &lt;feDistantLight azimuth="225" elevation="45"/&gt;
   &lt;/xvg:feLighting&gt;
@@ -622,7 +622,7 @@ horizontal axis.  Set @ScatterFX.FlipX and @ScatterFX.FlipY.</li>
 vertical period defaults to the horizontal one.  Sets @ScatterFX.PeriodX and @ScatterFX.PeriodY.</li>
 <li>`resampleMethod`: `bilinear` (the default), `neighbour` (or `neighbor`) or `auto`.  Sets
 @ScatterFX.ResampleMethod.</li>
-<li>`xvg:outputMode`: `image` (the default) or `height`, which produces a floating-point height map from the alpha of
+<li>`outputMode`: `image` (the default) or `height`, which produces a floating-point height map from the alpha of
 the particles for effects such as `feDiffuseLighting`.  The `background` then supplies the base height and can name
 a height result.  The unprefixed `outputMode` is also accepted.  Sets @ScatterFX.OutputMode.</li>
 </list>
@@ -665,7 +665,7 @@ elements set @FlowFX.Stops instead.</li>
 <li>`easing`: `linear` (the default), `in`, `out`, `inOut`, `cubicIn`, `cubicOut`, `cubicInOut`, `circleIn`,
 `circleOut` or `circleInOut`, which shapes the change in width set by `taper`.  Sets @FlowFX.Easing.</li>
 <li>`stacking`: `random` (the default) or `flow`.  Sets @FlowFX.Stacking.</li>
-<li>`xvg:outputMode`: `height` (the default), `image` or `vector`.  `vector` is required with `direction` content.
+<li>`outputMode`: `height` (the default), `image` or `vector`.  `vector` is required with `direction` content.
 The unprefixed `outputMode` is also accepted.  Sets @FlowFX.OutputMode.</li>
 <li>`wavelengthX`, `wavelengthY`, `originX`, `originY`, `cellWidth` and `cellHeight`: lengths that set the
 corresponding @FlowFX fields.  Percentages in X lengths refer to the width of the filter region and percentages in Y
@@ -698,6 +698,77 @@ keeps its default.  Other renderers do not draw the element.
   &lt;feDiffuseLighting in="height" surfaceScale="4" lighting-color="#d8a868"&gt;
     &lt;feDistantLight azimuth="225" elevation="45"/&gt;
   &lt;/feDiffuseLighting&gt;
+&lt;/filter&gt;
+</pre>
+
+The `xvg:feWeave` element generates woven cloth with @WeaveFX, for linen, denim, tweed, satin and tartan.  It
+takes no primary input.  Its own attributes are unprefixed:
+
+<list type="bullet">
+<li>`pattern`: `plain` (the default), `twill`, `herringbone`, `satin`, `basket` or `custom`.  Sets
+@WeaveFX.Pattern.</li>
+<li>`draft`: the lift matrix of a `custom` pattern, as rows of `0` and `1` separated by `/` or spaces, such as
+`1100/0110/0011/1001`.  Sets @WeaveFX.Draft.</li>
+<li>`floatOver`, `floatUnder`, `twillStep` and `chevronWidth`: integers that tune the pattern, where 0 selects the
+pattern default.  Set the corresponding @WeaveFX fields.</li>
+<li>`content`: `colour` (or `color`, the default), `height`, `mask`, `id` or `direction`.  Sets
+@WeaveFX.Content.</li>
+<li>`outputMode`: `image` (the default), `height` or `vector`.  `vector` is required with `direction` content.
+The unprefixed `outputMode` is also accepted.  Sets @WeaveFX.OutputMode.</li>
+<li>`profile`: `cylinder` (the default), `parabola`, `cosine`, `linear` or `flat`.  Sets @WeaveFX.Profile.</li>
+<li>`warpSpacing`, `weftSpacing`, `originX` and `originY`: lengths that set the corresponding @WeaveFX fields.
+Percentages in `warpSpacing` and `originX` refer to the width of the filter region and percentages in `weftSpacing`
+and `originY` to its height.</li>
+<li>`warpWidth` and `weftWidth`: yarn diameters.  Percentages refer to the resolved yarn spacing.  Set
+@WeaveFX.WarpWidth and @WeaveFX.WeftWidth.</li>
+<li>`wobbleScale`: the wavelength of the yarn wander.  Percentages refer to the normalised diagonal of the filter
+region.  Sets @WeaveFX.WobbleScale.</li>
+<li>`warpColour`, `weftColour` and `gapColour`, or the `Color` spellings: CSS colours, including `currentColor`.
+Set @WeaveFX.WarpColour, @WeaveFX.WeftColour and @WeaveFX.GapColour.</li>
+<li>`warpMap` and `weftMap`: the `result` names of earlier primitives that texture the yarns in `colour` content.
+Set @WeaveFX.WarpMap and @WeaveFX.WeftMap.</li>
+<li>`fillMode`: `continuous` (the default) or `local`.  Sets @WeaveFX.FillMode.</li>
+<li>`resampleMethod`: `bilinear` (the default), `neighbour` (or `neighbor`) or `auto`.  Sets
+@WeaveFX.ResampleMethod.</li>
+<li>`colormap`: a named colourmap such as `cmap:viridis` for `height`, `mask` or `id` content in `image` output.  Sets
+@WeaveFX.ColourMap.  Child `stop` elements set @WeaveFX.Stops instead.</li>
+<li>`seed`: a 64-bit integer.  Sets @WeaveFX.Seed.</li>
+<li>`twistPlies`, `periodX` and `periodY`: integers that set the corresponding @WeaveFX fields.</li>
+<li>`angle`, `crimp`, `twist`, `twistDepth`, `fibreDepth`, `fibreScale`, `slub`, `wobble`, `peakHeight`, `gapHeight`,
+`heightJitter`, `shading`, `hueJitter`, `chromaJitter` and `lightJitter`: numbers that set the corresponding @WeaveFX
+fields.</li>
+</list>
+
+Choice values are matched without regard to case.  The shared `x`, `y`, `width`, `height`, `result` and
+`color-interpolation-filters` attributes apply as they do to standard primitives.  `warpWidth`, `weftWidth`, `crimp`,
+`twistDepth`, `fibreDepth`, `slub`, `wobble`, `peakHeight`, `gapHeight` and `shading` can be mapped with `xvg:param`
+children.  An invalid value is reported and the field keeps its default.  Other renderers do not draw the element.
+
+<pre>
+&lt;filter id="denim" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"&gt;
+  &lt;xvg:feWeave pattern="twill" floatOver="3" floatUnder="1" warpSpacing="4" weftSpacing="4"
+      warpColor="#2b4a7a" weftColor="#e8e2d4" twist="1.5" slub="0.2" seed="3"/&gt;
+&lt;/filter&gt;
+</pre>
+
+For a fuzzy nap, repeat the weave settings with `content="direction"` and `outputMode="vector"`, and name the
+result in the `field` of an `xvg:feFlow` with `fieldMode="inputVector"`.  The fibres follow each yarn of the weave:
+
+<pre>
+&lt;filter id="wool" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"&gt;
+  &lt;xvg:feWeave pattern="twill" warpSpacing="6" weftSpacing="6" warpColor="#6e2a2a" weftColor="#4e1c1c"
+      result="cloth"/&gt;
+  &lt;xvg:feWeave pattern="twill" warpSpacing="6" weftSpacing="6" content="direction" outputMode="vector"
+      result="yarns"/&gt;
+  &lt;xvg:feFlow fieldMode="inputVector" field="yarns" fieldStrength="1" cellWidth="2.5" cellHeight="2.5"
+      steps="10" stepLength="0.8" strandWidth="0.35" taper="0.8" bidirectional="true" combineMode="over"
+      content="colour" outputMode="image" result="fibres"&gt;
+    &lt;stop offset="0" stop-color="#b8605a"/&gt;&lt;stop offset="1" stop-color="#f0b8a8"/&gt;
+  &lt;/xvg:feFlow&gt;
+  &lt;feComponentTransfer in="fibres" result="fuzz"&gt;
+    &lt;feFuncA type="linear" slope="0.7"/&gt;
+  &lt;/feComponentTransfer&gt;
+  &lt;feMerge&gt;&lt;feMergeNode in="cloth"/&gt;&lt;feMergeNode in="fuzz"/&gt;&lt;/feMerge&gt;
 &lt;/filter&gt;
 </pre>
 
@@ -763,7 +834,7 @@ do not draw the element.
   &lt;/linearGradient&gt;
   &lt;filter id="terrain"&gt;
     &lt;xvg:feFractalNoise type="fractalNoise" baseFrequency="0.015" numOctaves="5" normalise="true"
-        xvg:outputMode="height" result="height"/&gt;
+        outputMode="height" result="height"/&gt;
     &lt;xvg:feGradientMap in="height" href="#terrain_ramp" result="albedo"/&gt;
     &lt;xvg:feLighting in="height" in2="albedo" surfaceScale="14" specularConstant="0.2"&gt;
       &lt;feDistantLight azimuth="225" elevation="38"/&gt;
@@ -811,7 +882,7 @@ into a vector field that drives a displacement.
 <pre>
 &lt;defs xmlns:xvg="http://www.kotuku.dev/xmlns/svg"&gt;
   &lt;filter id="rings"&gt;
-    &lt;xvg:feCellular seed="3" cellSize="22%" mode="f1" xvg:outputMode="height" result="dist"/&gt;
+    &lt;xvg:feCellular seed="3" cellSize="22%" mode="f1" outputMode="height" result="dist"/&gt;
     &lt;xvg:feMath in="dist" operator="multiply" valueB="18.85" result="phase"/&gt;
     &lt;xvg:feMath in="phase" operator="sin" result="wave"/&gt;
     &lt;xvg:feMath in="wave" operator="multiply" valueB="0.5" result="half"/&gt;
@@ -874,8 +945,8 @@ position of each pixel.
     &lt;xvg:feLookup in="SourceGraphic" scaleX="-1" offsetX="1"/&gt;
   &lt;/filter&gt;
   &lt;filter id="polar"&gt;
-    &lt;xvg:feMath operator="position" xvg:outputMode="vector" result="pos"/&gt;
-    &lt;xvg:feMath in="pos" operator="subtract" valueB="0.5" xvg:outputMode="vector" result="d"/&gt;
+    &lt;xvg:feMath operator="position" outputMode="vector" result="pos"/&gt;
+    &lt;xvg:feMath in="pos" operator="subtract" valueB="0.5" outputMode="vector" result="d"/&gt;
     &lt;xvg:feMath in="d" operator="vecX" result="dx"/&gt;
     &lt;xvg:feMath in="d" operator="vecY" result="dy"/&gt;
     &lt;xvg:feMath in="dy" in2="dx" operator="atan2" result="angle"/&gt;
@@ -884,7 +955,7 @@ position of each pixel.
   &lt;/filter&gt;
   &lt;filter id="cells"&gt;
     &lt;feImage href="tile.png" width="20%" height="20%" result="tile"/&gt;
-    &lt;xvg:feCellular seed="5" cellSize="25%" mode="f1" xvg:outputMode="height" result="dist"/&gt;
+    &lt;xvg:feCellular seed="5" cellSize="25%" mode="f1" outputMode="height" result="dist"/&gt;
     &lt;xvg:feLookup in="tile" xMap="dist" yMap="dist" scaleX="6" scaleY="3" edgeMode="repeat"/&gt;
   &lt;/filter&gt;
   &lt;filter id="stmap"&gt;

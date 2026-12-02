@@ -1,0 +1,579 @@
+<?xml version="1.0"?>
+<?xml-stylesheet type="text/xsl" href="class.xsl"?>
+
+<book>
+  <info>
+    <name>WeaveFX</name>
+    <type>class</type>
+    <module>Filter</module>
+    <comment>Generates procedural woven cloth from interlacing warp and weft yarns.</comment>
+    <version>1</version>
+    <id>e1bfd8a4</id>
+    <idstring>WEAVEFX</idstring>
+    <category>Graphics</category>
+    <copyright>Paul Manias © 2010-2026</copyright>
+    <description>
+<p>WeaveFX is a source effect that takes no primary input.  It models cloth as vertical warp yarns, spaced by <fl>WarpSpacing</fl>, interlaced with horizontal weft yarns, spaced by <fl>WeftSpacing</fl>.  <fl>Pattern</fl> selects which yarn lies on top at each crossing: <code>PLAIN</code> tabby, <code>TWILL</code>, <code>HERRINGBONE</code>, <code>SATIN</code>, <code>BASKET</code>, or a <code>CUSTOM</code> lift matrix given by <fl>Draft</fl>.  <fl>FloatOver</fl>, <fl>FloatUnder</fl>, <fl>TwillStep</fl> and <fl>ChevronWidth</fl> tune the selected pattern, and their default of 0 selects an idiomatic weave for each pattern.  Every sample is evaluated from its position alone, so clipped, partial and full redraws produce identical values.</p>
+<p>Lengths are in primitive units.  Percentages in <fl>WarpSpacing</fl> and <fl>OriginX</fl> refer to the width of the filter region, percentages in <fl>WeftSpacing</fl> and <fl>OriginY</fl> refer to its height, and percentages in <fl>WarpWidth</fl> and <fl>WeftWidth</fl> refer to the resolved spacing of their yarns.  Percentages in <fl>WobbleScale</fl> refer to the normalised diagonal of the filter region (<code>sqrt((width^2 + height^2) / 2)</code>).  <fl>Angle</fl> rotates the cloth about its origin.</p>
+<p><fl>Content</fl> selects the generated field:</p>
+<list type="bullet">
+<li><code>COLOUR</code>: Shaded cloth drawn in <fl>WarpColour</fl> and <fl>WeftColour</fl>, or textured by <fl>WarpMap</fl> and <fl>WeftMap</fl>, over
+<fl>GapColour</fl> in the open pores.  <fl>Shading</fl> darkens yarn edges, crossings and ply grooves, and <fl>HueJitter</fl>,
+<fl>ChromaJitter</fl> and <fl>LightJitter</fl> vary the colour of each yarn in OKLCH.</li>
+<li><code>HEIGHT</code>: A relief field that rises from <fl>GapHeight</fl> in the pores to <fl>PeakHeight</fl> on the yarn crests, shaped
+across each yarn by <fl>Profile</fl> and undulating over and under the crossings by <fl>Crimp</fl>.</li>
+<li><code>MASK</code>: Yarn coverage in [0, 1].</li>
+<li><code>ID</code>: A seeded hash in (0, 1) for each yarn, and 0 in the pores, which can drive <class name="GradientMapFX">GradientMapFX</class> to colour
+individual threads.</li>
+<li><code>DIRECTION</code>: The unit tangent of the top yarn, as a <code>VECTOR_F32</code> surface that can steer <class name="FlowFX">FlowFX</class> fibres.  This
+requires <code>OutputMode = VECTOR</code>, and is <code>(0, 0)</code> in the pores.</li>
+</list>
+<p><fl>Twist</fl>, <fl>TwistPlies</fl> and <fl>TwistDepth</fl> cut helical ply grooves along each yarn, and <fl>FibreDepth</fl> and <fl>FibreScale</fl> add fine spun striations.  <fl>Slub</fl> thickens and thins each yarn irregularly along its length, and <fl>Wobble</fl> lets the yarn centres wander for a hand-woven look.  Ply grooves, fibres, <fl>Crimp</fl> and <fl>Profile</fl> shape the relief and the shading, so in <code>COLOUR</code> content they have no effect when <fl>Shading</fl> is 0.  When yarns shrink below the pixel scale, the cloth fades smoothly to its area-weighted mean colour or height instead of producing moiré patterns.</p>
+<p>In <code>IMAGE</code> <fl>OutputMode</fl>, <code>HEIGHT</code>, <code>MASK</code> and <code>ID</code> content are clamped to [0, 1] and drawn in opaque greyscale, or through <fl>ColourMap</fl> or <fl>Stops</fl>.  Set <fl>OutputMode</fl> to <code>HEIGHT</code> for an unclamped floating-point surface that feeds <class name="LightingFX">LightingFX</class> without 8-bit terracing.  <code>COLOUR</code> content cannot be combined with a numeric <fl>OutputMode</fl>.</p>
+<p><fl>PeriodX</fl> and <fl>PeriodY</fl> repeat the cloth, including all seeded variation, after a whole number of yarns, so that a single period can be repeated seamlessly by <class name="TileFX">TileFX</class>.</p>
+<p>For fuzzy wool, flannel or brushed cotton, render a second WeaveFX with the same pattern settings in <code>DIRECTION</code> content and bind it as the <class name="FlowFX" field="FieldFilter">FlowFX.FieldFilter</class> of a <class name="FlowFX">FlowFX</class> in <code>INPUT_VECTOR</code> <class name="FlowFX" field="FieldMode">FlowFX.FieldMode</class>.  Short, fine strands then grow along each yarn, turn where the top yarn changes from warp to weft, and stop in the open pores. Draw the strands in <code>COLOUR</code> content as a translucent layer over the cloth, or light the <class name="FlowFX">FlowFX</class> height with <class name="LightingFX">LightingFX</class> using the <code>COLOUR</code> weave as the albedo for a densely brushed nap.</p>
+<p><fl>WarpWidth</fl>, <fl>WeftWidth</fl>, <fl>Crimp</fl>, <fl>TwistDepth</fl>, <fl>FibreDepth</fl>, <fl>Slub</fl>, <fl>Wobble</fl>, <fl>PeakHeight</fl>, <fl>GapHeight</fl> and <fl>Shading</fl> can also vary across the area through parameter maps configured with <class name="FilterEffect" method="SetKey">FilterEffect.SetKey()</class>, for example <code>fx.acSetKey('WarpWidth', 'wear 0% 80%')</code> to wear the warp threads away.  Each map is sampled at the output pixel.</p>
+<p>In SVG, the effect is declared with the <code>xvg:feWeave</code> element and its parameter maps with <code>xvg:param</code> children.  See <fl>XMLDef</fl> and the <class name="SVG">SVG</class> class for the attributes.</p></description>
+    <source>
+      <file path="classes/">filter_weave.cpp</file>
+    </source>
+  </info>
+
+  <actions>
+    <action>
+      <name>Draw</name>
+      <comment>Render the effect to the target bitmap.</comment>
+      <prototype>ERR acDraw(*Object, DOUBLE X, DOUBLE Y, DOUBLE Width, DOUBLE Height)</prototype>
+      <tiriPrototype>err = Object.acDraw(X:num, Y:num, Width:num, Height:num)</tiriPrototype>
+      <input>
+        <param type="INT" name="X">The X position of the region to be drawn.</param>
+        <param type="INT" name="Y">The Y position of the region to be drawn.</param>
+        <param type="INT" name="Width">The width of the region to be drawn.</param>
+        <param type="INT" name="Height">The height of the region to be drawn.</param>
+      </input>
+      <description>
+<p>Draw fails with <code>ERR::InvalidValue</code> if <fl>Content</fl> and <fl>OutputMode</fl> disagree, if a <code>SATIN</code> or <code>CUSTOM</code> <fl>Pattern</fl> cannot be woven from its settings, or if <fl>PeriodX</fl> and <fl>PeriodY</fl> are not whole multiples of the pattern repeat or are combined with a rotation.  It fails with <code>ERR::OutOfRange</code> if the drawn area lies too many yarns from the origin to be evaluated precisely, or if a numeric height cannot be stored as a 32-bit float.</p>
+      </description>
+    </action>
+
+  </actions>
+
+  <fields>
+    <field>
+      <name>Angle</name>
+      <comment>Rotates the cloth clockwise about its origin, in degrees.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>The value must be finite and defaults to 0, which runs the warp vertically.  A periodic weave (<fl>PeriodX</fl> or <fl>PeriodY</fl> set) cannot be rotated, except by whole turns.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>ChevronWidth</name>
+      <comment>Warp columns in each half of a <code>HERRINGBONE</code> chevron.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>INT</type>
+      <description>
+<p>The twill reverses direction every ChevronWidth warp yarns.  Accepts 2 to 64, and defaults to 4.  Other patterns ignore this value.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>ChromaJitter</name>
+      <comment>Maximum OKLCH chroma variation for each yarn.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>Each yarn shifts its colour's chroma by a seeded amount of up to this value, clipped to the sRGB gamut.  Accepts 0 to 0.4, and defaults to 0.  Applies to <code>COLOUR</code> content.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>ColourMap</name>
+      <comment>Colours scalar <code>IMAGE</code> output through a pre-defined colour ramp.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>STRING</type>
+      <description>
+<p>Applies when <fl>Content</fl> is <code>HEIGHT</code>, <code>MASK</code> or <code>ID</code> and <fl>OutputMode</fl> is <code>IMAGE</code>.  The clamped value selects a colour from the named colourmap, from 0 to 1.  The following colourmaps from the matplotlib and seaborn projects are supported: <code>cmap:crest</code>, <code>cmap:flare</code>, <code>cmap:icefire</code>, <code>cmap:inferno</code>, <code>cmap:magma</code>, <code>cmap:mako</code>, <code>cmap:plasma</code>, <code>cmap:rocket</code>, <code>cmap:viridis</code>.</p>
+<p>Setting a colourmap replaces custom <fl>Stops</fl>.  Set an empty string to restore greyscale output.  Unknown names fail with <code>ERR::NotFound</code>.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>Content</name>
+      <comment>Selects the generated fabric field.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="WVK">WVK</type>
+      <description>
+<p><code>COLOUR</code> (the default) renders shaded cloth.  <code>HEIGHT</code> renders the yarn relief, <code>MASK</code> the yarn coverage in [0, 1], and <code>ID</code> a seeded value in (0, 1) for each yarn, with 0 in the pores.  <code>DIRECTION</code> renders the unit tangent of the top yarn and requires <fl>OutputMode</fl> to be <code>VECTOR</code>.  It can steer a <class name="FlowFX">FlowFX</class> in <code>INPUT_VECTOR</code> mode to grow fibres along the threads.</p>
+<p><code>COLOUR</code> content requires <code>OutputMode = IMAGE</code>.  <code>HEIGHT</code>, <code>MASK</code> and <code>ID</code> content accept <code>IMAGE</code> and <code>HEIGHT</code> output.  A mismatch is reported when the effect is drawn.</p>
+<types lookup="WVK"/>
+      </description>
+    </field>
+
+    <field>
+      <name>Crimp</name>
+      <comment>Depth of the over-and-under undulation of each yarn.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>A yarn rises where it crosses over another and dips where it passes under, with a smooth transition between.  0 gives coplanar yarns and 1 the full undulation.  Accepts 0 to 1, and defaults to 0.5.  This control accepts a parameter map.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>Draft</name>
+      <comment>Binary lift matrix for the <code>CUSTOM</code> pattern.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>STRING</type>
+      <description>
+<p>Rows of <code>0</code> and <code>1</code> characters, from top to bottom and separated by <code>/</code> or white space.  A <code>1</code> places the warp over the weft at that crossing and a <code>0</code> places the weft on top.  Every row must have the same length, and the matrix can be from 1x1 up to 64x64.  For example, <code>1100/0110/0011/1001</code> is a 2/2 twill.  Invalid text fails with <code>ERR::InvalidValue</code>.  The draft repeats across the cloth, and its dimensions set the pattern repeat.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>FibreDepth</name>
+      <comment>Depth of fine spun striations along each yarn.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>Accepts 0 to 1, and defaults to 0.  <fl>FibreScale</fl> sets the number of striations across a yarn, and <fl>Twist</fl> turns them around it.  This control accepts a parameter map.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>FibreScale</name>
+      <comment>Number of fibre striations across the width of a yarn.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>Accepts values greater than 0 up to 64, and defaults to 6.  Has no effect unless <fl>FibreDepth</fl> is greater than 0.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>FillMode</name>
+      <comment>Selects how <fl>WarpMap</fl> and <fl>WeftMap</fl> are mapped onto the yarns.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="LFM">LFM</type>
+      <description>
+<p><code>CONTINUOUS</code>, the default, samples the texture in the cloth's own unrotated coordinates, measured from the top-left corner of the filter region, so the texture turns with <fl>Angle</fl>.  A stripe image therefore dyes the yarns that run along its stripes, which suits tartan and gingham.  <code>LOCAL</code> stretches the producer's subregion along each yarn in its own <code>(u, v)</code> coordinates.</p>
+<types lookup="LFM"/>
+      </description>
+    </field>
+
+    <field>
+      <name>FloatOver</name>
+      <comment>Number of crossings for which a warp yarn stays on top.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>INT</type>
+      <description>
+<p>For <code>TWILL</code> and <code>HERRINGBONE</code>, the consecutive warp-over crossings (default 2).  For <code>SATIN</code>, the length of a float, which is one less than the harness count (default 4 for a 5-harness satin), and at least 3.  For <code>BASKET</code>, the size of each warp group (default 2).  Accepts 0 to 32, where 0 selects the pattern default.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>FloatUnder</name>
+      <comment>Number of crossings for which a warp yarn stays underneath.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>INT</type>
+      <description>
+<p>For <code>TWILL</code> and <code>HERRINGBONE</code>, the consecutive warp-under crossings (default 2).  For <code>BASKET</code>, the size of each weft group (default 2).  Accepts 0 to 32, where 0 selects the pattern default.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>GapColour</name>
+      <comment>Colour of the open pores between yarns.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>struct FRGB</type>
+      <description>
+<p>Stored in straight sRGB RGBA format with components clamped to [0, 1].  Defaults to transparent, so the cloth can be composited over a backing.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>GapHeight</name>
+      <comment>Surface height in the open pores between yarns.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>Used by <code>HEIGHT</code> content.  The value must be finite and defaults to 0.  This control accepts a parameter map.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>HeightJitter</name>
+      <comment>Maximum relative height variation for each yarn.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>Each yarn's crest height is scaled by a seeded factor between <code>1 - HeightJitter</code> and <code>1 + HeightJitter</code>.  Accepts 0 to 1, and defaults to 0.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>HueJitter</name>
+      <comment>Maximum OKLCH hue variation for each yarn, in degrees.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>Accepts 0 to 180, and defaults to 0.  Applies to <code>COLOUR</code> content.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>LightJitter</name>
+      <comment>Maximum OKLCH lightness variation for each yarn.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>Accepts 0 to 1, and defaults to 0.  Applies to <code>COLOUR</code> content.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>OriginX</name>
+      <comment>Horizontal origin of the cloth.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>UNIT</type>
+      <description>
+<p>Measured from the left edge of the filter region.  Percentages refer to the width of the filter region.  Defaults to 0.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>OriginY</name>
+      <comment>Vertical origin of the cloth.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>UNIT</type>
+      <description>
+<p>Measured from the top edge of the filter region.  Percentages refer to the height of the filter region.  Defaults to 0.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>OutputMode</name>
+      <comment>Selects an image or a floating-point result.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="FOM">FOM</type>
+      <description>
+<p><code>IMAGE</code>, the default, writes RGBA8 pixels.  <code>HEIGHT</code> writes an unclamped floating-point scalar surface for <code>HEIGHT</code>, <code>MASK</code> or <code>ID</code> content, and <code>VECTOR</code> writes the floating-point tangents of <code>DIRECTION</code> content.</p>
+<types lookup="FOM"/>
+      </description>
+    </field>
+
+    <field>
+      <name>Pattern</name>
+      <comment>Selects the interlacing pattern.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="WVP">WVP</type>
+      <description>
+<p><code>PLAIN</code> (the default) is a 1/1 tabby.  <code>TWILL</code> steps a run of <fl>FloatOver</fl> warp-over crossings and <fl>FloatUnder</fl> warp-under crossings by <fl>TwillStep</fl> on each weft, for denim and gabardine.  <code>HERRINGBONE</code> reverses the twill every <fl>ChevronWidth</fl> warp yarns.  <code>SATIN</code> ties each warp down once per repeat to leave long smooth floats, with <fl>TwillStep</fl> as the move number.  <code>BASKET</code> interlaces groups of parallel yarns.  <code>CUSTOM</code> repeats the lift matrix given by <fl>Draft</fl>.</p>
+<types lookup="WVP"/>
+      </description>
+    </field>
+
+    <field>
+      <name>PeakHeight</name>
+      <comment>Crest height of the yarns.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>Used by <code>HEIGHT</code> content.  The value must be finite and at least 0, and defaults to 1.  This control accepts a parameter map.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>PeriodX</name>
+      <comment>Horizontal repeat period, in warp yarns.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>INT</type>
+      <description>
+<p>The cloth, including all seeded variation, repeats after this many warp yarns.  It must be a whole multiple of the pattern's horizontal repeat, and the cloth cannot be rotated.  Accepts 0 to 1048576, where 0 disables the horizontal repeat.  For a seamless tile, set the tile width to <code>PeriodX * WarpSpacing</code> with <fl>OriginX</fl> at 0.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>PeriodY</name>
+      <comment>Vertical repeat period, in weft yarns.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>INT</type>
+      <description>
+<p>The cloth, including all seeded variation, repeats after this many weft yarns.  It must be a whole multiple of the pattern's vertical repeat, and the cloth cannot be rotated.  Accepts 0 to 1048576, where 0 disables the vertical repeat.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>Profile</name>
+      <comment>Cross-section shape of each yarn.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="FLP">FLP</type>
+      <description>
+<p><code>CYLINDER</code> (the default) gives round yarns.  <code>PARABOLA</code>, <code>COSINE</code> and <code>LINEAR</code> give progressively softer or more pointed crests, and <code>FLAT</code> gives flat tape-like yarns.  Shapes the relief of <code>HEIGHT</code> content and the shading of <code>COLOUR</code> content.</p>
+<types lookup="FLP"/>
+      </description>
+    </field>
+
+    <field>
+      <name>ResampleMethod</name>
+      <comment>Selects the interpolation used to sample <fl>WarpMap</fl> and <fl>WeftMap</fl>.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="VSM">VSM</type>
+      <description>
+<p>Accepts <code>AUTO</code>, <code>NEIGHBOUR</code> and <code>BILINEAR</code> (the default).  <code>AUTO</code> selects bilinear interpolation.</p>
+<types lookup="VSM"/>
+      </description>
+    </field>
+
+    <field>
+      <name>Seed</name>
+      <comment>Seeds every random variation.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>INT64</type>
+      <description>
+<p>Seeds the colour and height jitter, slubs, wobble, fibres and <code>ID</code> values.  Identical settings and seeds produce identical cloth.  Defaults to 0.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>Shading</name>
+      <comment>Strength of the built-in shading in <code>COLOUR</code> content.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>Darkens yarn edges, the dips under crossings and ply grooves to give the cloth depth.  Set 0 for flat albedo colours, for example as the albedo of a <class name="LightingFX">LightingFX</class> lit by <code>HEIGHT</code> content.  Accepts 0 to 1, and defaults to 0.35. This control accepts a parameter map.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>Slub</name>
+      <comment>Irregular thickening and thinning along each yarn.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>Simulates the slubs of linen, raw silk and burlap.  Accepts 0 to 0.75, and defaults to 0.  This control accepts a parameter map.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>Stops</name>
+      <comment>Draws scalar <code>IMAGE</code> output through a custom colour ramp.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>kt::vector&lt;GradientStop&gt;</type>
+      <description>
+<p>Applies when <fl>Content</fl> is <code>HEIGHT</code>, <code>MASK</code> or <code>ID</code> and <fl>OutputMode</fl> is <code>IMAGE</code>.  At least two stops are required, or the setter fails with <code>ERR::InvalidValue</code>.  Setting stops replaces any named <fl>ColourMap</fl>; set an empty array to clear the ramp.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>TwillStep</name>
+      <comment>Diagonal step of a twill, or the move number of a satin.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>INT</type>
+      <description>
+<p>For <code>TWILL</code> and <code>HERRINGBONE</code>, the number of warps that the pattern shifts on each weft.  Positive values give a Z (right-hand) twill and negative values an S (left-hand) twill, and the default is 1.  For <code>SATIN</code>, the move number, which must be coprime with the harness count and lie between 2 and the harness count less 2, in either direction.  The default picks the smallest valid move, and a 4-harness satin uses a fixed broken repeat instead.  Accepts -31 to 31, where 0 selects the pattern default.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>Twist</name>
+      <comment>Helical ply turns for each yarn spacing along a yarn.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>Positive values give a Z twist and negative values an S twist.  Accepts -16 to 16, and defaults to 0.  The twist is visible through the ply grooves set by <fl>TwistDepth</fl> and the fibres set by <fl>FibreDepth</fl>.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>TwistDepth</name>
+      <comment>Depth of the ply grooves of twisted yarns.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>Relative to the height of a yarn.  Accepts 0 to 1, and defaults to 0.25.  Has no effect unless <fl>Twist</fl> is non-zero. This control accepts a parameter map.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>TwistPlies</name>
+      <comment>Number of plies twisted into each yarn.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>INT</type>
+      <description>
+<p>Accepts 1 to 6, and defaults to 2.  Has no effect unless <fl>Twist</fl> is non-zero.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>WarpColour</name>
+      <comment>The base colour of warp yarns when <fl>WarpMap</fl> is not bound.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>struct FRGB</type>
+      <description>
+<p>Stored in straight sRGB RGBA format with components clamped to [0, 1].  Defaults to <code>#d9ceb8</code> (opaque), the colour of unbleached linen.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>WarpMap</name>
+      <comment>Optional upstream effect supplying a colour texture for warp yarns.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type class="FilterEffect">*FilterEffect</type>
+      <description>
+<p>Bind an earlier image-producing effect in the same filter to colour the warp yarns in <code>COLOUR</code> content, in place of <fl>WarpColour</fl>.  <fl>FillMode</fl> selects how the texture is mapped and <fl>ResampleMethod</fl> how it is sampled.  Transparent texels leave that part of the yarn out.  The binding is ignored for other content.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>WarpSpacing</name>
+      <comment>Distance between neighbouring warp yarns.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>UNIT</type>
+      <description>
+<p>Percentages refer to the width of the filter region.  The value must be finite and greater than 0, and defaults to <code>4%</code>.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>WarpWidth</name>
+      <comment>Diameter of the warp yarns.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>UNIT</type>
+      <description>
+<p>Percentages refer to the resolved <fl>WarpSpacing</fl>.  Widths beyond the spacing are clamped to it, and 0 omits the warp yarns.  The value must be finite and at least 0, and defaults to <code>80%</code>.  This control accepts a parameter map, which can wear the cloth away or tear holes in it.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>WeftColour</name>
+      <comment>The base colour of weft yarns when <fl>WeftMap</fl> is not bound.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>struct FRGB</type>
+      <description>
+<p>Stored in straight sRGB RGBA format with components clamped to [0, 1].  Defaults to <code>#c2b49a</code> (opaque).</p>
+      </description>
+    </field>
+
+    <field>
+      <name>WeftMap</name>
+      <comment>Optional upstream effect supplying a colour texture for weft yarns.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type class="FilterEffect">*FilterEffect</type>
+      <description>
+<p>Bind an earlier image-producing effect in the same filter to colour the weft yarns in <code>COLOUR</code> content, in place of <fl>WeftColour</fl>.  <fl>FillMode</fl> selects how the texture is mapped and <fl>ResampleMethod</fl> how it is sampled.  Transparent texels leave that part of the yarn out.  The binding is ignored for other content.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>WeftSpacing</name>
+      <comment>Distance between neighbouring weft yarns.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>UNIT</type>
+      <description>
+<p>Percentages refer to the height of the filter region.  The value must be finite and greater than 0, and defaults to <code>4%</code>.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>WeftWidth</name>
+      <comment>Diameter of the weft yarns.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>UNIT</type>
+      <description>
+<p>Percentages refer to the resolved <fl>WeftSpacing</fl>.  Widths beyond the spacing are clamped to it, and 0 omits the weft yarns.  The value must be finite and at least 0, and defaults to <code>80%</code>.  This control accepts a parameter map.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>Wobble</name>
+      <comment>Lateral wander of the yarn centres, as a fraction of the yarn spacing.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>Bends the yarns smoothly for the irregularity of hand-woven cloth.  <fl>WobbleScale</fl> sets the wavelength of the wander. Accepts 0 to 0.5, and defaults to 0.  This control accepts a parameter map.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>WobbleScale</name>
+      <comment>Wavelength of the <fl>Wobble</fl> wander.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>UNIT</type>
+      <description>
+<p>Percentages refer to the normalised diagonal of the filter region.  The value must be finite and greater than 0, and defaults to <code>25%</code>.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>XMLDef</name>
+      <comment>Describes the primitive using the <class name="FilterEffect" field="XMLDef">FilterEffect.XMLDef</class> format.</comment>
+      <access read="G">Get</access>
+      <type>STRING</type>
+      <description>
+<p>The element is <code>xvg:feWeave</code>, with lower camel-case attributes named after the fields, <code>warpMap</code> and <code>weftMap</code> references to earlier results, an <code>xvg:param</code> child for each parameter map, and a <code>colormap</code> attribute or <code>stop</code> children for the colour ramp.  Fields at their default values are omitted.</p>
+      </description>
+      <tags>caller-owns-result</tags>
+    </field>
+
+  </fields>
+  <types>
+    <constants lookup="FLP" comment="Cross-section height profiles for FlowFX strands and WeaveFX yarns.">
+      <const name="COSINE">Raised cosine arch 0.5 * (1 + cos(pi * d)).</const>
+      <const name="CYLINDER">Semicircular ridge sqrt(1 - d^2); produces natural cylindrical highlights under LightingFX.</const>
+      <const name="FLAT">Constant height across the strand width with an anti-aliased edge.</const>
+      <const name="LINEAR">Triangular tent ridge 1 - |d|.</const>
+      <const name="PARABOLA">Smooth parabolic arch 1 - d^2.</const>
+    </constants>
+
+    <constants lookup="FOM" comment="Output modes for numerical filter effects.">
+      <const name="HEIGHT">Produce a single-component SCALAR_F32 floating-point surface for numerical filter inputs.</const>
+      <const name="IMAGE">Produce the usual RGBA8 colour image.</const>
+      <const name="NATIVE">BlurFX preserves its input format, including scalar and vector floats.</const>
+      <const name="VECTOR">Produce a two-component VECTOR_F32 floating-point surface.</const>
+    </constants>
+
+    <constants lookup="LFM" comment="Texture coordinate modes for paving and weave maps.">
+      <const name="CONTINUOUS">Sample ElementMap continuously in output coordinates across the pattern.</const>
+      <const name="LOCAL">Map ElementMap across each element in its own local coordinates, rotating with the element.</const>
+    </constants>
+
+    <constants lookup="VSM">
+      <const name="AUTO">Selects a resampling method automatically.  The choice depends on the operation.</const>
+      <const name="BESSEL">Uses a broad Bessel filter that can preserve detail during resampling, but is slower than the smaller-kernel methods.</const>
+      <const name="BICUBIC">Produces a similar result to <code>BILINEAR</code> at a slightly higher CPU cost and a marginally sharper after-effect.</const>
+      <const name="BILINEAR">Bilinear is a common algorithm that produces a reasonable quality image quickly.</const>
+      <const name="BLACKMAN">Five times slower than <code>BILINEAR</code>, the final result will be less sharp than SINC.</const>
+      <const name="GAUSSIAN">Uses a Gaussian filter that softens the result, reducing aliasing at the cost of sharp edge detail.</const>
+      <const name="KAISER">Uses a Kaiser-windowed filter, giving smooth interpolation with low ringing and a cost close to <code>BILINEAR</code>.</const>
+      <const name="LANCZOS">This well known algorithm may serve as a point of comparison for evaluating the results of other methods.  It shares characteristics with <code>SINC</code> and <code>BLACKMAN</code>.</const>
+      <const name="MITCHELL">Uses a Mitchell-Netravali filter, balancing sharpness and smoothness at a cost similar to <code>BICUBIC</code>.</const>
+      <const name="NEIGHBOUR">Nearest neighbour is the fastest sampler at the cost of poor quality.</const>
+      <const name="QUADRIC">Uses a quadratic filter with a modest kernel, giving smoother results than <code>BILINEAR</code> with limited extra cost.</const>
+      <const name="SINC">Five times slower than <code>BILINEAR</code>, the final result is of very good quality.</const>
+      <const name="SPLINE16">About twice as slow as <code>BILINEAR</code>, this method samples a 4x4 area and produces a considerably better result, and is a good choice for enlarging images without producing artifacts when contrasting colours are present.</const>
+    </constants>
+
+    <constants lookup="WVK" comment="Output content types for WeaveFX.">
+      <const name="COLOUR">Rendered woven fabric with optional yarn colour variation and self-shading.</const>
+      <const name="DIRECTION">Dominant yarn tangent vector (tx, ty) as a VECTOR_F32 surface.</const>
+      <const name="HEIGHT">Surface relief field combining yarn cross-section and crimp.</const>
+      <const name="ID">Deterministic per-yarn hash in (0, 1), with 0 in open gaps.</const>
+      <const name="MASK">Accumulated yarn coverage in [0, 1].</const>
+    </constants>
+
+    <constants lookup="WVP" comment="Interlacing weave patterns for WeaveFX.">
+      <const name="BASKET">Grouped parallel yarns interlacing together.</const>
+      <const name="CUSTOM">User-defined binary lift matrix supplied through Draft.</const>
+      <const name="HERRINGBONE">Reversing twill that flips direction every ChevronWidth warp columns.</const>
+      <const name="PLAIN">Classic 1/1 over-under tabby weave.</const>
+      <const name="SATIN">Smooth long-float weave with non-adjacent tie-downs.</const>
+      <const name="TWILL">Diagonal ribbed weave controlled by FloatOver, FloatUnder and TwillStep.</const>
+    </constants>
+
+  </types>
+  <structs>
+  </structs>
+</book>
