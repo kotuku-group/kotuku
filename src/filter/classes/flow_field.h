@@ -16,6 +16,8 @@
 #include "../cellular_noise.h"
 #include "../../vector/easing.h"
 
+#define FILTER_FLOW_GRADIENT_LUT TRUE // Fast lookups - very slight accuracy cost
+
 constexpr int FLOW_MAX_OCTAVES = 8;
 constexpr int FLOW_MAX_STEPS = 256;
 constexpr double FLOW_MAX_DENSITY = 16.0;
@@ -270,8 +272,30 @@ class flow_field_sampler {
    double m_curl_min_length = 0.0;
 
    static flow_vec2 gradient(uint64_t Key) {
+#ifdef FILTER_FLOW_GRADIENT_LUT
+      // Use the centre of each angular bucket.  Build the first quadrant by rotation and derive the other three
+      // by symmetry.  The initial angle is pi / 256 and the rotation step is 2 * pi / 256.
+      static constexpr auto gradient_table = [] {
+         std::array<flow_vec2, 256> gradients;
+         constexpr size_t quadrant = gradients.size() / 4;
+         constexpr flow_vec2 step { 0.99969881869620425, 0.024541228522912288 };
+         flow_vec2 direction { 0.9999247018391445, 0.012271538285719925 };
+         for (size_t i = 0; i < quadrant; i++) {
+            const double x = direction.X, y = direction.Y;
+            gradients[i] = { x, y };
+            gradients[i + quadrant] = { -y, x };
+            gradients[i + 2 * quadrant] = { -x, -y };
+            gradients[i + 3 * quadrant] = { y, -x };
+            direction = { (x * step.X) - (y * step.Y), (x * step.Y) + (y * step.X) };
+         }
+         return gradients;
+      }();
+
+      return gradient_table[Key >> 56];
+#else
       const double angle = cellular_unit(Key) * FLOW_TWO_PI;
       return { std::cos(angle), std::sin(angle) };
+#endif
    }
 
    template<bool Value, bool Derivatives>
@@ -914,12 +938,24 @@ inline bool flow_before(const flow_strand_seed &A, const flow_strand_seed &B)
 // first and so are stacked beneath.  Projections depend only on relative seed positions, so periodic output still
 // repeats.  Ties fall back to flow_before().
 
-inline bool flow_before_along(const flow_strand_seed &A, const flow_strand_seed &B, double DX, double DY)
+struct flow_strand_order {
+   double Projection;
+   size_t Index;
+};
+
+inline void flow_sort_along(std::span<const flow_strand_seed> Strands, double DX, double DY,
+   std::vector<flow_strand_order> &Order)
 {
-   const double a = (A.X * DX) + (A.Y * DY);
-   const double b = (B.X * DX) + (B.Y * DY);
-   if (a != b) return a > b;
-   return flow_before(A, B);
+   Order.clear();
+   Order.reserve(Strands.size());
+   for (size_t i = 0; i < Strands.size(); i++) {
+      const auto &strand = Strands[i];
+      Order.push_back({ (strand.X * DX) + (strand.Y * DY), i });
+   }
+   std::sort(Order.begin(), Order.end(), [Strands](const flow_strand_order &A, const flow_strand_order &B) {
+      if (A.Projection != B.Projection) return A.Projection > B.Projection;
+      return flow_before(Strands[A.Index], Strands[B.Index]);
+   });
 }
 
 // Generates deterministic strand seeds for cell (I, J) using wrapped indices (WI, WJ).
