@@ -1088,7 +1088,10 @@ void svgState::applyStateToVector(objVector *Vector) const noexcept
    if (m_inner_join != VIJ::NIL) Vector->setInnerJoin(m_inner_join);
    if (m_line_cap != VLC::NIL)   Vector->setLineCap(m_line_cap);
    if (m_paint_order != VPO::END) Vector->setPaintOrder(m_paint_order);
-
+   else if (Vector->classID() IS CLASSID::VECTORTEXT) {
+      // VectorText defaults to painting the stroke first; SVG's initial paint-order is normal.
+      Vector->setPaintOrder(VPO::NORMAL);
+   }
 
    if (!m_display.empty()) {
       if (iequals("none", m_display))          Vector->setVisibility(VIS::HIDDEN);

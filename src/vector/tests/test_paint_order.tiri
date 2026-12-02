@@ -82,6 +82,16 @@ end
    assert(rect.paintOrder is VPO_NORMAL, f'PaintOrder should default to NORMAL, got {rect.paintOrder}')
 end
 
+@Test function TextDefaultsToStrokeFirst()
+   local scene, viewport = newScene()
+   local text = viewport.new('VectorText', { string='H' })
+   assert(text.paintOrder is VPO_STROKE_FILL_MARKERS,
+      f'VectorText PaintOrder should default to STROKE_FILL_MARKERS, got {text.paintOrder}')
+
+   text.paintOrder = VPO_NORMAL
+   assert(text.paintOrder is VPO_NORMAL, f'VectorText PaintOrder should accept NORMAL, got {text.paintOrder}')
+end
+
 @Test function AllOrdersRoundTrip()
    local scene, viewport = newScene()
    local rect = viewport.new('VectorRectangle', { width=10, height=10 })
@@ -168,16 +178,23 @@ end
 
 @Test function OutlinedTextShowsMoreFill()
    -- Outlined text is the main use case: painting the stroke first keeps the glyph shapes intact.
+   -- The VPO_END entry renders with the class default, which must match STROKE_FILL_MARKERS.
    local counts = { }
-   for order in values(array<int> { VPO_NORMAL, VPO_STROKE_FILL_MARKERS }) do
+   for order in values(array<int> { VPO_NORMAL, VPO_STROKE_FILL_MARKERS, VPO_END }) do
       local scene, viewport = newScene()
-      viewport.new('VectorText', {
+      local text = viewport.new('VectorText', {
          x=10, y=110, fontSize=100, face='Noto Sans', string='H', fill='rgb(0,0,255)', stroke='rgb(255,0,0)',
-         strokeWidth=4, paintOrder=order
+         strokeWidth=4
       })
+      if order != VPO_END then text.paintOrder = order end
       local blue, red = countColours(draw(scene))
       counts[order] = { blue=blue, red=red }
    end
+
+   local by_default = counts[VPO_END]
+   local stroke_count = counts[VPO_STROKE_FILL_MARKERS]
+   assert(by_default.blue is stroke_count.blue and by_default.red is stroke_count.red,
+      f'Default text should paint the stroke first ({by_default.blue}/{by_default.red})')
 
    local normal = counts[VPO_NORMAL]
    local stroke_first = counts[VPO_STROKE_FILL_MARKERS]

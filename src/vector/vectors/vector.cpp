@@ -1943,7 +1943,8 @@ equivalent of the SVG `paint-order` property.  The default value of `NORMAL` pai
 stroke and then the markers.
 
 A common use case is outlined text, where `STROKE_FILL_MARKERS` paints a thick stroke beneath the fill so that the
-inner half of the stroke does not obscure the glyph shapes.
+inner half of the stroke does not obscure the glyph shapes.  The @VectorText class uses `STROKE_FILL_MARKERS` as its
+default for this reason.  The SVG loader sets `NORMAL` on text that has no `paint-order` value, as SVG requires.
 
 All of the fill painters of a vector, including any additional layers declared in the #Fill string, are treated as
 one painting stage and move together.  Markers are included in each ordering for SVG compatibility, but are not
