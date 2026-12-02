@@ -32,3 +32,9 @@ end
    assert(total > 0, 'No filter:flow unit tests were run; the module must be built with UNIT_TESTS=ON.')
    assert(passed is total, f'Passed {passed} of {total} filter:flow unit tests.  Use --log-api for details.')
 end
+
+@Test function WeaveUnitTests()
+   local passed, total = mod.test('filter', 'filter:weave')
+   assert(total > 0, 'No filter:weave unit tests were run; the module must be built with UNIT_TESTS=ON.')
+   assert(passed is total, f'Passed {passed} of {total} filter:weave unit tests.  Use --log-api for details.')
+end

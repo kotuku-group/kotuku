@@ -1,0 +1,125 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- WeaveFX through xvg:feWeave.
+
+Row 1: natural slubbed linen with spun fibres, 3/1 indigo denim twill lit from a HEIGHT relief over a flat-albedo
+COLOUR weave, herringbone wool tweed with three-ply twist and OKLCH yarn variation, and a rotated 5-harness silk satin
+with a specular sheen.
+Row 2: tartan plaid dyed by stripe images through WarpMap and WeftMap, worn denim whose blue warp is rubbed away by a
+WarpWidth parameter map to reveal the white weft, a 44 x 44 periodic twill repeated by feTile with no seams, and
+open burlap basket weave over a red backing.
+
+Each tile is a 220 x 220 filter region in its own user space. -->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" width="980" height="500"
+  viewBox="0 0 980 500">
+  <defs>
+    <filter id="linen" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <feFlood flood-color="#4a4339" result="backing"/>
+      <xvg:feWeave seed="5" warpSpacing="7" weftSpacing="7" warpWidth="85%" weftWidth="80%" slub="0.45"
+        fibreDepth="0.35" fibreScale="5" twist="1" twistDepth="0.2" wobble="0.08" lightJitter="0.05" shading="0.45"
+        result="cloth"/>
+      <feMerge><feMergeNode in="backing"/><feMergeNode in="cloth"/></feMerge>
+    </filter>
+
+    <filter id="denim" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feWeave seed="3" pattern="twill" floatOver="3" floatUnder="1" warpSpacing="5" weftSpacing="10"
+        warpWidth="95%" weftWidth="70%" warpColor="#1f3a66" weftColor="#768a8b" gapColor="#101820" shading="0"
+        slub="0.15" lightJitter="0.06" result="albedo"/>
+      <xvg:feWeave seed="3" pattern="twill" floatOver="3" floatUnder="1" warpSpacing="5" weftSpacing="5"
+        warpWidth="95%" weftWidth="85%" slub="0.15" twist="2" twistDepth="0.35" crimp="0.7" content="height"
+        xvg:outputMode="height" result="height"/>
+      <xvg:feLighting in="height" in2="albedo" surfaceScale="1" diffuseConstant="1" specularConstant="0.2"
+        specularExponent="12" ambient="#404040">
+        <feDistantLight azimuth="225" elevation="45"/>
+      </xvg:feLighting>
+    </filter>
+
+    <filter id="tweed" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <feFlood flood-color="#2a2620" result="backing"/>
+      <xvg:feWeave seed="8" pattern="herringbone" chevronWidth="6" warpSpacing="4.5" weftSpacing="4.5"
+        warpColor="#9a8262" weftColor="#2e2a24" twist="2.5" twistPlies="3" twistDepth="0.45" fibreDepth="0.25"
+        slub="0.2" hueJitter="18" chromaJitter="0.03" lightJitter="0.18" shading="0.55" result="cloth"/>
+      <feMerge><feMergeNode in="backing"/><feMergeNode in="cloth"/></feMerge>
+    </filter>
+
+    <filter id="satin" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feWeave seed="13" pattern="satin" angle="-20" warpSpacing="3" weftSpacing="6" warpWidth="100%"
+        weftWidth="90%" warpColor="#8c1b3a" weftColor="#5a0f26" gapColor="#300818" shading="0" result="albedo"/>
+      <xvg:feWeave seed="13" pattern="satin" angle="-20" warpSpacing="3" weftSpacing="6" warpWidth="100%"
+        weftWidth="90%" profile="parabola" crimp="0.3" fibreDepth="0.15" fibreScale="10" content="height"
+        xvg:outputMode="height" result="height"/>
+      <xvg:feLighting in="height" in2="albedo" surfaceScale="1.5" diffuseConstant="1" specularConstant="0.25"
+        specularExponent="30" ambient="#383838">
+        <feDistantLight azimuth="300" elevation="35"/>
+      </xvg:feLighting>
+    </filter>
+
+    <linearGradient id="tartan_warp" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="48" y2="0"
+      spreadMethod="repeat">
+      <stop offset="0" stop-color="#1b2a4a"/><stop offset="0.25" stop-color="#1b2a4a"/>
+      <stop offset="0.25" stop-color="#1f5a3a"/><stop offset="0.583" stop-color="#1f5a3a"/>
+      <stop offset="0.583" stop-color="#b01e2a"/><stop offset="0.75" stop-color="#b01e2a"/>
+      <stop offset="0.75" stop-color="#1f5a3a"/><stop offset="0.917" stop-color="#1f5a3a"/>
+      <stop offset="0.917" stop-color="#e0c048"/><stop offset="1" stop-color="#e0c048"/>
+    </linearGradient>
+    <linearGradient id="tartan_weft" href="#tartan_warp" x1="0" y1="0" x2="0" y2="48"/>
+    <rect id="warp_stripes" width="220" height="220" fill="url(#tartan_warp)"/>
+    <rect id="weft_stripes" width="220" height="220" fill="url(#tartan_weft)"/>
+
+    <filter id="tartan" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <feImage href="#warp_stripes" x="0" y="0" width="220" height="220" result="warp"/>
+      <feImage href="#weft_stripes" x="0" y="0" width="220" height="220" result="weft"/>
+      <xvg:feWeave seed="21" pattern="twill" warpSpacing="4" weftSpacing="4" warpWidth="90%" weftWidth="90%"
+        warpMap="warp" weftMap="weft" gapColor="#101010" fibreDepth="0.2" lightJitter="0.04" shading="0.4"/>
+    </filter>
+
+    <filter id="worn_denim" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" baseFrequency="0.025" numOctaves="3" seed="4" result="noise"/>
+      <feComponentTransfer in="noise" result="wear">
+        <feFuncR type="linear" slope="5" intercept="-2.6"/>
+      </feComponentTransfer>
+      <feFlood flood-color="#101820" result="backing"/>
+      <xvg:feWeave seed="3" pattern="twill" floatOver="3" floatUnder="1" warpSpacing="5" weftSpacing="5"
+        warpColor="#1f3a66" weftColor="#e6e0d2" slub="0.15" twist="2" lightJitter="0.06" shading="0.5"
+        result="cloth">
+        <xvg:param target="warpWidth" in="wear" channel="red" min="95%" max="0%"/>
+      </xvg:feWeave>
+      <feMerge><feMergeNode in="backing"/><feMergeNode in="cloth"/></feMerge>
+    </filter>
+
+    <filter id="periodic" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feWeave seed="34" pattern="twill" periodX="8" periodY="8" warpSpacing="5.5" weftSpacing="5.5"
+        warpColor="#4a6a3a" weftColor="#c8b890" hueJitter="30" lightJitter="0.2" slub="0.3" wobble="0.1"
+        x="0" y="0" width="44" height="44"/>
+      <feTile/>
+    </filter>
+
+    <filter id="burlap" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <feFlood flood-color="#7a1f1f" result="backing"/>
+      <xvg:feWeave seed="12" pattern="basket" warpSpacing="6" weftSpacing="6" warpWidth="60%" weftWidth="60%"
+        warpColor="#a88a5c" weftColor="#9c7f52" slub="0.5" wobble="0.15" fibreDepth="0.5" twist="1.5"
+        lightJitter="0.08" result="cloth"/>
+      <feMerge><feMergeNode in="backing"/><feMergeNode in="cloth"/></feMerge>
+    </filter>
+  </defs>
+
+  <rect width="100%" height="100%" fill="#808080"/>
+
+  <g transform="translate(20 20)"><rect width="220" height="220" filter="url(#linen)"/></g>
+  <g transform="translate(260 20)"><rect width="220" height="220" filter="url(#denim)"/></g>
+  <g transform="translate(500 20)"><rect width="220" height="220" filter="url(#tweed)"/></g>
+  <g transform="translate(740 20)"><rect width="220" height="220" filter="url(#satin)"/></g>
+
+  <g transform="translate(20 260)"><rect width="220" height="220" filter="url(#tartan)"/></g>
+  <g transform="translate(260 260)"><rect width="220" height="220" filter="url(#worn_denim)"/></g>
+  <g transform="translate(500 260)"><rect width="220" height="220" filter="url(#periodic)"/></g>
+  <g transform="translate(740 260)"><rect width="220" height="220" filter="url(#burlap)"/></g>
+</svg>

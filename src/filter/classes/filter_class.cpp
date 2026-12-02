@@ -353,6 +353,7 @@ static ERR describe_filter_xml(extFilterEffect *Effect, filter_xml_element &Elem
       case CLASSID::TILEFX:         error = tile_xml(*(extTileFX *)Effect, Element); break;
       case CLASSID::TURBULENCEFX:   error = turbulence_xml(*(extTurbulenceFX *)Effect, Element); break;
       case CLASSID::WAVEFUNCTIONFX: error = wavefunction_xml(*(extWaveFunctionFX *)Effect, Element); break;
+      case CLASSID::WEAVEFX:        error = weave_xml(*(extWeaveFX *)Effect, Element); break;
       default: return ERR::NoSupport;
    }
    if (error != ERR::Okay) return error;
@@ -460,6 +461,28 @@ static ERR bind_flow_xml(const extFlowFX &Effect, filter_xml_element &Element, c
 }
 
 //********************************************************************************************************************
+// PavingFX and WeaveFX read optional texture maps from earlier results through their named inputs.
+
+static ERR bind_texture_maps_xml(extFilterEffect *Effect, filter_xml_element &Element,
+   const filter_positions &Positions, size_t Consumer, std::span<filter_xml_element> Graph = {})
+{
+   const bool paving = Effect->classID() IS CLASSID::PAVINGFX;
+   const CSTRING attributes[] = { paving ? "elementMap" : "warpMap", paving ? "jointMap" : "weftMap" };
+   const auto inputs = Effect->FilterExtension->Inputs;
+
+   if (inputs.size() != std::size(attributes)) return ERR::NoSupport;
+
+   for (size_t slot = 0; slot < inputs.size(); slot++) {
+      const auto &input = inputs[slot];
+      if (input.Source IS VSF::NONE) continue;
+      if (input.Source != VSF::REFERENCE) return ERR::NoSupport;
+      if (auto error = bind_filter_xml_input(Element, attributes[slot], input.Source, input.Reference, Positions,
+          Consumer, Graph); error != ERR::Okay) return error;
+   }
+   return ERR::Okay;
+}
+
+//********************************************************************************************************************
 
 static ERR bind_filter_param_xml(std::span<const filter_param_binding> Bindings, filter_xml_element &Element,
    const filter_positions &Positions, size_t Consumer, std::span<filter_xml_element> Graph = {})
@@ -562,19 +585,9 @@ static ERR bind_filter_xml(std::span<extFilterEffect * const> Effects, std::span
              error != ERR::Okay) return error;
       }
       else if (effect->FilterExtension and (not effect->FilterExtension->Inputs.empty())) {
-         if (effect->classID() IS CLASSID::PAVINGFX) {
-            const CSTRING attributes[] = { "elementMap", "jointMap" };
-            const auto inputs = effect->FilterExtension->Inputs;
-
-            if (inputs.size() != std::size(attributes)) return ERR::NoSupport;
-
-            for (size_t slot = 0; slot < inputs.size(); slot++) {
-               const auto &input = inputs[slot];
-               if (input.Source IS VSF::NONE) continue;
-               if (input.Source != VSF::REFERENCE) return ERR::NoSupport;
-               if (auto error = bind(attributes[slot], input.Source, input.Reference); error != ERR::Okay) {
-                  return error;
-               }
+         if ((effect->classID() IS CLASSID::PAVINGFX) or (effect->classID() IS CLASSID::WEAVEFX)) {
+            if (auto error = bind_texture_maps_xml(effect, element, positions, i, Elements); error != ERR::Okay) {
+               return error;
             }
          }
          else if (effect->classID() IS CLASSID::GRADIENTMAPFX) {
@@ -627,10 +640,15 @@ static ERR FILTEREFFECT_GET_XMLDef(extFilterEffect *Self, std::string &Value)
    const bool merge = Self->classID() IS CLASSID::MERGEFX;
    const bool scatter = Self->classID() IS CLASSID::SCATTERFX;
    const auto flow = (Self->classID() IS CLASSID::FLOWFX) ? (const extFlowFX *)Self : nullptr;
+   const auto weave = (Self->classID() IS CLASSID::WEAVEFX) ? (const extWeaveFX *)Self : nullptr;
+   const bool weave_maps = weave and std::ranges::any_of(weave->MapInputs, [](const auto &Input) {
+      return Input.Source IS VSF::REFERENCE;
+   });
    const auto bindings = active_filter_params(Self);
    filter_positions positions;
    size_t consumer = 0;
-   if (merge or scatter or (not bindings.empty()) or (flow and (flow->FieldInput.Source IS VSF::REFERENCE))) {
+   if (merge or scatter or weave_maps or (not bindings.empty()) or
+       (flow and (flow->FieldInput.Source IS VSF::REFERENCE))) {
       if (not Self->Filter) return ERR::InvalidState;
       positions = filter_xml_positions(Self->Filter->Effects);
       const auto position = positions.find(Self);
@@ -648,6 +666,9 @@ static ERR FILTEREFFECT_GET_XMLDef(extFilterEffect *Self, std::string &Value)
    else if (flow) {
       if (auto error = bind_flow_xml(*flow, element, positions, consumer);
           error != ERR::Okay) return error;
+   }
+   else if (weave_maps) {
+      if (auto error = bind_texture_maps_xml(Self, element, positions, consumer); error != ERR::Okay) return error;
    }
    if (auto error = bind_filter_param_xml(bindings, element, positions, consumer);
        error != ERR::Okay) return error;

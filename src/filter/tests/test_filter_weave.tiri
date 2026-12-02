@@ -1,0 +1,641 @@
+   include 'vector', 'filter'
+   module display as mGfx
+   module vector as mVec
+
+SIZE <const> = 64
+
+function makeScene(ColourSpace:num, PrimitiveUnits:num):<obj, obj, obj>
+   local scene = obj.new('VectorScene', { pageWidth=SIZE, pageHeight=SIZE, compliance=VSC_NONE })
+   local root = scene.new('VectorViewport', { width=SIZE, height=SIZE, colourSpace=VCS_SRGB })
+   local filter = scene.new('VectorFilter', {
+      units=VUNIT_USERSPACE, primitiveUnits=PrimitiveUnits ?? VUNIT_USERSPACE, x=0, y=0, width=SIZE, height=SIZE,
+      colourSpace=ColourSpace ?? VCS_SRGB
+   })
+   check scene.mtAddDef('weave', filter)
+   local rect = root.new('VectorRectangle', { width=SIZE, height=SIZE, fill='white', filter='url(#weave)' })
+   return scene, filter, rect
+end
+
+function drawScene(Scene:obj, Clip:table):obj
+   local bitmap = obj.new('Bitmap', { width=SIZE, height=SIZE, bitsPerPixel=32, flags=BMF_ALPHA_CHANNEL,
+      bkgd='0,0,255,255', blendMode=BLM_NONE })
+   check bitmap.acClear()
+   if Clip then check bitmap.mtSetClipRegion(Clip.left, Clip.top, Clip.right, Clip.bottom) end
+   Scene.bitmap = bitmap
+   check Scene.acDraw()
+   Scene.bitmap = nil
+   return bitmap
+end
+
+function pixel(Bitmap:obj, X:num, Y:num):str
+   local p = mGfx.ReadRGBPixel(Bitmap, X, Y)
+   return f'{p.red},{p.green},{p.blue},{p.alpha}'
+end
+
+function colour(R:num, G:num, B:num):struct<FRGB>
+   local result = struct<FRGB>
+   result.red = R
+   result.green = G
+   result.blue = B
+   result.alpha = 1
+   return result
+end
+
+function stop(Offset:num, R:num, G:num, B:num):struct<GradientStop>
+   local result = struct<GradientStop>
+   result.offset = Offset
+   result.rgb.red = R
+   result.rgb.green = G
+   result.rgb.blue = B
+   result.rgb.alpha = 1
+   return result
+end
+
+--********************************************************************************************************************
+
+@Test function DefaultsAndValidation()
+   local scene <close>, filter = makeScene()
+   local fx = filter.new('WeaveFX', {})
+   assert(fx.sourceType is VSF_NONE, 'WeaveFX must act as a generator')
+   assert((fx.pattern is WVP_PLAIN) and (fx.profile is FLP_CYLINDER), 'Unexpected pattern or profile default')
+   assert((fx.content is WVK_COLOUR) and (fx.outputMode is FOM_IMAGE), 'Unexpected content or output default')
+   assert((fx.floatOver is 0) and (fx.floatUnder is 0) and (fx.twillStep is 0) and (fx.chevronWidth is 4),
+      'Unexpected lift defaults')
+   assert((fx.crimp is 0.5) and (fx.shading is 0.35) and (fx.gapColour.alpha is 0), 'Unexpected yarn defaults')
+
+   local cases = {
+      { 'warpSpacing', 0, ERR_OutOfRange }, { 'weftSpacing', '-1%', ERR_OutOfRange },
+      { 'warpWidth', -1, ERR_OutOfRange }, { 'weftWidth', 0 / 0, ERR_InvalidValue },
+      { 'angle', 1 / 0, ERR_InvalidValue }, { 'crimp', 1.1, ERR_OutOfRange },
+      { 'floatOver', 33, ERR_OutOfRange }, { 'floatUnder', -1, ERR_OutOfRange },
+      { 'twillStep', -32, ERR_OutOfRange }, { 'chevronWidth', 1, ERR_OutOfRange },
+      { 'peakHeight', -1, ERR_OutOfRange }, { 'gapHeight', 0 / 0, ERR_InvalidValue },
+      { 'pattern', WVP_CUSTOM + 1, ERR_OutOfRange }, { 'content', WVK_DIRECTION + 1, ERR_OutOfRange },
+      { 'outputMode', FOM_NATIVE, ERR_OutOfRange }, { 'fillMode', LFM_CONTINUOUS + 1, ERR_OutOfRange },
+      { 'resampleMethod', VSM_BICUBIC, ERR_OutOfRange }, { 'periodX', -1, ERR_OutOfRange },
+      { 'periodY', 1048577, ERR_OutOfRange }, { 'wobbleScale', 0, ERR_OutOfRange },
+      { 'wobble', 0.51, ERR_OutOfRange }, { 'slub', 0.76, ERR_OutOfRange }, { 'twist', -17, ERR_OutOfRange },
+      { 'twistPlies', 0, ERR_OutOfRange }, { 'twistDepth', 1.01, ERR_OutOfRange },
+      { 'fibreDepth', -1, ERR_OutOfRange }, { 'fibreScale', 0, ERR_OutOfRange }
+   }
+   for _, entry in cases do
+      local field, value, expected = entry[0], entry[1], entry[2]
+      local before = fx.get(field)
+      assert(fx.set(field, value) is expected, f'Wrong error for {field} = {value}')
+      assert(fx.get(field) is before, f'A rejected {field} must keep its previous value')
+   end
+
+   fx.{ pattern=WVP_SATIN, floatOver=5 }
+   local invalid_satin <close> = drawScene(scene)
+   assert(pixel(invalid_satin, 4, 4) is '0,0,255,255', 'Six-harness satin must fail the draw')
+
+   fx.floatOver = 4
+   local valid_satin <close> = drawScene(scene)
+   assert(pixel(valid_satin, 4, 4) != '0,0,255,255', 'Fixing the satin harness must restore rendering')
+
+   fx.outputMode = FOM_HEIGHT
+   filter.new('GradientMapFX', { input=fx })
+   local invalid_pair <close> = drawScene(scene)
+   assert(pixel(invalid_pair, 4, 4) is '0,0,255,255', 'Colour content must reject numeric output')
+end
+
+--********************************************************************************************************************
+
+@Test function FullWidthPlainWeaveHasBinaryCrossingsAndInvalidatesTheCache()
+   local scene <close>, filter = makeScene()
+   local fx = filter.new('WeaveFX', {
+      warpSpacing='12.5%', weftSpacing=8, warpWidth='100%', weftWidth=12, profile=FLP_FLAT, crimp=0, shading=0,
+      warpColour=colour(1, 0, 0), weftColour=colour(0, 1, 0)
+   })
+
+   local full <close> = drawScene(scene)
+   local repeat_draw <close> = drawScene(scene)
+   for y in {0 to 16} do
+      for x in {0 to 16} do
+         local warp = (math.floor(x / 8) + math.floor(y / 8)) % 2 is 0
+         local expected = warp ? '255,0,0,255' : '0,255,0,255'
+         assert(pixel(full, x, y) is expected, f'Wrong crossing colour at ({x}, {y})')
+         assert(pixel(repeat_draw, x, y) is expected, f'Repeated draw changed the crossing at ({x}, {y})')
+      end
+   end
+
+   fx.originX = '12.5%'
+   local shifted <close> = drawScene(scene)
+   assert(pixel(shifted, 4, 4) is '0,255,0,255', 'Shifting the origin by one pitch must invert the first crossing')
+
+   fx.{ warpWidth=0, weftWidth=0, gapColour=colour(0.25, 0.5, 0.75) }
+   local gap <close> = drawScene(scene)
+   assert(pixel(gap, 4, 4) is '64,128,191,255', 'Zero widths must produce exactly GapColour')
+end
+
+--********************************************************************************************************************
+
+@Test function YarnShadingAndCoverageRespectTheWorkingColourSpace()
+   local scene <close>, filter = makeScene(VCS_LINEAR_RGB, VUNIT_BOUNDING_BOX)
+   local fx = filter.new('WeaveFX', {
+      warpSpacing='25%', weftSpacing='25%', warpWidth='50%', weftWidth=0, warpColour=colour(1, 1, 1), crimp=0
+   })
+   local shaded <close> = drawScene(scene)
+   assert(pixel(shaded, 0, 7) is '0,0,0,0', 'A pore must be transparent')
+   local edge = mGfx.ReadRGBPixel(shaded, 4, 7)
+   assert((edge.alpha > 0) and (edge.alpha <= 255) and (edge.red < 255), 'Cylinder shading must darken the yarn edge')
+
+   fx.{ shading=0, originX=0.5 / SIZE }
+   local flat <close> = drawScene(scene)
+   assert(pixel(flat, 4, 7) is '255,255,255,128', 'A centred pixel at the yarn edge must have half coverage')
+   assert(pixel(flat, 8, 7) is '255,255,255,255', 'Zero shading must preserve the authored colour')
+end
+
+--********************************************************************************************************************
+
+@Test function HeightRendersThroughRampsAndPreservesNumericPrecision()
+   local scene <close>, filter = makeScene()
+   local fx = filter.new('WeaveFX', {
+      content=WVK_HEIGHT, warpSpacing=16, weftSpacing=16, warpWidth=0, weftWidth=0, gapHeight=0.123456
+   })
+
+   local grey <close> = drawScene(scene)
+   assert(pixel(grey, 4, 4) is '31,31,31,255', 'Height image must encode GapHeight in greyscale')
+
+   fx.colourMap = 'cmap:viridis'
+   local cmap <close> = drawScene(scene)
+   assert(pixel(cmap, 4, 4) != pixel(grey, 4, 4), 'A named ramp must colourise height')
+
+   fx.stops = array<struct<GradientStop>> { stop(0, 1, 0, 0), stop(1, 1, 0, 0) }
+   local custom <close> = drawScene(scene)
+   assert(pixel(custom, 4, 4) is '255,0,0,255', 'Explicit stops must replace the named ramp')
+
+   fx.outputMode = FOM_HEIGHT
+   local diff = filter.new('MathFX', { input=fx, operator=MTH_SUBTRACT, valueB={0.123456} })
+   local abs = filter.new('MathFX', { input=diff, operator=MTH_ABS })
+   filter.new('MathFX', { input=abs, operator=MTH_GREATER, valueB={1e-6},
+      outputMode=FOM_IMAGE, alphaMode=MAM_OPAQUE })
+   local numeric <close> = drawScene(scene)
+   assert(pixel(numeric, 4, 4) is '0,0,0,255', 'Numeric height must preserve GapHeight without ramp or quantisation')
+
+   fx.{ warpWidth='100%', weftWidth='100%', profile=FLP_FLAT, crimp=0, peakHeight=1.3125 }
+   diff.valueB = {1.3125}
+   local peak <close> = drawScene(scene)
+   assert(pixel(peak, 4, 4) is '0,0,0,255', 'Numeric height must preserve peaks above 1')
+end
+
+--********************************************************************************************************************
+
+@Test function RotatedWeaveIsClipInvariantWithSeededJitter()
+   local scene <close>, filter, rect = makeScene()
+   local _, matrix = check rect.mtNewMatrix(false)
+   check mVec.ParseTransform(matrix, 'matrix(1 0.125 0.2 1 0 0)')
+   local fx = filter.new('WeaveFX', {
+      warpSpacing=10, weftSpacing=7, angle=23, originX=9, originY=-2,
+      hueJitter=90, chromaJitter=0.25, lightJitter=0.25, seed=17,
+      twist=0.25, twistDepth=0.6, fibreDepth=0.4, fibreScale=0.7, slub=0.3, wobble=0.35, wobbleScale=19,
+      draft='010/111'
+   })
+
+   local clip = { left=11, top=9, right=41, bottom=40 }
+   for _, pattern in { WVP_PLAIN, WVP_TWILL, WVP_HERRINGBONE, WVP_SATIN, WVP_BASKET, WVP_CUSTOM } do
+      fx.pattern = pattern
+      local full <close> = drawScene(scene)
+      local part <close> = drawScene(scene, clip)
+      assert(pixel(full, 20, 20) != '0,0,255,255', 'The full weave must render')
+      for y in {clip.top to clip.bottom} do
+         for x in {clip.left to clip.right} do
+            assert(pixel(full, x, y) is pixel(part, x, y), f'Pattern {pattern} changed at ({x}, {y}) when clipped')
+         end
+      end
+   end
+
+   local before <close> = drawScene(scene)
+   fx.seed = 18
+   local after <close> = drawScene(scene)
+   local changed = 0
+   for x in {15 to 40} do
+      if pixel(before, x, 20) != pixel(after, x, 20) then changed++ end
+   end
+   assert(changed > 10, 'Changing Seed must refresh the cached yarn colours')
+end
+
+--********************************************************************************************************************
+
+@Test function NumericReliefFeedsLightingWithWeaveAlbedo()
+   local scene <close>, filter = makeScene()
+   local fields = { warpSpacing=16, weftSpacing=16, warpWidth='75%', weftWidth=0 }
+   local albedo = filter.new('WeaveFX', fields)
+   albedo.shading = 0
+   local relief = filter.new('WeaveFX', fields)
+   relief.{ content=WVK_HEIGHT, outputMode=FOM_HEIGHT }
+
+   local light = filter.new('LightingFX', {
+      input=relief, mix=albedo, type=LT_COMBINED, features=0, specularConstant=0, scale=6
+   })
+   check light.mtSetDistantLight(0, 45)
+   local lit <close> = drawScene(scene)
+   local left = pixel(lit, 4, 8)
+   local right = pixel(lit, 11, 8)
+   assert(left != '0,0,255,255' and right != '0,0,255,255', 'Both yarn slopes must render through LightingFX')
+   assert(left != right, 'The two slopes of a yarn must shade differently')
+end
+
+--********************************************************************************************************************
+
+@Test function CustomDraftUsesItsOwnRowsAndWrapsNegativeIndices()
+   local scene <close>, filter = makeScene()
+   local fx = filter.new('WeaveFX', {
+      pattern=WVP_CUSTOM, warpSpacing=8, weftSpacing=8, originX=8, originY=8,
+      warpWidth='100%', weftWidth='100%', shading=0,
+      warpColour=colour(1, 0, 0), weftColour=colour(0, 1, 0)
+   })
+   local missing <close> = drawScene(scene)
+   assert(pixel(missing, 4, 4) is '0,0,255,255', 'A custom weave requires a valid Draft')
+
+   fx.draft = '100 / 001'
+   for _, invalid in { '1//0', '1/00', '012', '1/', '/1', '  ' } do
+      assert(fx.set('draft', invalid) is ERR_InvalidValue, f'Malformed draft was accepted: {invalid}')
+      assert(fx.draft is '100 / 001', 'A rejected draft must preserve the previous lift')
+   end
+
+   local bitmap <close> = drawScene(scene)
+   assert(pixel(bitmap, 4, 4) is '255,0,0,255', 'The negative column and row must wrap to the last lift')
+   assert(pixel(bitmap, 12, 12) is '255,0,0,255', 'The first lift must raise the warp')
+   assert(pixel(bitmap, 20, 12) is '0,255,0,255', 'The second lift must raise the weft')
+   assert(pixel(bitmap, 28, 20) is '255,0,0,255', 'The last lift of the second row must raise the warp')
+end
+
+--********************************************************************************************************************
+
+@Test function YarnMapsSupportBothCoordinateModes()
+   local scene <close>, filter = makeScene()
+   local red = filter.new('FloodFX', { x=0, y=0, width=8, height=16, colour='1,0,0,1' })
+   local green = filter.new('FloodFX', { x=8, y=0, width=8, height=16, colour='0,1,0,1' })
+   local strip = filter.new('CompositeFX', {
+      x=0, y=0, width=16, height=16, input=red, mix=green, operator=OP_OVER
+   })
+   local cyan = filter.new('FloodFX', { x=0, y=0, width=16, height=16, colour='0,1,1,1' })
+   local scalar = filter.new('WeaveFX', { content=WVK_HEIGHT, outputMode=FOM_HEIGHT })
+   local fx = filter.new('WeaveFX', {
+      warpSpacing=32, weftSpacing=32, warpWidth='100%', weftWidth='100%', shading=0,
+      warpMap=strip, weftMap=cyan, fillMode=LFM_LOCAL, resampleMethod=VSM_NEIGHBOUR
+   })
+   try
+      fx.warpMap = scalar
+   except e when ERR_NoSupport
+      assert(e.code is ERR_NoSupport)
+   success
+      raise 'A numeric producer must be rejected without replacing WarpMap'
+   end
+   assert(fx.warpMap?.id is strip.id, 'A rejected map must preserve the previous reference')
+
+   local local_map <close> = drawScene(scene)
+   assert(pixel(local_map, 8, 4) is '255,0,0,255', 'Warp U must run along the yarn in Y')
+   assert(pixel(local_map, 8, 24) is '0,255,0,255', 'Warp texture must cover the entire yarn')
+   assert(pixel(local_map, 40, 4) is '0,255,255,255', 'WeftMap must be independent of WarpMap')
+
+   fx.resampleMethod = VSM_BILINEAR
+   local bilinear <close> = drawScene(scene)
+   local seam = mGfx.ReadRGBPixel(bilinear, 8, 15)
+   assert(seam.red > 30 and seam.green > 30, 'Local bilinear sampling must blend neighbouring texels')
+
+   green.colour = colour(0, 0, 1)
+   local changed <close> = drawScene(scene)
+   assert(pixel(changed, 8, 24) is '0,0,255,255', 'Mapped output must track changes in the producer')
+
+   fx.fillMode = LFM_CONTINUOUS
+   local continuous <close> = drawScene(scene)
+   assert(pixel(continuous, 4, 8) is '255,0,0,255', 'Continuous warp texture must sample pattern X')
+   assert(pixel(continuous, 12, 8) is '0,0,255,255', 'Continuous texture must sample the right half')
+   assert(pixel(continuous, 24, 8) is '0,0,0,0', 'Continuous samples outside the producer must be transparent')
+
+   fx.weftMap = nil
+   local unbound <close> = drawScene(scene)
+   assert(pixel(unbound, 40, 4) is '194,180,154,255', 'Unbinding WeftMap must restore the base colour')
+end
+
+--********************************************************************************************************************
+
+@Test function MappedAndNumericWeavesRespectAnOffsetClipUnderShear()
+   local scene <close>, filter, rect = makeScene()
+   local _, matrix = check rect.mtNewMatrix(false)
+   check mVec.ParseTransform(matrix, 'matrix(1 0.125 0.2 1 0 0)')
+   local red = filter.new('FloodFX', { x=5, y=4, width=28, height=13, colour='1,0,0,1' })
+   local fx = filter.new('WeaveFX', {
+      warpMap=red, warpSpacing=16, weftSpacing=14, angle=17, wobble=0.3, slub=0.4
+   })
+   local clip = { left=11, top=9, right=41, bottom=40 }
+
+   local function assertClipped(Label:str)
+      local full <close> = drawScene(scene)
+      local part <close> = drawScene(scene, clip)
+      assert(pixel(full, 20, 20) != '0,0,255,255', f'{Label} must render')
+      for y in {clip.top to clip.bottom} do
+         for x in {clip.left to clip.right} do
+            assert(pixel(full, x, y) is pixel(part, x, y), f'{Label} differs at ({x}, {y}) under an offset clip')
+         end
+      end
+   end
+
+   assertClipped('Continuous mapped weave')
+   fx.fillMode = LFM_LOCAL
+   assertClipped('Locally mapped weave')
+
+   fx.{ content=WVK_HEIGHT, outputMode=FOM_HEIGHT, twist=0.4, fibreScale=0.7, fibreDepth=0.6 }
+   local output = filter.new('MathFX', {
+      input=fx, operator=MTH_ADD, valueB={0}, outputMode=FOM_IMAGE, alphaMode=MAM_OPAQUE
+   })
+   assertClipped('Scalar height')
+   fx.{ content=WVK_DIRECTION, outputMode=FOM_VECTOR }
+   output.valueB = {0.5, 0.5}
+   assertClipped('Vector direction')
+end
+
+--********************************************************************************************************************
+
+@Test function PeriodicWeaveMatchesItsTileIncludingOrganicDetail()
+   local scene <close>, filter = makeScene()
+   local tile_scene <close>, tile_filter = makeScene()
+   local fields = {
+      warpSpacing=12, weftSpacing=10, periodX=2, periodY=2, angle=360, seed=23, heightJitter=0.27,
+      originX=4, originY=3, twist=0.36, twistDepth=0.55, fibreDepth=0.6, fibreScale=0.65,
+      slub=0.5, wobble=0.31, wobbleScale=17, hueJitter=50, chromaJitter=0.2, lightJitter=0.2
+   }
+   local full_fx = filter.new('WeaveFX', fields)
+   local small_fx = tile_filter.new('WeaveFX', fields)
+   small_fx.{ width=24, height=20 }
+   tile_filter.new('TileFX', { input=small_fx })
+
+   local function assertRepeat(Label:str)
+      local full <close> = drawScene(scene)
+      local tiled <close> = drawScene(tile_scene)
+      assert(pixel(full, 8, 8) != '0,0,255,255', 'Periodic weave must render')
+      for y in {0 to SIZE} do
+         for x in {0 to SIZE} do
+            assert(pixel(full, x, y) is pixel(tiled, x, y), f'{Label} has a tile seam at ({x}, {y})')
+         end
+      end
+   end
+
+   for _, content in { WVK_COLOUR, WVK_HEIGHT, WVK_MASK, WVK_ID } do
+      full_fx.content = content
+      small_fx.content = content
+      assertRepeat(f'Content {content}')
+   end
+
+   local function alignCrossings(Fx:obj)
+      Fx.{ content=WVK_COLOUR, originX=0.5, originY=0.5, warpWidth='100%', weftWidth='100%', shading=0, wobble=0,
+         slub=0, warpColour=colour(1, 0, 0), weftColour=colour(0, 1, 0) }
+   end
+   alignCrossings(full_fx)
+   alignCrossings(small_fx)
+   assertRepeat('Crossing boundaries through pixel centres')
+
+   full_fx.periodX = 3
+   local bad_period <close> = drawScene(scene)
+   assert(pixel(bad_period, 8, 8) is '0,0,255,255', 'PeriodX must be a multiple of the natural repeat')
+   full_fx.{ periodX=2, angle=15 }
+   local bad_angle <close> = drawScene(scene)
+   assert(pixel(bad_angle, 8, 8) is '0,0,255,255', 'Periodic weave must reject a rotated pattern')
+end
+
+--********************************************************************************************************************
+
+@Test function MinificationAveragesTheFabricAndPreservesResolvedYarns()
+   local scene <close>, filter = makeScene()
+   local fx = filter.new('WeaveFX', {
+      warpSpacing=0.45, weftSpacing=0.65, warpWidth='50%', weftWidth='50%', shading=0, crimp=0, profile=FLP_FLAT,
+      warpColour=colour(1, 0, 0), weftColour=colour(0, 1, 0), peakHeight=0.5
+   })
+   local expected = {
+      [WVK_COLOUR]='128,128,0,191',
+      [WVK_HEIGHT]='96,96,96,255',
+      [WVK_MASK]='191,191,191,255'
+   }
+   for content, value in expected do
+      fx.content = content
+      local far <close> = drawScene(scene)
+      for y in {0 to 11} do
+         for x in {0 to 13} do
+            assert(pixel(far, x, y) is value, f'Content {content} has the wrong far-field mean at ({x}, {y})')
+         end
+      end
+   end
+
+   fx.{ content=WVK_MASK, warpSpacing=16 }
+   local anisotropic <close> = drawScene(scene)
+   for y in {0 to SIZE} do
+      assert(pixel(anisotropic, 0, y) is '128,128,128,255', 'Unresolved weft must fade to its mean coverage')
+      assert(pixel(anisotropic, 8, y) is '255,255,255,255', 'Resolved warp must keep full coverage at its centre')
+   end
+
+   fx.{ warpSpacing=2, weftSpacing=16, weftWidth=0, originX=0.5 }
+   local transition <close> = drawScene(scene)
+   assert(pixel(transition, 0, 8) is '57,57,57,255', 'Rotated subsamples must partially fill the minified pore')
+   assert(pixel(transition, 1, 8) is '198,198,198,255', 'Rotated subsamples must soften the minified yarn centre')
+end
+
+--********************************************************************************************************************
+-- A rotated sweep avoids pixel-aligned edges, so contrast must fall monotonically while the mean stays fixed.
+
+@Test function MinificationSweepConvergesWithoutMoire()
+   local scene <close>, filter = makeScene()
+   local fx = filter.new('WeaveFX', { content=WVK_MASK, warpWidth='50%', weftWidth='50%', crimp=0, angle=30 })
+   local previous = 256
+   for _, spacing in { 8, 4, 2, 1.5, 1.3, 1.1, 1, 0.9, 0.5 } do
+      fx.{ warpSpacing=spacing, weftSpacing=spacing * 1.13 }
+      local bitmap <close> = drawScene(scene)
+      local low, high, sum = 255, 0, 0
+      for y in {0 to SIZE} do
+         for x in {0 to SIZE} do
+            local value = mGfx.ReadRGBPixel(bitmap, x, y).red
+            if value < low then low = value end
+            if value > high then high = value end
+            sum += value
+         end
+      end
+      local contrast = high - low
+      assert(math.abs(sum / (SIZE * SIZE) - 191.25) < 1.5, f'Mean coverage drifted at spacing {spacing}')
+      assert(contrast <= previous, f'Contrast rose to {contrast} at spacing {spacing}')
+      if spacing < 1 then assert(contrast is 0, f'Sub-pixel spacing {spacing} must be uniform') end
+      previous = contrast
+   end
+end
+
+--********************************************************************************************************************
+
+@Test function EveryContentAndOutputModePairValidates()
+   for _, content in { WVK_COLOUR, WVK_HEIGHT, WVK_MASK, WVK_ID, WVK_DIRECTION } do
+      for _, mode in { FOM_IMAGE, FOM_HEIGHT, FOM_VECTOR } do
+         local scene <close>, filter = makeScene()
+         local fx = filter.new('WeaveFX', {
+            content=content, outputMode=mode, warpSpacing=16, weftSpacing=16, warpWidth='100%', weftWidth='100%',
+            shading=0
+         })
+         filter.new('MathFX', {
+            input=fx, operator=MTH_ADD, valueB={0}, outputMode=FOM_IMAGE, alphaMode=MAM_OPAQUE
+         })
+         local bitmap <close> = drawScene(scene)
+         local valid = (content is WVK_DIRECTION) and (mode is FOM_VECTOR) or
+            ((content != WVK_DIRECTION) and (mode != FOM_VECTOR) and ((content != WVK_COLOUR) or (mode is FOM_IMAGE)))
+         local drawn = pixel(bitmap, 8, 8) != '0,0,255,255'
+         assert(drawn is valid, f'Unexpected output for Content {content} and OutputMode {mode}')
+      end
+   end
+end
+
+--********************************************************************************************************************
+
+@Test function DirectionFeedsFlowAndUsesThePatternAngle()
+   local scene <close>, filter = makeScene()
+   local direction = filter.new('WeaveFX', {
+      content=WVK_DIRECTION, outputMode=FOM_VECTOR, warpSpacing=16, weftSpacing=16,
+      warpWidth='100%', weftWidth=0, angle=90
+   })
+   filter.new('MathFX', {
+      input=direction, operator=MTH_ADD, valueB={1, 0.25}, outputMode=FOM_IMAGE, alphaMode=MAM_OPAQUE
+   })
+   local rotated <close> = drawScene(scene)
+   assert(pixel(rotated, 8, 8) is '0,64,0,255', 'A 90-degree warp must point along primitive negative X')
+   filter.new('FlowFX', {
+      outputMode=FOM_IMAGE, fieldMode=FLD_INPUT_VECTOR, fieldFilter=direction,
+      fieldStrength=1, cellWidth=16, cellHeight=16, strandWidth=4, profile=FLP_FLAT
+   })
+   local flowed <close> = drawScene(scene)
+   local visible = 0
+   for y in {0 to SIZE by 3} do
+      for x in {0 to SIZE by 3} do
+         local p = mGfx.ReadRGBPixel(flowed, x, y)
+         if p.red > 0 then visible++ end
+      end
+   end
+   assert(visible > 20, 'The FlowFX field must accept and follow the WeaveFX directions')
+end
+
+--********************************************************************************************************************
+-- Parameter maps.  The half map is black on the left half of the scene and white on the right, covering the whole
+-- filter region so that no sample falls back to the constant field.
+
+function halfMap(Filter:obj):obj
+   local black = Filter.new('FloodFX', { x=0, y=0, width=SIZE, height=SIZE, colour='0,0,0,1' })
+   local white = Filter.new('FloodFX', { x=SIZE / 2, y=0, width=SIZE / 2, height=SIZE, colour='1,1,1,1' })
+   return Filter.new('CompositeFX', { name='half', input=white, mix=black, operator=OP_OVER })
+end
+
+function assertSameImage(A:obj, B:obj, Label:str, Clip:table)
+   local area = Clip ?? { left=0, top=0, right=SIZE, bottom=SIZE }
+   for y in {area.top to area.bottom} do
+      for x in {area.left to area.right} do
+         assert(pixel(A, x, y) is pixel(B, x, y), f'{Label} differs at ({x}, {y})')
+      end
+   end
+end
+
+@Test function ConstantParameterMapsReproduceTheirFields()
+   local scene <close>, filter = makeScene()
+   filter.new('FloodFX', { name='flat', colour='1,1,1,1' })
+   local fx = filter.new('WeaveFX', {
+      warpSpacing=13, weftSpacing=11, warpWidth='70%', weftWidth=6, angle=20, crimp=0.6, twist=0.7, twistDepth=0.5,
+      fibreDepth=0.4, fibreScale=2, slub=0.3, wobble=0.2, shading=0.5, peakHeight=0.8, gapHeight=0.1, seed=5,
+      hueJitter=20
+   })
+   -- White has unit luminance, so each map resolves to its max, which is the field's own value.
+   local bindings = {
+      WarpWidth='flat 0% 70%', WeftWidth='flat 0 6', Crimp='flat 0 0.6', TwistDepth='flat 0 0.5',
+      FibreDepth='flat 0 0.4', Slub='flat 0 0.3', Wobble='flat 0 0.2', PeakHeight='flat 0 0.8',
+      GapHeight='flat 0 0.1', Shading='flat 0 0.5'
+   }
+
+   for _, content in { WVK_COLOUR, WVK_HEIGHT, WVK_MASK, WVK_ID } do
+      fx.content = content
+      for name, _ in bindings do check fx.acSetKey(name, 'none') end
+      local constant <close> = drawScene(scene)
+      for name, binding in bindings do check fx.acSetKey(name, binding) end
+      local mapped <close> = drawScene(scene)
+      assertSameImage(constant, mapped, f'Content {content} with constant maps')
+   end
+end
+
+@Test function WidthMapsWearTheClothAway()
+   local scene <close>, filter = makeScene()
+   halfMap(filter)
+   local fx = filter.new('WeaveFX', { content=WVK_MASK, warpSpacing=8, weftSpacing=8, weftWidth=0 })
+   check fx.acSetKey('WarpWidth', 'half 0% 80%')
+   local worn <close> = drawScene(scene)
+   local right_covered = 0
+   for y in {0 to SIZE by 3} do
+      for x in {0 to SIZE / 2} do
+         assert(pixel(worn, x, y) is '0,0,0,255', f'Worn warp must vanish at ({x}, {y})')
+      end
+      for x in {SIZE / 2 to SIZE} do
+         if mGfx.ReadRGBPixel(worn, x, y).red is 255 then right_covered++ end
+      end
+   end
+   assert(right_covered > 100, 'Warp yarns must remain where the map is white')
+
+   check fx.acSetKey('WarpWidth', 'half 80% 0%')
+   local inverted <close> = drawScene(scene)
+   for y in {0 to SIZE by 3} do
+      for x in {0 to SIZE / 2} do
+         assert(pixel(inverted, x, y) is pixel(worn, x + SIZE / 2, y), 'An inverted range must swap the halves')
+      end
+   end
+end
+
+@Test function ReliefAndWobbleMapsVaryLocally()
+   local scene <close>, filter = makeScene()
+   halfMap(filter)
+   local fx = filter.new('WeaveFX', {
+      content=WVK_HEIGHT, warpSpacing=8, weftSpacing=8, warpWidth='100%', weftWidth='100%', profile=FLP_FLAT, crimp=0
+   })
+   check fx.acSetKey('PeakHeight', 'half 0.2 1')
+   local relief <close> = drawScene(scene)
+   for y in {0 to SIZE by 4} do
+      assert(pixel(relief, 4, y) is '51,51,51,255', 'Black map must select the minimum PeakHeight')
+      assert(pixel(relief, SIZE - 4, y) is '255,255,255,255', 'White map must select the maximum PeakHeight')
+   end
+
+   check fx.acSetKey('PeakHeight', 'none')
+   fx.{ content=WVK_COLOUR, warpWidth='60%', weftWidth='60%', warpColour=colour(1, 0, 0), weftColour=colour(0, 1, 0) }
+   local straight <close> = drawScene(scene)
+   check fx.acSetKey('Wobble', 'half 0 0.5')
+   local wobbled <close> = drawScene(scene)
+   assertSameImage(straight, wobbled, 'Zero mapped wobble', { left=0, top=0, right=SIZE / 2, bottom=SIZE })
+   local moved = 0
+   for y in {0 to SIZE} do
+      for x in {SIZE / 2 to SIZE} do
+         if pixel(straight, x, y) != pixel(wobbled, x, y) then moved++ end
+      end
+   end
+   assert(moved > 100, f'Mapped wobble must displace the right half, changed {moved} pixels')
+end
+
+@Test function MappedWeaveIsClipInvariantUnderShear()
+   local scene <close>, filter, rect = makeScene()
+   local _, matrix = check rect.mtNewMatrix(false)
+   check mVec.ParseTransform(matrix, 'matrix(1 0.125 0.2 1 0 0)')
+   filter.new('TurbulenceFX', { name='noise', fx=0.08, fy=0.08, octaves=2, seed=3 })
+   local fx = filter.new('WeaveFX', { warpSpacing=11, weftSpacing=9, angle=17, twist=0.5, slub=0.2 })
+   local bindings = {
+      WarpWidth='noise 20% 100%', Wobble='noise 0 0.5', Shading='noise 0 1', Crimp='noise 1 0',
+      TwistDepth='noise 0 1', Slub='noise 0 0.75'
+   }
+   for name, binding in bindings do check fx.acSetKey(name, binding) end
+   local clip = { left=11, top=9, right=41, bottom=40 }
+   for _, content in { WVK_COLOUR, WVK_MASK } do
+      fx.content = content
+      local full <close> = drawScene(scene)
+      local part <close> = drawScene(scene, clip)
+      assert(pixel(full, 20, 20) != '0,0,255,255', 'Mapped weave must render')
+      assertSameImage(full, part, f'Mapped content {content} under an offset clip', clip)
+   end
+end
+
+@Test function MappedNumericHeightRejectsOverflow()
+   local scene <close>, filter = makeScene()
+   filter.new('FloodFX', { name='flat', colour='1,1,1,1' })
+   local fx = filter.new('WeaveFX', { content=WVK_HEIGHT, outputMode=FOM_HEIGHT })
+   filter.new('MathFX', { input=fx, operator=MTH_ADD, valueB={0}, outputMode=FOM_IMAGE, alphaMode=MAM_OPAQUE })
+   check fx.acSetKey('PeakHeight', 'flat 0 1e39')
+   local rejected <close> = drawScene(scene)
+   assert(pixel(rejected, 8, 8) is '0,0,255,255', 'A mapped peak beyond the float range must be rejected')
+   check fx.acSetKey('PeakHeight', 'flat 0 2')
+   local accepted <close> = drawScene(scene)
+   assert(pixel(accepted, 8, 8) != '0,0,255,255', 'A finite mapped peak must render')
+end

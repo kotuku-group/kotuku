@@ -3570,6 +3570,198 @@ ERR svgState::parse_fe_flow(objVectorFilter *Filter, XTag &Tag) noexcept
 }
 
 //********************************************************************************************************************
+// <xvg:feWeave> generates woven cloth with WeaveFX.  Attributes are named after the fields in lower camel-case and the
+// output mode is a shared extension attribute in the Kōtuku namespace.  'warpMap' and 'weftMap' refer to earlier
+// results.  Invalid values are reported and leave the field's default in place.
+
+ERR svgState::parse_fe_weave(objVectorFilter *Filter, XTag &Tag) noexcept
+{
+   kt::Log log(__FUNCTION__);
+   objWeaveFX *fx;
+
+   if (NewObject(CLASSID::WEAVEFX, &fx) != ERR::Okay) return ERR::NewObject;
+   if (auto error = SetOwner(fx, Filter); error != ERR::Okay) {
+      FreeResource(fx);
+      return error;
+   }
+
+   auto read_colour = [this](std::string_view Value, FRGB &Colour) -> bool {
+      if (Value.empty() or iequals("none", Value)) return false;
+      if ((iequals("currentColor", Value)) or (iequals("currentColour", Value))) {
+         return current_colour(Self->Scene->Viewport, Colour);
+      }
+
+      VectorPainter painter;
+      if (vec::ReadPainter(nullptr, Value, &painter, nullptr) != ERR::Okay) return false;
+      Colour = painter.Colour;
+      return true;
+   };
+
+   std::string result_name;
+   for (size_t i = 1; i < Tag.Attribs.size(); i++) {
+      const auto &attribute = Tag.Attribs[i];
+      auto name = std::string_view(attribute.Name);
+      const auto value = kt::font_traits::trim(std::string_view(attribute.Value));
+      if (kotuku_attrib(Self, Tag, name) IS "outputMode") name = "outputMode";
+
+      auto find_field = [&](std::string_view Field) { return FindField(fx, kt::fieldhash(Field), nullptr); };
+      auto set = [&](auto Value) {
+         const auto field = find_field(name);
+         return field and (fx->set(field, Value) IS ERR::Okay);
+      };
+
+      auto set_map = [&](std::string_view Field) {
+         const auto input = Self->Effects.find(std::string(value));
+         const auto field = find_field(Field);
+         return (input != Self->Effects.end()) and field and (fx->set(field, (const void *)input->second) IS ERR::Okay);
+      };
+
+      bool valid = true;
+      switch (strhash(name)) {
+         case SVF_result:
+            result_name = attribute.Value;
+            break;
+
+         case SVF_colormap:
+         case SVF_colourmap:
+            valid = fx->setColourMap(value) IS ERR::Okay;
+            break;
+
+         case strhash("draft"):
+            valid = set(std::string(value).c_str());
+            break;
+
+         case strhash("warpMap"): valid = set_map("WarpMap"); break;
+         case strhash("weftMap"): valid = set_map("WeftMap"); break;
+
+         case strhash("warpColour"):
+         case strhash("warpColor"): {
+            FRGB colour;
+            valid = read_colour(value, colour) and (fx->setWarpColour(colour) IS ERR::Okay);
+            break;
+         }
+
+         case strhash("weftColour"):
+         case strhash("weftColor"): {
+            FRGB colour;
+            valid = read_colour(value, colour) and (fx->setWeftColour(colour) IS ERR::Okay);
+            break;
+         }
+
+         case strhash("gapColour"):
+         case strhash("gapColor"): {
+            FRGB colour;
+            valid = read_colour(value, colour) and (fx->setGapColour(colour) IS ERR::Okay);
+            break;
+         }
+
+         case strhash("content"):
+            // The US spelling of the colour content is accepted as for the colour attributes.
+            if (iequals(value, "color")) {
+               valid = fx->setContent(WVK::COLOUR) IS ERR::Okay;
+               break;
+            }
+            [[fallthrough]];
+         case strhash("pattern"):
+         case strhash("profile"):
+         case SVF_fillMode:
+         case SVF_resampleMethod:
+         case strhash("outputMode"): {
+            valid = false;
+            if (const auto field = find_field(name)) {
+               // Require a named choice.  The generic string setter also accepts numeric values.
+               for (auto choice = (const FieldDef *)field->Arg; choice and choice->Name; choice++) {
+                  if (iequals(value, choice->Name)) {
+                     valid = fx->set(field, choice->Value) IS ERR::Okay;
+                     break;
+                  }
+               }
+               // Neighbor is the US spelling of neighbour.
+               if ((not valid) and (name IS "resampleMethod") and iequals(value, "neighbor")) {
+                  valid = fx->set(field, int(VSM::NEIGHBOUR)) IS ERR::Okay;
+               }
+            }
+            break;
+         }
+
+         case SVF_x:
+         case SVF_y:
+         case SVF_width:
+         case SVF_height:
+         case strhash("warpSpacing"):
+         case strhash("weftSpacing"):
+         case strhash("warpWidth"):
+         case strhash("weftWidth"):
+         case strhash("originX"):
+         case strhash("originY"):
+         case strhash("wobbleScale"):
+            valid = valid_effect_length(value);
+            if (valid) {
+               const auto length = SVGUnit(value);
+               valid = std::isfinite(length.Value) and set(length);
+            }
+            break;
+
+         case SVF_seed:
+         case strhash("floatOver"):
+         case strhash("floatUnder"):
+         case strhash("twillStep"):
+         case strhash("chevronWidth"):
+         case strhash("twistPlies"):
+         case strhash("periodX"):
+         case strhash("periodY"): {
+            auto text = value;
+            if (text.starts_with('+')) text.remove_prefix(1);
+            int64_t number;
+            const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), number);
+            valid = (error IS std::errc()) and (end IS text.data() + text.size());
+            if (valid) valid = (name IS "seed") ? set(number) : (std::in_range<int>(number) and set(int(number)));
+            break;
+         }
+
+         case SVF_angle:
+         case strhash("crimp"):
+         case strhash("twist"):
+         case strhash("twistDepth"):
+         case strhash("fibreDepth"):
+         case strhash("fibreScale"):
+         case strhash("slub"):
+         case strhash("wobble"):
+         case strhash("peakHeight"):
+         case strhash("gapHeight"):
+         case strhash("heightJitter"):
+         case strhash("shading"):
+         case strhash("hueJitter"):
+         case strhash("chromaJitter"):
+         case strhash("lightJitter"): {
+            const auto number = kt::font_traits::parse_number(value);
+            valid = number and set(*number);
+            break;
+         }
+      }
+
+      if (not valid) {
+         log.warning("Invalid %s '%s' on %s.", attribute.Name.c_str(), attribute.Value.c_str(), Tag.name());
+      }
+   }
+
+   apply_primitive_colour_space(fx, Tag);
+   if (auto error = fx->init(); error != ERR::Okay) {
+      FreeResource(fx);
+      return error;
+   }
+
+   parse_fe_param_maps(Filter, fx, Tag);
+   if (not result_name.empty()) parse_result(Self, fx, result_name);
+
+   if (Tag.hasChildTags()) {
+      auto stops = process_gradient_stops(Tag);
+      if (stops.size() >= 2) fx->setStops(stops);
+   }
+   return ERR::Okay;
+}
+
+//********************************************************************************************************************
 // Resolves an SVG href / xlink:href on <xvg:feGradientMap> to a stop-based gradient declaration (or url(#cmap:...))
 // and copies its resolved stops or colourmap into the effect at parse time.  Follows gradient href inheritance chains
 // with cycle protection and active SVG parameter scopes.
@@ -5056,6 +5248,14 @@ void svgState::proc_filter(XTag &Tag) noexcept
                case SVF_kotuku_feFlow:
                   if ((child.NamespaceID IS glKotukuNamespace) or (child.NamespaceID IS glKotukuSVGNamespace)) {
                      parse_fe_flow(filter, child);
+                     break;
+                  }
+                  log.warning("Filter element '%s' not recognised.", child.name());
+                  break;
+
+               case SVF_kotuku_feWeave:
+                  if ((child.NamespaceID IS glKotukuNamespace) or (child.NamespaceID IS glKotukuSVGNamespace)) {
+                     parse_fe_weave(filter, child);
                      break;
                   }
                   log.warning("Filter element '%s' not recognised.", child.name());

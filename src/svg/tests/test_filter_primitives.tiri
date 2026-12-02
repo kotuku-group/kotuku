@@ -5273,3 +5273,150 @@ end
    local saved_bmp <close> = draw(saved, 64)
    assert(imageDifference(mapped_bmp, saved_bmp) is 0, 'Saved SVG must preserve the FlowFX graph')
 end
+
+----------------------------------------------------------------------------------------------------------------------
+-- WeaveFX through xvg:feWeave.
+
+global function weaveFX(SVG:obj!, Index:num):obj
+   local _, filter = check SVG.scene.mtFindDef('f')
+   return obj.find(filter.children('WeaveFX')[Index ?? 0])
+end
+
+@Test global function WeaveRequiresKotukuNamespace()
+   local declarations = 'xmlns:k="http://www.kotuku.dev/xmlns/svg" xmlns:foreign="urn:foreign"'
+   local svg <close> = document('<feWeave seed="1"/><foreign:feWeave seed="2"/><k:feWeave seed="3"/>',
+      nil, 64, declarations)
+   assert(effectXML(svg) is '<xvg:feWeave seed="3"/>',
+      f'Only the element bound to the Kotuku namespace must be parsed: {effectXML(svg)}')
+end
+
+-- A default xvg:feWeave writes no attributes, and each invalid or out-of-range attribute logs a warning without
+-- altering any default.
+
+@Test global function WeaveRejectsInvalidAttributes()
+   local svg <close> = document('<xvg:feWeave/>', nil, 64, KOTUKU_NS)
+   assert(effectXML(svg) is '<xvg:feWeave/>', f'A default element must write no attributes: {effectXML(svg)}')
+
+   for attr in values(array<str> {
+      'pattern="twirl"', 'pattern="1"', 'content="albedo"', 'profile="round"', 'fillMode="stretch"',
+      'resampleMethod="bicubic"', 'xvg:outputMode="native"', 'draft="102"', 'draft="10/1"', 'draft="10/"',
+      'floatOver="33"', 'floatUnder="-1"', 'twillStep="32"', 'twillStep="1.5"', 'chevronWidth="1"',
+      'twistPlies="7"', 'periodX="-1"', 'periodY="1048577"', 'seed="1.5"', 'warpSpacing="0"', 'weftSpacing="-2"',
+      'warpWidth="-1"', 'weftWidth="8pxjunk"', 'originX="bad"', 'originY="3%junk"', 'wobbleScale="0"',
+      'angle="inf"', 'crimp="1.5"', 'twist="17"', 'twistDepth="-0.1"', 'fibreDepth="2"', 'fibreScale="0"',
+      'slub="0.8"', 'wobble="0.6"', 'peakHeight="-1"', 'gapHeight="nan"', 'heightJitter="1.1"', 'shading="x"',
+      'hueJitter="181"', 'chromaJitter="0.5"', 'lightJitter="-0.1"', 'warpColor="bogus"', 'weftColour="none"',
+      'gapColor="#zz0000"', 'warpMap="missing"', 'weftMap="missing"', 'colormap="cmap:unknown"'
+   }) do
+      local invalid <close> = document(f'<xvg:feWeave {attr}/>', nil, 64, KOTUKU_NS)
+      assert(effectXML(invalid) is '<xvg:feWeave/>', f'{attr} must leave every default in place: {effectXML(invalid)}')
+   end
+
+   local aliases <close> = document('<xvg:feWeave content="color" resampleMethod="neighbor" warpColor="currentColor" ' ..
+      'weftColor="#ff0000" gapColor="#00ff0080" outputMode="image" twillStep="+3"/>', nil, 64, KOTUKU_NS)
+   local fx = weaveFX(aliases)
+   assert((fx.content is WVK_COLOUR) and (fx.resampleMethod is VSM_NEIGHBOUR) and (fx.twillStep is 3),
+      'American spelling aliases and signed integers must be accepted')
+   assert((fx.warpColour.red is 0) and (fx.warpColour.green is 0) and (fx.warpColour.blue is 0),
+      'currentColor must resolve to the document default colour')
+   assert((fx.weftColour.red is 1) and (fx.weftColour.green is 0), 'weftColor must set WeftColour')
+   assert((fx.gapColour.green is 1) and (math.abs(fx.gapColour.alpha - 0.5) < 0.01), 'gapColor must set GapColour')
+end
+
+-- Every attribute, child stop, colour map, warpMap/weftMap binding and parameter map round-trips through EffectXML
+-- and an SVG save/reload to produce identical markup and pixels.
+
+@Test global function WeaveXMLDefRoundTrips()
+   local maps = [[
+   <feFlood flood-color="#2050a0" result="warpTex"/>
+   <xvg:feCellular seed="3" cellSize="16" colormap="cmap:flare" result="weftTex"/>
+   <feFlood flood-color="white" flood-opacity="0.5" result="wear"/>]]
+   local cloth = [[
+   <xvg:feWeave pattern="twill" floatOver="3" floatUnder="1" twillStep="-1" warpSpacing="6" weftSpacing="12.5%"
+      warpWidth="90%" weftWidth="4" originX="2" originY="3%" angle="15" crimp="0.7" twist="2" twistPlies="3"
+      twistDepth="0.4" fibreDepth="0.3" fibreScale="8" slub="0.2" wobble="0.1" wobbleScale="20" heightJitter="0.1"
+      warpColor="#335599" weftColour="#e0d0b0" gapColor="#00000080" fillMode="local" resampleMethod="neighbour"
+      warpMap="warpTex" weftMap="weftTex" shading="0.5" seed="-9007199254740993" hueJitter="10" chromaJitter="0.02"
+      lightJitter="0.1" x="0" y="0" width="32" height="64" result="cloth">{params}</xvg:feWeave>]]
+   local others = [[
+   <xvg:feWeave pattern="custom" draft="1100/0110/0011/1001" content="height" xvg:outputMode="height"
+      profile="parabola" peakHeight="2" gapHeight="-0.5" periodX="4" periodY="4" result="relief"/>
+   <xvg:feLighting in="relief" surfaceScale="4" diffuseConstant="1" result="lit">
+      <feDistantLight azimuth="45" elevation="40"/>
+   </xvg:feLighting>
+   <xvg:feWeave pattern="herringbone" chevronWidth="6" content="mask" x="32" y="0" width="32" height="32"
+      result="mask">
+      <stop offset="0" stop-color="#102030"/>
+      <stop offset="1" stop-color="#e0f4ff"/>
+   </xvg:feWeave>
+   <xvg:feWeave pattern="satin" content="id" colormap="cmap:viridis" x="32" y="32" width="32" height="32"
+      result="ids"/>
+   <feMerge><feMergeNode in="lit"/><feMergeNode in="cloth"/><feMergeNode in="mask"/><feMergeNode in="ids"/></feMerge>]]
+   local param = '<xvg:param target="warpWidth" in="wear" min="0%" max="80%"/>'
+   local units = 'filterUnits="userSpaceOnUse"'
+   local svg <close> = document(maps .. cloth.replace('{params}', param) .. others, nil, 64, KOTUKU_NS, units)
+   local plain <close> = document(maps .. cloth.replace('{params}', '') .. others, nil, 64, KOTUKU_NS, units)
+
+   local _, filter = check svg.scene.mtFindDef('f')
+   local woven = weaveFX(svg, 0)
+   assert((woven.warpMap.id is filter.children('FloodFX')[0]) and
+      (woven.weftMap.id is filter.children('CellularFX')[0]),
+      'warpMap and weftMap must bind to their earlier filter results')
+
+   local definition = woven.xmlDef
+   assert(definition.startsWith('<xvg:feWeave warpMap="effect0" weftMap="effect1" ') and
+      definition.endsWith('<xvg:param target="warpWidth" in="effect2" min="0%" max="80%"/></xvg:feWeave>'),
+      f'XMLDef must reference its maps and include its parameter children: {definition}')
+
+   local original <close> = draw(svg, 64)
+   local unmapped <close> = draw(plain, 64)
+   assert(imageDifference(original, unmapped) > 0, 'The warp width map must affect rendering')
+
+   local xml = effectXML(svg)
+   for _, expected in array<str> { 'pattern="twill"', 'floatOver="3"', 'floatUnder="1"', 'twillStep="-1"',
+      'warpSpacing="6"', 'weftSpacing="12.5%"', 'warpWidth="90%"', 'weftWidth="4"', 'originX="2"', 'originY="3%"',
+      'angle="15"', 'crimp="0.7"', 'twist="2"', 'twistPlies="3"', 'twistDepth="0.4"', 'fibreDepth="0.3"',
+      'fibreScale="8"', 'slub="0.2"', 'wobble="0.1"', 'wobbleScale="20"', 'heightJitter="0.1"',
+      'warpColour="rgb(51 85 153)"', 'weftColour="rgb(224 208 176)"', 'gapColour="rgb(0 0 0 / 0.50',
+      'fillMode="local"', 'resampleMethod="neighbour"', 'shading="0.5"', 'seed="-9007199254740993"',
+      'hueJitter="10"', 'chromaJitter="0.02"', 'lightJitter="0.1"', 'pattern="custom"',
+      'draft="1100/0110/0011/1001"', 'content="height"', 'xvg:outputMode="height"', 'profile="parabola"',
+      'peakHeight="2"', 'gapHeight="-0.5"', 'periodX="4"', 'periodY="4"', 'pattern="herringbone"',
+      'chevronWidth="6"', 'content="mask"', '<stop offset="1"', 'pattern="satin"', 'content="id"',
+      'colormap="cmap:viridis"' } do
+      assert(xml.find(expected, 0, true), f'EffectXML must write {expected}: {xml}')
+   end
+
+   local loaded <close> = document(xml, nil, 64, KOTUKU_NS, units)
+   assert(effectXML(loaded) is xml, f'Re-parsed EffectXML must serialise identically: {effectXML(loaded)}')
+   local diff = imageDifference(original, draw(loaded, 64))
+   assert(diff is 0, f'EffectXML must re-parse to an identical render (max difference {diff}): {xml}')
+
+   local restored <close> = obj.new('svg', { statement=saveFilterDocument(svg) })
+   assert(effectXML(restored) is xml, 'The weave settings must survive an SVG save and reload')
+   diff = imageDifference(original, draw(restored, 64))
+   assert(diff is 0, f'The saved weave effects must render identically after reload (max difference {diff})')
+end
+
+-- A periodic weave repeats seamlessly when one period is tiled with feTile, including every per-yarn variation.
+
+@Test global function WeavePeriodTilesSeamlessly()
+   local units = 'filterUnits="userSpaceOnUse"'
+   for _, case in array<table> {
+      { attrs='pattern="twill" periodX="4" periodY="4" hueJitter="30" lightJitter="0.2" slub="0.3" twist="1.5"',
+        w=16, h=16 },
+      { attrs='pattern="satin" periodX="5" periodY="5" wobble="0.2" heightJitter="0.3" fibreDepth="0.4"',
+        w=20, h=20 },
+      { attrs='pattern="herringbone" chevronWidth="4" periodX="8" periodY="4" hueJitter="20"', w=32, h=16 }
+   } do
+      local field = f'{case.attrs} warpSpacing="4" weftSpacing="4" seed="21"'
+      local tiled_svg <close> = document(
+         f'<xvg:feWeave {field} x="0" y="0" width="{case.w}" height="{case.h}"/><feTile/>',
+         nil, 64, KOTUKU_NS, units)
+      local field_svg <close> = document(f'<xvg:feWeave {field}/>', nil, 64, KOTUKU_NS, units)
+      local tiled <close> = draw(tiled_svg, 64)
+      local reference <close> = draw(field_svg, 64)
+      local diff = imageDifference(tiled, reference)
+      assert(diff is 0, f'{case.attrs}: one tiled period must match the unbounded weave (max difference {diff})')
+   end
+end

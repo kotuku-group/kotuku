@@ -318,7 +318,7 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     'MASK: Output element coverage (1 inside elements, 0 in joints).',
     'ID: Output a deterministic per-element hash in [0, 1), and 0 in joints.')
 
-  enums('LFM', { type='int', start=0, comment='Texture coordinate modes for PavingFX.ElementMap.' },
+  enums('LFM', { type='int', start=0, comment='Texture coordinate modes for paving and weave maps.' },
     'LOCAL: Map ElementMap across each element in its own local coordinates, rotating with the element.',
     'CONTINUOUS: Sample ElementMap continuously in output coordinates across the pattern.')
 
@@ -332,7 +332,7 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     'INPUT_VECTOR: Sample a 2D direction vector from FieldFilter (VECTOR_F32 or RG channels).',
     'INPUT_ANGLE: Sample a scalar angle from FieldFilter (SCALAR_F32 or FieldChannel mapped to [0, 360) degrees).')
 
-  enums('FLP', { type='int', start=0, comment='Cross-section height profiles for FlowFX streamlines.' },
+  enums('FLP', { type='int', start=0, comment='Cross-section height profiles for FlowFX strands and WeaveFX yarns.' },
     'CYLINDER: Semicircular ridge sqrt(1 - d^2); produces natural cylindrical highlights under LightingFX.',
     'PARABOLA: Smooth parabolic arch 1 - d^2.',
     'COSINE: Raised cosine arch 0.5 * (1 + cos(pi * d)).',
@@ -354,6 +354,21 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     'DIRECTION: Unit tangent direction (tx, ty) as a VECTOR_F32 surface.',
     'COVERAGE: Accumulated strand mask in [0, 1].',
     'COLOUR: Anti-aliased RGBA8 image of strands coloured through the ColourMap or Stops ramp by strand ID.')
+
+  enums('WVP', { type='int', start=0, comment='Interlacing weave patterns for WeaveFX.' },
+    'PLAIN: Classic 1/1 over-under tabby weave.',
+    'TWILL: Diagonal ribbed weave controlled by FloatOver, FloatUnder and TwillStep.',
+    'HERRINGBONE: Reversing twill that flips direction every ChevronWidth warp columns.',
+    'SATIN: Smooth long-float weave with non-adjacent tie-downs.',
+    'BASKET: Grouped parallel yarns interlacing together.',
+    'CUSTOM: User-defined binary lift matrix supplied through Draft.')
+
+  enums('WVK', { type='int', start=0, comment='Output content types for WeaveFX.' },
+    'COLOUR: Rendered woven fabric with optional yarn colour variation and self-shading.',
+    'HEIGHT: Surface relief field combining yarn cross-section and crimp.',
+    'MASK: Accumulated yarn coverage in [0, 1].',
+    'ID: Deterministic per-yarn hash in (0, 1), with 0 in open gaps.',
+    'DIRECTION: Dominant yarn tangent vector (tx, ty) as a VECTOR_F32 surface.')
 
   methods('LightingFX', 'LT', {
     { id=10, name='SetDistantLight' },
@@ -643,6 +658,25 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     ~int(FOM) OutputMode
     ~int(WFN) Normalisation
     ~int(VSM) ResampleMethod
+  ]])
+
+  klass('WeaveFX', {
+    base='FilterEffect', src='classes/filter_weave.cpp', output='classes/filter_weave_def.c',
+    comment='Procedural woven textile filter support class.', extended=true,
+    references={ 'WVP', 'WVK', 'FLP', 'LFM', 'FOM', 'VSM' }
+  }, [[
+    ~vector(struct(GradientStop)) Stops
+    ~struct(FRGB) WarpColour
+    ~struct(FRGB) WeftColour
+    ~struct(FRGB) GapColour
+    ~int(WVP) Pattern
+    ~int(FLP) Profile
+    ~int(WVK) Content
+    ~int(FOM) OutputMode
+    ~int(LFM) FillMode
+    ~int(VSM) ResampleMethod
+    ~obj(FilterEffect) WarpMap
+    ~obj(FilterEffect) WeftMap
   ]])
 
   klass('VectorFilter', { src='classes/filter_class.cpp', output='classes/filter_def.c', extended=true }, [[

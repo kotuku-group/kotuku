@@ -20,7 +20,7 @@
 #include <kotuku/modules/vector.h>
 #include "../cellular_noise.h"
 #include "../../vector/easing.h"
-#include "../../vector/oklab.h"
+#include "../filter_oklch.h"
 
 // Layout values match the public LAY enumeration.
 
@@ -104,12 +104,10 @@ struct paving_variation {
    double HueUnit;    // The unscaled hue variate in [0, 1), used to pick a hue for neutral colours
 };
 
-// A colour in polar OKLab (OKLCH).  H is in radians and is meaningless when Neutral is true.
-
-struct paving_lch {
-   double L, C, H;
-   bool Neutral;
-};
+using paving_lch = filter_oklch::lch;
+inline constexpr auto &paving_lch_from_linear = filter_oklch::from_linear;
+inline constexpr auto &paving_in_gamut = filter_oklch::in_gamut;
+inline constexpr auto &paving_adjust_oklch = filter_oklch::adjust;
 
 //********************************************************************************************************************
 
@@ -188,63 +186,6 @@ inline ERR paving_check(const paving_params &Params)
    }
 
    return ERR::Okay;
-}
-
-//********************************************************************************************************************
-// OKLCH conversion of a straight linear RGB colour.
-
-inline paving_lch paving_lch_from_linear(double R, double G, double B)
-{
-   const auto lab = oklab::from_linear_rgb(R, G, B);
-   const double c = std::hypot(lab.a, lab.b);
-   if (c < 1e-6) return { lab.l, 0.0, 0.0, true };
-   return { lab.l, c, std::atan2(lab.b, lab.a), false };
-}
-
-inline bool paving_in_gamut(const oklab::LinearRGB &Colour)
-{
-   return (Colour.r >= 0.0) and (Colour.r <= 1.0) and (Colour.g >= 0.0) and (Colour.g <= 1.0) and
-      (Colour.b >= 0.0) and (Colour.b <= 1.0);
-}
-
-// Applies additive OKLCH offsets to Base and returns straight linear RGB within [0, 1].  Lightness is clamped to
-// [0, 1] and chroma to >= 0.  Neutral colours keep zero chroma unless HueVaried, in which case they take the seeded
-// hue HueUnit * 2pi so that tinted greys scatter evenly.  Out-of-gamut results reduce chroma at fixed lightness and
-// hue by bisection.
-
-inline oklab::LinearRGB paving_adjust_oklch(const paving_lch &Base, double DL, double DC, double DH, double HueUnit,
-   bool HueVaried)
-{
-   constexpr double TWO_PI = 6.283185307179586;
-   const double l = std::clamp(Base.L + DL, 0.0, 1.0);
-   double c, h;
-   if (Base.Neutral) {
-      if (HueVaried) {
-         c = std::max(0.0, Base.C + DC);
-         h = HueUnit * TWO_PI;
-      }
-      else c = h = 0.0;
-   }
-   else {
-      c = std::max(0.0, Base.C + DC);
-      h = Base.H + (DH * (TWO_PI / 360.0));
-   }
-
-   const double ca = std::cos(h), sa = std::sin(h);
-   auto result = oklab::to_linear_rgb({ l, c * ca, c * sa });
-   if (not paving_in_gamut(result)) {
-      double lo = 0.0, hi = c;
-      for (int i=0; i < 8; i++) {
-         const double mid = (lo + hi) * 0.5;
-         if (paving_in_gamut(oklab::to_linear_rgb({ l, mid * ca, mid * sa }))) lo = mid;
-         else hi = mid;
-      }
-      result = oklab::to_linear_rgb({ l, lo * ca, lo * sa });
-      result.r = std::clamp(result.r, 0.0, 1.0);
-      result.g = std::clamp(result.g, 0.0, 1.0);
-      result.b = std::clamp(result.b, 0.0, 1.0);
-   }
-   return result;
 }
 
 //********************************************************************************************************************

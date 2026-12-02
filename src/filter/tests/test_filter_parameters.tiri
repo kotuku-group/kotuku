@@ -298,3 +298,51 @@ end
    local err, _ = getKey(consumer, 'StrandWidth')
    assert(err is ERR_Search, 'Clearing the map must restore the StrandWidth field')
 end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Test function WeaveParametersFollowTheirFieldDomains()
+   local scene <close>, filter = makeScene()
+   local producer = filter.new('FloodFX', { name='wear', colour='1,1,1,1' })
+   local consumer = filter.new('WeaveFX', { name='weave', warpSpacing=4, weftSpacing=4 })
+
+   local cases = array<table> {
+      { 'WarpWidth', 'wear -1 2', ERR_OutOfRange },
+      { 'WeftWidth', 'wear 0% -10%', ERR_OutOfRange },
+      { 'Crimp', 'wear 0% 1', ERR_InvalidValue },
+      { 'Crimp', 'wear 0 1.1', ERR_OutOfRange },
+      { 'TwistDepth', 'wear -0.1 1', ERR_OutOfRange },
+      { 'FibreDepth', 'wear 0 2', ERR_OutOfRange },
+      { 'Slub', 'wear 0 0.8', ERR_OutOfRange },
+      { 'Wobble', 'wear 0 0.6', ERR_OutOfRange },
+      { 'PeakHeight', 'wear -1 1', ERR_OutOfRange },
+      { 'Shading', 'wear 0 1.5', ERR_OutOfRange },
+      { 'Twist', 'wear 0 1', ERR_NoSupport },
+      { 'WarpSpacing', 'wear 1 2', ERR_NoSupport },
+      { 'WarpWidth', 'wear 0% 80%', ERR_Okay },
+      { 'WeftWidth', 'wear 4 0', ERR_Okay },
+      { 'Crimp', 'wear 1 0', ERR_Okay },
+      { 'TwistDepth', 'wear 0 1', ERR_Okay },
+      { 'FibreDepth', 'wear 0 1', ERR_Okay },
+      { 'Slub', 'wear 0 0.75', ERR_Okay },
+      { 'Wobble', 'wear 0 0.5', ERR_Okay },
+      { 'PeakHeight', 'wear 0 3', ERR_Okay },
+      { 'GapHeight', 'wear -2 2', ERR_Okay },
+      { 'Shading', 'wear 0 1', ERR_Okay }
+   }
+   for _, case in cases do
+      local err = consumer.acSetKey(case[0], case[1])
+      assert(err is case[2], f'{case[0]}="{case[1]}": expected error {case[2]}, got {err}')
+   end
+
+   local _, value = getKey(consumer, '')
+   assert(value is 'WarpWidth,WeftWidth,Crimp,TwistDepth,FibreDepth,Slub,Wobble,PeakHeight,GapHeight,Shading',
+      f'Unexpected WeaveFX bindings: {value}')
+   _, value = getKey(filter, 'weave.warpWidth')
+   assert(value is f'in=#{producer.id} min=0% max=80%', f'WarpWidth must keep its units and default edge: {value}')
+   assert(not rejected(scene), 'A WeaveFX with every parameter mapped must draw')
+
+   check filter.acSetKey('weave.warpWidth', 'none')
+   local err, _ = getKey(consumer, 'WarpWidth')
+   assert(err is ERR_Search, 'Clearing the map must restore the WarpWidth field')
+end

@@ -360,6 +360,7 @@ private:
    ERR  parse_fe_source(objVectorFilter *, XTag &, std::string_view) noexcept;
    ERR  parse_fe_tile(objVectorFilter *, XTag &) noexcept;
    ERR  parse_fe_turbulence(objVectorFilter *, XTag &) noexcept;
+   ERR  parse_fe_weave(objVectorFilter *, XTag &) noexcept;
    ERR  parse_fe_wavefunction(objVectorFilter *, XTag &) noexcept;
 };
 
@@ -513,6 +514,7 @@ static constexpr auto SVF_feSpecularLighting  = strhash("feSpecularLighting");
 static constexpr auto SVF_feSpotLight         = strhash("feSpotLight");
 static constexpr auto SVF_feTile              = strhash("feTile");
 static constexpr auto SVF_feTurbulence        = strhash("feTurbulence");
+static constexpr auto SVF_feWeave             = strhash("feWeave");
 static constexpr auto SVF_feWaveFunction      = strhash("feWaveFunction");
 static constexpr auto SVF_fill                = strhash("fill");
 static constexpr auto SVF_fill_opacity        = strhash("fill-opacity");
@@ -609,6 +611,7 @@ static constexpr auto SVF_kotuku_feLighting   = strhash("xvg:feLighting");
 static constexpr auto SVF_kotuku_feNormalMap  = strhash("xvg:feNormalMap");
 static constexpr auto SVF_kotuku_fePaving     = strhash("xvg:fePaving");
 static constexpr auto SVF_kotuku_feScatter    = strhash("xvg:feScatter");
+static constexpr auto SVF_kotuku_feWeave      = strhash("xvg:feWeave");
 static constexpr auto SVF_kotuku_particle     = strhash("xvg:particle");
 static constexpr auto SVF_kotuku_guidePath    = strhash("xvg:guidePath");
 static constexpr auto SVF_kotuku_param        = strhash("xvg:param");
@@ -931,6 +934,7 @@ static uint32_t svg_tag_hash(const XTag &Tag) noexcept
          case SVF_feLookup:       return SVF_kotuku_feLookup;
          case SVF_fePaving:       return SVF_kotuku_fePaving;
          case SVF_feScatter:      return SVF_kotuku_feScatter;
+         case SVF_feWeave:        return SVF_kotuku_feWeave;
          case SVF_feWaveFunction: return SVF_feWaveFunction;
          case SVF_guidePath:      return SVF_kotuku_guidePath;
          case SVF_param:          return SVF_kotuku_param;

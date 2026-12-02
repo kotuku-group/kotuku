@@ -475,6 +475,64 @@ and <class name="FlowFX" field="PeriodY">FlowFX.PeriodY</class>.</li>
   &lt;/feDiffuseLighting&gt;
 &lt;/filter&gt;
 </pre>
+<p>The <code>xvg:feWeave</code> element generates woven cloth with <class name="WeaveFX">WeaveFX</class>, for linen, denim, tweed, satin and tartan.  It takes no primary input.  Its own attributes are unprefixed:</p>
+<list type="bullet">
+<li><code>pattern</code>: <code>plain</code> (the default), <code>twill</code>, <code>herringbone</code>, <code>satin</code>, <code>basket</code> or <code>custom</code>.  Sets
+<class name="WeaveFX" field="Pattern">WeaveFX.Pattern</class>.</li>
+<li><code>draft</code>: the lift matrix of a <code>custom</code> pattern, as rows of <code>0</code> and <code>1</code> separated by <code>/</code> or spaces, such as
+<code>1100/0110/0011/1001</code>.  Sets <class name="WeaveFX" field="Draft">WeaveFX.Draft</class>.</li>
+<li><code>floatOver</code>, <code>floatUnder</code>, <code>twillStep</code> and <code>chevronWidth</code>: integers that tune the pattern, where 0 selects the
+pattern default.  Set the corresponding <class name="WeaveFX">WeaveFX</class> fields.</li>
+<li><code>content</code>: <code>colour</code> (or <code>color</code>, the default), <code>height</code>, <code>mask</code>, <code>id</code> or <code>direction</code>.  Sets
+<class name="WeaveFX" field="Content">WeaveFX.Content</class>.</li>
+<li><code>xvg:outputMode</code>: <code>image</code> (the default), <code>height</code> or <code>vector</code>.  <code>vector</code> is required with <code>direction</code> content.
+The unprefixed <code>outputMode</code> is also accepted.  Sets <class name="WeaveFX" field="OutputMode">WeaveFX.OutputMode</class>.</li>
+<li><code>profile</code>: <code>cylinder</code> (the default), <code>parabola</code>, <code>cosine</code>, <code>linear</code> or <code>flat</code>.  Sets <class name="WeaveFX" field="Profile">WeaveFX.Profile</class>.</li>
+<li><code>warpSpacing</code>, <code>weftSpacing</code>, <code>originX</code> and <code>originY</code>: lengths that set the corresponding <class name="WeaveFX">WeaveFX</class> fields.
+Percentages in <code>warpSpacing</code> and <code>originX</code> refer to the width of the filter region and percentages in <code>weftSpacing</code>
+and <code>originY</code> to its height.</li>
+<li><code>warpWidth</code> and <code>weftWidth</code>: yarn diameters.  Percentages refer to the resolved yarn spacing.  Set
+<class name="WeaveFX" field="WarpWidth">WeaveFX.WarpWidth</class> and <class name="WeaveFX" field="WeftWidth">WeaveFX.WeftWidth</class>.</li>
+<li><code>wobbleScale</code>: the wavelength of the yarn wander.  Percentages refer to the normalised diagonal of the filter
+region.  Sets <class name="WeaveFX" field="WobbleScale">WeaveFX.WobbleScale</class>.</li>
+<li><code>warpColour</code>, <code>weftColour</code> and <code>gapColour</code>, or the <code>Color</code> spellings: CSS colours, including <code>currentColor</code>.
+Set <class name="WeaveFX" field="WarpColour">WeaveFX.WarpColour</class>, <class name="WeaveFX" field="WeftColour">WeaveFX.WeftColour</class> and <class name="WeaveFX" field="GapColour">WeaveFX.GapColour</class>.</li>
+<li><code>warpMap</code> and <code>weftMap</code>: the <code>result</code> names of earlier primitives that texture the yarns in <code>colour</code> content.
+Set <class name="WeaveFX" field="WarpMap">WeaveFX.WarpMap</class> and <class name="WeaveFX" field="WeftMap">WeaveFX.WeftMap</class>.</li>
+<li><code>fillMode</code>: <code>continuous</code> (the default) or <code>local</code>.  Sets <class name="WeaveFX" field="FillMode">WeaveFX.FillMode</class>.</li>
+<li><code>resampleMethod</code>: <code>bilinear</code> (the default), <code>neighbour</code> (or <code>neighbor</code>) or <code>auto</code>.  Sets
+<class name="WeaveFX" field="ResampleMethod">WeaveFX.ResampleMethod</class>.</li>
+<li><code>colormap</code>: a named colourmap such as <code>cmap:viridis</code> for <code>height</code>, <code>mask</code> or <code>id</code> content in <code>image</code> output.  Sets
+<class name="WeaveFX" field="ColourMap">WeaveFX.ColourMap</class>.  Child <code>stop</code> elements set <class name="WeaveFX" field="Stops">WeaveFX.Stops</class> instead.</li>
+<li><code>seed</code>: a 64-bit integer.  Sets <class name="WeaveFX" field="Seed">WeaveFX.Seed</class>.</li>
+<li><code>twistPlies</code>, <code>periodX</code> and <code>periodY</code>: integers that set the corresponding <class name="WeaveFX">WeaveFX</class> fields.</li>
+<li><code>angle</code>, <code>crimp</code>, <code>twist</code>, <code>twistDepth</code>, <code>fibreDepth</code>, <code>fibreScale</code>, <code>slub</code>, <code>wobble</code>, <code>peakHeight</code>, <code>gapHeight</code>,
+<code>heightJitter</code>, <code>shading</code>, <code>hueJitter</code>, <code>chromaJitter</code> and <code>lightJitter</code>: numbers that set the corresponding <class name="WeaveFX">WeaveFX</class>
+fields.</li>
+</list>
+<p>Choice values are matched without regard to case.  The shared <code>x</code>, <code>y</code>, <code>width</code>, <code>height</code>, <code>result</code> and <code>color-interpolation-filters</code> attributes apply as they do to standard primitives.  <code>warpWidth</code>, <code>weftWidth</code>, <code>crimp</code>, <code>twistDepth</code>, <code>fibreDepth</code>, <code>slub</code>, <code>wobble</code>, <code>peakHeight</code>, <code>gapHeight</code> and <code>shading</code> can be mapped with <code>xvg:param</code> children.  An invalid value is reported and the field keeps its default.  Other renderers do not draw the element.</p>
+<pre>&lt;filter id=&quot;denim&quot; xmlns:xvg=&quot;http://www.kotuku.dev/xmlns/svg&quot;&gt;
+  &lt;xvg:feWeave pattern=&quot;twill&quot; floatOver=&quot;3&quot; floatUnder=&quot;1&quot; warpSpacing=&quot;4&quot; weftSpacing=&quot;4&quot;
+      warpColor=&quot;#2b4a7a&quot; weftColor=&quot;#e8e2d4&quot; twist=&quot;1.5&quot; slub=&quot;0.2&quot; seed=&quot;3&quot;/&gt;
+&lt;/filter&gt;
+</pre>
+<p>For a fuzzy nap, repeat the weave settings with <code>content=&quot;direction&quot;</code> and <code>xvg:outputMode=&quot;vector&quot;</code>, and name the result in the <code>field</code> of an <code>xvg:feFlow</code> with <code>fieldMode=&quot;inputVector&quot;</code>.  The fibres follow each yarn of the weave:</p>
+<pre>&lt;filter id=&quot;wool&quot; xmlns:xvg=&quot;http://www.kotuku.dev/xmlns/svg&quot;&gt;
+  &lt;xvg:feWeave pattern=&quot;twill&quot; warpSpacing=&quot;6&quot; weftSpacing=&quot;6&quot; warpColor=&quot;#6e2a2a&quot; weftColor=&quot;#4e1c1c&quot;
+      result=&quot;cloth&quot;/&gt;
+  &lt;xvg:feWeave pattern=&quot;twill&quot; warpSpacing=&quot;6&quot; weftSpacing=&quot;6&quot; content=&quot;direction&quot; xvg:outputMode=&quot;vector&quot;
+      result=&quot;yarns&quot;/&gt;
+  &lt;xvg:feFlow fieldMode=&quot;inputVector&quot; field=&quot;yarns&quot; fieldStrength=&quot;1&quot; cellWidth=&quot;2.5&quot; cellHeight=&quot;2.5&quot;
+      steps=&quot;10&quot; stepLength=&quot;0.8&quot; strandWidth=&quot;0.35&quot; taper=&quot;0.8&quot; bidirectional=&quot;true&quot; combineMode=&quot;over&quot;
+      content=&quot;colour&quot; xvg:outputMode=&quot;image&quot; result=&quot;fibres&quot;&gt;
+    &lt;stop offset=&quot;0&quot; stop-color=&quot;#b8605a&quot;/&gt;&lt;stop offset=&quot;1&quot; stop-color=&quot;#f0b8a8&quot;/&gt;
+  &lt;/xvg:feFlow&gt;
+  &lt;feComponentTransfer in=&quot;fibres&quot; result=&quot;fuzz&quot;&gt;
+    &lt;feFuncA type=&quot;linear&quot; slope=&quot;0.7&quot;/&gt;
+  &lt;/feComponentTransfer&gt;
+  &lt;feMerge&gt;&lt;feMergeNode in=&quot;cloth&quot;/&gt;&lt;feMergeNode in=&quot;fuzz&quot;/&gt;&lt;/feMerge&gt;
+&lt;/filter&gt;
+</pre>
 <p>Filter primitives with mappable controls accept <code>xvg:param</code> children in <code>http://www.kotuku.dev/xmlns/svg</code>.  The unprefixed <code>target</code> attribute names the control.  Set <code>in</code> to the <code>result</code> of an earlier primitive or to <code>SourceGraphic</code>, <code>SourceAlpha</code>, <code>BackgroundImage</code> or <code>BackgroundAlpha</code>.  The required <code>min</code> and <code>max</code> values correspond to a source sample of 0 and 1 respectively. Length controls accept percentages.  The optional <code>channel</code>, <code>transfer</code> and <code>edge</code> attributes use the same values as <class name="FilterEffect" method="SetKey">FilterEffect.SetKey()</class>.  Each target can be mapped once per primitive.  Invalid declarations leave the constant field value in effect.</p>
 <p>The SVG parser ignores these children in <code>SVG1</code> and <code>SVG2</code> scenes.  <class name="VectorFilter" field="EffectXML">VectorFilter.EffectXML</class> includes parameter maps and the result names of their referenced producers.</p>
 <p>The <code>xvg:feGradientMap</code> element maps a floating-point scalar field (<code>SCALAR_F32</code>) or a selected channel or luminance of an RGBA8 image through a colour ramp with <class name="GradientMapFX">GradientMapFX</class>.  Its own attributes are unprefixed:</p>

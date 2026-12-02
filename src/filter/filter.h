@@ -10,7 +10,7 @@
 extern OBJECTPTR clVectorFilter, clFilterEffect, clImageFX, clSourceFX, clBlurFX, clColourFX, clCompositeFX;
 extern OBJECTPTR clConvolveFX, clFloodFX, clMergeFX, clMorphologyFX, clOffsetFX, clTileFX, clTurbulenceFX;
 extern OBJECTPTR clRemapFX, clLightingFX, clDisplacementFX, clWaveFunctionFX, clCellularFX, clPavingFX;
-extern OBJECTPTR clGradientMapFX, clMathFX, clLookupFX, clScatterFX, clFlowFX;
+extern OBJECTPTR clGradientMapFX, clMathFX, clLookupFX, clScatterFX, clFlowFX, clWeaveFX;
 
 extern ERR init_blurfx(void);
 extern ERR init_cellularfx(void);
@@ -37,6 +37,7 @@ extern ERR init_sourcefx(void);
 extern ERR init_tilefx(void);
 extern ERR init_turbulencefx(void);
 extern ERR init_wavefunctionfx(void);
+extern ERR init_weavefx(void);
 
 #ifdef UNIT_TESTS
 extern void filter_unit_tests(std::string_view, int &, int &);

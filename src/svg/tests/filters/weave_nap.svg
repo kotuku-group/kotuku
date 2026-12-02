@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Yarn-guided fuzzy nap: WeaveFX DIRECTION steering FlowFX through fieldMode="inputVector".
+
+Left: a lit wool twill with no nap, for reference.
+Middle: the same twill with fine, translucent fibres from FlowFX COLOUR content following each yarn of the weave.
+Right: brushed grey flannel, lit entirely from a dense FlowFX nap height over the WeaveFX albedo.
+
+The fibres turn through 90 degrees where the top yarn changes from warp to weft, and stop in the open pores where
+the direction is (0, 0).
+-->
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" width="740" height="260"
+  viewBox="0 0 740 260">
+  <defs>
+    <filter id="bare" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feWeave seed="6" pattern="twill" warpSpacing="6" weftSpacing="6" warpWidth="92%" weftWidth="88%"
+        warpColor="#6e2a2a" weftColor="#4e1c1c" gapColor="#180808" shading="0" slub="0.25" lightJitter="0.06"
+        result="albedo"/>
+      <xvg:feWeave seed="6" pattern="twill" warpSpacing="6" weftSpacing="6" warpWidth="92%" weftWidth="88%"
+        slub="0.25" twist="1.5" twistDepth="0.3" crimp="0.6" content="height" outputMode="height"
+        result="height"/>
+      <xvg:feLighting in="height" in2="albedo" surfaceScale="1" diffuseConstant="1" specularConstant="0.1"
+        specularExponent="10" ambient="#505050">
+        <feDistantLight azimuth="225" elevation="45"/>
+      </xvg:feLighting>
+    </filter>
+
+    <filter id="nap" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feWeave seed="6" pattern="twill" warpSpacing="6" weftSpacing="6" warpWidth="92%" weftWidth="88%"
+        warpColor="#6e2a2a" weftColor="#4e1c1c" gapColor="#180808" shading="0" slub="0.25" lightJitter="0.06"
+        result="albedo"/>
+      <xvg:feWeave seed="6" pattern="twill" warpSpacing="6" weftSpacing="6" warpWidth="92%" weftWidth="88%"
+        slub="0.25" twist="1.5" twistDepth="0.3" crimp="0.6" content="height" outputMode="height"
+        result="height"/>
+      <xvg:feLighting in="height" in2="albedo" surfaceScale="1" diffuseConstant="1" specularConstant="0.1"
+        specularExponent="10" ambient="#505050" result="cloth">
+        <feDistantLight azimuth="225" elevation="45"/>
+      </xvg:feLighting>
+      <xvg:feWeave seed="6" pattern="twill" warpSpacing="6" weftSpacing="6" warpWidth="92%" weftWidth="88%"
+        content="direction" outputMode="vector" result="dir"/>
+
+      <xvg:feFlow seed="4" fieldMode="inputVector" field="dir" fieldStrength="1" cellWidth="1.5" cellHeight="1.5"
+        density="2.8" steps="10" stepLength="0.4" strandWidth="0.15" stepsJitter="0.6" taper="0.2" combineMode="over"
+        bidirectional="true" content="colour" outputMode="image" result="fibres">
+        <stop offset="0" stop-color="#b8605a"/>
+        <stop offset="1" stop-color="#f0b8a8"/>
+      </xvg:feFlow>
+
+      <feComponentTransfer in="fibres" result="fuzz"><feFuncA type="linear" slope="0.5"/></feComponentTransfer>
+      <feMerge><feMergeNode in="cloth"/><feMergeNode in="fuzz"/></feMerge>
+    </filter>
+
+    <filter id="flannel" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feWeave seed="9" pattern="twill" warpSpacing="5" weftSpacing="5" warpWidth="95%" weftWidth="95%"
+        warpColor="#5e636c" weftColor="#4a4e57" gapColor="#1c1e22" shading="0.3" slub="0.3" lightJitter="0.05"
+        result="albedo"/>
+      <xvg:feWeave seed="9" pattern="twill" warpSpacing="5" weftSpacing="5" warpWidth="95%" weftWidth="95%"
+        content="direction" outputMode="vector" result="dir"/>
+      <xvg:feFlow seed="2" fieldMode="inputVector" field="dir" fieldStrength="1" cellWidth="2" cellHeight="2"
+        density="3" steps="16" stepLength="0.7" strandWidth="0.5" stepsJitter="0.6" taper="0.5"
+        profile="cosine" combineMode="add" peakHeight="0.25" bidirectional="true" result="nap"/>
+      <xvg:feLighting in="nap" in2="albedo" surfaceScale="0.5" diffuseConstant="1" specularConstant="0.08"
+        specularExponent="8" ambient="#505050">
+        <feDistantLight azimuth="225" elevation="50"/>
+      </xvg:feLighting>
+    </filter>
+  </defs>
+
+  <rect width="100%" height="100%" fill="#808080"/>
+
+  <g transform="translate(20 20)"><rect width="220" height="220" filter="url(#bare)"/></g>
+  <g transform="translate(260 20)"><rect width="220" height="220" filter="url(#nap)"/></g>
+  <g transform="translate(500 20)"><rect width="220" height="220" filter="url(#flannel)"/></g>
+</svg>

@@ -607,7 +607,6 @@ static ERR FLOWFX_Draw(extFlowFX *Self, struct acDraw *Args)
    }
    else field.Builtin = &sampler;
 
-   //-----------------------------------------------------------------------------------------------------------------
    // LIC: convolve a seeded grain along the field at every pixel.  The grain lattice spacing is StrandWidth.
 
    if (lic) {
@@ -664,7 +663,6 @@ static ERR FLOWFX_Draw(extFlowFX *Self, struct acDraw *Args)
       return ERR::Okay;
    }
 
-   //-----------------------------------------------------------------------------------------------------------------
    // STREAMLINES
 
    struct flow_layer {
@@ -811,6 +809,7 @@ static ERR FLOWFX_Draw(extFlowFX *Self, struct acDraw *Args)
       }
 
       // Preserve the relative strand order on partial redraws for OVER, ID/DIRECTION tie-breaks and ADD.
+
       if (Self->Stacking IS FLS::FLOW) {
          const double angle = Self->Angle * FLOW_DEG_TO_RAD;
          const double dx = std::cos(angle), dy = std::sin(angle);
@@ -1988,6 +1987,7 @@ static ERR FLOWFX_SET_WidthJitter(extFlowFX *Self, double Value)
 {
    return update_flow_range(Self, Self->WidthJitter, Value, 0.0, FLOW_MAX_WIDTH_JITTER);
 }
+
 /*********************************************************************************************************************
 
 -FIELD-
