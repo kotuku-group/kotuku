@@ -376,26 +376,31 @@ bool test_seeding_and_order(kt::Log &Log)
    FLOW_CHECK(p IS sub.size(), "Subset order count mismatch");
 
    // Stacking along a direction: seeds further along (0, -1), i.e. higher up, come first and so lie beneath.  The
-   // order is clip-invariant, and seeds at the same position fall back to flow_before().
-   auto along = [](const flow_strand_seed &A, const flow_strand_seed &B) { return flow_before_along(A, B, 0.0, -1.0); };
-   auto by_y = gen(2.0, -3, 3, -3, 3);
-   std::sort(by_y.begin(), by_y.end(), along);
-   for (size_t i = 1; i < by_y.size(); i++) {
-      FLOW_CHECK(by_y[i - 1].Y <= by_y[i].Y, "Seeds further along the direction must be stacked first");
+   // order is clip-invariant, and seeds with the same projection fall back to flow_before().
+   const auto by_y = gen(2.0, -3, 3, -3, 3);
+   std::vector<flow_strand_order> all_order, sub_order;
+   flow_sort_along(by_y, 0.0, -1.0, all_order);
+   for (size_t i = 1; i < all_order.size(); i++) {
+      const auto &a = by_y[all_order[i - 1].Index], &b = by_y[all_order[i].Index];
+      FLOW_CHECK(a.Y <= b.Y, "Seeds further along the direction must be stacked first");
    }
-   std::vector<flow_strand_seed> sub_y;
-   for (const auto &s : by_y) if ((s.I >= 0) and (s.J <= 1)) sub_y.push_back(s);
-   auto sorted_sub = sub_y;
-   std::sort(sorted_sub.begin(), sorted_sub.end(), along);
-   for (size_t i = 0; i < sub_y.size(); i++) {
-      const auto &a = sub_y[i], &b = sorted_sub[i];
-      FLOW_CHECK((a.I IS b.I) and (a.J IS b.J) and (a.K IS b.K), "Directional subset order mismatch at %zu", i);
+   flow_sort_along(sub, 0.0, -1.0, sub_order);
+   p = 0;
+   for (const auto &entry : all_order) {
+      const auto &a = by_y[entry.Index];
+      if ((a.I >= 0) and (a.J <= 1)) {
+         FLOW_CHECK(p < sub_order.size(), "Directional subset order is missing a seed at %zu", p);
+         const auto &b = sub[sub_order[p].Index];
+         FLOW_CHECK((a.I IS b.I) and (a.J IS b.J) and (a.K IS b.K), "Directional subset order mismatch at %zu", p);
+         p++;
+      }
    }
-   flow_strand_seed tie_a = by_y[0], tie_b = by_y[1];
-   tie_b.X = tie_a.X;
-   tie_b.Y = tie_a.Y;
-   FLOW_CHECK(flow_before_along(tie_a, tie_b, 0.0, -1.0) IS flow_before(tie_a, tie_b),
-      "Equal positions must fall back to the random order");
+   FLOW_CHECK(p IS sub_order.size(), "Directional subset order count mismatch");
+
+   const flow_strand_seed ties[] = { { .X = 1.0, .ZKey = 2 }, { .X = -1.0, .ZKey = 1 } };
+   flow_sort_along(ties, 0.0, -1.0, sub_order);
+   FLOW_CHECK((sub_order.size() IS 2) and (sub_order[0].Index IS 1) and (sub_order[1].Index IS 0),
+      "Equal projections must fall back to the random order");
 
    // Cell range expansion.
    flow_cell_range range;

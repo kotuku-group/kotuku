@@ -1475,6 +1475,7 @@ static ERR FLOWFX_Draw(extFlowFX *Self, struct acDraw *Args)
    poly.reserve(size_t(FLOW_MAX_STEPS) + 1);
    std::vector<flow_segment> segments;
    std::vector<flow_strand_seed> strands;
+   std::vector<flow_strand_order> strand_order;
    size_t strand_count = 0;
    size_t indexed_segments = 0;
    uint32_t strand_base = 0; // Strand indices used by earlier layers
@@ -1637,15 +1638,15 @@ static ERR FLOWFX_Draw(extFlowFX *Self, struct acDraw *Args)
 
       // Preserve relative strand order on partial redraws when stacking or separation depends on it.
 
+      const bool sort_along = sort_strands and (Self->Stacking IS FLS::FLOW);
       if (sort_strands) {
-         if (Self->Stacking IS FLS::FLOW) {
-            const double dx = base_direction.Unit.X, dy = base_direction.Unit.Y;
-            std::sort(strands.begin(), strands.end(), [dx, dy](const flow_strand_seed &A, const flow_strand_seed &B) {
-               return flow_before_along(A, B, dx, dy);
-            });
-         }
+         if (sort_along) flow_sort_along(strands, base_direction.Unit.X, base_direction.Unit.Y, strand_order);
          else std::sort(strands.begin(), strands.end(), flow_before);
       }
+
+      auto strand_at = [&](size_t Rank) -> const flow_strand_seed & {
+         return strands[sort_along ? strand_order[Rank].Index : Rank];
+      };
 
       const size_t estimated_segments = strands.size() * size_t(Self->Steps);
       if (segments.empty()) segments.reserve(std::min(estimated_segments, size_t(65536)));
@@ -1655,7 +1656,7 @@ static ERR FLOWFX_Draw(extFlowFX *Self, struct acDraw *Args)
          // Each strand is tested against the strands accepted before it, so tracing is serial.
          flow_separation spacing(layer_separation, estimated_segments);
          for (size_t s = 0; s < strands.size(); s++) {
-            const auto &strand = strands[s];
+            const auto &strand = strand_at(s);
             trace_strand(strand, layer_step, poly, [&](double AX, double AY, double BX, double BY) {
                return spacing.allows({ { AX, AY }, { BX, BY } });
             });
@@ -1689,9 +1690,10 @@ static ERR FLOWFX_Draw(extFlowFX *Self, struct acDraw *Args)
 
          if (workers < 2) {
             for (size_t s = 0; s < strands.size(); s++) {
-               trace_strand(strands[s], layer_step, poly, nullptr);
+               const auto &strand = strand_at(s);
+               trace_strand(strand, layer_step, poly, nullptr);
                if (poly.size() < 2) continue;
-               if (not project_strand(strands[s], strand_base + uint32_t(s), poly, append_segment)) {
+               if (not project_strand(strand, strand_base + uint32_t(s), poly, append_segment)) {
                   return segment_overflow();
                }
             }
@@ -1726,8 +1728,9 @@ static ERR FLOWFX_Draw(extFlowFX *Self, struct acDraw *Args)
 
                      const size_t end = std::min(strands.size(), start + chunk_size);
                      for (size_t s = start; s < end; s++) {
-                        trace_strand(strands[s], layer_step, trace, nullptr);
-                        if (trace.size() >= 2) project_strand(strands[s], strand_base + uint32_t(s), trace, emit);
+                        const auto &strand = strand_at(s);
+                        trace_strand(strand, layer_step, trace, nullptr);
+                        if (trace.size() >= 2) project_strand(strand, strand_base + uint32_t(s), trace, emit);
                      }
                      counts[c] = count;
                   });
