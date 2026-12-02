@@ -5,6 +5,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <limits>
@@ -54,6 +55,13 @@ struct flow_vec2 {
    double Y = 0.0;
 };
 
+struct flow_base_direction {
+   double Angle;
+   flow_vec2 Unit;
+
+   explicit flow_base_direction(double AngleRad) : Angle(AngleRad), Unit{ std::cos(AngleRad), std::sin(AngleRad) } { }
+};
+
 struct flow_potential_sample {
    double Value = 0.0;
    double Dx = 0.0;
@@ -77,7 +85,9 @@ struct flow_field_params {
 struct flow_noise_layer {
    uint64_t Seed = 0;
    double Frequency = 1.0;
-   double Amplitude = 1.0;
+   double ValueWeight = 1.0;
+   double DxWeight = 1.0;
+   double DyWeight = 1.0;
    int64_t PeriodX = 0;
    int64_t PeriodY = 0;
 };
@@ -105,6 +115,16 @@ inline uint64_t flow_z_key(uint64_t CandidateKey)
    return cellular_mix(CandidateKey + uint64_t(FLOW_Z_KEY) * CELLULAR_GOLDEN);
 }
 
+inline std::array<uint64_t, 4> flow_corner_keys(uint64_t Seed, int64_t I, int64_t J, int64_t PeriodX, int64_t PeriodY)
+{
+   const int64_t i0 = cellular_wrap(I, PeriodX), j0 = cellular_wrap(J, PeriodY);
+   const int64_t i1 = (i0 + 1 IS PeriodX) and (PeriodX > 0) ? 0 : i0 + 1;
+   const int64_t j1 = (j0 + 1 IS PeriodY) and (PeriodY > 0) ? 0 : j0 + 1;
+   const uint64_t x0 = cellular_column_key(Seed, i0), x1 = cellular_column_key(Seed, i1);
+   return { cellular_row_key(x0, j0), cellular_row_key(x1, j0),
+      cellular_row_key(x0, j1), cellular_row_key(x1, j1) };
+}
+
 //********************************************************************************************************************
 // Fractional-density candidate rule (matches ScatterFX).  Raising Density only adds candidates and never moves or
 // removes existing ones.
@@ -115,14 +135,13 @@ inline int flow_max_candidates(double MaxDensity)
    return int(std::ceil(std::min(MaxDensity, FLOW_MAX_DENSITY)));
 }
 
-inline bool flow_accept(int K, double Density, double Draw)
+inline bool flow_accept(int K, double Density, uint64_t CandidateKey)
 {
    if (not (Density > 0.0)) return false;
    const double d = std::min(Density, FLOW_MAX_DENSITY);
    const double whole = std::floor(d);
    if (double(K) < whole) return true;
-   if (double(K) IS whole) return Draw < (d - whole);
-   return false;
+   return (double(K) IS whole) and (d > whole) and (flow_unit(CandidateKey, FLOW_U_DENSITY) < (d - whole));
 }
 
 //********************************************************************************************************************
@@ -138,52 +157,79 @@ inline double flow_taper(double T, double Taper, GEZ Easing = GEZ::LINEAR)
 
 // Evaluates cross-section height for normalised perpendicular distance Q = d / r >= 0.
 
+template<FLP Profile>
+inline double flow_profile_height(double Q)
+{
+   if constexpr (Profile IS FLP::FLAT) return 1.0;
+   else {
+      if (Q <= 0.0) return 1.0;
+      if (Q >= 1.0) return 0.0;
+      if constexpr (Profile IS FLP::CYLINDER) return std::sqrt(std::max(0.0, 1.0 - (Q * Q)));
+      if constexpr (Profile IS FLP::PARABOLA) return std::max(0.0, 1.0 - (Q * Q));
+      if constexpr (Profile IS FLP::COSINE)   return 0.5 * (1.0 + std::cos(FLOW_PI * Q));
+      if constexpr (Profile IS FLP::LINEAR)   return std::max(0.0, 1.0 - Q);
+   }
+}
+
 inline double flow_profile_height(FLP Profile, double Q)
 {
-   if (Q <= 0.0) return 1.0;
-   if (Profile IS FLP::FLAT) return 1.0;
-   if (Q >= 1.0) return 0.0;
    switch (Profile) {
-      case FLP::CYLINDER: return std::sqrt(std::max(0.0, 1.0 - (Q * Q)));
-      case FLP::PARABOLA: return std::max(0.0, 1.0 - (Q * Q));
-      case FLP::COSINE:   return 0.5 * (1.0 + std::cos(FLOW_PI * Q));
-      case FLP::LINEAR:   return std::max(0.0, 1.0 - Q);
-      case FLP::FLAT:     return 1.0;
+      case FLP::CYLINDER: return flow_profile_height<FLP::CYLINDER>(Q);
+      case FLP::PARABOLA: return flow_profile_height<FLP::PARABOLA>(Q);
+      case FLP::COSINE:   return flow_profile_height<FLP::COSINE>(Q);
+      case FLP::LINEAR:   return flow_profile_height<FLP::LINEAR>(Q);
+      case FLP::FLAT:     return flow_profile_height<FLP::FLAT>(Q);
    }
-   return 0.0;
+   return (Q <= 0.0) ? 1.0 : 0.0;
 }
 
 //********************************************************************************************************************
-// Blends the field vector V with the unit base direction U0 by FieldStrength.  The field contributes its unit direction
-// scaled by Weight, which callers derive from the field's magnitude (1 being as strong as the base direction), so that
-// the pull fades smoothly where the field vanishes.  Normalising the field alone would flip its direction abruptly
-// where it reverses (for example across a ridge of the curl potential), which kinks the strands at intermediate
-// strengths.  The blend is zero only at isolated points, where it falls back to U0.  At full strength the result is
-// the field direction whenever Weight > 0.  Returns U0 if V or the blend is degenerate (shorter than
-// FLOW_CURL_EPSILON) or not finite.
+// Normalisation uses a direct norm when the square is finite and a scaled norm for larger components.
+
+inline double flow_direction_length(const flow_vec2 &V)
+{
+   const double len2 = (V.X * V.X) + (V.Y * V.Y);
+   return std::isfinite(len2) ? std::sqrt(len2) : std::hypot(V.X, V.Y);
+}
+
+inline flow_vec2 flow_normalise_direction(const flow_vec2 &V, const flow_vec2 &Fallback)
+{
+   const double len = flow_direction_length(V);
+   if ((len >= FLOW_CURL_EPSILON) and std::isfinite(len)) return { V.X / len, V.Y / len };
+   return Fallback;
+}
+
+// Blend the unit base direction with the field direction scaled by Weight.  The pull fades where the field
+// vanishes, avoiding abrupt reversals at intermediate strengths.  At full strength the field sets the direction.
+// A degenerate or non-finite field or blend falls back to U0.
 
 inline flow_vec2 flow_blend_direction(const flow_vec2 &U0, const flow_vec2 &V, double FieldStrength,
    double Weight = 1.0)
 {
-   if (FieldStrength <= 0.0) return U0;
-   const double vlen = std::hypot(V.X, V.Y);
-   if ((not std::isfinite(vlen)) or (vlen < FLOW_CURL_EPSILON)) return U0;
-   if (not (Weight > 0.0)) return U0; // Also rejects NaN
+   if ((FieldStrength <= 0.0) or (not (Weight > 0.0))) return U0;
+   if (FieldStrength >= 1.0) {
+      return (Weight >= FLOW_CURL_EPSILON) ? flow_normalise_direction(V, U0) : U0;
+   }
 
-   const double pull = Weight * std::min(FieldStrength, 1.0) / vlen;
-   const double base = 1.0 - std::min(FieldStrength, 1.0);
-   const double bx = (base * U0.X) + (pull * V.X);
-   const double by = (base * U0.Y) + (pull * V.Y);
-   const double blen = std::hypot(bx, by);
-   if (blen < FLOW_CURL_EPSILON) return U0;
-   return { bx / blen, by / blen };
+   const double len = flow_direction_length(V);
+   if ((not (len >= FLOW_CURL_EPSILON)) or (not std::isfinite(len))) return U0;
+   const double pull = (Weight * FieldStrength) / len;
+   const double base = 1.0 - FieldStrength;
+   return flow_normalise_direction({ (base * U0.X) + (pull * V.X), (base * U0.Y) + (pull * V.Y) }, U0);
 }
 
-// Weight of an external vector field: its length, so that a unit vector pulls as strongly as the base direction.
+// External vectors pull in proportion to their length, so their magnitude cancels out of the partial blend.
 
-inline double flow_vector_weight(const flow_vec2 &V)
+inline flow_vec2 flow_blend_vector(const flow_vec2 &U0, const flow_vec2 &V, double FieldStrength)
 {
-   return std::hypot(V.X, V.Y);
+   if (FieldStrength <= 0.0) return U0;
+   if (FieldStrength >= 1.0) return flow_normalise_direction(V, U0);
+   const double len2 = (V.X * V.X) + (V.Y * V.Y);
+   if (not (len2 >= FLOW_CURL_EPSILON * FLOW_CURL_EPSILON)) return U0;
+   if ((not std::isfinite(len2)) and (not std::isfinite(std::hypot(V.X, V.Y)))) return U0;
+   const double base = 1.0 - FieldStrength;
+   return flow_normalise_direction(
+      { (base * U0.X) + (FieldStrength * V.X), (base * U0.Y) + (FieldStrength * V.Y) }, U0);
 }
 
 //********************************************************************************************************************
@@ -217,16 +263,18 @@ class flow_field_sampler {
    flow_field_params m_params;
    flow_noise_layer m_layers[FLOW_MAX_OCTAVES];
    int m_octaves = 1;
-   double m_inv_weight_sum = 1.0;
    double m_inv_wx = 1.0;
    double m_inv_wy = 1.0;
+   double m_wx = 1.0;
+   double m_wy = 1.0;
+   double m_curl_min_length = 0.0;
 
-   static flow_vec2 gradient(uint64_t LayerSeed, int64_t I, int64_t J, int64_t PeriodX, int64_t PeriodY) {
-      const uint64_t h = cellular_cell_key(LayerSeed, cellular_wrap(I, PeriodX), cellular_wrap(J, PeriodY));
-      const double angle = cellular_unit(h) * FLOW_TWO_PI;
+   static flow_vec2 gradient(uint64_t Key) {
+      const double angle = cellular_unit(Key) * FLOW_TWO_PI;
       return { std::cos(angle), std::sin(angle) };
    }
 
+   template<bool Value, bool Derivatives>
    static flow_potential_sample eval_octave(const flow_noise_layer &Layer, double X, double Y) {
       const double ix = std::floor(X);
       const double iy = std::floor(Y);
@@ -238,36 +286,53 @@ class flow_field_sampler {
       // Quintic fade and derivative.
       const double s = u * u * u * (u * (u * 6.0 - 15.0) + 10.0);
       const double t = v * v * v * (v * (v * 6.0 - 15.0) + 10.0);
-      const double ds = 30.0 * u * u * (u - 1.0) * (u - 1.0);
-      const double dt = 30.0 * v * v * (v - 1.0) * (v - 1.0);
-
-      const auto g00 = gradient(Layer.Seed, i0,     j0,     Layer.PeriodX, Layer.PeriodY);
-      const auto g10 = gradient(Layer.Seed, i0 + 1, j0,     Layer.PeriodX, Layer.PeriodY);
-      const auto g01 = gradient(Layer.Seed, i0,     j0 + 1, Layer.PeriodX, Layer.PeriodY);
-      const auto g11 = gradient(Layer.Seed, i0 + 1, j0 + 1, Layer.PeriodX, Layer.PeriodY);
+      const auto keys = flow_corner_keys(Layer.Seed, i0, j0, Layer.PeriodX, Layer.PeriodY);
+      const auto g00 = gradient(keys[0]), g10 = gradient(keys[1]);
+      const auto g01 = gradient(keys[2]), g11 = gradient(keys[3]);
 
       const double d00 = g00.X * u         + g00.Y * v;
       const double d10 = g10.X * (u - 1.0) + g10.Y * v;
       const double d01 = g01.X * u         + g01.Y * (v - 1.0);
       const double d11 = g11.X * (u - 1.0) + g11.Y * (v - 1.0);
 
-      const double k0 = d00;
       const double k1 = d10 - d00;
       const double k2 = d01 - d00;
       const double k3 = d00 - d10 - d01 + d11;
 
-      const double value = k0 + (k1 * s) + (k2 * t) + (k3 * s * t);
+      flow_potential_sample sample;
+      if constexpr (Value) sample.Value = d00 + (k1 * s) + (k2 * t) + (k3 * s * t);
+      if constexpr (Derivatives) {
+         const double ds = 30.0 * u * u * (u - 1.0) * (u - 1.0);
+         const double dt = 30.0 * v * v * (v - 1.0) * (v - 1.0);
+         const double oms = 1.0 - s, omt = 1.0 - t;
+         const double gx = omt * (oms * g00.X + s * g10.X) + t * (oms * g01.X + s * g11.X);
+         const double gy = omt * (oms * g00.Y + s * g10.Y) + t * (oms * g01.Y + s * g11.Y);
+         sample.Dx = gx + (ds * (k1 + (k3 * t)));
+         sample.Dy = gy + (dt * (k2 + (k3 * s)));
+      }
+      return sample;
+   }
 
-      const double oms = 1.0 - s;
-      const double omt = 1.0 - t;
-      const double gx = omt * (oms * g00.X + s * g10.X) + t * (oms * g01.X + s * g11.X);
-      const double gy = omt * (oms * g00.Y + s * g10.Y) + t * (oms * g01.Y + s * g11.Y);
+   template<bool Value, bool Derivatives>
+   flow_potential_sample eval(double X, double Y) const {
+      const double nx = (X - m_params.OriginX) * m_inv_wx;
+      const double ny = (Y - m_params.OriginY) * m_inv_wy;
 
-      return {
-         .Value = value,
-         .Dx = gx + (ds * (k1 + (k3 * t))),
-         .Dy = gy + (dt * (k2 + (k3 * s)))
-      };
+      flow_potential_sample result;
+      for (int k = 0; k < m_octaves; k++) {
+         const auto &layer = m_layers[k];
+         const double octave_x = nx * layer.Frequency, octave_y = ny * layer.Frequency;
+         // Stop once the coordinates can no longer resolve subcell positions, including non-finite coordinates.
+         if ((not (std::abs(octave_x) < FLOW_LATTICE_LIMIT)) or
+             (not (std::abs(octave_y) < FLOW_LATTICE_LIMIT))) break;
+         const auto sample = eval_octave<Value, Derivatives>(layer, octave_x, octave_y);
+         if constexpr (Value) result.Value += layer.ValueWeight * sample.Value;
+         if constexpr (Derivatives) {
+            result.Dx += layer.DxWeight * sample.Dx;
+            result.Dy += layer.DyWeight * sample.Dy;
+         }
+      }
+      return result;
    }
 
 public:
@@ -275,16 +340,23 @@ public:
       m_octaves = std::clamp(Params.Octaves, 1, FLOW_MAX_OCTAVES);
       m_inv_wx = (Params.WavelengthX > 0.0) ? (1.0 / Params.WavelengthX) : 1.0;
       m_inv_wy = (Params.WavelengthY > 0.0) ? (1.0 / Params.WavelengthY) : 1.0;
+      m_wx = 1.0 / m_inv_wx;
+      m_wy = 1.0 / m_inv_wy;
+      m_curl_min_length = FLOW_CURL_EPSILON * FLOW_CURL_REFERENCE * std::max(m_inv_wx, m_inv_wy);
 
       double frequency = 1.0;
       double amplitude = 1.0;
       double weight_sum = 0.0;
       for (int k = 0; k < m_octaves; k++) {
+         if (amplitude IS 0.0) {
+            m_octaves = k;
+            break;
+         }
          const double scale = std::pow(Params.Lacunarity, k);
          m_layers[k] = {
             .Seed = cellular_octave_seed(Params.Seed, k),
             .Frequency = frequency,
-            .Amplitude = amplitude,
+            .ValueWeight = amplitude,
             .PeriodX = (Params.NoisePeriodX > 0) ? int64_t(std::llround(double(Params.NoisePeriodX) * scale)) : 0,
             .PeriodY = (Params.NoisePeriodY > 0) ? int64_t(std::llround(double(Params.NoisePeriodY) * scale)) : 0
          };
@@ -292,56 +364,70 @@ public:
          frequency *= Params.Lacunarity;
          amplitude *= Params.Persistence;
       }
-      m_inv_weight_sum = (weight_sum > 0.0) ? (1.0 / weight_sum) : 1.0;
+      const double inv_sum = (weight_sum > 0.0) ? (1.0 / weight_sum) : 1.0;
+      for (int k = 0; k < m_octaves; k++) {
+         auto &layer = m_layers[k];
+         layer.ValueWeight *= inv_sum;
+         layer.DxWeight = layer.ValueWeight * (layer.Frequency * m_inv_wx);
+         layer.DyWeight = layer.ValueWeight * (layer.Frequency * m_inv_wy);
+      }
    }
 
    // Evaluates the fBm Perlin potential and its exact partial derivatives in primitive coordinates.
 
    flow_potential_sample eval_potential(double X, double Y) const {
-      const double nx = (X - m_params.OriginX) * m_inv_wx;
-      const double ny = (Y - m_params.OriginY) * m_inv_wy;
+      return eval<true, true>(X, Y);
+   }
 
-      double val = 0.0, dx = 0.0, dy = 0.0;
-      for (int k = 0; k < m_octaves; k++) {
-         const auto &layer = m_layers[k];
-         if (layer.Amplitude IS 0.0) break;
-         const double octave_x = nx * layer.Frequency;
-         const double octave_y = ny * layer.Frequency;
-         // Stop once the coordinates can no longer resolve subcell positions, including non-finite coordinates.
-         if ((not (std::abs(octave_x) < FLOW_LATTICE_LIMIT)) or
-             (not (std::abs(octave_y) < FLOW_LATTICE_LIMIT))) break;
-         const auto sample = eval_octave(layer, octave_x, octave_y);
-         val += layer.Amplitude * sample.Value;
-         dx  += layer.Amplitude * sample.Dx * (layer.Frequency * m_inv_wx);
-         dy  += layer.Amplitude * sample.Dy * (layer.Frequency * m_inv_wy);
-      }
-      return { val * m_inv_weight_sum, dx * m_inv_weight_sum, dy * m_inv_weight_sum };
+   double eval_value(double X, double Y) const {
+      return eval<true, false>(X, Y).Value;
+   }
+
+   flow_vec2 eval_derivatives(double X, double Y) const {
+      const auto sample = eval<false, true>(X, Y);
+      return { sample.Dx, sample.Dy };
    }
 
    // Unnormalised divergence-free curl vector (dP/dy, -dP/dx) in primitive coordinates.
 
    flow_vec2 raw_curl(double X, double Y) const {
-      const auto p = eval_potential(X, Y);
-      return { p.Dy, -p.Dx };
+      const auto derivative = eval_derivatives(X, Y);
+      return { derivative.Y, -derivative.X };
    }
 
    // Unit flow direction for built-in CURL or PERLIN_ANGLE modes.
 
-   flow_vec2 eval_direction(double X, double Y, double AngleRad, double FieldStrength) const {
-      const flow_vec2 u0 = { std::cos(AngleRad), std::sin(AngleRad) };
-      if (FieldStrength <= 0.0) return u0;
+   flow_vec2 eval_direction(double X, double Y, const flow_base_direction &Base, double FieldStrength) const {
+      if (FieldStrength <= 0.0) return Base.Unit;
 
       if (m_params.FieldMode IS FLD::PERLIN_ANGLE) {
-         const auto p = eval_potential(X, Y);
-         const double theta = AngleRad + (FieldStrength * FLOW_PI * p.Value);
+         const double theta = Base.Angle + (FieldStrength * FLOW_PI * eval_value(X, Y));
          return { std::cos(theta), std::sin(theta) };
       }
 
-      // FLD::CURL: blend with base direction u0, weighting the pull by the gradient magnitude in noise units so that
-      // it is independent of the wavelengths.
-      const auto p = eval_potential(X, Y);
-      const double weight = std::hypot(p.Dx / m_inv_wx, p.Dy / m_inv_wy) * (1.0 / FLOW_CURL_REFERENCE);
-      return flow_blend_direction(u0, { p.Dy, -p.Dx }, FieldStrength, weight);
+      if ((not std::isfinite(m_wx)) or (not std::isfinite(m_wy))) return Base.Unit;
+      const auto derivative = eval_derivatives(X, Y);
+      const flow_vec2 curl { derivative.Y, -derivative.X };
+      if (FieldStrength >= 1.0) {
+         const double len = flow_direction_length(curl);
+         if ((not (len >= FLOW_CURL_EPSILON)) or (not std::isfinite(len))) return Base.Unit;
+         // Only a short curl can also fall below the degeneracy threshold in noise coordinates.
+         if (len < m_curl_min_length) {
+            const double nx = derivative.X * m_wx, ny = derivative.Y * m_wy;
+            constexpr double min_weight = FLOW_CURL_EPSILON * FLOW_CURL_REFERENCE;
+            if (((nx * nx) + (ny * ny)) < min_weight * min_weight) return Base.Unit;
+         }
+         return { curl.X / len, curl.Y / len };
+      }
+
+      // Weight the pull in noise coordinates so it is independent of the wavelengths.
+      const double weight = flow_direction_length({ derivative.X * m_wx, derivative.Y * m_wy }) *
+         (1.0 / FLOW_CURL_REFERENCE);
+      return flow_blend_direction(Base.Unit, curl, FieldStrength, weight);
+   }
+
+   flow_vec2 eval_direction(double X, double Y, double AngleRad, double FieldStrength) const {
+      return eval_direction(X, Y, flow_base_direction(AngleRad), FieldStrength);
    }
 
    // Stream function of the built-in CURL field for FOLDS mode, with its exact partial derivatives.  The contours of
@@ -353,9 +439,9 @@ public:
    // the blend is (1 - s) * (y * cos(a) - x * sin(a)) + (s * W / REF) * P.  Unequal wavelengths make the pull weight
    // direction-dependent, which this approximates with their geometric mean.
 
-   flow_potential_sample eval_stream(double X, double Y, double AngleRad, double FieldStrength) const {
+   flow_potential_sample eval_stream(double X, double Y, const flow_base_direction &Base, double FieldStrength) const {
       const double s = std::clamp(FieldStrength, 0.0, 1.0);
-      const double ca = std::cos(AngleRad), sa = std::sin(AngleRad);
+      const double ca = Base.Unit.X, sa = Base.Unit.Y;
       const double base = 1.0 - s;
       const double pull = s / (std::sqrt(m_inv_wx * m_inv_wy) * FLOW_CURL_REFERENCE);
       const auto p = (s > 0.0) ? eval_potential(X, Y) : flow_potential_sample { };
@@ -364,6 +450,10 @@ public:
          .Dx = (-base * sa) + (pull * p.Dx),
          .Dy = (base * ca) + (pull * p.Dy)
       };
+   }
+
+   flow_potential_sample eval_stream(double X, double Y, double AngleRad, double FieldStrength) const {
+      return eval_stream(X, Y, flow_base_direction(AngleRad), FieldStrength);
    }
 };
 
@@ -406,7 +496,7 @@ struct flow_fold_shaper {
          // Offset each crest by a hashed whole number of envelope wavelengths, decorrelating neighbouring folds.
          const double ox = double(int64_t(cellular_mix(key + 1) % 4096)) * FoldLength;
          const double oy = double(int64_t(cellular_mix(key + 2) % 4096)) * FoldLength;
-         const double v = Envelope->eval_potential(X + ox + (0.37 * FoldLength), Y + oy + (0.61 * FoldLength)).Value;
+         const double v = Envelope->eval_value(X + ox + (0.37 * FoldLength), Y + oy + (0.61 * FoldLength));
          // Sweep the entire noise range and the smoothing band so the envelope reaches both coverage endpoints.
          constexpr double noise_limit = 0.5;
          constexpr double threshold_limit = noise_limit + FLOW_FOLD_ENVELOPE_BAND;
@@ -571,46 +661,78 @@ inline bool flow_cells(double OriginX, double OriginY, double CellWidth, double 
 //********************************************************************************************************************
 // Centreline geometry for the separation index.  Bounds can have zero width or height.
 
-inline bool flow_bounds_within(const TClipRectangle<double> &A, const TClipRectangle<double> &B, double Separation)
-{
-   return (A.left - B.right < Separation) and (B.left - A.right < Separation) and
-      (A.top - B.bottom < Separation) and (B.top - A.bottom < Separation);
-}
-
 struct flow_centreline {
    flow_vec2 A, B;
+   flow_vec2 Delta;
+   double Length2;
+
+   flow_centreline(flow_vec2 Start, flow_vec2 End) : A(Start), B(End),
+      Delta{ End.X - Start.X, End.Y - Start.Y }, Length2((Delta.X * Delta.X) + (Delta.Y * Delta.Y)) { }
 
    TClipRectangle<double> bounds() const {
       return { std::min(A.X, B.X), std::min(A.Y, B.Y), std::max(A.X, B.X), std::max(A.Y, B.Y) };
    }
 
+   bool is_point() const { return (Delta.X IS 0.0) and (Delta.Y IS 0.0); }
+
    double side(flow_vec2 Point) const {
-      const double dx = B.X - A.X, dy = B.Y - A.Y;
-      const double length = std::hypot(dx, dy);
-      if (length <= 0.0) return 0.0;
-      return (dx / length) * (Point.Y - A.Y) - (dy / length) * (Point.X - A.X);
+      const double x = Point.X - A.X, y = Point.Y - A.Y;
+      const double cross = (Delta.X * y) - (Delta.Y * x);
+      if (std::isfinite(cross) and ((cross != 0.0) or (Length2 >= std::numeric_limits<double>::min()))) {
+         return cross;
+      }
+      const double length = std::hypot(Delta.X, Delta.Y);
+      return (length > 0.0) ? ((Delta.X / length) * y) - ((Delta.Y / length) * x) : 0.0;
    }
 
+   // Retain scaled distance arithmetic for values outside the range of the squared test.
    double distance(flow_vec2 Point) const {
-      const double dx = B.X - A.X, dy = B.Y - A.Y;
       const double x = Point.X - A.X, y = Point.Y - A.Y;
-      const double length = std::hypot(dx, dy);
+      const double length = std::hypot(Delta.X, Delta.Y);
       if (length <= 0.0) return std::hypot(x, y);
-      const double tx = dx / length, ty = dy / length;
+      const double tx = Delta.X / length, ty = Delta.Y / length;
       const double along = (x * tx) + (y * ty);
       if (along <= 0.0) return std::hypot(x, y);
       if (along >= length) return std::hypot(Point.X - B.X, Point.Y - B.Y);
       return std::abs((tx * y) - (ty * x));
    }
 
-   bool within(const flow_centreline &Other, double Separation) const {
+   double distance2(flow_vec2 Point) const {
+      double x = Point.X - A.X, y = Point.Y - A.Y;
+      const double along = (x * Delta.X) + (y * Delta.Y);
+      if (along > 0.0) {
+         if (along >= Length2) {
+            x = Point.X - B.X;
+            y = Point.Y - B.Y;
+         }
+         else {
+            const double t = along / Length2;
+            x -= t * Delta.X;
+            y -= t * Delta.Y;
+         }
+      }
+      if (std::isnan(along)) return along;
+      return (x * x) + (y * y);
+   }
+
+   bool point_within(flow_vec2 Point, double Separation, double Sep2) const {
+      if (std::isnormal(Sep2) and (std::isnormal(Length2) or is_point())) {
+         const double dist2 = distance2(Point);
+         if (std::isfinite(dist2)) return dist2 < Sep2;
+      }
+      return distance(Point) < Separation;
+   }
+
+   bool within(const flow_centreline &Other, double Separation, double Sep2) const {
+      if (is_point()) return Other.point_within(A, Separation, Sep2);
+      if (Other.is_point()) return point_within(Other.A, Separation, Sep2);
       const auto opposite = [](double L, double R) {
          return ((L < 0.0) and (R > 0.0)) or ((R < 0.0) and (L > 0.0));
       };
       // Interior crossings have zero distance even when all four endpoints are far apart.
       return (opposite(side(Other.A), side(Other.B)) and opposite(Other.side(A), Other.side(B))) or
-         (distance(Other.A) < Separation) or (distance(Other.B) < Separation) or
-         (Other.distance(A) < Separation) or (Other.distance(B) < Separation);
+         point_within(Other.A, Separation, Sep2) or point_within(Other.B, Separation, Sep2) or
+         Other.point_within(A, Separation, Sep2) or Other.point_within(B, Separation, Sep2);
    }
 };
 
@@ -629,6 +751,7 @@ class flow_separation {
    std::vector<flow_centreline> m_segments;
    int m_root = -1;
    const double m_distance;
+   const double m_distance2;
 
    TClipRectangle<double> bounds(int Index) const {
       return (Index < 0) ? m_segments[-1 - Index].bounds() : m_branches[Index].Bounds;
@@ -681,20 +804,47 @@ class flow_separation {
       return Root;
    }
 
-   bool blocks(int Index, const flow_centreline &Line, const TClipRectangle<double> &Box) const {
-      if (not flow_bounds_within(bounds(Index), Box, m_distance)) return false;
-      if (Index < 0) return Line.within(m_segments[-1 - Index], m_distance);
-      const auto &branch = m_branches[Index];
-      return blocks(branch.Left, Line, Box) or blocks(branch.Right, Line, Box);
+   bool blocks(const flow_centreline &Line, const TClipRectangle<double> &Box) const {
+      // One deferred sibling per tree level.  The balanced tree has fewer than 2^21 leaves.
+      int stack[64];
+      int pending = 1;
+      stack[0] = m_root;
+      while (pending > 0) {
+         const int index = stack[--pending];
+         const auto box = bounds(index);
+         if ((box.right < Box.left) or (box.left > Box.right) or
+             (box.bottom < Box.top) or (box.top > Box.bottom)) continue;
+         if (index < 0) {
+            if (Line.within(m_segments[-1 - index], m_distance, m_distance2)) return true;
+         }
+         else {
+            stack[pending++] = m_branches[index].Right;
+            stack[pending++] = m_branches[index].Left;
+         }
+      }
+      return false;
    }
 
    public:
-   explicit flow_separation(double Separation) : m_distance(Separation) { }
+   explicit flow_separation(double Separation, size_t ExpectedSegments = 0) :
+      m_distance(Separation), m_distance2(Separation * Separation) {
+      if ((m_distance > 0.0) and (ExpectedSegments > 0)) {
+         const size_t initial = std::min(ExpectedSegments, size_t(65536));
+         m_segments.reserve(initial);
+         m_branches.reserve(initial - 1);
+      }
+   }
 
    bool allows(const flow_centreline &Line) const {
       if ((not std::isfinite(Line.A.X)) or (not std::isfinite(Line.A.Y)) or
           (not std::isfinite(Line.B.X)) or (not std::isfinite(Line.B.Y))) return false;
-      return m_segments.empty() or (not blocks(m_root, Line, Line.bounds()));
+      if (m_segments.empty()) return true;
+      auto box = Line.bounds();
+      box.left   -= m_distance;
+      box.top    -= m_distance;
+      box.right  += m_distance;
+      box.bottom += m_distance;
+      return not blocks(Line, box);
    }
 
    bool add(std::span<const flow_vertex> Vertices) {
@@ -721,6 +871,8 @@ struct flow_seed_config {
    double StepsJitter = 0.25;
    double WidthJitter = 0.2;
    double HeightJitter = 0.15;
+   bool NeedZKey = true;
+   bool NeedStrandID = true;
 };
 
 struct flow_local_params {
@@ -784,7 +936,7 @@ inline void flow_cell_seeds(const flow_seed_config &Config, int64_t I, int64_t J
       const double cy = Config.OriginY + (double(J) + 0.5 + Config.Jitter * (u_y - 0.5)) * Config.CellHeight;
 
       const flow_local_params local = Local(cx, cy);
-      if (not flow_accept(k, local.Density, flow_unit(key, FLOW_U_DENSITY))) continue;
+      if (not flow_accept(k, local.Density, key)) continue;
 
       const double u_steps  = flow_unit(key, FLOW_U_STEPS);
       const double u_width  = flow_unit(key, FLOW_U_WIDTH);
@@ -808,8 +960,8 @@ inline void flow_cell_seeds(const flow_seed_config &Config, int64_t I, int64_t J
       seed.FieldStrength = std::clamp(local.FieldStrength, 0.0, 1.0);
       seed.PeakHeight = peak;
       seed.Steps = steps;
-      seed.ZKey = flow_z_key(key);
-      seed.StrandID = float(flow_unit(key, FLOW_STRAND_ID));
+      if (Config.NeedZKey) seed.ZKey = flow_z_key(key);
+      if (Config.NeedStrandID) seed.StrandID = float(flow_unit(key, FLOW_STRAND_ID));
       seed.I = I;
       seed.J = J;
       seed.WI = WI;
@@ -841,11 +993,6 @@ struct flow_grain_noise {
    int64_t PeriodX = 0; // Period in lattice cells; 0 disables wrapping
    int64_t PeriodY = 0;
 
-   double lattice(int64_t I, int64_t J) const {
-      return (2.0 * cellular_unit(cellular_cell_key(Seed, cellular_wrap(I, PeriodX), cellular_wrap(J, PeriodY)))) -
-         1.0;
-   }
-
    double eval(double X, double Y) const {
       const double gx = (X - OriginX) * InvSpacingX;
       const double gy = (Y - OriginY) * InvSpacingY;
@@ -860,9 +1007,14 @@ struct flow_grain_noise {
       const double s = u * u * u * (u * (u * 6.0 - 15.0) + 10.0);
       const double t = v * v * v * (v * (v * 6.0 - 15.0) + 10.0);
 
-      const double top = std::lerp(lattice(i, j), lattice(i + 1, j), s);
-      const double bottom = std::lerp(lattice(i, j + 1), lattice(i + 1, j + 1), s);
-      return std::lerp(top, bottom, t);
+      const auto keys = flow_corner_keys(Seed, i, j, PeriodX, PeriodY);
+      const double a = (2.0 * cellular_unit(keys[0])) - 1.0;
+      const double b = (2.0 * cellular_unit(keys[1])) - 1.0;
+      const double c = (2.0 * cellular_unit(keys[2])) - 1.0;
+      const double d = (2.0 * cellular_unit(keys[3])) - 1.0;
+      const double top = a + (s * (b - a));
+      const double bottom = c + (s * (d - c));
+      return top + (t * (bottom - top));
    }
 };
 
@@ -1006,6 +1158,27 @@ inline double flow_lic_sample(double X, double Y, double StepLength, const flow_
 {
    double sum = Kernel.Weight[0] * Grain.eval(X, Y);
    const int taps = Kernel.taps();
+   if (taps <= 0) return sum * Kernel.Norm;
+
+   const flow_vec2 centre = Field(X, Y);
+   auto advance = [&](double &PX, double &PY, double H, const flow_vec2 &V1) {
+      const flow_vec2 v2 = Field(PX + (0.5 * H * V1.X), PY + (0.5 * H * V1.Y));
+      PX += H * v2.X;
+      PY += H * v2.Y;
+   };
+
+   if (Kernel.TapStep IS 1.0) {
+      for (int dir = -1; dir <= 1; dir += 2) {
+         const double h = double(dir) * StepLength;
+         double px = X, py = Y;
+         for (int k = 1; k <= taps; k++) {
+            const flow_vec2 v1 = (k IS 1) ? centre : Field(px, py);
+            advance(px, py, h, v1);
+            sum += Kernel.Weight[k] * Grain.eval(px, py);
+         }
+      }
+      return sum * Kernel.Norm;
+   }
 
    for (int dir = -1; dir <= 1; dir += 2) {
       const double h = double(dir) * StepLength;
@@ -1017,10 +1190,8 @@ inline double flow_lic_sample(double X, double Y, double StepLength, const flow_
          while (double(traced) < position) {
             ax = bx;
             ay = by;
-            const flow_vec2 v1 = Field(bx, by);
-            const flow_vec2 v2 = Field(bx + (0.5 * h * v1.X), by + (0.5 * h * v1.Y));
-            bx += h * v2.X;
-            by += h * v2.Y;
+            const flow_vec2 v1 = (traced IS 0) ? centre : Field(bx, by);
+            advance(bx, by, h, v1);
             traced++;
          }
          const double t = position - double(traced - 1);

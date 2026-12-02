@@ -39,6 +39,9 @@ bool test_perlin_derivatives(kt::Log &Log)
          const double x = double(i) * 2.3 + 0.37;
          const double y = double(j) * 1.9 - 0.61;
          const auto p = sampler.eval_potential(x, y);
+         const auto derivative = sampler.eval_derivatives(x, y);
+         FLOW_CHECK((sampler.eval_value(x, y) IS p.Value) and (derivative.X IS p.Dx) and (derivative.Y IS p.Dy),
+            "Separate potential and derivative sampling must agree at (%g, %g)", x, y);
          const double num_dx = (sampler.eval_potential(x + h, y).Value - sampler.eval_potential(x - h, y).Value) / (2.0 * h);
          const double num_dy = (sampler.eval_potential(x, y + h).Value - sampler.eval_potential(x, y - h).Value) / (2.0 * h);
 
@@ -441,6 +444,10 @@ bool test_blend_direction(kt::Log &Log)
    FLOW_CHECK((weak.Y > 0.0) and (weak.Y < strong.Y), "A weaker field must deflect less");
    r = flow_blend_direction(u0, { 0.0, 1.0 }, 1.0, 0.01);
    FLOW_CHECK(std::abs(r.Y - 1.0) < 1e-12, "Full strength must follow a weak field");
+   r = flow_blend_direction(u0, { 0.0, 1.0 }, 1.0, FLOW_CURL_EPSILON * 0.5);
+   FLOW_CHECK((r.X IS 1.0) and (r.Y IS 0.0), "A degenerate weighted field must return the base direction");
+   r = flow_blend_vector(u0, { 0.0, 1e200 }, 0.5);
+   FLOW_CHECK(std::abs(r.Y - 1.0) < 1e-12, "A finite external vector must survive squared-length overflow");
 
    // A field that reverses by shrinking through zero must not flip the blended direction.  Normalising the field
    // alone turns the direction abruptly from one side of U0 to the other at t = 0.
@@ -448,7 +455,7 @@ bool test_blend_direction(kt::Log &Log)
    flow_vec2 prev = u0;
    for (int k = -100; k <= 100; k++) {
       const flow_vec2 v = { 0.0, double(k) / 100.0 };
-      r = flow_blend_direction(u0, v, 0.3, flow_vector_weight(v));
+      r = flow_blend_vector(u0, v, 0.3);
       const double turn = std::acos(std::clamp((r.X * prev.X) + (r.Y * prev.Y), -1.0, 1.0));
       FLOW_CHECK((k IS -100) or (turn < 0.02), "Blend turned %g rad as the field passed t = %g", turn,
          double(k) / 100.0);
@@ -809,6 +816,61 @@ bool test_fold_shaper(kt::Log &Log)
    return true;
 }
 
+//********************************************************************************************************************
+// Clipped sample rows must use the same half-open bounds and the same samples as a full draw.
+
+bool test_region_clip(kt::Log &Log)
+{
+   constexpr int scene_x = -23, scene_y = -8, width = 83, height = 26;
+   constexpr int crop_x = 13, crop_y = 5, crop_width = 47, crop_height = 13;
+   constexpr double translation = 0x1p52;
+   const TClipRectangle<double> region { -18.5, -3.5, 32.5, 14.5 };
+   const TClipRectangle<double> translated_region { translation + 1.0, 0.0, translation + 4.0, 32.0 };
+   const std::array cases {
+      std::pair{ agg::trans_affine(), region },
+      std::pair{ agg::trans_affine(-1.0, 0.0, 0.0, -1.0, 16.0, 10.0), region },
+      std::pair{ agg::trans_affine(0.7, -0.3, -0.25, 0.8, 2.75, -1.5), region },
+      std::pair{ agg::trans_affine(0.0, 1.0, -1.0, 0.0, 6.0, 1.0), region },
+      std::pair{ agg::trans_affine(0.25, 1.0, 0.0, 1.0, translation, 0.0), translated_region }
+   };
+   for (const auto &[transform, bounds] : cases) {
+      const flow_region_clip full(transform, bounds, width, height, scene_x, scene_y);
+      const flow_region_clip crop(transform, bounds, crop_width, crop_height, scene_x + crop_x, scene_y + crop_y);
+      for (int y = 0; y < height; y++) {
+         const auto span = full.span(y);
+         std::array<flow_vec2, width> points;
+         full.sample_row(y, span, [&](int X, double PX, double PY) { points[X] = { PX, PY }; });
+         for (int x = 0; x < width; x++) {
+            double px = scene_x + x + 0.5, py = scene_y + y + 0.5;
+            transform.transform(&px, &py);
+            const bool inside = (px >= bounds.left) and (px < bounds.right) and
+               (py >= bounds.top) and (py < bounds.bottom);
+            FLOW_CHECK((inside IS ((x >= span.Left) and (x < span.Right))),
+               "Clipped span disagrees with pixel membership at (%d, %d)", x, y);
+            if (inside) {
+               FLOW_CHECK((std::abs(points[x].X - px) < 1e-12) and (std::abs(points[x].Y - py) < 1e-12),
+                  "Clipped sample disagrees with direct projection at (%d, %d)", x, y);
+            }
+         }
+         if ((y >= crop_y) and (y < crop_y + crop_height)) {
+            const auto cropped = crop.span(y - crop_y);
+            bool same_samples = true;
+            crop.sample_row(y - crop_y, cropped, [&](int X, double PX, double PY) {
+               const auto &p = points[X + crop_x];
+               same_samples = same_samples and (PX IS p.X) and (PY IS p.Y);
+            });
+            for (int x = 0; x < crop_width; x++) {
+               const bool inside = (x + crop_x >= span.Left) and (x + crop_x < span.Right);
+               FLOW_CHECK((inside IS ((x >= cropped.Left) and (x < cropped.Right))),
+                  "Crop changed clip membership at (%d, %d)", x + crop_x, y);
+            }
+            FLOW_CHECK(same_samples, "Crop changed the primitive coordinates sampled in row %d", y);
+         }
+      }
+   }
+   return true;
+}
+
 #undef FLOW_CHECK
 
 } // namespace flow_tests
@@ -838,7 +900,8 @@ static void filter_flow_unit_tests(int &Passed, int &Total)
       { "lic_step_aliasing", flow_tests::test_lic_step_aliasing },
       { "lic_width_continuity", flow_tests::test_lic_width_continuity },
       { "fold_stream", flow_tests::test_fold_stream },
-      { "fold_shaper", flow_tests::test_fold_shaper }
+      { "fold_shaper", flow_tests::test_fold_shaper },
+      { "region_clip", flow_tests::test_region_clip }
    };
 
    for (const auto &[name, test] : tests) {
