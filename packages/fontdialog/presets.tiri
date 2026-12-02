@@ -3,10 +3,10 @@
 -- preset, so that clicking the same row again restores them.  Double-clicking a preset edits its name in place.
 
    import 'gui', 'gui/panel', 'gui/button', 'gui/listview'
-   import './theme', './parts', './controls', './style'
+   import './theme', './lib', './controls', './style'
    include 'vector'
 
-   namespace fontdialog_presets { }
+   namespace fd_presets { }
 
 ROW_H       <const> = 20
 VISIBLE_ROWS <const> = 4
@@ -23,7 +23,7 @@ LIST_H      <const> = ROW_H * VISIBLE_ROWS
 @input Options: x, y, width
 @result Table with `panel`, `height`, `view`, `btnSave`, `btnDelete`, `update(Source)` and `editing()`
 ]])
-fontdialog_presets.new = function(Picker:table!, Target:obj!, Options:table!):table
+fd_presets.new = function(Picker:table!, Target:obj!, Options:table!):table
    self = { appliedDef = nil, appliedParagraph = nil }
 
    -- The height depends on the panel's corner radius, so it is only known once the panel exists.
@@ -31,10 +31,10 @@ fontdialog_presets.new = function(Picker:table!, Target:obj!, Options:table!):ta
    self.panel = gui.panel({
       target = Target, x = Options.x, y = Options.y, width = Options.width,
       height = fontdialog_theme.PANEL_HEADER_H + LIST_H,
-      title = 'Presets', padding = fontdialog_parts.PANEL_PADDING
+      title = 'Presets', padding = fd_lib.PANEL_PADDING
    })
 
-   self.height = fontdialog_theme.PANEL_HEADER_H + LIST_H + fontdialog_parts.listInset(self.panel)
+   self.height = fontdialog_theme.PANEL_HEADER_H + LIST_H + fd_lib.listInset(self.panel)
    self.panel.viewport.height = self.height
 
    body = self.panel.body
@@ -69,7 +69,7 @@ fontdialog_presets.new = function(Picker:table!, Target:obj!, Options:table!):ta
 
    function selectRow(Name:str!)
       markRow(Name)
-      self.appliedDef = fontdialog_style.fontDef(Picker.state)
+      self.appliedDef = fd_style.fontDef(Picker.state)
       -- Paragraph settings are reset by presets but are not part of a font definition.
       self.appliedParagraph = {
          align = Picker.state.align, letterCase = Picker.state.letterCase, paraSpace = Picker.state.paraSpace
@@ -142,7 +142,7 @@ fontdialog_presets.new = function(Picker:table!, Target:obj!, Options:table!):ta
       rowSpacing = 0,
       scrollDirection = 'vertical',
       items      = listItems(),
-      theme      = { list = { text = { face = fontdialog_parts.FACE_UI, size = FONT_SIZE } } },
+      theme      = { list = { text = { face = fd_lib.FACE_UI, size = FONT_SIZE } } },
 
       events = {
          itemSelected = function(View:table, Reason:str, Item:table)
@@ -199,7 +199,7 @@ fontdialog_presets.new = function(Picker:table!, Target:obj!, Options:table!):ta
    self.update = function(Source:str)
       if Source is 'preset' then
          selectRow(Picker.activePreset)
-      elseif self.view.sItem and ((fontdialog_style.fontDef(Picker.state) != self.appliedDef)
+      elseif self.view.sItem and ((fd_style.fontDef(Picker.state) != self.appliedDef)
          or (Picker.state.align != self.appliedParagraph.align)
          or (Picker.state.letterCase != self.appliedParagraph.letterCase)
          or (Picker.state.paraSpace != self.appliedParagraph.paraSpace)) then

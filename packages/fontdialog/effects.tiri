@@ -1,7 +1,7 @@
 -- Effects panel: drop shadow, outer glow and blend mode.  Enabling an effect reveals its sliders and grows the panel,
 -- and the picker restacks the right column.  The panel is disabled for bitmap families, which have no outlines.
 
-   import 'gui', 'gui/panel', 'gui/combobox', './theme', './parts', './controls', './style'
+   import 'gui', 'gui/panel', 'gui/combobox', './theme', './lib', './controls', './style'
 
    namespace fontdialog_effects { }
 
@@ -34,7 +34,7 @@ fontdialog_effects.new = function(Picker:table!, Target:obj!, Options:table!):ta
 
    self.panel = gui.panel({
       target = Target, x = Options.x, y = Options.y, width = Options.width, height = self.height,
-      title = 'Effects', padding = fontdialog_parts.PANEL_PADDING
+      title = 'Effects', padding = fd_lib.PANEL_PADDING
    })
 
    body = self.panel.body
@@ -84,12 +84,12 @@ fontdialog_effects.new = function(Picker:table!, Target:obj!, Options:table!):ta
 
    self.blend = gui.combobox({
       target = body, x = PAD + 76, width = inner - 76, height = BLEND_H, items = BLENDS.map(B => { label = B }),
-      text = state.blend, theme = { input = fontdialog_parts.monoText() },
+      text = state.blend, theme = { input = fd_lib.monoText() },
       events = {
          activate = function(Item) Picker.update({ blend = (Item is <table>) ? Item.label : Item }, 'effects') end
       }
    })
-   fontdialog_parts.smallCaret(self.blend, t)
+   fd_lib.smallCaret(self.blend, t)
 
    -- Stack the rows, showing the sliders of the enabled effects.
 
@@ -102,7 +102,7 @@ fontdialog_effects.new = function(Picker:table!, Target:obj!, Options:table!):ta
 
    function layout()
       s = Picker.state
-      outlined = fontdialog_style.hasOutlines(s.font)
+      outlined = fd_style.hasOutlines(s.font)
       shadow_on, glow_on = s.shadowOn and outlined, s.glowOn and outlined
 
       y = 8
@@ -130,7 +130,7 @@ fontdialog_effects.new = function(Picker:table!, Target:obj!, Options:table!):ta
 
       y += 6
       self.blend.viewport.y = y
-      self.blendLabel.y = fontdialog_parts.baseline(y, BLEND_H, 12)
+      self.blendLabel.y = fd_lib.baseline(y, BLEND_H, 12)
       y += BLEND_H + 12
 
       height = fontdialog_theme.PANEL_HEADER_H + y
@@ -143,7 +143,7 @@ fontdialog_effects.new = function(Picker:table!, Target:obj!, Options:table!):ta
 
    self.update = function(Source:str)
       s = Picker.state
-      outlined = fontdialog_style.hasOutlines(s.font)
+      outlined = fd_style.hasOutlines(s.font)
 
       if outlined != self.outlined then
          self.outlined = outlined

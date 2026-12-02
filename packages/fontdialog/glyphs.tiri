@@ -1,10 +1,10 @@
 -- Glyph report panel: the family, its file format and the coverage of common character sets.  All of the information
 -- is read from the font database, which records the coverage of each set as a percentage of its assigned characters.
 
-   import 'gui', 'gui/layout', 'gui/panel', './theme', './parts'
+   import 'gui', 'gui/layout', 'gui/panel', './theme', './lib'
    import './controls', './catalogue'
 
-   namespace fontdialog_glyphs { }
+   namespace fd_glyphs { }
 
 PAD      <const> = fdc.PAD
 INFO_ROW <const> = 18
@@ -38,7 +38,7 @@ NOTE_BOTTOM <const> = 26 -- From the note's last baseline to the bottom of the p
 -- The initial height, for a family covering ten sets.  update() sizes the panel to fit the family's coverage rows and
 -- the note.
 
-fontdialog_glyphs.HEIGHT = fontdialog_theme.PANEL_HEADER_H + 8 + (INFO_ROW * 2) + 9 + (COV_ROW * 10) + NOTE_GAP +
+fd_glyphs.HEIGHT = fontdialog_theme.PANEL_HEADER_H + 8 + (INFO_ROW * 2) + 9 + (COV_ROW * 10) + NOTE_GAP +
    NOTE_BOTTOM
 
 ----------------------------------------------------------------------------------------------------------------------
@@ -63,13 +63,13 @@ end
 @input Options: x, y, width, onResize() (called after the panel height changes)
 @result Table with `panel`, `height` and `update(Source)`
 ]])
-fontdialog_glyphs.new = function(Picker:table!, Target:obj!, Options:table!):table
+fd_glyphs.new = function(Picker:table!, Target:obj!, Options:table!):table
    t     = Picker.tokens
    inner = Options.width - (PAD * 2)
-   mono  = fontdialog_parts.FACE_MONO
+   mono  = fd_lib.FACE_MONO
    text  = fdc.text
 
-   self = { height = fontdialog_glyphs.HEIGHT, rows = array<table>, font = nil }
+   self = { height = fd_glyphs.HEIGHT, rows = array<table>, font = nil }
 
    self.panel = gui.panel({
       target  = Target,
@@ -78,14 +78,14 @@ fontdialog_glyphs.new = function(Picker:table!, Target:obj!, Options:table!):tab
       width   = Options.width,
       height  = self.height,
       title   = 'Glyph report',
-      padding = fontdialog_parts.PANEL_PADDING
+      padding = fd_lib.PANEL_PADDING
    })
 
    body = self.panel.body
    y = 8
 
    function infoRow(Label:str!):obj
-      base = fontdialog_parts.baseline(y, INFO_ROW, 11)
+      base = fd_lib.baseline(y, INFO_ROW, 11)
       text(body, { x = PAD, y = base, size = 11, fill = t.fg3, string = Label })
       value = text(body, { x = PAD + 56, y = base, size = 11, fill = t.fg0 })
       y += INFO_ROW
@@ -106,7 +106,7 @@ fontdialog_glyphs.new = function(Picker:table!, Target:obj!, Options:table!):tab
    for i in {0 to #SETS} do
       row = { }
       row.viewport = body.new('VectorViewport', { x = 0, y = y + (i * COV_ROW), width = '100%', height = COV_ROW })
-      base = fontdialog_parts.baseline(0, COV_ROW, 11)
+      base = fd_lib.baseline(0, COV_ROW, 11)
       row.label = text(row.viewport, { x = PAD, y = base, size = 11, fill = t.fg1 })
       row.viewport.new('VectorRectangle', {
          x = bar_x, y = (COV_ROW - BAR_H) * 0.5, width = bar_w, height = BAR_H, cornerX = 2, cornerY = 2,

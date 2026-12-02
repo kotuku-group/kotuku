@@ -29,8 +29,8 @@
   "files": [
     {
       "path": "toggle.tiri",
-      "size": 7896,
-      "sha256": "93c4e0d9e785be91f749df90310ac74a4021db55311cbc543fec74a108e1ff5c",
+      "size": 9172,
+      "sha256": "728803e20dda8cb31ffbf82ec03cfa3fa725097f679f39c4ef11f9303512a0e8",
       "mediaType": "application/vnd.kotuku.tiri"
     }
   ]

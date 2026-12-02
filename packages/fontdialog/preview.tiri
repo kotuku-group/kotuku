@@ -6,12 +6,11 @@
 -- are shown in the footer.
 
    import 'gui', 'gui/layout', 'gui/panel', 'gui/button'
-
-   import './theme', './parts', './controls', './style', './sizing'
+   import './theme', './lib', './controls', './style', './sizing'
 
    include 'vector', 'display'
 
-   namespace fontdialog_preview { }
+   namespace fd_preview { }
 
 FOOTER_SEG_H <const> = 20 -- Height of the button groups in the panel footer
 FOOTER_SEG_SIZE <const> = 10
@@ -27,7 +26,7 @@ SIZE_COL   <const> = 34  -- Waterfall size column
 
 REBUILD <const> = { init = true, reset = true, compare = true, edit = true, view = true }
 
-fontdialog_preview.TEXT = [[Lorem ipsum dolor sit amet, consectetur adipiscing elit. Maecenas varius dignissim sapien eu pellentesque. Ètiam libero velit, vehicula nec ante non, sodales ultricies metus. Phasellus commodo dolor turpis. Âliquam sed pellentesque magna, non luctus sapien. Ètiam molestie dui nibh, nec finibus velit molestie non. Ut feugiat maximus elit nec mattis. Suspendisse porta vestibulum faucibus. Sed iaculis placerat justo id lobortis. Interdum et malesuada fames ac ante ipsum primis in faucibus.
+fd_preview.TEXT = [[Lorem ipsum dolor sit amet, consectetur adipiscing elit. Maecenas varius dignissim sapien eu pellentesque. Ètiam libero velit, vehicula nec ante non, sodales ultricies metus. Phasellus commodo dolor turpis. Âliquam sed pellentesque magna, non luctus sapien. Ètiam molestie dui nibh, nec finibus velit molestie non. Ut feugiat maximus elit nec mattis. Suspendisse porta vestibulum faucibus. Sed iaculis placerat justo id lobortis. Interdum et malesuada fames ac ante ipsum primis in faucibus.
 Morbi tincidunt varius ante sit amet pulvinar. Class aptent taciti sociosqu ad litora torquent per conubia nostra, per inceptos himenaeos. Nulla ante orci, faucibus non odio viverra, tempus rutrum ex. Mauris sit amet hendrerit quam. Vestibulum tincidunt magna suscipit ultrices congue. Aliquam et blandit tellus, ut porta libero. Cum sociis natoque penatibus et magnis dis parturient montes, nascetur ridiculus mus. Cras vulputate congue eros sed placerat. Nunc eleifend nec felis sit amet fermentum. Cras suscipit ullamcorper eros, id consectetur quam blandit ac.
 Suspendisse sed diam ut sem euismod accumsan commodo vehicula sapien. Nullam nisl augue, suscipit vitae posuere sit amet, porttitor et ex. Duis at elit pellentesque, placerat risus in, placerat mauris. Nam in metus sed dui iaculis aliquam sed ut sem. In varius euismod quam, sed lobortis sem. Aliquam nec dui magna. Suspendisse lobortis enim vitae vestibulum accumsan. Pellentesque ac tincidunt est. Ut porta, arcu eu ornare placerat, urna urna venenatis est, at imperdiet lectus justo vel neque. Sed congue dolor eget erat dignissim sollicitudin. Aliquam mollis massa in est gravida faucibus.
 Fusce auctor metus egestas commodo laoreet. Morbi sed venenatis augue. Maecenas non nisi vehicula, aliquam turpis in, mattis lectus. Dõnec magna metus, tempor fringilla metus ac, ultricies efficitur ante. Quisque at semper elit. Ut in purus in est venenatis interdum. Curabitur a dui mauris. Suspendisse potenti. Suspendisse tempus dictum ipsum, id condimentum nulla fermentum sed. Etiam mattis ligula lacus, a tempor felis sodales fermentum. Donec in risus vulputate, tempor neque vel, volutpat mauris. Integer placerat a nunc a aliquet. Phasellus quis porta leo. Etiam et arcu ex. Nunc dictum at ipsum eu dapibus.
@@ -77,23 +76,23 @@ end
 @desc Return the default sample text for a family: a sample of a script that it covers if it can't render Latin text,
 otherwise the Latin paragraph.
 ]])
-fontdialog_preview.sampleFor = function(Font:table!):str
+fd_preview.sampleFor = function(Font:table!):str
    if (Font.coverage['basic-latin'] ?? 0) < 60 then
       for sample in values(SCRIPT_SAMPLES) do
          if (Font.coverage[sample.id] ?? 0) >= MIN_SCRIPT then return sample.text end
       end
    end
-   return fontdialog_preview.TEXT
+   return fd_preview.TEXT
 end
 
 @Doc(text=[[
 @desc Return the text to show for a family, given the current text.  A default sample is replaced by the family's own
 default sample, and text that the user or the client provided is kept.
 ]])
-fontdialog_preview.textFor = function(Font:table!, Text:str!):str
-   if Text is fontdialog_preview.TEXT then return fontdialog_preview.sampleFor(Font) end
+fd_preview.textFor = function(Font:table!, Text:str!):str
+   if Text is fd_preview.TEXT then return fd_preview.sampleFor(Font) end
    for sample in values(SCRIPT_SAMPLES) do
-      if Text is sample.text then return fontdialog_preview.sampleFor(Font) end
+      if Text is sample.text then return fd_preview.sampleFor(Font) end
    end
    return Text
 end
@@ -118,7 +117,7 @@ of each word and leaves the other letters as they are.  Accented and non-Latin l
 `string.upper()` and `string.lower()` with their Unicode option; letters with no single-letter counterpart, such as
 `ß`, are left as they are.
 ]])
-fontdialog_preview.applyCase = function(Text:str!, Case:str):str
+fd_preview.applyCase = function(Text:str!, Case:str):str
    if Case is 'upper' then return Text.upper(true) end
    if Case is 'lower' then return Text.lower(true) end
    if Case != 'title' then return Text end
@@ -151,9 +150,9 @@ end
 
 -- A one-line summary of a settings table, e.g. `Noto Sans · 15 pt · Regular`.
 
-fontdialog_preview.summary = function(State:table!):str
+fd_preview.summary = function(State:table!):str
    return f'{State.font.name} · {fontdialog_sizing.formatSize(State.size)} · ' ..
-      fontdialog_style.describe(State)
+      fd_style.describe(State)
 end
 
 -- The text flags for the settings.  Bitmap families are rasterised.  Justification only applies to wrapped text, so
@@ -162,7 +161,7 @@ end
 function sampleFlags(State:table!):num
    flags = (State.kerning is 'none') ? VTXF_NO_KERNING : 0
    if State.font.tech is 'bitmap' then flags = flags | VTXF_RASTER end
-   if fontdialog_style.textAlign(State) is 'justify' then flags = flags | VTXF_JUSTIFY end
+   if fd_style.textAlign(State) is 'justify' then flags = flags | VTXF_JUSTIFY end
    return flags
 end
 
@@ -170,7 +169,7 @@ end
 -- placed at the middle or right edge of the inline area.
 
 function paragraphAnchor(State:table!, Inline:num!):<num, num>
-   align = fontdialog_style.textAlign(State)
+   align = fd_style.textAlign(State)
    if align is 'centre' then return PANE_PAD_X + (Inline * 0.5), ALIGN_HORIZONTAL end
    if align is 'right' then return PANE_PAD_X + Inline, ALIGN_RIGHT end
    return PANE_PAD_X, ALIGN_LEFT
@@ -189,7 +188,7 @@ function sampleText(Target:obj!, State:table!, Fields:table!):obj
    fields = table.merge({
       face       = State.font.name,
       fontSize   = f'{State.size}px',
-      mergeStyle = fontdialog_style.sampleDef(State)
+      mergeStyle = fd_style.sampleDef(State)
    }, Fields)
    fields.textFlags = (fields.textFlags ?? 0) | sampleFlags(State)
    return Target.new('VectorText', fields)
@@ -204,7 +203,7 @@ end
 @input Options: x, y, width, height of the panel
 @result Table with `panel`, `update(Source)`, `setHeight(Height)`, `toggleCompare()` and `setEditing(On)`
 ]])
-fontdialog_preview.new = function(Picker:table!, Target:obj!, Options:table!):table
+fd_preview.new = function(Picker:table!, Target:obj!, Options:table!):table
    t = Picker.tokens
 
    self = {
@@ -331,7 +330,7 @@ fontdialog_preview.new = function(Picker:table!, Target:obj!, Options:table!):ta
          target = self.sampleRow, x = x, y = 0, height = FOOTER_SEG_H, label = sample.label, disabled = true,
          events = {
             activate = function()
-               Picker.update({ text = sample.text ?? fontdialog_preview.sampleFor(Picker.state.font) }, 'sample')
+               Picker.update({ text = sample.text ?? fd_preview.sampleFor(Picker.state.font) }, 'sample')
             end
          }
       })
@@ -397,7 +396,7 @@ fontdialog_preview.new = function(Picker:table!, Target:obj!, Options:table!):ta
    function drawPane(Page:obj!, Settings:table!, X:num!, Width:num!, Tag:str):num
       -- A blend mode needs an isolated ancestor that holds the backdrop, so the pane repeats the panel's background.
 
-      blended = fontdialog_style.blended(Settings)
+      blended = fd_style.blended(Settings)
       pane = Page.new('VectorViewport', {
          x = X, y = 0, width = Width, height = '100%', overflow = VOF_HIDDEN, flags = blended ? VF_ISOLATED : 0
       })
@@ -417,16 +416,16 @@ fontdialog_preview.new = function(Picker:table!, Target:obj!, Options:table!):ta
             fill = live ? Picker.theme.palette.prime : t.border
          })
 
-         tag_text = fontdialog_parts.text(tag, {
-            x = 7, y = fontdialog_parts.baseline(0, TAG_H, 9.5), size = 9.5, face = fontdialog_parts.FACE_MONO,
+         tag_text = fd_lib.text(tag, {
+            x = 7, y = fd_lib.baseline(0, TAG_H, 9.5), size = 9.5, face = fd_lib.FACE_MONO,
             fill = live ? Picker.theme.button.primary.text.fill : t.fg1, string = Tag.upper()
          })
 
          tag.width = math.ceil(tag_text.textWidth) + 14
-         caption = fontdialog_parts.text(pane, {
-            x = PANE_PAD_X + tag.width + 8, y = fontdialog_parts.baseline(y, TAG_H, 11), size = 11, fill = t.fg2
+         caption = fd_lib.text(pane, {
+            x = PANE_PAD_X + tag.width + 8, y = fd_lib.baseline(y, TAG_H, 11), size = 11, fill = t.fg2
          })
-         gui.layout.fitText(caption, fontdialog_preview.summary(Settings), Width - caption.x - PANE_PAD_X)
+         gui.layout.fitText(caption, fd_preview.summary(Settings), Width - caption.x - PANE_PAD_X)
          if live then self.liveCaption, self.captionWidth = caption, Width - caption.x - PANE_PAD_X end
          y += TAG_H + 16
          if not live then
@@ -450,7 +449,7 @@ fontdialog_preview.new = function(Picker:table!, Target:obj!, Options:table!):ta
       end
 
       editable = self.editing and (Tag != 'Frozen') and (Settings.view != 'water')
-      text = editable ? Settings.text : fontdialog_preview.applyCase(Settings.text, Settings.letterCase)
+      text = editable ? Settings.text : fd_preview.applyCase(Settings.text, Settings.letterCase)
       inline = Width - (PANE_PAD_X * 2)
 
       if Settings.view is 'water' then
@@ -470,8 +469,8 @@ fontdialog_preview.new = function(Picker:table!, Target:obj!, Options:table!):ta
             ascent = sample.displaySize
             y += math.ceil(ascent)
             sample.y = y
-            fontdialog_parts.text(pane, {
-               x = PANE_PAD_X, y = y, size = 10, face = fontdialog_parts.FACE_MONO, fill = t.fg3,
+            fd_lib.text(pane, {
+               x = PANE_PAD_X, y = y, size = 10, face = fd_lib.FACE_MONO, fill = t.fg3,
                string = fontdialog_sizing.formatValue(size)
             })
             y += math.ceil(size * 0.35) + 8
@@ -494,8 +493,8 @@ fontdialog_preview.new = function(Picker:table!, Target:obj!, Options:table!):ta
 
          if Tag != 'Frozen' then
             self.{ liveSample = sample, liveEditable = editable, liveFace = Settings.font.name,
-               liveStyle = fontdialog_style.fontStyle(Settings), liveString = text, liveTop = top, livePane = pane,
-               liveSize = Settings.size, livePaint = fontdialog_style.sampleDef(Settings), liveInline = inline,
+               liveStyle = fd_style.fontStyle(Settings), liveString = text, liveTop = top, livePane = pane,
+               liveSize = Settings.size, livePaint = fd_style.sampleDef(Settings), liveInline = inline,
                liveFlags = sampleFlags(Settings), liveBlended = blended }
          end
 
@@ -565,10 +564,10 @@ fontdialog_preview.new = function(Picker:table!, Target:obj!, Options:table!):ta
       s = Picker.state
       sample = self.liveSample
       if (not sample) or (s.view is 'water') then return false end
-      if (s.font.name != self.liveFace) or (fontdialog_style.fontStyle(s) != self.liveStyle) then return false end
-      if fontdialog_style.blended(s) != self.liveBlended then return false end
+      if (s.font.name != self.liveFace) or (fd_style.fontStyle(s) != self.liveStyle) then return false end
+      if fd_style.blended(s) != self.liveBlended then return false end
 
-      text = self.liveEditable ? s.text : fontdialog_preview.applyCase(s.text, s.letterCase)
+      text = self.liveEditable ? s.text : fd_preview.applyCase(s.text, s.letterCase)
       if text != self.liveString then
          self.liveString = text
          sample.string = text
@@ -580,7 +579,7 @@ fontdialog_preview.new = function(Picker:table!, Target:obj!, Options:table!):ta
          sample.fontSize = f'{s.size}px'
       end
 
-      paint = fontdialog_style.sampleDef(s)
+      paint = fd_style.sampleDef(s)
       if paint != self.livePaint then
          self.livePaint = paint
          sample.mergeStyle = paint
@@ -599,7 +598,7 @@ fontdialog_preview.new = function(Picker:table!, Target:obj!, Options:table!):ta
       sample.y = self.liveTop + math.ceil(sample.displaySize)
 
       if self.liveCaption then
-         gui.layout.fitText(self.liveCaption, fontdialog_preview.summary(s), self.captionWidth)
+         gui.layout.fitText(self.liveCaption, fd_preview.summary(s), self.captionWidth)
       end
 
       self.liveHeight = textBottom(sample) + PANE_PAD_Y
@@ -678,7 +677,7 @@ fontdialog_preview.new = function(Picker:table!, Target:obj!, Options:table!):ta
       elseif self.editing then
          self.panel.setMeta('Click the text to edit')
       else
-         self.panel.setMeta(fontdialog_preview.summary(s))
+         self.panel.setMeta(fd_preview.summary(s))
       end
 
       if (not REBUILD[Source]) and updateLive() then return end

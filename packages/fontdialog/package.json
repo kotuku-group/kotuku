@@ -45,8 +45,8 @@
     },
     {
       "path": "alignment.tiri",
-      "size": 3367,
-      "sha256": "b6660612effb71e6d4630245f91c2a89adedb9bff31b5cfe83356788c62f1fa0",
+      "size": 3339,
+      "sha256": "e336a1b168f5eacbe69d1b29f28ac9a7ad3be6881c995bdb4f0ede571d78264e",
       "mediaType": "application/vnd.kotuku.tiri"
     },
     {
@@ -57,44 +57,44 @@
     },
     {
       "path": "controls.tiri",
-      "size": 24842,
-      "sha256": "a5c5934f1e5cc81a21cec4d496c83696cce7c8a56f7995f58b39360a09d3a99a",
+      "size": 24797,
+      "sha256": "fe812b059aed68d3c2e9d827a1eb2769041f836b149e8bbd421c4b325b215fa5",
       "mediaType": "application/vnd.kotuku.tiri"
     },
     {
       "path": "effects.tiri",
-      "size": 6451,
-      "sha256": "b81b5c8e56bf8de2290856ec91e464f8c787c384072b90b0ca3c597e50841f8e",
+      "size": 6393,
+      "sha256": "aa70f6e3c6daee60314bcf06abf79fce1b716ba6569fbc5323b8308421e55347",
       "mediaType": "application/vnd.kotuku.tiri"
     },
     {
       "path": "fill.tiri",
-      "size": 2934,
-      "sha256": "893cc7426f8d8b00321dee7a3d10ac44f1912b005c31486ea83caa5f53800bb0",
+      "size": 6542,
+      "sha256": "8d3df50e91b67d62a59003d5cf7c518446c34cdd0ce0f06b43f782ca6cfc0808",
       "mediaType": "application/vnd.kotuku.tiri"
     },
     {
       "path": "fontdialog.tiri",
-      "size": 38769,
-      "sha256": "89cd983fe1d55c183a2ba422a47e9c14fdb786355044b021a4608d0eabc56063",
+      "size": 39035,
+      "sha256": "17c55d619fe0e22a736e795ef228341b71513afb20ade12661664a141e772641",
       "mediaType": "application/vnd.kotuku.tiri"
     },
     {
       "path": "fontlist.tiri",
-      "size": 14239,
-      "sha256": "13d90e052e38e4aa0acd669537bf52eeee5a6dada3a36a3f7bf206665b6b01f0",
+      "size": 14178,
+      "sha256": "8f78a28f61999b44456d4a9240be357c2a3aecb732b394c0876560675eb96eed",
       "mediaType": "application/vnd.kotuku.tiri"
     },
     {
       "path": "glyphs.tiri",
-      "size": 6918,
-      "sha256": "f43d6b1afb1f54c8e1402979431cb26a8d80c9f63907362ca0c753546eac4ca5",
+      "size": 6844,
+      "sha256": "b536128e964f1c7d969dc8558592d7885508d75012adc49b6ced1cacc2943be7",
       "mediaType": "application/vnd.kotuku.tiri"
     },
     {
-      "path": "parts.tiri",
-      "size": 5370,
-      "sha256": "454cff807c50e2ae7e67470c77a790a96d07ec0528b0a1ac636ce96c449020be",
+      "path": "lib.tiri",
+      "size": 8940,
+      "sha256": "7318385824de3335d5cba9d7dfdf3afc08cea9646fc7ca8800474acd625450bb",
       "mediaType": "application/vnd.kotuku.tiri"
     },
     {
@@ -105,53 +105,38 @@
     },
     {
       "path": "presets.tiri",
-      "size": 7339,
-      "sha256": "3d4559cffe25ba87d567886c3e57d277b19f2bee57387ec5573fc894ce2b7b20",
+      "size": 7417,
+      "sha256": "1198bf8fa9bbfc8f6f1828105421ba4fc35dc66636914036ab8e6550117cc7fc",
       "mediaType": "application/vnd.kotuku.tiri"
     },
     {
       "path": "preview.tiri",
-      "size": 31645,
-      "sha256": "445289a66fafa77f5937a8cb64abcb046267bdab1eb00c9333bb8d4adc52e3c7",
+      "size": 30635,
+      "sha256": "1ebf8c4a60c5701ce0560cdc3f5990bb3ba3890712e7e515f3b6d81f2c7200eb",
       "mediaType": "application/vnd.kotuku.tiri"
     },
     {
       "path": "sizing.tiri",
-      "size": 8219,
-      "sha256": "5b269b0be8d209ef8caaa43752165e5fb80b6877a80de4bf95ea1ddea1424060",
-      "mediaType": "application/vnd.kotuku.tiri"
-    },
-    {
-      "path": "storage.tiri",
-      "size": 3453,
-      "sha256": "65811aa9a2663bdd2754bab7533e40cbc5d9775d422e05665e5a775d50266125",
-      "mediaType": "application/vnd.kotuku.tiri"
-    },
-    {
-      "path": "stroke.tiri",
-      "size": 4201,
-      "sha256": "f97f1c8131f954ba614b89310941ba0000d960328779c6530962422fefe612d1",
+      "size": 8199,
+      "sha256": "cf2f550127626e1b9e36174bcce54ac1c7186ffa41b547cde100122a916d28b0",
       "mediaType": "application/vnd.kotuku.tiri"
     },
     {
       "path": "style.tiri",
-      "size": 25227,
-      "sha256": "a3e3c687490d4dde4f3405adecd633361345198ee93037ccdb317b446b8023e2",
+      "size": 24913,
+      "sha256": "3281a01ff100045bd7975ca236cea7e939b2d7a1969124b14d19d67e7b2c5a30",
       "mediaType": "application/vnd.kotuku.tiri"
     },
     {
       "path": "theme.tiri",
-      "size": 8548,
-      "sha256": "a259cfd17cca032f8c3ed80976dd120e9da4a5a22843889ff5151175b07357a9",
+      "size": 8552,
+      "sha256": "8154302b523c7428897cb244136bed78d1e563f1b1d806d300af5fdff180698c",
       "mediaType": "application/vnd.kotuku.tiri"
     }
   ],
   "exports": [
     {
       "gui/fontdialog": "fontdialog.tiri"
-    },
-    {
-      "gui/fontdialog/storage": "storage.tiri"
     }
   ]
 }

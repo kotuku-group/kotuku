@@ -5,7 +5,7 @@
 -- which can't be selected.  Clicking a row's star pins or unpins the family; so does S while the list has the focus.
 
    import 'gui', 'gui/panel', 'gui/input', 'gui/listview'
-   import './theme', './parts', './controls', './sizing'
+   import './theme', './lib', './controls', './sizing'
    include 'vector', 'display'
 
    namespace fontdialog_list { }
@@ -67,7 +67,7 @@ STAR <const> = starPath()
 
 function buildRow(Picker:table!, Item:table!, Viewport:obj!):table
    t = Picker.tokens
-   mono = fontdialog_parts.FACE_MONO
+   mono = fd_lib.FACE_MONO
    row = { viewport = Viewport }
 
    row.highlight = Viewport.new('VectorRectangle', {
@@ -76,12 +76,12 @@ function buildRow(Picker:table!, Item:table!, Viewport:obj!):table
    })
 
    if Item.heading then
-      base = fontdialog_parts.baseline(0, Viewport.height, META_SIZE) + 3
-      row.name = fontdialog_parts.text(Viewport, {
+      base = fd_lib.baseline(0, Viewport.height, META_SIZE) + 3
+      row.name = fd_lib.text(Viewport, {
          x = PAD_X - VIEW_EDGE + 4, y = base, size = META_SIZE, face = mono, fill = t.fg2,
          string = Item.name.upper()
       })
-      row.meta = fontdialog_parts.text(Viewport, {
+      row.meta = fd_lib.text(Viewport, {
          y = base, size = META_SIZE, face = mono, fill = t.fg3, align = 'right'
       })
    else
@@ -89,7 +89,7 @@ function buildRow(Picker:table!, Item:table!, Viewport:obj!):table
          x = STAR_X, sequence = STAR, strokeWidth = 1, lineJoin = 'round'
       })
 
-      row.meta = fontdialog_parts.text(Viewport, {
+      row.meta = fd_lib.text(Viewport, {
          size = META_SIZE, face = mono, fill = t.fg3, align = 'right', string = Item.font.meta
       })
 
@@ -108,7 +108,7 @@ function buildRow(Picker:table!, Item:table!, Viewport:obj!):table
       h = Viewport.height
       row.meta.x = w - PAD_X - VIEW_EDGE + 4
       if Item.heading then return end
-      row.meta.y = fontdialog_parts.baseline(0, h, META_SIZE)
+      row.meta.y = fd_lib.baseline(0, h, META_SIZE)
       row.star.y = math.floor((h - STAR_SIZE) * 0.5)
       row.clip.width = math.max(1, row.meta.x - math.ceil(row.meta.textWidth) - 8 - NAME_X)
       row.name.y = math.round((h + (row.name.displaySize * 0.72)) * 0.5)
@@ -159,7 +159,7 @@ fontdialog_list.new = function(Picker:table!, Target:obj!, Options:table!):table
 
    self.panel = gui.panel({
       target = Target, x = Options.x, y = Options.y, width = Options.width, height = Options.height,
-      title = 'Fonts', padding = fontdialog_parts.PANEL_PADDING,
+      title = 'Fonts', padding = fd_lib.PANEL_PADDING,
       events = {
          resize = function(Width, Height) self.layoutBody?(Height) end -- Also reported during construction
       }
@@ -168,7 +168,7 @@ fontdialog_list.new = function(Picker:table!, Target:obj!, Options:table!):table
    local body = self.panel.body
    body_w, body_h = self.panel.bodySize()
    edge = math.ceil(self.panel.bkgd.strokeWidth ?? 0) -- Matches the panel's whole-pixel body inset
-   list_inset = fontdialog_parts.listInset(self.panel)
+   list_inset = fd_lib.listInset(self.panel)
 
    self.search = gui.input({
       target = body, x = PAD_X, y = 8, width = body_w - (PAD_X * 2), height = SEARCH_H,

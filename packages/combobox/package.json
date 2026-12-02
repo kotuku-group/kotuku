@@ -29,14 +29,14 @@
   "files": [
     {
       "path": "combobox.tiri",
-      "size": 16962,
-      "sha256": "c4e5e5863ea8e246881b2c4bbffb5e4abbdf0b7b21e348d64d97aad4715415b0",
+      "size": 18230,
+      "sha256": "7bdc66987a8ad6211fb9b634ccde3b795323040aefa1ac119876ed91d17e0b41",
       "mediaType": "application/vnd.kotuku.tiri"
     },
     {
       "path": "dropdown.tiri",
-      "size": 16897,
-      "sha256": "fa6d07bde640be880ea372d68c943f8d1bcc56fa3b5424ca4b2c38a4069db83d",
+      "size": 18812,
+      "sha256": "113c1553cb7e7b398df7944cf4fbbf292a16c98386fe7f0b6ce7c5b0d20aaf51",
       "mediaType": "application/vnd.kotuku.tiri"
     }
   ],

@@ -1,7 +1,7 @@
 -- Sizing panel: font size in points, line height, tracking, word spacing and kerning.  Tracking and word spacing are
 -- disabled for bitmap families, which are drawn a line at a time.
 
-   import 'gui', 'gui/panel', './theme', './parts', './controls', './style'
+   import 'gui', 'gui/panel', './theme', './lib', './controls', './style'
 
    namespace fontdialog_sizing { }
 
@@ -96,7 +96,7 @@ fontdialog_sizing.new = function(Picker:table!, Target:obj!, Options:table!):tab
 
    self.panel = gui.panel({
       target = Target, x = Options.x, y = Options.y, width = Options.width, height = fontdialog_sizing.HEIGHT,
-      title = 'Sizing', padding = fontdialog_parts.PANEL_PADDING
+      title = 'Sizing', padding = fd_lib.PANEL_PADDING
    })
 
    body = self.panel.body
@@ -170,7 +170,7 @@ fontdialog_sizing.new = function(Picker:table!, Target:obj!, Options:table!):tab
    self.update = function(Source:str)
       s = Picker.state
 
-      outlined = fontdialog_style.hasOutlines(s.font)
+      outlined = fd_style.hasOutlines(s.font)
       if outlined != self.outlined then
          self.outlined = outlined
          fdc.setEnabled(array<table> { self.tracking, self.wordSpace }, outlined)

@@ -4,9 +4,9 @@
 -- result and the samples, which render them.  This file also composes the font definitions: fontDef() for the result,
 -- and paintDef() for the preview.
 
-   import 'gui', 'gui/panel', './theme', './parts', './controls'
+   import 'gui', 'gui/panel', './theme', './lib', './controls'
 
-   namespace fontdialog_style { }
+   namespace fd_style { }
 
    module vector as mVec
 
@@ -65,10 +65,10 @@ glSupported = { }
 ~Vector.GetFontFeatures().  Unlike the font database, the list excludes features that are only defined for other
 scripts or that use unsupported lookups.  Bitmap families have no features.
 ]])
-fontdialog_style.supportedFeatures = function(State:table!):array<str>
+fd_style.supportedFeatures = function(State:table!):array<str>
    font = State.font
    if font.tech is 'bitmap' then return array<str> end
-   style = fontdialog_style.fontStyle(State)
+   style = fd_style.fontStyle(State)
    glSupported[font.name] ?= { }
    cached = glSupported[font.name][style]
    if cached then return cached end
@@ -85,7 +85,7 @@ end
 @Doc(text=[[
 @desc Return the feature settings that a family starts with, as a table that the caller may change.
 ]])
-fontdialog_style.defaultFeatures = function():table
+fd_style.defaultFeatures = function():table
    return table.clone(DEFAULT_FEATURES)
 end
 
@@ -157,7 +157,7 @@ end
 @Doc(text=[[
 @desc Return a family's styles ordered by italic, then weight.
 ]])
-fontdialog_style.orderedStyles = function(Font:table!):array<str>
+fd_style.orderedStyles = function(Font:table!):array<str>
    styles = Font.styles.clone()
    styles.sort(function(A, B):bool
       wa, ia = styleTraits(A)
@@ -172,18 +172,18 @@ end
 @Doc(text=[[
 @desc Return the default style of a family: Regular if it has one, otherwise the first style.
 ]])
-fontdialog_style.defaultStyle = function(Font:table!):str
+fd_style.defaultStyle = function(Font:table!):str
    for style in values(Font.styles) do
       if style is 'Regular' then return style end
    end
-   styles = fontdialog_style.orderedStyles(Font)
+   styles = fd_style.orderedStyles(Font)
    return #styles > 0 ? styles[0] : 'Regular'
 end
 
 @Doc(text=[[
 @desc Return the default axis values of a variable family as a table of tag = value.
 ]])
-fontdialog_style.defaultAxes = function(Font:table!):table
+fd_style.defaultAxes = function(Font:table!):table
    axes = { }
    for tag in values(Font.axes ?? array<str>) do
       axes[tag] = axisDef(Font, tag).default
@@ -196,7 +196,7 @@ end
 and italic traits and any other axis that is away from its default, using a conventional style name where one exists.
 Static and bitmap families use the selected style name.
 ]])
-fontdialog_style.fontStyle = function(State:table!):str
+fd_style.fontStyle = function(State:table!):str
    font = State.font
    if not font.variable then return State.style end
 
@@ -244,23 +244,23 @@ OUTLINE_SETTINGS <const> = array<str> {
 would apply as a whole, so fill opacity and the Stroke and Effects panels are unavailable for them.  Bitmap text is also
 drawn a line at a time, so tracking, word spacing and justification are unavailable.
 ]])
-fontdialog_style.hasOutlines = function(Font:table!):bool
+fd_style.hasOutlines = function(Font:table!):bool
    return Font.tech != 'bitmap'
 end
 
 @Doc(text=[[
 @desc True if the picker state renders with a blend mode.
 ]])
-fontdialog_style.blended = function(State:table!):bool
-   return fontdialog_style.hasOutlines(State.font) and (State.blend != 'Normal')
+fd_style.blended = function(State:table!):bool
+   return fd_style.hasOutlines(State.font) and (State.blend != 'Normal')
 end
 
 @Doc(text=[[
 @desc The alignment that the picker state renders with.  A bitmap family can't be justified, so it is shown left
 aligned.
 ]])
-fontdialog_style.textAlign = function(State:table!):str
-   if (State.align is 'justify') and (not fontdialog_style.hasOutlines(State.font)) then return 'left' end
+fd_style.textAlign = function(State:table!):str
+   if (State.align is 'justify') and (not fd_style.hasOutlines(State.font)) then return 'left' end
    return State.align
 end
 
@@ -268,11 +268,11 @@ end
 @desc Return a copy of the picker state for the dialog's result.  Settings that a bitmap family can't render are left
 out for it.  The picker's own state keeps them, so that they return if a family with outlines is chosen.
 ]])
-fontdialog_style.resultSettings = function(State:table!):table
+fd_style.resultSettings = function(State:table!):table
    settings = table.clone(State)
-   if not fontdialog_style.hasOutlines(State.font) then
+   if not fd_style.hasOutlines(State.font) then
       for key in values(OUTLINE_SETTINGS) do settings[key] = nil end
-      settings.align = fontdialog_style.textAlign(State)
+      settings.align = fd_style.textAlign(State)
    end
    return settings
 end
@@ -284,7 +284,7 @@ end
 
 function paintParts(State:table!):array<str>
    parts = array<str>
-   if not fontdialog_style.hasOutlines(State.font) then
+   if not fd_style.hasOutlines(State.font) then
       parts.push(f'fill={fdc.withAlpha(State.fill, 100)}')
       return parts
    end
@@ -319,7 +319,7 @@ end
 @desc Return the font definition of the picker state's fill, stroke and effects, for the VectorText `mergeStyle`
 field.  Every sample in the preview is painted from this definition.
 ]])
-fontdialog_style.paintDef = function(State:table!):str
+fd_style.paintDef = function(State:table!):str
    return paintParts(State).concat('; ')
 end
 
@@ -328,10 +328,10 @@ end
 
 function layoutParts(State:table!):array<str>
    parts = array<str> { f'lineHeight={tidy(State.lineHeight)}' }
-   if not fontdialog_style.hasOutlines(State.font) then return parts end
+   if not fd_style.hasOutlines(State.font) then return parts end
    parts.push(f'letterSpacing={tidy(State.tracking / 1000)}em')
    parts.push(f'wordSpacing={tidy(State.wordSpace)}em')
-   parts.push(f'features={fontdialog_style.featureList(State)}') -- Stated when empty, so that an existing text clears
+   parts.push(f'features={fd_style.featureList(State)}') -- Stated when empty, so that an existing text clears
    return parts
 end
 
@@ -340,9 +340,9 @@ end
 e.g. `kern 1, liga 0, smcp 1`.  Only features that the selected face provides are listed, and the result is `none`
 if there are no such settings.
 ]])
-fontdialog_style.featureList = function(State:table!):str
+fd_style.featureList = function(State:table!):str
    tags = array<str>
-   supported = fontdialog_style.supportedFeatures(State)
+   supported = fd_style.supportedFeatures(State)
    for tag, on in State.features do
       if tag in supported then tags.push(f'{tag} {on ? 1 : 0}') end
    end
@@ -355,8 +355,8 @@ end
 @desc Return the font definition that a sample is drawn with, for the VectorText `mergeStyle` field: the style of
 `fontStyle()`, the paint settings of `paintDef()`, the line height and spacing, and the OpenType features.
 ]])
-fontdialog_style.sampleDef = function(State:table!):str
-   parts = array<str> { fontdialog_style.fontStyle(State) }
+fd_style.sampleDef = function(State:table!):str
+   parts = array<str> { fd_style.fontStyle(State) }
    for part in values(paintParts(State)) do parts.push(part) end
    for part in values(layoutParts(State)) do parts.push(part) end
    return parts.concat('; ')
@@ -365,12 +365,12 @@ end
 @Doc(text=[[
 @desc Return the canonical font definition for the picker state.  Paragraph settings are not part of a definition.
 ]])
-fontdialog_style.fontDef = function(State:table!):str
+fd_style.fontDef = function(State:table!):str
    font = State.font
    parts = array<str> {
       f'face={font.name}',
       f'size={State.size * 0.75}pt',
-      fontdialog_style.fontStyle(State), -- Includes any axis that is away from its default
+      fd_style.fontStyle(State), -- Includes any axis that is away from its default
       f'kerning={State.kerning}'
    }
 
@@ -385,14 +385,14 @@ end
 @desc Return the canonical font definition for the picker state as a table of keys and values, e.g.
 `{ face = 'Noto Sans', size = '12pt', stroke = 'none', ... }`.  `gui.fontStyle(Properties)` gives a definition back.
 ]])
-fontdialog_style.properties = function(State:table!):table
-   return fontdialog_style.readDef(fontdialog_style.fontDef(State))
+fd_style.properties = function(State:table!):table
+   return fd_style.readDef(fd_style.fontDef(State))
 end
 
 @Doc(text=[[
 @desc Return the keys of a font definition as a table of normalised strings.
 ]])
-fontdialog_style.readDef = function(Def:str!):table
+fd_style.readDef = function(Def:str!):table
    local _, result = check mVec.ReadTextStyle(Def)
    return result
 end
@@ -408,8 +408,8 @@ end
 @desc Copy the settings of a font definition to the picker state.  Keys that are absent leave the state unchanged.
 The `face` key is not applied here, because the family decides which axes and styles are available.
 ]])
-fontdialog_style.applyDef = function(State:table!, Def:str!)
-   settings = fontdialog_style.readDef(Def)
+fd_style.applyDef = function(State:table!, Def:str!)
+   settings = fd_style.readDef(Def)
    font = State.font
 
    if settings.size then State.size = fontdialog_sizing_pixels(settings.size) end
@@ -435,7 +435,7 @@ fontdialog_style.applyDef = function(State:table!, Def:str!)
          if settings.italic then italic = settings.italic is 'yes' end
 
          best_rank:num = nil
-         for name in values(fontdialog_style.orderedStyles(font)) do
+         for name in values(fd_style.orderedStyles(font)) do
             candidate_weight, candidate_italic = styleTraits(name)
             rank = weightRank(candidate_weight, weight)
             if candidate_italic != italic then rank += 10000 end
@@ -450,7 +450,7 @@ fontdialog_style.applyDef = function(State:table!, Def:str!)
    if settings.italic then State.italic = settings.italic is 'yes' end
 
    if settings.features and (settings.features != 'none') then
-      State.features = fontdialog_style.defaultFeatures() -- A feature that the definition omits keeps its default
+      State.features = fd_style.defaultFeatures() -- A feature that the definition omits keeps its default
       for entry in values(settings.features.split(', ')) do
          feature = entry.split(' ')
          State.features[feature[0]] = feature[1] != '0'
@@ -509,7 +509,7 @@ end
 @Doc(text=[[
 @desc Describe the style of the picker state for summaries, e.g. `wght 400 wdth 100` or `Bold Italic`.
 ]])
-fontdialog_style.describe = function(State:table!):str
+fd_style.describe = function(State:table!):str
    font = State.font
    if not font.variable then return State.style end
    parts = array<str>
@@ -529,7 +529,7 @@ end
 @input Options: x, y, width, height
 @result Table with `panel` and `update(Source)`
 ]])
-fontdialog_style.new = function(Picker:table!, Target:obj!, Options:table!):table
+fd_style.new = function(Picker:table!, Target:obj!, Options:table!):table
    self = { font = nil }
 
    self.panel = gui.panel({
@@ -582,7 +582,7 @@ fontdialog_style.new = function(Picker:table!, Target:obj!, Options:table!):tabl
             y += ROW_H
          end
       else
-         styles = fontdialog_style.orderedStyles(font)
+         styles = fd_style.orderedStyles(font)
          if font.tech is 'bitmap' then
             count = #(font.sizes ?? array<int>)
             self.panel.setMeta(f'Bitmap · {count} {(count is 1) ? "strike" : "strikes"}')
@@ -627,7 +627,7 @@ fontdialog_style.new = function(Picker:table!, Target:obj!, Options:table!):tabl
    end
 
    self.update = function(Source:str)
-      supported = fontdialog_style.supportedFeatures(Picker.state)
+      supported = fd_style.supportedFeatures(Picker.state)
       if (self.font != Picker.state.font) or (self.supported != supported) or
          (Source is 'reset') or (Source is 'preset') then
          self.font = Picker.state.font

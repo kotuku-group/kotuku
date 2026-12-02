@@ -4,7 +4,7 @@
 -- describe the window theme, and an Options table.
 
    import 'gui', 'gui/button', 'gui/slider', 'gui/toggle', 'gui/colourpicker/colour'
-   import './theme', './parts'
+   import './theme', './lib'
 
    include 'vector'
 
@@ -27,19 +27,19 @@ SEG_GAP      <const> = 2
 ----------------------------------------------------------------------------------------------------------------------
 
 @Doc(text=[[
-@desc Draw a single line of text.  Options are those of fontdialog_parts.text(): x, y (baseline), size, face, fill,
+@desc Draw a single line of text.  Options are those of fd_lib.text(): x, y (baseline), size, face, fill,
 string, align and style.
 ]])
 fdc.text = function(Target:obj!, Options:table!):obj
-   return fontdialog_parts.text(Target, Options)
+   return fd_lib.text(Target, Options)
 end
 
 @Doc(text=[[
 @desc Draw a row label at the left of a row that starts at Y and is Height pixels tall.
 ]])
 fdc.label = function(Picker:table!, Target:obj!, X:num!, Y:num!, Height:num!, Text:str!):obj
-   return fontdialog_parts.text(Target, {
-      x = X, y = fontdialog_parts.baseline(Y, Height, LABEL_SIZE), size = LABEL_SIZE, fill = Picker.tokens.fg1,
+   return fd_lib.text(Target, {
+      x = X, y = fd_lib.baseline(Y, Height, LABEL_SIZE), size = LABEL_SIZE, fill = Picker.tokens.fg1,
       string = Text
    })
 end
@@ -48,7 +48,7 @@ end
 @desc Draw a small heading inside a panel body, e.g. `OpenType features`.
 ]])
 fdc.subhead = function(Picker:table!, Target:obj!, X:num!, Y:num!, Text:str!):obj
-   return fontdialog_parts.text(Target, {
+   return fd_lib.text(Target, {
       x = X, y = Y + 11, size = 11, fill = Picker.tokens.fg3, string = Text
    })
 end
@@ -98,8 +98,8 @@ fdc.inlineEdit = function(Picker:table!, Target:obj!, Options:table!):table
    -- Right-aligned text isn't placed correctly while it is edited, so the text is left-aligned.
 
    ed.text = ed.clip.new('VectorText', {
-      x = EDIT_PAD, y = fontdialog_parts.baseline(0, Options.height, size),
-      face = Options.face ?? fontdialog_parts.FACE_UI, fontSize = size, fill = t.fg0, string = Options.text ?? '',
+      x = EDIT_PAD, y = fd_lib.baseline(0, Options.height, size),
+      face = Options.face ?? fd_lib.FACE_UI, fontSize = size, fill = t.fg0, string = Options.text ?? '',
       lineLimit = 1, charLimit = Options.charLimit, textFlags = VTXF_EDITABLE
    })
 
@@ -199,9 +199,9 @@ fdc.sliderRow = function(Picker:table!, Target:obj!, Options:table!):table
 
    row.label = fdc.label(Picker, Target, x, y, ROW_H, Options.label)
 
-   row.valueText = fontdialog_parts.text(Target, {
-      x = x + width, y = fontdialog_parts.baseline(y, ROW_H, VALUE_SIZE), size = VALUE_SIZE,
-      face = fontdialog_parts.FACE_MONO, fill = t.fg2, align = 'right'
+   row.valueText = fd_lib.text(Target, {
+      x = x + width, y = fd_lib.baseline(y, ROW_H, VALUE_SIZE), size = VALUE_SIZE,
+      face = fd_lib.FACE_MONO, fill = t.fg2, align = 'right'
    })
 
    -- The slider theme and thumb rings read the window theme from the context.
@@ -227,7 +227,7 @@ fdc.sliderRow = function(Picker:table!, Target:obj!, Options:table!):table
             end
          }
       })
-      row.ring = fontdialog_parts.thumbRings(row.slider, t)
+      row.ring = fd_lib.thumbRings(row.slider, t)
    end
 
    -- The outer thumb ring shows the keyboard focus
@@ -266,7 +266,7 @@ fdc.sliderRow = function(Picker:table!, Target:obj!, Options:table!):table
       edit_w = math.max(value_w, text_w) + 8
       ed = fdc.inlineEdit(Picker, Target, {
          x = value_right + 4 - edit_w, y = value_y, width = edit_w, height = SEG_H,
-         text = row.valueText.string, face = fontdialog_parts.FACE_MONO, size = VALUE_SIZE, charLimit = 16,
+         text = row.valueText.string, face = fd_lib.FACE_MONO, size = VALUE_SIZE, charLimit = 16,
          done = function(Text:str)
             if row.valueText.exists() then row.valueText.visibility = VIS_VISIBLE end
             Text ?! return
@@ -438,8 +438,8 @@ fdc.checkRow = function(Picker:table!, Target:obj!, Options:table!):table
 
    if Options.note then
       vp = box.viewport
-      box.noteText = fontdialog_parts.text(Target, {
-         x = vp.x + vp.width + 6, y = fontdialog_parts.baseline(vp.y, vp.height, 11), size = 11,
+      box.noteText = fd_lib.text(Target, {
+         x = vp.x + vp.width + 6, y = fd_lib.baseline(vp.y, vp.height, 11), size = 11,
          fill = Picker.tokens.fg3, string = Options.note
       })
    end
@@ -601,13 +601,13 @@ fdc.colourButton = function(Picker:table!, Target:obj!, Options:table!):table
       stroke = t.swatchBorder, strokeWidth = 1
    })
 
-   cb.hex = fontdialog_parts.text(vp, {
-      x = sw + 14, y = fontdialog_parts.baseline(0, height, 12), size = 12, face = fontdialog_parts.FACE_MONO,
+   cb.hex = fd_lib.text(vp, {
+      x = sw + 14, y = fd_lib.baseline(0, height, 12), size = 12, face = fd_lib.FACE_MONO,
       fill = t.fg0
    })
 
-   cb.label = fontdialog_parts.text(vp, {
-      x = vp.width - 10, y = fontdialog_parts.baseline(0, height, 11), size = 11, fill = t.fg3, align = 'right',
+   cb.label = fd_lib.text(vp, {
+      x = vp.width - 10, y = fd_lib.baseline(0, height, 11), size = 11, fill = t.fg3, align = 'right',
       string = Options.label ?? 'Colour Picker  ›'
    })
 

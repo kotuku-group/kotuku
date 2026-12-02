@@ -1,0 +1,224 @@
+-- Vector building blocks for the font picker: text, key hints, combobox carets, slider thumb rings and panel padding.
+-- Builders that take a target viewport and an Options table expect the picker `tokens` (see fontdialog_theme.tokens()).
+
+   import 'gui', 'json'
+
+   namespace fd_lib { }
+
+fd_lib.FACE_UI   = gui.fonts.default.face
+fd_lib.FACE_MONO = gui.fonts.filesys.face
+fd_lib.FILE = 'user:config/fontdialog.json'
+
+KEY_PAD <const> = 4
+FORMAT_VERSION <const> = 1
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Doc(text=[[
+@desc Return the baseline that vertically centres a line of text of the given pixel size in a box.
+]])
+fd_lib.baseline = function(Top:num!, Height:num!, Size:num!):num
+   return math.round(Top + ((Height + (Size * 0.72)) * 0.5))
+end
+
+function text(Viewport:obj, Options:table):obj
+   return Viewport.new('VectorText', {
+      x         = Options.x ?? 0,
+      y         = Options.y,
+      face      = Options.face ?? fd_lib.FACE_UI,
+      fontSize  = f'{Options.size}px',
+      fontStyle = Options.style ?? 'Medium',
+      fill      = Options.fill,
+      string    = Options.string ?? '',
+      align     = Options.align ?? 'left',
+      lineLimit = 1
+   })
+end
+
+fd_lib.text = text
+
+----------------------------------------------------------------------------------------------------------------------
+-- The picker's panels are gui.panel() widgets whose bodies meet the panel edges; their content applies its own
+-- insets.  The panel copies the padding table, so it can be shared.
+
+fd_lib.PANEL_PADDING = { left = 0, right = 0, top = 0, bottom = 0 }
+
+@Doc(text=[[
+@desc Space to leave below an opaque list that ends a panel, so that it doesn't cover the panel's rounded corners.
+A full-width list meets the inside of the border, so it must clear the border and the radius of its inner corners.
+@input The panel that holds the list.
+@result The inset from the bottom of the panel, in whole pixels.
+]])
+fd_lib.listInset = function(Panel:table!):num
+   round = Panel.innerCorners()
+   return math.ceil((Panel.bkgd.strokeWidth ?? 0) + round)
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Doc(text=[[
+@desc Replace a combobox's drop-down icon with the design's small caret.
+]])
+fd_lib.smallCaret = function(Box:table!, Tokens:table!)
+   icon = Box.iconRender
+   icon.fill = 'none'
+   x = math.round((icon.width - 7) * 0.5)
+   y = math.round((icon.height - 4) * 0.5)
+   icon.new('VectorPolygon', { points = f'{x},{y} {x + 7},{y} {x + 3.5},{y + 4}', closed = true, fill = Tokens.fg2 })
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Doc(text=[[
+@desc Draw a line of keyboard hints, for example `[Tab] cycle channel · [Alt / Ctrl] + drag = fine`.  Keys are drawn in
+small bordered boxes.
+@input Target viewport
+@input Options: x, y (top), height (line box), items (array of { key, text }), tokens
+@result The total width
+]])
+fd_lib.hints = function(Viewport:obj!, Options:table!):num
+   t          = Options.tokens
+   height     = Options.height ?? 20
+   top        = Options.y ?? 0
+   x          = Options.x ?? 0
+   key_height = 20
+   key_top    = top + ((height - key_height) * 0.5)
+   baseline   = fd_lib.baseline(top, height, 10)
+
+   for i, item in Options.items do
+      if i > 0 then
+         sep = text(Viewport, {
+            x = x, y = baseline, size = 10, face = fd_lib.FACE_MONO, fill = t.fg3, string = '  ·  '
+         })
+         x += sep.textWidth
+      end
+
+      box = Viewport.new('VectorRectangle', {
+         x = x + 0.5, y = key_top + 0.5, width = 1, height = key_height - 1, cornerX = 3, cornerY = 3,
+         fill = t.panel, stroke = t.border, strokeWidth = 1
+      })
+
+      key = text(Viewport, {
+         x = x + KEY_PAD + 1, y = fd_lib.baseline(key_top, key_height, 12), size = 12,
+         face = fd_lib.FACE_MONO, fill = t.fg0, string = item.key
+      })
+
+      box.width = key.textWidth + (KEY_PAD * 2) + 1
+      x += box.width + 1
+
+      label = text(Viewport, {
+         x = x + 5, y = baseline, size = 14, face = fd_lib.FACE_MONO, fill = t.fg1, string = item.text
+      })
+      x += 5 + label.textWidth
+   end
+
+   return x - (Options.x ?? 0)
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Doc(text=[[
+@desc Add the design's rings to a channel slider's thumb: a 2 px ring in the panel colour inside a 1 px outer ring.
+The rings are placed behind the thumb bar, so the slider's thumbSize must be at least the bar height plus 6.
+@input Slider created with fontdialog_theme.channelSlider()
+@input tokens
+@result The outer ring, whose stroke can be changed to show focus, and the inner ring
+]])
+fd_lib.thumbRings = function(Slider:table!, Tokens:table!):<obj, obj>
+   bar = Slider.thumbBkgd
+   outer = Slider.thumbVP.new('VectorRectangle', {
+      x = bar.x - 3, y = bar.y - 3, width = bar.width + 6, height = bar.height + 6, cornerX = 3, cornerY = 3,
+      stroke = &theme.scheme is 'light' ? 'black' : 'white', fill=&theme.panel.bkgd.fill
+   })
+   outer.acMoveToBack()
+   return outer
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+-- Widget theme override for mono text.  Theme text holds font definition keys only; the widget positions the text.
+
+fd_lib.monoText = function():table
+   return { text = { face = fd_lib.FACE_MONO, size = 14 } }
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Persistence of the user's pinned families and saved presets, following the conventions of the colour picker's
+-- storage.tiri, which is private to that package: a missing file is distinct from an unreadable one, the file is
+-- replaced atomically, and a file that changed after it was read is not overwritten.
+
+function readFile(Path:str!):str
+   err = mSys.AnalysePath(Path)
+   if err is ERR_FileNotFound then return nil end
+   if err != ERR_Okay then raise err, f'Cannot inspect {Path}' end
+   return io.readAll(Path)
+end
+
+function replaceFile(Path:str!, Text:str!)
+   temporary = f'{Path}.{mSys.PreciseTime()}-{mSys.AllocateID(IDTYPE_GLOBAL)}.tmp'
+   try
+      io.writeAll(temporary, Text)
+      file <close> = obj.new('File', { path = temporary })
+      check file.acRename(Path)
+   except e
+      try
+         file <close> = obj.new('File', { path = temporary })
+         file.mtDelete()
+      end
+      raise
+   end
+end
+
+@Doc(text=[[
+@desc Read the user's saved settings.  The result holds `pins` (array of family names) and `presets` (array of
+`{ name, def }`), and is given to `save()`.  `empty` is true if the file is missing or holds only white space.  A file that can't be read, or that isn't understood, is reported and marked
+`damaged` so that it will not be overwritten.
+]])
+fd_lib.load = function():table
+   database = { pins = array<str>, presets = array<table>, damaged = false, empty = false }
+   path = fd_lib.FILE
+   try
+      local text = readFile(path)
+      database.sourcePath, database.sourceText = path, text
+      if (text is nil) or (text.trim() is '') then
+         database.empty = true
+      else
+         data = json.decode(text.trim())
+         if (not (data is <table>)) or ((data.version ?? 0) > FORMAT_VERSION) then raise 'Unsupported format' end
+         for name in values(data.pins ?? { }) do
+            if name is <str> then database.pins.push(name) end
+         end
+         for preset in values(data.presets ?? { }) do
+            if (preset is <table>) and (preset.name is <str>) and (preset.def is <str>) then
+               database.presets.push({ name = preset.name, def = preset.def })
+            end
+         end
+      end
+   except e
+      database.damaged = true
+      print(f'Font dialog: not using {path}: {e.message}')
+   end
+   return database
+end
+
+@Doc(text=[[
+@desc Write the user's settings.  The file is replaced atomically, and not at all if it changed after it was read or
+if `load()` marked it as damaged.
+@result True on success, otherwise false and a message.
+]])
+fd_lib.save = function(Database:table!, Pins:array<str>, Presets:array<table>):<bool, str>
+   if Database.damaged then return false, 'font settings file is damaged: not saved' end
+   path = fd_lib.FILE
+   try
+      expected = (Database.sourcePath is path) ? Database.sourceText : nil
+      if readFile(path) != expected then
+         return false, 'font settings changed in another window: not saved'
+      end
+      local text = json.encode({ version = FORMAT_VERSION, pins = Pins, presets = Presets })
+      replaceFile(path, text)
+      Database.sourcePath, Database.sourceText = path, text
+      return true
+   except e
+      return false, f'cannot save font settings: {e.message}'
+   end
+end

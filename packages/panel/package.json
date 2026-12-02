@@ -30,8 +30,8 @@
   "files": [
     {
       "path": "panel.tiri",
-      "size": 28118,
-      "sha256": "6264f7480e3b3e039b03dfb15f727c8f113edb1e0a0d9aab8eaaac938ce4ac1a",
+      "size": 28790,
+      "sha256": "0d115c5cfc188e0350f7d8a90099da27c34fa26ec2b6bd0ff761bf1aba003cfe",
       "mediaType": "application/vnd.kotuku.tiri"
     }
   ]

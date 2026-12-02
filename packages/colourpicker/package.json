@@ -41,8 +41,8 @@
   "files": [
     {
       "path": "AGENTS.md",
-      "size": 12618,
-      "sha256": "f646f885065d85b8dc3fdd64f0d9fb0a5f02b4d6de06e89640d08b75552f2041",
+      "size": 12791,
+      "sha256": "4402f381d848efa184f139206de5059e753038642b4dceb446e8fafc0bc82fcd",
       "mediaType": "text/markdown"
     },
     {
@@ -59,14 +59,14 @@
     },
     {
       "path": "colourpicker.tiri",
-      "size": 160154,
-      "sha256": "bb317e635166b679d33938baa8c51ab011f6596e171a460a36a4d7cce4a68678",
+      "size": 160658,
+      "sha256": "ed1c1900387f9e53680ffa75276d166b8f13336d3efcabc51391b92ea886d0e1",
       "mediaType": "application/vnd.kotuku.tiri"
     },
     {
       "path": "curve.tiri",
-      "size": 10910,
-      "sha256": "b520a5d9a5124d0d786ab631038d8c8ef09c0696a8b20661dfee97323f2f78da",
+      "size": 10953,
+      "sha256": "6be7ac6af4007ade6b3dc5781a6d8c947642c909359ecba801c50f30b95a3175",
       "mediaType": "application/vnd.kotuku.tiri"
     },
     {
@@ -89,8 +89,8 @@
     },
     {
       "path": "manager.tiri",
-      "size": 60633,
-      "sha256": "d8c119fb5a0686e44e6b094cb55b7cd771980766c2d9050472caa1d0e28105b7",
+      "size": 60695,
+      "sha256": "ae403bd2a5bffdb974ccab4d7890f795d6e9ec5fd69acc14ec65dd99ec868b41",
       "mediaType": "application/vnd.kotuku.tiri"
     },
     {
@@ -107,8 +107,8 @@
     },
     {
       "path": "parts.tiri",
-      "size": 43625,
-      "sha256": "913a63a375eb21f08b03bcd68a9df1e35bc0a2a6ffe02be76f9572bfe0490e1d",
+      "size": 43850,
+      "sha256": "ccc77ddf8ac2c38b895dac331bb388c3691167265e0e9dced8281847278bf0d9",
       "mediaType": "application/vnd.kotuku.tiri"
     },
     {
@@ -119,8 +119,8 @@
     },
     {
       "path": "ramp.tiri",
-      "size": 14988,
-      "sha256": "eaa9a78c2a6989c4a558781c0e6de7477f20b66f8766bc589100515dbc1546f0",
+      "size": 15009,
+      "sha256": "a0323ae59f8f7b8771af2c003c594aa6f34e528b02b63429667af624767cb685",
       "mediaType": "application/vnd.kotuku.tiri"
     },
     {
@@ -131,8 +131,8 @@
     },
     {
       "path": "theme.tiri",
-      "size": 12059,
-      "sha256": "3a9bce0a1630e7df4705bf7f94f4639e2253c71ad11afd5b5ce33e1da7f91dd0",
+      "size": 12063,
+      "sha256": "a9024e4412bad06c3115bc25dfbea0a13833f1f14258b0d74642341cca88a694",
       "mediaType": "application/vnd.kotuku.tiri"
     },
     {

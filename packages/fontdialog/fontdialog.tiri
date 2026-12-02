@@ -19,9 +19,8 @@
 
    import 'gui', 'gui/window', 'gui/button', 'gui/scrollbar'
 
-   import './theme', './parts', './catalogue', './controls', './fontlist', './presets', './preview', './sizing'
-   import './style', './glyphs', './fill', './stroke', './effects', './alignment'
-   import 'gui/fontdialog/storage'
+   import './theme', './lib', './catalogue', './controls', './fontlist', './presets', './preview', './sizing'
+   import './style', './glyphs', './fill', './effects', './alignment'
 
    include 'display'
 
@@ -86,7 +85,7 @@ glDefaultFilter <const> = array<str> {
    -- Not included: settings
 }
 
--- Default presets.  These populate the user's presets when the settings file in fontdialog_storage.FILE is missing
+-- Default presets.  These populate the user's presets when the settings file in fd_lib.FILE is missing
 -- or empty, after which they are ordinary saved presets that can be renamed or deleted.  The first available face
 -- of each is used, and a preset is left out if none of its faces are installed.  A preset's `def` is a font
 -- definition without the face.  The first preset also provides the dialog's initial settings.
@@ -203,10 +202,10 @@ function freshState(Font:table!, Size:num, Fill:str):table
       tracking     = 0,
       wordSpace    = 0,
       kerning      = 'metrics',
-      axes         = fontdialog_style.defaultAxes(Font),
+      axes         = fd_style.defaultAxes(Font),
       italic       = false,
-      style        = fontdialog_style.defaultStyle(Font),
-      features     = fontdialog_style.defaultFeatures(),
+      style        = fd_style.defaultStyle(Font),
+      features     = fd_style.defaultFeatures(),
       fill         = Fill,
       opacity      = 100, -- Alpha of the fill
       strokeOn     = false,
@@ -227,7 +226,7 @@ function freshState(Font:table!, Size:num, Fill:str):table
       letterCase   = 'none',
       paraSpace    = 0.8,
       view         = 'para',
-      text         = fontdialog_preview.TEXT
+      text         = fd_preview.TEXT
    }
 end
 
@@ -249,7 +248,7 @@ gui.dialog.font = function(Options:table)
       presets   = array<table>, -- The user's presets as { name, faces, def }
       activePreset = nil, -- Name of the preset most recently applied
       pins      = { },
-      database  = fontdialog_storage.load(),
+      database  = fd_lib.load(),
       fonts     = nil,
       state     = nil,
       panels    = array<table>, -- Every panel module, in update order
@@ -322,11 +321,11 @@ gui.dialog.font = function(Options:table)
          &update({
             font     = Font,
             size     = fontdialog_sizing.quantise(Font, &state.size),
-            axes     = fontdialog_style.defaultAxes(Font),
+            axes     = fd_style.defaultAxes(Font),
             italic   = false,
-            style    = fontdialog_style.defaultStyle(Font),
-            features = fontdialog_style.defaultFeatures(),
-            text     = fontdialog_preview.textFor(Font, &state.text)
+            style    = fd_style.defaultStyle(Font),
+            features = fd_style.defaultFeatures(),
+            text     = fd_preview.textFor(Font, &state.text)
          }, 'font')
       end
 
@@ -339,7 +338,7 @@ gui.dialog.font = function(Options:table)
          font ?! return nil
 
          state = freshState(font, nil, &defaultFill)
-         fontdialog_style.applyDef(state, Preset.def)
+         fd_style.applyDef(state, Preset.def)
          state.size = fontdialog_sizing.quantise(font, state.size)
          return state
       end
@@ -363,7 +362,7 @@ gui.dialog.font = function(Options:table)
             presets.push({ name = preset.name, def = preset.def })
          end
 
-         ok, message = fontdialog_storage.save(&database, pins, presets)
+         ok, message = fd_lib.save(&database, pins, presets)
          if not ok then Reporter?.panel?.flash(message) end
       end
 
@@ -378,7 +377,7 @@ gui.dialog.font = function(Options:table)
             name = f'Saved {number}'
             number++
          until not &presets.find(P => P.name is name)
-         &addSavedPreset(name, fontdialog_style.fontDef(&state), &state.font.name)
+         &addSavedPreset(name, fd_style.fontDef(&state), &state.font.name)
          &persist(&presetPanel)
          return name
       end
@@ -426,7 +425,7 @@ gui.dialog.font = function(Options:table)
 
       for saved in values(&database.presets) do
          try
-            face = fontdialog_style.readDef(saved.def).face
+            face = fd_style.readDef(saved.def).face
             if face and not &presets.find(P => P.name is saved.name) then &addSavedPreset(saved.name, saved.def, face) end
          except e
             print(f'Font dialog: ignoring saved preset {saved.name}: {e.message}')
@@ -440,7 +439,7 @@ gui.dialog.font = function(Options:table)
             return
          end
 
-         state.text = fontdialog_preview.textFor(state.font, &state.text)
+         state.text = fd_preview.textFor(state.font, &state.text)
          &state = state
          &activePreset = Name
          &refresh('preset')
@@ -571,11 +570,11 @@ gui.dialog.font = function(Options:table)
          if &finished then return end
          s = &state
          result = {
-            properties       = fontdialog_style.properties(s),
-            align            = fontdialog_style.textAlign(s),
+            properties       = fd_style.properties(s),
+            align            = fd_style.textAlign(s),
             letterCase       = s.letterCase,
             paragraphSpacing = s.paraSpace,
-            settings         = fontdialog_style.resultSettings(s)
+            settings         = fd_style.resultSettings(s)
          }
 
          -- Not '??', which would replace an empty filter with the default.
@@ -630,7 +629,7 @@ gui.dialog.font = function(Options:table)
       local definition:str
       if Options.properties?? then definition = gui.fontStyle(Options.properties) end
 
-      font = findFace(definition and fontdialog_style.readDef(definition).face)
+      font = findFace(definition and fd_style.readDef(definition).face)
 
       if font then
          &state = freshState(font, nil, &defaultFill)
@@ -639,12 +638,12 @@ gui.dialog.font = function(Options:table)
             &defaultFill)
       end
 
-      if definition then fontdialog_style.applyDef(&state, definition) end
+      if definition then fd_style.applyDef(&state, definition) end
 
       if Options.example?? then
          &state.text = Options.example
       else
-         &state.text = fontdialog_preview.sampleFor(&state.font)
+         &state.text = fd_preview.sampleFor(&state.font)
       end
 
       -- Paragraph settings aren't part of a font definition, so they have options of their own.  The spacing is
@@ -693,7 +692,7 @@ gui.dialog.font = function(Options:table)
          })
 
          if enabled.presets then
-            &presetPanel = fontdialog_presets.new(&&, plan.list.viewport, {
+            &presetPanel = fd_presets.new(&&, plan.list.viewport, {
                x = plan.list.left, width = plan.list.inner
             })
             reserveList(plan, &presetPanel.height)
@@ -728,7 +727,7 @@ gui.dialog.font = function(Options:table)
          centre = plan.centre
          lower_y = BODY_HEIGHT - EDGE_PAD - plan.lowerHeight
 
-         &preview = fontdialog_preview.new(&&, centre.viewport, {
+         &preview = fd_preview.new(&&, centre.viewport, {
             x = centre.left, y = EDGE_PAD, width = centre.inner,
             height = lower_y - ((plan.lowerHeight > 0) ? GAP : 0) - EDGE_PAD
          })
@@ -757,7 +756,7 @@ gui.dialog.font = function(Options:table)
 
       if enabled.style then
          style_options.height = fontdialog_sizing.HEIGHT
-         &style = fontdialog_style.new(&&, style_target, style_options)
+         &style = fd_style.new(&&, style_target, style_options)
          &style.height = fontdialog_sizing.HEIGHT
       end
 
@@ -766,23 +765,23 @@ gui.dialog.font = function(Options:table)
       end
 
       if enabled.presets and not enabled.list then
-         &presetPanel = fontdialog_presets.new(&&, &rightPage, stack_options)
+         &presetPanel = fd_presets.new(&&, &rightPage, stack_options)
       end
 
-      if enabled.glyphs then &glyphs = fontdialog_glyphs.new(&&, &rightPage, restack(stack_options)) end
+      if enabled.glyphs then &glyphs = fd_glyphs.new(&&, &rightPage, restack(stack_options)) end
 
-      if enabled.fill then &fill = fontdialog_fill.new(&&, &rightPage, stack_options) end
+      if enabled.fill then &fill = fd_paint.newFill(&&, &rightPage, stack_options) end
 
       if enabled.stroke then
          stroke_options = table.clone(stack_options)
          if enabled.fill then
             stroke_options.panel = &fill.panel
             stroke_options.contentY = &fill.height - fontdialog_theme.PANEL_HEADER_H + 4
-            &fill.height += fontdialog_stroke.HEIGHT - fontdialog_theme.PANEL_HEADER_H
+            &fill.height += fd_paint.STROKE_HEIGHT - fontdialog_theme.PANEL_HEADER_H
             &fill.panel.setTitle('Paint')
             &fill.panel.viewport.height = &fill.height
          end
-         &stroke = fontdialog_stroke.new(&&, &rightPage, stroke_options)
+         &stroke = fd_paint.newStroke(&&, &rightPage, stroke_options)
       end
 
       if enabled.effects then &effects = fontdialog_effects.new(&&, &rightPage, restack(stack_options)) end
@@ -828,7 +827,7 @@ gui.dialog.font = function(Options:table)
       hint_room = client_width - (FOOTER_PAD * 2) - FOOTER_GAP - (3 * (100 + FOOTER_GAP))
       while #hints > 0 do
          hint_group = &footer.new('VectorViewport', { x = 0, y = 0, width = hint_room, height = FOOTER_HEIGHT })
-         width = fontdialog_parts.hints(hint_group, {
+         width = fd_lib.hints(hint_group, {
             x = FOOTER_PAD, y = 0, height = FOOTER_HEIGHT, tokens = t.onWindow, items = hints
          })
          if width <= hint_room then break end
@@ -940,7 +939,7 @@ end
    properties_arg = arg('properties')
 
    local properties:table
-   if properties_arg?? then properties = fontdialog_style.readDef(properties_arg) end
+   if properties_arg?? then properties = fd_style.readDef(properties_arg) end
 
    dlg = gui.dialog.font({
       properties = properties,
