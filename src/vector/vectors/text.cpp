@@ -16,6 +16,10 @@ following extract illustrates the SVG equivalent of this feature:
 &lt;/text&gt;
 </pre>
 
+Stroked text is painted stroke first by default, so that the inner half of an outline does not cover the glyph shapes.
+The @Vector.PaintOrder default for this class is `STROKE_FILL_MARKERS`, which can be changed to `NORMAL` to paint the
+stroke over the fill.
+
 Support for bitmap fonts is included.  This feature is implemented by drawing bitmap characters to an internal @VectorImage
 and then rendering that to the viewport as a rectangular path.  It is recommended that this feature is only used for
 fast `1:1` rendering without transforms.  The user is otherwise better served through the use of scalable fonts.
@@ -395,6 +399,7 @@ class extVectorText : public extVector {
       txCharLimit     = 0x7fffffff;
       txFamily        = "Noto Sans";
       Fill.Colour     = FRGB(1, 1, 1, 1);
+      PaintOrder      = uint8_t(VPO::STROKE_FILL_MARKERS); // Outlines sit beneath the glyphs by default
       DisableHitTesting = true;
    }
 

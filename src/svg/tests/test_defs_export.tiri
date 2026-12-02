@@ -491,6 +491,24 @@ end
    assert(obj.find('po_default').paintOrder is VPO_NORMAL, 'An undeclared paint-order should default to normal')
 end
 
+@Test function TextPaintOrderFollowsSVG()
+   -- VectorText paints the stroke first by default, but SVG text must use the SVG initial value of normal.
+   local scene <close> = obj.new('VectorScene', { pageWidth=40, pageHeight=40 })
+   local svg = obj.new('svg', { target=scene, statement=paintOrderDocument([[
+<text id="po_text_default" y="20" stroke="red">A</text>
+<text id="po_text_stroke" y="20" stroke="red" paint-order="stroke">A</text>
+<text id="po_text_invalid" y="20" stroke="red" paint-order="bogus">A</text>
+<g paint-order="stroke"><text id="po_text_child" y="20" stroke="red">A</text></g>]]) })
+   local order:num = obj.find('po_text_default').paintOrder
+   assert(order is VPO_NORMAL, f'SVG text without paint-order should be normal, got {order}')
+   order = obj.find('po_text_stroke').paintOrder
+   assert(order is VPO_STROKE_FILL_MARKERS, f'paint-order="stroke" should import on text, got {order}')
+   order = obj.find('po_text_invalid').paintOrder
+   assert(order is VPO_NORMAL, f'An invalid paint-order on text should leave normal, got {order}')
+   order = obj.find('po_text_child').paintOrder
+   assert(order is VPO_STROKE_FILL_MARKERS, f'Text should inherit paint-order from a group, got {order}')
+end
+
 @Test function InvalidPaintOrderIsIgnored()
    local scene <close> = obj.new('VectorScene', { pageWidth=40, pageHeight=40 })
    local svg = obj.new('svg', { target=scene, statement=paintOrderDocument([[
