@@ -3,11 +3,12 @@
 -CLASS-
 FlowFX: Synthesises directional height maps and fibre fields along a 2D vector or angle field.
 
-FlowFX is a generator effect that renders a 2D direction field in one of two #Mode settings.  `STREAMLINES` traces
+FlowFX is a generator effect that renders a 2D direction field in one of three #Mode settings.  `STREAMLINES` traces
 curves from a deterministic seeding lattice and splats analytical cross-section height profiles, which suits flowing
 hair locks, combed fur, felt, wool and coarse fibres.  `LIC` (line integral convolution) smears a fine seeded grain
 along the field at every pixel, which suits brushed metal, silk sheen, velvet and dense undercoat where individual
-strands approach the pixel scale.
+strands approach the pixel scale.  `FOLDS` raises cloth-like folds whose crests follow the streamlines of the `CURL`
+field, which gives displacement maps for draped satin, pleats, crepe and creased linen.
 
 The direction field is built in (#FieldMode `CURL` or `PERLIN_ANGLE`), or read from an earlier result or standard
 source through #FieldFilter or #FieldType.  `INPUT_VECTOR` reads a `VECTOR_F32` direction, or the red and green
@@ -20,11 +21,12 @@ By default FlowFX outputs a `SCALAR_F32` height field (`OutputMode = HEIGHT`) so
 `IMAGE` renders an opaque greyscale `RGBA8` preview.  #Content selects what is rendered: the `HEIGHT` map, a
 per-strand `ID` in `[0, 1)` for colour variation, the accumulated strand `COVERAGE` in `[0, 1]`, the unit tangent
 `DIRECTION` as a `VECTOR_F32` surface (which requires `OutputMode = VECTOR`), or anti-aliased `COLOUR` strands drawn
-through the #ColourMap or #Stops ramp.  `LIC` mode supports `HEIGHT` and `DIRECTION` only.
+through the #ColourMap or #Stops ramp.  `LIC` and `FOLDS` modes support `HEIGHT` and `DIRECTION` only.
 
 Lengths are in primitive units.  Percentages in #CellWidth, #WavelengthX and #OriginX refer to the width of the
 filter region, percentages in #CellHeight, #WavelengthY and #OriginY refer to its height, and percentages in
-#StepLength and #StrandWidth refer to the normalised diagonal of the filter region (`sqrt((width^2 + height^2) / 2)`).
+#StepLength, #StrandWidth and #FoldLength refer to the normalised diagonal of the filter region
+(`sqrt((width^2 + height^2) / 2)`).
 Percentages in #MinSeparation refer to the resolved nominal #StrandWidth.
 #OriginX and #OriginY are measured from the top-left corner of the filter region.  In `LIC` mode #StrandWidth is the
 grain scale and #Steps is the number of steps traced in each direction.
@@ -40,7 +42,7 @@ built-in field must then repeat too:
 #Density, #StrandWidth, #Angle, #FieldStrength and #PeakHeight can also vary across the area through parameter maps
 configured with @FilterEffect.SetKey(), for example `fx.acSetKey('Angle', 'noise -45 45')`.  In `STREAMLINES` mode
 each map is sampled once at a strand's seed, before the strand's random variation is applied, so a strand is never
-cut by a change in the map.  `LIC` mode samples the maps at each output pixel.  Percentages in a mapped
+cut by a change in the map.  `LIC` and `FOLDS` modes sample the maps at each output pixel.  Percentages in a mapped
 #StrandWidth refer to the normalised diagonal of the filter region.
 
 All seeding and integration decisions depend only on #Seed and cell coordinates, so clipped, partial and full redraws
@@ -101,6 +103,7 @@ class extFlowFX : public extFilterEffect {
    Unit StepLength = Unit(0.01, FD_SCALED);
    Unit StrandWidth = Unit(0.008, FD_SCALED);
    Unit MinSeparation = Unit(0.0, FD_SCALED);
+   Unit FoldLength = Unit(0.4, FD_SCALED);
    double Persistence = 0.5;
    double Lacunarity = 2.0;
    double Angle = 0.0;
@@ -162,6 +165,7 @@ class extFlowFX : public extFilterEffect {
 
 static double flow_trace_reach(const extFlowFX &Effect, double StepLength)
 {
+   if (Effect.Mode IS FLM::FOLDS) return 0.0; // No streamline or kernel tracing
    if (Effect.Mode IS FLM::LIC) {
       // Fractional grain taps can require the midpoint of the step after the last whole tap.
       return (Effect.Content IS FLK::DIRECTION) ? 0.0 : (double(Effect.Steps) + 0.5) * StepLength;
@@ -415,7 +419,8 @@ Draw: Render the effect to the target bitmap.
 
 Draw fails with `ERR::FieldNotSet` if an `INPUT_VECTOR` or `INPUT_ANGLE` #FieldMode has no field, with
 `ERR::InvalidValue` if #Content and #OutputMode disagree or a periodic field or seeding lattice cannot repeat,
-and with `ERR::NoSupport` for `ID`, `COVERAGE` or `COLOUR` content in `LIC` mode.  A draw exceeding 500,000 cells,
+and with `ERR::NoSupport` for `ID`, `COVERAGE` or `COLOUR` content in `LIC` or `FOLDS` mode.  `FOLDS` mode also
+fails with `ERR::NoSupport` if #FieldMode is not `CURL` or #PeriodX or #PeriodY is set.  A draw exceeding 500,000 cells,
 100,000 strands or 2,000,000 segments across all layers fails with `ERR::OutOfRange`.
 -END-
 *********************************************************************************************************************/
@@ -436,9 +441,22 @@ static ERR FLOWFX_Draw(extFlowFX *Self, struct acDraw *Args)
    }
 
    const bool lic = Self->Mode IS FLM::LIC;
-   if (lic and ((Self->Content IS FLK::ID) or (Self->Content IS FLK::COVERAGE) or (Self->Content IS FLK::COLOUR))) {
-      log.warning("#%d: LIC mode supports HEIGHT and DIRECTION content only.", Self->UID);
+   const bool folds = Self->Mode IS FLM::FOLDS;
+   if ((lic or folds) and
+       ((Self->Content IS FLK::ID) or (Self->Content IS FLK::COVERAGE) or (Self->Content IS FLK::COLOUR))) {
+      log.warning("#%d: %s mode supports HEIGHT and DIRECTION content only.", Self->UID, lic ? "LIC" : "FOLDS");
       return ERR::NoSupport;
+   }
+
+   if (folds) {
+      if (Self->FieldMode != FLD::CURL) {
+         log.warning("#%d: FOLDS mode requires the CURL field.", Self->UID);
+         return ERR::NoSupport;
+      }
+      if ((Self->PeriodX > 0) or (Self->PeriodY > 0)) {
+         log.warning("#%d: FOLDS mode does not support PeriodX or PeriodY.", Self->UID);
+         return ERR::NoSupport;
+      }
    }
 
    if (Self->Content IS FLK::COLOUR) {
@@ -547,7 +565,8 @@ static ERR FLOWFX_Draw(extFlowFX *Self, struct acDraw *Args)
    const double orig_y = domain.top + filter_length(Self->OriginY, domain_h, Self->OriginY.Value);
    const double step_len = filter_length(Self->StepLength, domain_diag, Self->StepLength.Value);
    const double strand_w = filter_length(Self->StrandWidth, domain_diag, Self->StrandWidth.Value);
-   const double separation = lic ? 0.0 : filter_length(Self->MinSeparation, strand_w, Self->MinSeparation.Value);
+   const double separation = (lic or folds) ? 0.0 :
+      filter_length(Self->MinSeparation, strand_w, Self->MinSeparation.Value);
    if (not std::isfinite(separation)) return ERR::OutOfRange;
 
    if ((not region.valid()) or (cell_w <= 0.0) or (cell_h <= 0.0) or (wave_x <= 0.0) or (wave_y <= 0.0) or
@@ -606,6 +625,102 @@ static ERR FLOWFX_Draw(extFlowFX *Self, struct acDraw *Args)
       field.ToScene = to_scene;
    }
    else field.Builtin = &sampler;
+
+   // FOLDS: contour the stream function of the CURL field at every pixel, so that the crests follow the streamlines.
+   // StrandWidth is the crest spacing where the field moves at the speed of the base flow.  A fold that is finer
+   // than about two pixels fades to the mean of its cross-section rather than aliasing.
+
+   if (folds) {
+      const double fold_length = filter_length(Self->FoldLength, domain_diag, Self->FoldLength.Value);
+      if (not (fold_length > 0.0)) return ERR::OutOfRange;
+      flow_field_params envelope_params = field_params;
+      envelope_params.Seed = int64_t(uint64_t(Self->Seed) + 2);
+      envelope_params.WavelengthX = fold_length;
+      envelope_params.WavelengthY = fold_length;
+      envelope_params.Octaves = 1;
+      const flow_field_sampler envelope(envelope_params);
+      const flow_fold_shaper shaper = {
+         .Envelope = &envelope,
+         .SeedBase = flow_seed_base(int64_t(uint64_t(Self->Seed) + 3)),
+         .FoldLength = fold_length,
+         .HeightJitter = std::clamp(Self->HeightJitter, 0.0, 1.0),
+         .Profile = Self->Profile,
+         .Mean = flow_fold_mean(Self->Profile)
+      };
+      const auto &angle_map = maps[FLOW_PARAM_ANGLE];
+      const auto &strength_map = maps[FLOW_PARAM_FIELD_STRENGTH];
+      const auto &spacing_map = maps[FLOW_PARAM_STRAND_WIDTH];
+      const bool mapped_phase = angle_map.Bound or strength_map.Bound or spacing_map.Bound;
+
+      flow_parallel_rows(height, [&](int Y0, int Y1) {
+         for (int y = Y0; y < Y1; y++) {
+            const int64_t scene_y = int64_t(render.VectorClip.top) + y;
+            for (int x = 0; x < width; x++) {
+               double px, py;
+               map_filter_pixel_centre(to_primitive, x, y, px, py);
+               const bool inside = (px >= region.left) and (px < region.right) and
+                  (py >= region.top) and (py < region.bottom);
+               if (not inside) {
+                  if (direction) writer.vector(x, y, false, 0.0f, 0.0f);
+                  else writer.scalar(x, y, false, 0.0f);
+                  continue;
+               }
+               const int64_t scene_x = int64_t(render.VectorClip.left) + x;
+               const double angle = angle_map.sample_pixel(scene_x, scene_y) * FLOW_DEG_TO_RAD;
+               const double strength = strength_map.sample_pixel(scene_x, scene_y);
+               const double spacing = spacing_map.sample_pixel(scene_x, scene_y);
+               const auto stream = sampler.eval_stream(px, py, angle, strength);
+               const double peak = direction ? 0.0 : maps[FLOW_PARAM_PEAK_HEIGHT].sample_pixel(scene_x, scene_y);
+               if ((not direction) and ((peak <= 0.0) or (spacing <= 0.0) or (not std::isfinite(stream.Value)))) {
+                  writer.scalar(x, y, true, 0.0f);
+                  continue;
+               }
+               const double phase = stream.Value / spacing;
+
+               // Start with the analytical stream gradient.  Estimate the map contribution by varying the map
+               // samples at a fixed primitive position, so high-frequency detail in the stream is not differenced.
+               // Keep the gradient scaled by spacing: a magnitude of one gives the nominal pitch.
+               double dx = stream.Dx, dy = stream.Dy;
+               if (mapped_phase and std::isfinite(phase)) {
+                  auto map_phase = [&](int64_t X, int64_t Y) {
+                     const double a = angle_map.sample_pixel(X, Y) * FLOW_DEG_TO_RAD;
+                     const double s = strength_map.sample_pixel(X, Y);
+                     const double w = spacing_map.sample_pixel(X, Y);
+                     const double value = ((a IS angle) and (s IS strength)) ? stream.Value :
+                        sampler.eval_stream(px, py, a, s).Value;
+                     const double sample = value / w;
+                     return std::isfinite(sample) ? sample : phase;
+                  };
+                  const double map_dx = (0.5 * spacing) *
+                     (map_phase(scene_x + 1, scene_y) - map_phase(scene_x - 1, scene_y));
+                  const double map_dy = (0.5 * spacing) *
+                     (map_phase(scene_x, scene_y + 1) - map_phase(scene_x, scene_y - 1));
+                  dx += (to_scene.sx * map_dx) + (to_scene.shy * map_dy);
+                  dy += (to_scene.shx * map_dx) + (to_scene.sy * map_dy);
+               }
+
+               const double speed = std::hypot(dx, dy);
+               if (direction) {
+                  if (std::isfinite(speed) and (speed > FLOW_CURL_EPSILON)) {
+                     writer.vector(x, y, true, float(dy / speed), float(-dx / speed));
+                  }
+                  else writer.vector(x, y, true, float(std::cos(angle)), float(std::sin(angle)));
+                  continue;
+               }
+
+               const double cycles_per_pixel = std::hypot((to_primitive.sx * dx) + (to_primitive.shy * dy),
+                  (to_primitive.shx * dx) + (to_primitive.sy * dy)) / spacing;
+               const double fade = std::isfinite(cycles_per_pixel) ?
+                  std::clamp((cycles_per_pixel - 0.25) * 4.0, 0.0, 1.0) : 1.0;
+               const double coverage = maps[FLOW_PARAM_DENSITY].sample_pixel(scene_x, scene_y);
+               const double pitch_ratio = (speed > FLOW_CURL_EPSILON) ? (1.0 / speed) : FLOW_FOLD_MAX_PITCH_GAIN;
+               writer.scalar(x, y, true,
+                  float(peak * shaper.height(px, py, phase, pitch_ratio, coverage, fade)));
+            }
+         }
+      });
+      return ERR::Okay;
+   }
 
    // LIC: convolve a seeded grain along the field at every pixel.  The grain lattice spacing is StrandWidth.
 
@@ -1326,8 +1441,8 @@ background is transparent, so the result can serve directly as the albedo for @L
 backdrop.  `COLOUR` requires #OutputMode `IMAGE` and #CombineMode `OVER`.  Drawing fails with `ERR::InvalidValue`
 otherwise.
 
-`LIC` mode supports `HEIGHT` and `DIRECTION` only.  Drawing fails with `ERR::NoSupport` for other content in `LIC`
-mode, and with `ERR::InvalidValue` if `DIRECTION` and `VECTOR` are not used together.
+`LIC` and `FOLDS` modes support `HEIGHT` and `DIRECTION` only.  Drawing fails with `ERR::NoSupport` for other
+content in those modes, and with `ERR::InvalidValue` if `DIRECTION` and `VECTOR` are not used together.
 
 *********************************************************************************************************************/
 
@@ -1351,7 +1466,8 @@ Density: Average number of candidate strands in each seeding cell.
 Fractional values accept a share of the candidates, so `0.5` seeds a strand in about half of the cells.  The value
 must lie in [0, 16] and defaults to 1.  A density of 0 produces empty output.  Raising the density adds strands without
 moving existing ones.  This control accepts a parameter map, which is sampled at each candidate's seed.  Ignored in
-`LIC` mode.
+`LIC` mode.  In `FOLDS` mode it is the fraction of each fold's length that is raised, where 1 or more raises every
+fold along its full length, and its parameter map is sampled at each pixel.
 
 *********************************************************************************************************************/
 
@@ -1518,10 +1634,28 @@ static ERR FLOWFX_SET_FieldType(extFlowFX *Self, VSF Value)
 /*********************************************************************************************************************
 
 -FIELD-
+FoldLength: Distance over which folds rise and subside in `FOLDS` mode.
+
+Percentages refer to the normalised diagonal of the filter region.  The value must be finite and greater than zero, and
+defaults to `40%`.  Each fold is raised over a #Density fraction of its length and subsides elsewhere, through a smooth
+noise of this wavelength that differs for every fold.  Short lengths give scattered, crumpled wrinkles, and long
+lengths give folds that run across the region.  Only `FOLDS` mode uses this field.
+
+*********************************************************************************************************************/
+
+static ERR FLOWFX_SET_FoldLength(extFlowFX *Self, Unit &Value)
+{
+   return update_flow_unit(Self, Self->FoldLength, Value, true);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
 HeightJitter: Maximum fractional random variation in strand height.
 
 Each strand's peak height is #PeakHeight scaled by a random factor within `1 ± HeightJitter`.  The value must lie in
-[0, 1] and defaults to 0.15.  Ignored in `LIC` mode.
+[0, 1] and defaults to 0.15.  Ignored in `LIC` mode.  In `FOLDS` mode each fold's depth is reduced by a random
+fraction of up to `HeightJitter`.
 
 *********************************************************************************************************************/
 
@@ -1623,7 +1757,7 @@ static ERR FLOWFX_SET_MinSeparation(extFlowFX *Self, Unit &Value)
 /*********************************************************************************************************************
 
 -FIELD-
-Mode: Selects streamline or line integral convolution rendering.
+Mode: Selects streamline, line integral convolution or fold rendering.
 Lookup: FLM
 
 `STREAMLINES` (the default) traces discrete strands from a seeding lattice and draws a height profile across each
@@ -1631,11 +1765,34 @@ one, which suits hair, fur and coarse fibres.  `LIC` smears a fine seeded grain 
 suits brushed metal, silk and dense undercoat where strands would be smaller than a pixel.  Prefer `LIC` when strand
 spacing approaches the pixel scale, as streamline cost grows with the number of strands and steps.
 
+`FOLDS` raises cloth-like folds whose crests follow the streamlines of the `CURL` field, as a height map for
+@DisplacementFX or @LightingFX.  It contours the stream function of the field at every pixel, so it traces nothing and
+is the cheapest mode.  The surface rests at the mean height of the #Profile, which is where flat cloth sits, and folds
+rise and dip around it within `[0, PeakHeight]`.  The controls are:
+
+<list type="bullet">
+<li>#StrandWidth: the spacing between fold crests where the field moves at the speed of the base flow.  Folds crowd
+together and become shallower where the flow is faster, and spread out and deepen where it is slower, as buckled cloth
+keeps a near-constant slope.</li>
+<li>#Density: the fraction of each fold's length that is raised, in [0, 1].  Elsewhere the fold subsides into flat
+cloth.  Values of 1 or more raise every fold along its full length.</li>
+<li>#FoldLength: the distance over which folds rise and subside.</li>
+<li>#HeightJitter: the random variation in depth between neighbouring folds.</li>
+<li>#Profile: the cross-section.  `COSINE` gives soft drapes, `CYLINDER` rounded folds with sharp creases between
+them, and `LINEAR` sharp pleats.</li>
+</list>
+
+Each fold varies independently of its neighbours without seams, and folds finer than about two pixels fade to the flat
+level rather than aliasing.  With unequal #WavelengthX and #WavelengthY, or with an #Angle or #FieldStrength parameter
+map, the crests closely approximate the streamlines rather than following them exactly.  #FieldStrength values of about
+0.3 to 0.6 give drapes, while stronger fields form closed rings around eddies.  `FOLDS` mode requires `FieldMode =
+CURL`, supports `HEIGHT` and `DIRECTION` content only, and does not support #PeriodX or #PeriodY.
+
 *********************************************************************************************************************/
 
 static ERR FLOWFX_SET_Mode(extFlowFX *Self, FLM Value)
 {
-   if ((Value != FLM::STREAMLINES) and (Value != FLM::LIC)) return ERR::OutOfRange;
+   if ((Value != FLM::STREAMLINES) and (Value != FLM::LIC) and (Value != FLM::FOLDS)) return ERR::OutOfRange;
    return update_flow(Self, Self->Mode, Value);
 }
 
@@ -1715,8 +1872,9 @@ static ERR FLOWFX_SET_OutputMode(extFlowFX *Self, FOM Value)
 PeakHeight: Nominal peak height of the strands.
 
 Height is measured at the centre of a strand's cross-section at its seed, before #HeightJitter is applied.  #Taper
-scales it along the strand.  In `LIC` mode the grain is scaled to `[0, PeakHeight]`.  The value must be finite and zero
-or greater, and defaults to 1.  A height of 0 produces an empty height field.  This control accepts a parameter map.
+scales it along the strand.  In `LIC` and `FOLDS` modes the output is scaled to `[0, PeakHeight]`.  The value must
+be finite and zero or greater, and defaults to 1.  A height of 0 produces an empty height field.  This control accepts
+a parameter map.
 
 *********************************************************************************************************************/
 
@@ -1785,7 +1943,8 @@ Lookup: FLP
 
 `CYLINDER` (the default) gives a semicircular ridge with natural cylindrical highlights under @LightingFX.  `PARABOLA`
 and `COSINE` give smooth arches, `LINEAR` gives a triangular ridge, and `FLAT` gives a constant height with an
-anti-aliased edge, which suits masks.  Ignored in `LIC` mode.
+anti-aliased edge, which suits masks.  In `FOLDS` mode it is the cross-section of each fold, from crest to crest.
+Ignored in `LIC` mode.
 
 *********************************************************************************************************************/
 
@@ -1908,12 +2067,13 @@ static ERR FLOWFX_SET_Stops(extFlowFX *Self, std::span<const GradientStop> &Valu
 /*********************************************************************************************************************
 
 -FIELD-
-StrandWidth: Nominal strand diameter, or the grain scale in `LIC` mode.
+StrandWidth: Nominal strand diameter, the grain scale in `LIC` mode, or the fold spacing in `FOLDS` mode.
 
 Percentages refer to the normalised diagonal of the filter region.  The value must be finite and greater than zero, and
 defaults to `0.8%`.  In `STREAMLINES` mode this is the width of each strand at its seed, its widest point, before
 #WidthJitter is applied.  #Taper sets the width at the tips.  In `LIC` mode it is the size of the grain cells smeared
-along the field.  This control accepts a parameter map, whose percentages also refer to the normalised diagonal.
+along the field.  In `FOLDS` mode it is the distance between fold crests where the field moves at the speed of the
+base flow.  This control accepts a parameter map, whose percentages also refer to the normalised diagonal.
 
 *********************************************************************************************************************/
 
@@ -2039,6 +2199,7 @@ static ERR flow_xml(const extFlowFX &Effect, filter_xml_element &Element)
    unit("stepLength", Effect.StepLength, 0.01);
    unit("strandWidth", Effect.StrandWidth, 0.008);
    if (Effect.MinSeparation.Value > 0.0) write_filter_xml_unit(Element, "minSeparation", Effect.MinSeparation);
+   unit("foldLength", Effect.FoldLength, 0.4);
 
    if (Effect.Seed != 0) Element.attribute("seed", Effect.Seed);
    if (Effect.Octaves != 2) Element.attribute("octaves", Effect.Octaves);
@@ -2080,6 +2241,7 @@ static const FieldArray clFlowFXFields[] = {
    { "StepLength",    FDF_UNIT|FDF_RW, nullptr, FLOWFX_SET_StepLength },
    { "StrandWidth",   FDF_UNIT|FDF_RW, nullptr, FLOWFX_SET_StrandWidth },
    { "MinSeparation", FDF_UNIT|FDF_RW, nullptr, FLOWFX_SET_MinSeparation },
+   { "FoldLength",    FDF_UNIT|FDF_RW, nullptr, FLOWFX_SET_FoldLength },
    { "Persistence",   FDF_DOUBLE|FDF_RW, nullptr, FLOWFX_SET_Persistence },
    { "Lacunarity",    FDF_DOUBLE|FDF_RW, nullptr, FLOWFX_SET_Lacunarity },
    { "Angle",         FDF_DOUBLE|FDF_RW, nullptr, FLOWFX_SET_Angle },

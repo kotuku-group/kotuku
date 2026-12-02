@@ -649,8 +649,8 @@ The `xvg:feFlow` element traces fibres along a direction field with @FlowFX, for
 brushed metal and silk.  It takes no primary input.  Its own attributes are unprefixed:
 
 <list type="bullet">
-<li>`mode`: `streamlines` (the default), which draws discrete strands, or `lic`, which smears a fine grain along
-the field at every pixel.  Sets @FlowFX.Mode.</li>
+<li>`mode`: `streamlines` (the default), which draws discrete strands, `lic`, which smears a fine grain along
+the field at every pixel, or `folds`, which raises cloth-like folds along the `curl` field.  Sets @FlowFX.Mode.</li>
 <li>`fieldMode`: `curl` (the default), `perlinAngle`, `inputVector` or `inputAngle`.  Sets @FlowFX.FieldMode.</li>
 <li>`field`: `SourceGraphic`, `SourceAlpha`, `BackgroundImage`, `BackgroundAlpha`, `none` or the name of an earlier
 `result` that supplies the direction field for the `input` field modes.  Sets @FlowFX.FieldFilter or
@@ -670,8 +670,8 @@ The unprefixed `outputMode` is also accepted.  Sets @FlowFX.OutputMode.</li>
 <li>`wavelengthX`, `wavelengthY`, `originX`, `originY`, `cellWidth` and `cellHeight`: lengths that set the
 corresponding @FlowFX fields.  Percentages in X lengths refer to the width of the filter region and percentages in Y
 lengths to its height.</li>
-<li>`stepLength` and `strandWidth` set @FlowFX.StepLength and @FlowFX.StrandWidth.  Their percentages refer to the
-normalised diagonal of the filter region.</li>
+<li>`stepLength`, `strandWidth` and `foldLength` set @FlowFX.StepLength, @FlowFX.StrandWidth and @FlowFX.FoldLength.
+Their percentages refer to the normalised diagonal of the filter region.</li>
 <li>`layers` sets @FlowFX.Layers, the number of independently seeded streamline layers.  `layerScale` sets
 @FlowFX.LayerScale, the ratio for cell and strand dimensions between successive layers.  The defaults are 1 and
 0.5 respectively.</li>

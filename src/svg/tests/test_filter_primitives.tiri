@@ -5203,6 +5203,25 @@ end
    assert(invalid.xmlDef is 'xvg:feFlow taper="0.5"', f'FlowFX XMLDef after an invalid easing: {invalid.xmlDef}')
 end
 
+@Test global function FlowFoldsRoundTrip()
+   local svg <close> = document('<xvg:feFlow mode="folds" foldLength="30%" density="0.5"/>' ..
+      '<xvg:feFlow mode="folds" foldLength="12"/><xvg:feFlow mode="pleats" foldLength="-1"/>',
+      nil, 64, KOTUKU_NS)
+   local _, filter = check svg.scene.mtFindDef('f')
+   local effects = filter.children('FlowFX')
+   local scaled = obj.find(effects[0])
+   local fixed = obj.find(effects[1])
+   local invalid = obj.find(effects[2])
+   assert(scaled.mode is FLM_FOLDS, f'mode="folds" must set Mode, got {scaled.mode}')
+   assert(scaled.foldLength is 0.3, f'foldLength="30%" must set FoldLength, got {scaled.foldLength}')
+   assert(scaled.xmlDef is 'xvg:feFlow mode="folds" foldLength="30%" density="0.5"',
+      f'FlowFX XMLDef with folds: {scaled.xmlDef}')
+   assert(fixed.xmlDef is 'xvg:feFlow mode="folds" foldLength="12"', f'FlowFX XMLDef with a fixed fold length: ' ..
+      fixed.xmlDef)
+   assert((invalid.mode is FLM_STREAMLINES) and (invalid.foldLength is 0.4),
+      'An invalid mode and fold length must leave the defaults in place')
+end
+
 @Test global function FlowColourRampRoundTrip()
    local common = 'content="colour" combineMode="over" xvg:outputMode="image"'
    local svg <close> = document(f'<xvg:feFlow {common}><stop offset="0" stop-color="#ff0000"/>' ..

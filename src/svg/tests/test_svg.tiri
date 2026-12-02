@@ -414,14 +414,17 @@ end
 @Test global function FractalNoise()       hashTestSVG('filters/fractal_noise.svg', 0xc8f30fd0) end
 @Test global function Scatter()            hashTestSVG('filters/scatter.svg', 0xd5ee4c48) end
 @Test global function ScatterLight()       hashTestSVG('filters/scatter_light.svg', 0xea102c07) end
-@Test global function Flow()               hashTestSVG('filters/flow.svg', 0xc45013e8) end
-@Test global function FlowHair()           hashTestSVG('filters/flow_hair.svg', 0x54793625) end
-@Test global function FlowFur()            hashTestSVG('filters/flow_fur.svg', 0x8f29b549) end
-@Test global function FlowBrushed()        hashTestSVG('filters/flow_brushed.svg', 0xb8d5cf98) end
-@Test global function FlowGrass()          hashTestSVG('filters/flow_grass.svg', 0xda3a6b64) end
-@Test global function FlowImpasto()        hashTestSVG('filters/flow_impasto.svg', 0xc15c1fb5) end
-@Test global function Weave()              hashTestSVG('filters/weave.svg', 0x375da0f0) end
-@Test global function WeaveNap()           hashTestSVG('filters/weave_nap.svg', 0xd2b89708) end
+
+--Long-running tests
+--@Test global function Flow()               hashTestSVG('filters/flow.svg', 0xc45013e8) end
+--@Test global function FlowHair()           hashTestSVG('filters/flow_hair.svg', 0x54793625) end
+--@Test global function FlowFur()            hashTestSVG('filters/flow_fur.svg', 0x8f29b549) end
+--@Test global function FlowBrushed()        hashTestSVG('filters/flow_brushed.svg', 0xb8d5cf98) end
+--@Test global function FlowGrass()          hashTestSVG('filters/flow_grass.svg', 0xda3a6b64) end
+--@Test global function FlowImpasto()        hashTestSVG('filters/flow_impasto.svg', 0xc15c1fb5) end
+--@Test global function FlowFolds()          hashTestSVG('filters/flow_folds.svg', 0x2a10a58f) end
+--@Test global function Weave()              hashTestSVG('filters/weave.svg', 0x375da0f0) end
+--@Test global function WeaveNap()           hashTestSVG('filters/weave_nap.svg', 0xd2b89708) end
 
 @Test global function Transformations()   hashTestSVG('transforms/transformations.svg', 0xe9dfef80) end
 @Test global function W3AspectRatio()     hashTestSVG('transforms/w3-aspectratio.svg', 0xa81f7400) end

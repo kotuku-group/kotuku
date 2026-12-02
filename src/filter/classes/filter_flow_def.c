@@ -3,6 +3,7 @@
 static const struct FieldDef clFlowFXFLM[] = {
    { "Streamlines", 0x00000000 },
    { "Lic", 0x00000001 },
+   { "Folds", 0x00000002 },
    { nullptr, 0 }
 };
 
