@@ -25,7 +25,6 @@ constexpr size_t SCATTER_MAX_INSTANCES = 250000;    // Maximum particles drawn i
 constexpr int SCATTER_MAX_LAYERS = 8;               // Maximum ScatterFX.Layers
 constexpr int SCATTER_MAX_PERIOD = 1048576;         // Maximum PeriodX and PeriodY, in base cells
 constexpr double SCATTER_MIN_LAYER_SCALE = 0.1;     // Minimum LayerScale
-constexpr double SCATTER_PERIOD_TOLERANCE = 1e-6;   // Allowed distance of a layer period from an integer
 constexpr double SCATTER_MIP_THRESHOLD = 1.5;       // Source texels per pixel above which mipmaps are sampled
 constexpr double SCATTER_MAX_HUE_JITTER = 180.0;    // Maximum HueJitter, in degrees
 constexpr double SCATTER_MAX_CHROMA_JITTER = 0.4;   // Maximum ChromaJitter, in OKLCH chroma
@@ -54,7 +53,7 @@ enum scatter_draw : int {
 
 inline uint64_t scatter_layer_seed(int64_t Seed, int Layer)
 {
-   return cellular_mix(uint64_t(Seed) + (uint64_t(Layer) + 1) * CELLULAR_GOLDEN);
+   return cellular_octave_seed(Seed, Layer);
 }
 
 // Key of candidate K within a cell.
@@ -78,20 +77,11 @@ inline uint64_t scatter_z_key(uint64_t CandidateKey)
 
 //********************************************************************************************************************
 // Converts a period in base cells to a period in the cells of a layer whose cells are Scale times the base size.  A
-// period of zero disables wrapping and gives zero.  Returns false if the layer period is not within
-// SCATTER_PERIOD_TOLERANCE of an integer in [1, SCATTER_MAX_PERIOD], which would leave a seam at the period edge.
+// period of zero disables wrapping and gives zero.  Requires a whole layer period in [1, SCATTER_MAX_PERIOD].
 
 inline bool scatter_layer_period(int Period, double Scale, int64_t &Result)
 {
-   Result = 0;
-   if (Period IS 0) return true;
-   if ((Period < 0) or (not (Scale > 0)) or (not std::isfinite(Scale))) return false;
-   const double cells = double(Period) / Scale;
-   const double whole = std::round(cells);
-   if ((not std::isfinite(cells)) or (std::abs(cells - whole) > SCATTER_PERIOD_TOLERANCE)) return false;
-   if ((whole < 1) or (whole > double(SCATTER_MAX_PERIOD))) return false;
-   Result = int64_t(whole);
-   return true;
+   return cellular_layer_period(Period, Scale, SCATTER_MAX_PERIOD, Result);
 }
 
 //********************************************************************************************************************

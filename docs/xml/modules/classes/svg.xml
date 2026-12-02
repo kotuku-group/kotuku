@@ -453,8 +453,12 @@ corresponding <class name="FlowFX">FlowFX</class> fields.  Percentages in X leng
 lengths to its height.</li>
 <li><code>stepLength</code> and <code>strandWidth</code> set <class name="FlowFX" field="StepLength">FlowFX.StepLength</class> and <class name="FlowFX" field="StrandWidth">FlowFX.StrandWidth</class>.  Their percentages refer to the
 normalised diagonal of the filter region.</li>
+<li><code>layers</code> sets <class name="FlowFX" field="Layers">FlowFX.Layers</class>, the number of independently seeded streamline layers.  <code>layerScale</code> sets
+<class name="FlowFX" field="LayerScale">FlowFX.LayerScale</class>, the ratio for cell and strand dimensions between successive layers.  The defaults are 1 and
+0.5 respectively.</li>
 <li><code>minSeparation</code> sets <class name="FlowFX" field="MinSeparation">FlowFX.MinSeparation</class>.  A percentage is relative to the resolved nominal <code>strandWidth</code>.
-A positive value limits how close streamline centre lines can get and requires the full filter region.</li>
+A positive value limits how close streamline centre lines in the same layer can get and requires the full filter
+region.</li>
 <li><code>seed</code>: a 64-bit integer.  Sets <class name="FlowFX" field="Seed">FlowFX.Seed</class>.</li>
 <li><code>octaves</code>, <code>steps</code>, <code>periodX</code> and <code>periodY</code>: integers that set <class name="FlowFX" field="Octaves">FlowFX.Octaves</class>, <class name="FlowFX" field="Steps">FlowFX.Steps</class>, <class name="FlowFX" field="PeriodX">FlowFX.PeriodX</class>
 and <class name="FlowFX" field="PeriodY">FlowFX.PeriodY</class>.</li>

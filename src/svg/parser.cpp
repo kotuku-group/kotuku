@@ -3483,6 +3483,7 @@ ERR svgState::parse_fe_flow(objVectorFilter *Filter, XTag &Tag) noexcept
          case SVF_seed:
          case strhash("octaves"):
          case strhash("steps"):
+         case strhash("layers"):
          case strhash("periodX"):
          case strhash("periodY"): {
             auto text = value;
@@ -3509,6 +3510,7 @@ ERR svgState::parse_fe_flow(objVectorFilter *Filter, XTag &Tag) noexcept
          case strhash("stepsJitter"):
          case strhash("widthJitter"):
          case strhash("taper"):
+         case strhash("layerScale"):
          case strhash("peakHeight"):
          case strhash("heightJitter"): {
             const auto number = kt::font_traits::parse_number(value);

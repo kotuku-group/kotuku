@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+Layered hair simulation.  A second, finer layer adds flyaway strands above the primary locks.
+
+Strands are full width at their seed and taper to a fine point at both ends (taper="0", bidirectional="true"), with
+easing="cubicOut" narrowing them early so that each strand ends in a long fine tail.  stacking="flow" layers strands
+seeded higher up over those below, as falling hair does, and both feFlows share it so that the height map and the
+colour agree on which strand is on top.  content="colour" draws the albedo with anti-aliased edges between strands.
+Fine tails blend towards the average tone, so the stops span a wide range from dark to light to keep the contrast.
+-->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" width="700" height="700"
+  viewBox="0 0 700 700">
+  <defs>
+    <filter id="hair" filterUnits="userSpaceOnUse" x="0" y="0" width="700" height="700"
+      color-interpolation-filters="sRGB">
+
+      <!-- Both feFlows trace the same two layers so that the height map and colour stay aligned. -->
+      <xvg:feFlow seed="9" angle="80" fieldStrength="0.3" wavelengthX="90%" wavelengthY="50%" cellWidth="3%"
+        cellHeight="3%" density="10" steps="28" stepLength="2.2%" strandWidth=".5%"
+        layers="2" layerScale="0.7" combineMode="over"
+        stacking="flow" taper="0" bidirectional="true" easing="cubicOut" result="height"/>
+
+      <xvg:feFlow seed="9" angle="80" fieldStrength="0.3" wavelengthX="90%" wavelengthY="50%" cellWidth="3%"
+        cellHeight="3%" density="10" steps="28" stepLength="2.2%" strandWidth=".5%"
+        layers="2" layerScale="0.7" combineMode="over"
+        stacking="flow" taper="0" bidirectional="true" easing="cubicOut" content="colour" outputMode="image"
+        result="strands">
+        <stop offset="0" stop-color="#2a170a"/>
+        <stop offset="0.35" stop-color="#7a4b22"/>
+        <stop offset="0.7" stop-color="#c8955a"/>
+        <stop offset="1" stop-color="#f0c896"/>
+      </xvg:feFlow>
+
+      <!-- The strands are drawn over the darkest tone, which shows through any gaps between them. -->
+      <feFlood flood-color="#2a170a" result="scalp"/>
+      <feComposite in="strands" in2="scalp" operator="over" result="albedo"/>
+
+      <xvg:feLighting in="height" in2="albedo" surfaceScale=".08" diffuseConstant=".8" specularConstant="0.5"
+        specularExponent="24" ambient="#202020">
+        <feDistantLight azimuth="225" elevation="50"/>
+      </xvg:feLighting>
+    </filter>
+  </defs>
+
+  <rect width="700" height="700" filter="url(#hair)"/>
+</svg>

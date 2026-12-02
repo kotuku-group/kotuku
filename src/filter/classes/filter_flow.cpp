@@ -29,6 +29,9 @@ Percentages in #MinSeparation refer to the resolved nominal #StrandWidth.
 #OriginX and #OriginY are measured from the top-left corner of the filter region.  In `LIC` mode #StrandWidth is the
 grain scale and #Steps is the number of steps traced in each direction.
 
+#Layers and #LayerScale add finer strands over the primary locks in `STREAMLINES` mode.  Each layer seeds its own
+strands along the same direction field.
+
 #PeriodX and #PeriodY repeat the output after a whole number of cells when strand separation is disabled.  The
 built-in field must then repeat too:
 `PeriodX * CellWidth` must be a whole multiple of #WavelengthX (likewise for Y), and #Lacunarity must be an integer if
@@ -109,6 +112,7 @@ class extFlowFX : public extFilterEffect {
    double Taper = 1.0;
    double PeakHeight = 1.0;
    double HeightJitter = 0.15;
+   double LayerScale = 0.5;
    FLM Mode = FLM::STREAMLINES;
    FLD FieldMode = FLD::CURL;
    MCH FieldChannel = MCH::LUMINANCE;
@@ -123,6 +127,7 @@ class extFlowFX : public extFilterEffect {
    int Bidirectional = TRUE;
    int PeriodX = 0;
    int PeriodY = 0;
+   int Layers = 1;
 
    std::array<filter_named_input, 1> MapInputs = {{
       { "Field", { .Kind = filter_input_kind::VECTOR_MAP, .ContributesRegion = false, .Optional = true,
@@ -409,9 +414,9 @@ template <class Fn> static void flow_parallel_rows(int Height, Fn &&Work)
 Draw: Render the effect to the target bitmap.
 
 Draw fails with `ERR::FieldNotSet` if an `INPUT_VECTOR` or `INPUT_ANGLE` #FieldMode has no field, with
-`ERR::InvalidValue` if #Content and #OutputMode disagree or a periodic built-in field cannot repeat, and with
-`ERR::NoSupport` for `ID` or `COVERAGE` content in `LIC` mode.  It fails with `ERR::OutOfRange` rather than dropping
-strands if more than 500,000 cells, 100,000 strands or 2,000,000 segments would be processed.
+`ERR::InvalidValue` if #Content and #OutputMode disagree or a periodic field or seeding lattice cannot repeat,
+and with `ERR::NoSupport` for `ID`, `COVERAGE` or `COLOUR` content in `LIC` mode.  A draw exceeding 500,000 cells,
+100,000 strands or 2,000,000 segments across all layers fails with `ERR::OutOfRange`.
 -END-
 *********************************************************************************************************************/
 
@@ -662,6 +667,24 @@ static ERR FLOWFX_Draw(extFlowFX *Self, struct acDraw *Args)
    //-----------------------------------------------------------------------------------------------------------------
    // STREAMLINES
 
+   struct flow_layer {
+      double Scale;
+      int64_t PeriodX, PeriodY;
+      flow_cell_range Range;
+   };
+
+   std::array<flow_layer, FLOW_MAX_LAYERS> layer_storage;
+   auto layers = std::span(layer_storage).first(size_t(Self->Layers));
+   for (int l = 0; l < Self->Layers; l++) {
+      auto &layer = layers[l];
+      layer.Scale = std::pow(Self->LayerScale, l);
+      if ((not cellular_layer_period(Self->PeriodX, layer.Scale, FLOW_MAX_PERIOD, layer.PeriodX)) or
+          (not cellular_layer_period(Self->PeriodY, layer.Scale, FLOW_MAX_PERIOD, layer.PeriodY))) {
+         log.warning("#%d: Layer %d cannot repeat with LayerScale %g.", Self->UID, l, Self->LayerScale);
+         return ERR::InvalidValue;
+      }
+   }
+
    auto map_max = [&](flow_param Param) {
       const auto &map = maps[Param];
       return map.Bound ? std::max({ map.Constant, map.Min, map.Max }) : map.Constant;
@@ -698,28 +721,22 @@ static ERR FLOWFX_Draw(extFlowFX *Self, struct acDraw *Args)
 
    const double max_radius = 0.5 * (1.0 + Self->WidthJitter) * map_max(FLOW_PARAM_STRAND_WIDTH) * dev_scale;
    if (not (max_radius <= std::numeric_limits<float>::max())) return ERR::OutOfRange;
-   const double max_reach = flow_trace_reach(*Self, step_len) + (std::max(0.5, max_radius) + 1.0) * px_in_prim;
-
-   flow_cell_range range;
-   if (not flow_cells(orig_x, orig_y, cell_w, cell_h, samples.left, samples.top, samples.right, samples.bottom,
-       max_reach, range)) {
+   double total_cells = 0.0;
+   for (auto &layer : layers) {
+      const double reach = flow_trace_reach(*Self, step_len * layer.Scale) +
+         (std::max(0.5, max_radius * layer.Scale) + 1.0) * px_in_prim;
+      if (not flow_cells(orig_x, orig_y, cell_w * layer.Scale, cell_h * layer.Scale, samples.left, samples.top,
+          samples.right, samples.bottom, reach, layer.Range)) return ERR::OutOfRange;
+      total_cells += layer.Range.count();
+   }
+   if (total_cells > double(FLOW_MAX_CELLS)) {
+      log.warning("#%d: Seeding requires %.0f cells (limit %" PRId64 ").", Self->UID, total_cells, FLOW_MAX_CELLS);
       return ERR::OutOfRange;
    }
-   if (range.count() > double(FLOW_MAX_CELLS)) {
-      log.warning("#%d: Seeding range requires %.0f cells (limit %" PRId64 ").", Self->UID, range.count(),
-         FLOW_MAX_CELLS);
-      return ERR::OutOfRange;
-   }
 
-   // Generate deterministic strand seeds.  Periodic lattices hash wrapped cell indices, so that every copy of a
-   // strand shares its parameters and, over the periodic field, its trajectory.
-
-   const flow_seed_config seed_cfg = {
-      .SeedBase = flow_seed_base(Self->Seed),
+   flow_seed_config seed_cfg = {
       .OriginX = orig_x,
       .OriginY = orig_y,
-      .CellWidth = cell_w,
-      .CellHeight = cell_h,
       .Jitter = Self->Jitter,
       .Steps = Self->Steps,
       .StepsJitter = Self->StepsJitter,
@@ -727,154 +744,167 @@ static ERR FLOWFX_Draw(extFlowFX *Self, struct acDraw *Args)
       .HeightJitter = Self->HeightJitter
    };
 
-   const flow_local_params const_local = {
-      .Density = Self->Density,
-      .Width = strand_w,
-      .AngleDeg = Self->Angle,
-      .FieldStrength = Self->FieldStrength,
-      .PeakHeight = Self->PeakHeight
-   };
-
-   const int max_candidates = flow_max_candidates(max_density);
-   std::vector<flow_strand_seed> strands;
-   bool strand_overflow = false;
-
-   for (int64_t j = range.J0; (j <= range.J1) and (not strand_overflow); j++) {
-      const int64_t wj = cellular_wrap(j, Self->PeriodY);
-      for (int64_t i = range.I0; (i <= range.I1) and (not strand_overflow); i++) {
-         flow_cell_seeds(seed_cfg, i, j, cellular_wrap(i, Self->PeriodX), wj, max_candidates,
-            [&](double X, double Y) {
-               if (not mapped) return const_local;
-               to_scene.transform(&X, &Y);
-               return flow_local_params {
-                  .Density = maps[FLOW_PARAM_DENSITY].sample_point(X, Y),
-                  .Width = maps[FLOW_PARAM_STRAND_WIDTH].sample_point(X, Y),
-                  .AngleDeg = maps[FLOW_PARAM_ANGLE].sample_point(X, Y),
-                  .FieldStrength = maps[FLOW_PARAM_FIELD_STRENGTH].sample_point(X, Y),
-                  .PeakHeight = maps[FLOW_PARAM_PEAK_HEIGHT].sample_point(X, Y)
-               };
-            },
-            [&](const flow_strand_seed &Seed) {
-               if (strands.size() >= FLOW_MAX_STRANDS) {
-                  strand_overflow = true;
-                  return;
-               }
-               strands.push_back(Seed);
-            });
-      }
-   }
-
-   if (strand_overflow) {
-      log.warning("#%d: More than %zu strands would be traced.", Self->UID, FLOW_MAX_STRANDS);
-      return ERR::OutOfRange;
-   }
-
-   if (strands.empty()) return clear_target();
-
-   flow_separation spacing(separation);
-
-   // A clip-invariant strand order makes OVER stacking, ID/DIRECTION tie-breaks and ADD summation independent of
-   // the drawn area.
-
-   if (Self->Stacking IS FLS::FLOW) {
-      const double angle = Self->Angle * FLOW_DEG_TO_RAD;
-      const double dx = std::cos(angle), dy = std::sin(angle);
-      std::sort(strands.begin(), strands.end(), [dx, dy](const flow_strand_seed &A, const flow_strand_seed &B) {
-         return flow_before_along(A, B, dx, dy);
-      });
-   }
-   else std::sort(strands.begin(), strands.end(), flow_before);
-
-   // Integrate streamlines into device-space capsule segments.
-
    std::vector<flow_vertex> poly;
    poly.reserve(size_t(FLOW_MAX_STEPS) + 1);
    std::vector<flow_segment> segments;
-   segments.reserve(std::min(strands.size() * size_t(Self->Steps), size_t(65536)));
+   std::vector<flow_strand_seed> strands;
+   size_t strand_count = 0;
+   size_t indexed_segments = 0;
 
    const FLK content = Self->Content;
    const FLC combine = Self->CombineMode;
    const bool ignore_zero_height = (combine != FLC::OVER) and
       ((content IS FLK::HEIGHT) or (content IS FLK::ID) or direction);
+   const int max_candidates = flow_max_candidates(max_density);
 
-   for (size_t si = 0; si < strands.size(); si++) {
-      const auto &strand = strands[si];
-      if ((separation > 0.0) and ignore_zero_height and (strand.PeakHeight <= 0.0)) continue;
-      auto direction_at = [&](double X, double Y) {
-         return field(X, Y, strand.AngleRad, strand.FieldStrength);
+   // Append segments in coarse-to-fine order.  Each layer has its own stacking order and separation index.
+
+   for (int l = 0; l < Self->Layers; l++) {
+      const auto &layer = layers[l];
+      const auto &range = layer.Range;
+      const double scale = layer.Scale;
+      const double layer_step = step_len * scale;
+      const double layer_separation = Self->MinSeparation.scaled() ? separation * scale : separation;
+      seed_cfg.SeedBase = cellular_octave_seed(Self->Seed, l);
+      seed_cfg.CellWidth = cell_w * scale;
+      seed_cfg.CellHeight = cell_h * scale;
+      strands.clear();
+
+      const flow_local_params const_local = {
+         .Density = Self->Density,
+         .Width = strand_w * scale,
+         .AngleDeg = Self->Angle,
+         .FieldStrength = Self->FieldStrength,
+         .PeakHeight = Self->PeakHeight * scale
       };
-      if (separation > 0.0) {
-         flow_trace_streamline(strand.X, strand.Y, strand.Steps, step_len, Self->Bidirectional != FALSE,
-            direction_at, poly, [&](double AX, double AY, double BX, double BY) {
-               return spacing.allows({ { AX, AY }, { BX, BY } });
-            });
+
+      // Copies of a periodic strand share a key based on the wrapped cell indices.
+      bool strand_overflow = false;
+      for (int64_t j = range.J0; (j <= range.J1) and (not strand_overflow); j++) {
+         const int64_t wj = cellular_wrap(j, layer.PeriodY);
+         for (int64_t i = range.I0; (i <= range.I1) and (not strand_overflow); i++) {
+            flow_cell_seeds(seed_cfg, i, j, cellular_wrap(i, layer.PeriodX), wj, max_candidates,
+               [&](double X, double Y) {
+                  if (not mapped) return const_local;
+                  to_scene.transform(&X, &Y);
+                  return flow_local_params {
+                     .Density = maps[FLOW_PARAM_DENSITY].sample_point(X, Y),
+                     .Width = maps[FLOW_PARAM_STRAND_WIDTH].sample_point(X, Y) * scale,
+                     .AngleDeg = maps[FLOW_PARAM_ANGLE].sample_point(X, Y),
+                     .FieldStrength = maps[FLOW_PARAM_FIELD_STRENGTH].sample_point(X, Y),
+                     .PeakHeight = maps[FLOW_PARAM_PEAK_HEIGHT].sample_point(X, Y) * scale
+                  };
+               },
+               [&](const flow_strand_seed &Seed) {
+                  if (strand_count >= FLOW_MAX_STRANDS) {
+                     strand_overflow = true;
+                     return;
+                  }
+                  strands.push_back(Seed);
+                  strand_count++;
+               });
+         }
       }
-      else flow_trace_streamline(strand.X, strand.Y, strand.Steps, step_len, Self->Bidirectional != FALSE,
-         direction_at, poly);
+      if (strand_overflow) {
+         log.warning("#%d: More than %zu strands would be traced.", Self->UID, FLOW_MAX_STRANDS);
+         return ERR::OutOfRange;
+      }
 
-      if (poly.size() < 2) continue;
+      // Preserve the relative strand order on partial redraws for OVER, ID/DIRECTION tie-breaks and ADD.
+      if (Self->Stacking IS FLS::FLOW) {
+         const double angle = Self->Angle * FLOW_DEG_TO_RAD;
+         const double dx = std::cos(angle), dy = std::sin(angle);
+         std::sort(strands.begin(), strands.end(), [dx, dy](const flow_strand_seed &A, const flow_strand_seed &B) {
+            return flow_before_along(A, B, dx, dy);
+         });
+      }
+      else std::sort(strands.begin(), strands.end(), flow_before);
 
-      const size_t first_segment = segments.size();
-      const double radius = 0.5 * strand.Width * dev_scale;
-      const double pad = std::max(0.5, radius) + 1.0;
+      if (segments.empty()) segments.reserve(std::min(strands.size() * size_t(Self->Steps), size_t(65536)));
 
-      double prev_x = poly[0].X, prev_y = poly[0].Y;
-      to_local.transform(&prev_x, &prev_y);
+      flow_separation spacing(layer_separation);
 
-      for (size_t v = 1; v < poly.size(); v++) {
-         double cur_x = poly[v].X, cur_y = poly[v].Y;
-         to_local.transform(&cur_x, &cur_y);
+      for (const auto &strand : strands) {
+         if ((layer_separation > 0.0) and ignore_zero_height and (strand.PeakHeight <= 0.0)) continue;
+         auto direction_at = [&](double X, double Y) {
+            return field(X, Y, strand.AngleRad, strand.FieldStrength);
+         };
+         if (layer_separation > 0.0) {
+            flow_trace_streamline(strand.X, strand.Y, strand.Steps, layer_step, Self->Bidirectional != FALSE,
+               direction_at, poly, [&](double AX, double AY, double BX, double BY) {
+                  return spacing.allows({ { AX, AY }, { BX, BY } });
+               });
+         }
+         else flow_trace_streamline(strand.X, strand.Y, strand.Steps, layer_step, Self->Bidirectional != FALSE,
+            direction_at, poly);
 
-         const double min_x = std::min(prev_x, cur_x) - pad;
-         const double max_x = std::max(prev_x, cur_x) + pad;
-         const double min_y = std::min(prev_y, cur_y) - pad;
-         const double max_y = std::max(prev_y, cur_y) + pad;
+         if (poly.size() < 2) continue;
 
-         const int left   = int(std::clamp(std::floor(min_x), 0.0, double(width)));
-         const int right  = int(std::clamp(std::ceil(max_x), 0.0, double(width)));
-         const int top    = int(std::clamp(std::floor(min_y), 0.0, double(height)));
-         const int bottom = int(std::clamp(std::ceil(max_y), 0.0, double(height)));
+         const size_t first_segment = segments.size();
+         const double radius = 0.5 * strand.Width * dev_scale;
+         const double pad = std::max(0.5, radius) + 1.0;
 
-         if ((left < right) and (top < bottom)) {
-            if (segments.size() >= FLOW_MAX_SEGMENTS) {
-               log.warning("#%d: More than %zu segments would be rasterised.", Self->UID, FLOW_MAX_SEGMENTS);
-               return ERR::OutOfRange;
+         double prev_x = poly[0].X, prev_y = poly[0].Y;
+         to_local.transform(&prev_x, &prev_y);
+
+         for (size_t v = 1; v < poly.size(); v++) {
+            double cur_x = poly[v].X, cur_y = poly[v].Y;
+            to_local.transform(&cur_x, &cur_y);
+
+            const double min_x = std::min(prev_x, cur_x) - pad;
+            const double max_x = std::max(prev_x, cur_x) + pad;
+            const double min_y = std::min(prev_y, cur_y) - pad;
+            const double max_y = std::max(prev_y, cur_y) + pad;
+
+            const int left   = int(std::clamp(std::floor(min_x), 0.0, double(width)));
+            const int right  = int(std::clamp(std::ceil(max_x), 0.0, double(width)));
+            const int top    = int(std::clamp(std::floor(min_y), 0.0, double(height)));
+            const int bottom = int(std::clamp(std::ceil(max_y), 0.0, double(height)));
+
+            if ((left < right) and (top < bottom)) {
+               if (segments.size() >= FLOW_MAX_SEGMENTS) {
+                  log.warning("#%d: More than %zu segments would be rasterised.", Self->UID, FLOW_MAX_SEGMENTS);
+                  return ERR::OutOfRange;
+               }
+
+               const double tdx = poly[v].X - poly[v - 1].X;
+               const double tdy = poly[v].Y - poly[v - 1].Y;
+               const double tlen = std::hypot(tdx, tdy);
+
+               segments.push_back({
+                  .AX = float(prev_x),
+                  .AY = float(prev_y),
+                  .BX = float(cur_x),
+                  .BY = float(cur_y),
+                  .TA = float(poly[v - 1].T),
+                  .TB = float(poly[v].T),
+                  .TMin = float(poly.front().T),
+                  .Radius = float(radius),
+                  .Peak = float(strand.PeakHeight),
+                  .TX = (tlen > 0.0) ? float(tdx / tlen) : 0.0f,
+                  .TY = (tlen > 0.0) ? float(tdy / tlen) : 0.0f,
+                  .ID = strand.StrandID,
+                  .StrandIndex = uint32_t(first_segment),
+                  .Left = left,
+                  .Top = top,
+                  .Right = right,
+                  .Bottom = bottom
+               });
             }
 
-            const double tdx = poly[v].X - poly[v - 1].X;
-            const double tdy = poly[v].Y - poly[v - 1].Y;
-            const double tlen = std::hypot(tdx, tdy);
-
-            segments.push_back({
-               .AX = float(prev_x),
-               .AY = float(prev_y),
-               .BX = float(cur_x),
-               .BY = float(cur_y),
-               .TA = float(poly[v - 1].T),
-               .TB = float(poly[v].T),
-               .TMin = float(poly.front().T),
-               .Radius = float(radius),
-               .Peak = float(strand.PeakHeight),
-               .TX = (tlen > 0.0) ? float(tdx / tlen) : 0.0f,
-               .TY = (tlen > 0.0) ? float(tdy / tlen) : 0.0f,
-               .ID = strand.StrandID,
-               .StrandIndex = uint32_t(si),
-               .Left = left,
-               .Top = top,
-               .Right = right,
-               .Bottom = bottom
-            });
+            prev_x = cur_x;
+            prev_y = cur_y;
          }
 
-         prev_x = cur_x;
-         prev_y = cur_y;
-      }
-
-      // Strands that cannot contribute anywhere in the full region do not reserve space.
-      if ((separation > 0.0) and (segments.size() > first_segment) and (not spacing.add(poly))) {
-         log.warning("#%d: More than %zu segments would be indexed for MinSeparation.", Self->UID,
-            FLOW_MAX_SEGMENTS);
-         return ERR::OutOfRange;
+         // Strands that cannot contribute anywhere in the full region do not reserve space.
+         if ((layer_separation > 0.0) and (segments.size() > first_segment)) {
+            indexed_segments += poly.size() - 1;
+            if ((indexed_segments > FLOW_MAX_SEGMENTS) or (not spacing.add(poly))) {
+               log.warning("#%d: More than %zu segments would be indexed for MinSeparation.", Self->UID,
+                  FLOW_MAX_SEGMENTS);
+               return ERR::OutOfRange;
+            }
+         }
       }
    }
 
@@ -1534,15 +1564,51 @@ static ERR FLOWFX_SET_Lacunarity(extFlowFX *Self, double Value)
 /*********************************************************************************************************************
 
 -FIELD-
+Layers: Number of independently seeded streamline layers.
+
+The value must lie in [1, 8] and defaults to 1.  Each successive layer uses #LayerScale to produce a finer set of
+strands along the same direction field.  New layers preserve the strands in existing layers.  With `OVER` compositing,
+finer layers lie above coarser layers and #Stacking orders the strands within each layer.  `LIC` ignores this field.
+
+*********************************************************************************************************************/
+
+static ERR FLOWFX_SET_Layers(extFlowFX *Self, int Value)
+{
+   if ((Value < 1) or (Value > FLOW_MAX_LAYERS)) return ERR::OutOfRange;
+   return update_flow(Self, Self->Layers, Value);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+LayerScale: Multiplies strand and cell dimensions between consecutive layers.
+
+In layer `L`, counting from zero, `LayerScale^L` multiplies #CellWidth, #CellHeight, #StepLength, #StrandWidth and
+#PeakHeight.  Mapped widths and heights are scaled after sampling the map.  #Density remains the number of candidate
+strands per cell, so halving cell dimensions gives roughly four times as many strands.
+
+The value must lie in [0.1, 1] and defaults to 0.5.  It applies when #Layers is greater than 1 in `STREAMLINES` mode.
+Each layer must fit a whole number of cells into any period set by #PeriodX or #PeriodY.
+
+*********************************************************************************************************************/
+
+static ERR FLOWFX_SET_LayerScale(extFlowFX *Self, double Value)
+{
+   return update_flow_range(Self, Self->LayerScale, Value, FLOW_MIN_LAYER_SCALE, 1.0);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
 MinSeparation: Minimum distance between streamline centre lines.
 
 The value is a finite, non-negative length in primitive units.  A value of `100%` equals the resolved #StrandWidth
-before parameter maps and #WidthJitter are applied.  The default is zero, which disables separation.  `LIC` ignores
-this field.
+of each layer before parameter maps and #WidthJitter are applied.  Fixed lengths apply equally in every layer.
+The default is zero, which disables separation.  `LIC` ignores this field.
 
 With a positive value, each new strand stops in either direction before coming closer than this distance to an
-earlier strand.  Acceptance follows #Stacking order and requires processing the full filter region.  Choose a
-distance at least as large as the rendered strand width to keep the bodies of similarly sized strands apart.
+earlier strand in the same layer.  Acceptance follows #Stacking order and requires processing the full filter
+region.  Choose a distance at least as large as the rendered strand width to keep similarly sized strands apart.
 #PeriodX and #PeriodY still repeat the seed lattice and built-in field, while strand acceptance depends on the
 full region.
 
@@ -1669,8 +1735,9 @@ PeriodX: Horizontal repeat period, in seeding cells.
 
 A value greater than 0 repeats the seed lattice and built-in field every `PeriodX * CellWidth`.  This supports
 seamless tiling with @TileFX when #MinSeparation is disabled.  The value must lie in [0, 1048576] and defaults to 0,
-which disables wrapping.  `PeriodX * CellWidth` must be a whole multiple of #WavelengthX, and #Lacunarity must be a
-whole number if #Octaves is greater than 1.  Otherwise drawing fails with `ERR::InvalidValue`.
+which disables wrapping.  For a built-in field, `PeriodX * CellWidth` must be a whole multiple of #WavelengthX, and
+#Lacunarity must be a whole number if #Octaves is greater than 1.  In `STREAMLINES` mode, `PeriodX / LayerScale^L`
+must be a whole number in [1, 1048576] for every seeding layer `L`.  Otherwise drawing fails with `ERR::InvalidValue`.
 
 *********************************************************************************************************************/
 
@@ -1981,6 +2048,8 @@ static ERR flow_xml(const extFlowFX &Effect, filter_xml_element &Element)
    if (Effect.FieldStrength != 1.0) Element.attribute("fieldStrength", Effect.FieldStrength);
    if (Effect.Density != 1.0) Element.attribute("density", Effect.Density);
    if (Effect.Jitter != 1.0) Element.attribute("jitter", Effect.Jitter);
+   if (Effect.Layers != 1) Element.attribute("layers", Effect.Layers);
+   if (Effect.LayerScale != 0.5) Element.attribute("layerScale", Effect.LayerScale);
    if (Effect.Steps != 24) Element.attribute("steps", Effect.Steps);
    if (not Effect.Bidirectional) Element.attribute("bidirectional", "false");
    if (Effect.StepsJitter != 0.25) Element.attribute("stepsJitter", Effect.StepsJitter);
@@ -2022,6 +2091,7 @@ static const FieldArray clFlowFXFields[] = {
    { "Taper",         FDF_DOUBLE|FDF_RW, nullptr, FLOWFX_SET_Taper },
    { "PeakHeight",    FDF_DOUBLE|FDF_RW, nullptr, FLOWFX_SET_PeakHeight },
    { "HeightJitter",  FDF_DOUBLE|FDF_RW, nullptr, FLOWFX_SET_HeightJitter },
+   { "LayerScale",    FDF_DOUBLE|FDF_RW, nullptr, FLOWFX_SET_LayerScale },
    { "Mode",          FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, FLOWFX_SET_Mode, &clFlowFXFLM },
    { "FieldMode",     FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, FLOWFX_SET_FieldMode, &clFlowFXFLD },
    { "FieldChannel",  FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, FLOWFX_SET_FieldChannel, &clFlowFXMCH },
@@ -2036,6 +2106,7 @@ static const FieldArray clFlowFXFields[] = {
    { "Bidirectional", FDF_INT|FDF_RW, nullptr, FLOWFX_SET_Bidirectional },
    { "PeriodX",       FDF_INT|FDF_RW, nullptr, FLOWFX_SET_PeriodX },
    { "PeriodY",       FDF_INT|FDF_RW, nullptr, FLOWFX_SET_PeriodY },
+   { "Layers",        FDF_INT|FDF_RW, nullptr, FLOWFX_SET_Layers },
    // Virtual fields
    { "FieldFilter",   FDF_VIRTUAL|FDF_OBJECT|FDF_RW|FDF_PURE, FLOWFX_GET_FieldFilter, FLOWFX_SET_FieldFilter, CLASSID::FILTEREFFECT },
    { "FieldType",     FDF_VIRTUAL|FDF_INT|FDF_LOOKUP|FDF_RW|FDF_PURE, FLOWFX_GET_FieldType, FLOWFX_SET_FieldType, &clFlowFXVSF },

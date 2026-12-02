@@ -17,6 +17,7 @@
 <p>The direction field is built in (<fl>FieldMode</fl> <code>CURL</code> or <code>PERLIN_ANGLE</code>), or read from an earlier result or standard source through <fl>FieldFilter</fl> or <fl>FieldType</fl>.  <code>INPUT_VECTOR</code> reads a <code>VECTOR_F32</code> direction, or the red and green channels of an <code>RGBA8</code> image decoded as <code>(2R - 1, 2G - 1)</code>.  <code>INPUT_ANGLE</code> reads a <code>SCALAR_F32</code> value, or the <fl>FieldChannel</fl> of an image, as an angle in turns: <code>[0, 1)</code> covers <code>[0, 360)</code> degrees clockwise from <code>+X</code>.  Directions are in primitive coordinates.  <fl>FieldStrength</fl> blends the field with the base direction given by <fl>Angle</fl>.</p>
 <p>By default FlowFX outputs a <code>SCALAR_F32</code> height field (<code>OutputMode = HEIGHT</code>) so results feed directly into <class name="LightingFX">LightingFX</class>, <class name="GradientMapFX">GradientMapFX</class>, <class name="DisplacementFX">DisplacementFX</class> and <class name="CompositeFX">CompositeFX</class> without 8-bit quantisation.  Setting <fl>OutputMode</fl> to <code>IMAGE</code> renders an opaque greyscale <code>RGBA8</code> preview.  <fl>Content</fl> selects what is rendered: the <code>HEIGHT</code> map, a per-strand <code>ID</code> in <code>[0, 1)</code> for colour variation, the accumulated strand <code>COVERAGE</code> in <code>[0, 1]</code>, the unit tangent <code>DIRECTION</code> as a <code>VECTOR_F32</code> surface (which requires <code>OutputMode = VECTOR</code>), or anti-aliased <code>COLOUR</code> strands drawn through the <fl>ColourMap</fl> or <fl>Stops</fl> ramp.  <code>LIC</code> mode supports <code>HEIGHT</code> and <code>DIRECTION</code> only.</p>
 <p>Lengths are in primitive units.  Percentages in <fl>CellWidth</fl>, <fl>WavelengthX</fl> and <fl>OriginX</fl> refer to the width of the filter region, percentages in <fl>CellHeight</fl>, <fl>WavelengthY</fl> and <fl>OriginY</fl> refer to its height, and percentages in <fl>StepLength</fl> and <fl>StrandWidth</fl> refer to the normalised diagonal of the filter region (<code>sqrt((width^2 + height^2) / 2)</code>). Percentages in <fl>MinSeparation</fl> refer to the resolved nominal <fl>StrandWidth</fl>. <fl>OriginX</fl> and <fl>OriginY</fl> are measured from the top-left corner of the filter region.  In <code>LIC</code> mode <fl>StrandWidth</fl> is the grain scale and <fl>Steps</fl> is the number of steps traced in each direction.</p>
+<p><fl>Layers</fl> and <fl>LayerScale</fl> add finer strands over the primary locks in <code>STREAMLINES</code> mode.  Each layer seeds its own strands along the same direction field.</p>
 <p><fl>PeriodX</fl> and <fl>PeriodY</fl> repeat the output after a whole number of cells when strand separation is disabled.  The built-in field must then repeat too: <code>PeriodX * CellWidth</code> must be a whole multiple of <fl>WavelengthX</fl> (likewise for Y), and <fl>Lacunarity</fl> must be an integer if <fl>Octaves</fl> is greater than 1.  In <code>LIC</code> mode the grain is rounded to a whole number of grain cells per period.</p>
 <p><fl>Density</fl>, <fl>StrandWidth</fl>, <fl>Angle</fl>, <fl>FieldStrength</fl> and <fl>PeakHeight</fl> can also vary across the area through parameter maps configured with <class name="FilterEffect" method="SetKey">FilterEffect.SetKey()</class>, for example <code>fx.acSetKey('Angle', 'noise -45 45')</code>.  In <code>STREAMLINES</code> mode each map is sampled once at a strand's seed, before the strand's random variation is applied, so a strand is never cut by a change in the map.  <code>LIC</code> mode samples the maps at each output pixel.  Percentages in a mapped <fl>StrandWidth</fl> refer to the normalised diagonal of the filter region.</p>
 <p>All seeding and integration decisions depend only on <fl>Seed</fl> and cell coordinates, so clipped, partial and full redraws produce identical pixels.  With <fl>MinSeparation</fl> enabled, strands are accepted in a deterministic pass across the full filter region so these redraws use the same set of strands.  Streamline cost grows with the number of strands and their steps, so prefer <code>LIC</code> mode once strand spacing approaches the pixel scale.</p>
@@ -39,7 +40,7 @@
         <param type="INT" name="Height">The height of the region to be drawn.</param>
       </input>
       <description>
-<p>Draw fails with <code>ERR::FieldNotSet</code> if an <code>INPUT_VECTOR</code> or <code>INPUT_ANGLE</code> <fl>FieldMode</fl> has no field, with <code>ERR::InvalidValue</code> if <fl>Content</fl> and <fl>OutputMode</fl> disagree or a periodic built-in field cannot repeat, and with <code>ERR::NoSupport</code> for <code>ID</code> or <code>COVERAGE</code> content in <code>LIC</code> mode.  It fails with <code>ERR::OutOfRange</code> rather than dropping strands if more than 500,000 cells, 100,000 strands or 2,000,000 segments would be processed.</p>
+<p>Draw fails with <code>ERR::FieldNotSet</code> if an <code>INPUT_VECTOR</code> or <code>INPUT_ANGLE</code> <fl>FieldMode</fl> has no field, with <code>ERR::InvalidValue</code> if <fl>Content</fl> and <fl>OutputMode</fl> disagree or a periodic field or seeding lattice cannot repeat, and with <code>ERR::NoSupport</code> for <code>ID</code>, <code>COVERAGE</code> or <code>COLOUR</code> content in <code>LIC</code> mode.  A draw exceeding 500,000 cells, 100,000 strands or 2,000,000 segments across all layers fails with <code>ERR::OutOfRange</code>.</p>
       </description>
     </action>
 
@@ -230,13 +231,34 @@
     </field>
 
     <field>
+      <name>LayerScale</name>
+      <comment>Multiplies strand and cell dimensions between consecutive layers.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>In layer <code>L</code>, counting from zero, <code>LayerScale^L</code> multiplies <fl>CellWidth</fl>, <fl>CellHeight</fl>, <fl>StepLength</fl>, <fl>StrandWidth</fl> and <fl>PeakHeight</fl>.  Mapped widths and heights are scaled after sampling the map.  <fl>Density</fl> remains the number of candidate strands per cell, so halving cell dimensions gives roughly four times as many strands.</p>
+<p>The value must lie in [0.1, 1] and defaults to 0.5.  It applies when <fl>Layers</fl> is greater than 1 in <code>STREAMLINES</code> mode. Each layer must fit a whole number of cells into any period set by <fl>PeriodX</fl> or <fl>PeriodY</fl>.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>Layers</name>
+      <comment>Number of independently seeded streamline layers.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>INT</type>
+      <description>
+<p>The value must lie in [1, 8] and defaults to 1.  Each successive layer uses <fl>LayerScale</fl> to produce a finer set of strands along the same direction field.  New layers preserve the strands in existing layers.  With <code>OVER</code> compositing, finer layers lie above coarser layers and <fl>Stacking</fl> orders the strands within each layer.  <code>LIC</code> ignores this field.</p>
+      </description>
+    </field>
+
+    <field>
       <name>MinSeparation</name>
       <comment>Minimum distance between streamline centre lines.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>UNIT</type>
       <description>
-<p>The value is a finite, non-negative length in primitive units.  A value of <code>100%</code> equals the resolved <fl>StrandWidth</fl> before parameter maps and <fl>WidthJitter</fl> are applied.  The default is zero, which disables separation.  <code>LIC</code> ignores this field.</p>
-<p>With a positive value, each new strand stops in either direction before coming closer than this distance to an earlier strand.  Acceptance follows <fl>Stacking</fl> order and requires processing the full filter region.  Choose a distance at least as large as the rendered strand width to keep the bodies of similarly sized strands apart. <fl>PeriodX</fl> and <fl>PeriodY</fl> still repeat the seed lattice and built-in field, while strand acceptance depends on the full region.</p>
+<p>The value is a finite, non-negative length in primitive units.  A value of <code>100%</code> equals the resolved <fl>StrandWidth</fl> of each layer before parameter maps and <fl>WidthJitter</fl> are applied.  Fixed lengths apply equally in every layer. The default is zero, which disables separation.  <code>LIC</code> ignores this field.</p>
+<p>With a positive value, each new strand stops in either direction before coming closer than this distance to an earlier strand in the same layer.  Acceptance follows <fl>Stacking</fl> order and requires processing the full filter region.  Choose a distance at least as large as the rendered strand width to keep similarly sized strands apart. <fl>PeriodX</fl> and <fl>PeriodY</fl> still repeat the seed lattice and built-in field, while strand acceptance depends on the full region.</p>
       </description>
     </field>
 
@@ -308,7 +330,7 @@
       <access read="R" write="S">Read/Set</access>
       <type>INT</type>
       <description>
-<p>A value greater than 0 repeats the seed lattice and built-in field every <code>PeriodX * CellWidth</code>.  This supports seamless tiling with <class name="TileFX">TileFX</class> when <fl>MinSeparation</fl> is disabled.  The value must lie in [0, 1048576] and defaults to 0, which disables wrapping.  <code>PeriodX * CellWidth</code> must be a whole multiple of <fl>WavelengthX</fl>, and <fl>Lacunarity</fl> must be a whole number if <fl>Octaves</fl> is greater than 1.  Otherwise drawing fails with <code>ERR::InvalidValue</code>.</p>
+<p>A value greater than 0 repeats the seed lattice and built-in field every <code>PeriodX * CellWidth</code>.  This supports seamless tiling with <class name="TileFX">TileFX</class> when <fl>MinSeparation</fl> is disabled.  The value must lie in [0, 1048576] and defaults to 0, which disables wrapping.  For a built-in field, <code>PeriodX * CellWidth</code> must be a whole multiple of <fl>WavelengthX</fl>, and <fl>Lacunarity</fl> must be a whole number if <fl>Octaves</fl> is greater than 1.  In <code>STREAMLINES</code> mode, <code>PeriodX / LayerScale^L</code> must be a whole number in [1, 1048576] for every seeding layer <code>L</code>.  Otherwise drawing fails with <code>ERR::InvalidValue</code>.</p>
       </description>
     </field>
 

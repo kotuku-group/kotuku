@@ -672,8 +672,12 @@ corresponding @FlowFX fields.  Percentages in X lengths refer to the width of th
 lengths to its height.</li>
 <li>`stepLength` and `strandWidth` set @FlowFX.StepLength and @FlowFX.StrandWidth.  Their percentages refer to the
 normalised diagonal of the filter region.</li>
+<li>`layers` sets @FlowFX.Layers, the number of independently seeded streamline layers.  `layerScale` sets
+@FlowFX.LayerScale, the ratio for cell and strand dimensions between successive layers.  The defaults are 1 and
+0.5 respectively.</li>
 <li>`minSeparation` sets @FlowFX.MinSeparation.  A percentage is relative to the resolved nominal `strandWidth`.
-A positive value limits how close streamline centre lines can get and requires the full filter region.</li>
+A positive value limits how close streamline centre lines in the same layer can get and requires the full filter
+region.</li>
 <li>`seed`: a 64-bit integer.  Sets @FlowFX.Seed.</li>
 <li>`octaves`, `steps`, `periodX` and `periodY`: integers that set @FlowFX.Octaves, @FlowFX.Steps, @FlowFX.PeriodX
 and @FlowFX.PeriodY.</li>
