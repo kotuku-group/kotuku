@@ -186,7 +186,7 @@ end
 
 @Test function WithExpression()
    function createTime()
-      return obj.new('time', { })
+      return obj.new('Object', { })
    end
 
    with createTime() do

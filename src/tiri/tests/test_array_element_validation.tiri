@@ -65,7 +65,7 @@ end
 @Test function ReferenceCategoriesAreExact()
    local table_value = { marker='table' }
    local array_value = array<int> { 7 }
-   local object_value = obj.new('time')
+   local object_value = obj.new('Object')
 
    local tables = array<table, 1>
    local arrays = array<array, 1>
@@ -115,7 +115,7 @@ end
 @Test function AnyAcceptsMixedValuesAcrossWriters()
    local table_value = { marker=true }
    local array_value = array<int> { 3 }
-   local object_value = obj.new('time')
+   local object_value = obj.new('Object')
    local values = array<any> { 1, 'two', table_value, array_value, object_value, nil }
 
    values.push(false)

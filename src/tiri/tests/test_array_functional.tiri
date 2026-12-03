@@ -49,7 +49,7 @@ end
 end
 
 @Test function EachWithObjectArray()
-   obj_one = obj.new('time')
+   obj_one = obj.new('Object')
    obj_two = obj.new('file')
    arr = array<obj> { obj_one, obj_two }
    ids = array<int, 2>
@@ -113,7 +113,7 @@ end
 end
 
 @Test function MapObjectArray()
-   obj_one = obj.new('time')
+   obj_one = obj.new('Object')
    obj_two = obj.new('file')
    arr = array<obj> { obj_one, obj_two }
    copied = arr.mapSame(Value => obj: Value)
@@ -145,7 +145,7 @@ end
 end
 
 @Test function FilterObjectArray()
-   obj_one = obj.new('time')
+   obj_one = obj.new('Object')
    obj_two = obj.new('file')
    arr = array<obj> { obj_one, obj_two }
    filtered = arr.filter(Value => Value.id is obj_two.id)

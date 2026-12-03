@@ -53,6 +53,7 @@ objMetaClass *glArchiveClass     = 0;
 objMetaClass *glStorageClass     = 0;
 objMetaClass *glCompressionClass = 0;
 objMetaClass *glCompressedStreamClass = 0;
+objMetaClass *glObjectClass      = 0;
 #ifdef __ANDROID__
 objMetaClass *glAssetClass = 0;
 #endif

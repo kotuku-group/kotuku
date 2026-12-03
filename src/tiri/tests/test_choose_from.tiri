@@ -337,7 +337,7 @@ end
    end
 
    local record_value = struct<ChooseTypePatternRecord> { Value=7 }
-   local clock = obj.new('Time')
+   local clock = obj.new('Object')
 
    assert(classify(nil) is 'nil', 'nil should match <nil>')
    assert(classify(true) is 'bool', 'true should match <bool>')

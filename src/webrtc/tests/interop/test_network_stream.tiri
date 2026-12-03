@@ -6,7 +6,7 @@ include 'network'
    secure = arg('secure', 'false') is 'true'
    reject = arg('reject', 'false') is 'true'
    shutdown = arg('shutdown', 'false') is 'true'
-   signal = obj.new('time', {})
+   signal = obj.new('Object', {})
    proc = processing.new({ timeout = 5.0, signals = array<obj> { signal } })
    connected = false
    disconnected = false

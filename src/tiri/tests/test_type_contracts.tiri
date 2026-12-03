@@ -148,7 +148,7 @@ end
 
    local native_array = array<int> { 1, 2 }
    local native_struct = struct<ContractAlpha> { Value=1 }
-   local object = obj.new('time')
+   local object = obj.new('Object')
    local sequence = {0 to 2}
    local proxy = regex.new('')
    local captured = 1
@@ -447,7 +447,7 @@ end
    local native_array = array<int> { 1, 2 }
    local alpha = struct<ContractAlpha> { Value=3 }
    local bravo = struct<ContractBravo> { Value=5 }
-   local object = obj.new('time')
+   local object = obj.new('Object')
    local sequence = {0 to 3}
    local proxy = regex.new('')
    local callable = setmetatable({}, { __call = function():bool return true end })
@@ -583,7 +583,7 @@ end
    local bravo = struct<ContractBravo> { Value=5 }
    local alpha_values = array<struct<ContractAlpha>> { alpha }
    local bravo_values = array<struct<ContractBravo>> { bravo }
-   local time_object = obj.new('time')
+   local time_object = obj.new('Object')
    function checked_refined(Record:struct<ContractAlpha>, Values:array<struct<ContractAlpha>>, Clock:obj)
       return Record.Value + Values[0].Value, Clock
    end
@@ -1363,7 +1363,7 @@ end
    assert(glContractReducedSuccess is 'success',
       'A rejected success-global store must preserve the previous value')
 
-   local clock = obj.new('time')
+   local clock = obj.new('Object')
    with clock do
       global glContractReducedWith = 'with'
    end
@@ -1633,7 +1633,7 @@ end
    local resource
    function accept(Value:obj!):str return Value.name end
    function later():str return accept(resource) end
-   resource = obj.new('Time', { name='compiler_capture_test' })
+   resource = obj.new('Object', { name='compiler_capture_test' })
    assert(later() is 'compiler_capture_test', 'A closure should read the object assigned after its definition')
    resource = nil
    expect_contract_failure(later, 'required captured object')
@@ -1652,7 +1652,7 @@ end
 @Test function RequiredObjectAssignedByClosure()
    local resource
    function initialise()
-      resource = obj.new('Time', { name='compiler_capture_write_test' })
+      resource = obj.new('Object', { name='compiler_capture_write_test' })
    end
    function accept(Value:obj!):str return Value.name end
    initialise()

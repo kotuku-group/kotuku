@@ -1798,19 +1798,19 @@ end
 
 @Test(priority=69) function CheckedObjectActionUsesCallErrorMessage()
    sentinel = '<body/><page>not an error message</page>'
-   time = obj.new('time')
+   time = obj.new('Object')
 
    try
       check time.acDataFeed(nil, DATA_TEXT, sentinel)
    except e
       assert(e.code is ERR_NoAction, "Expected ERR_NoAction, got " .. tostring(e.code))
       assert(e.message != sentinel, "Object action error message must not be replaced by the string argument")
-      assert(e.message.find("Time.DataFeed() failed:"), "Object action error should identify the action")
+      assert(e.message.find("Object.DataFeed() failed:"), "Object action error should identify the action")
       assert(e.message.find(mSys.GetErrorMsg(e.code)), "Object action error should include the official message")
       return
    end
 
-   assert(false, "Time.DataFeed() should have raised an exception")
+   assert(false, "Object.DataFeed() should have raised an exception")
 end
 
 -----------------------------------------------------------------------------------------------------------------------

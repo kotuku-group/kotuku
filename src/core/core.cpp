@@ -113,6 +113,7 @@ extern ERR add_asset_class(void);
 #endif
 extern ERR add_file_class(void);
 extern ERR add_storage_class(void);
+extern ERR add_object_class(void);
 
 int InitCore(void);
 __export void CloseCore(void);
@@ -559,6 +560,7 @@ ERR OpenCore(OpenInfo *Info, struct CoreBase **JumpTable)
 
    init_metaclass();
 
+   if (add_object_class() != ERR::Okay)  { CloseCore(); return ERR::AddClass; }
    if (add_task_class() != ERR::Okay)    { CloseCore(); return ERR::AddClass; }
    if (add_thread_class() != ERR::Okay)  { CloseCore(); return ERR::AddClass; }
    if (add_module_class() != ERR::Okay)  { CloseCore(); return ERR::AddClass; }

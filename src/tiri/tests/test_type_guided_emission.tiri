@@ -89,7 +89,7 @@ end
    local tables = array<table> { { value=11 } }
    local nested = array<array<int>> { array<int> { 19 } }
    local points = array<struct<EmissionPoint>> { struct<EmissionPoint> { Value=29 } }
-   local clock = obj.new('time')
+   local clock = obj.new('Object')
    local objects = array<obj> { clock }
 
    assert(numbers[1] is 7, 'array<int> indexing should return a number')
@@ -140,10 +140,10 @@ end
 end
 
 @Test function NativeObjectConstructorResultIsInferred()
-   local parent = obj.new('time')
+   local parent = obj.new('Object')
 
    local function make_child()
-      local child = parent.new('time')
+      local child = parent.new('Object')
       return child
    end
 

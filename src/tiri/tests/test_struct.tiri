@@ -431,7 +431,7 @@ end
    assert(holder.Markup is not nil, 'obj<Class> fields should accept a sub-class of the constrained base class')
 
    try
-      holder.Markup = obj.new('time', { })
+      holder.Markup = obj.new('Object', { })
    success
       assert(false, 'obj<Class> fields should still reject unrelated classes')
    end
@@ -735,7 +735,7 @@ end
    local completed = 0
    local succeeded = 0
    local failed = 0
-   local signal = obj.new('time', { })
+   local signal = obj.new('Object', { })
    local proc = processing.new({ timeout=5.0, signals=array<obj> { signal } })
    local scripts = array<obj>
 
@@ -843,7 +843,7 @@ end
    local updated_value = container.value
    assert(updated_value.id is value.id, 'Direct assignment should preserve the assigned native object ID')
 
-   local dead_value = obj.new('time')
+   local dead_value = obj.new('Object')
    dead_value.free()
    try
       container.value = dead_value

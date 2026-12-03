@@ -383,7 +383,7 @@ end
 ]], 'success declaration')
 
    assert_global_contract_before_store([[
-local clock = obj.new('time')
+local clock = obj.new('Object')
 with clock do
    global glGTReducedWith = 'text'
 end

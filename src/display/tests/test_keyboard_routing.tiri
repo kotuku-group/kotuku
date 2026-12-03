@@ -84,7 +84,7 @@ end
 end
 
 @Test function InvalidKeyboardScopeReleasesItsLock()
-   local target = obj.new('Time')
+   local target = obj.new('Object')
    local freed, rejected = false, false
    target.subscribe('Free', function() freed = true end)
    try

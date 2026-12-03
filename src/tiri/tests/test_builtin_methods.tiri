@@ -255,8 +255,8 @@ end
 end
 
 @Test function ObjectNewAndStateMethods()
-   local parent = obj.new('time')
-   local child = parent.new('time')
+   local parent = obj.new('Object')
+   local child = parent.new('Object')
    assert(child.owner.id is parent.id, 'Parent.new should preserve the receiving object as the child owner')
 
    local state = parent.state()
@@ -264,7 +264,7 @@ end
    assert(parent.state().marker is 11, 'state should return the same per-object table')
 
    local dynamic_parent:any = parent
-   local dynamic_child = dynamic_parent.new('time')
+   local dynamic_child = dynamic_parent.new('Object')
    assert(dynamic_child.owner.id is parent.id, 'An any receiver should select canonical Parent.new at runtime')
    assert(dynamic_parent.state().marker is 11, 'An any receiver should select canonical state at runtime')
 end
@@ -304,7 +304,7 @@ function ObjectStateFieldAndMethod()
 end
 
 @Test function ObjectOldStateMethodRemoved()
-   local parent <close> = obj.new('time')
+   local parent <close> = obj.new('Object')
    local dynamic_parent:any = parent
    try
       dynamic_parent._state()
@@ -315,11 +315,11 @@ end
 end
 
 @Test function ObjectNewNamespaceRebindingAndEscapes()
-   local parent = obj.new('time')
+   local parent = obj.new('Object')
    local original = obj.new
    obj.new = function(Class) return nil end
-   assert(obj.new('time') is nil, 'obj.new should retain ordinary namespace rebinding semantics')
-   local child = parent.new('time')
+   assert(obj.new('Object') is nil, 'obj.new should retain ordinary namespace rebinding semantics')
+   local child = parent.new('Object')
    obj.new = original
    assert(child.owner.id is parent.id, 'Parent.new should ignore obj.new namespace rebinding')
    assert(obj.state is nil, 'The hidden Object state callable must not be published on obj')
@@ -331,7 +331,7 @@ end
 end
 
 @Test function ObjectDynamicMissingFieldsRemainErrors()
-   local parent = obj.new('time')
+   local parent = obj.new('Object')
    local function read_missing(Value:any):any
       return Value.does_not_exist
    end

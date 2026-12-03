@@ -71,7 +71,7 @@ glCloseProgram = [[
             assert(Error.message.find('BYTECODE_CHILD_ERROR') != nil)
          end
       })
-      local owner <close>:obj = obj.new('time')
+      local owner <close>:obj = obj.new('Object')
       native_id = owner.id
       alias = obj.find(native_id)
       raise 'BYTECODE_CHILD_ERROR'

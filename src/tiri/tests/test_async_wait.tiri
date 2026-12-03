@@ -42,7 +42,7 @@ end
 -- Wait with no active async tasks returns immediately.
 
 @Test function WaitNoActiveTasks()
-   timer = obj.new('time', { })
+   timer = obj.new('Object', { })
    check async.wait(timer, 1.0)
 end
 

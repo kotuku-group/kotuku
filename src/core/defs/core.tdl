@@ -985,6 +985,8 @@ typedef std::vector<obj_write> WRITE_TABLE;
   klass("Time")
   klass("Module")
 
+  klass("Object", { src="../classes/class_object.cpp" })
+
   methods("MetaClass", "mc", {
     { id=1, name="FindField" },
     { id=2, name="GetMembers" }

@@ -23,7 +23,7 @@ if (KOTUKU_DEFS_AVAILABLE)
    set (CORE_STAMP "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/core_defs.stamp")
 
    set (CORE_OUTPUTS
-      "${DOCS}/modules/core.xml" "${DOCS}/modules/classes/metaclass.xml"
+      "${DOCS}/modules/core.xml" "${DOCS}/modules/classes/metaclass.xml" "${DOCS}/modules/classes/object.xml"
       "${INCLUDE_OUTPUT}/modules/core.h" "${INCLUDE_OUTPUT}/system/errors.h" "${INCLUDE_OUTPUT}/system/registry.h"
       "${CMAKE_CURRENT_SOURCE_DIR}/data_functions.c" "${CMAKE_CURRENT_SOURCE_DIR}/idl.h" "${CMAKE_CURRENT_SOURCE_DIR}/prototypes.h")
 
@@ -57,6 +57,7 @@ if (KOTUKU_DEFS_AVAILABLE)
          "${CMAKE_CURRENT_SOURCE_DIR}/../../tools/idl/common.tdl"
          ${FUNCTIONS}
          "${CMAKE_CURRENT_SOURCE_DIR}/classes/class_metaclass.cpp"
+         "${CMAKE_CURRENT_SOURCE_DIR}/classes/class_object.cpp"
       WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
       COMMENT "Producing definition files for the Core library"
       VERBATIM)
@@ -201,6 +202,7 @@ target_sources (core PRIVATE
    "classes/class_file.cpp"
    "classes/class_metaclass.cpp"
    "classes/class_module.cpp"
+   "classes/class_object.cpp"
    "classes/class_script.cpp"
    "classes/class_storagedevice.cpp"
    "classes/class_task.cpp"
