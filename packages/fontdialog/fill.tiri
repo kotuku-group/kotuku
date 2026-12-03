@@ -1,14 +1,14 @@
 -- Paint panel
 
-   import 'gui', 'gui/panel', 'gui/toggle', './theme', './lib', './controls', './style'
+   import 'gui', 'gui/panel', 'gui/toggle', './lib', './style'
 
    namespace fd_paint { }
 
-PAD   <const> = fdc.PAD
-ROW_H <const> = fdc.ROW_H
+PAD   <const> = fd_lib.PAD
+ROW_H <const> = fd_lib.ROW_H
 
-fd_paint.FILL_HEIGHT = fontdialog_theme.PANEL_HEADER_H + 10 + fdc.COLOUR_H + 4 + ROW_H + 6
-fd_paint.STROKE_HEIGHT = fontdialog_theme.PANEL_HEADER_H + 10 + fdc.COLOUR_H + 4 + (ROW_H * 3) + 6
+fd_paint.FILL_HEIGHT = fd_lib.PANEL_HEADER_H + 10 + fd_lib.COLOUR_H + 4 + ROW_H + 6
+fd_paint.STROKE_HEIGHT = fd_lib.PANEL_HEADER_H + 10 + fd_lib.COLOUR_H + 4 + (ROW_H * 3) + 6
 
 JOIN_ITEMS <const> = array<table> {
    { id = 'miter', label = 'Miter' }, { id = 'round', label = 'Round' }, { id = 'bevel', label = 'Bevel' }
@@ -43,7 +43,7 @@ fd_paint.newFill = function(Picker:table!, Target:obj!, Options:table!):table
 
    self.enabled = gui.toggle({
       target = body, x = PAD + inner - toggle_size,
-      y = 10 + ((fdc.COLOUR_H - toggle_size) * 0.5),
+      y = 10 + ((fd_lib.COLOUR_H - toggle_size) * 0.5),
       value = state.fill != 'none', width = toggle_size, height = toggle_size,
       events = {
          activate = function()
@@ -52,7 +52,7 @@ fd_paint.newFill = function(Picker:table!, Target:obj!, Options:table!):table
       }
    })
 
-   self.colour = fdc.colourButton(Picker, body, {
+   self.colour = fd_lib.colourButton(Picker, body, {
       x      = PAD,
       y      = 10,
       width  = inner - toggle_size - toggle_gap,
@@ -69,8 +69,8 @@ fd_paint.newFill = function(Picker:table!, Target:obj!, Options:table!):table
       end
    })
 
-   self.opacity = fdc.sliderRow(Picker, body, {
-      x = PAD, y = 10 + fdc.COLOUR_H + 4, width = inner, label = 'Opacity', min = 0, max = 100,
+   self.opacity = fd_lib.sliderRow(Picker, body, {
+      x = PAD, y = 10 + fd_lib.COLOUR_H + 4, width = inner, label = 'Opacity', min = 0, max = 100,
       step = 1, value = state.opacity,
       format = function(V):str return f'{math.round(V)}%' end,
       onChange = function(V) Picker.update({ opacity = V }, 'fill') end
@@ -80,7 +80,7 @@ fd_paint.newFill = function(Picker:table!, Target:obj!, Options:table!):table
       outlined = fd_style.hasOutlines(Picker.state.font)
       if outlined != self.outlined then
          self.outlined = outlined
-         fdc.setEnabled(array<table> { self.opacity }, outlined)
+         fd_lib.setEnabled(array<table> { self.opacity }, outlined)
       end
 
       fill_on = Picker.state.fill != 'none'
@@ -118,7 +118,7 @@ fd_paint.newStroke = function(Picker:table!, Target:obj!, Options:table!):table
 
    self.enabled = gui.toggle({
       target = body, x = PAD + inner - toggle_size,
-      y = y + ((fdc.COLOUR_H - toggle_size) * 0.5),
+      y = y + ((fd_lib.COLOUR_H - toggle_size) * 0.5),
       value = state.strokeOn, width = toggle_size, height = toggle_size,
       events = {
          activate = function()
@@ -127,7 +127,7 @@ fd_paint.newStroke = function(Picker:table!, Target:obj!, Options:table!):table
       }
    })
 
-   self.colour = fdc.colourButton(Picker, body, {
+   self.colour = fd_lib.colourButton(Picker, body, {
       x      = PAD,
       y      = y,
       width  = inner - toggle_size - toggle_gap,
@@ -139,9 +139,9 @@ fd_paint.newStroke = function(Picker:table!, Target:obj!, Options:table!):table
       end
    })
 
-   y += fdc.COLOUR_H + 4
+   y += fd_lib.COLOUR_H + 4
 
-   self.opacity = fdc.sliderRow(Picker, body, {
+   self.opacity = fd_lib.sliderRow(Picker, body, {
       x      = PAD,
       y      = y,
       width  = inner,
@@ -160,14 +160,14 @@ fd_paint.newStroke = function(Picker:table!, Target:obj!, Options:table!):table
 
    y += ROW_H
 
-   self.width = fdc.sliderRow(Picker, body, {
+   self.width = fd_lib.sliderRow(Picker, body, {
       x = PAD, y = y, width = inner, label = 'Width', min = 0, max = 0.25, step = 0.005, value = state.strokeWidth,
       format = widthLabel,
       onChange = function(V) Picker.update({ strokeWidth = V, strokeOn = true }, 'stroke') end
    })
    y += ROW_H
 
-   self.join = fdc.segmentedRow(Picker, body, {
+   self.join = fd_lib.segmentedRow(Picker, body, {
       x = PAD, y = y, label = 'Join', items = JOIN_ITEMS, selected = state.strokeJoin,
       onChange = function(ID) Picker.update({ strokeJoin = ID }, 'stroke') end
    })
@@ -179,7 +179,7 @@ fd_paint.newStroke = function(Picker:table!, Target:obj!, Options:table!):table
 
       if outlined != self.outlined then
          self.outlined = outlined
-         fdc.setEnabled(array<table> { self.enabled, self.colour, self.opacity, self.width, self.join },
+         fd_lib.setEnabled(array<table> { self.enabled, self.colour, self.opacity, self.width, self.join },
             outlined)
       end
 

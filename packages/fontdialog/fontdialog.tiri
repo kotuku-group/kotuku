@@ -19,7 +19,7 @@
 
    import 'gui', 'gui/window', 'gui/button', 'gui/scrollbar'
 
-   import './theme', './lib', './catalogue', './controls', './fontlist', './presets', './preview', './sizing'
+   import './lib', './catalogue', './fontlist', './presets', './preview', './sizing'
    import './style', './glyphs', './fill', './effects', './alignment'
 
    include 'display'
@@ -244,7 +244,7 @@ gui.dialog.font = function(Options:table)
       previewBkgd = Options.bkgd, -- Overrides the fill of the preview's background
       finished  = false,
       isTyping  = false,
-      inlineEditor = nil, -- The open fdc.inlineEdit() editor
+      inlineEditor = nil, -- The open fd_lib.inlineEdit() editor
       presets   = array<table>, -- The user's presets as { name, faces, def }
       activePreset = nil, -- Name of the preset most recently applied
       pins      = { },
@@ -263,7 +263,7 @@ gui.dialog.font = function(Options:table)
    defer if not ready then self.finish?(nil) end end
 
    using self do
-      &fonts = fontdialog_catalogue.load()
+      &fonts = fd_db.load()
       assert(#&fonts > 0, 'No fonts are installed.')
 
       function findFont(Name:str):table
@@ -618,9 +618,9 @@ gui.dialog.font = function(Options:table)
          if &themeName then gui.themes[&themeName] = nil end -- The derived theme is specific to this window
       end)
 
-      &themeName = fontdialog_theme.apply(&window.scene, 'fontdialog')
-      &tokens = fontdialog_theme.tokens(&themeName)
-      &defaultFill = fdc.toHex(&theme.page.text.fill ?? '#000000')
+      &themeName = fd_lib.apply(&window.scene, 'fontdialog')
+      &tokens = fd_lib.tokens(&themeName)
+      &defaultFill = fd_lib.toHex(&theme.page.text.fill ?? '#000000')
 
       -- Initial settings: the family named by the properties' face, or the first default preset.  The other keys of
       -- the properties are then applied over it.  The final size is converted to a selectable point size, whatever
@@ -776,8 +776,8 @@ gui.dialog.font = function(Options:table)
          stroke_options = table.clone(stack_options)
          if enabled.fill then
             stroke_options.panel = &fill.panel
-            stroke_options.contentY = &fill.height - fontdialog_theme.PANEL_HEADER_H + 4
-            &fill.height += fd_paint.STROKE_HEIGHT - fontdialog_theme.PANEL_HEADER_H
+            stroke_options.contentY = &fill.height - fd_lib.PANEL_HEADER_H + 4
+            &fill.height += fd_paint.STROKE_HEIGHT - fd_lib.PANEL_HEADER_H
             &fill.panel.setTitle('Paint')
             &fill.panel.viewport.height = &fill.height
          end

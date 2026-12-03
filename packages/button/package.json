@@ -29,8 +29,8 @@
   "files": [
     {
       "path": "button.tiri",
-      "size": 15056,
-      "sha256": "22eab0bfd02695ceec8a46671e1a9e87b3e5358cdccae2cc6e41d1d9e800a403",
+      "size": 15234,
+      "sha256": "1fb65e604126f1beacfaa160d3c6e7385a106b63d0e978df302bddca037bff5a",
       "mediaType": "application/vnd.kotuku.tiri"
     }
   ]

@@ -1021,6 +1021,7 @@ colourpicker_parts.toggleButton = function(Options:table):table
       label  = Options.label,
       theme  = Options.theme,
       tip    = Options.tip,
+      plain  = true,
       events = {
          activate = function()
             Options.onToggle(not state.pressed)

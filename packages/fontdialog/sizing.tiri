@@ -1,19 +1,19 @@
 -- Sizing panel: font size in points, line height, tracking, word spacing and kerning.  Tracking and word spacing are
 -- disabled for bitmap families, which are drawn a line at a time.
 
-   import 'gui', 'gui/panel', './theme', './lib', './controls', './style'
+   import 'gui', 'gui/panel', './lib', './style'
 
    namespace fontdialog_sizing { }
 
-PAD   <const> = fdc.PAD
-ROW_H <const> = fdc.ROW_H
+PAD   <const> = fd_lib.PAD
+ROW_H <const> = fd_lib.ROW_H
 
 MIN_SIZE <const> = 6
 MAX_SIZE <const> = 144
 PT_PER_PX <const> = 0.75
 PT_STEP   <const> = 0.5 -- Size increment, in points
 
-fontdialog_sizing.HEIGHT = fontdialog_theme.PANEL_HEADER_H + 8 + (ROW_H * 5) + 8
+fontdialog_sizing.HEIGHT = fd_lib.PANEL_HEADER_H + 8 + (ROW_H * 5) + 8
 
 KERNING_ITEMS <const> = array<table> {
    { id = 'metrics', label = 'Metrics', tip = 'Kerning from the font\'s kern table' },
@@ -103,7 +103,7 @@ fontdialog_sizing.new = function(Picker:table!, Target:obj!, Options:table!):tab
    y = 8
 
    function row(Options:table!):table
-      result = fdc.sliderRow(Picker, body, table.merge({ x = PAD, y = y, width = inner }, Options))
+      result = fd_lib.sliderRow(Picker, body, table.merge({ x = PAD, y = y, width = inner }, Options))
       y += ROW_H
       return result
    end
@@ -123,7 +123,7 @@ fontdialog_sizing.new = function(Picker:table!, Target:obj!, Options:table!):tab
       label = 'Size', min = MIN_SIZE, max = MAX_SIZE, step = PT_STEP / PT_PER_PX, value = state.size,
       format = function(V):str return fontdialog_sizing.formatSize(self.strikes ? self.strikes[V] : V) end,
       parse = function(Text:str):num -- A typed size is in points, as shown, unless it has another unit
-         points = fdc.parseNumber(Text)
+         points = fd_lib.parseNumber(Text)
          if points is nil then return nil end
          pixels = (Text.endsWith('px')) ? points : (points / PT_PER_PX)
          return sliderValue(pixels)
@@ -157,7 +157,7 @@ fontdialog_sizing.new = function(Picker:table!, Target:obj!, Options:table!):tab
       onChange = function(V) Picker.update({ wordSpace = V }, 'sizing') end
    })
 
-   self.kerning = fdc.segmentedRow(Picker, body, {
+   self.kerning = fd_lib.segmentedRow(Picker, body, {
       x = PAD, y = y, label = 'Kerning', items = KERNING_ITEMS, selected = state.kerning,
       onChange = function(ID) Picker.update({ kerning = ID }, 'sizing') end
    })
@@ -173,7 +173,7 @@ fontdialog_sizing.new = function(Picker:table!, Target:obj!, Options:table!):tab
       outlined = fd_style.hasOutlines(s.font)
       if outlined != self.outlined then
          self.outlined = outlined
-         fdc.setEnabled(array<table> { self.tracking, self.wordSpace }, outlined)
+         fd_lib.setEnabled(array<table> { self.tracking, self.wordSpace }, outlined)
       end
 
       if (Source is 'font') or (Source is 'init') or (Source is 'reset') or (Source is 'preset') then
@@ -199,7 +199,7 @@ fontdialog_sizing.new = function(Picker:table!, Target:obj!, Options:table!):tab
 
          if locked != self.sizeLocked then
             self.sizeLocked = locked
-            fdc.setEnabled(array<table> { self.size }, not locked)
+            fd_lib.setEnabled(array<table> { self.size }, not locked)
          end
       end
 

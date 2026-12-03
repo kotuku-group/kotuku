@@ -47,8 +47,8 @@
     },
     {
       "path": "codeview.tiri",
-      "size": 6802,
-      "sha256": "919d530d32ff17baf912dd8b6b7457a340b795976311ead7474f7850e9010cf3",
+      "size": 6816,
+      "sha256": "02a2f3874b8335bab8f78957779456bc5ef259e466f071262dcf63fae1bd2600",
       "mediaType": "application/vnd.kotuku.tiri"
     },
     {
@@ -107,8 +107,8 @@
     },
     {
       "path": "parts.tiri",
-      "size": 43850,
-      "sha256": "ccc77ddf8ac2c38b895dac331bb388c3691167265e0e9dced8281847278bf0d9",
+      "size": 43871,
+      "sha256": "cb7fd9319f0c69fc52fc1a1a98b78648ddaca78dc648808a1636b9a1fe913d04",
       "mediaType": "application/vnd.kotuku.tiri"
     },
     {

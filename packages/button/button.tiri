@@ -53,7 +53,12 @@ gui.button = function(Options)
             end
          end
 
-         result.path ?= gui.paths.rectangle
+         if Options.plain then
+            -- The `plain` option forces minimal decoration when true.
+            result.path = gui.paths.rectangle
+         else
+            result.path ?= gui.paths.rectangle
+         end
 
          HEIGHT    = Options.height ?? FONT_HEIGHT * 1.8
          L_GAP     = HEIGHT * .7

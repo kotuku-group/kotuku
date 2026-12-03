@@ -3,7 +3,7 @@
 -- preset, so that clicking the same row again restores them.  Double-clicking a preset edits its name in place.
 
    import 'gui', 'gui/panel', 'gui/button', 'gui/listview'
-   import './theme', './lib', './controls', './style'
+   import './lib', './style'
    include 'vector'
 
    namespace fd_presets { }
@@ -30,11 +30,11 @@ fd_presets.new = function(Picker:table!, Target:obj!, Options:table!):table
 
    self.panel = gui.panel({
       target = Target, x = Options.x, y = Options.y, width = Options.width,
-      height = fontdialog_theme.PANEL_HEADER_H + LIST_H,
+      height = fd_lib.PANEL_HEADER_H + LIST_H,
       title = 'Presets', padding = fd_lib.PANEL_PADDING
    })
 
-   self.height = fontdialog_theme.PANEL_HEADER_H + LIST_H + fd_lib.listInset(self.panel)
+   self.height = fd_lib.PANEL_HEADER_H + LIST_H + fd_lib.listInset(self.panel)
    self.panel.viewport.height = self.height
 
    body = self.panel.body
@@ -119,7 +119,7 @@ fd_presets.new = function(Picker:table!, Target:obj!, Options:table!):table
 
       dims = self.view.itemDimensions(item)
       list = self.view
-      self.editor = fdc.inlineEdit(Picker, body, {
+      self.editor = fd_lib.inlineEdit(Picker, body, {
          x = list.viewport.x + list.frame.x + list.page.x + dims.x,
          y = list.viewport.y + list.frame.y + list.page.y + dims.y,
          width = dims.width, height = dims.height, text = Name, size = FONT_SIZE, charLimit = NAME_LIMIT,

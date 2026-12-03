@@ -1,14 +1,14 @@
 -- Alignment & layout panel: paragraph alignment, letter case and paragraph spacing.  Justify is disabled for bitmap
 -- families, which are drawn a line at a time.
 
-   import 'gui', 'gui/panel', './theme', './lib', './controls', './style'
+   import 'gui', 'gui/panel', './lib', './style'
 
    namespace fontdialog_alignment { }
 
-PAD   <const> = fdc.PAD
-ROW_H <const> = fdc.ROW_H
+PAD   <const> = fd_lib.PAD
+ROW_H <const> = fd_lib.ROW_H
 
-fontdialog_alignment.HEIGHT = fontdialog_theme.PANEL_HEADER_H + 8 + (ROW_H * 3) + 8
+fontdialog_alignment.HEIGHT = fd_lib.PANEL_HEADER_H + 8 + (ROW_H * 3) + 8
 fontdialog_alignment.MAX_SPACING = 2 -- Greatest paragraph spacing, as a multiple of the font size
 
 ALIGN_ITEMS <const> = array<table> {
@@ -48,19 +48,19 @@ fontdialog_alignment.new = function(Picker:table!, Target:obj!, Options:table!):
    body = self.panel.body
    y = 8
 
-   self.align = fdc.segmentedRow(Picker, body, {
+   self.align = fd_lib.segmentedRow(Picker, body, {
       x = PAD, y = y, label = 'Align', items = ALIGN_ITEMS, selected = state.align,
       onChange = function(ID) Picker.update({ align = ID }, 'alignment') end
    })
    y += ROW_H
 
-   self.letterCase = fdc.segmentedRow(Picker, body, {
+   self.letterCase = fd_lib.segmentedRow(Picker, body, {
       x = PAD, y = y, label = 'Case', items = CASE_ITEMS, selected = state.letterCase,
       onChange = function(ID) Picker.update({ letterCase = ID }, 'alignment') end
    })
    y += ROW_H
 
-   self.paraSpace = fdc.sliderRow(Picker, body, {
+   self.paraSpace = fd_lib.sliderRow(Picker, body, {
       x = PAD, y = y, width = inner, label = 'Para space', min = 0, max = fontdialog_alignment.MAX_SPACING, step = 0.1, value = state.paraSpace,
       format = function(V):str return string.format('%.1f em', V) end,
       onChange = function(V) Picker.update({ paraSpace = V }, 'alignment') end
@@ -74,7 +74,7 @@ fontdialog_alignment.new = function(Picker:table!, Target:obj!, Options:table!):
       outlined = fd_style.hasOutlines(s.font)
       if outlined != self.outlined then
          self.outlined = outlined
-         fdc.setEnabled(array<table> { self.align.buttons.justify }, outlined)
+         fd_lib.setEnabled(array<table> { self.align.buttons.justify }, outlined)
          self.align.select(align)
       end
 

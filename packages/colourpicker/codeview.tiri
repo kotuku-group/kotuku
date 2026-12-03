@@ -93,7 +93,7 @@ colourpicker_code.new = function(Target:obj!, Options:table!):table
    x = PAD_X
    for i, label in Options.tabs do
       button = gui.button({
-         target = bar, x = x, y = TABS_Y, height = TAB_HEIGHT, label = label, theme = tab_theme,
+         target = bar, x = x, y = TABS_Y, height = TAB_HEIGHT, label = label, theme = tab_theme, plain = true,
          events = {
             activate = function()
                if self.tab is i then return end

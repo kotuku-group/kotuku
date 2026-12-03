@@ -6,7 +6,7 @@
 -- are shown in the footer.
 
    import 'gui', 'gui/layout', 'gui/panel', 'gui/button'
-   import './theme', './lib', './controls', './style', './sizing'
+   import './lib', './style', './sizing'
 
    include 'vector', 'display'
 
@@ -235,7 +235,7 @@ fd_preview.new = function(Picker:table!, Target:obj!, Options:table!):table
    edge        = panel_theme.bkgd.strokeWidth ?? 0
    inset       = math.ceil(edge)
    divider_h   = math.max(1, math.floor(edge))
-   footer_h    = fontdialog_theme.PANEL_HEADER_H - 1 -- The footer matches the header, excluding its divider
+   footer_h    = fd_lib.PANEL_HEADER_H - 1 -- The footer matches the header, excluding its divider
 
    self.panel = gui.panel({
       target = Target, x = Options.x, y = Options.y, width = Options.width, height = Options.height,
@@ -275,7 +275,7 @@ fd_preview.new = function(Picker:table!, Target:obj!, Options:table!):table
    seg_y = divider_h + math.floor((footer_h - FOOTER_SEG_H) * 0.5)
    footer_pad = panel_theme.headerPad ?? 9
 
-   self.viewSeg = fdc.segmented(Picker, self.footer, {
+   self.viewSeg = fd_lib.segmented(Picker, self.footer, {
       x = footer_pad, y = seg_y, height = FOOTER_SEG_H, size = FOOTER_SEG_SIZE, items = array<table> {
          { id = 'para', label = 'Paragraph' }, { id = 'water', label = 'Waterfall' }
       },
@@ -294,8 +294,8 @@ fd_preview.new = function(Picker:table!, Target:obj!, Options:table!):table
       width = FOOTER_SEG_H, height = FOOTER_SEG_H, icon = 'tools/palette', tip = 'Preview background colour',
       events = {
          activate = function()
-            chosen = fdc.pickColour(self, self.footer,
-               fdc.toHex(body_fill), 'Select preview background')
+            chosen = fd_lib.pickColour(self.footer,
+               fd_lib.toHex(body_fill), 'Select preview background')
             if chosen then self.setBackground(chosen) end
          end
       }
@@ -304,7 +304,7 @@ fd_preview.new = function(Picker:table!, Target:obj!, Options:table!):table
    -- The mode buttons are held in a viewport anchored to the right of the footer.
 
    mode_box = self.footer.new('VectorViewport', { xOffset = footer_pad, y = seg_y, width = 1, height = FOOTER_SEG_H })
-   self.modeSeg = fdc.segmented(Picker, mode_box, {
+   self.modeSeg = fd_lib.segmented(Picker, mode_box, {
       height = FOOTER_SEG_H, size = FOOTER_SEG_SIZE, multi = true, items = array<table> {
          { id = 'compare', label = 'Compare', icon = 'layout/column_two', tip = 'Compare with frozen settings (C)' },
          { id = 'edit', label = 'Edit text', icon = 'tools/edit', tip = 'Edit the sample text in the preview' }

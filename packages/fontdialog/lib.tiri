@@ -1,16 +1,256 @@
--- Vector building blocks for the font picker: text, key hints, combobox carets, slider thumb rings and panel padding.
--- Builders that take a target viewport and an Options table expect the picker `tokens` (see fontdialog_theme.tokens()).
+-- Shared building blocks for the font picker: the theme and its design tokens, text, key hints, combobox carets, slider
+-- thumb rings, panel padding, control builders (slider rows, segmented groups, check rows, colour buttons, labels),
+-- colour selection and settings persistence.  Builders that take a target viewport and an Options table expect the
+-- picker `tokens` (see fd_lib.tokens()).
 
-   import 'gui', 'json'
+   import 'gui', 'gui/button', 'gui/slider', 'gui/toggle', 'gui/colourpicker/colour', 'json'
+
+   include 'vector'
 
    namespace fd_lib { }
 
 fd_lib.FACE_UI   = gui.fonts.default.face
 fd_lib.FACE_MONO = gui.fonts.filesys.face
 fd_lib.FILE = 'user:config/fontdialog.json'
+fd_lib.ROW_H     = 28 -- Height of a slider or segmented row
+fd_lib.PAD       = 12 -- Inset of panel content from the panel edges
+fd_lib.SEG_H     = 22 -- Height of a segmented button
+fd_lib.COLOUR_H  = 30 -- Height of a colour button
+fd_lib.PANEL_PADDING = { left = 0, right = 0, top = 0, bottom = 0 }
 
 KEY_PAD <const> = 4
 FORMAT_VERSION <const> = 1
+
+ROW_H        <const> = fd_lib.ROW_H
+SEG_H        <const> = fd_lib.SEG_H
+SLIDER_THUMB <const> = 24 -- Thumb box: the 18 px bar plus its rings
+SLIDER_TRACK <const> = 4
+LABEL_SIZE   <const> = 12
+VALUE_SIZE   <const> = 11
+SEG_SIZE     <const> = 11
+SEG_GAP      <const> = 2
+
+----------------------------------------------------------------------------------------------------------------------
+-- Theme: the colour picker's design tokens, adapted to the window theme, and the picker's widget theme overrides.
+
+TOKENS <const> = {
+   light = {
+      panel  = 'oklch(1.000 0.000 89.876)', -- &theme.panel.bkgd.fill
+      sunk   = 'oklch(0.971 0.003 67.783)',
+      border = 'oklch(0.851 0.006 84.568)',
+      fg0    = 'oklch(0.119 0.011 80.573)', -- Primary text: values, font names, input and button text
+      fg1    = 'oklch(0.230 0.011 84.593)', -- Secondary text: labels and prose
+      fg2    = 'oklch(0.300 0.008 80.707)', -- Panel titles, headings and footer key caps
+      fg3    = 'oklch(0.490 0.006 84.573)', -- Muted text: panel meta, sub-labels, units and separators; small glyphs
+      accentSoft = 'oklch(0.949 0.025 249.951)'
+   },
+   dark = {
+      panel  = 'oklch(0.250 0.009 75.203)',
+      sunk   = 'oklch(0.189 0.008 67.334)',
+      border = 'oklch(0.320 0.010 73.540)',
+      fg0    = 'oklch(0.959 0.005 78.298)',
+      fg1    = 'oklch(0.821 0.006 84.569)',
+      fg2    = 'oklch(0.771 0.011 81.792)',
+      fg3    = 'oklch(0.717 0.009 73.717)',
+      accentSoft = 'oklch(0.301 0.061 258.288)'
+   }
+}
+
+-- Picker-only values that other widgets ignore.  They are the same for both schemes.
+
+EXTRAS <const> = {
+   ok = 'oklch(0.65 0.14 155)', -- Stars of Kotuku's own fonts in the font list
+   swatchBorder = 'oklch(0 0 0 / 0.12)'
+}
+
+-- The panels keep the design's pixel sizes rather than the density-scaled gui defaults.  The header height is pinned
+-- in the panel theme, so the picker's layout constants can include it before any panel exists.
+
+PANEL_HEADER <const> = 31 -- Panel header, excluding the divider
+
+fd_lib.PANEL_HEADER_H = PANEL_HEADER + 1 -- Panel header including its divider
+
+THUMB_WIDTH  <const> = 3  -- Channel slider thumb bar
+THUMB_HEIGHT <const> = 12
+
+TEXT_CONTRAST <const> = 4.5   -- WCAG 2 AA minimum for normal text; no picker text reaches the large-text size
+MID_LUMINANCE <const> = 0.179 -- Background luminance at which black and white text have equal contrast
+
+ACCENT_SOFT_MIX <const> = { light = 0.12, dark = 0.2 } -- Proportion of the palette's prime colour in accentSoft
+
+-- The neutral tokens take their hue from the palette's bkgd colour.  Their chroma is scaled by the bkgd chroma relative
+-- to TINT_REFERENCE (the typical chroma of the design's neutrals), up to TINT_MAX_SCALE so that strongly coloured
+-- backgrounds give a tint rather than a colour.  An achromatic bkgd produces pure greys.
+
+TINT_REFERENCE <const> = 0.005
+TINT_MAX_SCALE <const> = 3
+
+NEUTRAL_KEYS <const> = array<str> {
+   'panel', 'sunk', 'border', 'fg0', 'fg1', 'fg2', 'fg3'
+}
+
+----------------------------------------------------------------------------------------------------------------------
+-- WCAG 2 contrast ratio between two gui RGB tables.
+
+function contrast(A:table, B:table):num
+   la = A.luminance()
+   lb = B.luminance()
+   return (math.max(la, lb) + 0.05) / (math.min(la, lb) + 0.05)
+end
+
+-- Return Colour with its OKLCH lightness moved away from Bkgd until the pair reaches TEXT_CONTRAST, keeping the hue
+-- and chroma.  A colour that already passes is returned unchanged.
+
+function ensureContrast(Colour:str, Bkgd:table):str
+   rgb = gui.strToRGB(Colour)
+   if contrast(rgb, Bkgd) >= TEXT_CONTRAST then return Colour end
+
+   lch    = rgb.toOKLCH()
+   step   = (Bkgd.luminance() > MID_LUMINANCE) ? -0.005 : 0.005
+   l      = lch.okl
+   result = Colour
+   while (contrast(rgb, Bkgd) < TEXT_CONTRAST) and (l > 0) and (l < 1) do
+      l = math.clamp(l + step, 0, 1)
+      result = string.format('oklch(%.3f %.3f %.3f)', l, lch.okc, lch.okh)
+      rgb = gui.strToRGB(result)
+   end
+   return result
+end
+
+-- The text tokens meet TEXT_CONTRAST on the picker's own panel and sunk backgrounds.  The mode bar, centre column
+-- labels and footer are drawn on the window background, which comes from the user's gui palette, so their text
+-- colours are derived from the tokens against that background.  Only the fg values differ in the returned tokens.
+
+function windowTokens(Tokens:table, Theme:table):table
+   result = table.clone(Tokens)
+   fill   = Theme.window?.bkgd?.fill
+   if fill is nil then return result end
+
+   try
+      bkgd = gui.strToRGB(fill)
+      for key in values(array<str> { 'fg0', 'fg1', 'fg2', 'fg3' }) do
+         result[key] = ensureContrast(Tokens[key], bkgd)
+      end
+   except ex
+      msg(f'Window background "{fill}" is not a plain colour; window text is unadjusted.')
+   end
+   return result
+end
+
+-- Return the hue and chroma scale for tinting the neutral tokens to the palette's bkgd colour, or nil if the palette
+-- has no usable bkgd.
+
+function paletteTint(Palette:table):<num, num>
+   if not Palette?.bkgd then return nil end
+
+   try
+      lch = gui.strToRGB(Palette.bkgd).toOKLCH()
+      return lch.okh, math.min(lch.okc / TINT_REFERENCE, TINT_MAX_SCALE)
+   except ex
+      msg(f'Palette bkgd colour "{Palette.bkgd}" is not a plain colour; the neutral tokens are untinted.')
+   end
+
+   return nil
+end
+
+-- Rewrite the Keys of Tokens in place, giving each colour the Hue and its chroma multiplied by Scale.  Lightness and
+-- alpha are retained.
+
+function tint(Tokens:table, Keys:array<str>, Hue:num, Scale:num):nil
+   for key in values(Keys) do
+      if not Tokens[key] then raise f'Missing key "{key}"' end
+      lch = gui.strToRGB(Tokens[key]).toOKLCH()
+      lch.okh = Hue
+      lch.okc *= Scale
+      Tokens[key] = tostring(lch)
+   end
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Write the values of Source into Target in place.  Nested tables are merged so that shared references in the
+-- target, such as the menubar.menu alias, keep pointing at the modified table.
+
+function overlay(Target:table, Source:table):nil
+   for k, v in Source do
+      if (v is <table>) and (Target[k] is <table>) then
+         overlay(Target[k], v)
+      else
+         Target[k] = v
+      end
+   end
+end
+
+-- The design tokens for a base theme's scheme, with the neutral tokens tinted to the hue of the palette's bkgd and the
+-- accent colours taken from the base theme's palette: prime for the accent and altText for text drawn on it.  The
+-- palette's values are used as given.  accentSoft is prime blended into the panel colour.
+
+function themeTokens(Scheme:str, Palette:table):table
+   t = table.clone(TOKENS[Scheme])
+   hue, scale = paletteTint(Palette)
+   if hue != nil then tint(t, NEUTRAL_KEYS, hue, scale) end
+   if not Palette?.prime then return t end
+
+   soft = gui.strToRGB(t.panel).interpolate(gui.strToRGB(Palette.prime), ACCENT_SOFT_MIX[Scheme])
+   t.accentSoft = tostring(soft.toOKLCH())
+   return t
+end
+
+-- Derive the picker theme from a gui theme.  The picker's design applies to the base theme's scheme, and the base
+-- theme's palette supplies the accent colours.
+
+function buildTheme(Base:table):table
+   scheme = (Base.scheme is 'dark') ? 'dark' : 'light'
+   t = themeTokens(scheme, Base.palette)
+   theme = table.clone(Base) -- Keeps the scheme, palette and init fields and the menubar.menu alias
+
+   overlay(theme, {
+      panel = {
+         headerHeight = PANEL_HEADER
+      }
+   })
+
+   theme.fontdialog = table.merge(t, EXTRAS)
+   theme.fontdialog.onWindow = windowTokens(theme.fontdialog, theme)
+   return theme
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+fd_lib.apply = function(Scene:obj!, Prefix:str):str
+   base_name = gui.getThemeName(Scene)
+   name = f'{Prefix ?? "fontdialog"}-{base_name}'
+   gui.themes[name] = buildTheme(gui.themes[base_name])
+   gui.setTheme(Scene, name)
+   return name
+end
+
+fd_lib.tokens = function(Name:str!):table
+   return gui.themes[Name].fontdialog
+end
+
+fd_lib.channelSlider = function(Name:str!, ThumbSize:num!, Fill:str):table
+   t = gui.themes[Name].fontdialog
+   return {
+      thumbPath = gui.paths.plain,
+      trackPath = gui.paths.rectangle,
+      bkgd = { -- Slider track
+         fill = Fill ?? t.border,
+         stroke = t.border,
+         strokeWidth = 1,
+         opacity = 1
+      },
+      thumbFill = { -- Inner thumb
+         x = (ThumbSize - THUMB_WIDTH) * 0.5, y = (ThumbSize - THUMB_HEIGHT) * 0.5,
+         width = THUMB_WIDTH, height = THUMB_HEIGHT,
+         fill = &theme.scheme is 'light' ? 'black' : 'white',
+         stroke = 'none', strokeWidth = 0,
+         opacity = 1
+      },
+      -- Disable stroking on the inner thumb because we use a custom outer rectangle elsewhere
+      foreHighlight = { stroke = 'none' },
+      foreFocus     = { stroke = 'none' }
+   }
+end
 
 ----------------------------------------------------------------------------------------------------------------------
 
@@ -40,8 +280,6 @@ fd_lib.text = text
 ----------------------------------------------------------------------------------------------------------------------
 -- The picker's panels are gui.panel() widgets whose bodies meet the panel edges; their content applies its own
 -- insets.  The panel copies the padding table, so it can be shared.
-
-fd_lib.PANEL_PADDING = { left = 0, right = 0, top = 0, bottom = 0 }
 
 @Doc(text=[[
 @desc Space to leave below an opaque list that ends a panel, so that it doesn't cover the panel's rounded corners.
@@ -120,7 +358,7 @@ end
 @Doc(text=[[
 @desc Add the design's rings to a channel slider's thumb: a 2 px ring in the panel colour inside a 1 px outer ring.
 The rings are placed behind the thumb bar, so the slider's thumbSize must be at least the bar height plus 6.
-@input Slider created with fontdialog_theme.channelSlider()
+@input Slider created with fd_lib.channelSlider()
 @input tokens
 @result The outer ring, whose stroke can be changed to show focus, and the inner ring
 ]])
@@ -140,6 +378,660 @@ end
 
 fd_lib.monoText = function():table
    return { text = { face = fd_lib.FACE_MONO, size = 14 } }
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Shared control builders for the font picker panels: labelled slider rows, segmented button groups, check rows,
+-- colour buttons and small labels.  They are styled with the colour picker's design tokens (see the Theme section) so
+-- that the two dialogs look the same.  Every builder takes the picker table, whose `tokens`, `theme` and `themeName`
+-- fields describe the window theme, and an Options table.
+
+@Doc(text=[[
+@desc Draw a row label at the left of a row that starts at Y and is Height pixels tall.
+]])
+fd_lib.label = function(Picker:table!, Target:obj!, X:num!, Y:num!, Height:num!, Text:str!):obj
+   return fd_lib.text(Target, {
+      x = X, y = fd_lib.baseline(Y, Height, LABEL_SIZE), size = LABEL_SIZE, fill = Picker.tokens.fg1,
+      string = Text
+   })
+end
+
+@Doc(text=[[
+@desc Draw a small heading inside a panel body, e.g. `OpenType features`.
+]])
+fd_lib.subhead = function(Picker:table!, Target:obj!, X:num!, Y:num!, Text:str!):obj
+   return fd_lib.text(Target, {
+      x = X, y = Y + 11, size = 11, fill = Picker.tokens.fg3, string = Text
+   })
+end
+
+@Doc(text=[[
+@desc Draw a horizontal divider across a panel body at Y.
+]])
+fd_lib.divider = function(Picker:table!, Target:obj!, X:num!, Y:num!, Width:num!):obj
+   return Target.new('VectorRectangle', { x = X, y = Y, width = Width, height = 1, fill = Picker.tokens.border })
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Doc(text=[[
+@desc Open a single line text editor over part of a panel, e.g. to edit a preset name or a slider value in place.
+The editor takes the focus with its text selected, so typing replaces it.  Enter commits, Escape cancels and a focus
+loss commits.  The edit ends on the next message cycle, so that other handlers of the same key press (such as the
+dialog's Escape key) still see the edit in progress; the editor is then freed and `done(Text)` is called with the
+edited text, or nil if the edit was cancelled.  Only one editor is open at a time: it is `Picker.inlineEditor` while
+it is open, and the dialog's Enter, Escape and single-key shortcuts are suspended.
+
+The editor is created in Target, so it is freed with Target.  It should not be created in a viewport whose own
+keyboard handling would act on the keys typed into it, such as a list.
+@input Picker table
+@input Target viewport
+@input Options: x, y, width, height, text, face, size, charLimit, done(Text)
+@result The editor: a table with `clip` (its viewport), `text` (the VectorText) and `finish(Text)`, which ends the edit
+as a commit of Text, or a cancellation if Text is nil.  Nil if another edit is in progress.
+]])
+fd_lib.inlineEdit = function(Picker:table!, Target:obj!, Options:table!):table
+   if Picker.inlineEditor then return nil end
+
+   EDIT_PAD <const> = 4 -- Inset of the text from the editor's left edge
+   t    = Picker.tokens
+   size = Options.size ?? 11
+
+   ed = { done = false }
+   ed.clip = Target.new('VectorViewport', {
+      x = Options.x, y = Options.y, width = Options.width, height = Options.height, overflow = VOF_HIDDEN,
+      cursor = 'text'
+   })
+   ed.clip.new('VectorRectangle', {
+      x = 0.5, y = 0.5, xOffset = 0.5, yOffset = 0.5,
+      fill = t.sunk, stroke = Picker.theme.palette.prime, strokeWidth = 1
+   })
+
+   -- Right-aligned text isn't placed correctly while it is edited, so the text is left-aligned.
+
+   ed.text = ed.clip.new('VectorText', {
+      x = EDIT_PAD, y = fd_lib.baseline(0, Options.height, size),
+      face = Options.face ?? fd_lib.FACE_UI, fontSize = size, fill = t.fg0, string = Options.text ?? '',
+      lineLimit = 1, charLimit = Options.charLimit, textFlags = VTXF_EDITABLE
+   })
+
+   ed.finish = function(Text:str)
+      if ed.done then return end
+      ed.done = true
+      processing.delayedCall(function()
+         if Picker.inlineEditor is ed then Picker.inlineEditor = nil end
+         if Picker.finished then return end
+         Picker.typing(false)
+         if ed.clip.exists() then
+            ed.clip.free()
+            Target.acDraw()
+         end
+         Options.done(Text)
+      end)
+   end
+
+   ed.clip.mtSubscribeKeyboard(function(Clip:obj!, Qualifiers:num!, Value:num!, Unicode)
+      if not (Qualifiers has KQ_PRESSED) then return end
+      if (Value is KEY_ENTER) or (Value is KEY_NP_ENTER) then
+         ed.finish(ed.text.string ?? '')
+      elseif Value is KEY_ESCAPE then
+         ed.finish(nil)
+      end
+   end)
+
+   ed.clip.mtSubscribeFeedback(FM_LOST_FOCUS, function(Clip:obj!, Event:num!)
+      ed.finish(ed.text.string ?? '')
+   end)
+
+   -- Rebuilding a panel frees its editor without a focus-loss notification.  Cancel without reading the freed text.
+
+   ed.clip.subscribe('free', function()
+      ed.finish(nil)
+   end)
+
+   Picker.inlineEditor = ed
+   Picker.typing(true)
+   ed.text.mtSelectArea(0, 0, -1, -1)
+   ed.clip.acFocus()
+   Target.acDraw()
+   return ed
+end
+
+-- Read the first number in a slider's value text, ignoring any unit, e.g. `12.5` in `12.5 pt` or `-5` in `-5%`.
+
+NUMBER_RX <const> = r'[\-+]?(\d+\.?\d*|\.\d+)'
+
+function parseNumber(Text:str!):num
+   start, stop = NUMBER_RX.findFirst(Text)
+   if start is nil then return nil end
+   return tonumber(Text.sub(start, stop))
+end
+
+fd_lib.parseNumber = parseNumber
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Doc(text=[[
+@desc Create a slider row: a label, a slider in the colour picker's channel style and a right-aligned value.
+@input Picker table
+@input Target viewport
+@input Options: x, y, width, label, min, max, step, value, format(Value):str, parse(Text):num, onChange(Value),
+labelWidth, valueWidth
+@result Table with `slider`, `valueText`, `set(Value)` (silent), `setRange(Min, Max)` and `editValue()`
+
+Double-clicking the value edits it in place.  The typed text is converted to a slider value by `parse()`, which
+returns nil for text that is not a value; the default reads the first number in the text and ignores any unit, which
+suits values that are formatted as a number in the slider's own units.  The value is clamped and snapped to the
+slider's range and step, and reported through onChange() as if the slider had been moved.  editValue() starts the
+edit as a double-click does.
+]])
+fd_lib.sliderRow = function(Picker:table!, Target:obj!, Options:table!):table
+   t       = Picker.tokens
+   x       = Options.x ?? 0
+   y       = Options.y ?? 0
+   width   = Options.width
+   label_w = Options.labelWidth ?? 76
+   value_w = Options.valueWidth ?? 46
+
+   row = { format = Options.format ?? (V => tostring(V)), syncing = false, pending = nil }
+
+   -- A drag delivers more positions than the preview can draw, so a change is made on the next message cycle and uses
+   -- the latest position.  Any input that follows the drag, such as a click on Select, is processed after this.
+
+   function queueChange(Value:num)
+      scheduled = row.pending != nil
+      row.pending = Value
+      if scheduled then return end
+      processing.delayedCall(function()
+         value = row.pending
+         row.pending = nil
+         if value != nil then Options.onChange?(value) end
+      end)
+   end
+
+   row.label = fd_lib.label(Picker, Target, x, y, ROW_H, Options.label)
+
+   row.valueText = fd_lib.text(Target, {
+      x = x + width, y = fd_lib.baseline(y, ROW_H, VALUE_SIZE), size = VALUE_SIZE,
+      face = fd_lib.FACE_MONO, fill = t.fg2, align = 'right'
+   })
+
+   -- The slider theme and thumb rings read the window theme from the context.
+
+   using Picker do
+      row.slider = gui.slider({
+         target    = Target,
+         style     = 'track',
+         x         = x + label_w,
+         y         = y + ((ROW_H - SLIDER_THUMB) * 0.5),
+         width     = width - label_w - value_w - 6,
+         thickness = SLIDER_TRACK,
+         thumbSize = SLIDER_THUMB,
+         min       = Options.min,
+         max       = Options.max,
+         step      = Options.step ?? 0,
+         value     = math.clamp(Options.value ?? Options.min, Options.min, Options.max),
+         theme     = fd_lib.channelSlider(Picker.themeName, SLIDER_THUMB, nil),
+         events    = {
+            activate = function(Value)
+               row.valueText.string = row.format(Value)
+               if not row.syncing then queueChange(Value) end
+            end
+         }
+      })
+      row.ring = fd_lib.thumbRings(row.slider, t)
+   end
+
+   -- The outer thumb ring shows the keyboard focus
+
+   row.slider.viewport.mtSubscribeFeedback(FM_HAS_FOCUS | FM_CHILD_HAS_FOCUS | FM_LOST_FOCUS,
+      function(Viewport:obj!, Event:num!)
+         if Picker.finished then return end -- Focus is dropped while the window is torn down
+
+         if Event is FM_LOST_FOCUS then
+            row.ring.stroke = (Picker.theme.scheme is 'light') ? 'black' : 'white'
+         else
+            row.ring.stroke = Picker.theme.slider.foreFocus.stroke
+         end
+
+         Viewport.acDraw()
+      end)
+
+   row.valueText.string = row.format(row.slider.value)
+
+   -- Double-clicking the value edits it.  The edit starts after the click has been handled, so that the click does
+   -- not take the focus back from the editor.  The editor covers at least the value column and extends a little to the
+   -- right of the row, so that the text keeps its position.
+
+   parse = Options.parse ?? parseNumber
+   value_right = x + width
+   value_y = y + ((ROW_H - SEG_H) * 0.5)
+
+   row.valueHit = Target.new('VectorViewport', {
+      x = value_right - value_w, y = y, width = value_w, height = ROW_H, cursor = 'text'
+   })
+   row.valueHit.new('VectorRectangle', { width = '100%', height = '100%', fill = 'rgba(0,0,0,0)' })
+
+   function editValue()
+      if Picker.finished or row.slider.disabled or not row.slider.viewport.exists() then return end
+      text_w = math.ceil(row.valueText.textWidth)
+      edit_w = math.max(value_w, text_w) + 8
+      ed = fd_lib.inlineEdit(Picker, Target, {
+         x = value_right + 4 - edit_w, y = value_y, width = edit_w, height = SEG_H,
+         text = row.valueText.string, face = fd_lib.FACE_MONO, size = VALUE_SIZE, charLimit = 16,
+         done = function(Text:str)
+            if row.valueText.exists() then row.valueText.visibility = VIS_VISIBLE end
+            Text ?! return
+            if not row.slider.viewport.exists() then return end
+            value = parse(Text.trim())
+            if value is nil then return end -- NB: ?! would also reject zero
+            row.slider.setValue(math.clamp(value, row.slider.min, row.slider.max))
+            row.valueText.string = row.format(row.slider.value) -- Unchanged values still restore the format
+         end
+      })
+      if ed then row.valueText.visibility = VIS_HIDDEN end
+   end
+   row.editValue = editValue
+
+   row.valueHit.mtSubscribeInput(JTYPE_BUTTON, function(Viewport:obj!, Msg:any!)
+      repeat
+         if (Msg.type is JET_LMB) and (Msg.value is 0) and (Msg.flags has JTYPE_DBL_CLICK) then
+            processing.delayedCall(editValue)
+         end
+         Msg = Msg.next
+      until not Msg
+   end)
+
+   row.set = function(Value:num)
+      row.pending = nil -- A value set by the picker supersedes a queued drag position
+      row.syncing = true
+      row.slider.setValue(math.clamp(Value, row.slider.min, row.slider.max), true)
+      row.syncing = false
+      row.valueText.string = row.format(row.slider.value)
+   end
+
+   row.setRange = function(Min:num!, Max:num!)
+      row.syncing = true
+      row.slider.setRange(Min, Max)
+      row.syncing = false
+      row.valueText.string = row.format(row.slider.value)
+   end
+
+   return row
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Doc(text=[[
+@desc Create a segmented group of buttons that abut, as used for Paragraph / Waterfall.  A
+pressed button takes the primary button style.  In the default radio mode exactly one button is pressed; with
+`multi`, each button toggles independently.
+@input Picker table
+@input Target viewport
+@input Options: x, y, height, items (array of { id, label, icon, tip, width }), selected (an ID, or for `multi` a
+table of ID = true), multi, wrap (a width at which the buttons wrap to a new line),
+onChange(ID, Pressed)
+@result Table with `viewport` (the group's viewport, which can be a panel header item), `width`, `height`, `buttons`
+(ID = button), `pressed` (ID = true), `set(ID, Pressed)` and `select(ID)` (radio mode)
+]])
+fd_lib.segmented = function(Picker:table!, Target:obj!, Options:table!):table
+   height  = Options.height ?? SEG_H
+   primary = Picker.theme.button.primary
+   group   = Target.new('VectorViewport', { x = Options.x ?? 0, y = Options.y ?? 0, width = 1, height = height })
+
+   pressed_theme = {
+      bkgd = { fill = primary.bkgd.fill, stroke = primary.bkgd.stroke },
+      text = { fill = primary.text.fill }
+   }
+
+   seg = { viewport = group, buttons = { }, pressed = { }, order = array<str>, width = 0, height = height }
+
+   seg.set = function(ID:str!, Pressed:bool)
+      btn = seg.buttons[ID]
+      btn ?! return
+      Pressed = Pressed ?? false
+      if (seg.pressed[ID] ?? false) is Pressed then return end
+      seg.pressed[ID] = Pressed ? true : nil
+      btn.setTheme(Pressed ? pressed_theme : nil)
+   end
+
+   seg.select = function(ID:str)
+      for id in values(seg.order) do seg.set(id, id is ID) end
+   end
+
+   x = 0
+   y = 0
+   for _, item in Options.items do
+      btn = gui.button({
+         target = group, x = x, y = y, height = height, width = item.width,
+         label = item.label, icon = item.icon, tip = item.tip,
+         plain = true,
+         events = {
+            activate = function()
+               if Options.multi then
+                  pressed = not seg.pressed[item.id]
+                  seg.set(item.id, pressed)
+                  Options.onChange?(item.id, pressed)
+               elseif not seg.pressed[item.id] then
+                  seg.select(item.id)
+                  Options.onChange?(item.id, true)
+               end
+            end
+         }
+      })
+      seg.buttons[item.id] = btn
+      seg.order.push(item.id)
+
+      bw = btn.viewport.width
+      if Options.wrap and (x > 0) and (x + bw > Options.wrap) then
+         x = 0
+         y += height + SEG_GAP
+         btn.viewport.{ x = x, y = y }
+      end
+      x += bw + SEG_GAP
+      seg.width = math.max(seg.width, x - SEG_GAP)
+   end
+
+   seg.height = y + height
+   group.{ width = seg.width, height = seg.height }
+
+   if Options.multi then
+      for id, on in Options.selected ?? { } do seg.set(id, on) end
+   elseif Options.selected then
+      seg.select(Options.selected)
+   end
+
+   return seg
+end
+
+@Doc(text=[[
+@desc Create a labelled segmented row: a row label followed by a segmented group.
+@result The segmented table, with `label` set to the label's VectorText.
+]])
+fd_lib.segmentedRow = function(Picker:table!, Target:obj!, Options:table!):table
+   x = Options.x ?? 0
+   y = Options.y ?? 0
+   label = fd_lib.label(Picker, Target, x, y, ROW_H, Options.label)
+   seg = fd_lib.segmented(Picker, Target, table.merge(Options, {
+      x = x + (Options.labelWidth ?? 76), y = y + ((ROW_H - SEG_H) * 0.5)
+   }))
+   seg.label = label
+   return seg
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Doc(text=[[
+@desc Create a check row: a toggle with a label, and optional muted note text after the label.
+@input Options: x, y, label, note, value, onToggle(Value)
+@result The toggle table, with `noteText` if a note was given.
+]])
+fd_lib.checkRow = function(Picker:table!, Target:obj!, Options:table!):table
+   box = gui.toggle({
+      target = Target, x = Options.x ?? 0, y = Options.y ?? 0, label = Options.label, value = Options.value ?? false,
+      height = 16, theme = { window = { text = { size = LABEL_SIZE, fill = Picker.tokens.fg1 } } },
+      events = {
+         activate = function()
+            Options.onToggle?(&value)
+         end
+      }
+   })
+
+   if Options.note then
+      vp = box.viewport
+      box.noteText = fd_lib.text(Target, {
+         x = vp.x + vp.width + 6, y = fd_lib.baseline(vp.y, vp.height, 11), size = 11,
+         fill = Picker.tokens.fg3, string = Options.note
+      })
+   end
+   return box
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Doc(text=[[
+@desc Enable or disable controls made by this file, or widgets with enable() and disable() methods.
+@input Controls: array of controls
+@input Enabled
+]])
+fd_lib.setEnabled = function(Controls:array<table>!, Enabled:bool)
+   function apply(Widget:table!)
+      if Enabled then Widget.enable() else Widget.disable() end
+   end
+
+   for control in values(Controls) do
+      if control.buttons then
+         for btn in values(control.buttons) do apply(btn) end
+      else
+         apply(control.slider ?? control.button ?? control)
+      end
+   end
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+function hexColour(Colour:table!):str
+   return string.format('#%02X%02X%02X', math.round(Colour.r * 255), math.round(Colour.g * 255),
+      math.round(Colour.b * 255))
+end
+
+@Doc(text=[[
+@desc Convert a CSS colour string to `#RRGGBB`.  A value that can't be parsed, such as a gradient reference, is returned
+unchanged.
+]])
+fd_lib.toHex = function(Colour:str!):str
+   if Colour is 'none' then return Colour end
+   try
+      return hexColour(gui.strToRGB(Colour))
+   except ex
+      return Colour
+   end
+end
+
+-- OKLCH values are kept in OKLCH, so that colours outside sRGB are not clipped by a conversion to hex.
+
+function isOklch(Colour:str!):bool
+   return Colour.startsWith('oklch(')
+end
+
+-- Only colour values have an alpha channel; a painter such as a gradient reference does not.
+
+function isColourValue(Colour:str!):bool
+   return Colour.startsWith('#') or Colour.startsWith('rgb') or isOklch(Colour)
+end
+
+@Doc(text=[[
+@desc Multiply the alpha channel of a colour by Percent, returning `#RRGGBBAA`, or an `oklch()` string with an alpha
+component if the colour is OKLCH.  An opaque setting returns the colour unchanged, as does a value that is not a
+colour, such as a gradient reference.
+]])
+fd_lib.withAlpha = function(Colour:str!, Percent:num!):str
+   if (Percent >= 100) or (not isColourValue(Colour)) then return Colour end
+   if isOklch(Colour) then
+      ok = colourmath.parseColour(Colour)
+      if ok then return colourmath.toOklchString(ok.l, ok.c, ok.h, ok.alpha * Percent / 100) end
+   end
+   rgb = gui.strToRGB(Colour)
+   return hexColour(rgb) .. string.format('%02X', math.round(rgb.a * Percent * 2.55))
+end
+
+@Doc(text=[[
+@desc Separate a colour into its opaque value and its alpha as a whole percentage.  The inverse of `withAlpha()`.
+]])
+fd_lib.splitAlpha = function(Colour:str!):<str, num>
+   if not isColourValue(Colour) then return Colour, 100 end
+   if isOklch(Colour) then
+      ok = colourmath.parseColour(Colour)
+      if (not ok) or (ok.alpha >= 1) then return Colour, 100 end
+      return colourmath.toOklchString(ok.l, ok.c, ok.h), math.round(ok.alpha * 100)
+   end
+   rgb = gui.strToRGB(Colour)
+   if rgb.a >= 1 then return Colour, 100 end
+   return hexColour(rgb), math.round(rgb.a * 100)
+end
+
+@Doc(text=[[
+@desc Format a colour for display as an `oklch()` string, which can describe every colour that the picker can choose.
+A value that can't be parsed, such as a gradient reference, is returned unchanged.
+]])
+fd_lib.displayColour = function(Colour:str!):str
+   ok = colourmath.parseColour(Colour)
+   if not ok then return Colour end
+   return colourmath.toOklchString(ok.l, ok.c, ok.h, ok.alpha)
+end
+
+@Doc(text=[[
+@desc Create a colour button: a swatch, the hex value and a `Colour Picker` note.  Clicking it opens the colour picker
+dialog with the current colour, and a chosen colour replaces it.
+@input Options: x, y, width, colour (CSS string), dialogTitle, preserveAlpha, onChange(Hex), preview().  preview
+returns the vector whose fill follows the colour while it is chosen, and the opacity percentage to apply to it.
+@result Table with `button`, `colour` and `set(Colour)`
+]])
+fd_lib.colourButton = function(Picker:table!, Target:obj!, Options:table!):table
+   t      = Picker.tokens
+   height = fd_lib.COLOUR_H
+   cb     = { colour = Options.colour }
+
+   -- The button is drawn as a sunk field, as the colour picker draws its value boxes.
+
+   cb.button = gui.button({
+      target = Target, x = Options.x ?? 0, y = Options.y ?? 0, width = Options.width, height = height,
+      plain = true,
+      theme = {
+         bkgd = { fill = t.sunk, stroke = t.border },
+         highlight = { fill = t.accentSoft }
+      },
+      events = {
+         activate = function()
+            preview, opacity = Options.preview?()
+            chosen = fd_lib.pickColour(Target, cb.colour,
+               Options.dialogTitle ?? 'Select font colour', Options.preserveAlpha, preview, opacity)
+            if chosen then
+               cb.set(chosen)
+               Options.onChange?(cb.colour)
+            end
+         end
+      }
+   })
+
+   vp = cb.button.viewport
+   sw = height - 10
+   cb.swatch = vp.new('VectorRectangle', {
+      x = 5.5, y = 5.5, width = sw - 1, height = sw - 1,
+      stroke = t.swatchBorder, strokeWidth = 1
+   })
+
+   cb.hex = fd_lib.text(vp, {
+      x = sw + 14, y = fd_lib.baseline(0, height, 12), size = 12, face = fd_lib.FACE_MONO,
+      fill = t.fg0
+   })
+
+   cb.label = fd_lib.text(vp, {
+      x = vp.width - 10, y = fd_lib.baseline(0, height, 11), size = 11, fill = t.fg3, align = 'right',
+      string = Options.label ?? 'Colour Picker  ›'
+   })
+
+   -- oklch() strings are long, so the value is reduced in size if it would otherwise meet the label.
+
+   cb.set = function(Colour:str!)
+      cb.colour = Colour
+      cb.swatch.fill = Colour
+      cb.hex.string = fd_lib.displayColour(Colour)
+      limit = cb.label.x - cb.label.textWidth - 8 - cb.hex.x
+      size = 12
+      cb.hex.fontSize = f'{size}px'
+      while (cb.hex.textWidth > limit) and (size > 9) do
+         size -= 1
+         cb.hex.fontSize = f'{size}px'
+      end
+      vp.acDraw()
+   end
+
+   cb.set(Options.colour)
+   return cb
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Colour selection.
+
+-- Format a feedback colour as a CSS string.  Alpha is included only if it is less than 1.
+
+function formatColour(Colour:table!, Alpha:num):str
+   ok = Colour.oklch
+   if ok then return colourmath.toOklchString(ok.l, ok.c, ok.h, Alpha) end -- Lossless, including colours outside sRGB
+   return colourmath.toHex(Colour.r, Colour.g, Colour.b, Alpha)
+end
+
+@Doc(text=[[
+@desc Open the colour picker dialog with Colour and wait for it to close.
+@input Target: an object of the font dialog; the picker is closed if it is freed first
+@input Colour: the initial colour, as a CSS string
+@input Title: the dialog's title
+@input PreserveAlpha: include the chosen opacity in the returned colour
+@input Preview: optional vector, such as the preview's VectorText, whose fill follows the colour while it is being
+chosen.  Its original fill is restored if the dialog is cancelled.
+@input PreviewOpacity: optional opacity percentage applied to the Preview fill
+@result The chosen colour as an `oklch()` string (with an alpha component only if PreserveAlpha is set and the colour is
+translucent), or nil if cancelled.
+]])
+fd_lib.pickColour = function(Target:obj!, Colour:str!, Title:str!, PreserveAlpha:bool, Preview:obj,
+   PreviewOpacity:num):str
+
+   -- The colour picker is a large package, so it is imported on first use rather than with the font dialog.
+
+   if not gui.dialog.colour then exec([[ import 'gui/colourpicker' ]]) end
+
+   proc = processing.new({ signals = array<obj> { obj.find('self'), Target }, mode = 'any' })
+
+   -- The preview is found by its UID on each use, because the font dialog can replace it while the picker is open,
+   -- and a write to a freed object reference is not safe.
+
+   local preview_id = Preview?.id
+   local original_fill = Preview?.fill
+
+   function setPreviewFill(Fill:str)
+      if preview_id is nil then return end
+      sample = obj.find(preview_id)
+      if sample then
+         sample.fill = Fill
+         sample.acDraw()
+      end
+   end
+
+   local result
+   picker = gui.dialog.colour({
+      colour   = Colour,
+      title    = Title,
+      modal    = false,
+      feedback = function(Colour:table, Status:str!)
+         if Status is 'active' then
+            opacity = (PreviewOpacity != nil) ? PreviewOpacity : 100
+            alpha = (PreserveAlpha ? Colour.a : 1) * opacity / 100
+            setPreviewFill(formatColour(Colour, (alpha < 1) ? alpha : nil))
+            return
+         end
+
+         if Status is 'cancelled' then setPreviewFill(original_fill) end
+         result = Colour
+         proc.signal()
+      end
+   })
+
+   -- The processing loop also wakes when the parent is freed.  Close its colour picker on that path and if the
+   -- wait is interrupted, without signalling a caller that is no longer waiting.
+
+   defer
+      if not picker.finished then
+         picker.feedback = nil
+         picker.cancel()
+         setPreviewFill(original_fill)
+      end
+   end
+
+   proc.sleep()
+
+   if not result?? then return nil end
+   return formatColour(result, PreserveAlpha ? result.a : nil)
 end
 
 ----------------------------------------------------------------------------------------------------------------------

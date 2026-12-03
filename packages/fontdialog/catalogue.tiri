@@ -9,7 +9,7 @@
 
    module font as mFont
 
-   namespace fontdialog_catalogue { }
+   namespace fd_db { }
 
 -- Labels for the classifications recorded in the font database.  A family that the database could not classify has
 -- no class.
@@ -95,7 +95,7 @@ An alias that is not hidden is listed under its own name with the metadata of th
 named by its `alias` field.  If the alias declares a width and the family has a width axis, the axis defaults to that
 width, which is also recorded as `defaultWidth`.  An alias whose family is not installed is left out.
 ]])
-fontdialog_catalogue.load = function():array<table>
+fd_db.load = function():array<table>
    fonts = array<table>
    list = resolve(gui.fontList)
    for name, font in list do
@@ -136,7 +136,7 @@ EXTENSION <const> = r'\.([A-Za-z0-9]+)$'
 @desc Describe the file format of a family's regular face, e.g. `TrueType · Variable`, and return its path.  Returns
 `Unknown` and nil if the font database cannot resolve the family.
 ]])
-fontdialog_catalogue.format = function(Font:table!):<str, str>
+fd_db.format = function(Font:table!):<str, str>
    err, path = mFont.SelectFont(Font.name, 'Regular')
    if err != ERR_Okay then return 'Unknown', nil end
 
