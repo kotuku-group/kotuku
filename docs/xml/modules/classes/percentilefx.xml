@@ -1,0 +1,173 @@
+<?xml version="1.0"?>
+<?xml-stylesheet type="text/xsl" href="class.xsl"?>
+
+<book>
+  <info>
+    <name>PercentileFX</name>
+    <type>class</type>
+    <module>Filter</module>
+    <comment>Selects the minimum, median or another percentile from a pixel neighbourhood.</comment>
+    <version>1</version>
+    <id>a792c29b</id>
+    <idstring>PERCENTILEFX</idstring>
+    <category>Graphics</category>
+    <copyright>Paul Manias © 2010-2026</copyright>
+    <description>
+<p>PercentileFX replaces each pixel of <class name="FilterEffect" field="Input">FilterEffect.Input</class> with a ranked value from the surrounding neighbourhood.  A <fl>Percentile</fl> of 0 selects the minimum, 50 the median and 100 the maximum.  The neighbourhood is defined by <fl>RadiusX</fl>, <fl>RadiusY</fl> and <fl>KernelShape</fl>, and defaults to the 3 × 3 block of device pixels around each pixel.</p>
+<p>Typical uses include:</p>
+<list type="bullet">
+<li>Removing isolated specks and impulse noise with a median, while keeping step edges sharp where a blur would soften
+them.</li>
+<li>Flattening fine texture into a painterly finish.</li>
+<li>Eroding (low percentiles) or dilating (high percentiles) shapes without the false colours that per-component
+morphology can introduce at colour boundaries.</li>
+<li>Smoothing a floating-point height field, such as the output of an effect with an <code>OutputMode</code> of <code>HEIGHT</code>, before
+it is shaded by <class name="LightingFX">LightingFX</class>.</li>
+</list>
+<p>The output has the same format as the input.  Colour images are ordered according to <fl>RankMode</fl>.  The default of <code>LUMINANCE</code> selects a whole neighbouring pixel, so colours are never mixed and no new colours are introduced. <code>COMPONENTS</code> ranks each channel independently, which matches <class name="MorphologyFX">MorphologyFX</class> at percentiles of 0 and 100.  <fl>AlphaMode</fl> decides whether the output keeps the alpha of the centre pixel or takes a ranked alpha.</p>
+<p>Floating-point scalar inputs are ranked at full precision.  Non-finite samples are excluded from the ranking, and a pixel whose neighbourhood holds no valid samples is invalid in the output.  Floating-point vector inputs are not supported.</p>
+<p>Samples beyond the input's region are addressed by <fl>EdgeMode</fl>.  The neighbourhood stays aligned to the device pixel grid when the client is rotated or skewed, and samples beyond a rotated input's boundary are addressed by <fl>EdgeMode</fl> against that boundary.</p>
+<p><fl>Percentile</fl> accepts a parameter map configured with <class name="FilterEffect" method="SetKey">FilterEffect.SetKey()</class> or an <code>xvg:param</code> child element.  A mapped percentile can vary continuously from erosion through the median to dilation across the image in a single pass.</p>
+<p>Ranking colour images by luminance or alpha, and ranking floating-point inputs, costs time in proportion to the number of samples in the neighbourhood.  These modes fail with <code>ERR::OutOfRange</code> if the product of the output area and the neighbourhood size exceeds 256 Mi samples.  <code>COMPONENTS</code> with a rectangular kernel uses column histograms when scratch storage is available.  For other shapes or when that storage is unavailable, the sliding histogram cost grows with the vertical radius and fails with <code>ERR::OutOfRange</code> above 256 Mi tap reads across all ranked channels.</p>
+<p>SVG documents can use the effect with the <code>xvg:fePercentile</code> element.  Refer to the <class name="SVG">SVG</class> class for its attributes.</p></description>
+    <source>
+      <file path="classes/">filter_percentile.cpp</file>
+    </source>
+  </info>
+
+  <actions>
+    <action>
+      <name>Draw</name>
+      <comment>Render the ranked neighbourhood of the input to the effect's result.</comment>
+      <prototype>ERR acDraw(*Object, DOUBLE X, DOUBLE Y, DOUBLE Width, DOUBLE Height)</prototype>
+      <tiriPrototype>err = Object.acDraw(X:num, Y:num, Width:num, Height:num)</tiriPrototype>
+      <input>
+        <param type="INT" name="X">The X position of the region to be drawn.</param>
+        <param type="INT" name="Y">The Y position of the region to be drawn.</param>
+        <param type="INT" name="Width">The width of the region to be drawn.</param>
+        <param type="INT" name="Height">The height of the region to be drawn.</param>
+      </input>
+    </action>
+
+  </actions>
+
+  <fields>
+    <field>
+      <name>AlphaMode</name>
+      <comment>Selects the alpha value written to a colour output.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="PAM">PAM</type>
+      <description>
+<p>The default is <code>PRESERVE</code>, which keeps the alpha of the centre pixel and replaces only its colour.  This retains the outline of the input while smoothing or reshaping what lies within it.  If the centre pixel lies beyond the input's region, its alpha is addressed through <fl>EdgeMode</fl>.</p>
+<p><code>RANKED</code> writes the alpha of the selected pixel when <fl>RankMode</fl> is <code>LUMINANCE</code> or <code>ALPHA</code>, or ranks alpha independently of the colour channels when <fl>RankMode</fl> is <code>COMPONENTS</code>.  Use <code>RANKED</code> to erode or dilate the outline of a shape.  This field is ignored for floating-point inputs.</p>
+<types lookup="PAM"/>
+      </description>
+    </field>
+
+    <field>
+      <name>EdgeMode</name>
+      <comment>Controls samples that lie beyond the input's region.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="FEM">FEM</type>
+      <description>
+<p>The region is the primitive subregion of <class name="FilterEffect" field="Input">FilterEffect.Input</class>, or the filter region for a standard source.  The default is <code>CLAMP</code>, which extends the edge of the input.  <code>TRANSPARENT</code> includes samples of transparent black, or 0 for floating-point inputs, in the ranking, so that low percentiles erode the input from its boundary.  <code>REPEAT</code> and <code>MIRROR</code> tile the input, which requires the input's whole region to be processed.</p>
+<types lookup="FEM"/>
+      </description>
+    </field>
+
+    <field>
+      <name>KernelShape</name>
+      <comment>Selects the shape of the ranked neighbourhood.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="MKS">MKS</type>
+      <description>
+<p>The default is <code>RECTANGLE</code>, which ranks every sample within <fl>RadiusX</fl> and <fl>RadiusY</fl> of the pixel.  <code>ELLIPSE</code> ranks the samples within the ellipse defined by the two radii, giving rounded results that change little under rotation. <code>CROSS</code> ranks only the centre row and column, which keeps the corners of shapes when removing noise with a median.</p>
+<types lookup="MKS"/>
+      </description>
+    </field>
+
+    <field>
+      <name>Percentile</name>
+      <comment>Selects the rank of the output value within its neighbourhood.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>The value is in the range 0 to 100 and defaults to 50.  0 selects the smallest sample, 50 the median and 100 the largest.  For a neighbourhood of <code>N</code> samples, the sample at zero-based index <code>floor(Percentile / 100 * (N - 1) + 0.5)</code> in ascending order is selected.  Samples of equal value are ordered by their position in the neighbourhood, row by row from the top left, so that an area of uniform value selects the centre pixel at a percentile of 50.</p>
+<p>Non-finite values are rejected with <code>ERR::InvalidValue</code>, and values outside the range with <code>ERR::OutOfRange</code>.  This field accepts a parameter map, whose values are clamped to the range 0 to 100.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>RadiusX</name>
+      <comment>Sets the horizontal radius of the ranked neighbourhood.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>UNIT</type>
+      <description>
+<p>The neighbourhood extends this distance either side of each pixel.  The value is expressed in <class name="VectorFilter" field="PrimitiveUnits">VectorFilter.PrimitiveUnits</class>, and in bounding box units it is a fraction of the client's bounding box width, or of its normalised diagonal if <class name="VectorFilter" field="AspectRatio">VectorFilter.AspectRatio</class> is <code>NONE</code>.  A percentage refers to the width of the filter region. The radius is converted to device pixels and rounded to the nearest whole pixel.</p>
+<p>By default the radius is undefined and reads as NaN, in which case it is one device pixel.  Write NaN to restore the default.  A radius of zero disables ranking on this axis, and if both radii are zero the input is copied unchanged. Negative values are rejected with <code>ERR::OutOfRange</code>.  Drawing fails with <code>ERR::OutOfRange</code> if either radius exceeds 127 device pixels.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>RadiusY</name>
+      <comment>Sets the vertical radius of the ranked neighbourhood.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>UNIT</type>
+      <description>
+<p>The value is expressed in <class name="VectorFilter" field="PrimitiveUnits">VectorFilter.PrimitiveUnits</class>, and in bounding box units it is a fraction of the client's bounding box height, or of its normalised diagonal if <class name="VectorFilter" field="AspectRatio">VectorFilter.AspectRatio</class> is <code>NONE</code>.  A percentage refers to the height of the filter region.  Refer to <fl>RadiusX</fl> for further details.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>RankMode</name>
+      <comment>Selects how the pixels of a colour input are ordered.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="PRM">PRM</type>
+      <description>
+<p>The default is <code>LUMINANCE</code>, which orders whole pixels by their linear luminance multiplied by their alpha and outputs the colour of the selected pixel intact.  Transparent and faint pixels therefore rank below opaque ones.  <code>ALPHA</code> orders whole pixels by alpha alone.</p>
+<p><code>COMPONENTS</code> ranks the red, green and blue channels independently, and alpha too if <fl>AlphaMode</fl> is <code>RANKED</code>.  The result can combine channels from different pixels.  A rectangular kernel is fastest for large neighbourhoods. This field is ignored for floating-point inputs.</p>
+<types lookup="PRM"/>
+      </description>
+    </field>
+
+    <field>
+      <name>XMLDef</name>
+      <comment>Describes the primitive using the <class name="FilterEffect" field="XMLDef">FilterEffect.XMLDef</class> format.</comment>
+      <access read="G">Get</access>
+      <type>STRING</type>
+      <description>
+<p>The element is <code>xvg:fePercentile</code>, with unprefixed attributes named after the fields.  Fields at their default values are omitted.  The radii are written as <code>radius</code> when both are defined, or as <code>radiusX</code> or <code>radiusY</code> when only one is. Use <class name="VectorFilter" field="EffectXML">VectorFilter.EffectXML</class> to include the <code>in</code> reference and any <code>xvg:param</code> children.</p>
+      </description>
+      <tags>caller-owns-result</tags>
+    </field>
+
+  </fields>
+  <types>
+    <constants lookup="FEM" comment="Filter input edge addressing modes.">
+      <const name="CLAMP">Extend the nearest edge sample.</const>
+      <const name="MIRROR">Reflect alternating copies of the input, repeating the edge sample at each join.</const>
+      <const name="REPEAT">Wrap samples to the opposite edge.</const>
+      <const name="TRANSPARENT">Sample transparent black outside the input.</const>
+    </constants>
+
+    <constants lookup="MKS" comment="Kernel shapes for MorphologyFX and PercentileFX.">
+      <const name="CROSS">Use only the centre row and centre column.</const>
+      <const name="ELLIPSE">Use the samples within the ellipse defined by the two radii.</const>
+      <const name="RECTANGLE">Use the entire rectangular neighbourhood.</const>
+    </constants>
+
+    <constants lookup="PAM" comment="PercentileFX alpha modes for colour input.">
+      <const name="PRESERVE">Retain the centre pixel alpha.</const>
+      <const name="RANKED">Use the selected pixel alpha or rank alpha independently in COMPONENTS mode.</const>
+    </constants>
+
+    <constants lookup="PRM" comment="PercentileFX ranking modes for colour input.">
+      <const name="ALPHA">Rank whole pixels by alpha.</const>
+      <const name="COMPONENTS">Rank colour channels independently.</const>
+      <const name="LUMINANCE">Rank whole pixels by premultiplied linear luminance.</const>
+    </constants>
+
+  </types>
+  <structs>
+  </structs>
+</book>

@@ -4481,6 +4481,113 @@ ERR svgState::parse_fe_edge(objVectorFilter *Filter, XTag &Tag) noexcept
 }
 
 //********************************************************************************************************************
+// <xvg:fePercentile> replaces each pixel with a percentile of its neighbourhood with PercentileFX.  Class attributes
+// are unprefixed.  Invalid values are reported and leave the field's default in place.  'radius' sets both radii;
+// 'radiusX' and 'radiusY' override their respective axes.
+
+ERR svgState::parse_fe_percentile(objVectorFilter *Filter, XTag &Tag) noexcept
+{
+   kt::Log log(__FUNCTION__);
+   objPercentileFX *fx;
+
+   if (NewObject(CLASSID::PERCENTILEFX, &fx) != ERR::Okay) return ERR::NewObject;
+   if (auto error = SetOwner(fx, Filter); error != ERR::Okay) {
+      FreeResource(fx);
+      return error;
+   }
+
+   auto read_radius = [&](std::string_view Value, Unit &Length) {
+      Value = kt::font_traits::trim(Value);
+      if (not valid_effect_length(Value)) return false;
+      const Unit length = SVGUnit(Value);
+      if ((not std::isfinite(length.Value)) or (length.Value < 0)) return false;
+      Length = length;
+      return true;
+   };
+
+   Unit radius_x_override, radius_y_override;
+   std::string result_name;
+   for (int a = 1; a < std::ssize(Tag.Attribs); a++) {
+      auto &val = Tag.Attribs[a].Value;
+      if (val.empty()) continue;
+
+      const auto text = kt::font_traits::trim(std::string_view(val));
+      bool valid = true;
+      switch (strhash(Tag.Attribs[a].Name)) {
+         case SVF_in: parse_input_source(Self, fx, val); break;
+
+         case SVF_radius: {
+            std::string_view x, y;
+            Unit radius_x, radius_y;
+            valid = read_value_pair(val, x, y) and read_radius(x, radius_x) and read_radius(y, radius_y) and
+               (fx->setRadiusX(radius_x) IS ERR::Okay) and (fx->setRadiusY(radius_y) IS ERR::Okay);
+            break;
+         }
+
+         case strhash("radiusX"): valid = read_radius(val, radius_x_override); break;
+         case strhash("radiusY"): valid = read_radius(val, radius_y_override); break;
+
+         case strhash("percentile"): {
+            const auto number = kt::font_traits::parse_number(text);
+            valid = number and (fx->setPercentile(*number) IS ERR::Okay);
+            break;
+         }
+
+         case strhash("kernelShape"):
+            if (iequals("rectangle", text)) fx->setKernelShape(MKS::RECTANGLE);
+            else if (iequals("ellipse", text)) fx->setKernelShape(MKS::ELLIPSE);
+            else if (iequals("cross", text)) fx->setKernelShape(MKS::CROSS);
+            else valid = false;
+            break;
+
+         case strhash("rankMode"):
+            if (iequals("luminance", text)) fx->setRankMode(PRM::LUMINANCE);
+            else if (iequals("alpha", text)) fx->setRankMode(PRM::ALPHA);
+            else if (iequals("components", text)) fx->setRankMode(PRM::COMPONENTS);
+            else valid = false;
+            break;
+
+         case strhash("alphaMode"):
+            if (iequals("preserve", text)) fx->setAlphaMode(PAM::PRESERVE);
+            else if (iequals("ranked", text)) fx->setAlphaMode(PAM::RANKED);
+            else valid = false;
+            break;
+
+         // The feConvolveMatrix keywords none, duplicate and wrap are accepted as aliases.
+
+         case SVF_edgeMode:
+            if (iequals("transparent", text) or iequals("none", text)) fx->setEdgeMode(FEM::TRANSPARENT);
+            else if (iequals("clamp", text) or iequals("duplicate", text)) fx->setEdgeMode(FEM::CLAMP);
+            else if (iequals("repeat", text) or iequals("wrap", text)) fx->setEdgeMode(FEM::REPEAT);
+            else if (iequals("mirror", text)) fx->setEdgeMode(FEM::MIRROR);
+            else valid = false;
+            break;
+
+         case SVF_x:      fx->setX(SVGUnit(val)); break;
+         case SVF_y:      fx->setY(SVGUnit(val)); break;
+         case SVF_width:  fx->setWidth(SVGUnit(val)); break;
+         case SVF_height: fx->setHeight(SVGUnit(val)); break;
+         case SVF_result: result_name = val; break;
+      }
+
+      if (not valid) log.warning("Invalid %s '%s' on %s.", Tag.Attribs[a].Name.c_str(), val.c_str(), Tag.name());
+   }
+
+   if (radius_x_override.defined()) fx->setRadiusX(radius_x_override);
+   if (radius_y_override.defined()) fx->setRadiusY(radius_y_override);
+
+   apply_primitive_colour_space(fx, Tag);
+   if (auto error = fx->init(); error != ERR::Okay) {
+      FreeResource(fx);
+      return error;
+   }
+
+   parse_fe_param_maps(Filter, fx, Tag);
+   if (not result_name.empty()) parse_result(Self, fx, result_name);
+   return ERR::Okay;
+}
+
+//********************************************************************************************************************
 
 ERR svgState::parse_fe_wavefunction(objVectorFilter *Filter, XTag &Tag) noexcept
 {
@@ -5549,6 +5656,14 @@ void svgState::proc_filter(XTag &Tag) noexcept
                case SVF_kotuku_feEdge:
                   if ((child.NamespaceID IS glKotukuNamespace) or (child.NamespaceID IS glKotukuSVGNamespace)) {
                      parse_fe_edge(filter, child);
+                     break;
+                  }
+                  log.warning("Filter element '%s' not recognised.", child.name());
+                  break;
+
+               case SVF_kotuku_fePercentile:
+                  if ((child.NamespaceID IS glKotukuNamespace) or (child.NamespaceID IS glKotukuSVGNamespace)) {
+                     parse_fe_percentile(filter, child);
                      break;
                   }
                   log.warning("Filter element '%s' not recognised.", child.name());

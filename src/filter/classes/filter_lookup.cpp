@@ -32,9 +32,12 @@ copy of the input whatever the client's transform.  Changing the scale and offse
 <header>Coordinate maps</header>
 
 Map values are read as stored, without colour space conversion, so that a linear ramp gives linear coordinates.
-`SCALAR_F32` and `VECTOR_F32` maps, such as those built with @MathFX, supply coordinates at full precision.  An `RGBA8`
-map supplies the channels selected by #XChannel and #YChannel in the range 0 to 1, which resolves at most 256 positions
-per axis.  Prefer numerical maps when the source spans more than a few hundred pixels.
+Prefer numerical maps for smooth remaps, especially when the source spans more than about 256 pixels.  Use
+`SCALAR_F32` results for #XMap and #YMap or a `VECTOR_F32` result for #Coordinates.  @MathFX can build both kinds.
+
+An opaque `RGBA8` ST map stores 256 values per channel.  Adjacent values in a normalised red or green channel are
+`1/255` apart.  At unit scale, a 510-pixel source span gives two source pixels between adjacent coordinates.
+Bilinear sampling blends the source around each stored coordinate and retains that spacing between coordinates.
 
 ST and UV map images normally store X in red and Y in green, which are the defaults.  Maps with a bottom-left origin
 need `ScaleY = -1` and `OffsetY = 1`.
@@ -50,8 +53,10 @@ space does not affect the result.  Numerical input is interpolated from its vali
 A normal map produced by @LightingFX is still recognised as such after the lookup, but its normals are not rotated, so
 lookups that rotate the input, such as swirls and polar remaps, leave them pointing the wrong way.
 
-Lookups that compress the source, such as the centre of a swirl, a polar pole or a large repeat count, can alias
-because the input is sampled at a single point per output pixel.
+With `BILINEAR` or `AUTO`, lookups that compress the source average several bilinear samples over the estimated
+source area covered by the output pixel.  LookupFX estimates that area from the scale and neighbouring map values.
+This reduces aliasing in swirls, polar remaps and repeated textures.  Sampling is capped, so extreme compression
+and abrupt changes in the coordinate maps can still produce artefacts.  `NEIGHBOUR` samples a single point.
 
 When the client is rotated or skewed, the `CLAMP`, `REPEAT` and `MIRROR` edge modes address samples in the source
 region's own coordinates, so interpolation continues across its transformed edges as it does for @TileFX.
@@ -265,6 +270,55 @@ static lookup_axes lookup_prepare_axes(const extLookupFX *Self, const filter_ren
    return axes;
 }
 
+//********************************************************************************************************************
+
+struct lookup_point {
+   double X = 0, Y = 0;
+};
+
+// Difference of map samples taken one output pixel either side of Centre.  Use a one-sided difference at a map
+// boundary and a constant coordinate if neither neighbour is valid.
+
+static double lookup_difference(double Before, double Centre, double After)
+{
+   if (std::isfinite(Before)) {
+      if (std::isfinite(After)) return (After - Before) * 0.5;
+      return Centre - Before;
+   }
+   return std::isfinite(After) ? After - Centre : 0.0;
+}
+
+//********************************************************************************************************************
+// A column of the local coordinate Jacobian, in normalised source coordinates per output pixel.  The number of
+// samples along it depends on its length in source pixels.
+
+struct lookup_footprint_axis {
+   static constexpr int MAX_SAMPLES = 8;
+   lookup_point Step;
+   int Samples = 1;
+   bool Capped = false;
+
+   lookup_footprint_axis(lookup_point Delta, const lookup_axes &Axes) {
+      if ((not std::isfinite(Delta.X)) or (not std::isfinite(Delta.Y))) return;
+      const double dx = Axes.SampleX.XX * Delta.X + Axes.SampleX.XY * Delta.Y;
+      const double dy = Axes.SampleY.XX * Delta.X + Axes.SampleY.XY * Delta.Y;
+      const double length_squared = dx * dx + dy * dy;
+      // Leave unity-scale float maps on the single-sample path despite coordinate quantisation.
+      constexpr double threshold = 1.001;
+      if (not (length_squared > threshold * threshold)) return;
+      Step = Delta;
+      Capped = length_squared > MAX_SAMPLES * MAX_SAMPLES;
+      Samples = Capped ? MAX_SAMPLES : int(std::ceil(std::sqrt(length_squared)));
+   }
+
+   double offset(int Index) const {
+      // Once capped, stagger the sample inside each stratum to reduce phase locking with repeated detail.
+      constexpr double phases[MAX_SAMPLES] = { 5, 49, 25, 67, 14, 56, 32, 76 };
+      const double phase = Capped ? phases[Index] / 81 : 0.5;
+      return (Index + phase) / Samples - 0.5;
+   }
+};
+
 /*********************************************************************************************************************
 
 -ACTION-
@@ -365,63 +419,120 @@ static ERR LOOKUPFX_Draw(extLookupFX *Self, struct acDraw *Args)
    const auto resolver = filter_region_resolver(render.Transform, region, render.VectorClip.left - source.OriginX,
       render.VectorClip.top - source.OriginY, edge);
 
-   // Returns false if a bound map sample is invalid, in which case the output pixel is left empty.
-
-   auto lookup = [&](int X, int Y, double &SampleX, double &SampleY) -> bool {
-      const double px = filter_pixel_centre(X), py = filter_pixel_centre(Y);
-      const double scene_x = px + render.VectorClip.left, scene_y = py + render.VectorClip.top;
-      double nx, ny;
+   const bool mapped_x = vector or x_bound, mapped_y = vector or y_bound;
+   const bool mapped = mapped_x or mapped_y;
+   auto read_maps = [&](int X, int Y) -> lookup_point {
+      const double scene_x = filter_pixel_centre(X) + render.VectorClip.left;
+      const double scene_y = filter_pixel_centre(Y) + render.VectorClip.top;
       if (vector) {
-         const auto value = coordinates.sample(scene_x, scene_y);
-         if ((not std::isfinite(value[0])) or (not std::isfinite(value[1]))) return false;
-         nx = (value[0] * axes.ScaleX) + axes.OffsetX;
-         ny = (value[1] * axes.ScaleY) + axes.OffsetY;
+         const auto [x, y] = coordinates.sample(scene_x, scene_y);
+         return { x, y };
       }
-      else {
-         if (x_bound) {
-            const auto value = x_map.sample(scene_x, scene_y)[0];
-            if (not std::isfinite(value)) return false;
-            nx = (value * axes.ScaleX) + axes.OffsetX;
-         }
-         else nx = axes.IdentityX.apply(px, py);
+      return { x_bound ? x_map.sample(scene_x, scene_y)[0] : 0.0, y_bound ? y_map.sample(scene_x, scene_y)[0] : 0.0 };
+   };
 
-         if (y_bound) {
-            const auto value = y_map.sample(scene_x, scene_y)[0];
-            if (not std::isfinite(value)) return false;
-            ny = (value * axes.ScaleY) + axes.OffsetY;
-         }
-         else ny = axes.IdentityY.apply(px, py);
-      }
+   // Estimate the footprint before wrapping so a repeat or mirror seam does not change the sample count.
+   const lookup_point affine_x = { axes.IdentityX.XX, axes.IdentityY.XX };
+   const lookup_point affine_y = { axes.IdentityX.XY, axes.IdentityY.XY };
+   const lookup_footprint_axis fixed_x(nearest ? lookup_point{} : affine_x, axes);
+   const lookup_footprint_axis fixed_y(nearest ? lookup_point{} : affine_y, axes);
+   auto derivative = [&](lookup_point Before, lookup_point Centre, lookup_point After, lookup_point Affine) {
+      return lookup_point{
+         mapped_x ? axes.ScaleX * lookup_difference(Before.X, Centre.X, After.X) : Affine.X,
+         mapped_y ? axes.ScaleY * lookup_difference(Before.Y, Centre.Y, After.Y) : Affine.Y
+      };
+   };
 
+   auto sample_position = [&](lookup_point Position) -> lookup_point {
       if (wrap) {
-         nx = filter_wrap_normalised(nx, edge);
-         ny = filter_wrap_normalised(ny, edge);
+         Position.X = filter_wrap_normalised(Position.X, edge);
+         Position.Y = filter_wrap_normalised(Position.Y, edge);
       }
+      return { lookup_snap(axes.SampleX.apply(Position.X, Position.Y)),
+         lookup_snap(axes.SampleY.apply(Position.X, Position.Y)) };
+   };
 
-      SampleX = lookup_snap(axes.SampleX.apply(nx, ny));
-      SampleY = lookup_snap(axes.SampleY.apply(nx, ny));
-      return true;
+   auto sample_rgba = [&](auto *Dest, lookup_point Position) {
+      const auto [sx, sy] = sample_position(Position);
+      if (resolve_taps) rgba_sampler.sample(Dest, sx, sy, resolver, nearest, alpha);
+      else if (nearest) rgba_sampler.sample<filter_interpolation::NEAREST>(Dest, sx, sy, edge);
+      else rgba_sampler.sample<filter_interpolation::BILINEAR>(Dest, sx, sy, edge, alpha);
+   };
+
+   auto sample_float = [&](float *Dest, lookup_point Position) {
+      const auto [sx, sy] = sample_position(Position);
+      if (resolve_taps) return float_sampler.sample(Dest, sx, sy, resolver, nearest);
+      if (nearest) return float_sampler.sample<filter_interpolation::NEAREST>(Dest, sx, sy, edge);
+      return float_sampler.sample<filter_interpolation::BILINEAR>(Dest, sx, sy, edge);
    };
 
    auto render_rows = [&](int StartY, int EndY) {
       for (int y = StartY; y < EndY; y++) {
          auto row = data + std::ptrdiff_t(y) * stride;
          for (int x = output.left; x < output.right; x++) {
-            double sx, sy;
-            const bool valid_lookup = lookup(x, y, sx, sy);
+            const auto map_centre = mapped ? read_maps(x, y) : lookup_point{};
+            const double px = filter_pixel_centre(x), py = filter_pixel_centre(y);
+            const lookup_point centre = {
+               mapped_x ? map_centre.X * axes.ScaleX + axes.OffsetX : axes.IdentityX.apply(px, py),
+               mapped_y ? map_centre.Y * axes.ScaleY + axes.OffsetY : axes.IdentityY.apply(px, py)
+            };
+            if ((not std::isfinite(centre.X)) or (not std::isfinite(centre.Y))) continue;
+
+            auto across = fixed_x, down = fixed_y;
+            if (mapped and (not nearest)) {
+               across = lookup_footprint_axis(
+                  derivative(read_maps(x - 1, y), map_centre, read_maps(x + 1, y), affine_x), axes);
+               down = lookup_footprint_axis(
+                  derivative(read_maps(x, y - 1), map_centre, read_maps(x, y + 1), affine_y), axes);
+            }
+
+            auto visit_samples = [&](auto Sample) {
+               for (int j = 0; j < down.Samples; j++) {
+                  const double v = down.offset(j);
+                  for (int i = 0; i < across.Samples; i++) {
+                     const double u = across.offset(i);
+                     Sample(lookup_point{ centre.X + u * across.Step.X + v * down.Step.X,
+                        centre.Y + u * across.Step.Y + v * down.Step.Y });
+                  }
+               }
+            };
+            const int count = across.Samples * down.Samples;
             if (rgba) {
                auto dest = row + std::ptrdiff_t(x) * 4;
-               if (not valid_lookup) continue; // The target is already clear
-               if (resolve_taps) rgba_sampler.sample(dest, sx, sy, resolver, nearest, alpha);
-               else if (nearest) rgba_sampler.sample<filter_interpolation::NEAREST>(dest, sx, sy, edge);
-               else rgba_sampler.sample<filter_interpolation::BILINEAR>(dest, sx, sy, edge, alpha);
+               if (count IS 1) sample_rgba(dest, centre);
+               else {
+                  double sum[4] = {}, coverage = 0;
+                  visit_samples([&](lookup_point Position) {
+                     double value[4];
+                     sample_rgba(value, Position);
+                     coverage += value[alpha];
+                     for (int c = 0; c < 4; c++) sum[c] += value[c] * value[alpha];
+                  });
+                  dest[alpha] = uint8_t(std::lrint(coverage / count));
+                  if (dest[alpha]) {
+                     for (int c = 0; c < 4; c++) {
+                        if (c != alpha) dest[c] = uint8_t(std::lrint(sum[c] / coverage));
+                     }
+                  }
+               }
                if (not dest[alpha]) std::fill_n(dest, 4, uint8_t(0));
             }
-            else if (valid_lookup) {
+            else {
                auto dest = (float *)row + std::ptrdiff_t(x) * components;
-               if (resolve_taps) float_sampler.sample(dest, sx, sy, resolver, nearest);
-               else if (nearest) float_sampler.sample<filter_interpolation::NEAREST>(dest, sx, sy, edge);
-               else float_sampler.sample<filter_interpolation::BILINEAR>(dest, sx, sy, edge);
+               if (count IS 1) sample_float(dest, centre);
+               else {
+                  double sum[2] = {};
+                  int valid_samples = 0;
+                  visit_samples([&](lookup_point Position) {
+                     float value[2];
+                     if (not sample_float(value, Position)) return;
+                     valid_samples++;
+                     for (int c = 0; c < components; c++) sum[c] += value[c];
+                  });
+                  if (valid_samples) {
+                     for (int c = 0; c < components; c++) dest[c] = float(sum[c] / valid_samples) + 0.0f;
+                  }
+               }
             }
          }
       }
@@ -531,7 +642,8 @@ The offset is in the units of #CoordinateMode, and must be finite.  The default 
 ResampleMethod: Selects the method used to sample the input between pixel centres.
 Lookup: VSM
 
-`NEIGHBOUR` and `BILINEAR` are supported, and `AUTO` selects `BILINEAR`.  Other values return `ERR::NoSupport`.
+`NEIGHBOUR` and `BILINEAR` are supported, and `AUTO` selects `BILINEAR`.  Bilinear sampling uses multiple samples
+where the lookup compresses the source.  Other values return `ERR::NoSupport`.
 
 *********************************************************************************************************************/
 

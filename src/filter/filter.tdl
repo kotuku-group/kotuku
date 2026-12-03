@@ -119,7 +119,7 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     'ERODE: Erode (thin) the input source.',
     'DILATE: Dilate (fatten) the input source.')
 
-  enums('MKS', { type='int', start=0, comment='MorphologyFX kernel shapes.' },
+  enums('MKS', { type='int', start=0, comment='Kernel shapes for MorphologyFX and PercentileFX.' },
     'RECTANGLE: Use the entire rectangular neighbourhood.',
     'ELLIPSE: Use the samples within the ellipse defined by the two radii.',
     'CROSS: Use only the centre row and centre column.')
@@ -127,6 +127,15 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
   enums('MCM', { type='int', start=0, comment='MorphologyFX channel modes for bitmap input.' },
     'COMPONENTS: Apply the operator to each component independently.',
     'ALPHA: Apply the operator to alpha and retain straight RGB from the centre sample.')
+
+  enums('PRM', { type='int', start=0, comment='PercentileFX ranking modes for colour input.' },
+    'LUMINANCE: Rank whole pixels by premultiplied linear luminance.',
+    'ALPHA: Rank whole pixels by alpha.',
+    'COMPONENTS: Rank colour channels independently.')
+
+  enums('PAM', { type='int', start=0, comment='PercentileFX alpha modes for colour input.' },
+    'PRESERVE: Retain the centre pixel alpha.',
+    'RANKED: Use the selected pixel alpha or rank alpha independently in COMPONENTS mode.')
 
   enums('FEM', { type='int', start=0, comment='Filter input edge addressing modes.' },
     'TRANSPARENT: Sample transparent black outside the input.',
@@ -623,6 +632,20 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     ~int(VSM) ResampleMethod
     ~obj(FilterEffect) ElementMap
     ~obj(FilterEffect) JointMap
+  ]])
+
+  klass('PercentileFX', {
+    base='FilterEffect', src='classes/filter_percentile.cpp', output='classes/filter_percentile_def.c',
+    comment='Neighbourhood rank filter support class.', extended=true, references={ 'MKS', 'PRM', 'PAM', 'FEM' }
+  }, [[
+    ~unit RadiusX           # Horizontal radius in primitive units.  Undefined uses one device pixel.
+    ~unit RadiusY           # Vertical radius in primitive units.  Undefined uses one device pixel.
+    ~double Percentile      # Neighbourhood rank from 0 (minimum) through 50 (median) to 100 (maximum).
+    ~int(MKS) KernelShape   # Shape of the neighbourhood to rank.
+    ~int(PRM) RankMode      # How to order samples from a colour image.
+    ~int(PAM) AlphaMode     # Which alpha value to write to a colour image.
+    ~int(FEM) EdgeMode      # How to address samples outside the input.
+    ~string XMLDef          # XML description of the xvg:fePercentile primitive.
   ]])
 
   methods('RemapFX', 'RF', {

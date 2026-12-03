@@ -29,6 +29,7 @@
 #include "classes/filter_morphology.cpp"
 #include "classes/filter_offset.cpp"
 #include "classes/filter_paving.cpp"
+#include "classes/filter_percentile.cpp"
 #include "classes/filter_refraction.cpp"
 #include "classes/filter_remap.cpp"
 #include "classes/filter_scatter.cpp"
@@ -57,11 +58,12 @@
 #include "tests/unit_filter_scatter.cpp"
 #include "tests/unit_filter_flow.cpp"
 #include "tests/unit_filter_weave.cpp"
+#include "tests/unit_filter_percentile.cpp"
 
 //********************************************************************************************************************
 // Runs the native unit tests through MODTest().  Options names a single suite, e.g. "filter:sampling",
 // "filter:derivatives", "filter:lookup", "filter:refraction", "filter:edge", "filter:tile", "filter:scatter",
-// "filter:flow" or "filter:weave".
+// "filter:flow", "filter:weave" or "filter:percentile".
 // An empty option runs every suite.
 
 void filter_unit_tests(std::string_view Options, int &Passed, int &Total)
@@ -75,6 +77,7 @@ void filter_unit_tests(std::string_view Options, int &Passed, int &Total)
    if (Options.empty() or (Options IS "filter:scatter")) filter_scatter_unit_tests(Passed, Total);
    if (Options.empty() or (Options IS "filter:flow")) filter_flow_unit_tests(Passed, Total);
    if (Options.empty() or (Options IS "filter:weave")) filter_weave_unit_tests(Passed, Total);
+   if (Options.empty() or (Options IS "filter:percentile")) filter_percentile_unit_tests(Passed, Total);
 }
 #endif
 

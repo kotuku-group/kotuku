@@ -172,6 +172,14 @@ static filter_operation describe_filter_operation(const extFilterEffect *Effect)
                       filter_surface_format::SCALAR_F32 : filter_surface_format::RGBA8
          };
 
+      case CLASSID::PERCENTILEFX:
+         return {
+            .Inputs = SINGLE,
+            .Sampling = effect_sampling<extPercentileFX>,
+            .Primary = filter_input_kind::SCALAR_MAP,
+            .InputFormat = true
+         };
+
       case CLASSID::REFRACTIONFX:
          return { SINGLE, effect_sampling<extRefractionFX> };
 

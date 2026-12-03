@@ -5835,3 +5835,224 @@ end
       '<filter id="f"><feEdge in="SourceAlpha"/></filter></svg>' })
    assert(edgeFX(plain) is nil, 'feEdge without the Kotuku namespace must be ignored')
 end
+
+----------------------------------------------------------------------------------------------------------------------
+-- xvg:fePercentile, declared global because of the 200-local limit.  PERCENTILE_SQUARE is an opaque lime square from
+-- 16 to 48 on a transparent background, so erosion and dilation move its edges by the radius.
+
+global PERCENTILE_SQUARE = '<g filter="url(#f)"><rect width="64" height="64" fill="none"/>' ..
+   '<rect x="16" y="16" width="32" height="32" fill="lime"/></g>'
+
+global function percentileDocument(Effects:str, Content:str, Attribs:str):obj
+   return document(Effects, Content ?? PERCENTILE_SQUARE, 64, f'{KOTUKU_NS} {Attribs ?? ""}',
+      'filterUnits="userSpaceOnUse"')
+end
+
+global function percentileFX(SVG:obj!):obj
+   local _, filter = check SVG.scene.mtFindDef('f')
+   local ids = filter.children('PercentileFX')
+   if (not ids) or (#ids is 0) then return nil end
+   return obj.find(ids[0])
+end
+
+global function percentilePixel(SVG:obj!, X:num, Y:num):str
+   local bmp <close> = draw(SVG, 64)
+   local p = mGfx.ReadRGBPixel(bmp, X, Y)
+   return f'{p.red},{p.green},{p.blue},{p.alpha}'
+end
+
+global function percentileRoundTrip(Effects:str, Content:str, Label:str):str
+   local svg <close> = percentileDocument(Effects, Content)
+   local original <close> = draw(svg, 64)
+   local xml = effectXML(svg)
+   local loaded <close> = percentileDocument(xml, Content)
+   local diff = imageDifference(original, draw(loaded, 64))
+   assert(diff is 0, f'{Label}: EffectXML must re-parse to an identical render (max difference {diff}): {xml}')
+   assert(effectXML(loaded) is xml, f'{Label}: the reloaded filter must export the same XML: {effectXML(loaded)}')
+
+   local saved <close> = obj.new('svg', { statement=saveFilterDocument(svg) })
+   diff = imageDifference(original, draw(saved, 64))
+   assert(diff is 0, f'{Label}: the saved document must render identically (max difference {diff})')
+   return xml
+end
+
+@Test global function PercentileParsesAttributesAndAliases()
+   local svg <close> = percentileDocument('<feFlood flood-color="red" result="red"/>' ..
+      '<xvg:fePercentile in="red" radius="2 3" percentile="25" kernelShape="ellipse" rankMode="components" ' ..
+      'alphaMode="ranked" edgeMode="wrap" x="2" y="3" width="40" height="50"/>')
+   local fx = percentileFX(svg)
+   assert(fx, 'xvg:fePercentile must create a PercentileFX')
+   assert((fx.sourceType is VSF_REFERENCE) and fx.input, 'in must bind the earlier result')
+   assert((fx.radiusX is 2) and (fx.radiusY is 3), f'radius with two values: {fx.radiusX}, {fx.radiusY}')
+   assert(fx.percentile is 25, f'percentile: {fx.percentile}')
+   assert(fx.kernelShape is MKS_ELLIPSE, 'kernelShape="ellipse"')
+   assert(fx.rankMode is PRM_COMPONENTS, 'rankMode="components"')
+   assert(fx.alphaMode is PAM_RANKED, 'alphaMode="ranked"')
+   assert(fx.edgeMode is FEM_REPEAT, 'wrap is an alias of repeat')
+
+   for _, case in array<table> {
+      { attrib='kernelShape="Cross"', field='kernelShape', value=MKS_CROSS },
+      { attrib='kernelShape="rectangle"', field='kernelShape', value=MKS_RECTANGLE },
+      { attrib='rankMode="ALPHA"', field='rankMode', value=PRM_ALPHA },
+      { attrib='rankMode="luminance"', field='rankMode', value=PRM_LUMINANCE },
+      { attrib='alphaMode="preserve"', field='alphaMode', value=PAM_PRESERVE },
+      { attrib='edgeMode="none"', field='edgeMode', value=FEM_TRANSPARENT },
+      { attrib='edgeMode="duplicate"', field='edgeMode', value=FEM_CLAMP },
+      { attrib='edgeMode="mirror"', field='edgeMode', value=FEM_MIRROR },
+      { attrib='percentile=" 100 "', field='percentile', value=100 },
+      { attrib='radius="0"', field='radiusX', value=0 }
+   } do
+      local doc <close> = percentileDocument(f'<xvg:fePercentile in="SourceGraphic" {case.attrib}/>')
+      assert(percentileFX(doc)[case.field] is case.value, f'{case.attrib} must set {case.field}')
+   end
+
+   -- Per-axis attributes override the shared radius regardless of attribute order.
+
+   for _, attrs in ipairs({ 'radius="4" radiusY="10%"', 'radiusY="10%" radius="4"' }) do
+      local single <close> = percentileDocument(f'<xvg:fePercentile in="SourceGraphic" {attrs}/>')
+      fx = percentileFX(single)
+      assert((fx.radiusX is 4) and (fx.radiusY is 0.1), f'Expected radiusY to override the shared radius in {attrs}')
+      local xml = effectXML(single)
+      assert(xml.find('radius="4 10%"', 0, true), f'Two radii export as a pair: {xml}')
+   end
+
+   local equal <close> = percentileDocument('<xvg:fePercentile in="SourceGraphic" radius="3,3"/>')
+   local xml = effectXML(equal)
+   assert(xml.find('radius="3"', 0, true), f'Equal radii export as one value: {xml}')
+
+   local axis <close> = percentileDocument('<xvg:fePercentile in="SourceAlpha" radiusX="3%" rankMode="alpha" ' ..
+      'edgeMode="none"/>')
+   fx = percentileFX(axis)
+   assert(fx.radiusY != fx.radiusY, 'An unset radiusY must remain undefined (NaN)')
+   xml = effectXML(axis)
+   assert(xml.find('radiusX="3%"', 0, true) and (not xml.find('radiusY', 0, true)) and
+      (not xml.find('radius=', 0, true)) and xml.find('rankMode="alpha"', 0, true) and
+      xml.find('edgeMode="transparent"', 0, true), f'One radius and the edge alias must export canonically: {xml}')
+end
+
+-- A median removes a one-pixel speck from white, a minimum erodes the square by the radius, and a maximum dilates it.
+-- RANKED alpha lets the outline move; PRESERVE keeps the outline of the square.
+
+@Test global function PercentileRendersAndRoundTrips()
+   local speck = '<g filter="url(#f)"><rect width="64" height="64" fill="white"/>' ..
+      '<rect x="20" y="20" width="1" height="1" fill="black"/></g>'
+   local noisy <close> = percentileDocument('<feOffset dx="0" dy="0"/>', speck)
+   assert(percentilePixel(noisy, 20, 20) is '0,0,0,255', 'The speck must be visible without the median')
+
+   for shape in values(array<str> { 'rectangle', 'ellipse', 'cross' }) do
+      local effects = f'<xvg:fePercentile in="SourceGraphic" kernelShape="{shape}"/>'
+      local median <close> = percentileDocument(effects, speck)
+      assert(percentilePixel(median, 20, 20) is '255,255,255,255', f'A {shape} median must remove the speck')
+      percentileRoundTrip(effects, speck, f'Median {shape}')
+   end
+
+   for _, case in array<table> {
+      { effects='<xvg:fePercentile in="SourceGraphic" radius="2" percentile="0" alphaMode="ranked"/>',
+        label='Erosion', inside=17, outside=14, expect_inside='0,0,0,0', expect_outside='0,0,0,0' },
+      { effects='<xvg:fePercentile in="SourceGraphic" radius="2" percentile="100" alphaMode="ranked"/>',
+        label='Dilation', inside=18, outside=14, expect_inside='0,255,0,255',
+        expect_outside='0,255,0,255' },
+      { effects='<xvg:fePercentile in="SourceGraphic" radius="2" percentile="100" alphaMode="preserve"/>',
+        label='Preserved alpha', inside=18, outside=14, expect_inside='0,255,0,255',
+        expect_outside='0,0,0,0' }
+   } do
+      local svg <close> = percentileDocument(case.effects)
+      local inside = percentilePixel(svg, case.inside, case.inside)
+      local outside = percentilePixel(svg, case.outside, case.outside)
+      assert(inside is case.expect_inside, f'{case.label} inside the edge: expected {case.expect_inside}, got {inside}')
+      assert(outside is case.expect_outside,
+         f'{case.label} outside the edge: expected {case.expect_outside}, got {outside}')
+      assert(percentilePixel(svg, 32, 32) is '0,255,0,255', f'{case.label} must keep the centre of the square')
+      percentileRoundTrip(case.effects, nil, case.label)
+   end
+
+   local xml = percentileRoundTrip('<xvg:fePercentile in="SourceGraphic" radius="1 2" percentile="30" ' ..
+      'kernelShape="ellipse" rankMode="components" alphaMode="ranked" edgeMode="mirror" x="4" y="4" width="56" ' ..
+      'height="56"/>', nil, 'Attributes')
+   assert(xml.find('kernelShape="ellipse"', 0, true) and xml.find('rankMode="components"', 0, true) and
+      xml.find('alphaMode="ranked"', 0, true) and xml.find('percentile="30"', 0, true),
+      f'Non-default attributes must be exported: {xml}')
+end
+
+-- RAMP_HEIGHT is a float field that rises by 1/64 per pixel, which is finer than one 8-bit step per pixel only once
+-- mapped.  A median of a linear ramp is the ramp itself, and a maximum with a radius of one reads one pixel ahead.
+
+@Test global function PercentileRanksFloatHeights()
+   local view = '<xvg:feGradientMap/>'
+   local plain <close> = percentileDocument(RAMP_HEIGHT .. view, '<rect width="64" height="64" filter="url(#f)"/>')
+   local median <close> = percentileDocument(RAMP_HEIGHT .. '<xvg:fePercentile in="ramp" radius="2"/>' .. view,
+      '<rect width="64" height="64" filter="url(#f)"/>')
+   local reference <close> = draw(plain, 64)
+   local diff = imageDifference(reference, draw(median, 64))
+   assert(diff is 0, f'A float median of a linear ramp must be exact (max difference {diff})')
+
+   local ahead <close> = percentileDocument(RAMP_HEIGHT .. '<xvg:fePercentile in="ramp" percentile="100"/>' .. view,
+      '<rect width="64" height="64" filter="url(#f)"/>')
+   local bmp <close> = draw(ahead, 64)
+   for x in values(array<int> { 10, 30, 50 }) do
+      local a = mGfx.ReadRGBPixel(bmp, x, 30).red
+      local b = mGfx.ReadRGBPixel(reference, x + 1, 30).red
+      assert(a is b, f'A float maximum at {x} must read the next pixel ({a} vs {b})')
+   end
+end
+
+-- A percentile mapped to 0 on the left half and 100 on the right erodes the left edge of the square and dilates its
+-- right edge in one pass.
+
+@Test global function PercentileParameterMapsRoundTrip()
+   local effects = '<feFlood flood-color="#000000" x="0" y="0" width="32" height="64" result="left"/>' ..
+      '<feFlood flood-color="#ffffff" x="32" y="0" width="32" height="64" result="right"/>' ..
+      '<feMerge result="mask"><feMergeNode in="left"/><feMergeNode in="right"/></feMerge>' ..
+      '<xvg:fePercentile in="SourceGraphic" radius="2" alphaMode="ranked">' ..
+      '<xvg:param target="percentile" in="mask" min="0" max="100"/>' ..
+      '</xvg:fePercentile>'
+   local svg <close> = percentileDocument(effects)
+   local _, binding = check percentileFX(svg).acGetKey('percentile')
+   assert(binding, 'The percentile parameter map must be bound')
+   assert(percentilePixel(svg, 17, 32) is '0,0,0,0', 'The mapped left half must erode the square')
+   assert(percentilePixel(svg, 49, 32) is '0,255,0,255', 'The mapped right half must dilate the square')
+
+   local xml = percentileRoundTrip(effects, nil, 'Parameter map')
+   assert(xml.find('<xvg:param target="percentile"', 0, true), f'EffectXML must emit the parameter map: {xml}')
+end
+
+@Test global function PercentileInvalidAttributesKeepDefaults()
+   local svg <close> = percentileDocument('<xvg:fePercentile in="SourceGraphic" radius="-1" radiusX="abc" ' ..
+      'radiusY="nan" percentile="101" kernelShape="star" rankMode="hue" alphaMode="opaque" edgeMode="sideways"/>')
+   local xml = effectXML(svg)
+   assert(xml is '<xvg:fePercentile in="SourceGraphic"/>', f'Invalid attributes must keep the defaults: {xml}')
+
+   local more <close> = percentileDocument('<xvg:fePercentile in="SourceGraphic" radius="1 2 3" percentile="inf" ' ..
+      'radiusX="2q"/>')
+   xml = effectXML(more)
+   assert(xml is '<xvg:fePercentile in="SourceGraphic"/>', f'Malformed values must keep the defaults: {xml}')
+   assert(percentilePixel(more, 32, 32) is '0,255,0,255', 'The filter must still draw with the defaults')
+end
+
+@Test global function PercentileRequiresKotukuNamespace()
+   local default_ns <close> = percentileDocument('<fePercentile xmlns="http://www.kotuku.dev/xmlns/svg" ' ..
+      'in="SourceGraphic" radius="2" percentile="0" alphaMode="ranked"/>')
+   assert(percentileFX(default_ns), 'fePercentile in the Kotuku default namespace must be recognised')
+   assert(percentilePixel(default_ns, 17, 17) is '0,0,0,0', 'The default-namespace percentile must draw')
+
+   local plain <close> = obj.new('svg', { statement='<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64">' ..
+      '<filter id="f"><fePercentile in="SourceGraphic"/></filter></svg>' })
+   assert(percentileFX(plain) is nil, 'fePercentile without the Kotuku namespace must be ignored')
+end
+
+-- Like the other xvg: filter elements, xvg:fePercentile draws in a document that declares strict compliance, but the
+-- parser ignores its xvg:param children there.
+
+@Test global function PercentileStrictComplianceIgnoresParameterMaps()
+   for mode in values(array<str> { 'svg1', 'svg2' }) do
+      local svg <close> = percentileDocument('<feFlood flood-color="white" result="mask"/>' ..
+         '<xvg:fePercentile in="SourceGraphic" radius="2" percentile="0" alphaMode="ranked">' ..
+         '<xvg:param target="percentile" in="mask" min="0" max="100"/></xvg:fePercentile>', nil,
+         f'xvg:compliance="{mode}"')
+      local fx = percentileFX(svg)
+      assert(fx, f'xvg:fePercentile must be created under {mode}')
+      local _, binding = fx.acGetKey('percentile')
+      assert((binding ?? '') is '', f'The parameter map must be ignored under {mode}')
+      assert(percentilePixel(svg, 17, 17) is '0,0,0,0', f'The constant erosion must draw under {mode}')
+   end
+end

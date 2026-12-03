@@ -1,0 +1,520 @@
+-- PercentileFX rendering on colour images and scalar fields, including mapped ranks and transformed boundaries.
+
+   include 'filter', 'vector'
+   module display as mGfx
+   module vector as mVec
+
+SIZE <const> = 48
+EDGES <const> = { FEM_TRANSPARENT, FEM_CLAMP, FEM_REPEAT, FEM_MIRROR }
+SHAPES <const> = { MKS_RECTANGLE, MKS_ELLIPSE, MKS_CROSS }
+
+function makeScene(Options:table):<obj, obj>
+   local options = Options ?? {}
+   local size = options.size ?? SIZE
+   local scene = obj.new('VectorScene', { pageWidth=size, pageHeight=size, compliance=VSC_NONE })
+   local root = scene.new('VectorViewport', { width=size, height=size, colourSpace=VCS_SRGB })
+   local filter = scene.new('VectorFilter', { units=VUNIT_USERSPACE, primitiveUnits=VUNIT_USERSPACE,
+      x=0, y=0, width=size, height=size, colourSpace=VCS_SRGB })
+   check scene.mtAddDef('fx', filter)
+   local group = root.new('VectorGroup', { filter='url(#fx)' })
+   if options.transform then
+      local _, matrix = check group.mtNewMatrix(false)
+      check mVec.ParseTransform(matrix, options.transform)
+   end
+   if options.content then options.content(group)
+   else group.new('VectorRectangle', { width=size, height=size, fill='white' }) end
+   return scene, filter
+end
+
+function draw(Scene:obj, Clip:table, Background:str):obj
+   local bitmap = obj.new('Bitmap', { width=Scene.pageWidth, height=Scene.pageHeight, bitsPerPixel=32,
+      flags=BMF_ALPHA_CHANNEL, bkgd=Background ?? '0,0,0,0', blendMode=BLM_NONE })
+   check bitmap.acClear()
+   if Clip then check bitmap.mtSetClipRegion(Clip.left, Clip.top, Clip.right, Clip.bottom) end
+   Scene.bitmap = bitmap
+   check Scene.acDraw()
+   Scene.bitmap = nil
+   return bitmap
+end
+
+function packed(Bitmap:obj, X:num, Y:num):num
+   local p = mGfx.ReadRGBPixel(Bitmap, X, Y)
+   return (p.alpha << 24) | (p.red << 16) | (p.green << 8) | p.blue
+end
+
+function expectPixel(Bitmap:obj, X:num, Y:num, Expected:str, Label:str)
+   local p = mGfx.ReadRGBPixel(Bitmap, X, Y)
+   local actual = f'{p.red},{p.green},{p.blue},{p.alpha}'
+   assert(actual is Expected, f'{Label} at ({X}, {Y}): expected {Expected}, got {actual}')
+end
+
+function compare(A:obj, B:obj, Label:str, Clip:table)
+   local clip = Clip ?? { left=0, top=0, right=A.width, bottom=A.height }
+   for y in {clip.top to clip.bottom} do
+      for x in {clip.left to clip.right} do
+         assert(packed(A, x, y) is packed(B, x, y), f'{Label} differs at ({x}, {y})')
+      end
+   end
+end
+
+function checker(Group:obj)
+   for y in {0 to SIZE by 4} do
+      for x in {0 to SIZE by 4} do
+         local colour = (math.floor((x + y) / 4) % 2 is 0) ? 'red' : '#00ff00'
+         Group.new('VectorRectangle', { x=x, y=y, width=4, height=4, fill=colour })
+      end
+   end
+end
+
+function horizontalRamp(Filter:obj):obj
+   local position = Filter.new('MathFX', { operator=MTH_POSITION, outputMode=FOM_VECTOR })
+   return Filter.new('MathFX', { input=position, operator=MTH_VEC_X })
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Test function DefaultsAndValidation()
+   local scene <close>, filter = makeScene()
+   local fx = filter.new('PercentileFX', {})
+   assert(fx.sourceType is VSF_GRAPHIC, 'The first effect defaults to SourceGraphic')
+   assert((fx.radiusX != fx.radiusX) and (fx.radiusY != fx.radiusY), 'Default radii are undefined')
+   assert((fx.percentile is 50) and (fx.kernelShape is MKS_RECTANGLE), 'Default rank and footprint')
+   assert((fx.rankMode is PRM_LUMINANCE) and (fx.alphaMode is PAM_PRESERVE) and (fx.edgeMode is FEM_CLAMP),
+      'Default colour and edge modes')
+
+   for _, name in ipairs({ 'radiusX', 'radiusY' }) do
+      assert(fx.set(name, -1) is ERR_OutOfRange, f'Negative {name}')
+      assert(fx.set(name, 1 / 0) is ERR_InvalidValue, f'Infinite {name}')
+      check fx.set(name, 0)
+      assert(fx[name] is 0, f'{name} can disable its axis')
+      check fx.set(name, 0 / 0)
+      assert(fx[name] != fx[name], f'NaN restores the default {name}')
+   end
+   for _, value in ipairs({ -0.01, 100.01 }) do
+      assert(fx.set('percentile', value) is ERR_OutOfRange, f'Percentile {value} must be rejected')
+   end
+   for _, value in ipairs({ 1 / 0, 0 / 0 }) do
+      assert(fx.set('percentile', value) is ERR_InvalidValue, 'Non-finite percentile')
+   end
+   for _, name in ipairs({ 'kernelShape', 'rankMode', 'alphaMode', 'edgeMode' }) do
+      assert(fx.set(name, -1) is ERR_OutOfRange, f'Unknown {name}')
+      assert(fx.set(name, 10) is ERR_OutOfRange, f'Unknown {name}')
+   end
+   assert(fx.percentile is 50, 'Rejected percentiles must keep the previous value')
+   assert(fx.acSetKey('RadiusX', 'SourceGraphic 0 1') is ERR_NoSupport, 'Radii cannot be mapped')
+   assert(fx.acSetKey('Percentile', 'SourceGraphic 0 101') is ERR_OutOfRange, 'Map endpoint above 100')
+   assert(fx.acSetKey('Percentile', 'SourceGraphic -1 0') is ERR_OutOfRange, 'Map endpoint below 0')
+end
+
+@Test function VectorInputIsRejectedBeforeDrawing()
+   local scene <close>, filter = makeScene()
+   local producer = filter.new('MathFX', { operator=MTH_POSITION, outputMode=FOM_VECTOR })
+   local fx = filter.new('PercentileFX', {})
+   assert(fx.input.id is producer.id, 'PercentileFX defaults to the previous effect')
+   local draws = 0
+   producer.subscribe('Draw', function() draws++ end)
+   defer producer.unsubscribe('Draw') end
+   local rejected <close> = draw(scene, nil, '0,0,255,255')
+   assert(draws is 0, 'VECTOR_F32 must be rejected during planning')
+   expectPixel(rejected, 24, 24, '0,0,255,255', 'Rejected vector input leaves the background intact')
+
+   producer.{ operator=MTH_ADD, outputMode=FOM_SCALAR, sourceType=VSF_NONE, valueA={0.75} }
+   filter.new('GradientMapFX', { input=fx })
+   local accepted <close> = draw(scene)
+   assert(draws is 1, 'The same binding accepts SCALAR_F32')
+   assert(mGfx.ReadRGBPixel(accepted, 24, 24).alpha is 255, 'The scalar result must compose')
+end
+
+@Test function ZeroRadiiPreserveColourAndScalar()
+   local scene <close>, filter = makeScene({ content=checker })
+   local fx = filter.new('PercentileFX', { radiusX=0, radiusY=0, sourceType=VSF_GRAPHIC })
+   for _, mode in ipairs({ PRM_LUMINANCE, PRM_ALPHA, PRM_COMPONENTS }) do
+      fx.rankMode = mode
+      local filtered <close> = draw(scene)
+      expectPixel(filtered, 3, 3, '255,0,0,255', 'Colour identity')
+      expectPixel(filtered, 4, 3, '0,255,0,255', 'Colour identity')
+   end
+   fx.free()
+
+   local ramp = horizontalRamp(filter)
+   local scalar = filter.new('PercentileFX', { input=ramp, radiusX=0, radiusY=0, percentile=100 })
+   filter.new('MathFX', { input=scalar, mix=ramp, operator=MTH_EQUAL,
+      outputMode=FOM_IMAGE, alphaMode=MAM_OPAQUE })
+   local equal <close> = draw(scene)
+   for x in {0 to SIZE} do
+      expectPixel(equal, x, 24, '255,255,255,255', 'Exact scalar identity')
+   end
+end
+
+@Test function ComponentExtremaMatchMorphology()
+   local scene <close>, filter = makeScene({ content=checker })
+   local fx = filter.new('PercentileFX', { radiusX=3, radiusY=2, sourceType=VSF_GRAPHIC,
+      rankMode=PRM_COMPONENTS, alphaMode=PAM_RANKED })
+   for _, shape in ipairs(SHAPES) do
+      fx.kernelShape = shape
+      for _, erode in ipairs({ true, false }) do
+         fx.percentile = erode ? 0 : 100
+         local actual <close> = draw(scene)
+         local morph = filter.new('MorphologyFX', { radiusX=3, radiusY=2, sourceType=VSF_GRAPHIC,
+            operator=erode ? MOP_ERODE : MOP_DILATE, kernelShape=shape })
+         local expected <close> = draw(scene)
+         compare(actual, expected, f'Morphology parity for shape {shape}, erode={erode}')
+         morph.free()
+      end
+   end
+end
+
+@Test function WholePixelRanksPreserveColourAndUseCoverage()
+   local scene <close>, filter = makeScene({ content=checker })
+   local fx = filter.new('PercentileFX', { radiusY=0, percentile=100, alphaMode=PAM_RANKED })
+   local luminance <close> = draw(scene)
+   expectPixel(luminance, 3, 3, '0,255,0,255', 'Luminance selects an intact green pixel')
+   fx.rankMode = PRM_COMPONENTS
+   local components <close> = draw(scene)
+   expectPixel(components, 3, 3, '255,255,0,255', 'Component maxima combine red and green')
+
+   fx.{ rankMode=PRM_ALPHA, percentile=50, radiusX=3, radiusY=2 }
+   local reference = filter.new('OffsetFX', { sourceType=VSF_GRAPHIC })
+   local original <close> = draw(scene)
+   reference.free()
+   local tied <close> = draw(scene)
+   compare(original, tied, 'Uniform alpha median selects the centre')
+
+   local fringe_scene <close>, fringe_filter = makeScene({ content=function(Group)
+      Group.new('VectorRectangle', { width=24, height=SIZE, fill='#800000' })
+      Group.new('VectorRectangle', { x=24, width=1, height=SIZE, fill='white', fillOpacity=0.02 })
+      Group.new('VectorRectangle', { x=25, width=SIZE - 25, height=SIZE, fill='#800000' })
+   end })
+   local fringe = fringe_filter.new('PercentileFX', { radiusX=0, radiusY=0 })
+   local faint <close> = draw(fringe_scene)
+   local centre_alpha = mGfx.ReadRGBPixel(faint, 24, 24).alpha
+   assert((centre_alpha > 0) and (centre_alpha < 10), 'The white fringe must have low coverage')
+   fringe.{ radiusX=1, percentile=100, alphaMode=PAM_RANKED }
+   local weighted <close> = draw(fringe_scene)
+   expectPixel(weighted, 24, 24, '128,0,0,255', 'The faint white fringe ranks below opaque dark red')
+   fringe.rankMode = PRM_ALPHA
+   local ranked <close> = draw(fringe_scene)
+   expectPixel(ranked, 24, 24, '128,0,0,255', 'Ranked alpha follows the winner')
+   fringe.alphaMode = PAM_PRESERVE
+   local preserved <close> = draw(fringe_scene)
+   local p = mGfx.ReadRGBPixel(preserved, 24, 24)
+   assert((p.alpha is centre_alpha) and (p.red > 100) and (p.green is 0) and (p.blue is 0),
+      'Preserved alpha follows the centre and RGB follows the winner')
+end
+
+@Test function EdgeModesAddressTheCentreAndNeighbourhood()
+   local scene <close>, filter = makeScene({ content=function(Group)
+      for i, colour in ipairs({ 'red', '#00ff00', 'blue' }) do
+         Group.new('VectorRectangle', { x=16 + i, width=1, height=SIZE, fill=colour })
+      end
+   end })
+   local input = filter.new('OffsetFX', { x=16, y=0, width=3, height=SIZE })
+   local fx = filter.new('PercentileFX', { input=input, x=0, y=0, width=SIZE, height=SIZE,
+      radiusX=0, radiusY=0, rankMode=PRM_ALPHA })
+   local expected = { '0,0,0,0', '255,0,0,255', '0,0,255,255', '255,0,0,255' }
+   for i, edge in ipairs(EDGES) do
+      fx.edgeMode = edge
+      local bitmap <close> = draw(scene)
+      expectPixel(bitmap, 15, 24, expected[i], f'Centre tap, edge {edge}')
+   end
+
+   fx.{ radiusX=1, percentile=100 }
+   for i, edge in ipairs(EDGES) do
+      fx.edgeMode = edge
+      local bitmap <close> = draw(scene)
+      local expected_alpha = (edge is FEM_TRANSPARENT) ? 0 : 255
+      assert(mGfx.ReadRGBPixel(bitmap, 15, 24).alpha is expected_alpha,
+         f'Preserved centre alpha must use edge mode {edge} even when a neighbour wins')
+   end
+end
+
+@Test function ScalarPaddingAndInvalidSamples()
+   local scene <close>, filter = makeScene()
+   local ramp = horizontalRamp(filter)
+   -- Scale the ramp to 6e38.  The first 27 columns remain finite and the rest overflow float.
+   local input = filter.new('ConvolveFX', { input=ramp, matrixColumns=1, matrixRows=1, matrix={1},
+      divisor=1 / 6e38, x=8, y=0, width=SIZE - 8, height=SIZE })
+   local fx = filter.new('PercentileFX', { input=input, radiusX=1, radiusY=0, percentile=0,
+      x=0, y=0, width=SIZE, height=SIZE })
+   filter.new('GradientMapFX', { input=fx, inputMax=1e38 })
+   for _, edge in ipairs(EDGES) do
+      fx.edgeMode = edge
+      local bitmap <close> = draw(scene)
+      local boundary = (edge is FEM_TRANSPARENT) ? '0,0,0,255' : '255,255,255,255'
+      expectPixel(bitmap, 8, 24, boundary, f'Scalar padding for edge {edge}')
+      expectPixel(bitmap, 27, 24, '255,255,255,255', 'A finite tap survives neighbouring NaNs')
+      expectPixel(bitmap, 29, 24, '0,0,0,0', 'An all-invalid neighbourhood stays invalid')
+   end
+end
+
+@Test function ScalarRankRetainsSubBytePrecisionForConsumers()
+   local scene <close>, filter = makeScene()
+   local ramp = horizontalRamp(filter)
+   local step = filter.new('MathFX', { input=ramp, operator=MTH_GREATER, valueB={0.5} })
+   local delta = filter.new('MathFX', { input=step, operator=MTH_MULTIPLY, valueB={0.0001} })
+   local height = filter.new('MathFX', { input=delta, operator=MTH_ADD, valueB={0.5} })
+   local fx = filter.new('PercentileFX', { input=height, radiusX=1, radiusY=0, percentile=100 })
+   local gradient = filter.new('GradientMapFX', { input=fx, inputMin=0.5, inputMax=0.500099 })
+   local bitmap <close> = draw(scene)
+   expectPixel(bitmap, 22, 24, '0,0,0,255', 'Minimum scalar height')
+   expectPixel(bitmap, 23, 24, '255,255,255,255', 'Maximum rank extends a 0.0001 height step')
+   gradient.free()
+
+   filter.new('LightingFX', { input=fx, type=LT_NORMAL, scale=20000, features=0 })
+   local normals <close> = draw(scene)
+   local flat = mGfx.ReadRGBPixel(normals, 12, 24).red
+   local slope = mGfx.ReadRGBPixel(normals, 23, 24).red
+   assert(math.abs(slope - flat) > 30, f'Lighting must see the sub-byte height step, got {flat} and {slope}')
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Test function MappedRanksFollowTheFieldAcrossAllKernelPaths()
+   local cases = {
+      { mode=PRM_COMPONENTS, shape=MKS_RECTANGLE, small=true },
+      { mode=PRM_COMPONENTS, shape=MKS_RECTANGLE },
+      { mode=PRM_COMPONENTS, shape=MKS_ELLIPSE },
+      { mode=PRM_COMPONENTS, shape=MKS_CROSS },
+      { mode=PRM_LUMINANCE, shape=MKS_RECTANGLE },
+      { mode=PRM_ALPHA, shape=MKS_RECTANGLE },
+      { scalar=true, shape=MKS_RECTANGLE }
+   }
+   for _, case in ipairs(cases) do
+      local scene <close>, filter = makeScene({ content=checker })
+      -- The filter surface starts at device x=8, so map sampling must account for the local origin.
+      filter.{ x=8, width=SIZE - 8 }
+      local ramp = horizontalRamp(filter)
+      local map = filter.new('MathFX', { input=ramp, operator=MTH_GREATER_EQUAL, valueB={0.5} })
+      local fx = filter.new('PercentileFX', { radiusX=case.small ? 1 : 3, radiusY=2, percentile=100,
+         rankMode=case.mode ?? PRM_LUMINANCE, alphaMode=PAM_RANKED, kernelShape=case.shape,
+         sourceType=VSF_GRAPHIC })
+      if case.small then fx.{ x=12, y=12, width=24, height=24 } end
+      if case.scalar then
+         fx.input = ramp
+         filter.new('GradientMapFX', { input=fx })
+      end
+      local maximum <close> = draw(scene)
+      fx.percentile = 0
+      local minimum <close> = draw(scene)
+      fx.percentile = 100
+
+      local source = f'#{map.id}'
+      check fx.acSetKey('percentile', f'{source} 0 0')
+      local constant <close> = draw(scene)
+      compare(constant, minimum, 'A constant map overrides the field')
+
+      for _, invert in ipairs({ false, true }) do
+         local low, high = invert ? 100 : 0, invert ? 0 : 100
+         check fx.acSetKey('Percentile', f'{source} {low} {high}')
+         local mapped <close> = draw(scene)
+         local differences = 0
+         for x in {14 to 34} do
+            local use_max = (x >= (8 + SIZE) / 2) != invert
+            local expected = use_max ? maximum : minimum
+            assert(packed(mapped, x, 24) is packed(expected, x, 24),
+               f'Mapped rank differs at x={x}, shape={case.shape}, inverted={invert}')
+            if packed(minimum, x, 24) != packed(maximum, x, 24) then differences++ end
+         end
+         assert(differences > 0, 'The two endpoint renders must differ')
+      end
+      check fx.acSetKey('Percentile', f'#{ramp.id} 0 100')
+      local gradient <close> = draw(scene)
+      check fx.acSetKey('Percentile', '')
+      local unbound <close> = draw(scene)
+      compare(unbound, maximum, 'Empty binding restores the field')
+      for x in {17 to 34 by 4} do
+         fx.percentile = 100 * (x + 0.5 - 8) / (SIZE - 8)
+         local fixed <close> = draw(scene)
+         assert(packed(gradient, x, 24) is packed(fixed, x, 24), f'The mapped intermediate rank differs at x={x}')
+      end
+      fx.percentile = 100
+
+      check fx.acSetKey('Percentile', f'{source} 0 0')
+      map.free()
+      assert(fx.acGetKey('Percentile') is ERR_Search, 'Deleting the producer clears the binding')
+      local removed <close> = draw(scene)
+      compare(removed, maximum, 'Deleting the producer restores the field')
+   end
+end
+
+@Test function ColourMapUsesClampByDefaultAndFallsBackForMissingSamples()
+   local scene <close>, filter = makeScene({ content=checker })
+   local map = filter.new('FloodFX', { x=8, y=8, width=24, height=24, colour='white' })
+   local fx = filter.new('PercentileFX', { sourceType=VSF_GRAPHIC, radiusX=1, radiusY=0, percentile=0 })
+   check fx.acSetKey('Percentile', f'#{map.id} 0 100')
+   local _, binding = check fx.acGetKey('Percentile')
+   assert(binding is f'in=#{map.id} min=0 max=100', 'Clamp is the canonical default for this parameter')
+   local clamp <close> = draw(scene)
+   expectPixel(clamp, 4, 24, '0,255,0,255', 'Clamp uses the white map outside its subregion')
+
+   check fx.acSetKey('Percentile', f'#{map.id} 0 100 luminance linear transparent')
+   local transparent <close> = draw(scene)
+   expectPixel(transparent, 4, 24, '255,0,0,255', 'A missing map sample uses the fixed percentile')
+   expectPixel(transparent, 12, 24, '0,255,0,255', 'A covered map sample uses the mapped percentile')
+end
+
+@Test function RotatedAndSkewedTapsUseProducerBoundaries()
+   for _, case in ipairs({
+      { transform='rotate(30 24 24)', y=16 },
+      { transform='translate(24 24) skewX(30) translate(-24 -24)', y=31 }
+   }) do
+      for _, scalar in ipairs({ false, true }) do
+         local scene <close>, filter = makeScene({ transform=case.transform })
+         local input
+         if scalar then
+            input = filter.new('MathFX', { sourceType=VSF_NONE, valueA={0.75},
+               x=16, y=16, width=16, height=16 })
+         else
+            input = filter.new('FloodFX', { colour='white', x=16, y=16, width=16, height=16 })
+         end
+         local fx = filter.new('PercentileFX', { input=input, x=0, y=0, width=SIZE, height=SIZE,
+            percentile=0 })
+         if scalar then filter.new('GradientMapFX', { input=fx, inputMax=0.75 }) end
+         local modes = scalar ? { PRM_LUMINANCE } : { PRM_LUMINANCE, PRM_ALPHA, PRM_COMPONENTS }
+         for _, mode in ipairs(modes) do
+            for _, radius in ipairs({ 0, 1 }) do
+               fx.{ rankMode=mode, radiusX=radius, radiusY=radius }
+               for _, edge in ipairs(EDGES) do
+                  fx.edgeMode = edge
+                  local bitmap <close> = draw(scene)
+                  expectPixel(bitmap, 24, 24, '255,255,255,255', 'The centre is inside the source')
+                  -- This tap lies in the producer's bounding box, outside its transformed subregion.
+                  local outside = scalar ? '0,0,0,255' : '0,0,0,0'
+                  local expected = (edge is FEM_TRANSPARENT) ? outside : '255,255,255,255'
+                  expectPixel(bitmap, 16, case.y, expected,
+                     f'{case.transform}, mode {mode}, radius {radius}, edge {edge}')
+               end
+            end
+         end
+      end
+   end
+end
+
+@Test function ClampExtendsOffPageProducerEdges()
+   for _, transform in ipairs({ false, 'skewX(20)' }) do
+      local scene <close>, filter = makeScene({ transform=transform })
+      filter.{ x=-64, width=192 }
+      local source = filter.new('FloodFX', { y=0, width=10, height=48, colour='red' })
+      local fx = filter.new('PercentileFX', { input=source, x=0, y=0, width=48, height=48, edgeMode=FEM_CLAMP })
+      for _, x in ipairs({ -50, 70 }) do
+         source.x = x
+         for _, radius in ipairs({ 0, 1 }) do
+            fx.{ radiusX=radius, radiusY=radius }
+            local bitmap <close> = draw(scene)
+            expectPixel(bitmap, 24, 24, '255,0,0,255', f'Clamp off-page input at {x}, transform={transform}')
+         end
+      end
+   end
+end
+
+@Test function ClampCapturesOnlyTheNeededEdgeOfAnOversizedProducer()
+   local scene <close>, filter = makeScene()
+   filter.{ x=-80000, width=80048 }
+   local source = filter.new('FloodFX', { x=-80000, y=0, width=79960, height=48, colour='red' })
+   filter.new('PercentileFX', { input=source, x=0, y=0, width=48, height=48, radiusX=0, radiusY=0 })
+
+   local bitmap <close> = draw(scene)
+   expectPixel(bitmap, 24, 24, '255,0,0,255', 'Clamp can extend an edge without allocating the full producer')
+end
+
+@Test function PartialDrawsMatchFullDrawsWithMappedAndFixedRanks()
+   local clip = { left=11, top=7, right=39, bottom=34 }
+   for _, transform in ipairs({ false, 'rotate(25 24 24)' }) do
+      for _, mode in ipairs({ PRM_COMPONENTS, PRM_LUMINANCE, PRM_ALPHA, 'scalar' }) do
+         local scene <close>, filter = makeScene({ transform=transform, content=checker })
+         local ramp = horizontalRamp(filter)
+         local map = filter.new('MathFX', { input=ramp, operator=MTH_SIN })
+         local input = filter.new('OffsetFX', { sourceType=VSF_GRAPHIC, x=8, y=8, width=32, height=32 })
+         local fx = filter.new('PercentileFX', { input=input, x=0, y=0, width=SIZE, height=SIZE,
+            radiusX=3, radiusY=2, rankMode=(mode is 'scalar') ? PRM_LUMINANCE : mode })
+         if mode is 'scalar' then
+            ramp.{ x=8, y=8, width=32, height=32 }
+            fx.input = ramp
+            filter.new('GradientMapFX', { input=fx })
+         end
+         for _, shape in ipairs(SHAPES) do
+            fx.kernelShape = shape
+            for _, edge in ipairs(EDGES) do
+               fx.edgeMode = edge
+               for _, mapped in ipairs({ false, true }) do
+                  fx.alphaMode = mapped ? PAM_RANKED : PAM_PRESERVE
+                  check fx.acSetKey('Percentile', mapped ? f'#{map.id} 0 100' : '')
+                  local full <close> = draw(scene)
+                  local partial <close> = draw(scene, clip)
+                  compare(full, partial,
+                     f'Clip invariance for {transform}, mode={mode}, shape={shape}, edge={edge}, mapped={mapped}', clip)
+               end
+            end
+         end
+      end
+   end
+end
+
+@Test function MappedRanksMatchAcrossWorkerBands()
+   local scene <close>, filter = makeScene({ size=280 })
+   local ramp = horizontalRamp(filter)
+   local fx = filter.new('PercentileFX', { input=ramp, radiusX=2, radiusY=0 })
+   check fx.acSetKey('Percentile', f'#{ramp.id} 0 100')
+   filter.new('GradientMapFX', { input=fx })
+   local full <close> = draw(scene)
+
+   -- The full primitive spans at least two bands on a multicore machine.  The narrower result uses one worker.
+   fx.width = 128
+   local narrow <close> = draw(scene)
+   compare(full, narrow, 'Mapped ranks across worker bands', { left=0, top=0, right=128, bottom=280 })
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Test function PrimitiveUnitsScaleRadii()
+   local scene <close>, filter = makeScene({ content=function(Group)
+      Group.new('VectorRectangle', { width=40, height=12, fill='#000000' })
+      Group.new('VectorRectangle', { x=10, y=5, width=1, height=1, fill='white' })
+   end })
+   local fx = filter.new('PercentileFX', { radiusX=0.1, radiusY=0.1, percentile=100, alphaMode=PAM_RANKED })
+   filter.primitiveUnits = VUNIT_BOUNDING_BOX
+   filter.aspectRatio = VFA_MEET
+   local meet <close> = draw(scene)
+   expectPixel(meet, 14, 6, '255,255,255,255', 'MEET resolves radii to (4, 1)')
+   expectPixel(meet, 10, 7, '0,0,0,255', 'MEET Y radius stops at one pixel')
+
+   filter.aspectRatio = VFA_NONE
+   local none <close> = draw(scene)
+   expectPixel(none, 13, 8, '255,255,255,255', 'NONE uses the normalised diagonal for both radii')
+   expectPixel(none, 14, 5, '0,0,0,255', 'NONE X radius stops at three pixels')
+
+   fx.{ radiusX='8%', radiusY='4%' }
+   local percent <close> = draw(scene)
+   expectPixel(percent, 14, 7, '255,255,255,255', 'Percentage radii use the filter region at (4, 2)')
+   expectPixel(percent, 15, 7, '0,0,0,255', 'Percentage radii stop at the rounded radius')
+end
+
+@Test function RadiusAndWorkLimitsRejectTheDraw()
+   local scene <close>, filter = makeScene({ size=65 })
+   local fx = filter.new('PercentileFX', { radiusX=128, radiusY=0 })
+   local oversized <close> = draw(scene, nil, '0,0,255,255')
+   expectPixel(oversized, 32, 32, '0,0,255,255', 'Radius above 127 rejects the render')
+
+   -- 65 * 65 pixels times 255 * 255 taps exceeds the 256 Mi-sample direct selection limit.
+   fx.{ radiusX=127, radiusY=127 }
+   local budget <close> = draw(scene, nil, '0,0,255,255')
+   expectPixel(budget, 32, 32, '0,0,255,255', 'Work above the limit rejects the render')
+
+   fx.radiusY = 0
+   local accepted <close> = draw(scene)
+   expectPixel(accepted, 32, 32, '255,255,255,255', 'A radius of 127 works within the budget')
+end
+
+@Test function ComponentWorkLimitFollowsTheKernel()
+   local scene <close>, filter = makeScene({ size=384 })
+   local fx = filter.new('PercentileFX', { rankMode=PRM_COMPONENTS, alphaMode=PAM_RANKED,
+      radiusX=127, radiusY=127, kernelShape=MKS_ELLIPSE })
+
+   -- Sliding this ellipse reads two taps per kernel row per channel at each horizontal step.
+   local rejected <close> = draw(scene, nil, '0,0,255,255')
+   expectPixel(rejected, 192, 192, '0,0,255,255', 'Component histogram above the work limit rejects the render')
+
+   fx.kernelShape = MKS_RECTANGLE
+   local accepted <close> = draw(scene)
+   expectPixel(accepted, 192, 192, '255,255,255,255', 'Column histograms can still process a large rectangle')
+end

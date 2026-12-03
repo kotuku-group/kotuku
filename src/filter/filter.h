@@ -11,7 +11,7 @@ extern OBJECTPTR clVectorFilter, clFilterEffect, clImageFX, clSourceFX, clBlurFX
 extern OBJECTPTR clConvolveFX, clFloodFX, clMergeFX, clMorphologyFX, clOffsetFX, clTileFX, clTurbulenceFX;
 extern OBJECTPTR clRemapFX, clLightingFX, clDisplacementFX, clWaveFunctionFX, clCellularFX, clPavingFX;
 extern OBJECTPTR clGradientMapFX, clMathFX, clLookupFX, clScatterFX, clFlowFX, clWeaveFX;
-extern OBJECTPTR clRefractionFX, clEdgeFX;
+extern OBJECTPTR clRefractionFX, clEdgeFX, clPercentileFX;
 
 extern ERR init_blurfx(void);
 extern ERR init_cellularfx(void);
@@ -34,6 +34,7 @@ extern ERR init_mergefx(void);
 extern ERR init_morphfx(void);
 extern ERR init_offsetfx(void);
 extern ERR init_pavingfx(void);
+extern ERR init_percentilefx(void);
 extern ERR init_remapfx(void);
 extern ERR init_scatterfx(void);
 extern ERR init_sourcefx(void);
@@ -111,6 +112,7 @@ struct filter_sampling {
    filter_access Access = filter_access::POINTWISE; // How the effect reads its input relative to each output pixel
    double X = 0, Y = 0; // Conservative device-pixel reach.  Full input may apply along only one axis.
    bool EntireRegion = false; // Process the full filter region, beyond the page margin, if it can be allocated
+   ERR Error = ERR::Okay; // Error reported while resolving the sampling reach
 };
 
 //********************************************************************************************************************
@@ -124,7 +126,7 @@ struct filter_operation {
    filter_sampling (*Sampling)(const filter_step &) = [](const filter_step &) -> filter_sampling { return {}; };
    filter_input_kind Primary = filter_input_kind::IMAGE; // Contract kind of the ordinary Input binding
    filter_surface_format Format = filter_surface_format::RGBA8; // Result format for the effect's current settings
-   bool InputFormat = false; // The result takes the format of the Input producer, overriding Format and Primary
+   bool InputFormat = false; // Inherit the Input format, subject to any non-IMAGE Primary contract
    bool InputRegion = true;  // The Input binding contributes to the default primitive subregion
    filter_input_kind Secondary = filter_input_kind::IMAGE; // Contract kind of the Mix binding of DUAL effects
    bool PrimaryOptional = false;   // Allow SourceType == VSF::NONE on Input

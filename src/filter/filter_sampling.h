@@ -5,7 +5,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <type_traits>
 #include <kotuku/modules/vector.h>
+#include "filter_kernel.h"
 
 // Continuous bitmap coordinates put the centre of pixel i at i + 0.5.  Interpolation below uses sample indices,
 // where the centre of pixel i is i.
@@ -184,6 +186,12 @@ struct filter_rgba_sampler {
    // Half-open valid pixel indices, relative to Data.
    int Left, Top, Right, Bottom;
 
+   template<class Channel>
+   static Channel quantise(double Value) {
+      if constexpr (std::is_integral_v<Channel>) return Channel(std::lrint(Value));
+      else return Channel(Value);
+   }
+
    const uint8_t * pixel(int64_t X, int64_t Y, FEM Edge = FEM::TRANSPARENT) const {
       const int x = filter_edge_index(X, Left, Right, Edge);
       const int y = filter_edge_index(Y, Top, Bottom, Edge);
@@ -192,8 +200,8 @@ struct filter_rgba_sampler {
    }
 
    // A straight-alpha channel index opts into alpha-weighted colour interpolation.
-   template<filter_interpolation Interpolation, FEM Edge = FEM::TRANSPARENT>
-   void sample(uint8_t *Output, double X, double Y, FEM Mode = Edge, int StraightAlpha = -1) const {
+   template<filter_interpolation Interpolation, FEM Edge = FEM::TRANSPARENT, class Channel>
+   void sample(Channel *Output, double X, double Y, FEM Mode = Edge, int StraightAlpha = -1) const {
       if (not filter_addressable(X, Y)) {
          std::fill_n(Output, 4, uint8_t(0));
          return;
@@ -222,7 +230,8 @@ struct filter_rgba_sampler {
 
    // Samples a rotated or skewed source region, applying the resolver's edge mode to each tap.
 
-   void sample(uint8_t *Output, double X, double Y, const filter_tap_resolver &Resolver, bool Nearest,
+   template<class Channel>
+   void sample(Channel *Output, double X, double Y, const filter_tap_resolver &Resolver, bool Nearest,
       int StraightAlpha = -1) const {
       if (not filter_addressable(X, Y)) {
          std::fill_n(Output, 4, uint8_t(0));
@@ -247,7 +256,8 @@ struct filter_rgba_sampler {
    // Interpolates four taps at fractions TX and TY between them, where P10 is to the right of P00 and P01 below it.
    // A null tap is transparent.  A straight-alpha channel index opts into alpha-weighted colour interpolation.
 
-   static void blend(uint8_t *Output, const uint8_t *P00, const uint8_t *P10, const uint8_t *P01, const uint8_t *P11,
+   template<class Channel>
+   static void blend(Channel *Output, const uint8_t *P00, const uint8_t *P10, const uint8_t *P01, const uint8_t *P11,
       double TX, double TY, int StraightAlpha = -1) {
       if (StraightAlpha >= 0) {
          const auto a00 = P00 ? P00[StraightAlpha] : 0, a10 = P10 ? P10[StraightAlpha] : 0;
@@ -256,13 +266,13 @@ struct filter_rgba_sampler {
             const double w00 = a00 * (1.0 - TX) * (1.0 - TY), w10 = a10 * TX * (1.0 - TY);
             const double w01 = a01 * (1.0 - TX) * TY, w11 = a11 * TX * TY;
             const double alpha = w00 + w10 + w01 + w11;
-            const auto coverage = uint8_t(std::lrint(alpha));
+            const auto coverage = quantise<Channel>(alpha);
             if (not coverage) std::fill_n(Output, 4, uint8_t(0));
             else {
                for (int i = 0; i < 4; i++) {
                   const double sum = (P00 ? P00[i] * w00 : 0) + (P10 ? P10[i] * w10 : 0) +
                      (P01 ? P01[i] * w01 : 0) + (P11 ? P11[i] * w11 : 0);
-                  Output[i] = (i IS StraightAlpha) ? coverage : uint8_t(std::lrint(sum / alpha));
+                  Output[i] = (i IS StraightAlpha) ? coverage : quantise<Channel>(sum / alpha);
                }
             }
             return;
@@ -272,7 +282,7 @@ struct filter_rgba_sampler {
       for (int i=0; i < 4; i++) {
          const double top = ((P00 ? P00[i] : 0) * (1.0 - TX)) + ((P10 ? P10[i] : 0) * TX);
          const double bottom = ((P01 ? P01[i] : 0) * (1.0 - TX)) + ((P11 ? P11[i] : 0) * TX);
-         Output[i] = uint8_t(std::lrint((top * (1.0 - TY)) + (bottom * TY)));
+         Output[i] = quantise<Channel>((top * (1.0 - TY)) + (bottom * TY));
       }
    }
 };

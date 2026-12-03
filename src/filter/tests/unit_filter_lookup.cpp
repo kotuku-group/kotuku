@@ -607,6 +607,46 @@ bool test_coordinate_maps(kt::Log &Log)
 }
 
 //********************************************************************************************************************
+// The vector map transposes the axes and compresses source columns by two.  Its estimate uses the surviving
+// neighbour at an invalid map boundary, and filtering discards invalid numerical results.
+
+bool test_numeric_minification(kt::Log &Log)
+{
+   lookup_scene scene;
+   CHECK(scene.ready(), "Scene setup failed");
+   auto source = field_producer(scene, glVectorField, [](int X, int Y, int Component) {
+      if ((Y IS 2) or ((Y IS 1) and (X & 1) and Component)) return NaN;
+      const float value = (X & 1) ? 24.0f : -8.0f;
+      return Component ? (0.5f - 2.0f * value) : value;
+   });
+   auto coordinates = field_producer(scene, glVectorField, [](int X, int Y, int Component) {
+      if ((X IS 3) and (Y IS 4)) return NaN;
+      return (Component ? (X + 0.5f) : (2.0f * Y + 0.5f)) / SIZE;
+   });
+   auto lookup = create_lookup(scene, source);
+   CHECK(source and coordinates and lookup, "Effect creation failed");
+   CHECK(LOOKUPFX_SET_Coordinates(lookup, coordinates) IS ERR::Okay, "Coordinates assignment failed");
+   CHECK(LOOKUPFX_SET_EdgeMode(lookup, FEM::REPEAT) IS ERR::Okay, "EdgeMode assignment failed");
+   field_capture capture(2);
+   CHECK(capture.create(scene, lookup, nullptr), "Capture creation failed");
+   CHECK((scene.draw() IS ERR::Okay) and (capture.Draws IS 1), "Draw failed");
+
+   for (int y = 0; y < SIZE; y++) {
+      CHECK((capture.field(0, y, 0) IS 8.0f) and (capture.field(0, y, 1) IS -15.5f),
+         "Minified vector stripes at row %d gave (%g, %g)", y, capture.field(0, y, 0), capture.field(0, y, 1));
+      CHECK((capture.field(1, y, 0) IS -8.0f) and (capture.field(1, y, 1) IS 16.5f),
+         "Invalid vector taps at row %d must be excluded", y);
+      CHECK(std::isnan(capture.field(2, y, 0)) and std::isnan(capture.field(2, y, 1)),
+         "An entirely invalid footprint at row %d must stay invalid", y);
+   }
+   CHECK((capture.field(3, 3, 0) IS 8.0f) and (capture.field(3, 5, 0) IS 8.0f),
+      "A missing neighbour must use the one-sided derivative");
+   CHECK(std::isnan(capture.field(3, 4, 0)) and std::isnan(capture.field(3, 4, 1)),
+      "An invalid map centre must stay invalid");
+   return true;
+}
+
+//********************************************************************************************************************
 // Edge modes under rotation.  The input is a constant tile surrounded by a poison value, which marks pixels inside
 // the tile's device bounding box but outside the rotated tile.  Lookups beyond the tile must wrap, mirror or clamp
 // into the rotated tile, so every output pixel whose centre is inside the rotated filter region reads the constant.
@@ -714,6 +754,7 @@ static void filter_lookup_unit_tests(int &Passed, int &Total)
       { "numeric_values", lookup_tests::test_numeric_values },
       { "fractional_period", lookup_tests::test_fractional_period },
       { "coordinate_maps", lookup_tests::test_coordinate_maps },
+      { "numeric_minification", lookup_tests::test_numeric_minification },
       { "rotated_edges", lookup_tests::test_rotated_edges },
       { "conflicting_maps", lookup_tests::test_conflicting_maps }
    };

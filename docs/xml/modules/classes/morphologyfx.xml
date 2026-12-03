@@ -103,7 +103,7 @@
       <const name="COMPONENTS">Apply the operator to each component independently.</const>
     </constants>
 
-    <constants lookup="MKS" comment="MorphologyFX kernel shapes.">
+    <constants lookup="MKS" comment="Kernel shapes for MorphologyFX and PercentileFX.">
       <const name="CROSS">Use only the centre row and centre column.</const>
       <const name="ELLIPSE">Use the samples within the ellipse defined by the two radii.</const>
       <const name="RECTANGLE">Use the entire rectangular neighbourhood.</const>

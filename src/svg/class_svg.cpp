@@ -934,6 +934,11 @@ looked up through a full-size map fills the map's area.  Map samples that are in
 or fully transparent give transparent output pixels.  Invalid attribute values log a warning and retain their
 defaults.  Other renderers do not draw the element.
 
+Prefer numerical coordinate maps for smooth warps, especially when the source spans more than about 256 pixels.
+Use `xvg:outputMode="height"` on a numerical producer for `xMap` or `yMap`, or `xvg:outputMode="vector"` with
+`xvg:feMath` for `coordinates`.  An 8-bit ST map has 256 values in each of its red and green channels, so adjacent
+values can select positions more than a source pixel apart.  See @LookupFX for the effect of coordinate scale.
+
 The first filter below mirrors its source horizontally.  The second wraps its source around the centre of the filter
 region: `xvg:feMath` with the `position` operator generates the position of each pixel, which is converted to an
 angle and a radius that become the X and Y lookup coordinates.  The third repeats a texture tile at a rate that
@@ -1128,6 +1133,61 @@ the gradient of a noise field through 90 degrees to trace its contours with `xvg
     &lt;xvg:feMath in="ngy" in2="gx" operator="pack" xvg:outputMode="vector" result="tangent"/&gt;
     &lt;xvg:feFlow fieldMode="inputVector" field="tangent" fieldStrength="1" cellWidth="4%" cellHeight="4%"
       steps="40" strandWidth="1.2%" combineMode="over" content="colour" outputMode="image"/&gt;
+  &lt;/filter&gt;
+&lt;/defs&gt;
+</pre>
+
+The `xvg:fePercentile` element replaces each pixel with a percentile of its neighbourhood with @PercentileFX, for
+median denoising, painterly smoothing, colour-safe erosion and dilation, and smoothing of floating-point height
+fields.  Its attributes are unprefixed:
+
+<list type="bullet">
+<li>`in`: the colour image or floating-point scalar field to rank, as for standard primitives.  The output has the
+same format.  Floating-point vector inputs are not supported.  Sets @FilterEffect.Input.</li>
+<li>`radius`: one or two non-negative lengths giving the horizontal and vertical radii of the neighbourhood.  The
+vertical radius defaults to the horizontal one.  A percentage refers to the width or height of the filter region.
+`radiusX` and `radiusY` set one axis each.  Without these, the radius is one device pixel.  Radii are rounded to whole
+device pixels, a radius of zero disables ranking on that axis, and radii above 127 device pixels prevent the filter
+from drawing.  Sets @PercentileFX.RadiusX and @PercentileFX.RadiusY.</li>
+<li>`percentile`: the rank to select, from `0` (the minimum) through `50` (the median, and the default) to `100` (the
+maximum).  Sets @PercentileFX.Percentile.</li>
+<li>`kernelShape`: `rectangle` (the default), `ellipse` or `cross`.  Sets @PercentileFX.KernelShape.</li>
+<li>`rankMode`: how colour pixels are ordered: `luminance` (the default) or `alpha` select whole pixels, whereas
+`components` ranks each channel independently.  Sets @PercentileFX.RankMode.</li>
+<li>`alphaMode`: `preserve` (the default) keeps the alpha of the centre pixel, whereas `ranked` takes the alpha of the
+selected pixel, or ranks it independently under `components`.  Sets @PercentileFX.AlphaMode.</li>
+<li>`edgeMode`: `transparent`, `clamp` (the default), `repeat` or `mirror`, for samples beyond the input's subregion.
+`transparent` ranks transparent black, or 0 for floating-point inputs, beyond the input.  The `feConvolveMatrix`
+keywords `none`, `duplicate` and `wrap` are accepted as aliases.  Sets @PercentileFX.EdgeMode.</li>
+</list>
+
+`percentile` accepts a parameter map through an `xvg:param` child, so that one primitive can erode in one area and
+dilate in another.  The shared `x`, `y`, `width`, `height`, `result` and `color-interpolation-filters` attributes apply
+as they do to standard primitives.  Invalid attribute values log a warning and retain their defaults.  Other renderers
+do not draw the element.
+
+The first filter below removes speckle noise from the source graphic with a median that keeps its corners.  The
+second wears away the outline of a shape, eroding it at the left and dilating it at the right.  The third smooths a
+noise height field before lighting it.
+
+<pre>
+&lt;defs xmlns:xvg="http://www.kotuku.dev/xmlns/svg"&gt;
+  &lt;filter id="despeckle"&gt;
+    &lt;xvg:fePercentile in="SourceGraphic" radius="2" kernelShape="cross"/&gt;
+  &lt;/filter&gt;
+  &lt;filter id="wear" filterUnits="userSpaceOnUse" x="0" y="0" width="200" height="100"&gt;
+    &lt;feTurbulence type="fractalNoise" baseFrequency="0.05" result="noise"/&gt;
+    &lt;xvg:fePercentile in="SourceGraphic" radius="3" kernelShape="ellipse" alphaMode="ranked"&gt;
+      &lt;xvg:param target="percentile" in="noise" channel="red" min="0" max="100"/&gt;
+    &lt;/xvg:fePercentile&gt;
+  &lt;/filter&gt;
+  &lt;filter id="terrain"&gt;
+    &lt;feTurbulence type="fractalNoise" baseFrequency="0.02" numOctaves="5" xvg:outputMode="height"
+      result="height"/&gt;
+    &lt;xvg:fePercentile in="height" radius="3" kernelShape="ellipse" result="smooth"/&gt;
+    &lt;xvg:feLighting in="smooth" surfaceScale="40"&gt;
+      &lt;feDistantLight azimuth="225" elevation="45"/&gt;
+    &lt;/xvg:feLighting&gt;
   &lt;/filter&gt;
 &lt;/defs&gt;
 </pre>

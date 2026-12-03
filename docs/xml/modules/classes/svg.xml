@@ -656,6 +656,7 @@ subregion.  The <code>feConvolveMatrix</code> keywords <code>none</code>, <code>
 <class name="LookupFX" field="ResampleMethod">LookupFX.ResampleMethod</class>.</li>
 </list>
 <p>The shared <code>x</code>, <code>y</code>, <code>width</code>, <code>height</code>, <code>result</code> and <code>color-interpolation-filters</code> attributes apply as they do to standard primitives.  The default subregion follows the coordinate maps rather than the input, so a small texture looked up through a full-size map fills the map's area.  Map samples that are invalid, outside the map's subregion or fully transparent give transparent output pixels.  Invalid attribute values log a warning and retain their defaults.  Other renderers do not draw the element.</p>
+<p>Prefer numerical coordinate maps for smooth warps, especially when the source spans more than about 256 pixels. Use <code>xvg:outputMode=&quot;height&quot;</code> on a numerical producer for <code>xMap</code> or <code>yMap</code>, or <code>xvg:outputMode=&quot;vector&quot;</code> with <code>xvg:feMath</code> for <code>coordinates</code>.  An 8-bit ST map has 256 values in each of its red and green channels, so adjacent values can select positions more than a source pixel apart.  See <class name="LookupFX">LookupFX</class> for the effect of coordinate scale.</p>
 <p>The first filter below mirrors its source horizontally.  The second wraps its source around the centre of the filter region: <code>xvg:feMath</code> with the <code>position</code> operator generates the position of each pixel, which is converted to an angle and a radius that become the X and Y lookup coordinates.  The third repeats a texture tile at a rate that follows a cellular distance field.  The fourth applies an ST map image, whose red and green channels give the source position of each pixel.</p>
 <pre>&lt;defs xmlns:xvg=&quot;http://www.kotuku.dev/xmlns/svg&quot;&gt;
   &lt;filter id=&quot;mirror&quot;&gt;
@@ -814,6 +815,48 @@ accepted as aliases.  Sets <class name="EdgeFX" field="EdgeMode">EdgeFX.EdgeMode
     &lt;xvg:feMath in=&quot;ngy&quot; in2=&quot;gx&quot; operator=&quot;pack&quot; xvg:outputMode=&quot;vector&quot; result=&quot;tangent&quot;/&gt;
     &lt;xvg:feFlow fieldMode=&quot;inputVector&quot; field=&quot;tangent&quot; fieldStrength=&quot;1&quot; cellWidth=&quot;4%&quot; cellHeight=&quot;4%&quot;
       steps=&quot;40&quot; strandWidth=&quot;1.2%&quot; combineMode=&quot;over&quot; content=&quot;colour&quot; outputMode=&quot;image&quot;/&gt;
+  &lt;/filter&gt;
+&lt;/defs&gt;
+</pre>
+<p>The <code>xvg:fePercentile</code> element replaces each pixel with a percentile of its neighbourhood with <class name="PercentileFX">PercentileFX</class>, for median denoising, painterly smoothing, colour-safe erosion and dilation, and smoothing of floating-point height fields.  Its attributes are unprefixed:</p>
+<list type="bullet">
+<li><code>in</code>: the colour image or floating-point scalar field to rank, as for standard primitives.  The output has the
+same format.  Floating-point vector inputs are not supported.  Sets <class name="FilterEffect" field="Input">FilterEffect.Input</class>.</li>
+<li><code>radius</code>: one or two non-negative lengths giving the horizontal and vertical radii of the neighbourhood.  The
+vertical radius defaults to the horizontal one.  A percentage refers to the width or height of the filter region.
+<code>radiusX</code> and <code>radiusY</code> set one axis each.  Without these, the radius is one device pixel.  Radii are rounded to whole
+device pixels, a radius of zero disables ranking on that axis, and radii above 127 device pixels prevent the filter
+from drawing.  Sets <class name="PercentileFX" field="RadiusX">PercentileFX.RadiusX</class> and <class name="PercentileFX" field="RadiusY">PercentileFX.RadiusY</class>.</li>
+<li><code>percentile</code>: the rank to select, from <code>0</code> (the minimum) through <code>50</code> (the median, and the default) to <code>100</code> (the
+maximum).  Sets <class name="PercentileFX" field="Percentile">PercentileFX.Percentile</class>.</li>
+<li><code>kernelShape</code>: <code>rectangle</code> (the default), <code>ellipse</code> or <code>cross</code>.  Sets <class name="PercentileFX" field="KernelShape">PercentileFX.KernelShape</class>.</li>
+<li><code>rankMode</code>: how colour pixels are ordered: <code>luminance</code> (the default) or <code>alpha</code> select whole pixels, whereas
+<code>components</code> ranks each channel independently.  Sets <class name="PercentileFX" field="RankMode">PercentileFX.RankMode</class>.</li>
+<li><code>alphaMode</code>: <code>preserve</code> (the default) keeps the alpha of the centre pixel, whereas <code>ranked</code> takes the alpha of the
+selected pixel, or ranks it independently under <code>components</code>.  Sets <class name="PercentileFX" field="AlphaMode">PercentileFX.AlphaMode</class>.</li>
+<li><code>edgeMode</code>: <code>transparent</code>, <code>clamp</code> (the default), <code>repeat</code> or <code>mirror</code>, for samples beyond the input's subregion.
+<code>transparent</code> ranks transparent black, or 0 for floating-point inputs, beyond the input.  The <code>feConvolveMatrix</code>
+keywords <code>none</code>, <code>duplicate</code> and <code>wrap</code> are accepted as aliases.  Sets <class name="PercentileFX" field="EdgeMode">PercentileFX.EdgeMode</class>.</li>
+</list>
+<p><code>percentile</code> accepts a parameter map through an <code>xvg:param</code> child, so that one primitive can erode in one area and dilate in another.  The shared <code>x</code>, <code>y</code>, <code>width</code>, <code>height</code>, <code>result</code> and <code>color-interpolation-filters</code> attributes apply as they do to standard primitives.  Invalid attribute values log a warning and retain their defaults.  Other renderers do not draw the element.</p>
+<p>The first filter below removes speckle noise from the source graphic with a median that keeps its corners.  The second wears away the outline of a shape, eroding it at the left and dilating it at the right.  The third smooths a noise height field before lighting it.</p>
+<pre>&lt;defs xmlns:xvg=&quot;http://www.kotuku.dev/xmlns/svg&quot;&gt;
+  &lt;filter id=&quot;despeckle&quot;&gt;
+    &lt;xvg:fePercentile in=&quot;SourceGraphic&quot; radius=&quot;2&quot; kernelShape=&quot;cross&quot;/&gt;
+  &lt;/filter&gt;
+  &lt;filter id=&quot;wear&quot; filterUnits=&quot;userSpaceOnUse&quot; x=&quot;0&quot; y=&quot;0&quot; width=&quot;200&quot; height=&quot;100&quot;&gt;
+    &lt;feTurbulence type=&quot;fractalNoise&quot; baseFrequency=&quot;0.05&quot; result=&quot;noise&quot;/&gt;
+    &lt;xvg:fePercentile in=&quot;SourceGraphic&quot; radius=&quot;3&quot; kernelShape=&quot;ellipse&quot; alphaMode=&quot;ranked&quot;&gt;
+      &lt;xvg:param target=&quot;percentile&quot; in=&quot;noise&quot; channel=&quot;red&quot; min=&quot;0&quot; max=&quot;100&quot;/&gt;
+    &lt;/xvg:fePercentile&gt;
+  &lt;/filter&gt;
+  &lt;filter id=&quot;terrain&quot;&gt;
+    &lt;feTurbulence type=&quot;fractalNoise&quot; baseFrequency=&quot;0.02&quot; numOctaves=&quot;5&quot; xvg:outputMode=&quot;height&quot;
+      result=&quot;height&quot;/&gt;
+    &lt;xvg:fePercentile in=&quot;height&quot; radius=&quot;3&quot; kernelShape=&quot;ellipse&quot; result=&quot;smooth&quot;/&gt;
+    &lt;xvg:feLighting in=&quot;smooth&quot; surfaceScale=&quot;40&quot;&gt;
+      &lt;feDistantLight azimuth=&quot;225&quot; elevation=&quot;45&quot;/&gt;
+    &lt;/xvg:feLighting&gt;
   &lt;/filter&gt;
 &lt;/defs&gt;
 </pre>

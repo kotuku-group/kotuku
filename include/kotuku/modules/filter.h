@@ -30,6 +30,7 @@ class objMergeFX;
 class objMorphologyFX;
 class objOffsetFX;
 class objPavingFX;
+class objPercentileFX;
 class objRefractionFX;
 class objRemapFX;
 class objScatterFX;
@@ -214,7 +215,7 @@ enum class MOP : int {
    DILATE = 1,
 };
 
-// MorphologyFX kernel shapes.
+// Kernel shapes for MorphologyFX and PercentileFX.
 
 enum class MKS : int {
    NIL = 0,
@@ -229,6 +230,23 @@ enum class MCM : int {
    NIL = 0,
    COMPONENTS = 0,
    ALPHA = 1,
+};
+
+// PercentileFX ranking modes for colour input.
+
+enum class PRM : int {
+   NIL = 0,
+   LUMINANCE = 0,
+   ALPHA = 1,
+   COMPONENTS = 2,
+};
+
+// PercentileFX alpha modes for colour input.
+
+enum class PAM : int {
+   NIL = 0,
+   PRESERVE = 0,
+   RANKED = 1,
 };
 
 // Filter input edge addressing modes.
@@ -3771,6 +3789,109 @@ class objPavingFX : public objFilterEffect {
 
    inline ERR setPeriodY(const int Value) noexcept {
       auto field = &this->Class->Dictionary[44];
+      return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
+};
+
+// PercentileFX class definition
+
+#define VER_PERCENTILEFX (1.000000)
+
+class objPercentileFX : public objFilterEffect {
+   public:
+   static constexpr CLASSID CLASS_ID = CLASSID::PERCENTILEFX;
+   static constexpr CSTRING CLASS_NAME = "PercentileFX";
+
+   using create = kt::Create<objPercentileFX>;
+   objPercentileFX(objMetaClass *pClass, OBJECTID pUID) noexcept : objFilterEffect(pClass, pUID) {}
+
+   // Action stubs
+
+   inline ERR draw() noexcept { return Action(AC::Draw, this, nullptr); }
+   inline ERR drawArea(int X, int Y, int Width, int Height) noexcept {
+      struct acDraw args = { X, Y, Width, Height };
+      return Action(AC::Draw, this, &args);
+   }
+   inline ERR init() noexcept { return InitObject(this); }
+
+   // Customised field getting
+
+   inline ERR getRadiusX(Unit &Value) noexcept {
+      Value = *((Unit *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 0));
+      return ERR::Okay;
+   }
+
+   inline ERR getRadiusY(Unit &Value) noexcept {
+      Value = *((Unit *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 16));
+      return ERR::Okay;
+   }
+
+   inline ERR getPercentile(double &Value) noexcept {
+      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 32));
+      return ERR::Okay;
+   }
+
+   inline ERR getKernelShape(MKS &Value) noexcept {
+      Value = *((MKS *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 40));
+      return ERR::Okay;
+   }
+
+   inline ERR getRankMode(PRM &Value) noexcept {
+      Value = *((PRM *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 44));
+      return ERR::Okay;
+   }
+
+   inline ERR getAlphaMode(PAM &Value) noexcept {
+      Value = *((PAM *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 48));
+      return ERR::Okay;
+   }
+
+   inline ERR getEdgeMode(FEM &Value) noexcept {
+      Value = *((FEM *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 52));
+      return ERR::Okay;
+   }
+
+   inline ERR getXMLDef(std::string &Value) noexcept {
+      auto field = &this->Class->Dictionary[5];
+      return field->GetValue(this, &Value);
+   }
+
+
+   // Customised field setting
+
+   inline ERR setRadiusX(const Unit Value) noexcept {
+      auto field = &this->Class->Dictionary[21];
+      return field->WriteValue(this, field, FD_UNIT, &Value);
+   }
+
+   inline ERR setRadiusY(const Unit Value) noexcept {
+      auto field = &this->Class->Dictionary[22];
+      return field->WriteValue(this, field, FD_UNIT, &Value);
+   }
+
+   inline ERR setPercentile(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[20];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setKernelShape(const MKS Value) noexcept {
+      auto field = &this->Class->Dictionary[19];
+      return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
+   inline ERR setRankMode(const PRM Value) noexcept {
+      auto field = &this->Class->Dictionary[23];
+      return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
+   inline ERR setAlphaMode(const PAM Value) noexcept {
+      auto field = &this->Class->Dictionary[18];
+      return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
+   inline ERR setEdgeMode(const FEM Value) noexcept {
+      auto field = &this->Class->Dictionary[24];
       return field->WriteValue(this, field, FD_INT, &Value);
    }
 
