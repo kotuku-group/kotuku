@@ -7,7 +7,7 @@ that is distributed with this package.  Please refer to it for further informati
 
 Unit tests for WaitForObjects(), compiled into the Core when UNIT_TESTS is enabled and invoked via the public
 UnitTests() function.  The primary concern is signals and frees that are initiated from a child thread, which must
-be deferred to the main thread through the message queue (refer to notify_signal_wfo() and msg_waitforobjects()).
+be deferred to the main thread through the message queue (see notify_wait_for_objects() and msg_waitforobjects()).
 
 *********************************************************************************************************************/
 

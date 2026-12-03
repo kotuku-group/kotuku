@@ -403,8 +403,13 @@ end
 -- uncaught callback errors at or below ERR_Terminate do not become the script's result, which would fail the run.
 
 @Test(priority=7) function AssertAfterUncaughtCallbackErrorReportsItsOwnMessage()
-   processing.delayedCall(function() raise ERR_Cancelled, 'uncaught callback error' end)
-   processing.sleep(0.05)
+   local fired = false
+   processing.delayedCall(function()
+      fired = true
+      raise ERR_Cancelled, 'uncaught callback error'
+   end)
+   processing.sleep(0) -- Dispatches the queued call without waiting; the file-wide hotpath runs this 200 times
+   assert(fired, 'The delayed callback must run before the assert is tested')
 
    local message = 'no exception'
    try

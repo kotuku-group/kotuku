@@ -196,6 +196,7 @@ extMetaClass glMetaClass(&glMetaClass, 123);
 static ERR DEFAULT_Signal(OBJECTPTR Object, APTR Void)
 {
    Object->setFlag(NF::SIGNALLED);
+   notify_wait_for_objects(Object);
    return ERR::Okay;
 }
 

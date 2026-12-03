@@ -1207,6 +1207,7 @@ ERR    msg_event(APTR, int, MSGID, std::span<std::byte>);
 ERR    msg_threadcallback(APTR, int, MSGID, std::span<std::byte>);
 ERR    msg_threadaction(APTR, int, MSGID, std::span<std::byte>);
 ERR    msg_waitforobjects(APTR, int, MSGID, std::span<std::byte>);
+void   notify_wait_for_objects(OBJECTPTR);
 ERR    msg_free(APTR, int, MSGID, std::span<std::byte>);
 void   optimise_write_field(Field &);
 void   PrepareSleep(void);

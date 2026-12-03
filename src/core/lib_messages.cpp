@@ -45,7 +45,8 @@ static std::atomic_size_t glQueuedMessages = 0;
 static bool glWFOAnySignal = false; // Main-thread state for the active WaitForObjects() call
 static bool glWFOSignalReceived = false;
 static int glWFOMsgDepth = -1; // tlMsgRecursion level of the ProcessMessages() loop owned by the active WaitForObjects()
-static std::vector<OBJECTID> glWFOActive; // Objects monitored by every active WaitForObjects() call, outermost first
+static std::mutex glWFOActiveLock;
+static std::vector<OBJECTID> glWFOActive; // Objects requested by every active wait. Only the main thread modifies this.
 
 template <class T> inline APTR ResolveAddress(T *Pointer, int Offset) {
    return APTR(((int8_t *)Pointer) + Offset);
@@ -77,37 +78,28 @@ static ERR msghandler_free(ResourceRecord &Resource, APTR Address)
 static ResourceManager glResourceMsgHandler = { "Message", &msghandler_free, true };
 
 //********************************************************************************************************************
-// Handler for WaitForObjects().  If an object on the list is signalled then it is removed from the list.  A
-// message is sent once the list of objects that require signalling has been exhausted.
+// Called by the standard Signal action and by object destruction. Waits can start inside an action callback, where
+// changes to action subscriptions are deferred until the callback returns, so notifications come directly from Core.
 
-static void notify_signal_wfo(OBJECTPTR Object, ACTIONID ActionID, ERR Result, APTR Args)
+void notify_wait_for_objects(OBJECTPTR Object)
 {
-   if (!tlMainThread) {
-      // Signals and frees can be initiated from any thread, but glWFOList is owned by the main thread.  Defer
-      // processing by posting the object ID back to the main queue; see msg_waitforobjects() for the follow-up.
+   if (not tlMainThread) {
+      // Only the main thread can use the current wait's list. An enclosing wait may also need this notification.
       OBJECTID object_id = Object->UID;
+      {
+         const std::lock_guard lock(glWFOActiveLock);
+         if (std::ranges::find(glWFOActive, object_id) IS glWFOActive.end()) return;
+      }
       SendMessage(MSGID::WAIT_FOR_OBJECTS, MSF::NIL,
          std::span((const int8_t *)&object_id, sizeof(object_id)));
       return;
    }
 
-   if (auto lref = glWFOList.find(Object->UID); lref != glWFOList.end()) {
-      kt::Log log;
-      auto &ref = lref->second;
-      log.trace("Object #%d has been signalled from action %d.", Object->UID, ActionID);
-
-      // Clean up subscriptions and clear the signal
-
-      UnsubscribeAction(ref.Object, AC::Free, nullptr);
-      UnsubscribeAction(ref.Object, AC::Signal, nullptr);
-      ref.Object->clearFlag(NF::SIGNALLED);
-
-      glWFOList.erase(lref);
-
-      if ((glWFOAnySignal) or (glWFOList.empty())) {
+   if ((not glWFOSignalReceived) and glWFOList.erase(Object->UID)) {
+      Object->clearFlag(NF::SIGNALLED);
+      if (glWFOAnySignal or glWFOList.empty()) {
          glWFOSignalReceived = true;
-         log.trace(glWFOAnySignal ? "An object was signalled." : "All objects signalled.");
-         SendMessage(MSGID::WAIT_FOR_OBJECTS, MSF::NIL, {}); // Will result in ProcessMessages() terminating
+         SendMessage(MSGID::WAIT_FOR_OBJECTS, MSF::NIL, {});
       }
    }
 }
@@ -116,11 +108,12 @@ static void notify_signal_wfo(OBJECTPTR Object, ACTIONID ActionID, ERR Result, A
 // Handler for MSGID::WAIT_FOR_OBJECTS messages, called from ProcessMessages() on the main thread.  A message with
 // no payload indicates that the monitored object list is exhausted and the WaitForObjects() message loop can
 // terminate.  A message carrying an object ID is a signal or free that occurred on a child thread, deferred by
-// notify_signal_wfo() so that glWFOList is only ever modified by the main thread.
+// notify_wait_for_objects() so that glWFOList is only ever modified by the main thread.
 
 ERR msg_waitforobjects(APTR Custom, int MsgID, MSGID MsgType, std::span<std::byte> Message)
 {
    if (Message.size() >= sizeof(OBJECTID)) {
+      if (glWFOSignalReceived) return ERR::Okay;
       auto object_id = ((OBJECTID *)Message.data())[0];
       if (auto lref = glWFOList.find(object_id); lref != glWFOList.end()) {
          kt::Log log;
@@ -129,8 +122,6 @@ ERR msg_waitforobjects(APTR Custom, int MsgID, MSGID MsgType, std::span<std::byt
          if (lock.granted()) {
             if (lock.obj->defined(NF::SIGNALLED)) {
                log.trace("Object #%d was signalled from a child thread.", object_id);
-               UnsubscribeAction(lock.obj, AC::Free, nullptr);
-               UnsubscribeAction(lock.obj, AC::Signal, nullptr);
                lock.obj->clearFlag(NF::SIGNALLED);
                glWFOList.erase(lref);
                signal_received = true;
@@ -140,7 +131,7 @@ ERR msg_waitforobjects(APTR Custom, int MsgID, MSGID MsgType, std::span<std::byt
          else if ((lock.error IS ERR::MarkedForDeletion) or (lock.error IS ERR::DoesNotExist) or
                   (lock.error IS ERR::NoMatchingObject)) {
             // The object was freed - or its destruction is already guaranteed - on the child thread.  Freeing is
-            // equivalent to a signal, so the entry is removed; any remaining subscriptions die with the object.
+            // equivalent to a signal, so the entry is removed.
             log.trace("Object #%d was freed from a child thread.", object_id);
             glWFOList.erase(lref);
             signal_received = true;
@@ -770,13 +761,13 @@ By default, this function will only return once ALL of the objects are signalled
 It is guaranteed that the message queue will be consumed by ~ProcessMessages() at least once before this function
 returns.
 
-Note that if an object has been signalled prior to entry to this function, its signal flag will be cleared and the
-object will not be monitored.
+If an object has already been signalled, its signal flag is cleared and the object counts as completed.
+With `PMF::ANY_SIGNAL`, a single completion is consumed and any other signals remain pending.
 
-If this function is called recursively, the state of the earlier call will be preserved so that it will not be
-affected by subsequent calls.  A recursive call cannot monitor an object that an earlier call is still monitoring, and
-fails with `ERR::Recursion` before any messages are processed.  Signal a different object, such as a private object
-created for the nested wait, in that case.
+If this function is called recursively, an enclosing wait resumes after the nested wait returns. A recursive call
+that lists an object already monitored by an enclosing wait returns `ERR::Recursion` unless `PMF::NESTED_WAIT`
+is set. With this flag, a shared object's signal is consumed by the innermost wait that is monitoring it.
+Termination still completes every wait monitoring that object.
 
 -INPUT-
 int(PMF) Flags: Optional flags are specified here.
@@ -786,7 +777,6 @@ struct(*ObjectSignal) ObjectSignals: A null-terminated array of objects to monit
 -ERRORS-
 Okay
 OutsideMainThread
-MessageOperation
 Recursion
 SystemLocked
 Terminate
@@ -813,11 +803,7 @@ ERR WaitForObjects(PMF Flags, int Timeout, ObjectSignal *ObjectSignals)
    // Message processing is only possible from the main thread (for system design and synchronisation reasons)
    if (!tlMainThread) return log.warning(ERR::OutsideMainThread);
 
-   // Every wait subscribes to its objects with the same context and callback, so a nested wait on an object that an
-   // active wait already monitors would remove that wait's subscriptions when it finishes, leaving it unable to
-   // wake.  The nested wait is rejected instead.  Nothing has been changed at this point.
-
-   if (ObjectSignals) {
+   if (ObjectSignals and ((Flags & PMF::NESTED_WAIT) IS PMF::NIL)) {
       for (int i=0; ObjectSignals[i].Object; i++) {
          if (std::ranges::find(glWFOActive, ObjectSignals[i].Object->UID) != glWFOActive.end()) {
             log.detail("Object #%d is already monitored by an active wait.", ObjectSignals[i].Object->UID);
@@ -828,8 +814,9 @@ ERR WaitForObjects(PMF Flags, int Timeout, ObjectSignal *ObjectSignals)
 
    log.branch("Flags: $%.8x, Timeout: %d, Signals: %p", int(Flags), Timeout, ObjectSignals);
 
-   auto active_size = glWFOActive.size();
+   const auto active_size = glWFOActive.size();
    if (ObjectSignals) {
+      const std::lock_guard lock(glWFOActiveLock);
       for (int i=0; ObjectSignals[i].Object; i++) glWFOActive.push_back(ObjectSignals[i].Object->UID);
    }
 
@@ -840,14 +827,13 @@ ERR WaitForObjects(PMF Flags, int Timeout, ObjectSignal *ObjectSignals)
 
    auto error = ERR::Okay;
 
-   if (!glWFOList.empty()) std::swap(saved_list, glWFOList);
-   glWFOList.clear();
+   std::swap(saved_list, glWFOList);
    glWFOAnySignal = (Flags & PMF::ANY_SIGNAL) != PMF::NIL;
    glWFOSignalReceived = false;
    glWFOMsgDepth = tlMsgRecursion + 1;
 
    if (ObjectSignals) {
-      for (int i=0; ((!error) and (not glWFOSignalReceived) and (ObjectSignals[i].Object)); i++) {
+      for (int i=0; (not glWFOSignalReceived) and ObjectSignals[i].Object; i++) {
          kt::ScopedObjectLock lock(ObjectSignals[i].Object); // For thread safety
 
          if (lock.granted()) {
@@ -858,25 +844,14 @@ ERR WaitForObjects(PMF Flags, int Timeout, ObjectSignal *ObjectSignals)
                if (glWFOAnySignal) glWFOSignalReceived = true;
             }
             else {
-               // NB: An object being freed is treated as equivalent to it receiving a signal.
-               // Refer to notify_signal_wfo() for notification handling and clearing of signals.
                log.detail("Monitoring object #%d", ObjectSignals[i].Object->UID);
-               if (!SubscribeAction(ObjectSignals[i].Object, AC::Free, C_FUNCTION(notify_signal_wfo))) {
-                  if (!SubscribeAction(ObjectSignals[i].Object, AC::Signal, C_FUNCTION(notify_signal_wfo))) {
-                     glWFOList.insert(std::make_pair(ObjectSignals[i].Object->UID, ObjectSignals[i]));
-                  }
-                  else {
-                     UnsubscribeAction(ObjectSignals[i].Object, AC::Free, nullptr);
-                     error = ERR::MessageOperation;
-                  }
-               }
-               else error = ERR::MessageOperation;
+               glWFOList.emplace(ObjectSignals[i].Object->UID, ObjectSignals[i]);
             }
          }
       }
    }
 
-   if ((!error) and (not glWFOSignalReceived) and (not glWFOList.empty())) {
+   if ((not glWFOSignalReceived) and (not glWFOList.empty())) {
       if (Timeout < 0) { // No time-out will apply
          while ((not glWFOSignalReceived) and (not glWFOList.empty()) and (!error)) {
             error = ProcessMessages(Flags, -1);
@@ -900,24 +875,9 @@ ERR WaitForObjects(PMF Flags, int Timeout, ObjectSignal *ObjectSignals)
       error = ProcessMessages(Flags, 0);
    }
 
-   if (not glWFOList.empty()) { // Clean up if there are dangling subscriptions
-      for (auto &ref : glWFOList) {
-         // Lock by ID rather than pointer; a child thread may have freed the object with its
-         // deferred notification still unprocessed (see msg_waitforobjects()).
-         kt::ScopedObjectLock lock(ref.first);
-         if (lock.granted()) {
-            UnsubscribeAction(lock.obj, AC::Free, nullptr);
-            UnsubscribeAction(lock.obj, AC::Signal, nullptr);
-         }
-      }
-      glWFOList.clear();
-   }
-
-   if (!saved_list.empty()) {
-      std::swap(glWFOList, saved_list);
-
-      // Signals and frees directed at the outer wait's objects were dropped by notify_signal_wfo() while this nested
-      // list was active.  Reconcile them now so that the outer wait doesn't sleep through a wake-up.
+   std::swap(glWFOList, saved_list);
+   if ((not saved_signal_received) and (not glWFOList.empty())) {
+      // The outer wait was suspended. Check for pending signals and objects freed while the nested list was active.
 
       bool outer_signalled = false;
       for (auto it = glWFOList.begin(); it != glWFOList.end(); ) {
@@ -925,8 +885,6 @@ ERR WaitForObjects(PMF Flags, int Timeout, ObjectSignal *ObjectSignals)
          kt::ScopedObjectLock lock(it->first);
          if (lock.granted()) {
             if (lock.obj->defined(NF::SIGNALLED)) {
-               UnsubscribeAction(lock.obj, AC::Free, nullptr);
-               UnsubscribeAction(lock.obj, AC::Signal, nullptr);
                lock.obj->clearFlag(NF::SIGNALLED);
                signalled = true;
             }
@@ -940,6 +898,7 @@ ERR WaitForObjects(PMF Flags, int Timeout, ObjectSignal *ObjectSignals)
             log.trace("Object #%d was signalled during a nested wait.", it->first);
             it = glWFOList.erase(it);
             outer_signalled = true;
+            if (saved_any_signal) break;
          }
          else it++;
       }
@@ -952,7 +911,10 @@ ERR WaitForObjects(PMF Flags, int Timeout, ObjectSignal *ObjectSignals)
    glWFOAnySignal = saved_any_signal;
    glWFOSignalReceived = saved_signal_received;
    glWFOMsgDepth = saved_msg_depth;
-   glWFOActive.resize(active_size);
+   {
+      const std::lock_guard lock(glWFOActiveLock);
+      glWFOActive.resize(active_size);
+   }
 
    if ((error > ERR::ExceptionThreshold) and (error != ERR::Timeout)) log.warning(error);
 
