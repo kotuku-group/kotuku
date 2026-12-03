@@ -7,17 +7,25 @@ xvg:feMath from the position operator.
 Row 2: a 44 x 44 texture tile repeated at a rate that follows a cellular distance field, an ST map image whose red
 and green channels hold source positions, a mirrored 3 x 3 repeat without maps, and a fractal noise height field
 swirled at full float precision before a gradient map colours it.
+Row 3: the same horizontal flip using an 8-bit red/green map and a floating-point vector map.  Across the
+460-pixel source, adjacent 8-bit coordinates are about 1.8 pixels apart.  Use a numerical map for smooth edges.
+-->
 
-Each tile is a 220 x 220 filter region in its own user space. -->
-
-<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" width="980" height="500"
-  viewBox="0 0 980 500">
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" width="980" height="750"
+  viewBox="0 0 980 750">
   <defs>
     <pattern id="checks" patternUnits="userSpaceOnUse" width="22" height="22">
       <rect width="22" height="22" fill="#f4f1de"/>
       <rect width="11" height="11" fill="#3d405b"/>
       <rect x="11" y="11" width="11" height="11" fill="#e07a5f"/>
     </pattern>
+
+    <pattern id="pinstripes" patternUnits="userSpaceOnUse" width="14" height="14" patternTransform="rotate(28)">
+      <rect width="14" height="14" fill="#14213d"/>
+      <rect width="2" height="14" fill="#f4f1de"/>
+      <rect x="5" width="1" height="14" fill="#2ec4b6"/>
+    </pattern>
+    <rect id="stripe_texture" width="460" height="190" fill="url(#pinstripes)"/>
 
     <!-- A checked texture with a green band along the top and a gold band along the left, so that orientation
       survives the remap. -->
@@ -153,9 +161,23 @@ Each tile is a 220 x 220 filter region in its own user space. -->
       <xvg:feLookup in="height" coordinates="coords" result="warped"/>
       <xvg:feGradientMap in="warped" colormap="cmap:viridis"/>
     </filter>
+
+    <!-- Row 3.  Both maps come from POSITION so only their storage precision differs. -->
+
+    <filter id="flip_image_map" filterUnits="userSpaceOnUse" x="0" y="0" width="460" height="190"
+      color-interpolation-filters="sRGB">
+      <xvg:feMath operator="position" xvg:outputMode="image" result="pos"/>
+      <xvg:feLookup in="SourceGraphic" coordinates="pos" scaleX="-1" offsetX="1" edgeMode="clamp"/>
+    </filter>
+
+    <filter id="flip_vector_map" filterUnits="userSpaceOnUse" x="0" y="0" width="460" height="190"
+      color-interpolation-filters="sRGB">
+      <xvg:feMath operator="position" xvg:outputMode="vector" result="pos"/>
+      <xvg:feLookup in="SourceGraphic" coordinates="pos" scaleX="-1" offsetX="1" edgeMode="clamp"/>
+    </filter>
   </defs>
 
-  <rect width="980" height="500" fill="#101418"/>
+  <rect width="980" height="750" fill="#101418"/>
 
   <g transform="translate(20 20)"><use href="#texture" filter="url(#polar)"/></g>
   <g transform="translate(260 20)"><use href="#target" filter="url(#inverse_polar)"/></g>
@@ -166,4 +188,11 @@ Each tile is a 220 x 220 filter region in its own user space. -->
   <g transform="translate(260 260)"><use href="#texture" filter="url(#stmap)"/></g>
   <g transform="translate(500 260)"><use href="#target" filter="url(#mirror_tiles)"/></g>
   <g transform="translate(740 260)"><rect width="220" height="220" filter="url(#warped_height)"/></g>
+
+  <g font-family="Noto Sans" font-size="16" fill="#f4f1de">
+    <text x="20" y="525">8-bit red/green map</text>
+    <text x="500" y="525">Floating-point vector map</text>
+  </g>
+  <g transform="translate(20 540)"><use href="#stripe_texture" filter="url(#flip_image_map)"/></g>
+  <g transform="translate(500 540)"><use href="#stripe_texture" filter="url(#flip_vector_map)"/></g>
 </svg>

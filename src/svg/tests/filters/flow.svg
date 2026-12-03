@@ -1,14 +1,12 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- FlowFX through xvg:feFlow.
-
+<!--
 Concentric contour flow steered by an external inputVector field, built by adding a vertical red ramp to a
 horizontal green ramp so that (2R - 1, 2G - 1) circles the centre;
 
 a 55 x 55 periodic flow tile repeated by feTile and then lit (no seams may be visible);
 
-and wood grain from mode="lic" with the angle bent by a fractal noise map.
-
-Each tile is a 220 x 220 filter region in its own user space. -->
+and wood bark from mode="lic" with the angle bent by a fractal noise map.
+-->
 
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" width="740" height="260"
   viewBox="0 0 740 260">
@@ -31,16 +29,21 @@ Each tile is a 220 x 220 filter region in its own user space. -->
       <feComposite in="red" in2="green" operator="arithmetic" k2="1" k3="1" result="field"/>
       <xvg:feFlow seed="14" fieldMode="inputVector" field="field" cellWidth="5%" cellHeight="5%" steps="36"
         stepLength="1.2%" strandWidth="1.8%" combineMode="over" result="height"/>
-      <xvg:feFlow seed="14" fieldMode="inputVector" field="field" cellWidth="5%" cellHeight="5%" steps="36"
-        stepLength="1.2%" strandWidth="1.8%" combineMode="over" content="id" result="id"/>
 
-      <xvg:feGradientMap in="id" result="albedo">
+      <!-- Use the same strands for the albedo and blend their colours by coverage. -->
+      <xvg:feFlow seed="14" fieldMode="inputVector" field="field" cellWidth="5%" cellHeight="5%" steps="36"
+        stepLength="1.2%" strandWidth="1.8%" combineMode="over" content="colour" outputMode="image" result="strands">
         <stop offset="0" stop-color="#1b4965"/>
         <stop offset="0.5" stop-color="#5fa8d3"/>
         <stop offset="1" stop-color="#cae9ff"/>
-      </xvg:feGradientMap>
+      </xvg:feFlow>
+      <feFlood flood-color="#1b4965" result="base"/>
+      <feComposite in="strands" in2="base" operator="over" result="albedo"/>
 
-      <xvg:feLighting in="height" in2="albedo" surfaceScale="4" diffuseConstant="1" specularConstant="0.4"
+      <!-- Soften steep strand overlaps before computing lighting normals. -->
+      <feGaussianBlur in="height" stdDeviation="0.35" xvg:outputMode="height" result="smoothHeight"/>
+
+      <xvg:feLighting in="smoothHeight" in2="albedo" surfaceScale="4" diffuseConstant="1" specularConstant="0.4"
         specularExponent="20" ambient="#202428">
         <feDistantLight azimuth="225" elevation="50"/>
       </xvg:feLighting>

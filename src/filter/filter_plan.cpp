@@ -87,15 +87,19 @@ static ERR prepare_filter_plan(extVectorFilter *Filter, filter_plan &Plan)
 
       if (operation.InputFormat) {
          // A valid producer precedes its consumer, so its format is already known.  An invalid reference keeps the
-         // RGBA8 default and is reported when the inputs are resolved.
-         format = filter_surface_format::RGBA8;
+         // RGBA8 default.  Keep explicit format restrictions for the binding check below.
+         auto input_format = filter_surface_format::RGBA8;
          if (effect->SourceType IS VSF::REFERENCE) {
             if (auto producer = positions.find(effect->Input); (producer != positions.end()) and
                 (producer->second < i)) {
-               format = Plan.Steps[producer->second].Format;
+               input_format = Plan.Steps[producer->second].Format;
             }
          }
-         operation.Primary = filter_input_kind_of(format);
+         if ((operation.Primary IS filter_input_kind::IMAGE) or
+             supports_filter_input(input_format, { .Kind = operation.Primary })) {
+            format = input_format;
+            operation.Primary = filter_input_kind_of(format);
+         }
       }
 
       Plan.Steps.push_back({ .Effect = effect, .Operation = operation, .Inputs = {}, .Format = format });

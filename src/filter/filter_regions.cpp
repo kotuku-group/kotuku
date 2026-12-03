@@ -104,10 +104,10 @@ static ERR filter_reach(const filter_render_context &Render, double &ReachX, dou
             (unbounded or (std::isfinite(Sampling.X) and std::isfinite(Sampling.Y)));
       };
 
-      if (not valid(sampling)) {
+      if ((sampling.Error != ERR::Okay) or (not valid(sampling))) {
          kt::Log("FilterGeometry").warning("%s #%d has invalid sampling reach.", step.Effect->className(),
             step.Effect->UID);
-         return ERR::InvalidValue;
+         return (sampling.Error != ERR::Okay) ? sampling.Error : ERR::InvalidValue;
       }
 
       double reach_x = sampling.X, reach_y = sampling.Y;
@@ -184,8 +184,8 @@ static TClipRectangle<double> resolve_subregion(const filter_render_context &, c
 // Reserve the input areas that an effect can read in full, with the sampling margin they may need, even when they
 // are off-page.  These are the source tiles of TileFX, which can be patches of standard sources, and the subregions
 // of inputs declared with WholeProducer.  ScatterFX can also read standard sources over the filter region or a
-// source rectangle.  Optional expansions are included only if Fits accepts the result.  Returns true if an
-// optional expansion was included.
+// source rectangle.  Clamped rank filters can read an edge beyond the page margin.  Optional expansions are
+// included only if Fits accepts the result.  Returns true if an optional expansion was included.
 
 template<class FITS>
 static bool include_whole_inputs(filter_render_context &Render, const TClipRectangle<double> &Region,
@@ -197,12 +197,17 @@ static bool include_whole_inputs(filter_render_context &Render, const TClipRecta
    auto is_scatter = [](const filter_step &Step) {
       return Step.Effect->classID() IS CLASSID::SCATTERFX;
    };
+   auto clamps_input = [](const filter_step &Step) {
+      return (Step.Effect->classID() IS CLASSID::PERCENTILEFX) and
+         (((const extPercentileFX *)Step.Effect)->EdgeMode IS FEM::CLAMP);
+   };
    auto whole_producer = [](const filter_input &Input) {
       return Input.Contract.WholeProducer and Input.Producer;
    };
    auto &steps = Render.Plan.Steps;
    if (std::ranges::none_of(steps, [&](const filter_step &Step) {
-      return is_tile(Step) or is_scatter(Step) or std::ranges::any_of(Step.Inputs, whole_producer);
+      return is_tile(Step) or is_scatter(Step) or clamps_input(Step) or
+         std::ranges::any_of(Step.Inputs, whole_producer);
    })) return false;
 
    // Resolve in draw order so that a producer can inherit the subregion of an earlier effect.
@@ -243,11 +248,10 @@ static bool include_whole_inputs(filter_render_context &Render, const TClipRecta
    }
 
    bool included = false;
-   auto include_if_fits = [&](const TClipRectangle<double> &Area) {
-      const auto bounds = area_bounds(Area);
-      if (not bounds.valid()) return;
+   auto include_if_fits = [&](const TClipRectangle<double> &Bounds) {
+      if (not Bounds.valid()) return;
       auto expanded = Clip;
-      expanded.expanding(bounds);
+      expanded.expanding(Bounds);
       if (expanded.as_array() IS Clip.as_array()) return;
       if (not Fits(expanded)) return;
       Clip = expanded;
@@ -280,15 +284,56 @@ static bool include_whole_inputs(filter_render_context &Render, const TClipRecta
                unit_oy + (particle.Y + particle.Height) * unit_height };
             read.shrinking(Render.FilterRegion);
          }
-         include_if_fits(read);
+         include_if_fits(area_bounds(read));
       }
    }
 
    for (const auto &step : steps) {
       if (not step.Subregion.valid()) continue;
       for (const auto &input : step.Inputs) {
-         if (whole_producer(input)) include_if_fits(input.Producer->Subregion);
+         if (whole_producer(input)) include_if_fits(area_bounds(input.Producer->Subregion));
       }
+   }
+
+   // Walk back towards the inputs so a later effect can pull an earlier clamp operation beyond the page.
+   // An aligned source only needs the nearest row or column on an axis that misses the clip.  A rotated or
+   // skewed source may need a different edge for each tap, and the resolver can search for a valid pixel along it.
+
+   auto clamp_axis = [](double Start, double End, double Min, double Max) -> std::pair<double, double> {
+      if (End <= Min) return { Min, std::min(Min + 1.0, Max) };
+      if (Start >= Max) return { std::max(Max - 1.0, Min), Max };
+      return { std::max(Start, Min), std::min(End, Max) };
+   };
+
+   const bool transformed = (Render.ToScene.shx != 0) or (Render.ToScene.shy != 0);
+   for (const auto &step : steps | std::views::reverse) {
+      if (not clamps_input(step)) continue;
+      auto output = step.Subregion;
+      output.shrinking(Render.FilterRegion);
+      if ((not output.valid()) or (not transform_filter_region(output, Render.ToScene))) continue;
+      output.shrinking(Clip);
+      if (not output.valid()) continue;
+
+      const auto producer = step.Inputs.front().Producer;
+      auto source = producer ? producer->Subregion : Render.FilterRegion;
+      source.shrinking(Render.FilterRegion);
+      if ((not source.valid()) or (not transform_filter_region(source, Render.ToScene))) continue;
+      source.shrinking(Region);
+      if (not source.valid()) continue;
+
+      auto needed = source;
+      if (not transformed) {
+         const auto [left, right] = clamp_axis(Clip.left, Clip.right, source.left, source.right);
+         const auto [top, bottom] = clamp_axis(Clip.top, Clip.bottom, source.top, source.bottom);
+         needed = { left, top, right, bottom };
+      }
+      if ((needed.left >= Clip.left) and (needed.top >= Clip.top) and
+          (needed.right <= Clip.right) and (needed.bottom <= Clip.bottom)) continue;
+
+      needed = { std::floor(needed.left) - MarginX, std::floor(needed.top) - MarginY,
+         std::ceil(needed.right) + MarginX, std::ceil(needed.bottom) + MarginY };
+      needed.shrinking(Region);
+      include_if_fits(needed);
    }
    return included;
 }

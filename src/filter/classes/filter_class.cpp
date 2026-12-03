@@ -348,6 +348,7 @@ static ERR describe_filter_xml(extFilterEffect *Effect, filter_xml_element &Elem
       case CLASSID::MORPHOLOGYFX:   error = morphology_xml(*(extMorphologyFX *)Effect, Element); break;
       case CLASSID::OFFSETFX:       error = offset_xml(*(extOffsetFX *)Effect, Element); break;
       case CLASSID::PAVINGFX:       error = paving_xml(*(extPavingFX *)Effect, Element); break;
+      case CLASSID::PERCENTILEFX:   error = percentile_xml(*(extPercentileFX *)Effect, Element); break;
       case CLASSID::REFRACTIONFX:   error = refraction_xml(*(extRefractionFX *)Effect, Element); break;
       case CLASSID::REMAPFX:        error = remap_xml(*(extRemapFX *)Effect, Element); break;
       case CLASSID::SCATTERFX:      error = scatter_xml(*(extScatterFX *)Effect, Element); break;

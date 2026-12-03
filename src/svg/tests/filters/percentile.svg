@@ -1,0 +1,168 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+PercentileFX through xvg:fePercentile.
+
+Row 1: shapes sprinkled with salt and pepper noise; the noise removed by a rectangular median; the same median with a
+cross-shaped neighbourhood, which keeps the corners of the shapes; and a grainy texture flattened into a painterly
+finish by a whole-pixel luminance median, which introduces no new colours.
+
+Row 2: the same texture under a component median, which mixes channels from different pixels; the shapes eroded by
+a whole-pixel minimum with ranked alpha, over a faint dilation by the maximum; organic wear from a percentile mapped
+from fractal noise through xvg:param, eroding in some places and dilating in others; and a rough feTurbulence height
+field lit by xvg:feLighting, raw on the left and smoothed by a floating-point median on the right.
+-->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" width="980" height="500"
+  viewBox="0 0 980 500">
+  <defs>
+    <g id="shapes">
+      <rect width="220" height="220" fill="#14213d"/>
+      <circle cx="70" cy="80" r="45" fill="#fca311"/>
+      <rect x="110" y="40" width="80" height="120" fill="#2ec4b6"/>
+      <path d="M20 200 L110 120 L200 200 Z" fill="#e5e5e5"/>
+    </g>
+
+    <g id="glyphs">
+      <rect width="220" height="220" fill="none"/>
+      <circle cx="70" cy="80" r="45" fill="#fca311"/>
+      <rect x="110" y="40" width="80" height="120" fill="#2ec4b6"/>
+      <path d="M20 200 L110 120 L200 200 Z" fill="#e5e5e5"/>
+    </g>
+
+    <rect id="blank" width="220" height="220" fill="#000"/>
+
+    <!-- Row 1.  Specks are opaque where the noise alpha is high, and black or white according to its red channel. -->
+
+    <filter id="noisy" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" baseFrequency="0.9" seed="2" result="noise"/>
+      <feColorMatrix in="noise" type="matrix" values="1 0 0 0 0  1 0 0 0 0  1 0 0 0 0  0 0 0 1 0"/>
+      <feComponentTransfer>
+        <feFuncR type="discrete" tableValues="0 1"/>
+        <feFuncG type="discrete" tableValues="0 1"/>
+        <feFuncB type="discrete" tableValues="0 1"/>
+        <feFuncA type="linear" slope="12" intercept="-8"/>
+      </feComponentTransfer>
+      <feComponentTransfer result="specks">
+        <feFuncA type="discrete" tableValues="0 1"/>
+      </feComponentTransfer>
+      <feComposite in="specks" in2="SourceGraphic" operator="over"/>
+    </filter>
+
+    <filter id="median" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" baseFrequency="0.9" seed="2" result="noise"/>
+      <feColorMatrix in="noise" type="matrix" values="1 0 0 0 0  1 0 0 0 0  1 0 0 0 0  0 0 0 1 0"/>
+      <feComponentTransfer>
+        <feFuncR type="discrete" tableValues="0 1"/>
+        <feFuncG type="discrete" tableValues="0 1"/>
+        <feFuncB type="discrete" tableValues="0 1"/>
+        <feFuncA type="linear" slope="12" intercept="-8"/>
+      </feComponentTransfer>
+      <feComponentTransfer result="specks">
+        <feFuncA type="discrete" tableValues="0 1"/>
+      </feComponentTransfer>
+      <feComposite in="specks" in2="SourceGraphic" operator="over" result="noisy"/>
+      <xvg:fePercentile in="noisy" radius="2"/>
+    </filter>
+
+    <filter id="median-cross" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" baseFrequency="0.9" seed="2" result="noise"/>
+      <feColorMatrix in="noise" type="matrix" values="1 0 0 0 0  1 0 0 0 0  1 0 0 0 0  0 0 0 1 0"/>
+      <feComponentTransfer>
+        <feFuncR type="discrete" tableValues="0 1"/>
+        <feFuncG type="discrete" tableValues="0 1"/>
+        <feFuncB type="discrete" tableValues="0 1"/>
+        <feFuncA type="linear" slope="12" intercept="-8"/>
+      </feComponentTransfer>
+      <feComponentTransfer result="specks">
+        <feFuncA type="discrete" tableValues="0 1"/>
+      </feComponentTransfer>
+      <feComposite in="specks" in2="SourceGraphic" operator="over" result="noisy"/>
+      <xvg:fePercentile in="noisy" radius="2" kernelShape="cross"/>
+    </filter>
+
+    <!-- The texture multiplies the shapes by coloured turbulence. -->
+
+    <filter id="painterly" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <feTurbulence type="turbulence" baseFrequency="0.08" numOctaves="3" seed="6" result="grain"/>
+      <feColorMatrix in="grain" type="matrix" values="1.6 0 0 0 0.2  0 1.6 0 0 0.2  0 0 1.6 0 0.2  0 0 0 0 1"
+        result="tint"/>
+      <feBlend in="SourceGraphic" in2="tint" mode="multiply" result="textured"/>
+      <xvg:fePercentile in="textured" radius="4" kernelShape="ellipse"/>
+    </filter>
+
+    <!-- Row 2 -->
+
+    <filter id="components" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <feTurbulence type="turbulence" baseFrequency="0.08" numOctaves="3" seed="6" result="grain"/>
+      <feColorMatrix in="grain" type="matrix" values="1.6 0 0 0 0.2  0 1.6 0 0 0.2  0 0 1.6 0 0.2  0 0 0 0 1"
+        result="tint"/>
+      <feBlend in="SourceGraphic" in2="tint" mode="multiply" result="textured"/>
+      <xvg:fePercentile in="textured" radius="4" kernelShape="ellipse" rankMode="components"/>
+    </filter>
+
+    <filter id="morph" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:fePercentile in="SourceGraphic" radius="8" kernelShape="ellipse" percentile="100" alphaMode="ranked"
+        result="dilated"/>
+      <feComponentTransfer in="dilated" result="halo">
+        <feFuncA type="linear" slope="0.3"/>
+      </feComponentTransfer>
+      <xvg:fePercentile in="SourceGraphic" radius="8" kernelShape="ellipse" percentile="0" alphaMode="ranked"
+        result="eroded"/>
+      <feMerge><feMergeNode in="halo"/><feMergeNode in="eroded"/></feMerge>
+    </filter>
+
+    <!-- The noise is stretched from its narrow range around 0.5 so that the mapped percentile reaches 0 and 100. -->
+
+    <filter id="wear" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" baseFrequency="0.05" numOctaves="3" seed="11" result="noise"/>
+      <feComponentTransfer in="noise" result="wear">
+        <feFuncR type="linear" slope="3" intercept="-1"/>
+        <feFuncA type="linear" slope="0" intercept="1"/>
+      </feComponentTransfer>
+      <xvg:fePercentile in="SourceGraphic" radius="5" kernelShape="ellipse" alphaMode="ranked">
+        <xvg:param target="percentile" in="wear" channel="red" min="0" max="100"/>
+      </xvg:fePercentile>
+    </filter>
+
+    <filter id="terrain" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" baseFrequency="0.03" numOctaves="7" seed="9" xvg:outputMode="height"
+        result="height"/>
+      <xvg:fePercentile in="height" radius="4" kernelShape="ellipse" result="smooth"/>
+
+      <xvg:feGradientMap in="height" inputMin="0.3" inputMax="0.7" result="albedo">
+        <stop offset="0" stop-color="#3b4a2f"/>
+        <stop offset="1" stop-color="#c2b49a"/>
+      </xvg:feGradientMap>
+
+      <xvg:feLighting in="height" in2="albedo" surfaceScale="40" specularConstant="0.2" ambient="#606060"
+        x="0" y="0" width="110" height="220" result="raw">
+        <feDistantLight azimuth="225" elevation="40"/>
+      </xvg:feLighting>
+      <xvg:feLighting in="smooth" in2="albedo" surfaceScale="40" specularConstant="0.2" ambient="#606060"
+        x="110" y="0" width="110" height="220" result="smoothed">
+        <feDistantLight azimuth="225" elevation="40"/>
+      </xvg:feLighting>
+      <feMerge><feMergeNode in="raw"/><feMergeNode in="smoothed"/></feMerge>
+    </filter>
+  </defs>
+
+  <rect width="980" height="500" fill="#101418"/>
+
+  <g transform="translate(20 20)"><use href="#shapes" filter="url(#noisy)"/></g>
+  <g transform="translate(260 20)"><use href="#shapes" filter="url(#median)"/></g>
+  <g transform="translate(500 20)"><use href="#shapes" filter="url(#median-cross)"/></g>
+  <g transform="translate(740 20)"><use href="#shapes" filter="url(#painterly)"/></g>
+
+  <g transform="translate(20 260)"><use href="#shapes" filter="url(#components)"/></g>
+  <g transform="translate(260 260)"><use href="#glyphs" filter="url(#morph)"/></g>
+  <g transform="translate(500 260)"><use href="#glyphs" filter="url(#wear)"/></g>
+  <g transform="translate(740 260)"><use href="#blank" filter="url(#terrain)"/></g>
+</svg>

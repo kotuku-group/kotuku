@@ -365,9 +365,10 @@ end
 @Test global function Convolve()           pHashTestSVG('filters/convolve.svg', array<byte> { 28,28,240,225,65,158,207,99 }, 6, true) end
 @Test global function GradientMap()        hashTestSVG('filters/gradient_map.svg', 0x48b95012) end
 @Test global function MathFilters()        hashTestSVG('filters/math.svg', 0x5d9f5dbd) end
-@Test global function LookupFilters()      hashTestSVG('filters/lookup.svg', 0x25892394) end
+@Test global function LookupFilters()      hashTestSVG('filters/lookup.svg', 0x0e8d5ba8) end
 @Test global function RefractionFilters()  hashTestSVG('filters/refraction.svg', 0xc5105ecc) end
-@Test global function EdgeFilters()        hashTestSVG('filters/edge.svg', 0x279d7333) end
+@Test global function EdgeFilters()        hashTestSVG('filters/edge.svg', 0x4c55bf42) end
+@Test global function PercentileFilters()  hashTestSVG('filters/percentile.svg', 0x9ff0677a) end
 @Test global function TileFilters()        hashTestSVG('filters/tile.svg', 0x2d8dd773) end
 @Test global function ConvolveUnit2()      hashTestSVG('filters/kernel_unit_length_2.svg', 0x580ae3ba) end
 @Test global function ConvolveUnit05()     hashTestSVG('filters/kernel_unit_length_0_5.svg', 0xb071bda1) end

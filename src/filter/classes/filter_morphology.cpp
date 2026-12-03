@@ -296,14 +296,6 @@ static void morph_line(int SourceStart, int SourceEnd, int DestStart, int DestEn
 
 //********************************************************************************************************************
 
-static int ellipse_span(int RadiusX, int RadiusY, int Offset)
-{
-   const double fraction = double(Offset) / RadiusY;
-   return int(std::floor(RadiusX * std::sqrt(1.0 - fraction * fraction) + 1e-9));
-}
-
-//********************************************************************************************************************
-
 template<bool Dilate, class T>
 static ERR draw_morphology_channels(extMorphologyFX *Self, const filter_surface_view &Source,
    const filter_surface_view &Target, T *Dest, int RadiusX, int RadiusY, int Alpha)
@@ -326,7 +318,7 @@ static ERR draw_morphology_channels(extMorphologyFX *Self, const filter_surface_
    const int far_x = std::max(right - 1 - valid.left, valid.right - 1 - left);
    const int far_y = std::max(bottom - 1 - valid.top, valid.bottom - 1 - top);
    const bool ellipse = (Self->KernelShape IS MKS::ELLIPSE) and RadiusX and RadiusY and
-      ((far_y > RadiusY) or (ellipse_span(RadiusX, RadiusY, far_y) < far_x));
+      ((far_y > RadiusY) or (filter_ellipse_span(RadiusX, RadiusY, far_y) < far_x));
    if (ellipse) {
       // Sliding extrema remove the horizontal radius from the cost. Bound the remaining work across row pairs.
       constexpr size_t max_ellipse_work = 128u * 1024u * 1024u;
@@ -347,7 +339,7 @@ static ERR draw_morphology_channels(extMorphologyFX *Self, const filter_surface_
    if (ellipse) {
       if (auto error = get_filter_scratch(Self, size_t(RadiusY) + 1, spans); error != ERR::Okay) return error;
       for (int offset=0; offset <= RadiusY; ++offset) {
-         spans[offset] = ellipse_span(RadiusX, RadiusY, offset);
+         spans[offset] = filter_ellipse_span(RadiusX, RadiusY, offset);
       }
    }
    else if (RadiusX and RadiusY and (not cross)) {

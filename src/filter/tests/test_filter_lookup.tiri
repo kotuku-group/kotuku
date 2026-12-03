@@ -225,6 +225,23 @@ end
    assert(at(beyond, 12, 4) is '0,0,0,0', 'Scaled lookup beyond the region must be transparent')
 end
 
+@Test function BilinearMinification()
+   for method in values(array<int> { VSM_BILINEAR, VSM_AUTO }) do
+      -- Each pixel spans a full repeat of the red and green blocks in the upper half of the source.
+      local repeated = lookup({ sourceType=VSF_GRAPHIC, scaleX=SIZE, offsetX=0.25, edgeMode=FEM_REPEAT,
+         resampleMethod=method })
+      for x in {0 to SIZE} do
+         local pixel = at(repeated, x, 3).split(',')
+         assert((math.abs(tonumber(pixel[0]) - 127.5) < 2.5) and (math.abs(tonumber(pixel[1]) - 127.5) < 2.5) and
+            (pixel[2] is '0') and (pixel[3] is '255'), f'Minified repeat at {x} gave {at(repeated, x, 3)}')
+      end
+   end
+
+   -- The first pixel straddles the transparent edge.  Average coverage and keep the colour of the covered samples.
+   local edge = lookup({ sourceType=VSF_GRAPHIC, scaleX=2, offsetX=-0.5 / SIZE })
+   assert(at(edge, 0, 3) is '255,0,0,191', f'Minification at the transparent edge gave {at(edge, 0, 3)}')
+end
+
 @Test function PrimitiveCoordinates()
    local ref = reference()
    local user = lookup({ sourceType=VSF_GRAPHIC, coordinateMode=LCM_PRIMITIVE, offsetX=8, offsetY=-4 })
