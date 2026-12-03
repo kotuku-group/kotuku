@@ -15,8 +15,9 @@
     <description>
 <p>GradientMapFX maps an upstream scalar field (<code>SCALAR_F32</code>) or a selected channel or luminance of an RGBA8 image through a colour ramp supplied by explicit <fl>Stops</fl>, a named <fl>ColourMap</fl>, or the horizontal centre row of an upstream RGBA8 <fl>Gradient</fl> filter effect, producing an RGBA8 image.  When no ramp source is active, a default black-to-white ramp from <code>(0, 0, 0, 1)</code> to <code>(1, 1, 1, 1)</code> is used.</p>
 <p>For RGBA8 inputs, <fl>Channel</fl> selects whether linear Rec. 709 luminance (<code>LUMINANCE</code>, the default), a colour channel (<code>RED</code>, <code>GREEN</code>, <code>BLUE</code>), or the <code>ALPHA</code> channel supplies the scalar input value.  For <code>SCALAR_F32</code> inputs, <fl>Channel</fl> is ignored and uncovered or non-finite samples render as transparent black.</p>
-<p>Scalar inputs are normalised across the range <fl>InputMin</fl> to <fl>InputMax</fl>, scaled by <fl>Repeat</fl>, shifted by <fl>Offset</fl>, folded into <code>[0, 1]</code> according to <fl>SpreadMethod</fl> (<code>PAD</code>, <code>REPEAT</code> or <code>REFLECT</code>), and optionally reversed with <fl>Reverse</fl>. Setting <fl>InputMin</fl> greater than <fl>InputMax</fl> inverts the input domain; equal values are rejected at draw time with <code>ERR::InvalidValue</code>.</p>
-<p>Ramps are evaluated in floating point within the effect's working colour space (<code>SRGB</code> or <code>LINEAR_RGB</code>), quantising to RGBA8 only when writing output pixels.  When <fl>Stops</fl> is active, <fl>Interpolation</fl> can select perceptual CSS Color 4 <code>OKLAB</code> or <code>OKLCH</code> interpolation (with <fl>HueMethod</fl> controlling the <code>OKLCH</code> hue arc), taking precedence over the working colour space for stop interpolation.  <fl>AlphaMode</fl> selects how the input alpha or coverage combines with the sampled ramp alpha (<code>MULTIPLY</code>, <code>INPUT</code> or <code>RAMP</code>).</p></description>
+<p>Scalar inputs are normalised across the range <fl>InputMin</fl> to <fl>InputMax</fl>, scaled by <fl>Repeat</fl>, shifted by <fl>Offset</fl>, folded into <code>[0, 1]</code> according to <fl>SpreadMethod</fl> (<code>PAD</code>, <code>REPEAT</code> or <code>REFLECT</code>), and optionally reversed with <fl>Reverse</fl>. The <code>CLIP</code> spread method leaves samples outside <code>[0, 1]</code> transparent instead.  Setting <fl>InputMin</fl> greater than <fl>InputMax</fl> inverts the input domain; equal values are rejected at draw time with <code>ERR::InvalidValue</code>.</p>
+<p>The ramp itself is shaped as it is by <class name="Gradient">Gradient</class>: <fl>Gamma</fl> remaps the ramp position, <fl>Easing</fl> shapes the transition between each pair of stops, and <fl>Resolution</fl> reduces the ramp to bands of averaged colour.</p>
+<p>Ramps are evaluated in floating point within the effect's working colour space (<code>SRGB</code> or <code>LINEAR_RGB</code>), quantising to RGBA8 only when writing output pixels.  When <fl>Stops</fl> is active, <fl>Interpolation</fl> can select perceptual CSS Color 4 <code>OKLAB</code> or <code>OKLCH</code> interpolation (with <fl>HueMethod</fl> controlling the <code>OKLCH</code> hue arc), or <code>PIGMENT</code> mixing, taking precedence over the working colour space for stop interpolation.  <fl>AlphaMode</fl> selects how the input alpha or coverage combines with the sampled ramp alpha (<code>MULTIPLY</code>, <code>INPUT</code> or <code>RAMP</code>).</p></description>
     <source>
       <file path="classes/">filter_gradientmap.cpp</file>
     </source>
@@ -75,6 +76,27 @@
     </field>
 
     <field>
+      <name>Easing</name>
+      <comment>Selects the easing function for the transition between ramp colours.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="GEZ">GEZ</type>
+      <description>
+<p>Easing modifies the interpolation position between each adjacent pair of <fl>Stops</fl>, as <class name="Gradient" field="Easing">Gradient.Easing</class> does.  Ramps sourced from <fl>ColourMap</fl>, <fl>Gradient</fl> or the default black-to-white ramp have no stops, so the easing function remaps the whole ramp position instead.  Easing is applied after <fl>Gamma</fl>.  The default <code>LINEAR</code> mode leaves the ramp unchanged.</p>
+<types lookup="GEZ"/>
+      </description>
+    </field>
+
+    <field>
+      <name>Gamma</name>
+      <comment>Applies a gamma curve to the ramp position.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>Gamma remaps each ramp position <code>t</code> to <code>t^Gamma</code> after <fl>SpreadMethod</fl> and <fl>Reverse</fl>, and before <fl>Easing</fl> and <fl>Resolution</fl>, matching <class name="Gradient" field="Gamma">Gradient.Gamma</class>.  Values greater than <code>1.0</code> bias the ramp toward the first colour, while values between <code>0.0</code> and <code>1.0</code> bias it toward the last colour.  The value must be finite and greater than zero, or <code>ERR::OutOfRange</code> is returned.  A value of <code>1.0</code>, the default, leaves the ramp unchanged.</p>
+      </description>
+    </field>
+
+    <field>
       <name>Gradient</name>
       <comment>Optional upstream RGBA8 effect supplying a horizontal colour ramp strip.</comment>
       <access read="G" write="S">Get/Set</access>
@@ -122,7 +144,7 @@
       <type lookup="GCI">GCI</type>
       <description>
 <p>Defaults to <code>DEFAULT</code>, which follows the effect's working colour space (<code>SRGB</code> or <code>LINEAR_RGB</code>).  <code>OKLAB</code> and <code>OKLCH</code> take precedence over the working colour space when <fl>Stops</fl> is active, and are ignored by <fl>ColourMap</fl> and <fl>Gradient</fl> ramps.</p>
-<p><code>PIGMENT</code> is reserved for <class name="Gradient" field="Interpolation">Gradient.Interpolation</class>.  Setting it on this effect returns <code>ERR::OutOfRange</code>.</p>
+<p><code>PIGMENT</code> mixes adjacent stop colours as pigments with the Kubelka-Munk model, as <class name="Gradient" field="Interpolation">Gradient.Interpolation</class> does.  Stop opacity weights each pigment's contribution.  Like <code>OKLAB</code> and <code>OKLCH</code>, it applies only to <fl>Stops</fl>.</p>
 <types lookup="GCI"/>
       </description>
     </field>
@@ -148,6 +170,16 @@
     </field>
 
     <field>
+      <name>Resolution</name>
+      <comment>Reduces the ramp to bands of averaged colour.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>By default the ramp is continuous.  Reducing Resolution to a fraction between 0 and 1.0 averages the ramp over blocks of <code>1 / (1 - Resolution)</code> entries of a 256-entry table, matching <class name="Gradient" field="Resolution">Gradient.Resolution</class>.  Samples then take the colour of their block, giving visible bands.  A value of 0 reduces the ramp to a single colour.  Values outside <code>[0, 1]</code> return <code>ERR::OutOfRange</code>.  The default is 1.</p>
+      </description>
+    </field>
+
+    <field>
       <name>Reverse</name>
       <comment>Reverses the sampled ramp position (<code>1 - t</code>) when non-zero.</comment>
       <access read="R" write="S">Read/Set</access>
@@ -163,7 +195,7 @@
       <access read="R" write="S">Read/Set</access>
       <type lookup="VSPREAD">VSPREAD</type>
       <description>
-<p>Defaults to <code>PAD</code>.  Only <code>PAD</code>, <code>REPEAT</code> and <code>REFLECT</code> are accepted; other values return <code>ERR::OutOfRange</code>.</p>
+<p>Defaults to <code>PAD</code>, which clamps the ramp position to <code>[0, 1]</code>.  <code>REPEAT</code> wraps it and <code>REFLECT</code> mirrors it at each whole number.  <code>CLIP</code> leaves samples outside <code>[0, 1]</code> transparent, whatever the <fl>AlphaMode</fl>; the range is inclusive, so values equal to <fl>InputMin</fl> and <fl>InputMax</fl> are drawn.  Other values return <code>ERR::OutOfRange</code>.</p>
 <types lookup="VSPREAD"/>
       </description>
     </field>
@@ -193,6 +225,19 @@
       <const name="OKLAB">Interpolate in OKLab.</const>
       <const name="OKLCH">Interpolate in OKLCH.</const>
       <const name="PIGMENT">Mix Gradient stops as pigments using the Kubelka-Munk model.</const>
+    </constants>
+
+    <constants lookup="GEZ" comment="Gradient easing functions.">
+      <const name="CIRCLE_IN">Circular ease-in, following a quarter circle.  The slope is vertical at the end.</const>
+      <const name="CIRCLE_IN_OUT">Circular ease-in and ease-out.  The slope is vertical at the midpoint.</const>
+      <const name="CIRCLE_OUT">Circular ease-out, following a quarter circle.  The slope is vertical at the start.</const>
+      <const name="CUBIC_IN">Cubic ease-in.</const>
+      <const name="CUBIC_IN_OUT">Cubic ease-in and ease-out.</const>
+      <const name="CUBIC_OUT">Cubic ease-out.</const>
+      <const name="IN">Ease-in (slow start).</const>
+      <const name="IN_OUT">Smoothstep-style ease-in and ease-out.</const>
+      <const name="LINEAR">Linear interpolation (no easing) - the default.</const>
+      <const name="OUT">Ease-out (slow end).</const>
     </constants>
 
     <constants lookup="GHM" comment="Hue interpolation for OKLCH gradients.">

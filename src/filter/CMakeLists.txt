@@ -48,6 +48,7 @@ if (UNIT_TESTS)
 endif ()
 
 flute_test(filter_bounds "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_bounds.tiri")
+flute_test(filter_channel "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_channel.tiri")
 flute_test(filter_cellular "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_cellular.tiri")
 flute_test(filter_turbulence "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_turbulence.tiri")
 flute_test(filter_numeric "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_numeric.tiri")

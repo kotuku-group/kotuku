@@ -1,0 +1,345 @@
+<?xml version="1.0"?>
+<?xml-stylesheet type="text/xsl" href="class.xsl"?>
+
+<book>
+  <info>
+    <name>ChannelFX</name>
+    <type>class</type>
+    <module>Filter</module>
+    <comment>Extracts, assembles or replaces the channels of RGB, HSL, HSV and CIE Lab colour models.</comment>
+    <version>1</version>
+    <id>50654649</id>
+    <idstring>CHANNELFX</idstring>
+    <category>Graphics</category>
+    <copyright>Paul Manias © 2010-2026</copyright>
+    <description>
+<p>ChannelFX separates a colour image into the channels of a colour model, builds a colour image from separate channels, or replaces one channel of an image.  Channels are exchanged as floating-point scalar fields (<code>SCALAR_F32</code>) in the native units of the model, so that they can be processed with <class name="MathFX">MathFX</class>, <class name="PercentileFX">PercentileFX</class>, <class name="EdgeFX">EdgeFX</class>, <class name="LookupFX">LookupFX</class>, <class name="GradientMapFX">GradientMapFX</class> and other effects that accept scalar fields.  Typical uses include rotating hue, adjusting lightness without changing chroma, boosting saturation from a mask, and packing independent fields into the channels of an image.</p>
+<p><fl>Operation</fl> selects one of three modes:</p>
+<types type="Operation">
+<type name="EXTRACT">Reads <fl>Channel</fl> of <class name="FilterEffect" field="Input">FilterEffect.Input</class> and writes it to a <code>SCALAR_F32</code> field.  Fully transparent
+pixels produce 0.  This is the default.</type>
+<type name="ASSEMBLE">Builds a colour image from the three components <fl>First</fl>, <fl>Second</fl> and <fl>Third</fl> and an alpha
+channel from <fl>Alpha</fl>.  An unbound component uses <fl>FirstValue</fl>, <fl>SecondValue</fl> or <fl>ThirdValue</fl>, and an unbound alpha uses
+<fl>AlphaValue</fl>.  <class name="FilterEffect" field="Input">FilterEffect.Input</class> is not read, so the preceding effect is never an implicit dependency.</type>
+<type name="REPLACE">Copies <class name="FilterEffect" field="Input">FilterEffect.Input</class> and replaces its <fl>Channel</fl> with <fl>First</fl>, or <fl>FirstValue</fl> if <fl>First</fl> is
+unbound.  The other channels and the anti-aliased alpha of the input are retained, except that a bound <fl>Alpha</fl>
+replaces the output alpha when <fl>Channel</fl> is not <code>ALPHA</code>.</type>
+</types>
+<header>Colour models</header>
+<p><fl>ColourModel</fl> selects the channels that <fl>Channel</fl>, <fl>First</fl>, <fl>Second</fl> and <fl>Third</fl> refer to:</p>
+<types type="ColourModel">
+<type name="RGB">Red, green and blue in the range 0 to 1, in the effect's colour space.  With a
+<code>color-interpolation-filters</code> of <code>linearRGB</code> the values are linear light, otherwise they are encoded sRGB.</type>
+<type name="HSL">Hue in degrees from 0 up to 360, then saturation and lightness from 0 to 1, computed from encoded
+sRGB.</type>
+<type name="HSV">Hue in degrees from 0 up to 360, then saturation and value from 0 to 1, computed from encoded
+sRGB.</type>
+<type name="LAB">CIE 1976 L* from 0 to 100, then a* and b*, referenced to the D65 white of sRGB.  a* and b* are
+signed and lie within about ±128 for sRGB colours.  White converts to exactly (100, 0, 0) and every neutral grey has
+exactly zero a* and b*.</type>
+</types>
+<p>The <code>HSL</code>, <code>HSV</code> and <code>LAB</code> models ignore the effect's colour space and always convert from and to encoded sRGB.  Hue values outside the range 0 to 360 wrap, so -30 and 330 are equivalent.  Achromatic pixels have a hue of 0 and a saturation of 0, so raising the saturation of a grey pixel tints it red unless the hue is also replaced.  Channel values written by <code>EXTRACT</code> and read back by <code>ASSEMBLE</code> or <code>REPLACE</code> reproduce every 8-bit colour exactly in all four models.</p>
+<header>Component inputs</header>
+<p><fl>First</fl>, <fl>Second</fl>, <fl>Third</fl> and <fl>Alpha</fl> each accept a <code>SCALAR_F32</code> producer, a colour producer, or a standard source selected through <fl>FirstType</fl>, <fl>SecondType</fl>, <fl>ThirdType</fl> or <fl>AlphaType</fl>.  Scalar fields are read in the native units of the model.  For a colour image, <fl>FirstChannel</fl>, <fl>SecondChannel</fl>, <fl>ThirdChannel</fl> or <fl>AlphaChannel</fl> selects the channel that is read, always in the range 0 to 1.  Colour values are not rescaled to degrees or Lab units, so a mask that drives a hue or Lab channel should be scaled with <class name="MathFX">MathFX</class> first.  Floating-point vector fields are not supported.</p>
+<p>Inputs are read only when the operation uses them: <code>EXTRACT</code> reads none, <code>ASSEMBLE</code> reads all four, and <code>REPLACE</code> reads <fl>First</fl> and, unless <fl>Channel</fl> is <code>ALPHA</code>, <fl>Alpha</fl>.  Bindings that are not read are ignored, even if they are unresolved.  Samples beyond the region of an input read as 0.</p>
+<header>Gamut and output</header>
+<p>Components that fall outside the sRGB gamut, and non-finite samples, are handled by <fl>GamutMode</fl>.  <code>CLIP</code> clamps each channel to its displayable range and treats non-finite samples as 0.  <code>ERROR</code> fails drawing with <code>ERR::OutOfRange</code>. Pixels whose output alpha is zero are never checked, so transparent margins around a shape do not trigger gamut errors.</p>
+<p><code>EXTRACT</code> produces a floating-point field, which must be consumed by a later effect because the final effect of a filter must produce a colour image.  <code>ASSEMBLE</code> and <code>REPLACE</code> produce colour images.  The effect is pointwise, and only pixels within the primitive subregion are evaluated.</p>
+<p>SVG documents can use the effect with the <code>xvg:feChannel</code> element.  Refer to the <class name="SVG">SVG</class> class for its attributes.</p></description>
+    <source>
+      <file path="classes/">filter_channel.cpp</file>
+    </source>
+  </info>
+
+  <actions>
+    <action>
+      <name>Draw</name>
+      <comment>Draws object graphics to drawable areas.</comment>
+      <prototype>ERR acDraw(*Object, DOUBLE X, DOUBLE Y, DOUBLE Width, DOUBLE Height)</prototype>
+      <tiriPrototype>err = Object.acDraw(X:num, Y:num, Width:num, Height:num)</tiriPrototype>
+      <input>
+        <param type="INT" name="X">The X position of the region to be drawn.</param>
+        <param type="INT" name="Y">The Y position of the region to be drawn.</param>
+        <param type="INT" name="Width">The width of the region to be drawn.</param>
+        <param type="INT" name="Height">The height of the region to be drawn.</param>
+      </input>
+    </action>
+
+  </actions>
+
+  <fields>
+    <field>
+      <name>Alpha</name>
+      <comment>Optional upstream effect supplying the output alpha.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type class="FilterEffect">*FilterEffect</type>
+      <description>
+<p>Read when <fl>Operation</fl> is <code>ASSEMBLE</code>, or <code>REPLACE</code> with a <fl>Channel</fl> other than <code>ALPHA</code>, in which case it overrides the alpha of <class name="FilterEffect" field="Input">FilterEffect.Input</class>.  A colour producer is read through <fl>AlphaChannel</fl>.  Values are clamped to the range 0 to 1 or rejected according to <fl>GamutMode</fl>.  Refer to <fl>First</fl> for further details.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>AlphaChannel</name>
+      <comment>Selects the channel that is read when <fl>Alpha</fl> is a colour image.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="MCH">MCH</type>
+      <description>
+<p>The default is <code>ALPHA</code>, so that the coverage of a shape can be used directly.  Refer to <fl>FirstChannel</fl> for the other values.</p>
+<types lookup="MCH"/>
+      </description>
+    </field>
+
+    <field>
+      <name>AlphaType</name>
+      <comment>Selects a standard source or <code>NONE</code> for <fl>Alpha</fl>.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type lookup="VSF">VSF</type>
+      <description>
+<p>Defaults to <code>NONE</code>.  <code>ALPHA</code> reads the coverage of the source graphic through <fl>AlphaChannel</fl>.  Refer to <fl>FirstType</fl> for details.</p>
+<types lookup="VSF"/>
+      </description>
+    </field>
+
+    <field>
+      <name>AlphaValue</name>
+      <comment>The output alpha when <fl>Operation</fl> is <code>ASSEMBLE</code> and <fl>Alpha</fl> is unbound.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>The value is in the range 0 to 1 and defaults to 1.  Non-finite values are rejected with <code>ERR::InvalidValue</code> and values outside the range with <code>ERR::OutOfRange</code>.  <code>REPLACE</code> does not use this value: an unbound <fl>Alpha</fl> retains the alpha of <class name="FilterEffect" field="Input">FilterEffect.Input</class>.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>Channel</name>
+      <comment>Selects the channel that is extracted or replaced.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="CHC">CHC</type>
+      <description>
+<p>The channel is ordinal, so its meaning follows <fl>ColourModel</fl>: <code>FIRST</code> is red, hue or L*, <code>SECOND</code> is green, saturation or a*, and <code>THIRD</code> is blue, lightness, value or b*.  <code>ALPHA</code> is the straight alpha channel in the range 0 to 1 for every model.  The default is <code>FIRST</code>.  This field is ignored when <fl>Operation</fl> is <code>ASSEMBLE</code>.</p>
+<p>When <fl>Operation</fl> is <code>REPLACE</code> with <code>ALPHA</code>, the colour of <class name="FilterEffect" field="Input">FilterEffect.Input</class> is retained exactly and only its alpha is replaced, and <fl>Alpha</fl> is ignored.</p>
+<types lookup="CHC"/>
+      </description>
+    </field>
+
+    <field>
+      <name>ColourModel</name>
+      <comment>Selects the colour model of the channels.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="CHM">CHM</type>
+      <description>
+<p>The default is <code>RGB</code>.  Refer to the class description for the units of each model's channels.  <code>RGB</code> follows the effect's colour space, whereas <code>HSL</code>, <code>HSV</code> and <code>LAB</code> always convert from and to encoded sRGB.</p>
+<types lookup="CHM"/>
+      </description>
+    </field>
+
+    <field>
+      <name>First</name>
+      <comment>Optional upstream effect supplying the first component, or the value of the replaced channel.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type class="FilterEffect">*FilterEffect</type>
+      <description>
+<p>Setting a producer sets <fl>FirstType</fl> to <code>REFERENCE</code>, and setting <code>NULL</code> sets it to <code>NONE</code> so that <fl>FirstValue</fl> is used. A <code>SCALAR_F32</code> producer is read in the native units of <fl>ColourModel</fl>, and a colour producer through <fl>FirstChannel</fl>. Producers of floating-point vector fields are rejected with <code>ERR::NoSupport</code>.  Read when <fl>Operation</fl> is <code>ASSEMBLE</code> or <code>REPLACE</code>.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>FirstChannel</name>
+      <comment>Selects the channel that is read when <fl>First</fl> is a colour image.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="MCH">MCH</type>
+      <description>
+<p>The default is <code>LUMINANCE</code>, the linear Rec. 709 luminance of the pixel.  <code>RED</code>, <code>GREEN</code>, <code>BLUE</code> and <code>ALPHA</code> read the straight value of a channel.  All channels read in the range 0 to 1, and colour channels of transparent pixels read as 0.</p>
+<types lookup="MCH"/>
+      </description>
+    </field>
+
+    <field>
+      <name>FirstType</name>
+      <comment>Selects a standard source or <code>NONE</code> for <fl>First</fl>.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type lookup="VSF">VSF</type>
+      <description>
+<p>Defaults to <code>NONE</code>, which uses <fl>FirstValue</fl>.  <code>GRAPHIC</code>, <code>ALPHA</code>, <code>BKGD</code> and <code>BKGD_ALPHA</code> read a standard source through <fl>FirstChannel</fl> and clear <fl>First</fl>.  <code>REFERENCE</code> requires <fl>First</fl> to be bound before drawing if the operation reads it.</p>
+<types lookup="VSF"/>
+      </description>
+    </field>
+
+    <field>
+      <name>FirstValue</name>
+      <comment>The value of the first component, or of the replaced channel, when <fl>First</fl> is unbound.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>The value is in the native units of <fl>ColourModel</fl> and defaults to 0.  Any finite value is accepted, including hue angles beyond 360 and values outside the gamut, which are handled by <fl>GamutMode</fl>.  Non-finite values are rejected with <code>ERR::InvalidValue</code>.  When <fl>Operation</fl> is <code>REPLACE</code>, this value replaces <fl>Channel</fl> for every pixel.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>GamutMode</name>
+      <comment>Controls colours that lie outside the sRGB gamut.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="CGM">CGM</type>
+      <description>
+<p>Applies when <fl>Operation</fl> is <code>ASSEMBLE</code> or <code>REPLACE</code>.  The default is <code>CLIP</code>, which clamps out-of-range components to the displayable sRGB gamut and replaces non-finite samples with 0.  <code>ERROR</code> fails drawing with <code>ERR::OutOfRange</code> at the first visible pixel that is out of gamut or non-finite, which is useful for confirming that a pipeline stays within range.  A tolerance of 1e-5 absorbs rounding, so values from <code>EXTRACT</code> are never rejected.</p>
+<types lookup="CGM"/>
+      </description>
+    </field>
+
+    <field>
+      <name>Operation</name>
+      <comment>Selects whether channels are extracted, assembled or replaced.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="CHO">CHO</type>
+      <description>
+<p>The default is <code>EXTRACT</code>, which produces a <code>SCALAR_F32</code> field.  <code>ASSEMBLE</code> and <code>REPLACE</code> produce colour images. Refer to the class description for the inputs that each operation reads.</p>
+<types lookup="CHO"/>
+      </description>
+    </field>
+
+    <field>
+      <name>Second</name>
+      <comment>Optional upstream effect supplying the second component.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type class="FilterEffect">*FilterEffect</type>
+      <description>
+<p>Read only when <fl>Operation</fl> is <code>ASSEMBLE</code>.  Refer to <fl>First</fl> for details.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>SecondChannel</name>
+      <comment>Selects the channel that is read when <fl>Second</fl> is a colour image.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="MCH">MCH</type>
+      <description>
+<p>The default is <code>LUMINANCE</code>.  Refer to <fl>FirstChannel</fl> for details.</p>
+<types lookup="MCH"/>
+      </description>
+    </field>
+
+    <field>
+      <name>SecondType</name>
+      <comment>Selects a standard source or <code>NONE</code> for <fl>Second</fl>.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type lookup="VSF">VSF</type>
+      <description>
+<p>Defaults to <code>NONE</code>, which uses <fl>SecondValue</fl>.  Refer to <fl>FirstType</fl> for details.</p>
+<types lookup="VSF"/>
+      </description>
+    </field>
+
+    <field>
+      <name>SecondValue</name>
+      <comment>The value of the second component when <fl>Second</fl> is unbound.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>The value is in the native units of <fl>ColourModel</fl> and defaults to 0.  Refer to <fl>FirstValue</fl> for details.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>Third</name>
+      <comment>Optional upstream effect supplying the third component.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type class="FilterEffect">*FilterEffect</type>
+      <description>
+<p>Read only when <fl>Operation</fl> is <code>ASSEMBLE</code>.  Refer to <fl>First</fl> for details.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>ThirdChannel</name>
+      <comment>Selects the channel that is read when <fl>Third</fl> is a colour image.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="MCH">MCH</type>
+      <description>
+<p>The default is <code>LUMINANCE</code>.  Refer to <fl>FirstChannel</fl> for details.</p>
+<types lookup="MCH"/>
+      </description>
+    </field>
+
+    <field>
+      <name>ThirdType</name>
+      <comment>Selects a standard source or <code>NONE</code> for <fl>Third</fl>.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type lookup="VSF">VSF</type>
+      <description>
+<p>Defaults to <code>NONE</code>, which uses <fl>ThirdValue</fl>.  Refer to <fl>FirstType</fl> for details.</p>
+<types lookup="VSF"/>
+      </description>
+    </field>
+
+    <field>
+      <name>ThirdValue</name>
+      <comment>The value of the third component when <fl>Third</fl> is unbound.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>The value is in the native units of <fl>ColourModel</fl> and defaults to 0.  Refer to <fl>FirstValue</fl> for details.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>XMLDef</name>
+      <comment>Describes the primitive using the <class name="FilterEffect" field="XMLDef">FilterEffect.XMLDef</class> format.</comment>
+      <access read="G">Get</access>
+      <type>STRING</type>
+      <description>
+<p>The element is <code>xvg:feChannel</code>, with unprefixed attributes named after the fields.  Fields at their default values are omitted, and the channel is always written with its ordinal name (<code>first</code>, <code>second</code>, <code>third</code> or <code>alpha</code>).  Use <class name="VectorFilter" field="EffectXML">VectorFilter.EffectXML</class> to include the <code>in</code> reference and the bindings of the component inputs that the operation reads.</p>
+      </description>
+      <tags>caller-owns-result</tags>
+    </field>
+
+  </fields>
+  <types>
+    <constants lookup="CGM" comment="Out-of-gamut colour handling for ChannelFX.">
+      <const name="CLIP">Clamp out-of-gamut components to the displayable sRGB gamut and substitute 0 for non-finite samples.  This is the default.</const>
+      <const name="ERROR">Fail drawing with ERR::OutOfRange on the first out-of-gamut or non-finite active pixel.</const>
+    </constants>
+
+    <constants lookup="CHC" comment="Ordinal channel selector for ChannelFX.">
+      <const name="ALPHA">Straight alpha channel in [0, 1].</const>
+      <const name="FIRST">First model component (R in RGB, H in HSL/HSV, L* in LAB).  This is the default.</const>
+      <const name="SECOND">Second model component (G in RGB, S in HSL/HSV, a* in LAB).</const>
+      <const name="THIRD">Third model component (B in RGB, L in HSL, V in HSV, b* in LAB).</const>
+    </constants>
+
+    <constants lookup="CHM" comment="Colour models for ChannelFX.">
+      <const name="HSL">Hue (degrees), saturation and lightness in encoded sRGB.</const>
+      <const name="HSV">Hue (degrees), saturation and value in encoded sRGB.</const>
+      <const name="LAB">CIE 1976 L* (0 to 100), a* and b* referenced to D65 sRGB.</const>
+      <const name="RGB">Red, green and blue channels in the effect colour space.  This is the default.</const>
+    </constants>
+
+    <constants lookup="CHO" comment="Operations for ChannelFX.">
+      <const name="ASSEMBLE">Assemble an RGBA8 image from up to three component sources and an alpha source or constants.</const>
+      <const name="EXTRACT">Extract one channel from Input into a floating-point SCALAR_F32 surface.  This is the default.</const>
+      <const name="REPLACE">Replace one channel of Input with First or FirstValue, producing an RGBA8 image.</const>
+    </constants>
+
+    <constants lookup="MCH" comment="Channel selection for scalar maps, such as height, ambient occlusion and roughness maps.">
+      <const name="ALPHA">The alpha channel.</const>
+      <const name="BLUE">The blue channel.</const>
+      <const name="GREEN">The green channel, which is the roughness channel of a packed ORM map.</const>
+      <const name="LUMINANCE">The luminance of the stored red, green and blue values, weighted 0.2126, 0.7152 and 0.0722.</const>
+      <const name="RED">The red channel.  This is the default, and the occlusion channel of a packed ORM map.</const>
+    </constants>
+
+    <constants lookup="VSF" comment="Filter source types.">
+      <const name="ALPHA">As for <code>GRAPHIC</code> except that only the alpha channel is used.</const>
+      <const name="BKGD">An image snapshot of the SVG document under the filter region at the time that the filter element was invoked.</const>
+      <const name="BKGD_ALPHA">As for <code>BKGD</code> but only the alpha channel is used.</const>
+      <const name="FILL">The value of the fill property on the target element for the filter effect.</const>
+      <const name="GRAPHIC">Represents the graphics elements that were the original input into the filter element.</const>
+      <const name="IGNORE">The filter does not require an input source.</const>
+      <const name="PREVIOUS">Use the previous effect as input, or source graphic if no previous effect.</const>
+      <const name="REFERENCE">This value is an assigned name for the filter primitive in the form of a custom-ident. If supplied, then graphics that result from processing this filter primitive can be referenced by an in attribute on a subsequent filter primitive within the same filter element. If no value is provided, the output will only be available for re-use as the implicit input into the next filter primitive if that filter primitive provides no value for its in attribute.</const>
+      <const name="STROKE">The value of the stroke property on the target element for the filter effect.</const>
+    </constants>
+
+  </types>
+  <structs>
+  </structs>
+</book>

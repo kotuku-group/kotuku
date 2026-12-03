@@ -16,6 +16,7 @@
     <classes>
       <class>BlurFX</class>
       <class>CellularFX</class>
+      <class>ChannelFX</class>
       <class>ColourFX</class>
       <class>CompositeFX</class>
       <class>ConvolveFX</class>

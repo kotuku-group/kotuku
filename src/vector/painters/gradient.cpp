@@ -432,8 +432,9 @@ Resolution: Affects the rate of change for colours in the gradient.
 By default, the colours generated for a gradient will be spaced for a smooth transition between stops that maximise
 resolution.  The resolution can be reduced by setting the Resolution value to a fraction between 0 and 1.0.
 
-This results in the colour values being averaged to a single value for every block of n colours, where n is the value
-`1 / (1 - Resolution)`.
+This divides the 256-entry colour table into blocks of `max(1, floor((1 - Resolution) * 256))` entries, giving about
+`1 / (1 - Resolution)` bands, and replaces each block with the root mean square of its sRGB-encoded colours and
+straight alpha.
 
 Resolution is at its maximum when this value is set to 1 (the default).
 

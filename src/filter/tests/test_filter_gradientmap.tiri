@@ -113,13 +113,29 @@ end
    assert(fx.alphaMode is GMA_MULTIPLY, f'Default alphaMode must be MULTIPLY, got {fx.alphaMode}')
    assert(fx.interpolation is GCI_DEFAULT, f'Default interpolation must be DEFAULT, got {fx.interpolation}')
    assert(fx.hueMethod is GHM_SHORTER, f'Default hueMethod must be SHORTER, got {fx.hueMethod}')
+   assert(fx.easing is GEZ_LINEAR, f'Default easing must be LINEAR, got {fx.easing}')
+   assert(fx.gamma is 1.0, f'Default gamma must be 1, got {fx.gamma}')
+   assert(fx.resolution is 1.0, f'Default resolution must be 1, got {fx.resolution}')
    assert(fx.colourMap is nil, f'Default colourMap must be nil, got {fx.colourMap}')
    assert(fx.gradient is nil, 'Default gradient must be nil')
    assert(fx.xmlDef is 'xvg:feGradientMap', f'Default XMLDef mismatch: {fx.xmlDef}')
 
    -- Lookup and numeric validation
    expectError(function() fx.channel = 99 end, ERR_OutOfRange, 'Invalid channel')
-   expectError(function() fx.spreadMethod = VSPREAD_CLIP end, ERR_OutOfRange, 'CLIP spreadMethod')
+   expectError(function() fx.spreadMethod = VSPREAD_REFLECT_X end, ERR_OutOfRange, 'REFLECT_X spreadMethod')
+   expectError(function() fx.easing = 99 end, ERR_OutOfRange, 'Invalid easing')
+   expectError(function() fx.gamma = 0 end, ERR_OutOfRange, 'Zero gamma')
+   expectError(function() fx.gamma = -1 end, ERR_OutOfRange, 'Negative gamma')
+   expectError(function() fx.gamma = 0 / 0 end, ERR_OutOfRange, 'NaN gamma')
+   expectError(function() fx.resolution = -0.1 end, ERR_OutOfRange, 'Negative resolution')
+   expectError(function() fx.resolution = 1.1 end, ERR_OutOfRange, 'Resolution > 1')
+   assert((fx.easing is GEZ_LINEAR) and (fx.gamma is 1.0) and (fx.resolution is 1.0),
+      'Rejected easing, gamma and resolution values must leave the fields unchanged')
+
+   fx.{ spreadMethod=VSPREAD_CLIP, interpolation=GCI_PIGMENT, easing=GEZ_CUBIC_IN, gamma=2.2, resolution=0 }
+   assert((fx.spreadMethod is VSPREAD_CLIP) and (fx.interpolation is GCI_PIGMENT) and (fx.easing is GEZ_CUBIC_IN) and
+      (fx.gamma is 2.2) and (fx.resolution is 0), 'CLIP, PIGMENT, easing, gamma and resolution must be accepted')
+   fx.{ spreadMethod=VSPREAD_PAD, interpolation=GCI_DEFAULT, easing=GEZ_LINEAR, gamma=1, resolution=1 }
    expectError(function() fx.alphaMode = 99 end, ERR_OutOfRange, 'Invalid alphaMode')
    expectError(function() fx.interpolation = 99 end, ERR_OutOfRange, 'Invalid interpolation')
    expectError(function() fx.hueMethod = 99 end, ERR_OutOfRange, 'Invalid hueMethod')
@@ -480,6 +496,13 @@ end
    gm2.hueMethod = GHM_SHORTER
    assert(gm2.xmlDef is 'xvg:feGradientMap interpolation="oklch"',
       f'OKLCH with default SHORTER must omit hueMethod: {gm2.xmlDef}')
+
+   -- Ramp shaping and the CLIP and PIGMENT values are written only when they differ from the defaults
+   local gm3 = flt2.new('GradientMapFX', {
+      spreadMethod=VSPREAD_CLIP, interpolation=GCI_PIGMENT, easing=GEZ_CIRCLE_IN_OUT, gamma=2.5, resolution=0.75
+   })
+   assert(gm3.xmlDef is 'xvg:feGradientMap spreadMethod="clip" interpolation="pigment" easing="circleInOut" ' ..
+      'gamma="2.5" resolution="0.75"', f'Ramp shaping XMLDef mismatch: {gm3.xmlDef}')
 end
 
 ----------------------------------------------------------------------------------------------------------------------
@@ -559,6 +582,108 @@ end
    local p_cm_ok = pixel(drawScene(sc_cm), 16, 16)
    assert((p_cm_def.red is p_cm_ok.red) and (p_cm_def.green is p_cm_ok.green) and (p_cm_def.blue is p_cm_ok.blue),
       'ColourMap must ignore Interpolation and HueMethod')
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Gamma, Easing, Resolution and PIGMENT interpolation shape the ramp as they do for Gradient, so GradientMapFX must
+-- reproduce a GradientLinear drawn with the same settings.  A grey input byte B samples ramp position B / 255, which
+-- the 256 pixel gradient draws at x = B.
+
+function linearGradientRow(Settings:table):obj
+   local sc = obj.new('VectorScene', { pageWidth=256, pageHeight=8, compliance=VSC_NONE })
+   local vp = sc.new('VectorViewport', { width=256, height=8, colourSpace=VCS_SRGB })
+   local options = { x1=0, y1=0, x2=255, y2=0, units=VUNIT_USERSPACE, colourSpace=VCS_SRGB }
+   for k, v in pairs(Settings) do options[k] = v end
+   local grad = sc.new('GradientLinear', options)
+   check sc.mtAddDef('g', grad)
+   vp.new('VectorRectangle', { x=0, y=0, width=256, height=8, fill='url(#g)' })
+   local bmp = drawScene(sc, 256, 8)
+   sc.free()
+   return bmp
+end
+
+function mappedGrey(Settings:table, InputByte:num):table
+   local sc <close>, flt, rect = makeScene(VCS_SRGB)
+   rect.fill = f'rgb({InputByte},{InputByte},{InputByte})'
+   local options = { sourceType=VSF_GRAPHIC, channel=MCH_RED }
+   for k, v in pairs(Settings) do options[k] = v end
+   flt.new('GradientMapFX', options)
+   return pixel(drawScene(sc), 16, 16)
+end
+
+@Test function RampShapingMatchesGradientLinear()
+   local red_blue = { stop(0, 1, 0, 0), stop(1, 0, 0, 1) }
+   local three = { stop(0, 0, 0, 0), stop(0.4, 1, 0.5, 0), stop(1, 0.2, 0.6, 1) }
+   local blue_yellow = { stop(0, 0.1, 0.3, 1.0), stop(1, 1.0, 0.88, 0.2) }
+
+   -- Each case lists the bytes to compare.  GradientLinear samples pixel centres, so the bytes avoid the steepest
+   -- parts of each curve, where that half-pixel offset alone exceeds the tolerance.  Banded cases sample the middle
+   -- of each band so that the comparison does not depend on which side of a band edge the two round to.
+
+   local cases = array<table> {
+      { name='gamma',      settings={ stops=red_blue, gamma=2.2 }, bytes={ 40, 128, 200, 250 } },
+      { name='gamma < 1',  settings={ stops=red_blue, gamma=0.4 }, bytes={ 10, 64, 128, 220 } },
+      { name='easing',     settings={ stops=three, easing=GEZ_CUBIC_IN_OUT }, bytes={ 30, 80, 128, 230 } },
+      { name='pigment',    settings={ stops=blue_yellow, interpolation=GCI_PIGMENT }, bytes={ 64, 128, 192 } },
+      { name='pigment eased', settings={ stops=blue_yellow, interpolation=GCI_PIGMENT, easing=GEZ_IN, gamma=1.5 },
+        bytes={ 64, 128, 192 } },
+      { name='bands',      settings={ stops=three, resolution=0.75 }, bytes={ 32, 96, 160, 224 } },
+      { name='one band',   settings={ stops=red_blue, resolution=0 }, bytes={ 10, 128, 250 } },
+      { name='colourmap',  settings={ colourMap='cmap:viridis', easing=GEZ_CIRCLE_OUT, gamma=0.5 },
+        bytes={ 20, 90, 160, 230 } }
+   }
+
+   for _, case in cases do
+      local row <close> = linearGradientRow(case.settings)
+      for _, b in pairs(case.bytes) do
+         local g = pixel(row, b, 4)
+         local m = mappedGrey(case.settings, b)
+         assert(near(m.red, g.red, 3) and near(m.green, g.green, 3) and near(m.blue, g.blue, 3) and
+            near(m.alpha, g.alpha, 3), f'{case.name} @ {b}: GradientMapFX ({m.red},{m.green},{m.blue},{m.alpha}) ' ..
+            f'diverged from GradientLinear ({g.red},{g.green},{g.blue},{g.alpha})')
+      end
+   end
+
+   -- Each setting must change the result, so that the comparisons above cannot pass by ignoring it.
+
+   local plain = mappedGrey({ stops=red_blue }, 128)
+   local gamma = mappedGrey({ stops=red_blue, gamma=2.2 }, 128)
+   assert(gamma.red > plain.red + 40, f'Gamma 2.2 must bias the midpoint to the first colour ({gamma.red})')
+   local eased = mappedGrey({ stops=red_blue, easing=GEZ_IN }, 64)
+   local linear = mappedGrey({ stops=red_blue }, 64)
+   assert(eased.red > linear.red + 30, f'IN easing must hold the first colour longer ({eased.red})')
+   local srgb = mappedGrey({ stops=blue_yellow }, 128)
+   local pigment = mappedGrey({ stops=blue_yellow, interpolation=GCI_PIGMENT }, 128)
+   assert(pigment.green > pigment.blue + 30 and not near(pigment.red, srgb.red, 20),
+      f'PIGMENT must mix blue and yellow toward green, got {pigment.red},{pigment.green},{pigment.blue}')
+   local band_a = mappedGrey({ stops=red_blue, resolution=0.75 }, 70)
+   local band_b = mappedGrey({ stops=red_blue, resolution=0.75 }, 120)
+   assert((band_a.red is band_b.red) and (band_a.blue is band_b.blue), 'Samples within a band must share a colour')
+
+   -- Easing applies to colourmaps and the default ramp as a remapping of the whole position.
+   local ramp = mappedGrey({ easing=GEZ_IN }, 128)
+   assert(near(ramp.red, 64, 2), f'IN easing of the default ramp at 0.5 must give ~64, got {ramp.red}')
+end
+
+-- Banding in linearRGB must average in sRGB, as GradientLinear does, and not in linear light.  A single black to white
+-- band averages to about 185 in sRGB, whereas averaging linear light gives about 200.
+
+@Test function LinearBandsMatchGradientLinear()
+   local black_white = { stop(0, 0, 0, 0), stop(1, 1, 1, 1) }
+   for resolution in values(array<double> { 0, 0.75 }) do
+      local row <close> = linearGradientRow({ stops=black_white, resolution=resolution, colourSpace=VCS_LINEAR_RGB })
+      for b in values(array<int> { 32, 96, 160, 224 }) do
+         local sc <close>, flt, rect = makeScene(VCS_LINEAR_RGB)
+         rect.fill = f'rgb({b},{b},{b})'
+         flt.new('GradientMapFX', { sourceType=VSF_GRAPHIC, channel=MCH_RED, stops=black_white,
+            resolution=resolution })
+         local m = pixel(drawScene(sc), 16, 16)
+         -- The linear filter reads the input as linear light, so compare with the gradient at that position.
+         local g = pixel(row, math.floor(srgbToLinear(b / 255) * 255 + 0.5), 4)
+         assert(near(m.red, g.red, 3), f'Resolution {resolution} @ {b}: GradientMapFX {m.red} diverged from ' ..
+            f'GradientLinear {g.red}')
+      end
+   end
 end
 
 ----------------------------------------------------------------------------------------------------------------------
@@ -672,6 +797,47 @@ end
 
    scene.{ pageWidth=8, pageHeight=8 }
    expectRGBA(pixel(drawScene(scene), 2, 2), full.red, full.green, full.blue, full.alpha, 'Clipped draw')
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- The CLIP spread method leaves samples outside [0, 1] transparent in every draw path and alpha mode.  The range is
+-- inclusive, so InputMin and InputMax themselves are drawn.
+
+@Test function ClipSpreadLeavesOutOfRangeSamplesTransparent()
+   local red_blue = { stop(0, 1, 0, 0), stop(1, 0, 0, 1) }
+
+   for _, mode in array<int> { GMA_MULTIPLY, GMA_INPUT, GMA_RAMP } do
+      -- Channel path (a lookup table) and luminance path, each with an in-range and an out-of-range input.
+      for _, case in array<table> {
+         { channel=MCH_RED, inside=128, outside=32 },
+         { channel=MCH_LUMINANCE, inside=200, outside=32 }
+      } do
+         local sc <close>, flt, rect = makeScene(VCS_SRGB)
+         flt.new('GradientMapFX', {
+            sourceType=VSF_GRAPHIC, channel=case.channel, alphaMode=mode, spreadMethod=VSPREAD_CLIP,
+            inputMin=0.25, inputMax=0.75, stops=red_blue
+         })
+
+         rect.fill = f'rgb({case.inside},{case.inside},{case.inside})'
+         local drawn = pixel(drawScene(sc), 16, 16)
+         assert(drawn.alpha is 255, f'mode {mode} channel {case.channel}: in-range input must be drawn, ' ..
+            f'got alpha {drawn.alpha}')
+
+         rect.fill = f'rgb({case.outside},{case.outside},{case.outside})'
+         local clipped = pixel(drawScene(sc), 16, 16)
+         assert(clipped.alpha is 0, f'mode {mode} channel {case.channel}: clipped input must be transparent, ' ..
+            f'got {clipped.red},{clipped.green},{clipped.blue},{clipped.alpha}')
+      end
+
+      -- Scalar path, including the inclusive bounds.
+      local sc <close>, _, source, gmap = scalarScene(VCS_SRGB)
+      gmap.{ alphaMode=mode, spreadMethod=VSPREAD_CLIP, stops=red_blue }
+      expectRGBA(mapScalar(sc, source, 0), 255, 0, 0, 255, f'mode {mode}: InputMin must be drawn')
+      expectRGBA(mapScalar(sc, source, 1), 0, 0, 255, 255, f'mode {mode}: InputMax must be drawn')
+      local below = mapScalar(sc, source, -0.01)
+      local above = mapScalar(sc, source, 1.01)
+      assert((below.alpha is 0) and (above.alpha is 0), f'mode {mode}: scalars outside the range must be clipped')
+   end
 end
 
 ----------------------------------------------------------------------------------------------------------------------

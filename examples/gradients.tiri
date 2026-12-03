@@ -4,27 +4,32 @@ Gradient Demonstration
 --]]
 
    import 'gui', 'gui/window', 'gui/combobox', 'gui/slider', 'gui/button', 'gui/filedialog'
-   include 'image'
+   include 'image', 'filter'
 
 local win, viewport, gradientVP, rect
 local focalEllipse, contourShape, distalShape, uiEvent
 -- Keep the controls alive after buildScene() returns; slider callbacks hold only weak widget references.
 local slResolution, slRadius, slGamma
 local cmbInterpolation, cmbHue
+-- The Cellular pattern is a filter rather than a gradient: CellularFX generates the field and GradientMapFX colours it.
+local cellularFX, cellularMap
 
-radiusChanged  = function() end
-glSpreadMethod = VSPREAD_REFLECT
-glRadius       = 100
-glResolution   = 1.0
-glEasing       = GEZ_LINEAR
-glGamma        = 1.0
-glInterpolation = GCI_DEFAULT
-glHueMethod    = GHM_SHORTER
+radiusChanged    = function() end
+glSpreadMethod   = VSPREAD_REFLECT
+glRadius         = 100
+glResolution     = 1.0
+glEasing         = GEZ_LINEAR
+glGamma          = 1.0
+glInterpolation  = GCI_DEFAULT
+glHueMethod      = GHM_SHORTER
 glActiveGradient = nil
 MIN_RADIUS <const> = 2
 MAX_RADIUS <const> = 400
-MIN_GAMMA <const> = 0.1
-MAX_GAMMA <const> = 5
+MIN_GAMMA <const>  = 0.1
+MAX_GAMMA <const>  = 5
+PANEL_WIDTH        = gui.rpixel('440dp')
+
+glY = 0 -- Layout cursor for the control panel
 
 -- Corner colours for the Gouraud quad, mutated interactively then rebuilt into the mesh.  Each entry is
 -- { r, g, b }.  Order: top-left, top-right, bottom-left, bottom-right.
@@ -109,6 +114,36 @@ function createGradient(ClassName:str!, Options:table!):obj
 end
 
 ----------------------------------------------------------------------------------------------------------------------
+-- The Cellular pattern renders CellularFX as an unclamped height field and colours it with GradientMapFX, which
+-- supports the same ramp settings as the gradients.  The filter covers the gradient viewport, so cell sizes are in
+-- pixels.  The rectangle fill is only a coverage mask for the filter, so it must be opaque.
+
+function createCellular():obj
+   if not cellularMap then
+      local filter = viewport.scene.new('VectorFilter', {
+         units = VUNIT_USERSPACE, x = 0, y = 0, width = '100%', height = '100%', colourSpace = VCS_SRGB
+      })
+      check viewport.scene.mtAddDef('CellularPattern', filter)
+
+      cellularFX = filter.new('CellularFX', {
+         outputMode   = FOM_HEIGHT,
+         seed         = 20260615,
+         worleyMode   = WLF_F2_F1,
+         worleyMetric = WLM_EUCLIDEAN,
+         jitter       = 0.35,
+         cellWidth    = glRadius,
+         cellHeight   = glRadius
+      })
+
+      cellularMap = filter.new('GradientMapFX', { input = cellularFX, inputMin = 0, inputMax = 0.6 })
+   end
+
+   rect.fill   = 'white'
+   rect.filter = 'url(#CellularPattern)'
+   return cellularMap
+end
+
+----------------------------------------------------------------------------------------------------------------------
 -- Build a coloured-quad mesh for the Gouraud gradient.  Two triangles share the diagonal top-right / bottom-left
 -- edge, with each of the four corners carrying a distinct colour.  Indexed connectivity guarantees a crack-free
 -- seam along the shared edge.  Coordinates are in userspace pixels relative to the gradient viewport.
@@ -149,9 +184,10 @@ function selectGradient(Text):obj
    local gradient
 
    contourShape?.visibility = 'hidden'
-   distalShape?.visibility = 'hidden'
+   distalShape?.visibility  = 'hidden'
    focalEllipse?.visibility = 'hidden'
    rect.visibility = 'visible'
+   rect.filter = nil
    radiusChanged = function(Radius:num!) end
 
    if Text is 'Radial' then
@@ -166,9 +202,9 @@ function selectGradient(Text):obj
       end
 
       radiusChanged = function(Radius:num!)
-         gradient?.radius = Radius
+         gradient?.radius      = Radius
          gradient?.focalRadius = Radius
-         focalEllipse?.radius = Radius
+         focalEllipse?.radius  = Radius
       end
 
       focalEllipse.radius = glRadius
@@ -269,34 +305,23 @@ function selectGradient(Text):obj
       radiusChanged = function(Radius:num!)
          distalShape?.radius = Radius
       end
-   elseif Text is 'Voronoi' then
-      gradient = createGradient('GradientVoronoi', {
-         units='boundingBox', spreadMethod=glSpreadMethod,
-         seed = 20260615,
-         pointCount = 32,
-         worleyMode = WLF_F2_F1,
-         worleyMetric = WLM_EUCLIDEAN,
-         floor = 0,
-         multiplier = 1.4,
-         heightMin = 0.25,
-         heightMax = 1.75,
-         jitter = 0.35
-      })
+   elseif Text is 'Cellular' then
+      gradient = createCellular()
+      cellularFX.cellWidth  = glRadius
+      cellularFX.cellHeight = glRadius
 
-      -- Dragging reshapes the ramp while preserving a valid Floor < Multiplier relationship.
+      -- Dragging selects the range of distances that the colours span.  The horizontal position raises the
+      -- distance mapped to the first colour, and the vertical position widens the range above it.
 
       uiEvent = function(ev)
-         local floor = (ev.x / gradientVP.width) * 0.9
-         local multiplier = 0.5 + ((ev.y / gradientVP.height) * 3.5)
-
-         if multiplier <= floor then multiplier = floor + 0.1 end
-
-         gradient.floor = floor
-         gradient.multiplier = multiplier
+         local input_min = (ev.x / gradientVP.width) * 0.9
+         gradient.inputMin = input_min
+         gradient.inputMax = input_min + 0.05 + ((ev.y / gradientVP.height) * 1.5)
       end
 
       radiusChanged = function(Radius:num!)
-         gradient?.pointCount = math.floor(Radius / 4) + 1
+         cellularFX?.cellWidth  = Radius
+         cellularFX?.cellHeight = Radius
       end
    elseif Text is 'Linear' then
       gradient = createGradient('GradientLinear', {
@@ -333,6 +358,7 @@ function selectGradient(Text):obj
    gradient.gamma         = glGamma
    gradient.easing        = glEasing
    gradient.resolution    = glResolution
+   gradient.spreadMethod  = glSpreadMethod
    gradient.interpolation = glInterpolation
    gradient.hueMethod     = glHueMethod
    if Text != 'Gouraud' then applyColours(gradient) end
@@ -341,9 +367,21 @@ function selectGradient(Text):obj
 end
 
 ----------------------------------------------------------------------------------------------------------------------
+-- Controls are stacked in a panel on the left of the window, and the gradient fills the remaining space on the right.
+
+function addControl(Widget:table!)
+   glY += Widget.viewport.height + gui.sizing.widget.gap
+end
 
 function buildScene()
-   gradientVP = viewport.new('VectorViewport', { name='vp_gradient', x = 0, y = 20, xOffset = 0, yOffset=0, overflow='hidden', buffered = true })
+   local control_width = PANEL_WIDTH - (win.margins.left * 2)
+   local label_width   = gui.rpixel('145dp') -- Fits the widest label, 'Interpolation:'
+
+   glY = win.margins.top
+
+   gradientVP = viewport.new('VectorViewport', {
+      name='vp_gradient', x = PANEL_WIDTH, y = 0, xOffset = 0, yOffset = 0, overflow='hidden', buffered = true
+   })
    rect = gradientVP.new('VectorRectangle', { name='rect_gradient', x = 0, y = 0, width='100%', height='100%' })
 
    focalEllipse = gradientVP.new('VectorEllipse', {
@@ -351,11 +389,13 @@ function buildScene()
    })
 
    cmbGradient = gui.combobox({
-      target = viewport,
-      label  = 'Gradient:',
-      text   = 'Radial',
-      x      = win.margins.left,
-      y      = 10,
+      target     = viewport,
+      label      = 'Gradient:',
+      labelWidth = label_width,
+      text       = 'Radial',
+      x          = win.margins.left,
+      y          = glY,
+      width      = control_width,
       items = array<table> {
          { label='Radial' },
          { label='Conic' },
@@ -364,7 +404,7 @@ function buildScene()
          { label='Contour' },
          { label='Contour Path' },
          { label='Distal' },
-         { label='Voronoi' },
+         { label='Cellular' },
          { label='Gouraud' }
       },
       events = {
@@ -373,13 +413,16 @@ function buildScene()
          end
       }
    })
+   addControl(cmbGradient)
 
    cmbSpread = gui.combobox({
-      target = viewport,
-      label  = 'Spread:',
-      text   = 'Reflect',
-      x      = cmbGradient.viewport.x + cmbGradient.viewport.width + 10,
-      y      = 10,
+      target     = viewport,
+      label      = 'Spread:',
+      labelWidth = label_width,
+      text       = 'Reflect',
+      x          = win.margins.left,
+      y          = glY,
+      width      = control_width,
       items  = array<table> { { label='Pad' }, { label='Repeat' }, { label='Reflect' }, { label='Clip' } },
       events = {
          activate = function(Item:table!)
@@ -395,13 +438,16 @@ function buildScene()
          end
       }
    })
+   addControl(cmbSpread)
 
    cmbColours = gui.combobox({
-      target = viewport,
-      label  = 'Colours:',
-      text   = 'Magma',
-      x      = cmbSpread.viewport.x + cmbSpread.viewport.width + 10,
-      y      = 10,
+      target     = viewport,
+      label      = 'Colours:',
+      labelWidth = label_width,
+      text       = 'Magma',
+      x          = win.margins.left,
+      y          = glY,
+      width      = control_width,
       items  = array<table> {
          { label='Magma' }, { label='Rocket' }, { label='Mako' }, { label='IceFire' },
          { label='Flare' }, { label='Crest' }, { label='Viridis' }, { label='Plasma' }, { label='Inferno' },
@@ -417,13 +463,16 @@ function buildScene()
          end
       }
    })
+   addControl(cmbColours)
 
    cmbEasing = gui.combobox({
-      target = viewport,
-      label  = 'Easing:',
-      text   = 'Linear',
-      x      = cmbColours.viewport.x + cmbColours.viewport.width + 10,
-      y      = 10,
+      target     = viewport,
+      label      = 'Easing:',
+      labelWidth = label_width,
+      text       = 'Linear',
+      x          = win.margins.left,
+      y          = glY,
+      width      = control_width,
       items  = array<table> {
          { label='Circular In' }, { label='Circular In Out' }, { label='Circular Out' },
          { label='Cubic In' }, { label='Cubic In Out' }, { label='Cubic Out' },
@@ -449,17 +498,18 @@ function buildScene()
          end
       }
    })
+   addControl(cmbEasing)
 
    -- Interpolation and hue controls apply to the stop presets in the Colours list.
 
-   row2_y = cmbGradient.viewport.y + cmbGradient.viewport.height + 8
-
    cmbInterpolation = gui.combobox({
-      target = viewport,
-      label  = 'Interpolation:',
-      text   = 'Default',
-      x      = win.margins.left,
-      y      = row2_y,
+      target     = viewport,
+      label      = 'Interpolation:',
+      labelWidth = label_width,
+      text       = 'Default',
+      x          = win.margins.left,
+      y          = glY,
+      width      = control_width,
       items  = array<table> { { label='Default' }, { label='OKLab' }, { label='OKLCH' }, { label='Pigment' } },
       events = {
          activate = function(Item:table!)
@@ -475,13 +525,16 @@ function buildScene()
          end
       }
    })
+   addControl(cmbInterpolation)
 
    cmbHue = gui.combobox({
-      target = viewport,
-      label  = 'Hue:',
-      text   = 'Shorter',
-      x      = cmbInterpolation.viewport.x + cmbInterpolation.viewport.width + 10,
-      y      = row2_y,
+      target     = viewport,
+      label      = 'Hue:',
+      labelWidth = label_width,
+      text       = 'Shorter',
+      x          = win.margins.left,
+      y          = glY,
+      width      = control_width,
       items  = array<table> {
          { label='Shorter' }, { label='Longer' }, { label='Increasing' }, { label='Decreasing' }
       },
@@ -498,21 +551,21 @@ function buildScene()
          end
       }
    })
+   addControl(cmbHue)
 
    refreshInterpolationControls()
 
-   -- Sliders occupy a third row, so that every row fits the window.
-
-   slider_y = cmbInterpolation.viewport.y + cmbInterpolation.viewport.height + 8
-
    slResolution = gui.slider({
-      target = viewport,
-      label  = 'Resolution:',
-      value  = 1,
-      min    = 0.5,
-      max    = 1,
-      x      = win.margins.left,
-      y      = slider_y,
+      target   = viewport,
+      label    = 'Resolution',
+      labelPos = 'in-min',
+      valuePos = 'in-max',
+      value    = 1,
+      min      = 0.5,
+      max      = 1,
+      x        = win.margins.left,
+      y        = glY,
+      width    = control_width,
       events = {
          activate = function(Value)
             glResolution = Value
@@ -521,15 +574,19 @@ function buildScene()
          end
       }
    })
+   addControl(slResolution)
 
    slRadius = gui.slider({
-      target = viewport,
-      label  = 'Radius:',
-      value  = glRadius,
-      min    = MIN_RADIUS,
-      max    = MAX_RADIUS,
-      x      = slResolution.viewport.x + slResolution.viewport.width + 10,
-      y      = slider_y,
+      target   = viewport,
+      label    = 'Radius',
+      labelPos = 'in-min',
+      valuePos = 'in-max',
+      value    = glRadius,
+      min      = MIN_RADIUS,
+      max      = MAX_RADIUS,
+      x        = win.margins.left,
+      y        = glY,
+      width    = control_width,
       events = {
          activate = function(Value:num!)
             glRadius = Value
@@ -538,15 +595,19 @@ function buildScene()
          end
       }
    })
+   addControl(slRadius)
 
    slGamma = gui.slider({
-      target = viewport,
-      label  = 'Gamma:',
-      value  = glGamma,
-      min    = MIN_GAMMA,
-      max    = MAX_GAMMA,
-      x      = slRadius.viewport.x + slRadius.viewport.width + 10,
-      y      = slider_y,
+      target   = viewport,
+      label    = 'Gamma',
+      labelPos = 'in-min',
+      valuePos = 'in-max',
+      value    = glGamma,
+      min      = MIN_GAMMA,
+      max      = MAX_GAMMA,
+      x        = win.margins.left,
+      y        = glY,
+      width    = control_width,
       events = {
          activate = function(Value:num!)
             glGamma = Value
@@ -555,13 +616,16 @@ function buildScene()
          end
       }
    })
+   addControl(slGamma)
 
-   iSave = gui.button({
+   gui.button({
       target  = viewport,
-      xOffset = win.margins.right,
-      y       = slider_y,
+      x       = win.margins.left,
+      y       = glY,
       icon    = 'items/file_saveas',
-      size    = cmbColours.viewport.height,
+      label   = 'Save as PNG',
+      tip     = 'Save the gradient as a PNG image',
+      height  = cmbColours.viewport.height,
       events  = {
          activate = function()
             gui.dialog.file({
@@ -594,14 +658,14 @@ function buildScene()
       }
    })
 
-   gradientVP.y = slResolution.viewport.y + slResolution.viewport.height + 12
-
    glActiveGradient = selectGradient('Radial')
 end
 
 ----------------------------------------------------------------------------------------------------------------------
 
-   win = gui.window({ title='Gradient Demo', insideWidth=1024, insideHeight=800 })
+   win = gui.window({
+      title='Gradient Demo', insideWidth=1024, insideHeight=800, minWidth=800, minHeight=600
+   })
    viewport = win.clientViewport({
       aspectRatio = ARF_MEET,
       resizeEvent = function(Viewport, Vector, X, Y, Width, Height)

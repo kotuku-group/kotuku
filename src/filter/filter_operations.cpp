@@ -49,6 +49,14 @@ static filter_operation describe_filter_operation(const extFilterEffect *Effect)
                       filter_surface_format::SCALAR_F32 : filter_surface_format::RGBA8
          };
 
+      case CLASSID::CHANNELFX: {
+         const auto channel = (const extChannelFX *)Effect;
+         return {
+            .Inputs = (channel->Operation IS CHO::ASSEMBLE) ? GENERATOR : SINGLE,
+            .Format = channel_output_format(channel->Operation)
+         };
+      }
+
       case CLASSID::COLOURFX:
          return { SINGLE };
 

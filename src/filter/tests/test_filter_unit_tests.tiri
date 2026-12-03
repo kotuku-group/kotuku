@@ -62,3 +62,9 @@ end
    assert(total > 0, 'No filter:percentile unit tests were run. Enable UNIT_TESTS when building the module.')
    assert(passed is total, f'Passed {passed} of {total} filter:percentile unit tests.  Use --log-api for details.')
 end
+
+@Test function ChannelUnitTests()
+   local passed, total = mod.test('filter', 'filter:channel')
+   assert(total > 0, 'No filter:channel unit tests were run. Enable UNIT_TESTS when building the module.')
+   assert(passed is total, f'Passed {passed} of {total} filter:channel unit tests.  Use --log-api for details.')
+end

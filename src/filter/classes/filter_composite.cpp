@@ -780,28 +780,6 @@ static void apply_composite_amount(extCompositeFX *Self, const filter_surface_vi
 }
 
 //********************************************************************************************************************
-// Runs Function(StartY, EndY) over Height rows, in parallel where the image is large enough to benefit.
-
-template <class FUNCTION>
-static void composite_rows(int Width, int Height, FUNCTION &&Function)
-{
-   constexpr size_t MIN_PIXELS_PER_WORKER = 32 * 1024;
-   constexpr int MIN_ROWS_PER_WORKER = 4;
-   if ((Width <= 0) or (Height <= 0)) return;
-
-   const size_t blocks = std::min(size_t(Height / MIN_ROWS_PER_WORKER),
-      (size_t(Width) * Height) / MIN_PIXELS_PER_WORKER);
-   const size_t workers = (blocks < 2) ? blocks : std::min(blocks, size_t(std::thread::hardware_concurrency()));
-
-   if (workers < 2) Function(0, Height);
-   else {
-      BS::thread_pool pool(workers);
-      pool.detach_blocks(0, Height, Function);
-      pool.wait();
-   }
-}
-
-//********************************************************************************************************************
 // Reads heights from an input in scene device pixels: the alpha of an image, or a native height.  Samples outside of
 // the input's valid region, and samples that are not finite, read as zero.
 

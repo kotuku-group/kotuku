@@ -13,6 +13,7 @@
 #include "classes/filter_effect.cpp"
 #include "classes/filter_blur.cpp"
 #include "classes/filter_cellular.cpp"
+#include "classes/filter_channel.cpp"
 #include "classes/filter_colourmatrix.cpp"
 #include "classes/filter_composite.cpp"
 #include "classes/filter_convolve.cpp"
@@ -59,11 +60,12 @@
 #include "tests/unit_filter_flow.cpp"
 #include "tests/unit_filter_weave.cpp"
 #include "tests/unit_filter_percentile.cpp"
+#include "tests/unit_filter_channel.cpp"
 
 //********************************************************************************************************************
 // Runs the native unit tests through MODTest().  Options names a single suite, e.g. "filter:sampling",
 // "filter:derivatives", "filter:lookup", "filter:refraction", "filter:edge", "filter:tile", "filter:scatter",
-// "filter:flow", "filter:weave" or "filter:percentile".
+// "filter:flow", "filter:weave", "filter:percentile" or "filter:channel".
 // An empty option runs every suite.
 
 void filter_unit_tests(std::string_view Options, int &Passed, int &Total)
@@ -78,6 +80,7 @@ void filter_unit_tests(std::string_view Options, int &Passed, int &Total)
    if (Options.empty() or (Options IS "filter:flow")) filter_flow_unit_tests(Passed, Total);
    if (Options.empty() or (Options IS "filter:weave")) filter_weave_unit_tests(Passed, Total);
    if (Options.empty() or (Options IS "filter:percentile")) filter_percentile_unit_tests(Passed, Total);
+   if (Options.empty() or (Options IS "filter:channel")) filter_channel_unit_tests(Passed, Total);
 }
 #endif
 
