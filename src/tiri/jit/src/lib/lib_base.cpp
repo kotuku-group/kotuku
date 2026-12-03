@@ -171,71 +171,44 @@ static uint64_t low_bit_mask(int32_t Count)
 LJLIB_ASM(assert)      LJLIB_REC(.)
 {
    lj_lib_checkany(L, 1);
-   if (L->top IS L->base + 1) {
-      // No message provided - use default
-      luaL_error(L, ErrMsg::ASSERT);
+   // The lazy message may itself throw.  Discard any metadata from an earlier error before resolving it.
+
+   lj_err_clear_pending(L);
+
+   int32_t line = 0, column = 0;
+   if (L->top >= L->base + 3 and tvisnum(L->base + 2)) line = int32_t(numV(L->base + 2));
+   if (L->top >= L->base + 4 and tvisnum(L->base + 3)) column = int32_t(numV(L->base + 3));
+
+   cTValue *msg_tv = L->top > L->base + 1 ? L->base + 1 : niltv(L);
+   if (lj_is_thunk(msg_tv)) {
+      TValue *resolved = lj_thunk_resolve(L, udataV(msg_tv));
+      if (resolved) msg_tv = resolved;
    }
-   else {
-      // Discard metadata from an earlier uncaught error before resolving the lazy message, which may itself throw.
 
-      lj_err_clear_pending(L);
+   if (line > 0) {
+      SBuf *sb = lj_buf_tmp_(L);
+      lj_buf_putchar(sb, '[');
+      lj_strfmt_putint(sb, line);
+      lj_buf_putchar(sb, ':');
+      lj_strfmt_putint(sb, column);
+      lj_buf_putmem(sb, "] ", 2);
 
-      // Check for line/column arguments (args 3 and 4) added by optimise_assert()
-
-      int32_t line = 0, column = 0;
-      if (L->top >= L->base + 3 and tvisnum(L->base + 2)) line = int32_t(numV(L->base + 2));
-      if (L->top >= L->base + 4 and tvisnum(L->base + 3)) column = int32_t(numV(L->base + 3));
-
-      // Resolve the message if it's a thunk (lazy evaluation)
-      TValue *msg_tv = L->base + 1;
-      if (lj_is_thunk(msg_tv)) {
-         TValue *resolved = lj_thunk_resolve(L, udataV(msg_tv));
-         if (resolved) msg_tv = resolved;
+      if (tvisstr(msg_tv)) {
+         GCstr *msg = strV(msg_tv);
+         lj_buf_putmem(sb, strdata(msg), msg->len);
       }
+      else if (tvisnum(msg_tv)) lj_strfmt_putfnum(sb, STRFMT_G14, numV(msg_tv));
 
-      if (line > 0) { // Format message with location prefix if line/column provided
-         SBuf *sb = lj_buf_tmp_(L);
-         lj_buf_putchar(sb, '[');
-         lj_strfmt_putint(sb, line);
-         lj_buf_putchar(sb, ':');
-         lj_strfmt_putint(sb, column);
-         lj_buf_putmem(sb, "] ", 2);
-
-         // Append original message (handle nil as empty)
-         if (tvisstr(msg_tv)) {
-            GCstr *msg = strV(msg_tv);
-            lj_buf_putmem(sb, strdata(msg), msg->len);
-         }
-         else if (tvisnum(msg_tv)) lj_strfmt_putfnum(sb, STRFMT_G14, numV(msg_tv));
-
-         // nil or other types: append nothing (empty message after prefix)
-
-         GCstr *formatted = lj_buf_str(L, sb);
-
-         if (not L->sent_traceback) {
-            // Inject traceback information into the first serious error message
-            // Further tracebacks are not injected because it makes the log unnecessarily noisy.
-            luaL_traceback(L, L, strdata(formatted), 1); // level 1 = skip assert itself
-            L->sent_traceback = true;
-         }
-         else setstrV(L, L->top++, formatted);
-      }
-      else if (tvisstr(msg_tv) or tvisnumber(msg_tv)) {
-         // No location info, use message as-is
-         GCstr *msg = lj_lib_checkstr(L, 2);
-
-         if (not L->sent_traceback) {
-           luaL_traceback(L, L, strdata(msg), 1);
-           L->sent_traceback = true;
-         }
-         else setstrV(L, L->top++, msg);
-      }
-      else { // No location info and message is nil or non-string - use default error
-         luaL_error(L, ErrMsg::ASSERT);
-      }
-      lj_err_record_assert(L, strVdata(L->top - 1), line);
-      lj_err_run(L);
+      setstrV(L, L->top++, lj_buf_str(L, sb));
    }
+   else if (tvisstr(msg_tv) or tvisnumber(msg_tv)) {
+      setstrV(L, L->top++, lj_lib_checkstr(L, 2));
+   }
+   else setstrV(L, L->top++, lj_err_str(L, ErrMsg::ASSERT));
+
+   L->CaughtError = ERR::Failed;
+   lj_err_record_assert(L, strVdata(L->top - 1), line);
+   lj_err_run(L, true);
    return FFH_UNREACHABLE;
 }
 

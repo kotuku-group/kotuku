@@ -1474,7 +1474,6 @@ static TValue * api_call_base(lua_State *L, int nargs)
    L->top = o + 1;
    for (; o > base; o--) copyTV(L, o, o - 1);
    setnilV(o);
-   L->sent_traceback = false;
    return o + 1;
 }
 
