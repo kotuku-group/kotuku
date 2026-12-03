@@ -1,0 +1,114 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+ChannelFX through xvg:feChannel.
+
+Row 1: the unfiltered subject; its CIE Lab lightness modulated by fractal noise and replaced, which adds a mottled
+texture without changing hue or chroma; the Lab lightness replaced by a constant L* of 70, which equalises lightness
+while each colour keeps its a* and b*; and the HSL hue of transparent shapes replaced by a cellular distance field,
+which keeps their anti-aliased outlines.
+
+Row 2: the HSV value of the subject extracted and visualised through xvg:feGradientMap; the same value reassembled
+with a synthetic hue that sweeps across the cell and a constant saturation; three independent noise fields assembled
+into the red, green and blue channels and masked by SourceAlpha; and the subject's hue rotated by 180 degrees through
+xvg:feMath.
+-->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" width="980" height="500"
+  viewBox="0 0 980 500">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1d3557"/>
+      <stop offset="1" stop-color="#a8dadc"/>
+    </linearGradient>
+
+    <g id="subject">
+      <rect width="220" height="220" fill="url(#sky)"/>
+      <circle cx="160" cy="60" r="34" fill="#ffd166"/>
+      <path d="M0 220 L0 150 Q60 100 120 150 T220 140 L220 220 Z" fill="#2a9d8f"/>
+      <path d="M0 220 L0 185 Q80 150 160 190 Q195 208 220 180 L220 220 Z" fill="#264653"/>
+      <rect x="30" y="40" width="70" height="70" rx="10" fill="#e63946"/>
+      <circle cx="65" cy="75" r="20" fill="#f1faee"/>
+    </g>
+
+    <g id="glyphs">
+      <rect width="220" height="220" fill="none"/>
+      <circle cx="60" cy="60" r="44" fill="#e63946"/>
+      <rect x="120" y="20" width="84" height="84" rx="14" fill="#e63946"/>
+      <path d="M20 200 L70 120 L120 200 Z" fill="#e63946"/>
+      <circle cx="165" cy="160" r="40" fill="#e63946"/>
+    </g>
+
+    <!-- Row 1. -->
+
+    <filter id="lab-texture" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feChannel in="SourceGraphic" colourModel="lab" channel="l" result="l"/>
+      <feTurbulence type="fractalNoise" baseFrequency="0.04" numOctaves="4" seed="7" xvg:outputMode="height"
+        result="noise"/>
+      <xvg:feMath in="noise" operator="multiply" valueB="0.8" result="scaled"/>
+      <xvg:feMath in="scaled" operator="add" valueB="0.6" result="gain"/>
+      <xvg:feMath in="l" in2="gain" operator="multiply" result="mottled"/>
+      <xvg:feChannel in="SourceGraphic" operation="replace" colourModel="lab" channel="l" first="mottled"/>
+    </filter>
+
+    <filter id="lab-flat" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feChannel in="SourceGraphic" operation="replace" colourModel="lab" channel="l*" firstValue="70"/>
+    </filter>
+
+    <filter id="cell-hue" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feCellular seed="5" cellSize="18%" mode="f1" outputMode="height" result="dist"/>
+      <xvg:feMath in="dist" operator="multiply" valueB="300" result="hue"/>
+      <xvg:feChannel in="SourceGraphic" operation="replace" colourModel="hsl" channel="hue" first="hue"/>
+    </filter>
+
+    <!-- Row 2. -->
+
+    <filter id="hsv-value" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feChannel in="SourceGraphic" colourModel="hsv" channel="value" result="v"/>
+      <xvg:feGradientMap in="v" colormap="cmap:viridis"/>
+    </filter>
+
+    <filter id="hsv-assemble" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feChannel in="SourceGraphic" colourModel="hsv" channel="v" result="v"/>
+      <xvg:feMath operator="position" xvg:outputMode="vector" result="pos"/>
+      <xvg:feMath in="pos" operator="vecX" result="u"/>
+      <xvg:feMath in="u" operator="multiply" valueB="300" result="sweep"/>
+      <xvg:feChannel operation="assemble" colourModel="hsv" first="sweep" secondValue="0.75" third="v"
+        alpha="SourceAlpha"/>
+    </filter>
+
+    <filter id="rgb-assemble" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" baseFrequency="0.02" numOctaves="3" seed="1" xvg:outputMode="height"
+        result="r"/>
+      <feTurbulence type="fractalNoise" baseFrequency="0.02" numOctaves="3" seed="2" xvg:outputMode="height"
+        result="g"/>
+      <feTurbulence type="fractalNoise" baseFrequency="0.02" numOctaves="3" seed="3" xvg:outputMode="height"
+        result="b"/>
+      <xvg:feChannel operation="assemble" first="r" second="g" third="b" alpha="SourceAlpha"/>
+    </filter>
+
+    <filter id="hue-rotate" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feChannel in="SourceGraphic" colourModel="hsl" channel="h" result="h"/>
+      <xvg:feMath in="h" operator="add" valueB="180" result="rotated"/>
+      <xvg:feChannel in="SourceGraphic" operation="replace" colourModel="hsl" channel="h" first="rotated"/>
+    </filter>
+  </defs>
+
+  <rect width="980" height="500" fill="#f4f4f4"/>
+
+  <g transform="translate(20 20)"><use href="#subject"/></g>
+  <g transform="translate(260 20)"><use href="#subject" filter="url(#lab-texture)"/></g>
+  <g transform="translate(500 20)"><use href="#subject" filter="url(#lab-flat)"/></g>
+  <g transform="translate(740 20)"><use href="#glyphs" filter="url(#cell-hue)"/></g>
+
+  <g transform="translate(20 260)"><use href="#subject" filter="url(#hsv-value)"/></g>
+  <g transform="translate(260 260)"><use href="#subject" filter="url(#hsv-assemble)"/></g>
+  <g transform="translate(500 260)"><use href="#glyphs" filter="url(#rgb-assemble)"/></g>
+  <g transform="translate(740 260)"><use href="#subject" filter="url(#hue-rotate)"/></g>
+</svg>

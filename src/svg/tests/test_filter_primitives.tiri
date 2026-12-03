@@ -6260,3 +6260,21 @@ end
       assert(percentilePixel(svg, 32, 32) is '0,255,255,255', f'The replacement must draw under {mode}')
    end
 end
+
+-- A rotated client's processing rectangle has corners outside the filter region, where numerical producers hold
+-- invalid samples.  Those corners must not fail a strict assembly, even when the subregion covers them.
+
+@Test global function ChannelStrictIgnoresRotatedCorners()
+   local content = '<g transform="rotate(30 32 32)"><rect x="16" y="16" width="32" height="32" fill="white" ' ..
+      'filter="url(#f)"/></g>'
+   for strict in values(array<str> { '', ' gamutMode="error"' }) do
+      local svg <close> = document('<xvg:feMath in="none" valueA="0.5" operator="multiply" x="-100" y="-100" ' ..
+         'width="300" height="300" result="v"/>' ..
+         f'<xvg:feChannel operation="assemble" first="v" second="v" third="v"{strict}/>',
+         content, 64, KOTUKU_NS, 'filterUnits="objectBoundingBox"')
+      local bmp <close> = draw(svg, 64)
+      local p = mGfx.ReadRGBPixel(bmp, 32, 32)
+      assert((p.red is 128) and (p.alpha is 255),
+         f'The rotated assembly must draw ({strict}), got {p.red},{p.green},{p.blue},{p.alpha}')
+   end
+end

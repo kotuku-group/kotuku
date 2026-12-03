@@ -369,6 +369,7 @@ end
 @Test global function RefractionFilters()  hashTestSVG('filters/refraction.svg', 0xc5105ecc) end
 @Test global function EdgeFilters()        hashTestSVG('filters/edge.svg', 0x4c55bf42) end
 @Test global function PercentileFilters()  hashTestSVG('filters/percentile.svg', 0x9ff0677a) end
+@Test global function ChannelFilters()     hashTestSVG('filters/channel.svg', 0x1929beb4) end
 @Test global function TileFilters()        hashTestSVG('filters/tile.svg', 0x2d8dd773) end
 @Test global function ConvolveUnit2()      hashTestSVG('filters/kernel_unit_length_2.svg', 0x580ae3ba) end
 @Test global function ConvolveUnit05()     hashTestSVG('filters/kernel_unit_length_0_5.svg', 0xb071bda1) end

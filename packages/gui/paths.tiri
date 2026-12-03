@@ -82,6 +82,10 @@ gui.paths.slant = function(Viewport:any!, Options:table):table
    h = Viewport.height
    if w <= 0 or h <= 0 then return { path='' } end
 
+   if w / h < 1.66 then -- Slanted paths are reserved for elongated buttons
+      return gui.paths.rectangle(Viewport, Options)
+   end
+
    slant = math.min(h * (90 / 140), w * 0.5)
    r = cornerRadius(math.min(w, h))
    if r is 0 then return { path=f'M 0 {h} L {slant} 0 H {w} L {w - slant} {h} Z' } end
@@ -110,19 +114,24 @@ gui.paths.taper = function(Viewport:any!, Options:table):table
    if gui.sizing.widget.cornerSize <= 0 then
       point = math.min(mid_y, w * 0.5)
       return { path=f'M {point} 0 L 0 {mid_y} L {point} {h} H {w - point} L {w} {mid_y} L {w - point} 0 Z' }
+   else
+      -- The reference has 169 by 140 end caps. Compress them horizontally when space is tight.
+      scale_y = h / 140
+      inset = math.min(169 * scale_y, w * 0.5)
+      rx = inset * (239 / 169)
+
+      if w - rx < rx then -- Use standard rectangle if the taper is too restrictive
+         return gui.paths.rectangle(Viewport, Options)
+      end
+
+      ry = 239 * scale_y
+      arc = f'A {rx} {ry} 0 0 0'
+
+      return {
+         path = f'M {inset} 0 {arc} 0 {mid_y} {arc} {inset} {h} H {w - inset} ' ..
+         f'{arc} {w} {mid_y} {arc} {w - inset} 0 Z'
+      }
    end
-
-   -- The reference has 169 by 140 end caps. Compress them horizontally when space is tight.
-   scale_y = h / 140
-   inset = math.min(169 * scale_y, w * 0.5)
-   rx = inset * (239 / 169)
-   ry = 239 * scale_y
-   arc = f'A {rx} {ry} 0 0 0'
-
-   return {
-      path = f'M {inset} 0 {arc} 0 {mid_y} {arc} {inset} {h} H {w - inset} ' ..
-      f'{arc} {w} {mid_y} {arc} {w - inset} 0 Z'
-   }
 end
 
 @NoDiscard
@@ -145,6 +154,10 @@ gui.paths.softSlant = function(Viewport:any!, Options:table):table
    w = Viewport.width
    h = Viewport.height
    if w <= 0 or h <= 0 then return { path='' } end
+
+   if w / h < 1.66 then -- Slanted paths are reserved for elongated buttons
+      return gui.paths.rectangle(Viewport, Options)
+   end
 
    k = h / 100
    big_r = 140 * k

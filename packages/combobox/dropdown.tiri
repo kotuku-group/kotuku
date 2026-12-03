@@ -43,7 +43,9 @@ gui._dropdown = function(Options)
       border    = nil  -- The VectorPath that strokes the menu border
    }
 
-   inset = (dropdown.border?.strokeWidth ?? 0) * 0.5 -- The border is stroked inside the surface edge
+   border_inset = (dropdown.border?.strokeWidth ?? 0) * 0.5
+   content_inset = math.ceil(border_inset)
+
    local reshape:func
 
    -- toggle() alternates the visible state of the menu.  A TimeLapse is supported so that rapid changes to
@@ -70,7 +72,7 @@ gui._dropdown = function(Options)
    function ensureVisible(Item:table)
       if (not &scrollbar) or (not Item) then return end
       top = -&page.y
-      bottom = top + &height - inset * 2
+      bottom = top + &height - content_inset * 2
       if Item.y - VMARGIN < top then
          &scrollbar.scrollPage(0, top - Item.y + VMARGIN)
       elseif Item.y + Item.height + VMARGIN > bottom then
@@ -87,7 +89,7 @@ gui._dropdown = function(Options)
    -- construction.  The content width excludes the scrollbar.
 
    function layoutGroups()
-      content_width = &width - inset * 2 - (&scrollbar ? SCROLL_WIDTH : 0)
+      content_width = &width - content_inset * 2 - (&scrollbar ? SCROLL_WIDTH : 0)
       if content_width is &groupWidth then return end
       &groupWidth = content_width
 
@@ -337,7 +339,9 @@ gui._dropdown = function(Options)
       -- The menu shape is drawn in a viewport that is inset by half the border width, so that the border stroke
       -- lies entirely within the surface.
 
-      &shape = &viewport.new('VectorViewport', { x = inset, y = inset, xOffset = inset, yOffset = inset })
+      &shape = &viewport.new('VectorViewport', {
+         x = border_inset, y = border_inset, xOffset = border_inset, yOffset = border_inset
+      })
 
       &bkgd = &shape.new('VectorPath', table.merge({ -- Background fill
          x = 0, y = 0, xOffset = 0, yOffset = 0
@@ -358,7 +362,11 @@ gui._dropdown = function(Options)
          miterLimit  = dropdown.border?.miterLimit
       })
 
-      &clipView = &shape.new('VectorViewport', { x=0, y=0, xOffset=0, yOffset=0, mask=clip })
+      -- Align the item viewport to whole pixels within the menu surface.
+      content_offset = content_inset - border_inset
+      &clipView = &shape.new('VectorViewport', {
+         x = content_offset, y = content_offset, xOffset = content_offset, yOffset = content_offset, mask = clip
+      })
 
       -- Items are placed in a page that scrolls within the frame if there are more than lineLimit of them.
 
@@ -475,7 +483,7 @@ gui._dropdown = function(Options)
                end
             end
 
-            vText.y = mi.textY
+            vText.y = math.round(mi.textY)
             y += mi.height
 
             &items.insert(mi)
@@ -499,7 +507,7 @@ gui._dropdown = function(Options)
                textWidth = bw,
                height    = math.round(vText.lineSpacing * ITEM_SPACING)
             }
-            vText.y = y + (mi.height - bh) * 0.5 - by
+            vText.y = math.round(y + (mi.height - bh) * 0.5 - by)
             if bw > widestItem then widestItem = bw end
             y += mi.height
 

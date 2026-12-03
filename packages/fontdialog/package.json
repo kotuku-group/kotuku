@@ -39,80 +39,80 @@
   "files": [
     {
       "path": "AGENTS.md",
-      "size": 6950,
-      "sha256": "70889fae08f8736f23dd2e15fa7fcdd2a256f054f17a1f2e557ea95978d5c399",
+      "size": 6791,
+      "sha256": "ab6a6cd19c70aa1cced3d797348f2c7d0079b1ca29a51695f878b160d21d18ca",
       "mediaType": "text/markdown"
     },
     {
       "path": "alignment.tiri",
-      "size": 3322,
-      "sha256": "45420e4d55b23df0ad6ddf22177234f7882a2ebe35f6826c0cdcc80c51a7750d",
+      "size": 3280,
+      "sha256": "c20d7352935dd6bb531531b731b4379b3b20c4fd492a56a1a294e5cc1ae72924",
       "mediaType": "application/vnd.kotuku.tiri"
     },
     {
       "path": "catalogue.tiri",
-      "size": 6069,
-      "sha256": "63492a7d8cf0b2dd4b5a34f6eb54d54f95b456365f0b21959a0fa41cee94b892",
+      "size": 6051,
+      "sha256": "47740e4f4f00c3e2e6291629e5bb814678440ad9377857f69dbef71bf62eee96",
       "mediaType": "application/vnd.kotuku.tiri"
     },
     {
       "path": "effects.tiri",
-      "size": 6388,
-      "sha256": "940806480cb2a7f5cfc65a00d4a6793e20c5d61184810b7844bdc526dcc56bfa",
+      "size": 6372,
+      "sha256": "b82013be4af46c7c26208982966f7367ae4f6eb19210650a5cfbd34d6359ac9e",
       "mediaType": "application/vnd.kotuku.tiri"
     },
     {
       "path": "fill.tiri",
-      "size": 6545,
-      "sha256": "032716edc04123f7a856dac57024563401d7eb0e9c8785b25c6c920f33c5a20d",
+      "size": 6650,
+      "sha256": "c2b637edfba6b2effa164a565455e7d516bc090ef5cf262b361d9d797d6e2feb",
       "mediaType": "application/vnd.kotuku.tiri"
     },
     {
       "path": "fontdialog.tiri",
-      "size": 38961,
-      "sha256": "2daf4df82022564990222f3e37bd8d781a42c77b41abaa0670bf94f99f39250a",
+      "size": 38805,
+      "sha256": "5880b0333089b5bdb707eecabaf7fccf7241da4fba6642a6682f143761264fe4",
       "mediaType": "application/vnd.kotuku.tiri"
     },
     {
       "path": "fontlist.tiri",
-      "size": 14165,
-      "sha256": "800d2d2197a705e6dcd28e4090a25e431c5ce21c0fea8988ed4ca149efe64d2b",
+      "size": 14029,
+      "sha256": "66688c713dbe5d918780485604e88628f4c51432bdf420b2ca4cc4fccbfd27fd",
       "mediaType": "application/vnd.kotuku.tiri"
     },
     {
       "path": "glyphs.tiri",
-      "size": 6793,
-      "sha256": "bb6042d823d74d50706cc1d9f5a79efb54866538c3d5990112de356ef97e4ba8",
+      "size": 6779,
+      "sha256": "eb30654ba26d75c9dfb3fd6685aefbbe79bca5310fa95277747158f5d3603676",
       "mediaType": "application/vnd.kotuku.tiri"
     },
     {
       "path": "lib.tiri",
-      "size": 43849,
-      "sha256": "437750240122e347b77dcd67d61dc9687743f746f81893e334c032a4f2e7ca94",
+      "size": 43630,
+      "sha256": "83ee4287590e85015d093319addd2838185cf533bc09d96b5d81187fec8c4d9c",
       "mediaType": "application/vnd.kotuku.tiri"
     },
     {
       "path": "presets.tiri",
       "size": 7375,
-      "sha256": "3616c614a77538acd226092cbd7af5c5ed539e4988f789f6d16ab11f69b52b52",
+      "sha256": "dc016a606b653c3da2bfc474cb2429adfb6789b7d58f4478d221aa6bbae954ee",
       "mediaType": "application/vnd.kotuku.tiri"
     },
     {
       "path": "preview.tiri",
-      "size": 30606,
-      "sha256": "7e859024ca6e516ce6677293100dcfc1486645f64c452bbb47487b7055127e26",
+      "size": 30497,
+      "sha256": "c1d62baa8fa0325632588a86182532ae1e99c5e88cba724a0df4cf5ba5022333",
       "mediaType": "application/vnd.kotuku.tiri"
     },
     {
       "path": "sizing.tiri",
-      "size": 8185,
-      "sha256": "a678833c3ac52b49014d28985cfdd4358426893a1315df1e76320165af1dcea2",
+      "size": 8033,
+      "sha256": "48c60bc14b20e98c78dbdab74a46aa67e108abdc6a33bfad68122bfe90080bf9",
       "mediaType": "application/vnd.kotuku.tiri"
     },
     {
       "path": "style.tiri",
-      "size": 24927,
-      "sha256": "104cf154759cd7e806d3de3030012638e2690a12676b267fa15a992fd1fcd1c8",
+      "size": 24904,
+      "sha256": "d926d474a82fb7f3448301b21bba33d3433d20a507276334880c2e598419c799",
       "mediaType": "application/vnd.kotuku.tiri"
     }
   ],

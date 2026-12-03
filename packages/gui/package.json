@@ -35,8 +35,8 @@
     },
     {
       "path": "effects.tiri",
-      "size": 52409,
-      "sha256": "5ea7251982203739a6869f7c67bc6f0ec7749338a581327442ba5d9abe4fec26",
+      "size": 52419,
+      "sha256": "20b44abb19760e9a63bdf0d5b95d56c68678b91f818da88b93907c1fc10b0cc9",
       "mediaType": "application/vnd.kotuku.tiri"
     },
     {
@@ -53,8 +53,8 @@
     },
     {
       "path": "gui.tiri",
-      "size": 61666,
-      "sha256": "d98550d4990d062ca87460b3e2920e739bd7ed48d1b4ff02c25d07cc7fc99ff1",
+      "size": 62129,
+      "sha256": "1077a3e41606b3583649066282bd213ec23bc7b61e302691c3fea917ccc417df",
       "mediaType": "application/vnd.kotuku.tiri"
     },
     {
@@ -65,14 +65,14 @@
     },
     {
       "path": "palettes_data.tiri",
-      "size": 7376,
-      "sha256": "ef5714f1aeb9cbd5257fad29163ce2f69b8fbbfe33a911a5dc0d5d8f9f570b61",
+      "size": 7460,
+      "sha256": "7b9e81f863da8d0e1cb30b3335f6a3883c9e6b2f620656d5e38f6076f61b218f",
       "mediaType": "application/vnd.kotuku.tiri"
     },
     {
       "path": "paths.tiri",
-      "size": 3893,
-      "sha256": "5db0e11b46b578e91fdf5bcdcf3f0c0a4ed0ead1bfc29ba13d75ab1246795e50",
+      "size": 7747,
+      "sha256": "952d634d5da61f354a6c759a3b8aaf2dc94c97b3b0863157fc8c9809f869d96e",
       "mediaType": "application/vnd.kotuku.tiri"
     }
   ],

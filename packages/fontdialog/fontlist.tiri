@@ -1,5 +1,5 @@
 -- Font list panel: search and classification filters and the list of installed families with pinned families first.
--- Each row draws the family name in its own face.
+-- Family names use Noto Sans at 14 px for consistent rendering across the list.
 --
 -- The list is a gui.listView with custom rows.  Section headings ('Pinned', 'All fonts') are rows of their own,
 -- which can't be selected.  Clicking a row's star pins or unpins the family; so does S while the list has the focus.
@@ -61,8 +61,8 @@ end
 STAR <const> = starPath()
 
 ----------------------------------------------------------------------------------------------------------------------
--- Row content.  Font rows show a star, the family name in its own face and the classification meta; heading rows
--- show the section name and its count.
+-- Font rows show a star, the family name and the classification meta.
+-- Heading rows show the section name and its count.
 
 function buildRow(Picker:table!, Item:table!, Viewport:obj!):table
    t = Picker.tokens
@@ -92,7 +92,7 @@ function buildRow(Picker:table!, Item:table!, Viewport:obj!):table
          size = META_SIZE, face = mono, fill = t.fg3, align = 'right', string = Item.font.meta
       })
 
-      -- The name is clipped short of the meta.  Bitmap families are drawn at their first strike.
+      -- The name is clipped short of the meta.
 
       row.clip = Viewport.new('VectorViewport', { x = NAME_X, y = 0, height = '100%', overflow = VOF_HIDDEN })
       font = Item.font
