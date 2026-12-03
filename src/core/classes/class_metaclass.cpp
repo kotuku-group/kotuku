@@ -197,6 +197,7 @@ static ERR DEFAULT_Signal(OBJECTPTR Object, APTR Void)
 {
    Object->setFlag(NF::SIGNALLED);
    notify_wait_for_objects(Object);
+
    return ERR::Okay;
 }
 
@@ -518,15 +519,16 @@ Note: Never refer to method IDs in an action list - the #Methods field is provid
 
 static ERR SET_Actions(extMetaClass *Self, const ActionArray *Actions)
 {
-   if (!Actions) return ERR::NullArgs;
+   if (not Actions) return ERR::NullArgs;
 
    Self->ActionTable[int(AC::Signal)].PerformAction = &DEFAULT_Signal;
 
    for (auto i=0; Actions[i].ActionCode != AC::NIL; i++) {
       auto code = Actions[i].ActionCode;
-      if ((code < AC::END) and (code > AC::NIL)) {
+      if ((code < AC::END) and (code > AC::NIL) and (code != AC::Signal)) {
          Self->ActionTable[int(code)].PerformAction = (ERR (*)(OBJECTPTR, APTR))Actions[i].Routine;
       }
+      else return kt::Log().warning(ERR::InvalidValue);
    }
 
    return ERR::Okay;
