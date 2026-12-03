@@ -15,7 +15,7 @@
 
 @Test function BindLocalhost()
    port = glBasePort + 1
-   signal = obj.new('time', { })
+   signal = obj.new('Object', { })
    proc = processing.new({ timeout = 3.0, signals = array<obj> { signal } })
 
    server = obj.new('netserver', {
@@ -43,7 +43,7 @@ end
 -- Test binding to an operating-system selected port
 
 @Test function BindEphemeralPort()
-   signal = obj.new('time', { })
+   signal = obj.new('Object', { })
    proc = processing.new({ timeout = 3.0, signals = array<obj> { signal } })
    server = obj.new('netserver', { port = 0, address = '127.0.0.1' })
 

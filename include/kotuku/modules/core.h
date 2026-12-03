@@ -33,6 +33,7 @@
 #endif
 
 #define CORE_BUILD_DATE 20261203
+class objObject;
 class objMetaClass;
 
 // Predefined cursor styles
@@ -1918,6 +1919,29 @@ inline auto write_hash = [](const obj_write &a, const obj_write &b) { return a.H
 
 typedef std::vector<obj_write> WRITE_TABLE;
 #endif // PRV_METACLASS
+
+// Object class definition
+
+#define VER_OBJECT (1.000000)
+
+class objObject : public Object {
+   public:
+   static constexpr CLASSID CLASS_ID = CLASSID::OBJECT;
+   static constexpr CSTRING CLASS_NAME = "Object";
+
+   using create = kt::Create<objObject>;
+   objObject(objMetaClass *pClass, OBJECTID pUID) noexcept : Object(pClass, pUID) {}
+
+   // Action stubs
+
+   inline ERR init() noexcept { return InitObject(this); }
+
+   // Customised field getting
+
+
+   // Customised field setting
+
+};
 
 // MetaClass class definition
 

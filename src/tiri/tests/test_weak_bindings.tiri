@@ -341,8 +341,8 @@ end
    processing.collect('full')
    assert(weak_file is nil, 'Closed userdata wrappers must be collectible')
 
-   local parent <close> = obj.new('time')
-   local child = parent.new('time')
+   local parent <close> = obj.new('Object')
+   local child = parent.new('Object')
    local id = child.id
    local weak_child <weak> = child
    assert(weak_child.id is id, 'Weak object reads must preserve the native wrapper interface')

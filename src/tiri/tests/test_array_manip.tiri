@@ -167,7 +167,7 @@ end
 end
 
 @Test function ArrayPushObject()
-   obj_one = obj.new('time')
+   obj_one = obj.new('Object')
    obj_two = obj.new('file')
    arr = array<obj>
    arr.push(obj_one)
@@ -276,7 +276,7 @@ end
 end
 
 @Test function ArrayPopObject()
-   obj_one = obj.new('time')
+   obj_one = obj.new('Object')
    obj_two = obj.new('file')
    arr = array<obj> { obj_one, obj_two }
 
@@ -336,7 +336,7 @@ end
 end
 
 @Test function ArrayClearObject()
-   obj_one = obj.new('time')
+   obj_one = obj.new('Object')
    obj_two = obj.new('file')
    arr = array<obj> { obj_one, obj_two }
 
@@ -524,9 +524,9 @@ end
 end
 
 @Test function ArrayInsertObject()
-   obj_one = obj.new('time')
+   obj_one = obj.new('Object')
    obj_two = obj.new('file')
-   obj_three = obj.new('time')
+   obj_three = obj.new('Object')
    arr = array<obj> { obj_one, obj_three }
    arr.insert(1, obj_two)
    assert(#arr is 3, "Object array length should be 3")
@@ -676,9 +676,9 @@ end
 end
 
 @Test function ArrayRemoveObject()
-   obj_one = obj.new('time')
+   obj_one = obj.new('Object')
    obj_two = obj.new('file')
-   obj_three = obj.new('time')
+   obj_three = obj.new('Object')
    arr = array<obj> { obj_one, obj_two, obj_three }
    len = arr.remove(1)
    assert(len is 2, "remove(1) should return new length 2")
@@ -859,7 +859,7 @@ end
    local array_destination = array<array, 1>
    array_destination.copy(array_source)
 
-   local object_value = obj.new('time')
+   local object_value = obj.new('Object')
    local object_source = array<obj> { object_value }
    local object_destination = array<obj, 1>
    object_destination.copy(object_source)
@@ -877,7 +877,7 @@ end
    assert(string_destination[0] is 'copied-17', 'array.copy lost a string during collection')
    assert(table_destination[0].answer is 42, 'array.copy lost a table during collection')
    assert(array_destination[0][0] is 43, 'array.copy lost a nested array during collection')
-   assert(rawtype(object_destination[0]) is 'obj<Time>', 'array.copy lost an object during collection')
+   assert(rawtype(object_destination[0]) is 'obj<Object>', 'array.copy lost an object during collection')
    object_destination[0].free()
 end
 
@@ -1663,7 +1663,7 @@ end
    assert(rawtype(string_slice) is 'array<str>' and rawtype(mixed_slice) is 'array<any>',
       'an ordinary reference slice lost its implicit identity')
 
-   local object_value = obj.new('time')
+   local object_value = obj.new('Object')
    local nested_value = array<int> { 23 }
    local table_value = { answer=42 }
    local references = array<any> { 'text', 0, object_value, 0, table_value, 0, nested_value }
@@ -1675,11 +1675,11 @@ end
    references = nil
    processing.collect('step', { stepSize=100 })
    processing.collect('full')
-   assert(contiguous_reference_slice[0] is 'text' and rawtype(contiguous_reference_slice[2]) is 'obj<Time>' and
+   assert(contiguous_reference_slice[0] is 'text' and rawtype(contiguous_reference_slice[2]) is 'obj<Object>' and
       contiguous_reference_slice[4].answer is 42 and contiguous_reference_slice[6][0] is 23,
       'a contiguous any slice lost references after collection')
    assert(reference_slice[0] is 'text', 'a strided any slice lost a string after collection')
-   assert(rawtype(reference_slice[1]) is 'obj<Time>', 'a strided any slice lost an object after collection')
+   assert(rawtype(reference_slice[1]) is 'obj<Object>', 'a strided any slice lost an object after collection')
    assert(reference_slice[2].answer is 42, 'a strided any slice lost a table after collection')
    assert(reference_slice[3][0] is 23, 'a strided any slice lost a nested array after collection')
 

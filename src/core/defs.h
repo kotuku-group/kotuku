@@ -844,6 +844,7 @@ extern objMetaClass *glScriptClass;
 extern objMetaClass *glArchiveClass;
 extern objMetaClass *glCompressionClass;
 extern objMetaClass *glCompressedStreamClass;
+extern objMetaClass *glObjectClass;
 #ifdef __ANDROID__
 extern objMetaClass *glAssetClass;
 #endif

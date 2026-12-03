@@ -17,6 +17,7 @@ static void free_classes(void)
    if (glModuleClass)       { FreeResource(glModuleClass);       glModuleClass       = nullptr; }
    if (glThreadClass)       { FreeResource(glThreadClass);       glThreadClass       = nullptr; }
    if (glRootModuleClass)   { FreeResource(glRootModuleClass);   glRootModuleClass   = nullptr; }
+   if (glObjectClass)       { FreeResource(glObjectClass);       glObjectClass       = nullptr; }
 }
 
 //********************************************************************************************************************

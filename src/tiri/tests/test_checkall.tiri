@@ -74,7 +74,7 @@ end
       assert(false, 'checkall should promote ERR_Args')
    end
 
-   local time = obj.new('time', { })
+   local time = obj.new('Object', { })
    try
       checkall
          time.acDraw()

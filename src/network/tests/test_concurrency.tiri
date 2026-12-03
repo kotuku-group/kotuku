@@ -253,7 +253,7 @@ end
 
 @Test function IndependentConnectionRateLimits()
    local accepted = 0
-   local signal = obj.new('time', {})
+   local signal = obj.new('Object', {})
    local feedback = function(Server:obj, Client:obj, State:num)
       if State is NTC_CONNECTED then
          accepted++
@@ -333,7 +333,7 @@ end
 
    clients = {}
    completedClients = 0
-   signal = obj.new('time', { })
+   signal = obj.new('Object', { })
    proc = processing.new({ timeout = 3.0, signals = array<obj> { signal } })
 
    for i in {0 to clientCount} do

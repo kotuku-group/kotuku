@@ -1,0 +1,25 @@
+<?xml version="1.0"?>
+<?xml-stylesheet type="text/xsl" href="class.xsl"?>
+
+<book>
+  <info>
+    <name>Object</name>
+    <type>class</type>
+    <module>Core</module>
+    <comment>A non-functional placeholder object.</comment>
+    <version>1</version>
+    <id>4c29ddd0</id>
+    <idstring>OBJECT</idstring>
+    <category>System</category>
+    <copyright>Paul Manias 1996-2026</copyright>
+    <description>
+<p>The Object class produces objects that have no functionality of their own.  It does not define any fields, methods or actions beyond the system-level features that are common to all objects, such as naming and ownership.</p>
+<p>Object instances are intended for use where a real object is required by an API but no particular behaviour is needed.  Examples include signalling through the Signal() action in conjunction with <function>WaitForObjects</function>, acting as an owner for grouping resources so that they can be freed together, and serving as a subscription target for action notifications.</p>
+<p>All standard object management features are supported, including naming, ownership, locking and pinning.</p></description>
+    <source>
+      <file path="../classes/">class_object.cpp</file>
+    </source>
+  </info>
+  <structs>
+  </structs>
+</book>

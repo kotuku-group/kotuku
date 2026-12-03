@@ -750,7 +750,7 @@ end
    assert(string_a != string_c, 'String arrays with different contents should not be equal')
    assert(string_a != string_short, 'String arrays with different lengths should not be equal')
 
-   obj_one = obj.new('time')
+   obj_one = obj.new('Object')
    obj_two = obj.new('file')
    obj_one_ref = obj.find(obj_one.id)
 
@@ -815,7 +815,7 @@ end
 end
 
 @Test function ArrayFindObject()
-   obj_one = obj.new('time')
+   obj_one = obj.new('Object')
    obj_two = obj.new('file')
    arr = array<obj> { obj_one, obj_two }
 
@@ -1290,7 +1290,7 @@ end
 end
 
 @Test function ObjectArrayToTable()
-   obj_one = obj.new('time')
+   obj_one = obj.new('Object')
    obj_two = obj.new('file')
    arr = array<obj, 2>
    arr[0] = obj_one
@@ -1579,7 +1579,7 @@ end
 end
 
 @Test function ArrayOfObject()
-   obj_one = obj.new('time')
+   obj_one = obj.new('Object')
    obj_two = obj.new('file')
    arr = array<obj> { obj_one, obj_two }
 
@@ -2042,7 +2042,7 @@ end
 end
 
 @Test function ArrayContainsObject()
-   obj_one = obj.new('time')
+   obj_one = obj.new('Object')
    obj_two = obj.new('file')
    arr = array<obj> { obj_one }
 
@@ -2170,7 +2170,7 @@ end
 end
 
 @Test function ArrayFirstObject()
-   obj_one = obj.new('time')
+   obj_one = obj.new('Object')
    obj_two = obj.new('file')
    arr = array<obj> { obj_one, obj_two }
    result = arr.first()
@@ -2231,7 +2231,7 @@ end
 end
 
 @Test function ArrayLastObject()
-   obj_one = obj.new('time')
+   obj_one = obj.new('Object')
    obj_two = obj.new('file')
    arr = array<obj> { obj_one, obj_two }
    result = arr.last()

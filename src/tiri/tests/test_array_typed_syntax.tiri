@@ -803,7 +803,7 @@ end
 end
 
 @Test function ArrayResizeObjectArray()
-   obj_one = obj.new('time')
+   obj_one = obj.new('Object')
    obj_two = obj.new('file')
    arr = array<obj> { obj_one, obj_two }
    array.resize(arr, 4)

@@ -28,7 +28,7 @@ end
    end
 
    do
-      local resource <close>:obj = obj.new('time')
+      local resource <close>:obj = obj.new('Object')
       id = resource.id
       alias = obj.find(id)
    end
@@ -48,7 +48,7 @@ end
 
    function fail_with_resource()
       do
-         local resource <close>:obj = obj.new('time')
+         local resource <close>:obj = obj.new('Object')
          id = resource.id
          alias = obj.find(id)
          raise 'Intentional native object close test error'
@@ -77,7 +77,7 @@ end
    end
 
    do
-      local resource <close>:obj = obj.new('time')
+      local resource <close>:obj = obj.new('Object')
       id = resource.id
       alias = obj.find(id)
       resource.free()
@@ -91,7 +91,7 @@ end
 -- Explicit close matches free() even for detached wrappers returned by obj.find().
 
 @Test function CloseDetachedNativeObject()
-   owner = obj.new('time')
+   owner = obj.new('Object')
    id = owner.id
    defer
       if owner.exists() then owner.free() end
@@ -133,7 +133,7 @@ end
 -- Arrays are reference containers: closing their storage must not close native object elements.
 
 @Test function CloseObjectArrayDoesNotCloseElements()
-   target = obj.new('time')
+   target = obj.new('Object')
    id = target.id
    defer
       if target.exists() then target.free() end

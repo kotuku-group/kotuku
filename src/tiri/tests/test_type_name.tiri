@@ -196,7 +196,7 @@ end
 
 @Test function RawTypePreservesDisplayTypesAndContractDiagnostics()
    local point = struct<RawTypeNamePoint> { Value=3 }
-   local clock = obj.new('time')
+   local clock = obj.new('Object')
    local deferred = <{ 1 }>
    assert(type(1) is 'number' and type('text') is 'string' and type(function() end) is 'function',
       'type() should retain its Lua-facing scalar vocabulary')

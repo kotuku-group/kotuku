@@ -35,6 +35,7 @@
       <class>File</class>
       <class>MetaClass</class>
       <class>Module</class>
+      <class>Object</class>
       <class>Script</class>
       <class>StorageDevice</class>
       <class>Task</class>

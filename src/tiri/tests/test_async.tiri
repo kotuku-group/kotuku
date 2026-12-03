@@ -8,8 +8,8 @@ function enforce_hotpath() end
 -- This is not a genuine threading test (only one thread and the main program is active at any time).
 
 @Test(priority=1) function MultipleSignals()
-   signal_a = obj.new('time', { }) -- This would normally be something more practical, like a file
-   signal_b = obj.new('time', { })
+   signal_a = obj.new('Object', { }) -- This would normally be something more practical, like a file
+   signal_b = obj.new('Object', { })
    work_list = array<obj> { signal_a, signal_b }
 
    callback = function()
@@ -80,7 +80,7 @@ end
    total = 50
    completed = 0
 
-   signal = obj.new('time', { })
+   signal = obj.new('Object', { })
    proc = processing.new({ timeout=5.0, signals = array<obj> { signal } })
 
    scripts = array<obj>
@@ -164,7 +164,7 @@ end
 @Test(priority=6) function PoolObjectStorage()
    async.pool.clear()
 
-   signal = obj.new('time', { })
+   signal = obj.new('Object', { })
    expected_id = signal.id
 
    async.pool.target = signal
@@ -294,10 +294,10 @@ end
 end
 
 -----------------------------------------------------------------------------------------------------------------------
--- async.script() must reject a non-script object (e.g. a time object).
+-- async.script() must reject a non-script object (e.g. a placeholder Object).
 
 @Test(priority=12) function ScriptRejectsNonScript()
-   timer = obj.new('time', { })
+   timer = obj.new('Object', { })
    rejected = false
    try
       async.script(timer, function() end)
@@ -328,7 +328,7 @@ end
 -- async.action() must reject a bogus action name.
 
 @Test(priority=14) function ActionRejectsBogusName()
-   timer = obj.new('time', { })
+   timer = obj.new('Object', { })
    rejected = false
    try
       async.action(timer, 'TotallyFakeAction', function() end, 0)
@@ -342,7 +342,7 @@ end
 -- async.action() must reject a wrong type for the action argument (e.g. a table or boolean).
 
 @Test(priority=15) function ActionRejectsBadActionType()
-   timer = obj.new('time', { })
+   timer = obj.new('Object', { })
 
    for arg in values({ true, { } }) do
       rejected = false
@@ -373,7 +373,7 @@ end
 -- async.method() must reject wrong types for the method argument (boolean, table).
 
 @Test(priority=17) function MethodRejectsBadMethodType()
-   timer = obj.new('time', { })
+   timer = obj.new('Object', { })
 
    for arg in values({ true, { } }) do
       rejected = false
@@ -417,7 +417,7 @@ end
 
    total = 20
    completed = 0
-   signal = obj.new('time', { })
+   signal = obj.new('Object', { })
    proc = processing.new({ timeout=5.0, signals = array<obj> { signal } })
 
    for i in {0 to total} do
@@ -445,7 +445,7 @@ end
 -- In this test the signals are sent from the threaded script rather than being managed by the main thread's callback.
 
 @Test(priority=20) function MultipleClientSignals()
-   signal_a = obj.new('time', { }) -- This would normally be something more practical, like a file
+   signal_a = obj.new('Object', { }) -- This would normally be something more practical, like a file
    work_list = array<obj> { signal_a } -- List all the objects that will be worked on
 
    async_statement = [[
@@ -475,7 +475,7 @@ end
 -- async.pending() returns zero for an object with no async activity.
 
 @Test(priority=21) function PendingZeroWhenIdle()
-   timer = obj.new('time', { })
+   timer = obj.new('Object', { })
    count = async.pending(timer)
    assert(count is 0, f'Expected 0 pending actions, got {count}')
 end
@@ -504,7 +504,7 @@ end
 -- async.cancel() on an idle object succeeds without error.
 
 @Test(priority=23) function CancelIdleObject()
-   timer = obj.new('time', { })
+   timer = obj.new('Object', { })
    err = async.cancel(timer)
    assert(err is ERR_Okay, f'Expected ERR_Okay, got {err}')
 end

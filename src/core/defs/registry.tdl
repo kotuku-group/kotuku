@@ -146,5 +146,6 @@ header({ path="system/registry", copyright="Paul Manias 1996-2026" }, function()
     "WEBSOCKET",
     "WEBSOCKETSERVER",
     "PEERCONNECTION",
-    "WEBCHANNEL")
+    "WEBCHANNEL",
+    "OBJECT")
 end)

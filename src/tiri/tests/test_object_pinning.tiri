@@ -55,7 +55,7 @@ end
 -----------------------------------------------------------------------------------------------------------------------
 
 @Test function FreeWhileLockedCollectsOnUnlock()
-   target = obj.new('time')
+   target = obj.new('Object')
    with target do
       target.free()
    end
@@ -68,7 +68,7 @@ end
 @Test function InitialisationFailureReleasesPin()
    caught = false
    try
-      failed = obj.new('time', { unknownField=1 })
+      failed = obj.new('Object', { unknownField=1 })
    except e
       caught = true
    end
@@ -80,7 +80,7 @@ end
 -----------------------------------------------------------------------------------------------------------------------
 
 @Test function DeadWrapperGarbageCollection()
-   target = obj.new('time')
+   target = obj.new('Object')
    handle = obj.find(target.id)
    assert(handle.exists(), 'Expected detached wrapper to acquire its weak pin')
    target.free()

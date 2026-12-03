@@ -34,9 +34,9 @@ end
 end
 
 @Test function reservedProperties()
-   f = obj.new('time')
+   f = obj.new('Object')
    assert(type(f.id) is 'number', "Expected 'id' to be present as a number type")
-   assert(f.class.name is 'Time', "Expected 'class' to be present")
+   assert(f.class.name is 'Object', "Expected 'class' to be present")
 end
 
 @Test function ObjectToString()
@@ -45,8 +45,8 @@ end
 end
 
 @Test function ChildCreation()
-   f = obj.new('time')
-   child = f.new('time')
+   f = obj.new('Object')
+   child = f.new('Object')
    assert(type(child) is 'object', "Expected child to be an object")
    assert(child.owner.id is f.id, 'Expected parent.new() to retain the receiving object as owner')
 end
@@ -79,7 +79,7 @@ end
 -- Test obj.exists() method
 
 @Test function ObjExists()
-   f = obj.new('time')
+   f = obj.new('Object')
    assert(f.exists(), "Expected newly created object to exist")
 
    id = f.id
@@ -94,7 +94,7 @@ end
 -- Test obj.detach() method
 
 @Test function ObjDetach()
-   f = obj.new('time')
+   f = obj.new('Object')
    f.detach()
    -- Object should still be usable after detach
    assert(f.exists(), "Expected detached object to still exist")
@@ -106,7 +106,7 @@ end
 
 @Test function ObjInit()
    -- Create object without auto-init (no fields table)
-   f = obj.new('time')
+   f = obj.new('Object')
    -- Object is auto-initialised, so init() completes without a result.
    result = f.init()
    assert(result is nil, 'Expected init() to return no result')
@@ -351,7 +351,7 @@ end
 -----------------------------------------------------------------------------------------------------------------------
 
 @Test function ObjectMethodEscapePaths()
-   parent = obj.new('time')
+   parent = obj.new('Object')
    assert(parent.new is nil, 'Bare new access should not manufacture a bound closure')
    assert(parent.state is nil, 'Bare state access should not manufacture a bound closure')
    assert(parent['new'] is nil, 'Computed new access should not manufacture a bound closure')
@@ -373,7 +373,7 @@ end
 -- Test subscribe/unsubscribe to actions
 
 @Test function ActionSubscription()
-   f = obj.new('time', { })
+   f = obj.new('Object', { })
 
    callback_count = 0
    f.subscribe('Free', function(obj, args)
@@ -499,7 +499,7 @@ end
       F.unsubscribe('Free')
    end), 'Unsubscribing from Free must keep the release of the state table')
 
-   f = obj.new('time', { })
+   f = obj.new('Object', { })
    f.state().value = 42
    processing.collect()
    assert(f.state().value is 42, 'A live object keeps its state table')
@@ -521,7 +521,7 @@ end
    -- Create and immediately lose reference
    id = nil
    do
-      temp = obj.new('time')
+      temp = obj.new('Object')
       id = temp.id
    end
 
@@ -655,7 +655,7 @@ value = obj.new('file')
       assert(false, 'Expected a compile-time object class mismatch')
    end
 
-   local broad:obj = obj.new('time')
+   local broad:obj = obj.new('Object')
    broad = obj.new('file')
    assert(broad.class.name is 'File', 'An explicit obj annotation should accept either object class')
 end
