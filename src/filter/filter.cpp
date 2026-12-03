@@ -1,4 +1,5 @@
 
+#include <ranges>
 #include "filter.h"
 
 //#define EXPORT_FILTER_BITMAP
@@ -16,6 +17,7 @@
 #include "classes/filter_composite.cpp"
 #include "classes/filter_convolve.cpp"
 #include "classes/filter_displacement.cpp"
+#include "classes/filter_edge.cpp"
 #include "classes/filter_flood.cpp"
 #include "classes/filter_flow.cpp"
 #include "classes/filter_gradientmap.cpp"
@@ -50,6 +52,7 @@
 #include "tests/unit_filter_derivatives.cpp"
 #include "tests/unit_filter_lookup.cpp"
 #include "tests/unit_filter_refraction.cpp"
+#include "tests/unit_filter_edge.cpp"
 #include "tests/unit_filter_tile.cpp"
 #include "tests/unit_filter_scatter.cpp"
 #include "tests/unit_filter_flow.cpp"
@@ -57,8 +60,8 @@
 
 //********************************************************************************************************************
 // Runs the native unit tests through MODTest().  Options names a single suite, e.g. "filter:sampling",
-// "filter:derivatives", "filter:lookup", "filter:refraction", "filter:tile", "filter:scatter", "filter:flow" or
-// "filter:weave".
+// "filter:derivatives", "filter:lookup", "filter:refraction", "filter:edge", "filter:tile", "filter:scatter",
+// "filter:flow" or "filter:weave".
 // An empty option runs every suite.
 
 void filter_unit_tests(std::string_view Options, int &Passed, int &Total)
@@ -67,6 +70,7 @@ void filter_unit_tests(std::string_view Options, int &Passed, int &Total)
    if (Options.empty() or (Options IS "filter:derivatives")) filter_derivative_unit_tests(Passed, Total);
    if (Options.empty() or (Options IS "filter:lookup")) filter_lookup_unit_tests(Passed, Total);
    if (Options.empty() or (Options IS "filter:refraction")) filter_refraction_unit_tests(Passed, Total);
+   if (Options.empty() or (Options IS "filter:edge")) filter_edge_unit_tests(Passed, Total);
    if (Options.empty() or (Options IS "filter:tile")) filter_tile_unit_tests(Passed, Total);
    if (Options.empty() or (Options IS "filter:scatter")) filter_scatter_unit_tests(Passed, Total);
    if (Options.empty() or (Options IS "filter:flow")) filter_flow_unit_tests(Passed, Total);
@@ -81,6 +85,7 @@ static bool normal_map_result(const filter_step &Step)
 {
    const auto effect = Step.Effect;
    if (effect->classID() IS CLASSID::LIGHTINGFX) return ((const extLightingFX *)effect)->Type IS LT::NORMAL;
+   if (effect->classID() IS CLASSID::EDGEFX) return ((const extEdgeFX *)effect)->OutputMode IS EOM::NORMAL;
    if (((effect->classID() IS CLASSID::TILEFX) or (effect->classID() IS CLASSID::LOOKUPFX)) and
        (not Step.Inputs.empty())) {
       if (auto producer = Step.Inputs.front().Producer; producer) return producer->Result.NormalMap;

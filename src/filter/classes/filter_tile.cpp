@@ -43,7 +43,8 @@ already present between opposite edges of the tile.
 <header>Data kinds</header>
 
 The result has the same data kind as the input.  Colour images are copied without colour conversion, so a tiled
-normal map produced by a @LightingFX of type `NORMAL` is still recognised as a normal map.  Scalar heights produced
+normal map produced by a @LightingFX of type `NORMAL` or an @EdgeFX of output mode `NORMAL` is still recognised as a
+normal map.  Scalar heights produced
 in the `HEIGHT` output mode of @ImageFX, @TurbulenceFX or @BlurFX remain floating-point values, so they can be tiled
 at full precision before they are lit.
 
@@ -330,6 +331,7 @@ static bool tile_axis_taps(double Start, double End, double Shift, int From, int
 
 struct tile_flips {
    std::array<std::array<double, 4>, 4> Matrix;
+   std::array<bool, 4> Renormalise = { false, false, false, false };
 
    void apply(uint8_t Flip, double &X, double &Y) const {
       const auto &m = Matrix[Flip];
@@ -349,7 +351,7 @@ static tile_flips user_space_flips()
 // Normal maps are stored in bitmap axes.  A mirror R in user space is M = A R A^-1 in bitmap space, where A is the
 // linear part of Transform, and gradient-derived normals transform by M^T.  For axis-aligned clients this negates the
 // mirrored component; under rotation it reflects about the bitmap image of the mirror axis.  Shearing and unequal
-// scales can change the length of a normal, which consumers normalise.
+// scales can change the length of (x, y), so non-orthogonal reflections renormalise the whole normal to unit length.
 
 static tile_flips bitmap_space_flips(const agg::trans_affine &Transform)
 {
@@ -364,6 +366,11 @@ static tile_flips bitmap_space_flips(const agg::trans_affine &Transform)
       const double m10 = ((c * rx * d) - (d * ry * c)) / det;
       const double m11 = ((d * ry * a) - (c * rx * b)) / det;
       result.Matrix[flip] = { m00, m10, m01, m11 }; // Transposed
+      const double row0 = (m00 * m00) + (m10 * m10);
+      const double row1 = (m01 * m01) + (m11 * m11);
+      const double dot = (m00 * m01) + (m10 * m11);
+      result.Renormalise[flip] = (std::abs(row0 - 1.0) > 1e-6) or (std::abs(row1 - 1.0) > 1e-6) or
+         (std::abs(dot) > 1e-6);
    }
    return result;
 }
@@ -382,13 +389,17 @@ static void tile_rgba_pixel(const filter_surface_view &Source, const ColourForma
       double x = Dest[red] - NORMAL_MAP_CENTRE, y = Dest[green] - NORMAL_MAP_CENTRE;
       Flips->apply(Taps.Flip, x, y);
 
-      // A sheared reflection can exceed the component range.  Scale the whole normal to preserve its direction.
-      if ((std::abs(x) > NORMAL_MAP_RANGE) or (std::abs(y) > NORMAL_MAP_RANGE)) {
+      // A sheared or unequally scaled reflection changes the normal length.  Renormalise to unit length so both
+      // LightingFX and DisplacementFX read consistent components.
+      if (Flips->Renormalise[Taps.Flip] or (std::abs(x) > NORMAL_MAP_RANGE) or (std::abs(y) > NORMAL_MAP_RANGE)) {
          const double z = Dest[blue] - NORMAL_MAP_CENTRE;
-         const double scale = NORMAL_MAP_RANGE / std::hypot(x, y, z);
-         x *= scale;
-         y *= scale;
-         Dest[blue] = uint8_t(std::lround(z * scale) + NORMAL_MAP_CENTRE);
+         const double length = std::hypot(x, y, z);
+         if (length > 0.0) {
+            const double scale = NORMAL_MAP_RANGE / length;
+            x *= scale;
+            y *= scale;
+            Dest[blue] = uint8_t(std::clamp(std::lround(z * scale) + NORMAL_MAP_CENTRE, 0L, 255L));
+         }
       }
       Dest[red] = uint8_t(std::clamp(std::lround(x) + NORMAL_MAP_CENTRE, 0L, 255L));
       Dest[green] = uint8_t(std::clamp(std::lround(y) + NORMAL_MAP_CENTRE, 0L, 255L));
@@ -784,8 +795,9 @@ unreflected.  In a tile of whole pixels, the edge pixel is repeated on both side
 
 Mirrored copies of directional data are reflected with the image.  Vectors in `VECTOR_F32` results have their X
 component negated in horizontally reflected copies and their Y component negated in vertically reflected copies.
-Normal maps written by @LightingFX with type `NORMAL` are reflected in the same way about the neutral value of 128,
-taking account of the client's transform.  Scalar data and ordinary colour images are copied unchanged.
+Normal maps written by @LightingFX with type `NORMAL` or @EdgeFX with output mode `NORMAL` are reflected in the same
+way about the neutral value of 128, taking account of the client's transform.  Scalar data and ordinary colour images
+are copied unchanged.
 
 Other @FEM values return `ERR::OutOfRange`.
 

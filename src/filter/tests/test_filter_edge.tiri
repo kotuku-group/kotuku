@@ -1,0 +1,871 @@
+-- EdgeFX: derivative kernels, output modes, channels, edge modes, transforms, primitive units and clip invariance.
+-- Floating-point results are verified by a MathFX chain that ends the filter, so that values are not quantised.
+
+   include 'display', 'filter', 'vector'
+   module display as mGfx
+   module vector as mVec
+
+SIZE <const> = 32
+TOLERANCE <const> = 1e-4
+KERNELS <const> = { FDM_SOBEL, FDM_SCHARR, FDM_CENTRAL }
+
+-- Options: width and height of the filter region and client, transform of the client, primitive units and colour
+-- space.  The client is an opaque white rectangle unless Options.content adds other shapes.
+
+function makeScene(Options:table):<obj, obj>
+   local options = Options ?? { }
+   local width = options.width ?? SIZE
+   local height = options.height ?? SIZE
+   local scene = obj.new('VectorScene', { pageWidth=SIZE, pageHeight=SIZE, compliance=VSC_NONE })
+   local root = scene.new('VectorViewport', { width=SIZE, height=SIZE, colourSpace=VCS_SRGB })
+   local filter = scene.new('VectorFilter', { units=VUNIT_USERSPACE,
+      primitiveUnits=options.primitiveUnits ?? VUNIT_USERSPACE, x=0, y=0, width=width, height=height,
+      colourSpace=options.colourSpace ?? VCS_SRGB })
+   check scene.mtAddDef('fx', filter)
+   local group = root.new('VectorGroup', { filter='url(#fx)' })
+   if options.transform then
+      local _, matrix = check group.mtNewMatrix(false)
+      check mVec.ParseTransform(matrix, options.transform)
+   end
+   if options.content then options.content(group)
+   else group.new('VectorRectangle', { width=width, height=height, fill='white' }) end
+   return scene, filter
+end
+
+function drawScene(Scene:obj, Clip:table):obj
+   local bitmap = obj.new('Bitmap', { width=SIZE, height=SIZE, bitsPerPixel=32,
+      flags=BMF_ALPHA_CHANNEL, bkgd='0,0,255,255', blendMode=BLM_NONE })
+   check bitmap.acClear()
+   if Clip then check bitmap.mtSetClipRegion(Clip.left, Clip.top, Clip.right, Clip.bottom) end
+   Scene.bitmap = bitmap
+   check Scene.acDraw()
+   Scene.bitmap = nil
+   return bitmap
+end
+
+-- ReadRGBPixel() reuses its result, so the channels are copied.
+
+function pixel(Bitmap:obj, X:num, Y:num):table
+   local p = mGfx.ReadRGBPixel(Bitmap, X, Y)
+   return { red=p.red, green=p.green, blue=p.blue, alpha=p.alpha }
+end
+
+function packed(Bitmap:obj, X:num, Y:num):num
+   local p = mGfx.ReadRGBPixel(Bitmap, X, Y)
+   return (p.alpha << 24) | (p.red << 16) | (p.green << 8) | p.blue
+end
+
+function expectError(Assign:func, Expected:num, Label:str)
+   local actual = ERR_Okay
+   try
+      Assign()
+   except e
+      actual = e.code
+   end
+   assert(actual is Expected, f'{Label} returned {actual}, expected {Expected}')
+end
+
+-- h = A * u + B * v in user units, where (u, v) is measured from the top-left of the filter region.
+
+function linearRamp(Filter:obj, A:num, B:num, Width:num, Height:num):obj
+   local position = Filter.new('MathFX', { operator=MTH_POSITION, outputMode=FOM_VECTOR })
+   return Filter.new('MathFX', { input=position, operator=MTH_DOT,
+      valueB={ A * (Width ?? SIZE), B * (Height ?? SIZE) } })
+end
+
+-- The check chain outputs white where the sum of absolute differences from Expected is within the tolerance, and
+-- black otherwise.  Invalid samples fail the comparison.
+
+function newCheck(Filter:obj, Result:obj):table
+   local diff = Filter.new('MathFX', { input=Result, operator=MTH_SUBTRACT, valueB={0} })
+   local abs = Filter.new('MathFX', { input=diff, operator=MTH_ABS })
+   local sum = Filter.new('MathFX', { input=abs, operator=MTH_DOT, valueB={1, 1} })
+   local verdict = Filter.new('MathFX', { input=sum, operator=MTH_LESS_EQUAL, valueB={TOLERANCE},
+      outputMode=FOM_IMAGE, alphaMode=MAM_OPAQUE })
+   return { diff=diff, abs=abs, verdict=verdict, effects={ diff, abs, sum, verdict } }
+end
+
+function expect(Check:table, Expected:table, Tolerance:num)
+   local mode = (#Expected > 1) ? FOM_VECTOR : FOM_SCALAR
+   Check.diff.{ valueB=Expected, outputMode=mode }
+   Check.abs.outputMode = mode
+   Check.verdict.valueB = { Tolerance ?? TOLERANCE }
+end
+
+-- Returns a description of the first pixel in the window that failed its check, or nil.
+
+function firstFailure(Bitmap:obj, Left:num, Top:num, Right:num, Bottom:num):str
+   for y in {Top to Bottom} do
+      for x in {Left to Right} do
+         local p = pixel(Bitmap, x, y)
+         if (p.red != 255) or (p.green != 255) or (p.blue != 255) then
+            return f'({x}, {y}) = {p.red},{p.green},{p.blue},{p.alpha}'
+         end
+      end
+   end
+end
+
+function verifyWindow(Scene:obj, Window:table, Label:str)
+   local bitmap <close> = drawScene(Scene)
+   local failure = firstFailure(bitmap, Window[0], Window[1], Window[2], Window[3])
+   assert(not failure, f'{Label}: mismatch at {failure}')
+end
+
+function verifyPixels(Scene:obj, Pixels:table, Label:str)
+   local bitmap <close> = drawScene(Scene)
+   for _, xy in ipairs(Pixels) do
+      local failure = firstFailure(bitmap, xy[0], xy[1], xy[0] + 1, xy[1] + 1)
+      assert(not failure, f'{Label}: mismatch at {failure}')
+   end
+end
+
+-- Encodes a unit normal as EdgeFX and LightingFX store it.
+
+function encodeNormal(DX:num, DY:num, K:num):table
+   local nx, ny, nz = -K * DX, -K * DY, 1
+   local length = math.sqrt(nx * nx + ny * ny + nz * nz)
+   local channel = (C => math.floor(128 + 127 * C / length + 0.5))
+   return { red=channel(nx), green=channel(ny), blue=channel(nz) }
+end
+
+function verifyNormals(Bitmap:obj, Window:table, Expected:table, Label:str)
+   for y in {Window[1] to Window[3]} do
+      for x in {Window[0] to Window[2]} do
+         local p = pixel(Bitmap, x, y)
+         assert((math.abs(p.red - Expected.red) <= 1) and (math.abs(p.green - Expected.green) <= 1) and
+            (math.abs(p.blue - Expected.blue) <= 1) and (p.alpha is 255),
+            f'{Label}: ({x}, {y}) = {p.red},{p.green},{p.blue},{p.alpha}; expected ' ..
+            f'{Expected.red},{Expected.green},{Expected.blue}')
+      end
+   end
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Test function DefaultsValidationAndXML()
+   local scene <close>, filter = makeScene()
+   local fx = filter.new('EdgeFX', { })
+   assert((fx.channel is MCH_LUMINANCE) and (fx.method is FDM_SOBEL), 'Default channel and kernel')
+   assert((fx.outputMode is EOM_MAGNITUDE) and (fx.edgeMode is FEM_CLAMP), 'Default output and edge modes')
+   assert((fx.strength is 1) and (fx.angle is 0) and (fx.heightScale is 1), 'Default strength, angle and scale')
+   assert((fx.unitX != fx.unitX) and (fx.unitY != fx.unitY), 'Undefined sample spacing must read as NaN')
+   assert(fx.xmlDef is 'xvg:feEdge', f'Unexpected default XMLDef {fx.xmlDef}')
+
+   assert(fx.set('strength', -1) is ERR_OutOfRange, 'Negative Strength')
+   assert(fx.set('strength', 1 / 0) is ERR_InvalidValue, 'Infinite Strength')
+   assert(fx.set('angle', 0 / 0) is ERR_InvalidValue, 'NaN Angle')
+   assert(fx.set('heightScale', -0.5) is ERR_OutOfRange, 'Negative HeightScale')
+   assert(fx.set('unitX', 0) is ERR_OutOfRange, 'Zero UnitX')
+   assert(fx.set('unitY', -1) is ERR_OutOfRange, 'Negative UnitY')
+   assert(fx.set('channel', 5) is ERR_OutOfRange, 'Unknown channel')
+   assert(fx.set('method', 3) is ERR_OutOfRange, 'Unknown kernel')
+   assert(fx.set('outputMode', 4) is ERR_OutOfRange, 'Unknown output mode')
+   assert(fx.set('edgeMode', -1) is ERR_OutOfRange, 'Unknown edge mode')
+   assert((fx.strength is 1) and (fx.channel is MCH_LUMINANCE), 'Rejected values must not change the fields')
+
+   fx.{ outputMode=EOM_NORMAL, channel=MCH_ALPHA, method=FDM_SCHARR, strength=2, angle=-90, heightScale='50%',
+      edgeMode=FEM_TRANSPARENT }
+   local xml = fx.xmlDef
+   for _, attrib in ipairs({ 'outputMode="normal"', 'channel="A"', 'method="scharr"', 'strength="2"',
+      'angle="-90"', 'heightScale="50%"', 'edgeMode="transparent"' }) do
+      assert(xml.find(attrib, 0, true), f'{attrib} missing from {xml}')
+   end
+   fx.unitX = 2
+   assert(fx.xmlDef.find('unitX="2"', 0, true) and (not fx.xmlDef.find('unitY', 0, true)), 'A single spacing')
+   fx.unitY = '25%'
+   assert(fx.xmlDef.find('kernelUnitLength="2 25%"', 0, true), f'Paired spacing in {fx.xmlDef}')
+   fx.unitX = 0 / 0
+   assert(fx.unitX != fx.unitX, 'NaN must restore the default spacing')
+
+   fx.outputMode = 'Directional'
+   assert(fx.outputMode is EOM_DIRECTIONAL, 'Output modes can be set by name')
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Every kernel is exact on a linear slope, with default or explicit spacing, in every output mode.
+
+@Test function LinearRampsAreExact()
+   local a, b = 0.25, -0.375
+   local window = { 4, 4, SIZE - 4, SIZE - 4 }
+   for _, spacing in ipairs({ { }, { unitX=1.5, unitY=0.75 }, { unitX='5%' } }) do
+      for _, kernel in ipairs(KERNELS) do
+         local label = f'Kernel {kernel}, spacing {spacing.unitX ?? "default"}'
+         local scene <close>, filter = makeScene()
+         local ramp = linearRamp(filter, a, b)
+         local edge = filter.new('EdgeFX', { input=ramp, method=kernel, strength=2, outputMode=EOM_GRADIENT })
+         if spacing.unitX then edge.unitX = spacing.unitX end
+         if spacing.unitY then edge.unitY = spacing.unitY end
+         local probe = newCheck(filter, edge)
+
+         expect(probe, { 2 * a, 2 * b })
+         verifyWindow(scene, window, f'{label} gradient')
+
+         edge.outputMode = EOM_MAGNITUDE
+         expect(probe, { 2 * math.sqrt(a * a + b * b) })
+         verifyWindow(scene, window, f'{label} magnitude')
+
+         edge.outputMode = EOM_DIRECTIONAL
+         for _, angle in ipairs({ 0, 45, 90, 180, 270, -30 }) do
+            local theta = math.rad(angle)
+            edge.angle = angle
+            expect(probe, { 2 * (a * math.cos(theta) + b * math.sin(theta)) })
+            verifyWindow(scene, window, f'{label} direction {angle}')
+         end
+      end
+   end
+end
+
+@Test function NormalMapsOfLinearRamps()
+   local a, b = 0.25, -0.375
+   local window = { 3, 3, SIZE - 3, SIZE - 3 }
+   for _, kernel in ipairs(KERNELS) do
+      for _, scale in ipairs({ 0, 1, 4, 1e6 }) do
+         local scene <close>, filter = makeScene()
+         local ramp = linearRamp(filter, a, b)
+         filter.new('EdgeFX', { input=ramp, method=kernel, outputMode=EOM_NORMAL, strength=0.5, heightScale=scale })
+         local bitmap <close> = drawScene(scene)
+         verifyNormals(bitmap, window, encodeNormal(a, b, 0.5 * scale), f'Kernel {kernel}, scale {scale}')
+      end
+   end
+
+   local scene <close>, filter = makeScene()
+   local flat = filter.new('MathFX', { sourceType=VSF_NONE, valueA={0.75}, valueB={0} })
+   filter.new('EdgeFX', { input=flat, outputMode=EOM_NORMAL, heightScale=100 })
+   local bitmap <close> = drawScene(scene)
+   verifyNormals(bitmap, { 0, 0, SIZE, SIZE }, { red=128, green=128, blue=255 }, 'A flat surface')
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- The slope is measured in user space, so transforms and explicit spacing do not change the result.
+
+@Test function TransformsPreserveUserSpaceSlopes()
+   local a, b = -0.2, 0.3
+   local cases = {
+      { transform='scale(2 0.5)', window={ 4, 3, SIZE - 4, 13 } },
+      { transform='rotate(30 16 16)', window={ 11, 11, 21, 21 } },
+      { transform='skewX(20)', window={ 12, 8, 24, 24 } },
+      { transform='matrix(1.2 0.3 -0.4 0.9 4 -2)', window={ 10, 8, 22, 22 } },
+      { transform='scale(-1 1) translate(-32 0)', window={ 4, 4, SIZE - 4, SIZE - 4 } }
+   }
+   for _, case in ipairs(cases) do
+      for _, kernel in ipairs(KERNELS) do
+         for _, spacing in ipairs({ 0 / 0, 1.25 }) do
+            local label = f'{case.transform}, kernel {kernel}, spacing {spacing}'
+            local scene <close>, filter = makeScene({ transform=case.transform })
+            local ramp = linearRamp(filter, a, b)
+            local edge = filter.new('EdgeFX', { input=ramp, method=kernel, outputMode=EOM_GRADIENT,
+               unitX=spacing, unitY=spacing })
+            local probe = newCheck(filter, edge)
+            expect(probe, { a, b })
+            verifyWindow(scene, case.window, label)
+
+            edge.{ outputMode=EOM_DIRECTIONAL, angle=60 }
+            expect(probe, { a * math.cos(math.rad(60)) + b * math.sin(math.rad(60)) })
+            verifyWindow(scene, case.window, f'{label} direction')
+         end
+      end
+   end
+end
+
+-- In bounding box units the slope is measured per normalised diagonal of the client, so that directions are kept on
+-- a non-square client.
+
+@Test function BoundingBoxUnitsScaleByTheDiagonal()
+   local a, b = 0.25, 0.5
+   for _, size in ipairs({ { 32, 16 }, { 16, 16 } }) do
+      local width, height = size[0], size[1]
+      local scale = math.sqrt((width * width + height * height) / 2)
+      local scene <close>, filter = makeScene({ width=width, height=height, primitiveUnits=VUNIT_BOUNDING_BOX })
+      local ramp = linearRamp(filter, a, b, width, height)
+      -- Resolving this unused HeightScale in bounding-box units would overflow.
+      local edge = filter.new('EdgeFX', { input=ramp, outputMode=EOM_GRADIENT, heightScale=1e308 })
+      local probe = newCheck(filter, edge)
+      local window = { 3, 3, width - 3, height - 3 }
+      expect(probe, { a * scale, b * scale })
+      verifyWindow(scene, window, f'{width}x{height} gradient')
+
+      edge.{ outputMode=EOM_DIRECTIONAL, angle=45 }
+      expect(probe, { (a + b) * scale * math.sqrt(0.5) })
+      verifyWindow(scene, window, f'{width}x{height} direction')
+
+      edge.{ unitX=0.1, unitY=0.125, outputMode=EOM_GRADIENT }
+      expect(probe, { a * scale, b * scale })
+      verifyWindow(scene, { 5, 3, width - 5, height - 3 }, f'{width}x{height} bounding box spacing')
+
+      edge.{ outputMode=EOM_NORMAL, heightScale=0.25 }
+      for fx in values(probe.effects) do fx.free() end
+      local bitmap <close> = drawScene(scene)
+      verifyNormals(bitmap, { 5, 3, width - 5, height - 3 }, encodeNormal(a, b, 0.25 * scale),
+         f'{width}x{height} normal')
+   end
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- A sinusoid probes the kernels' response to slopes in different directions.  At a pixel of zero phase the
+-- magnitude is the kernel's transfer at that frequency, which Scharr keeps closer to constant than Sobel.
+
+function kernelResponse(Kernel:num, K:num, Theta:num):num
+   local middle, outer = 0.25, 0.125
+   if Kernel is FDM_SCHARR then middle, outer = 10 / 32, 3 / 32 end
+   if Kernel is FDM_CENTRAL then middle, outer = 0.5, 0 end
+   local c, s = math.cos(Theta), math.sin(Theta)
+   local tap = ((DX, DY) => math.sin(K * (DX * c + DY * s)))
+   local gx = middle * (tap(1, 0) - tap(-1, 0)) + outer * ((tap(1, -1) - tap(-1, -1)) + (tap(1, 1) - tap(-1, 1)))
+   local gy = middle * (tap(0, 1) - tap(0, -1)) + outer * ((tap(-1, 1) - tap(-1, -1)) + (tap(1, 1) - tap(1, -1)))
+   return math.sqrt(gx * gx + gy * gy)
+end
+
+@Test function ScharrIsMoreIsotropicThanSobel()
+   local k = 0.8
+   local response = { }
+   for _, kernel in ipairs({ FDM_SOBEL, FDM_SCHARR }) do
+      response[kernel] = { }
+      for _, angle in ipairs({ 0, 45 }) do
+         local theta = math.rad(angle)
+         local scene <close>, filter = makeScene()
+         local position = filter.new('MathFX', { operator=MTH_POSITION, outputMode=FOM_VECTOR })
+         local phase = filter.new('MathFX', { input=position, operator=MTH_DOT,
+            valueB={ k * math.cos(theta) * SIZE, k * math.sin(theta) * SIZE } })
+         local centred = filter.new('MathFX', { input=phase, operator=MTH_SUBTRACT,
+            valueB={ k * 16.5 * (math.cos(theta) + math.sin(theta)) } })
+         local wave = filter.new('MathFX', { input=centred, operator=MTH_SIN })
+         local edge = filter.new('EdgeFX', { input=wave, method=kernel })
+         local expected = kernelResponse(kernel, k, theta)
+         expect(newCheck(filter, edge), { expected })
+         verifyPixels(scene, { { 16, 16 } }, f'Kernel {kernel} at {angle} degrees')
+         response[kernel][angle] = expected
+      end
+   end
+
+   local sobel = math.abs(response[FDM_SOBEL][45] / response[FDM_SOBEL][0] - 1)
+   local scharr = math.abs(response[FDM_SCHARR][45] / response[FDM_SCHARR][0] - 1)
+   assert(scharr < sobel * 0.5, f'Scharr anisotropy {scharr} should be well below Sobel {sobel}')
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- A red left half meets a darker green right half at x = 16.  The step is measured from the channel selected by
+-- Channel, and luminance is computed in linear light whatever the colour space of the filter.
+
+@Test function ChannelsOfColourInputs()
+   local green = 192 / 255
+   local linear_green = ((green + 0.055) / 1.055) ** 2.4
+   local steps = {
+      { MCH_RED, -1 }, { MCH_GREEN, green }, { MCH_BLUE, 0 }, { MCH_ALPHA, 0 },
+      { MCH_LUMINANCE, 0.7152 * linear_green - 0.2126 }
+   }
+   local content = function(Group)
+      Group.new('VectorRectangle', { width=16, height=SIZE, fill='#ff0000' })
+      Group.new('VectorRectangle', { x=16, width=16, height=SIZE, fill='#00c000' })
+   end
+   for _, space in ipairs({ VCS_SRGB, VCS_LINEAR_RGB }) do
+      for _, step in ipairs(steps) do
+         local label = f'Channel {step[0]}, colour space {space}'
+         local scene <close>, filter = makeScene({ content=content, colourSpace=space })
+         local edge = filter.new('EdgeFX', { sourceType=VSF_GRAPHIC, channel=step[0],
+            outputMode=EOM_DIRECTIONAL })
+         local probe = newCheck(filter, edge)
+         expect(probe, { 0.5 * step[1] })
+         verifyPixels(scene, { { 15, 8 }, { 16, 8 }, { 15, 20 }, { 16, 20 } }, f'{label} at the step')
+         expect(probe, { 0 })
+         verifyPixels(scene, { { 13, 8 }, { 18, 8 }, { 2, 20 }, { 29, 20 } }, f'{label} away from the step')
+      end
+   end
+end
+
+@Test function SilhouettesOfTransparentInputs()
+   local content = function(Group)
+      Group.new('VectorRectangle', { x=8, y=8, width=16, height=16, fill='#000000' })
+   end
+   for _, source in ipairs({ VSF_GRAPHIC, VSF_ALPHA }) do
+      for _, mode in ipairs({ FEM_CLAMP, FEM_TRANSPARENT }) do
+         local scene <close>, filter = makeScene({ content=content })
+         local edge = filter.new('EdgeFX', { sourceType=source, channel=MCH_ALPHA, edgeMode=mode })
+         local probe = newCheck(filter, edge)
+         expect(probe, { 0.5 })
+         verifyPixels(scene, { { 7, 16 }, { 8, 16 }, { 23, 16 }, { 24, 16 }, { 16, 7 }, { 16, 24 } },
+            f'Source {source}, edge mode {mode} at the silhouette')
+         expect(probe, { 0 })
+         verifyPixels(scene, { { 5, 16 }, { 10, 16 }, { 16, 16 }, { 2, 2 }, { 30, 30 } },
+            f'Source {source}, edge mode {mode} away from the silhouette')
+      end
+   end
+end
+
+@Test function VectorInputsAreRejected()
+   local scene <close>, filter = makeScene()
+   local vector = filter.new('MathFX', { operator=MTH_POSITION, outputMode=FOM_VECTOR })
+   local rejected = false
+   try
+      local edge = filter.new('EdgeFX', { input=vector, outputMode=EOM_NORMAL })
+      local bitmap <close> = drawScene(scene)
+      local p = pixel(bitmap, 16, 16)
+      rejected = (p.red is 0) and (p.green is 0) and (p.blue is 255) and (p.alpha is 255)
+   except e
+      rejected = e.code is ERR_NoSupport
+   end
+   assert(rejected, 'A vector input must not be accepted as a height field')
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- A constant height of 1 over x, y = [8, 24), measured over the whole filter region.
+
+function constantSquare(Filter:obj):obj
+   return Filter.new('MathFX', { sourceType=VSF_NONE, valueA={1}, valueB={0}, x=8, y=8, width=16, height=16 })
+end
+
+@Test function ConstantHeightAndEdgeModes()
+   for _, kernel in ipairs(KERNELS) do
+      local scene <close>, filter = makeScene()
+      local edge = filter.new('EdgeFX', { input=constantSquare(filter), method=kernel, x=0, y=0, width=SIZE,
+         height=SIZE })
+      local probe = newCheck(filter, edge)
+      expect(probe, { 0 })
+      verifyWindow(scene, { 0, 0, SIZE, SIZE }, f'Kernel {kernel} must find no slope under CLAMP')
+
+      edge.edgeMode = FEM_TRANSPARENT
+      expect(probe, { 0.5 })
+      verifyPixels(scene, { { 7, 16 }, { 8, 16 }, { 23, 16 }, { 24, 16 }, { 16, 7 }, { 16, 8 }, { 16, 23 },
+         { 16, 24 } }, f'Kernel {kernel} must detect the boundary under TRANSPARENT')
+      expect(probe, { 0 })
+      verifyPixels(scene, { { 0, 0 }, { 5, 16 }, { 9, 16 }, { 16, 16 }, { 22, 16 }, { 26, 16 }, { 31, 31 } },
+         f'Kernel {kernel} must find no slope away from the boundary')
+   end
+end
+
+-- REPEAT and MIRROR extend a ramp beyond its subregion of x = [8, 24).  The extended result repeats with a period
+-- of 16 pixels, or reflects about the boundaries of the subregion.
+
+function encodedMagnitude(EdgeMode:num):<obj, obj>
+   local scene, filter = makeScene()
+   local position = filter.new('MathFX', { operator=MTH_POSITION, outputMode=FOM_VECTOR, x=8, width=16 })
+   local ramp = filter.new('MathFX', { input=position, operator=MTH_DOT, valueB={ 16, 4 } })
+   local edge = filter.new('EdgeFX', { input=ramp, edgeMode=EdgeMode, outputMode=EOM_GRADIENT, x=0, width=SIZE })
+   local slope = filter.new('MathFX', { input=edge, operator=MTH_VEC_X })
+   local scaled = filter.new('MathFX', { input=slope, operator=MTH_MULTIPLY, valueB={0.03} })
+   filter.new('MathFX', { input=scaled, operator=MTH_ADD, valueB={0.5}, outputMode=FOM_IMAGE, alphaMode=MAM_OPAQUE })
+   return scene, filter
+end
+
+@Test function RepeatAndMirrorExtendTheInput()
+   local function red(Bitmap:obj, X:num, Y:num):num
+      return mGfx.ReadRGBPixel(Bitmap, X, Y).red
+   end
+
+   local scene <close>, filter = encodedMagnitude(FEM_REPEAT)
+   local repeated <close> = drawScene(scene)
+   assert(red(repeated, 16, 16) is math.floor(255 * (0.5 + 0.03) + 0.5), 'Interior slope of the ramp')
+   assert(red(repeated, 8, 16) < 100, 'The wrapped seam must descend steeply')
+   for x in {0 to 16} do
+      for _, y in ipairs({ 4, 16, 27 }) do
+         assert(packed(repeated, x, y) is packed(repeated, x + 16, y), f'REPEAT must have a period of 16 at x = {x}')
+      end
+   end
+
+   local mirror_scene <close>, mirror_filter = encodedMagnitude(FEM_MIRROR)
+   local mirror <close> = drawScene(mirror_scene)
+   assert(red(mirror, 3, 16) is math.floor(255 * (0.5 - 0.03) + 0.5), 'A reflected ramp descends')
+   for i in {0 to 8} do
+      assert((red(mirror, 7 - i, 16) + red(mirror, 8 + i, 16)) is 255,
+         f'MIRROR must reflect the slope about the left edge at offset {i}')
+      assert((red(mirror, 24 + i, 16) + red(mirror, 23 - i, 16)) is 255,
+         f'MIRROR must reflect the slope about the right edge at offset {i}')
+   end
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Normal maps are oriented to the scene.  The user-space gradient (A, B) is taken to device axes by the inverse
+-- transpose of the client's matrix (SX, SHY, SHX, SY), and heights are scaled by the client's uniform scale.
+
+function sceneNormal(A:num, B:num, K:num, SX:num, SHY:num, SHX:num, SY:num):table
+   local det = SX * SY - SHX * SHY
+   local scale_x, scale_y = math.sqrt(SX * SX + SHY * SHY), math.sqrt(SHX * SHX + SY * SY)
+   local uniform = (scale_x is scale_y) ? scale_x : math.sqrt((scale_x * scale_x + scale_y * scale_y) / 2)
+   local gx = (SY * A - SHY * B) / det
+   local gy = (SX * B - SHX * A) / det
+   return encodeNormal(gx * uniform, gy * uniform, K)
+end
+
+@Test function NormalsUseSceneAxes()
+   local a, b, k = 0.25, -0.375, 1.5
+   local skew = math.tan(math.rad(20))
+   local cases = {
+      { transform='rotate(90 16 16)', matrix={ 0, 1, -1, 0 }, window={ 4, 4, SIZE - 4, SIZE - 4 } },
+      { transform='scale(2 0.5)', matrix={ 2, 0, 0, 0.5 }, window={ 4, 3, SIZE - 4, 13 } },
+      { transform='skewX(20)', matrix={ 1, 0, skew, 1 }, window={ 12, 8, 24, 24 } },
+      { transform='scale(-1 1) translate(-32 0)', matrix={ -1, 0, 0, 1 }, window={ 4, 4, SIZE - 4, SIZE - 4 } }
+   }
+   for _, case in ipairs(cases) do
+      for _, kernel in ipairs(KERNELS) do
+         local scene <close>, filter = makeScene({ transform=case.transform })
+         local ramp = linearRamp(filter, a, b)
+         filter.new('EdgeFX', { input=ramp, method=kernel, outputMode=EOM_NORMAL, heightScale=k })
+         local bitmap <close> = drawScene(scene)
+         local m = case.matrix
+         verifyNormals(bitmap, case.window, sceneNormal(a, b, k, m[0], m[1], m[2], m[3]),
+            f'{case.transform}, kernel {kernel}')
+      end
+   end
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- EdgeFX normal maps match the normal maps that LightingFX derives from the same floating-point height field.
+
+@Test function NormalsMatchLightingFX()
+   for _, transform in ipairs({ false, 'rotate(20 16 16)' }) do
+      local scene <close>, filter = makeScene({ transform=transform })
+      local position = filter.new('MathFX', { operator=MTH_POSITION, outputMode=FOM_VECTOR })
+      local phase = filter.new('MathFX', { input=position, operator=MTH_DOT, valueB={ 7, 4 } })
+      local wave = filter.new('MathFX', { input=phase, operator=MTH_SIN })
+      local edge = filter.new('EdgeFX', { input=wave, outputMode=EOM_NORMAL, heightScale=6 })
+      local edge_bitmap <close> = drawScene(scene)
+
+      edge.free()
+      filter.new('LightingFX', { input=wave, type=LT_NORMAL, scale=3 })
+      local light_bitmap <close> = drawScene(scene)
+
+      local worst = 0
+      for y in {6 to SIZE - 6} do
+         for x in {6 to SIZE - 6} do
+            local e, l = pixel(edge_bitmap, x, y), pixel(light_bitmap, x, y)
+            worst = math.max(worst, math.abs(e.red - l.red), math.abs(e.green - l.green), math.abs(e.blue - l.blue))
+         end
+      end
+      assert(worst <= 1, f'EdgeFX and LightingFX normals differ by {worst} with transform {transform}')
+   end
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Test function MappedStrengthScalesTheLocalSlope()
+   local a, b = 0.25, -0.125
+   for _, mode in ipairs({ EOM_MAGNITUDE, EOM_DIRECTIONAL, EOM_GRADIENT, EOM_NORMAL }) do
+      local scene <close>, filter = makeScene()
+      local ramp = linearRamp(filter, a, b)
+      local mask = filter.new('FloodFX', { x=8, width=16, colour='white' })
+      local edge = filter.new('EdgeFX', { input=ramp, outputMode=mode, strength=0.5, heightScale=4 })
+      local source = f'#{mask.id}'
+      assert(edge.acSetKey('Strength', f'{source} -1 2') is ERR_OutOfRange, 'Negative Strength minimum')
+      assert(edge.acSetKey('Strength', f'{source} 0 -2') is ERR_OutOfRange, 'Negative Strength maximum')
+      check edge.acSetKey('Strength', f'{source} 0 2 luminance linear transparent')
+
+      local probe = (mode != EOM_NORMAL) ? newCheck(filter, edge) : nil
+      for _, region in ipairs({ { 8, 24, 2 }, { 4, 8, 0.5 }, { 24, 28, 0.5 } }) do
+         local strength = region[2]
+         local window = { region[0], 4, region[1], 28 }
+         local label = f'Strength {strength} in mode {mode}'
+         if mode is EOM_NORMAL then
+            local bitmap <close> = drawScene(scene)
+            verifyNormals(bitmap, window, encodeNormal(a, b, 4 * strength), label)
+         else
+            if mode is EOM_GRADIENT then expect(probe, { strength * a, strength * b })
+            elseif mode is EOM_DIRECTIONAL then expect(probe, { strength * a })
+            else expect(probe, { strength * math.sqrt(a * a + b * b) }) end
+            verifyWindow(scene, window, label)
+         end
+      end
+   end
+end
+
+@Test function MappedAngleSteersTheDirectionalSlope()
+   local scene <close>, filter = makeScene()
+   local ramp = linearRamp(filter, 0.25, -0.125)
+   local position = filter.new('MathFX', { operator=MTH_POSITION, outputMode=FOM_VECTOR })
+   local mask = filter.new('MathFX', { input=position, operator=MTH_VEC_Y, x=8, width=16 })
+   local edge = filter.new('EdgeFX', { input=ramp, outputMode=EOM_DIRECTIONAL, angle=90 })
+   check edge.acSetKey('Angle', f'#{mask.id} -90 270 luminance linear transparent')
+   local probe = newCheck(filter, edge)
+
+   -- The angle sweeps through a full turn, including negative projections of the same slope.
+   for _, y in ipairs({ 4, 8, 16, 24, 28 }) do
+      local theta = math.rad(-90 + 360 * (y + 0.5) / SIZE)
+      expect(probe, { 0.25 * math.cos(theta) - 0.125 * math.sin(theta) })
+      verifyWindow(scene, { 8, y, 24, y + 1 }, f'Mapped Angle at row {y}')
+   end
+   expect(probe, { -0.125 })
+   verifyWindow(scene, { 4, 4, 8, 28 }, 'Uncovered Angle uses the 90-degree constant')
+end
+
+@Test function MappedHeightScaleUsesTheFilterDiagonal()
+   local scene <close>, filter = makeScene({ height=24 })
+   local diagonal = math.sqrt((SIZE * SIZE + 24 * 24) / 2)
+   local ramp = linearRamp(filter, 0.125, -0.0625, SIZE, 24)
+   local position = filter.new('MathFX', { operator=MTH_POSITION, outputMode=FOM_VECTOR })
+   local mask = filter.new('MathFX', { input=position, operator=MTH_VEC_Y, x='25%', width='50%' })
+   local edge = filter.new('EdgeFX', { input=ramp, outputMode=EOM_NORMAL, heightScale='25%' })
+   local source = f'#{mask.id}'
+   assert(edge.acSetKey('HeightScale', f'{source} -1% 50%') is ERR_OutOfRange, 'Negative HeightScale minimum')
+   assert(edge.acSetKey('HeightScale', f'{source} 0% -1%') is ERR_OutOfRange, 'Negative HeightScale maximum')
+   check edge.acSetKey('HeightScale', f'{source} 0% 50% luminance linear transparent')
+   local _, binding = check edge.acGetKey('heightScale')
+   assert(binding is f'in={source} min=0% max=50% edge=transparent', f'Unexpected HeightScale binding {binding}')
+   check edge.acSetKey('HeightScale', binding)
+
+   for _, units in ipairs({ VUNIT_USERSPACE, VUNIT_BOUNDING_BOX }) do
+      filter.primitiveUnits = units
+      local bitmap <close> = drawScene(scene)
+      for _, y in ipairs({ 4, 12, 20 }) do
+         local scale = 0.5 * diagonal * (y + 0.5) / 24
+         verifyNormals(bitmap, { 8, y, 24, y + 1 }, encodeNormal(0.125, -0.0625, scale),
+            f'Mapped HeightScale at row {y} in units {units}')
+      end
+      verifyNormals(bitmap, { 4, 4, 8, 20 }, encodeNormal(0.125, -0.0625, 0.25 * diagonal),
+         f'Uncovered HeightScale uses the constant percentage in units {units}')
+   end
+end
+
+@Test function DormantMapsDoNotAffectPlanning()
+   for _, mode in ipairs({ EOM_MAGNITUDE, EOM_DIRECTIONAL, EOM_GRADIENT, EOM_NORMAL }) do
+      local scene <close>, filter = makeScene()
+      local ramp = linearRamp(filter, 0.25, 0)
+      local mask = filter.new('MathFX', { sourceType=VSF_NONE, valueA={1}, valueB={0} })
+      local edge = filter.new('EdgeFX', { input=ramp, outputMode=mode })
+      local key = (mode is EOM_NORMAL) ? 'Angle' : 'HeightScale'
+      check edge.acSetKey(key, f'#{mask.id} 0 180')
+      if (mode is EOM_MAGNITUDE) or (mode is EOM_GRADIENT) then check edge.acSetKey('Angle', f'#{mask.id} 0 180') end
+      -- A vector is incompatible with a parameter map. Only active bindings take part in format validation.
+      mask.outputMode = FOM_VECTOR
+
+      if mode is EOM_NORMAL then
+         local bitmap <close> = drawScene(scene)
+         verifyNormals(bitmap, { 4, 4, 28, 28 }, encodeNormal(0.25, 0, 1), 'NORMAL ignores a dormant Angle map')
+         mask.outputMode = FOM_SCALAR
+         edge.outputMode = EOM_DIRECTIONAL
+         local probe = newCheck(filter, edge)
+         expect(probe, { -0.25 })
+         verifyWindow(scene, { 4, 4, 28, 28 }, 'Switching to DIRECTIONAL activates the stored Angle map')
+      else
+         local probe = newCheck(filter, edge)
+         expect(probe, (mode is EOM_GRADIENT) ? { 0.25, 0 } : { 0.25 })
+         verifyWindow(scene, { 4, 4, 28, 28 }, f'Mode {mode} ignores dormant maps')
+      end
+   end
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Drawing a part of the scene gives the same pixels as drawing all of it.
+
+@Test function PartialDrawsMatchFullDraws()
+   local clip = { left=9, top=5, right=21, bottom=27 }
+   for _, transform in ipairs({ false, 'rotate(25 16 16)' }) do
+      for _, mode in ipairs({ EOM_MAGNITUDE, EOM_DIRECTIONAL, EOM_GRADIENT, EOM_NORMAL }) do
+         for _, edge_mode in ipairs({ FEM_TRANSPARENT, FEM_CLAMP, FEM_REPEAT, FEM_MIRROR }) do
+            local scene <close>, filter = makeScene({ transform=transform })
+            local position = filter.new('MathFX', { operator=MTH_POSITION, outputMode=FOM_VECTOR, x=4, y=4,
+               width=24, height=24 })
+            local phase = filter.new('MathFX', { input=position, operator=MTH_DOT, valueB={ 5, 9 } })
+            local wave = filter.new('MathFX', { input=phase, operator=MTH_SIN })
+            local map = filter.new('MathFX', { input=position, operator=MTH_VEC_Y })
+            local edge = filter.new('EdgeFX', { input=wave, outputMode=mode, edgeMode=edge_mode, angle=30,
+               unitX=1.5, x=0, y=0, width=SIZE, height=SIZE })
+            if mode != EOM_NORMAL then
+               local encode = filter.new('MathFX', { input=edge, operator=MTH_ADD, valueB={ 0.5, 0.5 },
+                  outputMode=(mode is EOM_GRADIENT) ? FOM_VECTOR : FOM_SCALAR })
+               if mode is EOM_GRADIENT then
+                  filter.new('MathFX', { input=encode, operator=MTH_VEC_X, outputMode=FOM_IMAGE,
+                     alphaMode=MAM_OPAQUE })
+               else
+                  filter.new('MathFX', { input=encode, operator=MTH_ADD, valueB={0}, outputMode=FOM_IMAGE,
+                     alphaMode=MAM_OPAQUE })
+               end
+            end
+
+            for _, mapped in ipairs({ false, true }) do
+               if mapped then
+                  edge.strength = 0
+                  edge.heightScale = 0
+                  check edge.acSetKey('Strength', f'#{map.id} 0.25 1.5 luminance linear transparent')
+                  check edge.acSetKey('Angle', f'#{map.id} -40 70 luminance linear transparent')
+                  check edge.acSetKey('HeightScale', f'#{map.id} 5% 25% luminance linear transparent')
+               end
+               local full <close> = drawScene(scene)
+               local partial <close> = drawScene(scene, clip)
+               for y in {clip.top to clip.bottom} do
+                  for x in {clip.left to clip.right} do
+                     assert(packed(full, x, y) is packed(partial, x, y),
+                        f'Mode {mode}, edge {edge_mode}, transform {transform}, mapped {mapped}: ' ..
+                        f'partial draw differs at ({x}, {y})')
+                  end
+               end
+            end
+         end
+      end
+   end
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Test function ScalarDerivativesDriveGradientMap()
+   local scene <close>, filter = makeScene()
+   local height = constantSquare(filter)
+   local edge = filter.new('EdgeFX', { input=height, edgeMode=FEM_TRANSPARENT, x=0, y=0, width=SIZE, height=SIZE })
+   local mask = filter.new('GradientMapFX', { input=edge, inputMax=0.5 })
+   local magnitude <close> = drawScene(scene)
+   edge.outputMode = EOM_DIRECTIONAL
+   mask.inputMin = -0.5
+   local directional <close> = drawScene(scene)
+
+   -- The magnitude outlines both sides of the square. A signed range distinguishes rising from falling slopes.
+   for _, case in ipairs({ { 7, 255, 255 }, { 8, 255, 255 }, { 16, 0, 128 }, { 23, 255, 0 }, { 24, 255, 0 } }) do
+      local x = case[0]
+      for _, sample in ipairs({ { magnitude, case[1] }, { directional, case[2] } }) do
+         local p = pixel(sample[0], x, 16)
+         local grey = sample[1]
+         assert((p.red is grey) and (p.green is grey) and (p.blue is grey) and (p.alpha is 255),
+            f'GradientMapFX expected grey {grey} at ({x}, 16), got {p.red},{p.green},{p.blue},{p.alpha}')
+      end
+   end
+end
+
+@Test function GradientDrivesFlowDirection()
+   local scene <close>, filter = makeScene()
+   local ramp = linearRamp(filter, 0, 0.5)
+   local edge = filter.new('EdgeFX', { input=ramp, outputMode=EOM_GRADIENT })
+   local flow = filter.new('FlowFX', { outputMode=FOM_IMAGE, angle=90, fieldStrength=0, jitter=0, stepsJitter=0,
+      widthJitter=0, heightJitter=0, taper=1, cellWidth=16, cellHeight=16, steps=16, stepLength=2, strandWidth=6,
+      profile=FLP_FLAT, combineMode=FLC_MAX, peakHeight=1 })
+   local reference <close> = drawScene(scene)
+   assert((pixel(reference, 8, 16).red is 255) and (pixel(reference, 16, 16).red is 0),
+      'The reference must have a vertical strand and gap')
+
+   flow.{ angle=0, fieldMode=FLD_INPUT_VECTOR, fieldFilter=edge, fieldStrength=1 }
+   local mapped <close> = drawScene(scene)
+   for y in {4 to 28} do
+      for x in {4 to 28} do
+         assert(packed(mapped, x, y) is packed(reference, x, y), f'EdgeFX must trace vertical strands at ({x}, {y})')
+      end
+   end
+end
+
+@Test function NormalMapDrivesLighting()
+   for _, transform in ipairs({ false, 'rotate(90 16 16)' }) do
+      local scene <close>, filter = makeScene({ transform=transform })
+      local ramp = linearRamp(filter, 0.125, -0.0625)
+      local edge = filter.new('EdgeFX', { input=ramp, outputMode=EOM_NORMAL, heightScale=8 })
+      local light = filter.new('LightingFX', { input=ramp, type=LT_DIFFUSE, scale=4, features=0 })
+      check light.mtSetDistantLight(225, 40)
+      local derived <close> = drawScene(scene)
+      light.scale = 0
+      local flat <close> = drawScene(scene)
+      light.normalMap = edge
+      local mapped <close> = drawScene(scene)
+
+      assert(math.abs(pixel(derived, 16, 16).red - pixel(flat, 16, 16).red) > 5,
+         f'The reference slope must change diffuse lighting under {transform}')
+      -- Quantising the normal components to bytes can shift the shaded result slightly.
+      for y in {4 to 28} do
+         for x in {4 to 28} do
+            local expected, actual = pixel(derived, x, y), pixel(mapped, x, y)
+            assert((math.abs(expected.red - actual.red) <= 2) and (actual.alpha is 255),
+               f'Mapped and height-derived lighting differ at ({x}, {y}) under {transform}')
+         end
+      end
+   end
+end
+
+@Test function TileMirrorReflectsEdgeNormals()
+   local a, b, k = 0.25, -0.125, 4
+   for _, rotated in ipairs({ false, true }) do
+      local scene <close>, filter = makeScene({ transform=rotated ? 'rotate(90 16 16)' : nil })
+      local ramp = linearRamp(filter, a, b)
+      local edge = filter.new('EdgeFX', { input=ramp, outputMode=EOM_NORMAL, heightScale=k })
+      filter.new('TileFX', { input=edge, tileX=8, tileY=8, tileWidth=8, tileHeight=8, repeatMode=FEM_MIRROR })
+      local bitmap <close> = drawScene(scene)
+      -- Sample the original tile and its X, Y and XY reflections in client coordinates.
+      for _, tile in ipairs({ { 12, 12, a, b }, { 20, 12, -a, b }, { 12, 20, a, -b }, { 20, 20, -a, -b } }) do
+         local x, y, dx, dy = tile[0], tile[1], tile[2], tile[3]
+         if rotated then x, y, dx, dy = SIZE - 1 - y, x, -dy, dx end
+         verifyNormals(bitmap, { x, y, x + 1, y + 1 }, encodeNormal(dx, dy, k),
+            f'Mirrored EdgeFX normal, rotated {rotated}')
+      end
+   end
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- EdgeFX normal maps are in scene axes, so DisplacementFX must not apply the client transform a second time.
+-- EdgeFX gradient vector maps remain in user space and must ignore NormalConvention when bound to VectorMap.
+
+@Test function NormalMapsAndGradientsDriveTransformedDisplacement()
+   local function renderBar(Options:table):obj
+      local scene <close>, filter = makeScene({ transform=Options.transform, width=Options.width, height=Options.height,
+         primitiveUnits=Options.primitiveUnits })
+      local bar = Options.bar ?? { x=12, y=12, width=2, height=8 }
+      local image = filter.new('FloodFX', { colour='1,0,0,1', x=bar.x, y=bar.y, width=bar.width, height=bar.height })
+      local ramp = linearRamp(filter, Options.slopeX ?? 1000, 0, Options.width, Options.height)
+      local map
+      if Options.source is 'lighting' then
+         map = filter.new('LightingFX', { input=ramp, type=LT_NORMAL, scale=1, features=0 })
+      elseif Options.source is 'gradient' then
+         map = filter.new('EdgeFX', { input=ramp, outputMode=EOM_GRADIENT })
+      else
+         map = filter.new('EdgeFX', { input=ramp, outputMode=EOM_NORMAL, heightScale=1 })
+      end
+      if Options.copy then
+         map = filter.new('OffsetFX', { input=map, xOffset=0, yOffset=0 })
+      end
+
+      local fields = { input=image, scale=Options.scale ?? 8, xChannel=CMP_RED, yChannel=CMP_GREEN,
+         resampleMethod=VSM_NEIGHBOUR, normalConvention=Options.convention ?? NMC_AUTO }
+      if Options.source is 'gradient' then
+         fields.mix = image
+      else
+         fields.mix = map
+      end
+      local fx = filter.new('DisplacementFX', fields)
+      if Options.source is 'gradient' then fx.vectorMap = map end
+      return drawScene(scene)
+   end
+
+   local function isRed(Bitmap:obj, X:num, Y:num):bool
+      local p = pixel(Bitmap, X, Y)
+      return (p.red is 255) and (p.blue is 0) and (p.alpha is 255)
+   end
+
+   -- Untransformed: nx = -1 displaces by -4, moving user x 12..14 to 16..18.
+   for _, source in ipairs({ 'edge', 'lighting' }) do
+      local plain <close> = renderBar({ source=source })
+      assert(isRed(plain, 17, 15) and (not isRed(plain, 13, 15)),
+         f'{source} normal map must displace the bar from x=12..14 to 16..18')
+
+      -- rotate(90 16 16) maps user (u, v) to (32 - v, u), so the displaced bar moves to x=12..20, y=16..18.
+      local rotated <close> = renderBar({ source=source, transform='rotate(90 16 16)' })
+      assert(isRed(rotated, 15, 17) and (not isRed(rotated, 15, 13)) and (not isRed(rotated, 11, 13)),
+         f'{source} normal map displacement must rotate once (not twice) under rotate(90)')
+
+      -- Horizontal reflection maps user (u, v) to (32 - u, v), so the displaced bar moves to x=14..16, y=12..20.
+      local reflected <close> = renderBar({ source=source, transform='scale(-1 1) translate(-32 0)' })
+      assert(isRed(reflected, 15, 15) and (not isRed(reflected, 19, 15)) and (not isRed(reflected, 23, 15)),
+         f'{source} normal map displacement must reflect once under scale(-1 1)')
+   end
+
+   -- Explicit NormalConvention on a copied normal map uses the same scene-axis convention.
+   local copied_rotated <close> = renderBar({ source='edge', copy=true, convention=NMC_Y_DOWN,
+      transform='rotate(90 16 16)' })
+   assert(isRed(copied_rotated, 15, 17) and (not isRed(copied_rotated, 15, 13)),
+      'Copied normal map with NormalConvention=Y_DOWN must follow scene axes under rotate(90)')
+
+   -- Uniform scale multiplies scene-pixel displacement by uniform_scale().
+   local scaled <close> = renderBar({ source='edge', transform='scale(2)', scale=4,
+      bar={ x=6, y=6, width=1, height=4 } })
+   assert(isRed(scaled, 17, 15) and (not isRed(scaled, 13, 15)),
+      'Normal map displacement must scale by uniform_scale() under scale(2)')
+
+   -- Bounding-box units use the normalised diagonal on a non-square client, staying isotropic under rotate(90).
+   local bbox_plain <close> = renderBar({ source='edge', width=32, height=16, primitiveUnits=VUNIT_BOUNDING_BOX,
+      scale=0.25, bar={ x=0.375, y=0.25, width=0.0625, height=0.5 } })
+   local bbox_rot <close> = renderBar({ source='edge', width=32, height=16, primitiveUnits=VUNIT_BOUNDING_BOX,
+      scale=0.25, bar={ x=0.375, y=0.25, width=0.0625, height=0.5 }, transform='rotate(90 16 16)' })
+   for y in {4 to 28} do
+      for x in {4 to 28} do
+         if (y >= 4) and (y < 28) and (31 - x >= 4) and (31 - x < 12) then
+            assert(isRed(bbox_rot, x, y) is isRed(bbox_plain, y, 31 - x),
+               f'Non-square BOUNDING_BOX normal displacement must be isotropic under rotate(90) at ({x}, {y})')
+         end
+      end
+   end
+
+   -- VectorMap stays in user space and ignores NormalConvention even when explicitly set.
+   local vec_rotated <close> = renderBar({ source='gradient', slopeX=-0.5, convention=NMC_Y_DOWN,
+      transform='rotate(90 16 16)' })
+   assert(isRed(vec_rotated, 15, 17) and (not isRed(vec_rotated, 15, 13)),
+      'VectorMap must transform with the client and ignore NormalConvention under rotate(90)')
+end

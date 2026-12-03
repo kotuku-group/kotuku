@@ -134,6 +134,17 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     'REPEAT: Wrap samples to the opposite edge.',
     'MIRROR: Reflect alternating copies of the input, repeating the edge sample at each join.')
 
+  enums('FDM', { type='int', start=0, comment='Filter derivative kernels.' },
+    'SOBEL: Measure the gradient with a 3 by 3 Sobel kernel.  This is the default.',
+    'SCHARR: Measure the gradient with a 3 by 3 Scharr kernel for improved rotational symmetry.',
+    'CENTRAL: Measure the gradient with a centred finite difference along each axis.')
+
+  enums('EOM', { type='int', start=0, comment='Output modes for EdgeFX.' },
+    'MAGNITUDE: Output the gradient magnitude as a non-negative floating-point scalar map.  This is the default.',
+    'DIRECTIONAL: Output the signed derivative along EdgeFX.Angle as a floating-point scalar map.',
+    'GRADIENT: Output the signed gradient vector as a floating-point vector map.',
+    'NORMAL: Output a surface normal map encoded as a colour image.')
+
    enums('OP', { type='int', start=0, comment='Operators for CompositionFX.' },
     "OVER: The Porter-Duff 'over' operator, this is the default operation for standard alpha blending.",
     "IN: The Porter-Duff 'in' operator; the input alpha channel has priority and the mix channel is secondary.",
@@ -467,6 +478,19 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     ~int(CMP) XChannel
     ~int(CMP) YChannel
     ~int(NMC) NormalConvention
+    ~int(FEM) EdgeMode
+  ]])
+
+  klass('EdgeFX', {
+    base='FilterEffect', src='classes/filter_edge.cpp', output='classes/filter_edge_def.c',
+    comment='Edge detection and surface derivative filter support class.', extended=true,
+    references={ 'MCH', 'FDM', 'EOM', 'FEM' }
+  }, [[
+    ~double Strength
+    ~double Angle
+    ~int(MCH) Channel
+    ~int(FDM) Method
+    ~int(EOM) OutputMode
     ~int(FEM) EdgeMode
   ]])
 

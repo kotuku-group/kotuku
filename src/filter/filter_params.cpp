@@ -24,9 +24,19 @@ static bool has_param_maps(const extFilterEffect *Effect)
    return not active_filter_params(Effect).empty();
 }
 
+// Planning only includes the maps read by the current effect settings. All bindings remain available for export.
+
+static auto planned_filter_params(const extFilterEffect *Effect)
+{
+   return active_filter_params(Effect) | std::views::filter([Effect](const filter_param_binding &Binding) {
+      const auto active = Effect->FilterExtension->ParamActive;
+      return (not active) or active(Effect, Binding.Desc->ParamID);
+   });
+}
+
 static const filter_param_binding * active_filter_param(const extFilterEffect *Effect, uint16_t ParamID)
 {
-   const auto maps = active_filter_params(Effect);
+   auto maps = planned_filter_params(Effect);
    const auto binding = std::ranges::find_if(maps, [&](const filter_param_binding &Binding) {
       return Binding.Desc->ParamID IS ParamID;
    });

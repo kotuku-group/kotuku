@@ -336,6 +336,7 @@ static ERR describe_filter_xml(extFilterEffect *Effect, filter_xml_element &Elem
       case CLASSID::COMPOSITEFX:    error = composite_xml(*(extCompositeFX *)Effect, Element); break;
       case CLASSID::CONVOLVEFX:     error = convolve_xml(*(extConvolveFX *)Effect, Element); break;
       case CLASSID::DISPLACEMENTFX: error = displacement_xml(*(extDisplacementFX *)Effect, Element); break;
+      case CLASSID::EDGEFX:         error = edge_xml(*(extEdgeFX *)Effect, Element); break;
       case CLASSID::FLOODFX:        error = flood_xml(*(extFloodFX *)Effect, Element); break;
       case CLASSID::FLOWFX:         error = flow_xml(*(extFlowFX *)Effect, Element); break;
       case CLASSID::GRADIENTMAPFX:  error = gradientmap_xml(*(extGradientMapFX *)Effect, Element); break;

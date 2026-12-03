@@ -110,7 +110,7 @@ bool test_transformed_ramp(kt::Log &Log)
          for (const auto spacing_y : { default_spacing, 0.75 }) {
             filter_derivatives stencil;
             CHECK(stencil.prepare(matrix, spacing_x, spacing_y) IS ERR::Okay, "Cannot prepare transformed stencil");
-            const auto surface = stencil.sample(source, centre, centre, filter_derivative_kernel::SOBEL);
+            const auto surface = stencil.sample(source, centre, centre, FDM::SOBEL);
             const auto [dx, dy] = ray.offset(surface, 2, 4);
             CHECK((std::abs(dx - expected_x) < 1e-6) and (std::abs(dy - expected_y) < 1e-6),
                "Refraction in user space changed under transform or spacing (%g, %g)", spacing_x, spacing_y);

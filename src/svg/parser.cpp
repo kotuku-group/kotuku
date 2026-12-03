@@ -2753,8 +2753,8 @@ bool svgState::parse_fe_param_maps(objVectorFilter *Filter, objFilterEffect *Eff
 }
 
 //********************************************************************************************************************
-// <xvg:feCellular> generates a cellular (Worley) texture.  Class attributes are unprefixed; the output mode is a shared
-// extension attribute in the Kōtuku namespace.  Invalid values are reported and leave the field's default in place.
+// <xvg:feCellular> generates a cellular (Worley) texture.  Class attributes are unprefixed, and the shared outputMode
+// attribute also accepts the Kōtuku namespace.  Invalid values are reported and leave the field's default in place.
 
 ERR svgState::parse_fe_cellular(objVectorFilter *Filter, XTag &Tag) noexcept
 {
@@ -2859,8 +2859,8 @@ ERR svgState::parse_fe_cellular(objVectorFilter *Filter, XTag &Tag) noexcept
          case SVF_result:   result_name = val; break;
 
          default: {
-            const auto local = kotuku_attrib(Self, Tag, Tag.Attribs[a].Name);
-            if (local IS "outputMode") {
+            const auto &name = Tag.Attribs[a].Name;
+            if ((name IS "outputMode") or (kotuku_attrib(Self, Tag, name) IS "outputMode")) {
                if (iequals("height", val)) fx->setOutputMode(FOM::HEIGHT);
                else if (iequals("image", val)) fx->setOutputMode(FOM::IMAGE);
                else valid = false;
@@ -2892,7 +2892,7 @@ ERR svgState::parse_fe_cellular(objVectorFilter *Filter, XTag &Tag) noexcept
 
 //********************************************************************************************************************
 // <xvg:fePaving> generates procedural brickwork, paving, tile and checker arrangements.  Class attributes are
-// unprefixed; the output mode is a shared extension attribute in the Kōtuku namespace.  Invalid values are reported
+// unprefixed, and the shared outputMode attribute also accepts the Kōtuku namespace.  Invalid values are reported
 // and leave the field's default in place.
 
 ERR svgState::parse_fe_paving(objVectorFilter *Filter, XTag &Tag) noexcept
@@ -3087,8 +3087,8 @@ ERR svgState::parse_fe_paving(objVectorFilter *Filter, XTag &Tag) noexcept
          case SVF_result:   result_name = val; break;
 
          default: {
-            const auto local = kotuku_attrib(Self, Tag, Tag.Attribs[a].Name);
-            if (local IS "outputMode") {
+            const auto &name = Tag.Attribs[a].Name;
+            if ((name IS "outputMode") or (kotuku_attrib(Self, Tag, name) IS "outputMode")) {
                const auto text = kt::font_traits::trim(std::string_view(val));
                if (iequals("height", text)) fx->setOutputMode(FOM::HEIGHT);
                else if (iequals("image", text)) fx->setOutputMode(FOM::IMAGE);
@@ -4368,6 +4368,119 @@ ERR svgState::parse_fe_refraction(objVectorFilter *Filter, XTag &Tag) noexcept
 }
 
 //********************************************************************************************************************
+// <xvg:feEdge> measures the slope of a height field with EdgeFX.  Class attributes are unprefixed, and the shared
+// outputMode attribute also accepts the Kōtuku namespace.  Invalid values are reported and leave the field's default
+// in place.  'kernelUnitLength' sets both sample spacings; 'unitX' and 'unitY' set one each.
+
+ERR svgState::parse_fe_edge(objVectorFilter *Filter, XTag &Tag) noexcept
+{
+   kt::Log log(__FUNCTION__);
+   objEdgeFX *fx;
+
+   if (NewObject(CLASSID::EDGEFX, &fx) != ERR::Okay) return ERR::NewObject;
+   if (auto error = SetOwner(fx, Filter); error != ERR::Okay) {
+      FreeResource(fx);
+      return error;
+   }
+
+   auto set_number = [&](std::string_view Value, auto Setter) {
+      const auto number = kt::font_traits::parse_number(Value);
+      return number and ((fx->*Setter)(*number) IS ERR::Okay);
+   };
+
+   auto read_length = [&](std::string_view Value, Unit &Length) {
+      Value = kt::font_traits::trim(Value);
+      if (not valid_effect_length(Value)) return false;
+      Length = SVGUnit(Value);
+      return std::isfinite(Length.Value);
+   };
+
+   auto set_unit = [&](std::string_view Value, auto Setter) {
+      Unit length;
+      return read_length(Value, length) and ((fx->*Setter)(length) IS ERR::Okay);
+   };
+
+   std::string result_name;
+   for (int a = 1; a < std::ssize(Tag.Attribs); a++) {
+      auto &val = Tag.Attribs[a].Value;
+      if (val.empty()) continue;
+
+      auto name = std::string_view(Tag.Attribs[a].Name);
+      if (kotuku_attrib(Self, Tag, name) IS "outputMode") name = "outputMode";
+
+      const auto text = kt::font_traits::trim(std::string_view(val));
+      bool valid = true;
+      switch (strhash(name)) {
+         case SVF_in: parse_input_source(Self, fx, val); break;
+
+         case SVF_channel: {
+            const auto channel = read_map_channel(val);
+            valid = channel and (fx->setChannel(*channel) IS ERR::Okay);
+            break;
+         }
+
+         case SVF_method:
+            if (iequals("sobel", text)) fx->setMethod(FDM::SOBEL);
+            else if (iequals("scharr", text)) fx->setMethod(FDM::SCHARR);
+            else if (iequals("central", text)) fx->setMethod(FDM::CENTRAL);
+            else valid = false;
+            break;
+
+         case strhash("outputMode"):
+            if (iequals("magnitude", text)) fx->setOutputMode(EOM::MAGNITUDE);
+            else if (iequals("directional", text)) fx->setOutputMode(EOM::DIRECTIONAL);
+            else if (iequals("gradient", text)) fx->setOutputMode(EOM::GRADIENT);
+            else if (iequals("normal", text)) fx->setOutputMode(EOM::NORMAL);
+            else valid = false;
+            break;
+
+         // The feConvolveMatrix keywords none, duplicate and wrap are accepted as aliases.
+
+         case SVF_edgeMode:
+            if (iequals("transparent", text) or iequals("none", text)) fx->setEdgeMode(FEM::TRANSPARENT);
+            else if (iequals("clamp", text) or iequals("duplicate", text)) fx->setEdgeMode(FEM::CLAMP);
+            else if (iequals("repeat", text) or iequals("wrap", text)) fx->setEdgeMode(FEM::REPEAT);
+            else if (iequals("mirror", text)) fx->setEdgeMode(FEM::MIRROR);
+            else valid = false;
+            break;
+
+         case strhash("strength"):    valid = set_number(val, &objEdgeFX::setStrength); break;
+         case SVF_angle:              valid = set_number(val, &objEdgeFX::setAngle); break;
+         case strhash("heightScale"): valid = set_unit(val, &objEdgeFX::setHeightScale); break;
+         case strhash("unitX"):       valid = set_unit(val, &objEdgeFX::setUnitX); break;
+         case strhash("unitY"):       valid = set_unit(val, &objEdgeFX::setUnitY); break;
+
+         case SVF_kernelUnitLength: {
+            std::string_view x, y;
+            Unit unit_x, unit_y;
+            valid = read_value_pair(val, x, y) and read_length(x, unit_x) and read_length(y, unit_y) and
+               (unit_x.Value > 0) and (unit_y.Value > 0) and
+               (fx->setUnitX(unit_x) IS ERR::Okay) and (fx->setUnitY(unit_y) IS ERR::Okay);
+            break;
+         }
+
+         case SVF_x:      fx->setX(SVGUnit(val)); break;
+         case SVF_y:      fx->setY(SVGUnit(val)); break;
+         case SVF_width:  fx->setWidth(SVGUnit(val)); break;
+         case SVF_height: fx->setHeight(SVGUnit(val)); break;
+         case SVF_result: result_name = val; break;
+      }
+
+      if (not valid) log.warning("Invalid %s '%s' on %s.", Tag.Attribs[a].Name.c_str(), val.c_str(), Tag.name());
+   }
+
+   apply_primitive_colour_space(fx, Tag);
+   if (auto error = fx->init(); error != ERR::Okay) {
+      FreeResource(fx);
+      return error;
+   }
+
+   parse_fe_param_maps(Filter, fx, Tag);
+   if (not result_name.empty()) parse_result(Self, fx, result_name);
+   return ERR::Okay;
+}
+
+//********************************************************************************************************************
 
 ERR svgState::parse_fe_wavefunction(objVectorFilter *Filter, XTag &Tag) noexcept
 {
@@ -4823,8 +4936,8 @@ ERR svgState::parse_fe_turbulence(objVectorFilter *Filter, XTag &Tag) noexcept
 
 //********************************************************************************************************************
 // <xvg:feFractalNoise> is the extended form of feTurbulence, giving access to the Kōtuku extensions of TurbulenceFX.
-// Class attributes are unprefixed and their defaults are the class defaults.  As for xvg:feCellular, the output mode
-// is a shared extension attribute in the Kōtuku namespace.  Invalid values are reported and leave the field's default
+// Class attributes are unprefixed and their defaults are the class defaults.  As for xvg:feCellular, the shared
+// outputMode attribute also accepts the Kōtuku namespace.  Invalid values are reported and leave the field's default
 // in place.
 
 ERR svgState::parse_fe_fractal_noise(objVectorFilter *Filter, XTag &Tag) noexcept
@@ -4948,9 +5061,13 @@ ERR svgState::parse_fe_fractal_noise(objVectorFilter *Filter, XTag &Tag) noexcep
          case SVF_in:       parse_input_source(Self, fx, val); break;
          case SVF_result:   result_name = val; break;
 
-         default:
-            if (kotuku_attrib(Self, Tag, Tag.Attribs[a].Name) IS "outputMode") valid = set_output_mode(val);
+         default: {
+            const auto &name = Tag.Attribs[a].Name;
+            if ((name IS "outputMode") or (kotuku_attrib(Self, Tag, name) IS "outputMode")) {
+               valid = set_output_mode(val);
+            }
             break;
+         }
       }
 
       if (not valid) log.warning("Invalid %s '%s' on %s.", Tag.Attribs[a].Name.c_str(), val.c_str(), Tag.name());
@@ -5424,6 +5541,14 @@ void svgState::proc_filter(XTag &Tag) noexcept
                case SVF_kotuku_feRefraction:
                   if ((child.NamespaceID IS glKotukuNamespace) or (child.NamespaceID IS glKotukuSVGNamespace)) {
                      parse_fe_refraction(filter, child);
+                     break;
+                  }
+                  log.warning("Filter element '%s' not recognised.", child.name());
+                  break;
+
+               case SVF_kotuku_feEdge:
+                  if ((child.NamespaceID IS glKotukuNamespace) or (child.NamespaceID IS glKotukuSVGNamespace)) {
+                     parse_fe_edge(filter, child);
                      break;
                   }
                   log.warning("Filter element '%s' not recognised.", child.name());

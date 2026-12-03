@@ -4,7 +4,7 @@
 
 #include <optional>
 
-enum class filter_derivative_kernel { SOBEL, SCHARR, CENTRAL };
+enum class filter_derivative_boundary { FLAT, ZERO };
 
 //********************************************************************************************************************
 // The sampler's coordinates are relative to Left and Top in the source view.  A numerical source borrows its
@@ -73,26 +73,26 @@ struct filter_scalar_source {
       return ERR::Okay;
    }
 
-   // The centre must be covered by the height field.  Edge addressing only extends the derivative stencil.
+   // Read a covered sample directly, or apply the source's edge mode for an addressed tap.
 
    const float * centre(int64_t X, int64_t Y) const {
       if (Resolver and (not Resolver->inside(X, Y))) return nullptr;
       return Pixels.pixel(X, Y);
    }
 
+   const float * addressed_pixel(int64_t X, int64_t Y) const {
+      if (not Resolver) return Pixels.pixel(X, Y, Edge);
+      if (Resolver->resolve(X, Y, Pixels.Left, Pixels.Top, Pixels.Right, Pixels.Bottom)) return Pixels.pixel(X, Y);
+      return nullptr;
+   }
+
    double tap(int64_t X, int64_t Y, double Fallback) const {
-      const float *value;
-      if (not Resolver) value = Pixels.pixel(X, Y, Edge);
-      else if (Edge IS FEM::TRANSPARENT) value = centre(X, Y);
-      else if (Resolver->resolve(X, Y, Pixels.Left, Pixels.Top, Pixels.Right, Pixels.Bottom)) {
-         value = Pixels.pixel(X, Y);
-      }
-      else value = nullptr;
+      const auto value = addressed_pixel(X, Y);
       return value ? *value : Fallback;
    }
 
    // Replace missing taps before interpolation so each keeps its original weight.  Integer positions only read
-   // their own pixel, and a missing tap behaves like locally flat height.
+   // their own pixel.
 
    double bilinear(double X, double Y, double Fallback) const {
       if (not filter_addressable(X, Y)) return Fallback;
@@ -108,7 +108,7 @@ struct filter_scalar_source {
 };
 
 //********************************************************************************************************************
-// The derivative of a height field at a covered pixel.  An absent or non-finite centre gives a flat zero result.
+// The derivative of a height field.  A missing centre under FLAT gives an invalid zero result.
 
 struct filter_derivative {
    double Height = 0, DX = 0, DY = 0;
@@ -154,32 +154,48 @@ struct filter_derivatives {
       return ERR::Okay;
    }
 
-   filter_derivative sample(const filter_scalar_source &Source, int X, int Y, filter_derivative_kernel Kernel) const
+   std::pair<double, double> reach(FDM Kernel) const
+   {
+      if (IntegerGrid) return { 1.0, 1.0 };
+      const double xx = std::abs(StepXX), xy = std::abs(StepXY), yx = std::abs(StepYX), yy = std::abs(StepYY);
+      if (Kernel IS FDM::CENTRAL) return { std::ceil(std::max(xx, yx)) + 1.0, std::ceil(std::max(xy, yy)) + 1.0 };
+      return { std::ceil(xx + yx) + 1.0, std::ceil(xy + yy) + 1.0 };
+   }
+
+   // ResolveCentre applies edge addressing to the centre as well as to the neighbours.  Sample neighbours
+   // around the original coordinate so that wrapping and reflection apply to every tap independently.  FLAT
+   // uses the centre height for missing taps.  ZERO treats any missing sample as zero, including the centre.
+
+   filter_derivative sample(const filter_scalar_source &Source, int X, int Y, FDM Kernel,
+      filter_derivative_boundary Boundary = filter_derivative_boundary::FLAT, bool ResolveCentre = false) const
    {
       const int64_t x = int64_t(X) - Source.Left, y = int64_t(Y) - Source.Top;
-      const auto centre = Source.centre(x, y);
-      if (not centre) return {};
-      const double height = *centre + 0.0;
+      const auto centre = ResolveCentre ? Source.addressed_pixel(x, y) : Source.centre(x, y);
+      const bool zero_boundary = Boundary IS filter_derivative_boundary::ZERO;
+      if ((not centre) and (not zero_boundary)) return {};
+      const double height = centre ? *centre + 0.0 : 0.0;
+      const double fallback = zero_boundary ? 0.0 : height;
 
       auto gradient = [&](auto Tap) -> std::array<double, 2> {
          const double dx = Tap(1, 0) - Tap(-1, 0);
          const double dy = Tap(0, 1) - Tap(0, -1);
-         if (Kernel IS filter_derivative_kernel::CENTRAL) return { dx * 0.5, dy * 0.5 };
+         if (Kernel IS FDM::CENTRAL) return { dx * 0.5, dy * 0.5 };
 
          const double tl = Tap(-1, -1), tr = Tap(1, -1), bl = Tap(-1, 1), br = Tap(1, 1);
-         const double outer = (Kernel IS filter_derivative_kernel::SOBEL) ? 1.0 / 8.0 : 3.0 / 32.0;
-         const double middle = (Kernel IS filter_derivative_kernel::SOBEL) ? 2.0 / 8.0 : 10.0 / 32.0;
+         const double outer = (Kernel IS FDM::SOBEL) ? 1.0 / 8.0 : 3.0 / 32.0;
+         const double middle = (Kernel IS FDM::SOBEL) ? 2.0 / 8.0 : 10.0 / 32.0;
          return { middle * dx + outer * ((tr - tl) + (br - bl)), middle * dy + outer * ((bl - tl) + (br - tr)) };
       };
 
       if (IntegerGrid) {
          // The transpose of the user-to-device transform converts the device gradient to user space.
-         const auto [dx, dy] = gradient([&](int DX, int DY) { return Source.tap(x + DX, y + DY, height); });
+         const auto [dx, dy] = gradient([&](int DX, int DY) { return Source.tap(x + DX, y + DY, fallback); });
          return { height, Transform.sx * dx + Transform.shy * dy, Transform.shx * dx + Transform.sy * dy, true };
       }
 
       const auto [dx, dy] = gradient([&](int DX, int DY) {
-         return Source.bilinear(double(x) + DX * StepXX + DY * StepYX, double(y) + DX * StepXY + DY * StepYY, height);
+         return Source.bilinear(double(x) + DX * StepXX + DY * StepYX, double(y) + DX * StepXY + DY * StepYY,
+            fallback);
       });
       return { height, dx / SpacingX, dy / SpacingY, true };
    }

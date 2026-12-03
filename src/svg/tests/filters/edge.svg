@@ -1,0 +1,192 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+EdgeFX through xvg:feEdge.
+
+Row 1: Sobel edge magnitude of the luminance, coloured by xvg:feGradientMap; a Scharr outline glowing over the
+graphic; snow settling on the slopes of a feTurbulence terrain that face the top of the tile, from the signed
+directional slope at angle 270; and a normal map from xvg:feCellular heights shading xvg:feLighting.
+
+Row 2: glass blocks from xvg:fePaving normals refracting a grid through feDisplacementMap; strands that climb a
+feTurbulence slope, steered by the gradient through xvg:feFlow; strands that follow its contours, from the gradient
+turned through 90 degrees with xvg:feMath; and the cellular normal map on a client rotated by 20 degrees.
+-->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" width="980" height="500"
+  viewBox="0 0 980 500">
+  <defs>
+    <pattern id="grid" patternUnits="userSpaceOnUse" width="20" height="20">
+      <rect width="20" height="20" fill="#f4f1de"/>
+      <path d="M0 0.5 H20 M0.5 0 V20" stroke="#3d405b" stroke-width="1.5" fill="none"/>
+    </pattern>
+
+    <g id="gridded">
+      <rect width="220" height="220" fill="url(#grid)"/>
+      <circle cx="110" cy="110" r="30" fill="none" stroke="#e07a5f" stroke-width="6"/>
+      <rect x="95" y="95" width="30" height="30" fill="#81b29a"/>
+    </g>
+
+    <g id="shapes">
+      <rect width="220" height="220" fill="#14213d"/>
+      <circle cx="70" cy="80" r="45" fill="#fca311"/>
+      <rect x="110" y="40" width="80" height="120" rx="10" fill="#2ec4b6"/>
+      <path d="M20 200 L110 120 L200 200 Z" fill="#e5e5e5"/>
+    </g>
+
+    <rect id="blank" width="220" height="220" fill="#000"/>
+
+    <!-- Row 1 -->
+
+    <filter id="sobel" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feEdge in="SourceGraphic" strength="4" result="edges"/>
+      <xvg:feGradientMap in="edges" colormap="cmap:magma"/>
+    </filter>
+
+    <filter id="scharr" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feEdge in="SourceGraphic" method="scharr" kernelUnitLength="2" strength="4" result="edges"/>
+
+      <xvg:feGradientMap in="edges" result="outline">
+        <stop offset="0" stop-color="#00e5ff" stop-opacity="0"/>
+        <stop offset="0.5" stop-color="#00e5ff"/>
+        <stop offset="1" stop-color="#ffffff"/>
+      </xvg:feGradientMap>
+
+      <feGaussianBlur in="outline" stdDeviation="3" result="glow"/>
+
+      <feComponentTransfer in="SourceGraphic" result="dim">
+        <feFuncR type="linear" slope="0.35"/>
+        <feFuncG type="linear" slope="0.35"/>
+        <feFuncB type="linear" slope="0.35"/>
+      </feComponentTransfer>
+
+      <feMerge><feMergeNode in="dim"/><feMergeNode in="glow"/><feMergeNode in="outline"/></feMerge>
+    </filter>
+
+    <!-- Angle 270 measures the slope rising towards the top of the tile.  Snow settles where it is negative, on the
+         slopes that face the top, so the gradient map's domain runs from 0 down to -0.012. -->
+
+    <filter id="snow" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" baseFrequency="0.012" numOctaves="5" seed="4" xvg:outputMode="height"
+        result="height"/>
+
+      <xvg:feGradientMap in="height" inputMin="0.25" inputMax="0.75" result="rock">
+        <stop offset="0" stop-color="#3b4a2f"/>
+        <stop offset="0.5" stop-color="#7a6a55"/>
+        <stop offset="1" stop-color="#a89f91"/>
+      </xvg:feGradientMap>
+
+      <xvg:feEdge in="height" outputMode="directional" angle="270" kernelUnitLength="2" result="facing"/>
+
+      <xvg:feGradientMap in="facing" inputMin="0" inputMax="-0.012" result="snow">
+        <stop offset="0" stop-color="#f8fbff" stop-opacity="0"/>
+        <stop offset="0.3" stop-color="#f8fbff" stop-opacity="0"/>
+        <stop offset="0.6" stop-color="#f8fbff"/>
+      </xvg:feGradientMap>
+
+      <feMerge result="albedo"><feMergeNode in="rock"/><feMergeNode in="snow"/></feMerge>
+
+      <xvg:feLighting in="height" in2="albedo" surfaceScale="60" diffuseConstant="1" specularConstant="0.15"
+        specularExponent="20" ambient="#606060">
+        <feDistantLight azimuth="225" elevation="40"/>
+      </xvg:feLighting>
+    </filter>
+
+    <filter id="normals" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feCellular seed="3" cellSize="18%" mode="f1" outputMode="height" result="height"/>
+
+      <xvg:feEdge in="height" outputMode="normal" heightScale="25" result="normals"/>
+
+      <xvg:feGradientMap in="height" result="albedo">
+        <stop offset="0" stop-color="#e9c46a"/>
+        <stop offset="1" stop-color="#9c4f2e"/>
+      </xvg:feGradientMap>
+
+      <xvg:feLighting in="height" in2="albedo" normalMap="normals" diffuseConstant="1" specularConstant="0.5"
+        specularExponent="30" ambient="#505050">
+        <feDistantLight azimuth="225" elevation="45"/>
+      </xvg:feLighting>
+    </filter>
+
+    <!-- Row 2 -->
+
+    <filter id="blocks" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:fePaving layout="stack" mode="height" elementSize="55 55" jointWidth="3" bevelWidth="14"
+        bevelProfile="circleOut" outputMode="height" result="height"/>
+
+      <xvg:feEdge in="height" outputMode="normal" heightScale="14" result="normals"/>
+
+      <feDisplacementMap in="SourceGraphic" in2="normals" xChannelSelector="R" yChannelSelector="G" scale="40"
+        result="refracted"/>
+
+      <xvg:feLighting in="height" in2="refracted" normalMap="normals" diffuseConstant="0.6" specularConstant="0.7"
+        specularExponent="40" ambient="#909090">
+        <feDistantLight azimuth="225" elevation="50"/>
+      </xvg:feLighting>
+    </filter>
+
+    <filter id="slope" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" baseFrequency="0.01" numOctaves="2" seed="8" xvg:outputMode="height"
+        result="height"/>
+
+      <xvg:feEdge in="height" outputMode="gradient" strength="100" result="gradient"/>
+
+      <xvg:feFlow seed="5" fieldMode="inputVector" field="gradient" fieldStrength="1" cellWidth="6%" cellHeight="6%"
+        steps="24" stepLength="1%" strandWidth="0.9%" taper="0.8" combineMode="over" content="colour"
+        outputMode="image" result="strands">
+        <stop offset="0" stop-color="#fb8500"/>
+        <stop offset="1" stop-color="#ffe8a3"/>
+      </xvg:feFlow>
+
+      <xvg:feGradientMap in="height" inputMin="0.3" inputMax="0.7" colormap="cmap:viridis" result="ground"/>
+
+      <feMerge><feMergeNode in="ground"/><feMergeNode in="strands"/></feMerge>
+    </filter>
+
+    <!-- The contour direction is the gradient (gx, gy) turned clockwise to (-gy, gx). -->
+    <filter id="contours" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" baseFrequency="0.01" numOctaves="2" seed="8" xvg:outputMode="height"
+        result="height"/>
+
+      <xvg:feEdge in="height" outputMode="gradient" strength="100" result="gradient"/>
+
+      <xvg:feMath in="gradient" operator="vecX" result="gx"/>
+
+      <xvg:feMath in="gradient" operator="vecY" result="gy"/>
+
+      <xvg:feMath in="gy" operator="negate" result="ngy"/>
+
+      <xvg:feMath in="ngy" in2="gx" operator="pack" outputMode="vector" result="tangent"/>
+
+      <xvg:feFlow seed="5" fieldMode="inputVector" field="tangent" fieldStrength="1" cellWidth="4%" cellHeight="4%"
+        steps="40" stepLength="1%" strandWidth="1.2%" taper="0.6" combineMode="over" content="colour"
+        outputMode="image" result="strands">
+        <stop offset="0" stop-color="#8ecae6"/>
+        <stop offset="1" stop-color="#ffffff"/>
+      </xvg:feFlow>
+
+      <xvg:feGradientMap in="height" inputMin="0.3" inputMax="0.7" colormap="cmap:viridis" result="ground"/>
+
+      <feMerge><feMergeNode in="ground"/><feMergeNode in="strands"/></feMerge>
+    </filter>
+  </defs>
+
+  <rect width="980" height="500" fill="#101418"/>
+
+  <g transform="translate(20 20)"><use href="#shapes" filter="url(#sobel)"/></g>
+  <g transform="translate(260 20)"><use href="#shapes" filter="url(#scharr)"/></g>
+  <g transform="translate(500 20)"><use href="#blank" filter="url(#snow)"/></g>
+  <g transform="translate(740 20)"><use href="#blank" filter="url(#normals)"/></g>
+
+  <g transform="translate(20 260)"><use href="#gridded" filter="url(#blocks)"/></g>
+  <g transform="translate(260 260)"><use href="#blank" filter="url(#slope)"/></g>
+  <g transform="translate(500 260)"><use href="#blank" filter="url(#contours)"/></g>
+  <g transform="translate(850 370) rotate(20) scale(0.7) translate(-110 -110)">
+    <use href="#blank" filter="url(#normals)"/>
+  </g>
+</svg>

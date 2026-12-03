@@ -19,6 +19,7 @@ class objColourFX;
 class objCompositeFX;
 class objConvolveFX;
 class objDisplacementFX;
+class objEdgeFX;
 class objFloodFX;
 class objFlowFX;
 class objGradientMapFX;
@@ -238,6 +239,25 @@ enum class FEM : int {
    CLAMP = 1,
    REPEAT = 2,
    MIRROR = 3,
+};
+
+// Filter derivative kernels.
+
+enum class FDM : int {
+   NIL = 0,
+   SOBEL = 0,
+   SCHARR = 1,
+   CENTRAL = 2,
+};
+
+// Output modes for EdgeFX.
+
+enum class EOM : int {
+   NIL = 0,
+   MAGNITUDE = 0,
+   DIRECTIONAL = 1,
+   GRADIENT = 2,
+   NORMAL = 3,
 };
 
 // Operators for CompositionFX.
@@ -1702,6 +1722,129 @@ class objDisplacementFX : public objFilterEffect {
    inline ERR setVectorMap(OBJECTPTR Value) noexcept {
       auto field = &this->Class->Dictionary[28];
       return field->WriteValue(this, field, 0x08100309, Value);
+   }
+
+};
+
+// EdgeFX class definition
+
+#define VER_EDGEFX (1.000000)
+
+class objEdgeFX : public objFilterEffect {
+   public:
+   static constexpr CLASSID CLASS_ID = CLASSID::EDGEFX;
+   static constexpr CSTRING CLASS_NAME = "EdgeFX";
+
+   using create = kt::Create<objEdgeFX>;
+   objEdgeFX(objMetaClass *pClass, OBJECTID pUID) noexcept : objFilterEffect(pClass, pUID) {}
+
+   // Action stubs
+
+   inline ERR draw() noexcept { return Action(AC::Draw, this, nullptr); }
+   inline ERR drawArea(int X, int Y, int Width, int Height) noexcept {
+      struct acDraw args = { X, Y, Width, Height };
+      return Action(AC::Draw, this, &args);
+   }
+   inline ERR init() noexcept { return InitObject(this); }
+
+   // Customised field getting
+
+   inline ERR getStrength(double &Value) noexcept {
+      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 48));
+      return ERR::Okay;
+   }
+
+   inline ERR getAngle(double &Value) noexcept {
+      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 56));
+      return ERR::Okay;
+   }
+
+   inline ERR getChannel(MCH &Value) noexcept {
+      Value = *((MCH *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 64));
+      return ERR::Okay;
+   }
+
+   inline ERR getMethod(FDM &Value) noexcept {
+      Value = *((FDM *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 68));
+      return ERR::Okay;
+   }
+
+   inline ERR getOutputMode(EOM &Value) noexcept {
+      Value = *((EOM *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 72));
+      return ERR::Okay;
+   }
+
+   inline ERR getEdgeMode(FEM &Value) noexcept {
+      Value = *((FEM *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 76));
+      return ERR::Okay;
+   }
+
+   inline ERR getUnitX(Unit &Value) noexcept {
+      Value = *((Unit *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 0));
+      return ERR::Okay;
+   }
+
+   inline ERR getUnitY(Unit &Value) noexcept {
+      Value = *((Unit *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 16));
+      return ERR::Okay;
+   }
+
+   inline ERR getHeightScale(Unit &Value) noexcept {
+      Value = *((Unit *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 32));
+      return ERR::Okay;
+   }
+
+   inline ERR getXMLDef(std::string &Value) noexcept {
+      auto field = &this->Class->Dictionary[5];
+      return field->GetValue(this, &Value);
+   }
+
+
+   // Customised field setting
+
+   inline ERR setStrength(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[24];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setAngle(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[21];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setChannel(const MCH Value) noexcept {
+      auto field = &this->Class->Dictionary[23];
+      return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
+   inline ERR setMethod(const FDM Value) noexcept {
+      auto field = &this->Class->Dictionary[20];
+      return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
+   inline ERR setOutputMode(const EOM Value) noexcept {
+      auto field = &this->Class->Dictionary[22];
+      return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
+   inline ERR setEdgeMode(const FEM Value) noexcept {
+      auto field = &this->Class->Dictionary[26];
+      return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
+   inline ERR setUnitX(const Unit Value) noexcept {
+      auto field = &this->Class->Dictionary[25];
+      return field->WriteValue(this, field, FD_UNIT, &Value);
+   }
+
+   inline ERR setUnitY(const Unit Value) noexcept {
+      auto field = &this->Class->Dictionary[19];
+      return field->WriteValue(this, field, FD_UNIT, &Value);
+   }
+
+   inline ERR setHeightScale(const Unit Value) noexcept {
+      auto field = &this->Class->Dictionary[18];
+      return field->WriteValue(this, field, FD_UNIT, &Value);
    }
 
 };

@@ -18,9 +18,11 @@ The filter colour space applies to the RGB components of @FilterEffect.Mix.  Alp
 channels are read in straight-alpha form.  The source image is sampled in its own colour space with
 alpha-weighted bilinear interpolation by default.
 
-A normal map supplied directly by @LightingFX with type `NORMAL` is read as signed data.  Select red for
-X and green for Y.  A component of 128, or a transparent normal-map pixel, gives zero displacement along
-that axis.  Set #NormalConvention to read normal maps from other sources, such as @ImageFX.
+A normal map supplied directly by @LightingFX with type `NORMAL` or @EdgeFX with output mode `NORMAL` is read as
+signed data in scene axes.  Select red for X and green for Y.  A component of 128, or a transparent normal-map pixel,
+gives zero displacement along that axis.  Normal components are scaled by the client's uniform scale without rotating
+or reflecting them again by the client transform.  Set #NormalConvention to read normal maps from other sources, such
+as @ImageFX or a map copied through another effect.
 
 When the client is rotated or skewed, the `CLAMP`, `REPEAT` and `MIRROR` edge modes clamp, wrap or mirror in the
 source region's own coordinates, so that displaced samples continue across its rotated edges.  The source region is
@@ -45,7 +47,7 @@ class extDisplacementFX : public extFilterEffect {
    VSM ResampleMethod = VSM::BILINEAR;
    CMP XChannel = CMP::ALPHA, YChannel = CMP::ALPHA;
    FEM EdgeMode = FEM::TRANSPARENT;
-   NMC NormalConvention = NMC::AUTO; // AUTO reads the Mix as a normal map only if LightingFX wrote it
+   NMC NormalConvention = NMC::AUTO; // AUTO reads Mix as a normal map only if a normal-map producer wrote it
 
    filter_named_input VectorMap { "VectorMap", { .Kind = filter_input_kind::VECTOR_MAP, .Optional = true,
       .NativeOnly = true } };
@@ -94,25 +96,45 @@ static ERR DISPLACEMENTFX_Draw(extDisplacementFX *Self, struct acDraw *Args)
    const filter_rgba_sampler input { source.Data, source.Stride, region.left, region.top, region.right, region.bottom };
 
    const auto x_channel = Self->XChannel, y_channel = Self->YChannel;
-   const bool normals = map.NormalMap or (Self->NormalConvention != NMC::AUTO);
+   const bool normals = (not vector_map) and (map.NormalMap or (Self->NormalConvention != NMC::AUTO));
    const bool normal_x = normals and (x_channel != CMP::ALPHA);
    const bool normal_y = normals and (y_channel != CMP::ALPHA);
    const double neutral_x = Self->NeutralX * 255.0, neutral_y = Self->NeutralY * 255.0;
    const double scale_x = std::isnan(Self->ScaleX) ? Self->Scale : Self->ScaleX;
    const double scale_y = std::isnan(Self->ScaleY) ? Self->Scale : Self->ScaleY;
 
-   // Convert the map's component units to primitive units, then apply the client's linear transform.
+   // Colour and vector maps store user-space offsets, which are converted to primitive units and transformed with the
+   // client.  Normal maps store directions in scene axes (matching LightingFX and EdgeFX), so they scale by the
+   // client's uniform scale without applying the client's linear transform a second time.
    const bool bounding_box = render.PrimitiveUnits IS VUNIT::BOUNDING_BOX;
    const double unit_x = bounding_box ? render.ClientBounds.width() : 1.0;
    const double unit_y = bounding_box ? render.ClientBounds.height() : 1.0;
-   const auto component_scale = [vector_map](bool Normal) {
-      return vector_map ? 1.0 : (Normal ? (0.5 / NORMAL_MAP_RANGE) : (1.0 / 255.0));
-   };
-   const double ux = scale_x * unit_x * component_scale(normal_x);
-   const double uy = scale_y * unit_y * component_scale(normal_y);
+   const double normal_unit = bounding_box ?
+      filter_render_context::normalised_diagonal(render.ClientBounds.width(), render.ClientBounds.height()) : 1.0;
+   const double scene_scale = render.uniform_scale();
    const auto &t = render.Transform;
-   const double xx = t.sx * ux, xy = t.shy * ux;
-   const double yx = t.shx * uy, yy = t.sy * uy;
+
+   double xx, xy, yx, yy;
+   if (normal_x) {
+      xx = scale_x * normal_unit * scene_scale * (0.5 / NORMAL_MAP_RANGE);
+      xy = 0.0;
+   }
+   else {
+      const double ux = scale_x * unit_x * (vector_map ? 1.0 : (1.0 / 255.0));
+      xx = t.sx * ux;
+      xy = t.shy * ux;
+   }
+
+   if (normal_y) {
+      yx = 0.0;
+      yy = scale_y * normal_unit * scene_scale * (0.5 / NORMAL_MAP_RANGE);
+   }
+   else {
+      const double uy = scale_y * unit_y * (vector_map ? 1.0 : (1.0 / 255.0));
+      yx = t.shx * uy;
+      yy = t.sy * uy;
+   }
+
    if ((not std::isfinite(xx)) or (not std::isfinite(xy)) or (not std::isfinite(yx)) or (not std::isfinite(yy))) {
       return ERR::InvalidValue;
    }
@@ -253,14 +275,17 @@ static ERR DISPLACEMENTFX_SET_NeutralXY(extDisplacementFX *Self, double Value)
 -FIELD-
 NormalConvention: Reads the Mix input as a normal map in the given axis convention.
 
-The default, `AUTO`, reads the Mix input as a normal map only if it is the result of @LightingFX with type `NORMAL`,
-and as colour otherwise.  `Y_DOWN` and `Y_UP` read any Mix input as a normal map: the red, green and blue channels
-are signed components centred on 128, read as data in either filter colour space, and transparent pixels give zero
-displacement.  `Y_UP` negates the green component, for maps whose Y increases upwards, as in OpenGL.  Use the same
-value as @LightingFX.NormalConvention so that refraction and shading agree.  The alpha channel, if selected, is
-always read as colour.  RGB normal components ignore the neutral fields.
+The default, `AUTO`, reads the Mix input as a normal map only if it is the result of @LightingFX with type `NORMAL`
+or @EdgeFX with output mode `NORMAL`, and as colour otherwise.  `Y_DOWN` and `Y_UP` read any Mix input as a normal
+map: the red, green and blue channels are signed components centred on 128, read as data in either filter colour space,
+and transparent pixels give zero displacement.  `Y_UP` negates the green component, for maps whose Y increases upwards,
+as in OpenGL.  Use the same value as @LightingFX.NormalConvention so that refraction and shading agree.  The alpha
+channel, if selected, is always read as colour.  RGB normal components ignore the neutral fields.
 
-In normal map mode a signed component of +127 displaces by half the effective scale for its axis.
+Normal-map components are interpreted in scene axes, matching @LightingFX and @EdgeFX, and scaled by the client's
+uniform scale rather than transformed again by the client's rotation or reflection.  In bounding box units, normal
+components scale by the normalised diagonal of the client's bounding box so that the displacement remains isotropic
+under rotation.  A signed component of +127 displaces by half the effective scale for its axis.
 
 The SVG attribute is `xvg:normalConvention`, with the values `auto`, `y-down` and `y-up`.
 
@@ -308,8 +333,10 @@ static ERR DISPLACEMENTFX_SET_ResampleMethod(extDisplacementFX *Self, VSM Value)
 Scale: Displacement scale factor.
 
 This is the fallback for both axis overrides.  The scale is expressed in @VectorFilter.PrimitiveUnits.
-In bounding box units, it is a fraction of the client's bounding box width for X or height for Y.
-The client's linear transform applies to the displacement, including rotation and shear.
+For colour and vector maps in bounding box units, it is a fraction of the client's bounding box width for X or height
+for Y, and the client's linear transform applies to the displacement, including rotation and shear.  For normal maps,
+components are already in scene axes and scale by the client's uniform scale (using the normalised bounding-box
+diagonal in bounding box units).
 
 *********************************************************************************************************************/
 
