@@ -9,8 +9,7 @@ option "filter:derivatives".
 namespace derivative_tests {
 
 constexpr double DEFAULT_SPACING = std::numeric_limits<double>::quiet_NaN();
-constexpr auto KERNELS = std::array { filter_derivative_kernel::SOBEL, filter_derivative_kernel::SCHARR,
-   filter_derivative_kernel::CENTRAL };
+constexpr auto KERNELS = std::array { FDM::SOBEL, FDM::SCHARR, FDM::CENTRAL };
 
 #define CHECK(Condition, Format, ...) \
    if (not (Condition)) { Log.error("Line %d: " Format, __LINE__ __VA_OPT__(,) __VA_ARGS__); return false; }
@@ -173,13 +172,108 @@ bool test_edge_modes(kt::Log &Log)
    for (const auto &edge : edges) {
       CHECK(source.prepare(fixture.Effect, view, nullptr, MCH::LUMINANCE, edge.Edge) IS ERR::Okay,
          "Prepare edge mode %d", int(edge.Edge));
-      const auto integer = grid.sample(source, 0, 0, filter_derivative_kernel::CENTRAL);
-      const auto fractional = spaced.sample(source, 0, 0, filter_derivative_kernel::CENTRAL);
+      const auto integer = grid.sample(source, 0, 0, FDM::CENTRAL);
+      const auto fractional = spaced.sample(source, 0, 0, FDM::CENTRAL);
       CHECK(integer.Valid and (integer.DX IS edge.GridSlope) and (integer.DY IS 0),
          "Wrong integer edge slope for mode %d", int(edge.Edge));
       CHECK(fractional.Valid and near(fractional.DX, edge.SpacedSlope) and (fractional.DY IS 0),
          "Wrong fractional edge slope for mode %d", int(edge.Edge));
       CHECK(not spaced.sample(source, -1, 0, KERNELS[0]).Valid, "Addressing should extend only the stencil");
+   }
+   return true;
+}
+
+//********************************************************************************************************************
+
+bool test_extended_edges(kt::Log &Log)
+{
+   derivative_fixture fixture;
+   CHECK(fixture.Effect, "Filter creation failed");
+   constexpr auto flat = filter_derivative_boundary::FLAT;
+   constexpr auto zero = filter_derivative_boundary::ZERO;
+   float data[5][4];
+   for (auto &row : data) std::fill_n(row, 4, 1.0f);
+   const auto view = scalar_view(&data[0][0], 4, 5);
+   filter_scalar_source source;
+   filter_derivatives grid, spaced;
+   CHECK(spaced.prepare({}, 1.5, DEFAULT_SPACING) IS ERR::Okay, "Prepare fractional spacing");
+
+   CHECK(source.prepare(fixture.Effect, view, nullptr, MCH::LUMINANCE, FEM::TRANSPARENT) IS ERR::Okay,
+      "Prepare a constant transparent-addressed source");
+   for (const auto stencil : { &grid, &spaced }) {
+      const double slope = stencil->IntegerGrid ? 0.5 : 1.0 / 3.0;
+      for (const auto kernel : KERNELS) {
+         const auto border = stencil->sample(source, 0, 2, kernel, zero);
+         const auto halo = stencil->sample(source, -1, 2, kernel, zero);
+         const auto far = stencil->sample(source, -3, 2, kernel, zero);
+         const auto legacy = stencil->sample(source, 0, 2, kernel, flat);
+         CHECK(border.Valid and near(border.DX, slope) and (border.Height IS 1) and (border.DY IS 0),
+            "Zero padding should give a step at the inner border");
+         CHECK(halo.Valid and near(halo.DX, slope) and (halo.Height IS 0) and (halo.DY IS 0),
+            "Zero padding should give a step at the outer border");
+         CHECK(far.Valid and (far.Height IS 0) and (far.DX IS 0) and (far.DY IS 0),
+            "The virtual field should be flat beyond the stencil's reach");
+         CHECK(legacy.Valid and (legacy.DX IS 0) and (legacy.DY IS 0), "Flat padding should preserve a flat border");
+      }
+   }
+
+   CHECK(source.prepare(fixture.Effect, view, nullptr, MCH::LUMINANCE, FEM::CLAMP) IS ERR::Okay,
+      "Prepare a constant clamped source");
+   for (const auto stencil : { &grid, &spaced }) {
+      for (const auto kernel : KERNELS) {
+         for (int x : { -2, -1, 0 }) {
+            const auto value = stencil->sample(source, x, 2, kernel, flat, true);
+            CHECK(value.Valid and (value.Height IS 1) and (value.DX IS 0) and (value.DY IS 0),
+               "Clamping should extend a constant height past the border");
+         }
+      }
+   }
+
+   const float ramp[] = { 1, 3, 7, 13 };
+   for (auto &row : data) std::copy_n(ramp, 4, row);
+   for (const auto edge : { FEM::REPEAT, FEM::MIRROR }) {
+      CHECK(source.prepare(fixture.Effect, view, nullptr, MCH::LUMINANCE, edge) IS ERR::Okay,
+         "Prepare a periodic source");
+      const int x = (edge IS FEM::REPEAT) ? 5 : 6;
+      const double sign = (edge IS FEM::REPEAT) ? 1 : -1;
+      for (const auto stencil : { &grid, &spaced }) {
+         for (const auto kernel : KERNELS) {
+            const auto inside = stencil->sample(source, 1, 2, kernel);
+            const auto outside = stencil->sample(source, x, 2, kernel, flat, true);
+            CHECK(inside.Valid and outside.Valid and (outside.Height IS inside.Height) and
+               near(outside.DX, sign * inside.DX) and (outside.DY IS 0),
+               "Extended mode %d should apply the same periodic addressing to the centre and stencil", int(edge));
+         }
+      }
+   }
+   return true;
+}
+
+//********************************************************************************************************************
+
+bool test_reach(kt::Log &Log)
+{
+   struct reach_case {
+      agg::trans_affine Transform;
+      double UnitX, UnitY;
+      std::pair<double, double> Central, Smoothed;
+   };
+   const reach_case cases[] = {
+      { { 1, 1, -1, 1, 7, 1 }, DEFAULT_SPACING, DEFAULT_SPACING, { 1, 1 }, { 1, 1 } },
+      { { 0, 2, -4, 0, 8, 4 }, 0.5, 0.25, { 1, 1 }, { 1, 1 } },
+      { {}, 2.25, 0.5, { 4, 2 }, { 4, 2 } },
+      { { 1, 1, -1, 1, 7, 1 }, 1.5, 0.75, { 3, 3 }, { 4, 4 } },
+      { { 2, 0.5, -0.25, 1.5, 1, 2 }, 1.5, 1.25, { 4, 3 }, { 5, 4 } }
+   };
+   filter_derivatives derivative;
+   for (const auto &item : cases) {
+      CHECK(derivative.prepare(item.Transform, item.UnitX, item.UnitY) IS ERR::Okay, "Prepare a stencil for reach");
+      for (const auto kernel : KERNELS) {
+         const auto [x, y] = derivative.reach(kernel);
+         const auto &expected = (kernel IS FDM::CENTRAL) ? item.Central : item.Smoothed;
+         CHECK((x IS expected.first) and (y IS expected.second), "Unexpected reach (%g, %g) for kernel %d",
+            x, y, int(kernel));
+      }
    }
    return true;
 }
@@ -291,6 +385,51 @@ bool test_rotated_edges(kt::Log &Log)
             "Pixels inside the bounding box but outside the rotated region are missing");
       }
    }
+
+   constexpr auto flat = filter_derivative_boundary::FLAT;
+   constexpr auto zero = filter_derivative_boundary::ZERO;
+   CHECK(source.prepare(fixture.Effect, view, &producer, MCH::LUMINANCE, FEM::TRANSPARENT) IS ERR::Okay,
+      "Prepare a zero-padded rotated source");
+   for (const auto stencil : { &grid, &spaced }) {
+      for (const auto kernel : KERNELS) {
+         const auto halo = stencil->sample(source, 6, 0, kernel, zero);
+         CHECK(halo.Valid and (halo.Height IS 0) and (halo.DX > 0),
+            "The outer halo should detect the rotated boundary against zero padding");
+      }
+   }
+
+   CHECK(source.prepare(fixture.Effect, view, &producer, MCH::LUMINANCE, FEM::CLAMP) IS ERR::Okay,
+      "Prepare a clamped rotated source");
+   for (const auto stencil : { &grid, &spaced }) {
+      for (const auto kernel : KERNELS) {
+         const auto outside = stencil->sample(source, 2, 2, kernel, flat, true);
+         CHECK(outside.Valid and (outside.Height IS 7) and (outside.DX IS 0) and (outside.DY IS 0),
+            "The extended centre and stencil should clamp to the rotated region");
+      }
+   }
+
+   for (int y = 0; y < size; y++) {
+      for (int x = 0; x < size; x++) {
+         double u = filter_pixel_centre(x), v = filter_pixel_centre(y);
+         inverse.transform(&u, &v);
+         if (producer.Subregion.hit_test(u, v)) data[y][x] = float(u + 2 * v + 1);
+      }
+   }
+
+   for (const auto edge : { FEM::REPEAT, FEM::MIRROR }) {
+      CHECK(source.prepare(fixture.Effect, view, &producer, MCH::LUMINANCE, edge) IS ERR::Okay,
+         "Prepare a rotated periodic ramp");
+      // At (u, v) = (9, 2.5), both modes address the interior point (3, 2.5).
+      const double dx = (edge IS FEM::REPEAT) ? 1 : -1;
+      for (const auto stencil : { &grid, &spaced }) {
+         for (const auto kernel : KERNELS) {
+            const auto outside = stencil->sample(source, 13, 12, kernel, flat, true);
+            CHECK(outside.Valid and (outside.Height IS 9) and near(outside.DX, dx) and near(outside.DY, 2),
+               "Rotated mode %d, integer grid %d, kernel %d: height %g, gradient (%g, %g)",
+               int(edge), stencil->IntegerGrid, int(kernel), outside.Height, outside.DX, outside.DY);
+         }
+      }
+   }
    return true;
 }
 
@@ -316,7 +455,31 @@ bool test_missing_taps(kt::Log &Log)
             CHECK((not invalid.Valid) and (invalid.Height IS 0) and (invalid.DX IS 0) and (invalid.DY IS 0),
                "Invalid centres should give a flat zero result");
          }
+         for (int x : { -1, 0, 3 }) {
+            CHECK(not stencil->sample(source, x, 0, kernel, filter_derivative_boundary::FLAT, true).Valid,
+               "Extended addressing must preserve holes in resolved centres");
+         }
       }
+   }
+
+   CHECK(source.prepare(fixture.Effect, view, nullptr, MCH::ALPHA, FEM::TRANSPARENT) IS ERR::Okay,
+      "Prepare a zero-padded source with missing samples");
+   for (const auto stencil : { &grid, &spaced }) {
+      const auto value = stencil->sample(source, 0, 0, FDM::CENTRAL, filter_derivative_boundary::ZERO);
+      CHECK(value.Valid and (value.Height IS 0) and (value.DX IS 1) and (value.DY IS 0),
+         "Zero padding should treat non-finite centres as zero and still measure the slope");
+      const auto neighbour = stencil->sample(source, 2, 0, FDM::CENTRAL, filter_derivative_boundary::ZERO);
+      const double slope = stencil->IntegerGrid ? -1 : 1;
+      CHECK(neighbour.Valid and (neighbour.Height IS 4) and near(neighbour.DX, slope),
+         "Zero padding should replace non-finite taps before interpolation");
+   }
+
+   auto empty = view;
+   empty.Valid = { 0, 0, 0, 0 }; // TClipRectangle() leaves its members uninitialised
+   for (const auto edge : { FEM::CLAMP, FEM::REPEAT, FEM::MIRROR }) {
+      CHECK(source.prepare(fixture.Effect, empty, nullptr, MCH::ALPHA, edge) IS ERR::Okay, "Prepare an empty source");
+      CHECK(not grid.sample(source, 0, 0, FDM::CENTRAL, filter_derivative_boundary::FLAT, true).Valid,
+         "Extended addressing should leave an empty source uncovered");
    }
    return true;
 }
@@ -371,6 +534,8 @@ static void filter_derivative_unit_tests(int &Passed, int &Total)
       { "linear_ramp", test_linear_ramp },
       { "rgba_channels", test_rgba_channels },
       { "edge_modes", test_edge_modes },
+      { "extended_edges", test_extended_edges },
+      { "reach", test_reach },
       { "transformed_spacing", test_transformed_spacing },
       { "rotated_edges", test_rotated_edges },
       { "missing_taps", test_missing_taps },

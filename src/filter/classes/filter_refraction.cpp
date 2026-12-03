@@ -261,7 +261,7 @@ static ERR REFRACTIONFX_Draw(extRefractionFX *Self, struct acDraw *Args)
       const int alpha = format.AlphaPos >> 3;
       const refraction_ray ray(Self->OutsideIOR, Self->InsideIOR);
 
-      constexpr auto kernel = filter_derivative_kernel::SOBEL;
+      constexpr auto kernel = FDM::SOBEL;
       auto render_rows = [&](int StartY, int EndY) {
          for (int y = StartY; y < EndY; y++) {
             const auto row = target->Data + std::ptrdiff_t(y) * target->LineWidth;

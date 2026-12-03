@@ -54,6 +54,7 @@ flute_test(filter_numeric "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_numeric
 flute_test(filter_parameters "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_parameters.tiri")
 flute_test(filter_lookup "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_lookup.tiri")
 flute_test(filter_refraction "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_refraction.tiri")
+flute_test(filter_edge "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_edge.tiri")
 flute_test(filter_source_height "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_source_height.tiri")
 flute_test(filter_tile "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_tile.tiri")
 flute_test(filter_scatter "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_scatter.tiri")

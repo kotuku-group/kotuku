@@ -11,7 +11,7 @@ extern OBJECTPTR clVectorFilter, clFilterEffect, clImageFX, clSourceFX, clBlurFX
 extern OBJECTPTR clConvolveFX, clFloodFX, clMergeFX, clMorphologyFX, clOffsetFX, clTileFX, clTurbulenceFX;
 extern OBJECTPTR clRemapFX, clLightingFX, clDisplacementFX, clWaveFunctionFX, clCellularFX, clPavingFX;
 extern OBJECTPTR clGradientMapFX, clMathFX, clLookupFX, clScatterFX, clFlowFX, clWeaveFX;
-extern OBJECTPTR clRefractionFX;
+extern OBJECTPTR clRefractionFX, clEdgeFX;
 
 extern ERR init_blurfx(void);
 extern ERR init_cellularfx(void);
@@ -19,6 +19,7 @@ extern ERR init_colourfx(void);
 extern ERR init_compositefx(void);
 extern ERR init_convolvefx(void);
 extern ERR init_displacementfx(void);
+extern ERR init_edgefx(void);
 extern ERR init_filter(void);
 extern ERR init_filtereffect(void);
 extern ERR init_floodfx(void);
@@ -196,6 +197,7 @@ struct filter_effect_extension {
    bool (*Active)(const extFilterEffect *, size_t Slot) = nullptr;
    std::span<const filter_param_desc> Params = {};
    bool (*ParamsActive)(const extFilterEffect *) = nullptr; // Optional guard for the current effect settings
+   bool (*ParamActive)(const extFilterEffect *, uint16_t ParamID) = nullptr; // Optional guard for individual maps
 };
 
 enum class filter_alpha { STRAIGHT, PREMULTIPLIED };

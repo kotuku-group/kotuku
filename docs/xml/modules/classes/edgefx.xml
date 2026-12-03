@@ -1,0 +1,197 @@
+<?xml version="1.0"?>
+<?xml-stylesheet type="text/xsl" href="class.xsl"?>
+
+<book>
+  <info>
+    <name>EdgeFX</name>
+    <type>class</type>
+    <module>Filter</module>
+    <comment>Measures the slope of a height field to detect edges or produce derivative and normal maps.</comment>
+    <version>1</version>
+    <id>278cca32</id>
+    <idstring>EDGEFX</idstring>
+    <category>Graphics</category>
+    <copyright>Paul Manias © 2010-2026</copyright>
+    <description>
+<p>EdgeFX treats <class name="FilterEffect" field="Input">FilterEffect.Input</class> as a height field and measures how steeply it rises at each pixel.  A floating-point input, such as the output of an effect with an <code>OutputMode</code> of <code>HEIGHT</code>, is read directly.  For a colour input, <fl>Channel</fl> selects the component that supplies the height.  The slope is measured with the kernel selected by <fl>Method</fl>, from neighbouring samples spaced by <fl>UnitX</fl> and <fl>UnitY</fl>, and multiplied by <fl>Strength</fl>.</p>
+<p><fl>OutputMode</fl> selects what is produced from the slope:</p>
+<list type="bullet">
+<li><code>MAGNITUDE</code> outputs the steepness of the slope as a floating-point scalar map, for edge detection, outlines and
+wear masks.</li>
+<li><code>DIRECTIONAL</code> outputs the signed slope in the direction of <fl>Angle</fl> as a floating-point scalar map.  Positive values
+rise in that direction.  This is useful for directional relief and for masks such as snow on upward-facing
+slopes.</li>
+<li><code>GRADIENT</code> outputs the slope as a floating-point vector map, for use as a direction field or displacement map.</li>
+<li><code>NORMAL</code> outputs the surface normal of the height field as a colour image, scaling heights by <fl>HeightScale</fl>.  The
+result can be supplied to the normal map inputs of <class name="LightingFX">LightingFX</class> and <class name="DisplacementFX">DisplacementFX</class>.</li>
+</list>
+<p>Floating-point maps cannot be the final effect of a filter.  Feed them to an effect such as <class name="GradientMapFX">GradientMapFX</class> to visualise them.</p>
+<p>Floating-point outputs measure the slope in client user coordinates, so the client's transform, including rotation and shear, does not change them.  Normal maps are oriented to the scene, as <class name="LightingFX">LightingFX</class> stores them, so that they shade correctly when the client is transformed.  When <class name="VectorFilter" field="PrimitiveUnits">VectorFilter.PrimitiveUnits</class> is <code>BOUNDING_BOX</code>, the slope is measured per normalised diagonal of the client's bounding box.</p>
+<p><fl>EdgeMode</fl> controls samples beyond the input's region.  The default of <code>CLAMP</code> extends the edge of the input, so that a constant height has no slope.  <code>TRANSPARENT</code> reads zero outside the input, so that the boundary of the input is detected as an edge.</p>
+<p><fl>Strength</fl>, <fl>Angle</fl> and <fl>HeightScale</fl> accept parameter maps configured with <class name="FilterEffect" method="SetKey">FilterEffect.SetKey()</class> or <code>xvg:param</code> child elements.  A mapped value scales or orients the local slope without adding slope at the edges of the map.</p>
+<p>SVG documents can use the effect with the <code>xvg:feEdge</code> element.  Refer to the <class name="SVG">SVG</class> class for its attributes.</p></description>
+    <source>
+      <file path="classes/">filter_edge.cpp</file>
+    </source>
+  </info>
+
+  <actions>
+    <action>
+      <name>Draw</name>
+      <comment>Render the slope of the input to the effect's result.</comment>
+      <prototype>ERR acDraw(*Object, DOUBLE X, DOUBLE Y, DOUBLE Width, DOUBLE Height)</prototype>
+      <tiriPrototype>err = Object.acDraw(X:num, Y:num, Width:num, Height:num)</tiriPrototype>
+      <input>
+        <param type="INT" name="X">The X position of the region to be drawn.</param>
+        <param type="INT" name="Y">The Y position of the region to be drawn.</param>
+        <param type="INT" name="Width">The width of the region to be drawn.</param>
+        <param type="INT" name="Height">The height of the region to be drawn.</param>
+      </input>
+    </action>
+
+  </actions>
+
+  <fields>
+    <field>
+      <name>Angle</name>
+      <comment>Sets the direction of the slope measured by the <code>DIRECTIONAL</code> output mode.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>The angle is in degrees, measured clockwise from the positive X axis of the client's user space: 0 points right, 90 points down, 180 points left and 270 points up.  The output is positive where the height rises in this direction. The value must be finite and defaults to zero.  It is ignored by other output modes.  This field accepts a parameter map.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>Channel</name>
+      <comment>Selects the channel of a colour input that supplies the height.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="MCH">MCH</type>
+      <description>
+<p>The default is <code>LUMINANCE</code>, which is computed in linear light.  The red, green, blue and alpha channels are read as stored, in the range 0 to 1.  Fully transparent pixels give a height of zero.  Use <code>ALPHA</code> to detect the smooth outline of an anti-aliased shape on a transparent background, and the colour channels to detect edges within it.  This field is ignored for floating-point inputs.</p>
+<types lookup="MCH"/>
+      </description>
+    </field>
+
+    <field>
+      <name>EdgeMode</name>
+      <comment>Controls samples that lie beyond the input's region.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="FEM">FEM</type>
+      <description>
+<p>The region is the primitive subregion of <class name="FilterEffect" field="Input">FilterEffect.Input</class>, or the filter region for a standard source.  The default is <code>CLAMP</code>, which extends the edge of the input so that a constant height has no slope at its boundary. <code>TRANSPARENT</code> reads a height of zero outside the input, so that the boundary of a raised input is detected as an edge. <code>REPEAT</code> and <code>MIRROR</code> tile the input, which requires the input's whole region to be processed.</p>
+<p>If the primitive subregion of this effect is larger than its input's, pixels beyond the input are measured from the extended input.  Under modes other than <code>TRANSPARENT</code>, pixels whose own height is missing are left uncovered.</p>
+<types lookup="FEM"/>
+      </description>
+    </field>
+
+    <field>
+      <name>HeightScale</name>
+      <comment>Converts the height sample to a physical height for the <code>NORMAL</code> output mode.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>UNIT</type>
+      <description>
+<p>A height sample of 1 raises the surface by this distance, so larger values steepen the surface and tilt its normals further from the viewer.  The value must be finite and not negative, and zero produces a flat normal map.  It is ignored by other output modes.</p>
+<p>The value is expressed in <class name="VectorFilter" field="PrimitiveUnits">VectorFilter.PrimitiveUnits</class>, and in bounding box units it is a multiple of the normalised diagonal of the client's bounding box.  A percentage refers to the normalised diagonal of the filter region.  The default is 1.  This field accepts a parameter map.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>Method</name>
+      <comment>Selects the kernel that measures the slope.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="FDM">FDM</type>
+      <description>
+<p>The default is <code>SOBEL</code>.  <code>SCHARR</code> responds more evenly to edges at different angles, and <code>CENTRAL</code> reads only the four neighbours on the axes, giving the sharpest response to fine detail.  All three are exact on a linear slope.</p>
+<types lookup="FDM"/>
+      </description>
+    </field>
+
+    <field>
+      <name>OutputMode</name>
+      <comment>Selects what the effect produces from the measured slope.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="EOM">EOM</type>
+      <description>
+<p>The default is <code>MAGNITUDE</code>.  <code>MAGNITUDE</code> and <code>DIRECTIONAL</code> produce floating-point scalar maps and <code>GRADIENT</code> produces a floating-point vector map, none of which can be the final effect of a filter.  <code>NORMAL</code> produces a normal map with Y pointing down, as stored by <class name="LightingFX">LightingFX</class> in its <code>NORMAL</code> mode.  Its X and Y axes are those of the scene rather than the client, and heights are scaled with the client.  A flat surface is encoded as <code>(128, 128, 255)</code>.  With an untransformed client, the result matches that of <class name="LightingFX">LightingFX</class> for a <fl>HeightScale</fl> of twice its <code>Scale</code>.</p>
+<p>Pixels whose height is missing are invalid in floating-point maps, and transparent in a normal map.</p>
+<types lookup="EOM"/>
+      </description>
+    </field>
+
+    <field>
+      <name>Strength</name>
+      <comment>Multiplies the measured slope.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>The value must be finite and not negative, and defaults to 1.  Zero gives a flat result everywhere the input is covered.  This field accepts a parameter map.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>UnitX</name>
+      <comment>Sets the horizontal spacing between height samples.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>UNIT</type>
+      <description>
+<p>The slope is measured from height samples taken this distance either side of each pixel.  Wider spacing smooths the slope and responds to broader features of the height field.  The value is expressed in <class name="VectorFilter" field="PrimitiveUnits">VectorFilter.PrimitiveUnits</class>, and in bounding box units it is a fraction of the client's bounding box width.  A percentage refers to the width of the filter region.</p>
+<p>The value must be greater than zero.  By default the spacing is undefined and reads as NaN, in which case neighbouring device pixels are sampled.  Write NaN to restore the default.  If only one axis is defined, the other is sampled at an interval of one device pixel.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>UnitY</name>
+      <comment>Sets the vertical spacing between height samples.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>UNIT</type>
+      <description>
+<p>The value is expressed in <class name="VectorFilter" field="PrimitiveUnits">VectorFilter.PrimitiveUnits</class>, and in bounding box units it is a fraction of the client's bounding box height.  A percentage refers to the height of the filter region.  Refer to <fl>UnitX</fl> for further details.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>XMLDef</name>
+      <comment>Describes the primitive using the <class name="FilterEffect" field="XMLDef">FilterEffect.XMLDef</class> format.</comment>
+      <access read="G">Get</access>
+      <type>STRING</type>
+      <description>
+<p>The element is <code>xvg:feEdge</code>, with unprefixed attributes named after the fields.  Fields at their default values are omitted, and the sample spacing is written as <code>kernelUnitLength</code> when both axes are defined.  Use <class name="VectorFilter" field="EffectXML">VectorFilter.EffectXML</class> to include the <code>in</code> reference and any <code>xvg:param</code> children.</p>
+      </description>
+      <tags>caller-owns-result</tags>
+    </field>
+
+  </fields>
+  <types>
+    <constants lookup="EOM" comment="Output modes for EdgeFX.">
+      <const name="DIRECTIONAL">Output the signed derivative along EdgeFX.Angle as a floating-point scalar map.</const>
+      <const name="GRADIENT">Output the signed gradient vector as a floating-point vector map.</const>
+      <const name="MAGNITUDE">Output the gradient magnitude as a non-negative floating-point scalar map.  This is the default.</const>
+      <const name="NORMAL">Output a surface normal map encoded as a colour image.</const>
+    </constants>
+
+    <constants lookup="FDM" comment="Filter derivative kernels.">
+      <const name="CENTRAL">Measure the gradient with a centred finite difference along each axis.</const>
+      <const name="SCHARR">Measure the gradient with a 3 by 3 Scharr kernel for improved rotational symmetry.</const>
+      <const name="SOBEL">Measure the gradient with a 3 by 3 Sobel kernel.  This is the default.</const>
+    </constants>
+
+    <constants lookup="FEM" comment="Filter input edge addressing modes.">
+      <const name="CLAMP">Extend the nearest edge sample.</const>
+      <const name="MIRROR">Reflect alternating copies of the input, repeating the edge sample at each join.</const>
+      <const name="REPEAT">Wrap samples to the opposite edge.</const>
+      <const name="TRANSPARENT">Sample transparent black outside the input.</const>
+    </constants>
+
+    <constants lookup="MCH" comment="Channel selection for scalar maps, such as height, ambient occlusion and roughness maps.">
+      <const name="ALPHA">The alpha channel.</const>
+      <const name="BLUE">The blue channel.</const>
+      <const name="GREEN">The green channel, which is the roughness channel of a packed ORM map.</const>
+      <const name="LUMINANCE">The luminance of the stored red, green and blue values, weighted 0.2126, 0.7152 and 0.0722.</const>
+      <const name="RED">The red channel.  This is the default, and the occlusion channel of a packed ORM map.</const>
+    </constants>
+
+  </types>
+  <structs>
+  </structs>
+</book>

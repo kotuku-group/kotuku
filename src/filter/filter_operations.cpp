@@ -76,6 +76,14 @@ static filter_operation describe_filter_operation(const extFilterEffect *Effect)
             effect_sampling<extDisplacementFX>
          };
 
+      case CLASSID::EDGEFX:
+         return {
+            .Inputs = SINGLE,
+            .Sampling = effect_sampling<extEdgeFX>,
+            .Primary = filter_input_kind::SCALAR_MAP,
+            .Format = edge_output_format(((const extEdgeFX *)Effect)->OutputMode)
+         };
+
       case CLASSID::FLOODFX:
          return { GENERATOR };
 

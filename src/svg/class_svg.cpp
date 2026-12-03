@@ -460,10 +460,10 @@ instead.</li>
 
 The shared `x`, `y`, `width`, `height`, `result` and `color-interpolation-filters` attributes apply as they do to
 standard primitives.  `xvg:outputMode="height"` produces a floating-point height result for enhanced lighting and
-other numerical inputs, and must keep its prefix.  An invalid value is reported and the field keeps its default.
-Some combinations can only be checked when the filter is drawn, and the element then draws nothing: `mode="cell"`
-with more than one octave, a `period` with an `angle` that is not a multiple of 360, and a `period` with several
-octaves and a fractional `lacunarity`.  Other renderers do not draw the element.
+other numerical inputs.  The unprefixed `outputMode` is also accepted.  An invalid value is reported and the field
+keeps its default.  Some combinations can only be checked when the filter is drawn, and the element then draws
+nothing: `mode="cell"` with more than one octave, a `period` with an `angle` that is not a multiple of 360, and a
+`period` with several octaves and a fractional `lacunarity`.  Other renderers do not draw the element.
 
 <pre>
 &lt;filter id="paving" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"&gt;
@@ -501,12 +501,12 @@ instead.</li>
 
 Unlike `feTurbulence`, the defaults are those of @TurbulenceFX, so `baseFrequency` is 0 and `numOctaves` is 1 when
 omitted.  The shared `x`, `y`, `width`, `height`, `result` and `color-interpolation-filters` attributes apply as they
-do to standard primitives, and `xvg:outputMode="height"` must keep its prefix.  An invalid value is reported and the
-field keeps its default.  Some combinations can only be checked when the filter is drawn, and the element then draws
-nothing: `stitchTiles="stitch"` with a `period`, either of them with an `angle` that is not a multiple of 360, and
-either of them or a `phasePeriod` with several octaves and a fractional `lacunarity`.  Other renderers do not draw the
-element.  When a scene is saved, a @TurbulenceFX that uses no extensions is written as `feTurbulence`; see
-@TurbulenceFX.XMLDef.
+do to standard primitives.  `xvg:outputMode="height"` produces a floating-point height result, and the unprefixed
+`outputMode` is also accepted.  An invalid value is reported and the field keeps its default.  Some combinations
+can only be checked when the filter is drawn, and the element then draws nothing: `stitchTiles="stitch"` with a
+`period`, either of them with an `angle` that is not a multiple of 360, and either of them or a `phasePeriod` with
+several octaves and a fractional `lacunarity`.  Other renderers do not draw the element.  When a scene is saved, a
+@TurbulenceFX that uses no extensions is written as `feTurbulence`; see @TurbulenceFX.XMLDef.
 
 <pre>
 &lt;filter id="ridges" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"&gt;
@@ -557,11 +557,12 @@ custom colour ramp instead.</li>
 
 The shared `x`, `y`, `width`, `height`, `result` and `color-interpolation-filters` attributes apply as they do to
 standard primitives.  `xvg:outputMode="height"` produces a floating-point scalar result for enhanced lighting and other
-numerical consumers, and must keep its prefix.  An invalid value is reported and the field keeps its default.  Some
-combinations can only be checked when the filter is drawn, and the element then draws nothing: `mode="colour"` with
-`xvg:outputMode="height"`, `basketWeave` or `herringbone` with a non-integer width-to-height ratio below 2, a `period`
-with an `angle` that is not a multiple of 360, `running` with a vertical `period` where `periodY * rowOffset` is not
-an integer, and `checker` or `basketWeave` with an odd non-zero `period`.  Other renderers do not draw the element.
+numerical consumers.  The unprefixed `outputMode` is also accepted.  An invalid value is reported and the field keeps
+its default.  Some combinations can only be checked when the filter is drawn, and the element then draws nothing:
+`mode="colour"` with `xvg:outputMode="height"`, `basketWeave` or `herringbone` with a non-integer width-to-height
+ratio below 2, a `period` with an `angle` that is not a multiple of 360, `running` with a vertical `period` where
+`periodY * rowOffset` is not an integer, and `checker` or `basketWeave` with an odd non-zero `period`.  Other
+renderers do not draw the element.
 
 <pre>
 &lt;filter id="bricks" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"&gt;
@@ -1037,6 +1038,96 @@ field, using the refracted image as the surface colour of `xvg:feLighting`.  The
     &lt;xvg:feRefraction in="SourceGraphic" heightMap="ridges" heightScale="0" thickness="20" edgeMode="clamp"&gt;
       &lt;xvg:param target="heightScale" in="u" min="0" max="30"/&gt;
     &lt;/xvg:feRefraction&gt;
+  &lt;/filter&gt;
+&lt;/defs&gt;
+</pre>
+
+The `xvg:feEdge` element measures the slope of a height field with @EdgeFX, for edge detection, outlines, slope
+masks, direction fields and normal maps.  Its attributes are unprefixed:
+
+<list type="bullet">
+<li>`in`: the height field, as for standard primitives.  Floating-point heights, such as those from
+`xvg:outputMode="height"`, are read directly.  Floating-point vector inputs are not supported.  Sets
+@FilterEffect.Input.</li>
+<li>`channel`: the channel read from a colour input: `R`, `G`, `B`, `A` or `luminance` (the default).  The long names
+`red`, `green`, `blue` and `alpha` are also accepted.  Use `A` to detect the outline of a shape on a transparent
+background.  Sets @EdgeFX.Channel.</li>
+<li>`method`: the kernel that measures the slope: `sobel` (the default), `scharr` or `central`.  Sets
+@EdgeFX.Method.</li>
+<li>`outputMode`: `magnitude` (the default), `directional`, `gradient` or `normal`.  The first two produce
+floating-point scalar maps and `gradient` produces a floating-point vector map, none of which can be the last
+primitive of a filter.  `normal` produces a colour normal map.  `xvg:outputMode` is also accepted.  Sets
+@EdgeFX.OutputMode.</li>
+<li>`strength`: a non-negative multiplier of the slope.  The default is `1`.  Sets @EdgeFX.Strength.</li>
+<li>`angle`: the direction in degrees of the slope measured by `directional` output, clockwise from the positive X
+axis: `0` points right, `90` down, `180` left and `270` up.  The default is `0`.  Sets @EdgeFX.Angle.</li>
+<li>`heightScale`: the physical height of a height value of 1 in `normal` output, as a non-negative length.  A
+percentage refers to the normalised diagonal of the filter region.  The default is `1`.  Sets
+@EdgeFX.HeightScale.</li>
+<li>`kernelUnitLength`: one or two positive lengths giving the horizontal and vertical spacing of the height samples
+that measure the slope.  The vertical spacing defaults to the horizontal one.  A percentage refers to the width or
+height of the filter region.  `unitX` and `unitY` set one axis each.  Without these, neighbouring device pixels are
+sampled.  Sets @EdgeFX.UnitX and @EdgeFX.UnitY.</li>
+<li>`edgeMode`: `transparent`, `clamp` (the default), `repeat` or `mirror`, for height samples beyond the input's
+subregion.  `clamp` gives a constant height no slope at the boundary, whereas `transparent` reads zero outside the
+input and so detects its boundary as an edge.  The `feConvolveMatrix` keywords `none`, `duplicate` and `wrap` are
+accepted as aliases.  Sets @EdgeFX.EdgeMode.</li>
+</list>
+
+`strength`, `angle` and `heightScale` accept parameter maps through `xvg:param` children, which scale or orient the
+local slope without adding slope at the edges of the map.  The shared `x`, `y`, `width`, `height`, `result` and
+`color-interpolation-filters` attributes apply as they do to standard primitives.  Invalid attribute values log a
+warning and retain their defaults.  Other renderers do not draw the element.
+
+Floating-point outputs are usually visualised with `xvg:feGradientMap`.  The `normal` output is flagged as a normal
+map, so `xvg:feLighting` can read it through `normalMap`, and `feDisplacementMap` reads it as signed surface
+directions without `xvg:normalConvention`.
+
+The first filter below colours the edges of the source graphic.  The second lights cellular domes from a normal map.
+The third settles snow on the slopes of a terrain that face the top of the filter region: at an angle of 270 the
+slope is negative where the height falls towards the top, so the gradient map's domain is inverted.  The fourth turns
+the gradient of a noise field through 90 degrees to trace its contours with `xvg:feFlow`.
+
+<pre>
+&lt;defs xmlns:xvg="http://www.kotuku.dev/xmlns/svg"&gt;
+  &lt;filter id="edges"&gt;
+    &lt;xvg:feEdge in="SourceGraphic" strength="4" result="edges"/&gt;
+    &lt;xvg:feGradientMap in="edges" colormap="cmap:magma"/&gt;
+  &lt;/filter&gt;
+  &lt;filter id="domes"&gt;
+    &lt;xvg:feCellular seed="3" cellSize="18%" mode="f1" outputMode="height" result="height"/&gt;
+    &lt;xvg:feEdge in="height" outputMode="normal" heightScale="25" result="normals"/&gt;
+    &lt;xvg:feLighting in="height" normalMap="normals" specularConstant="0.5" specularExponent="30"&gt;
+      &lt;feDistantLight azimuth="225" elevation="45"/&gt;
+    &lt;/xvg:feLighting&gt;
+  &lt;/filter&gt;
+  &lt;filter id="snow" color-interpolation-filters="sRGB"&gt;
+    &lt;feTurbulence type="fractalNoise" baseFrequency="0.012" numOctaves="5" xvg:outputMode="height"
+      result="height"/&gt;
+    &lt;xvg:feGradientMap in="height" inputMin="0.25" inputMax="0.75" result="rock"&gt;
+      &lt;stop offset="0" stop-color="#3b4a2f"/&gt;
+      &lt;stop offset="1" stop-color="#a89f91"/&gt;
+    &lt;/xvg:feGradientMap&gt;
+    &lt;xvg:feEdge in="height" outputMode="directional" angle="270" kernelUnitLength="2" result="facing"/&gt;
+    &lt;xvg:feGradientMap in="facing" inputMin="0" inputMax="-0.012" result="snow"&gt;
+      &lt;stop offset="0.3" stop-color="white" stop-opacity="0"/&gt;
+      &lt;stop offset="0.6" stop-color="white"/&gt;
+    &lt;/xvg:feGradientMap&gt;
+    &lt;feMerge result="albedo"&gt;&lt;feMergeNode in="rock"/&gt;&lt;feMergeNode in="snow"/&gt;&lt;/feMerge&gt;
+    &lt;xvg:feLighting in="height" in2="albedo" surfaceScale="60" specularConstant="0.15" ambient="#606060"&gt;
+      &lt;feDistantLight azimuth="225" elevation="40"/&gt;
+    &lt;/xvg:feLighting&gt;
+  &lt;/filter&gt;
+  &lt;filter id="contours"&gt;
+    &lt;feTurbulence type="fractalNoise" baseFrequency="0.01" numOctaves="2" xvg:outputMode="height"
+      result="height"/&gt;
+    &lt;xvg:feEdge in="height" outputMode="gradient" strength="100" result="gradient"/&gt;
+    &lt;xvg:feMath in="gradient" operator="vecX" result="gx"/&gt;
+    &lt;xvg:feMath in="gradient" operator="vecY" result="gy"/&gt;
+    &lt;xvg:feMath in="gy" operator="negate" result="ngy"/&gt;
+    &lt;xvg:feMath in="ngy" in2="gx" operator="pack" xvg:outputMode="vector" result="tangent"/&gt;
+    &lt;xvg:feFlow fieldMode="inputVector" field="tangent" fieldStrength="1" cellWidth="4%" cellHeight="4%"
+      steps="40" strandWidth="1.2%" combineMode="over" content="colour" outputMode="image"/&gt;
   &lt;/filter&gt;
 &lt;/defs&gt;
 </pre>

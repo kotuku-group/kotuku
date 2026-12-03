@@ -1787,6 +1787,46 @@ end
    assert((at(40, 26) is 0) and (at(20, 18) is 0), 'The rotated bar must not remain at its undisplaced position')
 end
 
+@Test function DisplacementNormalMapRotatesOnceWithTheClient()
+   -- A dome normal map from xvg:feNormalMap is already in scene axes; rotating the client by 90 degrees must rotate
+   -- the refracted output by 90 degrees rather than double-rotating the displacement vectors.
+   local function render(Transform:str, Copy:bool):obj
+      local effects = '<xvg:feNormalMap in="SourceAlpha" surfaceScale="12" features="none" result="down"/>'
+      local map, extra = 'down', ''
+      if Copy then
+         effects ..= '<feOffset in="down" result="copy"/>'
+         map = 'copy'
+         extra = 'xvg:normalConvention="y-down"'
+      end
+      effects ..= '<feFlood x="20" y="24" width="24" height="16" flood-color="red" result="bar"/>' ..
+         f'<feDisplacementMap in="bar" in2="{map}" scale="12" xChannelSelector="R" yChannelSelector="G" ' ..
+         f'image-rendering="optimizeSpeed" {extra}/>'
+      local group = Transform ? f'<g transform="{Transform}" filter="url(#f)">' : '<g filter="url(#f)">'
+      local content = f'<defs><radialGradient id="dome"><stop offset="0%" stop-color="white" stop-opacity="1"/>' ..
+         '<stop offset="100%" stop-color="white" stop-opacity="0"/></radialGradient></defs>' ..
+         f'{group}<circle cx="32" cy="32" r="24" fill="url(#dome)"/></g>'
+      local svg <close> = document(effects, content, 64, KOTUKU_NS)
+      return draw(svg, 64)
+   end
+
+   local plain <close> = render(nil, false)
+   for _, copy in ipairs({ false, true }) do
+      local turned <close> = render('rotate(90 32 32)', copy)
+      local mismatches, active = 0, 0
+      for y in {12 to 52} do
+         for x in {12 to 52} do
+            local a = mGfx.ReadRGBPixel(turned, x, y).alpha
+            local b = mGfx.ReadRGBPixel(plain, y, 63 - x).alpha
+            if a > 0 then active++ end
+            if a != b then mismatches++ end
+         end
+      end
+      assert(active > 100, f'Rotated normal-map displacement (copy={copy}) must render the displaced bar')
+      assert(mismatches <= 8,
+         f'Rotated normal-map displacement (copy={copy}) must match the rotated render ({mismatches} mismatches)')
+   end
+end
+
 @Test function DisplacementAxisOverridesAndNeutrals()
    local effects = [[<feFlood x="20" y="20" width="4" height="4" flood-color="red" result="image"/>
       <feFlood flood-color="red" result="map"/>
@@ -3448,6 +3488,15 @@ end
    local lengths <close> = document('<xvg:feCellular cellSize="+8px,25%" origin="-2px 3em"/>', nil, 64, KOTUKU_NS)
    assert(effectXML(lengths) is '<xvg:feCellular cellSize="8 25%" origin="-2 48"/>',
       f'Valid SVG units must be resolved: {effectXML(lengths)}')
+
+   -- The element is in the Kotuku namespace, so the unprefixed outputMode is accepted as it is on xvg:feMath.
+
+   local unprefixed <close> = document('<xvg:feCellular outputMode="height"/>', nil, 64, KOTUKU_NS)
+   assert(effectXML(unprefixed) is '<xvg:feCellular xvg:outputMode="height"/>',
+      f'The unprefixed output mode must select HEIGHT: {effectXML(unprefixed)}')
+   local unprefixed_bad <close> = document('<xvg:feCellular outputMode="vector"/>', nil, 64, KOTUKU_NS)
+   assert(effectXML(unprefixed_bad) is '<xvg:feCellular/>',
+      f'An invalid unprefixed output mode must keep IMAGE: {effectXML(unprefixed_bad)}')
 end
 
 @Test global function CellularRequiresKotukuNamespace()
@@ -3773,8 +3822,12 @@ end
       assert(xml is '<xvg:feFractalNoise/>', f'{attr} must leave every default in place: {xml}')
    end
 
+   -- The element is in the Kotuku namespace, so the unprefixed outputMode is accepted as it is on xvg:feMath.
+
    local unprefixed <close> = document('<xvg:feFractalNoise outputMode="height"/>', nil, 64, KOTUKU_NS)
-   assert(turbulenceFX(unprefixed).outputMode is FOM_IMAGE, 'The output mode must keep its Kotuku prefix')
+   assert(turbulenceFX(unprefixed).outputMode is FOM_HEIGHT, 'The unprefixed output mode must select HEIGHT')
+   local unprefixed_bad <close> = document('<xvg:feFractalNoise outputMode="vector"/>', nil, 64, KOTUKU_NS)
+   assert(turbulenceFX(unprefixed_bad).outputMode is FOM_IMAGE, 'An invalid unprefixed output mode must keep IMAGE')
 end
 
 @Test global function FractalNoiseRequiresKotukuNamespace()
@@ -3980,8 +4033,12 @@ end
       assert(effectXML(malformed) is '<xvg:fePaving/>', f'{attr} must leave every default in place')
    end
 
+   -- The element is in the Kotuku namespace, so the unprefixed outputMode is accepted as it is on xvg:feMath.
+
    local unprefixed <close> = document('<xvg:fePaving outputMode="height"/>', nil, 64, KOTUKU_NS)
-   assert(pavingFX(unprefixed).outputMode is FOM_IMAGE, 'The output mode must keep its Kotuku prefix')
+   assert(pavingFX(unprefixed).outputMode is FOM_HEIGHT, 'The unprefixed output mode must select HEIGHT')
+   local unprefixed_bad <close> = document('<xvg:fePaving outputMode="vector"/>', nil, 64, KOTUKU_NS)
+   assert(pavingFX(unprefixed_bad).outputMode is FOM_IMAGE, 'An invalid unprefixed output mode must keep IMAGE')
 
    local lengths <close> = document('<xvg:fePaving elementSize="+8px,25%" origin="-2px 3em" jointWidth="+2px" ' ..
       'bevelWidth="0.5em" cornerRadius="2.5px" edgeSoftness="0.125em"/>', nil, 64, KOTUKU_NS)
@@ -5609,4 +5666,172 @@ end
    local plain <close> = obj.new('svg', { statement='<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64">' ..
       '<filter id="f"><feRefraction heightMap="SourceAlpha"/></filter></svg>' })
    assert(refractionFX(plain) is nil, 'feRefraction without the Kotuku namespace must be ignored')
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- xvg:feEdge, declared global because of the 200-local limit.  RAMP_HEIGHT rises by 1/64 per pixel across the 64
+-- pixel filter region, so a strength or heightScale of 64 gives a slope of exactly 1.  Float outputs cannot end a
+-- filter, so they are viewed through xvg:feGradientMap.
+
+global function edgeDocument(Effects:str):obj
+   return document(Effects, nil, 64, KOTUKU_NS, 'filterUnits="userSpaceOnUse"')
+end
+
+global function edgeFX(SVG:obj!):obj
+   local _, filter = check SVG.scene.mtFindDef('f')
+   local ids = filter.children('EdgeFX')
+   if (not ids) or (#ids is 0) then return nil end
+   return obj.find(ids[0])
+end
+
+global function edgePixel(SVG:obj!, X:num, Y:num):str
+   local bmp <close> = draw(SVG, 64)
+   local p = mGfx.ReadRGBPixel(bmp, X, Y)
+   return f'{p.red},{p.green},{p.blue},{p.alpha}'
+end
+
+global function edgeRoundTrip(Effects:str, Label:str):str
+   local svg <close> = edgeDocument(Effects)
+   local original <close> = draw(svg, 64)
+   local xml = effectXML(svg)
+   local loaded <close> = edgeDocument(xml)
+   local diff = imageDifference(original, draw(loaded, 64))
+   assert(diff is 0, f'{Label}: EffectXML must re-parse to an identical render (max difference {diff}): {xml}')
+   assert(effectXML(loaded) is xml, f'{Label}: the reloaded filter must export the same XML: {effectXML(loaded)}')
+
+   local saved <close> = obj.new('svg', { statement=saveFilterDocument(svg) })
+   diff = imageDifference(original, draw(saved, 64))
+   assert(diff is 0, f'{Label}: the saved document must render identically (max difference {diff})')
+   return xml
+end
+
+@Test global function EdgeParsesAttributesAndAliases()
+   local svg <close> = edgeDocument(RAMP_HEIGHT .. '<xvg:feEdge in="ramp" channel="G" method="scharr" ' ..
+      'outputMode="directional" strength="2.5" angle="270" heightScale="5%" kernelUnitLength="2 3" ' ..
+      'edgeMode="wrap" x="2" y="3" width="40" height="50"/><xvg:feGradientMap/>')
+   local fx = edgeFX(svg)
+   assert(fx, 'xvg:feEdge must create an EdgeFX')
+   assert((fx.sourceType is VSF_REFERENCE) and fx.input, 'in must bind the earlier result')
+   assert(fx.channel is MCH_GREEN, 'channel="G"')
+   assert(fx.method is FDM_SCHARR, 'method="scharr"')
+   assert(fx.outputMode is EOM_DIRECTIONAL, 'outputMode="directional"')
+   assert((fx.strength is 2.5) and (fx.angle is 270), f'Numbers: {fx.strength}, {fx.angle}')
+   assert(fx.heightScale is 0.05, f'heightScale percentage: {fx.heightScale}')
+   assert((fx.unitX is 2) and (fx.unitY is 3), 'kernelUnitLength with two values')
+   assert(fx.edgeMode is FEM_REPEAT, 'wrap is an alias of repeat')
+
+   for _, case in array<table> {
+      { attrib='method="sobel"', field='method', value=FDM_SOBEL },
+      { attrib='method="Central"', field='method', value=FDM_CENTRAL },
+      { attrib='xvg:outputMode="gradient"', field='outputMode', value=EOM_GRADIENT },
+      { attrib='outputMode="NORMAL"', field='outputMode', value=EOM_NORMAL },
+      { attrib='edgeMode="none"', field='edgeMode', value=FEM_TRANSPARENT },
+      { attrib='edgeMode="duplicate"', field='edgeMode', value=FEM_CLAMP },
+      { attrib='edgeMode="mirror"', field='edgeMode', value=FEM_MIRROR },
+      { attrib='channel="alpha"', field='channel', value=MCH_ALPHA },
+      { attrib='channel="luminance"', field='channel', value=MCH_LUMINANCE }
+   } do
+      local doc <close> = edgeDocument(f'<xvg:feEdge in="SourceGraphic" {case.attrib}/>')
+      assert(edgeFX(doc)[case.field] is case.value, f'{case.attrib} must set {case.field}')
+   end
+
+   local single <close> = edgeDocument('<xvg:feEdge in="SourceGraphic" kernelUnitLength="4" unitY="10%"/>')
+   fx = edgeFX(single)
+   assert((fx.unitX is 4) and (fx.unitY is 0.1), 'A single kernelUnitLength sets both axes before unitY overrides one')
+
+   -- Only canonical names are exported, and one defined axis is written as unitX or unitY.
+   local xml = effectXML(single)
+   assert(xml.find('kernelUnitLength="4 10%"', 0, true), f'Two spacings export as kernelUnitLength: {xml}')
+   local axis <close> = edgeDocument('<xvg:feEdge in="SourceAlpha" unitX="3%" channel="alpha" edgeMode="none"/>')
+   xml = effectXML(axis)
+   assert(xml.find('unitX="3%"', 0, true) and (not xml.find('kernelUnitLength', 0, true)) and
+      xml.find('channel="A"', 0, true) and xml.find('edgeMode="transparent"', 0, true),
+      f'One spacing, the channel and the edge alias must export canonically: {xml}')
+end
+
+-- On a ramp with a slope of 1, the normal is (-1, 0, 1) / sqrt(2), encoded as (38, 128, 218).  Magnitude reaches 1
+-- (white), the directional slope facing left is -1 (black in [-1, 1]) and the X gradient component is 1.
+
+@Test global function EdgeRampRendersAndRoundTrips()
+   local normal = RAMP_HEIGHT .. '<xvg:feEdge in="ramp" outputMode="normal" heightScale="64"/>'
+   local magnitude = RAMP_HEIGHT .. '<xvg:feEdge in="ramp" strength="64"/><xvg:feGradientMap/>'
+   local directional = RAMP_HEIGHT .. '<xvg:feEdge in="ramp" outputMode="directional" angle="180" strength="64"/>' ..
+      '<xvg:feGradientMap inputMin="-1" inputMax="1"/>'
+   local gradient = RAMP_HEIGHT .. '<xvg:feEdge in="ramp" xvg:outputMode="gradient" strength="64" result="g"/>' ..
+      '<xvg:feMath in="g" operator="vecX"/><xvg:feGradientMap/>'
+
+   for _, case in array<table> {
+      { effects=normal, expect='38,128,218,255', label='Normal' },
+      { effects=magnitude, expect='255,255,255,255', label='Magnitude' },
+      { effects=directional, expect='0,0,0,255', label='Directional' },
+      { effects=gradient, expect='255,255,255,255', label='Gradient' }
+   } do
+      local svg <close> = edgeDocument(case.effects)
+      local value = edgePixel(svg, 30, 30)
+      assert(value is case.expect, f'{case.label}: expected {case.expect}, got {value}')
+      edgeRoundTrip(case.effects, case.label)
+   end
+
+   local xml = edgeRoundTrip(RAMP_HEIGHT .. '<xvg:feEdge in="ramp" outputMode="normal" heightScale="10%" ' ..
+      'method="central" kernelUnitLength="2 3" edgeMode="mirror" strength="0.5" x="4" y="4" width="56" ' ..
+      'height="56"/>', 'Attributes')
+   assert(xml.find('in="effect1"', 0, true), f'in must reference the ramp result: {xml}')
+end
+
+-- CLAMP extends the border of a constant alpha, so it has no slope.  TRANSPARENT reads zero outside the region, so
+-- the Sobel slope at the first pixel is (1 - 0) / 2, which a strength of 2 maps to white.
+
+@Test global function EdgeModeDetectsTheRegionBoundary()
+   local function edge(Mode:str):<str, str>
+      local svg <close> = edgeDocument(f'<xvg:feEdge in="SourceAlpha" channel="A" strength="2" edgeMode="{Mode}"/>' ..
+         '<xvg:feGradientMap/>')
+      return edgePixel(svg, 0, 30), edgePixel(svg, 30, 30)
+   end
+
+   local border, inside = edge('clamp')
+   assert((border is '0,0,0,255') and (inside is '0,0,0,255'), f'clamp must have no slope: {border}, {inside}')
+   border, inside = edge('transparent')
+   assert(border is '255,255,255,255', f'transparent must detect the region boundary: {border}')
+   assert(inside is '0,0,0,255', f'transparent must have no slope inside the region: {inside}')
+end
+
+-- A strength mapped to zero on the left half and 64 on the right detects the ramp only on the right.
+
+@Test global function EdgeParameterMapsRoundTrip()
+   local effects = RAMP_HEIGHT ..
+      '<feFlood flood-color="#000000" x="0" y="0" width="32" height="64" result="left"/>' ..
+      '<feFlood flood-color="#ffffff" x="32" y="0" width="32" height="64" result="right"/>' ..
+      '<feMerge result="mask"><feMergeNode in="left"/><feMergeNode in="right"/></feMerge>' ..
+      '<xvg:feEdge in="ramp" strength="0" outputMode="normal">' ..
+      '<xvg:param target="strength" in="mask" min="0" max="1"/>' ..
+      '<xvg:param target="heightScale" in="mask" min="0" max="64"/>' ..
+      '</xvg:feEdge>'
+   local svg <close> = edgeDocument(effects)
+   local _, binding = check edgeFX(svg).acGetKey('strength')
+   assert(binding, 'The strength parameter map must be bound')
+   assert(edgePixel(svg, 16, 30) is '128,128,255,255', 'A zero mapped strength must give a flat normal')
+   assert(edgePixel(svg, 48, 30) is '38,128,218,255', 'The mapped right half must detect the ramp')
+
+   local xml = edgeRoundTrip(effects, 'Parameter maps')
+   assert(xml.find('<xvg:param target="strength"', 0, true) and xml.find('<xvg:param target="heightScale"', 0, true),
+      f'EffectXML must emit both parameter maps: {xml}')
+end
+
+@Test global function EdgeInvalidAttributesKeepDefaults()
+   local svg <close> = edgeDocument('<xvg:feEdge in="SourceGraphic" channel="purple" method="roberts" ' ..
+      'outputMode="hue" edgeMode="sideways" strength="-1" angle="inf" heightScale="-2" kernelUnitLength="0 2" ' ..
+      'unitX="-3" unitY="nan"/>')
+   local xml = effectXML(svg)
+   assert(xml is '<xvg:feEdge in="SourceGraphic"/>', f'Invalid attributes must keep the defaults: {xml}')
+end
+
+@Test global function EdgeRequiresKotukuNamespace()
+   local default_ns <close> = edgeDocument(RAMP_HEIGHT .. '<feEdge xmlns="http://www.kotuku.dev/xmlns/svg" ' ..
+      'in="ramp" outputMode="normal" heightScale="64"/>')
+   assert(edgeFX(default_ns), 'feEdge in the Kotuku default namespace must be recognised')
+   assert(edgePixel(default_ns, 30, 30) is '38,128,218,255', 'The default-namespace edge must draw')
+
+   local plain <close> = obj.new('svg', { statement='<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64">' ..
+      '<filter id="f"><feEdge in="SourceAlpha"/></filter></svg>' })
+   assert(edgeFX(plain) is nil, 'feEdge without the Kotuku namespace must be ignored')
 end

@@ -607,7 +607,7 @@ end
    -- Horizontal reflection maps (nx, ny, nz) to (-nx, 4*nx + ny, nz) in bitmap axes under this shear.
    -- The transform maps pixel centres to pixel centres, so the test measures reflection without resampling error.
    local p = normalScene('matrix(1 0 2 1 -16 0)', true)
-   local worst, checked = 0, 0
+   local worst, worst_length, checked, overflowed = 0, 0, 0, 0
    for y in {4 to 12} do
       for x in {0 to SIZE} do
          local ux = x - (2 * y) + 15
@@ -620,17 +620,22 @@ end
 
          local nx, ny, nz = tonumber(src[0]) - 128, tonumber(src[1]) - 128, tonumber(src[2]) - 128
          nx, ny = -nx, (4 * nx) + ny
-         if math.abs(ny) <= 127 then continue end
+         if math.abs(ny) > 127 then overflowed++ end
          local dx, dy, dz = tonumber(dst[0]) - 128, tonumber(dst[1]) - 128, tonumber(dst[2]) - 128
          local dot = (nx * dx) + (ny * dy) + (nz * dz)
-         local lengths = math.sqrt(((nx ** 2) + (ny ** 2) + (nz ** 2)) * ((dx ** 2) + (dy ** 2) + (dz ** 2)))
+         local src_len = math.sqrt((nx ** 2) + (ny ** 2) + (nz ** 2))
+         local dst_len = math.sqrt((dx ** 2) + (dy ** 2) + (dz ** 2))
+         local lengths = src_len * dst_len
          assert(lengths > 0, 'Reflection must preserve a nonzero normal')
          worst = math.max(worst, 1 - (dot / lengths))
+         worst_length = math.max(worst_length, math.abs(dst_len - 127))
          checked++
       end
    end
-   assert(checked > 0, 'No reflected component exceeded the encoding range')
+   assert(overflowed > 0, 'No reflected component exceeded the encoding range')
+   assert(checked > overflowed, 'No in-range sheared reflected normal was checked')
    assert(worst < 0.001, f'Mirrored normal direction error is {worst}')
+   assert(worst_length <= 1.5, f'Sheared reflected normal must remain unit length (error {worst_length})')
 end
 
 -- NEIGHBOUR reads only pixels that are present in the tile; BILINEAR blends them at fractional positions.

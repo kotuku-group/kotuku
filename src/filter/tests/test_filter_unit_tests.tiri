@@ -27,6 +27,12 @@ end
    assert(passed is total, f'Passed {passed} of {total} filter:refraction unit tests.  Use --log-api for details.')
 end
 
+@Test function EdgeUnitTests()
+   local passed, total = mod.test('filter', 'filter:edge')
+   assert(total > 0, 'No filter:edge unit tests were run; the module must be built with UNIT_TESTS=ON.')
+   assert(passed is total, f'Passed {passed} of {total} filter:edge unit tests.  Use --log-api for details.')
+end
+
 @Test function TileUnitTests()
    local passed, total = mod.test('filter', 'filter:tile')
    assert(total > 0, 'No filter:tile unit tests were run; the module must be built with UNIT_TESTS=ON.')

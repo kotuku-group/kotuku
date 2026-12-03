@@ -121,9 +121,9 @@ static ERR prepare_filter_plan(extVectorFilter *Filter, filter_plan &Plan)
       if (extension) {
          if (extension->Inputs.size() > MAX_FILTER_INPUTS - input_count) return log.warning(ERR::ArrayFull);
          input_count += extension->Inputs.size();
-         const auto maps = active_filter_params(effect);
-         if (maps.size() > MAX_FILTER_INPUTS - input_count) return log.warning(ERR::ArrayFull);
-         input_count += maps.size();
+         const auto map_count = size_t(std::ranges::distance(planned_filter_params(effect)));
+         if (map_count > MAX_FILTER_INPUTS - input_count) return log.warning(ERR::ArrayFull);
+         input_count += map_count;
       }
    }
 
@@ -247,7 +247,7 @@ static ERR prepare_filter_plan(extVectorFilter *Filter, filter_plan &Plan)
       }
 
       if (auto extension = effect->FilterExtension; extension) {
-         for (const auto &binding : active_filter_params(effect)) {
+         for (const auto &binding : planned_filter_params(effect)) {
             const auto id = binding.Desc->ParamID;
             auto contract = filter_param_contract(binding);
             if ((effect->classID() IS CLASSID::FLOWFX) and (((const extFlowFX *)effect)->Mode IS FLM::FOLDS) and
