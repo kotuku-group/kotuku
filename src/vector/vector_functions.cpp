@@ -19,6 +19,7 @@ functions for creating paths and rendering them to bitmaps.
 //#include "font.h"
 #include "colours.cpp"
 #include "font_def.h"
+#include "path_commands.h"
 #include "opentype.h"
 
 #include <charconv>
@@ -42,6 +43,82 @@ static SimpleVector * new_simplevector(void)
 }
 
 namespace vec {
+
+/*********************************************************************************************************************
+
+-FUNCTION-
+InterpolatePath: Interpolates between two compatible canonical paths.
+
+This function blends two paths produced by ~ParsePath(), writing the path at `Progress` to `Output`.  A `Progress` of
+0 yields `From` and 1 yields `To`.  Values outside of this range extrapolate.
+
+The paths must be compatible: they need the same number of commands, and the commands at each index must be of the
+same type.  Coordinates, control points, arc radii and arc angles are interpolated linearly.  The large-arc and sweep
+flags of arcs cannot be blended, so they are taken from `From` while `Progress` is below 0.5, and from `To` otherwise.
+
+`Output` may refer to the same memory as either input.  It is not modified if an error is returned.
+
+-INPUT-
+array(struct(PathCommand)) From: The path at a `Progress` of 0.
+array(struct(PathCommand)) To: The path at a `Progress` of 1.
+double Progress: The interpolation position.
+^array(struct(PathCommand)) Output: Receives the interpolated path.  Must have at least as many entries as `From`.
+
+-ERRORS-
+Okay
+InvalidData: The paths are incompatible, not canonical, or `Output` is too small.
+
+-TAGS-
+thread-safe, mutates-input
+-END-
+
+*********************************************************************************************************************/
+
+ERR InterpolatePath(const std::span<const PathCommand> &From, const std::span<const PathCommand> &To,
+   double Progress, const std::span<PathCommand> &Output)
+{
+   return interpolate_path(From, To, Progress, Output);
+}
+
+/*********************************************************************************************************************
+
+-FUNCTION-
+ParsePath: Parses SVG path data into a canonical list of path commands.
+
+This function parses a string of SVG path data, as used by the `d` attribute of SVG paths, and normalises it to a
+canonical form that is suitable for comparison and interpolation with ~InterpolatePath().
+
+In the canonical form all coordinates are absolute, and only `Move`, `Line`, `Curve`, `QuadCurve`, `Arc` and
+`ClosePath` commands are used.  Horizontal and vertical lines are converted to lines, and the implicit control points of
+smooth curves are made explicit.  The rendered shape of the path is unchanged.
+
+Edge offset commands are not supported.
+
+-INPUT-
+strview Sequence: The SVG path data.
+^&vector(struct(PathCommand)) Commands: Receives the canonical path commands.  Existing content is replaced.
+
+-ERRORS-
+Okay
+NullArgs
+Syntax: The path data is malformed.
+InvalidValue: The path data contains an unsupported command or a non-finite number.
+InvalidData: The path data contains a command that cannot be normalised.
+
+-TAGS-
+thread-safe, mutates-input
+-END-
+
+*********************************************************************************************************************/
+
+ERR ParsePath(const std::string_view &Sequence, kt::vector<PathCommand> *Commands)
+{
+   if (not Commands) return ERR::NullArgs;
+
+   std::vector<PathCommand> parsed;
+   if (auto error = read_path(parsed, Sequence, false); error != ERR::Okay) return error;
+   return normalise_path(parsed, *Commands);
+}
 
 //********************************************************************************************************************
 

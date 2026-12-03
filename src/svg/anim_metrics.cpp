@@ -63,6 +63,62 @@ static std::string animation_number(double Value)
 }
 
 //********************************************************************************************************************
+// Preserve authored commands when sampling path animation layers.  The Sequence getter returns rendered geometry,
+// which converts arcs to cubic curves and can change the topology needed for interpolation and addition.
+
+static std::string animation_path(objVectorPath &Path)
+{
+   std::span<PathCommand> commands;
+   if (Path.getCommands(commands) != ERR::Okay) return {};
+
+   std::string result;
+   for (const auto &cmd : commands) {
+      char type;
+      switch (cmd.Type) {
+         case PE::Move:          type = 'M'; break;
+         case PE::MoveRel:       type = 'm'; break;
+         case PE::Line:          type = 'L'; break;
+         case PE::LineRel:       type = 'l'; break;
+         case PE::HLine:         type = 'H'; break;
+         case PE::HLineRel:      type = 'h'; break;
+         case PE::VLine:         type = 'V'; break;
+         case PE::VLineRel:      type = 'v'; break;
+         case PE::Curve:         type = 'C'; break;
+         case PE::CurveRel:      type = 'c'; break;
+         case PE::Smooth:        type = 'S'; break;
+         case PE::SmoothRel:     type = 's'; break;
+         case PE::QuadCurve:     type = 'Q'; break;
+         case PE::QuadCurveRel:  type = 'q'; break;
+         case PE::QuadSmooth:    type = 'T'; break;
+         case PE::QuadSmoothRel: type = 't'; break;
+         case PE::Arc:          type = 'A'; break;
+         case PE::ArcRel:       type = 'a'; break;
+         case PE::ClosePath: result += 'Z'; continue;
+         default: return {};
+      }
+      result += type;
+      auto number = [&result](double Value) { result += animation_number(Value) + ' '; };
+      if ((type IS 'C') or (type IS 'c') or (type IS 'S') or (type IS 's') or
+          (type IS 'Q') or (type IS 'q') or (type IS 'A') or (type IS 'a')) {
+         number(cmd.X2);
+         number(cmd.Y2);
+      }
+      if ((type IS 'C') or (type IS 'c')) {
+         number(cmd.X3);
+         number(cmd.Y3);
+      }
+      else if ((type IS 'A') or (type IS 'a')) {
+         number(cmd.Angle);
+         number((cmd.Options & PCO::LARGE_ARC) != PCO::NIL ? 1 : 0);
+         number((cmd.Options & PCO::SWEEP) != PCO::NIL ? 1 : 0);
+      }
+      if ((type != 'V') and (type != 'v')) number(cmd.X);
+      if ((type != 'H') and (type != 'h')) number(cmd.Y);
+   }
+   return result;
+}
+
+//********************************************************************************************************************
 // SVG attribute aliases must share one effect stack when they write the same vector field.
 
 static uint32_t animation_field(std::string_view Attribute, objVector &Vector)
@@ -125,6 +181,9 @@ std::string anim_base::read_orig_value(objVector &Vector, const std::string &Fal
    const auto field = animation_field(target_attrib, Vector);
 
    switch (attribute) {
+      case SVF_d:
+         if (Vector.classID() IS CLASSID::VECTORPATH) return animation_path((objVectorPath &)Vector);
+         break;
       case SVF_display:
          if (Vector.Visibility IS VIS::HIDDEN) return "none";
          if (Vector.Visibility IS VIS::INHERIT) return "inherit";
@@ -588,4 +647,175 @@ FRGB anim_base::get_colour_value(objVector &Vector, FIELD Field)
       glLinearRGB.invert(result);
       return result;
    }
+}
+
+//********************************************************************************************************************
+// Adds the coordinates of Offset, multiplied by Scale, to a canonical path of the same topology.  Arc flags are
+// retained from Target.  Returns false and leaves Target unchanged if the paths are incompatible.
+
+static bool add_path(kt::vector<PathCommand> &Target, std::span<const PathCommand> Offset, double Scale)
+{
+   if (Target.size() != Offset.size()) return false;
+   for (size_t i=0; i < Target.size(); i++) {
+      if (Target[i].Type != Offset[i].Type) return false;
+   }
+
+   for (size_t i=0; i < Target.size(); i++) {
+      auto &a = Target[i];
+      const auto &b = Offset[i];
+      if (a.Type IS PE::ClosePath) continue;
+
+      a.X += b.X * Scale;
+      a.Y += b.Y * Scale;
+
+      if ((a.Type IS PE::Curve) or (a.Type IS PE::QuadCurve) or (a.Type IS PE::Arc)) {
+         a.X2 += b.X2 * Scale;
+         a.Y2 += b.Y2 * Scale;
+      }
+
+      if (a.Type IS PE::Curve) {
+         a.X3 += b.X3 * Scale;
+         a.Y3 += b.Y3 * Scale;
+      }
+      else if (a.Type IS PE::Arc) a.Angle += b.Angle * Scale;
+   }
+   return true;
+}
+
+//********************************************************************************************************************
+// Parses the path keyframes on first use.  For a from/by animation the endpoint is stored as 'from' + 'by'.
+
+bool anim_value::prepare_path()
+{
+   path_prepared = true;
+   path_valid = false;
+
+   auto parse = [this](const std::string &Text) {
+      return vec::ParsePath(Text, &path_values.emplace_back()) IS ERR::Okay;
+   };
+
+   if (not values.empty()) {
+      for (const auto &value : values) {
+         if (not parse(value)) return false;
+      }
+   }
+   else {
+      if ((not from.empty()) and (not parse(from))) return false;
+
+      if (not to.empty()) {
+         if (not parse(to)) return false;
+      }
+      else if (not by.empty()) {
+         if (not parse(by)) return false;
+         if ((not from.empty()) and (not add_path(path_values.back(), path_values.front(), 1))) return false;
+      }
+   }
+
+   path_valid = not path_values.empty();
+   return path_valid;
+}
+
+//********************************************************************************************************************
+// Selects the keyframes either side of the current seek position and the progress between them, with keyTimes and
+// keySplines applied.  From and To are the same keyframe when no interpolation is required.
+
+bool anim_value::select_path_frames(const PATH *&From, const PATH *&To, double &Progress)
+{
+   Progress = std::clamp(seek, 0.0, 1.0);
+   size_t index = 0;
+
+   if (not values.empty()) {
+      const size_t count = path_values.size();
+      if (count IS 1) {
+         From = To = &path_values[0];
+         return true;
+      }
+
+      if (calc_mode IS CMODE::DISCRETE) {
+         if (timing.size() IS count) {
+            while ((index + 1 < count) and (Progress >= timing[index+1])) index++;
+         }
+         else index = std::min(size_t(Progress * count), count - 1);
+         From = To = &path_values[index];
+         return true;
+      }
+
+      if ((timing.size() IS count) and (calc_mode != CMODE::PACED)) {
+         while ((index + 2 < count) and (Progress >= timing[index+1])) index++;
+         Progress = interval_seek(Progress, timing[index], timing[index+1]);
+      }
+      else { // Uniform intervals.  Paths have no distance metric, so paced timing is treated as linear.
+         index = std::min(size_t(Progress * (count - 1)), count - 2);
+         Progress = std::clamp(Progress * (count - 1) - index, 0.0, 1.0);
+      }
+
+      From = &path_values[index];
+      To   = &path_values[index+1];
+   }
+   else if (from.empty()) { // to-only and by-only animations start from the underlying path
+      From = &path_original;
+      To   = &path_values.front();
+      if (to.empty()) {
+         path_endpoint = path_original;
+         if (not add_path(path_endpoint, *To, 1)) return false;
+         To = &path_endpoint;
+      }
+   }
+   else if (path_values.size() >= 2) {
+      From = &path_values.front();
+      To   = &path_values.back();
+   }
+   else return false;
+
+   if ((calc_mode IS CMODE::SPLINE) and (index < spline_paths.size())) {
+      Progress = spline_seek(spline_paths[index], Progress);
+   }
+   return true;
+}
+
+//********************************************************************************************************************
+// Animates the 'd' attribute by writing canonical commands directly to the path.  Paths of differing topology cannot
+// be interpolated and switch at the halfway point of their interval instead.
+
+void anim_value::apply_path(objVectorPath &Path)
+{
+   if (not path_prepared) prepare_path();
+   if (not path_valid) return;
+
+   if (non_interpolating) { // <set>
+      Path.setCommands(path_values.back());
+      return;
+   }
+
+   const bool to_animation = values.empty() and from.empty(); // to-only or by-only
+   if (to_animation or (additive IS ADD::SUM)) {
+      path_original.clear();
+      if ((not target_attrib_orig.empty()) and (vec::ParsePath(target_attrib_orig, &path_original) != ERR::Okay)) {
+         return;
+      }
+   }
+
+   const PATH *from_path, *to_path;
+   double progress;
+   if (not select_path_frames(from_path, to_path, progress)) return;
+
+   if (from_path IS to_path) path_scratch = *from_path;
+   else if (calc_mode IS CMODE::DISCRETE) path_scratch = (progress < 0.5) ? *from_path : *to_path;
+   else {
+      path_scratch.resize(from_path->size());
+      if (vec::InterpolatePath(*from_path, *to_path, progress, path_scratch) != ERR::Okay) {
+         path_scratch = (progress < 0.5) ? *from_path : *to_path;
+      }
+   }
+
+   // Repeat accumulation does not apply to to-only animations; additive sums are implicit for by-only animations.
+
+   if (accumulate and (repeat_index > 0) and not (to_animation and (not to.empty()))) {
+      add_path(path_scratch, path_values.back(), repeat_index);
+   }
+
+   if ((additive IS ADD::SUM) and (not to_animation)) add_path(path_scratch, path_original, 1);
+
+   if (path_scratch.empty()) Path.setSequence("");
+   else Path.setCommands(path_scratch);
 }

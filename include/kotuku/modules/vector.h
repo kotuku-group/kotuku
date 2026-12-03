@@ -4651,6 +4651,8 @@ struct VectorBase {
    ERR (*_SetFontHinting)(const std::string_view &Family, int Hint);
    ERR (*_GetFontFeatures)(APTR Handle, std::string *Result);
    APTR (*_GetFilter)(VSM Method, double SX, double SY, double Kernel);
+   ERR (*_ParsePath)(const std::string_view &Sequence, kt::vector<PathCommand> *Commands);
+   ERR (*_InterpolatePath)(const std::span<const struct PathCommand> &From, const std::span<const struct PathCommand> &To, double Progress, const std::span<struct PathCommand> &Output);
 #endif // KOTUKU_STATIC
 };
 
@@ -4694,6 +4696,8 @@ inline ERR TracePath(APTR Path, FUNCTION *Callback, double Scale) { return Vecto
 inline ERR SetFontHinting(const std::string_view &Family, int Hint) { return VectorBase->_SetFontHinting(Family,Hint); }
 inline ERR GetFontFeatures(APTR Handle, std::string *Result) { return VectorBase->_GetFontFeatures(Handle,Result); }
 inline APTR GetFilter(VSM Method, double SX, double SY, double Kernel) { return VectorBase->_GetFilter(Method,SX,SY,Kernel); }
+inline ERR ParsePath(const std::string_view &Sequence, kt::vector<PathCommand> *Commands) { return VectorBase->_ParsePath(Sequence,Commands); }
+inline ERR InterpolatePath(const std::span<const struct PathCommand> &From, const std::span<const struct PathCommand> &To, double Progress, const std::span<struct PathCommand> &Output) { return VectorBase->_InterpolatePath(From,To,Progress,Output); }
 } // namespace
 #else
 namespace vec {
@@ -4734,6 +4738,8 @@ extern ERR TracePath(APTR Path, FUNCTION *Callback, double Scale);
 extern ERR SetFontHinting(const std::string_view &Family, int Hint);
 extern ERR GetFontFeatures(APTR Handle, std::string *Result);
 extern APTR GetFilter(VSM Method, double SX, double SY, double Kernel);
+extern ERR ParsePath(const std::string_view &Sequence, kt::vector<PathCommand> *Commands);
+extern ERR InterpolatePath(const std::span<const struct PathCommand> &From, const std::span<const struct PathCommand> &To, double Progress, const std::span<struct PathCommand> &Output);
 } // namespace
 #endif // KOTUKU_STATIC
 

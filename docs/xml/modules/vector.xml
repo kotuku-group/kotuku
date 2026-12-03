@@ -407,6 +407,29 @@ Z: Close Path
   </function>
 
   <function>
+    <name>InterpolatePath</name>
+    <comment>Interpolates between two compatible canonical paths.</comment>
+    <prototype>ERR vec::InterpolatePath(const std::span&lt;const struct PathCommand&gt; &amp;From, const std::span&lt;const struct PathCommand&gt; &amp;To, DOUBLE Progress, const std::span&lt;struct PathCommand&gt; &amp;Output)</prototype>
+    <tiriPrototype>err = InterpolatePath(From:array, To:array, Progress:num, Output:array)</tiriPrototype>
+    <tags>thread-safe, mutates-input</tags>
+    <input>
+      <param type="std::span&lt;const struct PathCommand&gt;" name="From">The path at a <code>Progress</code> of 0.</param>
+      <param type="std::span&lt;const struct PathCommand&gt;" name="To">The path at a <code>Progress</code> of 1.</param>
+      <param type="DOUBLE" name="Progress">The interpolation position.</param>
+      <param type="std::span&lt;struct PathCommand&gt;" name="Output">Receives the interpolated path.  Must have at least as many entries as <code>From</code>.</param>
+    </input>
+    <description>
+<p>This function blends two paths produced by <function>ParsePath</function>, writing the path at <code>Progress</code> to <code>Output</code>.  A <code>Progress</code> of 0 yields <code>From</code> and 1 yields <code>To</code>.  Values outside of this range extrapolate.</p>
+<p>The paths must be compatible: they need the same number of commands, and the commands at each index must be of the same type.  Coordinates, control points, arc radii and arc angles are interpolated linearly.  The large-arc and sweep flags of arcs cannot be blended, so they are taken from <code>From</code> while <code>Progress</code> is below 0.5, and from <code>To</code> otherwise.</p>
+<p><code>Output</code> may refer to the same memory as either input.  It is not modified if an error is returned.</p>
+    </description>
+    <result type="ERR">
+      <error code="Okay">Operation successful.</error>
+      <error code="InvalidData">The paths are incompatible, not canonical, or <code>Output</code> is too small.</error>
+    </result>
+  </function>
+
+  <function>
     <name>LineTo</name>
     <comment>Appends a line segment to a generated path.</comment>
     <prototype>void vec::LineTo(APTR Path, DOUBLE X, DOUBLE Y)</prototype>
@@ -500,6 +523,30 @@ Z: Close Path
       <error code="Okay">Operation successful.</error>
       <error code="Syntax">A known key has a malformed value.</error>
       <error code="NullArgs">Function call missing argument value(s)</error>
+    </result>
+  </function>
+
+  <function>
+    <name>ParsePath</name>
+    <comment>Parses SVG path data into a canonical list of path commands.</comment>
+    <prototype>ERR vec::ParsePath(STRVIEW Sequence, kt::vector&lt;PathCommand&gt; * Commands)</prototype>
+    <tiriPrototype>err, Commands:array = ParsePath(Sequence:str)</tiriPrototype>
+    <tags>thread-safe, mutates-input</tags>
+    <input>
+      <param type="STRVIEW" name="Sequence">The SVG path data.</param>
+      <param type="kt::vector&lt;PathCommand&gt; *" name="Commands">Receives the canonical path commands.  Existing content is replaced.</param>
+    </input>
+    <description>
+<p>This function parses a string of SVG path data, as used by the <code>d</code> attribute of SVG paths, and normalises it to a canonical form that is suitable for comparison and interpolation with <function>InterpolatePath</function>.</p>
+<p>In the canonical form all coordinates are absolute, and only <code>Move</code>, <code>Line</code>, <code>Curve</code>, <code>QuadCurve</code>, <code>Arc</code> and <code>ClosePath</code> commands are used.  Horizontal and vertical lines are converted to lines, and the implicit control points of smooth curves are made explicit.  The rendered shape of the path is unchanged.</p>
+<p>Edge offset commands are not supported.</p>
+    </description>
+    <result type="ERR">
+      <error code="Okay">Operation successful.</error>
+      <error code="InvalidData">The path data contains a command that cannot be normalised.</error>
+      <error code="Syntax">The path data is malformed.</error>
+      <error code="NullArgs">Function call missing argument value(s)</error>
+      <error code="InvalidValue">The path data contains an unsupported command or a non-finite number.</error>
     </result>
   </function>
 

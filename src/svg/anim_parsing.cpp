@@ -197,7 +197,9 @@ static ERR set_anim_property(anim_base &Anim, XTag &Tag, uint32_t Hash, const st
          while (v < std::ssize(Value)) {
             while ((v < std::ssize(Value)) and (Value[v] <= 0x20)) v++;
             for (s=v; (s < std::ssize(Value)) and (Value[s] != ';'); s++);
-            Anim.values.push_back(std::string(Value.substr(v, s-v)));
+            int end = s;
+            while ((end > v) and (Value[end-1] <= 0x20)) end--;
+            if (end > v) Anim.values.push_back(std::string(Value.substr(v, end-v)));
             v = s;
             if ((v < std::ssize(Value)) and (Value[v] IS ';')) v++;
          }

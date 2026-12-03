@@ -21,11 +21,13 @@ FDEF argsGetFontFeatures[] = { { "Error", FD_INT|FD_ERROR }, { "Handle", FD_PTR 
 FDEF argsGetFontHandle[] = { { "Error", FD_INT|FD_ERROR }, { "Family", FDF_CPPSTRING }, { "Style", FDF_CPPSTRING }, { "Weight", FD_INT }, { "Size", FD_INT }, { "Handle", FD_RESULT|FD_PTR }, { 0, 0 } };
 FDEF argsGetFontMetrics[] = { { "Error", FD_INT|FD_ERROR }, { "Handle", FD_PTR }, { "FontMetrics:Info", FD_PTR|FD_STRUCT }, { 0, 0 } };
 FDEF argsGetVertex[] = { { "Result", FD_INT }, { "Path", FD_PTR }, { "X", FD_RESULT|FD_DOUBLE }, { "Y", FD_RESULT|FD_DOUBLE }, { 0, 0 } };
+FDEF argsInterpolatePath[] = { { "Error", FD_INT|FD_ERROR }, { "PathCommand:From", FDF_SPAN|FD_STRUCT }, { "PathCommand:To", FDF_SPAN|FD_STRUCT }, { "Progress", FD_DOUBLE }, { "PathCommand:Output", FDF_SPAN|FD_MUTABLE|FD_STRUCT }, { 0, 0 } };
 FDEF argsLineTo[] = { { "Void", FD_VOID }, { "Path", FD_PTR }, { "X", FD_DOUBLE }, { "Y", FD_DOUBLE }, { 0, 0 } };
 FDEF argsMoveTo[] = { { "Void", FD_VOID }, { "Path", FD_PTR }, { "X", FD_DOUBLE }, { "Y", FD_DOUBLE }, { 0, 0 } };
 FDEF argsMultiply[] = { { "Error", FD_INT|FD_ERROR }, { "VectorMatrix:Matrix", FD_PTR|FD_STRUCT }, { "ScaleX", FD_DOUBLE }, { "ShearY", FD_DOUBLE }, { "ShearX", FD_DOUBLE }, { "ScaleY", FD_DOUBLE }, { "TranslateX", FD_DOUBLE }, { "TranslateY", FD_DOUBLE }, { 0, 0 } };
 FDEF argsMultiplyMatrix[] = { { "Error", FD_INT|FD_ERROR }, { "VectorMatrix:Target", FD_PTR|FD_STRUCT }, { "VectorMatrix:Source", FD_PTR|FD_STRUCT }, { 0, 0 } };
 FDEF argsNormaliseTextStyle[] = { { "Error", FD_INT|FD_ERROR }, { "String", FDF_CPPSTRING }, { "Result", FD_RESULT|FD_MUTABLE|FDF_CPPSTRING }, { 0, 0 } };
+FDEF argsParsePath[] = { { "Error", FD_INT|FD_ERROR }, { "Sequence", FDF_CPPSTRING }, { "PathCommand:Commands", FD_RESULT|FDF_VECTOR|FD_MUTABLE|FD_STRUCT }, { 0, 0 } };
 FDEF argsParseTransform[] = { { "Error", FD_INT|FD_ERROR }, { "VectorMatrix:Matrix", FD_PTR|FD_STRUCT }, { "Transform", FDF_CPPSTRING }, { 0, 0 } };
 FDEF argsReadPainter[] = { { "Error", FD_INT|FD_ERROR }, { "Scene", FD_OBJECTPTR }, { "IRI", FDF_CPPSTRING }, { "VectorPainter:Painter", FD_PTR|FD_STRUCT }, { "Result", FD_RESULT|FDF_CPPSTRING }, { 0, 0 } };
 FDEF argsReadTextStyle[] = { { "Error", FD_INT|FD_ERROR }, { "String", FDF_CPPSTRING }, { "KeyValue:Result", FD_RESULT|FD_PTR|FD_STRUCT }, { 0, 0 } };
@@ -80,6 +82,8 @@ const struct Function glFunctions[] = {
    { (APTR)vec::SetFontHinting, "SetFontHinting", argsSetFontHinting },
    { (APTR)vec::GetFontFeatures, "GetFontFeatures", argsGetFontFeatures },
    { (APTR)vec::GetFilter, "GetFilter", argsGetFilter },
+   { (APTR)vec::ParsePath, "ParsePath", argsParsePath },
+   { (APTR)vec::InterpolatePath, "InterpolatePath", argsInterpolatePath },
    { nullptr, nullptr, nullptr }
 };
 
