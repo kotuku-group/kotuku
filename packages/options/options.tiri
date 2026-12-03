@@ -2447,6 +2447,29 @@ create_parser = function(Config:table):table
       print(parser.getHelp(Format, Topic))
    end
 
+   local function process_input(Input:any, Options:table, PropagateErrors:bool):<table, table>
+      parser._help_result = nil
+      parser._try_process_active = true
+
+      local result:table
+      try
+         result = parse_input(parser, Input, Options)
+      except ex when ERR_Terminate -- Non-fatal exit requested
+         result = parser._help_result
+         parser._help_result = nil
+         parser._try_process_active = nil
+         return result, nil
+      except ex
+         parser._help_result = nil
+         parser._try_process_active = nil
+         if PropagateErrors then raise end
+         return nil, ex
+      end
+
+      parser._try_process_active = nil
+      return result, nil
+   end
+
    @Doc(text=[[
    Parse command-line option input without raising parser errors
 
@@ -2473,25 +2496,7 @@ create_parser = function(Config:table):table
    table: Standard exception table when parsing fails.
    ]])
    parser.tryProcess = function(Input:any, Options:table):<table, table>
-      parser._help_result = nil
-      parser._try_process_active = true
-
-      local result:table
-      try
-         result = parse_input(parser, Input, Options)
-      except ex when ERR_Terminate -- Non-fatal exit requested
-         result = parser._help_result
-         parser._help_result = nil
-         parser._try_process_active = nil
-         return result, nil
-      except ex
-         parser._help_result = nil
-         parser._try_process_active = nil
-         return nil, ex
-      end
-
-      parser._try_process_active = nil
-      return result, nil
+      return process_input(Input, Options, false)
    end
 
    @Doc(text=[[
@@ -2521,13 +2526,7 @@ create_parser = function(Config:table):table
    table: Parsed argument table, command result table, or `nil` when help is handled.
    ]])
    parser.process = function(Input:any, Options:table):table
-      local result, err = parser.tryProcess(Input, Options)
-
-      if err then
-         if err.code is ERR_Okay then return nil end
-         print(err.message)
-         raise err.code, err.message
-      end
+      local result = process_input(Input, Options, true)
 
       if result and result._helpMarker is help_result_marker then
          if parser.onHelp then

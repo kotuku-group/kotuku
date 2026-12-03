@@ -1667,7 +1667,9 @@ int lj_meta_close(lua_State *L, TValue *o, TValue *err)
       L->try_stack.depth = 0;
       L->checkall_stack->depth = 0;
       L->try_handler_pc = nullptr;
+      SavedException saved_error(L);
       errcode = lj_vm_pcall(L, argbase, 1, -1);
+      saved_error.finish(L, errcode IS 0);
       lj_assertL(lj_context_depth(L) IS context_depth,
          "__close returned with unbalanced contextual activations");
       std::copy_n(saved_try_frames.begin(), saved_try_depth, L->try_stack.frames);
@@ -1726,7 +1728,9 @@ int lj_meta_defer(lua_State *L, TValue *OwnerBase, const DeferRegistration &Regi
       L->try_stack.depth = 0;
       L->checkall_stack->depth = 0;
       L->try_handler_pc = nullptr;
+      SavedException saved_error(L);
       errcode = lj_vm_pcall(L, argbase, 1, -1);
+      saved_error.finish(L, errcode IS 0);
       lj_assertL(lj_context_depth(L) IS context_depth,
          "defer returned with unbalanced contextual activations");
       std::copy_n(saved_try_frames.begin(), saved_try_depth, L->try_stack.frames);

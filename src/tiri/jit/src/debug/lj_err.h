@@ -35,7 +35,7 @@ LJ_DATA const char *lj_err_allmsg;
 LJ_FUNC GCstr *lj_err_str(lua_State *L, ErrMsg em);
 LJ_FUNCA_NORET void  lj_err_throw(lua_State *L, int errcode);
 LJ_FUNC_NORET void lj_err_mem(lua_State *L);
-LJ_FUNC_NORET void lj_err_run(lua_State *L);
+LJ_FUNC_NORET void lj_err_run(lua_State *L, bool ForceTraceback = false);
 LJ_FUNCA_NORET void lj_err_trace(lua_State *L, int errcode);
 LJ_FUNC_NORET void lj_err_msg(lua_State *L, ErrMsg em);
 LJ_FUNC_NORET void lj_err_msgv(lua_State *L, ErrMsg em, ...);
@@ -47,7 +47,7 @@ LJ_FUNC_NORET void lj_err_optype_call(lua_State *L, TValue *o);
 // Raw messages cannot derive a code from the catalogue.  The ERR parameter is mandatory: an omitted code would
 // otherwise leave L->CaughtError holding whatever an earlier, unrelated error had set.
 
-LJ_FUNC_NORET void lj_err_callermsg(lua_State *L, ERR ErrorCode, const char *Message);
+LJ_FUNC_NORET void lj_err_callermsg(lua_State *L, ERR ErrorCode, const char *Message, GCstr *Traceback = nullptr);
 LJ_FUNC_NORET void lj_err_formatcaller(lua_State *L, ErrMsg Message, ...);
 
 // Fixed catalogue messages must not pass through the formatter because pushing a message can overwrite active VM
@@ -69,6 +69,21 @@ LJ_FUNC_NORET void lj_err_assigntype(lua_State *L, int slot, const char *expecte
 extern "C" bool lj_is_exception_table(lua_State *L, cTValue *Value);
 extern "C" void lj_err_prepare_rethrow(lua_State *L, GCtab *Exception);
 extern "C" LJ_NORET void lj_rethrow(lua_State *L, TValue *Exception);
+
+struct SavedException {
+   SavedException *Previous;
+   CapturedStackTrace *Trace;
+   GCtab *Exception;
+   GCstr *Message;
+   GCstr *Traceback;
+   GCstr *Source;
+   int Line;
+   ERR Code;
+   bool Valid;
+
+   explicit SavedException(lua_State *L);
+   void finish(lua_State *L, bool Restore);
+};
 
 extern "C" void lj_err_prepare_foreign_exception(lua_State *L, const char *Message);
 extern "C" void lj_err_clear_pending(lua_State *L);

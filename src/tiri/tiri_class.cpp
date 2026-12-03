@@ -328,6 +328,13 @@ void process_error(extTiri *Self, CSTRING Procedure)
 
    kt::Log log;
    auto str = lua_tostringview(Self->Lua, -1);
+   std::string formatted;
+   if (auto traceback = Self->Lua->pending_exception_traceback) {
+      formatted.assign(str);
+      formatted += '\n';
+      formatted.append(strdata(traceback), traceback->len);
+      str = formatted;
+   }
    Self->setErrorMessage(str);
 
    auto error_msg = str.empty() ? "" : str.data();

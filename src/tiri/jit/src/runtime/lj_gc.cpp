@@ -699,6 +699,20 @@ static MSize gc_traverse_frames(global_State *g, lua_State* th)
 }
 
 //********************************************************************************************************************
+// Mark strings referenced by the captured frames until an exception table takes ownership.
+
+static void gc_mark_trace(global_State *G, const CapturedStackTrace *Trace)
+{
+   if (not Trace) return;
+
+   for (uint16_t i = 0; i < Trace->frame_count; i++) {
+      const auto &frame = Trace->frames[i];
+      if (frame.source) gc_markobj(G, frame.source);
+      if (frame.funcname) gc_markobj(G, frame.funcname);
+   }
+}
+
+//********************************************************************************************************************
 // Traverse a thread object.
 
 static void gc_traverse_thread(global_State *g, lua_State* th)
@@ -717,18 +731,18 @@ static void gc_traverse_thread(global_State *g, lua_State* th)
       lj_assertG(table, "context stack contains a non-table root");
       gc_markobj(g, table);
    }
-   if (th->pending_trace) {
-      CapturedStackTrace *trace = th->pending_trace;
-      for (uint16_t i = 0; i < trace->frame_count; i++) {
-         CapturedFrame *cf = &trace->frames[i];
-         if (cf->source) gc_markobj(g, cf->source);
-         if (cf->funcname) gc_markobj(g, cf->funcname);
-      }
-   }
+   gc_mark_trace(g, th->pending_trace);
    if (th->pending_exception) gc_markobj(g, th->pending_exception);
-   for (GCtab *exception : th->exception_unwind_roots) gc_markobj(g, exception);
    if (th->pending_exception_message) gc_markobj(g, th->pending_exception_message);
+   if (th->pending_exception_traceback) gc_markobj(g, th->pending_exception_traceback);
    if (th->pending_exception_source) gc_markobj(g, th->pending_exception_source);
+   for (auto saved = th->saved_exception; saved; saved = saved->Previous) {
+      gc_mark_trace(g, saved->Trace);
+      if (saved->Exception) gc_markobj(g, saved->Exception);
+      if (saved->Message) gc_markobj(g, saved->Message);
+      if (saved->Traceback) gc_markobj(g, saved->Traceback);
+      if (saved->Source) gc_markobj(g, saved->Source);
+   }
    for (const auto &saved_frame : th->saved_multres) {
       for (uint64_t bits : saved_frame.values) {
          TValue value;
@@ -990,20 +1004,12 @@ static void gc_call_finaliser(global_State *G, lua_State *L, cTValue* Metamethod
    [[maybe_unused]] const size_t context_depth = lj_context_depth(L);
    ptrdiff_t saved_top = savestack(L, L->top);
    const BCIns *saved_try_handler = L->try_handler_pc;
-   CapturedStackTrace *saved_pending_trace = L->pending_trace;
-   GCtab *saved_exception = L->pending_exception;
-   GCstr *saved_exception_message = L->pending_exception_message;
-   GCstr *saved_exception_source = L->pending_exception_source;
-   int saved_exception_line = L->pending_exception_line;
    int saved_try_depth = L->try_stack.depth;
    int saved_checkall_depth = L->checkall_stack->depth;
    std::array<TryFrame, LJ_MAX_TRY_DEPTH> saved_try_frames;
    std::array<CheckallFrame, LJ_MAX_CHECKALL_DEPTH> saved_checkall_frames;
    std::copy_n(L->try_stack.frames, saved_try_depth, saved_try_frames.begin());
    std::copy_n(L->checkall_stack->frames, saved_checkall_depth, saved_checkall_frames.begin());
-   ERR saved_caught_error = L->CaughtError;
-   bool saved_exception_valid = L->pending_exception_valid;
-   bool saved_traceback_state = L->sent_traceback;
    lj_state_checkstack(L, 2 + LJ_FR2);
 
    int errcode;
@@ -1033,7 +1039,16 @@ static void gc_call_finaliser(global_State *G, lua_State *L, cTValue* Metamethod
       L->try_stack.depth = 0;
       L->checkall_stack->depth = 0;
       L->try_handler_pc = nullptr;
+      SavedException saved_error(L);
       errcode = lj_vm_pcall(L, argument, 1, -1);
+      if (errcode) {
+         CSTRING message = L->top > restorestack(L, saved_top) and tvisstr(L->top - 1) ?
+            strVdata(L->top - 1) : "non-string finaliser error";
+         auto traceback = L->pending_exception_traceback;
+         kt::Log("gc_call_finaliser").warning("Ignoring finaliser error: %s%s%s", message,
+            traceback ? "\n" : "", traceback ? strdata(traceback) : "");
+      }
+      saved_error.finish(L, true);
       lj_assertG_(G, lj_context_depth(L) IS context_depth,
          "__gc returned with unbalanced contextual activations");
       std::copy_n(saved_try_frames.begin(), saved_try_depth, L->try_stack.frames);
@@ -1045,22 +1060,6 @@ static void gc_call_finaliser(global_State *G, lua_State *L, cTValue* Metamethod
    }
    if (LJ_HASPROFILE and (saved_hook & HOOK_PROFILE)) lj_dispatch_update(G);
 
-   if (errcode) {
-      CSTRING message = L->top > restorestack(L, saved_top) and tvisstr(L->top - 1) ?
-         strVdata(L->top - 1) : "non-string finaliser error";
-      kt::Log("gc_call_finaliser").warning("Ignoring finaliser error: %s", message);
-      if (L->pending_trace and L->pending_trace != saved_pending_trace)
-         lj_debug_free_trace(L, L->pending_trace);
-   }
-
-   L->pending_trace = saved_pending_trace;
-   L->pending_exception = saved_exception;
-   L->pending_exception_message = saved_exception_message;
-   L->pending_exception_source = saved_exception_source;
-   L->pending_exception_line = saved_exception_line;
-   L->CaughtError = saved_caught_error;
-   L->pending_exception_valid = saved_exception_valid;
-   L->sent_traceback = saved_traceback_state;
    L->top = restorestack(L, saved_top);
 }
 

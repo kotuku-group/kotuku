@@ -128,10 +128,12 @@ extern "C" void lj_err_prepare_rethrow(lua_State *L, GCtab *Exception)
    cTValue *message = lj_tab_getstr(exception, lj_str_newlit(L, "message"));
    cTValue *source = lj_tab_getstr(exception, lj_str_newlit(L, "source"));
    cTValue *line = lj_tab_getstr(exception, lj_str_newlit(L, "line"));
+   cTValue *traceback = lj_tab_getstr(exception, lj_str_newlit(L, "stackTrace"));
    L->pending_exception_message = (message and tvisstr(message)) ? strV(message) : nullptr;
    L->pending_exception_source = (source and tvisstr(source)) ? strV(source) : nullptr;
    L->pending_exception_line = (line and tvisnum(line)) ? int(numberVint(line)) : 0;
    L->pending_exception_valid = true;
+   L->pending_exception_traceback = (traceback and tvisstr(traceback)) ? strV(traceback) : nullptr;
 }
 
 extern "C" LJ_NORET void lj_rethrow(lua_State *L, TValue *Exception)
@@ -155,10 +157,11 @@ extern "C" LJ_NORET void lj_rethrow(lua_State *L, TValue *Exception)
 // These are called from VM assembly after type checking and L->CaughtError is already set.
 // Both functions are noreturn - they always throw an exception.
 
-LJ_NORET static void lj_raise_recorded(lua_State *L, ERR ErrorCode, GCstr *Message)
+LJ_NORET static void lj_raise_recorded(lua_State *L, ERR ErrorCode, GCstr *Message, bool ForceTraceback = false)
 {
    L->CaughtError = ErrorCode;
    L->pending_exception = nullptr;
+   L->pending_exception_traceback = nullptr;
 
    L->pending_exception_message = Message;
    L->pending_exception_source  = nullptr;
@@ -176,7 +179,7 @@ LJ_NORET static void lj_raise_recorded(lua_State *L, ERR ErrorCode, GCstr *Messa
    }
 
    lj_debug_addloc(L, strdata(Message), L->base - 1, nullptr);
-   lj_err_run(L);
+   lj_err_run(L, ForceTraceback);
 }
 
 extern "C" LJ_NORET void lj_raise(lua_State *L, int32_t ErrorCode)
@@ -190,11 +193,6 @@ extern "C" LJ_NORET void lj_check_raise(lua_State *L, int32_t ErrorCode, uint32_
 {
    ERR error = ERR(ErrorCode);
    GCstr *message = lj_str_newz(L, GetErrorMsg(error));
-
-   // VM helpers enter with top synchronised to base.  Keep traceback temporaries above the current function's register
-   // frame so caught checks cannot overwrite live locals before the try handler restores execution.
-   GCfunc *func = frame_func(L->base - 1);
-   if (isluafunc(func)) L->top = L->base + funcproto(func)->framesize;
 
    DebugLocation location;
    int32_t line = 0;
@@ -211,15 +209,7 @@ extern "C" LJ_NORET void lj_check_raise(lua_State *L, int32_t ErrorCode, uint32_
       message = lj_buf_str(L, sb);
    }
 
-   if (not L->sent_traceback) {
-      // luaL_traceback() can collect while formatting its first string.  Root the message before exposing its data.
-      setstrV(L, L->top++, message);
-      luaL_traceback(L, L, strVdata(L->top - 1), 0);
-      message = strV(L->top - 1);
-      L->sent_traceback = true;
-   }
-
-   lj_raise_recorded(L, error, message);
+   lj_raise_recorded(L, error, message, true);
 }
 
 extern "C" LJ_NORET void lj_raise_with_msg(lua_State *L, int32_t ErrorCode, TValue *Msg)
@@ -541,9 +531,10 @@ extern "C" void lj_try_build_exception_table(lua_State *L, ERR ErrorCode, GCstr 
    else {
       // Get slots right before storing nil values
       slot = lj_tab_setstr(L, t, lj_str_newlit(L, "trace"));
-      TValue *stacktrace_slot = lj_tab_setstr(L, t, lj_str_newlit(L, "stackTrace"));
       setnilV(slot);
-      setnilV(stacktrace_slot);
+      slot = lj_tab_setstr(L, t, lj_str_newlit(L, "stackTrace"));
+      if (L->pending_exception_traceback) setstrV(L, slot, L->pending_exception_traceback);
+      else setnilV(slot);
       if (Trace) lj_debug_free_trace(L, Trace);
    }
 

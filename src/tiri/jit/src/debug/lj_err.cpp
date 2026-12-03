@@ -100,9 +100,43 @@ static void err_clear_pending_exception(lua_State *L)
 {
    L->pending_exception = nullptr;
    L->pending_exception_message = nullptr;
+   L->pending_exception_traceback = nullptr;
    L->pending_exception_source  = nullptr;
    L->pending_exception_line    = 0;
    L->pending_exception_valid   = false;
+}
+
+// Protected cleanup can catch a nested error and then complete successfully.  Keep the suspended exception
+// rooted until we know whether cleanup completed or replaced it.
+
+SavedException::SavedException(lua_State *L)
+   : Previous(L->saved_exception), Trace(L->pending_trace), Exception(L->pending_exception),
+     Message(L->pending_exception_message), Traceback(L->pending_exception_traceback),
+     Source(L->pending_exception_source), Line(L->pending_exception_line), Code(L->CaughtError),
+     Valid(L->pending_exception_valid)
+{
+   L->saved_exception = this;
+   L->pending_trace = nullptr;
+   L->CaughtError = ERR::Okay;
+   err_clear_pending_exception(L);
+}
+
+void SavedException::finish(lua_State *L, bool Restore)
+{
+   if (Restore) {
+      if (L->pending_trace) lj_debug_free_trace(L, L->pending_trace);
+      L->pending_trace = Trace;
+      L->pending_exception = Exception;
+      L->pending_exception_message = Message;
+      L->pending_exception_traceback = Traceback;
+      L->pending_exception_source = Source;
+      L->pending_exception_line = Line;
+      L->CaughtError = Code;
+      L->pending_exception_valid = Valid;
+   }
+   else if (Trace) lj_debug_free_trace(L, Trace);
+
+   L->saved_exception = Previous;
 }
 
 static GCstr * err_string_for_pending(lua_State *L, CSTRING Message)
@@ -116,9 +150,11 @@ static GCstr * err_string_for_pending(lua_State *L, CSTRING Message)
    return lj_str_newz(L, Message);
 }
 
-static void err_record_pending_exception(lua_State *L, CSTRING Message, cTValue *Frame, cTValue *NextFrame)
+static void err_record_pending_exception(lua_State *L, CSTRING Message, cTValue *Frame, cTValue *NextFrame,
+   GCstr *Traceback = nullptr)
 {
    err_clear_pending_exception(L);
+   L->pending_exception_traceback = Traceback;
 
    L->pending_exception_message = err_string_for_pending(L, Message);
 
@@ -141,8 +177,7 @@ extern "C" void lj_err_clear_pending(lua_State *L)
    err_clear_pending_exception(L);
 }
 
-// Assert's fast-function frame belongs to the native implementation.  Resolve its Tiri caller without changing
-// the already formatted message, which may include the first-error traceback.
+// Assert's fast-function frame belongs to the native implementation.  Resolve its Tiri caller.
 
 extern "C" void lj_err_record_assert(lua_State *L, const char *Message, int Line)
 {
@@ -258,13 +293,7 @@ static TValue* unwind_close_range(
       // Only close if: slot is within valid stack range and not already nil/false
 
       if (o >= base and o < L->top and !tvisnil(o) and !tvisfalse(o)) {
-         GCtab *rethrow = L->pending_exception;
-         if (rethrow) L->exception_unwind_roots.push_back(rethrow);
          int errcode = lj_meta_close(L, o, current_err);
-         if (rethrow) {
-            if (errcode IS 0) lj_err_prepare_rethrow(L, rethrow);
-            L->exception_unwind_roots.pop_back();
-         }
          if (errcode != 0) {
             has_current_err = true;
             current_err_offset = savestack(L, L->top - 1);
@@ -297,13 +326,7 @@ static TValue * unwind_defer_scope(lua_State *L, TValue *Frame, TValue *ErrorObj
    TValue *owner_base = restorestack(L, frame_offset) + 1;
    while (lj_defer_peek_scope(L, owner_base, MinimumSlotIndex, MaximumSlotIndex, ScopeBase, &registration)) {
       owner_base = restorestack(L, frame_offset) + 1;
-      GCtab *rethrow = L->pending_exception;
-      if (rethrow) L->exception_unwind_roots.push_back(rethrow);
       int errcode = lj_meta_defer(L, owner_base, registration);
-      if (rethrow) {
-         if (errcode IS 0) lj_err_prepare_rethrow(L, rethrow);
-         L->exception_unwind_roots.pop_back();
-      }
       if (errcode != 0) {
          has_current_err = true;
          current_err_offset = savestack(L, L->top - 1);
@@ -1274,6 +1297,12 @@ LJ_NOINLINE void lj_err_throw(lua_State *L, int errcode)
       L->array_view_scopes = 0;
       L->array_view_depth = 0;
    }
+
+   // Runtime errors record or deliberately carry their traceback before reaching this point.  Syntax, memory and
+   // error-handler failures do not, so discard any traceback left by an earlier error caught with pcall().
+
+   if (errcode >= LUA_ERRSYNTAX) L->pending_exception_traceback = nullptr;
+
    kt::Log(__FUNCTION__).detail("Throwing error: code=%d, Abort: %d, Top: %p, Base: %p, Valid Stack: %d", errcode, J->abort_in_progress, L->top, L->base, L->top >= L->base);
 
    lj_trace_abort(g);
@@ -1330,6 +1359,7 @@ LJ_NOINLINE void lj_err_mem(lua_State *L)
       lj_vm_unwind_c(L->cframe, LUA_ERRMEM);
    }
    setstrV(L, L->top++, lj_err_str(L, ErrMsg::ERRMEM));
+   err_clear_pending_exception(L);
    L->CaughtError = err2code(ErrMsg::ERRMEM);
    lj_err_throw(L, LUA_ERRMEM);
 }
@@ -1382,47 +1412,32 @@ static ptrdiff_t finderrfunc(lua_State *L)
 }
 
 //********************************************************************************************************************
-// When JOF::TRACE_ON_ERROR is enabled, append a stack traceback to the error message at the top of the stack.  This
-// follows the assert() policy: only the first error raised within a protected API call receives a traceback.  The
-// message is left in place beneath the extended copy, which keeps it rooted while the traceback is formatted.
-//
-// Tracebacks are skipped while JIT code is active (the Tiri stack is not synchronised), while a stack overflow is
-// being handled (the reserved space is needed for unwinding) and for non-string error values.
+// Capture the traceback while the original frames are still available.  Keep it separate from the error value so
+// handlers, cleanup code and callers forwarding the error see the original message.
 
-static void err_trace_on_error(lua_State *L)
+static void err_capture_traceback(lua_State *L, bool ForceTraceback)
 {
-   if (L->sent_traceback) return;
-   if ((not L->script) or ((L->script->JitOptions & JOF::TRACE_ON_ERROR) IS JOF::NIL)) return;
-   if (tvref(G(L)->jit_base)) return;
-   if (L->stacksize > LUAI_MAXSTACK) return;
+   if (L->pending_exception or L->pending_exception_traceback) return;
+   if (not ForceTraceback and ((not L->script) or
+      ((L->script->JitOptions & JOF::TRACE_ON_ERROR) IS JOF::NIL))) return;
+   if (tvref(G(L)->jit_base)) return; // The Tiri stack is not synchronised.
+   if (L->stacksize > LUAI_MAXSTACK) return; // Leave the reserved space for stack overflow unwinding.
    if ((L->top <= L->base) or (not tvisstr(L->top - 1))) return;
-
-   // Errors raised by built-in functions are already attributed to the caller's line, so skip the native frame.
 
    int level = 0;
    GCobj *top_frame = frame_gc(L->base - 1);
    if ((top_frame->gch.gct IS ~LJ_TFUNC) and (not isluafunc(&top_frame->fn))) level = 1;
 
-   L->sent_traceback = true;
-   luaL_traceback(L, L, strVdata(L->top - 1), level);
-
-   // Catch handlers prefer structured metadata over the stack message.  Append only the traceback suffix to the
-   // raw message, preserving the source and line separately so rethrows do not duplicate the location prefix.
-   if (L->pending_exception_valid and L->pending_exception_message) {
-      GCstr *formatted = strV(L->top - 1);
-      size_t message_length = strlen(strVdata(L->top - 2));
-      lj_strfmt_pushf(L, "%s%s", strdata(L->pending_exception_message), strdata(formatted) + message_length);
-      L->pending_exception_message = strV(L->top - 1);
-      L->top--;
-   }
+   luaL_traceback(L, L, nullptr, level);
+   L->pending_exception_traceback = strV(--L->top);
 }
 
 //********************************************************************************************************************
 // Runtime error.
 
-LJ_NOINLINE void lj_err_run(lua_State *L)
+LJ_NOINLINE void lj_err_run(lua_State *L, bool ForceTraceback)
 {
-   err_trace_on_error(L);
+   err_capture_traceback(L, ForceTraceback);
 
    ptrdiff_t ef = tvref(G(L)->jit_base) ? 0 : finderrfunc(L);
    if (ef) {
@@ -1563,7 +1578,7 @@ LJ_NOINLINE void lj_err_optype_call(lua_State *L, TValue* o)
 //********************************************************************************************************************
 // Error in context of caller.
 
-LJ_NOINLINE void lj_err_callermsg(lua_State *L, ERR ErrorCode, CSTRING msg)
+LJ_NOINLINE void lj_err_callermsg(lua_State *L, ERR ErrorCode, CSTRING Message, GCstr *Traceback)
 {
    L->CaughtError = ErrorCode;
 
@@ -1585,13 +1600,13 @@ LJ_NOINLINE void lj_err_callermsg(lua_State *L, ERR ErrorCode, CSTRING msg)
 
    DebugLocation location;
    if (not lj_debug_getloc(L, pframe, frame, &location) and lj_debug_getloc(L, frame, nullptr, &location)) {
-      err_record_pending_exception(L, msg, frame, nullptr);
-      lj_strfmt_pushf(L, "[%s:%d:0] %s", strdata(L->pending_exception_source), location.line, msg);
+      err_record_pending_exception(L, Message, frame, nullptr, Traceback);
+      lj_strfmt_pushf(L, "[%s:%d:0] %s", strdata(L->pending_exception_source), location.line, Message);
       lj_err_run(L);
    }
 
-   err_record_pending_exception(L, msg, pframe, frame);
-   lj_debug_addloc(L, msg, pframe, frame);
+   err_record_pending_exception(L, Message, pframe, frame, Traceback);
+   lj_debug_addloc(L, Message, pframe, frame);
    lj_err_run(L);
 }
 

@@ -306,7 +306,6 @@ end
 -----------------------------------------------------------------------------------------------------------------------
 -- Exception table fields
 
--- Run before other error tests so the first assert exercises traceback insertion.
 @Test(priority=0.1,hotpath=false) function AssertExceptionLocationAndMessage()
    for iteration in {1 into 2} do
       local expected_line = @SourceLine + 3
@@ -317,13 +316,10 @@ end
          caught = true
          assert(e.source.find('test_try_except.tiri'), 'Assert must retain its caller source, got ' .. e.source)
          assert(e.line is expected_line, f'Assert must retain line {expected_line}, got {e.line}')
-         local prefix = f'[{expected_line}:17] assert location payload'
-         if iteration is 1 then
-            assert(e.message.startsWith(prefix), 'First assert must retain its formatted message')
-            assert(e.message.count('stack traceback:') is 1, 'First assert must have exactly one traceback')
-         else
-            assert(e.message is prefix, 'Later assert must retain its message without adding a traceback')
-         end
+         assert(e.message is f'[{expected_line}:17] assert location payload',
+            f'Assert {iteration} must retain its formatted message')
+         assert(e.stackTrace?.count('stack traceback:') is 1,
+            f'Assert {iteration} must have exactly one traceback')
       end
       assert(caught, 'The failing assert must be caught')
    end
@@ -1721,8 +1717,8 @@ end
          f"check should retain source line {expected_line}, got {e.line}; message: {e.message}")
       assert(e.message.startsWith(f'[{expected_line}:'), "check should prefix its line and column, got " .. e.message)
       assert(e.message.find(mSys.GetErrorMsg(ERR_Failed)), "check should include the error description")
-      assert(e.message.find("stack traceback:"), "check should include a stack traceback")
-      assert(e.message.find(f'test_try_except.tiri:{expected_line}:'),
+      assert(e.message.find("stack traceback:") is nil, "check should keep the traceback separate from the message")
+      assert(e.stackTrace?.find(f'test_try_except.tiri:{expected_line}:'),
          f"check traceback should identify source line {expected_line}")
       return
    end
@@ -1941,11 +1937,15 @@ end
 -- surfaced as ERR_Exception.
 
 @Test(priority=73) function CodelessRaiseMigration()
-   local function expect(Code, Name, Fn)
+   local function expect(Code, Name, Fn, TraceSource:str)
       try
          Fn()
       except e
          assert(e.code is Code, Name .. ": expected code " .. tostring(Code) .. ", got " .. tostring(e.code))
+         if TraceSource then
+            assert(e.message.find('stack traceback:') is nil, Name .. ": the message must omit the traceback")
+            assert(e.stackTrace?.find(TraceSource), Name .. ": the traceback must identify the original script")
+         end
          return
       end
       assert(false, Name .. ": no exception was raised")
@@ -1965,7 +1965,7 @@ end
 
    expect(ERR_Failed, "exec() runtime failure", function()
       exec("assert(false)")
-   end)
+   end, '[string "exec"]:1:')
 
    -- loadFile() previously discarded the ERR it had already resolved and raised a bare ERR_Exception.  The real
    -- code now reaches the handler.
@@ -1976,7 +1976,7 @@ end
 
    expect(ERR_Failed, "loadFile() runtime failure", function()
       loadFile("sdk:src/tiri/tests/loadfile_runtime_error_fixture.tiri")
-   end)
+   end, "loadfile_runtime_error_fixture.tiri:")
 end
 
 -----------------------------------------------------------------------------------------------------------------------
@@ -1989,20 +1989,29 @@ end
       local caught = false
       try
          try
+            defer
+               try
+                  raise 'nested cleanup error'
+               except
+                  processing.collect('full')
+               end
+            end
             local receiver:any = nil
             receiver()
          except e
-            assert(e.message.find('stack traceback:') != nil, 'Caught errors must retain their traceback')
+            assert(e.stackTrace?.count('stack traceback:') is 1, 'Caught errors must retain a single traceback')
             assert(e.message.startsWith("Attempt to call local 'receiver'"), 'The message must omit location prefixes')
+            assert(e.message.find('stack traceback:') is nil, 'The message must omit the traceback')
             original = e
-            metadata = { e.message, e.source, e.line, e.code }
+            metadata = { e.message, e.source, e.line, e.code, e.stackTrace }
             processing.collect('full')
             raise
          end
       except e
          caught = true
          assert(e is original, 'Rethrow must preserve the original exception object')
-         assert(e.message is metadata[0], 'Rethrow must preserve the original traceback')
+         assert(e.message is metadata[0], 'Rethrow must preserve the original message')
+         assert(e.stackTrace is metadata[4], 'Rethrow must preserve the original traceback')
          assert(e.source is metadata[1] and e.line is metadata[2], 'Rethrow must preserve the origin')
          assert(e.code is metadata[3], 'Rethrow must preserve the error code')
       end
@@ -2025,8 +2034,8 @@ end
    assert(script.error != ERR_Okay, 'The rethrown runtime error must escape the script')
    assert(script.errorMessage.find("Attempt to call local 'receiver'") != nil,
       'The uncaught rethrow must report the original runtime error')
-   assert(script.errorMessage.find('stack traceback:') != nil,
-      'The uncaught rethrow must report the original traceback')
+   assert(script.errorMessage.count('stack traceback:') is 1,
+      'The uncaught rethrow must report the original traceback once')
 end
 
 @Test function BareRethrowPreservesTracedException()

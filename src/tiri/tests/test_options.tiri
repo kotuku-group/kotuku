@@ -365,6 +365,32 @@ end
    assert(called is false, 'process() should not call parser.error() on success')
 end
 
+@Test function ProcessPreservesParseError()
+   local script <close> = obj.new('tiri', { jitOptions='TRACE_ON_ERROR|DISABLE_JIT', statement=[[
+      import 'options'
+
+      local parser = options({ args = array<table> { { name = 'file' } } })
+      local tokens = array<str> { '--help' }
+      local result, err = parser.tryProcess(tokens)
+      assert(result is nil and err.code is ERR_ParameterUnknown, 'tryProcess() must return the parse error')
+      assert(err.message is "Unknown parameter '--help'.", 'tryProcess() must return the original message')
+      assert(err.stackTrace?.find("in function 'parse_positional_value'"), 'tryProcess() must retain the parse trace')
+
+      try
+         parser.process(tokens)
+      except e when ERR_ParameterUnknown
+         assert(e.message is err.message, 'process() must preserve the message')
+         assert(e.source is err.source and e.line is err.line, 'process() must preserve the source location')
+         assert(e.stackTrace?.find("in function 'parse_positional_value'"), 'process() must retain the parse trace')
+         assert(e.stackTrace.count('stack traceback:') is 1, 'process() must retain a single traceback')
+      success
+         assert(false, 'process() must raise the parse error')
+      end
+   ]] })
+   check script.acActivate()
+   assert(script.error is ERR_Okay, script.errorMessage)
+end
+
 @Test function TableInput()
    parser = options({
       args = array<table> {

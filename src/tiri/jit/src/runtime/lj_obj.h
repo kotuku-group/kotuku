@@ -1982,6 +1982,8 @@ enum class ImportModuleActivationState : uint8_t {
    Failed
 };
 
+struct SavedException;
+
 struct lua_State {
    GCHeader;            // NB: C++ placement new can trash any preset values here.
    uint8_t dummy_ffid;  //  Fake FF_C for curr_funcisL() on dummy frames.
@@ -1998,7 +2000,6 @@ struct lua_State {
    MSize   stacksize;   //  True stack size (incl. LJ_STACK_EXTRA).
    class extTiri *script;  // Back-reference to the script that owns this lua_State
    tiri::cache::Manifest *cache_manifest_capture = nullptr; // Non-owning source compilation-local input capture
-   bool    sent_traceback;   // True if traceback has been sent for the current error
    uint8_t resolving_thunk;  // Flag to prevent recursive thunk resolution
    uint64_t array_view_scopes = 0; // One armed bit per active <view> declaration initialiser
    uint8_t array_view_depth = 0;   // Number of active <view> initialiser scopes
@@ -2014,8 +2015,9 @@ struct lua_State {
    const BCIns   *try_handler_pc; // Handler PC for error re-entry (set during unwind)
    CapturedStackTrace *pending_trace; // Trace captured during exception handling (for try<trace>)
    GCtab  *pending_exception = nullptr; // Original exception during rethrow
-   std::vector<GCtab *> exception_unwind_roots; // Preserve outer rethrows during nested cleanup
+   SavedException *saved_exception = nullptr; // Suspended error metadata during protected cleanup
    GCstr  *pending_exception_message = nullptr; // Raw exception message for try/except tables
+   GCstr  *pending_exception_traceback = nullptr; // Formatted traceback for the current error
    GCstr  *pending_exception_source = nullptr;  // Display source filename for try/except tables
    int    pending_exception_line = 0;           // Source line for try/except tables
    bool   pending_exception_valid = false;      // True if pending exception metadata is current

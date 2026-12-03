@@ -411,6 +411,7 @@ int fcmd_loadfile(lua_State *Lua)
    #endif
 
    objFile::create file = { fl::Path(src), fl::Flags(FL::READ) };
+   GCstr *traceback = nullptr;
    if (file.ok()) {
       // Resolve the full path for the chunk name (needed for import statement path resolution)
       std::string resolved_path;
@@ -456,6 +457,7 @@ int fcmd_loadfile(lua_State *Lua)
          else {
             auto caught_error = Lua->CaughtError;
             error_msg = lua_tostringview(Lua, -1);
+            traceback = Lua->pending_exception_traceback;
             if (caught_error >= ERR::ExceptionThreshold) error = caught_error;
          }
       }
@@ -465,8 +467,11 @@ int fcmd_loadfile(lua_State *Lua)
 
    if ((error_msg.empty()) and (error != ERR::Okay)) error_msg = GetErrorMsg(error);
    if (not error_msg.empty()) {
-      luaL_error(Lua, error != ERR::Okay ? error : ERR::Exception,
-         std::format("Failed to load/parse file '{}', error: {}", path, error_msg));
+      {
+         auto message = std::format("Failed to load/parse file '{}', error: {}", path, error_msg);
+         lua_pushlstring(Lua, message.data(), message.size());
+      }
+      lj_err_callermsg(Lua, error != ERR::Okay ? error : ERR::Exception, lua_tostring(Lua, -1), traceback);
    }
 
    return results;
@@ -517,7 +522,10 @@ int fcmd_exec(lua_State *Lua)
       else { lua_load_failed(Lua); return 0; }
    }
 
-   if (error_msg) luaL_error(Lua, error != ERR::Okay ? error : ERR::Exception, "%s", error_msg);
+   if (error_msg) {
+      lj_err_callermsg(Lua, error != ERR::Okay ? error : ERR::Exception, error_msg,
+         Lua->pending_exception_traceback);
+   }
 
    return results;
 }
