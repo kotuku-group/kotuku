@@ -137,6 +137,12 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     'PRESERVE: Retain the centre pixel alpha.',
     'RANKED: Use the selected pixel alpha or rank alpha independently in COMPONENTS mode.')
 
+  enums('SYM', { type='int', start=0, comment='Reflection lattice shapes for SymmetryFX.' },
+    'TRIANGLE: Equilateral 60-60-60 triangular kaleidoscope (p3m1 / *333).  This is the default.',
+    'SQUARE: Regular 45-45-90 square kaleidoscope with 8-fold rosettes (p4m / *442).',
+    'RHOMBUS: Regular 90-degree diamond kaleidoscope mirrored along 45-degree edges (pmm / *2222).',
+    'HEXAGON: Regular 30-60-90 hexagonal kaleidoscope with 12-fold point-up hexagons (p6m / *632).')
+
   enums('FEM', { type='int', start=0, comment='Filter input edge addressing modes.' },
     'TRANSPARENT: Sample transparent black outside the input.',
     'CLAMP: Extend the nearest edge sample.',
@@ -745,6 +751,25 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     ~array(struct(ScatterParticle)) Particles
     ~obj(FilterEffect) BkgdFilter
     ~int(VSF) BkgdType
+  ]])
+
+  klass('SymmetryFX', {
+    base='FilterEffect', src='classes/filter_symmetry.cpp', output='classes/filter_symmetry_def.c',
+    comment='Kaleidoscopic reflection and lattice symmetry filter support class.', extended=true,
+    references={ 'SYM', 'FEM', 'VSM' }
+  }, [[
+    ~unit CellWidth          # Horizontal spacing of the symmetry lattice.
+    ~unit CellHeight         # Optional vertical lattice spacing; defaults to the shape-required ratio.
+    ~unit OriginX            # Horizontal origin of the symmetry lattice relative to the filter region.
+    ~unit OriginY            # Vertical origin of the symmetry lattice relative to the filter region.
+    ~unit SourceCX           # Horizontal centre of the source fragment; defaults to the input subregion centre.
+    ~unit SourceCY           # Vertical centre of the source fragment; defaults to the input subregion centre.
+    ~double SourceScale      # Scale of the source fragment relative to the output cell (> 0).
+    ~double Angle            # Clockwise rotation of the source fragment in degrees.
+    ~int(SYM) Shape          # Reflection lattice arrangement.
+    ~int(FEM) EdgeMode       # How to address folded coordinates outside the input region.
+    ~int(VSM) ResampleMethod # Resampling method for folded source lookups.
+    ~string XMLDef           # XML description of the xvg:feSymmetry primitive.
   ]])
 
   klass('TileFX', {

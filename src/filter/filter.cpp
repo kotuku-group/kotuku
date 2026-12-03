@@ -35,6 +35,7 @@
 #include "classes/filter_remap.cpp"
 #include "classes/filter_scatter.cpp"
 #include "classes/filter_source.cpp"
+#include "classes/filter_symmetry.cpp"
 #include "classes/filter_tile.cpp"
 #include "classes/filter_turbulence.cpp"
 #include "classes/filter_wavefunction.cpp"
@@ -61,11 +62,12 @@
 #include "tests/unit_filter_weave.cpp"
 #include "tests/unit_filter_percentile.cpp"
 #include "tests/unit_filter_channel.cpp"
+#include "tests/unit_filter_symmetry.cpp"
 
 //********************************************************************************************************************
 // Runs the native unit tests through MODTest().  Options names a single suite, e.g. "filter:sampling",
 // "filter:derivatives", "filter:lookup", "filter:refraction", "filter:edge", "filter:tile", "filter:scatter",
-// "filter:flow", "filter:weave", "filter:percentile" or "filter:channel".
+// "filter:flow", "filter:weave", "filter:percentile", "filter:channel" or "filter:symmetry".
 // An empty option runs every suite.
 
 void filter_unit_tests(std::string_view Options, int &Passed, int &Total)
@@ -81,6 +83,7 @@ void filter_unit_tests(std::string_view Options, int &Passed, int &Total)
    if (Options.empty() or (Options IS "filter:weave")) filter_weave_unit_tests(Passed, Total);
    if (Options.empty() or (Options IS "filter:percentile")) filter_percentile_unit_tests(Passed, Total);
    if (Options.empty() or (Options IS "filter:channel")) filter_channel_unit_tests(Passed, Total);
+   if (Options.empty() or (Options IS "filter:symmetry")) filter_symmetry_unit_tests(Passed, Total);
 }
 #endif
 

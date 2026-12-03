@@ -209,6 +209,14 @@ static filter_operation describe_filter_operation(const extFilterEffect *Effect)
                       filter_surface_format::SCALAR_F32 : filter_surface_format::RGBA8
          };
 
+      case CLASSID::SYMMETRYFX:
+         return {
+            .Inputs = SINGLE,
+            .Sampling = effect_sampling<extSymmetryFX>,
+            .InputFormat = true,
+            .InputRegion = false
+         };
+
       case CLASSID::TILEFX:
          return {
             .Inputs = SINGLE,

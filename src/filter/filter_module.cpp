@@ -30,6 +30,7 @@ OBJECTPTR clDisplacementFX = nullptr, clWaveFunctionFX = nullptr, clCellularFX =
 OBJECTPTR clGradientMapFX = nullptr, clMathFX = nullptr, clLookupFX = nullptr, clScatterFX = nullptr;
 OBJECTPTR clFlowFX = nullptr, clWeaveFX = nullptr;
 OBJECTPTR clRefractionFX = nullptr, clEdgeFX = nullptr, clPercentileFX = nullptr, clChannelFX = nullptr;
+OBJECTPTR clSymmetryFX = nullptr;
 
 static OBJECTPTR modDisplay = nullptr;
 static OBJECTPTR glModVector = nullptr;
@@ -74,6 +75,7 @@ static ERR MODInit(OBJECTPTR argModule, struct CoreBase *argCoreBase)
    if ((error = init_flowfx()) != ERR::Okay) return error;
    if ((error = init_weavefx()) != ERR::Okay) return error;
    if ((error = init_edgefx()) != ERR::Okay) return error;
+   if ((error = init_symmetryfx()) != ERR::Okay) return error;
    return ERR::Okay;
 }
 
@@ -111,6 +113,7 @@ static ERR MODExpunge(void)
    if (clFlowFX)           { FreeResource(clFlowFX);           clFlowFX = nullptr; }
    if (clWeaveFX)          { FreeResource(clWeaveFX);          clWeaveFX = nullptr; }
    if (clEdgeFX)           { FreeResource(clEdgeFX);           clEdgeFX = nullptr; }
+   if (clSymmetryFX)       { FreeResource(clSymmetryFX);       clSymmetryFX = nullptr; }
    if (clVectorFilter)     { FreeResource(clVectorFilter);     clVectorFilter = nullptr; }
 
    // Base-classes

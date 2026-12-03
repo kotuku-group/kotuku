@@ -1,0 +1,631 @@
+   include 'vector', 'filter'
+   module display as mGfx
+   module vector as mVec
+
+-- SymmetryFX: field defaults and validation, CellHeight compatibility, mirror symmetry and lattice periods for every
+-- shape, an analytic SQUARE fold with origin, source centre, scale and angle, bounding-box units, minification
+-- anti-aliasing, edge modes on axis-aligned and rotated clients, scalar and vector fields, seamless TileFX export,
+-- partial redraws, shared filters, XMLDef/EffectXML and the native fold unit tests.
+
+SIZE <const> = 64
+CENTRE <const> = 32
+SHAPES <const> = array<int> { SYM_TRIANGLE, SYM_SQUARE, SYM_RHOMBUS, SYM_HEXAGON }
+EDGES <const> = array<int> { FEM_TRANSPARENT, FEM_CLAMP, FEM_REPEAT, FEM_MIRROR }
+
+-- An asymmetric source: an 8x8 grid of 8-unit blocks, each with a distinct colour.
+
+function blocks(Group:obj)
+   for by in {0 to 8} do
+      for bx in {0 to 8} do
+         local colour = string.format('#%02x%02x%02x', (bx * 32 + by * 5) % 256, (by * 32 + bx * 11) % 256,
+            ((bx + by) * 17 + 40) % 256)
+         Group.new('VectorRectangle', { x=bx * 8, y=by * 8, width=8, height=8, fill=colour })
+      end
+   end
+end
+
+-- A checker of 2-unit cells in red and green.
+
+function checker(Group:obj)
+   for y in {0 to SIZE by 2} do
+      for x in {0 to SIZE by 2} do
+         local colour = (math.floor((x + y) / 2) % 2 is 0) ? '#ff0000' : '#00ff00'
+         Group.new('VectorRectangle', { x=x, y=y, width=2, height=2, fill=colour })
+      end
+   end
+end
+
+function makeScene(Options:table):<obj, obj>
+   local options = Options ?? {}
+   local scene = obj.new('VectorScene', { pageWidth=SIZE, pageHeight=SIZE, compliance=VSC_NONE })
+   local root = scene.new('VectorViewport', { width=SIZE, height=SIZE, colourSpace=VCS_SRGB })
+   local filter = scene.new('VectorFilter', { units=VUNIT_USERSPACE, primitiveUnits=options.primitiveUnits ??
+      VUNIT_USERSPACE, x=0, y=0, width=SIZE, height=SIZE, colourSpace=options.colourSpace ?? VCS_SRGB })
+   check scene.mtAddDef('f', filter)
+   local group = root.new('VectorGroup', { filter='url(#f)' })
+   if options.transform then
+      local _, matrix = check group.mtNewMatrix(false)
+      check mVec.ParseTransform(matrix, options.transform)
+   end
+   (options.content ?? blocks)(group)
+   return scene, filter
+end
+
+function draw(Scene:obj, Clip:table):obj
+   local bitmap = obj.new('Bitmap', { width=SIZE, height=SIZE, bitsPerPixel=32, flags=BMF_ALPHA_CHANNEL,
+      bkgd='0,0,0,0', blendMode=BLM_NONE })
+   check bitmap.acClear()
+   if Clip then check bitmap.mtSetClipRegion(Clip.left, Clip.top, Clip.right, Clip.bottom) end
+   Scene.bitmap = bitmap
+   check Scene.acDraw()
+   Scene.bitmap = nil
+   return bitmap
+end
+
+-- Every pixel of a render as an array of { r, g, b, a } tables, indexed by y * SIZE + x.  ReadRGBPixel() reuses its
+-- result, so each pixel is copied before the next read.
+
+function render(Scene:obj, Clip:table):table
+   local bitmap <close> = draw(Scene, Clip)
+   local pixels = {}
+   for y in {0 to SIZE} do
+      for x in {0 to SIZE} do
+         local p = mGfx.ReadRGBPixel(bitmap, x, y)
+         pixels[y * SIZE + x] = { p.red, p.green, p.blue, p.alpha }
+      end
+   end
+   return pixels
+end
+
+function at(Pixels:table, X:num, Y:num):table
+   return Pixels[Y * SIZE + X]
+end
+
+function str(Pixel:table):str
+   return f'{Pixel[0]},{Pixel[1]},{Pixel[2]},{Pixel[3]}'
+end
+
+function difference(A:table, B:table):num
+   local result = 0
+   for c in {0 to 4} do result = math.max(result, math.abs(A[c] - B[c])) end
+   return result
+end
+
+-- Renders the block scene through a SymmetryFX with Fields.
+
+function symmetry(Fields:table, Options:table):table
+   local scene <close>, filter = makeScene(Options)
+   filter.new('SymmetryFX', Fields)
+   return render(scene)
+end
+
+function expectError(Fn:func, ExpectedErr:num, Label:str)
+   local err = ERR_Okay
+   try
+      Fn()
+   except e
+      err = e.code
+   end
+   assert(err is ExpectedErr, f'{Label}: expected error {ExpectedErr}, got {err}')
+end
+
+-- The cleared bitmap is opaque black, so a client that is not rendered leaves black pixels.  Block (2, 2) of the
+-- source is not black.
+
+function rendered(Pixel:table):bool
+   return (Pixel[0] + Pixel[1] + Pixel[2]) > 0
+end
+
+function distinctColours(Pixels:table):num
+   local seen = {}
+   local count = 0
+   for i in {0 to SIZE * SIZE} do
+      local key = str(Pixels[i])
+      if not seen[key] then
+         seen[key] = true
+         count++
+      end
+   end
+   return count
+end
+
+-- Mirror maps through the page centre, in pixel indices.
+
+MIRRORS <const> = {
+   vertical   = function(X:num, Y:num):<num, num> return SIZE - 1 - X, Y end,
+   horizontal = function(X:num, Y:num):<num, num> return X, SIZE - 1 - Y end,
+   diagonal   = function(X:num, Y:num):<num, num> return Y, X end,
+   antidiagonal = function(X:num, Y:num):<num, num> return SIZE - 1 - Y, SIZE - 1 - X end
+}
+
+-- The mirrors that pass through a lattice vertex at the origin and lie on pixel boundaries.
+
+SHAPE_MIRRORS <const> = {
+   [SYM_TRIANGLE] = { 'horizontal' },
+   [SYM_SQUARE]   = { 'vertical', 'horizontal', 'diagonal', 'antidiagonal' },
+   [SYM_RHOMBUS]  = { 'diagonal', 'antidiagonal' },
+   [SYM_HEXAGON]  = { 'vertical', 'horizontal' }
+}
+
+-- Whole-pixel lattice periods for a cell width of 16.  The vertical periods of TRIANGLE and HEXAGON are irrational
+-- multiples of the cell width; the native unit tests cover them.
+
+SHAPE_PERIODS <const> = {
+   [SYM_TRIANGLE] = { { 48, 0 } },
+   [SYM_SQUARE]   = { { 16, 0 }, { 0, 16 } },
+   [SYM_RHOMBUS]  = { { 16, 16 }, { 16, -16 }, { 32, 0 }, { 0, 32 } },
+   [SYM_HEXAGON]  = { { 16, 0 } }
+}
+
+function expectMirrors(Pixels:table, Shape:num, Label:str)
+   for name in values(SHAPE_MIRRORS[Shape]) do
+      local mirror = MIRRORS[name]
+      for y in {0 to SIZE} do
+         for x in {0 to SIZE} do
+            local mx, my = mirror(x, y)
+            local d = difference(at(Pixels, x, y), at(Pixels, mx, my))
+            assert(d <= 1, f'{Label}: {name} mirror differs by {d} at {x},{y} ({str(at(Pixels, x, y))} vs ' ..
+               f'{str(at(Pixels, mx, my))} at {mx},{my})')
+         end
+      end
+   end
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Test function DefaultsAndValidation()
+   local scene <close>, filter = makeScene()
+   local fx = filter.new('SymmetryFX', {})
+
+   assert((math.abs(fx.cellWidth - 0.25) < 1e-9) and (fx.cellHeight != fx.cellHeight),
+      f'CellWidth must default to 25% and CellHeight to undefined: {fx.cellWidth}, {fx.cellHeight}')
+   assert((fx.originX is 0) and (fx.originY is 0), 'The origin must default to 0')
+   assert((fx.sourceCX != fx.sourceCX) and (fx.sourceCY != fx.sourceCY), 'The source centre must default to undefined')
+   assert((fx.sourceScale is 1) and (fx.angle is 0), 'SourceScale must default to 1 and Angle to 0')
+   assert(fx.shape is SYM_TRIANGLE, f'Default shape must be TRIANGLE, got {fx.shape}')
+   assert(fx.edgeMode is FEM_CLAMP, f'Default edgeMode must be CLAMP, got {fx.edgeMode}')
+   assert(fx.resampleMethod is VSM_BILINEAR, f'Default resampleMethod must be BILINEAR, got {fx.resampleMethod}')
+   assert(fx.sourceType is VSF_GRAPHIC, f'The first effect must resolve PREVIOUS to GRAPHIC, got {fx.sourceType}')
+   local second = filter.new('SymmetryFX', {})
+   assert((second.sourceType is VSF_REFERENCE) and (second.input.id is fx.id),
+      f'A later effect must resolve PREVIOUS to the effect before it, got {second.sourceType}')
+   assert(fx.xmlDef is 'xvg:feSymmetry', f'Default XMLDef mismatch: {fx.xmlDef}')
+
+   local nan, inf = 0 / 0, 1 / 0
+   expectError(function() fx.shape = 4 end, ERR_OutOfRange, 'Shape above range')
+   expectError(function() fx.shape = -1 end, ERR_OutOfRange, 'Negative shape')
+   expectError(function() fx.cellWidth = 0 end, ERR_OutOfRange, 'Zero cellWidth')
+   expectError(function() fx.cellWidth = '-5%' end, ERR_OutOfRange, 'Negative cellWidth')
+   expectError(function() fx.cellWidth = nan end, ERR_InvalidValue, 'Undefined cellWidth')
+   expectError(function() fx.cellWidth = inf end, ERR_InvalidValue, 'Infinite cellWidth')
+   expectError(function() fx.cellHeight = 0 end, ERR_OutOfRange, 'Zero cellHeight')
+   expectError(function() fx.cellHeight = -3 end, ERR_OutOfRange, 'Negative cellHeight')
+   expectError(function() fx.cellHeight = inf end, ERR_InvalidValue, 'Infinite cellHeight')
+   expectError(function() fx.originX = nan end, ERR_InvalidValue, 'Undefined originX')
+   expectError(function() fx.originY = -inf end, ERR_InvalidValue, 'Infinite originY')
+   expectError(function() fx.sourceCX = inf end, ERR_InvalidValue, 'Infinite sourceCX')
+   expectError(function() fx.sourceCY = -inf end, ERR_InvalidValue, 'Infinite sourceCY')
+   expectError(function() fx.sourceScale = 0 end, ERR_OutOfRange, 'Zero sourceScale')
+   expectError(function() fx.sourceScale = -2 end, ERR_OutOfRange, 'Negative sourceScale')
+   expectError(function() fx.sourceScale = nan end, ERR_InvalidValue, 'NaN sourceScale')
+   expectError(function() fx.angle = inf end, ERR_InvalidValue, 'Infinite angle')
+   expectError(function() fx.angle = nan end, ERR_InvalidValue, 'NaN angle')
+   expectError(function() fx.edgeMode = 4 end, ERR_OutOfRange, 'Invalid edgeMode')
+   expectError(function() fx.resampleMethod = VSM_BICUBIC end, ERR_NoSupport, 'Bicubic resampling')
+   expectError(function() fx.resampleMethod = 99 end, ERR_OutOfRange, 'Resample method above range')
+   assert((math.abs(fx.cellWidth - 0.25) < 1e-9) and (fx.sourceScale is 1) and (fx.shape is SYM_TRIANGLE) and
+      (fx.originX is 0) and (fx.angle is 0), 'Rejected values must not change the fields')
+
+   fx.{ shape=SYM_HEXAGON, cellWidth=20, cellHeight='30%', originX=-4.5, originY='10%', sourceCX=12, sourceCY='75%',
+      sourceScale=0.5, angle=-725, edgeMode=FEM_MIRROR, resampleMethod=VSM_NEIGHBOUR }
+   assert((fx.shape is SYM_HEXAGON) and (fx.cellWidth is 20) and (math.abs(fx.cellHeight - 0.3) < 1e-9) and
+      (fx.originX is -4.5) and (fx.sourceCX is 12) and (fx.sourceScale is 0.5) and (fx.angle is -725) and
+      (fx.edgeMode is FEM_MIRROR) and (fx.resampleMethod is VSM_NEIGHBOUR), 'Valid writes must read back')
+   fx.resampleMethod = VSM_AUTO
+   assert(fx.resampleMethod is VSM_AUTO, 'AUTO resampling must be accepted')
+
+   fx.{ cellHeight=nan, sourceCX=nan }
+   assert((fx.cellHeight != fx.cellHeight) and (fx.sourceCX != fx.sourceCX), 'NaN must restore undefined values')
+end
+
+-- An undefined CellHeight derives the required height for every shape.  A defined height must match it within 1e-3,
+-- otherwise the draw fails and the client is not rendered.
+
+@Test function CellHeightCompatibility()
+   local root3 = math.sqrt(3)
+   local cases = array<table> {
+      { SYM_TRIANGLE, nil, true }, { SYM_SQUARE, nil, true }, { SYM_RHOMBUS, nil, true }, { SYM_HEXAGON, nil, true },
+      { SYM_SQUARE, 16, true }, { SYM_RHOMBUS, 16.01, true }, { SYM_TRIANGLE, 8 * root3, true },
+      { SYM_HEXAGON, 13.8564, true }, { SYM_SQUARE, '25%', true },
+      { SYM_TRIANGLE, 16, false }, { SYM_HEXAGON, 16, false }, { SYM_SQUARE, 32, false }, { SYM_RHOMBUS, 8, false },
+      { SYM_SQUARE, 16.05, false }, { SYM_HEXAGON, '25%', false }
+   }
+   for case in values(cases) do
+      local fields = { sourceType=VSF_GRAPHIC, shape=case[0], cellWidth=16 }
+      if case[1] then fields.cellHeight = case[1] end
+      local p = symmetry(fields)
+      local drawn = rendered(at(p, 20, 20))
+      assert(drawn is case[2], f'Shape {case[0]} with cellHeight {case[1]}: drawn={drawn}, expected {case[2]}')
+   end
+end
+
+-- Mirrored pixels match across every pixel-aligned mirror through a lattice vertex, for every shape and for rotated,
+-- magnified and minified fragments.  The output is a non-trivial fold of the source, not a uniform fill.
+
+@Test function ReflectionSymmetry()
+   local variants = array<table> {
+      { angle=0, sourceScale=1 }, { angle=45, sourceScale=1.5 }, { angle=90, sourceScale=0.75 },
+      { angle=180, sourceScale=1, sourceCX=20, sourceCY='40%' }
+   }
+   for shape in values(SHAPES) do
+      for variant in values(variants) do
+         local fields = table.clone(variant)
+         fields.{ sourceType=VSF_GRAPHIC, shape=shape, cellWidth=16, originX=CENTRE, originY=CENTRE }
+         local p = symmetry(fields)
+         local label = f'Shape {shape} angle {variant.angle} scale {variant.sourceScale}'
+         expectMirrors(p, shape, label)
+         assert(distinctColours(p) >= 4, f'{label}: the fold must show several source colours')
+      end
+   end
+end
+
+-- The pattern repeats along whole-pixel lattice periods, from any origin.
+
+@Test function LatticePeriods()
+   for shape in values(SHAPES) do
+      for origin in values(array<table> { { CENTRE, CENTRE }, { 5, '17%' } }) do
+         local p = symmetry({ sourceType=VSF_GRAPHIC, shape=shape, cellWidth=16, originX=origin[0],
+            originY=origin[1], angle=30 })
+         for period in values(SHAPE_PERIODS[shape]) do
+            local dx, dy = period[0], period[1]
+            for y in {math.max(0, -dy) to math.min(SIZE, SIZE - dy)} do
+               for x in {0 to SIZE - dx} do
+                  local d = difference(at(p, x, y), at(p, x + dx, y + dy))
+                  assert(d <= 1, f'Shape {shape} period {dx},{dy} differs by {d} at {x},{y}')
+               end
+            end
+         end
+      end
+   end
+end
+
+-- A SQUARE fold computed in script matches nearest-neighbour output exactly, including a lattice origin in user units
+-- and percentages, an explicit source centre, magnification and quarter-turn rotations.
+
+function squareFold(PX:num, PY:num, W:num):<num, num>
+   local u = math.abs(PX - W * math.floor(PX / W + 0.5))
+   local v = math.abs(PY - W * math.floor(PY / W + 0.5))
+   if v > u then u, v = v, u end
+   return u - W / 3, v - W / 6
+end
+
+@Test function AnalyticSquareFold()
+   local scene <close>, filter = makeScene()
+   filter.new('OffsetFX', { sourceType=VSF_GRAPHIC })
+   local ref = render(scene)
+
+   local cases = array<table> {
+      { originX=0, originY=0, cx=CENTRE, cy=CENTRE, scale=1, angle=0 },
+      { originX=3, originY='10%', cx='25%', cy=40, scale=1, angle=0 },
+      { originX=CENTRE, originY=CENTRE, cx=CENTRE, cy=CENTRE, scale=2, angle=90 },
+      { originX=7, originY=11, cx=30, cy=26, scale=1, angle=180 },
+      { originX=7, originY=11, cx=30, cy=26, scale=1, angle=-90 }
+   }
+   for case in values(cases) do
+      local fields = { sourceType=VSF_GRAPHIC, shape=SYM_SQUARE, cellWidth=16, originX=case.originX,
+         originY=case.originY, sourceScale=case.scale, angle=case.angle, resampleMethod=VSM_NEIGHBOUR }
+      if case.cx != CENTRE then fields.sourceCX = case.cx end
+      if case.cy != CENTRE then fields.sourceCY = case.cy end
+      local p = symmetry(fields)
+
+      local ox = (case.originX is '10%') ? 6.4 : case.originX
+      local oy = (case.originY is '10%') ? 6.4 : case.originY
+      local cx = (case.cx is '25%') ? 16 : case.cx
+      local cy = case.cy
+      local a = math.rad(case.angle)
+      local cos, sin = math.floor(math.cos(a) + 0.5), math.floor(math.sin(a) + 0.5)
+      for y in {0 to SIZE} do
+         for x in {0 to SIZE} do
+            local fx, fy = squareFold(x + 0.5 - ox, y + 0.5 - oy, 16)
+            local sx = cx + (cos * fx + sin * fy) / case.scale
+            local sy = cy + (cos * fy - sin * fx) / case.scale
+            local expected = at(ref, math.floor(sx), math.floor(sy))
+            assert(str(at(p, x, y)) is str(expected), f'Case {cases.indexOf(case)} at {x},{y}: got ' ..
+               f'{str(at(p, x, y))}, expected {str(expected)} from {sx},{sy}')
+         end
+      end
+   end
+end
+
+-- An angle of 360 matches 0, and a non-zero angle changes the fold.
+
+@Test function AngleWrapsAndRotates()
+   local base = symmetry({ sourceType=VSF_GRAPHIC, cellWidth=16 })
+   local full = symmetry({ sourceType=VSF_GRAPHIC, cellWidth=16, angle=360 })
+   local turned = symmetry({ sourceType=VSF_GRAPHIC, cellWidth=16, angle=45 })
+   local same, changed = 0, 0
+   for i in {0 to SIZE * SIZE} do
+      if difference(base[i], full[i]) > 1 then same++ end
+      if difference(base[i], turned[i]) > 1 then changed++ end
+   end
+   assert(same is 0, f'Angle 360 must match angle 0 ({same} pixels differ)')
+   assert(changed > SIZE, f'Angle 45 must change the fold ({changed} pixels differ)')
+end
+
+-- In BOUNDING_BOX primitive units, unscaled lengths are fractions of the client's bounding box, which spans the page.
+
+@Test function BoundingBoxUnits()
+   local user = symmetry({ sourceType=VSF_GRAPHIC, shape=SYM_HEXAGON, cellWidth=16, originX=CENTRE, originY=8,
+      sourceCX=24, sourceCY=40 })
+   local box = symmetry({ sourceType=VSF_GRAPHIC, shape=SYM_HEXAGON, cellWidth=0.25, originX=0.5, originY=0.125,
+      sourceCX=0.375, sourceCY=0.625 }, { primitiveUnits=VUNIT_BOUNDING_BOX })
+   for i in {0 to SIZE * SIZE} do
+      assert(difference(user[i], box[i]) <= 1, f'Bounding-box units must match user units at pixel {i}')
+   end
+end
+
+-- Minifying a 2-unit checker by 4 averages red and green under BILINEAR and AUTO, while NEIGHBOUR reads single cells.
+
+@Test function MinificationAntiAliasing()
+   function minified(Method:num):table
+      local scene <close>, filter = makeScene({ content=checker })
+      local tile = filter.new('OffsetFX', { sourceType=VSF_GRAPHIC, x=16, y=16, width=32, height=32 })
+      filter.new('SymmetryFX', { input=tile, shape=SYM_SQUARE, cellWidth=16, sourceScale=0.25,
+         edgeMode=FEM_REPEAT, resampleMethod=Method })
+      return render(scene)
+   end
+
+   for method in values(array<int> { VSM_BILINEAR, VSM_AUTO }) do
+      local p = minified(method)
+      for i in {0 to SIZE * SIZE} do
+         local q = p[i]
+         assert((math.abs(q[0] - 127.5) < 20) and (math.abs(q[1] - 127.5) < 20) and (q[2] is 0) and (q[3] is 255),
+            f'Method {method}: minified pixel {i % SIZE},{math.floor(i / SIZE)} is {str(q)}')
+      end
+   end
+
+   local p = minified(VSM_NEIGHBOUR)
+   for i in {0 to SIZE * SIZE} do
+      local q = str(p[i])
+      assert((q is '255,0,0,255') or (q is '0,255,0,255'), f'NEIGHBOUR must read single cells, got {q} at {i}')
+   end
+end
+
+-- A small input subregion with a minified fragment: TRANSPARENT leaves gaps, the other modes fill the full filter
+-- region (the output does not follow the input's subregion), and REPEAT differs from MIRROR.
+
+@Test function EdgeModes()
+   local results = {}
+   for edge in values(EDGES) do
+      local scene <close>, filter = makeScene()
+      local tile = filter.new('OffsetFX', { sourceType=VSF_GRAPHIC, x=20, y=20, width=16, height=16 })
+      filter.new('SymmetryFX', { input=tile, shape=SYM_SQUARE, cellWidth=32, originX=CENTRE, originY=CENTRE,
+         sourceScale=0.25, edgeMode=edge })
+      results[edge] = render(scene)
+   end
+
+   local gaps = 0
+   for i in {0 to SIZE * SIZE} do
+      if results[FEM_TRANSPARENT][i][3] < 255 then gaps++ end
+      for edge in values(array<int> { FEM_CLAMP, FEM_REPEAT, FEM_MIRROR }) do
+         assert(results[edge][i][3] is 255, f'Edge mode {edge} left a gap at pixel {i % SIZE},{math.floor(i / SIZE)}')
+      end
+   end
+   assert(gaps > 0, 'TRANSPARENT must leave samples beyond the input empty')
+
+   local differ = 0
+   for i in {0 to SIZE * SIZE} do
+      if difference(results[FEM_REPEAT][i], results[FEM_MIRROR][i]) > 1 then differ++ end
+   end
+   assert(differ > 0, 'REPEAT and MIRROR must address the input differently')
+end
+
+-- Under rotation the input's pixels do not fill their device bounding box.  CLAMP, REPEAT and MIRROR must address the
+-- rotated region rather than its empty corners, leaving no gaps inside the rotated filter region.  Clamped taps keep
+-- the partial coverage of the tile's own anti-aliased edge pixels, about 200, as for LookupFX.
+
+@Test function RotatedEdgeModesLeaveNoGaps()
+   function insideRotated(X:num, Y:num):bool
+      local dx, dy = X + 0.5 - CENTRE, Y + 0.5 - CENTRE
+      local a = math.rad(-30)
+      local ux = CENTRE + dx * math.cos(a) - dy * math.sin(a)
+      local uy = CENTRE + dx * math.sin(a) + dy * math.cos(a)
+      return (ux >= 2) and (ux < SIZE - 2) and (uy >= 2) and (uy < SIZE - 2)
+   end
+
+   for edge in values(array<int> { FEM_CLAMP, FEM_REPEAT, FEM_MIRROR }) do
+      for shape in values(SHAPES) do
+         local scene <close>, filter = makeScene({ transform='rotate(30 32 32)' })
+         local tile = filter.new('OffsetFX', { sourceType=VSF_GRAPHIC, x=16, y=16, width=32, height=32 })
+         filter.new('SymmetryFX', { input=tile, shape=shape, cellWidth=24, sourceScale=0.5, edgeMode=edge })
+         local p = render(scene)
+         for y in {0 to SIZE} do
+            for x in {0 to SIZE} do
+               if insideRotated(x, y) then
+                  assert(at(p, x, y)[3] >= 180, f'Edge {edge} shape {shape} left a gap at {x},{y}: {str(at(p, x, y))}')
+               end
+            end
+         end
+      end
+   end
+end
+
+-- A scalar field folds at full precision: a horizontal ramp through a SQUARE fold is mirror symmetric after a
+-- gradient map, and the folded field can drive LightingFX.
+
+@Test function ScalarFields()
+   local scene <close>, filter = makeScene()
+   local position = filter.new('MathFX', { operator=MTH_POSITION, outputMode=FOM_VECTOR })
+   local ramp = filter.new('MathFX', { input=position, operator=MTH_VEC_X })
+   local fx = filter.new('SymmetryFX', { input=ramp, shape=SYM_SQUARE, cellWidth=16, originX=CENTRE,
+      originY=CENTRE, angle=20 })
+   filter.new('GradientMapFX', { input=fx })
+   local p = render(scene)
+   expectMirrors(p, SYM_SQUARE, 'Scalar ramp')
+   assert(distinctColours(p) >= 8, 'The folded ramp must keep its gradation')
+   assert(at(p, 3, 3)[3] is 255, 'The gradient-mapped scalar fold must be opaque')
+
+   local lit_scene <close>, lit_filter = makeScene()
+   local height = lit_filter.new('MathFX', { operator=MTH_POSITION, outputMode=FOM_VECTOR })
+   local x = lit_filter.new('MathFX', { input=height, operator=MTH_VEC_X })
+   local folded = lit_filter.new('SymmetryFX', { input=x, shape=SYM_HEXAGON, cellWidth=24 })
+   local light = lit_filter.new('LightingFX', { input=folded, type=LT_DIFFUSE, constant=1 })
+   check light.mtSetDistantLight(30, 40)
+   local q = render(lit_scene)
+   assert(q[SIZE * 10 + 10][3] is 255, f'LightingFX must render the folded height field: {str(q[SIZE * 10 + 10])}')
+end
+
+-- Vector components are repeated as stored, without rotation or reflection by their chamber.  A constant field stays
+-- constant through every shape and angle.
+
+@Test function VectorFieldsRepeatVerbatim()
+   for shape in values(SHAPES) do
+      local scene <close>, filter = makeScene()
+      local field = filter.new('MathFX', { sourceType=VSF_NONE, operator=MTH_PACK, valueA={ 0.25 }, valueB={ -0.75 },
+         outputMode=FOM_VECTOR })
+      local fx = filter.new('SymmetryFX', { input=field, shape=shape, cellWidth=16, angle=30 })
+      local diff = filter.new('MathFX', { input=fx, operator=MTH_SUBTRACT, valueB={ 0.25, -0.75 },
+         outputMode=FOM_VECTOR })
+      local abs = filter.new('MathFX', { input=diff, operator=MTH_ABS, outputMode=FOM_VECTOR })
+      local sum = filter.new('MathFX', { input=abs, operator=MTH_DOT, valueB={ 1, 1 } })
+      filter.new('MathFX', { input=sum, operator=MTH_GREATER, valueB={ 1e-6 }, outputMode=FOM_IMAGE,
+         alphaMode=MAM_OPAQUE })
+      local p = render(scene)
+      for i in {0 to SIZE * SIZE} do
+         assert((p[i][0] is 0) and (p[i][3] is 255), f'Shape {shape}: vector changed at {i % SIZE},' ..
+            f'{math.floor(i / SIZE)} ({str(p[i])})')
+      end
+   end
+end
+
+-- A seamless tile cropped from SymmetryFX at its published repeat size and repeated with TileFX matches the uncropped
+-- output.  SQUARE and RHOMBUS tiles are whole pixels.  TRIANGLE and HEXAGON tiles have an irrational height, so they
+-- are verified across their whole-pixel width with a tile spanning the full height.
+
+@Test function SeamlessTileExport()
+   local cases = array<table> {
+      { SYM_SQUARE, 16, 16 }, { SYM_RHOMBUS, 32, 32 }, { SYM_TRIANGLE, 48, SIZE }, { SYM_HEXAGON, 16, SIZE }
+   }
+   for case in values(cases) do
+      local shape, width, height = case[0], case[1], case[2]
+      local fields = { sourceType=VSF_GRAPHIC, shape=shape, cellWidth=16, angle=15 }
+      local full = symmetry(fields)
+
+      local scene <close>, filter = makeScene()
+      local fx = filter.new('SymmetryFX', fields)
+      local crop = filter.new('OffsetFX', { input=fx, x=0, y=0, width=width, height=height })
+      filter.new('TileFX', { input=crop })
+      local tiled = render(scene)
+      for i in {0 to SIZE * SIZE} do
+         local d = difference(full[i], tiled[i])
+         assert(d is 0, f'Shape {shape}: tiled export differs by {d} at {i % SIZE},{math.floor(i / SIZE)}')
+      end
+   end
+end
+
+-- Partial redraws match the corresponding pixels of full redraws, including minified and rotated draws.
+
+@Test function PartialRedrawsMatchFullDraws()
+   local clip = { left=11, top=7, right=45, bottom=50 }
+   for transform in values(array<str> { '', 'rotate(25 32 32)' }) do
+      for shape in values(SHAPES) do
+         for scale in values(array<double> { 1, 0.4 }) do
+            local scene <close>, filter = makeScene({ transform=(transform != '') ? transform : nil })
+            filter.new('SymmetryFX', { sourceType=VSF_GRAPHIC, shape=shape, cellWidth=14, sourceScale=scale,
+               edgeMode=FEM_MIRROR, originX=3, originY=5 })
+            local full = render(scene)
+            local partial = render(scene, clip)
+            for y in {clip.top to clip.bottom} do
+               for x in {clip.left to clip.right} do
+                  assert(str(at(full, x, y)) is str(at(partial, x, y)),
+                     f'"{transform}" shape {shape} scale {scale}: partial redraw differs at {x},{y}')
+               end
+            end
+         end
+      end
+   end
+end
+
+-- One filter shared by two clients, drawn repeatedly.  With BOUNDING_BOX filter units each client folds within its
+-- own filter region, so identical content at a translated position gives a translated result.
+
+@Test function SharedFilterAcrossClients()
+   local scene <close> = obj.new('VectorScene', { pageWidth=SIZE, pageHeight=SIZE, compliance=VSC_NONE })
+   local root = scene.new('VectorViewport', { width=SIZE, height=SIZE, colourSpace=VCS_SRGB })
+   local filter = scene.new('VectorFilter', { units=VUNIT_BOUNDING_BOX, primitiveUnits=VUNIT_USERSPACE,
+      x=0, y=0, width=1, height=1, colourSpace=VCS_SRGB })
+   check scene.mtAddDef('f', filter)
+   filter.new('SymmetryFX', { sourceType=VSF_GRAPHIC, shape=SYM_HEXAGON, cellWidth='25%', angle=10 })
+   for offset in values(array<int> { 0, 32 }) do
+      local group = root.new('VectorGroup', { filter='url(#f)' })
+      group.new('VectorRectangle', { x=offset, y=offset, width=20, height=32, fill='#ff0000' })
+      group.new('VectorRectangle', { x=offset + 20, y=offset, width=12, height=16, fill='#00ff00' })
+      group.new('VectorRectangle', { x=offset + 20, y=offset + 16, width=12, height=16, fill='#0000ff' })
+   end
+
+   local first = render(scene)
+   for draw in {0 to 3} do
+      local p = render(scene)
+      for y in {0 to 32} do
+         for x in {0 to 32} do
+            assert(str(at(p, x, y)) is str(at(first, x, y)), f'Draw {draw} differs at {x},{y}')
+            assert(str(at(p, x + 32, y + 32)) is str(at(p, x, y)), f'Draw {draw}: second client differs at {x},{y}')
+         end
+      end
+   end
+end
+
+-- A linearRGB filter samples RGBA8 input in its own encoding and returns sRGB, so the fold matches an sRGB filter.
+
+@Test function LinearColourSpace()
+   local srgb = symmetry({ sourceType=VSF_GRAPHIC, shape=SYM_SQUARE, cellWidth=16, angle=30 })
+   local linear = symmetry({ sourceType=VSF_GRAPHIC, shape=SYM_SQUARE, cellWidth=16, angle=30 },
+      { colourSpace=VCS_LINEAR_RGB })
+   local worst = 0
+   for i in {0 to SIZE * SIZE} do worst = math.max(worst, difference(srgb[i], linear[i])) end
+   assert(worst <= 3, f'A linearRGB filter must match the sRGB fold within rounding, differs by {worst}')
+end
+
+@Test function XMLDefAndEffectXML()
+   local scene <close>, filter = makeScene()
+   local source = filter.new('OffsetFX', { sourceType=VSF_GRAPHIC })
+   local fx = filter.new('SymmetryFX', { input=source, shape=SYM_RHOMBUS, cellWidth=20, cellHeight='50%',
+      originX='10%', originY=4, sourceCX='30%', sourceCY=12, sourceScale=2, angle=45, edgeMode=FEM_MIRROR,
+      resampleMethod=VSM_NEIGHBOUR })
+
+   local def:str = fx.xmlDef
+   for attrib in values(array<str> { 'shape="rhombus"', 'cellWidth="20"', 'cellHeight="50%"', 'originX="10%"',
+      'originY="4"', 'sourceCX="30%"', 'sourceCY="12"', 'sourceScale="2"', 'angle="45"', 'edgeMode="mirror"',
+      'image-rendering="optimizeSpeed"' }) do
+      assert(def.find(attrib, 0, true), f'XMLDef must include {attrib}: {def}')
+   end
+   assert(def.startsWith('xvg:feSymmetry '), f'XMLDef element: {def}')
+
+   local xml:str = filter.effectXML
+   assert(xml.find('<xvg:feSymmetry', 0, true) and xml.find('in="effect0"', 0, true),
+      f'EffectXML must include the primitive and its input: {xml}')
+
+   fx.{ shape=SYM_TRIANGLE, cellWidth='25%', cellHeight=0 / 0, originX=0, originY=0, sourceCX=0 / 0,
+      sourceCY=0 / 0, sourceScale=1, angle=0, edgeMode=FEM_CLAMP, resampleMethod=VSM_BILINEAR }
+   assert(fx.xmlDef is 'xvg:feSymmetry', f'Default XMLDef: {fx.xmlDef}')
+
+   fx.{ edgeMode=FEM_TRANSPARENT, resampleMethod=VSM_AUTO, shape=SYM_HEXAGON }
+   def = fx.xmlDef
+   assert(def.find('edgeMode="transparent"', 0, true) and def.find('xvg:resampleMethod="0"', 0, true) and
+      def.find('shape="hexagon"', 0, true), f'XMLDef transparent/auto/hexagon: {def}')
+end
+
+-- A filter without an input is refused when drawn and the client is not rendered.
+
+@Test function MissingInputIsRejected()
+   local p = symmetry({ sourceType=VSF_NONE })
+   assert(not rendered(at(p, 20, 20)), f'A SymmetryFX without an input must not render: {str(at(p, 20, 20))}')
+end
+
+@Test function NativeUnitTests()
+   local passed, total = mod.test('filter', 'filter:symmetry')
+   if total > 0 then
+      assert(passed is total,
+         f'Native filter:symmetry unit tests failed ({passed}/{total}).  Use --log-api for details.')
+   end
+end

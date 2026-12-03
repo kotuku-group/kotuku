@@ -1055,6 +1055,69 @@ field, using the refracted image as the surface colour of `xvg:feLighting`.  The
 &lt;/defs&gt;
 </pre>
 
+The `xvg:feSymmetry` element folds a fragment of its input into a kaleidoscope with @SymmetryFX.  The output is
+reflected across a lattice of mirrors, so the pattern is continuous across every mirror line whatever the content of
+the input.  Its attributes are unprefixed:
+
+<list type="bullet">
+<li>`in`: the input to fold, as for standard primitives.  A scalar or vector field keeps its data kind, and vector
+components are repeated without being rotated.  Sets @FilterEffect.Input.</li>
+<li>`shape`: `triangle` (the default) for 6-fold rosettes, `square` for 8-fold rosettes, `rhombus` for diamonds
+mirrored along both diagonals, or `hexagon` for 12-fold rosettes.  Sets @SymmetryFX.Shape.</li>
+<li>`cellWidth`: the horizontal spacing of the lattice, as a positive length.  A percentage refers to the width of the
+filter region.  The default is `25%`.  Sets @SymmetryFX.CellWidth.</li>
+<li>`cellHeight`: normally omitted, in which case the shape's own height is used: the cell width for `square` and
+`rhombus`, and `sqrt(3)/2` times the cell width for `triangle` and `hexagon`.  A value that differs from that height
+by more than 0.1% prevents the filter from being drawn.  A percentage refers to the height of the filter region, so
+omit `cellHeight` when the region is not square.  Sets @SymmetryFX.CellHeight.</li>
+<li>`originX` and `originY`: the position of a lattice vertex, relative to the top-left corner of the filter region.
+The defaults are `0`.  Sets @SymmetryFX.OriginX and @SymmetryFX.OriginY.</li>
+<li>`sourceCX` and `sourceCY`: the point of the input that appears at the centre of each mirror chamber.  A
+percentage refers to the input's subregion, which is also the default position of its centre.  Sets
+@SymmetryFX.SourceCX and @SymmetryFX.SourceCY.</li>
+<li>`sourceScale`: a positive magnification of the input fragment.  `2` doubles the size of the motif and `0.5` shows
+twice as much of the input in each chamber.  The default is `1`.  Sets @SymmetryFX.SourceScale.</li>
+<li>`angle`: a clockwise rotation of the input fragment within each chamber, in degrees.  The default is `0`.  Sets
+@SymmetryFX.Angle.</li>
+<li>`edgeMode`: `clamp` (the default), `transparent`, `repeat` or `mirror`, for fragments that extend beyond the
+input's subregion.  The `feConvolveMatrix` keywords `none`, `duplicate` and `wrap` are accepted as aliases of
+`transparent`, `clamp` and `repeat`.  Sets @SymmetryFX.EdgeMode.</li>
+<li>`image-rendering` and `resampleMethod`: `image-rendering="optimizeSpeed"` or `resampleMethod="neighbour"`
+selects nearest-neighbour sampling.  `resampleMethod` also accepts `neighbor`, `bilinear` (the default) and `auto`.
+The numeric `xvg:resampleMethod` attribute written by @VectorFilter.EffectXML is accepted as well.  Sets
+@SymmetryFX.ResampleMethod.</li>
+</list>
+
+The shared `x`, `y`, `width`, `height`, `result` and `color-interpolation-filters` attributes apply as they do to
+standard primitives.  The default subregion is the filter region, even when the input is smaller.  With
+`primitiveUnits="objectBoundingBox"`, plain numbers in the length attributes are fractions of the bounding box.
+Invalid attribute values log a warning and retain their defaults.  Other renderers do not draw the element.
+
+Each shape repeats over an axis-aligned rectangle that can be cropped and repeated seamlessly with `feTile`: `W` by
+`W` for `square`, `2W` by `2W` for `rhombus`, `3W` by `sqrt(3)W` for `triangle` and `W` by `sqrt(3)W` for `hexagon`,
+where `W` is the cell width.  Only the `square` and `rhombus` tiles have whole-pixel heights when `W` is a whole
+number of pixels.
+
+The first filter below turns an image into hexagonal rosettes, magnifying and turning the fragment taken from the
+upper left of the image.  The second folds a noise height field into square tiles before lighting the element's
+own paint with it, so that the embossed relief is mirrored with the pattern.
+
+<pre>
+&lt;defs xmlns:xvg="http://www.kotuku.dev/xmlns/svg"&gt;
+  &lt;filter id="rosette"&gt;
+    &lt;xvg:feSymmetry in="SourceGraphic" shape="hexagon" cellWidth="20%" sourceCX="30%" sourceCY="25%"
+      sourceScale="1.5" angle="15"/&gt;
+  &lt;/filter&gt;
+  &lt;filter id="tiles" filterUnits="userSpaceOnUse" x="0" y="0" width="256" height="256"&gt;
+    &lt;xvg:feFractalNoise baseFrequency="0.05" outputMode="height" result="noise"/&gt;
+    &lt;xvg:feSymmetry in="noise" shape="square" cellWidth="64" edgeMode="mirror" result="height"/&gt;
+    &lt;xvg:feLighting in="height" in2="SourceGraphic" surfaceScale="12" specularConstant="0.3"&gt;
+      &lt;feDistantLight azimuth="225" elevation="40"/&gt;
+    &lt;/xvg:feLighting&gt;
+  &lt;/filter&gt;
+&lt;/defs&gt;
+</pre>
+
 The `xvg:feEdge` element measures the slope of a height field with @EdgeFX, for edge detection, outlines, slope
 masks, direction fields and normal maps.  Its attributes are unprefixed:
 

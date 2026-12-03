@@ -4961,6 +4961,7 @@ end
       { name='Oversized tile', effects=flood .. '<feTile in="tile" x="-4" y="-4" width="72" height="72"/>', alpha=255 },
       { name='Lookup', effects=flood ..
          '<xvg:feLookup in="tile" edgeMode="repeat" scaleX="4" scaleY="4" offsetX="-1.5" offsetY="-1.5"/>', alpha=255 },
+      { name='Symmetry', effects=flood .. '<xvg:feSymmetry in="tile" edgeMode="repeat"/>', alpha=255 },
       { name='Displacement', effects=flood .. '<feFlood flood-color="gray" result="map"/>' ..
          '<feDisplacementMap in="tile" in2="map" scale="1" xvg:edgeMode="repeat"/>', alpha=255 },
       { name='Turbulence', effects='<feTurbulence type="fractalNoise" baseFrequency="0"/>', alpha=127 },
@@ -5676,6 +5677,167 @@ end
    local plain <close> = obj.new('svg', { statement='<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64">' ..
       '<filter id="f"><feRefraction heightMap="SourceAlpha"/></filter></svg>' })
    assert(refractionFX(plain) is nil, 'feRefraction without the Kotuku namespace must be ignored')
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- xvg:feSymmetry, declared global because of the 200-local limit.  The content is LOOKUP_CONTENT: red on the left
+-- half and lime on the right, with blue over the top quarter of the right half.
+
+global function symmetryDocument(Effects:str, Attribs:str, Content:str):obj
+   return document(Effects, Content ?? LOOKUP_CONTENT, 64, f'{KOTUKU_NS} {Attribs ?? ""}')
+end
+
+global function symmetryFX(SVG:obj!):obj
+   local _, filter = check SVG.scene.mtFindDef('f')
+   local ids = filter.children('SymmetryFX')
+   if (not ids) or (#ids is 0) then return nil end
+   return obj.find(ids[0])
+end
+
+global function symmetryRoundTrip(Effects:str, Label:str):str
+   local svg <close> = symmetryDocument(Effects)
+   local xml = effectXML(svg)
+   local loaded <close> = symmetryDocument(xml)
+   local diff = imageDifference(draw(svg, 64), draw(loaded, 64))
+   assert(diff is 0, f'{Label}: EffectXML must re-parse to an identical render (max difference {diff}): {xml}')
+   assert(effectXML(loaded) is xml, f'{Label}: the reloaded filter must export the same XML: {effectXML(loaded)}')
+   return xml
+end
+
+@Test global function SymmetryParsesAttributesAndAliases()
+   local svg <close> = symmetryDocument('<xvg:feSymmetry in="SourceGraphic" shape="square" cellWidth="16" ' ..
+      'cellHeight="16" originX="4" originY="-2" sourceCX="40%" sourceCY="20" sourceScale="2" angle="30" ' ..
+      'edgeMode="wrap" resampleMethod="neighbor" x="2" y="3" width="40" height="50"/>')
+   local fx = symmetryFX(svg)
+   assert(fx, 'xvg:feSymmetry must create a SymmetryFX')
+   assert(fx.shape is SYM_SQUARE, f'shape must be SQUARE, got {fx.shape}')
+   assert((fx.cellWidth is 16) and (fx.cellHeight is 16),
+      f'Cell size must be 16x16, got {fx.cellWidth}x{fx.cellHeight}')
+   assert((fx.originX is 4) and (fx.originY is -2), f'Origin must be 4,-2, got {fx.originX},{fx.originY}')
+   assert((math.abs(fx.sourceCX - 0.4) < 1e-9) and (fx.sourceCY is 20), f'Source centre is {fx.sourceCX},{fx.sourceCY}')
+   assert((fx.sourceScale is 2) and (fx.angle is 30), f'Scale and angle are {fx.sourceScale},{fx.angle}')
+   assert(fx.edgeMode is FEM_REPEAT, 'wrap must alias REPEAT')
+   assert(fx.resampleMethod is VSM_NEIGHBOUR, 'neighbor must select NEIGHBOUR')
+   assert((fx.x is 2) and (fx.y is 3) and (fx.width is 40) and (fx.height is 50), 'The subregion must be parsed')
+
+   for alias, mode in { none=FEM_TRANSPARENT, transparent=FEM_TRANSPARENT, duplicate=FEM_CLAMP, clamp=FEM_CLAMP,
+         repeat=FEM_REPEAT, mirror=FEM_MIRROR } do
+      local doc <close> = symmetryDocument(f'<xvg:feSymmetry edgeMode="{alias}"/>')
+      assert(symmetryFX(doc).edgeMode is mode, f'edgeMode="{alias}" must select {mode}')
+   end
+
+   for shape, value in { triangle=SYM_TRIANGLE, square=SYM_SQUARE, rhombus=SYM_RHOMBUS, hexagon=SYM_HEXAGON } do
+      local doc <close> = symmetryDocument(f'<xvg:feSymmetry shape="{shape}"/>')
+      assert(symmetryFX(doc).shape is value, f'shape="{shape}" must select {value}')
+   end
+
+   local methods = { { 'resampleMethod="auto"', VSM_AUTO }, { 'resampleMethod="neighbour"', VSM_NEIGHBOUR },
+      { 'resampleMethod="bilinear"', VSM_BILINEAR }, { 'xvg:resampleMethod="0"', VSM_AUTO },
+      { 'image-rendering="optimizeSpeed"', VSM_NEIGHBOUR }, { 'image-rendering="optimizeQuality"', VSM_BILINEAR } }
+   for _, case in methods do
+      local doc <close> = symmetryDocument(f'<xvg:feSymmetry {case[0]}/>')
+      assert(symmetryFX(doc).resampleMethod is case[1], f'{case[0]} must select resample method {case[1]}')
+   end
+end
+
+-- A square kaleidoscope whose lattice vertex sits at the page centre mirrors the asymmetric content across both
+-- axes through that centre.
+
+@Test global function SymmetryDrawsMirroredContent()
+   local svg <close> = symmetryDocument('<xvg:feSymmetry in="SourceGraphic" shape="square" cellWidth="16" ' ..
+      'originX="32" originY="32" sourceCX="20" sourceCY="12"/>')
+   local bmp <close> = draw(svg, 64)
+   local opaque = 0
+   for y in {0 to 64 by 3} do
+      for x in {0 to 64 by 3} do
+         local p = mGfx.ReadRGBPixel(bmp, x, y)
+         local a = { p.red, p.green, p.blue, p.alpha }
+         if a[3] is 255 then opaque++ end
+         for m in values({ { 63 - x, y }, { x, 63 - y } }) do
+            local q = mGfx.ReadRGBPixel(bmp, m[0], m[1])
+            local d = math.max(math.abs(a[0] - q.red), math.abs(a[1] - q.green), math.abs(a[2] - q.blue),
+               math.abs(a[3] - q.alpha))
+            assert(d <= 1, f'Pixel {x},{y} ({a[0]},{a[1]},{a[2]},{a[3]}) must mirror to {m[0]},{m[1]} ' ..
+               f'({q.red},{q.green},{q.blue},{q.alpha})')
+         end
+      end
+   end
+   assert(opaque is 22 * 22, f'The kaleidoscope must fill the filter region, {opaque} of {22 * 22} samples are opaque')
+
+   -- The source fragment spans the red/blue boundary, so both colours must appear.
+
+   local left = mGfx.ReadRGBPixel(bmp, 26, 30)
+   local lr, lg, lb = left.red, left.green, left.blue
+   local right = mGfx.ReadRGBPixel(bmp, 37, 30)
+   assert(((lr is 255) and (lg is 0) and (lb is 0)) or ((right.red is 255) and (right.green is 0)),
+      'Red source content must be folded into the output')
+end
+
+@Test global function SymmetryRoundTripsEffectXML()
+   local xml = symmetryRoundTrip('<xvg:feSymmetry in="SourceGraphic"/>', 'Defaults')
+   assert(xml is '<xvg:feSymmetry in="SourceGraphic"/>', f'Default attributes must be omitted: {xml}')
+
+   xml = symmetryRoundTrip('<xvg:feSymmetry in="SourceGraphic" shape="hexagon" cellWidth="12" originX="5" ' ..
+      'originY="7" sourceCX="30%" sourceCY="24" sourceScale="1.5" angle="20" edgeMode="mirror"/>', 'Hexagon')
+   for attrib in values({ 'shape="hexagon"', 'cellWidth="12"', 'originX="5"', 'originY="7"', 'sourceCX="30%"',
+         'sourceCY="24"', 'sourceScale="1.5"', 'angle="20"', 'edgeMode="mirror"' }) do
+      assert(xml.find(attrib, 0, true), f'EffectXML must contain {attrib}: {xml}')
+   end
+
+   symmetryRoundTrip('<xvg:feSymmetry in="SourceGraphic" shape="square" cellWidth="20%" cellHeight="20%" ' ..
+      'edgeMode="transparent" image-rendering="optimizeSpeed"/>', 'Square')
+   symmetryRoundTrip('<xvg:feSymmetry in="SourceGraphic" shape="rhombus" sourceScale="0.5" edgeMode="repeat" ' ..
+      'xvg:resampleMethod="0"/>', 'Minified rhombus')
+   symmetryRoundTrip('<xvg:feSymmetry in="SourceGraphic" angle="-45" x="8" y="8" width="48" height="48" ' ..
+      'result="k"/><feOffset in="k" dx="1"/>', 'Subregion')
+end
+
+@Test global function SymmetryInvalidAttributesKeepDefaults()
+   local svg <close> = symmetryDocument('<xvg:feSymmetry in="SourceGraphic" shape="octagon" cellWidth="-3" ' ..
+      'cellHeight="abc" originX="nan" originY="4q" sourceCX="1e" sourceCY="inf" sourceScale="0" angle="inf" ' ..
+      'edgeMode="sideways" image-rendering="crisp" resampleMethod="cubic" xvg:resampleMethod="7"/>')
+   local xml = effectXML(svg)
+   assert(xml is '<xvg:feSymmetry in="SourceGraphic"/>', f'Invalid attributes must keep the defaults: {xml}')
+end
+
+-- A cellHeight that does not match the shape is accepted by the parser but fails the draw.  The scene then skips the
+-- filtered vector, instead of drawing a distorted kaleidoscope.
+
+@Test global function SymmetryRejectsIncompatibleCellHeight()
+   local empty_doc <close> = symmetryDocument('', nil, '<g/>')
+   local empty <close> = draw(empty_doc, 64)
+
+   local good <close> = symmetryDocument('<xvg:feSymmetry in="SourceGraphic" shape="square" cellWidth="16" ' ..
+      'cellHeight="16"/>')
+   assert(imageDifference(draw(good, 64), empty) > 0, 'A compatible cellHeight must draw the kaleidoscope')
+
+   local bad <close> = symmetryDocument('<xvg:feSymmetry in="SourceGraphic" shape="triangle" cellWidth="16" ' ..
+      'cellHeight="16"/>')
+   assert(symmetryFX(bad).cellHeight is 16, 'The parser must accept the cellHeight value')
+   local diff = imageDifference(draw(bad, 64), empty)
+   assert(diff is 0, f'An incompatible cellHeight must skip the filtered vector (max difference {diff})')
+end
+
+@Test global function SymmetryRequiresKotukuNamespace()
+   local default_ns <close> = symmetryDocument('<feSymmetry xmlns="http://www.kotuku.dev/xmlns/svg" ' ..
+      'in="SourceGraphic" shape="square"/>')
+   assert(symmetryFX(default_ns), 'feSymmetry in the Kotuku default namespace must be recognised')
+   assert(mGfx.ReadRGBPixel(draw(default_ns, 64), 32, 32).alpha is 255, 'The default-namespace symmetry must draw')
+
+   local plain <close> = obj.new('svg', { statement='<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64">' ..
+      '<filter id="f"><feSymmetry shape="square"/></filter></svg>' })
+   assert(symmetryFX(plain) is nil, 'feSymmetry without the Kotuku namespace must be ignored')
+end
+
+-- Like the other xvg: filter elements, xvg:feSymmetry still draws in a document that declares strict compliance.
+
+@Test global function SymmetryDrawsUnderStrictCompliance()
+   for mode in values(array<str> { 'svg1', 'svg2' }) do
+      local svg <close> = symmetryDocument('<xvg:feSymmetry in="SourceGraphic" shape="square"/>',
+         f'xvg:compliance="{mode}"')
+      assert(symmetryFX(svg), f'xvg:feSymmetry must be created under {mode}')
+      assert(mGfx.ReadRGBPixel(draw(svg, 64), 32, 32).alpha is 255, f'xvg:feSymmetry must draw under {mode}')
+   end
 end
 
 ----------------------------------------------------------------------------------------------------------------------

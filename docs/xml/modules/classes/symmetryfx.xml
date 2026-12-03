@@ -1,0 +1,224 @@
+<?xml version="1.0"?>
+<?xml-stylesheet type="text/xsl" href="class.xsl"?>
+
+<book>
+  <info>
+    <name>SymmetryFX</name>
+    <type>class</type>
+    <module>Filter</module>
+    <comment>Folds its input into kaleidoscopic reflection patterns.</comment>
+    <version>1</version>
+    <id>88f7c5ff</id>
+    <idstring>SYMMETRYFX</idstring>
+    <category>Graphics</category>
+    <copyright>Paul Manias © 2010-2026</copyright>
+    <description>
+<p>SymmetryFX forms kaleidoscopic textures by reflecting a fragment of its <class name="FilterEffect" field="Input">FilterEffect.Input</class> across a lattice of mirrors.  The output plane is folded onto a single fundamental chamber of the lattice, and every output pixel samples the input at the corresponding position within that chamber.  Every crossing of a mirror is an exact reflection, so the pattern is continuous across mirror lines whatever the content of the input.</p>
+<p>The <fl>Shape</fl> selects one of the four Euclidean reflection groups, which are the only lattices of mirrors that fold the plane continuously:</p>
+<types type="Shape">
+<type name="TRIANGLE">Equilateral triangles with 6-fold rosettes at their vertices (<code>p3m1</code>, <code>*333</code>).</type>
+<type name="SQUARE">Squares divided into eight right isosceles triangles, with 8-fold rosettes (<code>p4m</code>, <code>*442</code>).</type>
+<type name="RHOMBUS">Diamonds with mirrors along both 45 degree diagonals (<code>pmm</code> rotated by 45 degrees, <code>*2222</code>).</type>
+<type name="HEXAGON">Point-up hexagons divided into twelve 30-60-90 triangles, with 12-fold rosettes (<code>p6m</code>, <code>*632</code>).</type>
+</types>
+<p>The result has the same data kind as the input, so <code>SCALAR_F32</code> height fields and <code>VECTOR_F32</code> fields are folded at full precision.  Vector components are repeated as stored and are not rotated or reflected with their chambers, and a normal map is not recognised as such after folding.  Fold height fields before generating normals from them, for instance with <class name="LightingFX">LightingFX</class>.</p>
+<header>Lattice geometry</header>
+<p><fl>CellWidth</fl> sets the horizontal spacing of the lattice.  <fl>CellHeight</fl> is normally left undefined, in which case the height required by the shape is used: equal to the width for <code>SQUARE</code> and <code>RHOMBUS</code>, and <code>sqrt(3)/2</code> times the width for <code>TRIANGLE</code> and <code>HEXAGON</code>.  A defined <fl>CellHeight</fl> must match the required height within a relative tolerance of <code>0.001</code>, otherwise drawing fails with <code>ERR::InvalidValue</code>.  Percentages in <fl>CellWidth</fl> and <fl>CellHeight</fl> refer to different axes of the filter region, so omit <fl>CellHeight</fl> in a rectangular filter region.</p>
+<p><fl>OriginX</fl> and <fl>OriginY</fl> position the lattice relative to the top-left corner of the filter region.  The origin is a mirror vertex: the centre of an 8-fold rosette for <code>SQUARE</code>, a 6-fold vertex for <code>TRIANGLE</code>, a 4-fold vertex for <code>RHOMBUS</code> and the centre of a hexagon for <code>HEXAGON</code>.</p>
+<p>The lattice repeats along two primitive translation vectors.  The pattern also repeats over an axis-aligned rectangle, which can be extracted and repeated seamlessly with <class name="TileFX">TileFX</class>.  For a cell width <code>W</code>:</p>
+<types type="Shape">
+<type name="TRIANGLE">Repeats along <code>(1.5W, 0.866W)</code> and <code>(0, 1.732W)</code>.  Seamless tile <code>3W</code> by <code>1.732W</code>.</type>
+<type name="SQUARE">Repeats along <code>(W, 0)</code> and <code>(0, W)</code>.  Seamless tile <code>W</code> by <code>W</code>.</type>
+<type name="RHOMBUS">Repeats along <code>(W, W)</code> and <code>(W, -W)</code>.  Seamless tile <code>2W</code> by <code>2W</code>.</type>
+<type name="HEXAGON">Repeats along <code>(W, 0)</code> and <code>(0.5W, 0.866W)</code>.  Seamless tile <code>W</code> by <code>1.732W</code>.</type>
+</types>
+<header>Source fragment</header>
+<p>Positions inside the fundamental chamber are measured from the chamber's centroid.  The input is sampled around the point given by <fl>SourceCX</fl> and <fl>SourceCY</fl>, which defaults to the centre of the input's subregion.  <fl>SourceScale</fl> magnifies the fragment, so <code>2</code> doubles the size of the motif and <code>0.5</code> shows twice as much of the input in each chamber.  <fl>Angle</fl> rotates the fragment clockwise within the chamber.  Rotating the lattice itself is achieved with the transform of the client.</p>
+<p><fl>EdgeMode</fl> selects how the input is addressed when the folded fragment extends beyond the input's subregion. <code>REPEAT</code> and <code>MIRROR</code> wrap continuously over the subregion.</p>
+<header>Sampling</header>
+<p><code>RGBA8</code> input is sampled in its own colour encoding with alpha-weighted bilinear interpolation.  When the fragment is minified, because <fl>SourceScale</fl> is less than 1 or the client's transform is anisotropic, <code>BILINEAR</code> and <code>AUTO</code> sampling fold a stratified grid of up to 8 by 8 sub-pixel positions per output pixel, which avoids aliasing within the chambers and along their mirror lines.  <code>NEIGHBOUR</code> always samples a single point.</p>
+<p>Any output pixel can read any part of the input, so the full filter region is processed when it can be allocated. Otherwise processing is limited to the visible page and a margin, and samples that land beyond it read as empty.</p></description>
+    <source>
+      <file path="classes/">filter_symmetry.cpp</file>
+    </source>
+  </info>
+
+  <actions>
+    <action>
+      <name>Draw</name>
+      <comment>Render the effect to the target bitmap.</comment>
+      <prototype>ERR acDraw(*Object, DOUBLE X, DOUBLE Y, DOUBLE Width, DOUBLE Height)</prototype>
+      <tiriPrototype>err = Object.acDraw(X:num, Y:num, Width:num, Height:num)</tiriPrototype>
+      <input>
+        <param type="INT" name="X">The X position of the region to be drawn.</param>
+        <param type="INT" name="Y">The Y position of the region to be drawn.</param>
+        <param type="INT" name="Width">The width of the region to be drawn.</param>
+        <param type="INT" name="Height">The height of the region to be drawn.</param>
+      </input>
+    </action>
+
+  </actions>
+
+  <fields>
+    <field>
+      <name>Angle</name>
+      <comment>Clockwise rotation of the source fragment, in degrees.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>Rotates the fragment of the input about <fl>SourceCX</fl> and <fl>SourceCY</fl> within each chamber.  The lattice itself is not rotated.  Multiples of 90 degrees are applied exactly.  The value must be finite and defaults to 0.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>CellHeight</name>
+      <comment>Optional vertical spacing of the symmetry lattice.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>UNIT</type>
+      <description>
+<p>The height of a regular lattice is fixed by its width, so CellHeight is normally left undefined and the required height is derived from <fl>CellWidth</fl>: equal to the width for <code>SQUARE</code> and <code>RHOMBUS</code>, and <code>sqrt(3)/2</code> times the width for <code>TRIANGLE</code> and <code>HEXAGON</code>.  A defined value is checked when drawing, and must lie within a relative tolerance of <code>0.001</code> of the required height, otherwise drawing fails with <code>ERR::InvalidValue</code>.  The geometry is always derived from <fl>CellWidth</fl>.</p>
+<p>A percentage refers to the height of the filter region.  The value must be greater than zero, and an undefined (NaN) value restores the default.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>CellWidth</name>
+      <comment>Horizontal spacing of the symmetry lattice.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>UNIT</type>
+      <description>
+<p>The width of a cell is the horizontal period of the <code>SQUARE</code> and <code>HEXAGON</code> lattices, which is the flat-to-flat width of a hexagon, the side of a triangle for <code>TRIANGLE</code>, and the width of a diamond for <code>RHOMBUS</code>.  A percentage refers to the width of the filter region.  In <code>BOUNDING_BOX</code> primitive units, other values are fractions of the client's width.</p>
+<p>The value must be finite and greater than zero, and defaults to <code>25%</code>.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>EdgeMode</name>
+      <comment>Selects how the input is addressed outside of its primitive subregion.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="FEM">FEM</type>
+      <description>
+<p>Defaults to <code>CLAMP</code>, which extends the edges of the input.  <code>TRANSPARENT</code> leaves samples beyond the input empty, and <code>REPEAT</code> and <code>MIRROR</code> wrap the folded fragment continuously over the input's subregion.</p>
+<types lookup="FEM"/>
+      </description>
+    </field>
+
+    <field>
+      <name>OriginX</name>
+      <comment>Horizontal position of the lattice origin, relative to the left edge of the filter region.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>UNIT</type>
+      <description>
+<p>The origin is a mirror vertex of the lattice.  A percentage refers to the width of the filter region.  In <code>BOUNDING_BOX</code> primitive units, other values are fractions of the client's width.  The value must be finite and defaults to 0.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>OriginY</name>
+      <comment>Vertical position of the lattice origin, relative to the top edge of the filter region.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>UNIT</type>
+      <description>
+<p>A percentage refers to the height of the filter region.  In <code>BOUNDING_BOX</code> primitive units, other values are fractions of the client's height.  The value must be finite and defaults to 0.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>ResampleMethod</name>
+      <comment>Selects the method used to sample the input between pixel centres.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="VSM">VSM</type>
+      <description>
+<p><code>NEIGHBOUR</code> and <code>BILINEAR</code> are supported, and <code>AUTO</code> selects <code>BILINEAR</code>.  Bilinear sampling folds multiple sub-pixel samples where the fragment is minified.  Other values return <code>ERR::NoSupport</code>.</p>
+<types lookup="VSM"/>
+      </description>
+    </field>
+
+    <field>
+      <name>Shape</name>
+      <comment>Selects the reflection lattice.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="SYM">SYM</type>
+      <description>
+<p>The default is <code>TRIANGLE</code>.  Values outside of the <code>SYM</code> range return <code>ERR::OutOfRange</code>.</p>
+<types lookup="SYM"/>
+      </description>
+    </field>
+
+    <field>
+      <name>SourceCX</name>
+      <comment>Horizontal centre of the source fragment.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>UNIT</type>
+      <description>
+<p>The centroid of each chamber samples the input at this position.  If undefined, the centre of the input's subregion is used.  A percentage refers to the input's subregion, so <code>50%</code> is its centre.  Other values are user coordinates, or fractions of the client's bounding box in <code>BOUNDING_BOX</code> primitive units.  Infinite values return <code>ERR::InvalidValue</code>, and an undefined (NaN) value restores the default.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>SourceCY</name>
+      <comment>Vertical centre of the source fragment.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>UNIT</type>
+      <description>
+<p>The vertical counterpart of <fl>SourceCX</fl>.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>SourceScale</name>
+      <comment>Magnification of the source fragment.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>A value of 2 doubles the size of the motif in each chamber, and 0.5 shows twice as much of the input.  The value must be finite and greater than zero, and defaults to 1.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>XMLDef</name>
+      <comment>Describes the primitive using the <class name="FilterEffect" field="XMLDef">FilterEffect.XMLDef</class> format.</comment>
+      <access read="G">Get</access>
+      <type>STRING</type>
+      <description>
+<p>The element is <code>xvg:feSymmetry</code>.  Only attributes with non-default values are written.</p>
+      </description>
+      <tags>caller-owns-result</tags>
+    </field>
+
+  </fields>
+  <types>
+    <constants lookup="FEM" comment="Filter input edge addressing modes.">
+      <const name="CLAMP">Extend the nearest edge sample.</const>
+      <const name="MIRROR">Reflect alternating copies of the input, repeating the edge sample at each join.</const>
+      <const name="REPEAT">Wrap samples to the opposite edge.</const>
+      <const name="TRANSPARENT">Sample transparent black outside the input.</const>
+    </constants>
+
+    <constants lookup="SYM" comment="Reflection lattice shapes for SymmetryFX.">
+      <const name="HEXAGON">Regular 30-60-90 hexagonal kaleidoscope with 12-fold point-up hexagons (p6m / *632).</const>
+      <const name="RHOMBUS">Regular 90-degree diamond kaleidoscope mirrored along 45-degree edges (pmm / *2222).</const>
+      <const name="SQUARE">Regular 45-45-90 square kaleidoscope with 8-fold rosettes (p4m / *442).</const>
+      <const name="TRIANGLE">Equilateral 60-60-60 triangular kaleidoscope (p3m1 / *333).  This is the default.</const>
+    </constants>
+
+    <constants lookup="VSM">
+      <const name="AUTO">Selects a resampling method automatically.  The choice depends on the operation.</const>
+      <const name="BESSEL">Uses a broad Bessel filter that can preserve detail during resampling, but is slower than the smaller-kernel methods.</const>
+      <const name="BICUBIC">Produces a similar result to <code>BILINEAR</code> at a slightly higher CPU cost and a marginally sharper after-effect.</const>
+      <const name="BILINEAR">Bilinear is a common algorithm that produces a reasonable quality image quickly.</const>
+      <const name="BLACKMAN">Five times slower than <code>BILINEAR</code>, the final result will be less sharp than SINC.</const>
+      <const name="GAUSSIAN">Uses a Gaussian filter that softens the result, reducing aliasing at the cost of sharp edge detail.</const>
+      <const name="KAISER">Uses a Kaiser-windowed filter, giving smooth interpolation with low ringing and a cost close to <code>BILINEAR</code>.</const>
+      <const name="LANCZOS">This well known algorithm may serve as a point of comparison for evaluating the results of other methods.  It shares characteristics with <code>SINC</code> and <code>BLACKMAN</code>.</const>
+      <const name="MITCHELL">Uses a Mitchell-Netravali filter, balancing sharpness and smoothness at a cost similar to <code>BICUBIC</code>.</const>
+      <const name="NEIGHBOUR">Nearest neighbour is the fastest sampler at the cost of poor quality.</const>
+      <const name="QUADRIC">Uses a quadratic filter with a modest kernel, giving smoother results than <code>BILINEAR</code> with limited extra cost.</const>
+      <const name="SINC">Five times slower than <code>BILINEAR</code>, the final result is of very good quality.</const>
+      <const name="SPLINE16">About twice as slow as <code>BILINEAR</code>, this method samples a 4x4 area and produces a considerably better result, and is a good choice for enlarging images without producing artifacts when contrasting colours are present.</const>
+    </constants>
+
+  </types>
+  <structs>
+  </structs>
+</book>

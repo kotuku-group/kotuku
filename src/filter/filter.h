@@ -11,7 +11,7 @@ extern OBJECTPTR clVectorFilter, clFilterEffect, clImageFX, clSourceFX, clBlurFX
 extern OBJECTPTR clConvolveFX, clFloodFX, clMergeFX, clMorphologyFX, clOffsetFX, clTileFX, clTurbulenceFX;
 extern OBJECTPTR clRemapFX, clLightingFX, clDisplacementFX, clWaveFunctionFX, clCellularFX, clPavingFX;
 extern OBJECTPTR clGradientMapFX, clMathFX, clLookupFX, clScatterFX, clFlowFX, clWeaveFX;
-extern OBJECTPTR clRefractionFX, clEdgeFX, clPercentileFX, clChannelFX;
+extern OBJECTPTR clRefractionFX, clEdgeFX, clPercentileFX, clChannelFX, clSymmetryFX;
 
 extern ERR init_blurfx(void);
 extern ERR init_cellularfx(void);
@@ -39,6 +39,7 @@ extern ERR init_percentilefx(void);
 extern ERR init_remapfx(void);
 extern ERR init_scatterfx(void);
 extern ERR init_sourcefx(void);
+extern ERR init_symmetryfx(void);
 extern ERR init_tilefx(void);
 extern ERR init_turbulencefx(void);
 extern ERR init_wavefunctionfx(void);
