@@ -343,6 +343,7 @@ static ERR describe_filter_xml(extFilterEffect *Effect, filter_xml_element &Elem
       case CLASSID::IMAGEFX:        error = image_xml(*(extImageFX *)Effect, Element); break;
       case CLASSID::LIGHTINGFX:     error = lighting_xml(*(extLightingFX *)Effect, Element); break;
       case CLASSID::LOOKUPFX:       error = lookup_xml(*(extLookupFX *)Effect, Element); break;
+      case CLASSID::CHANNELFX:      error = channel_xml(*(extChannelFX *)Effect, Element); break;
       case CLASSID::MATHFX:         error = math_xml(*(extMathFX *)Effect, Element); break;
       case CLASSID::MERGEFX:        Element.Name = "feMerge"; break;
       case CLASSID::MORPHOLOGYFX:   error = morphology_xml(*(extMorphologyFX *)Effect, Element); break;
@@ -583,6 +584,16 @@ static ERR bind_filter_xml(std::span<extFilterEffect * const> Effects, std::span
       }
       else if (effect->classID() IS CLASSID::MATHFX) {
          // Operands were bound above.
+      }
+      else if (effect->classID() IS CLASSID::CHANNELFX) {
+         const auto channel = (const extChannelFX *)effect;
+         for (size_t slot = 0; slot < channel->MapInputs.size(); slot++) {
+            const auto &input = channel->MapInputs[slot];
+            if ((input.Source IS VSF::NONE) or (not channel_input_active(channel, slot))) continue;
+            if (auto error = bind(glChannelInputAttributes[slot], input.Source, input.Reference); error != ERR::Okay) {
+               return error;
+            }
+         }
       }
       else if (effect->classID() IS CLASSID::LOOKUPFX) {
          const auto lookup = (const extLookupFX *)effect;

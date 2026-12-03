@@ -2895,6 +2895,27 @@ ERR svgState::parse_fe_cellular(objVectorFilter *Filter, XTag &Tag) noexcept
 // unprefixed, and the shared outputMode attribute also accepts the Kōtuku namespace.  Invalid values are reported
 // and leave the field's default in place.
 
+//********************************************************************************************************************
+// Reads a GEZ easing name, as used by the xvg:fePaving profiles and xvg:feGradientMap.  Matching is case-insensitive.
+
+static std::optional<GEZ> read_easing(std::string_view Value) noexcept
+{
+   const auto text = kt::font_traits::trim(Value);
+   if (iequals("linear", text)) return GEZ::LINEAR;
+   else if (iequals("in", text)) return GEZ::IN;
+   else if (iequals("out", text)) return GEZ::OUT;
+   else if (iequals("inOut", text)) return GEZ::IN_OUT;
+   else if (iequals("cubicIn", text)) return GEZ::CUBIC_IN;
+   else if (iequals("cubicOut", text)) return GEZ::CUBIC_OUT;
+   else if (iequals("cubicInOut", text)) return GEZ::CUBIC_IN_OUT;
+   else if (iequals("circleIn", text)) return GEZ::CIRCLE_IN;
+   else if (iequals("circleOut", text)) return GEZ::CIRCLE_OUT;
+   else if (iequals("circleInOut", text)) return GEZ::CIRCLE_IN_OUT;
+   return std::nullopt;
+}
+
+//********************************************************************************************************************
+
 ERR svgState::parse_fe_paving(objVectorFilter *Filter, XTag &Tag) noexcept
 {
    kt::Log log(__FUNCTION__);
@@ -2918,21 +2939,6 @@ ERR svgState::parse_fe_paving(objVectorFilter *Filter, XTag &Tag) noexcept
       Unit length;
       const auto text = kt::font_traits::trim(Value);
       return read_length(text, length) and ((fx->*Setter)(length) IS ERR::Okay);
-   };
-
-   auto parse_profile = [](std::string_view Value) -> std::optional<GEZ> {
-      const auto text = kt::font_traits::trim(Value);
-      if (iequals("linear", text)) return GEZ::LINEAR;
-      else if (iequals("in", text)) return GEZ::IN;
-      else if (iequals("out", text)) return GEZ::OUT;
-      else if (iequals("inOut", text)) return GEZ::IN_OUT;
-      else if (iequals("cubicIn", text)) return GEZ::CUBIC_IN;
-      else if (iequals("cubicOut", text)) return GEZ::CUBIC_OUT;
-      else if (iequals("cubicInOut", text)) return GEZ::CUBIC_IN_OUT;
-      else if (iequals("circleIn", text)) return GEZ::CIRCLE_IN;
-      else if (iequals("circleOut", text)) return GEZ::CIRCLE_OUT;
-      else if (iequals("circleInOut", text)) return GEZ::CIRCLE_IN_OUT;
-      return std::nullopt;
    };
 
    auto set_units = [&](std::string_view Value, auto SetX, auto SetY, bool Positive) {
@@ -3017,12 +3023,12 @@ ERR svgState::parse_fe_paving(objVectorFilter *Filter, XTag &Tag) noexcept
          case SVF_edgeSoftness: valid = set_unit(val, &objPavingFX::setEdgeSoftness); break;
 
          case SVF_bevelProfile:
-            if (auto profile = parse_profile(val)) fx->setBevelProfile(*profile);
+            if (auto profile = read_easing(val)) fx->setBevelProfile(*profile);
             else valid = false;
             break;
 
          case SVF_edgeProfile:
-            if (auto profile = parse_profile(val)) fx->setEdgeProfile(*profile);
+            if (auto profile = read_easing(val)) fx->setEdgeProfile(*profile);
             else valid = false;
             break;
 
@@ -3906,6 +3912,7 @@ ERR svgState::parse_fe_gradient_map(objVectorFilter *Filter, XTag &Tag) noexcept
             if (iequals("pad", text) or iequals("clamp", text)) fx->setSpreadMethod(VSPREAD::PAD);
             else if (iequals("repeat", text)) fx->setSpreadMethod(VSPREAD::REPEAT);
             else if (iequals("reflect", text) or iequals("mirror", text)) fx->setSpreadMethod(VSPREAD::REFLECT);
+            else if (iequals("clip", text)) fx->setSpreadMethod(VSPREAD::CLIP);
             else valid = false;
             break;
          }
@@ -3924,9 +3931,18 @@ ERR svgState::parse_fe_gradient_map(objVectorFilter *Filter, XTag &Tag) noexcept
             if (iequals("default", text)) fx->setInterpolation(GCI::DEFAULT);
             else if (iequals("oklab", text)) fx->setInterpolation(GCI::OKLAB);
             else if (iequals("oklch", text)) fx->setInterpolation(GCI::OKLCH);
+            else if (iequals("pigment", text)) fx->setInterpolation(GCI::PIGMENT);
             else valid = false;
             break;
          }
+
+         case SVF_easing:
+            if (auto easing = read_easing(val)) fx->setEasing(*easing);
+            else valid = false;
+            break;
+
+         case SVF_gamma:      valid = set_number(val, &objGradientMapFX::setGamma); break;
+         case SVF_resolution: valid = set_number(val, &objGradientMapFX::setResolution); break;
 
          case SVF_hueMethod: {
             const auto text = kt::font_traits::trim(std::string_view(val));
@@ -4118,6 +4134,177 @@ ERR svgState::parse_fe_math(objVectorFilter *Filter, XTag &Tag) noexcept
       }
 
       if (not valid) log.warning("Invalid %s '%s' on %s.", Tag.Attribs[a].Name.c_str(), val.c_str(), Tag.name());
+   }
+
+   apply_primitive_colour_space(fx, Tag);
+   if (!fx->init()) {
+      if (!result_name.empty()) parse_result(Self, fx, result_name);
+      return ERR::Okay;
+   }
+   else {
+      FreeResource(fx);
+      return ERR::Init;
+   }
+}
+
+//********************************************************************************************************************
+// Reads an xvg:feChannel channel name for a colour model.  The ordinal names apply to every model, and each model
+// adds the names of its own components.  In the LAB model 'a' is a* while 'alpha' is the alpha channel.
+
+static std::optional<CHC> read_channel_component(CHM Model, std::string_view Value) noexcept
+{
+   Value = kt::font_traits::trim(Value);
+   if (iequals(Value, "first")) return CHC::FIRST;
+   else if (iequals(Value, "second")) return CHC::SECOND;
+   else if (iequals(Value, "third")) return CHC::THIRD;
+   else if (iequals(Value, "alpha")) return CHC::ALPHA;
+
+   switch (Model) {
+      case CHM::RGB:
+         if (iequals(Value, "r") or iequals(Value, "red")) return CHC::FIRST;
+         else if (iequals(Value, "g") or iequals(Value, "green")) return CHC::SECOND;
+         else if (iequals(Value, "b") or iequals(Value, "blue")) return CHC::THIRD;
+         break;
+
+      case CHM::HSL:
+      case CHM::HSV:
+         if (iequals(Value, "h") or iequals(Value, "hue")) return CHC::FIRST;
+         else if (iequals(Value, "s") or iequals(Value, "saturation")) return CHC::SECOND;
+         else if ((Model IS CHM::HSL) and (iequals(Value, "l") or iequals(Value, "lightness"))) return CHC::THIRD;
+         else if ((Model IS CHM::HSV) and (iequals(Value, "v") or iequals(Value, "value"))) return CHC::THIRD;
+         break;
+
+      case CHM::LAB:
+         if (iequals(Value, "l") or iequals(Value, "l*") or iequals(Value, "lightness")) return CHC::FIRST;
+         else if (iequals(Value, "a") or iequals(Value, "a*")) return CHC::SECOND;
+         else if (iequals(Value, "b") or iequals(Value, "b*")) return CHC::THIRD;
+         break;
+
+      default: break;
+   }
+   return std::nullopt;
+}
+
+//********************************************************************************************************************
+// <xvg:feChannel> extracts, assembles or replaces colour model channels with ChannelFX.  Class attributes are
+// unprefixed.  The channel attribute is resolved after the other attributes so that model-specific names do not
+// depend on attribute order.  Invalid values are reported and leave the field's default in place.
+
+ERR svgState::parse_fe_channel(objVectorFilter *Filter, XTag &Tag) noexcept
+{
+   kt::Log log(__FUNCTION__);
+   objChannelFX *fx;
+
+   if (NewObject(CLASSID::CHANNELFX, &fx) != ERR::Okay) return ERR::NewObject;
+   if (auto error = SetOwner(fx, Filter); error != ERR::Okay) {
+      FreeResource(fx);
+      return error;
+   }
+
+   auto set_component = [&](const std::string &Value, auto SetType, auto SetProducer) {
+      auto set_type = [&](VSF Type) { return (fx->*SetType)(Type) IS ERR::Okay; };
+
+      switch (strhash(Value)) {
+         case SVF_none:            return set_type(VSF::NONE);
+         case SVF_SourceGraphic:   return set_type(VSF::GRAPHIC);
+         case SVF_SourceAlpha:     return set_type(VSF::ALPHA);
+         case SVF_BackgroundImage: return set_type(VSF::BKGD);
+         case SVF_BackgroundAlpha: return set_type(VSF::BKGD_ALPHA);
+         case SVF_FillPaint:
+         case SVF_StrokePaint:     return false;
+         default:                  break;
+      }
+
+      if (auto input = Self->Effects.find(Value); input != Self->Effects.end()) {
+         return (fx->*SetProducer)(input->second) IS ERR::Okay;
+      }
+
+      // Preserve the unresolved binding so the planner rejects it if the operation reads it.
+      set_type(VSF::REFERENCE);
+      return false;
+   };
+
+   auto set_value = [&](std::string_view Value, auto Setter) {
+      const auto number = kt::font_traits::parse_number(Value);
+      return number and ((fx->*Setter)(*number) IS ERR::Okay);
+   };
+
+   auto set_channel = [&](std::string_view Value, auto Setter) {
+      const auto channel = read_map_channel(Value);
+      return channel and ((fx->*Setter)(*channel) IS ERR::Okay);
+   };
+
+   CHM model = CHM::RGB;
+   std::string result_name;
+   const std::string *channel_name = nullptr;
+   for (int a = 1; a < std::ssize(Tag.Attribs); a++) {
+      auto &val = Tag.Attribs[a].Value;
+      if (val.empty()) continue;
+
+      bool valid = true;
+      switch (strhash(Tag.Attribs[a].Name)) {
+         case SVF_in: parse_input_source(Self, fx, val); break;
+
+         case SVF_first:  valid = set_component(val, &objChannelFX::setFirstType, &objChannelFX::setFirst); break;
+         case SVF_second: valid = set_component(val, &objChannelFX::setSecondType, &objChannelFX::setSecond); break;
+         case SVF_third:  valid = set_component(val, &objChannelFX::setThirdType, &objChannelFX::setThird); break;
+         case SVF_alpha:  valid = set_component(val, &objChannelFX::setAlphaType, &objChannelFX::setAlpha); break;
+
+         case SVF_operation: {
+            const auto text = kt::font_traits::trim(std::string_view(val));
+            if (iequals("extract", text)) fx->setOperation(CHO::EXTRACT);
+            else if (iequals("assemble", text)) fx->setOperation(CHO::ASSEMBLE);
+            else if (iequals("replace", text)) fx->setOperation(CHO::REPLACE);
+            else valid = false;
+            break;
+         }
+
+         case SVF_colourModel:
+         case SVF_colorModel: {
+            const auto text = kt::font_traits::trim(std::string_view(val));
+            if (iequals("rgb", text)) model = CHM::RGB;
+            else if (iequals("hsl", text)) model = CHM::HSL;
+            else if (iequals("hsv", text)) model = CHM::HSV;
+            else if (iequals("lab", text)) model = CHM::LAB;
+            else valid = false;
+            if (valid) fx->setColourModel(model);
+            break;
+         }
+
+         case SVF_channel: channel_name = &val; break;
+
+         case SVF_gamutMode: {
+            const auto text = kt::font_traits::trim(std::string_view(val));
+            if (iequals("clip", text)) fx->setGamutMode(CGM::CLIP);
+            else if (iequals("error", text)) fx->setGamutMode(CGM::ERROR);
+            else valid = false;
+            break;
+         }
+
+         case SVF_firstValue:  valid = set_value(val, &objChannelFX::setFirstValue); break;
+         case SVF_secondValue: valid = set_value(val, &objChannelFX::setSecondValue); break;
+         case SVF_thirdValue:  valid = set_value(val, &objChannelFX::setThirdValue); break;
+         case SVF_alphaValue:  valid = set_value(val, &objChannelFX::setAlphaValue); break;
+
+         case SVF_firstChannel:  valid = set_channel(val, &objChannelFX::setFirstChannel); break;
+         case SVF_secondChannel: valid = set_channel(val, &objChannelFX::setSecondChannel); break;
+         case SVF_thirdChannel:  valid = set_channel(val, &objChannelFX::setThirdChannel); break;
+         case SVF_alphaChannel:  valid = set_channel(val, &objChannelFX::setAlphaChannel); break;
+
+         case SVF_x:      fx->setX(SVGUnit(val)); break;
+         case SVF_y:      fx->setY(SVGUnit(val)); break;
+         case SVF_width:  fx->setWidth(SVGUnit(val)); break;
+         case SVF_height: fx->setHeight(SVGUnit(val)); break;
+         case SVF_result: result_name = val; break;
+         default: break;
+      }
+
+      if (not valid) log.warning("Invalid %s '%s' on %s.", Tag.Attribs[a].Name.c_str(), val.c_str(), Tag.name());
+   }
+
+   if (channel_name) {
+      if (auto channel = read_channel_component(model, *channel_name)) fx->setChannel(*channel);
+      else log.warning("Invalid channel '%s' on %s.", channel_name->c_str(), Tag.name());
    }
 
    apply_primitive_colour_space(fx, Tag);
@@ -5624,6 +5811,14 @@ void svgState::proc_filter(XTag &Tag) noexcept
                case SVF_kotuku_feGradientMap:
                   if ((child.NamespaceID IS glKotukuNamespace) or (child.NamespaceID IS glKotukuSVGNamespace)) {
                      parse_fe_gradient_map(filter, child);
+                     break;
+                  }
+                  log.warning("Filter element '%s' not recognised.", child.name());
+                  break;
+
+               case SVF_kotuku_feChannel:
+                  if ((child.NamespaceID IS glKotukuNamespace) or (child.NamespaceID IS glKotukuSVGNamespace)) {
+                     parse_fe_channel(filter, child);
                      break;
                   }
                   log.warning("Filter element '%s' not recognised.", child.name());

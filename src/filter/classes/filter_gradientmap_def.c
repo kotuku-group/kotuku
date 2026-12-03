@@ -43,6 +43,20 @@ static const struct FieldDef clGradientMapFXGHM[] = {
    { nullptr, 0 }
 };
 
+static const struct FieldDef clGradientMapFXGEZ[] = {
+   { "Linear", 0x00000000 },
+   { "In", 0x00000001 },
+   { "Out", 0x00000002 },
+   { "InOut", 0x00000003 },
+   { "CubicIn", 0x00000004 },
+   { "CubicOut", 0x00000005 },
+   { "CubicInOut", 0x00000006 },
+   { "CircleIn", 0x00000007 },
+   { "CircleOut", 0x00000008 },
+   { "CircleInOut", 0x00000009 },
+   { nullptr, 0 }
+};
+
 static ERR GRADIENTMAPFX_New(extGradientMapFX *Self) {
    new (Self) extGradientMapFX(Self->Class, Self->UID);
    return ERR::Okay;

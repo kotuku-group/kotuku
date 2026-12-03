@@ -267,6 +267,27 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     'NORMALISED: Coordinates are fractions of the source region, where (0, 0) is the top-left corner and (1, 1) the bottom-right corner.',
     'PRIMITIVE: Coordinates are in the primitive units of the filter, as for the X and Y fields of an effect.')
 
+  enums('CHO', { type='int', start=0, comment='Operations for ChannelFX.' },
+    'EXTRACT: Extract one channel from Input into a floating-point SCALAR_F32 surface.  This is the default.',
+    'ASSEMBLE: Assemble an RGBA8 image from up to three component sources and an alpha source or constants.',
+    'REPLACE: Replace one channel of Input with First or FirstValue, producing an RGBA8 image.')
+
+  enums('CHM', { type='int', start=0, comment='Colour models for ChannelFX.' },
+    'RGB: Red, green and blue channels in the effect colour space.  This is the default.',
+    'HSL: Hue (degrees), saturation and lightness in encoded sRGB.',
+    'HSV: Hue (degrees), saturation and value in encoded sRGB.',
+    'LAB: CIE 1976 L* (0 to 100), a* and b* referenced to D65 sRGB.')
+
+  enums('CHC', { type='int', start=0, comment='Ordinal channel selector for ChannelFX.' },
+    'FIRST: First model component (R in RGB, H in HSL/HSV, L* in LAB).  This is the default.',
+    'SECOND: Second model component (G in RGB, S in HSL/HSV, a* in LAB).',
+    'THIRD: Third model component (B in RGB, L in HSL, V in HSV, b* in LAB).',
+    'ALPHA: Straight alpha channel in [0, 1].')
+
+  enums('CGM', { type='int', start=0, comment='Out-of-gamut colour handling for ChannelFX.' },
+    'CLIP: Clamp out-of-gamut components to the displayable sRGB gamut and substitute 0 for non-finite samples.  This is the default.',
+    'ERROR: Fail drawing with ERR::OutOfRange on the first out-of-gamut or non-finite active pixel.')
+
   enums('MTH', { type='int', start=0, comment='Mathematical operators for MathFX.' },
     'ADD:      Componentwise addition (A + B).',
     'SUBTRACT: Componentwise subtraction (A - B).',
@@ -450,6 +471,34 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     { id=10, name='SetAdjustment' }
   })
 
+  klass('ChannelFX', {
+    base='FilterEffect', src='classes/filter_channel.cpp', output='classes/filter_channel_def.c',
+    comment='Colour-model channel extraction, assembly and replacement filter support class.', extended=true,
+    references={ 'CHO', 'CHM', 'CHC', 'CGM', 'MCH', 'VSF' }
+  }, [[
+    ~double FirstValue
+    ~double SecondValue
+    ~double ThirdValue
+    ~double AlphaValue
+    ~int(CHO) Operation
+    ~int(CHM) ColourModel
+    ~int(CHC) Channel
+    ~int(CGM) GamutMode
+    ~int(MCH) FirstChannel
+    ~int(MCH) SecondChannel
+    ~int(MCH) ThirdChannel
+    ~int(MCH) AlphaChannel
+    ~obj(FilterEffect) First
+    ~int(VSF) FirstType
+    ~obj(FilterEffect) Second
+    ~int(VSF) SecondType
+    ~obj(FilterEffect) Third
+    ~int(VSF) ThirdType
+    ~obj(FilterEffect) Alpha
+    ~int(VSF) AlphaType
+    ~string XMLDef
+  ]])
+
   klass('ColourFX', {
     base='FilterEffect', src='classes/filter_colourmatrix.cpp', output='classes/filter_colourmatrix_def.c',
     comment='Colour filter support class.', extended=true, references={ 'CM' }
@@ -533,7 +582,7 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
   klass('GradientMapFX', {
     base='FilterEffect', src='classes/filter_gradientmap.cpp', output='classes/filter_gradientmap_def.c',
     comment='Colour-mapping filter support class.', extended=true,
-    references={ 'MCH', 'VSPREAD', 'GMA', 'GCI', 'GHM' }
+    references={ 'MCH', 'VSPREAD', 'GMA', 'GCI', 'GHM', 'GEZ' }
   }, [[
     ~vector(struct(GradientStop)) Stops
     ~int(MCH) Channel
@@ -541,6 +590,7 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     ~int(GMA) AlphaMode
     ~int(GCI) Interpolation
     ~int(GHM) HueMethod
+    ~int(GEZ) Easing
     ~obj(FilterEffect) Gradient
   ]])
 

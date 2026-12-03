@@ -560,13 +560,21 @@ time.  Sets <class name="GradientMapFX" field="InputMin">GradientMapFX.InputMin<
 (defaults <code>1</code> and <code>0</code>; <code>repeat</code> must be positive).  Sets <class name="GradientMapFX" field="Repeat">GradientMapFX.Repeat</class> and <class name="GradientMapFX" field="Offset">GradientMapFX.Offset</class>.</li>
 <li><code>reverse</code>: <code>true</code> or <code>false</code> (the default) to invert the final ramp position (<code>1 - t</code>).  Sets
 <class name="GradientMapFX" field="Reverse">GradientMapFX.Reverse</class>.</li>
-<li><code>spreadMethod</code>: <code>pad</code> (or <code>clamp</code>, the default), <code>repeat</code> or <code>reflect</code> (or <code>mirror</code>).  Sets
-<class name="GradientMapFX" field="SpreadMethod">GradientMapFX.SpreadMethod</class>.</li>
+<li><code>spreadMethod</code>: <code>pad</code> (or <code>clamp</code>, the default), <code>repeat</code>, <code>reflect</code> (or <code>mirror</code>) or <code>clip</code>, which leaves values
+outside the input range transparent.  Sets <class name="GradientMapFX" field="SpreadMethod">GradientMapFX.SpreadMethod</class>.</li>
 <li><code>alphaMode</code>: <code>multiply</code> (the default), <code>input</code> or <code>ramp</code>.  Sets <class name="GradientMapFX" field="AlphaMode">GradientMapFX.AlphaMode</class>.</li>
-<li><code>interpolation</code>: <code>default</code> (the default, following <code>color-interpolation-filters</code>), <code>oklab</code> or <code>oklch</code>.  Applies
-to stop-based ramps; ignored for <code>colormap</code> and <code>gradient</code> strips.  Sets <class name="GradientMapFX" field="Interpolation">GradientMapFX.Interpolation</class>.</li>
+<li><code>interpolation</code>: <code>default</code> (the default, following <code>color-interpolation-filters</code>), <code>oklab</code>, <code>oklch</code> or
+<code>pigment</code>.  Applies to stop-based ramps; ignored for <code>colormap</code> and <code>gradient</code> strips.  Sets
+<class name="GradientMapFX" field="Interpolation">GradientMapFX.Interpolation</class>.</li>
 <li><code>hueMethod</code>: <code>shorter</code> (the default), <code>longer</code>, <code>increasing</code> or <code>decreasing</code>.  Selects the hue arc when
 <code>interpolation=&quot;oklch&quot;</code>.  Sets <class name="GradientMapFX" field="HueMethod">GradientMapFX.HueMethod</class>.</li>
+<li><code>easing</code>: <code>linear</code> (the default), <code>in</code>, <code>out</code>, <code>inOut</code>, <code>cubicIn</code>, <code>cubicOut</code>, <code>cubicInOut</code>, <code>circleIn</code>,
+<code>circleOut</code> or <code>circleInOut</code>.  Shapes the transition between stops, or the whole ramp when it has no stops.  Sets
+<class name="GradientMapFX" field="Easing">GradientMapFX.Easing</class>.</li>
+<li><code>gamma</code>: a positive number applied as a power to the ramp position (default <code>1</code>).  Sets
+<class name="GradientMapFX" field="Gamma">GradientMapFX.Gamma</class>.</li>
+<li><code>resolution</code>: a number from <code>0</code> to <code>1</code> (the default) that reduces the ramp to bands of averaged colour.  Sets
+<class name="GradientMapFX" field="Resolution">GradientMapFX.Resolution</class>.</li>
 </list>
 <p>The shared <code>x</code>, <code>y</code>, <code>width</code>, <code>height</code>, <code>result</code> and <code>color-interpolation-filters</code> attributes apply as they do to standard primitives.  When no ramp source is specified, a default black-to-white ramp is used.  An invalid attribute value or unresolved <code>href</code> logs a warning and leaves the field unchanged without dropping the filter.  Other renderers do not draw the element.</p>
 <pre>&lt;defs xmlns:xvg=&quot;http://www.kotuku.dev/xmlns/svg&quot;&gt;
@@ -857,6 +865,59 @@ keywords <code>none</code>, <code>duplicate</code> and <code>wrap</code> are acc
     &lt;xvg:feLighting in=&quot;smooth&quot; surfaceScale=&quot;40&quot;&gt;
       &lt;feDistantLight azimuth=&quot;225&quot; elevation=&quot;45&quot;/&gt;
     &lt;/xvg:feLighting&gt;
+  &lt;/filter&gt;
+&lt;/defs&gt;
+</pre>
+<p>The <code>xvg:feChannel</code> element extracts, assembles or replaces the channels of the RGB, HSL, HSV and CIE Lab colour models with <class name="ChannelFX">ChannelFX</class>.  Extracted channels are floating-point fields in the native units of the model, so they can be shaped with <code>xvg:feMath</code>, <code>xvg:fePercentile</code>, <code>xvg:feGradientMap</code> and similar primitives before they are recombined. Its attributes are unprefixed:</p>
+<list type="bullet">
+<li><code>operation</code>: <code>extract</code> (the default) writes one channel of <code>in</code> to a floating-point field.  <code>assemble</code> builds a
+colour image from <code>first</code>, <code>second</code>, <code>third</code> and <code>alpha</code>, and does not read <code>in</code>.  <code>replace</code> copies <code>in</code> and replaces
+one of its channels with <code>first</code>.  Sets <class name="ChannelFX" field="Operation">ChannelFX.Operation</class>.</li>
+<li><code>colourModel</code> (or <code>colorModel</code>): <code>rgb</code> (the default) for red, green and blue from 0 to 1 in the primitive's colour
+space; <code>hsl</code> and <code>hsv</code> for hue in degrees followed by saturation and lightness or value from 0 to 1; or <code>lab</code> for
+CIE L* from 0 to 100 followed by the signed a* and b*, referenced to D65.  <code>hsl</code>, <code>hsv</code> and <code>lab</code> always use encoded
+sRGB.  Sets <class name="ChannelFX" field="ColourModel">ChannelFX.ColourModel</class>.</li>
+<li><code>channel</code>: the channel extracted or replaced: <code>first</code> (the default), <code>second</code>, <code>third</code> or <code>alpha</code>.  The names of
+the model's components are also accepted, case-insensitively: <code>r</code>, <code>g</code> and <code>b</code> (or <code>red</code>, <code>green</code> and <code>blue</code>) for
+<code>rgb</code>; <code>h</code>, <code>s</code> and <code>l</code> (or <code>hue</code>, <code>saturation</code> and <code>lightness</code>) for <code>hsl</code>; <code>h</code>, <code>s</code> and <code>v</code> (or <code>hue</code>, <code>saturation</code>
+and <code>value</code>) for <code>hsv</code>; and <code>l</code>, <code>a</code> and <code>b</code> (or <code>l*</code>, <code>a*</code>, <code>b*</code> and <code>lightness</code>) for <code>lab</code>.  In the <code>lab</code> model <code>a</code>
+means a*, whereas <code>alpha</code> always means the alpha channel.  The name is resolved against <code>colourModel</code> regardless of
+attribute order.  Sets <class name="ChannelFX" field="Channel">ChannelFX.Channel</class>.</li>
+<li><code>first</code>, <code>second</code>, <code>third</code> and <code>alpha</code>: the sources of the components and alpha.  Each accepts <code>SourceGraphic</code>,
+<code>SourceAlpha</code>, <code>BackgroundImage</code>, <code>BackgroundAlpha</code>, an earlier <code>result</code>, or <code>none</code> (the default) to use the matching
+constant.  A floating-point result is read in the native units of the model.  A colour image is read through the
+matching <code>firstChannel</code>, <code>secondChannel</code>, <code>thirdChannel</code> or <code>alphaChannel</code>, in the range 0 to 1.  <code>replace</code> reads
+<code>first</code> as the replacement value and <code>alpha</code>, when bound, as an alpha override.  Sets <class name="ChannelFX" field="First">ChannelFX.First</class>,
+<class name="ChannelFX" field="Second">ChannelFX.Second</class>, <class name="ChannelFX" field="Third">ChannelFX.Third</class> and <class name="ChannelFX" field="Alpha">ChannelFX.Alpha</class>.</li>
+<li><code>firstValue</code>, <code>secondValue</code> and <code>thirdValue</code>: finite constants in the native units of the model, used when the
+matching source is <code>none</code> (default <code>0</code>).  <code>alphaValue</code> is the alpha from 0 to 1 used by <code>assemble</code> when <code>alpha</code> is
+<code>none</code> (default <code>1</code>).  Sets <class name="ChannelFX" field="FirstValue">ChannelFX.FirstValue</class>, <class name="ChannelFX" field="SecondValue">ChannelFX.SecondValue</class>, <class name="ChannelFX" field="ThirdValue">ChannelFX.ThirdValue</class> and
+<class name="ChannelFX" field="AlphaValue">ChannelFX.AlphaValue</class>.</li>
+<li><code>firstChannel</code>, <code>secondChannel</code> and <code>thirdChannel</code>: the channel read from a colour image: <code>luminance</code> (the
+default), <code>R</code>, <code>G</code>, <code>B</code> or <code>A</code>.  <code>alphaChannel</code> takes the same values and defaults to <code>A</code>.  Sets
+<class name="ChannelFX" field="FirstChannel">ChannelFX.FirstChannel</class>, <class name="ChannelFX" field="SecondChannel">ChannelFX.SecondChannel</class>, <class name="ChannelFX" field="ThirdChannel">ChannelFX.ThirdChannel</class> and <class name="ChannelFX" field="AlphaChannel">ChannelFX.AlphaChannel</class>.</li>
+<li><code>gamutMode</code>: <code>clip</code> (the default) clamps colours to the sRGB gamut, whereas <code>error</code> prevents the filter from
+drawing if a visible pixel is out of gamut.  Sets <class name="ChannelFX" field="GamutMode">ChannelFX.GamutMode</class>.</li>
+</list>
+<p>An extracted channel is a floating-point field, so the last primitive of a filter cannot be an <code>extract</code>.  Hue values wrap, so a hue rotation can be written as an addition.  A colour image read by <code>first</code>, <code>second</code> or <code>third</code> is not rescaled into degrees or Lab units, so scale it with <code>xvg:feMath</code> first when it drives a hue or Lab channel.</p>
+<p>The shared <code>x</code>, <code>y</code>, <code>width</code>, <code>height</code>, <code>result</code> and <code>color-interpolation-filters</code> attributes apply as they do to standard primitives.  <code>in</code> defaults to the previous effect or <code>SourceGraphic</code> for <code>extract</code> and <code>replace</code>.  Invalid attribute values log a warning and retain their defaults, and an unresolved result name prevents the filter from rendering only if the operation reads that input.  Other renderers do not draw the element.</p>
+<p>The first filter below rotates the hue of the source graphic by 120 degrees.  The second sharpens the lightness of an image in CIE Lab without changing its colours.  The third builds a colour image from two noise fields, with the alpha of the source graphic.</p>
+<pre>&lt;defs xmlns:xvg=&quot;http://www.kotuku.dev/xmlns/svg&quot;&gt;
+  &lt;filter id=&quot;hue&quot;&gt;
+    &lt;xvg:feChannel in=&quot;SourceGraphic&quot; colourModel=&quot;hsl&quot; channel=&quot;hue&quot; result=&quot;h&quot;/&gt;
+    &lt;xvg:feMath in=&quot;h&quot; operator=&quot;add&quot; valueB=&quot;120&quot; result=&quot;rotated&quot;/&gt;
+    &lt;xvg:feChannel in=&quot;SourceGraphic&quot; operation=&quot;replace&quot; colourModel=&quot;hsl&quot; channel=&quot;hue&quot; first=&quot;rotated&quot;/&gt;
+  &lt;/filter&gt;
+  &lt;filter id=&quot;sharpen&quot;&gt;
+    &lt;xvg:feChannel in=&quot;SourceGraphic&quot; colourModel=&quot;lab&quot; channel=&quot;l&quot; result=&quot;l&quot;/&gt;
+    &lt;xvg:fePercentile in=&quot;l&quot; radius=&quot;2&quot; result=&quot;soft&quot;/&gt;
+    &lt;xvg:feMath in=&quot;l&quot; in2=&quot;soft&quot; operator=&quot;lerp&quot; valueC=&quot;-0.8&quot; result=&quot;sharp&quot;/&gt;
+    &lt;xvg:feChannel in=&quot;SourceGraphic&quot; operation=&quot;replace&quot; colourModel=&quot;lab&quot; channel=&quot;l&quot; first=&quot;sharp&quot;/&gt;
+  &lt;/filter&gt;
+  &lt;filter id=&quot;assemble&quot;&gt;
+    &lt;feTurbulence baseFrequency=&quot;0.03&quot; seed=&quot;1&quot; xvg:outputMode=&quot;height&quot; result=&quot;r&quot;/&gt;
+    &lt;feTurbulence baseFrequency=&quot;0.03&quot; seed=&quot;2&quot; xvg:outputMode=&quot;height&quot; result=&quot;b&quot;/&gt;
+    &lt;xvg:feChannel operation=&quot;assemble&quot; first=&quot;r&quot; secondValue=&quot;0.3&quot; third=&quot;b&quot; alpha=&quot;SourceAlpha&quot;/&gt;
   &lt;/filter&gt;
 &lt;/defs&gt;
 </pre>

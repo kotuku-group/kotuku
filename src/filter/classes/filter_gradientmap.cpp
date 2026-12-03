@@ -14,22 +14,24 @@ is ignored and uncovered or non-finite samples render as transparent black.
 
 Scalar inputs are normalised across the range #InputMin to #InputMax, scaled by #Repeat, shifted by #Offset,
 folded into `[0, 1]` according to #SpreadMethod (`PAD`, `REPEAT` or `REFLECT`), and optionally reversed with #Reverse.
-Setting #InputMin greater than #InputMax inverts the input domain; equal values are rejected at draw time with
-`ERR::InvalidValue`.
+The `CLIP` spread method leaves samples outside `[0, 1]` transparent instead.  Setting #InputMin greater than
+#InputMax inverts the input domain; equal values are rejected at draw time with `ERR::InvalidValue`.
+
+The ramp itself is shaped as it is by @Gradient: #Gamma remaps the ramp position, #Easing shapes the transition
+between each pair of stops, and #Resolution reduces the ramp to bands of averaged colour.
 
 Ramps are evaluated in floating point within the effect's working colour space (`SRGB` or `LINEAR_RGB`), quantising
 to RGBA8 only when writing output pixels.  When #Stops is active, #Interpolation can select perceptual CSS Color 4
-`OKLAB` or `OKLCH` interpolation (with #HueMethod controlling the `OKLCH` hue arc), taking precedence over the working
-colour space for stop interpolation.  #AlphaMode selects how the input alpha or coverage combines with the sampled ramp
-alpha (`MULTIPLY`, `INPUT` or `RAMP`).
+`OKLAB` or `OKLCH` interpolation (with #HueMethod controlling the `OKLCH` hue arc), or `PIGMENT` mixing, taking
+precedence over the working colour space for stop interpolation.  #AlphaMode selects how the input alpha or coverage
+combines with the sampled ramp alpha (`MULTIPLY`, `INPUT` or `RAMP`).
 
 -END-
-
-TODO: Ramp easing (`GEZ`): `Gradient` also supports `Easing` (`GEZ`) between stops.
 
 *********************************************************************************************************************/
 
 #include "../vector/gradient_oklab.h"
+#include "../vector/gradient_pigment.h"
 
 class extGradientMapFX : public extFilterEffect {
    public:
@@ -45,11 +47,14 @@ class extGradientMapFX : public extFilterEffect {
    double InputMax = 1.0;
    double Repeat = 1.0;
    double Offset = 0.0;
+   double Gamma = 1.0;
+   double Resolution = 1.0;
    MCH Channel = MCH::LUMINANCE;
    VSPREAD SpreadMethod = VSPREAD::PAD;
    GMA AlphaMode = GMA::MULTIPLY;
    GCI Interpolation = GCI::DEFAULT;
    GHM HueMethod = GHM::SHORTER;
+   GEZ Easing = GEZ::LINEAR;
    int Reverse = 0;
 
    // Named input slot for an optional upstream RGBA8 gradient image strip.
@@ -94,6 +99,9 @@ static double gradientmap_linear_to_srgb(double Value)
 }
 
 //********************************************************************************************************************
+// Returns the ramp position of a scalar in [0, 1], or GRADIENTMAP_CLIPPED if the CLIP spread method excludes it.
+
+static constexpr double GRADIENTMAP_CLIPPED = -1.0;
 
 static double gradientmap_position(double Scalar, double InputMin, double InputMax, double InvSpan,
    double Repeat, double Offset, VSPREAD Spread, bool Reverse)
@@ -105,11 +113,17 @@ static double gradientmap_position(double Scalar, double InputMin, double InputM
    const double p = u * Repeat + Offset;
    double t;
    if (not std::isfinite(p)) {
+      if (Spread IS VSPREAD::CLIP) return GRADIENTMAP_CLIPPED;
       if (Spread IS VSPREAD::PAD) t = (p > 0.0) ? 1.0 : 0.0;
       else t = 0.0;
    }
    else {
       switch (Spread) {
+         case VSPREAD::CLIP:
+            if ((p < 0.0) or (p > 1.0)) return GRADIENTMAP_CLIPPED;
+            t = p;
+            break;
+
          case VSPREAD::REPEAT:
             t = p - std::floor(p);
             if ((t < 0.0) or (t >= 1.0)) t = 0.0;
@@ -277,21 +291,36 @@ static ERR prepare_gradient_strip(extGradientMapFX *Self, bool LinearRGB, std::v
 }
 
 //********************************************************************************************************************
-// Prepares and evaluates a floating-point colour ramp in the effect's working colour space.
+// Prepares and evaluates a floating-point colour ramp in the effect's working colour space.  Gamma remaps the ramp
+// position and Easing shapes each stop segment, or the whole ramp when it has no stops, as they do for Gradient.  A
+// Resolution below 1 replaces the continuous ramp with a 256-entry table of averaged bands.
 
 struct gradientmap_ramp {
-   enum class source_kind { DEFAULT, STOPS, OK_STOPS, COLOURMAP, GRADIENT };
+   enum class source_kind { DEFAULT, STOPS, OK_STOPS, PIGMENT_STOPS, COLOURMAP, GRADIENT };
 
    source_kind Kind = source_kind::DEFAULT;
    bool LinearOutput = false;
+   GEZ Easing = GEZ::LINEAR;
+   double Gamma = 1.0;
    std::vector<gradientmap_stop> Stops;
    std::vector<GradientOKSegment> OKSegments;
+   std::vector<pigment::Stop> Pigments;
    std::array<gradientmap_rgba, 256> ColourMap = {};
    std::vector<gradientmap_rgba> Strip;
+   std::vector<gradientmap_rgba> Bands;
 
    ERR prepare(extGradientMapFX *Self, bool LinearRGB) {
       LinearOutput = false;
+      Easing = Self->Easing;
+      Gamma = Self->Gamma;
+      Bands.clear();
 
+      if (auto error = prepare_source(Self, LinearRGB); error != ERR::Okay) return error;
+      if (Self->Resolution < 1.0) prepare_bands(Self->Resolution, LinearRGB or LinearOutput);
+      return ERR::Okay;
+   }
+
+   ERR prepare_source(extGradientMapFX *Self, bool LinearRGB) {
       if (Self->GradientInput.Source != VSF::NONE) {
          if (auto error = prepare_gradient_strip(Self, LinearRGB, Strip); error != ERR::Okay) return error;
          Kind = source_kind::GRADIENT;
@@ -302,6 +331,23 @@ struct gradientmap_ramp {
          Stops.clear();
          Stops.reserve(Self->Stops.size());
          OKSegments.clear();
+         Pigments.clear();
+
+         if (Self->Interpolation IS GCI::PIGMENT) {
+            // Pigments mix in linear RGB, as they do for Gradient.
+
+            Kind = source_kind::PIGMENT_STOPS;
+            LinearOutput = true;
+            Pigments.reserve(Self->Stops.size());
+            for (const auto &stop : Self->Stops) {
+               const agg::rgba linear(extended_srgb_to_linear(stop.RGB.Red), extended_srgb_to_linear(stop.RGB.Green),
+                  extended_srgb_to_linear(stop.RGB.Blue), stop.RGB.Alpha);
+               const auto &pigment = Pigments.emplace_back(linear);
+               Stops.push_back({ stop.Offset,
+                  { pigment.Colour.r, pigment.Colour.g, pigment.Colour.b, pigment.Colour.a } });
+            }
+            return ERR::Okay;
+         }
 
          if (Self->Interpolation != GCI::DEFAULT) {
             Kind = source_kind::OK_STOPS;
@@ -372,19 +418,66 @@ struct gradientmap_ramp {
       return ERR::Okay;
    }
 
+   // Averages the ramp over blocks of (1 - Resolution) * 256 entries with the root mean square of each component, as
+   // Gradient does.  Like Gradient, the average is taken over clamped sRGB and straight alpha, so a linear ramp is
+   // encoded before averaging and each band is returned to linear light afterwards.
+
+   void prepare_bands(double Resolution, bool Linear) {
+      Bands.resize(256);
+      const int block_size = std::max(1, int((1.0 - Resolution) * 256.0));
+      auto encode = [Linear](double Value) {
+         return Linear ? gradientmap_linear_to_srgb(Value) : std::clamp(Value, 0.0, 1.0);
+      };
+
+      for (int i = 0; i < 256; i += block_size) {
+         const int end = std::min(i + block_size, 256);
+         gradientmap_rgba sum = { 0.0, 0.0, 0.0, 0.0 };
+         for (int j = i; j < end; j++) {
+            const auto c = evaluate(double(j) * (1.0 / 255.0));
+            const double r = encode(c.r), g = encode(c.g), b = encode(c.b), a = std::clamp(c.a, 0.0, 1.0);
+            sum.r += r * r;
+            sum.g += g * g;
+            sum.b += b * b;
+            sum.a += a * a;
+         }
+         const double count = double(end - i);
+         gradientmap_rgba band = {
+            std::sqrt(sum.r / count), std::sqrt(sum.g / count), std::sqrt(sum.b / count), std::sqrt(sum.a / count)
+         };
+         if (Linear) {
+            band.r = gradientmap_srgb_to_linear(band.r);
+            band.g = gradientmap_srgb_to_linear(band.g);
+            band.b = gradientmap_srgb_to_linear(band.b);
+         }
+         std::fill(Bands.begin() + i, Bands.begin() + end, band);
+      }
+   }
+
+   // Samples the ramp at a position from gradientmap_position().  Clipped positions are transparent.
+
    gradientmap_rgba sample(double T) const {
+      if (T < 0.0) return { 0.0, 0.0, 0.0, 0.0 };
+      if (not Bands.empty()) return Bands[size_t(std::lround(std::min(T, 1.0) * 255.0))];
+      return evaluate(T);
+   }
+
+   gradientmap_rgba evaluate(double T) const {
+      if (Gamma != 1.0) T = std::pow(T, Gamma);
+
       switch (Kind) {
          case source_kind::GRADIENT: {
             if (Strip.empty()) return { 0.0, 0.0, 0.0, 0.0 };
             if (Strip.size() IS 1) return Strip[0];
             const int max_idx = int(Strip.size()) - 2;
-            const double pos = T * double(Strip.size() - 1);
+            const double pos = gez_ease(Easing, T) * double(Strip.size() - 1);
             const int i = std::clamp(int(pos), 0, max_idx);
             const double frac = pos - double(i);
             return gradientmap_alpha_lerp(Strip[size_t(i)], Strip[size_t(i + 1)], frac);
          }
 
-         case source_kind::OK_STOPS: {
+         case source_kind::STOPS:
+         case source_kind::OK_STOPS:
+         case source_kind::PIGMENT_STOPS: {
             if (T < Stops.front().Offset) return Stops.front().Colour;
             if (T >= Stops.back().Offset) return Stops.back().Colour;
 
@@ -396,23 +489,18 @@ struct gradientmap_ramp {
             const auto &right = Stops[idx];
             const double span = right.Offset - left.Offset;
             if (span <= 0.0) return left.Colour;
-            const double blend = (T - left.Offset) / span;
-            const auto sampled = OKSegments[idx - 1].sample(blend);
-            return { sampled.r, sampled.g, sampled.b, sampled.a };
-         }
+            const double blend = gez_ease(Easing, (T - left.Offset) / span);
 
-         case source_kind::STOPS: {
-            if (T < Stops.front().Offset) return Stops.front().Colour;
-            if (T >= Stops.back().Offset) return Stops.back().Colour;
+            if (Kind IS source_kind::OK_STOPS) {
+               const auto sampled = OKSegments[idx - 1].sample(blend);
+               return { sampled.r, sampled.g, sampled.b, sampled.a };
+            }
 
-            const auto upper = std::upper_bound(Stops.begin(), Stops.end(), T,
-               [](double Value, const gradientmap_stop &Stop) { return Value < Stop.Offset; });
-            const size_t idx = size_t(upper - Stops.begin());
-            const auto &left = Stops[idx - 1];
-            const auto &right = Stops[idx];
-            const double span = right.Offset - left.Offset;
-            if (span <= 0.0) return left.Colour;
-            const double blend = (T - left.Offset) / span;
+            if (Kind IS source_kind::PIGMENT_STOPS) {
+               const auto sampled = pigment::sample(Pigments[idx - 1], Pigments[idx], blend);
+               return { sampled.r, sampled.g, sampled.b, sampled.a };
+            }
+
             return {
                std::lerp(left.Colour.r, right.Colour.r, blend),
                std::lerp(left.Colour.g, right.Colour.g, blend),
@@ -422,7 +510,7 @@ struct gradientmap_ramp {
          }
 
          case source_kind::COLOURMAP: {
-            const double pos = T * 255.0;
+            const double pos = gez_ease(Easing, T) * 255.0;
             const int i = std::clamp(int(pos), 0, 254);
             const double frac = pos - double(i);
             const auto &c0 = ColourMap[i];
@@ -436,8 +524,10 @@ struct gradientmap_ramp {
          }
 
          case source_kind::DEFAULT:
-         default:
-            return { T, T, T, 1.0 };
+         default: {
+            const double v = gez_ease(Easing, T);
+            return { v, v, v, 1.0 };
+         }
       }
    }
 };
@@ -520,6 +610,10 @@ static ERR GRADIENTMAPFX_Draw(extGradientMapFX *Self, struct acDraw *Args)
             }
             const double t = gradientmap_position(double(raw), input_min, input_max, inv_span,
                repeat, offset, spread, reverse);
+            if (t IS GRADIENTMAP_CLIPPED) {
+               dest[x] = 0u;
+               continue;
+            }
             const auto rc = ramp.sample(t);
             const double out_a = gradientmap_alpha(alpha_mode, 1.0, rc.a);
             dest[x] = gradientmap_encode_pixel(rc, out_a, encode_linear, dR, dG, dB, dA);
@@ -571,6 +665,7 @@ static ERR GRADIENTMAPFX_Draw(extGradientMapFX *Self, struct acDraw *Args)
       struct lut_entry {
          uint32_t Pixel;
          double RampAlpha;
+         bool Clipped;
       };
 
       std::array<lut_entry, 256> lut;
@@ -579,11 +674,12 @@ static ERR GRADIENTMAPFX_Draw(extGradientMapFX *Self, struct acDraw *Args)
          const double s = alpha_channel ? (double(i) * (1.0 / 255.0)) : to_channel[i];
          const double t = gradientmap_position(s, input_min, input_max, inv_span, repeat, offset, spread, reverse);
          const auto rc = ramp.sample(t);
+         const bool clipped = t IS GRADIENTMAP_CLIPPED;
          if (alpha_mode IS GMA::RAMP) {
-            lut[i] = { gradientmap_encode_pixel(rc, rc.a, encode_linear, dR, dG, dB, dA), rc.a };
+            lut[i] = { gradientmap_encode_pixel(rc, rc.a, encode_linear, dR, dG, dB, dA), rc.a, clipped };
          }
          else {
-            lut[i] = { gradientmap_encode_rgb(rc, encode_linear, dR, dG, dB, dA), rc.a };
+            lut[i] = { gradientmap_encode_rgb(rc, encode_linear, dR, dG, dB, dA), rc.a, clipped };
          }
       }
 
@@ -610,7 +706,8 @@ static ERR GRADIENTMAPFX_Draw(extGradientMapFX *Self, struct acDraw *Args)
             for (int x = x_begin; x < x_end; x++) {
                const auto sp = src_row + std::ptrdiff_t(x) * 4;
                const uint8_t a = sp[sA];
-               dest[x] = a ? (lut[sp[chan_pos]].Pixel | (uint32_t(a) << dA_shift)) : 0u;
+               const auto &entry = lut[sp[chan_pos]];
+               dest[x] = (a and (not entry.Clipped)) ? (entry.Pixel | (uint32_t(a) << dA_shift)) : 0u;
             }
          }
          else {
@@ -655,6 +752,10 @@ static ERR GRADIENTMAPFX_Draw(extGradientMapFX *Self, struct acDraw *Args)
          const double in_a = double(a) * (1.0 / 255.0);
          const double s = 0.2126 * to_linear[sp[sR]] + 0.7152 * to_linear[sp[sG]] + 0.0722 * to_linear[sp[sB]];
          const double t = gradientmap_position(s, input_min, input_max, inv_span, repeat, offset, spread, reverse);
+         if (t IS GRADIENTMAP_CLIPPED) {
+            dest[x] = 0u;
+            continue;
+         }
          const auto rc = ramp.sample(t);
          const double out_a = gradientmap_alpha(alpha_mode, in_a, rc.a);
          dest[x] = gradientmap_encode_pixel(rc, out_a, encode_linear, dR, dG, dB, dA);
@@ -740,6 +841,51 @@ static ERR GRADIENTMAPFX_SET_ColourMap(extGradientMapFX *Self, const std::string
          Self->GradientInput.Reference = nullptr;
          if (Self->Filter) Self->Filter->GraphRevision++;
       }
+      effect_modified(Self);
+   }
+   return ERR::Okay;
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+Easing: Selects the easing function for the transition between ramp colours.
+Lookup: GEZ
+
+Easing modifies the interpolation position between each adjacent pair of #Stops, as @Gradient.Easing does.  Ramps
+sourced from #ColourMap, #Gradient or the default black-to-white ramp have no stops, so the easing function remaps
+the whole ramp position instead.  Easing is applied after #Gamma.  The default `LINEAR` mode leaves the ramp
+unchanged.
+
+*********************************************************************************************************************/
+
+static ERR GRADIENTMAPFX_SET_Easing(extGradientMapFX *Self, GEZ Value)
+{
+   if ((int(Value) < int(GEZ::LINEAR)) or (int(Value) > int(GEZ::CIRCLE_IN_OUT))) return ERR::OutOfRange;
+   if (Self->Easing != Value) {
+      Self->Easing = Value;
+      effect_modified(Self);
+   }
+   return ERR::Okay;
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+Gamma: Applies a gamma curve to the ramp position.
+
+Gamma remaps each ramp position `t` to `t^Gamma` after #SpreadMethod and #Reverse, and before #Easing and
+#Resolution, matching @Gradient.Gamma.  Values greater than `1.0` bias the ramp toward the first colour, while values
+between `0.0` and `1.0` bias it toward the last colour.  The value must be finite and greater than zero, or
+`ERR::OutOfRange` is returned.  A value of `1.0`, the default, leaves the ramp unchanged.
+
+*********************************************************************************************************************/
+
+static ERR GRADIENTMAPFX_SET_Gamma(extGradientMapFX *Self, double Value)
+{
+   if ((not std::isfinite(Value)) or (Value <= 0.0)) return ERR::OutOfRange;
+   if (Self->Gamma != Value) {
+      Self->Gamma = Value;
       effect_modified(Self);
    }
    return ERR::Okay;
@@ -852,13 +998,14 @@ Defaults to `DEFAULT`, which follows the effect's working colour space (`SRGB` o
 take precedence over the working colour space when #Stops is active, and are ignored by #ColourMap and #Gradient
 ramps.
 
-`PIGMENT` is reserved for @Gradient.Interpolation.  Setting it on this effect returns `ERR::OutOfRange`.
+`PIGMENT` mixes adjacent stop colours as pigments with the Kubelka-Munk model, as @Gradient.Interpolation does.  Stop
+opacity weights each pigment's contribution.  Like `OKLAB` and `OKLCH`, it applies only to #Stops.
 
 *********************************************************************************************************************/
 
 static ERR GRADIENTMAPFX_SET_Interpolation(extGradientMapFX *Self, GCI Value)
 {
-   if ((int(Value) < int(GCI::DEFAULT)) or (int(Value) > int(GCI::OKLCH))) return ERR::OutOfRange;
+   if ((int(Value) < int(GCI::DEFAULT)) or (int(Value) > int(GCI::PIGMENT))) return ERR::OutOfRange;
    if (Self->Interpolation != Value) {
       Self->Interpolation = Value;
       effect_modified(Self);
@@ -908,6 +1055,30 @@ static ERR GRADIENTMAPFX_SET_Repeat(extGradientMapFX *Self, double Value)
 /*********************************************************************************************************************
 
 -FIELD-
+Resolution: Reduces the ramp to bands of averaged colour.
+
+By default the ramp is continuous.  Reducing Resolution to a fraction between 0 and 1.0 divides a 256-entry table
+into blocks of `max(1, floor((1 - Resolution) * 256))` entries, giving about `1 / (1 - Resolution)` bands, and
+replaces each block with the root mean square of its colours.  The average is taken over sRGB-encoded colours and
+straight alpha in every colour space, matching @Gradient.Resolution.  Samples then take the colour of their block,
+giving visible bands.  A value of 0 reduces the ramp to a single colour.  Values outside `[0, 1]` return
+`ERR::OutOfRange`.  The default is 1.
+
+*********************************************************************************************************************/
+
+static ERR GRADIENTMAPFX_SET_Resolution(extGradientMapFX *Self, double Value)
+{
+   if ((not std::isfinite(Value)) or (Value < 0.0) or (Value > 1.0)) return ERR::OutOfRange;
+   if (Self->Resolution != Value) {
+      Self->Resolution = Value;
+      effect_modified(Self);
+   }
+   return ERR::Okay;
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
 Reverse: Reverses the sampled ramp position (`1 - t`) when non-zero.
 
 Defaults to 0 (false).  Non-zero values are normalised to 1.
@@ -930,13 +1101,16 @@ static ERR GRADIENTMAPFX_SET_Reverse(extGradientMapFX *Self, int Value)
 SpreadMethod: Controls how ramp coordinates outside `[0, 1]` are mapped.
 Lookup: VSPREAD
 
-Defaults to `PAD`.  Only `PAD`, `REPEAT` and `REFLECT` are accepted; other values return `ERR::OutOfRange`.
+Defaults to `PAD`, which clamps the ramp position to `[0, 1]`.  `REPEAT` wraps it and `REFLECT` mirrors it at each
+whole number.  `CLIP` leaves samples outside `[0, 1]` transparent, whatever the #AlphaMode; the range is inclusive,
+so values equal to #InputMin and #InputMax are drawn.  Other values return `ERR::OutOfRange`.
 
 *********************************************************************************************************************/
 
 static ERR GRADIENTMAPFX_SET_SpreadMethod(extGradientMapFX *Self, VSPREAD Value)
 {
-   if ((Value != VSPREAD::PAD) and (Value != VSPREAD::REPEAT) and (Value != VSPREAD::REFLECT)) {
+   if ((Value != VSPREAD::PAD) and (Value != VSPREAD::REPEAT) and (Value != VSPREAD::REFLECT) and
+       (Value != VSPREAD::CLIP)) {
       return ERR::OutOfRange;
    }
    if (Self->SpreadMethod != Value) {
@@ -1004,6 +1178,8 @@ XMLDef: Describes the primitive using the @FilterEffect.XMLDef format.
 
 *********************************************************************************************************************/
 
+#include "filter_gradientmap_def.c"
+
 static ERR gradientmap_xml(const extGradientMapFX &Effect, filter_xml_element &Element)
 {
    Element.Name = "xvg:feGradientMap";
@@ -1024,11 +1200,13 @@ static ERR gradientmap_xml(const extGradientMapFX &Effect, filter_xml_element &E
 
    if (Effect.SpreadMethod IS VSPREAD::REPEAT) Element.attribute("spreadMethod", "repeat");
    else if (Effect.SpreadMethod IS VSPREAD::REFLECT) Element.attribute("spreadMethod", "reflect");
+   else if (Effect.SpreadMethod IS VSPREAD::CLIP) Element.attribute("spreadMethod", "clip");
 
    if (Effect.AlphaMode IS GMA::INPUT) Element.attribute("alphaMode", "input");
    else if (Effect.AlphaMode IS GMA::RAMP) Element.attribute("alphaMode", "ramp");
 
    if (Effect.Interpolation IS GCI::OKLAB) Element.attribute("interpolation", "oklab");
+   else if (Effect.Interpolation IS GCI::PIGMENT) Element.attribute("interpolation", "pigment");
    else if (Effect.Interpolation IS GCI::OKLCH) {
       Element.attribute("interpolation", "oklch");
       if (Effect.HueMethod IS GHM::LONGER) Element.attribute("hueMethod", "longer");
@@ -1036,12 +1214,23 @@ static ERR gradientmap_xml(const extGradientMapFX &Effect, filter_xml_element &E
       else if (Effect.HueMethod IS GHM::DECREASING) Element.attribute("hueMethod", "decreasing");
    }
 
+   if (Effect.Easing != GEZ::LINEAR) {
+      for (auto option = clGradientMapFXGEZ; option->Name; option++) {
+         if (option->Value != int(Effect.Easing)) continue;
+         std::string text(option->Name);
+         text.front() = char(std::tolower(uint8_t(text.front())));
+         Element.attribute("easing", text);
+         break;
+      }
+   }
+
+   if (Effect.Gamma != 1.0)      Element.attribute("gamma", Effect.Gamma);
+   if (Effect.Resolution != 1.0) Element.attribute("resolution", Effect.Resolution);
+
    return colour_ramp_xml(Effect, Element);
 }
 
 //********************************************************************************************************************
-
-#include "filter_gradientmap_def.c"
 
 static const FieldArray clGradientMapFXFields[] = {
    { "ColourMap",     FDF_CPPSTRING|FDF_RW, nullptr, GRADIENTMAPFX_SET_ColourMap },
@@ -1050,11 +1239,14 @@ static const FieldArray clGradientMapFXFields[] = {
    { "InputMax",      FDF_DOUBLE|FDF_RW, nullptr, GRADIENTMAPFX_SET_InputMax },
    { "Repeat",        FDF_DOUBLE|FDF_RW, nullptr, GRADIENTMAPFX_SET_Repeat },
    { "Offset",        FDF_DOUBLE|FDF_RW, nullptr, GRADIENTMAPFX_SET_Offset },
+   { "Gamma",         FDF_DOUBLE|FDF_RW, nullptr, GRADIENTMAPFX_SET_Gamma },
+   { "Resolution",    FDF_DOUBLE|FDF_RW, nullptr, GRADIENTMAPFX_SET_Resolution },
    { "Channel",       FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, GRADIENTMAPFX_SET_Channel, &clGradientMapFXMCH },
    { "SpreadMethod",  FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, GRADIENTMAPFX_SET_SpreadMethod, &clGradientMapFXVSPREAD },
    { "AlphaMode",     FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, GRADIENTMAPFX_SET_AlphaMode, &clGradientMapFXGMA },
    { "Interpolation", FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, GRADIENTMAPFX_SET_Interpolation, &clGradientMapFXGCI },
    { "HueMethod",     FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, GRADIENTMAPFX_SET_HueMethod, &clGradientMapFXGHM },
+   { "Easing",        FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, GRADIENTMAPFX_SET_Easing, &clGradientMapFXGEZ },
    { "Reverse",       FDF_INT|FDF_RW, nullptr, GRADIENTMAPFX_SET_Reverse },
    // Virtual fields
    { "Gradient",      FDF_VIRTUAL|FDF_OBJECT|FDF_RW|FDF_PURE, GRADIENTMAPFX_GET_Gradient, GRADIENTMAPFX_SET_Gradient, CLASSID::FILTEREFFECT },

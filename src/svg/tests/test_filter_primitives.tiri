@@ -4264,10 +4264,20 @@ end
    local clamp_alias <close> = document('<xvg:feGradientMap spreadMethod="clamp"/>', nil, 64, KOTUKU_NS)
    assert(gradientMapFX(clamp_alias).spreadMethod is VSPREAD_PAD, 'spreadMethod="clamp" must map to PAD')
 
+   local shaped <close> = document('<xvg:feGradientMap spreadMethod="clip" interpolation="pigment" ' ..
+      'easing="cubicInOut" gamma="2.2" resolution="0.5"/>', nil, 64, KOTUKU_NS)
+   local sfx = gradientMapFX(shaped)
+   assert((sfx.spreadMethod is VSPREAD_CLIP) and (sfx.interpolation is GCI_PIGMENT) and
+      (sfx.easing is GEZ_CUBIC_IN_OUT) and (sfx.gamma is 2.2) and (sfx.resolution is 0.5),
+      f'Ramp shaping attributes were not applied: {effectXML(shaped)}')
+   assert(effectXML(shaped) is '<xvg:feGradientMap in="SourceGraphic" spreadMethod="clip" interpolation="pigment" ' ..
+      'easing="cubicInOut" gamma="2.2" resolution="0.5"/>', f'Ramp shaping must round-trip: {effectXML(shaped)}')
+
    for attr in values(array<str> {
       'channel="bogus"', 'inputMin="bad"', 'inputMax="NaN"', 'repeat="0"', 'repeat="-2"', 'offset="bad"',
       'reverse="maybe"', 'spreadMethod="unknown"', 'alphaMode="unknown"', 'interpolation="unknown"',
-      'hueMethod="unknown"', 'colormap="cmap:missing"', 'gradient="missing"', 'href="#missing"'
+      'hueMethod="unknown"', 'colormap="cmap:missing"', 'gradient="missing"', 'href="#missing"',
+      'easing="bogus"', 'gamma="0"', 'gamma="-1"', 'gamma="bad"', 'resolution="1.5"', 'resolution="-0.5"'
    }) do
       local malformed <close> = document(f'<xvg:feGradientMap {attr}/>', nil, 64, KOTUKU_NS)
       assert(effectXML(malformed) is '<xvg:feGradientMap in="SourceGraphic"/>',
@@ -6054,5 +6064,199 @@ end
       local _, binding = fx.acGetKey('percentile')
       assert((binding ?? '') is '', f'The parameter map must be ignored under {mode}')
       assert(percentilePixel(svg, 17, 17) is '0,0,0,0', f'The constant erosion must draw under {mode}')
+   end
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- xvg:feChannel, declared global because of the 200-local limit.  The documents reuse PERCENTILE_SQUARE, an opaque
+-- lime square from 16 to 48 on a transparent background.
+
+global function channelDocument(Effects:str, Attribs:str):obj
+   return percentileDocument(Effects, nil, Attribs)
+end
+
+global function channelFX(SVG:obj!, Index:num):obj
+   local _, filter = check SVG.scene.mtFindDef('f')
+   local ids = filter.children('ChannelFX')
+   if (not ids) or (#ids <= (Index ?? 0)) then return nil end
+   return obj.find(ids[Index ?? 0])
+end
+
+global function channelRoundTrip(Effects:str, Label:str):str
+   return percentileRoundTrip(Effects, nil, Label)
+end
+
+-- Every attribute reaches its field, and a hue rotation through extract, feMath and replace turns lime into blue.
+
+@Test global function ChannelParsesAttributes()
+   local svg <close> = channelDocument('<feFlood flood-color="white" result="w"/>' ..
+      '<xvg:feChannel in="SourceGraphic" operation="REPLACE" colorModel="HSV" channel="Saturation" ' ..
+      'first="w" alpha="SourceAlpha" firstValue="0.25" secondValue="-3" thirdValue="720" alphaValue="0.5" ' ..
+      'firstChannel="R" secondChannel="green" thirdChannel="A" alphaChannel="luminance" gamutMode="Error"/>')
+   local fx = channelFX(svg)
+   assert(fx, 'xvg:feChannel must create a ChannelFX')
+   assert(fx.operation is CHO_REPLACE, f'operation: {fx.operation}')
+   assert(fx.colourModel is CHM_HSV, f'colorModel: {fx.colourModel}')
+   assert(fx.channel is CHC_SECOND, f'channel: {fx.channel}')
+   assert(fx.firstType is VSF_REFERENCE, f'first: {fx.firstType}')
+   assert(fx.alphaType is VSF_ALPHA, f'alpha: {fx.alphaType}')
+   assert((fx.firstValue is 0.25) and (fx.secondValue is -3) and (fx.thirdValue is 720) and (fx.alphaValue is 0.5),
+      'The constants must be parsed')
+   assert((fx.firstChannel is MCH_RED) and (fx.secondChannel is MCH_GREEN) and (fx.thirdChannel is MCH_ALPHA) and
+      (fx.alphaChannel is MCH_LUMINANCE), 'The channel selectors must be parsed')
+   assert(fx.gamutMode is CGM_ERROR, f'gamutMode: {fx.gamutMode}')
+   assert(fx.sourceType is VSF_GRAPHIC, f'in: {fx.sourceType}')
+end
+
+@Test global function ChannelHueRotation()
+   local effects = '<xvg:feChannel in="SourceGraphic" colourModel="hsl" channel="hue" result="h"/>' ..
+      '<xvg:feMath in="h" operator="add" valueB="120" result="rotated"/>' ..
+      '<xvg:feChannel in="SourceGraphic" operation="replace" colourModel="hsl" channel="hue" first="rotated"/>'
+   local svg <close> = channelDocument(effects)
+   assert(percentilePixel(svg, 32, 32) is '0,0,255,255', f'Lime rotated by 120 degrees must be blue')
+   assert(percentilePixel(svg, 8, 8) is '0,0,0,0', 'Transparent pixels must stay transparent')
+
+   local xml = channelRoundTrip(effects, 'Hue rotation')
+   assert((not xml.find('channel=', 0, true)) and xml.find('colourModel="hsl"', 0, true) and
+      xml.find('operation="replace"', 0, true), f'The default channel must be omitted: {xml}')
+
+   -- A named channel other than the default is exported with its ordinal name.
+   xml = channelRoundTrip('<xvg:feChannel in="SourceGraphic" operation="replace" colourModel="lab" channel="a*" ' ..
+      'firstValue="-40"/>', 'Lab a*')
+   assert(xml.find('channel="second"', 0, true), f'The channel must be exported by its ordinal name: {xml}')
+end
+
+-- Component names resolve against the colour model whichever attribute comes first.  In lab, 'a' is a* and 'alpha'
+-- is the alpha channel.
+
+@Test global function ChannelNamesFollowTheModel()
+   local cases = {
+      { 'rgb', 'r', CHC_FIRST }, { 'rgb', 'Green', CHC_SECOND }, { 'rgb', 'b', CHC_THIRD },
+      { 'hsl', 'h', CHC_FIRST }, { 'hsl', 'saturation', CHC_SECOND }, { 'hsl', 'L', CHC_THIRD },
+      { 'hsv', 'hue', CHC_FIRST }, { 'hsv', 's', CHC_SECOND }, { 'hsv', 'value', CHC_THIRD },
+      { 'lab', 'l*', CHC_FIRST }, { 'lab', 'a', CHC_SECOND }, { 'lab', 'B*', CHC_THIRD },
+      { 'lab', 'lightness', CHC_FIRST }, { 'lab', 'alpha', CHC_ALPHA }, { 'hsv', 'third', CHC_THIRD },
+      { 'rgb', 'second', CHC_SECOND }
+   }
+
+   for case in values(cases) do
+      for order in values(array<str> {
+            f'colourModel="{case[0]}" channel="{case[1]}"', f'channel="{case[1]}" colorModel="{case[0]}"' }) do
+         local svg <close> = channelDocument(f'<xvg:feChannel in="SourceGraphic" operation="replace" {order}/>')
+         local fx = channelFX(svg)
+         assert(fx.channel is case[2], f'{order}: expected channel {case[2]}, got {fx.channel}')
+      end
+   end
+
+   -- Names from another model are rejected and keep the default.
+   for case in values(array<str> { 'colourModel="hsl" channel="v"', 'colourModel="rgb" channel="a"',
+         'colourModel="lab" channel="hue"', 'channel="purple"' }) do
+      local svg <close> = channelDocument(f'<xvg:feChannel in="SourceGraphic" operation="replace" {case}/>')
+      assert(channelFX(svg).channel is CHC_FIRST, f'{case} must keep the default channel')
+   end
+end
+
+-- Assembly from fields, constants and SourceAlpha, and replacement with an alpha override, survive EffectXML.
+
+@Test global function ChannelAssembleAndReplaceRoundTrip()
+   local assemble = '<feFlood flood-color="white" flood-opacity="0.2" result="w"/>' ..
+      '<xvg:feChannel operation="assemble" colourModel="hsv" first="none" firstValue="240" secondValue="1" ' ..
+      'third="w" thirdChannel="A" alpha="SourceAlpha"/>'
+   local svg <close> = channelDocument(assemble)
+   assert(percentilePixel(svg, 32, 32) is '0,0,51,255', f'HSV (240, 1, 0.2) must be dark blue')
+   assert(percentilePixel(svg, 8, 8) is '0,0,0,0', 'SourceAlpha must mask the assembly')
+   local xml = channelRoundTrip(assemble, 'Assemble')
+   assert(not xml.find(' in="', 0, true), f'An assembly must not export in: {xml}')
+   assert(xml.find('alpha="SourceAlpha"', 0, true) and xml.find('thirdChannel="A"', 0, true),
+      f'The component bindings must be exported: {xml}')
+
+   local replace = '<feFlood flood-color="black" flood-opacity="0.5" result="half"/>' ..
+      '<xvg:feChannel in="SourceGraphic" operation="replace" channel="red" firstValue="1" alpha="half"/>'
+   local replaced <close> = channelDocument(replace)
+   local bmp <close> = draw(replaced, 64)
+   local p = mGfx.ReadRGBPixel(bmp, 32, 32)
+   assert((p.red is 255) and (p.green is 255) and (p.blue is 0) and (math.abs(p.alpha - 128) <= 1),
+      f'Red must be replaced and alpha overridden, got {p.red},{p.green},{p.blue},{p.alpha}')
+   channelRoundTrip(replace, 'Replace with alpha')
+
+   -- Halving L* of lime leaves the sRGB gamut, so CLIP draws a darker green and ERROR skips the filter.
+   local lab = '<xvg:feChannel in="SourceGraphic" colourModel="lab" channel="l" result="l"/>' ..
+      '<xvg:feMath in="l" operator="multiply" valueB="0.5" result="dim"/>' ..
+      '<xvg:feChannel in="SourceGraphic" operation="replace" colourModel="lab" channel="l" first="dim"/>'
+   local dimmed <close> = channelDocument(lab)
+   local dim_bmp <close> = draw(dimmed, 64)
+   p = mGfx.ReadRGBPixel(dim_bmp, 32, 32)
+   assert((p.alpha is 255) and (p.green > 64) and (p.green < 192) and (p.red < 32) and (p.blue < 32),
+      f'Lime with half the lightness must be a darker green, got {p.red},{p.green},{p.blue},{p.alpha}')
+   channelRoundTrip(lab, 'Lab lightness')
+
+   local strict_lab:str = lab.replace('first="dim"', 'first="dim" gamutMode="error"')
+   local strict <close> = channelDocument(strict_lab)
+   local strict_bmp <close> = draw(strict, 64)
+   p = mGfx.ReadRGBPixel(strict_bmp, 32, 32)
+   assert(p.green is 0, f'An out-of-gamut replacement must not draw under error, got green {p.green}')
+   assert(effectXML(strict).find('gamutMode="error"', 0, true), 'gamutMode must be exported')
+end
+
+-- Inputs that the operation does not read are ignored, even when unresolved, but an unresolved input that is read
+-- prevents drawing.
+
+@Test global function ChannelUnresolvedInputs()
+   local inactive <close> = channelDocument('<xvg:feChannel in="SourceGraphic" result="g" second="missing"/>' ..
+      '<xvg:feChannel operation="assemble" first="g" secondValue="1" thirdValue="0"/>')
+   local _, filter = check inactive.scene.mtFindDef('f')
+   assert(channelFX(inactive).secondType is VSF_REFERENCE, 'The unresolved reference must be preserved')
+   -- Lime has no red, so the assembly (0, 1, 0) reproduces lime.
+   assert(percentilePixel(inactive, 32, 32) is '0,255,0,255', 'An unread missing input must not stop drawing')
+
+   local active <close> = channelDocument('<xvg:feChannel operation="assemble" first="missing"/>')
+   local bmp <close> = obj.new('bitmap', { width=64, height=64, bitsPerPixel=32,
+      flags=BMF_ALPHA_CHANNEL, blendMode=BLM_NONE, bkgd='0,0,0,0' })
+   bmp.acClear()
+   active.scene.{ pageWidth=64, pageHeight=64, bitmap=bmp }
+   active.scene.acDraw()
+   local p = mGfx.ReadRGBPixel(bmp, 32, 32)
+   assert(p.red is 0, f'An unresolved input that is read must not render the assembly, got red {p.red}')
+end
+
+@Test global function ChannelInvalidAttributesKeepDefaults()
+   local svg <close> = channelDocument('<xvg:feChannel in="SourceGraphic" operation="split" colourModel="cmyk" ' ..
+      'channel="k" gamutMode="wrap" firstValue="nan" secondValue="abc" thirdValue="inf" alphaValue="2" ' ..
+      'firstChannel="purple" alphaChannel="X" first="FillPaint" alpha="StrokePaint" result="x"/>' ..
+      '<xvg:feChannel in="x" operation="assemble" first="x" second="x" third="x"/>')
+   local fx = channelFX(svg)
+   assert((fx.operation is CHO_EXTRACT) and (fx.colourModel is CHM_RGB) and (fx.channel is CHC_FIRST) and
+      (fx.gamutMode is CGM_CLIP), 'Invalid keywords must keep the defaults')
+   assert((fx.firstValue is 0) and (fx.secondValue is 0) and (fx.thirdValue is 0) and (fx.alphaValue is 1),
+      'Invalid constants must keep the defaults')
+   assert((fx.firstChannel is MCH_LUMINANCE) and (fx.alphaChannel is MCH_ALPHA), 'Invalid channels must be ignored')
+   assert((fx.firstType is VSF_NONE) and (fx.alphaType is VSF_NONE), 'Paint inputs must be rejected')
+   local xml = effectXML(svg)
+   assert(xml.startsWith('<xvg:feChannel in="SourceGraphic" result="'), f'Defaults must be retained: {xml}')
+   -- Extracting red from lime gives 0, so the grey assembly is black inside the square.
+   assert(percentilePixel(svg, 32, 32) is '0,0,0,255', 'The filter must still draw')
+end
+
+@Test global function ChannelRequiresKotukuNamespace()
+   local default_ns <close> = channelDocument('<feChannel xmlns="http://www.kotuku.dev/xmlns/svg" ' ..
+      'in="SourceGraphic" operation="replace" channel="blue" firstValue="1"/>')
+   assert(channelFX(default_ns), 'feChannel in the Kotuku default namespace must be recognised')
+   assert(percentilePixel(default_ns, 32, 32) is '0,255,255,255', 'The default-namespace element must draw')
+
+   local plain <close> = obj.new('svg', { statement='<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64">' ..
+      '<filter id="f"><feChannel in="SourceGraphic"/></filter></svg>' })
+   local _, filter = check plain.scene.mtFindDef('f')
+   local ids = filter.children('ChannelFX')
+   assert((not ids) or (#ids is 0), 'feChannel without the Kotuku namespace must be ignored')
+end
+
+-- Like the other xvg: filter elements, xvg:feChannel still draws in a document that declares strict compliance.
+
+@Test global function ChannelDrawsUnderStrictCompliance()
+   for mode in values(array<str> { 'svg1', 'svg2' }) do
+      local svg <close> = channelDocument('<xvg:feChannel in="SourceGraphic" operation="replace" channel="blue" ' ..
+         'firstValue="1"/>', f'xvg:compliance="{mode}"')
+      assert(channelFX(svg), f'xvg:feChannel must be created under {mode}')
+      assert(percentilePixel(svg, 32, 32) is '0,255,255,255', f'The replacement must draw under {mode}')
    end
 end

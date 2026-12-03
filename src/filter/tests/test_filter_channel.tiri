@@ -1,0 +1,276 @@
+   include 'vector', 'filter'
+   module display as mGfx
+
+SIZE <const> = 32
+
+function makeScene(Fill:str, Width:num):<obj, obj, obj>
+   local w = Width ?? SIZE
+   local scene = obj.new('VectorScene', { pageWidth=w, pageHeight=SIZE, compliance=VSC_NONE })
+   local root = scene.new('VectorViewport', { width=w, height=SIZE, colourSpace=VCS_SRGB })
+   local filter = scene.new('VectorFilter', {
+      units=VUNIT_USERSPACE, primitiveUnits=VUNIT_USERSPACE,
+      x=0, y=0, width=w, height=SIZE, colourSpace=VCS_SRGB
+   })
+   check scene.mtAddDef('channel', filter)
+   if Fill then root.new('VectorRectangle', { width=w, height=SIZE, fill=Fill, filter='url(#channel)' }) end
+   return scene, filter, root
+end
+
+function drawScene(Scene:obj, Clip:table):obj
+   local bitmap = obj.new('Bitmap', { width=Scene.pageWidth, height=SIZE, bitsPerPixel=32,
+      flags=BMF_ALPHA_CHANNEL, bkgd='0,0,0,0', blendMode=BLM_NONE })
+   check bitmap.acClear()
+   if Clip then check bitmap.mtSetClipRegion(Clip.left, Clip.top, Clip.right, Clip.bottom) end
+   Scene.bitmap = bitmap
+   check Scene.acDraw()
+   Scene.bitmap = nil
+   if Clip then check bitmap.mtSetClipRegion(0, 0, Scene.pageWidth, SIZE) end
+   return bitmap
+end
+
+function pixel(Bitmap:obj, X:num, Y:num):str
+   local p = mGfx.ReadRGBPixel(Bitmap, X ?? 16, Y ?? 16)
+   return f'{p.red},{p.green},{p.blue},{p.alpha}'
+end
+
+function expectPixel(Scene:obj, Expected:str)
+   local actual = pixel(drawScene(Scene))
+   assert(actual is Expected, f'Expected {Expected}, got {actual}')
+end
+
+function expectError(Fn:func, Code:num)
+   local err = ERR_Okay
+   try
+      Fn()
+   except e
+      err = e.code
+   end
+   assert(err is Code, f'Expected error {Code}, got {err}')
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Test function DefaultsAndValidation()
+   local scene <close>, filter = makeScene('white')
+   local vector = filter.new('MathFX', { operator=MTH_POSITION, outputMode=FOM_VECTOR })
+   local fx = filter.new('ChannelFX', {})
+
+   assert(fx.operation is CHO_EXTRACT and fx.colourModel is CHM_RGB and fx.channel is CHC_FIRST)
+   assert(fx.gamutMode is CGM_CLIP and fx.sourceType is VSF_REFERENCE)
+   assert(fx.firstValue is 0 and fx.secondValue is 0 and fx.thirdValue is 0 and fx.alphaValue is 1)
+   assert(fx.firstChannel is MCH_LUMINANCE and fx.secondChannel is MCH_LUMINANCE and
+      fx.thirdChannel is MCH_LUMINANCE and fx.alphaChannel is MCH_ALPHA)
+   assert(fx.first is nil and fx.second is nil and fx.third is nil and fx.alpha is nil)
+   assert(fx.firstType is VSF_NONE and fx.secondType is VSF_NONE and fx.thirdType is VSF_NONE and
+      fx.alphaType is VSF_NONE)
+   assert(fx.xmlDef is 'xvg:feChannel', fx.xmlDef)
+
+   expectError(function() fx.operation = -1 end, ERR_OutOfRange)
+   expectError(function() fx.colourModel = 99 end, ERR_OutOfRange)
+   expectError(function() fx.channel = 99 end, ERR_OutOfRange)
+   expectError(function() fx.gamutMode = 99 end, ERR_OutOfRange)
+   expectError(function() fx.firstChannel = 99 end, ERR_OutOfRange)
+   expectError(function() fx.alphaChannel = -1 end, ERR_OutOfRange)
+   expectError(function() fx.firstType = VSF_PREVIOUS end, ERR_NoSupport)
+   expectError(function() fx.thirdType = 99 end, ERR_OutOfRange)
+   expectError(function() fx.firstValue = 0 / 0 end, ERR_InvalidValue)
+   expectError(function() fx.secondValue = 1 / 0 end, ERR_InvalidValue)
+   expectError(function() fx.thirdValue = -1 / 0 end, ERR_InvalidValue)
+   expectError(function() fx.alphaValue = 0 / 0 end, ERR_InvalidValue)
+   expectError(function() fx.alphaValue = -0.01 end, ERR_OutOfRange)
+   expectError(function() fx.alphaValue = 1.01 end, ERR_OutOfRange)
+   expectError(function() fx.first = vector end, ERR_NoSupport)
+   assert(fx.first is nil and fx.firstValue is 0 and fx.alphaValue is 1 and fx.operation is CHO_EXTRACT)
+end
+
+@Test function ExactRoundTrips()
+   local scene <close>, filter = makeScene('white')
+   local baseline <close>, baseline_filter = makeScene('white')
+   local reference_source = baseline_filter.new('FloodFX', { colour='#000000' })
+   local source = filter.new('FloodFX', { colour='#000000' })
+   local first = filter.new('ChannelFX', { input=source })
+   local second = filter.new('ChannelFX', { input=source, channel=CHC_SECOND })
+   local third = filter.new('ChannelFX', { input=source, channel=CHC_THIRD })
+   local alpha = filter.new('ChannelFX', { input=source, channel=CHC_ALPHA })
+   local result = filter.new('ChannelFX', { operation=CHO_ASSEMBLE, first=first, second=second, third=third,
+      alpha=alpha })
+
+   for _, colour in array<str> { '#e43b8d', '#00ff00', '#0000ff', '#ffffff', '#000000', '#808080',
+       '#1991c280', '#ff440001', '#aa110000' } do
+      source.colour = colour
+      reference_source.colour = colour
+      local reference = pixel(drawScene(baseline))
+      for _, space in array<int> { VCS_SRGB, VCS_LINEAR_RGB } do
+         filter.colourSpace = space
+         for _, model in array<int> { CHM_RGB, CHM_HSL, CHM_HSV, CHM_LAB } do
+            first.colourModel = model
+            second.colourModel = model
+            third.colourModel = model
+            result.colourModel = model
+            for _, gamut in array<int> { CGM_CLIP, CGM_ERROR } do
+               result.gamutMode = gamut
+               local actual = pixel(drawScene(scene))
+               assert(actual is reference, f'{colour} in space {space}, model {model}, gamut {gamut}: ' ..
+                  f'expected {reference}, got {actual}')
+            end
+         end
+      end
+   end
+end
+
+@Test function AssemblySourcesAndInactiveSlots()
+   local scene <close>, filter = makeScene('#ffffff80')
+   local unused = filter.new('FloodFX', { colour='#ff0000' })
+   local fx = filter.new('ChannelFX', { operation=CHO_ASSEMBLE, input=unused,
+      firstValue=0.25, secondValue=0.5, thirdValue=1 })
+   expectPixel(scene, '64,128,255,255')
+   unused.free()
+
+   local packed = filter.new('FloodFX', { colour='#0c44cf80' })
+   local scalar = filter.new('MathFX', { sourceType=VSF_NONE, valueA={0.5}, valueB={0} })
+   fx.free()
+   local result = filter.new('ChannelFX', { operation=CHO_ASSEMBLE, first=packed, firstChannel=MCH_GREEN,
+      second=scalar, third=packed, thirdChannel=MCH_BLUE, alphaType=VSF_ALPHA })
+   local pixel_a = pixel(drawScene(scene))
+   result.{ alpha=packed, alphaChannel=MCH_ALPHA }
+   assert(pixel(drawScene(scene)) is pixel_a, 'SourceAlpha must supply the same coverage as the packed alpha')
+   result.{ alphaType=VSF_NONE }
+   expectPixel(scene, '68,128,207,255')
+
+   result.{ operation=CHO_REPLACE, input=packed, channel=CHC_ALPHA, first=scalar, secondType=VSF_REFERENCE,
+      thirdType=VSF_REFERENCE, alphaType=VSF_REFERENCE }
+   local replaced = pixel(drawScene(scene))
+   result.{ secondType=VSF_NONE, thirdType=VSF_NONE, alphaType=VSF_NONE }
+   assert(pixel(drawScene(scene)) is replaced, 'Inactive bindings must not be required or sampled')
+end
+
+@Test function AlphaAndExtractionSubregion()
+   local scene <close>, filter = makeScene('white')
+   local source = filter.new('FloodFX', { colour='#cc224480', x=4, y=0, width=8, height=SIZE })
+   local extract = filter.new('ChannelFX', { input=source, channel=CHC_ALPHA })
+   local output = filter.new('ChannelFX', { operation=CHO_ASSEMBLE, first=extract, gamutMode=CGM_ERROR })
+
+   local bitmap = drawScene(scene)
+   assert(pixel(bitmap, 6, 16) is '128,0,0,255', 'Alpha extraction uses straight coverage')
+   assert(pixel(bitmap, 16, 16) is '0,0,0,0', 'The result must inherit the extract subregion')
+
+   -- An explicitly larger extract covers transparent pixels.  Beyond its subregion, the numerical clip value is NaN.
+
+   extract.{ x=0, y=0, width=16, height=SIZE }
+   bitmap = drawScene(scene)
+   assert(pixel(bitmap, 2, 16) is '0,0,0,255', 'Transparent samples must extract as zero')
+   assert(pixel(bitmap, 20, 16) is '0,0,0,0', 'Pixels outside the output subregion are untouched')
+
+   output.{ x=0, y=0, width=SIZE, height=SIZE }
+   assert(pixel(drawScene(scene), 6, 16) is '0,0,0,255', 'Strict assembly must reject the clipped NaN samples')
+   output.gamutMode = CGM_CLIP
+   bitmap = drawScene(scene)
+   assert(pixel(bitmap, 6, 16) is '128,0,0,255' and pixel(bitmap, 20, 16) is '0,0,0,255')
+end
+
+@Test function ReplaceColourAndAlpha()
+   local scene <close>, filter = makeScene('white')
+   local source = filter.new('FloodFX', { colour='#ff000080' })
+   local hue = filter.new('ChannelFX', { input=source, colourModel=CHM_HSL })
+   local rotate = filter.new('MathFX', { input=hue, valueB={120} })
+   local fx = filter.new('ChannelFX', { operation=CHO_REPLACE, colourModel=CHM_HSL, input=source, first=rotate })
+   local translucent_green = pixel(drawScene(scene))
+   source.colour = '#00ff0080'
+   rotate.valueB = {0}
+   expectPixel(scene, translucent_green)
+
+   source.colour = '#ff000080'
+   rotate.valueB = {120}
+   fx.alphaType = VSF_GRAPHIC
+   expectPixel(scene, '0,255,0,255')
+
+   fx.{ colourModel=CHM_RGB, channel=CHC_ALPHA, first=nil, firstValue=1 }
+   source.colour = '#a135f080'
+   expectPixel(scene, '161,53,240,255')
+
+   fx.{ channel=CHC_SECOND, firstValue=0.5 }
+   expectPixel(scene, '161,128,240,255')
+
+   source.colour = '#ff8080'
+   fx.{ colourModel=CHM_HSV, firstValue=1.0 }
+   expectPixel(scene, '255,0,0,255')
+
+   source.colour = '#906050'
+   fx.{ colourModel=CHM_LAB, channel=CHC_FIRST, firstValue=60, gamutMode=CGM_ERROR }
+   -- Reference from D65 Lab (60, 17.52, 17.09), preserving the original a* and b*.
+   expectPixel(scene, '184,133,115,255')
+end
+
+@Test function GamutAndTransparentMargins()
+   local scene <close>, filter = makeScene('white')
+   local source = filter.new('FloodFX', { colour='#808080', x=8, y=0, width=16, height=SIZE })
+   local fx = filter.new('ChannelFX', { operation=CHO_REPLACE, input=source, colourModel=CHM_LAB,
+      channel=CHC_SECOND, firstValue=20, gamutMode=CGM_ERROR, x=0, y=0, width=SIZE, height=SIZE })
+   local bitmap = drawScene(scene)
+   assert(pixel(bitmap, 4, 16) is '0,0,0,0', 'Transparent margins must skip Lab gamut checking')
+   assert(pixel(bitmap, 16, 16) != '0,0,0,255', 'The visible Lab replacement must draw')
+   fx.firstValue = 120
+   expectPixel(scene, '0,0,0,255')
+   fx.gamutMode = CGM_CLIP
+   assert(pixel(drawScene(scene)) != '0,0,0,255', 'CLIP must draw even when the colour is out of gamut')
+
+   local narrow = filter.new('FloodFX', { colour='#202020', x=12, y=0, width=8, height=SIZE })
+   local lstar = filter.new('ChannelFX', { input=narrow, colourModel=CHM_LAB })
+   fx.free()
+   local replace = filter.new('ChannelFX', { operation=CHO_REPLACE, input=source, colourModel=CHM_LAB,
+      first=lstar, gamutMode=CGM_ERROR, x=12, y=0, width=8, height=SIZE })
+   expectPixel(scene, '32,32,32,255') -- NaN samples outside the output subregion are skipped.
+   replace.width = 9
+   expectPixel(scene, '0,0,0,255')
+end
+
+@Test function OffsetClipAndRepeatedClients()
+   local scene <close>, filter, root = makeScene(nil, SIZE * 2)
+   filter.{ units=VUNIT_BOUNDING_BOX, x=0, y=0, width='100%', height='100%' }
+   root.new('VectorRectangle', { width=SIZE, height=SIZE, fill='#123456', filter='url(#channel)' })
+   root.new('VectorRectangle', { x=SIZE, width=SIZE, height=SIZE, fill='#ab78ff', filter='url(#channel)' })
+   local hue = filter.new('ChannelFX', { sourceType=VSF_GRAPHIC, colourModel=CHM_HSL })
+   local rotate = filter.new('MathFX', { input=hue, valueB={120} })
+   local rotated = filter.new('ChannelFX', { operation=CHO_REPLACE, sourceType=VSF_GRAPHIC,
+      colourModel=CHM_HSL, first=rotate })
+   local red = filter.new('ChannelFX', { input=rotated })
+   filter.new('ChannelFX', { operation=CHO_ASSEMBLE, first=red, second=rotated, secondChannel=MCH_GREEN,
+      third=rotated, thirdChannel=MCH_BLUE, alpha=rotated, gamutMode=CGM_ERROR })
+
+   local full = drawScene(scene)
+   local left = pixel(full, 16, 16)
+   local right = pixel(full, 48, 16)
+   assert(left is '86,18,52,255', f'First client gave {left}')
+   assert(right is '255,171,120,255', f'Second client gave {right}')
+   local clip = { left=11, top=6, right=51, bottom=26 }
+   for i in {0 to 3} do
+      local partial = drawScene(scene, clip)
+      for y in {clip.top to clip.bottom} do
+         for x in {clip.left to clip.right} do
+            assert(pixel(full, x, y) is pixel(partial, x, y), f'Clipped draw {i} differs at ({x},{y})')
+         end
+      end
+   end
+end
+
+@Test function Serialisation()
+   local scene <close>, filter = makeScene('white')
+   local source = filter.new('FloodFX', { colour='#808080' })
+   local fx = filter.new('ChannelFX', { operation=CHO_ASSEMBLE, colourModel=CHM_HSV, channel=CHC_THIRD,
+      first=source, secondType=VSF_GRAPHIC, thirdType=VSF_BKGD, alphaType=VSF_ALPHA,
+      firstValue=60, secondValue=0.5, thirdValue=0.125, alphaValue=0.75,
+      firstChannel=MCH_RED, secondChannel=MCH_GREEN, thirdChannel=MCH_BLUE, alphaChannel=MCH_LUMINANCE,
+      gamutMode=CGM_ERROR })
+   assert(fx.xmlDef is 'xvg:feChannel operation="assemble" colourModel="hsv" firstValue="60" secondValue="0.5" ' ..
+      'thirdValue="0.125" alphaValue="0.75" firstChannel="R" secondChannel="G" thirdChannel="B" ' ..
+      'alphaChannel="luminance" gamutMode="error"', fx.xmlDef)
+   local xml:str = filter.effectXML
+   assert(not xml.find(' in='), xml)
+   assert(xml.find('result="effect0"') and xml.find('first="effect0"') and xml.find('second="SourceGraphic"'), xml)
+   assert(xml.find('third="BackgroundImage"') and xml.find('alpha="SourceAlpha"'), xml)
+
+   fx.{ operation=CHO_REPLACE, input=source, channel=CHC_ALPHA }
+   xml = filter.effectXML
+   assert(xml.find('in="effect0"') and xml.find('channel="alpha"') and xml.find('first="effect0"'), xml)
+   assert(not xml.find(' second=') and not xml.find(' third=') and not xml.find(' alpha='), xml)
+end
