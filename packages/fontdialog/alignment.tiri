@@ -3,13 +3,13 @@
 
    import 'gui', 'gui/panel', './lib', './style'
 
-   namespace fontdialog_alignment { }
+   namespace fd_alignment { }
 
 PAD   <const> = fd_lib.PAD
 ROW_H <const> = fd_lib.ROW_H
 
-fontdialog_alignment.HEIGHT = fd_lib.PANEL_HEADER_H + 8 + (ROW_H * 3) + 8
-fontdialog_alignment.MAX_SPACING = 2 -- Greatest paragraph spacing, as a multiple of the font size
+fd_alignment.HEIGHT = fd_lib.PANEL_HEADER_H + 8 + (ROW_H * 3) + 8
+fd_alignment.MAX_SPACING = 2 -- Greatest paragraph spacing, as a multiple of the font size
 
 ALIGN_ITEMS <const> = array<table> {
    { id = 'left',    icon = 'layout/align_left',    tip = 'Left',    width = 30 },
@@ -34,11 +34,11 @@ CASE_ITEMS <const> = array<table> {
 @input Options: x, y, width
 @result Table with `panel`, `height` and `update(Source)`
 ]])
-fontdialog_alignment.new = function(Picker:table!, Target:obj!, Options:table!):table
+fd_alignment.new = function(Picker:table!, Target:obj!, Options:table!):table
    state = Picker.state
    inner = Options.width - (PAD * 2)
 
-   self = { height = fontdialog_alignment.HEIGHT, outlined = true }
+   self = { height = fd_alignment.HEIGHT, outlined = true }
 
    self.panel = gui.panel({
       target = Target, x = Options.x, y = Options.y, width = Options.width, height = self.height,
@@ -61,7 +61,8 @@ fontdialog_alignment.new = function(Picker:table!, Target:obj!, Options:table!):
    y += ROW_H
 
    self.paraSpace = fd_lib.sliderRow(Picker, body, {
-      x = PAD, y = y, width = inner, label = 'Para space', min = 0, max = fontdialog_alignment.MAX_SPACING, step = 0.1, value = state.paraSpace,
+      x = PAD, y = y, width = inner, label = 'Para space', min = 0, max = fd_alignment.MAX_SPACING, step = 0.1,
+      value = state.paraSpace,
       format = function(V):str return string.format('%.1f em', V) end,
       onChange = function(V) Picker.update({ paraSpace = V }, 'alignment') end
    })

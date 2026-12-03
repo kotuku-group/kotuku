@@ -271,7 +271,11 @@ gui._dropdown = function(Options)
       item = &hItem
       if (not item) or (not selectable(item)) then return false end
       item.config?.feedback(item.config)
-      self.feedback?(item.config)
+      try
+         self.feedback?(item.config)
+      except ex
+         msg(ex.message)
+      end
       &hide()
       return true
    end

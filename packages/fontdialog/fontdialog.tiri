@@ -80,7 +80,7 @@ CASE_VALUES  <const> = array<str> { 'none', 'upper', 'lower', 'title' }
 
 -- The keys returned in the result when the client does not specify a resultFilter.
 
-glDefaultFilter <const> = array<str> {
+DEFAULT_FILTER <const> = array<str> {
    'properties', 'align', 'letterCase', 'paragraphSpacing'
    -- Not included: settings
 }
@@ -126,7 +126,7 @@ function planLayout(Has:table!):table
       if Has[name] and not (Has.preview and ((name is 'sizing') or (name is 'style'))) then stack.push(name) end
    end
 
-   plan = { enabled = Has, stackNames = stack, stackColumns = 1, stackInner = COLUMN_WIDTHS[2] - SIDE_PAD - EDGE_PAD }
+   plan = { enabled = Has, stackNames = stack, stackColumns = 1, stackInner = RIGHT_INNER }
    plan.slim = (not Has.preview) and (#stack <= SLIM_PANELS)
 
    if not Has.preview then
@@ -167,7 +167,7 @@ function planLayout(Has:table!):table
 
    -- The least body height at which the layout fits.  A shorter window scales the layout down to this height.
 
-   plan.lowerHeight = (Has.preview and (Has.sizing or Has.style)) ? fontdialog_sizing.HEIGHT : 0
+   plan.lowerHeight = (Has.preview and (Has.sizing or Has.style)) ? fd_sizing.HEIGHT : 0
 
    if Has.preview then
       plan.minBody = (EDGE_PAD * 2) + MIN_PREVIEW + ((plan.lowerHeight > 0) ? plan.lowerHeight + GAP : 0)
@@ -197,7 +197,7 @@ end
 function freshState(Font:table!, Size:num, Fill:str):table
    return {
       font         = Font,
-      size         = fontdialog_sizing.quantise(Font, Size ?? 20),
+      size         = fd_sizing.quantise(Font, Size ?? 20),
       lineHeight   = 1.45,
       tracking     = 0,
       wordSpace    = 0,
@@ -240,7 +240,7 @@ gui.dialog.font = function(Options:table)
 
    self = entity {
       feedback  = Options.feedback,
-      resultFilter = Options.resultFilter, -- Names of the keys to return in the result; nil uses glDefaultFilter
+      resultFilter = Options.resultFilter, -- Names of the keys to return in the result; nil uses DEFAULT_FILTER
       previewBkgd = Options.bkgd, -- Overrides the fill of the preview's background
       finished  = false,
       isTyping  = false,
@@ -320,7 +320,7 @@ gui.dialog.font = function(Options:table)
          if Font is &state.font then return end
          &update({
             font     = Font,
-            size     = fontdialog_sizing.quantise(Font, &state.size),
+            size     = fd_sizing.quantise(Font, &state.size),
             axes     = fd_style.defaultAxes(Font),
             italic   = false,
             style    = fd_style.defaultStyle(Font),
@@ -339,7 +339,7 @@ gui.dialog.font = function(Options:table)
 
          state = freshState(font, nil, &defaultFill)
          fd_style.applyDef(state, Preset.def)
-         state.size = fontdialog_sizing.quantise(font, state.size)
+         state.size = fd_sizing.quantise(font, state.size)
          return state
       end
 
@@ -580,7 +580,7 @@ gui.dialog.font = function(Options:table)
          -- Not '??', which would replace an empty filter with the default.
 
          key_filter = &resultFilter
-         key_filter ?= glDefaultFilter
+         key_filter ?= DEFAULT_FILTER
 
          filtered = { }
          for key in values(key_filter) do filtered[key] = result[key] end
@@ -662,10 +662,10 @@ gui.dialog.font = function(Options:table)
       if Options.paragraphSpacing != nil then
          spacing = tonumber(Options.paragraphSpacing)
          assert(spacing != nil, f'Invalid paragraph spacing \'{Options.paragraphSpacing}\'')
-         &state.paraSpace = math.clamp(math.round(spacing * 10) / 10, 0, fontdialog_alignment.MAX_SPACING)
+         &state.paraSpace = math.clamp(math.round(spacing * 10) / 10, 0, fd_alignment.MAX_SPACING)
       end
 
-      &state.size = fontdialog_sizing.quantise(&state.font, &state.size)
+      &state.size = fd_sizing.quantise(&state.font, &state.size)
 
       &initialState = table.clone(&state)
 
@@ -686,7 +686,7 @@ gui.dialog.font = function(Options:table)
       -- Left column: the font list, above the presets if both are present.
 
       if enabled.list then
-         &fontList = fontdialog_list.new(&&, plan.list.viewport, {
+         &fontList = fd_list.new(&&, plan.list.viewport, {
             x = plan.list.left, y = EDGE_PAD, width = plan.list.inner,
             height = BODY_HEIGHT - (EDGE_PAD * 2) - plan.listReserve
          })
@@ -750,14 +750,14 @@ gui.dialog.font = function(Options:table)
       end
 
       if enabled.sizing then
-         &sizing = fontdialog_sizing.new(&&, sizing_target, sizing_options)
-         &sizing.height = fontdialog_sizing.HEIGHT
+         &sizing = fd_sizing.new(&&, sizing_target, sizing_options)
+         &sizing.height = fd_sizing.HEIGHT
       end
 
       if enabled.style then
-         style_options.height = fontdialog_sizing.HEIGHT
+         style_options.height = fd_sizing.HEIGHT
          &style = fd_style.new(&&, style_target, style_options)
-         &style.height = fontdialog_sizing.HEIGHT
+         &style.height = fd_sizing.HEIGHT
       end
 
       function restack(Options:table!):table
@@ -784,9 +784,9 @@ gui.dialog.font = function(Options:table)
          &stroke = fd_paint.newStroke(&&, &rightPage, stroke_options)
       end
 
-      if enabled.effects then &effects = fontdialog_effects.new(&&, &rightPage, restack(stack_options)) end
+      if enabled.effects then &effects = fd_effects.new(&&, &rightPage, restack(stack_options)) end
 
-      if enabled.alignment then &alignment = fontdialog_alignment.new(&&, &rightPage, stack_options) end
+      if enabled.alignment then &alignment = fd_alignment.new(&&, &rightPage, stack_options) end
 
       -- The presets field of the picker holds the preset definitions, so that panel has a field name of its own.
 
@@ -799,8 +799,6 @@ gui.dialog.font = function(Options:table)
       }) do
          if self[name] then &panels.push(self[name]) end
       end
-
-      &layoutRight()
 
       -- Footer: key hints and the dialog buttons
 

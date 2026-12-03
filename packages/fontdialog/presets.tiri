@@ -1,6 +1,6 @@
--- Presets panel: a list of the user's presets, with buttons in the header to save the current settings
--- and to delete a preset.  Clicking a row applies its preset.  A row stays selected until the settings no longer match the
--- preset, so that clicking the same row again restores them.  Double-clicking a preset edits its name in place.
+-- Presets panel: a list of the user's presets, with buttons in the header to save the current settings and to delete a
+-- preset.  Clicking a row applies its preset.  A row stays selected until the settings no longer match the preset, so
+-- that clicking the same row again restores them.  Double-clicking a preset edits its name in place.
 
    import 'gui', 'gui/panel', 'gui/button', 'gui/listview'
    import './lib', './style'

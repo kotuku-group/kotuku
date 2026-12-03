@@ -229,7 +229,8 @@ fd_lib.tokens = function(Name:str!):table
 end
 
 fd_lib.channelSlider = function(Name:str!, ThumbSize:num!, Fill:str):table
-   t = gui.themes[Name].fontdialog
+   theme = gui.themes[Name]
+   t = theme.fontdialog
    return {
       thumbPath = gui.paths.plain,
       trackPath = gui.paths.rectangle,
@@ -242,7 +243,7 @@ fd_lib.channelSlider = function(Name:str!, ThumbSize:num!, Fill:str):table
       thumbFill = { -- Inner thumb
          x = (ThumbSize - THUMB_WIDTH) * 0.5, y = (ThumbSize - THUMB_HEIGHT) * 0.5,
          width = THUMB_WIDTH, height = THUMB_HEIGHT,
-         fill = &theme.scheme is 'light' ? 'black' : 'white',
+         fill = (theme.scheme is 'light') ? 'black' : 'white',
          stroke = 'none', strokeWidth = 0,
          opacity = 1
       },
@@ -356,17 +357,17 @@ end
 ----------------------------------------------------------------------------------------------------------------------
 
 @Doc(text=[[
-@desc Add the design's rings to a channel slider's thumb: a 2 px ring in the panel colour inside a 1 px outer ring.
-The rings are placed behind the thumb bar, so the slider's thumbSize must be at least the bar height plus 6.
+@desc Add the design's outer ring to a channel slider's thumb behind the thumb bar, so the slider's thumbSize must be
+at least the bar height plus 6.
 @input Slider created with fd_lib.channelSlider()
-@input tokens
-@result The outer ring, whose stroke can be changed to show focus, and the inner ring
+@input Theme table of the window
+@result The outer ring, whose stroke can be changed to show focus
 ]])
-fd_lib.thumbRings = function(Slider:table!, Tokens:table!):<obj, obj>
+fd_lib.thumbRings = function(Slider:table!, Theme:table!):obj
    bar = Slider.thumbBkgd
    outer = Slider.thumbVP.new('VectorRectangle', {
       x = bar.x - 3, y = bar.y - 3, width = bar.width + 6, height = bar.height + 6, cornerX = 3, cornerY = 3,
-      stroke = &theme.scheme is 'light' ? 'black' : 'white', fill=&theme.panel.bkgd.fill
+      stroke = (Theme.scheme is 'light') ? 'black' : 'white', fill = Theme.panel.bkgd.fill
    })
    outer.acMoveToBack()
    return outer
@@ -556,31 +557,27 @@ fd_lib.sliderRow = function(Picker:table!, Target:obj!, Options:table!):table
       face = fd_lib.FACE_MONO, fill = t.fg2, align = 'right'
    })
 
-   -- The slider theme and thumb rings read the window theme from the context.
-
-   using Picker do
-      row.slider = gui.slider({
-         target    = Target,
-         style     = 'track',
-         x         = x + label_w,
-         y         = y + ((ROW_H - SLIDER_THUMB) * 0.5),
-         width     = width - label_w - value_w - 6,
-         thickness = SLIDER_TRACK,
-         thumbSize = SLIDER_THUMB,
-         min       = Options.min,
-         max       = Options.max,
-         step      = Options.step ?? 0,
-         value     = math.clamp(Options.value ?? Options.min, Options.min, Options.max),
-         theme     = fd_lib.channelSlider(Picker.themeName, SLIDER_THUMB, nil),
-         events    = {
-            activate = function(Value)
-               row.valueText.string = row.format(Value)
-               if not row.syncing then queueChange(Value) end
-            end
-         }
-      })
-      row.ring = fd_lib.thumbRings(row.slider, t)
-   end
+   row.slider = gui.slider({
+      target    = Target,
+      style     = 'track',
+      x         = x + label_w,
+      y         = y + ((ROW_H - SLIDER_THUMB) * 0.5),
+      width     = width - label_w - value_w - 6,
+      thickness = SLIDER_TRACK,
+      thumbSize = SLIDER_THUMB,
+      min       = Options.min,
+      max       = Options.max,
+      step      = Options.step ?? 0,
+      value     = math.clamp(Options.value ?? Options.min, Options.min, Options.max),
+      theme     = fd_lib.channelSlider(Picker.themeName, SLIDER_THUMB, nil),
+      events    = {
+         activate = function(Value)
+            row.valueText.string = row.format(Value)
+            if not row.syncing then queueChange(Value) end
+         end
+      }
+   })
+   row.ring = fd_lib.thumbRings(row.slider, Picker.theme)
 
    -- The outer thumb ring shows the keyboard focus
 
@@ -881,7 +878,7 @@ fd_lib.displayColour = function(Colour:str!):str
 end
 
 @Doc(text=[[
-@desc Create a colour button: a swatch, the hex value and a `Colour Picker` note.  Clicking it opens the colour picker
+@desc Create a colour button: a swatch, the colour value and a `Colour Picker` note.  Clicking it opens the colour picker
 dialog with the current colour, and a chosen colour replaces it.
 @input Options: x, y, width, colour (CSS string), dialogTitle, preserveAlpha, onChange(Hex), preview().  preview
 returns the vector whose fill follows the colour while it is chosen, and the opacity percentage to apply to it.
@@ -1063,8 +1060,8 @@ end
 
 @Doc(text=[[
 @desc Read the user's saved settings.  The result holds `pins` (array of family names) and `presets` (array of
-`{ name, def }`), and is given to `save()`.  `empty` is true if the file is missing or holds only white space.  A file that can't be read, or that isn't understood, is reported and marked
-`damaged` so that it will not be overwritten.
+`{ name, def }`), and is given to `save()`.  `empty` is true if the file is missing or holds only white space.  A file
+that can't be read, or that isn't understood, is reported and marked `damaged` so that it will not be overwritten.
 ]])
 fd_lib.load = function():table
    database = { pins = array<str>, presets = array<table>, damaged = false, empty = false }

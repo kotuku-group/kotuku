@@ -13,7 +13,6 @@
    namespace fd_preview { }
 
 FOOTER_SEG_H <const> = 20 -- Height of the button groups in the panel footer
-FOOTER_SEG_SIZE <const> = 10
 SAMPLE_GAP <const> = 2  -- Between the sample buttons, as in a segmented group
 GROUP_GAP  <const> = 10 -- Between the button groups in the footer
 PANE_PAD_X <const> = 24
@@ -151,7 +150,7 @@ end
 -- A one-line summary of a settings table, e.g. `Noto Sans · 15 pt · Regular`.
 
 fd_preview.summary = function(State:table!):str
-   return f'{State.font.name} · {fontdialog_sizing.formatSize(State.size)} · ' ..
+   return f'{State.font.name} · {fd_sizing.formatSize(State.size)} · ' ..
       fd_style.describe(State)
 end
 
@@ -276,7 +275,7 @@ fd_preview.new = function(Picker:table!, Target:obj!, Options:table!):table
    footer_pad = panel_theme.headerPad ?? 9
 
    self.viewSeg = fd_lib.segmented(Picker, self.footer, {
-      x = footer_pad, y = seg_y, height = FOOTER_SEG_H, size = FOOTER_SEG_SIZE, items = array<table> {
+      x = footer_pad, y = seg_y, height = FOOTER_SEG_H, items = array<table> {
          { id = 'para', label = 'Paragraph' }, { id = 'water', label = 'Waterfall' }
       },
       selected = Picker.state.view,
@@ -305,7 +304,7 @@ fd_preview.new = function(Picker:table!, Target:obj!, Options:table!):table
 
    mode_box = self.footer.new('VectorViewport', { xOffset = footer_pad, y = seg_y, width = 1, height = FOOTER_SEG_H })
    self.modeSeg = fd_lib.segmented(Picker, mode_box, {
-      height = FOOTER_SEG_H, size = FOOTER_SEG_SIZE, multi = true, items = array<table> {
+      height = FOOTER_SEG_H, multi = true, items = array<table> {
          { id = 'compare', label = 'Compare', icon = 'layout/column_two', tip = 'Compare with frozen settings (C)' },
          { id = 'edit', label = 'Edit text', icon = 'tools/edit', tip = 'Edit the sample text in the preview' }
       },
@@ -461,7 +460,7 @@ fd_preview.new = function(Picker:table!, Target:obj!, Options:table!):table
             end
          end
 
-         sizes = fontdialog_sizing.fixed(Settings.font) ? fontdialog_sizing.strikes(Settings.font) : WATERFALL
+         sizes = fd_sizing.fixed(Settings.font) ? fd_sizing.strikes(Settings.font) : WATERFALL
          for size in values(sizes) do
             sample = sampleText(pane, Settings, {
                x = PANE_PAD_X + SIZE_COL, fontSize = f'{size}px', string = line, lineLimit = 1
@@ -471,7 +470,7 @@ fd_preview.new = function(Picker:table!, Target:obj!, Options:table!):table
             sample.y = y
             fd_lib.text(pane, {
                x = PANE_PAD_X, y = y, size = 10, face = fd_lib.FACE_MONO, fill = t.fg3,
-               string = fontdialog_sizing.formatValue(size)
+               string = fd_sizing.formatValue(size)
             })
             y += math.ceil(size * 0.35) + 8
          end

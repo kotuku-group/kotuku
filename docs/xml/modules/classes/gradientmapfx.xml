@@ -175,7 +175,7 @@
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
       <description>
-<p>By default the ramp is continuous.  Reducing Resolution to a fraction between 0 and 1.0 averages the ramp over blocks of <code>1 / (1 - Resolution)</code> entries of a 256-entry table, matching <class name="Gradient" field="Resolution">Gradient.Resolution</class>.  Samples then take the colour of their block, giving visible bands.  A value of 0 reduces the ramp to a single colour.  Values outside <code>[0, 1]</code> return <code>ERR::OutOfRange</code>.  The default is 1.</p>
+<p>By default the ramp is continuous.  Reducing Resolution to a fraction between 0 and 1.0 divides a 256-entry table into blocks of <code>max(1, floor((1 - Resolution) * 256))</code> entries, giving about <code>1 / (1 - Resolution)</code> bands, and replaces each block with the root mean square of its colours.  The average is taken over sRGB-encoded colours and straight alpha in every colour space, matching <class name="Gradient" field="Resolution">Gradient.Resolution</class>.  Samples then take the colour of their block, giving visible bands.  A value of 0 reduces the ramp to a single colour.  Values outside <code>[0, 1]</code> return <code>ERR::OutOfRange</code>.  The default is 1.</p>
       </description>
     </field>
 

@@ -3,7 +3,7 @@
 
    import 'gui', 'gui/panel', './lib', './style'
 
-   namespace fontdialog_sizing { }
+   namespace fd_sizing { }
 
 PAD   <const> = fd_lib.PAD
 ROW_H <const> = fd_lib.ROW_H
@@ -13,7 +13,7 @@ MAX_SIZE <const> = 144
 PT_PER_PX <const> = 0.75
 PT_STEP   <const> = 0.5 -- Size increment, in points
 
-fontdialog_sizing.HEIGHT = fd_lib.PANEL_HEADER_H + 8 + (ROW_H * 5) + 8
+fd_sizing.HEIGHT = fd_lib.PANEL_HEADER_H + 8 + (ROW_H * 5) + 8
 
 KERNING_ITEMS <const> = array<table> {
    { id = 'metrics', label = 'Metrics', tip = 'Kerning from the font\'s kern table' },
@@ -30,28 +30,28 @@ end
 @Doc(text=[[
 @desc Format a pixel size as a number of points, e.g. `12` for 16 pixels.
 ]])
-fontdialog_sizing.formatValue = function(Pixels:num!):str
+fd_sizing.formatValue = function(Pixels:num!):str
    return trimZero(string.format('%.1f', Pixels * PT_PER_PX))
 end
 
 @Doc(text=[[
 @desc Format a pixel size in points, e.g. `12 pt`.
 ]])
-fontdialog_sizing.formatSize = function(Pixels:num!):str
-   return f'{fontdialog_sizing.formatValue(Pixels)} pt'
+fd_sizing.formatSize = function(Pixels:num!):str
+   return f'{fd_sizing.formatValue(Pixels)} pt'
 end
 
 -- True if the family is restricted to a fixed list of sizes.  Bitmap families list their strikes, and scalable
 -- families can be restricted with a Points key in fonts:options.cfg.
 
-fontdialog_sizing.fixed = function(Font:table!):bool
+fd_sizing.fixed = function(Font:table!):bool
    return (Font.sizes != nil) and (#Font.sizes > 0)
 end
 
 -- The pixel sizes of a family's fixed sizes, which are listed in points in the font database.  The sizes are not
 -- rounded to whole pixels, so that they read back as the exact point sizes that were listed.
 
-fontdialog_sizing.strikes = function(Font:table!):array<double>
+fd_sizing.strikes = function(Font:table!):array<double>
    strikes = array<double>
    for points in values(Font.sizes ?? array<int>) do strikes.push(points / PT_PER_PX) end
    strikes.sort()
@@ -60,9 +60,9 @@ end
 
 -- Snap a pixel size to the nearest fixed size of a family.  Families without fixed sizes accept any size.
 
-fontdialog_sizing.snap = function(Font:table!, Pixels:num!):num
-   if not fontdialog_sizing.fixed(Font) then return Pixels end
-   strikes = fontdialog_sizing.strikes(Font)
+fd_sizing.snap = function(Font:table!, Pixels:num!):num
+   if not fd_sizing.fixed(Font) then return Pixels end
+   strikes = fd_sizing.strikes(Font)
    best = strikes[0]
    for size in values(strikes) do
       if math.abs(size - Pixels) < math.abs(best - Pixels) then best = size end
@@ -73,8 +73,8 @@ end
 -- Quantise a pixel size to a selectable point size.  Families with fixed sizes snap to them; otherwise sizes are
 -- rounded to the nearest half point.
 
-fontdialog_sizing.quantise = function(Font:table!, Pixels:num!):num
-   if fontdialog_sizing.fixed(Font) then return fontdialog_sizing.snap(Font, Pixels) end
+fd_sizing.quantise = function(Font:table!, Pixels:num!):num
+   if fd_sizing.fixed(Font) then return fd_sizing.snap(Font, Pixels) end
    points = math.round(Pixels * PT_PER_PX / PT_STEP) * PT_STEP
    return math.clamp(points, MIN_SIZE * PT_PER_PX, MAX_SIZE * PT_PER_PX) / PT_PER_PX
 end
@@ -88,14 +88,14 @@ end
 @input Options: x, y, width
 @result Table with `panel` and `update(Source)`
 ]])
-fontdialog_sizing.new = function(Picker:table!, Target:obj!, Options:table!):table
+fd_sizing.new = function(Picker:table!, Target:obj!, Options:table!):table
    state = Picker.state
    inner = Options.width - (PAD * 2)
 
    self = { outlined = true, sizeLocked = false }
 
    self.panel = gui.panel({
-      target = Target, x = Options.x, y = Options.y, width = Options.width, height = fontdialog_sizing.HEIGHT,
+      target = Target, x = Options.x, y = Options.y, width = Options.width, height = fd_sizing.HEIGHT,
       title = 'Sizing', padding = fd_lib.PANEL_PADDING
    })
 
@@ -121,7 +121,7 @@ fontdialog_sizing.new = function(Picker:table!, Target:obj!, Options:table!):tab
 
    self.size = row({
       label = 'Size', min = MIN_SIZE, max = MAX_SIZE, step = PT_STEP / PT_PER_PX, value = state.size,
-      format = function(V):str return fontdialog_sizing.formatSize(self.strikes ? self.strikes[V] : V) end,
+      format = function(V):str return fd_sizing.formatSize(self.strikes ? self.strikes[V] : V) end,
       parse = function(Text:str):num -- A typed size is in points, as shown, unless it has another unit
          points = fd_lib.parseNumber(Text)
          if points is nil then return nil end
@@ -133,7 +133,7 @@ fontdialog_sizing.new = function(Picker:table!, Target:obj!, Options:table!):tab
             Picker.update({ size = self.strikes[V] }, 'size')
             return
          end
-         snapped = fontdialog_sizing.quantise(Picker.state.font, V)
+         snapped = fd_sizing.quantise(Picker.state.font, V)
          if snapped != V then self.size.set(snapped) end
          Picker.update({ size = snapped }, 'size')
       end
@@ -179,8 +179,8 @@ fontdialog_sizing.new = function(Picker:table!, Target:obj!, Options:table!):tab
       if (Source is 'font') or (Source is 'init') or (Source is 'reset') or (Source is 'preset') then
          locked = false
          self.strikes = nil
-         if fontdialog_sizing.fixed(s.font) then
-            strikes = fontdialog_sizing.strikes(s.font)
+         if fd_sizing.fixed(s.font) then
+            strikes = fd_sizing.strikes(s.font)
             locked = #strikes is 1
             if locked then
                self.size.slider.step = 0

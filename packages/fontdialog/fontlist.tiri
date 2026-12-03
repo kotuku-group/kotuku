@@ -5,10 +5,10 @@
 -- which can't be selected.  Clicking a row's star pins or unpins the family; so does S while the list has the focus.
 
    import 'gui', 'gui/panel', 'gui/input', 'gui/listview'
-   import './lib', './sizing'
+   import './lib'
    include 'vector', 'display'
 
-   namespace fontdialog_list { }
+   namespace fd_list { }
 
 PAD_X     <const> = 8   -- Inset of the search row and the list rows
 SEARCH_H  <const> = 24
@@ -19,7 +19,6 @@ VIEW_EDGE <const> = 4   -- Inset of the rows within a listview
 STAR_X    <const> = 8
 STAR_SIZE <const> = 12
 NAME_X    <const> = 30
-NAME_SIZE <const> = 16  -- Pixel size of the family names
 META_SIZE <const> = 10
 MIN_LATIN <const> = 60  -- Families covering less of Basic Latin than this are listed under Show all scripts
 
@@ -152,7 +151,7 @@ end
 @input Options: x, y, width, height.  The list follows the panel's height if the panel viewport is resized.
 @result Table with `panel`, `view`, `update(Source)`, `rebuild()`, `focusSearch()` and `togglePin(Font)`
 ]])
-fontdialog_list.new = function(Picker:table!, Target:obj!, Options:table!):table
+fd_list.new = function(Picker:table!, Target:obj!, Options:table!):table
    t = Picker.tokens
 
    self = { query = '', classes = { }, techs = { }, allScripts = false }

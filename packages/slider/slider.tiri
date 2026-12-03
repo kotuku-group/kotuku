@@ -159,12 +159,24 @@ gui.slider = function(Options:table!)
 
       prvApplyPaths = function()
          &prvApplyTrackPath()
-         if &style != 'slide' then &thumbBkgd.sequence = &prvTheme.thumbPath(&thumbVP).path end
+         if &prvClipPath then
+            -- The mask's black stroke keeps the fill off the track border, including focus and theme changes.
+            bar = &prvBarBkgd
+            &prvClipPath.{
+               strokeWidth = (bar.stroke is 'none') ? 0 : bar.strokeWidth,
+               lineCap = bar.lineCap,
+               lineJoin = bar.lineJoin,
+               innerJoin = bar.innerJoin,
+               miterLimit = bar.miterLimit,
+               innerMiterLimit = bar.innerMiterLimit
+            }
+         else
+            &thumbBkgd.sequence = &prvTheme.thumbPath(&thumbVP).path
+         end
       end,
 
       prvApplyStyle = function()
          theme = &prvTheme
-         &prvApplyPaths()
          gui.applyStyle(&prvBarBkgd, table.merge({ opacity = 1 }, theme.bkgd))
          gui.applyStyle(&thumbBkgd, table.merge({ opacity = 1 }, &prvFill())) -- Undo any highlight opacity
 
@@ -174,6 +186,8 @@ gui.slider = function(Options:table!)
             if &prvHover then gui.applyStyle(&thumbBkgd, theme.foreHighlight) end
             if &hasFocus then gui.applyStyle(&prvBarBkgd, theme.foreFocus) end -- The bar's outline is never clipped
          end
+
+         &prvApplyPaths()
 
          for _, path in &prvTickPaths do
             &prvStyleTicks(path)
@@ -1104,19 +1118,24 @@ gui.slider = function(Options:table!)
 
       thumb_width  = (&orientation is 'V') ? &prvThumbSize : &prvThumbLength
       thumb_height = (&orientation is 'V') ? &prvThumbLength : &prvThumbSize
-      &prvGapX     = math.min(GAP, math.max(0, (thumb_width - 1) * 0.5))
-      &prvGapY     = math.min(GAP, math.max(0, (thumb_height - 1) * 0.5))
 
       if &style is 'slide' then
          -- The fill is a plain rectangle over the bar, anchored to its minimum end and clipped by the track's path.
          -- The thumb viewport remains the hit area for dragging.
 
-         &prvClip     = &viewport.scene.new('VectorClip', { units='UserSpace' })
-         &prvClipPath = &prvClip.viewport.new('VectorPath', { })
+         &prvGapX     = 0
+         &prvGapY     = 0
+         &prvClip     = &viewport.scene.new('VectorClip', {
+            units = 'UserSpace', flags = VCLF_APPLY_FILLS | VCLF_APPLY_STROKES
+         })
+         &prvClipPath = &prvClip.viewport.new('VectorPath', { fill = 'rgb(255,255,255)', stroke = 'rgb(0,0,0)' })
          &thumbBkgd   = &trackVP.new('VectorRectangle', table.merge({ x=0, y=0, width=0, height=0 }, &prvFill()))
          &thumbBkgd.mask = &prvClip
          &prvPlaceSlider()
       else
+         &prvGapX     = math.min(GAP, math.max(0, (thumb_width - 1) * 0.5))
+         &prvGapY     = math.min(GAP, math.max(0, (thumb_height - 1) * 0.5))
+
          &thumbBkgd = &thumbVP.new('VectorPath', table.merge({
             x      = &prvGapX,
             y      = &prvGapY,

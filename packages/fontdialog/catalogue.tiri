@@ -5,7 +5,6 @@
 -- than one of its source files.
 
    import 'gui'
-   include 'font'
 
    module font as mFont
 

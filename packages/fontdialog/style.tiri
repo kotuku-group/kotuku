@@ -18,7 +18,7 @@ function unitValue(Value:str!, Unit:str!):num
    return tonumber(text)
 end
 
-function fontdialog_sizing_pixels(Size:str!):num
+function sizeToPixels(Size:str!):num
    if Size.endsWith('pt') then return unitValue(Size, 'pt') * 96 / 72 end
    return unitValue(Size, 'px')
 end
@@ -401,7 +401,7 @@ end
 
 function lengthEm(Length:str!, Size:num!):num
    if Length.endsWith('em') then return tidy(unitValue(Length, 'em')) end
-   return tidy(fontdialog_sizing_pixels(Length) / Size)
+   return tidy(sizeToPixels(Length) / Size)
 end
 
 @Doc(text=[[
@@ -412,7 +412,7 @@ fd_style.applyDef = function(State:table!, Def:str!)
    settings = fd_style.readDef(Def)
    font = State.font
 
-   if settings.size then State.size = fontdialog_sizing_pixels(settings.size) end
+   if settings.size then State.size = sizeToPixels(settings.size) end
 
    if font.variable then
       if settings.style then
@@ -587,7 +587,7 @@ fd_style.new = function(Picker:table!, Target:obj!, Options:table!):table
             count = #(font.sizes ?? array<int>)
             self.panel.setMeta(f'Bitmap · {count} {(count is 1) ? "strike" : "strikes"}')
          else
-            self.panel.setMeta(f'Static · {#styles} styles')
+            self.panel.setMeta(f'Static · {#styles} {(#styles is 1) ? "style" : "styles"}')
          end
 
          items = array<table>
@@ -597,8 +597,6 @@ fd_style.new = function(Picker:table!, Target:obj!, Options:table!):table
             onChange = function(ID) Picker.update({ style = ID }, 'style') end
          })
          y += self.styleSeg.height + 8
-
-         y += 20
       end
 
       if font.tech != 'bitmap' then

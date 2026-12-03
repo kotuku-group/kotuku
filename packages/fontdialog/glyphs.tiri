@@ -1,7 +1,7 @@
 -- Glyph report panel: the family, its file format and the coverage of common character sets.  All of the information
 -- is read from the font database, which records the coverage of each set as a percentage of its assigned characters.
 
-   import 'gui', 'gui/layout', 'gui/panel', './lib'
+   import 'gui', 'gui/panel', './lib'
    import './catalogue'
 
    namespace fd_glyphs { }

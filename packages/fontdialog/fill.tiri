@@ -30,7 +30,7 @@ fd_paint.newFill = function(Picker:table!, Target:obj!, Options:table!):table
    state = Picker.state
    inner = Options.width - (PAD * 2)
 
-   self = { height = fd_paint.FILL_HEIGHT }
+   self = { height = fd_paint.FILL_HEIGHT, outlined = true }
 
    self.panel = gui.panel({
       target = Target, x = Options.x, y = Options.y, width = Options.width, height = self.height,
@@ -57,7 +57,7 @@ fd_paint.newFill = function(Picker:table!, Target:obj!, Options:table!):table
       y      = 10,
       width  = inner - toggle_size - toggle_gap,
       colour = (state.fill != 'none') ? state.fill : Picker.defaultFill,
-      title  = 'Text Fill',
+      dialogTitle = 'Text Fill',
       label  = 'Fill',
       preview = function():<obj, num> -- The live paragraph follows the colour while it is chosen
          state = Picker.state
@@ -104,7 +104,8 @@ fd_paint.newStroke = function(Picker:table!, Target:obj!, Options:table!):table
    state = Picker.state
    inner = Options.width - (PAD * 2)
 
-   self = { height = fd_paint.STROKE_HEIGHT }
+   shared = Options.panel != nil
+   self = { height = fd_paint.STROKE_HEIGHT, outlined = true }
 
    self.panel = Options.panel ?? gui.panel({
       target = Target, x = Options.x, y = Options.y, width = Options.width, height = self.height,
@@ -132,7 +133,7 @@ fd_paint.newStroke = function(Picker:table!, Target:obj!, Options:table!):table
       y      = y,
       width  = inner - toggle_size - toggle_gap,
       colour = state.strokeColour,
-      title  = 'Stroke Colour',
+      dialogTitle = 'Stroke Colour',
       label  = 'Stroke',
       onChange = function(Colour)
          Picker.update({ strokeColour = Colour, strokeOn = true }, 'stroke')
@@ -184,7 +185,7 @@ fd_paint.newStroke = function(Picker:table!, Target:obj!, Options:table!):table
       end
 
       if outlined then
-         self.panel.setMeta(s.strokeOn ? widthLabel(s.strokeWidth) : '')
+         self.panel.setMeta(s.strokeOn ? widthLabel(s.strokeWidth) : (shared ? 'Solid colour' : ''))
       else
          self.panel.setMeta('Scalable fonts only')
       end
