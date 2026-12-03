@@ -201,11 +201,33 @@ public:
 //********************************************************************************************************************
 
 class anim_value : public anim_base {
+   using PATH = kt::vector<PathCommand>;
+
+   // Path ('d') animation state.  Keyframes are parsed once to canonical form by vec::ParsePath(); the remaining
+   // buffers are reused on every frame.
+
+   std::vector<PATH> path_values; // Keyframes from 'values', or 'from' and 'to' (or 'from' + 'by'), or 'to' / 'by'
+   PATH path_scratch;             // The path computed for the current frame
+   PATH path_original;            // The underlying path, for to-only, by-only and additive animations
+   PATH path_endpoint;            // The underlying path + 'by', for by-only animations
+   bool path_prepared = false;
+   bool path_valid = false;
+
+   bool prepare_path();
+   bool select_path_frames(const PATH *&, const PATH *&, double &);
+
 public:
    XTag *tag = nullptr;
 
    anim_value(extSVG *pSVG, OBJECTID pTarget, XTag *pTag) : anim_base(pSVG, pTarget), tag(pTag) { }
    void set_value(objVector &Vector);
+   void apply_path(objVectorPath &Path);
+
+   bool is_valid() override {
+      // A single path keyframe is valid and applies for the whole duration.
+      if ((target_attrib IS "d") and (not values.empty())) return true;
+      return anim_base::is_valid();
+   }
 };
 
 //********************************************************************************************************************

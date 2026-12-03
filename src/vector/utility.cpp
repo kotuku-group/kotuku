@@ -350,6 +350,9 @@ ERR read_path(std::vector<PathCommand> &Path, std::string_view Value, bool EdgeO
       Path.push_back(path);
    }
 
+   if ((Path.size() IS 1) and ((Path.front().Type IS PE::Move) or (Path.front().Type IS PE::MoveRel))) {
+      return ERR::Okay;
+   }
    return (Path.size() >= 2) ? ERR::Okay : ERR::InvalidData;
 }
 

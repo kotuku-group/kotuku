@@ -110,12 +110,24 @@ static void reset_animation_matrices(extSVG *SVG)
 }
 
 //********************************************************************************************************************
-// Follow the underlying effects required by a to-only animation.  Frozen effects sample the lower layers at their
-// endpoint, so their value does not depend on the order in which document times are visited.
+// Returns true if an animation's value is computed from the underlying value, so the effects beneath it must be
+// applied first.  This is the case for to-only animations, and for path animations that are by-only or additive.
+
+static bool needs_underlying(const anim_value &Anim)
+{
+   if (Anim.non_interpolating) return false;
+   const bool no_start = Anim.from.empty() and Anim.values.empty();
+   if (strhash(Anim.target_attrib) IS SVF_d) return no_start or (Anim.additive IS ADD::SUM);
+   return no_start and (not Anim.to.empty());
+}
+
+//********************************************************************************************************************
+// Follow the underlying effects required by an animation.  Frozen to-only effects sample the lower layers at their
+// endpoint; frozen additive paths retain their offset while the underlying path continues to animate.
 
 static void apply_value_animation(svgValueAnimation &Value, objVector &Vector, anim_value &Selected, double Time)
 {
-   if (Selected.non_interpolating or !Selected.from.empty() or !Selected.values.empty() or Selected.to.empty()) {
+   if (not needs_underlying(Selected)) {
       std::swap(Selected.target_attrib_orig, Value.original);
       Selected.set_value(Vector);
       std::swap(Selected.target_attrib_orig, Value.original);
@@ -129,8 +141,11 @@ static void apply_value_animation(svgValueAnimation &Value, objVector &Vector, a
       anim->evaluate(sample_time);
       if (!anim->contributes()) continue;
       effects.push_back(anim);
-      if (anim->non_interpolating or !anim->from.empty() or !anim->values.empty() or anim->to.empty()) break;
-      if (anim->effect_ended) sample_time = anim->start_time + anim->effect_duration();
+      if (not needs_underlying(*anim)) break;
+      const bool to_only = anim->values.empty() and anim->from.empty() and (not anim->to.empty());
+      if (anim->effect_ended and ((strhash(anim->target_attrib) != SVF_d) or to_only)) {
+         sample_time = anim->start_time + anim->effect_duration();
+      }
    }
 
    bool underlying = false;

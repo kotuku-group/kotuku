@@ -1198,3 +1198,202 @@ end
    assert((g.px is 10) and (g.azimuth is 0) and (g.exponent is 1), 'Unsupported attributes must not move the light')
    assert(svg.duration is 0, f'Rejected animations must not be kept (duration {svg.duration})')
 end
+
+@Test global function AnimatedPathCommands()
+   local svg <close> = seekDocument([[
+      <path id="path_linear" d="M0 0 L10 0">
+         <animate attributeName="d" from="m0 0 h10" to="M0 0 L30 20" dur="4s" fill="freeze"/>
+      </path>
+      <path id="path_values" d="M0 0 L1 0">
+         <animate attributeName="d" values="M0 0 L0 0; M0 0 L20 0; M0 0 L40 0;   "
+            dur="4s" fill="freeze"/>
+      </path>
+      <path id="path_remove" d="M0 0 L7 0">
+         <animate attributeName="d" to="M0 0 L27 0" dur="2s"/>
+      </path>
+      <path id="path_set" d="M0 0 L1 0">
+         <set attributeName="d" to="M0 0 L9 0" begin="1s" dur="2s"/>
+      </path>
+   ]])
+   for time in values(array<double> { 0, 1, 2, 3, 4, 1 }) do
+      check svg.acSeek(time, SEEK_START)
+      local linear = obj.find('path_linear').commands
+      nearValue(linear[1].x, 10 + math.min(time, 4) * 5, f'Linear path at {time}')
+      nearValue(linear[1].y, math.min(time, 4) * 5, f'Linear path y at {time}')
+      local series = obj.find('path_values').commands
+      nearValue(series[1].x, math.min(time, 4) * 10, f'Path values at {time}')
+      local remove = obj.find('path_remove').commands
+      nearValue(remove[1].x, time < 2 ? 7 + time * 10 : 7, f'Path restore at {time}')
+      local set = obj.find('path_set').commands
+      nearValue(set[1].x, time >= 1 and time < 3 ? 9 : 1, f'Set path at {time}')
+   end
+end
+
+@Test global function AnimatedPathModesAndComposition()
+   local svg <close> = seekDocument([[
+      <path id="path_stacked" d="M0 0 L10 0">
+         <animate attributeName="d" from="M0 0 L10 0" to="M0 0 L30 0" dur="10s"/>
+         <animate attributeName="d" to="M0 0 L100 0" begin="2s" dur="4s"/>
+      </path>
+      <path id="path_discrete" d="M0 0 L0 0">
+         <animate attributeName="d" values="M0 0 L0 0;M0 0 L10 0;M0 0 L20 0"
+            calcMode="discrete" dur="6s" fill="freeze"/>
+      </path>
+      <path id="path_mismatch" d="M0 0 L0 0">
+         <animate attributeName="d" from="M0 0 L0 0" to="M0 0 Q10 0 20 0" dur="4s" fill="freeze"/>
+      </path>
+      <path id="path_reflect" d="M0 0 C1 1 2 2 3 3 C4 4 5 5 6 6">
+         <animate attributeName="d" from="M0 0 c1 1 2 2 3 3 s2 2 3 3"
+            to="M0 0 C3 3 4 4 5 5 C6 6 7 7 8 8" dur="4s" fill="freeze"/>
+      </path>
+   ]])
+   for time in values(array<double> { 1, 3, 5, 7 }) do
+      check svg.acSeek(time, SEEK_START)
+      local stacked = 10 + time * 2
+      if time >= 2 and time < 6 then stacked += (100 - stacked) * (time - 2) / 4 end
+      nearValue(obj.find('path_stacked').commands[1].x, stacked, f'Stacked path at {time}')
+      local discrete = time < 2 ? 0 : (time < 4 ? 10 : 20)
+      nearValue(obj.find('path_discrete').commands[1].x, discrete, f'Discrete path at {time}')
+      local mismatch = obj.find('path_mismatch').commands
+      nearValue(mismatch[1].x, time < 2 ? 0 : 20, f'Mismatched path at {time}')
+   end
+   check svg.acSeek(2, SEEK_START)
+   local reflected = obj.find('path_reflect').commands
+   nearValue(reflected[2].x2, 5, 'Reflected cubic control interpolates')
+   nearValue(reflected[2].x3, 6, 'Relative cubic control interpolates')
+end
+
+@Test global function AnimatedPathAdditiveAndRepeat()
+   local svg <close> = seekDocument([[
+      <path id="path_additive" d="M0 0 L10 0">
+         <animate attributeName="d" from="M0 0 L0 0" to="M0 0 L20 0" dur="4s"
+            additive="sum" fill="freeze"/>
+      </path>
+      <path id="path_accumulate" d="M0 0 L0 0">
+         <animate attributeName="d" from="M0 0 L0 0" to="M0 0 L20 0" dur="2s"
+            repeatCount="3" accumulate="sum" fill="freeze"/>
+      </path>
+      <path id="path_spline" d="M0 0 L0 0">
+         <animate attributeName="d" values="M0 0 L0 0;M0 0 L20 0;M0 0 L40 0"
+            keyTimes="0;0.25;1" keySplines="0 0 1 1;0 0 1 1" calcMode="spline" dur="4s" fill="freeze"/>
+      </path>
+   ]])
+   for time in values(array<double> { 0, 1, 2, 3, 4, 5, 6 }) do
+      check svg.acSeek(time, SEEK_START)
+      nearValue(obj.find('path_additive').commands[1].x, 10 + math.min(time, 4) * 5,
+         f'Additive path at {time}')
+      nearValue(obj.find('path_accumulate').commands[1].x, math.min(time, 6) * 10,
+         f'Accumulated path at {time}')
+      local spline = time < 1 ? time * 20 : 20 + math.min(time - 1, 3) * 20 / 3
+      nearValue(obj.find('path_spline').commands[1].x, spline, f'Spline path at {time}')
+   end
+end
+
+@Test global function ToOnlyPathStartsEmpty()
+   local svg <close> = seekDocument([[
+      <path id="path_empty">
+         <animate attributeName="d" to="M0 0 L20 0" dur="2s"/>
+      </path>
+   ]])
+   check svg.acSeek(0.5, SEEK_START)
+   assert(obj.find('path_empty').totalCommands is 0, 'The empty base path must remain empty before the switch')
+   check svg.acSeek(1.5, SEEK_START)
+   nearValue(obj.find('path_empty').commands[1].x, 20, 'The target path must appear after the switch')
+   check svg.acSeek(2, SEEK_START)
+   assert(obj.find('path_empty').totalCommands is 0, 'The empty base path must be restored')
+end
+
+@Test global function StackedAdditiveAndByPaths()
+   local svg <close> = seekDocument([[
+      <path id="path_stack_sum" d="M0 0 L10 0">
+         <animate attributeName="d" from="M0 0 L10 0" to="M0 0 L30 0" dur="10s"/>
+         <animate attributeName="d" from="M0 0 L0 0" to="M0 0 L20 0" begin="2s" dur="4s" additive="sum"/>
+      </path>
+      <path id="path_stack_by" d="M0 0 L10 0">
+         <animate attributeName="d" from="M0 0 L10 0" to="M0 0 L30 0" dur="10s"/>
+         <animate attributeName="d" by="M0 0 L20 0" begin="2s" dur="4s"/>
+      </path>
+   ]])
+   for time in values(array<double> { 1, 3, 5, 7, 3 }) do
+      check svg.acSeek(time, SEEK_START)
+      local expected = 10 + time * 2
+      if time >= 2 and time < 6 then expected += (time - 2) * 5 end
+      nearValue(obj.find('path_stack_sum').commands[1].x, expected, f'Stacked additive path at {time}')
+      nearValue(obj.find('path_stack_by').commands[1].x, expected, f'Stacked by path at {time}')
+   end
+end
+
+@Test global function PathAnimationsPreserveUnderlyingArcs()
+   local svg <close> = seekDocument([[
+      <path id="path_to_arc" d="m5 7 a10 10 0 0 1 20 0">
+         <animate attributeName="d" to="M5 7 A20 20 0 0 1 45 7" dur="4s" fill="freeze"/>
+      </path>
+      <path id="path_sum_arc" d="M5 7 A10 10 0 0 1 25 7">
+         <animate attributeName="d" from="M5 7 A10 10 0 0 1 25 7"
+            to="M5 7 A20 20 0 0 1 45 7" dur="10s"/>
+         <animate attributeName="d" from="M0 0 A0 0 0 0 1 0 0"
+            to="M0 0 A10 10 0 0 1 20 0" dur="4s" additive="sum"/>
+      </path>
+   ]])
+   for time in values(array<double> { 1, 3, 0, 5, 2, 1 }) do
+      check svg.acSeek(time, SEEK_START)
+      local to_arc = obj.find('path_to_arc').commands
+      nearValue(to_arc[1].x, 25 + math.min(time, 4) * 5, f'To-only arc endpoint at {time}')
+      nearValue(to_arc[1].x2, 10 + math.min(time, 4) * 2.5, f'To-only arc radius at {time}')
+      nearValue(to_arc[1].y, 7, f'To-only arc absolute y at {time}')
+      local sum_arc = obj.find('path_sum_arc').commands
+      local offset = time < 4 ? time : 0
+      nearValue(sum_arc[1].x, 25 + time * 2 + offset * 5, f'Stacked additive arc endpoint at {time}')
+      nearValue(sum_arc[1].x2, 10 + time + offset * 2.5, f'Stacked additive arc radius at {time}')
+   end
+end
+
+@Test global function FrozenAdditivePathsKeepUnderlyingAnimationsLive()
+   local svg <close> = seekDocument([[
+      <path id="path_frozen_sum" d="M0 0 L10 0">
+         <animate attributeName="d" from="M0 0 L10 0" to="M0 0 L30 0" dur="10s"/>
+         <animate attributeName="d" from="M0 0 L0 0" to="M0 0 L20 0" dur="2s"
+            additive="sum" fill="freeze"/>
+      </path>
+      <path id="path_frozen_by" d="M0 0 L10 0">
+         <animate attributeName="d" from="M0 0 L10 0" to="M0 0 L30 0" dur="10s"/>
+         <animate attributeName="d" by="M0 0 L20 0" dur="2s" fill="freeze"/>
+      </path>
+      <path id="path_frozen_to" d="M0 0 L10 0">
+         <animate attributeName="d" from="M0 0 L10 0" to="M0 0 L30 0" dur="10s"/>
+         <animate attributeName="d" to="M0 0 L100 0" begin="1s" dur="2s" max="1s" fill="freeze"/>
+      </path>
+   ]])
+   for time in values(array<double> { 5, 1, 2, 10, 7, 3, 0, 5 }) do
+      check svg.acSeek(time, SEEK_START)
+      local underlying = time < 10 ? 10 + time * 2 : 10
+      local expected = underlying + math.min(time, 2) * 10
+      nearValue(obj.find('path_frozen_sum').commands[1].x, expected, f'Frozen additive path at {time}')
+      nearValue(obj.find('path_frozen_by').commands[1].x, expected, f'Frozen by-only path at {time}')
+      local sample = math.min(time, 2)
+      local to_expected = 10 + sample * 2
+      if sample >= 1 then to_expected += (100 - to_expected) * (sample - 1) / 2 end
+      nearValue(obj.find('path_frozen_to').commands[1].x, to_expected, f'Frozen to-only path at {time}')
+   end
+end
+
+@Test global function PathAnimationsAcceptMoveOnlyKeyframes()
+   local svg <close> = seekDocument([[
+      <path id="path_move_keyframe" d="M0 0 L10 0">
+         <animate attributeName="d" values="m3 4;M3 4 L20 0" dur="2s" calcMode="discrete"/>
+      </path>
+      <path id="path_move_base" d="M3 4">
+         <animate attributeName="d" to="M7 8" dur="2s"/>
+      </path>
+   ]])
+   for time in values(array<double> { 0.5, 1.5, 2, 0.5 }) do
+      check svg.acSeek(time, SEEK_START)
+      local keyframe = obj.find('path_move_keyframe').commands
+      assert(#keyframe is (time < 1 ? 1 : 2), f'Move-only keyframe command count at {time}')
+      if time >= 1 then nearValue(keyframe[1].x, time < 2 ? 20 : 10, f'Line keyframe at {time}') end
+      local base = obj.find('path_move_base').commands
+      assert(#base is 1, 'Move-only paths retain a single command')
+      nearValue(base[0].x, time < 2 ? 3 + time * 2 : 3, f'Move-only path x at {time}')
+      nearValue(base[0].y, time < 2 ? 4 + time * 2 : 4, f'Move-only path y at {time}')
+   end
+end

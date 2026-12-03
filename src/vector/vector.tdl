@@ -532,7 +532,9 @@ struct KeyValue;
     'TracePath',
     'SetFontHinting',
     'GetFontFeatures',
-    'GetFilter')
+    'GetFilter',
+    'ParsePath',
+    'InterpolatePath')
 
   c_insert([[
 
