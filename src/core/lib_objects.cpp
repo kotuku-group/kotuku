@@ -422,6 +422,7 @@ static ERR object_free(ObjectRecord &, Object *Object)
       Object->setFlag(NF::FREE);
       Object->clearFlag(NF::FREE_ON_UNLOCK);
 
+      notify_wait_for_objects(Object);
       NotifySubscribers(Object, AC::Free, nullptr, ERR::Okay);
 
       if (mc->ActionTable[int(AC::Free)].PerformAction) {

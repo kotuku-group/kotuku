@@ -213,6 +213,51 @@ end
    assert(elapsed < 1.5, f'The outer sleep should wake when the nested sleep returns, took {elapsed}s')
 end
 
+@Test function NestedSleepWakesInsideActionCallback()
+   local shared <close> = obj<Object> { }
+   local trigger <close> = obj<Object> { }
+   local outer = processing.new({ timeout = 2, signals = array<obj> { shared } })
+   local inner = processing.new({ timeout = 0.5, signals = array<obj> { shared } })
+   local inner_result:num
+
+   trigger.subscribe('Signal', function()
+      check mSys.SubscribeTimer(0.02, function()
+         shared.acSignal()
+         return ERR_Terminate
+      end)
+      inner_result = inner.sleep()
+      shared.acSignal()
+   end)
+
+   processing.delayedCall(function()
+      trigger.acSignal()
+   end)
+
+   assert(outer.sleep() is ERR_Okay, 'The second signal should wake the outer sleep')
+   assert(inner_result is ERR_Okay, f'The first signal should wake the sleep inside the callback, got {inner_result}')
+end
+
+@Test function NestedAnySleepPreservesLaterPendingSignal()
+   local shared <close> = obj<Object> { }
+   local first <close> = obj<Object> { }
+   local second <close> = obj<Object> { }
+   local outer = processing.new({ timeout = 2, signals = array<obj> { shared } })
+   local inner = processing.new({ timeout = 0.5, mode = 'any', signals = array<obj> { shared, first, second } })
+   local remaining = processing.new({ timeout = 0.05, signals = array<obj> { second } })
+   local inner_result:num
+
+   processing.delayedCall(function()
+      first.acSignal()
+      second.acSignal()
+      inner_result = inner.sleep()
+      shared.acSignal()
+   end)
+
+   assert(outer.sleep() is ERR_Okay, 'The shared signal should wake the outer sleep')
+   assert(inner_result is ERR_Okay, 'The first pending signal should wake the inner sleep')
+   assert(remaining.sleep() is ERR_Okay, 'The second signal should remain pending')
+end
+
 -----------------------------------------------------------------------------------------------------------------------
 -- proc.signal() must signal the objects monitored by the processing object, otherwise it cannot wake proc.sleep().
 

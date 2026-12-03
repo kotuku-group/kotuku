@@ -217,7 +217,7 @@ static int processing_sleep(lua_State *Lua)
          std::scoped_lock lock(recursion);
          auto flags = seconds IS -1 ? PMF::EVENT_LOOP : PMF::NIL;
          if (fp->AnySignal) flags |= PMF::ANY_SIGNAL;
-         error = WaitForObjects(flags, int(seconds * 1000.0), signal_list_c.get());
+         error = WaitForObjects(flags | PMF::NESTED_WAIT, int(seconds * 1000.0), signal_list_c.get());
       }
       else { // Default behaviour: Sleeping can be broken with a signal to the Tiri object.
          if (Lua->script->defined(NF::SIGNALLED)) {
@@ -228,7 +228,8 @@ static int processing_sleep(lua_State *Lua)
          else {
             ObjectSignal signal_list_c[2] = { { .Object = Lua->script }, { .Object = nullptr } };
             std::scoped_lock lock(recursion);
-            error = WaitForObjects(seconds IS -1 ? PMF::EVENT_LOOP : PMF::NIL, int(seconds * 1000.0), signal_list_c);
+            auto flags = seconds IS -1 ? PMF::EVENT_LOOP : PMF::NIL;
+            error = WaitForObjects(flags | PMF::NESTED_WAIT, int(seconds * 1000.0), signal_list_c);
          }
       }
    }
