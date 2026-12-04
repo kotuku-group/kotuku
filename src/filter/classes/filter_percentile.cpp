@@ -574,7 +574,7 @@ static ERR PERCENTILEFX_Draw(extPercentileFX *Self, struct acDraw *Args)
       domain.shrinking(render.FilterRegion);
       if (domain.valid()) {
          input.Resolver = filter_region_resolver(render.Transform, domain, render.VectorClip.left - source.OriginX,
-            render.VectorClip.top - source.OriginY, Self->EdgeMode);
+            render.VectorClip.top - source.OriginY, Self->EdgeMode, source.Format);
       }
       else input.Region = {};
    }

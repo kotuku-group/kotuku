@@ -39,7 +39,7 @@ struct filter_scalar_source {
          if (not domain.valid()) return ERR::Okay;
          Resolver = filter_region_resolver(render.Transform, domain,
             render.VectorClip.left - Source.OriginX - region.left, render.VectorClip.top - Source.OriginY - region.top,
-            EdgeMode);
+            EdgeMode, Source.Format);
       }
 
       Edge = EdgeMode;

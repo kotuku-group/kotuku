@@ -248,7 +248,7 @@ static ERR REFRACTIONFX_Draw(extRefractionFX *Self, struct acDraw *Args)
       const filter_rgba_sampler original { source.Data, source.Stride, source.Valid.left, source.Valid.top,
          source.Valid.right, source.Valid.bottom };
       const bool resolve_taps = sample_region.valid() and filter_resolves_taps(transform, FEM::CLAMP);
-      const auto resolver = filter_region_resolver(transform, region, input_x, input_y, edge);
+      const auto resolver = filter_region_resolver(transform, region, input_x, input_y, edge, source.Format);
       const bool nearest = Self->ResampleMethod IS VSM::NEIGHBOUR;
       const bool linear = (not nearest) and (effect_colour_space(Self) IS VCS::LINEAR_RGB);
       auto linear_sampler = sampler;

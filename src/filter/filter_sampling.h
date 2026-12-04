@@ -48,8 +48,8 @@ inline double filter_wrap_normalised(double Value, FEM Mode)
 //********************************************************************************************************************
 // Applies an edge mode to the taps of a rotated or skewed source region, whose pixels do not fill its device bounding
 // box.  Addressing taps on that box would read its empty corners, so a tap whose pixel centre lies outside the region
-// is instead clamped, wrapped or mirrored into the region in normalised coordinates.  CLAMP prefers a pixel whose
-// entire footprint lies inside a slanted region.  The nearest pixel centre inside the region is the fallback.
+// is instead clamped, wrapped or mirrored into the region in normalised coordinates.  CLAMP can prefer a whole
+// pixel footprint for raster colour inputs.  Numerical fields use the nearest pixel centre inside the region.
 //
 // The region is described by the affine transform from normalised source coordinates, where the region spans 0 to 1
 // on both axes, to sample indices, which have pixel centres at integers:
@@ -63,7 +63,8 @@ struct filter_tap_resolver {
    double ClampInsetX = 0, ClampInsetY = 0;
    FEM Edge;
 
-   filter_tap_resolver(double pXX, double pXY, double pX0, double pYX, double pYY, double pY0, FEM pEdge) :
+   filter_tap_resolver(double pXX, double pXY, double pX0, double pYX, double pYY, double pY0, FEM pEdge,
+      bool InsetClamp = false) :
       XX(pXX), XY(pXY), X0(pX0), YX(pYX), YY(pYY), Y0(pY0), Edge(pEdge) {
       // A singular transform gives non-finite inverse terms, so that no tap is inside and taps are left as given.
       const double det = (XX * YY) - (XY * YX);
@@ -76,7 +77,7 @@ struct filter_tap_resolver {
 
       // The projection of a half-pixel square onto each normalised axis bounds both the pixel footprint and
       // nearest-centre rounding.  Allow for both to avoid extending the antialiased pixels at a slanted edge.
-      if ((Edge IS FEM::CLAMP) and (((XX != 0) and (XY != 0)) or ((YX != 0) and (YY != 0)))) {
+      if (InsetClamp and (Edge IS FEM::CLAMP) and (((XX != 0) and (XY != 0)) or ((YX != 0) and (YY != 0)))) {
          ClampInsetX = std::abs(IXX) + std::abs(IXY);
          ClampInsetY = std::abs(IYX) + std::abs(IYY);
       }

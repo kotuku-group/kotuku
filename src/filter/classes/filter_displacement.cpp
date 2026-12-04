@@ -176,7 +176,7 @@ static ERR DISPLACEMENTFX_Draw(extDisplacementFX *Self, struct acDraw *Args)
    const auto &source_region = producer ? producer->Subregion : render.FilterRegion;
    const bool resolve_taps = filter_resolves_taps(render.Transform, edge) and source_region.valid() and
       finite_region(source_region);
-   const auto resolver = filter_region_resolver(render.Transform, source_region, input_x, input_y, edge);
+   const auto resolver = filter_region_resolver(render.Transform, source_region, input_x, input_y, edge, source.Format);
    auto render_rows = [&](int StartY, int EndY) {
       for (int y = StartY; y < EndY; y++) {
          auto dest = target->Data + std::ptrdiff_t(y) * target->LineWidth + std::ptrdiff_t(clip.Left) * 4;

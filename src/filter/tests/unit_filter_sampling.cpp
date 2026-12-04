@@ -291,7 +291,7 @@ bool test_resolver_rotated(kt::Log &Log)
 {
    const double c = 12.0 * std::cos(M_PI / 6.0), s = 12.0 * std::sin(M_PI / 6.0);
    for (auto edge : { FEM::CLAMP, FEM::REPEAT, FEM::MIRROR }) {
-      const filter_tap_resolver r(c, -s, 10.3, s, c, 2.7, edge);
+      const filter_tap_resolver r(c, -s, 10.3, s, c, 2.7, edge, true);
       for (int64_t y = -30; y < 50; y++) {
          for (int64_t x = -30; x < 50; x++) {
             double nx, ny;
@@ -336,16 +336,16 @@ bool test_resolver_rotated(kt::Log &Log)
 bool test_resolver_thin(kt::Log &Log)
 {
    // The near end of the slanted strip has no pixel centres until (4, 1).
-   const filter_tap_resolver strip(16, 0, 0, 3.2, 0.02, 0.19, FEM::CLAMP);
+   const filter_tap_resolver strip(16, 0, 0, 3.2, 0.02, 0.19, FEM::CLAMP, true);
    int64_t x = 1, y = -1;
    CHECK(strip.resolve(x, y, 0, 0, 16, 4) and (x IS 4) and (y IS 1), "Find the nearest tap by rows");
 
-   const filter_tap_resolver transposed(3.2, 0.02, 0.19, 16, 0, 0, FEM::CLAMP);
+   const filter_tap_resolver transposed(3.2, 0.02, 0.19, 16, 0, 0, FEM::CLAMP, true);
    x = -1;
    y = 1;
    CHECK(transposed.resolve(x, y, 0, 0, 4, 16) and (x IS 1) and (y IS 4), "Find the nearest tap by columns");
 
-   const filter_tap_resolver empty(16, 0, 0, 0, 0.02, 0.19, FEM::CLAMP);
+   const filter_tap_resolver empty(16, 0, 0, 0, 0.02, 0.19, FEM::CLAMP, true);
    x = 1;
    y = -1;
    CHECK(not empty.resolve(x, y, 0, 0, 16, 4), "A region with no pixel centres has no available tap");
