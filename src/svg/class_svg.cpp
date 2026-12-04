@@ -1263,6 +1263,57 @@ noise height field before lighting it.
 &lt;/defs&gt;
 </pre>
 
+The `xvg:feMotionBlur` element blurs its input along a direction with @MotionBlurFX, for brushed metal, fibres, rain,
+streaks and motion trails, and for smoothing floating-point fields along one direction.  Its attributes are
+unprefixed:
+
+<list type="bullet">
+<li>`in`: the colour image, floating-point scalar field or floating-point vector field to blur, as for standard
+primitives.  The output has the same format.  Sets @FilterEffect.Input.</li>
+<li>`length`: the full length of the blur along its direction, as a non-negative length in primitive units.  A
+percentage refers to the normalised diagonal of the filter region, and the default is `5%`.  A length of zero copies
+the input unchanged.  Sets @MotionBlurFX.Length.</li>
+<li>`angle`: the direction of the blur in degrees, clockwise from the positive X axis of the user coordinate system.
+The default of `0` blurs horizontally.  Sets @MotionBlurFX.Angle.</li>
+<li>`spread`: the length of the blur across its direction relative to `length`, from `0` (a line, and the default)
+to `1` (equal lengths in both directions).  Sets @MotionBlurFX.Spread.</li>
+<li>`kernel`: `gaussian` (the default) fades the blur towards the ends of its support, while `box` weights the support
+evenly and gives hard-ended streaks.  With a `spread` of `1`, `box` averages an oriented square rather than a disc.
+Sets @MotionBlurFX.Kernel.</li>
+<li>`edgeMode`: `transparent` (the default), `clamp`, `repeat` or `mirror`, for samples beyond the input's subregion.
+`transparent` reads transparent black, or 0 for floating-point inputs, beyond the input.  The `feConvolveMatrix`
+keywords `none`, `duplicate` and `wrap` are accepted as aliases.  Sets @MotionBlurFX.EdgeMode.</li>
+</list>
+
+The blur follows the transform of the filtered element, so it rotates, scales and skews with it.  The shared `x`,
+`y`, `width`, `height`, `result` and `color-interpolation-filters` attributes apply as they do to standard
+primitives.  Invalid attribute values log a warning and retain their defaults.  Drawing fails if half of the blur
+length exceeds 512 device pixels.  Other renderers do not draw the element.
+
+The first filter below streaks a graphic at an angle with hard ends.  The second gives a soft directional blur that
+is three times longer than it is wide.  The third brushes a noise height field horizontally before lighting it, for a
+brushed metal finish.
+
+<pre>
+&lt;defs xmlns:xvg="http://www.kotuku.dev/xmlns/svg"&gt;
+  &lt;filter id="streak" x="-25%" y="-25%" width="150%" height="150%"&gt;
+    &lt;xvg:feMotionBlur in="SourceGraphic" length="40" angle="70" kernel="box"/&gt;
+  &lt;/filter&gt;
+  &lt;filter id="smear" x="-25%" y="-25%" width="150%" height="150%"&gt;
+    &lt;xvg:feMotionBlur in="SourceGraphic" length="45" angle="-30" spread="0.33"/&gt;
+  &lt;/filter&gt;
+  &lt;filter id="brushed"&gt;
+    &lt;feTurbulence type="fractalNoise" baseFrequency="0.012 0.15" numOctaves="4" xvg:outputMode="height"
+      result="noise"/&gt;
+    &lt;xvg:feMotionBlur in="noise" length="30%" edgeMode="mirror" result="height"/&gt;
+    &lt;feFlood flood-color="#b4bac2" result="albedo"/&gt;
+    &lt;xvg:feLighting in="height" in2="albedo" surfaceScale="0.8" specularConstant="1.2" specularExponent="30"&gt;
+      &lt;feDistantLight azimuth="270" elevation="60"/&gt;
+    &lt;/xvg:feLighting&gt;
+  &lt;/filter&gt;
+&lt;/defs&gt;
+</pre>
+
 The `xvg:feChannel` element extracts, assembles or replaces the channels of the RGB, HSL, HSV and CIE Lab colour
 models with @ChannelFX.  Extracted channels are floating-point fields in the native units of the model, so they can
 be shaped with `xvg:feMath`, `xvg:fePercentile`, `xvg:feGradientMap` and similar primitives before they are recombined.

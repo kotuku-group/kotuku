@@ -175,13 +175,13 @@ bool test_numeric_overflow(kt::Log &Log)
       CHECK(std::isnan(edge_sample(value)), "%g must be stored as an invalid sample", value);
    }
 
-   const auto [c0, s0] = edge_direction(0);
-   const auto [c90, s90] = edge_direction(90);
-   const auto [c270, s270] = edge_direction(-90);
-   const auto [c180, s180] = edge_direction(540);
+   const auto [c0, s0] = filter_direction(0);
+   const auto [c90, s90] = filter_direction(90);
+   const auto [c270, s270] = filter_direction(-90);
+   const auto [c180, s180] = filter_direction(540);
    CHECK((c0 IS 1) and (s0 IS 0) and (c90 IS 0) and (s90 IS 1) and (c270 IS 0) and (s270 IS -1) and
       (c180 IS -1) and (s180 IS 0), "Right angles must be exact");
-   const auto [c45, s45] = edge_direction(45);
+   const auto [c45, s45] = filter_direction(45);
    CHECK(near(c45, INV_SQRT2) and near(s45, INV_SQRT2), "45 degrees");
    return true;
 }

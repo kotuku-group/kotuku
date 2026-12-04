@@ -1,0 +1,134 @@
+<?xml version="1.0"?>
+<?xml-stylesheet type="text/xsl" href="class.xsl"?>
+
+<book>
+  <info>
+    <name>MotionBlurFX</name>
+    <type>class</type>
+    <module>Filter</module>
+    <comment>Blurs the input along a direction, for streaks, brushed finishes and motion trails.</comment>
+    <version>1</version>
+    <id>c1c480fe</id>
+    <idstring>MOTIONBLURFX</idstring>
+    <category>Graphics</category>
+    <copyright>Paul Manias © 2010-2026</copyright>
+    <description>
+<p>MotionBlurFX spreads each pixel of <class name="FilterEffect" field="Input">FilterEffect.Input</class> along a line of <fl>Length</fl> at <fl>Angle</fl>.  A <fl>Spread</fl> above zero also blurs across that line, from a narrow streak up to equal support lengths on both axes.  Typical uses include:</p>
+<list type="bullet">
+<li>Brushed metal, fibres and grain, by stretching noise along one direction.</li>
+<li>Rain, streaks and speed lines, by blurring dots or shapes at an angle.</li>
+<li>Motion trails behind moving graphics.</li>
+<li>Smoothing a floating-point height field along one direction before it is shaded by <class name="LightingFX">LightingFX</class>.</li>
+</list>
+<p><fl>Kernel</fl> selects the weighting along each axis.  The default <code>GAUSSIAN</code> profile fades towards the ends of the support, while <code>BOX</code> weights every sample equally and gives hard-ended streaks.  Both profiles are symmetric, so an <fl>Angle</fl> of <code>A</code> and one of <code>A + 180</code> give the same result.  With a <fl>Spread</fl> of 1, <code>GAUSSIAN</code> softens equally in all directions, while <code>BOX</code> averages an oriented square of side <fl>Length</fl>.</p>
+<p>The blur follows the client's transform.  <fl>Length</fl> and <fl>Angle</fl> are defined in the client's coordinate system, so the blur rotates, scales and skews with the client.</p>
+<p>The output has the same format as the input.  Colour images are blurred with premultiplied alpha in the filter's colour space, so that transparent areas do not darken the edges of shapes.  An input that is a normal map is blurred as ordinary colour, and the result is no longer treated as a normal map.  To blur surface relief, blur the height field before normals are derived from it.</p>
+<p>Floating-point scalar and vector inputs are blurred per component at full precision.  Non-finite samples are left out of the average and the remaining weights are renormalised.  A vector sample with either component non-finite is left out as a whole, and a pixel whose taps hold no valid samples is invalid in the output.</p>
+<p>Samples beyond the input's region are addressed by <fl>EdgeMode</fl>.  When the client is rotated or skewed, samples beyond the input's transformed boundary are addressed against that boundary.</p>
+<p>Drawing fails with <code>ERR::OutOfRange</code> if half of the support length exceeds 512 device pixels on either axis, or if the blur would read more than 1 Gi samples.  Axis-aligned <code>BOX</code> blurs cost the same at any length.</p>
+<p>SVG documents can use the effect with the <code>xvg:feMotionBlur</code> element.</p></description>
+    <source>
+      <file path="classes/">filter_motionblur.cpp</file>
+    </source>
+  </info>
+
+  <actions>
+    <action>
+      <name>Draw</name>
+      <comment>Render the directional blur of the input to the effect's result.</comment>
+      <prototype>ERR acDraw(*Object, DOUBLE X, DOUBLE Y, DOUBLE Width, DOUBLE Height)</prototype>
+      <tiriPrototype>err = Object.acDraw(X:num, Y:num, Width:num, Height:num)</tiriPrototype>
+      <input>
+        <param type="INT" name="X">The X position of the region to be drawn.</param>
+        <param type="INT" name="Y">The Y position of the region to be drawn.</param>
+        <param type="INT" name="Width">The width of the region to be drawn.</param>
+        <param type="INT" name="Height">The height of the region to be drawn.</param>
+      </input>
+    </action>
+
+  </actions>
+
+  <fields>
+    <field>
+      <name>Angle</name>
+      <comment>The direction of the blur in degrees.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>The angle is measured clockwise from the positive X axis of the client's coordinate system, with Y increasing downwards.  The default of 0 blurs horizontally and 90 blurs vertically.  As the blur is symmetric, <code>A</code> and <code>A + 180</code> give the same result.  Non-finite values are rejected with <code>ERR::InvalidValue</code>.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>EdgeMode</name>
+      <comment>Controls samples that lie beyond the input's region.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="FEM">FEM</type>
+      <description>
+<p>The region is the primitive subregion of <class name="FilterEffect" field="Input">FilterEffect.Input</class>, or the filter region for a standard source.  The default is <code>TRANSPARENT</code>, which reads transparent black, or 0 for floating-point inputs, so that the input fades out across its boundary.  <code>CLAMP</code> extends the edge of the input, which keeps streaks at full strength up to the boundary.  <code>REPEAT</code> and <code>MIRROR</code> tile the input, which requires the input's whole region to be processed.</p>
+<types lookup="FEM"/>
+      </description>
+    </field>
+
+    <field>
+      <name>Kernel</name>
+      <comment>Selects the weighting profile of the blur.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="MBK">MBK</type>
+      <description>
+<p>The default is <code>GAUSSIAN</code>, a Gaussian profile with a standard deviation of one sixth of the support length, cut off at the ends of the support.  Streaks fade smoothly towards their ends, and at a <fl>Spread</fl> of 1 the blur is round.</p>
+<p><code>BOX</code> weights every sample over the support equally, giving streaks with hard ends.  At a <fl>Spread</fl> of 1 it averages an oriented square, not a disc.  Axis-aligned <code>BOX</code> blurs cost the same at any <fl>Length</fl>.</p>
+<types lookup="MBK"/>
+      </description>
+    </field>
+
+    <field>
+      <name>Length</name>
+      <comment>The full length of the blur along its direction.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>UNIT</type>
+      <description>
+<p>The length spans the whole support, so each pixel is spread over half the length either side of it.  The value is expressed in <class name="VectorFilter" field="PrimitiveUnits">VectorFilter.PrimitiveUnits</class>.  In bounding box units it is a fraction of the normalised diagonal of the client's bounding box.  A percentage refers to the normalised diagonal of the filter region.  The default is <code>5%</code>.</p>
+<p>A length of zero copies the input unchanged.  Negative values are rejected with <code>ERR::OutOfRange</code>, and non-finite or undefined values with <code>ERR::InvalidValue</code>.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>Spread</name>
+      <comment>The length of the blur across its direction, relative to <fl>Length</fl>.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>The default of 0 blurs along a line.  Values up to 1 also blur across the line, with a support length of <code>Spread * Length</code>.  A value of 1 gives equal support lengths in both directions.  Non-finite values are rejected with <code>ERR::InvalidValue</code> and values outside the range 0 to 1 with <code>ERR::OutOfRange</code>.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>XMLDef</name>
+      <comment>Describes the primitive using the <class name="FilterEffect" field="XMLDef">FilterEffect.XMLDef</class> format.</comment>
+      <access read="G">Get</access>
+      <type>STRING</type>
+      <description>
+<p>The element is <code>xvg:feMotionBlur</code>, with unprefixed attributes named after the fields.  Fields at their default values are omitted.  Use <class name="VectorFilter" field="EffectXML">VectorFilter.EffectXML</class> to include the <code>in</code> reference.</p>
+      </description>
+      <tags>caller-owns-result</tags>
+    </field>
+
+  </fields>
+  <types>
+    <constants lookup="FEM" comment="Filter input edge addressing modes.">
+      <const name="CLAMP">Extend the nearest edge sample.</const>
+      <const name="MIRROR">Reflect alternating copies of the input, repeating the edge sample at each join.</const>
+      <const name="REPEAT">Wrap samples to the opposite edge.</const>
+      <const name="TRANSPARENT">Sample transparent black outside the input.</const>
+    </constants>
+
+    <constants lookup="MBK" comment="Weighting kernels for MotionBlurFX.">
+      <const name="BOX">Uniform box profile across the full support length.</const>
+      <const name="GAUSSIAN">Truncated Gaussian profile with sigma equal to one sixth of the support length.  This is the default.</const>
+    </constants>
+
+  </types>
+  <structs>
+  </structs>
+</book>

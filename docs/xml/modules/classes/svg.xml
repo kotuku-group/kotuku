@@ -914,6 +914,44 @@ keywords <code>none</code>, <code>duplicate</code> and <code>wrap</code> are acc
   &lt;/filter&gt;
 &lt;/defs&gt;
 </pre>
+<p>The <code>xvg:feMotionBlur</code> element blurs its input along a direction with <class name="MotionBlurFX">MotionBlurFX</class>, for brushed metal, fibres, rain, streaks and motion trails, and for smoothing floating-point fields along one direction.  Its attributes are unprefixed:</p>
+<list type="bullet">
+<li><code>in</code>: the colour image, floating-point scalar field or floating-point vector field to blur, as for standard
+primitives.  The output has the same format.  Sets <class name="FilterEffect" field="Input">FilterEffect.Input</class>.</li>
+<li><code>length</code>: the full length of the blur along its direction, as a non-negative length in primitive units.  A
+percentage refers to the normalised diagonal of the filter region, and the default is <code>5%</code>.  A length of zero copies
+the input unchanged.  Sets <class name="MotionBlurFX" field="Length">MotionBlurFX.Length</class>.</li>
+<li><code>angle</code>: the direction of the blur in degrees, clockwise from the positive X axis of the user coordinate system.
+The default of <code>0</code> blurs horizontally.  Sets <class name="MotionBlurFX" field="Angle">MotionBlurFX.Angle</class>.</li>
+<li><code>spread</code>: the length of the blur across its direction relative to <code>length</code>, from <code>0</code> (a line, and the default)
+to <code>1</code> (equal lengths in both directions).  Sets <class name="MotionBlurFX" field="Spread">MotionBlurFX.Spread</class>.</li>
+<li><code>kernel</code>: <code>gaussian</code> (the default) fades the blur towards the ends of its support, while <code>box</code> weights the support
+evenly and gives hard-ended streaks.  With a <code>spread</code> of <code>1</code>, <code>box</code> averages an oriented square rather than a disc.
+Sets <class name="MotionBlurFX" field="Kernel">MotionBlurFX.Kernel</class>.</li>
+<li><code>edgeMode</code>: <code>transparent</code> (the default), <code>clamp</code>, <code>repeat</code> or <code>mirror</code>, for samples beyond the input's subregion.
+<code>transparent</code> reads transparent black, or 0 for floating-point inputs, beyond the input.  The <code>feConvolveMatrix</code>
+keywords <code>none</code>, <code>duplicate</code> and <code>wrap</code> are accepted as aliases.  Sets <class name="MotionBlurFX" field="EdgeMode">MotionBlurFX.EdgeMode</class>.</li>
+</list>
+<p>The blur follows the transform of the filtered element, so it rotates, scales and skews with it.  The shared <code>x</code>, <code>y</code>, <code>width</code>, <code>height</code>, <code>result</code> and <code>color-interpolation-filters</code> attributes apply as they do to standard primitives.  Invalid attribute values log a warning and retain their defaults.  Drawing fails if half of the blur length exceeds 512 device pixels.  Other renderers do not draw the element.</p>
+<p>The first filter below streaks a graphic at an angle with hard ends.  The second gives a soft directional blur that is three times longer than it is wide.  The third brushes a noise height field horizontally before lighting it, for a brushed metal finish.</p>
+<pre>&lt;defs xmlns:xvg=&quot;http://www.kotuku.dev/xmlns/svg&quot;&gt;
+  &lt;filter id=&quot;streak&quot; x=&quot;-25%&quot; y=&quot;-25%&quot; width=&quot;150%&quot; height=&quot;150%&quot;&gt;
+    &lt;xvg:feMotionBlur in=&quot;SourceGraphic&quot; length=&quot;40&quot; angle=&quot;70&quot; kernel=&quot;box&quot;/&gt;
+  &lt;/filter&gt;
+  &lt;filter id=&quot;smear&quot; x=&quot;-25%&quot; y=&quot;-25%&quot; width=&quot;150%&quot; height=&quot;150%&quot;&gt;
+    &lt;xvg:feMotionBlur in=&quot;SourceGraphic&quot; length=&quot;45&quot; angle=&quot;-30&quot; spread=&quot;0.33&quot;/&gt;
+  &lt;/filter&gt;
+  &lt;filter id=&quot;brushed&quot;&gt;
+    &lt;feTurbulence type=&quot;fractalNoise&quot; baseFrequency=&quot;0.012 0.15&quot; numOctaves=&quot;4&quot; xvg:outputMode=&quot;height&quot;
+      result=&quot;noise&quot;/&gt;
+    &lt;xvg:feMotionBlur in=&quot;noise&quot; length=&quot;30%&quot; edgeMode=&quot;mirror&quot; result=&quot;height&quot;/&gt;
+    &lt;feFlood flood-color=&quot;#b4bac2&quot; result=&quot;albedo&quot;/&gt;
+    &lt;xvg:feLighting in=&quot;height&quot; in2=&quot;albedo&quot; surfaceScale=&quot;0.8&quot; specularConstant=&quot;1.2&quot; specularExponent=&quot;30&quot;&gt;
+      &lt;feDistantLight azimuth=&quot;270&quot; elevation=&quot;60&quot;/&gt;
+    &lt;/xvg:feLighting&gt;
+  &lt;/filter&gt;
+&lt;/defs&gt;
+</pre>
 <p>The <code>xvg:feChannel</code> element extracts, assembles or replaces the channels of the RGB, HSL, HSV and CIE Lab colour models with <class name="ChannelFX">ChannelFX</class>.  Extracted channels are floating-point fields in the native units of the model, so they can be shaped with <code>xvg:feMath</code>, <code>xvg:fePercentile</code>, <code>xvg:feGradientMap</code> and similar primitives before they are recombined. Its attributes are unprefixed:</p>
 <list type="bullet">
 <li><code>operation</code>: <code>extract</code> (the default) writes one channel of <code>in</code> to a floating-point field.  <code>assemble</code> builds a

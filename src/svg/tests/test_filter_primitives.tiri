@@ -6230,6 +6230,156 @@ end
 end
 
 ----------------------------------------------------------------------------------------------------------------------
+-- xvg:feMotionBlur, declared global because of the 200-local limit.  The documents reuse PERCENTILE_SQUARE, an opaque
+-- lime square from 16 to 48 on a transparent background, so a blur moves its edges along one axis only.
+
+global function motionBlurFX(SVG:obj!):obj
+   local _, filter = check SVG.scene.mtFindDef('f')
+   local ids = filter.children('MotionBlurFX')
+   if (not ids) or (#ids is 0) then return nil end
+   return obj.find(ids[0])
+end
+
+@Test global function MotionBlurParsesAttributesAndAliases()
+   local svg <close> = percentileDocument('<feFlood flood-color="red" result="red"/>' ..
+      '<xvg:feMotionBlur in="red" length="12" angle="30" spread="0.5" kernel="box" edgeMode="wrap" x="2" y="3" ' ..
+      'width="40" height="50"/>')
+   local fx = motionBlurFX(svg)
+   assert(fx, 'xvg:feMotionBlur must create a MotionBlurFX')
+   assert((fx.sourceType is VSF_REFERENCE) and fx.input, 'in must bind the earlier result')
+   assert(fx.length is 12, f'length: {fx.length}')
+   assert(fx.angle is 30, f'angle: {fx.angle}')
+   assert(fx.spread is 0.5, f'spread: {fx.spread}')
+   assert(fx.kernel is MBK_BOX, 'kernel="box"')
+   assert(fx.edgeMode is FEM_REPEAT, 'wrap is an alias of repeat')
+
+   for _, case in array<table> {
+      { attrib='kernel="Gaussian"', field='kernel', value=MBK_GAUSSIAN },
+      { attrib='kernel="BOX"', field='kernel', value=MBK_BOX },
+      { attrib='edgeMode="none"', field='edgeMode', value=FEM_TRANSPARENT },
+      { attrib='edgeMode="duplicate"', field='edgeMode', value=FEM_CLAMP },
+      { attrib='edgeMode="clamp"', field='edgeMode', value=FEM_CLAMP },
+      { attrib='edgeMode="mirror"', field='edgeMode', value=FEM_MIRROR },
+      { attrib='length=" 0 "', field='length', value=0 },
+      { attrib='length="10%"', field='length', value=0.1 },
+      { attrib='angle="-45"', field='angle', value=-45 },
+      { attrib='spread="1"', field='spread', value=1 }
+   } do
+      local doc <close> = percentileDocument(f'<xvg:feMotionBlur in="SourceGraphic" {case.attrib}/>')
+      assert(motionBlurFX(doc)[case.field] is case.value, f'{case.attrib} must set {case.field}')
+   end
+
+   local alias <close> = percentileDocument('<xvg:feMotionBlur in="SourceGraphic" length="10%" edgeMode="duplicate"/>')
+   local xml = effectXML(alias)
+   assert(xml is '<xvg:feMotionBlur in="SourceGraphic" length="10%" edgeMode="clamp"/>',
+      f'Percentages and edge aliases must export canonically: {xml}')
+end
+
+-- A horizontal blur softens the left and right edges of the square and leaves the space above it transparent, and a
+-- vertical blur does the reverse.  Opposite angles render identically.
+
+@Test global function MotionBlurRendersAndRoundTrips()
+   local horizontal <close> = percentileDocument('<xvg:feMotionBlur in="SourceGraphic" length="16" kernel="box"/>')
+   local bmp <close> = draw(horizontal, 64)
+   local side = mGfx.ReadRGBPixel(bmp, 12, 32)
+   assert((side.alpha > 0) and (side.alpha < 128), f'The left edge must be streaked outwards, alpha {side.alpha}')
+   assert(mGfx.ReadRGBPixel(bmp, 32, 12).alpha is 0, 'A horizontal blur must not spread vertically')
+   assert(percentilePixel(horizontal, 32, 32) is '0,255,0,255', 'The centre of the square must remain opaque lime')
+
+   local vertical <close> = percentileDocument('<xvg:feMotionBlur in="SourceGraphic" length="16" kernel="box" ' ..
+      'angle="90"/>')
+   assert(percentilePixel(vertical, 12, 32) is '0,0,0,0', 'A vertical blur must not spread horizontally')
+   local above = mGfx.ReadRGBPixel(draw(vertical, 64), 32, 12)
+   assert(above.alpha is side.alpha, f'The vertical streak must match the horizontal one ({above.alpha})')
+
+   local opposite <close> = percentileDocument('<xvg:feMotionBlur in="SourceGraphic" length="16" kernel="box" ' ..
+      'angle="270"/>')
+   local diff = imageDifference(draw(vertical, 64), draw(opposite, 64))
+   assert(diff is 0, f'Angles 90 and 270 must render identically (max difference {diff})')
+
+   -- A wide soft blur at an arbitrary angle reaches diagonally beyond the corner of the square.
+
+   local smear <close> = percentileDocument('<xvg:feMotionBlur in="SourceGraphic" length="20" angle="45" ' ..
+      'spread="0.5"/>')
+   assert(mGfx.ReadRGBPixel(draw(smear, 64), 50, 50).alpha > 0, 'A 45 degree blur must reach past the corner')
+
+   local xml = percentileRoundTrip('<xvg:feMotionBlur in="SourceGraphic" length="12" angle="30" spread="0.25" ' ..
+      'kernel="box" edgeMode="mirror" x="4" y="4" width="56" height="56"/>', nil, 'Attributes')
+   assert(xml.find('length="12"', 0, true) and xml.find('angle="30"', 0, true) and
+      xml.find('spread="0.25"', 0, true) and xml.find('kernel="box"', 0, true) and
+      xml.find('edgeMode="mirror"', 0, true), f'Non-default attributes must be exported: {xml}')
+
+   xml = percentileRoundTrip('<xvg:feMotionBlur in="SourceGraphic"/>', nil, 'Defaults')
+   assert(xml is '<xvg:feMotionBlur in="SourceGraphic"/>', f'Defaults must not be exported: {xml}')
+end
+
+-- RAMP_HEIGHT rises along X, so a blur across it is an identity and a symmetric blur along it preserves the interior.
+-- Under TRANSPARENT, the zeros beyond the region pull the right edge down.
+
+@Test global function MotionBlurSmoothsFloatHeights()
+   local view = '<xvg:feGradientMap/>'
+   local content = '<rect width="64" height="64" filter="url(#f)"/>'
+   local plain <close> = percentileDocument(RAMP_HEIGHT .. view, content)
+   local reference <close> = draw(plain, 64)
+
+   local across <close> = percentileDocument(RAMP_HEIGHT .. '<xvg:feMotionBlur in="ramp" length="12" angle="90" ' ..
+      'edgeMode="clamp"/>' .. view, content)
+   local diff = imageDifference(reference, draw(across, 64))
+   assert(diff <= 1, f'A blur across a float ramp must leave it unchanged (max difference {diff})')
+
+   local along <close> = percentileDocument(RAMP_HEIGHT .. '<xvg:feMotionBlur in="ramp" length="12"/>' .. view,
+      content)
+   local bmp <close> = draw(along, 64)
+   for x in values(array<int> { 16, 32, 48 }) do
+      local a = mGfx.ReadRGBPixel(bmp, x, 30).red
+      local b = mGfx.ReadRGBPixel(reference, x, 30).red
+      assert(math.abs(a - b) <= 1, f'A symmetric blur along the ramp must preserve it at {x} ({a} vs {b})')
+   end
+   local edge = mGfx.ReadRGBPixel(bmp, 63, 30).red
+   local raw = mGfx.ReadRGBPixel(reference, 63, 30).red
+   assert(edge < raw - 8, f'TRANSPARENT must fade the float field at the boundary ({edge} vs {raw})')
+end
+
+@Test global function MotionBlurInvalidAttributesKeepDefaults()
+   local svg <close> = percentileDocument('<xvg:feMotionBlur in="SourceGraphic" length="-1" angle="inf" spread="2" ' ..
+      'kernel="disc" edgeMode="sideways"/>')
+   local xml = effectXML(svg)
+   assert(xml is '<xvg:feMotionBlur in="SourceGraphic"/>', f'Invalid attributes must keep the defaults: {xml}')
+
+   local more <close> = percentileDocument('<xvg:feMotionBlur in="SourceGraphic" length="5q" angle="north" ' ..
+      'spread="nan"/>')
+   xml = effectXML(more)
+   assert(xml is '<xvg:feMotionBlur in="SourceGraphic"/>', f'Malformed values must keep the defaults: {xml}')
+
+   local nan <close> = percentileDocument('<xvg:feMotionBlur in="SourceGraphic" length="nan" spread="-0.5"/>')
+   xml = effectXML(nan)
+   assert(xml is '<xvg:feMotionBlur in="SourceGraphic"/>', f'Undefined and negative values must be rejected: {xml}')
+   assert(percentilePixel(nan, 32, 32) is '0,255,0,255', 'The filter must still draw with the defaults')
+end
+
+@Test global function MotionBlurRequiresKotukuNamespace()
+   local default_ns <close> = percentileDocument('<feMotionBlur xmlns="http://www.kotuku.dev/xmlns/svg" ' ..
+      'in="SourceGraphic" length="16" kernel="box"/>')
+   assert(motionBlurFX(default_ns), 'feMotionBlur in the Kotuku default namespace must be recognised')
+   assert(mGfx.ReadRGBPixel(draw(default_ns, 64), 12, 32).alpha > 0, 'The default-namespace blur must draw')
+
+   local plain <close> = obj.new('svg', { statement='<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64">' ..
+      '<filter id="f"><feMotionBlur in="SourceGraphic"/></filter></svg>' })
+   assert(motionBlurFX(plain) is nil, 'feMotionBlur without the Kotuku namespace must be ignored')
+end
+
+-- Like the other xvg: filter elements, xvg:feMotionBlur still draws in a document that declares strict compliance.
+
+@Test global function MotionBlurDrawsUnderStrictCompliance()
+   for mode in values(array<str> { 'svg1', 'svg2' }) do
+      local svg <close> = percentileDocument('<xvg:feMotionBlur in="SourceGraphic" length="16" kernel="box"/>', nil,
+         f'xvg:compliance="{mode}"')
+      assert(motionBlurFX(svg), f'xvg:feMotionBlur must be created under {mode}')
+      assert(mGfx.ReadRGBPixel(draw(svg, 64), 12, 32).alpha > 0, f'The blur must draw under {mode}')
+   end
+end
+
+----------------------------------------------------------------------------------------------------------------------
 -- xvg:feChannel, declared global because of the 200-local limit.  The documents reuse PERCENTILE_SQUARE, an opaque
 -- lime square from 16 to 48 on a transparent background.
 
