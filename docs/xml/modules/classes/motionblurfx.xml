@@ -25,7 +25,8 @@
 <p>The output has the same format as the input.  Colour images are blurred with premultiplied alpha in the filter's colour space, so that transparent areas do not darken the edges of shapes.  An input that is a normal map is blurred as ordinary colour, and the result is no longer treated as a normal map.  To blur surface relief, blur the height field before normals are derived from it.</p>
 <p>Floating-point scalar and vector inputs are blurred per component at full precision.  Non-finite samples are left out of the average and the remaining weights are renormalised.  A vector sample with either component non-finite is left out as a whole, and a pixel whose taps hold no valid samples is invalid in the output.</p>
 <p>Samples beyond the input's region are addressed by <fl>EdgeMode</fl>.  When the client is rotated or skewed, samples beyond the input's transformed boundary are addressed against that boundary.</p>
-<p>Drawing fails with <code>ERR::OutOfRange</code> if half of the support length exceeds 512 device pixels on either axis, or if the blur would read more than 1 Gi samples.  Axis-aligned <code>BOX</code> blurs cost the same at any length.</p>
+<p>Drawing fails with <code>ERR::OutOfRange</code> if half of the support length exceeds 512 device pixels on either axis, or if the blur would read more than 1 Gi samples.  Axis-aligned <code>BOX</code> blurs with constant parameters cost the same at any length.</p>
+<p>Use <class name="FilterEffect" method="SetKey">FilterEffect.SetKey()</class> to bind parameter maps to <fl>Length</fl> and <fl>Angle</fl>.  The maps select the blur kernel at each output pixel.  If a map has no valid sample, the corresponding field supplies the value.  With <fl>Spread</fl> above zero, both axes use the values at the same output pixel.  The cost of a mapped blur with spread grows with the product of the tap counts along the two axes.</p>
 <p>SVG documents can use the effect with the <code>xvg:feMotionBlur</code> element.</p></description>
     <source>
       <file path="classes/">filter_motionblur.cpp</file>
@@ -55,7 +56,7 @@
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
       <description>
-<p>The angle is measured clockwise from the positive X axis of the client's coordinate system, with Y increasing downwards.  The default of 0 blurs horizontally and 90 blurs vertically.  As the blur is symmetric, <code>A</code> and <code>A + 180</code> give the same result.  Non-finite values are rejected with <code>ERR::InvalidValue</code>.</p>
+<p>The angle is measured clockwise from the positive X axis of the client's coordinate system, with Y increasing downwards.  The default of 0 blurs horizontally and 90 blurs vertically.  As the blur is symmetric, <code>A</code> and <code>A + 180</code> give the same result.  This field accepts per-pixel parameter maps with endpoints in degrees.  Non-finite values are rejected with <code>ERR::InvalidValue</code>.</p>
       </description>
     </field>
 
@@ -89,7 +90,7 @@
       <type>UNIT</type>
       <description>
 <p>The length spans the whole support, so each pixel is spread over half the length either side of it.  The value is expressed in <class name="VectorFilter" field="PrimitiveUnits">VectorFilter.PrimitiveUnits</class>.  In bounding box units it is a fraction of the normalised diagonal of the client's bounding box.  A percentage refers to the normalised diagonal of the filter region.  The default is <code>5%</code>.</p>
-<p>A length of zero copies the input unchanged.  Negative values are rejected with <code>ERR::OutOfRange</code>, and non-finite or undefined values with <code>ERR::InvalidValue</code>.</p>
+<p>A length of zero copies the input unchanged.  Negative values are rejected with <code>ERR::OutOfRange</code>, and non-finite or undefined values with <code>ERR::InvalidValue</code>.  This field accepts per-pixel parameter maps.  Each map endpoint uses the same unit rules as the field, so a range can mix an unscaled length and a percentage.</p>
       </description>
     </field>
 
@@ -109,7 +110,7 @@
       <access read="G">Get</access>
       <type>STRING</type>
       <description>
-<p>The element is <code>xvg:feMotionBlur</code>, with unprefixed attributes named after the fields.  Fields at their default values are omitted.  Use <class name="VectorFilter" field="EffectXML">VectorFilter.EffectXML</class> to include the <code>in</code> reference.</p>
+<p>The element is <code>xvg:feMotionBlur</code>, with unprefixed attributes named after the fields.  Fields at their default values are omitted.  Parameter map bindings are written as <code>xvg:param</code> children.  Use <class name="VectorFilter" field="EffectXML">VectorFilter.EffectXML</class> to include the <code>in</code> reference.</p>
       </description>
       <tags>caller-owns-result</tags>
     </field>

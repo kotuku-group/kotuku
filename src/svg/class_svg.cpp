@@ -1290,6 +1290,11 @@ The blur follows the transform of the filtered element, so it rotates, scales an
 primitives.  Invalid attribute values log a warning and retain their defaults.  Drawing fails if half of the blur
 length exceeds 512 device pixels.  Other renderers do not draw the element.
 
+Use `xvg:param` children with `target="length"` or `target="angle"` to vary the blur across the image.  Each
+output pixel uses the local map values for its entire kernel.  Length endpoints accept both percentages and
+unscaled lengths.  Angle endpoints are in degrees.  Missing map samples use the corresponding attribute value.
+Strict SVG compliance ignores the parameter-map children.
+
 The first filter below streaks a graphic at an angle with hard ends.  The second gives a soft directional blur that
 is three times longer than it is wide.  The third brushes a noise height field horizontally before lighting it, for a
 brushed metal finish.

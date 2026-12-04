@@ -809,7 +809,7 @@ ERR get_source_bitmap(extFilterEffect *, const objBitmap **, filter_input_role, 
 const filter_input * planned_named_input(const extFilterEffect *, std::string_view);
 ERR get_filter_map(extFilterEffect *, std::string_view, filter_map_view &);
 void param_range_bounds(const extFilterEffect *, uint16_t, double, double &, double &, double = 1.0);
-ERR prepare_param_sampler(extFilterEffect *, uint16_t, double, filter_param_sampler &, double = 1.0);
+ERR prepare_param_sampler(extFilterEffect *, uint16_t, double, filter_param_sampler &, double = 1.0, double = 1.0);
 ERR get_named_filter_bitmap(extFilterEffect *, std::string_view, filter_surface_view &);
 ERR working_input(extFilterEffect *, const filter_surface_view &, CS, filter_alpha, filter_surface_view &);
 ERR premultiplied_input(extFilterEffect *, const filter_surface_view &, CS, filter_surface_view &);

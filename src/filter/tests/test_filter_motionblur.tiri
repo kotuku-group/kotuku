@@ -405,6 +405,9 @@ end
    fx.length = 0.25
    local bounds <close> = draw(scene)
    compare(user, bounds, 'Bounding box units refer to the normalised diagonal of the client')
+   check fx.acSetKey('Length', 'SourceGraphic 25% 0.25 alpha')
+   local mapped <close> = draw(scene)
+   compare(user, mapped, 'Mixed map endpoints use their respective length units')
 end
 
 @Test function ClientTransformsScaleAndRotateTheKernel()
@@ -628,4 +631,101 @@ end
    fx.{ angle=0, kernel=MBK_BOX }
    local running <close> = draw(scene, nil, '0,0,255,255')
    assert(packed(running, 32, 32) != packed(oversized, 32, 32), 'Axis-aligned box sums stay within the budget')
+end
+
+@Test function ParameterMapsHoldTheKernelAtEachDestination()
+   local scene <close>, filter = makeScene({ content=function(Group)
+      checker(5)(Group)
+      Group.new('VectorRectangle', { x=10, y=20, width=7, height=7, fill='#795235' })
+   end })
+   filter.colourSpace = VCS_LINEAR_RGB
+   local mask = filter.new('FloodFX', { colour='1,1,1,1', x=24, y=0, width=24, height=48 })
+   local fx = filter.new('MotionBlurFX', { sourceType=VSF_GRAPHIC, length=0, angle=0, spread=0.5 })
+   local identity <close> = draw(scene)
+
+   fx.{ length=12, angle=35 }
+   local blurred <close> = draw(scene)
+   fx.{ length=0, angle=0 }
+
+   -- White selects the mapped values.  The missing left half falls back to the fields, including exact identity.
+   check fx.acSetKey('Length', f'#{mask.id} 0 25%')
+   check fx.acSetKey('Angle', f'#{mask.id} 0 35')
+   local mapped <close> = draw(scene)
+   compare(mapped, identity, 'Fallback to zero length', { left=0, top=0, right=24, bottom=48 })
+   compare(mapped, blurred, 'Mapped support across the boundary', { left=24, top=0, right=48, bottom=48 })
+   assert(packed(mapped, 24, 24) != packed(identity, 24, 24), 'The mapped kernel must blur at the boundary')
+
+   local clip = { left=21, top=18, right=33, bottom=35 }
+   local partial <close> = draw(scene, clip)
+   compare(mapped, partial, 'Clipped mapped blur', clip)
+
+   check fx.acSetKey('Length', 'none')
+   local unbound <close> = draw(scene)
+   compare(unbound, identity, 'Removing the length map restores the field')
+end
+
+@Test function MappedScalarBlurMatchesAConstantUnderShear()
+   local scene <close>, filter = makeScene({ transform='translate(3, 2) matrix(1 .1 .15 .9 0 0)' })
+   local mask = filter.new('MathFX', { sourceType=VSF_NONE, valueA={0.5} })
+   local impulse = filter.new('MathFX', { sourceType=VSF_NONE, valueA={1}, x=22, y=22, width=1, height=1 })
+   local fx = filter.new('MotionBlurFX', { input=impulse, x=0, y=0, width=48, height=48,
+      length=10, angle=-20, spread=0.6, edgeMode=FEM_MIRROR, kernel=MBK_BOX })
+   filter.new('GradientMapFX', { input=fx, inputMin=0, inputMax=0.1 })
+   local expected <close> = draw(scene)
+
+   check fx.acSetKey('Length', f'#{mask.id} 16 4')
+   check fx.acSetKey('Angle', f'#{mask.id} -40 0')
+   local mapped <close> = draw(scene)
+   compare(expected, mapped, 'Constant scalar maps under shear')
+end
+
+@Test function MappedRadiusLimitRejectsAndRecovers()
+   local scene <close>, filter = makeScene()
+   local fx = filter.new('MotionBlurFX', { length=0 })
+   check fx.acSetKey('Length', 'SourceAlpha 1025 1025')
+   local oversized <close> = draw(scene, nil, '0,0,255,255')
+   expectPixel(oversized, 24, 24, '0,0,255,255', 'A mapped half-length above 512 rejects the render')
+   check fx.acSetKey('Length', 'SourceAlpha 0 0')
+   local recovered <close> = draw(scene, nil, '0,0,255,255')
+   expectPixel(recovered, 24, 24, '255,255,255,255', 'Updating the map restores the render')
+end
+
+@Test function UniformMappedParametersUseTheSeparableBudget()
+   local scene <close>, filter = makeScene({ size=1024, content=function(Group)
+      Group.new('VectorRectangle', { x=256, y=256, width=512, height=512, fill='white' })
+   end })
+   local mask = filter.new('FloodFX', { colour='0,0,0,0' })
+   local fx = filter.new('MotionBlurFX', { sourceType=VSF_GRAPHIC, length=40, spread=1, kernel=MBK_BOX })
+   local expected <close> = draw(scene)
+   local clip = { left=235, top=235, right=277, bottom=277 }
+   assert(pixel(expected, 250, 250).alpha > 0, 'The separable kernel must blur beyond the source rectangle')
+
+   check fx.acSetKey('Length', f'#{mask.id} 0 80')
+   local fallback <close> = draw(scene)
+   compare(expected, fallback, 'Missing samples use the separable field kernel', clip)
+
+   check fx.acSetKey('Length', 'SourceGraphic 40 40 alpha')
+   local mapped <close> = draw(scene)
+   compare(expected, mapped, 'Uniform samples use the separable mapped kernel', clip)
+
+   check fx.acSetKey('Length', 'none')
+   mask.{ colour='1,1,1,1', x=512, width=512 }
+   check fx.acSetKey('Angle', f'#{mask.id} 0 180')
+   local opposite <close> = draw(scene)
+   compare(expected, opposite, 'Opposite angles share the separable kernel', clip)
+end
+
+@Test function ValidateOverflowingLengthOnlyWhenSampled()
+   local scene <close>, filter = makeScene()
+   local mask = filter.new('FloodFX', { colour='1,1,1,1', x=24, y=0, width=24, height=48 })
+   local fx = filter.new('MotionBlurFX', { sourceType=VSF_GRAPHIC, length=1e308 })
+   filter.primitiveUnits = VUNIT_BOUNDING_BOX
+
+   check fx.acSetKey('Length', 'SourceGraphic 0% 0% alpha')
+   local valid <close> = draw(scene, nil, '0,0,255,255')
+   expectPixel(valid, 24, 24, '255,255,255,255', 'A valid map overrides an overflowing field')
+
+   check fx.acSetKey('Length', f'#{mask.id} 0% 0%')
+   local missing <close> = draw(scene, nil, '0,0,255,255')
+   expectPixel(missing, 24, 24, '0,0,255,255', 'An overflowing field rejects the render when a sample uses it')
 end

@@ -4852,6 +4852,7 @@ ERR svgState::parse_fe_motion_blur(objVectorFilter *Filter, XTag &Tag) noexcept
       return error;
    }
 
+   parse_fe_param_maps(Filter, fx, Tag);
    if (not result_name.empty()) parse_result(Self, fx, result_name);
    return ERR::Okay;
 }
