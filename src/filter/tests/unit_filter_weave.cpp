@@ -276,7 +276,7 @@ bool test_mask_id_and_tangent(kt::Log &Log)
 
 //********************************************************************************************************************
 
-static void filter_weave_unit_tests(int &Passed, int &Total)
+void filter_weave_unit_tests(int &Passed, int &Total)
 {
    kt::Log log("FilterWeaveTests");
    log.branch("Running WeaveFX unit tests...");

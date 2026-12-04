@@ -330,35 +330,35 @@ static ERR describe_filter_xml(extFilterEffect *Effect, filter_xml_element &Elem
 {
    ERR error = ERR::Okay;
    switch (Effect->classID()) {
-      case CLASSID::BLURFX:         error = blur_xml(*(extBlurFX *)Effect, Element); break;
-      case CLASSID::CELLULARFX:     error = cellular_xml(*(extCellularFX *)Effect, Element); break;
-      case CLASSID::COLOURFX:       error = colour_xml(*(extColourFX *)Effect, Element); break;
-      case CLASSID::COMPOSITEFX:    error = composite_xml(*(extCompositeFX *)Effect, Element); break;
-      case CLASSID::CONVOLVEFX:     error = convolve_xml(*(extConvolveFX *)Effect, Element); break;
-      case CLASSID::DISPLACEMENTFX: error = displacement_xml(*(extDisplacementFX *)Effect, Element); break;
-      case CLASSID::EDGEFX:         error = edge_xml(*(extEdgeFX *)Effect, Element); break;
-      case CLASSID::FLOODFX:        error = flood_xml(*(extFloodFX *)Effect, Element); break;
-      case CLASSID::FLOWFX:         error = flow_xml(*(extFlowFX *)Effect, Element); break;
-      case CLASSID::GRADIENTMAPFX:  error = gradientmap_xml(*(extGradientMapFX *)Effect, Element); break;
-      case CLASSID::IMAGEFX:        error = image_xml(*(extImageFX *)Effect, Element); break;
-      case CLASSID::LIGHTINGFX:     error = lighting_xml(*(extLightingFX *)Effect, Element); break;
-      case CLASSID::LOOKUPFX:       error = lookup_xml(*(extLookupFX *)Effect, Element); break;
-      case CLASSID::CHANNELFX:      error = channel_xml(*(extChannelFX *)Effect, Element); break;
-      case CLASSID::MATHFX:         error = math_xml(*(extMathFX *)Effect, Element); break;
+      case CLASSID::BLURFX:         error = blur_xml(*Effect, Element); break;
+      case CLASSID::CELLULARFX:     error = cellular_xml(*Effect, Element); break;
+      case CLASSID::COLOURFX:       error = colour_xml(*Effect, Element); break;
+      case CLASSID::COMPOSITEFX:    error = composite_xml(*Effect, Element); break;
+      case CLASSID::CONVOLVEFX:     error = convolve_xml(*Effect, Element); break;
+      case CLASSID::DISPLACEMENTFX: error = displacement_xml(*Effect, Element); break;
+      case CLASSID::EDGEFX:         error = edge_xml(*Effect, Element); break;
+      case CLASSID::FLOODFX:        error = flood_xml(*Effect, Element); break;
+      case CLASSID::FLOWFX:         error = flow_xml(*Effect, Element); break;
+      case CLASSID::GRADIENTMAPFX:  error = gradientmap_xml(*Effect, Element); break;
+      case CLASSID::IMAGEFX:        error = image_xml(*Effect, Element); break;
+      case CLASSID::LIGHTINGFX:     error = lighting_xml(*Effect, Element); break;
+      case CLASSID::LOOKUPFX:       error = lookup_xml(*Effect, Element); break;
+      case CLASSID::CHANNELFX:      error = channel_xml(*Effect, Element); break;
+      case CLASSID::MATHFX:         error = math_xml(*Effect, Element); break;
       case CLASSID::MERGEFX:        Element.Name = "feMerge"; break;
-      case CLASSID::MORPHOLOGYFX:   error = morphology_xml(*(extMorphologyFX *)Effect, Element); break;
-      case CLASSID::OFFSETFX:       error = offset_xml(*(extOffsetFX *)Effect, Element); break;
-      case CLASSID::PAVINGFX:       error = paving_xml(*(extPavingFX *)Effect, Element); break;
-      case CLASSID::PERCENTILEFX:   error = percentile_xml(*(extPercentileFX *)Effect, Element); break;
-      case CLASSID::REFRACTIONFX:   error = refraction_xml(*(extRefractionFX *)Effect, Element); break;
-      case CLASSID::REMAPFX:        error = remap_xml(*(extRemapFX *)Effect, Element); break;
-      case CLASSID::SCATTERFX:      error = scatter_xml(*(extScatterFX *)Effect, Element); break;
-      case CLASSID::SOURCEFX:       error = source_xml(*(extSourceFX *)Effect, Element); break;
-      case CLASSID::SYMMETRYFX:     error = symmetry_xml(*(extSymmetryFX *)Effect, Element); break;
-      case CLASSID::TILEFX:         error = tile_xml(*(extTileFX *)Effect, Element); break;
-      case CLASSID::TURBULENCEFX:   error = turbulence_xml(*(extTurbulenceFX *)Effect, Element); break;
-      case CLASSID::WAVEFUNCTIONFX: error = wavefunction_xml(*(extWaveFunctionFX *)Effect, Element); break;
-      case CLASSID::WEAVEFX:        error = weave_xml(*(extWeaveFX *)Effect, Element); break;
+      case CLASSID::MORPHOLOGYFX:   error = morphology_xml(*Effect, Element); break;
+      case CLASSID::OFFSETFX:       error = offset_xml(*Effect, Element); break;
+      case CLASSID::PAVINGFX:       error = paving_xml(*Effect, Element); break;
+      case CLASSID::PERCENTILEFX:   error = percentile_xml(*Effect, Element); break;
+      case CLASSID::REFRACTIONFX:   error = refraction_xml(*Effect, Element); break;
+      case CLASSID::REMAPFX:        error = remap_xml(*Effect, Element); break;
+      case CLASSID::SCATTERFX:      error = scatter_xml(*Effect, Element); break;
+      case CLASSID::SOURCEFX:       error = source_xml(*Effect, Element); break;
+      case CLASSID::SYMMETRYFX:     error = symmetry_xml(*Effect, Element); break;
+      case CLASSID::TILEFX:         error = tile_xml(*Effect, Element); break;
+      case CLASSID::TURBULENCEFX:   error = turbulence_xml(*Effect, Element); break;
+      case CLASSID::WAVEFUNCTIONFX: error = wavefunction_xml(*Effect, Element); break;
+      case CLASSID::WEAVEFX:        error = weave_xml(*Effect, Element); break;
       default: return ERR::NoSupport;
    }
    if (error != ERR::Okay) return error;
@@ -378,9 +378,9 @@ static filter_positions filter_xml_positions(std::span<extFilterEffect * const> 
 
 //********************************************************************************************************************
 
-static ERR bind_filter_xml_input(filter_xml_element &Element, CSTRING Attribute, VSF Source, objFilterEffect *Producer,
+ERR bind_filter_xml_input(filter_xml_element &Element, CSTRING Attribute, VSF Source, objFilterEffect *Producer,
    const filter_positions &Positions, size_t Consumer, std::span<filter_xml_element> Graph,
-   std::string_view ReferencePrefix = {})
+   std::string_view ReferencePrefix)
 {
    switch (Source) {
       case VSF::GRAPHIC:    Element.attribute(Attribute, "SourceGraphic"); break;
@@ -406,55 +406,6 @@ static ERR bind_filter_xml_input(filter_xml_element &Element, CSTRING Attribute,
 
 //********************************************************************************************************************
 
-static ERR bind_merge_xml(const extMergeFX &Effect, filter_xml_element &Element, const filter_positions &Positions,
-   size_t Consumer, std::span<filter_xml_element> Graph = {})
-{
-   for (size_t i = 0; i < Effect.Layers.size(); i++) {
-      const auto &layer = Effect.Layers[i];
-      const auto &source = Effect.SourceList[i];
-      auto &node = Element.child("feMergeNode");
-      if (layer.Opacity != 1.0) node.attribute("xvg:opacity", layer.Opacity);
-      if (not layer.Enabled) node.attribute("xvg:enabled", "false");
-      const bool unresolved = (source.SourceType IS VSF::REFERENCE) and (not source.Effect);
-      const bool inactive = (not layer.Enabled) or (layer.Opacity IS 0);
-      if ((source.SourceType IS VSF::NONE) or (unresolved and inactive)) node.attribute("xvg:source", "none");
-      else if (auto error = bind_filter_xml_input(node, "in", source.SourceType, source.Effect, Positions,
-          Consumer, Graph); error != ERR::Okay) return error;
-   }
-   return ERR::Okay;
-}
-
-//********************************************************************************************************************
-// ScatterFX writes its background as an attribute and each particle as an xvg:particle child.  A dormant entry whose
-// producer has been removed is written with in="none".
-
-static ERR bind_scatter_xml(const extScatterFX &Effect, filter_xml_element &Element, const filter_positions &Positions,
-   size_t Consumer, std::span<filter_xml_element> Graph = {})
-{
-   const auto &background = Effect.BackgroundInput;
-   if (background.Source != VSF::NONE) {
-      if (auto error = bind_filter_xml_input(Element, "background", background.Source, background.Reference,
-          Positions, Consumer, Graph); error != ERR::Okay) return error;
-   }
-
-   for (size_t i = 0; i < Effect.Particles.size(); i++) {
-      const auto &particle = Effect.Particles[i];
-      auto &node = Element.child("xvg:particle");
-      const bool unresolved = (particle.SourceType IS VSF::REFERENCE) and (not Effect.Producers[i]);
-      if ((particle.SourceType IS VSF::NONE) or (unresolved and (particle.Weight IS 0))) node.attribute("in", "none");
-      else if (auto error = bind_filter_xml_input(node, "in", particle.SourceType, Effect.Producers[i], Positions,
-          Consumer, Graph); error != ERR::Okay) return error;
-
-      if ((particle.Width > 0) and (particle.Height > 0)) {
-         node.attribute("rect", node.number(particle.X) + ' ' + node.number(particle.Y) + ' ' +
-            node.number(particle.Width) + ' ' + node.number(particle.Height));
-      }
-      if (particle.Weight != 1.0) node.attribute("weight", particle.Weight);
-      if (not node.Valid) return ERR::InvalidValue;
-   }
-   return ERR::Okay;
-}
-
 //********************************************************************************************************************
 // Writes a named input that accepts standard sources as well as earlier results, such as the FlowFX field and the
 // RefractionFX height map.  An unbound input is omitted.
@@ -468,13 +419,14 @@ static ERR bind_source_input_xml(const filter_named_input &Input, CSTRING Attrib
 
 static const filter_named_input * source_input_xml(extFilterEffect *Effect, CSTRING &Attribute)
 {
+   if (not Effect->FilterExtension or Effect->FilterExtension->Inputs.empty()) return nullptr;
    if (Effect->classID() IS CLASSID::FLOWFX) {
       Attribute = "field";
-      return &((const extFlowFX *)Effect)->FieldInput;
+      return &Effect->FilterExtension->Inputs[0];
    }
    else if (Effect->classID() IS CLASSID::REFRACTIONFX) {
       Attribute = "heightMap";
-      return &((const extRefractionFX *)Effect)->HeightInput;
+      return &Effect->FilterExtension->Inputs[0];
    }
    return nullptr;
 }
@@ -511,9 +463,7 @@ static ERR bind_filter_param_xml(std::span<const filter_param_binding> Bindings,
       node.attribute("target", binding.Desc->XMLName);
       if (auto error = bind_filter_xml_input(node, "in", binding.Source, binding.Reference, Positions, Consumer,
           Graph); error != ERR::Okay) return error;
-      write_filter_param_attributes(binding, [&](std::string_view Name, std::string_view Value) {
-         node.attribute(Name, Value);
-      });
+      write_filter_param_xml_attributes(binding, node);
    }
    return ERR::Okay;
 }
@@ -533,26 +483,7 @@ static ERR bind_filter_xml(std::span<extFilterEffect * const> Effects, std::span
 
       const auto operation = describe_filter_operation(effect);
       if (effect->classID() IS CLASSID::MATHFX) {
-         // Unset operands fall back to constants.  An explicit in="none" prevents the implicit previous result.
-
-         const auto math = (const extMathFX *)effect;
-         const int arity = math_operator_arity(math->Operator);
-
-         // A generating operator reads no operands, so its input is not exported.
-         if (arity >= 1) {
-            if (effect->SourceType IS VSF::NONE) element.attribute("in", "none");
-            else if (auto error = bind("in", effect->SourceType, effect->Input); error != ERR::Okay) return error;
-         }
-
-         if ((arity >= 2) and (effect->MixType != VSF::NONE)) {
-            if (auto error = bind("in2", effect->MixType, effect->Mix); error != ERR::Okay) return error;
-         }
-
-         if ((arity >= 3) and (math->ThirdInput.Source != VSF::NONE)) {
-            if (auto error = bind("in3", math->ThirdInput.Source, math->ThirdInput.Reference); error != ERR::Okay) {
-               return error;
-            }
-         }
+         if (auto error = bind_math_xml(effect, element, positions, i, Elements); error != ERR::Okay) return error;
       }
       else if ((operation.Inputs IS filter_inputs::SINGLE) or (operation.Inputs IS filter_inputs::DUAL)) {
          if (auto error = bind("in", effect->SourceType, effect->Input); error != ERR::Okay) return error;
@@ -566,19 +497,19 @@ static ERR bind_filter_xml(std::span<extFilterEffect * const> Effects, std::span
       }
 
       if (operation.Inputs IS filter_inputs::MERGE) {
-         if (auto error = bind_merge_xml(*(extMergeFX *)effect, element, positions, i, Elements);
+         if (auto error = bind_merge_xml(*effect, element, positions, i, Elements);
              error != ERR::Okay) return error;
       }
 
       if (effect->classID() IS CLASSID::DISPLACEMENTFX) {
-         const auto &map = ((const extDisplacementFX *)effect)->VectorMap;
+         const auto &map = effect->FilterExtension->Inputs[0];
          if (map.Source != VSF::NONE) {
             if (map.Source != VSF::REFERENCE) return ERR::NoSupport;
             if (auto error = bind("xvg:vectorMap", map.Source, map.Reference); error != ERR::Okay) return error;
          }
       }
       else if (effect->classID() IS CLASSID::COMPOSITEFX) {
-         const auto &mask = ((extCompositeFX *)effect)->AmountMask;
+         const auto &mask = effect->FilterExtension->Inputs[0];
          if (mask.Source != VSF::NONE) {
             if (auto error = bind("xvg:amountMask", mask.Source, mask.Reference); error != ERR::Okay) return error;
          }
@@ -587,26 +518,13 @@ static ERR bind_filter_xml(std::span<extFilterEffect * const> Effects, std::span
          // Operands were bound above.
       }
       else if (effect->classID() IS CLASSID::CHANNELFX) {
-         const auto channel = (const extChannelFX *)effect;
-         for (size_t slot = 0; slot < channel->MapInputs.size(); slot++) {
-            const auto &input = channel->MapInputs[slot];
-            if ((input.Source IS VSF::NONE) or (not channel_input_active(channel, slot))) continue;
-            if (auto error = bind(glChannelInputAttributes[slot], input.Source, input.Reference); error != ERR::Okay) {
-               return error;
-            }
-         }
+         if (auto error = bind_channel_xml(*effect, element, positions, i, Elements); error != ERR::Okay) return error;
       }
       else if (effect->classID() IS CLASSID::LOOKUPFX) {
-         const auto lookup = (const extLookupFX *)effect;
-         for (const auto &[attribute, map] : { std::pair { "xMap", &lookup->XMapInput },
-             std::pair { "yMap", &lookup->YMapInput }, std::pair { "coordinates", &lookup->CoordinatesInput } }) {
-            if (map->Source IS VSF::NONE) continue;
-            if (map->Source != VSF::REFERENCE) return ERR::NoSupport;
-            if (auto error = bind(attribute, map->Source, map->Reference); error != ERR::Okay) return error;
-         }
+         if (auto error = bind_lookup_xml(*effect, element, positions, i, Elements); error != ERR::Okay) return error;
       }
       else if (effect->classID() IS CLASSID::SCATTERFX) {
-         if (auto error = bind_scatter_xml(*(extScatterFX *)effect, element, positions, i, Elements);
+         if (auto error = bind_scatter_xml(*effect, element, positions, i, Elements);
              error != ERR::Okay) return error;
       }
       else if (CSTRING attribute; auto input = source_input_xml(effect, attribute)) {
@@ -620,7 +538,7 @@ static ERR bind_filter_xml(std::span<extFilterEffect * const> Effects, std::span
             }
          }
          else if (effect->classID() IS CLASSID::GRADIENTMAPFX) {
-            const auto &gradient = ((const extGradientMapFX *)effect)->GradientInput;
+            const auto &gradient = effect->FilterExtension->Inputs[0];
             if (gradient.Source != VSF::NONE) {
                if (gradient.Source != VSF::REFERENCE) return ERR::NoSupport;
                if (auto error = bind("gradient", gradient.Source, gradient.Reference); error != ERR::Okay) {
@@ -630,23 +548,8 @@ static ERR bind_filter_xml(std::span<extFilterEffect * const> Effects, std::span
          }
          else {
             if (effect->classID() != CLASSID::LIGHTINGFX) return ERR::NoSupport;
-
-            const bool combined = ((const extLightingFX *)effect)->Type IS LT::COMBINED;
-            const CSTRING attributes[] = { "xvg:normalMap", "xvg:occlusionMap", "xvg:roughnessMap",
-               combined ? "xvg:matcap" : "xvg:combinedMatcap" };
-            const auto inputs = effect->FilterExtension->Inputs;
-
-            if (inputs.size() != std::size(attributes)) return ERR::NoSupport;
-
-            for (size_t slot = 0; slot < inputs.size(); slot++) {
-               const auto &input = inputs[slot];
-               if (input.Source IS VSF::NONE) continue;
-               if (input.Source != VSF::REFERENCE) return ERR::NoSupport;
-               // The matcap attribute also accepts a path, so its result reference takes a '#' prefix.
-               const std::string_view prefix = (&input IS &((const extLightingFX *)effect)->MatcapEffect) ? "#" : "";
-               if (auto error = bind(attributes[slot], input.Source, input.Reference, prefix); error != ERR::Okay) {
-                  return error;
-               }
+            if (auto error = bind_lighting_xml(*effect, element, positions, i, Elements); error != ERR::Okay) {
+               return error;
             }
          }
       }
@@ -663,17 +566,17 @@ static ERR bind_filter_xml(std::span<extFilterEffect * const> Effects, std::span
 
 //********************************************************************************************************************
 
-static ERR FILTEREFFECT_GET_XMLDef(extFilterEffect *Self, std::string &Value)
+ERR FILTEREFFECT_GET_XMLDef(extFilterEffect *Self, std::string &Value)
 {
    filter_xml_element element;
    const bool merge = Self->classID() IS CLASSID::MERGEFX;
    const bool scatter = Self->classID() IS CLASSID::SCATTERFX;
    CSTRING source_attribute = nullptr;
    const auto source_input = source_input_xml(Self, source_attribute);
-   const auto weave = (Self->classID() IS CLASSID::WEAVEFX) ? (const extWeaveFX *)Self : nullptr;
-   const bool weave_maps = weave and std::ranges::any_of(weave->MapInputs, [](const auto &Input) {
-      return Input.Source IS VSF::REFERENCE;
-   });
+   const bool weave_maps = (Self->classID() IS CLASSID::WEAVEFX) and Self->FilterExtension and
+      std::ranges::any_of(Self->FilterExtension->Inputs, [](const auto &Input) {
+         return Input.Source IS VSF::REFERENCE;
+      });
    const auto bindings = active_filter_params(Self);
    filter_positions positions;
    size_t consumer = 0;
@@ -686,11 +589,11 @@ static ERR FILTEREFFECT_GET_XMLDef(extFilterEffect *Self, std::string &Value)
       consumer = position->second;
    }
    if (merge) {
-      if (auto error = bind_merge_xml(*(extMergeFX *)Self, element, positions, consumer);
+      if (auto error = bind_merge_xml(*Self, element, positions, consumer);
           error != ERR::Okay) return error;
    }
    else if (scatter) {
-      if (auto error = bind_scatter_xml(*(extScatterFX *)Self, element, positions, consumer);
+      if (auto error = bind_scatter_xml(*Self, element, positions, consumer);
           error != ERR::Okay) return error;
    }
    else if (source_input) {

@@ -488,7 +488,7 @@ bool test_colour(kt::Log &Log)
       c.HueVaried = (i % 3) != 0;
       if (not c.HueVaried) c.Hue = 0;
 
-      const auto base = paving_lch_from_linear(r, g, b);
+      const auto base = filter_oklch::from_linear(r, g, b);
       const double l = std::clamp(base.L + c.Light, 0.0, 1.0);
       const double chroma = (base.Neutral and not c.HueVaried) ? 0.0 : std::max(0.0, base.C + c.Chroma);
       const double hue = base.Neutral ? c.HueUnit * turn : base.H + c.Hue * (turn / 360.0);
@@ -567,7 +567,7 @@ bool test_flip(kt::Log &Log)
 
 //********************************************************************************************************************
 
-static void filter_scatter_unit_tests(int &Passed, int &Total)
+void filter_scatter_unit_tests(int &Passed, int &Total)
 {
    kt::Log log("FilterScatterTests");
    log.branch("Running ScatterFX unit tests...");

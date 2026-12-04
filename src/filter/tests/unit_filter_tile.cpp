@@ -403,7 +403,7 @@ bool test_flips(kt::Log &Log)
 
 //********************************************************************************************************************
 
-static void filter_tile_unit_tests(int &Passed, int &Total)
+void filter_tile_unit_tests(int &Passed, int &Total)
 {
    kt::Log log("FilterTileTests");
    log.branch("Running TileFX unit tests...");

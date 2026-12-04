@@ -602,8 +602,9 @@ omitted, and the sample spacing is written as `kernelUnitLength` when both axes 
 
 *********************************************************************************************************************/
 
-static ERR edge_xml(const extEdgeFX &Effect, filter_xml_element &Element)
+ERR edge_xml(const extFilterEffect &Base, filter_xml_element &Element)
 {
+   const auto &Effect = (const extEdgeFX &)Base;
    static constexpr CSTRING channels[] = { "R", "G", "B", "A", "luminance" };
    static constexpr CSTRING methods[] = { "sobel", "scharr", "central" };
    static constexpr CSTRING modes[] = { "magnitude", "directional", "gradient", "normal" };
@@ -668,3 +669,22 @@ ERR init_edgefx(void)
 
    return clEdgeFX ? ERR::Okay : ERR::AddClass;
 }
+
+//********************************************************************************************************************
+
+filter_operation describe_edgefx(const extFilterEffect *Effect)
+{
+   const auto mode = ((const extEdgeFX *)Effect)->OutputMode;
+   return {
+      .Inputs = filter_inputs::SINGLE,
+      .Sampling = [](const filter_step &Step) { return ((const extEdgeFX *)Step.Effect)->sampling(); },
+      .Primary = filter_input_kind::SCALAR_MAP,
+      .Format = edge_output_format(mode),
+      .NormalMap = (mode IS EOM::NORMAL)
+   };
+}
+
+#ifdef UNIT_TESTS
+#include "../tests/unit_filter_scene.h"
+#include "../tests/unit_filter_edge.cpp"
+#endif

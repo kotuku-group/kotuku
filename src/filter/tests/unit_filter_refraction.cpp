@@ -161,7 +161,7 @@ bool test_input_errors(kt::Log &Log)
 {
    lookup_tests::lookup_scene scene;
    CHECK(scene.ready(), "Create a filtered scene");
-   const auto vector = extMathFX::create::local(scene.owner(),
+   const auto vector = objMathFX::create::local(scene.owner(),
       kt::FieldValue("Operator", int(MTH::POSITION)), kt::FieldValue("OutputMode", int(FOM::VECTOR)));
    const auto effect = extRefractionFX::create::local(scene.owner(), kt::FieldValue("SourceType", int(VSF::GRAPHIC)));
    CHECK(vector and effect, "Create the height producer and refraction effect");
@@ -189,7 +189,7 @@ bool test_input_errors(kt::Log &Log)
 
 //********************************************************************************************************************
 
-static void filter_refraction_unit_tests(int &Passed, int &Total)
+void filter_refraction_unit_tests(int &Passed, int &Total)
 {
    kt::Log log("FilterRefractionTests");
    log.branch("Running filter refraction unit tests...");

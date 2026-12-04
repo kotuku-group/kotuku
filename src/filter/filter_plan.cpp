@@ -53,7 +53,7 @@ static ERR diagnose_filter_order(const filter_plan &Plan, const extFilterEffect 
 // array and enforces the resource limits.  The second pass resolves every input binding, counts consumers for
 // producers and standard sources, and detects references that do not precede their consumer.
 
-static ERR prepare_filter_plan(extVectorFilter *Filter, filter_plan &Plan)
+ERR prepare_filter_plan(extVectorFilter *Filter, filter_plan &Plan)
 {
    kt::Log log("FilterPlan");
    const auto &effects = Filter->Effects;
@@ -114,8 +114,8 @@ static ERR prepare_filter_plan(extVectorFilter *Filter, filter_plan &Plan)
          case filter_inputs::GENERATOR: break;
          case filter_inputs::SINGLE: count = 1; break;
          case filter_inputs::DUAL: count = 2; break;
-         case filter_inputs::MERGE: count = ((extMergeFX *)effect)->Layers.size(); break;
-         case filter_inputs::SCATTER: count = ((extScatterFX *)effect)->Particles.size(); break;
+         case filter_inputs::MERGE: count = mergefx_layer_count(effect); break;
+         case filter_inputs::SCATTER: count = scatterfx_particle_count(effect); break;
       }
 
       if (count > MAX_FILTER_INPUTS - input_count) return log.warning(ERR::ArrayFull);
@@ -224,12 +224,11 @@ static ERR prepare_filter_plan(extVectorFilter *Filter, filter_plan &Plan)
             }
             break;
          case filter_inputs::MERGE: {
-            const auto merge = (extMergeFX *)effect;
-            for (size_t j = 0; j < merge->Layers.size(); j++) {
-               const auto &layer = merge->Layers[j];
-               const bool active = layer.Enabled and (layer.Opacity > 0);
-               const auto source = active ? layer.SourceType : VSF::NONE;
-               const auto producer = active ? merge->SourceList[j].Effect : nullptr;
+            const size_t count = mergefx_layer_count(effect);
+            for (size_t j = 0; j < count; j++) {
+               VSF source;
+               objFilterEffect *producer;
+               mergefx_layer_input(effect, j, source, producer);
                if (auto error = add_input(source, producer, filter_input_role::MERGE, j); error != ERR::Okay) {
                   return error;
                }
@@ -238,13 +237,14 @@ static ERR prepare_filter_plan(extVectorFilter *Filter, filter_plan &Plan)
          }
          case filter_inputs::SCATTER: {
             // Dormant entries are planned as unset inputs, so that they consume no bindings or surfaces.
-            const auto scatter = (extScatterFX *)effect;
-            for (size_t j = 0; j < scatter->Particles.size(); j++) {
-               const bool active = scatter_particle_active(scatter->Particles[j]);
-               const auto source = active ? scatter->Particles[j].SourceType : VSF::NONE;
-               const auto producer = active ? scatter->Producers[j] : nullptr;
-               if (auto error = add_input(source, producer, filter_input_role::PARTICLE, j,
-                   glScatterParticleContract); error != ERR::Okay) return error;
+            const size_t count = scatterfx_particle_count(effect);
+            for (size_t j = 0; j < count; j++) {
+               VSF source;
+               objFilterEffect *producer;
+               filter_input_contract contract;
+               scatterfx_particle_input(effect, j, source, producer, contract);
+               if (auto error = add_input(source, producer, filter_input_role::PARTICLE, j, contract);
+                   error != ERR::Okay) return error;
             }
             break;
          }
@@ -254,8 +254,7 @@ static ERR prepare_filter_plan(extVectorFilter *Filter, filter_plan &Plan)
          for (const auto &binding : planned_filter_params(effect)) {
             const auto id = binding.Desc->ParamID;
             auto contract = filter_param_contract(binding);
-            if ((effect->classID() IS CLASSID::FLOWFX) and (((const extFlowFX *)effect)->Mode IS FLM::FOLDS) and
-                ((id IS FLOW_PARAM_ANGLE) or (id IS FLOW_PARAM_FIELD_STRENGTH) or (id IS FLOW_PARAM_STRAND_WIDTH))) {
+            if ((effect->classID() IS CLASSID::FLOWFX) and flowfx_param_needs_neighbours(effect, id)) {
                // The fold phase gradient reads neighbouring map pixels.
                contract.Sampling.Access = filter_access::BOUNDED;
                contract.Sampling.X = contract.Sampling.Y = 1;

@@ -1356,8 +1356,9 @@ includes attributes whose fields differ from their defaults.
 
 *********************************************************************************************************************/
 
-static ERR turbulence_xml(const extTurbulenceFX &Effect, filter_xml_element &Element)
+ERR turbulence_xml(const extFilterEffect &Base, filter_xml_element &Element)
 {
+   const auto &Effect = (const extTurbulenceFX &)Base;
    const bool extended = (Effect.Compliance IS FXC::NONE) or
       ((turbulence_compliance(&Effect) IS VSC::NONE) and (turbulence_extension(&Effect) or has_param_maps(&Effect)));
 
@@ -1459,4 +1460,15 @@ ERR init_turbulencefx(void)
       fl::Path(MOD_PATH));
 
    return clTurbulenceFX ? ERR::Okay : ERR::AddClass;
+}
+
+//********************************************************************************************************************
+
+filter_operation describe_turbulencefx(const extFilterEffect *Effect)
+{
+   return {
+      .Inputs = filter_inputs::GENERATOR,
+      .Format = ((const extTurbulenceFX *)Effect)->OutputMode IS FOM::HEIGHT ?
+                filter_surface_format::SCALAR_F32 : filter_surface_format::RGBA8
+   };
 }

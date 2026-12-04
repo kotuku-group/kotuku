@@ -231,11 +231,11 @@ bool test_planner(kt::Log &Log)
       (scalar_final.Final->Format IS filter_surface_format::SCALAR_F32),
       "Scene composition must reject a final ChannelFX extraction");
 
-   const auto edge = extEdgeFX::create::local(scene.owner(), kt::FieldValue("SourceType", int(VSF::GRAPHIC)));
+   const auto edge = objEdgeFX::create::local(scene.owner(), kt::FieldValue("SourceType", int(VSF::GRAPHIC)));
    CHECK(edge, "Create an independent scalar producer");
    const auto assemble = extChannelFX::create::local(scene.owner(), kt::FieldValue("Operation", int(CHO::ASSEMBLE)));
    CHECK(assemble, "Create a ChannelFX assembler");
-   CHECK(FILTEREFFECT_SET_Input(assemble, edge) IS ERR::Okay, "Assign the preceding effect to the inherited Input");
+   CHECK(FILTEREFFECT_SET_Input(assemble, (extFilterEffect *)edge) IS ERR::Okay, "Assign the preceding effect to the inherited Input");
 
    filter_plan generator;
    CHECK((prepare_filter_plan(scene.Filter, generator) IS ERR::Okay) and (generator.Steps[1].Consumers IS 0) and
@@ -245,7 +245,7 @@ bool test_planner(kt::Log &Log)
 
    CHECK(CHANNELFX_SET_Reference<CHANNEL_SECOND>(assemble, edge) IS ERR::Okay,
       "The named slot must accept a scalar producer");
-   CHECK(EDGEFX_SET_OutputMode(edge, EOM::GRADIENT) IS ERR::Okay, "Change the bound producer to VECTOR_F32");
+   CHECK(edge->setOutputMode(EOM::GRADIENT) IS ERR::Okay, "Change the bound producer to VECTOR_F32");
    CHECK(CHANNELFX_SET_Reference<CHANNEL_SECOND>(assemble, edge) IS ERR::NoSupport,
       "A named scalar slot must reject VECTOR_F32 assignments");
 
@@ -310,7 +310,7 @@ bool test_draw_error(kt::Log &Log)
 
 //********************************************************************************************************************
 
-static void filter_channel_unit_tests(int &Passed, int &Total)
+void filter_channel_unit_tests(int &Passed, int &Total)
 {
    kt::Log log("FilterChannelTests");
    log.branch("Running filter channel unit tests...");

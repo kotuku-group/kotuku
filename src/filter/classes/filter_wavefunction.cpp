@@ -463,8 +463,9 @@ XMLDef: Describes the primitive using the @FilterEffect.XMLDef format.
 
 *********************************************************************************************************************/
 
-static ERR wavefunction_xml(const extWaveFunctionFX &Effect, filter_xml_element &Element)
+ERR wavefunction_xml(const extFilterEffect &Base, filter_xml_element &Element)
 {
+   const auto &Effect = (const extWaveFunctionFX &)Base;
    Element.Name = "xvg:feWaveFunction";
    Element.attribute("n", Effect.N);
    Element.attribute("l", Effect.L);
@@ -520,4 +521,15 @@ ERR init_wavefunctionfx(void)
       fl::Path(MOD_PATH));
 
    return clWaveFunctionFX ? ERR::Okay : ERR::AddClass;
+}
+
+//********************************************************************************************************************
+
+filter_operation describe_wavefunctionfx(const extFilterEffect *Effect)
+{
+   return {
+      .Inputs = filter_inputs::GENERATOR,
+      .Format = ((const extWaveFunctionFX *)Effect)->OutputMode IS FOM::HEIGHT ?
+                filter_surface_format::SCALAR_F32 : filter_surface_format::RGBA8
+   };
 }

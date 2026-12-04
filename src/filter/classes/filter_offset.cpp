@@ -138,8 +138,9 @@ XMLDef: Describes the primitive using the @FilterEffect.XMLDef format.
 
 *********************************************************************************************************************/
 
-static ERR offset_xml(const extOffsetFX &Effect, filter_xml_element &Element)
+ERR offset_xml(const extFilterEffect &Base, filter_xml_element &Element)
 {
+   const auto &Effect = (const extOffsetFX &)Base;
    Element.Name = "feOffset";
    Element.attribute("dx", Effect.XOffset);
    Element.attribute("dy", Effect.YOffset);
@@ -174,4 +175,14 @@ ERR init_offsetfx(void)
       fl::Path(MOD_PATH));
 
    return clOffsetFX ? ERR::Okay : ERR::AddClass;
+}
+
+//********************************************************************************************************************
+
+filter_operation describe_offsetfx(const extFilterEffect *Effect)
+{
+   return {
+      filter_inputs::SINGLE,
+      [](const filter_step &Step) { return ((const extOffsetFX *)Step.Effect)->sampling(); }
+   };
 }

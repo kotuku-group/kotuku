@@ -1499,8 +1499,9 @@ XMLDef: Describes the primitive using the @FilterEffect.XMLDef format.
 
 *********************************************************************************************************************/
 
-static ERR paving_xml(const extPavingFX &Effect, filter_xml_element &Element)
+ERR paving_xml(const extFilterEffect &Base, filter_xml_element &Element)
 {
+   const auto &Effect = (const extPavingFX &)Base;
    auto length = [&](const Unit &Value) {
       return Value.scaled() ? Element.number(Value.Value / 0.01) + '%' : Element.number(Value.Value);
    };
@@ -1637,4 +1638,41 @@ ERR init_pavingfx(void)
       fl::Path(MOD_PATH));
 
    return clPavingFX ? ERR::Okay : ERR::AddClass;
+}
+
+//********************************************************************************************************************
+
+filter_operation describe_pavingfx(const extFilterEffect *Effect)
+{
+   return {
+      .Inputs = filter_inputs::GENERATOR,
+      .Format = ((const extPavingFX *)Effect)->OutputMode IS FOM::HEIGHT ?
+                filter_surface_format::SCALAR_F32 : filter_surface_format::RGBA8
+   };
+}
+
+std::pair<double, double> paving_map_reach(const extFilterEffect *Base, const filter_render_context &Render)
+{
+   const auto &effect = *(const extPavingFX *)Base;
+   const bool bounding_box = Render.PrimitiveUnits IS VUNIT::BOUNDING_BOX;
+   const double scale_x = bounding_box ? Render.ClientBounds.width() : 1.0;
+   const double scale_y = bounding_box ? Render.ClientBounds.height() : 1.0;
+   if ((scale_x <= 0) or (scale_y <= 0)) return {};
+
+   double width = filter_length(effect.ElementWidth, Render.FilterRegion.width() / scale_x, effect.ElementWidth.Value);
+   double height = filter_length(effect.ElementHeight, Render.FilterRegion.height() / scale_y,
+      effect.ElementHeight.Value);
+   if ((not std::isfinite(width)) or (not std::isfinite(height)) or (width <= 0) or (height <= 0)) return {};
+   if ((effect.Layout IS LAY::BASKET_WEAVE) or (effect.Layout IS LAY::HERRINGBONE)) {
+      width = height = std::max(width, height);
+   }
+
+   // A contributing element's centre lies within half its size plus the coverage radius.  Allow for the wider
+   // Ashlar elements and the extra pixel read by bilinear interpolation.
+   agg::trans_affine to_scene;
+   to_scene.rotate(std::fmod(effect.Angle, 360.0) * agg::pi / 180.0);
+   to_scene.scale(scale_x, scale_y);
+   to_scene *= Render.ToScene;
+   return { 1.5 * (std::abs(to_scene.sx) * width + std::abs(to_scene.shx) * height) + 1,
+      1.5 * (std::abs(to_scene.shy) * width + std::abs(to_scene.sy) * height) + 1 };
 }

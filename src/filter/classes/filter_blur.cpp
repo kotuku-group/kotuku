@@ -743,8 +743,9 @@ XMLDef: Describes the primitive using the @FilterEffect.XMLDef format.
 
 *********************************************************************************************************************/
 
-static ERR blur_xml(const extBlurFX &Effect, filter_xml_element &Element)
+ERR blur_xml(const extFilterEffect &Base, filter_xml_element &Element)
 {
+   const auto &Effect = (const extBlurFX &)Base;
    Element.Name = "feGaussianBlur";
    Element.attribute("stdDeviation", Element.number(Effect.SX) + ' ' + Element.number(Effect.SY));
 
@@ -789,4 +790,20 @@ ERR init_blurfx(void)
       fl::Path(MOD_PATH));
 
    return clBlurFX ? ERR::Okay : ERR::AddClass;
+}
+
+//********************************************************************************************************************
+
+filter_operation describe_blurfx(const extFilterEffect *Effect)
+{
+   using enum filter_inputs;
+   auto sampling = [](const filter_step &Step) { return ((const extBlurFX *)Step.Effect)->sampling(); };
+   if (((const extBlurFX *)Effect)->OutputMode IS FOM::HEIGHT) {
+      return { SINGLE, sampling, filter_input_kind::SCALAR_MAP, filter_surface_format::SCALAR_F32 };
+   }
+   return {
+      .Inputs = SINGLE,
+      .Sampling = sampling,
+      .InputFormat = ((const extBlurFX *)Effect)->OutputMode IS FOM::NATIVE
+   };
 }

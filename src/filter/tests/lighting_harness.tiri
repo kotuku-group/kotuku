@@ -1,8 +1,5 @@
 -- $TIRI
--- Measurement harness for LightingFX.  The 'detail' set is Phase 0 of the surface detail plan
--- (3_lighting_filter_detail.md) and the 'materials' set is Phase 0 of
--- docs/plans/graphics/2_lighting_materials_and_svg.md.  The 'material' set holds the reference surfaces of the material
--- terms (Phase 5 of that plan); its metrics are described at the start of its section.
+-- Measurement harness for LightingFX.
 --
 -- Every bump map is rendered once per scene Compliance mode.  SVG1 and SVG2 select the SVG lighting algorithm and
 -- NONE selects the enhanced algorithm, so the two columns are identical until an enhancement exists.  Results are

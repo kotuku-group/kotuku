@@ -735,8 +735,9 @@ XMLDef: Describes the primitive using the @FilterEffect.XMLDef format.
 
 *********************************************************************************************************************/
 
-static ERR morphology_xml(const extMorphologyFX &Effect, filter_xml_element &Element)
+ERR morphology_xml(const extFilterEffect &Base, filter_xml_element &Element)
 {
+   const auto &Effect = (const extMorphologyFX &)Base;
    Element.Name = "feMorphology";
    Element.attribute("operator", Effect.Operator IS MOP::ERODE ? "erode" : "dilate");
    Element.attribute("radius", Element.number(Effect.RadiusX) + ' ' + Element.number(Effect.RadiusY));
@@ -778,4 +779,15 @@ ERR init_morphfx(void)
       fl::Path(MOD_PATH));
 
    return clMorphologyFX ? ERR::Okay : ERR::AddClass;
+}
+
+//********************************************************************************************************************
+
+filter_operation describe_morphfx(const extFilterEffect *Effect)
+{
+   return {
+      .Inputs = filter_inputs::SINGLE,
+      .Sampling = [](const filter_step &Step) { return ((const extMorphologyFX *)Step.Effect)->sampling(); },
+      .InputFormat = true
+   };
 }

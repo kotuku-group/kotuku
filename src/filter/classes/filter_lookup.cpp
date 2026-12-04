@@ -183,23 +183,6 @@ static ERR LOOKUPFX_SET_Double(extLookupFX *Self, double Value)
 // Sample positions within this distance of a pixel centre, in device pixels, are snapped to it.  Rounding in the
 // coordinate transforms would otherwise turn an exact lookup into a bilinear blend with a negligible weight.
 
-constexpr double LOOKUP_SNAP = 1e-6;
-
-static double lookup_snap(double Value)
-{
-   const double nearest = std::nearbyint(Value);
-   return (std::abs(Value - nearest) < LOOKUP_SNAP) ? nearest : Value;
-}
-
-//********************************************************************************************************************
-// A row of a 2D affine transform: Result = (XX * X) + (XY * Y) + Constant.
-
-struct lookup_affine {
-   double XX, XY, Constant;
-   double apply(double X, double Y) const { return (XX * X) + (XY * Y) + Constant; }
-   bool finite() const { return std::isfinite(XX) and std::isfinite(XY) and std::isfinite(Constant); }
-};
-
 //********************************************************************************************************************
 // The per-draw coordinate pipeline.  A map value V on one axis becomes the normalised source coordinate
 // N = (V * Scale) + Offset, where Scale and Offset fold in the user's scale and offset and the CoordinateMode
@@ -773,8 +756,9 @@ written as `xMap`, `yMap` and `coordinates` references by @VectorFilter.EffectXM
 
 *********************************************************************************************************************/
 
-static ERR lookup_xml(const extLookupFX &Effect, filter_xml_element &Element)
+ERR lookup_xml(const extFilterEffect &Base, filter_xml_element &Element)
 {
+   const auto &Effect = (const extLookupFX &)Base;
    static constexpr CSTRING channels[] = { "R", "G", "B", "A", "luminance" };
 
    Element.Name = "xvg:feLookup";
@@ -835,4 +819,34 @@ ERR init_lookupfx(void)
       fl::Path(MOD_PATH));
 
    return clLookupFX ? ERR::Okay : ERR::AddClass;
+}
+
+//********************************************************************************************************************
+
+filter_operation describe_lookupfx(const extFilterEffect *Effect)
+{
+   return {
+      .Inputs = filter_inputs::SINGLE,
+      .Sampling = [](const filter_step &Step) { return ((const extLookupFX *)Step.Effect)->sampling(); },
+      .InputFormat = true,
+      .InputRegion = false
+   };
+}
+
+#ifdef UNIT_TESTS
+#include "../tests/unit_filter_lookup.cpp"
+#endif
+
+ERR bind_lookup_xml(const extFilterEffect &Base, filter_xml_element &Element, const filter_positions &Positions,
+   size_t Consumer, std::span<filter_xml_element> Graph)
+{
+   const auto lookup = (const extLookupFX *)&Base;
+   for (const auto &[attribute, map] : { std::pair { "xMap", &lookup->XMapInput },
+       std::pair { "yMap", &lookup->YMapInput }, std::pair { "coordinates", &lookup->CoordinatesInput } }) {
+      if (map->Source IS VSF::NONE) continue;
+      if (map->Source != VSF::REFERENCE) return ERR::NoSupport;
+      if (auto error = bind_filter_xml_input(Element, attribute, map->Source, map->Reference, Positions,
+          Consumer, Graph); error != ERR::Okay) return error;
+   }
+   return ERR::Okay;
 }

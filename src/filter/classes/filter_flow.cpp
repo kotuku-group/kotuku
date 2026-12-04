@@ -3003,8 +3003,9 @@ colour ramp.  Fields at their default values are omitted.
 
 #include "filter_flow_def.c"
 
-static ERR flow_xml(const extFlowFX &Effect, filter_xml_element &Element)
+ERR flow_xml(const extFilterEffect &Base, filter_xml_element &Element)
 {
+   const auto &Effect = (const extFlowFX &)Base;
    auto unit = [&](std::string_view Name, const Unit &Value, double Default) {
       if ((Value.Value != Default) or (not Value.scaled())) write_filter_xml_unit(Element, Name, Value);
    };
@@ -3134,3 +3135,66 @@ ERR init_flowfx(void)
 
    return clFlowFX ? ERR::Okay : ERR::AddClass;
 }
+
+//********************************************************************************************************************
+
+filter_operation describe_flowfx(const extFilterEffect *Effect)
+{
+   const auto flow = (const extFlowFX *)Effect;
+   auto format = filter_surface_format::SCALAR_F32;
+   if ((flow->Content IS FLK::DIRECTION) or (flow->OutputMode IS FOM::VECTOR)) {
+      format = filter_surface_format::VECTOR_F32;
+   }
+   else if (flow->OutputMode IS FOM::IMAGE) format = filter_surface_format::RGBA8;
+   return {
+      .Inputs = filter_inputs::GENERATOR,
+      .Sampling = [](const filter_step &Step) { return ((const extFlowFX *)Step.Effect)->sampling(); },
+      .Format = format,
+      .NumericClipValue = 0.0f
+   };
+}
+
+bool flowfx_param_needs_neighbours(const extFilterEffect *Effect, uint16_t ParamID)
+{
+   return (((const extFlowFX *)Effect)->Mode IS FLM::FOLDS) and
+      ((ParamID IS FLOW_PARAM_ANGLE) or (ParamID IS FLOW_PARAM_FIELD_STRENGTH) or (ParamID IS FLOW_PARAM_STRAND_WIDTH));
+}
+
+// A contributing strand can read maps at its seed and the field at any point on its trace.  LIC reads maps at the
+// output pixel and the external field along the kernel.  Include the pixel footprint and bilinear fringe.
+
+std::pair<double, double> flow_map_reach(const extFilterEffect *Base, const filter_render_context &Render,
+   bool StandardField)
+{
+   const auto &effect = *(const extFlowFX *)Base;
+   const bool bounding_box = Render.PrimitiveUnits IS VUNIT::BOUNDING_BOX;
+   const double scale_x = bounding_box ? Render.ClientBounds.width() : 1.0;
+   const double scale_y = bounding_box ? Render.ClientBounds.height() : 1.0;
+   if ((scale_x <= 0.0) or (scale_y <= 0.0)) return {};
+
+   const double diagonal = filter_render_context::normalised_diagonal(Render.FilterRegion.width() / scale_x,
+      Render.FilterRegion.height() / scale_y);
+   const double step_length = filter_length(effect.StepLength, diagonal, effect.StepLength.Value);
+   double reach = flow_trace_reach(effect, step_length);
+   double fringe = 2.0;
+   agg::trans_affine to_scene;
+   to_scene.scale(scale_x, scale_y);
+   to_scene *= Render.ToScene;
+
+   if (effect.Mode IS FLM::STREAMLINES) {
+      double min_width, max_width;
+      param_range_bounds(&effect, FLOW_PARAM_STRAND_WIDTH,
+         filter_length(effect.StrandWidth, diagonal, effect.StrandWidth.Value), min_width, max_width, diagonal);
+      const double radius = 0.5 * (1.0 + effect.WidthJitter) * max_width * flow_device_scale(to_scene);
+      fringe += std::max(0.5, radius);
+      if (StandardField) reach *= 2.0;
+   }
+   else if (not StandardField) return {};
+
+   return { reach * std::hypot(to_scene.sx, to_scene.shx) + fringe,
+      reach * std::hypot(to_scene.shy, to_scene.sy) + fringe };
+}
+
+#ifdef UNIT_TESTS
+#include "../tests/unit_filter_flow.cpp"
+#endif

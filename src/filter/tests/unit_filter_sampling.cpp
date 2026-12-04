@@ -348,7 +348,7 @@ bool test_resolver_thin(kt::Log &Log)
 
 //********************************************************************************************************************
 
-static void filter_sampling_unit_tests(int &Passed, int &Total)
+void filter_sampling_unit_tests(int &Passed, int &Total)
 {
    kt::Log log("FilterSamplingTests");
    log.branch("Running filter sampling unit tests...");

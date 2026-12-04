@@ -908,8 +908,9 @@ XMLDef: Describes the primitive using the @FilterEffect.XMLDef format.
 
 *********************************************************************************************************************/
 
-static ERR convolve_xml(const extConvolveFX &Effect, filter_xml_element &Element)
+ERR convolve_xml(const extFilterEffect &Base, filter_xml_element &Element)
 {
+   const auto &Effect = (const extConvolveFX &)Base;
    if (not Effect.MatrixSize) return ERR::FieldNotSet;
    Element.Name = "feConvolveMatrix";
    if ((Effect.MatrixColumns != 3) or (Effect.MatrixRows != 3)) {
@@ -975,4 +976,15 @@ ERR init_convolvefx(void)
       fl::Path(MOD_PATH));
 
    return clConvolveFX ? ERR::Okay : ERR::AddClass;
+}
+
+//********************************************************************************************************************
+
+filter_operation describe_convolvefx(const extFilterEffect *Effect)
+{
+   return {
+      .Inputs = filter_inputs::SINGLE,
+      .Sampling = [](const filter_step &Step) { return ((const extConvolveFX *)Step.Effect)->sampling(); },
+      .InputFormat = true
+   };
 }

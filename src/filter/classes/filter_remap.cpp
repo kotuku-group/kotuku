@@ -556,8 +556,9 @@ XMLDef: Describes the primitive using the @FilterEffect.XMLDef format.
 
 *********************************************************************************************************************/
 
-static ERR remap_xml(const extRemapFX &Effect, filter_xml_element &Element)
+ERR remap_xml(const extFilterEffect &Base, filter_xml_element &Element)
 {
+   const auto &Effect = (const extRemapFX &)Base;
    Element.Name = "feComponentTransfer";
    Element.Complete = true;
    const std::pair<std::string_view, const Component *> channels[] = {

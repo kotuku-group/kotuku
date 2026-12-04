@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <ranges>
 #include <bs_thread_pool.h>
 #include "filter_sampling.h"
 #include "../link/filter_resource.h"
@@ -134,6 +135,7 @@ struct filter_operation {
    bool PrimaryOptional = false;   // Allow SourceType == VSF::NONE on Input
    bool SecondaryOptional = false; // Allow MixType == VSF::NONE on Mix
    float NumericClipValue = INVALID_FILTER_SAMPLE; // Fill value for unrendered or clipped numerical pixels
+   bool NormalMap = false; // True if an RGBA8 result stores signed normal components as data
 };
 
 //********************************************************************************************************************
@@ -579,38 +581,499 @@ struct tile_geometry {
 };
 
 //********************************************************************************************************************
+// Helpers for serialising effects to SVG filter XML.
+
+struct filter_xml_element {
+   std::string_view Name;
+   std::string Result;
+   std::vector<std::pair<std::string, std::string>> Attributes;
+   std::vector<filter_xml_element> Children;
+   bool Complete = false; // XMLDef historically includes brackets for lighting and transfer functions.
+   bool Valid = true;
+
+   void attribute(std::string_view Attribute, std::string_view Value) {
+      Attributes.emplace_back(Attribute, Value);
+   }
+
+   template<class T> requires std::is_arithmetic_v<T>
+   void attribute(std::string_view Attribute, T Value) {
+      attribute(Attribute, number(Value));
+   }
+
+   template<class T> std::string number(T Value) {
+      if constexpr (std::is_floating_point_v<T>) {
+         if (not std::isfinite(Value)) {
+            Valid = false;
+            return {};
+         }
+      }
+      char buffer[64];
+      auto [end, error] = std::to_chars(buffer, buffer + sizeof(buffer), Value);
+      if (error != std::errc()) Valid = false;
+      return std::string(buffer, end);
+   }
+
+   template<class T> void list(std::string_view Attribute, std::span<const T> Values) {
+      std::string value;
+      for (auto item : Values) {
+         if (not value.empty()) value += ' ';
+         value += number(item);
+      }
+      attribute(Attribute, value);
+   }
+
+   filter_xml_element & child(std::string_view TagName) {
+      auto &child = Children.emplace_back();
+      child.Name = TagName;
+      return child;
+   }
+
+   ERR write(std::string &Output, bool Fragment = false) const {
+      if (not Valid) return ERR::InvalidValue;
+      if (not Fragment) Output += '<';
+      Output += Name;
+      for (const auto &[name, value] : Attributes) {
+         Output += ' ';
+         Output += name;
+         Output += "=\"";
+         for (char c : value) {
+            switch (c) {
+               case '&': Output += "&amp;"; break;
+               case '<': Output += "&lt;"; break;
+               case '"': Output += "&quot;"; break;
+               case '\t': Output += "&#9;"; break;
+               case '\n': Output += "&#10;"; break;
+               case '\r': Output += "&#13;"; break;
+               default:
+                  if (uint8_t(c) < 0x20) return ERR::InvalidValue;
+                  Output += c;
+            }
+         }
+         Output += '"';
+      }
+      if (Fragment) return ERR::Okay;
+      if (Children.empty()) Output += "/>";
+      else {
+         Output += '>';
+         for (const auto &child : Children) {
+            if (auto error = child.write(Output); error != ERR::Okay) return error;
+         }
+         Output += "</";
+         Output += Name;
+         Output += '>';
+      }
+      return ERR::Okay;
+   }
+};
+
+using view_box = std::array<double, 4>;
+enum { VB_X, VB_Y, VB_WIDTH, VB_HEIGHT };
+
+constexpr double LOOKUP_SNAP = 1e-6;
+
+inline double lookup_snap(double Value)
+{
+   const double nearest = std::nearbyint(Value);
+   return (std::abs(Value - nearest) < LOOKUP_SNAP) ? nearest : Value;
+}
+
+struct lookup_affine {
+   double XX, XY, Constant;
+   double apply(double X, double Y) const { return (XX * X) + (XY * Y) + Constant; }
+   bool finite() const { return std::isfinite(XX) and std::isfinite(XY) and std::isfinite(Constant); }
+};
+
+//********************************************************************************************************************
 // Forward declarations.
 
-static bool transform_filter_region(TClipRectangle<double> &, const agg::trans_affine &);
-static double filter_length(const Unit &, double, double);
-static bool resolve_tile_geometry(const filter_render_context &, const filter_step &, tile_geometry &);
-static ERR get_source_view(extFilterEffect *, filter_surface_view &, filter_input_role, size_t = 0);
-static ERR get_source_bitmap(extFilterEffect *, const objBitmap **, filter_input_role, size_t = 0);
-static ERR get_source_graphic(extVectorFilter *, filter_surface_view &);
-static ERR get_numeric_target(extFilterEffect *, filter_surface_view &, float *&);
-static ERR get_named_filter_bitmap(extFilterEffect *, std::string_view, filter_surface_view &);
-static const filter_input * planned_named_input(const extFilterEffect *, std::string_view);
-static ERR read_filter_input(extFilterEffect *, const filter_input &, filter_surface_view &);
-static ERR working_input(extFilterEffect *, const filter_surface_view &, CS, filter_alpha, filter_surface_view &);
-static ERR premultiplied_input(extFilterEffect *, const filter_surface_view &, CS, filter_surface_view &);
-static ERR draw_filter_capture(const extVectorFilter *, extVectorScene *, extVector *, objBitmap *, int, int,
+extern const filter_interface glFilterInterface;
+
+// filter_render_utils.cpp
+bool same_colour(const FRGB &, const FRGB &);
+bool finite_transform(const agg::trans_affine &);
+bool invert_filter_transform(agg::trans_affine &);
+bool finite_region(const TClipRectangle<double> &);
+bool filter_raster_bounds(const TClipRectangle<double> &);
+void map_filter_pixel_centre(const agg::trans_affine &, int, int, double &, double &);
+filter_rgba_sampler filter_sampler(const objBitmap *);
+filter_surface_view filter_view(const filter_render_context &, const objBitmap *);
+const filter_step * active_filter_step(const extFilterEffect *);
+ERR copy_filter_bitmap(const objBitmap *, objBitmap *, BAF, int, int, int, int, int, int);
+void apply_filter_coverage(agg::rgba8 *, const agg::int8u *, int);
+void filter_source_pixels(agg::pixfmt_psl &, objBitmap &, const TClipRectangle<int> * = nullptr);
+void render_bilinear_upscale(objBitmap &, objBitmap &, const agg::trans_affine &, const TClipRectangle<int> * = nullptr);
+ERR filter_image_transform(extFilterEffect *, int, int, ARF, agg::trans_affine &, agg::trans_affine &);
+ERR render_to_filter(extFilterEffect *, objBitmap *, ARF, VSM, const TClipRectangle<int> * = nullptr);
+VCS effect_colour_space(const extFilterEffect *);
+TClipRectangle<int> filter_input_region(const extFilterEffect *, const filter_surface_view &, const filter_step *, FEM);
+bool filter_resolves_taps(const agg::trans_affine &, FEM);
+filter_tap_resolver filter_region_resolver(const agg::trans_affine &, const TClipRectangle<double> &, int, int, FEM);
+
+// filter_xml.cpp
+void write_filter_xml_colour(filter_xml_element &, std::string_view, const FRGB &);
+bool has_view_box(const view_box &);
+std::span<double> view_box_field(view_box &);
+ERR read_view_box(std::span<const double>, view_box &);
+void write_filter_xml_view_box(filter_xml_element &, const view_box &);
+void write_filter_xml_unit(filter_xml_element &, std::string_view, const Unit &);
+void write_filter_xml_subregion(filter_xml_element &, const objFilterEffect &);
+void write_filter_xml_aspect(filter_xml_element &, ARF);
+void write_filter_xml_channel(filter_xml_element &, std::string_view, MCH);
+void write_filter_xml_resampling(filter_xml_element &, VSM);
+
+// filter_geometry.cpp
+TClipRectangle<double> box_filter_region(const extVectorFilter *, const TClipRectangle<double> &);
+double filter_length(const Unit &, double, double);
+ERR prepare_filter_geometry(extVectorFilter *);
+
+// filter_surfaces.cpp
+void trim_filter_surfaces(extVectorFilter *, size_t);
+ERR acquire_filter_surface(extVectorFilter *, size_t, filter_surface *&, bool = false);
+void release_filter_surface(extVectorFilter *, filter_surface *&);
+void release_filter_surfaces(extVectorFilter *, filter_surface *&, const filter_surface * = nullptr);
+ERR bind_filter_bitmap(extVectorFilter *, filter_surface &, objBitmap *&, CSTRING = "dummy_fx_bitmap");
+ERR acquire_filter_bitmap(extVectorFilter *, filter_surface *&, objBitmap *&, CSTRING = "dummy_fx_bitmap");
+ERR get_filter_bitmap(extVectorFilter *, filter_surface *&, objBitmap *&);
+ERR filter_surface_size(int, int, size_t, size_t &, int &);
+ERR acquire_numeric_target(extVectorFilter *, filter_step &);
+ERR get_numeric_target(extFilterEffect *, filter_surface_view &, float *&);
+void consume_filter_source(extVectorFilter *, filter_standard_source &);
+
+// filter_inputs.cpp
+ERR read_filter_input(extFilterEffect *, const filter_input &, filter_surface_view &);
+ERR get_source_view(extFilterEffect *, filter_surface_view &, filter_input_role, size_t = 0);
+ERR get_source_bitmap(extFilterEffect *, const objBitmap **, filter_input_role, size_t = 0);
+const filter_input * planned_named_input(const extFilterEffect *, std::string_view);
+ERR get_filter_map(extFilterEffect *, std::string_view, filter_map_view &);
+void param_range_bounds(const extFilterEffect *, uint16_t, double, double &, double &, double = 1.0);
+ERR prepare_param_sampler(extFilterEffect *, uint16_t, double, filter_param_sampler &, double = 1.0);
+ERR get_named_filter_bitmap(extFilterEffect *, std::string_view, filter_surface_view &);
+ERR working_input(extFilterEffect *, const filter_surface_view &, CS, filter_alpha, filter_surface_view &);
+ERR premultiplied_input(extFilterEffect *, const filter_surface_view &, CS, filter_surface_view &);
+ERR draw_filter_capture(const extVectorFilter *, extVectorScene *, extVector *, objBitmap *, int, int,
    height_target * = nullptr);
-static ERR get_filter_bitmap(extVectorFilter *, filter_surface *&, objBitmap *&);
-template<class T> static ERR get_filter_scratch(extFilterEffect *, size_t, T *&);
-static ERR acquire_filter_surface(extVectorFilter *, size_t, filter_surface *&, bool = false);
-static void release_filter_surface(extVectorFilter *, filter_surface *&);
-static void release_filter_surfaces(extVectorFilter *, filter_surface *&, const filter_surface * = nullptr);
-static void unlink_filter_effect(extFilterEffect *);
-static void clear_filter_references(extFilterEffect *, objFilterEffect * = nullptr);
-static void update_filter_links(extVectorFilter *);
-static ERR check_filter_reference(extFilterEffect *, objFilterEffect *, filter_input_role, size_t = 0,
+ERR get_source_graphic(extVectorFilter *, filter_surface_view &);
+
+// filter_links.cpp
+ERR filter_input_error(const extFilterEffect *, filter_input_role, size_t, ERR, CSTRING, OBJECTID = 0);
+ERR check_filter_reference(extFilterEffect *, objFilterEffect *, filter_input_role, size_t = 0,
    const filter_positions * = nullptr);
-static ERR validate_filter_input_format(const extFilterEffect *, const filter_input_contract &, objFilterEffect *);
-static ERR set_named_filter_input(extFilterEffect *, std::string_view, VSF, objFilterEffect * = nullptr);
-static ERR get_filter_map(extFilterEffect *, std::string_view, filter_map_view &);
-static ERR set_filter_param(extFilterEffect *, std::string_view, std::string_view);
-static ERR get_filter_param(extFilterEffect *, std::string_view, std::string &);
-static ERR prepare_param_sampler(extFilterEffect *, uint16_t, double, filter_param_sampler &, double = 1.0);
-static void param_range_bounds(const extFilterEffect *, uint16_t, double, double &, double &, double = 1.0);
-static bool has_param_maps(const extFilterEffect *);
-static const filter_param_binding * active_filter_param(const extFilterEffect *, uint16_t);
+ERR set_named_filter_input(extFilterEffect *, std::string_view, VSF, objFilterEffect * = nullptr);
+void clear_filter_references(extFilterEffect *, objFilterEffect * = nullptr);
+void update_filter_links(extVectorFilter *);
+void unlink_filter_effect(extFilterEffect *);
+
+// filter_operations.cpp
+filter_operation describe_filter_operation(const extFilterEffect *);
+filter_input_kind filter_input_kind_of(filter_surface_format);
+bool supports_filter_input(filter_surface_format, const filter_input_contract &);
+ERR validate_filter_input_format(const extFilterEffect *, const filter_input_contract &, objFilterEffect *);
+
+// filter_params.cpp
+std::span<const filter_param_binding> active_filter_params(const extFilterEffect *);
+bool has_param_maps(const extFilterEffect *);
+const filter_param_binding * active_filter_param(const extFilterEffect *, uint16_t);
+filter_input_contract filter_param_contract(const filter_param_binding &);
+ERR set_filter_param(extFilterEffect *, std::string_view, std::string_view);
+ERR get_filter_param(extFilterEffect *, std::string_view, std::string &);
+ERR resolve_filter_param_key(extVectorFilter *, std::string_view &, extFilterEffect *&);
+void write_filter_param_xml_attributes(const filter_param_binding &, filter_xml_element &);
+
+// classes/filter_effect.cpp
+ERR FILTEREFFECT_SET_Input(extFilterEffect *, extFilterEffect *);
+ERR FILTEREFFECT_SET_SourceType(extFilterEffect *, VSF);
+
+// classes/filter_class.cpp
+ERR FILTEREFFECT_GET_XMLDef(extFilterEffect *, std::string &);
+ERR bind_filter_xml_input(filter_xml_element &, CSTRING, VSF, objFilterEffect *, const filter_positions &, size_t,
+   std::span<filter_xml_element>, std::string_view = {});
+
+// filter_plan.cpp
+ERR prepare_filter_plan(extVectorFilter *, filter_plan &);
+
+// filter_regions.cpp
+bool transform_filter_region(TClipRectangle<double> &, const agg::trans_affine &);
+ERR set_clip_region(extVectorFilter *);
+ERR compute_subregion(const filter_render_context &, filter_step &);
+void clip_to_subregion(const filter_render_context &, const filter_step &);
+
+// Per-class hooks used by the core pipeline.
+filter_operation describe_blurfx(const extFilterEffect *);
+filter_operation describe_cellularfx(const extFilterEffect *);
+filter_operation describe_channelfx(const extFilterEffect *);
+filter_operation describe_compositefx(const extFilterEffect *);
+filter_operation describe_convolvefx(const extFilterEffect *);
+filter_operation describe_displacementfx(const extFilterEffect *);
+filter_operation describe_edgefx(const extFilterEffect *);
+filter_operation describe_flowfx(const extFilterEffect *);
+filter_operation describe_imagefx(const extFilterEffect *);
+filter_operation describe_lightingfx(const extFilterEffect *);
+filter_operation describe_lookupfx(const extFilterEffect *);
+filter_operation describe_mathfx(const extFilterEffect *);
+filter_operation describe_morphfx(const extFilterEffect *);
+filter_operation describe_offsetfx(const extFilterEffect *);
+filter_operation describe_pavingfx(const extFilterEffect *);
+filter_operation describe_percentilefx(const extFilterEffect *);
+filter_operation describe_refractionfx(const extFilterEffect *);
+filter_operation describe_scatterfx(const extFilterEffect *);
+filter_operation describe_sourcefx(const extFilterEffect *);
+filter_operation describe_symmetryfx(const extFilterEffect *);
+filter_operation describe_turbulencefx(const extFilterEffect *);
+filter_operation describe_wavefunctionfx(const extFilterEffect *);
+filter_operation describe_weavefx(const extFilterEffect *);
+
+void clear_mergefx_references(extFilterEffect *, objFilterEffect *);
+size_t mergefx_layer_count(const extFilterEffect *);
+void mergefx_layer_input(const extFilterEffect *, size_t, VSF &, objFilterEffect *&);
+
+void clear_scatterfx_references(extFilterEffect *, objFilterEffect *);
+size_t scatterfx_particle_count(const extFilterEffect *);
+void scatterfx_particle_input(const extFilterEffect *, size_t, VSF &, objFilterEffect *&, filter_input_contract &);
+void scatterfx_particle_source_rect(const extFilterEffect *, size_t, const filter_render_context &, double, double,
+   double, double, TClipRectangle<double> &);
+std::pair<double, double> scatter_map_reach(const extFilterEffect *, const filter_render_context &);
+
+bool flowfx_param_needs_neighbours(const extFilterEffect *, uint16_t);
+std::pair<double, double> flow_map_reach(const extFilterEffect *, const filter_render_context &, bool);
+
+std::pair<double, double> paving_map_reach(const extFilterEffect *, const filter_render_context &);
+bool percentilefx_clamps_edge(const extFilterEffect *);
+bool resolve_tile_geometry(const filter_render_context &, const filter_step &, tile_geometry &);
+
+// Per-class XML serialisation hooks.
+ERR blur_xml(const extFilterEffect &, filter_xml_element &);
+ERR cellular_xml(const extFilterEffect &, filter_xml_element &);
+ERR channel_xml(const extFilterEffect &, filter_xml_element &);
+ERR colour_xml(const extFilterEffect &, filter_xml_element &);
+ERR composite_xml(const extFilterEffect &, filter_xml_element &);
+ERR convolve_xml(const extFilterEffect &, filter_xml_element &);
+ERR displacement_xml(const extFilterEffect &, filter_xml_element &);
+ERR edge_xml(const extFilterEffect &, filter_xml_element &);
+ERR flood_xml(const extFilterEffect &, filter_xml_element &);
+ERR flow_xml(const extFilterEffect &, filter_xml_element &);
+ERR gradientmap_xml(const extFilterEffect &, filter_xml_element &);
+ERR image_xml(const extFilterEffect &, filter_xml_element &);
+ERR lighting_xml(const extFilterEffect &, filter_xml_element &);
+ERR lookup_xml(const extFilterEffect &, filter_xml_element &);
+ERR math_xml(const extFilterEffect &, filter_xml_element &);
+ERR morphology_xml(const extFilterEffect &, filter_xml_element &);
+ERR offset_xml(const extFilterEffect &, filter_xml_element &);
+ERR paving_xml(const extFilterEffect &, filter_xml_element &);
+ERR percentile_xml(const extFilterEffect &, filter_xml_element &);
+ERR refraction_xml(const extFilterEffect &, filter_xml_element &);
+ERR remap_xml(const extFilterEffect &, filter_xml_element &);
+ERR scatter_xml(const extFilterEffect &, filter_xml_element &);
+ERR source_xml(const extFilterEffect &, filter_xml_element &);
+ERR symmetry_xml(const extFilterEffect &, filter_xml_element &);
+ERR tile_xml(const extFilterEffect &, filter_xml_element &);
+ERR turbulence_xml(const extFilterEffect &, filter_xml_element &);
+ERR wavefunction_xml(const extFilterEffect &, filter_xml_element &);
+ERR weave_xml(const extFilterEffect &, filter_xml_element &);
+ERR bind_merge_xml(const extFilterEffect &, filter_xml_element &, const filter_positions &, size_t,
+   std::span<filter_xml_element> = {});
+ERR bind_scatter_xml(const extFilterEffect &, filter_xml_element &, const filter_positions &, size_t,
+   std::span<filter_xml_element> = {});
+ERR bind_math_xml(extFilterEffect *, filter_xml_element &, const filter_positions &, size_t,
+   std::span<filter_xml_element>);
+ERR bind_channel_xml(const extFilterEffect &, filter_xml_element &, const filter_positions &, size_t,
+   std::span<filter_xml_element>);
+ERR bind_lookup_xml(const extFilterEffect &, filter_xml_element &, const filter_positions &, size_t,
+   std::span<filter_xml_element>);
+ERR bind_lighting_xml(const extFilterEffect &, filter_xml_element &, const filter_positions &, size_t,
+   std::span<filter_xml_element>);
+
+#ifdef UNIT_TESTS
+inline constexpr CSTRING glFilterMaskTestClass = "FilterMaskTestFX";
+inline constexpr CSTRING glFilterSurfaceTestClass = "FilterSurfaceTestFX";
+
+void filter_sampling_unit_tests(int &, int &);
+void filter_derivative_unit_tests(int &, int &);
+void filter_lookup_unit_tests(int &, int &);
+void filter_refraction_unit_tests(int &, int &);
+void filter_edge_unit_tests(int &, int &);
+void filter_tile_unit_tests(int &, int &);
+void filter_scatter_unit_tests(int &, int &);
+void filter_flow_unit_tests(int &, int &);
+void filter_weave_unit_tests(int &, int &);
+void filter_percentile_unit_tests(int &, int &);
+void filter_channel_unit_tests(int &, int &);
+void filter_symmetry_unit_tests(int &, int &);
+#endif
+
+//********************************************************************************************************************
+// Inline / template helpers shared across translation units.
+
+template <bool Linear>
+inline uint16_t composite_decode(uint8_t Value)
+{
+   if constexpr (Linear) return glLinearRGB.convert16(Value);
+   else return uint16_t(Value * 257u);
+}
+
+template <bool Linear>
+inline uint8_t composite_encode(uint16_t Value)
+{
+   if constexpr (Linear) return glLinearRGB.invert16(Value);
+   else return uint8_t((Value + 128u) / 257u);
+}
+
+inline auto planned_filter_params(const extFilterEffect *Effect)
+{
+   return active_filter_params(Effect) | std::views::filter([Effect](const filter_param_binding &Binding) {
+      const auto active = Effect->FilterExtension->ParamActive;
+      return (not active) or active(Effect, Binding.Desc->ParamID);
+   });
+}
+
+template <class FUNCTION>
+inline void composite_rows(int Width, int Height, const FUNCTION &Function)
+{
+   constexpr size_t MIN_PIXELS_PER_WORKER = 32 * 1024;
+   constexpr int MIN_ROWS_PER_WORKER = 4;
+   if ((Width <= 0) or (Height <= 0)) return;
+
+   const size_t blocks = std::min(size_t(Height / MIN_ROWS_PER_WORKER),
+      (size_t(Width) * Height) / MIN_PIXELS_PER_WORKER);
+   const size_t workers = (blocks < 2) ? blocks : std::min(blocks, size_t(std::thread::hardware_concurrency()));
+
+   if (workers < 2) Function(0, Height);
+   else {
+      BS::thread_pool pool(workers);
+      pool.detach_blocks(0, Height, Function);
+      pool.wait();
+   }
+}
+
+template<class T>
+inline TClipRectangle<T> filter_producer_region(const agg::trans_affine &Transform,
+   const TClipRectangle<double> &Subregion, const TClipRectangle<T> &Clip)
+{
+   const TClipRectangle<T> empty = { Clip.left, Clip.top, Clip.left, Clip.top };
+   if ((not Subregion.valid()) or (not Clip.valid())) return empty;
+
+   auto path = Subregion.as_path(Transform);
+   const auto bounds = get_bounds(path);
+   if ((not bounds.valid()) or (not finite_region(bounds))) return empty;
+
+   // Primitive clipping includes the left and top edges in user space.  Reflection can put those edges on the
+   // far side of the bitmap, so account for which bounds include a pixel centre that falls exactly on the edge.
+   auto limit = [](double Coordinate, bool RoundPastCentre, T Low, T High) {
+      const auto centre = Coordinate - 0.5;
+      const auto index = RoundPastCentre ? std::floor(centre) + 1 : std::ceil(centre);
+      return T(std::clamp(index, double(Low), double(High)));
+   };
+   const TClipRectangle<T> region = {
+      limit(bounds.left, (Transform.sx < 0) or (Transform.shx < 0), Clip.left, Clip.right),
+      limit(bounds.top, (Transform.shy < 0) or (Transform.sy < 0), Clip.top, Clip.bottom),
+      limit(bounds.right, (Transform.sx <= 0) and (Transform.shx <= 0), Clip.left, Clip.right),
+      limit(bounds.bottom, (Transform.shy <= 0) and (Transform.sy <= 0), Clip.top, Clip.bottom)
+   };
+   return region.valid() ? region : empty;
+}
+
+template<class Sample>
+inline ERR render_scalar_to_filter(extFilterEffect *Effect, int Width, int Height, ARF AspectRatio,
+   VSM Method, double Maximum, Sample Tap)
+{
+   agg::trans_affine forward, inverse;
+   if (auto error = filter_image_transform(Effect, Width, Height, AspectRatio, forward, inverse);
+       error != ERR::Okay) {
+      return (error IS ERR::NothingDone) ? ERR::Okay : error;
+   }
+
+   filter_surface_view layout;
+   float *data;
+   if (auto error = get_numeric_target(Effect, layout, data); error != ERR::Okay) return error;
+
+   TClipRectangle<double> bounds { 0, 0, double(Width), double(Height) };
+   if (not transform_filter_region(bounds, forward)) return ERR::OutOfRange;
+
+   const auto &clip = layout.Valid;
+   const int left   = int(std::clamp(std::floor(bounds.left), double(clip.left), double(clip.right)));
+   const int right  = int(std::clamp(std::ceil(bounds.right), double(clip.left), double(clip.right)));
+   const int top    = int(std::clamp(std::floor(bounds.top), double(clip.top), double(clip.bottom)));
+   const int bottom = int(std::clamp(std::ceil(bounds.bottom), double(clip.top), double(clip.bottom)));
+
+   const bool nearest  = Method IS VSM::NEIGHBOUR;
+   const bool bilinear = (Method IS VSM::BILINEAR) or (Method IS VSM::AUTO);
+   auto kernel = (nearest or bilinear) ? (agg::image_filter_lut *)nullptr : (agg::image_filter_lut *)vec::GetFilter(Method, inverse.sx, inverse.sy, 0);
+
+   auto tap = [&](int X, int Y) {
+      return Tap(std::clamp(X, 0, Width - 1), std::clamp(Y, 0, Height - 1));
+   };
+
+   for (int y = top; y < bottom; y++) {
+      auto row = data + std::ptrdiff_t(y) * (layout.Stride / sizeof(float));
+      for (int x = left; x < right; x++) {
+         double sx, sy;
+         map_filter_pixel_centre(inverse, x, y, sx, sy);
+
+         // Pixels outside the image (including letterboxing) retain the surface's invalid sample.
+
+         if (not ((sx >= 0) and (sx < Width) and (sy >= 0) and (sy < Height))) continue;
+
+         if (nearest) {
+            row[x] = float(tap(int(sx), int(sy)));
+            continue;
+         }
+
+         sx -= 0.5;
+         sy -= 0.5;
+         const int ix = int(std::floor(sx)), iy = int(std::floor(sy));
+         const double fx = sx - ix, fy = sy - iy;
+
+         if (bilinear) {
+            if ((fx IS 0.0) and (fy IS 0.0)) {
+               row[x] = float(tap(ix, iy));
+               continue;
+            }
+
+            const double a = std::lerp(tap(ix, iy), tap(ix + 1, iy), fx);
+            const double b = std::lerp(tap(ix, iy + 1), tap(ix + 1, iy + 1), fx);
+            row[x] = float(std::lerp(a, b, fy));
+         }
+         else {
+            // Use the image kernel weights, accumulating the height itself without integer rounding.
+
+            const auto weights = kernel->weight_array();
+            const int start = kernel->start(), diameter = kernel->diameter();
+            constexpr int subpixel_scale = agg::image_subpixel_scale;
+            const int phase_x = agg::image_subpixel_mask - int(fx * subpixel_scale);
+            const int phase_y = agg::image_subpixel_mask - int(fy * subpixel_scale);
+            double height = 0;
+
+            for (int ky = 0; ky < diameter; ky++) {
+               const double wy = weights[phase_y + ky * subpixel_scale];
+               for (int kx = 0; kx < diameter; kx++) {
+                  const double wx = weights[phase_x + kx * subpixel_scale];
+                  height += wx * wy * tap(ix + start + kx, iy + start + ky);
+               }
+            }
+
+            constexpr double scale = agg::image_filter_scale;
+            row[x] = float(std::clamp(height / (scale * scale), 0.0, Maximum));
+         }
+      }
+   }
+
+   return ERR::Okay;
+}
+
+template<class T>
+inline ERR get_filter_scratch(extFilterEffect *Effect, size_t Count, T *&Data)
+{
+   if (not active_filter_step(Effect)) return ERR::InvalidState;
+   if (Count > MAX_FILTER_SURFACE_BYTES / sizeof(T)) return ERR::AllocMemory;
+
+   auto filter = Effect->Filter;
+   filter_surface *surface;
+   if (auto error = acquire_filter_surface(filter, Count * sizeof(T), surface); error != ERR::Okay) return error;
+   auto &working = filter->Render->WorkingSurfaces;
+   surface->Next = working;
+   working = surface;
+   if (not active_filter_step(Effect)) return ERR::InvalidState;
+   Data = (T *)surface->Data.get();
+   return ERR::Okay;
+}
+
+#include "filter_derivatives.h"

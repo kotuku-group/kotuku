@@ -758,8 +758,9 @@ XMLDef: Describes the primitive using the @FilterEffect.XMLDef format.
 
 *********************************************************************************************************************/
 
-static ERR cellular_xml(const extCellularFX &Effect, filter_xml_element &Element)
+ERR cellular_xml(const extFilterEffect &Base, filter_xml_element &Element)
 {
+   const auto &Effect = (const extCellularFX &)Base;
    auto length = [&](const Unit &Value) {
       // Invert the percentage conversion in Unit::read() so that the value reloads unchanged.
       return Value.scaled() ? Element.number(Value.Value / 0.01) + '%' : Element.number(Value.Value);
@@ -850,4 +851,15 @@ ERR init_cellularfx(void)
       fl::Path(MOD_PATH));
 
    return clCellularFX ? ERR::Okay : ERR::AddClass;
+}
+
+//********************************************************************************************************************
+
+filter_operation describe_cellularfx(const extFilterEffect *Effect)
+{
+   return {
+      .Inputs = filter_inputs::GENERATOR,
+      .Format = ((const extCellularFX *)Effect)->OutputMode IS FOM::HEIGHT ?
+                filter_surface_format::SCALAR_F32 : filter_surface_format::RGBA8
+   };
 }

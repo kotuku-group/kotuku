@@ -272,3 +272,49 @@ ERR init_mergefx(void)
 
    return clMergeFX ? ERR::Okay : ERR::AddClass;
 }
+
+//********************************************************************************************************************
+
+void clear_mergefx_references(extFilterEffect *Effect, objFilterEffect *Producer)
+{
+   auto merge = (extMergeFX *)Effect;
+   for (size_t i = 0; i < merge->Layers.size(); i++) {
+      if ((not Producer) or (merge->SourceList[i].Effect IS Producer)) {
+         merge->Layers[i].EffectID = 0;
+         merge->SourceList[i].Effect = nullptr;
+      }
+   }
+}
+
+size_t mergefx_layer_count(const extFilterEffect *Effect)
+{
+   return ((const extMergeFX *)Effect)->Layers.size();
+}
+
+void mergefx_layer_input(const extFilterEffect *Effect, size_t Index, VSF &Source, objFilterEffect *&Producer)
+{
+   const auto merge = (const extMergeFX *)Effect;
+   const auto &layer = merge->Layers[Index];
+   const bool active = layer.Enabled and (layer.Opacity > 0);
+   Source = active ? layer.SourceType : VSF::NONE;
+   Producer = active ? merge->SourceList[Index].Effect : nullptr;
+}
+
+ERR bind_merge_xml(const extFilterEffect &Base, filter_xml_element &Element, const filter_positions &Positions,
+   size_t Consumer, std::span<filter_xml_element> Graph)
+{
+   const auto &effect = (const extMergeFX &)Base;
+   for (size_t i = 0; i < effect.Layers.size(); i++) {
+      const auto &layer = effect.Layers[i];
+      const auto &source = effect.SourceList[i];
+      auto &node = Element.child("feMergeNode");
+      if (layer.Opacity != 1.0) node.attribute("xvg:opacity", layer.Opacity);
+      if (not layer.Enabled) node.attribute("xvg:enabled", "false");
+      const bool unresolved = (source.SourceType IS VSF::REFERENCE) and (not source.Effect);
+      const bool inactive = (not layer.Enabled) or (layer.Opacity IS 0);
+      if ((source.SourceType IS VSF::NONE) or (unresolved and inactive)) node.attribute("xvg:source", "none");
+      else if (auto error = bind_filter_xml_input(node, "in", source.SourceType, source.Effect, Positions,
+          Consumer, Graph); error != ERR::Okay) return error;
+   }
+   return ERR::Okay;
+}

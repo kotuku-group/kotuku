@@ -1011,8 +1011,9 @@ XMLDef: Describes the primitive using the @FilterEffect.XMLDef format.
 
 *********************************************************************************************************************/
 
-static ERR math_xml(const extMathFX &Effect, filter_xml_element &Element)
+ERR math_xml(const extFilterEffect &Base, filter_xml_element &Element)
 {
+   const auto &Effect = (const extMathFX &)Base;
    Element.Name = "xvg:feMath";
 
    if (Effect.Operator != MTH::ADD) Element.attribute("operator", glMathOperatorNames[int(Effect.Operator)]);
@@ -1080,4 +1081,46 @@ ERR init_mathfx(void)
       fl::Path(MOD_PATH));
 
    return clMathFX ? ERR::Okay : ERR::AddClass;
+}
+
+//********************************************************************************************************************
+
+filter_operation describe_mathfx(const extFilterEffect *Effect)
+{
+   const auto math = (const extMathFX *)Effect;
+   const int arity = math_operator_arity(math->Operator);
+   return {
+      .Inputs = (arity >= 2) ? filter_inputs::DUAL : ((arity IS 1) ? filter_inputs::SINGLE : filter_inputs::GENERATOR),
+      .Primary = filter_input_kind::ANY,
+      .Format = math_output_format(math->OutputMode),
+      .Secondary = filter_input_kind::ANY,
+      .PrimaryOptional = true,
+      .SecondaryOptional = true
+   };
+}
+
+ERR bind_math_xml(extFilterEffect *Effect, filter_xml_element &Element, const filter_positions &Positions,
+   size_t Consumer, std::span<filter_xml_element> Graph)
+{
+   // Unset operands fall back to constants.  An explicit in="none" prevents the implicit previous result.
+   const auto math = (const extMathFX *)Effect;
+   const int arity = math_operator_arity(math->Operator);
+
+   // A generating operator reads no operands, so its input is not exported.
+   if (arity >= 1) {
+      if (Effect->SourceType IS VSF::NONE) Element.attribute("in", "none");
+      else if (auto error = bind_filter_xml_input(Element, "in", Effect->SourceType, Effect->Input, Positions,
+          Consumer, Graph); error != ERR::Okay) return error;
+   }
+
+   if ((arity >= 2) and (Effect->MixType != VSF::NONE)) {
+      if (auto error = bind_filter_xml_input(Element, "in2", Effect->MixType, Effect->Mix, Positions,
+          Consumer, Graph); error != ERR::Okay) return error;
+   }
+
+   if ((arity >= 3) and (math->ThirdInput.Source != VSF::NONE)) {
+      if (auto error = bind_filter_xml_input(Element, "in3", math->ThirdInput.Source, math->ThirdInput.Reference,
+          Positions, Consumer, Graph); error != ERR::Okay) return error;
+   }
+   return ERR::Okay;
 }

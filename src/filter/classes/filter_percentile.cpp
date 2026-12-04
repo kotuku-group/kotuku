@@ -757,8 +757,9 @@ Use @VectorFilter.EffectXML to include the `in` reference and any `xvg:param` ch
 
 *********************************************************************************************************************/
 
-static ERR percentile_xml(const extPercentileFX &Effect, filter_xml_element &Element)
+ERR percentile_xml(const extFilterEffect &Base, filter_xml_element &Element)
 {
+   const auto &Effect = (const extPercentileFX &)Base;
    const auto length = [&](const Unit &Value) {
       return Value.scaled() ? Element.number(Value.Value / 0.01) + '%' : Element.number(Value.Value);
    };
@@ -815,3 +816,24 @@ ERR init_percentilefx(void)
 
    return clPercentileFX ? ERR::Okay : ERR::AddClass;
 }
+
+//********************************************************************************************************************
+
+filter_operation describe_percentilefx(const extFilterEffect *Effect)
+{
+   return {
+      .Inputs = filter_inputs::SINGLE,
+      .Sampling = [](const filter_step &Step) { return ((const extPercentileFX *)Step.Effect)->sampling(); },
+      .Primary = filter_input_kind::SCALAR_MAP,
+      .InputFormat = true
+   };
+}
+
+bool percentilefx_clamps_edge(const extFilterEffect *Effect)
+{
+   return ((const extPercentileFX *)Effect)->EdgeMode IS FEM::CLAMP;
+}
+
+#ifdef UNIT_TESTS
+#include "../tests/unit_filter_percentile.cpp"
+#endif

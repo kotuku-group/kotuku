@@ -64,22 +64,6 @@ class extCompositeFX : public extFilterEffect {
 
 };
 
-// The equations use the same 16-bit range for sRGB and linear RGB.  Only linear RGB needs a transfer function.
-
-template <bool Linear>
-static inline uint16_t composite_decode(uint8_t Value)
-{
-   if constexpr (Linear) return glLinearRGB.convert16(Value);
-   else return uint16_t(Value * 257u);
-}
-
-template <bool Linear>
-static inline uint8_t composite_encode(uint16_t Value)
-{
-   if constexpr (Linear) return glLinearRGB.invert16(Value);
-   else return uint8_t((Value + 128u) / 257u);
-}
-
 static inline uint32_t linear_alpha(const uint8_t Alpha)
 {
    return uint32_t(Alpha) * 257u;
@@ -1203,8 +1187,9 @@ XMLDef: Describes the primitive using the @FilterEffect.XMLDef format.
 
 *********************************************************************************************************************/
 
-static ERR composite_xml(const extCompositeFX &Effect, filter_xml_element &Element)
+ERR composite_xml(const extFilterEffect &Base, filter_xml_element &Element)
 {
+   const auto &Effect = (const extCompositeFX &)Base;
    constexpr std::string_view operators[] = { "over", "in", "out", "atop", "xor", "arithmetic" };
 
    if (Effect.Amount != 1.0) Element.attribute("xvg:amount", Effect.Amount);
@@ -1283,4 +1268,19 @@ ERR init_compositefx(void)
       fl::Path(MOD_PATH));
 
    return clCompositeFX ? ERR::Okay : ERR::AddClass;
+}
+
+//********************************************************************************************************************
+
+filter_operation describe_compositefx(const extFilterEffect *Effect)
+{
+   if (((const extCompositeFX *)Effect)->OutputMode IS FOM::HEIGHT) {
+      return {
+         .Inputs = filter_inputs::DUAL,
+         .Primary = filter_input_kind::SCALAR_MAP,
+         .Format = filter_surface_format::SCALAR_F32,
+         .Secondary = filter_input_kind::SCALAR_MAP
+      };
+   }
+   return { filter_inputs::DUAL };
 }
