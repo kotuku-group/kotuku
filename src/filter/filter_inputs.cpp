@@ -177,8 +177,10 @@ void param_range_bounds(const extFilterEffect *Effect, uint16_t ParamID, double 
 
 //********************************************************************************************************************
 
+// Resolve percentage and unscaled endpoints independently when the primitive uses bounding box units.
+
 ERR prepare_param_sampler(extFilterEffect *Effect, uint16_t ParamID, double Constant,
-   filter_param_sampler &Output, double UnitReference)
+   filter_param_sampler &Output, double UnitReference, double UnitScale)
 {
    Output.Constant = Constant;
    Output.Bound = false;
@@ -195,8 +197,12 @@ ERR prepare_param_sampler(extFilterEffect *Effect, uint16_t ParamID, double Cons
    const auto binding = active_filter_param(Effect, ParamID);
    if (not binding) return ERR::InvalidState;
 
-   Output.Min = filter_length(binding->Min, UnitReference, Constant);
-   Output.Max = filter_length(binding->Max, UnitReference, Constant);
+   const auto endpoint = [&](const Unit &Value) {
+      if (not Value.defined()) return Constant;
+      return Value.Value * (Value.scaled() ? UnitReference : UnitScale);
+   };
+   Output.Min = endpoint(binding->Min);
+   Output.Max = endpoint(binding->Max);
    if ((not std::isfinite(Output.Min)) or (not std::isfinite(Output.Max))) return ERR::OutOfRange;
 
    Output.Map.Contract = input->Contract;

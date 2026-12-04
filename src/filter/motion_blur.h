@@ -244,18 +244,51 @@ inline sample<N> interpolate(const source<Channel, N> &Source, int64_t X, int64_
    return result;
 }
 
-template<bool Interior, bool PreserveWeight = false, class Channel, size_t N>
-inline auto convolve(const source<Channel, N> &Source, const kernel &Kernel, int X, int Y)
+template<size_t N, class Read, class Interpolate>
+inline sample<N> accumulate(const kernel &Kernel, Read Centre, Interpolate Pair)
 {
    sample<N> result{ {}, 0.0 };
-   result.add(read<Interior>(Source, X, Y), Kernel.Centre);
+   result.add(Centre(), Kernel.Centre);
    for (int i = 0; i < Kernel.Count; ++i) {
       const auto &pair = Kernel.Pairs[i];
-      auto value = interpolate<Interior, PreserveWeight>(Source, X, Y, pair.Minus);
-      value.add(interpolate<Interior, PreserveWeight>(Source, X, Y, pair.Plus), 1.0);
+      auto value = Pair(pair.Minus);
+      value.add(Pair(pair.Plus), 1.0);
       result.add(value, pair.Weight);
    }
-   return result.template output<PreserveWeight>();
+   return result;
+}
+
+template<bool Interior, bool PreserveWeight = false, class Channel, size_t N>
+inline auto convolve(const source<Channel, N> &Source, const kernel &Kernel, int64_t X, int64_t Y)
+{
+   return accumulate<N>(Kernel, [&] { return read<Interior>(Source, X, Y); },
+      [&](const stencil &Tap) { return interpolate<Interior, PreserveWeight>(Source, X, Y, Tap); })
+      .template output<PreserveWeight>();
+}
+
+// Evaluate the major pass at the minor pass's bilinear corners with the same kernel throughout the footprint.
+
+template<class Channel, size_t N>
+inline auto convolve_local(const source<Channel, N> &Source, const kernel &First, const kernel &Second,
+   int X, int Y)
+{
+   if (not Second.Count) return convolve<false>(Source, First, X, Y);
+
+   auto read_major = [&](int64_t Column, int64_t Row) {
+      constexpr bool preserve_weight = std::is_floating_point_v<Channel>;
+      const auto pixel = convolve<false, preserve_weight>(Source, First, Column, Row);
+      if constexpr (preserve_weight) return read_pixel<weighted_pixel<N>, N>(&pixel);
+      else return read_pixel<float, N>(pixel.data());
+   };
+
+   return accumulate<N>(Second, [&] { return read_major(X, Y); }, [&](const stencil &Tap) {
+      sample<N> result{ {}, 0.0 };
+      for (int i = 0; i < Tap.Count; ++i) {
+         const auto &corner = Tap.Corners[i];
+         result.add(read_major(int64_t(X) + corner.X, int64_t(Y) + corner.Y), corner.Weight);
+      }
+      return result;
+   }).result();
 }
 
 // Large axial Gaussian kernels have integral knots and at most one fractional pair. Small kernels keep

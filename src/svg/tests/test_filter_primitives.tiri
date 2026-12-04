@@ -6340,6 +6340,27 @@ end
    assert(edge < raw - 8, f'TRANSPARENT must fade the float field at the boundary ({edge} vs {raw})')
 end
 
+@Test global function MotionBlurParameterMapsRoundTrip()
+   local effects = '<feFlood flood-color="white" result="mask"/>' ..
+      '<xvg:feMotionBlur in="SourceGraphic" length="0" kernel="box">' ..
+      '<xvg:param target="length" in="mask" min="0" max="25%"/>' ..
+      '<xvg:param target="angle" in="mask" min="0" max="90"/></xvg:feMotionBlur>'
+   local svg <close> = percentileDocument(effects)
+   assert(mGfx.ReadRGBPixel(draw(svg, 64), 32, 12).alpha > 0, 'The mapped kernel must reach above the square')
+   assert(mGfx.ReadRGBPixel(draw(svg, 64), 12, 32).alpha is 0, 'The mapped angle must blur vertically')
+
+   local xml = percentileRoundTrip(effects, nil, 'Motion blur parameter maps')
+   assert(xml.find('target="length"', 0, true) and xml.find('max="25%"', 0, true) and
+      xml.find('target="angle"', 0, true), f'Both bindings must be exported: {xml}')
+
+   for mode in values(array<str> { 'svg1', 'svg2' }) do
+      local strict <close> = percentileDocument(effects, nil, f'xvg:compliance="{mode}"')
+      local alpha = mGfx.ReadRGBPixel(draw(strict, 64), 32, 12).alpha
+      assert(alpha is 0, f'{mode} must use the length field')
+      assert(not effectXML(strict).find('xvg:param', 0, true), f'{mode} must ignore parameter map children')
+   end
+end
+
 @Test global function MotionBlurInvalidAttributesKeepDefaults()
    local svg <close> = percentileDocument('<xvg:feMotionBlur in="SourceGraphic" length="-1" angle="inf" spread="2" ' ..
       'kernel="disc" edgeMode="sideways"/>')

@@ -34,7 +34,13 @@ Samples beyond the input's region are addressed by #EdgeMode.  When the client i
 the input's transformed boundary are addressed against that boundary.
 
 Drawing fails with `ERR::OutOfRange` if half of the support length exceeds 512 device pixels on either axis, or if
-the blur would read more than 1 Gi samples.  Axis-aligned `BOX` blurs cost the same at any length.
+the blur would read more than 1 Gi samples.  Axis-aligned `BOX` blurs with constant parameters cost the same at any
+length.
+
+Use @FilterEffect.SetKey() to bind parameter maps to #Length and #Angle.  The maps select the blur kernel at each output
+pixel.  If a map has no valid sample, the corresponding field supplies the value.  With #Spread above zero, both
+axes use the values at the same output pixel.  The cost of a mapped blur with spread grows with the product of the
+tap counts along the two axes.
 
 SVG documents can use the effect with the `xvg:feMotionBlur` element.
 
@@ -42,12 +48,23 @@ SVG documents can use the effect with the `xvg:feMotionBlur` element.
 
 *********************************************************************************************************************/
 
+#include <atomic>
 #include <memory>
+#include <new>
 #include <optional>
 #include "../motion_blur.h"
 
 static constexpr size_t MOTION_BLUR_MAX_WORK = 1024u * 1024u * 1024u;
 static constexpr double MOTION_BLUR_DEFAULT_LENGTH = 0.05;
+
+enum motion_blur_param : uint16_t { MOTION_BLUR_PARAM_LENGTH, MOTION_BLUR_PARAM_ANGLE };
+
+static constexpr std::array glMotionBlurParams {
+   filter_param_desc { "Length", "length", MOTION_BLUR_PARAM_LENGTH, filter_param_kind::UNIT,
+      filter_param_cadence::PIXEL, 0.0, std::numeric_limits<double>::infinity() },
+   filter_param_desc { "Angle", "angle", MOTION_BLUR_PARAM_ANGLE, filter_param_kind::DOUBLE,
+      filter_param_cadence::PIXEL, -std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity() }
+};
 
 class extMotionBlurFX : public extFilterEffect {
    public:
@@ -62,8 +79,11 @@ class extMotionBlurFX : public extFilterEffect {
    MBK Kernel = MBK::GAUSSIAN;
    FEM EdgeMode = FEM::TRANSPARENT;
 
+   filter_effect_extension Extension { .Params = glMotionBlurParams };
+
    extMotionBlurFX(objMetaClass *ClassPtr, OBJECTID ObjectID) noexcept : extFilterEffect(ClassPtr, ObjectID) {
       SourceType = VSF::PREVIOUS;
+      FilterExtension = &Extension;
    }
 
    filter_sampling sampling() const;
@@ -87,37 +107,43 @@ struct motion_blur_axes {
 // diagonal of the client bounds, so that the blur direction is not skewed by the client's aspect ratio.  The user
 // space vectors are mapped through the linear part of the client transform.
 
-static ERR resolve_motion_blur_axes(const extMotionBlurFX &Effect, const filter_render_context &Render,
-   motion_blur_axes &Axes)
-{
-   Axes = {};
-   double length;
-   if (Effect.Length.scaled()) {
-      length = Effect.Length.Value *
-         filter_render_context::normalised_diagonal(Render.FilterRegion.width(), Render.FilterRegion.height());
-   }
-   else if (Render.PrimitiveUnits IS VUNIT::BOUNDING_BOX) {
-      const double width = Render.ClientBounds.width(), height = Render.ClientBounds.height();
-      if ((width <= 0) or (height <= 0)) return ERR::NothingDone;
-      length = Effect.Length.Value * filter_render_context::normalised_diagonal(width, height);
-   }
-   else length = Effect.Length.Value;
+struct motion_blur_lengths {
+   double RegionDiagonal, UnitScale;
 
-   const auto [c, s] = filter_direction(Effect.Angle);
-   const double major = 0.5 * length, minor = major * Effect.Spread;
+   explicit motion_blur_lengths(const filter_render_context &Render) :
+      RegionDiagonal(filter_render_context::normalised_diagonal(Render.FilterRegion.width(),
+         Render.FilterRegion.height())),
+      UnitScale((Render.PrimitiveUnits IS VUNIT::BOUNDING_BOX) ?
+         filter_render_context::normalised_diagonal(Render.ClientBounds.width(), Render.ClientBounds.height()) :
+         1.0) { }
+
+   double resolve(const Unit &Length) const {
+      return Length.Value * (Length.scaled() ? RegionDiagonal : UnitScale);
+   }
+};
+
+static motion_blur_axes motion_blur_support(double Length, double Angle, double Spread,
+   const filter_render_context &Render)
+{
+   motion_blur_axes axes;
+   const auto [c, s] = filter_direction(Angle);
+   const double major = 0.5 * Length, minor = major * Spread;
    const double ux = major * c, uy = major * s, vx = -minor * s, vy = minor * c;
 
    const auto &m = Render.ToScene;
-   Axes.UX = m.sx * ux + m.shx * uy;
-   Axes.UY = m.shy * ux + m.sy * uy;
-   Axes.VX = m.sx * vx + m.shx * vy;
-   Axes.VY = m.shy * vx + m.sy * vy;
-   Axes.R1 = std::hypot(Axes.UX, Axes.UY);
-   Axes.R2 = std::hypot(Axes.VX, Axes.VY);
+   axes.UX = m.sx * ux + m.shx * uy;
+   axes.UY = m.shy * ux + m.sy * uy;
+   axes.VX = m.sx * vx + m.shx * vy;
+   axes.VY = m.shy * vx + m.sy * vy;
+   axes.R1 = std::hypot(axes.UX, axes.UY);
+   axes.R2 = std::hypot(axes.VX, axes.VY);
 
-   if ((not std::isfinite(Axes.R1)) or (not std::isfinite(Axes.R2)) or
-       (Axes.R1 > MOTION_BLUR_MAX_RADIUS) or (Axes.R2 > MOTION_BLUR_MAX_RADIUS)) return ERR::OutOfRange;
-   return ERR::Okay;
+   return axes;
+}
+
+static bool valid_motion_blur_axes(const motion_blur_axes &Axes)
+{
+   return (Axes.R1 <= MOTION_BLUR_MAX_RADIUS) and (Axes.R2 <= MOTION_BLUR_MAX_RADIUS);
 }
 
 //********************************************************************************************************************
@@ -131,15 +157,55 @@ filter_sampling extMotionBlurFX::sampling() const
       return { filter_access::BOUNDED, invalid, invalid, false, ERR::InvalidState };
    }
 
-   motion_blur_axes axes;
-   if (auto error = resolve_motion_blur_axes(*this, *Filter->Render, axes); error != ERR::Okay) {
-      if (error IS ERR::NothingDone) return {};
-      return { filter_access::BOUNDED, invalid, invalid, false, error };
+   const auto &render = *Filter->Render;
+   const motion_blur_lengths lengths(render);
+   const double length = lengths.resolve(Length);
+   const auto length_binding = active_filter_param(this, MOTION_BLUR_PARAM_LENGTH);
+   const auto angle_binding = active_filter_param(this, MOTION_BLUR_PARAM_ANGLE);
+   const bool mapped = length_binding or angle_binding;
+   if ((not mapped) and (not Length.scaled()) and
+       (render.PrimitiveUnits IS VUNIT::BOUNDING_BOX) and (not render.ClientBounds.valid())) return {};
+   if ((not length_binding) and (not std::isfinite(length))) {
+      return { filter_access::BOUNDED, invalid, invalid, false, ERR::OutOfRange };
    }
+   const auto axes = mapped ? motion_blur_axes{} : motion_blur_support(length, Angle, Spread, render);
+   if (not valid_motion_blur_axes(axes)) return { filter_access::BOUNDED, invalid, invalid, false, ERR::OutOfRange };
 
    if ((EdgeMode IS FEM::REPEAT) or (EdgeMode IS FEM::MIRROR)) {
       return { filter_access::FULL_INPUT, filter_sampling::UNBOUNDED, filter_sampling::UNBOUNDED, true };
    }
+
+   if (mapped) {
+      // An overflowing fallback cannot contribute taps. Reject it if the draw actually samples it.
+      const double fallback = std::isfinite(length) ? length : 0.0;
+      const double max_length = length_binding ?
+         std::max({ fallback, lengths.resolve(length_binding->Min), lengths.resolve(length_binding->Max) }) :
+         fallback;
+      if (not std::isfinite(max_length)) {
+         return { filter_access::BOUNDED, invalid, invalid, false, ERR::OutOfRange };
+      }
+      if (max_length IS 0.0) return {};
+
+      // Bound the projection of any mapped angle onto each device axis.  A renderable tap can reach at most
+      // 512 pixels per pass, and each pass has its own bilinear guard.
+      const auto &m = render.ToScene;
+      const auto bound = [&](double Major, double Minor) {
+         constexpr double cap = MOTION_BLUR_MAX_RADIUS;
+         return std::ceil(std::min(Major, cap)) + 1.0 +
+            ((Spread > 0) ? std::ceil(std::min(Minor, cap)) + 1.0 : 0.0);
+      };
+      if (angle_binding) {
+         const double x = (0.5 * max_length) * std::hypot(m.sx, m.shx);
+         const double y = (0.5 * max_length) * std::hypot(m.shy, m.sy);
+         return { filter_access::BOUNDED, bound(x, x * Spread), bound(y, y * Spread) };
+      }
+
+      const auto support = motion_blur_support(1.0, Angle, Spread, render);
+      return { filter_access::BOUNDED,
+         bound(max_length * std::abs(support.UX), max_length * std::abs(support.VX)),
+         bound(max_length * std::abs(support.UY), max_length * std::abs(support.VY)) };
+   }
+
    if (axes.identity()) return {};
 
    double x = 0, y = 0;
@@ -268,6 +334,108 @@ static ERR draw_motion_blur(extMotionBlurFX *Self, const motion_blur::source<Cha
 }
 
 //********************************************************************************************************************
+// Mapped values belong to the destination pixel.  With spread, evaluate the major pass at each minor tap's
+// bilinear corners without reading the maps again.  Reuse kernels across runs of identical map values.
+
+struct motion_blur_maps {
+   filter_param_sampler Length, Angle;
+
+   std::pair<double, double> sample(int64_t X, int64_t Y) const {
+      double angle = Angle.sample_pixel(X, Y);
+      if (Angle.Bound) {
+         // Opposite directions select the same kernel. Give both half-turn endpoints one representation.
+         angle = std::remainder(angle, 180.0);
+         if (angle IS 90.0) angle = -90.0;
+      }
+      return { Length.sample_pixel(X, Y), angle };
+   }
+};
+
+// A uniform map can share each major-pass result across the minor pass, just like a blur with fixed fields.
+
+static std::optional<std::pair<double, double>> uniform_motion_blur_params(const motion_blur_maps &Maps,
+   const motion_blur::rect &Output, const motion_blur::rect &Origin)
+{
+   const auto first = Maps.sample(int64_t(Origin.left) + Output.left, int64_t(Origin.top) + Output.top);
+   for (int y = Output.top; y < Output.bottom; ++y) {
+      const int64_t scene_y = int64_t(Origin.top) + y;
+      for (int x = Output.left; x < Output.right; ++x) {
+         if (Maps.sample(int64_t(Origin.left) + x, scene_y) != first) return std::nullopt;
+      }
+   }
+   return first;
+}
+
+template<class Channel, size_t N, class Store, class Copy>
+static ERR draw_mapped_motion_blur(const extMotionBlurFX &Effect, const motion_blur::source<Channel, N> &Source,
+   const motion_blur_maps &Maps, const motion_blur::rect &Output, Store Write, Copy Identity)
+{
+   const auto &render = *Effect.Filter->Render;
+   const auto &origin = render.VectorClip;
+   std::atomic_size_t work = 0;
+   std::atomic_bool failed = false;
+
+   motion_blur_bands(Output, false, 64, [&](const motion_blur::rect &Band) {
+      motion_blur::kernel first, second;
+      double last_length = -1, last_angle = 0;
+      size_t taps = 0;
+      bool identity = false;
+      for (int y = Band.top; y < Band.bottom; ++y) {
+         const int64_t scene_y = int64_t(origin.top) + y;
+         for (int x = Band.left; x < Band.right; ++x) {
+            if (failed.load(std::memory_order_relaxed)) return;
+            const auto [length, angle] = Maps.sample(int64_t(origin.left) + x, scene_y);
+            if ((length != last_length) or (angle != last_angle)) {
+               const auto axes = motion_blur_support(length, angle, Effect.Spread, render);
+               const bool both = axes.major() and axes.minor();
+               if ((not std::isfinite(length)) or (not valid_motion_blur_axes(axes)) or
+                   (not motion_blur::build_kernel(first, Effect.Kernel, axes.major() ? axes.UX : axes.VX,
+                      axes.major() ? axes.UY : axes.VY)) or
+                   (not motion_blur::build_kernel(second, Effect.Kernel, both ? axes.VX : 0.0, both ? axes.VY : 0.0))) {
+                  failed.store(true, std::memory_order_relaxed);
+                  return;
+               }
+               identity = axes.identity();
+               taps = motion_blur_taps(first, true) * motion_blur_taps(second, true);
+               last_length = length;
+               last_angle = angle;
+            }
+
+            if (work.fetch_add(taps, std::memory_order_relaxed) > MOTION_BLUR_MAX_WORK - taps) {
+               failed.store(true, std::memory_order_relaxed);
+               return;
+            }
+            if (identity) Identity(x, y);
+            else Write(x, y, motion_blur::convolve_local(Source, first, second, x, y));
+         }
+      }
+   });
+
+   if (failed.load(std::memory_order_relaxed)) {
+      kt::Log("MotionBlurFX").warning("The mapped directional blur exceeds the radius or work limit.");
+      return ERR::OutOfRange;
+   }
+   return ERR::Okay;
+}
+
+//********************************************************************************************************************
+
+static std::array<int, 4> motion_blur_channels(const objBitmap &Bitmap)
+{
+   const auto &format = *Bitmap.ColourFormat;
+   return { format.RedPos >> 3, format.GreenPos >> 3, format.BluePos >> 3, format.AlphaPos >> 3 };
+}
+
+static void copy_motion_blur_pixel(uint8_t *Dest, const uint8_t *Pixel, const std::array<int, 4> &Input,
+   const std::array<int, 4> &Output)
+{
+   if (Pixel and Pixel[Input[3]]) {
+      for (int c = 0; c < 4; ++c) Dest[Output[c]] = Pixel[Input[c]];
+   }
+   else std::memset(Dest, 0, 4);
+}
+
+//********************************************************************************************************************
 // Copies the input through the edge mode at zero length.  Colour is copied as straight sRGB, so an input that is
 // already in that form is reproduced exactly.
 
@@ -281,9 +449,8 @@ static ERR copy_motion_blur_colour(extMotionBlurFX *Self, const filter_surface_v
    if ((not source.Bitmap) or (not active_filter_step(Self))) return ERR::InvalidState;
 
    auto target = Self->Target;
-   const auto &in = *source.Bitmap->ColourFormat, &out = *target->ColourFormat;
-   const std::array<int, 4> input { in.RedPos >> 3, in.GreenPos >> 3, in.BluePos >> 3, in.AlphaPos >> 3 };
-   const std::array<int, 4> output { out.RedPos >> 3, out.GreenPos >> 3, out.BluePos >> 3, out.AlphaPos >> 3 };
+   const auto input = motion_blur_channels(*source.Bitmap);
+   const auto output = motion_blur_channels(*target);
    const bool copy_rows = Input.covers(Output) and (input IS output);
    const auto src = Input.source<uint8_t, 4>(source, Self->EdgeMode);
 
@@ -298,11 +465,7 @@ static ERR copy_motion_blur_colour(extMotionBlurFX *Self, const filter_surface_v
             continue;
          }
          for (int x = Output.left; x < Output.right; ++x, dest += 4) {
-            const auto pixel = src.address(x, y);
-            if (pixel and pixel[input[3]]) {
-               for (int c = 0; c < 4; ++c) dest[output[c]] = pixel[input[c]];
-            }
-            else std::memset(dest, 0, 4);
+            copy_motion_blur_pixel(dest, src.address(x, y), input, output);
          }
       }
    });
@@ -314,8 +477,8 @@ static ERR copy_motion_blur_colour(extMotionBlurFX *Self, const filter_surface_v
 // sRGB, as for BlurFX.
 
 static ERR draw_motion_blur_colour(extMotionBlurFX *Self, const filter_surface_view &Raw,
-   const motion_blur_input &Input, const motion_blur::kernel &First, const motion_blur::kernel *Second,
-   const motion_blur::rect &Output)
+   const motion_blur_input &Input, const motion_blur::kernel *First, const motion_blur::kernel *Second,
+   const motion_blur::rect &Output, const motion_blur_maps *Maps)
 {
    const bool linear = effect_colour_space(Self) IS VCS::LINEAR_RGB;
    filter_surface_view source;
@@ -325,9 +488,8 @@ static ERR draw_motion_blur_colour(extMotionBlurFX *Self, const filter_surface_v
    if ((not source.Bitmap) or (not active_filter_step(Self))) return ERR::InvalidState;
 
    auto target = Self->Target;
-   const auto &in = *source.Bitmap->ColourFormat, &out = *target->ColourFormat;
-   const std::array<int, 4> input { in.RedPos >> 3, in.GreenPos >> 3, in.BluePos >> 3, in.AlphaPos >> 3 };
-   const std::array<int, 4> output { out.RedPos >> 3, out.GreenPos >> 3, out.BluePos >> 3, out.AlphaPos >> 3 };
+   const auto input = motion_blur_channels(*source.Bitmap);
+   const auto output = motion_blur_channels(*target);
 
    auto write = [&](int X, int Y, const std::array<float, 4> &Pixel) {
       auto dest = target->Data + std::ptrdiff_t(Y) * target->LineWidth + std::ptrdiff_t(X) * 4;
@@ -339,19 +501,31 @@ static ERR draw_motion_blur_colour(extMotionBlurFX *Self, const filter_surface_v
       }
       const float scale = 255.0f / alpha;
       for (int c = 0; c < 3; ++c) {
-         dest[output[c]] = uint8_t(std::clamp(Pixel[input[c]] * scale + 0.5f, 0.0f, 255.0f));
+         const auto value = uint8_t(std::clamp(Pixel[input[c]] * scale + 0.5f, 0.0f, 255.0f));
+         dest[output[c]] = linear ? glLinearRGB.invert(value) : value;
       }
       dest[output[3]] = a;
    };
 
    const auto src = Input.source<uint8_t, 4>(source, Self->EdgeMode);
-   if (auto error = draw_motion_blur(Self, src, First, Second, Output, write); error != ERR::Okay) return error;
-
-   if (linear) {
-      target->ColourSpace = CS::LINEAR_RGB;
-      return target->convertToRGB();
+   if (First) {
+      const auto error = draw_motion_blur(Self, src, *First, Second, Output, write);
+      // A uniform map can still use the local kernel if the separable pass cannot allocate its apron.
+      if ((not Maps) or (error != ERR::AllocMemory)) return error;
    }
-   return ERR::Okay;
+
+   // The zero-length path needs straight sRGB, including when other pixels use a linear working space.
+   filter_surface_view straight;
+   if (auto error = working_input(Self, Raw, CS::SRGB, filter_alpha::STRAIGHT, straight); error != ERR::Okay) {
+      return error;
+   }
+   if (not straight.Bitmap) return ERR::InvalidState;
+   const auto channels = motion_blur_channels(*straight.Bitmap);
+   const auto unblurred = Input.source<uint8_t, 4>(straight, Self->EdgeMode);
+   return draw_mapped_motion_blur(*Self, src, *Maps, Output, write, [&](int X, int Y) {
+      auto dest = target->Data + std::ptrdiff_t(Y) * target->LineWidth + std::ptrdiff_t(X) * 4;
+      copy_motion_blur_pixel(dest, unblurred.address(X, Y), channels, output);
+   });
 }
 
 //********************************************************************************************************************
@@ -360,14 +534,21 @@ static ERR draw_motion_blur_colour(extMotionBlurFX *Self, const filter_surface_v
 
 template<size_t N>
 static ERR draw_motion_blur_numeric(extMotionBlurFX *Self, const filter_surface_view &Raw,
-   const motion_blur_input &Input, const motion_blur::kernel &First, const motion_blur::kernel *Second,
-   const motion_blur::rect &Output, const filter_surface_view &Target, float *Dest)
+   const motion_blur_input &Input, const motion_blur::kernel *First, const motion_blur::kernel *Second,
+   const motion_blur::rect &Output, const filter_surface_view &Target, float *Dest, const motion_blur_maps *Maps)
 {
    const auto stride = std::ptrdiff_t(Target.Stride / int(sizeof(float)));
    auto write = [&](int X, int Y, const std::array<float, N> &Pixel) {
       std::copy(Pixel.begin(), Pixel.end(), Dest + std::ptrdiff_t(Y) * stride + std::ptrdiff_t(X) * N);
    };
-   return draw_motion_blur(Self, Input.source<float, N>(Raw, Self->EdgeMode), First, Second, Output, write);
+   const auto source = Input.source<float, N>(Raw, Self->EdgeMode);
+   if (First) {
+      const auto error = draw_motion_blur(Self, source, *First, Second, Output, write);
+      if ((not Maps) or (error != ERR::AllocMemory)) return error;
+   }
+   return draw_mapped_motion_blur(*Self, source, *Maps, Output, write, [&](int X, int Y) {
+      write(X, Y, motion_blur::read<false>(source, X, Y).result());
+   });
 }
 
 /*********************************************************************************************************************
@@ -382,10 +563,11 @@ static ERR MOTIONBLURFX_Draw(extMotionBlurFX *Self, struct acDraw *Args)
    if (not step) return ERR::InvalidState;
    const auto &render = *Self->Filter->Render;
 
-   motion_blur_axes axes;
-   if (auto error = resolve_motion_blur_axes(*Self, render, axes); error != ERR::Okay) {
-      return (error IS ERR::NothingDone) ? ERR::Okay : error;
-   }
+   const bool mapped = not planned_filter_params(Self).empty();
+   if ((not mapped) and (not Self->Length.scaled()) and
+       (render.PrimitiveUnits IS VUNIT::BOUNDING_BOX) and (not render.ClientBounds.valid())) return ERR::Okay;
+   const motion_blur_lengths lengths(render);
+   const double length = lengths.resolve(Self->Length);
 
    filter_surface_view raw;
    if (auto error = get_source_view(Self, raw, filter_input_role::INPUT); error != ERR::Okay) return error;
@@ -411,20 +593,6 @@ static ERR MOTIONBLURFX_Draw(extMotionBlurFX *Self, struct acDraw *Args)
    const auto output = filter_producer_region(render.Transform, step->Subregion, clip);
    if (not output.valid()) return ERR::Okay;
 
-   // Build the active passes.  The first is the major axis unless a singular transform collapses it.
-
-   auto kernels = std::make_unique<std::array<motion_blur::kernel, 2>>();
-   auto &first = (*kernels)[0], &second = (*kernels)[1];
-   const motion_blur::kernel *second_pass = nullptr;
-   if (axes.major()) {
-      if (not motion_blur::build_kernel(first, Self->Kernel, axes.UX, axes.UY)) return ERR::OutOfRange;
-      if (axes.minor()) {
-         if (not motion_blur::build_kernel(second, Self->Kernel, axes.VX, axes.VY)) return ERR::OutOfRange;
-         second_pass = &second;
-      }
-   }
-   else if (not motion_blur::build_kernel(first, Self->Kernel, axes.VX, axes.VY)) return ERR::OutOfRange;
-
    const auto producer = step->Inputs.front().Producer;
    motion_blur_input input { filter_input_region(Self, raw, producer, FEM::CLAMP), {} };
    if (input.Region.valid() and filter_resolves_taps(render.Transform, FEM::CLAMP)) {
@@ -437,29 +605,63 @@ static ERR MOTIONBLURFX_Draw(extMotionBlurFX *Self, struct acDraw *Args)
       else input.Region = {};
    }
 
-   // Bound the work before any storage is allocated.  The first pass of a two-pass blur covers the apron.
-
-   const bool resolved = input.Resolver.has_value();
-   motion_blur::rect apron = output;
-   if (second_pass and (not motion_blur::pass1_rect(output, *second_pass, apron))) return ERR::OutOfRange;
-   const auto area = [](const motion_blur::rect &Rect) { return size_t(Rect.width()) * size_t(Rect.height()); };
-   const double work = double(area(apron)) * double(motion_blur_taps(first, resolved)) +
-      (second_pass ? double(area(output)) * double(motion_blur_taps(*second_pass, false)) : 0.0);
-   if (work > double(MOTION_BLUR_MAX_WORK)) {
-      kt::Log("MotionBlurFX").warning("The directional blur exceeds the work budget.");
-      return ERR::OutOfRange;
+   std::optional<motion_blur_maps> maps;
+   std::optional<std::pair<double, double>> constant = std::pair { length, Self->Angle };
+   if (mapped) {
+      maps.emplace();
+      if (auto error = prepare_param_sampler(Self, MOTION_BLUR_PARAM_LENGTH, length, maps->Length,
+            lengths.RegionDiagonal, lengths.UnitScale); error != ERR::Okay) return error;
+      if (auto error = prepare_param_sampler(Self, MOTION_BLUR_PARAM_ANGLE, Self->Angle, maps->Angle);
+          error != ERR::Okay) return error;
+      constant = uniform_motion_blur_params(*maps, output, render.VectorClip);
    }
 
+   std::unique_ptr<std::array<motion_blur::kernel, 2>> kernels;
+   const motion_blur::kernel *first_pass = nullptr, *second_pass = nullptr;
+   if (constant) {
+      const auto [constant_length, angle] = *constant;
+      const auto axes = motion_blur_support(constant_length, angle, Self->Spread, render);
+      if ((not std::isfinite(constant_length)) or (not valid_motion_blur_axes(axes))) return ERR::OutOfRange;
+      if (colour and axes.identity()) return copy_motion_blur_colour(Self, raw, input, output);
+
+      kernels.reset(new (std::nothrow) std::array<motion_blur::kernel, 2>);
+      if (not kernels) return ERR::AllocMemory;
+      auto &first = (*kernels)[0], &second = (*kernels)[1];
+      if (not motion_blur::build_kernel(first, Self->Kernel, axes.major() ? axes.UX : axes.VX,
+            axes.major() ? axes.UY : axes.VY)) return ERR::OutOfRange;
+      first_pass = &first;
+      if (axes.major() and axes.minor()) {
+         if (not motion_blur::build_kernel(second, Self->Kernel, axes.VX, axes.VY)) return ERR::OutOfRange;
+         second_pass = &second;
+      }
+
+      // The separable first pass covers the apron. A small output may be cheaper to evaluate locally.
+
+      const bool resolved = input.Resolver.has_value();
+      motion_blur::rect apron = output;
+      if (second_pass and (not motion_blur::pass1_rect(output, *second_pass, apron))) return ERR::OutOfRange;
+      const auto area = [](const motion_blur::rect &Rect) { return size_t(Rect.width()) * size_t(Rect.height()); };
+      const double work = double(area(apron)) * double(motion_blur_taps(first, resolved)) +
+         (second_pass ? double(area(output)) * double(motion_blur_taps(*second_pass, false)) : 0.0);
+      if (work > double(MOTION_BLUR_MAX_WORK)) {
+         if (not maps) {
+            kt::Log("MotionBlurFX").warning("The directional blur exceeds the work budget.");
+            return ERR::OutOfRange;
+         }
+         first_pass = second_pass = nullptr;
+      }
+   }
+
+   const auto param_maps = maps ? &*maps : nullptr;
    if (colour) {
-      if (axes.identity()) return copy_motion_blur_colour(Self, raw, input, output);
-      return draw_motion_blur_colour(Self, raw, input, first, second_pass, output);
+      return draw_motion_blur_colour(Self, raw, input, first_pass, second_pass, output, param_maps);
    }
 
    if (raw.Format IS filter_surface_format::SCALAR_F32) {
-      return draw_motion_blur_numeric<1>(Self, raw, input, first, second_pass, output, target, dest);
+      return draw_motion_blur_numeric<1>(Self, raw, input, first_pass, second_pass, output, target, dest, param_maps);
    }
    if (raw.Format IS filter_surface_format::VECTOR_F32) {
-      return draw_motion_blur_numeric<2>(Self, raw, input, first, second_pass, output, target, dest);
+      return draw_motion_blur_numeric<2>(Self, raw, input, first_pass, second_pass, output, target, dest, param_maps);
    }
    return ERR::NoSupport;
 }
@@ -471,7 +673,8 @@ Angle: The direction of the blur in degrees.
 
 The angle is measured clockwise from the positive X axis of the client's coordinate system, with Y increasing
 downwards.  The default of 0 blurs horizontally and 90 blurs vertically.  As the blur is symmetric, `A` and `A + 180`
-give the same result.  Non-finite values are rejected with `ERR::InvalidValue`.
+give the same result.  This field accepts per-pixel parameter maps with endpoints in degrees.  Non-finite values
+are rejected with `ERR::InvalidValue`.
 
 *********************************************************************************************************************/
 
@@ -530,7 +733,8 @@ expressed in @VectorFilter.PrimitiveUnits.  In bounding box units it is a fracti
 client's bounding box.  A percentage refers to the normalised diagonal of the filter region.  The default is `5%`.
 
 A length of zero copies the input unchanged.  Negative values are rejected with `ERR::OutOfRange`, and non-finite
-or undefined values with `ERR::InvalidValue`.
+or undefined values with `ERR::InvalidValue`.  This field accepts per-pixel parameter maps.  Each map endpoint uses
+the same unit rules as the field, so a range can mix an unscaled length and a percentage.
 
 *********************************************************************************************************************/
 
@@ -571,7 +775,8 @@ static ERR MOTIONBLURFX_SET_Spread(extMotionBlurFX *Self, double Value)
 XMLDef: Describes the primitive using the @FilterEffect.XMLDef format.
 
 The element is `xvg:feMotionBlur`, with unprefixed attributes named after the fields.  Fields at their default values
-are omitted.  Use @VectorFilter.EffectXML to include the `in` reference.
+are omitted.  Parameter map bindings are written as `xvg:param` children.  Use @VectorFilter.EffectXML to include
+the `in` reference.
 
 -END-
 
