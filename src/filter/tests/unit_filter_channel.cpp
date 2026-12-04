@@ -1,7 +1,7 @@
 /*********************************************************************************************************************
 
 Unit tests for ChannelFX colour conversions and the filter planner contracts used by ChannelFX.
-Included by filter.cpp and run through MODTest() with the option "filter:channel".
+Included by classes/filter_channel.cpp and run through MODTest() with the option "filter:channel".
 
 *********************************************************************************************************************/
 

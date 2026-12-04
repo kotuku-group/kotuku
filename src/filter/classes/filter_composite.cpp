@@ -594,7 +594,6 @@ struct blend_minus {
          D[G] = composite_encode<Linear>((xg < 0) ? 0 : xg);
          D[B] = composite_encode<Linear>((xb < 0) ? 0 : xb);
          D[A] = (uint8_t)(S[A] + M[A] - ((S[A] * M[A] + 0xff) >> 8));
-         //D[A] = (UBYTE)(0xff - (((0xff - S[A]) * (0xff - D[A]) + 0xff) >> 8));
       }
    }
 };

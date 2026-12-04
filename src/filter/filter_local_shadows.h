@@ -109,17 +109,6 @@ inline light penumbra_light(double X, double Y, double Z, double AnchorX, double
    return result;
 }
 
-// Elevations in radians that a receiver at (X, Y, Z) sees for each light height, for recording the angular width of
-// the penumbra.
-
-inline std::array<double, LEVELS> elevations(const light &Light, double X, double Y, double Z)
-{
-   std::array<double, LEVELS> result;
-   const double distance = std::hypot(Light.x - X, Light.y - Y);
-   for (int k=0; k < LEVELS; ++k) result[k] = std::atan2(double(Light.z[k]) - Z, distance);
-   return result;
-}
-
 // A region of pixels about the light.  The along axis is the dominant one and Sign is the direction away from the
 // light.  Lines are the grid lines across the along axis, visited in order of their distance from the light.  A band
 // is a range of cross positions within the region, from Lo to Hi inclusive.
@@ -782,19 +771,9 @@ class sweep {
    }
 };
 
-// Sweeps every region on the calling thread.
-
-inline bool sweep_serial(const field &F, const light &L)
-{
-   sweep s(F, L);
-   if (not s.plan(1)) return false;
-   for (int t=0; t < s.task_count(); ++t) s.run(t);
-   return true;
-}
-
 // Divides the sweep into at most Workers units and runs them concurrently.  Launch(Count, Function) must start
 // Function(I) for each I from 0 to Count - 1 on its own thread and wait for all of them, because a unit can wait on any
-// other.  The result is identical to the serial sweep.
+// other.  The result is identical to a sweep planned as one unit.
 
 template <class LAUNCH>
 inline bool sweep_parallel(const field &F, const light &L, int Workers, LAUNCH &&Launch)

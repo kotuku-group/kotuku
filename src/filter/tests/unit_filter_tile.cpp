@@ -2,8 +2,8 @@
 
 Unit tests for TileFX: lattice shift normalisation, axis-aligned tap computation with and without a lattice shift,
 reflected axes, mirrored repetition, nearest-neighbour sampling, directional flips, and resolution of the tile
-rectangle and origin in user-space and bounding-box units.  Included by filter.cpp and run through MODTest() with the
-option "filter:tile".
+rectangle and origin in user-space and bounding-box units.  Included by classes/filter_tile.cpp and run through
+MODTest() with the option "filter:tile".
 
 *********************************************************************************************************************/
 

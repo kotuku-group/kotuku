@@ -170,20 +170,6 @@ static bool scatter_particle_active(const ScatterParticle &Particle)
 }
 
 //********************************************************************************************************************
-
-static double scatter_srgb_to_linear(double Value)
-{
-   const double v = std::clamp(Value, 0.0, 1.0);
-   return (v <= 0.04045) ? (v / 12.92) : std::pow((v + 0.055) / 1.055, 2.4);
-}
-
-static double scatter_linear_to_srgb(double Value)
-{
-   const double v = std::clamp(Value, 0.0, 1.0);
-   return (v <= 0.0031308) ? (v * 12.92) : ((std::pow(v, 1.0 / 2.4) * 1.055) - 0.055);
-}
-
-//********************************************************************************************************************
 // An RGBA8 input in straight alpha, with a table that decodes its colour bytes to the working colour space.
 
 struct scatter_image {
@@ -214,8 +200,8 @@ static ERR scatter_prepare_image(extScatterFX *Self, const filter_surface_view &
    for (int i = 0; i < 256; i++) {
       const double v = double(i) / 255.0;
       double value;
-      if (WorkingLinear) value = source_linear ? v : scatter_srgb_to_linear(v);
-      else value = source_linear ? scatter_linear_to_srgb(v) : v;
+      if (WorkingLinear) value = source_linear ? v : filter_srgb_to_linear(v);
+      else value = source_linear ? filter_linear_to_srgb(v) : v;
       Image.ToWorking[i] = float(value);
    }
    return ERR::Okay;
@@ -478,15 +464,15 @@ static void scatter_draw_particle(const scatter_band &Band, const scatter_instan
             double g = double(src[1]) * inverse * Instance.TintG;
             double b = double(src[2]) * inverse * Instance.TintB;
             if (not Band.LinearRGB) {
-               r = scatter_srgb_to_linear(r);
-               g = scatter_srgb_to_linear(g);
-               b = scatter_srgb_to_linear(b);
+               r = filter_srgb_to_linear(r);
+               g = filter_srgb_to_linear(g);
+               b = filter_srgb_to_linear(b);
             }
             scatter_shift_colour(Instance.Shift, r, g, b);
             if (not Band.LinearRGB) {
-               r = scatter_linear_to_srgb(r);
-               g = scatter_linear_to_srgb(g);
-               b = scatter_linear_to_srgb(b);
+               r = filter_linear_to_srgb(r);
+               g = filter_linear_to_srgb(g);
+               b = filter_linear_to_srgb(b);
             }
             src[0] = float(r) * alpha;
             src[1] = float(g) * alpha;
@@ -793,7 +779,7 @@ static ERR SCATTERFX_Draw(extScatterFX *Self, struct acDraw *Args)
    }
 
    auto working_colour = [&](float Value) {
-      return float(linear_rgb ? scatter_srgb_to_linear(Value) : std::clamp(double(Value), 0.0, 1.0));
+      return float(linear_rgb ? filter_srgb_to_linear(Value) : std::clamp(double(Value), 0.0, 1.0));
    };
    const float bkgd_alpha = std::clamp(Self->BkgdColour.Alpha, 0.0f, 1.0f);
    const std::array<float, 4> bkgd_colour = {
@@ -1222,8 +1208,7 @@ static ERR update_scatter_colour(extScatterFX *Self, FRGB &Field, const FRGB *Va
       std::clamp(Value->Alpha, 0.0f, 1.0f)
    };
 
-   if ((Field.Red != clamped.Red) or (Field.Green != clamped.Green) or (Field.Blue != clamped.Blue) or
-       (Field.Alpha != clamped.Alpha)) {
+   if (not same_colour(Field, clamped)) {
       Field = clamped;
       effect_modified(Self);
    }

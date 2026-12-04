@@ -88,18 +88,6 @@ struct gradientmap_stop {
    gradientmap_rgba Colour;
 };
 
-static double gradientmap_srgb_to_linear(double Value)
-{
-   const double v = std::clamp(Value, 0.0, 1.0);
-   return (v <= 0.04045) ? (v / 12.92) : std::pow((v + 0.055) / 1.055, 2.4);
-}
-
-static double gradientmap_linear_to_srgb(double Value)
-{
-   const double v = std::clamp(Value, 0.0, 1.0);
-   return (v <= 0.0031308) ? (v * 12.92) : ((std::pow(v, 1.0 / 2.4) * 1.055) - 0.055);
-}
-
 //********************************************************************************************************************
 // Returns the ramp position of a scalar in [0, 1], or GRADIENTMAP_CLIPPED if the CLIP spread method excludes it.
 
@@ -257,8 +245,8 @@ static ERR prepare_gradient_strip(extGradientMapFX *Self, bool LinearRGB, std::v
    const bool grad_linear = grad_view.Encoding IS CS::LINEAR_RGB;
    for (int i = 0; i < 256; i++) {
       const double v = double(i) * (1.0 / 255.0);
-      if (LinearRGB) to_working[i] = grad_srgb ? gradientmap_srgb_to_linear(v) : v;
-      else to_working[i] = grad_linear ? gradientmap_linear_to_srgb(v) : v;
+      if (LinearRGB) to_working[i] = grad_srgb ? filter_srgb_to_linear(v) : v;
+      else to_working[i] = grad_linear ? filter_linear_to_srgb(v) : v;
    }
 
    auto decode_pixel = [&](const uint8_t *Pixel) -> gradientmap_rgba {
@@ -379,11 +367,11 @@ struct gradientmap_ramp {
          Kind = source_kind::STOPS;
          for (const auto &stop : Self->Stops) {
             const double r = LinearRGB ?
-               gradientmap_srgb_to_linear(stop.RGB.Red) : std::clamp(double(stop.RGB.Red), 0.0, 1.0);
+               filter_srgb_to_linear(stop.RGB.Red) : std::clamp(double(stop.RGB.Red), 0.0, 1.0);
             const double g = LinearRGB ?
-               gradientmap_srgb_to_linear(stop.RGB.Green) : std::clamp(double(stop.RGB.Green), 0.0, 1.0);
+               filter_srgb_to_linear(stop.RGB.Green) : std::clamp(double(stop.RGB.Green), 0.0, 1.0);
             const double b = LinearRGB ?
-               gradientmap_srgb_to_linear(stop.RGB.Blue) : std::clamp(double(stop.RGB.Blue), 0.0, 1.0);
+               filter_srgb_to_linear(stop.RGB.Blue) : std::clamp(double(stop.RGB.Blue), 0.0, 1.0);
             const double a = std::clamp(double(stop.RGB.Alpha), 0.0, 1.0);
             Stops.push_back({ stop.Offset, { r, g, b, a } });
          }
@@ -397,9 +385,9 @@ struct gradientmap_ramp {
                const auto &c = it->second[i];
                if (LinearRGB) {
                   ColourMap[i] = {
-                     gradientmap_srgb_to_linear(c.Red),
-                     gradientmap_srgb_to_linear(c.Green),
-                     gradientmap_srgb_to_linear(c.Blue),
+                     filter_srgb_to_linear(c.Red),
+                     filter_srgb_to_linear(c.Green),
+                     filter_srgb_to_linear(c.Blue),
                      1.0
                   };
                }
@@ -428,7 +416,7 @@ struct gradientmap_ramp {
       Bands.resize(256);
       const int block_size = std::max(1, int((1.0 - Resolution) * 256.0));
       auto encode = [Linear](double Value) {
-         return Linear ? gradientmap_linear_to_srgb(Value) : std::clamp(Value, 0.0, 1.0);
+         return Linear ? filter_linear_to_srgb(Value) : std::clamp(Value, 0.0, 1.0);
       };
 
       for (int i = 0; i < 256; i += block_size) {
@@ -447,9 +435,9 @@ struct gradientmap_ramp {
             std::sqrt(sum.r / count), std::sqrt(sum.g / count), std::sqrt(sum.b / count), std::sqrt(sum.a / count)
          };
          if (Linear) {
-            band.r = gradientmap_srgb_to_linear(band.r);
-            band.g = gradientmap_srgb_to_linear(band.g);
-            band.b = gradientmap_srgb_to_linear(band.b);
+            band.r = filter_srgb_to_linear(band.r);
+            band.g = filter_srgb_to_linear(band.g);
+            band.b = filter_srgb_to_linear(band.b);
          }
          std::fill(Bands.begin() + i, Bands.begin() + end, band);
       }
@@ -647,9 +635,9 @@ static ERR GRADIENTMAPFX_Draw(extGradientMapFX *Self, struct acDraw *Args)
    const bool src_linear = straight_source.Encoding IS CS::LINEAR_RGB;
    for (int i = 0; i < 256; i++) {
       const double v = double(i) * (1.0 / 255.0);
-      to_linear[i] = src_srgb ? gradientmap_srgb_to_linear(v) : v;
+      to_linear[i] = src_srgb ? filter_srgb_to_linear(v) : v;
       if (linear_rgb) to_channel[i] = to_linear[i];
-      else to_channel[i] = src_linear ? gradientmap_linear_to_srgb(v) : v;
+      else to_channel[i] = src_linear ? filter_linear_to_srgb(v) : v;
    }
 
    uint32_t empty_pixel = 0u;

@@ -4,7 +4,7 @@ Unit tests for ScatterFX candidate generation: key determinism, the fractional d
 monotonicity, weighted motif selection, size and aspect variation bounds, stacking order stability, cell range and
 lattice limits, analytic edge coverage, layer periods and periodic wrapping, blend modes, mipmap level selection,
 OKLCH colour variation and random mirroring.
-Included by filter.cpp and run through MODTest() with the option "filter:scatter".
+Included by classes/filter_scatter.cpp and run through MODTest() with the option "filter:scatter".
 
 *********************************************************************************************************************/
 

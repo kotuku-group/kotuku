@@ -1,4 +1,4 @@
-// Filter region and primitive geometry.  Part of the filter.cpp unity build.
+// Filter region and primitive geometry.
 
 //********************************************************************************************************************
 // Compute a bounding box region when the AspectRatio is NONE.  The region extends from the bounds by distances

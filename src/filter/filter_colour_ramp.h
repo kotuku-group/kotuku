@@ -7,8 +7,8 @@
 // both, restoring the effect's default output.
 //
 // Ramp colours are written as authored, without conversion to the effect's colour space, and keep the opacity of
-// their stops.  This header relies on definitions from vector.h and filter.cpp, so it is only included by the filter
-// sources compiled within filter.cpp.
+// their stops.  This header relies on definitions from vector.h and filter.h, which the Filter module supplies as
+// precompiled headers, so it is only included by Filter module sources.
 
 #pragma once
 

@@ -245,8 +245,6 @@ inline float filter_height_sample(const uint8_t *Row, int X, int Alpha)
 // A resolved input binding in the draw plan.  Producer is set for references to earlier effects, otherwise Source
 // names a standard source.
 
-struct filter_step;
-
 struct filter_input {
    VSF Source;               // Source kind, or VSF::REFERENCE for a producer
    filter_input_role Role;   // The effect field that declared the binding
@@ -380,6 +378,31 @@ inline bool read_numeric_sample(const filter_surface_view &Source, int X, int Y,
 }
 
 //********************************************************************************************************************
+// IEC 61966-2-1 sRGB transfer functions.  The clamped forms limit the value to [0, 1] and suit byte and colour stop
+// conversions.  The unclamped forms continue the piecewise curve outside [0, 1] for colour models that must carry
+// out-of-gamut components through a conversion.
+
+inline double filter_srgb_to_linear_unclamped(double Value)
+{
+   return (Value <= 0.04045) ? (Value / 12.92) : std::pow((Value + 0.055) / 1.055, 2.4);
+}
+
+inline double filter_linear_to_srgb_unclamped(double Value)
+{
+   return (Value <= 0.0031308) ? (Value * 12.92) : ((std::pow(Value, 1.0 / 2.4) * 1.055) - 0.055);
+}
+
+inline double filter_srgb_to_linear(double Value)
+{
+   return filter_srgb_to_linear_unclamped(std::clamp(Value, 0.0, 1.0));
+}
+
+inline double filter_linear_to_srgb(double Value)
+{
+   return filter_linear_to_srgb_unclamped(std::clamp(Value, 0.0, 1.0));
+}
+
+//********************************************************************************************************************
 // Samples a scalar or vector map from a named input, applying the input contract's channel selection, transfer
 // curve, interpolation, edge mode and fallback.
 
@@ -434,7 +457,7 @@ struct filter_map_view {
       const bool linear = (Contract.Transfer IS filter_map_transfer::LINEAR) and (Source.Encoding IS CS::SRGB);
       for (size_t i = 0; i < LUT.size(); i++) {
          const auto stored = double(i) / 255.0;
-         LUT[i] = linear ? decode_srgb(stored) : stored;
+         LUT[i] = linear ? filter_srgb_to_linear_unclamped(stored) : stored;
       }
       return true;
    }
@@ -454,7 +477,7 @@ struct filter_map_view {
          }
 
          if ((Contract.Transfer IS filter_map_transfer::LINEAR) and (Source.Encoding IS CS::SRGB)) {
-            value = decode_srgb(value);
+            value = filter_srgb_to_linear_unclamped(value);
          }
          return value;
       };
@@ -484,10 +507,6 @@ struct filter_map_view {
 
    private:
    friend struct filter_param_sampler;
-
-   static double decode_srgb(double Value) {
-      return Value <= 0.04045 ? Value / 12.92 : std::pow((Value + 0.055) / 1.055, 2.4);
-   }
 
    template<bool Parameter = false>
    filter_map_value tap(int64_t X, int64_t Y, const double *LUT = nullptr) const {

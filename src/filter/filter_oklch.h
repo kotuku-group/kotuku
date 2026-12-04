@@ -15,18 +15,6 @@ struct lch {
    bool Neutral;
 };
 
-inline double srgb_to_linear(double Value)
-{
-   const double v = std::clamp(Value, 0.0, 1.0);
-   return (v <= 0.04045) ? (v / 12.92) : std::pow((v + 0.055) / 1.055, 2.4);
-}
-
-inline double linear_to_srgb(double Value)
-{
-   const double v = std::clamp(Value, 0.0, 1.0);
-   return (v <= 0.0031308) ? (v * 12.92) : ((std::pow(v, 1.0 / 2.4) * 1.055) - 0.055);
-}
-
 //********************************************************************************************************************
 // OKLCH conversion of a straight linear RGB colour.
 

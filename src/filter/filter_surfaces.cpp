@@ -1,4 +1,4 @@
-// Surface storage: acquisition, recycling and numeric targets.  Part of the filter.cpp unity build.
+// Surface storage: acquisition, recycling and numeric targets.
 
 //********************************************************************************************************************
 // Trim idle storage only.  The draw owns every checked-out slot, and the renderer owns the final slot until

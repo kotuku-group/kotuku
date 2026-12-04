@@ -1,4 +1,4 @@
-// Parameter maps: parsing, serialisation and lookup.  Part of the filter.cpp unity build.
+// Parameter maps: parsing, serialisation and lookup.
 
 //********************************************************************************************************************
 // Parameter maps share a single table grouped by consumer.  The descriptor span is static for each effect class.

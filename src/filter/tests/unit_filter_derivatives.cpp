@@ -1,8 +1,8 @@
 /*********************************************************************************************************************
 
 Unit tests for scalar height extraction and derivatives, including transformed spacing and missing taps.  Also
-checks required named inputs in the filter planner.  Included by filter.cpp and run through MODTest() with the
-option "filter:derivatives".
+checks required named inputs in the filter planner.  Included by classes/filter_flood.cpp and run through MODTest()
+with the option "filter:derivatives".
 
 *********************************************************************************************************************/
 

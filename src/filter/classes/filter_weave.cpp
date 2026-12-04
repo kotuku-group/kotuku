@@ -247,7 +247,7 @@ struct weave_writer {
       auto out = pixel(X, Y);
       if (Colours) write_colour_ramp_pixel(*Colours, Value, out, R, G, B, A);
       else {
-         const auto grey = byte(LinearRGB ? filter_oklch::linear_to_srgb(Value) : Value);
+         const auto grey = byte(LinearRGB ? filter_linear_to_srgb(Value) : Value);
          out[R] = out[G] = out[B] = grey;
          out[A] = 255;
       }
@@ -269,7 +269,7 @@ struct weave_writer {
 
       auto encode = [&](double Component) {
          const double straight = Component / Value.A;
-         return byte(LinearRGB ? filter_oklch::linear_to_srgb(straight) : straight);
+         return byte(LinearRGB ? filter_linear_to_srgb(straight) : straight);
       };
       out[R] = encode(Value.R);
       out[G] = encode(Value.G);

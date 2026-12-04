@@ -2,7 +2,7 @@
 
 Unit tests for LookupFX: coordinate wrapping, the per-draw coordinate pipeline, and drawn lookups whose numerical
 inputs and maps are written by test effects so that NaN, -0.0 and out-of-range values can be checked exactly.
-Included by filter.cpp and run through MODTest() with the option "filter:lookup".
+Included by classes/filter_lookup.cpp and run through MODTest() with the option "filter:lookup".
 
 *********************************************************************************************************************/
 

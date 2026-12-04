@@ -28,14 +28,7 @@ conditions.
 
 *********************************************************************************************************************/
 
-template<class T> struct stack_blur_tables
-{
-  static uint16_t const g_stack_blur8_mul[255];
-  static uint8_t  const g_stack_blur8_shr[255];
-};
-
-template<class T>
-uint16_t const stack_blur_tables<T>::g_stack_blur8_mul[255] =
+static constexpr uint16_t glStackBlurMul[255] =
 {
   512,512,456,512,328,456,335,512,405,328,271,456,388,335,292,512,
   454,405,364,328,298,271,496,456,420,388,360,335,312,292,273,512,
@@ -55,8 +48,7 @@ uint16_t const stack_blur_tables<T>::g_stack_blur8_mul[255] =
   289,287,285,282,280,278,275,273,271,269,267,265,263,261,259
 };
 
-template<class T>
-uint8_t const stack_blur_tables<T>::g_stack_blur8_shr[255] =
+static constexpr uint8_t glStackBlurShr[255] =
 {
     9, 11, 12, 13, 13, 14, 14, 15, 15, 15, 15, 16, 16, 16, 16, 17,
    17, 17, 17, 17, 17, 17, 18, 18, 18, 18, 18, 18, 18, 18, 18, 19,
@@ -322,7 +314,7 @@ static ERR blur_axis(extBlurFX *Effect, const uint8_t *InData, uint8_t *OutData,
 
    auto stack_blur = [&](const uint8_t *Src, uint8_t *Dest, int R) {
       stack_blur_axis(Src, Dest, line_step, pixel_step, lines, count, R,
-         stack_blur_tables<int>::g_stack_blur8_mul[R], stack_blur_tables<int>::g_stack_blur8_shr[R], Edge);
+         glStackBlurMul[R], glStackBlurShr[R], Edge);
    };
 
    if (Radius > MAX_BLUR_RADIUS) Radius = MAX_BLUR_RADIUS;

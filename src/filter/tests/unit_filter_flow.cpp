@@ -5,7 +5,7 @@ curl, direction-field modes, cross-section profiles and taper, RK2 midpoint stre
 seeding determinism, clip-invariant stacking order, external-direction blending, periodic noise validation, and the
 LIC grain, kernel normalisation, anti-aliased sampling and convolution, and the FOLDS stream function and fold
 shaping.
-Included by filter.cpp and run through MODTest() with the option "filter:flow".
+Included by classes/filter_flow.cpp and run through MODTest() with the option "filter:flow".
 
 *********************************************************************************************************************/
 

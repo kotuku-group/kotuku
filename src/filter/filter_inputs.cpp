@@ -1,4 +1,4 @@
-// Reading effect inputs, standard sources and parameter samplers.  Part of the filter.cpp unity build.
+// Reading effect inputs, standard sources and parameter samplers.
 
 static ERR get_source_graphic(extVectorFilter *, filter_surface_view &);
 
