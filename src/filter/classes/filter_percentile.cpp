@@ -57,7 +57,6 @@ Future work
 
 #include <bit>
 #include <optional>
-#include "../filter_oklch.h"
 #include "../percentile_rank.h"
 
 static constexpr size_t PERCENTILE_MAX_WORK = 256u * 1024u * 1024u;
@@ -414,7 +413,7 @@ static ERR prepare_percentile_luminance(extPercentileFX *Self, const percentile_
 {
    static const auto linear = []() {
       std::array<double, 256> values;
-      for (size_t i=0; i < values.size(); ++i) values[i] = filter_oklch::srgb_to_linear(double(i) / 255.0);
+      for (size_t i=0; i < values.size(); ++i) values[i] = filter_srgb_to_linear(double(i) / 255.0);
       return values;
    }();
 

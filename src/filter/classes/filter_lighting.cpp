@@ -445,7 +445,6 @@ class extLightingFX : public extFilterEffect {
    bool   Linear = false;                        // True if lighting is computed in linear RGB.
    std::vector<light_record> Lights = { light_record() }; // Configured lights in order; never empty
    bool   Configured = false;          // True once a light method has replaced the implicit light
-   LS     LightSource = LS::DISTANT;   // Kind of the first light, set per draw
    bool   UnitXProvided = false, UnitYProvided = false;
    LFX    Features = DEFAULT_FEATURES; // Enhanced lighting features
    double Cavity   = DEFAULT_CAVITY;   // Strength of the CAVITY feature
@@ -1280,19 +1279,19 @@ void extLightingFX::render_svg(int StartY, int EndY, const objBitmap *Bitmap, co
       else render_svg_rows<true>(StartY, EndY, Bitmap, NormalHeight, Width, Height, Source);
    };
 
-   if (LightSource IS LS::DISTANT) {
+   if (Light.kind IS LS::DISTANT) {
       render([&Light](int, int, uint8_t, point3 &STL) -> FRGB {
          STL = Light.direction;
          return Light.colour;
       });
    }
-   else if (LightSource IS LS::SPOT) {
+   else if (Light.kind IS LS::SPOT) {
       render([&Light, &surface_delta](int X, int Y, uint8_t Alpha, point3 &STL) -> FRGB {
          STL = surface_delta(X, Y, Alpha);
          return Light.spot_colour(STL);
       });
    }
-   else if (LightSource IS LS::POINT) {
+   else if (Light.kind IS LS::POINT) {
       render([&Light, &surface_delta](int X, int Y, uint8_t Alpha, point3 &STL) -> FRGB {
          STL = surface_delta(X, Y, Alpha);
          return Light.colour;
@@ -1337,7 +1336,6 @@ ERR extLightingFX::draw()
 
    Linear = effect_colour_space(this) IS VCS::LINEAR_RGB;
    LightColour = Linear ? LinearColour : Colour;
-   LightSource = Lights.front().Kind;
 
    const double scale = Filter->Render->uniform_scale();
 

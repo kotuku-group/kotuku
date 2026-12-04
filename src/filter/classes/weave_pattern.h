@@ -460,10 +460,8 @@ struct weave_minification {
    double WarpLift, WeftLift;
    weave_yarn Warp, Weft;
 
-   weave_minification(const weave_pattern &Pattern, const weave_geometry &Geometry) :
-      weave_minification(minified(Geometry) ? Pattern.warp_over_fraction() : 0.0, Geometry) { }
-
-   // Accepts a precomputed weave_pattern::warp_over_fraction(), for geometry that varies per pixel.
+   // WarpOverFraction is weave_pattern::warp_over_fraction() if minified(Geometry), otherwise 0.  The caller computes
+   // it once so that geometry varying per pixel does not recount the pattern.
    weave_minification(double WarpOverFraction, const weave_geometry &Geometry) :
       WarpBlend(weave_smoothstep(0.25, 1.0, Geometry.PixelX)),
       WeftBlend(weave_smoothstep(0.25, 1.0, Geometry.PixelY)),
@@ -544,8 +542,8 @@ struct weave_base_colour {
 
    weave_base_colour(weave_rgba Colour, bool Varied) :
       SRGB(Colour),
-      Linear { filter_oklch::srgb_to_linear(SRGB.R), filter_oklch::srgb_to_linear(SRGB.G),
-         filter_oklch::srgb_to_linear(SRGB.B) },
+      Linear { filter_srgb_to_linear(SRGB.R), filter_srgb_to_linear(SRGB.G),
+         filter_srgb_to_linear(SRGB.B) },
       LCH(Varied ? filter_oklch::from_linear(Linear.r, Linear.g, Linear.b) : filter_oklch::lch{}) { }
 
    explicit weave_base_colour(const FRGB &Colour) :
@@ -593,8 +591,8 @@ inline weave_rgba weave_yarn_colour(const weave_yarn &Yarn, const weave_base_col
       return { rgb.r * weight, rgb.g * weight, rgb.b * weight, alpha };
    }
 
-   return { filter_oklch::linear_to_srgb(rgb.r * shade) * alpha, filter_oklch::linear_to_srgb(rgb.g * shade) * alpha,
-      filter_oklch::linear_to_srgb(rgb.b * shade) * alpha, alpha };
+   return { filter_linear_to_srgb(rgb.r * shade) * alpha, filter_linear_to_srgb(rgb.g * shade) * alpha,
+      filter_linear_to_srgb(rgb.b * shade) * alpha, alpha };
 }
 
 inline weave_rgba weave_over(const weave_rgba &Top, const weave_rgba &Bottom)

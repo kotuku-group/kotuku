@@ -1,4 +1,4 @@
-// Construction and validation of the draw plan.  Part of the filter.cpp unity build.
+// Construction and validation of the draw plan.
 
 //********************************************************************************************************************
 // Reports why the authored effect order is invalid, distinguishing a dependency cycle from a producer that merely

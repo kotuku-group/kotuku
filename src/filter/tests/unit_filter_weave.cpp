@@ -1,7 +1,7 @@
 /*********************************************************************************************************************
 
-Unit tests for WeaveFX math core (weave_pattern.h), included by filter.cpp and run through MODTest() with the
-option "filter:weave".
+Unit tests for WeaveFX math core (weave_pattern.h), included by classes/filter_weave.cpp and run through MODTest()
+with the option "filter:weave".
 
 *********************************************************************************************************************/
 

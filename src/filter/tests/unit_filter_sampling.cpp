@@ -2,8 +2,8 @@
 
 Unit tests for filter_float_sampler: nearest and bilinear sampling of SCALAR_F32 and VECTOR_F32 rows, FEM edge
 addressing, the exclusion and renormalisation of invalid taps, and nearest-tie rounding.  Also tests
-filter_tap_resolver, which applies edge modes to rotated source regions.  Included by filter.cpp and
-run through MODTest() with the option "filter:sampling".
+filter_tap_resolver, which applies edge modes to rotated source regions.  Compiled as its own source file when
+UNIT_TESTS is enabled and run through MODTest() with the option "filter:sampling".
 
 *********************************************************************************************************************/
 

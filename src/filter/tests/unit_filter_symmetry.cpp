@@ -1,7 +1,8 @@
 /*********************************************************************************************************************
 
-Pure geometry tests for the four reflection lattices.  Included by filter.cpp and run through MODTest() with the
-option "filter:symmetry".  Chamber vertices and mirror normals are defined independently of the folding algorithms.
+Pure geometry tests for the four reflection lattices.  Included by classes/filter_symmetry.cpp and run through
+MODTest() with the option "filter:symmetry".  Chamber vertices and mirror normals are defined independently of the
+folding algorithms.
 
 *********************************************************************************************************************/
 

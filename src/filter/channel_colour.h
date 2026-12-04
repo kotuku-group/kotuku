@@ -15,15 +15,18 @@ using triplet = std::array<double, 3>;
 
 constexpr double GAMUT_EPSILON = 1e-5;
 
+// ChannelFX carries out-of-gamut components through its colour models, so it uses the unclamped transfer curve.  The
+// encoder returns exactly 1.0 for white so that round trips do not drift below the top byte value.
+
 inline double srgb_to_linear(double Value)
 {
-   return (Value <= 0.04045) ? Value / 12.92 : std::pow((Value + 0.055) / 1.055, 2.4);
+   return filter_srgb_to_linear_unclamped(Value);
 }
 
 inline double linear_to_srgb(double Value)
 {
    if (Value IS 1.0) return 1.0;
-   return (Value <= 0.0031308) ? Value * 12.92 : 1.055 * std::pow(Value, 1.0 / 2.4) - 0.055;
+   return filter_linear_to_srgb_unclamped(Value);
 }
 
 inline constexpr auto glSRGBUnit = [] {

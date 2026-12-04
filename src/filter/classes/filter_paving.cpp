@@ -179,9 +179,6 @@ class extPavingFX : public extFilterEffect {
 
 //********************************************************************************************************************
 
-static constexpr auto &paving_srgb_to_linear = filter_oklch::srgb_to_linear;
-static constexpr auto &paving_linear_to_srgb = filter_oklch::linear_to_srgb;
-
 struct paving_rgba {
    double r, g, b, a;
 };
@@ -189,8 +186,8 @@ struct paving_rgba {
 static paving_rgba paving_working_colour(const FRGB &Colour, bool LinearRGB)
 {
    if (LinearRGB) {
-      return { paving_srgb_to_linear(Colour.Red), paving_srgb_to_linear(Colour.Green),
-         paving_srgb_to_linear(Colour.Blue), double(Colour.Alpha) };
+      return { filter_srgb_to_linear(Colour.Red), filter_srgb_to_linear(Colour.Green),
+         filter_srgb_to_linear(Colour.Blue), double(Colour.Alpha) };
    }
    return { double(Colour.Red), double(Colour.Green), double(Colour.Blue), double(Colour.Alpha) };
 }
@@ -227,10 +224,10 @@ struct paving_map_source {
    void fill_luts(bool SourceLinear, bool WorkingLinear) {
       for (int i=0; i < 256; i++) {
          const double v = double(i) * (1.0 / 255.0);
-         const double lin = SourceLinear ? v : paving_srgb_to_linear(v);
+         const double lin = SourceLinear ? v : filter_srgb_to_linear(v);
          ToLinear[i] = lin;
          if (WorkingLinear) ToWorking[i] = lin;
-         else ToWorking[i] = SourceLinear ? paving_linear_to_srgb(v) : v;
+         else ToWorking[i] = SourceLinear ? filter_linear_to_srgb(v) : v;
       }
    }
 
@@ -631,10 +628,10 @@ static ERR PAVINGFX_Draw(extPavingFX *Self, struct acDraw *Args)
    const paving_rgba alt_solid   = paving_working_colour(Self->AlternateColour, linear_rgb);
    const paving_rgba joint_solid = paving_working_colour(Self->JointColour, linear_rgb);
 
-   const paving_lch elem_lch = paving_lch_from_linear(paving_srgb_to_linear(Self->ElementColour.Red),
-      paving_srgb_to_linear(Self->ElementColour.Green), paving_srgb_to_linear(Self->ElementColour.Blue));
-   const paving_lch alt_lch = paving_lch_from_linear(paving_srgb_to_linear(Self->AlternateColour.Red),
-      paving_srgb_to_linear(Self->AlternateColour.Green), paving_srgb_to_linear(Self->AlternateColour.Blue));
+   const paving_lch elem_lch = paving_lch_from_linear(filter_srgb_to_linear(Self->ElementColour.Red),
+      filter_srgb_to_linear(Self->ElementColour.Green), filter_srgb_to_linear(Self->ElementColour.Blue));
+   const paving_lch alt_lch = paving_lch_from_linear(filter_srgb_to_linear(Self->AlternateColour.Red),
+      filter_srgb_to_linear(Self->AlternateColour.Green), filter_srgb_to_linear(Self->AlternateColour.Blue));
 
    filter_rows(width, 0, height, [=, &sampler, &elem_map, &joint_map, &joint_w_map, &bevel_w_map, &elem_h_map,
       &joint_h_map, &hue_var_map, &chroma_var_map, &light_var_map, &height_var_map](int start, int end) {
@@ -766,8 +763,8 @@ static ERR PAVINGFX_Draw(extPavingFX *Self, struct acDraw *Args)
                elem_hue_varied);
             const double alpha = double(bytes[elem_map.A]) * (1.0 / 255.0);
             if (linear_rgb) return { lin.r, lin.g, lin.b, alpha };
-            return { paving_linear_to_srgb(lin.r), paving_linear_to_srgb(lin.g),
-               paving_linear_to_srgb(lin.b), alpha };
+            return { filter_linear_to_srgb(lin.r), filter_linear_to_srgb(lin.g),
+               filter_linear_to_srgb(lin.b), alpha };
          }
 
          if (not elem_varied) return Sample.Parity ? alt_solid : elem_solid;
@@ -780,8 +777,8 @@ static ERR PAVINGFX_Draw(extPavingFX *Self, struct acDraw *Args)
             elem_hue_varied);
          const double alpha = Sample.Parity ? alt_solid.a : elem_solid.a;
          if (linear_rgb) return { lin.r, lin.g, lin.b, alpha };
-         return { paving_linear_to_srgb(lin.r), paving_linear_to_srgb(lin.g),
-            paving_linear_to_srgb(lin.b), alpha };
+         return { filter_linear_to_srgb(lin.r), filter_linear_to_srgb(lin.g),
+            filter_linear_to_srgb(lin.b), alpha };
       };
 
       auto eval_joint = [&](int X, int Y) -> paving_rgba {
@@ -916,7 +913,7 @@ static ERR update_paving_colour(extPavingFX *Self, FRGB &Field, const FRGB *Valu
 AlternateColour: The colour of odd-parity `CHECKER` cells and `OCTAGON` diamond inserts.
 
 Stored in straight sRGB RGBA format with components clamped to [0, 1].  Defaults to `#6b635a` (opaque).  Ignored by
-layouts other than `CHECKER`, and replaced by #ElementMap when bound.
+layouts other than `CHECKER` and `OCTAGON`, and replaced by #ElementMap when bound.
 
 *********************************************************************************************************************/
 

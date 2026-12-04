@@ -1,7 +1,7 @@
 /*********************************************************************************************************************
 
 Unit tests for EdgeFX field validation, output formats, normal encoding, overflow handling and sampling reach.
-Included by filter.cpp and run through MODTest() with the option "filter:edge".
+Included by classes/filter_edge.cpp and run through MODTest() with the option "filter:edge".
 
 *********************************************************************************************************************/
 

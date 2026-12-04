@@ -1,7 +1,7 @@
 /*********************************************************************************************************************
 
 Unit tests for the transmitted ray, derivative transforms, length resolution and the required height binding.
-Included by filter.cpp and run through MODTest() with the option "filter:refraction".
+Included by classes/filter_refraction.cpp and run through MODTest() with the option "filter:refraction".
 
 *********************************************************************************************************************/
 

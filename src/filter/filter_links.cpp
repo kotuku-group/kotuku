@@ -1,4 +1,4 @@
-// Input references between effects, and the links that track them.  Part of the filter.cpp unity build.
+// Input references between effects, and the links that track them.
 
 //********************************************************************************************************************
 // Logs a problem with one of an effect's inputs, identifying the field or named slot, and returns Error.
