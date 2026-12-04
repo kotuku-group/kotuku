@@ -336,6 +336,45 @@ function dragClipboard(View:table!):obj
    return View._dragClipboard
 end
 
+-- A generic transfer tile for drag sources that do not supply a custom preview.
+
+function defaultDragPreview(View:table!):obj
+   local parent = View.scene.surface
+   -- Wayland requires a child surface to keep the preview above its window.
+   local parent_id = (parent.display.displayType is DT_WAYLAND) ? parent.id : 0
+   local preview = parent.new('Surface', {
+      parent = parent_id, presence = SPT_NONE, width = 44, height = 44,
+      flags = RNF_COMPOSITE | RNF_NO_FOCUS | RNF_STICK_TO_FRONT
+   })
+
+   try
+      check preview.buffer.mtDrawRectangle(0, 0, 44, 44, 0, BAF_FILL)
+      local scene = preview.new('VectorScene', { surface = preview, bitmap = preview.buffer })
+      local viewport = scene.new('VectorViewport', { width = 44, height = 44 })
+      viewport.new('VectorRectangle', {
+         x = 1, y = 1, width = 42, height = 42, cornerX = 6, cornerY = 6,
+         fill = View.theme.list.textSelectBkgd
+      })
+      local icon:table
+      try
+         icon = gui.createIcon(scene, 'items/file_transfer', 28, f'fill({View.theme.list.textSelect})')
+      except e
+         viewport.new('VectorEllipse', { cx = 22, cy = 22, radius = 14, fill = View.theme.list.textSelect })
+      success
+         viewport.new('VectorRectangle', {
+            x = 8 - icon.margin, y = 8 - icon.margin,
+            width = 28 + icon.margin * 2, height = 28 + icon.margin * 2, fill = icon.fill
+         })
+      end
+      check scene.acDraw()
+      return preview
+   except e
+      preview.free()
+      raise
+   end
+end
+
+----------------------------------------------------------------------------------------------------------------------
 -- Called when the pointer has travelled far enough from a press.  The dragStart event returns the payload, or nil to
 -- refuse the drag.  Only one attempt is made for each press.
 
@@ -377,6 +416,7 @@ function beginDrag(View:table!, Press:table!)
    session.preview  = payload.preview
 
    local clipboard = dragClipboard(View)
+   if not session.preview then session.preview = defaultDragPreview(View) end
    session._sourceID = clipboard.id
    View._dragSession = session
    glDragSession = session
