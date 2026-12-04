@@ -238,7 +238,7 @@ when the pipeline is drawn.  If the producer is removed, this field is cleared a
 
 *********************************************************************************************************************/
 
-static ERR FILTEREFFECT_SET_Input(extFilterEffect *Self, extFilterEffect *Value)
+ERR FILTEREFFECT_SET_Input(extFilterEffect *Self, extFilterEffect *Value)
 {
    if (Value) {
       if (auto error = check_filter_reference(Self, Value, filter_input_role::INPUT); error != ERR::Okay) {
@@ -353,7 +353,7 @@ another effect, set the #Input field instead and this field will be set to `REFE
 
 *********************************************************************************************************************/
 
-static ERR FILTEREFFECT_SET_SourceType(extFilterEffect *Self, VSF Value)
+ERR FILTEREFFECT_SET_SourceType(extFilterEffect *Self, VSF Value)
 {
    Self->SourceType = Value;
    effect_modified(Self);
@@ -413,8 +413,6 @@ references, the `xlink` prefix on the enclosing document.  Unsupported effects a
 -END-
 
 *********************************************************************************************************************/
-
-static ERR FILTEREFFECT_GET_XMLDef(extFilterEffect *Self, std::string &Value);
 
 /*********************************************************************************************************************
 

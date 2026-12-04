@@ -613,8 +613,9 @@ The element is `xvg:feSymmetry`.  Only attributes with non-default values are wr
 
 *********************************************************************************************************************/
 
-static ERR symmetry_xml(const extSymmetryFX &Effect, filter_xml_element &Element)
+ERR symmetry_xml(const extFilterEffect &Base, filter_xml_element &Element)
 {
+   const auto &Effect = (const extSymmetryFX &)Base;
    static constexpr CSTRING shapes[] = { "triangle", "square", "rhombus", "hexagon" };
    static constexpr CSTRING edges[] = { "transparent", "clamp", "repeat", "mirror" };
 
@@ -696,3 +697,19 @@ ERR init_symmetryfx(void)
 
    return clSymmetryFX ? ERR::Okay : ERR::AddClass;
 }
+
+//********************************************************************************************************************
+
+filter_operation describe_symmetryfx(const extFilterEffect *Effect)
+{
+   return {
+      .Inputs = filter_inputs::SINGLE,
+      .Sampling = [](const filter_step &Step) { return ((const extSymmetryFX *)Step.Effect)->sampling(); },
+      .InputFormat = true,
+      .InputRegion = false
+   };
+}
+
+#ifdef UNIT_TESTS
+#include "../tests/unit_filter_symmetry.cpp"
+#endif

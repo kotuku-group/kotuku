@@ -672,8 +672,9 @@ static ERR CHANNELFX_SET_Value(extChannelFX *Self, double Value)
 //********************************************************************************************************************
 // Describe the primitive.  The graph serialiser binds active inputs and assigns result names.
 
-static ERR channel_xml(const extChannelFX &Effect, filter_xml_element &Element)
+ERR channel_xml(const extFilterEffect &Base, filter_xml_element &Element)
 {
+   const auto &Effect = (const extChannelFX &)Base;
    Element.Name = "xvg:feChannel";
 
    static constexpr std::string_view models[] = { "rgb", "hsl", "hsv", "lab" };
@@ -746,4 +747,33 @@ ERR init_channelfx(void)
       fl::Path(MOD_PATH));
 
    return clChannelFX ? ERR::Okay : ERR::AddClass;
+}
+
+//********************************************************************************************************************
+
+filter_operation describe_channelfx(const extFilterEffect *Effect)
+{
+   const auto channel = (const extChannelFX *)Effect;
+   return {
+      .Inputs = (channel->Operation IS CHO::ASSEMBLE) ? filter_inputs::GENERATOR : filter_inputs::SINGLE,
+      .Format = channel_output_format(channel->Operation)
+   };
+}
+
+#ifdef UNIT_TESTS
+#include "../tests/unit_filter_scene.h"
+#include "../tests/unit_filter_channel.cpp"
+#endif
+
+ERR bind_channel_xml(const extFilterEffect &Base, filter_xml_element &Element, const filter_positions &Positions,
+   size_t Consumer, std::span<filter_xml_element> Graph)
+{
+   const auto channel = (const extChannelFX *)&Base;
+   for (size_t slot = 0; slot < channel->MapInputs.size(); slot++) {
+      const auto &input = channel->MapInputs[slot];
+      if ((input.Source IS VSF::NONE) or (not channel_input_active(channel, slot))) continue;
+      if (auto error = bind_filter_xml_input(Element, glChannelInputAttributes[slot], input.Source, input.Reference,
+          Positions, Consumer, Graph); error != ERR::Okay) return error;
+   }
+   return ERR::Okay;
 }

@@ -1,68 +1,5 @@
 
-#include <ranges>
-#include "filter.h"
-
 //#define EXPORT_FILTER_BITMAP
-
-#include "filter_render_utils.cpp"
-#include "filter_derivatives.h"
-#include "filter_xml.cpp"
-
-//********************************************************************************************************************
-
-#include "classes/filter_effect.cpp"
-#include "classes/filter_blur.cpp"
-#include "classes/filter_cellular.cpp"
-#include "classes/filter_channel.cpp"
-#include "classes/filter_colourmatrix.cpp"
-#include "classes/filter_composite.cpp"
-#include "classes/filter_convolve.cpp"
-#include "classes/filter_displacement.cpp"
-#include "classes/filter_edge.cpp"
-#include "classes/filter_flood.cpp"
-#include "classes/filter_flow.cpp"
-#include "classes/filter_gradientmap.cpp"
-#include "classes/filter_image.cpp"
-#include "classes/filter_lighting.cpp"
-#include "classes/filter_lookup.cpp"
-#include "classes/filter_math.cpp"
-#include "classes/filter_merge.cpp"
-#include "classes/filter_morphology.cpp"
-#include "classes/filter_offset.cpp"
-#include "classes/filter_paving.cpp"
-#include "classes/filter_percentile.cpp"
-#include "classes/filter_refraction.cpp"
-#include "classes/filter_remap.cpp"
-#include "classes/filter_scatter.cpp"
-#include "classes/filter_source.cpp"
-#include "classes/filter_symmetry.cpp"
-#include "classes/filter_tile.cpp"
-#include "classes/filter_turbulence.cpp"
-#include "classes/filter_wavefunction.cpp"
-#include "classes/filter_weave.cpp"
-
-#include "filter_links.cpp"
-#include "filter_operations.cpp"
-#include "filter_params.cpp"
-#include "filter_plan.cpp"
-#include "filter_geometry.cpp"
-#include "filter_surfaces.cpp"
-#include "filter_inputs.cpp"
-#include "filter_regions.cpp"
-
-#ifdef UNIT_TESTS
-#include "tests/unit_filter_sampling.cpp"
-#include "tests/unit_filter_derivatives.cpp"
-#include "tests/unit_filter_lookup.cpp"
-#include "tests/unit_filter_refraction.cpp"
-#include "tests/unit_filter_edge.cpp"
-#include "tests/unit_filter_tile.cpp"
-#include "tests/unit_filter_scatter.cpp"
-#include "tests/unit_filter_flow.cpp"
-#include "tests/unit_filter_weave.cpp"
-#include "tests/unit_filter_percentile.cpp"
-#include "tests/unit_filter_channel.cpp"
-#include "tests/unit_filter_symmetry.cpp"
 
 //********************************************************************************************************************
 // Runs the native unit tests through MODTest().  Options names a single suite, e.g. "filter:sampling",
@@ -70,6 +7,7 @@
 // "filter:flow", "filter:weave", "filter:percentile", "filter:channel" or "filter:symmetry".
 // An empty option runs every suite.
 
+#ifdef UNIT_TESTS
 void filter_unit_tests(std::string_view Options, int &Passed, int &Total)
 {
    if (Options.empty() or (Options IS "filter:sampling")) filter_sampling_unit_tests(Passed, Total);
@@ -92,9 +30,8 @@ void filter_unit_tests(std::string_view Options, int &Passed, int &Total)
 
 static bool normal_map_result(const filter_step &Step)
 {
+   if (Step.Operation.NormalMap) return true;
    const auto effect = Step.Effect;
-   if (effect->classID() IS CLASSID::LIGHTINGFX) return ((const extLightingFX *)effect)->Type IS LT::NORMAL;
-   if (effect->classID() IS CLASSID::EDGEFX) return ((const extEdgeFX *)effect)->OutputMode IS EOM::NORMAL;
    if (((effect->classID() IS CLASSID::TILEFX) or (effect->classID() IS CLASSID::LOOKUPFX)) and
        (not Step.Inputs.empty())) {
       if (auto producer = Step.Inputs.front().Producer; producer) return producer->Result.NormalMap;
@@ -326,8 +263,4 @@ static void finish_filter_composition(extVectorFilter *Self)
    Self->Composing = false;
 }
 
-static const filter_interface glFilterInterface = { render_filter, finish_filter_composition };
-
-//********************************************************************************************************************
-
-#include "classes/filter_class.cpp"
+const filter_interface glFilterInterface = { render_filter, finish_filter_composition };

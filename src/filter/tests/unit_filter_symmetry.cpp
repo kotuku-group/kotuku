@@ -350,7 +350,7 @@ bool test_condition_number(kt::Log &Log)
 
 //********************************************************************************************************************
 
-static void filter_symmetry_unit_tests(int &Passed, int &Total)
+void filter_symmetry_unit_tests(int &Passed, int &Total)
 {
    kt::Log log("FilterSymmetryTests");
    log.branch("Running reflection folding unit tests...");

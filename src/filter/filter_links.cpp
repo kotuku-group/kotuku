@@ -3,8 +3,8 @@
 //********************************************************************************************************************
 // Logs a problem with one of an effect's inputs, identifying the field or named slot, and returns Error.
 
-static ERR filter_input_error(const extFilterEffect *Effect, filter_input_role Role, size_t Slot, ERR Error,
-   CSTRING Reason, OBJECTID Producer = 0)
+ERR filter_input_error(const extFilterEffect *Effect, filter_input_role Role, size_t Slot, ERR Error,
+   CSTRING Reason, OBJECTID Producer)
 {
    kt::Log log("FilterPlan");
 
@@ -32,7 +32,7 @@ static ERR filter_input_error(const extFilterEffect *Effect, filter_input_role R
 // Confirms that Producer is a live sibling of Effect within the same filter.  If Positions is provided it is used in
 // place of a linear search of the filter's effect list.
 
-static ERR check_filter_reference(extFilterEffect *Effect, objFilterEffect *Producer, filter_input_role Role,
+ERR check_filter_reference(extFilterEffect *Effect, objFilterEffect *Producer, filter_input_role Role,
    size_t Slot, const filter_positions *Positions)
 {
    if (not Producer) {
@@ -58,7 +58,7 @@ static ERR check_filter_reference(extFilterEffect *Effect, objFilterEffect *Prod
 // Assigns the source of a named input declared by the effect's extension.  Map inputs and optional images
 // may be cleared with VSF::NONE.
 
-static ERR set_named_filter_input(extFilterEffect *Effect, std::string_view Name, VSF Source,
+ERR set_named_filter_input(extFilterEffect *Effect, std::string_view Name, VSF Source,
    objFilterEffect *Reference)
 {
    if (not Effect->FilterExtension) return ERR::NoSupport;
@@ -89,31 +89,14 @@ static ERR set_named_filter_input(extFilterEffect *Effect, std::string_view Name
 // Clears every reference from Effect to Producer, or all of its references if Producer is null.  Dormant references
 // are also detached, because a later SourceType or MixType write can reactivate them.
 
-static void clear_filter_references(extFilterEffect *Effect, objFilterEffect *Producer)
+void clear_filter_references(extFilterEffect *Effect, objFilterEffect *Producer)
 {
    if ((not Producer) or (Effect->Input IS Producer)) Effect->Input = nullptr;
 
    if ((not Producer) or (Effect->Mix IS Producer)) Effect->Mix = nullptr;
 
-   if (Effect->classID() IS CLASSID::MERGEFX) {
-      auto merge = (extMergeFX *)Effect;
-      for (size_t i = 0; i < merge->Layers.size(); i++) {
-         if ((not Producer) or (merge->SourceList[i].Effect IS Producer)) {
-            merge->Layers[i].EffectID = 0;
-            merge->SourceList[i].Effect = nullptr;
-         }
-      }
-   }
-
-   if (Effect->classID() IS CLASSID::SCATTERFX) {
-      auto scatter = (extScatterFX *)Effect;
-      for (size_t i = 0; i < scatter->Particles.size(); i++) {
-         if ((not Producer) or (scatter->Producers[i] IS Producer)) {
-            scatter->Particles[i].EffectID = 0;
-            scatter->Producers[i] = nullptr;
-         }
-      }
-   }
+   if (Effect->classID() IS CLASSID::MERGEFX) clear_mergefx_references(Effect, Producer);
+   if (Effect->classID() IS CLASSID::SCATTERFX) clear_scatterfx_references(Effect, Producer);
 
    if (auto extension = Effect->FilterExtension; extension) {
       for (auto &input : extension->Inputs) {
@@ -128,7 +111,7 @@ static void clear_filter_references(extFilterEffect *Effect, objFilterEffect *Pr
 //********************************************************************************************************************
 // Rebuilds the Prev and Next links of the filter's effects to match their order, and invalidates any active plan.
 
-static void update_filter_links(extVectorFilter *Filter)
+void update_filter_links(extVectorFilter *Filter)
 {
    auto &effects = Filter->Effects;
    for (size_t i = 0; i < effects.size(); i++) {
@@ -142,7 +125,7 @@ static void update_filter_links(extVectorFilter *Filter)
 //********************************************************************************************************************
 // Removes an effect from its filter and clears all references to it held by the remaining effects.
 
-static void unlink_filter_effect(extFilterEffect *Effect)
+void unlink_filter_effect(extFilterEffect *Effect)
 {
    auto filter = Effect->Filter;
    if (not filter) return;

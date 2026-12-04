@@ -3179,8 +3179,9 @@ Each light is written as a child element, in the order in which the lights were 
 
 *********************************************************************************************************************/
 
-static ERR lighting_xml(const extLightingFX &Effect, filter_xml_element &Element)
+ERR lighting_xml(const extFilterEffect &Base, filter_xml_element &Element)
 {
+   const auto &Effect = (const extLightingFX &)Base;
    const bool combined = Effect.Type IS LT::COMBINED;
    const bool normal = Effect.Type IS LT::NORMAL;
    const std::string prefix = (combined or normal) ? "" : "xvg:";
@@ -3344,4 +3345,46 @@ ERR init_lightingfx(void)
       fl::Path(MOD_PATH));
 
    return clLightingFX ? ERR::Okay : ERR::AddClass;
+}
+
+//********************************************************************************************************************
+
+filter_operation describe_lightingfx(const extFilterEffect *Effect)
+{
+   const auto lighting = (const extLightingFX *)Effect;
+   const auto primary = lighting->enhanced(filter_surface_format::SCALAR_F32) ?
+      filter_input_kind::SCALAR_MAP : filter_input_kind::IMAGE;
+   return {
+      .Inputs = lighting->reads_albedo() ? filter_inputs::DUAL : filter_inputs::SINGLE,
+      .Sampling = [](const filter_step &Step) {
+         const auto producer = Step.Inputs.front().Producer;
+         const auto format = producer ? producer->Format : filter_surface_format::RGBA8;
+         return ((const extLightingFX *)Step.Effect)->sampling(format);
+      },
+      .Primary = primary,
+      .NormalMap = (lighting->Type IS LT::NORMAL)
+   };
+}
+
+ERR bind_lighting_xml(const extFilterEffect &Base, filter_xml_element &Element, const filter_positions &Positions,
+   size_t Consumer, std::span<filter_xml_element> Graph)
+{
+   const auto lighting = (const extLightingFX *)&Base;
+   const bool combined = lighting->Type IS LT::COMBINED;
+   const CSTRING attributes[] = { "xvg:normalMap", "xvg:occlusionMap", "xvg:roughnessMap",
+      combined ? "xvg:matcap" : "xvg:combinedMatcap" };
+   const auto inputs = Base.FilterExtension->Inputs;
+
+   if (inputs.size() != std::size(attributes)) return ERR::NoSupport;
+
+   for (size_t slot = 0; slot < inputs.size(); slot++) {
+      const auto &input = inputs[slot];
+      if (input.Source IS VSF::NONE) continue;
+      if (input.Source != VSF::REFERENCE) return ERR::NoSupport;
+      // The matcap attribute also accepts a path, so its result reference takes a '#' prefix.
+      const std::string_view prefix = (&input IS &lighting->MatcapEffect) ? "#" : "";
+      if (auto error = bind_filter_xml_input(Element, attributes[slot], input.Source, input.Reference, Positions,
+          Consumer, Graph, prefix); error != ERR::Okay) return error;
+   }
+   return ERR::Okay;
 }

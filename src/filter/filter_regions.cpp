@@ -1,94 +1,7 @@
-// Sampling reach, clip regions and primitive subregions.  Part of the filter.cpp unity build.
+// Sampling reach, clip regions and primitive subregions.
 
 //********************************************************************************************************************
 // Sum the sampling margins across the pipeline.  Reference tiles are included separately using their geometry.
-
-static std::pair<double, double> paving_map_reach(const extPavingFX &Effect, const filter_render_context &Render)
-{
-   const bool bounding_box = Render.PrimitiveUnits IS VUNIT::BOUNDING_BOX;
-   const double scale_x = bounding_box ? Render.ClientBounds.width() : 1.0;
-   const double scale_y = bounding_box ? Render.ClientBounds.height() : 1.0;
-   if ((scale_x <= 0) or (scale_y <= 0)) return {};
-
-   double width = filter_length(Effect.ElementWidth, Render.FilterRegion.width() / scale_x, Effect.ElementWidth.Value);
-   double height = filter_length(Effect.ElementHeight, Render.FilterRegion.height() / scale_y,
-      Effect.ElementHeight.Value);
-   if ((not std::isfinite(width)) or (not std::isfinite(height)) or (width <= 0) or (height <= 0)) return {};
-   if ((Effect.Layout IS LAY::BASKET_WEAVE) or (Effect.Layout IS LAY::HERRINGBONE)) {
-      width = height = std::max(width, height);
-   }
-
-   // A contributing element's centre lies within half its size plus the coverage radius.  Allow for the wider
-   // Ashlar elements and the extra pixel read by bilinear interpolation.
-   agg::trans_affine to_scene;
-   to_scene.rotate(std::fmod(Effect.Angle, 360.0) * agg::pi / 180.0);
-   to_scene.scale(scale_x, scale_y);
-   to_scene *= Render.ToScene;
-   return { 1.5 * (std::abs(to_scene.sx) * width + std::abs(to_scene.shx) * height) + 1,
-      1.5 * (std::abs(to_scene.shy) * width + std::abs(to_scene.sy) * height) + 1 };
-}
-
-//********************************************************************************************************************
-// A drawn particle's centre lies within its largest radius of the pixels that it covers, plus the anti-aliased fringe
-// added to its bounds.  Allow one more pixel for the bilinear sampling of the map at that centre.
-
-static std::pair<double, double> scatter_map_reach(const extScatterFX &Effect, const filter_render_context &Render)
-{
-   const bool bounding_box = Render.PrimitiveUnits IS VUNIT::BOUNDING_BOX;
-   const double scale_x = bounding_box ? Render.ClientBounds.width() : 1.0;
-   const double scale_y = bounding_box ? Render.ClientBounds.height() : 1.0;
-   if ((scale_x <= 0) or (scale_y <= 0)) return {};
-
-   const double diagonal = filter_render_context::normalised_diagonal(Render.FilterRegion.width() / scale_x,
-      Render.FilterRegion.height() / scale_y);
-   double min_size, max_size;
-   param_range_bounds(&Effect, SCATTER_PARAM_SIZE, filter_length(Effect.Size, diagonal, Effect.Size.Value),
-      min_size, max_size, diagonal);
-   const double radius = scatter_max_radius(max_size, Effect.SizeJitter);
-   if ((not std::isfinite(radius)) or (radius <= 0)) return {};
-
-   agg::trans_affine to_scene;
-   to_scene.scale(scale_x, scale_y);
-   to_scene *= Render.ToScene;
-   return { radius * std::hypot(to_scene.sx, to_scene.shx) + 3, radius * std::hypot(to_scene.shy, to_scene.sy) + 3 };
-}
-
-//********************************************************************************************************************
-// A contributing strand can read maps at its seed and the field at any point on its trace.  LIC reads maps at the
-// output pixel and the external field along the kernel.  Include the pixel footprint and bilinear fringe.
-
-static std::pair<double, double> flow_map_reach(const extFlowFX &Effect, const filter_render_context &Render,
-   bool StandardField)
-{
-   const bool bounding_box = Render.PrimitiveUnits IS VUNIT::BOUNDING_BOX;
-   const double scale_x = bounding_box ? Render.ClientBounds.width() : 1.0;
-   const double scale_y = bounding_box ? Render.ClientBounds.height() : 1.0;
-   if ((scale_x <= 0.0) or (scale_y <= 0.0)) return {};
-
-   const double diagonal = filter_render_context::normalised_diagonal(Render.FilterRegion.width() / scale_x,
-      Render.FilterRegion.height() / scale_y);
-   const double step_length = filter_length(Effect.StepLength, diagonal, Effect.StepLength.Value);
-   double reach = flow_trace_reach(Effect, step_length);
-   double fringe = 2.0;
-   agg::trans_affine to_scene;
-   to_scene.scale(scale_x, scale_y);
-   to_scene *= Render.ToScene;
-
-   if (Effect.Mode IS FLM::STREAMLINES) {
-      double min_width, max_width;
-      param_range_bounds(&Effect, FLOW_PARAM_STRAND_WIDTH,
-         filter_length(Effect.StrandWidth, diagonal, Effect.StrandWidth.Value), min_width, max_width, diagonal);
-      const double radius = 0.5 * (1.0 + Effect.WidthJitter) * max_width * flow_device_scale(to_scene);
-      fringe += std::max(0.5, radius);
-      if (StandardField) reach *= 2.0;
-   }
-   else if (not StandardField) return {};
-
-   return { reach * std::hypot(to_scene.sx, to_scene.shx) + fringe,
-      reach * std::hypot(to_scene.shy, to_scene.sy) + fringe };
-}
-
-//********************************************************************************************************************
 
 static ERR filter_reach(const filter_render_context &Render, double &ReachX, double &ReachY,
    double &PointReachX, double &PointReachY, bool &EntireRegion)
@@ -136,17 +49,17 @@ static ERR filter_reach(const filter_render_context &Render, double &ReachX, dou
       ReachX += reach_x;
       ReachY += reach_y;
       if (point_sampled and (step.Effect->classID() IS CLASSID::PAVINGFX)) {
-         const auto [x, y] = paving_map_reach(*(const extPavingFX *)step.Effect, Render);
+         const auto [x, y] = paving_map_reach(step.Effect, Render);
          PointReachX += x;
          PointReachY += y;
       }
       else if (point_sampled and (step.Effect->classID() IS CLASSID::SCATTERFX)) {
-         const auto [x, y] = scatter_map_reach(*(const extScatterFX *)step.Effect, Render);
+         const auto [x, y] = scatter_map_reach(step.Effect, Render);
          PointReachX += x;
          PointReachY += y;
       }
       else if ((point_sampled or standard_field) and (step.Effect->classID() IS CLASSID::FLOWFX)) {
-         const auto [x, y] = flow_map_reach(*(const extFlowFX *)step.Effect, Render, standard_field);
+         const auto [x, y] = flow_map_reach(step.Effect, Render, standard_field);
          PointReachX += x;
          PointReachY += y;
       }
@@ -158,7 +71,7 @@ static ERR filter_reach(const filter_render_context &Render, double &ReachX, dou
 // Replaces Region with the axis-aligned bounds of its transformed corners.  Returns false if any result is not
 // finite.
 
-static bool transform_filter_region(TClipRectangle<double> &Region, const agg::trans_affine &Transform)
+bool transform_filter_region(TClipRectangle<double> &Region, const agg::trans_affine &Transform)
 {
    const auto rect = Region;
    Region = { std::numeric_limits<double>::max(), std::numeric_limits<double>::max(),
@@ -198,8 +111,7 @@ static bool include_whole_inputs(filter_render_context &Render, const TClipRecta
       return Step.Effect->classID() IS CLASSID::SCATTERFX;
    };
    auto clamps_input = [](const filter_step &Step) {
-      return (Step.Effect->classID() IS CLASSID::PERCENTILEFX) and
-         (((const extPercentileFX *)Step.Effect)->EdgeMode IS FEM::CLAMP);
+      return (Step.Effect->classID() IS CLASSID::PERCENTILEFX) and percentilefx_clamps_edge(Step.Effect);
    };
    auto whole_producer = [](const filter_input &Input) {
       return Input.Contract.WholeProducer and Input.Producer;
@@ -261,7 +173,7 @@ static bool include_whole_inputs(filter_render_context &Render, const TClipRecta
    // Standard-source motifs can read beyond the page.  Referenced producers are reserved below as whole inputs.
    for (const auto &step : steps) {
       if ((not step.Subregion.valid()) or (not is_scatter(step))) continue;
-      const auto &scatter = *(const extScatterFX *)step.Effect;
+      const size_t particle_count = scatterfx_particle_count(step.Effect);
 
       double unit_ox = 0, unit_oy = 0, unit_width = 1, unit_height = 1;
       if (Render.PrimitiveUnits IS VUNIT::BOUNDING_BOX) {
@@ -272,18 +184,12 @@ static bool include_whole_inputs(filter_render_context &Render, const TClipRecta
          if ((unit_width <= 0) or (unit_height <= 0)) continue;
       }
 
-      for (size_t i = 0; (i < scatter.Particles.size()) and (i < step.Inputs.size()); i++) {
+      for (size_t i = 0; (i < particle_count) and (i < step.Inputs.size()); i++) {
          const auto &input = step.Inputs[i];
          if ((input.Role != filter_input_role::PARTICLE) or (input.Producer) or (input.Source IS VSF::NONE) or
              (input.Source IS VSF::REFERENCE)) continue;
-         const auto &particle = scatter.Particles[i];
-         auto read = Render.FilterRegion;
-         if ((particle.Width > 0) and (particle.Height > 0)) {
-            read = { unit_ox + particle.X * unit_width, unit_oy + particle.Y * unit_height,
-               unit_ox + (particle.X + particle.Width) * unit_width,
-               unit_oy + (particle.Y + particle.Height) * unit_height };
-            read.shrinking(Render.FilterRegion);
-         }
+         TClipRectangle<double> read;
+         scatterfx_particle_source_rect(step.Effect, i, Render, unit_ox, unit_oy, unit_width, unit_height, read);
          include_if_fits(area_bounds(read));
       }
    }
@@ -344,7 +250,7 @@ static bool include_whole_inputs(filter_render_context &Render, const TClipRecta
 // Otherwise the processing rectangle is limited to the visible page plus a bounded margin, the source tiles and the
 // subregions of whole inputs that fit.  Off-centre parameter reads can extend the page margin when space allows.
 
-static ERR set_clip_region(extVectorFilter *Self)
+ERR set_clip_region(extVectorFilter *Self)
 {
    auto &render = *Self->Render;
    const auto viewport = render.ClientViewport;
@@ -497,7 +403,7 @@ static TClipRectangle<double> resolve_subregion(const filter_render_context &Ren
    return { x, y, x + width, y + height };
 }
 
-static ERR compute_subregion(const filter_render_context &Render, filter_step &Step)
+ERR compute_subregion(const filter_render_context &Render, filter_step &Step)
 {
    auto local = Step.Subregion = resolve_subregion(Render, Step);
    if ((not finite_region(local)) or (local.valid() and (not transform_filter_region(local, Render.Transform)))) {
@@ -512,7 +418,7 @@ static ERR compute_subregion(const filter_render_context &Render, filter_step &S
 // Clip each result before later primitives can sample it.  Use the same binary pixel-centre test for the
 // transformed filter region and primitive subregion.
 
-static void clip_to_subregion(const filter_render_context &Render, const filter_step &Step)
+void clip_to_subregion(const filter_render_context &Render, const filter_step &Step)
 {
    auto sub = Step.Subregion;
    if ((Render.Transform.shx != 0) or (Render.Transform.shy != 0)) {

@@ -524,7 +524,7 @@ bool test_required_named_inputs(kt::Log &Log)
 
 //********************************************************************************************************************
 
-static void filter_derivative_unit_tests(int &Passed, int &Total)
+void filter_derivative_unit_tests(int &Passed, int &Total)
 {
    kt::Log log("FilterDerivativeTests");
    log.branch("Running filter derivative unit tests...");

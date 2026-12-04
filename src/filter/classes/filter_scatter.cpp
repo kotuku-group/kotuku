@@ -1960,8 +1960,9 @@ The element is `xvg:feScatter`.  Each #Particles entry is written as an `xvg:par
 
 *********************************************************************************************************************/
 
-static ERR scatter_xml(const extScatterFX &Effect, filter_xml_element &Element)
+ERR scatter_xml(const extFilterEffect &Base, filter_xml_element &Element)
 {
+   const auto &Effect = (const extScatterFX &)Base;
    auto length = [&](const Unit &Value) {
       return Value.scaled() ? Element.number(Value.Value / 0.01) + '%' : Element.number(Value.Value);
    };
@@ -2104,4 +2105,113 @@ ERR init_scatterfx(void)
       fl::Path(MOD_PATH));
 
    return clScatterFX ? ERR::Okay : ERR::AddClass;
+}
+
+//********************************************************************************************************************
+
+filter_operation describe_scatterfx(const extFilterEffect *Effect)
+{
+   return {
+      .Inputs = filter_inputs::SCATTER,
+      .Format = ((const extScatterFX *)Effect)->OutputMode IS FOM::HEIGHT ?
+                filter_surface_format::SCALAR_F32 : filter_surface_format::RGBA8,
+      .NumericClipValue = 0.0f
+   };
+}
+
+void clear_scatterfx_references(extFilterEffect *Effect, objFilterEffect *Producer)
+{
+   auto scatter = (extScatterFX *)Effect;
+   for (size_t i = 0; i < scatter->Particles.size(); i++) {
+      if ((not Producer) or (scatter->Producers[i] IS Producer)) {
+         scatter->Particles[i].EffectID = 0;
+         scatter->Producers[i] = nullptr;
+      }
+   }
+}
+
+size_t scatterfx_particle_count(const extFilterEffect *Effect)
+{
+   return ((const extScatterFX *)Effect)->Particles.size();
+}
+
+void scatterfx_particle_input(const extFilterEffect *Effect, size_t Index, VSF &Source, objFilterEffect *&Producer,
+   filter_input_contract &Contract)
+{
+   const auto scatter = (const extScatterFX *)Effect;
+   const bool active = scatter_particle_active(scatter->Particles[Index]);
+   Source = active ? scatter->Particles[Index].SourceType : VSF::NONE;
+   Producer = active ? scatter->Producers[Index] : nullptr;
+   Contract = glScatterParticleContract;
+}
+
+void scatterfx_particle_source_rect(const extFilterEffect *Effect, size_t Index, const filter_render_context &Render,
+   double UnitOX, double UnitOY, double UnitWidth, double UnitHeight, TClipRectangle<double> &Read)
+{
+   const auto &particle = ((const extScatterFX *)Effect)->Particles[Index];
+   Read = Render.FilterRegion;
+   if ((particle.Width > 0) and (particle.Height > 0)) {
+      Read = { UnitOX + particle.X * UnitWidth, UnitOY + particle.Y * UnitHeight,
+         UnitOX + (particle.X + particle.Width) * UnitWidth,
+         UnitOY + (particle.Y + particle.Height) * UnitHeight };
+      Read.shrinking(Render.FilterRegion);
+   }
+}
+
+// A drawn particle's centre lies within its largest radius of the pixels that it covers, plus the anti-aliased fringe
+// added to its bounds.  Allow one more pixel for the bilinear sampling of the map at that centre.
+
+std::pair<double, double> scatter_map_reach(const extFilterEffect *Base, const filter_render_context &Render)
+{
+   const auto &effect = *(const extScatterFX *)Base;
+   const bool bounding_box = Render.PrimitiveUnits IS VUNIT::BOUNDING_BOX;
+   const double scale_x = bounding_box ? Render.ClientBounds.width() : 1.0;
+   const double scale_y = bounding_box ? Render.ClientBounds.height() : 1.0;
+   if ((scale_x <= 0) or (scale_y <= 0)) return {};
+
+   const double diagonal = filter_render_context::normalised_diagonal(Render.FilterRegion.width() / scale_x,
+      Render.FilterRegion.height() / scale_y);
+   double min_size, max_size;
+   param_range_bounds(&effect, SCATTER_PARAM_SIZE, filter_length(effect.Size, diagonal, effect.Size.Value),
+      min_size, max_size, diagonal);
+   const double radius = scatter_max_radius(max_size, effect.SizeJitter);
+   if ((not std::isfinite(radius)) or (radius <= 0)) return {};
+
+   agg::trans_affine to_scene;
+   to_scene.scale(scale_x, scale_y);
+   to_scene *= Render.ToScene;
+   return { radius * std::hypot(to_scene.sx, to_scene.shx) + 3, radius * std::hypot(to_scene.shy, to_scene.sy) + 3 };
+}
+
+#ifdef UNIT_TESTS
+#include "../filter_oklch.h"
+#include "../tests/unit_filter_scatter.cpp"
+#endif
+
+ERR bind_scatter_xml(const extFilterEffect &Base, filter_xml_element &Element, const filter_positions &Positions,
+   size_t Consumer, std::span<filter_xml_element> Graph)
+{
+   const auto &effect = (const extScatterFX &)Base;
+   const auto &background = effect.BackgroundInput;
+   if (background.Source != VSF::NONE) {
+      if (auto error = bind_filter_xml_input(Element, "background", background.Source, background.Reference,
+          Positions, Consumer, Graph); error != ERR::Okay) return error;
+   }
+
+   for (size_t i = 0; i < effect.Particles.size(); i++) {
+      const auto &particle = effect.Particles[i];
+      auto &node = Element.child("xvg:particle");
+      const bool unresolved = (particle.SourceType IS VSF::REFERENCE) and (not effect.Producers[i]);
+      if ((particle.SourceType IS VSF::NONE) or (unresolved and (particle.Weight IS 0))) node.attribute("in", "none");
+      else if (auto error = bind_filter_xml_input(node, "in", particle.SourceType, effect.Producers[i], Positions,
+          Consumer, Graph); error != ERR::Okay) return error;
+
+      if ((particle.Width > 0) and (particle.Height > 0)) {
+         node.attribute("rect", node.number(particle.X) + ' ' + node.number(particle.Y) + ' ' +
+            node.number(particle.Width) + ' ' + node.number(particle.Height));
+      }
+      if (particle.Weight != 1.0) node.attribute("weight", particle.Weight);
+      if (not node.Valid) return ERR::InvalidValue;
+   }
+   return ERR::Okay;
 }

@@ -168,7 +168,7 @@ static double tile_shift(double Offset, double Period)
 // shift is taken modulo two tiles, so that it also selects whether the copy at the tile corner is reflected.  Returns
 // false if the tile is empty or not finite.
 
-static bool resolve_tile_geometry(const filter_render_context &Render, const filter_step &Step, tile_geometry &Out)
+bool resolve_tile_geometry(const filter_render_context &Render, const filter_step &Step, tile_geometry &Out)
 {
    const auto &effect = *(const extTileFX *)Step.Effect;
    Out.Mirror = effect.RepeatMode IS FEM::MIRROR;
@@ -925,8 +925,9 @@ subregion as for plain `feTile`.
 
 *********************************************************************************************************************/
 
-static ERR tile_xml(const extTileFX &Effect, filter_xml_element &Element)
+ERR tile_xml(const extFilterEffect &Base, filter_xml_element &Element)
 {
+   const auto &Effect = (const extTileFX &)Base;
    Element.Name = "feTile";
    write_filter_xml_unit(Element, "xvg:tileX", Effect.TileX);
    write_filter_xml_unit(Element, "xvg:tileY", Effect.TileY);
@@ -972,3 +973,7 @@ ERR init_tilefx(void)
 
    return clTileFX ? ERR::Okay : ERR::AddClass;
 }
+
+#ifdef UNIT_TESTS
+#include "../tests/unit_filter_tile.cpp"
+#endif

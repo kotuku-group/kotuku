@@ -14,6 +14,10 @@ The two paths must have the same number of subpaths, with matching open or close
 direction.  LoadTargetPath() rejects other combinations, so the presets are split into a closed family and an open
 family: morph a closed shape into another closed shape, or an open shape into another open shape.
 
+Turn on Align to pass MORPH_ALIGN to LoadTargetPath().  Each closed target subpath then starts at the point that best
+matches the start of the source, which stops shapes with different start points (such as a rectangle and a
+supershape) from twisting part-way through the morph.
+
 The faint dashed outlines show the source and target presets.  Dragging the slider pauses the animation; turn on
 Animate to resume it.
 --]]
@@ -39,12 +43,14 @@ Animate to resume it.
    glTargetName = 'Supershape flower'
    glFill       = true
    glStroke     = true
+   glAlign      = true
    glAnimate    = true
    glPhase      = 0 -- Animation clock, in seconds, within a full there-and-back cycle
 
 ----------------------------------------------------------------------------------------------------------------------
 -- The presets.  Closed polygons are listed clockwise in screen coordinates and start at their rightmost point where
--- practical, which matches the winding and starting point of the ellipses and supershapes and reduces twisting.
+-- practical, which matches the winding and starting point of the ellipses and supershapes and reduces twisting when
+-- Align is off.
 
    PRESETS <const> = array<table> {
       { label = 'Rectangle', class = 'VectorRectangle',
@@ -149,7 +155,7 @@ function applyShapes()
    glMorph.mtLoadTargetPath(nil) -- Exit morphing before the source changes, so the old target is not validated
    glMorph.sequence = presetSequence(source, glSourceGhost)
 
-   err = glMorph.mtLoadTargetPath(glTargetGhost)
+   err = glMorph.mtLoadTargetPath(glTargetGhost, glAlign ? MORPH_ALIGN : 0)
    if err is ERR_Okay then
       glStatus.string = ''
    elseif err is ERR_Mismatch then
@@ -261,7 +267,7 @@ function buildControls()
    })
    y += glSlider.viewport.height + 16
 
-   local fill_toggle:table, stroke_toggle:table
+   local fill_toggle:table, stroke_toggle:table, align_toggle:table
 
    fill_toggle = gui.toggle({
       target = glViewport, label = 'Fill', x = x, y = y, value = glFill,
@@ -280,6 +286,17 @@ function buildControls()
          activate = function()
             glStroke = stroke_toggle.value
             applyPaint()
+         end
+      }
+   })
+   y += 32
+
+   align_toggle = gui.toggle({
+      target = glViewport, label = 'Align', x = x, y = y, value = glAlign,
+      events = {
+         activate = function()
+            glAlign = align_toggle.value
+            applyShapes()
          end
       }
    })

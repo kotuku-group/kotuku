@@ -1593,8 +1593,9 @@ children for the colour ramp.  Fields at their default values are omitted.
 
 *********************************************************************************************************************/
 
-static ERR weave_xml(const extWeaveFX &Effect, filter_xml_element &Element)
+ERR weave_xml(const extFilterEffect &Base, filter_xml_element &Element)
 {
+   const auto &Effect = (const extWeaveFX &)Base;
    auto unit = [&](std::string_view Name, const Unit &Value, double Default) {
       if ((Value.Value != Default) or (not Value.scaled())) write_filter_xml_unit(Element, Name, Value);
    };
@@ -1736,3 +1737,18 @@ ERR init_weavefx(void)
 
    return clWeaveFX ? ERR::Okay : ERR::AddClass;
 }
+
+//********************************************************************************************************************
+
+filter_operation describe_weavefx(const extFilterEffect *Effect)
+{
+   return {
+      .Inputs = filter_inputs::GENERATOR,
+      .Format = ((const extWeaveFX *)Effect)->Extension.Format,
+      .NumericClipValue = 0.0f
+   };
+}
+
+#ifdef UNIT_TESTS
+#include "../tests/unit_filter_weave.cpp"
+#endif

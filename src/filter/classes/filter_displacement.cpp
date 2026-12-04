@@ -422,8 +422,9 @@ XMLDef: Describes the primitive using the @FilterEffect.XMLDef format.
 
 *********************************************************************************************************************/
 
-static ERR displacement_xml(const extDisplacementFX &Effect, filter_xml_element &Element)
+ERR displacement_xml(const extFilterEffect &Base, filter_xml_element &Element)
 {
+   const auto &Effect = (const extDisplacementFX &)Base;
    constexpr std::string_view channels = "RGBA";
    if ((size_t(Effect.XChannel) >= channels.size()) or (size_t(Effect.YChannel) >= channels.size())) {
       return ERR::InvalidValue;
@@ -500,4 +501,14 @@ ERR init_displacementfx(void)
       fl::Path(MOD_PATH));
 
    return clDisplacementFX ? ERR::Okay : ERR::AddClass;
+}
+
+//********************************************************************************************************************
+
+filter_operation describe_displacementfx(const extFilterEffect *Effect)
+{
+   return {
+      ((const extDisplacementFX *)Effect)->VectorMap.Reference ? filter_inputs::SINGLE : filter_inputs::DUAL,
+      [](const filter_step &Step) { return ((const extDisplacementFX *)Step.Effect)->sampling(); }
+   };
 }

@@ -1175,8 +1175,7 @@ struct MorphSubpath {
    bool   Closed;
 };
 
-// Morph state for a VectorPath, allocated on demand by LoadTargetPath().  Kept out of extVectorPath so that
-// non-animated paths do not pay for the buffers.
+// Morph state for a VectorPath, allocated on demand by LoadTargetPath().
 
 struct PathMorph {
    agg::path_storage TargetPath;         // Raw snapshot of the loaded target path

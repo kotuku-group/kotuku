@@ -988,7 +988,7 @@ bool test_region_clip(kt::Log &Log)
 
 //********************************************************************************************************************
 
-static void filter_flow_unit_tests(int &Passed, int &Total)
+void filter_flow_unit_tests(int &Passed, int &Total)
 {
    kt::Log log("FilterFlowTests");
    log.branch("Running FlowFX unit tests...");

@@ -542,8 +542,9 @@ values are omitted, and the sample spacing is written as `kernelUnitLength` when
 
 *********************************************************************************************************************/
 
-static ERR refraction_xml(const extRefractionFX &Effect, filter_xml_element &Element)
+ERR refraction_xml(const extFilterEffect &Base, filter_xml_element &Element)
 {
+   const auto &Effect = (const extRefractionFX &)Base;
    static constexpr CSTRING channels[] = { "R", "G", "B", "A", "luminance" };
    static constexpr CSTRING edges[] = { "transparent", "clamp", "repeat", "mirror" };
 
@@ -611,3 +612,18 @@ ERR init_refractionfx(void)
 
    return clRefractionFX ? ERR::Okay : ERR::AddClass;
 }
+
+//********************************************************************************************************************
+
+filter_operation describe_refractionfx(const extFilterEffect *Effect)
+{
+   return {
+      filter_inputs::SINGLE,
+      [](const filter_step &Step) { return ((const extRefractionFX *)Step.Effect)->sampling(); }
+   };
+}
+
+#ifdef UNIT_TESTS
+#include "../tests/unit_filter_scene.h"
+#include "../tests/unit_filter_refraction.cpp"
+#endif

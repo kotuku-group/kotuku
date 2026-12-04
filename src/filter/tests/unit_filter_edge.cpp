@@ -280,7 +280,7 @@ bool test_sampling(kt::Log &Log)
 
 //********************************************************************************************************************
 
-static void filter_edge_unit_tests(int &Passed, int &Total)
+void filter_edge_unit_tests(int &Passed, int &Total)
 {
    kt::Log log("FilterEdgeTests");
    log.branch("Running filter edge unit tests...");

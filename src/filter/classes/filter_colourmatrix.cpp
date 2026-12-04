@@ -591,8 +591,9 @@ XMLDef: Describes the primitive using the @FilterEffect.XMLDef format.
 
 *********************************************************************************************************************/
 
-static ERR colour_xml(const extColourFX &Effect, filter_xml_element &Element)
+ERR colour_xml(const extFilterEffect &Base, filter_xml_element &Element)
 {
+   const auto &Effect = (const extColourFX &)Base;
    Element.Name = "feColorMatrix";
    int standard_count = 0;
    bool extension = false;

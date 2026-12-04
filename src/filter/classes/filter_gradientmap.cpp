@@ -33,6 +33,8 @@ combines with the sampled ramp alpha (`MULTIPLY`, `INPUT` or `RAMP`).
 #include "../vector/gradient_oklab.h"
 #include "../vector/gradient_pigment.h"
 
+#include "../filter_colour_ramp.h"
+
 class extGradientMapFX : public extFilterEffect {
    public:
    static constexpr CLASSID CLASS_ID = CLASSID::GRADIENTMAPFX;
@@ -1180,8 +1182,9 @@ XMLDef: Describes the primitive using the @FilterEffect.XMLDef format.
 
 #include "filter_gradientmap_def.c"
 
-static ERR gradientmap_xml(const extGradientMapFX &Effect, filter_xml_element &Element)
+ERR gradientmap_xml(const extFilterEffect &Base, filter_xml_element &Element)
 {
+   const auto &Effect = (const extGradientMapFX &)Base;
    Element.Name = "xvg:feGradientMap";
 
    switch (Effect.Channel) {

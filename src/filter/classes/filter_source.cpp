@@ -461,8 +461,9 @@ XMLDef: Describes the primitive using the @FilterEffect.XMLDef format.
 
 *********************************************************************************************************************/
 
-static ERR source_xml(const extSourceFX &Effect, filter_xml_element &Element)
+ERR source_xml(const extFilterEffect &Base, filter_xml_element &Element)
 {
+   const auto &Effect = (const extSourceFX &)Base;
    if ((not Effect.Source) or Effect.Source->collecting() or
        (not Effect.Filter) or (not Effect.Filter->Scene)) return ERR::NoSupport;
 
@@ -513,4 +514,15 @@ ERR init_sourcefx(void)
       fl::Path(MOD_PATH));
 
    return clSourceFX ? ERR::Okay : ERR::AddClass;
+}
+
+//********************************************************************************************************************
+
+filter_operation describe_sourcefx(const extFilterEffect *Effect)
+{
+   return {
+      .Inputs = filter_inputs::GENERATOR,
+      .Format = ((const extSourceFX *)Effect)->OutputMode IS FOM::HEIGHT ?
+                filter_surface_format::SCALAR_F32 : filter_surface_format::RGBA8
+   };
 }

@@ -21,7 +21,7 @@ static TClipRectangle<double> diagonal_region(const extVectorFilter *Self, doubl
 //********************************************************************************************************************
 // Bounding box filter lengths use the dimensions of Bounds, with optional diagonal margins.
 
-static TClipRectangle<double> box_filter_region(const extVectorFilter *Self, const TClipRectangle<double> &Bounds)
+TClipRectangle<double> box_filter_region(const extVectorFilter *Self, const TClipRectangle<double> &Bounds)
 {
    const double bound_width = Bounds.width(), bound_height = Bounds.height();
    if (Self->AspectRatio IS VFA::NONE) {
@@ -40,7 +40,7 @@ static TClipRectangle<double> box_filter_region(const extVectorFilter *Self, con
 //********************************************************************************************************************
 // Resolves a filter length.  Scaled values are relative to Reference, and undefined values return Default.
 
-static double filter_length(const Unit &Length, double Reference, double Default)
+double filter_length(const Unit &Length, double Reference, double Default)
 {
    if (Length.scaled()) return Length * Reference;
    return Length.defined() ? double(Length) : Default;
@@ -50,7 +50,7 @@ static double filter_length(const Unit &Length, double Reference, double Default
 // Computes the client transforms, the bounds of the client subtree and the filter region for the current draw.
 // Returns ERR::NothingDone if the client or its viewport is degenerate and nothing needs to be drawn.
 
-static ERR prepare_filter_geometry(extVectorFilter *Self)
+ERR prepare_filter_geometry(extVectorFilter *Self)
 {
    auto &render = *Self->Render;
    const auto viewport = render.ClientViewport;

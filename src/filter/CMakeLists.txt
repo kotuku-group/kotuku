@@ -22,7 +22,52 @@ endif ()
 
 set (filter_sources
    "${CMAKE_CURRENT_SOURCE_DIR}/filter_module.cpp"
-   "${CMAKE_CURRENT_SOURCE_DIR}/filter.cpp")
+   "${CMAKE_CURRENT_SOURCE_DIR}/filter.cpp"
+   "${CMAKE_CURRENT_SOURCE_DIR}/filter_render_utils.cpp"
+   "${CMAKE_CURRENT_SOURCE_DIR}/filter_xml.cpp"
+   "${CMAKE_CURRENT_SOURCE_DIR}/filter_links.cpp"
+   "${CMAKE_CURRENT_SOURCE_DIR}/filter_operations.cpp"
+   "${CMAKE_CURRENT_SOURCE_DIR}/filter_params.cpp"
+   "${CMAKE_CURRENT_SOURCE_DIR}/filter_plan.cpp"
+   "${CMAKE_CURRENT_SOURCE_DIR}/filter_geometry.cpp"
+   "${CMAKE_CURRENT_SOURCE_DIR}/filter_surfaces.cpp"
+   "${CMAKE_CURRENT_SOURCE_DIR}/filter_inputs.cpp"
+   "${CMAKE_CURRENT_SOURCE_DIR}/filter_regions.cpp"
+   "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_class.cpp"
+   "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_effect.cpp"
+   "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_blur.cpp"
+   "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_cellular.cpp"
+   "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_channel.cpp"
+   "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_colourmatrix.cpp"
+   "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_composite.cpp"
+   "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_convolve.cpp"
+   "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_displacement.cpp"
+   "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_edge.cpp"
+   "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_flood.cpp"
+   "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_flow.cpp"
+   "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_gradientmap.cpp"
+   "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_image.cpp"
+   "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_lighting.cpp"
+   "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_lookup.cpp"
+   "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_math.cpp"
+   "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_merge.cpp"
+   "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_morphology.cpp"
+   "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_offset.cpp"
+   "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_paving.cpp"
+   "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_percentile.cpp"
+   "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_refraction.cpp"
+   "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_remap.cpp"
+   "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_scatter.cpp"
+   "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_source.cpp"
+   "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_symmetry.cpp"
+   "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_tile.cpp"
+   "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_turbulence.cpp"
+   "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_wavefunction.cpp"
+   "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_weave.cpp")
+
+if (UNIT_TESTS)
+   list (APPEND filter_sources "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_sampling.cpp")
+endif ()
 
 target_sources (${MOD} PRIVATE ${filter_sources})
 

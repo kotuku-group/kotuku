@@ -11,7 +11,7 @@ static auto filter_param_bindings(const extFilterEffect *Effect)
    });
 }
 
-static std::span<const filter_param_binding> active_filter_params(const extFilterEffect *Effect)
+std::span<const filter_param_binding> active_filter_params(const extFilterEffect *Effect)
 {
    const auto extension = Effect->FilterExtension;
    if ((not extension) or extension->Params.empty() or (not Effect->Filter) or Effect->Filter->ParamMaps.empty() or
@@ -19,22 +19,12 @@ static std::span<const filter_param_binding> active_filter_params(const extFilte
    return std::span(filter_param_bindings(Effect));
 }
 
-static bool has_param_maps(const extFilterEffect *Effect)
+bool has_param_maps(const extFilterEffect *Effect)
 {
    return not active_filter_params(Effect).empty();
 }
 
-// Planning only includes the maps read by the current effect settings. All bindings remain available for export.
-
-static auto planned_filter_params(const extFilterEffect *Effect)
-{
-   return active_filter_params(Effect) | std::views::filter([Effect](const filter_param_binding &Binding) {
-      const auto active = Effect->FilterExtension->ParamActive;
-      return (not active) or active(Effect, Binding.Desc->ParamID);
-   });
-}
-
-static const filter_param_binding * active_filter_param(const extFilterEffect *Effect, uint16_t ParamID)
+const filter_param_binding * active_filter_param(const extFilterEffect *Effect, uint16_t ParamID)
 {
    auto maps = planned_filter_params(Effect);
    const auto binding = std::ranges::find_if(maps, [&](const filter_param_binding &Binding) {
@@ -103,7 +93,7 @@ static filter_map_transfer default_param_transfer(MCH Channel)
    return (Channel IS MCH::LUMINANCE) ? filter_map_transfer::LINEAR : filter_map_transfer::STORED;
 }
 
-static filter_input_contract filter_param_contract(const filter_param_binding &Binding)
+filter_input_contract filter_param_contract(const filter_param_binding &Binding)
 {
    const bool point = Binding.Desc->Cadence IS filter_param_cadence::POINT;
    const bool wrap = (Binding.Edge IS FEM::REPEAT) or (Binding.Edge IS FEM::MIRROR);
@@ -219,7 +209,7 @@ static ERR parse_filter_param(std::string_view Value, filter_param_binding &Bind
    return validate_filter_input_format(effect, filter_param_contract(Binding), producer);
 }
 
-static ERR set_filter_param(extFilterEffect *Effect, std::string_view Key, std::string_view Value)
+ERR set_filter_param(extFilterEffect *Effect, std::string_view Key, std::string_view Value)
 {
    auto filter = Effect->Filter;
    if ((not filter) or (Effect->Owner != filter) or Effect->collecting()) return ERR::InvalidState;
@@ -281,7 +271,14 @@ static void write_filter_param_attributes(const filter_param_binding &Binding, A
    if (Binding.Edge != Binding.Desc->DefaultEdge) Attribute("edge", glParamEdges[size_t(Binding.Edge)]);
 }
 
-static ERR get_filter_param(extFilterEffect *Effect, std::string_view Key, std::string &Value)
+void write_filter_param_xml_attributes(const filter_param_binding &Binding, filter_xml_element &Element)
+{
+   write_filter_param_attributes(Binding, [&](std::string_view Name, std::string_view Value) {
+      Element.attribute(Name, Value);
+   });
+}
+
+ERR get_filter_param(extFilterEffect *Effect, std::string_view Key, std::string &Value)
 {
    if ((not Effect->Filter) or (Effect->Owner != Effect->Filter) or Effect->collecting()) return ERR::InvalidState;
    const auto bindings = filter_param_bindings(Effect);
@@ -313,7 +310,7 @@ static ERR get_filter_param(extFilterEffect *Effect, std::string_view Key, std::
    return ERR::Okay;
 }
 
-static ERR resolve_filter_param_key(extVectorFilter *Filter, std::string_view &Key, extFilterEffect *&Effect)
+ERR resolve_filter_param_key(extVectorFilter *Filter, std::string_view &Key, extFilterEffect *&Effect)
 {
    const auto split = Key.rfind('.');
    if ((split IS std::string_view::npos) or (split + 1 IS Key.size())) return ERR::NullArgs;

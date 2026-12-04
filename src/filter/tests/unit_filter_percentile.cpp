@@ -255,7 +255,7 @@ static bool test_scalar_samples(kt::Log &Log)
 
 //********************************************************************************************************************
 
-static void filter_percentile_unit_tests(int &Passed, int &Total)
+void filter_percentile_unit_tests(int &Passed, int &Total)
 {
    kt::Log log("FilterPercentileTests");
    log.branch("Running percentile rank unit tests...");

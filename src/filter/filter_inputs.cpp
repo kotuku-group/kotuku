@@ -5,7 +5,7 @@
 // populated lazily and shared by their readers until their last planned use.  Returns ERR::Continue for an unset
 // optional input.
 
-static ERR read_filter_input(extFilterEffect *Effect, const filter_input &Input, filter_surface_view &Output)
+ERR read_filter_input(extFilterEffect *Effect, const filter_input &Input, filter_surface_view &Output)
 {
    kt::Log log(__FUNCTION__);
    Output = {};
@@ -98,7 +98,7 @@ static ERR read_filter_input(extFilterEffect *Effect, const filter_input &Input,
 //********************************************************************************************************************
 // Returns the view for the active effect's Input, Mix or SourceList[Slot] binding using its validated format.
 
-static ERR get_source_view(extFilterEffect *Effect, filter_surface_view &Output, filter_input_role Role, size_t Slot)
+ERR get_source_view(extFilterEffect *Effect, filter_surface_view &Output, filter_input_role Role, size_t Slot)
 {
    Output = {};
    const auto step = active_filter_step(Effect);
@@ -113,7 +113,7 @@ static ERR get_source_view(extFilterEffect *Effect, filter_surface_view &Output,
 //********************************************************************************************************************
 // As for get_source_view(), returning the bitmap alone.
 
-static ERR get_source_bitmap(extFilterEffect *Effect, const objBitmap **Bitmap, filter_input_role Role, size_t Slot)
+ERR get_source_bitmap(extFilterEffect *Effect, const objBitmap **Bitmap, filter_input_role Role, size_t Slot)
 {
    filter_surface_view source;
    auto error = get_source_view(Effect, source, Role, Slot);
@@ -126,7 +126,7 @@ static ERR get_source_bitmap(extFilterEffect *Effect, const objBitmap **Bitmap, 
 // Returns the planned binding for a named input of the active effect.  Named inputs occupy the end of the step's
 // input span, in declaration order.
 
-static const filter_input * planned_named_input(const extFilterEffect *Effect, std::string_view Name)
+const filter_input * planned_named_input(const extFilterEffect *Effect, std::string_view Name)
 {
    const auto step = active_filter_step(Effect);
    if ((not step) or (not Effect->FilterExtension)) return nullptr;
@@ -144,7 +144,7 @@ static const filter_input * planned_named_input(const extFilterEffect *Effect, s
 // Prepares a map view for a named map input of the active effect.  An unset input yields a view that returns the
 // contract's fallback value.
 
-static ERR get_filter_map(extFilterEffect *Effect, std::string_view Name, filter_map_view &Output)
+ERR get_filter_map(extFilterEffect *Effect, std::string_view Name, filter_map_view &Output)
 {
    Output = {};
    const auto input = planned_named_input(Effect, Name);
@@ -162,7 +162,7 @@ static ERR get_filter_map(extFilterEffect *Effect, std::string_view Name, filter
 //********************************************************************************************************************
 // UnitReference is the primitive-space length used by the effect to resolve its corresponding constant Unit field.
 
-static void param_range_bounds(const extFilterEffect *Effect, uint16_t ParamID, double Constant,
+void param_range_bounds(const extFilterEffect *Effect, uint16_t ParamID, double Constant,
    double &OutMin, double &OutMax, double UnitReference)
 {
    OutMin = OutMax = Constant;
@@ -176,7 +176,7 @@ static void param_range_bounds(const extFilterEffect *Effect, uint16_t ParamID, 
 
 //********************************************************************************************************************
 
-static ERR prepare_param_sampler(extFilterEffect *Effect, uint16_t ParamID, double Constant,
+ERR prepare_param_sampler(extFilterEffect *Effect, uint16_t ParamID, double Constant,
    filter_param_sampler &Output, double UnitReference)
 {
    Output.Constant = Constant;
@@ -231,7 +231,7 @@ static ERR prepare_param_sampler(extFilterEffect *Effect, uint16_t ParamID, doub
 // Reads a named image input.  For inputs that permit unit-channel conversion, finite scalar values are grey and
 // vectors use R/G.  Values clamp to [0,1] and round to 8 bits.  Invalid pixels remain transparent.
 
-static ERR get_named_filter_bitmap(extFilterEffect *Effect, std::string_view Name,
+ERR get_named_filter_bitmap(extFilterEffect *Effect, std::string_view Name,
    filter_surface_view &Output)
 {
    Output = {};
@@ -284,7 +284,7 @@ static ERR get_named_filter_bitmap(extFilterEffect *Effect, std::string_view Nam
 // a conversion is needed.  Decode before premultiplying.  The filter bank uses a common RGBA8 layout, so a working
 // copy preserves the source bytes exactly before the bitmap conversion routines perform their usual rounding.
 
-static ERR working_input(extFilterEffect *Effect, const filter_surface_view &Source, CS Encoding, filter_alpha Alpha,
+ERR working_input(extFilterEffect *Effect, const filter_surface_view &Source, CS Encoding, filter_alpha Alpha,
    filter_surface_view &Output)
 {
    if (not active_filter_step(Effect)) return ERR::InvalidState;
@@ -324,7 +324,7 @@ static ERR working_input(extFilterEffect *Effect, const filter_surface_view &Sou
    return ERR::Okay;
 }
 
-static ERR premultiplied_input(extFilterEffect *Effect, const filter_surface_view &Source, CS Encoding,
+ERR premultiplied_input(extFilterEffect *Effect, const filter_surface_view &Source, CS Encoding,
    filter_surface_view &Output)
 {
    return working_input(Effect, Source, Encoding, filter_alpha::PREMULTIPLIED, Output);
@@ -334,7 +334,7 @@ static ERR premultiplied_input(extFilterEffect *Effect, const filter_surface_vie
 // Suppress only this pipeline in the private scene that is drawing its raw input.  A request from any other
 // scene will still detect an active instance, including indirect recursion through another filter.
 
-static ERR draw_filter_capture(const extVectorFilter *Suppressed, extVectorScene *Scene, extVector *Root,
+ERR draw_filter_capture(const extVectorFilter *Suppressed, extVectorScene *Scene, extVector *Root,
    objBitmap *Bitmap, int X, int Y, height_target *HeightTarget)
 {
    filter_capture capture { Suppressed, Root, ERR::Okay, HeightTarget };
@@ -356,7 +356,7 @@ static ERR draw_filter_capture(const extVectorFilter *Suppressed, extVectorScene
 //********************************************************************************************************************
 // Render the client once per draw for SourceGraphic and SourceAlpha.  A failed capture is never published.
 
-static ERR get_source_graphic(extVectorFilter *Self, filter_surface_view &Output)
+ERR get_source_graphic(extVectorFilter *Self, filter_surface_view &Output)
 {
    auto &render = *Self->Render;
    auto &source = render.Plan.standard_source(VSF::GRAPHIC);

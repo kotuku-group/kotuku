@@ -118,8 +118,9 @@ XMLDef: Describes the primitive using the @FilterEffect.XMLDef format.
 
 *********************************************************************************************************************/
 
-static ERR flood_xml(const extFloodFX &Effect, filter_xml_element &Element)
+ERR flood_xml(const extFilterEffect &Base, filter_xml_element &Element)
 {
+   const auto &Effect = (const extFloodFX &)Base;
    Element.Name = "feFlood";
    write_filter_xml_colour(Element, "flood-color", Effect.Colour);
    if (Effect.Opacity != 1.0) Element.attribute("flood-opacity", Effect.Opacity);
@@ -153,3 +154,7 @@ ERR init_floodfx(void)
 
    return clFloodFX ? ERR::Okay : ERR::AddClass;
 }
+
+#ifdef UNIT_TESTS
+#include "../tests/unit_filter_derivatives.cpp"
+#endif

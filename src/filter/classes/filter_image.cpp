@@ -497,8 +497,9 @@ XMLDef: Describes the primitive using the @FilterEffect.XMLDef format.
 
 *********************************************************************************************************************/
 
-static ERR image_xml(extImageFX &Effect, filter_xml_element &Element)
+ERR image_xml(const extFilterEffect &Base, filter_xml_element &Element)
 {
+   auto &Effect = (extImageFX &)Base;
    std::string_view reference = Effect.ImageHref;
 
    if (reference.empty()) {
@@ -553,4 +554,15 @@ ERR init_imagefx(void)
       fl::Path(MOD_PATH));
 
    return clImageFX ? ERR::Okay : ERR::AddClass;
+}
+
+//********************************************************************************************************************
+
+filter_operation describe_imagefx(const extFilterEffect *Effect)
+{
+   return {
+      .Inputs = filter_inputs::GENERATOR,
+      .Format = ((const extImageFX *)Effect)->OutputMode IS FOM::HEIGHT ?
+                filter_surface_format::SCALAR_F32 : filter_surface_format::RGBA8
+   };
 }
