@@ -245,8 +245,6 @@ inline float filter_height_sample(const uint8_t *Row, int X, int Alpha)
 // A resolved input binding in the draw plan.  Producer is set for references to earlier effects, otherwise Source
 // names a standard source.
 
-struct filter_step;
-
 struct filter_input {
    VSF Source;               // Source kind, or VSF::REFERENCE for a producer
    filter_input_role Role;   // The effect field that declared the binding
