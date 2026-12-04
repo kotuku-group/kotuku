@@ -11,7 +11,6 @@ filter_operation describe_filter_operation(const extFilterEffect *Effect)
    const auto class_id = ((extFilterEffect *)Effect)->classID();
 
 #ifdef UNIT_TESTS
-   if (class_id IS CLASSID(kt::strihash(glFilterMaskTestClass))) return { DUAL };
    if (class_id IS CLASSID(kt::strihash(glFilterSurfaceTestClass))) return { GENERATOR };
 #endif
 
@@ -90,7 +89,7 @@ bool supports_filter_input(filter_surface_format Format, const filter_input_cont
    using enum filter_input_kind;
    using enum filter_surface_format;
    switch (Contract.Kind) {
-      case IMAGE: return (Format IS RGBA8) or (Contract.BitmapConversion IS filter_bitmap_conversion::UNIT_CHANNELS);
+      case IMAGE: return Format IS RGBA8;
       case SCALAR_MAP: return (Format IS SCALAR_F32) or ((not Contract.NativeOnly) and (Format IS RGBA8));
       case VECTOR_MAP: return (Format IS VECTOR_F32) or ((not Contract.NativeOnly) and (Format IS RGBA8));
       case ANY: return true;

@@ -55,12 +55,6 @@ struct cellular_params {
    int PeriodY = 0;          // Vertical repeat in base cells; 0 disables
 };
 
-struct cellular_feature {
-   double X, Y;   // Lattice position, always within the feature's own cell
-   double Height; // In [HeightMin, HeightMax]
-   double Value;  // In [0, 1)
-};
-
 // Per-octave state.  A period of zero disables wrapping on that axis.
 
 struct cellular_layer {
@@ -150,13 +144,6 @@ template <WLM Metric> inline double cellular_distance(double Dx, double Dy)
    else return std::sqrt((Dx * Dx) + (Dy * Dy));
 }
 
-inline double cellular_distance(WLM Metric, double Dx, double Dy)
-{
-   if (Metric IS WLM::MANHATTAN) return cellular_distance<WLM::MANHATTAN>(Dx, Dy);
-   else if (Metric IS WLM::CHEBYSHEV) return cellular_distance<WLM::CHEBYSHEV>(Dx, Dy);
-   else return cellular_distance<WLM::EUCLIDEAN>(Dx, Dy);
-}
-
 //********************************************************************************************************************
 // Checks combinations of parameters that individual field setters cannot.  Ranges of single values are the
 // responsibility of the setters.  Rotation of a periodic domain is not represented here and must be checked by the
@@ -176,17 +163,14 @@ inline ERR cellular_check(const cellular_params &Params)
 //********************************************************************************************************************
 
 class cellular_sampler {
-   using eval_fn = double (*)(const cellular_sampler &, const cellular_layer &, double, double);
-   using eval_mapped_fn = double (*)(const cellular_layer &, double, double, double, double, double);
+   using eval_fn = double (*)(const cellular_layer &, double, double, double, double, double);
 
    cellular_params m_params;
    cellular_layer m_layers[CELLULAR_MAX_OCTAVES];
    int m_octaves;
    double m_height_min, m_height_max;
-   double m_half_jitter;
    double m_amplitude_scale;
    eval_fn m_eval;
-   eval_mapped_fn m_eval_mapped;
 
    // Lower bound of the distance from (X, Y) to any feature of cell (I, J), using the box that contains every
    // possible feature position.
@@ -200,19 +184,11 @@ class cellular_sampler {
       return cellular_distance<Metric>(gx, gy);
    }
 
-   template <WLM Metric> double cell_bound(double X, double Y, int64_t I, int64_t J) const {
-      return cell_bound_at<Metric>(X, Y, I, J, m_half_jitter);
-   }
-
    // Lower bound of the distance from a sample in cell (I0, J0) to any feature in ring Ring or beyond.  Every metric
    // is at least the Chebyshev distance, which is at least the gap on the axis that is Ring cells away.
 
    static double ring_bound_at(int Ring, double HalfJitter) {
       return double(Ring) - 0.5 - HalfJitter;
-   }
-
-   double ring_bound(int Ring) const {
-      return ring_bound_at(Ring, m_half_jitter);
    }
 
    // Calls Visit(I, J) for every cell in the square ring Ring cells away from (I0, J0).
@@ -234,68 +210,11 @@ class cellular_sampler {
       }
    }
 
-   template <WLM Metric, cellular_mode Mode>
-   static double evaluate(const cellular_sampler &Self, const cellular_layer &Layer, double X, double Y) {
-      const auto i0 = int64_t(std::floor(X));
-      const auto j0 = int64_t(std::floor(Y));
-
-      [[maybe_unused]] double f1 = std::numeric_limits<double>::infinity();
-      [[maybe_unused]] double f2 = std::numeric_limits<double>::infinity();
-      [[maybe_unused]] double best;
-      [[maybe_unused]] uint64_t best_key = 0;
-
-      if constexpr (Mode IS cellular_mode::PEAKS) best = -std::numeric_limits<double>::infinity();
-      else best = std::numeric_limits<double>::infinity();
-
-      // The smallest lower bound at which a cell can no longer change the result.
-
-      auto threshold = [&]() -> double {
-         if constexpr ((Mode IS cellular_mode::F1) or (Mode IS cellular_mode::CELL)) return f1;
-         else if constexpr ((Mode IS cellular_mode::F2) or (Mode IS cellular_mode::F2_F1)) return f2;
-         else if constexpr (Mode IS cellular_mode::WEIGHTED) return best + Self.m_height_max;
-         else return Self.m_height_max - best;
-      };
-
-      auto visit = [&](int64_t I, int64_t J) {
-         if (Self.cell_bound<Metric>(X, Y, I, J) >= threshold()) return;
-
-         const uint64_t key = cellular_cell_key(Layer.Seed, cellular_wrap(I, Layer.PeriodX),
-            cellular_wrap(J, Layer.PeriodY));
-         const double fx = double(I) + 0.5 + Self.m_params.Jitter * (cellular_hash(key, 0) - 0.5);
-         const double fy = double(J) + 0.5 + Self.m_params.Jitter * (cellular_hash(key, 1) - 0.5);
-         const double dist = cellular_distance<Metric>(std::abs(X - fx), std::abs(Y - fy));
-
-         if constexpr ((Mode IS cellular_mode::WEIGHTED) or (Mode IS cellular_mode::PEAKS)) {
-            const double height = Self.m_height_min +
-               ((Self.m_height_max - Self.m_height_min) * cellular_hash(key, 2));
-            if constexpr (Mode IS cellular_mode::WEIGHTED) best = std::min(best, dist - height);
-            else best = std::max(best, height - dist);
-         }
-         else if (dist < f1) {
-            f2 = f1;
-            f1 = dist;
-            if constexpr (Mode IS cellular_mode::CELL) best_key = key;
-         }
-         else if (dist < f2) f2 = dist;
-      };
-
-      int ring = 0;
-      do {
-         visit_ring(i0, j0, ring, visit);
-         ring++;
-         assert(ring < CELLULAR_MAX_RINGS);
-      } while ((Self.ring_bound(ring) < threshold()) and (ring < CELLULAR_MAX_RINGS));
-
-      if constexpr (Mode IS cellular_mode::F1) return f1;
-      else if constexpr (Mode IS cellular_mode::F2) return f2;
-      else if constexpr (Mode IS cellular_mode::F2_F1) return f2 - f1;
-      else if constexpr (Mode IS cellular_mode::CELL) return cellular_hash(best_key, 3);
-      else return best;
-   }
+   // Evaluates one octave at lattice position (X, Y) with the given feature jitter and height range.
 
    template <WLM Metric, cellular_mode Mode>
-   static double evaluate_mapped(const cellular_layer &Layer, double X, double Y, double Jitter,
-      double HeightMin, double HeightMax) {
+   static double evaluate(const cellular_layer &Layer, double X, double Y, double Jitter, double HeightMin,
+      double HeightMax) {
       const auto i0 = int64_t(std::floor(X));
       const auto j0 = int64_t(std::floor(Y));
       const double half_jitter = Jitter * 0.5;
@@ -307,6 +226,8 @@ class cellular_sampler {
 
       if constexpr (Mode IS cellular_mode::PEAKS) best = -std::numeric_limits<double>::infinity();
       else best = std::numeric_limits<double>::infinity();
+
+      // The smallest lower bound at which a cell can no longer change the result.
 
       auto threshold = [&]() -> double {
          if constexpr ((Mode IS cellular_mode::F1) or (Mode IS cellular_mode::CELL)) return f1;
@@ -362,17 +283,6 @@ class cellular_sampler {
       }
    }
 
-   template <WLM Metric> static eval_mapped_fn select_mode_mapped(cellular_mode Mode) {
-      switch (Mode) {
-         case cellular_mode::F2_F1:    return &evaluate_mapped<Metric, cellular_mode::F2_F1>;
-         case cellular_mode::F2:       return &evaluate_mapped<Metric, cellular_mode::F2>;
-         case cellular_mode::WEIGHTED: return &evaluate_mapped<Metric, cellular_mode::WEIGHTED>;
-         case cellular_mode::PEAKS:    return &evaluate_mapped<Metric, cellular_mode::PEAKS>;
-         case cellular_mode::CELL:     return &evaluate_mapped<Metric, cellular_mode::CELL>;
-         default:                      return &evaluate_mapped<Metric, cellular_mode::F1>;
-      }
-   }
-
 public:
    // Params must satisfy the documented ranges and cellular_check().  Out-of-range octave counts are clamped.
 
@@ -380,7 +290,6 @@ public:
       m_octaves = std::clamp(Params.Octaves, 1, CELLULAR_MAX_OCTAVES);
       m_height_min = std::min(Params.HeightMin, Params.HeightMax);
       m_height_max = std::max(Params.HeightMin, Params.HeightMax);
-      m_half_jitter = Params.Jitter * 0.5;
 
       double frequency = 1.0;
       double amplitude = 1.0;
@@ -401,23 +310,10 @@ public:
       }
       m_amplitude_scale = 1.0 / total;
 
-      if (Params.Metric IS WLM::MANHATTAN) {
-         m_eval = select_mode<WLM::MANHATTAN>(Params.Mode);
-         m_eval_mapped = select_mode_mapped<WLM::MANHATTAN>(Params.Mode);
-      }
-      else if (Params.Metric IS WLM::CHEBYSHEV) {
-         m_eval = select_mode<WLM::CHEBYSHEV>(Params.Mode);
-         m_eval_mapped = select_mode_mapped<WLM::CHEBYSHEV>(Params.Mode);
-      }
-      else {
-         m_eval = select_mode<WLM::EUCLIDEAN>(Params.Mode);
-         m_eval_mapped = select_mode_mapped<WLM::EUCLIDEAN>(Params.Mode);
-      }
+      if (Params.Metric IS WLM::MANHATTAN) m_eval = select_mode<WLM::MANHATTAN>(Params.Mode);
+      else if (Params.Metric IS WLM::CHEBYSHEV) m_eval = select_mode<WLM::CHEBYSHEV>(Params.Mode);
+      else m_eval = select_mode<WLM::EUCLIDEAN>(Params.Mode);
    }
-
-   const cellular_params & params() const { return m_params; }
-   int octaves() const { return m_octaves; }
-   const cellular_layer & layer(int Octave) const { return m_layers[Octave]; }
 
    // Returns true if every lattice position within Extent base units of the origin keeps exact cell indices at the
    // highest octave.
@@ -427,37 +323,17 @@ public:
       return std::isfinite(extent) and (extent < CELLULAR_LATTICE_LIMIT);
    }
 
-   // The feature of cell (I, J) in octave-local lattice units.
-
-   cellular_feature feature(int Octave, int64_t I, int64_t J) const {
-      const auto &layer = m_layers[Octave];
-      const uint64_t key = cellular_cell_key(layer.Seed, cellular_wrap(I, layer.PeriodX),
-         cellular_wrap(J, layer.PeriodY));
-      return {
-         .X      = double(I) + 0.5 + m_params.Jitter * (cellular_hash(key, 0) - 0.5),
-         .Y      = double(J) + 0.5 + m_params.Jitter * (cellular_hash(key, 1) - 0.5),
-         .Height = m_height_min + ((m_height_max - m_height_min) * cellular_hash(key, 2)),
-         .Value  = cellular_hash(key, 3)
-      };
-   }
-
-   // The raw field value of one octave at base lattice position (X, Y).
-
-   double sample_octave(int Octave, double X, double Y) const {
-      const auto &layer = m_layers[Octave];
-      return m_eval(*this, layer, X * layer.Frequency, Y * layer.Frequency);
-   }
-
    // The amplitude-weighted mean of all octaves at base lattice position (X, Y).
 
    double sample(double X, double Y) const {
-      if (m_octaves IS 1) return m_eval(*this, m_layers[0], X, Y);
+      if (m_octaves IS 1) return m_eval(m_layers[0], X, Y, m_params.Jitter, m_height_min, m_height_max);
 
       double total = 0;
       for (int k=0; k < m_octaves; k++) {
          const auto &layer = m_layers[k];
          if (layer.Amplitude IS 0.0) break;
-         total += layer.Amplitude * m_eval(*this, layer, X * layer.Frequency, Y * layer.Frequency);
+         total += layer.Amplitude * m_eval(layer, X * layer.Frequency, Y * layer.Frequency, m_params.Jitter,
+            m_height_min, m_height_max);
       }
       return total * m_amplitude_scale;
    }
@@ -468,7 +344,7 @@ public:
       const double jitter = std::clamp(Jitter, 0.0, 1.0);
       const double h_min = std::clamp(std::min(HeightMin, HeightMax), -CELLULAR_MAX_HEIGHT, CELLULAR_MAX_HEIGHT);
       const double h_max = std::clamp(std::max(HeightMin, HeightMax), -CELLULAR_MAX_HEIGHT, CELLULAR_MAX_HEIGHT);
-      if (m_octaves IS 1) return m_eval_mapped(m_layers[0], X, Y, jitter, h_min, h_max);
+      if (m_octaves IS 1) return m_eval(m_layers[0], X, Y, jitter, h_min, h_max);
 
       const double persistence = std::clamp(Persistence, 0.0, 1.0);
       double amplitude = 1.0;
@@ -477,7 +353,7 @@ public:
       for (int k=0; k < m_octaves; k++) {
          if (amplitude IS 0.0) break;
          const auto &layer = m_layers[k];
-         total += amplitude * m_eval_mapped(layer, X * layer.Frequency, Y * layer.Frequency, jitter, h_min, h_max);
+         total += amplitude * m_eval(layer, X * layer.Frequency, Y * layer.Frequency, jitter, h_min, h_max);
          weight_total += amplitude;
          amplitude *= persistence;
       }

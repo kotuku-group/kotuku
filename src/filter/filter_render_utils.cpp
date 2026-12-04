@@ -105,7 +105,7 @@ ERR copy_filter_bitmap(const objBitmap *Source, objBitmap *Dest, BAF Flags,
 // Scales the alpha of straight-alpha colours by 8-bit coverage values.  The colour components are left unchanged, so
 // partially covered pixels at the edge of an image keep the image's true colour.
 
-void apply_filter_coverage(agg::rgba8 *Colours, const agg::int8u *Covers, int Length)
+static void apply_filter_coverage(agg::rgba8 *Colours, const agg::int8u *Covers, int Length)
 {
    for (int i=0; i < Length; i++) {
       if (Covers[i] < 255) Colours[i].a = agg::int8u((int(Colours[i].a) * Covers[i] + 127) / 255);
@@ -115,7 +115,7 @@ void apply_filter_coverage(agg::rgba8 *Colours, const agg::int8u *Covers, int Le
 //********************************************************************************************************************
 // A crop is a view into the original bitmap.  The sampler addresses it from (0,0) and clamps to its edges.
 
-void filter_source_pixels(agg::pixfmt_psl &Pixels, objBitmap &Bitmap, const TClipRectangle<int> *Crop)
+static void filter_source_pixels(agg::pixfmt_psl &Pixels, objBitmap &Bitmap, const TClipRectangle<int> *Crop)
 {
    Pixels.setBitmap(Bitmap);
    if (Crop) {
@@ -130,7 +130,7 @@ void filter_source_pixels(agg::pixfmt_psl &Pixels, objBitmap &Bitmap, const TCli
 // large enough to benefit.  Dest is the image's rectangle in Target pixels.  The source is read with clamped edges and
 // pixels that Dest covers in part receive that coverage in their alpha, as an anti-aliased rectangle would.
 
-void render_bilinear_upscale(objBitmap &Bitmap, objBitmap &Target, const agg::trans_affine &Transform,
+static void render_bilinear_upscale(objBitmap &Bitmap, objBitmap &Target, const agg::trans_affine &Transform,
    const agg::image_filter_lut &Filter, const TClipRectangle<double> &Dest, const TClipRectangle<int> *Crop)
 {
    // The image can extend beyond the integer range even when its visible region is small.
@@ -143,7 +143,7 @@ void render_bilinear_upscale(objBitmap &Bitmap, objBitmap &Target, const agg::tr
    const int top    = int(std::floor(visible.top));
    const int right  = int(std::ceil(visible.right));
    const int bottom = int(std::ceil(visible.bottom));
-   const int width = right - left, height = bottom - top;
+   const int width = right - left;
 
    // Coverage of pixel Index by the span [Start, End), as an 8-bit value.
    auto coverage = [](int Index, double Start, double End) {
@@ -184,17 +184,7 @@ void render_bilinear_upscale(objBitmap &Bitmap, objBitmap &Target, const agg::tr
       }
    };
 
-   constexpr size_t MIN_PIXELS_PER_WORKER = 32 * 1024;
-   constexpr int MIN_ROWS_PER_WORKER = 4;
-   const size_t thread_count = std::min({ size_t(std::thread::hardware_concurrency()),
-      size_t(height / MIN_ROWS_PER_WORKER), (size_t(width) * height) / MIN_PIXELS_PER_WORKER });
-
-   if (thread_count < 2) render_rows(top, bottom);
-   else {
-      BS::thread_pool pool(thread_count);
-      pool.detach_blocks(top, bottom, render_rows);
-      pool.wait();
-   }
+   filter_rows(width, top, bottom, render_rows);
 }
 
 //********************************************************************************************************************

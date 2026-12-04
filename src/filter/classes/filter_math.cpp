@@ -715,7 +715,7 @@ static ERR MATHFX_Draw(extMathFX *Self, struct acDraw *Args)
       return uint8_t(std::lround(Value * 255.0));
    };
 
-   composite_rows(width, height, [&](int StartY, int EndY) {
+   filter_rows(width, 0, height, [&](int StartY, int EndY) {
       for (int y = clip.top + StartY; y < clip.top + EndY; y++) {
          if (strict and failed.load(std::memory_order_relaxed)) return;
 
@@ -1031,13 +1031,7 @@ ERR math_xml(const extFilterEffect &Base, filter_xml_element &Element)
    if (Effect.OutputMode IS FOM::VECTOR) Element.attribute("xvg:outputMode", "vector");
    else if (Effect.OutputMode IS FOM::IMAGE) Element.attribute("xvg:outputMode", "image");
 
-   switch (Effect.Channel) {
-      case MCH::RED:   Element.attribute("channel", "R"); break;
-      case MCH::GREEN: Element.attribute("channel", "G"); break;
-      case MCH::BLUE:  Element.attribute("channel", "B"); break;
-      case MCH::ALPHA: Element.attribute("channel", "A"); break;
-      default: break;
-   }
+   write_filter_xml_channel(Element, "channel", Effect.Channel, MCH::LUMINANCE);
 
    if (Effect.AlphaMode IS MAM::COMPONENT) Element.attribute("alphaMode", "component");
    else if (Effect.AlphaMode IS MAM::OPAQUE) Element.attribute("alphaMode", "opaque");

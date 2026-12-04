@@ -89,7 +89,6 @@ enum class filter_inputs { GENERATOR, SINGLE, DUAL, MERGE, SCATTER };
 enum class filter_input_kind { IMAGE, SCALAR_MAP, VECTOR_MAP, ANY };
 enum class filter_access { POINTWISE, BOUNDED, FULL_INPUT };
 enum class filter_map_channel { RED, GREEN, BLUE, ALPHA, LUMINANCE };
-enum class filter_bitmap_conversion { NONE, UNIT_CHANNELS };
 using filter_map_value = std::array<float, 2>;
 
 inline filter_map_channel map_channel(MCH Channel)
@@ -113,9 +112,9 @@ constexpr float INVALID_FILTER_SAMPLE = std::numeric_limits<float>::quiet_NaN();
 struct filter_sampling {
    static constexpr double UNBOUNDED = std::numeric_limits<double>::infinity();
    filter_access Access = filter_access::POINTWISE; // How the effect reads its input relative to each output pixel
-   double X = 0, Y = 0; // Conservative device-pixel reach.  Full input may apply along only one axis.
+   double X = 0, Y = 0;       // Conservative device-pixel reach.  Full input may apply along only one axis.
    bool EntireRegion = false; // Process the full filter region, beyond the page margin, if it can be allocated
-   ERR Error = ERR::Okay; // Error reported while resolving the sampling reach
+   ERR Error = ERR::Okay;     // Error reported while resolving the sampling reach
 };
 
 //********************************************************************************************************************
@@ -129,13 +128,13 @@ struct filter_operation {
    filter_sampling (*Sampling)(const filter_step &) = [](const filter_step &) -> filter_sampling { return {}; };
    filter_input_kind Primary = filter_input_kind::IMAGE; // Contract kind of the ordinary Input binding
    filter_surface_format Format = filter_surface_format::RGBA8; // Result format for the effect's current settings
-   bool InputFormat = false; // Inherit the Input format, subject to any non-IMAGE Primary contract
-   bool InputRegion = true;  // The Input binding contributes to the default primitive subregion
+   bool InputFormat = false;          // Inherit the Input format, subject to any non-IMAGE Primary contract
+   bool InputRegion = true;           // The Input binding contributes to the default primitive subregion
    filter_input_kind Secondary = filter_input_kind::IMAGE; // Contract kind of the Mix binding of DUAL effects
-   bool PrimaryOptional = false;   // Allow SourceType == VSF::NONE on Input
-   bool SecondaryOptional = false; // Allow MixType == VSF::NONE on Mix
+   bool PrimaryOptional = false;      // Allow SourceType == VSF::NONE on Input
+   bool SecondaryOptional = false;    // Allow MixType == VSF::NONE on Mix
    float NumericClipValue = INVALID_FILTER_SAMPLE; // Fill value for unrendered or clipped numerical pixels
-   bool NormalMap = false; // True if an RGBA8 result stores signed normal components as data
+   bool NormalMap = false;                         // True if an RGBA8 result stores signed normal components as data
 };
 
 //********************************************************************************************************************
@@ -144,16 +143,15 @@ struct filter_operation {
 
 struct filter_input_contract {
    filter_input_kind Kind = filter_input_kind::IMAGE; // An RGBA8 image, or a scalar or vector map
-   bool ContributesRegion = true; // If true, the input is considered when defaulting the primitive subregion
-   bool Optional = false;         // The binding can be unset if the consumer supplies its own fallback
+   bool ContributesRegion = true;       // If true, the input is considered when defaulting the primitive subregion
+   bool Optional = false;               // The binding can be unset if the consumer supplies its own fallback
    // RGBA8 channels that supply the map's X and Y components.  YChannel applies to vector maps only.
    filter_map_channel XChannel = filter_map_channel::ALPHA, YChannel = filter_map_channel::ALPHA;
    filter_map_transfer Transfer = filter_map_transfer::STORED; // LINEAR decodes sRGB colour channels before use
-   filter_map_value Fallback = {};     // Map value for an unset input and for invalid or out-of-bounds samples
+   filter_map_value Fallback = {};      // Map value for an unset input and for invalid or out-of-bounds samples
    filter_interpolation Interpolation = filter_interpolation::NEAREST; // Map sampling between pixel centres
-   FEM Edge = FEM::TRANSPARENT;        // Edge mode for map samples outside of the producer's valid region
-   filter_sampling Sampling = {};      // Reach of the input, added to the pipeline's processing margin
-   filter_bitmap_conversion BitmapConversion = filter_bitmap_conversion::NONE; // Numerical-to-RGBA8 adapter for images
+   FEM Edge = FEM::TRANSPARENT;         // Edge mode for map samples outside of the producer's valid region
+   filter_sampling Sampling = {};       // Reach of the input, added to the pipeline's processing margin
    bool TransparentFallback = false;    // Colour channels of RGBA8 map pixels with zero alpha read as the Fallback
    bool NativeOnly = false;             // A numerical input requires a native producer rather than RGBA8 map channels
    bool ValidateProducerFormat = false; // Check the producer format before assigning a reference.
@@ -169,9 +167,9 @@ struct filter_input_contract {
 // VSF::REFERENCE, through set_named_filter_input().
 
 struct filter_named_input {
-   CSTRING Name; // Slot name, matched case-sensitively
-   filter_input_contract Contract; // Requirements fixed by the effect
-   VSF Source = VSF::NONE; // Assigned source; NONE leaves the slot unset
+   CSTRING Name;                         // Slot name, matched case-sensitively
+   filter_input_contract Contract;       // Requirements fixed by the effect
+   VSF Source = VSF::NONE;               // Assigned source; NONE leaves the slot unset
    objFilterEffect *Reference = nullptr; // Producer when Source is VSF::REFERENCE, otherwise null
 };
 
@@ -669,6 +667,9 @@ struct filter_xml_element {
 using view_box = std::array<double, 4>;
 enum { VB_X, VB_Y, VB_WIDTH, VB_HEIGHT };
 
+// Sample positions within this distance of a pixel centre, in device pixels, are snapped to it.  Rounding in the
+// coordinate transforms would otherwise turn an exact lookup into a bilinear blend with a negligible weight.
+
 constexpr double LOOKUP_SNAP = 1e-6;
 
 inline double lookup_snap(double Value)
@@ -699,9 +700,6 @@ filter_rgba_sampler filter_sampler(const objBitmap *);
 filter_surface_view filter_view(const filter_render_context &, const objBitmap *);
 const filter_step * active_filter_step(const extFilterEffect *);
 ERR copy_filter_bitmap(const objBitmap *, objBitmap *, BAF, int, int, int, int, int, int);
-void apply_filter_coverage(agg::rgba8 *, const agg::int8u *, int);
-void filter_source_pixels(agg::pixfmt_psl &, objBitmap &, const TClipRectangle<int> * = nullptr);
-void render_bilinear_upscale(objBitmap &, objBitmap &, const agg::trans_affine &, const TClipRectangle<int> * = nullptr);
 ERR filter_image_transform(extFilterEffect *, int, int, ARF, agg::trans_affine &, agg::trans_affine &);
 ERR render_to_filter(extFilterEffect *, objBitmap *, ARF, VSM, const TClipRectangle<int> * = nullptr);
 VCS effect_colour_space(const extFilterEffect *);
@@ -715,10 +713,13 @@ bool has_view_box(const view_box &);
 std::span<double> view_box_field(view_box &);
 ERR read_view_box(std::span<const double>, view_box &);
 void write_filter_xml_view_box(filter_xml_element &, const view_box &);
+std::string format_filter_xml_unit(filter_xml_element &, const Unit &);
+std::string format_filter_xml_units(filter_xml_element &, const Unit &, const Unit &);
 void write_filter_xml_unit(filter_xml_element &, std::string_view, const Unit &);
 void write_filter_xml_subregion(filter_xml_element &, const objFilterEffect &);
 void write_filter_xml_aspect(filter_xml_element &, ARF);
-void write_filter_xml_channel(filter_xml_element &, std::string_view, MCH);
+void write_filter_xml_channel(filter_xml_element &, std::string_view, MCH, MCH = MCH::RED);
+CSTRING filter_xml_edge_name(FEM);
 void write_filter_xml_resampling(filter_xml_element &, VSM);
 
 // filter_geometry.cpp
@@ -752,7 +753,6 @@ ERR working_input(extFilterEffect *, const filter_surface_view &, CS, filter_alp
 ERR premultiplied_input(extFilterEffect *, const filter_surface_view &, CS, filter_surface_view &);
 ERR draw_filter_capture(const extVectorFilter *, extVectorScene *, extVector *, objBitmap *, int, int,
    height_target * = nullptr);
-ERR get_source_graphic(extVectorFilter *, filter_surface_view &);
 
 // filter_links.cpp
 ERR filter_input_error(const extFilterEffect *, filter_input_role, size_t, ERR, CSTRING, OBJECTID = 0);
@@ -883,7 +883,6 @@ ERR bind_lighting_xml(const extFilterEffect &, filter_xml_element &, const filte
    std::span<filter_xml_element>);
 
 #ifdef UNIT_TESTS
-inline constexpr CSTRING glFilterMaskTestClass = "FilterMaskTestFX";
 inline constexpr CSTRING glFilterSurfaceTestClass = "FilterSurfaceTestFX";
 
 void filter_sampling_unit_tests(int &, int &);
@@ -925,21 +924,39 @@ inline auto planned_filter_params(const extFilterEffect *Effect)
    });
 }
 
-template <class FUNCTION>
-inline void composite_rows(int Width, int Height, const FUNCTION &Function)
+//********************************************************************************************************************
+// Row-parallel processing.  Each worker receives at least MIN_ROWS_PER_WORKER rows and MIN_PIXELS_PER_WORKER pixels,
+// scaled by the relative Cost of a pixel, so that small draws stay on the caller thread rather than pay for a thread
+// pool.  A Cost of 1 suits a simple composite.  PROCEDURAL_PIXEL_COST suits effects that evaluate a pattern, shading
+// model or large kernel for every pixel.
+
+constexpr size_t MIN_PIXELS_PER_WORKER = 32 * 1024;
+constexpr int MIN_ROWS_PER_WORKER = 4;
+constexpr size_t PROCEDURAL_PIXEL_COST = 32;
+
+// Returns the number of workers that suit Height rows of Width pixels, which is 1 if the work is too small to share.
+
+inline int filter_row_workers(int Width, int Height, size_t Cost = 1)
 {
-   constexpr size_t MIN_PIXELS_PER_WORKER = 32 * 1024;
-   constexpr int MIN_ROWS_PER_WORKER = 4;
-   if ((Width <= 0) or (Height <= 0)) return;
+   if ((Width <= 0) or (Height <= 0)) return 1;
+   const size_t count = std::min({ size_t(std::thread::hardware_concurrency()), size_t(Height / MIN_ROWS_PER_WORKER),
+      (size_t(Width) * size_t(Height) * Cost) / MIN_PIXELS_PER_WORKER });
+   return std::max(int(count), 1);
+}
 
-   const size_t blocks = std::min(size_t(Height / MIN_ROWS_PER_WORKER),
-      (size_t(Width) * Height) / MIN_PIXELS_PER_WORKER);
-   const size_t workers = (blocks < 2) ? blocks : std::min(blocks, size_t(std::thread::hardware_concurrency()));
+// Calls Function(Start, End) for blocks of the rows StartY to EndY, in parallel if filter_row_workers() permits.  Each
+// call must write only to its own rows.  Nothing is called if the area is empty.
 
-   if (workers < 2) Function(0, Height);
+template <class FUNCTION>
+inline void filter_rows(int Width, int StartY, int EndY, const FUNCTION &Function, size_t Cost = 1)
+{
+   if ((Width <= 0) or (EndY <= StartY)) return;
+
+   const int workers = filter_row_workers(Width, EndY - StartY, Cost);
+   if (workers < 2) Function(StartY, EndY);
    else {
       BS::thread_pool pool(workers);
-      pool.detach_blocks(0, Height, Function);
+      pool.detach_blocks(StartY, EndY, Function);
       pool.wait();
    }
 }
@@ -1059,6 +1076,10 @@ inline ERR render_scalar_to_filter(extFilterEffect *Effect, int Width, int Heigh
    return ERR::Okay;
 }
 
+//********************************************************************************************************************
+// Checks out uninitialised scratch storage for Count elements, owned by the draw's working surfaces.  Acquisition only
+// manages filter storage and cannot call client code, so the active step remains valid once it has been checked.
+
 template<class T>
 inline ERR get_filter_scratch(extFilterEffect *Effect, size_t Count, T *&Data)
 {
@@ -1071,7 +1092,6 @@ inline ERR get_filter_scratch(extFilterEffect *Effect, size_t Count, T *&Data)
    auto &working = filter->Render->WorkingSurfaces;
    surface->Next = working;
    working = surface;
-   if (not active_filter_step(Effect)) return ERR::InvalidState;
    Data = (T *)surface->Data.get();
    return ERR::Okay;
 }

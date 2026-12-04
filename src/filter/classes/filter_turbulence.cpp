@@ -37,8 +37,6 @@ constexpr int RAND_r = 2836;       // m % a
 constexpr int BSIZE    = 0x100;
 constexpr int BM       = 0xff;
 constexpr int PerlinN  = 0x1000;
-constexpr int NP       = 12; // 2^PerlinN
-constexpr int NM       = 0xfff;
 constexpr int GSIZE    = 4;
 constexpr int GSUBSIZE = 2;
 constexpr int LSIZE    = (BSIZE + BSIZE + 2);
@@ -653,113 +651,103 @@ static ERR TURBULENCEFX_Draw(extTurbulenceFX *Self, struct acDraw *Args)
    const int origin_px = render.VectorClip.left;
    const int origin_py = render.VectorClip.top;
 
-   int thread_count = std::thread::hardware_concurrency();
-   if (thread_count > height/4) thread_count = height/4;
-   if (thread_count < 1) thread_count = 1;
-   BS::thread_pool pool(thread_count);
+   filter_rows(width, 0, height, [=, &persistence_map, &phase_map](int start, int end) {
+      auto render = [&](auto WritePixel) {
+         for (int y=start; y < end; ++y) {
+            const int sy = origin_py + y;
+            for (int x=0; x < width; ++x) {
+               double px, py;
+               map_filter_pixel_centre(sampling, x, y, px, py);
+               const bool covered = (px >= region.left) and (px < region.right) and
+                  (py >= region.top) and (py < region.bottom);
 
-   for (int i=0; i < thread_count; i++) {
-      pool.detach_task([=, &persistence_map, &phase_map,
-         start = (height * i) / thread_count, end = (height * (i + 1)) / thread_count]() {
-         auto render = [&](auto WritePixel) {
-            for (int y=start; y < end; ++y) {
-               const int sy = origin_py + y;
-               for (int x=0; x < width; ++x) {
-                  double px, py;
-                  map_filter_pixel_centre(sampling, x, y, px, py);
-                  const bool covered = (px >= region.left) and (px < region.right) and
-                     (py >= region.top) and (py < region.bottom);
+               if (has_domain) domain.transform(&px, &py);
 
-                  if (has_domain) domain.transform(&px, &py);
-
-                  double pixel_persistence = Self->Persistence;
-                  double pixel_phase = phase;
-                  bool pixel_animated = animated;
-                  turbulence_mapping pixel_mapping = mapping;
-                  if (covered and mapped) {
-                     const int sx = origin_px + x;
-                     if (persistence_map.Bound) {
-                        pixel_persistence = std::clamp(persistence_map.sample_pixel(sx, sy), 0.0, 1.0);
-                        if (Self->Normalise) {
-                           double total = 0.0, weight = 1.0;
-                           for (int n=0; n < octaves; n++) {
-                              total += weight;
-                              weight *= pixel_persistence;
-                           }
-                           pixel_mapping.Total = total;
+               double pixel_persistence = Self->Persistence;
+               double pixel_phase = phase;
+               bool pixel_animated = animated;
+               turbulence_mapping pixel_mapping = mapping;
+               if (covered and mapped) {
+                  const int sx = origin_px + x;
+                  if (persistence_map.Bound) {
+                     pixel_persistence = std::clamp(persistence_map.sample_pixel(sx, sy), 0.0, 1.0);
+                     if (Self->Normalise) {
+                        double total = 0.0, weight = 1.0;
+                        for (int n=0; n < octaves; n++) {
+                           total += weight;
+                           weight *= pixel_persistence;
                         }
-                     }
-                     if (phase_map.Bound) {
-                        const double raw_phase = phase_map.sample_pixel(sx, sy);
-                        pixel_phase = phase_period ? std::fmod(raw_phase, double(phase_period)) : raw_phase;
-                        pixel_animated = pixel_phase != 0.0;
+                        pixel_mapping.Total = total;
                      }
                   }
+                  if (phase_map.Bound) {
+                     const double raw_phase = phase_map.sample_pixel(sx, sy);
+                     pixel_phase = phase_period ? std::fmod(raw_phase, double(phase_period)) : raw_phase;
+                     pixel_animated = pixel_phase != 0.0;
+                  }
+               }
 
-                  auto sum = [&](uint8_t Channel) {
-                     if (pixel_animated) {
-                        if (periodic) {
-                           return Self->noise_sum<true, true>(Channel, px, py, fx, fy, 0, 0, 0, 0,
-                              Self->PeriodX, Self->PeriodY, pixel_phase, phase_period, pixel_persistence);
-                        }
-
-                        return Self->noise_sum<false, true>(Channel, px, py, fx, fy, stitch_width, stitch_height,
-                           wrap_x, wrap_y, 0, 0, pixel_phase, phase_period, pixel_persistence);
-                     }
-
+               auto sum = [&](uint8_t Channel) {
+                  if (pixel_animated) {
                      if (periodic) {
-                        return Self->noise_sum<true>(Channel, px, py, fx, fy, 0, 0, 0, 0,
-                           Self->PeriodX, Self->PeriodY, 0, 0, pixel_persistence);
+                        return Self->noise_sum<true, true>(Channel, px, py, fx, fy, 0, 0, 0, 0,
+                           Self->PeriodX, Self->PeriodY, pixel_phase, phase_period, pixel_persistence);
                      }
 
-                     return Self->noise_sum(Channel, px, py, fx, fy, stitch_width, stitch_height, wrap_x, wrap_y,
-                        0, 0, 0, 0, pixel_persistence);
-                  };
+                     return Self->noise_sum<false, true>(Channel, px, py, fx, fy, stitch_width, stitch_height,
+                        wrap_x, wrap_y, 0, 0, pixel_phase, phase_period, pixel_persistence);
+                  }
 
-                  WritePixel(x, y, covered, sum, pixel_mapping);
-               }
+                  if (periodic) {
+                     return Self->noise_sum<true>(Channel, px, py, fx, fy, 0, 0, 0, 0,
+                        Self->PeriodX, Self->PeriodY, 0, 0, pixel_persistence);
+                  }
+
+                  return Self->noise_sum(Channel, px, py, fx, fy, stitch_width, stitch_height, wrap_x, wrap_y,
+                     0, 0, 0, 0, pixel_persistence);
+               };
+
+               WritePixel(x, y, covered, sum, pixel_mapping);
             }
-         };
-
-         if (scalar) {
-            render([&](int X, int Y, bool Covered, auto Sum, const turbulence_mapping &PixelMapping) {
-               auto row = heights + std::ptrdiff_t(Y) * (layout.Stride / sizeof(float));
-               const double value = Covered ? Self->scalar_value(Sum(3), PixelMapping) : 0.0;
-               row[X] = float(std::clamp(value, 0.0, 1.0));
-            });
          }
-         else {
-            const auto colours = Self->Colours.get();
-            const uint8_t a = dest_bitmap->ColourFormat->AlphaPos>>3;
-            const uint8_t r = dest_bitmap->ColourFormat->RedPos>>3;
-            const uint8_t g = dest_bitmap->ColourFormat->GreenPos>>3;
-            const uint8_t b = dest_bitmap->ColourFormat->BluePos>>3;
-            render([&](int X, int Y, bool Covered, auto Sum, const turbulence_mapping &PixelMapping) {
-               auto pixel = dest_bitmap->Data + std::ptrdiff_t(Y) * dest_bitmap->LineWidth + std::ptrdiff_t(X) * 4;
-               if (not Covered) {
-                  pixel[r] = pixel[g] = pixel[b] = pixel[a] = 0;
-                  return;
-               }
+      };
 
-               if (colours) {
-                  // A ramp is drawn from the alpha lattice only, as for HEIGHT output.
-                  write_colour_ramp_pixel(*colours, Self->scalar_value(Sum(3), PixelMapping), pixel, r, g, b, a);
-                  return;
-               }
+      if (scalar) {
+         render([&](int X, int Y, bool Covered, auto Sum, const turbulence_mapping &PixelMapping) {
+            auto row = heights + std::ptrdiff_t(Y) * (layout.Stride / sizeof(float));
+            const double value = Covered ? Self->scalar_value(Sum(3), PixelMapping) : 0.0;
+            row[X] = float(std::clamp(value, 0.0, 1.0));
+         });
+      }
+      else {
+         const auto colours = Self->Colours.get();
+         const uint8_t a = dest_bitmap->ColourFormat->AlphaPos>>3;
+         const uint8_t r = dest_bitmap->ColourFormat->RedPos>>3;
+         const uint8_t g = dest_bitmap->ColourFormat->GreenPos>>3;
+         const uint8_t b = dest_bitmap->ColourFormat->BluePos>>3;
+         render([&](int X, int Y, bool Covered, auto Sum, const turbulence_mapping &PixelMapping) {
+            auto pixel = dest_bitmap->Data + std::ptrdiff_t(Y) * dest_bitmap->LineWidth + std::ptrdiff_t(X) * 4;
+            if (not Covered) {
+               pixel[r] = pixel[g] = pixel[b] = pixel[a] = 0;
+               return;
+            }
 
-               const auto red = Self->image_channel(Sum(0), PixelMapping);
-               const auto green = Self->image_channel(Sum(1), PixelMapping);
-               const auto blue = Self->image_channel(Sum(2), PixelMapping);
-               pixel[r] = linear_rgb ? glLinearRGB.invert(red) : red;
-               pixel[g] = linear_rgb ? glLinearRGB.invert(green) : green;
-               pixel[b] = linear_rgb ? glLinearRGB.invert(blue) : blue;
-               pixel[a] = Self->image_channel(Sum(3), PixelMapping);
-            });
-         }
-      });
-   }
+            if (colours) {
+               // A ramp is drawn from the alpha lattice only, as for HEIGHT output.
+               write_colour_ramp_pixel(*colours, Self->scalar_value(Sum(3), PixelMapping), pixel, r, g, b, a);
+               return;
+            }
 
-   pool.wait();
+            const auto red = Self->image_channel(Sum(0), PixelMapping);
+            const auto green = Self->image_channel(Sum(1), PixelMapping);
+            const auto blue = Self->image_channel(Sum(2), PixelMapping);
+            pixel[r] = linear_rgb ? glLinearRGB.invert(red) : red;
+            pixel[g] = linear_rgb ? glLinearRGB.invert(green) : green;
+            pixel[b] = linear_rgb ? glLinearRGB.invert(blue) : blue;
+            pixel[a] = Self->image_channel(Sum(3), PixelMapping);
+         });
+      }
+   }, PROCEDURAL_PIXEL_COST);
    if (scalar or (not use_cache)) return ERR::Okay;
    Self->CacheTransform = sampling;
    Self->CacheDomain = domain;
@@ -1373,11 +1361,6 @@ ERR turbulence_xml(const extFilterEffect &Base, filter_xml_element &Element)
       return ERR::Okay;
    }
 
-   auto length = [&](const Unit &Value) {
-      // Invert the percentage conversion in Unit::read() so that the value reloads unchanged.
-      return Value.scaled() ? Element.number(Value.Value / 0.01) + '%' : Element.number(Value.Value);
-   };
-
    Element.Name = "xvg:feFractalNoise";
    if ((Effect.FX != 0) or (Effect.FY != 0)) {
       if (Effect.FX IS Effect.FY) Element.attribute("baseFrequency", Effect.FX);
@@ -1397,7 +1380,7 @@ ERR turbulence_xml(const extFilterEffect &Base, filter_xml_element &Element)
    if (Effect.Offset != 0) Element.attribute("offset", Effect.Offset);
 
    if ((Effect.OriginX.Value != 0) or (Effect.OriginY.Value != 0)) {
-      Element.attribute("origin", length(Effect.OriginX) + ' ' + length(Effect.OriginY));
+      Element.attribute("origin", format_filter_xml_units(Element, Effect.OriginX, Effect.OriginY));
    }
 
    if (Effect.Angle != 0) Element.attribute("angle", Effect.Angle);

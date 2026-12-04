@@ -750,18 +750,7 @@ static ERR WEAVEFX_Draw(extWeaveFX *Self, struct acDraw *Args)
       }
    };
 
-   const int thread_count = std::clamp(int(std::thread::hardware_concurrency()), 1, std::max(1, height / 4));
-   if (thread_count IS 1) draw_rows(0, height);
-   else {
-      BS::thread_pool pool(thread_count);
-      for (int i = 0; i < thread_count; i++) {
-         pool.detach_task([&, start = int(int64_t(height) * i / thread_count),
-            end = int(int64_t(height) * (i + 1) / thread_count)]() {
-            draw_rows(start, end);
-         });
-      }
-      pool.wait();
-   }
+   filter_rows(width, 0, height, draw_rows, PROCEDURAL_PIXEL_COST);
 
    if (not use_cache) return ERR::Okay;
 

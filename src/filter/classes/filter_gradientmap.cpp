@@ -1187,13 +1187,7 @@ ERR gradientmap_xml(const extFilterEffect &Base, filter_xml_element &Element)
    const auto &Effect = (const extGradientMapFX &)Base;
    Element.Name = "xvg:feGradientMap";
 
-   switch (Effect.Channel) {
-      case MCH::RED:   Element.attribute("channel", "R"); break;
-      case MCH::GREEN: Element.attribute("channel", "G"); break;
-      case MCH::BLUE:  Element.attribute("channel", "B"); break;
-      case MCH::ALPHA: Element.attribute("channel", "A"); break;
-      default: break;
-   }
+   write_filter_xml_channel(Element, "channel", Effect.Channel, MCH::LUMINANCE);
 
    if (Effect.InputMin != 0.0) Element.attribute("inputMin", Effect.InputMin);
    if (Effect.InputMax != 1.0) Element.attribute("inputMax", Effect.InputMax);

@@ -918,452 +918,344 @@ static void prepare_flow_angles(extFlowFX *Self, const filter_map_view &Map, siz
    Table.Pixels = units;
 }
 
-/*********************************************************************************************************************
--ACTION-
-Draw: Render the effect to the target bitmap.
+//********************************************************************************************************************
+// Clears the rows Top to Bottom.  Empty numeric and colour rows are zero.  Greyscale image rows remain opaque inside
+// the subregion.
 
-Draw fails with `ERR::FieldNotSet` if an `INPUT_VECTOR` or `INPUT_ANGLE` #FieldMode has no field, with
-`ERR::InvalidValue` if #Content and #OutputMode disagree or a periodic field or seeding lattice cannot repeat,
-and with `ERR::NoSupport` for `ID`, `COVERAGE` or `COLOUR` content in `LIC` or `FOLDS` mode.  `FOLDS` mode also
-fails with `ERR::NoSupport` if #FieldMode is not `CURL` or #PeriodX or #PeriodY is set.  A draw exceeding 500,000 cells,
-100,000 strands or 2,000,000 segments across all layers fails with `ERR::OutOfRange`.
--END-
-*********************************************************************************************************************/
-
-static ERR FLOWFX_Draw(extFlowFX *Self, struct acDraw *Args)
+static void clear_flow_rows(const flow_writer &Writer, const flow_region_clip &RegionClip, int Width, int Top,
+   int Bottom)
 {
-   kt::Log log(__FUNCTION__);
-
-   if ((not Self->Filter) or (not Self->Filter->Render)) return ERR::InvalidState;
-   const auto &render = *Self->Filter->Render;
-   const auto step = render.ActiveStep;
-   if (not step) return ERR::InvalidState;
-
-   // Validate Content / OutputMode compatibility.
-
-   if ((Self->Content IS FLK::DIRECTION) != (Self->OutputMode IS FOM::VECTOR)) {
-      return log.warning(ERR::InvalidValue);
-   }
-
-   const bool lic = Self->Mode IS FLM::LIC;
-   const bool folds = Self->Mode IS FLM::FOLDS;
-   if ((lic or folds) and
-       ((Self->Content IS FLK::ID) or (Self->Content IS FLK::COVERAGE) or (Self->Content IS FLK::COLOUR))) {
-      log.warning("#%d: %s mode supports HEIGHT and DIRECTION content only.", Self->UID, lic ? "LIC" : "FOLDS");
-      return ERR::NoSupport;
-   }
-
-   if (folds) {
-      if (Self->FieldMode != FLD::CURL) {
-         log.warning("#%d: FOLDS mode requires the CURL field.", Self->UID);
-         return ERR::NoSupport;
-      }
-      if ((Self->PeriodX > 0) or (Self->PeriodY > 0)) {
-         log.warning("#%d: FOLDS mode does not support PeriodX or PeriodY.", Self->UID);
-         return ERR::NoSupport;
-      }
-   }
-
-   if (Self->Content IS FLK::COLOUR) {
-      if (Self->OutputMode != FOM::IMAGE) {
-         log.warning("#%d: COLOUR content requires OutputMode IMAGE.", Self->UID);
-         return ERR::InvalidValue;
-      }
-      if (Self->CombineMode != FLC::OVER) {
-         log.warning("#%d: COLOUR content requires CombineMode OVER.", Self->UID);
-         return ERR::InvalidValue;
-      }
-   }
-
-   // An external field must be bound when FieldMode is INPUT_VECTOR or INPUT_ANGLE.
-
-   const bool external = (Self->FieldMode IS FLD::INPUT_VECTOR) or (Self->FieldMode IS FLD::INPUT_ANGLE);
-   filter_map_view field_map;
-   if (external) {
-      const auto input = planned_named_input(Self, Self->FieldInput.Name);
-      if ((not input) or (input->Source IS VSF::NONE)) {
-         log.warning("#%d: FieldMode %s requires FieldFilter or FieldType.", Self->UID,
-            (Self->FieldMode IS FLD::INPUT_ANGLE) ? "INPUT_ANGLE" : "INPUT_VECTOR");
-         return ERR::FieldNotSet;
-      }
-      if (auto error = get_filter_map(Self, Self->FieldInput.Name, field_map); error != ERR::Okay) return error;
-      if (not field_map.Source.Data) return ERR::InvalidState;
-   }
-
-   const bool numeric = Self->OutputMode != FOM::IMAGE;
-   filter_surface_view layout;
-   float *floats = nullptr;
-   if (numeric) {
-      if (auto error = get_numeric_target(Self, layout, floats); error != ERR::Okay) return error;
-   }
-   else if ((not Self->Target) or (Self->Target->BytesPerPixel != 4)) return ERR::InvalidState;
-
-   const auto clip = render.scratch_clip();
-   const int width = clip.right;
-   const int height = clip.bottom;
-   if ((width <= 0) or (height <= 0)) return ERR::Okay;
-
-   const bool direction = Self->Content IS FLK::DIRECTION;
-   const bool colour = Self->Content IS FLK::COLOUR;
-   const flow_writer writer(Self, numeric, floats, layout, effect_colour_space(Self) IS VCS::LINEAR_RGB);
-
-   // Express the primitive subregion, filter region and transforms in primitiveUnits.
-
-   double origin_x = 0.0, origin_y = 0.0, unit_width = 1.0, unit_height = 1.0;
-   if (render.PrimitiveUnits IS VUNIT::BOUNDING_BOX) {
-      const auto &bounds = render.ClientBounds;
-      origin_x = bounds.left;
-      origin_y = bounds.top;
-      unit_width = bounds.width();
-      unit_height = bounds.height();
-      if ((unit_width <= 0.0) or (unit_height <= 0.0)) return ERR::Okay;
-   }
-
-   auto to_primitive_rect = [&](const TClipRectangle<double> &Area) -> TClipRectangle<double> {
-      return { (Area.left - origin_x) / unit_width, (Area.top - origin_y) / unit_height,
-         (Area.right - origin_x) / unit_width, (Area.bottom - origin_y) / unit_height };
-   };
-   const auto region = to_primitive_rect(step->Subregion);
-   const auto domain = to_primitive_rect(render.FilterRegion);
-
-   agg::trans_affine to_scene;
-   to_scene.scale(unit_width, unit_height);
-   to_scene.translate(origin_x, origin_y);
-   to_scene *= render.ToScene;
-
-   auto to_local = to_scene;
-   to_local.translate(-double(render.VectorClip.left), -double(render.VectorClip.top));
-   agg::trans_affine to_primitive = to_local;
-   if ((not finite_region(region)) or (not finite_region(domain)) or
-       (not finite_transform(to_local)) or (not invert_filter_transform(to_primitive))) {
-      return ERR::InvalidValue;
-   }
-
-   auto from_scene = to_scene;
-   const bool use_scene_coords = invert_filter_transform(from_scene);
-   const flow_region_clip region_clip(use_scene_coords ? from_scene : to_primitive, region, width, height,
-      use_scene_coords ? render.VectorClip.left : 0, use_scene_coords ? render.VectorClip.top : 0);
-
-   auto clear_outside = [&]<flow_output Output>(auto *Row, flow_span Span) {
-      writer.clear<Output>(Row, 0, Span.Left);
-      writer.clear<Output>(Row, Span.Right, width);
-   };
-
-   // Empty numeric and colour rows are zero.  Greyscale image rows remain opaque inside the subregion.
-
-   auto clear_rows = [&](int Top, int Bottom) {
-      writer.dispatch([&]<flow_output Output>() {
-         for (int y = Top; y < Bottom; y++) {
-            auto *row = writer.row<Output>(y);
-            writer.clear<Output>(row, 0, width);
-            if constexpr ((Output IS flow_output::SRGB) or (Output IS flow_output::LINEAR_RGB)) {
-               const auto span = region_clip.span(y);
-               for (int x = span.Left; x < span.Right; x++) row[std::ptrdiff_t(x) * 4 + writer.A] = 255;
-            }
+   Writer.dispatch([&]<flow_output Output>() {
+      for (int y = Top; y < Bottom; y++) {
+         auto *row = Writer.row<Output>(y);
+         Writer.clear<Output>(row, 0, Width);
+         if constexpr ((Output IS flow_output::SRGB) or (Output IS flow_output::LINEAR_RGB)) {
+            const auto span = RegionClip.span(y);
+            for (int x = span.Left; x < span.Right; x++) row[std::ptrdiff_t(x) * 4 + Writer.A] = 255;
          }
-      });
-   };
-   auto clear_target = [&]() {
-      clear_rows(0, height);
+      }
+   });
+}
+
+//********************************************************************************************************************
+// The draw state that FLOWFX_Draw() resolves for every mode, shared by the FOLDS, LIC and STREAMLINES renderers.
+// Lengths and the transforms' primitive side are in primitiveUnits.  The referenced objects are owned by the draw.
+
+struct flow_draw_context {
+   extFlowFX *Self;
+   kt::Log &Log;
+   const filter_render_context &Render;
+   const filter_step &Step;
+   const flow_writer &Writer;
+   const flow_region_clip &RegionClip;
+   const std::array<filter_param_sampler, glFlowParams.size()> &Maps;
+   const flow_field_params &FieldParams;
+   const flow_field_sampler &Sampler;
+   flow_direction_field &Field;
+   flow_angle_table &AngleTable;
+   const filter_map_view &FieldMap;
+   const flow_base_direction &BaseDirection;
+   const TClipRectangle<double> &Domain;
+   const agg::trans_affine &ToScene, &ToLocal, &ToPrimitive;
+   int Width, Height;
+   double DomainDiag;
+   double OriginX, OriginY;    // Field and seeding origin
+   double CellWidth, CellHeight;
+   double StepLength, StrandWidth, Separation;
+   bool Direction, Colour;     // DIRECTION or COLOUR content
+   bool Mapped;                // Parameter maps are bound
+   bool ReadsAngles;           // The field reads an INPUT_ANGLE map
+
+   // Clears the pixels of Row outside of Span.
+
+   template <flow_output Output> void clear_outside(auto *Row, flow_span Span) const {
+      Writer.clear<Output>(Row, 0, Span.Left);
+      Writer.clear<Output>(Row, Span.Right, Width);
+   }
+
+   void clear_rows(int Top, int Bottom) const {
+      clear_flow_rows(Writer, RegionClip, Width, Top, Bottom);
+   }
+
+   ERR clear_target() const {
+      clear_rows(0, Height);
       return ERR::Okay;
-   };
-
-   const double domain_w = domain.width();
-   const double domain_h = domain.height();
-   const double domain_diag = filter_render_context::normalised_diagonal(domain_w, domain_h);
-
-   const double cell_w = filter_length(Self->CellWidth, domain_w, Self->CellWidth.Value);
-   const double cell_h = filter_length(Self->CellHeight, domain_h, Self->CellHeight.Value);
-   const double wave_x = filter_length(Self->WavelengthX, domain_w, Self->WavelengthX.Value);
-   const double wave_y = filter_length(Self->WavelengthY, domain_h, Self->WavelengthY.Value);
-   const double orig_x = domain.left + filter_length(Self->OriginX, domain_w, Self->OriginX.Value);
-   const double orig_y = domain.top + filter_length(Self->OriginY, domain_h, Self->OriginY.Value);
-   const double step_len = filter_length(Self->StepLength, domain_diag, Self->StepLength.Value);
-   const double strand_w = filter_length(Self->StrandWidth, domain_diag, Self->StrandWidth.Value);
-   const double separation = (lic or folds) ? 0.0 :
-      filter_length(Self->MinSeparation, strand_w, Self->MinSeparation.Value);
-   if (not std::isfinite(separation)) return ERR::OutOfRange;
-
-   if ((not region.valid()) or (cell_w <= 0.0) or (cell_h <= 0.0) or (wave_x <= 0.0) or (wave_y <= 0.0) or
-       (step_len <= 0.0) or (strand_w <= 0.0)) {
-      return clear_target();
    }
-
-   const bool mapped = has_param_maps(Self);
-   const std::array constants { Self->Density, strand_w, Self->Angle, Self->FieldStrength, Self->PeakHeight };
-   std::array<filter_param_sampler, glFlowParams.size()> maps;
-   for (const auto &param : glFlowParams) {
-      const auto id = param.ParamID;
-      if (mapped) {
-         const double reference = (id IS FLOW_PARAM_STRAND_WIDTH) ? domain_diag : 1.0;
-         if (auto error = prepare_param_sampler(Self, id, constants[id], maps[id], reference);
-             error != ERR::Okay) return error;
-      }
-      else maps[id].Constant = constants[id];
-   }
-
-   // A periodic built-in field must repeat over the seeding period.  External fields are used as given.
-
-   int64_t noise_period_x = 0, noise_period_y = 0;
-   if (not external) {
-      if ((not flow_noise_period(Self->PeriodX, cell_w, wave_x, Self->Octaves, Self->Lacunarity, noise_period_x)) or
-          (not flow_noise_period(Self->PeriodY, cell_h, wave_y, Self->Octaves, Self->Lacunarity, noise_period_y))) {
-         log.warning("#%d: The field noise cannot repeat over the period.  PeriodX * CellWidth and "
-            "PeriodY * CellHeight must be whole multiples of WavelengthX and WavelengthY, and Lacunarity must be an "
-            "integer if Octaves > 1.", Self->UID);
-         return ERR::InvalidValue;
-      }
-   }
-
-   // Build the direction field.
-
-   const flow_field_params field_params = {
-      .FieldMode = Self->FieldMode,
-      .Seed = Self->Seed,
-      .OriginX = orig_x,
-      .OriginY = orig_y,
-      .WavelengthX = wave_x,
-      .WavelengthY = wave_y,
-      .Octaves = Self->Octaves,
-      .Persistence = Self->Persistence,
-      .Lacunarity = Self->Lacunarity,
-      .NoisePeriodX = noise_period_x,
-      .NoisePeriodY = noise_period_y
-   };
-   const flow_field_sampler sampler(field_params);
-
-   flow_direction_field field;
-   flow_angle_table angle_table;
-   auto release_angles = kt::Defer([&]() { release_filter_surface(Self->Filter, angle_table.Storage); });
-   if (external) {
-      field.Map = &field_map;
-      field.Angle = Self->FieldMode IS FLD::INPUT_ANGLE;
-      field.Encoded = field_map.Source.Format IS filter_surface_format::RGBA8;
-      field.ToScene = to_scene;
-   }
-   else field.Builtin = &sampler;
-   const auto &angle_map = maps[FLOW_PARAM_ANGLE];
-   const flow_base_direction base_direction(angle_map.Constant * FLOW_DEG_TO_RAD);
 
    // Decodes the INPUT_ANGLE map ahead of tracing when Evaluations field samples are expected.  Fields with no
    // positive strength never read the map.
 
-   const auto &strength_param = maps[FLOW_PARAM_FIELD_STRENGTH];
-   const bool reads_angles = field.Angle and ((strength_param.Constant > 0.0) or
-      (strength_param.Bound and ((strength_param.Min > 0.0) or (strength_param.Max > 0.0))));
-   auto prepare_angles = [&](size_t Evaluations) {
-      if (not reads_angles) return;
-      prepare_flow_angles(Self, field_map, Evaluations, angle_table);
-      if (angle_table.active()) field.Angles = &angle_table;
+   void prepare_angles(size_t Evaluations) {
+      if (not ReadsAngles) return;
+      prepare_flow_angles(Self, FieldMap, Evaluations, AngleTable);
+      if (AngleTable.active()) Field.Angles = &AngleTable;
+   }
+};
+
+//********************************************************************************************************************
+// FOLDS: contour the stream function of the CURL field at every pixel, so that the crests follow the streamlines.
+// StrandWidth is the crest spacing where the field moves at the speed of the base flow.  A fold that is finer
+// than about two pixels fades to the mean of its cross-section rather than aliasing.
+
+static ERR draw_flow_folds(flow_draw_context &Ctx)
+{
+   const auto Self = Ctx.Self;
+   const auto &render = Ctx.Render;
+   const auto &writer = Ctx.Writer;
+   const auto &region_clip = Ctx.RegionClip;
+   const auto &maps = Ctx.Maps;
+   const auto &angle_map = maps[FLOW_PARAM_ANGLE];
+   const auto &base_direction = Ctx.BaseDirection;
+   const auto &sampler = Ctx.Sampler;
+   const auto &field_params = Ctx.FieldParams;
+   const auto &to_scene = Ctx.ToScene;
+   const auto &to_primitive = Ctx.ToPrimitive;
+   const int height = Ctx.Height;
+   const double domain_diag = Ctx.DomainDiag;
+
+   const double fold_length = filter_length(Self->FoldLength, domain_diag, Self->FoldLength.Value);
+   if (not (fold_length > 0.0)) return ERR::OutOfRange;
+   flow_field_params envelope_params = field_params;
+   envelope_params.Seed = int64_t(uint64_t(Self->Seed) + 2);
+   envelope_params.WavelengthX = fold_length;
+   envelope_params.WavelengthY = fold_length;
+   envelope_params.Octaves = 1;
+   const flow_field_sampler envelope(envelope_params);
+   const flow_fold_shaper shaper = {
+      .Envelope = &envelope,
+      .SeedBase = flow_seed_base(int64_t(uint64_t(Self->Seed) + 3)),
+      .FoldLength = fold_length,
+      .HeightJitter = std::clamp(Self->HeightJitter, 0.0, 1.0),
+      .Profile = Self->Profile,
+      .Mean = flow_fold_mean(Self->Profile)
+   };
+   const auto &strength_map = maps[FLOW_PARAM_FIELD_STRENGTH];
+   const auto &spacing_map = maps[FLOW_PARAM_STRAND_WIDTH];
+   const bool mapped_phase = angle_map.Bound or strength_map.Bound or spacing_map.Bound;
+
+   writer.dispatch([&]<flow_output Output>() {
+      if constexpr (Output != flow_output::COLOUR) {
+         flow_parallel_rows(height, [&](int Y0, int Y1) {
+            for (int y = Y0; y < Y1; y++) {
+               auto *row = writer.row<Output>(y);
+               const auto span = region_clip.span(y);
+               Ctx.clear_outside<Output>(row, span);
+               const int64_t scene_y = int64_t(render.VectorClip.top) + y;
+               region_clip.sample_row(y, span, [&](int X, double PX, double PY) {
+                  const int64_t scene_x = int64_t(render.VectorClip.left) + X;
+                  const auto base = angle_map.Bound ? flow_base_direction(
+                     angle_map.sample_pixel(scene_x, scene_y) * FLOW_DEG_TO_RAD) : base_direction;
+                  const double strength = strength_map.sample_pixel(scene_x, scene_y);
+                  const double spacing = spacing_map.sample_pixel(scene_x, scene_y);
+                  const auto stream = sampler.eval_stream(PX, PY, base, strength);
+                  double peak = 0.0;
+                  if constexpr (Output != flow_output::VECTOR) {
+                     peak = maps[FLOW_PARAM_PEAK_HEIGHT].sample_pixel(scene_x, scene_y);
+                     if ((peak <= 0.0) or (spacing <= 0.0) or (not std::isfinite(stream.Value))) {
+                        writer.scalar<Output>(row, X, 0.0f);
+                        return;
+                     }
+                  }
+                  const double phase = stream.Value / spacing;
+
+                  // Vary the maps at a fixed primitive position to leave the analytic stream gradient intact.
+                  // Keep the gradient scaled by spacing so magnitude one gives the nominal pitch.
+                  double dx = stream.Dx, dy = stream.Dy;
+                  if (mapped_phase and std::isfinite(phase)) {
+                     auto map_phase = [&](int64_t X, int64_t Y) {
+                        const double a = angle_map.Bound ?
+                           angle_map.sample_pixel(X, Y) * FLOW_DEG_TO_RAD : base.Angle;
+                        const double s = strength_map.sample_pixel(X, Y);
+                        const double w = spacing_map.sample_pixel(X, Y);
+                        const double value = ((a IS base.Angle) and (s IS strength)) ? stream.Value :
+                           sampler.eval_stream(PX, PY, (a IS base.Angle) ? base : flow_base_direction(a), s).Value;
+                        const double sample = value / w;
+                        return std::isfinite(sample) ? sample : phase;
+                     };
+                     const double map_dx = (0.5 * spacing) *
+                        (map_phase(scene_x + 1, scene_y) - map_phase(scene_x - 1, scene_y));
+                     const double map_dy = (0.5 * spacing) *
+                        (map_phase(scene_x, scene_y + 1) - map_phase(scene_x, scene_y - 1));
+                     dx += (to_scene.sx * map_dx) + (to_scene.shy * map_dy);
+                     dy += (to_scene.shx * map_dx) + (to_scene.sy * map_dy);
+                  }
+
+                  const double speed = flow_direction_length({ dx, dy });
+                  if constexpr (Output IS flow_output::VECTOR) {
+                     if (std::isfinite(speed) and (speed > FLOW_CURL_EPSILON)) {
+                        writer.vector(row, X, float(dy / speed), float(-dx / speed));
+                     }
+                     else writer.vector(row, X, float(base.Unit.X), float(base.Unit.Y));
+                  }
+                  else {
+                     const double cycles_per_pixel = std::hypot((to_primitive.sx * dx) + (to_primitive.shy * dy),
+                        (to_primitive.shx * dx) + (to_primitive.sy * dy)) / spacing;
+                     const double fade = std::isfinite(cycles_per_pixel) ?
+                        std::clamp((cycles_per_pixel - 0.25) * 4.0, 0.0, 1.0) : 1.0;
+                     const double coverage = maps[FLOW_PARAM_DENSITY].sample_pixel(scene_x, scene_y);
+                     const double pitch_ratio =
+                        (speed > FLOW_CURL_EPSILON) ? (1.0 / speed) : FLOW_FOLD_MAX_PITCH_GAIN;
+                     writer.scalar<Output>(row, X,
+                        float(peak * shaper.height(PX, PY, phase, pitch_ratio, coverage, fade)));
+                  }
+               });
+            }
+         });
+      }
+   });
+   return ERR::Okay;
+}
+
+//********************************************************************************************************************
+// LIC: convolve a seeded grain along the field at every pixel.  The grain lattice spacing is StrandWidth.
+
+static ERR draw_flow_lic(flow_draw_context &Ctx)
+{
+   const auto Self = Ctx.Self;
+   const auto &render = Ctx.Render;
+   const auto &writer = Ctx.Writer;
+   const auto &region_clip = Ctx.RegionClip;
+   const auto &maps = Ctx.Maps;
+   const auto &angle_map = maps[FLOW_PARAM_ANGLE];
+   const auto &base_direction = Ctx.BaseDirection;
+   const auto &field = Ctx.Field;
+   const int width = Ctx.Width, height = Ctx.Height;
+   const bool direction = Ctx.Direction;
+   const double orig_x = Ctx.OriginX, orig_y = Ctx.OriginY;
+   const double cell_w = Ctx.CellWidth, cell_h = Ctx.CellHeight;
+   const double step_len = Ctx.StepLength;
+
+   const auto &width_map = maps[FLOW_PARAM_STRAND_WIDTH];
+   const bool mapped_width = (not direction) and width_map.Bound;
+   flow_grain_noise base_grain {
+      .Seed = flow_seed_base(int64_t(uint64_t(Self->Seed) + 1)), .OriginX = orig_x, .OriginY = orig_y
+   };
+   flow_lic_kernel base_kernel(direction ? 0 : Self->Steps);
+
+   // Each grain tap takes one RK2 step of two field samples, in both directions along the field.
+   Ctx.prepare_angles(size_t(width) * size_t(height) * (direction ? size_t(1) : size_t(4) * size_t(Self->Steps)));
+
+   auto configure_grain = [&](double Width, flow_grain_noise &Grain, flow_lic_kernel &Kernel) {
+      double spacing_x, spacing_y;
+      flow_grain_axis(Width, Self->PeriodX, cell_w, spacing_x, Grain.PeriodX);
+      flow_grain_axis(Width, Self->PeriodY, cell_h, spacing_y, Grain.PeriodY);
+      Grain.InvSpacingX = 1.0 / spacing_x;
+      Grain.InvSpacingY = 1.0 / spacing_y;
+      Kernel.set_grain(std::min(spacing_x, spacing_y) / step_len, std::midpoint(spacing_x, spacing_y) / step_len);
+   };
+   if ((not direction) and (not mapped_width)) configure_grain(width_map.Constant, base_grain, base_kernel);
+
+   auto render_rows = [&]<flow_output Output>(int Y0, int Y1, const auto &SampleHeight) {
+      for (int y = Y0; y < Y1; y++) {
+         auto *row = writer.row<Output>(y);
+         const auto span = region_clip.span(y);
+         Ctx.clear_outside<Output>(row, span);
+         const int64_t scene_y = int64_t(render.VectorClip.top) + y;
+         region_clip.sample_row(y, span, [&](int X, double PX, double PY) {
+            const int64_t scene_x = int64_t(render.VectorClip.left) + X;
+            const auto base = angle_map.Bound ?
+               flow_base_direction(angle_map.sample_pixel(scene_x, scene_y) * FLOW_DEG_TO_RAD) : base_direction;
+            const double strength = maps[FLOW_PARAM_FIELD_STRENGTH].sample_pixel(scene_x, scene_y);
+            auto direction_at = [&](double X, double Y) { return field(X, Y, base, strength); };
+            if constexpr (Output IS flow_output::VECTOR) {
+               const auto v = direction_at(PX, PY);
+               writer.vector(row, X, float(v.X), float(v.Y));
+            }
+            else {
+               const double peak = maps[FLOW_PARAM_PEAK_HEIGHT].sample_pixel(scene_x, scene_y);
+               const float value = (peak <= 0.0) ? 0.0f : SampleHeight(PX, PY, scene_x, scene_y, peak, direction_at);
+               writer.scalar<Output>(row, X, value);
+            }
+         });
+      }
    };
 
-   // FOLDS: contour the stream function of the CURL field at every pixel, so that the crests follow the streamlines.
-   // StrandWidth is the crest spacing where the field moves at the speed of the base flow.  A fold that is finer
-   // than about two pixels fades to the mean of its cross-section rather than aliasing.
+   constexpr int ROWS_PER_CHUNK = 16;
+   constexpr size_t MIN_PIXELS_PER_WORKER = 1024;
+   constexpr size_t MIN_PIXEL_STEPS_PER_WORKER = 32 * 1024;
+   const int chunks = 1 + ((height - 1) / ROWS_PER_CHUNK);
+   const size_t steps = size_t(std::max(1, base_kernel.Steps));
+   const size_t pixels_per_worker = std::max(MIN_PIXELS_PER_WORKER, MIN_PIXEL_STEPS_PER_WORKER / steps);
+   const size_t threads = std::min({ size_t(std::thread::hardware_concurrency()), size_t(chunks),
+      (size_t(width) * size_t(height)) / pixels_per_worker });
+   std::atomic<int> next_chunk{0};
 
-   if (folds) {
-      const double fold_length = filter_length(Self->FoldLength, domain_diag, Self->FoldLength.Value);
-      if (not (fold_length > 0.0)) return ERR::OutOfRange;
-      flow_field_params envelope_params = field_params;
-      envelope_params.Seed = int64_t(uint64_t(Self->Seed) + 2);
-      envelope_params.WavelengthX = fold_length;
-      envelope_params.WavelengthY = fold_length;
-      envelope_params.Octaves = 1;
-      const flow_field_sampler envelope(envelope_params);
-      const flow_fold_shaper shaper = {
-         .Envelope = &envelope,
-         .SeedBase = flow_seed_base(int64_t(uint64_t(Self->Seed) + 3)),
-         .FoldLength = fold_length,
-         .HeightJitter = std::clamp(Self->HeightJitter, 0.0, 1.0),
-         .Profile = Self->Profile,
-         .Mean = flow_fold_mean(Self->Profile)
-      };
-      const auto &strength_map = maps[FLOW_PARAM_FIELD_STRENGTH];
-      const auto &spacing_map = maps[FLOW_PARAM_STRAND_WIDTH];
-      const bool mapped_phase = angle_map.Bound or strength_map.Bound or spacing_map.Bound;
+   auto render_chunks = [&]<flow_output Output>(const auto &SampleHeight) {
+      if (threads < 2) render_rows.template operator()<Output>(0, height, SampleHeight);
+      else {
+         for (int c = next_chunk.fetch_add(1, std::memory_order_relaxed); c < chunks;
+              c = next_chunk.fetch_add(1, std::memory_order_relaxed)) {
+            const int y = c * ROWS_PER_CHUNK;
+            render_rows.template operator()<Output>(y, y + std::min(ROWS_PER_CHUNK, height - y), SampleHeight);
+         }
+      }
+   };
 
-      writer.dispatch([&]<flow_output Output>() {
-         if constexpr (Output != flow_output::COLOUR) {
-            flow_parallel_rows(height, [&](int Y0, int Y1) {
-               for (int y = Y0; y < Y1; y++) {
-                  auto *row = writer.row<Output>(y);
-                  const auto span = region_clip.span(y);
-                  clear_outside.template operator()<Output>(row, span);
-                  const int64_t scene_y = int64_t(render.VectorClip.top) + y;
-                  region_clip.sample_row(y, span, [&](int X, double PX, double PY) {
-                     const int64_t scene_x = int64_t(render.VectorClip.left) + X;
-                     const auto base = angle_map.Bound ? flow_base_direction(
-                        angle_map.sample_pixel(scene_x, scene_y) * FLOW_DEG_TO_RAD) : base_direction;
-                     const double strength = strength_map.sample_pixel(scene_x, scene_y);
-                     const double spacing = spacing_map.sample_pixel(scene_x, scene_y);
-                     const auto stream = sampler.eval_stream(PX, PY, base, strength);
-                     double peak = 0.0;
-                     if constexpr (Output != flow_output::VECTOR) {
-                        peak = maps[FLOW_PARAM_PEAK_HEIGHT].sample_pixel(scene_x, scene_y);
-                        if ((peak <= 0.0) or (spacing <= 0.0) or (not std::isfinite(stream.Value))) {
-                           writer.scalar<Output>(row, X, 0.0f);
-                           return;
-                        }
+   writer.dispatch([&]<flow_output Output>() {
+      if constexpr (Output != flow_output::COLOUR) {
+         auto render_worker = [&]() {
+            if (mapped_width) {
+               auto grain = base_grain;
+               auto kernel = base_kernel;
+               double last_width = 0.0;
+               render_chunks.template operator()<Output>(
+                  [&](double PX, double PY, int64_t SceneX, int64_t SceneY, double Peak, const auto &DirectionAt) {
+                     const double grain_width = width_map.sample_pixel(SceneX, SceneY);
+                     if (grain_width <= 0.0) return 0.0f;
+                     if (grain_width != last_width) {
+                        configure_grain(grain_width, grain, kernel);
+                        last_width = grain_width;
                      }
-                     const double phase = stream.Value / spacing;
-
-                     // Vary the maps at a fixed primitive position to leave the analytic stream gradient intact.
-                     // Keep the gradient scaled by spacing so magnitude one gives the nominal pitch.
-                     double dx = stream.Dx, dy = stream.Dy;
-                     if (mapped_phase and std::isfinite(phase)) {
-                        auto map_phase = [&](int64_t X, int64_t Y) {
-                           const double a = angle_map.Bound ?
-                              angle_map.sample_pixel(X, Y) * FLOW_DEG_TO_RAD : base.Angle;
-                           const double s = strength_map.sample_pixel(X, Y);
-                           const double w = spacing_map.sample_pixel(X, Y);
-                           const double value = ((a IS base.Angle) and (s IS strength)) ? stream.Value :
-                              sampler.eval_stream(PX, PY, (a IS base.Angle) ? base : flow_base_direction(a), s).Value;
-                           const double sample = value / w;
-                           return std::isfinite(sample) ? sample : phase;
-                        };
-                        const double map_dx = (0.5 * spacing) *
-                           (map_phase(scene_x + 1, scene_y) - map_phase(scene_x - 1, scene_y));
-                        const double map_dy = (0.5 * spacing) *
-                           (map_phase(scene_x, scene_y + 1) - map_phase(scene_x, scene_y - 1));
-                        dx += (to_scene.sx * map_dx) + (to_scene.shy * map_dy);
-                        dy += (to_scene.shx * map_dx) + (to_scene.sy * map_dy);
-                     }
-
-                     const double speed = flow_direction_length({ dx, dy });
-                     if constexpr (Output IS flow_output::VECTOR) {
-                        if (std::isfinite(speed) and (speed > FLOW_CURL_EPSILON)) {
-                           writer.vector(row, X, float(dy / speed), float(-dx / speed));
-                        }
-                        else writer.vector(row, X, float(base.Unit.X), float(base.Unit.Y));
-                     }
-                     else {
-                        const double cycles_per_pixel = std::hypot((to_primitive.sx * dx) + (to_primitive.shy * dy),
-                           (to_primitive.shx * dx) + (to_primitive.sy * dy)) / spacing;
-                        const double fade = std::isfinite(cycles_per_pixel) ?
-                           std::clamp((cycles_per_pixel - 0.25) * 4.0, 0.0, 1.0) : 1.0;
-                        const double coverage = maps[FLOW_PARAM_DENSITY].sample_pixel(scene_x, scene_y);
-                        const double pitch_ratio =
-                           (speed > FLOW_CURL_EPSILON) ? (1.0 / speed) : FLOW_FOLD_MAX_PITCH_GAIN;
-                        writer.scalar<Output>(row, X,
-                           float(peak * shaper.height(PX, PY, phase, pitch_ratio, coverage, fade)));
-                     }
+                     return float(flow_lic_height(
+                        flow_lic_sample(PX, PY, step_len, kernel, grain, DirectionAt), Peak));
                   });
-               }
-            });
-         }
-      });
-      return ERR::Okay;
-   }
-
-   // LIC: convolve a seeded grain along the field at every pixel.  The grain lattice spacing is StrandWidth.
-
-   if (lic) {
-      const auto &width_map = maps[FLOW_PARAM_STRAND_WIDTH];
-      const bool mapped_width = (not direction) and width_map.Bound;
-      flow_grain_noise base_grain {
-         .Seed = flow_seed_base(int64_t(uint64_t(Self->Seed) + 1)), .OriginX = orig_x, .OriginY = orig_y
-      };
-      flow_lic_kernel base_kernel(direction ? 0 : Self->Steps);
-
-      // Each grain tap takes one RK2 step of two field samples, in both directions along the field.
-      prepare_angles(size_t(width) * size_t(height) * (direction ? size_t(1) : size_t(4) * size_t(Self->Steps)));
-
-      auto configure_grain = [&](double Width, flow_grain_noise &Grain, flow_lic_kernel &Kernel) {
-         double spacing_x, spacing_y;
-         flow_grain_axis(Width, Self->PeriodX, cell_w, spacing_x, Grain.PeriodX);
-         flow_grain_axis(Width, Self->PeriodY, cell_h, spacing_y, Grain.PeriodY);
-         Grain.InvSpacingX = 1.0 / spacing_x;
-         Grain.InvSpacingY = 1.0 / spacing_y;
-         Kernel.set_grain(std::min(spacing_x, spacing_y) / step_len, std::midpoint(spacing_x, spacing_y) / step_len);
-      };
-      if ((not direction) and (not mapped_width)) configure_grain(width_map.Constant, base_grain, base_kernel);
-
-      auto render_rows = [&]<flow_output Output>(int Y0, int Y1, const auto &SampleHeight) {
-         for (int y = Y0; y < Y1; y++) {
-            auto *row = writer.row<Output>(y);
-            const auto span = region_clip.span(y);
-            clear_outside.template operator()<Output>(row, span);
-            const int64_t scene_y = int64_t(render.VectorClip.top) + y;
-            region_clip.sample_row(y, span, [&](int X, double PX, double PY) {
-               const int64_t scene_x = int64_t(render.VectorClip.left) + X;
-               const auto base = angle_map.Bound ?
-                  flow_base_direction(angle_map.sample_pixel(scene_x, scene_y) * FLOW_DEG_TO_RAD) : base_direction;
-               const double strength = maps[FLOW_PARAM_FIELD_STRENGTH].sample_pixel(scene_x, scene_y);
-               auto direction_at = [&](double X, double Y) { return field(X, Y, base, strength); };
-               if constexpr (Output IS flow_output::VECTOR) {
-                  const auto v = direction_at(PX, PY);
-                  writer.vector(row, X, float(v.X), float(v.Y));
-               }
-               else {
-                  const double peak = maps[FLOW_PARAM_PEAK_HEIGHT].sample_pixel(scene_x, scene_y);
-                  const float value = (peak <= 0.0) ? 0.0f : SampleHeight(PX, PY, scene_x, scene_y, peak, direction_at);
-                  writer.scalar<Output>(row, X, value);
-               }
-            });
-         }
-      };
-
-      constexpr int ROWS_PER_CHUNK = 16;
-      constexpr size_t MIN_PIXELS_PER_WORKER = 1024;
-      constexpr size_t MIN_PIXEL_STEPS_PER_WORKER = 32 * 1024;
-      const int chunks = 1 + ((height - 1) / ROWS_PER_CHUNK);
-      const size_t steps = size_t(std::max(1, base_kernel.Steps));
-      const size_t pixels_per_worker = std::max(MIN_PIXELS_PER_WORKER, MIN_PIXEL_STEPS_PER_WORKER / steps);
-      const size_t threads = std::min({ size_t(std::thread::hardware_concurrency()), size_t(chunks),
-         (size_t(width) * size_t(height)) / pixels_per_worker });
-      std::atomic<int> next_chunk{0};
-
-      auto render_chunks = [&]<flow_output Output>(const auto &SampleHeight) {
-         if (threads < 2) render_rows.template operator()<Output>(0, height, SampleHeight);
-         else {
-            for (int c = next_chunk.fetch_add(1, std::memory_order_relaxed); c < chunks;
-                 c = next_chunk.fetch_add(1, std::memory_order_relaxed)) {
-               const int y = c * ROWS_PER_CHUNK;
-               render_rows.template operator()<Output>(y, y + std::min(ROWS_PER_CHUNK, height - y), SampleHeight);
             }
-         }
-      };
-
-      writer.dispatch([&]<flow_output Output>() {
-         if constexpr (Output != flow_output::COLOUR) {
-            auto render_worker = [&]() {
-               if (mapped_width) {
-                  auto grain = base_grain;
-                  auto kernel = base_kernel;
-                  double last_width = 0.0;
-                  render_chunks.template operator()<Output>(
-                     [&](double PX, double PY, int64_t SceneX, int64_t SceneY, double Peak, const auto &DirectionAt) {
-                        const double grain_width = width_map.sample_pixel(SceneX, SceneY);
-                        if (grain_width <= 0.0) return 0.0f;
-                        if (grain_width != last_width) {
-                           configure_grain(grain_width, grain, kernel);
-                           last_width = grain_width;
-                        }
-                        return float(flow_lic_height(
-                           flow_lic_sample(PX, PY, step_len, kernel, grain, DirectionAt), Peak));
-                     });
-               }
-               else {
-                  render_chunks.template operator()<Output>(
-                     [&](double PX, double PY, int64_t, int64_t, double Peak, const auto &DirectionAt) {
-                        return float(flow_lic_height(
-                           flow_lic_sample(PX, PY, step_len, base_kernel, base_grain, DirectionAt), Peak));
-                     });
-               }
-            };
-
-            if (threads < 2) render_worker();
             else {
-               BS::thread_pool pool(threads);
-               for (size_t worker = 0; worker < threads; worker++) pool.detach_task(render_worker);
-               pool.wait();
+               render_chunks.template operator()<Output>(
+                  [&](double PX, double PY, int64_t, int64_t, double Peak, const auto &DirectionAt) {
+                     return float(flow_lic_height(
+                        flow_lic_sample(PX, PY, step_len, base_kernel, base_grain, DirectionAt), Peak));
+                  });
             }
-         }
-      });
-      return ERR::Okay;
-   }
+         };
 
-   // STREAMLINES
+         if (threads < 2) render_worker();
+         else {
+            BS::thread_pool pool(threads);
+            for (size_t worker = 0; worker < threads; worker++) pool.detach_task(render_worker);
+            pool.wait();
+         }
+      }
+   });
+   return ERR::Okay;
+}
+
+//********************************************************************************************************************
+// STREAMLINES: seed strands on a jittered lattice in each layer, trace them through the field and rasterise their
+// segments in horizontal bands.
+
+static ERR draw_flow_streamlines(flow_draw_context &Ctx)
+{
+   const auto Self = Ctx.Self;
+   auto &log = Ctx.Log;
+   const auto &render = Ctx.Render;
+   const auto &step = Ctx.Step;
+   const auto &writer = Ctx.Writer;
+   const auto &region_clip = Ctx.RegionClip;
+   const auto &maps = Ctx.Maps;
+   const auto &angle_map = maps[FLOW_PARAM_ANGLE];
+   const auto &base_direction = Ctx.BaseDirection;
+   const auto &field = Ctx.Field;
+   auto &angle_table = Ctx.AngleTable;
+   const auto &domain = Ctx.Domain;
+   const auto &to_scene = Ctx.ToScene;
+   const auto &to_local = Ctx.ToLocal;
+   const auto &to_primitive = Ctx.ToPrimitive;
+   const int width = Ctx.Width, height = Ctx.Height;
+   const bool direction = Ctx.Direction, colour = Ctx.Colour, mapped = Ctx.Mapped;
+   const double orig_x = Ctx.OriginX, orig_y = Ctx.OriginY;
+   const double cell_w = Ctx.CellWidth, cell_h = Ctx.CellHeight;
+   const double step_len = Ctx.StepLength, strand_w = Ctx.StrandWidth, separation = Ctx.Separation;
 
    struct flow_layer {
       double Scale;
@@ -1389,7 +1281,7 @@ static ERR FLOWFX_Draw(extFlowFX *Self, struct acDraw *Args)
    };
    const double max_density = map_max(FLOW_PARAM_DENSITY);
    if ((max_density <= 0.0) or ((Self->Content IS FLK::HEIGHT) and (map_max(FLOW_PARAM_PEAK_HEIGHT) <= 0.0))) {
-      return clear_target();
+      return Ctx.clear_target();
    }
 
    // Device-pixel scale for converting primitive widths and AA fringes.
@@ -1404,7 +1296,7 @@ static ERR FLOWFX_Draw(extFlowFX *Self, struct acDraw *Args)
    int ss = 1;
    constexpr int FLOW_BAND_HEIGHT = 32;
    if ((Self->Flags & FLF::SSAA) != FLF::NIL) {
-      const double min_prim_width = flow_min_width_for_ss(*step, maps[FLOW_PARAM_STRAND_WIDTH], layers.back().Scale,
+      const double min_prim_width = flow_min_width_for_ss(step, maps[FLOW_PARAM_STRAND_WIDTH], layers.back().Scale,
          dev_scale, Self->Content);
       const double min_width_px = std::max(0.0, min_prim_width * layers.back().Scale * dev_scale);
       ss = flow_supersample_factor(Self->Content, min_width_px);
@@ -1650,7 +1542,7 @@ static ERR FLOWFX_Draw(extFlowFX *Self, struct acDraw *Args)
 
       const size_t estimated_segments = strands.size() * size_t(Self->Steps);
       if (segments.empty()) segments.reserve(std::min(estimated_segments, size_t(65536)));
-      prepare_angles(estimated_segments * 2); // Each RK2 step takes two field samples
+      Ctx.prepare_angles(estimated_segments * 2); // Each RK2 step takes two field samples
 
       if (layer_separation > 0.0) {
          // Each strand is tested against the strands accepted before it, so tracing is serial.
@@ -1756,7 +1648,7 @@ static ERR FLOWFX_Draw(extFlowFX *Self, struct acDraw *Args)
 
    // Band indexing and rasterisation share the surface budget and no longer need the decoded angles.
    release_filter_surface(Self->Filter, angle_table.Storage);
-   if (segments.empty()) return clear_target();
+   if (segments.empty()) return Ctx.clear_target();
 
    // Bin segments into horizontal bands (CSR index), preserving strand order in each band.  When supersampling,
    // each band includes a vertical halo of HaloSub subpixels on both sides so adjacent bands filter identically.
@@ -1869,7 +1761,7 @@ static ERR FLOWFX_Draw(extFlowFX *Self, struct acDraw *Args)
                for (int y = Top; y < Bottom; y++) {
                   auto *row = writer.row<Output>(y);
                   const auto span = region_clip.span(y);
-                  clear_outside.template operator()<Output>(row, span);
+                  Ctx.clear_outside<Output>(row, span);
                   if (span.Left IS span.Right) continue;
 
                   const int sy0 = (y - Top) * ss;
@@ -1902,7 +1794,7 @@ static ERR FLOWFX_Draw(extFlowFX *Self, struct acDraw *Args)
          for (int y = Top; y < Bottom; y++) {
             auto *row = writer.row<Output>(y);
             const auto span = region_clip.span(y);
-            clear_outside.template operator()<Output>(row, span);
+            Ctx.clear_outside<Output>(row, span);
             const auto offset = std::ptrdiff_t(y - Top) * width;
             if constexpr (Output IS flow_output::SCALAR) {
                std::copy_n(values + offset + span.Left, span.Right - span.Left, row + span.Left);
@@ -1928,7 +1820,7 @@ static ERR FLOWFX_Draw(extFlowFX *Self, struct acDraw *Args)
       const size_t e_begin = band_start[Band];
       const size_t e_end = band_start[Band + 1];
       if (e_begin IS e_end) {
-         clear_rows(top, bottom);
+         Ctx.clear_rows(top, bottom);
          return;
       }
 
@@ -2105,6 +1997,229 @@ static ERR FLOWFX_Draw(extFlowFX *Self, struct acDraw *Args)
    else render_profile.operator()<false>();
 
    return ERR::Okay;
+}
+
+/*********************************************************************************************************************
+-ACTION-
+Draw: Render the effect to the target bitmap.
+
+Draw fails with `ERR::FieldNotSet` if an `INPUT_VECTOR` or `INPUT_ANGLE` #FieldMode has no field, with
+`ERR::InvalidValue` if #Content and #OutputMode disagree or a periodic field or seeding lattice cannot repeat,
+and with `ERR::NoSupport` for `ID`, `COVERAGE` or `COLOUR` content in `LIC` or `FOLDS` mode.  `FOLDS` mode also
+fails with `ERR::NoSupport` if #FieldMode is not `CURL` or #PeriodX or #PeriodY is set.  A draw exceeding 500,000 cells,
+100,000 strands or 2,000,000 segments across all layers fails with `ERR::OutOfRange`.
+-END-
+*********************************************************************************************************************/
+
+static ERR FLOWFX_Draw(extFlowFX *Self, struct acDraw *Args)
+{
+   kt::Log log(__FUNCTION__);
+
+   if ((not Self->Filter) or (not Self->Filter->Render)) return ERR::InvalidState;
+   const auto &render = *Self->Filter->Render;
+   const auto step = render.ActiveStep;
+   if (not step) return ERR::InvalidState;
+
+   // Validate Content / OutputMode compatibility.
+
+   if ((Self->Content IS FLK::DIRECTION) != (Self->OutputMode IS FOM::VECTOR)) {
+      return log.warning(ERR::InvalidValue);
+   }
+
+   const bool lic = Self->Mode IS FLM::LIC;
+   const bool folds = Self->Mode IS FLM::FOLDS;
+   if ((lic or folds) and
+       ((Self->Content IS FLK::ID) or (Self->Content IS FLK::COVERAGE) or (Self->Content IS FLK::COLOUR))) {
+      log.warning("#%d: %s mode supports HEIGHT and DIRECTION content only.", Self->UID, lic ? "LIC" : "FOLDS");
+      return ERR::NoSupport;
+   }
+
+   if (folds) {
+      if (Self->FieldMode != FLD::CURL) {
+         log.warning("#%d: FOLDS mode requires the CURL field.", Self->UID);
+         return ERR::NoSupport;
+      }
+      if ((Self->PeriodX > 0) or (Self->PeriodY > 0)) {
+         log.warning("#%d: FOLDS mode does not support PeriodX or PeriodY.", Self->UID);
+         return ERR::NoSupport;
+      }
+   }
+
+   if (Self->Content IS FLK::COLOUR) {
+      if (Self->OutputMode != FOM::IMAGE) {
+         log.warning("#%d: COLOUR content requires OutputMode IMAGE.", Self->UID);
+         return ERR::InvalidValue;
+      }
+      if (Self->CombineMode != FLC::OVER) {
+         log.warning("#%d: COLOUR content requires CombineMode OVER.", Self->UID);
+         return ERR::InvalidValue;
+      }
+   }
+
+   // An external field must be bound when FieldMode is INPUT_VECTOR or INPUT_ANGLE.
+
+   const bool external = (Self->FieldMode IS FLD::INPUT_VECTOR) or (Self->FieldMode IS FLD::INPUT_ANGLE);
+   filter_map_view field_map;
+   if (external) {
+      const auto input = planned_named_input(Self, Self->FieldInput.Name);
+      if ((not input) or (input->Source IS VSF::NONE)) {
+         log.warning("#%d: FieldMode %s requires FieldFilter or FieldType.", Self->UID,
+            (Self->FieldMode IS FLD::INPUT_ANGLE) ? "INPUT_ANGLE" : "INPUT_VECTOR");
+         return ERR::FieldNotSet;
+      }
+      if (auto error = get_filter_map(Self, Self->FieldInput.Name, field_map); error != ERR::Okay) return error;
+      if (not field_map.Source.Data) return ERR::InvalidState;
+   }
+
+   const bool numeric = Self->OutputMode != FOM::IMAGE;
+   filter_surface_view layout;
+   float *floats = nullptr;
+   if (numeric) {
+      if (auto error = get_numeric_target(Self, layout, floats); error != ERR::Okay) return error;
+   }
+   else if ((not Self->Target) or (Self->Target->BytesPerPixel != 4)) return ERR::InvalidState;
+
+   const auto clip = render.scratch_clip();
+   const int width = clip.right;
+   const int height = clip.bottom;
+   if ((width <= 0) or (height <= 0)) return ERR::Okay;
+
+   const bool direction = Self->Content IS FLK::DIRECTION;
+   const bool colour = Self->Content IS FLK::COLOUR;
+   const flow_writer writer(Self, numeric, floats, layout, effect_colour_space(Self) IS VCS::LINEAR_RGB);
+
+   // Express the primitive subregion, filter region and transforms in primitiveUnits.
+
+   double origin_x = 0.0, origin_y = 0.0, unit_width = 1.0, unit_height = 1.0;
+   if (render.PrimitiveUnits IS VUNIT::BOUNDING_BOX) {
+      const auto &bounds = render.ClientBounds;
+      origin_x = bounds.left;
+      origin_y = bounds.top;
+      unit_width = bounds.width();
+      unit_height = bounds.height();
+      if ((unit_width <= 0.0) or (unit_height <= 0.0)) return ERR::Okay;
+   }
+
+   auto to_primitive_rect = [&](const TClipRectangle<double> &Area) -> TClipRectangle<double> {
+      return { (Area.left - origin_x) / unit_width, (Area.top - origin_y) / unit_height,
+         (Area.right - origin_x) / unit_width, (Area.bottom - origin_y) / unit_height };
+   };
+   const auto region = to_primitive_rect(step->Subregion);
+   const auto domain = to_primitive_rect(render.FilterRegion);
+
+   agg::trans_affine to_scene;
+   to_scene.scale(unit_width, unit_height);
+   to_scene.translate(origin_x, origin_y);
+   to_scene *= render.ToScene;
+
+   auto to_local = to_scene;
+   to_local.translate(-double(render.VectorClip.left), -double(render.VectorClip.top));
+   agg::trans_affine to_primitive = to_local;
+   if ((not finite_region(region)) or (not finite_region(domain)) or
+       (not finite_transform(to_local)) or (not invert_filter_transform(to_primitive))) {
+      return ERR::InvalidValue;
+   }
+
+   auto from_scene = to_scene;
+   const bool use_scene_coords = invert_filter_transform(from_scene);
+   const flow_region_clip region_clip(use_scene_coords ? from_scene : to_primitive, region, width, height,
+      use_scene_coords ? render.VectorClip.left : 0, use_scene_coords ? render.VectorClip.top : 0);
+
+   const double domain_w = domain.width();
+   const double domain_h = domain.height();
+   const double domain_diag = filter_render_context::normalised_diagonal(domain_w, domain_h);
+
+   const double cell_w = filter_length(Self->CellWidth, domain_w, Self->CellWidth.Value);
+   const double cell_h = filter_length(Self->CellHeight, domain_h, Self->CellHeight.Value);
+   const double wave_x = filter_length(Self->WavelengthX, domain_w, Self->WavelengthX.Value);
+   const double wave_y = filter_length(Self->WavelengthY, domain_h, Self->WavelengthY.Value);
+   const double orig_x = domain.left + filter_length(Self->OriginX, domain_w, Self->OriginX.Value);
+   const double orig_y = domain.top + filter_length(Self->OriginY, domain_h, Self->OriginY.Value);
+   const double step_len = filter_length(Self->StepLength, domain_diag, Self->StepLength.Value);
+   const double strand_w = filter_length(Self->StrandWidth, domain_diag, Self->StrandWidth.Value);
+   const double separation = (lic or folds) ? 0.0 :
+      filter_length(Self->MinSeparation, strand_w, Self->MinSeparation.Value);
+   if (not std::isfinite(separation)) return ERR::OutOfRange;
+
+   if ((not region.valid()) or (cell_w <= 0.0) or (cell_h <= 0.0) or (wave_x <= 0.0) or (wave_y <= 0.0) or
+       (step_len <= 0.0) or (strand_w <= 0.0)) {
+      clear_flow_rows(writer, region_clip, width, 0, height);
+      return ERR::Okay;
+   }
+
+   const bool mapped = has_param_maps(Self);
+   const std::array constants { Self->Density, strand_w, Self->Angle, Self->FieldStrength, Self->PeakHeight };
+   std::array<filter_param_sampler, glFlowParams.size()> maps;
+   for (const auto &param : glFlowParams) {
+      const auto id = param.ParamID;
+      if (mapped) {
+         const double reference = (id IS FLOW_PARAM_STRAND_WIDTH) ? domain_diag : 1.0;
+         if (auto error = prepare_param_sampler(Self, id, constants[id], maps[id], reference);
+             error != ERR::Okay) return error;
+      }
+      else maps[id].Constant = constants[id];
+   }
+
+   // A periodic built-in field must repeat over the seeding period.  External fields are used as given.
+
+   int64_t noise_period_x = 0, noise_period_y = 0;
+   if (not external) {
+      if ((not flow_noise_period(Self->PeriodX, cell_w, wave_x, Self->Octaves, Self->Lacunarity, noise_period_x)) or
+          (not flow_noise_period(Self->PeriodY, cell_h, wave_y, Self->Octaves, Self->Lacunarity, noise_period_y))) {
+         log.warning("#%d: The field noise cannot repeat over the period.  PeriodX * CellWidth and "
+            "PeriodY * CellHeight must be whole multiples of WavelengthX and WavelengthY, and Lacunarity must be an "
+            "integer if Octaves > 1.", Self->UID);
+         return ERR::InvalidValue;
+      }
+   }
+
+   // Build the direction field.
+
+   const flow_field_params field_params = {
+      .FieldMode = Self->FieldMode,
+      .Seed = Self->Seed,
+      .OriginX = orig_x,
+      .OriginY = orig_y,
+      .WavelengthX = wave_x,
+      .WavelengthY = wave_y,
+      .Octaves = Self->Octaves,
+      .Persistence = Self->Persistence,
+      .Lacunarity = Self->Lacunarity,
+      .NoisePeriodX = noise_period_x,
+      .NoisePeriodY = noise_period_y
+   };
+   const flow_field_sampler sampler(field_params);
+
+   flow_direction_field field;
+   flow_angle_table angle_table;
+   auto release_angles = kt::Defer([&]() { release_filter_surface(Self->Filter, angle_table.Storage); });
+   if (external) {
+      field.Map = &field_map;
+      field.Angle = Self->FieldMode IS FLD::INPUT_ANGLE;
+      field.Encoded = field_map.Source.Format IS filter_surface_format::RGBA8;
+      field.ToScene = to_scene;
+   }
+   else field.Builtin = &sampler;
+   const auto &angle_map = maps[FLOW_PARAM_ANGLE];
+   const flow_base_direction base_direction(angle_map.Constant * FLOW_DEG_TO_RAD);
+
+   const auto &strength_param = maps[FLOW_PARAM_FIELD_STRENGTH];
+   const bool reads_angles = field.Angle and ((strength_param.Constant > 0.0) or
+      (strength_param.Bound and ((strength_param.Min > 0.0) or (strength_param.Max > 0.0))));
+
+   flow_draw_context ctx = {
+      .Self = Self, .Log = log, .Render = render, .Step = *step, .Writer = writer, .RegionClip = region_clip,
+      .Maps = maps, .FieldParams = field_params, .Sampler = sampler, .Field = field, .AngleTable = angle_table,
+      .FieldMap = field_map, .BaseDirection = base_direction, .Domain = domain, .ToScene = to_scene,
+      .ToLocal = to_local, .ToPrimitive = to_primitive, .Width = width, .Height = height, .DomainDiag = domain_diag,
+      .OriginX = orig_x, .OriginY = orig_y, .CellWidth = cell_w, .CellHeight = cell_h, .StepLength = step_len,
+      .StrandWidth = strand_w, .Separation = separation, .Direction = direction, .Colour = colour,
+      .Mapped = mapped, .ReadsAngles = reads_angles
+   };
+
+   if (folds) return draw_flow_folds(ctx);
+   else if (lic) return draw_flow_lic(ctx);
+   else return draw_flow_streamlines(ctx);
 }
 
 //********************************************************************************************************************

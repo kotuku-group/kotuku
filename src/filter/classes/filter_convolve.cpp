@@ -53,7 +53,6 @@ UnitX/Y is considerably smaller than a device pixel.
 *********************************************************************************************************************/
 
 #include <array>
-#include <bs_thread_pool.h>
 
 constexpr int MAX_DIM = 9; // Maximum matrix dimension for convolution filter effects.
 
@@ -494,29 +493,15 @@ static ERR CONVOLVEFX_Draw(extConvolveFX *Self, struct acDraw *Args)
       if (error != ERR::Okay) return error;
    }
    else {
-      int thread_count = std::thread::hardware_concurrency();
-      if (thread_count < 1) thread_count = 1;
-      if (canvas_height < 4) thread_count = 1; // Prevent division issues with small images
-      else if (thread_count > canvas_height / 4) thread_count = canvas_height / 4;
+      // Each block writes its own rows of the output, which processClipped() addresses with the canvas width as the
+      // stride.  A pixel costs one multiply-add per kernel tap.
 
-      BS::thread_pool pool(thread_count);
-
-      int lines_per_thread = canvas_height / thread_count;
-      for (int i=0; i < thread_count; i++) {
-         int top = Self->Target->Clip.Top + (i * lines_per_thread);
-         int bottom = (i IS thread_count - 1) ? Self->Target->Clip.Bottom : top + lines_per_thread;
-
-         // Calculate output offset for each thread to prevent race conditions
-         int output_offset = i * lines_per_thread * canvas_width * Self->Target->BytesPerPixel;
-         auto thread_output = output + output_offset;
-
-         const auto left = Self->Target->Clip.Left, right = Self->Target->Clip.Right;
-         pool.detach_task([Self, in_bmp, thread_output, unit_x_pixel, unit_y_pixel, left, top, right, bottom]() {
-            Self->processClipped(in_bmp, thread_output, left, top, right, bottom, unit_x_pixel, unit_y_pixel);
-         });
-      }
-
-      pool.wait();
+      const auto &clip = Self->Target->Clip;
+      const auto row_bytes = std::ptrdiff_t(canvas_width) * Self->Target->BytesPerPixel;
+      filter_rows(canvas_width, clip.Top, clip.Bottom, [&](int StartY, int EndY) {
+         Self->processClipped(in_bmp, output + (std::ptrdiff_t(StartY - clip.Top) * row_bytes), clip.Left, StartY,
+            clip.Right, EndY, unit_x_pixel, unit_y_pixel);
+      }, size_t(Self->MatrixRows * Self->MatrixColumns));
    }
 
    // The pipeline expects straight sRGB output from each effect.  PreserveAlpha output is already straight.

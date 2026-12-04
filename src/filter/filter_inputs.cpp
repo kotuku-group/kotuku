@@ -1,5 +1,7 @@
 // Reading effect inputs, standard sources and parameter samplers.  Part of the filter.cpp unity build.
 
+static ERR get_source_graphic(extVectorFilter *, filter_surface_view &);
+
 //********************************************************************************************************************
 // Resolves an input binding to a surface view.  References return the producer's result, and standard sources are
 // populated lazily and shared by their readers until their last planned use.  Returns ERR::Continue for an unset
@@ -228,8 +230,8 @@ ERR prepare_param_sampler(extFilterEffect *Effect, uint16_t ParamID, double Cons
 }
 
 //********************************************************************************************************************
-// Reads a named image input.  For inputs that permit unit-channel conversion, finite scalar values are grey and
-// vectors use R/G.  Values clamp to [0,1] and round to 8 bits.  Invalid pixels remain transparent.
+// Reads a named image input.  Image inputs are always satisfied by an RGBA8 producer, so NoSupport is returned if
+// the planned input does not resolve to a bitmap.
 
 ERR get_named_filter_bitmap(extFilterEffect *Effect, std::string_view Name,
    filter_surface_view &Output)
@@ -240,42 +242,10 @@ ERR get_named_filter_bitmap(extFilterEffect *Effect, std::string_view Name,
    if (input->Contract.Kind != filter_input_kind::IMAGE) return ERR::NoSupport;
 
    filter_surface_view source;
-
    if (auto error = read_filter_input(Effect, *input, source); error != ERR::Okay) return error;
+   if (not source.Bitmap) return ERR::NoSupport;
 
-   if (source.Bitmap) {
-      Output = source;
-      return ERR::Okay;
-   }
-
-   if (input->Contract.BitmapConversion != filter_bitmap_conversion::UNIT_CHANNELS) return ERR::NoSupport;
-
-   auto filter = Effect->Filter;
-   objBitmap *bitmap;
-   if (auto error = get_filter_bitmap(filter, filter->Render->WorkingSurfaces, bitmap); error != ERR::Okay) {
-      return error;
-   }
-
-   if (not active_filter_step(Effect)) return ERR::InvalidState;
-
-   const auto &format = *bitmap->ColourFormat;
-   const bool scalar = source.Format IS filter_surface_format::SCALAR_F32;
-   const auto to_byte = [](float Value) { return uint8_t(std::lround(255.0 * std::clamp(Value, 0.0f, 1.0f))); };
-   for (int y = source.Valid.top; y < source.Valid.bottom; y++) {
-      auto dest = bitmap->Data + std::ptrdiff_t(y) * bitmap->LineWidth;
-      for (int x = source.Valid.left; x < source.Valid.right; x++) {
-         filter_map_value value;
-         if (not read_numeric_sample(source, x, y, value)) continue;
-         auto pixel = dest + std::ptrdiff_t(x) * 4;
-         const auto red = to_byte(value[0]);
-         pixel[format.RedPos >> 3] = red;
-         pixel[format.GreenPos >> 3] = scalar ? red : to_byte(value[1]);
-         pixel[format.BluePos >> 3] = scalar ? red : 0;
-         pixel[format.AlphaPos >> 3] = 255;
-      }
-   }
-
-   Output = filter_view(*filter->Render, bitmap);
+   Output = source;
    return ERR::Okay;
 }
 
@@ -356,7 +326,7 @@ ERR draw_filter_capture(const extVectorFilter *Suppressed, extVectorScene *Scene
 //********************************************************************************************************************
 // Render the client once per draw for SourceGraphic and SourceAlpha.  A failed capture is never published.
 
-ERR get_source_graphic(extVectorFilter *Self, filter_surface_view &Output)
+static ERR get_source_graphic(extVectorFilter *Self, filter_surface_view &Output)
 {
    auto &render = *Self->Render;
    auto &source = render.Plan.standard_source(VSF::GRAPHIC);

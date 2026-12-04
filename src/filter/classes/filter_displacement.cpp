@@ -32,7 +32,6 @@ the primitive subregion of @FilterEffect.Input, or the filter region for a stand
 
 *********************************************************************************************************************/
 
-#include <bs_thread_pool.h>
 
 class extDisplacementFX : public extFilterEffect {
    public:
@@ -206,18 +205,8 @@ static ERR DISPLACEMENTFX_Draw(extDisplacementFX *Self, struct acDraw *Args)
 
    // Keep small draws on the caller thread to avoid paying for a pool with little work per worker.
 
-   constexpr size_t MIN_PIXELS_PER_WORKER = 32 * 1024;
-   constexpr int MIN_ROWS_PER_WORKER = 4;
-   const size_t thread_count = std::min({ size_t(std::thread::hardware_concurrency()),
-      size_t(height / MIN_ROWS_PER_WORKER), (size_t(width) * height) / MIN_PIXELS_PER_WORKER });
-
-   if (thread_count < 2) render_rows(clip.Top, clip.Bottom);
-   else {
-      // The sources are read-only and each block writes to distinct target rows.
-      BS::thread_pool pool(thread_count);
-      pool.detach_blocks(clip.Top, clip.Bottom, render_rows);
-      pool.wait();
-   }
+   // The sources are read-only and each block writes to distinct target rows.
+   filter_rows(width, clip.Top, clip.Bottom, render_rows);
 
    target->ColourSpace = source.Encoding;
    if (not straight) {
