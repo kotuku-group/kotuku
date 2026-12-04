@@ -1,3 +1,5 @@
+#include "vector.h"
+
 // TODO: These colour maps should be reduced from FRGB to RGB16 to cut resource usage by half.
 
 ColourMapTable glColourMaps = {

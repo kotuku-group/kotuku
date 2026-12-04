@@ -85,8 +85,6 @@ target_link_libraries (${MOD} PRIVATE vector_common linear_rgb unicode ${MATH_LI
 # Use the Vector jump table while retaining the private class layouts from vector.h.
 target_compile_definitions (${MOD} PRIVATE KOTUKU_VECTOR_CLIENT)
 
-add_dependencies (${MOD} vector)
-
 if (UNIT_TESTS)
    target_compile_definitions (${MOD} PRIVATE UNIT_TESTS)
    flute_test(filter_unit_tests "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_unit_tests.tiri")

@@ -37,9 +37,8 @@ target_include_directories (vector_common PRIVATE
    "${PROJECT_SOURCE_DIR}/include"
    "${CMAKE_CURRENT_SOURCE_DIR}/agg/include")
 
-# vector.h has no include guard, so the split-out sources receive it as the precompiled header, as in the module.
-
-target_precompile_headers (vector_common PRIVATE "vector.h")
+# Batch vector_common into a single unity TU to avoid generating a separate precompiled header.
+set_target_properties (vector_common PROPERTIES UNITY_BUILD ON)
 
 if (MSVC)
    target_compile_options (vector_common PRIVATE /GS-)
@@ -80,8 +79,7 @@ set (vector_sources
    "${CMAKE_CURRENT_SOURCE_DIR}/painters/painters.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/transformers/transformers.cpp")
 
-target_sources (${MOD} PRIVATE
-   ${vector_sources}
+set (vector_agg_sources
    "${CMAKE_CURRENT_SOURCE_DIR}/agg/src/agg_bezier_arc.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/agg/src/agg_vcgen_contour.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/agg/src/agg_vcgen_dash.cpp"
@@ -91,6 +89,10 @@ target_sources (${MOD} PRIVATE
    "${CMAKE_CURRENT_SOURCE_DIR}/agg/src/agg_line_aa_basics.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/agg/src/agg_line_profile_aa.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/agg/src/agg_trans_single_path.cpp")
+
+target_sources (${MOD} PRIVATE
+   ${vector_sources}
+   ${vector_agg_sources})
 
 target_include_directories (${MOD} PRIVATE
    "${CMAKE_CURRENT_SOURCE_DIR}/agg/include")
