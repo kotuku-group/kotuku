@@ -108,6 +108,7 @@ value is measured in the units of the filter's @VectorFilter.PrimitiveUnits.
 
 static ERR OFFSETFX_SET_XOffset(extOffsetFX *Self, double Value)
 {
+   if (not std::isfinite(Value)) return ERR::InvalidValue;
    Self->XOffset = Value;
    effect_modified(Self);
    return ERR::Okay;
@@ -125,6 +126,7 @@ value is measured in the units of the filter's @VectorFilter.PrimitiveUnits.
 
 static ERR OFFSETFX_SET_YOffset(extOffsetFX *Self, double Value)
 {
+   if (not std::isfinite(Value)) return ERR::InvalidValue;
    Self->YOffset = Value;
    effect_modified(Self);
    return ERR::Okay;

@@ -333,28 +333,23 @@ struct blend_contrast {
    template <bool Linear>
    static inline void blend(uint8_t *D, const uint8_t *S, const uint8_t *M,
       uint8_t A, uint8_t R, uint8_t G, uint8_t B) {
-      auto sR = composite_decode<Linear>(S[R]);
-      auto sG = composite_decode<Linear>(S[G]);
-      auto sB = composite_decode<Linear>(S[B]);
+      // Mix alpha cancels from the linear equation when the result is stored as straight colour.
+      const int mix_limit = (Linear and M[A]) ? 0xffff : int(linear_alpha(M[A]));
+      const int mix_midpoint = mix_limit >> 1;
+      const int source_midpoint = int(linear_alpha(S[A]) >> 1);
+      auto contrast = [&](uint8_t Source, uint8_t Mix) {
+         int strength = composite_decode<Linear>(Source);
+         if constexpr (Linear) strength = (strength * S[A] + 127) / 255;
+         const int colour = composite_decode<Linear>(Mix);
+         const auto delta = int64_t(colour - mix_midpoint) * (strength - source_midpoint) * 2;
+         const int result = int(delta >> 16) + mix_midpoint;
+         return composite_encode<Linear>(std::clamp(result, 0, mix_limit));
+      };
 
-      auto mR = composite_decode<Linear>(M[R]);
-      auto mG = composite_decode<Linear>(M[G]);
-      auto mB = composite_decode<Linear>(M[B]);
-
-      int32_t d2a = int32_t(linear_alpha(M[A]) >> 1);
-      int32_t s2a = int32_t(linear_alpha(S[A]) >> 1);
-
-      auto r = int((int64_t(int32_t(mR) - d2a) * (int32_t(sR) - s2a) * 2 >> 16) + d2a);
-      auto g = int((int64_t(int32_t(mG) - d2a) * (int32_t(sG) - s2a) * 2 >> 16) + d2a);
-      auto b = int((int64_t(int32_t(mB) - d2a) * (int32_t(sB) - s2a) * 2 >> 16) + d2a);
-
-      r = (r < 0) ? 0 : r;
-      g = (g < 0) ? 0 : g;
-      b = (b < 0) ? 0 : b;
-
-      D[R] = composite_encode<Linear>((r > int(linear_alpha(M[A]))) ? linear_alpha(M[A]) : r);
-      D[G] = composite_encode<Linear>((g > int(linear_alpha(M[A]))) ? linear_alpha(M[A]) : g);
-      D[B] = composite_encode<Linear>((b > int(linear_alpha(M[A]))) ? linear_alpha(M[A]) : b);
+      D[R] = contrast(S[R], M[R]);
+      D[G] = contrast(S[G], M[G]);
+      D[B] = contrast(S[B], M[B]);
+      D[A] = M[A];
    }
 };
 
@@ -603,17 +598,17 @@ struct blend_invert {
    static inline void blend(uint8_t *D, const uint8_t *S, const uint8_t *M,
       uint8_t A, uint8_t R, uint8_t G, uint8_t B) {
       if ((S[A]) or (M[A])) {
-         auto dR = composite_decode<Linear>(D[R]);
-         auto dG = composite_decode<Linear>(D[G]);
-         auto dB = composite_decode<Linear>(D[B]);
+         auto m_r = composite_decode<Linear>(M[R]);
+         auto m_g = composite_decode<Linear>(M[G]);
+         auto m_b = composite_decode<Linear>(M[B]);
 
-         const uint16_t xr = linear_scale_alpha(linear_alpha(M[A]) - dR, S[A]);
-         const uint16_t xg = linear_scale_alpha(linear_alpha(M[A]) - dG, S[A]);
-         const uint16_t xb = linear_scale_alpha(linear_alpha(M[A]) - dB, S[A]);
+         const uint16_t xr = linear_scale_alpha(linear_alpha(M[A]) - m_r, S[A]);
+         const uint16_t xg = linear_scale_alpha(linear_alpha(M[A]) - m_g, S[A]);
+         const uint16_t xb = linear_scale_alpha(linear_alpha(M[A]) - m_b, S[A]);
          const uint8_t s1a = 0xff - S[A];
-         D[R] = composite_encode<Linear>(xr + ((dR * s1a + 0xff) >> 8));
-         D[G] = composite_encode<Linear>(xg + ((dG * s1a + 0xff) >> 8));
-         D[B] = composite_encode<Linear>(xb + ((dB * s1a + 0xff) >> 8));
+         D[R] = composite_encode<Linear>(xr + ((m_r * s1a + 0xff) >> 8));
+         D[G] = composite_encode<Linear>(xg + ((m_g * s1a + 0xff) >> 8));
+         D[B] = composite_encode<Linear>(xb + ((m_b * s1a + 0xff) >> 8));
          D[A] = (uint8_t)(S[A] + M[A] - ((S[A] * M[A] + 0xff) >> 8));
       }
    }
@@ -624,21 +619,21 @@ struct blend_invert_rgb {
    static inline void blend(uint8_t *D, const uint8_t *S, const uint8_t *M,
       uint8_t A, uint8_t R, uint8_t G, uint8_t B) {
       if (S[A]) {
-         auto sR = composite_decode<Linear>(S[R]);
-         auto sG = composite_decode<Linear>(S[G]);
-         auto sB = composite_decode<Linear>(S[B]);
+         auto s_r = composite_decode<Linear>(S[R]);
+         auto s_g = composite_decode<Linear>(S[G]);
+         auto s_b = composite_decode<Linear>(S[B]);
 
-         auto dR = composite_decode<Linear>(D[R]);
-         auto dG = composite_decode<Linear>(D[G]);
-         auto dB = composite_decode<Linear>(D[B]);
+         auto m_r = composite_decode<Linear>(M[R]);
+         auto m_g = composite_decode<Linear>(M[G]);
+         auto m_b = composite_decode<Linear>(M[B]);
 
-         uint16_t xr = linear_multiply(linear_alpha(M[A]) - dR, sR);
-         uint16_t xg = linear_multiply(linear_alpha(M[A]) - dG, sG);
-         uint16_t xb = linear_multiply(linear_alpha(M[A]) - dB, sB);
+         uint16_t xr = linear_multiply(linear_alpha(M[A]) - m_r, s_r);
+         uint16_t xg = linear_multiply(linear_alpha(M[A]) - m_g, s_g);
+         uint16_t xb = linear_multiply(linear_alpha(M[A]) - m_b, s_b);
          uint8_t s1a = 0xff - S[A];
-         D[R] = composite_encode<Linear>(xr + ((dR * s1a + 0xff) >> 8));
-         D[G] = composite_encode<Linear>(xg + ((dG * s1a + 0xff) >> 8));
-         D[B] = composite_encode<Linear>(xb + ((dB * s1a + 0xff) >> 8));
+         D[R] = composite_encode<Linear>(xr + ((m_r * s1a + 0xff) >> 8));
+         D[G] = composite_encode<Linear>(xg + ((m_g * s1a + 0xff) >> 8));
+         D[B] = composite_encode<Linear>(xb + ((m_b * s1a + 0xff) >> 8));
          D[A] = (uint8_t)(S[A] + M[A] - ((S[A] * M[A] + 0xff) >> 8));
       }
    }
@@ -919,13 +914,16 @@ static ERR COMPOSITEFX_Draw(extCompositeFX *Self, struct acDraw *Args)
          break;
       }
 
-      default: { // These mix routines use pre-multiplied content.
+      default: {
          filter_surface_view in_work, mix_work;
+         // Linear contrast decodes straight sRGB and applies source alpha in linear space.
+         const auto alpha = (linear and (Self->Operator IS OP::CONTRAST)) ? filter_alpha::STRAIGHT :
+            filter_alpha::PREMULTIPLIED;
 
-         if (auto error = premultiplied_input(Self, input, CS::SRGB, in_work); error != ERR::Okay) return error;
+         if (auto error = working_input(Self, input, CS::SRGB, alpha, in_work); error != ERR::Okay) return error;
 
          if (input.Bitmap IS mixture.Bitmap) mix_work = in_work;
-         else if (auto error = premultiplied_input(Self, mixture, CS::SRGB, mix_work); error != ERR::Okay) {
+         else if (auto error = working_input(Self, mixture, CS::SRGB, alpha, mix_work); error != ERR::Okay) {
             return error;
          }
 

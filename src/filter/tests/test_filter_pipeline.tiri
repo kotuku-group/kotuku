@@ -700,3 +700,29 @@ end
    assertPixel(effect.target, 11, 12, 0, 0, 0)
    assertPixel(effect.target, 15, 12, 255, 0, 255)
 end
+
+@Test function OffsetRejectsNonFiniteValues()
+   local scene <close>, filter = newScene()
+   local offset = filter.new('OffsetFX', { xOffset=-3, yOffset=5 })
+   for field in values(array<str> { 'xOffset', 'yOffset' }) do
+      local before = offset.get(field)
+      for value in values(array<double> { 0 / 0, 1 / 0, -1 / 0 }) do
+         assert(offset.set(field, value) is ERR_InvalidValue, f'{field} must reject non-finite values')
+         assert(offset.get(field) is before, f'{field} must retain its value after rejection')
+      end
+   end
+
+end
+
+@Test function RemapRejectsMasksBeforeNarrowing()
+   local scene <close>, filter = newScene()
+   local remap = filter.new('RemapFX')
+   check remap.mtSelectMask(CMP_RED, 240)
+   local before = remap.xmlDef
+   for mask in values(array<int> { -1, 256, 511, 2147483647 }) do
+      assert(remap.mtSelectMask(CMP_RED, mask) is ERR_InvalidValue, f'Mask {mask} must be rejected before narrowing')
+      assert(remap.xmlDef is before, 'Rejected masks must preserve the channel configuration')
+   end
+   check remap.mtSelectMask(CMP_RED, 0)
+   check remap.mtSelectMask(CMP_RED, 255)
+end

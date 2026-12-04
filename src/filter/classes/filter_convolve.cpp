@@ -304,7 +304,7 @@ class extConvolveFX : public extFilterEffect {
       const double bias = Bias;
       const bool preserve_alpha = PreserveAlpha;
       const int stride = InputBitmap->LineWidth;
-      const int out_stride = (Target->Clip.Right - Target->Clip.Left) * Target->BytesPerPixel;
+      const int out_stride = Target->LineWidth;
 
       // The kernel is rotated 180 degrees as per convolution theory; hoist the index reversal out of the
       // inner loops by reordering the weights to match ascending (fy,fx) tap order.
@@ -493,11 +493,11 @@ static ERR CONVOLVEFX_Draw(extConvolveFX *Self, struct acDraw *Args)
       if (error != ERR::Okay) return error;
    }
    else {
-      // Each block writes its own rows of the output, which processClipped() addresses with the canvas width as the
-      // stride.  A pixel costs one multiply-add per kernel tap.
+      // Each block writes its own rows using the target bitmap stride.
+      // A pixel costs one multiply-add per kernel tap.
 
       const auto &clip = Self->Target->Clip;
-      const auto row_bytes = std::ptrdiff_t(canvas_width) * Self->Target->BytesPerPixel;
+      const auto row_bytes = std::ptrdiff_t(Self->Target->LineWidth);
       filter_rows(canvas_width, clip.Top, clip.Bottom, [&](int StartY, int EndY) {
          Self->processClipped(in_bmp, output + (std::ptrdiff_t(StartY - clip.Top) * row_bytes), clip.Left, StartY,
             clip.Right, EndY, unit_x_pixel, unit_y_pixel);
@@ -973,3 +973,7 @@ filter_operation describe_convolvefx(const extFilterEffect *Effect)
       .InputFormat = true
    };
 }
+
+#ifdef UNIT_TESTS
+#include "../tests/unit_filter_convolve.cpp"
+#endif
