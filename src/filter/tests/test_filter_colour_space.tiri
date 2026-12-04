@@ -279,3 +279,45 @@ end
    assert(edges.srgb > 149 and edges.linear > 149, 'The lit edge must be brighter than the fill')
    assert(edges.srgb != edges.linear, f'The bevel must depend on the colour space (both {edges.srgb})')
 end
+
+@Test function InvertBlendsReadTheMixInput()
+   for name, cs in COLOUR_SPACES do
+      for op in values(array<int> { OP_INVERT, OP_INVERT_RGB }) do
+         local pixel = render(cs, function(Filter:obj)
+            local mix = Filter.new('FloodFX', { colour=struct<FRGB> {
+               red=0.25, green=0.5, blue=0.75, alpha=1
+            } })
+            Filter.new('CompositeFX', { sourceType='Graphic', mix=mix, operator=op })
+         end, solid('white'), BLM_NONE)
+         local expected = {}
+         for _, value in { 64, 128, 191 } do
+            local v = value / 255
+            expected[#expected] = cs is VCS_LINEAR_RGB ? toSRGB(1 - toLinear(v)) * 255 : 255 - value
+         end
+         assert(near(pixel.red, expected[0], 2) and near(pixel.green, expected[1], 2) and
+            near(pixel.blue, expected[2], 2) and (pixel.alpha is 255),
+            f'{name} operator {op} must invert the coloured mix input, got {fmt(pixel)}')
+      end
+   end
+end
+
+@Test function NeutralContrastPreservesStraightMixColourAndAlpha()
+   for name, cs in COLOUR_SPACES do
+      for alpha in values(array<double> { 0, 0.5, 1 }) do
+         local pixel = render(cs, function(Filter:obj)
+            local mix = Filter.new('FloodFX', { colour=struct<FRGB> {
+               red=1, green=0.5, blue=0.25, alpha=alpha
+            } })
+            Filter.new('CompositeFX', { sourceType='Graphic', mix=mix, operator=OP_CONTRAST })
+         end, solid('white'), BLM_NONE)
+         assert(near(pixel.alpha, alpha * 255), f'{name}: contrast must preserve mix alpha, got {fmt(pixel)}')
+         if alpha > 0 then
+            assert(near(pixel.red, 255) and near(pixel.green, 127.5, 2) and near(pixel.blue, 63.75, 2),
+               f'{name}: neutral contrast must preserve straight mix colour at alpha {alpha}, got {fmt(pixel)}')
+         else
+            assert((pixel.red is 0) and (pixel.green is 0) and (pixel.blue is 0),
+               f'{name}: contrast must clear fully transparent pixels, got {fmt(pixel)}')
+         end
+      end
+   end
+end

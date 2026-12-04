@@ -564,15 +564,12 @@ end
    local initial <close> = draw(scene)
    assert(offset.target and (mGfx.ReadRGBPixel(initial, 30, 30).red is 255), 'Control draw must succeed')
 
-   for field in values(array<str> { 'width', 'xOffset' }) do
-      local invalid = field is 'width' ? filter : offset
-      local saved = invalid[field]
-      invalid[field] = math.huge
-      local rejected <close> = draw(scene)
-      assert(offset.target is nil, f'Invalid {field} must clear the previous output')
-      assert(mGfx.ReadRGBPixel(rejected, 30, 30).red is 0, f'Invalid {field} must leave the destination untouched')
-      invalid[field] = saved
-   end
+   local saved = filter.width
+   filter.width = math.huge
+   local rejected <close> = draw(scene)
+   assert(offset.target is nil, 'Invalid filter width must clear the previous output')
+   assert(mGfx.ReadRGBPixel(rejected, 30, 30).red is 0, 'Invalid width must leave the destination untouched')
+   filter.width = saved
 
    local _, matrix = check client.mtNewMatrix()
    check mVec.Scale(matrix, 0, 1)

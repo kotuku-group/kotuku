@@ -399,7 +399,7 @@ static ERR REMAPFX_SelectMask(extRemapFX *Self, struct rf::SelectMask *Args)
    if (not Args) return ERR::NullArgs;
 
    return set_remap_transfer(Self, Self->getComponent(Args->Component),
-      { .Type = RFT::MASK, .Mask = uint8_t(Args->Mask) });
+      { .Type = RFT::MASK, .Mask = Args->Mask });
 }
 
 /*********************************************************************************************************************

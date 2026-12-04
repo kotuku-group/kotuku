@@ -926,6 +926,7 @@ ERR bind_lighting_xml(const extFilterEffect &, filter_xml_element &, const filte
 inline constexpr CSTRING glFilterSurfaceTestClass = "FilterSurfaceTestFX";
 
 void filter_sampling_unit_tests(int &, int &);
+void filter_convolve_unit_tests(int &, int &);
 void filter_derivative_unit_tests(int &, int &);
 void filter_lookup_unit_tests(int &, int &);
 void filter_refraction_unit_tests(int &, int &);
@@ -1183,7 +1184,9 @@ inline ERR render_scalar_to_filter(extFilterEffect *Effect, int Width, int Heigh
 
    const bool nearest  = Method IS VSM::NEIGHBOUR;
    const bool bilinear = (Method IS VSM::BILINEAR) or (Method IS VSM::AUTO);
-   auto kernel = (nearest or bilinear) ? (agg::image_filter_lut *)nullptr : (agg::image_filter_lut *)vec::GetFilter(Method, inverse.sx, inverse.sy, 0);
+   auto kernel = (nearest or bilinear) ? (agg::image_filter_lut *)nullptr :
+      (agg::image_filter_lut *)vec::GetFilter(Method, inverse.sx, inverse.sy, 0);
+   if ((not nearest) and (not bilinear) and (not kernel)) return ERR::AllocMemory;
 
    auto tap = [&](int X, int Y) {
       return Tap(std::clamp(X, 0, Width - 1), std::clamp(Y, 0, Height - 1));

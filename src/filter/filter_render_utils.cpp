@@ -250,6 +250,7 @@ ERR render_to_filter(extFilterEffect *Self, objBitmap *Bitmap, ARF AspectRatio, 
          forward.transform(&dest.left, &dest.top);
          forward.transform(&dest.right, &dest.bottom);
          auto lut = (const agg::image_filter_lut *)vec::GetFilter(SampleMethod, img_transform.sx, img_transform.sy, 0);
+         if (not lut) return ERR::AllocMemory;
          render_bilinear_upscale(*Bitmap, *Self->Target, img_transform, *lut, dest, Crop);
          return ERR::Okay;
       }
@@ -309,6 +310,7 @@ ERR render_to_filter(extFilterEffect *Self, objBitmap *Bitmap, ARF AspectRatio, 
       }
       else {
          auto ifilter = (const agg::image_filter_lut *)vec::GetFilter(SampleMethod, img_transform.sx, img_transform.sy, 0);
+         if (not ifilter) return ERR::AllocMemory;
          agg::span_image_filter_rgba<decltype(source), agg::span_interpolator_linear<>>
             spangen(source, interpolator, *ifilter, false);
          render(spangen);
