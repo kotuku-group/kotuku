@@ -149,7 +149,7 @@ class extConvolveFX : public extFilterEffect {
       for (size_t i=0; i < Pixels; i++, Grid += 4) {
          const int alpha = Grid[A];
          for (auto c : { R, G, B }) {
-            Grid[c] = alpha ? uint8_t(std::min(255, ((Grid[c] * 255) + (alpha>>1)) / alpha)) : 0;
+            Grid[c] = alpha ? uint8_t(filter_unpremultiply(Grid[c], alpha)) : 0;
          }
       }
    }
@@ -271,7 +271,7 @@ class extConvolveFX : public extFilterEffect {
                const auto source_alpha = (alpha_input + ((pLeft + x) * InputBitmap->BytesPerPixel))[A];
                const int sampled = source_alpha ? out[A] : 0;
                for (auto c : { R, G, B }) {
-                  out[c] = sampled ? uint8_t(std::min(255, ((out[c] * 255) + (sampled>>1)) / sampled)) : 0;
+                  out[c] = sampled ? uint8_t(filter_unpremultiply(out[c], sampled)) : 0;
                }
                out[A] = source_alpha;
             }

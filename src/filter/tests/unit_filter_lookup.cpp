@@ -12,13 +12,11 @@ Included by classes/filter_lookup.cpp and run through MODTest() with the option 
 #include <vector>
 
 #include "unit_filter_scene.h"
+#include "unit_filter_check.h"
 
 namespace lookup_tests {
 constexpr float NaN = std::numeric_limits<float>::quiet_NaN();
 constexpr float POS_INF = std::numeric_limits<float>::infinity();
-
-#define CHECK(Condition, Format, ...) \
-   if (not (Condition)) { Log.error("Line %d: " Format, __LINE__ __VA_OPT__(,) __VA_ARGS__); return false; }
 
 bool same_bits(float A, float B)
 {

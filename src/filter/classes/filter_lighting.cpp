@@ -1972,9 +1972,7 @@ static ERR LIGHTINGFX_GET_Anisotropy(extLightingFX *Self, double &Value)
 static ERR LIGHTINGFX_SET_Anisotropy(extLightingFX *Self, double Value)
 {
    if ((not std::isfinite(Value)) or (Value < 0) or (Value > 1.0)) return ERR::OutOfRange;
-   Self->Anisotropy = Value;
-   effect_modified(Self);
-   return ERR::Okay;
+   return update_effect(Self, Self->Anisotropy, Value);
 }
 
 /*********************************************************************************************************************
@@ -2001,9 +1999,7 @@ static ERR LIGHTINGFX_GET_AnisotropyAngle(extLightingFX *Self, double &Value)
 static ERR LIGHTINGFX_SET_AnisotropyAngle(extLightingFX *Self, double Value)
 {
    if (not std::isfinite(Value)) return ERR::OutOfRange;
-   Self->AnisotropyAngle = Value;
-   effect_modified(Self);
-   return ERR::Okay;
+   return update_effect(Self, Self->AnisotropyAngle, Value);
 }
 
 /*********************************************************************************************************************
@@ -2028,9 +2024,7 @@ static ERR LIGHTINGFX_GET_Cavity(extLightingFX *Self, double &Value)
 static ERR LIGHTINGFX_SET_Cavity(extLightingFX *Self, double Value)
 {
    if ((not std::isfinite(Value)) or (Value < 0)) return ERR::OutOfRange;
-   Self->Cavity = Value;
-   effect_modified(Self);
-   return ERR::Okay;
+   return update_effect(Self, Self->Cavity, Value);
 }
 
 /*********************************************************************************************************************
@@ -2099,9 +2093,7 @@ static ERR LIGHTINGFX_GET_Detail(extLightingFX *Self, double &Value)
 static ERR LIGHTINGFX_SET_Detail(extLightingFX *Self, double Value)
 {
    if ((not std::isfinite(Value)) or (Value < 1.0)) return ERR::OutOfRange;
-   Self->Detail = Value;
-   effect_modified(Self);
-   return ERR::Okay;
+   return update_effect(Self, Self->Detail, Value);
 }
 
 /*********************************************************************************************************************
@@ -2166,9 +2158,7 @@ static ERR LIGHTINGFX_GET_Features(extLightingFX *Self, LFX &Value)
 static ERR LIGHTINGFX_SET_Features(extLightingFX *Self, LFX Value)
 {
    if ((Value & ~LFX::ALL) != LFX::NIL) return ERR::InvalidValue;
-   Self->Features = Value;
-   effect_modified(Self);
-   return ERR::Okay;
+   return update_effect(Self, Self->Features, Value);
 }
 
 /*********************************************************************************************************************
@@ -2208,9 +2198,7 @@ static ERR LIGHTINGFX_GET_Fresnel(extLightingFX *Self, double &Value)
 static ERR LIGHTINGFX_SET_Fresnel(extLightingFX *Self, double Value)
 {
    if ((not std::isfinite(Value)) or (Value < 0) or (Value > 1.0)) return ERR::OutOfRange;
-   Self->Fresnel = Value;
-   effect_modified(Self);
-   return ERR::Okay;
+   return update_effect(Self, Self->Fresnel, Value);
 }
 
 /*********************************************************************************************************************
@@ -2241,9 +2229,7 @@ static ERR LIGHTINGFX_GET_Intensity(extLightingFX *Self, double &Value)
 static ERR LIGHTINGFX_SET_Intensity(extLightingFX *Self, double Value)
 {
    if ((not std::isfinite(Value)) or (Value < 0)) return ERR::OutOfRange;
-   Self->Lights.front().Intensity = Value;
-   effect_modified(Self);
-   return ERR::Okay;
+   return update_effect(Self, Self->Lights.front().Intensity, Value);
 }
 
 /*********************************************************************************************************************
@@ -2460,9 +2446,7 @@ static ERR LIGHTINGFX_GET_MatcapMode(extLightingFX *Self, MTC &Value)
 static ERR LIGHTINGFX_SET_MatcapMode(extLightingFX *Self, MTC Value)
 {
    if ((Value != MTC::REFLECT) and (Value != MTC::LIGHT)) return ERR::OutOfRange;
-   Self->MatcapMode = Value;
-   effect_modified(Self);
-   return ERR::Okay;
+   return update_effect(Self, Self->MatcapMode, Value);
 }
 
 /*********************************************************************************************************************
@@ -2515,9 +2499,7 @@ static ERR LIGHTINGFX_GET_Metalness(extLightingFX *Self, double &Value)
 static ERR LIGHTINGFX_SET_Metalness(extLightingFX *Self, double Value)
 {
    if ((not std::isfinite(Value)) or (Value < 0) or (Value > 1.0)) return ERR::OutOfRange;
-   Self->Metalness = Value;
-   effect_modified(Self);
-   return ERR::Okay;
+   return update_effect(Self, Self->Metalness, Value);
 }
 
 /*********************************************************************************************************************
@@ -2589,9 +2571,7 @@ static ERR LIGHTINGFX_GET_NormalConvention(extLightingFX *Self, NMC &Value)
 static ERR LIGHTINGFX_SET_NormalConvention(extLightingFX *Self, NMC Value)
 {
    if ((Value != NMC::Y_DOWN) and (Value != NMC::Y_UP)) return ERR::OutOfRange;
-   Self->NormalConvention = Value;
-   effect_modified(Self);
-   return ERR::Okay;
+   return update_effect(Self, Self->NormalConvention, Value);
 }
 
 /*********************************************************************************************************************
@@ -2616,9 +2596,7 @@ static ERR LIGHTINGFX_GET_NormalStrength(extLightingFX *Self, double &Value)
 static ERR LIGHTINGFX_SET_NormalStrength(extLightingFX *Self, double Value)
 {
    if ((not std::isfinite(Value)) or (Value < 0)) return ERR::OutOfRange;
-   Self->NormalStrength = Value;
-   effect_modified(Self);
-   return ERR::Okay;
+   return update_effect(Self, Self->NormalStrength, Value);
 }
 
 /*********************************************************************************************************************
@@ -2644,9 +2622,7 @@ static ERR LIGHTINGFX_GET_OcclusionChannel(extLightingFX *Self, MCH &Value)
 static ERR LIGHTINGFX_SET_OcclusionChannel(extLightingFX *Self, MCH Value)
 {
    if ((Value < MCH::RED) or (Value > MCH::LUMINANCE)) return ERR::OutOfRange;
-   Self->OcclusionChannel = Value;
-   effect_modified(Self);
-   return ERR::Okay;
+   return update_effect(Self, Self->OcclusionChannel, Value);
 }
 
 /*********************************************************************************************************************
@@ -2709,9 +2685,7 @@ static ERR LIGHTINGFX_GET_OcclusionStrength(extLightingFX *Self, double &Value)
 static ERR LIGHTINGFX_SET_OcclusionStrength(extLightingFX *Self, double Value)
 {
    if ((not std::isfinite(Value)) or (Value < 0)) return ERR::OutOfRange;
-   Self->OcclusionStrength = Value;
-   effect_modified(Self);
-   return ERR::Okay;
+   return update_effect(Self, Self->OcclusionStrength, Value);
 }
 
 /*********************************************************************************************************************
@@ -2737,9 +2711,7 @@ static ERR LIGHTINGFX_GET_Penumbra(extLightingFX *Self, double &Value)
 static ERR LIGHTINGFX_SET_Penumbra(extLightingFX *Self, double Value)
 {
    if ((not std::isfinite(Value)) or (Value < 0)) return ERR::OutOfRange;
-   Self->Penumbra = Value;
-   effect_modified(Self);
-   return ERR::Okay;
+   return update_effect(Self, Self->Penumbra, Value);
 }
 
 /*********************************************************************************************************************
@@ -2765,9 +2737,7 @@ static ERR LIGHTINGFX_GET_RoughnessChannel(extLightingFX *Self, MCH &Value)
 static ERR LIGHTINGFX_SET_RoughnessChannel(extLightingFX *Self, MCH Value)
 {
    if ((Value < MCH::RED) or (Value > MCH::LUMINANCE)) return ERR::OutOfRange;
-   Self->RoughnessChannel = Value;
-   effect_modified(Self);
-   return ERR::Okay;
+   return update_effect(Self, Self->RoughnessChannel, Value);
 }
 
 /*********************************************************************************************************************
@@ -2824,9 +2794,7 @@ determined by Scale in combination with #UnitX and #UnitY.  Refer to #UnitX for 
 
 static ERR LIGHTINGFX_SET_Scale(extLightingFX *Self, double Value)
 {
-   Self->MapHeight = Value;
-   effect_modified(Self);
-   return ERR::Okay;
+   return update_effect(Self, Self->MapHeight, Value);
 }
 
 /*********************************************************************************************************************
@@ -2849,9 +2817,7 @@ static ERR LIGHTINGFX_GET_SpecularConstant(extLightingFX *Self, double &Value)
 static ERR LIGHTINGFX_SET_SpecularConstant(extLightingFX *Self, double Value)
 {
    if ((not std::isfinite(Value)) or (Value < 0)) return ERR::OutOfRange;
-   Self->SpecularConstant = Value;
-   effect_modified(Self);
-   return ERR::Okay;
+   return update_effect(Self, Self->SpecularConstant, Value);
 }
 
 /*********************************************************************************************************************
@@ -2967,9 +2933,7 @@ static ERR LIGHTINGFX_GET_Wrap(extLightingFX *Self, double &Value)
 static ERR LIGHTINGFX_SET_Wrap(extLightingFX *Self, double Value)
 {
    if ((not std::isfinite(Value)) or (Value < 0) or (Value > 1.0)) return ERR::OutOfRange;
-   Self->Wrap = Value;
-   effect_modified(Self);
-   return ERR::Okay;
+   return update_effect(Self, Self->Wrap, Value);
 }
 
 /*********************************************************************************************************************

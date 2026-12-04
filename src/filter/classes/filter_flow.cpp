@@ -2083,27 +2083,11 @@ static ERR FLOWFX_Draw(extFlowFX *Self, struct acDraw *Args)
 
    // Express the primitive subregion, filter region and transforms in primitiveUnits.
 
-   double origin_x = 0.0, origin_y = 0.0, unit_width = 1.0, unit_height = 1.0;
-   if (render.PrimitiveUnits IS VUNIT::BOUNDING_BOX) {
-      const auto &bounds = render.ClientBounds;
-      origin_x = bounds.left;
-      origin_y = bounds.top;
-      unit_width = bounds.width();
-      unit_height = bounds.height();
-      if ((unit_width <= 0.0) or (unit_height <= 0.0)) return ERR::Okay;
-   }
-
-   auto to_primitive_rect = [&](const TClipRectangle<double> &Area) -> TClipRectangle<double> {
-      return { (Area.left - origin_x) / unit_width, (Area.top - origin_y) / unit_height,
-         (Area.right - origin_x) / unit_width, (Area.bottom - origin_y) / unit_height };
-   };
-   const auto region = to_primitive_rect(step->Subregion);
-   const auto domain = to_primitive_rect(render.FilterRegion);
-
-   agg::trans_affine to_scene;
-   to_scene.scale(unit_width, unit_height);
-   to_scene.translate(origin_x, origin_y);
-   to_scene *= render.ToScene;
+   primitive_frame frame;
+   if (not frame.init(render)) return ERR::Okay;
+   const auto region = frame.map(step->Subregion);
+   const auto domain = frame.map(render.FilterRegion);
+   const auto to_scene = frame.transform(render.ToScene);
 
    auto to_local = to_scene;
    to_local.translate(-double(render.VectorClip.left), -double(render.VectorClip.top));

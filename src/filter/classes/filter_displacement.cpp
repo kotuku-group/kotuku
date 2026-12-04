@@ -158,7 +158,7 @@ static ERR DISPLACEMENTFX_Draw(extDisplacementFX *Self, struct acDraw *Args)
       if (Channel IS CMP::ALPHA) return double(stored) - Neutral;
       auto value = uint8_t(stored);
       if (map.Alpha IS filter_alpha::PREMULTIPLIED) {
-         value = coverage ? uint8_t(std::min(255, (stored * 255 + coverage / 2) / coverage)) : 0;
+         value = coverage ? uint8_t(filter_unpremultiply(stored, coverage)) : 0;
       }
       if (linear_mix and (map.Encoding IS CS::SRGB)) value = glLinearRGB.convert(value);
       else if ((not linear_mix) and (map.Encoding IS CS::LINEAR_RGB)) value = glLinearRGB.invert(value);

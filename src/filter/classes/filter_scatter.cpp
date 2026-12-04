@@ -602,27 +602,12 @@ static ERR SCATTERFX_Draw(extScatterFX *Self, struct acDraw *Args)
 
    // Express the primitive subregion and filter region in primitiveUnits.
 
-   double unit_ox = 0, unit_oy = 0, unit_width = 1, unit_height = 1;
-   if (render.PrimitiveUnits IS VUNIT::BOUNDING_BOX) {
-      const auto &bounds = render.ClientBounds;
-      unit_ox = bounds.left;
-      unit_oy = bounds.top;
-      unit_width = bounds.width();
-      unit_height = bounds.height();
-      if ((unit_width <= 0) or (unit_height <= 0)) return ERR::Okay;
-   }
+   primitive_frame frame;
+   if (not frame.init(render)) return ERR::Okay;
+   const auto region = frame.map(step->Subregion);
+   const auto domain = frame.map(render.FilterRegion);
 
-   auto to_primitive_area = [&](const TClipRectangle<double> &Area) -> TClipRectangle<double> {
-      return { (Area.left - unit_ox) / unit_width, (Area.top - unit_oy) / unit_height,
-         (Area.right - unit_ox) / unit_width, (Area.bottom - unit_oy) / unit_height };
-   };
-   const auto region = to_primitive_area(step->Subregion);
-   const auto domain = to_primitive_area(render.FilterRegion);
-
-   agg::trans_affine to_local; // Primitive units to local pixel coordinates
-   to_local.scale(unit_width, unit_height);
-   to_local.translate(unit_ox, unit_oy);
-   to_local *= render.Transform;
+   const auto to_local = frame.transform(render.Transform); // Primitive units to local pixel coordinates
    agg::trans_affine to_primitive = to_local;
    if ((not finite_region(region)) or (not finite_region(domain)) or (not finite_transform(to_local)) or
        (not invert_filter_transform(to_primitive))) return ERR::InvalidValue;
@@ -631,15 +616,12 @@ static ERR SCATTERFX_Draw(extScatterFX *Self, struct acDraw *Args)
 
    const double domain_w = domain.width(), domain_h = domain.height();
    const double diagonal = filter_render_context::normalised_diagonal(domain_w, domain_h);
-   auto resolve = [](const Unit &Length, double Reference) {
-      return Length.scaled() ? Length.Value * Reference : Length.Value;
-   };
 
-   const double cell_w = resolve(Self->CellWidth, domain_w);
-   const double cell_h = resolve(Self->CellHeight, domain_h);
-   const double origin_x = domain.left + resolve(Self->OriginX, domain_w);
-   const double origin_y = domain.top + resolve(Self->OriginY, domain_h);
-   const double size = resolve(Self->Size, diagonal);
+   const double cell_w = resolve_unit(Self->CellWidth, domain_w);
+   const double cell_h = resolve_unit(Self->CellHeight, domain_h);
+   const double origin_x = domain.left + resolve_unit(Self->OriginX, domain_w);
+   const double origin_y = domain.top + resolve_unit(Self->OriginY, domain_h);
+   const double size = resolve_unit(Self->Size, diagonal);
    if ((not std::isfinite(cell_w)) or (not std::isfinite(cell_h)) or (not std::isfinite(origin_x)) or
        (not std::isfinite(origin_y)) or (not std::isfinite(size))) return ERR::InvalidValue;
 
@@ -675,9 +657,7 @@ static ERR SCATTERFX_Draw(extScatterFX *Self, struct acDraw *Args)
       param_range_bounds(Self, SCATTER_PARAM_OPACITY, Self->Opacity, lowest, max_opacity);
       if ((not std::isfinite(max_density)) or (not std::isfinite(max_size))) return ERR::InvalidValue;
 
-      to_scene.scale(unit_width, unit_height);
-      to_scene.translate(unit_ox, unit_oy);
-      to_scene *= render.ToScene;
+      to_scene = frame.transform(render.ToScene);
       if (not finite_transform(to_scene)) return ERR::InvalidValue;
    }
 
@@ -712,15 +692,15 @@ static ERR SCATTERFX_Draw(extScatterFX *Self, struct acDraw *Args)
 
       TClipRectangle<double> source;
       if ((particle.Width > 0) and (particle.Height > 0)) {
-         source = { unit_ox + particle.X * unit_width, unit_oy + particle.Y * unit_height,
-            unit_ox + (particle.X + particle.Width) * unit_width,
-            unit_oy + (particle.Y + particle.Height) * unit_height };
+         source = { frame.X + particle.X * frame.Width, frame.Y + particle.Y * frame.Height,
+            frame.X + (particle.X + particle.Width) * frame.Width,
+            frame.Y + (particle.Y + particle.Height) * frame.Height };
       }
       else if (input.Producer) source = input.Producer->Subregion;
       else source = render.FilterRegion;
 
       if ((not source.valid()) or (not finite_region(source))) continue;
-      motif.Extent = { source.width() / unit_width, source.height() / unit_height };
+      motif.Extent = { source.width() / frame.Width, source.height() / frame.Height };
       extents[m] = motif.Extent;
 
       const auto &view = motif.Image.View;
@@ -1165,54 +1145,25 @@ static ERR SCATTERFX_Draw(extScatterFX *Self, struct acDraw *Args)
 //********************************************************************************************************************
 // Field updates notify the scene only when the value changes.
 
-template <class T> static ERR update_scatter(extScatterFX *Self, T &Field, T Value)
-{
-   if (Field != Value) {
-      Field = Value;
-      effect_modified(Self);
-   }
-   return ERR::Okay;
-}
-
 static ERR update_scatter_range(extScatterFX *Self, double &Field, double Value, double Min, double Max)
 {
-   if (not std::isfinite(Value)) return ERR::InvalidValue;
-   if ((Value < Min) or (Value > Max)) return ERR::OutOfRange;
-   return update_scatter(Self, Field, Value);
+   if (auto error = filter_check_range(Value, Min, Max); error != ERR::Okay) return error;
+   return update_effect(Self, Field, Value);
 }
 
 static ERR update_scatter_unit(extScatterFX *Self, Unit &Field, const Unit &Value, bool Positive, bool NonNegative)
 {
-   if (not std::isfinite(Value.Value)) return ERR::InvalidValue;
-   if (Positive and (Value.Value <= 0)) return ERR::OutOfRange;
-   if (NonNegative and (Value.Value < 0)) return ERR::OutOfRange;
-   if ((Field.Value != Value.Value) or (Field.scaled() != Value.scaled())) {
-      Field = Unit(Value.Value, Value.scaled() ? FD_SCALED : 0);
-      effect_modified(Self);
-   }
-   return ERR::Okay;
+   const double minimum = (Positive or NonNegative) ? 0.0 : -std::numeric_limits<double>::infinity();
+   if (auto error = filter_check_unit(Value, minimum, Positive); error != ERR::Okay) return error;
+   return update_effect(Self, Field, Value);
 }
 
 static ERR update_scatter_colour(extScatterFX *Self, FRGB &Field, const FRGB *Value)
 {
    if (not Value) return ERR::NullArgs;
-   if ((not std::isfinite(Value->Red)) or (not std::isfinite(Value->Green)) or
-       (not std::isfinite(Value->Blue)) or (not std::isfinite(Value->Alpha))) {
-      return ERR::InvalidValue;
-   }
-
-   const FRGB clamped = {
-      std::clamp(Value->Red, 0.0f, 1.0f),
-      std::clamp(Value->Green, 0.0f, 1.0f),
-      std::clamp(Value->Blue, 0.0f, 1.0f),
-      std::clamp(Value->Alpha, 0.0f, 1.0f)
-   };
-
-   if (not same_colour(Field, clamped)) {
-      Field = clamped;
-      effect_modified(Self);
-   }
-   return ERR::Okay;
+   FRGB colour;
+   if (auto error = filter_clamp_colour(*Value, colour); error != ERR::Okay) return error;
+   return update_effect(Self, Field, colour);
 }
 
 /*********************************************************************************************************************
@@ -1362,7 +1313,7 @@ static ERR SCATTERFX_SET_BlendMode(extScatterFX *Self, OP Value)
       if ((int(Value) < int(OP::OVER)) or (int(Value) > int(OP::OVERLAY))) return ERR::OutOfRange;
       return ERR::NoSupport;
    }
-   return update_scatter(Self, Self->BlendMode, Value);
+   return update_effect(Self, Self->BlendMode, Value);
 }
 
 /*********************************************************************************************************************
@@ -1540,7 +1491,7 @@ half the cell size has four times as many cells.
 static ERR SCATTERFX_SET_Layers(extScatterFX *Self, int Value)
 {
    if ((Value < 1) or (Value > SCATTER_MAX_LAYERS)) return ERR::OutOfRange;
-   return update_scatter(Self, Self->Layers, Value);
+   return update_effect(Self, Self->Layers, Value);
 }
 
 /*********************************************************************************************************************
@@ -1638,7 +1589,7 @@ always true for the default #LayerScale of 0.5.  Otherwise drawing fails with `E
 static ERR SCATTERFX_SET_PeriodX(extScatterFX *Self, int Value)
 {
    if ((Value < 0) or (Value > SCATTER_MAX_PERIOD)) return ERR::OutOfRange;
-   return update_scatter(Self, Self->PeriodX, Value);
+   return update_effect(Self, Self->PeriodX, Value);
 }
 
 /*********************************************************************************************************************
@@ -1654,7 +1605,7 @@ repetition.  The vertical period is `PeriodY * CellHeight` primitive units, meas
 static ERR SCATTERFX_SET_PeriodY(extScatterFX *Self, int Value)
 {
    if ((Value < 0) or (Value > SCATTER_MAX_PERIOD)) return ERR::OutOfRange;
-   return update_scatter(Self, Self->PeriodY, Value);
+   return update_effect(Self, Self->PeriodY, Value);
 }
 
 /*********************************************************************************************************************
@@ -1824,7 +1775,7 @@ fail with `ERR::NoSupport`.
 static ERR SCATTERFX_SET_ResampleMethod(extScatterFX *Self, VSM Value)
 {
    if ((Value != VSM::AUTO) and (Value != VSM::NEIGHBOUR) and (Value != VSM::BILINEAR)) return ERR::NoSupport;
-   return update_scatter(Self, Self->ResampleMethod, Value);
+   return update_effect(Self, Self->ResampleMethod, Value);
 }
 
 /*********************************************************************************************************************
@@ -1839,7 +1790,7 @@ The value must be finite and defaults to 0.  Particles rotate about their centre
 static ERR SCATTERFX_SET_Rotation(extScatterFX *Self, double Value)
 {
    if (not std::isfinite(Value)) return ERR::InvalidValue;
-   return update_scatter(Self, Self->Rotation, Value);
+   return update_effect(Self, Self->Rotation, Value);
 }
 
 /*********************************************************************************************************************
@@ -1856,7 +1807,7 @@ static ERR SCATTERFX_SET_RotationJitter(extScatterFX *Self, double Value)
 {
    if (not std::isfinite(Value)) return ERR::InvalidValue;
    if (Value < 0) return ERR::OutOfRange;
-   return update_scatter(Self, Self->RotationJitter, Value);
+   return update_effect(Self, Self->RotationJitter, Value);
 }
 
 /*********************************************************************************************************************
@@ -1870,7 +1821,7 @@ Any 64-bit integer is accepted, including 0, which is the default.  The same see
 
 static ERR SCATTERFX_SET_Seed(extScatterFX *Self, int64_t Value)
 {
-   return update_scatter(Self, Self->Seed, Value);
+   return update_effect(Self, Self->Seed, Value);
 }
 
 /*********************************************************************************************************************

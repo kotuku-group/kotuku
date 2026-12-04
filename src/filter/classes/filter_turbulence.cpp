@@ -468,26 +468,16 @@ static ERR TURBULENCEFX_Draw(extTurbulenceFX *Self, struct acDraw *Args)
    // Express the primitive subregion and the inverse sampling transform in primitiveUnits.  Each output pixel
    // samples the noise at its centre in that coordinate system, independently of the filter bitmap's origin.
 
-   double origin_x = 0, origin_y = 0, unit_width = 1, unit_height = 1;
-   if (render.PrimitiveUnits IS VUNIT::BOUNDING_BOX) {
-      const auto &bounds = render.ClientBounds;
-      origin_x = bounds.left;
-      origin_y = bounds.top;
-      unit_width = bounds.width();
-      unit_height = bounds.height();
-      if ((unit_width <= 0) or (unit_height <= 0)) return ERR::Okay;
-   }
+   primitive_frame frame;
+   if (not frame.init(render)) return ERR::Okay;
 
-   const double region_x = (step->Subregion.left - origin_x) / unit_width;
-   const double region_y = (step->Subregion.top - origin_y) / unit_height;
-   const double region_width = step->Subregion.width() / unit_width;
-   const double region_height = step->Subregion.height() / unit_height;
+   const double region_x = (step->Subregion.left - frame.X) / frame.Width;
+   const double region_y = (step->Subregion.top - frame.Y) / frame.Height;
+   const double region_width = step->Subregion.width() / frame.Width;
+   const double region_height = step->Subregion.height() / frame.Height;
    const TClipRectangle<double> region = { region_x, region_y, region_x + region_width, region_y + region_height };
 
-   agg::trans_affine sampling;
-   sampling.scale(unit_width, unit_height);
-   sampling.translate(origin_x, origin_y);
-   sampling *= render.Transform;
+   auto sampling = frame.transform(render.Transform);
    TClipRectangle<double> samples = { filter_pixel_centre(0), filter_pixel_centre(0),
       filter_pixel_centre(width - 1), filter_pixel_centre(height - 1) };
    if ((not finite_region(region)) or (not invert_filter_transform(sampling)) or
@@ -503,11 +493,8 @@ static ERR TURBULENCEFX_Draw(extTurbulenceFX *Self, struct acDraw *Args)
    // filter region.  The transform is applied after the coverage test and is skipped when it is the identity, so
    // that the SVG path samples exactly as before.
 
-   auto resolve = [](const Unit &Length, double Reference) {
-      return Length.scaled() ? Length.Value * Reference : Length.Value;
-   };
-   const double domain_x = resolve(Self->OriginX, render.FilterRegion.width() / unit_width);
-   const double domain_y = resolve(Self->OriginY, render.FilterRegion.height() / unit_height);
+   const double domain_x = resolve_unit(Self->OriginX, render.FilterRegion.width() / frame.Width);
+   const double domain_y = resolve_unit(Self->OriginY, render.FilterRegion.height() / frame.Height);
    const double angle = std::fmod(Self->Angle, 360.0);
    if ((not std::isfinite(domain_x)) or (not std::isfinite(domain_y))) return ERR::InvalidValue;
 
@@ -532,20 +519,8 @@ static ERR TURBULENCEFX_Draw(extTurbulenceFX *Self, struct acDraw *Args)
    const bool use_cache = (not scalar) and (not mapped);
 
    if (use_cache) {
-      if (not Self->Bitmap) {
-         Self->Dirty = true;
-         if (not (Self->Bitmap = objBitmap::create::local(fl::Name("turbulence_bmp"),
-            fl::Width(width),
-            fl::Height(height),
-            fl::BitsPerPixel(32),
-            fl::Flags(BMF::ALPHA_CHANNEL),
-            fl::BlendMode(BLM::NONE),
-            fl::ColourSpace(CS::SRGB)))) return ERR::CreateObject;
-      }
-      else if ((Self->Bitmap->Width != width) or (Self->Bitmap->Height != height)) {
-         Self->Dirty = true;
-         if (auto error = Self->Bitmap->resize(width, height); error != ERR::Okay) return error;
-      }
+      if (auto error = prepare_cache_bitmap(Self->Bitmap, "turbulence_bmp", width, height, Self->Dirty);
+          error != ERR::Okay) return error;
 
       if ((not Self->CacheTransform.is_equal(sampling, 0.0)) or (not Self->CacheDomain.is_equal(domain, 0.0)) or
           (Self->CacheColourSpace != effect_colour_space(Self)) or

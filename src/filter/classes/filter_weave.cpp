@@ -495,29 +495,14 @@ static ERR WEAVEFX_Draw(extWeaveFX *Self, struct acDraw *Args)
 
    // Express the primitive subregion and effect domain in primitiveUnits.
 
-   double unit_x = 0.0, unit_y = 0.0, unit_width = 1.0, unit_height = 1.0;
-   if (render.PrimitiveUnits IS VUNIT::BOUNDING_BOX) {
-      const auto &bounds = render.ClientBounds;
-      unit_x = bounds.left;
-      unit_y = bounds.top;
-      unit_width = bounds.width();
-      unit_height = bounds.height();
-      if ((unit_width <= 0.0) or (unit_height <= 0.0)) return ERR::Okay;
-   }
-
-   auto to_primitive = [&](const TClipRectangle<double> &Area) -> TClipRectangle<double> {
-      return { (Area.left - unit_x) / unit_width, (Area.top - unit_y) / unit_height,
-         (Area.right - unit_x) / unit_width, (Area.bottom - unit_y) / unit_height };
-   };
-   const auto region = to_primitive(step->Subregion);
-   const auto domain = to_primitive(render.FilterRegion);
+   primitive_frame frame;
+   if (not frame.init(render)) return ERR::Okay;
+   const auto region = frame.map(step->Subregion);
+   const auto domain = frame.map(render.FilterRegion);
    if ((not finite_region(region)) or (not finite_region(domain))) return log.warning(ERR::InvalidValue);
 
-   auto resolve = [](const Unit &Length, double Reference) {
-      return Length.scaled() ? Length.Value * Reference : Length.Value;
-   };
-   const double warp_spacing = resolve(Self->WarpSpacing, domain.width());
-   const double weft_spacing = resolve(Self->WeftSpacing, domain.height());
+   const double warp_spacing = resolve_unit(Self->WarpSpacing, domain.width());
+   const double weft_spacing = resolve_unit(Self->WeftSpacing, domain.height());
    if ((not std::isfinite(warp_spacing)) or (not std::isfinite(weft_spacing)) or
        (warp_spacing <= 0.0) or (weft_spacing <= 0.0)) return log.warning(ERR::InvalidValue);
 
@@ -525,15 +510,12 @@ static ERR WEAVEFX_Draw(extWeaveFX *Self, struct acDraw *Args)
 
    const double angle = std::fmod(Self->Angle, 360.0);
    const double radians = angle * agg::pi / 180.0;
-   agg::trans_affine primitive_to_scene;
-   primitive_to_scene.scale(unit_width, unit_height);
-   primitive_to_scene.translate(unit_x, unit_y);
-   primitive_to_scene *= render.ToScene;
+   const auto primitive_to_scene = frame.transform(render.ToScene);
 
    agg::trans_affine to_pattern;
    if (angle != 0.0) to_pattern.rotate(radians);
-   to_pattern.translate(domain.left + resolve(Self->OriginX, domain.width()),
-      domain.top + resolve(Self->OriginY, domain.height()));
+   to_pattern.translate(domain.left + resolve_unit(Self->OriginX, domain.width()),
+      domain.top + resolve_unit(Self->OriginY, domain.height()));
    to_pattern *= primitive_to_scene;
    if (not invert_filter_transform(to_pattern)) return log.warning(ERR::InvalidValue);
 
@@ -593,16 +575,8 @@ static ERR WEAVEFX_Draw(extWeaveFX *Self, struct acDraw *Args)
    };
 
    if (use_cache) {
-      if (not Self->Bitmap) {
-         Self->Dirty = true;
-         Self->Bitmap = objBitmap::create::local(fl::Name("weave_bmp"), fl::Width(width), fl::Height(height),
-            fl::BitsPerPixel(32), fl::Flags(BMF::ALPHA_CHANNEL), fl::BlendMode(BLM::NONE), fl::ColourSpace(CS::SRGB));
-         if (not Self->Bitmap) return ERR::CreateObject;
-      }
-      else if ((Self->Bitmap->Width != width) or (Self->Bitmap->Height != height)) {
-         Self->Dirty = true;
-         if (auto error = Self->Bitmap->resize(width, height); error != ERR::Okay) return error;
-      }
+      if (auto error = prepare_cache_bitmap(Self->Bitmap, "weave_bmp", width, height, Self->Dirty);
+          error != ERR::Okay) return error;
 
       if ((not Self->CacheTransform.is_equal(to_pattern, 0.0)) or (Self->CacheColourSpace != colour_space) or
           (Self->CacheClip.as_array() != clip.as_array()) or (Self->CacheRegion.as_array() != region.as_array()) or
@@ -639,7 +613,7 @@ static ERR WEAVEFX_Draw(extWeaveFX *Self, struct acDraw *Args)
    std::optional<weave_wobble> wobble;
    if (bounds(WEAVE_PARAM_WOBBLE, Self->Wobble).second > 0.0) {
       const double diagonal = std::hypot(domain.width() * INV_SQRT2, domain.height() * INV_SQRT2);
-      const double scale = resolve(Self->WobbleScale, diagonal);
+      const double scale = resolve_unit(Self->WobbleScale, diagonal);
       if ((not std::isfinite(scale)) or (scale <= 0.0)) return log.warning(ERR::OutOfRange);
       wobble.emplace(Self->Wobble, warp_spacing / scale, weft_spacing / scale, Self->PeriodX, Self->PeriodY, seed);
    }
@@ -774,10 +748,7 @@ static void weave_modified(extWeaveFX *Self)
 
 template <class T> static ERR update_weave(extWeaveFX *Self, T &Field, T Value)
 {
-   if (Field != Value) {
-      Field = Value;
-      weave_modified(Self);
-   }
+   if (filter_assign(Field, Value)) weave_modified(Self);
    return ERR::Okay;
 }
 
@@ -792,32 +763,19 @@ template <class T> static ERR update_weave_range(extWeaveFX *Self, T &Field, T V
 
 static ERR update_weave_unit(extWeaveFX *Self, Unit &Field, const Unit &Value, double Minimum)
 {
-   if (not std::isfinite(Value.Value)) return ERR::InvalidValue;
-   if (Value.Value < Minimum) return ERR::OutOfRange;
-   if ((Field.Value != Value.Value) or (Field.scaled() != Value.scaled())) {
-      Field = Unit(Value.Value, Value.scaled() ? FD_SCALED : 0);
-      weave_modified(Self);
-   }
-   return ERR::Okay;
+   if (auto error = filter_check_unit(Value, Minimum); error != ERR::Okay) return error;
+   return update_weave(Self, Field, Value);
 }
+
+// A null colour makes the field transparent.
 
 static ERR update_weave_colour(extWeaveFX *Self, FRGB &Field, const FRGB *Value)
 {
    FRGB colour = { Field.Red, Field.Green, Field.Blue, 0.0f };
    if (Value) {
-      if ((not std::isfinite(Value->Red)) or (not std::isfinite(Value->Green)) or
-          (not std::isfinite(Value->Blue)) or (not std::isfinite(Value->Alpha))) return ERR::InvalidValue;
-      colour = {
-         std::clamp(Value->Red, 0.0f, 1.0f), std::clamp(Value->Green, 0.0f, 1.0f),
-         std::clamp(Value->Blue, 0.0f, 1.0f), std::clamp(Value->Alpha, 0.0f, 1.0f)
-      };
+      if (auto error = filter_clamp_colour(*Value, colour); error != ERR::Okay) return error;
    }
-
-   if (not same_colour(Field, colour)) {
-      Field = colour;
-      weave_modified(Self);
-   }
-   return ERR::Okay;
+   return update_weave(Self, Field, colour);
 }
 
 /*********************************************************************************************************************

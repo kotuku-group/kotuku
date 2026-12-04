@@ -8,10 +8,9 @@ folding algorithms.
 
 #include "../symmetry_fold.h"
 
-namespace symmetry_tests {
+#include "unit_filter_check.h"
 
-#define CHECK(Condition, Format, ...) \
-   if (not (Condition)) { Log.error("Line %d: " Format, __LINE__ __VA_OPT__(,) __VA_ARGS__); return false; }
+namespace symmetry_tests {
 
 constexpr SYM glShapes[] = { SYM::TRIANGLE, SYM::SQUARE, SYM::RHOMBUS, SYM::HEXAGON };
 

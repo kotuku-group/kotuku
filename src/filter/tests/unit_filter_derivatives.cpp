@@ -8,13 +8,12 @@ with the option "filter:derivatives".
 
 #include "../filter_derivatives.h"
 
+#include "unit_filter_check.h"
+
 namespace derivative_tests {
 
 constexpr double DEFAULT_SPACING = std::numeric_limits<double>::quiet_NaN();
 constexpr auto KERNELS = std::array { FDM::SOBEL, FDM::SCHARR, FDM::CENTRAL };
-
-#define CHECK(Condition, Format, ...) \
-   if (not (Condition)) { Log.error("Line %d: " Format, __LINE__ __VA_OPT__(,) __VA_ARGS__); return false; }
 
 //********************************************************************************************************************
 // Supplies an active filter step so preparing a source uses the same scratch pool as a real draw.

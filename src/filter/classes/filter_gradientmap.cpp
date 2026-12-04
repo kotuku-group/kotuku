@@ -771,11 +771,7 @@ pixels evaluate the ramp at scalar value 0.
 static ERR GRADIENTMAPFX_SET_AlphaMode(extGradientMapFX *Self, GMA Value)
 {
    if ((int(Value) < int(GMA::MULTIPLY)) or (int(Value) > int(GMA::RAMP))) return ERR::OutOfRange;
-   if (Self->AlphaMode != Value) {
-      Self->AlphaMode = Value;
-      effect_modified(Self);
-   }
-   return ERR::Okay;
+   return update_effect(Self, Self->AlphaMode, Value);
 }
 
 /*********************************************************************************************************************
@@ -792,11 +788,7 @@ space, and `ALPHA` reads the stored alpha byte.  Ignored when the primary input 
 static ERR GRADIENTMAPFX_SET_Channel(extGradientMapFX *Self, MCH Value)
 {
    if ((int(Value) < int(MCH::RED)) or (int(Value) > int(MCH::LUMINANCE))) return ERR::OutOfRange;
-   if (Self->Channel != Value) {
-      Self->Channel = Value;
-      effect_modified(Self);
-   }
-   return ERR::Okay;
+   return update_effect(Self, Self->Channel, Value);
 }
 
 /*********************************************************************************************************************
@@ -824,13 +816,13 @@ static ERR GRADIENTMAPFX_SET_ColourMap(extGradientMapFX *Self, const std::string
 
    const bool had_gradient = (Self->GradientInput.Source != VSF::NONE) or (Self->GradientInput.Reference != nullptr);
    if ((Self->ColourMap != Value) or (not Self->Stops.empty()) or had_gradient) {
+      if (had_gradient) {
+         if (auto error = set_named_filter_input(Self, Self->GradientInput.Name, VSF::NONE); error != ERR::Okay) {
+            return error;
+         }
+      }
       Self->ColourMap = Value;
       Self->Stops.clear();
-      if (had_gradient) {
-         Self->GradientInput.Source = VSF::NONE;
-         Self->GradientInput.Reference = nullptr;
-         if (Self->Filter) Self->Filter->GraphRevision++;
-      }
       effect_modified(Self);
    }
    return ERR::Okay;
@@ -852,11 +844,7 @@ unchanged.
 static ERR GRADIENTMAPFX_SET_Easing(extGradientMapFX *Self, GEZ Value)
 {
    if ((int(Value) < int(GEZ::LINEAR)) or (int(Value) > int(GEZ::CIRCLE_IN_OUT))) return ERR::OutOfRange;
-   if (Self->Easing != Value) {
-      Self->Easing = Value;
-      effect_modified(Self);
-   }
-   return ERR::Okay;
+   return update_effect(Self, Self->Easing, Value);
 }
 
 /*********************************************************************************************************************
@@ -874,11 +862,7 @@ between `0.0` and `1.0` bias it toward the last colour.  The value must be finit
 static ERR GRADIENTMAPFX_SET_Gamma(extGradientMapFX *Self, double Value)
 {
    if ((not std::isfinite(Value)) or (Value <= 0.0)) return ERR::OutOfRange;
-   if (Self->Gamma != Value) {
-      Self->Gamma = Value;
-      effect_modified(Self);
-   }
-   return ERR::Okay;
+   return update_effect(Self, Self->Gamma, Value);
 }
 
 /*********************************************************************************************************************
@@ -931,11 +915,7 @@ Defaults to `SHORTER`.  Only applies when #Stops is active and #Interpolation is
 static ERR GRADIENTMAPFX_SET_HueMethod(extGradientMapFX *Self, GHM Value)
 {
    if ((int(Value) < int(GHM::SHORTER)) or (int(Value) > int(GHM::DECREASING))) return ERR::OutOfRange;
-   if (Self->HueMethod != Value) {
-      Self->HueMethod = Value;
-      effect_modified(Self);
-   }
-   return ERR::Okay;
+   return update_effect(Self, Self->HueMethod, Value);
 }
 
 /*********************************************************************************************************************
@@ -951,11 +931,7 @@ rejected at draw time with `ERR::InvalidValue`.
 static ERR GRADIENTMAPFX_SET_InputMax(extGradientMapFX *Self, double Value)
 {
    if (not std::isfinite(Value)) return ERR::InvalidValue;
-   if (Self->InputMax != Value) {
-      Self->InputMax = Value;
-      effect_modified(Self);
-   }
-   return ERR::Okay;
+   return update_effect(Self, Self->InputMax, Value);
 }
 
 /*********************************************************************************************************************
@@ -971,11 +947,7 @@ rejected at draw time with `ERR::InvalidValue`.
 static ERR GRADIENTMAPFX_SET_InputMin(extGradientMapFX *Self, double Value)
 {
    if (not std::isfinite(Value)) return ERR::InvalidValue;
-   if (Self->InputMin != Value) {
-      Self->InputMin = Value;
-      effect_modified(Self);
-   }
-   return ERR::Okay;
+   return update_effect(Self, Self->InputMin, Value);
 }
 
 /*********************************************************************************************************************
@@ -996,11 +968,7 @@ opacity weights each pigment's contribution.  Like `OKLAB` and `OKLCH`, it appli
 static ERR GRADIENTMAPFX_SET_Interpolation(extGradientMapFX *Self, GCI Value)
 {
    if ((int(Value) < int(GCI::DEFAULT)) or (int(Value) > int(GCI::PIGMENT))) return ERR::OutOfRange;
-   if (Self->Interpolation != Value) {
-      Self->Interpolation = Value;
-      effect_modified(Self);
-   }
-   return ERR::Okay;
+   return update_effect(Self, Self->Interpolation, Value);
 }
 
 /*********************************************************************************************************************
@@ -1015,11 +983,7 @@ Must be finite; defaults to 0.0.
 static ERR GRADIENTMAPFX_SET_Offset(extGradientMapFX *Self, double Value)
 {
    if (not std::isfinite(Value)) return ERR::InvalidValue;
-   if (Self->Offset != Value) {
-      Self->Offset = Value;
-      effect_modified(Self);
-   }
-   return ERR::Okay;
+   return update_effect(Self, Self->Offset, Value);
 }
 
 /*********************************************************************************************************************
@@ -1035,11 +999,7 @@ static ERR GRADIENTMAPFX_SET_Repeat(extGradientMapFX *Self, double Value)
 {
    if (not std::isfinite(Value)) return ERR::InvalidValue;
    if (Value <= 0.0) return ERR::OutOfRange;
-   if (Self->Repeat != Value) {
-      Self->Repeat = Value;
-      effect_modified(Self);
-   }
-   return ERR::Okay;
+   return update_effect(Self, Self->Repeat, Value);
 }
 
 /*********************************************************************************************************************
@@ -1059,11 +1019,7 @@ giving visible bands.  A value of 0 reduces the ramp to a single colour.  Values
 static ERR GRADIENTMAPFX_SET_Resolution(extGradientMapFX *Self, double Value)
 {
    if ((not std::isfinite(Value)) or (Value < 0.0) or (Value > 1.0)) return ERR::OutOfRange;
-   if (Self->Resolution != Value) {
-      Self->Resolution = Value;
-      effect_modified(Self);
-   }
-   return ERR::Okay;
+   return update_effect(Self, Self->Resolution, Value);
 }
 
 /*********************************************************************************************************************
@@ -1103,11 +1059,7 @@ static ERR GRADIENTMAPFX_SET_SpreadMethod(extGradientMapFX *Self, VSPREAD Value)
        (Value != VSPREAD::CLIP)) {
       return ERR::OutOfRange;
    }
-   if (Self->SpreadMethod != Value) {
-      Self->SpreadMethod = Value;
-      effect_modified(Self);
-   }
-   return ERR::Okay;
+   return update_effect(Self, Self->SpreadMethod, Value);
 }
 
 /*********************************************************************************************************************
@@ -1147,15 +1099,16 @@ static ERR GRADIENTMAPFX_SET_Stops(extGradientMapFX *Self, std::span<const Gradi
       last_offset = stop.Offset;
    }
 
+   if ((Self->GradientInput.Source != VSF::NONE) or (Self->GradientInput.Reference != nullptr)) {
+      if (auto error = set_named_filter_input(Self, Self->GradientInput.Name, VSF::NONE); error != ERR::Okay) {
+         return error;
+      }
+   }
+
    kt::vector<GradientStop> stops;
    stops.assign(Value.begin(), Value.end());
    Self->Stops = std::move(stops);
    Self->ColourMap.clear();
-   if ((Self->GradientInput.Source != VSF::NONE) or (Self->GradientInput.Reference != nullptr)) {
-      Self->GradientInput.Source = VSF::NONE;
-      Self->GradientInput.Reference = nullptr;
-      if (Self->Filter) Self->Filter->GraphRevision++;
-   }
    effect_modified(Self);
    return ERR::Okay;
 }

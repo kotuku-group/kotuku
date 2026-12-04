@@ -182,11 +182,16 @@ static ERR REMAPFX_Draw(extRemapFX *Self, struct acDraw *Args)
    // alpha can raise empty areas to full opacity.  The colour of a transparent pixel is undefined, so it is treated
    // as black (consistent with ColourMatrixFX and premultiplied pipelines) and its output can be computed once.
 
+   const uint8_t *r_lut = linear_rgb ? Self->Red.ILookup : Self->Red.Lookup;
+   const uint8_t *g_lut = linear_rgb ? Self->Green.ILookup : Self->Green.Lookup;
+   const uint8_t *b_lut = linear_rgb ? Self->Blue.ILookup : Self->Blue.Lookup;
+   const uint8_t *a_lut = Self->Alpha.Lookup;
+
    uint8_t empty[4];
-   empty[R] = linear_rgb ? Self->Red.ILookup[0] : Self->Red.Lookup[0];
-   empty[G] = linear_rgb ? Self->Green.ILookup[0] : Self->Green.Lookup[0];
-   empty[B] = linear_rgb ? Self->Blue.ILookup[0] : Self->Blue.Lookup[0];
-   empty[A] = Self->Alpha.Lookup[0];
+   empty[R] = r_lut[0];
+   empty[G] = g_lut[0];
+   empty[B] = b_lut[0];
+   empty[A] = a_lut[0];
    const uint32_t empty_pixel = std::bit_cast<uint32_t>(empty);
 
    const uint8_t *in = bmp->Data + (bmp->Clip.Left * 4) + (bmp->Clip.Top * bmp->LineWidth);
@@ -195,35 +200,18 @@ static ERR REMAPFX_Draw(extRemapFX *Self, struct acDraw *Args)
       auto dp = (uint32_t *)dest;
       auto sp = in;
 
-      if (linear_rgb) {
-         for (int x=0; x < width; x++) {
-            if (auto a = sp[A]) {
-               uint8_t out[4];
-               out[R] = Self->Red.ILookup[sp[R]];
-               out[G] = Self->Green.ILookup[sp[G]];
-               out[B] = Self->Blue.ILookup[sp[B]];
-               out[A] = Self->Alpha.Lookup[a];
-               dp[0] = std::bit_cast<uint32_t>(out);
-            }
-            else dp[0] = empty_pixel;
-            dp++;
-            sp += 4;
+      for (int x=0; x < width; x++) {
+         if (auto a = sp[A]) {
+            uint8_t out[4];
+            out[R] = r_lut[sp[R]];
+            out[G] = g_lut[sp[G]];
+            out[B] = b_lut[sp[B]];
+            out[A] = a_lut[a];
+            dp[0] = std::bit_cast<uint32_t>(out);
          }
-      }
-      else {
-         for (int x=0; x < width; x++) {
-            if (auto a = sp[A]) {
-               uint8_t out[4];
-               out[R] = Self->Red.Lookup[sp[R]];
-               out[G] = Self->Green.Lookup[sp[G]];
-               out[B] = Self->Blue.Lookup[sp[B]];
-               out[A] = Self->Alpha.Lookup[a];
-               dp[0] = std::bit_cast<uint32_t>(out);
-            }
-            else dp[0] = empty_pixel;
-            dp++;
-            sp += 4;
-         }
+         else dp[0] = empty_pixel;
+         dp++;
+         sp += 4;
       }
 
       dest += Self->Target->LineWidth;

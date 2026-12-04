@@ -2,12 +2,11 @@
 
 #include <random>
 
+#include "unit_filter_check.h"
+
 namespace percentile_tests {
 
 using namespace percentile_rank;
-
-#define PERCENTILE_CHECK(Condition, Format, ...) \
-   if (not (Condition)) { Log.error("Line %d: " Format, __LINE__ __VA_OPT__(,) __VA_ARGS__); return false; }
 
 static footprint make_footprint(MKS Shape, int RX, int RY)
 {
@@ -37,12 +36,12 @@ static bool test_rank_index(kt::Log &Log)
    };
    for (size_t n=0; n < std::size(counts); ++n) {
       for (size_t i=0; i < std::size(percentiles); ++i) {
-         PERCENTILE_CHECK(percentile_rank_index(percentiles[i], counts[n]) IS expected[n][i],
+         CHECK(percentile_rank_index(percentiles[i], counts[n]) IS expected[n][i],
             "Wrong rank for percentile %g of %zu samples", percentiles[i], counts[n]);
       }
    }
-   PERCENTILE_CHECK(percentile_rank_index(-1, 5) IS 0, "Expected clamping to the minimum");
-   PERCENTILE_CHECK(percentile_rank_index(101, 5) IS 4, "Expected clamping to the maximum");
+   CHECK(percentile_rank_index(-1, 5) IS 0, "Expected clamping to the minimum");
+   CHECK(percentile_rank_index(101, 5) IS 4, "Expected clamping to the maximum");
    return true;
 }
 
@@ -57,7 +56,7 @@ static bool test_nine_selection(kt::Log &Log)
       std::sort(expected.begin(), expected.end());
       for (size_t rank=0; rank < original.size(); ++rank) {
          auto samples = original;
-         PERCENTILE_CHECK(select_nine(std::span<uint8_t>(samples), rank, std::less<> {}) IS expected[rank],
+         CHECK(select_nine(std::span<uint8_t>(samples), rank, std::less<> {}) IS expected[rank],
             "Wrong network result for mask %u at rank %zu", mask, rank);
       }
    }
@@ -111,25 +110,25 @@ static bool test_byte_kernels(kt::Log &Log)
                            if (in_footprint(shape, rx, ry, dx, dy)) sorted.push_back(read(x + dx, y + dy));
                         }
                      }
-                     PERCENTILE_CHECK(sorted.size() IS kernel.samples(), "Wrong footprint size for %d at (%d, %d)",
+                     CHECK(sorted.size() IS kernel.samples(), "Wrong footprint size for %d at (%d, %d)",
                         int(shape), rx, ry);
                      std::sort(sorted.begin(), sorted.end());
                      const auto i = index(x, y);
                      expected[i] = sorted[rank_at(x, y)];
-                     PERCENTILE_CHECK(select_byte(kernel, x, y, percentiles[i], scratch, read) IS expected[i],
+                     CHECK(select_byte(kernel, x, y, percentiles[i], scratch, read) IS expected[i],
                         "Direct result differs at (%d, %d) for radii (%d, %d), shape %d, edge %d",
                         x, y, rx, ry, int(shape), int(edge));
                   }
                }
 
                huang(output, kernel, read, rank_at, write);
-               PERCENTILE_CHECK(actual IS expected, "Huang differs for radii (%d, %d), shape %d, edge %d",
+               CHECK(actual IS expected, "Huang differs for radii (%d, %d), shape %d, edge %d",
                   rx, ry, int(shape), int(edge));
 
                if (shape IS MKS::RECTANGLE) {
                   columns.resize(rectangle_columns(output.Width, rx));
                   perreault(output, rx, ry, columns, read, rank_at, write);
-                  PERCENTILE_CHECK(actual IS expected, "Perreault differs for radii (%d, %d), edge %d",
+                  CHECK(actual IS expected, "Perreault differs for radii (%d, %d), edge %d",
                      rx, ry, int(edge));
 
                   const auto check_crop = [&](int X, int Y, uint8_t Value) {
@@ -137,7 +136,7 @@ static bool test_byte_kernels(kt::Log &Log)
                   };
                   actual.fill(0);
                   perreault(crop, rx, ry, columns, read, rank_at, check_crop);
-                  PERCENTILE_CHECK(std::ranges::count(actual, uint8_t(1)) IS crop.Width * crop.Height,
+                  CHECK(std::ranges::count(actual, uint8_t(1)) IS crop.Width * crop.Height,
                      "Perreault crop differs for radii (%d, %d), edge %d", rx, ry, int(edge));
                }
             }
@@ -159,7 +158,7 @@ static bool test_maximum_histogram(kt::Log &Log)
 
    perreault(output, MAX_RADIUS, MAX_RADIUS, columns, read, rank_at, write);
    huang(output, kernel, read, rank_at, write);
-   PERCENTILE_CHECK(correct IS 2 * output.Width * output.Height, "Maximum footprint overflowed a histogram bin");
+   CHECK(correct IS 2 * output.Width * output.Height, "Maximum footprint overflowed a histogram bin");
    return true;
 }
 
@@ -179,18 +178,18 @@ static bool check_pixel_ties(kt::Log &Log, const footprint &Kernel, Key EqualKey
          mixed.push_back(read_mixed(x, y));
       }
    }
-   PERCENTILE_CHECK(ordered[ordered.size() / 2] IS pixel(0, 0), "Expected the centre to be the middle tap");
+   CHECK(ordered[ordered.size() / 2] IS pixel(0, 0), "Expected the centre to be the middle tap");
 
    for (size_t rank=0; rank < ordered.size(); ++rank) {
       const auto p = ordered.size() > 1 ? 100.0 * double(rank) / double(ordered.size() - 1) : 50.0;
-      PERCENTILE_CHECK(select_pixel<Key>(Kernel, 0, 0, p, scratch, read) IS ordered[rank],
+      CHECK(select_pixel<Key>(Kernel, 0, 0, p, scratch, read) IS ordered[rank],
          "Equal keys did not preserve row-major order at rank %zu of %zu", rank, ordered.size());
    }
 
    // Interleave two keys. A stable sort of the tap sequence must match selection by key and index.
    std::stable_sort(mixed.begin(), mixed.end(), [](const auto &A, const auto &B) { return A.first < B.first; });
    for (double p : { 0.0, 25.0, 50.0, 75.0, 100.0 }) {
-      PERCENTILE_CHECK(select_pixel<Key>(Kernel, 0, 0, p, scratch, read_mixed) IS
+      CHECK(select_pixel<Key>(Kernel, 0, 0, p, scratch, read_mixed) IS
          mixed[percentile_rank_index(p, mixed.size())].second, "Mixed-key result differs at percentile %g", p);
    }
    return true;
@@ -222,15 +221,15 @@ static bool test_scalar_samples(kt::Log &Log)
    constexpr float expected[] = { -2.0f, 0.0f, 0.50000f, 0.50001f, 0.50002f, 3.0f };
    for (size_t rank=0; rank < std::size(expected); ++rank) {
       const float result = select_scalar(kernel, 3, 1, rank * 20.0, scratch, read);
-      PERCENTILE_CHECK((result IS expected[rank]) and ((result != 0) or not std::signbit(result)),
+      CHECK((result IS expected[rank]) and ((result != 0) or not std::signbit(result)),
          "Unexpected finite scalar result at rank %zu: %.8g", rank, result);
    }
 
    data.fill(nan);
-   PERCENTILE_CHECK(std::isnan(select_scalar(kernel, 3, 1, 50, scratch, read)), "An empty rank set must return NaN");
+   CHECK(std::isnan(select_scalar(kernel, 3, 1, 50, scratch, read)), "An empty rank set must return NaN");
 
    for (size_t i=0; i < data.size(); ++i) data[i] = 0.5f + float(data.size() - i) * 1e-5f;
-   PERCENTILE_CHECK(select_scalar(kernel, 3, 1, 50, scratch, read) IS data[10],
+   CHECK(select_scalar(kernel, 3, 1, 50, scratch, read) IS data[10],
       "The large-kernel median lost float precision");
 
    const auto tiny = footprint::rectangle(1, 0);
@@ -240,16 +239,16 @@ static bool test_scalar_samples(kt::Log &Log)
          return (x < 0) ? 0.0f : 3.0f;
       };
       const float median = select_scalar(tiny, 0, 0, 50, scratch, read_edge);
-      PERCENTILE_CHECK(median IS ((edge IS FEM::TRANSPARENT) ? 0.0f : 3.0f),
+      CHECK(median IS ((edge IS FEM::TRANSPARENT) ? 0.0f : 3.0f),
          "Wrong scalar median at the edge in mode %d", int(edge));
    }
    const auto read_edge_nan = [=](int X, int) { return X ? 0.0f : nan; };
-   PERCENTILE_CHECK(select_scalar(tiny, 0, 0, 50, scratch, read_edge_nan) IS 0.0f,
+   CHECK(select_scalar(tiny, 0, 0, 50, scratch, read_edge_nan) IS 0.0f,
       "Transparent padding must count when the only source sample is invalid");
    return true;
 }
 
-#undef PERCENTILE_CHECK
+#undef CHECK
 
 } // namespace percentile_tests
 

@@ -245,6 +245,16 @@ static bool include_whole_inputs(filter_render_context &Render, const TClipRecta
 }
 
 //********************************************************************************************************************
+// True if Clip has integer coordinates and the dimensions of a bitmap.
+
+static bool surface_clip_in_range(const TClipRectangle<double> &Clip)
+{
+   return not ((Clip.left < std::numeric_limits<int>::min()) or (Clip.top < std::numeric_limits<int>::min()) or
+      (Clip.right > std::numeric_limits<int>::max()) or (Clip.bottom > std::numeric_limits<int>::max()) or
+      (Clip.width() > 0xffff) or (Clip.height() > 0xffff));
+}
+
+//********************************************************************************************************************
 // Computes the processing rectangle in scene device pixels.  The filter region is extended by the pipeline's
 // sampling reach.  Effects that need the whole filter region use it directly when its processing surface fits.
 // Otherwise the processing rectangle is limited to the visible page plus a bounded margin, the source tiles and the
@@ -312,9 +322,7 @@ ERR set_clip_region(extVectorFilter *Self)
    // True if Clip can be allocated as a processing surface.
 
    const auto allocatable = [](const TClipRectangle<double> &Clip) {
-      if ((Clip.left < std::numeric_limits<int>::min()) or (Clip.top < std::numeric_limits<int>::min()) or
-          (Clip.right > std::numeric_limits<int>::max()) or (Clip.bottom > std::numeric_limits<int>::max()) or
-          (Clip.width() > 0xffff) or (Clip.height() > 0xffff)) return false;
+      if (not surface_clip_in_range(Clip)) return false;
       size_t bytes;
       int stride;
       return filter_surface_size(int(Clip.width()), int(Clip.height()), 4, bytes, stride) IS ERR::Okay;
@@ -344,9 +352,7 @@ ERR set_clip_region(extVectorFilter *Self)
       }
    }
 
-   if ((clip.left < std::numeric_limits<int>::min()) or (clip.top < std::numeric_limits<int>::min()) or
-       (clip.right > std::numeric_limits<int>::max()) or (clip.bottom > std::numeric_limits<int>::max()) or
-       (clip.width() > 0xffff) or (clip.height() > 0xffff)) return ERR::OutOfRange;
+   if (not surface_clip_in_range(clip)) return ERR::OutOfRange;
 
    render.VectorClip = { int(clip.left), int(clip.top), int(clip.right), int(clip.bottom) };
    if (auto error = filter_surface_size(render.VectorClip.width(), render.VectorClip.height(), 4,

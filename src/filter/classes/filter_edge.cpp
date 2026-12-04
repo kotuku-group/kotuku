@@ -200,11 +200,6 @@ static std::array<double, 3> edge_normal(double DX, double DY, double K)
    return { -x / length, -y / length, z / length };
 }
 
-static uint8_t edge_normal_channel(double Component)
-{
-   return uint8_t(NORMAL_MAP_CENTRE + NORMAL_MAP_RANGE * std::clamp(Component, -1.0, 1.0) + 0.5);
-}
-
 //********************************************************************************************************************
 // Returns the direction of an angle in degrees, exact at multiples of 90 degrees.
 
@@ -346,9 +341,9 @@ static ERR EDGEFX_Draw(extEdgeFX *Self, struct acDraw *Args)
                const double k = strength * height_scale_map.sample_pixel(scene_x, scene_y) * normal_scale;
                const auto normal = edge_normal((normal_xx * slope.DX) + (normal_xy * slope.DY),
                   (normal_yx * slope.DX) + (normal_yy * slope.DY), k);
-               dest[out_r] = edge_normal_channel(normal[0]);
-               dest[out_g] = edge_normal_channel(normal[1]);
-               dest[out_b] = edge_normal_channel(normal[2]);
+               dest[out_r] = encode_normal_channel(normal[0]);
+               dest[out_g] = encode_normal_channel(normal[1]);
+               dest[out_b] = encode_normal_channel(normal[2]);
                dest[out_a] = 255;
             }
             else if constexpr (Mode IS EOM::GRADIENT) {

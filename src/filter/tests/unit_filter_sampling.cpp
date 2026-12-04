@@ -11,6 +11,8 @@ UNIT_TESTS is enabled and run through MODTest() with the option "filter:sampling
 #include <utility>
 #include <vector>
 
+#include "unit_filter_check.h"
+
 namespace {
 
 constexpr float NaN = std::numeric_limits<float>::quiet_NaN();
@@ -60,9 +62,6 @@ bool near_value(float A, float B, float Tolerance = 1e-6f)
 }
 
 //********************************************************************************************************************
-
-#define CHECK(Condition, Message) \
-   if (not (Condition)) { Log.error("Line %d: %s", __LINE__, Message); return false; }
 
 using enum filter_interpolation;
 

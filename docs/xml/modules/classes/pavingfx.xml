@@ -65,7 +65,7 @@ widened by <fl>EdgeSoftness</fl> and shaped by <fl>EdgeProfile</fl>.</li>
       <access read="R" write="S">Read/Set</access>
       <type>struct FRGB</type>
       <description>
-<p>Stored in straight sRGB RGBA format with components clamped to [0, 1].  Defaults to <code>#6b635a</code> (opaque).  Ignored by layouts other than <code>CHECKER</code>, and replaced by <fl>ElementMap</fl> when bound.</p>
+<p>Stored in straight sRGB RGBA format with components clamped to [0, 1].  Defaults to <code>#6b635a</code> (opaque).  Ignored by layouts other than <code>CHECKER</code> and <code>OCTAGON</code>, and replaced by <fl>ElementMap</fl> when bound.</p>
       </description>
     </field>
 

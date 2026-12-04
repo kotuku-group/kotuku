@@ -584,18 +584,6 @@ static ERR PERCENTILEFX_Draw(extPercentileFX *Self, struct acDraw *Args)
    return draw_percentile_colour(Self, input, output, kernel, workers, control);
 }
 
-//********************************************************************************************************************
-
-template <class T>
-static ERR update_percentile(extPercentileFX *Self, T &Field, T Value)
-{
-   if (Field != Value) {
-      Field = Value;
-      effect_modified(Self);
-   }
-   return ERR::Okay;
-}
-
 /*********************************************************************************************************************
 
 -FIELD-
@@ -615,7 +603,7 @@ a shape.  This field is ignored for floating-point inputs.
 static ERR PERCENTILEFX_SET_AlphaMode(extPercentileFX *Self, PAM Value)
 {
    if ((Value < PAM::PRESERVE) or (Value > PAM::RANKED)) return ERR::OutOfRange;
-   return update_percentile(Self, Self->AlphaMode, Value);
+   return update_effect(Self, Self->AlphaMode, Value);
 }
 
 /*********************************************************************************************************************
@@ -634,7 +622,7 @@ for floating-point inputs, in the ranking, so that low percentiles erode the inp
 static ERR PERCENTILEFX_SET_EdgeMode(extPercentileFX *Self, FEM Value)
 {
    if ((Value < FEM::TRANSPARENT) or (Value > FEM::MIRROR)) return ERR::OutOfRange;
-   return update_percentile(Self, Self->EdgeMode, Value);
+   return update_effect(Self, Self->EdgeMode, Value);
 }
 
 /*********************************************************************************************************************
@@ -652,7 +640,7 @@ samples within the ellipse defined by the two radii, giving rounded results that
 static ERR PERCENTILEFX_SET_KernelShape(extPercentileFX *Self, MKS Value)
 {
    if ((Value < MKS::RECTANGLE) or (Value > MKS::CROSS)) return ERR::OutOfRange;
-   return update_percentile(Self, Self->KernelShape, Value);
+   return update_effect(Self, Self->KernelShape, Value);
 }
 
 /*********************************************************************************************************************
@@ -674,7 +662,7 @@ static ERR PERCENTILEFX_SET_Percentile(extPercentileFX *Self, double Value)
 {
    if (not std::isfinite(Value)) return ERR::InvalidValue;
    if ((Value < 0) or (Value > 100)) return ERR::OutOfRange;
-   return update_percentile(Self, Self->Percentile, Value);
+   return update_effect(Self, Self->Percentile, Value);
 }
 
 /*********************************************************************************************************************
@@ -735,7 +723,7 @@ This field is ignored for floating-point inputs.
 static ERR PERCENTILEFX_SET_RankMode(extPercentileFX *Self, PRM Value)
 {
    if ((Value < PRM::LUMINANCE) or (Value > PRM::COMPONENTS)) return ERR::OutOfRange;
-   return update_percentile(Self, Self->RankMode, Value);
+   return update_effect(Self, Self->RankMode, Value);
 }
 
 /*********************************************************************************************************************

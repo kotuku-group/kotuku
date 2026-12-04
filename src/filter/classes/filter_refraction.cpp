@@ -306,18 +306,6 @@ static ERR REFRACTIONFX_Draw(extRefractionFX *Self, struct acDraw *Args)
    return ERR::Okay;
 }
 
-//********************************************************************************************************************
-
-template<class T>
-static ERR update_refraction(extRefractionFX *Self, T &Field, T Value)
-{
-   if (Field != Value) {
-      Field = Value;
-      effect_modified(Self);
-   }
-   return ERR::Okay;
-}
-
 /*********************************************************************************************************************
 
 -FIELD-
@@ -352,13 +340,13 @@ template<FEM extRefractionFX::*Field>
 static ERR REFRACTIONFX_SET_Edge(extRefractionFX *Self, FEM Value)
 {
    if ((Value < FEM::TRANSPARENT) or (Value > FEM::MIRROR)) return ERR::OutOfRange;
-   return update_refraction(Self, Self->*Field, Value);
+   return update_effect(Self, Self->*Field, Value);
 }
 
 static ERR REFRACTIONFX_SET_HeightChannel(extRefractionFX *Self, MCH Value)
 {
    if ((Value < MCH::RED) or (Value > MCH::LUMINANCE)) return ERR::OutOfRange;
-   return update_refraction(Self, Self->HeightChannel, Value);
+   return update_effect(Self, Self->HeightChannel, Value);
 }
 
 /*********************************************************************************************************************
@@ -453,7 +441,7 @@ static ERR REFRACTIONFX_SET_IOR(extRefractionFX *Self, double Value)
 {
    if (not std::isfinite(Value)) return ERR::InvalidValue;
    if (Value <= 0.0) return ERR::OutOfRange;
-   return update_refraction(Self, Self->*Field, Value);
+   return update_effect(Self, Self->*Field, Value);
 }
 
 /*********************************************************************************************************************
@@ -470,7 +458,7 @@ Use `NEIGHBOUR` for nearest-neighbour sampling or `BILINEAR` for alpha-weighted 
 static ERR REFRACTIONFX_SET_ResampleMethod(extRefractionFX *Self, VSM Value)
 {
    if ((Value != VSM::AUTO) and (Value != VSM::NEIGHBOUR) and (Value != VSM::BILINEAR)) return ERR::NoSupport;
-   return update_refraction(Self, Self->ResampleMethod, Value);
+   return update_effect(Self, Self->ResampleMethod, Value);
 }
 
 /*********************************************************************************************************************
