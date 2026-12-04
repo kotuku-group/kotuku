@@ -267,6 +267,18 @@ end
    end
 end
 
+@Test function SkewedClampPreservesScalarRampBoundary()
+   local scene <close>, filter = makeScene({ width=8, height=8, transform='matrix(1 0 0.5 1 0.5 0.5)' })
+   local ramp = linearRamp(filter, 0.125, 0, 8, 8)
+   local edge = filter.new('EdgeFX', { input=ramp, method=FDM_CENTRAL, edgeMode=FEM_CLAMP,
+      outputMode=EOM_DIRECTIONAL, angle=0 })
+   local probe = newCheck(filter, edge)
+
+   -- The boundary sample at (2, 4) sees height 0 on its clamped left and 1/8 on its right.
+   expect(probe, { 1 / 16 })
+   verifyPixels(scene, { { 2, 4 } }, 'A clamped scalar ramp keeps its positive slope at the skewed edge')
+end
+
 -- In bounding box units the slope is measured per normalised diagonal of the client, so that directions are kept on
 -- a non-square client.
 

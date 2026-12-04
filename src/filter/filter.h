@@ -766,7 +766,8 @@ ERR render_to_filter(extFilterEffect *, objBitmap *, ARF, VSM, const TClipRectan
 VCS effect_colour_space(const extFilterEffect *);
 TClipRectangle<int> filter_input_region(const extFilterEffect *, const filter_surface_view &, const filter_step *, FEM);
 bool filter_resolves_taps(const agg::trans_affine &, FEM);
-filter_tap_resolver filter_region_resolver(const agg::trans_affine &, const TClipRectangle<double> &, int, int, FEM);
+filter_tap_resolver filter_region_resolver(const agg::trans_affine &, const TClipRectangle<double> &, int, int, FEM,
+   filter_surface_format);
 
 // filter_xml.cpp
 void write_filter_xml_colour(filter_xml_element &, std::string_view, const FRGB &);

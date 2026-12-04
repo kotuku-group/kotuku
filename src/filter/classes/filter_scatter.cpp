@@ -716,7 +716,7 @@ static ERR SCATTERFX_Draw(extScatterFX *Self, struct acDraw *Args)
          motif.Sampler = { view.Data, view.Stride, view.Valid.left, view.Valid.top, view.Valid.right,
             view.Valid.bottom };
          motif.Resolver.emplace(filter_region_resolver(render.Transform, source,
-            render.VectorClip.left - view.OriginX, render.VectorClip.top - view.OriginY, FEM::CLAMP));
+            render.VectorClip.left - view.OriginX, render.VectorClip.top - view.OriginY, FEM::CLAMP, view.Format));
       }
       else {
          auto frame = filter_producer_region(render.Transform, source, view.Valid);

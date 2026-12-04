@@ -349,14 +349,15 @@ bool filter_resolves_taps(const agg::trans_affine &Transform, FEM Edge)
 }
 
 // Builds the tap resolver for a source region in client user coordinates.  OriginX and OriginY convert local bitmap
-// pixel indices to the sample indices of the input.
+// pixel indices to the sample indices of the input.  Only raster colour sources can have antialiased crop pixels.
 
 filter_tap_resolver filter_region_resolver(const agg::trans_affine &Transform,
-   const TClipRectangle<double> &Region, int OriginX, int OriginY, FEM Edge)
+   const TClipRectangle<double> &Region, int OriginX, int OriginY, FEM Edge, filter_surface_format Format)
 {
    const double width = Region.width(), height = Region.height();
    return { Transform.sx * width, Transform.shx * height,
       (Transform.sx * Region.left) + (Transform.shx * Region.top) + Transform.tx - 0.5 + OriginX,
       Transform.shy * width, Transform.sy * height,
-      (Transform.shy * Region.left) + (Transform.sy * Region.top) + Transform.ty - 0.5 + OriginY, Edge };
+      (Transform.shy * Region.left) + (Transform.sy * Region.top) + Transform.ty - 0.5 + OriginY, Edge,
+      Format IS filter_surface_format::RGBA8 };
 }
