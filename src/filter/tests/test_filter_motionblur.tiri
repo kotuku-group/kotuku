@@ -1,0 +1,631 @@
+-- MotionBlurFX rendering on colour images and numerical fields, including orientation, support shape, edge modes,
+-- transformed clients, clip invariance and the work limits.
+
+   include 'filter', 'vector'
+   module display as mGfx
+   module vector as mVec
+
+SIZE <const> = 48
+EDGES <const> = { FEM_TRANSPARENT, FEM_CLAMP, FEM_REPEAT, FEM_MIRROR }
+KERNELS <const> = { MBK_GAUSSIAN, MBK_BOX }
+
+function makeScene(Options:table):<obj, obj>
+   local options = Options ?? {}
+   local size = options.size ?? SIZE
+   local scene = obj.new('VectorScene', { pageWidth=size, pageHeight=size, compliance=VSC_NONE })
+   local root = scene.new('VectorViewport', { width=size, height=size, colourSpace=VCS_SRGB })
+   local filter = scene.new('VectorFilter', { units=VUNIT_USERSPACE, primitiveUnits=VUNIT_USERSPACE,
+      x=0, y=0, width=size, height=size, colourSpace=VCS_SRGB })
+   check scene.mtAddDef('fx', filter)
+   local group = root.new('VectorGroup', { filter='url(#fx)' })
+   if options.transform then
+      local _, matrix = check group.mtNewMatrix(false)
+      check mVec.ParseTransform(matrix, options.transform)
+   end
+   if options.content then options.content(group)
+   else group.new('VectorRectangle', { width=size, height=size, fill='white' }) end
+   return scene, filter
+end
+
+function draw(Scene:obj, Clip:table, Background:str):obj
+   local bitmap = obj.new('Bitmap', { width=Scene.pageWidth, height=Scene.pageHeight, bitsPerPixel=32,
+      flags=BMF_ALPHA_CHANNEL, bkgd=Background ?? '0,0,0,0', blendMode=BLM_NONE })
+   check bitmap.acClear()
+   if Clip then check bitmap.mtSetClipRegion(Clip.left, Clip.top, Clip.right, Clip.bottom) end
+   Scene.bitmap = bitmap
+   check Scene.acDraw()
+   Scene.bitmap = nil
+   return bitmap
+end
+
+function pixel(Bitmap:obj, X:num, Y:num):table
+   local p = mGfx.ReadRGBPixel(Bitmap, X, Y)
+   return { red=p.red, green=p.green, blue=p.blue, alpha=p.alpha }
+end
+
+function packed(Bitmap:obj, X:num, Y:num):num
+   local p = mGfx.ReadRGBPixel(Bitmap, X, Y)
+   return (p.alpha << 24) | (p.red << 16) | (p.green << 8) | p.blue
+end
+
+function expectPixel(Bitmap:obj, X:num, Y:num, Expected:str, Label:str)
+   local p = mGfx.ReadRGBPixel(Bitmap, X, Y)
+   local actual = f'{p.red},{p.green},{p.blue},{p.alpha}'
+   assert(actual is Expected, f'{Label} at ({X}, {Y}): expected {Expected}, got {actual}')
+end
+
+function compare(A:obj, B:obj, Label:str, Clip:table)
+   local clip = Clip ?? { left=0, top=0, right=A.width, bottom=A.height }
+   for y in {clip.top to clip.bottom} do
+      for x in {clip.left to clip.right} do
+         assert(packed(A, x, y) is packed(B, x, y), f'{Label} differs at ({x}, {y})')
+      end
+   end
+end
+
+function compareNear(A:obj, B:obj, Tolerance:num, Label:str, Clip:table)
+   local clip = Clip ?? { left=0, top=0, right=A.width, bottom=A.height }
+   for y in {clip.top to clip.bottom} do
+      for x in {clip.left to clip.right} do
+         local a, b = pixel(A, x, y), pixel(B, x, y)
+         for _, c in ipairs({ 'red', 'green', 'blue', 'alpha' }) do
+            assert(math.abs(a[c] - b[c]) <= Tolerance,
+               f'{Label} differs at ({x}, {y}) {c}: {a[c]} vs {b[c]}')
+         end
+      end
+   end
+end
+
+function checker(Cell:num):func
+   return function(Group:obj)
+      for y in {0 to SIZE by Cell} do
+         for x in {0 to SIZE by Cell} do
+            local colour = (math.floor((x + y) / Cell) % 2 is 0) ? 'red' : '#00ff00'
+            Group.new('VectorRectangle', { x=x, y=y, width=Cell, height=Cell, fill=colour })
+         end
+      end
+   end
+end
+
+function horizontalRamp(Filter:obj):obj
+   local position = Filter.new('MathFX', { operator=MTH_POSITION, outputMode=FOM_VECTOR })
+   return Filter.new('MathFX', { input=position, operator=MTH_VEC_X })
+end
+
+-- A scalar impulse of 1 at pixel (24, 24) with zero around it under the TRANSPARENT edge mode.  The gradient map turns
+-- any positive result white, so the support of the blur can be probed exactly.
+
+function impulseScene(Options:table):<obj, obj, obj>
+   local scene, filter = makeScene(Options)
+   local impulse = filter.new('MathFX', { sourceType=VSF_NONE, valueA={1}, x=24, y=24, width=1, height=1 })
+   local fx = filter.new('MotionBlurFX', { input=impulse, x=0, y=0, width=SIZE, height=SIZE, length=20 })
+   filter.new('GradientMapFX', { input=fx, inputMin=0, inputMax=1e-12 })
+   return scene, filter, fx
+end
+
+function covered(Bitmap:obj, DX:num, DY:num):bool
+   return mGfx.ReadRGBPixel(Bitmap, 24 + DX, 24 + DY).red > 0
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Test function DefaultsAndValidation()
+   local scene <close>, filter = makeScene()
+   local fx = filter.new('MotionBlurFX', {})
+   assert(fx.sourceType is VSF_GRAPHIC, 'The first effect defaults to SourceGraphic')
+   assert(math.abs(fx.length - 0.05) < 1e-12, f'Default length is 5%, got {fx.length}')
+   assert((fx.angle is 0) and (fx.spread is 0), 'Default direction and spread')
+   assert((fx.kernel is MBK_GAUSSIAN) and (fx.edgeMode is FEM_TRANSPARENT), 'Default kernel and edge mode')
+   assert(fx.xmlDef is 'xvg:feMotionBlur', f'Defaults are omitted from XML, got {fx.xmlDef}')
+
+   assert(fx.set('length', -1) is ERR_OutOfRange, 'Negative length')
+   assert(fx.set('length', 1 / 0) is ERR_InvalidValue, 'Infinite length')
+   assert(fx.set('length', 0 / 0) is ERR_InvalidValue, 'Undefined length')
+   assert(fx.set('angle', 1 / 0) is ERR_InvalidValue, 'Infinite angle')
+   assert(fx.set('angle', 0 / 0) is ERR_InvalidValue, 'NaN angle')
+   assert(fx.set('spread', 0 / 0) is ERR_InvalidValue, 'NaN spread')
+   for _, value in ipairs({ -0.01, 1.01 }) do
+      assert(fx.set('spread', value) is ERR_OutOfRange, f'Spread {value} must be rejected')
+   end
+   for _, name in ipairs({ 'kernel', 'edgeMode' }) do
+      assert(fx.set(name, -1) is ERR_OutOfRange, f'Unknown {name}')
+      assert(fx.set(name, 10) is ERR_OutOfRange, f'Unknown {name}')
+   end
+   assert(math.abs(fx.length - 0.05) < 1e-12, 'Rejected lengths keep the previous value')
+   assert((fx.spread is 0) and (fx.angle is 0), 'Rejected values keep the previous values')
+
+   fx.{ length=8, angle=30, spread=0.5, kernel=MBK_BOX, edgeMode=FEM_CLAMP }
+   local expected = 'xvg:feMotionBlur length="8" angle="30" spread="0.5" kernel="box" edgeMode="clamp"'
+   assert(fx.xmlDef is expected, f'XML serialisation, got {fx.xmlDef}')
+   fx.length = '10%'
+   assert(fx.xmlDef.find('length="10%"'), f'Percentage length in XML, got {fx.xmlDef}')
+   fx.length = 0
+   assert(fx.length is 0, 'Zero length is accepted')
+end
+
+@Test function ZeroLengthIsAnExactIdentity()
+   local scene <close>, filter = makeScene({ content=checker(4) })
+   local reference = filter.new('OffsetFX', { sourceType=VSF_GRAPHIC })
+   local original <close> = draw(scene)
+   reference.free()
+
+   local fx = filter.new('MotionBlurFX', { length=0, sourceType=VSF_GRAPHIC })
+   for _, edge in ipairs(EDGES) do
+      for _, spread in ipairs({ 0, 1 }) do
+         fx.{ edgeMode=edge, spread=spread }
+         local copied <close> = draw(scene)
+         compare(copied, original, f'Colour identity, edge {edge}, spread {spread}')
+      end
+   end
+   fx.free()
+
+   local ramp = horizontalRamp(filter)
+   local scalar = filter.new('MotionBlurFX', { input=ramp, length=0, edgeMode=FEM_CLAMP })
+   filter.new('MathFX', { input=scalar, mix=ramp, operator=MTH_EQUAL, outputMode=FOM_IMAGE, alphaMode=MAM_OPAQUE })
+   local equal <close> = draw(scene)
+   for x in {0 to SIZE} do
+      expectPixel(equal, x, 24, '255,255,255,255', 'Exact scalar identity')
+   end
+end
+
+@Test function ZeroLengthPreservesVectorFields()
+   local scene <close>, filter = makeScene()
+   local position = filter.new('MathFX', { operator=MTH_POSITION, outputMode=FOM_VECTOR })
+   local fx = filter.new('MotionBlurFX', { input=position, length=0 })
+   for _, component in ipairs({ MTH_VEC_X, MTH_VEC_Y }) do
+      local direct = filter.new('MathFX', { input=position, operator=component })
+      local blurred = filter.new('MathFX', { input=fx, operator=component })
+      local equal = filter.new('MathFX', { input=blurred, mix=direct, operator=MTH_EQUAL, outputMode=FOM_IMAGE,
+         alphaMode=MAM_OPAQUE })
+      local bitmap <close> = draw(scene)
+      for _, p in ipairs({ { 0, 0 }, { 13, 29 }, { 47, 5 }, { 24, 47 } }) do
+         expectPixel(bitmap, p[0], p[1], '255,255,255,255', f'Vector component {component} identity')
+      end
+      equal.free()
+      blurred.free()
+      direct.free()
+   end
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Test function AngleOrientsTheStreak()
+   local scene <close>, filter, fx = impulseScene()
+   for _, kernel in ipairs(KERNELS) do
+      fx.kernel = kernel
+      for _, angle in ipairs({ 0, 30, 45, 90, 135, 180 }) do
+         fx.angle = angle
+         local bitmap <close> = draw(scene)
+         local c, s = math.cos(math.rad(angle)), math.sin(math.rad(angle))
+         local ax, ay = math.floor(7 * c + 0.5), math.floor(7 * s + 0.5)
+         local px, py = math.floor(-5 * s + 0.5), math.floor(5 * c + 0.5)
+         assert(covered(bitmap, ax, ay) and covered(bitmap, -ax, -ay),
+            f'The streak extends along {angle} degrees, kernel {kernel}')
+         assert(not covered(bitmap, px, py) and not covered(bitmap, -px, -py),
+            f'The streak has no width across {angle} degrees, kernel {kernel}')
+         assert(not covered(bitmap, math.floor(13 * c + 0.5), math.floor(13 * s + 0.5)),
+            f'The streak stops at half the length, angle {angle}, kernel {kernel}')
+
+         fx.angle = angle + 180
+         local reversed <close> = draw(scene)
+         compare(bitmap, reversed, f'Angle {angle} and {angle + 180} are identical, kernel {kernel}')
+      end
+   end
+end
+
+@Test function SpreadWidensTheSupport()
+   local scene <close>, filter, fx = impulseScene()
+   for _, kernel in ipairs(KERNELS) do
+      fx.{ kernel=kernel, angle=0, spread=0 }
+      local line <close> = draw(scene)
+      assert(covered(line, 5, 0) and not covered(line, 5, 1), f'A zero spread is a line, kernel {kernel}')
+
+      fx.spread = 0.5
+      local half <close> = draw(scene)
+      assert(covered(half, 5, 4) and covered(half, -8, -4), f'Half spread covers 5 pixels across, kernel {kernel}')
+      assert(not covered(half, 0, 7) and not covered(half, 0, -7), f'Half spread stops across, kernel {kernel}')
+
+      -- At a spread of 1 the support is a square of side 20 aligned with the angle.  Rotating it by 45 degrees
+      -- moves its corner off the diagonal pixel at (9, 9), which no bilinear tap of either pass can reach.
+      fx.spread = 1
+      local square <close> = draw(scene)
+      assert(covered(square, 9, 9) and covered(square, -9, 9),
+         f'The square support reaches its corners, kernel {kernel}')
+      fx.angle = 45
+      local diamond <close> = draw(scene)
+      assert(not covered(diamond, 9, 9) and not covered(diamond, -9, -9),
+         f'The rotated support leaves the old corners, kernel {kernel}')
+      assert(covered(diamond, 13, 0) and covered(diamond, 0, -13),
+         f'The rotated support reaches the axes, kernel {kernel}')
+   end
+end
+
+@Test function KernelSelectsTheProfile()
+   local scene <close>, filter = makeScene()
+   local impulse = filter.new('MathFX', { sourceType=VSF_NONE, valueA={1}, x=24, y=24, width=1, height=1 })
+   local fx = filter.new('MotionBlurFX', { input=impulse, x=0, y=0, width=SIZE, height=SIZE, length=20,
+      kernel=MBK_BOX })
+   filter.new('GradientMapFX', { input=fx, inputMin=0, inputMax=0.2 })
+   local box <close> = draw(scene)
+   local near, far = pixel(box, 26, 24).red, pixel(box, 32, 24).red
+   assert((near > 0) and (math.abs(near - far) <= 1), f'The box profile is flat, got {near} and {far}')
+
+   fx.kernel = MBK_GAUSSIAN
+   local gaussian <close> = draw(scene)
+   local centre, tail = pixel(gaussian, 24, 24).red, pixel(gaussian, 32, 24).red
+   assert(centre > near, f'The Gaussian peak is above the box level, got {centre} and {near}')
+   assert(centre > 3 * tail, f'The Gaussian fades towards its ends, got {centre} and {tail}')
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Test function ColourIsBlurredWithPremultipliedAlpha()
+   local scene <close>, filter = makeScene({ content=function(Group)
+      Group.new('VectorRectangle', { x=16, y=16, width=16, height=16, fill='red' })
+   end })
+   filter.new('MotionBlurFX', { length=16, kernel=MBK_BOX })
+   for _, space in ipairs({ VCS_SRGB, VCS_LINEAR_RGB }) do
+      filter.colourSpace = space
+      local bitmap <close> = draw(scene)
+      local p = pixel(bitmap, 34, 24)
+      assert((p.alpha > 0) and (p.alpha < 255), f'The fringe is partly transparent, got {p.alpha}')
+      assert((p.red is 255) and (p.green is 0) and (p.blue is 0),
+         f'The fringe keeps its straight colour in space {space}, got {p.red},{p.green},{p.blue}')
+   end
+end
+
+@Test function ColourSpaceSetsTheMidpoint()
+   local scene <close>, filter = makeScene({ content=function(Group)
+      Group.new('VectorRectangle', { width=SIZE, height=SIZE, fill='black' })
+      Group.new('VectorRectangle', { width=24, height=SIZE, fill='white' })
+   end })
+   filter.new('MotionBlurFX', { length=16, kernel=MBK_BOX, edgeMode=FEM_CLAMP })
+   local srgb <close> = draw(scene)
+   filter.colourSpace = VCS_LINEAR_RGB
+   local linear <close> = draw(scene)
+   local a, b = pixel(srgb, 24, 24).red, pixel(linear, 24, 24).red
+   assert((a > 110) and (a < 140), f'sRGB blurs to a midpoint near 128, got {a}')
+   assert((b > 170) and (b < 200), f'Linear RGB blurs to a brighter midpoint, got {b}')
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Test function EdgeModesAddressBeyondTheInput()
+   local scene <close>, filter = makeScene({ content=function(Group)
+      for i, colour in ipairs({ 'red', '#00ff00', 'blue' }) do
+         Group.new('VectorRectangle', { x=16 + i, width=1, height=SIZE, fill=colour })
+      end
+   end })
+   local input = filter.new('OffsetFX', { x=16, y=0, width=3, height=SIZE })
+   local fx = filter.new('MotionBlurFX', { input=input, x=0, y=0, width=SIZE, height=SIZE, angle=90 })
+   local expected = { '0,0,0,0', '255,0,0,255', '0,0,255,255', '255,0,0,255' }
+
+   -- A vertical blur of vertical stripes keeps the addressed colour, so every path must match the centre tap.
+   for _, kernel in ipairs(KERNELS) do
+      for _, length in ipairs({ 0, 2.5, 9 }) do
+         fx.{ kernel=kernel, length=length }
+         for i, edge in ipairs(EDGES) do
+            fx.edgeMode = edge
+            local bitmap <close> = draw(scene)
+            expectPixel(bitmap, 15, 24, expected[i], f'Edge {edge}, kernel {kernel}, length {length}')
+         end
+      end
+   end
+end
+
+@Test function EdgeModesFadeOrExtendTheBoundary()
+   local scene <close>, filter = makeScene()
+   local input = filter.new('FloodFX', { colour='white', x=16, y=0, width=16, height=SIZE })
+   local fx = filter.new('MotionBlurFX', { input=input, x=0, y=0, width=SIZE, height=SIZE, length=8 })
+   for _, kernel in ipairs(KERNELS) do
+      for _, angle in ipairs({ 0, 30 }) do
+         fx.{ kernel=kernel, angle=angle }
+         for _, edge in ipairs(EDGES) do
+            fx.edgeMode = edge
+            local bitmap <close> = draw(scene)
+            local alpha = pixel(bitmap, 16, 24).alpha
+            if edge is FEM_TRANSPARENT then
+               assert((alpha > 0) and (alpha < 255), f'Transparent edges fade, angle {angle}, got {alpha}')
+               expectPixel(bitmap, 10, 24, '0,0,0,0', f'Transparent edges end with the support, angle {angle}')
+            else
+               expectPixel(bitmap, 16, 24, '255,255,255,255', f'Edge {edge} keeps full strength, angle {angle}')
+               expectPixel(bitmap, 31, 24, '255,255,255,255', f'Edge {edge} at the far edge, angle {angle}')
+            end
+         end
+      end
+   end
+end
+
+@Test function RotatedAndSkewedTapsUseProducerBoundaries()
+   for _, case in ipairs({
+      { transform='rotate(30 24 24)', y=16 },
+      { transform='translate(24 24) skewX(30) translate(-24 -24)', y=31 }
+   }) do
+      for _, scalar in ipairs({ false, true }) do
+         local scene <close>, filter = makeScene({ transform=case.transform })
+         local input
+         if scalar then
+            input = filter.new('MathFX', { sourceType=VSF_NONE, valueA={0.75}, x=16, y=16, width=16, height=16 })
+         else
+            input = filter.new('FloodFX', { colour='white', x=16, y=16, width=16, height=16 })
+         end
+         local fx = filter.new('MotionBlurFX', { input=input, x=0, y=0, width=SIZE, height=SIZE, length=2 })
+         if scalar then filter.new('GradientMapFX', { input=fx, inputMax=0.7 }) end
+         for _, spread in ipairs({ 0, 0.5 }) do
+            for _, kernel in ipairs(KERNELS) do
+               fx.{ spread=spread, kernel=kernel }
+               for _, edge in ipairs(EDGES) do
+                  fx.edgeMode = edge
+                  local bitmap <close> = draw(scene)
+                  local label = f'{case.transform}, scalar={scalar}, spread {spread}, kernel {kernel}, edge {edge}'
+                  expectPixel(bitmap, 24, 24, '255,255,255,255', f'Centre inside the source: {label}')
+                  -- This pixel lies in the producer's bounding box, outside its transformed subregion.
+                  if edge is FEM_TRANSPARENT then
+                     assert(pixel(bitmap, 16, case.y).red < 255, f'Transparent fades outside: {label}')
+                  else
+                     expectPixel(bitmap, 16, case.y, '255,255,255,255', f'Addressed edge: {label}')
+                  end
+               end
+            end
+         end
+      end
+   end
+end
+
+@Test function ClampExtendsOffPageProducerEdges()
+   for _, transform in ipairs({ false, 'skewX(20)' }) do
+      local scene <close>, filter = makeScene({ transform=transform })
+      filter.{ x=-64, width=192 }
+      local source = filter.new('FloodFX', { y=0, width=10, height=48, colour='red' })
+      local fx = filter.new('MotionBlurFX', { input=source, x=0, y=0, width=48, height=48, edgeMode=FEM_CLAMP })
+      for _, x in ipairs({ -50, 70 }) do
+         source.x = x
+         for _, length in ipairs({ 0, 6 }) do
+            fx.length = length
+            local bitmap <close> = draw(scene)
+            expectPixel(bitmap, 24, 24, '255,0,0,255', f'Clamp off-page input at {x}, transform={transform}')
+         end
+      end
+   end
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Test function PrimitiveUnitsScaleTheLength()
+   local scene <close>, filter = makeScene({ content=checker(8) })
+   local fx = filter.new('MotionBlurFX', { length=12, angle=30, spread=0.3, edgeMode=FEM_CLAMP })
+   local user <close> = draw(scene)
+
+   fx.length = '25%'
+   local percent <close> = draw(scene)
+   compare(user, percent, 'A percentage refers to the normalised diagonal of the filter region')
+
+   -- The client bounds are 48 x 48, whose normalised diagonal is 48.
+   filter.primitiveUnits = VUNIT_BOUNDING_BOX
+   fx.length = 0.25
+   local bounds <close> = draw(scene)
+   compare(user, bounds, 'Bounding box units refer to the normalised diagonal of the client')
+end
+
+@Test function ClientTransformsScaleAndRotateTheKernel()
+   local plain_scene <close>, plain_filter = makeScene({ content=checker(8) })
+   plain_filter.new('MotionBlurFX', { length=12, angle=30, spread=0.3, edgeMode=FEM_CLAMP })
+   local plain <close> = draw(plain_scene)
+
+   -- Half-size content under scale(2) gives the same device pixels, and the user-space length doubles.
+   local scaled_scene <close>, scaled_filter = makeScene({ transform='scale(2)', content=function(Group)
+      for y in {0 to 24 by 4} do
+         for x in {0 to 24 by 4} do
+            local colour = (math.floor((x + y) / 4) % 2 is 0) ? 'red' : '#00ff00'
+            Group.new('VectorRectangle', { x=x, y=y, width=4, height=4, fill=colour })
+         end
+      end
+   end })
+   scaled_filter.{ width=24, height=24 }
+   scaled_filter.new('MotionBlurFX', { length=6, angle=30, spread=0.3, edgeMode=FEM_CLAMP })
+   local scaled <close> = draw(scaled_scene)
+   compareNear(plain, scaled, 1, 'Scaling the client scales the blur', { left=0, top=0, right=SIZE, bottom=SIZE })
+
+   -- Rotating a centred impulse by 90 degrees turns a horizontal blur into a vertical one.
+   local vertical_scene <close>, _, vertical_fx = impulseScene()
+   vertical_fx.{ angle=90, spread=0.25 }
+   local vertical <close> = draw(vertical_scene)
+   local rotated_scene <close>, _, rotated_fx = impulseScene({ transform='rotate(90 24.5 24.5)' })
+   rotated_fx.spread = 0.25
+   local rotated <close> = draw(rotated_scene)
+   for _, p in ipairs({ { 0, 8 }, { 0, -8 }, { 2, 0 }, { -2, 3 } }) do
+      assert(covered(vertical, p[0], p[1]) is covered(rotated, p[0], p[1]),
+         f'Rotated and vertical supports agree at offset ({p[0]}, {p[1]})')
+   end
+   assert(covered(rotated, 0, 8) and not covered(rotated, 8, 0), 'The rotated client blurs vertically')
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Test function ScalarFieldsDecayToZeroAcrossTransparentEdges()
+   local scene <close>, filter = makeScene()
+   local input = filter.new('MathFX', { sourceType=VSF_NONE, valueA={0.75}, x=8, y=8, width=32, height=32 })
+   local fx = filter.new('MotionBlurFX', { input=input, x=0, y=0, width=SIZE, height=SIZE, length=0 })
+   filter.new('GradientMapFX', { input=fx, inputMin=0, inputMax=4 })
+   local original <close> = draw(scene)
+   local level = pixel(original, 24, 24).red
+   assert((level > 0) and (level < 255), f'The reference level must not saturate the map, got {level}')
+   expectPixel(original, 7, 24, '0,0,0,255', 'Zero length keeps the zero padding')
+
+   fx.length = 8
+   for _, kernel in ipairs(KERNELS) do
+      fx.kernel = kernel
+      local bitmap <close> = draw(scene)
+      expectPixel(bitmap, 24, 24, f'{level},{level},{level},255', f'Interior values are preserved, kernel {kernel}')
+      local inside, outside = pixel(bitmap, 8, 24).red, pixel(bitmap, 7, 24).red
+      assert((inside < level) and (outside > 0) and (outside < inside),
+         f'Values fade across the boundary, kernel {kernel}, got {outside} and {inside}')
+      expectPixel(bitmap, 2, 24, '0,0,0,255', f'Samples beyond the support are zero, not invalid, kernel {kernel}')
+   end
+end
+
+@Test function SignedScalarAndVectorFieldsArePreserved()
+   local scene <close>, filter = makeScene()
+   local position = filter.new('MathFX', { operator=MTH_POSITION, outputMode=FOM_VECTOR })
+   local signed = filter.new('MathFX', { input=position, operator=MTH_VEC_X })
+   local shifted = filter.new('MathFX', { input=signed, operator=MTH_SUBTRACT, valueB={0.5} })
+   local fx = filter.new('MotionBlurFX', { input=shifted, length=8, edgeMode=FEM_CLAMP })
+   filter.new('GradientMapFX', { input=fx, inputMin=-0.5, inputMax=0.5 })
+   local blurred <close> = draw(scene)
+   fx.length = 0
+   local original <close> = draw(scene)
+   compareNear(blurred, original, 1, 'A symmetric blur preserves a signed linear ramp',
+      { left=6, top=0, right=42, bottom=SIZE })
+
+   -- A horizontal blur of the position field preserves both components away from the edges.
+   local clean <close>, vfilter = makeScene()
+   local vposition = vfilter.new('MathFX', { operator=MTH_POSITION, outputMode=FOM_VECTOR })
+   local vfx = vfilter.new('MotionBlurFX', { input=vposition, length=8, spread=0.5, edgeMode=FEM_CLAMP })
+   for _, component in ipairs({ MTH_VEC_X, MTH_VEC_Y }) do
+      local selected = vfilter.new('MathFX', { input=vfx, operator=component })
+      local map = vfilter.new('GradientMapFX', { input=selected })
+      vfx.length = 8
+      local vector_blurred <close> = draw(clean)
+      vfx.length = 0
+      local vector_original <close> = draw(clean)
+      compareNear(vector_blurred, vector_original, 1, f'Vector component {component} is preserved',
+         { left=6, top=6, right=42, bottom=42 })
+      map.free()
+      selected.free()
+   end
+end
+
+@Test function InvalidSamplesAreExcluded()
+   local scene <close>, filter = makeScene()
+   local ramp = horizontalRamp(filter)
+   -- Scale the ramp to 6e38.  The first 27 columns remain finite and the rest overflow float.
+   local input = filter.new('ConvolveFX', { input=ramp, matrixColumns=1, matrixRows=1, matrix={1},
+      divisor=1 / 6e38, x=8, y=0, width=SIZE - 8, height=SIZE })
+   local fx = filter.new('MotionBlurFX', { input=input, length=2, kernel=MBK_BOX,
+      x=0, y=0, width=SIZE, height=SIZE })
+   filter.new('GradientMapFX', { input=fx, inputMax=1e38 })
+   for _, angle in ipairs({ 0, 30 }) do
+      fx.angle = angle
+      local bitmap <close> = draw(scene)
+      expectPixel(bitmap, 26, 24, '255,255,255,255', f'Finite taps survive a neighbouring NaN, angle {angle}')
+      expectPixel(bitmap, 30, 24, '0,0,0,0', f'An all-invalid neighbourhood stays invalid, angle {angle}')
+   end
+end
+
+@Test function SpreadPreservesValidSampleWeights()
+   local scene <close>, filter = makeScene({ size=3 })
+   local position = filter.new('MathFX', { operator=MTH_POSITION, outputMode=FOM_VECTOR })
+   local x = filter.new('MathFX', { input=position, operator=MTH_VEC_X })
+   local y = filter.new('MathFX', { input=position, operator=MTH_VEC_Y })
+   local outer_columns = filter.new('MathFX', { input=x, operator=MTH_NOT_EQUAL, valueB={0.5} })
+   local outer_rows = filter.new('MathFX', { input=y, operator=MTH_NOT_EQUAL, valueB={0.5} })
+   local pattern = filter.new('MathFX', { input=outer_rows, operator=MTH_SELECT, valueB={0.5}, third=outer_columns })
+
+   -- The outer rows become 3e38. The centre stays zero and its horizontal neighbours overflow to invalid samples.
+   local input = filter.new('ConvolveFX', { input=pattern, matrixColumns=1, matrixRows=1, matrix={1},
+      divisor=1 / 6e38 })
+   local fx = filter.new('MotionBlurFX', { input=input, spread=1, kernel=MBK_BOX, edgeMode=FEM_CLAMP })
+   local reference = filter.new('MathFX', { sourceType=VSF_NONE })
+   local map = filter.new('GradientMapFX', { inputMax=3e38 })
+
+   -- Length 3 gives all seven valid pixels equal weight after the fractional taps clamp to the edges.
+   local cases = { { length=2, expected=2e38 }, { length=1, expected=12e38 / 13 }, { length=3, expected=18e38 / 7 } }
+   for _, test in ipairs(cases) do
+      reference.valueA = { test.expected }
+      map.input = reference
+      local expected <close> = draw(scene)
+      local level = pixel(expected, 1, 1).red
+      assert((level > 0) and (level < 255), 'The expected value must be visible without saturating the map')
+
+      fx.length = test.length
+      map.input = fx
+      for _, angle in ipairs({ 0, 90 }) do
+         fx.angle = angle
+         local bitmap <close> = draw(scene)
+         local actual = pixel(bitmap, 1, 1)
+         assert((actual.alpha is 255) and (math.abs(actual.red - level) <= 1),
+            f'Length {test.length}, angle {angle}: expected red level {level}, got {actual.red}')
+      end
+   end
+end
+
+@Test function BlurredHeightsFeedLighting()
+   local scene <close>, filter = makeScene()
+   local ramp = horizontalRamp(filter)
+   local fx = filter.new('MotionBlurFX', { input=ramp, length=6, angle=60, spread=0.5 })
+   filter.new('LightingFX', { input=fx, type=LT_NORMAL, scale=10, features=0 })
+   local bitmap <close> = draw(scene)
+   assert(pixel(bitmap, 24, 24).alpha is 255, 'Lighting consumes the blurred SCALAR_F32 field')
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Test function PartialDrawsMatchFullDraws()
+   local clip = { left=11, top=7, right=39, bottom=34 }
+   for _, transform in ipairs({ false, 'rotate(25 24 24)' }) do
+      for _, mode in ipairs({ 'colour', 'scalar' }) do
+         local scene <close>, filter = makeScene({ transform=transform, content=checker(4) })
+         local input
+         if mode is 'scalar' then
+            input = horizontalRamp(filter)
+            input.{ x=8, y=8, width=32, height=32 }
+         else
+            input = filter.new('OffsetFX', { sourceType=VSF_GRAPHIC, x=8, y=8, width=32, height=32 })
+         end
+         local fx = filter.new('MotionBlurFX', { input=input, x=0, y=0, width=SIZE, height=SIZE, length=10 })
+         if mode is 'scalar' then filter.new('GradientMapFX', { input=fx }) end
+         for _, kernel in ipairs(KERNELS) do
+            for _, angle in ipairs({ 0, 30 }) do
+               for _, spread in ipairs({ 0, 0.6 }) do
+                  fx.{ kernel=kernel, angle=angle, spread=spread }
+                  for _, edge in ipairs(EDGES) do
+                     fx.edgeMode = edge
+                     local full <close> = draw(scene)
+                     local partial <close> = draw(scene, clip)
+                     compare(full, partial, f'Clip invariance for {transform}, {mode}, kernel {kernel}, ' ..
+                        f'angle {angle}, spread {spread}, edge {edge}', clip)
+                  end
+               end
+            end
+         end
+      end
+   end
+end
+
+@Test function WorkerBandsMatchASingleBand()
+   local scene <close>, filter = makeScene({ size=280, content=function(Group)
+      Group.new('VectorEllipse', { cx=140, cy=140, rx=100, ry=60, fill='red' })
+   end })
+   local cases = { { angle=0, kernel=MBK_BOX }, { angle=90, kernel=MBK_BOX }, { angle=30, kernel=MBK_GAUSSIAN } }
+   for _, case in ipairs(cases) do
+      local fx = filter.new('MotionBlurFX', { length=20, angle=case.angle, kernel=case.kernel, spread=0.3,
+         sourceType=VSF_GRAPHIC })
+      local full <close> = draw(scene)
+      -- The full primitive spans several bands on a multicore machine.  The narrow one crosses the ellipse's left
+      -- edge with different band boundaries.
+      fx.{ x=37, y=0, width=6, height=280 }
+      local narrow <close> = draw(scene)
+      compare(full, narrow, f'Worker bands, angle {case.angle}', { left=37, top=0, right=43, bottom=280 })
+      fx.free()
+   end
+end
+
+@Test function RadiusAndWorkLimitsRejectTheDraw()
+   local scene <close>, filter = makeScene({ size=65 })
+   local fx = filter.new('MotionBlurFX', { length=1030, kernel=MBK_BOX })
+   local oversized <close> = draw(scene, nil, '0,0,255,255')
+   expectPixel(oversized, 32, 32, '0,0,255,255', 'A half-length above 512 pixels rejects the render')
+
+   fx.length = 1024
+   local accepted <close> = draw(scene, nil, '0,0,255,255')
+   assert(packed(accepted, 32, 32) != packed(oversized, 32, 32), 'A half-length of 512 pixels is accepted')
+
+   -- Two arbitrary-angle passes over the apron of a 512-pixel kernel exceed 1 Gi taps.
+   fx.{ angle=30, spread=1, kernel=MBK_GAUSSIAN }
+   local budget <close> = draw(scene, nil, '0,0,255,255')
+   expectPixel(budget, 32, 32, '0,0,255,255', 'Work above the limit rejects the render')
+
+   fx.{ angle=0, kernel=MBK_BOX }
+   local running <close> = draw(scene, nil, '0,0,255,255')
+   assert(packed(running, 32, 32) != packed(oversized, 32, 32), 'Axis-aligned box sums stay within the budget')
+end

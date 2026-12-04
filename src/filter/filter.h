@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <numbers>
 #include <ranges>
 #include <bs_thread_pool.h>
 #include "filter_sampling.h"
@@ -12,7 +13,7 @@ extern OBJECTPTR clVectorFilter, clFilterEffect, clImageFX, clSourceFX, clBlurFX
 extern OBJECTPTR clConvolveFX, clFloodFX, clMergeFX, clMorphologyFX, clOffsetFX, clTileFX, clTurbulenceFX;
 extern OBJECTPTR clRemapFX, clLightingFX, clDisplacementFX, clWaveFunctionFX, clCellularFX, clPavingFX;
 extern OBJECTPTR clGradientMapFX, clMathFX, clLookupFX, clScatterFX, clFlowFX, clWeaveFX;
-extern OBJECTPTR clRefractionFX, clEdgeFX, clPercentileFX, clChannelFX, clSymmetryFX;
+extern OBJECTPTR clRefractionFX, clEdgeFX, clPercentileFX, clChannelFX, clSymmetryFX, clMotionBlurFX;
 
 extern ERR init_blurfx(void);
 extern ERR init_cellularfx(void);
@@ -37,6 +38,7 @@ extern ERR init_morphfx(void);
 extern ERR init_offsetfx(void);
 extern ERR init_pavingfx(void);
 extern ERR init_percentilefx(void);
+extern ERR init_motionblurfx(void);
 extern ERR init_remapfx(void);
 extern ERR init_scatterfx(void);
 extern ERR init_sourcefx(void);
@@ -420,6 +422,26 @@ inline double filter_srgb_to_linear(double Value)
 inline double filter_linear_to_srgb(double Value)
 {
    return filter_linear_to_srgb_unclamped(std::clamp(Value, 0.0, 1.0));
+}
+
+//********************************************************************************************************************
+// Returns the direction of an angle in degrees, exact at multiples of 90 degrees.
+
+inline std::pair<double, double> filter_direction(double Degrees)
+{
+   if (not std::isfinite(Degrees)) return { 0.0, 0.0 };
+   const double turn = std::fmod(Degrees, 360.0);
+   const double quarter = turn / 90.0;
+   if (quarter IS std::trunc(quarter)) {
+      switch ((int(quarter) + 4) % 4) {
+         case 0: return { 1.0, 0.0 };
+         case 1: return { 0.0, 1.0 };
+         case 2: return { -1.0, 0.0 };
+         default: return { 0.0, -1.0 };
+      }
+   }
+   const double radians = turn * (std::numbers::pi / 180.0);
+   return { std::cos(radians), std::sin(radians) };
 }
 
 //********************************************************************************************************************
@@ -851,6 +873,7 @@ filter_operation describe_lightingfx(const extFilterEffect *);
 filter_operation describe_lookupfx(const extFilterEffect *);
 filter_operation describe_mathfx(const extFilterEffect *);
 filter_operation describe_morphfx(const extFilterEffect *);
+filter_operation describe_motionblurfx(const extFilterEffect *);
 filter_operation describe_offsetfx(const extFilterEffect *);
 filter_operation describe_pavingfx(const extFilterEffect *);
 filter_operation describe_percentilefx(const extFilterEffect *);
@@ -878,6 +901,7 @@ std::pair<double, double> flow_map_reach(const extFilterEffect *, const filter_r
 
 std::pair<double, double> paving_map_reach(const extFilterEffect *, const filter_render_context &);
 bool percentilefx_clamps_edge(const extFilterEffect *);
+bool motionblurfx_clamps_edge(const extFilterEffect *);
 bool resolve_tile_geometry(const filter_render_context &, const filter_step &, tile_geometry &);
 
 // Per-class XML serialisation hooks.
@@ -897,6 +921,7 @@ ERR lighting_xml(const extFilterEffect &, filter_xml_element &);
 ERR lookup_xml(const extFilterEffect &, filter_xml_element &);
 ERR math_xml(const extFilterEffect &, filter_xml_element &);
 ERR morphology_xml(const extFilterEffect &, filter_xml_element &);
+ERR motionblur_xml(const extFilterEffect &, filter_xml_element &);
 ERR offset_xml(const extFilterEffect &, filter_xml_element &);
 ERR paving_xml(const extFilterEffect &, filter_xml_element &);
 ERR percentile_xml(const extFilterEffect &, filter_xml_element &);
@@ -927,6 +952,7 @@ inline constexpr CSTRING glFilterSurfaceTestClass = "FilterSurfaceTestFX";
 
 void filter_sampling_unit_tests(int &, int &);
 void filter_convolve_unit_tests(int &, int &);
+void filter_motionblur_unit_tests(int &, int &);
 void filter_derivative_unit_tests(int &, int &);
 void filter_lookup_unit_tests(int &, int &);
 void filter_refraction_unit_tests(int &, int &);

@@ -97,7 +97,7 @@ static TClipRectangle<double> resolve_subregion(const filter_render_context &, c
 // Reserve the input areas that an effect can read in full, with the sampling margin they may need, even when they
 // are off-page.  These are the source tiles of TileFX, which can be patches of standard sources, and the subregions
 // of inputs declared with WholeProducer.  ScatterFX can also read standard sources over the filter region or a
-// source rectangle.  Clamped rank filters can read an edge beyond the page margin.  Optional expansions are
+// source rectangle.  Clamped rank and motion blur filters can read an edge beyond the page margin.  Optional expansions are
 // included only if Fits accepts the result.  Returns true if an optional expansion was included.
 
 template<class FITS>
@@ -111,7 +111,11 @@ static bool include_whole_inputs(filter_render_context &Render, const TClipRecta
       return Step.Effect->classID() IS CLASSID::SCATTERFX;
    };
    auto clamps_input = [](const filter_step &Step) {
-      return (Step.Effect->classID() IS CLASSID::PERCENTILEFX) and percentilefx_clamps_edge(Step.Effect);
+      switch (Step.Effect->classID()) {
+         case CLASSID::PERCENTILEFX: return percentilefx_clamps_edge(Step.Effect);
+         case CLASSID::MOTIONBLURFX: return motionblurfx_clamps_edge(Step.Effect);
+         default: return false;
+      }
    };
    auto whole_producer = [](const filter_input &Input) {
       return Input.Contract.WholeProducer and Input.Producer;

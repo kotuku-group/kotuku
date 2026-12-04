@@ -200,26 +200,6 @@ static std::array<double, 3> edge_normal(double DX, double DY, double K)
    return { -x / length, -y / length, z / length };
 }
 
-//********************************************************************************************************************
-// Returns the direction of an angle in degrees, exact at multiples of 90 degrees.
-
-static std::pair<double, double> edge_direction(double Degrees)
-{
-   if (not std::isfinite(Degrees)) return { 0.0, 0.0 };
-   const double turn = std::fmod(Degrees, 360.0);
-   const double quarter = turn / 90.0;
-   if (quarter IS std::trunc(quarter)) {
-      switch ((int(quarter) + 4) % 4) {
-         case 0: return { 1.0, 0.0 };
-         case 1: return { 0.0, 1.0 };
-         case 2: return { -1.0, 0.0 };
-         default: return { 0.0, -1.0 };
-      }
-   }
-   const double radians = turn * (std::numbers::pi / 180.0);
-   return { std::cos(radians), std::sin(radians) };
-}
-
 /*********************************************************************************************************************
 -ACTION-
 Draw: Render the slope of the input to the effect's result.
@@ -297,7 +277,7 @@ static ERR EDGEFX_Draw(extEdgeFX *Self, struct acDraw *Args)
    const double scale_z = lengths.ScaleZ;
    const bool angle_mapped = angle_map.Bound;
    const auto [fixed_cos, fixed_sin] = ((mode IS EOM::DIRECTIONAL) and (not angle_mapped)) ?
-      edge_direction(Self->Angle) : std::pair { 0.0, 0.0 };
+      filter_direction(Self->Angle) : std::pair { 0.0, 0.0 };
 
    // Normal maps are oriented to the scene, as LightingFX stores them.  The inverse transpose of the client's linear
    // transform takes the gradient to device axes, and heights are scaled by the client's uniform scale.  The
@@ -363,7 +343,7 @@ static ERR EDGEFX_Draw(extEdgeFX *Self, struct acDraw *Args)
                   const double dx = slope.DX * scale_z, dy = slope.DY * scale_z;
                   if constexpr (Mode IS EOM::DIRECTIONAL) {
                      auto [c, s] = std::pair(fixed_cos, fixed_sin);
-                     if (angle_mapped) std::tie(c, s) = edge_direction(angle_map.sample_pixel(scene_x, scene_y));
+                     if (angle_mapped) std::tie(c, s) = filter_direction(angle_map.sample_pixel(scene_x, scene_y));
                      value = strength * ((dx * c) + (dy * s));
                   }
                   else value = strength * std::hypot(dx, dy);

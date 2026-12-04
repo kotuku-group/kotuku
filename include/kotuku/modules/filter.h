@@ -29,6 +29,7 @@ class objLookupFX;
 class objMathFX;
 class objMergeFX;
 class objMorphologyFX;
+class objMotionBlurFX;
 class objOffsetFX;
 class objPavingFX;
 class objPercentileFX;
@@ -249,6 +250,14 @@ enum class PAM : int {
    NIL = 0,
    PRESERVE = 0,
    RANKED = 1,
+};
+
+// Weighting kernels for MotionBlurFX.
+
+enum class MBK : int {
+   NIL = 0,
+   GAUSSIAN = 0,
+   BOX = 1,
 };
 
 // Reflection lattice shapes for SymmetryFX.
@@ -3675,6 +3684,89 @@ class objMorphologyFX : public objFilterEffect {
    inline ERR setRadiusY(const double Value) noexcept {
       auto field = &this->Class->Dictionary[22];
       return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+};
+
+// MotionBlurFX class definition
+
+#define VER_MOTIONBLURFX (1.000000)
+
+class objMotionBlurFX : public objFilterEffect {
+   public:
+   static constexpr CLASSID CLASS_ID = CLASSID::MOTIONBLURFX;
+   static constexpr CSTRING CLASS_NAME = "MotionBlurFX";
+
+   using create = kt::Create<objMotionBlurFX>;
+   objMotionBlurFX(objMetaClass *pClass, OBJECTID pUID) noexcept : objFilterEffect(pClass, pUID) {}
+
+   // Action stubs
+
+   inline ERR draw() noexcept { return Action(AC::Draw, this, nullptr); }
+   inline ERR drawArea(int X, int Y, int Width, int Height) noexcept {
+      struct acDraw args = { X, Y, Width, Height };
+      return Action(AC::Draw, this, &args);
+   }
+   inline ERR init() noexcept { return InitObject(this); }
+
+   // Customised field getting
+
+   inline ERR getLength(Unit &Value) noexcept {
+      Value = *((Unit *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 0));
+      return ERR::Okay;
+   }
+
+   inline ERR getAngle(double &Value) noexcept {
+      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 16));
+      return ERR::Okay;
+   }
+
+   inline ERR getSpread(double &Value) noexcept {
+      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 24));
+      return ERR::Okay;
+   }
+
+   inline ERR getKernel(MBK &Value) noexcept {
+      Value = *((MBK *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 32));
+      return ERR::Okay;
+   }
+
+   inline ERR getEdgeMode(FEM &Value) noexcept {
+      Value = *((FEM *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 36));
+      return ERR::Okay;
+   }
+
+   inline ERR getXMLDef(std::string &Value) noexcept {
+      auto field = &this->Class->Dictionary[5];
+      return field->GetValue(this, &Value);
+   }
+
+
+   // Customised field setting
+
+   inline ERR setLength(const Unit Value) noexcept {
+      auto field = &this->Class->Dictionary[22];
+      return field->WriteValue(this, field, FD_UNIT, &Value);
+   }
+
+   inline ERR setAngle(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[18];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setSpread(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[20];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setKernel(const MBK Value) noexcept {
+      auto field = &this->Class->Dictionary[19];
+      return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
+   inline ERR setEdgeMode(const FEM Value) noexcept {
+      auto field = &this->Class->Dictionary[21];
+      return field->WriteValue(this, field, FD_INT, &Value);
    }
 
 };

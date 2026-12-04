@@ -137,6 +137,10 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     'PRESERVE: Retain the centre pixel alpha.',
     'RANKED: Use the selected pixel alpha or rank alpha independently in COMPONENTS mode.')
 
+  enums('MBK', { type='int', start=0, comment='Weighting kernels for MotionBlurFX.' },
+    'GAUSSIAN: Truncated Gaussian profile with sigma equal to one sixth of the support length.  This is the default.',
+    'BOX: Uniform box profile across the full support length.')
+
   enums('SYM', { type='int', start=0, comment='Reflection lattice shapes for SymmetryFX.' },
     'TRIANGLE: Equilateral 60-60-60 triangular kaleidoscope (p3m1 / *333).  This is the default.',
     'SQUARE: Regular 45-45-90 square kaleidoscope with 8-fold rosettes (p4m / *442).',
@@ -662,6 +666,18 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     ~int(MOP) Operator
     ~int(MKS) KernelShape
     ~int(MCM) ChannelMode
+  ]])
+
+  klass('MotionBlurFX', {
+    base='FilterEffect', src='classes/filter_motionblur.cpp', output='classes/filter_motionblur_def.c',
+    comment='Directional motion blur filter support class.', extended=true, references={ 'MBK', 'FEM' }
+  }, [[
+    ~unit Length          # Full support length of the blur along its major axis in primitive units.
+    ~double Angle         # Major-axis direction in degrees, clockwise in client user coordinates.
+    ~double Spread        # Minor-to-major support ratio from 0 (line kernel) to 1 (equal support lengths).
+    ~int(MBK) Kernel      # Weighting profile along the blur axes.
+    ~int(FEM) EdgeMode    # How to address samples outside the input.
+    ~string XMLDef        # XML description of the xvg:feMotionBlur primitive.
   ]])
 
   klass('OffsetFX', {

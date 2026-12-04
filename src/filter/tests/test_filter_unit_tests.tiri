@@ -80,3 +80,9 @@ end
    assert(total > 0, 'No convolution unit tests were run. Enable UNIT_TESTS when building the module.')
    assert(passed is total, f'Passed {passed} of {total} convolution unit tests. Use --log-api for details.')
 end
+
+@Test function MotionBlurUnitTests()
+   local passed, total = mod.test('filter', 'filter:motionblur')
+   assert(total > 0, 'No motion blur unit tests were run. Enable UNIT_TESTS when building the module.')
+   assert(passed is total, f'Passed {passed} of {total} motion blur unit tests. Use --log-api for details.')
+end

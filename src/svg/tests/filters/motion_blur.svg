@@ -1,0 +1,183 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+MotionBlurFX through xvg:feMotionBlur.
+
+Row 1: brushed metal from stretched noise, blurred horizontally as a floating-point height field and lit by
+xvg:feLighting; rain from scattered dots under an angled GAUSSIAN blur; hard-ended speed streaks from scattered
+confetti under an angled BOX blur; and a motion trail, where a horizontal blur is shifted behind the sharp ball.
+
+Row 2: the Spread progression 0, 0.35 and 1 on the same motif, with GAUSSIAN on the left of each tile and BOX on the
+right.  At a spread of 1 the Gaussian is round, while the box is an oriented square.  The fourth tile blurs a cropped
+input on a rotated and skewed client under CLAMP: the blur follows the client's transform, so the streaks run along
+its skewed X axis and the clamped edges follow the transformed boundary of the crop.
+
+Row 3: the four edge modes on a cropped input, blurred at 30 degrees beyond its subregion: TRANSPARENT fades out,
+CLAMP extends the edges, REPEAT tiles the crop and MIRROR reflects it.
+
+Each tile is a 220 x 220 filter region in its own user space.
+-->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" width="980" height="740"
+  viewBox="0 0 980 740">
+  <defs>
+    <rect id="blank" width="220" height="220" fill="#000"/>
+
+    <g id="ball">
+      <rect width="220" height="220" fill="none"/>
+      <circle cx="150" cy="110" r="32" fill="#e63946"/>
+      <circle cx="140" cy="100" r="10" fill="#ffb4b4"/>
+    </g>
+
+    <g id="motif">
+      <rect width="110" height="220" fill="none"/>
+      <circle cx="55" cy="50" r="9" fill="#fca311"/>
+      <rect x="43" y="98" width="24" height="24" fill="#2ec4b6"/>
+      <path d="M35 185 L55 150 L75 185 Z" fill="#e5e5e5"/>
+    </g>
+
+    <g id="pattern">
+      <rect width="220" height="220" fill="#14213d"/>
+      <rect x="70" y="70" width="40" height="40" fill="#fca311"/>
+      <rect x="110" y="70" width="40" height="40" fill="#2ec4b6"/>
+      <rect x="70" y="110" width="40" height="40" fill="#e5e5e5"/>
+      <rect x="110" y="110" width="40" height="40" fill="#e63946"/>
+      <circle cx="110" cy="110" r="12" fill="#14213d"/>
+    </g>
+
+    <!-- Row 1 -->
+
+    <filter id="brushed" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220">
+      <feTurbulence type="fractalNoise" baseFrequency="0.012 0.15" numOctaves="4" seed="4" xvg:outputMode="height"
+        result="noise"/>
+      <xvg:feMotionBlur in="noise" length="30%" edgeMode="mirror" result="height"/>
+      <feFlood flood-color="#b4bac2" result="albedo"/>
+      <xvg:feLighting in="height" in2="albedo" surfaceScale="0.8" diffuseConstant="0.8" specularConstant="1.2"
+        specularExponent="30" ambient="#404448">
+        <feDistantLight azimuth="250" elevation="40"/>
+      </xvg:feLighting>
+    </filter>
+
+    <filter id="rain" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <feFlood flood-color="#dce8ff" x="0" y="0" width="3" height="3" result="drop"/>
+      <xvg:feScatter seed="3" cellSize="14" density="1" size="3" sizeJitter="0.4" result="drops">
+        <xvg:particle in="drop"/>
+      </xvg:feScatter>
+      <xvg:feMotionBlur in="drops" length="40" angle="75" result="streaks"/>
+      <feComponentTransfer in="streaks" result="bright">
+        <feFuncA type="linear" slope="3"/>
+      </feComponentTransfer>
+      <feFlood flood-color="#1b2a41" result="sky"/>
+      <feMerge><feMergeNode in="sky"/><feMergeNode in="bright"/></feMerge>
+    </filter>
+
+    <filter id="speed" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <feFlood flood-color="#f4d35e" x="0" y="0" width="6" height="6" result="yellow"/>
+      <feFlood flood-color="#2a9d8f" x="0" y="0" width="6" height="6" result="teal"/>
+      <feFlood flood-color="#e63946" x="0" y="0" width="6" height="6" result="red"/>
+      <xvg:feScatter seed="9" cellSize="24" density="0.8" size="5" sizeJitter="0.3" result="dots">
+        <xvg:particle in="yellow"/>
+        <xvg:particle in="teal"/>
+        <xvg:particle in="red"/>
+      </xvg:feScatter>
+      <xvg:feMotionBlur in="dots" length="60" angle="-20" kernel="box" result="streaks"/>
+      <feComponentTransfer in="streaks" result="bright">
+        <feFuncA type="linear" slope="4"/>
+      </feComponentTransfer>
+      <feFlood flood-color="#1d2333" result="ground"/>
+      <feMerge><feMergeNode in="ground"/><feMergeNode in="bright"/></feMerge>
+    </filter>
+
+    <filter id="trail" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220">
+      <xvg:feMotionBlur in="SourceGraphic" length="120" result="blurred"/>
+      <feOffset in="blurred" dx="-45" result="behind"/>
+      <feComponentTransfer in="behind" result="faint">
+        <feFuncA type="linear" slope="0.8"/>
+      </feComponentTransfer>
+      <feFlood flood-color="#f1faee" result="paper"/>
+      <feMerge><feMergeNode in="paper"/><feMergeNode in="faint"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+
+    <!-- Row 2.  Each filter covers half of a tile. -->
+
+    <filter id="gauss-0" filterUnits="userSpaceOnUse" x="0" y="0" width="110" height="220">
+      <xvg:feMotionBlur in="SourceGraphic" length="40" angle="30"/>
+    </filter>
+    <filter id="box-0" filterUnits="userSpaceOnUse" x="0" y="0" width="110" height="220">
+      <xvg:feMotionBlur in="SourceGraphic" length="40" angle="30" kernel="box"/>
+    </filter>
+    <filter id="gauss-35" filterUnits="userSpaceOnUse" x="0" y="0" width="110" height="220">
+      <xvg:feMotionBlur in="SourceGraphic" length="40" angle="30" spread="0.35"/>
+    </filter>
+    <filter id="box-35" filterUnits="userSpaceOnUse" x="0" y="0" width="110" height="220">
+      <xvg:feMotionBlur in="SourceGraphic" length="40" angle="30" spread="0.35" kernel="box"/>
+    </filter>
+    <filter id="gauss-100" filterUnits="userSpaceOnUse" x="0" y="0" width="110" height="220">
+      <xvg:feMotionBlur in="SourceGraphic" length="40" angle="30" spread="1"/>
+    </filter>
+    <filter id="box-100" filterUnits="userSpaceOnUse" x="0" y="0" width="110" height="220">
+      <xvg:feMotionBlur in="SourceGraphic" length="40" angle="30" spread="1" kernel="box"/>
+    </filter>
+
+    <!-- The crop is inset from the coloured squares, so that the clamped edges do not repeat the antialiased
+         boundary with the dark background. -->
+
+    <filter id="skewed" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220">
+      <feOffset in="SourceGraphic" x="78" y="78" width="64" height="64" result="crop"/>
+      <xvg:feMotionBlur in="crop" length="60" spread="0.2" edgeMode="clamp" x="0" y="0" width="220" height="220"/>
+    </filter>
+
+    <!-- Row 3.  The crop is the centre of the pattern, from 70 to 150 on both axes. -->
+
+    <filter id="edge-transparent" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220">
+      <feOffset in="SourceGraphic" x="70" y="70" width="80" height="80" result="crop"/>
+      <xvg:feMotionBlur in="crop" length="60" angle="30" x="0" y="0" width="220" height="220"/>
+    </filter>
+    <filter id="edge-clamp" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220">
+      <feOffset in="SourceGraphic" x="70" y="70" width="80" height="80" result="crop"/>
+      <xvg:feMotionBlur in="crop" length="60" angle="30" edgeMode="clamp" x="0" y="0" width="220" height="220"/>
+    </filter>
+    <filter id="edge-repeat" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220">
+      <feOffset in="SourceGraphic" x="70" y="70" width="80" height="80" result="crop"/>
+      <xvg:feMotionBlur in="crop" length="60" angle="30" edgeMode="repeat" x="0" y="0" width="220" height="220"/>
+    </filter>
+    <filter id="edge-mirror" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220">
+      <feOffset in="SourceGraphic" x="70" y="70" width="80" height="80" result="crop"/>
+      <xvg:feMotionBlur in="crop" length="60" angle="30" edgeMode="mirror" x="0" y="0" width="220" height="220"/>
+    </filter>
+  </defs>
+
+  <rect width="980" height="740" fill="#f6f4ef"/>
+
+  <g transform="translate(20 20)"><use href="#blank" filter="url(#brushed)"/></g>
+  <g transform="translate(260 20)"><use href="#blank" filter="url(#rain)"/></g>
+  <g transform="translate(500 20)"><use href="#blank" filter="url(#speed)"/></g>
+  <g transform="translate(740 20)"><use href="#ball" filter="url(#trail)"/></g>
+
+  <g transform="translate(20 260)">
+    <rect width="220" height="220" fill="#14213d"/>
+    <use href="#motif" filter="url(#gauss-0)"/>
+    <g transform="translate(110 0)"><use href="#motif" filter="url(#box-0)"/></g>
+  </g>
+  <g transform="translate(260 260)">
+    <rect width="220" height="220" fill="#14213d"/>
+    <use href="#motif" filter="url(#gauss-35)"/>
+    <g transform="translate(110 0)"><use href="#motif" filter="url(#box-35)"/></g>
+  </g>
+  <g transform="translate(500 260)">
+    <rect width="220" height="220" fill="#14213d"/>
+    <use href="#motif" filter="url(#gauss-100)"/>
+    <g transform="translate(110 0)"><use href="#motif" filter="url(#box-100)"/></g>
+  </g>
+  <g transform="translate(740 260)">
+    <g transform="translate(110 110) rotate(-25) skewX(25) scale(0.5) translate(-110 -110)">
+      <use href="#pattern" filter="url(#skewed)"/>
+    </g>
+  </g>
+
+  <g transform="translate(20 500)"><use href="#pattern" filter="url(#edge-transparent)"/></g>
+  <g transform="translate(260 500)"><use href="#pattern" filter="url(#edge-clamp)"/></g>
+  <g transform="translate(500 500)"><use href="#pattern" filter="url(#edge-repeat)"/></g>
+  <g transform="translate(740 500)"><use href="#pattern" filter="url(#edge-mirror)"/></g>
+</svg>

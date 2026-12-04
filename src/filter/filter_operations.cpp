@@ -37,6 +37,7 @@ filter_operation describe_filter_operation(const extFilterEffect *Effect)
       case CLASSID::MATHFX:         return describe_mathfx(Effect);
       case CLASSID::MERGEFX:        return { MERGE };
       case CLASSID::MORPHOLOGYFX:   return describe_morphfx(Effect);
+      case CLASSID::MOTIONBLURFX:   return describe_motionblurfx(Effect);
       case CLASSID::OFFSETFX:       return describe_offsetfx(Effect);
       case CLASSID::PAVINGFX:       return describe_pavingfx(Effect);
       case CLASSID::PERCENTILEFX:   return describe_percentilefx(Effect);
