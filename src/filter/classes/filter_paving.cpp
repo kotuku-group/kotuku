@@ -421,27 +421,12 @@ static ERR PAVINGFX_Draw(extPavingFX *Self, struct acDraw *Args)
 
    // Express the primitive subregion, filter region and inverse sampling transform in primitiveUnits.
 
-   double unit_ox = 0, unit_oy = 0, unit_width = 1, unit_height = 1;
-   if (render.PrimitiveUnits IS VUNIT::BOUNDING_BOX) {
-      const auto &bounds = render.ClientBounds;
-      unit_ox = bounds.left;
-      unit_oy = bounds.top;
-      unit_width = bounds.width();
-      unit_height = bounds.height();
-      if ((unit_width <= 0) or (unit_height <= 0)) return ERR::Okay;
-   }
+   primitive_frame frame;
+   if (not frame.init(render)) return ERR::Okay;
+   const auto region = frame.map(step->Subregion);
+   const auto domain = frame.map(render.FilterRegion);
 
-   auto to_primitive = [&](const TClipRectangle<double> &Area) -> TClipRectangle<double> {
-      return { (Area.left - unit_ox) / unit_width, (Area.top - unit_oy) / unit_height,
-         (Area.right - unit_ox) / unit_width, (Area.bottom - unit_oy) / unit_height };
-   };
-   const auto region = to_primitive(step->Subregion);
-   const auto domain = to_primitive(render.FilterRegion);
-
-   agg::trans_affine sampling;
-   sampling.scale(unit_width, unit_height);
-   sampling.translate(unit_ox, unit_oy);
-   sampling *= render.Transform;
+   auto sampling = frame.transform(render.Transform);
    TClipRectangle<double> samples = { filter_pixel_centre(0), filter_pixel_centre(0),
       filter_pixel_centre(width - 1), filter_pixel_centre(height - 1) };
    if ((not finite_region(region)) or (not finite_region(domain)) or (not invert_filter_transform(sampling)) or
@@ -451,18 +436,15 @@ static ERR PAVINGFX_Draw(extPavingFX *Self, struct acDraw *Args)
 
    const double domain_w = domain.width(), domain_h = domain.height();
    const double diagonal = filter_render_context::normalised_diagonal(domain_w, domain_h);
-   auto resolve = [](const Unit &Length, double Reference) {
-      return Length.scaled() ? Length.Value * Reference : Length.Value;
-   };
 
-   const double elem_w  = resolve(Self->ElementWidth, domain_w);
-   const double elem_h  = resolve(Self->ElementHeight, domain_h);
-   const double orig_x  = domain.left + resolve(Self->OriginX, domain_w);
-   const double orig_y  = domain.top + resolve(Self->OriginY, domain_h);
-   const double joint_w  = resolve(Self->JointWidth, diagonal);
-   const double bevel_w  = resolve(Self->BevelWidth, diagonal);
-   const double corner_r = resolve(Self->CornerRadius, diagonal);
-   const double edge_soft = resolve(Self->EdgeSoftness, diagonal);
+   const double elem_w  = resolve_unit(Self->ElementWidth, domain_w);
+   const double elem_h  = resolve_unit(Self->ElementHeight, domain_h);
+   const double orig_x  = domain.left + resolve_unit(Self->OriginX, domain_w);
+   const double orig_y  = domain.top + resolve_unit(Self->OriginY, domain_h);
+   const double joint_w  = resolve_unit(Self->JointWidth, diagonal);
+   const double bevel_w  = resolve_unit(Self->BevelWidth, diagonal);
+   const double corner_r = resolve_unit(Self->CornerRadius, diagonal);
+   const double edge_soft = resolve_unit(Self->EdgeSoftness, diagonal);
    if ((not std::isfinite(elem_w)) or (not std::isfinite(elem_h)) or (not std::isfinite(orig_x)) or
        (not std::isfinite(orig_y)) or (not std::isfinite(joint_w)) or (not std::isfinite(bevel_w)) or
        (not std::isfinite(corner_r)) or (not std::isfinite(edge_soft))) {
@@ -509,8 +491,8 @@ static ERR PAVINGFX_Draw(extPavingFX *Self, struct acDraw *Args)
    agg::trans_affine pattern_to_scene;
    if (angle != 0.0) pattern_to_scene.rotate(angle * agg::pi / 180.0);
    pattern_to_scene.translate(orig_x, orig_y);
-   pattern_to_scene.scale(unit_width, unit_height);
-   pattern_to_scene.translate(unit_ox, unit_oy);
+   pattern_to_scene.scale(frame.Width, frame.Height);
+   pattern_to_scene.translate(frame.X, frame.Y);
    pattern_to_scene *= render.ToScene;
    if (not finite_transform(pattern_to_scene)) return ERR::InvalidValue;
 
@@ -586,26 +568,11 @@ static ERR PAVINGFX_Draw(extPavingFX *Self, struct acDraw *Args)
    const bool use_cache = (not scalar) and (not has_upstream) and (not mapped);
 
    if (use_cache) {
-      if (not Self->Bitmap) {
-         Self->Dirty = true;
-         if (not (Self->Bitmap = objBitmap::create::local(fl::Name("paving_bmp"),
-            fl::Width(width),
-            fl::Height(height),
-            fl::BitsPerPixel(32),
-            fl::Flags(BMF::ALPHA_CHANNEL),
-            fl::BlendMode(BLM::NONE),
-            fl::ColourSpace(CS::SRGB)))) return ERR::CreateObject;
-      }
-      else if ((Self->Bitmap->Width != width) or (Self->Bitmap->Height != height)) {
-         Self->Dirty = true;
-         if (auto error = Self->Bitmap->resize(width, height); error != ERR::Okay) return error;
-      }
+      if (auto error = prepare_cache_bitmap(Self->Bitmap, "paving_bmp", width, height, Self->Dirty);
+          error != ERR::Okay) return error;
 
-      auto same_area = [](const TClipRectangle<double> &A, const TClipRectangle<double> &B) {
-         return (A.left IS B.left) and (A.top IS B.top) and (A.right IS B.right) and (A.bottom IS B.bottom);
-      };
       if ((not Self->CacheTransform.is_equal(sampling, 0.0)) or (Self->CacheColourSpace != effect_colour_space(Self)) or
-          (not same_area(Self->CacheRegion, region)) or (not same_area(Self->CacheDomain, domain))) {
+          (Self->CacheRegion.as_array() != region.as_array()) or (Self->CacheDomain.as_array() != domain.as_array())) {
          Self->Dirty = true;
       }
 
@@ -857,54 +824,32 @@ static void paving_modified(extPavingFX *Self)
 
 template <class T> static ERR update_paving(extPavingFX *Self, T &Field, T Value)
 {
-   if (Field != Value) {
-      Field = Value;
-      paving_modified(Self);
-   }
+   if (filter_assign(Field, Value)) paving_modified(Self);
    return ERR::Okay;
 }
 
 static ERR update_paving_range(extPavingFX *Self, double &Field, double Value, double Min, double Max)
 {
-   if (not std::isfinite(Value)) return ERR::InvalidValue;
-   if ((Value < Min) or (Value > Max)) return ERR::OutOfRange;
+   if (auto error = filter_check_range(Value, Min, Max); error != ERR::Okay) return error;
    return update_paving(Self, Field, Value);
 }
 
 static ERR update_paving_unit(extPavingFX *Self, Unit &Field, const Unit &Value, bool Positive, bool NonNegative)
 {
-   if (not std::isfinite(Value.Value)) return ERR::InvalidValue;
-   if (Positive and (Value.Value <= 0)) return ERR::OutOfRange;
-   if (NonNegative and (Value.Value < 0)) return ERR::OutOfRange;
-   if ((Field.Value != Value.Value) or (Field.scaled() != Value.scaled())) {
-      Field = Unit(Value.Value, Value.scaled() ? FD_SCALED : 0);
-      paving_modified(Self);
-   }
-   return ERR::Okay;
+   const double minimum = (Positive or NonNegative) ? 0.0 : -std::numeric_limits<double>::infinity();
+   if (auto error = filter_check_unit(Value, minimum, Positive); error != ERR::Okay) return error;
+   return update_paving(Self, Field, Value);
 }
+
+// A null colour makes the field transparent.
 
 static ERR update_paving_colour(extPavingFX *Self, FRGB &Field, const FRGB *Value)
 {
-   FRGB clamped;
+   FRGB colour = { Field.Red, Field.Green, Field.Blue, 0.0f };
    if (Value) {
-      if ((not std::isfinite(Value->Red)) or (not std::isfinite(Value->Green)) or
-          (not std::isfinite(Value->Blue)) or (not std::isfinite(Value->Alpha))) {
-         return ERR::InvalidValue;
-      }
-      clamped = {
-         std::clamp(Value->Red, 0.0f, 1.0f),
-         std::clamp(Value->Green, 0.0f, 1.0f),
-         std::clamp(Value->Blue, 0.0f, 1.0f),
-         std::clamp(Value->Alpha, 0.0f, 1.0f)
-      };
+      if (auto error = filter_clamp_colour(*Value, colour); error != ERR::Okay) return error;
    }
-   else clamped = { Field.Red, Field.Green, Field.Blue, 0.0f };
-
-   if (not same_colour(Field, clamped)) {
-      Field = clamped;
-      paving_modified(Self);
-   }
-   return ERR::Okay;
+   return update_paving(Self, Field, colour);
 }
 
 /*********************************************************************************************************************

@@ -7,10 +7,9 @@ MODTest() with the option "filter:tile".
 
 *********************************************************************************************************************/
 
-namespace tile_tests {
+#include "unit_filter_check.h"
 
-#define CHECK(Condition, Format, ...) \
-   if (not (Condition)) { Log.error("Line %d: " Format, __LINE__ __VA_OPT__(,) __VA_ARGS__); return false; }
+namespace tile_tests {
 
 // Value modulo Period in [0, Period), computed independently of tile_wrap() for reference values.
 

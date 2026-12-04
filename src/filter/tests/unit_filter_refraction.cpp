@@ -5,10 +5,9 @@ Included by classes/filter_refraction.cpp and run through MODTest() with the opt
 
 *********************************************************************************************************************/
 
-namespace refraction_tests {
+#include "unit_filter_check.h"
 
-#define CHECK(Condition, Format, ...) \
-   if (not (Condition)) { Log.error("Line %d: " Format, __LINE__ __VA_OPT__(,) __VA_ARGS__); return false; }
+namespace refraction_tests {
 
 //********************************************************************************************************************
 

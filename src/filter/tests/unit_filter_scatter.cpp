@@ -8,10 +8,9 @@ Included by classes/filter_scatter.cpp and run through MODTest() with the option
 
 *********************************************************************************************************************/
 
-namespace scatter_tests {
+#include "unit_filter_check.h"
 
-#define CHECK(Condition, Format, ...) \
-   if (not (Condition)) { Log.error("Line %d: " Format, __LINE__ __VA_OPT__(,) __VA_ARGS__); return false; }
+namespace scatter_tests {
 
 scatter_layer default_layer(int64_t Seed = 1)
 {
@@ -562,6 +561,8 @@ bool test_flip(kt::Log &Log)
    }
    return true;
 }
+
+#undef CHECK
 
 } // namespace scatter_tests
 

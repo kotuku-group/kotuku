@@ -7,12 +7,11 @@ Included by classes/filter_channel.cpp and run through MODTest() with the option
 
 #include "../channel_colour.h"
 
+#include "unit_filter_check.h"
+
 namespace channel_tests {
 
 using namespace channel_colour;
-
-#define CHECK(Condition, Format, ...) \
-   if (not (Condition)) { Log.error("Line %d: " Format, __LINE__ __VA_OPT__(,) __VA_ARGS__); return false; }
 
 using forward = triplet (*)(uint8_t, uint8_t, uint8_t);
 using inverse = bool (*)(triplet, CGM, triplet &);

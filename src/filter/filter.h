@@ -210,6 +210,23 @@ constexpr int NORMAL_MAP_CENTRE = 128;
 constexpr int NORMAL_MAP_RANGE = 127;
 
 //********************************************************************************************************************
+// Encodes a normal component as a normal map byte.  Components are clamped to [-1, 1] and computed at the precision
+// of T.
+
+template <class T> inline uint8_t encode_normal_channel(T Component)
+{
+   return uint8_t(NORMAL_MAP_CENTRE + NORMAL_MAP_RANGE * std::clamp(Component, T(-1), T(1)) + T(0.5));
+}
+
+//********************************************************************************************************************
+// Converts a premultiplied 8-bit colour component to straight colour, rounded to nearest.  Alpha must be non-zero.
+
+inline int filter_unpremultiply(int Component, int Alpha)
+{
+   return std::min(255, ((Component * 255) + (Alpha>>1)) / Alpha);
+}
+
+//********************************************************************************************************************
 // A read-only view of an intermediate result.  Valid is half-open in local coordinates, Origin locates (0,0) in scene
 // device pixels, and Stride is in bytes.  Bitmap, Encoding and Alpha describe RGBA8 only.  Numerical rows hold one
 // float or two interleaved floats per pixel.
@@ -945,6 +962,136 @@ inline auto planned_filter_params(const extFilterEffect *Effect)
       const auto active = Effect->FilterExtension->ParamActive;
       return (not active) or active(Effect, Binding.Desc->ParamID);
    });
+}
+
+//********************************************************************************************************************
+// Field setter helpers.  filter_assign() stores Value and returns true if it differs from Field, so that callers can
+// invalidate their caches and notify the scene only when a field changes.  The check functions validate a value
+// without storing it, returning ERR::InvalidValue for non-finite input and ERR::OutOfRange for values out of bounds.
+
+template <class T> inline bool filter_assign(T &Field, const T &Value)
+{
+   if (Field != Value) {
+      Field = Value;
+      return true;
+   }
+   return false;
+}
+
+// Units compare by value and scaling.  Only the FD_SCALED flag is retained.
+
+inline bool filter_assign(Unit &Field, const Unit &Value)
+{
+   if ((Field.Value IS Value.Value) and (Field.scaled() IS Value.scaled())) return false;
+   Field = Unit(Value.Value, Value.scaled() ? FD_SCALED : 0);
+   return true;
+}
+
+inline bool filter_assign(FRGB &Field, const FRGB &Value)
+{
+   if (same_colour(Field, Value)) return false;
+   Field = Value;
+   return true;
+}
+
+// Stores Value in Field and notifies the scene if it changed.
+
+template <class T> static inline ERR update_effect(extFilterEffect *Effect, T &Field, T Value)
+{
+   if (filter_assign(Field, Value)) effect_modified(Effect);
+   return ERR::Okay;
+}
+
+inline ERR filter_check_range(double Value, double Min, double Max)
+{
+   if (not std::isfinite(Value)) return ERR::InvalidValue;
+   if ((Value < Min) or (Value > Max)) return ERR::OutOfRange;
+   return ERR::Okay;
+}
+
+// Unit values must be at least Minimum, or greater than Minimum if Exclusive.
+
+inline ERR filter_check_unit(const Unit &Value, double Minimum, bool Exclusive = false)
+{
+   if (not std::isfinite(Value.Value)) return ERR::InvalidValue;
+   if (Exclusive ? (Value.Value <= Minimum) : (Value.Value < Minimum)) return ERR::OutOfRange;
+   return ERR::Okay;
+}
+
+// Validates a colour and returns it in Result with each component clamped to [0, 1].
+
+inline ERR filter_clamp_colour(const FRGB &Value, FRGB &Result)
+{
+   if ((not std::isfinite(Value.Red)) or (not std::isfinite(Value.Green)) or
+       (not std::isfinite(Value.Blue)) or (not std::isfinite(Value.Alpha))) return ERR::InvalidValue;
+   Result = {
+      std::clamp(Value.Red, 0.0f, 1.0f), std::clamp(Value.Green, 0.0f, 1.0f),
+      std::clamp(Value.Blue, 0.0f, 1.0f), std::clamp(Value.Alpha, 0.0f, 1.0f)
+   };
+   return ERR::Okay;
+}
+
+//********************************************************************************************************************
+// Resolves a Unit against Reference, the length that a scaled (percentage) value is relative to.
+
+inline double resolve_unit(const Unit &Length, double Reference)
+{
+   return Length.scaled() ? Length.Value * Reference : Length.Value;
+}
+
+//********************************************************************************************************************
+// The coordinate frame of primitiveUnits.  In BOUNDING_BOX units the frame is the client's bounding box, otherwise it
+// is the identity.  init() returns false if the bounding box is empty, in which case there is nothing to draw.
+
+struct primitive_frame {
+   double X = 0, Y = 0, Width = 1, Height = 1;
+
+   bool init(const filter_render_context &Render) {
+      if (Render.PrimitiveUnits IS VUNIT::BOUNDING_BOX) {
+         const auto &bounds = Render.ClientBounds;
+         X      = bounds.left;
+         Y      = bounds.top;
+         Width  = bounds.width();
+         Height = bounds.height();
+         if ((Width <= 0) or (Height <= 0)) return false;
+      }
+      return true;
+   }
+
+   // Maps an area in scene user space to primitive units.
+
+   TClipRectangle<double> map(const TClipRectangle<double> &Area) const {
+      return { (Area.left - X) / Width, (Area.top - Y) / Height, (Area.right - X) / Width, (Area.bottom - Y) / Height };
+   }
+
+   // Returns the transform from primitive units to the space that Base maps scene user space to.
+
+   agg::trans_affine transform(const agg::trans_affine &Base) const {
+      agg::trans_affine result;
+      result.scale(Width, Height);
+      result.translate(X, Y);
+      result *= Base;
+      return result;
+   }
+};
+
+//********************************************************************************************************************
+// Prepares the retained 32-bit image of a procedural effect at Width x Height.  Dirty is set if the bitmap is created
+// or resized, because its content is then undefined.
+
+inline ERR prepare_cache_bitmap(objBitmap *&Bitmap, CSTRING Name, int Width, int Height, bool &Dirty)
+{
+   if (not Bitmap) {
+      Dirty = true;
+      Bitmap = objBitmap::create::local(fl::Name(Name), fl::Width(Width), fl::Height(Height), fl::BitsPerPixel(32),
+         fl::Flags(BMF::ALPHA_CHANNEL), fl::BlendMode(BLM::NONE), fl::ColourSpace(CS::SRGB));
+      return Bitmap ? ERR::Okay : ERR::CreateObject;
+   }
+   else if ((Bitmap->Width != Width) or (Bitmap->Height != Height)) {
+      Dirty = true;
+      return Bitmap->resize(Width, Height);
+   }
+   return ERR::Okay;
 }
 
 //********************************************************************************************************************

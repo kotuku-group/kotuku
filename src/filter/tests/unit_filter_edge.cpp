@@ -5,10 +5,9 @@ Included by classes/filter_edge.cpp and run through MODTest() with the option "f
 
 *********************************************************************************************************************/
 
-namespace edge_tests {
+#include "unit_filter_check.h"
 
-#define CHECK(Condition, Format, ...) \
-   if (not (Condition)) { Log.error("Line %d: " Format, __LINE__ __VA_OPT__(,) __VA_ARGS__); return false; }
+namespace edge_tests {
 
 bool near(double A, double B, double Tolerance = 1e-12)
 {
@@ -125,10 +124,10 @@ bool test_normal_encoding(kt::Log &Log)
 {
    const auto flat = edge_normal(0, 0, 1);
    CHECK((flat[0] IS 0) and (flat[1] IS 0) and (flat[2] IS 1), "A level surface faces the viewer");
-   CHECK((edge_normal_channel(flat[0]) IS 128) and (edge_normal_channel(flat[2]) IS 255),
+   CHECK((encode_normal_channel(flat[0]) IS 128) and (encode_normal_channel(flat[2]) IS 255),
       "A flat normal encodes as (128, 128, 255)");
-   CHECK((edge_normal_channel(-1) IS 1) and (edge_normal_channel(-2) IS 1) and (edge_normal_channel(2) IS 255),
-      "Components are clamped to the encodable range");
+   CHECK((encode_normal_channel(-1.0) IS 1) and (encode_normal_channel(-2.0) IS 1) and
+      (encode_normal_channel(2.0) IS 255), "Components are clamped to the encodable range");
    CHECK(edge_normal(5, -3, 0)[2] IS 1, "Zero height scale gives a flat normal");
 
    // A 45 degree slope up to the right tilts the normal towards -X.

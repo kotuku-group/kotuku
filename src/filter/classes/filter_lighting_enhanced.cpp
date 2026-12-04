@@ -634,9 +634,9 @@ ERR extLightingFX::prepare_matcap()
 
          int r = pixel[R], g = pixel[G], b = pixel[B];
          if ((premul) and (alpha < 255)) {
-            r = std::min(255, ((r * 255) + (alpha / 2)) / alpha);
-            g = std::min(255, ((g * 255) + (alpha / 2)) / alpha);
-            b = std::min(255, ((b * 255) + (alpha / 2)) / alpha);
+            r = filter_unpremultiply(r, alpha);
+            g = filter_unpremultiply(g, alpha);
+            b = filter_unpremultiply(b, alpha);
          }
          const float level = float(alpha) * (1.0f / 255.0f);
          out[0] = lut[r] * level;
@@ -667,9 +667,9 @@ static inline albedo_sample read_albedo(const lit_surface &Surface, const uint8_
 
    int r = pixel[R], g = pixel[G], b = pixel[B];
    if ((Surface.albedo_premul) and (alpha < 255)) {
-      r = std::min(255, ((r * 255) + (alpha / 2)) / alpha);
-      g = std::min(255, ((g * 255) + (alpha / 2)) / alpha);
-      b = std::min(255, ((b * 255) + (alpha / 2)) / alpha);
+      r = filter_unpremultiply(r, alpha);
+      g = filter_unpremultiply(g, alpha);
+      b = filter_unpremultiply(b, alpha);
    }
    const float *lut = Surface.albedo_lut;
    return { lut[r], lut[g], lut[b], float(alpha) * (1.0f / 255.0f) };
@@ -1055,8 +1055,7 @@ void extLightingFX::render_enhanced(int StartY, int EndY, const lit_surface &Sur
       auto dptr = dest_base + y * Target->LineWidth;
       if (normal_map) {
          auto encode = [](float Component, float Fallback) -> uint8_t {
-            const float value = std::isfinite(Component) ? std::clamp(Component, -1.0f, 1.0f) : Fallback;
-            return uint8_t(NORMAL_MAP_CENTRE + NORMAL_MAP_RANGE * value + 0.5f);
+            return encode_normal_channel(std::isfinite(Component) ? Component : Fallback);
          };
          for (int x=0; x < Width; ++x, dptr += bpp) {
             dptr[R] = encode(nx[x], 0);

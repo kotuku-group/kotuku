@@ -139,14 +139,11 @@ static ERR cellular_lattice_transform(const extCellularFX *Self, const TClipRect
    double Angle, agg::trans_affine &Lattice)
 {
    const double width = Domain.width(), height = Domain.height();
-   auto resolve = [](const Unit &Length, double Reference) {
-      return Length.scaled() ? Length.Value * Reference : Length.Value;
-   };
 
-   const double cell_width = resolve(Self->CellWidth, width);
-   const double cell_height = resolve(Self->CellHeight, height);
-   const double origin_x = Domain.left + resolve(Self->OriginX, width);
-   const double origin_y = Domain.top + resolve(Self->OriginY, height);
+   const double cell_width = resolve_unit(Self->CellWidth, width);
+   const double cell_height = resolve_unit(Self->CellHeight, height);
+   const double origin_x = Domain.left + resolve_unit(Self->OriginX, width);
+   const double origin_y = Domain.top + resolve_unit(Self->OriginY, height);
    if ((not std::isfinite(cell_width)) or (not std::isfinite(cell_height)) or (not std::isfinite(origin_x)) or
        (not std::isfinite(origin_y))) return ERR::InvalidValue;
    if ((cell_width <= 0) or (cell_height <= 0)) return ERR::NothingDone;
@@ -216,27 +213,12 @@ static ERR CELLULARFX_Draw(extCellularFX *Self, struct acDraw *Args)
 
    // Express the primitive subregion, the filter region and the inverse sampling transform in primitiveUnits.
 
-   double origin_x = 0, origin_y = 0, unit_width = 1, unit_height = 1;
-   if (render.PrimitiveUnits IS VUNIT::BOUNDING_BOX) {
-      const auto &bounds = render.ClientBounds;
-      origin_x = bounds.left;
-      origin_y = bounds.top;
-      unit_width = bounds.width();
-      unit_height = bounds.height();
-      if ((unit_width <= 0) or (unit_height <= 0)) return ERR::Okay;
-   }
+   primitive_frame frame;
+   if (not frame.init(render)) return ERR::Okay;
+   const auto region = frame.map(step->Subregion);
+   const auto domain = frame.map(render.FilterRegion);
 
-   auto to_primitive = [&](const TClipRectangle<double> &Area) -> TClipRectangle<double> {
-      return { (Area.left - origin_x) / unit_width, (Area.top - origin_y) / unit_height,
-         (Area.right - origin_x) / unit_width, (Area.bottom - origin_y) / unit_height };
-   };
-   const auto region = to_primitive(step->Subregion);
-   const auto domain = to_primitive(render.FilterRegion);
-
-   agg::trans_affine sampling;
-   sampling.scale(unit_width, unit_height);
-   sampling.translate(origin_x, origin_y);
-   sampling *= render.Transform;
+   auto sampling = frame.transform(render.Transform);
    TClipRectangle<double> samples = { filter_pixel_centre(0), filter_pixel_centre(0),
       filter_pixel_centre(width - 1), filter_pixel_centre(height - 1) };
    if ((not finite_region(region)) or (not finite_region(domain)) or (not invert_filter_transform(sampling)) or
@@ -279,26 +261,11 @@ static ERR CELLULARFX_Draw(extCellularFX *Self, struct acDraw *Args)
    const bool use_cache = (not scalar) and (not mapped);
 
    if (use_cache) {
-      if (not Self->Bitmap) {
-         Self->Dirty = true;
-         if (not (Self->Bitmap = objBitmap::create::local(fl::Name("cellular_bmp"),
-            fl::Width(width),
-            fl::Height(height),
-            fl::BitsPerPixel(32),
-            fl::Flags(BMF::ALPHA_CHANNEL),
-            fl::BlendMode(BLM::NONE),
-            fl::ColourSpace(CS::SRGB)))) return ERR::CreateObject;
-      }
-      else if ((Self->Bitmap->Width != width) or (Self->Bitmap->Height != height)) {
-         Self->Dirty = true;
-         if (auto error = Self->Bitmap->resize(width, height); error != ERR::Okay) return error;
-      }
+      if (auto error = prepare_cache_bitmap(Self->Bitmap, "cellular_bmp", width, height, Self->Dirty);
+          error != ERR::Okay) return error;
 
-      auto same_area = [](const TClipRectangle<double> &A, const TClipRectangle<double> &B) {
-         return (A.left IS B.left) and (A.top IS B.top) and (A.right IS B.right) and (A.bottom IS B.bottom);
-      };
       if ((not Self->CacheTransform.is_equal(sampling, 0.0)) or (Self->CacheColourSpace != effect_colour_space(Self)) or
-          (not same_area(Self->CacheRegion, region)) or (not same_area(Self->CacheDomain, domain))) {
+          (Self->CacheRegion.as_array() != region.as_array()) or (Self->CacheDomain.as_array() != domain.as_array())) {
          Self->Dirty = true;
       }
 
