@@ -48,8 +48,8 @@ inline double filter_wrap_normalised(double Value, FEM Mode)
 //********************************************************************************************************************
 // Applies an edge mode to the taps of a rotated or skewed source region, whose pixels do not fill its device bounding
 // box.  Addressing taps on that box would read its empty corners, so a tap whose pixel centre lies outside the region
-// is instead clamped, wrapped or mirrored into the region in normalised coordinates, and the nearest pixel with its
-// centre inside the region is read.  This follows the rotated path of TileFX.
+// is instead clamped, wrapped or mirrored into the region in normalised coordinates.  CLAMP prefers a pixel whose
+// entire footprint lies inside a slanted region.  The nearest pixel centre inside the region is the fallback.
 //
 // The region is described by the affine transform from normalised source coordinates, where the region spans 0 to 1
 // on both axes, to sample indices, which have pixel centres at integers:
@@ -60,6 +60,7 @@ inline double filter_wrap_normalised(double Value, FEM Mode)
 struct filter_tap_resolver {
    double XX, XY, X0, YX, YY, Y0;       // Normalised source coordinates to sample indices
    double IXX, IXY, IX0, IYX, IYY, IY0; // Sample indices to normalised source coordinates
+   double ClampInsetX = 0, ClampInsetY = 0;
    FEM Edge;
 
    filter_tap_resolver(double pXX, double pXY, double pX0, double pYX, double pYY, double pY0, FEM pEdge) :
@@ -72,6 +73,13 @@ struct filter_tap_resolver {
       IYY = XX / det;
       IX0 = -((IXX * X0) + (IXY * Y0));
       IY0 = -((IYX * X0) + (IYY * Y0));
+
+      // The projection of a half-pixel square onto each normalised axis bounds both the pixel footprint and
+      // nearest-centre rounding.  Allow for both to avoid extending the antialiased pixels at a slanted edge.
+      if ((Edge IS FEM::CLAMP) and (((XX != 0) and (XY != 0)) or ((YX != 0) and (YY != 0)))) {
+         ClampInsetX = std::abs(IXX) + std::abs(IXY);
+         ClampInsetY = std::abs(IYX) + std::abs(IYY);
+      }
    }
 
    void to_normalised(double X, double Y, double &NX, double &NY) const {
@@ -95,7 +103,7 @@ struct filter_tap_resolver {
       return Low <= High;
    }
 
-   // Replaces an outside tap with the nearest in-region pixel selected by the edge mode.  Returns false if
+   // Replaces an outside tap with an in-region pixel selected by the edge mode.  Returns false if
    // there is no such tap in reach of the captured source.  TRANSPARENT rejects outside taps.
 
    bool resolve(int64_t &X, int64_t &Y, int Left, int Top, int Right, int Bottom) const {
@@ -104,6 +112,18 @@ struct filter_tap_resolver {
       double nx, ny;
       to_normalised(double(X), double(Y), nx, ny);
       if (Edge IS FEM::CLAMP) {
+         if ((ClampInsetX > 0) and (ClampInsetX <= 0.5) and (ClampInsetY <= 0.5)) {
+            const double ix = std::clamp(nx, ClampInsetX, 1.0 - ClampInsetX);
+            const double iy = std::clamp(ny, ClampInsetY, 1.0 - ClampInsetY);
+            const double px = std::nearbyint((XX * ix) + (XY * iy) + X0);
+            const double py = std::nearbyint((YX * ix) + (YY * iy) + Y0);
+            if ((px >= Left) and (px < Right) and (py >= Top) and (py < Bottom) and inside(int64_t(px), int64_t(py))) {
+               X = int64_t(px);
+               Y = int64_t(py);
+               return true;
+            }
+         }
+         // A thin region or a partial capture may not offer the inset tap.
          nx = std::clamp(nx, 0.0, 1.0);
          ny = std::clamp(ny, 0.0, 1.0);
       }

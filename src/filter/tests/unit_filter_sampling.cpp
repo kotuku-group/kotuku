@@ -284,8 +284,8 @@ bool test_resolver_exact(kt::Log &Log)
 }
 
 // filter_tap_resolver on a region rotated by 30 degrees, 12 pixels wide.  Every resolved tap must lie inside the
-// region, near the position that the edge mode selects in normalised coordinates.  At a rotated corner the nearest
-// pixel centre inside the region can be more than one pixel away, but always within the 3x3 neighbourhood.
+// region, near the position that the edge mode selects in normalised coordinates.  A clamped outside tap on this
+// fully captured region must fit its whole pixel footprint inside the region.
 
 bool test_resolver_rotated(kt::Log &Log)
 {
@@ -310,8 +310,19 @@ bool test_resolver_rotated(kt::Log &Log)
             CHECK(r.resolve(px, py, 0, 0, 32, 32), "The rotated region has an available tap");
             CHECK(r.inside(px, py), "A resolved tap must be inside the region");
             const double distance = std::hypot(double(px) - ex, double(py) - ey);
-            if (r.inside(x, y)) CHECK((px IS x) and (py IS y), "An inside tap is unchanged");
-            if (distance > 1.5) {
+            if (r.inside(x, y)) {
+               CHECK((px IS x) and (py IS y), "An inside tap is unchanged");
+            }
+            else if (edge IS FEM::CLAMP) {
+               for (double dy : {-0.5, 0.5}) {
+                  for (double dx : {-0.5, 0.5}) {
+                     double tx, ty;
+                     r.to_normalised(double(px) + dx, double(py) + dy, tx, ty);
+                     CHECK((tx >= 0) and (tx <= 1) and (ty >= 0) and (ty <= 1), "Clamp keeps the footprint inside");
+                  }
+               }
+            }
+            if (distance > ((edge IS FEM::CLAMP) ? 2.5 : 1.5)) {
                Log.error("Edge %d: tap %d,%d resolved to %d,%d, %.3f px from %.3f,%.3f", int(edge), int(x), int(y),
                   int(px), int(py), distance, ex, ey);
                return false;
