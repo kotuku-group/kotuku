@@ -311,70 +311,62 @@ static ERR CELLULARFX_Draw(extCellularFX *Self, struct acDraw *Args)
    const int origin_px = render.VectorClip.left;
    const int origin_py = render.VectorClip.top;
 
-   int thread_count = std::thread::hardware_concurrency();
-   if (thread_count > height / 4) thread_count = height / 4;
-   if (thread_count < 1) thread_count = 1;
-   BS::thread_pool pool(thread_count);
-
-   for (int i=0; i < thread_count; i++) {
-      pool.detach_task([=, &sampler, &jitter_map, &height_min_map, &height_max_map, &persistence_map,
-         start = (height * i) / thread_count, end = (height * (i + 1)) / thread_count]() {
-         // Calls WritePixel(X, Y, Covered, Value) for each pixel in the band.  Value is meaningless when uncovered.
-         auto draw_band = [&](auto WritePixel) {
-            for (int y=start; y < end; ++y) {
-               const int sy = origin_py + y;
-               for (int x=0; x < width; ++x) {
-                  double px, py;
-                  map_filter_pixel_centre(sampling, x, y, px, py);
-                  const bool covered = (px >= region.left) and (px < region.right) and
-                     (py >= region.top) and (py < region.bottom);
-                  double value = 0;
-                  if (covered) {
-                     lattice.transform(&px, &py);
-                     if (mapped) {
-                        const int sx = origin_px + x;
-                        value = sampler.sample(px, py,
-                           jitter_map.sample_pixel(sx, sy),
-                           height_min_map.sample_pixel(sx, sy),
-                           height_max_map.sample_pixel(sx, sy),
-                           persistence_map.sample_pixel(sx, sy));
-                     }
-                     else value = sampler.sample(px, py);
+   filter_rows(width, 0, height, [=, &sampler, &jitter_map, &height_min_map, &height_max_map, &persistence_map]
+      (int start, int end) {
+      // Calls WritePixel(X, Y, Covered, Value) for each pixel in the band.  Value is meaningless when uncovered.
+      auto draw_band = [&](auto WritePixel) {
+         for (int y=start; y < end; ++y) {
+            const int sy = origin_py + y;
+            for (int x=0; x < width; ++x) {
+               double px, py;
+               map_filter_pixel_centre(sampling, x, y, px, py);
+               const bool covered = (px >= region.left) and (px < region.right) and
+                  (py >= region.top) and (py < region.bottom);
+               double value = 0;
+               if (covered) {
+                  lattice.transform(&px, &py);
+                  if (mapped) {
+                     const int sx = origin_px + x;
+                     value = sampler.sample(px, py,
+                        jitter_map.sample_pixel(sx, sy),
+                        height_min_map.sample_pixel(sx, sy),
+                        height_max_map.sample_pixel(sx, sy),
+                        persistence_map.sample_pixel(sx, sy));
                   }
-                  WritePixel(x, y, covered, value);
+                  else value = sampler.sample(px, py);
                }
+               WritePixel(x, y, covered, value);
             }
-         };
-
-         if (scalar) {
-            draw_band([&](int X, int Y, bool Covered, double Value) {
-               auto row = heights + std::ptrdiff_t(Y) * (layout.Stride / sizeof(float));
-               row[X] = Covered ? float(Value) : 0.0f;
-            });
          }
-         else {
-            const uint8_t a = dest_bitmap->ColourFormat->AlphaPos>>3;
-            const uint8_t r = dest_bitmap->ColourFormat->RedPos>>3;
-            const uint8_t g = dest_bitmap->ColourFormat->GreenPos>>3;
-            const uint8_t b = dest_bitmap->ColourFormat->BluePos>>3;
-            draw_band([&](int X, int Y, bool Covered, double Value) {
-               auto pixel = dest_bitmap->Data + std::ptrdiff_t(Y) * dest_bitmap->LineWidth + std::ptrdiff_t(X) * 4;
-               if (not Covered) {
-                  pixel[r] = pixel[g] = pixel[b] = pixel[a] = 0;
-                  return;
-               }
+      };
 
-               if (colours) write_colour_ramp_pixel(*colours, Value, pixel, r, g, b, a);
-               else {
-                  const auto level = uint8_t(std::lround(std::clamp(Value, 0.0, 1.0) * 255.0));
-                  pixel[r] = pixel[g] = pixel[b] = linear_rgb ? glLinearRGB.invert(level) : level;
-                  pixel[a] = 255;
-               }
-            });
-         }
-      });
-   }
-   pool.wait();
+      if (scalar) {
+         draw_band([&](int X, int Y, bool Covered, double Value) {
+            auto row = heights + std::ptrdiff_t(Y) * (layout.Stride / sizeof(float));
+            row[X] = Covered ? float(Value) : 0.0f;
+         });
+      }
+      else {
+         const uint8_t a = dest_bitmap->ColourFormat->AlphaPos>>3;
+         const uint8_t r = dest_bitmap->ColourFormat->RedPos>>3;
+         const uint8_t g = dest_bitmap->ColourFormat->GreenPos>>3;
+         const uint8_t b = dest_bitmap->ColourFormat->BluePos>>3;
+         draw_band([&](int X, int Y, bool Covered, double Value) {
+            auto pixel = dest_bitmap->Data + std::ptrdiff_t(Y) * dest_bitmap->LineWidth + std::ptrdiff_t(X) * 4;
+            if (not Covered) {
+               pixel[r] = pixel[g] = pixel[b] = pixel[a] = 0;
+               return;
+            }
+
+            if (colours) write_colour_ramp_pixel(*colours, Value, pixel, r, g, b, a);
+            else {
+               const auto level = uint8_t(std::lround(std::clamp(Value, 0.0, 1.0) * 255.0));
+               pixel[r] = pixel[g] = pixel[b] = linear_rgb ? glLinearRGB.invert(level) : level;
+               pixel[a] = 255;
+            }
+         });
+      }
+   }, PROCEDURAL_PIXEL_COST);
 
    if (scalar or (not use_cache)) return ERR::Okay;
 
@@ -761,11 +753,6 @@ XMLDef: Describes the primitive using the @FilterEffect.XMLDef format.
 ERR cellular_xml(const extFilterEffect &Base, filter_xml_element &Element)
 {
    const auto &Effect = (const extCellularFX &)Base;
-   auto length = [&](const Unit &Value) {
-      // Invert the percentage conversion in Unit::read() so that the value reloads unchanged.
-      return Value.scaled() ? Element.number(Value.Value / 0.01) + '%' : Element.number(Value.Value);
-   };
-
    auto same_length = [](const Unit &A, const Unit &B) {
       return (A.Value IS B.Value) and (A.scaled() IS B.scaled());
    };
@@ -775,12 +762,16 @@ ERR cellular_xml(const extFilterEffect &Base, filter_xml_element &Element)
 
    const Unit default_cell(0.125, FD_SCALED);
    if ((not same_length(Effect.CellWidth, default_cell)) or (not same_length(Effect.CellHeight, default_cell))) {
-      if (same_length(Effect.CellWidth, Effect.CellHeight)) Element.attribute("cellSize", length(Effect.CellWidth));
-      else Element.attribute("cellSize", length(Effect.CellWidth) + ' ' + length(Effect.CellHeight));
+      if (same_length(Effect.CellWidth, Effect.CellHeight)) {
+         Element.attribute("cellSize", format_filter_xml_unit(Element, Effect.CellWidth));
+      }
+      else {
+         Element.attribute("cellSize", format_filter_xml_units(Element, Effect.CellWidth, Effect.CellHeight));
+      }
    }
 
    if ((Effect.OriginX.Value != 0) or (Effect.OriginY.Value != 0)) {
-      Element.attribute("origin", length(Effect.OriginX) + ' ' + length(Effect.OriginY));
+      Element.attribute("origin", format_filter_xml_units(Element, Effect.OriginX, Effect.OriginY));
    }
 
    if (Effect.Angle != 0) Element.attribute("angle", Effect.Angle);

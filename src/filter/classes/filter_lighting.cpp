@@ -208,14 +208,7 @@ terms and several light sources; refer to the SVG class for details.
 
 *********************************************************************************************************************/
 
-#include <charconv>
 #include "../filter_local_shadows.h"
-
-#define USE_SIMD 1
-
-#ifdef USE_SIMD
-#include <immintrin.h>
-#endif
 
 #ifdef _MSC_VER
     #include <xmmintrin.h>
@@ -270,17 +263,12 @@ class point3 {
       return { a.x - b.x, a.y - b.y, a.z - b.z };
    }
 
-   friend point3 operator+(const point3 &a, const point3 &b) {
-      return { a.x + b.x, a.y + b.y, a.z + b.z };
-   }
-
    double dot(const point3 &vec) const { // Compute the dot product between vectors
       return (this->x * vec.x) + (this->y * vec.y) + (this->z * vec.z);
    }
 };
 
 constexpr double ONE_THIRD   = 1.0 / 3.0;
-constexpr double TWO_THIRDS  = 2.0 / 3.0;
 constexpr double ONE_HALF    = 0.5;
 constexpr double ONE_QUARTER = 0.25;
 
@@ -639,9 +627,9 @@ class extLightingFX : public extFilterEffect {
    void prepare_light(const light_record &, lit_light &, double) const;
    double scaled_range(double) const;
    inline void diffuse_light(const point3 &, const point3 &, const FRGB &, uint8_t *, uint8_t, uint8_t, uint8_t,
-      uint8_t, double Occlusion = 1.0);
+      uint8_t);
    inline void specular_light(const point3 &, const point3 &, const FRGB &, uint8_t *, uint8_t, uint8_t, uint8_t,
-      uint8_t, double Occlusion = 1.0, double Exponent = 0);
+      uint8_t);
    inline void encode_light(const FRGB &, double, uint8_t *, uint8_t, uint8_t, uint8_t);
    inline void encode_hue(const FRGB &, uint8_t *, uint8_t, uint8_t, uint8_t, uint8_t);
    inline void enhanced_diffuse(const point3 &, const point3 &, const FRGB &, uint8_t *, uint8_t, uint8_t, uint8_t,
@@ -654,13 +642,16 @@ class extLightingFX : public extFilterEffect {
       const albedo_sample &, uint8_t *, uint8_t, uint8_t, uint8_t, uint8_t, double, double);
    inline void enhanced_material(const point3 &, const point3 &, double, double, const point3 &, const FRGB &,
       const albedo_sample &, uint8_t *, uint8_t, uint8_t, uint8_t, uint8_t, double, double, double, double);
+   LIGHT_INLINE void apply_reflectance(const point3 &, const albedo_sample &, double, double &, double &, double &);
+   LIGHT_INLINE void write_lit(const albedo_sample &, double, double, double, double, double, double, double,
+      uint8_t *, uint8_t, uint8_t, uint8_t, uint8_t);
    inline void enhanced_lights(const struct lit_surface &, const point3 &, const point3 &, double, double,
       const albedo_sample &, int, int, float, float, float, uint8_t *, uint8_t, uint8_t, uint8_t, uint8_t);
    inline void sample_matcap(const point3 &, float *) const;
    inline uint8_t encode_channel(double, bool);
-   void render_distant(int, int, const objBitmap *, const lit_light &, double, const map_height &, int, int);
-   void render_spotlight(int, int, const objBitmap *, const lit_light &, double, const map_height &, int, int);
-   void render_point(int, int, const objBitmap *, const lit_light &, double, const map_height &, int, int);
+   template <bool SPECULAR, class LIGHT> void render_svg_rows(int, int, const objBitmap *, const map_height &, int,
+      int, LIGHT);
+   void render_svg(int, int, const objBitmap *, const lit_light &, double, const map_height &, int, int);
    double reach(filter_surface_format) const;
 
    // The number of lights that a draw renders.  Only the COMBINED type accepts more than one; the guard covers a
@@ -880,13 +871,12 @@ double extLightingFX::scaled_range(double Range) const
 }
 
 //********************************************************************************************************************
-// Specular/Diffuse drawing functions.  Occlusion is the fraction of light that reaches the surface; the SVG path
-// leaves it at 1.0, which does not alter the result.  A specular Exponent of zero selects SpecularExponent.
+// Specular/Diffuse drawing functions of the SVG lighting path.
 
 inline void extLightingFX::diffuse_light(const point3 &Normal, const point3 &STL, const FRGB &Colour, uint8_t *Output,
-   uint8_t R, uint8_t G, uint8_t B, uint8_t A, double Occlusion)
+   uint8_t R, uint8_t G, uint8_t B, uint8_t A)
 {
-   double scale = std::clamp((Constant * Normal.dot(STL)) * 255.0 * Occlusion, 0.0, 255.0);
+   double scale = std::clamp((Constant * Normal.dot(STL)) * 255.0, 0.0, 255.0);
 
    if (Linear) {
       Output[R] = glLinearRGB.invert(int(Colour.Red * scale));
@@ -904,13 +894,12 @@ inline void extLightingFX::diffuse_light(const point3 &Normal, const point3 &STL
 //********************************************************************************************************************
 
 inline void extLightingFX::specular_light(const point3 &Normal, const point3 &STL, const FRGB &Colour, uint8_t *Output,
-   uint8_t R, uint8_t G, uint8_t B, uint8_t A, double Occlusion, double Exponent)
+   uint8_t R, uint8_t G, uint8_t B, uint8_t A)
 {
    const point3 halfDir = point3::half_vector(STL);
 
-   const double exponent = (Exponent > 0) ? Exponent : SpecularExponent;
-   double scale = std::clamp((Constant * std::pow(std::max(0.0, Normal.dot(halfDir)), exponent)) * 255.0
-      * Occlusion, 0.0, 255.0);
+   double scale = std::clamp((Constant * std::pow(std::max(0.0, Normal.dot(halfDir)), SpecularExponent)) * 255.0,
+      0.0, 255.0);
 
    // The light (S, max(S)) is premultiplied, as browsers interpret it, and is stored unpremultiplied.  The alpha is
    // the brightest channel of the light in the filter's colour space and the colour is the light's hue.
@@ -1053,6 +1042,77 @@ inline void extLightingFX::enhanced_ambient(const point3 &Normal, const point3 &
 }
 
 //********************************************************************************************************************
+// Applies the material's reflectance to the specular light (SR, SG, SB), for enhanced_material() and
+// enhanced_lights().  F0 = lerp(base, albedo, Metalness) uses the premultiplied albedo, where base is Fresnel if it is
+// set and 1 otherwise, and Schlick's term on Mean.z raises it towards 1 at grazing angles when Fresnel is set.  An
+// ordinary matcap then adds matcap(Mean) x F x Indirect x coverage, where F uses the straight albedo because the term
+// is weighted by the albedo's coverage separately.
+
+LIGHT_INLINE void extLightingFX::apply_reflectance(const point3 &Mean, const albedo_sample &Albedo, double Indirect,
+   double &SR, double &SG, double &SB)
+{
+   const double coverage = Albedo.a;
+   const double base = (Fresnel > 0) ? Fresnel : 1.0;
+   double fr = base + (Metalness * ((Albedo.r * coverage) - base));
+   double fg = base + (Metalness * ((Albedo.g * coverage) - base));
+   double fb = base + (Metalness * ((Albedo.b * coverage) - base));
+   double grazing = 0;
+
+   if (Fresnel > 0) {
+      const double q = 1.0 - std::clamp(Mean.z, 0.0, 1.0);
+      const double q2 = q * q;
+      grazing = q2 * q2 * q;
+      fr += (1.0 - fr) * grazing;
+      fg += (1.0 - fg) * grazing;
+      fb += (1.0 - fb) * grazing;
+   }
+
+   SR *= fr;
+   SG *= fg;
+   SB *= fb;
+
+   if ((MatcapTexels) and (not LitSphere) and (coverage > 0)) {
+      alignas(16) float matcap[4];
+      sample_matcap(Mean, matcap);
+
+      const double weight = Indirect * coverage;
+      double cr = base + (Metalness * (Albedo.r - base));
+      double cg = base + (Metalness * (Albedo.g - base));
+      double cb = base + (Metalness * (Albedo.b - base));
+
+      cr += (1.0 - cr) * grazing;
+      cg += (1.0 - cg) * grazing;
+      cb += (1.0 - cb) * grazing;
+      SR += matcap[0] * cr * weight;
+      SG += matcap[1] * cg * weight;
+      SB += matcap[2] * cb * weight;
+   }
+}
+
+//********************************************************************************************************************
+// Composes and writes the output of the combined type.  The albedo is premultiplied and lit by the ambient light,
+// scaled by Indirect, and the diffuse light (DR, DG, DB), and the specular light (SR, SG, SB) is added to it.  The
+// result's alpha is the albedo's alpha raised to the brightest channel of the specular light, and its colour is divided
+// by that alpha for storage.
+
+LIGHT_INLINE void extLightingFX::write_lit(const albedo_sample &Albedo, double Indirect, double DR, double DG,
+   double DB, double SR, double SG, double SB, uint8_t *Output, uint8_t R, uint8_t G, uint8_t B, uint8_t A)
+{
+   const double coverage = Albedo.a;
+   const double alpha = std::max(coverage, std::min(1.0, std::max(std::max(SR, SG), SB)));
+   if (alpha <= 0) {
+      Output[R] = Output[G] = Output[B] = Output[A] = 0;
+      return;
+   }
+
+   const double demul = 1.0 / alpha;
+   Output[R] = encode_channel(((Albedo.r * coverage * ((AmbientLight.Red * Indirect) + DR)) + SR) * demul, true);
+   Output[G] = encode_channel(((Albedo.g * coverage * ((AmbientLight.Green * Indirect) + DG)) + SG) * demul, true);
+   Output[B] = encode_channel(((Albedo.b * coverage * ((AmbientLight.Blue * Indirect) + DB)) + SB) * demul, true);
+   Output[A] = uint8_t((alpha * 255.0) + 0.5);
+}
+
+//********************************************************************************************************************
 // The combined type.  Normal is the pixel's own normal, used for diffuse light, and Mean is the normal with which the
 // specular light is shaded, at the given Exponent (see row_toksvig()), and Gain scales the specular light for a
 // roughness map.  Light is not limited to full strength; the result is clamped once, on output.  The albedo is
@@ -1070,22 +1130,8 @@ inline void extLightingFX::enhanced_combined(const point3 &Normal, const point3 
    const double specular = SpecularConstant * Gain * std::pow(std::max(0.0, Mean.dot(half_dir)), Exponent) *
       Occlusion;
 
-   const double sr = specular * Light.Red, sg = specular * Light.Green, sb = specular * Light.Blue;
-   const double alpha = std::max(double(Albedo.a), std::min(1.0, std::max(std::max(sr, sg), sb)));
-   if (alpha <= 0) {
-      Output[R] = Output[G] = Output[B] = Output[A] = 0;
-      return;
-   }
-
-   const double coverage = Albedo.a;
-   const double demul = 1.0 / alpha;
-   Output[R] = encode_channel(((Albedo.r * coverage * ((AmbientLight.Red * Cavity) + (diffuse * Light.Red))) + sr)
-      * demul, true);
-   Output[G] = encode_channel(((Albedo.g * coverage * ((AmbientLight.Green * Cavity) + (diffuse * Light.Green))) + sg)
-      * demul, true);
-   Output[B] = encode_channel(((Albedo.b * coverage * ((AmbientLight.Blue * Cavity) + (diffuse * Light.Blue))) + sb)
-      * demul, true);
-   Output[A] = uint8_t((alpha * 255.0) + 0.5);
+   write_lit(Albedo, Cavity, diffuse * Light.Red, diffuse * Light.Green, diffuse * Light.Blue, specular * Light.Red,
+      specular * Light.Green, specular * Light.Blue, Output, R, G, B, A);
 }
 
 //********************************************************************************************************************
@@ -1143,58 +1189,20 @@ inline void extLightingFX::enhanced_material(const point3 &Normal, const point3 
    const double specular = SpecularConstant * Gain * std::pow(std::max(0.0, Mean.dot(half_dir)), exponent) *
       Occlusion;
 
-   const double coverage = Albedo.a;
-   const double base = (Fresnel > 0) ? Fresnel : 1.0;
-   double fr = base + (Metalness * ((Albedo.r * coverage) - base));
-   double fg = base + (Metalness * ((Albedo.g * coverage) - base));
-   double fb = base + (Metalness * ((Albedo.b * coverage) - base));
-   double grazing = 0;
-
-   if (Fresnel > 0) {
-      const double q = 1.0 - std::clamp(Mean.z, 0.0, 1.0);
-      const double q2 = q * q;
-      grazing = q2 * q2 * q;
-      fr += (1.0 - fr) * grazing;
-      fg += (1.0 - fg) * grazing;
-      fb += (1.0 - fb) * grazing;
-   }
-
-   double sr = specular * fr * Light.Red, sg = specular * fg * Light.Green, sb = specular * fb * Light.Blue;
-
-   if ((MatcapTexels) and (not LitSphere) and (coverage > 0)) {
-      alignas(16) float matcap[4];
-      sample_matcap(Mean, matcap);
-
-      const double weight = Cavity * coverage;
-      double cr = base + (Metalness * (Albedo.r - base));
-      double cg = base + (Metalness * (Albedo.g - base));
-      double cb = base + (Metalness * (Albedo.b - base));
-
-      cr += (1.0 - cr) * grazing;
-      cg += (1.0 - cg) * grazing;
-      cb += (1.0 - cb) * grazing;
-      sr += matcap[0] * cr * weight;
-      sg += matcap[1] * cg * weight;
-      sb += matcap[2] * cb * weight;
-   }
-
-   const double alpha = std::max(coverage, std::min(1.0, std::max(std::max(sr, sg), sb)));
-   if (alpha <= 0) {
-      Output[R] = Output[G] = Output[B] = Output[A] = 0;
-      return;
-   }
-
-   const double demul = 1.0 / alpha;
-   Output[R] = encode_channel(((Albedo.r * coverage * ((AmbientLight.Red * Cavity) + dr)) + sr) * demul, true);
-   Output[G] = encode_channel(((Albedo.g * coverage * ((AmbientLight.Green * Cavity) + dg)) + sg) * demul, true);
-   Output[B] = encode_channel(((Albedo.b * coverage * ((AmbientLight.Blue * Cavity) + db)) + sb) * demul, true);
-   Output[A] = uint8_t((alpha * 255.0) + 0.5);
+   double sr = specular * Light.Red, sg = specular * Light.Green, sb = specular * Light.Blue;
+   apply_reflectance(Mean, Albedo, Cavity, sr, sg, sb);
+   write_lit(Albedo, Cavity, dr, dg, db, sr, sg, sb, Output, R, G, B, A);
 }
 
 //********************************************************************************************************************
 
-void extLightingFX::render_distant(int StartY, int EndY, const objBitmap *Bitmap, const lit_light &Light,
-   double SpotHeight, const map_height &NormalHeight, int Width, int Height)
+// Renders rows StartY to EndY of the SVG lighting model.  The height is read from the alpha channel through a 3x3
+// window that slides along each row, and the first and last columns use the Sobel edge kernels that SVG specifies.
+// Light(X, Y, Alpha, STL) sets STL to the unit vector from the surface to the light and returns the light's colour.
+
+template <bool SPECULAR, class LIGHT>
+void extLightingFX::render_svg_rows(int StartY, int EndY, const objBitmap *Bitmap, const map_height &NormalHeight,
+   int Width, int Height, LIGHT Light)
 {
    const uint8_t R = Target->ColourFormat->RedPos>>3;
    const uint8_t G = Target->ColourFormat->GreenPos>>3;
@@ -1208,184 +1216,6 @@ void extLightingFX::render_distant(int StartY, int EndY, const objBitmap *Bitmap
 
    for (int y=StartY; y < EndY; ++y) {
       const uint8_t *input_row = input_base + y * Bitmap->LineWidth;
-      uint8_t *dest_row = dest_base + y * Target->LineWidth;
-
-      // Prefetch the next few rows while processing current row
-      if (y + 2 < std::min(Height, EndY)) prefetchNextRow(input_base + (y + 2) * Bitmap->LineWidth, Width, Bitmap->BytesPerPixel);
-      if (y + 3 < std::min(Height, EndY)) prefetchNextRow(input_base + (y + 3) * Bitmap->LineWidth, Width, Bitmap->BytesPerPixel);
-
-      const uint8_t *row0 = (y IS 0) ? input_row : input_row - Bitmap->LineWidth;
-      const uint8_t *row1 = input_row;
-      const uint8_t *row2 = (y IS Height-1) ? input_row : input_row + Bitmap->LineWidth;
-
-      auto dptr = dest_row;
-      std::array<uint8_t, 9> m;
-
-      // Initialize matrix for first pixel
-      m[1] = row0[A]; row0 += bpp;
-      m[2] = row0[A]; row0 += bpp;
-      m[4] = row1[A]; row1 += bpp;
-      m[5] = row1[A]; row1 += bpp;
-      m[7] = row2[A]; row2 += bpp;
-      m[8] = row2[A]; row2 += bpp;
-
-      if (Type IS LT::DIFFUSE) {
-         // Process left edge pixel
-         diffuse_light(leftNormal(m, NormalHeight), Light.direction, Light.colour, dptr, R, G, B, A);
-         dptr += bpp;
-
-         for (int x=1; x < Width - 1; ++x) {
-            shiftMatrixLeft(m);
-            m[2] = row0[A]; row0 += bpp;
-            m[5] = row1[A]; row1 += bpp;
-            m[8] = row2[A]; row2 += bpp;
-            diffuse_light(interiorNormal(m, NormalHeight), Light.direction, Light.colour, dptr, R, G, B, A);
-            dptr += bpp;
-         }
-
-         // Process right edge pixel
-         if (Width > 1) {
-            shiftMatrixLeft(m);
-            diffuse_light(rightNormal(m, NormalHeight), Light.direction, Light.colour, dptr, R, G, B, A);
-         }
-      }
-      else { // SPECULAR
-         specular_light(leftNormal(m, NormalHeight), Light.direction, Light.colour, dptr, R, G, B, A);
-         dptr += bpp;
-
-         for (int x=1; x < Width - 1; ++x) {
-            shiftMatrixLeft(m);
-            m[2] = row0[A]; row0 += bpp;
-            m[5] = row1[A]; row1 += bpp;
-            m[8] = row2[A]; row2 += bpp;
-            specular_light(interiorNormal(m, NormalHeight), Light.direction, Light.colour, dptr, R, G, B, A);
-            dptr += bpp;
-         }
-
-         if (Width > 1) {
-            shiftMatrixLeft(m);
-            specular_light(rightNormal(m, NormalHeight), Light.direction, Light.colour, dptr, R, G, B, A);
-         }
-      }
-   }
-}
-
-//********************************************************************************************************************
-
-void extLightingFX::render_spotlight(int StartY, int EndY, const objBitmap *Bitmap, const lit_light &Light,
-   double SpotHeight, const map_height &NormalHeight, int Width, int Height)
-{
-   const uint8_t R = Target->ColourFormat->RedPos>>3;
-   const uint8_t G = Target->ColourFormat->GreenPos>>3;
-   const uint8_t B = Target->ColourFormat->BluePos>>3;
-   const uint8_t A = Target->ColourFormat->AlphaPos>>3;
-   const auto bpp = Bitmap->BytesPerPixel;
-
-   const uint8_t *input_base = Bitmap->Data + (Bitmap->Clip.Left * bpp) +
-      (Bitmap->Clip.Top * Bitmap->LineWidth);
-   auto dest_base = (uint8_t *)(Target->Data + (Target->Clip.Left * bpp) + (Target->Clip.Top * Target->LineWidth));
-
-   // Compute the light direction vector based on the light source position and the alpha value of the pixel.
-   auto read_light_delta = [&Light, SpotHeight](double X, double Y, uint8_t alpha_val) -> point3 {
-      const auto &lt = Light.position;
-      point3 direction(lt.x - X, lt.y - Y, lt.z - (double(alpha_val) * (1.0 / 255.0) * SpotHeight));
-      direction.normalise();
-      return direction;
-   };
-
-   for (int y=StartY; y < EndY; ++y) {
-      const uint8_t *input_row = input_base + y * Bitmap->LineWidth;
-      uint8_t *dest_row = dest_base + y * Target->LineWidth;
-
-      // Prefetch the next few rows while processing current row
-      if (y + 2 < std::min(Height, EndY)) prefetchNextRow(input_base + (y + 2) * Bitmap->LineWidth, Width, Bitmap->BytesPerPixel);
-      if (y + 3 < std::min(Height, EndY)) prefetchNextRow(input_base + (y + 3) * Bitmap->LineWidth, Width, Bitmap->BytesPerPixel);
-
-      const uint8_t *row0 = (y IS 0) ? input_row : input_row - Bitmap->LineWidth;
-      const uint8_t *row1 = input_row;
-      const uint8_t *row2 = (y IS Height-1) ? input_row : input_row + Bitmap->LineWidth;
-
-      auto dptr = dest_row;
-      std::array<uint8_t, 9> m;
-
-      m[1] = row0[A]; row0 += bpp;
-      m[2] = row0[A]; row0 += bpp;
-      m[4] = row1[A]; row1 += bpp;
-      m[5] = row1[A]; row1 += bpp;
-      m[7] = row2[A]; row2 += bpp;
-      m[8] = row2[A]; row2 += bpp;
-
-      if (Type IS LT::DIFFUSE) {
-         point3 stl = read_light_delta(0, y, m[4]);
-         diffuse_light(leftNormal(m, NormalHeight), stl, Light.spot_colour(stl), dptr, R, G, B, A);
-         dptr += bpp;
-
-         for (int x=1; x < Width - 1; ++x) {
-            shiftMatrixLeft(m);
-            m[2] = row0[A]; row0 += bpp;
-            m[5] = row1[A]; row1 += bpp;
-            m[8] = row2[A]; row2 += bpp;
-            stl = read_light_delta(x, y, m[4]);
-            diffuse_light(interiorNormal(m, NormalHeight), stl, Light.spot_colour(stl), dptr, R, G, B, A);
-            dptr += bpp;
-         }
-
-         if (Width > 1) {
-            shiftMatrixLeft(m);
-            stl = read_light_delta(Width-1, y, m[4]);
-            diffuse_light(rightNormal(m, NormalHeight), stl, Light.spot_colour(stl), dptr, R, G, B, A);
-         }
-      }
-      else { // SPECULAR
-         point3 stl = read_light_delta(0, y, m[4]);
-         specular_light(leftNormal(m, NormalHeight), stl, Light.spot_colour(stl), dptr, R, G, B, A);
-         dptr += bpp;
-
-         for (int x=1; x < Width - 1; ++x) {
-            shiftMatrixLeft(m);
-            m[2] = row0[A]; row0 += bpp;
-            m[5] = row1[A]; row1 += bpp;
-            m[8] = row2[A]; row2 += bpp;
-            stl = read_light_delta(x, y, m[4]);
-            specular_light(interiorNormal(m, NormalHeight), stl, Light.spot_colour(stl), dptr, R, G, B, A);
-            dptr += bpp;
-         }
-
-         if (Width > 1) {
-            shiftMatrixLeft(m);
-            stl = read_light_delta(Width-1, y, m[4]);
-            specular_light(rightNormal(m, NormalHeight), stl, Light.spot_colour(stl), dptr, R, G, B, A);
-         }
-      }
-   }
-}
-
-//********************************************************************************************************************
-
-void extLightingFX::render_point(int StartY, int EndY, const objBitmap *Bitmap, const lit_light &Light,
-   double SpotHeight, const map_height &NormalHeight, int Width, int Height)
-{
-   const uint8_t R = Target->ColourFormat->RedPos>>3;
-   const uint8_t G = Target->ColourFormat->GreenPos>>3;
-   const uint8_t B = Target->ColourFormat->BluePos>>3;
-   const uint8_t A = Target->ColourFormat->AlphaPos>>3;
-   const auto bpp = Bitmap->BytesPerPixel;
-
-   const uint8_t *input_base = Bitmap->Data + (Bitmap->Clip.Left * bpp) +
-      (Bitmap->Clip.Top * Bitmap->LineWidth);
-   auto dest_base = (uint8_t *)(Target->Data + (Target->Clip.Left * bpp) + (Target->Clip.Top * Target->LineWidth));
-
-   // Compute the light direction vector based on the light source position and the alpha value of the pixel.
-   auto read_light_delta = [&Light, SpotHeight](double X, double Y, uint8_t alpha_val) -> point3 {
-      const auto &lt = Light.position;
-      point3 direction(lt.x - X, lt.y - Y, lt.z - (double(alpha_val) * (1.0 / 255.0) * SpotHeight));
-      direction.normalise();
-      return direction;
-   };
-
-   for (int y=StartY; y < EndY; ++y) {
-      const uint8_t *input_row = input_base + y * Bitmap->LineWidth;
-      uint8_t *dest_row = dest_base + y * Target->LineWidth;
 
       // Prefetch the next few rows while processing current row
       if (y + 2 < std::min(Height, EndY)) prefetchNextRow(input_base + (y + 2) * Bitmap->LineWidth, Width, bpp);
@@ -1395,9 +1225,10 @@ void extLightingFX::render_point(int StartY, int EndY, const objBitmap *Bitmap, 
       const uint8_t *row1 = input_row;
       const uint8_t *row2 = (y IS Height-1) ? input_row : input_row + Bitmap->LineWidth;
 
-      auto dptr = dest_row;
+      auto dptr = dest_base + y * Target->LineWidth;
       std::array<uint8_t, 9> m;
 
+      // Initialise the window for the first pixel
       m[1] = row0[A]; row0 += bpp;
       m[2] = row0[A]; row0 += bpp;
       m[4] = row1[A]; row1 += bpp;
@@ -1405,48 +1236,67 @@ void extLightingFX::render_point(int StartY, int EndY, const objBitmap *Bitmap, 
       m[7] = row2[A]; row2 += bpp;
       m[8] = row2[A]; row2 += bpp;
 
-      if (Type IS LT::DIFFUSE) {
-         point3 stl = read_light_delta(0, y, m[4]);
-         diffuse_light(leftNormal(m, NormalHeight), stl, Light.colour, dptr, R, G, B, A);
-         if (Width <= 1) continue;
-
+      auto shade = [&](const point3 &Normal, int X) {
+         point3 stl;
+         const FRGB colour = Light(X, y, m[4], stl);
+         if constexpr (SPECULAR) specular_light(Normal, stl, colour, dptr, R, G, B, A);
+         else diffuse_light(Normal, stl, colour, dptr, R, G, B, A);
          dptr += bpp;
+      };
 
-         for (int x=1; x < Width-1; ++x) {
-            shiftMatrixLeft(m);
-            m[2] = row0[A]; row0 += bpp;
-            m[5] = row1[A]; row1 += bpp;
-            m[8] = row2[A]; row2 += bpp;
-            stl = read_light_delta(x, y, m[4]);
-            diffuse_light(interiorNormal(m, NormalHeight), stl, Light.colour, dptr, R, G, B, A);
-            dptr += bpp;
-         }
+      shade(leftNormal(m, NormalHeight), 0);
 
+      for (int x=1; x < Width - 1; ++x) {
          shiftMatrixLeft(m);
-         stl = read_light_delta(Width-1, y, m[4]);
-         diffuse_light(rightNormal(m, NormalHeight), stl, Light.colour, dptr, R, G, B, A);
+         m[2] = row0[A]; row0 += bpp;
+         m[5] = row1[A]; row1 += bpp;
+         m[8] = row2[A]; row2 += bpp;
+         shade(interiorNormal(m, NormalHeight), x);
       }
-      else { // SPECULAR
-         point3 stl = read_light_delta(0, y, m[4]);
-         specular_light(leftNormal(m, NormalHeight), stl, Light.colour, dptr, R, G, B, A);
-         dptr += bpp;
 
-         for (int x=1; x < Width - 1; ++x) {
-            shiftMatrixLeft(m);
-            m[2] = row0[A]; row0 += bpp;
-            m[5] = row1[A]; row1 += bpp;
-            m[8] = row2[A]; row2 += bpp;
-            stl = read_light_delta(x, y, m[4]);
-            specular_light(interiorNormal(m, NormalHeight), stl, Light.colour, dptr, R, G, B, A);
-            dptr += bpp;
-         }
-
-         if (Width > 1) {
-            shiftMatrixLeft(m);
-            stl = read_light_delta(Width-1, y, m[4]);
-            specular_light(rightNormal(m, NormalHeight), stl, Light.colour, dptr, R, G, B, A);
-         }
+      if (Width > 1) {
+         shiftMatrixLeft(m);
+         shade(rightNormal(m, NormalHeight), Width - 1);
       }
+   }
+}
+
+//********************************************************************************************************************
+// Renders rows StartY to EndY with the SVG lighting model, for the first light.  Point and spot lights are measured
+// from the surface, which is raised from the light's base plane by SpotHeight times the alpha of each pixel.
+
+void extLightingFX::render_svg(int StartY, int EndY, const objBitmap *Bitmap, const lit_light &Light,
+   double SpotHeight, const map_height &NormalHeight, int Width, int Height)
+{
+   const auto surface_delta = [&Light, SpotHeight](double X, double Y, uint8_t Alpha) -> point3 {
+      const auto &lt = Light.position;
+      point3 direction(lt.x - X, lt.y - Y, lt.z - (double(Alpha) * (1.0 / 255.0) * SpotHeight));
+      direction.normalise();
+      return direction;
+   };
+
+   const auto render = [&](auto Source) {
+      if (Type IS LT::DIFFUSE) render_svg_rows<false>(StartY, EndY, Bitmap, NormalHeight, Width, Height, Source);
+      else render_svg_rows<true>(StartY, EndY, Bitmap, NormalHeight, Width, Height, Source);
+   };
+
+   if (LightSource IS LS::DISTANT) {
+      render([&Light](int, int, uint8_t, point3 &STL) -> FRGB {
+         STL = Light.direction;
+         return Light.colour;
+      });
+   }
+   else if (LightSource IS LS::SPOT) {
+      render([&Light, &surface_delta](int X, int Y, uint8_t Alpha, point3 &STL) -> FRGB {
+         STL = surface_delta(X, Y, Alpha);
+         return Light.spot_colour(STL);
+      });
+   }
+   else if (LightSource IS LS::POINT) {
+      render([&Light, &surface_delta](int X, int Y, uint8_t Alpha, point3 &STL) -> FRGB {
+         STL = surface_delta(X, Y, Alpha);
+         return Light.colour;
+      });
    }
 }
 
@@ -1559,34 +1409,10 @@ ERR extLightingFX::draw()
 
    if (not bmp) return ERR::NoSupport;
 
-   int num_threads = std::min(int(std::thread::hardware_concurrency()), height);
-   if (num_threads < 1) num_threads = 1;
-
-   const int min_rows_per_chunk = 4; // Minimum work per thread to avoid overhead
-   const int chunk_size = std::max(min_rows_per_chunk, height / num_threads);
-   const int num_chunks = (height + chunk_size - 1) / chunk_size;
-
-   BS::thread_pool pool(num_threads);
    const auto &light = lights.front();
-
-   for (int chunk=0; chunk < num_chunks; ++chunk) {
-      const int start_y = chunk * chunk_size;
-      const int end_y = std::min(start_y + chunk_size, height);
-
-      pool.detach_task([&, start_row = start_y, end_row = end_y]() {
-         if (LightSource IS LS::DISTANT) {
-            render_distant(start_row, end_row, bmp, light, spot_height, normal_height, width, height);
-         }
-         else if (LightSource IS LS::SPOT) {
-            render_spotlight(start_row, end_row, bmp, light, spot_height, normal_height, width, height);
-         }
-         else if (LightSource IS LS::POINT) {
-            render_point(start_row, end_row, bmp, light, spot_height, normal_height, width, height);
-         }
-      });
-   }
-
-   pool.wait();
+   filter_rows(width, 0, height, [&](int StartY, int EndY) {
+      render_svg(StartY, EndY, bmp, light, spot_height, normal_height, width, height);
+   }, PROCEDURAL_PIXEL_COST);
    return ERR::Okay;
 }
 

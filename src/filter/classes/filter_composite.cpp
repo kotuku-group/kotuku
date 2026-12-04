@@ -811,7 +811,7 @@ static ERR draw_height_composite(extCompositeFX *Self, const filter_surface_view
    constexpr double MAX_HEIGHT = std::numeric_limits<float>::max();
 
    auto run = [&](auto Operation) {
-      composite_rows(width, height, [&](int StartY, int EndY) {
+      filter_rows(width, 0, height, [&](int StartY, int EndY) {
          for (int y=StartY; y < EndY; ++y) {
             auto row = dest + std::ptrdiff_t(y) * stride;
             const int sy = scene_y + y;
@@ -916,7 +916,7 @@ static ERR COMPOSITEFX_Draw(extCompositeFX *Self, struct acDraw *Args)
             arithmetic_rows(Self, width, EndY - StartY, dp, sp, in_bmp->LineWidth, mp, mix_bmp->LineWidth);
          };
 
-         composite_rows(width, height, render_rows);
+         filter_rows(width, 0, height, render_rows);
          break;
       }
 

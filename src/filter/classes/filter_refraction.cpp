@@ -298,17 +298,7 @@ static ERR REFRACTIONFX_Draw(extRefractionFX *Self, struct acDraw *Args)
 
       // Each worker reads the same prepared sources and writes a separate band of the target.
 
-      constexpr size_t MIN_PIXELS_PER_WORKER = 32 * 1024;
-      constexpr int MIN_ROWS_PER_WORKER = 4;
-      const int width = output.width(), height = output.height();
-      const size_t thread_count = std::min({ size_t(std::thread::hardware_concurrency()),
-         size_t(height / MIN_ROWS_PER_WORKER), size_t(width) * height / MIN_PIXELS_PER_WORKER });
-      if (thread_count < 2) render_rows(output.top, output.bottom);
-      else {
-         BS::thread_pool pool(thread_count);
-         pool.detach_blocks(output.top, output.bottom, render_rows);
-         pool.wait();
-      }
+      filter_rows(output.width(), output.top, output.bottom, render_rows);
    }
 
    return ERR::Okay;
@@ -545,12 +535,11 @@ values are omitted, and the sample spacing is written as `kernelUnitLength` when
 ERR refraction_xml(const extFilterEffect &Base, filter_xml_element &Element)
 {
    const auto &Effect = (const extRefractionFX &)Base;
-   static constexpr CSTRING channels[] = { "R", "G", "B", "A", "luminance" };
-   static constexpr CSTRING edges[] = { "transparent", "clamp", "repeat", "mirror" };
-
    Element.Name = "xvg:feRefraction";
-   if (Effect.HeightChannel != MCH::LUMINANCE) Element.attribute("heightChannel", channels[int(Effect.HeightChannel)]);
-   if (Effect.HeightEdgeMode != FEM::CLAMP) Element.attribute("heightEdgeMode", edges[int(Effect.HeightEdgeMode)]);
+   write_filter_xml_channel(Element, "heightChannel", Effect.HeightChannel, MCH::LUMINANCE);
+   if (Effect.HeightEdgeMode != FEM::CLAMP) {
+      Element.attribute("heightEdgeMode", filter_xml_edge_name(Effect.HeightEdgeMode));
+   }
    if ((Effect.HeightScale.Value != 0.1) or (not Effect.HeightScale.scaled())) {
       write_filter_xml_unit(Element, "heightScale", Effect.HeightScale);
    }
@@ -559,17 +548,14 @@ ERR refraction_xml(const extFilterEffect &Base, filter_xml_element &Element)
    if (Effect.InsideIOR != 1.5) Element.attribute("insideIOR", Effect.InsideIOR);
 
    if (Effect.UnitX.defined() and Effect.UnitY.defined()) {
-      auto length = [&](const Unit &Value) {
-         return Value.scaled() ? Element.number(Value.Value / 0.01) + '%' : Element.number(Value.Value);
-      };
-      Element.attribute("kernelUnitLength", length(Effect.UnitX) + ' ' + length(Effect.UnitY));
+      Element.attribute("kernelUnitLength", format_filter_xml_units(Element, Effect.UnitX, Effect.UnitY));
    }
    else {
       write_filter_xml_unit(Element, "unitX", Effect.UnitX);
       write_filter_xml_unit(Element, "unitY", Effect.UnitY);
    }
 
-   if (Effect.EdgeMode != FEM::TRANSPARENT) Element.attribute("edgeMode", edges[int(Effect.EdgeMode)]);
+   if (Effect.EdgeMode != FEM::TRANSPARENT) Element.attribute("edgeMode", filter_xml_edge_name(Effect.EdgeMode));
    if (Effect.ResampleMethod IS VSM::NEIGHBOUR) Element.attribute("image-rendering", "optimizeSpeed");
    else write_filter_xml_resampling(Element, Effect.ResampleMethod);
    return ERR::Okay;

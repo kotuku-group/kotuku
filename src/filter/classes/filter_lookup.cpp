@@ -180,10 +180,6 @@ static ERR LOOKUPFX_SET_Double(extLookupFX *Self, double Value)
 }
 
 //********************************************************************************************************************
-// Sample positions within this distance of a pixel centre, in device pixels, are snapped to it.  Rounding in the
-// coordinate transforms would otherwise turn an exact lookup into a bilinear blend with a negligible weight.
-
-//********************************************************************************************************************
 // The per-draw coordinate pipeline.  A map value V on one axis becomes the normalised source coordinate
 // N = (V * Scale) + Offset, where Scale and Offset fold in the user's scale and offset and the CoordinateMode
 // conversion.  An unbound axis computes N directly from the local output pixel centre with Identity.  Normalised
@@ -523,19 +519,8 @@ static ERR LOOKUPFX_Draw(extLookupFX *Self, struct acDraw *Args)
 
    // Keep small draws on the caller thread to avoid paying for a pool with little work per worker.
 
-   constexpr size_t MIN_PIXELS_PER_WORKER = 32 * 1024;
-   constexpr int MIN_ROWS_PER_WORKER = 4;
-   const int width = output.width(), height = output.height();
-   const size_t thread_count = std::min({ size_t(std::thread::hardware_concurrency()),
-      size_t(height / MIN_ROWS_PER_WORKER), (size_t(width) * height) / MIN_PIXELS_PER_WORKER });
-
-   if (thread_count < 2) render_rows(output.top, output.bottom);
-   else {
-      // The inputs are read-only and each block writes to distinct target rows.
-      BS::thread_pool pool(thread_count);
-      pool.detach_blocks(output.top, output.bottom, render_rows);
-      pool.wait();
-   }
+   // The inputs are read-only and each block writes to distinct target rows.
+   filter_rows(output.width(), output.top, output.bottom, render_rows);
 
    if (rgba) {
       Self->Target->ColourSpace = source.Encoding;
@@ -759,23 +744,17 @@ written as `xMap`, `yMap` and `coordinates` references by @VectorFilter.EffectXM
 ERR lookup_xml(const extFilterEffect &Base, filter_xml_element &Element)
 {
    const auto &Effect = (const extLookupFX &)Base;
-   static constexpr CSTRING channels[] = { "R", "G", "B", "A", "luminance" };
 
    Element.Name = "xvg:feLookup";
-   if (Effect.XChannel != MCH::RED) Element.attribute("xChannelSelector", channels[int(Effect.XChannel)]);
-   if (Effect.YChannel != MCH::GREEN) Element.attribute("yChannelSelector", channels[int(Effect.YChannel)]);
+   write_filter_xml_channel(Element, "xChannelSelector", Effect.XChannel);
+   write_filter_xml_channel(Element, "yChannelSelector", Effect.YChannel, MCH::GREEN);
    if (Effect.CoordinateMode IS LCM::PRIMITIVE) Element.attribute("coordinateMode", "primitive");
    if (Effect.ScaleX != 1.0) Element.attribute("scaleX", Effect.ScaleX);
    if (Effect.ScaleY != 1.0) Element.attribute("scaleY", Effect.ScaleY);
    if (Effect.OffsetX != 0.0) Element.attribute("offsetX", Effect.OffsetX);
    if (Effect.OffsetY != 0.0) Element.attribute("offsetY", Effect.OffsetY);
 
-   switch (Effect.EdgeMode) {
-      case FEM::CLAMP:  Element.attribute("edgeMode", "clamp"); break;
-      case FEM::REPEAT: Element.attribute("edgeMode", "repeat"); break;
-      case FEM::MIRROR: Element.attribute("edgeMode", "mirror"); break;
-      default: break;
-   }
+   if (Effect.EdgeMode != FEM::TRANSPARENT) Element.attribute("edgeMode", filter_xml_edge_name(Effect.EdgeMode));
 
    if (Effect.ResampleMethod IS VSM::NEIGHBOUR) Element.attribute("image-rendering", "optimizeSpeed");
    else write_filter_xml_resampling(Element, Effect.ResampleMethod);

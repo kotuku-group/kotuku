@@ -1963,10 +1963,6 @@ The element is `xvg:feScatter`.  Each #Particles entry is written as an `xvg:par
 ERR scatter_xml(const extFilterEffect &Base, filter_xml_element &Element)
 {
    const auto &Effect = (const extScatterFX &)Base;
-   auto length = [&](const Unit &Value) {
-      return Value.scaled() ? Element.number(Value.Value / 0.01) + '%' : Element.number(Value.Value);
-   };
-
    auto same_length = [](const Unit &A, const Unit &B) {
       return (A.Value IS B.Value) and (A.scaled() IS B.scaled());
    };
@@ -1982,17 +1978,23 @@ ERR scatter_xml(const extFilterEffect &Base, filter_xml_element &Element)
 
    const Unit default_cell(0.125, FD_SCALED);
    if ((not same_length(Effect.CellWidth, default_cell)) or (not same_length(Effect.CellHeight, default_cell))) {
-      if (same_length(Effect.CellWidth, Effect.CellHeight)) Element.attribute("cellSize", length(Effect.CellWidth));
-      else Element.attribute("cellSize", length(Effect.CellWidth) + ' ' + length(Effect.CellHeight));
+      if (same_length(Effect.CellWidth, Effect.CellHeight)) {
+         Element.attribute("cellSize", format_filter_xml_unit(Element, Effect.CellWidth));
+      }
+      else {
+         Element.attribute("cellSize", format_filter_xml_units(Element, Effect.CellWidth, Effect.CellHeight));
+      }
    }
 
    if ((Effect.OriginX.Value != 0) or (Effect.OriginY.Value != 0)) {
-      Element.attribute("origin", length(Effect.OriginX) + ' ' + length(Effect.OriginY));
+      Element.attribute("origin", format_filter_xml_units(Element, Effect.OriginX, Effect.OriginY));
    }
 
    if (Effect.Density != 1.0) Element.attribute("density", Effect.Density);
    if (Effect.Jitter != 1.0) Element.attribute("jitter", Effect.Jitter);
-   if (not same_length(Effect.Size, Unit(0.1, FD_SCALED))) Element.attribute("size", length(Effect.Size));
+   if (not same_length(Effect.Size, Unit(0.1, FD_SCALED))) {
+      Element.attribute("size", format_filter_xml_unit(Element, Effect.Size));
+   }
    if (Effect.SizeJitter != 0.25) Element.attribute("sizeJitter", Effect.SizeJitter);
    if (Effect.Rotation != 0) Element.attribute("rotation", Effect.Rotation);
    if (Effect.RotationJitter != 180.0) Element.attribute("rotationJitter", Effect.RotationJitter);

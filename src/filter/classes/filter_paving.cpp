@@ -636,166 +636,83 @@ static ERR PAVINGFX_Draw(extPavingFX *Self, struct acDraw *Args)
    const paving_lch alt_lch = paving_lch_from_linear(paving_srgb_to_linear(Self->AlternateColour.Red),
       paving_srgb_to_linear(Self->AlternateColour.Green), paving_srgb_to_linear(Self->AlternateColour.Blue));
 
-   int thread_count = std::thread::hardware_concurrency();
-   if (thread_count > height / 4) thread_count = height / 4;
-   if (thread_count < 1) thread_count = 1;
-   BS::thread_pool pool(thread_count);
+   filter_rows(width, 0, height, [=, &sampler, &elem_map, &joint_map, &joint_w_map, &bevel_w_map, &elem_h_map,
+      &joint_h_map, &hue_var_map, &chroma_var_map, &light_var_map, &height_var_map](int start, int end) {
+      auto element_scene_centre = [&](const paving_sample &Element) -> std::pair<double, double> {
+         auto c = sampler.element_centre(Element);
+         pattern_to_scene.transform(&c.X, &c.Y);
+         return { c.X, c.Y };
+      };
 
-   for (int i=0; i < thread_count; i++) {
-      pool.detach_task([=, &sampler, &elem_map, &joint_map, &joint_w_map, &bevel_w_map, &elem_h_map, &joint_h_map,
-         &hue_var_map, &chroma_var_map, &light_var_map, &height_var_map,
-         start = (height * i) / thread_count, end = (height * (i + 1)) / thread_count]() {
+      auto half_joint_of = [&](const paving_sample &Element) -> double {
+         if (not joint_w_map.Bound) return joint_w * 0.5;
+         const auto [sx, sy] = element_scene_centre(Element);
+         return std::max(joint_w_map.sample_point(sx, sy), 0.0) * 0.5;
+      };
 
-         auto element_scene_centre = [&](const paving_sample &Element) -> std::pair<double, double> {
-            auto c = sampler.element_centre(Element);
-            pattern_to_scene.transform(&c.X, &c.Y);
-            return { c.X, c.Y };
-         };
-
-         auto half_joint_of = [&](const paving_sample &Element) -> double {
-            if (not joint_w_map.Bound) return joint_w * 0.5;
-            const auto [sx, sy] = element_scene_centre(Element);
-            return std::max(joint_w_map.sample_point(sx, sy), 0.0) * 0.5;
-         };
-
-         auto eval_scalar = [&](const paving_sample &Sample) -> double {
-            switch (mode) {
-               case LMD::HEIGHT: {
-                  if (any_height_mapped) {
-                     const auto [sx, sy] = element_scene_centre(Sample);
-                     const double hj = joint_w_map.Bound ? std::max(joint_w_map.sample_point(sx, sy), 0.0) * 0.5 :
-                        joint_w * 0.5;
-                     const double bw = bevel_w_map.Bound ? std::max(bevel_w_map.sample_point(sx, sy), 0.0) : bevel_w;
-                     const double eh = elem_h_map.Bound ? elem_h_map.sample_point(sx, sy) : params.ElementHeightValue;
-                     const double jh = joint_h_map.Bound ? joint_h_map.sample_point(sx, sy) : params.JointHeightValue;
-                     const double hv = height_var_map.Bound ?
-                        height_var_map.sample_point(sx, sy) : params.HeightJitter;
-                     const double dz = (hv != 0.0) ?
-                        sampler.variation(sampler.element_key(Sample), 0.0, 0.0, 0.0, hv).Height : 0.0;
-                     return sampler.height_mapped(Sample, hj, bw, eh, jh, dz);
-                  }
-                  const double dz = height_varied ? sampler.variation(sampler.element_key(Sample)).Height : 0.0;
-                  return sampler.height(Sample, dz);
+      auto eval_scalar = [&](const paving_sample &Sample) -> double {
+         switch (mode) {
+            case LMD::HEIGHT: {
+               if (any_height_mapped) {
+                  const auto [sx, sy] = element_scene_centre(Sample);
+                  const double hj = joint_w_map.Bound ? std::max(joint_w_map.sample_point(sx, sy), 0.0) * 0.5 :
+                     joint_w * 0.5;
+                  const double bw = bevel_w_map.Bound ? std::max(bevel_w_map.sample_point(sx, sy), 0.0) : bevel_w;
+                  const double eh = elem_h_map.Bound ? elem_h_map.sample_point(sx, sy) : params.ElementHeightValue;
+                  const double jh = joint_h_map.Bound ? joint_h_map.sample_point(sx, sy) : params.JointHeightValue;
+                  const double hv = height_var_map.Bound ?
+                     height_var_map.sample_point(sx, sy) : params.HeightJitter;
+                  const double dz = (hv != 0.0) ?
+                     sampler.variation(sampler.element_key(Sample), 0.0, 0.0, 0.0, hv).Height : 0.0;
+                  return sampler.height_mapped(Sample, hj, bw, eh, jh, dz);
                }
-               case LMD::MASK:
-                  if (joint_w_map.Bound) {
-                     return sampler.visit_coverage_mapped(Sample, min_joint_w, max_joint_w, half_joint_of,
-                        [](const paving_sample &, double) {});
-                  }
-                  return sampler.coverage(Sample);
-               case LMD::ID:
-                  if (joint_w_map.Bound) {
-                     const double hj = half_joint_of(Sample);
-                     return (sampler.interior(Sample, hj) >= 0.0) ?
-                        sampler.id_mapped(Sample, cellular_hash(sampler.element_key(Sample), 0), hj) : 0.0;
-                  }
-                  return (sampler.interior(Sample) >= 0.0) ?
-                     sampler.id(Sample, cellular_hash(sampler.element_key(Sample), 0)) : 0.0;
-               default:
-                  return 0.0;
+               const double dz = height_varied ? sampler.variation(sampler.element_key(Sample)).Height : 0.0;
+               return sampler.height(Sample, dz);
             }
-         };
-
-         if (scalar) {
-            for (int y=start; y < end; ++y) {
-               auto row = heights + std::ptrdiff_t(y) * (layout.Stride / sizeof(float));
-               for (int x=0; x < width; ++x) {
-                  double px, py;
-                  map_filter_pixel_centre(sampling, x, y, px, py);
-                  const bool covered = (px >= region.left) and (px < region.right) and
-                     (py >= region.top) and (py < region.bottom);
-                  if (not covered) {
-                     row[x] = 0.0f;
-                     continue;
-                  }
-                  pattern.transform(&px, &py);
-                  row[x] = float(eval_scalar(sampler.locate(px, py)));
+            case LMD::MASK:
+               if (joint_w_map.Bound) {
+                  return sampler.visit_coverage_mapped(Sample, min_joint_w, max_joint_w, half_joint_of,
+                     [](const paving_sample &, double) {});
                }
-            }
-            return;
+               return sampler.coverage(Sample);
+            case LMD::ID:
+               if (joint_w_map.Bound) {
+                  const double hj = half_joint_of(Sample);
+                  return (sampler.interior(Sample, hj) >= 0.0) ?
+                     sampler.id_mapped(Sample, cellular_hash(sampler.element_key(Sample), 0), hj) : 0.0;
+               }
+               return (sampler.interior(Sample) >= 0.0) ?
+                  sampler.id(Sample, cellular_hash(sampler.element_key(Sample), 0)) : 0.0;
+            default:
+               return 0.0;
          }
+      };
 
-         const uint8_t a = dest_bitmap->ColourFormat->AlphaPos>>3;
-         const uint8_t r = dest_bitmap->ColourFormat->RedPos>>3;
-         const uint8_t g = dest_bitmap->ColourFormat->GreenPos>>3;
-         const uint8_t b = dest_bitmap->ColourFormat->BluePos>>3;
-
-         if (not colour_mode) {
-            for (int y=start; y < end; ++y) {
-               auto row = dest_bitmap->Data + std::ptrdiff_t(y) * dest_bitmap->LineWidth;
-               for (int x=0; x < width; ++x) {
-                  auto pixel = row + std::ptrdiff_t(x) * 4;
-                  double px, py;
-                  map_filter_pixel_centre(sampling, x, y, px, py);
-                  if ((px < region.left) or (px >= region.right) or (py < region.top) or (py >= region.bottom)) {
-                     pixel[r] = pixel[g] = pixel[b] = pixel[a] = 0;
-                     continue;
-                  }
-                  pattern.transform(&px, &py);
-                  const double value = eval_scalar(sampler.locate(px, py));
-                  if (colours) write_colour_ramp_pixel(*colours, value, pixel, r, g, b, a);
-                  else {
-                     const auto level = uint8_t(std::lround(std::clamp(value, 0.0, 1.0) * 255.0));
-                     pixel[r] = pixel[g] = pixel[b] = linear_rgb ? glLinearRGB.invert(level) : level;
-                     pixel[a] = 255;
-                  }
+      if (scalar) {
+         for (int y=start; y < end; ++y) {
+            auto row = heights + std::ptrdiff_t(y) * (layout.Stride / sizeof(float));
+            for (int x=0; x < width; ++x) {
+               double px, py;
+               map_filter_pixel_centre(sampling, x, y, px, py);
+               const bool covered = (px >= region.left) and (px < region.right) and
+                  (py >= region.top) and (py < region.bottom);
+               if (not covered) {
+                  row[x] = 0.0f;
+                  continue;
                }
+               pattern.transform(&px, &py);
+               row[x] = float(eval_scalar(sampler.locate(px, py)));
             }
-            return;
          }
+         return;
+      }
 
-         auto eval_element = [&](const paving_sample &Sample, int X, int Y) -> paving_rgba {
-            double hv = params.HueJitter, cv = params.ChromaJitter, lv = params.LightJitter;
-            bool elem_varied = varied;
-            bool elem_hue_varied = hue_varied;
-            if (any_colour_var_mapped) {
-               const auto [sx, sy] = element_scene_centre(Sample);
-               hv = hue_var_map.sample_point(sx, sy);
-               cv = chroma_var_map.sample_point(sx, sy);
-               lv = light_var_map.sample_point(sx, sy);
-               elem_varied = (hv != 0.0) or (cv != 0.0) or (lv != 0.0);
-               elem_hue_varied = hv != 0.0;
-            }
+      const uint8_t a = dest_bitmap->ColourFormat->AlphaPos>>3;
+      const uint8_t r = dest_bitmap->ColourFormat->RedPos>>3;
+      const uint8_t g = dest_bitmap->ColourFormat->GreenPos>>3;
+      const uint8_t b = dest_bitmap->ColourFormat->BluePos>>3;
 
-            if (elem_map.Bound) {
-               uint8_t bytes[4];
-               const bool opaque = local_fill ?
-                  elem_map.read_local_bytes(Sample.U, Sample.V, resample, bytes) :
-                  elem_map.read_continuous_bytes(X, Y, bytes);
-               if (not opaque) return { 0.0, 0.0, 0.0, 0.0 };
-               if (not elem_varied) return elem_map.decode_working(bytes);
-
-               const auto var = any_colour_var_mapped ?
-                  sampler.variation(sampler.element_key(Sample), hv, cv, lv, 0.0) :
-                  sampler.variation(sampler.element_key(Sample));
-               const auto base_lch = paving_lch_from_linear(elem_map.ToLinear[bytes[elem_map.R]],
-                  elem_map.ToLinear[bytes[elem_map.G]], elem_map.ToLinear[bytes[elem_map.B]]);
-               const auto lin = paving_adjust_oklch(base_lch, var.Light, var.Chroma, var.Hue, var.HueUnit,
-                  elem_hue_varied);
-               const double alpha = double(bytes[elem_map.A]) * (1.0 / 255.0);
-               if (linear_rgb) return { lin.r, lin.g, lin.b, alpha };
-               return { paving_linear_to_srgb(lin.r), paving_linear_to_srgb(lin.g),
-                  paving_linear_to_srgb(lin.b), alpha };
-            }
-
-            if (not elem_varied) return Sample.Parity ? alt_solid : elem_solid;
-
-            const auto var = any_colour_var_mapped ?
-               sampler.variation(sampler.element_key(Sample), hv, cv, lv, 0.0) :
-               sampler.variation(sampler.element_key(Sample));
-            const auto &base_lch = Sample.Parity ? alt_lch : elem_lch;
-            const auto lin = paving_adjust_oklch(base_lch, var.Light, var.Chroma, var.Hue, var.HueUnit,
-               elem_hue_varied);
-            const double alpha = Sample.Parity ? alt_solid.a : elem_solid.a;
-            if (linear_rgb) return { lin.r, lin.g, lin.b, alpha };
-            return { paving_linear_to_srgb(lin.r), paving_linear_to_srgb(lin.g),
-               paving_linear_to_srgb(lin.b), alpha };
-         };
-
-         auto eval_joint = [&](int X, int Y) -> paving_rgba {
-            return joint_map.Bound ? joint_map.sample_continuous(X, Y) : joint_solid;
-         };
-
+      if (not colour_mode) {
          for (int y=start; y < end; ++y) {
             auto row = dest_bitmap->Data + std::ptrdiff_t(y) * dest_bitmap->LineWidth;
             for (int x=0; x < width; ++x) {
@@ -806,48 +723,121 @@ static ERR PAVINGFX_Draw(extPavingFX *Self, struct acDraw *Args)
                   pixel[r] = pixel[g] = pixel[b] = pixel[a] = 0;
                   continue;
                }
-
                pattern.transform(&px, &py);
-               const auto sample = sampler.locate(px, py);
-               paving_rgba out = {};
-               auto accumulate = [&](const paving_rgba &Colour, double Weight) {
-                  const double alpha = Colour.a * Weight;
-                  out.r += Colour.r * alpha;
-                  out.g += Colour.g * alpha;
-                  out.b += Colour.b * alpha;
-                  out.a += alpha;
-               };
-
-               bool full_element = false;
-               auto visit_colour = [&](const paving_sample &Element, double Weight) {
-                  const auto colour = eval_element(Element, x, y);
-                  if (Weight IS 1.0) {
-                     out = colour;
-                     full_element = true;
-                  }
-                  else accumulate(colour, Weight);
-               };
-
-               const double coverage = joint_w_map.Bound ?
-                  sampler.visit_coverage_mapped(sample, min_joint_w, max_joint_w, half_joint_of, visit_colour) :
-                  sampler.visit_coverage(sample, visit_colour);
-
-               if (coverage <= 0.0) out = eval_joint(x, y);
-               else if (not full_element) {
-                  if (coverage < 1.0) accumulate(eval_joint(x, y), 1.0 - coverage);
-                  if (out.a > 0.0) {
-                     out.r /= out.a;
-                     out.g /= out.a;
-                     out.b /= out.a;
-                  }
+               const double value = eval_scalar(sampler.locate(px, py));
+               if (colours) write_colour_ramp_pixel(*colours, value, pixel, r, g, b, a);
+               else {
+                  const auto level = uint8_t(std::lround(std::clamp(value, 0.0, 1.0) * 255.0));
+                  pixel[r] = pixel[g] = pixel[b] = linear_rgb ? glLinearRGB.invert(level) : level;
+                  pixel[a] = 255;
                }
-
-               paving_write_pixel(pixel, out, linear_rgb, r, g, b, a);
             }
          }
-      });
-   }
-   pool.wait();
+         return;
+      }
+
+      auto eval_element = [&](const paving_sample &Sample, int X, int Y) -> paving_rgba {
+         double hv = params.HueJitter, cv = params.ChromaJitter, lv = params.LightJitter;
+         bool elem_varied = varied;
+         bool elem_hue_varied = hue_varied;
+         if (any_colour_var_mapped) {
+            const auto [sx, sy] = element_scene_centre(Sample);
+            hv = hue_var_map.sample_point(sx, sy);
+            cv = chroma_var_map.sample_point(sx, sy);
+            lv = light_var_map.sample_point(sx, sy);
+            elem_varied = (hv != 0.0) or (cv != 0.0) or (lv != 0.0);
+            elem_hue_varied = hv != 0.0;
+         }
+
+         if (elem_map.Bound) {
+            uint8_t bytes[4];
+            const bool opaque = local_fill ?
+               elem_map.read_local_bytes(Sample.U, Sample.V, resample, bytes) :
+               elem_map.read_continuous_bytes(X, Y, bytes);
+            if (not opaque) return { 0.0, 0.0, 0.0, 0.0 };
+            if (not elem_varied) return elem_map.decode_working(bytes);
+
+            const auto var = any_colour_var_mapped ?
+               sampler.variation(sampler.element_key(Sample), hv, cv, lv, 0.0) :
+               sampler.variation(sampler.element_key(Sample));
+            const auto base_lch = paving_lch_from_linear(elem_map.ToLinear[bytes[elem_map.R]],
+               elem_map.ToLinear[bytes[elem_map.G]], elem_map.ToLinear[bytes[elem_map.B]]);
+            const auto lin = paving_adjust_oklch(base_lch, var.Light, var.Chroma, var.Hue, var.HueUnit,
+               elem_hue_varied);
+            const double alpha = double(bytes[elem_map.A]) * (1.0 / 255.0);
+            if (linear_rgb) return { lin.r, lin.g, lin.b, alpha };
+            return { paving_linear_to_srgb(lin.r), paving_linear_to_srgb(lin.g),
+               paving_linear_to_srgb(lin.b), alpha };
+         }
+
+         if (not elem_varied) return Sample.Parity ? alt_solid : elem_solid;
+
+         const auto var = any_colour_var_mapped ?
+            sampler.variation(sampler.element_key(Sample), hv, cv, lv, 0.0) :
+            sampler.variation(sampler.element_key(Sample));
+         const auto &base_lch = Sample.Parity ? alt_lch : elem_lch;
+         const auto lin = paving_adjust_oklch(base_lch, var.Light, var.Chroma, var.Hue, var.HueUnit,
+            elem_hue_varied);
+         const double alpha = Sample.Parity ? alt_solid.a : elem_solid.a;
+         if (linear_rgb) return { lin.r, lin.g, lin.b, alpha };
+         return { paving_linear_to_srgb(lin.r), paving_linear_to_srgb(lin.g),
+            paving_linear_to_srgb(lin.b), alpha };
+      };
+
+      auto eval_joint = [&](int X, int Y) -> paving_rgba {
+         return joint_map.Bound ? joint_map.sample_continuous(X, Y) : joint_solid;
+      };
+
+      for (int y=start; y < end; ++y) {
+         auto row = dest_bitmap->Data + std::ptrdiff_t(y) * dest_bitmap->LineWidth;
+         for (int x=0; x < width; ++x) {
+            auto pixel = row + std::ptrdiff_t(x) * 4;
+            double px, py;
+            map_filter_pixel_centre(sampling, x, y, px, py);
+            if ((px < region.left) or (px >= region.right) or (py < region.top) or (py >= region.bottom)) {
+               pixel[r] = pixel[g] = pixel[b] = pixel[a] = 0;
+               continue;
+            }
+
+            pattern.transform(&px, &py);
+            const auto sample = sampler.locate(px, py);
+            paving_rgba out = {};
+            auto accumulate = [&](const paving_rgba &Colour, double Weight) {
+               const double alpha = Colour.a * Weight;
+               out.r += Colour.r * alpha;
+               out.g += Colour.g * alpha;
+               out.b += Colour.b * alpha;
+               out.a += alpha;
+            };
+
+            bool full_element = false;
+            auto visit_colour = [&](const paving_sample &Element, double Weight) {
+               const auto colour = eval_element(Element, x, y);
+               if (Weight IS 1.0) {
+                  out = colour;
+                  full_element = true;
+               }
+               else accumulate(colour, Weight);
+            };
+
+            const double coverage = joint_w_map.Bound ?
+               sampler.visit_coverage_mapped(sample, min_joint_w, max_joint_w, half_joint_of, visit_colour) :
+               sampler.visit_coverage(sample, visit_colour);
+
+            if (coverage <= 0.0) out = eval_joint(x, y);
+            else if (not full_element) {
+               if (coverage < 1.0) accumulate(eval_joint(x, y), 1.0 - coverage);
+               if (out.a > 0.0) {
+                  out.r /= out.a;
+                  out.g /= out.a;
+                  out.b /= out.a;
+               }
+            }
+
+            paving_write_pixel(pixel, out, linear_rgb, r, g, b, a);
+         }
+      }
+   }, PROCEDURAL_PIXEL_COST);
 
    if (scalar or (not use_cache)) return ERR::Okay;
 
@@ -1502,10 +1492,6 @@ XMLDef: Describes the primitive using the @FilterEffect.XMLDef format.
 ERR paving_xml(const extFilterEffect &Base, filter_xml_element &Element)
 {
    const auto &Effect = (const extPavingFX &)Base;
-   auto length = [&](const Unit &Value) {
-      return Value.scaled() ? Element.number(Value.Value / 0.01) + '%' : Element.number(Value.Value);
-   };
-
    auto same_length = [](const Unit &A, const Unit &B) {
       return (A.Value IS B.Value) and (A.scaled() IS B.scaled());
    };
@@ -1525,22 +1511,30 @@ ERR paving_xml(const extFilterEffect &Base, filter_xml_element &Element)
    const Unit default_w(0.25, FD_SCALED), default_h(0.125, FD_SCALED);
    if ((not same_length(Effect.ElementWidth, default_w)) or (not same_length(Effect.ElementHeight, default_h))) {
       if (same_length(Effect.ElementWidth, Effect.ElementHeight)) {
-         Element.attribute("elementSize", length(Effect.ElementWidth));
+         Element.attribute("elementSize", format_filter_xml_unit(Element, Effect.ElementWidth));
       }
       else {
-         Element.attribute("elementSize", length(Effect.ElementWidth) + ' ' + length(Effect.ElementHeight));
+         Element.attribute("elementSize", format_filter_xml_units(Element, Effect.ElementWidth, Effect.ElementHeight));
       }
    }
 
    if ((Effect.OriginX.Value != 0) or (Effect.OriginY.Value != 0)) {
-      Element.attribute("origin", length(Effect.OriginX) + ' ' + length(Effect.OriginY));
+      Element.attribute("origin", format_filter_xml_units(Element, Effect.OriginX, Effect.OriginY));
    }
 
    const Unit default_joint(0.01, FD_SCALED), default_bevel(0.01, FD_SCALED);
-   if (not same_length(Effect.JointWidth, default_joint)) Element.attribute("jointWidth", length(Effect.JointWidth));
-   if (not same_length(Effect.BevelWidth, default_bevel)) Element.attribute("bevelWidth", length(Effect.BevelWidth));
-   if (Effect.CornerRadius.Value != 0) Element.attribute("cornerRadius", length(Effect.CornerRadius));
-   if (Effect.EdgeSoftness.Value != 0) Element.attribute("edgeSoftness", length(Effect.EdgeSoftness));
+   if (not same_length(Effect.JointWidth, default_joint)) {
+      Element.attribute("jointWidth", format_filter_xml_unit(Element, Effect.JointWidth));
+   }
+   if (not same_length(Effect.BevelWidth, default_bevel)) {
+      Element.attribute("bevelWidth", format_filter_xml_unit(Element, Effect.BevelWidth));
+   }
+   if (Effect.CornerRadius.Value != 0) {
+      Element.attribute("cornerRadius", format_filter_xml_unit(Element, Effect.CornerRadius));
+   }
+   if (Effect.EdgeSoftness.Value != 0) {
+      Element.attribute("edgeSoftness", format_filter_xml_unit(Element, Effect.EdgeSoftness));
+   }
 
    static constexpr std::string_view profiles[] = {
       "linear", "in", "out", "inOut", "cubicIn", "cubicOut", "cubicInOut", "circleIn", "circleOut", "circleInOut"

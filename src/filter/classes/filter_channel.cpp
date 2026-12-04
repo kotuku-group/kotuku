@@ -346,7 +346,7 @@ static ERR CHANNELFX_Draw(extChannelFX *Self, struct acDraw *Args)
    };
 
    std::atomic<bool> failed = false;
-   composite_rows(clip.width(), clip.height(), [&](int StartY, int EndY) {
+   filter_rows(clip.width(), 0, clip.height(), [&](int StartY, int EndY) {
       for (int y = StartY; y < EndY; y++) {
          if ((gamut IS CGM::ERROR) and failed.load(std::memory_order_relaxed)) return;
 
@@ -679,7 +679,6 @@ ERR channel_xml(const extFilterEffect &Base, filter_xml_element &Element)
 
    static constexpr std::string_view models[] = { "rgb", "hsl", "hsv", "lab" };
    static constexpr std::string_view components[] = { "first", "second", "third", "alpha" };
-   static constexpr std::string_view channels[] = { "R", "G", "B", "A", "luminance" };
 
    if (Effect.Operation IS CHO::ASSEMBLE) Element.attribute("operation", "assemble");
    else if (Effect.Operation IS CHO::REPLACE) Element.attribute("operation", "replace");
@@ -694,10 +693,10 @@ ERR channel_xml(const extFilterEffect &Base, filter_xml_element &Element)
    if (Effect.SecondValue != 0.0) Element.attribute("secondValue", Effect.SecondValue);
    if (Effect.ThirdValue != 0.0)  Element.attribute("thirdValue", Effect.ThirdValue);
    if (Effect.AlphaValue != 1.0)  Element.attribute("alphaValue", Effect.AlphaValue);
-   if (Effect.FirstChannel != MCH::LUMINANCE)  Element.attribute("firstChannel", channels[int(Effect.FirstChannel)]);
-   if (Effect.SecondChannel != MCH::LUMINANCE) Element.attribute("secondChannel", channels[int(Effect.SecondChannel)]);
-   if (Effect.ThirdChannel != MCH::LUMINANCE)  Element.attribute("thirdChannel", channels[int(Effect.ThirdChannel)]);
-   if (Effect.AlphaChannel != MCH::ALPHA)      Element.attribute("alphaChannel", channels[int(Effect.AlphaChannel)]);
+   write_filter_xml_channel(Element, "firstChannel", Effect.FirstChannel, MCH::LUMINANCE);
+   write_filter_xml_channel(Element, "secondChannel", Effect.SecondChannel, MCH::LUMINANCE);
+   write_filter_xml_channel(Element, "thirdChannel", Effect.ThirdChannel, MCH::LUMINANCE);
+   write_filter_xml_channel(Element, "alphaChannel", Effect.AlphaChannel, MCH::ALPHA);
    if (Effect.GamutMode IS CGM::ERROR)         Element.attribute("gamutMode", "error");
    return ERR::Okay;
 }

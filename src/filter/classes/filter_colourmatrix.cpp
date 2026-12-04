@@ -46,15 +46,12 @@ sRGB on output, otherwise the transformation is performed directly on the sRGB v
 *********************************************************************************************************************/
 
 #include <array>
-#include <iterator>
 
 constexpr int CM_SIZE = 20;
 
 constexpr double LUMA_R = 0.2125; // These values are as documented in W3C SVG
 constexpr double LUMA_G = 0.7154;
 constexpr double LUMA_B = 0.0721;
-
-constexpr double ONETHIRD = 1.0 / 3.0;
 
 typedef std::array<double, CM_SIZE> MATRIX;
 
@@ -80,15 +77,6 @@ public:
          i += 5;
       }
       matrix = temp;
-   }
-
-   void invert() {
-      apply(MATRIX {
-         -1 ,  0,  0, 0, 255,
-         0 , -1,  0, 0, 255,
-         0 ,  0, -1, 0, 255,
-         0,   0,  0, 1,   0
-      });
    }
 
    // s: Typical values come in the range 0.0 ... 2.0
@@ -181,16 +169,6 @@ public:
       });
    }
 
-   void adjustAlphaContrast(double amount) {
-       amount += 1;
-       apply(MATRIX {
-          1, 0, 0, 0, 0,
-          0, 1, 0, 0, 0,
-          0, 0, 1, 0, 0,
-          0, 0, 0, amount, (128 * (1 - amount))
-       });
-   }
-
    // Values should tend to be between 0 and 1 for colourise, e.g. "1 0 0" will redden the entire image and eliminate
    // the G and B channels.  Values greater than 1 will tend to over-expose the image.  Lowering the amount parameter < 1
    // will allow you to tint the image.
@@ -207,23 +185,6 @@ public:
          ((amount * b) * LUMA_R), ((amount * b) * LUMA_G), (inv_amount + ((amount * b) * LUMA_B)), 0, 0,
          0, 0, 0, 1, 0
       });
-   }
-
-   void average(double r=ONETHIRD, double g=ONETHIRD, double b=ONETHIRD) {
-      apply(MATRIX {
-         r, g, b, 0, 0,
-         r, g, b, 0, 0,
-         r, g, b, 0, 0,
-         0, 0, 0, 1, 0
-      });
-   }
-
-   void invertAlpha() {
-      apply(MATRIX {
-         1, 0, 0, 0, 0,
-         0, 1, 0, 0, 0,
-         0, 0, 1, 0, 0,
-         0, 0, 0, -1, 255 });
    }
 
    void rotateRed(double degrees) {
@@ -245,14 +206,6 @@ public:
       mat[y + x * 5] = sin(degrees);
       mat[x + y * 5] = -sin(degrees);
       apply(mat);
-   }
-
-   void shearRed(double green, double blue) {
-      shearColour( 0, 1, green, 2, blue );
-   }
-
-   void shearGreen(double red, double blue) {
-      shearColour( 1, 0, red, 2, blue );
    }
 
    void shearBlue(double red, double green) {

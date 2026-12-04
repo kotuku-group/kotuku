@@ -69,14 +69,28 @@ void write_filter_xml_view_box(filter_xml_element &Element, const view_box &Rect
 
 //********************************************************************************************************************
 
-// Writes a length if it is defined.  Percentages invert the conversion in Unit::read() to preserve pixel boundaries
-// on reload.
+// Formats a length as an attribute value.  Percentages invert the conversion in Unit::read() to preserve pixel
+// boundaries on reload.
+
+std::string format_filter_xml_unit(filter_xml_element &Element, const Unit &Length)
+{
+   if (Length.scaled()) return Element.number(Length.Value / 0.01) + '%';
+   else return Element.number(Length.Value);
+}
+
+// Formats a pair of lengths as a space-separated attribute value.
+
+std::string format_filter_xml_units(filter_xml_element &Element, const Unit &First, const Unit &Second)
+{
+   return format_filter_xml_unit(Element, First) + ' ' + format_filter_xml_unit(Element, Second);
+}
+
+//********************************************************************************************************************
+// Writes a length if it is defined.
 
 void write_filter_xml_unit(filter_xml_element &Element, std::string_view Name, const Unit &Length)
 {
-   if (not Length.defined()) return;
-   if (Length.scaled()) Element.attribute(Name, Element.number(Length.Value / 0.01) + '%');
-   else Element.attribute(Name, Length.Value);
+   if (Length.defined()) Element.attribute(Name, format_filter_xml_unit(Element, Length));
 }
 
 //********************************************************************************************************************
@@ -108,10 +122,24 @@ void write_filter_xml_aspect(filter_xml_element &Element, ARF Ratio)
 
 //********************************************************************************************************************
 
-void write_filter_xml_channel(filter_xml_element &Element, std::string_view Name, MCH Channel)
+// Writes a channel selector unless it is the attribute's Default.
+
+void write_filter_xml_channel(filter_xml_element &Element, std::string_view Name, MCH Channel, MCH Default)
 {
    static constexpr CSTRING channels[] = { "R", "G", "B", "A", "luminance" };
-   if ((Channel > MCH::RED) and (Channel <= MCH::LUMINANCE)) Element.attribute(Name, channels[int(Channel)]);
+   if ((Channel != Default) and (Channel >= MCH::RED) and (Channel <= MCH::LUMINANCE)) {
+      Element.attribute(Name, channels[int(Channel)]);
+   }
+}
+
+//********************************************************************************************************************
+// Returns the attribute value of an edge mode.
+
+CSTRING filter_xml_edge_name(FEM Mode)
+{
+   static constexpr CSTRING edges[] = { "transparent", "clamp", "repeat", "mirror" };
+   if ((Mode < FEM::TRANSPARENT) or (Mode > FEM::MIRROR)) return edges[0];
+   return edges[int(Mode)];
 }
 
 //********************************************************************************************************************

@@ -388,17 +388,7 @@ static ERR EDGEFX_Draw(extEdgeFX *Self, struct acDraw *Args)
 
    // Each worker reads the same prepared sources and writes a separate band of the target.
 
-   constexpr size_t MIN_PIXELS_PER_WORKER = 32 * 1024;
-   constexpr int MIN_ROWS_PER_WORKER = 4;
-   const int width = output.width(), height = output.height();
-   const size_t thread_count = std::min({ size_t(std::thread::hardware_concurrency()),
-      size_t(height / MIN_ROWS_PER_WORKER), size_t(width) * height / MIN_PIXELS_PER_WORKER });
-   if (thread_count < 2) render_band(output.top, output.bottom);
-   else {
-      BS::thread_pool pool(thread_count);
-      pool.detach_blocks(output.top, output.bottom, render_band);
-      pool.wait();
-   }
+   filter_rows(output.width(), output.top, output.bottom, render_band);
 
    return ERR::Okay;
 }
@@ -605,14 +595,12 @@ omitted, and the sample spacing is written as `kernelUnitLength` when both axes 
 ERR edge_xml(const extFilterEffect &Base, filter_xml_element &Element)
 {
    const auto &Effect = (const extEdgeFX &)Base;
-   static constexpr CSTRING channels[] = { "R", "G", "B", "A", "luminance" };
    static constexpr CSTRING methods[] = { "sobel", "scharr", "central" };
    static constexpr CSTRING modes[] = { "magnitude", "directional", "gradient", "normal" };
-   static constexpr CSTRING edges[] = { "transparent", "clamp", "repeat", "mirror" };
 
    Element.Name = "xvg:feEdge";
    if (Effect.OutputMode != EOM::MAGNITUDE) Element.attribute("outputMode", modes[int(Effect.OutputMode)]);
-   if (Effect.Channel != MCH::LUMINANCE) Element.attribute("channel", channels[int(Effect.Channel)]);
+   write_filter_xml_channel(Element, "channel", Effect.Channel, MCH::LUMINANCE);
    if (Effect.Method != FDM::SOBEL) Element.attribute("method", methods[int(Effect.Method)]);
    if (Effect.Strength != 1.0) Element.attribute("strength", Effect.Strength);
    if (Effect.Angle != 0.0) Element.attribute("angle", Effect.Angle);
@@ -621,17 +609,14 @@ ERR edge_xml(const extFilterEffect &Base, filter_xml_element &Element)
    }
 
    if (Effect.UnitX.defined() and Effect.UnitY.defined()) {
-      auto length = [&](const Unit &Value) {
-         return Value.scaled() ? Element.number(Value.Value / 0.01) + '%' : Element.number(Value.Value);
-      };
-      Element.attribute("kernelUnitLength", length(Effect.UnitX) + ' ' + length(Effect.UnitY));
+      Element.attribute("kernelUnitLength", format_filter_xml_units(Element, Effect.UnitX, Effect.UnitY));
    }
    else {
       write_filter_xml_unit(Element, "unitX", Effect.UnitX);
       write_filter_xml_unit(Element, "unitY", Effect.UnitY);
    }
 
-   if (Effect.EdgeMode != FEM::CLAMP) Element.attribute("edgeMode", edges[int(Effect.EdgeMode)]);
+   if (Effect.EdgeMode != FEM::CLAMP) Element.attribute("edgeMode", filter_xml_edge_name(Effect.EdgeMode));
    return ERR::Okay;
 }
 

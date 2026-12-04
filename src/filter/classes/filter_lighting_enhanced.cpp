@@ -795,27 +795,8 @@ inline void extLightingFX::enhanced_lights(const lit_surface &Surface, const poi
       sb += specular * colour.Blue;
    }
 
-   const double coverage = Albedo.a;
-
    if (Material) {
-      const double base = (Fresnel > 0) ? Fresnel : 1.0;
-      double fr = base + (Metalness * ((Albedo.r * coverage) - base));
-      double fg = base + (Metalness * ((Albedo.g * coverage) - base));
-      double fb = base + (Metalness * ((Albedo.b * coverage) - base));
-      double grazing = 0;
-
-      if (Fresnel > 0) {
-         const double q = 1.0 - std::clamp(Mean.z, 0.0, 1.0);
-         const double q2 = q * q;
-         grazing = q2 * q2 * q;
-         fr += (1.0 - fr) * grazing;
-         fg += (1.0 - fg) * grazing;
-         fb += (1.0 - fb) * grazing;
-      }
-
-      sr *= fr;
-      sg *= fg;
-      sb *= fb;
+      apply_reflectance(Mean, Albedo, indirect, sr, sg, sb);
 
       if (LitSphere) {
          const auto &key = Surface.lights.front();
@@ -827,35 +808,9 @@ inline void extLightingFX::enhanced_lights(const lit_surface &Surface, const poi
          dg = light[1] * scale;
          db = light[2] * scale;
       }
-      else if ((MatcapTexels) and (coverage > 0)) {
-         alignas(16) float matcap[4];
-         sample_matcap(Mean, matcap);
-
-         const double weight = indirect * coverage;
-         double cr = base + (Metalness * (Albedo.r - base));
-         double cg = base + (Metalness * (Albedo.g - base));
-         double cb = base + (Metalness * (Albedo.b - base));
-
-         cr += (1.0 - cr) * grazing;
-         cg += (1.0 - cg) * grazing;
-         cb += (1.0 - cb) * grazing;
-         sr += matcap[0] * cr * weight;
-         sg += matcap[1] * cg * weight;
-         sb += matcap[2] * cb * weight;
-      }
    }
 
-   const double alpha = std::max(coverage, std::min(1.0, std::max(std::max(sr, sg), sb)));
-   if (alpha <= 0) {
-      Output[R] = Output[G] = Output[B] = Output[A] = 0;
-      return;
-   }
-
-   const double demul = 1.0 / alpha;
-   Output[R] = encode_channel(((Albedo.r * coverage * ((AmbientLight.Red * indirect) + dr)) + sr) * demul, true);
-   Output[G] = encode_channel(((Albedo.g * coverage * ((AmbientLight.Green * indirect) + dg)) + sg) * demul, true);
-   Output[B] = encode_channel(((Albedo.b * coverage * ((AmbientLight.Blue * indirect) + db)) + sb) * demul, true);
-   Output[A] = uint8_t((alpha * 255.0) + 0.5);
+   write_lit(Albedo, indirect, dr, dg, db, sr, sg, sb, Output, R, G, B, A);
 }
 
 //********************************************************************************************************************

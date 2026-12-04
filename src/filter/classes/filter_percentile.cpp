@@ -195,12 +195,7 @@ struct percentile_control {
 
 static int percentile_workers(const TClipRectangle<int> &Output)
 {
-   constexpr size_t MIN_PIXELS_PER_WORKER = 32 * 1024;
-   constexpr int MIN_ROWS_PER_WORKER = 4;
-   const size_t pixels = size_t(Output.width()) * Output.height();
-   const size_t count = std::min({ size_t(std::thread::hardware_concurrency()),
-      size_t(Output.height() / MIN_ROWS_PER_WORKER), pixels / MIN_PIXELS_PER_WORKER });
-   return std::max(1, int(count));
+   return filter_row_workers(Output.width(), Output.height());
 }
 
 //********************************************************************************************************************
@@ -760,27 +755,24 @@ Use @VectorFilter.EffectXML to include the `in` reference and any `xvg:param` ch
 ERR percentile_xml(const extFilterEffect &Base, filter_xml_element &Element)
 {
    const auto &Effect = (const extPercentileFX &)Base;
-   const auto length = [&](const Unit &Value) {
-      return Value.scaled() ? Element.number(Value.Value / 0.01) + '%' : Element.number(Value.Value);
-   };
 
    Element.Name = "xvg:fePercentile";
    if (Effect.RadiusX.defined() and Effect.RadiusY.defined()) {
-      const auto x = length(Effect.RadiusX), y = length(Effect.RadiusY);
+      const auto x = format_filter_xml_unit(Element, Effect.RadiusX);
+      const auto y = format_filter_xml_unit(Element, Effect.RadiusY);
       Element.attribute("radius", (x IS y) ? x : x + ' ' + y);
    }
-   else if (Effect.RadiusX.defined()) Element.attribute("radiusX", length(Effect.RadiusX));
-   else if (Effect.RadiusY.defined()) Element.attribute("radiusY", length(Effect.RadiusY));
+   else if (Effect.RadiusX.defined()) write_filter_xml_unit(Element, "radiusX", Effect.RadiusX);
+   else if (Effect.RadiusY.defined()) write_filter_xml_unit(Element, "radiusY", Effect.RadiusY);
 
    static constexpr CSTRING shapes[] = { "rectangle", "ellipse", "cross" };
    static constexpr CSTRING modes[] = { "luminance", "alpha", "components" };
-   static constexpr CSTRING edges[] = { "transparent", "clamp", "repeat", "mirror" };
 
    if (Effect.Percentile != 50.0) Element.attribute("percentile", Effect.Percentile);
    if (Effect.KernelShape != MKS::RECTANGLE) Element.attribute("kernelShape", shapes[int(Effect.KernelShape)]);
    if (Effect.RankMode != PRM::LUMINANCE) Element.attribute("rankMode", modes[int(Effect.RankMode)]);
    if (Effect.AlphaMode IS PAM::RANKED) Element.attribute("alphaMode", "ranked");
-   if (Effect.EdgeMode != FEM::CLAMP) Element.attribute("edgeMode", edges[int(Effect.EdgeMode)]);
+   if (Effect.EdgeMode != FEM::CLAMP) Element.attribute("edgeMode", filter_xml_edge_name(Effect.EdgeMode));
    return ERR::Okay;
 }
 

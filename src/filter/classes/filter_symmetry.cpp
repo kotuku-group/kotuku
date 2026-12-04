@@ -426,19 +426,8 @@ static ERR SYMMETRYFX_Draw(extSymmetryFX *Self, struct acDraw *Args)
 
    // Keep small draws on the caller thread to avoid paying for a pool with little work per worker.
 
-   constexpr size_t MIN_PIXELS_PER_WORKER = 32 * 1024;
-   constexpr int MIN_ROWS_PER_WORKER = 4;
-   const int width = output.width(), height = output.height();
-   const size_t thread_count = std::min({ size_t(std::thread::hardware_concurrency()),
-      size_t(height / MIN_ROWS_PER_WORKER), (size_t(width) * height * count) / MIN_PIXELS_PER_WORKER });
-
-   if (thread_count < 2) render_rows(output.top, output.bottom);
-   else {
-      // The input is read-only and each block writes to distinct target rows.
-      BS::thread_pool pool(thread_count);
-      pool.detach_blocks(output.top, output.bottom, render_rows);
-      pool.wait();
-   }
+   // The input is read-only and each block writes to distinct target rows.  Each pixel costs one sample per tap.
+   filter_rows(output.width(), output.top, output.bottom, render_rows, count);
 
    if (rgba) {
       Self->Target->ColourSpace = source.Encoding;
@@ -617,7 +606,6 @@ ERR symmetry_xml(const extFilterEffect &Base, filter_xml_element &Element)
 {
    const auto &Effect = (const extSymmetryFX &)Base;
    static constexpr CSTRING shapes[] = { "triangle", "square", "rhombus", "hexagon" };
-   static constexpr CSTRING edges[] = { "transparent", "clamp", "repeat", "mirror" };
 
    Element.Name = "xvg:feSymmetry";
    if (Effect.Shape != SYM::TRIANGLE) Element.attribute("shape", shapes[int(Effect.Shape)]);
@@ -631,7 +619,7 @@ ERR symmetry_xml(const extFilterEffect &Base, filter_xml_element &Element)
    write_filter_xml_unit(Element, "sourceCY", Effect.SourceCY);
    if (Effect.SourceScale != 1.0) Element.attribute("sourceScale", Effect.SourceScale);
    if (Effect.Angle != 0.0) Element.attribute("angle", Effect.Angle);
-   if (Effect.EdgeMode != FEM::CLAMP) Element.attribute("edgeMode", edges[int(Effect.EdgeMode)]);
+   if (Effect.EdgeMode != FEM::CLAMP) Element.attribute("edgeMode", filter_xml_edge_name(Effect.EdgeMode));
 
    if (Effect.ResampleMethod IS VSM::NEIGHBOUR) Element.attribute("image-rendering", "optimizeSpeed");
    else write_filter_xml_resampling(Element, Effect.ResampleMethod);
