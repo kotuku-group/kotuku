@@ -60,6 +60,47 @@ function folderFill(Theme:table!):str
    return Theme.palette.type is 'light' ? 'rgb(20,20,110)' : 'rgb(205,225,255)'
 end
 
+----------------------------------------------------------------------------------------------------------------------
+-- The view owns the returned surface for the duration of the drag, including cancellation and failed starts.
+
+function fileDragPreview(Parent:obj!, Names:array<str>!, Theme:table!):obj
+   local rows = math.min(#Names, 4)
+   local height = 16 + rows * 18
+   -- Wayland needs a child surface to keep the preview above its window.
+   local parent_id = (Parent.display.displayType is DT_WAYLAND) ? Parent.id : 0
+   local preview = Parent.new('Surface', {
+      parent = parent_id, presence = SPT_NONE, width = 1, height = height,
+      flags = RNF_COMPOSITE | RNF_NO_FOCUS | RNF_STICK_TO_FRONT
+   })
+
+   try
+      local scene = preview.new('VectorScene', { surface = preview })
+      local viewport = scene.new('VectorViewport', { width = 1, height = height })
+      local background = viewport.new('VectorRectangle', {
+         x = 1, y = 1, width = 1, height = height - 2,
+         cornerX = 6, cornerY = 6, fill = Theme.list.textSelectBkgd
+      })
+      local width = 1
+      for i in {0 to rows} do
+         local label = viewport.new('VectorText', {
+            x = 10, y = 21 + i * 18, string = (#Names > 4 and i is 3) ? f'+{#Names - 3} more files' : Names[i],
+            face = gui.fonts.widget.face, fontSize = '10pt', fill = Theme.list.textSelect, lineLimit = 1
+         })
+         width = math.max(width, math.ceil(label.textWidth) + 20)
+      end
+      check preview.acResize(width, height, 0)
+      viewport.width = width
+      background.width = width - 2
+      preview.buffer.mtDrawRectangle(0, 0, width, height, 0, BAF_FILL)
+      scene.bitmap = preview.buffer
+      check scene.acDraw()
+      return preview
+   except e
+      preview.free()
+      raise
+   end
+end
+
 glExtensions = {
   txt  = { icon = 'filetypes/text' },
   text = { icon = 'filetypes/text' },
@@ -1614,13 +1655,20 @@ gui.fileview = function(Options)
          &path ?! return -- Volumes cannot be dragged
 
          local files = array<str>
+         local names = array<str>
          for item in values(Session.items) do
-            if (item.type is 'file' or item.type is 'folder') and item.path then files.push(item.path) end
+            if (item.type is 'file' or item.type is 'folder') and item.path then
+               files.push(item.path)
+               names.push(item.filename)
+            end
          end
 
          -- Files can be moved to another file view in this process.  Destinations perform the move and report their
          -- results through dragResult, so this view never removes anything itself.
-         if #files > 0 then return { files = files, operations = { 'copy', 'move' } } end
+         if #files > 0 then
+            return { files = files, operations = { 'copy', 'move' },
+               preview = fileDragPreview(View.scene.surface, names, &theme) }
+         end
       end
 
       -- A drop that moved files out of the current folder changes its contents.
