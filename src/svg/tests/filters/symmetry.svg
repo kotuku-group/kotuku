@@ -1,0 +1,156 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SymmetryFX through xvg:feSymmetry.
+
+Row 1: the four shapes applied to the same asymmetric motif, each with a lattice vertex at the centre of its panel:
+6-fold triangles, 8-fold squares, diamonds and 12-fold hexagons.
+Row 2: rosettes taken from the same motif.  A hexagon turned by 30 degrees and magnified, a hexagon whose fragment is
+moved to the lower left of the motif, a triangle at a quarter scale that is anti-aliased by sub-pixel folding, and a
+mirrored square kaleidoscope on a rotated and skewed client.
+Row 3: scalar height fields folded before lighting, giving embossed tilework; a fractal noise field folded into
+squares and coloured by a gradient map before being lit; and seamless tile export, where a single 55 x 55 square
+tile and a 64 x 64 rhombus tile are cropped with the primitive subregion and repeated by feTile.
+-->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" width="980" height="750"
+  viewBox="0 0 980 750">
+  <defs>
+    <linearGradient id="dusk" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#264653"/>
+      <stop offset="0.55" stop-color="#2a9d8f"/>
+      <stop offset="1" stop-color="#e9c46a"/>
+    </linearGradient>
+
+    <radialGradient id="bloom" cx="0.35" cy="0.35" r="0.65">
+      <stop offset="0" stop-color="#fff3b0"/>
+      <stop offset="0.5" stop-color="#e76f51"/>
+      <stop offset="1" stop-color="#9d0208"/>
+    </radialGradient>
+
+    <linearGradient id="brass" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#f1d58a"/>
+      <stop offset="0.5" stop-color="#b8860b"/>
+      <stop offset="1" stop-color="#6b4f1d"/>
+    </linearGradient>
+
+    <!-- An asymmetric motif, so that every reflection is visible: a sun in the upper left, a leaf crossing the
+      centre, a dark wedge to the right and stripes along the bottom. -->
+    <g id="motif">
+      <rect width="220" height="220" fill="url(#dusk)"/>
+      <circle cx="70" cy="64" r="42" fill="url(#bloom)"/>
+      <path d="M40 180 C70 100 140 80 190 40 C170 110 120 160 40 180 Z" fill="#f4f1de" opacity="0.85"/>
+      <path d="M40 180 Q120 115 190 40" fill="none" stroke="#264653" stroke-width="3"/>
+      <path d="M150 110 L220 70 L220 170 Z" fill="#14213d"/>
+      <g fill="#e76f51">
+        <rect x="0" y="196" width="220" height="6"/>
+        <rect x="0" y="208" width="220" height="3" fill="#f4a261"/>
+      </g>
+      <circle cx="176" cy="150" r="11" fill="#e9c46a"/>
+    </g>
+
+    <!-- Row 1 -->
+
+    <filter id="triangle" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feSymmetry in="SourceGraphic" cellWidth="80" originX="110" originY="110" sourceCX="100"
+        sourceCY="90"/>
+    </filter>
+
+    <filter id="square" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feSymmetry in="SourceGraphic" shape="square" cellWidth="110" originX="110" originY="110"
+        sourceCX="100" sourceCY="90"/>
+    </filter>
+
+    <filter id="rhombus" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feSymmetry in="SourceGraphic" shape="rhombus" cellWidth="110" originX="110" originY="110"
+        sourceCX="140" sourceCY="115" angle="20"/>
+    </filter>
+
+    <filter id="hexagon" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feSymmetry in="SourceGraphic" shape="hexagon" cellWidth="110" originX="110" originY="110"
+        sourceCX="100" sourceCY="90"/>
+    </filter>
+
+    <!-- Row 2 -->
+
+    <filter id="turned" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feSymmetry in="SourceGraphic" shape="hexagon" cellWidth="200" originX="110" originY="110"
+        sourceCX="100" sourceCY="95" sourceScale="1.5" angle="30"/>
+    </filter>
+
+    <filter id="moved" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feSymmetry in="SourceGraphic" shape="hexagon" cellWidth="200" originX="110" originY="110"
+        sourceCX="30%" sourceCY="80%" angle="-20"/>
+    </filter>
+
+    <filter id="minified" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feSymmetry in="SourceGraphic" cellWidth="110" originX="110" originY="110" sourceScale="0.25"
+        edgeMode="mirror"/>
+    </filter>
+
+    <filter id="skewed" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feSymmetry in="SourceGraphic" shape="square" cellWidth="55" originX="110" originY="110"
+        sourceCX="150" sourceCY="130" sourceScale="0.8" edgeMode="mirror"/>
+    </filter>
+
+    <!-- Row 3 -->
+
+    <filter id="embossed" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220">
+      <xvg:feCellular seed="7" cellSize="12%" mode="f2-f1" outputMode="height" result="cells"/>
+      <xvg:feSymmetry in="cells" shape="hexagon" cellWidth="110" originX="110" originY="110" result="height"/>
+      <xvg:feLighting in="height" in2="SourceGraphic" surfaceScale="10" specularConstant="0.5"
+        specularExponent="24">
+        <feDistantLight azimuth="225" elevation="45"/>
+      </xvg:feLighting>
+    </filter>
+
+    <filter id="tilework" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220">
+      <xvg:feFractalNoise baseFrequency="0.04" numOctaves="4" seed="3" outputMode="height" result="noise"/>
+      <xvg:feSymmetry in="noise" shape="square" cellWidth="55" originX="110" originY="110" edgeMode="mirror"
+        result="height"/>
+      <xvg:feGradientMap in="height" colormap="cmap:magma" result="paint"/>
+      <xvg:feLighting in="height" in2="paint" surfaceScale="8" specularConstant="0.3">
+        <feDistantLight azimuth="225" elevation="40"/>
+      </xvg:feLighting>
+    </filter>
+
+    <filter id="square_tile" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feSymmetry in="SourceGraphic" shape="square" cellWidth="55" sourceCX="165" sourceCY="140"
+        x="0" y="0" width="55" height="55" result="tile"/>
+      <feTile in="tile"/>
+    </filter>
+
+    <filter id="rhombus_tile" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feSymmetry in="SourceGraphic" shape="rhombus" cellWidth="32" sourceCX="160" sourceCY="120"
+        angle="45" x="0" y="0" width="64" height="64" result="tile"/>
+      <feTile in="tile"/>
+    </filter>
+  </defs>
+
+  <rect width="980" height="750" fill="#101418"/>
+
+  <g transform="translate(20 20)"><use href="#motif" filter="url(#triangle)"/></g>
+  <g transform="translate(260 20)"><use href="#motif" filter="url(#square)"/></g>
+  <g transform="translate(500 20)"><use href="#motif" filter="url(#rhombus)"/></g>
+  <g transform="translate(740 20)"><use href="#motif" filter="url(#hexagon)"/></g>
+
+  <g transform="translate(20 260)"><use href="#motif" filter="url(#turned)"/></g>
+  <g transform="translate(260 260)"><use href="#motif" filter="url(#moved)"/></g>
+  <g transform="translate(500 260)"><use href="#motif" filter="url(#minified)"/></g>
+  <g transform="translate(850 370) rotate(15) skewX(12) scale(0.78) translate(-110 -110)">
+    <use href="#motif" filter="url(#skewed)"/>
+  </g>
+
+  <g transform="translate(20 500)"><rect width="220" height="220" fill="url(#brass)" filter="url(#embossed)"/></g>
+  <g transform="translate(260 500)"><rect width="220" height="220" filter="url(#tilework)"/></g>
+  <g transform="translate(500 500)"><use href="#motif" filter="url(#square_tile)"/></g>
+  <g transform="translate(740 500)"><use href="#motif" filter="url(#rhombus_tile)"/></g>
+</svg>

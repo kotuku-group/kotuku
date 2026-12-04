@@ -39,6 +39,7 @@
       <class>RemapFX</class>
       <class>ScatterFX</class>
       <class>SourceFX</class>
+      <class>SymmetryFX</class>
       <class>TileFX</class>
       <class>TurbulenceFX</class>
       <class>VectorFilter</class>

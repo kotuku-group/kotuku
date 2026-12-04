@@ -35,6 +35,7 @@ class objPercentileFX;
 class objRefractionFX;
 class objRemapFX;
 class objScatterFX;
+class objSymmetryFX;
 class objTileFX;
 class objTurbulenceFX;
 class objWaveFunctionFX;
@@ -248,6 +249,16 @@ enum class PAM : int {
    NIL = 0,
    PRESERVE = 0,
    RANKED = 1,
+};
+
+// Reflection lattice shapes for SymmetryFX.
+
+enum class SYM : int {
+   NIL = 0,
+   TRIANGLE = 0,
+   SQUARE = 1,
+   RHOMBUS = 2,
+   HEXAGON = 3,
 };
 
 // Filter input edge addressing modes.
@@ -4827,6 +4838,149 @@ class objScatterFX : public objFilterEffect {
 
    inline ERR setPeriodY(const int Value) noexcept {
       auto field = &this->Class->Dictionary[42];
+      return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
+};
+
+// SymmetryFX class definition
+
+#define VER_SYMMETRYFX (1.000000)
+
+class objSymmetryFX : public objFilterEffect {
+   public:
+   static constexpr CLASSID CLASS_ID = CLASSID::SYMMETRYFX;
+   static constexpr CSTRING CLASS_NAME = "SymmetryFX";
+
+   using create = kt::Create<objSymmetryFX>;
+   objSymmetryFX(objMetaClass *pClass, OBJECTID pUID) noexcept : objFilterEffect(pClass, pUID) {}
+
+   // Action stubs
+
+   inline ERR draw() noexcept { return Action(AC::Draw, this, nullptr); }
+   inline ERR drawArea(int X, int Y, int Width, int Height) noexcept {
+      struct acDraw args = { X, Y, Width, Height };
+      return Action(AC::Draw, this, &args);
+   }
+   inline ERR init() noexcept { return InitObject(this); }
+
+   // Customised field getting
+
+   inline ERR getCellWidth(Unit &Value) noexcept {
+      Value = *((Unit *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 0));
+      return ERR::Okay;
+   }
+
+   inline ERR getCellHeight(Unit &Value) noexcept {
+      Value = *((Unit *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 16));
+      return ERR::Okay;
+   }
+
+   inline ERR getOriginX(Unit &Value) noexcept {
+      Value = *((Unit *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 32));
+      return ERR::Okay;
+   }
+
+   inline ERR getOriginY(Unit &Value) noexcept {
+      Value = *((Unit *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 48));
+      return ERR::Okay;
+   }
+
+   inline ERR getSourceCX(Unit &Value) noexcept {
+      Value = *((Unit *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 64));
+      return ERR::Okay;
+   }
+
+   inline ERR getSourceCY(Unit &Value) noexcept {
+      Value = *((Unit *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 80));
+      return ERR::Okay;
+   }
+
+   inline ERR getSourceScale(double &Value) noexcept {
+      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 96));
+      return ERR::Okay;
+   }
+
+   inline ERR getAngle(double &Value) noexcept {
+      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 104));
+      return ERR::Okay;
+   }
+
+   inline ERR getShape(SYM &Value) noexcept {
+      Value = *((SYM *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 112));
+      return ERR::Okay;
+   }
+
+   inline ERR getEdgeMode(FEM &Value) noexcept {
+      Value = *((FEM *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 116));
+      return ERR::Okay;
+   }
+
+   inline ERR getResampleMethod(VSM &Value) noexcept {
+      Value = *((VSM *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 120));
+      return ERR::Okay;
+   }
+
+   inline ERR getXMLDef(std::string &Value) noexcept {
+      auto field = &this->Class->Dictionary[5];
+      return field->GetValue(this, &Value);
+   }
+
+
+   // Customised field setting
+
+   inline ERR setCellWidth(const Unit Value) noexcept {
+      auto field = &this->Class->Dictionary[28];
+      return field->WriteValue(this, field, FD_UNIT, &Value);
+   }
+
+   inline ERR setCellHeight(const Unit Value) noexcept {
+      auto field = &this->Class->Dictionary[22];
+      return field->WriteValue(this, field, FD_UNIT, &Value);
+   }
+
+   inline ERR setOriginX(const Unit Value) noexcept {
+      auto field = &this->Class->Dictionary[24];
+      return field->WriteValue(this, field, FD_UNIT, &Value);
+   }
+
+   inline ERR setOriginY(const Unit Value) noexcept {
+      auto field = &this->Class->Dictionary[23];
+      return field->WriteValue(this, field, FD_UNIT, &Value);
+   }
+
+   inline ERR setSourceCX(const Unit Value) noexcept {
+      auto field = &this->Class->Dictionary[18];
+      return field->WriteValue(this, field, FD_UNIT, &Value);
+   }
+
+   inline ERR setSourceCY(const Unit Value) noexcept {
+      auto field = &this->Class->Dictionary[27];
+      return field->WriteValue(this, field, FD_UNIT, &Value);
+   }
+
+   inline ERR setSourceScale(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[25];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setAngle(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[20];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setShape(const SYM Value) noexcept {
+      auto field = &this->Class->Dictionary[21];
+      return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
+   inline ERR setEdgeMode(const FEM Value) noexcept {
+      auto field = &this->Class->Dictionary[26];
+      return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
+   inline ERR setResampleMethod(const VSM Value) noexcept {
+      auto field = &this->Class->Dictionary[19];
       return field->WriteValue(this, field, FD_INT, &Value);
    }
 

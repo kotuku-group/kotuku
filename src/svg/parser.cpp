@@ -4555,6 +4555,122 @@ ERR svgState::parse_fe_refraction(objVectorFilter *Filter, XTag &Tag) noexcept
 }
 
 //********************************************************************************************************************
+// <xvg:feSymmetry> folds its input into a kaleidoscope with SymmetryFX.  Class attributes are unprefixed.  Invalid
+// values are reported and leave the field's default in place.  'resampleMethod' accepts the keywords auto, neighbour
+// and bilinear, or a VSM value as written by EffectXML under the xvg: prefix.
+
+ERR svgState::parse_fe_symmetry(objVectorFilter *Filter, XTag &Tag) noexcept
+{
+   kt::Log log(__FUNCTION__);
+   objSymmetryFX *fx;
+
+   if (NewObject(CLASSID::SYMMETRYFX, &fx) != ERR::Okay) return ERR::NewObject;
+   if (auto error = SetOwner(fx, Filter); error != ERR::Okay) {
+      FreeResource(fx);
+      return error;
+   }
+
+   auto set_number = [&](std::string_view Value, auto Setter) {
+      const auto number = kt::font_traits::parse_number(Value);
+      return number and ((fx->*Setter)(*number) IS ERR::Okay);
+   };
+
+   auto set_unit = [&](std::string_view Value, auto Setter) {
+      Value = kt::font_traits::trim(Value);
+      if (not valid_effect_length(Value)) return false;
+      const auto length = SVGUnit(Value);
+      return std::isfinite(length.Value) and ((fx->*Setter)(length) IS ERR::Okay);
+   };
+
+   auto set_resample = [&](std::string_view Value) {
+      const auto text = kt::font_traits::trim(Value);
+      int method;
+      if (iequals("auto", text)) return fx->setResampleMethod(VSM::AUTO) IS ERR::Okay;
+      else if (iequals("neighbour", text) or iequals("neighbor", text)) {
+         return fx->setResampleMethod(VSM::NEIGHBOUR) IS ERR::Okay;
+      }
+      else if (iequals("bilinear", text)) return fx->setResampleMethod(VSM::BILINEAR) IS ERR::Okay;
+      else if (read_integer_value(text, method)) return fx->setResampleMethod(VSM(method)) IS ERR::Okay;
+      else return false;
+   };
+
+   std::string result_name;
+   for (int a = 1; a < std::ssize(Tag.Attribs); a++) {
+      auto &val = Tag.Attribs[a].Value;
+      if (val.empty()) continue;
+
+      bool valid = true;
+      switch (strhash(Tag.Attribs[a].Name)) {
+         case SVF_in: parse_input_source(Self, fx, val); break;
+
+         case SVF_shape: {
+            const auto text = kt::font_traits::trim(std::string_view(val));
+            if (iequals("triangle", text)) fx->setShape(SYM::TRIANGLE);
+            else if (iequals("square", text)) fx->setShape(SYM::SQUARE);
+            else if (iequals("rhombus", text)) fx->setShape(SYM::RHOMBUS);
+            else if (iequals("hexagon", text)) fx->setShape(SYM::HEXAGON);
+            else valid = false;
+            break;
+         }
+
+         case strhash("cellWidth"):   valid = set_unit(val, &objSymmetryFX::setCellWidth); break;
+         case strhash("cellHeight"):  valid = set_unit(val, &objSymmetryFX::setCellHeight); break;
+         case strhash("originX"):     valid = set_unit(val, &objSymmetryFX::setOriginX); break;
+         case strhash("originY"):     valid = set_unit(val, &objSymmetryFX::setOriginY); break;
+         case strhash("sourceCX"):    valid = set_unit(val, &objSymmetryFX::setSourceCX); break;
+         case strhash("sourceCY"):    valid = set_unit(val, &objSymmetryFX::setSourceCY); break;
+         case strhash("sourceScale"): valid = set_number(val, &objSymmetryFX::setSourceScale); break;
+         case SVF_angle:              valid = set_number(val, &objSymmetryFX::setAngle); break;
+
+         // The feConvolveMatrix keywords none, duplicate and wrap are accepted as aliases.
+
+         case SVF_edgeMode: {
+            const auto text = kt::font_traits::trim(std::string_view(val));
+            if (iequals("transparent", text) or iequals("none", text)) fx->setEdgeMode(FEM::TRANSPARENT);
+            else if (iequals("clamp", text) or iequals("duplicate", text)) fx->setEdgeMode(FEM::CLAMP);
+            else if (iequals("repeat", text) or iequals("wrap", text)) fx->setEdgeMode(FEM::REPEAT);
+            else if (iequals("mirror", text)) fx->setEdgeMode(FEM::MIRROR);
+            else valid = false;
+            break;
+         }
+
+         case SVF_image_rendering: {
+            if ("optimizeSpeed" IS val) fx->setResampleMethod(VSM::NEIGHBOUR);
+            else if ("optimizeQuality" IS val) fx->setResampleMethod(VSM::BILINEAR);
+            else if (("auto" IS val) or ("inherit" IS val)); // Leave as internal default
+            else valid = false;
+            break;
+         }
+
+         case SVF_resampleMethod: valid = set_resample(val); break;
+
+         case SVF_x:      fx->setX(SVGUnit(val)); break;
+         case SVF_y:      fx->setY(SVGUnit(val)); break;
+         case SVF_width:  fx->setWidth(SVGUnit(val)); break;
+         case SVF_height: fx->setHeight(SVGUnit(val)); break;
+         case SVF_result: result_name = val; break;
+      }
+
+      if (not valid) log.warning("Invalid %s '%s' on %s.", Tag.Attribs[a].Name.c_str(), val.c_str(), Tag.name());
+   }
+
+   if (const auto value = find_kotuku_attrib(Self, Tag, "resampleMethod")) {
+      if (not set_resample(*value)) {
+         log.warning("Unsupported resampleMethod '%s' on %s.", std::string(*value).c_str(), Tag.name());
+      }
+   }
+
+   apply_primitive_colour_space(fx, Tag);
+   if (auto error = fx->init(); error != ERR::Okay) {
+      FreeResource(fx);
+      return error;
+   }
+
+   if (not result_name.empty()) parse_result(Self, fx, result_name);
+   return ERR::Okay;
+}
+
+//********************************************************************************************************************
 // <xvg:feEdge> measures the slope of a height field with EdgeFX.  Class attributes are unprefixed, and the shared
 // outputMode attribute also accepts the Kōtuku namespace.  Invalid values are reported and leave the field's default
 // in place.  'kernelUnitLength' sets both sample spacings; 'unitX' and 'unitY' set one each.
@@ -5843,6 +5959,14 @@ void svgState::proc_filter(XTag &Tag) noexcept
                case SVF_kotuku_feRefraction:
                   if ((child.NamespaceID IS glKotukuNamespace) or (child.NamespaceID IS glKotukuSVGNamespace)) {
                      parse_fe_refraction(filter, child);
+                     break;
+                  }
+                  log.warning("Filter element '%s' not recognised.", child.name());
+                  break;
+
+               case SVF_kotuku_feSymmetry:
+                  if ((child.NamespaceID IS glKotukuNamespace) or (child.NamespaceID IS glKotukuSVGNamespace)) {
+                     parse_fe_symmetry(filter, child);
                      break;
                   }
                   log.warning("Filter element '%s' not recognised.", child.name());
