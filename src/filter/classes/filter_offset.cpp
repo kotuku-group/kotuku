@@ -144,7 +144,7 @@ ERR offset_xml(const extFilterEffect &Base, filter_xml_element &Element)
    Element.Name = "feOffset";
    Element.attribute("dx", Effect.XOffset);
    Element.attribute("dy", Effect.YOffset);
-   if (Effect.ResampleMethod != VSM::NEIGHBOUR) Element.attribute("xvg:resampleMethod", int(Effect.ResampleMethod));
+   write_filter_xml_resampling(Element, Effect.ResampleMethod, VSM::NEIGHBOUR);
    return ERR::Okay;
 }
 

@@ -143,9 +143,22 @@ CSTRING filter_xml_edge_name(FEM Mode)
 }
 
 //********************************************************************************************************************
+// Writes the numeric xvg:resampleMethod attribute used by effects that extend a standard SVG element.  Default is the
+// effect's initial ResampleMethod value, which is omitted.
 
-void write_filter_xml_resampling(filter_xml_element &Element, VSM Method)
+void write_filter_xml_resampling(filter_xml_element &Element, VSM Method, VSM Default)
 {
    // Keep the selected API method, including methods which share one implementation in DisplacementFX.
-   if (Method != VSM::BILINEAR) Element.attribute("xvg:resampleMethod", int(Method));
+   if (Method != Default) Element.attribute("xvg:resampleMethod", int(Method));
+}
+
+//********************************************************************************************************************
+// Writes the resampleMethod keyword used by Kotuku's own xvg:fe* elements.  These effects accept AUTO, NEIGHBOUR and
+// BILINEAR, the last being the default.
+
+void write_filter_xml_resample_keyword(filter_xml_element &Element, VSM Method)
+{
+   if (Method IS VSM::AUTO) Element.attribute("resampleMethod", "auto");
+   else if (Method IS VSM::NEIGHBOUR) Element.attribute("resampleMethod", "neighbour");
+   else if (Method != VSM::BILINEAR) Element.Valid = false;
 }

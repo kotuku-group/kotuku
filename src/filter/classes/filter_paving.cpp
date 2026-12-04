@@ -628,9 +628,9 @@ static ERR PAVINGFX_Draw(extPavingFX *Self, struct acDraw *Args)
    const paving_rgba alt_solid   = paving_working_colour(Self->AlternateColour, linear_rgb);
    const paving_rgba joint_solid = paving_working_colour(Self->JointColour, linear_rgb);
 
-   const paving_lch elem_lch = paving_lch_from_linear(filter_srgb_to_linear(Self->ElementColour.Red),
+   const auto elem_lch = filter_oklch::from_linear(filter_srgb_to_linear(Self->ElementColour.Red),
       filter_srgb_to_linear(Self->ElementColour.Green), filter_srgb_to_linear(Self->ElementColour.Blue));
-   const paving_lch alt_lch = paving_lch_from_linear(filter_srgb_to_linear(Self->AlternateColour.Red),
+   const auto alt_lch = filter_oklch::from_linear(filter_srgb_to_linear(Self->AlternateColour.Red),
       filter_srgb_to_linear(Self->AlternateColour.Green), filter_srgb_to_linear(Self->AlternateColour.Blue));
 
    filter_rows(width, 0, height, [=, &sampler, &elem_map, &joint_map, &joint_w_map, &bevel_w_map, &elem_h_map,
@@ -757,9 +757,9 @@ static ERR PAVINGFX_Draw(extPavingFX *Self, struct acDraw *Args)
             const auto var = any_colour_var_mapped ?
                sampler.variation(sampler.element_key(Sample), hv, cv, lv, 0.0) :
                sampler.variation(sampler.element_key(Sample));
-            const auto base_lch = paving_lch_from_linear(elem_map.ToLinear[bytes[elem_map.R]],
+            const auto base_lch = filter_oklch::from_linear(elem_map.ToLinear[bytes[elem_map.R]],
                elem_map.ToLinear[bytes[elem_map.G]], elem_map.ToLinear[bytes[elem_map.B]]);
-            const auto lin = paving_adjust_oklch(base_lch, var.Light, var.Chroma, var.Hue, var.HueUnit,
+            const auto lin = filter_oklch::adjust(base_lch, var.Light, var.Chroma, var.Hue, var.HueUnit,
                elem_hue_varied);
             const double alpha = double(bytes[elem_map.A]) * (1.0 / 255.0);
             if (linear_rgb) return { lin.r, lin.g, lin.b, alpha };
@@ -773,7 +773,7 @@ static ERR PAVINGFX_Draw(extPavingFX *Self, struct acDraw *Args)
             sampler.variation(sampler.element_key(Sample), hv, cv, lv, 0.0) :
             sampler.variation(sampler.element_key(Sample));
          const auto &base_lch = Sample.Parity ? alt_lch : elem_lch;
-         const auto lin = paving_adjust_oklch(base_lch, var.Light, var.Chroma, var.Hue, var.HueUnit,
+         const auto lin = filter_oklch::adjust(base_lch, var.Light, var.Chroma, var.Hue, var.HueUnit,
             elem_hue_varied);
          const double alpha = Sample.Parity ? alt_solid.a : elem_solid.a;
          if (linear_rgb) return { lin.r, lin.g, lin.b, alpha };
@@ -1559,7 +1559,7 @@ ERR paving_xml(const extFilterEffect &Base, filter_xml_element &Element)
    }
 
    if (Effect.FillMode IS LFM::CONTINUOUS) Element.attribute("fillMode", "continuous");
-   if (Effect.ResampleMethod IS VSM::NEIGHBOUR) Element.attribute("resampleMethod", "neighbour");
+   write_filter_xml_resample_keyword(Element, Effect.ResampleMethod);
 
    if ((Effect.PeriodX != 0) or (Effect.PeriodY != 0)) {
       if (Effect.PeriodX IS Effect.PeriodY) Element.attribute("period", Effect.PeriodX);

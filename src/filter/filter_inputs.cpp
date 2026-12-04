@@ -14,38 +14,37 @@ ERR read_filter_input(extFilterEffect *Effect, const filter_input &Input, filter
    auto filter = Effect->Filter;
    auto &render = *filter->Render;
    kt::SwitchContext ctx(filter);
-   const auto &input = Input;
 
    log.msg(VLF::BRANCH|VLF::DETAIL, "%s #%d <- ID: #%u, Type: %d", Effect->className(), Effect->UID,
-      input.Producer ? input.Producer->Effect->UID : 0, int(input.Source));
+      Input.Producer ? Input.Producer->Effect->UID : 0, int(Input.Source));
 
    if (not active_filter_step(Effect)) return ERR::InvalidState;
 
-   if (input.Source IS VSF::REFERENCE) {
-      if (not input.Producer->Result.Data) {
-         return filter_input_error(Effect, input.Role, input.Slot, ERR::NoData, "producer has no result in this draw",
-            input.Producer->Effect->UID);
+   if (Input.Source IS VSF::REFERENCE) {
+      if (not Input.Producer->Result.Data) {
+         return filter_input_error(Effect, Input.Role, Input.Slot, ERR::NoData, "producer has no result in this draw",
+            Input.Producer->Effect->UID);
       }
-      Output = input.Producer->Result;
+      Output = Input.Producer->Result;
       return ERR::Okay;
    }
 
-   if (input.Source IS VSF::NONE) return ERR::Continue;
+   if (Input.Source IS VSF::NONE) return ERR::Continue;
 
-   if (input.Source IS VSF::GRAPHIC) {
+   if (Input.Source IS VSF::GRAPHIC) {
       auto error = get_source_graphic(filter, Output);
       if (error != ERR::Okay) return error;
       if (not active_filter_step(Effect)) return ERR::InvalidState;
       return ERR::Okay;
    }
 
-   auto &source = render.Plan.standard_source(input.Source);
+   auto &source = render.Plan.standard_source(Input.Source);
    if (not source.View.Bitmap) {
       objBitmap *bmp;
       if (auto error = acquire_filter_bitmap(filter, source.Surface, bmp); error != ERR::Okay) return error;
       if (not active_filter_step(Effect)) return ERR::InvalidState;
 
-      if (input.Source IS VSF::ALPHA) {
+      if (Input.Source IS VSF::ALPHA) {
          filter_surface_view graphic;
 
          if (auto error = get_source_graphic(filter, graphic); error != ERR::Okay) return error;
@@ -68,7 +67,7 @@ ERR read_filter_input(extFilterEffect *Effect, const filter_input &Input, filter
             const int left = clip.left - render.BkgdOriginX;
             const int top = clip.top - render.BkgdOriginY;
 
-            if (input.Source IS VSF::BKGD) {
+            if (Input.Source IS VSF::BKGD) {
                if (auto error = copy_filter_bitmap(background, bmp, BAF::NIL, left, top,
                    clip.width(), clip.height(), 0, 0); error != ERR::Okay) return error;
                if (background->ColourSpace IS CS::LINEAR_RGB) {

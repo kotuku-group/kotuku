@@ -346,14 +346,17 @@ struct filter_render_context {
       return sqrt((Width * Width) + (Height * Height)) * INV_SQRT2;
    }
 
-   std::pair<double, double> axis_scales() const {
-      return { std::hypot(ToScene.sx, ToScene.shy), std::hypot(ToScene.shx, ToScene.sy) };
+   static std::pair<double, double> axis_scales(const agg::trans_affine &Transform) {
+      return { std::hypot(Transform.sx, Transform.shy), std::hypot(Transform.shx, Transform.sy) };
    }
 
-   double uniform_scale() const {
-      const auto [sx, sy] = axis_scales();
+   static double uniform_scale(const agg::trans_affine &Transform) {
+      const auto [sx, sy] = axis_scales(Transform);
       return (sx IS sy) ? sx : normalised_diagonal(sx, sy);
    }
+
+   std::pair<double, double> axis_scales() const { return axis_scales(ToScene); }
+   double uniform_scale() const { return uniform_scale(ToScene); }
 };
 
 using filter_positions = std::unordered_map<objFilterEffect *, size_t>;
@@ -739,7 +742,8 @@ void write_filter_xml_subregion(filter_xml_element &, const objFilterEffect &);
 void write_filter_xml_aspect(filter_xml_element &, ARF);
 void write_filter_xml_channel(filter_xml_element &, std::string_view, MCH, MCH = MCH::RED);
 CSTRING filter_xml_edge_name(FEM);
-void write_filter_xml_resampling(filter_xml_element &, VSM);
+void write_filter_xml_resampling(filter_xml_element &, VSM, VSM = VSM::BILINEAR);
+void write_filter_xml_resample_keyword(filter_xml_element &, VSM);
 
 // filter_geometry.cpp
 TClipRectangle<double> box_filter_region(const extVectorFilter *, const TClipRectangle<double> &);
@@ -1114,5 +1118,3 @@ inline ERR get_filter_scratch(extFilterEffect *Effect, size_t Count, T *&Data)
    Data = (T *)surface->Data.get();
    return ERR::Okay;
 }
-
-#include "filter_derivatives.h"

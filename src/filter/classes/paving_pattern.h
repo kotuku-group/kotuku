@@ -104,10 +104,6 @@ struct paving_variation {
    double HueUnit;    // The unscaled hue variate in [0, 1), used to pick a hue for neutral colours
 };
 
-using paving_lch = filter_oklch::lch;
-inline constexpr auto &paving_lch_from_linear = filter_oklch::from_linear;
-inline constexpr auto &paving_adjust_oklch = filter_oklch::adjust;
-
 //********************************************************************************************************************
 
 inline int64_t paving_floor_div(int64_t A, int64_t B)
@@ -129,11 +125,6 @@ inline uint64_t paving_element_key(int64_t Seed, int64_t X, int64_t Y, int64_t Z
    const uint64_t seeded = cellular_mix(uint64_t(Seed) + CELLULAR_GOLDEN);
    return cellular_mix(cellular_mix(seeded + uint64_t(X) * 0xd1b54a32d192ed03ULL) + uint64_t(Y) * 0xaef17502108ef2d9ULL)
       + uint64_t(Z) * 0xcb24d0a5c88c35b3ULL;
-}
-
-inline double paving_ease(GEZ Profile, double Value)
-{
-   return gez_ease(Profile, Value);
 }
 
 // Integer element ratio k = ElementWidth / ElementHeight for BASKET_WEAVE and HERRINGBONE, or 0 if the ratio is not
@@ -528,7 +519,7 @@ class paving_sampler {
    // Map linear box-filtered coverage through EdgeProfile.
 
    double shape(double Coverage) const {
-      return m_shaped_edge ? std::clamp(paving_ease(m_params.EdgeProfile, Coverage), 0.0, 1.0) : Coverage;
+      return m_shaped_edge ? std::clamp(gez_ease(m_params.EdgeProfile, Coverage), 0.0, 1.0) : Coverage;
    }
 
    double rectangle_radius(double Width) const {
@@ -997,7 +988,7 @@ public:
       if (Interior <= 0) return JointHeight;
       const double element = ElementHeight + HeightOffset;
       if (BevelWidth <= 0) return element;
-      const double t = paving_ease(m_params.BevelProfile, std::min(Interior / BevelWidth, 1.0));
+      const double t = gez_ease(m_params.BevelProfile, std::min(Interior / BevelWidth, 1.0));
       return std::lerp(JointHeight, element, t);
    }
 

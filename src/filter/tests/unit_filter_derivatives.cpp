@@ -6,6 +6,8 @@ with the option "filter:derivatives".
 
 *********************************************************************************************************************/
 
+#include "../filter_derivatives.h"
+
 namespace derivative_tests {
 
 constexpr double DEFAULT_SPACING = std::numeric_limits<double>::quiet_NaN();

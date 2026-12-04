@@ -16,7 +16,7 @@
 #include "../cellular_noise.h"
 #include "../../vector/easing.h"
 
-#define FILTER_FLOW_GRADIENT_LUT TRUE // Fast lookups - very slight accuracy cost
+#define FILTER_FLOW_GRADIENT_LUT 1 // Fast lookups - very slight accuracy cost.  Set to 0 for exact gradients.
 
 constexpr int FLOW_MAX_OCTAVES = 8;
 constexpr int FLOW_MAX_STEPS = 256;
@@ -272,7 +272,7 @@ class flow_field_sampler {
    double m_curl_min_length = 0.0;
 
    static flow_vec2 gradient(uint64_t Key) {
-#ifdef FILTER_FLOW_GRADIENT_LUT
+#if FILTER_FLOW_GRADIENT_LUT
       // Use the centre of each angular bucket.  Build the first quadrant by rotation and derive the other three
       // by symmetry.  The initial angle is pi / 256 and the rotation step is 2 * pi / 256.
       static constexpr auto gradient_table = [] {

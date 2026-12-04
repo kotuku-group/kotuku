@@ -43,6 +43,8 @@ Future work
 
 *********************************************************************************************************************/
 
+#include "../filter_derivatives.h"
+
 enum refraction_param : uint16_t { REFRACTION_PARAM_HEIGHT_SCALE, REFRACTION_PARAM_THICKNESS };
 
 static constexpr std::array glRefractionParams {
