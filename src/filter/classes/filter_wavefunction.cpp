@@ -477,7 +477,7 @@ ERR wavefunction_xml(const extFilterEffect &Base, filter_xml_element &Element)
 
    if (Effect.OutputMode IS FOM::HEIGHT) Element.attribute("xvg:outputMode", "height");
    if (Effect.Normalisation IS WFN::RAW) Element.attribute("xvg:normalisation", "raw");
-   if (Effect.ResampleMethod != VSM::AUTO) Element.attribute("xvg:resampleMethod", int(Effect.ResampleMethod));
+   write_filter_xml_resampling(Element, Effect.ResampleMethod, VSM::AUTO);
    if (Effect.CentreX != 0.5) Element.attribute("xvg:centreX", Effect.CentreX);
    if (Effect.CentreY != 0.5) Element.attribute("xvg:centreY", Effect.CentreY);
 

@@ -1648,7 +1648,7 @@ ERR weave_xml(const extFilterEffect &Base, filter_xml_element &Element)
    colour("weftColour", Effect.WeftColour, WEAVE_WEFT_COLOUR);
    colour("gapColour", Effect.GapColour, WEAVE_GAP_COLOUR);
    choice("fillMode", Effect.FillMode, LFM::CONTINUOUS, clWeaveFXLFM);
-   choice("resampleMethod", Effect.ResampleMethod, VSM::BILINEAR, clWeaveFXVSM);
+   write_filter_xml_resample_keyword(Element, Effect.ResampleMethod);
    number("shading", Effect.Shading, 0.35);
    if (Effect.Seed != 0) Element.attribute("seed", Effect.Seed);
    number("hueJitter", Effect.HueJitter, 0.0);

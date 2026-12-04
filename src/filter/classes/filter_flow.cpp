@@ -177,13 +177,6 @@ static double flow_trace_reach(const extFlowFX &Effect, double StepLength)
    return (Effect.Bidirectional ? std::ceil(steps * 0.5) : steps) * StepLength;
 }
 
-static double flow_device_scale(const agg::trans_affine &Transform)
-{
-   const double sx = std::hypot(Transform.sx, Transform.shy);
-   const double sy = std::hypot(Transform.shx, Transform.sy);
-   return (sx IS sy) ? sx : filter_render_context::normalised_diagonal(sx, sy);
-}
-
 //********************************************************************************************************************
 
 static void update_flow_format(extFlowFX *Self)
@@ -1286,7 +1279,7 @@ static ERR draw_flow_streamlines(flow_draw_context &Ctx)
 
    // Device-pixel scale for converting primitive widths and AA fringes.
 
-   const double dev_scale = flow_device_scale(to_scene);
+   const double dev_scale = filter_render_context::uniform_scale(to_scene);
    const double px_in_prim = std::max(std::hypot(to_primitive.sx, to_primitive.shx),
       std::hypot(to_primitive.shy, to_primitive.sy));
 
@@ -3300,7 +3293,8 @@ std::pair<double, double> flow_map_reach(const extFilterEffect *Base, const filt
       double min_width, max_width;
       param_range_bounds(&effect, FLOW_PARAM_STRAND_WIDTH,
          filter_length(effect.StrandWidth, diagonal, effect.StrandWidth.Value), min_width, max_width, diagonal);
-      const double radius = 0.5 * (1.0 + effect.WidthJitter) * max_width * flow_device_scale(to_scene);
+      const double radius = 0.5 * (1.0 + effect.WidthJitter) * max_width *
+         filter_render_context::uniform_scale(to_scene);
       fringe += std::max(0.5, radius);
       if (StandardField) reach *= 2.0;
    }

@@ -2027,8 +2027,7 @@ ERR scatter_xml(const extFilterEffect &Base, filter_xml_element &Element)
       else Element.attribute("period", Element.number(Effect.PeriodX) + ' ' + Element.number(Effect.PeriodY));
    }
 
-   if (Effect.ResampleMethod IS VSM::AUTO) Element.attribute("resampleMethod", "auto");
-   else if (Effect.ResampleMethod IS VSM::NEIGHBOUR) Element.attribute("resampleMethod", "neighbour");
+   write_filter_xml_resample_keyword(Element, Effect.ResampleMethod);
 
    if (Effect.OutputMode IS FOM::HEIGHT) Element.attribute("xvg:outputMode", "height");
 

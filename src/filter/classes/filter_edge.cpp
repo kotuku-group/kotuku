@@ -44,6 +44,8 @@ TODO: Shared 8-bit height dequantisation with `LightingFX` and `RefractionFX` fo
 
 *********************************************************************************************************************/
 
+#include "../filter_derivatives.h"
+
 enum edge_param : uint16_t { EDGE_PARAM_STRENGTH, EDGE_PARAM_ANGLE, EDGE_PARAM_HEIGHT_SCALE };
 
 static constexpr double EDGE_INFINITY = std::numeric_limits<double>::infinity();
