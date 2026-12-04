@@ -203,9 +203,8 @@ freetype_font::glyph & freetype_font::ft_point::get_glyph_by_index(uint32_t Glyp
          } // switch
       } // while
 
-      path.path.close_polygon();
-
 _close:
+      path.path.close_polygon();
       first = last + 1;
    }
 

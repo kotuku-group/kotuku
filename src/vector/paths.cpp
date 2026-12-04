@@ -237,6 +237,10 @@ void gen_vector_path(extVector *Vector)
          apply_parent_transforms(Vector, Vector->Transform);
 
          Vector->Dirty = (Vector->Dirty & (~RC::TRANSFORM)) | RC::FINAL_PATH;
+
+         if ((Vector->classID() IS CLASSID::VECTORPATH) and morph_needs_rescale((extVectorPath *)Vector)) {
+            Vector->Dirty |= RC::BASE_PATH;
+         }
       }
 
       // Generate base path of the vector if it hasn't been done already or has been reset.

@@ -433,6 +433,15 @@ enum class RC : uint8_t {
 
 DEFINE_ENUM_FLAG_OPERATORS(RC)
 
+// Options for VectorPath.LoadTargetPath().
+
+enum class MORPH : uint32_t {
+   NIL = 0,
+   ALIGN = 0x00000001,
+};
+
+DEFINE_ENUM_FLAG_OPERATORS(MORPH)
+
 // Options for vecGetBoundary().
 
 enum class VBF : uint32_t {
@@ -2733,6 +2742,7 @@ struct RemoveCommand { int Index; int Total; static const AC id = AC(-31); ERR c
 struct SetCommand { int Index; std::span<const struct PathCommand> Command; static const AC id = AC(-32); ERR call(OBJECTPTR Object) { return Action(id, Object, this); } };
 struct GetCommand { int Index; struct PathCommand *Command; static const AC id = AC(-33); ERR call(OBJECTPTR Object) { return Action(id, Object, this); } };
 struct SetCommandList { std::span<const struct PathCommand> Commands; static const AC id = AC(-34); ERR call(OBJECTPTR Object) { return Action(id, Object, this); } };
+struct LoadTargetPath { objVector *Target; MORPH Flags; static const AC id = AC(-35); ERR call(OBJECTPTR Object) { return Action(id, Object, this); } };
 
 } // namespace
 
@@ -2783,6 +2793,10 @@ class objVectorPath : public objVector {
       struct vp::SetCommandList args = { Commands };
       return Action(AC(-34), this, &args);
    }
+   inline ERR loadTargetPath(objVector * Target, MORPH Flags) noexcept {
+      struct vp::LoadTargetPath args = { Target, Flags };
+      return Action(AC(-35), this, &args);
+   }
 
    // Customised field getting
 
@@ -2800,12 +2814,12 @@ class objVectorPath : public objVector {
    }
 
    inline ERR getX(Unit &Value) noexcept {
-      auto field = &this->Class->Dictionary[51];
+      auto field = &this->Class->Dictionary[52];
       return field->GetValue(this, &Value);
    }
 
    inline ERR getY(Unit &Value) noexcept {
-      auto field = &this->Class->Dictionary[49];
+      auto field = &this->Class->Dictionary[50];
       return field->GetValue(this, &Value);
    }
 
@@ -2818,7 +2832,7 @@ class objVectorPath : public objVector {
    }
 
    inline ERR getYOffset(Unit &Value) noexcept {
-      auto field = &this->Class->Dictionary[50];
+      auto field = &this->Class->Dictionary[51];
       SetObjectContext(this, field, AC::NIL);
       auto error = field->GetValue(this, &Value);
       RestoreObjectContext();
@@ -2826,22 +2840,27 @@ class objVectorPath : public objVector {
    }
 
    inline ERR getWidth(Unit &Value) noexcept {
-      auto field = &this->Class->Dictionary[52];
+      auto field = &this->Class->Dictionary[53];
       return field->GetValue(this, &Value);
    }
 
    inline ERR getHeight(Unit &Value) noexcept {
-      auto field = &this->Class->Dictionary[54];
+      auto field = &this->Class->Dictionary[55];
       return field->GetValue(this, &Value);
    }
 
    inline ERR getTotalCommands(int &Value) noexcept {
-      auto field = &this->Class->Dictionary[53];
+      auto field = &this->Class->Dictionary[54];
       return field->GetValue(this, &Value);
    }
 
    inline ERR getPathLength(int &Value) noexcept {
       auto field = &this->Class->Dictionary[48];
+      return field->GetValue(this, &Value);
+   }
+
+   inline ERR getPosition(double &Value) noexcept {
+      auto field = &this->Class->Dictionary[49];
       return field->GetValue(this, &Value);
    }
 
@@ -2859,12 +2878,12 @@ class objVectorPath : public objVector {
    }
 
    inline ERR setX(const Unit Value) noexcept {
-      auto field = &this->Class->Dictionary[51];
+      auto field = &this->Class->Dictionary[52];
       return field->WriteValue(this, field, FD_UNIT, &Value);
    }
 
    inline ERR setY(const Unit Value) noexcept {
-      auto field = &this->Class->Dictionary[49];
+      auto field = &this->Class->Dictionary[50];
       return field->WriteValue(this, field, FD_UNIT, &Value);
    }
 
@@ -2874,28 +2893,33 @@ class objVectorPath : public objVector {
    }
 
    inline ERR setYOffset(const Unit Value) noexcept {
-      auto field = &this->Class->Dictionary[50];
+      auto field = &this->Class->Dictionary[51];
       return field->WriteValue(this, field, FD_UNIT, &Value);
    }
 
    inline ERR setWidth(const Unit Value) noexcept {
-      auto field = &this->Class->Dictionary[52];
+      auto field = &this->Class->Dictionary[53];
       return field->WriteValue(this, field, FD_UNIT, &Value);
    }
 
    inline ERR setHeight(const Unit Value) noexcept {
-      auto field = &this->Class->Dictionary[54];
+      auto field = &this->Class->Dictionary[55];
       return field->WriteValue(this, field, FD_UNIT, &Value);
    }
 
    inline ERR setTotalCommands(const int Value) noexcept {
-      auto field = &this->Class->Dictionary[53];
+      auto field = &this->Class->Dictionary[54];
       return field->WriteValue(this, field, FD_INT, &Value);
    }
 
    inline ERR setPathLength(const int Value) noexcept {
       auto field = &this->Class->Dictionary[48];
       return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
+   inline ERR setPosition(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[49];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
    }
 
 };

@@ -1167,6 +1167,31 @@ class extVectorPolygon : public extVector {
    extVectorPolygon(objMetaClass *ClassPtr, OBJECTID ObjectID);
 };
 
+// Subpath boundaries within the resampled PathMorph point arrays.
+
+struct MorphSubpath {
+   size_t Offset;
+   size_t Count;
+   bool   Closed;
+};
+
+// Morph state for a VectorPath, allocated on demand by LoadTargetPath().  Kept out of extVectorPath so that
+// non-animated paths do not pay for the buffers.
+
+struct PathMorph {
+   agg::path_storage TargetPath;         // Raw snapshot of the loaded target path
+   std::vector<agg::point_d> Source;     // Flattened, arc-length-resampled source vertices
+   std::vector<agg::point_d> Target;     // Flattened, arc-length-resampled target vertices (same size as Source)
+   std::vector<MorphSubpath> Subpaths;   // Subpath boundaries and open/closed flags
+   TClipRectangle<double> TargetBounds;  // Exact bounds of TargetPath, for the Position == 1.0 fast path
+   std::array<double, 4> Placement = {}; // Source placement (sx, sy, tx, ty) at which Source was generated
+   uint32_t SourceRevision = 0;          // UnplacedRevision at which Source was generated
+   double Scale = 0.0;                   // Transform.scale() at which Source/Target were generated
+   MORPH  Flags = MORPH::NIL;            // Options passed to LoadTargetPath()
+   bool   CacheDirty = true;             // Invalidated on source/placement/target/scale changes; not on Position
+   bool   Valid = false;                 // False if the last cache build failed compatibility checks
+};
+
 class extVectorPath : public extVector, public SceneDef {
    public:
    static constexpr CLASSID CLASS_ID = CLASSID::VECTORPATH;
@@ -1182,6 +1207,9 @@ class extVectorPath : public extVector, public SceneDef {
    PCO CoordinateDependencies = PCO::NIL; // Combined PCO bits; refreshed whenever CommandsChanged is set
    double ReferenceWidth = 0, ReferenceHeight = 0;
    bool CommandsChanged = true; // Invalidates UnplacedPath whenever Commands is modified
+   uint32_t UnplacedRevision = 0; // Incremented whenever UnplacedPath is regenerated
+   std::unique_ptr<PathMorph> Morph; // Null unless a target path has been loaded with LoadTargetPath()
+   double MorphPosition = 0.0; // Interpolation factor between the source (0.0) and target (1.0) paths
 
    extVectorPath(objMetaClass *ClassPtr, OBJECTID ObjectID);
 };
@@ -1494,6 +1522,20 @@ template <class T> void basic_path(T &Target, double X1, double Y1, double X2, d
    Target.line_to(X2, Y2);
    Target.line_to(X1, Y2);
    Target.close_polygon();
+}
+
+//********************************************************************************************************************
+// A morphing VectorPath is tessellated at its display scale.  Transform changes do not normally regenerate the base
+// path, so this returns true if the scale has drifted enough from the morph cache to warrant regeneration.  The
+// threshold matches the check in the VectorPath generate_path().
+
+inline static bool morph_needs_rescale(const extVectorPath *Vector)
+{
+   if ((not Vector->Morph) or (Vector->MorphPosition IS 0.0) or (Vector->MorphPosition IS 1.0)) return false;
+   const double cache_scale = Vector->Morph->Scale;
+   if (cache_scale <= 0.0) return false; // The cache has not been built yet
+   const double scale = std::max(Vector->Transform.scale(), 0.01);
+   return std::abs(scale - cache_scale) > cache_scale * 0.1;
 }
 
 //********************************************************************************************************************

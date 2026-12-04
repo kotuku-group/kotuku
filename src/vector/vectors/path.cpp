@@ -13,6 +13,13 @@ defined by #Width, or by #X and #XOffset together.  Refer to #Sequence for detai
 
 -END-
 
+Morph improvements:
+
+- Automatic winding-order reversal for closed subpaths, as a new MORPH flag.
+
+- Multi-subpath count reconciliation (collapsing excess subpaths to degenerate points at nearest centroids) to
+  support arbitrary multi-glyph `VectorText` morphing.
+
 *********************************************************************************************************************/
 
 // Include the exact extrema of one cubic Bezier axis, independent of the renderer's tessellation tolerance.
@@ -205,6 +212,7 @@ static void refresh_unplaced_path(extVectorPath *Vector)
 
    Vector->UnplacedBounds = get_authored_path_bounds(Vector->UnplacedPath);
    Vector->CommandsChanged = false;
+   Vector->UnplacedRevision++;
 }
 
 //********************************************************************************************************************
@@ -277,36 +285,417 @@ static void sync_parent_view(extVectorPath *Vector)
 }
 
 //********************************************************************************************************************
+// Resolves the post-transform that sizes and places the unplaced path.  Width and Height scale the path about its
+// left/top bound, then X and Y place that bound: x' = (x - left) * sx + dest_left.  A boxed axis is translated to the
+// box start.  refresh_unplaced_path() must have been called beforehand.
+
+struct PathPlacement {
+   double sx, sy, tx, ty;
+
+   bool identity() const { return (sx IS 1.0) and (sy IS 1.0) and (tx IS 0.0) and (ty IS 0.0); }
+   std::array<double, 4> key() const { return { sx, sy, tx, ty }; }
+};
+
+static PathPlacement resolve_path_placement(extVectorPath *Vector)
+{
+   const auto &bounds = Vector->UnplacedBounds;
+   const auto axis_x = resolve_path_x(Vector, bounds);
+   const auto axis_y = resolve_path_y(Vector, bounds);
+   const double sx = axis_x.scale, sy = axis_y.scale;
+   return {
+      sx, sy,
+      axis_x.boxed ? axis_x.position : axis_x.position - (bounds.left * sx),
+      axis_y.boxed ? axis_y.position : axis_y.position - (bounds.top * sy)
+   };
+}
+
+//********************************************************************************************************************
+// Builds the authored path with sizing and placement applied, as drawn when no morph is active.
+
+static void build_placed_source_path(extVectorPath *Vector, const PathPlacement &Placement, agg::path_storage &Dest,
+   TClipRectangle<double> &Bounds)
+{
+   Dest.copy_path(Vector->UnplacedPath);
+
+   const auto &bounds = Vector->UnplacedBounds;
+   Bounds = bounds;
+
+   if (Placement.identity()) return;
+
+   const auto [sx, sy, tx, ty] = Placement;
+   Dest.transform(agg::trans_affine(sx, 0, 0, sy, tx, ty));
+
+   // A negative scale flips the path, so the transformed bounds are normalised.
+
+   Bounds.left   = bounds.left * sx + tx;
+   Bounds.right  = bounds.right * sx + tx;
+   Bounds.top    = bounds.top * sy + ty;
+   Bounds.bottom = bounds.bottom * sy + ty;
+   if (Bounds.left > Bounds.right) std::swap(Bounds.left, Bounds.right);
+   if (Bounds.top > Bounds.bottom) std::swap(Bounds.top, Bounds.bottom);
+}
+
+//********************************************************************************************************************
+// Path morphing support.  Both paths are flattened at the display scale, split into subpaths and resampled to a
+// shared vertex count so that Position can interpolate them with a simple per-vertex lerp.
+
+static constexpr size_t MAX_MORPH_SUBPATH_POINTS = 65536;
+static constexpr double MORPH_EPSILON = 1.0e-9;
+static constexpr size_t MORPH_ALIGN_SAMPLES = 128; // Uniform samples per subpath when searching for the best start
+
+struct RawSubpath {
+   std::vector<agg::point_d> Points;
+   bool Closed = false;
+};
+
+static std::vector<RawSubpath> extract_subpaths(agg::path_storage &Path, double Scale)
+{
+   std::vector<RawSubpath> result;
+   RawSubpath current;
+
+   auto commit = [&]() {
+      if (current.Closed) { // Drop a trailing vertex that duplicates the start; the close segment covers it.
+         while ((current.Points.size() > 1) and
+                (std::abs(current.Points.back().x - current.Points.front().x) <= MORPH_EPSILON) and
+                (std::abs(current.Points.back().y - current.Points.front().y) <= MORPH_EPSILON)) {
+            current.Points.pop_back();
+         }
+      }
+      if (current.Points.size() >= 2) result.push_back(std::move(current));
+      current = RawSubpath();
+   };
+
+   Path.approximation_scale(Scale);
+   Path.angle_tolerance(Scale > 1.0 ? 0.2 : 0.0);
+   Path.rewind(0);
+
+   double x, y;
+   unsigned cmd;
+   while (not agg::is_stop(cmd = Path.vertex(&x, &y))) {
+      if (agg::is_move_to(cmd)) {
+         commit();
+         current.Points.push_back({ x, y });
+      }
+      else if (agg::is_vertex(cmd)) {
+         if (not current.Points.empty()) {
+            const auto &last = current.Points.back();
+            if ((std::abs(last.x - x) <= MORPH_EPSILON) and (std::abs(last.y - y) <= MORPH_EPSILON)) continue;
+         }
+         current.Points.push_back({ x, y });
+      }
+      else if (agg::is_end_poly(cmd)) {
+         if ((cmd & agg::path_flags_close) != 0) current.Closed = true;
+         // A subsequent vertex without a move_to continues from the polygon start, per AGG convention.
+         auto start = current.Points.empty() ? agg::point_d{ 0, 0 } : current.Points.front();
+         commit();
+         current.Points.push_back(start);
+      }
+   }
+
+   commit();
+   return result;
+}
+
+static double signed_area(const std::vector<agg::point_d> &Points)
+{
+   double area = 0;
+   for (size_t i=0, j=Points.size()-1; i < Points.size(); j=i++) {
+      area += (Points[j].x * Points[i].y) - (Points[i].x * Points[j].y);
+   }
+   return area * 0.5;
+}
+
+static ERR validate_morph_subpaths(const std::vector<RawSubpath> &Source, const std::vector<RawSubpath> &Target)
+{
+   kt::Log log(__FUNCTION__);
+
+   if (Source.size() != Target.size()) {
+      log.warning("Source has %d subpaths, target has %d.", int(Source.size()), int(Target.size()));
+      return ERR::Mismatch;
+   }
+
+   for (size_t i=0; i < Source.size(); i++) {
+      if (Source[i].Closed != Target[i].Closed) {
+         log.warning("Subpath %d is %s in the source and %s in the target.", int(i),
+            Source[i].Closed ? "closed" : "open", Target[i].Closed ? "closed" : "open");
+         return ERR::Mismatch;
+      }
+
+      if (Source[i].Closed) {
+         const double src_area = signed_area(Source[i].Points);
+         const double dst_area = signed_area(Target[i].Points);
+         if ((std::abs(src_area) > MORPH_EPSILON) and (std::abs(dst_area) > MORPH_EPSILON) and
+             ((src_area > 0) != (dst_area > 0))) {
+            log.warning("Subpath %d has opposing winding orders in the source and target.", int(i));
+            return ERR::Mismatch;
+         }
+      }
+   }
+
+   return ERR::Okay;
+}
+
+//********************************************************************************************************************
+// Normalised arc-length positions of the vertices, including the closing segment for closed subpaths.
+
+static std::vector<double> subpath_distances(const RawSubpath &Subpath)
+{
+   const auto &points = Subpath.Points;
+   const size_t total_segments = Subpath.Closed ? points.size() : points.size() - 1;
+
+   std::vector<double> cumulative(total_segments + 1);
+   cumulative[0] = 0;
+   for (size_t i=0; i < total_segments; i++) {
+      const auto &a = points[i];
+      const auto &b = points[(i + 1) % points.size()];
+      cumulative[i+1] = cumulative[i] + std::hypot(b.x - a.x, b.y - a.y);
+   }
+
+   const double total_len = cumulative.back();
+   if (total_len <= 1.0e-12) {
+      for (size_t i=0; i <= total_segments; i++) cumulative[i] = double(i) / double(total_segments);
+   }
+   else for (auto &distance : cumulative) distance /= total_len;
+   return cumulative;
+}
+
+//********************************************************************************************************************
+// Samples both paths at the same normalised distances.  Including each path's vertex distances in Samples preserves
+// every corner of each flattened path.
+
+static void resample_subpath(const RawSubpath &Subpath, const std::vector<double> &Distances,
+   const std::vector<double> &Samples, std::vector<agg::point_d> &Output)
+{
+   const auto &points = Subpath.Points;
+   const size_t total_segments = Distances.size() - 1;
+   size_t segment = 0;
+   for (const double distance : Samples) {
+      if ((not Subpath.Closed) and (distance IS 1.0)) {
+         Output.push_back(points.back());
+         break;
+      }
+
+      while ((segment < total_segments - 1) and (Distances[segment + 1] < distance)) segment++;
+
+      const double seg_len = Distances[segment + 1] - Distances[segment];
+      const double t = (seg_len > 0) ? std::clamp((distance - Distances[segment]) / seg_len, 0.0, 1.0) : 0.0;
+      const auto &a = points[segment];
+      const auto &b = points[(segment + 1) % points.size()];
+      Output.push_back({ std::lerp(a.x, b.x, t), std::lerp(a.y, b.y, t) });
+   }
+}
+
+//********************************************************************************************************************
+// Returns the normalised arc-length position on a closed target subpath that best pairs with the start of the source,
+// as used by MORPH::ALIGN.  Both subpaths are sampled uniformly and every cyclic shift of the target samples is
+// scored by the sum of squared distances to the source samples.  Translation does not influence the result because
+// every shift pairs the same sets of points.  The best shift is refined to a fraction of a sample by fitting a
+// parabola through the costs of its neighbours.
+
+static double find_aligned_start(const RawSubpath &Source, const std::vector<double> &SourceDistances,
+   const RawSubpath &Target, const std::vector<double> &TargetDistances)
+{
+   constexpr size_t count = MORPH_ALIGN_SAMPLES;
+
+   std::vector<double> samples(count);
+   for (size_t i=0; i < count; i++) samples[i] = double(i) / double(count);
+
+   std::vector<agg::point_d> src, dst;
+   src.reserve(count);
+   dst.reserve(count);
+   resample_subpath(Source, SourceDistances, samples, src);
+   resample_subpath(Target, TargetDistances, samples, dst);
+
+   std::array<double, count> costs;
+   size_t best = 0;
+   for (size_t shift=0; shift < count; shift++) {
+      double cost = 0;
+      for (size_t i=0; i < count; i++) {
+         const auto &a = src[i];
+         const auto &b = dst[(i + shift) % count];
+         cost += ((a.x - b.x) * (a.x - b.x)) + ((a.y - b.y) * (a.y - b.y));
+      }
+      costs[shift] = cost;
+      if (cost < costs[best]) best = shift;
+   }
+
+   const double prev = costs[(best + count - 1) % count];
+   const double next = costs[(best + 1) % count];
+   const double curvature = prev - (2.0 * costs[best]) + next;
+   const double offset = (curvature > 0) ? std::clamp(0.5 * (prev - next) / curvature, -0.5, 0.5) : 0.0;
+
+   const double start = (double(best) + offset) / double(count);
+   return start - std::floor(start);
+}
+
+//********************************************************************************************************************
+// Rotates a closed subpath so that it starts at normalised arc-length position Start.  A vertex is inserted at the
+// split point unless it coincides with an existing vertex.
+
+static void rotate_closed_subpath(RawSubpath &Subpath, const std::vector<double> &Distances, double Start)
+{
+   auto &points = Subpath.Points;
+   const size_t total = points.size();
+
+   size_t segment = 0;
+   while ((segment < total - 1) and (Distances[segment + 1] <= Start)) segment++;
+
+   const double seg_len = Distances[segment + 1] - Distances[segment];
+   const double t = (seg_len > 0) ? std::clamp((Start - Distances[segment]) / seg_len, 0.0, 1.0) : 0.0;
+   const auto &a = points[segment];
+   const auto &b = points[(segment + 1) % total];
+   const agg::point_d split = { std::lerp(a.x, b.x, t), std::lerp(a.y, b.y, t) };
+
+   auto coincident = [](const agg::point_d &P, const agg::point_d &Q) {
+      return (std::abs(P.x - Q.x) <= MORPH_EPSILON) and (std::abs(P.y - Q.y) <= MORPH_EPSILON);
+   };
+
+   // The rotated order is split, b ... a, after which the close segment returns to split.
+
+   std::vector<agg::point_d> rotated;
+   rotated.reserve(total + 1);
+   rotated.push_back(split);
+   for (size_t i=1; i <= total; i++) rotated.push_back(points[(segment + i) % total]);
+
+   if (coincident(split, rotated[1])) rotated.erase(rotated.begin() + 1);
+   else if (coincident(split, rotated.back())) rotated.pop_back();
+
+   points = std::move(rotated);
+}
+
+//********************************************************************************************************************
+// Rebuilds the resampled morph arrays from the placed source path and the target snapshot.  On failure the arrays are
+// left empty.
+
+static ERR rebuild_morph_cache(PathMorph &Morph, agg::path_storage &SourcePath, double Scale)
+{
+   Morph.Source.clear();
+   Morph.Target.clear();
+   Morph.Subpaths.clear();
+
+   const auto src = extract_subpaths(SourcePath, Scale);
+   auto dst = extract_subpaths(Morph.TargetPath, Scale);
+
+   if (src.empty() or dst.empty()) return ERR::NoData;
+   if (auto error = validate_morph_subpaths(src, dst); error != ERR::Okay) return error;
+
+   Morph.Subpaths.reserve(src.size());
+
+   for (size_t i=0; i < src.size(); i++) {
+      const auto src_distances = subpath_distances(src[i]);
+      auto dst_distances = subpath_distances(dst[i]);
+
+      if (((Morph.Flags & MORPH::ALIGN) != MORPH::NIL) and dst[i].Closed) {
+         const double start = find_aligned_start(src[i], src_distances, dst[i], dst_distances);
+         if ((start > MORPH_EPSILON) and (start < 1.0 - MORPH_EPSILON)) {
+            rotate_closed_subpath(dst[i], dst_distances, start);
+            dst_distances = subpath_distances(dst[i]);
+         }
+      }
+      std::vector<double> samples(src_distances.size() + dst_distances.size());
+      std::merge(src_distances.begin(), src_distances.end(), dst_distances.begin(), dst_distances.end(),
+         samples.begin());
+      samples.erase(std::unique(samples.begin(), samples.end()), samples.end());
+      if (src[i].Closed) samples.pop_back(); // The close segment covers the repeated start at distance 1.
+
+      const size_t minimum = src[i].Closed ? 3 : 2;
+      if (samples.size() < minimum) {
+         for (size_t j=1; j < minimum; j++) samples.push_back(double(j) / double(minimum));
+         std::sort(samples.begin(), samples.end());
+         samples.erase(std::unique(samples.begin(), samples.end()), samples.end());
+      }
+      else if (samples.size() > MAX_MORPH_SUBPATH_POINTS) {
+         // Retain the existing upper bound for exceptionally large paths.
+         const size_t count = MAX_MORPH_SUBPATH_POINTS;
+         samples.resize(count);
+         const double divisor = double(src[i].Closed ? count : count - 1);
+         for (size_t j=0; j < count; j++) samples[j] = double(j) / divisor;
+      }
+
+      Morph.Subpaths.push_back({ Morph.Source.size(), samples.size(), src[i].Closed });
+      resample_subpath(src[i], src_distances, samples, Morph.Source);
+      resample_subpath(dst[i], dst_distances, samples, Morph.Target);
+   }
+
+   return ERR::Okay;
+}
+
+//********************************************************************************************************************
 
 static void generate_path(extVectorPath *Vector, agg::path_storage &Path)
 {
    refresh_unplaced_path(Vector);
-   Path.copy_path(Vector->UnplacedPath);
+   const auto placement = resolve_path_placement(Vector);
 
-   auto &bounds = Vector->UnplacedBounds;
+   if ((not Vector->Morph) or (Vector->MorphPosition IS 0.0)) {
+      build_placed_source_path(Vector, placement, Path, Vector->Bounds);
+      return;
+   }
+
+   auto &morph = *Vector->Morph;
+
+   // The cache is keyed on the source revision and placement, so edits to the commands, placement fields or parent
+   // viewport size are all detected here.  The tessellation density follows the display scale.
+
+   const double scale = std::max(Vector->Transform.scale(), 0.01);
+   const bool scale_changed = (morph.Scale <= 0.0) or (std::abs(scale - morph.Scale) > morph.Scale * 0.1);
+
+   if ((morph.SourceRevision != Vector->UnplacedRevision) or (morph.Placement != placement.key())) {
+      morph.CacheDirty = true;
+   }
+
+   if (morph.CacheDirty or scale_changed) {
+      agg::path_storage source_path;
+      TClipRectangle<double> source_bounds;
+      build_placed_source_path(Vector, placement, source_path, source_bounds);
+
+      morph.Valid = rebuild_morph_cache(morph, source_path, scale) IS ERR::Okay;
+      morph.Scale = scale;
+      morph.Placement = placement.key();
+      morph.SourceRevision = Vector->UnplacedRevision;
+      morph.CacheDirty = false;
+   }
+
+   if (not morph.Valid) {
+      build_placed_source_path(Vector, placement, Path, Vector->Bounds);
+      return;
+   }
+
+   if (Vector->MorphPosition IS 1.0) {
+      Path.copy_path(morph.TargetPath);
+      Vector->Bounds = morph.TargetBounds;
+      return;
+   }
+
+   const double t = Vector->MorphPosition;
+   const auto src = morph.Source.data();
+   const auto dst = morph.Target.data();
+
+   Path.reserve(morph.Source.size() + morph.Subpaths.size());
+
+   TClipRectangle<double> bounds(1, 1, 0, 0);
+   bool first = true;
+   for (const auto &span : morph.Subpaths) {
+      for (size_t j=0; j < span.Count; j++) {
+         const size_t i = span.Offset + j;
+         const double x = std::lerp(src[i].x, dst[i].x, t);
+         const double y = std::lerp(src[i].y, dst[i].y, t);
+
+         if (j IS 0) Path.move_to(x, y);
+         else Path.line_to(x, y);
+
+         if (first) { bounds = { x, y, x, y }; first = false; }
+         else {
+            bounds.left   = std::min(bounds.left, x);
+            bounds.top    = std::min(bounds.top, y);
+            bounds.right  = std::max(bounds.right, x);
+            bounds.bottom = std::max(bounds.bottom, y);
+         }
+      }
+      if (span.Closed) Path.close_polygon();
+   }
+
    Vector->Bounds = bounds;
-
-   // Width and Height scale the path about its left/top bound, then X and Y place that bound.  Both are combined
-   // into a single transform: x' = (x - left) * sx + dest_left.  A boxed axis is translated to the box start.
-
-   const auto axis_x = resolve_path_x(Vector, bounds);
-   const auto axis_y = resolve_path_y(Vector, bounds);
-   const double sx = axis_x.scale, sy = axis_y.scale;
-   const double tx = axis_x.boxed ? axis_x.position : axis_x.position - (bounds.left * sx);
-   const double ty = axis_y.boxed ? axis_y.position : axis_y.position - (bounds.top * sy);
-
-   if ((sx IS 1.0) and (sy IS 1.0) and (tx IS 0.0) and (ty IS 0.0)) return;
-
-   Path.transform(agg::trans_affine(sx, 0, 0, sy, tx, ty));
-
-   // A negative scale flips the path, so the transformed bounds are normalised.
-
-   Vector->Bounds.left   = bounds.left * sx + tx;
-   Vector->Bounds.right  = bounds.right * sx + tx;
-   Vector->Bounds.top    = bounds.top * sy + ty;
-   Vector->Bounds.bottom = bounds.bottom * sy + ty;
-   if (Vector->Bounds.left > Vector->Bounds.right) std::swap(Vector->Bounds.left, Vector->Bounds.right);
-   if (Vector->Bounds.top > Vector->Bounds.bottom) std::swap(Vector->Bounds.top, Vector->Bounds.bottom);
 }
 
 //********************************************************************************************************************
@@ -851,6 +1240,126 @@ static ERR VECTORPATH_SetCommandList(extVectorPath *Self, struct vp::SetCommandL
 }
 
 /*********************************************************************************************************************
+
+-METHOD-
+LoadTargetPath: Loads a target path from another vector, for morphing the path via #Position.
+
+LoadTargetPath() captures the path generated by the `Target` vector and enables path morphing.  The #Position field
+then interpolates between this VectorPath's own path (at `0.0`) and the captured target path (at `1.0`).
+
+Any vector class that generates a path is a valid target, including @VectorPath, @VectorRectangle, @VectorEllipse,
+@VectorPolygon and @VectorText.  Container classes such as @VectorGroup and @VectorViewport are not supported.
+
+The target path is a snapshot.  The `Target` object can be modified or freed after the call without affecting the
+morph.  The target's own placement and transforms are baked into the snapshot, but transforms inherited from its
+parents are not.  The #X, #Y, #XOffset, #YOffset, #Width and #Height
+fields of this VectorPath apply to the source path only, so both shapes should be authored in the same coordinate
+space.
+
+The source and target paths must be compatible.  They must have the same number of subpaths, each pair of subpaths
+must match in being open or closed, and paired closed subpaths must share the same winding order.  If this VectorPath
+already has a path, compatibility is checked immediately and `Mismatch` is returned on failure, leaving any
+previously loaded target unchanged.  Otherwise the check is deferred to path generation, and an incompatible pair is
+drawn as the unmorphed source path.
+
+By default, each pair of subpaths is matched from start to start, and vertices are paired by their distance along
+the path.  Shapes that start at different positions, such as a @VectorRectangle that starts at its top-left corner and
+a @VectorEllipse that starts at its right-most point, will twist part-way through the morph.  Set the `ALIGN` flag to
+avoid this.  Each closed target subpath is then rotated to start at the position that pairs best with the
+source, measured by the squared distance between corresponding points.  Open subpaths are unaffected, as their end
+points are fixed.  The rotation does not alter the drawn target path, which remains the snapshot at a #Position of
+`1.0`.
+
+Set `Target` to `NULL` to discard the target path and end morphing.
+
+-INPUT-
+obj(Vector) Target: The vector that will provide the target path, or `NULL` to end morphing.
+int(MORPH) Flags: Optional flags.
+
+-ERRORS-
+Okay
+NoSupport: The `Target` does not generate a path.
+NotInitialised: The `Target` is not initialised.
+NoData: The `Target` generated an empty path.
+Mismatch: The source and target paths are incompatible.
+
+-TAGS-
+mutates-object
+
+*********************************************************************************************************************/
+
+static ERR VECTORPATH_LoadTargetPath(extVectorPath *Self, struct vp::LoadTargetPath *Args)
+{
+   kt::Log log;
+
+   if ((not Args) or (not Args->Target)) {
+      if (Self->Morph) {
+         Self->Morph.reset();
+         reset_path(Self);
+         Self->modified();
+      }
+      return ERR::Okay;
+   }
+
+   auto target = (extVector *)Args->Target;
+   if ((target->Class->BaseClassID != CLASSID::VECTOR) or (not target->GeneratePath) or
+       (target->classID() IS CLASSID::VECTORVIEWPORT) or (target->classID() IS CLASSID::VECTORGROUP)) {
+      return log.warning(ERR::NoSupport);
+   }
+   if (not target->initialised()) return log.warning(ERR::NotInitialised);
+
+   // Capture the target's path.  A target in a scene is refreshed with its parents so that relative units are
+   // current.  A scene-less template vector generates its path directly, as gen_vector_path() requires a scene.
+
+   agg::path_storage candidate;
+   if (target->Scene) {
+      gen_vector_tree(target);
+      candidate.copy_path(target->BasePath);
+   }
+   else target->GeneratePath(target, candidate);
+
+   // Bake in the target's local placement and transforms.  VectorText positions itself with FinalX/FinalY, so these
+   // are applied even when the target has no matrices.
+
+   if ((not target->Matrices.empty()) or (target->FinalX != 0) or (target->FinalY != 0)) {
+      agg::trans_affine trans;
+      trans.tx += target->FinalX;
+      trans.ty += target->FinalY;
+      apply_transforms(*target, trans);
+      candidate.transform(trans);
+   }
+
+   if (candidate.total_vertices() IS 0) return log.warning(ERR::NoData);
+
+   // Check compatibility immediately if the source path is known.  Otherwise it is deferred to generate_path().
+
+   if (not Self->Commands.empty()) {
+      sync_parent_view(Self);
+      refresh_unplaced_path(Self);
+
+      agg::path_storage source_path;
+      TClipRectangle<double> source_bounds;
+      build_placed_source_path(Self, resolve_path_placement(Self), source_path, source_bounds);
+
+      const double scale = (Self->Transform.scale() > 0) ? Self->Transform.scale() : 1.0;
+      const auto src = extract_subpaths(source_path, scale);
+      const auto dst = extract_subpaths(candidate, scale);
+      if (auto error = validate_morph_subpaths(src, dst); error != ERR::Okay) return log.warning(error);
+   }
+
+   if (not Self->Morph) Self->Morph = std::make_unique<PathMorph>();
+   Self->Morph->Flags = Args->Flags;
+   Self->Morph->TargetBounds = get_authored_path_bounds(candidate);
+   Self->Morph->TargetPath = std::move(candidate);
+   Self->Morph->CacheDirty = true;
+   Self->Morph->Valid = false;
+
+   reset_path(Self);
+   Self->modified();
+   return ERR::Okay;
+}
+
+/*********************************************************************************************************************
 -FIELD-
 Commands: Direct pointer to the PathCommand array.
 
@@ -916,6 +1425,42 @@ static ERR VECTORPATH_SET_PathLength(extVectorPath *Self, int Value)
       return ERR::Okay;
    }
    else return ERR::InvalidValue;
+}
+
+/*********************************************************************************************************************
+-FIELD-
+Position: Interpolates the path between its source and the target loaded by LoadTargetPath().
+
+Position controls the morph between this VectorPath's own path and the target path captured by #LoadTargetPath().
+A value of `0.0` draws the source path and `1.0` draws the target path.  Values outside this range extrapolate
+linearly, which allows easing curves with overshoot such as spring, elastic and back easing.
+
+Intermediate values are drawn from flattened, resampled copies of both paths, so curves are approximated with line
+segments.  At exactly `0.0` and `1.0` the original curves are drawn.
+
+Position has no effect until a target path is loaded.  It can be set before #LoadTargetPath() is called.
+
+Non-finite values are rejected with `InvalidValue`.
+-END-
+*********************************************************************************************************************/
+
+static ERR VECTORPATH_GET_Position(extVectorPath *Self, double *Value)
+{
+   *Value = Self->MorphPosition;
+   return ERR::Okay;
+}
+
+static ERR VECTORPATH_SET_Position(extVectorPath *Self, double Value)
+{
+   if (not std::isfinite(Value)) return ERR::InvalidValue;
+   if (Value IS Self->MorphPosition) return ERR::Okay;
+
+   Self->MorphPosition = Value;
+   if (Self->Morph) { // Only the interpolation changes; the morph cache remains valid.
+      reset_path(Self);
+      Self->modified();
+   }
+   return ERR::Okay;
 }
 
 /*********************************************************************************************************************
@@ -1253,6 +1798,7 @@ static const FieldArray clPathFields[] = {
    { "Height",        FDF_VIRTUAL|FD_UNIT|FDF_SCALED|FDF_RW|FDF_PURE, VECTORPATH_GET_Height, VECTORPATH_SET_Height },
    { "TotalCommands", FDF_VIRTUAL|FDF_INT|FDF_RW|FDF_PURE, VECTORPATH_GET_TotalCommands, VECTORPATH_SET_TotalCommands },
    { "PathLength",    FDF_VIRTUAL|FDF_INT|FDF_RW|FDF_PURE, VECTORPATH_GET_PathLength, VECTORPATH_SET_PathLength },
+   { "Position",      FDF_VIRTUAL|FDF_DOUBLE|FDF_RW|FDF_PURE, VECTORPATH_GET_Position, VECTORPATH_SET_Position },
    { "Commands",      FDF_VIRTUAL|FDF_ARRAY|FDF_STRUCT|FDF_RW|FDF_PURE, VECTORPATH_GET_Commands, VECTORPATH_SET_Commands, "PathCommand" },
    END_FIELD
 };
