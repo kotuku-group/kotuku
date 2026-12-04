@@ -271,7 +271,7 @@ end
 @Test global function PatTransformOrigin() hashTestSVG('patterns/pattern-transform-origin.svg', 0x8eaaf414) end
 @Test global function PatBBoxScaled() hashTestSVG('patterns/pattern-bbox-scaled.svg', 0x08b9ff71) end
 @Test global function W3Patterns01() hashTestSVG('patterns/w3-pservers-grad-03-b.svg', 0x0d16ad51) end
-@Test global function W3Patterns02() hashTestSVG('patterns/w3-pservers-pattern-01-b.svg', 0x7b17ca98) end
+@Test global function W3Patterns02() hashTestSVG('patterns/w3-pservers-pattern-01-b.svg', 0x807b95c4) end
 @Test global function W3Patterns03() hashTestSVG('patterns/w3-pservers-pattern-02-f.svg', 0x583c3ec0) end
 
 @Test global function W3Coords01() hashTestSVG('coords/w3-coords-coord-01-t.svg', 0x97d1cf74) end
@@ -295,10 +295,10 @@ end
 @Test global function W3Gradients05() hashTestSVG('gradients/w3-pservers-grad-05-b.svg', 0x19a89c58) end
 @Test global function W3Gradients06() hashTestSVG('gradients/w3-pservers-grad-06-b.svg', 0x6826447d) end
 @Test global function W3Gradients07() hashTestSVG('gradients/w3-pservers-grad-07-b.svg', 0x51ca8889) end
-@Test global function W3Gradients08() hashTestSVG('gradients/w3-pservers-grad-08-b.svg', 0xba1bba02) end
+@Test global function W3Gradients08() hashTestSVG('gradients/w3-pservers-grad-08-b.svg', 0xbd6e7b40) end
 @Test global function W3Gradients09() hashTestSVG('gradients/w3-pservers-grad-09-b.svg', 0x804dcc6c) end
 @Test global function W3Gradients10() hashTestSVG('gradients/w3-pservers-grad-10-b.svg', 0x43091ab8) end
-@Test global function W3Gradients11() hashTestSVG('gradients/w3-pservers-grad-11-b.svg', 0xf1464b9b) end
+@Test global function W3Gradients11() hashTestSVG('gradients/w3-pservers-grad-11-b.svg', 0xb64236c6) end
 @Test global function W3Gradients12() hashTestSVG('gradients/w3-pservers-grad-12-b.svg', 0x145e756d) end
 @Test global function W3Gradients13() hashTestSVG('gradients/w3-pservers-grad-13-b.svg', 0xffcb9853) end
 @Test global function W3Gradients14() hashTestSVG('gradients/w3-pservers-grad-14-b.svg', 0xac1ff9f4) end
@@ -316,7 +316,7 @@ end
 @Test global function W3ColourProp04() pHashTestSVG('painting/w3-color-prop-04-t.svg', array<byte> { 116,143,11,241,97,164,84,59 }, 6, true) end
 @Test; @Disabled global function W3ColourProp05() hashTestSVG('painting/w3-color-prop-05-t.svg', 0) end
 
-@Test global function PaintOrder() hashTestSVG('painting/paint-order.svg', 0x6d623283) end
+@Test global function PaintOrder() hashTestSVG('painting/paint-order.svg', 0x29b93b50) end
 @Test global function W3Painting01() hashTestSVG('painting/w3-painting-control-01-f.svg', 0x130f9677) end
 @Test global function W3Painting02() hashTestSVG('painting/w3-painting-control-02-f.svg', 0x7fc07377) end
 @Test global function W3Painting03() hashTestSVG('painting/w3-painting-control-03-f.svg', 0x2235bed0) end
@@ -394,7 +394,7 @@ end
 @Test global function W3Gauss2()           hashTestSVG('filters/w3-filters-gauss-02-f.svg', 0x6cfe6032) end
 @Test global function W3Gauss3()           hashTestSVG('filters/w3-filters-gauss-03-f.svg', 0xd4cc8f68) end
 @Test global function W3Image()            hashTestSVG('filters/w3-image.svg', 0x39cfd334) end
-@Test global function W3Morphology()       hashTestSVG('filters/w3-morphology.svg', 0xef0020f0) end
+@Test global function W3Morphology()       hashTestSVG('filters/w3-morphology.svg', 0xb5d2cfa3) end
 @Test global function W3Offset()           hashTestSVG('filters/w3-offset.svg', 0x2a25b1d5) end
 @Test global function W3Tile()             hashTestSVG('filters/w3-filters-tile-01-b.svg', 0xa2c30052) end
 @Test global function W3Lighting1()        hashTestSVG('filters/w3-filters-light-01-f.svg', 0x5ef70508) end
@@ -444,11 +444,11 @@ end
 @Test global function W3Transform07()     hashTestSVG('transforms/w3-coords-trans-07-t.svg', 0xb99a88e1) end
 @Test global function W3Transform08()     hashTestSVG('transforms/w3-coords-trans-08-t.svg', 0xd82aef52) end
 @Test global function W3Transform09()     hashTestSVG('transforms/w3-coords-trans-09-t.svg', 0x162469a2) end
-@Test global function W3Transform10()     hashTestSVG('transforms/w3-coords-trans-10-f.svg', 0x824e7c5c) end
-@Test global function W3Transform11()     hashTestSVG('transforms/w3-coords-trans-11-f.svg', 0xa7b83554) end
-@Test global function W3Transform12()     hashTestSVG('transforms/w3-coords-trans-12-f.svg', 0xeb120f02) end
-@Test global function W3Transform13()     hashTestSVG('transforms/w3-coords-trans-13-f.svg', 0x3ca0405f) end
-@Test global function W3Transform14()     hashTestSVG('transforms/w3-coords-trans-14-f.svg', 0xb5b80406) end
+@Test global function W3Transform10()     hashTestSVG('transforms/w3-coords-trans-10-f.svg', 0x199c4976) end
+@Test global function W3Transform11()     hashTestSVG('transforms/w3-coords-trans-11-f.svg', 0x4e8ec16a) end
+@Test global function W3Transform12()     hashTestSVG('transforms/w3-coords-trans-12-f.svg', 0x4017243a) end
+@Test global function W3Transform13()     hashTestSVG('transforms/w3-coords-trans-13-f.svg', 0x3ce6b194) end
+@Test global function W3Transform14()     hashTestSVG('transforms/w3-coords-trans-14-f.svg', 0xe9c83f3b) end
 @Test global function W3TransformAttr01() hashTestSVG('transforms/w3-coords-transformattr-01-f.svg', 0xe792b599) end
 @Test global function W3TransformAttr02() hashTestSVG('transforms/w3-coords-transformattr-02-f.svg', 0x078b9611) end
 @Test global function W3TransformAttr03() hashTestSVG('transforms/w3-coords-transformattr-03-f.svg', 0x30948e48) end

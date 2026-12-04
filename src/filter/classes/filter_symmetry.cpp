@@ -447,28 +447,6 @@ static ERR SYMMETRYFX_Draw(extSymmetryFX *Self, struct acDraw *Args)
    return ERR::Okay;
 }
 
-//********************************************************************************************************************
-// Stores a length.  Required lengths reject an undefined (NaN) value with ERR::InvalidValue, while optional lengths
-// are cleared by it.  Positive lengths reject zero and negative values with ERR::OutOfRange.
-
-template<Unit extSymmetryFX::*Field, bool Optional, bool Positive>
-static ERR SYMMETRYFX_SET_Unit(extSymmetryFX *Self, Unit &Value)
-{
-   if (not Value.defined()) {
-      if (not Optional) return ERR::InvalidValue;
-   }
-   else if (not std::isfinite(Value.Value)) return ERR::InvalidValue;
-   else if (Positive and (Value.Value <= 0)) return ERR::OutOfRange;
-
-   auto &field = Self->*Field;
-   if ((field.defined() != Value.defined()) or
-       (Value.defined() and ((field.Value != Value.Value) or (field.scaled() != Value.scaled())))) {
-      field = Value.defined() ? Unit(Value.Value, Value.scaled() ? FD_SCALED : 0) : Unit();
-      effect_modified(Self);
-   }
-   return ERR::Okay;
-}
-
 /*********************************************************************************************************************
 
 -FIELD-
@@ -482,6 +460,7 @@ rotated.  Multiples of 90 degrees are applied exactly.  The value must be finite
 static ERR SYMMETRYFX_SET_Angle(extSymmetryFX *Self, double Value)
 {
    if (not std::isfinite(Value)) return ERR::InvalidValue;
+
    if (Self->Angle != Value) {
       Self->Angle = Value;
       effect_modified(Self);
@@ -524,6 +503,7 @@ Defaults to `CLAMP`, which extends the edges of the input.  `TRANSPARENT` leaves
 static ERR SYMMETRYFX_SET_EdgeMode(extSymmetryFX *Self, FEM Value)
 {
    if ((Value < FEM::TRANSPARENT) or (Value > FEM::MIRROR)) return ERR::OutOfRange;
+
    if (Self->EdgeMode != Value) {
       Self->EdgeMode = Value;
       effect_modified(Self);
@@ -559,6 +539,7 @@ static ERR SYMMETRYFX_SET_ResampleMethod(extSymmetryFX *Self, VSM Value)
 {
    if ((Value < VSM::AUTO) or (Value > VSM::BLACKMAN)) return ERR::OutOfRange;
    if ((Value != VSM::AUTO) and (Value != VSM::NEIGHBOUR) and (Value != VSM::BILINEAR)) return ERR::NoSupport;
+
    if (Self->ResampleMethod != Value) {
       Self->ResampleMethod = Value;
       effect_modified(Self);
@@ -579,6 +560,7 @@ The default is `TRIANGLE`.  Values outside of the `SYM` range return `ERR::OutOf
 static ERR SYMMETRYFX_SET_Shape(extSymmetryFX *Self, SYM Value)
 {
    if ((Value < SYM::TRIANGLE) or (Value > SYM::HEXAGON)) return ERR::OutOfRange;
+
    if (Self->Shape != Value) {
       Self->Shape = Value;
       effect_modified(Self);
@@ -613,6 +595,7 @@ static ERR SYMMETRYFX_SET_SourceScale(extSymmetryFX *Self, double Value)
 {
    if (not std::isfinite(Value)) return ERR::InvalidValue;
    if (Value <= 0) return ERR::OutOfRange;
+
    if (Self->SourceScale != Value) {
       Self->SourceScale = Value;
       effect_modified(Self);
@@ -651,6 +634,28 @@ static ERR symmetry_xml(const extSymmetryFX &Effect, filter_xml_element &Element
 
    if (Effect.ResampleMethod IS VSM::NEIGHBOUR) Element.attribute("image-rendering", "optimizeSpeed");
    else write_filter_xml_resampling(Element, Effect.ResampleMethod);
+   return ERR::Okay;
+}
+
+//********************************************************************************************************************
+// Stores a length.  Required lengths reject an undefined (NaN) value with ERR::InvalidValue, while optional lengths
+// are cleared by it.  Positive lengths reject zero and negative values with ERR::OutOfRange.
+
+template<Unit extSymmetryFX::*Field, bool Optional, bool Positive>
+static ERR SYMMETRYFX_SET_Unit(extSymmetryFX *Self, Unit &Value)
+{
+   if (not Value.defined()) {
+      if (not Optional) return ERR::InvalidValue;
+   }
+   else if (not std::isfinite(Value.Value)) return ERR::InvalidValue;
+   else if (Positive and (Value.Value <= 0)) return ERR::OutOfRange;
+
+   auto &field = Self->*Field;
+   if ((field.defined() != Value.defined()) or
+       (Value.defined() and ((field.Value != Value.Value) or (field.scaled() != Value.scaled())))) {
+      field = Value.defined() ? Unit(Value.Value, Value.scaled() ? FD_SCALED : 0) : Unit();
+      effect_modified(Self);
+   }
    return ERR::Okay;
 }
 

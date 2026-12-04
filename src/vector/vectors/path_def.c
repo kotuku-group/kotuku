@@ -5,6 +5,7 @@ FDEF maRemoveCommand[] = { { "Index", FD_INT }, { "Total", FD_INT }, { 0, 0 } };
 FDEF maSetCommand[] = { { "Index", FD_INT }, { "PathCommand:Command", FDF_SPAN|FD_STRUCT }, { 0, 0 } };
 FDEF maGetCommand[] = { { "Index", FD_INT }, { "PathCommand:Command", FD_RESULT|FD_PTR|FD_STRUCT }, { 0, 0 } };
 FDEF maSetCommandList[] = { { "PathCommand:Commands", FDF_SPAN|FD_STRUCT }, { 0, 0 } };
+FDEF maLoadTargetPath[] = { { "Target", FD_OBJECTPTR }, { "Flags", FD_INT }, { 0, 0 } };
 
 static const struct MethodEntry clVectorPathMethods[] = {
    { AC(-30), (APTR)VECTORPATH_AddCommand, "AddCommand", maAddCommand, sizeof(struct vp::AddCommand) },
@@ -12,6 +13,7 @@ static const struct MethodEntry clVectorPathMethods[] = {
    { AC(-32), (APTR)VECTORPATH_SetCommand, "SetCommand", maSetCommand, sizeof(struct vp::SetCommand) },
    { AC(-33), (APTR)VECTORPATH_GetCommand, "GetCommand", maGetCommand, sizeof(struct vp::GetCommand) },
    { AC(-34), (APTR)VECTORPATH_SetCommandList, "SetCommandList", maSetCommandList, sizeof(struct vp::SetCommandList) },
+   { AC(-35), (APTR)VECTORPATH_LoadTargetPath, "LoadTargetPath", maLoadTargetPath, sizeof(struct vp::LoadTargetPath) },
    { AC::NIL, 0, 0, 0, 0 }
 };
 

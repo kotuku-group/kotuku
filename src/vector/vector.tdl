@@ -177,6 +177,9 @@ struct KeyValue;
     { ALL = "FINAL_PATH|BASE_PATH|TRANSFORM" },
     { DIRTY = "FINAL_PATH|BASE_PATH|TRANSFORM" })
 
+  flags("MORPH", { comment="Options for VectorPath.LoadTargetPath()." },
+     "ALIGN: Rotate the start point of each closed target subpath to the position that best matches the source, so that the morph does not twist.")
+
   flags("VBF", { comment="Options for vecGetBoundary()." },
      "INCLUSIVE: The result will be inclusive of all paths that belong to children of the queried vector.",
      "NO_TRANSFORM: The transformation step will not be applied to the vector's path.")
@@ -442,7 +445,8 @@ struct KeyValue;
     { id=31, name='RemoveCommand' },
     { id=32, name='SetCommand' },
     { id=33, name='GetCommand' },
-    { id=34, name='SetCommandList' }
+    { id=34, name='SetCommandList' },
+    { id=35, name='LoadTargetPath' }
   })
 
   klass('VectorPath', { base='Vector', src='vectors/path.cpp', output='vectors/path_def.c', extended=true }, [[
