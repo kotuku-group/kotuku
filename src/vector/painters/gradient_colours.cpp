@@ -2,7 +2,7 @@
 // is compiled into the vector_common library so that the Vector and Filter modules can both construct ramps.  This
 // file must not reference Vector module globals.
 
-// vector.h is supplied as the precompiled header of vector_common.
+#include "../vector.h"
 #include "../gradient_pigment.h"
 
 //********************************************************************************************************************

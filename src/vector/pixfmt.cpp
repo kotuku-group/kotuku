@@ -2,7 +2,7 @@
 // tables are read-only after static initialisation, so each module may carry its own copy.  This file must not
 // reference Vector module globals.
 
-// vector.h is supplied as the precompiled header of vector_common.
+#include "vector.h"
 
 gamma_table glGamma;
 const translucent_table glTranslucent;

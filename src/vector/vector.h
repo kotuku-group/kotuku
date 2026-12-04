@@ -1,3 +1,4 @@
+#pragma once
 
 #ifndef KOTUKU_VECTOR_CLIENT
  #define PRV_VECTOR_MODULE

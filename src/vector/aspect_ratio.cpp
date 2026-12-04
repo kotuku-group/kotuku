@@ -1,7 +1,7 @@
 // Aspect ratio support shared by the Vector and Filter modules through the vector_common library.  This file must not
 // reference Vector module globals.
 
-// vector.h is supplied as the precompiled header of vector_common.
+#include "vector.h"
 
 //********************************************************************************************************************
 
