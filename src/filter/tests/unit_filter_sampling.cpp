@@ -336,9 +336,22 @@ bool test_resolver_rotated(kt::Log &Log)
 bool test_resolver_thin(kt::Log &Log)
 {
    // The near end of the slanted strip has no pixel centres until (4, 1).
-   const filter_tap_resolver strip(16, 0, 0, 3.2, 0.02, 0.19, FEM::CLAMP, true);
+   filter_tap_resolver strip(16, 0, 0, 3.2, 0.02, 0.19, FEM::CLAMP, true);
    int64_t x = 1, y = -1;
    CHECK(strip.resolve(x, y, 0, 0, 16, 4) and (x IS 4) and (y IS 1), "Find the nearest tap by rows");
+
+   filter_tap_scan_budget no_lines{ 0 };
+   strip.ScanBudget = &no_lines;
+   x = 1;
+   y = -1;
+   CHECK(not strip.resolve(x, y, 0, 0, 16, 4) and no_lines.exhausted(), "Stop when the scan budget runs out");
+
+   filter_tap_scan_budget four_lines{ 4 };
+   strip.ScanBudget = &four_lines;
+   x = 1;
+   y = -1;
+   CHECK(strip.resolve(x, y, 0, 0, 16, 4) and (x IS 4) and (y IS 1) and (not four_lines.exhausted()),
+      "A budget that covers the search preserves the nearest tap");
 
    const filter_tap_resolver transposed(3.2, 0.02, 0.19, 16, 0, 0, FEM::CLAMP, true);
    x = -1;

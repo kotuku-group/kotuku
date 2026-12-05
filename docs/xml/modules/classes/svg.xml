@@ -953,6 +953,36 @@ keywords <code>none</code>, <code>duplicate</code> and <code>wrap</code> are acc
   &lt;/filter&gt;
 &lt;/defs&gt;
 </pre>
+<p>The <code>xvg:feRadialBlur</code> element blurs its input along paths defined relative to a centre point with <class name="RadialBlurFX">RadialBlurFX</class>, for zoom bursts, spinning wheels and rotational motion.  The path grows with the distance from the centre, so content near the centre stays sharp while content further away is blurred more strongly.  Its attributes are unprefixed:</p>
+<list type="bullet">
+<li><code>in</code>: the colour image, floating-point scalar field or floating-point vector field to blur, as for standard
+primitives.  The output has the same format.  Sets <class name="FilterEffect" field="Input">FilterEffect.Input</class>.</li>
+<li><code>mode</code>: <code>zoom</code> (the default) streaks along rays from the centre, while <code>spin</code> streaks along arcs around it.  Sets
+<class name="RadialBlurFX" field="Mode">RadialBlurFX.Mode</class>.</li>
+<li><code>cx</code>, <code>cy</code>: the centre of the blur in primitive units.  A percentage is measured from the left or top edge of the
+filter region across its width or height, and the default of <code>50%</code> is the centre of the filter region.  The centre
+can lie outside the filter region.  Sets <class name="RadialBlurFX" field="CX">RadialBlurFX.CX</class> and <class name="RadialBlurFX" field="CY">RadialBlurFX.CY</class>.</li>
+<li><code>zoom</code>: the full sweep of scale factors in <code>zoom</code> mode, as a unitless value from <code>0</code> to <code>1</code>.  A value of <code>0.4</code>
+samples scale factors from 0.8 to 1.2 about the centre.  The default of <code>0</code> copies the input unchanged.  Sets
+<class name="RadialBlurFX" field="Zoom">RadialBlurFX.Zoom</class>.</li>
+<li><code>angle</code>: the full angular sweep in <code>spin</code> mode, in degrees from <code>0</code> to <code>360</code>.  A value of <code>90</code> samples from 45
+degrees before to 45 degrees after each pixel, and <code>360</code> averages a full revolution.  The default of <code>0</code> copies the
+input unchanged.  Sets <class name="RadialBlurFX" field="Angle">RadialBlurFX.Angle</class>.</li>
+<li><code>edgeMode</code>: <code>transparent</code> (the default), <code>clamp</code>, <code>repeat</code> or <code>mirror</code>, for samples beyond the input's subregion.
+<code>transparent</code> reads transparent black, or 0 for floating-point inputs, beyond the input.  The <code>feConvolveMatrix</code>
+keywords <code>none</code>, <code>duplicate</code> and <code>wrap</code> are accepted as aliases.  Sets <class name="RadialBlurFX" field="EdgeMode">RadialBlurFX.EdgeMode</class>.</li>
+</list>
+<p>Only the attribute for the active mode affects the result, but both are retained and exported.  The blur follows the transform of the filtered element, so a <code>spin</code> blur follows elliptical arcs on a scaled or skewed element.  Every sample has the same weight, so the streaks have hard ends.  The shared <code>x</code>, <code>y</code>, <code>width</code>, <code>height</code>, <code>result</code> and <code>color-interpolation-filters</code> attributes apply as they do to standard primitives.  Invalid attribute values log a warning and retain their defaults.  Drawing fails if the blur would read more than 1 Gi samples.  Other renderers do not draw the element.</p>
+<p>The first filter below gives a zoom burst centred on a point to the upper left of the element.  The second spins the element by 30 degrees about the centre of its filter region.</p>
+<pre>&lt;defs xmlns:xvg=&quot;http://www.kotuku.dev/xmlns/svg&quot;&gt;
+  &lt;filter id=&quot;burst&quot;&gt;
+    &lt;xvg:feRadialBlur in=&quot;SourceGraphic&quot; cx=&quot;30%&quot; cy=&quot;35%&quot; zoom=&quot;0.3&quot;/&gt;
+  &lt;/filter&gt;
+  &lt;filter id=&quot;wheel&quot;&gt;
+    &lt;xvg:feRadialBlur in=&quot;SourceGraphic&quot; mode=&quot;spin&quot; angle=&quot;30&quot; edgeMode=&quot;clamp&quot;/&gt;
+  &lt;/filter&gt;
+&lt;/defs&gt;
+</pre>
 <p>The <code>xvg:feChannel</code> element extracts, assembles or replaces the channels of the RGB, HSL, HSV and CIE Lab colour models with <class name="ChannelFX">ChannelFX</class>.  Extracted channels are floating-point fields in the native units of the model, so they can be shaped with <code>xvg:feMath</code>, <code>xvg:fePercentile</code>, <code>xvg:feGradientMap</code> and similar primitives before they are recombined. Its attributes are unprefixed:</p>
 <list type="bullet">
 <li><code>operation</code>: <code>extract</code> (the default) writes one channel of <code>in</code> to a floating-point field.  <code>assemble</code> builds a

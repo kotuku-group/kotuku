@@ -56,6 +56,7 @@ set (filter_sources
    "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_offset.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_paving.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_percentile.cpp"
+   "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_radialblur.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_refraction.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_remap.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_scatter.cpp"
@@ -69,7 +70,8 @@ set (filter_sources
 if (UNIT_TESTS)
    list (APPEND filter_sources
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_sampling.cpp"
-      "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_motionblur.cpp")
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_motionblur.cpp"
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_radialblur.cpp")
 endif ()
 
 target_sources (${MOD} PRIVATE ${filter_sources})
@@ -104,6 +106,7 @@ flute_test(filter_refraction "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_refr
 flute_test(filter_edge "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_edge.tiri")
 flute_test(filter_percentile "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_percentile.tiri")
 flute_test(filter_motionblur "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_motionblur.tiri")
+flute_test(filter_radialblur "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_radialblur.tiri")
 flute_test(filter_source_height "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_source_height.tiri")
 flute_test(filter_symmetry "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_symmetry.tiri")
 flute_test(filter_tile "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_tile.tiri")

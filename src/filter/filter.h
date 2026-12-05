@@ -14,6 +14,7 @@ extern OBJECTPTR clConvolveFX, clFloodFX, clMergeFX, clMorphologyFX, clOffsetFX,
 extern OBJECTPTR clRemapFX, clLightingFX, clDisplacementFX, clWaveFunctionFX, clCellularFX, clPavingFX;
 extern OBJECTPTR clGradientMapFX, clMathFX, clLookupFX, clScatterFX, clFlowFX, clWeaveFX;
 extern OBJECTPTR clRefractionFX, clEdgeFX, clPercentileFX, clChannelFX, clSymmetryFX, clMotionBlurFX;
+extern OBJECTPTR clRadialBlurFX;
 
 extern ERR init_blurfx(void);
 extern ERR init_cellularfx(void);
@@ -39,6 +40,7 @@ extern ERR init_offsetfx(void);
 extern ERR init_pavingfx(void);
 extern ERR init_percentilefx(void);
 extern ERR init_motionblurfx(void);
+extern ERR init_radialblurfx(void);
 extern ERR init_remapfx(void);
 extern ERR init_scatterfx(void);
 extern ERR init_sourcefx(void);
@@ -282,6 +284,8 @@ struct filter_step {
    std::span<const filter_input> Inputs; // This step's bindings within filter_plan::Inputs
    filter_surface_format Format = filter_surface_format::RGBA8; // Format of Result
    TClipRectangle<double> Subregion = { 0.0 }; // Client user coordinates.
+   TClipRectangle<double> RequiredOutput = { 0.0 }; // Scene pixels needed by consumers during radial blur planning.
+   bool CaptureInputs = false;         // This step is an upstream dependency of a required radial blur
    size_t Consumers = 0;               // Remaining bindings that read Result
    filter_surface *Surface = nullptr;  // Storage for Result while it is live
    filter_surface_view Result = {};    // Output of the step, valid after it has drawn
@@ -878,6 +882,7 @@ filter_operation describe_motionblurfx(const extFilterEffect *);
 filter_operation describe_offsetfx(const extFilterEffect *);
 filter_operation describe_pavingfx(const extFilterEffect *);
 filter_operation describe_percentilefx(const extFilterEffect *);
+filter_operation describe_radialblurfx(const extFilterEffect *);
 filter_operation describe_refractionfx(const extFilterEffect *);
 filter_operation describe_scatterfx(const extFilterEffect *);
 filter_operation describe_sourcefx(const extFilterEffect *);
@@ -903,6 +908,9 @@ std::pair<double, double> flow_map_reach(const extFilterEffect *, const filter_r
 std::pair<double, double> paving_map_reach(const extFilterEffect *, const filter_render_context &);
 bool percentilefx_clamps_edge(const extFilterEffect *);
 bool motionblurfx_clamps_edge(const extFilterEffect *);
+TClipRectangle<double> offsetfx_source_read(const extFilterEffect *, const TClipRectangle<double> &);
+ERR radialblurfx_source_read(const filter_render_context &, const filter_step &, const TClipRectangle<double> &,
+   TClipRectangle<double> &);
 bool resolve_tile_geometry(const filter_render_context &, const filter_step &, tile_geometry &);
 
 // Per-class XML serialisation hooks.
@@ -926,6 +934,7 @@ ERR motionblur_xml(const extFilterEffect &, filter_xml_element &);
 ERR offset_xml(const extFilterEffect &, filter_xml_element &);
 ERR paving_xml(const extFilterEffect &, filter_xml_element &);
 ERR percentile_xml(const extFilterEffect &, filter_xml_element &);
+ERR radialblur_xml(const extFilterEffect &, filter_xml_element &);
 ERR refraction_xml(const extFilterEffect &, filter_xml_element &);
 ERR remap_xml(const extFilterEffect &, filter_xml_element &);
 ERR scatter_xml(const extFilterEffect &, filter_xml_element &);
@@ -954,6 +963,7 @@ inline constexpr CSTRING glFilterSurfaceTestClass = "FilterSurfaceTestFX";
 void filter_sampling_unit_tests(int &, int &);
 void filter_convolve_unit_tests(int &, int &);
 void filter_motionblur_unit_tests(int &, int &);
+void filter_radialblur_unit_tests(int &, int &);
 void filter_derivative_unit_tests(int &, int &);
 void filter_lookup_unit_tests(int &, int &);
 void filter_refraction_unit_tests(int &, int &);
