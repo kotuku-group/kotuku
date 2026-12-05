@@ -986,7 +986,8 @@ class extVectorScene : public objVectorScene {
    double DropX, DropY; // Drop coordinates relative to DropTargetID, captured before delivery.
    int InputHandle;
    PTC Cursor; // Current cursor image
-   std::atomic_uint64_t ShareVersion; // Incremented whenever a shareable object has been modified.
+   // Definitions and effects are permitted to access ShareVersion without a prior object lock.
+   std::atomic_uint64_t ShareVersion; // Version of the shared content used by buffered viewports.
    bool RefreshCursor;
    bool SubtreeDirty; // True if any vector in this scene's tree has been marked dirty since the last completed draw.
    bool ProcessingMessages;

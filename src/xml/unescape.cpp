@@ -16,6 +16,7 @@
 
 #include "unescape.h"
 #include <charconv>
+#include <span>
 #include <stdint.h>
 #include <string.h>
 #include "xml.h"
@@ -340,20 +341,30 @@ static const XMLStringLookupMap<uint16_t> glHTML = {
 };
 
 struct EntityScan {
-   ankerl::unordered_dense::set<std::string_view> Active;
+   ankerl::unordered_dense::set<const XMLEntityValue *> Active;
    ankerl::unordered_dense::set<std::string_view> Validated;
 };
 
-// Decoded, when supplied, owns Text. Skip over decoded replacements to avoid interpreting them as new references.
+// Keep Text unchanged while scanning so declaration offsets stay valid and replacements are decoded only once.
 static ERR scan_references(XMF Flags, std::string_view Text, const XMLDeclarations &Declarations,
-   std::string *Decoded, EntityScan &Scan, bool EntityValue = false)
+   std::string *Decoded, EntityScan &Scan, bool EntityValue = false, std::span<const size_t> ParameterReferences = {})
 {
    const bool strict = strict_xml(Flags);
    const bool parse_entities = (Flags & XMF::PARSE_ENTITY) != XMF::NIL;
    const bool parse_html = (Flags & XMF::PARSE_HTML) != XMF::NIL;
    const bool scan_markup = EntityValue and (not parse_html);
+   if ((not Decoded) or (not parse_entities) or strict) ParameterReferences = {};
+   std::string output;
+   size_t literal_start = 0;
    size_t position = 0;
-   while ((position = scan_markup ? Text.find_first_of("<&", position) : Text.find('&', position)) != Text.npos) {
+   size_t marker = 0;
+   while (true) {
+      while ((not ParameterReferences.empty()) and (ParameterReferences.front() < position)) {
+         ParameterReferences = ParameterReferences.subspan(1);
+      }
+      if (marker <= position) marker = scan_markup ? Text.find_first_of("<&", position) : Text.find('&', position);
+      position = ParameterReferences.empty() ? marker : std::min(marker, ParameterReferences.front());
+      if (position IS Text.npos) break;
       if (Text[position] IS '<') {
          // References in these parts of an entity's replacement text are literal.
          const auto tail = Text.substr(position);
@@ -386,7 +397,10 @@ static ERR scan_references(XMF Flags, std::string_view Text, const XMLDeclaratio
       }
 
       const auto end = Text.find(';', position + 1);
-      if (end IS Text.npos) return strict ? ERR::InvalidData : ERR::Okay;
+      if (end IS Text.npos) {
+         if (strict) return ERR::InvalidData;
+         break;
+      }
 
       const auto reference = Text.substr(position, end - position + 1);
       const auto name = reference.substr(1, reference.size() - 2);
@@ -394,7 +408,17 @@ static ERR scan_references(XMF Flags, std::string_view Text, const XMLDeclaratio
       char utf8[6];
       std::string resolved;
 
-      if (name.starts_with('#')) {
+      if (Text[position] IS '%') {
+         if (const auto parameter = Declarations.ParameterEntities.find(name);
+               (parameter != Declarations.ParameterEntities.end()) and Scan.Active.insert(&parameter->second).second) {
+            auto error = scan_references(Flags, parameter->second.Text, Declarations, &resolved, Scan, true,
+               parameter->second.ParameterReferences);
+            Scan.Active.erase(&parameter->second);
+            if (error != ERR::Okay) return error;
+            replacement = resolved;
+         }
+      }
+      else if (name.starts_with('#')) {
          size_t length = 0;
          if (decode_numeric_reference(reference, utf8, length, Flags)) replacement.emplace(utf8, length);
       }
@@ -411,20 +435,19 @@ static ERR scan_references(XMF Flags, std::string_view Text, const XMLDeclaratio
                continue;
             }
 
-            if (not Scan.Active.insert(entity->first).second) {
+            if (not Scan.Active.insert(&value).second) {
                if (strict) return ERR::InvalidData;
             }
             else {
-               if (expand) resolved = value;
-               auto error = scan_references(Flags, expand ? std::string_view(resolved) : std::string_view(value),
-                  Declarations, expand ? &resolved : nullptr, Scan, true);
-               Scan.Active.erase(entity->first);
+               auto error = scan_references(Flags, value.Text, Declarations, expand ? &resolved : nullptr, Scan, true,
+                  value.ParameterReferences);
+               Scan.Active.erase(&value);
                if (error != ERR::Okay) return error;
                if (expand) replacement = resolved;
                else Scan.Validated.insert(entity->first);
             }
          }
-         else if (expand and ((Flags & XMF::STANDALONE) IS XMF::NIL)) replacement = value;
+         else if (expand and ((Flags & XMF::STANDALONE) IS XMF::NIL)) replacement = value.Text;
 
          if (not replacement) {
             position = end + 1;
@@ -450,12 +473,17 @@ static ERR scan_references(XMF Flags, std::string_view Text, const XMLDeclaratio
          position++;
       }
       else if (Decoded) {
-         Decoded->replace(position, reference.size(), *replacement);
-         Text = *Decoded;
-         position += replacement->size();
+         output.append(Text.substr(literal_start, position - literal_start));
+         output.append(*replacement);
+         position = literal_start = end + 1;
       }
       else position = end + 1;
    }
+   if (literal_start) {
+      output.append(Text.substr(literal_start));
+      *Decoded = std::move(output);
+   }
+   else if (Decoded and (Decoded->data() != Text.data())) Decoded->assign(Text);
    return ERR::Okay;
 }
 
@@ -467,10 +495,10 @@ ERR validate_references(XMF Flags, std::string_view Text, const XMLDeclarations 
    return scan_references(Flags, Text, Declarations, nullptr, scan);
 }
 
-ERR decode_entity_value(XMF Flags, std::string &Text, const XMLDeclarations &Declarations)
+ERR decode_entity_value(XMF Flags, const XMLEntityValue &Value, std::string &Text, const XMLDeclarations &Declarations)
 {
    EntityScan scan;
-   return scan_references(Flags, Text, Declarations, &Text, scan, true);
+   return scan_references(Flags, Value.Text, Declarations, &Text, scan, true, Value.ParameterReferences);
 }
 
 ERR unescape_all(XMF Flags, TAGS &Tags, const XMLDeclarations &Declarations)

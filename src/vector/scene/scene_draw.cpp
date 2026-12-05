@@ -1586,6 +1586,8 @@ void SceneRenderer::draw_vectors(extVector *CurrentVector, VectorState &ParentSt
                      }
 
                      if (redraw) {
+                        // Changes made by a drawing callback must invalidate this buffer on the next draw.
+                        const auto share_version = Scene->ShareVersion.load();
                         view->vpBuffer->BkgdIndex = 0;
                         view->vpBuffer->clear();
                         view->vpBufferPhaseX = phase_x;
@@ -1649,7 +1651,7 @@ void SceneRenderer::draw_vectors(extVector *CurrentVector, VectorState &ParentSt
                         mBitmapOriginX = save_origin_x;
                         mBitmapOriginY = save_origin_y;
 
-                        view->vpSeenShareVersion = Scene->ShareVersion;
+                        view->vpSeenShareVersion = share_version;
 
                         //save_bitmap(view->vpBuffer, std::string("viewport"));
                      }

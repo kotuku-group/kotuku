@@ -64,14 +64,19 @@ using XMLStringMap = XMLStringLookupMap<std::string>;
 
 enum class XMLEntityKind { INTERNAL, EXTERNAL, UNPARSED };
 
+struct XMLEntityValue {
+   std::string Text;
+   std::vector<size_t> ParameterReferences; // Offsets of parameter references left unresolved in the declaration.
+};
+
 struct XMLEntity {
-   std::string Value;
+   XMLEntityValue Value;
    XMLEntityKind Kind;
 };
 
 struct XMLDeclarations {
    XMLStringLookupMap<XMLEntity> Entities;
-   XMLStringMap ParameterEntities;
+   XMLStringLookupMap<XMLEntityValue> ParameterEntities;
    XMLStringMap Notations;
    bool Skipped = false;
    bool Parsed = false;
