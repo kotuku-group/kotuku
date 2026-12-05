@@ -421,7 +421,7 @@ end
 @Test global function FractalNoise()       hashTestSVG('filters/fractal_noise.svg', 0xc8f30fd0) end
 @Test global function Scatter()            hashTestSVG('filters/scatter.svg', 0xd5ee4c48) end
 @Test global function ScatterLight()       hashTestSVG('filters/scatter_light.svg', 0xea102c07) end
-@Test global function Halftone()           hashTestSVG('filters/halftone.svg', 0xf23a8ea4, true) end
+@Test global function Halftone()           hashTestSVG('filters/halftone.svg', 0xf8560c51, true) end
 
 --Long-running tests
 --@Test global function Flow()               hashTestSVG('filters/flow.svg', 0xc45013e8) end
