@@ -656,6 +656,27 @@ static void merge_font_style(std::string &Style, uint32_t Hash, std::string_view
 }
 
 //********************************************************************************************************************
+static std::optional<int> text_weight(std::string_view Value, int ParentWeight)
+{
+   int weight;
+   if (iequals(Value, "normal")) weight = 400;
+   else if (iequals(Value, "bold")) weight = 700;
+   else if (iequals(Value, "bolder")) {
+      weight = ParentWeight < 350 ? 400 : (ParentWeight < 550 ? 700 : std::max(900, ParentWeight));
+   }
+   else if (iequals(Value, "lighter")) {
+      weight = ParentWeight < 550 ? std::min(100, ParentWeight) : (ParentWeight < 750 ? 400 : 700);
+   }
+   else {
+      auto number = kt::font_traits::parse_number(Value);
+      if ((not number) or (*number < 1) or (*number > 1000)) return std::nullopt;
+      weight = int(std::round(*number));
+   }
+
+   return weight;
+}
+
+//********************************************************************************************************************
 // Resolve declarations in cascade order, always using the unchanged parent for CSS-wide and relative values.
 // Invalid declarations leave both the computed value and its descriptor ownership unchanged.
 
@@ -714,24 +735,10 @@ ERR svgState::resolve_text_property(uint32_t Hash, std::string_view Value, const
          if (not iequals(Value, "normal")) return ERR::NoSupport;
          break;
       case SVF_font_weight: {
-         int weight;
-         const int parent_weight = Parent.m_font_weight ? Parent.m_font_weight : 400;
-         if (iequals(Value, "normal")) weight = 400;
-         else if (iequals(Value, "bold")) weight = 700;
-         else if (iequals(Value, "bolder")) {
-            weight = parent_weight < 350 ? 400 : (parent_weight < 550 ? 700 : std::max(900, parent_weight));
-         }
-         else if (iequals(Value, "lighter")) {
-            weight = parent_weight < 550 ? std::min(100, parent_weight) : (parent_weight < 750 ? 400 : 700);
-         }
-         else {
-            auto number = ft::parse_number(Value);
-            if ((not number) or (*number < 1) or (*number > 1000)) return ERR::InvalidValue;
-            weight = int(std::round(*number));
-         }
-
-         m_font_weight = weight;
-         computed = std::to_string(weight);
+         auto weight = text_weight(Value, Parent.m_font_weight ? Parent.m_font_weight : 400);
+         if (not weight) return ERR::InvalidValue;
+         m_font_weight = *weight;
+         computed = std::to_string(*weight);
          break;
       }
       case SVF_font_style:
@@ -1117,10 +1124,23 @@ void svgState::applyStateToVector(objVector *Vector) const noexcept
 }
 
 //********************************************************************************************************************
+static unsigned animated_text_property(uint32_t Hash) noexcept
+{
+   switch (Hash) {
+      case SVF_font_family: return 1;
+      case SVF_font_size:   return 2;
+      case SVF_font_style:  return 4;
+      case SVF_font_weight: return 8;
+      case SVF_text_anchor: return 16;
+      default:              return 0;
+   }
+}
+
+//********************************************************************************************************************
 // Copy a tag's attributes to the current state.
 // If you're adding more to this, matching code is needed in svgState::applyStateToVector()
 
-void svgState::applyTag(const XTag &Tag) noexcept
+void svgState::applyTag(const XTag &Tag, OBJECTID Target) noexcept
 {
    kt::Log log(__FUNCTION__);
 
@@ -1158,6 +1178,7 @@ void svgState::applyTag(const XTag &Tag) noexcept
       }
       else if (text_property_initial(hash)) declarations.push_back(attr);
    }
+   unsigned overrides = 0;
    // Compute font-size first: spacing lengths use this element's final computed size regardless of source order.
    for (bool sizes : { true, false }) {
       for (const auto &attr : declarations) {
@@ -1166,11 +1187,23 @@ void svgState::applyTag(const XTag &Tag) noexcept
          if (auto error = resolve_text_property(hash, attr.Value, parent); error != ERR::Okay) {
             log.warning("Invalid or unsupported text property '%s': %s", attr.Name.c_str(), attr.Value.c_str());
          }
+         else if (Target) {
+            const auto value = kt::font_traits::trim(attr.Value);
+            const auto property = animated_text_property(hash);
+            if (iequals(value, "inherit") or iequals(value, "unset")) overrides &= ~property;
+            else overrides |= property;
+         }
       }
       if (sizes and not m_has_root_font_size and iequals(Tag.name(), "svg")) {
          m_root_font_size = m_font_size_px;
          m_has_root_font_size = true;
       }
+   }
+
+   if (Target) {
+      const int parent_weight = parent.m_font_weight ? parent.m_font_weight : 400;
+      if (overrides or (parent_weight != 400)) Self->TextCascade[Target] = { parent_weight, overrides };
+      else Self->TextCascade.erase(Target);
    }
 
    if (Tag.Children.empty()) {
@@ -6481,7 +6514,7 @@ ERR svgState::proc_shape(CLASSID VectorID, XTag &Tag, OBJECTPTR Parent, objVecto
       SetOwner(vector, Parent);
       svgState state = *this;
       state.applyStateToVector(vector);
-      state.applyTag(Tag); // Apply all attribute values to the current state.
+      state.applyTag(Tag, VectorID IS CLASSID::VECTORTEXT ? vector->UID : 0);
       if (VectorID IS CLASSID::VECTORTEXT) {
          if (auto error = state.apply_text_properties((objVectorText *)vector); error != ERR::Okay) {
             FreeResource(vector);
@@ -7427,7 +7460,7 @@ void svgState::proc_link(XTag &Tag, OBJECTPTR Parent, objVector * &Vector) noexc
       group->setVisibility(VIS::INHERIT);
 
       auto state = *this;
-      state.applyTag(Tag);
+      state.applyTag(Tag, group->UID);
       state.process_attrib(Tag, group);
       state.process_children(Tag, group);
 
@@ -7515,34 +7548,44 @@ bool svgState::conditions_pass(const XTag &Tag) const noexcept
 
 void svgState::proc_switch(XTag &Tag, OBJECTPTR Parent, objVector * &Vector) noexcept
 {
+   XTag *selected = nullptr;
+   auto animation = [](const XTag &Child) {
+      const auto hash = svg_tag_hash(Child);
+      return (hash IS SVF_animate) or (hash IS SVF_animateTransform) or (hash IS SVF_animateMotion) or
+         (hash IS SVF_animateColor) or (hash IS SVF_animateColour) or (hash IS SVF_set);
+   };
+
+   bool animated = false;
    for (auto &child : Tag.Children) {
       if (not child.isTag()) continue;
-      if (conditions_pass(child)) {
-         if (Tag.Attribs.size() > 1) { // The <switch> element is treated as a container type
-            kt::Log log(__FUNCTION__);
-            log.traceBranch("Tag: %d", Tag.ID);
+      if (animation(child)) animated = true;
+      else if ((not selected) and supports_conditions(svg_tag_hash(child)) and conditions_pass(child)) selected = &child;
+   }
 
-            auto state = *this;
+   if ((not selected) and (not animated)) return;
+   if ((not animated) and (Tag.Attribs.size() <= 1)) {
+      process_tag(*selected, Tag, Parent, Vector, true);
+      return;
+   }
 
-            objVector *group;
-            if (NewObject(CLASSID::VECTORGROUP, &group) != ERR::Okay) return;
-            SetOwner(group, Parent);
-            group->setVisibility(VIS::INHERIT);
-            state.applyTag(Tag);
-            state.process_attrib(Tag, group);
+   objVector *group;
+   if (NewObject(CLASSID::VECTORGROUP, &group) != ERR::Okay) return;
+   SetOwner(group, Parent);
+   group->setVisibility(VIS::INHERIT);
+   auto state = *this;
+   state.applyTag(Tag, group->UID);
+   state.process_attrib(Tag, group);
+   if (group->init() != ERR::Okay) {
+      FreeResource(group);
+      return;
+   }
 
-            if (!group->init()) {
-               Vector = group;
-               set_vector_id(Tag, group->UID);
-
-               state.process_tag(child, Tag, group, Vector, true);
-            }
-            else FreeResource(group);
-         }
-         else process_tag(child, Tag, Parent, Vector, true);
-
-         return;
-      }
+   Vector = group;
+   set_vector_id(Tag, group->UID);
+   objVector *result = nullptr;
+   for (auto &child : Tag.Children) {
+      if (&child IS selected) state.process_tag(child, Tag, group, result, true);
+      else if (child.isTag() and animation(child)) state.process_tag(child, Tag, group, result);
    }
 }
 
@@ -7561,7 +7604,7 @@ void svgState::proc_group(XTag &Tag, OBJECTPTR Parent, objVector * &Vector) noex
    SetOwner(group, Parent);
    // SVG visibility inherits through groups unless an attribute overrides it.
    group->setVisibility(VIS::INHERIT);
-   state.applyTag(Tag); // Apply all group attribute values to the current state.
+   state.applyTag(Tag, group->UID); // Apply all group attribute values to the current state.
    state.process_attrib(Tag, group);
    state.process_children(Tag, group);
 
@@ -7615,7 +7658,7 @@ void svgState::proc_svg(XTag &Tag, OBJECTPTR Parent, objVector * &Vector) noexce
    // Process <svg> attributes
 
    auto state = *this;
-   state.applyTag(Tag); // Apply all attribute values to the current state.
+   state.applyTag(Tag, viewport->UID); // Apply all attribute values to the current state.
 
    for (a=1; a < std::ssize(Tag.Attribs); a++) {
       auto &val = Tag.Attribs[a].Value;
@@ -7797,6 +7840,9 @@ ERR svgState::proc_animate_transform(XTag &Tag, OBJECTPTR Parent) noexcept
       }
    }
 
+   if ((anim.type IS AT::SCALE) and anim.values.empty() and anim.from.empty() and anim.to.empty() and
+       not anim.by.empty()) anim.additive = ADD::SUM;
+
    if (!anim.is_valid()) {
       Self->Animations.pop_back();
    }
@@ -7813,7 +7859,7 @@ ERR svgState::proc_animate(XTag &Tag, XTag &ParentTag, OBJECTPTR Parent) noexcep
 
    auto &new_anim = Self->Animations.emplace_back(anim_value { Self, Parent->UID, &ParentTag });
    auto &anim = std::get<anim_value>(new_anim);
-   set_animation_target(anim, Tag);
+   set_animation_target(anim, Tag, &anim.tag);
 
    for (int a=1; a < std::ssize(Tag.Attribs); a++) {
       auto &value = Tag.Attribs[a].Value;
@@ -7827,6 +7873,29 @@ ERR svgState::proc_animate(XTag &Tag, XTag &ParentTag, OBJECTPTR Parent) noexcep
             }
             else set_anim_property(anim, Tag, hash, value);
             break;
+      }
+   }
+
+   if ((strhash(anim.target_attrib) IS SVF_font_size) and (anim.calc_mode != CMODE::DISCRETE)) {
+      // Interpolate absolute lengths in CSS pixels. Relative sizes still use the text setter at each keyframe.
+      auto normalise = [](std::string &Value) {
+         if (Value.empty()) return true;
+         double pixels;
+         const auto relative = std::numeric_limits<double>::quiet_NaN();
+         if (not text_length(Value, relative, relative, false, pixels)) return false;
+         Value = text_number(pixels);
+         return true;
+      };
+      if (not anim.values.empty()) {
+         for (auto &value : anim.values) {
+            if (not normalise(value)) {
+               anim.calc_mode = CMODE::DISCRETE;
+               break;
+            }
+         }
+      }
+      else if (not normalise(anim.from) or not normalise(anim.to) or not normalise(anim.by)) {
+         anim.calc_mode = CMODE::DISCRETE;
       }
    }
 
@@ -7845,7 +7914,7 @@ ERR svgState::proc_set(XTag &Tag, XTag &ParentTag, OBJECTPTR Parent) noexcept
 {
    auto &new_anim = Self->Animations.emplace_back(anim_value { Self, Parent->UID, &ParentTag });
    auto &anim = std::get<anim_value>(new_anim);
-   set_animation_target(anim, Tag);
+   set_animation_target(anim, Tag, &anim.tag);
 
    for (int a=1; a < std::ssize(Tag.Attribs); a++) {
       auto &value = Tag.Attribs[a].Value;
@@ -7880,7 +7949,7 @@ ERR svgState::proc_animate_colour(XTag &Tag, XTag &ParentTag, OBJECTPTR Parent) 
 {
    auto &new_anim = Self->Animations.emplace_back(anim_value { Self, Parent->UID, &ParentTag });
    auto &anim = std::get<anim_value>(new_anim);
-   set_animation_target(anim, Tag);
+   set_animation_target(anim, Tag, &anim.tag);
 
    for (int a=1; a < std::ssize(Tag.Attribs); a++) {
       auto &value = Tag.Attribs[a].Value;

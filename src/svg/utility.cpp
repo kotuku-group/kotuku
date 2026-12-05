@@ -1486,6 +1486,7 @@ static ERR parse_svg(extSVG *Self, std::string_view Path, std::string_view Buffe
    Self->UseCustomProps.clear();
    Self->HasCustomProps = false;
    Self->TextContent.clear();
+   Self->TextCascade.clear();
    Self->AutoscaleWidth  = Unit();
    Self->AutoscaleHeight = Unit();
    if (Self->XML) { FreeResource(Self->XML); Self->XML = nullptr; }

@@ -1,5 +1,17 @@
 //********************************************************************************************************************
-// This function is essentially a mirror of set_property() in terms of targeting fields.
+
+static void set_animated_font_style(objVectorText &Text, std::string_view Value)
+{
+   std::string descriptors;
+   if (not font_descriptors(SVF_font_style, Value, descriptors)) return;
+   // Replace both slope descriptors while leaving independently animated weight, face and size intact.
+   if (descriptors.empty()) Text.setMergeStyle("italic=no;slant=0");
+   else if (descriptors.starts_with("italic=")) Text.setMergeStyle(descriptors + ";slant=0");
+   else Text.setMergeStyle("italic=no;" + descriptors);
+}
+
+//********************************************************************************************************************
+// This function mirrors set_property() when targeting vector fields.
 
 void anim_value::set_value(objVector &Vector)
 {
@@ -82,8 +94,22 @@ void anim_value::set_value(objVector &Vector)
             //case SVF_letter_spacing: text.set(strhash("letterSpacing"), get_string()); return;
             //case SVF_pathLength:     text.set(strhash("pathLength"), get_string()); return;
             //case SVF_word_spacing:   text.set(strhash("wordSpacing"), get_string()); return;
-            case SVF_font_family:    text.setFace(get_string()); return;
-            case SVF_font_size:      text.setFontSize(get_string()); return;
+            case SVF_font_family: {
+               std::string family;
+               if (text_family(get_string(), family)) text.setFace(family);
+               return;
+            }
+            case SVF_font_size:
+               if (non_interpolating or (calc_mode IS CMODE::DISCRETE)) text.setFontSize(get_string());
+               else text.setFontSize(animation_number(get_dimension(Vector, strhash("fontSize"))));
+               return;
+            case SVF_font_style: set_animated_font_style(text, get_string()); return;
+            case SVF_font_weight: {
+               const auto it = svg->TextCascade.find(target_vector);
+               const int parent_weight = it IS svg->TextCascade.end() ? 400 : it->second.parent_weight;
+               if (auto weight = text_weight(get_string(), parent_weight)) text.setWeight(*weight);
+               return;
+            }
          }
          break;
       }
@@ -140,6 +166,7 @@ void anim_value::set_value(objVector &Vector)
       case CLASSID::VECTORVIEWPORT: {
          auto &vp = (objVectorViewport &)Vector;
          switch (hash) {
+            case SVF_preserveAspectRatio: vp.setAspectRatio(parse_aspect_ratio(get_string())); return;
             case SVF_x:       vp.setX(Unit(get_dimension(Vector, strhash("x")))); return;
             case SVF_y:       vp.setY(Unit(get_dimension(Vector, strhash("y")))); return;
             case SVF_xOffset: vp.setXOffset(Unit(get_dimension(Vector, strhash("xOffset")))); return;

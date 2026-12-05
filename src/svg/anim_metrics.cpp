@@ -128,6 +128,9 @@ static uint32_t animation_field(std::string_view Attribute, objVector &Vector)
       case SVF_r: return strhash("radius");
       case SVF_rx: return strhash(Vector.classID() IS CLASSID::VECTORRECTANGLE ? "cornerX" : "radiusX");
       case SVF_ry: return strhash(Vector.classID() IS CLASSID::VECTORRECTANGLE ? "cornerY" : "radiusY");
+      case SVF_preserveAspectRatio: return strhash("aspectRatio");
+      case SVF_font_style: return strhash("fontStyle");
+      case SVF_font_weight: return strhash("weight");
       case SVF_font_family: return strhash("face");
       case SVF_font_size: return strhash("fontSize");
       case SVF_text_anchor: return strhash("align");
@@ -202,6 +205,21 @@ std::string anim_base::read_orig_value(objVector &Vector, const std::string &Fal
       case SVF_fill_opacity:
          return (Vector.FillOpacity != 1.0 or Fallback.empty()) ? animation_number(Vector.FillOpacity) : Fallback;
       case SVF_opacity: return animation_number(Vector.Opacity);
+      case SVF_preserveAspectRatio:
+         if (Vector.classID() IS CLASSID::VECTORVIEWPORT) return save_aspect_ratio(Vector.get<ARF>(field));
+         break;
+      case SVF_font_style: {
+         std::string definition;
+         if (Vector.get(field, definition) != ERR::Okay) return Fallback;
+         const auto style = kt::font_traits::style_part(definition);
+         std::string result = kt::font_traits::style_traits(style).italic ? "italic" : "normal";
+         kt::font_traits::for_each_descriptor(style, [&](auto Key, auto Value, bool HasValue) {
+            if (HasValue and (Key IS "slant") and (svtonum<double>(Value) != 0)) {
+               result = "oblique " + std::string(Value) + "deg";
+            }
+         });
+         return result;
+      }
       case SVF_text_anchor: {
          const auto align = Vector.get<ALIGN>(field);
          if ((align & ALIGN::RIGHT) != ALIGN::NIL) return "end";
@@ -459,6 +477,24 @@ double anim_base::interpolate_numeric(double From, double To, double Progress) c
 }
 
 //********************************************************************************************************************
+// Select the interval between two consecutive values and its local progress (Count >= 2).
+
+size_t anim_base::value_interval(size_t Count, double &Progress) const noexcept
+{
+   if ((timing.size() IS Count) and (calc_mode != CMODE::PACED)) {
+      size_t index = 0;
+      while ((index + 2 < Count) and (seek >= timing[index+1])) index++;
+      Progress = interval_seek(seek, timing[index], timing[index+1]);
+      return index;
+   }
+
+   const double position = std::clamp(seek, 0.0, 1.0) * (Count - 1);
+   const size_t index = std::min(size_t(position), Count - 2);
+   Progress = position - index;
+   return index;
+}
+
+//********************************************************************************************************************
 // Each discrete frame holds until the next key time, including the final frame through the active end.
 
 size_t anim_base::discrete_index(size_t Count) const noexcept
@@ -505,15 +541,7 @@ double anim_base::get_dimension(objVector &Vector, FIELD Field)
             seek_to = interval_seek(position, distances[i], distances[i+1]);
          }
          else {
-            if (timing.size() IS count) {
-               while ((i + 2 < count) and (seek >= timing[i+1])) i++;
-               seek_to = interval_seek(seek, timing[i], timing[i+1]);
-            }
-            else {
-               const auto position = std::clamp(seek, 0.0, 1.0) * (count - 1);
-               i = std::min(size_t(position), count - 2);
-               seek_to = position - i;
-            }
+            i = value_interval(count, seek_to);
 
             if (calc_mode IS CMODE::SPLINE) {
                if (spline_paths.size() != count - 1) return 0;
@@ -714,15 +742,7 @@ bool anim_value::select_path_frames(const PATH *&From, const PATH *&To, double &
          return true;
       }
 
-      if ((timing.size() IS count) and (calc_mode != CMODE::PACED)) {
-         while ((index + 2 < count) and (Progress >= timing[index+1])) index++;
-         Progress = interval_seek(Progress, timing[index], timing[index+1]);
-      }
-      else { // Uniform intervals.  Paths have no distance metric, so paced timing is treated as linear.
-         index = std::min(size_t(Progress * (count - 1)), count - 2);
-         Progress = std::clamp(Progress * (count - 1) - index, 0.0, 1.0);
-      }
-
+      index = value_interval(count, Progress);
       From = &path_values[index];
       To   = &path_values[index+1];
    }

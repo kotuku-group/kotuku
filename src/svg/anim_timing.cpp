@@ -25,6 +25,21 @@ static void resolve_animations(extSVG *SVG)
 }
 
 //********************************************************************************************************************
+// Follow the live instance's ancestry. A declaration on an intervening element blocks inheritance.
+
+static bool inherits_text_property(extSVG *SVG, OBJECTID Text, OBJECTID Group, unsigned Property)
+{
+   if (not SVG->TextContent.contains(Text)) return false;
+   for (auto id = Text; id; id = GetOwnerID(id)) {
+      if (id IS Group) return true;
+      if (auto it = SVG->TextCascade.find(id); it != SVG->TextCascade.end() and (it->second.overrides & Property)) {
+         return false;
+      }
+   }
+   return false;
+}
+
+//********************************************************************************************************************
 // Finalise animation targets after parsing. Each animated attribute has one base value and an ordered list of
 // effects, including group effects on children without client-defined attributes.
 
@@ -75,6 +90,27 @@ static void prepare_value_animations(extSVG *SVG)
       if (!target.granted()) continue;
 
       if (target->classID() IS CLASSID::VECTORGROUP) {
+         if (const auto property = animated_text_property(strhash(anim->target_attrib))) {
+            auto visit = [&](auto &Visit, XTag &Tag) -> void {
+               for (auto &child : Tag.Children) {
+                  if (not child.isTag()) continue;
+                  if (svg_tag_is(child, SVF_text)) {
+                     if (auto id = child.attrib("_id")) {
+                        const auto uid = svtonum<OBJECTID>(*id);
+                        if (inherits_text_property(SVG, uid, anim->target_vector, property)) bind(uid);
+                     }
+                  }
+                  else {
+                     const auto kind = svg_tag_hash(child);
+                     if ((kind IS SVF_g) or (kind IS SVF_a) or (kind IS SVF_svg) or (kind IS SVF_switch)) {
+                        Visit(Visit, child);
+                     }
+                  }
+               }
+            };
+            visit(visit, *anim->tag);
+            continue;
+         }
          for (auto &child : anim->tag->Children) {
             if (!child.isTag() or child.attrib(anim->target_attrib)) continue;
             if (auto id = child.attrib("_id")) bind(std::stoi(*id));
@@ -218,6 +254,8 @@ static void render_frame(extSVG *SVG, double Time)
             auto text = (objVectorText *)*vector;
             switch (attribute) {
                case SVF_font_family: text->setFace(value.original); break;
+               case SVF_font_style: set_animated_font_style(*text, value.original); break;
+               case SVF_font_weight: text->setWeight(svtonum<int>(value.original)); break;
                case SVF_font_size: text->setFontSize(value.original); break;
                case SVF_text_anchor:
                   text->setAlign(value.original IS "end" ? ALIGN::RIGHT :
@@ -225,6 +263,9 @@ static void render_frame(extSVG *SVG, double Time)
                   break;
                default: state.set_property(*vector, attribute, *value.animations.front()->tag, value.original); break;
             }
+         }
+         else if ((attribute IS SVF_preserveAspectRatio) and (vector->classID() IS CLASSID::VECTORVIEWPORT)) {
+            ((objVectorViewport *)*vector)->setAspectRatio(parse_aspect_ratio(value.original));
          }
          else state.set_property(*vector, attribute, *value.animations.front()->tag, value.original);
       }

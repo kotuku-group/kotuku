@@ -133,6 +133,7 @@ public:
    static double interval_seek(double, double, double) noexcept;
    static double mod_seek(double, int) noexcept;
    static double spline_seek(const spline_path &, double) noexcept;
+   size_t value_interval(size_t Count, double &Progress) const noexcept;
    size_t discrete_index(size_t Count) const noexcept;
    std::string get_string();
    FRGB get_colour_value(objVector &, FIELD);
