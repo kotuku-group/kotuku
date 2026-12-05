@@ -334,6 +334,7 @@ static ERR prepare_weave_map(extWeaveFX *Self, const filter_named_input &Slot, c
       Source.ToScene.scale(bounds.width(), bounds.height());
       Source.ToScene.translate(bounds.left, bounds.top);
       Source.ToScene *= render.ToScene;
+
       if (filter_resolves_taps(render.ToScene, FEM::CLAMP)) {
          Source.Resolver.emplace(filter_region_resolver(render.Transform, bounds,
             render.VectorClip.left - view.OriginX, render.VectorClip.top - view.OriginY, FEM::CLAMP, view.Format));
@@ -392,6 +393,7 @@ struct weave_raster {
          Sample.WarpOnTop = true;
          return weave_lerp(weft_over, Eval(Sample, position), mini.WarpOver);
       };
+
       if (min_blend >= 1.0) return mean({ mini.Warp, mini.Weft, false });
 
       const auto centre = sample(position);
@@ -404,6 +406,7 @@ struct weave_raster {
          outside.Weft = mini.Weft;
          outside.Warp.Height = centre.Warp.CrossHeight * mini.WarpLift;
       }
+
       const auto far = (min_blend IS max_blend) ? mean({ mini.Warp, mini.Weft, false }) :
          weave_lerp(mean(outside), mean({ mini.Warp, mini.Weft, false }), min_blend / max_blend);
       if (max_blend >= 1.0) return far;
@@ -412,6 +415,7 @@ struct weave_raster {
       constexpr flow_vec2 taps[] = {
          { -0.375, -0.125 }, { 0.125, -0.375 }, { -0.125, 0.375 }, { 0.375, 0.125 }
       };
+
       auto grid = [&] {
          auto eval_tap = [&](const flow_vec2 &Tap) {
             const auto point = displace({
@@ -423,6 +427,7 @@ struct weave_raster {
          return weave_lerp(weave_lerp(eval_tap(taps[0]), eval_tap(taps[1]), 0.5),
             weave_lerp(eval_tap(taps[2]), eval_tap(taps[3]), 0.5), 0.5);
       };
+
       const auto fine = (mini.SubsampleBlend >= 1.0) ? grid() :
          weave_lerp(Eval(centre, position), grid(), mini.SubsampleBlend);
       return weave_lerp(fine, far, max_blend);
@@ -1660,10 +1665,8 @@ static const FieldArray clWeaveFXFields[] = {
    { "PeriodX",         FDF_INT|FDF_RW, nullptr, WEAVEFX_SET_PeriodX },
    { "PeriodY",         FDF_INT|FDF_RW, nullptr, WEAVEFX_SET_PeriodY },
    // Virtual fields
-   { "WarpMap",       FDF_VIRTUAL|FDF_OBJECT|FDF_RW|FDF_PURE,
-      WEAVEFX_GET_WarpMap, WEAVEFX_SET_WarpMap, CLASSID::FILTEREFFECT },
-   { "WeftMap",       FDF_VIRTUAL|FDF_OBJECT|FDF_RW|FDF_PURE,
-      WEAVEFX_GET_WeftMap, WEAVEFX_SET_WeftMap, CLASSID::FILTEREFFECT },
+   { "WarpMap",       FDF_VIRTUAL|FDF_OBJECT|FDF_RW|FDF_PURE, WEAVEFX_GET_WarpMap, WEAVEFX_SET_WarpMap, CLASSID::FILTEREFFECT },
+   { "WeftMap",       FDF_VIRTUAL|FDF_OBJECT|FDF_RW|FDF_PURE, WEAVEFX_GET_WeftMap, WEAVEFX_SET_WeftMap, CLASSID::FILTEREFFECT },
    { "XMLDef",        FDF_VIRTUAL|FDF_CPPSTRING|FDF_STORE|FDF_R|FDF_PURE, FILTEREFFECT_GET_XMLDef },
    END_FIELD
 };

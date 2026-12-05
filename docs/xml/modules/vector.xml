@@ -25,7 +25,6 @@
       <class>GradientLinear</class>
       <class>GradientMesh</class>
       <class>GradientRadial</class>
-      <class>GradientVoronoi</class>
       <class>Vector</class>
       <class>VectorClip</class>
       <class>VectorColour</class>
@@ -1032,12 +1031,6 @@ follow a <code>url()</code> reference.</li>
       <field name="Y" type="DOUBLE">The Y coordinate of this point.</field>
       <field name="XScaled" type="UINT8"><code>TRUE</code> if the <code>X</code> value is scaled to its viewport (between 0 and 1.0).</field>
       <field name="YScaled" type="UINT8"><code>TRUE</code> if the <code>Y</code> value is scaled to its viewport (between 0 and 1.0).</field>
-    </struct>
-
-    <struct name="VoronoiPoint" comment="Describes a feature point for the GradientVoronoi Points field.">
-      <field name="X" type="DOUBLE">The X coordinate of the feature point.</field>
-      <field name="Y" type="DOUBLE">The Y coordinate of the feature point.</field>
-      <field name="Height" type="DOUBLE">The per-point height used by WEIGHTED and PEAKS modes.</field>
     </struct>
 
   </structs>

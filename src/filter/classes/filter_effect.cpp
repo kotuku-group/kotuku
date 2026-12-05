@@ -410,11 +410,6 @@ complete pipeline with input and result attributes.  Merge nodes and parameter m
 Expressions specific to Kōtuku use the Kōtuku XML namespace.  Declare the `kotuku` prefix and, for image
 references, the `xlink` prefix on the enclosing document.  Unsupported effects and resources return
 `ERR::NoSupport`.
--END-
-
-*********************************************************************************************************************/
-
-/*********************************************************************************************************************
 
 -FIELD-
 Y: Primitive Y coordinate for the effect.
