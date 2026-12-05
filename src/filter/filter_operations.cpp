@@ -21,6 +21,14 @@ filter_operation describe_filter_operation(const extFilterEffect *Effect)
       case CLASSID::COLOURFX:       return { SINGLE };
       case CLASSID::COMPOSITEFX:    return describe_compositefx(Effect);
       case CLASSID::CONVOLVEFX:     return describe_convolvefx(Effect);
+      case CLASSID::CUSTOMFX:
+         return {
+            .Inputs = SINGLE,
+            .Sampling = [](const filter_step &) -> filter_sampling {
+               return { filter_access::FULL_INPUT, filter_sampling::UNBOUNDED, filter_sampling::UNBOUNDED, true };
+            },
+            .InputRegion = false
+         };
       case CLASSID::DISPLACEMENTFX: return describe_displacementfx(Effect);
       case CLASSID::EDGEFX:         return describe_edgefx(Effect);
       case CLASSID::FLOODFX:        return { GENERATOR };

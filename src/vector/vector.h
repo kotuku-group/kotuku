@@ -964,8 +964,8 @@ class extVectorScene : public objVectorScene {
    using create = kt::Create<extVectorScene>;
 
    double ActiveVectorX, ActiveVectorY; // X,Y location of the active vector.
-   agg::rendering_buffer *Buffer; // AGG representation of the target bitmap
-   int KeyHandle; // Keyboard focus adapter
+   agg::rendering_buffer *Buffer;       // AGG representation of the target bitmap
+   int KeyHandle;                       // Keyboard focus adapter
    int KeyDefaultHandle = 0;
    ankerl::unordered_dense::map<std::string, OBJECTPTR> Defs;
    std::unordered_map<std::string, OBJECTPTR> DatabasePaints;
@@ -975,15 +975,15 @@ class extVectorScene : public objVectorScene {
    ankerl::unordered_dense::map<extVector *, JTYPE> InputSubscriptions;
    std::set<extVector *, TabOrderedVector> KeyboardSubscriptions;
    std::deque<InputEvent> PendingInput; // Input received by scene_input_events() and not yet processed, oldest first
-   uint32_t InputGeneration = 0; // Incremented when input changes pointer state; detects nested dispatch
+   uint32_t InputGeneration = 0;        // Incremented when input changes pointer state; detects nested dispatch
    std::vector<class InputBoundary> InputBoundaries; // Defined on the fly each time that the scene is rendered.  Used to manage input events and cursor changes.
    ankerl::unordered_dense::map<extVectorViewport *, ankerl::unordered_dense::map<extVector *, FUNCTION>> ResizeSubscriptions;
-   OBJECTID ButtonLock; // The vector currently holding a button lock
-   OBJECTID ActiveVector; // The most recent vector to have received an input movement event.
-   OBJECTID LastFocusID; // The foreground vector that held the focus when the scene last lost it.
-   OBJECTID DropTargetID; // The viewport receiving the drop that is currently being delivered.
+   OBJECTID ButtonLock;      // The vector currently holding a button lock
+   OBJECTID ActiveVector;    // The most recent vector to have received an input movement event.
+   OBJECTID LastFocusID;     // The foreground vector that held the focus when the scene last lost it.
+   OBJECTID DropTargetID;    // The viewport receiving the drop that is currently being delivered.
    OBJECTID DragHoverID = 0; // Hover target, independently of normal pointer capture.
-   double DropX, DropY; // Drop coordinates relative to DropTargetID, captured before delivery.
+   double DropX, DropY;      // Drop coordinates relative to DropTargetID, captured before delivery.
    int InputHandle;
    PTC Cursor; // Current cursor image
    // Definitions and effects are permitted to access ShareVersion without a prior object lock.
@@ -992,7 +992,7 @@ class extVectorScene : public objVectorScene {
    bool SubtreeDirty; // True if any vector in this scene's tree has been marked dirty since the last completed draw.
    bool ProcessingMessages;
    bool BorderlessSurface;
-   bool DropRouting; // True if the scene is the drop router for its surface.
+   bool DropRouting;    // True if the scene is the drop router for its surface.
    uint8_t BufferCount; // Active tally of viewports that are buffered.
    filter_capture *FilterCapture = nullptr; // Set only while drawing the raw content for a filter.
    int RenderOriginX = 0, RenderOriginY = 0; // Scene coordinates that map to (0,0) of the target bitmap.

@@ -32,6 +32,9 @@ OBJECTPTR clFlowFX = nullptr, clWeaveFX = nullptr;
 OBJECTPTR clRefractionFX = nullptr, clEdgeFX = nullptr, clPercentileFX = nullptr, clChannelFX = nullptr;
 OBJECTPTR clSymmetryFX = nullptr, clMotionBlurFX = nullptr, clRadialBlurFX = nullptr;
 OBJECTPTR clHalftoneFX = nullptr;
+static OBJECTPTR glCustomFX = nullptr;
+
+ERR init_customfx(OBJECTPTR &);
 
 static OBJECTPTR modDisplay = nullptr;
 static OBJECTPTR glModVector = nullptr;
@@ -54,6 +57,7 @@ static ERR MODInit(OBJECTPTR argModule, struct CoreBase *argCoreBase)
    if ((error = init_colourfx()) != ERR::Okay) return error;
    if ((error = init_compositefx()) != ERR::Okay) return error;
    if ((error = init_convolvefx()) != ERR::Okay) return error;
+   if ((error = init_customfx(glCustomFX)) != ERR::Okay) return error;
    if ((error = init_floodfx()) != ERR::Okay) return error;
    if ((error = init_mergefx()) != ERR::Okay) return error;
    if ((error = init_morphfx()) != ERR::Okay) return error;
@@ -95,6 +99,7 @@ static ERR MODExpunge(void)
    if (clColourFX)         { FreeResource(clColourFX);         clColourFX = nullptr; }
    if (clCompositeFX)      { FreeResource(clCompositeFX);      clCompositeFX = nullptr; }
    if (clConvolveFX)       { FreeResource(clConvolveFX);       clConvolveFX = nullptr; }
+   if (glCustomFX)         { FreeResource(glCustomFX);         glCustomFX = nullptr; }
    if (clFloodFX)          { FreeResource(clFloodFX);          clFloodFX = nullptr; }
    if (clMergeFX)          { FreeResource(clMergeFX);          clMergeFX = nullptr; }
    if (clMorphologyFX)     { FreeResource(clMorphologyFX);     clMorphologyFX = nullptr; }

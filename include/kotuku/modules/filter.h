@@ -20,6 +20,7 @@ class objColourFX;
 class objCompositeFX;
 class objConvolveFX;
 class objDisplacementFX;
+class objCustomFX;
 class objEdgeFX;
 class objFloodFX;
 class objFlowFX;
@@ -2106,6 +2107,73 @@ class objDisplacementFX : public objFilterEffect {
    inline ERR setVectorMap(OBJECTPTR Value) noexcept {
       auto field = &this->Class->Dictionary[28];
       return field->WriteValue(this, field, 0x08100309, Value);
+   }
+
+};
+
+// CustomFX class definition
+
+#define VER_CUSTOMFX (1.000000)
+
+class objCustomFX : public objFilterEffect {
+   public:
+   static constexpr CLASSID CLASS_ID = CLASSID::CUSTOMFX;
+   static constexpr CSTRING CLASS_NAME = "CustomFX";
+
+   using create = kt::Create<objCustomFX>;
+   objCustomFX(objMetaClass *pClass, OBJECTID pUID) noexcept : objFilterEffect(pClass, pUID) {}
+
+   // Action stubs
+
+   inline ERR draw() noexcept { return Action(AC::Draw, this, nullptr); }
+   inline ERR drawArea(int X, int Y, int Width, int Height) noexcept {
+      struct acDraw args = { X, Y, Width, Height };
+      return Action(AC::Draw, this, &args);
+   }
+   inline ERR getKey(std::string_view Key, std::string &Value) noexcept {
+      struct acGetKey args = { Key, &Value };
+      auto error = Action(AC::GetKey, this, &args);
+      if (error != ERR::Okay) Value.clear();
+      return error;
+   }
+   inline ERR init() noexcept { return InitObject(this); }
+   inline ERR refresh() noexcept { return Action(AC::Refresh, this, nullptr); }
+   inline ERR acSetKey(std::string_view FieldName, std::string_view Value) noexcept {
+      struct acSetKey args = { FieldName, Value };
+      return Action(AC::SetKey, this, &args);
+   }
+
+   // Customised field getting
+
+   inline ERR getDrawCallback(FUNCTION * &Value) noexcept {
+      auto field = &this->Class->Dictionary[19];
+      SetObjectContext(this, field, AC::NIL);
+      auto error = field->GetValue(this, &Value);
+      RestoreObjectContext();
+      return error;
+   }
+
+   inline ERR getParameterDef(std::string_view &Value) noexcept {
+      auto field = &this->Class->Dictionary[18];
+      SetObjectContext(this, field, AC::NIL);
+      auto error = field->GetValue(this, &Value);
+      RestoreObjectContext();
+      return error;
+   }
+
+
+   // Customised field setting
+
+   inline ERR setDrawCallback(const FUNCTION Value) noexcept {
+      if (this->initialised()) return ERR::ImmutableField;
+      auto field = &this->Class->Dictionary[19];
+      return field->WriteValue(this, field, FD_FUNCTION, &Value);
+   }
+
+   inline ERR setParameterDef(const std::string_view &Value) noexcept {
+      if (this->initialised()) return ERR::ImmutableField;
+      auto field = &this->Class->Dictionary[18];
+      return field->WriteValue(this, field, 0x00804508, &Value);
    }
 
 };

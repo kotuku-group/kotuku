@@ -209,6 +209,7 @@ restart:
    Self->ReadCalled = false;
    auto error = ERR::Okay;
    if (Self->Incoming.stale()) clear_callback_function(Self->Incoming);
+
    if (Self->Incoming.defined()) {
       if (Self->Incoming.isC()) {
          auto routine = (ERR (*)(extNetSocket *, APTR))Self->Incoming.Routine;
