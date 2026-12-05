@@ -133,6 +133,7 @@ public:
    static double interval_seek(double, double, double) noexcept;
    static double mod_seek(double, int) noexcept;
    static double spline_seek(const spline_path &, double) noexcept;
+   size_t value_interval(size_t Count, double &Progress) const noexcept;
    size_t discrete_index(size_t Count) const noexcept;
    std::string get_string();
    FRGB get_colour_value(objVector &, FIELD);
@@ -214,14 +215,24 @@ class anim_value : public anim_base {
    bool path_prepared = false;
    bool path_valid = false;
 
+   using number_list = std::vector<double>;
+   std::vector<number_list> list_frames;
+   std::vector<double> list_distances;
+   bool list_prepared = false;
+   std::optional<double> list_percent_extent;
+
+   bool sample_list(uint32_t, number_list &, objVectorText * = nullptr);
    bool prepare_path();
    bool select_path_frames(const PATH *&, const PATH *&, double &);
 
 public:
+   double root_font_size = 16;
+   bool prepare_list(uint32_t, objVectorText * = nullptr);
    XTag *tag = nullptr;
 
    anim_value(extSVG *pSVG, OBJECTID pTarget, XTag *pTag) : anim_base(pSVG, pTarget), tag(pTag) { }
-   void set_value(objVector &Vector);
+   bool set_value(objVector &Vector);
+   void set_scalar_value(objVector &Vector);
    void apply_path(objVectorPath &Path);
 
    bool is_valid() override {

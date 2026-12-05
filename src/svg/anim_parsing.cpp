@@ -59,7 +59,7 @@ static double parse_begin(anim_base &Anim, std::string_view Value)
 //********************************************************************************************************************
 // An explicit target may be declared later in the document or skipped by conditional processing.
 
-static void set_animation_target(anim_base &Anim, const XTag &Tag)
+static void set_animation_target(anim_base &Anim, const XTag &Tag, XTag **TargetTag = nullptr)
 {
    const auto attribs = Tag.Attribs | std::views::drop(1) | std::views::reverse;
    const auto href = std::ranges::find_if(attribs, [](const XMLAttrib &Attrib) {
@@ -68,6 +68,9 @@ static void set_animation_target(anim_base &Anim, const XTag &Tag)
    if (href IS attribs.end()) return;
 
    const auto ref = uri_name(href->Value);
+   if (TargetTag) {
+      if (auto tag = find_href_tag(Anim.svg, ref)) *TargetTag = tag;
+   }
    OBJECTPTR target;
    if ((not ref.empty()) and (Anim.svg->Scene->findDef(ref, &target) IS ERR::Okay)) {
       Anim.target_vector = target->UID;

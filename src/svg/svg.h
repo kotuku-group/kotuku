@@ -38,6 +38,11 @@ struct svgTextContent {
    std::vector<Path> Paths;
 };
 
+struct svgTextCascade {
+   int parent_weight = 400;
+   unsigned overrides = 0; // Explicitly specified animated text properties on this element
+};
+
 struct svgInherit {
    OBJECTPTR Object;
    std::string ID;
@@ -170,6 +175,7 @@ class extSVG : public objSVG {
    TIMER AnimationTimer;
    int16_t  Cloning;  // Incremented when inside a duplicated tag space, e.g. due to a <use> tag
    std::unordered_map<OBJECTID, svgTextContent> TextContent;
+   std::unordered_map<OBJECTID, svgTextCascade> TextCascade;
    Unit AutoscaleWidth;  // Resolved root dimensions before AUTOSCALE replaces them with percentages
    Unit AutoscaleHeight;
 
@@ -230,7 +236,7 @@ private:
    ERR resolve_text_property(uint32_t, std::string_view, const svgState &) noexcept;
    ERR apply_text_properties(objVectorText *) const noexcept;
    ERR collect_text(XTag &, objVectorText *) noexcept;
-   void applyTag(const XTag &) noexcept;
+   void applyTag(const XTag &, OBJECTID Target = 0) noexcept;
    void applyStateToVector(objVector *) const noexcept;
    const kt::vector<GradientStop> process_gradient_stops(const XTag &) noexcept;
    FRGB resolve_stop_colour(const XTag &) noexcept;

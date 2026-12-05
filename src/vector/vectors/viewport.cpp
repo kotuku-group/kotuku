@@ -617,7 +617,7 @@ rendered graphics in the source area will be repositioned and scaled to the area
 
 static ERR VIEW_SET_ViewHeight(extVectorViewport *Self, double Value)
 {
-   if (Value > 0.0) {
+   if (Value >= 0.0) {
       Self->vpViewHeight = Value;
       mark_dirty((extVector *)Self, RC::DIRTY);
       return ERR::Okay;
@@ -654,7 +654,7 @@ rendered graphics in the source area will be repositioned and scaled to the area
 
 static ERR VIEW_SET_ViewWidth(extVectorViewport *Self, double Value)
 {
-   if (Value > 0.0) {
+   if (Value >= 0.0) {
       Self->vpViewWidth = Value;
       mark_dirty((extVector *)Self, RC::DIRTY);
       return ERR::Okay;

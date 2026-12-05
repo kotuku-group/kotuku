@@ -11,21 +11,22 @@ void anim_transform::perform()
             POINT<double> t_from = { 0, 0 }, t_to = { 0, 0 };
 
             if (not values.empty()) {
-               int i;
-               if (calc_mode IS CMODE::PACED) {
-                  const auto dist_pos = seek * get_paired_dist();
-                  for (i=0; (i < std::ssize(distances)-2) and (distances[i+1] < dist_pos); i++);
-                  seek_to = interval_seek(dist_pos, distances[i], distances[i+1]);
+               const auto count = values.size();
+               if ((calc_mode IS CMODE::DISCRETE) or (count IS 1)) {
+                  read_numseq(values[discrete_index(count)], { &t_from.x, &t_from.y });
+                  t_to = t_from;
                }
                else {
-                  i = int((values.size()-1) * seek);
-
-                  seek_to = mod_seek(seek, values.size());
+                  size_t i = 0;
+                  if (calc_mode IS CMODE::PACED) {
+                     const auto position = seek * get_paired_dist();
+                     while ((i + 2 < count) and (distances[i+1] < position)) i++;
+                     seek_to = interval_seek(position, distances[i], distances[i+1]);
+                  }
+                  else i = value_interval(count, seek_to);
+                  read_numseq(values[i], { &t_from.x, &t_from.y });
+                  read_numseq(values[i+1], { &t_to.x, &t_to.y });
                }
-
-               if (i >= std::ssize(values)-1) i = std::ssize(values) - 2;
-               read_numseq(values[i], { &t_from.x, &t_from.y });
-               read_numseq(values[i+1], { &t_to.x, &t_to.y } );
             }
             else if (not from.empty()) {
                read_numseq(from, { &t_from.x, &t_from.y });
@@ -46,6 +47,8 @@ void anim_transform::perform()
                t_from = t_to;
             }
             else break;
+
+            if (values.empty() and (calc_mode IS CMODE::DISCRETE)) seek_to = discrete_index(2);
 
             const POINT<double> t_offset = t_to;
 
@@ -65,6 +68,12 @@ void anim_transform::perform()
          case AT::SCALE: {
             POINT<double> t_from = { 0, 0 }, t_to = { 0, 0 };
 
+            auto read_scale = [](std::string_view Value, POINT<double> &Scale) {
+               Scale.y = std::numeric_limits<double>::quiet_NaN();
+               read_numseq(Value, { &Scale.x, &Scale.y });
+               if (std::isnan(Scale.y)) Scale.y = Scale.x;
+            };
+
             if (not values.empty()) {
                int i;
                if (calc_mode IS CMODE::PACED) {
@@ -79,33 +88,27 @@ void anim_transform::perform()
                   seek_to = mod_seek(seek, values.size());
                }
 
-               read_numseq(values[i], { &t_from.x, &t_from.y });
-               read_numseq(values[i+1], { &t_to.x, &t_to.y } );
-
-               if (!t_from.y) t_from.y = t_from.x;
+               read_scale(values[i], t_from);
+               read_scale(values[i+1], t_to);
             }
             else if (not from.empty()) {
-               read_numseq(from, { &t_from.x, &t_from.y });
-               if (!t_from.y) t_from.y = t_from.x;
+               read_scale(from, t_from);
 
                if (not to.empty()) {
-                  read_numseq(to, { &t_to.x, &t_to.y } );
+                  read_scale(to, t_to);
                }
                else if (not by.empty()) {
-                  read_numseq(by, { &t_to.x, &t_to.y } );
+                  read_scale(by, t_to);
                   t_to.x += t_from.x;
                   t_to.y += t_from.y;
                }
                else break;
             }
             else if (not to.empty()) break; // SVG prohibits the use of a single 'to' value for transforms.
-            else if (not by.empty()) { // Placeholder; not correctly implemented
-               read_numseq(by, { &t_to.x, &t_to.y } );
-               t_from = t_to;
+            else if (not by.empty()) {
+               read_scale(by, t_to);
             }
             else break;
-
-            if (!t_to.y) t_to.y = t_to.x;
 
             const POINT<double> t_offset = t_to;
 
@@ -116,8 +119,7 @@ void anim_transform::perform()
             }
 
             const double x = t_from.x + ((t_to.x - t_from.x) * seek_to);
-            double y = t_from.y + ((t_to.y - t_from.y) * seek_to);
-            if (!y) y = x;
+            const double y = t_from.y + ((t_to.y - t_from.y) * seek_to);
             matrix.ScaleX     *= x;
             matrix.ShearX     *= x;
             matrix.TranslateX *= x;

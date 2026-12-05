@@ -2846,12 +2846,12 @@ class objVectorText : public objVector {
    }
 
    inline ERR getTextFlags(VTXF &Value) noexcept {
-      auto field = &this->Class->Dictionary[68];
+      auto field = &this->Class->Dictionary[69];
       return field->GetValue(this, &Value);
    }
 
    inline ERR getX(Unit &Value) noexcept {
-      auto field = &this->Class->Dictionary[75];
+      auto field = &this->Class->Dictionary[77];
       return field->GetValue(this, &Value);
    }
 
@@ -2861,7 +2861,7 @@ class objVectorText : public objVector {
    }
 
    inline ERR getWeight(int &Value) noexcept {
-      auto field = &this->Class->Dictionary[81];
+      auto field = &this->Class->Dictionary[83];
       return field->GetValue(this, &Value);
    }
 
@@ -2876,7 +2876,7 @@ class objVectorText : public objVector {
    }
 
    inline ERR getFace(std::string_view &Value) noexcept {
-      auto field = &this->Class->Dictionary[72];
+      auto field = &this->Class->Dictionary[73];
       return field->GetValue(this, &Value);
    }
 
@@ -2905,7 +2905,7 @@ class objVectorText : public objVector {
    }
 
    inline ERR getCaretFill(std::string_view &Value) noexcept {
-      auto field = &this->Class->Dictionary[89];
+      auto field = &this->Class->Dictionary[91];
       SetObjectContext(this, field, AC::NIL);
       auto error = field->GetValue(this, &Value);
       RestoreObjectContext();
@@ -2913,7 +2913,7 @@ class objVectorText : public objVector {
    }
 
    inline ERR getDescent(int &Value) noexcept {
-      auto field = &this->Class->Dictionary[74];
+      auto field = &this->Class->Dictionary[76];
       SetObjectContext(this, field, AC::NIL);
       auto error = field->GetValue(this, &Value);
       RestoreObjectContext();
@@ -2921,7 +2921,7 @@ class objVectorText : public objVector {
    }
 
    inline ERR getDisplayHeight(int &Value) noexcept {
-      auto field = &this->Class->Dictionary[83];
+      auto field = &this->Class->Dictionary[85];
       SetObjectContext(this, field, AC::NIL);
       auto error = field->GetValue(this, &Value);
       RestoreObjectContext();
@@ -2936,8 +2936,18 @@ class objVectorText : public objVector {
       return error;
    }
 
+   inline ERR getCharX(std::span<double> &Value) noexcept {
+      auto field = &this->Class->Dictionary[66];
+      return field->GetValue(this, &Value);
+   }
+
+   inline ERR getCharY(std::span<double> &Value) noexcept {
+      auto field = &this->Class->Dictionary[74];
+      return field->GetValue(this, &Value);
+   }
+
    inline ERR getDX(std::span<double> &Value) noexcept {
-      auto field = &this->Class->Dictionary[82];
+      auto field = &this->Class->Dictionary[84];
       return field->GetValue(this, &Value);
    }
 
@@ -2957,12 +2967,12 @@ class objVectorText : public objVector {
    }
 
    inline ERR getLetterSpacing(Unit &Value) noexcept {
-      auto field = &this->Class->Dictionary[66];
+      auto field = &this->Class->Dictionary[67];
       return field->GetValue(this, &Value);
    }
 
    inline ERR getLineWeight(Unit &Value) noexcept {
-      auto field = &this->Class->Dictionary[77];
+      auto field = &this->Class->Dictionary[79];
       return field->GetValue(this, &Value);
    }
 
@@ -2972,12 +2982,12 @@ class objVectorText : public objVector {
    }
 
    inline ERR getLineHeight(Unit &Value) noexcept {
-      auto field = &this->Class->Dictionary[71];
+      auto field = &this->Class->Dictionary[72];
       return field->GetValue(this, &Value);
    }
 
    inline ERR getParagraphSpacing(double &Value) noexcept {
-      auto field = &this->Class->Dictionary[84];
+      auto field = &this->Class->Dictionary[86];
       return field->GetValue(this, &Value);
    }
 
@@ -2987,7 +2997,7 @@ class objVectorText : public objVector {
    }
 
    inline ERR getLineSpacing(int &Value) noexcept {
-      auto field = &this->Class->Dictionary[73];
+      auto field = &this->Class->Dictionary[75];
       SetObjectContext(this, field, AC::NIL);
       auto error = field->GetValue(this, &Value);
       RestoreObjectContext();
@@ -3010,12 +3020,12 @@ class objVectorText : public objVector {
    }
 
    inline ERR getTextLength(double &Value) noexcept {
-      auto field = &this->Class->Dictionary[90];
+      auto field = &this->Class->Dictionary[92];
       return field->GetValue(this, &Value);
    }
 
    inline ERR getTextWidth(double &Value) noexcept {
-      auto field = &this->Class->Dictionary[86];
+      auto field = &this->Class->Dictionary[88];
       SetObjectContext(this, field, AC::NIL);
       auto error = field->GetValue(this, &Value);
       RestoreObjectContext();
@@ -3028,7 +3038,7 @@ class objVectorText : public objVector {
    }
 
    inline ERR getOnCursorMove(FUNCTION * &Value) noexcept {
-      auto field = &this->Class->Dictionary[80];
+      auto field = &this->Class->Dictionary[82];
       return field->GetValue(this, &Value);
    }
 
@@ -3038,7 +3048,7 @@ class objVectorText : public objVector {
    }
 
    inline ERR getCursorColumn(int &Value) noexcept {
-      auto field = &this->Class->Dictionary[87];
+      auto field = &this->Class->Dictionary[89];
       SetObjectContext(this, field, AC::NIL);
       auto error = field->GetValue(this, &Value);
       RestoreObjectContext();
@@ -3054,12 +3064,12 @@ class objVectorText : public objVector {
    }
 
    inline ERR getTotalLines(int &Value) noexcept {
-      auto field = &this->Class->Dictionary[85];
+      auto field = &this->Class->Dictionary[87];
       return field->GetValue(this, &Value);
    }
 
    inline ERR getWrappedLines(int &Value) noexcept {
-      auto field = &this->Class->Dictionary[91];
+      auto field = &this->Class->Dictionary[93];
       SetObjectContext(this, field, AC::NIL);
       auto error = field->GetValue(this, &Value);
       RestoreObjectContext();
@@ -3072,22 +3082,22 @@ class objVectorText : public objVector {
    }
 
    inline ERR getSelectColumn(int &Value) noexcept {
-      auto field = &this->Class->Dictionary[79];
+      auto field = &this->Class->Dictionary[81];
       return field->GetValue(this, &Value);
    }
 
    inline ERR getLineLimit(int &Value) noexcept {
-      auto field = &this->Class->Dictionary[70];
+      auto field = &this->Class->Dictionary[71];
       return field->GetValue(this, &Value);
    }
 
    inline ERR getCharLimit(int &Value) noexcept {
-      auto field = &this->Class->Dictionary[76];
+      auto field = &this->Class->Dictionary[78];
       return field->GetValue(this, &Value);
    }
 
    inline ERR getSelectedText(std::string &Value) noexcept {
-      auto field = &this->Class->Dictionary[67];
+      auto field = &this->Class->Dictionary[68];
       SetObjectContext(this, field, AC::NIL);
       auto error = field->GetValue(this, &Value);
       RestoreObjectContext();
@@ -3095,7 +3105,7 @@ class objVectorText : public objVector {
    }
 
    inline ERR getSelectFill(std::string_view &Value) noexcept {
-      auto field = &this->Class->Dictionary[78];
+      auto field = &this->Class->Dictionary[80];
       SetObjectContext(this, field, AC::NIL);
       auto error = field->GetValue(this, &Value);
       RestoreObjectContext();
@@ -3111,12 +3121,12 @@ class objVectorText : public objVector {
    }
 
    inline ERR setTextFlags(const VTXF Value) noexcept {
-      auto field = &this->Class->Dictionary[68];
+      auto field = &this->Class->Dictionary[69];
       return field->WriteValue(this, field, FD_INT, &Value);
    }
 
    inline ERR setX(const Unit Value) noexcept {
-      auto field = &this->Class->Dictionary[75];
+      auto field = &this->Class->Dictionary[77];
       return field->WriteValue(this, field, FD_UNIT, &Value);
    }
 
@@ -3126,7 +3136,7 @@ class objVectorText : public objVector {
    }
 
    inline ERR setWeight(const int Value) noexcept {
-      auto field = &this->Class->Dictionary[81];
+      auto field = &this->Class->Dictionary[83];
       return field->WriteValue(this, field, FD_INT, &Value);
    }
 
@@ -3141,7 +3151,7 @@ class objVectorText : public objVector {
    }
 
    inline ERR setFace(const std::string_view &Value) noexcept {
-      auto field = &this->Class->Dictionary[72];
+      auto field = &this->Class->Dictionary[73];
       return field->WriteValue(this, field, 0x00904308, &Value);
    }
 
@@ -3161,12 +3171,22 @@ class objVectorText : public objVector {
    }
 
    inline ERR setCaretFill(const std::string_view &Value) noexcept {
-      auto field = &this->Class->Dictionary[89];
+      auto field = &this->Class->Dictionary[91];
       return field->WriteValue(this, field, 0x00804308, &Value);
    }
 
+   inline ERR setCharX(std::span<const double> Value) noexcept {
+      auto field = &this->Class->Dictionary[66];
+      return field->WriteValue(this, field, 0x80101308, &Value);
+   }
+
+   inline ERR setCharY(std::span<const double> Value) noexcept {
+      auto field = &this->Class->Dictionary[74];
+      return field->WriteValue(this, field, 0x80101308, &Value);
+   }
+
    inline ERR setDX(std::span<const double> Value) noexcept {
-      auto field = &this->Class->Dictionary[82];
+      auto field = &this->Class->Dictionary[84];
       return field->WriteValue(this, field, 0x80101308, &Value);
    }
 
@@ -3186,12 +3206,12 @@ class objVectorText : public objVector {
    }
 
    inline ERR setLetterSpacing(const Unit Value) noexcept {
-      auto field = &this->Class->Dictionary[66];
+      auto field = &this->Class->Dictionary[67];
       return field->WriteValue(this, field, FD_UNIT, &Value);
    }
 
    inline ERR setLineWeight(const Unit Value) noexcept {
-      auto field = &this->Class->Dictionary[77];
+      auto field = &this->Class->Dictionary[79];
       return field->WriteValue(this, field, FD_UNIT, &Value);
    }
 
@@ -3201,12 +3221,12 @@ class objVectorText : public objVector {
    }
 
    inline ERR setLineHeight(const Unit Value) noexcept {
-      auto field = &this->Class->Dictionary[71];
+      auto field = &this->Class->Dictionary[72];
       return field->WriteValue(this, field, FD_UNIT, &Value);
    }
 
    inline ERR setParagraphSpacing(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[84];
+      auto field = &this->Class->Dictionary[86];
       return field->WriteValue(this, field, FD_DOUBLE, &Value);
    }
 
@@ -3226,7 +3246,7 @@ class objVectorText : public objVector {
    }
 
    inline ERR setTextLength(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[90];
+      auto field = &this->Class->Dictionary[92];
       return field->WriteValue(this, field, FD_DOUBLE, &Value);
    }
 
@@ -3242,7 +3262,7 @@ class objVectorText : public objVector {
    }
 
    inline ERR setOnCursorMove(const FUNCTION Value) noexcept {
-      auto field = &this->Class->Dictionary[80];
+      auto field = &this->Class->Dictionary[82];
       return field->WriteValue(this, field, FD_FUNCTION, &Value);
    }
 
@@ -3253,7 +3273,7 @@ class objVectorText : public objVector {
    }
 
    inline ERR setCursorColumn(const int Value) noexcept {
-      auto field = &this->Class->Dictionary[87];
+      auto field = &this->Class->Dictionary[89];
       return field->WriteValue(this, field, FD_INT, &Value);
    }
 
@@ -3263,17 +3283,17 @@ class objVectorText : public objVector {
    }
 
    inline ERR setLineLimit(const int Value) noexcept {
-      auto field = &this->Class->Dictionary[70];
+      auto field = &this->Class->Dictionary[71];
       return field->WriteValue(this, field, FD_INT, &Value);
    }
 
    inline ERR setCharLimit(const int Value) noexcept {
-      auto field = &this->Class->Dictionary[76];
+      auto field = &this->Class->Dictionary[78];
       return field->WriteValue(this, field, FD_INT, &Value);
    }
 
    inline ERR setSelectFill(const std::string_view &Value) noexcept {
-      auto field = &this->Class->Dictionary[78];
+      auto field = &this->Class->Dictionary[80];
       return field->WriteValue(this, field, 0x00804308, &Value);
    }
 
