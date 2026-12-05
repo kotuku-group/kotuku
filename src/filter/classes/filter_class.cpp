@@ -493,7 +493,8 @@ static ERR bind_filter_xml(std::span<extFilterEffect * const> Effects, std::span
          if (auto error = bind_math_xml(effect, element, positions, i, Elements); error != ERR::Okay) return error;
       }
       else if ((operation.Inputs IS filter_inputs::SINGLE) or (operation.Inputs IS filter_inputs::DUAL)) {
-         if (auto error = bind("in", effect->SourceType, effect->Input); error != ERR::Okay) return error;
+         if (operation.PrimaryOptional and (effect->SourceType IS VSF::NONE)) element.attribute("in", "none");
+         else if (auto error = bind("in", effect->SourceType, effect->Input); error != ERR::Okay) return error;
       }
 
       if ((operation.Inputs IS filter_inputs::DUAL) and (effect->classID() != CLASSID::MATHFX)) {

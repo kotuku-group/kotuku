@@ -203,6 +203,17 @@ end
    assert(packed(flat, 39, 32) is packed(flat, 32, 32), 'Zero opacity clears scalar coverage')
 end
 
+@Test function ScalarToneMapSuppliesHeightWithoutAnImageInput()
+   local scene <close>, filter, group = makeScene()
+   group.new('VectorRectangle', { width=SIZE, height=SIZE, fill='black' })
+   local tone = filter.new('MathFX', { sourceType=VSF_NONE, valueA={0}, valueB={0} })
+   local fx = filter.new('HalftoneFX', { toneMap=tone, spacing=16, originX=32.5, originY=32.5,
+      outputMode=FOM_HEIGHT, colourSource=HTC_SAMPLE })
+   filter.new('LightingFX', { input=fx, type=LT_NORMAL, scale=10, features=0 })
+   local bitmap <close> = draw(scene)
+   assert(packed(bitmap, 39, 32) != packed(bitmap, 32, 32), 'The scalar tone map produces a dot edge for lighting')
+end
+
 @Test function ShapesStrokeAndThresholds()
    local scene <close>, filter, group = makeScene()
    local rect = group.new('VectorRectangle', { width=SIZE, height=SIZE, fill='black' })
