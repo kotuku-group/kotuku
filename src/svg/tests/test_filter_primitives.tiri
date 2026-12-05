@@ -6844,6 +6844,36 @@ end
    end
 end
 
+@Test global function HalftoneScalarToneMapSuppliesInkWithoutAnImageInput()
+   local scalar = '<xvg:feMath in="none" valueA="0" valueB="0" result="tone"/>'
+   local content = '<rect width="64" height="64" fill="blue" filter="url(#f)"/>'
+   for input in values(array<str> { '', ' in="none"' }) do
+      local svg <close> = document(scalar ..
+         f'<xvg:feHalftone{input} toneMap="tone" spacing="16" origin="32.5" inkColor="red"/>', content, 64, KOTUKU_NS)
+      local bitmap <close> = draw(svg, 64)
+      local dot = mGfx.ReadRGBPixel(bitmap, 32, 32)
+      assert(dot.red is 255 and dot.blue is 0 and dot.alpha is 255, 'The scalar tone map produces a red ink dot')
+      assert(mGfx.ReadRGBPixel(bitmap, 40, 40).alpha is 0, 'There is no ink between the dots')
+
+      local xml = effectXML(svg)
+      if input != '' then assert(xml.find('in="none" toneMap=', 0, true), 'An unset primary input survives export') end
+      local restored <close> = document(xml, content, 64, KOTUKU_NS)
+      local rendered <close> = draw(restored, 64)
+      assert(imageDifference(bitmap, rendered) is 0, 'The scalar tone map survives export and reload')
+
+      local _, filter = check svg.scene.mtFindDef('f')
+      local screen = obj.find(filter.children('HalftoneFX')[0])
+      screen.colourSource = HTC_SAMPLE
+      local skipped <close> = draw(svg, 64)
+      assert(mGfx.ReadRGBPixel(skipped, 32, 32).blue is 0 and mGfx.ReadRGBPixel(skipped, 40, 40).alpha is 255,
+         'Sampled colour requires an image input')
+      screen.sourceType = VSF_GRAPHIC
+      local sampled <close> = draw(svg, 64)
+      assert(mGfx.ReadRGBPixel(sampled, 32, 32).blue is 255 and mGfx.ReadRGBPixel(sampled, 40, 40).alpha is 0,
+         'An image input supplies the sampled colour')
+   end
+end
+
 @Test global function HalftoneToneMapUsesEarlierImage()
    local svg <close> = document([[<feFlood flood-color="#ff0000" result="tone"/>
       <xvg:feHalftone in="SourceGraphic" toneMap="tone" channel="red" polarity="light" spacing="16"

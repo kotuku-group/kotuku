@@ -121,6 +121,10 @@ class extHalftoneFX : public extFilterEffect {
    std::atomic_flag WarnedRadialCell = {};
    filter_sampling sampling() const;
 
+   bool uses_primary_input() const {
+      return (ToneInput.Source IS VSF::NONE) or ((OutputMode IS FOM::IMAGE) and (ColourSource IS HTC::SAMPLE));
+   }
+
    bool has_visible_dots() const {
       return ((DotScale > 0.0) or active_filter_param(this, HALFTONE_PARAM_DOT_SCALE)) and
          ((Opacity > 0.0) or active_filter_param(this, HALFTONE_PARAM_OPACITY)) and
@@ -420,7 +424,7 @@ struct halftone_cells {
             ToneScalar.ParameterBounds = bounds;
          }
       }
-      if ((not tone.Source.Data) or ((not Height) and (Effect.ColourSource IS HTC::SAMPLE))) {
+      if (Effect.uses_primary_input()) {
          filter_surface_view raw;
          if (auto error = get_source_view(Self, raw, filter_input_role::INPUT); error != ERR::Okay) return error;
          if (auto error = Input.init(Self, raw, Linear); error != ERR::Okay) return error;
@@ -869,6 +873,18 @@ static ERR HALFTONEFX_SET_Gamma(extHalftoneFX *Self, double Value)
    return update_effect(Self, Self->Gamma, Value);
 }
 
+static ERR HALFTONEFX_SET_ColourSource(extHalftoneFX *Self, HTC Value)
+{
+   if ((Value != HTC::INK) and (Value != HTC::SAMPLE)) return ERR::OutOfRange;
+   if (Self->ColourSource != Value) {
+      const bool used_primary = Self->uses_primary_input();
+      Self->ColourSource = Value;
+      if ((used_primary != Self->uses_primary_input()) and Self->Filter) Self->Filter->GraphRevision++;
+      effect_modified(Self);
+   }
+   return ERR::Okay;
+}
+
 /*********************************************************************************************************************
 
 -FIELD-
@@ -1284,7 +1300,7 @@ static const FieldArray clHalftoneFXFields[] = {
    { "Polarity",     FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, HALFTONEFX_SET_Enum<&extHalftoneFX::Polarity, HTP::LIGHT>, &clHalftoneFXHTP },
    { "SampleMode",   FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, HALFTONEFX_SET_Enum<&extHalftoneFX::SampleMode, HTA::POINT>, &clHalftoneFXHTA },
    { "ToneResponse", FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, HALFTONEFX_SET_Enum<&extHalftoneFX::ToneResponse, HTR::RADIUS>, &clHalftoneFXHTR },
-   { "ColourSource", FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, HALFTONEFX_SET_Enum<&extHalftoneFX::ColourSource, HTC::SAMPLE>, &clHalftoneFXHTC },
+   { "ColourSource", FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, HALFTONEFX_SET_ColourSource, &clHalftoneFXHTC },
    { "Order",        FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, HALFTONEFX_SET_Enum<&extHalftoneFX::Order, HTO::SMALLEST_FIRST>, &clHalftoneFXHTO },
    { "OutputMode",   FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, HALFTONEFX_SET_OutputMode, &clHalftoneFXFOM },
    { "ToneMap",      FDF_VIRTUAL|FDF_OBJECT|FDF_RW|FDF_PURE, HALFTONEFX_GET_ToneMap, HALFTONEFX_SET_ToneMap, CLASSID::FILTEREFFECT },
@@ -1311,10 +1327,14 @@ ERR init_halftonefx(void)
 
 filter_operation describe_halftonefx(const extFilterEffect *Effect)
 {
+   const auto &halftone = *(const extHalftoneFX *)Effect;
+   const bool uses_primary = halftone.uses_primary_input();
    return {
       .Inputs = filter_inputs::SINGLE,
       .Sampling = [](const filter_step &Step) { return ((const extHalftoneFX *)Step.Effect)->sampling(); },
-      .Format = ((const extHalftoneFX *)Effect)->Extension.Format,
+      .Primary = uses_primary ? filter_input_kind::IMAGE : filter_input_kind::ANY,
+      .Format = halftone.Extension.Format,
+      .PrimaryOptional = not uses_primary,
       .NumericClipValue = 0.0f
    };
 }

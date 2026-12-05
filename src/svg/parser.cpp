@@ -3254,7 +3254,10 @@ ERR svgState::parse_fe_halftone(objVectorFilter *Filter, XTag &Tag) noexcept
                (fx->setToneMap(input->second) IS ERR::Okay);
             break;
          }
-         case SVF_in:     parse_input_source(Self, fx, std::string(value)); break;
+         case SVF_in:
+            if (value IS "none") valid = fx->setSourceType(VSF::NONE) IS ERR::Okay;
+            else parse_input_source(Self, fx, std::string(value));
+            break;
          case SVF_x:      fx->setX(SVGUnit(value)); break;
          case SVF_y:      fx->setY(SVGUnit(value)); break;
          case SVF_width:  fx->setWidth(SVGUnit(value)); break;
