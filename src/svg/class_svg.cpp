@@ -695,6 +695,22 @@ the element then draws nothing.  Other renderers do not draw the element.
 &lt;/filter&gt;
 </pre>
 
+The `xvg:feGabor` element generates oriented grain or stripes with @GaborFX.  Set `mode` to `gabor` (default),
+`phasor`, `phase` or `amplitude`.  Set the stripe spacing with `wavelength`, its direction in degrees with `angle`,
+and the kernel radius in wavelengths with `kernelCycles`.  Use `seed`, `density`, `angleJitter` and
+`wavelengthJitter` to vary the impulses.  In phasor mode, `profile` and `stripeWidth` control the stripe
+cross-section.  The `phase` offset is in turns.  The `origin` and `period` attributes each accept one or two
+lengths in X, Y order.  One value applies to both axes.
+
+To steer the stripes, set `field` to an earlier result or standard input and choose `fieldMode="angle"` or
+`fieldMode="vector"`.  Use `fieldChannel` to select the angle channel and `fieldStrength` to blend with the base
+direction.  The `xvg:param` targets are `angle`, `wavelength`, `wavelengthJitter` and `phase`.  Image output
+accepts a `colorMap` attribute or gradient stops.  For a scalar surface use `xvg:outputMode="height"`.
+
+<pre>
+&lt;xvg:feGabor mode="phasor" seed="7" wavelength="8" angle="15" profile="flat" stripeWidth="0.45"/&gt;
+</pre>
+
 The `xvg:feFlow` element traces fibres along a direction field with @FlowFX, for hair, fur, felt, wool, wood grain,
 brushed metal and silk.  It takes no primary input.  Its own attributes are unprefixed:
 

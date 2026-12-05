@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
+    width="456" height="248" viewBox="0 0 456 248">
+  <title>Gabor grain and phasor stripes</title>
+  <defs>
+    <filter id="grain" x="0" y="0" width="1" height="1">
+      <xvg:feGabor seed="8" wavelength="4" angleJitter="90" density="16"/>
+    </filter>
+    <filter id="brushed" x="0" y="0" width="1" height="1">
+      <xvg:feGabor seed="9" wavelength="3.5" kernelCycles="6" angle="-12" angleJitter="2">
+        <stop offset="0" stop-color="#273442"/><stop offset="1" stop-color="#dbeaf4"/>
+      </xvg:feGabor>
+    </filter>
+    <filter id="wood" x="0" y="0" width="1" height="1">
+      <feTurbulence type="fractalNoise" baseFrequency="0.012" seed="6" result="bend"/>
+      <xvg:feGabor mode="phasor" wavelength="5" field="bend" fieldMode="angle" fieldChannel="red"
+          fieldStrength="0.38" density="16" seed="3">
+        <stop offset="0" stop-color="#63351e"/><stop offset="0.6" stop-color="#b27b49"/>
+        <stop offset="1" stop-color="#e5ba85"/>
+      </xvg:feGabor>
+    </filter>
+    <filter id="sand" x="0" y="0" width="1" height="1">
+      <xvg:feGabor mode="phasor" profile="parabola" wavelength="11" angle="28" angleJitter="7"
+          density="16" seed="4" xvg:outputMode="height" result="ridges"/>
+      <xvg:feLighting in="ridges" in2="SourceGraphic" surfaceScale="2" diffuseConstant="0.8" specularConstant="0.05" specularExponent="12" ambient="#302820">
+        <feDistantLight azimuth="240" elevation="35"/>
+      </xvg:feLighting>
+    </filter>
+    <linearGradient id="vx" x2="0" y2="1">
+      <stop stop-color="red"/><stop offset="1" stop-color="black"/>
+    </linearGradient>
+    <linearGradient id="vy" x2="1" y2="0">
+      <stop stop-color="black"/><stop offset="1" stop-color="#00ff00"/>
+    </linearGradient>
+    <rect id="red" width="144" height="94" fill="url(#vx)"/>
+    <rect id="green" width="144" height="94" fill="url(#vy)"/>
+    <filter id="print" filterUnits="userSpaceOnUse" x="0" y="0" width="144" height="94" color-interpolation-filters="sRGB">
+      <feImage href="#red" width="144" height="94" result="x"/>
+      <feImage href="#green" width="144" height="94" result="y"/>
+      <feComposite in="x" in2="y" operator="arithmetic" k2="1" k3="1" result="tangent"/>
+      <xvg:feGabor mode="phasor" fieldMode="vector" field="tangent" wavelength="5" density="16"
+          seed="3" stripeWidth="0.72">
+        <stop stop-color="#182731"/><stop offset="1" stop-color="#efe9da"/>
+      </xvg:feGabor>
+    </filter>
+    <filter id="square" x="0" y="0" width="1" height="1">
+      <xvg:feGabor mode="phasor" profile="flat" stripeWidth="0.45" wavelength="8" angle="43" seed="12"/>
+    </filter>
+  </defs>
+  <g font-family="sans-serif" font-size="12" fill="#182731">
+    <g transform="translate(4 4)"><rect width="144" height="94" filter="url(#grain)"/><text y="111">Isotropic grain</text></g>
+    <g transform="translate(156 4)"><rect width="144" height="94" filter="url(#brushed)"/><text y="111">Brushed metal</text></g>
+    <g transform="translate(308 4)"><rect width="144" height="94" filter="url(#wood)"/><text y="111">Wood figure</text></g>
+    <g transform="translate(4 128)"><rect width="144" height="94" fill="#d9b781" filter="url(#sand)"/><text y="111">Sand ripples</text></g>
+    <g transform="translate(156 128)"><rect width="144" height="94" filter="url(#print)"/><text y="111">Fingerprint</text></g>
+    <g transform="translate(308 128)"><rect width="144" height="94" filter="url(#square)"/><text y="111">Square-wave stripes</text></g>
+  </g>
+</svg>

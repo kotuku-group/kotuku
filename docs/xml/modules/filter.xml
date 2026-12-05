@@ -25,6 +25,7 @@
       <class>FilterEffect</class>
       <class>FloodFX</class>
       <class>FlowFX</class>
+      <class>GaborFX</class>
       <class>GradientMapFX</class>
       <class>HalftoneFX</class>
       <class>ImageFX</class>

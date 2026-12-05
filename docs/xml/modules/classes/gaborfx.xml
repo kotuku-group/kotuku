@@ -1,0 +1,282 @@
+<?xml version="1.0"?>
+<?xml-stylesheet type="text/xsl" href="class.xsl"?>
+
+<book>
+  <info>
+    <name>GaborFX</name>
+    <type>class</type>
+    <module>Filter</module>
+    <comment>Generates sparse-convolution Gabor textures with a controlled wavelength and orientation.</comment>
+    <version>1</version>
+    <id>4115c401</id>
+    <idstring>GABORFX</idstring>
+    <category>Graphics</category>
+    <copyright>Paul Manias © 2010-2026</copyright>
+    <description>
+<p>Each impulse contributes a sinusoid inside a Gaussian window.  <fl>Wavelength</fl> sets the spacing between crests and <fl>KernelCycles</fl> sets the window radius in wavelengths.  <fl>Angle</fl> sets the direction along the stripes, clockwise in primitive coordinates.  A fixed <fl>Seed</fl> reproduces the same texture.</p>
+<p>Use PHASOR mode for full-contrast stripes with forks and endings.  <fl>Profile</fl> and <fl>StripeWidth</fl> shape each crest. ANGLE and VECTOR fields steer the stripes at impulse centres.  Parameter maps can vary Angle, Wavelength and WavelengthJitter at these centres, or Phase at each output pixel.  Static image results are cached.  Lower <fl>Density</fl> reduces the number of kernel evaluations per pixel.</p>
+<p>GABOR integrates each Gaussian kernel over a Gaussian screen pixel, then tapers the broadened window to zero at its support boundary.  PHASOR filters the stripe profile across the pixel.  Between three and two device pixels per local cycle it fades to the mean height of the selected profile at its current <fl>StripeWidth</fl>.</p>
+<p>In SVG, use <code>xvg:feGabor</code> with optional <code>xvg:param</code> or <code>stop</code> children.  See <class name="SVG">SVG</class> for the element attributes.</p></description>
+    <source>
+      <file path="classes/">filter_gabor.cpp</file>
+    </source>
+  </info>
+
+  <actions>
+    <action>
+      <name>Draw</name>
+      <comment>Render the texture into an image or scalar surface.</comment>
+      <prototype>ERR acDraw(*Object, DOUBLE X, DOUBLE Y, DOUBLE Width, DOUBLE Height)</prototype>
+      <tiriPrototype>err = Object.acDraw(X:num, Y:num, Width:num, Height:num)</tiriPrototype>
+      <input>
+        <param type="INT" name="X">The X position of the region to be drawn.</param>
+        <param type="INT" name="Y">The Y position of the region to be drawn.</param>
+        <param type="INT" name="Width">The width of the region to be drawn.</param>
+        <param type="INT" name="Height">The height of the region to be drawn.</param>
+      </input>
+    </action>
+
+  </actions>
+
+  <fields>
+    <field>
+      <name>Angle</name>
+      <comment>Base stripe direction in degrees clockwise from the positive X axis.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+    </field>
+
+    <field>
+      <name>AngleJitter</name>
+      <comment>Maximum random deviation per impulse in degrees.  Use 90 for isotropic grain.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+    </field>
+
+    <field>
+      <name>ColourMap</name>
+      <comment>Named colour ramp used for image output, for example cmap:viridis.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>STRING</type>
+    </field>
+
+    <field>
+      <name>Density</name>
+      <comment>Mean number of impulses per kernel disc, from 1 to 256.  Defaults to 32.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+    </field>
+
+    <field>
+      <name>FieldChannel</name>
+      <comment>Image channel used by ANGLE fields.  Defaults to luminance.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="MCH">MCH</type>
+      <description>
+<types lookup="MCH"/>
+      </description>
+    </field>
+
+    <field>
+      <name>FieldFilter</name>
+      <comment>Supplies the stripe direction at each impulse in primitive coordinates.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type class="FilterEffect">*FilterEffect</type>
+    </field>
+
+    <field>
+      <name>FieldMode</name>
+      <comment>NONE uses the base angle.  VECTOR takes signed XY or encoded red and green.  ANGLE reads a scalar or the selected image channel in turns.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="GBF">GBF</type>
+      <description>
+<types lookup="GBF"/>
+      </description>
+    </field>
+
+    <field>
+      <name>FieldStrength</name>
+      <comment>Blend from the base direction at zero to the sampled field direction at one.  Defaults to one.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+    </field>
+
+    <field>
+      <name>FieldType</name>
+      <comment>Selects a standard SVG input or a reference to the producer set through FieldFilter.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type lookup="VSF">VSF</type>
+      <description>
+<types lookup="VSF"/>
+      </description>
+    </field>
+
+    <field>
+      <name>KernelCycles</name>
+      <comment>Window radius in base wavelengths, from 0.5 to 16.  Defaults to 2.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+    </field>
+
+    <field>
+      <name>Mode</name>
+      <comment>GABOR produces signed noise in height output.  PHASOR shapes stripes with Profile.  PHASE reports the wrapped phase in turns and AMPLITUDE gives the normalised envelope magnitude.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="GBM">GBM</type>
+      <description>
+<types lookup="GBM"/>
+      </description>
+    </field>
+
+    <field>
+      <name>OriginX</name>
+      <comment>Horizontal lattice offset from the filter region origin.  Percentages use its width.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>UNIT</type>
+    </field>
+
+    <field>
+      <name>OriginY</name>
+      <comment>Vertical lattice offset from the filter region origin.  Percentages use its height.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>UNIT</type>
+    </field>
+
+    <field>
+      <name>OutputMode</name>
+      <comment>IMAGE draws greyscale or a colour ramp.  HEIGHT writes floating-point values for consumers such as <class name="LightingFX">LightingFX</class>.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="FOM">FOM</type>
+      <description>
+<types lookup="FOM"/>
+      </description>
+    </field>
+
+    <field>
+      <name>PeriodX</name>
+      <comment>Horizontal repeat length.  Zero disables horizontal wrapping.  Percentages use the filter width.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>UNIT</type>
+    </field>
+
+    <field>
+      <name>PeriodY</name>
+      <comment>Vertical repeat length.  Zero disables vertical wrapping.  Percentages use the filter height.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>UNIT</type>
+    </field>
+
+    <field>
+      <name>Phase</name>
+      <comment>Phase offset in turns.  A change of one turn repeats the pattern.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+    </field>
+
+    <field>
+      <name>Profile</name>
+      <comment>Cross-section of a phasor stripe, with its crest at whole turns. Defaults to COSINE.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="FLP">FLP</type>
+      <description>
+<types lookup="FLP"/>
+      </description>
+    </field>
+
+    <field>
+      <name>Seed</name>
+      <comment>Signed 64-bit seed for deterministic impulse placement and phase.  Defaults to zero.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>INT64</type>
+    </field>
+
+    <field>
+      <name>Stops</name>
+      <comment>Gradient stops for colouring image output.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>kt::vector&lt;GradientStop&gt;</type>
+    </field>
+
+    <field>
+      <name>StripeWidth</name>
+      <comment>Fraction of a phasor period occupied by its raised profile, greater than zero and at most one.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+    </field>
+
+    <field>
+      <name>Wavelength</name>
+      <comment>Spacing between crests.  A percentage uses the normalised filter-region diagonal.  Defaults to 4%.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>UNIT</type>
+    </field>
+
+    <field>
+      <name>WavelengthJitter</name>
+      <comment>Maximum random wavelength variation per impulse in octaves, from 0 to 2.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+    </field>
+
+    <field>
+      <name>XMLDef</name>
+      <comment>Serialises the primitive as xvg:feGabor with its field reference, parameter maps and colour ramp.</comment>
+      <access read="G">Get</access>
+      <type>STRING</type>
+      <tags>caller-owns-result</tags>
+    </field>
+
+  </fields>
+  <types>
+    <constants lookup="FLP" comment="Cross-section height profiles for FlowFX strands and WeaveFX yarns.">
+      <const name="COSINE">Raised cosine arch 0.5 * (1 + cos(pi * d)).</const>
+      <const name="CYLINDER">Semicircular ridge sqrt(1 - d^2); produces natural cylindrical highlights under LightingFX.</const>
+      <const name="FLAT">Constant height across the strand width with an anti-aliased edge.</const>
+      <const name="LINEAR">Triangular tent ridge 1 - |d|.</const>
+      <const name="PARABOLA">Smooth parabolic arch 1 - d^2.</const>
+    </constants>
+
+    <constants lookup="FOM" comment="Output modes for numerical filter effects.">
+      <const name="HEIGHT">Produce a single-component SCALAR_F32 floating-point surface for numerical filter inputs.</const>
+      <const name="IMAGE">Produce the usual RGBA8 colour image.</const>
+      <const name="NATIVE">BlurFX preserves its input format, including scalar and vector floats.</const>
+      <const name="VECTOR">Produce a two-component VECTOR_F32 floating-point surface.</const>
+    </constants>
+
+    <constants lookup="GBF" comment="Orientation field for Gabor kernels.">
+      <const name="ANGLE">Angle in turns.</const>
+      <const name="NONE">Fixed direction.</const>
+      <const name="VECTOR">Direction vector.</const>
+    </constants>
+
+    <constants lookup="GBM" comment="Output derived from the complex Gabor sum.">
+      <const name="AMPLITUDE">Normalised envelope.</const>
+      <const name="GABOR">Normalised real component.</const>
+      <const name="PHASE">Phase in turns.</const>
+      <const name="PHASOR">Profile of the phase.</const>
+    </constants>
+
+    <constants lookup="MCH" comment="Channel selection for scalar maps, such as height, ambient occlusion and roughness maps.">
+      <const name="ALPHA">The alpha channel.</const>
+      <const name="BLUE">The blue channel.</const>
+      <const name="GREEN">The green channel, which is the roughness channel of a packed ORM map.</const>
+      <const name="LUMINANCE">The luminance of the stored red, green and blue values, weighted 0.2126, 0.7152 and 0.0722.</const>
+      <const name="RED">The red channel.  This is the default, and the occlusion channel of a packed ORM map.</const>
+    </constants>
+
+    <constants lookup="VSF" comment="Filter source types.">
+      <const name="ALPHA">As for <code>GRAPHIC</code> except that only the alpha channel is used.</const>
+      <const name="BKGD">An image snapshot of the SVG document under the filter region at the time that the filter element was invoked.</const>
+      <const name="BKGD_ALPHA">As for <code>BKGD</code> but only the alpha channel is used.</const>
+      <const name="FILL">The value of the fill property on the target element for the filter effect.</const>
+      <const name="GRAPHIC">Represents the graphics elements that were the original input into the filter element.</const>
+      <const name="IGNORE">The filter does not require an input source.</const>
+      <const name="PREVIOUS">Use the previous effect as input, or source graphic if no previous effect.</const>
+      <const name="REFERENCE">This value is an assigned name for the filter primitive in the form of a custom-ident. If supplied, then graphics that result from processing this filter primitive can be referenced by an in attribute on a subsequent filter primitive within the same filter element. If no value is provided, the output will only be available for re-use as the implicit input into the next filter primitive if that filter primitive provides no value for its in attribute.</const>
+      <const name="STROKE">The value of the stroke property on the target element for the filter effect.</const>
+    </constants>
+
+  </types>
+  <structs>
+  </structs>
+</book>

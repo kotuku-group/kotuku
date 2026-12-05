@@ -16,6 +16,7 @@ filter_operation describe_filter_operation(const extFilterEffect *Effect)
 
    switch (class_id) {
       case CLASSID::BLURFX:         return describe_blurfx(Effect);
+      case CLASSID::GABORFX:        return describe_gaborfx(Effect);
       case CLASSID::CELLULARFX:     return describe_cellularfx(Effect);
       case CLASSID::CHANNELFX:      return describe_channelfx(Effect);
       case CLASSID::COLOURFX:       return { SINGLE };

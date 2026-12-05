@@ -508,6 +508,27 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     ~int(FOM) OutputMode
   ]])
 
+  enums('GBM', { type='int', start=0, comment='Output derived from the complex Gabor sum.' },
+    'GABOR: Normalised real component.', 'PHASOR: Profile of the phase.', 'PHASE: Phase in turns.',
+    'AMPLITUDE: Normalised envelope.')
+
+  enums('GBF', { type='int', start=0, comment='Orientation field for Gabor kernels.' },
+    'NONE: Fixed direction.', 'VECTOR: Direction vector.', 'ANGLE: Angle in turns.')
+
+  klass('GaborFX', {
+    base='FilterEffect', src='classes/filter_gabor.cpp', output='classes/filter_gabor_def.c',
+    comment='Sparse-convolution Gabor noise generator.', extended=true, references={ 'GBM', 'GBF', 'FLP', 'MCH', 'VSF', 'FOM' }
+  }, [[
+    ~vector(struct(GradientStop)) Stops
+    ~int(GBF) FieldMode
+    ~int(MCH) FieldChannel
+    ~obj(FilterEffect) FieldFilter
+    ~int(VSF) FieldType
+    ~int(GBM) Mode
+    ~int(FLP) Profile
+    ~int(FOM) OutputMode
+  ]])
+
   klass('CellularFX', {
     base='FilterEffect', src='classes/filter_cellular.cpp', output='classes/filter_cellular_def.c',
     comment='Cellular noise filter support class.', extended=true, references={ 'WLF', 'WLM', 'FOM' }

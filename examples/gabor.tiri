@@ -1,0 +1,23 @@
+#!/usr/bin/env origo
+-- Render a phasor stripe texture.  Run with output=texture.png to choose the destination.
+
+include 'vector', 'filter'
+
+local size <const> = 256
+local scene <close> = obj.new('VectorScene', { pageWidth=size, pageHeight=size, compliance=VSC_NONE })
+local root = scene.new('VectorViewport', { width=size, height=size })
+local filter = scene.new('VectorFilter', { units=VUNIT_USERSPACE, x=0, y=0, width=size, height=size })
+filter.new('GaborFX', {
+   mode=GBM_PHASOR, wavelength=12, seed=7, angle=18, angleJitter=10,
+   profile=FLP_COSINE, stripeWidth=0.7, colourMap='cmap:magma'
+})
+check scene.mtAddDef('stripes', filter)
+root.new('VectorRectangle', { width=size, height=size, fill='white', filter='url(#stripes)' })
+
+local image <close> = obj.new('image', { width=size, height=size, bitsPerPixel=32, flags='NEW' })
+scene.bitmap = image.bitmap
+check scene.acDraw()
+local path = arg('output', 'gabor.png')
+local file <close> = obj.new('file', { path=path, flags=FL_NEW|FL_WRITE })
+check image.acSaveImage(file)
+print('Saved ' .. path)

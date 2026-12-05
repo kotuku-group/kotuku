@@ -6970,3 +6970,50 @@ end
       'kernelMatrix="0 1" kernelUnitLength="1.5 1"/>')
    assert(imageDifference(draw(mapped, 64), draw(fixed, 64)) is 0, 'Uniform mapped spacing must match the fixed grid')
 end
+
+@Test global function GaborSVGDefaultsAndNamespace()
+   local ns = 'xmlns:k="http://www.kotuku.dev/xmlns/svg" xmlns:foreign="urn:foreign"'
+   local svg <close> = document('<feGabor seed="1"/><foreign:feGabor seed="2"/>' ..
+      '<k:feGabor period="4 -1" wavelength="0" origin="3 junk" outputMode="vector" profile="7"/>', nil, 64, ns)
+   assert(effectXML(svg) is '<xvg:feGabor/>', f'Invalid settings must preserve the defaults: {effectXML(svg)}')
+
+   local height <close> = document('<k:feGabor outputMode="height" colorMap="cmap:viridis" period="25%" ' ..
+      'field="SourceAlpha" fieldMode="angle"/>', nil, 64, ns)
+   local xml = effectXML(height)
+   for attr in values(array<str> { 'xvg:outputMode="height"', 'colormap="cmap:viridis"', 'period="25% 25%"',
+         'field="SourceAlpha"', 'fieldMode="angle"' }) do
+      assert(xml.find(attr, 0, true), f'Missing {attr} in {xml}')
+   end
+end
+
+@Test global function GaborSVGFieldAndParametersRoundTrip()
+   local units = 'filterUnits="userSpaceOnUse"'
+   local producer = '<feTurbulence type="fractalNoise" baseFrequency="0.06" result="noise"/>'
+   local effect = [[<xvg:feGabor field="noise" fieldMode="angle" fieldChannel="red" fieldStrength="0.5"
+      seed="-9007199254740993" wavelength="12.5%" kernelCycles="3" density="16" angle="20" angleJitter="8"
+      wavelengthJitter="0.25" phase="0.25" profile="flat" mode="phasor" stripeWidth="0.5" origin="-2 3%"
+      period="64 100%" color-interpolation-filters="sRGB">
+      <stop offset="0" stop-color="blue"/><stop offset="1" stop-color="white"/>]]
+   local param = '<xvg:param target="phase" in="noise" min="0" max="1" channel="green"/>'
+   local plain <close> = document(producer .. effect .. '</xvg:feGabor>', nil, 64, KOTUKU_NS, units)
+   local mapped <close> = document(producer .. effect .. param .. '</xvg:feGabor>', nil, 64, KOTUKU_NS, units)
+   local xml = effectXML(mapped)
+   for attr in values(array<str> { 'field="effect0"', 'fieldMode="angle"', 'fieldChannel="red"', 'fieldStrength="0.5"',
+      'seed="-9007199254740993"', 'wavelength="12.5%"', 'kernelCycles="3"', 'density="16"', 'angle="20"',
+      'angleJitter="8"', 'wavelengthJitter="0.25"', 'phase="0.25"', 'profile="flat"', 'mode="phasor"',
+      'stripeWidth="0.5"', 'origin="-2 3%"', 'period="64 100%"', '<stop ', '<xvg:param target="phase" in="effect0"' }) do
+      assert(xml.find(attr, 0, true), f'Missing {attr} in {xml}')
+   end
+   local _, filter = check mapped.scene.mtFindDef('f')
+   local fx = obj.find(filter.children('GaborFX')[0])
+   assert(fx.xmlDef.startsWith('<xvg:feGabor field="effect0"') and fx.xmlDef.endsWith('</xvg:feGabor>'),
+      f'Primitive XMLDef must preserve the bound field and children: {fx.xmlDef}')
+   local before <close> = draw(mapped, 64)
+   local constant <close> = draw(plain, 64)
+   assert(imageDifference(before, constant) > 0, 'The phase map must change the pixels')
+   local loaded <close> = document(xml, nil, 64, KOTUKU_NS, units)
+   assert(effectXML(loaded) is xml, 'GaborFX EffectXML must round-trip identically')
+   local saved <close> = obj.new('svg', { statement=saveFilterDocument(mapped) })
+   local after <close> = draw(saved, 64)
+   assert(imageDifference(before, after) is 0, 'Saved SVG must reproduce the mapped stripes')
+end
