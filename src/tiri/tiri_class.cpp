@@ -1348,6 +1348,7 @@ static ERR run_script(extTiri *Self)
 
       // Capture callback results before conversion or nested message dispatch can overwrite Results.
       // An explicit sink selects a payload contract; otherwise a native callback returns an ERR code.
+
       bool explicit_result = false;
       for (int i = 0; Self->ProcArgs and (i < Self->TotalArgs); ++i) {
          const auto &arg = Self->ProcArgs[i];
@@ -1364,6 +1365,7 @@ static ERR run_script(extTiri *Self)
             }
          }
       }
+
       ERR callback_error = ERR::Okay;
       if (native_callback and (not explicit_result) and (results > 0) and
           (lua_type(Self->Lua, -results) IS LUA_TNUMBER)) {
@@ -1373,9 +1375,11 @@ static ERR run_script(extTiri *Self)
             callback_error = ERR(int(value));
          }
       }
+
       ERR error = ERR::Okay;
       if (results > 0) {
          kt::vector<std::string> array;
+
          array.resize(results);
          for (int i=0; i < results; i++) {
             size_t size;
@@ -1383,6 +1387,7 @@ static ERR run_script(extTiri *Self)
             if (str) array[i] = std::string_view(str, size);
             else Self->Error = error = ERR::LimitedSuccess;
          }
+
          Self->setResults(array);
          lua_pop(Self->Lua, results);  // pop returned values
       }

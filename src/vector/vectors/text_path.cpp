@@ -368,7 +368,9 @@ static void generate_text(extVectorText *Vector, agg::path_storage &Path)
    const double line_pitch = Vector->line_pitch(pt.line_spacing);
    const bool align_rows = needs_row_alignment(Vector);
 
-   const bool character_lines = decorate and (guide or Vector->Transition);
+   const bool positioned = (not guide) and (not Vector->txInlineSize) and
+      (not Vector->txCharX.empty() or not Vector->txCharY.empty());
+   const bool character_lines = decorate and (guide or Vector->Transition or positioned);
    const double decoration_step = Vector->GuidePath and ((Vector->GuideFlags & VMF::STRETCH) != VMF::NIL) ?
       std::max(1.0, Vector->txFontSize * 0.25) : 0;
    struct CharacterLine {
@@ -556,6 +558,9 @@ static void generate_text(extVectorText *Vector, agg::path_storage &Path)
    }
    else {
       double dx = 0, dy = 0; // Text coordinate tracking from (0,0), not transformed
+      size_t codepoint = 0;
+      const double origin_x = Vector->txX.scaled() ? Vector->txX * get_parent_width(Vector) : double(Vector->txX);
+      const double origin_y = Vector->txY.scaled() ? Vector->txY * get_parent_height(Vector) : double(Vector->txY);
       double longest_line_width = 0;
       int prev_glyph_index = 0;
       int char_index = 0;
@@ -580,6 +585,7 @@ static void generate_text(extVectorText *Vector, agg::path_storage &Path)
          const char *segment_end = nullptr; // End of the current wrapping segment
          unsigned previous_start = Path.total_vertices(), previous_end = previous_start;
          double previous_sx = 1, previous_shy = 0;
+         double chunk_x = 0;
          double visible_dx = 0; // Position after the last non-whitespace character of the visual line
          double ink_dx = 0; // Decorations stop at the last character that actually has an outline
          size_t row_first_char = 0;
@@ -628,9 +634,22 @@ static void generate_text(extVectorText *Vector, agg::path_storage &Path)
             const auto str = line.c_str() + current.cluster;
             const bool cluster_start = (i IS cluster_end);
             if (cluster_start) {
+               if (positioned) {
+                  const bool set_x = (codepoint < Vector->txCharX.size()) and std::isfinite(Vector->txCharX[codepoint]);
+                  const bool set_y = (codepoint < Vector->txCharY.size()) and std::isfinite(Vector->txCharY[codepoint]);
+                  if (set_x or set_y) {
+                     if (i) finish_row(dx - chunk_x, false);
+                     if (set_x) dx = Vector->txCharX[codepoint] - origin_x;
+                     if (set_y) dy = Vector->txCharY[codepoint] - origin_y;
+                     chunk_x = dx;
+                     prev_glyph_index = 0;
+                     line_started = false;
+                  }
+               }
                cluster_codepoints = 0;
                do { cluster_codepoints += shaped[cluster_end++].codepoints; }
                while ((cluster_end < shaped.size()) and (shaped[cluster_end].cluster IS current.cluster));
+               codepoint += cluster_codepoints;
             }
             const bool cluster_last = (i + 1 IS cluster_end);
 
@@ -812,7 +831,9 @@ static void generate_text(extVectorText *Vector, agg::path_storage &Path)
             if (current.glyph != shaped_glyph::INVISIBLE) prev_glyph_index = glyph.glyph_index;
          }
 
-         finish_row(dx, false); // Whitespace before a hard break is retained so that the caret of an edited line is stable
+         codepoint++; // Hard lines are separated by one newline in String.
+         // Retain trailing whitespace at a hard break for the editing caret.
+         finish_row(dx - chunk_x, false);
          dx = 0;
          dy += line_pitch;
          if (&line != &Vector->txLines.back()) dy += paragraph_spacing;
@@ -923,7 +944,7 @@ static void generate_text(extVectorText *Vector, agg::path_storage &Path)
       Vector->Bounds.bottom = std::max(Vector->Bounds.bottom, decoration_bounds.bottom);
    }
 
-   if (positioned_marks and Path.total_vertices()) {
+   if ((positioned or positioned_marks) and Path.total_vertices()) {
       const auto ink = get_bounds(Path);
       Vector->Bounds.left = std::min(Vector->Bounds.left, ink.left);
       Vector->Bounds.top = std::min(Vector->Bounds.top, ink.top);

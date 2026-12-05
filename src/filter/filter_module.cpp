@@ -27,12 +27,15 @@ OBJECTPTR clBlurFX = nullptr, clColourFX = nullptr, clCompositeFX = nullptr, clC
 OBJECTPTR clFloodFX = nullptr, clMergeFX = nullptr, clMorphologyFX = nullptr, clOffsetFX = nullptr;
 OBJECTPTR clTileFX = nullptr, clTurbulenceFX = nullptr, clRemapFX = nullptr, clLightingFX = nullptr;
 OBJECTPTR clGaborFX = nullptr;
-OBJECTPTR clDisplacementFX = nullptr, clWaveFunctionFX = nullptr, clCellularFX = nullptr, clPavingFX = nullptr;
+OBJECTPTR clDisplacementFX = nullptr, clCellularFX = nullptr, clPavingFX = nullptr;
 OBJECTPTR clGradientMapFX = nullptr, clMathFX = nullptr, clLookupFX = nullptr, clScatterFX = nullptr;
 OBJECTPTR clFlowFX = nullptr, clWeaveFX = nullptr;
 OBJECTPTR clRefractionFX = nullptr, clEdgeFX = nullptr, clPercentileFX = nullptr, clChannelFX = nullptr;
 OBJECTPTR clSymmetryFX = nullptr, clMotionBlurFX = nullptr, clRadialBlurFX = nullptr;
 OBJECTPTR clHalftoneFX = nullptr;
+static OBJECTPTR glCustomFX = nullptr;
+
+ERR init_customfx(OBJECTPTR &);
 
 static OBJECTPTR modDisplay = nullptr;
 static OBJECTPTR glModVector = nullptr;
@@ -55,6 +58,7 @@ static ERR MODInit(OBJECTPTR argModule, struct CoreBase *argCoreBase)
    if ((error = init_colourfx()) != ERR::Okay) return error;
    if ((error = init_compositefx()) != ERR::Okay) return error;
    if ((error = init_convolvefx()) != ERR::Okay) return error;
+   if ((error = init_customfx(glCustomFX)) != ERR::Okay) return error;
    if ((error = init_floodfx()) != ERR::Okay) return error;
    if ((error = init_mergefx()) != ERR::Okay) return error;
    if ((error = init_morphfx()) != ERR::Okay) return error;
@@ -64,7 +68,6 @@ static ERR MODInit(OBJECTPTR argModule, struct CoreBase *argCoreBase)
    if ((error = init_remapfx()) != ERR::Okay) return error;
    if ((error = init_lightingfx()) != ERR::Okay) return error;
    if ((error = init_displacementfx()) != ERR::Okay) return error;
-   if ((error = init_wavefunctionfx()) != ERR::Okay) return error;
    if ((error = init_gaborfx()) != ERR::Okay) return error;
    if ((error = init_cellularfx()) != ERR::Okay) return error;
    if ((error = init_channelfx()) != ERR::Okay) return error;
@@ -97,6 +100,7 @@ static ERR MODExpunge(void)
    if (clColourFX)         { FreeResource(clColourFX);         clColourFX = nullptr; }
    if (clCompositeFX)      { FreeResource(clCompositeFX);      clCompositeFX = nullptr; }
    if (clConvolveFX)       { FreeResource(clConvolveFX);       clConvolveFX = nullptr; }
+   if (glCustomFX)         { FreeResource(glCustomFX);         glCustomFX = nullptr; }
    if (clFloodFX)          { FreeResource(clFloodFX);          clFloodFX = nullptr; }
    if (clMergeFX)          { FreeResource(clMergeFX);          clMergeFX = nullptr; }
    if (clMorphologyFX)     { FreeResource(clMorphologyFX);     clMorphologyFX = nullptr; }
@@ -106,8 +110,7 @@ static ERR MODExpunge(void)
    if (clRemapFX)          { FreeResource(clRemapFX);          clRemapFX = nullptr; }
    if (clLightingFX)       { FreeResource(clLightingFX);       clLightingFX = nullptr; }
    if (clDisplacementFX)   { FreeResource(clDisplacementFX);   clDisplacementFX = nullptr; }
-   if (clWaveFunctionFX)   { FreeResource(clWaveFunctionFX);   clWaveFunctionFX = nullptr; }
-   if (clGaborFX) { FreeResource(clGaborFX); clGaborFX = nullptr; }
+   if (clGaborFX)          { FreeResource(clGaborFX);          clGaborFX = nullptr; }
    if (clCellularFX)       { FreeResource(clCellularFX);       clCellularFX = nullptr; }
    if (clChannelFX)        { FreeResource(clChannelFX);        clChannelFX = nullptr; }
    if (clPavingFX)         { FreeResource(clPavingFX);         clPavingFX = nullptr; }

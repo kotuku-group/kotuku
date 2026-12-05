@@ -20,6 +20,7 @@
       <class>ColourFX</class>
       <class>CompositeFX</class>
       <class>ConvolveFX</class>
+      <class>CustomFX</class>
       <class>DisplacementFX</class>
       <class>EdgeFX</class>
       <class>FilterEffect</class>
@@ -47,7 +48,6 @@
       <class>TileFX</class>
       <class>TurbulenceFX</class>
       <class>VectorFilter</class>
-      <class>WaveFunctionFX</class>
       <class>WeaveFX</class>
     </classes>
   </info>

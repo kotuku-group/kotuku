@@ -403,8 +403,8 @@ static ERR FILTEREFFECT_SET_X(extFilterEffect *Self, Unit &Value)
 XMLDef: Describes an individual filter primitive in SVG syntax.
 
 For most primitives the string contains the element name and attributes, without angle brackets.  Lighting
-and component transfer return complete elements.  Merge and wave function also return complete elements
-when they have child nodes, as do primitives with <code>xvg:param</code> children.  Use @VectorFilter.EffectXML for a
+and component transfer return complete elements.  Merge also returns a complete element when it has child nodes,
+as do primitives with <code>xvg:param</code> children.  Use @VectorFilter.EffectXML for a
 complete pipeline with input and result attributes.  Merge nodes and parameter maps use result names from that fragment.
 
 Expressions specific to Kōtuku use the Kōtuku XML namespace.  Declare the `kotuku` prefix and, for image

@@ -128,6 +128,9 @@ static uint32_t animation_field(std::string_view Attribute, objVector &Vector)
       case SVF_r: return strhash("radius");
       case SVF_rx: return strhash(Vector.classID() IS CLASSID::VECTORRECTANGLE ? "cornerX" : "radiusX");
       case SVF_ry: return strhash(Vector.classID() IS CLASSID::VECTORRECTANGLE ? "cornerY" : "radiusY");
+      case SVF_preserveAspectRatio: return strhash("aspectRatio");
+      case SVF_font_style: return strhash("fontStyle");
+      case SVF_font_weight: return strhash("weight");
       case SVF_font_family: return strhash("face");
       case SVF_font_size: return strhash("fontSize");
       case SVF_text_anchor: return strhash("align");
@@ -181,6 +184,26 @@ std::string anim_base::read_orig_value(objVector &Vector, const std::string &Fal
    const auto field = animation_field(target_attrib, Vector);
 
    switch (attribute) {
+      case SVF_viewBox:
+         if (Vector.classID() IS CLASSID::VECTORVIEWPORT) {
+            auto &vp = (objVectorViewport &)Vector;
+            double x, y, width, height;
+            vp.getViewX(x);
+            vp.getViewY(y);
+            vp.getViewWidth(width);
+            vp.getViewHeight(height);
+            return std::format("{} {} {} {}", x, y, width, height);
+         }
+         break;
+      case SVF_points:
+         if (Vector.classID() IS CLASSID::VECTORPOLYGON) {
+            std::span<VectorPoint> points;
+            if (((objVectorPolygon &)Vector).getPointsArray(points) != ERR::Okay) return Fallback;
+            std::string result;
+            for (const auto &point : points) result += std::format("{},{} ", point.X, point.Y);
+            return result;
+         }
+         break;
       case SVF_d:
          if (Vector.classID() IS CLASSID::VECTORPATH) return animation_path((objVectorPath &)Vector);
          break;
@@ -202,6 +225,21 @@ std::string anim_base::read_orig_value(objVector &Vector, const std::string &Fal
       case SVF_fill_opacity:
          return (Vector.FillOpacity != 1.0 or Fallback.empty()) ? animation_number(Vector.FillOpacity) : Fallback;
       case SVF_opacity: return animation_number(Vector.Opacity);
+      case SVF_preserveAspectRatio:
+         if (Vector.classID() IS CLASSID::VECTORVIEWPORT) return save_aspect_ratio(Vector.get<ARF>(field));
+         break;
+      case SVF_font_style: {
+         std::string definition;
+         if (Vector.get(field, definition) != ERR::Okay) return Fallback;
+         const auto style = kt::font_traits::style_part(definition);
+         std::string result = kt::font_traits::style_traits(style).italic ? "italic" : "normal";
+         kt::font_traits::for_each_descriptor(style, [&](auto Key, auto Value, bool HasValue) {
+            if (HasValue and (Key IS "slant") and (svtonum<double>(Value) != 0)) {
+               result = "oblique " + std::string(Value) + "deg";
+            }
+         });
+         return result;
+      }
       case SVF_text_anchor: {
          const auto align = Vector.get<ALIGN>(field);
          if ((align & ALIGN::RIGHT) != ALIGN::NIL) return "end";
@@ -216,7 +254,15 @@ std::string anim_base::read_orig_value(objVector &Vector, const std::string &Fal
    if (descriptor and (descriptor->Flags & FD_UNIT)) {
       Unit value;
       if (!Vector.get(field, value)) {
-         return animation_number(value.scaled() ? value.Value * 100 : value.Value) + (value.scaled() ? "%" : "");
+         auto result = animation_number(value.scaled() ? value.Value * 100 : value.Value) + (value.scaled() ? "%" : "");
+         if ((Vector.classID() IS CLASSID::VECTORTEXT) and ((attribute IS SVF_x) or (attribute IS SVF_y))) {
+            auto &text = (objVectorText &)Vector;
+            std::span<double> positions;
+            if (attribute IS SVF_x) text.getCharX(positions);
+            else text.getCharY(positions);
+            for (size_t i=1; i < positions.size(); i++) result += " " + animation_number(positions[i]);
+         }
+         return result;
       }
    }
    else if (descriptor and (descriptor->Flags & (FD_ARRAY|FD_VECTOR))) {
@@ -237,6 +283,7 @@ std::string anim_base::read_orig_value(objVector &Vector, const std::string &Fal
       if (value IS "MiterSmart") return "miter-clip";
       if (value IS "MiterRound") return "miter-round";
       if ((attribute IS SVF_stroke_linejoin) or (attribute IS SVF_stroke_linecap) or
+          (attribute IS SVF_fill_rule) or (attribute IS SVF_clip_rule) or
           (attribute IS SVF_stroke_innerjoin) or (attribute IS SVF_close) or (attribute IS SVF_envelope)) {
          for (auto &c : value) c = std::tolower((unsigned char)c);
       }
@@ -435,12 +482,12 @@ double anim_base::interpolate_numeric(double From, double To, double Progress) c
 {
    const auto offset = To;
 
-   if (accumulate and !(values.empty() and from.empty() and !to.empty())) {
-      // Cumulative animation is not permitted for:
-      // * The 'to animation' where 'from' is undefined.
-
-      From += offset * repeat_index;
-      To += offset * repeat_index;
+   if (accumulate and (repeat_index > 0) and !(values.empty() and from.empty() and !to.empty())) {
+      // Each completed iteration contributes its final value, regardless of the current keyframe.
+      double repeat_offset = To;
+      if (not values.empty()) read_numseq(values.back(), { &repeat_offset });
+      From += repeat_offset * repeat_index;
+      To += repeat_offset * repeat_index;
    }
 
    if (additive IS ADD::SUM) {
@@ -458,17 +505,44 @@ double anim_base::interpolate_numeric(double From, double To, double Progress) c
 }
 
 //********************************************************************************************************************
-// Suitable for <set> instructions only.  Very straight-forward as there is no interpolation.
+// Select the interval between two consecutive values and its local progress (Count >= 2).
+
+size_t anim_base::value_interval(size_t Count, double &Progress) const noexcept
+{
+   if ((timing.size() IS Count) and (calc_mode != CMODE::PACED)) {
+      size_t index = 0;
+      while ((index + 2 < Count) and (seek >= timing[index+1])) index++;
+      Progress = interval_seek(seek, timing[index], timing[index+1]);
+      return index;
+   }
+
+   const double position = std::clamp(seek, 0.0, 1.0) * (Count - 1);
+   const size_t index = std::min(size_t(position), Count - 2);
+   Progress = position - index;
+   return index;
+}
+
+//********************************************************************************************************************
+// Each discrete frame holds until the next key time, including the final frame through the active end.
+
+size_t anim_base::discrete_index(size_t Count) const noexcept
+{
+   // Normalising a decimal boundary (e.g. 3.3s / 10s) can round just below its key time.
+   const double progress = std::clamp(seek + 8 * DBL_EPSILON * seek, 0.0, 1.0);
+   if (timing.size() IS Count) {
+      return std::upper_bound(timing.begin() + 1, timing.end(), progress) - timing.begin() - 1;
+   }
+   return std::min(size_t(progress * Count), Count - 1);
+}
+
+//********************************************************************************************************************
 
 std::string anim_base::get_string()
 {
-   if (not from.empty()) {
-      if (seek < 0.5) return from;
-      else if (not to.empty()) return to;
-      else return target_attrib_orig;
-   }
-   else if (not to.empty()) return to;
-   else return target_attrib_orig;
+   if (non_interpolating) return to;
+   if (not values.empty()) return values[discrete_index(values.size())];
+   if (discrete_index(2) IS 0) return from.empty() ? target_attrib_orig : from;
+   return to.empty() ? target_attrib_orig : to;
 }
 
 //********************************************************************************************************************
@@ -476,60 +550,35 @@ std::string anim_base::get_string()
 
 double anim_base::get_dimension(objVector &Vector, FIELD Field)
 {
-   double from_val, to_val;
+   if (non_interpolating) return svtonum<double>(to);
+
+   double from_val = 0, to_val = 0;
    double seek_to = seek;
 
    if (not values.empty()) {
-      int i;
-
-      if (calc_mode IS CMODE::PACED) {
-         const auto dist_pos = seek * get_total_dist();
-         for (i=0; (i < std::ssize(distances)-1) and (distances[i+1] < dist_pos); i++);
-         seek_to = interval_seek(dist_pos, distances[i], distances[i+1]);
-         // keyTiming is not permitted in PACED mode.
+      const auto count = values.size();
+      if ((calc_mode IS CMODE::DISCRETE) or (count IS 1)) {
+         read_numseq(values[discrete_index(count)], { &from_val });
+         to_val = from_val;
       }
-      else if (calc_mode IS CMODE::SPLINE) {
-         if (spline_paths.empty()) return 0;
-
-         i = 0;
-         if (timing.size() IS spline_paths.size()) {
-            for (i=0; (i < std::ssize(timing)-1) and (timing[i+1] < seek_to); i++);
-            i = std::clamp<int>(i, 0, timing.size() - 1);
+      else {
+         size_t i = 0;
+         if (calc_mode IS CMODE::PACED) {
+            const auto position = seek * get_total_dist();
+            while ((i + 2 < count) and (distances[i+1] < position)) i++;
+            seek_to = interval_seek(position, distances[i], distances[i+1]);
          }
          else {
-            // When no timing is specified, the 'values' are distributed evenly.  This determines
-            // what spline-path we are going to use.
+            i = value_interval(count, seek_to);
 
-            i = std::clamp<int>(int(seek * std::ssize(spline_paths)), 0, std::ssize(spline_paths) - 1);
+            if (calc_mode IS CMODE::SPLINE) {
+               if (spline_paths.size() != count - 1) return 0;
+               seek_to = spline_seek(spline_paths[i], seek_to);
+            }
          }
-
-         auto &sp = spline_paths[i]; // sp = The spline we're going to use
-
-         // Rather than use distance, we're going to use the 'x' position as a lookup on the horizontal axis.
-         // The paired y value then gives us the 'real' seek_to value.
-         // The spline points are already sorted by the x value to make this easier.
-
-         const double x = (seek >= 1.0) ? 1.0 :
-            fmod(seek, 1.0 / double(std::ssize(spline_paths))) * std::ssize(spline_paths);
-
-         seek_to = spline_seek(sp, x);
+         read_numseq(values[i], { &from_val });
+         read_numseq(values[i+1], { &to_val });
       }
-      else { // CMODE::LINEAR
-         if (timing.size() IS values.size()) {
-            seek_to = seek * timing.back(); // In discrete mode the last time doesn't have to be 1.0
-
-            for (i=0; (i < std::ssize(timing)-1) and (timing[i+1] < seek_to); i++);
-            i = std::clamp<int>(i, 0, timing.size() - 2);
-            seek_to = interval_seek(seek_to, timing[i], timing[i+1]);
-         }
-         else {
-            i = std::clamp<int>(int((values.size()-1) * seek), 0, values.size() - 2);
-            seek_to = mod_seek(seek, values.size());
-         }
-      }
-
-      read_numseq(values[i], { &from_val });
-      read_numseq(values[i+1], { &to_val });
    }
    else if (not from.empty()) {
       if (not to.empty()) {
@@ -556,29 +605,8 @@ double anim_base::get_dimension(objVector &Vector, FIELD Field)
    }
    else return 0;
 
-   const auto offset = to_val;
-
-   if (accumulate and !(values.empty() and from.empty() and !to.empty())) {
-      // Cumulative animation is not permitted for:
-      // * The 'to animation' where 'from' is undefined.
-      // * Animations that do not repeat
-
-      from_val += offset * repeat_index;
-      to_val += offset * repeat_index;
-   }
-
-   if (additive IS ADD::SUM) {
-      from_val += offset;
-      to_val   += offset;
-   }
-
-   if (calc_mode IS CMODE::DISCRETE) {
-      if (seek_to < 0.5) return from_val;
-      else return to_val;
-   }
-   else { // CMODE::LINEAR
-      return from_val + ((to_val - from_val) * seek_to);
-   }
+   if (values.empty() and (calc_mode IS CMODE::DISCRETE)) seek_to = discrete_index(2);
+   return interpolate_numeric(from_val, to_val, seek_to);
 }
 
 //********************************************************************************************************************
@@ -586,6 +614,11 @@ double anim_base::get_dimension(objVector &Vector, FIELD Field)
 FRGB anim_base::get_colour_value(objVector &Vector, FIELD Field)
 {
    VectorPainter from_col, to_col;
+   if (non_interpolating) {
+      vec::ReadPainter(nullptr, to, &to_col, nullptr);
+      return to_col.Colour;
+   }
+
    double seek_to = seek;
 
    if (not values.empty()) {
@@ -732,23 +765,12 @@ bool anim_value::select_path_frames(const PATH *&From, const PATH *&To, double &
       }
 
       if (calc_mode IS CMODE::DISCRETE) {
-         if (timing.size() IS count) {
-            while ((index + 1 < count) and (Progress >= timing[index+1])) index++;
-         }
-         else index = std::min(size_t(Progress * count), count - 1);
+         index = discrete_index(count);
          From = To = &path_values[index];
          return true;
       }
 
-      if ((timing.size() IS count) and (calc_mode != CMODE::PACED)) {
-         while ((index + 2 < count) and (Progress >= timing[index+1])) index++;
-         Progress = interval_seek(Progress, timing[index], timing[index+1]);
-      }
-      else { // Uniform intervals.  Paths have no distance metric, so paced timing is treated as linear.
-         index = std::min(size_t(Progress * (count - 1)), count - 2);
-         Progress = std::clamp(Progress * (count - 1) - index, 0.0, 1.0);
-      }
-
+      index = value_interval(count, Progress);
       From = &path_values[index];
       To   = &path_values[index+1];
    }

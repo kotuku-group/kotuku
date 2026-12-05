@@ -2,13 +2,7 @@
 //#define EXPORT_FILTER_BITMAP
 
 //********************************************************************************************************************
-// Runs the native unit tests through MODTest().  Options names a single suite, e.g. "filter:sampling",
-// "filter:derivatives", "filter:lookup", "filter:refraction", "filter:edge", "filter:tile", "filter:scatter",
-// "filter:flow", "filter:weave", "filter:percentile", "filter:channel" or "filter:symmetry".
-// "filter:convolve" tests clipped convolution rows, "filter:motionblur" tests directional blur,
-// "filter:radialblur" tests zoom and spin blur, and
-// "filter:halftone" tests halftone lattice geometry and dot rendering.
-// An empty option runs every suite.
+// Runs the native unit tests through MODTest().
 
 #ifdef UNIT_TESTS
 void filter_unit_tests(std::string_view Options, int &Passed, int &Total)
@@ -78,7 +72,9 @@ static ERR render_filter_pass(extVectorFilter *Self, const filter_render_request
    bool completed = false;
 
    auto cleanup = kt::Defer([&]() {
+      if (render.InvokedCustom) Expanded = false;
       if (not completed) {
+         if (render.InvokedCustom and (not Self->collecting())) filter_modified(Self);
          for (auto effect : Self->Effects) effect->Target = nullptr;
          for (auto &step : render.Plan.Steps) release_filter_surface(Self, step.Surface);
          release_filter_surfaces(Self, render.WorkingSurfaces);

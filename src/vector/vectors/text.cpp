@@ -260,6 +260,7 @@ class extVectorText : public extVector {
    double txStartOffset; // TODO
    double txSpacing; // TODO
    double txXOffset, txYOffset; // X,Y adjustment for ensuring that the cursor is visible.
+   std::vector<double> txCharX, txCharY; // Absolute coordinates indexed by Unicode code point.
    std::vector<double> txDX, txDY; // A series of spacing adjustments that apply on a per-character level.
    std::vector<double> txRotate; // A series of angles that will rotate each individual character.
    objFont *txBitmapFont;
@@ -1153,6 +1154,52 @@ static ERR TEXT_GET_DisplaySize(extVectorText *Self, int *Value)
    }
 
    *Value = int(Self->txFontSize * 72.0 / DISPLAY_DPI);
+   return ERR::Okay;
+}
+
+/*********************************************************************************************************************
+-FIELD-
+CharX: Absolute X coordinates for individual characters in straight outline text.
+
+Index by Unicode code point in #String, counting line breaks.  An entry overrides #X for the corresponding
+character in user coordinates.  NaN or a missing entry leaves that axis at its current pen position.  Positions
+apply at shaping cluster boundaries in unwrapped text.
+
+*********************************************************************************************************************/
+
+static ERR TEXT_GET_CharX(extVectorText *Self, std::span<double> &Array)
+{
+   Array = Self->txCharX;
+   return ERR::Okay;
+}
+
+static ERR TEXT_SET_CharX(extVectorText *Self, std::span<const double> &Array)
+{
+   Self->txCharX.assign(Array.begin(), Array.end());
+   reset_path(Self);
+   return ERR::Okay;
+}
+
+/*********************************************************************************************************************
+-FIELD-
+CharY: Absolute Y coordinates for individual characters in straight outline text.
+
+Index by Unicode code point in #String, counting line breaks.  An entry overrides #Y for the corresponding
+character in user coordinates.  NaN or a missing entry leaves that axis at its current pen position.  Positions
+apply at shaping cluster boundaries in unwrapped text.
+
+*********************************************************************************************************************/
+
+static ERR TEXT_GET_CharY(extVectorText *Self, std::span<double> &Array)
+{
+   Array = Self->txCharY;
+   return ERR::Okay;
+}
+
+static ERR TEXT_SET_CharY(extVectorText *Self, std::span<const double> &Array)
+{
+   Self->txCharY.assign(Array.begin(), Array.end());
+   reset_path(Self);
    return ERR::Okay;
 }
 
@@ -4030,6 +4077,8 @@ static const FieldArray clTextFields[] = {
    { "Descent",       FDF_VIRTUAL|FDF_INT|FDF_R, TEXT_GET_Descent },
    { "DisplayHeight", FDF_VIRTUAL|FDF_INT|FDF_R, TEXT_GET_DisplayHeight },
    { "DisplaySize",   FDF_VIRTUAL|FDF_INT|FDF_R, TEXT_GET_DisplaySize },
+   { "CharX",         FDF_VIRTUAL|FDF_ARRAY|FDF_DOUBLE|FDF_RW|FDF_PURE, TEXT_GET_CharX, TEXT_SET_CharX },
+   { "CharY",         FDF_VIRTUAL|FDF_ARRAY|FDF_DOUBLE|FDF_RW|FDF_PURE, TEXT_GET_CharY, TEXT_SET_CharY },
    { "DX",            FDF_VIRTUAL|FDF_ARRAY|FDF_DOUBLE|FDF_RW|FDF_PURE, TEXT_GET_DX, TEXT_SET_DX },
    { "DY",            FDF_VIRTUAL|FDF_ARRAY|FDF_DOUBLE|FDF_RW|FDF_PURE, TEXT_GET_DY, TEXT_SET_DY },
    { "InlineSize",    FDF_VIRTUAL|FDF_DOUBLE|FDF_RW|FDF_PURE, TEXT_GET_InlineSize, TEXT_SET_InlineSize },

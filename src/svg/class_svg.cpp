@@ -2520,13 +2520,14 @@ content.
 
 #include "anim_metrics.cpp"
 #include "anim_light.cpp"
-#include "anim_timing.cpp"
 #include "anim_parsing.cpp"
 #include "anim_motion.cpp"
 #include "anim_transform.cpp"
-#include "anim_value.cpp"
+
 #include "gradients.cpp"
 #include "parser.cpp"
+#include "anim_value.cpp"
+#include "anim_timing.cpp"
 
 //********************************************************************************************************************
 

@@ -169,6 +169,26 @@
     </field>
 
     <field>
+      <name>CharX</name>
+      <comment>Absolute X coordinates for individual characters in straight outline text.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type>DOUBLE []</type>
+      <description>
+<p>Index by Unicode code point in <fl>String</fl>, counting line breaks.  An entry overrides <fl>X</fl> for the corresponding character in user coordinates.  NaN or a missing entry leaves that axis at its current pen position.  Positions apply at shaping cluster boundaries in unwrapped text.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>CharY</name>
+      <comment>Absolute Y coordinates for individual characters in straight outline text.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type>DOUBLE []</type>
+      <description>
+<p>Index by Unicode code point in <fl>String</fl>, counting line breaks.  An entry overrides <fl>Y</fl> for the corresponding character in user coordinates.  NaN or a missing entry leaves that axis at its current pen position.  Positions apply at shaping cluster boundaries in unwrapped text.</p>
+      </description>
+    </field>
+
+    <field>
       <name>CursorColumn</name>
       <comment>The current column position of the cursor.</comment>
       <access read="G" write="S">Get/Set</access>
