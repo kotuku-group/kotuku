@@ -31,6 +31,7 @@ filter_operation describe_filter_operation(const extFilterEffect *Effect)
             .Primary = filter_input_kind::SCALAR_MAP,
             .Format = filter_surface_format::RGBA8
          };
+      case CLASSID::HALFTONEFX:     return describe_halftonefx(Effect);
       case CLASSID::IMAGEFX:        return describe_imagefx(Effect);
       case CLASSID::LIGHTINGFX:     return describe_lightingfx(Effect);
       case CLASSID::LOOKUPFX:       return describe_lookupfx(Effect);

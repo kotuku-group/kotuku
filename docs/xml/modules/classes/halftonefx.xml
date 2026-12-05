@@ -1,0 +1,361 @@
+<?xml version="1.0"?>
+<?xml-stylesheet type="text/xsl" href="class.xsl"?>
+
+<book>
+  <info>
+    <name>HalftoneFX</name>
+    <type>class</type>
+    <module>Filter</module>
+    <comment>Converts an image into an amplitude-modulated screen of ink dots.</comment>
+    <version>1</version>
+    <id>f687137b</id>
+    <idstring>HALFTONEFX</idstring>
+    <category>Graphics</category>
+    <copyright>Paul Manias © 2010-2026</copyright>
+    <description>
+<p>HalftoneFX places dots on square, hexagonal, triangular or radial lattices. Dark source colours produce larger dots by default. Dot area is proportional to tone with the default response. A fully sized circle on a square lattice covers about 79% of its cell. Line screens vary bar width while retaining bar length, so both responses produce the same result.</p>
+<p>IMAGE composites dot colours over paper. HEIGHT returns floating-point dot coverage for downstream effects such as <class name="LightingFX">LightingFX</class>. CELL uses the lattice's own polygon. At unit scale with uniform modulation and aligned, unstroked cells, it renders contiguous pixelation. A radial CELL uses circles.</p>
+<p>Swirl twists the screen about its origin. Dot offsets displace the rendered marks along the primitive axes. Parameter maps and the optional ToneMap are sampled at the swirled cell centre, before applying the offsets. ToneMap changes the screening tone while sampled dot colour still comes from Input.</p>
+<p>Use <class name="SVG">SVG</class>'s <code>xvg:feHalftone</code> element to define a screen in an SVG filter. For a multi-ink screen, make one pass for each ink at a different angle and multiply the passes over opaque paper with <class name="CompositeFX">CompositeFX</class>. Use a spacing of at least four device pixels to reduce aliasing and moiré.</p></description>
+    <source>
+      <file path="classes/">filter_halftone.cpp</file>
+    </source>
+  </info>
+
+  <actions>
+    <action>
+      <name>Draw</name>
+      <comment>Draws object graphics to drawable areas.</comment>
+      <prototype>ERR acDraw(*Object, DOUBLE X, DOUBLE Y, DOUBLE Width, DOUBLE Height)</prototype>
+      <tiriPrototype>err = Object.acDraw(X:num, Y:num, Width:num, Height:num)</tiriPrototype>
+      <input>
+        <param type="INT" name="X">The X position of the region to be drawn.</param>
+        <param type="INT" name="Y">The Y position of the region to be drawn.</param>
+        <param type="INT" name="Width">The width of the region to be drawn.</param>
+        <param type="INT" name="Height">The height of the region to be drawn.</param>
+      </input>
+    </action>
+
+  </actions>
+
+  <fields>
+    <field>
+      <name>Angle</name>
+      <comment>Clockwise lattice rotation in degrees.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+    </field>
+
+    <field>
+      <name>Channel</name>
+      <comment>Colour channel that supplies tone. Defaults to luminance.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="MCH">MCH</type>
+      <description>
+<types lookup="MCH"/>
+      </description>
+    </field>
+
+    <field>
+      <name>ColourSource</name>
+      <comment>Fixed ink or the sampled source colour and alpha.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="HTC">HTC</type>
+      <description>
+<types lookup="HTC"/>
+      </description>
+    </field>
+
+    <field>
+      <name>DotAngle</name>
+      <comment>Additional clockwise rotation of each dot in degrees.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+    </field>
+
+    <field>
+      <name>DotOffsetX</name>
+      <comment>Displaces each rendered dot along the primitive X axis. Defaults to zero.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>UNIT</type>
+    </field>
+
+    <field>
+      <name>DotOffsetY</name>
+      <comment>Displaces each rendered dot along the primitive Y axis. Defaults to zero.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>UNIT</type>
+    </field>
+
+    <field>
+      <name>DotScale</name>
+      <comment>Dot size relative to nominal size, from zero to nine. Defaults to one.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+    </field>
+
+    <field>
+      <name>Gamma</name>
+      <comment>Positive exponent applied after polarity. Defaults to one.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+    </field>
+
+    <field>
+      <name>InkColour</name>
+      <comment>Straight sRGB ink colour. Defaults to opaque black.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>struct FRGB</type>
+    </field>
+
+    <field>
+      <name>InputMax</name>
+      <comment>Input tone mapped to one before polarity. Defaults to one.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+    </field>
+
+    <field>
+      <name>InputMin</name>
+      <comment>Input tone mapped to zero before polarity. Defaults to zero.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+    </field>
+
+    <field>
+      <name>Lattice</name>
+      <comment>Square, hexagonal, triangular or radial arrangement of dot centres.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="HTL">HTL</type>
+      <description>
+<types lookup="HTL"/>
+      </description>
+    </field>
+
+    <field>
+      <name>Modulation</name>
+      <comment>Interpolates from uniform dots at zero to tone-driven dots at one.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+    </field>
+
+    <field>
+      <name>Opacity</name>
+      <comment>Dot opacity multiplier from zero to one. Defaults to one.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+    </field>
+
+    <field>
+      <name>Order</name>
+      <comment>Order of overlapping dots. Defaults to lattice rows or radial rings.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="HTO">HTO</type>
+      <description>
+<types lookup="HTO"/>
+      </description>
+    </field>
+
+    <field>
+      <name>OriginX</name>
+      <comment>Lattice origin relative to the filter region's left edge. Defaults to 50% of its width.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>UNIT</type>
+    </field>
+
+    <field>
+      <name>OriginY</name>
+      <comment>Lattice origin relative to the filter region's top edge. Defaults to 50% of its height.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>UNIT</type>
+    </field>
+
+    <field>
+      <name>OutputMode</name>
+      <comment>RGBA8 image or scalar dot coverage. Height ignores ink and paper colours.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="FOM">FOM</type>
+      <description>
+<types lookup="FOM"/>
+      </description>
+    </field>
+
+    <field>
+      <name>PaperColour</name>
+      <comment>Straight sRGB background colour. Defaults to transparent.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>struct FRGB</type>
+    </field>
+
+    <field>
+      <name>Polarity</name>
+      <comment>Dark or light input areas produce larger dots. Defaults to dark.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="HTP">HTP</type>
+      <description>
+<types lookup="HTP"/>
+      </description>
+    </field>
+
+    <field>
+      <name>SampleMode</name>
+      <comment>Area averaging or bilinear point sampling. Defaults to area.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="HTA">HTA</type>
+      <description>
+<types lookup="HTA"/>
+      </description>
+    </field>
+
+    <field>
+      <name>Shade</name>
+      <comment>Mixes dot RGB towards the paper by this fraction times one minus the tone.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+    </field>
+
+    <field>
+      <name>Shape</name>
+      <comment>Circle, square, diamond, triangle, hexagon, hexagram, line or lattice cell.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="HTD">HTD</type>
+      <description>
+<types lookup="HTD"/>
+      </description>
+    </field>
+
+    <field>
+      <name>Spacing</name>
+      <comment>Positive lattice pitch. Defaults to 1.5% of the filter region's normalised diagonal.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>UNIT</type>
+    </field>
+
+    <field>
+      <name>StrokeWidth</name>
+      <comment>Outline width. Zero fills the dots. Percentages use the normalised filter diagonal.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>UNIT</type>
+    </field>
+
+    <field>
+      <name>Swirl</name>
+      <comment>Clockwise turns at the lattice origin, falling to zero at SwirlRadius.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+    </field>
+
+    <field>
+      <name>SwirlRadius</name>
+      <comment>Radius at which the twist reaches zero. Defaults to 50% of the normalised diagonal.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>UNIT</type>
+    </field>
+
+    <field>
+      <name>ThresholdMax</name>
+      <comment>Highest tone that produces a dot. Defaults to one.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+    </field>
+
+    <field>
+      <name>ThresholdMin</name>
+      <comment>Lowest tone that produces a dot. Defaults to zero.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+    </field>
+
+    <field>
+      <name>ToneMap</name>
+      <comment>Optional scalar or RGBA8 producer supplying tone at the swirled cell centre.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type class="FilterEffect">*FilterEffect</type>
+    </field>
+
+    <field>
+      <name>ToneResponse</name>
+      <comment>Dot area or radius proportional to tone. Defaults to area.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="HTR">HTR</type>
+      <description>
+<types lookup="HTR"/>
+      </description>
+    </field>
+
+    <field>
+      <name>XMLDef</name>
+      <comment>Describes the halftone primitive using the <class name="FilterEffect" field="XMLDef">FilterEffect.XMLDef</class> format.</comment>
+      <access read="G">Get</access>
+      <type>STRING</type>
+      <description>
+<p>The element is <code>xvg:feHalftone</code>. It includes non-default controls, the optional <code>toneMap</code> reference and an <code>xvg:param</code> child for each parameter map. Use <class name="VectorFilter" field="EffectXML">VectorFilter.EffectXML</class> to export the complete filter graph, including the primary input and the referenced producers.</p>
+      </description>
+      <tags>caller-owns-result</tags>
+    </field>
+
+  </fields>
+  <types>
+    <constants lookup="FOM" comment="Output modes for numerical filter effects.">
+      <const name="HEIGHT">Produce a single-component SCALAR_F32 floating-point surface for numerical filter inputs.</const>
+      <const name="IMAGE">Produce the usual RGBA8 colour image.</const>
+      <const name="NATIVE">BlurFX preserves its input format, including scalar and vector floats.</const>
+      <const name="VECTOR">Produce a two-component VECTOR_F32 floating-point surface.</const>
+    </constants>
+
+    <constants lookup="HTA" comment="Input sampling for HalftoneFX.">
+      <const name="AREA"/>
+      <const name="POINT"/>
+    </constants>
+
+    <constants lookup="HTC" comment="Dot colour source for HalftoneFX.">
+      <const name="INK"/>
+      <const name="SAMPLE"/>
+    </constants>
+
+    <constants lookup="HTD" comment="Dot shape for HalftoneFX.">
+      <const name="CELL"/>
+      <const name="CIRCLE"/>
+      <const name="DIAMOND"/>
+      <const name="HEXAGON"/>
+      <const name="HEXAGRAM"/>
+      <const name="LINE"/>
+      <const name="SQUARE"/>
+      <const name="TRIANGLE"/>
+    </constants>
+
+    <constants lookup="HTL" comment="Lattice geometry for HalftoneFX.">
+      <const name="HEXAGONAL"/>
+      <const name="RADIAL"/>
+      <const name="SQUARE"/>
+      <const name="TRIANGULAR"/>
+    </constants>
+
+    <constants lookup="HTO" comment="Compositing order for HalftoneFX.">
+      <const name="LARGEST_FIRST"/>
+      <const name="LATTICE"/>
+      <const name="SMALLEST_FIRST"/>
+    </constants>
+
+    <constants lookup="HTP" comment="Tone polarity for HalftoneFX.">
+      <const name="DARK"/>
+      <const name="LIGHT"/>
+    </constants>
+
+    <constants lookup="HTR" comment="Dot size response to tone for HalftoneFX.">
+      <const name="AREA"/>
+      <const name="RADIUS"/>
+    </constants>
+
+    <constants lookup="MCH" comment="Channel selection for scalar maps, such as height, ambient occlusion and roughness maps.">
+      <const name="ALPHA">The alpha channel.</const>
+      <const name="BLUE">The blue channel.</const>
+      <const name="GREEN">The green channel, which is the roughness channel of a packed ORM map.</const>
+      <const name="LUMINANCE">The luminance of the stored red, green and blue values, weighted 0.2126, 0.7152 and 0.0722.</const>
+      <const name="RED">The red channel.  This is the default, and the occlusion channel of a packed ORM map.</const>
+    </constants>
+
+  </types>
+  <structs>
+  </structs>
+</book>

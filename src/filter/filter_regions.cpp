@@ -63,6 +63,11 @@ static ERR filter_reach(const filter_render_context &Render, double &ReachX, dou
          PointReachX += x;
          PointReachY += y;
       }
+      else if (step.Effect->classID() IS CLASSID::HALFTONEFX) {
+         // Displaced dots can cover page pixels while sampling their original centres outside the page margin.
+         PointReachX += sampling.X;
+         PointReachY += sampling.Y;
+      }
    }
    return ERR::Okay;
 }

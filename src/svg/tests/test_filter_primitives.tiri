@@ -6611,3 +6611,93 @@ end
          f'The rotated assembly must draw ({strict}), got {p.red},{p.green},{p.blue},{p.alpha}')
    end
 end
+
+----------------------------------------------------------------------------------------------------------------------
+-- HalftoneFX through the SVG namespace, the native API and both XML export fields.
+
+@Test global function HalftoneRequiresKotukuNamespace()
+   local ns = 'xmlns:k="http://www.kotuku.dev/xmlns/svg" xmlns:foreign="urn:foreign"'
+   local svg <close> = document('<feHalftone spacing="1"/><foreign:feHalftone spacing="2"/>' ..
+      '<xvg:feHalftone spacing="3"/><k:feHalftone spacing="4" k:outputMode="height"/>', nil, 64, ns)
+   assert(effectXML(svg) is '<xvg:feHalftone in="SourceGraphic" spacing="4" xvg:outputMode="height"/>',
+      f'Only Halftone in the Kōtuku namespace must be parsed: {effectXML(svg)}')
+end
+
+@Test global function HalftoneRejectsInvalidAttributes()
+   local invalid <close> = document([[<xvg:feHalftone lattice="hex" spacing="0" origin="1 nope" angle="2deg"
+      swirl="nan" swirlRadius="-1" channel="cyan" polarity="negative" inputMin="0.5x" inputMax="inf"
+      gamma="0" threshold="0.8 0.2" sampleMode="bilinear" shape="star" dotScale="10" dotAngle="inf"
+      modulation="-0.5" toneResponse="diameter" strokeWidth="-2" dotOffset="1 2 3" inkColor="none"
+      paperColor="bogus" colorSource="source" shade="1.1" opacity="-0.1" order="reverse" outputMode="vector"
+      toneMap="missing"/>]], nil, 64, KOTUKU_NS)
+   local default <close> = document('<xvg:feHalftone/>', nil, 64, KOTUKU_NS)
+   assert(effectXML(invalid) is effectXML(default), f'Invalid controls must preserve defaults: {effectXML(invalid)}')
+
+   local single <close> = document('<xvg:feHalftone origin="50%" spacing="+12px" threshold="0.5" ' ..
+      'dotOffset="-0.125em" inkColour="currentColor" outputMode="height"/>', nil, 64, KOTUKU_NS)
+   assert(effectXML(single) is '<xvg:feHalftone in="SourceGraphic" spacing="12" threshold="0.5 0.5" ' ..
+      'dotOffset="-2 -2" xvg:outputMode="height"/>', f'Expected shared pair values and SVG lengths: {effectXML(single)}')
+end
+
+@Test global function HalftoneXMLRoundTrips()
+   local effects = [[
+   <xvg:feMath in="none" valueA="0.5" result="tone"/>
+   <feFlood flood-color="rgb(0 120 230)" result="colour"/>
+   <xvg:feHalftone in="colour" toneMap="tone" lattice="triangular" spacing="12.5%" origin="4px,50%"
+      angle="23" swirl="0.75" swirlRadius="75%" channel="red" polarity="light" inputMin="-0.25" inputMax="1.25"
+      gamma="1.25" threshold="0.05 0.95" sampleMode="point" shape="hexagram" dotScale="1.5" dotAngle="-15"
+      modulation="0.65" toneResponse="radius" strokeWidth="1.25" dotOffset="-2 6.25%" inkColor="rgb(16 64 128)"
+      paperColor="rgb(240 230 210 / 0.25)" colorSource="sample" shade="0.35" opacity="0.8" order="smallestFirst"
+      x="0" y="0" width="64" height="64" color-interpolation-filters="linearRGB" result="albedo">
+      <xvg:param target="dotOffsetX" in="tone" min="-6.25%" max="6.25%"/>
+      <xvg:param target="dotScale" in="colour" channel="blue" min="1.2" max="1.6"/>
+   </xvg:feHalftone>
+   <xvg:feHalftone in="SourceGraphic" shape="square" spacing="12" outputMode="height" result="coverage"/>
+   <xvg:feLighting in="coverage" in2="albedo" surfaceScale="3" specularConstant="0.3" ambient="#505050">
+      <feDistantLight azimuth="225" elevation="40"/>
+   </xvg:feLighting>]]
+   local svg <close> = document(effects, nil, 64, KOTUKU_NS)
+   local _, filter = check svg.scene.mtFindDef('f')
+   local screen = obj.find(filter.children('HalftoneFX')[0])
+   assert(screen.toneMap.id is filter.children('MathFX')[0], 'ToneMap must bind to the earlier scalar producer')
+   local definition = screen.xmlDef
+   assert(definition.startsWith('<xvg:feHalftone toneMap="effect0"') and
+      definition.find('<xvg:param target="dotOffsetX" in="effect0" min="-6.25%" max="6.25%"/>', 0, true) and
+      definition.endsWith('</xvg:feHalftone>'), f'XMLDef must include the named and parameter inputs: {definition}')
+
+   local xml = effectXML(svg)
+   for expected in values(array<str> { 'toneMap="effect0"', 'in="effect1"', 'lattice="triangular"', 'spacing="12.5%"',
+      'origin="4 50%"', 'angle="23"', 'swirl="0.75"', 'swirlRadius="75%"', 'channel="R"', 'polarity="light"',
+      'inputMin="-0.25"', 'inputMax="1.25"', 'gamma="1.25"', 'threshold="0.05 0.95"', 'sampleMode="point"',
+      'shape="hexagram"', 'dotScale="1.5"', 'dotAngle="-15"', 'modulation="0.65"', 'toneResponse="radius"',
+      'strokeWidth="1.25"', 'dotOffset="-2 6.25%"', 'inkColor="rgb(16 64 128)"',
+      'paperColor="rgb(240 230 210 / 0.25)"', 'colorSource="sample"', 'shade="0.35"', 'opacity="0.8"',
+      'order="smallestFirst"', 'xvg:outputMode="height"', 'x="0" y="0" width="64" height="64"',
+      'color-interpolation-filters="linearRGB"', '<xvg:param target="dotScale" in="effect1"' }) do
+      assert(xml.find(expected, 0, true), f'EffectXML must contain {expected}: {xml}')
+   end
+
+   local bmp <close> = draw(svg, 64)
+   assert(mGfx.ReadRGBPixel(bmp, 32, 32).alpha > 0, 'The screened albedo and scalar coverage must light the image')
+   local parsed <close> = document(xml, nil, 64, KOTUKU_NS)
+   local saved <close> = obj.new('svg', { statement=saveFilterDocument(svg) })
+   for restored in values(array<obj> { parsed, saved }) do
+      assert(effectXML(restored) is xml, 'Reloading the exported SVG must preserve the effect graph')
+      local rendered <close> = draw(restored, 64)
+      assert(imageDifference(bmp, rendered) is 0, 'Reloading must preserve the rendered pixels')
+   end
+end
+
+@Test global function HalftoneToneMapUsesEarlierImage()
+   local svg <close> = document([[<feFlood flood-color="#ff0000" result="tone"/>
+      <xvg:feHalftone in="SourceGraphic" toneMap="tone" channel="red" polarity="light" spacing="16"
+        shape="cell" colorSource="sample"/>]],
+      '<rect width="64" height="64" fill="blue" filter="url(#f)"/>', 64, KOTUKU_NS)
+   local bmp <close> = draw(svg, 64)
+   local p = mGfx.ReadRGBPixel(bmp, 32, 32)
+   assert((p.red is 0) and (p.blue is 255) and (p.alpha is 255), 'ToneMap supplies size and Input supplies the colour')
+
+   local vector <close> = document([[<xvg:feMath in="none" valueA="0.5 0.5" outputMode="vector" result="vector"/>
+      <xvg:feHalftone in="SourceGraphic" toneMap="vector"/>]], nil, 64, KOTUKU_NS)
+   assert(not effectXML(vector).find('toneMap=', 0, true), 'A vector field is not a valid halftone tone map')
+end

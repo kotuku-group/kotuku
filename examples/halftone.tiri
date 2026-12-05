@@ -1,0 +1,56 @@
+#!/usr/bin/env origo
+-- Render a tone ramp as ink dots and as embossed coverage.
+-- origo examples/halftone.tiri save=halftone.png
+
+   include 'svg', 'vector', 'filter', 'display', 'image'
+
+WIDTH <const> = 640
+HEIGHT <const> = 256
+
+local svg <close> = obj.new('svg', { statement = [[
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="256" viewBox="0 0 640 256">
+  <defs>
+    <linearGradient id="tone">
+      <stop stop-color="#202637"/>
+      <stop offset="1" stop-color="#fff1cf"/>
+    </linearGradient>
+  </defs>
+  <rect width="640" height="256" fill="#f5efe2"/>
+  <rect id="inkRamp" x="16" y="16" width="296" height="224" fill="url(#tone)"/>
+  <rect id="reliefRamp" x="328" y="16" width="296" height="224" fill="url(#tone)"/>
+</svg>]] })
+
+local scene = svg.scene
+scene.{ pageWidth=WIDTH, pageHeight=HEIGHT, compliance=VSC_NONE }
+
+function addFilter(Scene:obj, Name:str):obj
+   local filter = Scene.new('VectorFilter', { units=VUNIT_BOUNDING_BOX, primitiveUnits=VUNIT_USERSPACE,
+      x=0, y=0, width=1, height=1 })
+   check Scene.mtAddDef(Name, filter)
+   return filter
+end
+
+local ink = addFilter(scene, 'ink')
+ink.new('HalftoneFX', { lattice=HTL_HEXAGONAL, spacing=11, angle=15,
+   inkColour=struct<FRGB> { red=0.12, green=0.16, blue=0.25, alpha=1 },
+   paperColour=struct<FRGB> { red=0.97, green=0.92, blue=0.82, alpha=1 } })
+obj.find('inkRamp').filter = 'url(#ink)'
+
+local relief = addFilter(scene, 'relief')
+local albedo = relief.new('FloodFX', { colour='0.76,0.65,0.57,1' })
+local dots = relief.new('HalftoneFX', { sourceType=VSF_GRAPHIC, lattice=HTL_HEXAGONAL, spacing=11, angle=15,
+   outputMode=FOM_HEIGHT })
+local light = relief.new('LightingFX', { type=LT_COMBINED, input=dots, mix=albedo, scale=5,
+   constant=0.9, specularConstant=0.35, exponent=14,
+   ambient=struct<FRGB> { red=0.3, green=0.28, blue=0.32, alpha=1 } })
+check light.mtSetDistantLight(225, 42)
+obj.find('reliefRamp').filter = 'url(#relief)'
+
+local image <close> = obj.new('image', { width=WIDTH, height=HEIGHT, bitsPerPixel=32, flags='NEW' })
+scene.bitmap = image.bitmap
+check scene.acDraw()
+
+local path = arg('save', 'halftone.png')
+local file <close> = obj.new('file', { flags=FL_NEW|FL_WRITE, path=path })
+check image.acSaveImage(file)
+print(f'Saved {path}')

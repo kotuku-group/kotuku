@@ -352,6 +352,27 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     'ZERO: Substitute 0.0 for components with invalid domains or non-finite results.',
     'ERROR: Fail drawing with ERR::OutOfRange on the first invalid domain or non-finite result.')
 
+  enums('HTL', { type='int', start=0, comment='Lattice geometry for HalftoneFX.' },
+    'SQUARE', 'HEXAGONAL', 'TRIANGULAR', 'RADIAL')
+
+  enums('HTD', { type='int', start=0, comment='Dot shape for HalftoneFX.' },
+    'CIRCLE', 'SQUARE', 'DIAMOND', 'TRIANGLE', 'HEXAGON', 'HEXAGRAM', 'LINE', 'CELL')
+
+  enums('HTP', { type='int', start=0, comment='Tone polarity for HalftoneFX.' },
+    'DARK', 'LIGHT')
+
+  enums('HTA', { type='int', start=0, comment='Input sampling for HalftoneFX.' },
+    'AREA', 'POINT')
+
+  enums('HTR', { type='int', start=0, comment='Dot size response to tone for HalftoneFX.' },
+    'AREA', 'RADIUS')
+
+  enums('HTC', { type='int', start=0, comment='Dot colour source for HalftoneFX.' },
+    'INK', 'SAMPLE')
+
+  enums('HTO', { type='int', start=0, comment='Compositing order for HalftoneFX.' },
+    'LATTICE', 'LARGEST_FIRST', 'SMALLEST_FIRST')
+
   enums('LAY', { type='int', start=0, comment='Arrangement styles for PavingFX.' },
     'RUNNING: Horizontal courses shifted by RowOffset per row.',
     'STACK: Regular axis-aligned grid of rectangular elements.',
@@ -684,6 +705,45 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     base='FilterEffect', src='classes/filter_offset.cpp', output='classes/filter_offset_def.c',
     comment='Offset filter support class.', extended=true, references={ 'VSM' } }, [[
     ~int(VSM) ResampleMethod
+  ]])
+
+  klass('HalftoneFX', {
+    base='FilterEffect', src='classes/filter_halftone.cpp', output='classes/filter_halftone_def.c',
+    comment='Amplitude-modulated halftone screen.', extended=true,
+    references={ 'HTL', 'HTD', 'HTP', 'HTA', 'HTR', 'HTC', 'HTO', 'MCH', 'FOM' }
+  }, [[
+    ~unit Spacing          # Positive lattice pitch. Defaults to 1.5% of the filter region's normalised diagonal.
+    ~unit OriginX          # Lattice origin relative to the filter region's left edge. Defaults to 50% of its width.
+    ~unit OriginY          # Lattice origin relative to the filter region's top edge. Defaults to 50% of its height.
+    ~unit StrokeWidth      # Outline width. Zero fills the dots. Percentages use the normalised filter diagonal.
+    ~unit SwirlRadius      # Radius at which the twist reaches zero. Defaults to 50% of the normalised diagonal.
+    ~unit DotOffsetX       # Displaces each rendered dot along the primitive X axis. Defaults to zero.
+    ~unit DotOffsetY       # Displaces each rendered dot along the primitive Y axis. Defaults to zero.
+    ~double Angle          # Clockwise lattice rotation in degrees.
+    ~double Swirl          # Clockwise turns at the lattice origin, falling to zero at SwirlRadius.
+    ~double DotAngle       # Additional clockwise rotation of each dot in degrees.
+    ~double InputMin       # Input tone mapped to zero before polarity. Defaults to zero.
+    ~double InputMax       # Input tone mapped to one before polarity. Defaults to one.
+    ~double Gamma          # Positive exponent applied after polarity. Defaults to one.
+    ~double DotScale       # Dot size relative to nominal size, from zero to nine. Defaults to one.
+    ~double Modulation     # Interpolates from uniform dots at zero to tone-driven dots at one.
+    ~double Opacity        # Dot opacity multiplier from zero to one. Defaults to one.
+    ~double Shade          # Mixes dot RGB towards the paper by this fraction times one minus the tone.
+    ~double ThresholdMin   # Lowest tone that produces a dot. Defaults to zero.
+    ~double ThresholdMax   # Highest tone that produces a dot. Defaults to one.
+    ~struct(FRGB) InkColour   # Straight sRGB ink colour. Defaults to opaque black.
+    ~struct(FRGB) PaperColour # Straight sRGB background colour. Defaults to transparent.
+    ~int(HTL) Lattice      # Square, hexagonal, triangular or radial arrangement of dot centres.
+    ~int(HTD) Shape        # Circle, square, diamond, triangle, hexagon, hexagram, line or lattice cell.
+    ~int(MCH) Channel      # Colour channel that supplies tone. Defaults to luminance.
+    ~int(HTP) Polarity     # Dark or light input areas produce larger dots. Defaults to dark.
+    ~int(HTA) SampleMode   # Area averaging or bilinear point sampling. Defaults to area.
+    ~int(HTR) ToneResponse # Dot area or radius proportional to tone. Defaults to area.
+    ~int(HTC) ColourSource # Fixed ink or the sampled source colour and alpha.
+    ~int(HTO) Order        # Order of overlapping dots. Defaults to lattice rows or radial rings.
+    ~int(FOM) OutputMode   # RGBA8 image or scalar dot coverage. Height ignores ink and paper colours.
+    ~obj(FilterEffect) ToneMap # Optional scalar or RGBA8 producer supplying tone at the swirled cell centre.
+    ~string XMLDef         # XML description of the xvg:feHalftone primitive.
   ]])
 
   klass('PavingFX', {

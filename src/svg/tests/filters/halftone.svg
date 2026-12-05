@@ -1,0 +1,95 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+  xmlns:xvg="http://www.kotuku.dev/xmlns/svg" width="960" height="650" viewBox="0 0 960 650">
+  <title>Halftone screens</title>
+  <desc>The same landscape screened as monochrome dots, four process inks, lines, sampled hexagonal cells,
+    swirled radial dots and embossed dots.</desc>
+
+  <defs>
+    <linearGradient id="sky" x2="0" y2="100%">
+      <stop stop-color="#453263"/>
+      <stop offset="0.55" stop-color="#e48578"/>
+      <stop offset="1" stop-color="#ffcf83"/>
+    </linearGradient>
+    <linearGradient id="sun" x2="0" y2="100%">
+      <stop stop-color="#fff4bf"/>
+      <stop offset="1" stop-color="#ffa041"/>
+    </linearGradient>
+    <linearGradient id="hills" x2="0" y2="100%">
+      <stop stop-color="#9a6577"/>
+      <stop offset="1" stop-color="#3f3c64"/>
+    </linearGradient>
+    <linearGradient id="water" x2="0" y2="100%">
+      <stop stop-color="#75b3a7"/>
+      <stop offset="1" stop-color="#193a5a"/>
+    </linearGradient>
+    <g id="landscape">
+      <rect width="288" height="222" fill="url(#sky)"/>
+      <circle cx="198" cy="80" r="42" fill="url(#sun)"/>
+      <path d="M0 125L51 75 87 111 121 82 194 149 248 114 288 135V222H0Z" fill="url(#hills)"/>
+      <path d="M0 151L43 130 83 143 122 119 183 153 235 143 288 162V222H0Z" fill="#2d3b61"/>
+      <path d="M0 169Q56 151 113 170T229 169Q263 160 288 165V222H0Z" fill="url(#water)"/>
+      <path d="M171 175H246M158 183H227M184 192H248M150 201H209" fill="none" stroke="#f5c886"
+        stroke-width="3" stroke-linecap="round"/>
+      <path d="M0 222V199Q22 189 48 198T95 222Z" fill="#1b2845"/>
+    </g>
+
+    <filter id="mono" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">
+      <xvg:feHalftone spacing="7" angle="15" inkColor="#242032" paperColor="#f7ecd5"/>
+    </filter>
+    <filter id="cmyk" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">
+      <feFlood flood-color="white" result="paper"/>
+      <xvg:feHalftone in="SourceGraphic" result="cyan" channel="red" spacing="7" angle="15" inkColor="#00c4e4"/>
+      <feBlend in="cyan" in2="paper" mode="multiply" result="c"/>
+      <xvg:feHalftone in="SourceGraphic" result="magenta" channel="green" spacing="7" angle="75" inkColor="#ed1489"/>
+      <feBlend in="magenta" in2="c" mode="multiply" result="cm"/>
+      <xvg:feHalftone in="SourceGraphic" result="yellow" channel="blue" spacing="7" angle="0" inkColor="#ffe83d"/>
+      <feBlend in="yellow" in2="cm" mode="multiply" result="cmy"/>
+      <xvg:feHalftone in="SourceGraphic" result="black" channel="luminance" spacing="7" angle="45"
+        inkColor="black" opacity="0.72"/>
+      <feBlend in="black" in2="cmy" mode="multiply"/>
+    </filter>
+    <filter id="lines" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">
+      <xvg:feHalftone shape="line" spacing="7" angle="-26" inkColor="#702c47" paperColor="#f3d4b1"/>
+    </filter>
+    <filter id="hex" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">
+      <xvg:feHalftone lattice="hexagonal" shape="cell" spacing="13" modulation="0" colorSource="sample"
+        paperColor="#e9b490"/>
+    </filter>
+    <filter id="radial" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">
+      <xvg:feHalftone lattice="radial" spacing="9" origin="66% 37%" swirl="0.85" swirlRadius="75%"
+        shape="diamond" modulation="0.9" inkColor="#f4dcb5" paperColor="#25345c"
+        polarity="light" inputMin="0.12" gamma="0.8"/>
+    </filter>
+    <filter id="emboss" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">
+      <feFlood flood-color="#b7a0c5" result="albedo"/>
+      <xvg:feHalftone in="SourceGraphic" lattice="hexagonal" spacing="9" outputMode="height" result="coverage"/>
+      <xvg:feLighting in="coverage" in2="albedo" surfaceScale="5" diffuseConstant="0.9" specularConstant="0.45"
+        specularExponent="14" ambient="#55516b">
+        <feDistantLight azimuth="228" elevation="42"/>
+      </xvg:feLighting>
+    </filter>
+  </defs>
+
+  <rect width="960" height="650" fill="#f2eee6"/>
+  <g fill="#25243b" font-family="DejaVu Sans">
+    <text x="32" y="58" font-size="37" font-weight="bold">Halftone screens</text>
+    <text x="33" y="84" font-size="15" fill="#565267">One landscape, six ways to turn tone into pattern.</text>
+
+    <use xlink:href="#landscape" filter="url(#mono)" transform="translate(32 112)"/>
+    <use xlink:href="#landscape" filter="url(#cmyk)" transform="translate(336 112)"/>
+    <use xlink:href="#landscape" filter="url(#lines)" transform="translate(640 112)"/>
+    <use xlink:href="#landscape" filter="url(#hex)" transform="translate(32 384)"/>
+    <use xlink:href="#landscape" filter="url(#radial)" transform="translate(336 384)"/>
+    <use xlink:href="#landscape" filter="url(#emboss)" transform="translate(640 384)"/>
+
+    <g font-size="16" font-weight="bold">
+      <text x="32" y="358">Monochrome dots</text>
+      <text x="336" y="358">CMYK overprint</text>
+      <text x="640" y="358">Line screen</text>
+      <text x="32" y="630">Hexagonal pixelation</text>
+      <text x="336" y="630">Radial swirl</text>
+      <text x="640" y="630">Embossed dots</text>
+    </g>
+  </g>
+</svg>
