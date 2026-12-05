@@ -340,6 +340,7 @@ static ERR describe_filter_xml(extFilterEffect *Effect, filter_xml_element &Elem
       case CLASSID::FLOODFX:        error = flood_xml(*Effect, Element); break;
       case CLASSID::FLOWFX:         error = flow_xml(*Effect, Element); break;
       case CLASSID::GRADIENTMAPFX:  error = gradientmap_xml(*Effect, Element); break;
+      case CLASSID::HALFTONEFX:     error = halftone_xml(*Effect, Element); break;
       case CLASSID::IMAGEFX:        error = image_xml(*Effect, Element); break;
       case CLASSID::LIGHTINGFX:     error = lighting_xml(*Effect, Element); break;
       case CLASSID::LOOKUPFX:       error = lookup_xml(*Effect, Element); break;
@@ -409,8 +410,8 @@ ERR bind_filter_xml_input(filter_xml_element &Element, CSTRING Attribute, VSF So
 //********************************************************************************************************************
 
 //********************************************************************************************************************
-// Writes a named input that accepts standard sources as well as earlier results, such as the FlowFX field and the
-// RefractionFX height map.  An unbound input is omitted.
+// Writes a named input such as the FlowFX field, HalftoneFX tone map or RefractionFX height map.
+// An unbound input is omitted.
 
 static ERR bind_source_input_xml(const filter_named_input &Input, CSTRING Attribute, filter_xml_element &Element,
    const filter_positions &Positions, size_t Consumer, std::span<filter_xml_element> Graph = {})
@@ -424,6 +425,10 @@ static const filter_named_input * source_input_xml(extFilterEffect *Effect, CSTR
    if (not Effect->FilterExtension or Effect->FilterExtension->Inputs.empty()) return nullptr;
    if (Effect->classID() IS CLASSID::FLOWFX) {
       Attribute = "field";
+      return &Effect->FilterExtension->Inputs[0];
+   }
+   else if (Effect->classID() IS CLASSID::HALFTONEFX) {
+      Attribute = "toneMap";
       return &Effect->FilterExtension->Inputs[0];
    }
    else if (Effect->classID() IS CLASSID::REFRACTIONFX) {

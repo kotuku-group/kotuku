@@ -78,9 +78,16 @@ static ERR filter_reach(const filter_render_context &Render, double &ReachX, dou
       ReachX += reach.X;
       ReachY += reach.Y;
       EntireRegion = EntireRegion or reach.EntireRegion;
-      const auto [x, y] = filter_point_reach(Render, step, reach);
-      PointReachX += x;
-      PointReachY += y;
+      if (step.Effect->classID() IS CLASSID::HALFTONEFX) {
+         // Displaced dots can cover page pixels while sampling their original centres outside the page margin.
+         PointReachX += reach.X;
+         PointReachY += reach.Y;
+      }
+      else {
+         const auto [x, y] = filter_point_reach(Render, step, reach);
+         PointReachX += x;
+         PointReachY += y;
+      }
    }
    return ERR::Okay;
 }

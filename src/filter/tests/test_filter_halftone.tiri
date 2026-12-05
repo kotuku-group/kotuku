@@ -1,0 +1,494 @@
+   include 'vector', 'filter'
+   module display as mGfx
+   module vector as mVec
+
+SIZE <const> = 64
+
+function makeScene(ColourSpace:num, Transform:str):<obj, obj, obj>
+   local scene = obj.new('VectorScene', { pageWidth=SIZE, pageHeight=SIZE, compliance=VSC_NONE })
+   local root = scene.new('VectorViewport', { width=SIZE, height=SIZE, colourSpace=VCS_SRGB })
+   local filter = scene.new('VectorFilter', { units=VUNIT_USERSPACE, primitiveUnits=VUNIT_USERSPACE,
+      x=0, y=0, width=SIZE, height=SIZE, colourSpace=ColourSpace ?? VCS_SRGB })
+   check scene.mtAddDef('dots', filter)
+   local group = root.new('VectorGroup', { filter='url(#dots)' })
+   if Transform then
+      local _, matrix = check group.mtNewMatrix(false)
+      check mVec.ParseTransform(matrix, Transform)
+   end
+   return scene, filter, group
+end
+
+function draw(Scene:obj, Clip:table, Background:str):obj
+   local bitmap = obj.new('Bitmap', { width=SIZE, height=SIZE, bitsPerPixel=32,
+      flags=BMF_ALPHA_CHANNEL, bkgd=Background ?? '0,0,0,0', blendMode=BLM_NONE })
+   check bitmap.acClear()
+   if Clip then check bitmap.mtSetClipRegion(Clip.left, Clip.top, Clip.right, Clip.bottom) end
+   Scene.bitmap = bitmap
+   check Scene.acDraw()
+   Scene.bitmap = nil
+   return bitmap
+end
+
+function alpha(Bitmap:obj, X:num, Y:num):num
+   return mGfx.ReadRGBPixel(Bitmap, X, Y).alpha
+end
+
+function packed(Bitmap:obj, X:num, Y:num):num
+   local p = mGfx.ReadRGBPixel(Bitmap, X, Y)
+   return (p.alpha << 24) | (p.red << 16) | (p.green << 8) | p.blue
+end
+
+function colour(R:num, G:num, B:num, A:num):struct<FRGB>
+   local c = struct<FRGB>
+   c.red = R
+   c.green = G
+   c.blue = B
+   c.alpha = A
+   return c
+end
+
+@Test function DefaultsAndValidation()
+   local scene <close>, filter = makeScene()
+   local fx = filter.new('HalftoneFX', {})
+   assert(fx.sourceType is VSF_GRAPHIC, 'First effect uses SourceGraphic')
+   assert((fx.lattice is HTL_SQUARE) and (fx.shape is HTD_CIRCLE), 'Lattice and shape defaults')
+   assert(math.abs(fx.spacing - 0.015) < 1e-12 and (fx.originX is 0.5) and (fx.originY is 0.5), 'Unit defaults')
+   assert((fx.sampleMode is HTA_AREA) and (fx.toneResponse is HTR_AREA), 'Sampling and response defaults')
+   assert((fx.channel is MCH_LUMINANCE) and (fx.polarity is HTP_DARK), 'Channel and polarity defaults')
+   assert((fx.dotScale is 1) and (fx.modulation is 1) and (fx.opacity is 1), 'Fully modulated opaque ink')
+   assert((fx.outputMode is FOM_IMAGE) and (fx.order is HTO_LATTICE), 'Output format and order defaults')
+   assert((fx.inkColour.alpha is 1) and (fx.paperColour.alpha is 0), 'Black ink and transparent paper')
+   assert(fx.set('spacing', 0) is ERR_OutOfRange, 'Spacing is positive')
+   assert(fx.set('spacing', '-1%') is ERR_OutOfRange, 'Scaled spacing is positive')
+   assert(fx.set('originX', 0 / 0) is ERR_InvalidValue, 'Origin must be finite')
+   assert(fx.set('angle', 1 / 0) is ERR_InvalidValue, 'Angle must be finite')
+   assert(fx.set('dotScale', 10) is ERR_OutOfRange, 'Dot scale is at most nine')
+   assert(fx.set('dotScale', -1) is ERR_OutOfRange, 'Dot scale is nonnegative')
+   assert(fx.set('modulation', 1.01) is ERR_OutOfRange, 'Modulation is at most one')
+   assert(fx.set('gamma', 0) is ERR_OutOfRange, 'Gamma is positive')
+   assert(fx.set('inputMax', 1 / 0) is ERR_InvalidValue, 'Input endpoints must be finite')
+   assert((fx.strokeWidth is 0) and (fx.shade is 0), 'Filled, unshaded dots by default')
+   assert((fx.thresholdMin is 0) and (fx.thresholdMax is 1), 'The full tone range is allowed by default')
+   assert(fx.set('lattice', 99) is ERR_OutOfRange, 'Reject an unknown lattice')
+   assert(fx.set('shape', 99) is ERR_OutOfRange, 'Reject an unknown shape')
+   assert(fx.set('colourSource', 99) is ERR_OutOfRange, 'Reject an unknown colour source')
+   assert(fx.set('strokeWidth', '-5%') is ERR_OutOfRange, 'Reject negative stroke widths')
+   assert(fx.set('strokeWidth', 1 / 0) is ERR_InvalidValue, 'Stroke widths must be finite')
+   assert(fx.set('shade', 1.01) is ERR_OutOfRange, 'Shade is at most one')
+   assert(fx.set('thresholdMax', 0.75) is ERR_Okay, 'Accept an upper tone threshold')
+   assert(fx.set('thresholdMin', 0.8) is ERR_InvalidValue, 'Reject crossed thresholds')
+   assert(fx.set('thresholdMin', 0.5) is ERR_Okay, 'Accept a lower tone threshold')
+   assert(fx.set('thresholdMax', 0.25) is ERR_InvalidValue, 'Preserve the threshold range in either setter')
+   assert((fx.thresholdMin is 0.5) and (fx.thresholdMax is 0.75), 'Rejected setters preserve the last range')
+   assert(fx.set('outputMode', FOM_VECTOR) is ERR_OutOfRange, 'Reject vector output')
+   fx.{ lattice='Hexagonal', shape='Diamond', order='LargestFirst' }
+   assert((fx.lattice is HTL_HEXAGONAL) and (fx.shape is HTD_DIAMOND) and (fx.order is HTO_LARGEST_FIRST),
+      'Lookup names resolve')
+end
+
+@Test function EqualInputEndpointsRejectTheDraw()
+   local scene <close>, filter, group = makeScene()
+   group.new('VectorRectangle', { width=SIZE, height=SIZE, fill='black' })
+   local fx = filter.new('HalftoneFX', { spacing=16, originX=32.5, originY=32.5, inputMin=1, inputMax=1 })
+   local rejected <close> = draw(scene, nil, '0,0,255,255')
+   assert(mGfx.ReadRGBPixel(rejected, 32, 32).blue is 255, 'Equal endpoints leave the destination untouched')
+   fx.inputMin = 0
+   local recovered <close> = draw(scene)
+   assert(mGfx.ReadRGBPixel(recovered, 32, 32).blue is 0 and alpha(recovered, 32, 32) is 255,
+      'The effect draws black ink after restoring an input range')
+end
+
+@Test function InkPaperAndTransparentInput()
+   local scene <close>, filter, group = makeScene()
+   group.new('VectorRectangle', { width=32, height=SIZE, fill='black' })
+   local fx = filter.new('HalftoneFX', { spacing=16, originX=16.5, originY=32.5, opacity=0.5,
+      inkColour=colour(1, 0, 0, 1), sampleMode=HTA_POINT })
+   local bmp <close> = draw(scene)
+   local ink = mGfx.ReadRGBPixel(bmp, 16, 32)
+   assert((ink.red is 255) and (ink.green is 0) and math.abs(ink.alpha - 128) <= 1, 'Red ink at the dot centre')
+   assert(alpha(bmp, 24, 32) > 0, 'The circle edge has partial coverage')
+   assert(alpha(bmp, 24, 24) is 0, 'There is transparent paper between the circles')
+
+   fx.{ paperColour=colour(0, 0, 1, 1), modulation=0 }
+   for polarity in values(array<int> { HTP_DARK, HTP_LIGHT }) do
+      fx.polarity = polarity
+      local paper <close> = draw(scene)
+      local p = mGfx.ReadRGBPixel(paper, 48, 32)
+      assert((p.red is 0) and (p.blue is 255) and (p.alpha is 255), 'Transparent input leaves paper')
+      local mix = mGfx.ReadRGBPixel(paper, 16, 32)
+      assert((mix.alpha is 255) and math.abs(mix.red - 128) <= 1 and math.abs(mix.blue - 128) <= 1,
+         'Ink composites over paper in sRGB')
+   end
+end
+
+@Test function AreaAndPointSampling()
+   for colour_space in values(array<int> { VCS_SRGB, VCS_LINEAR_RGB }) do
+      local scene <close>, filter, group = makeScene(colour_space)
+      group.new('VectorRectangle', { width=SIZE, height=SIZE, fill='white' })
+      group.new('VectorRectangle', { x=32, width=1, height=SIZE, fill='black' })
+      local fx = filter.new('HalftoneFX', { spacing=16, originX=32.5, originY=32.5, sampleMode=HTA_POINT })
+      local point <close> = draw(scene)
+      assert(alpha(point, 38, 32) is 255, 'Bilinear sampling sees the black stripe at the centre')
+      fx.sampleMode = HTA_AREA
+      local area <close> = draw(scene)
+      assert(alpha(area, 32, 32) is 255, 'Area sampling retains the central dot')
+      assert(alpha(area, 38, 32) is 0, 'Area averaging over white reduces the radius')
+   end
+end
+
+@Test function ToneResponseAndWorkingColourSpace()
+   for colour_space in values(array<int> { VCS_SRGB, VCS_LINEAR_RGB }) do
+      local scene <close>, filter, group = makeScene(colour_space)
+      group.new('VectorRectangle', { width=SIZE, height=SIZE, fill='white' })
+      local grey = filter.new('FloodFX', { colour=colour(0.75, 0.75, 0.75, 1) })
+      local fx = filter.new('HalftoneFX', { spacing=24, originX=32, originY=32 })
+      assert(fx.input?.id is grey.id, 'Halftone uses the previous effect by default')
+      local v = 191 / 255
+      if colour_space is VCS_LINEAR_RGB then v = ((v + 0.055) / 1.055) ** 2.4 end
+      local tone = 1 - v
+      for response in values(array<int> { HTR_AREA, HTR_RADIUS }) do
+         fx.toneResponse = response
+         local bitmap <close> = draw(scene)
+         local sum = 0.0
+         for y in {20 to 44} do
+            for x in {20 to 44} do sum += alpha(bitmap, x, y) / 255 end
+         end
+         local mean = sum / (24 * 24)
+         local expected = math.pi / 4 * ((response is HTR_AREA) ? tone : tone ** 2)
+         assert(math.abs(mean - expected) < 0.01,
+            f'Mean dot coverage is {mean}, expected {expected} in space {colour_space} with response {response}')
+      end
+   end
+end
+
+@Test function PartialDrawsMatchFullDraws()
+   local clip = { left=13, top=10, right=46, bottom=51 }
+   local scene <close>, filter, group = makeScene(VCS_LINEAR_RGB, 'matrix(0.9 0.2 -0.25 1.05 10 -4)')
+   for i in {0 to SIZE by 8} do
+      local fill = (i % 16 is 0) ? '#303030' : '#929292'
+      group.new('VectorRectangle', { x=i, width=8, height=SIZE, fill=fill })
+   end
+   local fx = filter.new('HalftoneFX', { spacing=6, angle=15, dotAngle=30, originY='45%', dotScale=2.1, opacity=0.5 })
+   for lattice in values(array<int> { HTL_SQUARE, HTL_HEXAGONAL }) do
+      fx.lattice = lattice
+      for order in values(array<int> { HTO_LATTICE, HTO_LARGEST_FIRST, HTO_SMALLEST_FIRST }) do
+         fx.order = order
+         for shape in values(array<int> { HTD_CIRCLE, HTD_SQUARE, HTD_DIAMOND }) do
+            fx.shape = shape
+            local full <close> = draw(scene)
+            local partial <close> = draw(scene, clip)
+            assert(alpha(full, 30, 30) > 0, 'The overlapping screen renders into the compared area')
+            for y in {clip.top to clip.bottom} do
+               for x in {clip.left to clip.right} do
+                  assert(packed(full, x, y) is packed(partial, x, y),
+                     f'Clipped dot differs at ({x}, {y}) for lattice {lattice}, order {order}, shape {shape}')
+               end
+            end
+         end
+      end
+   end
+end
+
+@Test function CoverageFeedsLighting()
+   local scene <close>, filter, group = makeScene()
+   group.new('VectorRectangle', { width=SIZE, height=SIZE, fill='black' })
+   local fx = filter.new('HalftoneFX', { spacing=16, originX=32.5, originY=32.5, outputMode=FOM_HEIGHT,
+      opacity=0.5, inkColour=colour(1, 0, 0, 0), paperColour=colour(0, 0, 1, 1) })
+   filter.new('LightingFX', { input=fx, type=LT_NORMAL, scale=10, features=0 })
+   local bitmap <close> = draw(scene)
+   assert(alpha(bitmap, 32, 32) is 255, 'Lighting consumes the scalar field')
+   assert(packed(bitmap, 39, 32) != packed(bitmap, 32, 32), 'Lighting responds to the dot edge gradient')
+   fx.opacity = 0
+   local flat <close> = draw(scene)
+   assert(packed(flat, 39, 32) is packed(flat, 32, 32), 'Zero opacity clears scalar coverage')
+end
+
+@Test function ShapesStrokeAndThresholds()
+   local scene <close>, filter, group = makeScene()
+   local rect = group.new('VectorRectangle', { width=SIZE, height=SIZE, fill='black' })
+   local fx = filter.new('HalftoneFX', { spacing=16, originX=32.5, originY=32.5, sampleMode=HTA_POINT })
+
+   fx.shape = 'Triangle'
+   local triangle <close> = draw(scene)
+   assert(alpha(triangle, 32, 32) is 255 and alpha(triangle, 32, 26) is 0, 'Triangle centre and flat side')
+   fx.shape = 'Hexagon'
+   local hexagon <close> = draw(scene)
+   fx.shape = 'Hexagram'
+   local star <close> = draw(scene)
+   assert(alpha(hexagon, 38, 32) is 255 and alpha(star, 38, 32) is 0, 'The hexagram has notches')
+   assert(alpha(star, 32, 24) > 0, 'The hexagram has tips')
+
+   rect.fill = '#808080'
+   fx.shape = 'Line'
+   local line <close> = draw(scene)
+   assert(alpha(line, 38, 32) is 255 and alpha(line, 32, 38) is 0, 'Tone narrows the line along its short axis')
+   fx.thresholdMin = 0.5
+   local low <close> = draw(scene)
+   assert(alpha(low, 32, 32) is 0, 'A dot below the minimum is omitted')
+   fx.{ thresholdMin=0, thresholdMax=0.49 }
+   local high <close> = draw(scene)
+   assert(alpha(high, 32, 32) is 0, 'A dot above the maximum is omitted')
+
+   rect.fill = 'black'
+   fx.{ thresholdMax=1, shape=HTD_CIRCLE, strokeWidth='3.125%', dotScale=0.75 }
+   local outline <close> = draw(scene)
+   assert(alpha(outline, 32, 32) is 0 and alpha(outline, 38, 32) is 255, 'Stroke centres on the dot edge')
+   assert(alpha(outline, 39, 32) > 0 and alpha(outline, 39, 32) < 255, 'Stroke edge is anti-aliased')
+end
+
+@Test function SampledColoursShadeAndCompositeInOrder()
+   local scene <close>, filter, group = makeScene()
+   group.new('VectorRectangle', { width=32, height=SIZE, fill='red' })
+   group.new('VectorRectangle', { x=32, width=32, height=SIZE, fill='blue' })
+   local fx = filter.new('HalftoneFX', { spacing=16, originX=24.5, originY=32.5, sampleMode=HTA_POINT,
+      dotScale=2, opacity=0.8, colourSource='Sample' })
+
+   fx.order = HTO_LARGEST_FIRST
+   local largest <close> = draw(scene)
+   fx.order = HTO_SMALLEST_FIRST
+   local smallest <close> = draw(scene)
+   local a = mGfx.ReadRGBPixel(largest, 32, 32)
+   local largest_red, largest_blue = a.red, a.blue
+   local b = mGfx.ReadRGBPixel(smallest, 32, 32)
+   assert(largest_red > largest_blue and b.blue > b.red,
+      f'Expected different colours in order, got red/blue {largest_red}/{largest_blue} and {b.red}/{b.blue}')
+
+   fx.{ dotScale=0.5, paperColour=colour(0, 0, 1, 0), opacity=1, shade=1 }
+   local shaded <close> = draw(scene)
+   local p = mGfx.ReadRGBPixel(shaded, 24, 32)
+   assert(math.abs(p.red - 201) <= 1 and math.abs(p.blue - 54) <= 1 and p.alpha is 255,
+      'Shade mixes towards paper according to tone while keeping dot opacity')
+end
+
+@Test function SampledAreaAveragesPremultipliedColour()
+   local scene <close>, filter, group = makeScene(VCS_LINEAR_RGB)
+   group.new('VectorRectangle', { width=32, height=SIZE, fill='red' })
+   group.new('VectorRectangle', { x=32, width=32, height=SIZE, fill='blue', opacity=0.5 })
+   filter.new('HalftoneFX', { spacing=16, originX=32, originY=32.5, colourSource=HTC_SAMPLE, modulation=0,
+      dotScale=0.5 })
+
+   local bitmap <close> = draw(scene)
+   local p = mGfx.ReadRGBPixel(bitmap, 32, 32)
+   assert(math.abs(p.alpha - 191) <= 1, 'The sampled dot preserves averaged alpha')
+   assert(math.abs(p.red - 213) <= 1 and p.green is 0 and math.abs(p.blue - 156) <= 1,
+      f'Linear averaging weights colour by sample opacity, got {p.red},{p.green},{p.blue}')
+end
+
+@Test function CellPixelationPartitionsCoverage()
+   local clip = { left=13, top=14, right=42, bottom=47 }
+   local scene <close>, filter, group = makeScene(VCS_SRGB, 'matrix(1 0.11 -0.13 1 3 -4)')
+   group.new('VectorRectangle', { width=SIZE, height=SIZE, fill='red' })
+   group.new('VectorRectangle', { x=32, width=32, height=SIZE, fill='blue' })
+   local fx = filter.new('HalftoneFX', { spacing=8, angle=15, shape=HTD_CELL, modulation=0,
+      colourSource=HTC_SAMPLE, sampleMode=HTA_POINT, paperColour=colour(0, 1, 0, 0) })
+   check fx.acSetKey('DotOffsetX', 'SourceAlpha 0 0')
+   for lattice in values(array<int> { HTL_SQUARE, HTL_HEXAGONAL, HTL_TRIANGULAR }) do
+      fx.lattice = lattice
+      for opacity in values(array<double> { 1, 0.5 }) do
+         fx.opacity = opacity
+         local full <close> = draw(scene)
+         local partial <close> = draw(scene, clip)
+         local mixtures = 0
+         for y in {clip.top to clip.bottom} do
+            for x in {clip.left to clip.right} do
+               local p = mGfx.ReadRGBPixel(full, x, y)
+               assert(p.alpha is math.floor(opacity * 255 + 0.5) and p.green is 0,
+                  f'Lattice {lattice} at ({x}, {y}) and opacity {opacity} gave {p.red},{p.green},{p.blue},{p.alpha}')
+               assert(packed(full, x, y) is packed(partial, x, y), 'Clipped partition matches a full redraw')
+               if (p.red > 0) and (p.blue > 0) then mixtures++ end
+            end
+         end
+         assert(mixtures > 0, 'Subpixel boundary blends neighbouring cell colours')
+      end
+   end
+end
+
+@Test function RadialFallbackAndClippedShapes()
+   local clip = { left=33, top=16, right=55, bottom=41 }
+   local scene <close>, filter, group = makeScene(VCS_SRGB, 'matrix(0.95 0.11 -0.13 1.02 4 -4)')
+   group.new('VectorRectangle', { width=SIZE, height=SIZE, fill='#202020' })
+   local fx = filter.new('HalftoneFX', { spacing=6, angle=25, dotAngle=15, originX=-330, originY=31,
+      lattice=HTL_RADIAL, strokeWidth=1.25, dotScale=1.5 })
+   local circle <close> = draw(scene)
+   fx.shape = HTD_CELL
+   local fallback <close> = draw(scene)
+   local visible = 0
+   for y in {clip.top to clip.bottom} do
+      for x in {clip.left to clip.right} do
+         assert(packed(circle, x, y) is packed(fallback, x, y), 'Radial cells use the circle geometry')
+         if alpha(fallback, x, y) > 0 then visible++ end
+      end
+   end
+   assert(visible > 0, 'Rings from a remote origin render in the clip')
+
+   for lattice in values(array<int> { HTL_TRIANGULAR, HTL_RADIAL }) do
+      fx.lattice = lattice
+      for shape in values(array<int> { HTD_TRIANGLE, HTD_HEXAGON, HTD_HEXAGRAM, HTD_LINE, HTD_CELL }) do
+         fx.shape = shape
+         local full <close> = draw(scene)
+         local partial <close> = draw(scene, clip)
+         for y in {clip.top to clip.bottom} do
+            for x in {clip.left to clip.right} do
+               assert(packed(full, x, y) is packed(partial, x, y),
+                  f'Lattice {lattice} shape {shape} differs at ({x}, {y})')
+            end
+         end
+      end
+   end
+end
+
+function compareClip(Full:obj, Partial:obj, Clip:table, Label:str)
+   for y in {Clip.top to Clip.bottom} do
+      for x in {Clip.left to Clip.right} do
+         assert(packed(Full, x, y) is packed(Partial, x, y), f'{Label} differs at ({x}, {y})')
+      end
+   end
+end
+
+@Test function SwirlThenDisplacementKeepsTheOriginalSample()
+   local scene <close>, filter, group = makeScene()
+   group.new('VectorRectangle', { width=SIZE, height=SIZE, fill='white' })
+   group.new('VectorRectangle', { x=30, y=30, width=1, height=1, fill='black' })
+   local trigger = filter.new('FloodFX', { x=29, y=29, width=3, height=3, colour='white' })
+   local pitch = 6 * math.sqrt(2)
+   local fx = filter.new('HalftoneFX', { sourceType=VSF_GRAPHIC, spacing=pitch, originX=24.5, originY=24.5,
+      dotScale=0.42, sampleMode=HTA_POINT })
+
+   assert((fx.swirl is 0) and (fx.swirlRadius is 0.5), 'Swirl defaults to zero with a 50% radius')
+   assert((fx.dotOffsetX is 0) and (fx.dotOffsetY is 0) and (fx.toneMap is nil), 'Offsets and ToneMap default off')
+   assert(fx.set('swirl', 1 / 0) is ERR_InvalidValue, 'Swirl must be finite')
+   assert(fx.set('swirlRadius', -1) is ERR_OutOfRange, 'Radius cannot be negative')
+   assert(fx.set('dotOffsetX', 0 / 0) is ERR_InvalidValue, 'Offsets must be finite')
+
+   fx.{ swirl=0.25, swirlRadius=2 * pitch }
+   local twisted <close> = draw(scene)
+   assert(alpha(twisted, 30, 30) is 255, 'Half falloff at one pitch rotates a cell 45 degrees clockwise')
+   fx.{ dotOffsetX=5, dotOffsetY=-2 }
+   local shifted <close> = draw(scene)
+   assert(alpha(shifted, 35, 28) is 255, 'The dot moves along the primitive axes and still uses the black tap')
+   assert(alpha(shifted, 30, 30) is 0, 'The original centre no longer contains the rendered dot')
+
+   fx.{ dotOffsetX=0, dotOffsetY=0 }
+   check fx.acSetKey('DotOffsetX', f'#{trigger.id} 0 5')
+   check fx.acSetKey('DotOffsetY', f'#{trigger.id} 0 -2')
+   local mapped <close> = draw(scene)
+   assert(alpha(mapped, 35, 28) is 255, 'Offset maps read the swirled centre before displacement')
+
+   fx.swirlRadius = 0
+   local zero_radius <close> = draw(scene)
+   assert(alpha(zero_radius, 35, 28) is 0, 'With zero radius, the regular lattice misses the black tap')
+end
+
+@Test function SwirlIsClipInvariantAcrossLattices()
+   local scene <close>, filter, group = makeScene(VCS_LINEAR_RGB, 'matrix(1 0.23 -0.31 1.04 10 -5)')
+   group.new('VectorRectangle', { width=SIZE, height=SIZE, fill='#777722' })
+   group.new('VectorRectangle', { x=29, width=SIZE - 29, height=SIZE, fill='#3737cc' })
+   local mask = filter.new('FloodFX', { colour='white', x=17, width=15 })
+   local fx = filter.new('HalftoneFX', { sourceType=VSF_GRAPHIC, spacing=5.5, originX=23, originY=31,
+      shape=HTD_TRIANGLE, dotAngle=15, angle=28, dotOffsetX=-4, dotOffsetY='6.25%', opacity=0.6,
+      dotScale=1.75, order=HTO_SMALLEST_FIRST, colourSource=HTC_SAMPLE })
+   check fx.acSetKey('DotOffsetX', f'#{mask.id} -4 6')
+   local clip = { left=14, top=13, right=39, bottom=47 }
+   for lattice in values(array<int> { HTL_SQUARE, HTL_HEXAGONAL, HTL_TRIANGULAR, HTL_RADIAL }) do
+      fx.lattice = lattice
+      for twist in values(array<double> { 0.75, -3.25 }) do
+         fx.swirl = twist
+         local full <close> = draw(scene)
+         local partial <close> = draw(scene, clip)
+         local marked = false
+         for y in {clip.top to clip.bottom} do
+            for x in {clip.left to clip.right} do
+               local a = alpha(full, x, y)
+               if (a > 0) and (a < 255) then marked = true end
+            end
+         end
+         assert(marked, f'The distorted screen renders translucent dots on lattice {lattice}')
+         compareClip(full, partial, clip, f'Swirl {twist} on lattice {lattice}')
+      end
+   end
+end
+
+@Test function ParameterMapsMatchConstantsAtTheCellCentre()
+   local scene <close>, filter, group = makeScene(VCS_SRGB, 'matrix(1 0.1 -0.12 1 3 -2)')
+   group.new('VectorRectangle', { width=SIZE, height=SIZE, fill='#707070' })
+   local map = filter.new('MathFX', { sourceType=VSF_NONE, valueA={0.5}, valueB={0} })
+   local fx = filter.new('HalftoneFX', { sourceType=VSF_GRAPHIC, spacing=8, shape=HTD_TRIANGLE, swirl=-0.2,
+      dotAngle=60, modulation=0.5, dotOffsetX=4, dotOffsetY=-4, shade=0.375, opacity=0.5,
+      inkColour=colour(1, 0, 0, 1), paperColour=colour(0, 0, 1, 0) })
+   local clip = { left=12, top=14, right=52, bottom=47 }
+   local expected <close> = draw(scene)
+
+   fx.{ dotScale=0, dotAngle=0, modulation=1, dotOffsetX=0, dotOffsetY=0, shade=0, opacity=0 }
+   local id = map.id
+   check fx.acSetKey('DotScale', f'#{id} 0.25 1.75')
+   check fx.acSetKey('DotAngle', f'#{id} 110 10')
+   check fx.acSetKey('Modulation', f'#{id} 0 1')
+   check fx.acSetKey('DotOffsetX', f'#{id} -12 20')
+   check fx.acSetKey('DotOffsetY', f'#{id} -25% 12.5%')
+   check fx.acSetKey('Shade', f'#{id} 0.75 0')
+   check fx.acSetKey('Opacity', f'#{id} 0 1')
+
+   local mapped <close> = draw(scene)
+   compareClip(expected, mapped, clip, 'Equivalent constant parameters')
+   local partial <close> = draw(scene, clip)
+   compareClip(mapped, partial, clip, 'Mapped redraw')
+end
+
+@Test function OffPageDotsCanBeDisplacedIntoView()
+   local scene <close>, filter, group = makeScene()
+   group.new('VectorRectangle', { width=SIZE, height=SIZE, fill='white' })
+   filter.width = 192
+   local source = filter.new('FloodFX', { x=150, y=32, width=1, height=1, colour='black' })
+   filter.new('HalftoneFX', { input=source, x=0, y=0, width=SIZE, height=SIZE, spacing=8,
+      originX=150.5, originY=32.5, sampleMode=HTA_POINT, dotOffsetX=-126, dotScale=0.5 })
+   local bitmap <close> = draw(scene)
+   local pixel = mGfx.ReadRGBPixel(bitmap, 24, 32)
+   assert(pixel.alpha is 255 and pixel.red is 0, 'A dot sampled beyond the page margin appears at its new position')
+end
+
+@Test function ToneMapControlsToneIndependentlyOfSampledColour()
+   local scene <close>, filter, group = makeScene()
+   group.new('VectorRectangle', { width=SIZE, height=SIZE, fill='red' })
+   local numeric_map = filter.new('MathFX', { sourceType=VSF_NONE, valueA={-0.25}, valueB={0},
+      x=16, y=16, width=16, height=24 })
+   local image_map = filter.new('FloodFX', { x=16, y=16, width=16, height=24, colour='#ff00ff' })
+   local vector_map = filter.new('MathFX', { operator=MTH_POSITION, outputMode=FOM_VECTOR })
+   local fx = filter.new('HalftoneFX', { sourceType=VSF_GRAPHIC, spacing=16, originX=24.5, originY=24.5,
+      channel=MCH_RED, colourSource=HTC_SAMPLE, paperColour=colour(0, 0, 1, 1) })
+
+   try
+      fx.toneMap = vector_map
+   except e
+      assert(e.code is ERR_NoSupport, 'A vector field is not a scalar tone source')
+   success
+      assert(false, 'Expected vector field assignment to fail')
+   end
+   try
+      fx.toneMap = fx
+   except e
+      assert(e.code is ERR_Recursion, 'Reject a circular ToneMap binding')
+   success
+      assert(false, 'Expected a circular ToneMap binding to fail')
+   end
+
+   fx.toneMap = image_map
+   assert(fx.toneMap?.id is image_map.id, 'Read back the bound source')
+   local no_red <close> = draw(scene)
+   assert(mGfx.ReadRGBPixel(no_red, 24, 24).blue is 255, 'The red map channel supplies a light tone')
+   fx.channel = MCH_GREEN
+   local no_green <close> = draw(scene)
+   local dot = mGfx.ReadRGBPixel(no_green, 24, 24)
+   assert(dot.red is 255 and dot.blue is 0, 'The green map channel draws a dot using the ordinary input colour')
+   local paper = mGfx.ReadRGBPixel(no_green, 40, 24)
+   assert(paper.blue is 255 and paper.red is 0, 'ToneMap bounds leave paper outside the map')
+
+   fx.{ toneMap=numeric_map, inputMin=-1, inputMax=1, thresholdMin=0.6, thresholdMax=0.65 }
+   local signed <close> = draw(scene)
+   assert(mGfx.ReadRGBPixel(signed, 24, 24).red is 255, 'Signed scalar values survive until input range mapping')
+   assert(mGfx.ReadRGBPixel(signed, 40, 24).blue is 255, 'Missing scalar taps leave the paper visible')
+
+   fx.{ toneMap=nil, channel=MCH_RED, inputMin=0, inputMax=1, thresholdMin=0, thresholdMax=1 }
+   local cleared <close> = draw(scene)
+   assert(fx.toneMap is nil and mGfx.ReadRGBPixel(cleared, 24, 24).blue is 255,
+      'Clearing the map restores the ordinary input channel')
+end

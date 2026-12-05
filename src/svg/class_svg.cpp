@@ -576,6 +576,55 @@ renderers do not draw the element.
 &lt;/filter&gt;
 </pre>
 
+The `xvg:feHalftone` element screens its input with @HalftoneFX. It accepts the standard `in`, `result`,
+`x`, `y`, `width`, `height` and `color-interpolation-filters` attributes. Its own attributes are unprefixed.
+
+<list type="bullet">
+<li>`lattice` selects `square` (default), `hexagonal`, `triangular` or `radial`. `spacing` sets the positive
+pitch (default `1.5%`). `origin` sets the X and Y origin relative to the filter region (default `50% 50%`).</li>
+<li>`angle` rotates the lattice clockwise in degrees. `swirl` adds clockwise turns at the origin, falling linearly
+to zero at `swirlRadius` (default `50%`). A zero radius disables the twist.</li>
+<li>`channel` selects `red`, `green`, `blue`, `alpha` or `luminance` (default). The abbreviations `R`, `G`,
+`B` and `A` are accepted. `polarity` selects `dark` (default) or `light` input areas for larger dots.</li>
+<li>`inputMin` and `inputMax` stretch the input tone (default `0` and `1`). The endpoints must differ.
+`gamma` is the positive exponent applied after polarity (default `1`). `threshold` gives the inclusive range
+of final tones that produce dots (default `0 1`). Both bounds must be in [0, 1] in ascending order.</li>
+<li>`sampleMode` is `area` (default) or bilinear `point`. `toneMap` names an earlier scalar or RGBA8 result,
+which is sampled bilinearly at the swirled cell centre. RGBA8 uses `channel`, and the main input still supplies any
+sampled dot colour.</li>
+<li>`shape` selects `circle` (default), `square`, `diamond`, `triangle`, `hexagon`, `hexagram`, `line` or
+`cell`. With `cell`, `dotScale="1"`, `modulation="0"`, and aligned, unstroked cells, the regular lattices
+produce contiguous pixelation. A radial `cell` uses circles.</li>
+<li>`dotScale` sets the largest dot size relative to its cell, from 0 to 9 (default `1`). `dotAngle` adds
+clockwise degrees to the dot rotation. `modulation` ranges from uniform dots at 0 to fully tone-driven at 1
+(default). `toneResponse` makes dot `area` (default) or `radius` proportional to tone. A line screen holds bar
+length constant and varies thickness with tone.</li>
+<li>`strokeWidth` sets the dot outline width (zero fills dots). `dotOffset` gives displacement along the
+primitive X and Y axes after tone and parameter sampling (default `0 0`).</li>
+<li>`inkColor` and `paperColor` set the dot and background colours (default black and transparent respectively).
+`colorSource` is `ink` (default) or `sample`, which uses input colour and alpha. `shade` mixes the dot colour
+towards the paper by its value times one minus tone (default `0`). `opacity` multiplies dot opacity (default `1`).
+The spellings `inkColour`, `paperColour` and `colourSource` are also accepted.</li>
+<li>`order` sets the draw order for overlapping dots with `lattice` (default), `largestFirst` or
+`smallestFirst`. `outputMode` is `image` (default) or `height`. `xvg:outputMode="height"` also selects
+floating-point coverage for consumers such as `xvg:feLighting`.</li>
+</list>
+
+The `origin`, `dotOffset` and `threshold` pairs accept whitespace or a comma. A single value supplies both
+components. Origin percentages use the filter region's width and height. The other length percentages use its
+normalised diagonal. Spacing of at least four device pixels reduces aliasing and moiré. With the default circle
+and square lattice, maximum dot area is about 79% of the cell.
+
+Use `xvg:param` children with `dotScale`, `dotAngle`, `modulation`, `dotOffsetX`, `dotOffsetY`, `shade`
+or `opacity` to vary controls at the swirled cell centre before displacement.
+
+<pre>
+&lt;filter id="halftone" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"&gt;
+  &lt;xvg:feHalftone in="SourceGraphic" lattice="hexagonal" spacing="12" angle="15"
+      inkColor="#22324b" paperColor="#f5e9d1"/&gt;
+&lt;/filter&gt;
+</pre>
+
 The `xvg:feScatter` element places copies of one or more motifs across its subregion with @ScatterFX, for
 terrazzo, aggregate, foliage, flakes, confetti and debris.  It takes no primary input.  Each motif is declared by an
 `xvg:particle` child with the following unprefixed attributes:

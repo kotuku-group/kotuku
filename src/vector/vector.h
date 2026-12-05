@@ -349,11 +349,12 @@ public:
       if (!Debug) {
          Bitmap->LineWidth = Clip.width() * Bitmap->BytesPerPixel;
 
-         if (Data.size() < Bitmap->LineWidth * Clip.height()) {
+         const auto required_bytes = std::size_t(Bitmap->LineWidth) * Clip.height();
+         if (Data.size() < required_bytes) {
             #ifndef NDEBUG
                const auto old_capacity = Data.capacity();
             #endif
-            Data.resize(Bitmap->LineWidth * Clip.height());
+            Data.resize(required_bytes);
             #ifndef NDEBUG
                if (Data.capacity() > old_capacity) {
                   log.detail("Surface storage: name=%s allocated_bytes=%zu", Name, Data.capacity());
@@ -1942,7 +1943,7 @@ inline static void save_bitmap(std::string Name, uint8_t *Data, int Width, int H
    if (pic.ok()) {
       auto &bmp = pic->Bitmap;
       if (BPP IS 8) {
-         for (uint32_t i=0; i < bmp->Palette->AmtColours; i++) {
+         for (int i=0; i < bmp->Palette->AmtColours; i++) {
             bmp->Palette->Col[i] = { uint8_t(i), uint8_t(i), uint8_t(i), 255 };
          }
       }
@@ -2050,7 +2051,7 @@ void configure_stroke(extVector &Vector, T &Stroke)
 
 //********************************************************************************************************************
 
-static int get_utf8(const std::string_view &Value, uint32_t &Unicode, std::size_t Index = 0)
+inline static int get_utf8(const std::string_view &Value, uint32_t &Unicode, std::size_t Index = 0)
 {
    int len, code;
 

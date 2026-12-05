@@ -3126,6 +3126,163 @@ ERR svgState::parse_fe_paving(objVectorFilter *Filter, XTag &Tag) noexcept
 }
 
 //********************************************************************************************************************
+// <xvg:feHalftone> screens the primary image.  Its optional tone map refers to an earlier filter result.
+
+ERR svgState::parse_fe_halftone(objVectorFilter *Filter, XTag &Tag) noexcept
+{
+   kt::Log log(__FUNCTION__);
+   objHalftoneFX *fx;
+   if (auto error = NewObject(CLASSID::HALFTONEFX, &fx); error != ERR::Okay) return error;
+   if (auto error = SetOwner(fx, Filter); error != ERR::Okay) {
+      FreeResource(fx);
+      return error;
+   }
+
+   auto set_number = [&](std::string_view Value, auto Setter) {
+      const auto number = kt::font_traits::parse_number(Value);
+      return number and ((fx->*Setter)(*number) IS ERR::Okay);
+   };
+
+   auto set_choice = [&]<class Choice>(std::string_view Value, ERR (objHalftoneFX::*Setter)(Choice) noexcept,
+      std::initializer_list<std::string_view> Names) {
+      const auto name = std::ranges::find_if(Names, [&](auto Name) { return iequals(Name, Value); });
+      return (name != Names.end()) and ((fx->*Setter)(Choice(name - Names.begin())) IS ERR::Okay);
+   };
+
+   auto read_length = [&](std::string_view Value, Unit &Length) {
+      if (not valid_effect_length(Value)) return false;
+      Length = SVGUnit(Value);
+      return std::isfinite(Length.Value);
+   };
+
+   auto set_unit = [&](std::string_view Value, auto Setter) {
+      Unit length;
+      return read_length(Value, length) and ((fx->*Setter)(length) IS ERR::Okay);
+   };
+
+   auto set_units = [&](std::string_view Value, auto SetX, auto SetY) {
+      std::string_view x, y;
+      Unit length_x, length_y;
+      return read_value_pair(Value, x, y) and read_length(x, length_x) and read_length(y, length_y) and
+         ((fx->*SetX)(length_x) IS ERR::Okay) and ((fx->*SetY)(length_y) IS ERR::Okay);
+   };
+
+   auto set_colour = [&](std::string_view Value, auto Setter) {
+      FRGB colour;
+      if (iequals("currentColor", Value) or iequals("currentColour", Value)) {
+         if (not current_colour(Self->Scene->Viewport, colour)) return false;
+      }
+      else {
+         VectorPainter painter;
+         if (iequals("none", Value) or (vec::ReadPainter(nullptr, Value, &painter, nullptr) != ERR::Okay)) {
+            return false;
+         }
+         colour = painter.Colour;
+      }
+      return (fx->*Setter)(colour) IS ERR::Okay;
+   };
+
+   std::string result_name;
+   for (size_t i = 1; i < Tag.Attribs.size(); i++) {
+      const auto &attrib = Tag.Attribs[i];
+      const auto value = kt::font_traits::trim(std::string_view(attrib.Value));
+      if (value.empty()) continue;
+
+      bool valid = true;
+      switch (strhash(attrib.Name)) {
+         case strhash("lattice"):
+            valid = set_choice(value, &objHalftoneFX::setLattice, { "square", "hexagonal", "triangular", "radial" });
+            break;
+         case SVF_spacing: valid = set_unit(value, &objHalftoneFX::setSpacing); break;
+         case SVF_origin:  valid = set_units(value, &objHalftoneFX::setOriginX, &objHalftoneFX::setOriginY); break;
+         case SVF_angle:   valid = set_number(value, &objHalftoneFX::setAngle); break;
+         case strhash("swirl"):       valid = set_number(value, &objHalftoneFX::setSwirl); break;
+         case strhash("swirlRadius"): valid = set_unit(value, &objHalftoneFX::setSwirlRadius); break;
+         case SVF_channel:
+            if (const auto channel = read_map_channel(value)) valid = fx->setChannel(*channel) IS ERR::Okay;
+            else valid = false;
+            break;
+         case strhash("polarity"): valid = set_choice(value, &objHalftoneFX::setPolarity, { "dark", "light" }); break;
+         case strhash("inputMin"): valid = set_number(value, &objHalftoneFX::setInputMin); break;
+         case strhash("inputMax"): valid = set_number(value, &objHalftoneFX::setInputMax); break;
+         case strhash("gamma"):    valid = set_number(value, &objHalftoneFX::setGamma); break;
+         case strhash("threshold"): {
+            std::string_view low, high;
+            valid = false;
+            if (read_value_pair(value, low, high)) {
+               const auto min = kt::font_traits::parse_number(low);
+               const auto max = kt::font_traits::parse_number(high);
+               if (min and max and (*min >= 0.0) and (*max <= 1.0) and (*min <= *max)) {
+                  valid = (fx->setThresholdMin(*min) IS ERR::Okay) and (fx->setThresholdMax(*max) IS ERR::Okay);
+               }
+            }
+            break;
+         }
+         case strhash("sampleMode"):
+            valid = set_choice(value, &objHalftoneFX::setSampleMode, { "area", "point" });
+            break;
+         case SVF_shape:
+            valid = set_choice(value, &objHalftoneFX::setShape,
+               { "circle", "square", "diamond", "triangle", "hexagon", "hexagram", "line", "cell" });
+            break;
+         case strhash("dotScale"):   valid = set_number(value, &objHalftoneFX::setDotScale); break;
+         case strhash("dotAngle"):   valid = set_number(value, &objHalftoneFX::setDotAngle); break;
+         case strhash("modulation"): valid = set_number(value, &objHalftoneFX::setModulation); break;
+         case strhash("toneResponse"):
+            valid = set_choice(value, &objHalftoneFX::setToneResponse, { "area", "radius" });
+            break;
+         case strhash("strokeWidth"): valid = set_unit(value, &objHalftoneFX::setStrokeWidth); break;
+         case strhash("dotOffset"):
+            valid = set_units(value, &objHalftoneFX::setDotOffsetX, &objHalftoneFX::setDotOffsetY);
+            break;
+         case strhash("inkColor"):
+         case strhash("inkColour"):   valid = set_colour(value, &objHalftoneFX::setInkColour); break;
+         case strhash("paperColor"):
+         case strhash("paperColour"): valid = set_colour(value, &objHalftoneFX::setPaperColour); break;
+         case strhash("colorSource"):
+         case strhash("colourSource"):
+            valid = set_choice(value, &objHalftoneFX::setColourSource, { "ink", "sample" });
+            break;
+         case strhash("shade"): valid = set_number(value, &objHalftoneFX::setShade); break;
+         case SVF_opacity:      valid = set_number(value, &objHalftoneFX::setOpacity); break;
+         case strhash("order"):
+            valid = set_choice(value, &objHalftoneFX::setOrder, { "lattice", "largestFirst", "smallestFirst" });
+            break;
+         case strhash("toneMap"): {
+            const auto input = Self->Effects.find(std::string(value));
+            valid = (input != Self->Effects.end()) and (input->second->Owner IS Filter) and
+               (fx->setToneMap(input->second) IS ERR::Okay);
+            break;
+         }
+         case SVF_in:     parse_input_source(Self, fx, std::string(value)); break;
+         case SVF_x:      fx->setX(SVGUnit(value)); break;
+         case SVF_y:      fx->setY(SVGUnit(value)); break;
+         case SVF_width:  fx->setWidth(SVGUnit(value)); break;
+         case SVF_height: fx->setHeight(SVGUnit(value)); break;
+         case SVF_result: result_name = value; break;
+         default:
+            if ((attrib.Name IS "outputMode") or (kotuku_attrib(Self, Tag, attrib.Name) IS "outputMode")) {
+               if (iequals("image", value)) valid = fx->setOutputMode(FOM::IMAGE) IS ERR::Okay;
+               else if (iequals("height", value)) valid = fx->setOutputMode(FOM::HEIGHT) IS ERR::Okay;
+               else valid = false;
+            }
+            break;
+      }
+
+      if (not valid) log.warning("Invalid %s '%s' on %s.", attrib.Name.c_str(), attrib.Value.c_str(), Tag.name());
+   }
+
+   apply_primitive_colour_space(fx, Tag);
+   if (auto error = fx->init(); error != ERR::Okay) {
+      FreeResource(fx);
+      return error;
+   }
+   parse_fe_param_maps(Filter, fx, Tag);
+   if (not result_name.empty()) parse_result(Self, fx, result_name);
+   return ERR::Okay;
+}
+
+//********************************************************************************************************************
 // <xvg:feScatter> places copies of motifs across its subregion with ScatterFX.  Motifs are declared by
 // <xvg:particle> children, each reading an input like feMergeNode (the previous result if 'in' is absent).  Invalid
 // attribute values are reported and leave the field's default in place.  An unknown particle input leaves the
@@ -6047,6 +6204,14 @@ void svgState::proc_filter(XTag &Tag) noexcept
                case SVF_kotuku_fePaving:
                   if ((child.NamespaceID IS glKotukuNamespace) or (child.NamespaceID IS glKotukuSVGNamespace)) {
                      parse_fe_paving(filter, child);
+                     break;
+                  }
+                  log.warning("Filter element '%s' not recognised.", child.name());
+                  break;
+
+               case SVF_kotuku_feHalftone:
+                  if ((child.NamespaceID IS glKotukuNamespace) or (child.NamespaceID IS glKotukuSVGNamespace)) {
+                     parse_fe_halftone(filter, child);
                      break;
                   }
                   log.warning("Filter element '%s' not recognised.", child.name());

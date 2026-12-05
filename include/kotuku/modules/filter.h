@@ -31,6 +31,7 @@ class objMergeFX;
 class objMorphologyFX;
 class objMotionBlurFX;
 class objOffsetFX;
+class objHalftoneFX;
 class objPavingFX;
 class objPercentileFX;
 class objRadialBlurFX;
@@ -476,6 +477,71 @@ enum class MDP : int {
    NIL = 0,
    ZERO = 0,
    ERROR = 1,
+};
+
+// Lattice geometry for HalftoneFX.
+
+enum class HTL : int {
+   NIL = 0,
+   SQUARE = 0,
+   HEXAGONAL = 1,
+   TRIANGULAR = 2,
+   RADIAL = 3,
+};
+
+// Dot shape for HalftoneFX.
+
+enum class HTD : int {
+   NIL = 0,
+   CIRCLE = 0,
+   SQUARE = 1,
+   DIAMOND = 2,
+   TRIANGLE = 3,
+   HEXAGON = 4,
+   HEXAGRAM = 5,
+   LINE = 6,
+   CELL = 7,
+};
+
+// Tone polarity for HalftoneFX.
+
+enum class HTP : int {
+   NIL = 0,
+   DARK = 0,
+   LIGHT = 1,
+};
+
+// Input sampling for HalftoneFX.
+
+enum class HTA : int {
+   NIL = 0,
+   AREA = 0,
+   POINT = 1,
+};
+
+// Dot size response to tone for HalftoneFX.
+
+enum class HTR : int {
+   NIL = 0,
+   AREA = 0,
+   RADIUS = 1,
+};
+
+// Dot colour source for HalftoneFX.
+
+enum class HTC : int {
+   NIL = 0,
+   INK = 0,
+   SAMPLE = 1,
+};
+
+// Compositing order for HalftoneFX.
+
+enum class HTO : int {
+   NIL = 0,
+   LATTICE = 0,
+   LARGEST_FIRST = 1,
+   SMALLEST_FIRST = 2,
 };
 
 // Arrangement styles for PavingFX.
@@ -3839,6 +3905,349 @@ class objOffsetFX : public objFilterEffect {
    inline ERR setYOffset(const double Value) noexcept {
       auto field = &this->Class->Dictionary[20];
       return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+};
+
+// HalftoneFX class definition
+
+#define VER_HALFTONEFX (1.000000)
+
+class objHalftoneFX : public objFilterEffect {
+   public:
+   static constexpr CLASSID CLASS_ID = CLASSID::HALFTONEFX;
+   static constexpr CSTRING CLASS_NAME = "HalftoneFX";
+
+   using create = kt::Create<objHalftoneFX>;
+   objHalftoneFX(objMetaClass *pClass, OBJECTID pUID) noexcept : objFilterEffect(pClass, pUID) {}
+
+   // Action stubs
+
+   inline ERR draw() noexcept { return Action(AC::Draw, this, nullptr); }
+   inline ERR drawArea(int X, int Y, int Width, int Height) noexcept {
+      struct acDraw args = { X, Y, Width, Height };
+      return Action(AC::Draw, this, &args);
+   }
+   inline ERR init() noexcept { return InitObject(this); }
+
+   // Customised field getting
+
+   inline ERR getSpacing(Unit &Value) noexcept {
+      Value = *((Unit *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 0));
+      return ERR::Okay;
+   }
+
+   inline ERR getOriginX(Unit &Value) noexcept {
+      Value = *((Unit *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 16));
+      return ERR::Okay;
+   }
+
+   inline ERR getOriginY(Unit &Value) noexcept {
+      Value = *((Unit *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 32));
+      return ERR::Okay;
+   }
+
+   inline ERR getStrokeWidth(Unit &Value) noexcept {
+      Value = *((Unit *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 48));
+      return ERR::Okay;
+   }
+
+   inline ERR getSwirlRadius(Unit &Value) noexcept {
+      Value = *((Unit *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 64));
+      return ERR::Okay;
+   }
+
+   inline ERR getDotOffsetX(Unit &Value) noexcept {
+      Value = *((Unit *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 80));
+      return ERR::Okay;
+   }
+
+   inline ERR getDotOffsetY(Unit &Value) noexcept {
+      Value = *((Unit *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 96));
+      return ERR::Okay;
+   }
+
+   inline ERR getAngle(double &Value) noexcept {
+      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 112));
+      return ERR::Okay;
+   }
+
+   inline ERR getSwirl(double &Value) noexcept {
+      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 120));
+      return ERR::Okay;
+   }
+
+   inline ERR getDotAngle(double &Value) noexcept {
+      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 128));
+      return ERR::Okay;
+   }
+
+   inline ERR getInputMin(double &Value) noexcept {
+      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 136));
+      return ERR::Okay;
+   }
+
+   inline ERR getInputMax(double &Value) noexcept {
+      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 144));
+      return ERR::Okay;
+   }
+
+   inline ERR getGamma(double &Value) noexcept {
+      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 152));
+      return ERR::Okay;
+   }
+
+   inline ERR getDotScale(double &Value) noexcept {
+      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 160));
+      return ERR::Okay;
+   }
+
+   inline ERR getModulation(double &Value) noexcept {
+      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 168));
+      return ERR::Okay;
+   }
+
+   inline ERR getOpacity(double &Value) noexcept {
+      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 176));
+      return ERR::Okay;
+   }
+
+   inline ERR getShade(double &Value) noexcept {
+      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 184));
+      return ERR::Okay;
+   }
+
+   inline ERR getThresholdMin(double &Value) noexcept {
+      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 192));
+      return ERR::Okay;
+   }
+
+   inline ERR getThresholdMax(double &Value) noexcept {
+      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 200));
+      return ERR::Okay;
+   }
+
+   inline ERR getInkColour(struct FRGB * &Value) noexcept {
+      Value = ((struct FRGB *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 208));
+      return ERR::Okay;
+   }
+
+   inline ERR getPaperColour(struct FRGB * &Value) noexcept {
+      Value = ((struct FRGB *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 224));
+      return ERR::Okay;
+   }
+
+   inline ERR getLattice(HTL &Value) noexcept {
+      Value = *((HTL *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 240));
+      return ERR::Okay;
+   }
+
+   inline ERR getShape(HTD &Value) noexcept {
+      Value = *((HTD *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 244));
+      return ERR::Okay;
+   }
+
+   inline ERR getChannel(MCH &Value) noexcept {
+      Value = *((MCH *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 248));
+      return ERR::Okay;
+   }
+
+   inline ERR getPolarity(HTP &Value) noexcept {
+      Value = *((HTP *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 252));
+      return ERR::Okay;
+   }
+
+   inline ERR getSampleMode(HTA &Value) noexcept {
+      Value = *((HTA *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 256));
+      return ERR::Okay;
+   }
+
+   inline ERR getToneResponse(HTR &Value) noexcept {
+      Value = *((HTR *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 260));
+      return ERR::Okay;
+   }
+
+   inline ERR getColourSource(HTC &Value) noexcept {
+      Value = *((HTC *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 264));
+      return ERR::Okay;
+   }
+
+   inline ERR getOrder(HTO &Value) noexcept {
+      Value = *((HTO *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 268));
+      return ERR::Okay;
+   }
+
+   inline ERR getOutputMode(FOM &Value) noexcept {
+      Value = *((FOM *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 272));
+      return ERR::Okay;
+   }
+
+   inline ERR getToneMap(objFilterEffect * &Value) noexcept {
+      auto field = &this->Class->Dictionary[20];
+      return field->GetValue(this, &Value);
+   }
+
+   inline ERR getXMLDef(std::string &Value) noexcept {
+      auto field = &this->Class->Dictionary[5];
+      return field->GetValue(this, &Value);
+   }
+
+
+   // Customised field setting
+
+   inline ERR setSpacing(const Unit Value) noexcept {
+      auto field = &this->Class->Dictionary[48];
+      return field->WriteValue(this, field, FD_UNIT, &Value);
+   }
+
+   inline ERR setOriginX(const Unit Value) noexcept {
+      auto field = &this->Class->Dictionary[39];
+      return field->WriteValue(this, field, FD_UNIT, &Value);
+   }
+
+   inline ERR setOriginY(const Unit Value) noexcept {
+      auto field = &this->Class->Dictionary[32];
+      return field->WriteValue(this, field, FD_UNIT, &Value);
+   }
+
+   inline ERR setStrokeWidth(const Unit Value) noexcept {
+      auto field = &this->Class->Dictionary[34];
+      return field->WriteValue(this, field, FD_UNIT, &Value);
+   }
+
+   inline ERR setSwirlRadius(const Unit Value) noexcept {
+      auto field = &this->Class->Dictionary[43];
+      return field->WriteValue(this, field, FD_UNIT, &Value);
+   }
+
+   inline ERR setDotOffsetX(const Unit Value) noexcept {
+      auto field = &this->Class->Dictionary[40];
+      return field->WriteValue(this, field, FD_UNIT, &Value);
+   }
+
+   inline ERR setDotOffsetY(const Unit Value) noexcept {
+      auto field = &this->Class->Dictionary[30];
+      return field->WriteValue(this, field, FD_UNIT, &Value);
+   }
+
+   inline ERR setAngle(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[28];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setSwirl(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[21];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setDotAngle(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[27];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setInputMin(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[24];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setInputMax(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[38];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setGamma(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[36];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setDotScale(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[26];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setModulation(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[44];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setOpacity(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[41];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setShade(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[25];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setThresholdMin(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[46];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setThresholdMax(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[31];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setInkColour(const struct FRGB & Value) noexcept {
+      auto field = &this->Class->Dictionary[18];
+      return field->WriteValue(this, field, FD_STRUCT, &Value);
+   }
+
+   inline ERR setPaperColour(const struct FRGB & Value) noexcept {
+      auto field = &this->Class->Dictionary[33];
+      return field->WriteValue(this, field, FD_STRUCT, &Value);
+   }
+
+   inline ERR setLattice(const HTL Value) noexcept {
+      auto field = &this->Class->Dictionary[35];
+      return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
+   inline ERR setShape(const HTD Value) noexcept {
+      auto field = &this->Class->Dictionary[29];
+      return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
+   inline ERR setChannel(const MCH Value) noexcept {
+      auto field = &this->Class->Dictionary[45];
+      return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
+   inline ERR setPolarity(const HTP Value) noexcept {
+      auto field = &this->Class->Dictionary[22];
+      return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
+   inline ERR setSampleMode(const HTA Value) noexcept {
+      auto field = &this->Class->Dictionary[37];
+      return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
+   inline ERR setToneResponse(const HTR Value) noexcept {
+      auto field = &this->Class->Dictionary[23];
+      return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
+   inline ERR setColourSource(const HTC Value) noexcept {
+      auto field = &this->Class->Dictionary[19];
+      return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
+   inline ERR setOrder(const HTO Value) noexcept {
+      auto field = &this->Class->Dictionary[47];
+      return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
+   inline ERR setOutputMode(const FOM Value) noexcept {
+      auto field = &this->Class->Dictionary[42];
+      return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
+   inline ERR setToneMap(objFilterEffect * Value) noexcept {
+      auto field = &this->Class->Dictionary[20];
+      return field->WriteValue(this, field, 0x08100309, Value);
    }
 
 };

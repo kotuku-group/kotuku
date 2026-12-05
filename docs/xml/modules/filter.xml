@@ -26,6 +26,7 @@
       <class>FloodFX</class>
       <class>FlowFX</class>
       <class>GradientMapFX</class>
+      <class>HalftoneFX</class>
       <class>ImageFX</class>
       <class>LightingFX</class>
       <class>LookupFX</class>

@@ -372,6 +372,44 @@ custom colour ramp instead.</li>
   &lt;/xvg:feLighting&gt;
 &lt;/filter&gt;
 </pre>
+<p>The <code>xvg:feHalftone</code> element screens its input with <class name="HalftoneFX">HalftoneFX</class>. It accepts the standard <code>in</code>, <code>result</code>, <code>x</code>, <code>y</code>, <code>width</code>, <code>height</code> and <code>color-interpolation-filters</code> attributes. Its own attributes are unprefixed.</p>
+<list type="bullet">
+<li><code>lattice</code> selects <code>square</code> (default), <code>hexagonal</code>, <code>triangular</code> or <code>radial</code>. <code>spacing</code> sets the positive
+pitch (default <code>1.5%</code>). <code>origin</code> sets the X and Y origin relative to the filter region (default <code>50% 50%</code>).</li>
+<li><code>angle</code> rotates the lattice clockwise in degrees. <code>swirl</code> adds clockwise turns at the origin, falling linearly
+to zero at <code>swirlRadius</code> (default <code>50%</code>). A zero radius disables the twist.</li>
+<li><code>channel</code> selects <code>red</code>, <code>green</code>, <code>blue</code>, <code>alpha</code> or <code>luminance</code> (default). The abbreviations <code>R</code>, <code>G</code>,
+<code>B</code> and <code>A</code> are accepted. <code>polarity</code> selects <code>dark</code> (default) or <code>light</code> input areas for larger dots.</li>
+<li><code>inputMin</code> and <code>inputMax</code> stretch the input tone (default <code>0</code> and <code>1</code>). The endpoints must differ.
+<code>gamma</code> is the positive exponent applied after polarity (default <code>1</code>). <code>threshold</code> gives the inclusive range
+of final tones that produce dots (default <code>0 1</code>). Both bounds must be in [0, 1] in ascending order.</li>
+<li><code>sampleMode</code> is <code>area</code> (default) or bilinear <code>point</code>. <code>toneMap</code> names an earlier scalar or RGBA8 result,
+which is sampled bilinearly at the swirled cell centre. RGBA8 uses <code>channel</code>, and the main input still supplies any
+sampled dot colour.</li>
+<li><code>shape</code> selects <code>circle</code> (default), <code>square</code>, <code>diamond</code>, <code>triangle</code>, <code>hexagon</code>, <code>hexagram</code>, <code>line</code> or
+<code>cell</code>. With <code>cell</code>, <code>dotScale=&quot;1&quot;</code>, <code>modulation=&quot;0&quot;</code>, and aligned, unstroked cells, the regular lattices
+produce contiguous pixelation. A radial <code>cell</code> uses circles.</li>
+<li><code>dotScale</code> sets the largest dot size relative to its cell, from 0 to 9 (default <code>1</code>). <code>dotAngle</code> adds
+clockwise degrees to the dot rotation. <code>modulation</code> ranges from uniform dots at 0 to fully tone-driven at 1
+(default). <code>toneResponse</code> makes dot <code>area</code> (default) or <code>radius</code> proportional to tone. A line screen holds bar
+length constant and varies thickness with tone.</li>
+<li><code>strokeWidth</code> sets the dot outline width (zero fills dots). <code>dotOffset</code> gives displacement along the
+primitive X and Y axes after tone and parameter sampling (default <code>0 0</code>).</li>
+<li><code>inkColor</code> and <code>paperColor</code> set the dot and background colours (default black and transparent respectively).
+<code>colorSource</code> is <code>ink</code> (default) or <code>sample</code>, which uses input colour and alpha. <code>shade</code> mixes the dot colour
+towards the paper by its value times one minus tone (default <code>0</code>). <code>opacity</code> multiplies dot opacity (default <code>1</code>).
+The spellings <code>inkColour</code>, <code>paperColour</code> and <code>colourSource</code> are also accepted.</li>
+<li><code>order</code> sets the draw order for overlapping dots with <code>lattice</code> (default), <code>largestFirst</code> or
+<code>smallestFirst</code>. <code>outputMode</code> is <code>image</code> (default) or <code>height</code>. <code>xvg:outputMode=&quot;height&quot;</code> also selects
+floating-point coverage for consumers such as <code>xvg:feLighting</code>.</li>
+</list>
+<p>The <code>origin</code>, <code>dotOffset</code> and <code>threshold</code> pairs accept whitespace or a comma. A single value supplies both components. Origin percentages use the filter region's width and height. The other length percentages use its normalised diagonal. Spacing of at least four device pixels reduces aliasing and moiré. With the default circle and square lattice, maximum dot area is about 79% of the cell.</p>
+<p>Use <code>xvg:param</code> children with <code>dotScale</code>, <code>dotAngle</code>, <code>modulation</code>, <code>dotOffsetX</code>, <code>dotOffsetY</code>, <code>shade</code> or <code>opacity</code> to vary controls at the swirled cell centre before displacement.</p>
+<pre>&lt;filter id=&quot;halftone&quot; xmlns:xvg=&quot;http://www.kotuku.dev/xmlns/svg&quot;&gt;
+  &lt;xvg:feHalftone in=&quot;SourceGraphic&quot; lattice=&quot;hexagonal&quot; spacing=&quot;12&quot; angle=&quot;15&quot;
+      inkColor=&quot;#22324b&quot; paperColor=&quot;#f5e9d1&quot;/&gt;
+&lt;/filter&gt;
+</pre>
 <p>The <code>xvg:feScatter</code> element places copies of one or more motifs across its subregion with <class name="ScatterFX">ScatterFX</class>, for terrazzo, aggregate, foliage, flakes, confetti and debris.  It takes no primary input.  Each motif is declared by an <code>xvg:particle</code> child with the following unprefixed attributes:</p>
 <list type="bullet">
 <li><code>in</code>: the source of the motif, following standard SVG filter rules (<code>SourceGraphic</code>, <code>SourceAlpha</code>,
