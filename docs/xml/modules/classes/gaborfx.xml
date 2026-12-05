@@ -6,17 +6,22 @@
     <name>GaborFX</name>
     <type>class</type>
     <module>Filter</module>
-    <comment>Generates sparse-convolution Gabor textures with a controlled wavelength and orientation.</comment>
+    <comment>Generates sparse-convolution Gabor noise for grain, brushed metal, wood, fingerprints and similar textures.</comment>
     <version>1</version>
     <id>4115c401</id>
     <idstring>GABORFX</idstring>
     <category>Graphics</category>
     <copyright>Paul Manias © 2010-2026</copyright>
     <description>
-<p>Each impulse contributes a sinusoid inside a Gaussian window.  <fl>Wavelength</fl> sets the spacing between crests and <fl>KernelCycles</fl> sets the window radius in wavelengths.  <fl>Angle</fl> sets the direction along the stripes, clockwise in primitive coordinates.  A fixed <fl>Seed</fl> reproduces the same texture.</p>
-<p>Use PHASOR mode for full-contrast stripes with forks and endings.  <fl>Profile</fl> and <fl>StripeWidth</fl> shape each crest. ANGLE and VECTOR fields steer the stripes at impulse centres.  Parameter maps can vary Angle, Wavelength and WavelengthJitter at these centres, or Phase at each output pixel.  Static image results are cached.  Lower <fl>Density</fl> reduces the number of kernel evaluations per pixel.</p>
-<p>GABOR integrates each Gaussian kernel over a Gaussian screen pixel, then tapers the broadened window to zero at its support boundary.  PHASOR filters the stripe profile across the pixel.  Between three and two device pixels per local cycle it fades to the mean height of the selected profile at its current <fl>StripeWidth</fl>.</p>
-<p>In SVG, use <code>xvg:feGabor</code> with optional <code>xvg:param</code> or <code>stop</code> children.  See <class name="SVG">SVG</class> for the element attributes.</p></description>
+<p>GaborFX is a source effect that takes no input.  It scatters random impulses across the primitive and places a Gabor kernel at each one: a sinusoid of a set wavelength and direction inside a Gaussian window.  The sum of the kernels is band-limited noise with a controlled frequency and orientation.  Every sample depends only on its position in primitive units and on <fl>Seed</fl>, so clipped, partial and full redraws produce identical values.</p>
+<p><fl>Wavelength</fl> sets the spacing between crests and <fl>Angle</fl> sets the direction along the stripes, in degrees clockwise from the positive X axis.  <fl>KernelCycles</fl> sets the radius of each window in wavelengths: low values give short, broken grain and high values give long, coherent stripes.  <fl>Density</fl> is the mean number of kernels that overlap each point.  <fl>AngleJitter</fl> and <fl>WavelengthJitter</fl> vary the direction and frequency of each impulse, and <fl>Phase</fl> shifts every crest along its wave.  The impulses are positioned relative to <fl>OriginX</fl> and <fl>OriginY</fl>, and <fl>PeriodX</fl> and <fl>PeriodY</fl> make the pattern tile seamlessly.</p>
+<p><fl>Mode</fl> selects the value that is derived from the sum.  <code>GABOR</code>, the default, produces signed noise with a mean of zero.  <code>PHASOR</code> follows the phase of the sum instead, which gives stripes of full contrast that fork and end where the kernels cancel.  <fl>Profile</fl> and <fl>StripeWidth</fl> shape the cross-section of each <code>PHASOR</code> stripe.  <code>PHASE</code> outputs the phase itself and <code>AMPLITUDE</code> outputs the strength of the local envelope.  The range of each mode is described in <fl>Mode</fl>.</p>
+<p>To steer the stripes, set <fl>FieldMode</fl> to <code>VECTOR</code> or <code>ANGLE</code> and supply a direction field through <fl>FieldFilter</fl> or <fl>FieldType</fl>.  The field is sampled once at the centre of each impulse, so the stripes bend smoothly between impulses. <fl>FieldStrength</fl> blends the field with the base <fl>Angle</fl>.</p>
+<p>In <code>IMAGE</code> mode, values are clamped to [0, 1] and drawn as opaque greyscale, or through the colour ramp of <fl>ColourMap</fl> or <fl>Stops</fl>.  Set <fl>OutputMode</fl> to <code>HEIGHT</code> to produce an unclamped floating-point scalar field for numerical inputs, such as the height map of an enhanced <class name="LightingFX">LightingFX</class> or the amount mask of a <class name="CompositeFX">CompositeFX</class>.  Prefer <code>HEIGHT</code> for lighting, because the 8-bit greyscale of <code>IMAGE</code> output produces visible terraces.</p>
+<p>Greyscale output is written in the effect's colour space.  In a linear RGB filter, which is the SVG default, values are therefore treated as linear light and appear brighter once they are converted for display.  Draw the effect in an sRGB filter to display values directly.  Colour ramps are drawn as authored in either colour space.</p>
+<p>The output is filtered against the size of a device pixel so that fine patterns do not alias.  <code>GABOR</code> integrates each kernel over a Gaussian pixel footprint, so wavelengths near the pixel size fade towards the mean.  <code>PHASOR</code> averages the stripe profile across the pixel, and between three and two device pixels per cycle it fades to the mean height of the <fl>Profile</fl> at its current <fl>StripeWidth</fl>.  <code>PHASE</code> and <code>AMPLITUDE</code> are sampled once at each pixel centre.</p>
+<p>The cost of a pixel is roughly proportional to <fl>Density</fl> and does not depend on <fl>Wavelength</fl>.  <fl>AngleJitter</fl>, <fl>WavelengthJitter</fl>, a direction field and the Angle and Wavelength parameter maps each require a slower evaluation of every impulse.  <code>IMAGE</code> output without a direction field or parameter maps is cached, and is only redrawn when a field or the drawing transform changes.</p>
+<p>SVG documents can use the effect with the <code>xvg:feGabor</code> element.  Refer to the <class name="SVG">SVG</class> class for its attributes. <fl>Angle</fl>, <fl>Wavelength</fl> and <fl>WavelengthJitter</fl> can be varied through parameter maps configured with <class name="FilterEffect" method="SetKey">FilterEffect.SetKey()</class> or <code>xvg:param</code> child elements, and are sampled once at the centre of each impulse.  A <fl>Phase</fl> map is sampled at every pixel.</p></description>
     <source>
       <file path="classes/">filter_gabor.cpp</file>
     </source>
@@ -25,7 +30,7 @@
   <actions>
     <action>
       <name>Draw</name>
-      <comment>Render the texture into an image or scalar surface.</comment>
+      <comment>Render the effect to the target bitmap.</comment>
       <prototype>ERR acDraw(*Object, DOUBLE X, DOUBLE Y, DOUBLE Width, DOUBLE Height)</prototype>
       <tiriPrototype>err = Object.acDraw(X:num, Y:num, Width:num, Height:num)</tiriPrototype>
       <input>
@@ -34,6 +39,9 @@
         <param type="INT" name="Width">The width of the region to be drawn.</param>
         <param type="INT" name="Height">The height of the region to be drawn.</param>
       </input>
+      <description>
+<p>Draw fails with <code>ERR::OutOfRange</code> and logs a warning if the drawn area needs more than 2^20 kernel cells or more than 2^22 impulses.  Each cell measures one kernel radius (<code>Wavelength * KernelCycles</code>) across, so a short wavelength over a large area can exceed these limits.  It also fails with <code>ERR::OutOfRange</code> if the wavelengths are too small to be represented, and with <code>ERR::FieldNotSet</code> if <fl>FieldMode</fl> is set without a field source.</p>
+      </description>
     </action>
 
   </actions>
@@ -41,186 +49,256 @@
   <fields>
     <field>
       <name>Angle</name>
-      <comment>Base stripe direction in degrees clockwise from the positive X axis.</comment>
+      <comment>The direction along the stripes, in degrees clockwise from the positive X axis.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <description>
+<p>An Angle of 0, the default, gives horizontal stripes.  The value must be finite, and any multiple of 180 degrees gives the same orientation.  <fl>AngleJitter</fl> varies the direction of each impulse around this value, and a direction field set through <fl>FieldMode</fl> is blended with it by <fl>FieldStrength</fl>.</p>
+<p>This field accepts a parameter map, which is sampled once at the centre of each impulse.</p>
+      </description>
     </field>
 
     <field>
       <name>AngleJitter</name>
-      <comment>Maximum random deviation per impulse in degrees.  Use 90 for isotropic grain.</comment>
+      <comment>The maximum random deviation of each impulse from the base direction, in degrees.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <description>
+<p>Each impulse is rotated by a random amount of up to AngleJitter degrees either side of <fl>Angle</fl>.  The value must lie in the range [0, 90] and defaults to 0.  Low values give a natural variation to grain and brushed finishes, and 90 covers every orientation, which gives isotropic noise.</p>
+      </description>
     </field>
 
     <field>
       <name>ColourMap</name>
-      <comment>Named colour ramp used for image output, for example cmap:viridis.</comment>
+      <comment>Draws <code>IMAGE</code> output through a pre-defined colour ramp.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>STRING</type>
+      <description>
+<p>The clamped value of each sample selects a colour from the named colourmap, from the first colour at 0 to the last at 1.  The following colourmaps from the matplotlib and seaborn projects are supported: <code>cmap:crest</code>, <code>cmap:flare</code>, <code>cmap:icefire</code>, <code>cmap:inferno</code>, <code>cmap:magma</code>, <code>cmap:mako</code>, <code>cmap:plasma</code>, <code>cmap:rocket</code>, <code>cmap:viridis</code>.</p>
+<p>Setting a colourmap replaces custom <fl>Stops</fl>.  Set an empty string to clear the ramp and draw in greyscale.  <code>HEIGHT</code> output ignores the ramp.  Unknown names fail with <code>ERR::NotFound</code>.</p>
+      </description>
     </field>
 
     <field>
       <name>Density</name>
-      <comment>Mean number of impulses per kernel disc, from 1 to 256.  Defaults to 32.</comment>
+      <comment>The mean number of kernels that overlap each point.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <description>
+<p>The value must lie in the range [1, 256] and defaults to 32.  <code>GABOR</code> and <code>AMPLITUDE</code> output is normalised against the density, so changing it does not change the contrast.  Low values give a sparse texture in which individual kernels can be seen, and high values give a more uniform texture.  The cost of each pixel is roughly proportional to the density.</p>
+      </description>
     </field>
 
     <field>
       <name>FieldChannel</name>
-      <comment>Image channel used by ANGLE fields.  Defaults to luminance.</comment>
+      <comment>Selects the channel read as an angle from an image field.</comment>
       <access read="R" write="S">Read/Set</access>
       <type lookup="MCH">MCH</type>
       <description>
+<p>Used when <fl>FieldMode</fl> is <code>ANGLE</code> and the field is an <code>RGBA8</code> image.  Accepts <code>RED</code>, <code>GREEN</code>, <code>BLUE</code>, <code>ALPHA</code> and <code>LUMINANCE</code> (the default).  The channel value in [0, 1) maps to [0, 360) degrees.  Ignored for <code>SCALAR_F32</code> fields and in other field modes.</p>
 <types lookup="MCH"/>
       </description>
     </field>
 
     <field>
       <name>FieldFilter</name>
-      <comment>Supplies the stripe direction at each impulse in primitive coordinates.</comment>
+      <comment>Optional earlier effect that supplies the direction field.</comment>
       <access read="G" write="S">Get/Set</access>
       <type class="FilterEffect">*FilterEffect</type>
+      <description>
+<p>Bind an earlier effect in the same filter to steer the stripes when <fl>FieldMode</fl> is <code>VECTOR</code> or <code>ANGLE</code>.  The whole result of the producer is computed, even when only part of the GaborFX is drawn.  Setting a non-null producer sets <fl>FieldType</fl> to <code>REFERENCE</code>, and setting <code>NULL</code> sets it to <code>NONE</code>.</p>
+<p>The field is sampled at impulse centres in primitive coordinates.  A kernel can reach the drawn area from a centre that lies outside it, by up to one kernel radius, and samples beyond the edge of the producer read its clamped edge. The field does not contribute to the default primitive subregion.</p>
+      </description>
     </field>
 
     <field>
       <name>FieldMode</name>
-      <comment>NONE uses the base angle.  VECTOR takes signed XY or encoded red and green.  ANGLE reads a scalar or the selected image channel in turns.</comment>
+      <comment>Selects how a direction field steers the stripes.</comment>
       <access read="R" write="S">Read/Set</access>
       <type lookup="GBF">GBF</type>
       <description>
+<p><code>NONE</code>, the default, uses <fl>Angle</fl> alone.  <code>VECTOR</code> reads a <code>VECTOR_F32</code> direction, or the red and green channels of an <code>RGBA8</code> image decoded as <code>(2R - 1, 2G - 1)</code>.  <code>ANGLE</code> reads a <code>SCALAR_F32</code> value, or the <fl>FieldChannel</fl> of an image, as an angle in turns: [0, 1) covers [0, 360) degrees clockwise from the positive X axis.  Vectors are sampled bilinearly, and angles are interpolated as unit vectors so that they do not sweep across the 0/360 degree wrap.</p>
+<p>In either mode the field gives the direction along the stripes, in the same sense as <fl>Angle</fl>, and is blended with the base direction by <fl>FieldStrength</fl>.  Set the field source with <fl>FieldFilter</fl> or <fl>FieldType</fl>.</p>
 <types lookup="GBF"/>
       </description>
     </field>
 
     <field>
       <name>FieldStrength</name>
-      <comment>Blend from the base direction at zero to the sampled field direction at one.  Defaults to one.</comment>
+      <comment>Blends the field direction with the base <fl>Angle</fl>.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <description>
+<p>A value of 1, the default, follows the field, and 0 ignores it and gives the straight stripes of <fl>Angle</fl>.  The value must lie in the range [0, 1].</p>
+<p>Intermediate values add the field to the base direction in proportion to the field's local strength.  A <code>VECTOR</code> field pulls in proportion to its length, so a unit vector pulls as strongly as the base direction.  Angles read in <code>ANGLE</code> mode are unit vectors.</p>
+      </description>
     </field>
 
     <field>
       <name>FieldType</name>
-      <comment>Selects a standard SVG input or a reference to the producer set through FieldFilter.</comment>
+      <comment>Selects a standard source or earlier effect as the direction field.</comment>
       <access read="G" write="S">Get/Set</access>
       <type lookup="VSF">VSF</type>
       <description>
+<p>Defaults to <code>NONE</code>.  Setting a standard source (<code>GRAPHIC</code>, <code>ALPHA</code>, <code>BKGD</code> or <code>BKGD_ALPHA</code>) reads the field from that source and clears <fl>FieldFilter</fl>.  Setting <code>REFERENCE</code> requires <fl>FieldFilter</fl> to be bound before drawing.  Other values fail with <code>ERR::NoSupport</code>.  Only used when <fl>FieldMode</fl> is <code>VECTOR</code> or <code>ANGLE</code>.</p>
 <types lookup="VSF"/>
       </description>
     </field>
 
     <field>
       <name>KernelCycles</name>
-      <comment>Window radius in base wavelengths, from 0.5 to 16.  Defaults to 2.</comment>
+      <comment>The radius of each kernel's window, in base wavelengths.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <description>
+<p>The value must lie in the range [0.5, 16] and defaults to 2.  Each kernel is a sinusoid inside a Gaussian window that falls to zero at this radius.  Low values hold few crests per kernel and give short, broken grain with a broad range of frequencies.  High values give long, coherent stripes with a narrow range of frequencies.</p>
+<p>The lattice cells that hold the impulses measure one radius across, so the cost of a pixel does not depend on this value.  A large radius does increase the area around the drawn region that must be considered, and the margin that parameter maps and direction fields are read from.</p>
+      </description>
     </field>
 
     <field>
       <name>Mode</name>
-      <comment>GABOR produces signed noise in height output.  PHASOR shapes stripes with Profile.  PHASE reports the wrapped phase in turns and AMPLITUDE gives the normalised envelope magnitude.</comment>
+      <comment>Selects the value that is derived from the sum of the kernels.</comment>
       <access read="R" write="S">Read/Set</access>
       <type lookup="GBM">GBM</type>
       <description>
+<p><code>GABOR</code>, the default, gives the real part of the sum: signed noise with a mean of zero, normalised so that three standard deviations reach &amp;plusmn;1.  <code>IMAGE</code> output maps [-1, 1] to [0, 1], so the mean is mid-grey, and <code>HEIGHT</code> output writes the signed value.  Values occasionally exceed this range.</p>
+<p><code>PHASOR</code> follows the phase of the sum and draws a stripe at each whole turn, shaped by <fl>Profile</fl> and <fl>StripeWidth</fl>.  The stripes keep full contrast everywhere and fork or end where the kernels cancel, which suits fingerprints, wood grain and zebra patterns.  Values lie in [0, 1].</p>
+<p><code>PHASE</code> outputs the phase in turns, in the range [0, 1), as a sawtooth that wraps at each crest.  <code>AMPLITUDE</code> outputs the magnitude of the sum with the same normalisation as <code>GABOR</code>, which is non-negative and is not affected by <fl>Phase</fl>.</p>
 <types lookup="GBM"/>
       </description>
     </field>
 
     <field>
       <name>OriginX</name>
-      <comment>Horizontal lattice offset from the filter region origin.  Percentages use its width.</comment>
+      <comment>The horizontal origin of the impulse lattice, relative to the left edge of the filter region.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>UNIT</type>
+      <description>
+<p>A percentage refers to the width of the filter region.  The value must be finite and defaults to 0.  Moving the origin translates the pattern without changing it, and a periodic pattern repeats from this point.</p>
+      </description>
     </field>
 
     <field>
       <name>OriginY</name>
-      <comment>Vertical lattice offset from the filter region origin.  Percentages use its height.</comment>
+      <comment>The vertical origin of the impulse lattice, relative to the top edge of the filter region.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>UNIT</type>
+      <description>
+<p>A percentage refers to the height of the filter region.  The value must be finite and defaults to 0.  See <fl>OriginX</fl>.</p>
+      </description>
     </field>
 
     <field>
       <name>OutputMode</name>
-      <comment>IMAGE draws greyscale or a colour ramp.  HEIGHT writes floating-point values for consumers such as <class name="LightingFX">LightingFX</class>.</comment>
+      <comment>Selects an image or a floating-point scalar result.</comment>
       <access read="R" write="S">Read/Set</access>
       <type lookup="FOM">FOM</type>
       <description>
+<p><code>IMAGE</code>, the default, draws clamped greyscale or colour-mapped pixels.  <code>HEIGHT</code> writes the unclamped values to a scalar surface for numerical inputs, such as <class name="LightingFX">LightingFX</class>, and ignores the colour ramp.  A height cannot be the final result of a filter, so a <code>HEIGHT</code> effect must be read by a later effect.  Other values fail with <code>ERR::OutOfRange</code>.</p>
 <types lookup="FOM"/>
       </description>
     </field>
 
     <field>
       <name>PeriodX</name>
-      <comment>Horizontal repeat length.  Zero disables horizontal wrapping.  Percentages use the filter width.</comment>
+      <comment>Repeats the pattern horizontally after this distance.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>UNIT</type>
+      <description>
+<p>The pattern repeats exactly every PeriodX from <fl>OriginX</fl>, with no seam, at any <fl>Angle</fl>.  A percentage refers to the width of the filter region.  The value must be finite and not negative, and 0, the default, disables horizontal repetition.</p>
+<p>Parameter maps and direction fields are sampled within the first tile, so every copy of an impulse matches the original.  If a periodic pattern reads a field or a bilinear parameter map from a standard source, the whole filter region is computed on each draw.</p>
+      </description>
     </field>
 
     <field>
       <name>PeriodY</name>
-      <comment>Vertical repeat length.  Zero disables vertical wrapping.  Percentages use the filter height.</comment>
+      <comment>Repeats the pattern vertically after this distance.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>UNIT</type>
+      <description>
+<p>A percentage refers to the height of the filter region.  The value must be finite and not negative, and 0, the default, disables vertical repetition.  See <fl>PeriodX</fl>.</p>
+      </description>
     </field>
 
     <field>
       <name>Phase</name>
-      <comment>Phase offset in turns.  A change of one turn repeats the pattern.</comment>
+      <comment>Shifts every crest along its wave, in turns.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <description>
+<p>The value must be finite and defaults to 0.  A change of one turn reproduces the same pattern, so animating the phase makes the stripes travel continuously across the texture.  It affects the <code>GABOR</code>, <code>PHASOR</code> and <code>PHASE</code> modes, and has no effect on <code>AMPLITUDE</code>.</p>
+<p>This field accepts a parameter map, which is sampled at every pixel.  In <code>PHASOR</code> mode, the gradient of a mapped phase is included when the stripe profile is filtered against the pixel size.</p>
+      </description>
     </field>
 
     <field>
       <name>Profile</name>
-      <comment>Cross-section of a phasor stripe, with its crest at whole turns. Defaults to COSINE.</comment>
+      <comment>Selects the cross-section of each <code>PHASOR</code> stripe.</comment>
       <access read="R" write="S">Read/Set</access>
       <type lookup="FLP">FLP</type>
       <description>
+<p>The crest of the profile lies at each whole turn of the phase, and its width is set by <fl>StripeWidth</fl>.  <code>COSINE</code>, the default, gives a smooth raised cosine.  <code>CYLINDER</code> gives a semicircular ridge with natural highlights under <class name="LightingFX">LightingFX</class>, <code>PARABOLA</code> gives a smooth arch, <code>LINEAR</code> gives a triangular ridge, and <code>FLAT</code> gives a constant height with an anti-aliased edge, which suits masks.  Ignored in other modes.</p>
 <types lookup="FLP"/>
       </description>
     </field>
 
     <field>
       <name>Seed</name>
-      <comment>Signed 64-bit seed for deterministic impulse placement and phase.  Defaults to zero.</comment>
+      <comment>Selects the positions, phases and jitter of the impulses.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>INT64</type>
+      <description>
+<p>Any 64-bit value is accepted, including 0, which is the default.  The same seed always produces the same pattern.</p>
+      </description>
     </field>
 
     <field>
       <name>Stops</name>
-      <comment>Gradient stops for colouring image output.</comment>
+      <comment>Draws <code>IMAGE</code> output through a custom colour ramp.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>kt::vector&lt;GradientStop&gt;</type>
+      <description>
+<p>The clamped value of each sample selects a colour from the gradient defined by the stops.  At least two stops are required, or the setter fails with <code>ERR::InvalidValue</code>.</p>
+<p>Setting stops replaces any named <fl>ColourMap</fl>.  Set an empty array to clear the ramp and draw in greyscale.  <code>HEIGHT</code> output ignores the ramp.</p>
+      </description>
     </field>
 
     <field>
       <name>StripeWidth</name>
-      <comment>Fraction of a phasor period occupied by its raised profile, greater than zero and at most one.</comment>
+      <comment>The fraction of each <code>PHASOR</code> period that is covered by the raised <fl>Profile</fl>.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <description>
+<p>The value must be greater than 0 and no more than 1, and defaults to 1.  The rest of each period has a height of 0, so lower values give narrow stripes separated by flat gaps.  With the <code>FLAT</code> profile the value is the fraction of the area that is covered.  Ignored in other modes.</p>
+      </description>
     </field>
 
     <field>
       <name>Wavelength</name>
-      <comment>Spacing between crests.  A percentage uses the normalised filter-region diagonal.  Defaults to 4%.</comment>
+      <comment>The base spacing between crests.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>UNIT</type>
+      <description>
+<p>The value must be finite and greater than zero.  A percentage refers to the normalised diagonal of the filter region, <code>sqrt((width^2 + height^2) / 2)</code>.  The default is 4%.  <fl>WavelengthJitter</fl> varies the wavelength of each impulse around this value.</p>
+<p>This field accepts a parameter map, which is sampled once at the centre of each impulse.  Percentages in a mapped wavelength also refer to the normalised diagonal.</p>
+      </description>
     </field>
 
     <field>
       <name>WavelengthJitter</name>
-      <comment>Maximum random wavelength variation per impulse in octaves, from 0 to 2.</comment>
+      <comment>The maximum random variation of each impulse's wavelength, in octaves.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <description>
+<p>Each impulse scales <fl>Wavelength</fl> by <code>2^u</code>, where <code>u</code> is chosen at random in the range [-WavelengthJitter, WavelengthJitter].  The value must lie in the range [0, 2] and defaults to 0.  A jitter of 1 allows wavelengths from half to double the base value.</p>
+<p>This field accepts a parameter map, which is sampled once at the centre of each impulse.</p>
+      </description>
     </field>
 
     <field>
       <name>XMLDef</name>
-      <comment>Serialises the primitive as xvg:feGabor with its field reference, parameter maps and colour ramp.</comment>
+      <comment>Describes the primitive using the <class name="FilterEffect" field="XMLDef">FilterEffect.XMLDef</class> format.</comment>
       <access read="G">Get</access>
       <type>STRING</type>
       <tags>caller-owns-result</tags>

@@ -32,7 +32,7 @@
 #include "ankerl/unordered_dense.h"
 #endif
 
-#define CORE_BUILD_DATE 20261204
+#define CORE_BUILD_DATE 20261205
 class objObject;
 class objMetaClass;
 
