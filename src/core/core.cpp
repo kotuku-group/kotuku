@@ -90,10 +90,16 @@ static FILE *log_output(void)
 #define KERR(...) fprintf(log_output(), __VA_ARGS__)
 
 #ifdef __unix__
+enum class SignalState { IDLE, TERMINATION_REQUESTED, FATAL };
+static_assert(std::atomic<SignalState>::is_always_lock_free);
+static std::atomic<SignalState> glSignalState = SignalState::IDLE;
+
 [[maybe_unused]] static void CrashHandler(int, siginfo_t *, APTR);
 [[maybe_unused]] static void NullHandler(int, siginfo_t *Info, APTR) ;
 [[maybe_unused]] static void child_handler(int, siginfo_t *Info, APTR) ;
 [[maybe_unused]] static void DiagnosisHandler(int, siginfo_t *Info, APTR) ;
+static void termination_handler(int, siginfo_t *, APTR);
+static void process_signal_pipe(HOSTHANDLE, APTR);
 #elif _WIN32
 [[maybe_unused]] static int CrashHandler(int Code, APTR Address, int Continuable, int *Info);
 [[maybe_unused]] static void BreakHandler(void);
@@ -441,12 +447,15 @@ ERR OpenCore(OpenInfo *Info, struct CoreBase **JumpTable)
 
    sig.sa_flags = SA_SIGINFO;
    if (glEnableCrashHandler) {
+      glSignalState.store(SignalState::IDLE);
+      sig.sa_sigaction = termination_handler;
+      sigaction(SIGHUP,  &sig, 0);  // Hang up detected on controlling terminal
+      sigaction(SIGQUIT, &sig, 0);  // Quit from keyboard
+      sigaction(SIGTERM, &sig, 0);  // Termination signal
+
       // Subscribe to the following signals for active crash management.
       sig.sa_sigaction = CrashHandler;
       sigaction(SIGINT,  &sig, 0);  // Interrupt from keyboard
-      sigaction(SIGHUP,  &sig, 0);  // Hang up detected on controlling terminal
-      sigaction(SIGQUIT, &sig, 0);  // Quit from keyboard (ctrl-c)
-      sigaction(SIGTERM, &sig, 0);  // Termination signal
       sigaction(SIGSEGV, &sig, 0);  // Illegal read/write of a memory location
       sigaction(SIGFPE,  &sig, 0);  // Floating point exception
       sigaction(SIGILL,  &sig, 0);  // Illegal instruction
@@ -505,6 +514,7 @@ ERR OpenCore(OpenInfo *Info, struct CoreBase **JumpTable)
    // Sockets are used on Unix systems to tell our processes when new messages are available for them to read.
 
    #ifdef __unix__
+      void (*wake_routine)(HOSTHANDLE, APTR) = nullptr;
       if ((glSocket = socket(PF_UNIX, SOCK_DGRAM, 0)) != -1) {
          fcntl(glSocket, F_SETFL, O_NONBLOCK);
 
@@ -541,16 +551,26 @@ ERR OpenCore(OpenInfo *Info, struct CoreBase **JumpTable)
          }
       }
       else {
-         KERR("Failed to create a new socket communication point.\n");
-         close(glChildSignalFD[0]);
-         close(glChildSignalFD[1]);
-         glChildSignalFD[0] = -1;
-         glChildSignalFD[1] = -1;
-         return ERR::SystemCall;
+         #ifdef __linux__
+            const auto socket_error = errno;
+            if ((socket_error IS EPERM) or (socket_error IS EACCES) or (socket_error IS EAFNOSUPPORT)) {
+               glSocket = open_wake_event();
+               if (glSocket != -1) wake_routine = &drain_wake_event;
+            }
+         #endif
+
+         if (glSocket IS -1) {
+            KERR("Failed to create a message wake descriptor: %s\n", strerror(errno));
+            close(glChildSignalFD[0]);
+            close(glChildSignalFD[1]);
+            glChildSignalFD[0] = -1;
+            glChildSignalFD[1] = -1;
+            return ERR::SystemCall;
+         }
       }
 
-      RegisterFD(glSocket, RFD::READ, nullptr, nullptr);
-      RegisterFD(glChildSignalFD[0], RFD::READ, &process_child_signals, nullptr);
+      RegisterFD(glSocket, RFD::READ, wake_routine, nullptr);
+      RegisterFD(glChildSignalFD[0], RFD::READ, &process_signal_pipe, nullptr);
    #endif
 
    log.msg("Process: %d, Sync: %s, Root: %s, Console Type: %d", glProcessID, (glSync) ? "Y" : "N", glRootPath.c_str(), int(glConsoleType));
@@ -911,14 +931,7 @@ static void CrashHandler(int SignalNumber, siginfo_t *Info, APTR Context)
 
    // Analyse the type of signal that has occurred and respond appropriately
 
-   if (glCrashStatus IS 0) {
-      if (((SignalNumber IS SIGQUIT) or (SignalNumber IS SIGHUP) or (SignalNumber IS SIGTERM))) {
-         log.msg("Termination request - SIGQUIT / SIGHUP / SIGTERM.");
-         SendMessage(MSGID::QUIT, MSF::NIL, {});
-         glCrashStatus = 1;
-         return;
-      }
-
+   if ((glCrashStatus IS 0) and (glSignalState.exchange(SignalState::FATAL) IS SignalState::IDLE)) {
       if (glLogLevel >= 5) {
          log.msg("Process terminated.\n");
       }
@@ -960,12 +973,42 @@ static void NullHandler(int SignalNumber, siginfo_t *Info, APTR Context)
 //********************************************************************************************************************
 
 #ifdef __unix__
-static void child_handler(int SignalNumber, siginfo_t *Info, APTR Context)
+static void wake_signal_pipe(void)
 {
-   if (glChildSignalFD[1] != -1) {
-      uint8_t signal_byte = 1;
-      (void)write(glChildSignalFD[1], &signal_byte, sizeof(signal_byte));
+   const auto fd = glChildSignalFD[1];
+   if (fd IS -1) return;
+
+   const auto saved_errno = errno;
+   const uint8_t signal_byte = 1;
+   while ((write(fd, &signal_byte, sizeof(signal_byte)) IS -1) and (errno IS EINTR));
+   errno = saved_errno;
+}
+
+static void child_handler(int, siginfo_t *, APTR)
+{
+   wake_signal_pipe();
+}
+
+static void termination_handler(int, siginfo_t *, APTR)
+{
+   // Retain the request even if the pipe is full and already readable.
+   auto expected = SignalState::IDLE;
+   if (glSignalState.compare_exchange_strong(expected, SignalState::TERMINATION_REQUESTED)) wake_signal_pipe();
+   else kill(getpid(), SIGKILL);
+}
+
+static void process_signal_pipe(HOSTHANDLE FD, APTR)
+{
+   uint8_t buffer[64];
+   while (read(FD, buffer, sizeof(buffer)) > 0);
+
+   if ((glCrashStatus IS 0) and (glSignalState.load() IS SignalState::TERMINATION_REQUESTED)) {
+      kt::Log("Core").msg("Termination request - SIGQUIT / SIGHUP / SIGTERM.");
+      glCrashStatus = 1;
+      SendMessage(MSGID::QUIT, MSF::NIL, {});
    }
+
+   reap_child_processes(false);
 }
 #endif
 
