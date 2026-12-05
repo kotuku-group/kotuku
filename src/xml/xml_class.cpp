@@ -581,12 +581,12 @@ static ERR XML_GetEntity(extXML *Self, struct xml::GetEntity *Args)
       return log.warning(ERR::Search);
    }
 
-   std::string value = entity->second.Value;
    if (entity->second.Kind IS XMLEntityKind::INTERNAL) {
-      auto error = decode_entity_value(Self->Flags|XMF::PARSE_ENTITY, value, Self->Declarations);
-      if (error != ERR::Okay) return log.warning(error);
+      const auto error = decode_entity_value(Self->Flags|XMF::PARSE_ENTITY, entity->second.Value, *Args->Value,
+         Self->Declarations);
+      return error IS ERR::Okay ? error : log.warning(error);
    }
-   *Args->Value = std::move(value);
+   *Args->Value = entity->second.Value.Text;
    return ERR::Okay;
 }
 

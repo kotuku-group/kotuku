@@ -171,6 +171,41 @@ end
    end
 end
 
+@Test function PermissiveNestedParameterEntities()
+   local source = [[<!DOCTYPE root [
+      <!ENTITY % prefix "%unit;">
+      <!ENTITY early "%prefix;">
+      <!ENTITY unit "[%unit;]">
+      <!ENTITY % unit "litre">
+      <!ENTITY late "%prefix;">
+      <!ENTITY % first "%second;">
+      <!ENTITY % second "%first;">
+      <!ENTITY cycle "%first;">
+   ]><root>&early; &late; &unit; &cycle;</root>]]
+
+   local xml <close> = obj.new('xml', { statement = source, flags = XMF_PARSE_ENTITY })
+   assert(xml.tags[0].children[0].attribs[0].value is 'litre litre [litre] %second;',
+      'Resolve forward parameter references and preserve cyclic references literally')
+   local err, value = xml.mtGetEntity('early')
+   assert(err is ERR_Okay and value is 'litre', 'GetEntity should resolve forward parameter references')
+end
+
+@Test function PermissiveEscapedParameterReferences()
+   local source = [[<!DOCTYPE root [
+      <!ENTITY % prefix "&#x25;unit; &amp; %unit;">
+      <!ENTITY label "&#37;unit; %prefix;">
+      <!ENTITY % unit "litre">
+   ]><root value="&label;">&label;</root>]]
+   local expected = '%unit; %unit; & litre'
+
+   local xml <close> = obj.new('xml', { statement = source, flags = XMF_PARSE_ENTITY })
+   local root = xml.tags[0]
+   assert(root.attribs[1].value is expected, 'Preserve escaped percent signs in attributes')
+   assert(root.children[0].attribs[0].value is expected, 'Expand only declared parameter references in text')
+   local err, value = xml.mtGetEntity('label')
+   assert(err is ERR_Okay and value is expected, 'GetEntity should preserve escaped percent signs')
+end
+
 @Test function StrictEntityLiteralMarkup()
    local source = [=[<!DOCTYPE root [
       <!ENTITY sections "<![CDATA[A &#38; B &amp;]]><!-- C &#38; D --><?note E &#38; F?> &amp;">

@@ -716,6 +716,19 @@ struct alignas(8) Object { // Must be 64-bit aligned
       else return ERR::UnsupportedField;
    }
 
+   inline ERR get(FIELD FieldID, FUNCTION *&Value) {
+      Object *target;
+      Value = nullptr;
+      if (auto field = FindField(this, FieldID, &target)) {
+         if (not field->readable()) return ERR::NoFieldAccess;
+         if (not (field->Flags & FD_FUNCTION)) return ERR::FieldTypeMismatch;
+         if (field->GetValue or (field->Flags & FD_POINTER)) return read_field(target, *field, Value);
+         Value = (FUNCTION *)(((int8_t *)target) + field->Offset);
+         return ERR::Okay;
+      }
+      else return ERR::UnsupportedField;
+   }
+
    inline ERR get(FIELD FieldID, Unit &Value) {
       Object *target;
       if (auto field = FindField(this, FieldID, &target)) {

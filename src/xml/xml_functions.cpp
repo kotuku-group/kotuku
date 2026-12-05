@@ -103,15 +103,17 @@ static bool read_dtd_literal(ParseState &State, int &LineNo, std::string_view &V
 
 // Character references are interpreted in the declaration. General references are interpreted when it is used.
 
-static std::string read_entity_value(std::string_view Text, XMF Flags, const XMLDeclarations &Declarations)
+static XMLEntityValue read_entity_value(std::string_view Text, XMF Flags, const XMLDeclarations &Declarations)
 {
-   std::string result;
+   XMLEntityValue result;
+   const bool defer_parameters = Declarations.Parsed and (not strict_xml(Flags));
    size_t literal_start = 0;
    size_t position = 0;
    while ((position = Text.find_first_of("&%", position)) != Text.npos) {
       auto tail = Text.substr(position);
       char utf8[6];
       std::string_view replacement;
+      const XMLEntityValue *parameter = nullptr;
       size_t length;
       if (tail.starts_with("&#")) {
          const auto end = tail.find(';');
@@ -126,25 +128,38 @@ static std::string read_entity_value(std::string_view Text, XMF Flags, const XML
       else if (tail.starts_with('%')) {
          tail.remove_prefix(1);
          const auto name = read_xml_name(tail);
-         const auto entity = Declarations.ParameterEntities.find(name);
-         if ((entity IS Declarations.ParameterEntities.end()) or (not tail.starts_with(';'))) {
+         if (name.empty() or (not tail.starts_with(';'))) {
             position++;
             continue;
          }
          length = name.size() + 2;
-         replacement = entity->second;
+         if (const auto entity = Declarations.ParameterEntities.find(name);
+               entity != Declarations.ParameterEntities.end()) {
+            parameter = &entity->second;
+            replacement = parameter->Text;
+         }
+         else {
+            if (defer_parameters) result.ParameterReferences.push_back(result.Text.size() + position - literal_start);
+            position += length;
+            continue;
+         }
       }
       else {
          position++;
          continue;
       }
 
-      result.append(Text.substr(literal_start, position - literal_start));
-      result.append(replacement);
+      result.Text.append(Text.substr(literal_start, position - literal_start));
+      if (parameter) {
+         for (const auto offset : parameter->ParameterReferences) {
+            result.ParameterReferences.push_back(result.Text.size() + offset);
+         }
+      }
+      result.Text.append(replacement);
       position += length;
       literal_start = position;
    }
-   result.append(Text.substr(literal_start));
+   result.Text.append(Text.substr(literal_start));
    return result;
 }
 
@@ -253,13 +268,14 @@ static void parse_doctype(extXML *Self, ParseState &State, XMLReferenceContext &
                   if (parameter) {
                      if (not (external and standalone)) {
                         declarations.ParameterEntities.try_emplace(std::string(entity_name),
-                           external ? std::string(literal) : read_entity_value(literal, Self->Flags, declarations));
+                           external ? XMLEntityValue{ std::string(literal), {} } :
+                              read_entity_value(literal, Self->Flags, declarations));
                      }
                   }
                   else if (References.Strict or (not (external and standalone))) {
                      const auto kind = (References.Strict and unparsed) ? XMLEntityKind::UNPARSED :
                         external ? XMLEntityKind::EXTERNAL : XMLEntityKind::INTERNAL;
-                     auto value = external ? std::string(literal) :
+                     auto value = external ? XMLEntityValue{ std::string(literal), {} } :
                         read_entity_value(literal, Self->Flags, declarations);
                      declarations.Entities.try_emplace(std::string(entity_name), XMLEntity{ std::move(value), kind });
                   }
