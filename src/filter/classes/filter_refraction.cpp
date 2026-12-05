@@ -23,10 +23,10 @@ The client's transform applies to the refraction, including rotation and shear. 
 colour space selected by @FilterEffect.ColourSpace and weights the colours by alpha.  #EdgeMode controls rays that
 leave the input's region and #ResampleMethod selects the interpolation.
 
-#HeightScale and #Thickness accept parameter maps configured with @FilterEffect.SetKey() or `xvg:param` child
-elements.  A mapped value scales the local depth and slope without adding slope at the edges of the map, so maps can
-vary the strength of the refraction across the surface.  Endpoints must not be negative, and percentages refer to the
-normalised diagonal of the filter region.
+#HeightScale, #Thickness and #InsideIOR accept parameter maps through @FilterEffect.SetKey() or `xvg:param`
+children.  Height and thickness maps can vary local depth and slope without adding a slope at their edges.
+Their endpoints must be non-negative, and percentages refer to the normalised diagonal of the filter region.
+Both endpoints of an #InsideIOR map and the fallback field must be at least #OutsideIOR.
 
 SVG documents can use the effect with the `xvg:feRefraction` element.  Refer to the @SVG class for its attributes.
 
@@ -45,13 +45,18 @@ Future work
 
 #include "../filter_derivatives.h"
 
-enum refraction_param : uint16_t { REFRACTION_PARAM_HEIGHT_SCALE, REFRACTION_PARAM_THICKNESS };
+enum refraction_param : uint16_t {
+   REFRACTION_PARAM_HEIGHT_SCALE, REFRACTION_PARAM_THICKNESS, REFRACTION_PARAM_INSIDE_IOR
+};
 
 static constexpr std::array glRefractionParams {
    filter_param_desc { "HeightScale", "heightScale", REFRACTION_PARAM_HEIGHT_SCALE,
       filter_param_kind::UNIT, filter_param_cadence::PIXEL, 0.0, std::numeric_limits<double>::infinity(), FEM::CLAMP },
    filter_param_desc { "Thickness", "thickness", REFRACTION_PARAM_THICKNESS,
-      filter_param_kind::UNIT, filter_param_cadence::PIXEL, 0.0, std::numeric_limits<double>::infinity(), FEM::CLAMP }
+      filter_param_kind::UNIT, filter_param_cadence::PIXEL, 0.0, std::numeric_limits<double>::infinity(), FEM::CLAMP },
+   filter_param_desc { "InsideIOR", "insideIOR", REFRACTION_PARAM_INSIDE_IOR,
+      filter_param_kind::DOUBLE, filter_param_cadence::PIXEL,
+      std::numeric_limits<double>::denorm_min(), std::numeric_limits<double>::infinity(), FEM::CLAMP }
 };
 
 class extRefractionFX : public extFilterEffect {
@@ -77,14 +82,25 @@ class extRefractionFX : public extFilterEffect {
       .ValidateProducerFormat = true
    } };
 
-   filter_effect_extension Extension = { .Inputs = std::span(&HeightInput, 1), .Params = glRefractionParams };
+   filter_effect_extension Extension = {
+      .Inputs = std::span(&HeightInput, 1),
+      .Params = glRefractionParams,
+      .ValidateParam = [](const extFilterEffect *Effect, uint16_t ParamID, const Unit &Min, const Unit &Max) {
+         if (ParamID != REFRACTION_PARAM_INSIDE_IOR) return ERR::Okay;
+         const auto self = (const extRefractionFX *)Effect;
+         return (std::min({ Min.Value, Max.Value, self->InsideIOR }) < self->OutsideIOR) ?
+            ERR::OutOfRange : ERR::Okay;
+      }
+   };
 
    extRefractionFX(objMetaClass *ClassPtr, OBJECTID ObjectID) noexcept : extFilterEffect(ClassPtr, ObjectID) {
       FilterExtension = &Extension;
    }
 
    bool identity(double Scale) const {
-      return (InsideIOR IS OutsideIOR) or ((Scale IS 0.0) and
+      double min_ior, max_ior;
+      param_range_bounds(this, REFRACTION_PARAM_INSIDE_IOR, InsideIOR, min_ior, max_ior);
+      return (max_ior IS OutsideIOR) or ((Scale IS 0.0) and
          (not active_filter_param(this, REFRACTION_PARAM_HEIGHT_SCALE)));
    }
 
@@ -185,7 +201,9 @@ static ERR REFRACTIONFX_Draw(extRefractionFX *Self, struct acDraw *Args)
 {
    const auto step = active_filter_step(Self);
    if (not step) return ERR::InvalidState;
-   if (Self->InsideIOR < Self->OutsideIOR) return ERR::NoSupport;
+   double min_ior, max_ior;
+   param_range_bounds(Self, REFRACTION_PARAM_INSIDE_IOR, Self->InsideIOR, min_ior, max_ior);
+   if (min_ior < Self->OutsideIOR) return ERR::NoSupport;
 
    const auto target = Self->Target;
    if ((not target) or (target->BytesPerPixel != 4)) return ERR::InvalidState;
@@ -213,7 +231,7 @@ static ERR REFRACTIONFX_Draw(extRefractionFX *Self, struct acDraw *Args)
       copy_refraction_input(*target, output, source, input_x, input_y);
    }
    else {
-      filter_param_sampler height_scale_map, thickness_map;
+      filter_param_sampler height_scale_map, thickness_map, ior_map;
       auto prepare_length = [&](refraction_param ID, double Constant, filter_param_sampler &Map) {
          if (auto error = prepare_param_sampler(Self, ID, Constant, Map, lengths.Diagonal);
              error != ERR::Okay) return error;
@@ -224,6 +242,9 @@ static ERR REFRACTIONFX_Draw(extRefractionFX *Self, struct acDraw *Args)
       if (auto error = prepare_length(REFRACTION_PARAM_HEIGHT_SCALE, lengths.HeightScale, height_scale_map);
           error != ERR::Okay) return error;
       if (auto error = prepare_length(REFRACTION_PARAM_THICKNESS, lengths.Thickness, thickness_map);
+          error != ERR::Okay) return error;
+
+      if (auto error = prepare_param_sampler(Self, REFRACTION_PARAM_INSIDE_IOR, Self->InsideIOR, ior_map);
           error != ERR::Okay) return error;
 
       const auto height_input = planned_named_input(Self, Self->HeightInput.Name);
@@ -273,7 +294,10 @@ static ERR REFRACTIONFX_Draw(extRefractionFX *Self, struct acDraw *Args)
                const double height_scale = height_scale_map.sample_pixel(scene_x, scene_y) * lengths.ScaleZ;
                const double thickness = thickness_map.sample_pixel(scene_x, scene_y) * lengths.ScaleZ;
                const auto surface = stencil.sample(heights, x + height_x, y + height_y, kernel);
-               const auto [dx, dy] = ray.offset(surface, height_scale, thickness);
+               const auto [dx, dy] = ior_map.Bound ?
+                  refraction_ray(Self->OutsideIOR, ior_map.sample_pixel(scene_x, scene_y))
+                     .offset(surface, height_scale, thickness) :
+                  ray.offset(surface, height_scale, thickness);
                const auto dest = row + std::ptrdiff_t(x) * 4;
                if ((dx IS 0.0) and (dy IS 0.0)) {
                   if (auto pixel = original.pixel(x + input_x, y + input_y)) std::copy_n(pixel, 4, dest);

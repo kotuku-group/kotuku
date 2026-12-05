@@ -15,7 +15,8 @@
     <description>
 <p>The BlurFX class performs a Gaussian blur, or approximation thereof, on the input source.  The Gaussian blur kernel is an approximation of the normalized convolution <code>G(x,y) = H(x)I(y)</code> where <code>H(x) = exp(-x2/ (2s2)) / sqrt(2* pi*s2)</code> and <code>I(y) = exp(-y2/ (2t2)) / sqrt(2* pi*t2)</code> with 's' being the standard deviation in the x direction and 't' being the standard deviation in the y direction, as specified by <fl>SX</fl> and <fl>SY</fl>.</p>
 <p>If both <fl>SX</fl> and <fl>SY</fl> are zero, the effect copies its input.</p>
-<p>The blur is not restricted to whole pixels.  It changes continuously with the standard deviation and the display scale, so a blur that covers less than a pixel still softens the input.</p></description>
+<p>The blur is not restricted to whole pixels.  It changes continuously with the standard deviation and the display scale, so a blur that covers less than a pixel still softens the input.</p>
+<p><fl>SX</fl> and <fl>SY</fl> accept parameter maps through <class name="FilterEffect" method="SetKey">FilterEffect.SetKey()</class> or xvg:param child elements.  Both axes use the same destination pixel's mapped values, so the blur can vary across an image.  The mapped blur has a work limit of 1 Gi source taps per draw.</p></description>
     <source>
       <file path="classes/">filter_blur.cpp</file>
     </source>

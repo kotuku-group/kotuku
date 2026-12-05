@@ -144,6 +144,9 @@ struct lit_surface {
    double occlusion_strength;
    const filter_map_view *roughness; // Roughness in scene coordinates, or nullptr to use the Exponent field
    int scene_x, scene_y;  // Scene coordinates of the first output pixel
+   const lighting_material *material;
+   const std::array<filter_param_sampler, glLightingParams.size()> *material_maps;
+   bool other_material_terms;
 };
 
 // Dequantises elements Start to End of the row R1, where R0 and R2 are the rows above and below.  A neighbourhood
@@ -724,12 +727,12 @@ static void row_toksvig(const float *__restrict X0, const float *__restrict X1, 
 
 inline void extLightingFX::enhanced_lights(const lit_surface &Surface, const point3 &Normal, const point3 &Mean,
    double Exponent, double Gain, const albedo_sample &Albedo, int X, int Y, float Height, float Cavity, float Indirect,
-   uint8_t *Output, uint8_t R, uint8_t G, uint8_t B, uint8_t A)
+   uint8_t *Output, uint8_t R, uint8_t G, uint8_t B, uint8_t A, const lighting_material &Material)
 {
    const std::ptrdiff_t offset = (std::ptrdiff_t(Y) * Surface.width) + X;
    const double surface_z = double(Height) * (1.0 / 255.0) * Surface.spot_height;
    const double indirect = Indirect;
-   const double kd = Material ? Constant * (1.0 - Metalness) : Constant;
+   const double kd = Material.Active ? Constant * (1.0 - Material.Metalness) : Constant;
    const double ks = SpecularConstant * Gain;
    double dr = 0, dg = 0, db = 0, sr = 0, sg = 0, sb = 0;
    double key_nl = 1.0; // N.L of the key light, for a LIGHT matcap
@@ -774,7 +777,7 @@ inline void extLightingFX::enhanced_lights(const lit_surface &Surface, const poi
          if (&light IS Surface.lights.data()) key_nl = nl;
          diffuse = 0;
       }
-      else if (Material) {
+      else if (Material.Active) {
          double diffuse_occlusion = occlusion;
          if ((light.wrap_shadows) and (nl < light.wrap_blend)) {
             const double raised = double(light.raised ? Cavity * light.raised[offset] : Cavity) * falloff;
@@ -785,7 +788,7 @@ inline void extLightingFX::enhanced_lights(const lit_surface &Surface, const poi
       }
       else diffuse = kd * std::max(0.0, nl) * occlusion;
 
-      const double exponent = Anisotropic ? anisotropic_exponent(Mean, half, Exponent) : Exponent;
+      const double exponent = Material.Anisotropic ? anisotropic_exponent(Mean, half, Exponent, Material) : Exponent;
       const double specular = ks * std::pow(std::max(0.0, Mean.dot(half)), exponent) * occlusion;
       dr += diffuse * colour.Red;
       dg += diffuse * colour.Green;
@@ -795,8 +798,8 @@ inline void extLightingFX::enhanced_lights(const lit_surface &Surface, const poi
       sb += specular * colour.Blue;
    }
 
-   if (Material) {
-      apply_reflectance(Mean, Albedo, indirect, sr, sg, sb);
+   if (Material.Active) {
+      apply_reflectance(Mean, Albedo, indirect, Material.Metalness, sr, sg, sb);
 
       if (LitSphere) {
          const auto &key = Surface.lights.front();
@@ -1081,13 +1084,22 @@ void extLightingFX::render_enhanced(int StartY, int EndY, const lit_surface &Sur
       const uint8_t *albedo = ((Surface.albedo) and (y < Surface.albedo_height)) ?
          Surface.albedo + (std::ptrdiff_t(y) * Surface.albedo_stride) : nullptr;
 
+      auto material_at = [&](int X) {
+         if (not Surface.material_maps) return *Surface.material;
+         const auto &maps = *Surface.material_maps;
+         const auto sx = Surface.scene_x + X, sy = Surface.scene_y + y;
+         return lighting_material(maps[LIGHTING_PARAM_METALNESS].sample_pixel(sx, sy),
+            maps[LIGHTING_PARAM_ANISOTROPY].sample_pixel(sx, sy),
+            maps[LIGHTING_PARAM_ANISOTROPY_ANGLE].sample_pixel(sx, sy), Surface.other_material_terms);
+      };
+
       if (not Surface.lights.empty()) { // Several lights; only the COMBINED type accepts them
          for (int x=0; x < Width; ++x, dptr += bpp) {
             const point3 normal(nx[x], ny[x], nz[x]);
             const auto sample = read_albedo(Surface, albedo, x, R, G, B, A);
             const point3 mean = toksvig ? point3(mean_x[x], mean_y[x], mean_z[x]) : normal;
             enhanced_lights(Surface, normal, mean, pixel_exponent(x), pixel_gain(x), sample, x, y, h[x], cavity[x],
-               indirect[x], dptr, R, G, B, A);
+               indirect[x], dptr, R, G, B, A, material_at(x));
          }
          continue;
       }
@@ -1105,10 +1117,11 @@ void extLightingFX::render_enhanced(int StartY, int EndY, const lit_surface &Sur
             const auto sample = read_albedo(Surface, albedo, x, R, G, B, A);
             const point3 mean = toksvig ? point3(mean_x[x], mean_y[x], mean_z[x]) : normal;
             const double exponent = pixel_exponent(x), gain = pixel_gain(x);
-            if (Material) {
+            const auto material = material_at(x);
+            if (material.Active) {
                const double lifted = double(raised ? cavity[x] * raised[x] : cavity[x]) * falloff;
                enhanced_material(normal, mean, exponent, gain, stl, Tint(stl), sample, dptr, R, G, B, A, occlusion,
-                  indirect[x], lifted, shadow ? double(shadow[x]) : 1.0);
+                  indirect[x], lifted, shadow ? double(shadow[x]) : 1.0, material);
             }
             else {
                enhanced_combined(normal, mean, exponent, gain, stl, Tint(stl), sample, dptr, R, G, B, A, occlusion,
@@ -1254,20 +1267,21 @@ ERR extLightingFX::draw_enhanced(const filter_surface_view &Source, const filter
    const auto &first = Prepared.empty() ? no_light : Prepared.front();
    const bool multiple = Prepared.size() > 1;
    Strength = first.strength;
-   Material = has_material();
    WrapScale = 1.0 / (1.0 + Wrap);
-
-   // An anisotropic highlight keeps the geometric mean of its exponents, so its area changes little with Anisotropy.
-   // The squared aspect ratio 1 - 0.9a limits the stretch to a factor of 10 at full strength.
-
-   Anisotropic = (Material) and (Anisotropy > 0);
-   if (Anisotropic) {
-      const double aspect = 1.0 - (0.9 * Anisotropy);
-      const double angle = std::fmod(AnisotropyAngle, 180.0) * DEG2RAD;
-      BrushX = cos(angle);
-      BrushY = sin(angle);
-      AlongScale = 1.0 / aspect;
-      AcrossScale = aspect;
+   const bool combined = Type IS LT::COMBINED;
+   const bool other_material_terms = combined and ((Fresnel != 0) or (Wrap != 0) or has_matcap());
+   const lighting_material material(combined ? Metalness : 0.0, combined ? Anisotropy : 0.0,
+      AnisotropyAngle, other_material_terms);
+   const bool mapped_material = combined and has_param_maps(this);
+   std::array<filter_param_sampler, glLightingParams.size()> material_maps;
+   if (mapped_material) {
+      const std::array values { Anisotropy, AnisotropyAngle, Metalness };
+      for (const auto &param : glLightingParams) {
+         const auto id = param.ParamID;
+         if (auto error = prepare_param_sampler(this, id, values[id], material_maps[id]); error != ERR::Okay) {
+            return error;
+         }
+      }
    }
 
    // Ambient light in the filter's colour space, scaled by its alpha.
@@ -1288,7 +1302,7 @@ ERR extLightingFX::draw_enhanced(const filter_surface_view &Source, const filter
    // The matcap's colour, for the combined type.
 
    MatcapTexels = nullptr;
-   if ((Material) and (has_matcap())) {
+   if (combined and has_matcap()) {
       if (auto error = prepare_matcap(); error != ERR::Okay) return error;
    }
    LitSphere = (MatcapTexels) and (MatcapMode IS MTC::LIGHT);
@@ -1469,7 +1483,7 @@ ERR extLightingFX::draw_enhanced(const filter_surface_view &Source, const filter
 
       // A LIGHT matcap replaces the diffuse light that Wrap would extend, so it needs no raised shadows.
 
-      light.wrap_shadows = (Material) and (Wrap > 0) and (not LitSphere);
+      light.wrap_shadows = combined and (Wrap > 0) and (not LitSphere);
       if (light.wrap_shadows) {
          const double lifted = elevation + asin(Wrap);
          if (lifted < 89.0 * DEG2RAD) {
@@ -1546,7 +1560,7 @@ ERR extLightingFX::draw_enhanced(const filter_surface_view &Source, const filter
 
          const double elevation = local_shadows::anchor_elevation(lt.x, lt.y, lt.z, anchor_x, anchor_y, 0);
          if (elevation > 0) light.wrap_blend = sin(std::min(penumbra, elevation * 0.5));
-         light.wrap_shadows = (Material) and (Wrap > 0) and (elevation > 0) and (not LitSphere);
+         light.wrap_shadows = combined and (Wrap > 0) and (elevation > 0) and (not LitSphere);
          if (light.wrap_shadows) {
             const double lift = asin(Wrap);
             if (elevation + lift < 89.0 * DEG2RAD) {
@@ -1612,7 +1626,9 @@ ERR extLightingFX::draw_enhanced(const filter_surface_view &Source, const filter
       // The map is skipped without indirect light to occlude.  With a strength of zero it would change nothing.
       .occlusion = ((has_ambient() or MatcapTexels) and (OcclusionStrength > 0)) ? Occlusion : nullptr,
       .occlusion_strength = OcclusionStrength, .roughness = Roughness,
-      .scene_x = scene_x, .scene_y = scene_y
+      .scene_x = scene_x, .scene_y = scene_y,
+      .material = &material, .material_maps = mapped_material ? &material_maps : nullptr,
+      .other_material_terms = other_material_terms
    };
 
    if (Albedo) { // The albedo is aligned with the height input, as for the other dual-input effects

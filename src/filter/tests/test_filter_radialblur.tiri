@@ -690,3 +690,44 @@ end
    local clamped <close> = draw(scene)
    assert(pixel(clamped, 192, 192).alpha > 0, 'Extending the producer fits the budget for the actual scan work')
 end
+
+@Test function MappedSweepPreservesZeroAndMatchesStateAcrossClips()
+   for mode in values(array<int> { RBM_ZOOM, RBM_SPIN }) do
+      for edge in values(array<int> { FEM_TRANSPARENT, FEM_REPEAT, FEM_MIRROR }) do
+         local scene <close>, filter = makeScene()
+         local input = filter.new('FloodFX', { x=10, y=7, width=25, height=23, colour='0.3,0.8,0.1,0.5' })
+         local mask = filter.new('FloodFX', { x=24, y=0, width=24, height=SIZE, colour='1,1,1,1' })
+         local fx = filter.new('RadialBlurFX', { input=input, x=0, y=0, width=SIZE, height=SIZE,
+            cx=12, cy=20, mode=mode, edgeMode=edge })
+         local key = (mode is RBM_ZOOM) ? 'Zoom' : 'Angle'
+         local sweep = (mode is RBM_ZOOM) ? 0.7 : 145
+         local zero <close> = draw(scene)
+         if mode is RBM_ZOOM then fx.zoom = sweep else fx.angle = sweep end
+         local fixed <close> = draw(scene)
+         if mode is RBM_ZOOM then fx.zoom = 0 else fx.angle = 0 end
+         check fx.acSetKey(key, f'#{mask.id} 0 {sweep} alpha stored transparent')
+         local mapped <close> = draw(scene)
+         compare(mapped, zero, 'The unmapped half must stay sharp', { left=0, top=0, right=24, bottom=SIZE })
+         compare(mapped, fixed, 'Mapped sweep must match the corresponding constant field',
+            { left=24, top=0, right=SIZE, bottom=SIZE })
+         local clip = { left=18, top=10, right=40, bottom=36 }
+         local partial <close> = draw(scene, clip)
+         compare(partial, mapped, 'Clipping must preserve every tap of the mapped kernel', clip)
+      end
+   end
+end
+
+@Test function MappedSpinKeepsItsFootprintOnSkewedClients()
+   for edge in values(array<int> { FEM_CLAMP, FEM_REPEAT, FEM_MIRROR }) do
+      local scene <close>, filter = makeScene({ size=48, page=72, transform='translate(12 8) skewX(16) rotate(14)' })
+      local source = filter.new('FloodFX', { x=7, y=9, width=25, height=20, colour='1,0.2,0.3,0.8' })
+      local mask = filter.new('FloodFX', { x=24, width=24, colour='1,1,1,1' })
+      local fx = filter.new('RadialBlurFX', { input=source, mode=RBM_SPIN, cx=18, cy=28, angle=20, edgeMode=edge,
+         x=0, y=0, width=48, height=48 })
+      check fx.acSetKey('Angle', f'#{mask.id} 0 220 alpha stored transparent')
+      local full <close> = draw(scene)
+      local clip = { left=20, top=18, right=47, bottom=43 }
+      local clipped <close> = draw(scene, clip)
+      compare(clipped, full, 'Skewed mapped spin', clip)
+   end
+end

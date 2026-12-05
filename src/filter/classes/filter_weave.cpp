@@ -52,9 +52,10 @@ strands then grow along each yarn, turn where the top yarn changes from warp to 
 Draw the strands in `COLOUR` content as a translucent layer over the cloth, or light the @FlowFX height with
 @LightingFX using the `COLOUR` weave as the albedo for a densely brushed nap.
 
-#WarpWidth, #WeftWidth, #Crimp, #TwistDepth, #FibreDepth, #Slub, #Wobble, #PeakHeight, #GapHeight and #Shading can
-also vary across the area through parameter maps configured with @FilterEffect.SetKey(), for example
-`fx.acSetKey('WarpWidth', 'wear 0% 80%')` to wear the warp threads away.  Each map is sampled at the output pixel.
+#WarpWidth, #WeftWidth, #Crimp, #TwistDepth, #FibreDepth, #Slub, #Wobble, #PeakHeight, #GapHeight, #Shading,
+#HeightJitter, #HueJitter, #ChromaJitter and #LightJitter accept parameter maps via @FilterEffect.SetKey().
+For example, `fx.acSetKey('WarpWidth', 'wear 0% 80%')` can wear warp threads away. Each map is sampled at the
+output pixel. The jitter maps scale the seeded variation of each yarn.
 
 In SVG, the effect is declared with the `xvg:feWeave` element and its parameter maps with `xvg:param` children.  See
 #XMLDef and the @SVG class for the attributes.
@@ -78,7 +79,8 @@ TODO:
 enum weave_param : uint16_t {
    WEAVE_PARAM_WARP_WIDTH, WEAVE_PARAM_WEFT_WIDTH, WEAVE_PARAM_CRIMP, WEAVE_PARAM_TWIST_DEPTH,
    WEAVE_PARAM_FIBRE_DEPTH, WEAVE_PARAM_SLUB, WEAVE_PARAM_WOBBLE, WEAVE_PARAM_PEAK_HEIGHT, WEAVE_PARAM_GAP_HEIGHT,
-   WEAVE_PARAM_SHADING
+   WEAVE_PARAM_SHADING, WEAVE_PARAM_HEIGHT_JITTER, WEAVE_PARAM_HUE_JITTER, WEAVE_PARAM_CHROMA_JITTER,
+   WEAVE_PARAM_LIGHT_JITTER
 };
 
 static constexpr double WEAVE_UNBOUNDED = std::numeric_limits<double>::infinity();
@@ -107,6 +109,14 @@ static constexpr std::array glWeaveParams {
    filter_param_desc { "GapHeight", "gapHeight", WEAVE_PARAM_GAP_HEIGHT,
       filter_param_kind::DOUBLE, filter_param_cadence::PIXEL, -WEAVE_UNBOUNDED, WEAVE_UNBOUNDED },
    filter_param_desc { "Shading", "shading", WEAVE_PARAM_SHADING,
+      filter_param_kind::DOUBLE, filter_param_cadence::PIXEL, 0.0, 1.0 },
+   filter_param_desc { "HeightJitter", "heightJitter", WEAVE_PARAM_HEIGHT_JITTER,
+      filter_param_kind::DOUBLE, filter_param_cadence::PIXEL, 0.0, 1.0 },
+   filter_param_desc { "HueJitter", "hueJitter", WEAVE_PARAM_HUE_JITTER,
+      filter_param_kind::DOUBLE, filter_param_cadence::PIXEL, 0.0, 180.0 },
+   filter_param_desc { "ChromaJitter", "chromaJitter", WEAVE_PARAM_CHROMA_JITTER,
+      filter_param_kind::DOUBLE, filter_param_cadence::PIXEL, 0.0, 0.4 },
+   filter_param_desc { "LightJitter", "lightJitter", WEAVE_PARAM_LIGHT_JITTER,
       filter_param_kind::DOUBLE, filter_param_cadence::PIXEL, 0.0, 1.0 }
 };
 
@@ -479,7 +489,8 @@ static ERR WEAVEFX_Draw(extWeaveFX *Self, struct acDraw *Args)
 
    if (relief) {
       const auto [gap_min, gap_max] = bounds(WEAVE_PARAM_GAP_HEIGHT, Self->GapHeight);
-      const double peak = (bounds(WEAVE_PARAM_PEAK_HEIGHT, Self->PeakHeight).second * (1.0 + Self->HeightJitter)) *
+      const double jitter = bounds(WEAVE_PARAM_HEIGHT_JITTER, Self->HeightJitter).second;
+      const double peak = (bounds(WEAVE_PARAM_PEAK_HEIGHT, Self->PeakHeight).second * (1.0 + jitter)) *
          (1.0 + 0.25 * bounds(WEAVE_PARAM_SLUB, Self->Slub).second);
       const double gap = std::max(std::abs(gap_min), std::abs(gap_max));
       if ((not std::isfinite(peak)) or (numeric and ((peak > std::numeric_limits<float>::max()) or
@@ -638,7 +649,7 @@ static ERR WEAVEFX_Draw(extWeaveFX *Self, struct acDraw *Args)
       const std::array<double, glWeaveParams.size()> constants {
          length(Self->WarpWidth, warp_spacing), length(Self->WeftWidth, weft_spacing), Self->Crimp,
          Self->TwistDepth, Self->FibreDepth, Self->Slub, Self->Wobble, Self->PeakHeight, Self->GapHeight,
-         Self->Shading
+         Self->Shading, Self->HeightJitter, Self->HueJitter, Self->ChromaJitter, Self->LightJitter
       };
       for (const auto &param : glWeaveParams) {
          const double reference = (param.ParamID IS WEAVE_PARAM_WARP_WIDTH) ? warp_spacing :
@@ -662,9 +673,9 @@ static ERR WEAVEFX_Draw(extWeaveFX *Self, struct acDraw *Args)
          });
       };
    };
-   auto scalar_sampler = [&](double Peak, double Gap) {
-      return [&, Peak, Gap](const weave_sample &Sample, const flow_vec2 &) {
-         return relief ? weave_height(Sample, Peak, Gap, height_jitter, seed) : weave_mask(Sample);
+   auto scalar_sampler = [&](double Peak, double Gap, double HeightJitter) {
+      return [&, Peak, Gap, HeightJitter](const weave_sample &Sample, const flow_vec2 &) {
+         return relief ? weave_height(Sample, Peak, Gap, HeightJitter, seed) : weave_mask(Sample);
       };
    };
 
@@ -673,18 +684,18 @@ static ERR WEAVEFX_Draw(extWeaveFX *Self, struct acDraw *Args)
    const auto mean_colour = (fixed_mean and colour) ?
       raster.filtered({ 0.0, 0.0 }, colour_sampler(colour_params)) : weave_rgba{};
    const double mean_scalar = (fixed_mean and (relief or (content IS WVK::MASK))) ?
-      raster.filtered({ 0.0, 0.0 }, scalar_sampler(Self->PeakHeight, Self->GapHeight)) : 0.0;
+      raster.filtered({ 0.0, 0.0 }, scalar_sampler(Self->PeakHeight, Self->GapHeight, height_jitter)) : 0.0;
 
    auto write_pixel = [&](int X, int Y, const flow_vec2 &Point, const weave_raster &Raster,
-      const weave_colour_params &ColourParams, double Peak, double Gap) {
+      const weave_colour_params &ColourParams, double Peak, double Gap, double HeightJitter) {
       switch (content) {
          case WVK::COLOUR:
             writer.colour(X, Y, fixed_mean ? mean_colour : Raster.filtered(Point, colour_sampler(ColourParams)));
             break;
          case WVK::HEIGHT:
          case WVK::MASK:
-            writer.scalar(X, Y, fixed_mean ? mean_scalar : Raster.filtered(Point, scalar_sampler(Peak, Gap)),
-               colours);
+            writer.scalar(X, Y, fixed_mean ? mean_scalar :
+               Raster.filtered(Point, scalar_sampler(Peak, Gap, HeightJitter)), colours);
             break;
          case WVK::ID:
             writer.scalar(X, Y, weave_id(Raster.sample(Raster.displace(Point)), seed), colours);
@@ -714,8 +725,11 @@ static ERR WEAVEFX_Draw(extWeaveFX *Self, struct acDraw *Args)
          weave_minification(warp_over, local), value(WEAVE_PARAM_WOBBLE) };
       auto params = colour_params;
       params.Shading = value(WEAVE_PARAM_SHADING);
+      params.HueJitter = value(WEAVE_PARAM_HUE_JITTER);
+      params.ChromaJitter = value(WEAVE_PARAM_CHROMA_JITTER);
+      params.LightJitter = value(WEAVE_PARAM_LIGHT_JITTER);
       write_pixel(X, Y, Point, mapped_raster, params, value(WEAVE_PARAM_PEAK_HEIGHT),
-         value(WEAVE_PARAM_GAP_HEIGHT));
+         value(WEAVE_PARAM_GAP_HEIGHT), value(WEAVE_PARAM_HEIGHT_JITTER));
    };
 
    auto draw_rows = [&](int Start, int End) {
@@ -724,7 +738,7 @@ static ERR WEAVEFX_Draw(extWeaveFX *Self, struct acDraw *Args)
             flow_vec2 point;
             map_filter_pixel_centre(to_pattern, clip.left + x, clip.top + y, point.X, point.Y);
             if (param_mapped) write_mapped_pixel(x, y, point);
-            else write_pixel(x, y, point, raster, colour_params, Self->PeakHeight, Self->GapHeight);
+            else write_pixel(x, y, point, raster, colour_params, Self->PeakHeight, Self->GapHeight, height_jitter);
          }
       }
    };

@@ -6857,3 +6857,86 @@ end
       <xvg:feHalftone in="SourceGraphic" toneMap="vector"/>]], nil, 64, KOTUKU_NS)
    assert(not effectXML(vector).find('toneMap=', 0, true), 'A vector field is not a valid halftone tone map')
 end
+
+@Test global function MappedGaussianBlurUsesBothRadiiAtTheDestination()
+   local content = '<g filter="url(#f)"><rect width="64" height="64" fill="none"/>' ..
+      '<rect x="4" y="20" width="56" height="24" fill="lime"/></g>'
+   local maps = '<feFlood x="32" width="32" flood-color="white" result="mask"/>' ..
+      '<feGaussianBlur in="SourceGraphic" stdDeviation="0">' ..
+      '<xvg:param target="sx" in="mask" min="0" max="2" channel="alpha" edge="transparent"/>' ..
+      '<xvg:param target="sy" in="mask" min="0" max="3" channel="alpha" edge="transparent"/></feGaussianBlur>'
+   local svg <close> = percentileDocument(maps, content)
+   local bmp <close> = draw(svg, 64)
+   local fixed <close> = percentileDocument('<feGaussianBlur stdDeviation="2 3"/>', content)
+   local reference <close> = draw(fixed, 64)
+   assert(mGfx.ReadRGBPixel(bmp, 20, 17).alpha is 0, 'Zero sigmas must preserve the hard edge')
+   for y in {14 to 47} do
+      for x in {32 to 64} do
+         local expected = mGfx.ReadRGBPixel(reference, x, y).alpha
+         assert(mGfx.ReadRGBPixel(bmp, x, y).alpha is expected, f'Unequal sigmas must match fixed blur at {x},{y}')
+      end
+   end
+   local xml = percentileRoundTrip(maps, content, 'Mapped standard deviation')
+   assert(xml.find('target="sx"') and xml.find('target="sy"'), 'SVG must export both standard deviation maps')
+end
+
+@Test global function MappedConvolutionChangesTheSpacingOfTheFixedMatrix()
+   local content = '<g filter="url(#f)"><rect width="64" height="64" fill="none"/>' ..
+      '<rect x="12" y="12" width="8" height="24" fill="red"/>' ..
+      '<rect x="44" y="12" width="8" height="24" fill="red"/></g>'
+   local effects = '<feFlood x="32" width="32" flood-color="white" result="mask"/>' ..
+      '<feConvolveMatrix in="SourceGraphic" order="2 1" targetX="1" kernelMatrix="0 1" edgeMode="none">' ..
+      '<xvg:param target="unitX" in="mask" min="1" max="4" channel="alpha" edge="transparent"/>' ..
+      '</feConvolveMatrix>'
+   local svg <close> = percentileDocument(effects, content)
+   local bmp <close> = draw(svg, 64)
+   assert(mGfx.ReadRGBPixel(bmp, 13, 20).red is 255, 'Fallback spacing must shift the left bar by one pixel')
+   assert(mGfx.ReadRGBPixel(bmp, 47, 20).alpha is 0, 'Mapped spacing must leave the area before the shifted bar clear')
+   assert(mGfx.ReadRGBPixel(bmp, 48, 20).red is 255, 'Mapped spacing must shift the right bar by four pixels')
+   local xml = percentileRoundTrip(effects, content, 'Mapped convolution')
+   assert(xml.find('target="unitX"'), 'SVG must export the kernel spacing map')
+end
+
+@Test global function LightingMaterialMapsMatchConstantsOnSingleAndMultipleLights()
+   local producer = '<feFlood flood-color="white" result="mask"/>'
+   local maps = '<xvg:param target="anisotropy" in="mask" min="0" max="0.7"/>' ..
+      '<xvg:param target="anisotropyAngle" in="mask" min="0" max="53"/>' ..
+      '<xvg:param target="metalness" in="mask" min="0" max="0.6"/>'
+   local settings = 'in="SourceGraphic" in2="SourceGraphic" surfaceScale="3" specularExponent="12"'
+   for lights in values(array<str> { '<feDistantLight azimuth="20" elevation="45"/>',
+      '<feDistantLight azimuth="20" elevation="45"/><feDistantLight azimuth="80" elevation="60"/>' }) do
+      local effects = producer .. f'<xvg:feLighting {settings}>{lights}{maps}</xvg:feLighting>'
+      local mapped <close> = percentileDocument(effects)
+      local fixed <close> = percentileDocument(f'<xvg:feLighting {settings} anisotropy="0.7" anisotropyAngle="53" ' ..
+         f'metalness="0.6">{lights}</xvg:feLighting>')
+      local default <close> = percentileDocument(f'<xvg:feLighting {settings}>{lights}</xvg:feLighting>')
+      local bmp <close> = draw(mapped, 64)
+      assert(imageDifference(bmp, draw(fixed, 64)) is 0, 'Uniform maps must match the corresponding material fields')
+      assert(imageDifference(bmp, draw(default, 64)) > 10, 'The maps must activate material shading')
+   end
+   local roundtrip = percentileRoundTrip(producer .. f'<xvg:feLighting {settings}>' ..
+      f'<feDistantLight azimuth="20" elevation="45"/>{maps}</xvg:feLighting>', nil, 'Mapped lighting material')
+   assert(roundtrip.find('target="anisotropy"') and roundtrip.find('target="anisotropyAngle"') and
+      roundtrip.find('target="metalness"'), 'SVG must export all three material maps')
+end
+
+@Test global function PercentileRadiusMapUsesTheLocalRoundedNeighbourhood()
+   local effects = '<feFlood x="32" width="32" flood-color="white" result="mask"/>' ..
+      '<xvg:fePercentile in="SourceGraphic" percentile="100" rankMode="alpha" alphaMode="ranked" radius="0">' ..
+      '<xvg:param target="radiusY" in="mask" min="0" max="3.5" channel="alpha" edge="transparent"/>' ..
+      '</xvg:fePercentile>'
+   local svg <close> = percentileDocument(effects)
+   local bmp <close> = draw(svg, 64)
+   assert(mGfx.ReadRGBPixel(bmp, 24, 15).alpha is 0, 'A zero radius must keep the original edge')
+   assert(mGfx.ReadRGBPixel(bmp, 40, 12).alpha is 255, 'A radius of 3.5 must round up to four device pixels')
+   assert(mGfx.ReadRGBPixel(bmp, 40, 11).alpha is 0, 'The kernel must stop four pixels from the edge')
+end
+
+@Test global function UniformMappedConvolutionRetainsTheFixedGrid()
+   local mapped <close> = percentileDocument('<feFlood flood-color="white" result="mask"/>' ..
+      '<feConvolveMatrix in="SourceGraphic" order="2 1" targetX="1" kernelMatrix="0 1">' ..
+      '<xvg:param target="unitX" in="mask" min="1" max="1.5"/></feConvolveMatrix>')
+   local fixed <close> = percentileDocument('<feConvolveMatrix in="SourceGraphic" order="2 1" targetX="1" ' ..
+      'kernelMatrix="0 1" kernelUnitLength="1.5 1"/>')
+   assert(imageDifference(draw(mapped, 64), draw(fixed, 64)) is 0, 'Uniform mapped spacing must match the fixed grid')
+end

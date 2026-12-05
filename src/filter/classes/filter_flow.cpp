@@ -50,6 +50,9 @@ produce identical pixels.  With #MinSeparation enabled, strands are accepted in 
 filter region so these redraws use the same set of strands.  Streamline cost grows with the number of strands and
 their steps, so prefer `LIC` mode once strand spacing approaches the pixel scale.
 
+In `STREAMLINES` mode, #Taper, #WidthJitter and #HeightJitter can also be mapped.  Each value is sampled at the strand
+seed and held for the full strand.
+
 In SVG, the effect is declared with the `xvg:feFlow` element and its parameter maps with `xvg:param` children.  See
 #XMLDef and the @SVG class for the attributes.
 
@@ -67,7 +70,7 @@ enum flow_param : uint16_t {
    FLOW_PARAM_STRAND_WIDTH,
    FLOW_PARAM_ANGLE,
    FLOW_PARAM_FIELD_STRENGTH,
-   FLOW_PARAM_PEAK_HEIGHT
+   FLOW_PARAM_PEAK_HEIGHT, FLOW_PARAM_TAPER, FLOW_PARAM_WIDTH_JITTER, FLOW_PARAM_HEIGHT_JITTER
 };
 
 static constexpr std::array glFlowParams {
@@ -81,7 +84,13 @@ static constexpr std::array glFlowParams {
    filter_param_desc { "FieldStrength", "fieldStrength", FLOW_PARAM_FIELD_STRENGTH,
       filter_param_kind::DOUBLE, filter_param_cadence::POINT, 0.0, 1.0, FEM::CLAMP },
    filter_param_desc { "PeakHeight", "peakHeight", FLOW_PARAM_PEAK_HEIGHT, filter_param_kind::DOUBLE,
-      filter_param_cadence::POINT, 0.0, std::numeric_limits<double>::infinity(), FEM::CLAMP }
+      filter_param_cadence::POINT, 0.0, std::numeric_limits<double>::infinity(), FEM::CLAMP },
+   filter_param_desc { "Taper", "taper", FLOW_PARAM_TAPER,
+      filter_param_kind::DOUBLE, filter_param_cadence::POINT, 0.0, FLOW_MAX_TAPER, FEM::CLAMP },
+   filter_param_desc { "WidthJitter", "widthJitter", FLOW_PARAM_WIDTH_JITTER,
+      filter_param_kind::DOUBLE, filter_param_cadence::POINT, 0.0, FLOW_MAX_WIDTH_JITTER, FEM::CLAMP },
+   filter_param_desc { "HeightJitter", "heightJitter", FLOW_PARAM_HEIGHT_JITTER,
+      filter_param_kind::DOUBLE, filter_param_cadence::POINT, 0.0, 1.0, FEM::CLAMP }
 };
 
 class extFlowFX : public extFilterEffect {
@@ -148,7 +157,13 @@ class extFlowFX : public extFilterEffect {
    }
 
    filter_effect_extension Extension = {
-      std::span(MapInputs), filter_surface_format::SCALAR_F32, slot_active, glFlowParams
+      .Inputs = std::span(MapInputs),
+      .Format = filter_surface_format::SCALAR_F32,
+      .Active = slot_active,
+      .Params = glFlowParams,
+      .ParamActive = [](const extFilterEffect *Effect, uint16_t ParamID) {
+         return (ParamID < FLOW_PARAM_TAPER) or (((const extFlowFX *)Effect)->Mode IS FLM::STREAMLINES);
+      }
    };
 
    std::unique_ptr<GradientColours> Colours; // Sampled ramp of ColourMap or Stops for COLOUR content
@@ -331,6 +346,7 @@ struct flow_segment {
    float TA, TB, TMin;
    float Radius;
    float Peak;
+   double Taper;
    float TX, TY;
    float ID;
    uint32_t StrandIndex;
@@ -640,7 +656,7 @@ struct flow_capsule_rows {
 
 template<bool Tapered, FLP Profile, class Fn>
 static void flow_scan_capsule(const flow_segment &Seg, int Top, int Bottom, int Width, int64_t SceneSubX,
-   double Taper, flow_ease_fn Ease, const Fn &Visit)
+   flow_ease_fn Ease, const Fn &Visit)
 {
    if (Seg.Radius <= 0.0f) return;
    const auto dx = double(Seg.BX) - Seg.AX, dy = double(Seg.BY) - Seg.AY;
@@ -676,7 +692,7 @@ static void flow_scan_capsule(const flow_segment &Seg, int Top, int Bottom, int 
                   // Use the unclamped projection for taper, extending the width beyond interior joints while keeping
                   // the tip width at the caps.  Subpixel strands retain coverage proportional to their width.
                   const double t = std::clamp(double(Seg.TA) + (projection * prep.DeltaT), double(Seg.TMin), 1.0);
-                  tau = 1.0 + ((Taper - 1.0) * Ease(std::min(std::abs(t), 1.0)));
+                  tau = 1.0 + ((Seg.Taper - 1.0) * Ease(std::min(std::abs(t), 1.0)));
                   const double radius = Seg.Radius * tau;
                   if (radius <= 0.0) continue;
                   r = std::max(0.5, radius);
@@ -1328,7 +1344,8 @@ static ERR draw_flow_streamlines(flow_draw_context &Ctx)
       if (not transform_filter_region(samples, to_primitive)) return ERR::InvalidValue;
    }
 
-   const double max_radius = 0.5 * (1.0 + Self->WidthJitter) * map_max(FLOW_PARAM_STRAND_WIDTH) * dev_scale;
+   const double max_width = (1.0 + map_max(FLOW_PARAM_WIDTH_JITTER)) * map_max(FLOW_PARAM_STRAND_WIDTH);
+   const double max_radius = 0.5 * max_width * dev_scale;
    if (not ((max_radius * ss_scale) <= std::numeric_limits<float>::max())) return ERR::OutOfRange;
    const double halo_px = (ss > 1) ? (double(halo_sub) / ss_scale) + 0.5 : 0.0;
    double total_cells = 0.0;
@@ -1351,9 +1368,7 @@ static ERR draw_flow_streamlines(flow_draw_context &Ctx)
       .OriginY = orig_y,
       .Jitter = Self->Jitter,
       .Steps = Self->Steps,
-      .StepsJitter = Self->StepsJitter,
-      .WidthJitter = Self->WidthJitter,
-      .HeightJitter = Self->HeightJitter
+      .StepsJitter = Self->StepsJitter
    };
 
    std::vector<flow_vertex> poly;
@@ -1443,6 +1458,7 @@ static ERR draw_flow_streamlines(flow_draw_context &Ctx)
                .TMin = float(Poly.front().T),
                .Radius = float(radius),
                .Peak = float(Strand.PeakHeight),
+               .Taper = Strand.Taper,
                .TX = tx,
                .TY = ty,
                .ID = Strand.StrandID,
@@ -1486,7 +1502,10 @@ static ERR draw_flow_streamlines(flow_draw_context &Ctx)
          .Width = strand_w * scale,
          .AngleDeg = Self->Angle,
          .FieldStrength = Self->FieldStrength,
-         .PeakHeight = Self->PeakHeight * scale
+         .PeakHeight = Self->PeakHeight * scale,
+         .Taper = Self->Taper,
+         .WidthJitter = Self->WidthJitter,
+         .HeightJitter = Self->HeightJitter
       };
 
       // Copies of a periodic strand share a key based on the wrapped cell indices.
@@ -1503,7 +1522,10 @@ static ERR draw_flow_streamlines(flow_draw_context &Ctx)
                      .Width = maps[FLOW_PARAM_STRAND_WIDTH].sample_point(X, Y) * scale,
                      .AngleDeg = maps[FLOW_PARAM_ANGLE].sample_point(X, Y),
                      .FieldStrength = maps[FLOW_PARAM_FIELD_STRENGTH].sample_point(X, Y),
-                     .PeakHeight = maps[FLOW_PARAM_PEAK_HEIGHT].sample_point(X, Y) * scale
+                     .PeakHeight = maps[FLOW_PARAM_PEAK_HEIGHT].sample_point(X, Y) * scale,
+                     .Taper = maps[FLOW_PARAM_TAPER].sample_point(X, Y),
+                     .WidthJitter = maps[FLOW_PARAM_WIDTH_JITTER].sample_point(X, Y),
+                     .HeightJitter = maps[FLOW_PARAM_HEIGHT_JITTER].sample_point(X, Y)
                   };
                },
                [&](const flow_strand_seed &Seed) {
@@ -1709,8 +1731,9 @@ static ERR draw_flow_streamlines(flow_draw_context &Ctx)
    float weights[FLOW_MAX_TAPS] = { };
    const int taps = (ss > 1) ? flow_downsample_weights(ss, halo_sub, weights) : 1;
 
-   const double taper = Self->Taper;
-   const auto ease = (taper < 1.0) ? flow_easing(Self->Easing) : nullptr;
+   const auto &taper_map = maps[FLOW_PARAM_TAPER];
+   const auto ease = ((taper_map.Constant < 1.0) or
+      (taper_map.Bound and (std::min(taper_map.Min, taper_map.Max) < 1.0))) ? flow_easing(Self->Easing) : nullptr;
    const int64_t scene_sub_x = (int64_t(render.VectorClip.left) * ss) - halo_sub;
    const FLP profile = Self->Profile;
 
@@ -1880,7 +1903,13 @@ static ERR draw_flow_streamlines(flow_draw_context &Ctx)
       };
 
       auto scan = [&](const flow_segment &Seg, const auto &Visit) {
-         flow_scan_capsule<Tapered, Profile>(Seg, sub_top, sub_bottom, sub_width, scene_sub_x, taper, ease, Visit);
+         if constexpr (Tapered) {
+            if (Seg.Taper IS 1.0) {
+               flow_scan_capsule<false, Profile>(Seg, sub_top, sub_bottom, sub_width, scene_sub_x, ease, Visit);
+               return;
+            }
+         }
+         flow_scan_capsule<Tapered, Profile>(Seg, sub_top, sub_bottom, sub_width, scene_sub_x, ease, Visit);
       };
 
       if (fast_max) {
@@ -2124,8 +2153,9 @@ static ERR FLOWFX_Draw(extFlowFX *Self, struct acDraw *Args)
       return ERR::Okay;
    }
 
-   const bool mapped = has_param_maps(Self);
-   const std::array constants { Self->Density, strand_w, Self->Angle, Self->FieldStrength, Self->PeakHeight };
+   const bool mapped = not planned_filter_params(Self).empty();
+   const std::array constants { Self->Density, strand_w, Self->Angle, Self->FieldStrength, Self->PeakHeight,
+      Self->Taper, Self->WidthJitter, Self->HeightJitter };
    std::array<filter_param_sampler, glFlowParams.size()> maps;
    for (const auto &param : glFlowParams) {
       const auto id = param.ParamID;
@@ -3277,7 +3307,9 @@ std::pair<double, double> flow_map_reach(const extFilterEffect *Base, const filt
       double min_width, max_width;
       param_range_bounds(&effect, FLOW_PARAM_STRAND_WIDTH,
          filter_length(effect.StrandWidth, diagonal, effect.StrandWidth.Value), min_width, max_width, diagonal);
-      const double radius = 0.5 * (1.0 + effect.WidthJitter) * max_width *
+      double min_jitter, max_jitter;
+      param_range_bounds(&effect, FLOW_PARAM_WIDTH_JITTER, effect.WidthJitter, min_jitter, max_jitter);
+      const double radius = 0.5 * (1.0 + max_jitter) * max_width *
          filter_render_context::uniform_scale(to_scene);
       fringe += std::max(0.5, radius);
       if (StandardField) reach *= 2.0;

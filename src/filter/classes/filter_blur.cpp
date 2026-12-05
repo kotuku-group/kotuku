@@ -18,6 +18,10 @@ If both #SX and #SY are zero, the effect copies its input.
 The blur is not restricted to whole pixels.  It changes continuously with the standard deviation and the display
 scale, so a blur that covers less than a pixel still softens the input.
 
+#SX and #SY accept parameter maps through @FilterEffect.SetKey() or xvg:param child elements.  Both axes use the
+same destination pixel's mapped values, so the blur can vary across an image.  The mapped blur has a work limit
+of 1 Gi source taps per draw.
+
 -END-
 
 W3C: Frequently this operation will take place on alpha-only images, such as that produced by the built-in input,
@@ -71,6 +75,18 @@ static constexpr uint8_t glStackBlurShr[255] =
 constexpr double MIN_BLUR_RADIUS = 0.5 / 256.0; // Below this, the blend weight rounds to zero
 constexpr int MAX_BLUR_RADIUS = 254;            // Limited by the size of the stack blur tables
 
+enum blur_param : uint16_t { BLUR_PARAM_SX, BLUR_PARAM_SY };
+
+static constexpr std::array glBlurParams {
+   filter_param_desc { "SX", "sx", BLUR_PARAM_SX,
+      filter_param_kind::DOUBLE, filter_param_cadence::PIXEL, 0.0,
+      std::numeric_limits<double>::infinity(), FEM::CLAMP },
+   filter_param_desc { "SY", "sy", BLUR_PARAM_SY,
+      filter_param_kind::DOUBLE, filter_param_cadence::PIXEL, 0.0, std::numeric_limits<double>::infinity(), FEM::CLAMP }
+};
+
+static constexpr size_t BLUR_MAX_MAPPED_WORK = 1024u * 1024u * 1024u;
+
 class extBlurFX : public extFilterEffect {
    public:
    static constexpr CLASSID CLASS_ID = CLASSID::BLURFX;
@@ -81,7 +97,18 @@ class extBlurFX : public extFilterEffect {
    FEM EdgeMode = FEM::TRANSPARENT;
    FOM OutputMode = FOM::IMAGE;
 
-   extBlurFX(objMetaClass *ClassPtr, OBJECTID ObjectID) noexcept : extFilterEffect(ClassPtr, ObjectID) { }
+   filter_effect_extension Extension { .Params = glBlurParams };
+
+   extBlurFX(objMetaClass *ClassPtr, OBJECTID ObjectID) noexcept : extFilterEffect(ClassPtr, ObjectID) {
+      FilterExtension = &Extension;
+   }
+
+   std::pair<double, double> radius_scales() const {
+      const auto &render = *Filter->Render;
+      const auto [unit_x, unit_y] = render.primitive_scales(true);
+      const double scale = 2.0 * render.ToScene.scale();
+      return { unit_x * scale, unit_y * scale };
+   }
 
    // Computes the stack blur radius of each axis in bitmap pixels.  The radius is twice the standard deviation.
 
@@ -96,13 +123,25 @@ class extBlurFX : public extFilterEffect {
    filter_sampling sampling() const {
       double x, y;
       radii(x, y);
+      const bool mapped = has_param_maps(this);
+      if (mapped) {
+         const auto [scale_x, scale_y] = radius_scales();
+         const auto max_radius = [&](blur_param ID, double Constant, double Scale) {
+            if (const auto map = active_filter_param(this, ID)) {
+               return std::max({ Constant, map->Min.Value * Scale, map->Max.Value * Scale });
+            }
+            return Constant;
+         };
+         x = max_radius(BLUR_PARAM_SX, x, scale_x);
+         y = max_radius(BLUR_PARAM_SY, y, scale_y);
+      }
       if ((not std::isfinite(x)) or (not std::isfinite(y))) return { filter_access::BOUNDED, x, y };
       if (EdgeMode != FEM::TRANSPARENT) {
          const auto active = [&](double Radius) {
             return (OutputMode IS FOM::HEIGHT) ? Radius > 0 : Radius >= MIN_BLUR_RADIUS;
          };
          return { filter_access::FULL_INPUT, active(x) ? filter_sampling::UNBOUNDED : 0,
-            active(y) ? filter_sampling::UNBOUNDED : 0 };
+            active(y) ? filter_sampling::UNBOUNDED : 0, mapped };
       }
       return { filter_access::BOUNDED, std::ceil(std::clamp(x, 0.0, double(MAX_BLUR_RADIUS))) + 1,
          std::ceil(std::clamp(y, 0.0, double(MAX_BLUR_RADIUS))) + 1 };
@@ -560,6 +599,209 @@ static ERR draw_numeric_blur(extBlurFX *Self, const filter_surface_view &Source,
 }
 
 //********************************************************************************************************************
+// Evaluate the same triangular approximation as the fixed stack blur. Both axes use the destination's radii,
+// including all of the horizontal results read by the vertical kernel.
+
+struct mapped_blur_radius {
+   int Lower;
+   double Fraction;
+
+   template<class Channel>
+   static mapped_blur_radius make(double Radius) {
+      const double clamped = std::clamp(Radius, 0.0, double(MAX_BLUR_RADIUS));
+      const int lower = int(clamped);
+      if constexpr (std::is_same_v<Channel, uint8_t>) {
+         const int weight = int(std::lround((clamped - lower) * 256.0));
+         if (weight IS 256) return { lower + 1, 0.0 };
+         return { lower, double(weight) };
+      }
+      else return { lower, clamped - lower };
+   }
+
+   int reach() const { return Lower + int(Fraction > 0.0); }
+};
+
+template<class Channel, size_t N, class Read>
+static std::array<Channel, N> mapped_blur_axis(const mapped_blur_radius &Radius, bool HeightMode, Read Sample)
+{
+   if (not Radius.reach()) return Sample(0);
+   using sum_type = std::conditional_t<std::is_same_v<Channel, uint8_t>, uint32_t, double>;
+   std::array<sum_type, N> sum {}, outer_sum {};
+   for (int i = -Radius.reach(); i <= Radius.reach(); ++i) {
+      const auto pixel = Sample(i);
+      const int weight = std::max(0, Radius.Lower + 1 - std::abs(i));
+      for (size_t c = 0; c < N; ++c) {
+         sum[c] += sum_type(pixel[c]) * sum_type(weight);
+         outer_sum[c] += sum_type(pixel[c]);
+      }
+   }
+
+   std::array<Channel, N> result;
+   for (size_t c = 0; c < N; ++c) {
+      if constexpr (std::is_same_v<Channel, uint8_t>) {
+         const auto stack_value = [](uint32_t Sum, int R) {
+            return int((Sum * glStackBlurMul[R]) >> glStackBlurShr[R]);
+         };
+         const int low = stack_value(sum[c], Radius.Lower);
+         result[c] = uint8_t(low);
+         if (Radius.Fraction > 0.0) {
+            const int high = stack_value(sum[c] + outer_sum[c], Radius.Lower + 1);
+            result[c] = uint8_t(low + ((((high - low) * int(Radius.Fraction)) + 128) >> 8));
+         }
+      }
+      else {
+         const auto normalise = [HeightMode](double Sum, int R) {
+            const double value = Sum / ((R + 1) * (R + 1));
+            return HeightMode ? std::clamp(value, 0.0, 1.0) : value;
+         };
+         const float low = float(normalise(sum[c], Radius.Lower));
+         result[c] = low;
+         if (Radius.Fraction > 0.0) {
+            result[c] = float(std::lerp(double(low), normalise(sum[c] + outer_sum[c], Radius.Lower + 1),
+               Radius.Fraction));
+         }
+      }
+   }
+   return result;
+}
+
+struct blur_maps {
+   filter_param_sampler X, Y;
+
+   bool variable() const {
+      const auto varies = [](const filter_param_sampler &Map) {
+         return Map.Bound and ((Map.Min != Map.Constant) or (Map.Max != Map.Constant));
+      };
+      return varies(X) or varies(Y);
+   }
+};
+
+template<class Channel, size_t N, class Read, class Write>
+static ERR draw_mapped_blur_rows(const extBlurFX &Effect, const filter_surface_view &Source,
+   const TClipRectangle<int> &Region, const TClipRectangle<int> &Output, const blur_maps &Maps,
+   Read Sample, Write Store)
+{
+   if (not Output.valid()) return ERR::Okay;
+   auto max_radius = [](const filter_param_sampler &Map) {
+      return mapped_blur_radius::make<Channel>(Map.Bound ? std::max({ Map.Min, Map.Max, Map.Constant }) : Map.Constant);
+   };
+   const auto max_x = max_radius(Maps.X), max_y = max_radius(Maps.Y);
+   const size_t taps = size_t(2 * max_x.reach() + 1) * size_t(2 * max_y.reach() + 1);
+   if (size_t(Output.width()) * Output.height() > BLUR_MAX_MAPPED_WORK / taps) return ERR::OutOfRange;
+
+   const auto &origin = Effect.Filter->Render->VectorClip;
+   const bool height_mode = Effect.OutputMode IS FOM::HEIGHT;
+   const auto edge = Effect.EdgeMode;
+   filter_rows(Output.width(), Output.top, Output.bottom, [&](int Start, int End) {
+      for (int y = Start; y < End; ++y) {
+         const int64_t sy = int64_t(origin.top) + y;
+         for (int x = Output.left; x < Output.right; ++x) {
+            const int64_t sx = int64_t(origin.left) + x;
+            const auto rx = mapped_blur_radius::make<Channel>(Maps.X.sample_pixel(sx, sy));
+            const auto ry = mapped_blur_radius::make<Channel>(Maps.Y.sample_pixel(sx, sy));
+            const int ix = int(sx - Source.OriginX), iy = int(sy - Source.OriginY);
+            if ((not rx.reach()) and (not ry.reach())) {
+               Store(x, y, ix, iy, std::array<Channel, N>{}, true);
+               continue;
+            }
+
+            const auto value = mapped_blur_axis<Channel, N>(ry, height_mode, [&](int DY) {
+               const int ty = filter_edge_index(int64_t(iy) + DY, Region.top, Region.bottom,
+                  ry.reach() ? edge : FEM::TRANSPARENT);
+               if (ty < 0) return std::array<Channel, N>{};
+               return mapped_blur_axis<Channel, N>(rx, height_mode, [&](int DX) {
+                  const int tx = filter_edge_index(int64_t(ix) + DX, Region.left, Region.right,
+                     rx.reach() ? edge : FEM::TRANSPARENT);
+                  return (tx < 0) ? std::array<Channel, N>{} : Sample(tx, ty);
+               });
+            });
+            Store(x, y, ix, iy, value, false);
+         }
+      }
+   }, taps);
+   return ERR::Okay;
+}
+
+template<size_t N>
+static ERR draw_mapped_blur_numeric(extBlurFX *Self, const filter_surface_view &Source,
+   const TClipRectangle<int> &Region, const blur_maps &Maps, const filter_surface_view &Target, float *Dest)
+{
+   const bool bitmap = Source.Format IS filter_surface_format::RGBA8;
+   const int alpha = bitmap ? Source.Bitmap->ColourFormat->AlphaPos >> 3 : 0;
+   auto read = [&](int X, int Y) -> std::array<float, N> {
+      if (not Source.Valid.hit_test(X, Y)) return {};
+      if (bitmap) return { filter_height_sample<false>(Source.row(Y), X, alpha) };
+      filter_map_value value;
+      if (not read_numeric_sample(Source, X, Y, value)) return {};
+      std::array<float, N> result;
+      std::copy_n(value.begin(), N, result.begin());
+      return result;
+   };
+   return draw_mapped_blur_rows<float, N>(*Self, Source, Region, Target.Valid, Maps, read,
+      [&](int X, int Y, int SX, int SY, const auto &Value, bool Identity) {
+         const auto pixel = Identity ? read(SX, SY) : Value;
+         std::copy(pixel.begin(), pixel.end(), Dest + std::ptrdiff_t(Y) * (Target.Stride / sizeof(float)) + X * N);
+      });
+}
+
+static ERR draw_mapped_blur(extBlurFX *Self, const filter_surface_view &Source, const filter_step *Producer,
+   filter_surface_format OutputFormat, const blur_maps &Maps)
+{
+   const auto region = filter_input_region(Self, Source, Producer, Self->EdgeMode);
+   if (OutputFormat != filter_surface_format::RGBA8) {
+      if ((Source.Format IS filter_surface_format::RGBA8) and
+          ((not Source.Bitmap) or (Source.Bitmap->BytesPerPixel != 4))) return ERR::NoSupport;
+      filter_surface_view target;
+      float *dest;
+      if (auto error = get_numeric_target(Self, target, dest); error != ERR::Okay) return error;
+      if (OutputFormat IS filter_surface_format::VECTOR_F32) {
+         return draw_mapped_blur_numeric<2>(Self, Source, region, Maps, target, dest);
+      }
+      return draw_mapped_blur_numeric<1>(Self, Source, region, Maps, target, dest);
+   }
+
+   auto target = Self->Target;
+   if ((not target) or (target->BytesPerPixel != 4)) return ERR::InvalidState;
+   const bool linear = effect_colour_space(Self) IS VCS::LINEAR_RGB;
+   filter_surface_view input, straight;
+   if (auto error = premultiplied_input(Self, Source, linear ? CS::LINEAR_RGB : CS::SRGB, input);
+       error != ERR::Okay) return error;
+   if (auto error = working_input(Self, Source, CS::SRGB, filter_alpha::STRAIGHT, straight);
+       error != ERR::Okay) return error;
+
+   auto channels = [](const objBitmap &Bitmap) {
+      const auto &f = *Bitmap.ColourFormat;
+      return std::array { f.RedPos >> 3, f.GreenPos >> 3, f.BluePos >> 3, f.AlphaPos >> 3 };
+   };
+   const auto c = channels(*input.Bitmap), sc = channels(*straight.Bitmap), tc = channels(*target);
+   const auto &clip = target->Clip;
+   const TClipRectangle<int> output { clip.Left, clip.Top, clip.Right, clip.Bottom };
+   auto read = [&](int X, int Y) {
+      const auto pixel = input.row(Y) + std::ptrdiff_t(X) * 4;
+      return std::array { pixel[c[0]], pixel[c[1]], pixel[c[2]], pixel[c[3]] };
+   };
+   return draw_mapped_blur_rows<uint8_t, 4>(*Self, Source, region, output, Maps, read,
+      [&](int X, int Y, int SX, int SY, const auto &Value, bool Identity) {
+         auto dest = target->Data + std::ptrdiff_t(Y) * target->LineWidth + std::ptrdiff_t(X) * 4;
+         if (Identity) {
+            if (straight.Valid.hit_test(SX, SY)) {
+               const auto pixel = straight.row(SY) + std::ptrdiff_t(SX) * 4;
+               for (size_t i = 0; i < 4; ++i) dest[tc[i]] = pixel[sc[i]];
+            }
+            else std::memset(dest, 0, 4);
+            return;
+         }
+
+         const int alpha = Value[3];
+         for (size_t i = 0; i < 3; ++i) {
+            const auto channel = alpha ? uint8_t(filter_unpremultiply(Value[i], alpha)) : uint8_t(0);
+            dest[tc[i]] = linear ? glLinearRGB.invert(channel) : channel;
+         }
+         dest[tc[3]] = uint8_t(alpha);
+      });
+}
+
+//********************************************************************************************************************
 // This is the stack blur algorithm originally implemented in AGG.  It is intended to produce a near identical output
 // to that of a standard gaussian blur algorithm.
 //
@@ -576,6 +818,15 @@ static ERR BLURFX_Draw(extBlurFX *Self, struct acDraw *Args)
 
    filter_surface_view source;
    if (auto error = get_source_view(Self, source, filter_input_role::INPUT); error != ERR::Okay) return error;
+   if (has_param_maps(Self)) {
+      blur_maps maps;
+      const auto [scale_x, scale_y] = Self->radius_scales();
+      if (auto error = prepare_param_sampler(Self, BLUR_PARAM_SX, rx, maps.X, 1.0, scale_x);
+          error != ERR::Okay) return error;
+      if (auto error = prepare_param_sampler(Self, BLUR_PARAM_SY, ry, maps.Y, 1.0, scale_y);
+          error != ERR::Okay) return error;
+      if (maps.variable()) return draw_mapped_blur(Self, source, producer, step->Format, maps);
+   }
    if (step->Format != filter_surface_format::RGBA8) return draw_numeric_blur(Self, source, producer, rx, ry);
 
    auto outBmp = Self->Target;
@@ -685,6 +936,8 @@ static ERR BLURFX_SET_OutputMode(extBlurFX *Self, FOM Value)
    if ((Value != FOM::IMAGE) and (Value != FOM::HEIGHT) and (Value != FOM::NATIVE)) return ERR::OutOfRange;
    if (Self->OutputMode != Value) {
       Self->OutputMode = Value;
+      Self->Extension.Format = (Value IS FOM::HEIGHT) ? filter_surface_format::SCALAR_F32 :
+         filter_surface_format::RGBA8;
       if (Self->Filter) Self->Filter->GraphRevision++;
    }
    effect_modified(Self);

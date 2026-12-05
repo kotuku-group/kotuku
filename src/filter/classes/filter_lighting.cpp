@@ -144,6 +144,9 @@ alpha, raised to the brightest channel of the specular light, so that highlights
 the albedo.  If #Mix is not set, the albedo is opaque white and the result is the sum of the light terms.  The
 `COMBINED` type always uses the enhanced pipeline, whatever the scene's Compliance, and has no SVG equivalent.
 
+#Anisotropy, #AnisotropyAngle and #Metalness accept parameter maps in `COMBINED` mode via @FilterEffect.SetKey()
+or `xvg:param` children.  Each map is sampled at the shaded pixel.  #RoughnessMap still controls highlight roughness.
+
 The `NORMAL` type writes the enhanced pipeline's per-pixel unit normals before lighting.  It takes the normals
 from #NormalMap where available and derives them from the height elsewhere.  Red, green and blue store the X, Y and Z
 components in image axes,
@@ -425,6 +428,40 @@ struct lit_light {
 
 //********************************************************************************************************************
 
+enum lighting_param : uint16_t {
+   LIGHTING_PARAM_ANISOTROPY, LIGHTING_PARAM_ANISOTROPY_ANGLE, LIGHTING_PARAM_METALNESS
+};
+
+static constexpr std::array glLightingParams {
+   filter_param_desc { "Anisotropy", "anisotropy", LIGHTING_PARAM_ANISOTROPY,
+      filter_param_kind::DOUBLE, filter_param_cadence::PIXEL, 0.0, 1.0 },
+   filter_param_desc { "AnisotropyAngle", "anisotropyAngle", LIGHTING_PARAM_ANISOTROPY_ANGLE,
+      filter_param_kind::DOUBLE, filter_param_cadence::PIXEL,
+      -std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity() },
+   filter_param_desc { "Metalness", "metalness", LIGHTING_PARAM_METALNESS,
+      filter_param_kind::DOUBLE, filter_param_cadence::PIXEL, 0.0, 1.0 }
+};
+
+struct lighting_material {
+   double Metalness;
+   double BrushX = 1.0, BrushY = 0.0;
+   double AlongScale = 1.0, AcrossScale = 1.0;
+   bool Anisotropic;
+   bool Active;
+
+   lighting_material(double Metalness, double Anisotropy, double Angle, bool OtherTerms) :
+      Metalness(Metalness), Anisotropic(Anisotropy > 0.0), Active(OtherTerms or Anisotropic or (Metalness > 0.0)) {
+      if (Anisotropic) {
+         // Keep the geometric mean of the exponents and limit the stretch to a factor of ten.
+         AcrossScale = 1.0 - (0.9 * Anisotropy);
+         AlongScale = 1.0 / AcrossScale;
+         const double angle = std::fmod(Angle, 180.0) * DEG2RAD;
+         BrushX = std::cos(angle);
+         BrushY = std::sin(angle);
+      }
+   }
+};
+
 class extLightingFX : public extFilterEffect {
    public:
    static constexpr CLASSID CLASS_ID = CLASSID::LIGHTINGFX;
@@ -461,11 +498,6 @@ class extLightingFX : public extFilterEffect {
    double WrapBlend = 0;               // N.L below which faces take the raised shadow, set per draw
    double Anisotropy = 0;              // COMBINED: stretches the highlight across the brush direction, 0 - 1
    double AnisotropyAngle = 0;         // COMBINED: direction of the brushing in degrees, measured as an azimuth
-   double BrushX = 1.0, BrushY = 0;    // Unit vector of AnisotropyAngle in image axes, set per draw
-   double AlongScale = 1.0;            // Multiplies the exponent along the brush direction, set per draw
-   double AcrossScale = 1.0;           // Multiplies the exponent across the brush direction, set per draw
-   bool   Material = false;            // True if any material term is in use, set per draw
-   bool   Anisotropic = false;         // True if the material has an anisotropic highlight, set per draw
    bool   WrapShadows = false;         // True if wrapped faces take shadows from the raised light, set per draw
 
    // MATCAP (COMBINED type only).  The matcap is a bitmap, from MatcapImage or the client, or the result of the
@@ -498,7 +530,14 @@ class extLightingFX : public extFilterEffect {
    filter_named_input &OcclusionMap = MapInputs[1];
    filter_named_input &RoughnessMap = MapInputs[2];
    filter_named_input &MatcapEffect = MapInputs[3];
-   filter_effect_extension Extension = { std::span(MapInputs), filter_surface_format::RGBA8, &slot_active };
+   filter_effect_extension Extension = {
+      .Inputs = std::span(MapInputs),
+      .Active = &slot_active,
+      .Params = glLightingParams,
+      .ParamsActive = [](const extFilterEffect *Effect) {
+         return ((const extLightingFX *)Effect)->Type IS LT::COMBINED;
+      }
+   };
 
    // Only the COMBINED type reads the matcap, so a binding on another type is ignored when planning.
 
@@ -640,12 +679,15 @@ class extLightingFX : public extFilterEffect {
    inline void enhanced_combined(const point3 &, const point3 &, double, double, const point3 &, const FRGB &,
       const albedo_sample &, uint8_t *, uint8_t, uint8_t, uint8_t, uint8_t, double, double);
    inline void enhanced_material(const point3 &, const point3 &, double, double, const point3 &, const FRGB &,
-      const albedo_sample &, uint8_t *, uint8_t, uint8_t, uint8_t, uint8_t, double, double, double, double);
-   LIGHT_INLINE void apply_reflectance(const point3 &, const albedo_sample &, double, double &, double &, double &);
+      const albedo_sample &, uint8_t *, uint8_t, uint8_t, uint8_t, uint8_t, double, double, double, double,
+      const lighting_material &);
+   LIGHT_INLINE void apply_reflectance(const point3 &, const albedo_sample &, double, double, double &, double &,
+      double &);
    LIGHT_INLINE void write_lit(const albedo_sample &, double, double, double, double, double, double, double,
       uint8_t *, uint8_t, uint8_t, uint8_t, uint8_t);
    inline void enhanced_lights(const struct lit_surface &, const point3 &, const point3 &, double, double,
-      const albedo_sample &, int, int, float, float, float, uint8_t *, uint8_t, uint8_t, uint8_t, uint8_t);
+      const albedo_sample &, int, int, float, float, float, uint8_t *, uint8_t, uint8_t, uint8_t, uint8_t,
+      const lighting_material &);
    inline void sample_matcap(const point3 &, float *) const;
    inline uint8_t encode_channel(double, bool);
    template <bool SPECULAR, class LIGHT> void render_svg_rows(int, int, const objBitmap *, const map_height &, int,
@@ -734,14 +776,6 @@ class extLightingFX : public extFilterEffect {
       return (Type IS LT::COMBINED) and (MixType != VSF::NONE);
    }
 
-   // True if the combined type uses a material term.  With every term at its default, enhanced_combined() is used so
-   // that the result is unchanged.
-
-   bool has_material() const {
-      return (Type IS LT::COMBINED) and ((Metalness != 0) or (Fresnel != 0) or (Wrap != 0) or has_matcap() or
-         (Anisotropy != 0));
-   }
-
    // The exponent of an anisotropic highlight at the shading normal Mean and the half vector Half (see Anisotropy).
    // This is the lobe of Ashikhmin and Shirley without its normalisation, (e_t (H.T)^2 + e_b (H.B)^2) / (1 - (H.N)^2),
    // for a tangent T along the brushing and B = N x T.  T is the brush direction projected into the surface's tangent
@@ -750,16 +784,17 @@ class extLightingFX : public extFilterEffect {
    // highlight is at its peak whatever the exponent.  A normal that lies along the brush direction has no tangent
    // and takes e_b.
 
-   LIGHT_INLINE double anisotropic_exponent(const point3 &Mean, const point3 &Half, double Exponent) const {
+   LIGHT_INLINE double anisotropic_exponent(const point3 &Mean, const point3 &Half, double Exponent,
+      const lighting_material &Material) const {
       const double hn = Mean.dot(Half);
-      const double dn = (BrushX * Mean.x) + (BrushY * Mean.y);
+      const double dn = (Material.BrushX * Mean.x) + (Material.BrushY * Mean.y);
       const double denominator = (1.0 - (hn * hn)) * (1.0 - (dn * dn));
       double along = 0;
       if (denominator > 1e-12) {
-         const double ht = (BrushX * Half.x) + (BrushY * Half.y) - (dn * hn);
+         const double ht = (Material.BrushX * Half.x) + (Material.BrushY * Half.y) - (dn * hn);
          along = std::min((ht * ht) / denominator, 1.0);
       }
-      return Exponent * (AcrossScale + ((AlongScale - AcrossScale) * along));
+      return Exponent * (Material.AcrossScale + ((Material.AlongScale - Material.AcrossScale) * along));
    }
 
    // The shadow of the key light on the light of a LIGHT matcap, given the key light's shadow and N.L at the pixel.  A
@@ -1048,7 +1083,7 @@ inline void extLightingFX::enhanced_ambient(const point3 &Normal, const point3 &
 // is weighted by the albedo's coverage separately.
 
 LIGHT_INLINE void extLightingFX::apply_reflectance(const point3 &Mean, const albedo_sample &Albedo, double Indirect,
-   double &SR, double &SG, double &SB)
+   double Metalness, double &SR, double &SG, double &SB)
 {
    const double coverage = Albedo.a;
    const double base = (Fresnel > 0) ? Fresnel : 1.0;
@@ -1134,8 +1169,8 @@ inline void extLightingFX::enhanced_combined(const point3 &Normal, const point3 
 }
 
 //********************************************************************************************************************
-// The combined type with material terms, selected per draw when any term differs from its default (see
-// has_material()).  The specular light is multiplied by a reflectance per channel, F0 = lerp(base, albedo, Metalness),
+// Shades a combined pixel with active material terms. The specular light is multiplied by a reflectance per
+// channel, F0 = lerp(base, albedo, Metalness),
 // where base is Fresnel if it is set and 1 otherwise.  The albedo is premultiplied here, so that a metal's
 // reflection fades with the albedo's coverage at anti-aliased edges and is absent where the albedo is transparent.
 // With Fresnel set, the reflectance rises towards 1 as the shading normal turns away from the eye: Schlick's term on
@@ -1156,7 +1191,8 @@ inline void extLightingFX::enhanced_combined(const point3 &Normal, const point3 
 
 inline void extLightingFX::enhanced_material(const point3 &Normal, const point3 &Mean, double Exponent, double Gain,
    const point3 &STL, const FRGB &Light, const albedo_sample &Albedo, uint8_t *Output, uint8_t R, uint8_t G,
-   uint8_t B, uint8_t A, double Occlusion, double Cavity, double Raised, double Shadow)
+   uint8_t B, uint8_t A, double Occlusion, double Cavity, double Raised, double Shadow,
+   const lighting_material &Material)
 {
    const point3 half_dir = point3::half_vector(STL);
 
@@ -1165,7 +1201,7 @@ inline void extLightingFX::enhanced_material(const point3 &Normal, const point3 
    if (LitSphere) {
       alignas(16) float light[4];
       sample_matcap(Normal, light);
-      const double scale = Constant * (1.0 - Metalness) * Cavity * lit_sphere_shadow(Shadow, nl, WrapBlend);
+      const double scale = Constant * (1.0 - Material.Metalness) * Cavity * lit_sphere_shadow(Shadow, nl, WrapBlend);
       dr = light[0] * scale;
       dg = light[1] * scale;
       db = light[2] * scale;
@@ -1178,18 +1214,18 @@ inline void extLightingFX::enhanced_material(const point3 &Normal, const point3 
       }
 
       const double lit = std::max(0.0, (nl + Wrap) * WrapScale);
-      const double diffuse = Constant * (1.0 - Metalness) * lit * diffuse_occlusion;
+      const double diffuse = Constant * (1.0 - Material.Metalness) * lit * diffuse_occlusion;
       dr = diffuse * Light.Red;
       dg = diffuse * Light.Green;
       db = diffuse * Light.Blue;
    }
 
-   const double exponent = Anisotropic ? anisotropic_exponent(Mean, half_dir, Exponent) : Exponent;
+   const double exponent = Material.Anisotropic ? anisotropic_exponent(Mean, half_dir, Exponent, Material) : Exponent;
    const double specular = SpecularConstant * Gain * std::pow(std::max(0.0, Mean.dot(half_dir)), exponent) *
       Occlusion;
 
    double sr = specular * Light.Red, sg = specular * Light.Green, sb = specular * Light.Blue;
-   apply_reflectance(Mean, Albedo, Cavity, sr, sg, sb);
+   apply_reflectance(Mean, Albedo, Cavity, Material.Metalness, sr, sg, sb);
    write_lit(Albedo, Cavity, dr, dg, db, sr, sg, sb, Output, R, G, B, A);
 }
 

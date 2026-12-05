@@ -1588,6 +1588,7 @@ ERR svgState::parse_fe_blur(objVectorFilter *Filter, XTag &Tag) noexcept
    fx->setEdgeMode(mirror_edge ? FEM::MIRROR : edge_mode);
    apply_primitive_colour_space(fx, Tag);
    if (!fx->init()) {
+      parse_fe_param_maps(Filter, fx, Tag);
       if (!result_name.empty()) parse_result(Self, fx, result_name);
       return ERR::Okay;
    }
@@ -2014,6 +2015,7 @@ ERR svgState::parse_fe_convolve_matrix(objVectorFilter *Filter, XTag &Tag) noexc
 
    apply_primitive_colour_space(fx, Tag);
    if (!fx->init()) {
+      parse_fe_param_maps(Filter, fx, Tag);
       if (!result_name.empty()) parse_result(Self, fx, result_name);
       return ERR::Okay;
    }
@@ -2415,6 +2417,8 @@ ERR svgState::parse_fe_lighting(objVectorFilter *Filter, XTag &Tag, LT Type) noe
    if (combined) {
       for (auto &child : Tag.Children) {
          if (not child.isTag()) continue;
+         if (((child.NamespaceID IS glKotukuNamespace) or (child.NamespaceID IS glKotukuSVGNamespace)) and
+             (svg_tag_hash(child) IS SVF_kotuku_param)) continue;
          if (svg_tag_is(child, SVF_desc) or svg_tag_is(child, SVF_title) or iequals("metadata", child.name())) {
             continue;
          }
@@ -2438,6 +2442,7 @@ ERR svgState::parse_fe_lighting(objVectorFilter *Filter, XTag &Tag, LT Type) noe
 
    apply_primitive_colour_space(fx, Tag);
    if (!fx->init()) {
+      if (combined) parse_fe_param_maps(Filter, fx, Tag);
       if (!result_name.empty()) parse_result(Self, fx, result_name);
       return ERR::Okay;
    }

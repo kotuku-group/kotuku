@@ -22,9 +22,9 @@ mirror a random share of the particles so that asymmetric motifs appear in both 
 colour in the OKLCH colour space, so that a single motif can yield natural variation in foliage, minerals and
 confetti.  Overlapping particles are stacked in a random order that is fixed by #Seed.
 
-#Density, #Size, #Rotation, #Opacity, #TintAmount, #HueJitter, #ChromaJitter and #LightJitter can also vary across
-the area through parameter maps configured with @FilterEffect.SetKey(), for example
-`fx.acSetKey('Density', 'noise 0 3')`.  Each map is sampled once at a
+#Density, #Size, #Rotation, #Opacity, #TintAmount, #HueJitter, #ChromaJitter, #LightJitter, #SizeJitter,
+#RotationJitter and #AspectJitter accept parameter maps through @FilterEffect.SetKey().  For example,
+`fx.acSetKey('Density', 'noise 0 3')` binds the particle density.  Each map is sampled once at a
 particle's centre, before the particle's random variation is applied, so a particle is never cut by a change in the
 map.  Raising the mapped density adds particles without moving existing ones.  Percentages in a mapped size refer to
 the normalised diagonal of the filter region, as for #Size.
@@ -78,7 +78,7 @@ enum scatter_param : uint16_t {
    SCATTER_PARAM_TINT_AMOUNT,
    SCATTER_PARAM_HUE_JITTER,
    SCATTER_PARAM_CHROMA_JITTER,
-   SCATTER_PARAM_LIGHT_JITTER
+   SCATTER_PARAM_LIGHT_JITTER, SCATTER_PARAM_SIZE_JITTER, SCATTER_PARAM_ROTATION_JITTER, SCATTER_PARAM_ASPECT_JITTER
 };
 
 static constexpr std::array glScatterParams {
@@ -98,7 +98,14 @@ static constexpr std::array glScatterParams {
    filter_param_desc { "ChromaJitter", "chromaJitter", SCATTER_PARAM_CHROMA_JITTER,
       filter_param_kind::DOUBLE, filter_param_cadence::POINT, 0.0, SCATTER_MAX_CHROMA_JITTER, FEM::CLAMP },
    filter_param_desc { "LightJitter", "lightJitter", SCATTER_PARAM_LIGHT_JITTER,
-      filter_param_kind::DOUBLE, filter_param_cadence::POINT, 0.0, SCATTER_MAX_LIGHT_JITTER, FEM::CLAMP }
+      filter_param_kind::DOUBLE, filter_param_cadence::POINT, 0.0, SCATTER_MAX_LIGHT_JITTER, FEM::CLAMP },
+   filter_param_desc { "SizeJitter", "sizeJitter", SCATTER_PARAM_SIZE_JITTER,
+      filter_param_kind::DOUBLE, filter_param_cadence::POINT, 0.0, 1.0, FEM::CLAMP },
+   filter_param_desc { "RotationJitter", "rotationJitter", SCATTER_PARAM_ROTATION_JITTER,
+      filter_param_kind::DOUBLE, filter_param_cadence::POINT, 0.0,
+      std::numeric_limits<double>::infinity(), FEM::CLAMP },
+   filter_param_desc { "AspectJitter", "aspectJitter", SCATTER_PARAM_ASPECT_JITTER,
+      filter_param_kind::DOUBLE, filter_param_cadence::POINT, 0.0, SCATTER_MAX_ASPECT, FEM::CLAMP }
 };
 
 class extScatterFX : public extFilterEffect {
@@ -631,6 +638,8 @@ static ERR SCATTERFX_Draw(extScatterFX *Self, struct acDraw *Args)
    const bool mapped = has_param_maps(Self);
    filter_param_sampler density_map, size_map, rotation_map, opacity_map, tint_map;
    filter_param_sampler hue_map, chroma_map, light_map;
+   filter_param_sampler size_jitter_map, rotation_jitter_map, aspect_jitter_map;
+   double max_size_jitter = Self->SizeJitter;
    double max_density = Self->Density, max_size = size, max_opacity = Self->Opacity;
    agg::trans_affine to_scene; // Primitive units to scene pixels
    if (mapped) {
@@ -651,7 +660,15 @@ static ERR SCATTERFX_Draw(extScatterFX *Self, struct acDraw *Args)
       if (auto error = prepare_param_sampler(Self, SCATTER_PARAM_LIGHT_JITTER, Self->LightJitter, light_map);
           error != ERR::Okay) return error;
 
+      if (auto error = prepare_param_sampler(Self, SCATTER_PARAM_SIZE_JITTER, Self->SizeJitter, size_jitter_map);
+          error != ERR::Okay) return error;
+      if (auto error = prepare_param_sampler(Self, SCATTER_PARAM_ROTATION_JITTER, Self->RotationJitter,
+          rotation_jitter_map); error != ERR::Okay) return error;
+      if (auto error = prepare_param_sampler(Self, SCATTER_PARAM_ASPECT_JITTER, Self->AspectJitter,
+          aspect_jitter_map); error != ERR::Okay) return error;
+
       double lowest;
+      param_range_bounds(Self, SCATTER_PARAM_SIZE_JITTER, Self->SizeJitter, lowest, max_size_jitter);
       param_range_bounds(Self, SCATTER_PARAM_DENSITY, Self->Density, lowest, max_density);
       param_range_bounds(Self, SCATTER_PARAM_SIZE, size, lowest, max_size, diagonal);
       param_range_bounds(Self, SCATTER_PARAM_OPACITY, Self->Opacity, lowest, max_opacity);
@@ -807,16 +824,13 @@ static ERR SCATTERFX_Draw(extScatterFX *Self, struct acDraw *Args)
             .CellHeight        = cell_h * scale,
             .Jitter            = Self->Jitter,
             .SizeScale         = scale,
-            .SizeJitter        = Self->SizeJitter,
-            .RotationJitter    = Self->RotationJitter,
-            .AspectJitter      = Self->AspectJitter,
             .FlipX             = Self->FlipX,
             .FlipY             = Self->FlipY,
             .OpacityScale      = std::pow(Self->LayerOpacity, double(l)),
             .Layer             = l
          };
 
-         const double radius = scatter_max_radius(max_size * scale, Self->SizeJitter) + 1.5 * pixel;
+         const double radius = scatter_max_radius(max_size * scale, max_size_jitter) + 1.5 * pixel;
          if (not scatter_cells(layers[l], samples.left, samples.top, samples.right, samples.bottom, radius,
              ranges[l])) {
             log.warning("#%d: Lattice coordinates of the drawn area exceed 2^52.", Self->UID);
@@ -832,13 +846,15 @@ static ERR SCATTERFX_Draw(extScatterFX *Self, struct acDraw *Args)
       }
 
       const scatter_local constants = { Self->Density, size, Self->Rotation, Self->Opacity, Self->TintAmount,
-         Self->HueJitter, Self->ChromaJitter, Self->LightJitter };
+         Self->HueJitter, Self->ChromaJitter, Self->LightJitter, Self->SizeJitter, Self->RotationJitter,
+         Self->AspectJitter };
       auto local = [&](double X, double Y) -> scatter_local {
          if (not mapped) return constants;
          to_scene.transform(&X, &Y);
          return { density_map.sample_point(X, Y), size_map.sample_point(X, Y), rotation_map.sample_point(X, Y),
             opacity_map.sample_point(X, Y), tint_map.sample_point(X, Y), hue_map.sample_point(X, Y),
-            chroma_map.sample_point(X, Y), light_map.sample_point(X, Y) };
+            chroma_map.sample_point(X, Y), light_map.sample_point(X, Y), size_jitter_map.sample_point(X, Y),
+            rotation_jitter_map.sample_point(X, Y), aspect_jitter_map.sample_point(X, Y) };
       };
       bool overflow = false;
 
@@ -2111,7 +2127,9 @@ std::pair<double, double> scatter_map_reach(const extFilterEffect *Base, const f
    double min_size, max_size;
    param_range_bounds(&effect, SCATTER_PARAM_SIZE, filter_length(effect.Size, diagonal, effect.Size.Value),
       min_size, max_size, diagonal);
-   const double radius = scatter_max_radius(max_size, effect.SizeJitter);
+   double min_jitter, max_jitter;
+   param_range_bounds(&effect, SCATTER_PARAM_SIZE_JITTER, effect.SizeJitter, min_jitter, max_jitter);
+   const double radius = scatter_max_radius(max_size, max_jitter);
    if ((not std::isfinite(radius)) or (radius <= 0)) return {};
 
    agg::trans_affine to_scene;

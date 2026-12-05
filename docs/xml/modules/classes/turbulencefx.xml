@@ -123,6 +123,7 @@ with <code>ERR::InvalidValue</code>.</li>
       <type>DOUBLE</type>
       <description>
 <p>Each octave samples the noise Lacunarity times more finely than the previous one.  The value must lie in the range [1, 8] and defaults to 2, the fixed multiplier of SVG.  If <fl>Stitch</fl> is enabled and there is more than one octave, the value must be an integer, otherwise <code>Draw</code> fails with <code>ERR::InvalidValue</code>.  The same applies if <fl>PeriodX</fl> or <fl>PeriodY</fl> is set.  This is a Kōtuku extension; see <fl>Compliance</fl>.</p>
+<p>Bind a parameter map with <class name="FilterEffect" method="SetKey">FilterEffect.SetKey()</class> to vary this multiplier per pixel in extended mode with two or more octaves.  This map is ignored when <fl>Stitch</fl> or any lattice period is active.</p>
       </description>
     </field>
 

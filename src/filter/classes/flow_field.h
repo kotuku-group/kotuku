@@ -893,8 +893,6 @@ struct flow_seed_config {
    double Jitter = 1.0;
    int Steps = 24;
    double StepsJitter = 0.25;
-   double WidthJitter = 0.2;
-   double HeightJitter = 0.15;
    bool NeedZKey = true;
    bool NeedStrandID = true;
 };
@@ -905,6 +903,9 @@ struct flow_local_params {
    double AngleDeg = 0.0;
    double FieldStrength = 1.0;
    double PeakHeight = 1.0;
+   double Taper = 1.0;
+   double WidthJitter = 0.2;
+   double HeightJitter = 0.15;
 };
 
 struct flow_strand_seed {
@@ -914,6 +915,7 @@ struct flow_strand_seed {
    double AngleRad = 0.0;
    double FieldStrength = 1.0;
    double PeakHeight = 0.0;
+   double Taper = 1.0;
    int Steps = 1;
    uint64_t ZKey = 0;
    float StrandID = 0.0f;
@@ -981,11 +983,11 @@ inline void flow_cell_seeds(const flow_seed_config &Config, int64_t I, int64_t J
       const double steps_scale = 1.0 + Config.StepsJitter * ((2.0 * u_steps) - 1.0);
       const int steps = std::clamp(int(std::lround(double(Config.Steps) * steps_scale)), 1, FLOW_MAX_STEPS);
 
-      const double width_scale = 1.0 + Config.WidthJitter * ((2.0 * u_width) - 1.0);
+      const double width_scale = 1.0 + local.WidthJitter * ((2.0 * u_width) - 1.0);
       const double width = std::max(0.0, local.Width * width_scale);
       if (not (width > 0.0)) continue;
 
-      const double height_scale = 1.0 + Config.HeightJitter * ((2.0 * u_height) - 1.0);
+      const double height_scale = 1.0 + local.HeightJitter * ((2.0 * u_height) - 1.0);
       const double peak = std::max(0.0, local.PeakHeight * height_scale);
 
       flow_strand_seed seed;
@@ -995,6 +997,7 @@ inline void flow_cell_seeds(const flow_seed_config &Config, int64_t I, int64_t J
       seed.AngleRad = local.AngleDeg * FLOW_DEG_TO_RAD;
       seed.FieldStrength = std::clamp(local.FieldStrength, 0.0, 1.0);
       seed.PeakHeight = peak;
+      seed.Taper = local.Taper;
       seed.Steps = steps;
       if (Config.NeedZKey) seed.ZKey = flow_z_key(key);
       if (Config.NeedStrandID) seed.StrandID = float(flow_unit(key, FLOW_STRAND_ID));

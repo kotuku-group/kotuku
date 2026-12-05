@@ -1118,7 +1118,9 @@ end
       local fx = filter.new('FlowFX', {
          mode=Mode, outputMode=FOM_IMAGE, seed=17, cellWidth=10, cellHeight=8, stepLength=1.5, steps=12,
          density=Mapped ? 0 : 1.5, strandWidth=Mapped ? '1' : Width, angle=Mapped ? 0 : 35,
-         fieldStrength=Mapped ? 0 : 0.7, peakHeight=Mapped ? 0 : 0.8
+         fieldStrength=Mapped ? 0 : 0.7, peakHeight=Mapped ? 0 : 0.8,
+         taper=Mapped ? 1 : 0.4, widthJitter=Mapped ? 0 : 0.65, heightJitter=(Mapped and (Mode is FLM_STREAMLINES)) ?
+            0 : 0.5
       })
       if Mapped then
          check fx.acSetKey('Density', f'#{white.id} 0 1.5')
@@ -1126,6 +1128,9 @@ end
          check fx.acSetKey('Angle', f'#{white.id} 0 35')
          check fx.acSetKey('FieldStrength', f'#{white.id} 0 0.7')
          check fx.acSetKey('PeakHeight', f'#{white.id} 0 0.8')
+         check fx.acSetKey('Taper', f'#{white.id} 0 0.4')
+         check fx.acSetKey('WidthJitter', f'#{white.id} 0 0.65')
+         check fx.acSetKey('HeightJitter', f'#{white.id} 0 0.5')
       end
       return render(scene)
    end

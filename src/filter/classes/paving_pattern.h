@@ -421,15 +421,15 @@ class paving_sampler {
       }
    }
 
-   paving_polygon polygon_for_joint(int Type, double HalfJoint) const {
+   paving_polygon polygon_for_style(int Type, double HalfJoint, double CornerRadius) const {
       const double half_joint = std::max(HalfJoint, 0.0);
-      if (half_joint IS m_half_joint) return Type ? m_dot : m_tile;
+      if ((half_joint IS m_half_joint) and (CornerRadius IS m_params.CornerRadius)) return Type ? m_dot : m_tile;
       paving_polygon poly;
       if (m_params.Layout IS paving_layout::HEXAGON) {
-         poly.init(HEXAGON_OUTLINE, m_length, m_thickness, half_joint, m_params.CornerRadius);
+         poly.init(HEXAGON_OUTLINE, m_length, m_thickness, half_joint, CornerRadius);
       }
-      else if (Type) poly.init(DOT_OUTLINE, m_length, m_thickness, half_joint, m_params.CornerRadius);
-      else poly.init(OCTAGON_OUTLINE, m_length, m_thickness, half_joint, m_params.CornerRadius);
+      else if (Type) poly.init(DOT_OUTLINE, m_length, m_thickness, half_joint, CornerRadius);
+      else poly.init(OCTAGON_OUTLINE, m_length, m_thickness, half_joint, CornerRadius);
       return poly;
    }
 
@@ -448,18 +448,12 @@ class paving_sampler {
       return { (Sample.QX / m_length - centre.X) * m_length, (Sample.QY / m_thickness - centre.Y) * m_thickness };
    }
 
-   // Reports each polygon that a footprint of radius (RX, RY) overlaps.  PolygonOf(Type, Element) returns the polygon
-   // of an element, which can vary with its joint width.
+   // Report polygons that can overlap the bounding footprint. Each contributor can have its own footprint.
 
-   template<class PolygonFn, class Visitor>
-   double visit_polygon_elements(const paving_sample &Sample, double RX, double RY, PolygonFn PolygonOf,
+   template<class CoverageFn, class Visitor>
+   double visit_polygon_elements(const paving_sample &Sample, double RX, double RY, CoverageFn CoverageOf,
       Visitor Visit) const {
       const auto local = polygon_local(Sample);
-      const auto &owner = PolygonOf(Sample.Parity, Sample);
-      if (owner.interior(local) >= std::hypot(RX, RY)) {
-         Visit(Sample, 1.0);
-         return 1.0;
-      }
 
       paving_sample elements[18];
       double weights[18];
@@ -483,7 +477,7 @@ class paving_sampler {
                element.KeyX = key_x;
                element.KeyY = key_y;
                element.KeyZ = element.Parity = type;
-               const double weight = PolygonOf(type, element).coverage(point, RX, RY);
+               const double weight = CoverageOf(type, element, point);
                if (weight <= 0.0) continue;
 
                element.U = std::clamp(point.X / width + 0.5, 0.0, 1.0);
@@ -504,15 +498,13 @@ class paving_sampler {
 
    template<class Visitor>
    double visit_polygon_coverage(const paving_sample &Sample, double RX, double RY, Visitor Visit) const {
-      return visit_polygon_elements(Sample, RX, RY,
-         [this](int Type, const paving_sample &) -> const paving_polygon & { return Type ? m_dot : m_tile; }, Visit);
-   }
-
-   template<class HalfJointFn, class Visitor>
-   double visit_polygon_coverage_mapped(const paving_sample &Sample, double RX, double RY,
-      HalfJointFn HalfJointOf, Visitor Visit) const {
-      return visit_polygon_elements(Sample, RX, RY, [this, &HalfJointOf](int Type, const paving_sample &Element) {
-         return polygon_for_joint(Type, HalfJointOf(Element));
+      const auto &owner = Sample.Parity ? m_dot : m_tile;
+      if (owner.interior(polygon_local(Sample)) >= std::hypot(RX, RY)) {
+         Visit(Sample, 1.0);
+         return 1.0;
+      }
+      return visit_polygon_elements(Sample, RX, RY, [&](int Type, const paving_sample &, paving_point Point) {
+         return (Type ? m_dot : m_tile).coverage(Point, RX, RY);
       }, Visit);
    }
 
@@ -526,8 +518,8 @@ class paving_sampler {
       return std::min(m_corner_radius, std::max(0.0, std::min(Width, m_thickness) * 0.5 - m_half_joint));
    }
 
-   double rectangle_radius_for(double Width, double HalfJoint) const {
-      return std::min(m_params.CornerRadius, std::max(0.0, std::min(Width, m_thickness) * 0.5 - HalfJoint));
+   double rectangle_radius_for(double Width, double HalfJoint, double CornerRadius) const {
+      return std::min(CornerRadius, std::max(0.0, std::min(Width, m_thickness) * 0.5 - HalfJoint));
    }
 
    // Coverage of a rectangular element by a box footprint of radius (RU, RV) centred on (U, V), with joints of
@@ -556,10 +548,11 @@ class paving_sampler {
       return std::min(box, arc);
    }
 
-   double element_coverage_for(double Width, double U, double V, double RU, double RV, double HalfJoint) const {
+   double element_coverage_for(double Width, double U, double V, double RU, double RV, double HalfJoint,
+      double CornerRadius) const {
       const double half_joint = std::max(HalfJoint, 0.0);
       if (half_joint >= std::min(Width, m_thickness) * 0.5) return 0.0;
-      return rectangle_coverage(Width, U, V, RU, RV, half_joint, rectangle_radius_for(Width, half_joint));
+      return rectangle_coverage(Width, U, V, RU, RV, half_joint, rectangle_radius_for(Width, half_joint, CornerRadius));
    }
 
    double element_coverage(double Width, double U, double V, double RU, double RV) const {
@@ -581,7 +574,7 @@ class paving_sampler {
    // Reports the elements found at the corners of a footprint of radius (RX, RY), for footprints that cross a joint.
    // CoverageOf(Element, U, V, RU, RV) returns the element's coverage of the footprint centred on (U, V).
 
-   template<class CoverageFn, class Visitor>
+   template<bool NormaliseOverlap = false, class CoverageFn, class Visitor>
    double visit_corner_elements(const paving_sample &Sample, double RX, double RY, CoverageFn CoverageOf,
       Visitor Visit) const {
       paving_sample seen[4];
@@ -616,7 +609,8 @@ class paving_sampler {
       // EdgeProfile shapes the combined coverage, and each element keeps its linear share of the shaped total.
 
       const double shaped = shape(std::min(coverage, 1.0));
-      const double scale = (m_shaped_edge and (coverage > 0.0)) ? shaped / coverage : 1.0;
+      const bool normalise = m_shaped_edge or (NormaliseOverlap and (coverage > 1.0));
+      const double scale = (normalise and (coverage > 0.0)) ? shaped / coverage : 1.0;
       for (int i=0; i < contributors; i++) Visit(found[i], weights[i] * scale);
       return shaped;
    }
@@ -857,15 +851,18 @@ public:
       return rectangle_interior(Sample, m_half_joint, rectangle_radius(Sample.Width));
    }
 
-   double interior(const paving_sample &Sample, double HalfJoint) const {
+   double interior(const paving_sample &Sample, double HalfJoint, double CornerRadius) const {
       const double half_joint = std::max(HalfJoint, 0.0);
-      if (m_polygonal) return polygon_for_joint(Sample.Parity, half_joint).interior(polygon_local(Sample));
+      if (m_polygonal) {
+         return polygon_for_style(Sample.Parity, half_joint, CornerRadius).interior(polygon_local(Sample));
+      }
       if (half_joint >= std::min(Sample.Width, m_thickness) * 0.5) return -1.0;
-      return rectangle_interior(Sample, half_joint, rectangle_radius_for(Sample.Width, half_joint));
+      return rectangle_interior(Sample, half_joint, rectangle_radius_for(Sample.Width, half_joint, CornerRadius));
    }
 
-   std::pair<double, double> mapped_coverage_radius() const {
-      return { std::min(m_aa_x, m_min_size) * 0.5, std::min(m_aa_y, m_min_size) * 0.5 };
+   std::pair<double, double> mapped_coverage_radius(double Softness, double AAX, double AAY) const {
+      return { std::min(std::max({ AAX, Softness, 1e-12 }), m_min_size) * 0.5,
+         std::min(std::max({ AAY, Softness, 1e-12 }), m_min_size) * 0.5 };
    }
 
    // Limit the footprint to one shortest element dimension per axis.  Every rectangle it overlaps then
@@ -928,40 +925,42 @@ public:
       return coverage;
    }
 
-   template<class HalfJointFn, class Visitor>
+   template<class StyleFn, class Visitor>
    double visit_coverage_mapped(const paving_sample &Sample, double MinJointWidth, double MaxJointWidth,
-      HalfJointFn HalfJointOf, Visitor Visit) const {
-      if ((MaxJointWidth <= 0.0) and (m_params.CornerRadius <= 0.0)) {
+      double MaxCornerRadius, double MaxSoftness, double AAX, double AAY, StyleFn StyleOf, Visitor Visit) const {
+      if ((MaxJointWidth <= 0.0) and (MaxCornerRadius <= 0.0)) {
          Visit(Sample, 1.0);
          return 1.0;
       }
 
-      const auto [rx, ry] = mapped_coverage_radius();
-      if (m_polygonal) return visit_polygon_coverage_mapped(Sample, rx, ry, HalfJointOf, Visit);
+      const auto [rx, ry] = mapped_coverage_radius(MaxSoftness, AAX, AAY);
+      if (m_polygonal) {
+         return visit_polygon_elements(Sample, rx, ry, [&](int Type, const paving_sample &Element, paving_point Point) {
+            const auto [half_joint, corner, softness] = StyleOf(Element);
+            const auto [x, y] = mapped_coverage_radius(softness, AAX, AAY);
+            return polygon_for_style(Type, half_joint, corner).coverage(Point, x, y);
+         }, Visit);
+      }
 
-      const double sample_hj = std::max(HalfJointOf(Sample), 0.0);
+      auto coverage_of = [&](const paving_sample &Element, double U, double V) {
+         const auto [half_joint, corner, softness] = StyleOf(Element);
+         const auto [x, y] = mapped_coverage_radius(softness, AAX, AAY);
+         return element_coverage_for(Element.Width, U, V, Element.Vertical ? y : x, Element.Vertical ? x : y,
+            half_joint, corner);
+      };
+
       const double dx = std::min(Sample.LX, Sample.Width - Sample.LX);
       const double dy = std::min(Sample.LY, m_thickness - Sample.LY);
       const double ru = Sample.Vertical ? ry : rx;
       const double rv = Sample.Vertical ? rx : ry;
-      const double radius = rectangle_radius_for(Sample.Width, sample_hj);
-
-      if ((sample_hj < std::min(Sample.Width, m_thickness) * 0.5) and
-          (dx - sample_hj >= ru) and (dy - sample_hj >= rv) and
-          ((radius <= 0.0) or (dx - sample_hj - ru >= radius) or (dy - sample_hj - rv >= radius))) {
-         Visit(Sample, 1.0);
-         return 1.0;
-      }
-
-      if (((dx >= ru) and (dy >= rv)) or ((MinJointWidth > 0.0) and (MinJointWidth >= std::max(rx * 2.0, ry * 2.0)))) {
-         const double coverage = shape(element_coverage_for(Sample.Width, Sample.LX, Sample.LY, ru, rv, sample_hj));
+      if (((dx >= ru) and (dy >= rv)) or ((MinJointWidth > 0.0) and (MinJointWidth >= std::max(rx * 2, ry * 2)))) {
+         const double coverage = shape(coverage_of(Sample, Sample.LX, Sample.LY));
          if (coverage > 0.0) Visit(Sample, coverage);
          return coverage;
       }
-
-      return visit_corner_elements(Sample, rx, ry,
-         [this, &HalfJointOf](const paving_sample &Element, double U, double V, double RU, double RV) {
-            return element_coverage_for(Element.Width, U, V, RU, RV, HalfJointOf(Element));
+      return visit_corner_elements<true>(Sample, rx, ry,
+         [&](const paving_sample &Element, double U, double V, double, double) {
+            return coverage_of(Element, U, V);
          }, Visit);
    }
 
@@ -976,9 +975,10 @@ public:
          m_params.JointHeightValue, HeightOffset);
    }
 
-   double height_mapped(const paving_sample &Sample, double HalfJoint, double BevelWidth, double ElementHeight,
-      double JointHeight, double HeightOffset) const {
-      return bevel_height(interior(Sample, HalfJoint), BevelWidth, ElementHeight, JointHeight, HeightOffset);
+   double height_mapped(const paving_sample &Sample, double HalfJoint, double CornerRadius, double BevelWidth,
+      double ElementHeight, double JointHeight, double HeightOffset) const {
+      return bevel_height(interior(Sample, HalfJoint, CornerRadius), BevelWidth, ElementHeight, JointHeight,
+         HeightOffset);
    }
 
    // Bevelled height at signed distance Interior from the element edge.
@@ -1002,7 +1002,7 @@ public:
       return (interior(Sample) >= 0) ? ElementId : 0.0;
    }
 
-   double id_mapped(const paving_sample &Sample, double ElementId, double HalfJoint) const {
-      return (interior(Sample, HalfJoint) >= 0.0) ? ElementId : 0.0;
+   double id_mapped(const paving_sample &Sample, double ElementId, double HalfJoint, double CornerRadius) const {
+      return (interior(Sample, HalfJoint, CornerRadius) >= 0.0) ? ElementId : 0.0;
    }
 };

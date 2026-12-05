@@ -346,3 +346,40 @@ end
    local err, _ = getKey(consumer, 'WarpWidth')
    assert(err is ERR_Search, 'Clearing the map must restore the WarpWidth field')
 end
+
+@Test function NewParameterMapsUseTheirFieldDomains()
+   local scene <close>, filter = makeScene()
+   local cases = {
+      { className='RadialBlurFX', fields={ { 'Zoom', '0 1', '0 1.1' }, { 'Angle', '0 360', '-1 90' } } },
+      { className='MotionBlurFX', fields={ { 'Spread', '0 1', '0 1.1' } } },
+      { className='LightingFX', fields={ { 'Anisotropy', '0 1', '0 1.1' },
+         { 'AnisotropyAngle', '-720 720', nil }, { 'Metalness', '0 1', '-0.1 1' } } },
+      { className='PavingFX', fields={ { 'CornerRadius', '0 20%', '-1 1' }, { 'EdgeSoftness', '0 20%', '-1 1' } } },
+      { className='ScatterFX', fields={ { 'SizeJitter', '0 1', '0 1.1' }, { 'RotationJitter', '0 360', '-1 90' },
+         { 'AspectJitter', '0 0.95', '0 1' } } },
+      { className='FlowFX', fields={ { 'Taper', '0 1', '0 1.1' }, { 'WidthJitter', '0 0.5', '-1 0' },
+         { 'HeightJitter', '0 1', '0 1.1' } } },
+      { className='WeaveFX', fields={ { 'HeightJitter', '0 1', '0 1.1' }, { 'HueJitter', '0 180', '0 181' },
+         { 'ChromaJitter', '0 0.4', '0 0.5' }, { 'LightJitter', '0 1', '-1 1' } } },
+      { className='RefractionFX', fields={ { 'InsideIOR', '1 2', '2 0.9' } } },
+      { className='EdgeFX', fields={ { 'UnitX', '1 2%', '0 1' }, { 'UnitY', '1 2%', '0 1' } } },
+      { className='PercentileFX', fields={ { 'RadiusX', '0 2%', '-1 1' }, { 'RadiusY', '0 2%', '-1 1' } } },
+      { className='BlurFX', fields={ { 'SX', '0 2', '-1 1' }, { 'SY', '0 2', '-1 1' } } },
+      { className='ConvolveFX', fields={ { 'UnitX', '1 2', '0 1' }, { 'UnitY', '1 2', '0 1' } } },
+      { className='TurbulenceFX', fields={ { 'Lacunarity', '1 8', '1 9' } } }
+   }
+   for _, case in cases do
+      local fields = (case.className is 'ConvolveFX') ?
+         { matrixColumns=1, matrixRows=1, matrix=array<double> { 1 } } : {}
+      local effect = filter.new(case.className, fields)
+      for _, field in case.fields do
+         check effect.acSetKey(field[0], f'SourceAlpha {field[1]}')
+         local err, saved = getKey(effect, field[0])
+         assert((err is ERR_Okay) and saved.startsWith('in=SourceAlpha '), f'{case.className}.{field[0]} must bind')
+         if field[2] then
+            local invalid = effect.acSetKey(field[0], f'SourceAlpha {field[2]}')
+            assert(invalid is ERR_OutOfRange, f'{case.className}.{field[0]} must reject {field[2]}')
+         end
+      end
+   end
+end

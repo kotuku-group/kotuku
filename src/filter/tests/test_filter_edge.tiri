@@ -688,6 +688,8 @@ end
                   check edge.acSetKey('Strength', f'#{map.id} 0.25 1.5 luminance linear transparent')
                   check edge.acSetKey('Angle', f'#{map.id} -40 70 luminance linear transparent')
                   check edge.acSetKey('HeightScale', f'#{map.id} 5% 25% luminance linear transparent')
+                  check edge.acSetKey('UnitX', f'#{map.id} 0.7 3.5 luminance linear transparent')
+                  check edge.acSetKey('UnitY', f'#{map.id} 1.1 8% luminance linear transparent')
                end
                local full <close> = drawScene(scene)
                local partial <close> = drawScene(scene, clip)

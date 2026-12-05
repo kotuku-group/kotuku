@@ -678,9 +678,9 @@ a height result.  The unprefixed `outputMode` is also accepted.  Sets @ScatterFX
 </list>
 
 The shared `x`, `y`, `width`, `height`, `result` and `color-interpolation-filters` attributes apply as they do to
-standard primitives.  `density`, `size`, `rotation`, `opacity`, `tintAmount`, `hueJitter`, `chromaJitter` and
-`lightJitter` can be mapped with `xvg:param` children.  An invalid value is reported and the field keeps its
-default.  A `period` that does not divide evenly into every layer can only be checked when the filter is drawn, and
+standard primitives.  The particle controls listed in @ScatterFX accept `xvg:param` children, including
+`sizeJitter`, `rotationJitter` and `aspectJitter`.  An invalid value is reported and the field keeps its default.
+A `period` that does not divide evenly into every layer can only be checked when the filter is drawn, and
 the element then draws nothing.  Other renderers do not draw the element.
 
 <pre>
@@ -738,8 +738,9 @@ and @FlowFX.PeriodY.</li>
 
 Choice values are matched without regard to case.  The shared `x`, `y`, `width`, `height`, `result` and
 `color-interpolation-filters` attributes apply as they do to standard primitives.  `density`, `strandWidth`, `angle`,
-`fieldStrength` and `peakHeight` can be mapped with `xvg:param` children.  An invalid value is reported and the field
-keeps its default.  Other renderers do not draw the element.
+`fieldStrength` and `peakHeight` accept `xvg:param` children.  In `streamlines` mode, `taper`, `widthJitter` and
+`heightJitter` can also be mapped.  An invalid value is reported and the field keeps its default.  Other renderers
+do not draw the element.
 
 <pre>
 &lt;filter id="hair" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"&gt;
@@ -829,6 +830,10 @@ the `result` of an earlier primitive or to `SourceGraphic`, `SourceAlpha`, `Back
 Length controls accept percentages.  The optional `channel`, `transfer` and `edge` attributes use the same
 values as @FilterEffect.SetKey().  Each target can be mapped once per primitive.  Invalid declarations leave the
 constant field value in effect.
+
+On `feGaussianBlur`, use `sx` and `sy` to vary the standard deviations.  On `feConvolveMatrix`, use `unitX`
+and `unitY` to vary the spacing of the matrix taps.  On `xvg:feLighting`, use `anisotropy`, `anisotropyAngle`
+and `metalness` to vary the material in combined lighting.
 
 The SVG parser ignores these children in `SVG1` and `SVG2` scenes.  @VectorFilter.EffectXML includes parameter
 maps and the result names of their referenced producers.
@@ -1060,8 +1065,8 @@ numeric `xvg:resampleMethod` attribute is also accepted, as written by @VectorFi
 @RefractionFX.ResampleMethod.</li>
 </list>
 
-`heightScale` and `thickness` accept parameter maps through `xvg:param` children, which vary the strength of the
-refraction across the surface without adding slope at the edges of the map.  The shared `x`, `y`, `width`,
+`heightScale`, `thickness` and `insideIOR` accept `xvg:param` children.  Both endpoints of an `insideIOR` map
+and the constant fallback must be at least `outsideIOR`.  The shared `x`, `y`, `width`,
 `height`, `result` and `color-interpolation-filters` attributes apply as they do to standard primitives.  Invalid
 attribute values log a warning and retain their defaults.  Other renderers do not draw the element.
 
@@ -1199,8 +1204,8 @@ input and so detects its boundary as an edge.  The `feConvolveMatrix` keywords `
 accepted as aliases.  Sets @EdgeFX.EdgeMode.</li>
 </list>
 
-`strength`, `angle` and `heightScale` accept parameter maps through `xvg:param` children, which scale or orient the
-local slope without adding slope at the edges of the map.  The shared `x`, `y`, `width`, `height`, `result` and
+`strength`, `angle`, `heightScale`, `unitX` and `unitY` accept `xvg:param` children.  The maps can scale or orient
+the local slope and change the derivative spacing.  The shared `x`, `y`, `width`, `height`, `result` and
 `color-interpolation-filters` attributes apply as they do to standard primitives.  Invalid attribute values log a
 warning and retain their defaults.  Other renderers do not draw the element.
 
@@ -1281,8 +1286,9 @@ selected pixel, or ranks it independently under `components`.  Sets @PercentileF
 keywords `none`, `duplicate` and `wrap` are accepted as aliases.  Sets @PercentileFX.EdgeMode.</li>
 </list>
 
-`percentile` accepts a parameter map through an `xvg:param` child, so that one primitive can erode in one area and
-dilate in another.  The shared `x`, `y`, `width`, `height`, `result` and `color-interpolation-filters` attributes apply
+`percentile`, `radiusX` and `radiusY` accept `xvg:param` children.  Use the radii to vary the size of the neighbourhood
+and the percentile to vary its rank.  The shared `x`, `y`, `width`, `height`, `result` and `color-interpolation-filters`
+attributes apply
 as they do to standard primitives.  Invalid attribute values log a warning and retain their defaults.  Other renderers
 do not draw the element.
 
@@ -1339,7 +1345,7 @@ The blur follows the transform of the filtered element, so it rotates, scales an
 primitives.  Invalid attribute values log a warning and retain their defaults.  Drawing fails if half of the blur
 length exceeds 512 device pixels.  Other renderers do not draw the element.
 
-Use `xvg:param` children with `target="length"` or `target="angle"` to vary the blur across the image.  Each
+Use `xvg:param` children with targets `length`, `angle` and `spread` to vary the blur across the image.  Each
 output pixel uses the local map values for its entire kernel.  Length endpoints accept both percentages and
 unscaled lengths.  Angle endpoints are in degrees.  Missing map samples use the corresponding attribute value.
 Strict SVG compliance ignores the parameter-map children.
@@ -1391,7 +1397,8 @@ input unchanged.  Sets @RadialBlurFX.Angle.</li>
 keywords `none`, `duplicate` and `wrap` are accepted as aliases.  Sets @RadialBlurFX.EdgeMode.</li>
 </list>
 
-Only the attribute for the active mode affects the result, but both are retained and exported.  The blur follows the
+Both `zoom` and `angle` accept `xvg:param` children.  The active mode selects the sweep control, and both
+values are retained and exported.  The blur follows the
 transform of the filtered element, so a `spin` blur follows elliptical arcs on a scaled or skewed element.  Every
 sample has the same weight, so the streaks have hard ends.  The shared `x`, `y`, `width`, `height`, `result` and
 `color-interpolation-filters` attributes apply as they do to standard primitives.  Invalid attribute values log a

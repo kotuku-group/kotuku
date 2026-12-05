@@ -30,6 +30,9 @@ is invalid in the output.
 Samples beyond the input's region are addressed by #EdgeMode.  When the client is rotated or skewed, samples beyond
 the input's transformed boundary are addressed against that boundary.
 
+#Zoom and #Angle accept parameter maps via @FilterEffect.SetKey() or xvg:param children.  Only the map for the
+active mode is sampled, once per output pixel.  The centre is shared across all pixels.
+
 The longest path in the filter region determines the number of samples per draw, up to 257.  Widely spaced samples
 can produce visible bands on high-contrast details when the path reaches this limit.
 Drawing fails with `ERR::OutOfRange` if the blur exceeds its budget of 1 Gi sample reads, including candidate checks
@@ -46,6 +49,15 @@ to find pixels inside transformed input regions, or if the required input pixels
 
 static constexpr size_t RADIAL_BLUR_MAX_WORK = 1024u * 1024u * 1024u;
 
+enum radial_blur_param : uint16_t { RADIAL_BLUR_PARAM_ZOOM, RADIAL_BLUR_PARAM_ANGLE };
+
+static constexpr std::array glRadialBlurParams {
+   filter_param_desc { "Zoom", "zoom", RADIAL_BLUR_PARAM_ZOOM,
+      filter_param_kind::DOUBLE, filter_param_cadence::PIXEL, 0.0, 1.0 },
+   filter_param_desc { "Angle", "angle", RADIAL_BLUR_PARAM_ANGLE,
+      filter_param_kind::DOUBLE, filter_param_cadence::PIXEL, 0.0, 360.0 }
+};
+
 class extRadialBlurFX : public extFilterEffect {
    public:
    static constexpr CLASSID CLASS_ID = CLASSID::RADIALBLURFX;
@@ -60,13 +72,27 @@ class extRadialBlurFX : public extFilterEffect {
    RBM Mode = RBM::ZOOM;
    FEM EdgeMode = FEM::TRANSPARENT;
 
+   filter_effect_extension Extension {
+      .Params = glRadialBlurParams,
+      .ParamActive = [](const extFilterEffect *Effect, uint16_t ParamID) {
+         return ParamID IS ((const extRadialBlurFX *)Effect)->sweep_param();
+      }
+   };
+
    extRadialBlurFX(objMetaClass *ClassPtr, OBJECTID ObjectID) noexcept : extFilterEffect(ClassPtr, ObjectID) {
       SourceType = VSF::PREVIOUS;
+      FilterExtension = &Extension;
    }
 
    bool wraps() const { return (EdgeMode IS FEM::REPEAT) or (EdgeMode IS FEM::MIRROR); }
 
-   ERR kernel(radial_blur::kernel &, const agg::trans_affine &) const;
+   radial_blur_param sweep_param() const {
+      return (Mode IS RBM::SPIN) ? RADIAL_BLUR_PARAM_ANGLE : RADIAL_BLUR_PARAM_ZOOM;
+   }
+
+   double sweep() const { return (Mode IS RBM::SPIN) ? Angle : Zoom; }
+
+   ERR kernel(radial_blur::kernel &, const agg::trans_affine &, radial_blur::geometry &) const;
    filter_sampling sampling() const;
 };
 
@@ -98,15 +124,22 @@ static bool radial_blur_centre(const extRadialBlurFX &Effect, const filter_rende
 // Transform maps client user coordinates to the sample indices of the caller.  Returns ERR::NothingDone if there is
 // nothing to draw.
 
-ERR extRadialBlurFX::kernel(radial_blur::kernel &Result, const agg::trans_affine &Transform) const
+ERR extRadialBlurFX::kernel(radial_blur::kernel &Result, const agg::trans_affine &Transform,
+   radial_blur::geometry &Geometry) const
 {
    const auto &render = *Filter->Render;
    agg::point_d centre;
    if (not radial_blur_centre(*this, render, centre)) return ERR::NothingDone;
 
-   const bool spin = Mode IS RBM::SPIN;
-   return radial_blur::build_kernel(Result, spin ? radial_blur::mode::SPIN : radial_blur::mode::ZOOM,
-      spin ? Angle : Zoom, centre, render.FilterRegion, Transform);
+   const auto mode = (Mode IS RBM::SPIN) ? radial_blur::mode::SPIN : radial_blur::mode::ZOOM;
+   if (not active_filter_param(this, sweep_param())) {
+      return radial_blur::build_kernel(Result, mode, sweep(), centre, render.FilterRegion, Transform);
+   }
+   if (auto error = radial_blur::prepare(Geometry, mode, centre, render.FilterRegion, Transform);
+       error != ERR::Okay) return error;
+   double min_sweep, max_sweep;
+   param_range_bounds(this, sweep_param(), sweep(), min_sweep, max_sweep);
+   return radial_blur::mapped_kernel(Result, Geometry, max_sweep);
 }
 
 //********************************************************************************************************************
@@ -122,7 +155,8 @@ filter_sampling extRadialBlurFX::sampling() const
 
    std::unique_ptr<radial_blur::kernel> taps(new (std::nothrow) radial_blur::kernel);
    if (not taps) return { filter_access::BOUNDED, invalid, invalid, false, ERR::AllocMemory };
-   const auto error = kernel(*taps, Filter->Render->ToScene);
+   radial_blur::geometry geometry;
+   const auto error = kernel(*taps, Filter->Render->ToScene, geometry);
    if (error IS ERR::NothingDone) return {};
    if (error != ERR::Okay) return { filter_access::BOUNDED, invalid, invalid, false, error };
 
@@ -169,7 +203,14 @@ static TClipRectangle<double> radial_blur_read(const filter_render_context &Rend
 
    auto subregion = Step.Subregion;
    subregion.shrinking(Render.FilterRegion);
-   auto area = radial_blur_footprint(Kernel, Output);
+   auto area = Output;
+   if (Kernel.Count > 1) {
+      if (active_filter_param(&effect, effect.sweep_param())) {
+         const double x = std::ceil(Kernel.ReachX), y = std::ceil(Kernel.ReachY);
+         area = { Output.left - x, Output.top - y, Output.right + x, Output.bottom + y };
+      }
+      else area = radial_blur_footprint(Kernel, Output);
+   }
    const auto contains = [](const TClipRectangle<double> &Domain, const TClipRectangle<double> &Rect) {
       return (Rect.left >= Domain.left) and (Rect.top >= Domain.top) and
          (Rect.right <= Domain.right) and (Rect.bottom <= Domain.bottom);
@@ -207,7 +248,8 @@ ERR radialblurfx_source_read(const filter_render_context &Render, const filter_s
    std::unique_ptr<radial_blur::kernel> taps(new (std::nothrow) radial_blur::kernel);
    if (not taps) return ERR::AllocMemory;
    const auto &effect = *(const extRadialBlurFX *)Step.Effect;
-   if (auto error = effect.kernel(*taps, Render.ToScene); error != ERR::Okay) {
+   radial_blur::geometry geometry;
+   if (auto error = effect.kernel(*taps, Render.ToScene, geometry); error != ERR::Okay) {
       return (error IS ERR::NothingDone) ? ERR::Okay : error;
    }
    Read = radial_blur_read(Render, Step, *taps, Output);
@@ -295,11 +337,38 @@ static ERR copy_radial_blur_colour(extRadialBlurFX *Self, const filter_surface_v
 }
 
 //********************************************************************************************************************
+// Each worker reuses the tap schedule when consecutive pixels have the same sweep.
+
+struct radial_blur_map {
+   radial_blur::geometry Geometry;
+   filter_param_sampler Sweep;
+   int OriginX, OriginY;
+};
+
+struct radial_blur_pixel_kernel {
+   const radial_blur::kernel &Fixed;
+   const radial_blur_map *Map;
+   radial_blur::kernel Local;
+   double Last = -1.0;
+
+   const radial_blur::kernel &at(int X, int Y) {
+      if (not Map) return Fixed;
+      const double sweep = Map->Sweep.sample_pixel(int64_t(X) + Map->OriginX, int64_t(Y) + Map->OriginY);
+      if (sweep != Last) {
+         radial_blur::build_taps(Local, Map->Geometry, sweep);
+         Last = sweep;
+      }
+      return Local;
+   }
+};
+
+//********************************************************************************************************************
 // Blurs premultiplied colour in the working colour space and writes straight alpha.  Linear results are converted to
 // sRGB, as for BlurFX.
 
 static ERR draw_radial_blur_colour(extRadialBlurFX *Self, const filter_surface_view &Raw,
-   const radial_blur_input &Input, const radial_blur::kernel &Kernel, const filter_blur::rect &Output)
+   const radial_blur_input &Input, const radial_blur::kernel &Kernel, const filter_blur::rect &Output,
+   const radial_blur_map *Map)
 {
    const bool linear = effect_colour_space(Self) IS VCS::LINEAR_RGB;
    filter_surface_view source;
@@ -313,12 +382,30 @@ static ERR draw_radial_blur_colour(extRadialBlurFX *Self, const filter_surface_v
    const auto output = radial_blur_channels(*target);
    const auto src = Input.source<uint8_t, 4>(source, Self->EdgeMode);
 
+   filter_surface_view straight_view;
+   if (Map and (std::min({ Map->Sweep.Constant, Map->Sweep.Min, Map->Sweep.Max }) IS 0.0)) {
+      if (auto error = working_input(Self, Raw, CS::SRGB, filter_alpha::STRAIGHT, straight_view);
+          error != ERR::Okay) return error;
+   }
+   const auto straight = Input.source<uint8_t, 4>(straight_view, Self->EdgeMode);
+   const auto straight_channels = straight_view.Bitmap ? radial_blur_channels(*straight_view.Bitmap) : input;
+
    filter_rows(Output.width(), Output.top, Output.bottom, [&](int Start, int End) {
+      radial_blur_pixel_kernel taps { Kernel, Map, {} };
       for (int y = Start; y < End; ++y) {
          if (Input.scan_limit_reached()) break;
          auto dest = target->Data + std::ptrdiff_t(y) * target->LineWidth + std::ptrdiff_t(Output.left) * 4;
          for (int x = Output.left; x < Output.right; ++x, dest += 4) {
-            const auto pixel = radial_blur::evaluate(Kernel, src, x, y);
+            const auto &local = taps.at(x, y);
+            if (local.Count IS 1) {
+               const auto pixel = straight.address(x, y);
+               if (pixel and pixel[straight_channels[3]]) {
+                  for (int c = 0; c < 4; ++c) dest[output[c]] = pixel[straight_channels[c]];
+               }
+               else std::memset(dest, 0, 4);
+               continue;
+            }
+            const auto pixel = radial_blur::evaluate(local, src, x, y);
             const float alpha = pixel[input[3]];
             const auto a = uint8_t(std::clamp(alpha + 0.5f, 0.0f, 255.0f));
             if (not a) {
@@ -344,16 +431,17 @@ static ERR draw_radial_blur_colour(extRadialBlurFX *Self, const filter_surface_v
 template<size_t N>
 static ERR draw_radial_blur_numeric(extRadialBlurFX *Self, const filter_surface_view &Raw,
    const radial_blur_input &Input, const radial_blur::kernel &Kernel, const filter_blur::rect &Output,
-   const filter_surface_view &Target, float *Dest)
+   const filter_surface_view &Target, float *Dest, const radial_blur_map *Map)
 {
    const auto stride = std::ptrdiff_t(Target.Stride / int(sizeof(float)));
    const auto source = Input.source<float, N>(Raw, Self->EdgeMode);
    filter_rows(Output.width(), Output.top, Output.bottom, [&](int Start, int End) {
+      radial_blur_pixel_kernel taps { Kernel, Map, {} };
       for (int y = Start; y < End; ++y) {
          if (Input.scan_limit_reached()) break;
          auto dest = Dest + std::ptrdiff_t(y) * stride + std::ptrdiff_t(Output.left) * N;
          for (int x = Output.left; x < Output.right; ++x, dest += N) {
-            const auto pixel = radial_blur::evaluate(Kernel, source, x, y);
+            const auto pixel = radial_blur::evaluate(taps.at(x, y), source, x, y);
             std::copy(pixel.begin(), pixel.end(), dest);
          }
       }
@@ -384,7 +472,8 @@ static ERR RADIALBLURFX_Draw(extRadialBlurFX *Self, struct acDraw *Args)
 
    std::unique_ptr<radial_blur::kernel> kernel(new (std::nothrow) radial_blur::kernel);
    if (not kernel) return ERR::AllocMemory;
-   if (auto error = Self->kernel(*kernel, render.ToScene); error != ERR::Okay) {
+   radial_blur::geometry geometry;
+   if (auto error = Self->kernel(*kernel, render.ToScene, geometry); error != ERR::Okay) {
       return (error IS ERR::NothingDone) ? ERR::Okay : error;
    }
 
@@ -451,16 +540,26 @@ static ERR RADIALBLURFX_Draw(extRadialBlurFX *Self, struct acDraw *Args)
    filter_tap_scan_budget scan_budget{ (RADIAL_BLUR_MAX_WORK - pixels * reads) / 4 };
    if (input.Resolver and (Self->EdgeMode != FEM::TRANSPARENT)) input.Resolver->ScanBudget = &scan_budget;
 
+   std::optional<radial_blur_map> map;
+   if ((kernel->Count > 1) and active_filter_param(Self, Self->sweep_param())) {
+      geometry.CentreX -= scene_clip.left;
+      geometry.CentreY -= scene_clip.top;
+      map.emplace(geometry, filter_param_sampler{}, scene_clip.left, scene_clip.top);
+      if (auto error = prepare_param_sampler(Self, Self->sweep_param(), Self->sweep(), map->Sweep);
+          error != ERR::Okay) return error;
+   }
+   const auto mapped = map ? &*map : nullptr;
+
    ERR error;
    if (colour) {
       if (kernel->Count IS 1) error = copy_radial_blur_colour(Self, raw, input, output);
-      else error = draw_radial_blur_colour(Self, raw, input, *kernel, output);
+      else error = draw_radial_blur_colour(Self, raw, input, *kernel, output, mapped);
    }
    else if (raw.Format IS filter_surface_format::SCALAR_F32) {
-      error = draw_radial_blur_numeric<1>(Self, raw, input, *kernel, output, target, dest);
+      error = draw_radial_blur_numeric<1>(Self, raw, input, *kernel, output, target, dest, mapped);
    }
    else if (raw.Format IS filter_surface_format::VECTOR_F32) {
-      error = draw_radial_blur_numeric<2>(Self, raw, input, *kernel, output, target, dest);
+      error = draw_radial_blur_numeric<2>(Self, raw, input, *kernel, output, target, dest, mapped);
    }
    else return ERR::NoSupport;
 

@@ -230,6 +230,9 @@ ERR set_filter_param(extFilterEffect *Effect, std::string_view Key, std::string_
    else {
       filter_param_binding parsed { .Consumer = Effect, .Desc = desc };
       if (auto error = parse_filter_param(Value, parsed); error != ERR::Okay) return error;
+      if (const auto validate = Effect->FilterExtension->ValidateParam) {
+         if (auto error = validate(Effect, desc->ParamID, parsed.Min, parsed.Max); error != ERR::Okay) return error;
+      }
       if (binding != bindings.end()) *binding = parsed;
       else {
          if (maps.size() >= MAX_FILTER_INPUTS) return ERR::ArrayFull;
