@@ -24,6 +24,10 @@ Name: Messages
 #include <sys/wait.h>
 #endif
 
+#ifdef __linux__
+#include <sys/eventfd.h>
+#endif
+
 #include "defs.h"
 
 #include <deque>
@@ -1371,6 +1375,34 @@ ERR sleep_task(int Timeout, int8_t SystemOnly)
 // It's not a good idea to call wake_task() while locks are active because the Core might choose to instantly switch
 // to the foreign task when we wake it up.  Having a lock would then increase the likelihood of delays and time-outs.
 
+#ifdef __linux__
+// Message payloads stay in glQueue. The eventfd only wakes the main thread's select() loop.
+static std::mutex glmWakeEvent;
+static int glWakeEventFD = -1;
+
+int open_wake_event(void)
+{
+   const std::lock_guard lock(glmWakeEvent);
+   glWakeEventFD = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+   return glWakeEventFD;
+}
+
+void drain_wake_event(HOSTHANDLE FD, APTR)
+{
+   eventfd_t count;
+   while ((eventfd_read(int(FD), &count) IS -1) and (errno IS EINTR));
+}
+
+bool close_wake_event(void)
+{
+   const std::lock_guard lock(glmWakeEvent);
+   if (glWakeEventFD IS -1) return false;
+   close(glWakeEventFD);
+   glWakeEventFD = -1;
+   return true;
+}
+#endif
+
 #ifdef __unix__ // TLS data for the wake_task() socket.
 static pthread_key_t keySocket;
 static pthread_once_t keySocketOnce = PTHREAD_ONCE_INIT;
@@ -1384,6 +1416,24 @@ static ERR wake_task(void)
    kt::Log log(__FUNCTION__);
 
    if (!glCurrentTask) return ERR::Okay;
+
+#ifdef __linux__
+   int wake_error = 0;
+   {
+      const std::lock_guard lock(glmWakeEvent);
+      if (glWakeEventFD != -1) {
+         int result;
+         do result = eventfd_write(glWakeEventFD, 1);
+         while ((result IS -1) and (errno IS EINTR));
+         if ((result IS 0) or (errno IS EAGAIN)) return ERR::Okay; // A saturated counter is already readable.
+         wake_error = errno;
+      }
+   }
+   if (wake_error) {
+      log.warning("eventfd_write() failed: %s", strerror(wake_error));
+      return ERR::SystemCall;
+   }
+#endif
 
 #ifdef __unix__
 

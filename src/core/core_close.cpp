@@ -269,6 +269,11 @@ void CloseCore(void)
       }
    }
 
+   #ifdef __linux__
+      // Leave the descriptor to process exit if the fatal signal interrupted a thread holding the wake mutex.
+      if ((glCrashStatus < 2) and close_wake_event()) glSocket = -1;
+   #endif
+
    #ifdef __unix__
       if (glChildSignalFD[0] != -1) {
          close(glChildSignalFD[0]);
