@@ -3,22 +3,53 @@
 -CLASS-
 HalftoneFX: Converts an image into an amplitude-modulated screen of ink dots.
 
-HalftoneFX places dots on square, hexagonal, triangular or radial lattices. Dark source colours produce larger
-dots by default. Dot area is proportional to tone with the default response. A fully sized circle on a square
-lattice covers about 79% of its cell. Line screens vary bar width while retaining bar length, so both responses
-produce the same result.
+HalftoneFX reproduces the tones of @FilterEffect.Input as a regular screen of dots, in the manner of a printed
+halftone.  Dot centres lie on the lattice selected by #Lattice.  The lattice is #Spacing apart and rotated by #Angle
+around an origin at #OriginX, #OriginY.  Each dot reads a tone from the input at its centre and is sized according to
+that tone.  By default, dark areas produce large dots and light areas produce small dots.
 
-IMAGE composites dot colours over paper. HEIGHT returns floating-point dot coverage for downstream effects such
-as @LightingFX. CELL uses the lattice's own polygon. At unit scale with uniform modulation and aligned, unstroked
-cells, it renders contiguous pixelation. A radial CELL uses circles.
+The tone of each dot is computed as follows:
 
-Swirl twists the screen about its origin. Dot offsets displace the rendered marks along the primitive axes.
-Parameter maps and the optional ToneMap are sampled at the swirled cell centre, before applying the offsets.
-ToneMap changes the screening tone while sampled dot colour still comes from Input.
+<list type="ordered">
+<li>The input is sampled at the dot centre, either averaged over one lattice pitch or bilinearly interpolated, as
+selected by #SampleMode.  #Channel selects the component that supplies the tone.  If #ToneMap is set, the value is
+read from that producer instead.</li>
+<li>The value is rescaled so that #InputMin maps to 0 and #InputMax maps to 1, then clamped to that range.</li>
+<li>With the default `DARK` #Polarity, the result is inverted so that dark input gives a high tone.</li>
+<li>The result is raised to the power of #Gamma and multiplied by the alpha of the sample.</li>
+</list>
 
-Use @SVG's `xvg:feHalftone` element to define a screen in an SVG filter. For a multi-ink screen, make one pass for
-each ink at a different angle and multiply the passes over opaque paper with @CompositeFX. Use a spacing of at
-least four device pixels to reduce aliasing and moiré.
+A dot is not drawn if its tone lies outside the range #ThresholdMin to #ThresholdMax, or if the input is fully
+transparent at the sampling point.  #ToneResponse, #Modulation and #DotScale determine the dot size from the tone.  At
+full tone and the default scale, adjacent circles touch and `CELL` shapes fill their lattice cells.  #Shape selects the
+outline, and a non-zero #StrokeWidth draws the outline instead of filling the dot.
+
+Dots are painted in #InkColour, or in the colour of the input sample if #ColourSource is `SAMPLE`.  #Shade and #Opacity
+adjust the colour and opacity of each dot.  Overlapping dots are composited in the sequence set by #Order, and the
+result is composited over #PaperColour, which fills the entire output.  The default paper is transparent, so areas
+without dots remain transparent.  An unmodulated screen of `CELL` dots at a #DotScale of 1 tiles the region
+completely; combined with `SAMPLE` colours, this produces a mosaic.
+
+#Swirl twists the screen around the origin.  #DotAngle, #DotOffsetX and #DotOffsetY rotate and displace the drawn dots
+without moving the points at which they are sampled.
+
+The screen follows the client's transform.  Lengths are expressed in @VectorFilter.PrimitiveUnits, and percentages
+refer to the filter region.  In bounding box units, the screen is stretched to match the client's bounding box.
+
+Tone and colour are computed in the filter's colour space.  In a linear RGB filter, which is the SVG default, sRGB
+midtones read as darker and therefore produce larger dots than in an sRGB filter.  The output is an RGBA8 image unless
+#OutputMode is `HEIGHT`, in which case the effect produces the scalar coverage of the dots.
+
+#DotScale, #DotAngle, #Modulation, #DotOffsetX, #DotOffsetY, #Shade and #Opacity accept parameter maps configured
+with @FilterEffect.SetKey() or `xvg:param` child elements.  Each map is sampled once per dot, at the same point as the
+tone, so its value is constant across the dot.
+
+Drawing fails with `ERR::InvalidValue` if #InputMin equals #InputMax.  It fails with `ERR::OutOfRange` if the screen
+geometry cannot be resolved, such as for a degenerate client transform or lattice coordinates beyond 2^52.  It fails
+with `ERR::AllocMemory` if the drawn area contains too many dots, which can happen when #Spacing is very small
+relative to the area.
+
+SVG documents can use the effect with the `xvg:feHalftone` element.  Refer to the @SVG class for its attributes.
 
 -END-
 
@@ -248,6 +279,7 @@ static TClipRectangle<int> halftone_pixel_box(double X, double Y, double RX, dou
    };
 }
 
+//********************************************************************************************************************
 // Input sampling accumulates premultiplied colour in the working space. A tap outside Valid is transparent.
 
 struct halftone_input {
@@ -307,6 +339,8 @@ struct halftone_input {
    }
 };
 
+//********************************************************************************************************************
+
 using halftone_screen::rgba;
 
 struct halftone_paint {
@@ -339,6 +373,8 @@ struct halftone_paint {
    }
 };
 
+//********************************************************************************************************************
+
 static double halftone_channel(MCH Channel, const std::array<double, 4> &Sample)
 {
    switch (Channel) {
@@ -350,6 +386,7 @@ static double halftone_channel(MCH Channel, const std::array<double, 4> &Sample)
    }
 }
 
+//********************************************************************************************************************
 // Tone, paint and mapped controls all read the original, swirled cell centre before displacement.
 
 struct halftone_cells {
@@ -410,6 +447,7 @@ struct halftone_cells {
       const bool area = Effect.SampleMode IS HTA::AREA;
       const auto main = Input.sample(x, y, area ? Geometry.AreaX : 0.0, area ? Geometry.AreaY : 0.0);
       double value, alpha;
+
       if (ToneScalar.Source.Data) {
          value = ToneScalar.sample<true>(x, y)[0];
          alpha = 1.0;
@@ -423,9 +461,11 @@ struct halftone_cells {
 
       const double t = tone(value, alpha, Effect.InputMin, Effect.InputMax, Effect.Polarity, Effect.Gamma);
       if ((t < Effect.ThresholdMin) or (t > Effect.ThresholdMax)) return false;
+
       const double scale = param(HALFTONE_PARAM_DOT_SCALE, x, y);
       const double modulation = param(HALFTONE_PARAM_MODULATION, x, y);
       const auto response = (Geometry.Shape IS HTD::LINE) ? HTR::RADIUS : Effect.ToneResponse;
+
       Dot.Radius = Geometry.Radius * size(t, response, scale, modulation);
       if ((Dot.Radius <= 0.0) or (not std::isfinite(Dot.Radius))) return false;
 
@@ -440,6 +480,7 @@ struct halftone_cells {
          };
          Dot.Colour = { component(0), component(1), component(2), float(ink_alpha) };
       }
+
       if (Dot.Colour.Alpha <= 0.0f) return false;
       if (Partition) return true;
 
@@ -455,6 +496,8 @@ struct halftone_cells {
    }
 };
 
+//********************************************************************************************************************
+
 static TClipRectangle<double> halftone_scene_bounds(const TClipRectangle<int> &Clip, const halftone_geometry &Geometry,
    const filter_render_context &Render)
 {
@@ -464,6 +507,7 @@ static TClipRectangle<double> halftone_scene_bounds(const TClipRectangle<int> &C
       double(Clip.bottom) + Render.VectorClip.top + Geometry.ExtentY };
 }
 
+//********************************************************************************************************************
 // Enumerate candidates, keeping the lattice order independent of the processing rectangle. Only the rectangular
 // layouts have a second triangle and only radial screens use ring/index keys.
 
@@ -479,12 +523,15 @@ static ERR halftone_dots(extHalftoneFX *Self, const halftone_cells &Cells,
    const bool triangular = Self->Lattice IS HTL::TRIANGULAR;
    TClipRectangle<int64_t> grid;
    radial_domain rings;
+
    const auto sector = [&](int64_t Ring) { return rings.indices(Ring, geometry.Swirl.angle(double(Ring))); };
    constexpr size_t max_dots = MAX_FILTER_SURFACE_BYTES / sizeof(dot);
    size_t capacity = 0;
+
    if (radial) {
       const auto &inverse = geometry.Swirl.active() ? geometry.SceneToScreen : geometry.ToLattice;
       if (not rings.init(inverse, bounds, geometry.ToScene.tx, geometry.ToScene.ty)) return ERR::OutOfRange;
+
       for (auto ring = rings.First; ring <= rings.Last; ++ring) {
          for (const auto &[first, last] : sector(ring)) {
             if (uint64_t(last - first) > max_dots - capacity) return ERR::AllocMemory;
@@ -546,6 +593,7 @@ static ERR halftone_dots(extHalftoneFX *Self, const halftone_cells &Cells,
    return ERR::Okay;
 }
 
+//********************************************************************************************************************
 // The target publishes straight sRGB for IMAGE and scalar coverage for HEIGHT. Intermediate colours are
 // premultiplied in the selected working space.
 
@@ -566,6 +614,8 @@ struct halftone_target {
       }
    }
 };
+
+//********************************************************************************************************************
 
 static ERR halftone_partition(extHalftoneFX *Self, const halftone_cells &Cells, const halftone_target &Target,
    const TClipRectangle<int> &Clip)
@@ -629,6 +679,7 @@ static ERR halftone_partition(extHalftoneFX *Self, const halftone_cells &Cells, 
    return ERR::Okay;
 }
 
+//********************************************************************************************************************
 // Rasterise ordered dots into bands of premultiplied colour. Workers reuse bounded scratch storage and own disjoint
 // rows. The paper is applied once after the band has been composited.
 
@@ -672,10 +723,12 @@ static ERR halftone_rasterise(extHalftoneFX *Self, const halftone_geometry &Geom
                         v = v * dot.Cos - u * dot.Sin;
                         u = rotated_x;
                      }
+
                      const double coverage = halftone_screen::coverage(Geometry.Shape, u, dot.Flipped ? -v : v,
                         dot.Radius, Geometry.Footprint, Geometry.HalfStroke, dot.HalfLength);
                      const double a = coverage * dot.Colour.Alpha;
                      const double inverse = 1.0 - a;
+
                      auto &pixel = row[x - Clip.left];
                      pixel = {
                         float(coverage * dot.Colour.Red + pixel.Red * inverse),
@@ -686,20 +739,24 @@ static ERR halftone_rasterise(extHalftoneFX *Self, const halftone_geometry &Geom
                   }
                }
             }
+
             for (int y = top; y < bottom; ++y) {
                const auto row = buffer + size_t(y - top) * width;
                for (int x = Clip.left; x < Clip.right; ++x) Target.store(x, y, row[x - Clip.left]);
             }
+
             top = bottom;
          }
       }
    };
+
    if (workers IS 1) process(0, 1);
    else {
       BS::thread_pool pool(workers);
       pool.detach_blocks(0, workers, process);
       pool.wait();
    }
+
    return ERR::Okay;
 }
 
@@ -744,78 +801,66 @@ static ERR HALFTONEFX_Draw(extHalftoneFX *Self, struct acDraw *Args)
    return halftone_rasterise(Self, geometry, target, clip, dots);
 }
 
-//********************************************************************************************************************
+/*********************************************************************************************************************
 
-template<auto Field> static ERR halftone_set_finite(extHalftoneFX *Self, double Value)
-{
-   if (not std::isfinite(Value)) return ERR::InvalidValue;
-   return update_effect(Self, Self->*Field, Value);
-}
+-FIELD-
+Angle: Clockwise rotation of the lattice in degrees.
 
-template<auto Field, int Max> static ERR halftone_set_range(extHalftoneFX *Self, double Value)
-{
-   if (auto error = filter_check_range(Value, 0, Max); error != ERR::Okay) return error;
-   return update_effect(Self, Self->*Field, Value);
-}
+The lattice and its dots are rotated around the origin at #OriginX, #OriginY.  Rotation is clockwise in the client's
+coordinate system, with Y increasing downwards.  The default is 0.  Non-finite values are rejected with
+`ERR::InvalidValue`.
 
-template<auto Field, auto Last> static ERR halftone_set_enum(extHalftoneFX *Self, decltype(Last) Value)
-{
-   if ((int(Value) < 0) or (Value > Last)) return ERR::OutOfRange;
-   return update_effect(Self, Self->*Field, Value);
-}
+-FIELD-
+Channel: Selects the input component that supplies the tone.
+Lookup: MCH
 
-template<auto Field, bool Positive = false> static ERR halftone_set_unit(extHalftoneFX *Self, Unit &Value)
-{
-   const double min = Positive ? 0.0 : -std::numeric_limits<double>::infinity();
-   if (auto error = filter_check_unit(Value, min, Positive); error != ERR::Okay) return error;
-   return update_effect(Self, Self->*Field, Value);
-}
+The default is `LUMINANCE`.  Components are read in the filter's colour space.  The channel also applies to an RGBA8
+#ToneMap, but not to a floating-point one.
 
-static ERR HALFTONEFX_SET_SwirlRadius(extHalftoneFX *Self, Unit &Value)
-{
-   if (auto error = filter_check_unit(Value, 0.0); error != ERR::Okay) return error;
-   return update_effect(Self, Self->SwirlRadius, Value);
-}
+-FIELD-
+ColourSource: Selects the source of the dot colours.
+Lookup: HTC
 
-static ERR HALFTONEFX_GET_ToneMap(extHalftoneFX *Self, objFilterEffect **Value)
-{
-   *Value = Self->ToneInput.Reference;
-   return ERR::Okay;
-}
+-FIELD-
+DotAngle: Clockwise rotation of each dot in degrees, in addition to the lattice rotation.
 
-static ERR HALFTONEFX_SET_ToneMap(extHalftoneFX *Self, objFilterEffect *Value)
-{
-   return set_named_filter_input(Self, Self->ToneInput.Name, Value ? VSF::REFERENCE : VSF::NONE, Value);
-}
+The dot is rotated around its own centre, after the lattice #Angle and any #Swirl.  The rotation has no effect on
+circles.  The default is 0.  Non-finite values are rejected with `ERR::InvalidValue`.  This field accepts per-dot
+parameter maps with endpoints in degrees.
 
-static ERR HALFTONEFX_SET_StrokeWidth(extHalftoneFX *Self, Unit &Value)
-{
-   if (auto error = filter_check_unit(Value, 0.0); error != ERR::Okay) return error;
-   return update_effect(Self, Self->StrokeWidth, Value);
-}
+-FIELD-
+DotOffsetX: Displaces each drawn dot along the X axis of the primitive coordinate system.
 
-template<auto Field> static ERR halftone_set_colour(extHalftoneFX *Self, FRGB *Value)
-{
-   FRGB colour = { 0, 0, 0, 0 };
-   if (Value) {
-      if (auto error = filter_clamp_colour(*Value, colour); error != ERR::Okay) return error;
-   }
-   return update_effect(Self, Self->*Field, colour);
-}
+The offset moves where the dot is drawn, but not the point at which its tone and colour are sampled.  It is not rotated
+by #Angle.  The offset is expressed in @VectorFilter.PrimitiveUnits, and a percentage refers to the normalised
+diagonal of the filter region.  The default is 0.  Non-finite values are rejected with `ERR::InvalidValue`.  This
+field accepts per-dot parameter maps, and each map endpoint uses the same unit rules as the field.
 
-static ERR HALFTONEFX_SET_ThresholdMin(extHalftoneFX *Self, double Value)
-{
-   if (auto error = filter_check_range(Value, 0, 1); error != ERR::Okay) return error;
-   if (Value > Self->ThresholdMax) return ERR::InvalidValue;
-   return update_effect(Self, Self->ThresholdMin, Value);
-}
+-FIELD-
+DotOffsetY: Displaces each drawn dot along the Y axis of the primitive coordinate system.
 
-static ERR HALFTONEFX_SET_ThresholdMax(extHalftoneFX *Self, double Value)
-{
-   if (auto error = filter_check_range(Value, 0, 1); error != ERR::Okay) return error;
-   if (Value < Self->ThresholdMin) return ERR::InvalidValue;
-   return update_effect(Self, Self->ThresholdMax, Value);
-}
+The offset moves where the dot is drawn, but not the point at which its tone and colour are sampled.  It is not rotated
+by #Angle.  The offset is expressed in @VectorFilter.PrimitiveUnits, and a percentage refers to the normalised
+diagonal of the filter region.  The default is 0.  Non-finite values are rejected with `ERR::InvalidValue`.  This
+field accepts per-dot parameter maps, and each map endpoint uses the same unit rules as the field.
+
+-FIELD-
+DotScale: Multiplies the size of every dot.
+
+At the default of 1, dots at full tone have their nominal size, at which adjacent circles touch and `CELL` shapes fill
+their cells.  Values above 1 enlarge the dots so that they overlap, and 0 draws no dots.  For `LINE` dots, the scale
+applies to both the length and the thickness.  The value must lie between 0 and 9, otherwise `ERR::OutOfRange` is
+returned, and non-finite values are rejected with `ERR::InvalidValue`.  This field accepts per-dot parameter maps.
+
+-FIELD-
+Gamma: Exponent applied to the tone after polarity.
+
+The tone, which ranges from 0 to 1, is raised to the power of Gamma before it is used to size the dot.  Values above 1
+reduce mid-tone dots and values below 1 enlarge them, while tones of 0 and 1 are unchanged.  The default of 1 leaves
+the tone unchanged.  Non-finite values are rejected with `ERR::InvalidValue`, and values of zero or less with
+`ERR::OutOfRange`.
+
+*********************************************************************************************************************/
 
 static ERR HALFTONEFX_SET_Gamma(extHalftoneFX *Self, double Value)
 {
@@ -823,6 +868,89 @@ static ERR HALFTONEFX_SET_Gamma(extHalftoneFX *Self, double Value)
    if (Value <= 0.0) return ERR::OutOfRange;
    return update_effect(Self, Self->Gamma, Value);
 }
+
+/*********************************************************************************************************************
+
+-FIELD-
+InkColour: The colour of the dots.
+
+The colour is expressed as straight (non-premultiplied) sRGB with components from 0 to 1, and is converted to the
+filter's colour space when drawn.  The default is opaque black.  The ink is ignored if #ColourSource is `SAMPLE` or
+#OutputMode is `HEIGHT`.  An ink with zero alpha draws no dots.
+
+Components outside the range 0 to 1 are clamped, and non-finite components are rejected with `ERR::InvalidValue`.
+Setting the field to `NULL` selects transparent black.
+
+-FIELD-
+InputMax: The input value that maps to the top of the tone range.
+
+Input values are rescaled so that #InputMin maps to 0 and InputMax maps to 1, and values outside that range are
+clamped.  Narrowing the range increases contrast.  If InputMax is less than #InputMin, the input is inverted.  The
+default is 1.  Non-finite values are rejected with `ERR::InvalidValue`, and drawing fails with `ERR::InvalidValue` if
+the two values are equal.
+
+-FIELD-
+InputMin: The input value that maps to the bottom of the tone range.
+
+Input values are rescaled so that InputMin maps to 0 and #InputMax maps to 1, and values outside that range are
+clamped.  The rescaling is applied before #Polarity.  The default is 0.  Non-finite values are rejected with
+`ERR::InvalidValue`, and drawing fails with `ERR::InvalidValue` if the two values are equal.
+
+-FIELD-
+Lattice: Selects the arrangement of dot centres.
+Lookup: HTL
+
+The default is `SQUARE`.  #Spacing sets the distance between adjacent dot centres in every arrangement.
+
+-FIELD-
+Modulation: Controls how strongly the tone affects the dot size.
+
+At the default of 1, dot size follows the tone fully.  At 0, every drawn dot has the same size, set by #DotScale, and
+the tone only decides whether a dot is drawn through #ThresholdMin and #ThresholdMax.  Values in between interpolate
+the size factor linearly.  The value must lie between 0 and 1, otherwise `ERR::OutOfRange` is returned, and non-finite
+values are rejected with `ERR::InvalidValue`.  This field accepts per-dot parameter maps.
+
+-FIELD-
+Opacity: Multiplies the opacity of each dot.
+
+The value is applied to the alpha of the ink, or of the sampled colour if #ColourSource is `SAMPLE`.  In `HEIGHT`
+output it scales the coverage that is written.  The default is 1, and 0 draws no dots.  The value must lie between 0
+and 1, otherwise `ERR::OutOfRange` is returned, and non-finite values are rejected with `ERR::InvalidValue`.  This
+field accepts per-dot parameter maps.
+
+-FIELD-
+Order: Selects the compositing order of overlapping dots.
+Lookup: HTO
+
+The order only affects dots that overlap, typically when #DotScale is above 1 or the dots are offset or stroked.
+Dots of equal size are drawn in lattice order.
+
+-FIELD-
+OriginX: Horizontal position of the lattice origin.
+
+The origin is the centre of rotation for #Angle and #Swirl, and the centre of the rings of a `RADIAL` lattice.  A dot
+centre always lies on the origin.  The value is an offset from the left edge of the filter region, expressed in
+@VectorFilter.PrimitiveUnits, and a percentage refers to the width of the filter region.  The default is `50%`.
+Non-finite values are rejected with `ERR::InvalidValue`.
+
+-FIELD-
+OriginY: Vertical position of the lattice origin.
+
+The origin is the centre of rotation for #Angle and #Swirl, and the centre of the rings of a `RADIAL` lattice.  A dot
+centre always lies on the origin.  The value is an offset from the top edge of the filter region, expressed in
+@VectorFilter.PrimitiveUnits, and a percentage refers to the height of the filter region.  The default is `50%`.
+Non-finite values are rejected with `ERR::InvalidValue`.
+
+-FIELD-
+OutputMode: Selects an image or scalar coverage output.
+Lookup: FOM
+
+The default is `IMAGE`, which produces an RGBA8 image of the dots and paper.  `HEIGHT` produces a single-component
+floating-point surface containing the coverage of the dots multiplied by #Opacity, suitable as a height map or
+parameter map for later effects.  In `HEIGHT` mode #InkColour, #PaperColour, #ColourSource and #Shade are ignored.
+Other modes are rejected with `ERR::OutOfRange`.
+
+*********************************************************************************************************************/
 
 static ERR HALFTONEFX_SET_OutputMode(extHalftoneFX *Self, FOM Value)
 {
@@ -837,11 +965,166 @@ static ERR HALFTONEFX_SET_OutputMode(extHalftoneFX *Self, FOM Value)
    return ERR::Okay;
 }
 
-//********************************************************************************************************************
+/*********************************************************************************************************************
 
-#include "filter_halftone_def.c"
+-FIELD-
+PaperColour: The background colour beneath the dots.
+
+The paper fills the entire output of the effect, and the dots are composited over it.  The colour is expressed as
+straight (non-premultiplied) sRGB with components from 0 to 1.  The default is transparent, so only the dots are
+visible.  The paper is ignored if #OutputMode is `HEIGHT`.  #Shade mixes the dot colour towards the paper colour.
+
+Components outside the range 0 to 1 are clamped, and non-finite components are rejected with `ERR::InvalidValue`.
+Setting the field to `NULL` selects transparent black.
+
+-FIELD-
+Polarity: Selects whether dark or light input produces larger dots.
+Lookup: HTP
+
+-FIELD-
+SampleMode: Selects how the input is sampled for each dot.
+Lookup: HTA
+
+The default is `AREA`.  Sample mode applies to the tone and to `SAMPLE` colours read from the input, but not to a
+#ToneMap.
+
+-FIELD-
+Shade: Mixes the colour of lighter-toned dots towards the paper colour.
+
+Each dot's colour is interpolated towards #PaperColour by Shade multiplied by one minus the tone.  Dots at full tone
+keep their colour, while low-tone dots take on more of the paper colour, which softens highlights.  Only the colour is
+mixed; the dot's alpha is unchanged.  The default of 0 disables shading.  The value must lie between 0 and 1, otherwise
+`ERR::OutOfRange` is returned, and non-finite values are rejected with `ERR::InvalidValue`.  This field accepts
+per-dot parameter maps.
+
+-FIELD-
+Shape: Selects the outline of each dot.
+Lookup: HTD
+
+The default is `CIRCLE`.  Shapes are rotated with the lattice by #Angle and #Swirl, and individually by #DotAngle.
+
+-FIELD-
+Spacing: The distance between adjacent dot centres.
+
+Spacing sets the lattice pitch, which controls the coarseness of the screen.  The value is expressed in
+@VectorFilter.PrimitiveUnits, and a percentage refers to the normalised diagonal of the filter region.  The default is
+`1.5%`.  Values of zero or less are rejected with `ERR::OutOfRange` and non-finite values with `ERR::InvalidValue`.
+Very small spacings over a large area can cause drawing to fail with `ERR::AllocMemory`.
+
+-FIELD-
+StrokeWidth: Draws the outline of each dot at this width instead of filling it.
+
+The default of 0 fills the dots.  A positive width draws a stroke centred on the edge of each dot, so the stroke
+extends half its width either side of the edge.  The width is expressed in @VectorFilter.PrimitiveUnits, and a
+percentage refers to the normalised diagonal of the filter region.  Negative values are rejected with
+`ERR::OutOfRange` and non-finite values with `ERR::InvalidValue`.
+
+*********************************************************************************************************************/
+
+static ERR HALFTONEFX_SET_StrokeWidth(extHalftoneFX *Self, Unit &Value)
+{
+   if (auto error = filter_check_unit(Value, 0.0); error != ERR::Okay) return error;
+   return update_effect(Self, Self->StrokeWidth, Value);
+}
 
 /*********************************************************************************************************************
+
+-FIELD-
+Swirl: Twists the screen around the origin by this number of clockwise turns.
+
+The rotation is greatest at the origin and decreases linearly with distance, reaching zero at #SwirlRadius.  Each dot
+centre is rotated around the origin by the amount at its distance, and the dot shape is rotated with it.  Tones are
+sampled at the rotated positions.  Negative values twist anticlockwise.  A whole number of turns leaves the centre of
+the screen in place, but still twists the area between the origin and #SwirlRadius.  The default of 0 disables the
+swirl.  Non-finite values are rejected with `ERR::InvalidValue`.
+
+-FIELD-
+SwirlRadius: The distance from the origin at which the swirl falls to zero.
+
+The twist applied by #Swirl decreases linearly from the origin and stops at this radius, beyond which the screen is
+not affected.  The radius is expressed in @VectorFilter.PrimitiveUnits, and a percentage refers to the normalised
+diagonal of the filter region.  The default is `50%`.  A radius of 0 disables the swirl.  Negative values are rejected
+with `ERR::OutOfRange` and non-finite values with `ERR::InvalidValue`.
+
+*********************************************************************************************************************/
+
+static ERR HALFTONEFX_SET_SwirlRadius(extHalftoneFX *Self, Unit &Value)
+{
+   if (auto error = filter_check_unit(Value, 0.0); error != ERR::Okay) return error;
+   return update_effect(Self, Self->SwirlRadius, Value);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+ThresholdMin: The lowest tone that produces a dot.
+
+Dots whose tone is below this value are not drawn.  Together with #ThresholdMax, this limits the screen to a band of
+tones; for example, a ThresholdMin of 0.1 removes the smallest dots from highlights.  The tone is compared after
+#Polarity, #Gamma and alpha are applied.  The value must lie between 0 and 1, otherwise `ERR::OutOfRange` is returned.
+A value greater than #ThresholdMax is rejected with `ERR::InvalidValue`.  The default is 0.
+
+*********************************************************************************************************************/
+
+static ERR HALFTONEFX_SET_ThresholdMin(extHalftoneFX *Self, double Value)
+{
+   if (auto error = filter_check_range(Value, 0, 1); error != ERR::Okay) return error;
+   if (Value > Self->ThresholdMax) return ERR::InvalidValue;
+   return update_effect(Self, Self->ThresholdMin, Value);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+ThresholdMax: The highest tone that produces a dot.
+
+Dots whose tone is above this value are not drawn.  The tone is compared after #Polarity, #Gamma and alpha are
+applied.  The value must lie between 0 and 1, otherwise `ERR::OutOfRange` is returned.  A value less than
+#ThresholdMin is rejected with `ERR::InvalidValue`.  The default is 1.
+
+*********************************************************************************************************************/
+
+static ERR HALFTONEFX_SET_ThresholdMax(extHalftoneFX *Self, double Value)
+{
+   if (auto error = filter_check_range(Value, 0, 1); error != ERR::Okay) return error;
+   if (Value < Self->ThresholdMin) return ERR::InvalidValue;
+   return update_effect(Self, Self->ThresholdMax, Value);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+ToneMap: Optional earlier filter result that supplies the tone in place of the input.
+
+When set, the tone of each dot is read from this effect's result instead of @FilterEffect.Input.  The input is still
+used for dot colours if #ColourSource is `SAMPLE`.  The map is bilinearly sampled at the dot centre; #SampleMode does
+not apply to it.  The tone map does not contribute to the default primitive subregion.
+
+The producer can output a single-component floating-point surface or an RGBA8 image.  A floating-point value is used
+directly as the tone input before #InputMin and #InputMax are applied, and is treated as fully opaque.  Non-finite
+values produce no dot.  For an RGBA8 image, #Channel selects the component and the alpha of the image multiplies the
+tone, as it does for the input.  Set the field to `NULL` to read the tone from the input again.
+
+*********************************************************************************************************************/
+
+static ERR HALFTONEFX_GET_ToneMap(extHalftoneFX *Self, objFilterEffect **Value)
+{
+   *Value = Self->ToneInput.Reference;
+   return ERR::Okay;
+}
+
+static ERR HALFTONEFX_SET_ToneMap(extHalftoneFX *Self, objFilterEffect *Value)
+{
+   return set_named_filter_input(Self, Self->ToneInput.Name, Value ? VSF::REFERENCE : VSF::NONE, Value);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+ToneResponse: Selects whether the tone sets the area or the radius of each dot.
+Lookup: HTR
+
+The default is `AREA`.  `LINE` dots always use `RADIUS`, so that line thickness is proportional to the tone.
 
 -FIELD-
 XMLDef: Describes the halftone primitive using the @FilterEffect.XMLDef format.
@@ -861,105 +1144,155 @@ ERR halftone_xml(const extFilterEffect &Base, filter_xml_element &Element)
    auto number = [&](std::string_view Name, double Value, double Default) {
       if (Value != Default) Element.attribute(Name, Value);
    };
+
    auto same_unit = [](const Unit &Value, double Default, bool Scaled) {
       return (Value.Value IS Default) and (Value.scaled() IS Scaled);
    };
 
    constexpr std::string_view lattices[] = { "square", "hexagonal", "triangular", "radial" };
+
    if (effect.Lattice != HTL::SQUARE) Element.attribute("lattice", lattices[int(effect.Lattice)]);
+
    if (not same_unit(effect.Spacing, 0.015, true)) write_filter_xml_unit(Element, "spacing", effect.Spacing);
+
    if (not same_unit(effect.OriginX, 0.5, true) or not same_unit(effect.OriginY, 0.5, true)) {
       Element.attribute("origin", format_filter_xml_units(Element, effect.OriginX, effect.OriginY));
    }
+
    number("angle", effect.Angle, 0.0);
    number("swirl", effect.Swirl, 0.0);
+
    if (not same_unit(effect.SwirlRadius, 0.5, true)) {
       write_filter_xml_unit(Element, "swirlRadius", effect.SwirlRadius);
    }
+
    write_filter_xml_channel(Element, "channel", effect.Channel, MCH::LUMINANCE);
+
    if (effect.Polarity IS HTP::LIGHT) Element.attribute("polarity", "light");
+
    number("inputMin", effect.InputMin, 0.0);
    number("inputMax", effect.InputMax, 1.0);
    number("gamma", effect.Gamma, 1.0);
+
    if ((effect.ThresholdMin != 0.0) or (effect.ThresholdMax != 1.0)) {
       Element.attribute("threshold", Element.number(effect.ThresholdMin) + ' ' + Element.number(effect.ThresholdMax));
    }
+
    if (effect.SampleMode IS HTA::POINT) Element.attribute("sampleMode", "point");
+
    constexpr std::string_view shapes[] = { "circle", "square", "diamond", "triangle", "hexagon", "hexagram",
       "line", "cell" };
+
    if (effect.Shape != HTD::CIRCLE) Element.attribute("shape", shapes[int(effect.Shape)]);
+
    number("dotScale", effect.DotScale, 1.0);
    number("dotAngle", effect.DotAngle, 0.0);
    number("modulation", effect.Modulation, 1.0);
+
    if (effect.ToneResponse IS HTR::RADIUS) Element.attribute("toneResponse", "radius");
+
    if (not same_unit(effect.StrokeWidth, 0.0, false)) {
       write_filter_xml_unit(Element, "strokeWidth", effect.StrokeWidth);
    }
+
    if (not same_unit(effect.DotOffsetX, 0.0, false) or not same_unit(effect.DotOffsetY, 0.0, false)) {
       Element.attribute("dotOffset", format_filter_xml_units(Element, effect.DotOffsetX, effect.DotOffsetY));
    }
+
    if (not same_colour(effect.InkColour, FRGB { 0, 0, 0, 1 })) {
       write_filter_xml_colour(Element, "inkColor", effect.InkColour);
    }
+
    if (not same_colour(effect.PaperColour, FRGB { 0, 0, 0, 0 })) {
       write_filter_xml_colour(Element, "paperColor", effect.PaperColour);
    }
+
    if (effect.ColourSource IS HTC::SAMPLE) Element.attribute("colorSource", "sample");
+
    number("shade", effect.Shade, 0.0);
    number("opacity", effect.Opacity, 1.0);
+
    constexpr std::string_view orders[] = { "lattice", "largestFirst", "smallestFirst" };
    if (effect.Order != HTO::LATTICE) Element.attribute("order", orders[int(effect.Order)]);
    if (effect.OutputMode IS FOM::HEIGHT) Element.attribute("xvg:outputMode", "height");
    return ERR::Okay;
 }
 
+template<auto Field> static ERR HALFTONEFX_SET_Colour(extHalftoneFX *Self, FRGB *Value)
+{
+   FRGB colour = { 0, 0, 0, 0 };
+   if (Value) {
+      if (auto error = filter_clamp_colour(*Value, colour); error != ERR::Okay) return error;
+   }
+   return update_effect(Self, Self->*Field, colour);
+}
+
+template<auto Field> static ERR HALFTONEFX_SET_Finite(extHalftoneFX *Self, double Value)
+{
+   if (not std::isfinite(Value)) return ERR::InvalidValue;
+   return update_effect(Self, Self->*Field, Value);
+}
+
+template<auto Field, int Max> static ERR HALFTONEFX_SET_Range(extHalftoneFX *Self, double Value)
+{
+   if (auto error = filter_check_range(Value, 0, Max); error != ERR::Okay) return error;
+   return update_effect(Self, Self->*Field, Value);
+}
+
+template<auto Field, auto Last> static ERR HALFTONEFX_SET_Enum(extHalftoneFX *Self, decltype(Last) Value)
+{
+   if ((int(Value) < 0) or (Value > Last)) return ERR::OutOfRange;
+   return update_effect(Self, Self->*Field, Value);
+}
+
+template<auto Field, bool Positive = false> static ERR HALFTONEFX_SET_Unit(extHalftoneFX *Self, Unit &Value)
+{
+   const double min = Positive ? 0.0 : -std::numeric_limits<double>::infinity();
+   if (auto error = filter_check_unit(Value, min, Positive); error != ERR::Okay) return error;
+   return update_effect(Self, Self->*Field, Value);
+}
+
 //********************************************************************************************************************
 
-using Halftone = extHalftoneFX;
+#include "filter_halftone_def.c"
+
 static const FieldArray clHalftoneFXFields[] = {
-   { "Spacing",      FDF_UNIT|FDF_RW, nullptr, halftone_set_unit<&Halftone::Spacing, true> },
-   { "OriginX",      FDF_UNIT|FDF_RW, nullptr, halftone_set_unit<&Halftone::OriginX> },
-   { "OriginY",      FDF_UNIT|FDF_RW, nullptr, halftone_set_unit<&Halftone::OriginY> },
+   { "Spacing",      FDF_UNIT|FDF_RW, nullptr, HALFTONEFX_SET_Unit<&extHalftoneFX::Spacing, true> },
+   { "OriginX",      FDF_UNIT|FDF_RW, nullptr, HALFTONEFX_SET_Unit<&extHalftoneFX::OriginX> },
+   { "OriginY",      FDF_UNIT|FDF_RW, nullptr, HALFTONEFX_SET_Unit<&extHalftoneFX::OriginY> },
    { "StrokeWidth",  FDF_UNIT|FDF_RW, nullptr, HALFTONEFX_SET_StrokeWidth },
    { "SwirlRadius",  FDF_UNIT|FDF_RW, nullptr, HALFTONEFX_SET_SwirlRadius },
-   { "DotOffsetX",   FDF_UNIT|FDF_RW, nullptr, halftone_set_unit<&Halftone::DotOffsetX> },
-   { "DotOffsetY",   FDF_UNIT|FDF_RW, nullptr, halftone_set_unit<&Halftone::DotOffsetY> },
-   { "Angle",        FDF_DOUBLE|FDF_RW, nullptr, halftone_set_finite<&Halftone::Angle> },
-   { "Swirl",        FDF_DOUBLE|FDF_RW, nullptr, halftone_set_finite<&Halftone::Swirl> },
-   { "DotAngle",     FDF_DOUBLE|FDF_RW, nullptr, halftone_set_finite<&Halftone::DotAngle> },
-   { "InputMin",     FDF_DOUBLE|FDF_RW, nullptr, halftone_set_finite<&Halftone::InputMin> },
-   { "InputMax",     FDF_DOUBLE|FDF_RW, nullptr, halftone_set_finite<&Halftone::InputMax> },
+   { "DotOffsetX",   FDF_UNIT|FDF_RW, nullptr, HALFTONEFX_SET_Unit<&extHalftoneFX::DotOffsetX> },
+   { "DotOffsetY",   FDF_UNIT|FDF_RW, nullptr, HALFTONEFX_SET_Unit<&extHalftoneFX::DotOffsetY> },
+   { "Angle",        FDF_DOUBLE|FDF_RW, nullptr, HALFTONEFX_SET_Finite<&extHalftoneFX::Angle> },
+   { "Swirl",        FDF_DOUBLE|FDF_RW, nullptr, HALFTONEFX_SET_Finite<&extHalftoneFX::Swirl> },
+   { "DotAngle",     FDF_DOUBLE|FDF_RW, nullptr, HALFTONEFX_SET_Finite<&extHalftoneFX::DotAngle> },
+   { "InputMin",     FDF_DOUBLE|FDF_RW, nullptr, HALFTONEFX_SET_Finite<&extHalftoneFX::InputMin> },
+   { "InputMax",     FDF_DOUBLE|FDF_RW, nullptr, HALFTONEFX_SET_Finite<&extHalftoneFX::InputMax> },
    { "Gamma",        FDF_DOUBLE|FDF_RW, nullptr, HALFTONEFX_SET_Gamma },
-   { "DotScale",     FDF_DOUBLE|FDF_RW, nullptr, halftone_set_range<&Halftone::DotScale, 9> },
-   { "Modulation",   FDF_DOUBLE|FDF_RW, nullptr, halftone_set_range<&Halftone::Modulation, 1> },
-   { "Opacity",      FDF_DOUBLE|FDF_RW, nullptr, halftone_set_range<&Halftone::Opacity, 1> },
-   { "Shade",        FDF_DOUBLE|FDF_RW, nullptr, halftone_set_range<&Halftone::Shade, 1> },
+   { "DotScale",     FDF_DOUBLE|FDF_RW, nullptr, HALFTONEFX_SET_Range<&extHalftoneFX::DotScale, 9> },
+   { "Modulation",   FDF_DOUBLE|FDF_RW, nullptr, HALFTONEFX_SET_Range<&extHalftoneFX::Modulation, 1> },
+   { "Opacity",      FDF_DOUBLE|FDF_RW, nullptr, HALFTONEFX_SET_Range<&extHalftoneFX::Opacity, 1> },
+   { "Shade",        FDF_DOUBLE|FDF_RW, nullptr, HALFTONEFX_SET_Range<&extHalftoneFX::Shade, 1> },
    { "ThresholdMin", FDF_DOUBLE|FDF_RW, nullptr, HALFTONEFX_SET_ThresholdMin },
    { "ThresholdMax", FDF_DOUBLE|FDF_RW, nullptr, HALFTONEFX_SET_ThresholdMax },
-   { "InkColour",    FDF_STRUCT|FDF_RW, nullptr, halftone_set_colour<&Halftone::InkColour>, "FRGB" },
-   { "PaperColour",  FDF_STRUCT|FDF_RW, nullptr, halftone_set_colour<&Halftone::PaperColour>, "FRGB" },
-   { "Lattice",      FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, halftone_set_enum<&Halftone::Lattice, HTL::RADIAL>,
-      &clHalftoneFXHTL },
-   { "Shape",        FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, halftone_set_enum<&Halftone::Shape, HTD::CELL>,
-      &clHalftoneFXHTD },
-   { "Channel",      FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, halftone_set_enum<&Halftone::Channel, MCH::LUMINANCE>,
-      &clHalftoneFXMCH },
-   { "Polarity",     FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, halftone_set_enum<&Halftone::Polarity, HTP::LIGHT>,
-      &clHalftoneFXHTP },
-   { "SampleMode",   FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, halftone_set_enum<&Halftone::SampleMode, HTA::POINT>,
-      &clHalftoneFXHTA },
-   { "ToneResponse", FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, halftone_set_enum<&Halftone::ToneResponse, HTR::RADIUS>,
-      &clHalftoneFXHTR },
-   { "ColourSource", FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, halftone_set_enum<&Halftone::ColourSource, HTC::SAMPLE>,
-      &clHalftoneFXHTC },
-   { "Order",        FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, halftone_set_enum<&Halftone::Order, HTO::SMALLEST_FIRST>,
-      &clHalftoneFXHTO },
+   { "InkColour",    FDF_STRUCT|FDF_RW, nullptr, HALFTONEFX_SET_Colour<&extHalftoneFX::InkColour>, "FRGB" },
+   { "PaperColour",  FDF_STRUCT|FDF_RW, nullptr, HALFTONEFX_SET_Colour<&extHalftoneFX::PaperColour>, "FRGB" },
+   { "Lattice",      FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, HALFTONEFX_SET_Enum<&extHalftoneFX::Lattice, HTL::RADIAL>, &clHalftoneFXHTL },
+   { "Shape",        FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, HALFTONEFX_SET_Enum<&extHalftoneFX::Shape, HTD::CELL>, &clHalftoneFXHTD },
+   { "Channel",      FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, HALFTONEFX_SET_Enum<&extHalftoneFX::Channel, MCH::LUMINANCE>, &clHalftoneFXMCH },
+   { "Polarity",     FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, HALFTONEFX_SET_Enum<&extHalftoneFX::Polarity, HTP::LIGHT>, &clHalftoneFXHTP },
+   { "SampleMode",   FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, HALFTONEFX_SET_Enum<&extHalftoneFX::SampleMode, HTA::POINT>, &clHalftoneFXHTA },
+   { "ToneResponse", FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, HALFTONEFX_SET_Enum<&extHalftoneFX::ToneResponse, HTR::RADIUS>, &clHalftoneFXHTR },
+   { "ColourSource", FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, HALFTONEFX_SET_Enum<&extHalftoneFX::ColourSource, HTC::SAMPLE>, &clHalftoneFXHTC },
+   { "Order",        FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, HALFTONEFX_SET_Enum<&extHalftoneFX::Order, HTO::SMALLEST_FIRST>, &clHalftoneFXHTO },
    { "OutputMode",   FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, HALFTONEFX_SET_OutputMode, &clHalftoneFXFOM },
-   { "ToneMap", FDF_VIRTUAL|FDF_OBJECT|FDF_RW|FDF_PURE,
-      HALFTONEFX_GET_ToneMap, HALFTONEFX_SET_ToneMap, CLASSID::FILTEREFFECT },
+   { "ToneMap",      FDF_VIRTUAL|FDF_OBJECT|FDF_RW|FDF_PURE, HALFTONEFX_GET_ToneMap, HALFTONEFX_SET_ToneMap, CLASSID::FILTEREFFECT },
    { "XMLDef",       FDF_VIRTUAL|FDF_CPPSTRING|FDF_STORE|FDF_R|FDF_PURE, FILTEREFFECT_GET_XMLDef },
    END_FIELD
 };
+
+//********************************************************************************************************************
 
 ERR init_halftonefx(void)
 {

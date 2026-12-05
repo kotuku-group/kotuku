@@ -1462,7 +1462,6 @@ if (KOTUKU_INSTALL)
          "${PROJECT_SOURCE_DIR}/examples/cellular.tiri"
          "${PROJECT_SOURCE_DIR}/examples/gamepad.tiri"
          "${PROJECT_SOURCE_DIR}/examples/gradients.tiri"
-         "${PROJECT_SOURCE_DIR}/examples/halftone.tiri"
          "${PROJECT_SOURCE_DIR}/examples/image_filtering.tiri"
          "${PROJECT_SOURCE_DIR}/examples/spiral.tiri"
          "${PROJECT_SOURCE_DIR}/examples/supershape.tiri"

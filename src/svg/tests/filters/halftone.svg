@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
-  xmlns:xvg="http://www.kotuku.dev/xmlns/svg" width="960" height="650" viewBox="0 0 960 650">
+  xmlns:xvg="http://www.kotuku.dev/xmlns/svg" width="960" height="570" viewBox="0 0 960 570">
   <title>Halftone screens</title>
   <desc>The same landscape screened as monochrome dots, four process inks, lines, sampled hexagonal cells,
     swirled radial dots and embossed dots.</desc>
@@ -11,18 +11,22 @@
       <stop offset="0.55" stop-color="#e48578"/>
       <stop offset="1" stop-color="#ffcf83"/>
     </linearGradient>
+
     <linearGradient id="sun" x2="0" y2="100%">
       <stop stop-color="#fff4bf"/>
       <stop offset="1" stop-color="#ffa041"/>
     </linearGradient>
+
     <linearGradient id="hills" x2="0" y2="100%">
       <stop stop-color="#9a6577"/>
       <stop offset="1" stop-color="#3f3c64"/>
     </linearGradient>
+
     <linearGradient id="water" x2="0" y2="100%">
       <stop stop-color="#75b3a7"/>
       <stop offset="1" stop-color="#193a5a"/>
     </linearGradient>
+
     <g id="landscape">
       <rect width="288" height="222" fill="url(#sky)"/>
       <circle cx="198" cy="80" r="42" fill="url(#sun)"/>
@@ -37,6 +41,7 @@
     <filter id="mono" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">
       <xvg:feHalftone spacing="7" angle="15" inkColor="#242032" paperColor="#f7ecd5"/>
     </filter>
+
     <filter id="cmyk" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">
       <feFlood flood-color="white" result="paper"/>
       <xvg:feHalftone in="SourceGraphic" result="cyan" channel="red" spacing="7" angle="15" inkColor="#00c4e4"/>
@@ -49,18 +54,22 @@
         inkColor="black" opacity="0.72"/>
       <feBlend in="black" in2="cmy" mode="multiply"/>
     </filter>
+
     <filter id="lines" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">
       <xvg:feHalftone shape="line" spacing="7" angle="-26" inkColor="#702c47" paperColor="#f3d4b1"/>
     </filter>
+
     <filter id="hex" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">
       <xvg:feHalftone lattice="hexagonal" shape="cell" spacing="13" modulation="0" colorSource="sample"
         paperColor="#e9b490"/>
     </filter>
+
     <filter id="radial" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">
       <xvg:feHalftone lattice="radial" spacing="9" origin="66% 37%" swirl="0.85" swirlRadius="75%"
         shape="diamond" modulation="0.9" inkColor="#f4dcb5" paperColor="#25345c"
         polarity="light" inputMin="0.12" gamma="0.8"/>
     </filter>
+
     <filter id="emboss" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">
       <feFlood flood-color="#b7a0c5" result="albedo"/>
       <xvg:feHalftone in="SourceGraphic" lattice="hexagonal" spacing="9" outputMode="height" result="coverage"/>
@@ -71,25 +80,23 @@
     </filter>
   </defs>
 
-  <rect width="960" height="650" fill="#f2eee6"/>
-  <g fill="#25243b" font-family="DejaVu Sans">
-    <text x="32" y="58" font-size="37" font-weight="bold">Halftone screens</text>
-    <text x="33" y="84" font-size="15" fill="#565267">One landscape, six ways to turn tone into pattern.</text>
+  <rect width="960" height="570" fill="#f2eee6"/>
 
-    <use xlink:href="#landscape" filter="url(#mono)" transform="translate(32 112)"/>
-    <use xlink:href="#landscape" filter="url(#cmyk)" transform="translate(336 112)"/>
-    <use xlink:href="#landscape" filter="url(#lines)" transform="translate(640 112)"/>
-    <use xlink:href="#landscape" filter="url(#hex)" transform="translate(32 384)"/>
-    <use xlink:href="#landscape" filter="url(#radial)" transform="translate(336 384)"/>
-    <use xlink:href="#landscape" filter="url(#emboss)" transform="translate(640 384)"/>
+  <g fill="#25243b" font-family="DejaVu Sans">
+    <use xlink:href="#landscape" filter="url(#mono)" transform="translate(32 32)"/>
+    <use xlink:href="#landscape" filter="url(#cmyk)" transform="translate(336 32)"/>
+    <use xlink:href="#landscape" filter="url(#lines)" transform="translate(640 32)"/>
+    <use xlink:href="#landscape" filter="url(#hex)" transform="translate(32 304)"/>
+    <use xlink:href="#landscape" filter="url(#radial)" transform="translate(336 304)"/>
+    <use xlink:href="#landscape" filter="url(#emboss)" transform="translate(640 304)"/>
 
     <g font-size="16" font-weight="bold">
-      <text x="32" y="358">Monochrome dots</text>
-      <text x="336" y="358">CMYK overprint</text>
-      <text x="640" y="358">Line screen</text>
-      <text x="32" y="630">Hexagonal pixelation</text>
-      <text x="336" y="630">Radial swirl</text>
-      <text x="640" y="630">Embossed dots</text>
+      <text x="32" y="278">Monochrome dots</text>
+      <text x="336" y="278">CMYK overprint</text>
+      <text x="640" y="278">Line screen</text>
+      <text x="32" y="550">Hexagonal pixelation</text>
+      <text x="336" y="550">Radial swirl</text>
+      <text x="640" y="550">Embossed dots</text>
     </g>
   </g>
 </svg>

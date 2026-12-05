@@ -357,25 +357,41 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     'ERROR: Fail drawing with ERR::OutOfRange on the first invalid domain or non-finite result.')
 
   enums('HTL', { type='int', start=0, comment='Lattice geometry for HalftoneFX.' },
-    'SQUARE', 'HEXAGONAL', 'TRIANGULAR', 'RADIAL')
+    'SQUARE: Dot centres form a square grid.  This is the default.',
+    'HEXAGONAL: Alternate rows are offset by half the spacing, so that each dot has six equidistant neighbours.',
+    'TRIANGULAR: Dot centres lie at the centroids of a tiling of equilateral triangles.',
+    'RADIAL: Dot centres form concentric rings around the origin, one spacing apart.  Ring N holds 6N dots.')
 
   enums('HTD', { type='int', start=0, comment='Dot shape for HalftoneFX.' },
-    'CIRCLE', 'SQUARE', 'DIAMOND', 'TRIANGLE', 'HEXAGON', 'HEXAGRAM', 'LINE', 'CELL')
+    'CIRCLE: A circle.  This is the default.',
+    'SQUARE: A square.  At full size, squares on a SQUARE lattice tile without gaps.',
+    'DIAMOND: A square rotated by 45 degrees.',
+    'TRIANGLE: An equilateral triangle.',
+    'HEXAGON: A regular hexagon.',
+    'HEXAGRAM: A six-pointed star.',
+    'LINE: A segment one lattice spacing long, whose thickness follows the tone.  Adjacent dots join into lines.',
+    'CELL: The shape of the lattice cell, sized to fill it at full size.  RADIAL lattices use circles.')
 
   enums('HTP', { type='int', start=0, comment='Tone polarity for HalftoneFX.' },
-    'DARK', 'LIGHT')
+    'DARK: Dark input produces larger dots, as with ink on paper.  This is the default.',
+    'LIGHT: Light input produces larger dots, as with light ink on a dark background.')
 
   enums('HTA', { type='int', start=0, comment='Input sampling for HalftoneFX.' },
-    'AREA', 'POINT')
+    'AREA: Average the input over one lattice spacing around the dot centre.  This is the default.',
+    'POINT: Sample the input at the dot centre with bilinear interpolation.')
 
   enums('HTR', { type='int', start=0, comment='Dot size response to tone for HalftoneFX.' },
-    'AREA', 'RADIUS')
+    'AREA: Dot area is proportional to the tone.  This is the default.',
+    'RADIUS: Dot radius is proportional to the tone.')
 
   enums('HTC', { type='int', start=0, comment='Dot colour source for HalftoneFX.' },
-    'INK', 'SAMPLE')
+    'INK: Paint dots with the InkColour.  This is the default.',
+    'SAMPLE: Paint dots with the colour and alpha of the input sample.')
 
   enums('HTO', { type='int', start=0, comment='Compositing order for HalftoneFX.' },
-    'LATTICE', 'LARGEST_FIRST', 'SMALLEST_FIRST')
+    'LATTICE: Draw dots in lattice order, by rows or by rings outwards from the origin.  This is the default.',
+    'LARGEST_FIRST: Draw larger dots first, so that smaller dots appear on top.',
+    'SMALLEST_FIRST: Draw smaller dots first, so that larger dots appear on top.')
 
   enums('LAY', { type='int', start=0, comment='Arrangement styles for PavingFX.' },
     'RUNNING: Horizontal courses shifted by RowOffset per row.',

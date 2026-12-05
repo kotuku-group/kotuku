@@ -90,9 +90,9 @@ namespace agg
                    double x2, double y2,
                    double x3, double y3) :
             m_approximation_scale(1.0),
+            m_distance_tolerance_square(0.0),
             m_angle_tolerance(0.0),
-            m_count(0),
-            m_distance_tolerance_square(0.0)
+            m_count(0)
         {
             init(x1, y1, x2, y2, x3, y3);
         }

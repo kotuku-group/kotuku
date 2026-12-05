@@ -13,10 +13,24 @@
     <category>Graphics</category>
     <copyright>Paul Manias © 2010-2026</copyright>
     <description>
-<p>HalftoneFX places dots on square, hexagonal, triangular or radial lattices. Dark source colours produce larger dots by default. Dot area is proportional to tone with the default response. A fully sized circle on a square lattice covers about 79% of its cell. Line screens vary bar width while retaining bar length, so both responses produce the same result.</p>
-<p>IMAGE composites dot colours over paper. HEIGHT returns floating-point dot coverage for downstream effects such as <class name="LightingFX">LightingFX</class>. CELL uses the lattice's own polygon. At unit scale with uniform modulation and aligned, unstroked cells, it renders contiguous pixelation. A radial CELL uses circles.</p>
-<p>Swirl twists the screen about its origin. Dot offsets displace the rendered marks along the primitive axes. Parameter maps and the optional ToneMap are sampled at the swirled cell centre, before applying the offsets. ToneMap changes the screening tone while sampled dot colour still comes from Input.</p>
-<p>Use <class name="SVG">SVG</class>'s <code>xvg:feHalftone</code> element to define a screen in an SVG filter. For a multi-ink screen, make one pass for each ink at a different angle and multiply the passes over opaque paper with <class name="CompositeFX">CompositeFX</class>. Use a spacing of at least four device pixels to reduce aliasing and moiré.</p></description>
+<p>HalftoneFX reproduces the tones of <class name="FilterEffect" field="Input">FilterEffect.Input</class> as a regular screen of dots, in the manner of a printed halftone.  Dot centres lie on the lattice selected by <fl>Lattice</fl>.  The lattice is <fl>Spacing</fl> apart and rotated by <fl>Angle</fl> around an origin at <fl>OriginX</fl>, <fl>OriginY</fl>.  Each dot reads a tone from the input at its centre and is sized according to that tone.  By default, dark areas produce large dots and light areas produce small dots.</p>
+<p>The tone of each dot is computed as follows:</p>
+<list type="ordered">
+<li>The input is sampled at the dot centre, either averaged over one lattice pitch or bilinearly interpolated, as
+selected by <fl>SampleMode</fl>.  <fl>Channel</fl> selects the component that supplies the tone.  If <fl>ToneMap</fl> is set, the value is
+read from that producer instead.</li>
+<li>The value is rescaled so that <fl>InputMin</fl> maps to 0 and <fl>InputMax</fl> maps to 1, then clamped to that range.</li>
+<li>With the default <code>DARK</code> <fl>Polarity</fl>, the result is inverted so that dark input gives a high tone.</li>
+<li>The result is raised to the power of <fl>Gamma</fl> and multiplied by the alpha of the sample.</li>
+</list>
+<p>A dot is not drawn if its tone lies outside the range <fl>ThresholdMin</fl> to <fl>ThresholdMax</fl>, or if the input is fully transparent at the sampling point.  <fl>ToneResponse</fl>, <fl>Modulation</fl> and <fl>DotScale</fl> determine the dot size from the tone.  At full tone and the default scale, adjacent circles touch and <code>CELL</code> shapes fill their lattice cells.  <fl>Shape</fl> selects the outline, and a non-zero <fl>StrokeWidth</fl> draws the outline instead of filling the dot.</p>
+<p>Dots are painted in <fl>InkColour</fl>, or in the colour of the input sample if <fl>ColourSource</fl> is <code>SAMPLE</code>.  <fl>Shade</fl> and <fl>Opacity</fl> adjust the colour and opacity of each dot.  Overlapping dots are composited in the sequence set by <fl>Order</fl>, and the result is composited over <fl>PaperColour</fl>, which fills the entire output.  The default paper is transparent, so areas without dots remain transparent.  An unmodulated screen of <code>CELL</code> dots at a <fl>DotScale</fl> of 1 tiles the region completely; combined with <code>SAMPLE</code> colours, this produces a mosaic.</p>
+<p><fl>Swirl</fl> twists the screen around the origin.  <fl>DotAngle</fl>, <fl>DotOffsetX</fl> and <fl>DotOffsetY</fl> rotate and displace the drawn dots without moving the points at which they are sampled.</p>
+<p>The screen follows the client's transform.  Lengths are expressed in <class name="VectorFilter" field="PrimitiveUnits">VectorFilter.PrimitiveUnits</class>, and percentages refer to the filter region.  In bounding box units, the screen is stretched to match the client's bounding box.</p>
+<p>Tone and colour are computed in the filter's colour space.  In a linear RGB filter, which is the SVG default, sRGB midtones read as darker and therefore produce larger dots than in an sRGB filter.  The output is an RGBA8 image unless <fl>OutputMode</fl> is <code>HEIGHT</code>, in which case the effect produces the scalar coverage of the dots.</p>
+<p><fl>DotScale</fl>, <fl>DotAngle</fl>, <fl>Modulation</fl>, <fl>DotOffsetX</fl>, <fl>DotOffsetY</fl>, <fl>Shade</fl> and <fl>Opacity</fl> accept parameter maps configured with <class name="FilterEffect" method="SetKey">FilterEffect.SetKey()</class> or <code>xvg:param</code> child elements.  Each map is sampled once per dot, at the same point as the tone, so its value is constant across the dot.</p>
+<p>Drawing fails with <code>ERR::InvalidValue</code> if <fl>InputMin</fl> equals <fl>InputMax</fl>.  It fails with <code>ERR::OutOfRange</code> if the screen geometry cannot be resolved, such as for a degenerate client transform or lattice coordinates beyond 2^52.  It fails with <code>ERR::AllocMemory</code> if the drawn area contains too many dots, which can happen when <fl>Spacing</fl> is very small relative to the area.</p>
+<p>SVG documents can use the effect with the <code>xvg:feHalftone</code> element.  Refer to the <class name="SVG">SVG</class> class for its attributes.</p></description>
     <source>
       <file path="classes/">filter_halftone.cpp</file>
     </source>
@@ -41,24 +55,28 @@
   <fields>
     <field>
       <name>Angle</name>
-      <comment>Clockwise lattice rotation in degrees.</comment>
+      <comment>Clockwise rotation of the lattice in degrees.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <description>
+<p>The lattice and its dots are rotated around the origin at <fl>OriginX</fl>, <fl>OriginY</fl>.  Rotation is clockwise in the client's coordinate system, with Y increasing downwards.  The default is 0.  Non-finite values are rejected with <code>ERR::InvalidValue</code>.</p>
+      </description>
     </field>
 
     <field>
       <name>Channel</name>
-      <comment>Colour channel that supplies tone. Defaults to luminance.</comment>
+      <comment>Selects the input component that supplies the tone.</comment>
       <access read="R" write="S">Read/Set</access>
       <type lookup="MCH">MCH</type>
       <description>
+<p>The default is <code>LUMINANCE</code>.  Components are read in the filter's colour space.  The channel also applies to an RGBA8 <fl>ToneMap</fl>, but not to a floating-point one.</p>
 <types lookup="MCH"/>
       </description>
     </field>
 
     <field>
       <name>ColourSource</name>
-      <comment>Fixed ink or the sampled source colour and alpha.</comment>
+      <comment>Selects the source of the dot colours.</comment>
       <access read="R" write="S">Read/Set</access>
       <type lookup="HTC">HTC</type>
       <description>
@@ -68,128 +86,172 @@
 
     <field>
       <name>DotAngle</name>
-      <comment>Additional clockwise rotation of each dot in degrees.</comment>
+      <comment>Clockwise rotation of each dot in degrees, in addition to the lattice rotation.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <description>
+<p>The dot is rotated around its own centre, after the lattice <fl>Angle</fl> and any <fl>Swirl</fl>.  The rotation has no effect on circles.  The default is 0.  Non-finite values are rejected with <code>ERR::InvalidValue</code>.  This field accepts per-dot parameter maps with endpoints in degrees.</p>
+      </description>
     </field>
 
     <field>
       <name>DotOffsetX</name>
-      <comment>Displaces each rendered dot along the primitive X axis. Defaults to zero.</comment>
+      <comment>Displaces each drawn dot along the X axis of the primitive coordinate system.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>UNIT</type>
+      <description>
+<p>The offset moves where the dot is drawn, but not the point at which its tone and colour are sampled.  It is not rotated by <fl>Angle</fl>.  The offset is expressed in <class name="VectorFilter" field="PrimitiveUnits">VectorFilter.PrimitiveUnits</class>, and a percentage refers to the normalised diagonal of the filter region.  The default is 0.  Non-finite values are rejected with <code>ERR::InvalidValue</code>.  This field accepts per-dot parameter maps, and each map endpoint uses the same unit rules as the field.</p>
+      </description>
     </field>
 
     <field>
       <name>DotOffsetY</name>
-      <comment>Displaces each rendered dot along the primitive Y axis. Defaults to zero.</comment>
+      <comment>Displaces each drawn dot along the Y axis of the primitive coordinate system.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>UNIT</type>
+      <description>
+<p>The offset moves where the dot is drawn, but not the point at which its tone and colour are sampled.  It is not rotated by <fl>Angle</fl>.  The offset is expressed in <class name="VectorFilter" field="PrimitiveUnits">VectorFilter.PrimitiveUnits</class>, and a percentage refers to the normalised diagonal of the filter region.  The default is 0.  Non-finite values are rejected with <code>ERR::InvalidValue</code>.  This field accepts per-dot parameter maps, and each map endpoint uses the same unit rules as the field.</p>
+      </description>
     </field>
 
     <field>
       <name>DotScale</name>
-      <comment>Dot size relative to nominal size, from zero to nine. Defaults to one.</comment>
+      <comment>Multiplies the size of every dot.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <description>
+<p>At the default of 1, dots at full tone have their nominal size, at which adjacent circles touch and <code>CELL</code> shapes fill their cells.  Values above 1 enlarge the dots so that they overlap, and 0 draws no dots.  For <code>LINE</code> dots, the scale applies to both the length and the thickness.  The value must lie between 0 and 9, otherwise <code>ERR::OutOfRange</code> is returned, and non-finite values are rejected with <code>ERR::InvalidValue</code>.  This field accepts per-dot parameter maps.</p>
+      </description>
     </field>
 
     <field>
       <name>Gamma</name>
-      <comment>Positive exponent applied after polarity. Defaults to one.</comment>
+      <comment>Exponent applied to the tone after polarity.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <description>
+<p>The tone, which ranges from 0 to 1, is raised to the power of Gamma before it is used to size the dot.  Values above 1 reduce mid-tone dots and values below 1 enlarge them, while tones of 0 and 1 are unchanged.  The default of 1 leaves the tone unchanged.  Non-finite values are rejected with <code>ERR::InvalidValue</code>, and values of zero or less with <code>ERR::OutOfRange</code>.</p>
+      </description>
     </field>
 
     <field>
       <name>InkColour</name>
-      <comment>Straight sRGB ink colour. Defaults to opaque black.</comment>
+      <comment>The colour of the dots.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>struct FRGB</type>
+      <description>
+<p>The colour is expressed as straight (non-premultiplied) sRGB with components from 0 to 1, and is converted to the filter's colour space when drawn.  The default is opaque black.  The ink is ignored if <fl>ColourSource</fl> is <code>SAMPLE</code> or <fl>OutputMode</fl> is <code>HEIGHT</code>.  An ink with zero alpha draws no dots.</p>
+<p>Components outside the range 0 to 1 are clamped, and non-finite components are rejected with <code>ERR::InvalidValue</code>. Setting the field to <code>NULL</code> selects transparent black.</p>
+      </description>
     </field>
 
     <field>
       <name>InputMax</name>
-      <comment>Input tone mapped to one before polarity. Defaults to one.</comment>
+      <comment>The input value that maps to the top of the tone range.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <description>
+<p>Input values are rescaled so that <fl>InputMin</fl> maps to 0 and InputMax maps to 1, and values outside that range are clamped.  Narrowing the range increases contrast.  If InputMax is less than <fl>InputMin</fl>, the input is inverted.  The default is 1.  Non-finite values are rejected with <code>ERR::InvalidValue</code>, and drawing fails with <code>ERR::InvalidValue</code> if the two values are equal.</p>
+      </description>
     </field>
 
     <field>
       <name>InputMin</name>
-      <comment>Input tone mapped to zero before polarity. Defaults to zero.</comment>
+      <comment>The input value that maps to the bottom of the tone range.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <description>
+<p>Input values are rescaled so that InputMin maps to 0 and <fl>InputMax</fl> maps to 1, and values outside that range are clamped.  The rescaling is applied before <fl>Polarity</fl>.  The default is 0.  Non-finite values are rejected with <code>ERR::InvalidValue</code>, and drawing fails with <code>ERR::InvalidValue</code> if the two values are equal.</p>
+      </description>
     </field>
 
     <field>
       <name>Lattice</name>
-      <comment>Square, hexagonal, triangular or radial arrangement of dot centres.</comment>
+      <comment>Selects the arrangement of dot centres.</comment>
       <access read="R" write="S">Read/Set</access>
       <type lookup="HTL">HTL</type>
       <description>
+<p>The default is <code>SQUARE</code>.  <fl>Spacing</fl> sets the distance between adjacent dot centres in every arrangement.</p>
 <types lookup="HTL"/>
       </description>
     </field>
 
     <field>
       <name>Modulation</name>
-      <comment>Interpolates from uniform dots at zero to tone-driven dots at one.</comment>
+      <comment>Controls how strongly the tone affects the dot size.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <description>
+<p>At the default of 1, dot size follows the tone fully.  At 0, every drawn dot has the same size, set by <fl>DotScale</fl>, and the tone only decides whether a dot is drawn through <fl>ThresholdMin</fl> and <fl>ThresholdMax</fl>.  Values in between interpolate the size factor linearly.  The value must lie between 0 and 1, otherwise <code>ERR::OutOfRange</code> is returned, and non-finite values are rejected with <code>ERR::InvalidValue</code>.  This field accepts per-dot parameter maps.</p>
+      </description>
     </field>
 
     <field>
       <name>Opacity</name>
-      <comment>Dot opacity multiplier from zero to one. Defaults to one.</comment>
+      <comment>Multiplies the opacity of each dot.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <description>
+<p>The value is applied to the alpha of the ink, or of the sampled colour if <fl>ColourSource</fl> is <code>SAMPLE</code>.  In <code>HEIGHT</code> output it scales the coverage that is written.  The default is 1, and 0 draws no dots.  The value must lie between 0 and 1, otherwise <code>ERR::OutOfRange</code> is returned, and non-finite values are rejected with <code>ERR::InvalidValue</code>.  This field accepts per-dot parameter maps.</p>
+      </description>
     </field>
 
     <field>
       <name>Order</name>
-      <comment>Order of overlapping dots. Defaults to lattice rows or radial rings.</comment>
+      <comment>Selects the compositing order of overlapping dots.</comment>
       <access read="R" write="S">Read/Set</access>
       <type lookup="HTO">HTO</type>
       <description>
+<p>The order only affects dots that overlap, typically when <fl>DotScale</fl> is above 1 or the dots are offset or stroked. Dots of equal size are drawn in lattice order.</p>
 <types lookup="HTO"/>
       </description>
     </field>
 
     <field>
       <name>OriginX</name>
-      <comment>Lattice origin relative to the filter region's left edge. Defaults to 50% of its width.</comment>
+      <comment>Horizontal position of the lattice origin.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>UNIT</type>
+      <description>
+<p>The origin is the centre of rotation for <fl>Angle</fl> and <fl>Swirl</fl>, and the centre of the rings of a <code>RADIAL</code> lattice.  A dot centre always lies on the origin.  The value is an offset from the left edge of the filter region, expressed in <class name="VectorFilter" field="PrimitiveUnits">VectorFilter.PrimitiveUnits</class>, and a percentage refers to the width of the filter region.  The default is <code>50%</code>. Non-finite values are rejected with <code>ERR::InvalidValue</code>.</p>
+      </description>
     </field>
 
     <field>
       <name>OriginY</name>
-      <comment>Lattice origin relative to the filter region's top edge. Defaults to 50% of its height.</comment>
+      <comment>Vertical position of the lattice origin.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>UNIT</type>
+      <description>
+<p>The origin is the centre of rotation for <fl>Angle</fl> and <fl>Swirl</fl>, and the centre of the rings of a <code>RADIAL</code> lattice.  A dot centre always lies on the origin.  The value is an offset from the top edge of the filter region, expressed in <class name="VectorFilter" field="PrimitiveUnits">VectorFilter.PrimitiveUnits</class>, and a percentage refers to the height of the filter region.  The default is <code>50%</code>. Non-finite values are rejected with <code>ERR::InvalidValue</code>.</p>
+      </description>
     </field>
 
     <field>
       <name>OutputMode</name>
-      <comment>RGBA8 image or scalar dot coverage. Height ignores ink and paper colours.</comment>
+      <comment>Selects an image or scalar coverage output.</comment>
       <access read="R" write="S">Read/Set</access>
       <type lookup="FOM">FOM</type>
       <description>
+<p>The default is <code>IMAGE</code>, which produces an RGBA8 image of the dots and paper.  <code>HEIGHT</code> produces a single-component floating-point surface containing the coverage of the dots multiplied by <fl>Opacity</fl>, suitable as a height map or parameter map for later effects.  In <code>HEIGHT</code> mode <fl>InkColour</fl>, <fl>PaperColour</fl>, <fl>ColourSource</fl> and <fl>Shade</fl> are ignored. Other modes are rejected with <code>ERR::OutOfRange</code>.</p>
 <types lookup="FOM"/>
       </description>
     </field>
 
     <field>
       <name>PaperColour</name>
-      <comment>Straight sRGB background colour. Defaults to transparent.</comment>
+      <comment>The background colour beneath the dots.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>struct FRGB</type>
+      <description>
+<p>The paper fills the entire output of the effect, and the dots are composited over it.  The colour is expressed as straight (non-premultiplied) sRGB with components from 0 to 1.  The default is transparent, so only the dots are visible.  The paper is ignored if <fl>OutputMode</fl> is <code>HEIGHT</code>.  <fl>Shade</fl> mixes the dot colour towards the paper colour.</p>
+<p>Components outside the range 0 to 1 are clamped, and non-finite components are rejected with <code>ERR::InvalidValue</code>. Setting the field to <code>NULL</code> selects transparent black.</p>
+      </description>
     </field>
 
     <field>
       <name>Polarity</name>
-      <comment>Dark or light input areas produce larger dots. Defaults to dark.</comment>
+      <comment>Selects whether dark or light input produces larger dots.</comment>
       <access read="R" write="S">Read/Set</access>
       <type lookup="HTP">HTP</type>
       <description>
@@ -199,86 +261,114 @@
 
     <field>
       <name>SampleMode</name>
-      <comment>Area averaging or bilinear point sampling. Defaults to area.</comment>
+      <comment>Selects how the input is sampled for each dot.</comment>
       <access read="R" write="S">Read/Set</access>
       <type lookup="HTA">HTA</type>
       <description>
+<p>The default is <code>AREA</code>.  Sample mode applies to the tone and to <code>SAMPLE</code> colours read from the input, but not to a <fl>ToneMap</fl>.</p>
 <types lookup="HTA"/>
       </description>
     </field>
 
     <field>
       <name>Shade</name>
-      <comment>Mixes dot RGB towards the paper by this fraction times one minus the tone.</comment>
+      <comment>Mixes the colour of lighter-toned dots towards the paper colour.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <description>
+<p>Each dot's colour is interpolated towards <fl>PaperColour</fl> by Shade multiplied by one minus the tone.  Dots at full tone keep their colour, while low-tone dots take on more of the paper colour, which softens highlights.  Only the colour is mixed; the dot's alpha is unchanged.  The default of 0 disables shading.  The value must lie between 0 and 1, otherwise <code>ERR::OutOfRange</code> is returned, and non-finite values are rejected with <code>ERR::InvalidValue</code>.  This field accepts per-dot parameter maps.</p>
+      </description>
     </field>
 
     <field>
       <name>Shape</name>
-      <comment>Circle, square, diamond, triangle, hexagon, hexagram, line or lattice cell.</comment>
+      <comment>Selects the outline of each dot.</comment>
       <access read="R" write="S">Read/Set</access>
       <type lookup="HTD">HTD</type>
       <description>
+<p>The default is <code>CIRCLE</code>.  Shapes are rotated with the lattice by <fl>Angle</fl> and <fl>Swirl</fl>, and individually by <fl>DotAngle</fl>.</p>
 <types lookup="HTD"/>
       </description>
     </field>
 
     <field>
       <name>Spacing</name>
-      <comment>Positive lattice pitch. Defaults to 1.5% of the filter region's normalised diagonal.</comment>
+      <comment>The distance between adjacent dot centres.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>UNIT</type>
+      <description>
+<p>Spacing sets the lattice pitch, which controls the coarseness of the screen.  The value is expressed in <class name="VectorFilter" field="PrimitiveUnits">VectorFilter.PrimitiveUnits</class>, and a percentage refers to the normalised diagonal of the filter region.  The default is <code>1.5%</code>.  Values of zero or less are rejected with <code>ERR::OutOfRange</code> and non-finite values with <code>ERR::InvalidValue</code>. Very small spacings over a large area can cause drawing to fail with <code>ERR::AllocMemory</code>.</p>
+      </description>
     </field>
 
     <field>
       <name>StrokeWidth</name>
-      <comment>Outline width. Zero fills the dots. Percentages use the normalised filter diagonal.</comment>
+      <comment>Draws the outline of each dot at this width instead of filling it.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>UNIT</type>
+      <description>
+<p>The default of 0 fills the dots.  A positive width draws a stroke centred on the edge of each dot, so the stroke extends half its width either side of the edge.  The width is expressed in <class name="VectorFilter" field="PrimitiveUnits">VectorFilter.PrimitiveUnits</class>, and a percentage refers to the normalised diagonal of the filter region.  Negative values are rejected with <code>ERR::OutOfRange</code> and non-finite values with <code>ERR::InvalidValue</code>.</p>
+      </description>
     </field>
 
     <field>
       <name>Swirl</name>
-      <comment>Clockwise turns at the lattice origin, falling to zero at SwirlRadius.</comment>
+      <comment>Twists the screen around the origin by this number of clockwise turns.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <description>
+<p>The rotation is greatest at the origin and decreases linearly with distance, reaching zero at <fl>SwirlRadius</fl>.  Each dot centre is rotated around the origin by the amount at its distance, and the dot shape is rotated with it.  Tones are sampled at the rotated positions.  Negative values twist anticlockwise.  A whole number of turns leaves the centre of the screen in place, but still twists the area between the origin and <fl>SwirlRadius</fl>.  The default of 0 disables the swirl.  Non-finite values are rejected with <code>ERR::InvalidValue</code>.</p>
+      </description>
     </field>
 
     <field>
       <name>SwirlRadius</name>
-      <comment>Radius at which the twist reaches zero. Defaults to 50% of the normalised diagonal.</comment>
+      <comment>The distance from the origin at which the swirl falls to zero.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>UNIT</type>
+      <description>
+<p>The twist applied by <fl>Swirl</fl> decreases linearly from the origin and stops at this radius, beyond which the screen is not affected.  The radius is expressed in <class name="VectorFilter" field="PrimitiveUnits">VectorFilter.PrimitiveUnits</class>, and a percentage refers to the normalised diagonal of the filter region.  The default is <code>50%</code>.  A radius of 0 disables the swirl.  Negative values are rejected with <code>ERR::OutOfRange</code> and non-finite values with <code>ERR::InvalidValue</code>.</p>
+      </description>
     </field>
 
     <field>
       <name>ThresholdMax</name>
-      <comment>Highest tone that produces a dot. Defaults to one.</comment>
+      <comment>The highest tone that produces a dot.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <description>
+<p>Dots whose tone is above this value are not drawn.  The tone is compared after <fl>Polarity</fl>, <fl>Gamma</fl> and alpha are applied.  The value must lie between 0 and 1, otherwise <code>ERR::OutOfRange</code> is returned.  A value less than <fl>ThresholdMin</fl> is rejected with <code>ERR::InvalidValue</code>.  The default is 1.</p>
+      </description>
     </field>
 
     <field>
       <name>ThresholdMin</name>
-      <comment>Lowest tone that produces a dot. Defaults to zero.</comment>
+      <comment>The lowest tone that produces a dot.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <description>
+<p>Dots whose tone is below this value are not drawn.  Together with <fl>ThresholdMax</fl>, this limits the screen to a band of tones; for example, a ThresholdMin of 0.1 removes the smallest dots from highlights.  The tone is compared after <fl>Polarity</fl>, <fl>Gamma</fl> and alpha are applied.  The value must lie between 0 and 1, otherwise <code>ERR::OutOfRange</code> is returned. A value greater than <fl>ThresholdMax</fl> is rejected with <code>ERR::InvalidValue</code>.  The default is 0.</p>
+      </description>
     </field>
 
     <field>
       <name>ToneMap</name>
-      <comment>Optional scalar or RGBA8 producer supplying tone at the swirled cell centre.</comment>
+      <comment>Optional earlier filter result that supplies the tone in place of the input.</comment>
       <access read="G" write="S">Get/Set</access>
       <type class="FilterEffect">*FilterEffect</type>
+      <description>
+<p>When set, the tone of each dot is read from this effect's result instead of <class name="FilterEffect" field="Input">FilterEffect.Input</class>.  The input is still used for dot colours if <fl>ColourSource</fl> is <code>SAMPLE</code>.  The map is bilinearly sampled at the dot centre; <fl>SampleMode</fl> does not apply to it.  The tone map does not contribute to the default primitive subregion.</p>
+<p>The producer can output a single-component floating-point surface or an RGBA8 image.  A floating-point value is used directly as the tone input before <fl>InputMin</fl> and <fl>InputMax</fl> are applied, and is treated as fully opaque.  Non-finite values produce no dot.  For an RGBA8 image, <fl>Channel</fl> selects the component and the alpha of the image multiplies the tone, as it does for the input.  Set the field to <code>NULL</code> to read the tone from the input again.</p>
+      </description>
     </field>
 
     <field>
       <name>ToneResponse</name>
-      <comment>Dot area or radius proportional to tone. Defaults to area.</comment>
+      <comment>Selects whether the tone sets the area or the radius of each dot.</comment>
       <access read="R" write="S">Read/Set</access>
       <type lookup="HTR">HTR</type>
       <description>
+<p>The default is <code>AREA</code>.  <code>LINE</code> dots always use <code>RADIUS</code>, so that line thickness is proportional to the tone.</p>
 <types lookup="HTR"/>
       </description>
     </field>
@@ -304,47 +394,47 @@
     </constants>
 
     <constants lookup="HTA" comment="Input sampling for HalftoneFX.">
-      <const name="AREA"/>
-      <const name="POINT"/>
+      <const name="AREA">Average the input over one lattice spacing around the dot centre.  This is the default.</const>
+      <const name="POINT">Sample the input at the dot centre with bilinear interpolation.</const>
     </constants>
 
     <constants lookup="HTC" comment="Dot colour source for HalftoneFX.">
-      <const name="INK"/>
-      <const name="SAMPLE"/>
+      <const name="INK">Paint dots with the InkColour.  This is the default.</const>
+      <const name="SAMPLE">Paint dots with the colour and alpha of the input sample.</const>
     </constants>
 
     <constants lookup="HTD" comment="Dot shape for HalftoneFX.">
-      <const name="CELL"/>
-      <const name="CIRCLE"/>
-      <const name="DIAMOND"/>
-      <const name="HEXAGON"/>
-      <const name="HEXAGRAM"/>
-      <const name="LINE"/>
-      <const name="SQUARE"/>
-      <const name="TRIANGLE"/>
+      <const name="CELL">The shape of the lattice cell, sized to fill it at full size.  RADIAL lattices use circles.</const>
+      <const name="CIRCLE">A circle.  This is the default.</const>
+      <const name="DIAMOND">A square rotated by 45 degrees.</const>
+      <const name="HEXAGON">A regular hexagon.</const>
+      <const name="HEXAGRAM">A six-pointed star.</const>
+      <const name="LINE">A segment one lattice spacing long, whose thickness follows the tone.  Adjacent dots join into lines.</const>
+      <const name="SQUARE">A square.  At full size, squares on a SQUARE lattice tile without gaps.</const>
+      <const name="TRIANGLE">An equilateral triangle.</const>
     </constants>
 
     <constants lookup="HTL" comment="Lattice geometry for HalftoneFX.">
-      <const name="HEXAGONAL"/>
-      <const name="RADIAL"/>
-      <const name="SQUARE"/>
-      <const name="TRIANGULAR"/>
+      <const name="HEXAGONAL">Alternate rows are offset by half the spacing, so that each dot has six equidistant neighbours.</const>
+      <const name="RADIAL">Dot centres form concentric rings around the origin, one spacing apart.  Ring N holds 6N dots.</const>
+      <const name="SQUARE">Dot centres form a square grid.  This is the default.</const>
+      <const name="TRIANGULAR">Dot centres lie at the centroids of a tiling of equilateral triangles.</const>
     </constants>
 
     <constants lookup="HTO" comment="Compositing order for HalftoneFX.">
-      <const name="LARGEST_FIRST"/>
-      <const name="LATTICE"/>
-      <const name="SMALLEST_FIRST"/>
+      <const name="LARGEST_FIRST">Draw larger dots first, so that smaller dots appear on top.</const>
+      <const name="LATTICE">Draw dots in lattice order, by rows or by rings outwards from the origin.  This is the default.</const>
+      <const name="SMALLEST_FIRST">Draw smaller dots first, so that larger dots appear on top.</const>
     </constants>
 
     <constants lookup="HTP" comment="Tone polarity for HalftoneFX.">
-      <const name="DARK"/>
-      <const name="LIGHT"/>
+      <const name="DARK">Dark input produces larger dots, as with ink on paper.  This is the default.</const>
+      <const name="LIGHT">Light input produces larger dots, as with light ink on a dark background.</const>
     </constants>
 
     <constants lookup="HTR" comment="Dot size response to tone for HalftoneFX.">
-      <const name="AREA"/>
-      <const name="RADIUS"/>
+      <const name="AREA">Dot area is proportional to the tone.  This is the default.</const>
+      <const name="RADIUS">Dot radius is proportional to the tone.</const>
     </constants>
 
     <constants lookup="MCH" comment="Channel selection for scalar maps, such as height, ambient occlusion and roughness maps.">
