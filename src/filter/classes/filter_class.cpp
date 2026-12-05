@@ -118,6 +118,7 @@ extVectorFilter::~extVectorFilter()
 }
 
 /*********************************************************************************************************************
+
 -ACTION-
 GetKey: Read the parameter maps bound to the filter's effects.
 
@@ -145,6 +146,7 @@ Search: No effect matches the reference, or the named parameter has no binding.
 InvalidValue: The effect name is ambiguous, or the object ID does not refer to an effect of this filter.
 NoSupport: The effect does not support a parameter map for the named parameter.
 -END-
+
 *********************************************************************************************************************/
 
 static ERR VECTORFILTER_GetKey(extVectorFilter *Self, struct acGetKey *Args)
@@ -169,6 +171,7 @@ static ERR VECTORFILTER_GetKey(extVectorFilter *Self, struct acGetKey *Args)
 }
 
 /*********************************************************************************************************************
+
 -ACTION-
 SetKey: Bind a parameter map to a parameter of one of the filter's effects, or remove an existing binding.
 
@@ -200,6 +203,7 @@ NoSupport: The effect does not support a parameter map for the named parameter.
 Syntax: The Value is malformed.
 OutOfRange: An endpoint lies outside the parameter's permitted range.
 -END-
+
 *********************************************************************************************************************/
 
 static ERR VECTORFILTER_SetKey(extVectorFilter *Self, struct acSetKey *Args)
@@ -833,8 +837,6 @@ static ERR VECTORFILTER_SET_Y(extVectorFilter *Self, Unit &Value)
 //********************************************************************************************************************
 
 #include "filter_def.c"
-
-//********************************************************************************************************************
 
 static const FieldArray clFilterFields[] = {
    { "X",              FDF_UNIT|FDF_RW, nullptr, VECTORFILTER_SET_X },

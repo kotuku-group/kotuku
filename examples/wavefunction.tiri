@@ -1,6 +1,8 @@
 #!/usr/bin/env origo
 --[[
-WaveFunction Demonstration
+This WaveFunction renderer demonstrates how to implement a custom filter in Tiri and integrate with other filtering
+effects.  This is generally not performant enough for live rendering, but satisfactory for generating stored texture
+maps.
 --]]
 
    import 'gui', 'gui/window', 'gui/combobox', 'gui/slider'

@@ -2,13 +2,7 @@
 //#define EXPORT_FILTER_BITMAP
 
 //********************************************************************************************************************
-// Runs the native unit tests through MODTest().  Options names a single suite, e.g. "filter:sampling",
-// "filter:derivatives", "filter:lookup", "filter:refraction", "filter:edge", "filter:tile", "filter:scatter",
-// "filter:flow", "filter:weave", "filter:percentile", "filter:channel" or "filter:symmetry".
-// "filter:convolve" tests clipped convolution rows, "filter:motionblur" tests directional blur,
-// "filter:radialblur" tests zoom and spin blur, and
-// "filter:halftone" tests halftone lattice geometry and dot rendering.
-// An empty option runs every suite.
+// Runs the native unit tests through MODTest().
 
 #ifdef UNIT_TESTS
 void filter_unit_tests(std::string_view Options, int &Passed, int &Total)

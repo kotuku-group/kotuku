@@ -95,7 +95,6 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     "SVG1: SVG 1.1 restrictions apply.",
     "SVG2: SVG 2 restrictions apply.")
 
-
   enums("VFA", { type="int", comment="Define the aspect ratio for VectorFilter unit scaling." },
      "MEET: Scale X/Y values independently and in relation to the width/height of the bounding box.",
      "NONE: Scale X/Y values on a `1:1` basis, in relation to the normalised diagonal of the bounding box.")
