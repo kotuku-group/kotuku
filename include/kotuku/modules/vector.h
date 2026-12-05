@@ -24,7 +24,6 @@ class objGradientGouraud;
 class objGradientMesh;
 class objGradientDiffusion;
 class objGradientDistal;
-class objGradientVoronoi;
 class objVectorScene;
 class objVectorImage;
 class objVectorPattern;
@@ -764,12 +763,6 @@ struct DiffusionCurveRecord {
    struct FRGB LeftEnd;         // Colour on the left side at the end of the curve.
    struct FRGB RightStart;      // Colour on the right side at the start of the curve.
    struct FRGB RightEnd;        // Colour on the right side at the end of the curve.
-};
-
-struct VoronoiPoint {
-   double X;         // The X coordinate of the feature point.
-   double Y;         // The Y coordinate of the feature point.
-   double Height;    // The per-point height used by WEIGHTED and PEAKS modes.
 };
 
 // Gradient class definition
@@ -1550,130 +1543,6 @@ class objGradientDistal : public objGradient {
 
    inline ERR setOuterFall(const int Value) noexcept {
       auto field = &this->Class->Dictionary[25];
-      return field->WriteValue(this, field, FD_INT, &Value);
-   }
-
-};
-
-// GradientVoronoi class definition
-
-#define VER_GRADIENTVORONOI (1.000000)
-
-class objGradientVoronoi : public objGradient {
-   public:
-   static constexpr CLASSID CLASS_ID = CLASSID::GRADIENTVORONOI;
-   static constexpr CSTRING CLASS_NAME = "GradientVoronoi";
-
-   using create = kt::Create<objGradientVoronoi>;
-   objGradientVoronoi(objMetaClass *pClass, OBJECTID pUID) noexcept : objGradient(pClass, pUID) {}
-
-   // Action stubs
-
-   inline ERR init() noexcept { return InitObject(this); }
-
-   // Customised field getting
-
-   inline ERR getPoints(std::span<VoronoiPoint> &Value) noexcept {
-      auto ktv = (kt::vector<VoronoiPoint> *)(((int8_t *)this) + CLASS_OFFSET_GRADIENT + 16);
-      Value = std::span<VoronoiPoint>(ktv->data(), ktv->size());
-      return ERR::Okay;
-   }
-
-   inline ERR getWorleyMode(WLF &Value) noexcept {
-      Value = *((WLF *)(((int8_t *)this) + CLASS_OFFSET_GRADIENT + 76));
-      return ERR::Okay;
-   }
-
-   inline ERR getWorleyMetric(WLM &Value) noexcept {
-      Value = *((WLM *)(((int8_t *)this) + CLASS_OFFSET_GRADIENT + 80));
-      return ERR::Okay;
-   }
-
-   inline ERR getFloor(double &Value) noexcept {
-      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_GRADIENT + 0));
-      return ERR::Okay;
-   }
-
-   inline ERR getMultiplier(double &Value) noexcept {
-      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_GRADIENT + 8));
-      return ERR::Okay;
-   }
-
-   inline ERR getHeightMin(double &Value) noexcept {
-      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_GRADIENT + 40));
-      return ERR::Okay;
-   }
-
-   inline ERR getHeightMax(double &Value) noexcept {
-      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_GRADIENT + 48));
-      return ERR::Okay;
-   }
-
-   inline ERR getJitter(double &Value) noexcept {
-      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_GRADIENT + 56));
-      return ERR::Okay;
-   }
-
-   inline ERR getSeed(int64_t &Value) noexcept {
-      Value = *((int64_t *)(((int8_t *)this) + CLASS_OFFSET_GRADIENT + 64));
-      return ERR::Okay;
-   }
-
-   inline ERR getPointCount(int &Value) noexcept {
-      Value = *((int *)(((int8_t *)this) + CLASS_OFFSET_GRADIENT + 72));
-      return ERR::Okay;
-   }
-
-
-   // Customised field setting
-
-   inline ERR setPoints(const std::span<const VoronoiPoint> Value) noexcept {
-      auto field = &this->Class->Dictionary[22];
-      return field->WriteValue(this, field, 0x00001310, &Value);
-   }
-
-   inline ERR setWorleyMode(const WLF Value) noexcept {
-      auto field = &this->Class->Dictionary[23];
-      return field->WriteValue(this, field, FD_INT, &Value);
-   }
-
-   inline ERR setWorleyMetric(const WLM Value) noexcept {
-      auto field = &this->Class->Dictionary[27];
-      return field->WriteValue(this, field, FD_INT, &Value);
-   }
-
-   inline ERR setFloor(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[25];
-      return field->WriteValue(this, field, FD_DOUBLE, &Value);
-   }
-
-   inline ERR setMultiplier(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[26];
-      return field->WriteValue(this, field, FD_DOUBLE, &Value);
-   }
-
-   inline ERR setHeightMin(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[21];
-      return field->WriteValue(this, field, FD_DOUBLE, &Value);
-   }
-
-   inline ERR setHeightMax(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[24];
-      return field->WriteValue(this, field, FD_DOUBLE, &Value);
-   }
-
-   inline ERR setJitter(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[30];
-      return field->WriteValue(this, field, FD_DOUBLE, &Value);
-   }
-
-   inline ERR setSeed(const int64_t Value) noexcept {
-      auto field = &this->Class->Dictionary[29];
-      return field->WriteValue(this, field, FD_INT64, &Value);
-   }
-
-   inline ERR setPointCount(const int Value) noexcept {
-      auto field = &this->Class->Dictionary[28];
       return field->WriteValue(this, field, FD_INT, &Value);
    }
 

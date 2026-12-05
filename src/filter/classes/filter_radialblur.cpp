@@ -568,26 +568,6 @@ static ERR RADIALBLURFX_SET_Mode(extRadialBlurFX *Self, RBM Value)
 /*********************************************************************************************************************
 
 -FIELD-
-Zoom: The full scale sweep of a `ZOOM` blur.
-
-Each pixel averages the input over a range of scale factors about the centre, spanning #Zoom and centred on 1.  For
-example, a value of 0.4 samples scale factors from 0.8 to 1.2, so a pixel 100 units from the centre averages the input
-from 80 to 120 units along its ray.  The default of 0 copies the input unchanged.  The value must lie between 0 and 1.
-This field has no effect in `SPIN` mode.
-
-Non-finite values are rejected with `ERR::InvalidValue` and values outside the range with `ERR::OutOfRange`.
-
-*********************************************************************************************************************/
-
-static ERR RADIALBLURFX_SET_Zoom(extRadialBlurFX *Self, double Value)
-{
-   if (auto error = filter_check_range(Value, 0.0, 1.0); error != ERR::Okay) return error;
-   return update_effect(Self, Self->Zoom, Value);
-}
-
-/*********************************************************************************************************************
-
--FIELD-
 XMLDef: Describes the primitive using the @FilterEffect.XMLDef format.
 
 The element is `xvg:feRadialBlur`.  Attributes are named after the fields in lower case, except for `edgeMode`, and
@@ -611,6 +591,26 @@ ERR radialblur_xml(const extFilterEffect &Base, filter_xml_element &Element)
    if (Effect.Angle != 0) Element.attribute("angle", Effect.Angle);
    if (Effect.EdgeMode != FEM::TRANSPARENT) Element.attribute("edgeMode", filter_xml_edge_name(Effect.EdgeMode));
    return ERR::Okay;
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+Zoom: The full scale sweep of a `ZOOM` blur.
+
+Each pixel averages the input over a range of scale factors about the centre, spanning #Zoom and centred on 1.  For
+example, a value of 0.4 samples scale factors from 0.8 to 1.2, so a pixel 100 units from the centre averages the input
+from 80 to 120 units along its ray.  The default of 0 copies the input unchanged.  The value must lie between 0 and 1.
+This field has no effect in `SPIN` mode.
+
+Non-finite values are rejected with `ERR::InvalidValue` and values outside the range with `ERR::OutOfRange`.
+
+*********************************************************************************************************************/
+
+static ERR RADIALBLURFX_SET_Zoom(extRadialBlurFX *Self, double Value)
+{
+   if (auto error = filter_check_range(Value, 0.0, 1.0); error != ERR::Okay) return error;
+   return update_effect(Self, Self->Zoom, Value);
 }
 
 //********************************************************************************************************************

@@ -521,13 +521,12 @@ end
 end
 
 @Test function FieldCacheGradientsAgreeWithSourceAlpha()
-   -- Contour, Distal and Voronoi gradients use the 8-bit scratch fallback and match SourceAlpha / 255 exactly.
+   -- Contour, Distal gradients use the 8-bit scratch fallback and match SourceAlpha / 255 exactly.
    local grad_stops = { gradStop(0.0, 1.0), gradStop(1.0, 40 / 255) }
 
    for item in values({
       { name='contour', cls='GradientContour', cfg={} },
-      { name='distal',  cls='GradientDistal',  cfg={ radius=12 } },
-      { name='voronoi', cls='GradientVoronoi', cfg={ seed=42, pointCount=12 } }
+      { name='distal',  cls='GradientDistal',  cfg={ radius=12 } }
    }) do
       local function runMode(Mode:num!):obj
          local scene <close> = obj.new('VectorScene', { pageWidth=SIZE, pageHeight=SIZE, compliance=VSC_NONE })

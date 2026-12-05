@@ -24,7 +24,7 @@ OBJECTPTR clVectorEllipse = nullptr, clVectorRectangle = nullptr, clVectorPath =
 OBJECTPTR clVectorPolygon = nullptr, clVectorText = nullptr, clVectorClip = nullptr;
 OBJECTPTR clGradient = nullptr, clGradientLinear = nullptr, clGradientRadial = nullptr, clGradientConic = nullptr;
 OBJECTPTR clGradientDiamond = nullptr, clGradientContour = nullptr, clGradientGouraud = nullptr, clGradientMesh = nullptr;
-OBJECTPTR clGradientDiffusion = nullptr, clGradientDistal = nullptr, clGradientVoronoi = nullptr;
+OBJECTPTR clGradientDiffusion = nullptr, clGradientDistal = nullptr;
 OBJECTPTR clVectorImage = nullptr, clVectorPattern = nullptr, clVector = nullptr;
 OBJECTPTR clVectorSpiral = nullptr, clVectorShape = nullptr, clVectorTransition = nullptr;
 
@@ -163,7 +163,6 @@ static ERR MODExpunge(void)
    if (clVectorPolygon)    { FreeResource(clVectorPolygon);    clVectorPolygon = nullptr; }
    if (clVectorText)       { FreeResource(clVectorText);       clVectorText = nullptr; }
    if (clGradientDistal)   { FreeResource(clGradientDistal);   clGradientDistal = nullptr; }
-   if (clGradientVoronoi)  { FreeResource(clGradientVoronoi);  clGradientVoronoi = nullptr; }
    if (clGradientMesh)     { FreeResource(clGradientMesh);     clGradientMesh = nullptr; }
    if (clGradientDiffusion) { FreeResource(clGradientDiffusion); clGradientDiffusion = nullptr; }
    if (clGradientGouraud)  { FreeResource(clGradientGouraud);  clGradientGouraud = nullptr; }

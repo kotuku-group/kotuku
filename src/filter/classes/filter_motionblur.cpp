@@ -46,6 +46,12 @@ SVG documents can use the effect with the `xvg:feMotionBlur` element.
 
 -END-
 
+Future work:
+
+- For `Length > 15%` at high resolution, evaluate an optional fast path (e.g. slanted-line running sums for large
+  `BOX`, or 1D recursive Deriche / Young–van Vliet IIR Gaussian along arbitrary angles, or SIMD-vectorised inner
+  bilinear loops) provided it preserves edge-mode fidelity and `Length -> 0` continuity.
+
 *********************************************************************************************************************/
 
 #include <atomic>

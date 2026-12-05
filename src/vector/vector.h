@@ -81,7 +81,7 @@ extern OBJECTPTR clVectorScene, clVectorViewport, clVectorGroup, clVectorColour;
 extern OBJECTPTR clVectorEllipse, clVectorRectangle, clVectorPath, clVectorWave;
 extern OBJECTPTR clVectorPolygon, clVectorText, clVectorClip;
 extern OBJECTPTR clGradient, clGradientLinear, clGradientRadial, clGradientConic, clGradientDiamond, clGradientContour;
-extern OBJECTPTR clGradientGouraud, clGradientMesh, clGradientDiffusion, clGradientDistal, clGradientVoronoi;
+extern OBJECTPTR clGradientGouraud, clGradientMesh, clGradientDiffusion, clGradientDistal;
 extern OBJECTPTR clVectorImage, clVectorPattern, clVector;
 extern OBJECTPTR clVectorSpiral, clVectorShape, clVectorTransition;
 extern OBJECTPTR glVectorModule;
@@ -676,31 +676,6 @@ class extGradientDistal : public extGradient {
    extGradientDistal(objMetaClass *ClassPtr, OBJECTID ObjectID) noexcept : extGradient(ClassPtr, ObjectID) { }
 
    ~extGradientDistal();
-};
-
-class extGradientVoronoi : public extGradient {
-   public:
-   static constexpr CLASSID CLASS_ID = CLASSID::GRADIENTVORONOI;
-   static constexpr CSTRING CLASS_NAME = "GradientVoronoi";
-   using create = kt::Create<extGradientVoronoi>;
-
-   double Floor = 0;
-   double Multiplier = 1;
-   kt::vector<VoronoiPoint> Points; // Optional list of Voronoi feature points provided by the client
-   double HeightMin = 1.0;
-   double HeightMax = 1.0;
-   double Jitter = 0.0;
-   int64_t Seed = 0;
-   int PointCount = 16;
-   WLF WorleyMode = WLF::F1;
-   WLM WorleyMetric = WLM::EUCLIDEAN;
-
-   agg::gradient_worley *WorleyCache = nullptr; // Cached Worley field; rebuilt when WorleyHash changes
-   uint64_t WorleyHash = 0; // Fingerprint of the path, resolution and parameters that WorleyCache was built from
-
-   extGradientVoronoi(objMetaClass *ClassPtr, OBJECTID ObjectID) noexcept : extGradient(ClassPtr, ObjectID) { }
-
-   ~extGradientVoronoi();
 };
 
 class extVectorImage : public objVectorImage, public SceneDef {

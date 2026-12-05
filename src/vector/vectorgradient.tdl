@@ -71,14 +71,6 @@
     struct(FRGB) RightEnd      # Colour on the right side at the end of the curve.
   ]])
 
-  structdef('VoronoiPoint', {
-   comment='Describes a feature point for the GradientVoronoi Points field.'
-  }, [[
-    double X       # The X coordinate of the feature point.
-    double Y       # The Y coordinate of the feature point.
-    double Height  # The per-point height used by WEIGHTED and PEAKS modes.
-  ]])
-
   klass('Gradient', { src='painters/gradient.cpp', output='painters/gradient_def.c', extended=true }, [[
     vector(struct(VectorMatrix)) Matrices
     vector(struct(GradientStop)) Stops
@@ -137,9 +129,3 @@
   ]])
 
   klass('GradientDistal', { base='Gradient', src='painters/gradient_distal.cpp', output='painters/gradient_distal_def.cpp', references={ 'GFALL' }, extended=true })
-
-  klass('GradientVoronoi', { base='Gradient', src='painters/gradient_voronoi.cpp', output='painters/gradient_voronoi_def.cpp', references={ 'WLF', 'WLM' }, extended=true }, [[
-    ~vector(struct(VoronoiPoint)) Points # Optional list of Voronoi feature points provided by the client
-    ~int(WLF) WorleyMode
-    ~int(WLM) WorleyMetric
-  ]])

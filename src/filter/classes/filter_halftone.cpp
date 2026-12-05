@@ -53,6 +53,21 @@ SVG documents can use the effect with the `xvg:feHalftone` element.  Refer to th
 
 -END-
 
+Future work:
+
+- `Inks`: up to three `{ Channel, Polarity, Colour }` records assigned by sublattice class.  The classes are square
+  parity, hexagonal `(q − r) mod 3`, triangular orientation, and radial index mod 3.
+
+- A small-cell fallback: when `Spacing` falls below about 1.5 device pixels, blend towards the cell's average colour
+  so that zoomed-out screens do not alias into moiré.
+
+- PostScript-style spot functions (Euclidean, round, elliptical) evaluated as a threshold field.  These give merging
+  dots and exact 0–100% coverage, and could be a `Method` alternative to drawn shapes.
+
+- Frequency-modulated (stochastic) screening and error diffusion: a different algorithm family that belongs in a separate class.
+
+- Vector path generation for SVG export
+
 *********************************************************************************************************************/
 
 #include <atomic>

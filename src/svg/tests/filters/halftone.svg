@@ -72,7 +72,7 @@
 
     <filter id="emboss" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">
       <feFlood flood-color="#b7a0c5" result="albedo"/>
-      <xvg:feHalftone in="SourceGraphic" lattice="hexagonal" spacing="9" outputMode="height" result="coverage"/>
+      <xvg:feHalftone in="SourceGraphic" lattice="hexagonal" spacing="4" outputMode="height" result="coverage"/>
       <xvg:feLighting in="coverage" in2="albedo" surfaceScale="5" diffuseConstant="0.9" specularConstant="0.45"
         specularExponent="14" ambient="#55516b">
         <feDistantLight azimuth="228" elevation="42"/>
