@@ -795,7 +795,7 @@ local err = xml.acDataFeed(nil, DATA_XML, '<first>First element</first>')
       <const name="STRIP_CDATA">Do not serialise <code>CDATA</code> sections.  Note that this option is used as a parameter, not an object flag.</const>
       <const name="STRIP_CONTENT">Strip all content from incoming XML data.</const>
       <const name="STRIP_HEADERS">XML headers found in the source data will not be included in the parsed results.</const>
-      <const name="WELL_FORMED">By default, the XML class will accept badly structured XML data.  This flag requires that XML statements must be well-formed (tags must balance) or an <code>ERR::BadData</code> error will be returned during processing.</const>
+      <const name="WELL_FORMED">Requires balanced tags.  In XML mode this also checks closing tag names, attribute quoting, character and entity references, and text outside the root elements.</const>
     </constants>
 
     <constants lookup="XMI" comment="Tag insertion options.">

@@ -93,9 +93,7 @@ static ERR XML_Clear(extXML *Self)
    Self->DocType.clear();
    Self->PublicID.clear();
    Self->SystemID.clear();
-   Self->Entities.clear();
-   Self->ParameterEntities.clear();
-   Self->Notations.clear();
+   Self->Declarations = {};
    Self->LineNo = 1;
    Self->ParseError = ERR::Okay;
    Self->modified();
@@ -575,10 +573,20 @@ static ERR XML_GetEntity(extXML *Self, struct xml::GetEntity *Args)
    if ((not Args) or Args->Name.empty() or (not Args->Value)) return log.warning(ERR::NullArgs);
    Args->Value->clear();
 
-   auto it = Self->Entities.find(Args->Name);
-   if (it IS Self->Entities.end()) return log.warning(ERR::Search);
+   if (not Self->Declarations.Parsed) return log.warning(ERR::Search);
+   const auto entity = Self->Declarations.Entities.find(Args->Name);
+   if (entity IS Self->Declarations.Entities.end()) return log.warning(ERR::Search);
+   if ((entity->second.Kind IS XMLEntityKind::UNPARSED) or
+       ((entity->second.Kind IS XMLEntityKind::EXTERNAL) and ((Self->Flags & XMF::STANDALONE) != XMF::NIL))) {
+      return log.warning(ERR::Search);
+   }
 
-   Args->Value->assign(it->second);
+   std::string value = entity->second.Value;
+   if (entity->second.Kind IS XMLEntityKind::INTERNAL) {
+      auto error = decode_entity_value(Self->Flags|XMF::PARSE_ENTITY, value, Self->Declarations);
+      if (error != ERR::Okay) return log.warning(error);
+   }
+   *Args->Value = std::move(value);
    return ERR::Okay;
 }
 
@@ -651,8 +659,8 @@ static ERR XML_GetNotation(extXML *Self, struct xml::GetNotation *Args)
    if ((not Args) or Args->Name.empty() or (not Args->Value)) return log.warning(ERR::NullArgs);
    Args->Value->clear();
 
-   auto it = Self->Notations.find(Args->Name);
-   if (it IS Self->Notations.end()) return log.warning(ERR::Search);
+   auto it = Self->Declarations.Notations.find(Args->Name);
+   if (it IS Self->Declarations.Notations.end()) return log.warning(ERR::Search);
 
    Args->Value->assign(it->second);
    return ERR::Okay;

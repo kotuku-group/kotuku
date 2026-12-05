@@ -62,6 +62,21 @@ struct XMLStringHash {
 template<typename Value> using XMLStringLookupMap = ankerl::unordered_dense::map<std::string, Value, XMLStringHash, std::equal_to<>>;
 using XMLStringMap = XMLStringLookupMap<std::string>;
 
+enum class XMLEntityKind { INTERNAL, EXTERNAL, UNPARSED };
+
+struct XMLEntity {
+   std::string Value;
+   XMLEntityKind Kind;
+};
+
+struct XMLDeclarations {
+   XMLStringLookupMap<XMLEntity> Entities;
+   XMLStringMap ParameterEntities;
+   XMLStringMap Notations;
+   bool Skipped = false;
+   bool Parsed = false;
+};
+
 struct ParseState {
    std::string_view cursor;
    int   Balance;  // Indicates that the tag structure is correctly balanced if zero
@@ -205,9 +220,7 @@ class extXML : public objXML {
    bool   StaleMap;         // True if map requires a rebuild
 
    std::shared_ptr<xml::schema::SchemaContext> SchemaContext;
-   XMLStringMap Entities; // For general entities
-   XMLStringMap ParameterEntities; // For parameter entities
-   XMLStringMap Notations; // For notation declarations
+   XMLDeclarations Declarations;
 
    // Namespace registry using kt::strhash() values, this allows us to store URIs in compact form in XTag structures.
    ankerl::unordered_dense::map<uint32_t, std::string> NSRegistry; // hash(URI) -> URI
@@ -285,8 +298,6 @@ class extXML : public objXML {
       StaleMap = true;
       Modified++;
    }
-
-   ERR resolveEntity(const std::string &Name, std::string &Value, bool Parameter = false);
 
    // Namespace utility methods
 
