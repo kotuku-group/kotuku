@@ -33,8 +33,8 @@ per normalised diagonal of the client's bounding box.
 constant height has no slope.  `TRANSPARENT` reads zero outside the input, so that the boundary of the input is
 detected as an edge.
 
-#Strength, #Angle and #HeightScale accept parameter maps configured with @FilterEffect.SetKey() or `xvg:param` child
-elements.  A mapped value scales or orients the local slope without adding slope at the edges of the map.
+#Strength, #Angle, #HeightScale, #UnitX and #UnitY accept parameter maps through @FilterEffect.SetKey() or
+`xvg:param` children.  A mapped value scales or orients the local slope without adding slope at the edges of the map.
 
 SVG documents can use the effect with the `xvg:feEdge` element.  Refer to the @SVG class for its attributes.
 
@@ -46,7 +46,9 @@ TODO: Shared 8-bit height dequantisation with `LightingFX` and `RefractionFX` fo
 
 #include "../filter_derivatives.h"
 
-enum edge_param : uint16_t { EDGE_PARAM_STRENGTH, EDGE_PARAM_ANGLE, EDGE_PARAM_HEIGHT_SCALE };
+enum edge_param : uint16_t {
+   EDGE_PARAM_STRENGTH, EDGE_PARAM_ANGLE, EDGE_PARAM_HEIGHT_SCALE, EDGE_PARAM_UNIT_X, EDGE_PARAM_UNIT_Y
+};
 
 static constexpr double EDGE_INFINITY = std::numeric_limits<double>::infinity();
 
@@ -56,7 +58,13 @@ static constexpr std::array glEdgeParams {
    filter_param_desc { "Angle", "angle", EDGE_PARAM_ANGLE,
       filter_param_kind::DOUBLE, filter_param_cadence::PIXEL, -EDGE_INFINITY, EDGE_INFINITY, FEM::CLAMP },
    filter_param_desc { "HeightScale", "heightScale", EDGE_PARAM_HEIGHT_SCALE,
-      filter_param_kind::UNIT, filter_param_cadence::PIXEL, 0.0, EDGE_INFINITY, FEM::CLAMP }
+      filter_param_kind::UNIT, filter_param_cadence::PIXEL, 0.0, EDGE_INFINITY, FEM::CLAMP },
+   filter_param_desc { "UnitX", "unitX", EDGE_PARAM_UNIT_X,
+      filter_param_kind::UNIT, filter_param_cadence::PIXEL,
+      std::numeric_limits<double>::denorm_min(), EDGE_INFINITY, FEM::CLAMP },
+   filter_param_desc { "UnitY", "unitY", EDGE_PARAM_UNIT_Y,
+      filter_param_kind::UNIT, filter_param_cadence::PIXEL,
+      std::numeric_limits<double>::denorm_min(), EDGE_INFINITY, FEM::CLAMP }
 };
 
 static filter_surface_format edge_output_format(EOM Mode)
@@ -90,7 +98,7 @@ class extEdgeFX : public extFilterEffect {
       .Params = glEdgeParams,
       .ParamActive = [](const extFilterEffect *Effect, uint16_t ParamID) {
          const auto mode = ((const extEdgeFX *)Effect)->OutputMode;
-         return (ParamID IS EDGE_PARAM_STRENGTH) or
+         return (ParamID IS EDGE_PARAM_STRENGTH) or (ParamID >= EDGE_PARAM_UNIT_X) or
             ((ParamID IS EDGE_PARAM_ANGLE) and (mode IS EOM::DIRECTIONAL)) or
             ((ParamID IS EDGE_PARAM_HEIGHT_SCALE) and (mode IS EOM::NORMAL));
       }
@@ -117,6 +125,7 @@ class extEdgeFX : public extFilterEffect {
 
 struct edge_lengths {
    double HeightScale, UnitX, UnitY, Diagonal, ScaleZ;
+   double RefX, RefY, ScaleX, ScaleY;
 };
 
 static ERR resolve_edge_lengths(const extEdgeFX &Effect, const filter_render_context &Render, edge_lengths &Lengths)
@@ -133,7 +142,7 @@ static ERR resolve_edge_lengths(const extEdgeFX &Effect, const filter_render_con
       (Effect.OutputMode IS EOM::NORMAL) ? filter_length(Effect.HeightScale, diagonal, 0.0) : 0.0,
       filter_length(Effect.UnitX, width, Effect.UnitX.Value) * scale_x,
       filter_length(Effect.UnitY, height, Effect.UnitY.Value) * scale_y,
-      diagonal, scale_z
+      diagonal, scale_z, width * scale_x, height * scale_y, scale_x, scale_y
    };
    if ((not std::isfinite(scale_z)) or (not std::isfinite(Lengths.HeightScale * scale_z)) or
        (Effect.UnitX.defined() and (not std::isfinite(Lengths.UnitX))) or
@@ -165,6 +174,33 @@ filter_sampling extEdgeFX::sampling() const
    filter_derivatives stencil;
    if (stencil.prepare(render.ToScene, lengths.UnitX, lengths.UnitY) != ERR::Okay) {
       return { filter_access::BOUNDED, invalid, invalid };
+   }
+
+   const auto x_map = active_filter_param(this, EDGE_PARAM_UNIT_X);
+   const auto y_map = active_filter_param(this, EDGE_PARAM_UNIT_Y);
+   if (x_map or y_map) {
+      const auto max_spacing = [](const filter_param_binding *Map, double Constant, double Scale,
+         double Reference, double Default) {
+         double max = std::isnan(Constant) ? Default : Constant;
+         if (Map) {
+            for (const auto &bound : { Map->Min, Map->Max }) {
+               const double value = bound.Value * (bound.scaled() ? Reference : Scale);
+               if ((not std::isfinite(value)) or (value <= 0.0)) return std::numeric_limits<double>::infinity();
+               max = std::max(max, value);
+            }
+         }
+         return max;
+      };
+      const auto &m = render.ToScene;
+      const double max_x = max_spacing(x_map, lengths.UnitX, lengths.ScaleX, lengths.RefX,
+         1.0 / std::hypot(m.sx, m.shy));
+      const double max_y = max_spacing(y_map, lengths.UnitY, lengths.ScaleY, lengths.RefY,
+         1.0 / std::hypot(m.shx, m.sy));
+      if (auto error = stencil.prepare(m, max_x, max_y); error != ERR::Okay) {
+         return { filter_access::BOUNDED, invalid, invalid, false, error };
+      }
+      // A smaller spacing than the maximum can require bilinear interpolation even when the maximum is integral.
+      stencil.IntegerGrid = false;
    }
 
    const auto [x, y] = stencil.reach(Method);
@@ -252,7 +288,13 @@ static ERR EDGEFX_Draw(extEdgeFX *Self, struct acDraw *Args)
 
    // Only the parameters that apply to the output mode are sampled.
 
-   filter_param_sampler strength_map, angle_map, height_scale_map;
+   filter_param_sampler strength_map, angle_map, height_scale_map, unit_x_map, unit_y_map;
+   if (auto error = prepare_param_sampler(Self, EDGE_PARAM_UNIT_X, lengths.UnitX, unit_x_map,
+       lengths.RefX, lengths.ScaleX); error != ERR::Okay) return error;
+   if (auto error = prepare_param_sampler(Self, EDGE_PARAM_UNIT_Y, lengths.UnitY, unit_y_map,
+       lengths.RefY, lengths.ScaleY); error != ERR::Okay) return error;
+   const bool mapped_spacing = unit_x_map.Bound or unit_y_map.Bound;
+   std::atomic_bool invalid_spacing = false;
    if (auto error = prepare_param_sampler(Self, EDGE_PARAM_STRENGTH, Self->Strength, strength_map);
        error != ERR::Okay) return error;
 
@@ -303,13 +345,30 @@ static ERR EDGEFX_Draw(extEdgeFX *Self, struct acDraw *Args)
    // The output mode is a template parameter so that the pixel loop does not branch on it.
 
    auto render_rows = [&]<EOM Mode>(int StartY, int EndY) {
+      auto local_stencil = stencil;
+      auto last_x = lengths.UnitX, last_y = lengths.UnitY;
       for (int y = StartY; y < EndY; y++) {
          const int64_t scene_y = int64_t(render.VectorClip.top) + y;
          uint8_t *byte_row = bitmap ? bitmap->Data + std::ptrdiff_t(y) * bitmap->LineWidth : nullptr;
          float *float_row = bitmap ? nullptr : numeric_data + std::ptrdiff_t(y) * float_stride;
          for (int x = output.left; x < output.right; x++) {
             const int64_t scene_x = int64_t(render.VectorClip.left) + x;
-            const auto slope = stencil.sample(heights, x + input_x, y + input_y, kernel, boundary, true);
+            if (mapped_spacing) {
+               const double ux = unit_x_map.sample_pixel(scene_x, scene_y);
+               const double uy = unit_y_map.sample_pixel(scene_x, scene_y);
+               const auto changed = [](double Value, double Last) {
+                  return (Value != Last) and (not (std::isnan(Value) and std::isnan(Last)));
+               };
+               if (changed(ux, last_x) or changed(uy, last_y)) {
+                  if (local_stencil.prepare(transform, ux, uy) != ERR::Okay) {
+                     invalid_spacing.store(true, std::memory_order_relaxed);
+                     return;
+                  }
+                  last_x = ux;
+                  last_y = uy;
+               }
+            }
+            const auto slope = local_stencil.sample(heights, x + input_x, y + input_y, kernel, boundary, true);
             const double strength = strength_map.sample_pixel(scene_x, scene_y);
 
             if constexpr (Mode IS EOM::NORMAL) {
@@ -367,7 +426,7 @@ static ERR EDGEFX_Draw(extEdgeFX *Self, struct acDraw *Args)
 
    filter_rows(output.width(), output.top, output.bottom, render_band);
 
-   return ERR::Okay;
+   return invalid_spacing.load(std::memory_order_relaxed) ? ERR::OutOfRange : ERR::Okay;
 }
 
 //********************************************************************************************************************
@@ -633,6 +692,13 @@ ERR init_edgefx(void)
 }
 
 //********************************************************************************************************************
+
+bool edgefx_clamps_mapped_edge(const extFilterEffect *Effect)
+{
+   const auto effect = (const extEdgeFX *)Effect;
+   return (effect->EdgeMode IS FEM::CLAMP) and
+      (active_filter_param(Effect, EDGE_PARAM_UNIT_X) or active_filter_param(Effect, EDGE_PARAM_UNIT_Y));
+}
 
 filter_operation describe_edgefx(const extFilterEffect *Effect)
 {

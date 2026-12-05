@@ -101,7 +101,7 @@ end
       assert(fx.set(name, 10) is ERR_OutOfRange, f'Unknown {name}')
    end
    assert(fx.percentile is 50, 'Rejected percentiles must keep the previous value')
-   assert(fx.acSetKey('RadiusX', 'SourceGraphic 0 1') is ERR_NoSupport, 'Radii cannot be mapped')
+   assert(fx.acSetKey('RadiusX', 'SourceGraphic -1 1') is ERR_OutOfRange, 'Negative radius map endpoint')
    assert(fx.acSetKey('Percentile', 'SourceGraphic 0 101') is ERR_OutOfRange, 'Map endpoint above 100')
    assert(fx.acSetKey('Percentile', 'SourceGraphic -1 0') is ERR_OutOfRange, 'Map endpoint below 0')
 end

@@ -319,14 +319,12 @@ bool test_seeding_and_order(kt::Log &Log)
       .CellHeight = 10.0,
       .Jitter = 1.0,
       .Steps = 24,
-      .StepsJitter = 0.25,
-      .WidthJitter = 0.2,
-      .HeightJitter = 0.15
+      .StepsJitter = 0.25
    };
 
    auto gen = [&](double Density, int64_t I0, int64_t I1, int64_t J0, int64_t J1) {
       std::vector<flow_strand_seed> out;
-      const flow_local_params local = { Density, 2.0, 0.0, 1.0, 1.0 };
+      const flow_local_params local = { Density, 2.0, 0.0, 1.0, 1.0, 1.0, 0.2, 0.15 };
       const int max_c = flow_max_candidates(Density);
       for (int64_t j = J0; j <= J1; j++) {
          for (int64_t i = I0; i <= I1; i++) {

@@ -32,8 +32,10 @@ Samples beyond the input's region are addressed by #EdgeMode.  The neighbourhood
 grid when the client is rotated or skewed, and samples beyond a rotated input's boundary are addressed by #EdgeMode
 against that boundary.
 
-#Percentile accepts a parameter map configured with @FilterEffect.SetKey() or an `xvg:param` child element.  A mapped
-percentile can vary continuously from erosion through the median to dilation across the image in a single pass.
+#Percentile, #RadiusX and #RadiusY accept parameter maps through @FilterEffect.SetKey() or `xvg:param` children.
+A mapped percentile can vary from erosion through the median to dilation in one pass.  Mapped radii are rounded to
+whole device pixels before selecting the neighbourhood.  Variable radii use direct selection with the same work
+limit across all ranked channels.
 
 Ranking colour images by luminance or alpha, and ranking floating-point inputs, costs time in proportion to the
 number of samples in the neighbourhood.  These modes fail with `ERR::OutOfRange` if the product of the output area
@@ -48,8 +50,6 @@ SVG documents can use the effect with the `xvg:fePercentile` element.  Refer to 
 Future work
 
 - Exact sliding radix selection for fast large-radius `LUMINANCE` and `SCALAR_F32` filtering.
-- Optional spatially mapped `RadiusX`/`RadiusY` using a multi-scale or spatially bounded direct-selection path if an
-  authoring use case justifies the extra complexity.
 - Optional weighted or circular-antialiased rank kernels (fractional radii) if smooth radius animation without
   integer stepping is needed.
 
@@ -61,10 +61,14 @@ Future work
 
 static constexpr size_t PERCENTILE_MAX_WORK = 256u * 1024u * 1024u;
 
-static constexpr uint16_t PERCENTILE_PARAM_PERCENTILE = 0;
+enum percentile_param : uint16_t { PERCENTILE_PARAM_PERCENTILE, PERCENTILE_PARAM_RADIUS_X, PERCENTILE_PARAM_RADIUS_Y };
 static constexpr std::array glPercentileParams {
    filter_param_desc { "Percentile", "percentile", PERCENTILE_PARAM_PERCENTILE,
-      filter_param_kind::DOUBLE, filter_param_cadence::PIXEL, 0.0, 100.0, FEM::CLAMP }
+      filter_param_kind::DOUBLE, filter_param_cadence::PIXEL, 0.0, 100.0, FEM::CLAMP },
+   filter_param_desc { "RadiusX", "radiusX", PERCENTILE_PARAM_RADIUS_X,
+      filter_param_kind::UNIT, filter_param_cadence::PIXEL, 0.0, std::numeric_limits<double>::infinity(), FEM::CLAMP },
+   filter_param_desc { "RadiusY", "radiusY", PERCENTILE_PARAM_RADIUS_Y,
+      filter_param_kind::UNIT, filter_param_cadence::PIXEL, 0.0, std::numeric_limits<double>::infinity(), FEM::CLAMP }
 };
 
 class extPercentileFX : public extFilterEffect {
@@ -95,7 +99,18 @@ class extPercentileFX : public extFilterEffect {
 //********************************************************************************************************************
 // Percentages use the untransformed filter region.  An undefined radius skips all scaling and uses one device pixel.
 
-static ERR resolve_percentile_radii(const extPercentileFX &Effect, const filter_render_context &Render, int &X, int &Y)
+struct percentile_radius {
+   double Constant, Reference, UnitScale;
+   int Maximum;
+};
+
+static int round_percentile_radius(double Radius)
+{
+   return int(std::floor(Radius + 0.5));
+}
+
+static ERR resolve_percentile_radii(const extPercentileFX &Effect, const filter_render_context &Render,
+   percentile_radius &X, percentile_radius &Y)
 {
    double unit_x = 1.0, unit_y = 1.0;
    if (Render.PrimitiveUnits IS VUNIT::BOUNDING_BOX) {
@@ -108,20 +123,39 @@ static ERR resolve_percentile_radii(const extPercentileFX &Effect, const filter_
    }
 
    const auto [scale_x, scale_y] = Render.axis_scales();
-   const auto to_pixels = [](const Unit &Radius, double Reference, double Units, double Scale) {
-      if (not Radius.defined()) return 1.0;
-      const double length = filter_length(Radius, Reference, 0.0) * (Radius.scaled() ? 1.0 : Units);
-      return std::floor(length * Scale + 0.5);
+   auto resolve = [&](percentile_param ID, const Unit &Radius, double Reference, double Units, double DeviceScale,
+      percentile_radius &Result) {
+      const double constant = Radius.defined() ?
+         (Radius.Value * (Radius.scaled() ? Reference : Units)) * DeviceScale : 1.0;
+      Reference *= DeviceScale;
+      const double scale = Units * DeviceScale;
+      double max = constant;
+      if (const auto map = active_filter_param(&Effect, ID)) {
+         for (const auto &bound : { map->Min, map->Max }) {
+            const double value = bound.Value * (bound.scaled() ? Reference : scale);
+            if (not std::isfinite(value)) return ERR::OutOfRange;
+            max = std::max(max, value);
+         }
+      }
+      if ((not std::isfinite(max)) or (max < 0.0) or (max >= percentile_rank::MAX_RADIUS + 0.5)) {
+         return ERR::OutOfRange;
+      }
+
+      Result = { constant, Reference, scale, round_percentile_radius(max) };
+      return ERR::Okay;
    };
+   if (auto error = resolve(PERCENTILE_PARAM_RADIUS_X, Effect.RadiusX, Render.FilterRegion.width(),
+       unit_x, scale_x, X); error != ERR::Okay) return error;
+   return resolve(PERCENTILE_PARAM_RADIUS_Y, Effect.RadiusY, Render.FilterRegion.height(), unit_y, scale_y, Y);
+}
 
-   const double x = to_pixels(Effect.RadiusX, Render.FilterRegion.width(), unit_x, scale_x);
-   const double y = to_pixels(Effect.RadiusY, Render.FilterRegion.height(), unit_y, scale_y);
-   if ((not std::isfinite(x)) or (not std::isfinite(y)) or (x < 0) or (y < 0) or
-       (x > percentile_rank::MAX_RADIUS) or (y > percentile_rank::MAX_RADIUS)) return ERR::OutOfRange;
-
-   X = int(x);
-   Y = int(y);
-   return ERR::Okay;
+static percentile_rank::footprint percentile_footprint(MKS Shape, int RX, int RY)
+{
+   switch (Shape) {
+      case MKS::ELLIPSE: return percentile_rank::footprint::ellipse(RX, RY);
+      case MKS::CROSS: return percentile_rank::footprint::cross(RX, RY);
+      default: return percentile_rank::footprint::rectangle(RX, RY);
+   }
 }
 
 //********************************************************************************************************************
@@ -134,7 +168,7 @@ filter_sampling extPercentileFX::sampling() const
       return { filter_access::BOUNDED, invalid, invalid, false, ERR::InvalidState };
    }
 
-   int rx, ry;
+   percentile_radius rx, ry;
    if (auto error = resolve_percentile_radii(*this, *Filter->Render, rx, ry); error != ERR::Okay) {
       if (error IS ERR::NothingDone) return {};
       return { filter_access::BOUNDED, invalid, invalid, false, error };
@@ -143,9 +177,9 @@ filter_sampling extPercentileFX::sampling() const
    if ((EdgeMode IS FEM::REPEAT) or (EdgeMode IS FEM::MIRROR)) {
       return { filter_access::FULL_INPUT, filter_sampling::UNBOUNDED, filter_sampling::UNBOUNDED, true };
    }
-   if ((rx IS 0) and (ry IS 0)) return {};
+   if ((rx.Maximum IS 0) and (ry.Maximum IS 0)) return {};
 
-   return { filter_access::BOUNDED, double(rx) + 1.0, double(ry) + 1.0 };
+   return { filter_access::BOUNDED, double(rx.Maximum) + 1.0, double(ry.Maximum) + 1.0 };
 }
 
 //********************************************************************************************************************
@@ -181,11 +215,19 @@ struct percentile_source {
 };
 
 struct percentile_control {
-   filter_param_sampler Sampler;
+   filter_param_sampler Sampler, RadiusX, RadiusY;
    int OriginX, OriginY;
+   MKS Shape;
+   bool VariableFootprint = false;
 
    double sample(int X, int Y) const {
       return Sampler.sample_pixel(int64_t(OriginX) + X, int64_t(OriginY) + Y);
+   }
+
+   std::pair<int, int> radii(int X, int Y) const {
+      const auto sx = int64_t(OriginX) + X, sy = int64_t(OriginY) + Y;
+      return { round_percentile_radius(RadiusX.sample_pixel(sx, sy)),
+         round_percentile_radius(RadiusY.sample_pixel(sx, sy)) };
    }
 };
 
@@ -220,7 +262,7 @@ static void draw_percentile_bands(const TClipRectangle<int> &Output, int Workers
 
 template <class Sample, class Draw>
 static ERR draw_percentile_selection(extPercentileFX *Self, const TClipRectangle<int> &Output,
-   const percentile_rank::footprint &Kernel, int Workers, Draw DrawPixel)
+   const percentile_rank::footprint &Kernel, int Workers, const percentile_control &Control, Draw DrawPixel)
 {
    constexpr size_t SMALL_KERNEL = 9;
    const auto samples = Kernel.samples();
@@ -232,8 +274,19 @@ static ERR draw_percentile_selection(extPercentileFX *Self, const TClipRectangle
    draw_percentile_bands(Output, Workers, [&](const percentile_rank::area &Band, int Worker) {
       std::array<Sample, SMALL_KERNEL> small;
       std::span<Sample> buffer(scratch ? scratch + samples * Worker : small.data(), samples);
+      auto local = Kernel;
+      std::pair<int, int> previous { -1, -1 };
       for (int y=Band.Top; y < Band.Top + Band.Height; ++y) {
-         for (int x=Band.Left; x < Band.Left + Band.Width; ++x) DrawPixel(x, y, buffer);
+         for (int x=Band.Left; x < Band.Left + Band.Width; ++x) {
+            if (Control.VariableFootprint) {
+               const auto radii = Control.radii(x, y);
+               if (radii != previous) {
+                  local = percentile_footprint(Control.Shape, radii.first, radii.second);
+                  previous = radii;
+               }
+            }
+            DrawPixel(x, y, local, buffer);
+         }
       }
    });
    return ERR::Okay;
@@ -269,9 +322,10 @@ static ERR draw_percentile_scalar(extPercentileFX *Self, const percentile_source
       return ERR::Okay;
    }
 
-   return draw_percentile_selection<float>(Self, Output, Kernel, Workers, [&](int X, int Y, std::span<float> Buffer) {
-      write(X, Y, percentile_rank::select_scalar(Kernel, X, Y, Control.sample(X, Y), Buffer, read));
-   });
+   return draw_percentile_selection<float>(Self, Output, Kernel, Workers, Control,
+      [&](int X, int Y, const auto &Local, std::span<float> Buffer) {
+         write(X, Y, percentile_rank::select_scalar(Local, X, Y, Control.sample(X, Y), Buffer, read));
+      });
 }
 
 //********************************************************************************************************************
@@ -339,6 +393,25 @@ static ERR draw_percentile_components(extPercentileFX *Self, const percentile_so
    const size_t columns = percentile_rank::rectangle_columns(Output.width(), rx);
    const bool ranked_alpha = Self->AlphaMode IS PAM::RANKED;
    const int channels = ranked_alpha ? 4 : 3;
+   if (Control.VariableFootprint) {
+      return draw_percentile_selection<uint8_t>(Self, Output, Kernel, Workers, Control,
+         [&](int X, int Y, const auto &Local, std::span<uint8_t> Buffer) {
+            auto out = Target.pixel(X, Y);
+            for (int c = 0; c < channels; ++c) {
+               auto read = [&](int SX, int SY) {
+                  const auto pixel = Source.pixel(SX, SY);
+                  return pixel ? pixel[Input[c]] : uint8_t(0);
+               };
+               out[Target.Channels[c]] = percentile_rank::select_byte(Local, X, Y, Control.sample(X, Y), Buffer, read);
+            }
+            auto &alpha = out[Target.Channels[3]];
+            if (not ranked_alpha) {
+               const auto pixel = Source.pixel(X, Y);
+               alpha = pixel ? pixel[Input[3]] : 0;
+            }
+            if (not alpha) std::memset(out, 0, 4);
+         });
+   }
    percentile_rank::histogram *scratch = nullptr;
    int histogram_workers = Workers;
 
@@ -446,9 +519,9 @@ static ERR draw_percentile_pixels(extPercentileFX *Self, const percentile_source
    Read ReadSample)
 {
    const bool preserve = Self->AlphaMode IS PAM::PRESERVE;
-   return draw_percentile_selection<percentile_rank::pixel_sample<Key>>(Self, Output, Kernel, Workers,
-      [&](int X, int Y, std::span<percentile_rank::pixel_sample<Key>> Buffer) {
-         const auto packed = percentile_rank::select_pixel(Kernel, X, Y, Control.sample(X, Y), Buffer, ReadSample);
+   return draw_percentile_selection<percentile_rank::pixel_sample<Key>>(Self, Output, Kernel, Workers, Control,
+      [&](int X, int Y, const auto &Local, std::span<percentile_rank::pixel_sample<Key>> Buffer) {
+         const auto packed = percentile_rank::select_pixel(Local, X, Y, Control.sample(X, Y), Buffer, ReadSample);
          const auto pixel = std::bit_cast<std::array<uint8_t, 4>>(packed);
          uint8_t alpha = pixel[Input[3]];
          if (preserve) {
@@ -513,7 +586,7 @@ static ERR PERCENTILEFX_Draw(extPercentileFX *Self, struct acDraw *Args)
    if (not step) return ERR::InvalidState;
    const auto &render = *Self->Filter->Render;
 
-   int rx, ry;
+   percentile_radius rx, ry;
    if (auto error = resolve_percentile_radii(*Self, render, rx, ry); error != ERR::Okay) {
       return (error IS ERR::NothingDone) ? ERR::Okay : error;
    }
@@ -539,16 +612,23 @@ static ERR PERCENTILEFX_Draw(extPercentileFX *Self, struct acDraw *Args)
    const auto output = filter_producer_region(render.Transform, step->Subregion, clip);
    if (not output.valid()) return ERR::Okay;
 
-   const auto kernel = [&]() {
-      switch (Self->KernelShape) {
-         case MKS::ELLIPSE: return percentile_rank::footprint::ellipse(rx, ry);
-         case MKS::CROSS: return percentile_rank::footprint::cross(rx, ry);
-         default: return percentile_rank::footprint::rectangle(rx, ry);
-      }
-   }();
+   percentile_control control { {}, {}, {}, render.VectorClip.left, render.VectorClip.top, Self->KernelShape };
+   if (auto error = prepare_param_sampler(Self, PERCENTILE_PARAM_PERCENTILE, Self->Percentile, control.Sampler);
+       error != ERR::Okay) return error;
+   if (auto error = prepare_param_sampler(Self, PERCENTILE_PARAM_RADIUS_X, rx.Constant, control.RadiusX,
+       rx.Reference, rx.UnitScale); error != ERR::Okay) return error;
+   if (auto error = prepare_param_sampler(Self, PERCENTILE_PARAM_RADIUS_Y, ry.Constant, control.RadiusY,
+       ry.Reference, ry.UnitScale); error != ERR::Okay) return error;
 
-   if ((kernel.samples() > 1) and (scalar or (Self->RankMode != PRM::COMPONENTS)) and
-       (size_t(output.width()) * output.height() > PERCENTILE_MAX_WORK / kernel.samples())) {
+   const auto variable = [](const filter_param_sampler &Map, int Maximum) {
+      return Map.Bound and (round_percentile_radius(std::min({ Map.Constant, Map.Min, Map.Max })) != Maximum);
+   };
+   control.VariableFootprint = variable(control.RadiusX, rx.Maximum) or variable(control.RadiusY, ry.Maximum);
+   const auto kernel = percentile_footprint(Self->KernelShape, rx.Maximum, ry.Maximum);
+   const bool component_rank = (not scalar) and (Self->RankMode IS PRM::COMPONENTS);
+   const int channels = component_rank ? ((Self->AlphaMode IS PAM::RANKED) ? 4 : 3) : 1;
+   if ((kernel.samples() > 1) and (control.VariableFootprint or (not component_rank)) and
+       (size_t(output.width()) * output.height() > PERCENTILE_MAX_WORK / (kernel.samples() * channels))) {
       kt::Log("PercentileFX").warning("The neighbourhood rank exceeds the work budget.");
       return ERR::OutOfRange;
    }
@@ -561,9 +641,6 @@ static ERR PERCENTILEFX_Draw(extPercentileFX *Self, struct acDraw *Args)
       if (not source.Bitmap) return ERR::InvalidState;
    }
 
-   percentile_control control { {}, render.VectorClip.left, render.VectorClip.top };
-   if (auto error = prepare_param_sampler(Self, PERCENTILE_PARAM_PERCENTILE, Self->Percentile, control.Sampler);
-       error != ERR::Okay) return error;
    if (not active_filter_step(Self)) return ERR::InvalidState;
 
    const auto producer = step->Inputs.front().Producer;

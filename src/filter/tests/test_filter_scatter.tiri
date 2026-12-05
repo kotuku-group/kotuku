@@ -1169,6 +1169,9 @@ end
          check fx.acSetKey('HueJitter', f'#{white.id} 0 30')
          check fx.acSetKey('ChromaJitter', f'#{white.id} 0 0.05')
          check fx.acSetKey('LightJitter', f'#{white.id} 0 0.1')
+         check fx.acSetKey('SizeJitter', f'#{white.id} 0 0.6')
+         check fx.acSetKey('RotationJitter', f'#{white.id} 0 45')
+         check fx.acSetKey('AspectJitter', f'#{white.id} 0 0.85')
          local zero = Size.endsWith('%') ? '0%' : '0'
          check fx.acSetKey('Density', f'#{white.id} 0 1.5')
          check fx.acSetKey('Size', f'#{white.id} {zero} {Size}')
@@ -1177,7 +1180,7 @@ end
          check fx.acSetKey('TintAmount', f'#{white.id} 0 0.7')
       else
          apply(fx, { density=1.5, size=Size, rotation=30, opacity=0.6, tintAmount=0.7, hueJitter=30,
-            chromaJitter=0.05, lightJitter=0.1 })
+            chromaJitter=0.05, lightJitter=0.1, sizeJitter=0.6, rotationJitter=45, aspectJitter=0.85 })
       end
       return render(scene)
    end

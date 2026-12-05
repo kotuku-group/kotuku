@@ -16,7 +16,7 @@ scatter_layer default_layer(int64_t Seed = 1)
 {
    return {
       .Seed = scatter_layer_seed(Seed, 0), .OriginX = 0, .OriginY = 0, .CellWidth = 10, .CellHeight = 10,
-      .Jitter = 1, .SizeScale = 1, .SizeJitter = 0.25, .RotationJitter = 180, .AspectJitter = 0.5,
+      .Jitter = 1, .SizeScale = 1,
       .OpacityScale = 1, .Layer = 0
    };
 }
@@ -26,7 +26,7 @@ std::vector<scatter_candidate> generate(const scatter_layer &Layer, const scatte
    double HueJitter = 0, double ChromaJitter = 0, double LightJitter = 0)
 {
    std::vector<scatter_candidate> result;
-   const scatter_local local = { Density, 5, 0, 1, 0, HueJitter, ChromaJitter, LightJitter };
+   const scatter_local local = { Density, 5, 0, 1, 0, HueJitter, ChromaJitter, LightJitter, 0.25, 180, 0.5 };
    for (int64_t j = J0; j <= J1; j++) {
       for (int64_t i = I0; i <= I1; i++) {
          scatter_cell(Layer, Weights, Extents, i, j, i, j, scatter_max_candidates(Density),
@@ -294,7 +294,7 @@ bool test_periods(kt::Log &Log)
    CHECK(weights.build(w), "Weights failed");
    const scatter_extent extents[] = { { 1, 1 }, { 2, 1 } };
    const auto layer = default_layer(3);
-   const scatter_local local = { 2.5, 5, 0, 1, 0 };
+   const scatter_local local = { 2.5, 5, 0, 1, 0, 0, 0, 0, 0.25, 180, 0.5 };
    const int64_t P = 4;
 
    for (int64_t j = -2; j < 3; j++) {

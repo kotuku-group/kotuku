@@ -425,3 +425,22 @@ end
    local partial <close> = drawScene(scene, clip)
    assertEqualRegion(box, partial, clip.left, clip.top, clip.right, clip.bottom)
 end
+
+@Test function MappedInsideIORCanLeavePartOfTheImageUnrefracted()
+   local scene <close>, filter = makeScene()
+   local image = positionImage(filter)
+   local height = scalarRamp(filter)
+   local mask = filter.new('FloodFX', { x=SIZE / 2, width=SIZE / 2, colour='1,1,1,1' })
+   local fx = filter.new('RefractionFX', { input=image, heightMap=height, outsideIOR=1, insideIOR=1,
+      heightScale=12, thickness=80, edgeMode=FEM_CLAMP })
+   local identity <close> = drawScene(scene)
+   fx.insideIOR = 1.7
+   local fixed <close> = drawScene(scene)
+   fx.insideIOR = 1
+   check fx.acSetKey('InsideIOR', f'#{mask.id} 1 1.7 alpha stored transparent')
+   local mapped <close> = drawScene(scene)
+   assertEqualRegion(mapped, identity, 0, 0, SIZE / 2, SIZE)
+   assertEqualRegion(mapped, fixed, SIZE / 2, 0, SIZE, SIZE)
+   assert(pixel(mapped, SIZE / 2, SIZE / 2) != pixel(identity, SIZE / 2, SIZE / 2),
+      'A map must be able to activate refraction where the constant indices are equal')
+end

@@ -159,9 +159,6 @@ struct scatter_layer {
    double CellWidth, CellHeight;
    double Jitter;              // [0, 1]
    double SizeScale;           // Multiplies the local size; LayerScale^L
-   double SizeJitter;          // [0, 1]
-   double RotationJitter;      // Degrees, >= 0
-   double AspectJitter;        // [0, SCATTER_MAX_ASPECT]
    double FlipX = 0;           // Probability of mirroring a particle horizontally, [0, 1]
    double FlipY = 0;           // Probability of mirroring a particle vertically, [0, 1]
    double OpacityScale;        // Multiplies the local opacity; LayerOpacity^L
@@ -174,6 +171,9 @@ struct scatter_layer {
 struct scatter_local {
    double Density, Size, Rotation, Opacity, TintAmount;
    double HueJitter = 0, ChromaJitter = 0, LightJitter = 0;
+   double SizeJitter;          // [0, 1]
+   double RotationJitter;      // Degrees, >= 0
+   double AspectJitter;        // [0, SCATTER_MAX_ASPECT]
 };
 
 // Width and height of a motif's source rectangle, used for its aspect ratio.
@@ -259,9 +259,9 @@ inline void scatter_cell(const scatter_layer &Layer, const scatter_weights &Weig
 
       c.Motif = Weights.select(scatter_unit(key, SCATTER_U_MOTIF));
       const scatter_extent extent = (c.Motif < Extents.size()) ? Extents[c.Motif] : scatter_extent { 0, 0 };
-      scatter_dimensions(local.Size * Layer.SizeScale, Layer.SizeJitter, Layer.AspectJitter, extent,
+      scatter_dimensions(local.Size * Layer.SizeScale, local.SizeJitter, local.AspectJitter, extent,
          scatter_unit(key, SCATTER_U_SIZE), scatter_unit(key, SCATTER_U_ASPECT), c.Width, c.Height);
-      c.Angle = local.Rotation + (2.0 * scatter_unit(key, SCATTER_U_ROTATION) - 1.0) * Layer.RotationJitter;
+      c.Angle = local.Rotation + (2.0 * scatter_unit(key, SCATTER_U_ROTATION) - 1.0) * local.RotationJitter;
       c.Opacity = std::clamp(local.Opacity, 0.0, 1.0) * Layer.OpacityScale;
       c.TintAmount = std::clamp(local.TintAmount, 0.0, 1.0);
 

@@ -729,3 +729,19 @@ end
    local missing <close> = draw(scene, nil, '0,0,255,255')
    expectPixel(missing, 24, 24, '0,0,255,255', 'An overflowing field rejects the render when a sample uses it')
 end
+
+@Test function MappedSpreadUsesTheMinorAxisAtTheDestination()
+   local scene <close>, filter = makeScene()
+   local input = filter.new('FloodFX', { x=13, y=12, width=24, height=8, colour='1,1,1,1' })
+   local mask = filter.new('FloodFX', { x=24, y=0, width=24, height=SIZE, colour='1,1,1,1' })
+   local fx = filter.new('MotionBlurFX', { input=input, x=0, y=0, width=SIZE, height=SIZE,
+      length=16, angle=0, kernel=MBK_BOX })
+   local no_spread <close> = draw(scene)
+   fx.spread = 1
+   local full_spread <close> = draw(scene)
+   fx.spread = 0
+   check fx.acSetKey('Spread', f'#{mask.id} 0 1 alpha stored transparent')
+   local mapped <close> = draw(scene)
+   compare(mapped, no_spread, 'Zero mapped spread', { left=0, top=0, right=24, bottom=SIZE })
+   compare(mapped, full_spread, 'Mapped minor support', { left=24, top=0, right=SIZE, bottom=SIZE })
+end

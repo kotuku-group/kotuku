@@ -208,6 +208,7 @@ struct filter_effect_extension {
    std::span<const filter_param_desc> Params = {};
    bool (*ParamsActive)(const extFilterEffect *) = nullptr; // Optional guard for the current effect settings
    bool (*ParamActive)(const extFilterEffect *, uint16_t ParamID) = nullptr; // Optional guard for individual maps
+   ERR (*ValidateParam)(const extFilterEffect *, uint16_t ParamID, const Unit &Min, const Unit &Max) = nullptr;
 };
 
 enum class filter_alpha { STRAIGHT, PREMULTIPLIED };
@@ -910,6 +911,8 @@ std::pair<double, double> flow_map_reach(const extFilterEffect *, const filter_r
 
 std::pair<double, double> paving_map_reach(const extFilterEffect *, const filter_render_context &);
 bool percentilefx_clamps_edge(const extFilterEffect *);
+bool convolvefx_clamps_mapped_edge(const extFilterEffect *);
+bool edgefx_clamps_mapped_edge(const extFilterEffect *);
 bool motionblurfx_clamps_edge(const extFilterEffect *);
 TClipRectangle<double> offsetfx_source_read(const extFilterEffect *, const TClipRectangle<double> &);
 ERR radialblurfx_source_read(const filter_render_context &, const filter_step &, const TClipRectangle<double> &,

@@ -1191,3 +1191,31 @@ end
    assert(crc(after_delete) is crc(mid_ref), 'Deleting producer must detach TurbulenceFX parameter map')
    assert(crc(after_delete_cached) is crc(mid_ref), 'Repeated draw after unbinding must remain identical')
 end
+
+@Test function LacunarityMapUsesTheLocalOctaveMultiplier()
+   local scene <close> = obj.new('VectorScene', { pageWidth=SIZE, pageHeight=SIZE, compliance=VSC_NONE })
+   local root = scene.new('VectorViewport', { width=SIZE, height=SIZE, colourSpace=VCS_SRGB })
+   local filter = scene.new('VectorFilter', {
+      units=VUNIT_USERSPACE, primitiveUnits=VUNIT_USERSPACE, x=0, y=0, width=SIZE, height=SIZE,
+      colourSpace=VCS_SRGB
+   })
+   check scene.mtAddDef('noise', filter)
+   root.new('VectorRectangle', { width=SIZE, height=SIZE, fill='white', filter='url(#noise)' })
+   local mask = filter.new('FloodFX', { colour='1,1,1,1' })
+   local fx = filter.new('TurbulenceFX', {
+      type=TB_NOISE, fx=0.05, fy=0.08, seed=7, octaves=4, phase=0.19, lacunarity=3.25
+   })
+   local fixed <close> = drawScene(scene)
+   fx.lacunarity = 2
+   local default <close> = drawScene(scene)
+   check fx.acSetKey('Lacunarity', f'#{mask.id} 1 3.25')
+   local mapped <close> = drawScene(scene)
+   assert(crc(mapped) is crc(fixed), 'Constant lacunarity maps must match the corresponding octave stack')
+   assert(crc(mapped) != crc(default), 'A lacunarity map must vary the octave multiplier')
+
+   fx.phasePeriod = 2
+   local periodic <close> = drawScene(scene)
+   check fx.acSetKey('Lacunarity', 'none')
+   local periodic_constant <close> = drawScene(scene)
+   assert(crc(periodic) is crc(periodic_constant), 'A period must leave the constant lacunarity active')
+end

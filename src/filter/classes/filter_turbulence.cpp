@@ -74,7 +74,7 @@ struct turbulence_mapping {
 };
 
 enum turbulence_param : uint16_t {
-   TURB_PARAM_PERSISTENCE, TURB_PARAM_PHASE
+   TURB_PARAM_PERSISTENCE, TURB_PARAM_PHASE, TURB_PARAM_LACUNARITY
 };
 
 static constexpr std::array glTurbulenceParams {
@@ -82,7 +82,9 @@ static constexpr std::array glTurbulenceParams {
       filter_param_kind::DOUBLE, filter_param_cadence::PIXEL, 0.0, 1.0 },
    filter_param_desc { "Phase", "phase", TURB_PARAM_PHASE,
       filter_param_kind::DOUBLE, filter_param_cadence::PIXEL,
-      -std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity() }
+      -std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity() },
+   filter_param_desc { "Lacunarity", "lacunarity", TURB_PARAM_LACUNARITY,
+      filter_param_kind::DOUBLE, filter_param_cadence::PIXEL, 1.0, 8.0 }
 };
 
 class extTurbulenceFX : public extFilterEffect {
@@ -113,7 +115,7 @@ class extTurbulenceFX : public extFilterEffect {
    int    PhasePeriod = 0;
    double Phase = 0;
    filter_effect_extension Extension = {
-      {}, filter_surface_format::RGBA8, nullptr, glTurbulenceParams, &params_active
+      {}, filter_surface_format::RGBA8, nullptr, glTurbulenceParams, &params_active, &param_active
    };
    std::unique_ptr<GradientColours> Colours;
 
@@ -123,6 +125,13 @@ class extTurbulenceFX : public extFilterEffect {
       if ((self->Compliance IS FXC::SVG1) or (self->Compliance IS FXC::SVG2)) return false;
       return (not self->Filter) or (not self->Filter->Scene) or (self->Filter->Scene->Compliance IS VSC::NONE);
    }
+   static bool param_active(const extFilterEffect *Effect, uint16_t ParamID) {
+      if (ParamID != TURB_PARAM_LACUNARITY) return true;
+      const auto self = (const extTurbulenceFX *)Effect;
+      return (self->Octaves > 1) and (not self->Stitch) and
+         (not self->PeriodX) and (not self->PeriodY) and (not self->PhasePeriod);
+   }
+
    objBitmap *Bitmap = nullptr;
    double Gradient[GSIZE][LSIZE][GSUBSIZE];
    int    Lattice[LSIZE];
@@ -249,15 +258,15 @@ class extTurbulenceFX : public extFilterEffect {
 
    template <bool Periodic = false, bool Animated = false>
    double noise_sum(uint8_t Channel, double X, double Y, double FrequencyX, double FrequencyY,
-      int StitchWidth, int StitchHeight, int WrapX, int WrapY, int PeriodX = 0, int PeriodY = 0, double Z = 0,
-      int ZPeriod = 0, double OctavePersistence = -1.0) const {
+      int StitchWidth, int StitchHeight, int WrapX, int WrapY, int PeriodX, int PeriodY, double Z,
+      int ZPeriod, double OctavePersistence, double OctaveLacunarity) const {
       double sum = 0.0;
       double vx = X * FrequencyX;
       double vy = Y * FrequencyY;
       double vz = Z;
       double ratio = 1.0;
       double weight = 1.0; // RIDGED weights each octave by the one before it
-      const double octave_persistence = (OctavePersistence >= 0.0) ? OctavePersistence : Persistence;
+      const double octave_persistence = OctavePersistence;
       // Draw rejects a stitched or periodic stack of several octaves with a fractional lacunarity.
       const int stitch_lacunarity = int(Lacunarity);
       for (int n=0; n < Octaves; n++) {
@@ -282,8 +291,8 @@ class extTurbulenceFX : public extFilterEffect {
             }
             default: sum += fabs(noise) * ratio;
          }
-         vx *= Lacunarity;
-         vy *= Lacunarity;
+         vx *= OctaveLacunarity;
+         vy *= OctaveLacunarity;
          ratio *= octave_persistence;
          if (Stitch) {
             // Equivalent to the SVG update '2 * Wrap - PerlinN' when the lacunarity is 2.
@@ -300,7 +309,7 @@ class extTurbulenceFX : public extFilterEffect {
             }
          }
          if constexpr (Animated) {
-            vz *= Lacunarity;
+            vz *= OctaveLacunarity;
             // Draw rejects a phase period with several octaves and a fractional lacunarity.
             if (n + 1 < Octaves) ZPeriod *= stitch_lacunarity;
          }
@@ -505,12 +514,14 @@ static ERR TURBULENCEFX_Draw(extTurbulenceFX *Self, struct acDraw *Args)
       if (angle != 0) domain.rotate(-angle * agg::pi / 180.0);
    }
 
-   const bool mapped = has_param_maps(Self);
-   filter_param_sampler persistence_map, phase_map;
+   const bool mapped = not planned_filter_params(Self).empty();
+   filter_param_sampler persistence_map, phase_map, lacunarity_map;
    if (mapped) {
       if (auto error = prepare_param_sampler(Self, TURB_PARAM_PERSISTENCE, Self->Persistence, persistence_map);
           error != ERR::Okay) return error;
       if (auto error = prepare_param_sampler(Self, TURB_PARAM_PHASE, Self->Phase, phase_map);
+          error != ERR::Okay) return error;
+      if (auto error = prepare_param_sampler(Self, TURB_PARAM_LACUNARITY, Self->Lacunarity, lacunarity_map);
           error != ERR::Okay) return error;
       Self->Dirty = true;
    }
@@ -553,7 +564,9 @@ static ERR TURBULENCEFX_Draw(extTurbulenceFX *Self, struct acDraw *Args)
    // Leave room for PerlinN, the adjacent lattice point and the stitched subtraction.
 
    constexpr double limit = std::numeric_limits<int>::max() / 4.0;
-   const double finest = std::pow(lacunarity, std::max(octaves - 1, 0));
+   double min_lacunarity, max_lacunarity;
+   param_range_bounds(Self, TURB_PARAM_LACUNARITY, lacunarity, min_lacunarity, max_lacunarity);
+   const double finest = std::pow(max_lacunarity, std::max(octaves - 1, 0));
    const auto lattice_fits = [finest](double Extent, double Frequency) {
       return Extent * std::abs(Frequency) * finest < limit;
    };
@@ -626,7 +639,7 @@ static ERR TURBULENCEFX_Draw(extTurbulenceFX *Self, struct acDraw *Args)
    const int origin_px = render.VectorClip.left;
    const int origin_py = render.VectorClip.top;
 
-   filter_rows(width, 0, height, [=, &persistence_map, &phase_map](int start, int end) {
+   filter_rows(width, 0, height, [=, &persistence_map, &phase_map, &lacunarity_map](int start, int end) {
       auto render = [&](auto WritePixel) {
          for (int y=start; y < end; ++y) {
             const int sy = origin_py + y;
@@ -639,6 +652,7 @@ static ERR TURBULENCEFX_Draw(extTurbulenceFX *Self, struct acDraw *Args)
                if (has_domain) domain.transform(&px, &py);
 
                double pixel_persistence = Self->Persistence;
+               double pixel_lacunarity = lacunarity;
                double pixel_phase = phase;
                bool pixel_animated = animated;
                turbulence_mapping pixel_mapping = mapping;
@@ -655,6 +669,7 @@ static ERR TURBULENCEFX_Draw(extTurbulenceFX *Self, struct acDraw *Args)
                         pixel_mapping.Total = total;
                      }
                   }
+                  if (lacunarity_map.Bound) pixel_lacunarity = lacunarity_map.sample_pixel(sx, sy);
                   if (phase_map.Bound) {
                      const double raw_phase = phase_map.sample_pixel(sx, sy);
                      pixel_phase = phase_period ? std::fmod(raw_phase, double(phase_period)) : raw_phase;
@@ -666,20 +681,21 @@ static ERR TURBULENCEFX_Draw(extTurbulenceFX *Self, struct acDraw *Args)
                   if (pixel_animated) {
                      if (periodic) {
                         return Self->noise_sum<true, true>(Channel, px, py, fx, fy, 0, 0, 0, 0,
-                           Self->PeriodX, Self->PeriodY, pixel_phase, phase_period, pixel_persistence);
+                           Self->PeriodX, Self->PeriodY, pixel_phase, phase_period, pixel_persistence,
+                           pixel_lacunarity);
                      }
 
                      return Self->noise_sum<false, true>(Channel, px, py, fx, fy, stitch_width, stitch_height,
-                        wrap_x, wrap_y, 0, 0, pixel_phase, phase_period, pixel_persistence);
+                        wrap_x, wrap_y, 0, 0, pixel_phase, phase_period, pixel_persistence, pixel_lacunarity);
                   }
 
                   if (periodic) {
                      return Self->noise_sum<true>(Channel, px, py, fx, fy, 0, 0, 0, 0,
-                        Self->PeriodX, Self->PeriodY, 0, 0, pixel_persistence);
+                        Self->PeriodX, Self->PeriodY, 0, 0, pixel_persistence, pixel_lacunarity);
                   }
 
                   return Self->noise_sum(Channel, px, py, fx, fy, stitch_width, stitch_height, wrap_x, wrap_y,
-                     0, 0, 0, 0, pixel_persistence);
+                     0, 0, 0, 0, pixel_persistence, pixel_lacunarity);
                };
 
                WritePixel(x, y, covered, sum, pixel_mapping);
@@ -979,6 +995,9 @@ Each octave samples the noise Lacunarity times more finely than the previous one
 [1, 8] and defaults to 2, the fixed multiplier of SVG.  If #Stitch is enabled and there is more than one octave, the
 value must be an integer, otherwise `Draw` fails with `ERR::InvalidValue`.  The same applies if #PeriodX or #PeriodY
 is set.  This is a Kōtuku extension; see #Compliance.
+
+Bind a parameter map with @FilterEffect.SetKey() to vary this multiplier per pixel in extended mode with two or
+more octaves.  This map is ignored when #Stitch or any lattice period is active.
 
 *********************************************************************************************************************/
 

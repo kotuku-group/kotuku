@@ -134,6 +134,8 @@ static bool clamps_filter_input(const filter_step &Step)
 {
    switch (Step.Effect->classID()) {
       case CLASSID::PERCENTILEFX: return percentilefx_clamps_edge(Step.Effect);
+      case CLASSID::CONVOLVEFX: return convolvefx_clamps_mapped_edge(Step.Effect);
+      case CLASSID::EDGEFX: return edgefx_clamps_mapped_edge(Step.Effect);
       case CLASSID::MOTIONBLURFX: return motionblurfx_clamps_edge(Step.Effect);
       default: return false;
    }
@@ -332,6 +334,17 @@ static ERR include_radial_inputs(filter_render_context &Render, TClipRectangle<d
          if (auto error = radialblurfx_source_read(Render, step, output, read); error != ERR::Okay) return error;
          capture.expanding(output);
          require(step.Inputs.front(), read, true);
+         for (const auto &input : step.Inputs.subspan(1)) {
+            auto map_read = output;
+            if (input.Producer) {
+               auto domain = input.Producer->Subregion;
+               domain.shrinking(Render.FilterRegion);
+               const auto source = filter_producer_region(Render.ToScene, domain, Render.FilterClip);
+               if (input.Contract.WholeProducer) map_read = source;
+               else map_read.shrinking(source);
+            }
+            require(input, map_read, true);
+         }
          continue;
       }
 

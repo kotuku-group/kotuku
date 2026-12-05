@@ -533,13 +533,14 @@ end
    local fx = filter.new('WeaveFX', {
       warpSpacing=13, weftSpacing=11, warpWidth='70%', weftWidth=6, angle=20, crimp=0.6, twist=0.7, twistDepth=0.5,
       fibreDepth=0.4, fibreScale=2, slub=0.3, wobble=0.2, shading=0.5, peakHeight=0.8, gapHeight=0.1, seed=5,
-      hueJitter=20
+      hueJitter=20, chromaJitter=0.1, lightJitter=0.25, heightJitter=0.5
    })
    -- White has unit luminance, so each map resolves to its max, which is the field's own value.
    local bindings = {
       WarpWidth='flat 0% 70%', WeftWidth='flat 0 6', Crimp='flat 0 0.6', TwistDepth='flat 0 0.5',
       FibreDepth='flat 0 0.4', Slub='flat 0 0.3', Wobble='flat 0 0.2', PeakHeight='flat 0 0.8',
-      GapHeight='flat 0 0.1', Shading='flat 0 0.5'
+      GapHeight='flat 0 0.1', Shading='flat 0 0.5', HueJitter='flat 0 20', ChromaJitter='flat 0 0.1',
+      LightJitter='flat 0 0.25', HeightJitter='flat 0 0.5'
    }
 
    for _, content in { WVK_COLOUR, WVK_HEIGHT, WVK_MASK, WVK_ID } do

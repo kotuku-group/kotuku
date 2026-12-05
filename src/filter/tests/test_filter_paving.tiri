@@ -699,7 +699,7 @@ end
    for _, layout in { LAY_RUNNING, LAY_HEXAGON, LAY_OCTAGON } do
       local const_scene <close>, const_filter = pavingScene()
       const_filter.new('PavingFX', {
-         layout=layout, seed=13, elementWidth=16, elementHeight=16, jointWidth='4%', cornerRadius=1.5,
+         layout=layout, seed=13, elementWidth=16, elementHeight=16, jointWidth='4%', cornerRadius=1.5, edgeSoftness=2.5,
          hueJitter=18, chromaJitter=0.06, lightJitter=0.12
       })
       local expected <close> = drawScene(const_scene)
@@ -707,10 +707,12 @@ end
       local map_scene <close>, map_filter = pavingScene()
       local mask = map_filter.new('FloodFX', { colour='1,1,1,1' })
       local fx = map_filter.new('PavingFX', {
-         layout=layout, seed=13, elementWidth=16, elementHeight=16, jointWidth='1%', cornerRadius=1.5,
+         layout=layout, seed=13, elementWidth=16, elementHeight=16, jointWidth='1%', cornerRadius=0,
          hueJitter=0, chromaJitter=0, lightJitter=0
       })
       check fx.acSetKey('JointWidth', f'#{mask.id} 1% 4%')
+      check fx.acSetKey('CornerRadius', f'#{mask.id} 0 1.5')
+      check fx.acSetKey('EdgeSoftness', f'#{mask.id} 0 2.5')
       check fx.acSetKey('HueJitter', f'#{mask.id} 0 18')
       check fx.acSetKey('ChromaJitter', f'#{mask.id} 0 0.06')
       check fx.acSetKey('LightJitter', f'#{mask.id} 0 0.12')

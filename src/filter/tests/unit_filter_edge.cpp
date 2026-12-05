@@ -25,8 +25,8 @@ bool test_defaults(kt::Log &Log)
    CHECK((effect.HeightScale.Value IS 1.0) and (not effect.HeightScale.scaled()), "HeightScale defaults to 1");
    CHECK((not effect.UnitX.defined()) and (not effect.UnitY.defined()), "Sample spacing is undefined by default");
    CHECK((effect.FilterExtension IS &effect.Extension) and
-      (effect.Extension.Format IS filter_surface_format::SCALAR_F32) and (effect.Extension.Params.size() IS 3),
-      "The extension declares a scalar result and three parameter maps");
+      (effect.Extension.Format IS filter_surface_format::SCALAR_F32) and (effect.Extension.Params.size() IS 5),
+      "The extension declares a scalar result and five parameter maps");
    return true;
 }
 

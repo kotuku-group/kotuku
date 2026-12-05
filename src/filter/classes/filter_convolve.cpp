@@ -35,6 +35,9 @@ Convolution uses the device-pixel grid by default.  Set #UnitX and #UnitY to spe
 primitive units.  When that grid differs from the device-pixel grid, the effect resamples the input for convolution
 and then resamples the result back to device pixels.  Use #SetKernel() to change the kernel dimensions at runtime.
 
+#UnitX and #UnitY accept parameter maps through @FilterEffect.SetKey() or xvg:param child elements.  With variable
+spacing, every output pixel samples the fixed matrix with its own spacing and bilinear source taps.
+
 Scalar and vector float inputs produce the same surface format.  The kernel operates on each component independently,
 with bilinear taps at fractional positions.  It uses the same anchor, divisor and edge mode as image convolution.
 Missing or invalid samples contribute zero.  Bias is added directly in the field's units.  Float output bypasses
@@ -53,10 +56,25 @@ UnitX/Y is considerably smaller than a device pixel.
 *********************************************************************************************************************/
 
 #include <array>
+#include <optional>
+#include "../filter_blur_sampling.h"
 
 constexpr int MAX_DIM = 9; // Maximum matrix dimension for convolution filter effects.
 
 //********************************************************************************************************************
+
+enum convolution_param : uint16_t { CONVOLVE_PARAM_UNIT_X, CONVOLVE_PARAM_UNIT_Y };
+
+static constexpr std::array glConvolveParams {
+   filter_param_desc { "UnitX", "unitX", CONVOLVE_PARAM_UNIT_X,
+      filter_param_kind::DOUBLE, filter_param_cadence::PIXEL,
+      std::numeric_limits<double>::denorm_min(), std::numeric_limits<double>::infinity(), FEM::CLAMP },
+   filter_param_desc { "UnitY", "unitY", CONVOLVE_PARAM_UNIT_Y,
+      filter_param_kind::DOUBLE, filter_param_cadence::PIXEL,
+      std::numeric_limits<double>::denorm_min(), std::numeric_limits<double>::infinity(), FEM::CLAMP }
+};
+
+static constexpr size_t CONVOLVE_MAX_MAPPED_WORK = 1024u * 1024u * 1024u;
 
 class extConvolveFX : public extFilterEffect {
    public:
@@ -77,7 +95,11 @@ class extConvolveFX : public extFilterEffect {
    bool   UnitXProvided = false, UnitYProvided = false;
    double Matrix[MAX_DIM * MAX_DIM] = {};
 
-   extConvolveFX(objMetaClass *ClassPtr, OBJECTID ObjectID) noexcept : extFilterEffect(ClassPtr, ObjectID) { }
+   filter_effect_extension Extension { .Params = glConvolveParams };
+
+   extConvolveFX(objMetaClass *ClassPtr, OBJECTID ObjectID) noexcept : extFilterEffect(ClassPtr, ObjectID) {
+      FilterExtension = &Extension;
+   }
 
    FEM edge_policy() const {
       if (EdgeMode IS EM::DUPLICATE) return FEM::CLAMP;
@@ -89,18 +111,41 @@ class extConvolveFX : public extFilterEffect {
       return filter_sampler(Bitmap).pixel(X, Y, edge_policy());
    }
 
-   std::pair<double, double> unit_pixel_spacing() const {
+   std::pair<double, double> spacing_scales() const {
       const auto &render = *Filter->Render;
       const auto [unit_x, unit_y] = render.primitive_scales(false);
       const auto [scale_x, scale_y] = render.axis_scales();
-      return { UnitXProvided ? UnitX * unit_x * scale_x : 1.0, UnitYProvided ? UnitY * unit_y * scale_y : 1.0 };
+      return { unit_x * scale_x, unit_y * scale_y };
+   }
+
+   std::pair<double, double> unit_pixel_spacing() const {
+      const auto [scale_x, scale_y] = spacing_scales();
+      return { UnitXProvided ? UnitX * scale_x : 1.0, UnitYProvided ? UnitY * scale_y : 1.0 };
    }
 
    filter_sampling sampling() const {
-      const auto [x, y] = unit_pixel_spacing();
+      auto [x, y] = unit_pixel_spacing();
+      const bool mapped = has_param_maps(this);
+      if (mapped) {
+         const auto [scale_x, scale_y] = spacing_scales();
+         const auto expand = [&](convolution_param ID, double &Spacing, double Scale) {
+            if (const auto map = active_filter_param(this, ID)) {
+               for (const auto &bound : { map->Min, map->Max }) {
+                  const double length = bound.Value * Scale;
+                  if ((not std::isfinite(length)) or (length <= 0.0)) return false;
+                  Spacing = std::max(Spacing, length);
+               }
+            }
+            return true;
+         };
+         if ((not expand(CONVOLVE_PARAM_UNIT_X, x, scale_x)) or (not expand(CONVOLVE_PARAM_UNIT_Y, y, scale_y)) or
+             (not filter_addressable(MatrixColumns * x, MatrixRows * y))) {
+            return { .Error = ERR::OutOfRange };
+         }
+      }
       if ((not std::isfinite(x)) or (not std::isfinite(y))) return { filter_access::BOUNDED, x, y };
       if (EdgeMode IS EM::WRAP) {
-         return { filter_access::FULL_INPUT, filter_sampling::UNBOUNDED, filter_sampling::UNBOUNDED };
+         return { filter_access::FULL_INPUT, filter_sampling::UNBOUNDED, filter_sampling::UNBOUNDED, mapped };
       }
       return { filter_access::BOUNDED, std::ceil(MatrixColumns * x) + 1, std::ceil(MatrixRows * y) + 1 };
    }
@@ -451,6 +496,197 @@ static ERR draw_numeric_convolution(extConvolveFX *Self, const filter_surface_vi
 }
 
 //********************************************************************************************************************
+// A mapped spacing belongs to the destination pixel. Every tap uses that spacing and the unchanged kernel matrix.
+
+static double convolve_snap_spacing(double Spacing)
+{
+   return (std::abs(Spacing - 1.0) < 0.001) ? 1.0 : Spacing;
+}
+
+struct convolution_maps {
+   filter_param_sampler X, Y;
+
+   std::pair<double, double> spacing(int64_t SX, int64_t SY) const {
+      return { convolve_snap_spacing(X.sample_pixel(SX, SY)), convolve_snap_spacing(Y.sample_pixel(SX, SY)) };
+   }
+};
+
+// Only select the legacy colour fast path when the whole logical output is available. A cropped patch can look
+// uniform even when the spacing varies elsewhere in the primitive.
+
+static std::optional<std::pair<double, double>> uniform_convolution_spacing(const extConvolveFX &Effect,
+   const convolution_maps &Maps)
+{
+   const auto constant = [](const filter_param_sampler &Map) {
+      return (not Map.Bound) or ((Map.Min IS Map.Constant) and (Map.Max IS Map.Constant));
+   };
+   if (constant(Maps.X) and constant(Maps.Y)) return Maps.spacing(0, 0);
+
+   const auto &render = *Effect.Filter->Render;
+   auto subregion = active_filter_step(&Effect)->Subregion;
+   subregion.shrinking(render.FilterRegion);
+   const auto output = filter_producer_region(render.ToScene, subregion, render.FilterClip);
+   const auto &clip = render.VectorClip;
+   if ((not output.valid()) or (output.left < clip.left) or (output.top < clip.top) or
+       (output.right > clip.right) or (output.bottom > clip.bottom)) return std::nullopt;
+
+   const auto first = Maps.spacing(int64_t(output.left), int64_t(output.top));
+   for (auto y = int64_t(output.top); y < output.bottom; ++y) {
+      for (auto x = int64_t(output.left); x < output.right; ++x) {
+         if (Maps.spacing(x, y) != first) return std::nullopt;
+      }
+   }
+   return first;
+}
+
+template<size_t N, class Tap>
+static std::array<double, N> convolve_local(const extConvolveFX &Effect, double X, double Y, double UnitX,
+   double UnitY, Tap Read)
+{
+   std::array<double, N> sum {};
+   int index = Effect.MatrixRows * Effect.MatrixColumns - 1;
+   for (int row = 0; row < Effect.MatrixRows; ++row) {
+      const double ty = Y + (row - Effect.TargetY) * UnitY;
+      for (int col = 0; col < Effect.MatrixColumns; ++col, --index) {
+         if (const double weight = Effect.Matrix[index]; weight != 0.0) {
+            const auto pixel = Read(X + (col - Effect.TargetX) * UnitX, ty);
+            for (size_t c = 0; c < N; ++c) sum[c] += weight * pixel[c];
+         }
+      }
+   }
+   return sum;
+}
+
+template<class Store>
+static ERR mapped_convolution_rows(const extConvolveFX &Effect, const filter_surface_view &Source,
+   const TClipRectangle<int> &Output, const convolution_maps &Maps, Store Write)
+{
+   const auto &origin = Effect.Filter->Render->VectorClip;
+   const auto taps = size_t(Effect.MatrixRows * Effect.MatrixColumns) * 4;
+   if (size_t(Output.width()) * Output.height() > CONVOLVE_MAX_MAPPED_WORK / taps) return ERR::OutOfRange;
+   filter_rows(Output.width(), Output.top, Output.bottom, [&](int Start, int End) {
+      for (int y = Start; y < End; ++y) {
+         const int64_t sy = int64_t(origin.top) + y;
+         for (int x = Output.left; x < Output.right; ++x) {
+            const int64_t sx = int64_t(origin.left) + x;
+            const auto [ux, uy] = Maps.spacing(sx, sy);
+            Write(x, y, double(sx - Source.OriginX), double(sy - Source.OriginY), ux, uy);
+         }
+      }
+   }, taps);
+   return ERR::Okay;
+}
+
+template<size_t N>
+static ERR draw_mapped_convolution_numeric(extConvolveFX *Self, const filter_surface_view &Source,
+   const TClipRectangle<int> &Region, const filter_tap_resolver *Resolver, const convolution_maps &Maps)
+{
+   filter_surface_view target;
+   float *dest;
+   if (auto error = get_numeric_target(Self, target, dest); error != ERR::Okay) return error;
+   const filter_blur::source<float, N> source { (const float *)Source.Data,
+      std::ptrdiff_t(Source.Stride / sizeof(float)), 0, 0, Region, Self->edge_policy(), Resolver };
+   return mapped_convolution_rows(*Self, Source, target.Valid, Maps,
+      [&](int X, int Y, double SX, double SY, double UnitX, double UnitY) {
+         auto read = [&](double TX, double TY) {
+            if (not filter_addressable(TX, TY)) return std::array<double, N>{};
+            const double x = std::floor(TX), y = std::floor(TY);
+            return filter_blur::interpolate<false, true>(source, int64_t(x), int64_t(y),
+               filter_blur::bilinear(TX - x, TY - y)).Value;
+         };
+         const auto sums = convolve_local<N>(*Self, SX, SY, UnitX, UnitY, read);
+         auto pixel = dest + std::ptrdiff_t(Y) * (target.Stride / sizeof(float)) + std::ptrdiff_t(X) * N;
+         for (size_t c = 0; c < N; ++c) {
+            const double value = sums[c] / Self->Divisor + Self->Bias;
+            pixel[c] = (std::abs(value) <= std::numeric_limits<float>::max()) ? float(value) : INVALID_FILTER_SAMPLE;
+         }
+      });
+}
+
+static ERR draw_mapped_convolution(extConvolveFX *Self, const filter_surface_view &Source,
+   const convolution_maps &Maps)
+{
+   const auto step = active_filter_step(Self);
+   const auto producer = step->Inputs.front().Producer;
+   const auto &render = *Self->Filter->Render;
+   const auto edge = Self->edge_policy();
+   const auto region = filter_input_region(Self, Source, producer, edge);
+   std::optional<filter_tap_resolver> resolver;
+   if (region.valid() and filter_resolves_taps(render.Transform, edge)) {
+      auto domain = producer ? producer->Subregion : render.FilterRegion;
+      domain.shrinking(render.FilterRegion);
+      if (domain.valid()) {
+         resolver = filter_region_resolver(render.Transform, domain, render.VectorClip.left - Source.OriginX,
+            render.VectorClip.top - Source.OriginY, edge, Source.Format);
+      }
+   }
+   const auto resolved = resolver ? &*resolver : nullptr;
+   if (Source.Format IS filter_surface_format::SCALAR_F32) {
+      return draw_mapped_convolution_numeric<1>(Self, Source, region, resolved, Maps);
+   }
+   if (Source.Format IS filter_surface_format::VECTOR_F32) {
+      return draw_mapped_convolution_numeric<2>(Self, Source, region, resolved, Maps);
+   }
+
+   auto target = Self->Target;
+   if ((not target) or (target->BytesPerPixel != 4)) return ERR::InvalidState;
+   const auto &clip = target->Clip;
+   const TClipRectangle<int> output { clip.Left, clip.Top, clip.Right, clip.Bottom };
+   const bool linear = effect_colour_space(Self) IS VCS::LINEAR_RGB;
+   const auto encoding = linear ? CS::LINEAR_RGB : CS::SRGB;
+   const bool preserve = Self->PreserveAlpha;
+   filter_surface_view input, straight;
+   if (auto error = premultiplied_input(Self, Source, encoding, input); error != ERR::Okay) return error;
+   if (preserve) {
+      if (auto error = working_input(Self, Source, encoding, filter_alpha::STRAIGHT, straight); error != ERR::Okay) {
+         return error;
+      }
+   }
+   const filter_rgba_sampler sampler { input.Data, input.Stride, region.left, region.top, region.right, region.bottom };
+   const auto &format = *input.Bitmap->ColourFormat;
+   const auto r = format.RedPos >> 3, g = format.GreenPos >> 3, b = format.BluePos >> 3, a = format.AlphaPos >> 3;
+   const auto &out_format = *target->ColourFormat;
+   const auto ro = out_format.RedPos >> 3, go = out_format.GreenPos >> 3, bo = out_format.BluePos >> 3;
+   const auto ao = out_format.AlphaPos >> 3;
+   const filter_rgba_sampler straight_sampler { straight.Data, straight.Stride, region.left, region.top,
+      region.right, region.bottom };
+   const double factor = 1.0 / Self->Divisor;
+   auto error = mapped_convolution_rows(*Self, Source, output, Maps,
+      [&](int X, int Y, double SX, double SY, double UnitX, double UnitY) {
+         auto read = [&](double TX, double TY) {
+            std::array<double, 4> pixel;
+            if (preserve and (TX IS std::floor(TX)) and (TY IS std::floor(TY))) {
+               if (resolved) straight_sampler.sample(pixel.data(), TX, TY, *resolved, true);
+               else straight_sampler.sample<filter_interpolation::NEAREST>(pixel.data(), TX, TY, edge);
+               return pixel;
+            }
+            if (resolved) sampler.sample(pixel.data(), TX, TY, *resolved, false);
+            else sampler.sample<filter_interpolation::BILINEAR>(pixel.data(), TX, TY, edge);
+            if (preserve and (pixel[a] > 0.0)) {
+               const double scale = 255.0 / pixel[a];
+               for (const auto c : {r, g, b}) pixel[c] = std::min(255.0, pixel[c] * scale);
+            }
+            return pixel;
+         };
+         const auto sums = convolve_local<4>(*Self, SX, SY, UnitX, UnitY, read);
+         const auto centre = sampler.pixel(int64_t(SX), int64_t(SY));
+         auto dest = target->Data + std::ptrdiff_t(Y) * target->LineWidth + std::ptrdiff_t(X) * 4;
+         Self->writePixel(dest, ro, go, bo, ao, factor, Self->Bias, preserve,
+            sums[r], sums[g], sums[b], sums[a], centre ? centre[a] : 0);
+      });
+   if (error != ERR::Okay) return error;
+   if (not preserve) {
+      target->Flags |= BMF::PREMUL;
+      if (auto error = target->demultiply(); error != ERR::Okay) return error;
+   }
+   if (linear) {
+      target->ColourSpace = CS::LINEAR_RGB;
+      return target->convertToRGB();
+   }
+   return ERR::Okay;
+}
+
+//********************************************************************************************************************
 
 static ERR CONVOLVEFX_Draw(extConvolveFX *Self, struct acDraw *Args)
 {
@@ -461,8 +697,21 @@ static ERR CONVOLVEFX_Draw(extConvolveFX *Self, struct acDraw *Args)
    if ((not std::isfinite(unit_x_pixel)) or (not std::isfinite(unit_y_pixel)) or
        (unit_x_pixel <= 0.0) or (unit_y_pixel <= 0.0)) return ERR::InvalidValue;
 
-   if (std::abs(unit_x_pixel - 1.0) < 0.001) unit_x_pixel = 1.0;
-   if (std::abs(unit_y_pixel - 1.0) < 0.001) unit_y_pixel = 1.0;
+   if (has_param_maps(Self)) {
+      convolution_maps maps;
+      const auto [scale_x, scale_y] = Self->spacing_scales();
+      if (auto error = prepare_param_sampler(Self, CONVOLVE_PARAM_UNIT_X, unit_x_pixel, maps.X, 1.0, scale_x);
+          error != ERR::Okay) return error;
+      if (auto error = prepare_param_sampler(Self, CONVOLVE_PARAM_UNIT_Y, unit_y_pixel, maps.Y, 1.0, scale_y);
+          error != ERR::Okay) return error;
+      if (const auto uniform = uniform_convolution_spacing(*Self, maps)) {
+         std::tie(unit_x_pixel, unit_y_pixel) = *uniform;
+      }
+      else return draw_mapped_convolution(Self, source, maps);
+   }
+
+   unit_x_pixel = convolve_snap_spacing(unit_x_pixel);
+   unit_y_pixel = convolve_snap_spacing(unit_y_pixel);
 
    if (source.Format != filter_surface_format::RGBA8) {
       return draw_numeric_convolution(Self, source, unit_x_pixel, unit_y_pixel);
@@ -964,6 +1213,12 @@ ERR init_convolvefx(void)
 }
 
 //********************************************************************************************************************
+
+bool convolvefx_clamps_mapped_edge(const extFilterEffect *Effect)
+{
+   const auto effect = (const extConvolveFX *)Effect;
+   return (effect->EdgeMode IS EM::DUPLICATE) and has_param_maps(Effect);
+}
 
 filter_operation describe_convolvefx(const extFilterEffect *Effect)
 {
