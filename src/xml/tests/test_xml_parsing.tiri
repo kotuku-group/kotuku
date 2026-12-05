@@ -112,6 +112,194 @@ end
    assert(#xml.tags >= 1, "XML instructions affected normal parsing")
 end
 
+@Test function StrictProcessingInstructionPayload()
+   local source = '<?widget 2 > 1, option="A & B &amp;"?><root/>'
+   local xml <close> = obj.new('xml', { statement = source, flags = XMF_WELL_FORMED })
+   local instruction = xml.tags[0].attribs[0]
+   assert(instruction.name is '?widget', 'The instruction should retain its target')
+   assert(instruction.value is '2 > 1, option="A & B &amp;"', 'The instruction should retain its literal payload')
+
+   local err, result = xml.mtSerialise(0, XMF_INCLUDE_SIBLINGS)
+   assert(err is ERR_Okay and result is source, 'The instruction should round-trip literally')
+
+   local stripped <close> = obj.new('xml', { statement = source, flags = XMF_WELL_FORMED|XMF_STRIP_HEADERS })
+   local tags = stripped.tags
+   assert(#tags is 1 and tags[0].attribs[0].name is 'root', 'Strip through the instruction terminator')
+end
+
+@Test function StrictDTDReferences()
+   local source = '<!DOCTYPE root [<!ENTITY unit "litre > gallon">]><root>&unit;</root>'
+   local xml <close> = obj.new('xml', { statement = source, flags = XMF_WELL_FORMED })
+   assert(xml.tags[0].children[0].attribs[0].value is '&unit;', 'Preserve a declared reference as literal text')
+
+   local expanded <close> = obj.new('xml', { statement = source, flags = XMF_WELL_FORMED|XMF_PARSE_ENTITY })
+   assert(expanded.tags[0].children[0].attribs[0].value is 'litre > gallon', 'Entity conversion should remain opt-in')
+
+   try
+      obj.new('xml', {
+         statement = '<!DOCTYPE root [<!-- <!ENTITY missing "text"> -->]><root>&missing;</root>',
+         flags = XMF_WELL_FORMED
+      })
+   success
+      assert(false, 'A comment should not declare an entity')
+   end
+end
+
+@Test function StrictDTDQuotedIdentifier()
+   local xml <close> = obj.new('xml', {
+      statement = '<!DOCTYPE root SYSTEM "a>b.dtd"><root/>',
+      flags = XMF_WELL_FORMED
+   })
+   assert(xml.tags[0].attribs[0].name is 'root', 'A greater-than sign in a system literal should not close the DOCTYPE')
+end
+
+@Test function EntityExpansionPreservesDecodedText()
+   local source = [[<!DOCTYPE root [
+      <!ENTITY ampersand "&#38;#38;">
+      <!ENTITY reference "&#38;#38;#65;">
+      <!ENTITY nested "&ampersand; &reference;">
+   ]><root value="&nested;">&nested;</root>]]
+
+   for _, flags in array<int> { XMF_PARSE_ENTITY, XMF_PARSE_ENTITY|XMF_WELL_FORMED } do
+      local xml <close> = obj.new('xml', { statement = source, flags = flags })
+      local root = xml.tags[0]
+      assert(root.attribs[1].value is '& &#65;', 'Decode references once in entity replacement text in attributes')
+      assert(root.children[0].attribs[0].value is '& &#65;', 'Preserve decoded ampersands in nested entities')
+
+      local err, value = xml.mtGetEntity('nested')
+      assert(err is ERR_Okay and value is '& &#65;', 'GetEntity should return the same expanded text')
+   end
+end
+
+@Test function StrictEntityLiteralMarkup()
+   local source = [=[<!DOCTYPE root [
+      <!ENTITY sections "<![CDATA[A &#38; B &amp;]]><!-- C &#38; D --><?note E &#38; F?> &amp;">
+   ]><root>&sections;</root>]=]
+   local expected = '<![CDATA[A & B &amp;]]><!-- C & D --><?note E & F?> &'
+
+   local xml <close> = obj.new('xml', { statement = source, flags = XMF_WELL_FORMED|XMF_PARSE_ENTITY })
+   assert(xml.tags[0].children[0].attribs[0].value is expected,
+      'Skip literal markup and resume decoding after its terminator')
+   local err, value = xml.mtGetEntity('sections')
+   assert(err is ERR_Okay and value is expected, 'GetEntity should preserve the same literal markup')
+
+   local raw <close> = obj.new('xml', { statement = source, flags = XMF_WELL_FORMED })
+   assert(raw.tags[0].children[0].attribs[0].value is '&sections;', 'Validation alone should accept literal markup')
+
+   local invalid = '<!DOCTYPE root [<!ENTITY e "<![CDATA[A &#38; B]]>&missing;">]><root>&e;</root>'
+   local rejected <close> = obj.new('xml', { flags = XMF_WELL_FORMED|XMF_PARSE_ENTITY })
+   assert(rejected.acDataFeed(nil, DATA_XML, invalid) is ERR_InvalidData,
+      'An undeclared reference after literal markup should still fail validation')
+end
+
+@Test function StrictFragmentsUseDocumentDeclarations()
+   local xml <close> = obj.new('xml', {
+      statement = '<!DOCTYPE root [<!ENTITY unit "litre">]><root/>',
+      flags = XMF_WELL_FORMED
+   })
+
+   local root_id = xml.tags[0].id
+   local child = '<child>&unit;</child>'
+   assert(xml.mtInsertXML(root_id, XMI_CHILD, child) is ERR_Okay, 'InsertXML should recognise the document entity')
+   assert(xml.acDataFeed(nil, DATA_XML, child) is ERR_Okay, 'DataFeed should recognise the document entity')
+   local tags = xml.tags
+   assert(tags[0].children[0].children[0].attribs[0].value is '&unit;', 'Inserted references should stay literal')
+   assert(tags[1].children[0].attribs[0].value is '&unit;', 'Appended references should stay literal')
+
+   local malformed = '<!DOCTYPE root [<!ENTITY other "gallon">]><root>&unknown;</root>'
+   assert(xml.acDataFeed(nil, DATA_XML, malformed) is ERR_InvalidData, 'Reject a fragment with an undeclared reference')
+   assert(xml.acDataFeed(nil, DATA_XML, child) is ERR_Okay, 'Failed fragments should preserve document declarations')
+
+   check xml.acClear()
+   assert(xml.acDataFeed(nil, DATA_XML, child) is ERR_InvalidData, 'Clear should discard the document declarations')
+end
+
+@Test function StrictUnicodeNames()
+   local source = '<!DOCTYPE café [<!ENTITY unité "litre">]><?café data?><café échelle="1">&unité;</café>'
+   local xml <close> = obj.new('xml', { statement = source, flags = XMF_WELL_FORMED|XMF_PARSE_ENTITY })
+   local tags = xml.tags
+   assert(tags[0].attribs[0].name is '?café', 'Processing instruction targets should accept XML names in UTF-8')
+   assert(tags[1].attribs[0].name is 'café', 'Opening and closing element names should accept UTF-8')
+   assert(tags[1].attribs[1].name is 'échelle', 'Attribute names should accept UTF-8')
+   assert(tags[1].children[0].attribs[0].value is 'litre', 'Entity declarations and references should accept UTF-8')
+end
+
+@Test function StrictNestedReferencesWithOutputFlags()
+   local source = '<!DOCTYPE root [<!ENTITY unit "&missing;">]><root>&unit;</root>'
+   for _, flags in array<int> { 0, XMF_PARSE_ENTITY, XMF_NO_ESCAPE, XMF_STRIP_CONTENT } do
+      if flags != 0 then flags = flags | XMF_PARSE_ENTITY end
+      local xml <close> = obj.new('xml', { flags = XMF_WELL_FORMED|flags })
+      assert(xml.acDataFeed(nil, DATA_XML, source) is ERR_InvalidData,
+         'Validation should reject an undeclared nested reference with any output flags')
+   end
+
+   local valid = '<!DOCTYPE root [<!ENTITY unit "litre">]><root>&unit;</root>'
+   local raw <close> = obj.new('xml', { statement = valid, flags = XMF_WELL_FORMED|XMF_PARSE_ENTITY|XMF_NO_ESCAPE })
+   assert(raw.tags[0].children[0].attribs[0].value is '&unit;', 'NO_ESCAPE should preserve a valid named reference')
+end
+
+@Test function StrictReferencesCannotSpanCarriageReturns()
+   local xml <close> = obj.new('xml', { flags = XMF_WELL_FORMED })
+   assert(xml.acDataFeed(nil, DATA_XML, '<root>&am\rp;</root>') is ERR_InvalidData,
+      'A carriage return cannot join two parts of a reference')
+
+   local normalised <close> = obj.new('xml', { statement = '<root>a\rb\r\nc</root>', flags = XMF_WELL_FORMED })
+   assert(normalised.tags[0].children[0].attribs[0].value is 'a\nb\nc', 'Normalise CR and CRLF in XML text')
+end
+
+@Test function StrictReferencesWithOutputFlags()
+   local source = '<root a="&amp;">&amp;</root>'
+   local raw <close> = obj.new('xml', { statement = source, flags = XMF_WELL_FORMED|XMF_NO_ESCAPE })
+   assert(raw.tags[0].attribs[1].value is '&amp;', 'NO_ESCAPE should preserve a valid attribute reference')
+   assert(raw.tags[0].children[0].attribs[0].value is '&amp;', 'NO_ESCAPE should preserve a valid text reference')
+
+   local stripped <close> = obj.new('xml', { statement = source, flags = XMF_WELL_FORMED|XMF_STRIP_CONTENT })
+   assert(stripped.tags[0].attribs[1].value is '&', 'STRIP_CONTENT should still decode attribute references')
+   assert(#stripped.tags[0].children is 0, 'STRIP_CONTENT should discard text with valid references')
+
+   for _, flags in array<int> { XMF_NO_ESCAPE, XMF_STRIP_CONTENT } do
+      try
+         obj.new('xml', { statement = '<root>&unknown;</root>', flags = XMF_WELL_FORMED|flags })
+      success
+         assert(false, 'Output flags should still reject undeclared references in text')
+      end
+   end
+
+   try
+      obj.new('xml', { statement = '<root a="&#x;"/>', flags = XMF_WELL_FORMED|XMF_NO_ESCAPE })
+   success
+      assert(false, 'NO_ESCAPE should still reject malformed numeric references in attributes')
+   end
+end
+
+@Test function NumericReferencesByMode()
+   local html <close> = obj.new('xml', {
+      statement = '<root>&#12;&#X41;</root>',
+      flags = XMF_PARSE_HTML|XMF_WELL_FORMED
+   })
+   assert(html.tags[0].children[0].attribs[0].value is string.char(12) .. 'A',
+      'HTML mode should retain form-feed and uppercase hexadecimal decoding')
+
+   local xml <close> = obj.new('xml', { statement = '<root>&#x41;</root>', flags = XMF_WELL_FORMED })
+   assert(xml.tags[0].children[0].attribs[0].value is 'A', 'Strict XML should decode lowercase hexadecimal references')
+
+   for _, reference in array<str> { '&#12;', '&#X41;', '&#x110000;' } do
+      try
+         obj.new('xml', { statement = '<root>' .. reference .. '</root>', flags = XMF_WELL_FORMED })
+      success
+         assert(false, 'Strict XML should reject invalid numeric references')
+      end
+   end
+end
+
+@Test function StrictAttributesRequireNames()
+   try
+      obj.new('xml', { statement = '<root "value"/>', flags = XMF_WELL_FORMED })
+   success
+      assert(false, 'A quoted value without an attribute name should be rejected')
+   end
+end
+
 -----------------------------------------------------------------------------------------------------------------------
 -- Test mixed content
 

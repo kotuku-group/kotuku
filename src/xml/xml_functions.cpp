@@ -68,249 +68,131 @@ static bool ci_keyword(ParseState &State, std::string_view Keyword) noexcept
    return false;
 }
 
-static std::string_view read_name(std::string_view &view) noexcept
-{
-   if (view.empty() or not is_name_start(view.front())) {
-      return std::string_view();
+struct XMLDoctype {
+   XMLDeclarations Declarations;
+   std::string Name;
+   std::string PublicID;
+   std::string SystemID;
+};
+
+struct XMLReferenceContext {
+   const XMLDeclarations &DocumentDeclarations;
+   bool Strict;
+   std::optional<XMLDoctype> Doctype;
+
+   const XMLDeclarations &declarations() const {
+      return Doctype ? Doctype->Declarations : DocumentDeclarations;
    }
-
-   size_t length = 1;
-   while ((length < view.size()) and is_name_char(view[length])) {
-      length++;
-   }
-
-   auto result = view.substr(0, length);
-   view.remove_prefix(length);
-   return result;
-}
-
-static void expand_entity_references(extXML *Self, std::string &Value,
-   ankerl::unordered_dense::set<std::string> &EntityStack, ankerl::unordered_dense::set<std::string> &ParameterStack);
-
-static ERR resolve_entity_internal(extXML *Self, const std::string &Name, std::string &Value,
-   bool Parameter, ankerl::unordered_dense::set<std::string> &EntityStack, ankerl::unordered_dense::set<std::string> &ParameterStack)
-{
-   kt::Log log(__FUNCTION__);
-
-   auto &stack = Parameter ? ParameterStack : EntityStack;
-   if (stack.contains(Name)) return log.warning(ERR::Loop);
-
-   auto &table = Parameter ? Self->ParameterEntities : Self->Entities;
-   auto *result = find_in_map(table, Name);
-   if (not result) return ERR::Search;
-
-   stack.insert(Name);
-
-   Value = *result;
-   expand_entity_references(Self, Value, EntityStack, ParameterStack);
-
-   stack.erase(Name);
-   return ERR::Okay;
-}
-
-static void expand_entity_references(extXML *Self, std::string &Value,
-   ankerl::unordered_dense::set<std::string> &EntityStack, ankerl::unordered_dense::set<std::string> &ParameterStack)
-{
-   if (Value.empty()) return;
-
-   // Scan for entities first to avoid allocation if none present
-
-   bool has_entities = false;
-   for (size_t i = 0; i < Value.size(); ++i) {
-      if ((Value[i] IS '%' or Value[i] IS '&') and (i + 1 < Value.size())) {
-         has_entities = true;
-         break;
-      }
-   }
-
-   if (not has_entities) return;
-
-   std::string output;
-   output.reserve(Value.size() * 2); // Pre-allocate larger buffer to reduce reallocations
-
-   std::string_view view(Value);
-
-   while (not view.empty()) {
-      auto ch = view.front();
-
-      if ((ch IS '%' or ch IS '&') and view.size() > 1) {
-         if ((ch IS '&') and (view[1] IS '#')) {
-            auto terminator = view.find(';');
-            if (!(terminator IS std::string_view::npos)) {
-               char unichar[6];
-               size_t ulen = 0;
-               if (decode_numeric_reference(view.data(), terminator + 1, unichar, ulen)) {
-                  output.append(unichar, ulen);
-                  view.remove_prefix(terminator + 1);
-                  continue;
-               }
-            }
-         }
-         bool is_parameter = (ch IS '%');
-         view.remove_prefix(1); // Skip the % or &
-
-         // Find the name end using string_view operations
-         size_t name_length = 0;
-         while (name_length < view.size() and is_name_char(view[name_length])) {
-            name_length++;
-         }
-
-         if ((name_length > 0) and (name_length < view.size()) and (view[name_length] IS ';')) {
-            auto name_view = view.substr(0, name_length);
-            std::string resolved;
-
-            // Only create string if resolution succeeds to avoid unnecessary allocation
-            if (!resolve_entity_internal(Self, std::string(name_view), resolved, is_parameter, EntityStack, ParameterStack)) {
-               output.append(resolved);
-            }
-            else { // Reconstruct the original entity reference
-               output.push_back(is_parameter ? '%' : '&');
-               output.append(name_view);
-               output.push_back(';');
-            }
-
-            view.remove_prefix(name_length + 1); // Skip name + ';'
-            continue;
-         }
-         else { // Not a valid entity reference, backtrack
-            output.push_back(is_parameter ? '%' : '&');
-         }
-      }
-      else {
-         output.push_back(ch);
-         view.remove_prefix(1);
-      }
-   }
-
-   Value = std::move(output);
-}
-
-ERR extXML::resolveEntity(const std::string &Name, std::string &Value, bool Parameter)
-{
-   ankerl::unordered_dense::set<std::string> entity_stack;
-   ankerl::unordered_dense::set<std::string> parameter_stack;
-   return resolve_entity_internal(this, Name, Value, Parameter, entity_stack, parameter_stack);
-}
-
-static bool read_quoted(extXML *Self, ParseState &State, std::string &Result,
-   ankerl::unordered_dense::set<std::string> &EntityStack, ankerl::unordered_dense::set<std::string> &ParameterStack)
-{
-   if (State.done()) return false;
-
-   auto quote = State.current();
-   if ((quote != '"') and (quote != '\'')) return false;
-
-   State.next();
-
-   std::string buffer;
-   buffer.reserve(State.cursor.size());
-
-   while (not State.done()) {
-      auto ch = State.current();
-
-      if (ch IS quote) {
-         State.next();
-         Result.swap(buffer);
-         return true;
-      }
-
-      if ((ch IS '%' or ch IS '&') and (State.cursor.size() > 1)) {
-         if ((ch IS '&') and (State.cursor[1] IS '#')) {
-            auto terminator = State.cursor.find(';');
-            if (!(terminator IS std::string_view::npos)) {
-               char unichar[6];
-               size_t ulen = 0;
-               if (decode_numeric_reference(State.cursor.data(), terminator + 1, unichar, ulen)) {
-                  buffer.append(unichar, ulen);
-                  State.next(terminator + 1);
-                  continue;
-               }
-            }
-         }
-         bool is_parameter = (ch IS '%');
-         State.next(); // Skip the % or &
-
-         size_t name_length = 0;
-         while ((name_length < State.cursor.size()) and is_name_char(State.cursor[name_length])) {
-            name_length++;
-         }
-
-         if ((name_length > 0) and
-             (name_length < State.cursor.size()) and
-             (State.cursor[name_length] IS ';')) {
-
-            std::string name(State.cursor.data(), name_length);
-            std::string resolved;
-
-            if (!resolve_entity_internal(Self, name, resolved, is_parameter, EntityStack, ParameterStack)) {
-               buffer += resolved;
-            }
-            else {
-               buffer.push_back(is_parameter ? '%' : '&');
-               buffer += name;
-               buffer.push_back(';');
-            }
-
-            State.next(name_length + 1); // Skip name + ';'
-            continue;
-         }
-         else {
-            buffer.push_back(is_parameter ? '%' : '&');
-            continue;
-         }
-      }
-
-      if (ch IS '\n') Self->LineNo++;
-      buffer.push_back(ch);
-      State.next();
-   }
-
-   return false;
-}
+};
 
 //********************************************************************************************************************
 // Support for !DOCTYPE parsing.  Note: DTD and !ATTLIST is not to be implemented as it is surpassed by XML Schema.
 
-static void parse_doctype(extXML *Self, ParseState &State)
+static bool read_dtd_literal(ParseState &State, int &LineNo, std::string_view &Value)
+{
+   const auto quote = State.current();
+   if ((quote != '"') and (quote != '\'')) return false;
+   State.next();
+   const auto text = State.cursor;
+   State.skipTo(quote, LineNo);
+   if (State.done()) return false;
+   Value = text.substr(0, text.size() - State.cursor.size());
+   State.next();
+   return true;
+}
+
+// Character references are interpreted in the declaration. General references are interpreted when it is used.
+
+static std::string read_entity_value(std::string_view Text, XMF Flags, const XMLDeclarations &Declarations)
+{
+   std::string result;
+   size_t literal_start = 0;
+   size_t position = 0;
+   while ((position = Text.find_first_of("&%", position)) != Text.npos) {
+      auto tail = Text.substr(position);
+      char utf8[6];
+      std::string_view replacement;
+      size_t length;
+      if (tail.starts_with("&#")) {
+         const auto end = tail.find(';');
+         size_t width = 0;
+         if ((end IS tail.npos) or (not decode_numeric_reference(tail.substr(0, end + 1), utf8, width, Flags))) {
+            position++;
+            continue;
+         }
+         length = end + 1;
+         replacement = std::string_view(utf8, width);
+      }
+      else if (tail.starts_with('%')) {
+         tail.remove_prefix(1);
+         const auto name = read_xml_name(tail);
+         const auto entity = Declarations.ParameterEntities.find(name);
+         if ((entity IS Declarations.ParameterEntities.end()) or (not tail.starts_with(';'))) {
+            position++;
+            continue;
+         }
+         length = name.size() + 2;
+         replacement = entity->second;
+      }
+      else {
+         position++;
+         continue;
+      }
+
+      result.append(Text.substr(literal_start, position - literal_start));
+      result.append(replacement);
+      position += length;
+      literal_start = position;
+   }
+   result.append(Text.substr(literal_start));
+   return result;
+}
+
+static void skip_dtd_markup(ParseState &State, int &LineNo)
+{
+   while ((not State.done()) and (State.current() != '>')) {
+      if ((State.current() IS '"') or (State.current() IS '\'')) {
+         std::string_view ignored;
+         read_dtd_literal(State, LineNo, ignored);
+      }
+      else {
+         if (State.current() IS '\n') LineNo++;
+         State.next();
+      }
+   }
+}
+
+static void parse_doctype(extXML *Self, ParseState &State, XMLReferenceContext &References)
 {
    State.skipWhitespace(Self->LineNo);
 
    auto view = State.cursor;
-   auto type_view = read_name(view);
+   const auto type_view = read_xml_name(view);
    if (type_view.empty()) return;
 
-   Self->DocType = type_view;
-   Self->PublicID.clear();
-   Self->SystemID.clear();
-   Self->Entities.clear();
-   Self->ParameterEntities.clear();
-   Self->Notations.clear();
+   auto &doctype = References.Doctype.emplace();
+   auto &declarations = doctype.Declarations;
+   declarations.Parsed = (Self->Flags & XMF::PARSE_ENTITY) != XMF::NIL;
+   if (declarations.Parsed) doctype.Name = type_view;
 
-   bool standalone = ((Self->Flags & XMF::STANDALONE) != XMF::NIL);
-
+   const bool standalone = (Self->Flags & XMF::STANDALONE) != XMF::NIL;
    State.next(type_view.size());
    State.skipWhitespace(Self->LineNo);
 
-   ankerl::unordered_dense::set<std::string> entity_stack;
-   ankerl::unordered_dense::set<std::string> parameter_stack;
-
-   if (ci_keyword(State, "PUBLIC")) {
-      State.skipWhitespace(Self->LineNo);
-      std::string public_id;
-      if (read_quoted(Self, State, public_id, entity_stack, parameter_stack)) {
-         if (not standalone) Self->PublicID = public_id;
+   const bool public_id = ci_keyword(State, "PUBLIC");
+   if (public_id or ci_keyword(State, "SYSTEM")) {
+      if (public_id) {
+         State.skipWhitespace(Self->LineNo);
+         std::string_view value;
+         if (read_dtd_literal(State, Self->LineNo, value) and declarations.Parsed and (not standalone)) {
+            doctype.PublicID = value;
+         }
       }
       State.skipWhitespace(Self->LineNo);
-      std::string system_id;
-      if (read_quoted(Self, State, system_id, entity_stack, parameter_stack)) {
-         if (not standalone) Self->SystemID = system_id;
-      }
-   }
-   else if (ci_keyword(State, "SYSTEM")) {
-      State.skipWhitespace(Self->LineNo);
-      std::string system_id;
-      if (read_quoted(Self, State, system_id, entity_stack, parameter_stack)) {
-         if (not standalone) Self->SystemID = system_id;
+      std::string_view system_id;
+      if (read_dtd_literal(State, Self->LineNo, system_id) and (not standalone)) {
+         declarations.Skipped = true; // The external subset is not loaded.
+         if (declarations.Parsed) doctype.SystemID = system_id;
       }
    }
 
@@ -324,7 +206,15 @@ static void parse_doctype(extXML *Self, ParseState &State)
          if (State.done()) break;
          if (State.current() IS ']') { State.next(); break; }
 
-         if ((State.current() IS '<') and (State.cursor.size() > 1) and (State.cursor[1] IS '!')) {
+         if (State.startsWith("<!--")) {
+            State.skipTo("-->", Self->LineNo);
+            if (not State.done()) State.next(3);
+         }
+         else if (State.startsWith("<?")) {
+            State.skipTo("?>", Self->LineNo);
+            if (not State.done()) State.next(2);
+         }
+         else if (State.startsWith("<!")) {
             State.next(2);
 
             if (ci_keyword(State, "ENTITY")) {
@@ -337,83 +227,92 @@ static void parse_doctype(extXML *Self, ParseState &State)
                }
 
                auto name_view = State.cursor;
-               auto entity_name = read_name(name_view);
+               auto entity_name = read_xml_name(name_view);
                if (entity_name.empty()) {
-                  State.skipTo('>', Self->LineNo);
+                  skip_dtd_markup(State, Self->LineNo);
                   if (State.current() IS '>') State.next();
                   continue;
                }
 
-               std::string name(entity_name);
                State.next(entity_name.size());
                State.skipWhitespace(Self->LineNo);
 
-               if (ci_keyword(State, "SYSTEM")) {
+               const bool public_entity = ci_keyword(State, "PUBLIC");
+               const bool external = public_entity or ci_keyword(State, "SYSTEM");
+               if (public_entity) {
                   State.skipWhitespace(Self->LineNo);
-                  std::string system;
-                  if (read_quoted(Self, State, system, entity_stack, parameter_stack)) {
-                     if (not standalone) {
-                        if (parameter) Self->ParameterEntities[name] = system;
-                        else Self->Entities[name] = system;
+                  std::string_view ignored;
+                  read_dtd_literal(State, Self->LineNo, ignored);
+               }
+               State.skipWhitespace(Self->LineNo);
+
+               std::string_view literal;
+               if (read_dtd_literal(State, Self->LineNo, literal)) {
+                  State.skipWhitespace(Self->LineNo);
+                  const bool unparsed = external and ci_keyword(State, "NDATA");
+                  if (parameter) {
+                     if (not (external and standalone)) {
+                        declarations.ParameterEntities.try_emplace(std::string(entity_name),
+                           external ? std::string(literal) : read_entity_value(literal, Self->Flags, declarations));
                      }
                   }
-               }
-               else {
-                  std::string value;
-                  if ((State.current() IS '"') or (State.current() IS '\'')) {
-                     if (read_quoted(Self, State, value, entity_stack, parameter_stack)) {
-                        if (parameter) Self->ParameterEntities[name] = value;
-                        else Self->Entities[name] = value;
-                     }
+                  else if (References.Strict or (not (external and standalone))) {
+                     const auto kind = (References.Strict and unparsed) ? XMLEntityKind::UNPARSED :
+                        external ? XMLEntityKind::EXTERNAL : XMLEntityKind::INTERNAL;
+                     auto value = external ? std::string(literal) :
+                        read_entity_value(literal, Self->Flags, declarations);
+                     declarations.Entities.try_emplace(std::string(entity_name), XMLEntity{ std::move(value), kind });
                   }
                }
 
-               State.skipTo('>', Self->LineNo);
+               skip_dtd_markup(State, Self->LineNo);
                if (State.current() IS '>') State.next();
             }
-            else if (ci_keyword(State, "NOTATION")) {
+            else if (declarations.Parsed and ci_keyword(State, "NOTATION")) {
                State.skipWhitespace(Self->LineNo);
                auto name_view = State.cursor;
-               auto notation_name = read_name(name_view);
-               if (notation_name.empty()) {
-                  State.skipTo('>', Self->LineNo);
-                  if (State.current() IS '>') State.next();
-                  continue;
-               }
-
-               std::string name(notation_name);
-               State.next(notation_name.size());
-               State.skipWhitespace(Self->LineNo);
-
-               std::string notation_value;
-               if (ci_keyword(State, "PUBLIC")) {
+               const auto notation_name = read_xml_name(name_view);
+               if (not notation_name.empty()) {
+                  State.next(notation_name.size());
                   State.skipWhitespace(Self->LineNo);
-                  std::string public_id;
-                  std::string system_id;
-                  if (read_quoted(Self, State, public_id, entity_stack, parameter_stack)) {
+
+                  std::string notation_value;
+                  if (ci_keyword(State, "PUBLIC")) {
                      State.skipWhitespace(Self->LineNo);
-                     if (read_quoted(Self, State, system_id, entity_stack, parameter_stack)) {
-                        notation_value = std::format("{} {}", public_id, system_id);
+                     std::string_view name;
+                     if (read_dtd_literal(State, Self->LineNo, name)) {
+                        notation_value = name;
+                        State.skipWhitespace(Self->LineNo);
+                        std::string_view system_id;
+                        if (read_dtd_literal(State, Self->LineNo, system_id)) {
+                           notation_value.append(" ").append(system_id);
+                        }
                      }
-                     else notation_value = public_id;
+                  }
+                  else if (ci_keyword(State, "SYSTEM")) {
+                     State.skipWhitespace(Self->LineNo);
+                     std::string_view system_id;
+                     if (read_dtd_literal(State, Self->LineNo, system_id)) notation_value = system_id;
+                  }
+
+                  if ((not notation_value.empty()) and (not standalone)) {
+                     declarations.Notations[std::string(notation_name)] = std::move(notation_value);
                   }
                }
-               else if (ci_keyword(State, "SYSTEM")) {
-                  State.skipWhitespace(Self->LineNo);
-                  read_quoted(Self, State, notation_value, entity_stack, parameter_stack);
-               }
 
-               if ((not notation_value.empty()) and (not standalone)) Self->Notations[name] = notation_value;
-
-               State.skipTo('>', Self->LineNo);
+               skip_dtd_markup(State, Self->LineNo);
                if (State.current() IS '>') State.next();
             }
             else {
-               State.skipTo('>', Self->LineNo);
+               skip_dtd_markup(State, Self->LineNo);
                if (State.current() IS '>') State.next();
             }
          }
          else {
+            if (References.Strict and (not standalone) and (State.current() IS '%')) {
+               auto tail = State.cursor.substr(1);
+               if ((not read_xml_name(tail).empty()) and tail.starts_with(';')) declarations.Skipped = true;
+            }
             if (State.current() IS '\n') Self->LineNo++;
             State.next();
          }
@@ -426,11 +325,20 @@ static void parse_doctype(extXML *Self, ParseState &State)
 //********************************************************************************************************************
 // Extract content and add it to the end of Tags
 
-static void extract_content(extXML *Self, TAGS &Tags, ParseState &State)
+static ERR extract_content(extXML *Self, TAGS &Tags, ParseState &State, const XMLReferenceContext &References)
 {
+   const auto line = Self->LineNo;
    if ((Self->Flags & XMF::STRIP_CONTENT) != XMF::NIL) {
+      const auto text = State.cursor;
       State.skipTo('<', Self->LineNo);
-      return;
+      if (References.Strict) {
+         const auto content = text.substr(0, text.size() - State.cursor.size());
+         if (auto error = validate_references(Self->Flags, content, References.declarations()); error != ERR::Okay) {
+            kt::Log(__FUNCTION__).warning("Invalid XML character or entity reference at line %d.", line);
+            return error;
+         }
+      }
+      return ERR::Okay;
    }
 
    if ((Self->Flags & XMF::INCLUDE_WHITESPACE) IS XMF::NIL) {
@@ -453,15 +361,17 @@ static void extract_content(extXML *Self, TAGS &Tags, ParseState &State)
       auto end_ptr = State.cursor.data();
       auto ptr = content.cursor.data();
 
-      // Newlines in this span were already counted by skipTo() above; this loop only strips carriage returns.
+      // skipTo() counted LF bytes. In XML mode, normalise lone CR bytes to LF and collapse CRLF pairs.
       while (ptr < end_ptr) {
          char ch = *ptr++;
          if (ch != '\r') str.push_back(ch);
+         else if (References.Strict and ((ptr IS end_ptr) or (*ptr != '\n'))) str.push_back('\n');
       }
 
-      auto &content_tag = Tags.emplace_back(XTag(glTagID++, 0, { { "", std::move(str) } }));
+      auto &content_tag = Tags.emplace_back(XTag(glTagID++, line, { { "", std::move(str) } }));
       Self->BaseURIMap[content_tag.ID] = State.CurrentBase;
    }
+   return ERR::Okay;
 }
 
 //********************************************************************************************************************
@@ -521,13 +431,14 @@ class BaseScopeGuard {
    }
 };
 
-static ERR parse_tag(extXML *Self, TAGS &Tags, ParseState &State)
+static ERR parse_tag(extXML *Self, TAGS &Tags, ParseState &State, XMLReferenceContext &References)
 {
    enum { RAW_NONE=0, RAW_CDATA, RAW_NDATA };
 
    kt::Log log(__FUNCTION__);
 
    log.traceBranch("%.*s", int(State.cursor.size()), State.cursor.data());
+   const bool well_formed = References.Strict;
 
    NamespaceScopeGuard namespace_guard(State);
    BaseScopeGuard base_guard(State);
@@ -624,10 +535,11 @@ static ERR parse_tag(extXML *Self, TAGS &Tags, ParseState &State)
    }
 
    if (State.startsWith("!DOCTYPE")) {
+      if (well_formed and State.Balance) return log.warning(ERR::InvalidData);
       State.next(8);
 
-      if ((Self->Flags & XMF::PARSE_ENTITY) != XMF::NIL) {
-         parse_doctype(Self, State);
+      if (well_formed or ((Self->Flags & XMF::PARSE_ENTITY) != XMF::NIL)) {
+         parse_doctype(Self, State, References);
       }
       else {
          int depth = 0;
@@ -642,15 +554,43 @@ static ERR parse_tag(extXML *Self, TAGS &Tags, ParseState &State)
       }
 
       if (State.current() IS '>') State.next();
+      else if (well_formed) return log.warning(ERR::UnbalancedXML);
       return ERR::NothingDone;
    }
 
-   if ((State.current() IS '?') or (State.current() IS '!')) {
-      if ((Self->Flags & XMF::STRIP_HEADERS) != XMF::NIL) {
-         State.skipTo('>', Self->LineNo);
-         if (State.current() IS '>') State.next();
-         return ERR::NothingDone;
+   const bool strip_headers = (Self->Flags & XMF::STRIP_HEADERS) != XMF::NIL;
+   bool strip_declaration = false;
+   if (well_formed and (State.current() IS '?')) {
+      auto tail = State.cursor.substr(1);
+      const auto target = read_xml_name(tail);
+      if (target.empty()) return log.warning(ERR::InvalidData);
+
+      if (not kt::iequals(target, "xml")) {
+         State.next(1 + target.size());
+         if ((not State.startsWith("?>")) and (uint8_t(State.current()) > 0x20)) {
+            return log.warning(ERR::InvalidData);
+         }
+         State.skipWhitespace(Self->LineNo);
+         const auto body = State.cursor;
+         State.skipTo("?>", Self->LineNo);
+         if (State.done()) return log.warning(ERR::UnbalancedXML);
+         const auto payload = body.substr(0, body.size() - State.cursor.size());
+         State.next(2);
+         if (strip_headers) return ERR::NothingDone;
+
+         auto &tag = Tags.emplace_back(XTag(glTagID++, line_no, {
+            { std::string("?").append(target), payload }
+         }));
+         tag.Flags |= XTF::INSTRUCTION;
+         Self->BaseURIMap[tag.ID] = State.CurrentBase;
+         return ERR::Okay;
       }
+      strip_declaration = strip_headers;
+   }
+   else if (strip_headers and ((State.current() IS '?') or (State.current() IS '!'))) {
+      State.skipTo('>', Self->LineNo);
+      if (State.current() IS '>') State.next();
+      return ERR::NothingDone;
    }
 
    State.Balance++;
@@ -675,14 +615,20 @@ static ERR parse_tag(extXML *Self, TAGS &Tags, ParseState &State)
 
       if (State.current() IS '=') return log.warning(ERR::InvalidData);
 
+      const bool check_attributes = well_formed and ((tag.Flags IS XTF::NIL) or is_xml_declaration);
       std::string_view name;
 
-      if (State.current() IS '"') {
+      if (check_attributes) {
+         name = read_xml_name(State.cursor);
+         if (name.empty()) return log.warning(ERR::InvalidData);
+      }
+      else if (State.current() IS '"') {
          // Quoted notation attributes are parsed as content values
       }
       else {
          size_t length = 0;
-         while ((length < State.cursor.size()) and (State.cursor[length] > 0x20) and (State.cursor[length] != '>') and (State.cursor[length] != '=')) {
+         while ((length < State.cursor.size()) and (uint8_t(State.cursor[length]) > 0x20) and
+                (State.cursor[length] != '>') and (State.cursor[length] != '=')) {
             if ((State.cursor[length] IS '/') and (length + 1 < State.cursor.size()) and (State.cursor[length+1] IS '>')) break;
             if ((State.cursor[length] IS '?') and (length + 1 < State.cursor.size()) and (State.cursor[length+1] IS '>')) break;
             length++;
@@ -700,6 +646,9 @@ static ERR parse_tag(extXML *Self, TAGS &Tags, ParseState &State)
       if (State.current() IS '=') {
          State.next();
          State.skipWhitespace(Self->LineNo);
+         if (check_attributes and ((tag.Attribs.empty()) or ((State.current() != '"') and (State.current() != '\'')))) {
+            return log.warning(ERR::InvalidData);
+         }
 
          std::string val;
          val.reserve(64); // Reserve space for typical attribute value
@@ -728,6 +677,14 @@ static ERR parse_tag(extXML *Self, TAGS &Tags, ParseState &State)
             val.assign(value_start, State.cursor.data() - value_start);
          }
 
+         if (check_attributes and (State.done() or (val.find('<') != std::string::npos))) {
+            return log.warning(ERR::InvalidData);
+         }
+         if (well_formed and is_xml_declaration and (val.find('&') != std::string::npos)) {
+            return log.warning(ERR::InvalidData);
+         }
+         if (check_attributes and (uint8_t(State.current()) > 0x20) and (State.current() != '>') and
+             (not State.startsWith("/>")) and (not State.startsWith("?>"))) return log.warning(ERR::InvalidData);
          value_string = val;
          has_value = true;
          tag.Attribs.emplace_back(name_string, val);
@@ -766,7 +723,10 @@ static ERR parse_tag(extXML *Self, TAGS &Tags, ParseState &State)
          tag.Attribs.emplace_back(name_string, std::string(value_state.cursor.data(), State - value_state));
          if (State.current() IS '"') State.next();
       }
-      else tag.Attribs.emplace_back(name_string, std::string{});
+      else {
+         if (check_attributes and (not tag.Attribs.empty())) return log.warning(ERR::InvalidData);
+         tag.Attribs.emplace_back(name_string, std::string{});
+      }
 
       if (has_value and kt::iequals(name_string, "xml:base")) {
          std::string resolved;
@@ -800,12 +760,22 @@ static ERR parse_tag(extXML *Self, TAGS &Tags, ParseState &State)
       State.skipWhitespace(Self->LineNo);
    }
 
-   Self->BaseURIMap[tag.ID] = node_base;
-
    if (tag.Attribs.empty()) {
       log.warning("No attributes parsed for tag at line %d", Self->LineNo);
       return ERR::Syntax;
    }
+   if (well_formed and (State.done() or (xml_instruction and (not State.startsWith("?>"))))) {
+      return log.warning(ERR::UnbalancedXML);
+   }
+   if (well_formed and (tag.Flags IS XTF::NIL) and State.startsWith("?>")) return log.warning(ERR::InvalidData);
+
+   if (strip_declaration) {
+      State.next(2);
+      State.Balance--;
+      Tags.pop_back();
+      return ERR::NothingDone;
+   }
+   Self->BaseURIMap[tag.ID] = node_base;
 
    // Resolve prefixed tag names to namespace IDs
 
@@ -829,34 +799,42 @@ static ERR parse_tag(extXML *Self, TAGS &Tags, ParseState &State)
       // We reached the end of an open tag.  Extract the content within it and handle any child tags.
 
       State.next();
-      extract_content(Self, Tags.back().Children, State);
+      if (auto error = extract_content(Self, tag.Children, State, References); error != ERR::Okay) return error;
 
       // Each cycle of the loop needs to start with an open tag
 
       while ((not State.done()) and (State.current() IS '<') and
              (State.cursor.size() > 1) and (State.cursor[1] != '/')) {
-         auto error = parse_tag(Self, Tags.back().Children, State);
-
-         if (error IS ERR::NothingDone) { // Extract any additional content trapped between tags
-            extract_content(Self, Tags.back().Children, State);
+         auto error = parse_tag(Self, tag.Children, State, References);
+         if ((error != ERR::Okay) and (error != ERR::NothingDone)) return error;
+         if (auto content_error = extract_content(Self, tag.Children, State, References);
+               content_error != ERR::Okay) {
+            return content_error;
          }
-         else if (!error) { // Extract any new content caught in-between tags
-            extract_content(Self, Tags.back().Children, State);
-         }
-         else return error;
       }
 
       // There should be a closing tag - skip past it
 
       if (State.cursor.starts_with("</")) {
          State.Balance--;
-         while ((not State.done()) and (State.current() != '>')) { if (State.current() IS '\n') Self->LineNo++; State.next(); }
+         if (well_formed) {
+            State.next(2);
+            const auto name = read_xml_name(State.cursor);
+            State.skipWhitespace(Self->LineNo);
+            if ((name != tag.Attribs[0].Name) or (State.current() != '>')) {
+               log.warning("Expected closing tag for '%s' at line %d.", tag.name(), Self->LineNo);
+               return ERR::UnbalancedXML;
+            }
+         }
+         else State.skipTo('>', Self->LineNo);
       }
 
       if (State.current() IS '>') State.next();
    }
    else {
       if (State.cursor.starts_with("/>")) State.next(2);
+      else if (State.cursor.starts_with("?>")) State.next(2);
+      else if (State.current() IS '>') State.next();
       State.Balance--;
    }
 
@@ -874,9 +852,7 @@ static ERR txt_to_xml(extXML *Self, TAGS &Tags, std::string_view Text)
       Self->DocType.clear();
       Self->PublicID.clear();
       Self->SystemID.clear();
-      Self->Entities.clear();
-      Self->ParameterEntities.clear();
-      Self->Notations.clear();
+      Self->Declarations = {};
       Self->BaseURIMap.clear();
       Self->Flags &= ~XMF::STANDALONE;
    }
@@ -894,7 +870,13 @@ static ERR txt_to_xml(extXML *Self, TAGS &Tags, std::string_view Text)
    if (not Self->Path.empty()) state.CurrentBase = xml::uri::normalise_uri_separators(Self->Path);
    else state.CurrentBase.clear();
 
-   state.skipTo('<', Self->LineNo); // Skip any leading whitespace or content
+   const bool well_formed = strict_xml(Self->Flags);
+   XMLReferenceContext references{ Self->Declarations, well_formed, std::nullopt };
+   if (well_formed) {
+      if (state.cursor.starts_with("\xef\xbb\xbf")) state.next(3);
+      state.skipWhitespace(Self->LineNo);
+   }
+   else state.skipTo('<', Self->LineNo);
    if (state.done()) {
       Self->ParseError = log.warning(ERR::InvalidData);
       return Self->ParseError;
@@ -904,7 +886,7 @@ static ERR txt_to_xml(extXML *Self, TAGS &Tags, std::string_view Text)
 
    while ((not state.done()) and (state.current() IS '<') and
           (state.cursor.size() > 1) and (state.cursor[1] != '/')) {
-      ERR error = parse_tag(Self, Tags, state);
+      ERR error = parse_tag(Self, Tags, state, references);
 
       if ((error != ERR::Okay) and (error != ERR::NothingDone)) {
          return log.warning(error);
@@ -913,18 +895,29 @@ static ERR txt_to_xml(extXML *Self, TAGS &Tags, std::string_view Text)
       // Skip content/whitespace to get to the next tag.  NB: We are working on the basis that
       // we are at the root level of the document and Kotuku permits multiple root tags.
 
-      state.skipTo('<', Self->LineNo);
+      if (well_formed) state.skipWhitespace(Self->LineNo);
+      else state.skipTo('<', Self->LineNo);
    }
 
    // If the WELL_FORMED flag is used, the tags must balance.
 
    if ((Self->Flags & XMF::WELL_FORMED) != XMF::NIL) {
       if (state.Balance != 0) return log.warning(ERR::UnbalancedXML);
+      if (well_formed and (not state.done())) return log.warning(ERR::InvalidData);
    }
 
-   if ((Self->Flags & XMF::NO_ESCAPE) IS XMF::NIL) {
-      log.trace("Unescaping XML.");
-      unescape_all(Self, Tags);
+   if (well_formed or ((Self->Flags & XMF::NO_ESCAPE) IS XMF::NIL)) {
+      log.trace("Processing XML references.");
+      if (auto error = unescape_all(Self->Flags, Tags, references.declarations()); error != ERR::Okay) return error;
+   }
+
+   if (auto &doctype = references.Doctype) {
+      Self->Declarations = std::move(doctype->Declarations);
+      if (Self->Declarations.Parsed) {
+         Self->DocType = std::move(doctype->Name);
+         Self->PublicID = std::move(doctype->PublicID);
+         Self->SystemID = std::move(doctype->SystemID);
+      }
    }
 
    Self->modified();
@@ -987,6 +980,14 @@ static void serialise_xml(XTag &Tag, std::ostringstream &Buffer, XMF Flags, size
             serialise_xml(child, Buffer, Flags, Depth, inline_children);
          }
       }
+   }
+   else if (((Tag.Flags & XTF::INSTRUCTION) != XTF::NIL) and (Tag.Attribs.size() IS 1)) {
+      const auto &instruction = Tag.Attribs[0];
+      Buffer << '<';
+      output_attribvalue(instruction.Name, Buffer);
+      if (not instruction.Value.empty()) Buffer << ' ' << instruction.Value;
+      Buffer << "?>";
+      if (readable) Buffer << '\n';
    }
    else {
       Buffer << '<';

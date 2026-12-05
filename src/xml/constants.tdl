@@ -11,7 +11,8 @@ flags("XSF", { comment="Options for the Sort method." },
   "CHECK_SORT: Tells the algorithm to check for a 'sort' attribute in each analysed tag and if found, the algorithm will use that as the sort value instead of that indicated in the `Attrib` field.")
 
 flags("XMF", { comment="Standard flags for the XML class." },
-  "WELL_FORMED: By default, the XML class will accept badly structured XML data.  This flag requires that XML statements must be well-formed (tags must balance) or an `ERR::BadData` error will be returned during processing.",
+  "WELL_FORMED: Requires balanced tags.  In XML mode this also checks closing tag names, attribute quoting, " ..
+    "character and entity references, and text outside the root elements.",
   "INCLUDE_COMMENTS: By default, comments are stripped when parsing XML input unless this flag is specified.",
   "STRIP_CONTENT: Strip all content from incoming XML data.",
   "READABLE|INDENT: Indent the output of serialised XML to improve readability.",

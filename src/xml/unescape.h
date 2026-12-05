@@ -15,5 +15,13 @@
 #include <cstddef>
 #include "xml.h"
 
-bool decode_numeric_reference(const char *Start, size_t Length, char *Buffer, size_t &ResultLength);
-void unescape_all(extXML *Self, TAGS &Tags);
+constexpr bool strict_xml(XMF Flags)
+{
+   return (Flags & (XMF::WELL_FORMED|XMF::PARSE_HTML)) IS XMF::WELL_FORMED;
+}
+
+bool decode_numeric_reference(std::string_view Reference, char *Buffer, size_t &ResultLength, XMF Flags);
+std::string_view read_xml_name(std::string_view &Text);
+ERR validate_references(XMF Flags, std::string_view Text, const XMLDeclarations &Declarations);
+ERR decode_entity_value(XMF Flags, std::string &Text, const XMLDeclarations &Declarations);
+ERR unescape_all(XMF Flags, TAGS &Tags, const XMLDeclarations &Declarations);

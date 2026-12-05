@@ -15,6 +15,7 @@
 // handling edge cases like invalid references and out-of-range codepoints.
 
 #include "unescape.h"
+#include <charconv>
 #include <stdint.h>
 #include <string.h>
 #include "xml.h"
@@ -22,43 +23,61 @@
 
 #define IS ==
 
-bool decode_numeric_reference(const char *Start, size_t Length, char *Buffer, size_t &ResultLength)
+static bool is_xml_name_start(uint32_t Codepoint)
 {
-   if (Length < 3) return false;
-   if (!(Start[0] IS '&') or !(Start[1] IS '#') or !(Start[Length - 1] IS ';')) return false;
-
-   size_t position = 2;
-   bool is_hex = false;
-   if ((position < Length - 1) and ((Start[position] IS 'x') or (Start[position] IS 'X'))) {
-      is_hex = true;
-      position++;
-   }
-
-   uint32_t unicode = 0;
-   while (position < Length - 1) {
-      auto digit = Start[position];
-      if (is_hex) {
-         uint32_t value = 0;
-         if ((digit >= '0') and (digit <= '9')) value = uint32_t(digit - '0');
-         else if ((digit >= 'a') and (digit <= 'f')) value = uint32_t(digit - 'a' + 10);
-         else if ((digit >= 'A') and (digit <= 'F')) value = uint32_t(digit - 'A' + 10);
-         else return false;
-         unicode <<= 4;
-         unicode += value;
-      }
-      else {
-         if ((digit < '0') or (digit > '9')) return false;
-         unicode *= 10;
-         unicode += uint32_t(digit - '0');
-      }
-      position++;
-   }
-
-   ResultLength = UTF8WriteValue(unicode, std::span<int8_t>((int8_t *)Buffer, 6));
-   return true;
+   if (Codepoint < 0x80) return is_name_start(char(Codepoint));
+   return ((Codepoint >= 0xc0) and (Codepoint <= 0xd6)) or
+      ((Codepoint >= 0xd8) and (Codepoint <= 0xf6)) or ((Codepoint >= 0xf8) and (Codepoint <= 0x2ff)) or
+      ((Codepoint >= 0x370) and (Codepoint <= 0x37d)) or ((Codepoint >= 0x37f) and (Codepoint <= 0x1fff)) or
+      ((Codepoint >= 0x200c) and (Codepoint <= 0x200d)) or ((Codepoint >= 0x2070) and (Codepoint <= 0x218f)) or
+      ((Codepoint >= 0x2c00) and (Codepoint <= 0x2fef)) or ((Codepoint >= 0x3001) and (Codepoint <= 0xd7ff)) or
+      ((Codepoint >= 0xf900) and (Codepoint <= 0xfdcf)) or ((Codepoint >= 0xfdf0) and (Codepoint <= 0xfffd)) or
+      ((Codepoint >= 0x10000) and (Codepoint <= 0xeffff));
 }
 
-static ankerl::unordered_dense::map<std::string, std::string> glOfficial = {
+std::string_view read_xml_name(std::string_view &Text)
+{
+   size_t length = 0;
+   while (length < Text.size()) {
+      int width = 1;
+      uint32_t codepoint = uint8_t(Text[length]);
+      if (codepoint >= 0x80) codepoint = UTF8ReadValue(Text.substr(length), &width);
+      if (not is_xml_name_start(codepoint)) {
+         if (not length) break;
+         if (codepoint < 0x80) {
+            if (not is_name_char(char(codepoint))) break;
+         }
+         else if ((codepoint != 0xb7) and ((codepoint < 0x300) or (codepoint > 0x36f)) and
+                  ((codepoint < 0x203f) or (codepoint > 0x2040))) break;
+      }
+      length += width;
+   }
+
+   const auto name = Text.substr(0, length);
+   Text.remove_prefix(length);
+   return name;
+}
+
+bool decode_numeric_reference(std::string_view Reference, char *Buffer, size_t &ResultLength, XMF Flags)
+{
+   if ((Reference.size() < 4) or (not Reference.starts_with("&#")) or (not Reference.ends_with(';'))) return false;
+
+   const bool hex = (Reference[2] IS 'x') or ((not strict_xml(Flags)) and (Reference[2] IS 'X'));
+   const auto end = Reference.data() + Reference.size() - 1;
+   const auto digits = Reference.data() + (hex ? 3 : 2);
+   uint32_t unicode = 0;
+   const auto parsed = std::from_chars(digits, end, unicode, hex ? 16 : 10);
+   if ((parsed.ec != std::errc()) or (parsed.ptr != end)) return false;
+   if (((Flags & XMF::PARSE_HTML) IS XMF::NIL) and not ((unicode IS 9) or (unicode IS 10) or (unicode IS 13) or
+       ((unicode >= 0x20) and (unicode <= 0xd7ff)) or ((unicode >= 0xe000) and (unicode <= 0xfffd)) or
+       ((unicode >= 0x10000) and (unicode <= 0x10ffff)))) return false;
+
+   if (unicode > 0x10ffff) return false;
+   ResultLength = UTF8WriteValue(int(unicode), std::span<int8_t>((int8_t *)Buffer, 6));
+   return ResultLength > 0;
+}
+
+static const XMLStringLookupMap<std::string_view> glOfficial = {
    { "amp",  "&" },
    { "lt",   "<" },
    { "gt",   ">" },
@@ -66,7 +85,7 @@ static ankerl::unordered_dense::map<std::string, std::string> glOfficial = {
    { "quot", "\"" }
 };
 
-static ankerl::unordered_dense::map<std::string, uint16_t> glHTML = {
+static const XMLStringLookupMap<uint16_t> glHTML = {
    { "AElig",   0xc6 },
    { "Aacute",  0xC1 },
    { "Acirc",   0xC2 },
@@ -320,74 +339,159 @@ static ankerl::unordered_dense::map<std::string, uint16_t> glHTML = {
    { "zwnj",    0x200C }
 };
 
-static void xml_unescape(extXML *Self, std::string &String)
+struct EntityScan {
+   ankerl::unordered_dense::set<std::string_view> Active;
+   ankerl::unordered_dense::set<std::string_view> Validated;
+};
+
+// Decoded, when supplied, owns Text. Skip over decoded replacements to avoid interpreting them as new references.
+static ERR scan_references(XMF Flags, std::string_view Text, const XMLDeclarations &Declarations,
+   std::string *Decoded, EntityScan &Scan, bool EntityValue = false)
 {
-   auto c = String.find('&');
-   while (c != std::string::npos) {
-      if ((c + 1 < String.size()) and (String[c + 1] IS '#')) {
-         auto end = String.find(';', c);
-         if (!(end IS std::string::npos)) {
-            char unichar[6];
-            size_t ulen = 0;
-            if (decode_numeric_reference(String.c_str() + c, end - c + 1, unichar, ulen)) {
-               String.replace(c, end - c + 1, unichar, ulen);
-               c += ulen;
-               c = String.find('&', c);
+   const bool strict = strict_xml(Flags);
+   const bool parse_entities = (Flags & XMF::PARSE_ENTITY) != XMF::NIL;
+   const bool parse_html = (Flags & XMF::PARSE_HTML) != XMF::NIL;
+   const bool scan_markup = EntityValue and (not parse_html);
+   size_t position = 0;
+   while ((position = scan_markup ? Text.find_first_of("<&", position) : Text.find('&', position)) != Text.npos) {
+      if (Text[position] IS '<') {
+         // References in these parts of an entity's replacement text are literal.
+         const auto tail = Text.substr(position);
+         std::string_view terminator;
+         size_t opener_length = 0;
+         if (tail.starts_with("<![CDATA[")) {
+            terminator = "]]>";
+            opener_length = 9;
+         }
+         else if (tail.starts_with("<!--")) {
+            terminator = "-->";
+            opener_length = 4;
+         }
+         else if (tail.starts_with("<?")) {
+            terminator = "?>";
+            opener_length = 2;
+         }
+
+         if (opener_length) {
+            const auto end = Text.find(terminator, position + opener_length);
+            if (end != Text.npos) {
+               position = end + terminator.size();
                continue;
             }
+            if (strict) return ERR::InvalidData;
          }
-         c++;
-      }
-      else {
-         auto end = String.find(';', c);
-         if (end != std::string::npos) {
-            auto lookup = String.substr(c+1, end-c-1);
-            end++;
 
-            if (glOfficial.contains(lookup)) { // The five official XML escape codes
-               String.replace(c, end-c, glOfficial[lookup]);
-               c++;
-            }
-            else if ((Self->Flags & XMF::PARSE_ENTITY) != XMF::NIL) {
-               std::string resolved;
-               if (!Self->resolveEntity(lookup, resolved)) {
-                  String.replace(c, end - c, resolved);
-                  // TODO: Rescan the inserted text to handle nested entity references.
-               }
-               else c++;
-            }
-            else if ((Self->Flags & XMF::PARSE_HTML) != XMF::NIL) { // Process HTML escape codes
-               if (glHTML.contains(lookup)) {
-                  auto unicode = glHTML[lookup];
-                  char unichar[6];
-                  auto unilen = UTF8WriteValue(unicode,
-                     std::span<int8_t>((int8_t *)unichar, sizeof(unichar)));
-                  String.replace(c, end - c, unichar, unilen);
-                  c += unilen;
-               }
-               else c++;
-            }
-            else c++;
-         }
-         else c++;
+         position++;
+         continue;
       }
-      c = String.find('&', c);
+
+      const auto end = Text.find(';', position + 1);
+      if (end IS Text.npos) return strict ? ERR::InvalidData : ERR::Okay;
+
+      const auto reference = Text.substr(position, end - position + 1);
+      const auto name = reference.substr(1, reference.size() - 2);
+      std::optional<std::string_view> replacement;
+      char utf8[6];
+      std::string resolved;
+
+      if (name.starts_with('#')) {
+         size_t length = 0;
+         if (decode_numeric_reference(reference, utf8, length, Flags)) replacement.emplace(utf8, length);
+      }
+      else if (const auto entity = glOfficial.find(name); entity != glOfficial.end()) replacement = entity->second;
+      else if (const auto entity = Declarations.Entities.find(name);
+               (strict or parse_entities) and (entity != Declarations.Entities.end())) {
+         const auto &[value, kind] = entity->second;
+         if (strict and (kind IS XMLEntityKind::UNPARSED)) return ERR::InvalidData;
+
+         const bool expand = Decoded and parse_entities and Declarations.Parsed;
+         if (kind IS XMLEntityKind::INTERNAL) {
+            if ((not expand) and ((not strict) or Scan.Validated.contains(name))) {
+               position = end + 1;
+               continue;
+            }
+
+            if (not Scan.Active.insert(entity->first).second) {
+               if (strict) return ERR::InvalidData;
+            }
+            else {
+               if (expand) resolved = value;
+               auto error = scan_references(Flags, expand ? std::string_view(resolved) : std::string_view(value),
+                  Declarations, expand ? &resolved : nullptr, Scan, true);
+               Scan.Active.erase(entity->first);
+               if (error != ERR::Okay) return error;
+               if (expand) replacement = resolved;
+               else Scan.Validated.insert(entity->first);
+            }
+         }
+         else if (expand and ((Flags & XMF::STANDALONE) IS XMF::NIL)) replacement = value;
+
+         if (not replacement) {
+            position = end + 1;
+            continue;
+         }
+      }
+      else if (parse_html and not parse_entities) {
+         if (const auto entity = glHTML.find(name); entity != glHTML.end()) {
+            const auto length = UTF8WriteValue(entity->second, std::span<int8_t>((int8_t *)utf8, sizeof(utf8)));
+            replacement.emplace(utf8, length);
+         }
+      }
+      else if (Declarations.Skipped) {
+         auto remaining = name;
+         if ((not read_xml_name(remaining).empty()) and remaining.empty()) {
+            position = end + 1;
+            continue;
+         }
+      }
+
+      if (not replacement) {
+         if (strict) return ERR::InvalidData;
+         position++;
+      }
+      else if (Decoded) {
+         Decoded->replace(position, reference.size(), *replacement);
+         Text = *Decoded;
+         position += replacement->size();
+      }
+      else position = end + 1;
    }
+   return ERR::Okay;
 }
 
 //********************************************************************************************************************
 
-void unescape_all(extXML *Self, TAGS &Tags)
+ERR validate_references(XMF Flags, std::string_view Text, const XMLDeclarations &Declarations)
 {
+   EntityScan scan;
+   return scan_references(Flags, Text, Declarations, nullptr, scan);
+}
+
+ERR decode_entity_value(XMF Flags, std::string &Text, const XMLDeclarations &Declarations)
+{
+   EntityScan scan;
+   return scan_references(Flags, Text, Declarations, &Text, scan, true);
+}
+
+ERR unescape_all(XMF Flags, TAGS &Tags, const XMLDeclarations &Declarations)
+{
+   const bool decode = (Flags & XMF::NO_ESCAPE) IS XMF::NIL;
    for (auto &tag : Tags) {
-      if (!tag.Children.empty()) {
-         unescape_all(Self, tag.Children);
+      if (not tag.Children.empty()) {
+         if (auto error = unescape_all(Flags, tag.Children, Declarations); error != ERR::Okay) return error;
       }
 
-      if ((tag.Flags & XTF::CDATA) != XTF::NIL) continue;
+      if ((tag.Flags & (XTF::CDATA|XTF::COMMENT)) != XTF::NIL) continue;
+      if (strict_xml(Flags) and ((tag.Flags & XTF::INSTRUCTION) != XTF::NIL)) continue;
       for (auto &attrib : tag.Attribs) {
          if (attrib.Value.empty()) continue;
-         xml_unescape(Self, attrib.Value);
+         EntityScan scan;
+         const auto error = scan_references(Flags, attrib.Value, Declarations, decode ? &attrib.Value : nullptr, scan);
+         if (error != ERR::Okay) {
+            kt::Log(__FUNCTION__).warning("Invalid XML character or entity reference at line %d.", tag.LineNo);
+            return error;
+         }
       }
    }
-};
+   return ERR::Okay;
+}
