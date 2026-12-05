@@ -5209,74 +5209,6 @@ ERR svgState::parse_fe_percentile(objVectorFilter *Filter, XTag &Tag) noexcept
 
 //********************************************************************************************************************
 
-ERR svgState::parse_fe_wavefunction(objVectorFilter *Filter, XTag &Tag) noexcept
-{
-   objWaveFunctionFX *fx;
-
-   if (NewObject(CLASSID::WAVEFUNCTIONFX, &fx) != ERR::Okay) return ERR::NewObject;
-   SetOwner(fx, Filter);
-
-   std::string result_name;
-   for (int a=1; a < std::ssize(Tag.Attribs); a++) {
-      auto &val = Tag.Attribs[a].Value;
-      if (val.empty()) continue;
-
-      switch(strhash(Tag.Attribs[a].Name)) {
-         case SVF_resolution: fx->setResolution(svtonum<int>(val)); break;
-         case SVF_preserveAspectRatio: fx->setAspectRatio(parse_aspect_ratio(val)); break;
-         case SVF_scale:    fx->setScale(svtonum<double>(val)); break;
-         case SVF_n:        fx->setN(svtonum<int>(val)); break;
-         case SVF_l:        fx->setL(svtonum<int>(val)); break;
-         case SVF_m:        fx->setM(svtonum<int>(val)); break;
-         case SVF_x:        fx->setX(SVGUnit(val)); break;
-         case SVF_y:        fx->setY(SVGUnit(val)); break;
-         case SVF_width:    fx->setWidth(SVGUnit(val)); break;
-         case SVF_height:   fx->setHeight(SVGUnit(val)); break;
-         case SVF_colourmap:
-         case SVF_colormap: fx->setColourMap(val); break;
-         case SVF_result:   result_name = val; break;
-      }
-   }
-
-   if (const auto value = find_kotuku_attrib(Self, Tag, "outputMode"); value and iequals(*value, "height")) {
-      fx->setOutputMode(FOM::HEIGHT);
-   }
-
-   if (const auto value = find_kotuku_attrib(Self, Tag, "normalisation"); value and iequals(*value, "raw")) {
-      fx->setNormalisation(WFN::RAW);
-   }
-
-   for (const auto name : { "centreX", "centreY" }) {
-      if (const auto value = find_kotuku_attrib(Self, Tag, name)) {
-         const auto text = kt::font_traits::trim(std::string_view(*value));
-         double centre;
-         const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), centre);
-         if ((error IS std::errc()) and (end IS text.data() + text.size())) {
-            if (std::string_view(name) IS "centreX") fx->setCentreX(centre);
-            else fx->setCentreY(centre);
-         }
-      }
-   }
-   parse_filter_resampling(Self, Tag, fx);
-   apply_primitive_colour_space(fx, Tag);
-   if (!fx->init()) {
-      if (!result_name.empty()) parse_result(Self, fx, result_name);
-
-      if (Tag.hasChildTags()) {
-         auto stops = process_gradient_stops(Tag);
-         if (stops.size() >= 2) fx->setStops(stops);
-      }
-
-      return ERR::Okay;
-   }
-   else {
-      FreeResource(fx);
-      return ERR::Init;
-   }
-}
-
-//********************************************************************************************************************
-
 ERR svgState::parse_fe_component_xfer(objVectorFilter *Filter, XTag &Tag) noexcept
 {
    kt::Log log(__FUNCTION__);
@@ -6198,7 +6130,6 @@ void svgState::proc_filter(XTag &Tag) noexcept
                case SVF_kotuku_feLighting:   parse_fe_lighting(filter, child, LT::COMBINED); break;
                case SVF_kotuku_feNormalMap:  parse_fe_lighting(filter, child, LT::NORMAL); break;
                case SVF_feDisplacementMap:   parse_fe_displacement_map(filter, child); break;
-               case SVF_feWaveFunction:      parse_fe_wavefunction(filter, child); break;
                case SVF_feTile:              parse_fe_tile(filter, child); break;
 
                case SVF_kotuku_feCellular:

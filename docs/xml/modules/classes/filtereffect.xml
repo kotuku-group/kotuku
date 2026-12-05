@@ -222,7 +222,7 @@ SourceGraphic 2 12 red stored clamp</pre>
       <access read="G">Get</access>
       <type>STRING</type>
       <description>
-<p>For most primitives the string contains the element name and attributes, without angle brackets.  Lighting and component transfer return complete elements.  Merge and wave function also return complete elements when they have child nodes, as do primitives with <code>xvg:param</code> children.  Use <class name="VectorFilter" field="EffectXML">VectorFilter.EffectXML</class> for a complete pipeline with input and result attributes.  Merge nodes and parameter maps use result names from that fragment.</p>
+<p>For most primitives the string contains the element name and attributes, without angle brackets.  Lighting and component transfer return complete elements.  Merge also returns a complete element when it has child nodes, as do primitives with <code>xvg:param</code> children.  Use <class name="VectorFilter" field="EffectXML">VectorFilter.EffectXML</class> for a complete pipeline with input and result attributes.  Merge nodes and parameter maps use result names from that fragment.</p>
 <p>Expressions specific to Kōtuku use the Kōtuku XML namespace.  Declare the <code>kotuku</code> prefix and, for image references, the <code>xlink</code> prefix on the enclosing document.  Unsupported effects and resources return <code>ERR::NoSupport</code>.</p>
       </description>
       <tags>caller-owns-result</tags>
