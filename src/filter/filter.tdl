@@ -141,6 +141,10 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     'GAUSSIAN: Truncated Gaussian profile with sigma equal to one sixth of the support length.  This is the default.',
     'BOX: Uniform box profile across the full support length.')
 
+  enums('RBM', { type='int', start=0, comment='Sampling paths for RadialBlurFX.' },
+    'ZOOM: Streak along rays from the centre, sampling a sweep of scale factors.  This is the default.',
+    'SPIN: Streak along arcs around the centre, sampling a sweep of rotation angles.')
+
   enums('SYM', { type='int', start=0, comment='Reflection lattice shapes for SymmetryFX.' },
     'TRIANGLE: Equilateral 60-60-60 triangular kaleidoscope (p3m1 / *333).  This is the default.',
     'SQUARE: Regular 45-45-90 square kaleidoscope with 8-fold rosettes (p4m / *442).',
@@ -729,6 +733,19 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     { id=15, name='SelectInvert' },
     { id=16, name='SelectMask' }
   })
+
+  klass('RadialBlurFX', {
+    base='FilterEffect', src='classes/filter_radialblur.cpp', output='classes/filter_radialblur_def.c',
+    comment='Zoom and spin blur filter support class.', extended=true, references={ 'RBM', 'FEM' }
+  }, [[
+    ~unit CX              # Horizontal centre of the blur in primitive units.
+    ~unit CY              # Vertical centre of the blur in primitive units.
+    ~double Zoom          # Full scale sweep of a ZOOM blur, from 0 to 1.
+    ~double Angle         # Full angular sweep of a SPIN blur in degrees, from 0 to 360.
+    ~int(RBM) Mode        # Selects a ZOOM or SPIN sampling path.
+    ~int(FEM) EdgeMode    # How to address samples outside the input.
+    ~string XMLDef        # XML description of the xvg:feRadialBlur primitive.
+  ]])
 
   klass('RefractionFX', {
     base='FilterEffect', src='classes/filter_refraction.cpp', output='classes/filter_refraction_def.c',

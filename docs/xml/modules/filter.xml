@@ -36,6 +36,7 @@
       <class>OffsetFX</class>
       <class>PavingFX</class>
       <class>PercentileFX</class>
+      <class>RadialBlurFX</class>
       <class>RefractionFX</class>
       <class>RemapFX</class>
       <class>ScatterFX</class>

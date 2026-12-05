@@ -4858,6 +4858,84 @@ ERR svgState::parse_fe_motion_blur(objVectorFilter *Filter, XTag &Tag) noexcept
 }
 
 //********************************************************************************************************************
+// <xvg:feRadialBlur> blurs its input along rays from a centre or arcs around it with RadialBlurFX.  Class attributes
+// are unprefixed.  Invalid values are reported and leave the field's default in place.
+
+ERR svgState::parse_fe_radial_blur(objVectorFilter *Filter, XTag &Tag) noexcept
+{
+   kt::Log log(__FUNCTION__);
+   objRadialBlurFX *fx;
+
+   if (NewObject(CLASSID::RADIALBLURFX, &fx) != ERR::Okay) return ERR::NewObject;
+   if (auto error = SetOwner(fx, Filter); error != ERR::Okay) {
+      FreeResource(fx);
+      return error;
+   }
+
+   auto set_number = [&](std::string_view Value, auto Setter) {
+      const auto number = kt::font_traits::parse_number(Value);
+      return number and ((fx->*Setter)(*number) IS ERR::Okay);
+   };
+
+   auto set_unit = [&](std::string_view Value, auto Setter) {
+      if (not valid_effect_length(Value)) return false;
+      const auto length = SVGUnit(Value);
+      return std::isfinite(length.Value) and ((fx->*Setter)(length) IS ERR::Okay);
+   };
+
+   std::string result_name;
+   for (int a = 1; a < std::ssize(Tag.Attribs); a++) {
+      auto &val = Tag.Attribs[a].Value;
+      if (val.empty()) continue;
+
+      const auto text = kt::font_traits::trim(std::string_view(val));
+      bool valid = true;
+      switch (strhash(Tag.Attribs[a].Name)) {
+         case SVF_in: parse_input_source(Self, fx, val); break;
+
+         case SVF_mode:
+            if (iequals("zoom", text)) fx->setMode(RBM::ZOOM);
+            else if (iequals("spin", text)) fx->setMode(RBM::SPIN);
+            else valid = false;
+            break;
+
+         case SVF_cx:            valid = set_unit(text, &objRadialBlurFX::setCX); break;
+         case SVF_cy:            valid = set_unit(text, &objRadialBlurFX::setCY); break;
+         case strhash("zoom"):   valid = set_number(text, &objRadialBlurFX::setZoom); break;
+         case SVF_angle:         valid = set_number(text, &objRadialBlurFX::setAngle); break;
+
+         // The feConvolveMatrix keywords none, duplicate and wrap are accepted as aliases.
+
+         case SVF_edgeMode:
+            if (iequals("transparent", text) or iequals("none", text)) fx->setEdgeMode(FEM::TRANSPARENT);
+            else if (iequals("clamp", text) or iequals("duplicate", text)) fx->setEdgeMode(FEM::CLAMP);
+            else if (iequals("repeat", text) or iequals("wrap", text)) fx->setEdgeMode(FEM::REPEAT);
+            else if (iequals("mirror", text)) fx->setEdgeMode(FEM::MIRROR);
+            else valid = false;
+            break;
+
+         case SVF_x:      fx->setX(SVGUnit(val)); break;
+         case SVF_y:      fx->setY(SVGUnit(val)); break;
+         case SVF_width:  fx->setWidth(SVGUnit(val)); break;
+         case SVF_height: fx->setHeight(SVGUnit(val)); break;
+         case SVF_result: result_name = val; break;
+      }
+
+      if (not valid) log.warning("Invalid %s '%s' on %s.", Tag.Attribs[a].Name.c_str(), val.c_str(), Tag.name());
+   }
+
+   apply_primitive_colour_space(fx, Tag);
+   if (auto error = fx->init(); error != ERR::Okay) {
+      FreeResource(fx);
+      return error;
+   }
+
+   parse_fe_param_maps(Filter, fx, Tag);
+   if (not result_name.empty()) parse_result(Self, fx, result_name);
+   return ERR::Okay;
+}
+
+//********************************************************************************************************************
 // <xvg:fePercentile> replaces each pixel with a percentile of its neighbourhood with PercentileFX.  Class attributes
 // are unprefixed.  Invalid values are reported and leave the field's default in place.  'radius' sets both radii;
 // 'radiusX' and 'radiusY' override their respective axes.
@@ -6065,6 +6143,14 @@ void svgState::proc_filter(XTag &Tag) noexcept
                case SVF_kotuku_fePercentile:
                   if ((child.NamespaceID IS glKotukuNamespace) or (child.NamespaceID IS glKotukuSVGNamespace)) {
                      parse_fe_percentile(filter, child);
+                     break;
+                  }
+                  log.warning("Filter element '%s' not recognised.", child.name());
+                  break;
+
+               case SVF_kotuku_feRadialBlur:
+                  if ((child.NamespaceID IS glKotukuNamespace) or (child.NamespaceID IS glKotukuSVGNamespace)) {
+                     parse_fe_radial_blur(filter, child);
                      break;
                   }
                   log.warning("Filter element '%s' not recognised.", child.name());

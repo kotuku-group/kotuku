@@ -5,13 +5,15 @@
 // Runs the native unit tests through MODTest().  Options names a single suite, e.g. "filter:sampling",
 // "filter:derivatives", "filter:lookup", "filter:refraction", "filter:edge", "filter:tile", "filter:scatter",
 // "filter:flow", "filter:weave", "filter:percentile", "filter:channel" or "filter:symmetry".
-// "filter:convolve" tests clipped convolution rows, and "filter:motionblur" tests directional blur.
+// "filter:convolve" tests clipped convolution rows, "filter:motionblur" tests directional blur, and
+// "filter:radialblur" tests zoom and spin blur.
 // An empty option runs every suite.
 
 #ifdef UNIT_TESTS
 void filter_unit_tests(std::string_view Options, int &Passed, int &Total)
 {
    if (Options.empty() or (Options IS "filter:motionblur")) filter_motionblur_unit_tests(Passed, Total);
+   if (Options.empty() or (Options IS "filter:radialblur")) filter_radialblur_unit_tests(Passed, Total);
    if (Options.empty() or (Options IS "filter:convolve")) filter_convolve_unit_tests(Passed, Total);
    if (Options.empty() or (Options IS "filter:sampling")) filter_sampling_unit_tests(Passed, Total);
    if (Options.empty() or (Options IS "filter:derivatives")) filter_derivative_unit_tests(Passed, Total);

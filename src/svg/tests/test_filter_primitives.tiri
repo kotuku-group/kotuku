@@ -6401,6 +6401,162 @@ end
 end
 
 ----------------------------------------------------------------------------------------------------------------------
+-- xvg:feRadialBlur, declared global because of the 200-local limit.  The documents reuse PERCENTILE_SQUARE, an opaque
+-- lime square from 16 to 48 on a transparent background in a filter region from 0 to 64, so the default centre is the
+-- centre of the square.
+
+global function radialBlurFX(SVG:obj!):obj
+   local _, filter = check SVG.scene.mtFindDef('f')
+   local ids = filter.children('RadialBlurFX')
+   if (not ids) or (#ids is 0) then return nil end
+   return obj.find(ids[0])
+end
+
+@Test global function RadialBlurParsesAttributesAndAliases()
+   local svg <close> = percentileDocument('<feFlood flood-color="red" result="red"/>' ..
+      '<xvg:feRadialBlur in="red" mode="spin" cx="12" cy="25%" zoom="0.25" angle="90" edgeMode="wrap" x="2" y="3" ' ..
+      'width="40" height="50"/>')
+   local fx = radialBlurFX(svg)
+   assert(fx, 'xvg:feRadialBlur must create a RadialBlurFX')
+   assert((fx.sourceType is VSF_REFERENCE) and fx.input, 'in must bind the earlier result')
+   assert(fx.mode is RBM_SPIN, 'mode="spin"')
+   assert(fx.cx is 12, f'cx: {fx.cx}')
+   assert(fx.cy is 0.25, f'cy: {fx.cy}')
+   assert(fx.zoom is 0.25, f'zoom: {fx.zoom}')
+   assert(fx.angle is 90, f'angle: {fx.angle}')
+   assert(fx.edgeMode is FEM_REPEAT, 'wrap is an alias of repeat')
+
+   for _, case in array<table> {
+      { attrib='mode="SPIN"', field='mode', value=RBM_SPIN },
+      { attrib='mode=" Zoom "', field='mode', value=RBM_ZOOM },
+      { attrib='edgeMode="none"', field='edgeMode', value=FEM_TRANSPARENT },
+      { attrib='edgeMode="duplicate"', field='edgeMode', value=FEM_CLAMP },
+      { attrib='edgeMode="clamp"', field='edgeMode', value=FEM_CLAMP },
+      { attrib='edgeMode="mirror"', field='edgeMode', value=FEM_MIRROR },
+      { attrib='cx="-50"', field='cx', value=-50 },
+      { attrib='cy=" 150% "', field='cy', value=1.5 },
+      { attrib='zoom="1"', field='zoom', value=1 },
+      { attrib='angle="360"', field='angle', value=360 }
+   } do
+      local doc <close> = percentileDocument(f'<xvg:feRadialBlur in="SourceGraphic" {case.attrib}/>')
+      assert(radialBlurFX(doc)[case.field] is case.value, f'{case.attrib} must set {case.field}')
+   end
+
+   local alias <close> = percentileDocument('<xvg:feRadialBlur in="SourceGraphic" mode="Spin" cx="10%" ' ..
+      'edgeMode="duplicate"/>')
+   local xml = effectXML(alias)
+   assert(xml is '<xvg:feRadialBlur in="SourceGraphic" mode="spin" cx="10%" edgeMode="clamp"/>',
+      f'Keywords, percentages and edge aliases must export canonically: {xml}')
+end
+
+-- A zoom spreads the square along rays from its centre, so it reaches diagonally past the corners.  A spin moves
+-- points along arcs, so a pixel beyond the corner radius stays empty while one above an edge picks up the rotated
+-- corners.  The centre of the square is stationary in both modes.
+
+@Test global function RadialBlurRendersAndRoundTrips()
+   local zoom <close> = percentileDocument('<xvg:feRadialBlur in="SourceGraphic" zoom="0.5"/>')
+   local zoomed <close> = draw(zoom, 64)
+   assert(mGfx.ReadRGBPixel(zoomed, 51, 51).alpha > 0, 'A zoom must streak outwards past the corner')
+   assert(mGfx.ReadRGBPixel(zoomed, 4, 4).alpha is 0, 'A zoom must not reach beyond its longest scale factor')
+   assert(percentilePixel(zoom, 32, 32) is '0,255,0,255', 'The centre must remain opaque lime')
+
+   local spin <close> = percentileDocument('<xvg:feRadialBlur in="SourceGraphic" mode="spin" angle="90"/>')
+   local spun <close> = draw(spin, 64)
+   assert(mGfx.ReadRGBPixel(spun, 51, 51).alpha is 0, 'A spin must not move content outwards')
+   local above = mGfx.ReadRGBPixel(spun, 32, 11).alpha
+   assert((above > 0) and (above < 255), f'A spin must sweep the corners over the edge, alpha {above}')
+   assert(percentilePixel(spin, 32, 32) is '0,255,0,255', 'The centre must remain opaque lime')
+
+   -- Zero strength in the active mode copies the input, whatever the other mode's strength.
+
+   local plain <close> = percentileDocument('<feOffset in="SourceGraphic"/>')
+   local reference <close> = draw(plain, 64)
+   for effect in values(array<str> {
+      '<xvg:feRadialBlur in="SourceGraphic" angle="90"/>',
+      '<xvg:feRadialBlur in="SourceGraphic" mode="spin" zoom="0.5"/>'
+   }) do
+      local idle <close> = percentileDocument(effect)
+      local diff = imageDifference(reference, draw(idle, 64))
+      assert(diff is 0, f'{effect} must copy its input (max difference {diff})')
+   end
+
+   local xml = percentileRoundTrip('<xvg:feRadialBlur in="SourceGraphic" mode="spin" cx="40%" cy="20" ' ..
+      'zoom="0.25" angle="45" edgeMode="mirror" x="4" y="4" width="56" height="56"/>', nil, 'Attributes')
+   assert(xml.find('mode="spin"', 0, true) and xml.find('cx="40%"', 0, true) and xml.find('cy="20"', 0, true) and
+      xml.find('zoom="0.25"', 0, true) and xml.find('angle="45"', 0, true) and
+      xml.find('edgeMode="mirror"', 0, true), f'Non-default attributes must be exported: {xml}')
+
+   xml = percentileRoundTrip('<xvg:feRadialBlur in="SourceGraphic" zoom="0.5" cx="25%" cy="75%"/>', nil, 'Zoom')
+   assert(xml is '<xvg:feRadialBlur in="SourceGraphic" cx="25%" cy="75%" zoom="0.5"/>',
+      f'An off-centre zoom must export its centre and strength: {xml}')
+
+   xml = percentileRoundTrip('<xvg:feRadialBlur in="SourceGraphic"/>', nil, 'Defaults')
+   assert(xml is '<xvg:feRadialBlur in="SourceGraphic"/>', f'Defaults must not be exported: {xml}')
+end
+
+-- A percentage centre is measured across the filter region, and an unscaled centre under objectBoundingBox primitive
+-- units is a fraction of the client's bounding box.  PERCENTILE_SQUARE's bounding box matches the 64 x 64 region, so
+-- all three spellings place the centre on the top-left corner of the square.
+
+@Test global function RadialBlurResolvesCentreUnits()
+   local effect = '<xvg:feRadialBlur in="SourceGraphic" zoom="0.6" '
+   local user <close> = percentileDocument(effect .. 'cx="16" cy="16"/>')
+   local reference <close> = draw(user, 64)
+   assert(mGfx.ReadRGBPixel(reference, 16, 16).alpha > 0, 'The stationary corner must stay covered')
+   assert(mGfx.ReadRGBPixel(reference, 4, 4).alpha is 0, 'Nothing lies on the ray beyond the corner')
+   assert(mGfx.ReadRGBPixel(reference, 56, 56).alpha > 0, 'The far corner must streak away from the centre')
+
+   local percent <close> = percentileDocument(effect .. 'cx="25%" cy="25%"/>')
+   local diff = imageDifference(reference, draw(percent, 64))
+   assert(diff is 0, f'25% of the filter region must match 16 user units (max difference {diff})')
+
+   local bbox <close> = document(effect .. 'cx="0.25" cy="0.25"/>', PERCENTILE_SQUARE, 64, KOTUKU_NS,
+      'filterUnits="userSpaceOnUse" primitiveUnits="objectBoundingBox"')
+   diff = imageDifference(reference, draw(bbox, 64))
+   assert(diff is 0, f'0.25 of the bounding box must match 16 user units (max difference {diff})')
+end
+
+@Test global function RadialBlurInvalidAttributesKeepDefaults()
+   local svg <close> = percentileDocument('<xvg:feRadialBlur in="SourceGraphic" mode="radial" zoom="2" angle="-10" ' ..
+      'edgeMode="sideways"/>')
+   local xml = effectXML(svg)
+   assert(xml is '<xvg:feRadialBlur in="SourceGraphic"/>', f'Invalid attributes must keep the defaults: {xml}')
+
+   local more <close> = percentileDocument('<xvg:feRadialBlur in="SourceGraphic" cx="5q" cy="north" zoom="0.5%" ' ..
+      'angle="361"/>')
+   xml = effectXML(more)
+   assert(xml is '<xvg:feRadialBlur in="SourceGraphic"/>', f'Malformed values must keep the defaults: {xml}')
+
+   local nan <close> = percentileDocument('<xvg:feRadialBlur in="SourceGraphic" cx="nan" cy="inf" zoom="nan" ' ..
+      'angle="inf"/>')
+   xml = effectXML(nan)
+   assert(xml is '<xvg:feRadialBlur in="SourceGraphic"/>', f'Non-finite values must be rejected: {xml}')
+   assert(percentilePixel(nan, 32, 32) is '0,255,0,255', 'The filter must still draw with the defaults')
+end
+
+@Test global function RadialBlurRequiresKotukuNamespace()
+   local default_ns <close> = percentileDocument('<feRadialBlur xmlns="http://www.kotuku.dev/xmlns/svg" ' ..
+      'in="SourceGraphic" zoom="0.5"/>')
+   assert(radialBlurFX(default_ns), 'feRadialBlur in the Kotuku default namespace must be recognised')
+   assert(mGfx.ReadRGBPixel(draw(default_ns, 64), 51, 51).alpha > 0, 'The default-namespace blur must draw')
+
+   local plain <close> = obj.new('svg', { statement='<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64">' ..
+      '<filter id="f"><feRadialBlur in="SourceGraphic"/></filter></svg>' })
+   assert(radialBlurFX(plain) is nil, 'feRadialBlur without the Kotuku namespace must be ignored')
+end
+
+-- Like the other xvg: filter elements, xvg:feRadialBlur still draws in a document that declares strict compliance.
+
+@Test global function RadialBlurDrawsUnderStrictCompliance()
+   for mode in values(array<str> { 'svg1', 'svg2' }) do
+      local svg <close> = percentileDocument('<xvg:feRadialBlur in="SourceGraphic" zoom="0.5"/>', nil,
+         f'xvg:compliance="{mode}"')
+      assert(radialBlurFX(svg), f'xvg:feRadialBlur must be created under {mode}')
+      assert(mGfx.ReadRGBPixel(draw(svg, 64), 51, 51).alpha > 0, f'The blur must draw under {mode}')
+   end
+end
+
+----------------------------------------------------------------------------------------------------------------------
 -- xvg:feChannel, declared global because of the 200-local limit.  The documents reuse PERCENTILE_SQUARE, an opaque
 -- lime square from 16 to 48 on a transparent background.
 

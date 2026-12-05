@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -45,6 +46,16 @@ inline double filter_wrap_normalised(double Value, FEM Mode)
    return phase + 0.0;
 }
 
+// A draw can share its remaining scanline budget between resolver calls and worker bands.
+
+struct filter_tap_scan_budget {
+   const size_t Limit;
+   std::atomic_size_t Lines{0};
+
+   bool take_line() { return Lines.fetch_add(1, std::memory_order_relaxed) < Limit; }
+   bool exhausted() const { return Lines.load(std::memory_order_relaxed) > Limit; }
+};
+
 //********************************************************************************************************************
 // Applies an edge mode to the taps of a rotated or skewed source region, whose pixels do not fill its device bounding
 // box.  Addressing taps on that box would read its empty corners, so a tap whose pixel centre lies outside the region
@@ -62,6 +73,7 @@ struct filter_tap_resolver {
    double IXX, IXY, IX0, IYX, IYY, IY0; // Sample indices to normalised source coordinates
    double ClampInsetX = 0, ClampInsetY = 0;
    FEM Edge;
+   filter_tap_scan_budget *ScanBudget = nullptr;
 
    filter_tap_resolver(double pXX, double pXY, double pX0, double pYX, double pYY, double pY0, FEM pEdge,
       bool InsetClamp = false) :
@@ -105,7 +117,8 @@ struct filter_tap_resolver {
    }
 
    // Replaces an outside tap with an in-region pixel selected by the edge mode.  Returns false if
-   // there is no such tap in reach of the captured source.  TRANSPARENT rejects outside taps.
+   // there is no such tap in reach of the captured source or if the caller's scan budget runs out.
+   // TRANSPARENT rejects outside taps.
 
    bool resolve(int64_t &X, int64_t &Y, int Left, int Top, int Right, int Bottom) const {
       if (inside(X, Y)) return true;
@@ -171,6 +184,7 @@ struct filter_tap_resolver {
       auto scan = [&](int Line) {
          const double delta = double(Line) - fixed;
          if (delta * delta >= nearest) return false;
+         if (ScanBudget and (not ScanBudget->take_line())) return false;
          double low = varying_first, high = varying_last;
          if (intersect_axis(x_slope, (x_fixed * Line) + IX0, low, high) and
              intersect_axis(y_slope, (y_fixed * Line) + IY0, low, high)) {
@@ -187,7 +201,7 @@ struct filter_tap_resolver {
 
       for (int line = centre; (line <= fixed_last) and scan(line); line++) { }
       for (int line = centre - 1; (line >= fixed_first) and scan(line); line--) { }
-      return nearest < std::numeric_limits<double>::max();
+      return (nearest < std::numeric_limits<double>::max()) and ((not ScanBudget) or (not ScanBudget->exhausted()));
    }
 };
 

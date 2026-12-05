@@ -1,0 +1,692 @@
+-- RadialBlurFX rendering on colour images and numerical fields, including the stationary centre, ray and arc
+-- spreading, edge modes, transformed clients, off-page reads, clip invariance and the work limit.
+
+   include 'filter', 'vector'
+   module display as mGfx
+   module vector as mVec
+
+SIZE <const> = 48
+EDGES <const> = { FEM_TRANSPARENT, FEM_CLAMP, FEM_REPEAT, FEM_MIRROR }
+MODES <const> = { { mode=RBM_ZOOM, zoom=0.5, angle=0 }, { mode=RBM_SPIN, zoom=0, angle=60 } }
+
+function makeScene(Options:table):<obj, obj>
+   local options = Options ?? {}
+   local size = options.size ?? SIZE
+   local page = options.page ?? size
+   local scene = obj.new('VectorScene', { pageWidth=page, pageHeight=page, compliance=VSC_NONE })
+   local root = scene.new('VectorViewport', { width=page, height=page, colourSpace=VCS_SRGB })
+   local filter = scene.new('VectorFilter', { units=VUNIT_USERSPACE, primitiveUnits=VUNIT_USERSPACE,
+      x=0, y=0, width=size, height=size, colourSpace=VCS_SRGB })
+   check scene.mtAddDef('fx', filter)
+   local group = root.new('VectorGroup', { filter='url(#fx)' })
+   if options.transform then
+      local _, matrix = check group.mtNewMatrix(false)
+      check mVec.ParseTransform(matrix, options.transform)
+   end
+   if options.content then options.content(group)
+   else group.new('VectorRectangle', { width=size, height=size, fill='white' }) end
+   return scene, filter
+end
+
+function draw(Scene:obj, Clip:table, Background:str):obj
+   local bitmap = obj.new('Bitmap', { width=Scene.pageWidth, height=Scene.pageHeight, bitsPerPixel=32,
+      flags=BMF_ALPHA_CHANNEL, bkgd=Background ?? '0,0,0,0', blendMode=BLM_NONE })
+   check bitmap.acClear()
+   if Clip then check bitmap.mtSetClipRegion(Clip.left, Clip.top, Clip.right, Clip.bottom) end
+   Scene.bitmap = bitmap
+   check Scene.acDraw()
+   Scene.bitmap = nil
+   return bitmap
+end
+
+function pixel(Bitmap:obj, X:num, Y:num):table
+   local p = mGfx.ReadRGBPixel(Bitmap, X, Y)
+   return { red=p.red, green=p.green, blue=p.blue, alpha=p.alpha }
+end
+
+function packed(Bitmap:obj, X:num, Y:num):num
+   local p = mGfx.ReadRGBPixel(Bitmap, X, Y)
+   return (p.alpha << 24) | (p.red << 16) | (p.green << 8) | p.blue
+end
+
+function expectPixel(Bitmap:obj, X:num, Y:num, Expected:str, Label:str)
+   local p = mGfx.ReadRGBPixel(Bitmap, X, Y)
+   local actual = f'{p.red},{p.green},{p.blue},{p.alpha}'
+   assert(actual is Expected, f'{Label} at ({X}, {Y}): expected {Expected}, got {actual}')
+end
+
+-- Compares A within Clip to B offset by (DX, DY).
+
+function compare(A:obj, B:obj, Label:str, Clip:table, DX:num, DY:num)
+   local clip = Clip ?? { left=0, top=0, right=A.width, bottom=A.height }
+   local dx, dy = DX ?? 0, DY ?? 0
+   for y in {clip.top to clip.bottom} do
+      for x in {clip.left to clip.right} do
+         assert(packed(A, x, y) is packed(B, x + dx, y + dy), f'{Label} differs at ({x}, {y})')
+      end
+   end
+end
+
+function compareNear(A:obj, B:obj, Tolerance:num, Label:str, Clip:table)
+   local clip = Clip ?? { left=0, top=0, right=A.width, bottom=A.height }
+   for y in {clip.top to clip.bottom} do
+      for x in {clip.left to clip.right} do
+         local a, b = pixel(A, x, y), pixel(B, x, y)
+         for _, c in ipairs({ 'red', 'green', 'blue', 'alpha' }) do
+            assert(math.abs(a[c] - b[c]) <= Tolerance,
+               f'{Label} differs at ({x}, {y}) {c}: {a[c]} vs {b[c]}')
+         end
+      end
+   end
+end
+
+function checker(Cell:num, Size:num):func
+   local size = Size ?? SIZE
+   return function(Group:obj)
+      for y in {0 to size by Cell} do
+         for x in {0 to size by Cell} do
+            local colour = (math.floor((x + y) / Cell) % 2 is 0) ? 'red' : '#00ff00'
+            Group.new('VectorRectangle', { x=x, y=y, width=Cell, height=Cell, fill=colour })
+         end
+      end
+   end
+end
+
+function horizontalRamp(Filter:obj):obj
+   local position = Filter.new('MathFX', { operator=MTH_POSITION, outputMode=FOM_VECTOR })
+   return Filter.new('MathFX', { input=position, operator=MTH_VEC_X })
+end
+
+function setMode(Effect:obj, Mode:table)
+   Effect.{ mode=Mode.mode, zoom=Mode.zoom, angle=Mode.angle }
+end
+
+-- A scalar impulse of 1 at pixel (X, Y) with zero around it.  The gradient map turns any positive result white, so the
+-- support of the blur can be probed exactly.  The blur centre is the centre of pixel (24, 24).
+
+function impulseScene(X:num, Y:num):<obj, obj, obj>
+   local scene, filter = makeScene()
+   local impulse = filter.new('MathFX', { sourceType=VSF_NONE, valueA={1}, x=X, y=Y, width=1, height=1 })
+   local fx = filter.new('RadialBlurFX', { input=impulse, x=0, y=0, width=SIZE, height=SIZE, cx=24.5, cy=24.5 })
+   filter.new('GradientMapFX', { input=fx, inputMin=0, inputMax=1e-12 })
+   return scene, filter, fx
+end
+
+function covered(Bitmap:obj, X:num, Y:num):bool
+   return mGfx.ReadRGBPixel(Bitmap, X, Y).red > 0
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Test function DefaultsAndValidation()
+   local scene <close>, filter = makeScene()
+   local fx = filter.new('RadialBlurFX', {})
+   assert(fx.sourceType is VSF_GRAPHIC, 'The first effect defaults to SourceGraphic')
+   assert((fx.mode is RBM_ZOOM) and (fx.edgeMode is FEM_TRANSPARENT), 'Default mode and edge mode')
+   assert((fx.zoom is 0) and (fx.angle is 0), 'Default strengths are zero')
+   assert((math.abs(fx.cx - 0.5) < 1e-12) and (math.abs(fx.cy - 0.5) < 1e-12), 'Default centre is 50%')
+   assert(fx.xmlDef is 'xvg:feRadialBlur', f'Defaults are omitted from XML, got {fx.xmlDef}')
+
+   for _, name in ipairs({ 'zoom', 'angle', 'cx', 'cy' }) do
+      assert(fx.set(name, 1 / 0) is ERR_InvalidValue, f'Infinite {name}')
+      assert(fx.set(name, 0 / 0) is ERR_InvalidValue, f'NaN {name}')
+   end
+   for _, value in ipairs({ -0.01, 1.01 }) do
+      assert(fx.set('zoom', value) is ERR_OutOfRange, f'Zoom {value} must be rejected')
+   end
+   for _, value in ipairs({ -1, 360.5 }) do
+      assert(fx.set('angle', value) is ERR_OutOfRange, f'Angle {value} must be rejected')
+   end
+   for _, name in ipairs({ 'mode', 'edgeMode' }) do
+      assert(fx.set(name, -1) is ERR_OutOfRange, f'Unknown {name}')
+      assert(fx.set(name, 10) is ERR_OutOfRange, f'Unknown {name}')
+   end
+   assert((fx.zoom is 0) and (fx.angle is 0) and (fx.mode is RBM_ZOOM), 'Rejected values keep the previous values')
+   assert(math.abs(fx.cx - 0.5) < 1e-12, 'Rejected centres keep the previous value')
+
+   fx.{ mode=RBM_SPIN, cx=12, cy='25%', zoom=0.25, angle=90, edgeMode=FEM_CLAMP }
+   local expected = 'xvg:feRadialBlur mode="spin" cx="12" cy="25%" zoom="0.25" angle="90" edgeMode="clamp"'
+   assert(fx.xmlDef is expected, f'XML serialisation, got {fx.xmlDef}')
+   fx.{ zoom=1, angle=360, cx=-1000 }
+   assert((fx.zoom is 1) and (fx.angle is 360) and (fx.cx is -1000), 'Range limits and remote centres are accepted')
+end
+
+@Test function ZeroStrengthIsAnExactIdentity()
+   local scene <close>, filter = makeScene({ content=checker(4) })
+   local reference = filter.new('OffsetFX', { sourceType=VSF_GRAPHIC })
+   local original <close> = draw(scene)
+   reference.free()
+
+   -- The inactive strength of the other mode must not blur.
+   local fx = filter.new('RadialBlurFX', { sourceType=VSF_GRAPHIC })
+   for _, case in ipairs({ { mode=RBM_ZOOM, zoom=0, angle=90 }, { mode=RBM_SPIN, zoom=0.5, angle=0 } }) do
+      setMode(fx, case)
+      for _, edge in ipairs(EDGES) do
+         fx.edgeMode = edge
+         local copied <close> = draw(scene)
+         compare(copied, original, f'Colour identity, mode {case.mode}, edge {edge}')
+      end
+   end
+   fx.free()
+
+   local ramp = horizontalRamp(filter)
+   local scalar = filter.new('RadialBlurFX', { input=ramp, edgeMode=FEM_CLAMP })
+   filter.new('MathFX', { input=scalar, mix=ramp, operator=MTH_EQUAL, outputMode=FOM_IMAGE, alphaMode=MAM_OPAQUE })
+   local equal <close> = draw(scene)
+   for x in {0 to SIZE} do
+      expectPixel(equal, x, 24, '255,255,255,255', 'Exact scalar identity')
+   end
+end
+
+@Test function ZeroStrengthAddressesBeyondTheSource()
+   local scene <close>, filter = makeScene({ content=function(Group)
+      for i, colour in ipairs({ 'red', '#00ff00', 'blue' }) do
+         Group.new('VectorRectangle', { x=16 + i, width=1, height=SIZE, fill=colour })
+      end
+   end })
+   local input = filter.new('OffsetFX', { x=16, y=0, width=3, height=SIZE })
+   local fx = filter.new('RadialBlurFX', { input=input, x=0, y=0, width=SIZE, height=SIZE })
+   local expected = { '0,0,0,0', '255,0,0,255', '0,0,255,255', '255,0,0,255' }
+   for i, edge in ipairs(EDGES) do
+      fx.edgeMode = edge
+      local bitmap <close> = draw(scene)
+      expectPixel(bitmap, 15, 24, expected[i], f'Identity through edge {edge}')
+   end
+end
+
+@Test function ZeroStrengthPreservesVectorFields()
+   local scene <close>, filter = makeScene()
+   local position = filter.new('MathFX', { operator=MTH_POSITION, outputMode=FOM_VECTOR })
+   local fx = filter.new('RadialBlurFX', { input=position, mode=RBM_SPIN })
+   for _, component in ipairs({ MTH_VEC_X, MTH_VEC_Y }) do
+      local direct = filter.new('MathFX', { input=position, operator=component })
+      local blurred = filter.new('MathFX', { input=fx, operator=component })
+      local equal = filter.new('MathFX', { input=blurred, mix=direct, operator=MTH_EQUAL, outputMode=FOM_IMAGE,
+         alphaMode=MAM_OPAQUE })
+      local bitmap <close> = draw(scene)
+      for _, p in ipairs({ { 0, 0 }, { 13, 29 }, { 47, 5 }, { 24, 47 } }) do
+         expectPixel(bitmap, p[0], p[1], '255,255,255,255', f'Vector component {component} identity')
+      end
+      equal.free()
+      blurred.free()
+      direct.free()
+   end
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Test function TheCentrePixelIsStationary()
+   local scene <close>, filter, fx = impulseScene(24, 24)
+   filter.new('GradientMapFX', { input=fx, inputMin=0, inputMax=1 })
+   for _, case in ipairs({ { mode=RBM_ZOOM, zoom=1, angle=0 }, { mode=RBM_SPIN, zoom=0, angle=360 } }) do
+      setMode(fx, case)
+      for _, edge in ipairs(EDGES) do
+         fx.edgeMode = edge
+         local bitmap <close> = draw(scene)
+         expectPixel(bitmap, 24, 24, '255,255,255,255', f'Centre keeps the impulse, mode {case.mode}, edge {edge}')
+      end
+   end
+end
+
+@Test function ZoomSpreadsAlongRays()
+   -- The impulse is 10 pixels right of the centre.  Scale factors from 0.75 to 1.25 reach it from 8 to 13.3 pixels.
+   local scene <close>, filter, fx = impulseScene(34, 24)
+   fx.zoom = 0.5
+   local bitmap <close> = draw(scene)
+   for _, x in ipairs({ 32, 34, 37 }) do
+      assert(covered(bitmap, x, 24), f'The ray is covered at ({x}, 24)')
+   end
+   for _, p in ipairs({ { 30, 24 }, { 39, 24 }, { 34, 27 }, { 34, 21 }, { 14, 24 } }) do
+      assert(not covered(bitmap, p[0], p[1]), f'No spread off the ray at ({p[0]}, {p[1]})')
+   end
+
+   -- Doubling the distance from the centre doubles the streak.
+   local far_scene <close>, _, far_fx = impulseScene(44, 24)
+   far_fx.zoom = 0.5
+   local far <close> = draw(far_scene)
+   assert(covered(far, 40, 24) and covered(far, 47, 24), 'A distant impulse gives a longer streak')
+   assert(not covered(far, 38, 24), 'The distant streak ends at the smallest scale factor')
+end
+
+@Test function SpinSpreadsAlongArcs()
+   local scene <close>, filter, fx = impulseScene(34, 24)
+   fx.{ mode=RBM_SPIN, angle=60 }
+   local bitmap <close> = draw(scene)
+   -- Points at 18 degrees either side of the impulse on its circle of radius 10.
+   for _, p in ipairs({ { 33, 27 }, { 33, 21 }, { 34, 24 } }) do
+      assert(covered(bitmap, p[0], p[1]), f'The arc is covered at ({p[0]}, {p[1]})')
+   end
+   for _, p in ipairs({ { 30, 24 }, { 38, 24 }, { 31, 31 }, { 31, 17 } }) do
+      assert(not covered(bitmap, p[0], p[1]), f'No spread off the arc at ({p[0]}, {p[1]})')
+   end
+
+   -- The sweep is symmetric, so mirroring the impulse in the X axis mirrors the result.
+   local mirrored_scene <close>, _, mirrored_fx = impulseScene(24, 34)
+   mirrored_fx.{ mode=RBM_SPIN, angle=60 }
+   local mirrored <close> = draw(mirrored_scene)
+   assert(covered(mirrored, 27, 33) and covered(mirrored, 21, 33), 'The arc turns with the impulse')
+   assert(not covered(mirrored, 24, 30) and not covered(mirrored, 24, 38), 'No radial spread below the centre')
+end
+
+@Test function FullTurnAveragesTheCircle()
+   -- The mean of a linear field over a full circle is its value at the centre.
+   local scene <close>, filter = makeScene()
+   local ramp = horizontalRamp(filter)
+   local fx = filter.new('RadialBlurFX', { input=ramp, mode=RBM_SPIN, angle=360, cx=24.5, cy=24.5 })
+   filter.new('GradientMapFX', { input=fx })
+   local blurred <close> = draw(scene)
+   fx.angle = 0
+   local original <close> = draw(scene)
+   local centre = pixel(original, 24, 24).red
+   for _, p in ipairs({ { 28, 24 }, { 24, 18 }, { 19, 27 }, { 32, 32 } }) do
+      local value = pixel(blurred, p[0], p[1]).red
+      assert(math.abs(value - centre) <= 1, f'Full turn at ({p[0]}, {p[1]}): expected {centre}, got {value}')
+   end
+   assert(pixel(original, 32, 32).red != centre, 'The unblurred ramp varies')
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Test function ColourIsBlurredWithPremultipliedAlpha()
+   local scene <close>, filter = makeScene({ content=function(Group)
+      Group.new('VectorRectangle', { x=16, y=16, width=16, height=16, fill='red' })
+   end })
+   local fx = filter.new('RadialBlurFX', { cx=24, cy=24 })
+   -- Each probe is outside the square, at a point that its path crosses.
+   local probes = { [RBM_ZOOM]={ 34, 34 }, [RBM_SPIN]={ 32, 28 } }
+   for _, case in ipairs(MODES) do
+      setMode(fx, case)
+      for _, space in ipairs({ VCS_SRGB, VCS_LINEAR_RGB }) do
+         filter.colourSpace = space
+         local bitmap <close> = draw(scene)
+         local p = pixel(bitmap, probes[case.mode][0], probes[case.mode][1])
+         assert((p.alpha > 0) and (p.alpha < 255), f'The fringe is partly transparent, mode {case.mode}, got {p.alpha}')
+         assert((p.red is 255) and (p.green is 0) and (p.blue is 0),
+            f'The fringe keeps its straight colour in space {space}, mode {case.mode}, got {p.red},{p.green},{p.blue}')
+      end
+   end
+end
+
+@Test function ColourSpaceSetsTheMidpoint()
+   -- A slight spin about a distant centre blurs horizontally across the page.
+   local scene <close>, filter = makeScene({ content=function(Group)
+      Group.new('VectorRectangle', { width=SIZE, height=SIZE, fill='black' })
+      Group.new('VectorRectangle', { width=24, height=SIZE, fill='white' })
+   end })
+   filter.new('RadialBlurFX', { mode=RBM_SPIN, angle=1, cx=24, cy=-1000, edgeMode=FEM_CLAMP })
+   local srgb <close> = draw(scene)
+   filter.colourSpace = VCS_LINEAR_RGB
+   local linear <close> = draw(scene)
+   local a, b = pixel(srgb, 24, 24).red, pixel(linear, 24, 24).red
+   assert((a > 110) and (a < 140), f'sRGB blurs to a midpoint near 128, got {a}')
+   assert((b > 170) and (b < 200), f'Linear RGB blurs to a brighter midpoint, got {b}')
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Test function ExtendingEdgesKeepAConstantImage()
+   local scene <close>, filter = makeScene()
+   local input = filter.new('FloodFX', { colour='white', x=16, y=0, width=16, height=SIZE })
+   local fx = filter.new('RadialBlurFX', { input=input, x=0, y=0, width=SIZE, height=SIZE, cx=4, cy=40 })
+   for _, case in ipairs({ { mode=RBM_ZOOM, zoom=1, angle=0 }, { mode=RBM_SPIN, zoom=0, angle=360 } }) do
+      setMode(fx, case)
+      for _, edge in ipairs(EDGES) do
+         fx.edgeMode = edge
+         local bitmap <close> = draw(scene)
+         if edge is FEM_TRANSPARENT then
+            local alpha = pixel(bitmap, 24, 10).alpha
+            assert((alpha > 0) and (alpha < 255), f'Transparent edges fade, mode {case.mode}, got {alpha}')
+         else
+            for _, p in ipairs({ { 2, 2 }, { 24, 10 }, { 46, 46 }, { 4, 40 } }) do
+               expectPixel(bitmap, p[0], p[1], '255,255,255,255', f'Edge {edge}, mode {case.mode} stays constant')
+            end
+         end
+      end
+   end
+end
+
+@Test function ScalarFieldsDecayToZeroAcrossTransparentEdges()
+   local scene <close>, filter = makeScene()
+   local input = filter.new('MathFX', { sourceType=VSF_NONE, valueA={0.75}, x=8, y=8, width=32, height=32 })
+   local fx = filter.new('RadialBlurFX', { input=input, x=0, y=0, width=SIZE, height=SIZE, cx=24, cy=24 })
+   filter.new('GradientMapFX', { input=fx, inputMin=0, inputMax=4 })
+   local original <close> = draw(scene)
+   local level = pixel(original, 24, 24).red
+   assert((level > 0) and (level < 255), f'The reference level must not saturate the map, got {level}')
+
+   fx.zoom = 0.5
+   local bitmap <close> = draw(scene)
+   expectPixel(bitmap, 24, 24, f'{level},{level},{level},255', 'Interior values are preserved')
+   local inside, outside = pixel(bitmap, 8, 24).red, pixel(bitmap, 6, 24).red
+   assert((inside < level) and (outside > 0) and (outside < inside),
+      f'Values fade across the boundary, got {outside} and {inside}')
+   expectPixel(bitmap, 0, 24, '0,0,0,255', 'Paths beyond the source read zero, not invalid samples')
+end
+
+@Test function ZoomPreservesLinearFields()
+   -- Scale factors are symmetric about 1, so a linear field keeps its value where no path leaves the source.
+   local scene <close>, filter = makeScene()
+   local position = filter.new('MathFX', { operator=MTH_POSITION, outputMode=FOM_VECTOR })
+   local fx = filter.new('RadialBlurFX', { input=position, zoom=0.4, edgeMode=FEM_CLAMP })
+   for _, component in ipairs({ MTH_VEC_X, MTH_VEC_Y }) do
+      local selected = filter.new('MathFX', { input=fx, operator=component })
+      local map = filter.new('GradientMapFX', { input=selected })
+      fx.zoom = 0.4
+      local blurred <close> = draw(scene)
+      fx.zoom = 0
+      local original <close> = draw(scene)
+      compareNear(blurred, original, 1, f'Vector component {component} is preserved',
+         { left=6, top=6, right=42, bottom=42 })
+      map.free()
+      selected.free()
+   end
+end
+
+@Test function BlurredHeightsFeedLighting()
+   local scene <close>, filter = makeScene()
+   local ramp = horizontalRamp(filter)
+   local fx = filter.new('RadialBlurFX', { input=ramp, mode=RBM_SPIN, angle=30 })
+   filter.new('LightingFX', { input=fx, type=LT_NORMAL, scale=10, features=0 })
+   local bitmap <close> = draw(scene)
+   assert(pixel(bitmap, 24, 24).alpha is 255, 'Lighting consumes the blurred SCALAR_F32 field')
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Test function PrimitiveUnitsPlaceTheCentre()
+   local scene <close>, filter = makeScene({ content=checker(8) })
+   local fx = filter.new('RadialBlurFX', { mode=RBM_SPIN, angle=40, cx=12, cy=30, edgeMode=FEM_CLAMP })
+   local user <close> = draw(scene)
+
+   fx.{ cx='25%', cy='62.5%' }
+   local percent <close> = draw(scene)
+   compare(user, percent, 'Percentages refer to the filter region')
+
+   -- The client bounds are 48 x 48 at the origin.
+   filter.primitiveUnits = VUNIT_BOUNDING_BOX
+   fx.{ cx=0.25, cy=0.625 }
+   local bounds <close> = draw(scene)
+   compare(user, bounds, 'Bounding box units are fractions of the client bounds')
+end
+
+@Test function ClientTransformsScaleTheBlur()
+   local plain_scene <close>, plain_filter = makeScene({ content=checker(8) })
+   local plain_fx = plain_filter.new('RadialBlurFX', { cx=20, cy=30, edgeMode=FEM_CLAMP })
+
+   -- Half-size content under scale(2) gives the same device pixels, and the user-space centre halves.
+   local scaled_scene <close>, scaled_filter = makeScene({ transform='scale(2)', content=function(Group)
+      for y in {0 to 24 by 4} do
+         for x in {0 to 24 by 4} do
+            local colour = (math.floor((x + y) / 4) % 2 is 0) ? 'red' : '#00ff00'
+            Group.new('VectorRectangle', { x=x, y=y, width=4, height=4, fill=colour })
+         end
+      end
+   end })
+   scaled_filter.{ width=24, height=24 }
+   local scaled_fx = scaled_filter.new('RadialBlurFX', { cx=10, cy=15, edgeMode=FEM_CLAMP })
+   for _, case in ipairs(MODES) do
+      setMode(plain_fx, case)
+      setMode(scaled_fx, case)
+      local plain <close> = draw(plain_scene)
+      local scaled <close> = draw(scaled_scene)
+      compareNear(plain, scaled, 1, f'Scaling the client scales the blur, mode {case.mode}')
+   end
+end
+
+@Test function RotatedAndSkewedTapsUseProducerBoundaries()
+   for _, case in ipairs({
+      { transform='rotate(30 24 24)', y=16 },
+      { transform='translate(24 24) skewX(30) translate(-24 -24)', y=31 }
+   }) do
+      for _, scalar in ipairs({ false, true }) do
+         local scene <close>, filter = makeScene({ transform=case.transform })
+         local input
+         if scalar then
+            input = filter.new('MathFX', { sourceType=VSF_NONE, valueA={0.75}, x=16, y=16, width=16, height=16 })
+         else
+            input = filter.new('FloodFX', { colour='white', x=16, y=16, width=16, height=16 })
+         end
+         local fx = filter.new('RadialBlurFX', { input=input, x=0, y=0, width=SIZE, height=SIZE, cx=24, cy=24 })
+         if scalar then filter.new('GradientMapFX', { input=fx, inputMax=0.7 }) end
+         for _, mode in ipairs({ { mode=RBM_ZOOM, zoom=0.2, angle=0 }, { mode=RBM_SPIN, zoom=0, angle=20 } }) do
+            setMode(fx, mode)
+            for _, edge in ipairs(EDGES) do
+               fx.edgeMode = edge
+               local bitmap <close> = draw(scene)
+               local label = f'{case.transform}, scalar={scalar}, mode {mode.mode}, edge {edge}'
+               expectPixel(bitmap, 24, 24, '255,255,255,255', f'Centre inside the source: {label}')
+               -- This pixel lies in the producer's bounding box, outside its transformed subregion.
+               if edge is FEM_TRANSPARENT then
+                  assert(pixel(bitmap, 16, case.y).red < 255, f'Transparent fades outside: {label}')
+               else
+                  expectPixel(bitmap, 16, case.y, '255,255,255,255', f'Addressed edge: {label}')
+               end
+            end
+         end
+      end
+   end
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- The filter region extends 100 units beyond a small page, whose margin is 48 pixels.  Paths from visible pixels read
+-- content beyond that margin, which must be processed so that the result matches the same scene drawn on a page that
+-- holds it all.
+
+@Test function PathsReadContentBeyondThePage()
+   local function content(Group)
+      Group.new('VectorRectangle', { x=-75, y=-90, width=20, height=220, fill='red' })
+      Group.new('VectorRectangle', { x=104, y=-90, width=20, height=220, fill='blue' })
+      Group.new('VectorRectangle', { x=10, y=10, width=12, height=12, fill='#00ff00' })
+   end
+
+   local cases = {
+      { mode=RBM_ZOOM, zoom=1, angle=0, cx=-160, cy=24 },
+      { mode=RBM_SPIN, zoom=0, angle=90, cx=24, cy=-100 }
+   }
+   for _, skew in ipairs({ false, true }) do
+      local transform = skew ? 'skewX(10)' : nil
+      local small <close>, small_filter = makeScene({ page=SIZE, size=SIZE, transform=transform, content=content })
+      local large <close>, large_filter = makeScene({ page=248, size=SIZE, content=content,
+         transform=skew ? 'translate(100 100) skewX(10)' : 'translate(100 100)' })
+      local effects = {}
+      for _, f in ipairs({ small_filter, large_filter }) do
+         f.{ x=-100, y=-100, width=248, height=248 }
+         f.new('OffsetFX', { sourceType=VSF_GRAPHIC, x=-100, y=-100, width=248, height=248 })
+         -- Only the compared pixels are blurred.  The sample schedule still follows the filter region.
+         table.insert(effects, f.new('RadialBlurFX', { x=0, y=0, width=SIZE, height=SIZE }))
+      end
+      for _, case in ipairs(cases) do
+         for _, edge in ipairs({ FEM_TRANSPARENT, FEM_CLAMP }) do
+            for _, fx in ipairs(effects) do
+               fx.{ mode=case.mode, zoom=case.zoom, angle=case.angle, cx=case.cx, cy=case.cy, edgeMode=edge }
+            end
+            local a <close> = draw(small)
+            local b <close> = draw(large)
+            local label = f'Off-page reads, skew={skew}, mode {case.mode}, edge {edge}'
+            assert(pixel(a, 10, 40).red > 0, f'{label}: the off-page red bar must reach the page')
+            compare(a, b, label, { left=0, top=0, right=SIZE, bottom=SIZE }, 100, 100)
+         end
+      end
+   end
+end
+
+@Test function TileReadsAnOffPageRadialBlur()
+   local function render(Page:num):obj
+      local scene <close>, filter = makeScene({ page=Page, content=function(Group)
+         Group.new('VectorRectangle', { width=10, height=10, fill='#00ff00' })
+         Group.new('VectorRectangle', { x=225, width=15, height=SIZE, fill='blue' })
+      end })
+      filter.width = 400
+      filter.new('RadialBlurFX', { x=140, width=8, height=SIZE, cx=-300, cy=24.5, zoom=1 })
+      filter.new('OffsetFX', {})
+      filter.new('TileFX', { x=0, y=0, width=SIZE, height=SIZE })
+      return draw(scene)
+   end
+
+   local small <close> = render(SIZE)
+   local large <close> = render(400)
+   assert(pixel(large, 4, 24).alpha > 0, 'The off-page blue bar must reach the tile')
+   compare(small, large, 'Off-page radial blur tile', { left=0, top=0, right=SIZE, bottom=SIZE })
+end
+
+@Test function CaptureIncludesTheProducersSamplingMargin()
+   local function render(Page:num, Offset:num):obj
+      local scene <close>, filter = makeScene({ page=Page, content=function(Group)
+         Group.new('VectorRectangle', { width=10, height=10, fill='#00ff00' })
+         Group.new('VectorRectangle', { x=81 - Offset, width=10, height=SIZE, fill='blue' })
+      end })
+      filter.width = 200
+      local source = filter.new('OffsetFX', { xOffset=Offset, x=80, y=0, width=12, height=SIZE })
+      filter.new('RadialBlurFX', {
+         input=source, x=0, y=0, width=SIZE, height=SIZE, cx=-115, cy=24.5, zoom=1
+      })
+      return draw(scene)
+   end
+
+   for _, offset in ipairs({ -20, -80 }) do
+      local small <close> = render(SIZE, offset)
+      local large <close> = render(200, offset)
+      assert(pixel(large, 40, 24).alpha > 0, 'The offset must bring the blue bar into the blur')
+      compare(small, large, f'Offset {offset} reads beyond the page margin',
+         { left=0, top=0, right=SIZE, bottom=SIZE })
+   end
+end
+
+@Test function CaptureIncludesAnOffPageProducersClampedInput()
+   local function render(Page:num):obj
+      local scene <close>, filter = makeScene({ page=Page })
+      filter.width = 400
+      local source = filter.new('FloodFX', { x=300, width=5, height=SIZE, colour='blue' })
+      local clamped = filter.new('MotionBlurFX', {
+         input=source, x=140, width=8, height=SIZE, length=8, edgeMode=FEM_CLAMP
+      })
+      filter.new('RadialBlurFX', {
+         input=clamped, x=0, width=SIZE, height=SIZE, cx=-300, cy=24.5, zoom=1
+      })
+      return draw(scene)
+   end
+
+   local small <close> = render(SIZE)
+   local large <close> = render(400)
+   assert(pixel(large, 24, 24).blue > 0, 'The distant flood must reach the visible blur')
+   compare(small, large, 'The off-page motion blur must capture its clamped source',
+      { left=0, top=0, right=SIZE, bottom=SIZE })
+end
+
+@Test function WideFilterRegionKeepsLocalPaths()
+   local scene <close>, filter = makeScene()
+   filter.width = 1000000
+   filter.new('RadialBlurFX', { zoom=0.2, cx=0, cy=24.5 })
+   local bitmap <close> = draw(scene)
+   expectPixel(bitmap, 24, 24, '255,255,255,255', 'The visible path stays near the left edge')
+
+   filter.new('TileFX', { x=0, y=0, width=SIZE, height=SIZE })
+   local tiled <close> = draw(scene)
+   compare(tiled, bitmap, 'The aligned tile reads the visible part of the blur in place')
+end
+
+@Test function IdentityWrapNeedsOnlyTheVisibleInput()
+   local scene <close>, filter = makeScene()
+   filter.width = 100000
+   local fx = filter.new('RadialBlurFX', { zoom=0 })
+   local original <close> = draw(scene)
+   expectPixel(original, 24, 24, '255,255,255,255', 'The source covers the page')
+   for _, edge in ipairs({ FEM_REPEAT, FEM_MIRROR }) do
+      fx.edgeMode = edge
+      local wrapped <close> = draw(scene)
+      compare(wrapped, original, f'Zero strength keeps visible source pixels with edge mode {edge}')
+   end
+
+   fx.free()
+   local off_page = filter.new('FloodFX', { x=150, y=0, width=8, height=SIZE, colour='blue' })
+   filter.new('RadialBlurFX', { input=off_page, x=0, y=0, width=SIZE, height=SIZE, edgeMode=FEM_REPEAT })
+   local repeated <close> = draw(scene)
+   expectPixel(repeated, 24, 24, '0,0,255,255', 'A path that wraps can still read an off-page producer')
+end
+
+@Test function PartialDrawsMatchFullDraws()
+   local clip = { left=11, top=7, right=39, bottom=34 }
+   for _, transform in ipairs({ false, 'rotate(25 24 24)', 'skewX(20)' }) do
+      for _, mode in ipairs({ 'colour', 'scalar' }) do
+         local scene <close>, filter = makeScene({ transform=transform, content=checker(4) })
+         filter.{ x=-64, width=192 }
+         -- A referenced producer that lies partly off the page, followed by a sampling effect.
+         local input
+         if mode is 'scalar' then
+            input = horizontalRamp(filter)
+            input.{ x=-20, y=8, width=48, height=32 }
+         else
+            input = filter.new('OffsetFX', { sourceType=VSF_GRAPHIC, x=-20, y=8, width=48, height=32 })
+         end
+         local blur = filter.new('BlurFX', { input=input, sx=1.5, sy=1.5, x=-20, y=8, width=48, height=32 })
+         local fx = filter.new('RadialBlurFX', { input=blur, x=0, y=0, width=SIZE, height=SIZE, cx=4, cy=20 })
+         if mode is 'scalar' then filter.new('GradientMapFX', { input=fx }) end
+         for _, case in ipairs(MODES) do
+            setMode(fx, case)
+            for _, edge in ipairs(EDGES) do
+               fx.edgeMode = edge
+               local full <close> = draw(scene)
+               local partial <close> = draw(scene, clip)
+               compare(full, partial, f'Clip invariance for {transform}, {mode}, mode {case.mode}, edge {edge}', clip)
+            end
+         end
+      end
+   end
+end
+
+@Test function WorkerBandsMatchASingleBand()
+   local scene <close>, filter = makeScene({ size=280, content=function(Group)
+      Group.new('VectorEllipse', { cx=140, cy=140, rx=100, ry=60, fill='red' })
+   end })
+   for _, case in ipairs({ { mode=RBM_ZOOM, zoom=0.3, angle=0 }, { mode=RBM_SPIN, zoom=0, angle=25 } }) do
+      local fx = filter.new('RadialBlurFX', { sourceType=VSF_GRAPHIC, cx=120, cy=150 })
+      setMode(fx, case)
+      local full <close> = draw(scene)
+      -- The narrow primitive keeps the sample schedule of the filter region, with different band boundaries.
+      fx.{ x=37, y=0, width=6, height=280 }
+      local narrow <close> = draw(scene)
+      compare(full, narrow, f'Worker bands, mode {case.mode}', { left=37, top=0, right=43, bottom=280 })
+      fx.free()
+   end
+end
+
+@Test function WorkLimitRejectsAndRecovers()
+   -- A full turn over a 1100 pixel page uses 257 samples, or more than 1 Gi bilinear reads.
+   local scene <close>, filter = makeScene({ size=1100 })
+   local fx = filter.new('RadialBlurFX', { mode=RBM_SPIN, angle=360 })
+   local rejected <close> = draw(scene, nil, '0,0,255,255')
+   expectPixel(rejected, 550, 550, '0,0,255,255', 'Work above the limit rejects the render')
+
+   fx.angle = 1
+   local recovered <close> = draw(scene, nil, '0,0,255,255')
+   expectPixel(recovered, 550, 550, '255,255,255,255', 'A smaller sweep renders after the rejected draw')
+end
+
+@Test function WorkLimitChargesOnlyRequiredOutput()
+   local scene <close>, filter = makeScene()
+   filter.{ width=1400, height=900 }
+   local fx = filter.new('RadialBlurFX', {
+      x=0, y=0, width=SIZE, height=SIZE, cx=1000, cy=24.5, zoom=1, edgeMode=FEM_REPEAT
+   })
+   local cropped <close> = draw(scene)
+   assert(pixel(cropped, 24, 24).alpha > 0, 'The visible blur must be covered')
+
+   fx.{ width=1400, height=900 }
+   local full <close> = draw(scene)
+   compare(cropped, full, 'Capturing the repeated source keeps the visible blur within the work budget')
+end
+
+@Test function WorkLimitChargesActualEdgeScans()
+   local scene <close>, filter = makeScene({ size=384, transform='matrix(1 0 0.25 1 0 0)' })
+   local strip = filter.new('OffsetFX', { sourceType=VSF_GRAPHIC, x=0, y=0, width=2, height=384 })
+   local fx = filter.new('RadialBlurFX', { input=strip, x=0, y=0, width=384, height=384, mode=RBM_SPIN, angle=8 })
+
+   -- Charging the shorter side of the strip's device bounds for every tap used to reject both draws.
+   local transparent <close> = draw(scene)
+   assert(pixel(transparent, 49, 192).alpha > 0, 'The thin producer renders within the budget')
+   assert(pixel(transparent, 192, 192).alpha is 0, 'Transparent addressing leaves distant pixels empty')
+
+   fx.edgeMode = FEM_CLAMP
+   local clamped <close> = draw(scene)
+   assert(pixel(clamped, 192, 192).alpha > 0, 'Extending the producer fits the budget for the actual scan work')
+end

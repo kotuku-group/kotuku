@@ -1319,6 +1319,50 @@ brushed metal finish.
 &lt;/defs&gt;
 </pre>
 
+The `xvg:feRadialBlur` element blurs its input along paths defined relative to a centre point with @RadialBlurFX, for
+zoom bursts, spinning wheels and rotational motion.  The path grows with the distance from the centre, so content near
+the centre stays sharp while content further away is blurred more strongly.  Its attributes are unprefixed:
+
+<list type="bullet">
+<li>`in`: the colour image, floating-point scalar field or floating-point vector field to blur, as for standard
+primitives.  The output has the same format.  Sets @FilterEffect.Input.</li>
+<li>`mode`: `zoom` (the default) streaks along rays from the centre, while `spin` streaks along arcs around it.  Sets
+@RadialBlurFX.Mode.</li>
+<li>`cx`, `cy`: the centre of the blur in primitive units.  A percentage is measured from the left or top edge of the
+filter region across its width or height, and the default of `50%` is the centre of the filter region.  The centre
+can lie outside the filter region.  Sets @RadialBlurFX.CX and @RadialBlurFX.CY.</li>
+<li>`zoom`: the full sweep of scale factors in `zoom` mode, as a unitless value from `0` to `1`.  A value of `0.4`
+samples scale factors from 0.8 to 1.2 about the centre.  The default of `0` copies the input unchanged.  Sets
+@RadialBlurFX.Zoom.</li>
+<li>`angle`: the full angular sweep in `spin` mode, in degrees from `0` to `360`.  A value of `90` samples from 45
+degrees before to 45 degrees after each pixel, and `360` averages a full revolution.  The default of `0` copies the
+input unchanged.  Sets @RadialBlurFX.Angle.</li>
+<li>`edgeMode`: `transparent` (the default), `clamp`, `repeat` or `mirror`, for samples beyond the input's subregion.
+`transparent` reads transparent black, or 0 for floating-point inputs, beyond the input.  The `feConvolveMatrix`
+keywords `none`, `duplicate` and `wrap` are accepted as aliases.  Sets @RadialBlurFX.EdgeMode.</li>
+</list>
+
+Only the attribute for the active mode affects the result, but both are retained and exported.  The blur follows the
+transform of the filtered element, so a `spin` blur follows elliptical arcs on a scaled or skewed element.  Every
+sample has the same weight, so the streaks have hard ends.  The shared `x`, `y`, `width`, `height`, `result` and
+`color-interpolation-filters` attributes apply as they do to standard primitives.  Invalid attribute values log a
+warning and retain their defaults.  Drawing fails if the blur would read more than 1 Gi samples.  Other renderers do
+not draw the element.
+
+The first filter below gives a zoom burst centred on a point to the upper left of the element.  The second spins the
+element by 30 degrees about the centre of its filter region.
+
+<pre>
+&lt;defs xmlns:xvg="http://www.kotuku.dev/xmlns/svg"&gt;
+  &lt;filter id="burst"&gt;
+    &lt;xvg:feRadialBlur in="SourceGraphic" cx="30%" cy="35%" zoom="0.3"/&gt;
+  &lt;/filter&gt;
+  &lt;filter id="wheel"&gt;
+    &lt;xvg:feRadialBlur in="SourceGraphic" mode="spin" angle="30" edgeMode="clamp"/&gt;
+  &lt;/filter&gt;
+&lt;/defs&gt;
+</pre>
+
 The `xvg:feChannel` element extracts, assembles or replaces the channels of the RGB, HSL, HSV and CIE Lab colour
 models with @ChannelFX.  Extracted channels are floating-point fields in the native units of the model, so they can
 be shaped with `xvg:feMath`, `xvg:fePercentile`, `xvg:feGradientMap` and similar primitives before they are recombined.
