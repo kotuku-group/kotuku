@@ -11,7 +11,7 @@
 
 extern OBJECTPTR clVectorFilter, clFilterEffect, clImageFX, clSourceFX, clBlurFX, clColourFX, clCompositeFX;
 extern OBJECTPTR clConvolveFX, clFloodFX, clMergeFX, clMorphologyFX, clOffsetFX, clTileFX, clTurbulenceFX;
-extern OBJECTPTR clRemapFX, clLightingFX, clDisplacementFX, clWaveFunctionFX, clCellularFX, clPavingFX;
+extern OBJECTPTR clRemapFX, clLightingFX, clDisplacementFX, clCellularFX, clPavingFX;
 extern OBJECTPTR clHalftoneFX;
 extern OBJECTPTR clGradientMapFX, clMathFX, clLookupFX, clScatterFX, clFlowFX, clWeaveFX;
 extern OBJECTPTR clRefractionFX, clEdgeFX, clPercentileFX, clChannelFX, clSymmetryFX, clMotionBlurFX;
@@ -49,7 +49,6 @@ extern ERR init_sourcefx(void);
 extern ERR init_symmetryfx(void);
 extern ERR init_tilefx(void);
 extern ERR init_turbulencefx(void);
-extern ERR init_wavefunctionfx(void);
 extern ERR init_weavefx(void);
 
 #ifdef UNIT_TESTS
@@ -895,7 +894,6 @@ filter_operation describe_scatterfx(const extFilterEffect *);
 filter_operation describe_sourcefx(const extFilterEffect *);
 filter_operation describe_symmetryfx(const extFilterEffect *);
 filter_operation describe_turbulencefx(const extFilterEffect *);
-filter_operation describe_wavefunctionfx(const extFilterEffect *);
 filter_operation describe_weavefx(const extFilterEffect *);
 
 void clear_mergefx_references(extFilterEffect *, objFilterEffect *);
@@ -952,7 +950,6 @@ ERR source_xml(const extFilterEffect &, filter_xml_element &);
 ERR symmetry_xml(const extFilterEffect &, filter_xml_element &);
 ERR tile_xml(const extFilterEffect &, filter_xml_element &);
 ERR turbulence_xml(const extFilterEffect &, filter_xml_element &);
-ERR wavefunction_xml(const extFilterEffect &, filter_xml_element &);
 ERR weave_xml(const extFilterEffect &, filter_xml_element &);
 ERR bind_merge_xml(const extFilterEffect &, filter_xml_element &, const filter_positions &, size_t,
    std::span<filter_xml_element> = {});

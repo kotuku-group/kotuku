@@ -42,7 +42,6 @@ class objScatterFX;
 class objSymmetryFX;
 class objTileFX;
 class objTurbulenceFX;
-class objWaveFunctionFX;
 class objWeaveFX;
 class objVectorFilter;
 
@@ -163,14 +162,6 @@ enum class FOM : int {
    SCALAR = 1,
    NATIVE = 2,
    VECTOR = 3,
-};
-
-// WaveFunctionFX normalisation.
-
-enum class WFN : int {
-   NIL = 0,
-   MAXIMUM = 0,
-   RAW = 1,
 };
 
 enum class TB : int {
@@ -6019,170 +6010,6 @@ class objTurbulenceFX : public objFilterEffect {
 
    inline ERR setPhase(const double Value) noexcept {
       auto field = &this->Class->Dictionary[20];
-      return field->WriteValue(this, field, FD_DOUBLE, &Value);
-   }
-
-};
-
-// WaveFunctionFX class definition
-
-#define VER_WAVEFUNCTIONFX (1.000000)
-
-class objWaveFunctionFX : public objFilterEffect {
-   public:
-   static constexpr CLASSID CLASS_ID = CLASSID::WAVEFUNCTIONFX;
-   static constexpr CSTRING CLASS_NAME = "WaveFunctionFX";
-
-   using create = kt::Create<objWaveFunctionFX>;
-   objWaveFunctionFX(objMetaClass *pClass, OBJECTID pUID) noexcept : objFilterEffect(pClass, pUID) {}
-
-   // Action stubs
-
-   inline ERR draw() noexcept { return Action(AC::Draw, this, nullptr); }
-   inline ERR drawArea(int X, int Y, int Width, int Height) noexcept {
-      struct acDraw args = { X, Y, Width, Height };
-      return Action(AC::Draw, this, &args);
-   }
-   inline ERR init() noexcept { return InitObject(this); }
-
-   // Customised field getting
-
-   inline ERR getStops(std::span<GradientStop> &Value) noexcept {
-      auto ktv = (kt::vector<GradientStop> *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 40);
-      Value = std::span<GradientStop>(ktv->data(), ktv->size());
-      return ERR::Okay;
-   }
-
-   inline ERR getAspectRatio(ARF &Value) noexcept {
-      Value = *((ARF *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 64));
-      return ERR::Okay;
-   }
-
-   inline ERR getOutputMode(FOM &Value) noexcept {
-      Value = *((FOM *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 84));
-      return ERR::Okay;
-   }
-
-   inline ERR getNormalisation(WFN &Value) noexcept {
-      Value = *((WFN *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 88));
-      return ERR::Okay;
-   }
-
-   inline ERR getResampleMethod(VSM &Value) noexcept {
-      Value = *((VSM *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 92));
-      return ERR::Okay;
-   }
-
-   inline ERR getColourMap(std::string_view &Value) noexcept {
-      Value = *((std::string *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 0));
-      return ERR::Okay;
-   }
-
-   inline ERR getScale(double &Value) noexcept {
-      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 32));
-      return ERR::Okay;
-   }
-
-   inline ERR getN(int &Value) noexcept {
-      Value = *((int *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 68));
-      return ERR::Okay;
-   }
-
-   inline ERR getL(int &Value) noexcept {
-      Value = *((int *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 72));
-      return ERR::Okay;
-   }
-
-   inline ERR getM(int &Value) noexcept {
-      Value = *((int *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 76));
-      return ERR::Okay;
-   }
-
-   inline ERR getResolution(int &Value) noexcept {
-      Value = *((int *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 80));
-      return ERR::Okay;
-   }
-
-   inline ERR getCentreX(double &Value) noexcept {
-      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 96));
-      return ERR::Okay;
-   }
-
-   inline ERR getCentreY(double &Value) noexcept {
-      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 104));
-      return ERR::Okay;
-   }
-
-   inline ERR getXMLDef(std::string &Value) noexcept {
-      auto field = &this->Class->Dictionary[5];
-      return field->GetValue(this, &Value);
-   }
-
-
-   // Customised field setting
-
-   inline ERR setStops(const std::span<const GradientStop> Value) noexcept {
-      auto field = &this->Class->Dictionary[30];
-      return field->WriteValue(this, field, 0x00001310, &Value);
-   }
-
-   inline ERR setAspectRatio(const ARF Value) noexcept {
-      auto field = &this->Class->Dictionary[27];
-      return field->WriteValue(this, field, FD_INT, &Value);
-   }
-
-   inline ERR setOutputMode(const FOM Value) noexcept {
-      auto field = &this->Class->Dictionary[28];
-      return field->WriteValue(this, field, FD_INT, &Value);
-   }
-
-   inline ERR setNormalisation(const WFN Value) noexcept {
-      auto field = &this->Class->Dictionary[26];
-      return field->WriteValue(this, field, FD_INT, &Value);
-   }
-
-   inline ERR setResampleMethod(const VSM Value) noexcept {
-      auto field = &this->Class->Dictionary[18];
-      return field->WriteValue(this, field, FD_INT, &Value);
-   }
-
-   inline ERR setColourMap(const std::string_view &Value) noexcept {
-      auto field = &this->Class->Dictionary[23];
-      return field->WriteValue(this, field, 0x00804300, &Value);
-   }
-
-   inline ERR setScale(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[20];
-      return field->WriteValue(this, field, FD_DOUBLE, &Value);
-   }
-
-   inline ERR setN(const int Value) noexcept {
-      auto field = &this->Class->Dictionary[25];
-      return field->WriteValue(this, field, FD_INT, &Value);
-   }
-
-   inline ERR setL(const int Value) noexcept {
-      auto field = &this->Class->Dictionary[22];
-      return field->WriteValue(this, field, FD_INT, &Value);
-   }
-
-   inline ERR setM(const int Value) noexcept {
-      auto field = &this->Class->Dictionary[24];
-      return field->WriteValue(this, field, FD_INT, &Value);
-   }
-
-   inline ERR setResolution(const int Value) noexcept {
-      auto field = &this->Class->Dictionary[21];
-      return field->WriteValue(this, field, FD_INT, &Value);
-   }
-
-   inline ERR setCentreX(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[19];
-      return field->WriteValue(this, field, FD_DOUBLE, &Value);
-   }
-
-   inline ERR setCentreY(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[29];
       return field->WriteValue(this, field, FD_DOUBLE, &Value);
    }
 

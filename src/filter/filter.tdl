@@ -83,10 +83,6 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     "NATIVE: BlurFX preserves its input format, including scalar and vector floats.",
     "VECTOR: Produce a two-component VECTOR_F32 floating-point surface.")
 
-  enums("WFN", { type="int", start=0, comment="WaveFunctionFX normalisation." },
-    "MAXIMUM: Scales the largest generated sample to one. This is the default.",
-    "RAW: Preserve the magnitude of the generated samples.")
-
   enums("TB", { type="int", start=0, "Function identifier for TurbulenceFX." },
     "TURBULENCE: Use the standard turbulence function.",
     "NOISE: Use the fractal noise function.",
@@ -905,17 +901,6 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     ~int(TB) Type
     ~int(FXC) Compliance
     ~int(FOM) OutputMode
-  ]])
-
-  klass('WaveFunctionFX', {
-    base='FilterEffect', src='classes/filter_wavefunction.cpp', output='classes/filter_wavefunction_def.c',
-    comment='WaveFunction filter support class.', references={ 'FOM', 'WFN', 'VSM' }, extended=true
-  }, [[
-    ~vector(struct(GradientStop)) Stops
-    ~int(ARF) AspectRatio
-    ~int(FOM) OutputMode
-    ~int(WFN) Normalisation
-    ~int(VSM) ResampleMethod
   ]])
 
   klass('WeaveFX', {

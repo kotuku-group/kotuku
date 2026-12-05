@@ -66,7 +66,6 @@ set (filter_sources
    "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_symmetry.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_tile.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_turbulence.cpp"
-   "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_wavefunction.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_weave.cpp")
 
 if (UNIT_TESTS)

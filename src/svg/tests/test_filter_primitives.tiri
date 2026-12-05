@@ -3399,30 +3399,6 @@ end
    assert(imageDifference(updated, reloaded) is 0, 'The reloaded kernel must render the same pixels')
 end
 
-@Test function WaveAndVectorSourcesSurviveSaveAndReload()
-   local effects = [[
-      <feImage href="#wave_source" preserveAspectRatio="none" result="shape"/>
-      <xvg:feWaveFunction n="3" l="2" m="1" scale=".2" resolution="24"
-            preserveAspectRatio="xMinYMin meet" result="custom">
-         <stop offset="0" stop-color="#001022"/>
-         <stop offset=".45" stop-color="rgb(18 24 251 / .8)"/>
-         <stop offset="1" stop-color="#ffeebb"/>
-      </xvg:feWaveFunction>
-      <xvg:feWaveFunction n="2" l="1" m="0" scale=".33" resolution="20"
-            colormap="cmap:rocket" x="12" y="10" width="16" height="27" result="mapped"/>
-      <feMerge><feMergeNode in="custom"/><feMergeNode in="mapped"/><feMergeNode in="shape"/></feMerge>]]
-   local content = '<defs><g id="wave_source"><rect x="8" y="8" width="6" height="26" fill="red"/></g></defs>' ..
-      '<rect width="64" height="64" filter="url(#f)"/>'
-   local svg <close> = document(effects, content, 64, KOTUKU_NS, 'filterUnits="userSpaceOnUse"')
-   local original <close> = draw(svg, 64)
-   local saved = saveFilterDocument(svg)
-   assert(saved.find('xlink:href="#wave_source"', 0, true), 'The vector source must keep its definition reference')
-   local restored <close> = obj.new('svg', { statement=saved })
-   assert(effectXML(restored) is effectXML(svg), 'Wave settings, gradient stops and the vector source must reload')
-   local reloaded <close> = draw(restored, 64)
-   assert(imageDifference(original, reloaded) is 0, 'The wave and vector sources must render identically after reload')
-end
-
 -- The main chunk of this file is at Tiri's limit of 200 locals, so the CellularFX tests are declared global.
 --
 -- Every feCellular attribute is written by XMLDef only when it differs from the default, and the written settings

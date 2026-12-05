@@ -63,7 +63,6 @@ filter_operation describe_filter_operation(const extFilterEffect *Effect)
             .InputRegion = false
          };
       case CLASSID::TURBULENCEFX:   return describe_turbulencefx(Effect);
-      case CLASSID::WAVEFUNCTIONFX: return describe_wavefunctionfx(Effect);
       case CLASSID::WEAVEFX:        return describe_weavefx(Effect);
 
       default:

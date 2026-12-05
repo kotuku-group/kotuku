@@ -360,7 +360,6 @@ static ERR describe_filter_xml(extFilterEffect *Effect, filter_xml_element &Elem
       case CLASSID::SYMMETRYFX:     error = symmetry_xml(*Effect, Element); break;
       case CLASSID::TILEFX:         error = tile_xml(*Effect, Element); break;
       case CLASSID::TURBULENCEFX:   error = turbulence_xml(*Effect, Element); break;
-      case CLASSID::WAVEFUNCTIONFX: error = wavefunction_xml(*Effect, Element); break;
       case CLASSID::WEAVEFX:        error = weave_xml(*Effect, Element); break;
       default: return ERR::NoSupport;
    }
