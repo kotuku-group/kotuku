@@ -334,6 +334,7 @@ struct filter_render_context {
    uint64_t Revision;                 // Filter GraphRevision when the draw started.  A mismatch aborts the draw.
    bool Bounded = false;  // Limit processing to the page and margin, and tiles, even where effects need more
    bool Expanded = false; // True if processing includes extra input coverage that a bounded retry can omit
+   bool InvokedCustom = false; // A bounded retry must not repeat a custom callback.
    filter_plan Plan;
    const filter_step *ActiveStep = nullptr;           // Step currently drawing, otherwise null
    TClipRectangle<int> VectorClip = { 0 };            // Processing rectangle in scene pixels.  Left/top are the bitmap origin.
@@ -847,6 +848,8 @@ filter_input_contract filter_param_contract(const filter_param_binding &);
 ERR set_filter_param(extFilterEffect *, std::string_view, std::string_view);
 ERR get_filter_param(extFilterEffect *, std::string_view, std::string &);
 ERR resolve_filter_param_key(extVectorFilter *, std::string_view &, extFilterEffect *&);
+const filter_param_desc * find_filter_param(const extFilterEffect *, std::string_view);
+ERR parse_filter_decimal(std::string_view, double &);
 void write_filter_param_xml_attributes(const filter_param_binding &, filter_xml_element &);
 
 // classes/filter_effect.cpp

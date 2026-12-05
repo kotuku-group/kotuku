@@ -20,6 +20,7 @@
       <class>ColourFX</class>
       <class>CompositeFX</class>
       <class>ConvolveFX</class>
+      <class>CustomFX</class>
       <class>DisplacementFX</class>
       <class>EdgeFX</class>
       <class>FilterEffect</class>

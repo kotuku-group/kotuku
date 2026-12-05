@@ -41,6 +41,7 @@ set (filter_sources
    "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_colourmatrix.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_composite.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_convolve.cpp"
+   "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_custom.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_displacement.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_edge.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_flood.cpp"

@@ -33,7 +33,7 @@ const filter_param_binding * active_filter_param(const extFilterEffect *Effect, 
    return (binding != maps.end()) ? &*binding : nullptr;
 }
 
-static const filter_param_desc * find_filter_param(const extFilterEffect *Effect, std::string_view Name)
+const filter_param_desc * find_filter_param(const extFilterEffect *Effect, std::string_view Name)
 {
    if (not Effect->FilterExtension) return nullptr;
    const auto params = Effect->FilterExtension->Params;
@@ -112,6 +112,21 @@ filter_input_contract filter_param_contract(const filter_param_binding &Binding)
    };
 }
 
+ERR parse_filter_decimal(std::string_view Token, double &Number)
+{
+   if (Token.starts_with('+')) {
+      Token.remove_prefix(1);
+      if (Token.starts_with('-')) return ERR::Syntax;
+   }
+   if (Token.empty()) return ERR::Syntax;
+   const auto end = Token.data() + Token.size();
+   const auto parsed = std::from_chars(Token.data(), end, Number);
+   if (parsed.ptr != end) return ERR::Syntax;
+   if (parsed.ec IS std::errc::result_out_of_range) return ERR::OutOfRange;
+   if (parsed.ec != std::errc()) return ERR::Syntax;
+   return std::isfinite(Number) ? ERR::Okay : ERR::InvalidValue;
+}
+
 static ERR parse_filter_param_endpoint(std::string_view Token, const filter_param_desc &Desc, Unit &Value)
 {
    const bool scaled = Token.ends_with('%');
@@ -120,18 +135,8 @@ static ERR parse_filter_param_endpoint(std::string_view Token, const filter_para
       Token.remove_suffix(1);
    }
 
-   if (Token.starts_with('+')) {
-      Token.remove_prefix(1);
-      if (Token.starts_with('-')) return ERR::Syntax;
-   }
-   if (Token.empty()) return ERR::Syntax;
    double number;
-   const auto end = Token.data() + Token.size();
-   const auto parsed = std::from_chars(Token.data(), end, number);
-   if (parsed.ptr != end) return ERR::Syntax;
-   if (parsed.ec IS std::errc::result_out_of_range) return ERR::OutOfRange;
-   if (parsed.ec != std::errc()) return ERR::Syntax;
-   if (not std::isfinite(number)) return ERR::InvalidValue;
+   if (auto error = parse_filter_decimal(Token, number); error != ERR::Okay) return error;
    if (scaled) number /= 100.0;
    if ((number < Desc.MinLimit) or (number > Desc.MaxLimit)) return ERR::OutOfRange;
    Value = Unit(number, scaled ? FD_SCALED : 0);

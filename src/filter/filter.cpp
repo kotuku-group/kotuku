@@ -77,7 +77,9 @@ static ERR render_filter_pass(extVectorFilter *Self, const filter_render_request
    bool completed = false;
 
    auto cleanup = kt::Defer([&]() {
+      if (render.InvokedCustom) Expanded = false;
       if (not completed) {
+         if (render.InvokedCustom and (not Self->collecting())) filter_modified(Self);
          for (auto effect : Self->Effects) effect->Target = nullptr;
          for (auto &step : render.Plan.Steps) release_filter_surface(Self, step.Surface);
          release_filter_surfaces(Self, render.WorkingSurfaces);
