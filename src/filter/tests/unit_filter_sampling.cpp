@@ -284,14 +284,14 @@ bool test_resolver_exact(kt::Log &Log)
 }
 
 // filter_tap_resolver on a region rotated by 30 degrees, 12 pixels wide.  Every resolved tap must lie inside the
-// region, near the position that the edge mode selects in normalised coordinates.  At a rotated corner the nearest
-// pixel centre inside the region can be more than one pixel away, but always within the 3x3 neighbourhood.
+// region, near the position that the edge mode selects in normalised coordinates.  A clamped outside tap on this
+// fully captured region must fit its whole pixel footprint inside the region.
 
 bool test_resolver_rotated(kt::Log &Log)
 {
    const double c = 12.0 * std::cos(M_PI / 6.0), s = 12.0 * std::sin(M_PI / 6.0);
    for (auto edge : { FEM::CLAMP, FEM::REPEAT, FEM::MIRROR }) {
-      const filter_tap_resolver r(c, -s, 10.3, s, c, 2.7, edge);
+      const filter_tap_resolver r(c, -s, 10.3, s, c, 2.7, edge, true);
       for (int64_t y = -30; y < 50; y++) {
          for (int64_t x = -30; x < 50; x++) {
             double nx, ny;
@@ -310,8 +310,19 @@ bool test_resolver_rotated(kt::Log &Log)
             CHECK(r.resolve(px, py, 0, 0, 32, 32), "The rotated region has an available tap");
             CHECK(r.inside(px, py), "A resolved tap must be inside the region");
             const double distance = std::hypot(double(px) - ex, double(py) - ey);
-            if (r.inside(x, y)) CHECK((px IS x) and (py IS y), "An inside tap is unchanged");
-            if (distance > 1.5) {
+            if (r.inside(x, y)) {
+               CHECK((px IS x) and (py IS y), "An inside tap is unchanged");
+            }
+            else if (edge IS FEM::CLAMP) {
+               for (double dy : {-0.5, 0.5}) {
+                  for (double dx : {-0.5, 0.5}) {
+                     double tx, ty;
+                     r.to_normalised(double(px) + dx, double(py) + dy, tx, ty);
+                     CHECK((tx >= 0) and (tx <= 1) and (ty >= 0) and (ty <= 1), "Clamp keeps the footprint inside");
+                  }
+               }
+            }
+            if (distance > ((edge IS FEM::CLAMP) ? 2.5 : 1.5)) {
                Log.error("Edge %d: tap %d,%d resolved to %d,%d, %.3f px from %.3f,%.3f", int(edge), int(x), int(y),
                   int(px), int(py), distance, ex, ey);
                return false;
@@ -325,16 +336,29 @@ bool test_resolver_rotated(kt::Log &Log)
 bool test_resolver_thin(kt::Log &Log)
 {
    // The near end of the slanted strip has no pixel centres until (4, 1).
-   const filter_tap_resolver strip(16, 0, 0, 3.2, 0.02, 0.19, FEM::CLAMP);
+   filter_tap_resolver strip(16, 0, 0, 3.2, 0.02, 0.19, FEM::CLAMP, true);
    int64_t x = 1, y = -1;
    CHECK(strip.resolve(x, y, 0, 0, 16, 4) and (x IS 4) and (y IS 1), "Find the nearest tap by rows");
 
-   const filter_tap_resolver transposed(3.2, 0.02, 0.19, 16, 0, 0, FEM::CLAMP);
+   filter_tap_scan_budget no_lines{ 0 };
+   strip.ScanBudget = &no_lines;
+   x = 1;
+   y = -1;
+   CHECK(not strip.resolve(x, y, 0, 0, 16, 4) and no_lines.exhausted(), "Stop when the scan budget runs out");
+
+   filter_tap_scan_budget four_lines{ 4 };
+   strip.ScanBudget = &four_lines;
+   x = 1;
+   y = -1;
+   CHECK(strip.resolve(x, y, 0, 0, 16, 4) and (x IS 4) and (y IS 1) and (not four_lines.exhausted()),
+      "A budget that covers the search preserves the nearest tap");
+
+   const filter_tap_resolver transposed(3.2, 0.02, 0.19, 16, 0, 0, FEM::CLAMP, true);
    x = -1;
    y = 1;
    CHECK(transposed.resolve(x, y, 0, 0, 4, 16) and (x IS 1) and (y IS 4), "Find the nearest tap by columns");
 
-   const filter_tap_resolver empty(16, 0, 0, 0, 0.02, 0.19, FEM::CLAMP);
+   const filter_tap_resolver empty(16, 0, 0, 0, 0.02, 0.19, FEM::CLAMP, true);
    x = 1;
    y = -1;
    CHECK(not empty.resolve(x, y, 0, 0, 16, 4), "A region with no pixel centres has no available tap");

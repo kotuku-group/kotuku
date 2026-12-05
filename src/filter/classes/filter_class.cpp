@@ -352,6 +352,7 @@ static ERR describe_filter_xml(extFilterEffect *Effect, filter_xml_element &Elem
       case CLASSID::OFFSETFX:       error = offset_xml(*Effect, Element); break;
       case CLASSID::PAVINGFX:       error = paving_xml(*Effect, Element); break;
       case CLASSID::PERCENTILEFX:   error = percentile_xml(*Effect, Element); break;
+      case CLASSID::RADIALBLURFX:   error = radialblur_xml(*Effect, Element); break;
       case CLASSID::REFRACTIONFX:   error = refraction_xml(*Effect, Element); break;
       case CLASSID::REMAPFX:        error = remap_xml(*Effect, Element); break;
       case CLASSID::SCATTERFX:      error = scatter_xml(*Effect, Element); break;

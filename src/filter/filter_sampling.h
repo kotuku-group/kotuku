@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -45,11 +46,21 @@ inline double filter_wrap_normalised(double Value, FEM Mode)
    return phase + 0.0;
 }
 
+// A draw can share its remaining scanline budget between resolver calls and worker bands.
+
+struct filter_tap_scan_budget {
+   const size_t Limit;
+   std::atomic_size_t Lines{0};
+
+   bool take_line() { return Lines.fetch_add(1, std::memory_order_relaxed) < Limit; }
+   bool exhausted() const { return Lines.load(std::memory_order_relaxed) > Limit; }
+};
+
 //********************************************************************************************************************
 // Applies an edge mode to the taps of a rotated or skewed source region, whose pixels do not fill its device bounding
 // box.  Addressing taps on that box would read its empty corners, so a tap whose pixel centre lies outside the region
-// is instead clamped, wrapped or mirrored into the region in normalised coordinates, and the nearest pixel with its
-// centre inside the region is read.  This follows the rotated path of TileFX.
+// is instead clamped, wrapped or mirrored into the region in normalised coordinates.  CLAMP can prefer a whole
+// pixel footprint for raster colour inputs.  Numerical fields use the nearest pixel centre inside the region.
 //
 // The region is described by the affine transform from normalised source coordinates, where the region spans 0 to 1
 // on both axes, to sample indices, which have pixel centres at integers:
@@ -60,9 +71,12 @@ inline double filter_wrap_normalised(double Value, FEM Mode)
 struct filter_tap_resolver {
    double XX, XY, X0, YX, YY, Y0;       // Normalised source coordinates to sample indices
    double IXX, IXY, IX0, IYX, IYY, IY0; // Sample indices to normalised source coordinates
+   double ClampInsetX = 0, ClampInsetY = 0;
    FEM Edge;
+   filter_tap_scan_budget *ScanBudget = nullptr;
 
-   filter_tap_resolver(double pXX, double pXY, double pX0, double pYX, double pYY, double pY0, FEM pEdge) :
+   filter_tap_resolver(double pXX, double pXY, double pX0, double pYX, double pYY, double pY0, FEM pEdge,
+      bool InsetClamp = false) :
       XX(pXX), XY(pXY), X0(pX0), YX(pYX), YY(pYY), Y0(pY0), Edge(pEdge) {
       // A singular transform gives non-finite inverse terms, so that no tap is inside and taps are left as given.
       const double det = (XX * YY) - (XY * YX);
@@ -72,6 +86,13 @@ struct filter_tap_resolver {
       IYY = XX / det;
       IX0 = -((IXX * X0) + (IXY * Y0));
       IY0 = -((IYX * X0) + (IYY * Y0));
+
+      // The projection of a half-pixel square onto each normalised axis bounds both the pixel footprint and
+      // nearest-centre rounding.  Allow for both to avoid extending the antialiased pixels at a slanted edge.
+      if (InsetClamp and (Edge IS FEM::CLAMP) and (((XX != 0) and (XY != 0)) or ((YX != 0) and (YY != 0)))) {
+         ClampInsetX = std::abs(IXX) + std::abs(IXY);
+         ClampInsetY = std::abs(IYX) + std::abs(IYY);
+      }
    }
 
    void to_normalised(double X, double Y, double &NX, double &NY) const {
@@ -95,8 +116,9 @@ struct filter_tap_resolver {
       return Low <= High;
    }
 
-   // Replaces an outside tap with the nearest in-region pixel selected by the edge mode.  Returns false if
-   // there is no such tap in reach of the captured source.  TRANSPARENT rejects outside taps.
+   // Replaces an outside tap with an in-region pixel selected by the edge mode.  Returns false if
+   // there is no such tap in reach of the captured source or if the caller's scan budget runs out.
+   // TRANSPARENT rejects outside taps.
 
    bool resolve(int64_t &X, int64_t &Y, int Left, int Top, int Right, int Bottom) const {
       if (inside(X, Y)) return true;
@@ -104,6 +126,18 @@ struct filter_tap_resolver {
       double nx, ny;
       to_normalised(double(X), double(Y), nx, ny);
       if (Edge IS FEM::CLAMP) {
+         if ((ClampInsetX > 0) and (ClampInsetX <= 0.5) and (ClampInsetY <= 0.5)) {
+            const double ix = std::clamp(nx, ClampInsetX, 1.0 - ClampInsetX);
+            const double iy = std::clamp(ny, ClampInsetY, 1.0 - ClampInsetY);
+            const double px = std::nearbyint((XX * ix) + (XY * iy) + X0);
+            const double py = std::nearbyint((YX * ix) + (YY * iy) + Y0);
+            if ((px >= Left) and (px < Right) and (py >= Top) and (py < Bottom) and inside(int64_t(px), int64_t(py))) {
+               X = int64_t(px);
+               Y = int64_t(py);
+               return true;
+            }
+         }
+         // A thin region or a partial capture may not offer the inset tap.
          nx = std::clamp(nx, 0.0, 1.0);
          ny = std::clamp(ny, 0.0, 1.0);
       }
@@ -150,6 +184,7 @@ struct filter_tap_resolver {
       auto scan = [&](int Line) {
          const double delta = double(Line) - fixed;
          if (delta * delta >= nearest) return false;
+         if (ScanBudget and (not ScanBudget->take_line())) return false;
          double low = varying_first, high = varying_last;
          if (intersect_axis(x_slope, (x_fixed * Line) + IX0, low, high) and
              intersect_axis(y_slope, (y_fixed * Line) + IY0, low, high)) {
@@ -166,7 +201,7 @@ struct filter_tap_resolver {
 
       for (int line = centre; (line <= fixed_last) and scan(line); line++) { }
       for (int line = centre - 1; (line >= fixed_first) and scan(line); line--) { }
-      return nearest < std::numeric_limits<double>::max();
+      return (nearest < std::numeric_limits<double>::max()) and ((not ScanBudget) or (not ScanBudget->exhausted()));
    }
 };
 

@@ -332,7 +332,7 @@ static ERR SYMMETRYFX_Draw(extSymmetryFX *Self, struct acDraw *Args)
    // skewed.  Axis-aligned regions fill their device rectangle, which the samplers address directly.
 
    const bool resolve_taps = filter_resolves_taps(render.Transform, edge);
-   const auto resolver = filter_region_resolver(render.Transform, region, origin_dx, origin_dy, edge);
+   const auto resolver = filter_region_resolver(render.Transform, region, origin_dx, origin_dy, edge, source.Format);
 
    const auto shape = Self->Shape;
    const auto &inv = render.Inverse;

@@ -181,6 +181,14 @@ ERR init_offsetfx(void)
 
 //********************************************************************************************************************
 
+TClipRectangle<double> offsetfx_source_read(const extFilterEffect *Effect, const TClipRectangle<double> &Output)
+{
+   const auto [dx, dy] = ((const extOffsetFX *)Effect)->pixel_offset();
+   return { Output.left - dx, Output.top - dy, Output.right - dx, Output.bottom - dy };
+}
+
+//********************************************************************************************************************
+
 filter_operation describe_offsetfx(const extFilterEffect *Effect)
 {
    return {

@@ -600,7 +600,7 @@ static ERR MOTIONBLURFX_Draw(extMotionBlurFX *Self, struct acDraw *Args)
       domain.shrinking(render.FilterRegion);
       if (domain.valid()) {
          input.Resolver = filter_region_resolver(render.Transform, domain, render.VectorClip.left - raw.OriginX,
-            render.VectorClip.top - raw.OriginY, Self->EdgeMode);
+            render.VectorClip.top - raw.OriginY, Self->EdgeMode, raw.Format);
       }
       else input.Region = {};
    }

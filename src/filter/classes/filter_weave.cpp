@@ -336,7 +336,7 @@ static ERR prepare_weave_map(extWeaveFX *Self, const filter_named_input &Slot, c
       Source.ToScene *= render.ToScene;
       if (filter_resolves_taps(render.ToScene, FEM::CLAMP)) {
          Source.Resolver.emplace(filter_region_resolver(render.Transform, bounds,
-            render.VectorClip.left - view.OriginX, render.VectorClip.top - view.OriginY, FEM::CLAMP));
+            render.VectorClip.left - view.OriginX, render.VectorClip.top - view.OriginY, FEM::CLAMP, view.Format));
       }
       else valid = filter_producer_region(render.Transform, bounds, valid);
    }

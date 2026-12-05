@@ -42,6 +42,7 @@ filter_operation describe_filter_operation(const extFilterEffect *Effect)
       case CLASSID::OFFSETFX:       return describe_offsetfx(Effect);
       case CLASSID::PAVINGFX:       return describe_pavingfx(Effect);
       case CLASSID::PERCENTILEFX:   return describe_percentilefx(Effect);
+      case CLASSID::RADIALBLURFX:   return describe_radialblurfx(Effect);
       case CLASSID::REFRACTIONFX:   return describe_refractionfx(Effect);
       case CLASSID::REMAPFX:        return { SINGLE };
       case CLASSID::SCATTERFX:      return describe_scatterfx(Effect);

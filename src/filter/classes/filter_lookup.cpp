@@ -396,7 +396,7 @@ static ERR LOOKUPFX_Draw(extLookupFX *Self, struct acDraw *Args)
 
    const bool resolve_taps = filter_resolves_taps(render.Transform, edge);
    const auto resolver = filter_region_resolver(render.Transform, region, render.VectorClip.left - source.OriginX,
-      render.VectorClip.top - source.OriginY, edge);
+      render.VectorClip.top - source.OriginY, edge, source.Format);
 
    const bool mapped_x = vector or x_bound, mapped_y = vector or y_bound;
    const bool mapped = mapped_x or mapped_y;

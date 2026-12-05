@@ -1,0 +1,103 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+Row 1, ZOOM: a burst centred to the upper left of the tile, so the streaks run outwards from that point and the
+pattern near it stays sharp; a centred zoom under CLAMP, which extends the edges of the tile into the streaks; and a
+zoom whose centre is given as fractions of the badge's bounding box under
+primitiveUnits="objectBoundingBox", placing it in the lower left of the badge.
+
+Row 2, SPIN: a spoked wheel spun about its hub; a full revolution about a percentage centre, which averages the
+pattern into concentric rings under MIRROR; and the wheel spun on a rotated and skewed client under CLAMP.  The arcs
+follow the client's transform and become ellipses, so the spokes blur while the rim, a circle in user space, stays
+sharp.
+-->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" width="740" height="500"
+  viewBox="0 0 740 500">
+  <defs>
+    <g id="pattern">
+      <rect width="220" height="220" fill="#14213d"/>
+      <rect x="30" y="30" width="40" height="40" fill="#fca311"/>
+      <rect x="150" y="30" width="40" height="40" fill="#2ec4b6"/>
+      <rect x="30" y="150" width="40" height="40" fill="#e5e5e5"/>
+      <rect x="150" y="150" width="40" height="40" fill="#e63946"/>
+      <circle cx="110" cy="110" r="24" fill="#fca311"/>
+      <circle cx="110" cy="110" r="10" fill="#14213d"/>
+    </g>
+
+    <g id="dots">
+      <rect width="220" height="220" fill="#1d2333"/>
+      <g fill="#f4d35e">
+        <circle cx="30" cy="30" r="6"/><circle cx="80" cy="30" r="6"/><circle cx="140" cy="30" r="6"/>
+        <circle cx="190" cy="30" r="6"/><circle cx="30" cy="80" r="6"/><circle cx="190" cy="80" r="6"/>
+        <circle cx="30" cy="140" r="6"/><circle cx="190" cy="140" r="6"/><circle cx="30" cy="190" r="6"/>
+        <circle cx="80" cy="190" r="6"/><circle cx="140" cy="190" r="6"/><circle cx="190" cy="190" r="6"/>
+      </g>
+      <circle cx="110" cy="110" r="30" fill="#e63946"/>
+    </g>
+
+    <g id="badge">
+      <rect x="40" y="60" width="140" height="100" rx="16" fill="#2a9d8f"/>
+      <rect x="60" y="90" width="100" height="14" fill="#f1faee"/>
+      <rect x="60" y="116" width="64" height="14" fill="#f1faee"/>
+    </g>
+
+    <g id="wheel">
+      <rect width="220" height="220" fill="#f1faee"/>
+      <circle cx="110" cy="110" r="90" fill="none" stroke="#1d3557" stroke-width="14"/>
+      <g stroke="#e63946" stroke-width="8">
+        <line x1="110" y1="20" x2="110" y2="200"/>
+        <line x1="20" y1="110" x2="200" y2="110"/>
+        <line x1="46" y1="46" x2="174" y2="174"/>
+        <line x1="46" y1="174" x2="174" y2="46"/>
+      </g>
+      <circle cx="110" cy="110" r="16" fill="#1d3557"/>
+    </g>
+
+    <!-- Row 1 -->
+
+    <filter id="burst" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220">
+      <xvg:feRadialBlur in="SourceGraphic" cx="70" cy="80" zoom="0.35"/>
+    </filter>
+
+    <filter id="zoom-clamp" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220">
+      <xvg:feRadialBlur in="SourceGraphic" zoom="0.6" edgeMode="clamp"/>
+    </filter>
+
+    <filter id="zoom-bbox" primitiveUnits="objectBoundingBox">
+      <xvg:feRadialBlur in="SourceGraphic" cx="0.25" cy="0.75" zoom="0.5"/>
+    </filter>
+
+    <!-- Row 2 -->
+
+    <filter id="spin" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220">
+      <xvg:feRadialBlur in="SourceGraphic" mode="spin" angle="40"/>
+    </filter>
+
+    <filter id="full-turn" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220">
+      <!-- The blur is off-centre, resulting in a 'double vision' effect for the inner circle -->
+      <xvg:feRadialBlur in="SourceGraphic" mode="spin" cx="45%" cy="45%" angle="45" edgeMode="mirror"/>
+    </filter>
+
+    <filter id="skewed" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220">
+      <xvg:feRadialBlur in="SourceGraphic" mode="spin" angle="40" edgeMode="clamp"/>
+    </filter>
+  </defs>
+
+  <rect width="740" height="500" fill="#f6f4ef"/>
+
+  <g transform="translate(20 20)"><use href="#pattern" filter="url(#burst)"/></g>
+  <g transform="translate(260 20)"><use href="#dots" filter="url(#zoom-clamp)"/></g>
+  <g transform="translate(500 20)">
+    <rect width="220" height="220" fill="#1d2333"/>
+    <use href="#badge" filter="url(#zoom-bbox)"/>
+  </g>
+
+  <g transform="translate(20 260)"><use href="#wheel" filter="url(#spin)"/></g>
+  <g transform="translate(260 260)"><use href="#pattern" filter="url(#full-turn)"/></g>
+  <g transform="translate(500 260)">
+    <rect width="220" height="220" fill="#14213d"/>
+    <g transform="translate(110 110) rotate(-25) skewX(25) scale(0.5) translate(-110 -110)">
+      <use href="#wheel" filter="url(#skewed)"/>
+    </g>
+  </g>
+</svg>

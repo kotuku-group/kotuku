@@ -902,6 +902,11 @@ extern WINHANDLE glTaskLock;
 #ifdef __unix__
 extern thread_local int glSocket;
 extern int glChildSignalFD[2];
+#ifdef __linux__
+int open_wake_event(void);
+void drain_wake_event(HOSTHANDLE, APTR);
+bool close_wake_event(void);
+#endif
 extern struct FileMonitor *glFileMonitor;
 #endif
 
@@ -1211,7 +1216,7 @@ void   notify_wait_for_objects(OBJECTPTR);
 ERR    msg_free(APTR, int, MSGID, std::span<std::byte>);
 void   optimise_write_field(Field &);
 void   PrepareSleep(void);
-void   process_child_signals(HOSTHANDLE, APTR);
+void   reap_child_processes(bool CheckAllProcesses);
 ERR    process_janitor(OBJECTID, int, int);
 void   register_sleep(int);
 void   deregister_sleep(void);

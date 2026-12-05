@@ -390,6 +390,32 @@ end
    end
 end
 
+@Test function RotatedClampExtendsSwatchColour()
+   local scene <close>, filter = makeScene({
+      size=240, transform='translate(120 120) rotate(-25) skewX(25) scale(0.5) translate(-110 -110)',
+      content=function(Group)
+         Group.new('VectorRectangle', { width=220, height=220, fill='#14213d' })
+         Group.new('VectorRectangle', { x=70, y=70, width=80, height=80, fill='#fca311' })
+      end
+   })
+   filter.{ width=220, height=220 }
+   local crop = filter.new('OffsetFX', { sourceType=VSF_GRAPHIC, x=70, y=70, width=80, height=80 })
+   filter.new('PercentileFX', { input=crop, radiusX=0, radiusY=0, edgeMode=FEM_CLAMP,
+      x=0, y=0, width=220, height=220 })
+   local bitmap <close> = draw(scene)
+   expectPixel(bitmap, 120, 120, '252,163,17,255', 'Swatch interior')
+
+   -- These spans cross multiple clamped rays, outside the crop and away from the output boundary.
+   for y in {100 into 140 by 40} do
+      for x in {72 to 94} do
+         expectPixel(bitmap, x, y, '252,163,17,255', 'Clamped swatch colour')
+      end
+      for x in {146 to 168} do
+         expectPixel(bitmap, x, y, '252,163,17,255', 'Clamped swatch colour')
+      end
+   end
+end
+
 @Test function ClampExtendsOffPageProducerEdges()
    for _, transform in ipairs({ false, 'skewX(20)' }) do
       local scene <close>, filter = makeScene({ transform=transform })

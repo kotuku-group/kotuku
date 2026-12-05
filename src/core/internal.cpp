@@ -279,7 +279,7 @@ CLASSID lookup_class_by_ext(CLASSID Filter, std::string_view Ext)
 
 //********************************************************************************************************************
 
-static void reap_child_processes(bool CheckAllProcesses)
+void reap_child_processes(bool CheckAllProcesses)
 {
 #ifdef __unix__
    kt::Log log("child_process");
@@ -317,18 +317,6 @@ static void reap_child_processes(bool CheckAllProcesses)
    }
 
    for (auto process_id : finished_processes) validate_process(process_id);
-#endif
-}
-
-//********************************************************************************************************************
-
-void process_child_signals(HOSTHANDLE FD, APTR Data)
-{
-#ifdef __unix__
-   uint8_t buffer[64];
-   while (read(FD, &buffer, sizeof(buffer)) > 0);
-
-   reap_child_processes(false);
 #endif
 }
 
