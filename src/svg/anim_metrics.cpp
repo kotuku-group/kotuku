@@ -184,6 +184,26 @@ std::string anim_base::read_orig_value(objVector &Vector, const std::string &Fal
    const auto field = animation_field(target_attrib, Vector);
 
    switch (attribute) {
+      case SVF_viewBox:
+         if (Vector.classID() IS CLASSID::VECTORVIEWPORT) {
+            auto &vp = (objVectorViewport &)Vector;
+            double x, y, width, height;
+            vp.getViewX(x);
+            vp.getViewY(y);
+            vp.getViewWidth(width);
+            vp.getViewHeight(height);
+            return std::format("{} {} {} {}", x, y, width, height);
+         }
+         break;
+      case SVF_points:
+         if (Vector.classID() IS CLASSID::VECTORPOLYGON) {
+            std::span<VectorPoint> points;
+            if (((objVectorPolygon &)Vector).getPointsArray(points) != ERR::Okay) return Fallback;
+            std::string result;
+            for (const auto &point : points) result += std::format("{},{} ", point.X, point.Y);
+            return result;
+         }
+         break;
       case SVF_d:
          if (Vector.classID() IS CLASSID::VECTORPATH) return animation_path((objVectorPath &)Vector);
          break;
@@ -234,7 +254,15 @@ std::string anim_base::read_orig_value(objVector &Vector, const std::string &Fal
    if (descriptor and (descriptor->Flags & FD_UNIT)) {
       Unit value;
       if (!Vector.get(field, value)) {
-         return animation_number(value.scaled() ? value.Value * 100 : value.Value) + (value.scaled() ? "%" : "");
+         auto result = animation_number(value.scaled() ? value.Value * 100 : value.Value) + (value.scaled() ? "%" : "");
+         if ((Vector.classID() IS CLASSID::VECTORTEXT) and ((attribute IS SVF_x) or (attribute IS SVF_y))) {
+            auto &text = (objVectorText &)Vector;
+            std::span<double> positions;
+            if (attribute IS SVF_x) text.getCharX(positions);
+            else text.getCharY(positions);
+            for (size_t i=1; i < positions.size(); i++) result += " " + animation_number(positions[i]);
+         }
+         return result;
       }
    }
    else if (descriptor and (descriptor->Flags & (FD_ARRAY|FD_VECTOR))) {

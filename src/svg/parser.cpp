@@ -7709,8 +7709,7 @@ void svgState::proc_svg(XTag &Tag, OBJECTPTR Parent, objVector * &Vector) noexce
          case SVF_opacity: viewport->setOpacity(std::clamp(svtonum<double>(val), 0.0, 1.0)); break;
 
          case SVF_id:
-            viewport->setSID(val);
-            SetName(viewport, val);
+            state.set_property(viewport, hash, Tag, val);
             break;
 
          case SVF_enable_background: // Deprecated in favour of 'isolated'
@@ -7859,6 +7858,7 @@ ERR svgState::proc_animate(XTag &Tag, XTag &ParentTag, OBJECTPTR Parent) noexcep
 
    auto &new_anim = Self->Animations.emplace_back(anim_value { Self, Parent->UID, &ParentTag });
    auto &anim = std::get<anim_value>(new_anim);
+   anim.root_font_size = m_root_font_size;
    set_animation_target(anim, Tag, &anim.tag);
 
    for (int a=1; a < std::ssize(Tag.Attribs); a++) {
@@ -7914,6 +7914,7 @@ ERR svgState::proc_set(XTag &Tag, XTag &ParentTag, OBJECTPTR Parent) noexcept
 {
    auto &new_anim = Self->Animations.emplace_back(anim_value { Self, Parent->UID, &ParentTag });
    auto &anim = std::get<anim_value>(new_anim);
+   anim.root_font_size = m_root_font_size;
    set_animation_target(anim, Tag, &anim.tag);
 
    for (int a=1; a < std::ssize(Tag.Attribs); a++) {
@@ -8759,6 +8760,69 @@ static void prepare_styles(extSVG *Self, objXML::TAGS &Tags)
 }
 
 //********************************************************************************************************************
+// Resolve percentage coordinates against the enclosing viewport's user space.
+
+static double text_position_extent(OBJECTPTR Owner, bool Horizontal)
+{
+   while (Owner and (Owner->classID() != CLASSID::VECTORVIEWPORT)) {
+      if (Owner->classID() IS CLASSID::VECTORSCENE) {
+         auto scene = (objVectorScene *)Owner;
+         return Horizontal ? scene->PageWidth : scene->PageHeight;
+      }
+      Owner = Owner->Owner;
+   }
+   if (not Owner) return 0;
+   auto vp = (objVectorViewport *)Owner;
+   double extent;
+   if (Horizontal) vp->getViewWidth(extent);
+   else vp->getViewHeight(extent);
+   if (extent > 0) return extent;
+   // During SVG import the viewport is still collecting children. Its layout has no parent link yet.
+   Unit size(0, vp->initialised() ? 0 : FD_PURE);
+   if (Horizontal) vp->getWidth(size);
+   else vp->getHeight(size);
+   if (size.scaled() or not size.defined()) {
+      const double parent = text_position_extent(vp->Owner, Horizontal);
+      return size.defined() ? parent * size.Value : parent;
+   }
+   return size.Value;
+}
+
+// The first coordinate on the text element stays in X/Y so scalar callers can move it.  The remaining entries are indexed
+// by code point in the public array, with NaN at index zero to retain the scalar origin.
+
+static ERR set_text_positions(objVectorText &Text, uint32_t Axis, Unit Origin, std::vector<double> &Positions)
+{
+   if (Positions.size() <= 1) Positions.clear();
+   else Positions.front() = std::numeric_limits<double>::quiet_NaN();
+   auto error = (Axis IS SVF_x) ? Text.setCharX(Positions) : Text.setCharY(Positions);
+   if (error != ERR::Okay) return error;
+   return (Axis IS SVF_x) ? Text.setX(Origin) : Text.setY(Origin);
+}
+
+static bool read_text_positions(objVectorText &Text, uint32_t Axis, std::string_view Value, double FontSize,
+   double RootSize, std::vector<double> &Positions)
+{
+   Positions.clear();
+   Value = kt::font_traits::trim(Value);
+   while (not Value.empty()) {
+      const auto end = Value.find_first_of(", \t\r\n");
+      const auto token = Value.substr(0, end);
+      double pixels;
+      const double reference = token.ends_with('%') ? text_position_extent(Text.Owner, Axis IS SVF_x) : FontSize;
+      if (not text_length(token, reference, RootSize, true, pixels)) return false;
+      Positions.push_back(pixels);
+      if (end IS Value.npos) break;
+      Value = kt::font_traits::trim(Value.substr(end));
+      if (Value.starts_with(',')) {
+         Value = kt::font_traits::trim(Value.substr(1));
+         if (Value.empty()) return false;
+      }
+   }
+   return not Positions.empty();
+}
+
+//********************************************************************************************************************
 
 ERR svgState::set_property(objVector *Vector, uint32_t Hash, XTag &Tag, const std::string StrValue) noexcept
 {
@@ -8772,6 +8836,14 @@ ERR svgState::set_property(objVector *Vector, uint32_t Hash, XTag &Tag, const st
          auto vp = (objVectorViewport *)Vector;
          switch (Hash) {
             // The following 'view-*' fields are for defining the SVG view box
+            case SVF_viewBox: {
+               auto box = read_array(StrValue);
+               if (box.size() != 4) return ERR::InvalidValue;
+               vp->setViewX(box[0]);
+               vp->setViewY(box[1]);
+               vp->setViewWidth(box[2]);
+               return vp->setViewHeight(box[3]);
+            }
             case SVF_viewX:      vp->setViewX(svtonum<double>(StrValue)); return ERR::Okay;
             case SVF_viewY:      vp->setViewY(svtonum<double>(StrValue)); return ERR::Okay;
             case SVF_viewWidth:  vp->setViewWidth(svtonum<double>(StrValue)); return ERR::Okay;
@@ -8887,8 +8959,15 @@ ERR svgState::set_property(objVector *Vector, uint32_t Hash, XTag &Tag, const st
       case CLASSID::VECTORTEXT: {
          auto vt = (objVectorText *)Vector;
          switch (Hash) {
-            case SVF_x: return vt->setX(SVGUnit(StrValue));
-            case SVF_y: return vt->setY(SVGUnit(StrValue));
+            case SVF_x: case SVF_y: {
+               std::vector<double> positions;
+               if (not read_text_positions(*vt, Hash, StrValue, m_font_size_px, m_root_font_size, positions)) {
+                  return ERR::InvalidValue;
+               }
+               Unit origin = SVGUnit(StrValue);
+               if (not origin.scaled()) origin = Unit(positions.front());
+               return set_text_positions(*vt, Hash, origin, positions);
+            }
 
             case SVF_dx: {
                auto values = read_array(StrValue);

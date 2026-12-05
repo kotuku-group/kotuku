@@ -11,9 +11,215 @@ static void set_animated_font_style(objVectorText &Text, std::string_view Value)
 }
 
 //********************************************************************************************************************
+// Parse the entire frame before accepting any component. Lengths use the same units as static SVG lists.
+
+static bool parse_animation_list(std::string_view Value, uint32_t Attribute, std::vector<double> &Result,
+   objVectorText *Text, double RootSize)
+{
+   if (Text) {
+      std::string_view size;
+      double pixels = 16;
+      if (!Text->getFontSize(size)) pixels = svtonum<double>(size);
+      return read_text_positions(*Text, Attribute, Value, pixels, RootSize, Result);
+   }
+   Result.clear();
+   Value = kt::font_traits::trim(Value);
+   if ((Attribute IS SVF_stroke_dasharray) and (Value IS "none")) return true;
+   while (not Value.empty()) {
+      if (Value.front() IS '+') Value.remove_prefix(1);
+      double value;
+      if ((Attribute IS SVF_points) or (Attribute IS SVF_viewBox)) {
+         const auto [end, error] = std::from_chars(Value.data(), Value.data() + Value.size(), value);
+         if (error != std::errc()) return false;
+         Value.remove_prefix(end - Value.data());
+      }
+      else {
+         value = read_unit(Value);
+         if (value IS DBL_MIN) return false;
+      }
+      if (not std::isfinite(value)) return false;
+      Result.push_back(value);
+      if (Value.empty()) break;
+      if ((Value.front() != ',') and (Value.front() > 0x20)) return false;
+      Value = kt::font_traits::trim(Value);
+      if (Value.starts_with(',')) {
+         Value.remove_prefix(1);
+         Value = kt::font_traits::trim(Value);
+         if (Value.empty()) return false;
+      }
+   }
+   if (Attribute IS SVF_viewBox) return (Result.size() IS 4) and (Result[2] > 0) and (Result[3] > 0);
+   if (Attribute IS SVF_points) return (Result.size() >= 4) and ((Result.size() % 2) IS 0);
+   if (Attribute IS SVF_stroke_dasharray and std::ranges::any_of(Result, [](double V) { return V < 0; })) return false;
+   return not Result.empty();
+}
+
+//********************************************************************************************************************
+
+bool anim_value::prepare_list(uint32_t Attribute, objVectorText *Text)
+{
+   if (Text and not list_prepared) {
+      auto percent = [](std::string_view Value) { return Value.find('%') != Value.npos; };
+      if (percent(from) or percent(to) or percent(by) or std::ranges::any_of(values, percent)) {
+         list_percent_extent = text_position_extent(Text->Owner, Attribute IS SVF_x);
+      }
+   }
+   if (list_prepared) {
+      if (not list_percent_extent) return not list_frames.empty();
+      const double extent = text_position_extent(Text->Owner, Attribute IS SVF_x);
+      if (extent IS *list_percent_extent) return not list_frames.empty();
+      list_percent_extent = extent;
+      list_frames.clear();
+      list_distances.clear();
+   }
+   list_prepared = true;
+   std::vector<number_list> frames;
+   auto append = [&](const std::string &Value) {
+      return parse_animation_list(Value, Attribute, frames.emplace_back(), Text, root_font_size);
+   };
+   if (not values.empty()) {
+      for (const auto &value : values) {
+         if (not append(value)) return false;
+      }
+   }
+   else {
+      if ((not from.empty()) and (not append(from))) return false;
+      if (not append(to.empty() ? by : to)) return false;
+   }
+
+   double distance = 0;
+   if (calc_mode IS CMODE::PACED) list_distances.push_back(0);
+   for (size_t i=1; i < frames.size(); i++) {
+      const auto &a = frames[i-1];
+      auto &b = frames[i];
+      if ((a.size() != b.size()) and ((calc_mode != CMODE::DISCRETE) or (values.empty() and to.empty()))) {
+         return false;
+      }
+      if (values.empty() and to.empty()) {
+         for (size_t j=0; j < b.size(); j++) b[j] += a[j];
+      }
+      if (calc_mode IS CMODE::PACED) {
+         if (Attribute IS SVF_points) {
+            for (size_t j=0; j < b.size(); j+=2) distance += std::hypot(b[j]-a[j], b[j+1]-a[j+1]);
+         }
+         else for (size_t j=0; j < b.size(); j++) distance += std::abs(b[j]-a[j]);
+         list_distances.push_back(distance);
+      }
+   }
+   list_frames = std::move(frames);
+   return true;
+}
+
+//********************************************************************************************************************
+
+bool anim_value::sample_list(uint32_t Attribute, number_list &Result, objVectorText *Text)
+{
+   if (not prepare_list(Attribute, Text)) return false;
+   const auto count = list_frames.size();
+   const auto &last = list_frames.back();
+   if (non_interpolating) {
+      Result = last;
+      return true;
+   }
+
+   const bool underlying_start = values.empty() and from.empty();
+   number_list base;
+   if (underlying_start or (additive IS ADD::SUM)) {
+      if ((Attribute != SVF_stroke_dasharray) or not target_attrib_orig.empty()) {
+         if (not parse_animation_list(target_attrib_orig, Attribute, base, Text, root_font_size)) return false;
+      }
+      // The vector getter duplicates odd-length dash patterns for the stroke renderer.
+      if ((Attribute IS SVF_stroke_dasharray) and (last.size() % 2) and (base.size() IS 2 * last.size()) and
+          std::equal(base.begin(), base.begin() + last.size(), base.begin() + last.size())) base.resize(last.size());
+      if ((calc_mode != CMODE::DISCRETE) and (base.size() != last.size())) return false;
+   }
+
+   double progress = seek;
+   size_t index = 0;
+   if (calc_mode IS CMODE::DISCRETE) {
+      const bool by_only = underlying_start and to.empty();
+      const bool start = underlying_start and (discrete_index(2) IS 0);
+      Result = start ? base : list_frames[discrete_index(count)];
+      if ((by_only and not start) or ((additive IS ADD::SUM) and not underlying_start)) {
+         if (Result.size() != base.size()) return false;
+         for (size_t j=0; j < Result.size(); j++) Result[j] += base[j];
+      }
+      if (accumulate and repeat_index and (not underlying_start or by_only)) {
+         if (Result.size() != last.size()) return false;
+         for (size_t j=0; j < Result.size(); j++) Result[j] += repeat_index * last[j];
+      }
+      return std::ranges::all_of(Result, [](double V) { return std::isfinite(V); });
+   }
+   if (count > 1) {
+      if (calc_mode IS CMODE::PACED) {
+         const auto position = seek * list_distances.back();
+         while ((index+2 < count) and (position >= list_distances[index+1])) index++;
+         progress = interval_seek(position, list_distances[index], list_distances[index+1]);
+      }
+      else index = value_interval(count, progress);
+   }
+   if (calc_mode IS CMODE::SPLINE) {
+      if (index >= spline_paths.size()) return false;
+      progress = spline_seek(spline_paths[index], progress);
+   }
+
+   const auto &a = underlying_start ? base : list_frames[index];
+   const bool hold = index+1 IS count;
+   const auto &b = hold ? list_frames[index] : list_frames[index+1];
+   Result.resize(a.size());
+   for (size_t j=0; j < a.size(); j++) {
+      double end = b[j];
+      if (underlying_start and to.empty()) end += base[j];
+      double value = std::lerp(a[j], end, progress);
+      if (accumulate and (not underlying_start or to.empty())) value += repeat_index * last[j];
+      if ((additive IS ADD::SUM) and (not underlying_start)) value += base[j];
+      if (not std::isfinite(value)) return false;
+      Result[j] = value;
+   }
+   return true;
+}
+
+//********************************************************************************************************************
 // This function mirrors set_property() when targeting vector fields.
 
-void anim_value::set_value(objVector &Vector)
+bool anim_value::set_value(objVector &Vector)
+{
+   const auto hash = strhash(target_attrib);
+   const auto type = Vector.classID();
+   number_list sample;
+   if ((hash IS SVF_points) and (type IS CLASSID::VECTORPOLYGON)) {
+      if (not sample_list(hash, sample)) return false;
+      std::vector<VectorPoint> points;
+      for (size_t i=0; i < sample.size(); i+=2) points.push_back({ sample[i], sample[i+1] });
+      return ((objVectorPolygon &)Vector).setPointsArray(points) IS ERR::Okay;
+   }
+   if (((hash IS SVF_x) or (hash IS SVF_y)) and (type IS CLASSID::VECTORTEXT)) {
+      auto &text = (objVectorText &)Vector;
+      if (not sample_list(hash, sample, &text)) return false;
+      return set_text_positions(text, hash, Unit(sample.front()), sample) IS ERR::Okay;
+   }
+   if ((hash IS SVF_viewBox) and (type IS CLASSID::VECTORVIEWPORT)) {
+      if (not sample_list(hash, sample) or (sample[2] <= 0) or (sample[3] <= 0)) return false;
+      auto &vp = (objVectorViewport &)Vector;
+      vp.setViewX(sample[0]);
+      vp.setViewY(sample[1]);
+      vp.setViewWidth(sample[2]);
+      vp.setViewHeight(sample[3]);
+      return true;
+   }
+   if (hash IS SVF_stroke_dasharray) {
+      if (not sample_list(hash, sample)) return false;
+      if (std::ranges::any_of(sample, [](double V) { return V < 0; })) return false;
+      if (std::ranges::all_of(sample, [](double V) { return V IS 0; })) sample.clear();
+      return Vector.setDashArray(sample) IS ERR::Okay;
+   }
+   set_scalar_value(Vector);
+   return true;
+}
+
+//********************************************************************************************************************
+
+void anim_value::set_scalar_value(objVector &Vector)
 {
    auto hash = strhash(target_attrib);
 
@@ -67,8 +273,6 @@ void anim_value::set_value(objVector &Vector)
       case CLASSID::VECTORTEXT: {
          auto &text = (objVectorText &)Vector;
          switch (hash) {
-            case SVF_x:  text.setX(Unit(get_dimension(Vector, strhash("x")))); return;
-            case SVF_y:  text.setY(Unit(get_dimension(Vector, strhash("y")))); return;
             case SVF_dx: {
                kt::vector<double> array = read_array(get_string());
                text.setDX(array);
@@ -275,11 +479,6 @@ void anim_value::set_value(objVector &Vector)
       case SVF_stroke_opacity:          Vector.setStrokeOpacity(get_numeric_value(Vector, strhash("strokeOpacity"))); break;
       case SVF_stroke_miterlimit:       Vector.setMiterLimit(get_numeric_value(Vector, strhash("miterLimit"))); break;
       case SVF_stroke_inner_miterlimit: Vector.setInnerMiterLimit(get_numeric_value(Vector, strhash("innerMiterLimit"))); break;
-      case SVF_stroke_dasharray: {
-         kt::vector<double> dash_array = read_array(get_string());
-         Vector.setDashArray(dash_array);
-         return;
-      }
       case SVF_stroke_dashoffset:       Vector.setDashOffset(get_numeric_value(Vector, strhash("dashOffset"))); return;
       case SVF_opacity:                 Vector.setOpacity(get_numeric_value(Vector, strhash("opacity"))); return;
 

@@ -157,7 +157,7 @@ within the declared <code>min</code> and <code>max</code> limits, which are incl
 <type name="Meta">C++ only.  The optional client data supplied when registering the function.</type>
 </types>
 <p>The rectangle is the primitive subregion, clipped to the filter region and the visible area of the target.  Pixels drawn outside of it are discarded.  The Source covers the whole filter region rather than only the rectangle, so neighbouring pixels can be sampled.  Both bitmaps are borrowed for the duration of the callback.</p>
-<p>Return <code>ERR::Okay</code> from a C++ callback to commit the result or return an error to fail the draw.  The C++ callback runs synchronously on the rendering thread with the object context captured at registration.  A Tiri callback signals failure by raising an error.</p>
+<p>Return <code>ERR::Okay</code> from a C++ callback to commit the result or return an error to fail the draw.  The C++ callback runs synchronously on the rendering thread with the object context captured at registration.  A Tiri callback signals failure by returning or raising an error.</p>
 <p>Changes to the filter's structure made by the callback, such as freeing an effect, cancel the current draw. The new structure is used on the next draw.  Calling Draw() on the effect or its scene from within the callback fails with <code>ERR::Recursion</code>.</p>
       </description>
     </field>

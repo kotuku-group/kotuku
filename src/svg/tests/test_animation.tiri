@@ -1616,3 +1616,205 @@ end
       nearValue(obj.find('relative_group').weight, group_weight, f'Inherited group weight at {time}')
    end
 end
+
+@Test global function AnimatedViewBoxAndDashLists()
+   local function scene(Box:str, Dashes:str, Effects:str):str
+      return f'<svg id="list_view" width="48" height="48" viewBox="{Box}">' ..
+         f'<path id="list_stroke" d="M0 12 H48" stroke="red" stroke-width="3" stroke-dasharray="{Dashes}"/>' ..
+         Effects .. '</svg>'
+   end
+   local svg <close> = layoutDocument(scene('0 0 48 48', '1 2', [[
+      <animate href="#list_view" attributeName="viewBox" values="0 0 48 48;4 8 24 24;4 8 24 24"
+         keyTimes="0;.5;1" dur="4s"/>
+      <animate href="#list_stroke" attributeName="stroke-dasharray" values="2 4;10 8" dur="4s"/>]]))
+   local view = obj.find('list_view')
+   local stroke = obj.find('list_stroke')
+   for time in values(array<double> { 1, 2, 4, 0 }) do
+      check svg.acSeek(time, SEEK_START)
+      nearValue(view.viewWidth, time is 1 ? 36 : (time is 2 ? 24 : 48), f'View width at {time}')
+      nearValue(stroke.dashArray[1], time is 4 ? 2 : 4+time, f'Second dash at {time}')
+      local box = time is 1 ? '2 4 36 36' : (time is 2 ? '4 8 24 24' : '0 0 48 48')
+      local dash = time is 4 ? '1 2' : f'{2+2*time} {4+time}'
+      local static <close> = layoutDocument(scene(box, dash, ''))
+      nearValue(renderDifference(svg, static), 0, f'Viewport and dash layout at {time}')
+   end
+end
+
+@Test global function PacedPolygonLists()
+   local function polygon(Points:str, Animation:str):str
+      return f'<g transform="scale(.25)"><polygon points="{Points}">{Animation}</polygon></g>'
+   end
+   local original = '10,10 40,10 40,40 10,40'
+   local frames = original .. ';10,50 40,50 40,80 10,80;10,130 40,130 40,160 10,160;' ..
+      '10,130 68.28,130 68.28,188.28 10,188.28'
+   local svg <close> = layoutDocument(polygon(original,
+      f'<animate attributeName="points" calcMode="paced" values="{frames}" dur="8s" fill="freeze"/>'))
+   -- The last leg moves two vertices by 28.28 and one along the diagonal.
+   local distance = 160 + 320 + (2 + math.sqrt(2)) * 28.28
+   for offset in values(array<double> { 80, 160, 320, 480, distance, 80 }) do
+      check svg.acSeek(8 * offset / distance, SEEK_START)
+      local y = 10 + math.min(offset, 480) / 4
+      local side = offset > 480 ? 58.28 : 30
+      local static <close> = layoutDocument(polygon(f'10,{y} {10+side},{y} {10+side},{y+side} 10,{y+side}', ''))
+      nearValue(renderDifference(svg, static), 0, f'Paced polygon after vertex distance {offset}')
+   end
+end
+
+@Test global function InvalidCoordinateListIsAtomic()
+   local body = '<polygon points="2,2 22,2 2,22">'
+   local svg <close> = layoutDocument(body .. [[<animate attributeName="points" dur="4s"
+      values="5,5 35,5 5,35;6,6 36,6 6,36;7,7 37,7"/></polygon>]])
+   local static <close> = layoutDocument(body .. '</polygon>')
+   for time in values(array<double> { 1, 3, 0 }) do
+      check svg.acSeek(time, SEEK_START)
+      nearValue(renderDifference(svg, static), 0, f'Incompatible final keyframe at {time}')
+   end
+end
+
+
+@Test global function LinearPolygonRemoval()
+   local original = '<polygon points="1,2 9,2 1,6">'
+   local svg <close> = layoutDocument(original .. [[<animate attributeName="points" from="2,4 20,4 3,22"
+      to="8,12 30,6 5,34" dur="4s"/></polygon>]])
+   for time in values(array<double> { 2, 4, 2 }) do
+      check svg.acSeek(time, SEEK_START)
+      local shape = time is 4 ? original : '<polygon points="5,8 25,5 4,28">'
+      local static <close> = layoutDocument(shape .. '</polygon>')
+      nearValue(renderDifference(svg, static), 0, f'Linear polygon at {time}')
+   end
+end
+
+@Test global function RootViewBoxRestoresImplicitMapping()
+   local svg <close> = obj.new('svg', { statement=[[<svg id="view_root" xmlns="http://www.w3.org/2000/svg"
+      width="48" height="48"><rect width="10" height="10"/>
+      <animate href="#view_root" attributeName="viewBox" values="0 0 48 48;12 8 24 24" begin="1s" dur="2s"/>
+      </svg>]] })
+   local view = svg.viewport
+   local original = view.viewWidth
+   for time in values(array<double> { 2, 3, 2, 0 }) do
+      check svg.acSeek(time, SEEK_START)
+      nearValue(view.viewWidth, time is 2 ? 36 : original, f'Root source width at {time}')
+      nearValue(view.viewX, time is 2 ? 6 : 0, f'Root source origin at {time}')
+   end
+end
+
+@Test global function PositionedTextMatchesSeparateGlyphs()
+   local group = '<g font-size="14" text-anchor="middle" transform="translate(24 23) scale(.5)">'
+   local svg <close> = layoutDocument(group .. [[<text id="position_list_text" x="-25 25" y="0 10">12</text>
+      <animate href="#position_list_text" attributeName="x" values="-35 5;-5 5;-5 35;-35 35;-35 5" dur="4s"/>
+      <animate href="#position_list_text" attributeName="y" values="-15 -15;-15 15;15 15;15 -15;-15 -15" dur="4s"/>
+      </g>]])
+   local text = obj.find('position_list_text')
+   local function frame(Time:num, X1:num, Y1:num, X2:num, Y2:num)
+      check svg.acSeek(Time, SEEK_START)
+      nearValue(text.x, X1, f'First x at {Time}')
+      nearValue(text.charX[1], X2, f'Second x at {Time}')
+      nearValue(text.y, Y1, f'First y at {Time}')
+      nearValue(text.charY[1], Y2, f'Second y at {Time}')
+      local static <close> = layoutDocument(group ..
+         f'<text x="{X1}" y="{Y1}">1</text><text x="{X2}" y="{Y2}">2</text></g>')
+      nearValue(renderDifference(svg, static), 0, f'Individual glyph positions at {Time}')
+   end
+   frame(0, -35, -15, 5, -15)
+   frame(.5, -20, -15, 5, 0)
+   frame(1.5, -5, 0, 20, 15)
+   frame(3, -35, 15, 35, -15)
+   frame(4, -25, 0, 25, 10)
+   frame(.5, -20, -15, 5, 0)
+end
+
+@Test global function TextPositionListLengthChanges()
+   local svg <close> = layoutDocument([[<text id="length_list_text" x="2,18,30" y="16" font-size="10">ÄBC
+      <set attributeName="x" to="5" begin="1s" dur="2s"/>
+      <animate attributeName="x" values="8 20;12 22;13" dur="4s"/></text>]])
+   local text = obj.find('length_list_text')
+   for time in values(array<double> { 0, 1, 3, 2, 0 }) do
+      check svg.acSeek(time, SEEK_START)
+      local scalar = time >= 1 and time < 3
+      local positions = text.charX
+      nearValue(text.x, scalar ? 5 : 2, f'Scalar origin at {time}')
+      if scalar then assert(not positions or #positions is 0, 'Scalar set clears the remaining positions')
+      else
+         assert(#positions is 3, 'Restore all three positions')
+         nearValue(positions[2], 30, 'Third code point')
+      end
+      local body = scalar ? '<text x="5" y="16">ÄBC</text>' :
+         '<text x="2" y="16">Ä</text><text x="18" y="16">B</text><text x="30" y="16">C</text>'
+      local static <close> = layoutDocument('<g font-size="10">' .. body .. '</g>')
+      nearValue(renderDifference(svg, static), 0, f'Scalar set and malformed list at {time}')
+   end
+end
+
+@Test global function SparseCharacterPositionFields()
+   local svg <close> = layoutDocument('<text id="field_positions" font-size="10" x="2" y="12">ÄBC</text>')
+   local text = obj.find('field_positions')
+   local nan = 0.0 / 0.0
+   text.charX = array<double> { 6, nan, 32 }
+   text.charY = array<double> { 20, nan, 35 }
+   local static <close> = layoutDocument('<g font-size="10"><text x="6" y="20">ÄB</text>' ..
+      '<text x="32" y="35">C</text></g>')
+   nearValue(renderDifference(svg, static), 0, 'Absolute first position, natural second advance, and third reset')
+end
+
+@Test global function IncompatibleDashSampleFallsBack()
+   local function sample(Intermediate:bool)
+      local svg <close> = layoutDocument([[<path id="fallback_dash" d="M0 12H48" stroke-dasharray="1 2">
+         <set attributeName="stroke-dasharray" to="2 4 6 8" dur="2s"/>
+         <animate attributeName="stroke-dasharray" to="6 8 10 12" dur="4s"/>
+         </path>]])
+      local path = obj.find('fallback_dash')
+      if Intermediate then
+         check svg.acSeek(1.5, SEEK_START)
+         nearValue(path.dashArray[0], 3.5, 'Compatible temporary base')
+      end
+      check svg.acSeek(3, SEEK_START)
+      nearValue(path.dashArray[0], 1, 'Restore original dash after incompatible sample')
+   end
+   sample(false)
+   sample(true)
+end
+
+@Test global function DiscreteDashListsSwitchWholeValues()
+   local svg <close> = layoutDocument([[<path id="discrete_dash" d="M0 12H48" stroke-dasharray="1 2">
+      <animate attributeName="stroke-dasharray" values="none;3 4;none" calcMode="discrete" dur="3s"/></path>]])
+   local path = obj.find('discrete_dash')
+   for time in values(array<double> { 0, 1, 2, 3, 1, 0 }) do
+      check svg.acSeek(time, SEEK_START)
+      local dash = path.dashArray
+      if time is 0 or time is 2 then assert(not dash or #dash is 0, f'Solid stroke at {time}')
+      else nearValue(dash[0], time is 1 ? 3 : 1, f'Dash length at {time}') end
+   end
+end
+
+@Test global function TextPercentagesUseNestedViewport()
+   local svg <close> = layoutDocument([[<svg width="50%" height="25%">
+      <text id="scaled_positions" x="0 50%" y="0 50%">AB</text></svg>]])
+   local text = obj.find('scaled_positions')
+   nearValue(text.charX[1], 12, 'Half of nested viewport width')
+   nearValue(text.charY[1], 6, 'Half of nested viewport height')
+end
+
+@Test global function TextPercentagesFollowAnimatedViewBox()
+   local svg <close> = layoutDocument([[<svg viewBox="0 0 48 48" width="48" height="48">
+      <text id="live_positions" x="0" y="12">AB
+         <animate attributeName="x" values="0% 8;100% 16" dur="4s"/></text>
+      <animate attributeName="viewBox" values="0 0 48 48;0 0 24 24" dur="4s"/></svg>]])
+   local text = obj.find('live_positions')
+   for time in values(array<double> { 2, 3, 1, 4, 2 }) do
+      check svg.acSeek(time, SEEK_START)
+      local progress = time is 4 ? 0 : time / 4
+      nearValue(text.x, progress * (48 - 24 * progress), f'Current viewport at {time}')
+      if time != 4 then nearValue(text.charX[1], 8 + 8 * progress, 'Absolute coordinate in mixed list') end
+   end
+end
+
+@Test global function IncompatibleFrozenDashUsesCurrentLowerEffect()
+   local svg <close> = layoutDocument([[<path id="frozen_dash_fallback" d="M0 12H48" stroke-dasharray="1 2">
+      <animate attributeName="stroke-dasharray" values="2 4;10 12" dur="8s"/>
+      <animate attributeName="stroke-dasharray" to="3 4 5 6" dur="2s" fill="freeze"/></path>]])
+   local path = obj.find('frozen_dash_fallback')
+   for time in values(array<double> { 1, 3, 6, 2 }) do
+      check svg.acSeek(time, SEEK_START)
+      nearValue(path.dashArray[0], 2 + time, f'Lower animation sampled at document time {time}')
+   end
+end
