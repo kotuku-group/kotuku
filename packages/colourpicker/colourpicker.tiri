@@ -2168,7 +2168,7 @@ function buildRelationship(Target:obj)
 
    neutral = { }
    for i, c in array<str> { t.sunk, t.border } do
-      rgb = gui.strToRGB(c)
+      rgb = gui.colour(c)
       stop = struct<GradientStop>
       stop.offset = i
       stop.rgb.red, stop.rgb.green, stop.rgb.blue, stop.rgb.alpha = rgb.r, rgb.g, rgb.b, 1
@@ -2512,7 +2512,7 @@ end
 function updateContrast(self:table)
    state = self.state
    target, target_name = contrastTarget(self)
-   backing = gui.strToRGB(self.tokens.sunk)
+   backing = gui.colour(self.tokens.sunk)
    -- The panel shortens the name to fit the header, keeping the ' on panel' suffix of a translucent target.
 
    panel = self.contrastPanel
@@ -2683,7 +2683,7 @@ gui.dialog.colour = function(Options:table)
    end
 
    self = entity { -- Public variables and resources that need to be retained
-      colour    = nil, -- Always the current output colour (gui.mtRGB)
+      colour    = nil, -- Always the current output colour (gui.mtColour)
       feedback  = option_feedback,
       feedbackKey  = nil, -- Identifies the colour last reported to feedback
       feedbackTime = 0, -- PreciseTime() of the last 'active' feedback

@@ -42,19 +42,6 @@ fd_glyphs.HEIGHT = fd_lib.PANEL_HEADER_H + 8 + (INFO_ROW * 2) + 9 + (COV_ROW * 1
    NOTE_BOTTOM
 
 ----------------------------------------------------------------------------------------------------------------------
--- Blend two OKLCH colours (from gui.mtRGB.toOKLCH()) and return an oklch() string.  Lightness and chroma are linear,
--- and the hue takes the shortest path around the colour wheel.
-
-function blendOKLCH(From:table!, To:table!, Ratio:num!):str
-   dh = To.okh - From.okh
-   if dh > 180 then dh -= 360 elseif dh < -180 then dh += 360 end
-   h = From.okh + (dh * Ratio)
-   if h < 0 then h += 360 elseif h >= 360 then h -= 360 end
-   return string.format('oklch(%.3f %.3f %.3f)', From.okl + ((To.okl - From.okl) * Ratio),
-      From.okc + ((To.okc - From.okc) * Ratio), h)
-end
-
-----------------------------------------------------------------------------------------------------------------------
 
 @Doc(text=[[
 @desc Create the Glyph report panel.
@@ -140,8 +127,8 @@ fd_glyphs.new = function(Picker:table!, Target:obj!, Options:table!):table
       -- Bars blend in OKLCH from the palette's error colour at 0% to its success colour at 100%.
 
       palette = Picker.theme.palette
-      bar_low = gui.strToRGB(palette.error).toOKLCH()
-      bar_high = gui.strToRGB(palette.success).toOKLCH()
+      bar_low = gui.colour(palette.error, 'oklch')
+      bar_high = gui.colour(palette.success, 'oklch')
 
       hidden = array<str>
       shown = 0
@@ -156,7 +143,7 @@ fd_glyphs.new = function(Picker:table!, Target:obj!, Options:table!):table
          row.viewport.visibility = VIS_VISIBLE
          row.label.string = set.label
          row.bar.width = math.max(1, row.barWidth * pct / 100)
-         row.bar.fill = blendOKLCH(bar_low, bar_high, math.clamp(pct / 100, 0, 1))
+         row.bar.fill = tostring(bar_low.interpolate(bar_high, math.clamp(pct / 100, 0, 1)))
          row.value.{ string = f'{pct}%', fill = t.fg2 }
          shown++
       end

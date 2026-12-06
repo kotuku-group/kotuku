@@ -56,12 +56,12 @@ function stop(Offset:num!, Colour:table!):any
 end
 
 glStopPresets = {
-   ['Blue to Yellow']       = { stop(0, gui.oklch(.628, .22, 233, 1).toRGB()), stop(1, gui.oklch(.879, .255, 99, 1).toRGB()) },
-   ['Red to Cyan']          = { stop(0, gui.oklch(.628, .219, 29, 1).toRGB()), stop(1, gui.oklch(.86, .14, 198, 1).toRGB()) },
-   ['Red to Blue']          = { stop(0, gui.oklch(.628, .219, 29, 1).toRGB()), stop(1, gui.oklch(.628, .22, 233, 1).toRGB()) },
-   ['Green to Magenta']     = { stop(0, gui.oklch(.557, .244, 160, 1).toRGB()), stop(1, gui.oklch(.594, .251, 345, 1).toRGB()) },
-   ['Blue to White']        = { stop(0, gui.oklch(.628, .22, 233, 1).toRGB()), stop(1, gui.nrgb(1, 1, 1, 1)) },
-   ['Red to Transparent']   = { stop(0, gui.oklch(.628, .219, 29, 1).toRGB()), stop(1, gui.oklch(.628, .219, 29, 0).toRGB()) }
+   ['Blue to Yellow']       = { stop(0, gui.oklch(.628, .22, 233, 1)), stop(1, gui.oklch(.879, .255, 99, 1)) },
+   ['Red to Cyan']          = { stop(0, gui.oklch(.628, .219, 29, 1)), stop(1, gui.oklch(.86, .14, 198, 1)) },
+   ['Red to Blue']          = { stop(0, gui.oklch(.628, .219, 29, 1)), stop(1, gui.oklch(.628, .22, 233, 1)) },
+   ['Green to Magenta']     = { stop(0, gui.oklch(.557, .244, 160, 1)), stop(1, gui.oklch(.594, .251, 345, 1)) },
+   ['Blue to White']        = { stop(0, gui.oklch(.628, .22, 233, 1)), stop(1, gui.nrgb(1, 1, 1, 1)) },
+   ['Red to Transparent']   = { stop(0, gui.oklch(.628, .219, 29, 1)), stop(1, gui.oklch(.628, .219, 29, 0)) }
 }
 
 -- glColours holds either a 'cmap:' name or a key of glStopPresets.

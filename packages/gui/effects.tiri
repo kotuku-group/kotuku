@@ -609,7 +609,7 @@ function effectArg(Spec:str!, Call:table!, Param:table!, Token:table!):<any, str
       if not hex then
          effectError(Spec, Token.pos, f'{Call.name}() expects a colour for "{Param.name}"')
       end
-      return gui.strToRGB(hex), hex
+      return gui.colour(hex), hex
    elseif Param.type is 'enum' then
       if Token.kind != 'name' or not (Token.text in Param.values) then
          names = ''
@@ -730,7 +730,7 @@ function effectFill(Spec:str!, Call:table!):table
    else
       canonical = f'fill({colours[0]},{colours[1]})'
       return {
-         key=effectKey(canonical), config={ first=gui.strToRGB(colours[0]), last=gui.strToRGB(colours[1]) },
+         key=effectKey(canonical), config={ first=gui.colour(colours[0]), last=gui.colour(colours[1]) },
          canonical=canonical
       }
    end
@@ -800,7 +800,7 @@ end
 ----------------------------------------------------------------------------------------------------------------------
 -- Split a spec into calls.  Each call records its name, its positional and named argument tokens, and their positions
 -- so that later errors can refer to them.  A token is { kind, text, value, pos }, where kind is 'name', 'number' or
--- 'colour'.  Colour calls such as 'rgb(255 255 0)' are kept verbatim for gui.strToRGB().
+-- 'colour'.  Colour calls such as 'rgb(255 255 0)' are kept verbatim for gui.colour().
 
 function parseIconCalls(Spec:str!):array<table>
    pos = 0
