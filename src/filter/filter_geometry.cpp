@@ -49,55 +49,76 @@ double filter_length(const Unit &Length, double Reference, double Default)
 //********************************************************************************************************************
 // Computes the client transforms, the bounds of the client subtree and the filter region for the current draw.
 // Returns ERR::NothingDone if the client or its viewport is degenerate and nothing needs to be drawn.
+//
+// An off-scene draw has an identity transform, and its output area serves as the viewport, the container and the
+// client bounds.
 
 ERR prepare_filter_geometry(extVectorFilter *Self)
 {
    auto &render = *Self->Render;
-   const auto viewport = render.ClientViewport;
-   render.ContainerWidth = viewport->vpFixedWidth;
-   render.ContainerHeight = viewport->vpFixedHeight;
-   render.ViewportWidth = viewport_coordinate_width(viewport);
-   render.ViewportHeight = viewport_coordinate_height(viewport);
-   render.FilterUnits = Self->Units;
+   if (const auto viewport = render.ClientViewport) {
+      render.ContainerWidth  = viewport->vpFixedWidth;
+      render.ContainerHeight = viewport->vpFixedHeight;
+      render.ViewportWidth   = viewport_coordinate_width(viewport);
+      render.ViewportHeight  = viewport_coordinate_height(viewport);
+   }
+   else {
+      render.ContainerWidth = render.ViewportWidth = render.PageWidth;
+      render.ContainerHeight = render.ViewportHeight = render.PageHeight;
+   }
+
+   render.FilterUnits    = Self->Units;
    render.PrimitiveUnits = Self->PrimitiveUnits;
-   render.AspectRatio = Self->AspectRatio;
+   render.AspectRatio    = Self->AspectRatio;
+
    if ((not std::isfinite(render.ContainerWidth)) or (not std::isfinite(render.ContainerHeight)) or
        (not std::isfinite(render.ViewportWidth)) or (not std::isfinite(render.ViewportHeight))) {
       return ERR::InvalidValue;
    }
+
    if ((render.ContainerWidth < 1) or (render.ContainerHeight < 1)) return ERR::NothingDone;
 
    for (const auto &length : { Self->X, Self->Y, Self->Width, Self->Height }) {
       if (length.defined() and (not std::isfinite(double(length)))) return ERR::InvalidValue;
    }
 
-   const auto client = render.ClientVector;
-   render.ToScene = client->Transform;
-   auto inverse = render.ToScene;
-   if (not invert_filter_transform(inverse)) {
-      // A finite transform can collapse a client to zero area during a zoom animation.
+   TClipRectangle<double> bounds;
+   if (const auto client = render.ClientVector) {
+      render.ToScene = client->Transform;
+      auto inverse = render.ToScene;
+      if (not invert_filter_transform(inverse)) {
+         // A finite transform can collapse a client to zero area during a zoom animation.
 
-      if (finite_transform(render.ToScene) and (render.ToScene.determinant() IS 0.0)) return ERR::NothingDone;
-      return ERR::InvalidValue;
+         if (finite_transform(render.ToScene) and (render.ToScene.determinant() IS 0.0)) return ERR::NothingDone;
+         return ERR::InvalidValue;
+      }
+
+      const TClipRectangle<double> initial_bounds { std::numeric_limits<double>::max(),
+         std::numeric_limits<double>::max(), 0, 0 };
+      bounds = initial_bounds;
+      render.Services->calc_local_boundary(client, bounds);
+
+      if ((Self->GraphRevision != render.Revision) or Self->collecting() or client->collecting()) {
+         return ERR::InvalidState;
+      }
+
+      if (not finite_region(bounds)) return ERR::InvalidValue;
+
+      // A pathless client has no content dimensions.  Its processing rectangle can still fall back to the viewport.
+
+      if ((bounds.right < bounds.left) or (bounds.bottom < bounds.top)) bounds = { 0.0 };
+      render.ClientBounds = bounds;
+      render.ClientPathBounds = client->Bounds;
+
+      if ((render.FilterUnits IS VUNIT::BOUNDING_BOX) and (render.AspectRatio != VFA::NONE)) {
+         render.SceneBounds = initial_bounds;
+         render.Services->calc_full_boundary(client, render.SceneBounds, false, true, false);
+      }
    }
-
-   const TClipRectangle<double> initial_bounds { std::numeric_limits<double>::max(),
-      std::numeric_limits<double>::max(), 0, 0 };
-   auto bounds = initial_bounds;
-   render.Services->calc_local_boundary(client, bounds);
-   if ((Self->GraphRevision != render.Revision) or Self->collecting() or client->collecting()) {
-      return ERR::InvalidState;
-   }
-   if (not finite_region(bounds)) return ERR::InvalidValue;
-
-   // A pathless client has no content dimensions.  Its processing rectangle can still fall back to the viewport.
-
-   if ((bounds.right < bounds.left) or (bounds.bottom < bounds.top)) bounds = { 0.0 };
-   render.ClientBounds = bounds;
-   render.ClientPathBounds = client->Bounds;
-   if ((render.FilterUnits IS VUNIT::BOUNDING_BOX) and (render.AspectRatio != VFA::NONE)) {
-      render.SceneBounds = initial_bounds;
-      render.Services->calc_full_boundary(client, render.SceneBounds, false, true, false);
+   else {
+      render.ToScene = agg::trans_affine();
+      bounds = { 0, 0, double(render.PageWidth), double(render.PageHeight) };
+      render.ClientBounds = render.ClientPathBounds = render.SceneBounds = bounds;
    }
 
    const double bound_x = std::round(bounds.left), bound_y = std::round(bounds.top);

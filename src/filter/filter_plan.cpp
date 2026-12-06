@@ -52,8 +52,11 @@ static ERR diagnose_filter_order(const filter_plan &Plan, const extFilterEffect 
 // Validates the filter's effects and builds the draw plan.  The first pass checks each effect, sizes the input
 // array and enforces the resource limits.  The second pass resolves every input binding, counts consumers for
 // producers and standard sources, and detects references that do not precede their consumer.
+//
+// Scene composition requires an RGBA8 final result.  Set SceneOutput to false to permit a numerical final step, as
+// for an off-scene draw.
 
-ERR prepare_filter_plan(extVectorFilter *Filter, filter_plan &Plan)
+ERR prepare_filter_plan(extVectorFilter *Filter, filter_plan &Plan, bool SceneOutput)
 {
    kt::Log log("FilterPlan");
    const auto &effects = Filter->Effects;
@@ -133,8 +136,9 @@ ERR prepare_filter_plan(extVectorFilter *Filter, filter_plan &Plan)
 
    Plan.Inputs.reserve(input_count);
    Plan.Final = &Plan.Steps.back();
-   if (Plan.Final->Format != filter_surface_format::RGBA8) {
-      log.warning("Final filter effect #%d requires an RGBA8 result for scene composition.", Plan.Final->Effect->UID);
+   if (SceneOutput and (Plan.Final->Format != filter_surface_format::RGBA8)) {
+      log.warning("Final filter effect #%d produces a numerical result; an RGBA8 image is required.",
+         Plan.Final->Effect->UID);
       return ERR::NoSupport;
    }
 

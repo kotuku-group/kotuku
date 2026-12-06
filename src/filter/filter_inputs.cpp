@@ -329,7 +329,65 @@ ERR draw_filter_capture(const extVectorFilter *Suppressed, extVectorScene *Scene
 }
 
 //********************************************************************************************************************
-// Render the client once per draw for SourceGraphic and SourceAlpha.  A failed capture is never published.
+// Copies the off-scene source bitmap into a SourceGraphic surface as straight sRGB.  Source pixels map one-to-one
+// to scene pixels.  Pixels outside the source's clipping region or bitmap bounds remain transparent.  A 32-bit
+// source without an alpha channel is opaque.
+
+static void copy_offscene_source(const filter_render_context &Render, objBitmap *Bitmap)
+{
+   const auto source = Render.SourceBitmap;
+   if (not source) return;
+
+   const auto &clip = Render.VectorClip;
+   const int x0 = std::max({ clip.left, source->Clip.Left, 0 });
+   const int y0 = std::max({ clip.top, source->Clip.Top, 0 });
+   const int x1 = std::min({ clip.right, source->Clip.Right, source->Width });
+   const int y1 = std::min({ clip.bottom, source->Clip.Bottom, source->Height });
+   if ((x0 >= x1) or (y0 >= y1)) return;
+
+   const auto &sf = *source->ColourFormat;
+   const auto &df = *Bitmap->ColourFormat;
+   const int sr = sf.RedPos >> 3, sg = sf.GreenPos >> 3, sb = sf.BluePos >> 3, sa = sf.AlphaPos >> 3;
+   const int dr = df.RedPos >> 3, dg = df.GreenPos >> 3, db = df.BluePos >> 3, da = df.AlphaPos >> 3;
+   const bool has_alpha = (source->Flags & BMF::ALPHA_CHANNEL) != BMF::NIL;
+   const bool premul = has_alpha and ((source->Flags & BMF::PREMUL) != BMF::NIL);
+   const bool linear = source->ColourSpace IS CS::LINEAR_RGB;
+
+   for (int y = y0; y < y1; y++) {
+      auto src = source->Data + std::ptrdiff_t(y) * source->LineWidth + std::ptrdiff_t(x0) * 4;
+      auto dest = Bitmap->Data + std::ptrdiff_t(y - clip.top) * Bitmap->LineWidth +
+         std::ptrdiff_t(x0 - clip.left) * 4;
+      for (int x = x0; x < x1; x++, src += 4, dest += 4) {
+         const int alpha = has_alpha ? src[sa] : 255;
+         if (not alpha) {
+            ((uint32_t *)dest)[0] = 0;
+            continue;
+         }
+
+         int red = src[sr], green = src[sg], blue = src[sb];
+         if (premul and (alpha < 255)) {
+            red = filter_unpremultiply(red, alpha);
+            green = filter_unpremultiply(green, alpha);
+            blue = filter_unpremultiply(blue, alpha);
+         }
+
+         if (linear) {
+            red = glLinearRGB.invert(red);
+            green = glLinearRGB.invert(green);
+            blue = glLinearRGB.invert(blue);
+         }
+
+         dest[dr] = uint8_t(red);
+         dest[dg] = uint8_t(green);
+         dest[db] = uint8_t(blue);
+         dest[da] = uint8_t(alpha);
+      }
+   }
+}
+
+//********************************************************************************************************************
+// Render the client once per draw for SourceGraphic and SourceAlpha.  A failed capture is never published.  An
+// off-scene draw copies its source bitmap instead.
 
 static ERR get_source_graphic(extVectorFilter *Self, filter_surface_view &Output)
 {
@@ -348,6 +406,12 @@ static ERR get_source_graphic(extVectorFilter *Self, filter_surface_view &Output
    }
 
    if ((Self->GraphRevision != render.Revision) or Self->collecting()) return ERR::InvalidState;
+
+   if (not render.ClientVector) {
+      copy_offscene_source(render, sg);
+      Output = source.View = filter_view(render, sg);
+      return ERR::Okay;
+   }
 
    const auto scene = render.ClientViewport->Scene;
    if (not Self->SourceScene) {

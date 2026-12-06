@@ -144,10 +144,8 @@ static ERR SOURCEFX_Draw(extSourceFX *Self, struct acDraw *Args)
    if (source->Scene != filter->Scene) return ERR::Mismatch;
 
    auto scene = Self->Scene;
-   const auto client_scene = render.ClientViewport->Scene;
-   if ((client_scene->PageWidth != scene->PageWidth) or (client_scene->PageHeight != scene->PageHeight)) {
-      if (auto error = acResize(scene, client_scene->PageWidth, client_scene->PageHeight, 0);
-          error != ERR::Okay) return error;
+   if ((render.PageWidth != scene->PageWidth) or (render.PageHeight != scene->PageHeight)) {
+      if (auto error = acResize(scene, render.PageWidth, render.PageHeight, 0); error != ERR::Okay) return error;
    }
 
    // Use the current primitive subregion and filter transform to place the source.  A source subtree may contain
