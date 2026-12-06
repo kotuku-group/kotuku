@@ -425,7 +425,7 @@ static ERR CELLSTRUCTUREFX_Draw(extCellStructureFX *Self, struct acDraw *Args)
 
    if (not grid.build(Self->params(), min, max, anchor, allocate, maps[CS_BLEND].Bound, maps[CS_SMOOTHNESS].Bound)) {
       if (alloc_error != ERR::Okay) return alloc_error;
-      log.warning("#%d: The lattice exceeds its precision or size limits (%d macro-cells, %d features).", Self->UID,
+      log.warning("#%d: The drawn area needs more than %d macro-cells or %d features.", Self->UID,
          int(cs::MAX_MACRO_CELLS), int(cs::MAX_FEATURES));
       return ERR::OutOfRange;
    }
@@ -467,6 +467,7 @@ static ERR CELLSTRUCTUREFX_Draw(extCellStructureFX *Self, struct acDraw *Args)
 
    filter_rows(width, 0, height, [=, &grid, &maps](int Start, int End) {
       // Calls WritePixel(X, Y, Covered, Value) for each pixel in the band.  Value is meaningless when uncovered.
+
       auto draw_band = [&](auto WritePixel) {
          for (int y=Start; y < End; ++y) {
             for (int x=0; x < width; ++x) {
@@ -475,6 +476,7 @@ static ERR CELLSTRUCTUREFX_Draw(extCellStructureFX *Self, struct acDraw *Args)
                const bool covered = (px >= region.left) and (px < region.right) and
                   (py >= region.top) and (py < region.bottom);
                double value = 0;
+
                if (covered) {
                   lattice.transform(&px, &py);
                   const cs::point q { px, py };

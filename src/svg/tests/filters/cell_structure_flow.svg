@@ -72,6 +72,7 @@
     <filter id="marble" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
       color-interpolation-filters="sRGB">
       <feTurbulence type="fractalNoise" baseFrequency="0.012" numOctaves="2" seed="5" result="noise"/>
+
       <xvg:feCellStructure seed="25" tiling="staggered" cellSize="6%" jitter="0.8" cellularBlend="0.25"
         mergeRadius="1.6" featureFalloff="2.5" featureAnisotropy="4" field="noise" fieldMode="angle"
         fieldChannel="red">

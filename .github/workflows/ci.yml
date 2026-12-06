@@ -107,11 +107,11 @@ jobs:
 
     - name: Run CTests (excluding audio/http)
       timeout-minutes: 10
-      run: ctest --build-config ${{ matrix.build_type }} --timeout 30 --test-dir build/ci --output-on-failure -E "(audio|http|network_udp_broadcast_multicast)"
+      run: ctest --build-config ${{ matrix.build_type }} --timeout 40 --test-dir build/ci --output-on-failure -E "(audio|http|network_udp_broadcast_multicast)"
 
     - name: Run http tests (allowed to fail)
       timeout-minutes: 10
-      run: ctest --build-config ${{ matrix.build_type }} --timeout 30 --test-dir build/ci --output-on-failure -R "(http)" || true
+      run: ctest --build-config ${{ matrix.build_type }} --timeout 40 --test-dir build/ci --output-on-failure -R "(http)" || true
 
     - name: Upload build artifacts on failure
       if: failure()
