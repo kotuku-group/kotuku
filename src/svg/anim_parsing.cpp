@@ -13,13 +13,17 @@ static ERR parse_spline(APTR Path, int Index, int Command, double X, double Y, a
 
 //********************************************************************************************************************
 
-static double parse_begin(anim_base &Anim, std::string_view Value)
+static double parse_timing_instance(anim_base &Anim, std::string_view Value, bool Begin)
 {
    while (!Value.empty() and (Value.front() <= 0x20)) Value.remove_prefix(1);
    while (!Value.empty() and (Value.back() <= 0x20)) Value.remove_suffix(1);
 
    const double indefinite = std::numeric_limits<double>::infinity();
-   if (Value.empty() or (Value IS "indefinite")) return indefinite;
+   if (Value.empty()) return indefinite;
+   if (Value IS "indefinite") {
+      if (not Begin) Anim.open_end = true;
+      return indefinite;
+   }
 
    auto position = Value.rfind(".begin");
    const auto end_position = Value.rfind(".end");
@@ -28,8 +32,19 @@ static double parse_begin(anim_base &Anim, std::string_view Value)
 
    if (end) position = end_position;
 
+   auto suffix = position + (end ? 4 : 6);
+   int repeat = 0;
+   const auto at = Value.rfind(".repeat(");
+   if (at != std::string_view::npos and (position IS std::string_view::npos or at > position)) {
+      position = at;
+      const char *last = Value.data() + Value.size();
+      auto [ptr, error] = std::from_chars(Value.data() + at + 8, last, repeat);
+      if (error != std::errc() or repeat < 1 or ptr IS last or *ptr != ')') return indefinite;
+      suffix = ptr + 1 - Value.data();
+   }
+
    if (position != std::string_view::npos) {
-      auto offset = Value.substr(position + (end ? 4 : 6));
+      auto offset = Value.substr(suffix);
 
       while (!offset.empty() and (offset.front() <= 0x20)) offset.remove_prefix(1);
       double seconds = 0;
@@ -41,18 +56,21 @@ static double parse_begin(anim_base &Anim, std::string_view Value)
          seconds = read_time(offset) * (negative ? -1 : 1);
       }
 
-      Anim.begin_refs.push_back({ std::string(Value.substr(0, position)), seconds, end });
+      auto &refs = Begin ? Anim.begin_refs : Anim.end_refs;
+      refs.push_back({ std::string(Value.substr(0, position)), seconds, end, repeat });
+      if (repeat and not Begin) Anim.open_end = true;
       return indefinite;
    }
 
-   if (Value.starts_with("access-key")) Anim.begin_on_key = true;
-   else if (Value.ends_with("click")) Anim.begin_on_click = true;
+   if (Begin and Value.starts_with("access-key")) Anim.begin_on_key = true;
+   else if (Begin and Value.ends_with("click")) Anim.begin_on_click = true;
    else if ((Value.front() >= '0' and Value.front() <= '9') or
       (Value.front() IS '.') or (Value.front() IS '-') or (Value.front() IS '+')) {
       if (Value.front() IS '+') Value.remove_prefix(1);
       return read_time(Value);
    }
 
+   if (not Begin) Anim.open_end = true;
    return indefinite;
 }
 
@@ -138,25 +156,24 @@ static ERR set_anim_property(anim_base &Anim, const XTag &Tag, uint32_t Hash, co
          Anim.by = Value;
          break;
 
-      case SVF_begin: {
-         // Preserve offset and syncbase instances independently; neither is mutated during playback.
-         Anim.begin_series.clear();
-         Anim.begin_refs.clear();
-         Anim.begin_offset = std::numeric_limits<double>::infinity();
+      case SVF_begin:
+      case SVF_end: {
+         const bool begin = Hash IS SVF_begin;
+         auto &series = begin ? Anim.begin_series : Anim.end_series;
+         series.clear();
+         (begin ? Anim.begin_refs : Anim.end_refs).clear();
+         if (begin) Anim.begin_offset = std::numeric_limits<double>::infinity();
+         else Anim.open_end = false;
          for (size_t start=0; start < Value.size(); ) {
             auto end = Value.find(';', start);
             if (end IS std::string_view::npos) end = Value.size();
-            const double begin = parse_begin(Anim, Value.substr(start, end - start));
-            if (std::isfinite(begin)) Anim.begin_series.push_back(begin);
+            const auto value = Value.substr(start, end - start);
+            const double instance = parse_timing_instance(Anim, value, begin);
+            if (std::isfinite(instance)) series.push_back(instance);
             start = end + 1;
          }
          break;
       }
-
-      case SVF_end:
-         // The animation ends when one of the triggers is reached.  A semi-colon list of multiple values is permitted
-         // and documented as the 'end-value-list'.  End is paired with 'begin' and should be parsed in the same way.
-         break;
 
       case SVF_dur: // 4s, 02:33, 12:10:53, 45min, 4ms, 12.93, 1h, 'media', 'indefinite'
          if ("media" IS Value) Anim.duration = -1; // Does not apply to animation

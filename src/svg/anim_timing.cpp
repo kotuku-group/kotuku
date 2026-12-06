@@ -3,14 +3,14 @@
 
 static void resolve_animations(extSVG *SVG)
 {
-   if (!SVG->AnimTimingDirty) return;
+   if (not SVG->AnimTimingDirty and SVG->LastAnimTime <= SVG->AnimResolvedUntil) return;
 
    std::vector<anim_timeline *> timelines;
    for (auto &record : SVG->Animations) {
       std::visit([&timelines](auto &Anim) { timelines.push_back(&Anim); }, record);
    }
 
-   resolve_animation_times(timelines);
+   SVG->AnimResolvedUntil = resolve_animation_times(timelines, SVG->LastAnimTime);
    SVG->AnimationDuration = 0;
    kt::Log log(__FUNCTION__);
    for (auto anim : timelines) {
@@ -241,7 +241,7 @@ static bool apply_value_animation(svgValueAnimation &Value, objVector &Vector, d
          pending.push_back({ count, time });
          const bool to_only = anim.values.empty() and anim.from.empty() and not anim.to.empty();
          if (anim.effect_ended and ((strhash(anim.target_attrib) != SVF_d) or to_only)) {
-            time = anim.start_time + anim.effect_duration();
+            time = anim.start_time + anim.sampled_duration;
             retimed = true;
          }
       }

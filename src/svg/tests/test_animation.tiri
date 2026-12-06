@@ -261,6 +261,144 @@ end
    end
 end
 
+-- Clock and syncbase end lists from the first three timing cases in W3 animate-elem-63-t.
+
+@Test global function ExplicitEndLists()
+   local svg <close> = seekDocument([[
+      <rect id="end_list_shape" x="6" y="8" width="1" height="1">
+         <set id="end_list_set" attributeName="x" to="34" begin="1s; 4s" end="2s; 5s" dur="indefinite"/>
+         <set attributeName="y" to="34" begin="1s; 4s" end="clock.begin+2s; clock.begin + 5s" dur="indefinite"/>
+         <set attributeName="width" to="3" begin="end_list_set.end" dur=".5s"/>
+         <set id="clock" attributeName="height" to="2" dur="1s"/>
+      </rect>
+      <rect id="end_repeat_shape" width="1" height="1">
+         <set attributeName="x" to="34" begin="1s; 4s" end="repeatBase.repeat(2);repeatBase.repeat(5)"/>
+         <set id="repeatBase" attributeName="height" to="2" dur="1s" repeatCount="6"/>
+      </rect>
+   ]])
+   local shape = obj.find('end_list_shape')
+   local repeated = obj.find('end_repeat_shape')
+   nearValue(svg.duration, 6, 'Document ends after the repeat source finishes')
+   for time in values(array<double> { 0, 1, 1.99, 2, 2.5, 4, 5, 5.5, 1.5, 4.5 }) do
+      check svg.acSeek(time, SEEK_START)
+      local active = (time >= 1 and time < 2) or (time >= 4 and time < 5)
+      local after_end = (time >= 2 and time < 2.5) or (time >= 5 and time < 5.5)
+      nearValue(shape.x, active ? 34 : 6, f'Offset ends at {time}')
+      nearValue(shape.y, active ? 34 : 8, f'Syncbase ends at {time}')
+      nearValue(repeated.x, active ? 34 : 0, f'Repeat ends at {time}')
+      nearValue(shape.width, after_end ? 3 : 1, f'Dependent start at {time}')
+   end
+end
+
+@Test global function RepeatBasedStarts()
+   local svg <close> = seekDocument([[
+      <rect id="repeat_start_shape" width="1" height="1">
+         <set id="repeat_start_source" attributeName="width" to="2" dur="1s" repeatCount="4"/>
+         <set attributeName="x" to="34" begin="repeat_start_source.repeat(3)" dur="indefinite"/>
+         <set attributeName="y" to="34" begin="repeat_start_source.repeat(3) + 2s" dur="indefinite"/>
+         <set attributeName="height" to="2" dur=".5s"
+            begin="repeat_start_source.repeat(2); repeat_start_source.repeat(3); repeat_start_source.repeat(4)"/>
+      </rect>
+   ]])
+   local shape = obj.find('repeat_start_shape')
+   for time in values(array<double> { 0, 2, 2.99, 3, 4, 4.99, 5, 6, 2.5 }) do
+      check svg.acSeek(time, SEEK_START)
+      nearValue(shape.x, time >= 3 ? 34 : 0, f'Repeat start at {time}')
+      nearValue(shape.y, time >= 5 ? 34 : 0, f'Offset repeat start at {time}')
+      nearValue(shape.height, (time is 2 or time is 3) ? 2 : 1, f'Repeat start list at {time}')
+   end
+end
+
+@Test global function RestartsAfterLastRepeatEnd()
+   local svg <close> = seekDocument([[
+      <rect id="repeat_end_restart" width="1" height="1">
+         <set id="repeat_source" attributeName="y" to="20" dur="1s" repeatCount="4"/>
+         <set attributeName="x" to="10" begin="0s;3s" dur="3s" end="repeat_source.repeat(2)"/>
+      </rect>
+   ]])
+   local shape = obj.find('repeat_end_restart')
+   nearValue(svg.duration, 6, 'The last interval ends at its natural duration')
+   for sample in values({ {1, 10}, {2, 0}, {3.5, 10}, {6, 0}, {1.5, 10} }) do
+      check svg.acSeek(sample[0], SEEK_START)
+      nearValue(shape.x, sample[1], f'Repeat-triggered end at {sample[0]}')
+   end
+end
+
+@Test global function EndDependsOnDependentBegin()
+   local svg <close> = seekDocument([[
+      <rect id="begin_end_dependencies" width="1" height="1">
+         <set attributeName="width" to="3" begin="first.end" dur=".5s"/>
+         <set id="second" attributeName="y" to="20" begin="first.begin+1s" dur="1s"/>
+         <set id="first" attributeName="x" to="10" dur="5s" end="second.begin+1s"/>
+      </rect>
+   ]])
+   local shape = obj.find('begin_end_dependencies')
+   nearValue(svg.duration, 2.5, 'Duration includes the interval downstream of the resolved end')
+   for sample in values({ {.5, 10, 0, 1}, {1.5, 10, 20, 1}, {2.25, 0, 0, 3}, {2.5, 0, 0, 1} }) do
+      check svg.acSeek(sample[0], SEEK_START)
+      nearValue(shape.x, sample[1], f'Independent begin at {sample[0]}')
+      nearValue(shape.y, sample[2], f'Dependent begin at {sample[0]}')
+      nearValue(shape.width, sample[3], f'Dependent end at {sample[0]}')
+   end
+end
+
+@Test global function ExplicitEndsFreezeAtInterruptedSample()
+   local svg <close> = seekDocument([[
+      <rect id="end_freeze_shape" x="9" width="1" height="1">
+         <animate attributeName="x" from="0" to="100" dur="10s" fill="freeze" restart="whenNotActive"
+            begin="1s; 2s; 4s; 12s" end="clock.end + 6s; 3s; 3s"/>
+         <set id="clock" attributeName="height" to="2" dur="1s"/>
+      </rect>
+   ]])
+   local shape = obj.find('end_freeze_shape')
+   nearValue(svg.duration, 7, 'Starts beyond the last explicit end cannot create another interval')
+   for sample in values({ {0, 9}, {2.5, 15}, {3, 20}, {3.5, 20}, {4, 0}, {6, 20}, {7, 30}, {13, 30}, {2, 10} }) do
+      check svg.acSeek(sample[0], SEEK_START)
+      nearValue(shape.x, sample[1], f'Frozen interval at {sample[0]}')
+   end
+end
+
+@Test global function SelfRestartsAfterExplicitEnd()
+   local svg <close> = seekDocument([[
+      <rect id="end_self_shape" width="1" height="1">
+         <animate id="pulse" attributeName="x" from="0" to="40" dur="4s" fill="freeze"
+            begin="0s; pulse.end + 1s" end="2s; 3.5s; indefinite"/>
+         <set attributeName="y" to="5" begin="pulse.end" dur=".5s"/>
+      </rect>
+   ]])
+   local shape = obj.find('end_self_shape')
+   for sample in values({ {1, 10, 0}, {2, 20, 5}, {3, 0, 0}, {3.5, 5, 5}, {4.5, 0, 0},
+                          {8.5, 40, 5}, {9.5, 0, 0}, {3.25, 2.5, 0} }) do
+      check svg.acSeek(sample[0], SEEK_START)
+      nearValue(shape.x, sample[1], f'Self restart after clipped end at {sample[0]}')
+      nearValue(shape.y, sample[2], f'Dependent interval at {sample[0]}')
+   end
+end
+
+@Test global function ExplicitEndsOnRecurringIntervals()
+   local svg <close> = seekDocument([[
+      <rect id="end_recurring_shape" width="1" height="1">
+         <set id="ticks" attributeName="height" to="2" dur="1s" begin="0s;ticks.end+1s"/>
+         <animate id="clipped" attributeName="x" from="0" to="100" dur="10s" fill="freeze"
+            begin="ticks.begin" end="ticks.end"/>
+         <set attributeName="y" to="5" begin="clipped.end" dur=".5s"/>
+      </rect>
+      <rect id="shared_end_shape" width="1" height="1">
+         <animate attributeName="x" from="0" to="100" dur="10s" begin="ticks.begin" end="ticks.begin+2s"
+            restart="whenNotActive"/>
+      </rect>
+   ]])
+   local shape = obj.find('end_recurring_shape')
+   local shared = obj.find('shared_end_shape')
+   for time in values(array<double> { 0.5, 1, 2, 2.25, 1000000000.5, 1000000001.25, 1.25 }) do
+      check svg.acSeek(time, SEEK_START)
+      local phase = time % 2
+      nearValue(shape.x, math.min(phase, 1) * 10, f'Clipped recurring interval at {time}')
+      nearValue(shape.y, phase >= 1 and phase < 1.5 ? 5 : 0, f'Clipped recurring end at {time}')
+      nearValue(shared.x, phase * 10, f'Shared recurring boundary at {time}')
+   end
+end
+
 @Test global function EndRelativeRestarts()
    local svg <close> = seekDocument([[
       <rect id="recurring_shape" width="1" height="1">
