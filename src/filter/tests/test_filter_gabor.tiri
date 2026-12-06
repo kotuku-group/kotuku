@@ -1,0 +1,394 @@
+   include 'vector', 'filter'
+   module display as mGfx
+
+SIZE <const> = 64
+
+function makeScene():<obj, obj>
+   local scene = obj.new('VectorScene', { pageWidth=SIZE, pageHeight=SIZE, compliance=VSC_NONE })
+   local root = scene.new('VectorViewport', { width=SIZE, height=SIZE, colourSpace=VCS_SRGB })
+   local filter = scene.new('VectorFilter', {
+      units=VUNIT_USERSPACE, primitiveUnits=VUNIT_USERSPACE, x=0, y=0, width=SIZE, height=SIZE,
+      colourSpace=VCS_SRGB
+   })
+   check scene.mtAddDef('gabor', filter)
+   root.new('VectorRectangle', { width=SIZE, height=SIZE, fill='white', filter='url(#gabor)' })
+   return scene, filter
+end
+
+-- Draws over an opaque blue background, which remains wherever the filter is skipped.  The bitmap does not blend, so
+-- transparent filter output replaces the background.
+
+function drawScene(Scene:obj, Clip:table):obj
+   local bitmap = obj.new('Bitmap', { width=SIZE, height=SIZE, bitsPerPixel=32,
+      flags=BMF_ALPHA_CHANNEL, bkgd='0,0,255,255', blendMode=BLM_NONE })
+   check bitmap.acClear()
+   if Clip then check bitmap.mtSetClipRegion(Clip[0], Clip[1], Clip[2], Clip[3]) end
+   Scene.bitmap = bitmap
+   check Scene.acDraw()
+   return bitmap
+end
+
+function pixel(Bitmap:obj, X:num, Y:num):table
+   local p = mGfx.ReadRGBPixel(Bitmap, X, Y)
+   return { red=p.red, green=p.green, blue=p.blue, alpha=p.alpha }
+end
+
+function isBackground(P:table):bool
+   return (P.red is 0) and (P.green is 0) and (P.blue is 255)
+end
+
+@Test function DefaultsAndValidation()
+   local scene <close>, filter = makeScene()
+   local fx = filter.new('GaborFX', {})
+   assert((fx.seed is 0) and (fx.mode is GBM_GABOR) and (fx.outputMode is FOM_IMAGE))
+   assert((fx.wavelength is 0.04) and (fx.kernelCycles is 2) and (fx.density is 32))
+   assert((fx.profile is FLP_COSINE) and (fx.stripeWidth is 1))
+   for _, name in { 'angle', 'angleJitter', 'wavelengthJitter', 'phase', 'periodX', 'periodY', 'originX', 'originY' } do
+      assert(fx.get(name) is 0, name)
+   end
+   for _, entry in {
+      { 'wavelength', 0 }, { 'kernelCycles', 0.49 }, { 'kernelCycles', 17 }, { 'density', 0 }, { 'density', 257 },
+      { 'angleJitter', -1 }, { 'angleJitter', 91 }, { 'wavelengthJitter', 3 }, { 'periodY', '-1%' },
+      { 'periodX', -1 }, { 'mode', 4 }, { 'profile', -1 }, { 'profile', 5 },
+      { 'stripeWidth', 0 }, { 'stripeWidth', 1.01 }, { 'outputMode', FOM_VECTOR }
+   } do
+      local previous = fx.get(entry[0])
+      assert(fx.set(entry[0], entry[1]) is ERR_OutOfRange, entry[0])
+      assert(fx.get(entry[0]) is previous, entry[0])
+   end
+   for _, name in { 'phase', 'angle', 'density', 'wavelength', 'originY', 'periodX', 'stripeWidth' } do
+      assert(fx.set(name, 0/0) is ERR_InvalidValue, name)
+   end
+end
+
+@Test function PeriodsAndClips()
+   local scene <close>, filter = makeScene()
+   local fx = filter.new('GaborFX', { wavelength=8, angle=30, periodX='100%', periodY='100%' })
+   for _, mode in { GBM_GABOR, GBM_AMPLITUDE, GBM_PHASE, GBM_PHASOR } do
+      fx.mode = mode
+      for _, jitter in { 0, 40 } do
+         fx.{ angleJitter=jitter, wavelengthJitter=jitter / 40, originX=0, originY=0 }
+         local full <close> = drawScene(scene)
+         assert(not isBackground(pixel(full, 31, 32)))
+         local crop <close> = drawScene(scene, { 9, 13, 51, 55 })
+         fx.{ originX='100%', originY='-100%' }
+         local translated <close> = drawScene(scene)
+         for y in {13 to 54} do
+            for x in {9 to 50} do
+               local expected = pixel(full, x, y).red
+               assert(pixel(crop, x, y).red is expected, f'Clip at {x},{y}')
+               assert(pixel(translated, x, y).red is expected, f'Period at {x},{y}')
+            end
+         end
+      end
+   end
+end
+
+@Test function GradientOrientation()
+   local scene <close>, filter = makeScene()
+   local fx = filter.new('GaborFX', { wavelength=8, kernelCycles=1.25, seed=133 })
+   for _, jitter in { 0, 90 } do
+      for _, angle in { 0, 30, 90 } do
+         fx.{ angle=angle, angleJitter=jitter }
+         local bmp <close> = drawScene(scene)
+         local xx, xy, yy = 0, 0, 0
+         for y in {1 to SIZE-2} do
+            for x in {1 to SIZE-2} do
+               local dx = pixel(bmp, x+1, y).red - pixel(bmp, x-1, y).red
+               local dy = pixel(bmp, x, y+1).red - pixel(bmp, x, y-1).red
+               xx += dx * dx
+               xy += dx * dy
+               yy += dy * dy
+            end
+         end
+         if jitter is 0 then
+            local c, s = math.cos(angle * math.pi / 180), math.sin(angle * math.pi / 180)
+            local along = xx*c*c + 2*xy*c*s + yy*s*s
+            local across = xx + yy - along
+            assert(across > 8 * along, f'Gradient across stripes at {angle} degrees')
+         else
+            local anisotropy = math.sqrt((xx - yy)**2 + 4*xy*xy) / (xx + yy)
+            assert(anisotropy < 0.35, f'Isotropic gradient energy at {angle} degrees: {anisotropy}')
+         end
+      end
+   end
+end
+
+@Test function ImageRampAndHeightConsumer()
+   local scene <close>, filter = makeScene()
+   local fx = filter.new('GaborFX', { wavelength=8 })
+   local grey <close> = drawScene(scene)
+   local p = pixel(grey, 32, 32)
+   assert((p.red is p.blue) and (p.red is p.green) and (p.alpha is 255))
+   fx.colourMap = 'cmap:viridis'
+   local ramp <close> = drawScene(scene)
+   p = pixel(ramp, 32, 32)
+   assert((p.red != p.green) and (p.alpha is 255))
+   fx.outputMode = FOM_HEIGHT
+   local mapped = filter.new('GradientMapFX', { input=fx, inputMin=-1, inputMax=1 })
+   local remapped <close> = drawScene(scene)
+   for y in {1 to 62 by 3} do
+      for x in {1 to 62 by 3} do
+         assert(math.abs(pixel(remapped, x, y).red - pixel(grey, x, y).red) <= 1,
+            'Signed height remapped from [-1, 1] agrees with greyscale')
+      end
+   end
+   mapped.free()
+   local light = filter.new('LightingFX', { input=fx, type=LT_COMBINED, specularConstant=0, scale=12, features=0 })
+   check light.mtSetDistantLight(45, 45)
+   local lit <close> = drawScene(scene)
+   assert(not isBackground(pixel(lit, 32, 32)))
+   local minimum, maximum = 255, 0
+   for y in {2 to 61 by 3} do
+      for x in {2 to 61 by 3} do
+         local level = pixel(lit, x, y).red
+         minimum, maximum = math.min(minimum, level), math.max(maximum, level)
+      end
+   end
+   assert(maximum - minimum > 32, f'Lighting over varying heights spans {minimum} to {maximum}')
+end
+
+@Test function PhaseRotationAndCacheInvalidation()
+   local scene <close>, filter = makeScene()
+   local fx = filter.new('GaborFX', { wavelength=9, angle=22, seed=-5000000000 })
+   assert(fx.seed is -5000000000)
+   for _, mode in { GBM_GABOR, GBM_PHASE, GBM_AMPLITUDE, GBM_PHASOR } do
+      fx.{ mode=mode, phase=0 }
+      local base <close> = drawScene(scene)
+      fx.phase = 0.5
+      local shifted <close> = drawScene(scene)
+      for y in {3 to 60 by 7} do
+         for x in {2 to 61 by 7} do
+            local a, b = pixel(base, x, y).red, pixel(shifted, x, y).red
+            if (mode is GBM_GABOR) or (mode is GBM_PHASOR) then assert(math.abs(a + b - 255) <= 1)
+            elseif mode is GBM_PHASE then assert(math.abs(math.abs(a - b) - 127.5) <= 0.5)
+            else assert(a is b)
+            end
+         end
+      end
+   end
+end
+
+@Test function ExcessiveCellCountCanBeRepaired()
+   local scene <close>, filter = makeScene()
+   local fx = filter.new('GaborFX', { wavelength=0.001 })
+   local oversized <close> = drawScene(scene)
+   assert(isBackground(pixel(oversized, 32, 32)))
+   fx.wavelength = 7
+   local accepted <close> = drawScene(scene)
+   assert(not isBackground(pixel(accepted, 32, 32)))
+end
+
+@Test function PhasorContrastAndCoverage()
+   local scene <close>, filter = makeScene()
+   local fx = filter.new('GaborFX', { mode='Phasor', angle=30, wavelength=16, seed=42 })
+   for _, profile in { FLP_COSINE, FLP_FLAT } do
+      fx.{ profile=profile, stripeWidth=(profile is FLP_FLAT) ? 0.5 : 1 }
+      local bitmap <close> = drawScene(scene)
+      local total, raised, low, high = 0, 0, 255, 0
+      for y in {0 to SIZE} do
+         for x in {0 to SIZE} do
+            local red = pixel(bitmap, x, y).red
+            total += red
+            if red >= 128 then raised++ end
+            low, high = math.min(low, red), math.max(high, red)
+         end
+      end
+      local mean = total / (255 * SIZE * SIZE)
+      assert(math.abs(mean - 0.5) < 0.02, f'Profile {profile} mean {mean}')
+      assert((low is 0) and (high is 255), f'Profile {profile} range {low} to {high}')
+      if profile is FLP_FLAT then assert(math.abs(raised / (SIZE * SIZE) - 0.5) < 0.02) end
+
+      fx.outputMode = FOM_HEIGHT
+      local mapped = filter.new('GradientMapFX', { input=fx })
+      local height <close> = drawScene(scene)
+      for y in {0 to SIZE by 3} do
+         for x in {0 to SIZE by 3} do
+            assert(math.abs(pixel(height, x, y).red - pixel(bitmap, x, y).red) <= 1)
+         end
+      end
+      mapped.free()
+      fx.outputMode = FOM_IMAGE
+   end
+end
+
+function compareGabor(A:obj, B:obj, Tolerance:num, Start:num, Stop:num)
+   for y in {Start to Stop by 2} do
+      for x in {Start to Stop by 2} do
+         local p, q = pixel(A, x, y), pixel(B, x, y)
+         assert((p.alpha is 255) and (q.alpha is 255) and (p.red is p.blue) and (q.red is q.blue))
+         assert(math.abs(p.red - q.red) <= Tolerance, f'Mismatch at {x},{y}: {p.red} vs {q.red}')
+      end
+   end
+end
+
+@Test function ExternalOrientationSources()
+   local scene <close>, filter = makeScene()
+   local scalar = filter.new('MathFX', { sourceType=VSF_NONE, valueA={0.25}, valueB={0} })
+   local flood = filter.new('FloodFX', { colour=struct<FRGB> { red=0, green=64.1/255, blue=1, alpha=1 } })
+   local flow = filter.new('FlowFX', { mode=FLM_LIC, content=FLK_DIRECTION, outputMode=FOM_VECTOR,
+      angle=90, fieldStrength=0 })
+   local fx = filter.new('GaborFX', { wavelength=8, angle=90 })
+   assert((fx.fieldMode is GBF_NONE) and (fx.fieldStrength is 1) and
+      (fx.fieldType is VSF_NONE) and (fx.fieldChannel is MCH_LUMINANCE))
+   local vertical <close> = drawScene(scene)
+   fx.{ angle=0, fieldMode=GBF_VECTOR, fieldFilter=flow }
+   assert(fx.fieldType is VSF_REFERENCE)
+   compareGabor(drawScene(scene), vertical, 1, 0, SIZE)
+   fx.fieldStrength = 0.5
+   local blended <close> = drawScene(scene)
+   fx.{ fieldMode=GBF_NONE, angle=45 }
+   compareGabor(drawScene(scene), blended, 1, 0, SIZE)
+   fx.{ fieldMode=GBF_ANGLE, fieldFilter=scalar, angle=0, fieldStrength=1 }
+   compareGabor(drawScene(scene), vertical, 1, 0, SIZE)
+   fx.{ fieldFilter=flood, fieldChannel=MCH_GREEN }
+   local green <close> = drawScene(scene)
+   fx.{ fieldMode=GBF_NONE, angle=360*64/255 }
+   compareGabor(drawScene(scene), green, 1, 0, SIZE)
+   fx.angle = 0
+   local horizontal <close> = drawScene(scene)
+   fx.{ fieldMode=GBF_ANGLE, fieldChannel=MCH_RED }
+   compareGabor(drawScene(scene), horizontal, 1, 0, SIZE)
+   -- Mutating a bound producer invalidates the result without writing to the consumer.
+   flood.colour = struct<FRGB> { red=64.1/255, green=0, blue=0, alpha=1 }
+   compareGabor(drawScene(scene), green, 1, 0, SIZE)
+   fx.fieldStrength = 0
+   compareGabor(drawScene(scene), horizontal, 1, 0, SIZE)
+   fx.{ fieldStrength=1, fieldType=VSF_GRAPHIC }
+   assert(fx.fieldFilter is nil)
+   compareGabor(drawScene(scene), horizontal, 1, 0, SIZE)
+   flood.colour = struct<FRGB> { red=128.1/255, green=1, blue=0, alpha=1 }
+   fx.{ fieldMode=GBF_VECTOR, fieldFilter=flood }
+   local rg <close> = drawScene(scene)
+   fx.{ fieldMode=GBF_NONE, angle=math.atan2(1, 2*128/255-1)*180/math.pi }
+   compareGabor(drawScene(scene), rg, 1, 0, SIZE)
+   fx.{ angle=0, fieldMode=GBF_VECTOR, fieldType=VSF_NONE }
+   assert(isBackground(pixel(drawScene(scene), 22, 30)), 'Active fields need a producer')
+   fx.fieldMode = GBF_NONE
+   compareGabor(drawScene(scene), horizontal, 0, 0, SIZE)
+   for _, entry in { { 'fieldMode', 3 }, { 'fieldChannel', 5 }, { 'fieldStrength', -1 } } do
+      assert(fx.set(entry[0], entry[1]) is ERR_OutOfRange)
+   end
+end
+
+@Test function RadialAndTangentialVectors()
+   local scene <close>, filter = makeScene()
+   local pos = filter.new('MathFX', { operator=MTH_POSITION, outputMode=FOM_VECTOR })
+   local radial = filter.new('MathFX', { input=pos, operator=MTH_SUBTRACT, valueB={0.5}, outputMode=FOM_VECTOR })
+   local vx = filter.new('MathFX', { input=radial, operator=MTH_VEC_X })
+   local vy = filter.new('MathFX', { input=radial, operator=MTH_VEC_Y })
+   local minus_y = filter.new('MathFX', { input=vy, operator=MTH_NEGATE })
+   local tangent = filter.new('MathFX', { input=minus_y, mix=vx, operator=MTH_PACK, outputMode=FOM_VECTOR })
+   local flow = filter.new('FlowFX', { mode=FLM_LIC, content=FLK_DIRECTION, outputMode=FOM_VECTOR,
+      fieldMode=FLD_INPUT_VECTOR, fieldFilter=tangent })
+   local fx = filter.new('GaborFX', { wavelength=5, kernelCycles=1.25, fieldMode=GBF_VECTOR, seed=13 })
+   for _, rings in { false, true } do
+      fx.fieldFilter = rings ? flow : radial
+      local bmp <close> = drawScene(scene)
+      local along, across = 0, 0
+      for y in {2 to SIZE-2} do
+         for x in {2 to SIZE-2} do
+            local rx, ry = x+0.5-SIZE/2, y+0.5-SIZE/2
+            local rr = rx*rx + ry*ry
+            if (rr < 144) or (rr > 784) then continue end
+            local dx = pixel(bmp, x+1, y).red - pixel(bmp, x-1, y).red
+            local dy = pixel(bmp, x, y+1).red - pixel(bmp, x, y-1).red
+            along += (dx*rx + dy*ry)**2 / rr
+            across += (dy*rx - dx*ry)**2 / rr
+         end
+      end
+      assert(rings ? along > 4*across : across > 4*along, f'Radial and tangential energy {along}, {across}')
+   end
+end
+
+@Test function PerImpulseParametersAndPixelPhase()
+   local scene <close>, filter = makeScene()
+   local pos = filter.new('MathFX', { operator=MTH_POSITION, outputMode=FOM_VECTOR })
+   local mask = filter.new('MathFX', { input=pos, operator=MTH_VEC_X })
+   local fx = filter.new('GaborFX', { wavelength=4, kernelCycles=4, angle=32, wavelengthJitter=0.8 })
+   local reference <close> = drawScene(scene)
+   fx.{ angle=0, wavelength=8, kernelCycles=2, wavelengthJitter=0 }
+   check fx.acSetKey('Angle', f'#{mask.id} 32 32')
+   check fx.acSetKey('Wavelength', f'#{mask.id} 6.25% 6.25%')
+   check fx.acSetKey('WavelengthJitter', f'#{mask.id} 0.8 0.8')
+   compareGabor(drawScene(scene), reference, 1, 0, SIZE)
+   check fx.acSetKey('Angle', f'#{mask.id} 0 90')
+   check fx.acSetKey('Wavelength', f'#{mask.id} 4 12')
+   check fx.acSetKey('WavelengthJitter', f'#{mask.id} 0 1')
+   fx.mode = GBM_PHASE
+   local phase <close> = drawScene(scene)
+   fx.mode = GBM_AMPLITUDE
+   local amplitude <close> = drawScene(scene)
+   check fx.acSetKey('Phase', f'#{mask.id} 0 1')
+   compareGabor(drawScene(scene), amplitude, 0, 0, SIZE)
+   fx.mode = GBM_PHASE
+   local shifted <close> = drawScene(scene)
+   for y in {1 to SIZE by 3} do
+      for x in {1 to SIZE by 3} do
+         local shift = (pixel(shifted, x, y).red - pixel(phase, x, y).red)/255 - (x+0.5)/SIZE
+         assert(math.abs(shift - math.floor(shift+0.5)) <= 1.01/255, f'Phase offset at {x},{y}')
+      end
+   end
+   compareGabor(drawScene(scene, {9,9,51,51}), shifted, 0, 9, 51)
+end
+
+@Test function TiledImpulseMapsAndPhasorFootprint()
+   local scene <close>, filter = makeScene()
+   local pos = filter.new('MathFX', { operator=MTH_POSITION, outputMode=FOM_VECTOR })
+   local mask = filter.new('MathFX', { input=pos, operator=MTH_VEC_X })
+   local fx = filter.new('GaborFX', { wavelength=8, periodX=24, periodY=18, angleJitter=5, mode=GBM_PHASOR })
+   check fx.acSetKey('Angle', f'#{mask.id} -90 90')
+   check fx.acSetKey('Wavelength', f'#{mask.id} 4 10')
+   local tiled <close> = drawScene(scene)
+   for y in {3 to 40 by 3} do
+      for x in {3 to 38 by 3} do
+         assert(pixel(tiled, x, y).red is pixel(tiled, x+24, y+18).red, 'Copies share mapped impulse carriers')
+      end
+   end
+   fx.{ angleJitter=0, periodX=0, periodY=0, wavelength=16 }
+   check fx.acSetKey('Angle', 'none')
+   check fx.acSetKey('Wavelength', 'none')
+   -- One additional turn across each pixel averages the raised cosine close to its period mean.
+   check fx.acSetKey('Phase', f'#{mask.id} 0 64')
+   local filtered <close> = drawScene(scene)
+   local error = 0
+   for y in {2 to 62} do
+      for x in {2 to 62} do
+         error += math.abs(pixel(filtered, x, y).red - 127.5)
+      end
+   end
+   assert(error / 3600 < 5, 'The phasor footprint includes the pixel phase map gradient')
+   compareGabor(drawScene(scene, {9,9,51,51}), filtered, 0, 9, 51)
+end
+
+@Test function PointMapsUseScenePosition()
+   local scene <close>, filter = makeScene()
+   local pos = filter.new('MathFX', { operator=MTH_POSITION, outputMode=FOM_VECTOR })
+   local x = filter.new('MathFX', { input=pos, operator=MTH_VEC_X })
+   local right = filter.new('MathFX', { input=x, operator=MTH_GREATER, valueB={0.5} })
+   local fx = filter.new('GaborFX', { wavelength=4, kernelCycles=2, originX=21, originY=-12 })
+   local horizontal <close> = drawScene(scene)
+   fx.angle = 90
+   local vertical <close> = drawScene(scene)
+   check fx.acSetKey('Angle', f'#{right.id} 0 90')
+   local mapped <close> = drawScene(scene)
+   -- Every contributing impulse is on the same side at distances greater than the kernel radius.
+   compareGabor(mapped, horizontal, 1, 2, 22)
+   compareGabor(mapped, vertical, 1, 43, 62)
+   compareGabor(drawScene(scene, {10,10,54,54}), mapped, 0, 10, 54)
+end
+
+@Test function SubpixelStripesConvergeToTheirMean()
+   local scene <close>, filter = makeScene()
+   local fx = filter.new('GaborFX', { wavelength=0.75, kernelCycles=4, density=16 })
+   for _, mode in { GBM_GABOR, GBM_PHASOR } do
+      fx.{ mode=mode, profile=FLP_FLAT, stripeWidth=0.25 }
+      local bitmap <close> = drawScene(scene)
+      local expected = mode is GBM_GABOR ? 127.5 : 63.75
+      local error = 0
+      for y in {0 to SIZE} do
+         for x in {0 to SIZE} do error += math.abs(pixel(bitmap, x, y).red - expected) end
+      end
+      assert(error / (SIZE * SIZE) < 1, f'Subpixel mode {mode} must converge to {expected}')
+   end
+end

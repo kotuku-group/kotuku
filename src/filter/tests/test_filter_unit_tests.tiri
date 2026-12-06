@@ -98,3 +98,8 @@ end
    assert(total > 0, 'No radial blur unit tests were run. Enable UNIT_TESTS when building the module.')
    assert(passed is total, f'Passed {passed} of {total} radial blur unit tests. Use --log-api for details.')
 end
+
+@Test function GaborUnitTests()
+   local passed, total = mod.test('filter', 'filter:gabor')
+   assert((total > 0) and (passed is total), f'Passed {passed} of {total} filter:gabor unit tests.')
+end

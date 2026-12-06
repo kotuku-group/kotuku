@@ -1,0 +1,189 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" width="980" height="740"
+  viewBox="0 0 980 740">
+  <defs>
+    <!-- Row 1: output modes -->
+
+    <filter id="gabor" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feGabor seed="1" wavelength="14" angle="30" angleJitter="12" density="16"/>
+    </filter>
+
+    <filter id="amplitude" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feGabor seed="1" wavelength="14" angle="30" angleJitter="12" density="16" mode="amplitude" colormap="cmap:magma"/>
+    </filter>
+
+    <filter id="phase" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feGabor seed="1" wavelength="14" angle="30" angleJitter="12" density="16" mode="phase">
+        <stop offset="0" stop-color="#1d2b53"/>
+        <stop offset="0.25" stop-color="#7e2553"/>
+        <stop offset="0.5" stop-color="#ffa300"/>
+        <stop offset="0.75" stop-color="#29adff"/>
+        <stop offset="1" stop-color="#1d2b53"/>
+      </xvg:feGabor>
+    </filter>
+
+    <filter id="phasor" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feGabor seed="1" wavelength="14" angle="30" angleJitter="12" density="16" mode="phasor"/>
+    </filter>
+
+    <!-- Row 2: kernel controls, parameter maps and tiling -->
+
+    <filter id="grain" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feGabor seed="2" wavelength="5" angleJitter="90" wavelengthJitter="1" density="16">
+        <stop offset="0" stop-color="#3b2f2a"/>
+        <stop offset="0.5" stop-color="#a08872"/>
+        <stop offset="1" stop-color="#f2e6d4"/>
+      </xvg:feGabor>
+    </filter>
+
+    <filter id="brushed" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feGabor seed="3" wavelength="3" kernelCycles="8" angle="-12" angleJitter="1.5" density="12">
+        <stop offset="0" stop-color="#273442"/>
+        <stop offset="1" stop-color="#dbeaf4"/>
+      </xvg:feGabor>
+    </filter>
+
+    <linearGradient id="ramp_x">
+      <stop stop-color="black"/><stop offset="1" stop-color="white"/>
+    </linearGradient>
+
+    <linearGradient id="ramp_y" x2="0" y2="1">
+      <stop stop-color="black"/><stop offset="1" stop-color="white"/>
+    </linearGradient>
+
+    <rect id="map_x" width="220" height="220" fill="url(#ramp_x)"/>
+
+    <rect id="map_y" width="220" height="220" fill="url(#ramp_y)"/>
+
+    <filter id="mapped" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <feImage href="#map_x" width="220" height="220" result="x"/>
+      <feImage href="#map_y" width="220" height="220" result="y"/>
+      <xvg:feGabor seed="4" mode="phasor" stripeWidth="0.7" density="16">
+        <xvg:param target="wavelength" in="x" min="4" max="18"/>
+        <xvg:param target="angle" in="y" min="-60" max="60"/>
+        <stop offset="0" stop-color="#0b3c49"/>
+        <stop offset="1" stop-color="#e3f2c1"/>
+      </xvg:feGabor>
+    </filter>
+
+    <filter id="periodic" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feGabor seed="5" mode="phasor" wavelength="6" angle="35" angleJitter="20" density="16" period="55"
+        x="0" y="0" width="55" height="55">
+        <stop offset="0" stop-color="#102030"/>
+        <stop offset="1" stop-color="#7fd0e8"/>
+      </xvg:feGabor>
+      <feTile/>
+    </filter>
+
+    <!-- Row 3: direction fields, height output and stripe profiles -->
+
+    <filter id="wood" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" baseFrequency="0.012" seed="6" result="bend"/>
+      <xvg:feGabor seed="6" mode="phasor" wavelength="6" field="bend" fieldMode="angle" fieldChannel="red"
+        fieldStrength="0.38" density="16">
+        <stop offset="0" stop-color="#63351e"/>
+        <stop offset="0.6" stop-color="#b27b49"/>
+        <stop offset="1" stop-color="#e5ba85"/>
+      </xvg:feGabor>
+    </filter>
+
+    <!-- A vector field of (-y, x) about the centre, decoded from red = (1 - y) / 2 and green = (1 + x) / 2. -->
+
+    <linearGradient id="swirl_x" x2="0" y2="1">
+      <stop stop-color="red"/><stop offset="1" stop-color="black"/>
+    </linearGradient>
+
+    <linearGradient id="swirl_y">
+      <stop stop-color="black"/><stop offset="1" stop-color="#00ff00"/>
+    </linearGradient>
+
+    <rect id="swirl_red" width="220" height="220" fill="url(#swirl_x)"/>
+
+    <rect id="swirl_green" width="220" height="220" fill="url(#swirl_y)"/>
+
+    <filter id="print" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <feImage href="#swirl_red" width="220" height="220" result="red"/>
+      <feImage href="#swirl_green" width="220" height="220" result="green"/>
+      <feComposite in="red" in2="green" operator="arithmetic" k2="1" k3="1" result="tangent"/>
+      <xvg:feGabor seed="7" mode="phasor" fieldMode="vector" field="tangent" wavelength="6" density="16"
+        stripeWidth="0.72">
+        <stop stop-color="#182731"/><stop offset="1" stop-color="#efe9da"/>
+      </xvg:feGabor>
+    </filter>
+
+    <filter id="sand" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feGabor seed="8" mode="phasor" profile="parabola" wavelength="16" angle="28" angleJitter="7"
+        density="16" xvg:outputMode="height" result="ridges"/>
+      <xvg:feLighting in="ridges" in2="SourceGraphic" surfaceScale="4" diffuseConstant="0.8"
+        specularConstant="0.05" specularExponent="12" ambient="#302820">
+        <feDistantLight azimuth="240" elevation="35"/>
+      </xvg:feLighting>
+    </filter>
+
+    <filter id="cylinder" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="40"
+      color-interpolation-filters="sRGB">
+      <xvg:feGabor seed="9" mode="phasor" profile="cylinder" stripeWidth="0.6" wavelength="12" kernelCycles="4"
+        angle="90" density="8"/>
+    </filter>
+
+    <filter id="parabola" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="40"
+      color-interpolation-filters="sRGB">
+      <xvg:feGabor seed="9" mode="phasor" profile="parabola" stripeWidth="0.6" wavelength="12" kernelCycles="4"
+        angle="90" density="8"/>
+    </filter>
+
+    <filter id="cosine" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="40"
+      color-interpolation-filters="sRGB">
+      <xvg:feGabor seed="9" mode="phasor" profile="cosine" stripeWidth="0.6" wavelength="12" kernelCycles="4"
+        angle="90" density="8"/>
+    </filter>
+
+    <filter id="linear" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="40"
+      color-interpolation-filters="sRGB">
+      <xvg:feGabor seed="9" mode="phasor" profile="linear" stripeWidth="0.6" wavelength="12" kernelCycles="4"
+        angle="90" density="8"/>
+    </filter>
+
+    <filter id="flat" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="40"
+      color-interpolation-filters="sRGB">
+      <xvg:feGabor seed="9" mode="phasor" profile="flat" stripeWidth="0.6" wavelength="12" kernelCycles="4"
+        angle="90" density="8"/>
+    </filter>
+  </defs>
+
+  <rect width="100%" height="100%" fill="#808080"/>
+
+  <g transform="translate(20 20)"><rect width="220" height="220" filter="url(#gabor)"/></g>
+  <g transform="translate(260 20)"><rect width="220" height="220" filter="url(#amplitude)"/></g>
+  <g transform="translate(500 20)"><rect width="220" height="220" filter="url(#phase)"/></g>
+  <g transform="translate(740 20)"><rect width="220" height="220" filter="url(#phasor)"/></g>
+
+  <g transform="translate(20 260)"><rect width="220" height="220" filter="url(#grain)"/></g>
+  <g transform="translate(260 260)"><rect width="220" height="220" filter="url(#brushed)"/></g>
+  <g transform="translate(500 260)"><rect width="220" height="220" filter="url(#mapped)"/></g>
+  <g transform="translate(740 260)"><rect width="220" height="220" filter="url(#periodic)"/></g>
+
+  <g transform="translate(20 500)"><rect width="220" height="220" filter="url(#wood)"/></g>
+  <g transform="translate(260 500)"><rect width="220" height="220" filter="url(#print)"/></g>
+  <g transform="translate(500 500)"><rect width="220" height="220" fill="#d9b781" filter="url(#sand)"/></g>
+
+  <g transform="translate(740 500)">
+    <rect width="220" height="40" filter="url(#cylinder)"/>
+    <rect transform="translate(0 45)" width="220" height="40" filter="url(#parabola)"/>
+    <rect transform="translate(0 90)" width="220" height="40" filter="url(#cosine)"/>
+    <rect transform="translate(0 135)" width="220" height="40" filter="url(#linear)"/>
+    <rect transform="translate(0 180)" width="220" height="40" filter="url(#flat)"/>
+  </g>
+</svg>

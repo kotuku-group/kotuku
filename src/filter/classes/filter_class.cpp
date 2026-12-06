@@ -342,6 +342,7 @@ static ERR describe_filter_xml(extFilterEffect *Effect, filter_xml_element &Elem
       case CLASSID::DISPLACEMENTFX: error = displacement_xml(*Effect, Element); break;
       case CLASSID::EDGEFX:         error = edge_xml(*Effect, Element); break;
       case CLASSID::FLOODFX:        error = flood_xml(*Effect, Element); break;
+      case CLASSID::GABORFX:        error = gabor_xml(*Effect, Element); break;
       case CLASSID::FLOWFX:         error = flow_xml(*Effect, Element); break;
       case CLASSID::GRADIENTMAPFX:  error = gradientmap_xml(*Effect, Element); break;
       case CLASSID::HALFTONEFX:     error = halftone_xml(*Effect, Element); break;
@@ -426,7 +427,7 @@ static ERR bind_source_input_xml(const filter_named_input &Input, CSTRING Attrib
 static const filter_named_input * source_input_xml(extFilterEffect *Effect, CSTRING &Attribute)
 {
    if (not Effect->FilterExtension or Effect->FilterExtension->Inputs.empty()) return nullptr;
-   if (Effect->classID() IS CLASSID::FLOWFX) {
+   if ((Effect->classID() IS CLASSID::FLOWFX) or (Effect->classID() IS CLASSID::GABORFX)) {
       Attribute = "field";
       return &Effect->FilterExtension->Inputs[0];
    }

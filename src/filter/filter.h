@@ -18,6 +18,8 @@ extern OBJECTPTR clRefractionFX, clEdgeFX, clPercentileFX, clChannelFX, clSymmet
 extern OBJECTPTR clRadialBlurFX;
 
 extern ERR init_blurfx(void);
+extern OBJECTPTR clGaborFX;
+extern ERR init_gaborfx(void);
 extern ERR init_cellularfx(void);
 extern ERR init_channelfx(void);
 extern ERR init_colourfx(void);
@@ -871,6 +873,7 @@ void clip_to_subregion(const filter_render_context &, const filter_step &);
 
 // Per-class hooks used by the core pipeline.
 filter_operation describe_blurfx(const extFilterEffect *);
+filter_operation describe_gaborfx(const extFilterEffect *);
 filter_operation describe_cellularfx(const extFilterEffect *);
 filter_operation describe_channelfx(const extFilterEffect *);
 filter_operation describe_compositefx(const extFilterEffect *);
@@ -908,6 +911,7 @@ void scatterfx_particle_source_rect(const extFilterEffect *, size_t, const filte
 std::pair<double, double> scatter_map_reach(const extFilterEffect *, const filter_render_context &);
 
 bool flowfx_param_needs_neighbours(const extFilterEffect *, uint16_t);
+std::pair<double, double> gabor_map_reach(const extFilterEffect *, const filter_render_context &);
 std::pair<double, double> flow_map_reach(const extFilterEffect *, const filter_render_context &, bool);
 
 std::pair<double, double> paving_map_reach(const extFilterEffect *, const filter_render_context &);
@@ -930,6 +934,7 @@ ERR convolve_xml(const extFilterEffect &, filter_xml_element &);
 ERR displacement_xml(const extFilterEffect &, filter_xml_element &);
 ERR edge_xml(const extFilterEffect &, filter_xml_element &);
 ERR flood_xml(const extFilterEffect &, filter_xml_element &);
+ERR gabor_xml(const extFilterEffect &, filter_xml_element &);
 ERR flow_xml(const extFilterEffect &, filter_xml_element &);
 ERR gradientmap_xml(const extFilterEffect &, filter_xml_element &);
 ERR halftone_xml(const extFilterEffect &, filter_xml_element &);
@@ -970,6 +975,7 @@ inline constexpr CSTRING glFilterSurfaceTestClass = "FilterSurfaceTestFX";
 void filter_sampling_unit_tests(int &, int &);
 void filter_convolve_unit_tests(int &, int &);
 void filter_motionblur_unit_tests(int &, int &);
+void filter_gabor_unit_tests(int &, int &);
 void filter_radialblur_unit_tests(int &, int &);
 void filter_halftone_unit_tests(int &, int &);
 void filter_derivative_unit_tests(int &, int &);
