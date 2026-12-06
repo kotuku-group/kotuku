@@ -115,6 +115,7 @@ static uint32_t svg_tag_hash(const XTag &Tag) noexcept
       switch (strhash(svg_local_name(Tag))) {
          case SVF_feLighting:     return SVF_kotuku_feLighting;
          case SVF_feNormalMap:    return SVF_kotuku_feNormalMap;
+         case SVF_feCellStructure: return SVF_kotuku_feCellStructure;
          case SVF_feCellular:     return SVF_kotuku_feCellular;
          case SVF_feChannel:      return SVF_kotuku_feChannel;
          case SVF_feEdge:         return SVF_kotuku_feEdge;

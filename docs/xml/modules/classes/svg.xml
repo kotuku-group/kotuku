@@ -299,6 +299,51 @@ instead.</li>
   &lt;/xvg:feLighting&gt;
 &lt;/filter&gt;
 </pre>
+<p>The <code>xvg:feCellStructure</code> element generates cellular stochastic structures with <class name="CellStructureFX">CellStructureFX</class>, for stone, cobbles, scales, tissue, flakes, cracks, masonry and parquet.  Unlike <code>xvg:feCellular</code>, the cells can follow a brick, irregular, herringbone or Pythagorean tiling, merge into blobs, take rounded corners and carry stretched features.  It takes no primary input.  Its own attributes are unprefixed:</p>
+<list type="bullet">
+<li><code>seed</code>: a 64-bit integer that selects the tiles, feature positions, orientations, cell values and warp.  Sets
+<class name="CellStructureFX" field="Seed">CellStructureFX.Seed</class>.</li>
+<li><code>tiling</code>: <code>regular</code> (the default), <code>brick</code>, <code>staggered</code>, <code>irregular</code>, <code>irregular-x</code>, <code>cross-2</code>, <code>cross-3</code> or
+<code>bisquare</code>.  Sets <class name="CellStructureFX" field="Tiling">CellStructureFX.Tiling</class>.</li>
+<li><code>cellSize</code>: the width and optional height of one lattice unit.  The height defaults to the width, and a percentage
+refers to the filter region.  The default is <code>12.5%</code>.  Sets <class name="CellStructureFX" field="CellWidth">CellStructureFX.CellWidth</class> and
+<class name="CellStructureFX" field="CellHeight">CellStructureFX.CellHeight</class>.</li>
+<li><code>origin</code>: the X and optional Y position of the lattice, relative to the filter region's top-left corner.  Y
+defaults to X.  Sets <class name="CellStructureFX" field="OriginX">CellStructureFX.OriginX</class> and <class name="CellStructureFX" field="OriginY">CellStructureFX.OriginY</class>.</li>
+<li><code>subdivision</code>, <code>angle</code>, <code>jitter</code>, <code>cellularBlend</code>, <code>tileBlend</code>, <code>smoothness</code> and <code>mergeRadius</code>: numbers that set
+<class name="CellStructureFX" field="Subdivision">CellStructureFX.Subdivision</class>, <class name="CellStructureFX" field="Angle">CellStructureFX.Angle</class>, <class name="CellStructureFX" field="Jitter">CellStructureFX.Jitter</class>, <class name="CellStructureFX" field="CellularBlend">CellStructureFX.CellularBlend</class>,
+<class name="CellStructureFX" field="TileBlend">CellStructureFX.TileBlend</class>, <class name="CellStructureFX" field="Smoothness">CellStructureFX.Smoothness</class> and <class name="CellStructureFX" field="MergeRadius">CellStructureFX.MergeRadius</class>.</li>
+<li><code>featureFalloff</code>, <code>featureAnisotropy</code>, <code>featureAngle</code>, <code>featureAngleJitter</code> and <code>featureJitter</code>: numbers that
+shape the kernel inside each cell.  They set <class name="CellStructureFX" field="FeatureFalloff">CellStructureFX.FeatureFalloff</class>, <class name="CellStructureFX" field="FeatureAnisotropy">CellStructureFX.FeatureAnisotropy</class>,
+<class name="CellStructureFX" field="FeatureAngle">CellStructureFX.FeatureAngle</class>, <class name="CellStructureFX" field="FeatureAngleJitter">CellStructureFX.FeatureAngleJitter</class> and <class name="CellStructureFX" field="FeatureJitter">CellStructureFX.FeatureJitter</class>.</li>
+<li><code>field</code>: an earlier result or standard input that orients the kernels in place of <code>featureAngle</code>.  Sets
+<class name="CellStructureFX" field="FieldFilter">_CellStructureFX.FieldFilter_</class> or <class name="CellStructureFX" field="FieldType">_CellStructureFX.FieldType_</class>.</li>
+<li><code>fieldMode</code>: <code>none</code> (the default), <code>vector</code> or <code>angle</code>.  Selects how <code>field</code> is read.  Sets
+<class name="CellStructureFX" field="FieldMode">_CellStructureFX.FieldMode_</class>.</li>
+<li><code>fieldChannel</code>: <code>red</code>, <code>green</code>, <code>blue</code>, <code>alpha</code> or <code>luminance</code> (the default), the image channel read as an angle.
+Sets <class name="CellStructureFX" field="FieldChannel">_CellStructureFX.FieldChannel_</class>.</li>
+<li><code>fieldStrength</code>: a number from 0 to 1 that blends the field with <code>featureAngle</code>.  The default is 1.  Sets
+<class name="CellStructureFX" field="FieldStrength">_CellStructureFX.FieldStrength_</class>.</li>
+<li><code>warpAmplitude</code> and <code>warpOctaves</code>: the strength of a fractal noise warp in lattice units, and its number of
+octaves from 1 to 8.  Set <class name="CellStructureFX" field="WarpAmplitude">CellStructureFX.WarpAmplitude</class> and <class name="CellStructureFX" field="WarpOctaves">CellStructureFX.WarpOctaves</class>.</li>
+<li><code>mode</code>: <code>intensity</code> (the default), <code>structure</code>, <code>cell-distance</code> or <code>cell-id</code>.  Sets <class name="CellStructureFX" field="Mode">CellStructureFX.Mode</class>.</li>
+<li><code>threshold</code> and <code>thresholdSoftness</code>: the level and transition width of <code>structure</code> output.  Set
+<class name="CellStructureFX" field="Threshold">CellStructureFX.Threshold</class> and <class name="CellStructureFX" field="ThresholdSoftness">CellStructureFX.ThresholdSoftness</class>.</li>
+<li><code>period</code>: whole numbers of macro-cells, up to 65536, after which the pattern repeats horizontally and, optionally,
+vertically.  The vertical period defaults to the horizontal one.  Sets <class name="CellStructureFX" field="PeriodX">CellStructureFX.PeriodX</class> and
+<class name="CellStructureFX" field="PeriodY">CellStructureFX.PeriodY</class>.</li>
+<li><code>colormap</code>: a named colour map such as <code>cmap:viridis</code>.  Child <code>stop</code> elements define a custom colour ramp
+instead.</li>
+</list>
+<p>The <code>xvg:param</code> targets are <code>cellularBlend</code>, <code>smoothness</code>, <code>threshold</code>, <code>featureFalloff</code> and <code>featureAnisotropy</code>, so that porosity, rounding or grain can vary across one render.  The shared <code>x</code>, <code>y</code>, <code>width</code>, <code>height</code>, <code>result</code> and <code>color-interpolation-filters</code> attributes apply as they do to standard primitives.  <code>xvg:outputMode=&quot;height&quot;</code> produces a floating-point height result for enhanced lighting and other numerical inputs, and the unprefixed <code>outputMode</code> is also accepted.  An invalid value is reported and the field keeps its default.  Some combinations can only be checked when the filter is drawn, and the element then draws nothing: a <code>period</code> with an <code>angle</code> that is not a multiple of 360, an odd vertical period with <code>tiling=&quot;brick&quot;</code>, a vertical period that is not a multiple of 3 with <code>tiling=&quot;staggered&quot;</code>, and cells so small that the drawn area exceeds the limits of <class name="CellStructureFX" method="Draw">CellStructureFX.Draw()</class>.  Other renderers do not draw the element.</p>
+<pre>&lt;filter id=&quot;cobbles&quot; xmlns:xvg=&quot;http://www.kotuku.dev/xmlns/svg&quot;&gt;
+  &lt;xvg:feCellStructure seed=&quot;4&quot; tiling=&quot;irregular&quot; smoothness=&quot;1&quot; featureFalloff=&quot;0.5&quot; warpAmplitude=&quot;0.15&quot;
+      outputMode=&quot;height&quot; result=&quot;height&quot;/&gt;
+  &lt;xvg:feLighting in=&quot;height&quot; in2=&quot;SourceGraphic&quot; surfaceScale=&quot;10&quot;&gt;
+    &lt;feDistantLight azimuth=&quot;225&quot; elevation=&quot;45&quot;/&gt;
+  &lt;/xvg:feLighting&gt;
+&lt;/filter&gt;
+</pre>
 <p>The <code>feTurbulence</code> element defaults to the SVG noise algorithm.  Its <class name="TurbulenceFX" field="Compliance">TurbulenceFX.Compliance</class> is set to the scene's <code>SVG1</code> or <code>SVG2</code> compliance, or to <code>SVG2</code> in a document that permits Kōtuku features.  A valid parameter map enables the Kōtuku extensions in a scene that permits them.  The <code>xvg:feFractalNoise</code> element explicitly enables those extensions.  It accepts the following unprefixed attributes.</p>
 <list type="bullet">
 <li><code>baseFrequency</code>, <code>numOctaves</code>, <code>seed</code> and <code>stitchTiles</code>: as for <code>feTurbulence</code>.  The vertical frequency defaults

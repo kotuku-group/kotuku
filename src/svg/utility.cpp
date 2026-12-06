@@ -1471,6 +1471,29 @@ static ERR parse_svg(extSVG *Self, std::string_view Path, std::string_view Buffe
    if (not Path.empty()) log.branch("Path: %.*s [Log-level reduced]", int(Path.size()), Path.data());
    else log.branch("Path: <xml-statement> [Log-level reduced]");
 
+   // Image loads re-enter this parser synchronously.  Track the active files on this thread using their resolved
+   // paths, with any SVG parameter query removed.
+
+   std::string_view file, query;
+   const bool has_query = split_svg_query(Path, file, query);
+   if (has_query) Path = file;
+
+   static thread_local std::vector<std::string> glActivePaths;
+   std::string resolved_path;
+   if (not Path.empty()) {
+      if (ResolvePath(Path, RSF::NIL, &resolved_path) != ERR::Okay) resolved_path = Path;
+      if (std::ranges::find(glActivePaths, resolved_path) != glActivePaths.end()) {
+         log.warning("Recursive SVG image reference to '%s'.", resolved_path.c_str());
+         return ERR::Recursion;
+      }
+   }
+
+   glActivePaths.push_back(std::move(resolved_path));
+   struct PopActivePath {
+      std::vector<std::string> &Paths;
+      ~PopActivePath() { Paths.pop_back(); }
+   } pop_active_path{ glActivePaths };
+
 #ifndef DEBUG
    AdjustLogLevel(1);
 #endif
@@ -1504,12 +1527,7 @@ static ERR parse_svg(extSVG *Self, std::string_view Path, std::string_view Buffe
    Self->AutoscaleHeight = Unit();
    if (Self->XML) { FreeResource(Self->XML); Self->XML = nullptr; }
 
-   // Parameters can be passed in the query string of an SVG path, e.g. "button.svg?color=red&label=OK"
-
-   if (std::string_view file, query; split_svg_query(Path, file, query)) {
-      parse_query_params(Self, query);
-      Path = file;
-   }
+   if (has_query) parse_query_params(Self, query);
 
    Self->ParsedParams = Self->QueryParams;
    for (auto &[name, value] : Self->Params) Self->ParsedParams[name] = value;

@@ -474,6 +474,67 @@ nothing: `mode="cell"` with more than one octave, a `period` with an `angle` tha
 &lt;/filter&gt;
 </pre>
 
+The `xvg:feCellStructure` element generates cellular stochastic structures with @CellStructureFX, for stone,
+cobbles, scales, tissue, flakes, cracks, masonry and parquet.  Unlike `xvg:feCellular`, the cells can follow a brick,
+irregular, herringbone or Pythagorean tiling, merge into blobs, take rounded corners and carry stretched features.  It
+takes no primary input.  Its own attributes are unprefixed:
+
+<list type="bullet">
+<li>`seed`: a 64-bit integer that selects the tiles, feature positions, orientations, cell values and warp.  Sets
+@CellStructureFX.Seed.</li>
+<li>`tiling`: `regular` (the default), `brick`, `staggered`, `irregular`, `irregular-x`, `cross-2`, `cross-3` or
+`bisquare`.  Sets @CellStructureFX.Tiling.</li>
+<li>`cellSize`: the width and optional height of one lattice unit.  The height defaults to the width, and a percentage
+refers to the filter region.  The default is `12.5%`.  Sets @CellStructureFX.CellWidth and
+@CellStructureFX.CellHeight.</li>
+<li>`origin`: the X and optional Y position of the lattice, relative to the filter region's top-left corner.  Y
+defaults to X.  Sets @CellStructureFX.OriginX and @CellStructureFX.OriginY.</li>
+<li>`subdivision`, `angle`, `jitter`, `cellularBlend`, `tileBlend`, `smoothness` and `mergeRadius`: numbers that set
+@CellStructureFX.Subdivision, @CellStructureFX.Angle, @CellStructureFX.Jitter, @CellStructureFX.CellularBlend,
+@CellStructureFX.TileBlend, @CellStructureFX.Smoothness and @CellStructureFX.MergeRadius.</li>
+<li>`featureFalloff`, `featureAnisotropy`, `featureAngle`, `featureAngleJitter` and `featureJitter`: numbers that
+shape the kernel inside each cell.  They set @CellStructureFX.FeatureFalloff, @CellStructureFX.FeatureAnisotropy,
+@CellStructureFX.FeatureAngle, @CellStructureFX.FeatureAngleJitter and @CellStructureFX.FeatureJitter.</li>
+<li>`field`: an earlier result or standard input that orients the kernels in place of `featureAngle`.  Sets
+@CellStructureFX.FieldFilter or @CellStructureFX.FieldType.</li>
+<li>`fieldMode`: `none` (the default), `vector` or `angle`.  Selects how `field` is read.  Sets
+@CellStructureFX.FieldMode.</li>
+<li>`fieldChannel`: `red`, `green`, `blue`, `alpha` or `luminance` (the default), the image channel read as an angle.
+Sets @CellStructureFX.FieldChannel.</li>
+<li>`fieldStrength`: a number from 0 to 1 that blends the field with `featureAngle`.  The default is 1.  Sets
+@CellStructureFX.FieldStrength.</li>
+<li>`warpAmplitude` and `warpOctaves`: the strength of a fractal noise warp in lattice units, and its number of
+octaves from 1 to 8.  Set @CellStructureFX.WarpAmplitude and @CellStructureFX.WarpOctaves.</li>
+<li>`mode`: `intensity` (the default), `structure`, `cell-distance` or `cell-id`.  Sets @CellStructureFX.Mode.</li>
+<li>`threshold` and `thresholdSoftness`: the level and transition width of `structure` output.  Set
+@CellStructureFX.Threshold and @CellStructureFX.ThresholdSoftness.</li>
+<li>`period`: whole numbers of macro-cells, up to 65536, after which the pattern repeats horizontally and, optionally,
+vertically.  The vertical period defaults to the horizontal one.  Sets @CellStructureFX.PeriodX and
+@CellStructureFX.PeriodY.</li>
+<li>`colormap`: a named colour map such as `cmap:viridis`.  Child `stop` elements define a custom colour ramp
+instead.</li>
+</list>
+
+The `xvg:param` targets are `cellularBlend`, `smoothness`, `threshold`, `featureFalloff` and `featureAnisotropy`, so
+that porosity, rounding or grain can vary across one render.  The shared `x`, `y`, `width`, `height`, `result` and
+`color-interpolation-filters` attributes apply as they do to standard primitives.  `xvg:outputMode="height"`
+produces a floating-point height result for enhanced lighting and other numerical inputs, and the unprefixed
+`outputMode` is also accepted.  An invalid value is reported and the field keeps its default.  Some combinations can
+only be checked when the filter is drawn, and the element then draws nothing: a `period` with an `angle` that is not
+a multiple of 360, an odd vertical period with `tiling="brick"`, a vertical period that is not a multiple of 3 with
+`tiling="staggered"`, and cells so small that the drawn area exceeds the limits of @CellStructureFX.Draw().  Other
+renderers do not draw the element.
+
+<pre>
+&lt;filter id="cobbles" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"&gt;
+  &lt;xvg:feCellStructure seed="4" tiling="irregular" smoothness="1" featureFalloff="0.5" warpAmplitude="0.15"
+      outputMode="height" result="height"/&gt;
+  &lt;xvg:feLighting in="height" in2="SourceGraphic" surfaceScale="10"&gt;
+    &lt;feDistantLight azimuth="225" elevation="45"/&gt;
+  &lt;/xvg:feLighting&gt;
+&lt;/filter&gt;
+</pre>
+
 The `feTurbulence` element defaults to the SVG noise algorithm.  Its @TurbulenceFX.Compliance is set to the scene's
 `SVG1` or `SVG2` compliance, or to `SVG2` in a document that permits Kōtuku features.  A valid parameter map
 enables the Kōtuku extensions in a scene that permits them.  The `xvg:feFractalNoise` element explicitly enables
@@ -2526,6 +2587,7 @@ content.
 
 #include "gradients.cpp"
 #include "parser.cpp"
+#include "parser_filters.cpp"
 #include "anim_value.cpp"
 #include "anim_style.cpp"
 #include "anim_timing.cpp"

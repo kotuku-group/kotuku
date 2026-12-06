@@ -1,0 +1,459 @@
+<?xml version="1.0"?>
+<?xml-stylesheet type="text/xsl" href="class.xsl"?>
+
+<book>
+  <info>
+    <name>CellStructureFX</name>
+    <type>class</type>
+    <module>Filter</module>
+    <comment>Generates cellular stochastic structures such as stone, cobbles, scales, tissue, cracks and masonry.</comment>
+    <version>1</version>
+    <id>bef37ba7</id>
+    <idstring>CELLSTRUCTUREFX</idstring>
+    <category>Graphics</category>
+    <copyright>Paul Manias © 2010-2026</copyright>
+    <description>
+<p>CellStructureFX is a source effect that takes no input.  It implements the cellular point process texture basis function (C-PPTBF) of Baldi, Allègre and Dischler (2023).  The plane is partitioned into rectangular tiles by a procedural <fl>Tiling</fl>, each tile holds one feature point, and each output sample combines a window around the cells of nearby features with a kernel centred on each feature.  The result fills the primitive subregion, and every sample depends only on its position in primitive units.  Clipped, partial and full redraws therefore produce identical values.</p>
+<p>The lattice is defined by <fl>CellWidth</fl> and <fl>CellHeight</fl>, positioned by <fl>OriginX</fl> and <fl>OriginY</fl>, and rotated by <fl>Angle</fl>. Percentages in these fields refer to the filter region, so <code>CellWidth = 12.5%</code> gives eight cells across it.  Every tiling is scaled so that its tiles have a mean area of one lattice unit, and <fl>Subdivision</fl> splits a seeded fraction of the tiles into smaller ones for clustered, multi-scale cells.  Each feature lies <fl>Jitter</fl> of the way from the centre of its tile towards a seeded position inside it.</p>
+<p>The cells are Voronoi cells of the features under a distance that <fl>TileBlend</fl> morphs from Euclidean, which gives organic polygons, to a tile distance that reproduces the rectangular tiles.  The cellular window is 1 at each feature and falls to 0 on its cell boundary, and <fl>Smoothness</fl> rounds the corners of the boundary.  The merging window instead sums overlapping discs of radius <fl>MergeRadius</fl> around every feature, and <fl>CellularBlend</fl> interpolates from merging blobs at 0 to separate cells at 1.  Each window is multiplied by a feature kernel whose sharpness, stretch, orientation and centre are set by <fl>FeatureFalloff</fl>, <fl>FeatureAnisotropy</fl>, <fl>FeatureAngle</fl>, <fl>FeatureAngleJitter</fl> and <fl>FeatureJitter</fl>.  <fl>WarpAmplitude</fl> displaces the whole pattern with fractal gradient noise.</p>
+<p>To orient the kernels by an image, set <fl>FieldMode</fl> to <code>VECTOR</code> or <code>ANGLE</code> and supply a direction field through <fl>FieldFilter</fl> or <fl>FieldType</fl>.  The field is sampled once at the centre of each kernel and is blended with <fl>FeatureAngle</fl> by <fl>FieldStrength</fl>, so that streaks can follow flow lines, contours or a hand-painted map.</p>
+<p><fl>Mode</fl> selects the output.  <code>INTENSITY</code> is the continuous basis function, which peaks at 1 when <fl>CellularBlend</fl> is 1. <code>STRUCTURE</code> thresholds the intensity at <fl>Threshold</fl>, with a smooth transition of width <fl>ThresholdSoftness</fl>. <code>CELL_DISTANCE</code> is the rounded radial distance within each cell, and <code>CELL_ID</code> is a seeded value that is constant across each cell.  <fl>PeriodX</fl> and <fl>PeriodY</fl> make the pattern repeat after a whole number of macro-cells.</p>
+<p>In <code>IMAGE</code> mode, values are clamped to [0, 1] and drawn as opaque greyscale, or through the colour ramp of <fl>ColourMap</fl> or <fl>Stops</fl>.  Set <fl>OutputMode</fl> to <code>HEIGHT</code> to produce an unclamped floating-point scalar field for numerical inputs, such as the height map of an enhanced <class name="LightingFX">LightingFX</class>.</p>
+<p>Greyscale output is written in the effect's colour space.  In a linear RGB filter, which is the SVG default, values are therefore treated as linear light and appear brighter once they are converted for display.  Draw the effect in an sRGB filter to display values directly.  Colour ramps are drawn as authored in either colour space.</p>
+<p>Some combinations of fields can only be checked when the effect is drawn, because fields may be set in any order. A period with an <fl>Angle</fl> that is not a multiple of 360, an odd <fl>PeriodY</fl> with the <code>BRICK</code> tiling and a <fl>PeriodY</fl> that is not a multiple of 3 with the <code>STAGGERED</code> tiling each cause the effect to draw nothing.  <code>Draw</code> then logs a warning and returns <code>ERR::InvalidValue</code>.</p>
+<p>At zero <fl>ThresholdSoftness</fl>, <code>STRUCTURE</code> image output averages four threshold samples within each device pixel. Height output uses a binary step at the pixel centre.  <code>CELL_ID</code> always samples at the pixel centre.</p>
+<p><fl>CellularBlend</fl>, <fl>Smoothness</fl>, <fl>Threshold</fl>, <fl>FeatureFalloff</fl> and <fl>FeatureAnisotropy</fl> accept per-pixel parameter maps through <class name="FilterEffect" method="SetKey">FilterEffect.SetKey()</class>.  <code>IMAGE</code> output is cached unless a parameter map or direction field is in use.</p>
+<p>SVG documents can use the effect with the <code>xvg:feCellStructure</code> element.  Refer to the <class name="SVG">SVG</class> class for its attributes.</p></description>
+    <source>
+      <file path="classes/">filter_cellstructure.cpp</file>
+    </source>
+  </info>
+
+  <actions>
+    <action>
+      <name>Draw</name>
+      <comment>Render the effect to the target bitmap.</comment>
+      <prototype>ERR acDraw(*Object, DOUBLE X, DOUBLE Y, DOUBLE Width, DOUBLE Height)</prototype>
+      <tiriPrototype>err = Object.acDraw(X:num, Y:num, Width:num, Height:num)</tiriPrototype>
+      <input>
+        <param type="INT" name="X">The X position of the region to be drawn.</param>
+        <param type="INT" name="Y">The Y position of the region to be drawn.</param>
+        <param type="INT" name="Width">The width of the region to be drawn.</param>
+        <param type="INT" name="Height">The height of the region to be drawn.</param>
+      </input>
+      <description>
+<p>Draw fails with <code>ERR::InvalidValue</code> if a periodic pattern is rotated, or if <fl>PeriodY</fl> does not suit the <code>BRICK</code> or <code>STAGGERED</code> tiling.  It fails with <code>ERR::OutOfRange</code> and logs a warning if the drawn area needs more than 2^18 macro-cells or 2^20 features, or lies so far from the lattice origin that cell positions are no longer exact.  Cells that are very small relative to a large drawn area can exceed these limits.  Draw fails with <code>ERR::FieldNotSet</code> if <fl>FieldMode</fl> is set without a field source.</p>
+      </description>
+    </action>
+
+  </actions>
+
+  <fields>
+    <field>
+      <name>Angle</name>
+      <comment>Rotates the lattice clockwise about its origin, in degrees.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>The rotation is applied about the point given by <fl>OriginX</fl> and <fl>OriginY</fl>.  The value must be finite and defaults to 0. A periodic pattern cannot be rotated: if <fl>PeriodX</fl> or <fl>PeriodY</fl> is set, the Angle must be a multiple of 360 or the effect will fail to draw.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>CellHeight</name>
+      <comment>The height of one lattice unit.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>UNIT</type>
+      <description>
+<p>The value must be finite and greater than zero.  A percentage refers to the height of the filter region.  The default is 12.5%, which gives eight rows of unit tiles within the filter region.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>CellWidth</name>
+      <comment>The width of one lattice unit.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>UNIT</type>
+      <description>
+<p>The value must be finite and greater than zero.  A percentage refers to the width of the filter region.  The default is 12.5%, which gives eight columns of unit tiles within the filter region.  Every <fl>Tiling</fl> has a mean tile area of one lattice unit, so changing the tiling preserves the density of cells.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>CellularBlend</name>
+      <comment>Interpolates from merging blobs (0) to separate cells (1).</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>At 1, the default, each sample takes the cellular window of the cell that contains it, which is 1 at the feature and 0 on the cell boundary.  At 0, each sample sums the merging windows of every feature within <fl>MergeRadius</fl>, so that neighbouring features coalesce into blobs and networks.  The value must lie in the range [0, 1].</p>
+      </description>
+    </field>
+
+    <field>
+      <name>ColourMap</name>
+      <comment>Draws <code>IMAGE</code> output through a pre-defined colour ramp.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>STRING</type>
+      <description>
+<p>The clamped value of each sample selects a colour from the named colourmap, from the first colour at 0 to the last at 1.  The following colourmaps from the matplotlib and seaborn projects are supported: <code>cmap:crest</code>, <code>cmap:flare</code>, <code>cmap:icefire</code>, <code>cmap:inferno</code>, <code>cmap:magma</code>, <code>cmap:mako</code>, <code>cmap:plasma</code>, <code>cmap:rocket</code>, <code>cmap:viridis</code>.</p>
+<p>Setting a colourmap replaces custom <fl>Stops</fl>.  Set an empty string to clear the ramp and draw in greyscale.  <code>HEIGHT</code> output ignores the ramp.  Unknown names fail with <code>ERR::NotFound</code>.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>FeatureAngle</name>
+      <comment>The base orientation of the feature kernels, in degrees clockwise.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>The orientation is relative to the lattice, so it turns with <fl>Angle</fl>.  It only has a visible effect when <fl>FeatureAnisotropy</fl> stretches the kernels.  The value must be finite and defaults to 0.  A direction field set through <fl>FieldMode</fl> is blended with it by <fl>FieldStrength</fl>.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>FeatureAngleJitter</name>
+      <comment>The maximum seeded deviation of each kernel from <fl>FeatureAngle</fl>, in degrees.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>Each feature turns its kernel by a seeded angle of up to this value in either direction.  The value must lie in the range [0, 90] and defaults to 0.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>FeatureAnisotropy</name>
+      <comment>Stretches the feature kernels along <fl>FeatureAngle</fl>.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>The kernel is stretched by a factor of 2^FeatureAnisotropy across its orientation, which turns round peaks into streaks for flakes, grain and fibres.  The value must lie in the range [0, 5] and defaults to 0, which leaves the kernels isotropic.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>FeatureFalloff</name>
+      <comment>The sharpness of the feature kernels.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>Each kernel is <code>exp(-(FeatureFalloff / MergeRadius) * d)</code>, where <code>d</code> is the distance from the kernel centre measured relative to the size of its tile.  Higher values concentrate each cell's intensity around its centre.  The value must lie in the range [0, 10] and defaults to 1.  A value of 0 gives a flat kernel, which leaves only the windows.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>FeatureJitter</name>
+      <comment>Moves each kernel centre away from its feature point.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>At 0, the default, each kernel is centred on the feature point of its cell.  Higher values move the centre towards an independently seeded position within the tile, so that the brightest point of a cell no longer coincides with the centre of its window.  The value must lie in the range [0, 1].</p>
+      </description>
+    </field>
+
+    <field>
+      <name>FieldChannel</name>
+      <comment>Selects the channel read as an angle from an image field.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="MCH">MCH</type>
+      <description>
+<p>Used when <fl>FieldMode</fl> is <code>ANGLE</code> and the field is an <code>RGBA8</code> image.  Accepts <code>RED</code>, <code>GREEN</code>, <code>BLUE</code>, <code>ALPHA</code> and <code>LUMINANCE</code> (the default).  The channel value in [0, 1) maps to [0, 360) degrees.  Ignored for <code>SCALAR_F32</code> fields and in other field modes.</p>
+<types lookup="MCH"/>
+      </description>
+    </field>
+
+    <field>
+      <name>FieldFilter</name>
+      <comment>Optional earlier effect that supplies the direction field.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type class="FilterEffect">*FilterEffect</type>
+      <description>
+<p>Bind an earlier effect in the same filter to orient the kernels when <fl>FieldMode</fl> is <code>VECTOR</code> or <code>ANGLE</code>.  The whole result of the producer is computed, even when only part of the CellStructureFX is drawn.  Setting a non-null producer sets <fl>FieldType</fl> to <code>REFERENCE</code>, and setting <code>NULL</code> sets it to <code>NONE</code>.</p>
+<p>The field is sampled at kernel centres.  A kernel can reach the drawn area from a centre that lies several cells outside it, and samples beyond the edge of the producer read its clamped edge.  The field does not contribute to the default primitive subregion.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>FieldMode</name>
+      <comment>Selects how a direction field orients the feature kernels.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="GBF">GBF</type>
+      <description>
+<p><code>NONE</code>, the default, uses <fl>FeatureAngle</fl> alone.  <code>VECTOR</code> reads a <code>VECTOR_F32</code> direction, or the red and green channels of an <code>RGBA8</code> image decoded as <code>(2R - 1, 2G - 1)</code>.  <code>ANGLE</code> reads a <code>SCALAR_F32</code> value, or the <fl>FieldChannel</fl> of an image, as an angle in turns: [0, 1) covers [0, 360) degrees clockwise from the positive X axis. Vectors are sampled bilinearly, and angles are interpolated as unit vectors so that they do not sweep across the 0/360 degree wrap.  Set the field source with <fl>FieldFilter</fl> or <fl>FieldType</fl>.</p>
+<p>The field is read once at the centre of each kernel and takes the place of <fl>FeatureAngle</fl>, which it is blended with by <fl>FieldStrength</fl>.  As with <fl>FeatureAngle</fl>, kernels are stretched across the field direction, so a gradient field gives streaks that follow its contours.  Field directions are measured in primitive coordinates and do not turn with <fl>Angle</fl>.  They are converted to the frame of each tile in the same way as <fl>FeatureAngle</fl>, so a uniform field over an unrotated lattice of square tiles matches a <fl>FeatureAngle</fl> of the same direction.  <fl>FeatureAngleJitter</fl> is still added to every kernel.  Copies of a feature in a periodic pattern read the field at the position of the original copy, in the first period after the lattice origin, so the pattern remains periodic.</p>
+<p>The field only changes <code>INTENSITY</code> and <code>STRUCTURE</code> output, and only where <fl>FeatureAnisotropy</fl> stretches the kernels. It is not read in other cases.</p>
+<types lookup="GBF"/>
+      </description>
+    </field>
+
+    <field>
+      <name>FieldStrength</name>
+      <comment>Blends the field direction with the base <fl>FeatureAngle</fl>.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>A value of 1, the default, follows the field, and 0 ignores it and gives the uniform orientation of <fl>FeatureAngle</fl>. The value must lie in the range [0, 1].</p>
+<p>Intermediate values add the field to the base direction in proportion to the field's local strength.  A <code>VECTOR</code> field pulls in proportion to its length, so a unit vector pulls as strongly as the base direction.  Angles read in <code>ANGLE</code> mode are unit vectors.  Where a vector field has no length, kernels keep the base direction.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>FieldType</name>
+      <comment>Selects a standard source or earlier effect as the direction field.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type lookup="VSF">VSF</type>
+      <description>
+<p>Defaults to <code>NONE</code>.  Setting a standard source (<code>GRAPHIC</code>, <code>ALPHA</code>, <code>BKGD</code> or <code>BKGD_ALPHA</code>) reads the field from that source and clears <fl>FieldFilter</fl>.  Setting <code>REFERENCE</code> requires <fl>FieldFilter</fl> to be bound before drawing.  Other values fail with <code>ERR::NoSupport</code>.  Only used when <fl>FieldMode</fl> is <code>VECTOR</code> or <code>ANGLE</code>.</p>
+<types lookup="VSF"/>
+      </description>
+    </field>
+
+    <field>
+      <name>Jitter</name>
+      <comment>Moves each feature point from the centre of its tile towards a seeded position inside it.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>A value of 0 places every feature at the centre of its tile.  A value of 1 moves it to a seeded position that stays at least a tenth of the tile's half-extent from every edge.  The value must lie in the range [0, 1] and defaults to 0.5.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>MergeRadius</name>
+      <comment>The radius of the merging windows, in lattice units.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>Each feature contributes a merging window that falls from 1 at the feature point to exactly 0 at this radius.  Larger radii make neighbouring features coalesce further when <fl>CellularBlend</fl> is below 1.  The radius also scales the <fl>FeatureFalloff</fl>.  The value must lie in the range [0.1, 4] and defaults to 1.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>Mode</name>
+      <comment>Selects the output derived from the cellular structure.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="CSM">CSM</type>
+      <description>
+<p><code>INTENSITY</code>, the default, gives the continuous basis function.  It lies in [0, 1] when <fl>CellularBlend</fl> is 1 and peaks at 1 on each feature point when <fl>FeatureJitter</fl> is 0; overlapping merging windows can exceed 1.  <code>STRUCTURE</code> thresholds the intensity at <fl>Threshold</fl> to give 0 or 1, with a smooth transition of width <fl>ThresholdSoftness</fl>.</p>
+<p><code>CELL_DISTANCE</code> gives the normalised radial distance within each cell, rounded by <fl>Smoothness</fl>.  It is 1 on each feature point and 0 on the cell boundary, independently of <fl>CellularBlend</fl> and the feature kernel.  <code>CELL_ID</code> gives each cell a seeded value in [0, 1) that is constant across the cell, which suits per-cell colouring.</p>
+<types lookup="CSM"/>
+      </description>
+    </field>
+
+    <field>
+      <name>OriginX</name>
+      <comment>The horizontal origin of the lattice, relative to the left edge of the filter region.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>UNIT</type>
+      <description>
+<p>A percentage refers to the width of the filter region.  The value must be finite and defaults to 0.  Moving the origin translates the pattern without changing it, and <fl>Angle</fl> rotates the lattice about this point.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>OriginY</name>
+      <comment>The vertical origin of the lattice, relative to the top edge of the filter region.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>UNIT</type>
+      <description>
+<p>A percentage refers to the height of the filter region.  The value must be finite and defaults to 0.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>OutputMode</name>
+      <comment>Selects an image or a floating-point scalar result.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="FOM">FOM</type>
+      <description>
+<p><code>IMAGE</code>, the default, draws clamped greyscale or colour-mapped pixels.  <code>HEIGHT</code> writes the unclamped field values to a scalar surface for numerical inputs and ignores the colour ramp.  A height cannot be the final result of a filter, so a <code>HEIGHT</code> effect must be read by a later effect.  <code>NATIVE</code> is unsupported.</p>
+<types lookup="FOM"/>
+      </description>
+    </field>
+
+    <field>
+      <name>PeriodX</name>
+      <comment>Repeats the pattern horizontally after this number of macro-cells.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>INT</type>
+      <description>
+<p>A macro-cell is the repeating unit of the <fl>Tiling</fl>.  It measures one lattice unit for the rectangular tilings, and 2&amp;radic;2, 2&amp;radic;3 and &amp;radic;10 lattice units for <code>CROSS_2</code>, <code>CROSS_3</code> and <code>BISQUARE</code>.  The value must lie in the range [0, 65536], and 0, the default, disables horizontal repetition.  The warp of <fl>WarpAmplitude</fl> repeats with the same period, so a warped pattern still tiles seamlessly.  A periodic pattern cannot be rotated.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>PeriodY</name>
+      <comment>Repeats the pattern vertically after this number of macro-cells.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>INT</type>
+      <description>
+<p>The value must lie in the range [0, 65536], and 0, the default, disables vertical repetition.  The <code>BRICK</code> tiling requires an even period and the <code>STAGGERED</code> tiling a multiple of 3, or the effect will fail to draw.  See <fl>PeriodX</fl>.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>Seed</name>
+      <comment>Selects the tiles, subdivisions, feature positions, orientations, cell values and warp.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>INT64</type>
+      <description>
+<p>Any 64-bit value is accepted, including 0, which is the default.  The same seed always produces the same pattern.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>Smoothness</name>
+      <comment>Rounds the corners of the cellular windows.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>At 0, the default, the cellular window follows the exact polygonal boundary of each cell.  At 1, the boundary is replaced by quadratic B&amp;eacute;zier arcs through eight points on it, which softens polygons into pebbles, droplets and biological cells.  Intermediate values blend the two.  The value must lie in the range [0, 1].</p>
+      </description>
+    </field>
+
+    <field>
+      <name>Stops</name>
+      <comment>Draws <code>IMAGE</code> output through a custom colour ramp.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>kt::vector&lt;GradientStop&gt;</type>
+      <description>
+<p>The clamped value of each sample selects a colour from the gradient defined by the stops.  At least two stops are required, or the setter fails with <code>ERR::InvalidValue</code>.</p>
+<p>Setting stops replaces any named <fl>ColourMap</fl>.  Set an empty array to clear the ramp and draw in greyscale.  <code>HEIGHT</code> output ignores the ramp.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>Subdivision</name>
+      <comment>The probability that a tile splits into smaller tiles.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>Each tile draws a seeded value and splits when it is below Subdivision.  Near-square tiles split into four and elongated tiles into two, which produces clustered, multi-scale cells.  The value must lie in the range [0, 1] and defaults to 0.  A value of 0.5 reproduces the clustered tilings of Baldi et al.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>Threshold</name>
+      <comment>The intensity at which <code>STRUCTURE</code> output changes from 0 to 1.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>The value must lie in the range [0, 1] and defaults to 0.5.  Lower thresholds enlarge the cells of the structure map.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>ThresholdSoftness</name>
+      <comment>The width of the transition around <fl>Threshold</fl> in <code>STRUCTURE</code> output.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>A positive value replaces the hard step with a Hermite transition from <code>Threshold - ThresholdSoftness / 2</code> to <code>Threshold + ThresholdSoftness / 2</code>.  The value must lie in the range [0, 1] and defaults to 0. At zero softness, <code>IMAGE</code> averages four binary samples per pixel and <code>HEIGHT</code> returns a single binary sample.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>TileBlend</name>
+      <comment>Morphs the cells from Voronoi polygons (0) to the rectangular tiles (1).</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>At 0, the default, cells are the Euclidean Voronoi cells of the feature points.  At 1, each cell is the tile that holds its feature point, which gives masonry, paving and parquet.  Intermediate values blend the two distances, which is slower to draw unless <fl>Smoothness</fl> is 1.  The value must lie in the range [0, 1].</p>
+      </description>
+    </field>
+
+    <field>
+      <name>Tiling</name>
+      <comment>Selects the procedural tiling that positions the feature points.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="CST">CST</type>
+      <description>
+<p><code>REGULAR</code> is a square grid, <code>BRICK</code> offsets alternate rows by half a tile and <code>STAGGERED</code> offsets rows by successive thirds.  <code>IRREGULAR</code> varies both the row heights and the column widths, and <code>IRREGULAR_X</code> varies only the column widths, as in coursed ashlar.  <code>CROSS_2</code> and <code>CROSS_3</code> interlock horizontal and vertical bars with 2:1 and 3:1 aspect ratios, as in herringbone parquet.  <code>BISQUARE</code> is the Pythagorean tiling of large and small squares.</p>
+<types lookup="CST"/>
+      </description>
+    </field>
+
+    <field>
+      <name>WarpAmplitude</name>
+      <comment>Displaces the pattern with fractal gradient noise, in lattice units.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>Each sample is displaced by up to twice this amplitude, which bends straight tile edges into natural irregularity. The value must lie in the range [0, 2] and defaults to 0, which disables the warp.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>WarpOctaves</name>
+      <comment>The number of noise octaves summed by the warp.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>INT</type>
+      <description>
+<p>Each octave doubles the frequency and halves the amplitude of the last.  The value must lie in the range [1, 8] and defaults to 4.  It has no effect unless <fl>WarpAmplitude</fl> is set.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>XMLDef</name>
+      <comment>Describes the primitive using the <class name="FilterEffect" field="XMLDef">FilterEffect.XMLDef</class> format.</comment>
+      <access read="G">Get</access>
+      <type>STRING</type>
+      <tags>caller-owns-result</tags>
+    </field>
+
+  </fields>
+  <types>
+    <constants lookup="CSM" comment="Output derived by CellStructureFX.">
+      <const name="CELL_DISTANCE">Normalised radial distance, 1 at each seed and 0 on the cell boundary.</const>
+      <const name="CELL_ID">Seeded value in [0, 1) that is constant across each cell.</const>
+      <const name="INTENSITY">Continuous basis function value.</const>
+      <const name="STRUCTURE">Intensity thresholded to a structure map.</const>
+    </constants>
+
+    <constants lookup="CST" comment="Base tiling of the CellStructureFX point process.">
+      <const name="BISQUARE">Pythagorean tiling of large and small squares.</const>
+      <const name="BRICK">Running bond, alternate rows offset by half a tile.</const>
+      <const name="CROSS_2">Interlocking 2:1 herringbone bars.</const>
+      <const name="CROSS_3">Interlocking 3:1 herringbone bars.</const>
+      <const name="IRREGULAR">Irregular rows and columns.</const>
+      <const name="IRREGULAR_X">Uniform rows of irregular width.</const>
+      <const name="REGULAR">Square grid.</const>
+      <const name="STAGGERED">Rows offset by successive thirds of a tile.</const>
+    </constants>
+
+    <constants lookup="FOM" comment="Output modes for numerical filter effects.">
+      <const name="HEIGHT">Produce a single-component SCALAR_F32 floating-point surface for numerical filter inputs.</const>
+      <const name="IMAGE">Produce the usual RGBA8 colour image.</const>
+      <const name="NATIVE">BlurFX preserves its input format, including scalar and vector floats.</const>
+      <const name="VECTOR">Produce a two-component VECTOR_F32 floating-point surface.</const>
+    </constants>
+
+    <constants lookup="GBF" comment="Orientation field for GaborFX and CellStructureFX kernels.">
+      <const name="ANGLE">Angle in turns.</const>
+      <const name="NONE">Fixed direction.</const>
+      <const name="VECTOR">Direction vector.</const>
+    </constants>
+
+    <constants lookup="MCH" comment="Channel selection for scalar maps, such as height, ambient occlusion and roughness maps.">
+      <const name="ALPHA">The alpha channel.</const>
+      <const name="BLUE">The blue channel.</const>
+      <const name="GREEN">The green channel, which is the roughness channel of a packed ORM map.</const>
+      <const name="LUMINANCE">The luminance of the stored red, green and blue values, weighted 0.2126, 0.7152 and 0.0722.</const>
+      <const name="RED">The red channel.  This is the default, and the occlusion channel of a packed ORM map.</const>
+    </constants>
+
+    <constants lookup="VSF" comment="Filter source types.">
+      <const name="ALPHA">As for <code>GRAPHIC</code> except that only the alpha channel is used.</const>
+      <const name="BKGD">An image snapshot of the SVG document under the filter region at the time that the filter element was invoked.</const>
+      <const name="BKGD_ALPHA">As for <code>BKGD</code> but only the alpha channel is used.</const>
+      <const name="FILL">The value of the fill property on the target element for the filter effect.</const>
+      <const name="GRAPHIC">Represents the graphics elements that were the original input into the filter element.</const>
+      <const name="IGNORE">The filter does not require an input source.</const>
+      <const name="PREVIOUS">Use the previous effect as input, or source graphic if no previous effect.</const>
+      <const name="REFERENCE">This value is an assigned name for the filter primitive in the form of a custom-ident. If supplied, then graphics that result from processing this filter primitive can be referenced by an in attribute on a subsequent filter primitive within the same filter element. If no value is provided, the output will only be available for re-use as the implicit input into the next filter primitive if that filter primitive provides no value for its in attribute.</const>
+      <const name="STROKE">The value of the stroke property on the target element for the filter effect.</const>
+    </constants>
+
+  </types>
+  <structs>
+  </structs>
+</book>

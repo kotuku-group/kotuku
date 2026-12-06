@@ -404,14 +404,17 @@ static ERR prepare_native_drop(OBJECTID SurfaceID, objConfig *Snapshot, double X
 
    Snapshot->write("Drop", "Scene", std::to_string(scene->UID));
    Snapshot->write("Drop", "Target", std::to_string(target->UID));
+
    auto coordinate = [](double Value) {
       std::ostringstream stream;
       stream.precision(17);
       stream << Value;
       return stream.str();
    };
+
    Snapshot->write("Drop", "X", coordinate(X));
    Snapshot->write("Drop", "Y", coordinate(Y));
+
    {
       // The module outlives scene destruction, which can itself expire this snapshot.
       auto participants = std::make_unique<std::array<OBJECTID, 2>>(std::array{target->UID, scene->UID});
@@ -420,17 +423,21 @@ static ERR prepare_native_drop(OBJECTID SurfaceID, objConfig *Snapshot, double X
       if (error != ERR::Okay) return error;
       participants.release();
    }
+
    {
       kt::SwitchContext ctx(Snapshot);
       if ((SubscribeAction(target, AC::Free, C_FUNCTION(drop_participant_free)) != ERR::Okay) or
             (SubscribeAction(scene, AC::Free, C_FUNCTION(drop_participant_free)) != ERR::Okay)) return ERR::Failed;
    }
+
    auto callback = target->vpDropPrepare;
    if (not callback.defined()) return ERR::Okay;
    if (callback.stale()) return ERR::Cancelled;
+
    callback.pin();
    auto unpin = kt::Defer([&]() { callback.unpin(); });
    ERR result = ERR::Okay;
+
    if (callback.isC()) {
       kt::SwitchContext ctx(callback.Context);
       auto routine = (ERR (*)(extVectorViewport *, objConfig *, double, double, APTR))callback.Routine;
@@ -439,6 +446,7 @@ static ERR prepare_native_drop(OBJECTID SurfaceID, objConfig *Snapshot, double X
    else sc::Call(callback, std::to_array<ScriptArg>({
       { "Viewport", target, FD_OBJECTPTR }, { "Snapshot", Snapshot, FD_OBJECTPTR }, { "X", X }, { "Y", Y }
    }), result);
+
    return result;
 }
 
@@ -461,8 +469,10 @@ static void notify_dragdrop(OBJECTPTR Object, ACTIONID ActionID, ERR Result, str
    extVectorViewport *target = nullptr;
    std::optional<kt::ScopedObjectLock<extVectorViewport>> saved_target;
    OBJECTID target_id = 0, scene_id = 0;
+
    if (session_id) {
       kt::ScopedObjectLock<objConfig> snapshot(session_id);
+
       if (snapshot.granted() and
             (snapshot->read("Drop", "Scene", scene_id) IS ERR::Okay) and (scene_id IS Self->UID) and
             (snapshot->read("Drop", "Target", target_id) IS ERR::Okay) and
@@ -482,6 +492,7 @@ static void notify_dragdrop(OBJECTPTR Object, ACTIONID ActionID, ERR Result, str
          invert.transform(&x, &y);
       }
    }
+
    if (not target) {
       if (auto pointer = gfx::AccessPointer()) {
          pointer->DragFeedback = 0;
