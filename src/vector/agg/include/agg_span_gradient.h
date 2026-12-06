@@ -63,6 +63,8 @@ public:
     void d2(double v) { m_d2 = iround(v * gradient_subpixel_scale); }
     void fallback(ColorT col) { m_fallback = col; }
 
+    void before_start(color_type Colour) { m_before_start = Colour; }
+
     void prepare() {}
 
     void generate(color_type* span, int x, int y, unsigned len) {
@@ -70,6 +72,7 @@ public:
         if (dd < 1) dd = 1;
         // The fixed-point reciprocal hoists an integer division out of the per-pixel loop.
         const int colour_count = int(m_color_function->size());
+        const auto below = m_before_start.value_or((*m_color_function)[0]);
         const int64_t scale = (int64_t(colour_count) << reciprocal_shift) / dd;
         m_interpolator->begin(x+0.5, y+0.5, len);
         do {
@@ -78,11 +81,12 @@ public:
             if (d IS out_of_bounds) {
                 *span++ = m_fallback;
             }
+            else if (d < m_d1) {
+                *span++ = below;
+            }
             else {
-                d = int((int64_t(d - m_d1) * scale) >> reciprocal_shift);
-                if (d < 0) d = 0;
-                if (d >= colour_count) d = colour_count - 1;
-                *span++ = (*m_color_function)[d];
+                const int64_t index = ((int64_t(d) - m_d1) * scale) >> reciprocal_shift;
+                *span++ = (*m_color_function)[unsigned(std::min<int64_t>(index, colour_count - 1))];
             }
             ++(*m_interpolator);
         }
@@ -96,6 +100,7 @@ private:
     int                m_d1;
     int                m_d2;
     color_type         m_fallback;
+    std::optional<color_type> m_before_start;
 };
 
 template<class ColorT> struct gradient_linear_color {

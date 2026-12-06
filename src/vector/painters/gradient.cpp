@@ -64,6 +64,8 @@ GRADIENT_TABLE * get_gradient_table(extPainter &Painter, double Opacity)
             cols->table[i].a * Opacity);
       }
 
+      Painter.GradientTable->before_start = agg::rgba8(cols->table.before_start,
+         unsigned(cols->table.before_start.a * Opacity));
       return Painter.GradientTable.get();
    }
 }

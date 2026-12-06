@@ -86,7 +86,9 @@ extern OBJECTPTR clVectorImage, clVectorPattern, clVector;
 extern OBJECTPTR clVectorSpiral, clVectorShape, clVectorTransition;
 extern OBJECTPTR glVectorModule;
 
-typedef agg::pod_auto_array<agg::rgba8, 256> GRADIENT_TABLE;
+struct GRADIENT_TABLE : agg::pod_auto_array<agg::rgba8, 256> {
+   agg::rgba8 before_start; // Pad colour below zero, independent of coincident stops at zero.
+};
 namespace agg { class gradient_contour; }
 namespace agg { class gradient_sdf; }
 namespace agg { class gradient_worley; }
