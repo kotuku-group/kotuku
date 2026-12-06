@@ -19,6 +19,10 @@ nearest features, `WEIGHTED` and `PEAKS` combine distances with the seeded featu
 #HeightMax, and `CELL` gives each cell a constant seeded value in [0, 1).  Values are not normalised against the
 drawn area, and the range of each mode is described in #WorleyMode.
 
+`CELL_RADIUS` gives the fraction of the distance from the nearest seed to its cell boundary along the ray through
+the sample.  It requires the Euclidean metric.  Thresholding a single octave at 0.7 retains a similar outline
+at 70% of each cell's radius when selecting values below the threshold.
+
 #Octaves sums independently seeded layers, each sampled #Lacunarity times more finely than the last and weighted by
 #Persistence.  The sum is divided by the total weight, so several octaves stay within the range of a single octave.
 #PeriodX and #PeriodY make the pattern repeat after a whole number of cells.
@@ -34,8 +38,9 @@ is displayed as 135 rather than 64.  Draw the effect in an sRGB filter to displa
 drawn as authored in either colour space.
 
 Some combinations of fields can only be checked when the effect is drawn, because fields may be set in any order.
-`CELL` with more than one octave, a period with an #Angle that is not a multiple of 360, and a periodic octave
-stack with a non-integer #Lacunarity each cause the effect to draw nothing.  `Draw` then logs a warning and returns
+`CELL_RADIUS` with a non-Euclidean metric, `CELL` with more than one octave, a period with an #Angle that is not a multiple
+of 360, and a periodic octave stack with a non-integer #Lacunarity each cause the effect to draw nothing.
+`Draw` then logs a warning and returns
 `ERR::InvalidValue`.  `Draw` also returns `ERR::OutOfRange` if the lattice coordinates of the drawn area would
 exceed 2^52, beyond which cell positions are not exact.
 
@@ -165,6 +170,9 @@ static ERR validate_cellular(const extCellularFX *Self, const cellular_params &P
    if (cellular_check(Params) != ERR::Okay) {
       if ((Params.Mode IS cellular_mode::CELL) and (Params.Octaves > 1)) {
          log.warning("#%d: The CELL mode supports one octave only.", Self->UID);
+      }
+      else if ((Params.Mode IS cellular_mode::CELL_RADIUS) and (Params.Metric != WLM::EUCLIDEAN)) {
+         log.warning("#%d: CELL_RADIUS requires the Euclidean metric.", Self->UID);
       }
       else log.warning("#%d: A periodic octave stack requires an integer Lacunarity.", Self->UID);
       return ERR::InvalidValue;
@@ -699,13 +707,14 @@ regular grid (Jitter 0), `F1` reaches about 0.707, 1 or 0.5 at cell corners unde
 metrics, and `F2` is 1 at a cell centre under every metric.  `WEIGHTED` and `PEAKS` may be negative.  `IMAGE` output
 clamps every mode to [0, 1]; use a colour ramp, @RemapFX or `HEIGHT` output to work with other ranges.
 
-The `CELL` mode supports one octave only.
+`CELL_RADIUS` gives 0 at the seed and 1 on its Euclidean Voronoi boundary.  With several octaves the result
+is the amplitude-weighted mean of the individual radius fields.  The `CELL` mode supports one octave only.
 
 *********************************************************************************************************************/
 
 static ERR CELLULARFX_SET_WorleyMode(extCellularFX *Self, WLF Value)
 {
-   if ((int(Value) < int(WLF::F1)) or (int(Value) > int(WLF::CELL))) return ERR::OutOfRange;
+   if ((int(Value) < int(WLF::F1)) or (int(Value) > int(WLF::CELL_RADIUS))) return ERR::OutOfRange;
    return update_cellular(Self, Self->WorleyMode, Value);
 }
 
@@ -744,7 +753,7 @@ ERR cellular_xml(const extFilterEffect &Base, filter_xml_element &Element)
    if (Effect.Angle != 0) Element.attribute("angle", Effect.Angle);
    if (Effect.Jitter != 1.0) Element.attribute("jitter", Effect.Jitter);
 
-   static constexpr std::string_view modes[] = { "f1", "f2-f1", "f2", "weighted", "peaks", "cell" };
+   static constexpr std::string_view modes[] = { "f1", "f2-f1", "f2", "weighted", "peaks", "cell", "cell-radius" };
    if (Effect.WorleyMode != WLF::F1) Element.attribute("mode", modes[int(Effect.WorleyMode)]);
 
    static constexpr std::string_view metrics[] = { "euclidean", "manhattan", "chebyshev" };

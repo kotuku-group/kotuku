@@ -450,7 +450,7 @@ defaults to X.  Sets @CellularFX.OriginX and @CellularFX.OriginY.</li>
 @CellularFX.Angle, @CellularFX.Jitter, @CellularFX.HeightMin, @CellularFX.HeightMax, @CellularFX.Persistence and
 @CellularFX.Lacunarity.</li>
 <li>`numOctaves`: the number of layers, 1 to 12.  Sets @CellularFX.Octaves.</li>
-<li>`mode`: `f1` (the default), `f2`, `f2-f1`, `weighted`, `peaks` or `cell`.  Sets @CellularFX.WorleyMode.</li>
+<li>`mode`: `f1` (the default), `f2`, `f2-f1`, `weighted`, `peaks`, `cell` or `cell-radius` (Euclidean).  Sets @CellularFX.WorleyMode.</li>
 <li>`metric`: `euclidean` (the default), `manhattan` or `chebyshev`.  Sets @CellularFX.WorleyMetric.</li>
 <li>`period`: whole numbers of cells after which the pattern repeats horizontally and, optionally, vertically.  The
 vertical period defaults to the horizontal one.  Sets @CellularFX.PeriodX and @CellularFX.PeriodY.</li>

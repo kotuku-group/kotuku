@@ -284,7 +284,7 @@ defaults to X.  Sets <class name="CellularFX" field="OriginX">CellularFX.OriginX
 <class name="CellularFX" field="Angle">CellularFX.Angle</class>, <class name="CellularFX" field="Jitter">CellularFX.Jitter</class>, <class name="CellularFX" field="HeightMin">CellularFX.HeightMin</class>, <class name="CellularFX" field="HeightMax">CellularFX.HeightMax</class>, <class name="CellularFX" field="Persistence">CellularFX.Persistence</class> and
 <class name="CellularFX" field="Lacunarity">CellularFX.Lacunarity</class>.</li>
 <li><code>numOctaves</code>: the number of layers, 1 to 12.  Sets <class name="CellularFX" field="Octaves">CellularFX.Octaves</class>.</li>
-<li><code>mode</code>: <code>f1</code> (the default), <code>f2</code>, <code>f2-f1</code>, <code>weighted</code>, <code>peaks</code> or <code>cell</code>.  Sets <class name="CellularFX" field="WorleyMode">CellularFX.WorleyMode</class>.</li>
+<li><code>mode</code>: <code>f1</code> (the default), <code>f2</code>, <code>f2-f1</code>, <code>weighted</code>, <code>peaks</code>, <code>cell</code> or <code>cell-radius</code> (Euclidean).  Sets <class name="CellularFX" field="WorleyMode">CellularFX.WorleyMode</class>.</li>
 <li><code>metric</code>: <code>euclidean</code> (the default), <code>manhattan</code> or <code>chebyshev</code>.  Sets <class name="CellularFX" field="WorleyMetric">CellularFX.WorleyMetric</class>.</li>
 <li><code>period</code>: whole numbers of cells after which the pattern repeats horizontally and, optionally, vertically.  The
 vertical period defaults to the horizontal one.  Sets <class name="CellularFX" field="PeriodX">CellularFX.PeriodX</class> and <class name="CellularFX" field="PeriodY">CellularFX.PeriodY</class>.</li>

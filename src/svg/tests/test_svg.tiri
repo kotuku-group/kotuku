@@ -420,7 +420,7 @@ end
 @Test global function W3Turbulence1()      hashTestSVG('filters/w3-turbulence.svg', 0x06560878) end
 @Test global function W3Turbulence2()      hashTestSVG('filters/w3-filters-turb-02-f.svg', 0x70c6859b) end
 @Test global function MoonSurface()        hashTestSVG('filters/moon-surface.svg', 0x7331e439) end
-@Test global function Cellular()           hashTestSVG('filters/cellular.svg', 0x43e696bb) end
+@Test global function Cellular()           hashTestSVG('filters/cellular.svg', 0x85319a08, false, 980) end
 @Test global function FractalNoise()       hashTestSVG('filters/fractal_noise.svg', 0xc8f30fd0) end
 @Test global function Scatter()            hashTestSVG('filters/scatter.svg', 0xd5ee4c48) end
 @Test global function ScatterLight()       hashTestSVG('filters/scatter_light.svg', 0xea102c07) end

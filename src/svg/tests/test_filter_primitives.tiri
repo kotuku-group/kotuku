@@ -3413,20 +3413,23 @@ end
       <feDistantLight azimuth="45" elevation="40"/>
    </xvg:feLighting>
    <xvg:feCellular seed="4" mode="cell" colormap="cmap:rocket" x="4" y="6" width="20" height="30" result="cells"/>
+   <xvg:feCellular mode="cell-radius" x="40" y="50" width="16" height="10" result="radii"/>
    <xvg:feCellular seed="5" mode="peaks" period="4 2" cellSize="8" x="30" y="8" width="30" height="40"
       result="ramp">
       <stop offset="0" stop-color="#102030"/>
       <stop offset="0.5" stop-color="#40a0c0"/>
       <stop offset="1" stop-color="#e0f4ff"/>
    </xvg:feCellular>
-   <feMerge><feMergeNode in="lit"/><feMergeNode in="cells"/><feMergeNode in="ramp"/></feMerge>]]
+   <feMerge><feMergeNode in="lit"/><feMergeNode in="radii"/><feMergeNode in="cells"/><feMergeNode in="ramp"/>
+   </feMerge>]]
    local svg <close> = document(effects, nil, 64, KOTUKU_NS, 'filterUnits="userSpaceOnUse"')
    local original <close> = draw(svg, 64)
    local xml = effectXML(svg)
    for _, expected in array<str> { 'seed="-9007199254740993"', 'cellSize="25% 12"', 'origin="3 4.5"',
       'angle="30"', 'jitter="0.5"', 'mode="f2-f1"', 'metric="manhattan"', 'heightMin="-1"', 'heightMax="2"',
       'numOctaves="3"', 'persistence="0.25"', 'lacunarity="3"', 'xvg:outputMode="height"', 'mode="cell"',
-      'colormap="cmap:rocket"', 'mode="peaks"', 'period="4 2"', 'cellSize="8"', '<stop offset="0.5"' } do
+      'colormap="cmap:rocket"', 'mode="cell-radius"', 'mode="peaks"', 'period="4 2"', 'cellSize="8"',
+      '<stop offset="0.5"' } do
       assert(xml.find(expected, 0, true), f'XMLDef must write {expected}: {xml}')
    end
 
