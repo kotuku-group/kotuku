@@ -2162,6 +2162,7 @@ static void fill_gradient(VectorState &State, const TClipRectangle<double> &Boun
       typedef agg::span_gradient<agg::rgba8, interpolator_type, Method, color_array_type> span_gradient_type;
 
       span_gradient_type span_gradient(span_interpolator, SpreadMethod, *Table, SpanA, SpanB);
+      if (Gradient.SpreadMethod IS VSPREAD::PAD) span_gradient.before_start(Table->before_start);
 
       // Spans are clipped to RenderBase before colours are generated, so a zoomed gradient only pays for its visible
       // pixels.

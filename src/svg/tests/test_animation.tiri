@@ -2103,6 +2103,27 @@ end
       <rect x="4" y="4" width="32" height="32" fill="url(#g)"/>]], 'spreadMethod', 'reflect', 'pad', true)
 end
 
+@Test global function PaddedGradientWithCoincidentStartStops()
+   local svg <close> = layoutDocument([[
+      <linearGradient id="edge" gradientUnits="userSpaceOnUse" x1="8.5" x2="24.5" spreadMethod="reflect">
+         <stop offset="0" stop-color="red"/><stop offset="0" stop-color="blue"/><stop offset="1" stop-color="blue"/>
+         <animate attributeName="spreadMethod" to="pad" begin="2s" dur="2s" fill="freeze"/>
+      </linearGradient>
+      <rect width="48" height="48" fill="url(#edge)" fill-opacity=".5"/>]])
+   local bmp <close> = obj.new('bitmap', { width=48, height=48, bitsPerPixel=32 })
+   svg.scene.bitmap = bmp
+   for time in values(array<double> { 2.99, 3, 5, 1 }) do
+      check svg.acSeek(time, SEEK_START)
+      check svg.scene.acDraw()
+      for x in values(array<int> { 7, 8, 9 }) do
+         local p = mGfx.ReadRGBPixel(bmp, x, 20)
+         local red = time >= 3 and x < 8
+         assert(p.green > 120 and p.green < 136 and (red ? p.red is 255 : p.blue is 255) and
+            (red ? p.blue : p.red) is p.green, f'Unexpected gradient colour at x={x}, time={time}')
+      end
+   end
+end
+
 @Test global function ClipPathUnitsAnimation()
    checkDefinitionSwitch([[
       <clipPath id="c" clipPathUnits="{value}"><rect width="1" height="1"/>{animation}</clipPath>
