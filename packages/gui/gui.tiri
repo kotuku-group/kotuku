@@ -698,10 +698,7 @@ end
 ----------------------------------------------------------------------------------------------------------------------
 
 function modifyAlpha(Colour:str!, Alpha:num!):str
-   mVec.ReadPainter(nil, Colour, glPainter)
-   nrgb = glPainter.colour
-   rgb = gui.nrgb(nrgb.red, nrgb.green, nrgb.blue, nrgb.alpha)
-   return tostring(rgb.withAlpha(Alpha))
+   return tostring(gui.colour(Colour).withAlpha(Alpha))
 end
 
 ----------------------------------------------------------------------------------------------------------------------

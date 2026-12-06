@@ -5,533 +5,763 @@
 
    namespace gui
 
-----------------------------------------------------------------------------------------------------------------------
--- HSV metatable
+local glPainter = struct<VectorPainter>
+local glStateKey <const> = { }
 
-gui.mtHSV = {
-   __context = true, -- Make all members entities
-   __name    = "HSV",
-   __newindex = function(Key, Value)
-      raise f'Table structure is immutable: Cannot set {Key}'
-   end,
-   __eq = function(Other:table!):bool
-      return &h is Other.h and &s is Other.s and &v is Other.v and &a is Other.a
-   end,
-   __tostring = function():str -- Returns an SVG compliant colour string
-      if &a is 1 or &a is nil then
-         return string.format('hsv(%g,%g%%,%g%%)', &h, &s * 100, &v * 100)
-      else
-         return string.format('hsv(%g,%g%%,%g%%,%g)', &h, &s * 100, &v * 100, &a)
-      end
-   end
+local VALID_SPACES <const> = {
+   ['srgb']        = 'srgb',
+   ['srgb-linear'] = 'srgb-linear',
+   ['linear']      = 'srgb-linear',
+   ['oklch']       = 'oklch',
+   ['oklab']       = 'oklab',
+   ['hsv']         = 'hsv',
+   ['hsl']         = 'hsl',
+   ['display-p3']  = 'display-p3',
+   ['p3']          = 'display-p3'
 }
 
-gui.mtHSV.__index = gui.mtHSV
-
 ----------------------------------------------------------------------------------------------------------------------
--- sRGB metatable
+-- Internal colour math helpers
 
-gui.mtRGB = {
-   __context = true,
-   __name    = "RGB",
-   __newindex = function(Key, Value)
-      raise f'Table structure is immutable: Cannot set {Key}'
-   end,
-   __eq = function(Other:table!):bool
-      return &r is Other.r and &g is Other.g and &b is Other.b and &a is Other.a
-   end,
-   __tostring = function():str -- Returns an SVG compliant colour string
-      -- Channels are rounded rather than truncated, so a value such as 239.99 is written as 240
-      r = math.round((&r ?? 0) * 255)
-      g = math.round((&g ?? 0) * 255)
-      b = math.round((&b ?? 0) * 255)
-      if &a is nil or &a >= 1 then
-         return string.format('rgb(%d %d %d)', r, g, b)
-      else
-         return string.format('rgb(%d %d %d / %g)', r, g, b, &a)
-      end
-   end
-}
-
-gui.mtRGB.__index = gui.mtRGB
-
-----------------------------------------------------------------------------------------------------------------------
--- OKLCH metatable
-
-gui.mtOKLCH = {
-   __context = true,
-   __name    = "OKLCH",
-   __newindex = function(Key, Value)
-      raise f'Table structure is immutable: Cannot set {Key}'
-   end,
-   __eq = function(Other:table!):bool
-      return &okl is Other.okl and &okc is Other.okc and &okh is Other.okh and &a is Other.a
-   end,
-   __tostring = function():str
-      if &a is 1 or &a is nil then
-         return string.format('oklch(%g %g %g)', &okl, &okc, &okh)
-      else
-         return string.format('oklch(%g %g %g / %g)', &okl, &okc, &okh, &a)
-      end
-   end
-}
-
-gui.mtOKLCH.__index = gui.mtOKLCH
-
-----------------------------------------------------------------------------------------------------------------------
-
-@Doc(text=[[
-@desc Returns an OKLCH colour table that uses the gui.mtOKLCH metatable.  Channels are stored without clamping.
-@input Lightness in the range [0,1], defaults to 0.
-@input Chroma, normally non-negative and typically 0 - 0.4, defaults to 0.
-@input Hue in degrees, defaults to 0.  Values outside [0,360) are wrapped around the colour wheel.
-@input Alpha in the range [0,1], defaults to 1.
-@result OKLCH colour table with okl, okc, okh and a fields.
-]])
-gui.oklch = function(L:num, C:num, H:num, A:num):table
-   L ?= 0
-   C ?= 0
-   H ?= 0
-   A ?= 1
-   H = ((H % 360) + 360) % 360
-   return setmetatable({ okl = L, okc = C, okh = H, a = A }, gui.mtOKLCH)
+function normaliseSpace(Space:str!):str
+   canonical = VALID_SPACES[Space.lower()]
+   assert(canonical, f'Unsupported colourspace "{Space}"')
+   return canonical
 end
 
-----------------------------------------------------------------------------------------------------------------------
+function detectColourSpace(Value:str!):str
+   text = Value.trim().lower()
+   if text.startsWith('oklch(') then return 'oklch'
+   elseif text.startsWith('oklab(') then return 'oklab'
+   elseif text.startsWith('hsv(') then return 'hsv'
+   elseif text.startsWith('hsl(') or text.startsWith('hsla(') then return 'hsl'
+   elseif text.startsWith('color(') then
+      body = text.sub(6).trim()
+      if body.startsWith('srgb-linear') then return 'srgb-linear'
+      elseif body.startsWith('display-p3') then return 'display-p3'
+      end
+   end
+   return 'srgb'
+end
 
-@Doc(text=[[
-@desc Linearly blends this colour toward another colour in OKLCH space, including the alpha channel.  Hue follows
-the shortest path around the colour wheel.  When hues are exactly 180 degrees apart, the blend increases the hue.
-A colour with zero chroma borrows the other colour's hue so that blending from grey does not introduce a hue shift.
-@input Target colour table with okl, okc, okh and a fields.
-@input Blend ratio, where 0 returns this colour and 1 returns the target.  Defaults to 0.5.  Values outside [0,1]
-extrapolate and are not clamped.
-@result New OKLCH colour table (gui.mtOKLCH) with hue normalised to [0,360).
-]])
-function gui.mtOKLCH.interpolate(New:table!, Ratio:num):table
-   Ratio ?= 0.5
-   h = &okh
-   target_h = New.okh
-   if &okc is 0 then h = target_h end
-   if New.okc is 0 then target_h = h end
-   delta = (((target_h - h) % 360) + 540) % 360 - 180
+function srgbToLinear(U:num!):num
+   value = math.abs(U)
+   linear = (value <= 0.04045) ? (value / 12.92) : (((value + 0.055) / 1.055) ** 2.4)
+   return U < 0 ? -linear : linear
+end
+
+function linearToSRGB(U:num!):num
+   value = math.abs(U)
+   encoded = (value <= 0.0031308) ? (value * 12.92) : (1.055 * (value ** (1 / 2.4)) - 0.055)
+   return U < 0 ? -encoded : encoded
+end
+
+function wrapHue(H:num!):num
+   return ((H % 360) + 360) % 360
+end
+
+function interpolateHue(H1:num!, H2:num!, Ratio:num!):num
+   delta = (((H2 - H1) % 360) + 540) % 360 - 180
    if delta is -180 then delta = 180 end
-   return gui.oklch(
-      &okl + ((New.okl - &okl) * Ratio),
-      &okc + ((New.okc - &okc) * Ratio),
-      h + (delta * Ratio),
-      &a + ((New.a - &a) * Ratio)
-   )
+   return wrapHue(H1 + (delta * Ratio))
 end
 
-----------------------------------------------------------------------------------------------------------------------
-
-@Doc(text=[[
-@desc Converts the colour to an OKLab table.  The alpha channel is copied unchanged.
-@result OKLab table with okl, oka, okb and a fields.
-]])
-function gui.mtOKLCH.toOKLab():table
-   h = math.rad(&okh)
-   return { okl = &okl, oka = &okc * math.cos(h), okb = &okc * math.sin(h), a = &a }
-end
-
-----------------------------------------------------------------------------------------------------------------------
-
-@Doc(text=[[
-@desc Converts the colour to an RGB colour table (gui.mtRGB).  The alpha channel is copied unchanged.  Colours
-outside the sRGB gamut retain channel values outside [0,1]; no clipping or gamut mapping is applied.
-@result RGB colour table with r, g, b and a fields.
-]])
-function gui.mtOKLCH.toRGB():table
-   lab = &toOKLab()
-
+function oklabToSRGB(L:num!, A:num!, B:num!):<num, num, num>
    -- Inverse OKLab matrices: https://bottosson.github.io/posts/oklab/#converting-from-linear-srgb-to-oklab
-   lms_l = (lab.okl + 0.3963377774 * lab.oka + 0.2158037573 * lab.okb) ** 3
-   lms_m = (lab.okl - 0.1055613458 * lab.oka - 0.0638541728 * lab.okb) ** 3
-   lms_s = (lab.okl - 0.0894841775 * lab.oka - 1.2914855480 * lab.okb) ** 3
+   lms_l = (L + 0.3963377774 * A + 0.2158037573 * B) ** 3
+   lms_m = (L - 0.1055613458 * A - 0.0638541728 * B) ** 3
+   lms_s = (L - 0.0894841775 * A - 1.2914855480 * B) ** 3
 
-   r =  4.0767416621 * lms_l - 3.3077115913 * lms_m + 0.2309699292 * lms_s
-   g = -1.2684380046 * lms_l + 2.6097574011 * lms_m - 0.3413193965 * lms_s
-   b = -0.0041960863 * lms_l - 0.7034186147 * lms_m + 1.7076147010 * lms_s
+   lr =  4.0767416621 * lms_l - 3.3077115913 * lms_m + 0.2309699292 * lms_s
+   lg = -1.2684380046 * lms_l + 2.6097574011 * lms_m - 0.3413193965 * lms_s
+   lb = -0.0041960863 * lms_l - 0.7034186147 * lms_m + 1.7076147010 * lms_s
 
-   function gamma(U:num!):num
-      value = math.abs(U)
-      encoded = (value <= 0.0031308) ? (value * 12.92) : (1.055 * (value ** (1 / 2.4)) - 0.055)
-      return U < 0 ? -encoded : encoded
-   end
-
-   return setmetatable({ r = gamma(r), g = gamma(g), b = gamma(b), a = &a }, gui.mtRGB)
+   return linearToSRGB(lr), linearToSRGB(lg), linearToSRGB(lb)
 end
 
-----------------------------------------------------------------------------------------------------------------------
-
-@Doc(text=[[
-@desc Returns a copy of the colour with its alpha multiplied by the given factor.
-@input Alpha multiplier, normally in the range [0,1].
-@result New OKLCH colour table (gui.mtOKLCH), with unchanged lightness, chroma and hue.
-]])
-function gui.mtOKLCH.withAlpha(Alpha:num!):table
-   return gui.oklch(&okl, &okc, &okh, &a * Alpha)
+function oklchToSRGB(L:num!, C:num!, H:num!):<num, num, num>
+   rad = math.rad(H)
+   return oklabToSRGB(L, C * math.cos(rad), C * math.sin(rad))
 end
 
-----------------------------------------------------------------------------------------------------------------------
-
-@Doc(text=[[
-@desc Returns an HSV colour table that uses the gui.mtHSV metatable.
-@input Hue in degrees, defaults to 0.
-@input Saturation in the range [0,1], defaults to 0.
-@input Value (brightness) in the range [0,1], defaults to 0.
-@input Alpha in the range [0,1], defaults to 1.
-@result HSV colour table with h, s, v and a fields.
-]])
-gui.hsv = function(H:num, S:num, V:num, A:num):table
-   H ?= 0
-   S ?= 0
-   V ?= 0
-   A ?= 1
-   return setmetatable({ h = H, s = S, v = V, a = A }, gui.mtHSV)
-end
-
-----------------------------------------------------------------------------------------------------------------------
-
-@Doc(text=[[
-@desc Linearly blends this colour toward another colour in HSV space, including the alpha channel.  Hue follows the
-shortest path around the colour wheel, so blending from 350 to 10 degrees passes through 0 rather than 180.  When the
-two hues are exactly 180 degrees apart, the blend increases the hue.
-@input Target colour table with h, s, v and a fields.
-@input Blend ratio, where 0 returns this colour and 1 returns the target.  Defaults to 0.5.  Values outside [0,1]
-extrapolate and are not clamped.
-@result New HSV colour table (gui.mtHSV) holding the blended channels, with the hue normalised to [0,360).
-]])
-function gui.mtHSV.interpolate(New:table!, Ratio:num):table
-   Ratio ?= 0.5
-   -- Wrap the hue delta into [-180,180) so that the blend takes the shortest path around the colour wheel
-   delta = (((New.h - &h) % 360) + 540) % 360 - 180
-   if delta is -180 then delta = 180 end
-   h = (((&h + (delta * Ratio)) % 360) + 360) % 360
-   return setmetatable({
-      a = &a + ((New.a - &a) * Ratio),
-      h = h,
-      s = &s + ((New.s - &s) * Ratio),
-      v = &v + ((New.v - &v) * Ratio)
-   }, gui.mtHSV)
-end
-
-----------------------------------------------------------------------------------------------------------------------
-
-@Doc(text=[[
-@desc Converts the colour to an RGB colour table (gui.mtRGB).  Hues outside [0,360) are wrapped around the colour
-wheel, so -10 is treated as 350 and 370 as 10.  The alpha channel is copied unchanged.
-@result RGB colour table with r, g, b and a fields normalised to [0,1].
-]])
-function gui.mtHSV.toRGB():table
-   h = (((&h % 360) + 360) % 360) / 60 -- Tiri's % truncates, so negative hues need the extra wrap
-   s = &s
-   v = &v
+function hsvToSRGB(H:num!, S:num!, V:num!):<num, num, num>
+   h = wrapHue(H) / 60
    i = math.floor(h)
    f = h - i
    if (i & 1) is 0 then f = 1 - f end
-   m = v * (1 - s)
-   n = v * (1 - s * f)
+   m = V * (1 - S)
+   n = V * (1 - S * f)
 
    if i is 6 or i is 0 then
-      return setmetatable({ r = v, g = n, b = m, a = &a }, gui.mtRGB)
+      return V, n, m
    elseif i is 1 then
-      return setmetatable({ r = n, g = v, b = m, a = &a }, gui.mtRGB)
+      return n, V, m
    elseif i is 2 then
-      return setmetatable({ r = m, g = v, b = n, a = &a }, gui.mtRGB)
+      return m, V, n
    elseif i is 3 then
-      return setmetatable({ r = m, g = n, b = v, a = &a }, gui.mtRGB)
+      return m, n, V
    elseif i is 4 then
-      return setmetatable({ r = n, g = m, b = v, a = &a }, gui.mtRGB)
+      return n, m, V
    elseif i is 5 then
-      return setmetatable({ r = v, g = m, b = n, a = &a }, gui.mtRGB)
+      return V, m, n
    else
-      return setmetatable({ r = 0, g = 0, b = 0, a = &a }, gui.mtRGB)
+      return 0, 0, 0
    end
 end
 
+function hslToSRGB(H:num!, S:num!, L:num!):<num, num, num>
+   if S is 0 then return L, L, L end
+
+   function hueToRGB(P:num!, Q:num!, T:num!):num
+      if T < 0 then T += 1 end
+      if T > 1 then T -= 1 end
+      if T < 1 / 6 then return P + (Q - P) * 6 * T end
+      if T < 1 / 2 then return Q end
+      if T < 2 / 3 then return P + (Q - P) * (2 / 3 - T) * 6 end
+      return P
+   end
+
+   h = wrapHue(H) / 360
+   q = (L < 0.5) ? (L * (1 + S)) : (L + S - L * S)
+   p = 2 * L - q
+   return hueToRGB(p, q, h + 1 / 3), hueToRGB(p, q, h), hueToRGB(p, q, h - 1 / 3)
+end
+
+function displayP3ToSRGB(R:num!, G:num!, B:num!):<num, num, num>
+   lr = srgbToLinear(R)
+   lg = srgbToLinear(G)
+   lb = srgbToLinear(B)
+
+   -- Linear Display P3 -> Linear sRGB (CSS Color 4)
+   sr =  1.22494017628056    * lr - 0.22494017628056    * lg
+   sg = -0.04205695470968816 * lr + 1.042056954709688   * lg
+   sb = -0.01963755459033443 * lr - 0.07863604555063189 * lg + 1.098273600140966 * lb
+
+   return linearToSRGB(sr), linearToSRGB(sg), linearToSRGB(sb)
+end
+
 ----------------------------------------------------------------------------------------------------------------------
+-- Private cache accessors (must not be mutated by callers)
+
+function getLinear(State:table!):table
+   cached = State.cache.linear
+   if not cached then
+      cached = {
+         r = srgbToLinear(State.r),
+         g = srgbToLinear(State.g),
+         b = srgbToLinear(State.b),
+         a = State.a
+      }
+      State.cache.linear = cached
+   end
+   return cached
+end
+
+function getOKLab(State:table!):table
+   cached = State.cache.oklab
+   if not cached then
+      if State.cache.oklch then
+         lch = State.cache.oklch
+         rad = math.rad(lch.okh)
+         cached = {
+            okl = lch.okl,
+            oka = lch.okc * math.cos(rad),
+            okb = lch.okc * math.sin(rad),
+            a   = State.a
+         }
+         State.cache.oklab = cached
+         return cached
+      end
+
+      linear = getLinear(State)
+
+      -- Linear sRGB -> LMS (OKLab M1 matrix)
+      lms_l = 0.4122214708 * linear.r + 0.5363325363 * linear.g + 0.0514459929 * linear.b
+      lms_m = 0.2119034982 * linear.r + 0.6806995451 * linear.g + 0.1073969566 * linear.b
+      lms_s = 0.0883024619 * linear.r + 0.2817188376 * linear.g + 0.6299787005 * linear.b
+
+      -- Signed cube roots support RGB channels outside the sRGB gamut
+      lms_l = lms_l < 0 ? -(math.abs(lms_l) ** (1 / 3)) : lms_l ** (1 / 3)
+      lms_m = lms_m < 0 ? -(math.abs(lms_m) ** (1 / 3)) : lms_m ** (1 / 3)
+      lms_s = lms_s < 0 ? -(math.abs(lms_s) ** (1 / 3)) : lms_s ** (1 / 3)
+
+      -- LMS -> OKLab (M2 matrix)
+      cached = {
+         okl = 0.2104542553 * lms_l + 0.7936177850 * lms_m - 0.0040720468 * lms_s,
+         oka = 1.9779984951 * lms_l - 2.4285922050 * lms_m + 0.4505937099 * lms_s,
+         okb = 0.0259040371 * lms_l + 0.7827717662 * lms_m - 0.8086757660 * lms_s,
+         a   = State.a
+      }
+      State.cache.oklab = cached
+   end
+   return cached
+end
+
+function getOKLCH(State:table!):table
+   cached = State.cache.oklch
+   if not cached then
+      lab = getOKLab(State)
+      c = math.sqrt(lab.oka * lab.oka + lab.okb * lab.okb)
+      if c < 0.0000001 then
+         cached = { okl = lab.okl, okc = 0, okh = 0, a = State.a }
+      else
+         cached = { okl = lab.okl, okc = c, okh = wrapHue(math.deg(math.atan2(lab.okb, lab.oka))), a = State.a }
+      end
+      State.cache.oklch = cached
+   end
+   return cached
+end
+
+function getHSV(State:table!):table
+   cached = State.cache.hsv
+   if not cached then
+      r, g, b = State.r, State.g, State.b
+      max = math.max(r, g, b)
+      min = math.min(r, g, b)
+      local h = 0
+      local s = 0
+
+      if max > 0 then
+         delta = max - min
+         s = delta / max
+         if s != 0 then
+            if r >= max then
+               h = (g - b) / delta
+            elseif g >= max then
+               h = 2.0 + (b - r) / delta
+            else
+               h = 4.0 + (r - g) / delta
+            end
+            h = wrapHue(h * 60)
+         end
+      end
+
+      cached = { h = h, s = s, v = max, a = State.a }
+      State.cache.hsv = cached
+   end
+   return cached
+end
+
+function getHSL(State:table!):table
+   cached = State.cache.hsl
+   if not cached then
+      r, g, b = State.r, State.g, State.b
+      max = math.max(r, g, b)
+      min = math.min(r, g, b)
+      l = (max + min) / 2
+      local h = 0
+      local s = 0
+
+      if max != min then
+         delta = max - min
+         s = (l > 0.5) ? (delta / (2 - max - min)) : (delta / (max + min))
+         if r >= max then
+            h = (g - b) / delta
+         elseif g >= max then
+            h = 2.0 + (b - r) / delta
+         else
+            h = 4.0 + (r - g) / delta
+         end
+         h = wrapHue(h * 60)
+      end
+
+      cached = { h = h, s = s, l = l, a = State.a }
+      State.cache.hsl = cached
+   end
+   return cached
+end
+
+function getDisplayP3(State:table!):table
+   cached = State.cache.p3
+   if not cached then
+      linear = getLinear(State)
+
+      -- sRGB linear -> XYZ D65
+      x = 0.4124564 * linear.r + 0.3575761 * linear.g + 0.1804375 * linear.b
+      y = 0.2126729 * linear.r + 0.7151522 * linear.g + 0.0721750 * linear.b
+      z = 0.0193339 * linear.r + 0.1191920 * linear.g + 0.9503041 * linear.b
+
+      -- XYZ D65 -> Display P3 linear
+      pr =  2.4934969 * x - 0.9313836 * y - 0.4027108 * z
+      pg = -0.8294890 * x + 1.7626641 * y + 0.0236247 * z
+      pb =  0.0358458 * x - 0.0761724 * y + 0.9568845 * z
+
+      cached = { r = linearToSRGB(pr), g = linearToSRGB(pg), b = linearToSRGB(pb), a = State.a }
+      State.cache.p3 = cached
+   end
+   return cached
+end
+
+function makeColour(R:num!, G:num!, B:num!, A:num, Space:str, KV:table, Seed:table):table
+   space = Space ? normaliseSpace(Space) : 'srgb'
+   alpha = (A != nil) ? A : 1
+   local extra
+   if KV then
+      extra = { }
+      for k, v in KV do extra[k] = v end
+   end
+
+   instance = setmetatable({
+      [glStateKey] = {
+         r = R, g = G, b = B, a = alpha,
+         colourspace = space,
+         cache = Seed ?? { },
+         extra = extra
+      }
+   }, gui.mtColour)
+   return instance
+end
+
+function getState(Colour:any):table
+   if Colour is <table> then return rawget(Colour, glStateKey) end
+   return nil
+end
+
+function requireState(Colour:any!, Context:str!):table
+   state = getState(Colour)
+   assert(state, f'{Context} expects a gui.mtColour object')
+   return state
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Unified Colour metatable
+
+gui.mtColour = {
+   __context = true,
+   __name    = "Colour",
+   __index = function(Key:any):any
+      method = rawget(gui.mtColour, Key)
+      if method != nil then return method end
+
+      state = rawget(&&, glStateKey)
+      state ?! return nil
+
+      if Key is 'r' or Key is 'g' or Key is 'b' or Key is 'a' or Key is 'colourspace' then
+         return state[Key]
+      end
+
+      if state.extra and (Key in state.extra) then
+         return state.extra[Key]
+      end
+
+      return nil
+   end,
+   __newindex = function(Key:any, Value:any)
+      if Key is 'colourspace' then
+         assert(Value is <str>, 'colourspace must be a string')
+         state = requireState(&&, 'Setting colourspace')
+         state.colourspace = normaliseSpace(Value)
+         return
+      end
+      raise f'Colour is immutable: Cannot set {Key}'
+   end,
+   __eq = function(Other:table!):bool
+      a = getState(&&)
+      b = getState(Other)
+      if (not a) or (not b) then return false end
+      eps <const> = 1e-12
+      return math.abs(a.r - b.r) <= eps and math.abs(a.g - b.g) <= eps
+         and math.abs(a.b - b.b) <= eps and math.abs(a.a - b.a) <= eps
+   end,
+   __tostring = function():str
+      state = requireState(&&, 'tostring()')
+      space = state.colourspace
+      a = state.a
+      r, g, b = state.r, state.g, state.b
+      out_of_gamut = r < 0 or r > 1 or g < 0 or g > 1 or b < 0 or b > 1
+
+      -- HSL can only represent colours in the sRGB gamut.
+      if space is 'hsl' and out_of_gamut then space = 'srgb' end
+
+      if space is 'oklch' then
+         c = getOKLCH(state)
+         if a >= 1 then
+            return string.format('oklch(%g %g %g)', c.okl, c.okc, c.okh)
+         else
+            return string.format('oklch(%g %g %g / %g)', c.okl, c.okc, c.okh, a)
+         end
+      elseif space is 'oklab' then
+         c = getOKLab(state)
+         if a >= 1 then
+            return string.format('oklab(%g %g %g)', c.okl, c.oka, c.okb)
+         else
+            return string.format('oklab(%g %g %g / %g)', c.okl, c.oka, c.okb, a)
+         end
+      elseif space is 'hsv' then
+         c = getHSV(state)
+         if a >= 1 then
+            return string.format('hsv(%g %g%% %g%%)', c.h, c.s * 100, c.v * 100)
+         else
+            return string.format('hsv(%g %g%% %g%% / %g)', c.h, c.s * 100, c.v * 100, a)
+         end
+      elseif space is 'hsl' then
+         c = getHSL(state)
+         if a >= 1 then
+            return string.format('hsl(%g %g%% %g%%)', c.h, c.s * 100, c.l * 100)
+         else
+            return string.format('hsl(%g %g%% %g%% / %g)', c.h, c.s * 100, c.l * 100, a)
+         end
+      elseif space is 'srgb-linear' then
+         c = getLinear(state)
+         if a >= 1 then
+            return string.format('color(srgb-linear %g %g %g)', c.r, c.g, c.b)
+         else
+            return string.format('color(srgb-linear %g %g %g / %g)', c.r, c.g, c.b, a)
+         end
+      elseif space is 'display-p3' then
+         c = getDisplayP3(state)
+         if a >= 1 then
+            return string.format('color(display-p3 %g %g %g)', c.r, c.g, c.b)
+         else
+            return string.format('color(display-p3 %g %g %g / %g)', c.r, c.g, c.b, a)
+         end
+      else
+         if out_of_gamut then
+            if a >= 1 then
+               return string.format('color(srgb %g %g %g)', r, g, b)
+            else
+               return string.format('color(srgb %g %g %g / %g)', r, g, b, a)
+            end
+         end
+
+         -- Channels are rounded rather than truncated, so a value such as 239.99 is written as 240
+         r8 = math.round(r * 255)
+         g8 = math.round(g * 255)
+         b8 = math.round(b * 255)
+         if a >= 1 then
+            return string.format('rgb(%d %d %d)', r8, g8, b8)
+         else
+            return string.format('rgb(%d %d %d / %g)', r8, g8, b8, a)
+         end
+      end
+   end
+}
+
+----------------------------------------------------------------------------------------------------------------------
+-- Constructors
 
 @Doc(text=[[
-@desc Returns an RGB colour table from 8-bit sRGB channel values.
+@desc Creates a colour object (gui.mtColour) stored in unclamped normalised sRGB.  Accepts a CSS/SVG colour string
+parsed through mVec.ReadPainter(), an existing gui.mtColour object, or a table with normalised r, g, b (and optional a)
+fields.  When parsing a string without an explicit ColourSpace, the colourspace is inferred from the CSS syntax and
+otherwise defaults to 'srgb'.
+@input Colour string, existing gui.mtColour, or { r, g, b [, a] } table.
+@input Optional colourspace name ('srgb', 'srgb-linear', 'oklch', 'oklab', 'hsv', 'hsl', 'display-p3').
+@input Optional table of extra read-only key-values to associate with the colour.
+@result Colour object using gui.mtColour.
+]])
+gui.colour = function(Value:any!, ColourSpace:str, KV:table):table
+   if Value is <str> then
+      assert(#Value > 0, 'Empty value passed to gui.colour()')
+      try<trace>
+         check mVec.ReadPainter(nil, Value, glPainter)
+         if glPainter.gradient or glPainter.pattern or glPainter.image then
+            raise ERR_Syntax, 'Painter reference is not a plain colour'
+         end
+         nrgb = glPainter.colour
+         space = ColourSpace ?? detectColourSpace(Value)
+         return makeColour(nrgb.red, nrgb.green, nrgb.blue, nrgb.alpha, space, KV)
+      except ex
+         raise f'Parsing "{Value}" failed: {ex.message}\n{ex.stackTrace}'
+      end
+   elseif getState(Value) then
+      src = getState(Value)
+      seed = table.merge(src.cache, nil)
+      return makeColour(src.r, src.g, src.b, src.a, ColourSpace ?? src.colourspace, KV ?? src.extra, seed)
+   elseif Value is <table> then
+      assert(Value.r is <num> and Value.g is <num> and Value.b is <num>,
+         'Colour table must provide numeric r, g and b channels')
+      return makeColour(Value.r, Value.g, Value.b, Value.a, ColourSpace ?? Value.colourspace, KV)
+   end
+   raise 'gui.colour() expects a colour string, gui.mtColour or { r, g, b } table'
+end
+
+@Doc(text=[[
+@desc Returns a colour object (gui.mtColour) from 8-bit sRGB channel values.
 @input Red channel in the range [0,255], defaults to 0.
 @input Green channel in the range [0,255], defaults to 0.
 @input Blue channel in the range [0,255], defaults to 0.
 @input Alpha channel in the range [0,255], defaults to 255.
-@input Optional table of extra key-values to copy into the result.
-@result RGB colour table (gui.mtRGB) with r, g, b and a fields normalised to [0,1].
+@input Optional table of extra read-only key-values to associate with the colour.
+@result Colour object (gui.mtColour) in the 'srgb' colourspace.
 ]])
 gui.srgb = function(R:num, G:num, B:num, A:num, KV:table):table
    R ?= 0
    G ?= 0
    B ?= 0
    A ?= 255
-   result = entity { r = R/255, g = G/255, b = B/255, a = A/255 }
-   if KV then
-      for k, v in KV do
-         result[k] = v
-      end
-   end
-   return setmetatable(result, gui.mtRGB)
+   return makeColour(R / 255, G / 255, B / 255, A / 255, 'srgb', KV)
 end
 
-----------------------------------------------------------------------------------------------------------------------
-
 @Doc(text=[[
-@desc Returns an RGB colour table from normalised channel values.
-@input Red channel in the range [0,1].
-@input Green channel in the range [0,1].
-@input Blue channel in the range [0,1].
+@desc Returns a colour object (gui.mtColour) from unclamped normalised sRGB channel values.
+@input Red channel (nominally [0,1]).
+@input Green channel (nominally [0,1]).
+@input Blue channel (nominally [0,1]).
 @input Alpha channel in the range [0,1], defaults to 1.
-@input Optional table of extra key-values to copy into the result.
-@result RGB colour table (gui.mtRGB) with r, g, b and a fields.
+@input Optional table of extra read-only key-values to associate with the colour.
+@result Colour object (gui.mtColour) in the 'srgb' colourspace.
 ]])
 gui.nrgb = function(R:num!, G:num!, B:num!, A:num, KV:table):table
-   result = entity { r = R, g = G, b = B, a = A ? A : 1 }
-   if KV then
-      for k, v in KV do
-         result[k] = v
-      end
-   end
-   return setmetatable(result, gui.mtRGB)
+   return makeColour(R, G, B, A, 'srgb', KV)
+end
+
+@Doc(text=[[
+@desc Returns a colour object (gui.mtColour) constructed from HSV channel values, with colourspace set to 'hsv'.
+@input Hue in degrees, defaults to 0.  Values outside [0,360) are wrapped around the colour wheel.
+@input Saturation in the range [0,1], defaults to 0.
+@input Value (brightness) in the range [0,1], defaults to 0.
+@input Alpha in the range [0,1], defaults to 1.
+@result Colour object (gui.mtColour) in the 'hsv' colourspace.
+]])
+gui.hsv = function(H:num, S:num, V:num, A:num):table
+   H = wrapHue(H ?? 0)
+   S ?= 0
+   V ?= 0
+   A ?= 1
+   r, g, b = hsvToSRGB(H, S, V)
+   return makeColour(r, g, b, A, 'hsv', nil, { hsv = { h = H, s = S, v = V, a = A } })
+end
+
+@Doc(text=[[
+@desc Returns a colour object (gui.mtColour) constructed from OKLCH channel values, with colourspace set to 'oklch'.
+Channels are stored without clamping.
+@input Lightness in the range [0,1], defaults to 0.
+@input Chroma, normally non-negative and typically 0 - 0.4, defaults to 0.
+@input Hue in degrees, defaults to 0.  Values outside [0,360) are wrapped around the colour wheel.
+@input Alpha in the range [0,1], defaults to 1.
+@result Colour object (gui.mtColour) in the 'oklch' colourspace.
+]])
+gui.oklch = function(L:num, C:num, H:num, A:num):table
+   L ?= 0
+   C ?= 0
+   H = wrapHue(H ?? 0)
+   A ?= 1
+   r, g, b = oklchToSRGB(L, C, H)
+   return makeColour(r, g, b, A, 'oklch', nil, { oklch = { okl = L, okc = C, okh = H, a = A } })
 end
 
 ----------------------------------------------------------------------------------------------------------------------
+-- Methods on gui.mtColour
 
 @Doc(text=[[
-@desc Linearly blends this colour toward another colour in sRGB space, including the alpha channel.
-@input Target colour table with normalised r, g, b and a fields.
+@desc Linearly blends this colour toward another colour in this colour's colourspace (or an explicit ColourSpace
+override), including the alpha channel.  Polar spaces (oklch, hsv, hsl) take the shortest path around the hue wheel,
+breaking 180-degree ties in the increasing direction and borrowing hue from chromatic partners when blending with
+neutrals.
+@input Target colour (gui.mtColour or CSS colour string).
 @input Blend ratio, where 0 returns this colour and 1 returns the target.  Defaults to 0.5.  Values outside [0,1]
 extrapolate and are not clamped.
-@result New RGB colour table (gui.mtRGB) holding the blended channels.
+@input Optional colourspace override for this interpolation.
+@result New colour object (gui.mtColour) in the interpolation colourspace.
 ]])
-function gui.mtRGB.interpolate(New:table!, Ratio:num):table
+function gui.mtColour.interpolate(Other:any!, Ratio:num, ColourSpace:str):table
    Ratio ?= 0.5
-   return setmetatable({
-      a = &a + ((New.a - &a) * Ratio),
-      r = &r + ((New.r - &r) * Ratio),
-      g = &g + ((New.g - &g) * Ratio),
-      b = &b + ((New.b - &b) * Ratio)
-   }, gui.mtRGB)
-end
+   src = requireState(&&, 'interpolate()')
+   dst = getState(Other) ?? requireState(gui.colour(Other), 'interpolate()')
+   space = ColourSpace ? normaliseSpace(ColourSpace) : src.colourspace
+   a = src.a + ((dst.a - src.a) * Ratio)
 
-----------------------------------------------------------------------------------------------------------------------
+   if space is 'oklch' then
+      c1 = getOKLCH(src)
+      c2 = getOKLCH(dst)
+      h1, h2 = c1.okh, c2.okh
+      if c1.okc is 0 then h1 = h2 end
+      if c2.okc is 0 then h2 = h1 end
+      l = c1.okl + ((c2.okl - c1.okl) * Ratio)
+      c = c1.okc + ((c2.okc - c1.okc) * Ratio)
+      h = interpolateHue(h1, h2, Ratio)
+      return gui.oklch(l, c, h, a)
+   elseif space is 'oklab' then
+      c1 = getOKLab(src)
+      c2 = getOKLab(dst)
+      l   = c1.okl + ((c2.okl - c1.okl) * Ratio)
+      oka = c1.oka + ((c2.oka - c1.oka) * Ratio)
+      okb = c1.okb + ((c2.okb - c1.okb) * Ratio)
+      r, g, b = oklabToSRGB(l, oka, okb)
+      return makeColour(r, g, b, a, 'oklab', nil, { oklab = { okl = l, oka = oka, okb = okb, a = a } })
+   elseif space is 'hsv' then
+      c1 = getHSV(src)
+      c2 = getHSV(dst)
+      h1, h2 = c1.h, c2.h
+      if c1.s is 0 then h1 = h2 end
+      if c2.s is 0 then h2 = h1 end
+      h = interpolateHue(h1, h2, Ratio)
+      s = c1.s + ((c2.s - c1.s) * Ratio)
+      v = c1.v + ((c2.v - c1.v) * Ratio)
+      return gui.hsv(h, s, v, a)
+   elseif space is 'hsl' then
+      c1 = getHSL(src)
+      c2 = getHSL(dst)
+      h1, h2 = c1.h, c2.h
+      if c1.s is 0 then h1 = h2 end
+      if c2.s is 0 then h2 = h1 end
+      h = interpolateHue(h1, h2, Ratio)
+      s = c1.s + ((c2.s - c1.s) * Ratio)
+      l = c1.l + ((c2.l - c1.l) * Ratio)
+      r, g, b = hslToSRGB(h, s, l)
+      return makeColour(r, g, b, a, 'hsl', nil, { hsl = { h = h, s = s, l = l, a = a } })
+   elseif space is 'srgb-linear' then
+      c1 = getLinear(src)
+      c2 = getLinear(dst)
+      lr = c1.r + ((c2.r - c1.r) * Ratio)
+      lg = c1.g + ((c2.g - c1.g) * Ratio)
+      lb = c1.b + ((c2.b - c1.b) * Ratio)
+      return makeColour(linearToSRGB(lr), linearToSRGB(lg), linearToSRGB(lb), a, 'srgb-linear', nil,
+         { linear = { r = lr, g = lg, b = lb, a = a } })
+   elseif space is 'display-p3' then
+      c1 = getDisplayP3(src)
+      c2 = getDisplayP3(dst)
+      pr = c1.r + ((c2.r - c1.r) * Ratio)
+      pg = c1.g + ((c2.g - c1.g) * Ratio)
+      pb = c1.b + ((c2.b - c1.b) * Ratio)
+      r, g, b = displayP3ToSRGB(pr, pg, pb)
+      return makeColour(r, g, b, a, 'display-p3', nil, { p3 = { r = pr, g = pg, b = pb, a = a } })
+   else
+      return makeColour(
+         src.r + ((dst.r - src.r) * Ratio),
+         src.g + ((dst.g - src.g) * Ratio),
+         src.b + ((dst.b - src.b) * Ratio),
+         a, 'srgb'
+      )
+   end
+end
 
 @Doc(text=[[
-@desc Converts the colour to an HSV colour table (gui.mtHSV).
-@result HSV table with h in degrees [0,360) and s, v in the range [0,1].
+@desc Returns a copy of the colour with its alpha multiplied by the given factor, preserving colourspace.
+@input Alpha multiplier, normally in the range [0,1].
+@result New colour object (gui.mtColour).
 ]])
-function gui.mtRGB.toHSV():table
-   max = &brightness()
-   hsv = entity { v = max }
-   if max > 0 then
-      min = &b
-      if &g < min then min = &g end
-      if &r < min then min = &r end
-
-      delta = max - min
-      hsv.s = delta / max
-      if hsv.s is 0 then
-         hsv.h = 0
-      else
-         if &r >= max then
-            hsv.h = (&g - &b) / delta
-         elseif &g >= max then
-            hsv.h = 2.0 + (&b - &r) / delta
-         else
-            hsv.h = 4.0 + (&r - &g) / delta
-         end
-         hsv.h = hsv.h * 60
-         if hsv.h < 0 then hsv.h = hsv.h + 360 end
-      end
-   else
-      hsv.s = 0
-      hsv.h = 0
+function gui.mtColour.withAlpha(Alpha:num!):table
+   state = requireState(&&, 'withAlpha()')
+   a = state.a * Alpha
+   seed = { }
+   for k, v in state.cache do
+      copy = { }
+      for fk, fv in v do copy[fk] = fv end
+      copy.a = a
+      seed[k] = copy
    end
-   return setmetatable(hsv, gui.mtHSV)
+   return makeColour(state.r, state.g, state.b, a, state.colourspace, nil, seed)
 end
-
-----------------------------------------------------------------------------------------------------------------------
 
 @Doc(text=[[
 @desc Returns the light value of the colour, i.e. the V in HSV.
-@result Brightness in the range [0,1].
+@result Brightness (maximum sRGB channel).
 ]])
-function gui.mtRGB.brightness():num
-   max:num = &b
-   if &g > max then max = &g end
-   if &r > max then max = &r end
-   return max
+function gui.mtColour.brightness():num
+   state = requireState(&&, 'brightness()')
+   return math.max(state.r, state.g, state.b)
 end
-
-----------------------------------------------------------------------------------------------------------------------
-
-function gui.mtRGB.withAlpha(Alpha:num!):table
-   return setmetatable({ r = &r, g = &g, b = &b, a = &a * Alpha }, gui.mtRGB)
-end
-
-----------------------------------------------------------------------------------------------------------------------
-
-function gui.mtRGB.linearise():table
-   function lineariseRGB(U:num!):num
-      value = math.abs(U)
-      linear = (value <= 0.04045) ? (value / 12.92) : (((value + 0.055) / 1.055) ** 2.4)
-      return U < 0 ? -linear : linear
-   end
-
-   return { r = lineariseRGB(&r), g = lineariseRGB(&g), b = lineariseRGB(&b), a = &a }
-end
-
-----------------------------------------------------------------------------------------------------------------------
-
-@Doc(text=[[
-@desc Converts the colour to an HSL table { h, s, l }.
-@result HSL table with h in degrees [0,360) and s, l in the range [0,1].
-]])
-function gui.mtRGB.toHSL():table
-   r:num = &r
-   g:num = &g
-   b:num = &b
-
-   max:num = r
-   if g > max then max = g end
-   if b > max then max = b end
-
-   min = r
-   if g < min then min = g end
-   if b < min then min = b end
-
-   l = (max + min) / 2
-   if max is min then
-      return { h = 0, s = 0, l = l }
-   end
-
-   delta = max - min
-   s = (l > 0.5) ? (delta / (2 - max - min)) : (delta / (max + min))
-   local h
-
-   if r >= max then
-      h = (g - b) / delta
-   elseif g >= max then
-      h = 2.0 + (b - r) / delta
-   else
-      h = 4.0 + (r - g) / delta
-   end
-   h = h * 60
-   if h < 0 then h = h + 360 end
-
-   return { h = h, s = s, l = l }
-end
-
-----------------------------------------------------------------------------------------------------------------------
 
 @Doc(text=[[
 @desc Returns the relative luminance of the colour per WCAG 2.x (BT.709 coefficients).
-@result Luminance in the range [0,1], where 0 is black and 1 is white.
+@result Luminance in the range [0,1] for in-gamut sRGB colours, where 0 is black and 1 is white.
 ]])
-function gui.mtRGB.luminance():num
-   linear = &linearise()
+function gui.mtColour.luminance():num
+   linear = getLinear(requireState(&&, 'luminance()'))
    return (0.2126 * linear.r) + (0.7152 * linear.g) + (0.0722 * linear.b)
 end
 
 ----------------------------------------------------------------------------------------------------------------------
+-- Extraction methods (to*)
 
 @Doc(text=[[
-@desc Converts the colour to a Display P3 table { r, g, b }.
-@result Display P3 channels in [0,1].  Out-of-gamut sRGB colours may produce values outside [0,1].
+@desc Extracts the unclamped normalised sRGB channels as a plain table.
+@result Table { r, g, b, a }.
 ]])
-function gui.mtRGB.toDisplayP3():table
-   linear = &linearise()
-
-   -- sRGB linear → XYZ D65
-   x =  0.4124564 * linear.r + 0.3575761 * linear.g + 0.1804375 * linear.b
-   y =  0.2126729 * linear.r + 0.7151522 * linear.g + 0.0721750 * linear.b
-   z =  0.0193339 * linear.r + 0.1191920 * linear.g + 0.9503041 * linear.b
-
-   -- XYZ D65 → Display P3 linear
-   pr =  2.4934969 * x - 0.9313836 * y - 0.4027108 * z
-   pg = -0.8294890 * x + 1.7626641 * y + 0.0236247 * z
-   pb =  0.0358458 * x - 0.0761724 * y + 0.9568845 * z
-
-   -- Apply sRGB-style gamma (Display P3 uses the same transfer function)
-   gamma = (u) => (u <= 0.0031308) ? (u * 12.92) : (1.055 * (u ** (1 / 2.4)) - 0.055)
-
-   return { r = gamma(pr), g = gamma(pg), b = gamma(pb) }
+function gui.mtColour.toRGB():table
+   state = requireState(&&, 'toRGB()')
+   return { r = state.r, g = state.g, b = state.b, a = state.a }
 end
 
-----------------------------------------------------------------------------------------------------------------------
-
 @Doc(text=[[
-@desc Converts the colour to an OKLab table { okl, oka, okb, a }.
-@result OKLab table: okl is lightness in [0,1], oka (green-red) and okb (blue-yellow) are typically -0.5 to 0.5.
+@desc Extracts the 8-bit sRGB channels, clamped to [0,255] and rounded to integers.
+@result Table { r, g, b, a }.
 ]])
-function gui.mtRGB.toOKLab():table
-   linear = &linearise()
-
-   -- Linear sRGB → LMS (OKLab M1 matrix)
-   lms_l = 0.4122214708 * linear.r + 0.5363325363 * linear.g + 0.0514459929 * linear.b
-   lms_m = 0.2119034982 * linear.r + 0.6806995451 * linear.g + 0.1073969566 * linear.b
-   lms_s = 0.0883024619 * linear.r + 0.2817188376 * linear.g + 0.6299787005 * linear.b
-
-   -- Signed cube roots also support RGB channels outside the sRGB gamut
-   lms_l = lms_l < 0 ? -(math.abs(lms_l) ** (1/3)) : lms_l ** (1/3)
-   lms_m = lms_m < 0 ? -(math.abs(lms_m) ** (1/3)) : lms_m ** (1/3)
-   lms_s = lms_s < 0 ? -(math.abs(lms_s) ** (1/3)) : lms_s ** (1/3)
-
-   -- LMS → OKLab (M2 matrix)
+function gui.mtColour.toSRGB():table
+   state = requireState(&&, 'toSRGB()')
    return {
-      okl = 0.2104542553 * lms_l + 0.7936177850 * lms_m - 0.0040720468 * lms_s,
-      oka = 1.9779984951 * lms_l - 2.4285922050 * lms_m + 0.4505937099 * lms_s,
-      okb = 0.0259040371 * lms_l + 0.7827717662 * lms_m - 0.8086757660 * lms_s,
-      a   = &a
+      r = math.round(math.clamp(state.r, 0, 1) * 255),
+      g = math.round(math.clamp(state.g, 0, 1) * 255),
+      b = math.round(math.clamp(state.b, 0, 1) * 255),
+      a = math.round(math.clamp(state.a, 0, 1) * 255)
    }
 end
 
-----------------------------------------------------------------------------------------------------------------------
-
 @Doc(text=[[
-@desc Converts the colour to an OKLCH colour table (gui.mtOKLCH), which tostring() formats as an oklch() string.
-The alpha channel is copied unchanged.  Neutral colours use zero chroma and hue to suppress rounding noise.
-@result OKLCH table: okl is lightness in [0,1], okc is chroma (typically 0 - 0.4), okh is hue in degrees [0,360).
+@desc Extracts the colour as a hexadecimal string '#RRGGBB' (or '#RRGGBBAA' when translucent), clamping sRGB channels
+to [0,1].
+@result Hexadecimal colour string.
 ]])
-function gui.mtRGB.toOKLCH():table
-   lab = &toOKLab()
-   c = math.sqrt(lab.oka * lab.oka + lab.okb * lab.okb)
-   if c < 0.0000001 then return gui.oklch(lab.okl, 0, 0, &a) end
-   h = math.deg(math.atan2(lab.okb, lab.oka))
-   return gui.oklch(lab.okl, c, h, &a)
+function gui.mtColour.toHex():str
+   c = &toSRGB()
+   if c.a >= 255 then
+      return string.format('#%02X%02X%02X', c.r, c.g, c.b)
+   else
+      return string.format('#%02X%02X%02X%02X', c.r, c.g, c.b, c.a)
+   end
 end
 
-----------------------------------------------------------------------------------------------------------------------
+@Doc(text=[[
+@desc Extracts the linearised sRGB channels as a plain table.
+@result Table { r, g, b, a }.
+]])
+function gui.mtColour.toLinearRGB():table
+   c = getLinear(requireState(&&, 'toLinearRGB()'))
+   return { r = c.r, g = c.g, b = c.b, a = c.a }
+end
 
 @Doc(text=[[
-@desc Converts a colour string to an RGB table.  An exception is raised if the colour cannot be parsed.
-@input Colour value in SVG format, e.g. '#ff8000' or 'rgb(255 128 0)'.
-@result RGB colour table (gui.mtRGB) with r, g, b and a fields normalised to [0,1].
+@desc Extracts the HSV channels as a plain table.
+@result Table { h, s, v, a } with h in degrees [0,360) and s, v, a normalised.
 ]])
-gui.strToRGB = function(Value:str!):table
-   assert(Value, 'Empty value passed to strToRGB()')
+function gui.mtColour.toHSV():table
+   c = getHSV(requireState(&&, 'toHSV()'))
+   return { h = c.h, s = c.s, v = c.v, a = c.a }
+end
 
-   try<trace>
-      mVec.ReadPainter(nil, Value, glPainter)
-      nrgb = glPainter.colour
-      return setmetatable({
-         r = math.clamp(nrgb.red, 0, 1),
-         g = math.clamp(nrgb.green, 0, 1),
-         b = math.clamp(nrgb.blue, 0, 1),
-         a = nrgb.alpha
-      }, gui.mtRGB)
-   except ex
-      raise f'Parsing "{Value}" failed: {ex.message}\n{ex.stackTrace}'
-   end
+@Doc(text=[[
+@desc Extracts the HSL channels as a plain table.
+@result Table { h, s, l, a } with h in degrees [0,360) and s, l, a normalised.
+]])
+function gui.mtColour.toHSL():table
+   c = getHSL(requireState(&&, 'toHSL()'))
+   return { h = c.h, s = c.s, l = c.l, a = c.a }
+end
+
+@Doc(text=[[
+@desc Extracts the Display P3 channels as a plain table.
+@result Table { r, g, b, a } with Display P3 channels (nominally [0,1]).
+]])
+function gui.mtColour.toDisplayP3():table
+   c = getDisplayP3(requireState(&&, 'toDisplayP3()'))
+   return { r = c.r, g = c.g, b = c.b, a = c.a }
+end
+
+@Doc(text=[[
+@desc Extracts the OKLab channels as a plain table.
+@result Table { okl, oka, okb, a }.
+]])
+function gui.mtColour.toOKLab():table
+   c = getOKLab(requireState(&&, 'toOKLab()'))
+   return { okl = c.okl, oka = c.oka, okb = c.okb, a = c.a }
+end
+
+@Doc(text=[[
+@desc Extracts the OKLCH channels as a plain table.  Neutral colours use zero chroma and hue to suppress rounding noise.
+@result Table { okl, okc, okh, a }.
+]])
+function gui.mtColour.toOKLCH():table
+   c = getOKLCH(requireState(&&, 'toOKLCH()'))
+   return { okl = c.okl, okc = c.okc, okh = c.okh, a = c.a }
 end
 
 ----------------------------------------------------------------------------------------------------------------------
 
 gui.rgbToIconTheme = function(Value:any!):str
    if Value is <str> then
-      Value = gui.strToRGB(Value)
+      Value = gui.colour(Value)
    end
 
    return (Value.brightness() > 0.5) ? 'fill(pearl)' : 'fill(carbon)'

@@ -102,7 +102,7 @@ function hslToRGB(H, S, L, A):table
 end
 
 function rgbToXYZD50(RGB)
-   local linear = RGB.linearise(RGB)
+   local linear = RGB.toLinearRGB()
 
    local x65 = (0.4124564 * linear.r) + (0.3575761 * linear.g) + (0.1804375 * linear.b)
    local y65 = (0.2126729 * linear.r) + (0.7151522 * linear.g) + (0.0721750 * linear.b)
@@ -117,9 +117,9 @@ function rgbToXYZD50(RGB)
 end
 
 function makePaletteEntry(RGB)
-   local hsl = RGB.toHSL(RGB)
+   local hsl = RGB.toHSL()
    return {
-      rgb = RGB,
+      rgb = RGB.toRGB(),
       hex = hexFromRGB(RGB),
       hsl = hsl
    }
@@ -128,7 +128,7 @@ end
 ----------------------------------------------------------------------------------------------------------------------
 
 function generatePalette(BaseRGB, Scheme, Count)
-   local base_hsl = BaseRGB.toHSL(BaseRGB)
+   local base_hsl = BaseRGB.toHSL()
    local palette = {}
    local i = 0
 
@@ -321,7 +321,7 @@ end
 function outputJSON(Report, Format, Palette, Scheme)
    output = {}
 
-   if 'rgb' in Format   then output.rgb = Report.rgb end
+   if 'rgb' in Format   then output.rgb = Report.rgb.toRGB() end
    if 'hex' in Format   then output.hex = Report.hex end
    if 'hsl' in Format   then output.hsl = Report.hsl; output.css_hsl = Report.css.hsl end
    if 'xyz' in Format   then output.xyz = Report.xyz; output.css_xyz = Report.css.xyz end
