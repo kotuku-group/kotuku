@@ -96,6 +96,7 @@ void SceneRenderer::ClipBuffer::draw_clips(SceneRenderer &Render, extVector *Sha
 {
    agg::scanline32_p8 sl;
    for (auto node=Shape; node; node=(extVector *)node->Next) {
+      if ((node->Flags & VF::DISPLAY_NONE) != VF::NIL) continue;
       const double opacity = ParentOpacity * node->Opacity;
       if (node->Class->BaseClassID IS CLASSID::VECTOR) {
          if (node->Visibility != VIS::VISIBLE);
@@ -238,6 +239,7 @@ static void expand_clip_stroke_bounds(extVector *Shape, const agg::trans_affine 
    TClipRectangle<double> &Bounds)
 {
    for (auto node = Shape; node; node = (extVector *)node->Next) {
+      if ((node->Flags & VF::DISPLAY_NONE) != VF::NIL) continue;
       if ((node->Class->BaseClassID IS CLASSID::VECTOR) and (node->Visibility IS VIS::VISIBLE) and
           node->StrokeRaster and (not node->BasePath.empty())) {
          auto transform = node->Transform * Transform;

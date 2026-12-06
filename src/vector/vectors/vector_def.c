@@ -14,6 +14,7 @@ static const struct FieldDef clVectorFlags[] = {
    { "JoinPaths", 0x00000004 },
    { "Isolated", 0x00000008 },
    { "StickToBack", 0x00000010 },
+   { "DisplayNone", 0x00000020 },
    { nullptr, 0 }
 };
 

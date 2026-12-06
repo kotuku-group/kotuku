@@ -19,10 +19,11 @@ glWhite = struct<RGB8> { red = 255, green = 255, blue = 255, alpha = 255 }
 
 ----------------------------------------------------------------------------------------------------------------------
 
-function renderSVGToBitmap(Path:str, Stable:bool):obj
+function renderSVGToBitmap(Path:str, Stable:bool, PageHeight:num):<obj, obj>
    -- Some tests require Stable to be true when the hashes differ due to compiler/platform differences
+
    scene = obj.new('VectorScene', {
-      name='TestSceneRender', pageWidth=1024, pageHeight=768, flags=Stable ? VPF_STABLE_RENDER : nil, compliance=VSC_NONE
+      name='TestSceneRender', pageWidth=1024, pageHeight=PageHeight ?? 768, flags=Stable ? VPF_STABLE_RENDER : nil, compliance=VSC_NONE
    })
 
    -- The SVG reuses this viewport, so it must opt into the sRGB compositing that browsers use.
@@ -55,9 +56,11 @@ end
 
 ----------------------------------------------------------------------------------------------------------------------
 
-function hashTestSVG(Path:str, ExpectedHash:num, Stable:bool)
+function hashTestSVG(Path:str, ExpectedHash:num, Stable:bool, PageHeight:num)
    if ExpectedHash is -1 then return end
-   bmp = renderSVGToBitmap(glSVGFolder .. Path, Stable)
+
+   bmp = renderSVGToBitmap(glSVGFolder .. Path, Stable, PageHeight)
+
    hash = mSys.GenCRC32(0, bmp.data, bmp.size)
    if ExpectedHash != hash then
       saveBitmap(bmp, Path, Stable)
@@ -418,7 +421,7 @@ end
 @Test global function LightingNormalInput() hashTestSVG('filters/lighting_normal_input.svg', 0xcadcd45f, true) end
 
 @Test global function W3Turbulence1()      hashTestSVG('filters/w3-turbulence.svg', 0x06560878) end
-@Test global function W3Turbulence2()      hashTestSVG('filters/w3-filters-turb-02-f.svg', 0x70c6859b) end
+@Test global function W3Turbulence2()      hashTestSVG('filters/w3-filters-turb-02-f.svg', 0x63db65a5) end
 @Test global function MoonSurface()        hashTestSVG('filters/moon-surface.svg', 0x7331e439) end
 @Test global function Cellular()           hashTestSVG('filters/cellular.svg', 0x85319a08, false, 980) end
 @Test global function FractalNoise()       hashTestSVG('filters/fractal_noise.svg', 0xc8f30fd0) end

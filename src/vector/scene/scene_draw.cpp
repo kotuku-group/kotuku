@@ -1239,7 +1239,7 @@ void SceneRenderer::draw_vectors(extVector *CurrentVector, VectorState &ParentSt
          log.trace("Non-Vector discovered in the vector tree.");
          continue;
       }
-      else if (not shape->Scene) continue;
+      else if ((not shape->Scene) or ((shape->Flags & VF::DISPLAY_NONE) != VF::NIL)) continue;
 
       if (shape->dirty()) gen_vector_path(shape);
       else log.trace("%s: #%d, Dirty: NO, ParentView: #%d", shape->Class->ClassName.c_str(), shape->UID, shape->ParentView ? shape->ParentView->UID : 0);

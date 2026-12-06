@@ -213,6 +213,10 @@ bool anim_value::set_value(objVector &Vector)
       if (std::ranges::all_of(sample, [](double V) { return V IS 0; })) sample.clear();
       return Vector.setDashArray(sample) IS ERR::Okay;
    }
+   if ((hash IS SVF_href) or (hash IS SVF_xlink_href)) {
+      svg->LiveHrefs.at(Vector.UID).select(Vector, get_string());
+      return true;
+   }
    set_scalar_value(Vector);
    return true;
 }
@@ -397,21 +401,18 @@ void anim_value::set_scalar_value(objVector &Vector)
    }
 
    switch(hash) {
-      case SVF_colour:
-      case SVF_color: {
-         // The 'color' attribute directly targets the currentColor value.  Changes to the currentColor should result
-         // in downstream users being affected - most likely fill and stroke references.
-         //
-         // TODO: Correct implementation requires inspection of the XML tags.  If the parent Vector is a group, its
-         // children will need to be checked for currentColor references.
-         const FRGB val = get_colour_value(Vector, strhash("fillColour"));
-         Vector.setFillColour(val);
-         return;
-      }
-
-      case SVF_fill: {
-         const auto val = get_colour_value(Vector, strhash("fillColour"));
-         Vector.setFillColour(val);
+      case SVF_color: case SVF_colour: case SVF_fill: case SVF_stroke:
+      case SVF_stop_colour: case SVF_stop_color: case SVF_stop_opacity: {
+         auto it = svg->LiveStyles.find(Vector.UID);
+         if (it IS svg->LiveStyles.end()) return;
+         std::string value;
+         if (non_interpolating or (calc_mode IS CMODE::DISCRETE)) value = get_string();
+         else if (hash IS SVF_stop_opacity) value = animation_number(get_numeric_value(Vector, 0));
+         else {
+            const auto rgb = get_colour_value(Vector);
+            value = std::format("rgba({},{},{},{})", rgb.Red * 255, rgb.Green * 255, rgb.Blue * 255, rgb.Alpha);
+         }
+         it->second.animated[paint_property(hash)] = std::move(value);
          return;
       }
 
@@ -433,12 +434,6 @@ void anim_value::set_scalar_value(objVector &Vector)
       case SVF_fill_opacity: {
          auto val = get_numeric_value(Vector, strhash("fillOpacity"));
          Vector.setFillOpacity(val);
-         return;
-      }
-
-      case SVF_stroke: {
-         FRGB val = get_colour_value(Vector, strhash("strokeColour"));
-         Vector.setStrokeColour(val);
          return;
       }
 
@@ -482,13 +477,7 @@ void anim_value::set_scalar_value(objVector &Vector)
       case SVF_stroke_dashoffset:       Vector.setDashOffset(get_numeric_value(Vector, strhash("dashOffset"))); return;
       case SVF_opacity:                 Vector.setOpacity(get_numeric_value(Vector, strhash("opacity"))); return;
 
-      case SVF_display: {
-         auto val = get_string();
-         if (val IS "none")         Vector.setVisibility(VIS::HIDDEN);
-         else if (val IS "inline")  Vector.setVisibility(VIS::VISIBLE);
-         else if (val IS "inherit") Vector.setVisibility(VIS::INHERIT);
-         return;
-      }
+      case SVF_display: set_svg_display(Vector, get_string()); return;
 
       case SVF_visibility:
          switch (strhash(get_string())) {

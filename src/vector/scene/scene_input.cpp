@@ -20,6 +20,7 @@ static extVectorViewport * find_viewport_at_xy(extVectorScene *Scene, double X, 
       while (last->Next) last = (extVector *)last->Next;
 
       for (auto node=last; node; node=(extVector *)node->Prev) {
+         if ((node->Flags & VF::DISPLAY_NONE) != VF::NIL) continue;
          if (node->Visibility IS VIS::HIDDEN) continue; // Checking for HIDDEN ensures that INHERIT is handled correctly
 
          if (node->classID() IS CLASSID::VECTORVIEWPORT) {

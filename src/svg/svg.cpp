@@ -19,7 +19,7 @@ https://www.w3.org/Graphics/SVG/Test/Overview.html
 
 #include <format>
 #include <sstream>
-#include <map>
+#include <set>
 #include <cfloat>
 #include <cmath>
 #include <charconv>
@@ -72,10 +72,13 @@ svgState::svgState(extSVG *SVG) :
 //********************************************************************************************************************
 
 static ERR  animation_timer(extSVG *, int64_t, int64_t);
+static void collect_href_choices(extSVG *, XTag &);
+static std::optional<std::set<std::string>> href_choices(extSVG *, const XTag &);
 static void prepare_value_animations(extSVG *);
 static void resolve_animations(extSVG *);
 static void reset_animation_matrices(extSVG *);
 static void render_frame(extSVG *, double);
+static void refresh_animated_paints(extSVG *);
 static double read_unit(std::string_view &);
 
 static ERR  init_svg(void);
@@ -154,6 +157,81 @@ inline bool svg_tag_is(const XTag &Tag, uint32_t Hash) noexcept
 }
 
 //********************************************************************************************************************
+
+static void set_svg_display(objVector &Vector, std::string_view Value)
+{
+   const auto flags = iequals(Value, "none") ? Vector.Flags | VF::DISPLAY_NONE : Vector.Flags & ~VF::DISPLAY_NONE;
+   if (flags != Vector.Flags) {
+      Vector.Flags = flags;
+      if (Vector.initialised()) Vector.refresh();
+   }
+}
+
+static uint32_t paint_property(uint32_t Hash)
+{
+   switch (Hash) {
+      case SVF_colour: return SVF_color;
+      case SVF_stop_colour: return SVF_stop_color;
+      case SVF_fill: case SVF_stroke: case SVF_color: case SVF_stop_color: case SVF_stop_opacity: return Hash;
+      default: return 0;
+   }
+}
+
+static OBJECTID register_style(extSVG *SVG, OBJECTID ID, OBJECTID Parent, const XTag &Tag, const ParamScope *Scope,
+   bool Gradient = false)
+{
+   if (not SVG->TrackStyles) return ID;
+
+   // An animated <use> and its generated group or viewport share one set of paint declarations.
+   if (auto parent = SVG->LiveStyles.find(Parent); parent != SVG->LiveStyles.end()) {
+      if ((parent->second.tag.ID IS Tag.ID) and svg_tag_is(parent->second.tag, SVF_use)) return Parent;
+   }
+
+   svgLiveStyle style { Parent, XTag(Tag.ID, Tag.LineNo, Tag.Attribs) };
+   style.gradient = Gradient;
+   if (Scope and not SVG->StyleSource.empty()) style.scope = *Scope;
+   style.tag.NamespaceID = Tag.NamespaceID;
+   style.tag.ParentID = Tag.ParentID;
+   if (Gradient) style.tag.Children = Tag.Children;
+   for (const auto &attr : Tag.Attribs) {
+      if (auto key = paint_property(strhash(attr.Name))) style.declarations[key] = attr.Value;
+   }
+   SVG->PaintsDirty = true;
+   SVG->LiveStyles.insert_or_assign(ID, std::move(style));
+   return ID;
+}
+
+static bool is_current_colour(std::string_view Value)
+{
+   return iequals(Value, "currentColor") or iequals(Value, "currentColour");
+}
+
+static std::string style_value(extSVG *SVG, OBJECTID ID, uint32_t Property)
+{
+   while (ID) {
+      auto it = SVG->LiveStyles.find(ID);
+      if (it IS SVG->LiveStyles.end()) break;
+      const auto &style = it->second;
+      const std::string *value = nullptr;
+      if (auto sample = style.animated.find(Property); sample != style.animated.end()) value = &sample->second;
+      else if (auto decl = style.declarations.find(Property); decl != style.declarations.end()) value = &decl->second;
+      if (value and (*value != "inherit") and ((Property != SVF_color) or (not is_current_colour(*value)))) {
+         return *value;
+      }
+      ID = style.parent;
+   }
+   if (Property IS SVF_color) return SVG->Colour;
+   if (Property IS SVF_stroke) return "none";
+   if (Property IS SVF_stop_opacity) return "1";
+   return "black";
+}
+
+static std::string resolved_paint(extSVG *SVG, OBJECTID ID, uint32_t Property)
+{
+   auto value = style_value(SVG, ID, Property);
+   if (is_current_colour(value)) return style_value(SVG, ID, SVF_color);
+   return value;
+}
 
 #include "utility.cpp"
 #include "save_svg.cpp"

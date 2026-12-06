@@ -136,7 +136,7 @@ public:
    size_t value_interval(size_t Count, double &Progress) const noexcept;
    size_t discrete_index(size_t Count) const noexcept;
    std::string get_string();
-   FRGB get_colour_value(objVector &, FIELD);
+   FRGB get_colour_value(objVector &);
    void set_orig_value(svgState &);
    std::string read_orig_value(objVector &, const std::string &);
 

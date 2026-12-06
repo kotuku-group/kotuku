@@ -1477,6 +1477,13 @@ static ERR parse_svg(extSVG *Self, std::string_view Path, std::string_view Buffe
 
    // Animation records can retain pointers into the XML tree.  Discard them before replacing that tree.
    reset_animation_matrices(Self);
+   Self->GradientParents.clear();
+   Self->LiveStyles.clear();
+   Self->HrefChoices.clear();
+   Self->LiveHrefs.clear();
+   Self->StyleSources.clear();
+   Self->StyleSource.clear();
+   Self->TrackStyles = Self->PaintsDirty = false;
    Self->ValueAnimations.clear();
    Self->Animations.clear();
    Self->Animatrix.clear();
@@ -1560,11 +1567,19 @@ static ERR parse_svg(extSVG *Self, std::string_view Path, std::string_view Buffe
                // are out-of-order.
 
                parse_ids(Self, scan);
+               collect_href_choices(Self, scan);
 
                state.process_tag(scan, scan, Self->Target ? Self->Target : Self->Scene, sibling);
             }
          }
 
+         for (auto &[id, style] : Self->LiveStyles) {
+            if (style.gradient) {
+               auto parent = Self->GradientParents.find(style.tag.ID);
+               if (parent != Self->GradientParents.end()) style.parent = parent->second;
+            }
+         }
+         refresh_animated_paints(Self);
          prepare_value_animations(Self);
          resolve_animations(Self);
 

@@ -20,12 +20,28 @@ struct anim_timeline {
       bool end = false;
    };
 
+   // One start or a regular run of starts. An unbounded run has an infinite last time.
+   struct start_run {
+      double first;
+      double last;
+      double step;
+
+      static double snap_index(double Index) {
+         const double nearest = std::round(Index);
+         const double tolerance = 8 * std::numeric_limits<double>::epsilon() * std::max(1.0, std::abs(Index));
+         return std::abs(Index - nearest) <= std::min(tolerance, 0.5) ? nearest : Index;
+      }
+
+      double index(double Time) const {
+         return snap_index((Time - first) / step);
+      }
+   };
+
    std::string id;
    std::vector<double> begin_series;
    std::vector<syncbase> begin_refs;
    std::vector<double> event_times;
-   std::vector<double> resolved_begin;
-   std::vector<double> resolved_end;
+   std::vector<start_run> starts;
    double begin_offset = 0;
    double duration = -1; // A missing or indefinite simple duration has no interpolation progress.
    double repeat_count = 0; // Zero means unspecified; negative means indefinite.
@@ -63,15 +79,27 @@ struct anim_timeline {
       return std::min(repeating_duration(), active_duration());
    }
 
+   double interval_end(size_t Run) const {
+      const double end = starts[Run].last + active_duration();
+      return Run + 1 < starts.size() ? std::min(end, starts[Run+1].first) : end;
+   }
+
    void evaluate(double Time) {
       start_time = end_time = seek = 0;
       repeat_index = 0;
       state = ANIM_STATE::BEFORE;
       effect_ended = false;
-      const auto next = std::upper_bound(resolved_begin.begin(), resolved_begin.end(), Time);
-      if (next IS resolved_begin.begin()) return;
-
-      start_time = *std::prev(next);
+      const auto next = std::ranges::upper_bound(starts, Time, {}, &start_run::first);
+      if (next IS starts.begin()) return;
+      const auto &run = *std::prev(next);
+      start_time = std::min(Time, run.last);
+      if (run.step > 0 and start_time < run.last) {
+         const double offset = Time - run.first;
+         const double phase = std::fmod(offset, run.step);
+         const double tolerance = 8 * std::numeric_limits<double>::epsilon() * std::max(offset, run.step);
+         start_time = run.step - phase <= std::min(tolerance, run.step * 0.5) ? Time : Time - phase;
+      }
+      else if (not run.step) start_time = run.first;
       double elapsed = Time - start_time;
       const double active = active_duration();
       const double tolerance = 8 * std::numeric_limits<double>::epsilon() * std::max(std::abs(elapsed), active);
@@ -122,16 +150,101 @@ struct anim_timeline {
    }
 };
 
+// Append candidates in time order. For whenNotActive, skip the occupied part of the run and
+// retain only every Nth candidate, where N is the number of steps needed for an interval to end.
+
+inline bool append_animation_starts(anim_timeline &Anim, anim_timeline::start_run Run)
+{
+   auto &starts = Anim.starts;
+   if ((Anim.restart IS RST::NEVER) and not starts.empty()) return false;
+   if (Run.first > Run.last or not std::isfinite(Run.first)) return false;
+   const double active = Anim.active_duration();
+   if (not starts.empty()) {
+      const double last = starts.back().last;
+      const double available = last + (Anim.restart IS RST::WHEN_NOT_ACTIVE ? active : 0);
+      if ((Run.first <= last) or (Run.first < available)) {
+         if (not Run.step or not std::isfinite(available)) return false;
+         const double skip = std::max(std::ceil(Run.index(available)), std::floor(Run.index(last)) + 1);
+         Run.first += skip * Run.step;
+         if (Run.first > Run.last or not std::isfinite(Run.first)) return false;
+      }
+   }
+   if (Anim.restart IS RST::NEVER) Run.step = 0;
+   else if ((Anim.restart IS RST::WHEN_NOT_ACTIVE) and (Run.step > 0) and (active > Run.step)) {
+      const double stride = std::ceil(anim_timeline::start_run::snap_index(active / Run.step));
+      Run.step *= stride;
+      if (not std::isfinite(Run.step)) Run.step = 0;
+   }
+   if (not Run.step) Run.last = Run.first;
+   else if (std::isfinite(Run.last)) Run.last = Run.first + std::floor(Run.index(Run.last)) * Run.step;
+   starts.push_back(Run);
+   return true;
+}
+
+inline void resolve_self_starts(anim_timeline &Anim, const std::vector<double> &Begins, double Step)
+{
+   anim_timeline::start_run run { Begins.front(), 0, Step };
+   for (double begin : Begins) {
+      if (run.first < begin) {
+         run.last = run.first + (std::ceil(run.index(begin)) - 1) * Step;
+         if (append_animation_starts(Anim, run)) run.first = Anim.starts.back().last + Step;
+      }
+      if (append_animation_starts(Anim, { begin, begin, 0 })) run.first = begin + Step;
+   }
+   run.last = std::numeric_limits<double>::infinity();
+   append_animation_starts(Anim, run);
+}
+
+// An end-relative reference follows the regular ends within each run and the final end separately.
+// A later start can interrupt that final interval, giving it a different offset from the regular ends.
+
+inline void append_syncbase_runs(const anim_timeline &Source, const anim_timeline::syncbase &Ref,
+   std::vector<anim_timeline::start_run> &Runs)
+{
+   for (size_t i = 0; i < Source.starts.size(); i++) {
+      auto run = Source.starts[i];
+      if (Ref.end) {
+         const double end = Source.interval_end(i) + Ref.offset;
+         if (run.step > 0) {
+            const double regular_end = std::min(Source.active_duration(), run.step);
+            const double last = run.last - run.step;
+            if (last >= run.first) Runs.push_back({ run.first + regular_end + Ref.offset,
+               last + regular_end + Ref.offset, run.step });
+         }
+         if (std::isfinite(end)) Runs.push_back({ end, end, 0 });
+      }
+      else Runs.push_back({ run.first + Ref.offset, run.last + Ref.offset, run.step });
+   }
+}
+
+inline void resolve_syncbase_starts(anim_timeline &Anim, const std::vector<double> &Begins,
+   const std::vector<anim_timeline::start_run> &Runs)
+{
+   auto begin = Begins.begin();
+   for (auto run : Runs) {
+      while ((begin != Begins.end()) and (*begin <= run.last)) {
+         if ((run.step > 0) and (*begin > run.first)) {
+            const double split = std::ceil(run.index(*begin));
+            append_animation_starts(Anim, { run.first, run.first + (split - 1) * run.step, run.step });
+            run.first += split * run.step;
+         }
+         append_animation_starts(Anim, { *begin, *begin, 0 });
+         ++begin;
+      }
+      append_animation_starts(Anim, run);
+   }
+   for (; begin != Begins.end(); ++begin) append_animation_starts(Anim, { *begin, *begin, 0 });
+}
+
 // Resolve dependencies before their consumers.  The explicit DFS stack also bounds native stack use for long chains.
-// A cycle invalidates all its members, including their otherwise independent offset instances.
+// Resolve end-relative self restarts from their independent start. Other cycles remain unresolved.
 
 inline void resolve_animation_times(const std::vector<anim_timeline *> &Animations)
 {
    std::unordered_map<std::string, anim_timeline *> ids;
    std::unordered_map<anim_timeline *, unsigned char> visits;
    for (auto anim : Animations) {
-      anim->resolved_begin.clear();
-      anim->resolved_end.clear();
+      anim->starts.clear();
       anim->cyclic = false;
       if (!anim->id.empty()) ids.emplace(anim->id, anim);
    }
@@ -150,6 +263,9 @@ inline void resolve_animation_times(const std::vector<anim_timeline *> &Animatio
             const auto found = ids.find(ref.id);
             if (found IS ids.end()) continue;
             auto source = found->second;
+            if ((source IS anim) and ref.end and (ref.offset >= 0) and (anim->begin_refs.size() IS 1)) {
+               continue;
+            }
             if (!visits[source]) {
                visits[source] = 1;
                stack.push_back({ source });
@@ -165,35 +281,40 @@ inline void resolve_animation_times(const std::vector<anim_timeline *> &Animatio
          }
 
          if (!anim->cyclic) {
-            auto &begins = anim->resolved_begin;
+            std::vector<double> begins;
+            std::vector<anim_timeline::start_run> runs;
             if (anim->begin_series.empty()) begins.push_back(anim->begin_offset);
             else begins = anim->begin_series;
             begins.insert(begins.end(), anim->event_times.begin(), anim->event_times.end());
+            const double active = anim->active_duration();
+            double self_period = 0;
             for (auto &ref : anim->begin_refs) {
                const auto source = ids.find(ref.id);
                if (source IS ids.end()) continue;
-               const auto &instances = ref.end ? source->second->resolved_end : source->second->resolved_begin;
-               for (double instance : instances) begins.push_back(instance + ref.offset);
+               auto dependency = source->second;
+               if (dependency IS anim) {
+                  self_period = active + ref.offset;
+                  continue;
+               }
+               if (anim->begin_refs.size() IS 1) append_syncbase_runs(*dependency, ref, runs);
+               else {
+                  for (size_t i = 0; i < dependency->starts.size(); i++) {
+                     const auto &run = dependency->starts[i];
+                     const double instance = ref.end ? std::min(dependency->interval_end(i),
+                        run.first + dependency->active_duration()) : run.first;
+                     begins.push_back(instance + ref.offset);
+                  }
+               }
             }
             std::erase_if(begins, [](double Time) { return !std::isfinite(Time); });
             std::sort(begins.begin(), begins.end());
             begins.erase(std::unique(begins.begin(), begins.end()), begins.end());
 
-            const double active = anim->active_duration();
-            if ((anim->restart IS RST::NEVER) and (begins.size() > 1)) begins.resize(1);
-            else if (anim->restart IS RST::WHEN_NOT_ACTIVE) {
-               size_t count = 0;
-               for (double begin : begins) {
-                  if (count and (begin < begins[count-1] + active)) continue;
-                  begins[count++] = begin;
-               }
-               begins.resize(count);
+            if (std::isfinite(self_period) and (self_period > 0) and (not begins.empty()) and
+                (anim->restart != RST::NEVER)) {
+               resolve_self_starts(*anim, begins, self_period);
             }
-            for (size_t i=0; i < begins.size(); i++) {
-               double end = begins[i] + active;
-               if (i+1 < begins.size()) end = std::min(end, begins[i+1]);
-               anim->resolved_end.push_back(end);
-            }
+            else resolve_syncbase_starts(*anim, begins, runs);
          }
          visits[anim] = 2;
          stack.pop_back();

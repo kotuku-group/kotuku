@@ -15,10 +15,9 @@ static void resolve_animations(extSVG *SVG)
    kt::Log log(__FUNCTION__);
    for (auto anim : timelines) {
       if (anim->cyclic) log.warning("Cyclic animation timing for '%s'; begin remains unresolved.", anim->id.c_str());
-      if (anim->resolved_end.empty()) SVG->AnimationDuration = std::numeric_limits<double>::infinity();
-      for (double end : anim->resolved_end) {
-         SVG->AnimationDuration = std::max(SVG->AnimationDuration, end);
-      }
+      const double end = anim->starts.empty() ? std::numeric_limits<double>::infinity() :
+         anim->interval_end(anim->starts.size()-1);
+      SVG->AnimationDuration = std::max(SVG->AnimationDuration, end);
    }
 
    SVG->AnimTimingDirty = false;
@@ -94,7 +93,19 @@ static void prepare_value_animations(extSVG *SVG)
 
       if (!target.granted()) continue;
 
-      if (target->classID() IS CLASSID::VECTORGROUP) {
+      const auto attribute = strhash(anim->target_attrib);
+      if ((attribute IS SVF_href) or (attribute IS SVF_xlink_href)) {
+         auto id = anim->target_vector;
+         // An image ID names its reusable paint definition. The animated consumer is its rendered rectangle.
+         if ((not SVG->LiveHrefs.contains(id)) and anim->tag and svg_tag_is(*anim->tag, SVF_image)) {
+            if (auto rect = anim->tag->attrib("_id")) id = svtonum<OBJECTID>(*rect);
+         }
+         if (SVG->LiveHrefs.contains(id)) bind(id);
+      }
+      else if ((attribute IS SVF_display) or paint_property(attribute) or (attribute IS SVF_class)) {
+         bind(anim->target_vector);
+      }
+      else if (target->classID() IS CLASSID::VECTORGROUP) {
          if (const auto property = animated_text_property(strhash(anim->target_attrib))) {
             auto visit = [&](auto &Visit, XTag &Tag) -> void {
                for (auto &child : Tag.Children) {
@@ -123,6 +134,21 @@ static void prepare_value_animations(extSVG *SVG)
       }
       else bind(anim->target_vector);
    }
+
+   // Resolve ancestor paint before dependent animation endpoints, even if the child is first in the XML.
+   auto rank = [SVG](const svgValueAnimation &Value) {
+      const auto property = paint_property(strhash(Value.attribute));
+      if (not property) return 0;
+      int order = property IS SVF_color ? 1 : 2;
+      auto node = SVG->LiveStyles.find(Value.target);
+      while (node != SVG->LiveStyles.end()) {
+         order += 2;
+         node = SVG->LiveStyles.find(node->second.parent);
+      }
+      return order;
+   };
+   if (SVG->TrackStyles) std::stable_sort(SVG->ValueAnimations.begin(), SVG->ValueAnimations.end(),
+      [&](const auto &Left, const auto &Right) { return rank(Left) < rank(Right); });
 
    // Text percentages depend on viewport geometry, even when the text animation appears first in the XML.
    std::stable_partition(SVG->ValueAnimations.begin(), SVG->ValueAnimations.end(), [](const auto &Value) {
@@ -185,16 +211,7 @@ static bool apply_value_animation(svgValueAnimation &Value, objVector &Vector, d
       auto &original = Underlying ? lower_value : Value.original;
       if (Underlying) {
          const auto attribute = strhash(Anim.target_attrib);
-         if ((attribute IS SVF_fill) or (attribute IS SVF_stroke) or
-             (attribute IS SVF_color) or (attribute IS SVF_colour)) {
-            original = Value.original;
-            FRGB *colour = nullptr;
-            const auto field = (attribute IS SVF_stroke) ? strhash("strokeColour") : strhash("fillColour");
-            if (!Vector.get(field, colour) and colour) {
-               original = std::format("rgba({},{},{},{})", colour->Red * 255, colour->Green * 255,
-                  colour->Blue * 255, colour->Alpha);
-            }
-         }
+         if (const auto property = paint_property(attribute)) original = resolved_paint(Anim.svg, Vector.UID, property);
          else original = Anim.read_orig_value(Vector, Value.original);
       }
       std::swap(Anim.target_attrib_orig, original);
@@ -325,8 +342,10 @@ static void render_frame(extSVG *SVG, double Time)
       std::visit([Time](auto &Anim) { Anim.evaluate(Time); }, record);
    }
 
+   update_animated_classes(SVG);
    svgState state(SVG);
    for (auto &value : SVG->ValueAnimations) {
+      if (strhash(value.attribute) IS SVF_class) continue;
       anim_value *selected = nullptr;
       for (auto anim : value.animations) {
          if (anim->contributes()) selected = anim;
@@ -338,10 +357,26 @@ static void render_frame(extSVG *SVG, double Time)
 
       if (!vector.granted()) continue;
 
+      const auto property = paint_property(strhash(value.attribute));
+      std::map<uint32_t, std::string>::node_type previous;
+      if (property) {
+         auto it = SVG->LiveStyles.find(value.target);
+         if (it IS SVG->LiveStyles.end()) continue;
+         previous = it->second.animated.extract(property);
+         value.original = resolved_paint(SVG, value.target, property);
+      }
       const bool applied = selected and apply_value_animation(value, **vector, Time);
-      if (not applied) {
+      if (property) {
+         auto &animated = SVG->LiveStyles.find(value.target)->second.animated;
+         auto now = animated.find(property);
+         if ((now IS animated.end()) ? bool(previous) : (not previous or (now->second != previous.mapped()))) {
+            SVG->PaintsDirty = true;
+         }
+      }
+      if ((not applied) and (not property)) {
          const auto attribute = strhash(value.attribute);
-         if (vector->classID() IS CLASSID::VECTORTEXT) {
+         if (value.field IS SVF_href) SVG->LiveHrefs.at(value.target).select(**vector, value.original);
+         else if (vector->classID() IS CLASSID::VECTORTEXT) {
             auto text = (objVectorText *)*vector;
             switch (attribute) {
                case SVF_font_family: text->setFace(value.original); break;
@@ -363,6 +398,7 @@ static void render_frame(extSVG *SVG, double Time)
       value.applied = applied;
    }
 
+   refresh_animated_paints(SVG);
    apply_definition_animations(SVG);
    apply_light_animations(SVG);
 

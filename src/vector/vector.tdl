@@ -33,7 +33,8 @@ struct KeyValue;
      "HAS_FOCUS: The vector holds the user's input focus.",
      "JOIN_PATHS: When appending a new path, use a join operation to connect the tail end to the head.",
      "ISOLATED: Enables isolation mode, which results in a bitmap buffer being allocated for the vector and its children while drawing.",
-     "STICK_TO_BACK: Keeps the vector at the back of the Z-order.")
+     "STICK_TO_BACK: Keeps the vector at the back of the Z-order.",
+     "DISPLAY_NONE: Excludes this vector and its descendants from rendering.")
 
   enums("PE", { type="int", start=1 }, "Move", "MoveRel", "Line", "LineRel", "HLine", "HLineRel", "VLine", "VLineRel",
     "Curve", "CurveRel", "Smooth", "SmoothRel", "QuadCurve", "QuadCurveRel", "QuadSmooth", "QuadSmoothRel",

@@ -104,7 +104,7 @@ static bool input_disabled(extVector *Vector)
 {
    for (auto node=Vector; node; node=(extVector *)node->Parent) {
       if (node->Class->BaseClassID != CLASSID::VECTOR) break;
-      if ((node->Flags & VF::DISABLED) != VF::NIL) return true;
+      if ((node->Flags & (VF::DISABLED|VF::DISPLAY_NONE)) != VF::NIL) return true;
    }
    return false;
 }
@@ -116,7 +116,7 @@ static bool tab_focusable(extVector *Vector)
 {
    for (auto node=Vector; node; node=(extVector *)node->Parent) {
       if (node->Class->BaseClassID != CLASSID::VECTOR) break;
-      if (((node->Flags & VF::DISABLED) != VF::NIL) or (node->Visibility IS VIS::HIDDEN) or
+      if (((node->Flags & (VF::DISABLED|VF::DISPLAY_NONE)) != VF::NIL) or (node->Visibility IS VIS::HIDDEN) or
           (node->Visibility IS VIS::COLLAPSE)) return false;
    }
    return true;
