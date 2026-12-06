@@ -162,7 +162,7 @@
       <access read="R" write="S">Read/Set</access>
       <type lookup="GBM">GBM</type>
       <description>
-<p><code>GABOR</code>, the default, gives the real part of the sum: signed noise with a mean of zero, normalised so that three standard deviations reach &amp;plusmn;1.  <code>IMAGE</code> output maps [-1, 1] to [0, 1], so the mean is mid-grey, and <code>HEIGHT</code> output writes the signed value.  Values occasionally exceed this range.</p>
+<p><code>GABOR</code>, the default, gives the real part of the sum: signed noise with a mean of zero, normalised so that three standard deviations reach plus or minus 1.  <code>IMAGE</code> output maps [-1, 1] to [0, 1], so the mean is mid-grey, and <code>HEIGHT</code> output writes the signed value.  Values occasionally exceed this range.</p>
 <p><code>PHASOR</code> follows the phase of the sum and draws a stripe at each whole turn, shaped by <fl>Profile</fl> and <fl>StripeWidth</fl>.  The stripes keep full contrast everywhere and fork or end where the kernels cancel, which suits fingerprints, wood grain and zebra patterns.  Values lie in [0, 1].</p>
 <p><code>PHASE</code> outputs the phase in turns, in the range [0, 1), as a sawtooth that wraps at each crest.  <code>AMPLITUDE</code> outputs the magnitude of the sum with the same normalisation as <code>GABOR</code>, which is non-negative and is not affected by <fl>Phase</fl>.</p>
 <types lookup="GBM"/>
@@ -321,7 +321,7 @@
       <const name="VECTOR">Produce a two-component VECTOR_F32 floating-point surface.</const>
     </constants>
 
-    <constants lookup="GBF" comment="Orientation field for Gabor kernels.">
+    <constants lookup="GBF" comment="Orientation field for GaborFX and CellStructureFX kernels.">
       <const name="ANGLE">Angle in turns.</const>
       <const name="NONE">Fixed direction.</const>
       <const name="VECTOR">Direction vector.</const>

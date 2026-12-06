@@ -15,6 +15,7 @@
     </source>
     <classes>
       <class>BlurFX</class>
+      <class>CellStructureFX</class>
       <class>CellularFX</class>
       <class>ChannelFX</class>
       <class>ColourFX</class>

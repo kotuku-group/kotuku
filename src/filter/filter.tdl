@@ -507,7 +507,7 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     'GABOR: Normalised real component.', 'PHASOR: Profile of the phase.', 'PHASE: Phase in turns.',
     'AMPLITUDE: Normalised envelope.')
 
-  enums('GBF', { type='int', start=0, comment='Orientation field for Gabor kernels.' },
+  enums('GBF', { type='int', start=0, comment='Orientation field for GaborFX and CellStructureFX kernels.' },
     'NONE: Fixed direction.', 'VECTOR: Direction vector.', 'ANGLE: Angle in turns.')
 
   klass('GaborFX', {
@@ -532,6 +532,32 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     ~int(WLF) WorleyMode
     ~int(WLM) WorleyMetric
     ~int(FOM) OutputMode
+  ]])
+
+  enums('CST', { type='int', start=0, comment='Base tiling of the CellStructureFX point process.' },
+    'REGULAR: Square grid.', 'BRICK: Running bond, alternate rows offset by half a tile.',
+    'STAGGERED: Rows offset by successive thirds of a tile.', 'IRREGULAR: Irregular rows and columns.',
+    'IRREGULAR_X: Uniform rows of irregular width.', 'CROSS_2: Interlocking 2:1 herringbone bars.',
+    'CROSS_3: Interlocking 3:1 herringbone bars.', 'BISQUARE: Pythagorean tiling of large and small squares.')
+
+  enums('CSM', { type='int', start=0, comment='Output derived by CellStructureFX.' },
+    'INTENSITY: Continuous basis function value.', 'STRUCTURE: Intensity thresholded to a structure map.',
+    'CELL_DISTANCE: Normalised radial distance, 1 at each seed and 0 on the cell boundary.',
+    'CELL_ID: Seeded value in [0, 1) that is constant across each cell.')
+
+  klass('CellStructureFX', {
+    base='FilterEffect', src='classes/filter_cellstructure.cpp', output='classes/filter_cellstructure_def.c',
+    comment='Cellular point process texture generator.', extended=true,
+    references={ 'CST', 'CSM', 'FOM', 'GBF', 'MCH', 'VSF' }
+  }, [[
+    ~vector(struct(GradientStop)) Stops
+    ~int(CST) Tiling
+    ~int(CSM) Mode
+    ~int(FOM) OutputMode
+    ~int(GBF) FieldMode
+    ~int(MCH) FieldChannel
+    ~obj(FilterEffect) FieldFilter
+    ~int(VSF) FieldType
   ]])
 
   methods('ColourFX', 'CFX', {

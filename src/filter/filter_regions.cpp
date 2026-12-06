@@ -56,6 +56,9 @@ static std::pair<double, double> filter_point_reach(const filter_render_context 
    const auto class_id = Step.Effect->classID();
    if (Reach.PointSampled and (class_id IS CLASSID::PAVINGFX)) return paving_map_reach(Step.Effect, Render);
    if (Reach.PointSampled and (class_id IS CLASSID::SCATTERFX)) return scatter_map_reach(Step.Effect, Render);
+   if (Reach.StandardField and (class_id IS CLASSID::CELLSTRUCTUREFX)) {
+      return cellstructure_map_reach(Step.Effect, Render);
+   }
    if ((Reach.PointSampled or Reach.StandardField) and (class_id IS CLASSID::GABORFX)) {
       return gabor_map_reach(Step.Effect, Render);
    }

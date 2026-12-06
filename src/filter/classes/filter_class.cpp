@@ -336,6 +336,7 @@ static ERR describe_filter_xml(extFilterEffect *Effect, filter_xml_element &Elem
    switch (Effect->classID()) {
       case CLASSID::BLURFX:         error = blur_xml(*Effect, Element); break;
       case CLASSID::CELLULARFX:     error = cellular_xml(*Effect, Element); break;
+      case CLASSID::CELLSTRUCTUREFX: error = cellstructure_xml(*Effect, Element); break;
       case CLASSID::COLOURFX:       error = colour_xml(*Effect, Element); break;
       case CLASSID::COMPOSITEFX:    error = composite_xml(*Effect, Element); break;
       case CLASSID::CONVOLVEFX:     error = convolve_xml(*Effect, Element); break;
@@ -427,7 +428,8 @@ static ERR bind_source_input_xml(const filter_named_input &Input, CSTRING Attrib
 static const filter_named_input * source_input_xml(extFilterEffect *Effect, CSTRING &Attribute)
 {
    if (not Effect->FilterExtension or Effect->FilterExtension->Inputs.empty()) return nullptr;
-   if ((Effect->classID() IS CLASSID::FLOWFX) or (Effect->classID() IS CLASSID::GABORFX)) {
+   if ((Effect->classID() IS CLASSID::FLOWFX) or (Effect->classID() IS CLASSID::GABORFX) or
+       (Effect->classID() IS CLASSID::CELLSTRUCTUREFX)) {
       Attribute = "field";
       return &Effect->FilterExtension->Inputs[0];
    }

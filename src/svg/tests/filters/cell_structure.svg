@@ -1,0 +1,200 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<!-- CellStructureFX showcase.  Rows 1 and 2 split each tile into a top and bottom half that share one lattice. -->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" width="980" height="980"
+  viewBox="0 0 980 980">
+  <defs>
+    <!-- Row 1: continuous intensity (top) and its thresholded structure (bottom) -->
+
+    <filter id="pebbles" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feCellStructure seed="1" tiling="irregular" jitter="0.8" smoothness="1" featureFalloff="0.5"
+        y="0" height="110" result="top"/>
+      <xvg:feCellStructure seed="1" tiling="irregular" jitter="0.8" smoothness="1" featureFalloff="0.5"
+        mode="structure" threshold="0.2" y="110" height="110" result="bottom">
+        <stop offset="0" stop-color="#2d2a26"/>
+        <stop offset="1" stop-color="#c9bba4"/>
+      </xvg:feCellStructure>
+      <feMerge><feMergeNode in="top"/><feMergeNode in="bottom"/></feMerge>
+    </filter>
+
+    <filter id="flakes" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feCellStructure seed="2" tiling="irregular-x" subdivision="0.5" cellularBlend="0.5" featureFalloff="3"
+        featureAnisotropy="2.5" featureAngle="20" featureAngleJitter="30" y="0" height="110" result="top"/>
+
+      <xvg:feCellStructure seed="2" tiling="irregular-x" subdivision="0.5" cellularBlend="0.5" featureFalloff="3"
+        featureAnisotropy="2.5" featureAngle="20" featureAngleJitter="30" mode="structure" threshold="0.25"
+        y="110" height="110" result="bottom">
+        <stop offset="0" stop-color="#1b2a3a"/>
+        <stop offset="1" stop-color="#d8e6ef"/>
+      </xvg:feCellStructure>
+      <feMerge><feMergeNode in="top"/><feMergeNode in="bottom"/></feMerge>
+    </filter>
+
+    <filter id="blocks" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feCellStructure seed="3" tiling="irregular-x" cellSize="20% 10%" tileBlend="1" jitter="0.3"
+        featureFalloff="0" y="0" height="110" result="top"/>
+      <xvg:feCellStructure seed="3" tiling="irregular-x" cellSize="20% 10%" tileBlend="1" jitter="0.3"
+        featureFalloff="0" mode="structure" threshold="0.12" y="110" height="110" result="bottom">
+        <stop offset="0" stop-color="#d9d2c3"/>
+        <stop offset="1" stop-color="#9c4a32"/>
+      </xvg:feCellStructure>
+      <feMerge><feMergeNode in="top"/><feMergeNode in="bottom"/></feMerge>
+    </filter>
+
+    <filter id="clusters" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feCellStructure seed="4" tiling="bisquare" subdivision="0.5" cellularBlend="0.3" mergeRadius="1.5"
+        featureFalloff="1.5" y="0" height="110" result="top"/>
+      <xvg:feCellStructure seed="4" tiling="bisquare" subdivision="0.5" cellularBlend="0.3" mergeRadius="1.5"
+        featureFalloff="1.5" mode="structure" threshold="0.4" y="110" height="110" result="bottom">
+        <stop offset="0" stop-color="#2b1d2f"/>
+        <stop offset="1" stop-color="#f3a95c"/>
+      </xvg:feCellStructure>
+      <feMerge><feMergeNode in="top"/><feMergeNode in="bottom"/></feMerge>
+    </filter>
+
+    <!-- Row 2: tileBlend morph on irregular tiling, unsmoothed (top) and smoothed (bottom) -->
+
+    <filter id="blend0" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="linearRGB">
+      <xvg:feCellStructure seed="1" tiling="cross-2" subdivision="0.5" cellSize="20%" angle="-99.387952"
+        jitter="0.9" cellularBlend="0.949252" tileBlend="0.344747" smoothness="0.702276"
+        featureJitter="0.598920" featureAnisotropy="1.449809" featureFalloff="0.652931" featureAngleJitter="0.754016" mode="intensity"/>
+    </filter>
+
+    <filter id="blend25" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feCellStructure seed="5" tiling="irregular" mode="cell-distance" colormap="cmap:mako" tileBlend="0.25"
+        y="0" height="110" result="top"/>
+      <xvg:feCellStructure seed="5" tiling="irregular" mode="cell-distance" colormap="cmap:mako" tileBlend="0.25"
+        smoothness="1" y="110" height="110" result="bottom"/>
+      <feMerge><feMergeNode in="top"/><feMergeNode in="bottom"/></feMerge>
+    </filter>
+
+    <filter id="blend60" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feCellStructure seed="1" tiling="staggered" subdivision="0" cellSize="21.952852%"
+        angle="-14.658877" jitter="0.193231" cellularBlend="0.697823" tileBlend="0.492098" smoothness="0.5"
+        featureJitter="0.635620" featureAnisotropy="3.227065" featureFalloff="0" featureAngle="0"
+        featureAngleJitter="0.001532" mode="structure" result="TexturesCom_FloorsHexagonal0029_2_S"/>
+    </filter>
+
+    <filter id="blend100" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feCellStructure seed="1" tiling="irregular-x" subdivision="0.35" cellSize="24%"
+        angle="85" jitter="0.6" cellularBlend="1.0" tileBlend="0.2"
+        smoothness="0.25" featureJitter="0.15" featureAnisotropy="1.2" featureFalloff="0.35"
+        featureAngle="90" featureAngleJitter="20" warpAmplitude="0.35" mode="structure" threshold="0.02"/>
+    </filter>
+
+    <!-- Row 3: interlocking tilings and warped stone -->
+
+    <filter id="herringbone" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feCellStructure seed="6" tiling="cross-2" tileBlend="1" jitter="0" featureFalloff="0" mode="structure"
+        threshold="0.1" thresholdSoftness="0.06">
+        <stop offset="0" stop-color="#3d2b1f"/>
+        <stop offset="1" stop-color="#c58b52"/>
+      </xvg:feCellStructure>
+    </filter>
+
+    <filter id="parquet" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feCellStructure seed="7" tiling="cross-3" tileBlend="1" jitter="0.2" featureFalloff="0.6"
+        featureAnisotropy="3" featureAngleJitter="4" mode="cell-id" result="planks">
+        <stop offset="0" stop-color="#6b4226"/>
+        <stop offset="0.5" stop-color="#a86f3d"/>
+        <stop offset="1" stop-color="#d6a66c"/>
+      </xvg:feCellStructure>
+      <xvg:feCellStructure seed="7" tiling="cross-3" tileBlend="1" jitter="0.2" mode="structure" featureFalloff="0"
+        threshold="0.08" thresholdSoftness="0.05" result="joints"/>
+      <feComposite in="planks" in2="joints" operator="arithmetic" k1="1"/>
+    </filter>
+
+    <filter id="bisquare" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feCellStructure seed="8" tiling="bisquare" subdivision="0.5" tileBlend="1" featureFalloff="0"
+        colormap="cmap:crest"/>
+    </filter>
+
+    <filter id="stone" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feCellStructure seed="9" tiling="irregular" warpAmplitude="0.25" featureFalloff="0.4" mode="structure"
+        threshold="0.08" thresholdSoftness="0.12">
+        <stop offset="0" stop-color="#4a4238"/>
+        <stop offset="0.5" stop-color="#8f8576"/>
+        <stop offset="1" stop-color="#d9d0bf"/>
+      </xvg:feCellStructure>
+    </filter>
+
+    <!-- Row 4: cell values, periodic tiling, parameter maps and height output -->
+
+    <filter id="mosaic" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feCellStructure seed="10" tiling="staggered" subdivision="0.4" tileBlend="0.5" warpAmplitude="0.1"
+        mode="cell-id" colormap="cmap:icefire"/>
+    </filter>
+
+    <filter id="periodic" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feCellStructure seed="11" tiling="brick" cellSize="27.5" period="2" warpAmplitude="0.2"
+        smoothness="1" featureFalloff="0.5" x="0" y="0" width="55" height="55">
+        <stop offset="0" stop-color="#102030"/>
+        <stop offset="1" stop-color="#e0f4ff"/>
+      </xvg:feCellStructure>
+      <feTile/>
+    </filter>
+
+    <linearGradient id="ramp_x">
+      <stop stop-color="black"/><stop offset="1" stop-color="white"/>
+    </linearGradient>
+
+    <rect id="map_x" width="220" height="220" fill="url(#ramp_x)"/>
+
+    <filter id="porosity" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <feImage href="#map_x" width="220" height="220" result="x"/>
+      <xvg:feCellStructure seed="12" tiling="irregular" cellularBlend="0.6" smoothness="1" mode="structure">
+        <xvg:param target="threshold" in="x" min="0.05" max="0.75"/>
+        <stop offset="0" stop-color="#20303a"/>
+        <stop offset="1" stop-color="#e7dcc4"/>
+      </xvg:feCellStructure>
+    </filter>
+
+    <filter id="relief" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feCellStructure seed="13" tiling="irregular" smoothness="1" featureFalloff="0.5" warpAmplitude="0.15"
+        xvg:outputMode="height" result="height"/>
+      <xvg:feLighting in="height" in2="SourceGraphic" surfaceScale="10" diffuseConstant="1" specularConstant="0.3"
+        specularExponent="12" ambient="#303030">
+        <feDistantLight azimuth="225" elevation="45"/>
+      </xvg:feLighting>
+    </filter>
+  </defs>
+
+  <rect width="100%" height="100%" fill="#808080"/>
+
+  <g transform="translate(20 20)"><rect width="220" height="220" filter="url(#pebbles)"/></g>
+  <g transform="translate(260 20)"><rect width="220" height="220" filter="url(#flakes)"/></g>
+  <g transform="translate(500 20)"><rect width="220" height="220" filter="url(#blocks)"/></g>
+  <g transform="translate(740 20)"><rect width="220" height="220" filter="url(#clusters)"/></g>
+
+  <g transform="translate(20 260)"><rect width="220" height="220" filter="url(#blend0)"/></g>
+  <g transform="translate(260 260)"><rect width="220" height="220" filter="url(#blend25)"/></g>
+  <g transform="translate(500 260)"><rect width="220" height="220" filter="url(#blend60)"/></g>
+  <g transform="translate(740 260)"><rect width="220" height="220" filter="url(#blend100)"/></g>
+
+  <g transform="translate(20 500)"><rect width="220" height="220" filter="url(#herringbone)"/></g>
+  <g transform="translate(260 500)"><rect width="220" height="220" filter="url(#parquet)"/></g>
+  <g transform="translate(500 500)"><rect width="220" height="220" filter="url(#bisquare)"/></g>
+  <g transform="translate(740 500)"><rect width="220" height="220" filter="url(#stone)"/></g>
+
+  <g transform="translate(20 740)"><rect width="220" height="220" filter="url(#mosaic)"/></g>
+  <g transform="translate(260 740)"><rect width="220" height="220" filter="url(#periodic)"/></g>
+  <g transform="translate(500 740)"><rect width="220" height="220" filter="url(#porosity)"/></g>
+  <g transform="translate(740 740)"><rect width="220" height="220" fill="#b8a080" filter="url(#relief)"/></g>
+</svg>

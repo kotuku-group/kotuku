@@ -2124,6 +2124,25 @@ end
    end
 end
 
+@Test global function PaddedSingleStopGradientUsesGamutMapping()
+   for interpolation in values({ 'oklab', 'oklch' }) do
+      local svg <close> = layoutDocument([[
+         <linearGradient id="edge" gradientUnits="userSpaceOnUse" x1="8.5" x2="24.5"
+            color-interpolation="]] .. interpolation .. [[">
+            <stop offset="0" stop-color="color(display-p3 0 1 0)"/>
+         </linearGradient>
+         <rect width="48" height="48" fill="url(#edge)"/>]])
+      local bmp <close> = obj.new('bitmap', { width=48, height=48, bitsPerPixel=32 })
+      svg.scene.bitmap = bmp
+      check svg.scene.acDraw()
+      local pad = mGfx.ReadRGBPixel(bmp, 7, 20)
+      local red, green, blue = pad.red, pad.green, pad.blue
+      local start = mGfx.ReadRGBPixel(bmp, 8, 20)
+      assert(start.green > 240 and red is start.red and green is start.green and blue is start.blue,
+         f'A single-stop {interpolation} gradient must stay solid across its start')
+   end
+end
+
 @Test global function ClipPathUnitsAnimation()
    checkDefinitionSwitch([[
       <clipPath id="c" clipPathUnits="{value}"><rect width="1" height="1"/>{animation}</clipPath>

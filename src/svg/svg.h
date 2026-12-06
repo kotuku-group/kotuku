@@ -335,7 +335,7 @@ private:
    void set_gradient_stops(const XTag &, objGradient *, bool) noexcept;
 
    ERR  parse_fe_blur(objVectorFilter *, XTag &) noexcept;
-   ERR  parse_fe_cellular(objVectorFilter *, XTag &) noexcept;
+   template<class FX> ERR parse_fe_cellular(objVectorFilter *, XTag &) noexcept;
    ERR  parse_fe_channel(objVectorFilter *, XTag &) noexcept;
    ERR  parse_fe_fractal_noise(objVectorFilter *, XTag &) noexcept;
    ERR  parse_fe_colour_matrix(objVectorFilter *, XTag &) noexcept;
@@ -501,6 +501,7 @@ inline constexpr auto SVF_extra_expanded      = kt::strhash("extra-expanded");
 inline constexpr auto SVF_feBlend             = kt::strhash("feBlend");
 inline constexpr auto SVF_feBlur              = kt::strhash("feBlur");
 inline constexpr auto SVF_feCellular          = kt::strhash("feCellular");
+inline constexpr auto SVF_feCellStructure     = kt::strhash("feCellStructure");
 inline constexpr auto SVF_feChannel           = kt::strhash("feChannel");
 inline constexpr auto SVF_feFractalNoise      = kt::strhash("feFractalNoise");
 inline constexpr auto SVF_feColorMatrix       = kt::strhash("feColorMatrix");
@@ -629,6 +630,7 @@ inline constexpr auto SVF_keyPoints           = kt::strhash("keyPoints");
 inline constexpr auto SVF_keySplines          = kt::strhash("keySplines");
 inline constexpr auto SVF_keyTimes            = kt::strhash("keyTimes");
 inline constexpr auto SVF_kotuku_feCellular   = kt::strhash("xvg:feCellular");
+inline constexpr auto SVF_kotuku_feCellStructure = kt::strhash("xvg:feCellStructure");
 inline constexpr auto SVF_kotuku_feChannel    = kt::strhash("xvg:feChannel");
 inline constexpr auto SVF_kotuku_feEdge       = kt::strhash("xvg:feEdge");
 inline constexpr auto SVF_kotuku_feFlow       = kt::strhash("xvg:feFlow");
