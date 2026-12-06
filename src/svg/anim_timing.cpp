@@ -246,6 +246,65 @@ static bool apply_value_animation(svgValueAnimation &Value, objVector &Vector, d
 }
 
 //********************************************************************************************************************
+// Each supported definition has one animated field. Compose samples in document order before changing the
+// live field, so a held sample does not repeatedly invalidate a shared gradient, clip or filter graph.
+
+static void apply_definition_animations(extSVG *SVG)
+{
+   std::map<OBJECTID, definition_sample> fields;
+   for (auto &record : SVG->Animations) {
+      auto anim = std::get_if<anim_definition>(&record);
+      if (not anim) continue;
+      const bool active = anim->contributes();
+      if (active or anim->applied) {
+         auto &value = fields.try_emplace(anim->target_vector, anim->base).first->second;
+         if (active) {
+            const auto &sample = anim->samples[anim->discrete_index(anim->samples.size())];
+            if (not std::holds_alternative<std::monostate>(sample)) value = sample;
+         }
+      }
+      anim->applied = active;
+   }
+
+   for (auto &[id, value] : fields) {
+      kt::ScopedObjectLock<Object> target(id, 1000);
+      if (not target.granted()) continue;
+      if (auto spread = std::get_if<VSPREAD>(&value)) {
+         auto gradient = (objGradient *)*target;
+         if (gradient->SpreadMethod != *spread) gradient->setSpreadMethod(*spread);
+      }
+      else if (auto units = std::get_if<VUNIT>(&value)) {
+         auto clip = (objVectorClip *)*target;
+         if (clip->Units != *units) {
+            clip->setUnits(*units);
+            // Import gives bounding-box clips a unit viewBox. Drawing one also moves its viewport to the
+            // consumer's bounds. Restore the SVG viewport defaults when switching coordinate systems.
+            const bool bounding = *units IS VUNIT::BOUNDING_BOX;
+            clip->Viewport->setViewWidth(bounding ? 1.0 : 0.0);
+            clip->Viewport->setViewHeight(bounding ? 1.0 : 0.0);
+            if (not bounding) {
+               clip->Viewport->setX(0);
+               clip->Viewport->setY(0);
+            }
+         }
+      }
+      else {
+         auto effect = (objFilterEffect *)*target;
+         if (auto source = std::get_if<VSF>(&value)) {
+            if (effect->Input) effect->setInput(nullptr);
+            if (effect->SourceType != *source) effect->setSourceType(*source);
+         }
+         else if (auto reference = std::get_if<OBJECTID>(&value)) {
+            kt::ScopedObjectLock<objFilterEffect> input(*reference, 1000);
+            if (input.granted() and ((effect->Input != *input) or (effect->SourceType != VSF::REFERENCE))) {
+               effect->setInput(*input);
+            }
+         }
+      }
+   }
+}
+
+//********************************************************************************************************************
 // Render a frame at the given document time in seconds, relative to AnimEpoch.
 
 static void render_frame(extSVG *SVG, double Time)
@@ -304,6 +363,7 @@ static void render_frame(extSVG *SVG, double Time)
       value.applied = applied;
    }
 
+   apply_definition_animations(SVG);
    apply_light_animations(SVG);
 
    for (auto &record : SVG->Animations) {

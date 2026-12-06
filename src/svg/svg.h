@@ -151,7 +151,7 @@ class extSVG : public objSVG {
    objXML *XML;
    std::string Folder;
    // NB: Pointer stability is a container requirement
-   std::list<std::variant<anim_transform, anim_motion, anim_value, anim_light>> Animations;
+   std::list<std::variant<anim_transform, anim_motion, anim_value, anim_light, anim_definition>> Animations;
    // For animated transforms, a vector may have one matrix only.
    ankerl::unordered_dense::map<OBJECTID, svgAnimState> Animatrix;
    std::vector<std::unique_ptr<svgLink>> Links;
@@ -245,6 +245,7 @@ private:
    ERR  proc_defs(XTag &, OBJECTPTR) noexcept;
    ERR  proc_set(XTag &, XTag &, OBJECTPTR) noexcept;
    ERR  proc_animate(XTag &, XTag &, OBJECTPTR) noexcept;
+   void parse_definition_animation(const XTag &, OBJECTPTR, uint32_t) noexcept;
    void parse_light_animations(objLightingFX *, int, XTag &) noexcept;
    ERR  proc_animate_colour(XTag &, XTag &, OBJECTPTR) noexcept;
    ERR  proc_animate_motion(XTag &, OBJECTPTR) noexcept;

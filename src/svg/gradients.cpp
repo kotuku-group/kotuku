@@ -106,11 +106,17 @@ static void set_gradient_units(const XTag &Tag, objGradient *Gradient) noexcept
 
 //********************************************************************************************************************
 
+static std::optional<VSPREAD> gradient_spread(const std::string &Value) noexcept
+{
+   if (iequals("pad", Value)) return VSPREAD::PAD;
+   if (iequals("reflect", Value)) return VSPREAD::REFLECT;
+   if (iequals("repeat", Value)) return VSPREAD::REPEAT;
+   return std::nullopt;
+}
+
 static void set_gradient_spread_method(objGradient *Gradient, const std::string &Value) noexcept
 {
-   if (iequals("pad", Value))          Gradient->setSpreadMethod(VSPREAD::PAD);
-   else if (iequals("reflect", Value)) Gradient->setSpreadMethod(VSPREAD::REFLECT);
-   else if (iequals("repeat", Value))  Gradient->setSpreadMethod(VSPREAD::REPEAT);
+   if (auto spread = gradient_spread(Value)) Gradient->setSpreadMethod(*spread);
 }
 
 //********************************************************************************************************************
@@ -1104,7 +1110,11 @@ ERR svgState::proc_lineargradient(const XTag &Tag) noexcept
          if (!id.empty()) {
             SetName(gradient, id.c_str());
             track_object(Self, gradient);
-            return Self->Scene->addDef(id.c_str(), gradient);
+            auto error = Self->Scene->addDef(id.c_str(), gradient);
+            if (error IS ERR::Okay) {
+               for (const auto &child : Tag.Children) state.parse_definition_animation(child, gradient, SVF_spreadMethod);
+            }
+            return error;
          }
          else return ERR::Okay;
       }

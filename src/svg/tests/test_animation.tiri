@@ -1818,3 +1818,87 @@ end
       nearValue(path.dashArray[0], 2 + time, f'Lower animation sampled at document time {time}')
    end
 end
+
+-- Isolated definition switches from elem-91-t. Compare the same live consumer across the boundary and on rewind.
+
+local function checkDefinitionSwitch(Body:str!, Attribute:str!, Base:str!, Destination:str!, Freeze:bool)
+   local function document(Value:str!, Animation:str!):obj
+      return layoutDocument(Body.replace('{value}', Value).replace('{animation}', Animation))
+   end
+   local fill = Freeze and 'freeze' or 'remove'
+   local svg <close> = document(Base,
+      f'<animate attributeName="{Attribute}" to="{Destination}" begin="2s" dur="2s" fill="{fill}"/>')
+   local before <close> = document(Base, '')
+   local after <close> = document(Destination, '')
+   assert(renderDifference(before, after) > 32, f'{Attribute} must visibly change the consumer')
+   for time in values(array<double> { 0, 2, 2.99, 3, 3.5, 4, 5, 3.25, 1 }) do
+      check svg.acSeek(time, SEEK_START)
+      local changed = time >= 3 and (Freeze or time < 4)
+      if Attribute is 'spreadMethod' then
+         local _, gradient = check svg.scene.mtFindDef('g')
+         assert(gradient.spreadMethod is (changed and VSPREAD_PAD or VSPREAD_REFLECT), f'Gradient spread at {time}')
+      elseif Attribute is 'clipPathUnits' then
+         local _, clip = check svg.scene.mtFindDef('c')
+         assert(clip.units is (changed and VUNIT_USERSPACE or VUNIT_BOUNDING_BOX), f'Clip units at {time}')
+      end
+      nearValue(renderDifference(svg, changed and after or before), 0, f'{Attribute} at {time}')
+   end
+end
+
+@Test global function LinearGradientSpreadAnimation()
+   checkDefinitionSwitch([[
+      <linearGradient id="g" x1="1" x2="2" spreadMethod="{value}">
+         <stop offset="0" stop-color="red"/><stop offset="1" stop-color="blue"/>{animation}
+      </linearGradient>
+      <rect x="4" y="4" width="32" height="32" fill="url(#g)"/>]], 'spreadMethod', 'reflect', 'pad', true)
+end
+
+@Test global function ClipPathUnitsAnimation()
+   checkDefinitionSwitch([[
+      <clipPath id="c" clipPathUnits="{value}"><rect width="1" height="1"/>{animation}</clipPath>
+      <rect x="4" y="4" width="32" height="32" fill="green" clip-path="url(#c)"/>]],
+      'clipPathUnits', 'objectBoundingBox', 'userSpaceOnUse', false)
+end
+
+@Test global function CompositeNamedInputAnimation()
+   checkDefinitionSwitch([[
+      <filter id="f" x="0" y="0" width="1" height="1">
+         <feFlood flood-color="#ccc" result="off"/><feFlood flood-color="#c06" result="on"/>
+         <feComposite in="{value}" in2="SourceGraphic">{animation}</feComposite>
+      </filter>
+      <rect x="4" y="4" width="32" height="32" filter="url(#f)"/>]], 'in', 'on', 'off', true)
+end
+
+@Test global function CompositeInputRestoresImplicitSource()
+   local body = [[
+      <filter id="f" x="0" y="0" width="1" height="1">
+         <feFlood flood-color="red" result="colour"/><feFlood flood-color="blue"/>
+         <feComposite {input} in2="SourceGraphic" result="colour">{animation}</feComposite>
+      </filter>
+      <rect x="4" y="4" width="32" height="32" fill="green" filter="url(#f)"/>]]
+   local function document(Input:str!, Animation:str!):obj
+      return layoutDocument(body.replace('{input}', Input).replace('{animation}', Animation))
+   end
+   local svg <close> = document('', [[
+      <animate attributeName="in" values="colour;SourceGraphic" keyTimes="0;.25" begin="1s" dur="4s"/>
+      <set attributeName="in" to="colour" begin="3s" dur="1s"/>]])
+   local implicit <close> = document('', '')
+   local named <close> = document('in="colour"', '')
+   local graphic <close> = document('in="SourceGraphic"', '')
+   assert(renderDifference(implicit, named) > 32 and renderDifference(named, graphic) > 32,
+      'The implicit, preceding named and standard inputs should render distinct colours')
+   local _, filter = check svg.scene.mtFindDef('f')
+   local composite = obj.find(filter.children('CompositeFX')[0])
+   for time in values(array<double> { 0, 1, 2, 3, 4, 5, 3, 0 }) do
+      check svg.acSeek(time, SEEK_START)
+      local expected = implicit
+      if time is 1 or time is 3 then expected = named
+      elseif time is 2 or time is 4 then expected = graphic end
+      if expected is graphic then
+         assert(composite.sourceType is VSF_GRAPHIC and not composite.input, f'Standard input at {time}')
+      else
+         assert(composite.sourceType is VSF_REFERENCE and composite.input, f'Referenced input at {time}')
+      end
+      nearValue(renderDifference(svg, expected), 0, f'Composite input at {time}')
+   end
+end
