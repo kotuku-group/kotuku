@@ -3,7 +3,10 @@
 
 #pragma once
 
+#include <bit>
+#include <functional>
 #include <numbers>
+#include <optional>
 #include <ranges>
 #include <bs_thread_pool.h>
 #include "filter_sampling.h"
@@ -324,17 +327,22 @@ struct filter_plan {
 };
 
 //********************************************************************************************************************
-// State for a filter draw in progress.  It lives on the stack of render_filter() and is reachable from effects
-// through extVectorFilter::Render for the duration of the draw.
+// State for a filter draw in progress.  It lives on the stack of render_filter() or render_filter_offscene() and is
+// reachable from effects through extVectorFilter::Render for the duration of the draw.
+//
+// An off-scene draw has no client vector or viewport.  Its user space maps one-to-one to the scene pixels of an
+// output area of PageWidth x PageHeight at (0,0), which also serves as the client bounds.
 
 struct filter_render_context {
-   extVector *ClientVector;           // The vector that the filter is applied to
-   extVectorViewport *ClientViewport; // The client's nearest viewport
+   extVector *ClientVector;           // The vector that the filter is applied to; null for an off-scene draw
+   extVectorViewport *ClientViewport; // The client's nearest viewport; null for an off-scene draw
    objBitmap *BkgdBitmap;             // Destination bitmap; null unless SourceGraphic or a background source is read
    int BkgdOriginX, BkgdOriginY;      // Scene device-pixel position of BkgdBitmap (0,0)
    VCS ClientColourSpace;             // The client's resolved colour space, used when capturing SourceGraphic
    const vector_render_services *Services; // Vector module functions, supplied with the render request
    uint64_t Revision;                 // Filter GraphRevision when the draw started.  A mismatch aborts the draw.
+   int PageWidth = 0, PageHeight = 0; // Visible area in scene pixels: the client's page or the off-scene output
+   const objBitmap *SourceBitmap = nullptr; // Off-scene SourceGraphic content at scene (0,0), or null if transparent
    bool Bounded = false;  // Limit processing to the page and margin, and tiles, even where effects need more
    bool Expanded = false; // True if processing includes extra input coverage that a bounded retry can omit
    bool InvokedCustom = false; // A bounded retry must not repeat a custom callback.
@@ -865,7 +873,19 @@ ERR bind_filter_xml_input(filter_xml_element &, CSTRING, VSF, objFilterEffect *,
    std::span<filter_xml_element>, std::string_view = {});
 
 // filter_plan.cpp
-ERR prepare_filter_plan(extVectorFilter *, filter_plan &);
+ERR prepare_filter_plan(extVectorFilter *, filter_plan &, bool = true);
+
+// filter.cpp
+
+struct filter_offscene_request {
+   int Width = 0, Height = 0;         // Output area in pixels, which is also the user space of the draw
+   const objBitmap *Source = nullptr; // Optional SourceGraphic content, aligned to the output's (0,0)
+   bool AnyFormat = false;            // Permit a numerical final step
+   // Receives the final step after a successful draw, before its storage is released.
+   std::function<ERR(const filter_step &)> Deliver;
+};
+
+ERR render_filter_offscene(extVectorFilter *, const filter_offscene_request &);
 
 // filter_regions.cpp
 bool transform_filter_region(TClipRectangle<double> &, const agg::trans_affine &);

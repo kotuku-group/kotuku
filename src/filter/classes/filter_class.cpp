@@ -39,6 +39,11 @@ transparent black.  The output is clipped to the page and any clipping imposed b
 If the processing region or the pipeline exceeds an internal resource limit, the renderer logs the failure and
 omits the filter output.  Processing margins are preserved for successful renders.
 
+A pipeline can also be drawn independently of any vector.  #RenderTo() draws the result into a bitmap, and
+#Evaluate() reads it as floating point samples, which includes the scalar fields and vector maps produced by numerical
+effects.  These methods allow a filter to serve as a general purpose image and field processor, for instance to bake
+textures, height maps and distance fields in advance.
+
 It is important to note that filter effects are CPU intensive tasks and real-time performance may be disappointing.
 If this is an issue, consider pre-rendering the filter effects in advance and caching the results in memory or files.
 
@@ -838,6 +843,321 @@ static ERR VECTORFILTER_SET_Y(extVectorFilter *Self, Unit &Value)
 }
 
 //********************************************************************************************************************
+// Helpers for the off-scene methods.  A bitmap argument must be an initialised bitmap of packed 32-bit pixels, and is
+// locked for the duration of the call.  The pixel loops address each channel as a whole byte at RedPos/8 etc. within a
+// four-byte pixel, so planar storage and any channel that is not a byte-aligned 8-bit field are refused.
+
+static bool packed_channel(uint8_t Mask, uint8_t Shift, uint8_t Pos)
+{
+   return (Mask IS 0xff) and (Shift IS 0) and ((Pos & 7) IS 0) and (Pos < 32);
+}
+
+static bool packed_offscene_format(const objBitmap *Bitmap)
+{
+   if ((Bitmap->Type != BMP::CHUNKY) or (Bitmap->BitsPerPixel != 32) or (Bitmap->BytesPerPixel != 4)) return false;
+   if ((not Bitmap->Data) or (not Bitmap->ColourFormat)) return false;
+   if (Bitmap->LineWidth < Bitmap->Width * 4) return false;
+
+   const auto &cf = *Bitmap->ColourFormat;
+   if (not packed_channel(cf.RedMask, cf.RedShift, cf.RedPos)) return false;
+   if (not packed_channel(cf.GreenMask, cf.GreenShift, cf.GreenPos)) return false;
+   if (not packed_channel(cf.BlueMask, cf.BlueShift, cf.BluePos)) return false;
+
+   uint32_t used = (1u << (cf.RedPos >> 3)) | (1u << (cf.GreenPos >> 3)) | (1u << (cf.BluePos >> 3));
+   if (std::popcount(used) != 3) return false;
+
+   if ((Bitmap->Flags & BMF::ALPHA_CHANNEL) != BMF::NIL) {
+      if (not packed_channel(cf.AlphaMask, cf.AlphaShift, cf.AlphaPos)) return false;
+      if (used & (1u << (cf.AlphaPos >> 3))) return false;
+   }
+   return true;
+}
+
+static ERR access_offscene_bitmap(objBitmap *Bitmap, std::optional<ScopedObjectAccess> &Lock)
+{
+   kt::Log log(__FUNCTION__);
+   if ((Bitmap->classID() != CLASSID::BITMAP) or (not Bitmap->initialised())) return log.warning(ERR::InvalidObject);
+   Lock.emplace(Bitmap);
+   if (not Lock->granted()) return log.warning(Lock->error);
+   if (not packed_offscene_format(Bitmap)) return log.warning(ERR::InvalidObject);
+   return ERR::Okay;
+}
+
+static ERR access_offscene_source(objBitmap *Source, std::optional<ScopedObjectAccess> &Lock)
+{
+   return Source ? access_offscene_bitmap(Source, Lock) : ERR::Okay;
+}
+
+static size_t offscene_components(filter_surface_format Format)
+{
+   return (Format IS filter_surface_format::RGBA8) ? 4 : size_t(filter_components(Format));
+}
+
+//********************************************************************************************************************
+// Calls Function(X, Y, LocalX, LocalY) for each output pixel in the area of Width x Height that has a valid sample in
+// View.  Output coordinates match scene pixels.
+
+template <class FUNCTION>
+static void for_offscene_pixels(const filter_surface_view &View, int Width, int Height, FUNCTION Function)
+{
+   const int x0 = std::max(0, View.OriginX + View.Valid.left);
+   const int y0 = std::max(0, View.OriginY + View.Valid.top);
+   const int x1 = std::min(Width, View.OriginX + View.Valid.right);
+   const int y1 = std::min(Height, View.OriginY + View.Valid.bottom);
+   for (int y = y0; y < y1; y++) {
+      for (int x = x0; x < x1; x++) Function(x, y, x - View.OriginX, y - View.OriginY);
+   }
+}
+
+//********************************************************************************************************************
+// Replaces the pixels within the Target's clipping region with an RGBA8 result, which is straight sRGB.  Pixels
+// without a result are cleared, as is the entire region if the result is empty (View.Bitmap is null).  The Target's
+// colour space and alpha representation are honoured.
+
+static void write_offscene_bitmap(const filter_surface_view &View, objBitmap *Target)
+{
+   const auto &clip = Target->Clip;
+   const int left = std::max(0, clip.Left), top = std::max(0, clip.Top);
+   const int right = std::min(Target->Width, clip.Right), bottom = std::min(Target->Height, clip.Bottom);
+
+   if (not View.Bitmap) {
+      for (int y = top; y < bottom; y++) {
+         auto dest = (uint32_t *)(Target->Data + std::ptrdiff_t(y) * Target->LineWidth);
+         std::fill(dest + left, dest + std::max(right, left), 0u);
+      }
+      return;
+   }
+
+   const auto &sf = *View.Bitmap->ColourFormat;
+   const auto &df = *Target->ColourFormat;
+   const int sr = sf.RedPos >> 3, sg = sf.GreenPos >> 3, sb = sf.BluePos >> 3, sa = sf.AlphaPos >> 3;
+   const int dr = df.RedPos >> 3, dg = df.GreenPos >> 3, db = df.BluePos >> 3, da = df.AlphaPos >> 3;
+   const bool has_alpha = (Target->Flags & BMF::ALPHA_CHANNEL) != BMF::NIL;
+   const bool premul = has_alpha and ((Target->Flags & BMF::PREMUL) != BMF::NIL);
+   const bool linear = Target->ColourSpace IS CS::LINEAR_RGB;
+
+   for (int y = top; y < bottom; y++) {
+      auto dest = Target->Data + std::ptrdiff_t(y) * Target->LineWidth;
+      const int ly = y - View.OriginY;
+      const bool row_valid = (ly >= View.Valid.top) and (ly < View.Valid.bottom);
+      for (int x = left; x < right; x++) {
+         auto pixel = dest + std::ptrdiff_t(x) * 4;
+         const int lx = x - View.OriginX;
+         if ((not row_valid) or (lx < View.Valid.left) or (lx >= View.Valid.right)) {
+            ((uint32_t *)pixel)[0] = 0;
+            continue;
+         }
+
+         const auto src = View.row(ly) + std::ptrdiff_t(lx) * 4;
+         const int alpha = src[sa];
+         int red = src[sr], green = src[sg], blue = src[sb];
+         if (linear) {
+            red = glLinearRGB.convert(red);
+            green = glLinearRGB.convert(green);
+            blue = glLinearRGB.convert(blue);
+         }
+
+         if (premul) {
+            red = (red * alpha + 127) / 255;
+            green = (green * alpha + 127) / 255;
+            blue = (blue * alpha + 127) / 255;
+         }
+
+         if (has_alpha) pixel[da] = uint8_t(alpha);
+         else ((uint32_t *)pixel)[0] = 0;
+         pixel[dr] = uint8_t(red);
+         pixel[dg] = uint8_t(green);
+         pixel[db] = uint8_t(blue);
+      }
+   }
+}
+
+/*********************************************************************************************************************
+
+-METHOD-
+Evaluate: Computes the pipeline's result as an array of floating point samples, without a scene.
+
+Evaluate draws the pipeline off-scene, as described for #RenderTo(), over an output area of `Width` x `Height` pixels,
+and copies the result of the last effect into `Samples`.  This is the means of reading numerical results such as
+scalar fields and vector maps, and the last effect can produce any result format.
+
+Samples are stored in rows from the top-left of the output area, with `Width` pixels per row and no padding.  The
+number of floats per pixel depends on the result format of the last effect:
+
+<list type="bullet">
+<li>A scalar field stores one float per pixel.</li>
+<li>A vector map stores two floats per pixel, X followed by Y.</li>
+<li>An RGBA image stores four floats per pixel in red, green, blue and alpha order.  The values range from 0 to 1, with
+straight alpha and sRGB encoded colour.</li>
+</list>
+
+`Samples` must hold exactly `Width * Height` times the number of floats per pixel.  Image pixels that lie outside of the
+filter region or the last effect's subregion are transparent black.  Numerical pixels outside of those areas hold the
+last effect's clipping value, which is NaN for most effects and zero for effects that fill their output, such as
+@FlowFX and @ScatterFX.
+
+The following reads a 64 x 64 scalar field:
+
+<pre>
+local field = array&lt;float, 64 * 64&gt;
+check filter.mtEvaluate(64, 64, nil, field)
+</pre>
+
+-INPUT-
+int Width: Width of the output area in pixels, from 1 to 65535.
+int Height: Height of the output area in pixels, from 1 to 65535.
+obj(Bitmap) Source: Optional packed 32-bit bitmap for `SourceGraphic` and `SourceAlpha`, aligned to the top-left.
+^array(float) Samples: Receives the result, in rows of `Width` pixels.
+
+-ERRORS-
+Okay
+NullArgs
+Args: `Samples` does not hold exactly the number of floats that the result requires.
+NotInitialised: The filter has not been initialised.
+FieldNotSet: The filter has no effects.
+OutOfRange: `Width` or `Height` is outside of the permitted range.
+InvalidObject: `Source` is not a packed 32-bit bitmap with 8-bit channels.
+Recursion: The filter is already drawing.
+AllocMemory: The output area exceeds the filter's storage limits.
+-END-
+
+*********************************************************************************************************************/
+
+static ERR VECTORFILTER_Evaluate(extVectorFilter *Self, struct vf::Evaluate *Args)
+{
+   kt::Log log;
+
+   if (not Args) return log.warning(ERR::NullArgs);
+   if (not Self->initialised()) return log.warning(ERR::NotInitialised);
+   if (Self->Effects.empty()) return log.warning(ERR::FieldNotSet);
+   if ((Args->Width < 1) or (Args->Height < 1) or (Args->Width > 0xffff) or (Args->Height > 0xffff)) {
+      return log.warning(ERR::OutOfRange);
+   }
+
+   std::optional<ScopedObjectAccess> source_lock;
+   if (auto error = access_offscene_source(Args->Source, source_lock); error != ERR::Okay) return error;
+
+   // Check the sample count before drawing, using the result format of the current graph.
+
+   filter_plan plan;
+   if (auto error = prepare_filter_plan(Self, plan, false); error != ERR::Okay) return error;
+   const auto pixels = size_t(Args->Width) * size_t(Args->Height);
+   const auto expected = pixels * offscene_components(plan.Final->Format);
+   if (Args->Samples.size() != expected) {
+      log.warning("Samples holds %zu floats; a %dx%d result requires %zu.", Args->Samples.size(), Args->Width,
+         Args->Height, expected);
+      return ERR::Args;
+   }
+
+   const int width = Args->Width, height = Args->Height;
+   auto samples = Args->Samples;
+
+   filter_offscene_request request = {
+      .Width = width, .Height = height, .Source = Args->Source, .AnyFormat = true,
+      .Deliver = [&](const filter_step &Step) -> ERR {
+         const auto components = offscene_components(Step.Format);
+         if (samples.size() != pixels * components) return log.warning(ERR::InvalidState);
+
+         const auto &view = Step.Result;
+         if (Step.Format IS filter_surface_format::RGBA8) {
+            std::fill(samples.begin(), samples.end(), 0.0f);
+            if (not view.Bitmap) return ERR::Okay;
+            const auto &format = *view.Bitmap->ColourFormat;
+            const std::array<int, 4> offsets = { format.RedPos >> 3, format.GreenPos >> 3, format.BluePos >> 3,
+               format.AlphaPos >> 3 };
+            for_offscene_pixels(view, width, height, [&](int X, int Y, int LX, int LY) {
+               const auto pixel = view.row(LY) + std::ptrdiff_t(LX) * 4;
+               auto out = samples.data() + (std::ptrdiff_t(Y) * width + X) * 4;
+               for (int c = 0; c < 4; c++) out[c] = pixel[offsets[c]] * (1.0f / 255.0f);
+            });
+            return ERR::Okay;
+         }
+
+         std::fill(samples.begin(), samples.end(), Step.Operation.NumericClipValue);
+         for_offscene_pixels(view, width, height, [&](int X, int Y, int LX, int LY) {
+            const auto pixel = (const float *)view.row(LY) + std::ptrdiff_t(LX) * components;
+            std::copy_n(pixel, components, samples.data() + (std::ptrdiff_t(Y) * width + X) * components);
+         });
+         return ERR::Okay;
+      }
+   };
+
+   return render_filter_offscene(Self, request);
+}
+
+/*********************************************************************************************************************
+
+-METHOD-
+RenderTo: Draws the pipeline into a bitmap, without a scene.
+
+RenderTo draws the filter pipeline independently of any vector, and replaces the content of `Target` with the result.
+This allows a filter to be used as a general purpose image processor, for instance to bake textures, height maps and
+normal maps in advance.  The filter must be initialised, but it does not need to be referenced by a vector and the
+@VectorScene that owns it is not drawn.
+
+The dimensions of `Target` define the output area, and the user space of the pipeline maps one-to-one to its pixels
+from the top-left corner.  The output area also serves as the bounding box of the client, so the default filter
+region of an SVG filter extends 10% beyond each side of the bitmap.  Effects are processed as they would be for a
+vector at (0, 0) of the same size on a page with the dimensions of `Target`, including processing margins beyond its
+edges.
+
+If a `Source` bitmap is provided, its pixels supply `SourceGraphic` and `SourceAlpha`, aligned to the top-left of the
+output area.  Its clipping region is respected and its colour space and alpha representation are converted as
+necessary.  Without a `Source`, `SourceGraphic` is transparent.  `BackgroundImage` and `BackgroundAlpha` are always
+transparent.  `Source` and `Target` can refer to the same bitmap.
+
+Every pixel within the clipping region of `Target` is replaced, including transparent results.  The #Opacity of the
+filter is not applied.  The colour space and premultiplied state of `Target` are respected.
+
+The last effect must produce an image.  Use #Evaluate() to read pipelines that produce numerical results.
+
+-INPUT-
+obj(Bitmap) Target: A packed 32-bit bitmap that receives the result.  Its dimensions define the output area.
+obj(Bitmap) Source: Optional.  A packed 32-bit bitmap that supplies `SourceGraphic` and `SourceAlpha`.
+
+-ERRORS-
+Okay
+NullArgs
+NotInitialised: The filter has not been initialised.
+FieldNotSet: The filter has no effects.
+InvalidObject: `Target` or `Source` is not a packed 32-bit bitmap with 8-bit channels.
+OutOfRange: The dimensions of `Target` are outside of the permitted range.
+NoSupport: The last effect produces a numerical result.
+Recursion: The filter is already drawing.
+AllocMemory: The output area exceeds the filter's storage limits.
+-END-
+
+*********************************************************************************************************************/
+
+static ERR VECTORFILTER_RenderTo(extVectorFilter *Self, struct vf::RenderTo *Args)
+{
+   kt::Log log;
+
+   if ((not Args) or (not Args->Target)) return log.warning(ERR::NullArgs);
+   if (not Self->initialised()) return log.warning(ERR::NotInitialised);
+   if (Self->Effects.empty()) return log.warning(ERR::FieldNotSet);
+
+   std::optional<ScopedObjectAccess> target_lock;
+   if (auto error = access_offscene_bitmap(Args->Target, target_lock); error != ERR::Okay) return error;
+   auto target = Args->Target;
+   if ((target->Width < 1) or (target->Height < 1) or (target->Width > 0xffff) or (target->Height > 0xffff)) {
+      return log.warning(ERR::OutOfRange);
+   }
+
+   std::optional<ScopedObjectAccess> source_lock;
+   if (auto error = access_offscene_source(Args->Source, source_lock); error != ERR::Okay) return error;
+
+   filter_offscene_request request = {
+      .Width = target->Width, .Height = target->Height, .Source = Args->Source,
+      .Deliver = [&](const filter_step &Step) -> ERR {
+         if (Step.Format != filter_surface_format::RGBA8) return log.warning(ERR::InvalidState);
+         write_offscene_bitmap(Step.Result, target);
+         return ERR::Okay;
+      }
+   };
+
+   return render_filter_offscene(Self, request);
+}
 
 #include "filter_def.c"
 
@@ -868,6 +1188,7 @@ ERR init_filter(void)
       fl::Name("VectorFilter"),
       fl::Category(CCF::GRAPHICS),
       fl::Actions(clVectorFilterActions),
+      fl::Methods(clVectorFilterMethods),
       fl::Fields(clFilterFields),
       fl::Size(sizeof(extVectorFilter)),
       fl::Path(MOD_PATH));

@@ -7166,6 +7166,14 @@ class objWeaveFX : public objFilterEffect {
 
 #define VER_VECTORFILTER (1.000000)
 
+// VectorFilter methods
+
+namespace vf {
+struct RenderTo { objBitmap *Target; objBitmap *Source; static const AC id = AC(-1); ERR call(OBJECTPTR Object) { return Action(id, Object, this); } };
+struct Evaluate { int Width; int Height; objBitmap *Source; std::span<float> Samples; static const AC id = AC(-2); ERR call(OBJECTPTR Object) { return Action(id, Object, this); } };
+
+} // namespace
+
 class objVectorFilter : public Object {
    public:
    static constexpr CLASSID CLASS_ID = CLASSID::VECTORFILTER;
@@ -7200,6 +7208,14 @@ class objVectorFilter : public Object {
    inline ERR acSetKey(std::string_view FieldName, std::string_view Value) noexcept {
       struct acSetKey args = { FieldName, Value };
       return Action(AC::SetKey, this, &args);
+   }
+   inline ERR renderTo(objBitmap * Target, objBitmap * Source) noexcept {
+      struct vf::RenderTo args = { Target, Source };
+      return Action(AC(-1), this, &args);
+   }
+   inline ERR evaluate(int Width, int Height, objBitmap * Source, std::span<float> Samples) noexcept {
+      struct vf::Evaluate args = { Width, Height, Source, Samples };
+      return Action(AC(-2), this, &args);
    }
 
    // Customised field getting

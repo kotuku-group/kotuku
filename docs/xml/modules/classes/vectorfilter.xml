@@ -22,6 +22,7 @@
 <p>The filter's output is composited into the target with the blend mode resolved for the client vector, as described for <class name="Vector" field="ColourSpace">Vector.ColourSpace</class>, and the filter's <fl>Opacity</fl> is applied at the same time.  The filter's own <fl>ColourSpace</fl> governs effect processing only and does not affect how the output is composited.</p>
 <p>Effects can read content that lies beyond the edges of the page, within the filter region, so a filtered vector that touches or crosses a page edge is processed as if the page were larger.  Samples outside of the filter region are transparent black.  The output is clipped to the page and any clipping imposed by container viewports.</p>
 <p>If the processing region or the pipeline exceeds an internal resource limit, the renderer logs the failure and omits the filter output.  Processing margins are preserved for successful renders.</p>
+<p>A pipeline can also be drawn independently of any vector.  <method>RenderTo</method> draws the result into a bitmap, and <method>Evaluate</method> reads it as floating point samples, which includes the scalar fields and vector maps produced by numerical effects.  These methods allow a filter to serve as a general purpose image and field processor, for instance to bake textures, height maps and distance fields in advance.</p>
 <p>It is important to note that filter effects are CPU intensive tasks and real-time performance may be disappointing. If this is an issue, consider pre-rendering the filter effects in advance and caching the results in memory or files.</p>
 <p>It is a requirement that VectorFilter objects are owned by the <class name="VectorScene">VectorScene</class> they are targeting.</p></description>
     <source>
@@ -88,6 +89,78 @@
     </action>
 
   </actions>
+
+  <methods>
+    <method>
+      <name>Evaluate</name>
+      <comment>Computes the pipeline's result as an array of floating point samples, without a scene.</comment>
+      <prototype>ERR vf::Evaluate(OBJECTPTR Object, INT Width, INT Height, objBitmap * Source, std::span&lt;float&gt; Samples)</prototype>
+      <tiriPrototype>err = Evaluate(Width:num, Height:num, Source:obj, Samples:array)</tiriPrototype>
+      <input>
+        <param type="INT" name="Width">Width of the output area in pixels, from 1 to 65535.</param>
+        <param type="INT" name="Height">Height of the output area in pixels, from 1 to 65535.</param>
+        <param type="objBitmap *" name="Source">Optional 32-bit bitmap for <code>SourceGraphic</code> and <code>SourceAlpha</code>, aligned to the output's top-left.</param>
+        <param type="std::span&lt;float&gt;" name="Samples">Receives the result, in rows of <code>Width</code> pixels.</param>
+      </input>
+      <description>
+<p>Evaluate draws the pipeline off-scene, as described for <method>RenderTo</method>, over an output area of <code>Width</code> x <code>Height</code> pixels, and copies the result of the last effect into <code>Samples</code>.  This is the means of reading numerical results such as scalar fields and vector maps, and the last effect can produce any result format.</p>
+<p>Samples are stored in rows from the top-left of the output area, with <code>Width</code> pixels per row and no padding.  The number of floats per pixel depends on the result format of the last effect:</p>
+<list type="bullet">
+<li>A scalar field stores one float per pixel.</li>
+<li>A vector map stores two floats per pixel, X followed by Y.</li>
+<li>An RGBA image stores four floats per pixel in red, green, blue and alpha order.  The values range from 0 to 1, with
+straight alpha and sRGB encoded colour.</li>
+</list>
+<p><code>Samples</code> must hold exactly <code>Width * Height</code> times the number of floats per pixel.  Image pixels that lie outside of the filter region or the last effect's subregion are transparent black.  Numerical pixels outside of those areas hold the last effect's clipping value, which is NaN for most effects and zero for effects that fill their output, such as <class name="FlowFX">FlowFX</class> and <class name="ScatterFX">ScatterFX</class>.</p>
+<p>The following reads a 64 x 64 scalar field:</p>
+<pre>local field = array&lt;float, 64 * 64&gt;
+check filter.mtEvaluate(64, 64, nil, field)
+</pre>
+      </description>
+      <result>
+        <error code="Okay">Operation successful.</error>
+        <error code="Args"><code>Samples</code> does not hold exactly the number of floats that the result requires.</error>
+        <error code="OutOfRange"><code>Width</code> or <code>Height</code> is outside of the permitted range.</error>
+        <error code="FieldNotSet">The filter has no effects.</error>
+        <error code="AllocMemory">The output area exceeds the filter's storage limits.</error>
+        <error code="NotInitialised">The filter has not been initialised.</error>
+        <error code="NullArgs">Function call missing argument value(s)</error>
+        <error code="InvalidObject"><code>Source</code> is not a 32-bit bitmap.</error>
+        <error code="Recursion">The filter is already drawing.</error>
+      </result>
+      <tags>mutates-input</tags>
+    </method>
+
+    <method>
+      <name>RenderTo</name>
+      <comment>Draws the pipeline into a bitmap, without a scene.</comment>
+      <prototype>ERR vf::RenderTo(OBJECTPTR Object, objBitmap * Target, objBitmap * Source)</prototype>
+      <tiriPrototype>err = RenderTo(Target:obj, Source:obj)</tiriPrototype>
+      <input>
+        <param type="objBitmap *" name="Target">A 32-bit bitmap that receives the result.  Its dimensions define the output area.</param>
+        <param type="objBitmap *" name="Source">Optional.  A 32-bit bitmap that supplies <code>SourceGraphic</code> and <code>SourceAlpha</code>.</param>
+      </input>
+      <description>
+<p>RenderTo draws the filter pipeline independently of any vector, and replaces the content of <code>Target</code> with the result. This allows a filter to be used as a general purpose image processor, for instance to bake textures, height maps and normal maps in advance.  The filter must be initialised, but it does not need to be referenced by a vector and the <class name="VectorScene">VectorScene</class> that owns it is not drawn.</p>
+<p>The dimensions of <code>Target</code> define the output area, and the user space of the pipeline maps one-to-one to its pixels from the top-left corner.  The output area also serves as the bounding box of the client, so the default filter region of an SVG filter extends 10% beyond each side of the bitmap.  Effects are processed as they would be for a vector at (0, 0) of the same size on a page with the dimensions of <code>Target</code>, including processing margins beyond its edges.</p>
+<p>If a <code>Source</code> bitmap is provided, its pixels supply <code>SourceGraphic</code> and <code>SourceAlpha</code>, aligned to the top-left of the output area.  Its clipping region is respected and its colour space and alpha representation are converted as necessary.  Without a <code>Source</code>, <code>SourceGraphic</code> is transparent.  <code>BackgroundImage</code> and <code>BackgroundAlpha</code> are always transparent.  <code>Source</code> and <code>Target</code> can refer to the same bitmap.</p>
+<p>Every pixel within the clipping region of <code>Target</code> is replaced, including transparent results.  The <fl>Opacity</fl> of the filter is not applied.  The colour space and premultiplied state of <code>Target</code> are respected.</p>
+<p>The last effect must produce an image.  Use <method>Evaluate</method> to read pipelines that produce numerical results.</p>
+      </description>
+      <result>
+        <error code="Okay">Operation successful.</error>
+        <error code="NoSupport">The last effect produces a numerical result.</error>
+        <error code="OutOfRange">The dimensions of <code>Target</code> are outside of the permitted range.</error>
+        <error code="FieldNotSet">The filter has no effects.</error>
+        <error code="AllocMemory">The output area exceeds the filter's storage limits.</error>
+        <error code="NotInitialised">The filter has not been initialised.</error>
+        <error code="NullArgs">Function call missing argument value(s)</error>
+        <error code="InvalidObject"><code>Target</code> or <code>Source</code> is not a 32-bit bitmap.</error>
+        <error code="Recursion">The filter is already drawing.</error>
+      </result>
+    </method>
+
+  </methods>
 
   <fields>
     <field>

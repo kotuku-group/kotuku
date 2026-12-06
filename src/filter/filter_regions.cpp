@@ -307,8 +307,7 @@ static ERR include_radial_inputs(filter_render_context &Render, TClipRectangle<d
    })) return ERR::Okay;
 
    for (auto &step : steps) step.Subregion = resolve_subregion(Render, step);
-   const auto scene = Render.ClientViewport->Scene;
-   Render.Plan.Final->RequiredOutput = { 0, 0, double(scene->PageWidth), double(scene->PageHeight) };
+   Render.Plan.Final->RequiredOutput = { 0, 0, double(Render.PageWidth), double(Render.PageHeight) };
    Render.Plan.Final->RequiredOutput.shrinking(Render.FilterClip);
 
    auto capture = Clip;
@@ -426,6 +425,7 @@ static bool surface_clip_in_range(const TClipRectangle<double> &Clip)
 // sampling reach.  Effects that need the whole filter region use it directly when its processing surface fits.
 // Otherwise the processing rectangle is limited to the visible page plus a bounded margin, the source tiles and the
 // subregions of whole inputs that fit.  Off-centre parameter reads can extend the page margin when space allows.
+// The output area of an off-scene draw stands in for the page.
 
 ERR set_clip_region(extVectorFilter *Self)
 {
@@ -439,7 +439,7 @@ ERR set_clip_region(extVectorFilter *Self)
 
       if (not finite_region(bounds)) return ERR::InvalidValue;
 
-      if (not bounds.valid()) {
+      if ((not bounds.valid()) and viewport) {
          bounds = viewport->vpBounds;
          transform = false;
       }
@@ -476,7 +476,7 @@ ERR set_clip_region(extVectorFilter *Self)
    if (not finite_region(region)) return ERR::InvalidValue;
    if (not region.valid()) return ERR::NothingDone;
 
-   const double page_width = viewport->Scene->PageWidth, page_height = viewport->Scene->PageHeight;
+   const double page_width = render.PageWidth, page_height = render.PageHeight;
    if ((page_width <= 0) or (page_height <= 0)) return ERR::NothingDone;
 
    render.FilterClip = region;

@@ -44,24 +44,36 @@ static bool normal_map_result(const filter_step &Step)
 
 //********************************************************************************************************************
 // A single attempt at the draw.  If Bounded is true, processing is limited to the page, margin and source tiles.
+//
+// Exactly one of Request and OffScene is set.  A scene draw retains the final surface for composition and returns it
+// in Output.  An off-scene draw passes the final step to OffScene->Deliver() and then releases its storage.
 
-static ERR render_filter_pass(extVectorFilter *Self, const filter_render_request &Request,
-   filter_render_result &Output, bool Bounded, bool &Expanded)
+static ERR render_filter_pass(extVectorFilter *Self, const filter_render_request *Request,
+   const filter_offscene_request *OffScene, filter_render_result &Output, bool Bounded, bool &Expanded)
 {
    kt::Log log(__FUNCTION__);
    Expanded = false;
    const bool diagnostics = GetResource(RES::LOG_LEVEL) >= 6;
-   auto Vector = Request.Vector;
 
    filter_render_context render = {};
-   render.ClientVector      = Vector;
-   render.ClientViewport    = Request.Viewport;
-   render.BkgdOriginX       = Request.BkgdOriginX;
-   render.BkgdOriginY       = Request.BkgdOriginY;
-   render.ClientColourSpace = Request.ColourSpace;
-   render.Services          = Request.Services;
-   render.Revision          = Self->GraphRevision;
-   render.Bounded           = Bounded;
+   if (Request) {
+      render.ClientVector      = Request->Vector;
+      render.ClientViewport    = Request->Viewport;
+      render.BkgdOriginX       = Request->BkgdOriginX;
+      render.BkgdOriginY       = Request->BkgdOriginY;
+      render.ClientColourSpace = Request->ColourSpace;
+      render.Services          = Request->Services;
+      render.PageWidth         = Request->Viewport->Scene->PageWidth;
+      render.PageHeight        = Request->Viewport->Scene->PageHeight;
+   }
+   else {
+      render.ClientColourSpace = VCS::SRGB;
+      render.PageWidth         = OffScene->Width;
+      render.PageHeight        = OffScene->Height;
+      render.SourceBitmap      = OffScene->Source;
+   }
+   render.Revision = Self->GraphRevision;
+   render.Bounded  = Bounded;
 
    for (auto effect : Self->Effects) effect->Target = nullptr;
 
@@ -88,28 +100,48 @@ static ERR render_filter_pass(extVectorFilter *Self, const filter_render_request
 
    if (Self->Effects.empty()) return log.warning(ERR::FieldNotSet);
    auto &plan = render.Plan;
-   if (auto error = prepare_filter_plan(Self, plan); error != ERR::Okay) return error;
+   if (auto error = prepare_filter_plan(Self, plan, not (OffScene and OffScene->AnyFormat)); error != ERR::Okay) {
+      return error;
+   }
 
    CSTRING filter_name = Self->Name;
    if ((not filter_name) or (not filter_name[0])) filter_name = "Unnamed";
 
-   CSTRING vector_name = Vector->Name;
-   if ((not vector_name) or (not vector_name[0])) vector_name = "Unnamed";
+   if (auto vector = render.ClientVector) {
+      CSTRING vector_name = vector->Name;
+      if ((not vector_name) or (not vector_name[0])) vector_name = "Unnamed";
 
-   log.msg(VLF::BRANCH|VLF::DETAIL, "Rendering '%s' filter content for %s #%d '%s'.", filter_name,
-      Vector->Class->ClassName.c_str(), Vector->UID, vector_name);
+      log.msg(VLF::BRANCH|VLF::DETAIL, "Rendering '%s' filter content for %s #%d '%s'.", filter_name,
+         vector->Class->ClassName.c_str(), vector->UID, vector_name);
+   }
+   else {
+      log.msg(VLF::BRANCH|VLF::DETAIL, "Rendering '%s' filter off-scene at %dx%d.", filter_name,
+         render.PageWidth, render.PageHeight);
+   }
 
    const bool uses_backdrop = plan.standard_source(VSF::BKGD).Consumers or
       plan.standard_source(VSF::BKGD_ALPHA).Consumers;
-   if (plan.standard_source(VSF::GRAPHIC).Consumers or uses_backdrop) render.BkgdBitmap = Request.BkgdBitmap;
+   if (Request and (plan.standard_source(VSF::GRAPHIC).Consumers or uses_backdrop)) {
+      render.BkgdBitmap = Request->BkgdBitmap;
+   }
 
-   if (auto error = prepare_filter_geometry(Self); error != ERR::Okay) return error;
+   // An off-scene draw with nothing to process, such as a filter region that misses the output, still owes the
+   // caller an empty result: transparent pixels, or the final step's numerical clip value.
+
+   auto nothing_done = [&](ERR Error) -> ERR {
+      if ((not OffScene) or (Error != ERR::NothingDone)) return Error;
+      plan.Final->Result = {};
+      plan.Final->Result.Format = plan.Final->Format;
+      return OffScene->Deliver(*plan.Final);
+   };
+
+   if (auto error = prepare_filter_geometry(Self); error != ERR::Okay) return nothing_done(error);
    if (graph_changed()) return log.warning(ERR::InvalidState);
-   if (auto error = set_clip_region(Self); error != ERR::Okay) return error;
+   if (auto error = set_clip_region(Self); error != ERR::Okay) return nothing_done(error);
    if (graph_changed()) return log.warning(ERR::InvalidState);
 
-   if (uses_backdrop and Request.NeedsBackdrop) {
-      *Request.NeedsBackdrop = true;
+   if (Request and uses_backdrop and Request->NeedsBackdrop) {
+      *Request->NeedsBackdrop = true;
       return ERR::NothingDone;
    }
 
@@ -199,13 +231,6 @@ static ERR render_filter_pass(extVectorFilter *Self, const filter_render_request
    trim_filter_surfaces(Self, std::max(final_bytes, retain));
    if (graph_changed()) return log.warning(ERR::InvalidState);
 
-   const auto &result = plan.Final->Result;
-   auto out = plan.Final->Effect->Target;
-
-   #ifdef EXPORT_FILTER_BITMAP
-      save_bitmap(out, std::to_string(Self->UID) + "_" + std::to_string(Vector->UID) + "_output");
-   #endif
-
    if (diagnostics) {
       const auto retained = Self->SurfaceBytes - (final_bytes > retain ? final_bytes : 0);
       log.detail("Filter storage: allocations=%zu allocated_bytes=%zu reuses=%zu retained_bytes=%zu "
@@ -214,6 +239,24 @@ static ERR render_filter_pass(extVectorFilter *Self, const filter_render_request
    }
 
    if (graph_changed()) return log.warning(ERR::InvalidState);
+
+   if (OffScene) {
+      if (auto error = OffScene->Deliver(*plan.Final); error != ERR::Okay) return error;
+      if (graph_changed()) return log.warning(ERR::InvalidState);
+
+      for (auto effect : Self->Effects) effect->Target = nullptr;
+      release_filter_surface(Self, plan.Final->Surface);
+      trim_filter_surfaces(Self, retain);
+      completed = true;
+      return ERR::Okay;
+   }
+
+   const auto &result = plan.Final->Result;
+   auto out = plan.Final->Effect->Target;
+
+   #ifdef EXPORT_FILTER_BITMAP
+      save_bitmap(out, std::to_string(Self->UID) + "_" + std::to_string(Request->Vector->UID) + "_output");
+   #endif
 
    Self->LastOutput = std::exchange(plan.Final->Surface, nullptr);
    Self->Composing = true;
@@ -245,12 +288,44 @@ static ERR render_filter(extVectorFilter *Self, const filter_render_request &Req
 
    const uint64_t revision = Self->GraphRevision;
    bool expanded;
-   auto error = render_filter_pass(Self, Request, Output, false, expanded);
+   auto error = render_filter_pass(Self, &Request, nullptr, Output, false, expanded);
    if ((error != ERR::AllocMemory) or (not expanded) or (Self->GraphRevision != revision) or
        Self->collecting()) return error;
 
    log.detail("Filter #%d ran out of storage with an expanded clip; retrying with a bounded clip.", Self->UID);
-   return render_filter_pass(Self, Request, Output, true, expanded);
+   return render_filter_pass(Self, &Request, nullptr, Output, true, expanded);
+}
+
+//********************************************************************************************************************
+// Draws the pipeline without a VectorScene client.  User space maps one-to-one to the pixels of a Width x Height
+// output area at (0,0), which is also the bounding box for VUNIT::BOUNDING_BOX lengths.  SourceGraphic and
+// SourceAlpha read Request.Source, or are transparent if it is null, and the background sources are transparent.
+// The final step is passed to Request.Deliver() before its storage is released.  The caller must hold the filter
+// lock.
+
+ERR render_filter_offscene(extVectorFilter *Self, const filter_offscene_request &Request)
+{
+   kt::Log log(__FUNCTION__);
+
+   if (not Request.Deliver) return log.warning(ERR::NullArgs);
+   if ((Request.Width < 1) or (Request.Height < 1) or (Request.Width > 0xffff) or (Request.Height > 0xffff)) {
+      return log.warning(ERR::OutOfRange);
+   }
+
+   if (Self->collecting()) return ERR::MarkedForDeletion;
+   if (Self->Render or Self->Composing) return log.warning(ERR::Recursion);
+
+   kt::SwitchContext context(Self);
+
+   filter_render_result output;
+   const uint64_t revision = Self->GraphRevision;
+   bool expanded;
+   auto error = render_filter_pass(Self, nullptr, &Request, output, false, expanded);
+   if ((error != ERR::AllocMemory) or (not expanded) or (Self->GraphRevision != revision) or
+       Self->collecting()) return error;
+
+   log.detail("Filter #%d ran out of storage with an expanded clip; retrying with a bounded clip.", Self->UID);
+   return render_filter_pass(Self, nullptr, &Request, output, true, expanded);
 }
 
 //********************************************************************************************************************

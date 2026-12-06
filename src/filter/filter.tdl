@@ -968,6 +968,11 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     ~obj(FilterEffect) WeftMap
   ]])
 
+  methods('VectorFilter', 'VF', {
+    { id=1, name='RenderTo' },
+    { id=2, name='Evaluate' }
+  })
+
   klass('VectorFilter', { src='classes/filter_class.cpp', output='classes/filter_def.c', extended=true }, [[
     unit X                    # Left-most position of filter area
     unit Y                    # Top-most position of filter area
