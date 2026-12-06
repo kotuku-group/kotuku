@@ -213,6 +213,10 @@ bool anim_value::set_value(objVector &Vector)
       if (std::ranges::all_of(sample, [](double V) { return V IS 0; })) sample.clear();
       return Vector.setDashArray(sample) IS ERR::Okay;
    }
+   if ((hash IS SVF_href) or (hash IS SVF_xlink_href)) {
+      svg->LiveHrefs.at(Vector.UID).select(Vector, get_string());
+      return true;
+   }
    set_scalar_value(Vector);
    return true;
 }

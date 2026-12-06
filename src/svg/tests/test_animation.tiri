@@ -2183,3 +2183,115 @@ end
       nearValue(sibling.width, default_width, f'Unmatched sibling width at {time}')
    end
 end
+
+@Test global function AnimatedUseHrefMatchesStaticInstances()
+   -- 39-t switches between two shapes. 91-t starts from the underlying href and freezes the destination.
+   local defs = [[<defs><g id="left"><rect width="12" height="22"/></g>
+      <symbol id="right" viewBox="0 0 24 24"><rect x="12" width="12" height="12" fill="green"/></symbol></defs>]]
+   local function use(Ref, X, Effect)
+      return f'<use href="#{Ref}" x="{X}" y="4" width="24" height="24" fill="blue">{Effect}</use>'
+   end
+   local svg <close> = layoutDocument(defs .. use('left', 0,
+      '<animate attributeName="xlink:href" from="#right" to="#left" begin="1s" dur="2s"/>' ..
+      '<set attributeName="href" to="#right" begin="4s" dur="1s"/>') ..
+      use('right', 24, '<animate attributeName="href" to="#left" begin="2s" dur="2s" fill="freeze"/>'))
+   for time in values(array<double> { 0, 1, 1.9, 2, 3, 4, 5, 1, 4, 0 }) do
+      local first = ((time >= 1 and time < 2) or time is 4) ? 'right' : 'left'
+      local second = time >= 3 ? 'left' : 'right'
+      local static <close> = layoutDocument(defs .. use(first, 0, '') .. use(second, 24, ''))
+      check svg.acSeek(time, SEEK_START)
+      nearValue(renderDifference(svg, static), 0, f'Use instance selection at {time}')
+   end
+end
+
+@Test global function AnimatedImageHrefMatchesStaticSources()
+   local orange = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4v5QBAARLAaU/Dnq2AAAAAElFTkSuQmCC'
+   local blue = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgaPgPAAIDAYAkYfWXAAAAAElFTkSuQmCC'
+   local function image(Png, X)
+      return f'<image id="img{X}" x="{X}" width="20" height="36" href="data:image/png;base64,{Png}"/>'
+   end
+   local svg <close> = layoutDocument(f'<set href="#img0" attributeName="xlink:href" begin="1s" dur="2s" ' ..
+      f'to="data:image/png;base64,{blue}"/>' .. image(orange, 0) .. image(orange, 24))
+   local before <close> = layoutDocument(image(orange, 0) .. image(orange, 24))
+   local during <close> = layoutDocument(image(blue, 0) .. image(orange, 24))
+   assert(renderDifference(before, during) > 0, 'Static image sources must render distinct pixels')
+   for time in values(array<double> { 0, 1, 1.5, 3, 1, 0 }) do
+      check svg.acSeek(time, SEEK_START)
+      nearValue(renderDifference(svg, (time >= 1 and time < 3) ? during : before), 0, f'Image source at {time}')
+   end
+end
+
+@Test global function AnimatedUseHrefPreservesPaintAnimation()
+   local defs = [[<defs>
+      <rect id="small" width="12" height="22"/>
+      <symbol id="large"><rect width="24" height="22"/><rect x="24" width="12" height="22" fill="green"/></symbol>
+   </defs>]]
+   local svg <close> = layoutDocument(defs .. [[
+      <use href="#small" fill="blue" width="48" height="48">
+         <set attributeName="href" to="#large" begin="1s" dur="3s"/>
+         <set attributeName="fill" to="red" begin="2s" dur="1s"/>
+      </use>
+   ]])
+   for time in values(array<double> { 0, 1, 2, 3, 4, 2, 0 }) do
+      local ref = (time >= 1 and time < 4) ? 'large' : 'small'
+      local fill = time is 2 ? 'red' : 'blue'
+      local static <close> = layoutDocument(defs .. f'<use href="#{ref}" fill="{fill}" width="48" height="48"/>')
+      check svg.acSeek(time, SEEK_START)
+      nearValue(renderDifference(svg, static), 0, f'Use paint and href at {time}')
+   end
+end
+
+@Test global function AnimatedUseHrefResolvesInstanceParameters()
+   local defs = [[<defs>
+      <rect id="small" width="12" height="22" fill="blue"/>
+      <rect id="large" width="24" height="22" fill="red"/>
+      <symbol id="template"><use href="#small">
+         <set attributeName="href" to="param(destination) #small" begin="1s" dur="2s"/>
+      </use></symbol>
+   </defs>]]
+   local svg <close> = layoutDocument(defs .. [[
+      <use href="#template" width="48" height="48"><param name="destination" value="#large"/></use>
+      <use href="#template" y="24" width="48" height="48"/>
+   ]])
+   for time in values(array<double> { 0, 1, 3, 1 }) do
+      local ref = time is 1 ? 'large' : 'small'
+      local static <close> = layoutDocument(defs .. f'<use href="#{ref}"/><use href="#small" y="24"/>')
+      check svg.acSeek(time, SEEK_START)
+      nearValue(renderDifference(svg, static), 0, f'Instance parameter endpoint at {time}')
+   end
+end
+
+@Test global function AnimatedLinkHrefActivatesSelectedDestination()
+   local surface <close> = obj.new('Surface', { x=50, y=50, width=100, height=100 })
+   local scene = surface.new('VectorScene', { surface=surface })
+   local svg <close> = obj.new('svg', { target=scene, statement=[[
+      <svg xmlns="http://www.w3.org/2000/svg" width="100" height="100">
+         <a href="#first"><rect width="40" height="40" fill="blue"/>
+            <set attributeName="xlink:href" to="#second" begin="2s" dur="2s"/>
+            <animate attributeName="href" from="#first" to="#second" begin="5s" dur="2s"/>
+         </a>
+         <rect id="href_destination" x="5" y="50" width="5" height="5">
+            <set id="first" attributeName="x" to="10" begin="indefinite" dur="0.5s"/>
+            <set id="second" attributeName="x" to="30" begin="indefinite" dur="0.5s"/>
+         </rect>
+      </svg>
+   ]] })
+   surface.acShow()
+   surface.acDraw()
+   processing.sleep(0)
+   local pointer = obj.find('SystemPointer')
+   pointer.surface = surface.id
+   defer
+      feedPointer(JET_LMB, 0, 0)
+      pointer.surface = 0
+   end
+   for time in values(array<double> { 1, 2, 4, 5, 6, 7, 2.5, 0.5 }) do
+      check svg.acSeek(time, SEEK_START)
+      feedPointer(JET_ABS_XY, surface.absX + 20, surface.absY + 20)
+      feedPointer(JET_LMB, 1, 0)
+      feedPointer(JET_LMB, 0, 0)
+      check svg.acSeek(time + 0.1, SEEK_START)
+      local second = (time >= 2 and time < 4) or time is 6
+      nearValue(obj.find('href_destination').x, second ? 30 : 10, f'Activated link destination at {time}')
+   end
+end

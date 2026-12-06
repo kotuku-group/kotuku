@@ -1479,6 +1479,8 @@ static ERR parse_svg(extSVG *Self, std::string_view Path, std::string_view Buffe
    reset_animation_matrices(Self);
    Self->GradientParents.clear();
    Self->LiveStyles.clear();
+   Self->HrefChoices.clear();
+   Self->LiveHrefs.clear();
    Self->StyleSources.clear();
    Self->StyleSource.clear();
    Self->TrackStyles = Self->PaintsDirty = false;
@@ -1565,6 +1567,7 @@ static ERR parse_svg(extSVG *Self, std::string_view Path, std::string_view Buffe
                // are out-of-order.
 
                parse_ids(Self, scan);
+               collect_href_choices(Self, scan);
 
                state.process_tag(scan, scan, Self->Target ? Self->Target : Self->Scene, sibling);
             }

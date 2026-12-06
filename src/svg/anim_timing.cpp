@@ -94,7 +94,15 @@ static void prepare_value_animations(extSVG *SVG)
       if (!target.granted()) continue;
 
       const auto attribute = strhash(anim->target_attrib);
-      if ((attribute IS SVF_display) or paint_property(attribute) or (attribute IS SVF_class)) {
+      if ((attribute IS SVF_href) or (attribute IS SVF_xlink_href)) {
+         auto id = anim->target_vector;
+         // An image ID names its reusable paint definition. The animated consumer is its rendered rectangle.
+         if ((not SVG->LiveHrefs.contains(id)) and anim->tag and svg_tag_is(*anim->tag, SVF_image)) {
+            if (auto rect = anim->tag->attrib("_id")) id = svtonum<OBJECTID>(*rect);
+         }
+         if (SVG->LiveHrefs.contains(id)) bind(id);
+      }
+      else if ((attribute IS SVF_display) or paint_property(attribute) or (attribute IS SVF_class)) {
          bind(anim->target_vector);
       }
       else if (target->classID() IS CLASSID::VECTORGROUP) {
@@ -367,7 +375,8 @@ static void render_frame(extSVG *SVG, double Time)
       }
       if ((not applied) and (not property)) {
          const auto attribute = strhash(value.attribute);
-         if (vector->classID() IS CLASSID::VECTORTEXT) {
+         if (value.field IS SVF_href) SVG->LiveHrefs.at(value.target).select(**vector, value.original);
+         else if (vector->classID() IS CLASSID::VECTORTEXT) {
             auto text = (objVectorText *)*vector;
             switch (attribute) {
                case SVF_font_family: text->setFace(value.original); break;

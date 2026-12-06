@@ -15,6 +15,7 @@ void svgState::proc_paint_server(const XTag &Tag) noexcept
 }
 
 //********************************************************************************************************************
+
 static bool is_gradient_tag(const XTag &Tag)
 {
    switch (svg_tag_hash(Tag)) {
@@ -204,7 +205,6 @@ static ARF parse_aspect_ratio(std::string_view Value)
 }
 
 //********************************************************************************************************************
-
 // Parses the CSS paint-order grammar, `normal | [ fill || stroke || markers ]`.  Keywords are case-insensitive and
 // any that are omitted follow in their default order.  Returns no value if the declaration is invalid.
 
@@ -675,6 +675,7 @@ static void merge_font_style(std::string &Style, uint32_t Hash, std::string_view
 }
 
 //********************************************************************************************************************
+
 static std::optional<int> text_weight(std::string_view Value, int ParentWeight)
 {
    int weight;
@@ -1137,6 +1138,7 @@ void svgState::applyStateToVector(objVector *Vector) const noexcept
 }
 
 //********************************************************************************************************************
+
 static unsigned animated_text_property(uint32_t Hash) noexcept
 {
    switch (Hash) {
@@ -1219,7 +1221,7 @@ void svgState::applyTag(const XTag &Tag, OBJECTID Target) noexcept
       else Self->TextCascade.erase(Target);
    }
 
-   if (Tag.Children.empty()) {
+   if (Tag.Children.empty() and (not svg_tag_is(Tag, SVF_use))) {
       // If the tag has no children then few tags are worth saving to the state. E.g.
       // 'colour' is only required for the 'currentColour' value.
       for (int a=1; a < std::ssize(Tag.Attribs); a++) {
@@ -1434,6 +1436,7 @@ void svgState::parse_definition_animation(const XTag &Tag, OBJECTPTR Target, uin
       if (kind IS SVF_set) anim.values = { anim.to };
       else anim.values = { anim.from, anim.to };
    }
+
    anim.samples.reserve(anim.values.size());
    for (const auto &value : anim.values) {
       auto &sample = anim.samples.emplace_back();
@@ -1451,6 +1454,7 @@ void svgState::parse_definition_animation(const XTag &Tag, OBJECTPTR Target, uin
             sample.emplace<OBJECTID>(it->second->UID);
          }
       }
+
       if (std::holds_alternative<std::monostate>(sample) and (not value.empty())) return;
    }
    Self->Animations.emplace_back(std::move(anim));
@@ -6780,7 +6784,10 @@ ERR svgState::process_tag(XTag &Tag, XTag &ParentTag, OBJECTPTR Parent, objVecto
    log.traceBranch("%s", Tag.name());
 
    switch(hash) {
-      case SVF_use:              proc_use(Tag, Parent); break;
+      case SVF_use:
+         if (auto choices = href_choices(Self, Tag)) proc_animated_use(Tag, Parent, Vector, *choices);
+         else proc_use(Tag, Parent);
+         break;
       case SVF_a:                proc_link(Tag, Parent, Vector); break;
       case SVF_switch:           proc_switch(Tag, Parent, Vector); break;
       case SVF_g:                proc_group(Tag, Parent, Vector); break;
@@ -7098,6 +7105,59 @@ void svgState::proc_def_image(XTag &Tag) noexcept
 }
 
 //********************************************************************************************************************
+// Index external targets after the document ID index has been populated. Inline endpoints must be read from the
+// live instance, which can have different parameter values from the source tag.
+
+static bool is_href_animation(const XTag &Tag)
+{
+   if (not (svg_tag_is(Tag, SVF_set) or svg_tag_is(Tag, SVF_animate))) return false;
+   auto name = Tag.attrib("attributeName");
+   return name and ((*name IS "href") or (*name IS "xlink:href"));
+}
+
+static void append_href_choices(extSVG *Self, const XTag &Tag, std::set<std::string> &Choices)
+{
+   for (auto key : { "from", "to" }) {
+      if (auto value = Tag.attrib(key)) Choices.insert(*value);
+   }
+   if (auto values = Tag.attrib("values")) {
+      anim_value anim(Self, 0, nullptr);
+      set_anim_property(anim, Tag, SVF_values, *values);
+      Choices.insert(anim.values.begin(), anim.values.end());
+   }
+}
+
+static void collect_href_choices(extSVG *Self, XTag &Parent)
+{
+   for (auto &tag : Parent.Children) {
+      if (not tag.isTag()) continue;
+      if (is_href_animation(tag)) {
+         if (auto ref = animation_href(tag)) {
+            if (auto target = find_href_tag(Self, *ref)) append_href_choices(Self, tag, Self->HrefChoices[target->ID]);
+         }
+      }
+      collect_href_choices(Self, tag);
+   }
+}
+
+//********************************************************************************************************************
+
+static std::optional<std::set<std::string>> href_choices(extSVG *Self, const XTag &Tag)
+{
+   std::optional<std::set<std::string>> choices;
+   if (auto external = Self->HrefChoices.find(Tag.ID); external != Self->HrefChoices.end()) {
+      choices = external->second;
+   }
+   for (const auto &child : Tag.Children) {
+      if (child.isTag() and is_href_animation(child) and (not animation_href(child))) {
+         if (not choices) choices.emplace();
+         append_href_choices(Self, child, *choices);
+      }
+   }
+   return choices;
+}
+
+//********************************************************************************************************************
 
 ERR svgState::proc_image(XTag &Tag, OBJECTPTR Parent, objVector * &Vector) noexcept
 {
@@ -7131,49 +7191,44 @@ ERR svgState::proc_image(XTag &Tag, OBJECTPTR Parent, objVector * &Vector) noexc
       }
    }
 
-   if (src.empty()) return ERR::FieldNotSet;
+   const auto choices = href_choices(Self, Tag);
+   const bool animated = choices.has_value();
+   if (src.empty() and not animated) return ERR::FieldNotSet;
 
-   // <param> children are passed to an SVG image as query parameters.  Each distinct href needs its own cached image,
-   // so the ID cannot be stored in the tag as it may be reused by other <use> instances.
+   auto load_paint = [&](const std::string &Source, const std::string &ID) {
+      if (Self->Scene->findDef(ID, nullptr) IS ERR::Okay) return ERR::Okay;
+      objImage *pic = nullptr;
+      if (auto error = load_pic(Self, resolve_image_href(Self, Tag, Source), &pic, width, height); error != ERR::Okay) {
+         return error;
+      }
+      auto image = objVectorImage::create::global(fl::Owner(Self->Scene->UID), fl::Image(pic),
+         fl::Units(VUNIT::BOUNDING_BOX), fl::AspectRatio(ratio));
+      if (not image) {
+         FreeResource(pic);
+         return ERR::CreateObject;
+      }
+      SetOwner(pic, image);
+      if (auto error = Self->Scene->addDef(ID, image); error != ERR::Okay) {
+         FreeResource(image);
+         return error;
+      }
+      track_object(Self, image);
+      return ERR::Okay;
+   };
 
-   auto param_src = apply_image_params(Self, Tag, src, m_param_scope);
-   const bool has_params = param_src != src;
-   if (has_params) src = std::move(param_src);
-
+   // Parameterised instances retain their own paint definition without changing the source tag's ID.
+   auto source = apply_image_params(Self, Tag, src, m_param_scope);
+   const bool has_params = source != src;
    if (id.empty()) {
-      // An image always has an ID; this ensures that if the image bitmap is referenced repeatedly via a <symbol> then
-      // we won't keep reloading it into the cache.
-      id = "img_" + std::to_string(strhash(src));
+      id = "img_" + std::to_string(strhash(source));
       if (width.defined()) id += "_" + std::to_string(width);
       if (height.defined()) id += "_" + std::to_string(height);
-      if (not has_params) xml::NewAttrib(Tag, "id", id);
+      if (animated) id += "_" + std::to_string(int(ratio));
+      else if (not has_params) xml::NewAttrib(Tag, "id", id);
    }
-   else if (has_params) id += std::format("~p{:x}", uint64_t(ankerl::unordered_dense::hash<std::string>{}(src)));
+   else if (has_params) id += std::format("~p{:x}", uint64_t(ankerl::unordered_dense::hash<std::string>{}(source)));
 
-   if (Self->Scene->findDef(id, nullptr) != ERR::Okay) {
-      // Load the image and add it to the vector definition.  It will be rendered as a rectangle within the scene.
-      // This may appear a little confusing because an image can be invoked in SVG like a first-class shape; however to
-      // do so would be inconsistent with all other scene graph members being true path-based objects.
-
-      objImage *pic = nullptr;
-      load_pic(Self, resolve_image_href(Self, Tag, src), &pic, width, height);
-
-      if (pic) {
-         if (auto image = objVectorImage::create::global(
-               fl::Owner(Self->Scene->UID),
-               fl::Image(pic),
-               fl::Units(VUNIT::BOUNDING_BOX),
-               fl::AspectRatio(ratio))) {
-
-            SetOwner(pic, image); // It's best if the pic belongs to the image.
-
-            Self->Scene->addDef(id, image);
-            track_object(Self, image);
-         }
-         else return ERR::CreateObject;
-      }
-      else log.warning("Failed to load image via xlink:href.");
-   }
+   const bool base_loaded = not source.empty() and (load_paint(source, id) IS ERR::Okay);
 
    // NOTE: Officially, the SVG standard requires that a viewport is created to host the image (this would still
    // require a filled rectangle to reference the image).  In practice this doesn't seem necessary, as the image
@@ -7195,9 +7250,25 @@ ERR svgState::proc_image(XTag &Tag, OBJECTPTR Parent, objVector * &Vector) noexc
       if (width.defined()) rect->setWidth(width);
       if (height.defined()) rect->setHeight(height);
 
-      rect->setFill("url(#" + id + ")");
+      const auto base_paint = base_loaded ? "url(#" + id + ")" : "none";
+      rect->setFill(base_paint);
 
       if (!rect->init()) {
+         if (animated) {
+            std::map<std::string, std::string> paints;
+            paints[src] = base_paint;
+            for (const auto &ref : *choices) {
+               if (ref IS src) continue;
+               auto paint_id = std::format("img_{}_{}", rect->UID, paints.size());
+               auto source = apply_image_params(Self, Tag, ref, m_param_scope);
+               paints[ref] = load_paint(source, paint_id) IS ERR::Okay ? "url(#" + paint_id + ")" : "none";
+            }
+            Self->LiveHrefs[rect->UID] = { src,
+               [paints = std::move(paints)](objVector &Target, const std::string &Ref) {
+                  auto paint = paints.find(Ref);
+                  Target.setFill(paint IS paints.end() ? "none" : paint->second);
+               } };
+         }
          process_shape_children(Tag, rect);
          set_vector_id(Tag, rect->UID);
          Vector = rect;
@@ -7394,6 +7465,58 @@ void svgState::proc_guide_path(XTag &Tag, OBJECTPTR Parent) noexcept
 }
 
 //********************************************************************************************************************
+
+void svgState::proc_animated_use(XTag &Tag, OBJECTPTR Parent, objVector * &Vector,
+   std::set<std::string> &Choices) noexcept
+{
+   auto host = objVectorGroup::create::global(fl::Owner(Parent->UID), fl::Visibility(VIS::INHERIT));
+   if (not host) return;
+   Vector = host;
+   set_vector_id(Tag, host->UID);
+   if (auto id = Tag.attrib("id")) set_property(host, SVF_id, Tag, *id);
+
+   auto state = *this;
+   state.m_style_parent = register_style(Self, host->UID, m_style_parent, Tag, m_param_scope);
+
+   auto href = Tag.attrib("href");
+   if (not href) href = Tag.attrib("xlink:href");
+   const std::string original = href ? *href : "";
+   Choices.insert(original);
+
+   // Keep the selection flag on a separate group so display animations inside an instance remain independent.
+   std::map<std::string, OBJECTID> instances;
+   for (const auto &ref : Choices) {
+      if (ref.empty()) continue;
+      auto slot = objVectorGroup::create::global(fl::Owner(host->UID), fl::Visibility(VIS::INHERIT));
+      if (not slot) continue;
+      TagInstance instance(Self, Tag, true);
+      auto &use = *instance.tag;
+      auto children = std::ranges::remove_if(use.Children, [](const XTag &Child) {
+         return not svg_tag_is(Child, SVF_param);
+      });
+      use.Children.erase(children.begin(), children.end());
+      auto attrs = std::ranges::remove_if(use.Attribs, [](const XMLAttrib &Attr) {
+         return (Attr.Name IS "href") or (Attr.Name IS "xlink:href") or (Attr.Name IS "id") or (Attr.Name IS "_id");
+      });
+      use.Attribs.erase(attrs.begin(), attrs.end());
+      use.Attribs.emplace_back("href", ref);
+      state.proc_use(use, slot);
+      instances.emplace(ref, slot->UID);
+      if (ref != original) set_svg_display(*slot, "none");
+   }
+
+   Self->LiveHrefs[host->UID] = { original,
+      [instances = std::move(instances)](objVector &, const std::string &Ref) {
+         for (const auto &[href, id] : instances) {
+            kt::ScopedObjectLock<objVector> slot(id, 1000);
+            if (slot.granted()) set_svg_display(**slot, href IS Ref ? "inline" : "none");
+         }
+      } };
+   process_shape_children(Tag, host);
+}
+
+//********************************************************************************************************************
+
 // Duplicates a referenced area of the SVG definition.
 //
 // "The effect of a 'use' element is as if the contents of the referenced element were deeply cloned into a separate
@@ -7527,8 +7650,7 @@ void svgState::proc_use(XTag &Tag, OBJECTPTR Parent) noexcept
       viewport->setHeight(Unit(1.0, FD_SCALED)); // SVG default
 
       auto style_target = group ? group : (objVector *)viewport;
-      register_style(Self, style_target->UID, m_style_parent, Tag, m_param_scope);
-      state.m_style_parent = style_target->UID;
+      state.m_style_parent = register_style(Self, style_target->UID, m_style_parent, Tag, m_param_scope);
 
       // Apply attributes from 'use' to the group and/or viewport
       for (int a=1; a < std::ssize(Tag.Attribs); a++) {
@@ -7719,6 +7841,11 @@ void svgState::proc_link(XTag &Tag, OBJECTPTR Parent, objVector * &Vector) noexc
          for (auto &child : list) {
             auto obj = (objVector *)GetObjectPtr(child.ObjectID);
             obj->subscribeInput(JTYPE::BUTTON, C_FUNCTION(link_event, link.get()));
+         }
+         if (href_choices(Self, Tag)) {
+            Self->LiveHrefs[group->UID] = { link->ref, [dest = link.get()](objVector &, const std::string &Ref) {
+               dest->ref = Ref;
+            } };
          }
          Self->Links.emplace_back(std::move(link));
       }
@@ -8288,8 +8415,7 @@ void svgState::process_attrib(XTag &Tag, objVector *Vector) noexcept
 {
    kt::Log log(__FUNCTION__);
 
-   register_style(Self, Vector->UID, m_style_parent, Tag, m_param_scope);
-   m_style_parent = Vector->UID;
+   m_style_parent = register_style(Self, Vector->UID, m_style_parent, Tag, m_param_scope);
    for (int t=1; t < std::ssize(Tag.Attribs); t++) {
       if (Tag.Attribs[t].Value.empty()) continue;
       auto &name = Tag.Attribs[t].Name;

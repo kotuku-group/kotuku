@@ -124,6 +124,7 @@ static std::string animation_path(objVectorPath &Path)
 static uint32_t animation_field(std::string_view Attribute, objVector &Vector)
 {
    switch (strhash(Attribute)) {
+      case SVF_xlink_href: return SVF_href;
       case SVF_colour: return SVF_color;
       case SVF_stop_colour: return SVF_stop_color;
       case SVF_r: return strhash("radius");
@@ -186,6 +187,10 @@ std::string anim_base::read_orig_value(objVector &Vector, const std::string &Fal
 
    if (paint_property(attribute) and svg->LiveStyles.contains(Vector.UID)) {
       return resolved_paint(svg, Vector.UID, paint_property(attribute));
+   }
+   if (field IS SVF_href) {
+      auto ref = svg->LiveHrefs.find(Vector.UID);
+      return ref IS svg->LiveHrefs.end() ? Fallback : ref->second.current;
    }
    if (attribute IS SVF_class) {
       const auto it = svg->LiveStyles.find(Vector.UID);

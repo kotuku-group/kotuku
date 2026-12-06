@@ -53,6 +53,17 @@ struct svgLink {
    std::string ref;
 };
 
+struct svgHref {
+   std::string current;
+   std::function<void(objVector &, const std::string &)> apply;
+
+   void select(objVector &Target, const std::string &Ref) {
+      if (Ref IS current) return;
+      apply(Target, Ref);
+      current = Ref;
+   }
+};
+
 struct svgID { // All elements using the 'id' attribute will be registered with one of these structures.
    int TagIndex;
 
@@ -170,6 +181,8 @@ class extSVG : public objSVG {
    // For animated transforms, a vector may have one matrix only.
    ankerl::unordered_dense::map<OBJECTID, svgAnimState> Animatrix;
    std::vector<std::unique_ptr<svgLink>> Links;
+   std::map<int, std::set<std::string>> HrefChoices; // Source tag ID to externally declared animation endpoints
+   std::map<OBJECTID, svgHref> LiveHrefs;
    std::vector<svgInherit> Inherit;
    std::vector<OBJECTID> Resources; // Resources to terminate if ENFORCE_TRACKING was enabled.
    std::vector<svgValueAnimation> ValueAnimations;
@@ -284,6 +297,7 @@ private:
    bool conditions_pass(const XTag &) const noexcept;
    bool element_conditions_pass(const XTag &, uint32_t) const noexcept;
    void proc_switch(XTag &, OBJECTPTR, objVector * &) noexcept;
+   void proc_animated_use(XTag &, OBJECTPTR, objVector * &, std::set<std::string> &) noexcept;
    void proc_use(XTag &, OBJECTPTR) noexcept;
    void proc_clippath(XTag &) noexcept;
    void proc_guide_path(XTag &Tag, OBJECTPTR Parent) noexcept;

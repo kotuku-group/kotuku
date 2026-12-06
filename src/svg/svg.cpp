@@ -72,6 +72,8 @@ svgState::svgState(extSVG *SVG) :
 //********************************************************************************************************************
 
 static ERR  animation_timer(extSVG *, int64_t, int64_t);
+static void collect_href_choices(extSVG *, XTag &);
+static std::optional<std::set<std::string>> href_choices(extSVG *, const XTag &);
 static void prepare_value_animations(extSVG *);
 static void resolve_animations(extSVG *);
 static void reset_animation_matrices(extSVG *);
@@ -175,10 +177,16 @@ static uint32_t paint_property(uint32_t Hash)
    }
 }
 
-static void register_style(extSVG *SVG, OBJECTID ID, OBJECTID Parent, const XTag &Tag, const ParamScope *Scope,
+static OBJECTID register_style(extSVG *SVG, OBJECTID ID, OBJECTID Parent, const XTag &Tag, const ParamScope *Scope,
    bool Gradient = false)
 {
-   if (not SVG->TrackStyles) return;
+   if (not SVG->TrackStyles) return ID;
+
+   // An animated <use> and its generated group or viewport share one set of paint declarations.
+   if (auto parent = SVG->LiveStyles.find(Parent); parent != SVG->LiveStyles.end()) {
+      if ((parent->second.tag.ID IS Tag.ID) and svg_tag_is(parent->second.tag, SVF_use)) return Parent;
+   }
+
    svgLiveStyle style { Parent, XTag(Tag.ID, Tag.LineNo, Tag.Attribs) };
    style.gradient = Gradient;
    if (Scope and not SVG->StyleSource.empty()) style.scope = *Scope;
@@ -190,6 +198,7 @@ static void register_style(extSVG *SVG, OBJECTID ID, OBJECTID Parent, const XTag
    }
    SVG->PaintsDirty = true;
    SVG->LiveStyles.insert_or_assign(ID, std::move(style));
+   return ID;
 }
 
 static bool is_current_colour(std::string_view Value)

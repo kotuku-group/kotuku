@@ -57,17 +57,24 @@ static double parse_begin(anim_base &Anim, std::string_view Value)
 }
 
 //********************************************************************************************************************
-// An explicit target may be declared later in the document or skipped by conditional processing.
-
-static void set_animation_target(anim_base &Anim, const XTag &Tag, XTag **TargetTag = nullptr)
+static const std::string * animation_href(const XTag &Tag)
 {
    const auto attribs = Tag.Attribs | std::views::drop(1) | std::views::reverse;
    const auto href = std::ranges::find_if(attribs, [](const XMLAttrib &Attrib) {
       return (Attrib.Name IS "href") or (Attrib.Name IS "xlink:href");
    });
-   if (href IS attribs.end()) return;
+   return href IS attribs.end() ? nullptr : &href->Value;
+}
 
-   const auto ref = uri_name(href->Value);
+//********************************************************************************************************************
+// An explicit target may be declared later in the document or skipped by conditional processing.
+
+static void set_animation_target(anim_base &Anim, const XTag &Tag, XTag **TargetTag = nullptr)
+{
+   auto href = animation_href(Tag);
+   if (not href) return;
+
+   const auto ref = uri_name(*href);
    if (TargetTag) {
       if (auto tag = find_href_tag(Anim.svg, ref)) *TargetTag = tag;
    }
