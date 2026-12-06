@@ -2936,6 +2936,7 @@ ERR svgState::parse_fe_cellular(objVectorFilter *Filter, XTag &Tag) noexcept
             else if (iequals("weighted", text)) fx->setWorleyMode(WLF::WEIGHTED);
             else if (iequals("peaks", text)) fx->setWorleyMode(WLF::PEAKS);
             else if (iequals("cell", text)) fx->setWorleyMode(WLF::CELL);
+            else if (iequals("cell-radius", text)) fx->setWorleyMode(WLF::CELL_RADIUS);
             else valid = false;
             break;
          }

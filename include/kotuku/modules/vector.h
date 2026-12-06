@@ -151,6 +151,7 @@ enum class WLF : int {
    WEIGHTED = 3,
    PEAKS = 4,
    CELL = 5,
+   CELL_RADIUS = 6,
 };
 
 // Worley distance metrics.

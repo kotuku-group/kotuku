@@ -15,12 +15,13 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <utility>
 #include <kotuku/modules/vector.h>
 
 // Field modes share their values with WLF so that WorleyMode can be passed through unchanged.  CELL returns the
 // seeded value of the nearest feature, which is constant within each cell.
 
-enum class cellular_mode : int { F1 = 0, F2_F1 = 1, F2 = 2, WEIGHTED = 3, PEAKS = 4, CELL = 5 };
+enum class cellular_mode : int { F1 = 0, F2_F1 = 1, F2 = 2, WEIGHTED = 3, PEAKS = 4, CELL = 5, CELL_RADIUS = 6 };
 
 static_assert(int(cellular_mode::F1) IS int(WLF::F1));
 static_assert(int(cellular_mode::F2_F1) IS int(WLF::F2_F1));
@@ -28,6 +29,7 @@ static_assert(int(cellular_mode::F2) IS int(WLF::F2));
 static_assert(int(cellular_mode::WEIGHTED) IS int(WLF::WEIGHTED));
 static_assert(int(cellular_mode::PEAKS) IS int(WLF::PEAKS));
 static_assert(int(cellular_mode::CELL) IS int(WLF::CELL));
+static_assert(int(cellular_mode::CELL_RADIUS) IS int(WLF::CELL_RADIUS));
 
 constexpr int CELLULAR_MAX_OCTAVES = 12;
 constexpr int CELLULAR_MAX_PERIOD = 1<<20;
@@ -98,6 +100,7 @@ template <WLM Metric> inline double cellular_distance(double Dx, double Dy)
 
 inline ERR cellular_check(const cellular_params &Params)
 {
+   if ((Params.Mode IS cellular_mode::CELL_RADIUS) and (Params.Metric != WLM::EUCLIDEAN)) return ERR::InvalidValue;
    if ((Params.Mode IS cellular_mode::CELL) and (Params.Octaves > 1)) return ERR::InvalidValue;
 
    if (((Params.PeriodX > 0) or (Params.PeriodY > 0)) and (Params.Octaves > 1)) {
@@ -155,6 +158,57 @@ class cellular_sampler {
          Visit(I0 - Ring, j);
          Visit(I0 + Ring, j);
       }
+   }
+
+   // Work relative to the sample's lattice cell to retain the sub-cell offsets at large coordinates.
+   static double cell_radius(const cellular_layer &Layer, double X, double Y, double Jitter, double, double) {
+      const auto i0 = int64_t(std::floor(X)), j0 = int64_t(std::floor(Y));
+      const double x = X - double(i0), y = Y - double(j0);
+      if (Jitter IS 0.0) return 2.0 * std::max(std::abs(x - 0.5), std::abs(y - 0.5));
+
+      auto feature = [&](int64_t I, int64_t J) {
+         const auto key = cellular_cell_key(Layer.Seed, cellular_wrap(i0 + I, Layer.PeriodX),
+            cellular_wrap(j0 + J, Layer.PeriodY));
+         return std::pair(double(I) + 0.5 + Jitter * (cellular_hash(key, 0) - 0.5),
+            double(J) + 0.5 + Jitter * (cellular_hash(key, 1) - 0.5));
+      };
+
+      double nearest_sq = std::numeric_limits<double>::infinity();
+      double sx = 0, sy = 0;
+      for (int ring = 0; ; ring++) {
+         visit_ring(0, 0, ring, [&](int64_t I, int64_t J) {
+            const auto [fx, fy] = feature(I, J);
+            const double dx = x - fx, dy = y - fy;
+            const double dist_sq = dx * dx + dy * dy;
+            if (dist_sq < nearest_sq) {
+               nearest_sq = dist_sq;
+               sx = fx;
+               sy = fy;
+            }
+         });
+         const double bound = ring_bound_at(ring + 1, Jitter * 0.5);
+         if (bound * bound >= nearest_sq) break;
+      }
+      if (nearest_sq IS 0.0) return 0.0;
+
+      // Along the ray S + t (X - S), each competitor gives an upper bound on t at its bisector.
+      // The largest reciprocal is the requested fraction.  Every Voronoi point is within sqrt(2)
+      // of its seed (its own lattice square contains a feature), so only seeds within 2 sqrt(2)
+      // of S can bound its cell.  These lie within three lattice rings of S's square.
+      const double dx = x - sx, dy = y - sy;
+      const auto si = int64_t(std::floor(sx)), sj = int64_t(std::floor(sy));
+      double fraction = 0;
+      for (int ring = 0; ring <= 3; ring++) {
+         visit_ring(si, sj, ring, [&](int64_t I, int64_t J) {
+            const auto [fx, fy] = feature(I, J);
+            const double vx = fx - sx, vy = fy - sy;
+            const double projection = dx * vx + dy * vy;
+            if (projection > 0.0) fraction = std::max(fraction, 2.0 * projection / (vx * vx + vy * vy));
+         });
+         const double bound = ring_bound_at(ring + 1, Jitter * 0.5);
+         if (fraction * fraction * bound * bound >= 4.0 * nearest_sq) break;
+      }
+      return std::min(1.0, fraction);
    }
 
    // Evaluates one octave at lattice position (X, Y) with the given feature jitter and height range.
@@ -257,7 +311,8 @@ public:
       }
       m_amplitude_scale = 1.0 / total;
 
-      if (Params.Metric IS WLM::MANHATTAN) m_eval = select_mode<WLM::MANHATTAN>(Params.Mode);
+      if (Params.Mode IS cellular_mode::CELL_RADIUS) m_eval = &cell_radius;
+      else if (Params.Metric IS WLM::MANHATTAN) m_eval = select_mode<WLM::MANHATTAN>(Params.Mode);
       else if (Params.Metric IS WLM::CHEBYSHEV) m_eval = select_mode<WLM::CHEBYSHEV>(Params.Mode);
       else m_eval = select_mode<WLM::EUCLIDEAN>(Params.Mode);
    }
