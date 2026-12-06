@@ -245,7 +245,7 @@ static ERR VECTOR_Focus(extVector *Self)
 
    for (auto node=Self; node; node=(extVector *)node->Parent) {
       if (node->Class->BaseClassID != CLASSID::VECTOR) break;
-      if (((node->Flags & VF::DISABLED) != VF::NIL) or (node->Visibility IS VIS::HIDDEN) or
+      if (((node->Flags & (VF::DISABLED|VF::DISPLAY_NONE)) != VF::NIL) or (node->Visibility IS VIS::HIDDEN) or
           (node->Visibility IS VIS::COLLAPSE)) return ERR::NothingDone;
    }
 

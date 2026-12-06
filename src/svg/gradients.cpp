@@ -138,6 +138,10 @@ FRGB svgState::resolve_stop_colour(const XTag &Tag) noexcept
 {
    FRGB colour(0,0,0,1);
    double stop_opacity = 1.0;
+   std::string local_colour = m_colour;
+   for (const auto &attr : Tag.Attribs) {
+      if (((attr.Name IS "color") or (attr.Name IS "colour")) and (attr.Value != "inherit")) local_colour = attr.Value;
+   }
 
    for (int a=1; a < std::ssize(Tag.Attribs); a++) {
       auto &name  = Tag.Attribs[a].Name;
@@ -156,7 +160,7 @@ FRGB svgState::resolve_stop_colour(const XTag &Tag) noexcept
             else colour = FRGB(0,0,0,1);
          }
          else if ((iequals("currentColor", value)) or (iequals("currentColour", value))) {
-            vec::ReadPainter(Self->Scene, m_colour, &painter, nullptr);
+            vec::ReadPainter(Self->Scene, local_colour, &painter, nullptr);
             colour = painter.Colour;
          }
          else {
@@ -361,6 +365,9 @@ void svgState::set_gradient_stops(const XTag &Tag, objGradient *Gradient, bool P
       if (stops.size() >= 2) {
          std::span<GradientStop> span(stops.data(), stops.size());
          Gradient->setStops(span);
+         const auto parent = Self->GradientParents.find(Tag.ID);
+         register_style(Self, Gradient->UID, parent IS Self->GradientParents.end() ? m_style_parent : parent->second,
+            Tag, m_param_scope, true);
       }
    }
 }

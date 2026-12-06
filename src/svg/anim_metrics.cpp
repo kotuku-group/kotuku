@@ -124,7 +124,8 @@ static std::string animation_path(objVectorPath &Path)
 static uint32_t animation_field(std::string_view Attribute, objVector &Vector)
 {
    switch (strhash(Attribute)) {
-      case SVF_display: return strhash("visibility");
+      case SVF_colour: return SVF_color;
+      case SVF_stop_colour: return SVF_stop_color;
       case SVF_r: return strhash("radius");
       case SVF_rx: return strhash(Vector.classID() IS CLASSID::VECTORRECTANGLE ? "cornerX" : "radiusX");
       case SVF_ry: return strhash(Vector.classID() IS CLASSID::VECTORRECTANGLE ? "cornerY" : "radiusY");
@@ -183,6 +184,16 @@ std::string anim_base::read_orig_value(objVector &Vector, const std::string &Fal
    const auto attribute = strhash(target_attrib);
    const auto field = animation_field(target_attrib, Vector);
 
+   if (paint_property(attribute) and svg->LiveStyles.contains(Vector.UID)) {
+      return resolved_paint(svg, Vector.UID, paint_property(attribute));
+   }
+   if (attribute IS SVF_class) {
+      const auto it = svg->LiveStyles.find(Vector.UID);
+      if (it IS svg->LiveStyles.end()) return Fallback;
+      auto value = it->second.tag.attrib("class");
+      return value ? *value : "";
+   }
+
    switch (attribute) {
       case SVF_viewBox:
          if (Vector.classID() IS CLASSID::VECTORVIEWPORT) {
@@ -208,9 +219,7 @@ std::string anim_base::read_orig_value(objVector &Vector, const std::string &Fal
          if (Vector.classID() IS CLASSID::VECTORPATH) return animation_path((objVectorPath &)Vector);
          break;
       case SVF_display:
-         if (Vector.Visibility IS VIS::HIDDEN) return "none";
-         if (Vector.Visibility IS VIS::INHERIT) return "inherit";
-         return "inline";
+         return (Vector.Flags & VF::DISPLAY_NONE) != VF::NIL ? "none" : "inline";
       case SVF_visibility:
          if (Vector.Visibility IS VIS::HIDDEN) return "hidden";
          if (Vector.Visibility IS VIS::COLLAPSE) return "collapse";
@@ -611,13 +620,21 @@ double anim_base::get_dimension(objVector &Vector, FIELD Field)
 
 //********************************************************************************************************************
 
-FRGB anim_base::get_colour_value(objVector &Vector, FIELD Field)
+FRGB anim_base::get_colour_value(objVector &Vector)
 {
-   VectorPainter from_col, to_col;
-   if (non_interpolating) {
-      vec::ReadPainter(nullptr, to, &to_col, nullptr);
-      return to_col.Colour;
-   }
+   const auto property = paint_property(strhash(target_attrib));
+   auto read = [&](const std::string &Value, VectorPainter &Painter) {
+      std::string value = Value;
+      if ((value IS "inherit") or ((property IS SVF_color) and is_current_colour(value))) {
+         auto it = svg->LiveStyles.find(Vector.UID);
+         if (it != svg->LiveStyles.end()) value = resolved_paint(svg, it->second.parent, property);
+      }
+      else if (is_current_colour(value)) {
+         value = style_value(svg, Vector.UID, SVF_color);
+      }
+      vec::ReadPainter(nullptr, value, &Painter, nullptr);
+   };
+   VectorPainter from_col {}, to_col {};
 
    double seek_to = seek;
 
@@ -625,21 +642,21 @@ FRGB anim_base::get_colour_value(objVector &Vector, FIELD Field)
       if (values.size() >= 2) {
          int vi = int((values.size()-1) * seek);
          if (vi >= int(values.size())-1) vi = values.size() - 2;
-         vec::ReadPainter(nullptr, values[vi], &from_col, nullptr);
-         vec::ReadPainter(nullptr, values[vi+1], &to_col, nullptr);
+         read(values[vi], from_col);
+         read(values[vi+1], to_col);
 
          seek_to = mod_seek(seek, values.size());
       }
       else if (values.size() IS 1) { // Equivalent to a single 'to'
-         vec::ReadPainter(nullptr, target_attrib_orig, &from_col, nullptr);
-         vec::ReadPainter(nullptr, values[0], &to_col, nullptr);
+         read(target_attrib_orig, from_col);
+         read(values[0], to_col);
       }
       else return { 0, 0, 0, 0 };
    }
    else if (not from.empty()) {
       if (not to.empty()) {
-         vec::ReadPainter(nullptr, from, &from_col, nullptr);
-         vec::ReadPainter(nullptr, to, &to_col, nullptr);
+         read(from, from_col);
+         read(to, to_col);
       }
       else if (not by.empty()) {
          return { 0, 0, 0, 0 };
@@ -647,12 +664,12 @@ FRGB anim_base::get_colour_value(objVector &Vector, FIELD Field)
    }
    else if (not to.empty()) {
       // The original value will be the 'from' in this situation
-      vec::ReadPainter(nullptr, target_attrib_orig, &from_col, nullptr);
-      vec::ReadPainter(nullptr, to, &to_col, nullptr);
+      read(target_attrib_orig, from_col);
+      read(to, to_col);
    }
    else if (not by.empty()) {
-      vec::ReadPainter(nullptr, target_attrib_orig, &from_col, nullptr);
-      vec::ReadPainter(nullptr, by, &to_col, nullptr);
+      read(target_attrib_orig, from_col);
+      read(by, to_col);
       to_col.Colour.Red   = std::clamp<float>(to_col.Colour.Red   + from_col.Colour.Red, 0.0, 1.0);
       to_col.Colour.Green = std::clamp<float>(to_col.Colour.Green + from_col.Colour.Green, 0.0, 1.0);
       to_col.Colour.Blue  = std::clamp<float>(to_col.Colour.Blue  + from_col.Colour.Blue, 0.0, 1.0);
@@ -660,26 +677,18 @@ FRGB anim_base::get_colour_value(objVector &Vector, FIELD Field)
    }
    else return { 0, 0, 0, 0 };
 
-   if (calc_mode IS CMODE::DISCRETE) {
-      if (seek_to < 0.5) return from_col.Colour;
-      else return to_col.Colour;
-   }
-   else { // CMODE::LINEAR
-      // Linear RGB interpolation is superior to operating on raw RGB values.
+   glLinearRGB.convert(from_col.Colour);
+   glLinearRGB.convert(to_col.Colour);
 
-      glLinearRGB.convert(from_col.Colour);
-      glLinearRGB.convert(to_col.Colour);
+   auto result = FRGB {
+      float(from_col.Colour.Red   + ((to_col.Colour.Red   - from_col.Colour.Red) * seek_to)),
+      float(from_col.Colour.Green + ((to_col.Colour.Green - from_col.Colour.Green) * seek_to)),
+      float(from_col.Colour.Blue  + ((to_col.Colour.Blue  - from_col.Colour.Blue) * seek_to)),
+      float(from_col.Colour.Alpha + ((to_col.Colour.Alpha - from_col.Colour.Alpha) * seek_to))
+   };
 
-      auto result = FRGB {
-         float(from_col.Colour.Red   + ((to_col.Colour.Red   - from_col.Colour.Red) * seek_to)),
-         float(from_col.Colour.Green + ((to_col.Colour.Green - from_col.Colour.Green) * seek_to)),
-         float(from_col.Colour.Blue  + ((to_col.Colour.Blue  - from_col.Colour.Blue) * seek_to)),
-         float(from_col.Colour.Alpha + ((to_col.Colour.Alpha - from_col.Colour.Alpha) * seek_to))
-      };
-
-      glLinearRGB.invert(result);
-      return result;
-   }
+   glLinearRGB.invert(result);
+   return result;
 }
 
 //********************************************************************************************************************

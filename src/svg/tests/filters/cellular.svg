@@ -1,18 +1,4 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- CellularFX through xvg:feCellular.
-
-Row 1: the F1, F2, F2-F1 and WEIGHTED modes.  F1 is the plain greyscale distance field; the others use colour ramps
-because their ranges extend past 1.
-Row 2: the PEAKS and CELL modes, then F1 under the Manhattan metric with anisotropic cells and under the Chebyshev
-metric with a rotated, half-jittered lattice.
-Row 3: a four-octave stack, a 55 x 55 periodic subregion repeated by feTile (no seams may be visible), F2-F1 output as
-a height field for lighting, and a regular (jitter 0) lattice rotated by 45 degrees.
-Row 4 uses CELL_RADIUS with the same sites in all four tiles.  From left to right: greyscale from black seeds to
-white boundaries, a 70% inset of each polygon, nested contours at one-third and two-thirds of each radius, and
-the radial field used as height for lit, faceted hollows.
-
-Each tile is a 220 x 220 filter region in its own user space, so the default cell size of 12.5% gives eight cells
-across. -->
 
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" width="980" height="980"
   viewBox="0 0 980 980">

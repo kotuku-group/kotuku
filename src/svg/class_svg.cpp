@@ -2527,6 +2527,7 @@ content.
 #include "gradients.cpp"
 #include "parser.cpp"
 #include "anim_value.cpp"
+#include "anim_style.cpp"
 #include "anim_timing.cpp"
 
 //********************************************************************************************************************

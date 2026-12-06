@@ -9,6 +9,7 @@ that is distributed with this package.  Please refer to it for further informati
 
 #include <functional>
 #include <list>
+#include <map>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -137,6 +138,20 @@ struct svgValueAnimation {
 };
 
 //********************************************************************************************************************
+// Retain the authored keyword separately from its sampled value.  A child can inherit a
+// currentColor paint and resolve it against its own colour.
+
+struct svgLiveStyle {
+   OBJECTID parent;
+   XTag tag;
+   std::map<uint32_t, std::string> declarations, animated;
+   std::string fill, stroke;
+   std::string stop_colour, stop_opacity, colour;
+   std::optional<std::string> sampled_class;
+   std::optional<ParamScope> scope;
+   bool gradient = false;
+   bool paint_initialised = false;
+};
 
 class extSVG : public objSVG {
    public:
@@ -158,6 +173,12 @@ class extSVG : public objSVG {
    std::vector<svgInherit> Inherit;
    std::vector<OBJECTID> Resources; // Resources to terminate if ENFORCE_TRACKING was enabled.
    std::vector<svgValueAnimation> ValueAnimations;
+   std::map<OBJECTID, svgLiveStyle> LiveStyles;
+   std::map<int, OBJECTID> GradientParents;
+   objXML::TAGS StyleSource;
+   std::map<int, const XTag *> StyleSources;
+   bool TrackStyles = false;
+   bool PaintsDirty = false;
    double LastAnimTime = 0;
    double AnimationDuration = 0; // Latest resolved end, or infinity if an end is unresolved or indefinite.
    bool AnimTimingDirty = true;
@@ -188,6 +209,7 @@ class extSVG : public objSVG {
 
 struct svgState {
    std::string m_colour;       // currentColor value, initialised to SVG.Colour
+   OBJECTID m_style_parent = 0;
    std::string m_stop_colour;
    std::string m_fill;        // Defaults to rgb(0,0,0)
    std::string m_stroke;      // Empty by default
@@ -196,7 +218,6 @@ struct svgState {
    std::string m_font_style;  // VectorText FontStyle descriptors from font-stretch, font-style etc; empty if undefined
    std::string m_xml_space = "default";
    std::unordered_map<uint32_t, std::string> m_text_properties; // Computed values, distinct from XML declarations
-   std::string m_display;
    std::string m_visibility;
    double  m_root_font_size = 16;
    double  m_viewport_width = 0;
@@ -227,6 +248,10 @@ private:
 
 public:
    svgState(extSVG *);
+   std::string resolve_paint_server(const std::string &) noexcept;
+   void applyTag(const XTag &, OBJECTID Target = 0) noexcept;
+   ERR apply_text_properties(objVectorText *) const noexcept;
+   const kt::vector<GradientStop> process_gradient_stops(const XTag &) noexcept;
 
    void process_children(XTag &, OBJECTPTR) noexcept;
    ERR  process_tag(XTag &, XTag &, OBJECTPTR, objVector * &, bool ConditionsChecked = false) noexcept;
@@ -234,11 +259,8 @@ public:
 
 private:
    ERR resolve_text_property(uint32_t, std::string_view, const svgState &) noexcept;
-   ERR apply_text_properties(objVectorText *) const noexcept;
    ERR collect_text(XTag &, objVectorText *) noexcept;
-   void applyTag(const XTag &, OBJECTID Target = 0) noexcept;
    void applyStateToVector(objVector *) const noexcept;
-   const kt::vector<GradientStop> process_gradient_stops(const XTag &) noexcept;
    FRGB resolve_stop_colour(const XTag &) noexcept;
    void proc_svg(XTag &, OBJECTPTR, objVector *&) noexcept;
 
@@ -279,7 +301,6 @@ private:
    void process_attrib(XTag &, objVector *) noexcept;
    void process_inherit_refs(XTag &) noexcept;
    void process_shape_children(XTag &, OBJECTPTR) noexcept;
-   std::string resolve_paint_server(const std::string &) noexcept;
    std::string scoped_paint_id(const XTag &, const std::string &) noexcept;
    void proc_paint_server(const XTag &) noexcept;
    bool current_colour(objVector *, FRGB &) noexcept;

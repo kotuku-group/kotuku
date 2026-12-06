@@ -6,6 +6,12 @@
 
 glWhite = struct<RGB8> { red = 255, green = 255, blue = 255, alpha = 255 }
 
+local glAnimationFolder
+
+@BeforeAll function setupAnimationFixtures(State:table)
+   glAnimationFolder = State.folder .. 'animation/'
+end
+
 function seekDocument(Body:str!):obj
    local svg = obj.new('svg', { statement=
       '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200">' .. Body .. '</svg>' })
@@ -229,6 +235,111 @@ end
       </rect></svg>]])
    check svg.acSeek(0.5, SEEK_RELATIVE)
    nearValue(obj.find('seek_new_clock').x, 2, 'Reparsed document duration')
+end
+
+@Test global function W3Elem78RestartsAcrossShapeGroupAndLink()
+   local svg <close> = obj.new('svg', { path=glAnimationFolder .. 'w3-animate-elem-78-t.svg' })
+   local bmp <close> = obj.new('bitmap', { width=480, height=360, bitsPerPixel=32 })
+   svg.scene.bitmap = bmp
+   svg.scene.pageWidth = 480
+   svg.scene.pageHeight = 360
+   for time in values(array<double> { 0.25, 1.25, 2.25, 4.25, 1.25 }) do
+      check svg.acSeek(time, SEEK_START)
+      check bmp.acClear()
+      check svg.scene.acDraw()
+      local active = time % 2 < 1
+      for y in values(array<int> { 79, 279 }) do -- Direct fill and fill through currentColor.
+         for x in values(array<int> { 174, 284, 394 }) do
+            local pixel = mGfx.ReadRGBPixel(bmp, active ? x + 30 : x, y)
+            assert(pixel.red is (active ? 255 : 204) and pixel.green is (active ? 165 : 0) and
+               pixel.blue is (active ? 0 : 102), f'Unexpected colour at column {x}, row {y}, time {time}')
+            pixel = mGfx.ReadRGBPixel(bmp, active ? x : x + 30, y)
+            assert(pixel.red is 204 and pixel.green is 204 and pixel.blue is 204,
+               f'Expected grey reference in the vacated position at column {x}, row {y}, time {time}')
+         end
+      end
+   end
+end
+
+@Test global function EndRelativeRestarts()
+   local svg <close> = seekDocument([[
+      <rect id="recurring_shape" width="1" height="1">
+         <set id="recurring_set" attributeName="x" to="10" begin="0s; recurring_set.end + 1s" dur="1s"/>
+         <set attributeName="y" to="20" begin="recurring_set.end + 0.25s" dur="0.5s"/>
+      </rect>
+   ]])
+   assert(svg.duration is -1, 'A recurring start gives the document indefinite duration')
+   local shape = obj.find('recurring_shape')
+   for time in values(array<double> { 0, 1, 1.25, 1.75, 2, 1000001.5, 4.5, 0 }) do
+      check svg.acSeek(time, SEEK_START)
+      local phase = time % 2
+      nearValue(shape.x, phase < 1 ? 10 : 0, f'Self restart at {time}')
+      nearValue(shape.y, phase >= 1.25 and phase < 1.75 ? 20 : 0, f'Dependent start at {time}')
+   end
+   local once <close> = seekDocument([[<rect id="no_restart" width="1" height="1">
+      <set id="once_only" attributeName="x" to="10" begin="0s; once_only.end" dur="1s" restart="never"/>
+      </rect>]])
+   assert(once.duration is 1, 'restart="never" keeps a finite duration')
+   check once.acSeek(2, SEEK_START)
+   nearValue(obj.find('no_restart').x, 0, 'Removed single interval')
+end
+
+@Test global function RecurringSyncbaseHonoursRestartPolicy()
+   local svg <close> = seekDocument([[
+      <rect id="recurring_policy" width="1" height="1">
+         <set id="pulse" attributeName="x" to="1" begin="0s; pulse.end" dur="1s"/>
+         <animate id="slow" attributeName="y" from="10" to="12" begin="pulse.begin" dur="2s"
+            restart="whenNotActive"/>
+         <set attributeName="width" to="3" begin="slow.end" dur="0.25s"/>
+      </rect>
+   ]])
+   local shape = obj.find('recurring_policy')
+   for time in values(array<double> { 0, 1.5, 2, 4.1, 0.5 }) do
+      check svg.acSeek(time, SEEK_START)
+      nearValue(shape.y, 10 + time % 2, f'Accepted begin at {time}')
+      nearValue(shape.width, time >= 2 and time % 2 < 0.25 ? 3 : 1, f'Accepted end at {time}')
+   end
+end
+
+@Test global function SelfRestartsBetweenExplicitStarts()
+   local svg <close> = seekDocument([[
+      <rect id="multi_start_shape" width="1" height="1">
+         <set id="multi_pulse" attributeName="x" to="10" begin="0s;10s;1000000000s;multi_pulse.end+1s"
+            dur="1s"/>
+         <set attributeName="y" to="20" begin="multi_pulse.end" dur="0.25s"/>
+         <set id="inactive_pulse" attributeName="width" to="3" begin="0s;4.5s;inactive_pulse.end+1s"
+            dur="1s" restart="whenNotActive"/>
+      </rect>
+   ]])
+   local shape = obj.find('multi_start_shape')
+   for time in values(array<double> { 0.25, 2.25, 3.125, 4.75, 5.25, 10.25, 12.25, 999999999.125, 2.25 }) do
+      check svg.acSeek(time, SEEK_START)
+      local phase = time % 2
+      nearValue(shape.x, phase < 1 ? 10 : 0, f'Recurring start at {time}')
+      nearValue(shape.y, phase >= 1 and phase < 1.25 ? 20 : 0, f'Recurring end at {time}')
+      nearValue(shape.width, phase < 1 ? 3 : 1, f'Non-interrupting restart at {time}')
+   end
+end
+
+@Test global function ExplicitStartInterruptsRecurringInterval()
+   local svg <close> = seekDocument([[
+      <rect id="interrupted_pulse_shape" width="1" height="1">
+         <animate id="interrupted_pulse" attributeName="x" from="0" to="10"
+            begin="0s;4.5s;interrupted_pulse.end" dur="1s"/>
+         <set attributeName="y" to="20" begin="interrupted_pulse.end" dur=".25s"/>
+      </rect>
+   ]])
+   local shape = obj.find('interrupted_pulse_shape')
+   nearValue(svg.duration, -1, 'A recurring tail has indefinite duration')
+   check svg.acSeek(4.25, SEEK_START)
+   nearValue(shape.x, 2.5, 'The earlier recurring interval is active')
+   nearValue(shape.y, 0, 'The next end has yet to occur')
+   check svg.acSeek(4.625, SEEK_START)
+   nearValue(shape.x, 1.25, 'The explicit start replaces the current interval')
+   nearValue(shape.y, 20, 'The interrupted end triggers the dependent set')
+   check svg.acSeek(5.625, SEEK_START)
+   nearValue(shape.x, 1.25, 'Restarts follow the explicit start')
+   nearValue(shape.y, 20, 'The shifted recurring end triggers the dependent set')
 end
 
 @Test global function SeekRejectsIndefiniteDurationAndInvalidArguments()
@@ -661,14 +772,14 @@ end
    local inherited = obj.find('inherited')
    local frozen = obj.find('frozen')
    local set_removed = obj.find('set_removed')
-   local base_visibility = set_removed.visibility
+   local base_flags = set_removed.flags
    local frame_count = 0
-   local first_opacity, first_visibility
+   local first_opacity, first_flags
    svg.frameCallback = function(SVG)
       frame_count += 1
       if frame_count is 1 then
          first_opacity = removed.opacity
-         first_visibility = set_removed.visibility
+         first_flags = set_removed.flags
       end
    end
 
@@ -681,7 +792,7 @@ end
 
    assert(frame_count >= 3, f'Expected at least three frame callbacks, got {frame_count}')
    assert(first_opacity is 0.5, f'First callback must see the animated value, got {first_opacity}')
-   assert(first_visibility != base_visibility, 'The set animation must change display during its active interval')
+   assert(first_flags != base_flags, 'The set animation must change display during its active interval')
    assert(math.abs(removed.opacity - 0.25) < 0.00001,
       f'fill="remove" must restore the original opacity, got {removed.opacity}')
    assert(math.abs(removed.fillOpacity - 0.3) < 0.00001,
@@ -693,7 +804,7 @@ end
    assert(math.abs(inherited.fillOpacity - 0.35) < 0.00001,
       f'The inherited fill opacity must be restored, got {inherited.fillOpacity}')
    assert(frozen.opacity is 0.75, f'fill="freeze" must keep the final opacity, got {frozen.opacity}')
-   assert(set_removed.visibility is base_visibility, 'fill="remove" must restore display after the set animation')
+   assert(set_removed.flags is base_flags, 'fill="remove" must restore display after the set animation')
 end
 
 ----------------------------------------------------------------------------------------------------------------------
@@ -1826,8 +1937,9 @@ local function checkDefinitionSwitch(Body:str!, Attribute:str!, Base:str!, Desti
       return layoutDocument(Body.replace('{value}', Value).replace('{animation}', Animation))
    end
    local fill = Freeze and 'freeze' or 'remove'
+   local mode = Attribute is 'color' ? ' calcMode="discrete"' : ''
    local svg <close> = document(Base,
-      f'<animate attributeName="{Attribute}" to="{Destination}" begin="2s" dur="2s" fill="{fill}"/>')
+      f'<animate attributeName="{Attribute}" to="{Destination}"{mode} begin="2s" dur="2s" fill="{fill}"/>')
    local before <close> = document(Base, '')
    local after <close> = document(Destination, '')
    assert(renderDifference(before, after) > 32, f'{Attribute} must visibly change the consumer')
@@ -1900,5 +2012,174 @@ end
          assert(composite.sourceType is VSF_REFERENCE and composite.input, f'Referenced input at {time}')
       end
       nearValue(renderDifference(svg, expected), 0, f'Composite input at {time}')
+   end
+end
+
+@Test global function DisplayHidesEntireGroup()
+   checkDefinitionSwitch([[<g display="{value}">{animation}<g>
+      <rect display="inline" width="36" height="36" fill="green"/>
+      <rect display="none" width="24" height="24" fill="red"/></g></g>]], 'display', 'none', 'inline', false)
+end
+
+@Test global function AnimatedClassRematchesDescendants()
+   checkDefinitionSwitch([[<style>.on {fill:#c06} .off {fill:#ccc}
+      .on > .child {stroke:blue} .off .child {stroke:green}</style>
+      <g class="{value}">{animation}<rect class="child" x="4" y="4" width="32" height="32" stroke-width="6"/>
+      <rect width="10" height="10" style="fill:orange"/></g>]], 'class', 'on', 'off', false)
+end
+
+@Test global function AnimatedColourReachesDependentPaints()
+   checkDefinitionSwitch([[<g color="{value}" fill="currentColor">{animation}
+      <rect x="4" y="4" width="32" height="32" stroke="currentColor" stroke-width="6"/>
+      <rect width="14" height="14" fill="yellow"/><g color="blue"><rect x="20" width="10" height="10"
+      fill="currentColor"/></g></g>]], 'color', 'red', 'green', false)
+end
+
+@Test global function AnimatedCurrentColorInheritsOnColor()
+   local svg <close> = layoutDocument([[<g color="green">
+      <set attributeName="color" to="blue" begin="2s" dur="1s"/>
+      <rect width="24" height="24" color="red" fill="currentColor">
+         <set attributeName="color" to="currentColor" begin="1s" dur="2s"/></rect>
+      <rect x="24" width="24" height="24" color="red" fill="currentColor">
+         <animate attributeName="color" from="currentColor" to="currentColor" begin="1s" dur="2s"/></rect>
+      </g>]])
+   local function reference(Colour:str!):obj
+      return layoutDocument(f'<rect width="48" height="24" fill="{Colour}"/>')
+   end
+   local red <close> = reference('red')
+   local green <close> = reference('green')
+   local blue <close> = reference('blue')
+   for time in values(array<double> { 0, 1, 1.5, 2.5, 3, 1.5, 0 }) do
+      check svg.acSeek(time, SEEK_START)
+      local expected = time < 1 or time >= 3 ? red : (time < 2 ? green : blue)
+      nearValue(renderDifference(svg, expected), 0, f'Inherited currentColor at {time}')
+   end
+end
+
+@Test global function AnimatedFillPreservesEmbeddedImage()
+   -- A one-pixel orange PNG gives the image a paint distinct from both group colours.
+   local png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4v5QBAARLAaU/Dnq2AAAAAElFTkSuQmCC'
+   local image = f'<image width="24" height="24" href="data:image/png;base64,{png}"/>'
+   local body = image .. '<rect x="24" width="24" height="24"/>'
+   local svg <close> = layoutDocument('<g fill="red">' .. body ..
+      '<set attributeName="fill" to="blue" begin="1s" dur="1s"/></g>')
+   local red <close> = layoutDocument('<g fill="red">' .. body .. '</g>')
+   local blue <close> = layoutDocument('<g fill="blue">' .. body .. '</g>')
+   for time in values(array<double> { 0, 1, 2, 1, 0 }) do
+      check svg.acSeek(time, SEEK_START)
+      nearValue(renderDifference(svg, time is 1 ? blue : red), 0, f'Image and animated sibling at {time}')
+   end
+end
+
+@Test global function AnimatedFillResolvesInheritedEndpoints()
+   local svg <close> = layoutDocument([[<g fill="green">
+      <rect width="32" height="32" fill="red"><animateColor attributeName="fill"
+         from="red" to="inherit" dur="2s" fill="freeze"/></rect>
+      <rect x="32" width="16" height="32" fill="blue"><animate attributeName="fill"
+         from="inherit" to="red" dur="2s" fill="freeze"/></rect></g>]])
+   local start <close> = layoutDocument([[<rect width="32" height="32" fill="red"/>
+      <rect x="32" width="16" height="32" fill="green"/>]])
+   local finish <close> = layoutDocument([[<rect width="32" height="32" fill="green"/>
+      <rect x="32" width="16" height="32" fill="red"/>]])
+   for time in values(array<double> { 0, 2, 4, 0 }) do
+      check svg.acSeek(time, SEEK_START)
+      nearValue(renderDifference(svg, time is 0 and start or finish), 0, f'Inherited paint at {time}')
+   end
+end
+
+@Test global function GradientStopsFollowDefinitionGroup()
+   local body = [[<defs><linearGradient id="alias" href="#paint"/><g color="red" stop-color="yellow" stop-opacity="0.5">
+      <set attributeName="color" to="green" begin="1s" dur="2s"/>
+      <set attributeName="stop-color" to="blue" begin="1s" dur="2s"/>
+      <set attributeName="stop-opacity" to="1" begin="1s" dur="2s"/>
+      <g><linearGradient id="paint" stop-color="inherit" stop-opacity="inherit">
+         <stop offset="0" stop-color="currentColor" stop-opacity="1"/>
+         <stop offset=".5" stop-color="inherit" stop-opacity="inherit"/>
+         <stop offset="1" stop-color="orange" stop-opacity=".8"/></linearGradient></g>
+      </g></defs><g color="purple"><rect width="48" height="48" fill="url(#{id})"/></g>]]
+   local function reference(First:str!, Middle:str!, Alpha:str!):obj
+      return layoutDocument(([[<defs><linearGradient id="paint"><stop offset="0" stop-color="{First}"/>
+         <stop offset=".5" stop-color="{Middle}" stop-opacity="{Alpha}"/>
+         <stop offset="1" stop-color="orange" stop-opacity=".8"/></linearGradient></defs>
+         <rect width="48" height="48" fill="url(#paint)"/>]])
+         .replace('{First}', First).replace('{Middle}', Middle).replace('{Alpha}', Alpha))
+   end
+   local base <close> = reference('red', 'yellow', '0.5')
+   local active <close> = reference('green', 'blue', '1')
+   assert(renderDifference(base, active) > 32, 'Gradient references must differ')
+   for id in values(array<str> { 'paint', 'alias' }) do
+      local svg <close> = layoutDocument(body.replace('{id}', id))
+      for time in values(array<double> { 0, 1, 2, 3, 2, 0 }) do
+         check svg.acSeek(time, SEEK_START)
+         local expected = time >= 1 and time < 3 ? active : base
+         nearValue(renderDifference(svg, expected), 0, f'Gradient {id} stop ramp at {time}')
+      end
+   end
+end
+
+@Test global function AnimatedClassOnRectangle()
+   checkDefinitionSwitch([[<style>.on {fill:#c06} .off {fill:#ccc}</style>
+      <rect width="36" height="36" stroke="black" class="{value}">{animation}</rect>]], 'class', 'on', 'off', true)
+end
+
+@Test global function PaintEndpointsFollowAnimatedAncestor()
+   local svg <close> = layoutDocument([[<a color="red" fill="currentColor">
+      <rect width="24" height="24" fill="blue"><animate attributeName="fill" from="blue" to="inherit"
+         dur="1s" fill="freeze"/></rect>
+      <rect x="24" width="24" height="24" fill="yellow" stroke="currentColor" stroke-width="4"/>
+      <set attributeName="color" to="green" begin="1s" dur="2s"/></a>]])
+   local function reference(Colour:str!):obj
+      return layoutDocument(([[<rect width="24" height="24" fill="{colour}"/>
+         <rect x="24" width="24" height="24" fill="yellow" stroke="{colour}" stroke-width="4"/>]])
+         .replace('{colour}', Colour))
+   end
+   local red <close> = reference('red')
+   local green <close> = reference('green')
+   for time in values(array<double> { 1, 2, 3, 1 }) do
+      check svg.acSeek(time, SEEK_START)
+      nearValue(renderDifference(svg, time < 3 ? green : red), 0, f'Live inherited endpoint at {time}')
+   end
+end
+
+@Test global function ClassSuppliesUnderlyingOpacity()
+   local svg <close> = layoutDocument([[<style>.off {opacity:.25} .on {opacity:.75}</style>
+      <rect id="class_opacity" class="off" width="24" height="24">
+         <set attributeName="class" to="on" begin="1s" dur="4s"/>
+         <set attributeName="opacity" to="1" begin="2s" dur="1s"/></rect>]])
+   local rect = obj.find('class_opacity')
+   for time in values(array<double> { 0, 1, 2, 3, 5, 3, 0 }) do
+      check svg.acSeek(time, SEEK_START)
+      local underlying = time >= 1 and time < 5 ? 0.75 : 0.25
+      nearValue(rect.opacity, time is 2 ? 1 : underlying, f'Class supplies underlying opacity at {time}')
+   end
+end
+
+@Test global function ClassSuppliesUnderlyingGeometry()
+   local svg <close> = layoutDocument([[<style>.wide { width:20px; x:5px }
+      .wide circle { cx:6px; r:4px } .wide > .auto-size { width:15px }</style>
+      <g id="class_geometry_group"><set attributeName="class" to="wide" begin="1s" dur="4s"/>
+         <rect class="wide" id="class_geometry_rect" width="10" height="10">
+            <set attributeName="class" to="narrow" begin="5s" dur="1s"/>
+            <set attributeName="width" to="30" begin="2s" dur="1s"/>
+         </rect>
+         <circle id="class_geometry_circle" cy="10" r="2"/>
+         <rect class="auto-size" id="class_geometry_auto" height="8"/>
+         <rect id="class_geometry_sibling" height="8"/>
+      </g>]])
+   local rect = obj.find('class_geometry_rect')
+   local circle = obj.find('class_geometry_circle')
+   local auto_size = obj.find('class_geometry_auto')
+   local sibling = obj.find('class_geometry_sibling')
+   local default_width = sibling.width
+   for time in values(array<double> { 0, 1, 2, 3, 5, 6, 5.5, 2, 0 }) do
+      check svg.acSeek(time, SEEK_START)
+      local wide = time < 5 or time >= 6
+      local group_wide = time >= 1 and time < 5
+      nearValue(rect.width, time is 2 ? 30 : (wide ? 20 : 10), f'Class width at {time}')
+      nearValue(rect.x, wide ? 5 : 0, f'Class x at {time}')
+      nearValue(circle.cx, group_wide ? 6 : 0, f'Descendant cx at {time}')
+      nearValue(circle.radius, group_wide ? 4 : 2, f'Descendant radius at {time}')
+      nearValue(auto_size.width, group_wide ? 15 : default_width, f'Automatic width at {time}')
+      nearValue(sibling.width, default_width, f'Unmatched sibling width at {time}')
    end
 end
