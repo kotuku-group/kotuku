@@ -136,24 +136,30 @@ static void parse_result(extSVG *Self, objFilterEffect *Effect, std::string Valu
 
 //********************************************************************************************************************
 
-static void parse_input_source(extSVG *Self, objFilterEffect *Effect, const std::string Input)
+static VSF standard_filter_input(const std::string_view Input)
 {
    switch (strhash(Input)) {
-      case SVF_SourceGraphic:   Effect->setSourceType(VSF::GRAPHIC); break;
-      case SVF_SourceAlpha:     Effect->setSourceType(VSF::ALPHA); break;
-      case SVF_BackgroundImage: Effect->setSourceType(VSF::BKGD); break;
-      case SVF_BackgroundAlpha: Effect->setSourceType(VSF::BKGD_ALPHA); break;
-      case SVF_FillPaint:       Effect->setSourceType(VSF::FILL); break;
-      case SVF_StrokePaint:     Effect->setSourceType(VSF::STROKE); break;
-      default:  {
-         if (Self->Effects.contains(Input)) Effect->setInput(Self->Effects[Input]);
-         else {
-            kt::Log().warning("Unrecognised input '%s'", Input.c_str());
-            Effect->setSourceType(VSF::REFERENCE);
-         }
-         break;
-      }
+      case SVF_SourceGraphic:   return VSF::GRAPHIC;
+      case SVF_SourceAlpha:     return VSF::ALPHA;
+      case SVF_BackgroundImage: return VSF::BKGD;
+      case SVF_BackgroundAlpha: return VSF::BKGD_ALPHA;
+      case SVF_FillPaint:       return VSF::FILL;
+      case SVF_StrokePaint:     return VSF::STROKE;
+      default:                  return VSF::REFERENCE;
    }
+}
+
+static void parse_input_source(extSVG *Self, objFilterEffect *Effect, const std::string Input)
+{
+   const auto type = standard_filter_input(Input);
+   if (type IS VSF::REFERENCE) {
+      if (auto it = Self->Effects.find(Input); it != Self->Effects.end()) {
+         Effect->setInput(it->second);
+         return;
+      }
+      kt::Log().warning("Unrecognised input '%s'", Input.c_str());
+   }
+   Effect->setSourceType(type);
 }
 
 static void parse_input_mix(extSVG *Self, objFilterEffect *Effect, const std::string Input)

@@ -50,6 +50,16 @@ pixel.
 
 -END-
 
+Future work:
+
+- Gabor noise by example (Galerne, Lagae, Lefebvre and Drettakis, SIGGRAPH 2012): fit a weighted set of bands to the
+  power spectrum of a sample image.
+
+- Analytic phase gradients, to output the local stripe direction as `VECTOR_F32` for chaining into `FlowFX`, and
+  analytic normals for lighting.
+
+- Several bands in one effect, as a list of `{ Wavelength, Angle, Weight }` records, without stacking effects.
+
 *********************************************************************************************************************/
 
 #include "../gabor_noise.h"
@@ -988,10 +998,8 @@ static const FieldArray clGaborFXFields[] = {
    { "Profile",          FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, GABORFX_SET_Profile, &clGaborFXFLP },
    { "Mode",             FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, GABORFX_SET_Mode, &clGaborFXGBM },
    { "OutputMode",       FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, GABORFX_SET_OutputMode, &clGaborFXFOM },
-   { "FieldFilter",      FDF_VIRTUAL|FDF_OBJECT|FDF_RW|FDF_PURE, GABORFX_GET_FieldFilter, GABORFX_SET_FieldFilter,
-      CLASSID::FILTEREFFECT },
-   { "FieldType",        FDF_VIRTUAL|FDF_INT|FDF_LOOKUP|FDF_RW|FDF_PURE, GABORFX_GET_FieldType, GABORFX_SET_FieldType,
-      &clGaborFXVSF },
+   { "FieldFilter",      FDF_VIRTUAL|FDF_OBJECT|FDF_RW|FDF_PURE, GABORFX_GET_FieldFilter, GABORFX_SET_FieldFilter, CLASSID::FILTEREFFECT },
+   { "FieldType",        FDF_VIRTUAL|FDF_INT|FDF_LOOKUP|FDF_RW|FDF_PURE, GABORFX_GET_FieldType, GABORFX_SET_FieldType, &clGaborFXVSF },
    { "XMLDef",           FDF_VIRTUAL|FDF_CPPSTRING|FDF_STORE|FDF_R|FDF_PURE, FILTEREFFECT_GET_XMLDef },
    END_FIELD
 };

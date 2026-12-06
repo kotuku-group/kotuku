@@ -84,7 +84,7 @@ static void set_animation_target(anim_base &Anim, const XTag &Tag, XTag **Target
 //********************************************************************************************************************
 // Set common animation properties.
 
-static ERR set_anim_property(anim_base &Anim, XTag &Tag, uint32_t Hash, const std::string_view Value)
+static ERR set_anim_property(anim_base &Anim, const XTag &Tag, uint32_t Hash, const std::string_view Value)
 {
    switch (Hash) {
       case SVF_id:

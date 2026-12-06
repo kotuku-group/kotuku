@@ -263,6 +263,20 @@ public:
 
 //********************************************************************************************************************
 
+// A definition stores its imported value and resolves named filter inputs while their scope is available.
+// An empty sample in a to-only animation takes the underlying value.
+using definition_sample = std::variant<std::monostate, VSPREAD, VUNIT, VSF, OBJECTID>;
+
+class anim_definition : public anim_base {
+public:
+   using anim_base::anim_base;
+   definition_sample base;
+   std::vector<definition_sample> samples;
+   bool applied = false;
+};
+
+//********************************************************************************************************************
+
 template <class T = float> double get_angle(kt::POINT<T> &A, kt::POINT<T> &B) {
    return std::atan2(B.y - A.y, B.x - A.x) * RAD2DEG;
 }

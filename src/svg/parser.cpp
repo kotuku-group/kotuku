@@ -1392,6 +1392,58 @@ void svgState::proc_pathtransition(XTag &Tag) noexcept
 
 //********************************************************************************************************************
 
+void svgState::parse_definition_animation(const XTag &Tag, OBJECTPTR Target, uint32_t Attribute) noexcept
+{
+   const auto kind = svg_tag_hash(Tag);
+   if ((kind != SVF_animate) and (kind != SVF_set)) return;
+   const auto name = Tag.attrib("attributeName");
+   if ((not name) or (strhash(*name) != Attribute) or (not element_conditions_pass(Tag, kind))) return;
+   if (Tag.attrib("href") or Tag.attrib("xlink:href")) return;
+
+   anim_definition anim(Self, Target->UID);
+   for (auto &attr : Tag.Attribs | std::views::drop(1)) {
+      if (not attr.Value.empty()) set_anim_property(anim, Tag, strhash(attr.Name), attr.Value);
+   }
+
+   if (Attribute IS SVF_spreadMethod) anim.base = ((objGradient *)Target)->SpreadMethod;
+   else if (Attribute IS SVF_clipPathUnits) anim.base = ((objVectorClip *)Target)->Units;
+   else {
+      auto effect = (objFilterEffect *)Target;
+      if ((effect->SourceType IS VSF::REFERENCE) and effect->Input) anim.base = effect->Input->UID;
+      else anim.base = effect->SourceType;
+   }
+
+   auto resolve = [&](const std::string &Value) -> definition_sample {
+      if (Attribute IS SVF_spreadMethod) {
+         if (auto spread = gradient_spread(Value)) return *spread;
+      }
+      else if (Attribute IS SVF_clipPathUnits) {
+         if (iequals(Value, "userSpaceOnUse")) return VUNIT::USERSPACE;
+         if (iequals(Value, "objectBoundingBox")) return VUNIT::BOUNDING_BOX;
+      }
+      else {
+         const auto type = standard_filter_input(Value);
+         if (type != VSF::REFERENCE) return type;
+         if (auto it = Self->Effects.find(Value); it != Self->Effects.end()) return it->second->UID;
+      }
+      return {};
+   };
+
+   if ((kind IS SVF_set) or anim.values.empty()) {
+      if (anim.to.empty()) return;
+      if (kind IS SVF_set) anim.values = { anim.to };
+      else anim.values = { anim.from, anim.to };
+   }
+   for (auto &value : anim.values) {
+      auto sample = resolve(value);
+      if (std::holds_alternative<std::monostate>(sample) and (not value.empty())) return;
+      anim.samples.push_back(sample);
+   }
+   Self->Animations.emplace_back(std::move(anim));
+}
+
+//********************************************************************************************************************
+
 void svgState::proc_clippath(XTag &Tag) noexcept
 {
    kt::Log log(__FUNCTION__);
@@ -1450,7 +1502,16 @@ void svgState::proc_clippath(XTag &Tag) noexcept
 
             objVectorViewport *vp;
             clip->getViewport(vp);
-            state.process_children(Tag, vp);
+            objVector *sibling = nullptr;
+            for (auto &child : Tag.Children) {
+               if (not child.isTag()) continue;
+               const auto attribute = child.attrib("attributeName");
+               if (attribute and (*attribute IS "clipPathUnits") and
+                   (svg_tag_is(child, SVF_animate) or svg_tag_is(child, SVF_set))) {
+                  state.parse_definition_animation(child, clip, SVF_clipPathUnits);
+               }
+               else state.process_tag(child, Tag, vp, sibling);
+            }
 
             Self->Scene->addDef(id, clip);
             track_object(Self, clip);
@@ -5632,6 +5693,7 @@ ERR svgState::parse_fe_composite(objVectorFilter *Filter, XTag &Tag) noexcept
    apply_primitive_colour_space(fx, Tag);
 
    if (!fx->init()) {
+      for (const auto &child : Tag.Children) parse_definition_animation(child, fx, SVF_in);
       if (!result_name.empty()) parse_result(Self, fx, result_name);
       return ERR::Okay;
    }
