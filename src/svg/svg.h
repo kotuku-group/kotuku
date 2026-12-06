@@ -194,6 +194,7 @@ class extSVG : public objSVG {
    bool PaintsDirty = false;
    double LastAnimTime = 0;
    double AnimationDuration = 0; // Latest resolved end, or infinity if an end is unresolved or indefinite.
+   double AnimResolvedUntil = 0;
    bool AnimTimingDirty = true;
    SVGStringLookupMap<std::string> Params;      // Client values from SetKey(); highest document-level priority
    SVGStringLookupMap<std::string> QueryParams; // Parsed from the Path query string; rebuilt on each parse
