@@ -140,16 +140,22 @@ static double anim_font_size(Object &Target) noexcept
    return 16.0;
 }
 
-// Viewport percentages use the nearest ancestor viewport's view box or size.  The root viewport uses the scene page.
+// Viewport percentages use the nearest ancestor viewport's view box or size.  Scene-owned user-space gradients use
+// the root viewport.  The scene page is the fallback when there is no viewport to use.
 
-static double anim_reference_length(Object &Target, AnimUnitCtx Context) noexcept
+static double anim_reference_length(Object &Target, AnimUnitCtx Context, uint32_t FieldHash = 0) noexcept
 {
+   bool gradient_viewport = false;
    switch (Context) {
       case AnimUnitCtx::FONT_SIZE: return anim_font_size(Target);
       case AnimUnitCtx::FRACTION:  return 1.0;
       case AnimUnitCtx::VIEWPORT_X: case AnimUnitCtx::VIEWPORT_Y: case AnimUnitCtx::VIEWPORT_DIAG: break;
       case AnimUnitCtx::OBJECT_BBOX_X: case AnimUnitCtx::OBJECT_BBOX_Y: case AnimUnitCtx::OBJECT_BBOX_DIAG:
-         return 1.0;
+         // Distal radii are path-relative in both modes.
+         if ((Target.baseClassID() != CLASSID::GRADIENT) or (Target.classID() IS CLASSID::GRADIENTDISTAL) or
+             (((objGradient &)Target).Units != VUNIT::USERSPACE)) return 1.0;
+         gradient_viewport = true;
+         break;
       case AnimUnitCtx::PRIMITIVE_X: case AnimUnitCtx::PRIMITIVE_Y: case AnimUnitCtx::PRIMITIVE_DIAG:
          if (auto owner = Target.Owner; owner and (owner->classID() IS CLASSID::VECTORFILTER)) {
             if (((objVectorFilter *)owner)->PrimitiveUnits IS VUNIT::BOUNDING_BOX) return 1.0;
@@ -159,6 +165,13 @@ static double anim_reference_length(Object &Target, AnimUnitCtx Context) noexcep
    }
 
    double width = 0, height = 0;
+   auto read_viewport = [&](objVectorViewport &Viewport) {
+      Viewport.getViewWidth(width);
+      Viewport.getViewHeight(height);
+      if (width <= 0) Viewport.get(kt::fieldhash("Width"), width);
+      if (height <= 0) Viewport.get(kt::fieldhash("Height"), height);
+   };
+
    for (auto id = GetOwnerID(Target.UID); id; id = GetOwnerID(id)) {
       kt::ScopedObjectLock<Object> owner(id, 1000);
       if (not owner.granted()) break;
@@ -166,25 +179,29 @@ static double anim_reference_length(Object &Target, AnimUnitCtx Context) noexcep
          auto &scene = (objVectorScene &)**owner;
          width = scene.PageWidth;
          height = scene.PageHeight;
+         if (gradient_viewport and scene.Viewport) {
+            kt::ScopedObjectLock<objVectorViewport> viewport(scene.Viewport->UID, 1000);
+            if (viewport.granted()) read_viewport(**viewport);
+         }
          break;
       }
       if (owner->classID() != CLASSID::VECTORVIEWPORT) continue;
-      auto &viewport = (objVectorViewport &)**owner;
-      viewport.getViewWidth(width);
-      viewport.getViewHeight(height);
-      if ((width <= 0) or (height <= 0)) {
-         viewport.get(kt::fieldhash("Width"), width);
-         viewport.get(kt::fieldhash("Height"), height);
-      }
+      read_viewport((objVectorViewport &)**owner);
       break;
    }
-   if ((Context IS AnimUnitCtx::VIEWPORT_X) or (Context IS AnimUnitCtx::PRIMITIVE_X)) return width;
-   if ((Context IS AnimUnitCtx::VIEWPORT_Y) or (Context IS AnimUnitCtx::PRIMITIVE_Y)) return height;
+
+   // Match the renderer's reference for user-space radial, conic and diamond gradient radii.
+   if (gradient_viewport and ((FieldHash IS kt::fieldhash("Radius")) or
+       (FieldHash IS kt::fieldhash("FocalRadius")))) return (width + height) * 0.5;
+   if ((Context IS AnimUnitCtx::VIEWPORT_X) or (Context IS AnimUnitCtx::PRIMITIVE_X) or
+       (Context IS AnimUnitCtx::OBJECT_BBOX_X)) return width;
+   if ((Context IS AnimUnitCtx::VIEWPORT_Y) or (Context IS AnimUnitCtx::PRIMITIVE_Y) or
+       (Context IS AnimUnitCtx::OBJECT_BBOX_Y)) return height;
    return std::sqrt(((width * width) + (height * height)) * 0.5);
 }
 
 // Sample a length animation.  If every keyframe in use is a percentage the result is a scaled Unit, preserving the
-// percentage on the target.  Otherwise percentages are resolved against the unit context and the result is in pixels.
+// percentage on the target.  Otherwise percentages are resolved to fixed lengths in the target's unit context.
 
 static bool sample_anim_length(anim_value &Anim, Object &Target, const AnimAttrDesc &Attr, Unit &Result)
 {
@@ -212,13 +229,19 @@ static bool sample_anim_length(anim_value &Anim, Object &Target, const AnimAttrD
    }
 
    const bool scaled = percent and not absolute;
+   const bool diamond_radius = (Attr.field_hash IS kt::fieldhash("Radius")) and
+      (Target.classID() IS CLASSID::GRADIENTDIAMOND) and (((objGradient &)Target).Units IS VUNIT::USERSPACE);
    double reference = -1;
    auto parse = [&](std::string_view Value) -> std::optional<double> {
       auto length = parse_anim_length(Value, font_size, Anim.root_font_size, keywords);
       if (not length) return std::nullopt;
       if (scaled or not length->percent) return length->value;
-      if (reference < 0) reference = anim_reference_length(Target, Attr.unit_ctx);
-      return length->value * reference;
+      if (reference < 0) reference = anim_reference_length(Target, Attr.unit_ctx, Attr.field_hash);
+      const double span = length->value * reference;
+
+      // The renderer scales a fixed diamond radius by radius / 100, so the rendered span is radius squared / 100.
+      if (diamond_radius and (span > 0)) return std::sqrt(span) * 10.0;
+      return span;
    };
 
    double value = Anim.sample_scalar(parse);
@@ -335,7 +358,8 @@ static bool apply_anim_field(extSVG *SVG, Object *Target, const AnimTarget &Loc,
       }
 
       case AnimCodec::BOOL: {
-         const auto value = kt::font_traits::trim(text());
+         const auto sample = text();
+         const auto value = kt::font_traits::trim(sample);
          if ((value IS "true") or (value IS "1")) return owner->set(field, 1) IS ERR::Okay;
          if ((value IS "false") or (value IS "0")) return owner->set(field, 0) IS ERR::Okay;
          return false;
