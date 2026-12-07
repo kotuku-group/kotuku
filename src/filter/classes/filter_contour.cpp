@@ -564,6 +564,8 @@ static ERR CONTOURFX_Draw(extContourFX *Self, struct acDraw *Args)
    const bool normalised = Self->Units IS CNU::NORMALISED;
    const bool normalise_during_transform = (bitmap or normalised) and
       (not distance.empty()) and (range_px < std::numeric_limits<float>::min());
+   // TODO: A full mixed 3840x2160 mask can exhaust the 256 MiB draw budget in anti-aliased mode, even at Range=32.
+   // Tile the transform scratch using ceil(range_px) + ANTI_ALIASED_REACH overlap and copy only tile interiors.
    signed_distance::workspace_budget budget { MAX_FILTER_SURFACE_BYTES - render.LiveBytes, size_t(workers) };
    if (not signed_distance::compute_signed_distance(mask, width, height, Self->Threshold, range_px, mode, precision,
        distance, gradients, dispatch, &budget, normalise_during_transform)) {
