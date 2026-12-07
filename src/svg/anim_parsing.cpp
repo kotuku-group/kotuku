@@ -322,6 +322,7 @@ static ERR set_anim_property(anim_base &Anim, const XTag &Tag, uint32_t Hash, co
          }
 
          // Convert the splines into bezier paths and generate a point-based path in advance.
+
          for (auto &sp : Anim.splines) {
             APTR path;
             if (vec::GeneratePath("", &path) IS ERR::Okay) {

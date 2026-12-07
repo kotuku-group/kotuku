@@ -6,7 +6,9 @@
 #include "import_module_cache.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
+#include <cstring>
 #include <format>
 #include <limits>
 
@@ -73,10 +75,11 @@ void normalise_bom(std::string &Source)
 //********************************************************************************************************************
 // Builds the cache filename for the dependency-independent lookup identity.
 
-std::string cache_path(std::string Directory, const Identity &IdentityValue)
+std::string cache_path(std::string Directory, const Identity &IdentityValue, std::string_view Suffix = ".tbc")
 {
    if (not Directory.ends_with('/') and not Directory.ends_with('\\')) Directory.push_back('/');
-   return Directory + lookup_key(IdentityValue) + ".tbc";
+   Directory.append(lookup_key(IdentityValue)).append(Suffix);
+   return Directory;
 }
 
 //********************************************************************************************************************
@@ -154,6 +157,35 @@ ERR write_complete_file(const std::string &Destination, std::string_view Content
 }
 
 //********************************************************************************************************************
+// Retains the last published source digest under a key shared by revisions of the same module.
+
+std::string_view record_source_generation(const CompilationRequest &Request, const Identity &Published,
+   std::string_view Reason)
+{
+   Identity stable;
+   stable.BuildIdentity = Published.BuildIdentity;
+   stable.LogicalRequest = Published.LogicalRequest;
+   stable.ExpectedPackage = Published.ExpectedPackage;
+   stable.Source.ResolvedPath = Published.Source.ResolvedPath;
+   stable.Options = Published.Options;
+
+   auto path = cache_path(Request.CacheDirectory, stable, ".source-digest");
+   const auto &digest = Published.Source.ContentDigest;
+   std::array<int8_t, cache::DIGEST_SIZE + 1> previous;
+   int size = 0;
+   if ((ReadFileToBuffer(path, previous, &size) IS ERR::Okay) and (size IS int(digest.size()))) {
+      if (std::memcmp(previous.data(), digest.data(), digest.size()) IS 0) return Reason;
+      if (Reason IS "new") Reason = "source-file-change";
+   }
+
+   auto data = std::string_view((const char *)digest.data(), digest.size());
+   if (auto error = write_complete_file(path, data, Request.Permissions); error != ERR::Okay) {
+      kt::Log(__FUNCTION__).trace("Failed to record source digest '%s': %s.", path.c_str(), GetErrorMsg(error));
+   }
+   return Reason;
+}
+
+//********************************************************************************************************************
 // Compares identities through the canonical dependency-independent lookup key.
 
 bool identity_matches(const Identity &Stored, const Identity &Expected)
@@ -170,18 +202,32 @@ bool try_cache(const std::string &Path, const Identity &Expected, const Identity
    const PayloadValidator &ValidatePayload, LifecycleCounters &Counters, CompiledModule &Output)
 {
    objFile::create input = { fl::Path(Path), fl::Flags(FL::READ) };
-   if (not input.ok()) return false;
+   if (not input.ok()) {
+      if (input.error != ERR::FileNotFound) Output.CacheMissReason = "unreadable-cache";
+      return false;
+   }
 
    std::string content;
    int64_t modified = 0;
-   if (read_open_file(*input, content, modified) != ERR::Okay) return false;
+   if (read_open_file(*input, content, modified) != ERR::Okay) {
+      Output.CacheMissReason = "unreadable-cache";
+      return false;
+   }
 
    EnvelopeView envelope;
    Counters.EnvelopeDecodes++;
-   if (decode_envelope(content, envelope, &Counters.InterfaceOperations) != cache::FormatError::OKAY or
-       not identity_matches(envelope.CompilationIdentity, Expected)) return false;
+   const auto format_error = decode_envelope(content, envelope, &Counters.InterfaceOperations);
+   Output.CacheMissReason = "invalid-cache";
+   if (format_error IS cache::FormatError::UNSUPPORTED_VERSION) Output.CacheMissReason = "version-clash";
+   if (format_error != cache::FormatError::OKAY) return false;
 
    const auto &stored_identity = envelope.CompilationIdentity;
+   if (not identity_matches(stored_identity, Expected)) {
+      if (stored_identity.BuildIdentity != Expected.BuildIdentity) Output.CacheMissReason = "version-clash";
+      else Output.CacheMissReason = "cache-identity-change";
+      return false;
+   }
+
    const auto &interface_package = envelope.CompileTimeInterface->descriptors().Package;
    if (stored_identity.ExpectedPackage != Expected.ExpectedPackage or
        stored_identity.DeclaredPackage != interface_package or
@@ -192,6 +238,7 @@ bool try_cache(const std::string &Path, const Identity &Expected, const Identity
 
    std::string reason;
    if (ValidateIdentity and not ValidateIdentity(envelope.CompilationIdentity, reason)) {
+      Output.CacheMissReason = "dependency-change";
       Output.Diagnostic = std::move(reason);
       return false;
    }
@@ -300,7 +347,7 @@ ERR lookup_module(const CompilationRequest &Request, const IdentityValidator &Va
 
 ERR publish_module(const CompilationRequest &Request, const Identity &IdentityValue,
    const FinalisedInterface &InterfaceValue, std::string_view Payload, LifecycleCounters &Counters,
-   ModulePublication &Output)
+   ModulePublication &Output, std::string_view Reason)
 {
    Output = {};
    if (IdentityValue.Source.ResolvedPath.empty() or IdentityValue.LogicalRequest.empty() or Payload.empty()) {
@@ -324,7 +371,12 @@ ERR publish_module(const CompilationRequest &Request, const Identity &IdentityVa
    auto folder_error = CreateFolder(Request.CacheDirectory, PERMIT::USER);
    if ((folder_error IS ERR::Okay) or (folder_error IS ERR::FileExists)) {
       Output.StorageError = write_complete_file(Output.CachePath, envelope, Request.Permissions);
-      if (Output.StorageError IS ERR::Okay) Counters.Publications++;
+      if (Output.StorageError IS ERR::Okay) {
+         Counters.Publications++;
+         Reason = record_source_generation(Request, final_identity, Reason);
+         cache::log_generation(Request.CacheDirectory, final_identity.Source.ResolvedPath, Reason, "module",
+            final_identity.BuildIdentity);
+      }
    }
    else Output.StorageError = folder_error;
    return ERR::Okay;

@@ -4,6 +4,7 @@
 // owned sibling files through the Core filesystem's move operation after the file is flushed and closed.  Publication
 // is best-effort; unsupported destinations may decline it.  Failed publication does not prevent source execution.
 // The directory is `temp:tiri/cache/`, or a user cache folder on Linux (see `tiri::cache::cache_directory()`).
+// Successful publications append a record to cache.log in that directory, including writes to explicit destinations.
 // Cache files for deleted sources, obsolete configurations and older builds may accumulate; users may clear the cache
 // directory at any time.  Size limits and crash-orphan cleanup are not currently provided, and cache publication is
 // not crash-durable.
@@ -23,6 +24,11 @@
 // at any time; entries are recreated on demand.
 
 static std::atomic_uint64_t glCacheTemporarySequence = 0;
+
+struct ScriptCacheLookup {
+   std::optional<std::string> SourceFallback;
+   std::string_view Reason = "new";
+};
 
 #ifdef UNIT_TESTS
 static std::atomic<CachePublishFailure> glCachePublishFailure = CachePublishFailure::NIL;
@@ -197,7 +203,8 @@ static bool module_name_is_valid(std::string_view Name)
 //********************************************************************************************************************
 // Verify that all recorded compilation inputs still reproduce the manifest without loading candidate bytecode.
 
-static bool validate_cache_manifest(extTiri *Self, const tiri::cache::Manifest &Stored, std::string &Reason)
+static bool validate_cache_manifest(extTiri *Self, const tiri::cache::Manifest &Stored, std::string &Reason,
+   std::string_view &GenerationReason)
 {
    using namespace tiri::cache;
 
@@ -206,16 +213,19 @@ static bool validate_cache_manifest(extTiri *Self, const tiri::cache::Manifest &
    expected.MainSource.ResolvedPath = Self->CompilationSourcePath;
    expected.Options = cache_compilation_options(Self);
    if (not lookup_identity_matches(Stored, expected)) {
+      GenerationReason = Stored.BuildIdentity != expected.BuildIdentity ? "version-clash" : "cache-identity-change";
       Reason = "its build, root identity or compilation options have changed";
       return false;
    }
 
    if ((Stored.MainSource.Size != Self->Statement.size()) or
        (Stored.MainSource.ContentDigest != content_digest(Self->Statement))) {
+      GenerationReason = "source-file-change";
       Reason = "the main source content has changed";
       return false;
    }
 
+   GenerationReason = "dependency-change";
    for (const auto &resolution : Stored.ResolutionInputs) {
       bool matched = std::ranges::any_of(Stored.Imports, [&](const auto &Import) {
          return (Import.ParentPath IS resolution.Context) and (Import.OriginalRequest IS resolution.Name) and
@@ -272,6 +282,7 @@ static bool validate_cache_manifest(extTiri *Self, const tiri::cache::Manifest &
       }
    }
 
+   GenerationReason = "compile-condition-change";
    for (const auto &input : Stored.ConditionalInputs) {
       std::string current;
       switch (input.Kind) {
@@ -508,7 +519,7 @@ static ERR publish_cache(extTiri *Self)
 //********************************************************************************************************************
 // Read and validate the selected cache into Statement without compiling it in the live state.
 
-static ERR load_selected_cache(extTiri *Self, ERR SourceError, std::optional<std::string> *SourceFallback = nullptr)
+static ERR load_selected_cache(extTiri *Self, ERR SourceError, ScriptCacheLookup *Lookup = nullptr)
 {
    kt::Log log(__FUNCTION__);
    if (not cache_lookup_permitted(Self)) return ERR::Okay;
@@ -516,6 +527,7 @@ static ERR load_selected_cache(extTiri *Self, ERR SourceError, std::optional<std
    objFile::create cache = { fl::Path(Self->EffectiveCacheFile), fl::Flags(FL::READ) };
    int64_t size = 0;
    if (not cache.ok() or (cache->getSize(size) != ERR::Okay)) {
+      if (Lookup and (cache.error != ERR::FileNotFound)) Lookup->Reason = "unreadable-cache";
       log.trace("Cache miss '%s': no readable entry.", Self->EffectiveCacheFile.c_str());
       return ERR::Okay;
    }
@@ -523,6 +535,7 @@ static ERR load_selected_cache(extTiri *Self, ERR SourceError, std::optional<std
    std::string content;
    auto error = read_open_file_to_string(*cache, size, content);
    if (error != ERR::Okay) {
+      if (Lookup) Lookup->Reason = "unreadable-cache";
       log.warning("Failed to read cache '%s': %s", Self->EffectiveCacheFile.c_str(), GetErrorMsg(error));
       return SourceError IS ERR::Okay ? ERR::Okay : error;
    }
@@ -531,13 +544,17 @@ static ERR load_selected_cache(extTiri *Self, ERR SourceError, std::optional<std
    std::string payload;
    tiri::cache::EnvelopeView envelope;
    auto format_error = tiri::cache::decode_envelope(content, envelope);
+   std::string_view generation_reason = format_error IS tiri::cache::FormatError::UNSUPPORTED_VERSION ?
+      "version-clash" : "invalid-cache";
    if (format_error IS tiri::cache::FormatError::OKAY) {
       std::string reason;
       if (SourceError != ERR::Okay) reason = "schema-3 caches require readable source for validation";
-      else if (validate_cache_manifest(Self, envelope.Metadata, reason) and
-               validate_cache_bytecode(Self, envelope.Payload, reason)) {
-         payload.assign(envelope.Payload);
-         accepted = true;
+      else if (validate_cache_manifest(Self, envelope.Metadata, reason, generation_reason)) {
+         generation_reason = "invalid-cache";
+         if (validate_cache_bytecode(Self, envelope.Payload, reason)) {
+            payload.assign(envelope.Payload);
+            accepted = true;
+         }
       }
 
       if (not accepted) log.detail("Cache miss '%s': %s.", Self->EffectiveCacheFile.c_str(), reason.c_str());
@@ -551,7 +568,7 @@ static ERR load_selected_cache(extTiri *Self, ERR SourceError, std::optional<std
 
    if (accepted) {
       log.detail("Cache hit '%s'.", Self->EffectiveCacheFile.c_str());
-      if ((SourceError IS ERR::Okay) and SourceFallback) SourceFallback->emplace(std::move(Self->Statement));
+      if ((SourceError IS ERR::Okay) and Lookup) Lookup->SourceFallback.emplace(std::move(Self->Statement));
 
       Self->Statement = std::move(payload);
       Self->LoadedFromCache = true;
@@ -559,6 +576,7 @@ static ERR load_selected_cache(extTiri *Self, ERR SourceError, std::optional<std
       Self->CacheHit = true;
       Self->SaveCompiled = false;
    }
+   else if (Lookup) Lookup->Reason = generation_reason;
    return ERR::Okay;
 }
 
@@ -659,24 +677,29 @@ static ERR prepare_cached_input(extTiri *Self)
 //********************************************************************************************************************
 // Select a readable-source cache immediately before Query compilation so fallback source remains local.
 
-static ERR prepare_query_cache(extTiri *Self, std::optional<std::string> &SourceFallback)
+static ERR prepare_query_cache(extTiri *Self, ScriptCacheLookup &Lookup)
 {
-   if (Self->LoadedFromCache or not cache_lookup_permitted(Self)) return ERR::Okay;
-   return load_selected_cache(Self, ERR::Okay, &SourceFallback);
+   if (Self->LoadedFromCache) return ERR::Okay;
+   if (cache_destination_permitted(Self) and not cache_lookup_permitted(Self)) {
+      Lookup.Reason = "lookup-bypassed";
+      return ERR::Okay;
+   }
+   return load_selected_cache(Self, ERR::Okay, &Lookup);
 }
 
 //********************************************************************************************************************
 // Parse the selected input and perform the one-shot local-source fallback when cached bytecode is rejected.
 
-static ERR load_statement_with_cache_fallback(extTiri *Self, std::optional<std::string> &SourceFallback)
+static ERR load_statement_with_cache_fallback(extTiri *Self, ScriptCacheLookup &Lookup)
 {
    kt::Log log(__FUNCTION__);
    auto error = load_statement(Self);
    if ((error != ERR::Okay) and Self->LoadedFromCache) {
       log.warning("Failed to load cache '%s': %s", Self->EffectiveCacheFile.c_str(), Self->ErrorMessage.c_str());
-      if (SourceFallback) {
-         Self->Statement = std::move(*SourceFallback);
-         SourceFallback.reset();
+      if (Lookup.SourceFallback) {
+         Self->Statement = std::move(*Lookup.SourceFallback);
+         Lookup.SourceFallback.reset();
+         Lookup.Reason = "invalid-cache";
          Self->LoadedFromCache = false;
          Self->LoadedFromBytecodeFile = false;
          Self->CacheHit = false;
@@ -690,7 +713,7 @@ static ERR load_statement_with_cache_fallback(extTiri *Self, std::optional<std::
 //********************************************************************************************************************
 // Publish a successful source compilation without allowing cache failure to prevent execution.
 
-static void publish_pending_cache(extTiri *Self)
+static void publish_pending_cache(extTiri *Self, std::string_view Reason)
 {
    if (not Self->SaveCompiled) return;
    kt::Log log(__FUNCTION__);
@@ -698,5 +721,17 @@ static void publish_pending_cache(extTiri *Self)
    Self->SaveCompiled = false;
    if (auto error = publish_cache(Self); error != ERR::Okay) {
       log.warning("Failed to save cache '%s': %s", Self->EffectiveCacheFile.c_str(), GetErrorMsg(error));
+      return;
    }
+
+   const auto &directory = tiri::cache::cache_directory();
+   if (Self->CacheOrigin IS CacheDestinationOrigin::EXPLICIT) {
+      auto error = CreateFolder(directory, PERMIT::USER);
+      if ((error != ERR::Okay) and (error != ERR::FileExists)) {
+         log.warning("Failed to create Tiri cache log directory '%s': %s", directory.c_str(), GetErrorMsg(error));
+         return;
+      }
+   }
+   const auto &manifest = *Self->CompilationManifest;
+   tiri::cache::log_generation(directory, manifest.MainSource.ResolvedPath, Reason, "script", manifest.BuildIdentity);
 }

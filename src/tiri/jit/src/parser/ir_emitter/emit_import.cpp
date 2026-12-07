@@ -418,7 +418,7 @@ ParserResult<IrEmitUnit> IrEmitter::emit_import_entry(const ImportEntryPayload &
                      tiri::import_cache::ModulePublication published;
                      (void)tiri::import_cache::publish_module(request, unit->module_cache_identity,
                         unit->installed_interface->artifact(), payload,
-                        this->lex_state.import_cache_counters, published);
+                        this->lex_state.import_cache_counters, published, unit->module_cache_miss_reason);
                      if (published.StorageError != ERR::Okay) {
                         kt::Log("Parser").trace(
                            "Imported-module in-memory use after publication failure '%s': %s.",

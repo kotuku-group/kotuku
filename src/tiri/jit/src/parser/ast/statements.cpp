@@ -2234,6 +2234,7 @@ ParserResult<ImportEntryPayload> AstBuilder::parse_import_entry(const Token &Imp
       if (not reused_module and not state_satisfied) {
          module_unit->module_cache_hit = module_lookup.Cached.CacheHit;
          if (not module_unit->module_cache_hit) {
+            module_unit->module_cache_miss_reason = module_lookup.Cached.CacheMissReason;
             this->root_builder()->ctx.lex().imported_module_counters.source_parses++;
          }
          module_unit->body = std::shared_ptr<BlockStmt>(std::move(imported_body));

@@ -50,6 +50,12 @@ struct CompilationOption {
 
 [[nodiscard]] const std::string & cache_directory();
 
+// Appends a tab-separated record to cache.log with the UTC timestamp, reason, kind, escaped source path, build
+// identity and Tiri bytecode version.
+// Logging failures leave the published cache entry usable.
+void log_generation(std::string_view Directory, std::string_view Source, std::string_view Reason,
+   std::string_view Kind, std::string_view Build);
+
 struct SourceIdentity {
    std::string ResolvedPath;
    uint64_t Size = 0;
