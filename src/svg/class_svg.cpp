@@ -2586,6 +2586,7 @@ content.
 #include "anim_transform.cpp"
 
 #include "gradients.cpp"
+#include "parser_css.cpp"
 #include "parser.cpp"
 #include "parser_filters.cpp"
 #include "anim_value.cpp"
