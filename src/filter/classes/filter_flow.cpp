@@ -1248,7 +1248,7 @@ static ERR draw_flow_streamlines(flow_draw_context &Ctx)
    };
 
    std::vector<flow_vertex> poly;
-   poly.reserve(size_t(FLOW_MAX_STEPS) + 1);
+   poly.reserve(size_t(FLOW_MAX_STEPS) * FLOW_MAX_SUBDIV + 1);
    std::vector<flow_segment> segments;
    std::vector<flow_strand_seed> strands;
    std::vector<flow_strand_order> strand_order;
@@ -1482,18 +1482,19 @@ static ERR draw_flow_streamlines(flow_draw_context &Ctx)
             }
          }
          else {
-            // Reuse bounded output slots for successive batches.  A strand emits at most Steps segments, so all
-            // worker storage can be allocated before dispatch and projection never grows a buffer on a worker.
+            // Size each chunk for maximum subdivision and allocate its segment slots before dispatch.
 
             const size_t max_steps = std::ranges::max_element(strands, {}, &flow_strand_seed::Steps)->Steps;
-            const size_t chunk_size = std::min(MIN_STEPS_PER_WORKER, MAX_BATCH_SEGMENTS / workers) / max_steps;
-            const size_t chunk_capacity = chunk_size * max_steps;
+            const size_t max_strand_segments = max_steps * FLOW_MAX_SUBDIV;
+            const size_t chunk_size = std::max<size_t>(1,
+               std::min(MIN_STEPS_PER_WORKER, MAX_BATCH_SEGMENTS / workers) / max_strand_segments);
+            const size_t chunk_capacity = chunk_size * max_strand_segments;
             const size_t batch_size = workers * chunk_size;
             auto batch = std::unique_ptr<flow_segment[]>(new (std::nothrow) flow_segment[workers * chunk_capacity]);
             if (not batch) return ERR::AllocMemory;
             std::vector<std::vector<flow_vertex>> traces(workers);
-            for (auto &trace : traces) trace.reserve(max_steps + 1);
-            std::vector<size_t> counts(workers);
+            for (auto &trace : traces) trace.reserve(max_strand_segments + 1);
+            std::array<size_t, MAX_TRACE_WORKERS> counts;
 
             BS::thread_pool pool(workers);
             for (size_t first = 0; first < strands.size(); first += batch_size) {

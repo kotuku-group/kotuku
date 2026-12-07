@@ -45,18 +45,20 @@ end
 
 -- Draws over an opaque blue background, which remains wherever the filter fails.
 
-function drawScene(Scene:obj):obj
+function drawScene(Scene:obj, Clip:table):obj
    local bitmap = obj.new('Bitmap', { width=Scene.pageWidth, height=Scene.pageHeight, bitsPerPixel=32,
       flags=BMF_ALPHA_CHANNEL, bkgd='0,0,255,255', blendMode=BLM_NONE })
    check bitmap.acClear()
+   if Clip then check bitmap.mtSetClipRegion(Clip.left, Clip.top, Clip.right, Clip.bottom) end
    Scene.bitmap = bitmap
    check Scene.acDraw()
    Scene.bitmap = nil
+   if Clip then check bitmap.mtSetClipRegion(0, 0, bitmap.width, bitmap.height) end
    return bitmap
 end
 
-function render(Scene:obj):table
-   local bitmap <close> = drawScene(Scene)
+function render(Scene:obj, Clip:table):table
+   local bitmap <close> = drawScene(Scene, Clip)
    local pixels = {}
    for y in {0 to bitmap.height} do
       for x in {0 to bitmap.width} do
@@ -525,6 +527,34 @@ end
          end
       end
    end
+end
+
+--********************************************************************************************************************
+
+@Test function AdaptiveCurlClipInvariance()
+   local function draw(Clip:table):table
+      local scene <close>, filter = makeScene()
+      filter.new('FlowFX', {
+         outputMode=FOM_IMAGE, fieldMode=FLD_CURL, seed=23, cellWidth=8, cellHeight=8, density=1.5,
+         steps=64, stepsJitter=0, stepLength=3, strandWidth=1, wavelengthX=8, wavelengthY=8,
+         taper=0.4, combineMode=FLC_OVER
+      })
+      return render(scene, Clip)
+   end
+
+   local clip = { left=11, top=17, right=52, bottom=49 }
+   local full = draw()
+   local clipped = draw(clip)
+   local visible = 0
+   for y in {clip.top to clip.bottom} do
+      for x in {clip.left to clip.right} do
+         local r = rgba(full, x, y)
+         if r > 0 then visible++ end
+         assert(at(clipped, x, y) is at(full, x, y), f'Adaptive curl changed at ({x},{y}) after clipping')
+      end
+   end
+   assert(visible > 0, 'Adaptive curl must render visible strands in the clipped region')
+   assert(isBlue(clipped, clip.left - 1, clip.top), 'A clipped redraw must preserve pixels outside the clip')
 end
 
 --********************************************************************************************************************
