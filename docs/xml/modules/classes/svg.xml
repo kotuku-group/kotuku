@@ -886,6 +886,80 @@ The numeric <code>xvg:resampleMethod</code> attribute written by <class name="Ve
   &lt;/filter&gt;
 &lt;/defs&gt;
 </pre>
+<p>The <code>xvg:feContour</code> element measures the distance from each pixel to the outline of a silhouette with <class name="ContourFX">ContourFX</class>. A single distance field can draw outlines, glows, inset shadows, concentric contour bands and bevels through other primitives, without re-rasterising the geometry.  Its attributes are unprefixed:</p>
+<list type="bullet">
+<li><code>in</code>: the silhouette, as for standard primitives.  Floating-point scalar inputs, such as those from
+<code>xvg:outputMode=&quot;height&quot;</code>, are read directly.  Sets <class name="FilterEffect" field="Input">FilterEffect.Input</class>.</li>
+<li><code>range</code>: the greatest distance measured, as a positive length.  Distances beyond it are clamped.  A percentage
+refers to the normalised diagonal of the filter region.  The default is <code>32</code>.  Sets <class name="ContourFX" field="Range">ContourFX.Range</class>.</li>
+<li><code>threshold</code>: the mask value that separates the inside of the silhouette from the outside.  The default is
+<code>0.5</code>.  Sets <class name="ContourFX" field="Threshold">ContourFX.Threshold</class>.</li>
+<li><code>mode</code>: <code>signed</code> (the default) is negative inside the silhouette and positive outside it.  <code>inside</code> and <code>outside</code>
+measure one side only and are zero on the other, and <code>unsigned</code> is non-negative on both sides.  Sets
+<class name="ContourFX" field="Mode">ContourFX.Mode</class>.</li>
+<li><code>precision</code>: <code>antiAliased</code> (the default) locates the boundary to sub-pixel accuracy from anti-aliased coverage.
+<code>binary</code> classifies pixels by the threshold alone.  Sets <class name="ContourFX" field="Precision">ContourFX.Precision</class>.</li>
+<li><code>units</code>: <code>pixels</code> (the default) outputs distances in render pixels.  <code>normalised</code> divides them by the range.
+<code>normalized</code> is also accepted.  Sets <class name="ContourFX" field="Units">ContourFX.Units</class>.</li>
+<li><code>channel</code>: the channel of a colour input that supplies the mask: <code>R</code>, <code>G</code>, <code>B</code>, <code>A</code> (the default) or
+<code>luminance</code>.  The long names <code>red</code>, <code>green</code>, <code>blue</code> and <code>alpha</code> are also accepted.  Sets <class name="ContourFX" field="Channel">ContourFX.Channel</class>.</li>
+<li><code>edgeMode</code>: <code>transparent</code> (the default) treats everything beyond the input as outside the silhouette, and
+<code>clamp</code> extends the edge of the input.  The <code>feConvolveMatrix</code> keywords <code>none</code> and <code>duplicate</code> are accepted as
+aliases.  <code>repeat</code> and <code>mirror</code> are not supported.  Sets <class name="ContourFX" field="EdgeMode">ContourFX.EdgeMode</class>.</li>
+<li><code>outputMode</code>: <code>scalar</code> (the default) produces the distance as a floating-point scalar map, and <code>vector</code> produces
+the unit direction away from the nearest boundary as a floating-point vector map.  Neither can be the last primitive
+of a filter.  <code>image</code> produces a colour preview with the boundary at mid-grey in <code>signed</code> mode.  <code>height</code> is accepted
+as an alias of <code>scalar</code>, and <code>xvg:outputMode</code> is also accepted.  Sets <class name="ContourFX" field="OutputMode">ContourFX.OutputMode</class>.</li>
+<li><code>colormap</code>: a named colour ramp for <code>image</code> output, such as <code>cmap:viridis</code>.  <code>colourmap</code>, <code>colorMap</code> and
+<code>colourMap</code> are also accepted.  Child <code>stop</code> elements define a custom ramp instead.  Sets <class name="ContourFX" field="ColourMap">ContourFX.ColourMap</class> and
+<class name="ContourFX" field="Stops">ContourFX.Stops</class>.</li>
+</list>
+<p>The shared <code>x</code>, <code>y</code>, <code>width</code>, <code>height</code>, <code>result</code> and <code>color-interpolation-filters</code> attributes apply as they do to standard primitives.  Invalid attribute values log a warning and retain their defaults.  Other renderers do not draw the element.</p>
+<p>The scalar output is usually shaped by <code>xvg:feGradientMap</code>, which draws bands, outlines and glows from ranges of distance, and by <code>xvg:feMath</code>, whose <code>smoothstep</code> operator turns the inner distances into a bevel height for <code>xvg:feLighting</code>.  Because <code>xvg:feMath</code> produces a floating-point map, use <code>xvg:feGradientMap</code> to produce masks for <code>feComposite</code>.</p>
+<p>The first filter below draws concentric contour bands around a wordmark and a lit bevel inside it, from one field. The second draws a white outline 3 pixels wide and a glow fading over 16 pixels.  The third steers <code>xvg:feFlow</code> strands around the silhouette by turning the vector output through 90 degrees.</p>
+<pre>&lt;defs xmlns:xvg=&quot;http://www.kotuku.dev/xmlns/svg&quot;&gt;
+  &lt;filter id=&quot;chisel&quot;&gt;
+    &lt;xvg:feContour in=&quot;SourceAlpha&quot; range=&quot;48&quot; result=&quot;sdf&quot;/&gt;
+    &lt;xvg:feGradientMap in=&quot;sdf&quot; inputMin=&quot;0&quot; inputMax=&quot;48&quot; repeat=&quot;4&quot; spreadMethod=&quot;repeat&quot;
+      colormap=&quot;cmap:mako&quot; result=&quot;bands&quot;/&gt;
+    &lt;xvg:feGradientMap in=&quot;sdf&quot; inputMin=&quot;40&quot; inputMax=&quot;48&quot; result=&quot;fade&quot;&gt;
+      &lt;stop offset=&quot;0&quot; stop-color=&quot;white&quot;/&gt;
+      &lt;stop offset=&quot;1&quot; stop-color=&quot;white&quot; stop-opacity=&quot;0&quot;/&gt;
+    &lt;/xvg:feGradientMap&gt;
+    &lt;feComposite in=&quot;bands&quot; in2=&quot;fade&quot; operator=&quot;in&quot; result=&quot;contours&quot;/&gt;
+    &lt;xvg:feMath in=&quot;sdf&quot; operator=&quot;smoothstep&quot; valueB=&quot;0&quot; valueC=&quot;-14&quot; result=&quot;bevel&quot;/&gt;
+    &lt;xvg:feLighting in=&quot;bevel&quot; in2=&quot;SourceGraphic&quot; surfaceScale=&quot;18&quot; specularConstant=&quot;0.6&quot;&gt;
+      &lt;feDistantLight azimuth=&quot;225&quot; elevation=&quot;38&quot;/&gt;
+    &lt;/xvg:feLighting&gt;
+    &lt;feComposite in2=&quot;SourceAlpha&quot; operator=&quot;in&quot; result=&quot;letters&quot;/&gt;
+    &lt;feMerge&gt;&lt;feMergeNode in=&quot;contours&quot;/&gt;&lt;feMergeNode in=&quot;letters&quot;/&gt;&lt;/feMerge&gt;
+  &lt;/filter&gt;
+  &lt;filter id=&quot;halo&quot;&gt;
+    &lt;xvg:feContour in=&quot;SourceAlpha&quot; range=&quot;16&quot; mode=&quot;outside&quot; result=&quot;sdf&quot;/&gt;
+    &lt;xvg:feGradientMap in=&quot;sdf&quot; inputMin=&quot;0&quot; inputMax=&quot;16&quot; result=&quot;glow&quot;&gt;
+      &lt;stop offset=&quot;0&quot; stop-color=&quot;#8ecae6&quot;/&gt;
+      &lt;stop offset=&quot;1&quot; stop-color=&quot;#8ecae6&quot; stop-opacity=&quot;0&quot;/&gt;
+    &lt;/xvg:feGradientMap&gt;
+    &lt;xvg:feGradientMap in=&quot;sdf&quot; inputMin=&quot;0.01&quot; inputMax=&quot;3&quot; spreadMethod=&quot;clip&quot; result=&quot;outline&quot;&gt;
+      &lt;stop offset=&quot;0&quot; stop-color=&quot;white&quot;/&gt;
+      &lt;stop offset=&quot;1&quot; stop-color=&quot;white&quot;/&gt;
+    &lt;/xvg:feGradientMap&gt;
+    &lt;feMerge&gt;
+      &lt;feMergeNode in=&quot;glow&quot;/&gt;&lt;feMergeNode in=&quot;SourceGraphic&quot;/&gt;&lt;feMergeNode in=&quot;outline&quot;/&gt;
+    &lt;/feMerge&gt;
+  &lt;/filter&gt;
+  &lt;filter id=&quot;stream&quot;&gt;
+    &lt;xvg:feContour in=&quot;SourceAlpha&quot; range=&quot;120&quot; mode=&quot;outside&quot; outputMode=&quot;vector&quot; result=&quot;normal&quot;/&gt;
+    &lt;xvg:feMath in=&quot;normal&quot; operator=&quot;vecX&quot; result=&quot;gx&quot;/&gt;
+    &lt;xvg:feMath in=&quot;normal&quot; operator=&quot;vecY&quot; result=&quot;gy&quot;/&gt;
+    &lt;xvg:feMath in=&quot;gy&quot; operator=&quot;negate&quot; result=&quot;ngy&quot;/&gt;
+    &lt;xvg:feMath in=&quot;ngy&quot; in2=&quot;gx&quot; operator=&quot;pack&quot; xvg:outputMode=&quot;vector&quot; result=&quot;tangent&quot;/&gt;
+    &lt;xvg:feFlow fieldMode=&quot;inputVector&quot; field=&quot;tangent&quot; fieldStrength=&quot;1&quot; cellWidth=&quot;4%&quot; cellHeight=&quot;4%&quot;
+      steps=&quot;40&quot; combineMode=&quot;over&quot; content=&quot;colour&quot; outputMode=&quot;image&quot; result=&quot;strands&quot;/&gt;
+    &lt;feMerge&gt;&lt;feMergeNode in=&quot;strands&quot;/&gt;&lt;feMergeNode in=&quot;SourceGraphic&quot;/&gt;&lt;/feMerge&gt;
+  &lt;/filter&gt;
+&lt;/defs&gt;
+</pre>
 <p>The <code>xvg:feEdge</code> element measures the slope of a height field with <class name="EdgeFX">EdgeFX</class>, for edge detection, outlines, slope masks, direction fields and normal maps.  Its attributes are unprefixed:</p>
 <list type="bullet">
 <li><code>in</code>: the height field, as for standard primitives.  Floating-point heights, such as those from

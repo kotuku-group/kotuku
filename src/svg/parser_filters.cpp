@@ -3574,6 +3574,121 @@ ERR svgState::parse_fe_symmetry(objVectorFilter *Filter, XTag &Tag) noexcept
 }
 
 //********************************************************************************************************************
+// <xvg:feContour> computes a signed distance field from a silhouette with ContourFX.  Class attributes are
+// unprefixed, and the shared outputMode attribute also accepts the Kōtuku namespace.  Invalid values are reported and
+// leave the field's default in place.  Child <stop> elements define a colour ramp for image output.
+
+ERR svgState::parse_fe_contour(objVectorFilter *Filter, XTag &Tag) noexcept
+{
+   kt::Log log(__FUNCTION__);
+   objContourFX *fx;
+
+   if (NewObject(CLASSID::CONTOURFX, &fx) != ERR::Okay) return ERR::NewObject;
+   if (auto error = SetOwner(fx, Filter); error != ERR::Okay) {
+      FreeResource(fx);
+      return error;
+   }
+
+   std::string result_name;
+   for (int a = 1; a < std::ssize(Tag.Attribs); a++) {
+      auto &val = Tag.Attribs[a].Value;
+      if (val.empty()) continue;
+
+      auto name = std::string_view(Tag.Attribs[a].Name);
+      if (kotuku_attrib(Self, Tag, name) IS "outputMode") name = "outputMode";
+
+      const auto text = kt::font_traits::trim(std::string_view(val));
+      bool valid = true;
+      switch (strhash(name)) {
+         case SVF_in: parse_input_source(Self, fx, val); break;
+
+         case strhash("range"): {
+            valid = valid_effect_length(text);
+            if (valid) {
+               const auto range = SVGUnit(text);
+               valid = std::isfinite(range.Value) and (range.Value > 0) and (fx->setRange(range) IS ERR::Okay);
+            }
+            break;
+         }
+
+         case strhash("threshold"): {
+            const auto number = kt::font_traits::parse_number(text);
+            valid = number and (fx->setThreshold(*number) IS ERR::Okay);
+            break;
+         }
+
+         case SVF_mode:
+            if (iequals("signed", text)) fx->setMode(CNM::SIGNED);
+            else if (iequals("inside", text)) fx->setMode(CNM::INSIDE);
+            else if (iequals("outside", text)) fx->setMode(CNM::OUTSIDE);
+            else if (iequals("unsigned", text)) fx->setMode(CNM::UNSIGNED);
+            else valid = false;
+            break;
+
+         case strhash("precision"):
+            if (iequals("antiAliased", text)) fx->setPrecision(CNE::ANTI_ALIASED);
+            else if (iequals("binary", text)) fx->setPrecision(CNE::BINARY);
+            else valid = false;
+            break;
+
+         case SVF_units:
+            if (iequals("pixels", text)) fx->setUnits(CNU::PIXELS);
+            else if (iequals("normalised", text) or iequals("normalized", text)) fx->setUnits(CNU::NORMALISED);
+            else valid = false;
+            break;
+
+         case SVF_channel: {
+            const auto channel = read_map_channel(text);
+            valid = channel and (fx->setChannel(*channel) IS ERR::Okay);
+            break;
+         }
+
+         // The feConvolveMatrix keywords none and duplicate are accepted as aliases.
+
+         case SVF_edgeMode:
+            if (iequals("transparent", text) or iequals("none", text)) fx->setEdgeMode(FEM::TRANSPARENT);
+            else if (iequals("clamp", text) or iequals("duplicate", text)) fx->setEdgeMode(FEM::CLAMP);
+            else valid = false;
+            break;
+
+         case strhash("outputMode"):
+            if (iequals("scalar", text) or iequals("height", text)) fx->setOutputMode(FOM::SCALAR);
+            else if (iequals("vector", text)) fx->setOutputMode(FOM::VECTOR);
+            else if (iequals("image", text)) fx->setOutputMode(FOM::IMAGE);
+            else valid = false;
+            break;
+
+         case strhash("colorMap"):
+         case strhash("colourMap"):
+         case SVF_colormap:
+         case SVF_colourmap: valid = (fx->setColourMap(text) IS ERR::Okay); break;
+
+         case SVF_x:      fx->setX(SVGUnit(val)); break;
+         case SVF_y:      fx->setY(SVGUnit(val)); break;
+         case SVF_width:  fx->setWidth(SVGUnit(val)); break;
+         case SVF_height: fx->setHeight(SVGUnit(val)); break;
+         case SVF_result: result_name = val; break;
+      }
+
+      if (not valid) log.warning("Invalid %s '%s' on %s.", Tag.Attribs[a].Name.c_str(), val.c_str(), Tag.name());
+   }
+
+   apply_primitive_colour_space(fx, Tag);
+   if (auto error = fx->init(); error != ERR::Okay) {
+      FreeResource(fx);
+      return error;
+   }
+
+   if (not result_name.empty()) parse_result(Self, fx, result_name);
+
+   if (Tag.hasChildTags()) {
+      auto stops = process_gradient_stops(Tag);
+      if (stops.size() >= 2) fx->setStops(stops);
+   }
+   return ERR::Okay;
+}
+
+//********************************************************************************************************************
 // <xvg:feEdge> measures the slope of a height field with EdgeFX.  Class attributes are unprefixed, and the shared
 // outputMode attribute also accepts the Kōtuku namespace.  Invalid values are reported and leave the field's default
 // in place.  'kernelUnitLength' sets both sample spacings; 'unitX' and 'unitY' set one each.
@@ -4979,6 +5094,14 @@ void svgState::proc_filter(XTag &Tag) noexcept
                case SVF_kotuku_feSymmetry:
                   if ((child.NamespaceID IS glKotukuNamespace) or (child.NamespaceID IS glKotukuSVGNamespace)) {
                      parse_fe_symmetry(filter, child);
+                     break;
+                  }
+                  log.warning("Filter element '%s' not recognised.", child.name());
+                  break;
+
+               case SVF_kotuku_feContour:
+                  if ((child.NamespaceID IS glKotukuNamespace) or (child.NamespaceID IS glKotukuSVGNamespace)) {
+                     parse_fe_contour(filter, child);
                      break;
                   }
                   log.warning("Filter element '%s' not recognised.", child.name());

@@ -6098,6 +6098,168 @@ end
 end
 
 ----------------------------------------------------------------------------------------------------------------------
+-- xvg:feContour, declared global because of the 200-local limit.  CONTOUR_SQUARE is an opaque square from 16 to 48 on
+-- a transparent background, so the pixel centre at x = 8.5 lies 7.5 pixels outside its left edge and the centre at
+-- x = 20.5 lies 4.5 pixels inside it.  Float outputs cannot end a filter, so they are viewed through
+-- xvg:feGradientMap.
+
+global CONTOUR_SQUARE = '<g filter="url(#f)"><rect width="64" height="64" fill="none"/>' ..
+   '<rect x="16" y="16" width="32" height="32" fill="white"/></g>'
+
+global function contourDocument(Effects:str, Attribs:str):obj
+   return document(Effects, CONTOUR_SQUARE, 64, f'{KOTUKU_NS} {Attribs ?? ""}', 'filterUnits="userSpaceOnUse"')
+end
+
+global function contourFX(SVG:obj!):obj
+   local _, filter = check SVG.scene.mtFindDef('f')
+   local ids = filter.children('ContourFX')
+   if (not ids) or (#ids is 0) then return nil end
+   return obj.find(ids[0])
+end
+
+global function contourGrey(SVG:obj!, X:num, Y:num):num
+   local bmp <close> = draw(SVG, 64)
+   local p = mGfx.ReadRGBPixel(bmp, X, Y)
+   assert((p.red is p.green) and (p.green is p.blue) and (p.alpha is 255),
+      f'Expected an opaque grey at {X},{Y}, got {p.red},{p.green},{p.blue},{p.alpha}')
+   return p.red
+end
+
+global function contourRoundTrip(Effects:str, Label:str):str
+   local svg <close> = contourDocument(Effects)
+   local original <close> = draw(svg, 64)
+   local xml = effectXML(svg)
+   local loaded <close> = document(xml, CONTOUR_SQUARE, 64, KOTUKU_NS, 'filterUnits="userSpaceOnUse"')
+   local diff = imageDifference(original, draw(loaded, 64))
+   assert(diff is 0, f'{Label}: EffectXML must re-parse to an identical render (max difference {diff}): {xml}')
+   assert(effectXML(loaded) is xml, f'{Label}: the reloaded filter must export the same XML: {effectXML(loaded)}')
+
+   local saved <close> = obj.new('svg', { statement=saveFilterDocument(svg) })
+   diff = imageDifference(original, draw(saved, 64))
+   assert(diff is 0, f'{Label}: the saved document must render identically (max difference {diff})')
+   return xml
+end
+
+@Test global function ContourParsesAttributesAndAliases()
+   local svg <close> = contourDocument('<xvg:feContour in="SourceGraphic" range="12" threshold="0.25" ' ..
+      'mode="inside" precision="binary" units="normalised" channel="G" edgeMode="duplicate" outputMode="image" ' ..
+      'colormap="cmap:viridis" x="2" y="3" width="40" height="50" result="sdf"/>')
+   local fx = contourFX(svg)
+   assert(fx, 'xvg:feContour must create a ContourFX')
+   assert(fx.range is 12, f'range: {fx.range}')
+   assert(fx.threshold is 0.25, f'threshold: {fx.threshold}')
+   assert(fx.mode is CNM_INSIDE, 'mode="inside"')
+   assert(fx.precision is CNE_BINARY, 'precision="binary"')
+   assert(fx.units is CNU_NORMALISED, 'units="normalised"')
+   assert(fx.channel is MCH_GREEN, 'channel="G"')
+   assert(fx.edgeMode is FEM_CLAMP, 'duplicate is an alias of clamp')
+   assert(fx.outputMode is FOM_IMAGE, 'outputMode="image"')
+   assert(fx.colourMap is 'cmap:viridis', f'colormap: {fx.colourMap}')
+   assert((fx.x is 2) and (fx.y is 3) and (fx.width is 40) and (fx.height is 50), 'Subregion attributes')
+
+   for _, case in array<table> {
+      { attrib='range="5%"', field='range', value=0.05 },
+      { attrib='mode="Outside"', field='mode', value=CNM_OUTSIDE },
+      { attrib='mode="unsigned"', field='mode', value=CNM_UNSIGNED },
+      { attrib='precision="antiAliased"', field='precision', value=CNE_ANTI_ALIASED },
+      { attrib='units="normalized"', field='units', value=CNU_NORMALISED },
+      { attrib='units="pixels"', field='units', value=CNU_PIXELS },
+      { attrib='channel="luminance"', field='channel', value=MCH_LUMINANCE },
+      { attrib='edgeMode="none"', field='edgeMode', value=FEM_TRANSPARENT },
+      { attrib='edgeMode="clamp"', field='edgeMode', value=FEM_CLAMP },
+      { attrib='outputMode="vector"', field='outputMode', value=FOM_VECTOR },
+      { attrib='xvg:outputMode="image"', field='outputMode', value=FOM_IMAGE },
+      { attrib='outputMode="height"', field='outputMode', value=FOM_SCALAR },
+      { attrib='colourMap="cmap:magma"', field='colourMap', value='cmap:magma' },
+      { attrib='colorMap="cmap:mako"', field='colourMap', value='cmap:mako' }
+   } do
+      local doc <close> = contourDocument(f'<xvg:feContour in="SourceGraphic" {case.attrib}/>')
+      assert(contourFX(doc)[case.field] is case.value, f'{case.attrib} must set {case.field}')
+   end
+
+   local stops <close> = contourDocument('<xvg:feContour in="SourceAlpha" outputMode="image">' ..
+      '<stop offset="0" stop-color="red"/><stop offset="1" stop-color="blue"/></xvg:feContour>')
+   assert(#contourFX(stops).stops is 2, 'Child stop elements must set Stops')
+end
+
+-- With a range of 16, IMAGE output maps the signed distance d to 0.5 + d / 32.  The binary boundary lies midway
+-- between pixel centres, so the distances at the sample points are exact.
+
+@Test global function ContourRendersTheSquareDistance()
+   local svg <close> = contourDocument('<xvg:feContour in="SourceAlpha" range="16" precision="binary" ' ..
+      'outputMode="image"/>')
+   local outside = contourGrey(svg, 8, 32)
+   local inside = contourGrey(svg, 20, 32)
+   assert(math.abs(outside - math.round(255 * (0.5 + 7.5 / 32))) <= 1, f'7.5 px outside: {outside}')
+   assert(math.abs(inside - math.round(255 * (0.5 - 4.5 / 32))) <= 1, f'4.5 px inside: {inside}')
+
+   -- The scalar output in pixels, viewed through a gradient map over [-16, 16], matches the image preview.
+
+   local scalar <close> = contourDocument('<xvg:feContour in="SourceAlpha" range="16" precision="binary"/>' ..
+      '<xvg:feGradientMap inputMin="-16" inputMax="16"/>')
+   assert(math.abs(contourGrey(scalar, 8, 32) - outside) <= 1, 'Scalar and image outputs must agree outside')
+   assert(math.abs(contourGrey(scalar, 20, 32) - inside) <= 1, 'Scalar and image outputs must agree inside')
+end
+
+@Test global function ContourRoundTrips()
+   local length = '<xvg:feMath operator="length" result="len"/><xvg:feGradientMap in="len"/>'
+   for _, case in array<table> {
+      { effects='<xvg:feContour in="SourceAlpha" result="sdf"/><xvg:feGradientMap in="sdf" inputMin="-32" ' ..
+         'inputMax="32"/>', label='Defaults' },
+      { effects='<xvg:feContour in="SourceGraphic" range="25%" threshold="0.3" mode="inside" precision="binary" ' ..
+         'units="normalised" channel="luminance" edgeMode="clamp"/><xvg:feGradientMap/>', label='Attributes' },
+      { effects='<xvg:feContour in="SourceAlpha" range="20" mode="unsigned" xvg:outputMode="vector"/>' .. length,
+         label='Vector' },
+      { effects='<xvg:feContour in="SourceAlpha" range="20" outputMode="image" colormap="cmap:inferno"/>',
+         label='Colour map' },
+      { effects='<xvg:feContour in="SourceAlpha" range="20" outputMode="image" x="4" y="4" width="56" ' ..
+         'height="56"><stop offset="0" stop-color="#ff0000"/><stop offset="1" stop-color="#0000ff"/>' ..
+         '</xvg:feContour>', label='Stops' }
+   } do
+      contourRoundTrip(case.effects, case.label)
+   end
+
+   local svg <close> = contourDocument('<xvg:feContour in="SourceGraphic" range="25%" threshold="0.3" ' ..
+      'mode="inside" precision="binary" units="normalized" channel="luminance" edgeMode="duplicate" ' ..
+      'xvg:outputMode="vector"/><xvg:feMath operator="length"/><xvg:feGradientMap/>')
+   local xml = effectXML(svg)
+   for attr in values(array<str> { 'range="25%"', 'threshold="0.3"', 'mode="inside"', 'precision="binary"',
+      'units="normalised"', 'channel="luminance"', 'edgeMode="clamp"', 'outputMode="vector"' }) do
+      assert(xml.find(attr, 0, true), f'Missing {attr} in {xml}')
+   end
+end
+
+@Test global function ContourInvalidAttributesKeepDefaults()
+   local svg <close> = contourDocument('<xvg:feContour in="SourceAlpha" range="-4" threshold="nan" mode="both" ' ..
+      'precision="exact" units="metres" channel="purple" edgeMode="wrap" outputMode="native" colormap="cmap:none"/>' ..
+      '<xvg:feGradientMap/>')
+   local fx = contourFX(svg)
+   assert(fx, 'Invalid attributes must not prevent the ContourFX from being created')
+   local xml = effectXML(svg)
+   assert(xml.startsWith('<xvg:feContour in="SourceAlpha" result="effect0"/>'),
+      f'Invalid attributes must keep the defaults: {xml}')
+
+   for value in values(array<str> { '0', '12abc', 'inf', '' }) do
+      local doc <close> = contourDocument(f'<xvg:feContour in="SourceAlpha" range="{value}"/><xvg:feGradientMap/>')
+      assert(contourFX(doc).range is 32, f'range="{value}" must keep the default')
+   end
+   local repeat_mode <close> = contourDocument('<xvg:feContour in="SourceAlpha" edgeMode="repeat"/>' ..
+      '<xvg:feGradientMap/>')
+   assert(contourFX(repeat_mode).edgeMode is FEM_TRANSPARENT, 'Unsupported edge modes must keep the default')
+end
+
+@Test global function ContourRequiresKotukuNamespace()
+   local default_ns <close> = contourDocument('<feContour xmlns="http://www.kotuku.dev/xmlns/svg" ' ..
+      'in="SourceAlpha" range="16" precision="binary" outputMode="image"/>')
+   assert(contourFX(default_ns), 'feContour in the Kotuku default namespace must be recognised')
+   assert(contourGrey(default_ns, 8, 32) > 128, 'The default-namespace contour must draw')
+
+   local plain <close> = obj.new('svg', { statement='<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64">' ..
+      '<filter id="f"><feContour in="SourceAlpha"/></filter></svg>' })
+   assert(contourFX(plain) is nil, 'feContour without the Kotuku namespace must be ignored')
+end
+
+----------------------------------------------------------------------------------------------------------------------
 -- xvg:fePercentile, declared global because of the 200-local limit.  PERCENTILE_SQUARE is an opaque lime square from
 -- 16 to 48 on a transparent background, so erosion and dilation move its edges by the radius.
 

@@ -44,6 +44,7 @@ static ERR diagnose_filter_order(const filter_plan &Plan, const extFilterEffect 
          }
       }
    }
+
    return filter_input_error(Consumer, Forward.Role, Forward.Slot, ERR::InvalidValue,
       "producer must precede its consumer", Forward.Producer->Effect->UID);
 }
@@ -58,7 +59,8 @@ static ERR diagnose_filter_order(const filter_plan &Plan, const extFilterEffect 
 
 ERR prepare_filter_plan(extVectorFilter *Filter, filter_plan &Plan, bool SceneOutput)
 {
-   kt::Log log("FilterPlan");
+   kt::Log log(__FUNCTION__);
+
    const auto &effects = Filter->Effects;
    if (effects.size() > MAX_FILTER_EFFECTS) return log.warning(ERR::ArrayFull);
    filter_positions positions;
@@ -91,6 +93,7 @@ ERR prepare_filter_plan(extVectorFilter *Filter, filter_plan &Plan, bool SceneOu
       if (operation.InputFormat) {
          // A valid producer precedes its consumer, so its format is already known.  An invalid reference keeps the
          // RGBA8 default.  Keep explicit format restrictions for the binding check below.
+
          auto input_format = filter_surface_format::RGBA8;
          if (effect->SourceType IS VSF::REFERENCE) {
             if (auto producer = positions.find(effect->Input); (producer != positions.end()) and
@@ -98,6 +101,7 @@ ERR prepare_filter_plan(extVectorFilter *Filter, filter_plan &Plan, bool SceneOu
                input_format = Plan.Steps[producer->second].Format;
             }
          }
+
          if ((operation.Primary IS filter_input_kind::IMAGE) or
              supports_filter_input(input_format, { .Kind = operation.Primary })) {
             format = input_format;
@@ -213,6 +217,7 @@ ERR prepare_filter_plan(extVectorFilter *Filter, filter_plan &Plan, bool SceneOu
       switch (operation.Inputs) {
          case filter_inputs::GENERATOR:
             break;
+
          case filter_inputs::DUAL:
          case filter_inputs::SINGLE:
             if (auto error = add_input(effect->SourceType, effect->Input, filter_input_role::INPUT, 0,
@@ -220,6 +225,7 @@ ERR prepare_filter_plan(extVectorFilter *Filter, filter_plan &Plan, bool SceneOu
                   .Optional = operation.PrimaryOptional }); error != ERR::Okay) {
                return error;
             }
+
             if (operation.Inputs IS filter_inputs::DUAL) {
                if (auto error = add_input(effect->MixType, effect->Mix, filter_input_role::MIX, 0,
                    { .Kind = operation.Secondary, .Optional = operation.SecondaryOptional }); error != ERR::Okay) {
@@ -227,6 +233,7 @@ ERR prepare_filter_plan(extVectorFilter *Filter, filter_plan &Plan, bool SceneOu
                }
             }
             break;
+
          case filter_inputs::MERGE: {
             const size_t count = mergefx_layer_count(effect);
             for (size_t j = 0; j < count; j++) {
@@ -239,6 +246,7 @@ ERR prepare_filter_plan(extVectorFilter *Filter, filter_plan &Plan, bool SceneOu
             }
             break;
          }
+
          case filter_inputs::SCATTER: {
             // Dormant entries are planned as unset inputs, so that they consume no bindings or surfaces.
             const size_t count = scatterfx_particle_count(effect);
@@ -263,9 +271,11 @@ ERR prepare_filter_plan(extVectorFilter *Filter, filter_plan &Plan, bool SceneOu
                contract.Sampling.Access = filter_access::BOUNDED;
                contract.Sampling.X = contract.Sampling.Y = 1;
             }
+
             if (auto error = add_input(binding.Source, binding.Reference, filter_input_role::PARAMETER, id, contract);
                 error != ERR::Okay) return error;
          }
+
          for (size_t slot = 0; slot < extension->Inputs.size(); slot++) {
             const auto &input = extension->Inputs[slot];
             const bool active = (not extension->Active) or extension->Active(effect, slot);

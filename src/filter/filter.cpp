@@ -8,6 +8,7 @@
 void filter_unit_tests(std::string_view Options, int &Passed, int &Total)
 {
    if (Options.empty() or (Options IS "filter:cellstructure")) filter_cellstructure_unit_tests(Passed, Total);
+   if (Options.empty() or (Options IS "filter:contour")) filter_contour_unit_tests(Passed, Total);
    if (Options.empty() or (Options IS "filter:gabor")) filter_gabor_unit_tests(Passed, Total);
    if (Options.empty() or (Options IS "filter:motionblur")) filter_motionblur_unit_tests(Passed, Total);
    if (Options.empty() or (Options IS "filter:radialblur")) filter_radialblur_unit_tests(Passed, Total);

@@ -23,6 +23,7 @@ class objCompositeFX;
 class objConvolveFX;
 class objDisplacementFX;
 class objCustomFX;
+class objContourFX;
 class objEdgeFX;
 class objFloodFX;
 class objFlowFX;
@@ -702,6 +703,32 @@ enum class CSM : int {
    STRUCTURE = 1,
    CELL_DISTANCE = 2,
    CELL_ID = 3,
+};
+
+// Distance modes for ContourFX.
+
+enum class CNM : int {
+   NIL = 0,
+   SIGNED = 0,
+   INSIDE = 1,
+   OUTSIDE = 2,
+   UNSIGNED = 3,
+};
+
+// Boundary precision for ContourFX.
+
+enum class CNE : int {
+   NIL = 0,
+   ANTI_ALIASED = 0,
+   BINARY = 1,
+};
+
+// Units of the distances output by ContourFX.
+
+enum class CNU : int {
+   NIL = 0,
+   PIXELS = 0,
+   NORMALISED = 1,
 };
 
 // FilterEffect class definition
@@ -2838,6 +2865,140 @@ class objCustomFX : public objFilterEffect {
       if (this->initialised()) return ERR::ImmutableField;
       auto field = &this->Class->Dictionary[18];
       return field->WriteValue(this, field, 0x00804508, &Value);
+   }
+
+};
+
+// ContourFX class definition
+
+#define VER_CONTOURFX (1.000000)
+
+class objContourFX : public objFilterEffect {
+   public:
+   static constexpr CLASSID CLASS_ID = CLASSID::CONTOURFX;
+   static constexpr CSTRING CLASS_NAME = "ContourFX";
+
+   using create = kt::Create<objContourFX>;
+   objContourFX(objMetaClass *pClass, OBJECTID pUID) noexcept : objFilterEffect(pClass, pUID) {}
+
+   // Action stubs
+
+   inline ERR draw() noexcept { return Action(AC::Draw, this, nullptr); }
+   inline ERR drawArea(int X, int Y, int Width, int Height) noexcept {
+      struct acDraw args = { X, Y, Width, Height };
+      return Action(AC::Draw, this, &args);
+   }
+   inline ERR init() noexcept { return InitObject(this); }
+
+   // Customised field getting
+
+   inline ERR getStops(std::span<GradientStop> &Value) noexcept {
+      auto ktv = (kt::vector<GradientStop> *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 32);
+      Value = std::span<GradientStop>(ktv->data(), ktv->size());
+      return ERR::Okay;
+   }
+
+   inline ERR getThreshold(double &Value) noexcept {
+      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 72));
+      return ERR::Okay;
+   }
+
+   inline ERR getMode(CNM &Value) noexcept {
+      Value = *((CNM *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 80));
+      return ERR::Okay;
+   }
+
+   inline ERR getPrecision(CNE &Value) noexcept {
+      Value = *((CNE *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 84));
+      return ERR::Okay;
+   }
+
+   inline ERR getUnits(CNU &Value) noexcept {
+      Value = *((CNU *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 88));
+      return ERR::Okay;
+   }
+
+   inline ERR getChannel(MCH &Value) noexcept {
+      Value = *((MCH *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 92));
+      return ERR::Okay;
+   }
+
+   inline ERR getEdgeMode(FEM &Value) noexcept {
+      Value = *((FEM *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 96));
+      return ERR::Okay;
+   }
+
+   inline ERR getOutputMode(FOM &Value) noexcept {
+      Value = *((FOM *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 100));
+      return ERR::Okay;
+   }
+
+   inline ERR getColourMap(std::string_view &Value) noexcept {
+      Value = *((std::string *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 0));
+      return ERR::Okay;
+   }
+
+   inline ERR getRange(Unit &Value) noexcept {
+      Value = *((Unit *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 56));
+      return ERR::Okay;
+   }
+
+   inline ERR getXMLDef(std::string &Value) noexcept {
+      auto field = &this->Class->Dictionary[5];
+      return field->GetValue(this, &Value);
+   }
+
+
+   // Customised field setting
+
+   inline ERR setStops(const std::span<const GradientStop> Value) noexcept {
+      auto field = &this->Class->Dictionary[27];
+      return field->WriteValue(this, field, 0x00001310, &Value);
+   }
+
+   inline ERR setThreshold(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[20];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setMode(const CNM Value) noexcept {
+      auto field = &this->Class->Dictionary[22];
+      return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
+   inline ERR setPrecision(const CNE Value) noexcept {
+      auto field = &this->Class->Dictionary[26];
+      return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
+   inline ERR setUnits(const CNU Value) noexcept {
+      auto field = &this->Class->Dictionary[19];
+      return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
+   inline ERR setChannel(const MCH Value) noexcept {
+      auto field = &this->Class->Dictionary[24];
+      return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
+   inline ERR setEdgeMode(const FEM Value) noexcept {
+      auto field = &this->Class->Dictionary[25];
+      return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
+   inline ERR setOutputMode(const FOM Value) noexcept {
+      auto field = &this->Class->Dictionary[23];
+      return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
+   inline ERR setColourMap(const std::string_view &Value) noexcept {
+      auto field = &this->Class->Dictionary[21];
+      return field->WriteValue(this, field, 0x00804300, &Value);
+   }
+
+   inline ERR setRange(const Unit Value) noexcept {
+      auto field = &this->Class->Dictionary[18];
+      return field->WriteValue(this, field, FD_UNIT, &Value);
    }
 
 };

@@ -140,6 +140,7 @@ static bool clamps_filter_input(const filter_step &Step)
 {
    switch (Step.Effect->classID()) {
       case CLASSID::PERCENTILEFX: return percentilefx_clamps_edge(Step.Effect);
+      case CLASSID::CONTOURFX: return contourfx_clamps_edge(Step.Effect);
       case CLASSID::CONVOLVEFX: return convolvefx_clamps_mapped_edge(Step.Effect);
       case CLASSID::EDGEFX: return edgefx_clamps_mapped_edge(Step.Effect);
       case CLASSID::MOTIONBLURFX: return motionblurfx_clamps_edge(Step.Effect);
