@@ -2128,6 +2128,9 @@ void svgState::proc_use(XTag &Tag, OBJECTPTR Parent) noexcept
 
       log.traceBranch("Processing all child elements within %s", ref.c_str());
       state.process_children(*tagref, viewport);
+
+      // Animations declared inside the <use> target the instance.  x, y, width and height reach the viewport.
+      state.process_shape_children(Tag, style_target);
    }
    else {
       // W3C: In the generated content, the 'use' will be replaced by 'g', where all attributes from the 'use' element

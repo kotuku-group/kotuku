@@ -2473,3 +2473,193 @@ end
       nearValue(obj.find('href_destination').x, second ? 30 : 10, f'Activated link destination at {time}')
    end
 end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Attributes dispatched through the generated animation tables (animation.xml).  Each animated document is compared
+-- with a static document that declares the expected sample.
+
+local function checkStaticSamples(Animated:str!, Static:func!, Times:array<any>, Description:str!)
+   local svg <close> = layoutDocument(Animated)
+   for time in values(Times) do
+      check svg.acSeek(time, SEEK_START)
+      local static <close> = layoutDocument(Static(time))
+      nearValue(renderDifference(svg, static), 0, f'{Description} at {time}')
+   end
+end
+
+@Test global function AnimatedRectCornerRadii()
+   local function rect(RX, RY, Animation)
+      return f'<rect x="4" y="4" width="40" height="40" rx="{RX}" ry="{RY}" fill="red">{Animation}</rect>'
+   end
+   checkStaticSamples(rect(0, 0, '<animate attributeName="rx" from="0" to="16" dur="4s"/>' ..
+      '<animate attributeName="ry" values="4;20" dur="4s"/>'),
+      (Time => Time >= 4 ? rect(0, 0, '') : rect(Time * 4, 4 + Time * 4, '')),
+      array<double> { 0, 1, 2, 3, 4 }, 'Rectangle corner radii')
+end
+
+@Test global function AnimatedLengthUnits()
+   -- Percentages interpolate as percentages; mixed keyframes resolve against the viewport.  Physical units use
+   -- 96 DPI: 0.25in and 0.635cm are both 24px.
+   local function rects(W1, H1, Y2, W2)
+      return f'<rect width="{W1}" height="{H1}" fill="red"/>' ..
+         f'<rect x="24" y="{Y2}" width="{W2}" height="4" fill="blue"/>'
+   end
+   local animated = '<rect width="25%" height="0.25in" fill="red">' ..
+      '<animate attributeName="width" from="25%" to="75%" dur="4s"/>' ..
+      '<animate attributeName="height" from="0.25in" to="0.5in" dur="4s"/></rect>' ..
+      '<rect x="24" y="40" width="0.635cm" height="4" fill="blue">' ..
+      '<animate attributeName="y" from="25%" to="0" dur="4s"/>' ..
+      '<animate attributeName="width" from="0.635cm" to="12px" dur="4s"/></rect>'
+   checkStaticSamples(animated, function(Time:num):str
+      if Time >= 4 then return rects('25%', 24, 40, 24) end
+      return rects(f'{25 + Time * 12.5}%', 24 + Time * 6, 12 - Time * 3, 24 - Time * 3)
+   end, array<double> { 0, 2, 3, 4 }, 'Length units')
+end
+
+@Test global function AnimatedRootViewportMixedLengths()
+   local svg <close> = obj.new('svg', { statement=[[
+      <svg xmlns="http://www.w3.org/2000/svg" width="200" height="100">
+         <animate attributeName="width" from="50%" to="100px" dur="4s"/>
+         <animate attributeName="height" from="25%" to="60px" dur="4s"/>
+         <rect width="50" height="50"/>
+      </svg>]] })
+   svg.scene.{ pageWidth=300, pageHeight=120 }
+   for time in values(array<double> { 0, 2, 4, 2 }) do
+      check svg.acSeek(time, SEEK_START)
+      nearValue(svg.viewport.width, time >= 4 ? 200 : 150 - 12.5 * time, f'Root viewport width at {time}')
+      nearValue(svg.viewport.height, time >= 4 ? 100 : 30 + 7.5 * time, f'Root viewport height at {time}')
+   end
+end
+
+@Test global function AnimatedUseViewportSize()
+   local defs = '<defs><symbol id="sym" viewBox="0 0 10 10"><rect width="10" height="10" fill="green"/></symbol></defs>'
+   local function use(W, H, Animation)
+      return f'<use href="#sym" x="4" y="4" width="{W}" height="{H}">{Animation}</use>'
+   end
+   checkStaticSamples(defs .. use(8, 40, '<animate attributeName="width" from="8" to="40" dur="4s"/>' ..
+      '<animate attributeName="height" values="40;8" dur="4s"/>'),
+      (Time => defs .. (Time >= 4 and use(8, 40, '') or use(8 + Time * 8, 40 - Time * 8, ''))),
+      array<double> { 0, 1, 2, 4 }, 'Use viewport size')
+end
+
+@Test global function AnimatedUseGeometryFollowsHref()
+   local defs = [[<defs>
+      <symbol id="first" viewBox="0 0 10 10"><rect width="10" height="10" fill="green"/></symbol>
+      <symbol id="second" viewBox="0 0 10 10"><rect width="10" height="10" fill="red"/></symbol>
+   </defs>]]
+   local function use(Ref, X, W, Animation)
+      return defs .. f'<use href="#{Ref}" x="{X}" y="4" width="{W}" height="40">{Animation}</use>'
+   end
+   local animated = use('first', 4, 8, [[
+      <animate attributeName="x" from="4" to="12" dur="4s"/>
+      <animate attributeName="width" from="8" to="32" dur="4s"/>
+      <set attributeName="href" to="#second" begin="1s" dur="4s"/>
+   ]])
+   checkStaticSamples(animated, function(Time:num):str
+      local ref = Time >= 1 and Time < 5 ? 'second' : 'first'
+      return use(ref, Time < 4 ? 4 + 2 * Time : 4, Time < 4 ? 8 + 6 * Time : 8, '')
+   end, array<double> { 0, 1, 2, 4, 5, 2, 0 }, 'Use geometry and href')
+end
+
+@Test global function AnimatedTextSpacing()
+   local function text(Letter, Word, Animation)
+      return f'<text x="2" y="30" font-family="Noto Sans" font-size="10" fill="black" ' ..
+         f'letter-spacing="{Letter}" word-spacing="{Word}">a b c{Animation}</text>'
+   end
+   checkStaticSamples(text(0, 0, '<animate attributeName="letter-spacing" from="0" to="4" dur="4s"/>' ..
+      '<animate attributeName="word-spacing" from="0" to="8" dur="4s"/>'),
+      (Time => Time >= 4 and text(0, 0, '') or text(Time, Time * 2, '')),
+      array<double> { 0, 2, 3, 4 }, 'Text spacing')
+end
+
+@Test global function AnimatedTextDecoration()
+   local function text(Decoration, Animation)
+      return f'<text x="2" y="30" font-family="Noto Sans" font-size="16" fill="black" ' ..
+         f'text-decoration="{Decoration}">Abc{Animation}</text>'
+   end
+   local svg <close> = layoutDocument(text('none', ''))
+   local underlined <close> = layoutDocument(text('underline', ''))
+   assert(renderDifference(svg, underlined) > 32, 'An underline must be visible')
+   checkStaticSamples(text('none', '<set attributeName="text-decoration" to="underline" begin="1s" dur="1s"/>' ..
+      '<set attributeName="text-decoration" to="line-through" begin="2s" dur="1s"/>'),
+      (Time => text(Time >= 1 and Time < 2 and 'underline' or (Time >= 2 and Time < 3 and 'line-through' or 'none'),
+         '')),
+      array<double> { 0, 1, 2, 3, 1.5 }, 'Text decoration')
+end
+
+@Test global function AnimatedTextComponentLists()
+   -- VectorText stores dx, dy and rotate without rendering them, so the interpolated components are read back.
+   local svg <close> = seekDocument([[
+      <text id="components" x="4" y="30" font-family="Noto Sans" font-size="12" dx="1 1 1" dy="0 0 0" rotate="5">Abc
+         <animate attributeName="dx" from="0 0 0" to="4 8 12" dur="4s"/>
+         <animate attributeName="dy" values="0 0 0;-4 4 -8" dur="4s"/>
+         <animate attributeName="rotate" from="0 0 0" to="20 40 -20" dur="4s"/>
+      </text>]])
+   local text = obj.find('components')
+   for time in values(array<double> { 0, 2, 3, 4, 1 }) do
+      check svg.acSeek(time, SEEK_START)
+      local expect = {
+         dx = time >= 4 and array<double> { 1, 1, 1 } or array<double> { time, time * 2, time * 3 },
+         dy = time >= 4 and array<double> { 0, 0, 0 } or array<double> { -time, time, -time * 2 },
+         rotate = time >= 4 and array<double> { 5 } or array<double> { time * 5, time * 10, -time * 5 }
+      }
+      for name, wanted in expect do
+         local actual = text[name]
+         assert(#actual is #wanted, f'{name} length at {time}: expected {#wanted}, got {#actual}')
+         for i, value in wanted do nearValue(actual[i], value, f'{name}[{i}] at {time}') end
+      end
+   end
+end
+
+@Test global function AnimatedClipMaskAndFilterSwitch()
+   local defs = '<defs><clipPath id="clip"><rect width="24" height="24"/></clipPath>' ..
+      '<mask id="mask"><rect x="24" width="24" height="48" fill="white"/></mask>' ..
+      '<filter id="flood" x="0" y="0" width="1" height="1"><feFlood flood-color="blue"/></filter></defs>'
+   for attribute in values(array<str> { 'clip-path', 'mask', 'filter' }) do
+      local ref = attribute is 'clip-path' ? 'url(#clip)' : (attribute is 'mask' ? 'url(#mask)' : 'url(#flood)')
+      local function rect(Value, Animation)
+         return f'<rect x="4" y="4" width="40" height="40" fill="red" {attribute}="{Value}">{Animation}</rect>'
+      end
+      local plain <close> = layoutDocument(defs .. rect('none', ''))
+      local switched <close> = layoutDocument(defs .. rect(ref, ''))
+      assert(renderDifference(plain, switched) > 32, f'{attribute} must visibly change the rectangle')
+      checkStaticSamples(defs .. rect('none', f'<set attributeName="{attribute}" to="{ref}" begin="1s" dur="1s"/>' ..
+         f'<set attributeName="{attribute}" to="none" begin="3s" dur="1s"/>'),
+         (Time => defs .. rect((Time >= 1 and Time < 2) and ref or 'none', '')),
+         array<double> { 0, 1, 2, 3, 1.5, 0 }, f'{attribute} switching')
+      checkStaticSamples(defs .. rect(ref, f'<set attributeName="{attribute}" to="none" begin="1s" dur="1s"/>'),
+         (Time => defs .. rect((Time >= 1 and Time < 2) and 'none' or ref, '')),
+         array<double> { 0, 1, 2, 1.5 }, f'{attribute} removal')
+   end
+end
+
+@Test global function AnimatedClipAndMaskShareAnEffectStack()
+   local defs = [[<defs>
+      <mask id="base"><rect width="12" height="48" fill="white"/></mask>
+      <clipPath id="clip"><rect x="12" width="12" height="48"/></clipPath>
+      <mask id="override"><rect x="24" width="12" height="48" fill="white"/></mask>
+   </defs>]]
+   local function rect(Attribute, Ref, Animation)
+      return defs .. f'<rect width="48" height="48" fill="red" {Attribute}="url(#{Ref})">{Animation}</rect>'
+   end
+   local animated = rect('mask', 'base', [[
+      <set attributeName="clip-path" to="url(#clip)" begin="1s" dur="4s"/>
+      <set attributeName="mask" to="url(#override)" begin="2s" dur="1s"/>
+   ]])
+   checkStaticSamples(animated, function(Time:num):str
+      if Time >= 2 and Time < 3 then return rect('mask', 'override', '') end
+      if Time >= 1 and Time < 5 then return rect('clip-path', 'clip', '') end
+      return rect('mask', 'base', '')
+   end, array<double> { 0, 1, 2, 3, 5, 2, 5, 0 }, 'Clip and mask precedence')
+
+   local styled = defs .. [[<style>.clipped { clip-path: url(#clip); }</style>
+      <rect width="48" height="48" fill="red" mask="url(#base)">
+         <set attributeName="class" to="clipped" begin="1s" dur="4s"/>
+         <set attributeName="mask" to="url(#override)" begin="2s" dur="1s"/>
+      </rect>]]
+   checkStaticSamples(styled, function(Time:num):str
+      if Time >= 2 and Time < 3 then return rect('mask', 'override', '') end
+      if Time >= 1 and Time < 5 then return rect('clip-path', 'clip', '') end
+      return rect('mask', 'base', '')
+   end, array<double> { 0, 1, 2, 3, 5, 3, 0 }, 'Clip and mask after CSS class changes')
+end

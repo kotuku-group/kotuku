@@ -139,12 +139,18 @@ struct svgAnimState {
    std::vector<anim_transform *> transforms;
 };
 
+// One animated attribute of one target.  Aliases that write the same field share an entry, keyed by the
+// descriptor's key_hash.  Tag is the target's own element, which can differ from the animation's parent when a
+// container animation applies to its children.
+
 struct svgValueAnimation {
    OBJECTID target;
    uint32_t field;
    std::string attribute;
    std::string original;
    std::vector<anim_value *> animations;
+   const AnimAttrDesc *desc = nullptr;
+   XTag *tag = nullptr;
    bool applied = false;
 };
 

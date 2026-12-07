@@ -79,6 +79,23 @@ static void apply_class_style(extSVG *SVG, OBJECTID ID, svgLiveStyle &Style, XTa
       New.state.apply_text_properties((objVectorText *)*vector);
    }
 
+   // Reset the shared mask field, then apply both declarations in the same order as the static parser.
+   if ((New.value(SVF_clip_path, "none") != Old.value(SVF_clip_path, "none")) or
+       (New.value(SVF_mask, "none") != Old.value(SVF_mask, "none"))) {
+      vector->setMask(nullptr);
+      for (const auto &attr : Tag.Attribs) {
+         const auto key = strhash(attr.Name);
+         if (((key IS SVF_clip_path) or (key IS SVF_mask)) and (attr.Value != "none")) {
+            New.state.set_property(*vector, key, Tag, attr.Value);
+         }
+      }
+      for (auto &effect : SVG->ValueAnimations) {
+         if ((effect.target IS ID) and (effect.field IS kt::fieldhash("Mask"))) {
+            effect.original = effect.animations.front()->read_base_value(**vector, *effect.desc, effect.tag, "none");
+         }
+      }
+   }
+
    const bool rectangle = vector->classID() IS CLASSID::VECTORRECTANGLE;
    const auto initial_position = rectangle or (vector->classID() IS CLASSID::VECTORVIEWPORT) ? "auto" : "0";
    const auto initial_corner = rectangle ? "auto" : "0";
@@ -87,19 +104,18 @@ static void apply_class_style(extSVG *SVG, OBJECTID ID, svgLiveStyle &Style, XTa
         {SVF_stroke_dasharray, "none"}, {SVF_stroke_dashoffset, "0"}, {SVF_stroke_miterlimit, "4"},
         {SVF_stroke_linejoin, "miter"}, {SVF_stroke_linecap, "butt"}, {SVF_fill_rule, "nonzero"},
         {SVF_clip_rule, "nonzero"}, {SVF_shape_rendering, "auto"}, {SVF_paint_order, "normal"},
-        {SVF_color_interpolation, "sRGB"}, {SVF_filter, "none"}, {SVF_clip_path, "none"}, {SVF_mask, "none"},
+        {SVF_color_interpolation, "sRGB"}, {SVF_filter, "none"},
         {SVF_x, initial_position}, {SVF_y, initial_position}, {SVF_width, "auto"}, {SVF_height, "auto"},
         {SVF_cx, "0"}, {SVF_cy, "0"}, {SVF_r, "0"}, {SVF_rx, initial_corner}, {SVF_ry, initial_corner},
         {SVF_d, ""} }) {
       auto value = New.value(key, initial);
       if (value IS Old.value(key, initial)) continue;
       if ((key IS SVF_d) and (value IS "none")) value.clear();
-      if (((key IS SVF_clip_path) or (key IS SVF_mask)) and (value IS "none")) vector->setMask(nullptr);
-      else if (key IS SVF_paint_order) vector->setPaintOrder(parse_paint_order(value).value_or(VPO::NORMAL));
+      if (key IS SVF_paint_order) vector->setPaintOrder(parse_paint_order(value).value_or(VPO::NORMAL));
       else New.state.set_property(*vector, key, Tag, value);
       for (auto &effect : SVG->ValueAnimations) {
          if ((effect.target IS ID) and (strhash(effect.attribute) IS key)) {
-            effect.original = effect.animations.front()->read_orig_value(**vector, value);
+            effect.original = effect.animations.front()->read_base_value(**vector, *effect.desc, effect.tag, value);
          }
       }
    }

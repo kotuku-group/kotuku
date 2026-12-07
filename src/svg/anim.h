@@ -2,9 +2,14 @@
 // https://www.w3.org/TR/SVG11/animate.html#ToAttribute
 // https://www.w3.org/TR/2001/REC-smil-animation-20010904
 
+#include <array>
 #include <cmath>
+#include <limits>
+#include <optional>
+#include <span>
 #include <string>
 #include "anim_timeline.h"
+#include "anim_generated.h"
 
 static const double DEG2RAD = 0.01745329251994329576923690768489;  // Multiple any angle by this value to convert to radians
 static const double RAD2DEG = 57.295779513082320876798154814105;
@@ -129,7 +134,9 @@ public:
    double get_total_dist();
    double get_dimension(objVector &, FIELD);
    double get_numeric_value(objVector &, FIELD);
+   template <class PARSE> double sample_scalar(PARSE &&);
    double interpolate_numeric(double, double, double) const;
+   double interpolate_numeric(double, double, double, double) const;
    static double interval_seek(double, double, double) noexcept;
    static double mod_seek(double, int) noexcept;
    static double spline_seek(const spline_path &, double) noexcept;
@@ -137,8 +144,6 @@ public:
    size_t discrete_index(size_t Count) const noexcept;
    std::string get_string();
    FRGB get_colour_value(objVector &);
-   void set_orig_value(svgState &);
-   std::string read_orig_value(objVector &, const std::string &);
 
    virtual bool is_valid() {
       if (values.size() >= 2) return true;
@@ -221,25 +226,37 @@ class anim_value : public anim_base {
    bool list_prepared = false;
    std::optional<double> list_percent_extent;
 
-   bool sample_list(uint32_t, number_list &, objVectorText * = nullptr);
    bool prepare_path();
    bool select_path_frames(const PATH *&, const PATH *&, double &);
 
 public:
    double root_font_size = 16;
    bool prepare_list(uint32_t, objVectorText * = nullptr);
-   XTag *tag = nullptr;
+   bool sample_list(uint32_t, number_list &, objVectorText * = nullptr);
+   XTag *tag = nullptr; // The target element's tag
 
    anim_value(extSVG *pSVG, OBJECTID pTarget, XTag *pTag) : anim_base(pSVG, pTarget), tag(pTag) { }
-   bool set_value(objVector &Vector);
-   void set_scalar_value(objVector &Vector);
+   bool set_value(objVector &, const AnimAttrDesc &, XTag *);
    void apply_path(objVectorPath &Path);
+   void set_orig_value(svgState &);
+   std::string read_orig_value(objVector &, const std::string &);
+   std::string read_base_value(objVector &, const AnimAttrDesc &, XTag *, const std::string &);
 
    bool is_valid() override {
       // A single path keyframe is valid and applies for the whole duration.
       if ((target_attrib IS "d") and (not values.empty())) return true;
       return anim_base::is_valid();
    }
+};
+
+//********************************************************************************************************************
+// The value source for apply_generated_attr(): an animation to sample at its current time, or a fixed value when an
+// effect is removed and the base value is restored.
+
+struct AnimSample {
+   anim_value *anim = nullptr;
+   std::string_view value;
+   [[nodiscard]] bool restoring() const noexcept { return not anim; }
 };
 
 //********************************************************************************************************************

@@ -2685,6 +2685,8 @@ content.
 #include "parser.cpp"
 #include "parser_filters.cpp"
 #include "anim_value.cpp"
+#include "anim_generated.cpp"
+#include "anim_dispatch.cpp"
 #include "anim_style.cpp"
 #include "anim_timing.cpp"
 

@@ -119,195 +119,6 @@ static std::string animation_path(objVectorPath &Path)
 }
 
 //********************************************************************************************************************
-// SVG attribute aliases must share one effect stack when they write the same vector field.
-
-static uint32_t animation_field(std::string_view Attribute, objVector &Vector)
-{
-   switch (strhash(Attribute)) {
-      case SVF_xlink_href: return SVF_href;
-      case SVF_colour: return SVF_color;
-      case SVF_stop_colour: return SVF_stop_color;
-      case SVF_r: return strhash("radius");
-      case SVF_rx: return strhash(Vector.classID() IS CLASSID::VECTORRECTANGLE ? "cornerX" : "radiusX");
-      case SVF_ry: return strhash(Vector.classID() IS CLASSID::VECTORRECTANGLE ? "cornerY" : "radiusY");
-      case SVF_preserveAspectRatio: return strhash("aspectRatio");
-      case SVF_font_style: return strhash("fontStyle");
-      case SVF_font_weight: return strhash("weight");
-      case SVF_font_family: return strhash("face");
-      case SVF_font_size: return strhash("fontSize");
-      case SVF_text_anchor: return strhash("align");
-      case SVF_fill_rule: return strhash("fillRule");
-      case SVF_clip_rule: return strhash("clipRule");
-      case SVF_d: return strhash("sequence");
-      case SVF_stroke_width: return strhash("strokeWidth");
-      case SVF_stroke_opacity: return strhash("strokeOpacity");
-      case SVF_stroke_linejoin: return strhash("lineJoin");
-      case SVF_stroke_innerjoin: return strhash("innerJoin");
-      case SVF_stroke_linecap: return strhash("lineCap");
-      case SVF_stroke_miterlimit: return strhash("miterLimit");
-      case SVF_stroke_inner_miterlimit: return strhash("innerMiterLimit");
-      case SVF_stroke_dasharray: return strhash("dashArray");
-      case SVF_stroke_dashoffset: return strhash("dashOffset");
-      case SVF_frequency_end: return strhash("frequencyEnd");
-      default: return strhash(Attribute);
-   }
-}
-
-//********************************************************************************************************************
-
-void anim_base::set_orig_value(svgState &State)
-{
-   if (target_attrib.empty()) return;
-
-   std::string fallback;
-   switch (strhash(target_attrib)) {
-      case SVF_fill: fallback = State.m_fill; break;
-      case SVF_stroke: fallback = State.m_stroke; break;
-      case SVF_fill_opacity:
-         fallback = animation_number(State.m_fill_opacity < 0 ? 1.0 : State.m_fill_opacity);
-         break;
-   }
-
-   if (not target_vector) {
-      target_attrib_orig = std::move(fallback);
-      return;
-   }
-
-   kt::ScopedObjectLock<objVector> vector(target_vector);
-   if (vector.granted()) target_attrib_orig = read_orig_value(**vector, fallback);
-}
-
-//********************************************************************************************************************
-// Read the same fields that set_value() writes, using the inherited value for an unset paint or fill opacity.
-
-std::string anim_base::read_orig_value(objVector &Vector, const std::string &Fallback)
-{
-   const auto attribute = strhash(target_attrib);
-   const auto field = animation_field(target_attrib, Vector);
-
-   if (paint_property(attribute) and svg->LiveStyles.contains(Vector.UID)) {
-      return resolved_paint(svg, Vector.UID, paint_property(attribute));
-   }
-   if (field IS SVF_href) {
-      auto ref = svg->LiveHrefs.find(Vector.UID);
-      return ref IS svg->LiveHrefs.end() ? Fallback : ref->second.current;
-   }
-   if (attribute IS SVF_class) {
-      const auto it = svg->LiveStyles.find(Vector.UID);
-      if (it IS svg->LiveStyles.end()) return Fallback;
-      auto value = it->second.tag.attrib("class");
-      return value ? *value : "";
-   }
-
-   switch (attribute) {
-      case SVF_viewBox:
-         if (Vector.classID() IS CLASSID::VECTORVIEWPORT) {
-            auto &vp = (objVectorViewport &)Vector;
-            double x, y, width, height;
-            vp.getViewX(x);
-            vp.getViewY(y);
-            vp.getViewWidth(width);
-            vp.getViewHeight(height);
-            return std::format("{} {} {} {}", x, y, width, height);
-         }
-         break;
-      case SVF_points:
-         if (Vector.classID() IS CLASSID::VECTORPOLYGON) {
-            std::span<VectorPoint> points;
-            if (((objVectorPolygon &)Vector).getPointsArray(points) != ERR::Okay) return Fallback;
-            std::string result;
-            for (const auto &point : points) result += std::format("{},{} ", point.X, point.Y);
-            return result;
-         }
-         break;
-      case SVF_d:
-         if (Vector.classID() IS CLASSID::VECTORPATH) return animation_path((objVectorPath &)Vector);
-         break;
-      case SVF_display:
-         return (Vector.Flags & VF::DISPLAY_NONE) != VF::NIL ? "none" : "inline";
-      case SVF_visibility:
-         if (Vector.Visibility IS VIS::HIDDEN) return "hidden";
-         if (Vector.Visibility IS VIS::COLLAPSE) return "collapse";
-         if (Vector.Visibility IS VIS::INHERIT) return "inherit";
-         return "visible";
-      case SVF_fill:
-      case SVF_stroke: {
-         std::string_view value;
-         const auto error = (attribute IS SVF_fill) ? Vector.getFill(value) : Vector.getStroke(value);
-         return (!error and !value.empty()) ? std::string(value) : Fallback;
-      }
-      case SVF_fill_opacity:
-         return (Vector.FillOpacity != 1.0 or Fallback.empty()) ? animation_number(Vector.FillOpacity) : Fallback;
-      case SVF_opacity: return animation_number(Vector.Opacity);
-      case SVF_preserveAspectRatio:
-         if (Vector.classID() IS CLASSID::VECTORVIEWPORT) return save_aspect_ratio(Vector.get<ARF>(field));
-         break;
-      case SVF_font_style: {
-         std::string definition;
-         if (Vector.get(field, definition) != ERR::Okay) return Fallback;
-         const auto style = kt::font_traits::style_part(definition);
-         std::string result = kt::font_traits::style_traits(style).italic ? "italic" : "normal";
-         kt::font_traits::for_each_descriptor(style, [&](auto Key, auto Value, bool HasValue) {
-            if (HasValue and (Key IS "slant") and (svtonum<double>(Value) != 0)) {
-               result = "oblique " + std::string(Value) + "deg";
-            }
-         });
-         return result;
-      }
-      case SVF_text_anchor: {
-         const auto align = Vector.get<ALIGN>(field);
-         if ((align & ALIGN::RIGHT) != ALIGN::NIL) return "end";
-         if ((align & ALIGN::HORIZONTAL) != ALIGN::NIL) return "middle";
-         return "start";
-      }
-      default: break;
-   }
-
-   const auto descriptor = FindField(&Vector, field, nullptr);
-
-   if (descriptor and (descriptor->Flags & FD_UNIT)) {
-      Unit value;
-      if (!Vector.get(field, value)) {
-         auto result = animation_number(value.scaled() ? value.Value * 100 : value.Value) + (value.scaled() ? "%" : "");
-         if ((Vector.classID() IS CLASSID::VECTORTEXT) and ((attribute IS SVF_x) or (attribute IS SVF_y))) {
-            auto &text = (objVectorText &)Vector;
-            std::span<double> positions;
-            if (attribute IS SVF_x) text.getCharX(positions);
-            else text.getCharY(positions);
-            for (size_t i=1; i < positions.size(); i++) result += " " + animation_number(positions[i]);
-         }
-         return result;
-      }
-   }
-   else if (descriptor and (descriptor->Flags & (FD_ARRAY|FD_VECTOR))) {
-      std::span<double> values;
-      if (!Vector.get(field, values)) {
-         std::string result;
-         for (double value : values) {
-            if (!result.empty()) result += ',';
-            result += animation_number(value);
-         }
-         return result;
-      }
-   }
-
-   std::string value;
-
-   if (!Vector.get(field, value)) {
-      if (value IS "MiterSmart") return "miter-clip";
-      if (value IS "MiterRound") return "miter-round";
-      if ((attribute IS SVF_stroke_linejoin) or (attribute IS SVF_stroke_linecap) or
-          (attribute IS SVF_fill_rule) or (attribute IS SVF_clip_rule) or
-          (attribute IS SVF_stroke_innerjoin) or (attribute IS SVF_close) or (attribute IS SVF_envelope)) {
-         for (auto &c : value) c = std::tolower((unsigned char)c);
-      }
-      return value;
-   }
-
-   return Fallback;
-}
-
-//********************************************************************************************************************
 
 double anim_motion::get_total_dist()
 {
@@ -494,14 +305,21 @@ double anim_base::get_numeric_value(objVector &, FIELD)
 
 double anim_base::interpolate_numeric(double From, double To, double Progress) const
 {
+   double repeat_offset = To;
+   if (not values.empty()) read_numseq(values.back(), { &repeat_offset });
+   return interpolate_numeric(From, To, Progress, repeat_offset);
+}
+
+// RepeatOffset is the value contributed by each completed iteration when accumulating.
+
+double anim_base::interpolate_numeric(double From, double To, double Progress, double RepeatOffset) const
+{
    const auto offset = To;
 
    if (accumulate and (repeat_index > 0) and !(values.empty() and from.empty() and !to.empty())) {
       // Each completed iteration contributes its final value, regardless of the current keyframe.
-      double repeat_offset = To;
-      if (not values.empty()) read_numseq(values.back(), { &repeat_offset });
-      From += repeat_offset * repeat_index;
-      To += repeat_offset * repeat_index;
+      From += RepeatOffset * repeat_index;
+      To += RepeatOffset * repeat_index;
    }
 
    if (additive IS ADD::SUM) {
@@ -560,11 +378,18 @@ std::string anim_base::get_string()
 }
 
 //********************************************************************************************************************
-// Return an interpolated value based on the values or from/to/by settings.
+// Return an interpolated scalar from the values or from/to/by settings.  Parse converts each keyframe, and the
+// underlying value for to-only and by-only animations, to the number space that is interpolated.  It returns nullopt
+// for an unreadable value, which counts as zero.
 
-double anim_base::get_dimension(objVector &Vector, FIELD Field)
+template <class PARSE> double anim_base::sample_scalar(PARSE &&Parse)
 {
-   if (non_interpolating) return svtonum<double>(to);
+   auto read = [&](std::string_view Value) -> double {
+      const std::optional<double> result = Parse(Value);
+      return result ? *result : 0.0;
+   };
+
+   if (non_interpolating) return read(to);
 
    double from_val = 0, to_val = 0;
    double seek_to = seek;
@@ -572,15 +397,18 @@ double anim_base::get_dimension(objVector &Vector, FIELD Field)
    if (not values.empty()) {
       const auto count = values.size();
       if ((calc_mode IS CMODE::DISCRETE) or (count IS 1)) {
-         read_numseq(values[discrete_index(count)], { &from_val });
-         to_val = from_val;
+         from_val = to_val = read(values[discrete_index(count)]);
       }
       else {
          size_t i = 0;
          if (calc_mode IS CMODE::PACED) {
-            const auto position = seek * get_total_dist();
-            while ((i + 2 < count) and (distances[i+1] < position)) i++;
-            seek_to = interval_seek(position, distances[i], distances[i+1]);
+            std::vector<double> paced(1, 0.0);
+            for (size_t v=1; v < count; v++) {
+               paced.push_back(paced.back() + std::abs(read(values[v]) - read(values[v-1])));
+            }
+            const auto position = seek * paced.back();
+            while ((i + 2 < count) and (paced[i+1] < position)) i++;
+            seek_to = interval_seek(position, paced[i], paced[i+1]);
          }
          else {
             i = value_interval(count, seek_to);
@@ -590,37 +418,50 @@ double anim_base::get_dimension(objVector &Vector, FIELD Field)
                seek_to = spline_seek(spline_paths[i], seek_to);
             }
          }
-         read_numseq(values[i], { &from_val });
-         read_numseq(values[i+1], { &to_val });
+         from_val = read(values[i]);
+         to_val = read(values[i+1]);
       }
    }
    else if (not from.empty()) {
       if (not to.empty()) {
-         read_numseq(from, { &from_val });
-         read_numseq(to, { &to_val } );
+         from_val = read(from);
+         to_val = read(to);
       }
       else if (not by.empty()) {
-         read_numseq(from, { &from_val });
-         read_numseq(by, { &to_val } );
-         to_val += from_val;
+         from_val = read(from);
+         to_val = from_val + read(by);
       }
       else return 0;
    }
    else if (not to.empty()) {
-      const Unit original(target_attrib_orig);
-      from_val = original.defined() ? original.Value : 0;
-      read_numseq(to, { &to_val } );
+      from_val = target_attrib_orig.empty() ? 0 : read(target_attrib_orig);
+      to_val = read(to);
    }
    else if (not by.empty()) {
-      const Unit original(target_attrib_orig);
-      from_val = original.defined() ? original.Value : 0;
-      read_numseq(by, { &to_val } );
-      to_val += from_val;
+      from_val = target_attrib_orig.empty() ? 0 : read(target_attrib_orig);
+      to_val = from_val + read(by);
    }
    else return 0;
 
    if (values.empty() and (calc_mode IS CMODE::DISCRETE)) seek_to = discrete_index(2);
-   return interpolate_numeric(from_val, to_val, seek_to);
+   const double repeat_offset = values.empty() ? to_val : read(values.back());
+   return interpolate_numeric(from_val, to_val, seek_to, repeat_offset);
+}
+
+//********************************************************************************************************************
+// Read the leading number of a keyframe, ignoring any unit.
+
+static std::optional<double> anim_leading_number(std::string_view Value) noexcept
+{
+   double result = std::numeric_limits<double>::quiet_NaN();
+   read_numseq(Value, { &result });
+   if (std::isnan(result)) return std::nullopt;
+   return result;
+}
+
+double anim_base::get_dimension(objVector &, FIELD)
+{
+   return sample_scalar(anim_leading_number);
 }
 
 //********************************************************************************************************************

@@ -1,0 +1,409 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+   SVG and XVG animation targets.  src/svg/gen_animation.tiri reads this file with Kotuku's generated class and module
+   documentation to produce anim_generated.h and anim_generated.cpp.
+-->
+<svg-animation version="1">
+  <namespaces>
+    <ns prefix="svg"   uri="http://www.w3.org/2000/svg" default="true"/>
+    <ns prefix="xlink" uri="http://www.w3.org/1999/xlink"/>
+    <ns prefix="xvg"   uri="http://www.kotuku.dev/xmlns/svg">
+      <alias uri="http://www.kotuku.dev/namespaces/kotuku"/>
+    </ns>
+  </namespaces>
+
+  <metadata>
+    <class-docs path="docs/xml/modules/classes"/>
+    <module-doc path="docs/xml/modules/vector.xml"/>
+    <module-doc path="docs/xml/modules/filter.xml"/>
+    <output header="src/svg/anim_generated.h" source="src/svg/anim_generated.cpp"/>
+  </metadata>
+
+  <codecs>
+    <codec name="number"          cpp-type="double"               arity="1"    interpolate="true"  additive="true"  paced="scalar"        field-types="DOUBLE,FLOAT"/>
+    <codec name="integer"         cpp-type="int"                  arity="1"    interpolate="true"  additive="true"  paced="scalar"        field-types="INT"/>
+    <codec name="int64"           cpp-type="int64_t"              arity="1"    interpolate="true"  additive="true"  paced="scalar"        field-types="INT64,LARGE"/>
+    <codec name="length"          cpp-type="Unit"                 arity="1"    interpolate="true"  additive="true"  paced="scalar"        field-types="UNIT"/>
+    <codec name="angle"           cpp-type="double"               arity="1"    interpolate="true"  additive="true"  paced="scalar"/>
+    <codec name="number-opt-pair" cpp-type="std::array&lt;double,2&gt;" arity="1..2" interpolate="true" additive="true" paced="component-sum"/>
+    <codec name="length-opt-pair" cpp-type="std::array&lt;Unit,2&gt;"   arity="1..2" interpolate="true" additive="true" paced="component-sum"/>
+    <codec name="length-pair"     cpp-type="std::array&lt;Unit,2&gt;"   arity="2"    interpolate="true" additive="true" paced="euclidean2d"/>
+    <codec name="number-pair"     cpp-type="std::array&lt;double,2&gt;" arity="2"    interpolate="true" additive="true" paced="component-sum"/>
+    <codec name="int-opt-pair"    cpp-type="std::array&lt;int,2&gt;"    arity="1..2" interpolate="true" additive="true" paced="component-sum"/>
+    <codec name="number-list"     cpp-type="std::vector&lt;double&gt;"  arity="list" interpolate="true" additive="true" paced="component-sum" field-types="DOUBLE []"/>
+    <codec name="length-list"     cpp-type="std::vector&lt;double&gt;"  arity="list" interpolate="true" additive="true" paced="component-sum"/>
+    <codec name="points"          cpp-type="std::vector&lt;VectorPoint&gt;" arity="list" interpolate="true" additive="true" paced="euclidean2d"/>
+    <codec name="viewbox"         cpp-type="std::array&lt;double,4&gt;" arity="4"    interpolate="true" additive="true" paced="component-sum"/>
+    <codec name="path"            cpp-type="kt::vector&lt;PathCommand&gt;" arity="list" interpolate="true" additive="true" paced="none"/>
+    <codec name="colour"          cpp-type="FRGB"                 arity="1"    interpolate="true"  additive="true"  paced="colour"        field-types="FRGB,struct FRGB"/>
+    <codec name="paint"           cpp-type="std::string"          arity="1"    interpolate="true"  additive="true"  paced="colour"/>
+    <codec name="enum"            cpp-type="int"                  arity="1"    interpolate="false" additive="false" paced="none"/>
+    <codec name="flags"           cpp-type="int"                  arity="list" interpolate="false" additive="false" paced="none"/>
+    <codec name="bool"            cpp-type="bool"                 arity="1"    interpolate="false" additive="false" paced="none"/>
+    <codec name="string"          cpp-type="std::string"          arity="1"    interpolate="false" additive="false" paced="none"          field-types="STRING"/>
+    <codec name="aspect-ratio"    cpp-type="ARF"                  arity="1"    interpolate="false" additive="false" paced="none"/>
+    <codec name="filter-input"    cpp-type="FilterInputValue"     arity="1"    interpolate="false" additive="false" paced="none"/>
+    <codec name="effect-ref"      cpp-type="OBJECTID"             arity="1"    interpolate="false" additive="false" paced="none"/>
+    <codec name="url-ref"         cpp-type="std::string"          arity="1"    interpolate="false" additive="false" paced="none"/>
+    <codec name="href"            cpp-type="std::string"          arity="1"    interpolate="false" additive="false" paced="none"/>
+    <codec name="transform"       cpp-type="TransformSpec"        arity="1"    interpolate="true"  additive="true"  paced="none"/>
+    <codec name="custom"          cpp-type=""                     arity="1"    interpolate="false" additive="false" paced="none"/>
+  </codecs>
+
+  <enums>
+    <enum name="VFR" kotuku="VFR" auto="none">
+      <map svg="nonzero" kotuku="NON_ZERO"/>
+      <map svg="evenodd" kotuku="EVEN_ODD"/>
+      <map svg="inherit" kotuku="INHERIT"/>
+    </enum>
+
+    <enum name="VLJ" kotuku="VLJ" auto="none">
+      <map svg="miter"       kotuku="MITER"/>
+      <map svg="round"       kotuku="ROUND"/>
+      <map svg="bevel"       kotuku="BEVEL"/>
+      <map svg="inherit"     kotuku="INHERIT"/>
+      <map svg="miter-clip"  kotuku="MITER_SMART"/>
+      <map svg="miter-round" kotuku="MITER_ROUND"/>
+    </enum>
+
+    <enum name="VLC" kotuku="VLC" auto="lower"/>
+    <enum name="VIJ" kotuku="VIJ" auto="lower"/>
+    <enum name="VIS" kotuku="VIS" auto="lower"/>
+
+    <enum name="VCS" kotuku="VCS" auto="none">
+      <map svg="sRGB"      kotuku="SRGB" aliases="auto"/>
+      <map svg="linearRGB" kotuku="LINEAR_RGB"/>
+      <map svg="inherit"   kotuku="INHERIT"/>
+    </enum>
+
+    <enum name="RQ_SVG" kotuku="RQ" auto="none">
+      <map svg="auto"               kotuku="AUTO"/>
+      <map svg="optimizeSpeed"      kotuku="FAST"    aliases="optimize-speed"/>
+      <map svg="crispEdges"         kotuku="CRISP"   aliases="crisp-edges"/>
+      <map svg="geometricPrecision" kotuku="PRECISE" aliases="geometric-precision"/>
+      <map svg="best"               kotuku="BEST"    ns="xvg"/>
+    </enum>
+
+    <enum name="WVC" kotuku="WVC" auto="lower"/>
+    <enum name="WVE" kotuku="WVE" auto="lower"/>
+    <enum name="WVT" kotuku="WVT" auto="lower"/>
+  </enums>
+
+  <groups>
+    <!-- Paints are cascaded through svgLiveStyle so that currentColor and inherit resolve against animated
+         ancestors.  On a container they apply to the container's own style rather than to each child. -->
+
+    <group name="presentation-paint">
+      <attr name="color" aliases="colour" domain="presentation" inherited="true" initial="black"
+            codec="paint" eval-order="color" group-propagate="live-style" invalidate="live-paint"
+            hook="apply_live_paint" read-hook="read_live_paint"/>
+      <attr name="fill" domain="presentation" inherited="true" initial="black"
+            codec="paint" eval-order="paint" group-propagate="live-style" invalidate="live-paint"
+            hook="apply_live_paint" read-hook="read_live_paint"/>
+      <attr name="stroke" domain="presentation" inherited="true" initial="none"
+            codec="paint" eval-order="paint" group-propagate="live-style" invalidate="live-paint"
+            hook="apply_live_paint" read-hook="read_live_paint"/>
+      <attr name="stop-color" aliases="stop-colour" domain="presentation" initial="black"
+            codec="paint" eval-order="paint" group-propagate="live-style" invalidate="live-paint"
+            hook="apply_live_paint" read-hook="read_live_paint"/>
+      <attr name="stop-opacity" domain="presentation" initial="1"
+            codec="paint" eval-order="paint" group-propagate="live-style" invalidate="live-paint"
+            hook="apply_live_paint" read-hook="read_live_paint"/>
+      <attr name="fill-opacity" domain="presentation" inherited="true" initial="1"
+            codec="number" field="FillOpacity" min="0" max="1" clamp="true" group-propagate="children"
+            read-hook="read_fill_opacity"/>
+      <attr name="fill-rule" domain="presentation" inherited="true" initial="nonzero"
+            codec="enum" enum="VFR" field="FillRule" group-propagate="children"/>
+      <attr name="stroke-opacity" domain="presentation" inherited="true" initial="1"
+            codec="number" field="StrokeOpacity" min="0" max="1" clamp="true" group-propagate="children"/>
+      <attr name="stroke-width" domain="presentation" inherited="true" initial="1"
+            codec="length" field="StrokeWidth" unit-context="viewport-diag" min="0" group-propagate="children"/>
+      <attr name="stroke-dasharray" domain="presentation" inherited="true" initial="none"
+            codec="length-list" field="DashArray" unit-context="viewport-diag" min="0"
+            hook="apply_dash_array" group-propagate="children"/>
+      <attr name="stroke-dashoffset" domain="presentation" inherited="true" initial="0"
+            codec="number" field="DashOffset" group-propagate="children"/>
+      <attr name="stroke-linecap" domain="presentation" inherited="true" initial="butt"
+            codec="enum" enum="VLC" field="LineCap" group-propagate="children"/>
+      <attr name="stroke-linejoin" domain="presentation" inherited="true" initial="miter"
+            codec="enum" enum="VLJ" field="LineJoin" group-propagate="children"/>
+      <attr name="stroke-miterlimit" domain="presentation" inherited="true" initial="4"
+            codec="number" field="MiterLimit" min="1" group-propagate="children"/>
+      <attr name="stroke-innerjoin" ns="any" domain="presentation" inherited="true" initial="miter"
+            codec="enum" enum="VIJ" field="InnerJoin" group-propagate="children" spec="xvg"/>
+      <attr name="stroke-inner-miterlimit" ns="any" domain="presentation" inherited="true" initial="4"
+            codec="number" field="InnerMiterLimit" min="1" group-propagate="children" spec="xvg"/>
+      <attr name="paint-order" domain="presentation" inherited="true" initial="normal"
+            codec="custom" field="PaintOrder" spec="svg2" status="deferred"/>
+    </group>
+
+    <group name="presentation-graphics-common">
+      <!-- Animated classes are applied by update_animated_classes() before the value animations run. -->
+      <attr name="class" domain="xml" codec="string" eval-order="class" group-propagate="none"
+            invalidate="style-cascade" hook="apply_animated_class" read-hook="read_animated_class"/>
+      <attr name="opacity" domain="presentation" initial="1"
+            codec="number" field="Opacity" min="0" max="1" clamp="true" group-propagate="children"/>
+      <attr name="display" domain="presentation" initial="inline" group-propagate="none"
+            codec="custom" hook="apply_svg_display" read-hook="read_svg_display"/>
+      <attr name="visibility" domain="presentation" inherited="true" initial="visible"
+            codec="enum" enum="VIS" field="Visibility" group-propagate="children"/>
+      <attr name="clip-rule" domain="presentation" inherited="true" initial="nonzero"
+            codec="enum" enum="VFR" field="ClipRule" group-propagate="children"/>
+      <attr name="clip-path" domain="presentation" initial="none" group-propagate="none"
+            codec="url-ref" field="Mask" hook="apply_vector_clip_or_mask" read-hook="read_vector_clip_or_mask"/>
+      <attr name="mask" domain="presentation" initial="none" group-propagate="none"
+            codec="url-ref" field="Mask" hook="apply_vector_clip_or_mask" read-hook="read_vector_clip_or_mask"/>
+      <attr name="filter" domain="presentation" initial="none" group-propagate="none"
+            codec="url-ref" field="Filter" read-hook="read_vector_filter"/>
+      <attr name="color-interpolation" aliases="colour-interpolation" domain="presentation" inherited="true"
+            initial="sRGB" codec="enum" enum="VCS" field="ColourSpace" group-propagate="children"/>
+      <attr name="shape-rendering" domain="presentation" inherited="true" initial="auto"
+            codec="enum" enum="RQ_SVG" field="PathQuality" group-propagate="children"/>
+      <attr name="pointer-events" domain="presentation" inherited="true" initial="visiblePainted"
+            codec="enum" status="unsupported"/>
+      <attr name="transform" domain="presentation" codec="transform" eval-order="transform" status="deferred"/>
+      <attr name="transition" ns="xvg" domain="xml" codec="url-ref" field="Transition" spec="xvg" status="deferred"/>
+    </group>
+
+    <!-- Text properties.  The font properties follow the text cascade when animated on a container. -->
+
+    <group name="text-properties">
+      <attr name="font-family" domain="presentation" inherited="true" codec="string" group-propagate="text-cascade"
+            hook="apply_font_family" read-hook="read_font_family"/>
+      <attr name="font-size" domain="presentation" inherited="true" initial="medium" codec="custom"
+            group-propagate="text-cascade" hook="apply_font_size" read-hook="read_font_size"/>
+      <attr name="font-style" domain="presentation" inherited="true" initial="normal" codec="custom"
+            group-propagate="text-cascade" hook="apply_font_style" read-hook="read_font_style"/>
+      <attr name="font-weight" domain="presentation" inherited="true" initial="normal" codec="custom"
+            group-propagate="text-cascade" hook="apply_font_weight" read-hook="read_font_weight"/>
+      <attr name="text-anchor" domain="presentation" inherited="true" initial="start" codec="custom"
+            group-propagate="text-cascade" hook="apply_text_anchor" read-hook="read_text_anchor"/>
+      <attr name="text-decoration" domain="presentation" initial="none" codec="custom" group-propagate="children"
+            hook="apply_text_decoration" read-hook="read_text_decoration"/>
+    </group>
+
+    <!-- Spacing belongs to VectorText.  On a container it reaches text children through child propagation. -->
+
+    <group name="text-spacing">
+      <attr name="letter-spacing" domain="presentation" inherited="true" initial="normal" codec="length"
+            field="LetterSpacing" unit-context="font-size"/>
+      <attr name="word-spacing" domain="presentation" inherited="true" initial="normal" codec="length"
+            field="WordSpacing" unit-context="font-size"/>
+    </group>
+  </groups>
+
+  <elements>
+    <element name="rect" class="VectorRectangle" base-class="Vector"
+             anim-children="animate,set,animateColor,animateTransform,animateMotion">
+      <include group="presentation-graphics-common"/>
+      <include group="presentation-paint"/>
+      <attr name="x"       domain="presentation" initial="0"    codec="length" field="X"       unit-context="viewport-x"/>
+      <attr name="y"       domain="presentation" initial="0"    codec="length" field="Y"       unit-context="viewport-y"/>
+      <attr name="width"   domain="presentation" initial="auto" codec="length" field="Width"   unit-context="viewport-x" min="0"/>
+      <attr name="height"  domain="presentation" initial="auto" codec="length" field="Height"  unit-context="viewport-y" min="0"/>
+      <attr name="rx"      domain="presentation" initial="auto" codec="length" field="CornerX" unit-context="viewport-x" min="0"/>
+      <attr name="ry"      domain="presentation" initial="auto" codec="length" field="CornerY" unit-context="viewport-y" min="0"/>
+      <attr name="xOffset" ns="any" codec="length" field="XOffset" unit-context="viewport-x" spec="xvg"/>
+      <attr name="yOffset" ns="any" codec="length" field="YOffset" unit-context="viewport-y" spec="xvg"/>
+      <attr name="pathLength" codec="number" spec="svg2" status="deferred"/>
+    </element>
+
+    <element name="circle" class="VectorEllipse" base-class="Vector"
+             anim-children="animate,set,animateColor,animateTransform,animateMotion">
+      <include group="presentation-graphics-common"/>
+      <include group="presentation-paint"/>
+      <attr name="cx" domain="presentation" initial="0" codec="length" field="CX"     unit-context="viewport-x"/>
+      <attr name="cy" domain="presentation" initial="0" codec="length" field="CY"     unit-context="viewport-y"/>
+      <attr name="r"  domain="presentation" initial="0" codec="length" field="Radius" unit-context="viewport-diag" min="0"/>
+      <attr name="vertices" ns="any" codec="integer" field="Vertices" min="3" spec="xvg"/>
+    </element>
+
+    <element name="ellipse" class="VectorEllipse" base-class="Vector"
+             anim-children="animate,set,animateColor,animateTransform,animateMotion">
+      <include group="presentation-graphics-common"/>
+      <include group="presentation-paint"/>
+      <attr name="cx" domain="presentation" initial="0"    codec="length" field="CX"      unit-context="viewport-x"/>
+      <attr name="cy" domain="presentation" initial="0"    codec="length" field="CY"      unit-context="viewport-y"/>
+      <attr name="rx" domain="presentation" initial="auto" codec="length" field="RadiusX" unit-context="viewport-x" min="0"/>
+      <attr name="ry" domain="presentation" initial="auto" codec="length" field="RadiusY" unit-context="viewport-y" min="0"/>
+      <attr name="r"      ns="any" codec="length" field="Radius" unit-context="viewport-diag" min="0" spec="xvg"/>
+      <attr name="width"  ns="any" codec="length" field="Width"  unit-context="viewport-x" min="0" spec="xvg"/>
+      <attr name="height" ns="any" codec="length" field="Height" unit-context="viewport-y" min="0" spec="xvg"/>
+      <attr name="vertices" ns="any" codec="integer" field="Vertices" min="3" spec="xvg"/>
+    </element>
+
+    <element name="line" class="VectorPolygon" base-class="Vector"
+             anim-children="animate,set,animateColor,animateTransform,animateMotion">
+      <include group="presentation-graphics-common"/>
+      <include group="presentation-paint"/>
+      <attr name="x1" codec="length" field="X1" unit-context="viewport-x"/>
+      <attr name="y1" codec="length" field="Y1" unit-context="viewport-y"/>
+      <attr name="x2" codec="length" field="X2" unit-context="viewport-x"/>
+      <attr name="y2" codec="length" field="Y2" unit-context="viewport-y"/>
+    </element>
+
+    <element name="polygon" class="VectorPolygon" base-class="Vector"
+             anim-children="animate,set,animateColor,animateTransform,animateMotion">
+      <include group="presentation-graphics-common"/>
+      <include group="presentation-paint"/>
+      <attr name="points" codec="points" hook="apply_points" read-hook="read_points"/>
+    </element>
+
+    <element name="polyline" class="VectorPolygon" base-class="Vector"
+             anim-children="animate,set,animateColor,animateTransform,animateMotion">
+      <include group="presentation-graphics-common"/>
+      <include group="presentation-paint"/>
+      <attr name="points" codec="points" hook="apply_points" read-hook="read_points"/>
+    </element>
+
+    <element name="path" class="VectorPath" base-class="Vector"
+             anim-children="animate,set,animateColor,animateTransform,animateMotion">
+      <include group="presentation-graphics-common"/>
+      <include group="presentation-paint"/>
+      <attr name="d" codec="path" hook="apply_path_data" read-hook="read_path_data"/>
+      <attr name="x"      ns="any" codec="length" field="X"      unit-context="viewport-x" spec="xvg"/>
+      <attr name="y"      ns="any" codec="length" field="Y"      unit-context="viewport-y" spec="xvg"/>
+      <attr name="width"  ns="any" codec="length" field="Width"  unit-context="viewport-x" min="0" spec="xvg"/>
+      <attr name="height" ns="any" codec="length" field="Height" unit-context="viewport-y" min="0" spec="xvg"/>
+      <attr name="pathLength" codec="number" spec="svg2" status="deferred"/>
+    </element>
+
+    <!-- Viewport geometry is evaluated first because text percentages and nested content depend on it. -->
+
+    <element name="svg" class="VectorViewport" base-class="Vector"
+             anim-children="animate,set,animateColor,animateTransform,animateMotion">
+      <include group="presentation-graphics-common"/>
+      <include group="presentation-paint"/>
+      <include group="text-properties"/>
+      <attr name="x"       codec="length" field="X"       unit-context="viewport-x" eval-order="viewport"/>
+      <attr name="y"       codec="length" field="Y"       unit-context="viewport-y" eval-order="viewport"/>
+      <attr name="width"   codec="length" field="Width"   unit-context="viewport-x" min="0" eval-order="viewport"/>
+      <attr name="height"  codec="length" field="Height"  unit-context="viewport-y" min="0" eval-order="viewport"/>
+      <attr name="xOffset" ns="any" codec="length" field="XOffset" unit-context="viewport-x" spec="xvg"/>
+      <attr name="yOffset" ns="any" codec="length" field="YOffset" unit-context="viewport-y" spec="xvg"/>
+      <attr name="viewBox" codec="viewbox" eval-order="viewport" hook="apply_view_box" read-hook="read_view_box"/>
+      <attr name="preserveAspectRatio" codec="aspect-ratio" field="AspectRatio"
+            hook="apply_aspect_ratio" read-hook="read_aspect_ratio"/>
+    </element>
+
+    <element name="text" class="VectorText" base-class="Vector"
+             anim-children="animate,set,animateColor,animateTransform,animateMotion">
+      <include group="presentation-graphics-common"/>
+      <include group="presentation-paint"/>
+      <include group="text-properties"/>
+      <include group="text-spacing"/>
+      <attr name="x"      codec="length-list" field="X" unit-context="viewport-x"
+            hook="apply_text_position" read-hook="read_text_position"/>
+      <attr name="y"      codec="length-list" field="Y" unit-context="viewport-y"
+            hook="apply_text_position" read-hook="read_text_position"/>
+      <attr name="dx"     codec="number-list" field="DX"/>
+      <attr name="dy"     codec="number-list" field="DY"/>
+      <attr name="rotate" codec="number-list" field="Rotate"/>
+      <attr name="string" ns="any" codec="string" field="String" spec="xvg"/>
+      <attr name="textLength"   codec="length" status="unsupported"/>
+      <attr name="lengthAdjust" codec="enum" status="unsupported"/>
+    </element>
+
+    <!-- A <use> of a plain element is expanded to a generated <g>, so this element applies to a <use> of a symbol or
+         nested <svg>.  That renders as a viewport, beneath a group when the <use> has presentation attributes. -->
+
+    <element name="use" class="VectorGroup" base-class="Vector" target-kind="virtual"
+             anim-children="animate,set,animateColor,animateTransform,animateMotion">
+      <include group="presentation-graphics-common"/>
+      <include group="presentation-paint"/>
+      <include group="text-properties"/>
+      <attr name="x"      domain="presentation" initial="0" codec="length" unit-context="viewport-x"
+            group-propagate="none" hook="apply_use_geometry" read-hook="read_use_geometry"/>
+      <attr name="y"      domain="presentation" initial="0" codec="length" unit-context="viewport-y"
+            group-propagate="none" hook="apply_use_geometry" read-hook="read_use_geometry"/>
+      <attr name="width"  domain="presentation" initial="auto" codec="length" unit-context="viewport-x" min="0"
+            group-propagate="none" eval-order="viewport" hook="apply_use_geometry" read-hook="read_use_geometry"/>
+      <attr name="height" domain="presentation" initial="auto" codec="length" unit-context="viewport-y" min="0"
+            group-propagate="none" eval-order="viewport" hook="apply_use_geometry" read-hook="read_use_geometry"/>
+      <attr name="href" aliases="xlink:href" codec="href" group-propagate="none"
+            hook="apply_live_href" read-hook="read_live_href"/>
+    </element>
+
+    <!-- Groups have no position of their own.  A <use> of a plain element generates a group whose content is a
+         nested group, and an animated x or y reaches that nested group as a translation. -->
+
+    <element name="g" class="VectorGroup" base-class="Vector"
+             anim-children="animate,set,animateColor,animateTransform,animateMotion">
+      <include group="presentation-graphics-common"/>
+      <include group="presentation-paint"/>
+      <include group="text-properties"/>
+      <attr name="x" codec="length" unit-context="viewport-x" spec="xvg"
+            hook="apply_group_offset" read-hook="read_group_offset"/>
+      <attr name="y" codec="length" unit-context="viewport-y" spec="xvg"
+            hook="apply_group_offset" read-hook="read_group_offset"/>
+    </element>
+
+    <element name="a" class="VectorGroup" base-class="Vector"
+             anim-children="animate,set,animateColor,animateTransform,animateMotion">
+      <include group="presentation-graphics-common"/>
+      <include group="presentation-paint"/>
+      <include group="text-properties"/>
+      <attr name="href" aliases="xlink:href" codec="href" group-propagate="none"
+            hook="apply_live_href" read-hook="read_live_href"/>
+      <attr name="x" codec="length" unit-context="viewport-x" spec="xvg"
+            hook="apply_group_offset" read-hook="read_group_offset"/>
+      <attr name="y" codec="length" unit-context="viewport-y" spec="xvg"
+            hook="apply_group_offset" read-hook="read_group_offset"/>
+      <attr name="target" codec="string" status="unsupported"/>
+    </element>
+
+    <!-- An image renders as a rectangle filled with the image definition. -->
+
+    <element name="image" class="VectorRectangle" base-class="Vector"
+             anim-children="animate,set,animateColor,animateTransform,animateMotion">
+      <include group="presentation-graphics-common"/>
+      <attr name="x"      codec="length" field="X"      unit-context="viewport-x"/>
+      <attr name="y"      codec="length" field="Y"      unit-context="viewport-y"/>
+      <attr name="width"  codec="length" field="Width"  unit-context="viewport-x" min="0"/>
+      <attr name="height" codec="length" field="Height" unit-context="viewport-y" min="0"/>
+      <attr name="href" aliases="xlink:href" codec="href" hook="apply_live_href" read-hook="read_live_href"/>
+      <attr name="preserveAspectRatio" codec="aspect-ratio" status="deferred"/>
+    </element>
+
+    <!-- Kotuku shape extensions bind their writable fields automatically. -->
+
+    <element name="shape" ns="xvg" class="VectorShape" base-class="Vector" spec="xvg"
+             anim-children="animate,set,animateColor,animateTransform,animateMotion">
+      <include group="presentation-graphics-common"/>
+      <include group="presentation-paint"/>
+      <auto-fields naming="camel" unit-context="viewport-diag" ns="any" exclude="CX,CY,Radius"/>
+      <attr name="cx" ns="any" codec="length" field="CX"     unit-context="viewport-x"/>
+      <attr name="cy" ns="any" codec="length" field="CY"     unit-context="viewport-y"/>
+      <attr name="r"  ns="any" aliases="radius" codec="length" field="Radius" unit-context="viewport-diag" min="0"/>
+    </element>
+
+    <element name="spiral" ns="xvg" class="VectorSpiral" base-class="Vector" spec="xvg"
+             anim-children="animate,set,animateColor,animateTransform,animateMotion">
+      <include group="presentation-graphics-common"/>
+      <include group="presentation-paint"/>
+      <auto-fields naming="camel" unit-context="viewport-diag" ns="any" exclude="CX,CY,Radius,Width,Height"/>
+      <attr name="cx"     ns="any" codec="length" field="CX"     unit-context="viewport-x"/>
+      <attr name="cy"     ns="any" codec="length" field="CY"     unit-context="viewport-y"/>
+      <attr name="r"      ns="any" aliases="radius" codec="length" field="Radius" unit-context="viewport-diag" min="0"/>
+      <attr name="width"  ns="any" codec="length" field="Width"  unit-context="viewport-x" min="0"/>
+      <attr name="height" ns="any" codec="length" field="Height" unit-context="viewport-y" min="0"/>
+    </element>
+
+    <element name="wave" ns="xvg" class="VectorWave" base-class="Vector" spec="xvg"
+             anim-children="animate,set,animateColor,animateTransform,animateMotion">
+      <include group="presentation-graphics-common"/>
+      <include group="presentation-paint"/>
+      <auto-fields naming="camel" unit-context="viewport-diag" ns="any" exclude="X,Y,FrequencyEnd"/>
+      <attr name="x" ns="any" codec="length" field="X" unit-context="viewport-x"/>
+      <attr name="y" ns="any" codec="length" field="Y" unit-context="viewport-y"/>
+      <attr name="frequencyEnd" ns="any" aliases="frequency-end" codec="number" field="FrequencyEnd"/>
+    </element>
+
+    <!-- Tracked for conformance without emitting runtime code. -->
+
+    <element name="marker"        status="unsupported" spec="svg1.1"/>
+    <element name="foreignObject" status="unsupported" spec="svg1.1"/>
+    <element name="tspan"         status="deferred"    spec="svg1.1"/>
+    <element name="textPath"      status="deferred"    spec="svg1.1"/>
+  </elements>
+</svg-animation>

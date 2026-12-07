@@ -1,0 +1,1627 @@
+-- Generates the SVG animation lookup tables (anim_generated.h, anim_generated.cpp) from src/svg/animation.xml and
+-- Kotuku's generated module and class XML documentation.  See docs/plans/graphics/svg_animation_generator_plan.md.
+--
+-- Usage: origo src/svg/gen_animation.tiri --log-warning sdk=.
+--
+-- When imported, the script publishes its functions in the 'animgen' namespace and does not run the pipeline.
+
+   include 'core', 'xml'
+
+   namespace animgen { }
+
+----------------------------------------------------------------------------------------------------------------------
+-- XML loader and tag helpers.
+--
+-- The XML class presents an element's name in Tag.attribs[0].name and its attributes in Tag.attribs[1..n].  Text and
+-- CDATA content are child nodes with an empty name in attribs[0], with the content held in attribs[0].value.
+
+XML_FLAGS <const> = XMF_WELL_FORMED | XMF_STRIP_HEADERS | XMF_PARSE_ENTITY
+
+-- Parse XML from the given source field ('path' or 'statement') and return the root tag.  The XML object is released
+-- before returning; the tag tables remain valid.  Origin names the source in error messages.
+
+function parseSource(Field:str!, Value:str!, Origin:str!):table
+   local create = function():obj
+      try
+         return obj.new('xml', { [Field] = Value, flags = XML_FLAGS })
+      except ex
+         raise f'Failed to parse {Origin}: {ex.message}'
+      end
+   end
+
+   local xml <close> = create()
+   local tags = xml.tags
+   if not tags or #tags is 0 then raise f'Empty XML document: {Origin}' end
+   return tags[0]
+end
+
+-- Load an XML file and return its root tag.
+
+function animgen.loadXML(Path:str!):table
+   return parseSource('path', Path, f'XML file "{Path}"')
+end
+
+-- Parse an XML string and return its root tag.  Intended for tests and synthetic input.
+
+function animgen.parseXML(Statement:str!, Origin:str):table
+   return parseSource('statement', Statement, Origin ?? 'XML statement')
+end
+
+-- Return the tag's element name, or an empty string for a text node.
+
+function animgen.tagName(Tag:table!):str
+   local name = Tag.attribs[0]?.name
+   return name is nil and '' or name
+end
+
+-- Return true if Tag is a text or CDATA node rather than an element.
+
+function animgen.isText(Tag:table!):bool
+   return animgen.tagName(Tag) is ''
+end
+
+-- Describe a tag's location for error messages, e.g. '<attr> at line 12'.
+
+function animgen.tagContext(Tag:table!):str
+   return f'<{animgen.tagName(Tag)}> at line {Tag.lineNo}'
+end
+
+-- Return the value of the named attribute, or Default if the attribute is absent.  An attribute that is present
+-- without a value (or with an empty value) returns an empty string.
+
+function animgen.tagAttrib(Tag:table!, Name:str!, Default:str):str
+   local attribs = Tag.attribs
+   for i in {1 to #attribs} do
+      local attrib = attribs[i]
+      if attrib.name is Name then return attrib.value ?? '' end
+   end
+   return Default
+end
+
+-- Return true if the named attribute is present.
+
+function animgen.hasAttrib(Tag:table!, Name:str!):bool
+   local attribs = Tag.attribs
+   for i in {1 to #attribs} do
+      if attribs[i].name is Name then return true end
+   end
+   return false
+end
+
+-- Parse a boolean attribute.  Only 'true' and 'false' are accepted; any other value raises an exception.
+
+function animgen.tagBool(Tag:table!, Name:str!, Default:bool):bool
+   local value = animgen.tagAttrib(Tag, Name)
+   if value is nil then return Default end
+   if value is 'true' then return true end
+   if value is 'false' then return false end
+   raise f'Invalid boolean "{value}" for attribute "{Name}" in {animgen.tagContext(Tag)}; expected true or false'
+end
+
+-- Return the tag's text content: the concatenation of its immediate text and CDATA children, trimmed of leading and
+-- trailing whitespace.  Text inside child elements is not included.
+
+function animgen.tagText(Tag:table!):str
+   local text = ''
+   local children = Tag.children
+   if not children then return text end
+   for _, child in children do
+      if animgen.isText(child) then text ..= child.attribs[0].value ?? '' end
+   end
+   return text.trim()
+end
+
+-- Return the tag's child elements in document order, skipping text nodes.  If FilterName is given, only children
+-- with that element name are returned.
+
+function animgen.childTags(Tag:table!, FilterName:str):array<table>
+   local result = array<table>
+   local children = Tag.children
+   if not children then return result end
+   for _, child in children do
+      local name = animgen.tagName(child)
+      if name != '' and (FilterName is nil or name is FilterName) then result.push(child) end
+   end
+   return result
+end
+
+-- Return the first child element with the given name, or nil if there is none.
+
+function animgen.firstChild(Tag:table!, Name:str!):table
+   local children = Tag.children
+   if not children then return nil end
+   for _, child in children do
+      if animgen.tagName(child) is Name then return child end
+   end
+   return nil
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Locate the repository root by searching parent folders for CMakeLists.txt, unless Path is given.
+
+function animgen.resolveSDK(Path:str):str
+   local candidates = array<str>
+   if Path then
+      candidates.push(f'{Path}/CMakeLists.txt')
+   else
+      local search = 'CMakeLists.txt'
+      for _ in {0 to 5} do
+         candidates.push(search)
+         search = f'../{search}'
+      end
+   end
+
+   for candidate in values(candidates) do
+      local err, resolved = mSys.ResolvePath(candidate)
+      if err is ERR_Okay then return resolved.sub(0, #resolved - #'CMakeLists.txt') end
+   end
+
+   raise f'Unable to locate the Kotuku repository root; searched: {candidates.concat(", ")}'
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Shared utilities.
+
+-- Split a comma-separated attribute into trimmed, non-empty items.
+
+function animgen.splitList(Value:str):array<str>
+   local result = array<str>
+   if not Value then return result end
+   for item in values(Value.split(',')) do
+      local trimmed = item.trim()
+      if trimmed != '' then result.push(trimmed) end
+   end
+   return result
+end
+
+-- Return the uppercase C++ enumerator for a keyword, e.g. 'viewport-diag' to 'VIEWPORT_DIAG'.
+
+function animgen.enumerator(Value:str!):str
+   return Value.replace('-', '_').replace('.', '_').upper()
+end
+
+-- Convert a Kotuku field name to its camel-case attribute name.  A leading run of capitals is an acronym: it is
+-- lowercased in full when it forms the whole name ('CX' -> 'cx'), otherwise all but its last letter, which starts
+-- the following word ('XOffset' -> 'xOffset').
+
+function animgen.camelName(Name:str!):str
+   local run = 0
+   while run < #Name do
+      local ch = Name.byte(run)
+      if ch >= 65 and ch <= 90 then run++ else break end
+   end
+   if run is 0 then return Name end
+
+   local rest = Name.sub(run)
+   local digits_only = true
+   for i in {0 to #rest} do
+      local ch = rest.byte(i)
+      if ch < 48 or ch > 57 then digits_only = false break end
+   end
+
+   if run is #Name or digits_only then return Name.lower() end
+   if run is 1 then return Name.sub(0, 1).lower() .. rest end
+   return Name.sub(0, run - 1).lower() .. Name.sub(run - 1)
+end
+
+-- Convert a constant name to a keyword in the requested style: 'lower' (SMOOTH_STEP -> smoothstep), 'camel'
+-- (LARGEST_FIRST -> largestFirst) or 'kebab' (MITER_CLIP -> miter-clip).
+
+function animgen.autoKeyword(Constant:str!, Style:str!):str
+   local parts = Constant.lower().split('_')
+   if Style is 'lower' then return parts.concat('') end
+   if Style is 'kebab' then return parts.concat('-') end
+   if Style is 'camel' then
+      local result:str = parts[0]
+      for i in {1 to #parts} do result ..= parts[i].cap() end
+      return result
+   end
+   raise f'Unknown auto naming style "{Style}"'
+end
+
+-- CRC32C, matching kt::strhash().  The generated source repeats every hash in a static_assert.
+
+CRC_TABLE <const> = (function():array<any>
+   local tbl = array<int, 256>
+   for i in {0 to 256} do
+      local c = i
+      for _ in {0 to 8} do
+         if (c & 1) != 0 then c = (c >> 1) ^ 0x82F63B78 else c = c >> 1 end
+      end
+      tbl[i] = c
+   end
+   return tbl
+end)()
+
+function animgen.strhash(Value:str!):num
+   local crc = 0xffffffff
+   for i in {0 to #Value} do
+      crc = CRC_TABLE[(crc ^ Value.byte(i)) & 0xff] ^ (crc >> 8)
+   end
+   crc = crc ^ 0xffffffff
+   if crc < 0 then crc += 4294967296 end
+   return crc
+end
+
+function animgen.hex(Value:num!):str
+   return string.format('0x%08x', Value)
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Index Kotuku module and class documentation.
+
+-- Merge a <types> block's constants and a <structs> block's structures into the index.
+
+function mergeTypes(Meta:table!, Tag:table!)
+   for _, types in animgen.childTags(Tag, 'types') do
+      for _, constants in animgen.childTags(types, 'constants') do
+         local lookup = animgen.tagAttrib(constants, 'lookup')
+         if lookup and not Meta.constants[lookup] then
+            local names = array<str>
+            for _, item in animgen.childTags(constants, 'const') do
+               names.push(animgen.tagAttrib(item, 'name'))
+            end
+            Meta.constants[lookup] = names
+         end
+      end
+   end
+
+   for _, structs in animgen.childTags(Tag, 'structs') do
+      for _, st in animgen.childTags(structs, 'struct') do
+         local name = animgen.tagAttrib(st, 'name')
+         if name and not Meta.structs[name] then
+            local fields = { }
+            for _, field in animgen.childTags(st, 'field') do
+               fields[animgen.tagAttrib(field, 'name')] = {
+                  type = animgen.tagAttrib(field, 'type', ''), lookup = animgen.tagAttrib(field, 'lookup')
+               }
+            end
+            Meta.structs[name] = { name = name, fields = fields }
+         end
+      end
+   end
+end
+
+-- Create the metadata index.  Paths are absolute: module docs are read now and class docs on demand.
+
+function animgen.newMeta(ClassDocs:str!, ModuleDocs:array<any>):table
+   local meta = { class_docs = ClassDocs, constants = { }, structs = { }, classes = { }, missing = { } }
+   for path in values(ModuleDocs ?? array<str>) do
+      mergeTypes(meta, animgen.loadXML(path))
+   end
+   return meta
+end
+
+-- Return the documentation of a class, loading it on first use.  Returns nil if no document exists.
+
+function animgen.loadClass(Meta:table!, Name:str!):table
+   if Meta.classes[Name] then return Meta.classes[Name] end
+   if Meta.missing[Name] then return nil end
+
+   local path = f'{Meta.class_docs}/{Name.lower()}.xml'
+   if mSys.AnalysePath(path) != ERR_Okay then
+      Meta.missing[Name] = true
+      return nil
+   end
+
+   local root = animgen.loadXML(path)
+   local info = animgen.firstChild(root, 'info')
+   local doc = {
+      name     = Name,
+      idstring = info and animgen.tagText(animgen.firstChild(info, 'idstring') ?? { attribs = { } }) or '',
+      fields   = { },
+      order    = array<str>
+   }
+
+   local fields = animgen.firstChild(root, 'fields')
+   if fields then
+      for _, tag in animgen.childTags(fields, 'field') do
+         local name_tag = animgen.firstChild(tag, 'name')
+         if name_tag then
+            local name = animgen.tagText(name_tag)
+            local access = animgen.firstChild(tag, 'access')
+            local type_tag = animgen.firstChild(tag, 'type')
+            local read = access and animgen.tagAttrib(access, 'read', '') or ''
+            local write = access and animgen.tagAttrib(access, 'write', '') or ''
+            doc.fields[name] = {
+               name      = name,
+               read      = read,
+               write     = write,
+               writable  = write.find('S') != nil or write.find('W') != nil,
+               type      = type_tag and animgen.tagText(type_tag) or '',
+               lookup    = type_tag and animgen.tagAttrib(type_tag, 'lookup'),
+               ref_class = type_tag and animgen.tagAttrib(type_tag, 'class')
+            }
+            doc.order.push(name)
+         end
+      end
+   end
+
+   mergeTypes(Meta, root)
+   Meta.classes[Name] = doc
+   return doc
+end
+
+-- Find a field on a class or its base class.  Returns the field and the class that declares it.
+
+function animgen.findField(Meta:table!, Class:str, BaseClass:str, Name:str!):<table, str>
+   for class_name in values(array<str> { Class ?? '', BaseClass ?? '' }) do
+      if class_name != '' then
+         local doc = animgen.loadClass(Meta, class_name)
+         if doc and doc.fields[Name] then return doc.fields[Name], class_name end
+      end
+   end
+   return nil, nil
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Parse animation.xml into a normalised intermediate representation.
+
+UNIT_CONTEXTS <const> = array<str> { 'none', 'viewport-x', 'viewport-y', 'viewport-diag', 'object-bbox-x',
+   'object-bbox-y', 'object-bbox-diag', 'primitive-x', 'primitive-y', 'primitive-diag', 'font-size', 'fraction' }
+DOMAINS        <const> = array<str> { 'xml', 'css', 'presentation' }
+EVAL_ORDERS    <const> = array<str> { 'class', 'viewport', 'color', 'paint', 'normal', 'definition', 'transform' }
+NS_RULES       <const> = array<str> { 'svg', 'xvg', 'any' }
+TARGET_KINDS   <const> = array<str> { 'vector', 'object', 'subelement', 'virtual' }
+SUB_STORAGES   <const> = array<str> { 'none', 'array-field', 'struct-field', 'indexed-api', 'key-api' }
+PROPAGATIONS   <const> = array<str> { 'none', 'children', 'live-style', 'text-cascade' }
+INVALIDATIONS  <const> = array<str> { 'redraw', 'live-paint', 'style-cascade', 'gradient-stops', 'filter-plan',
+   'clip-viewport', 'pattern-tile' }
+SPECS          <const> = array<str> { 'svg1.1', 'svg2', 'fe1', 'xvg' }
+STATUSES       <const> = array<str> { 'supported', 'partial', 'deferred', 'unsupported' }
+
+-- Read an attribute that must be one of Choices.
+
+function choice(Tag:table!, Name:str!, Choices:array<any>!, Default:str):str
+   local value = animgen.tagAttrib(Tag, Name, Default)
+   if value is nil then return nil end
+   if not (value in Choices) then
+      raise f'Invalid {Name}="{value}" in {animgen.tagContext(Tag)}; expected one of: {Choices.concat(", ")}'
+   end
+   return value
+end
+
+-- Read an optional numeric attribute.
+
+function readNumber(Tag:table!, Name:str!):num
+   local value = animgen.tagAttrib(Tag, Name)
+   if value is nil then return nil end
+   local result = tonumber(value)
+   if result is nil then raise f'Invalid number {Name}="{value}" in {animgen.tagContext(Tag)}' end
+   return result
+end
+
+-- Parse one <attr> declaration.  Unset properties are nil so that later stages can apply element defaults.
+
+function parseAttr(Tag:table!, Source:str!):table
+   local name = animgen.tagAttrib(Tag, 'name')
+   if not name or name is '' then raise f'Missing name in {animgen.tagContext(Tag)}' end
+
+   local attr = {
+      name         = name,
+      ns           = choice(Tag, 'ns', NS_RULES),
+      aliases      = animgen.splitList(animgen.tagAttrib(Tag, 'aliases')),
+      domain       = choice(Tag, 'domain', DOMAINS, 'xml'),
+      inherited    = animgen.tagBool(Tag, 'inherited', false),
+      initial      = animgen.tagAttrib(Tag, 'initial'),
+      codec        = animgen.tagAttrib(Tag, 'codec'),
+      enum         = animgen.tagAttrib(Tag, 'enum'),
+      field        = animgen.tagAttrib(Tag, 'field'),
+      member       = animgen.tagAttrib(Tag, 'member'),
+      struct       = animgen.tagAttrib(Tag, 'struct'),
+      count_member = animgen.tagAttrib(Tag, 'count-member'),
+      max_count    = readNumber(Tag, 'max-count'),
+      unit_ctx     = choice(Tag, 'unit-context', UNIT_CONTEXTS),
+      min          = readNumber(Tag, 'min'),
+      max          = readNumber(Tag, 'max'),
+      clamp        = animgen.tagBool(Tag, 'clamp', false),
+      invalidate   = animgen.splitList(animgen.tagAttrib(Tag, 'invalidate')),
+      eval_order   = choice(Tag, 'eval-order', EVAL_ORDERS),
+      propagate    = choice(Tag, 'group-propagate', PROPAGATIONS),
+      hook         = animgen.tagAttrib(Tag, 'hook'),
+      read_hook    = animgen.tagAttrib(Tag, 'read-hook'),
+      restore_hook = animgen.tagAttrib(Tag, 'restore-hook'),
+      spec         = choice(Tag, 'spec', SPECS),
+      status       = choice(Tag, 'status', STATUSES, 'supported'),
+      binds        = array<table>,
+      inputs       = array<table>,
+      constraints  = array<str>,
+      source       = Source,
+      context      = animgen.tagContext(Tag)
+   }
+
+   for _, child in animgen.childTags(Tag) do
+      local kind = animgen.tagName(child)
+      if kind is 'bind' then
+         attr.binds.push({
+            slot          = readNumber(child, 'slot'),
+            field         = animgen.tagAttrib(child, 'field'),
+            fallback_slot = readNumber(child, 'fallback-slot'),
+            unit_ctx      = choice(child, 'unit-context', UNIT_CONTEXTS),
+            context       = animgen.tagContext(child)
+         })
+      elseif kind is 'input' then
+         attr.inputs.push({
+            type_field  = animgen.tagAttrib(child, 'type-field'),
+            ref_field   = animgen.tagAttrib(child, 'ref-field'),
+            allow_none  = animgen.tagBool(child, 'allow-none', false),
+            allow_paint = animgen.tagBool(child, 'allow-paint', false),
+            context     = animgen.tagContext(child)
+         })
+      elseif kind is 'constraint' then
+         attr.constraints.push(animgen.tagAttrib(child, 'expr', ''))
+      else
+         raise f'Unexpected {animgen.tagContext(child)} inside {attr.context}'
+      end
+   end
+
+   return attr
+end
+
+-- Index the namespaces, codecs and enums, and store group declarations for inclusion.
+
+function parseNamespaces(IR:table!, Section:table!)
+   for _, tag in animgen.childTags(Section, 'ns') do
+      local aliases = array<str>
+      for _, alias in animgen.childTags(tag, 'alias') do aliases.push(animgen.tagAttrib(alias, 'uri', '')) end
+      IR.namespaces.push({
+         prefix  = animgen.tagAttrib(tag, 'prefix', ''),
+         uri     = animgen.tagAttrib(tag, 'uri', ''),
+         default = animgen.tagBool(tag, 'default', false),
+         aliases = aliases
+      })
+   end
+end
+
+function parseCodecs(IR:table!, Section:table!)
+   for _, tag in animgen.childTags(Section, 'codec') do
+      local name = animgen.tagAttrib(tag, 'name')
+      if not name then raise f'Missing codec name in {animgen.tagContext(tag)}' end
+      if IR.codecs[name] then raise f'Duplicate codec "{name}" in {animgen.tagContext(tag)}' end
+      local codec = {
+         name        = name,
+         cpp_type    = animgen.tagAttrib(tag, 'cpp-type', ''),
+         arity       = animgen.tagAttrib(tag, 'arity', '1'),
+         interpolate = animgen.tagBool(tag, 'interpolate', false),
+         additive    = animgen.tagBool(tag, 'additive', false),
+         paced       = animgen.tagAttrib(tag, 'paced', 'none'),
+         field_types = animgen.splitList(animgen.tagAttrib(tag, 'field-types'))
+      }
+      IR.codecs[name] = codec
+      IR.codec_order.push(name)
+      for ftype in values(codec.field_types) do
+         if IR.field_type_to_codec[ftype] then
+            raise f'Field type "{ftype}" is claimed by codecs "{IR.field_type_to_codec[ftype]}" and "{name}"'
+         end
+         IR.field_type_to_codec[ftype] = name
+      end
+   end
+end
+
+function parseEnums(IR:table!, Meta:table!, Section:table!)
+   for _, tag in animgen.childTags(Section, 'enum') do
+      local name = animgen.tagAttrib(tag, 'name')
+      if not name then raise f'Missing enum name in {animgen.tagContext(tag)}' end
+      if IR.enums[name] then raise f'Duplicate enum "{name}" in {animgen.tagContext(tag)}' end
+      local en = {
+         name           = name,
+         kotuku         = animgen.tagAttrib(tag, 'kotuku', name),
+         kind           = choice(tag, 'kind', array<str> { 'enum', 'flags' }, 'enum'),
+         auto           = choice(tag, 'auto', array<str> { 'none', 'lower', 'camel', 'kebab' }, 'none'),
+         case_sensitive = animgen.tagBool(tag, 'case-sensitive', false),
+         maps           = array<table>,
+         excludes       = array<str>,
+         context        = animgen.tagContext(tag)
+      }
+      for _, child in animgen.childTags(tag) do
+         local kind = animgen.tagName(child)
+         if kind is 'map' then
+            en.maps.push({
+               svg     = animgen.tagAttrib(child, 'svg'),
+               kotuku  = animgen.tagAttrib(child, 'kotuku'),
+               aliases = animgen.splitList(animgen.tagAttrib(child, 'aliases')),
+               ns      = choice(child, 'ns', NS_RULES, 'any'),
+               context = animgen.tagContext(child)
+            })
+         elseif kind is 'exclude' then
+            en.excludes.push(animgen.tagAttrib(child, 'kotuku', ''))
+         else
+            raise f'Unexpected {animgen.tagContext(child)} inside {en.context}'
+         end
+      end
+      IR.enums[name] = en
+      IR.enum_order.push(name)
+   end
+end
+
+-- Resolve an enum's token table once the constants are indexed.  Each entry is { token, kotuku, ns, primary }.
+-- Explicit maps replace automatically derived tokens for the same constant.
+
+function resolveEnum(Enum:table!, Meta:table!)
+   if Enum.entries then return end
+   local constants = Meta.constants[Enum.kotuku]
+   local entries = array<table>
+   local mapped = { }
+   for map in values(Enum.maps) do mapped[map.kotuku ?? ''] = true end
+
+   if Enum.auto != 'none' and constants then
+      for constant in values(constants) do
+         if not (constant in Enum.excludes) and not mapped[constant] then
+            entries.push({ token = animgen.autoKeyword(constant, Enum.auto), kotuku = constant, ns = 'any',
+               primary = true })
+         end
+      end
+   end
+
+   for map in values(Enum.maps) do
+      entries.push({ token = map.svg ?? '', kotuku = map.kotuku ?? '', ns = map.ns, primary = true,
+         context = map.context })
+      for alias in values(map.aliases) do
+         entries.push({ token = alias, kotuku = map.kotuku ?? '', ns = map.ns, primary = false,
+            context = map.context })
+      end
+   end
+
+   entries.sort((A, B) => A.token < B.token or (A.token is B.token and A.ns < B.ns))
+   Enum.entries = entries
+end
+
+-- Expand <auto-fields/> into attribute declarations for the writable fields of the element's class.
+
+function expandAutoFields(IR:table!, Meta:table!, Element:table!, Tag:table!, Log:func):array<table>
+   local result = array<table>
+   local doc = animgen.loadClass(Meta, Element.class ?? '')
+   if not doc then return result end
+
+   local naming = choice(Tag, 'naming', array<str> { 'camel', 'lower', 'exact' }, 'camel')
+   local exclude = animgen.splitList(animgen.tagAttrib(Tag, 'exclude', 'XMLDef,Next,Prev,Target,Input,Mix'))
+   local unit_ctx = choice(Tag, 'unit-context', UNIT_CONTEXTS)
+   local colour_aliases = animgen.tagBool(Tag, 'colour-aliases', true)
+   local ns = choice(Tag, 'ns', NS_RULES)
+
+   for field_name in values(doc.order) do
+      local field = doc.fields[field_name]
+      if field_name in exclude then continue end
+      if not field.writable then
+         Log(f'{Element.name}: auto-fields skips read-only {doc.name}.{field_name}')
+         continue
+      end
+
+      local codec = IR.field_type_to_codec[field.type]
+      if field.lookup then
+         codec = 'enum'
+         for enum_name in values(IR.enum_order) do
+            if IR.enums[enum_name].kotuku is field.lookup then
+               if IR.enums[enum_name].kind is 'flags' then codec = 'flags' end
+               break
+            end
+         end
+      end
+
+      if not codec then
+         Log(f'{Element.name}: auto-fields skips {doc.name}.{field_name} of unmapped type "{field.type}"')
+         continue
+      end
+
+      local name:str = field_name
+      if naming is 'camel' then name = animgen.camelName(field_name)
+      elseif naming is 'lower' then name = field_name.lower() end
+
+      local aliases = array<str>
+      if colour_aliases then
+         if name.find('Colour') != nil then aliases.push(name.replace('Colour', 'Color')) end
+         if name.find('colour') != nil then aliases.push(name.replace('colour', 'color')) end
+      end
+
+      result.push({
+         name = name, ns = ns, aliases = aliases, domain = 'xml', inherited = false, codec = codec,
+         field = field_name, unit_ctx = codec is 'length' and unit_ctx or nil, clamp = false,
+         invalidate = array<str>, status = 'supported', binds = array<table>, inputs = array<table>,
+         constraints = array<str>, source = 'auto-fields', context = animgen.tagContext(Tag), auto_enum = field.lookup
+      })
+   end
+   return result
+end
+
+-- Replace an attribute with the same name and namespace rule, or append it.
+
+function mergeAttr(List:array<any>!, Attr:table!)
+   for i, existing in List do
+      if existing.name is Attr.name and (existing.ns ?? '') is (Attr.ns ?? '') then
+         List[i] = Attr
+         return
+      end
+   end
+   List.push(Attr)
+end
+
+-- Resolve the defaults that depend on the element, the field documentation and the codec.
+
+function finaliseAttr(IR:table!, Meta:table!, Element:table!, Attr:table!)
+   Attr.ns ?= Element.ns
+   Attr.eval_order ?= Element.eval_order
+   Attr.spec ?= Element.spec
+   if #Attr.invalidate is 0 then Attr.invalidate = Element.invalidate end
+   Attr.propagate ?= 'children'
+   Attr.unit_ctx ?= 'none'
+
+   if Attr.field then
+      local field = animgen.findField(Meta, Element.class, Element.base_class, Attr.field)
+      if field then
+         if not Attr.codec then
+            Attr.codec = field.lookup and 'enum' or IR.field_type_to_codec[field.type]
+         end
+         if not Attr.enum and (Attr.codec is 'enum' or Attr.codec is 'flags') and field.lookup then
+            Attr.auto_enum = field.lookup
+         end
+      end
+   end
+
+   -- An auto-bound enum without an explicit table uses the first <enum> backed by the same constants, or a
+   -- synthesised lower-case table.
+
+   if Attr.auto_enum and not Attr.enum then
+      for enum_name in values(IR.enum_order) do
+         if IR.enums[enum_name].kotuku is Attr.auto_enum then
+            Attr.enum = enum_name
+            break
+         end
+      end
+      if not Attr.enum then
+         local name = Attr.auto_enum
+         IR.enums[name] = { name = name, kotuku = name, kind = Attr.codec is 'flags' and 'flags' or 'enum',
+            auto = Attr.codec is 'flags' and 'camel' or 'lower', case_sensitive = false, maps = array<table>,
+            excludes = array<str>, context = Attr.context, synthesised = true }
+         IR.enum_order.push(name)
+         Attr.enum = name
+      end
+   end
+end
+
+-- Parse the elements, expanding groups and auto-fields.  Only supported and partial elements are emitted; the
+-- others are retained in IR.audit_elements for reporting.
+
+function parseElements(IR:table!, Meta:table!, Section:table!, Log:func)
+   for _, tag in animgen.childTags(Section, 'element') do
+      local element = {
+         name        = animgen.tagAttrib(tag, 'name', ''),
+         ns          = choice(tag, 'ns', array<str> { 'svg', 'xvg' }, 'svg'),
+         aliases     = animgen.splitList(animgen.tagAttrib(tag, 'aliases')),
+         class       = animgen.tagAttrib(tag, 'class'),
+         base_class  = animgen.tagAttrib(tag, 'base-class'),
+         parent_class = animgen.tagAttrib(tag, 'parent-class'),
+         target_kind = choice(tag, 'target-kind', TARGET_KINDS, 'vector'),
+         sub_storage = choice(tag, 'sub-storage', SUB_STORAGES, 'none'),
+         sub_field   = animgen.tagAttrib(tag, 'sub-field'),
+         anim_children = animgen.splitList(animgen.tagAttrib(tag, 'anim-children', 'animate,set,animateColor')),
+         explicit_href = animgen.tagBool(tag, 'explicit-href', true),
+         eval_order  = choice(tag, 'eval-order', EVAL_ORDERS, 'normal'),
+         invalidate  = animgen.splitList(animgen.tagAttrib(tag, 'invalidate')),
+         spec        = choice(tag, 'spec', SPECS, 'svg1.1'),
+         status      = choice(tag, 'status', STATUSES, 'supported'),
+         attrs       = array<table>,
+         audit_attrs = array<table>,
+         context     = animgen.tagContext(tag)
+      }
+
+      if element.name is '' then raise f'Missing element name in {element.context}' end
+
+      if element.status is 'deferred' or element.status is 'unsupported' then
+         IR.audit_elements.push(element)
+         continue
+      end
+
+      local attrs = array<table>
+      local explicit = array<table>
+      for _, child in animgen.childTags(tag) do
+         local kind = animgen.tagName(child)
+         if kind is 'include' then
+            local group_name = animgen.tagAttrib(child, 'group', '')
+            local group = IR.groups[group_name]
+            if not group then raise f'Unknown group "{group_name}" in {animgen.tagContext(child)}' end
+            for _, attr_tag in group do mergeAttr(attrs, parseAttr(attr_tag, f'group:{group_name}')) end
+         elseif kind is 'auto-fields' then
+            for attr in values(expandAutoFields(IR, Meta, element, child, Log)) do mergeAttr(attrs, attr) end
+         elseif kind is 'attr' then
+            explicit.push(parseAttr(child, 'explicit'))
+         else
+            raise f'Unexpected {animgen.tagContext(child)} inside {element.context}'
+         end
+      end
+
+      for attr in values(explicit) do mergeAttr(attrs, attr) end
+
+      for attr in values(attrs) do
+         finaliseAttr(IR, Meta, element, attr)
+         if attr.status is 'supported' or attr.status is 'partial' then element.attrs.push(attr)
+         else element.audit_attrs.push(attr) end
+      end
+
+      IR.elements.push(element)
+   end
+end
+
+-- Parse the specification.  Returns the IR; raises on structural errors.
+
+function animgen.parseSpec(Root:table!, Meta:table!, Log:func):table
+   Log ?= (Message => nil)
+   if animgen.tagName(Root) != 'svg-animation' then
+      raise f'Expected <svg-animation> as the root element, found {animgen.tagContext(Root)}'
+   end
+
+   local ir = {
+      version             = animgen.tagAttrib(Root, 'version', '1'),
+      namespaces          = array<table>,
+      codecs              = { },
+      codec_order         = array<str>,
+      field_type_to_codec = { },
+      enums               = { },
+      enum_order          = array<str>,
+      groups              = { },
+      elements            = array<table>,
+      audit_elements      = array<table>
+   }
+
+   local sections = { }
+   for _, section in animgen.childTags(Root) do sections[animgen.tagName(section)] = section end
+
+   if sections.namespaces then parseNamespaces(ir, sections.namespaces) end
+   if sections.codecs then parseCodecs(ir, sections.codecs) end
+   if sections.enums then parseEnums(ir, Meta, sections.enums) end
+
+   if sections.groups then
+      for _, group in animgen.childTags(sections.groups, 'group') do
+         local name = animgen.tagAttrib(group, 'name', '')
+         if ir.groups[name] then raise f'Duplicate group "{name}" in {animgen.tagContext(group)}' end
+         ir.groups[name] = animgen.childTags(group, 'attr')
+      end
+   end
+
+   if sections.elements then parseElements(ir, Meta, sections.elements, Log) end
+
+   for name in values(ir.enum_order) do resolveEnum(ir.enums[name], Meta) end
+   return ir
+end
+
+-- Read the <metadata> section, resolving paths against the SDK root.
+
+function animgen.readMetadata(Root:table!, SDK:str!):table
+   local metadata = { class_docs = nil, module_docs = array<str>, header = nil, source = nil }
+   local section = animgen.firstChild(Root, 'metadata')
+   if not section then raise 'animation.xml has no <metadata> section' end
+   for _, tag in animgen.childTags(section) do
+      local kind = animgen.tagName(tag)
+      if kind is 'class-docs' then metadata.class_docs = SDK .. animgen.tagAttrib(tag, 'path', '')
+      elseif kind is 'module-doc' then metadata.module_docs.push(SDK .. animgen.tagAttrib(tag, 'path', ''))
+      elseif kind is 'output' then
+         local header = animgen.tagAttrib(tag, 'header')
+         local source = animgen.tagAttrib(tag, 'source')
+         if header then metadata.header = SDK .. header end
+         if source then metadata.source = SDK .. source end
+      end
+   end
+   if not metadata.class_docs then raise 'animation.xml <metadata> has no <class-docs> path' end
+   return metadata
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Static validation.  All errors are collected before raising so that one run reports every problem.
+
+-- Field types accepted by each codec when it writes a field without a hook.
+
+CODEC_FIELD_TYPES <const> = {
+   number        = array<str> { 'DOUBLE', 'FLOAT' },
+   integer       = array<str> { 'INT', 'INT64' },
+   int64         = array<str> { 'INT64', 'LARGE' },
+   length        = array<str> { 'UNIT' },
+   angle         = array<str> { 'DOUBLE', 'FLOAT' },
+   ['number-list'] = array<str> { 'DOUBLE []' },
+   colour        = array<str> { 'FRGB', 'struct FRGB' },
+   string        = array<str> { 'STRING' },
+   ['url-ref']   = array<str> { 'STRING' },
+   href          = array<str> { 'STRING' },
+   bool          = array<str> { 'INT' }
+}
+
+-- Codecs implemented generically by the runtime.  Any other codec needs a hook.
+
+GENERIC_CODECS <const> = array<str> { 'number', 'integer', 'int64', 'length', 'angle', 'number-list', 'string',
+   'url-ref', 'enum', 'flags', 'bool' }
+
+function animgen.validate(IR:table!, Meta:table!):array<str>
+   local errors = array<str>
+   local function fail(Context:str, Message:str)
+      errors.push(f'{Context}: {Message}')
+   end
+
+   -- Enums: every mapped constant exists and no token maps to two constants.
+
+   for name in values(IR.enum_order) do
+      local en = IR.enums[name]
+      local constants = Meta.constants[en.kotuku]
+      if not constants then
+         fail(en.context, f'enum "{name}" refers to unknown Kotuku constants "{en.kotuku}"')
+         continue
+      end
+      local seen = { }
+      for entry in values(en.entries) do
+         if not (entry.kotuku in constants) then
+            fail(entry.context ?? en.context, f'enum "{name}" maps "{entry.token}" to unknown constant ' ..
+               f'{en.kotuku}::{entry.kotuku}')
+         end
+         local key = en.case_sensitive and entry.token or entry.token.lower()
+         key ..= '|' .. entry.ns
+         if seen[key] and seen[key] != entry.kotuku then
+            fail(entry.context ?? en.context, f'enum "{name}" maps "{entry.token}" to both {seen[key]} and ' ..
+               f'{entry.kotuku}')
+         end
+         seen[key] = entry.kotuku
+      end
+   end
+
+   local tag_hashes = { }
+   local element_names = { }
+
+   for element in values(IR.elements) do
+      local ctx = element.context
+
+      -- Class existence
+
+      local doc = element.class and animgen.loadClass(Meta, element.class)
+      if not doc then fail(ctx, f'class "{element.class ?? ""}" has no documentation in {Meta.class_docs}')
+      elseif doc.idstring is '' then fail(ctx, f'class "{element.class}" has no <idstring>') end
+      for extra in values(array<str> { element.base_class ?? '', element.parent_class ?? '' }) do
+         if extra != '' then
+            local doc = animgen.loadClass(Meta, extra)
+            if not doc or doc.idstring is '' then fail(ctx, f'class "{extra}" has no documentation or <idstring>') end
+         end
+      end
+
+      local qualified = element.ns is 'xvg' and f'xvg:{element.name}' or element.name
+      if element_names[qualified] then fail(ctx, f'duplicate element "{qualified}"') end
+      element_names[qualified] = true
+      local tag_hash = animgen.strhash(qualified)
+      if tag_hashes[tag_hash] then fail(ctx, f'tag hash of "{qualified}" collides with "{tag_hashes[tag_hash]}"') end
+      tag_hashes[tag_hash] = qualified
+
+      local keys = { }
+      for attr in values(element.attrs) do
+         local actx = f'{ctx} {attr.context}'
+
+         if not IR.codecs[attr.codec ?? ''] then
+            fail(actx, f'attribute "{attr.name}" has unknown codec "{attr.codec ?? ""}"')
+            continue
+         end
+
+         -- Field existence, writability and type compatibility
+
+         local field
+         if attr.field then
+            field = animgen.findField(Meta, element.class, element.base_class, attr.field)
+            if not field then
+               fail(actx, f'attribute "{attr.name}" binds unknown field {element.class}.{attr.field}')
+            elseif not field.writable then
+               fail(actx, f'attribute "{attr.name}" binds read-only field {element.class}.{attr.field}')
+            elseif not attr.hook then
+               local accepted = CODEC_FIELD_TYPES[attr.codec]
+               if (attr.codec is 'enum' or attr.codec is 'flags') then
+                  if not field.lookup then
+                     fail(actx, f'enum attribute "{attr.name}" binds {attr.field}, which has no lookup type')
+                  end
+               elseif accepted and not (field.type in accepted) then
+                  fail(actx, f'codec "{attr.codec}" cannot write {attr.field} of type "{field.type}"')
+               end
+            end
+         end
+
+         if not attr.hook then
+            if not (attr.codec in GENERIC_CODECS) then
+               fail(actx, f'codec "{attr.codec}" on "{attr.name}" requires a hook')
+            elseif not attr.field and #attr.binds is 0 then
+               fail(actx, f'attribute "{attr.name}" has neither a field nor a hook')
+            end
+         end
+
+         -- Enums
+
+         if attr.codec is 'enum' or attr.codec is 'flags' then
+            if not attr.enum then fail(actx, f'enum attribute "{attr.name}" has no enum table')
+            elseif not IR.enums[attr.enum] then fail(actx, f'attribute "{attr.name}" uses unknown enum "{attr.enum}"')
+            elseif field and field.lookup and IR.enums[attr.enum].kotuku != field.lookup then
+               fail(actx, f'enum "{attr.enum}" maps {IR.enums[attr.enum].kotuku} constants but field ' ..
+                  f'{attr.field} uses {field.lookup}')
+            end
+         elseif attr.enum then
+            fail(actx, f'attribute "{attr.name}" names enum "{attr.enum}" with codec "{attr.codec}"')
+         end
+
+         -- Ranges and slot bindings
+
+         if attr.min and attr.max and attr.min > attr.max then
+            fail(actx, f'attribute "{attr.name}" has min {attr.min} > max {attr.max}')
+         end
+         for i, bind in attr.binds do
+            if bind.slot != i then fail(bind.context, f'<bind> slots must be contiguous from 0; expected {i}') end
+            if bind.fallback_slot and bind.fallback_slot >= (bind.slot ?? 0) then
+               fail(bind.context, 'fallback-slot must refer to a lower slot')
+            end
+            if not bind.field or not animgen.findField(Meta, element.class, element.base_class, bind.field) then
+               fail(bind.context, f'<bind> refers to unknown field "{bind.field ?? ""}"')
+            end
+         end
+         for input in values(attr.inputs) do
+            for name in values(array<str> { input.type_field ?? '', input.ref_field ?? '' }) do
+               local f = animgen.findField(Meta, element.class, element.base_class, name)
+               if not f then fail(input.context, f'<input> refers to unknown field "{name}"')
+               elseif not f.writable then fail(input.context, f'<input> field "{name}" is read-only') end
+            end
+         end
+
+         -- Subelement struct members
+
+         if element.target_kind is 'subelement' and attr.member then
+            local struct_name = attr.struct ?? element.class
+            local st = Meta.structs[struct_name]
+            local path = attr.member.split('.')
+            if not st then fail(actx, f'unknown struct "{struct_name}"')
+            elseif not st.fields[path[0]] then fail(actx, f'struct {struct_name} has no member "{path[0]}"')
+            elseif #path > 1 then
+               local inner = Meta.structs[st.fields[path[0]].type.replace('struct ', '')]
+               if not inner or not inner.fields[path[1]] then
+                  fail(actx, f'struct member {struct_name}.{attr.member} does not exist')
+               end
+            end
+         end
+
+         -- Unique attribute keys and hashes
+
+         local names = array<str> { attr.name }
+         for alias in values(attr.aliases) do names.push(alias) end
+         for name in values(names) do
+            for ns in values(attr.ns is 'any' and array<str> { 'svg', 'xvg' } or array<str> { attr.ns }) do
+               local key = f'{animgen.strhash(name)}|{ns}'
+               if keys[key] then
+                  fail(actx, keys[key] is name and f'duplicate attribute "{name}" ({ns})' or
+                     f'hash of "{name}" collides with "{keys[key]}"')
+               end
+               keys[key] = name
+            end
+         end
+      end
+   end
+
+   return errors
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Deterministic C++ emitter.
+
+BANNER <const> = '// AUTO-GENERATED by src/svg/gen_animation.tiri from src/svg/animation.xml - DO NOT EDIT'
+
+-- Format a C++ double literal.
+
+function cppDouble(Value:num):str
+   if Value is nil then return '0.0' end
+   if Value is math.huge then return 'std::numeric_limits<double>::infinity()' end
+   if Value is -math.huge then return '-std::numeric_limits<double>::infinity()' end
+   local text = string.format('%.17g', Value)
+   if text.find('.') is nil and text.find('e') is nil then text ..= '.0' end
+   return text
+end
+
+function cppString(Value:str):str
+   return '"' .. (Value ?? '').replace('\\', '\\\\').replace('"', '\\"') .. '"'
+end
+
+-- Collect the distinct hook names by kind, sorted for deterministic output.
+
+function collectHooks(IR:table!):<array<any>, array<any>>
+   local apply, read = { }, { }
+   for element in values(IR.elements) do
+      for attr in values(element.attrs) do
+         if attr.hook then apply[attr.hook] = true end
+         if attr.restore_hook then apply[attr.restore_hook] = true end
+         if attr.read_hook then read[attr.read_hook] = true end
+      end
+   end
+   local apply_list, read_list = array<str>, array<str>
+   for name in pairs(apply) do apply_list.push(name) end
+   for name in pairs(read) do read_list.push(name) end
+   apply_list.sort((A, B) => A < B)
+   read_list.sort((A, B) => A < B)
+   return apply_list, read_list
+end
+
+-- Append Items to Lines separated by commas, wrapping at 120 columns with the given indent.
+
+function wrapItems(Lines:array<any>!, Items:array<any>!, Indent:str!)
+   local line = Indent
+   for i, item in Items do
+      local text = i < #Items - 1 and item .. ',' or item
+      if #line > #Indent and #line + 1 + #text > 120 then
+         Lines.push(line)
+         line = Indent .. text
+      else
+         line = #line > #Indent and line .. ' ' .. text or line .. text
+      end
+   end
+   if #line > #Indent then Lines.push(line) end
+end
+
+function cppEnum(Lines:array<any>!, Name:str!, Type:str!, Values:array<any>!, Comment:str)
+   if Comment then Lines.push(f'// {Comment}') end
+   Lines.push('enum class ' .. Name .. ' : ' .. Type .. ' {')
+   local items = array<str>
+   for value in values(Values) do items.push(animgen.enumerator(value)) end
+   wrapItems(Lines, items, '   ')
+   Lines.push('};')
+   Lines.push('')
+end
+
+-- Return the elements in table order (sorted by tag hash) with their qualified names.
+
+function sortedElements(IR:table!):array<table>
+   local list = array<table>
+   for element in values(IR.elements) do
+      local qualified = element.ns is 'xvg' and f'xvg:{element.name}' or element.name
+      list.push({ element = element, qualified = qualified, hash = animgen.strhash(qualified) })
+   end
+   list.sort((A, B) => A.hash < B.hash)
+   return list
+end
+
+function animgen.emitHeader(IR:table!):str
+   local lines = array<str> { BANNER, '//',
+      '// Descriptor types and lookup prototypes for the SVG animation tables.  The runtime defines',
+      '// AnimSample, the generic field appliers and every hook declared here.', '', '#pragma once', '' }
+
+   cppEnum(lines, 'AnimCodec', 'uint8_t', IR.codec_order, 'Value codecs declared in animation.xml.')
+   cppEnum(lines, 'AnimUnitCtx', 'uint8_t', UNIT_CONTEXTS, 'Reference used to resolve relative units.')
+   cppEnum(lines, 'AnimDomain', 'uint8_t', DOMAINS)
+   cppEnum(lines, 'AnimEvalOrder', 'uint8_t', EVAL_ORDERS, 'Frame evaluation stages, in order.')
+   cppEnum(lines, 'AnimNsRule', 'uint8_t', NS_RULES)
+   cppEnum(lines, 'AnimTargetKind', 'uint8_t', TARGET_KINDS)
+   cppEnum(lines, 'AnimSubStorage', 'uint8_t', SUB_STORAGES)
+   cppEnum(lines, 'AnimPropagate', 'uint8_t', PROPAGATIONS, 'Behaviour of an attribute animated on a container.')
+   cppEnum(lines, 'AnimSpec', 'uint8_t', SPECS)
+   cppEnum(lines, 'AnimStatus', 'uint8_t', array<str> { 'supported', 'partial' })
+
+   lines.push('// Runtime invalidation required after a write.')
+   lines.push('enum class AnimInvalidate : uint16_t {')
+   local flags = array<str> { '   NIL = 0' }
+   for i, name in INVALIDATIONS do flags.push(f'   {animgen.enumerator(name)} = 1 << {i}') end
+   lines.push(flags.concat(',\n'))
+   lines.push('};')
+   lines.push('')
+   lines.push('DEFINE_ENUM_FLAG_OPERATORS(AnimInvalidate)')
+   lines.push('')
+
+   lines.push('inline constexpr double ANIM_INF = std::numeric_limits<double>::infinity();')
+   lines.push('')
+   lines.push('// Identifies the object, and optionally the part of the object, that an animation writes.')
+   lines.push('struct AnimTarget {')
+   lines.push('   OBJECTID owner = 0;')
+   lines.push('   AnimTargetKind kind = AnimTargetKind::VECTOR;')
+   lines.push('   AnimSubStorage sub_storage = AnimSubStorage::NONE;')
+   lines.push('   int sub_index = -1;')
+   lines.push('   uint32_t tag_hash = 0;')
+   lines.push('   uint32_t sub_field_hash = 0;')
+   lines.push('   std::string_view key;')
+   lines.push('   XTag *tag = nullptr;')
+   lines.push('};')
+   lines.push('')
+   lines.push('struct AnimSample;')
+   lines.push('struct AnimAttrDesc;')
+   lines.push('')
+   lines.push('using AnimApplyHook = bool (*)(extSVG *, Object *, const AnimTarget &, const AnimAttrDesc &,')
+   lines.push('   const AnimSample &) noexcept;')
+   lines.push('using AnimReadHook = bool (*)(extSVG *, Object *, const AnimTarget &, const AnimAttrDesc &,')
+   lines.push('   std::string &) noexcept;')
+   lines.push('')
+   lines.push('struct AnimEnumEntry {')
+   lines.push('   std::string_view token;')
+   lines.push('   int value;')
+   lines.push('   AnimNsRule ns;')
+   lines.push('   bool primary; // The canonical token used when formatting the value')
+   lines.push('};')
+   lines.push('')
+   lines.push('struct AnimEnumTable {')
+   lines.push('   std::string_view name;')
+   lines.push('   uint16_t first, count;')
+   lines.push('   bool flags;')
+   lines.push('   bool case_sensitive;')
+   lines.push('};')
+   lines.push('')
+   lines.push('struct AnimSlotBinding {')
+   lines.push('   uint32_t field_hash;')
+   lines.push('   int8_t fallback_slot;')
+   lines.push('   AnimUnitCtx unit_ctx;')
+   lines.push('};')
+   lines.push('')
+   lines.push('struct AnimInputSlot {')
+   lines.push('   uint32_t type_field_hash;')
+   lines.push('   uint32_t ref_field_hash;')
+   lines.push('   bool allow_none;')
+   lines.push('   bool allow_paint;')
+   lines.push('};')
+   lines.push('')
+   lines.push('struct AnimAttrDesc {')
+   lines.push('   std::string_view name;      // Primary attribute name')
+   lines.push('   uint32_t key_hash;          // Effect stack key shared by aliases: the field hash, or the name hash')
+   lines.push('   uint32_t field_hash;        // kt::fieldhash() of the bound field, or 0')
+   lines.push('   AnimCodec codec;')
+   lines.push('   AnimNsRule ns;')
+   lines.push('   AnimDomain domain;')
+   lines.push('   AnimUnitCtx unit_ctx;')
+   lines.push('   AnimEvalOrder eval_order;')
+   lines.push('   AnimPropagate propagate;')
+   lines.push('   AnimInvalidate invalidate;')
+   lines.push('   AnimSpec spec;')
+   lines.push('   AnimStatus status;')
+   lines.push('   bool inherited;')
+   lines.push('   bool clamp;')
+   lines.push('   double min, max;            // Infinite when unbounded')
+   lines.push('   int16_t enum_id;            // Index into glAnimEnums, or -1')
+   lines.push('   uint16_t first_slot, slot_count;')
+   lines.push('   uint16_t first_input, input_count;')
+   lines.push('   std::string_view initial;')
+   lines.push('   AnimApplyHook hook;')
+   lines.push('   AnimReadHook read_hook;')
+   lines.push('   AnimApplyHook restore_hook;')
+   lines.push('};')
+   lines.push('')
+   lines.push('struct AnimAttrKey {')
+   lines.push('   uint32_t hash;   // kt::strhash() of the attribute name or alias')
+   lines.push('   uint16_t attr;   // Index into glAnimAttrs')
+   lines.push('   AnimNsRule ns;   // SVG or XVG; an ANY attribute has one key for each')
+   lines.push('};')
+   lines.push('')
+   lines.push('struct AnimElementDesc {')
+   lines.push('   std::string_view name;      // Qualified name, e.g. "rect" or "xvg:shape"')
+   lines.push('   uint32_t tag_hash;          // As returned by svg_tag_hash()')
+   lines.push('   CLASSID class_id;')
+   lines.push('   CLASSID base_class_id;')
+   lines.push('   AnimTargetKind kind;')
+   lines.push('   AnimEvalOrder eval_order;')
+   lines.push('   AnimSpec spec;')
+   lines.push('   AnimStatus status;')
+   lines.push('   uint16_t first_attr, attr_count;')
+   lines.push('   uint16_t first_key, key_count;')
+   lines.push('};')
+   lines.push('')
+
+   local apply_hooks, read_hooks = collectHooks(IR)
+   lines.push('// Hand-written hooks named in animation.xml.')
+   for name in values(apply_hooks) do
+      lines.push(f'static bool {name}(extSVG *, Object *, const AnimTarget &, const AnimAttrDesc &,')
+      lines.push('   const AnimSample &) noexcept;')
+   end
+   for name in values(read_hooks) do
+      lines.push(f'static bool {name}(extSVG *, Object *, const AnimTarget &, const AnimAttrDesc &,')
+      lines.push('   std::string &) noexcept;')
+   end
+   lines.push('')
+   lines.push('// Generic codec implementations provided by the runtime.')
+   lines.push('static bool apply_anim_field(extSVG *, Object *, const AnimTarget &, const AnimAttrDesc &,\n' ..
+      '   const AnimSample &) noexcept;')
+   lines.push('static bool read_anim_field(extSVG *, Object *, const AnimTarget &, const AnimAttrDesc &,\n' ..
+      '   std::string &) noexcept;')
+   lines.push('')
+   lines.push('// Lookup and dispatch.')
+   lines.push('static const AnimElementDesc * find_anim_element(uint32_t TagHash) noexcept;')
+   lines.push('static const AnimElementDesc * find_anim_element(CLASSID ClassID) noexcept;')
+   lines.push('static const AnimAttrDesc * find_anim_attr(const AnimElementDesc &, uint32_t AttrHash, ' ..
+      'AnimNsRule) noexcept;')
+   lines.push('static std::optional<int> lookup_anim_enum(int EnumID, std::string_view Value, AnimNsRule) noexcept;')
+   lines.push('static std::string_view format_anim_enum(int EnumID, int Value) noexcept;')
+   lines.push('static bool apply_generated_attr(extSVG *, Object *, const AnimTarget &, const AnimAttrDesc &,\n' ..
+      '   const AnimSample &) noexcept;')
+   lines.push('static bool read_generated_attr(extSVG *, Object *, const AnimTarget &, const AnimAttrDesc &,\n' ..
+      '   std::string &) noexcept;')
+   lines.push('')
+   return lines.concat('\n')
+end
+
+function animgen.emitSource(IR:table!, Meta:table!):str
+   local lines = array<str> { BANNER, '' }
+   local hashes = { }
+   local function hashOf(Value:str):str
+      local h = animgen.hex(animgen.strhash(Value))
+      hashes[Value] = h
+      return h
+   end
+
+   -- Enum tables
+
+   local enum_ids = { }
+   local entry_lines = array<str>
+   local table_lines = array<str>
+   local entry_count = 0
+   for i, name in IR.enum_order do
+      local en = IR.enums[name]
+      enum_ids[name] = i
+      local first = entry_count
+      entry_lines.push(f'   // {name}')
+      for entry in values(en.entries) do
+         entry_lines.push(f'   {{ {cppString(entry.token)}, int({en.kotuku}::{entry.kotuku}), ' ..
+            f'AnimNsRule::{animgen.enumerator(entry.ns)}, {entry.primary and "true" or "false"} }},')
+         entry_count++
+      end
+      table_lines.push(f'   {{ {cppString(name)}, {first}, {entry_count - first}, ' ..
+         f'{en.kind is "flags" and "true" or "false"}, {en.case_sensitive and "true" or "false"} }},')
+   end
+
+   lines.push(f'static constexpr std::array<AnimEnumEntry, {entry_count}> glAnimEnumEntries = {{{{')
+   for l in values(entry_lines) do lines.push(l) end
+   lines.push('}};')
+   lines.push('')
+   lines.push(f'static constexpr std::array<AnimEnumTable, {#IR.enum_order}> glAnimEnums = {{{{')
+   for l in values(table_lines) do lines.push(l) end
+   lines.push('}};')
+   lines.push('')
+
+   -- Attributes, keys, slots and inputs, grouped by element in tag hash order
+
+   local elements = sortedElements(IR)
+   local attr_lines, key_lines, slot_lines, input_lines, element_lines = array<str>, array<str>, array<str>,
+      array<str>, array<str>
+   local attr_count, key_count, slot_count, input_count = 0, 0, 0, 0
+
+   for item in values(elements) do
+      local element = item.element
+      local first_attr, first_key = attr_count, key_count
+      local keys = array<table>
+
+      attr_lines.push(f'   // {item.qualified}')
+      for attr in values(element.attrs) do
+         local first_slot, first_input = slot_count, input_count
+         for bind in values(attr.binds) do
+            slot_lines.push(f'   {{ kt::fieldhash({cppString(bind.field)}), {bind.fallback_slot ?? -1}, ' ..
+               f'AnimUnitCtx::{animgen.enumerator(bind.unit_ctx ?? attr.unit_ctx)} }},')
+            slot_count++
+         end
+         for input in values(attr.inputs) do
+            input_lines.push(f'   {{ kt::fieldhash({cppString(input.type_field)}), ' ..
+               f'kt::fieldhash({cppString(input.ref_field)}), {input.allow_none and "true" or "false"}, ' ..
+               f'{input.allow_paint and "true" or "false"} }},')
+            input_count++
+         end
+
+         local field_hash = attr.field and f'kt::fieldhash({cppString(attr.field)})' or '0'
+         local key_hash = attr.field and field_hash or hashOf(attr.name)
+         local invalidate = array<str>
+         for flag in values(attr.invalidate) do invalidate.push(f'AnimInvalidate::{animgen.enumerator(flag)}') end
+         local invalidate_text = #invalidate > 0 and invalidate.concat('|') or 'AnimInvalidate::NIL'
+
+         local row = array<str> {
+            f'{{ {cppString(attr.name)}', key_hash, field_hash, f'AnimCodec::{animgen.enumerator(attr.codec)}',
+            f'AnimNsRule::{animgen.enumerator(attr.ns)}', f'AnimDomain::{animgen.enumerator(attr.domain)}',
+            f'AnimUnitCtx::{animgen.enumerator(attr.unit_ctx)}',
+            f'AnimEvalOrder::{animgen.enumerator(attr.eval_order)}',
+            f'AnimPropagate::{animgen.enumerator(attr.propagate)}', invalidate_text,
+            f'AnimSpec::{animgen.enumerator(attr.spec)}', f'AnimStatus::{animgen.enumerator(attr.status)}',
+            attr.inherited and 'true' or 'false', attr.clamp and 'true' or 'false',
+            attr.min is nil and '-ANIM_INF' or cppDouble(attr.min),
+            attr.max is nil and 'ANIM_INF' or cppDouble(attr.max),
+            tostring(attr.enum and enum_ids[attr.enum] or -1), tostring(first_slot), tostring(#attr.binds),
+            tostring(first_input), tostring(#attr.inputs), cppString(attr.initial), attr.hook ?? 'nullptr',
+            attr.read_hook ?? 'nullptr', (attr.restore_hook ?? 'nullptr') .. ' },'
+         }
+         local wrapped = array<str>
+         wrapItems(wrapped, row, '     ')
+         wrapped[0] = '   ' .. wrapped[0].sub(5)
+         for l in values(wrapped) do attr_lines.push(l) end
+
+         local names = array<str> { attr.name }
+         for alias in values(attr.aliases) do names.push(alias) end
+         for name in values(names) do
+            for ns in values(attr.ns is 'any' and array<str> { 'svg', 'xvg' } or array<str> { attr.ns }) do
+               keys.push({ name = name, hash = animgen.strhash(name), attr = attr_count, ns = ns })
+               hashOf(name)
+            end
+         end
+         attr_count++
+      end
+
+      keys.sort((A, B) => A.hash < B.hash or (A.hash is B.hash and A.ns < B.ns))
+      key_lines.push(f'   // {item.qualified}')
+      for key in values(keys) do
+         key_lines.push(f'   {{ {animgen.hex(key.hash)}, {key.attr}, ' ..
+            f'AnimNsRule::{animgen.enumerator(key.ns)} }}, // {key.name}')
+         key_count++
+      end
+
+      hashOf(item.qualified)
+      local doc = animgen.loadClass(Meta, element.class)
+      local base = element.base_class and animgen.loadClass(Meta, element.base_class)
+      element_lines.push(f'   {{ {cppString(item.qualified)}, {animgen.hex(item.hash)}, CLASSID::{doc.idstring}, ' ..
+         f'CLASSID::{base and base.idstring or "NIL"}, AnimTargetKind::{animgen.enumerator(element.target_kind)}, ' ..
+         f'AnimEvalOrder::{animgen.enumerator(element.eval_order)},')
+      element_lines.push(f'     AnimSpec::{animgen.enumerator(element.spec)}, ' ..
+         f'AnimStatus::{animgen.enumerator(element.status)}, ' ..
+         f'{first_attr}, {attr_count - first_attr}, {first_key}, {key_count - first_key} }},')
+   end
+
+   local function emitArray(Type:str, Name:str, Count:num, Rows:array<any>)
+      lines.push(f'static constexpr std::array<{Type}, {Count}> {Name} = {{{{')
+      for l in values(Rows) do lines.push(l) end
+      lines.push('}};')
+      lines.push('')
+   end
+
+   emitArray('AnimSlotBinding', 'glAnimSlots', slot_count, slot_lines)
+   emitArray('AnimInputSlot', 'glAnimInputs', input_count, input_lines)
+   emitArray('AnimAttrDesc', 'glAnimAttrs', attr_count, attr_lines)
+   emitArray('AnimAttrKey', 'glAnimAttrKeys', key_count, key_lines)
+   emitArray('AnimElementDesc', 'glAnimElements', #elements, element_lines)
+
+   -- Hash guards.  The generator and kt::strhash() must agree for every table key.
+
+   local hash_names = array<str>
+   for name in pairs(hashes) do hash_names.push(name) end
+   hash_names.sort((A, B) => A < B)
+   lines.push('// The generator computes these hashes; the compiler confirms them.')
+   for name in values(hash_names) do
+      lines.push(f'static_assert(kt::strhash({cppString(name)}) IS {hashes[name]});')
+   end
+   lines.push('')
+
+   lines.push([[
+// Sorted keys permit binary search.  Duplicate keys indicate a hash collision.
+
+static constexpr bool anim_tables_valid()
+{
+   for (size_t i=1; i < glAnimElements.size(); i++) {
+      if (glAnimElements[i-1].tag_hash >= glAnimElements[i].tag_hash) return false;
+   }
+   for (const auto &element : glAnimElements) {
+      if (element.first_attr + element.attr_count > glAnimAttrs.size()) return false;
+      if (element.first_key + element.key_count > glAnimAttrKeys.size()) return false;
+      for (size_t i=element.first_key; i < size_t(element.first_key + element.key_count); i++) {
+         const auto &key = glAnimAttrKeys[i];
+         if ((key.attr < element.first_attr) or (key.attr >= element.first_attr + element.attr_count)) return false;
+         if (i > element.first_key) {
+            const auto &prev = glAnimAttrKeys[i-1];
+            if ((prev.hash > key.hash) or ((prev.hash IS key.hash) and (prev.ns >= key.ns))) return false;
+         }
+      }
+   }
+   for (const auto &attr : glAnimAttrs) {
+      if (attr.enum_id >= int(glAnimEnums.size())) return false;
+      if (attr.first_slot + attr.slot_count > glAnimSlots.size()) return false;
+      if (attr.first_input + attr.input_count > glAnimInputs.size()) return false;
+   }
+   for (const auto &table : glAnimEnums) {
+      if (table.first + table.count > glAnimEnumEntries.size()) return false;
+   }
+   return true;
+}
+
+static_assert(anim_tables_valid(), "SVG animation tables are inconsistent");
+
+//********************************************************************************************************************
+
+static const AnimElementDesc * find_anim_element(uint32_t TagHash) noexcept
+{
+   auto it = std::ranges::lower_bound(glAnimElements, TagHash, {}, &AnimElementDesc::tag_hash);
+   if ((it != glAnimElements.end()) and (it->tag_hash IS TagHash)) return &*it;
+   return nullptr;
+}
+
+// Return the first element in table order that renders as ClassID.  Used when the target's own tag is not an
+// animation element, e.g. a group generated for a definition.
+
+static const AnimElementDesc * find_anim_element(CLASSID ClassID) noexcept
+{
+   for (const auto &element : glAnimElements) {
+      if (element.class_id IS ClassID) return &element;
+   }
+   return nullptr;
+}
+
+//********************************************************************************************************************
+
+static const AnimAttrDesc * find_anim_attr(const AnimElementDesc &Element, uint32_t AttrHash, AnimNsRule Ns) noexcept
+{
+   const auto keys = std::span(glAnimAttrKeys).subspan(Element.first_key, Element.key_count);
+   auto it = std::ranges::lower_bound(keys, AttrHash, {}, &AnimAttrKey::hash);
+   for (; (it != keys.end()) and (it->hash IS AttrHash); it++) {
+      if (it->ns IS Ns) return &glAnimAttrs[it->attr];
+   }
+   return nullptr;
+}
+
+//********************************************************************************************************************
+
+static std::optional<int> lookup_anim_enum(int EnumID, std::string_view Value, AnimNsRule Ns) noexcept
+{
+   if ((EnumID < 0) or (EnumID >= int(glAnimEnums.size()))) return std::nullopt;
+   const auto &table = glAnimEnums[EnumID];
+   for (const auto &entry : std::span(glAnimEnumEntries).subspan(table.first, table.count)) {
+      if ((entry.ns != AnimNsRule::ANY) and (entry.ns != Ns)) continue;
+      if (table.case_sensitive ? (entry.token IS Value) : iequals(entry.token, Value)) return entry.value;
+   }
+   return std::nullopt;
+}
+
+static std::string_view format_anim_enum(int EnumID, int Value) noexcept
+{
+   if ((EnumID < 0) or (EnumID >= int(glAnimEnums.size()))) return { };
+   const auto &table = glAnimEnums[EnumID];
+   for (const auto &entry : std::span(glAnimEnumEntries).subspan(table.first, table.count)) {
+      if (entry.primary and (entry.value IS Value)) return entry.token;
+   }
+   return { };
+}
+
+//********************************************************************************************************************
+// A restore sample has no animation.  Restore hooks take precedence over the apply hook when restoring.
+
+static bool apply_generated_attr(extSVG *SVG, Object *Target, const AnimTarget &Loc, const AnimAttrDesc &Attr,
+   const AnimSample &Sample) noexcept
+{
+   if (Sample.restoring() and Attr.restore_hook) return Attr.restore_hook(SVG, Target, Loc, Attr, Sample);
+   if (Attr.hook) return Attr.hook(SVG, Target, Loc, Attr, Sample);
+   return apply_anim_field(SVG, Target, Loc, Attr, Sample);
+}
+
+static bool read_generated_attr(extSVG *SVG, Object *Target, const AnimTarget &Loc, const AnimAttrDesc &Attr,
+   std::string &Out) noexcept
+{
+   if (Attr.read_hook) return Attr.read_hook(SVG, Target, Loc, Attr, Out);
+   return read_anim_field(SVG, Target, Loc, Attr, Out);
+}]])
+   lines.push('')
+   return lines.concat('\n')
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Markdown conformance report grouped by specification and status.
+
+function animgen.emitReport(IR:table!):str
+   local counts = { }
+   local function count(Spec:str, Status:str)
+      local key = f'{Spec}|{Status}'
+      counts[key] = (counts[key] ?? 0) + 1
+   end
+
+   local lines = array<str> { '# SVG animation coverage', '', 'Generated from `src/svg/animation.xml`.', '',
+      '## Elements', '', '| Element | Class | Spec | Status | Attributes |', '|---|---|---|---|---|' }
+
+   local all = array<table>
+   for element in values(IR.elements) do all.push(element) end
+   for element in values(IR.audit_elements) do all.push(element) end
+   all.sort((A, B) => A.name < B.name)
+
+   for element in values(all) do
+      local names = array<str>
+      for attr in values(element.attrs) do
+         names.push(attr.name)
+         count(attr.spec, attr.status)
+      end
+      for attr in values(element.audit_attrs) do
+         names.push(f'~~{attr.name}~~ ({attr.status})')
+         count(attr.spec, attr.status)
+      end
+      local qualified = element.ns is 'xvg' and f'xvg:{element.name}' or element.name
+      lines.push(f'| `{qualified}` | {element.class ?? "-"} | {element.spec} | {element.status} | ' ..
+         f'{names.concat(", ")} |')
+   end
+
+   lines.push('')
+   lines.push('## Attribute bindings by specification and status')
+   lines.push('')
+   lines.push('| Spec | Status | Bindings |')
+   lines.push('|---|---|---:|')
+   for spec in values(SPECS) do
+      for status in values(STATUSES) do
+         local n = counts[f'{spec}|{status}']
+         if n then lines.push(f'| {spec} | {status} | {n} |') end
+      end
+   end
+   lines.push('')
+   return lines.concat('\n')
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Run the pipeline.  Options: src, sdk, header, source, check, report, log.  Returns { ir, header, source, errors }.
+
+function animgen.generate(Options:table!):table
+   local log = Options.log ?? (Message => nil)
+   local root = Options.root ?? animgen.loadXML(Options.src)
+   local metadata = animgen.readMetadata(root, Options.sdk)
+   local meta = animgen.newMeta(Options.class_docs ?? metadata.class_docs,
+      Options.module_docs ?? metadata.module_docs)
+   local ir = animgen.parseSpec(root, meta, log)
+   local errors = animgen.validate(ir, meta)
+   local result = { ir = ir, meta = meta, metadata = metadata, errors = errors }
+   if #errors > 0 then return result end
+   result.header = animgen.emitHeader(ir)
+   result.source = animgen.emitSource(ir, meta)
+   return result
+end
+
+-- Write text if it differs from the file's current content.  Returns true if the file was written.
+
+function animgen.saveIfModified(Path:str!, Content:str!):bool
+   if mSys.AnalysePath(Path) is ERR_Okay then
+      local fl = io.open(Path, 'r')
+      if fl then
+         local current = fl.read('*a') ?? ''
+         fl.close()
+         if current is Content then return false end
+      end
+   end
+   local fl = io.open(Path, 'w')
+   if not fl then raise f'Failed to open "{Path}" for writing' end
+   fl.write(Content)
+   fl.close()
+   return true
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Command-line entry point.
+
+@if(imported=false)
+   import 'options'
+
+   local parser = options({
+      name        = 'gen_animation',
+      description = 'Generate SVG animation lookup tables from src/svg/animation.xml.',
+      args = array<table> {
+         { name = 'src', type = 'file', group = 'Input',
+           comment = 'Animation specification XML.  Defaults to src/svg/animation.xml in the SDK.' },
+         { name = 'sdk', type = 'path', group = 'Input',
+           comment = 'Kotuku repository root.  If omitted, parent folders are searched for CMakeLists.txt.' },
+         { name = 'output-header', type = 'file', group = 'Output',
+           comment = 'Generated C++ header.  Defaults to the <metadata><output header> path.' },
+         { name = 'output-source', type = 'file', group = 'Output',
+           comment = 'Generated C++ source.  Defaults to the <metadata><output source> path.' },
+         { name = 'check', type = 'bool', group = 'Output',
+           comment = 'Validate the specification and class documentation without writing C++ output.' },
+         { name = 'report', type = 'file', group = 'Output',
+           comment = 'Write a Markdown conformance summary to this path.' },
+         { name = 'feedback', type = 'enum', choices = array<str> { 'verbose' }, group = 'Diagnostics',
+           comment = 'Set to verbose to print diagnostic messages.' }
+      }
+   })
+
+   local args = parser.process()
+   if not args then return end
+
+   local verbose = args.feedback is 'verbose'
+   local sdk = animgen.resolveSDK(args.sdk)
+   local src = args.src ?? f'{sdk}src/svg/animation.xml'
+   local check_only = args.check is true or args.check is 'true'
+
+   local result = animgen.generate({
+      src = src, sdk = sdk, log = (Message => verbose and print(Message))
+   })
+
+   if #result.errors > 0 then
+      for message in values(result.errors) do print(message) end
+      raise f'{#result.errors} error(s) in "{src}"'
+   end
+
+   if verbose then
+      local attrs = 0
+      for element in values(result.ir.elements) do attrs += #element.attrs end
+      print(f'Validated {#result.ir.elements} elements and {attrs} attribute bindings from "{src}"')
+   end
+
+   if args.report then
+      animgen.saveIfModified(args.report, animgen.emitReport(result.ir))
+      if verbose then print(f'Wrote report "{args.report}"') end
+   end
+
+   if not check_only then
+      local header = args['output-header'] ?? result.metadata.header
+      local source = args['output-source'] ?? result.metadata.source
+      if not header or not source then raise 'No output paths; set output-header and output-source' end
+      local outputs = array<table> { { path = header, text = result.header }, { path = source, text = result.source } }
+      for item in values(outputs) do
+         local written = animgen.saveIfModified(item.path, item.text)
+         if verbose then print(written and f'Wrote "{item.path}"' or f'No changes to "{item.path}"') end
+      end
+   end
+@end
