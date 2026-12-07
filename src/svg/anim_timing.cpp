@@ -254,8 +254,12 @@ static void prepare_value_animations(extSVG *SVG)
       [&](const auto &Left, const auto &Right) { return rank(Left) < rank(Right); });
 
    // Definition fields run after the paint cascade, which may replace a gradient's underlying stop ramp.
-   std::stable_partition(SVG->ValueAnimations.begin(), SVG->ValueAnimations.end(), [](const auto &Value) {
-      return Value.desc->eval_order != AnimEvalOrder::DEFINITION;
+   auto definitions = std::stable_partition(SVG->ValueAnimations.begin(), SVG->ValueAnimations.end(),
+      [](const auto &Value) { return Value.desc->eval_order != AnimEvalOrder::DEFINITION; });
+
+   // Mixed gradient lengths depend on the units selected for this frame.
+   std::stable_partition(definitions, SVG->ValueAnimations.end(), [](const auto &Value) {
+      return strhash(Value.desc->name) IS SVF_gradientUnits;
    });
 
    // Text percentages depend on viewport geometry, even when the text animation appears first in the XML.

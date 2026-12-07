@@ -3020,3 +3020,94 @@ end
       end, array<double> { .5, 1.5, 3, .5 }, 'Animated filter image source')
    end
 end
+
+@Test global function ConvolutionPreserveAlphaAppliesAndRestores()
+   local svg <close> = seekDocument([[<defs><filter id="animated_convolve">
+      <feConvolveMatrix order="1" kernelMatrix="1" preserveAlpha="false">
+         <animate attributeName="preserveAlpha" values=" true ; 0 ; 1 " calcMode="discrete" begin="1s" dur="3s"/>
+      </feConvolveMatrix>
+   </filter></defs><rect width="48" height="48" filter="url(#animated_convolve)"/>]])
+   local _, filter = check svg.scene.mtFindDef('animated_convolve')
+   local convolve = obj.find(filter.children('ConvolveFX')[0])
+   for time in values(array<double> { 0, 1.5, 2.5, 3.5, 4, 1.5, 0 }) do
+      check svg.acSeek(time, SEEK_START)
+      local enabled = time is 1.5 or time is 3.5
+      nearValue(convolve.preserveAlpha, enabled ? 1 : 0, f'Convolution preserveAlpha at {time}')
+   end
+end
+
+@Test global function GradientMixedLengthsFollowActiveUnits()
+   local function document(Units:str!, X2:str!, Y2:str!, Animation:str!):obj
+      local body = [[
+         <svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 100 60"
+            preserveAspectRatio="none">
+            <defs><linearGradient id="mixed_gradient" gradientUnits="{units}" x2="{x2}" y2="{y2}">
+               <stop offset="0" stop-color="red"/><stop offset="1" stop-color="blue"/>{animation}
+            </linearGradient></defs>
+            <rect width="100" height="60" fill="url(#mixed_gradient)"/>
+         </svg>]]
+      local svg = obj.new('svg', { statement=body.replace('{units}', Units).replace('{x2}', X2).replace('{y2}', Y2)
+         .replace('{animation}', Animation) })
+      svg.scene.{ pageWidth=LIGHT_PAGE, pageHeight=LIGHT_PAGE }
+      return svg
+   end
+   local base <close> = document('objectBoundingBox', '100%', '100%', '')
+   local bbox <close> = document('objectBoundingBox', '.875', '.825', '')
+   local sampled <close> = document('userSpaceOnUse', '50.25', '30.15', '')
+   local animated <close> = document('objectBoundingBox', '100%', '100%', [[
+      <animate attributeName="x2" from="100%" to=".5" dur="2s"/>
+      <animate attributeName="y2" from="100%" to=".3" dur="2s"/>
+      <set attributeName="gradientUnits" to="userSpaceOnUse" begin="1s" dur="1s"/>]])
+   assert(renderDifference(base, sampled) > 0 and renderDifference(base, bbox) > 0,
+      'The static gradient controls must render differently')
+   for time in values(array<double> { 1, 2, 1, .5, 0 }) do
+      check animated.acSeek(time, SEEK_START)
+      local expected = time is 1 ? sampled : (time is .5 ? bbox : base)
+      nearValue(renderDifference(animated, expected), 0, f'Mixed gradient length at {time}')
+   end
+end
+
+@Test global function GradientMixedRadiusUsesAverageViewportSize()
+   local function document(RadiusAttribute:str!, Animation:str!):obj
+      local body = [[<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 80 40"
+         preserveAspectRatio="none"><defs>
+            <radialGradient id="mixed_radius" gradientUnits="userSpaceOnUse"{radius}>
+               <stop offset="0" stop-color="red"/><stop offset="1" stop-color="blue"/>{animation}
+            </radialGradient>
+         </defs><rect width="80" height="40" fill="url(#mixed_radius)"/></svg>]]
+      local svg = obj.new('svg', { statement=body.replace('{radius}', RadiusAttribute)
+         .replace('{animation}', Animation) })
+      svg.scene.{ pageWidth=LIGHT_PAGE, pageHeight=LIGHT_PAGE }
+      return svg
+   end
+   local base <close> = document('', '')
+   local sampled <close> = document(' r="25"', '')
+   local animated <close> = document('', '<animate attributeName="r" from="50%" to="20" dur="2s"/>')
+   assert(renderDifference(base, sampled) > 0, 'The static radius controls must render differently')
+   for time in values(array<double> { 1, 2, 1 }) do
+      check animated.acSeek(time, SEEK_START)
+      nearValue(renderDifference(animated, time is 1 ? sampled : base), 0, f'Mixed gradient radius at {time}')
+   end
+end
+
+@Test global function DiamondGradientMixedRadiusPreservesRenderedSpan()
+   local function document(Radius:str!, Animation:str!):obj
+      return layoutDocument('<defs><diamondGradient id="diamond" gradientUnits="userSpaceOnUse" r="' ..
+         Radius .. '"><stop offset="0" stop-color="red"/><stop offset="1" stop-color="blue"/>' ..
+         Animation .. '</diamondGradient></defs><rect width="48" height="48" fill="url(#diamond)"/>')
+   end
+   local percent <close> = document('75%', '<animate attributeName="r" from="50%" to="75%" begin="1s" dur="2s"/>')
+   local mixed <close> = document('25%', [[<animate attributeName="r" from="50%" to="30" begin="1s"
+      dur="2s" fill="freeze"/>]])
+   local fixed <close> = document('30', '')
+
+   check percent.acSeek(1, SEEK_START)
+   check mixed.acSeek(1, SEEK_START)
+   assert(renderDifference(percent, fixed) > 32, 'The radius controls must render differently')
+   -- Equivalent spans can differ slightly after the renderer quantises the two coordinate scales.
+   local diff = renderDifference(mixed, percent)
+   assert(diff <= 3, f'The shared 50% endpoint must preserve the rendered span, got a channel difference of {diff}')
+
+   check mixed.acSeek(3, SEEK_START)
+   nearValue(renderDifference(mixed, fixed), 0, 'Mixed diamond radius at the fixed endpoint')
+end
