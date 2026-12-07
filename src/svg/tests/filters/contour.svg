@@ -1,0 +1,174 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+ContourFX through xvg:feContour.
+
+Row 1: contour bands from binary (left) and anti-aliased (right) distance fields around a glyph pair and thin
+diagonals, showing the staircase of the binary boundary; and a wordmark whose single distance field draws concentric
+contour bands outside the letters and a lit chiselled bevel inside them.
+
+Row 2: crisp double outlines, an outer glow and an inset shadow, all from one shared distance field; and the
+contour direction of a glyph's distance field, turned through 90 degrees, steering xvg:feFlow strands around it.
+-->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" width="980" height="520"
+  viewBox="0 0 980 520">
+  <defs>
+    <g id="glyphs">
+      <rect width="220" height="230" fill="none"/>
+      <text x="22" y="140" font-family="Noto Sans" font-weight="bold" font-size="112" fill="#f1faee">Og</text>
+      <path d="M12 214 L208 186 M12 222 L208 204" stroke="#ffffff" stroke-width="1.5" fill="none"/>
+    </g>
+
+    <g id="wordmark">
+      <rect width="460" height="230" fill="none"/>
+      <text x="230" y="150" text-anchor="middle" font-family="Noto Sans" font-weight="bold" font-size="112"
+        fill="#e9c46a">Kōtuku</text>
+    </g>
+
+    <g id="badge">
+      <rect width="460" height="230" fill="none"/>
+      <text x="40" y="150" font-family="Noto Sans" font-weight="bold" font-size="110" fill="#264653">Halo</text>
+      <path d="M380 46 L396 94 L446 94 L406 124 L421 172 L380 143 L339 172 L354 124 L314 94 L364 94 Z"
+        fill="#e76f51"/>
+    </g>
+
+    <g id="pebble">
+      <rect width="460" height="230" fill="none"/>
+      <text x="230" y="160" text-anchor="middle" font-family="Noto Sans" font-weight="bold" font-size="150"
+        fill="#ffb703">S</text>
+      <circle cx="90" cy="115" r="34" fill="#ffb703"/>
+      <rect x="338" y="80" width="64" height="70" rx="12" fill="#ffb703"/>
+    </g>
+
+    <!-- Row 1: the binary and anti-aliased panels differ only in Precision.  Smooth bands outside the glyphs and a
+         lit bevel inside them reveal the staircase of the binary boundary. -->
+
+    <filter id="binary" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="230"
+      color-interpolation-filters="sRGB">
+      <xvg:feContour in="SourceAlpha" range="40" precision="binary" result="sdf"/>
+      <xvg:feGradientMap in="sdf" inputMin="0" inputMax="40" repeat="8" spreadMethod="reflect" result="bands">
+        <stop offset="0" stop-color="#0b132b"/>
+        <stop offset="1" stop-color="#5bc0be"/>
+      </xvg:feGradientMap>
+      <xvg:feMath in="sdf" operator="smoothstep" valueB="0" valueC="-10" result="bevel"/>
+      <xvg:feLighting in="bevel" in2="SourceGraphic" surfaceScale="10" diffuseConstant="1" specularConstant="0.8"
+        specularExponent="30" ambient="#404040" result="lit">
+        <feDistantLight azimuth="225" elevation="35"/>
+      </xvg:feLighting>
+      <feComposite in="lit" in2="SourceAlpha" operator="in" result="glyphs"/>
+      <feMerge><feMergeNode in="bands"/><feMergeNode in="glyphs"/></feMerge>
+    </filter>
+
+    <filter id="antialiased" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="230"
+      color-interpolation-filters="sRGB">
+      <xvg:feContour in="SourceAlpha" range="40" result="sdf"/>
+      <xvg:feGradientMap in="sdf" inputMin="0" inputMax="40" repeat="8" spreadMethod="reflect" result="bands">
+        <stop offset="0" stop-color="#0b132b"/>
+        <stop offset="1" stop-color="#5bc0be"/>
+      </xvg:feGradientMap>
+      <xvg:feMath in="sdf" operator="smoothstep" valueB="0" valueC="-10" result="bevel"/>
+      <xvg:feLighting in="bevel" in2="SourceGraphic" surfaceScale="10" diffuseConstant="1" specularConstant="0.8"
+        specularExponent="30" ambient="#404040" result="lit">
+        <feDistantLight azimuth="225" elevation="35"/>
+      </xvg:feLighting>
+      <feComposite in="lit" in2="SourceAlpha" operator="in" result="glyphs"/>
+      <feMerge><feMergeNode in="bands"/><feMergeNode in="glyphs"/></feMerge>
+    </filter>
+
+    <!-- One field feeds both branches.  Normalised distances keep the fade at the end of the bands in step with the
+         clamped range at any client scale.  Bands repeat every 12 px out to 48 px, and the bevel rises over 14 px. -->
+
+    <filter id="chisel" filterUnits="userSpaceOnUse" x="0" y="0" width="460" height="230"
+      color-interpolation-filters="sRGB">
+      <xvg:feContour in="SourceAlpha" range="48" units="normalised" result="sdf"/>
+
+      <xvg:feGradientMap in="sdf" inputMin="0" inputMax="1" repeat="4" spreadMethod="repeat"
+        colormap="cmap:mako" result="bands"/>
+      <xvg:feGradientMap in="sdf" inputMin="0.8333" inputMax="1" result="fade">
+        <stop offset="0" stop-color="#ffffff"/>
+        <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+      </xvg:feGradientMap>
+      <feComposite in="bands" in2="fade" operator="in" result="contours"/>
+
+      <xvg:feMath in="sdf" operator="smoothstep" valueB="0" valueC="-0.2917" result="bevel"/>
+      <xvg:feLighting in="bevel" in2="SourceGraphic" surfaceScale="18" diffuseConstant="1" specularConstant="0.6"
+        specularExponent="24" ambient="#505050" result="lit">
+        <feDistantLight azimuth="225" elevation="38"/>
+      </xvg:feLighting>
+      <feComposite in="lit" in2="SourceAlpha" operator="in" result="letters"/>
+
+      <feFlood flood-color="#0d1b2a" result="ground"/>
+      <feMerge><feMergeNode in="ground"/><feMergeNode in="contours"/><feMergeNode in="letters"/></feMerge>
+    </filter>
+
+    <!-- Row 2: two crisp outlines at 0-3 px and 7-10 px, a glow fading over 24 px and a shadow 9 px deep. -->
+
+    <filter id="halo" filterUnits="userSpaceOnUse" x="0" y="0" width="460" height="230"
+      color-interpolation-filters="sRGB">
+      <xvg:feContour in="SourceAlpha" range="24" result="sdf"/>
+
+      <xvg:feGradientMap in="sdf" inputMin="0" inputMax="24" result="glow">
+        <stop offset="0" stop-color="#8ecae6" stop-opacity="0.9"/>
+        <stop offset="1" stop-color="#8ecae6" stop-opacity="0"/>
+      </xvg:feGradientMap>
+
+      <xvg:feGradientMap in="sdf" inputMin="-0.5" inputMax="10.5" spreadMethod="clip" result="outlines">
+        <stop offset="0" stop-color="#ffffff"/>
+        <stop offset="0.32" stop-color="#ffffff"/>
+        <stop offset="0.32" stop-color="#ffffff" stop-opacity="0"/>
+        <stop offset="0.68" stop-color="#023047" stop-opacity="0"/>
+        <stop offset="0.68" stop-color="#023047"/>
+        <stop offset="1" stop-color="#023047"/>
+      </xvg:feGradientMap>
+
+      <xvg:feGradientMap in="sdf" inputMin="0" inputMax="-9" spreadMethod="clip" result="inset">
+        <stop offset="0" stop-color="#000000" stop-opacity="0.7"/>
+        <stop offset="1" stop-color="#000000" stop-opacity="0"/>
+      </xvg:feGradientMap>
+      <feComposite in="inset" in2="SourceAlpha" operator="in" result="shadow"/>
+
+      <feFlood flood-color="#219ebc" result="ground"/>
+      <feMerge>
+        <feMergeNode in="ground"/>
+        <feMergeNode in="glow"/>
+        <feMergeNode in="SourceGraphic"/>
+        <feMergeNode in="shadow"/>
+        <feMergeNode in="outlines"/>
+      </feMerge>
+    </filter>
+
+    <!-- The vector output points away from the boundary.  Turning (gx, gy) to (-gy, gx) follows the contours. -->
+
+    <filter id="stream" filterUnits="userSpaceOnUse" x="0" y="0" width="460" height="230"
+      color-interpolation-filters="sRGB">
+      <xvg:feContour in="SourceAlpha" range="120" mode="outside" outputMode="vector" result="normal"/>
+      <xvg:feMath in="normal" operator="vecX" result="gx"/>
+      <xvg:feMath in="normal" operator="vecY" result="gy"/>
+      <xvg:feMath in="gy" operator="negate" result="ngy"/>
+      <xvg:feMath in="ngy" in2="gx" operator="pack" outputMode="vector" result="tangent"/>
+
+      <xvg:feFlow seed="3" fieldMode="inputVector" field="tangent" fieldStrength="1" cellWidth="4%" cellHeight="4%"
+        steps="40" stepLength="0.6%" strandWidth="0.7%" taper="0.6" combineMode="over" content="colour"
+        outputMode="image" result="strands">
+        <stop offset="0" stop-color="#8ecae6"/>
+        <stop offset="1" stop-color="#ffffff"/>
+      </xvg:feFlow>
+
+      <xvg:feContour in="SourceAlpha" range="120" mode="outside" outputMode="image" result="depth">
+        <stop offset="0" stop-color="#1d3557"/>
+        <stop offset="1" stop-color="#0b132b"/>
+      </xvg:feContour>
+
+      <feMerge><feMergeNode in="depth"/><feMergeNode in="strands"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+
+  <rect width="980" height="520" fill="#101418"/>
+
+  <g transform="translate(20 20)"><use href="#glyphs" filter="url(#binary)"/></g>
+  <g transform="translate(260 20)"><use href="#glyphs" filter="url(#antialiased)"/></g>
+  <g transform="translate(500 20)"><use href="#wordmark" filter="url(#chisel)"/></g>
+
+  <g transform="translate(20 270)"><use href="#badge" filter="url(#halo)"/></g>
+  <g transform="translate(500 270)"><use href="#pebble" filter="url(#stream)"/></g>
+</svg>

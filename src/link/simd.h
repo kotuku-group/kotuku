@@ -90,3 +90,14 @@ inline bool simd_has_avx2() noexcept
 #endif
 
 #endif // KOTUKU_AVX2
+
+// ARM NEON detection (AArch64 and ARMv7 with NEON).  AArch64 additionally guarantees 64-bit float64x2_t vectors
+// and hardware vsqrtq_f32.
+
+#if defined(__ARM_NEON) or defined(__ARM_NEON__) or defined(_M_ARM64)
+   #define KOTUKU_NEON 1
+   #include <arm_neon.h>
+   #if defined(__aarch64__) or defined(_M_ARM64)
+      #define KOTUKU_NEON64 1
+   #endif
+#endif

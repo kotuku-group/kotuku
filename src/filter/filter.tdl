@@ -640,6 +640,35 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     ~string ParameterDef     # XML declarations for instance parameters.
   ]])
 
+  enums('CNM', { type='int', start=0, comment='Distance modes for ContourFX.' },
+    'SIGNED: Negative inside the silhouette, zero on its boundary and positive outside.  This is the default.',
+    'INSIDE: Non-negative distance to the boundary inside the silhouette, and zero outside.',
+    'OUTSIDE: Non-negative distance to the boundary outside the silhouette, and zero inside.',
+    'UNSIGNED: Non-negative distance to the boundary on both sides of it.')
+
+  enums('CNE', { type='int', start=0, comment='Boundary precision for ContourFX.' },
+    'ANTI_ALIASED: Locate the boundary to sub-pixel accuracy from anti-aliased coverage or a smooth field.  This is the default.',
+    'BINARY: Classify each pixel by the threshold and place the boundary midway between pixel centres.')
+
+  enums('CNU', { type='int', start=0, comment='Units of the distances output by ContourFX.' },
+    'PIXELS: Distances in render pixels.  This is the default.',
+    'NORMALISED: Distances divided by the resolved range.')
+
+  klass('ContourFX', {
+    base='FilterEffect', src='classes/filter_contour.cpp', output='classes/filter_contour_def.c',
+    comment='Euclidean signed distance field filter support class.', extended=true,
+    references={ 'CNM', 'CNE', 'CNU', 'MCH', 'FEM', 'FOM' }
+  }, [[
+    ~vector(struct(GradientStop)) Stops
+    ~double Threshold
+    ~int(CNM) Mode
+    ~int(CNE) Precision
+    ~int(CNU) Units
+    ~int(MCH) Channel
+    ~int(FEM) EdgeMode
+    ~int(FOM) OutputMode
+  ]])
+
   klass('EdgeFX', {
     base='FilterEffect', src='classes/filter_edge.cpp', output='classes/filter_edge_def.c',
     comment='Edge detection and surface derivative filter support class.', extended=true,

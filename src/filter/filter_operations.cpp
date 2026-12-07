@@ -20,6 +20,7 @@ filter_operation describe_filter_operation(const extFilterEffect *Effect)
       case CLASSID::GABORFX:        return describe_gaborfx(Effect);
       case CLASSID::CELLULARFX:     return describe_cellularfx(Effect);
       case CLASSID::CELLSTRUCTUREFX: return describe_cellstructurefx(Effect);
+      case CLASSID::CONTOURFX:       return describe_contourfx(Effect);
       case CLASSID::CHANNELFX:      return describe_channelfx(Effect);
       case CLASSID::COLOURFX:       return { .Inputs = SINGLE, .LocalCoordinates = true };
       case CLASSID::COMPOSITEFX:    return describe_compositefx(Effect);

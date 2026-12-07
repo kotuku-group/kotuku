@@ -20,6 +20,7 @@
       <class>ChannelFX</class>
       <class>ColourFX</class>
       <class>CompositeFX</class>
+      <class>ContourFX</class>
       <class>ConvolveFX</class>
       <class>CustomFX</class>
       <class>DisplacementFX</class>

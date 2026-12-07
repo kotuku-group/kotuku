@@ -109,6 +109,11 @@ end
    assert((total > 0) and (passed is total), f'Passed {passed} of {total} filter:cellstructure unit tests.')
 end
 
+@Test function ContourUnitTests()
+   local passed, total = mod.test('filter', 'filter:contour')
+   assert((total > 0) and (passed is total), f'Passed {passed} of {total} filter:contour unit tests.')
+end
+
 @Test function CacheUnitTests()
    local passed, total = mod.test('filter', 'filter:cache')
    assert((total > 0) and (passed is total), f'Passed {passed} of {total} filter:cache unit tests.')

@@ -40,6 +40,7 @@ set (filter_sources
    "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_gabor.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_cellular.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_cellstructure.cpp"
+   "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_contour.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_channel.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_colourmatrix.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_composite.cpp"
@@ -74,6 +75,7 @@ set (filter_sources
 if (UNIT_TESTS)
    list (APPEND filter_sources
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_cellstructure.cpp"
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_contour.cpp"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_gabor.cpp"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_sampling.cpp"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_halftone.cpp"
@@ -108,6 +110,7 @@ flute_test(filter_channel "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_channel
 flute_test(filter_gabor "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_gabor.tiri")
 flute_test(filter_cellular "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_cellular.tiri")
 flute_test(filter_cellstructure "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_cellstructure.tiri")
+flute_test(filter_contour "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_contour.tiri")
 flute_test(filter_turbulence "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_turbulence.tiri")
 flute_test(filter_numeric "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_numeric.tiri")
 flute_test(filter_parameters "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_parameters.tiri")
