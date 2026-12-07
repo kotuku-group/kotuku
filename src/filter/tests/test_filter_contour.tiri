@@ -90,10 +90,13 @@ function stop(Offset:num, R:num, G:num, B:num):struct<GradientStop>
 end
 
 -- Read the test-only Draw counter without subscribing, so that the effect remains eligible for caching.
+-- Allow the initial probe to return nil in builds that omit the counter.
 
-function drawCount(Effect:obj):num
-   local _, count = check Effect.acGetKey('@test-draw-count')
-   return tonumber(count)
+function drawCount(Effect:obj, Probe:bool):num
+   local error, count = Effect.acGetKey('@test-draw-count')
+   if Probe and error is ERR_NoSupport then return nil end
+   check error
+   return assert(tonumber(count), 'Invalid test draw count')
 end
 
 -- A scene whose client is a group with a disc, a thin diagonal bar and a block that crosses the left page edge.
@@ -521,7 +524,9 @@ end
 
    local effects = array<obj> { field, contours, bevel, light }
    local counts = array<int, 4>
+   local first_count = drawCount(field, true)
    local function expect(Expected:array<int>, Pass:str)
+      if first_count is nil then return end
       for i, effect in effects do
          local total = drawCount(effect)
          assert(total - counts[i] is Expected[i],
@@ -529,7 +534,10 @@ end
          counts[i] = total
       end
    end
-   for i, effect in effects do counts[i] = drawCount(effect) end
+   if first_count != nil then
+      counts[0] = first_count
+      for i in {1 to #effects} do counts[i] = drawCount(effects[i]) end
+   end
 
    local cold = draw(scene)
    defer cold.free() end
@@ -802,19 +810,25 @@ end
    local scene <close>, filter, disc = makeScene()
    local contour = filter.new('ContourFX', { sourceType=VSF_ALPHA, range=12, outputMode=FOM_VECTOR })
    local math_fx = filter.new('MathFX', { input=contour, operator=MTH_VEC_X, outputMode=FOM_IMAGE })
-   local initial_count = drawCount(contour)
+   local initial_count = drawCount(contour, true)
    local first <close> = draw(scene)
    local warm <close> = draw(scene)
-   assert(drawCount(contour) is initial_count + 1, 'A repeated draw reuses the vector surface')
+   if initial_count != nil then
+      assert(drawCount(contour) is initial_count + 1, 'A repeated draw reuses the vector surface')
+   end
    assert(samePixels(first, warm), 'A cached vector surface produces the same pixels')
 
    math_fx.operator = MTH_VEC_Y
    local edited <close> = draw(scene)
-   assert(drawCount(contour) is initial_count + 1, 'A consumer edit reuses the vector surface')
+   if initial_count != nil then
+      assert(drawCount(contour) is initial_count + 1, 'A consumer edit reuses the vector surface')
+   end
    assert(not samePixels(first, edited), 'The consumer reads the other component of the cached field')
 
    disc.radius = 10
    local changed <close> = draw(scene)
-   assert(drawCount(contour) is initial_count + 2, 'A client edit regenerates the vector surface')
+   if initial_count != nil then
+      assert(drawCount(contour) is initial_count + 2, 'A client edit regenerates the vector surface')
+   end
    assert(not samePixels(edited, changed), 'The regenerated field follows the edited client')
 end
