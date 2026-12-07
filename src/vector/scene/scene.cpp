@@ -739,7 +739,8 @@ static ERR VECTORSCENE_Draw(extVectorScene *Self, struct acDraw *Args)
    kt::Log log;
 
    const bool height_capture = Self->FilterCapture and Self->FilterCapture->HeightTarget;
-   if ((not Self->Bitmap) and (not height_capture)) return log.warning(ERR::FieldNotSet);
+
+   if ((not Self->Bitmap) and (not height_capture)) return ERR::FieldNotSet; // Common; do not log
 
    if ((Self->Flags & VPF::MANUAL_RENDER) != VPF::NIL) {
       if (height_capture) {

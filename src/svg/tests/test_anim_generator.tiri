@@ -1,0 +1,232 @@
+-- Tests for src/svg/gen_animation.tiri, the SVG animation table generator.
+
+   include 'xml', 'vector', 'filter'
+
+   import '../gen_animation'
+
+   SAMPLE <const> = [==[<?xml version="1.0" encoding="utf-8"?>
+<svg-animation version="1">
+  <!-- Comments are discarded -->
+  <metadata>
+    <class-docs path="docs/xml/modules/classes"/>
+    <module-doc path="docs/xml/modules/vector.xml"/>
+    <module-doc path="docs/xml/modules/filter.xml"/>
+  </metadata>
+  <elements>
+    <element name="rect" class="VectorRectangle" status="supported" flag="true" off="false" bad="yes" empty="">
+      <attr name="width" field="Width"/>
+      Leading text <attr name="height" field="Height"/> &amp; trailing
+      <![CDATA[<raw>]]>
+    </element>
+  </elements>
+</svg-animation>]==]
+
+function sampleRect():table
+   local root = animgen.parseXML(SAMPLE)
+   return animgen.childTags(animgen.firstChild(root, 'elements'), 'element')[0]
+end
+
+-----------------------------------------------------------------------------------------------------------------------
+
+@Test function RootAndNames()
+   local root = animgen.parseXML(SAMPLE)
+   assert(animgen.tagName(root) is 'svg-animation', 'The header is stripped and the root element is returned')
+   assert(animgen.tagAttrib(root, 'version') is '1', 'Read the root version attribute')
+   assert(not animgen.isText(root), 'An element is not a text node')
+end
+
+@Test function ChildTagsSkipTextAndFilter()
+   local root = animgen.parseXML(SAMPLE)
+   local sections = animgen.childTags(root)
+   assert(#sections is 2, f'Expected 2 sections, got {#sections}')
+   assert(animgen.tagName(sections[0]) is 'metadata' and animgen.tagName(sections[1]) is 'elements',
+      'Sections are returned in document order')
+
+   local docs = animgen.childTags(sections[0], 'module-doc')
+   assert(#docs is 2, f'Expected 2 module-doc tags, got {#docs}')
+   assert(animgen.tagAttrib(docs[1], 'path') is 'docs/xml/modules/filter.xml', 'Filtered children keep their order')
+
+   local attrs = animgen.childTags(sampleRect())
+   assert(#attrs is 2, f'Text and CDATA nodes are skipped; got {#attrs} children')
+   assert(#animgen.childTags(attrs[0]) is 0, 'A self-closing tag has no children')
+   assert(#animgen.childTags(root, 'missing') is 0, 'An unmatched filter returns an empty array')
+end
+
+@Test function FirstChild()
+   local root = animgen.parseXML(SAMPLE)
+   assert(animgen.tagName(animgen.firstChild(root, 'elements')) is 'elements', 'Find a named child')
+   assert(animgen.firstChild(root, 'groups') is nil, 'A missing child is nil')
+end
+
+@Test function Attributes()
+   local rect = sampleRect()
+   assert(animgen.tagAttrib(rect, 'class') is 'VectorRectangle', 'Read an attribute')
+   assert(animgen.tagAttrib(rect, 'missing') is nil, 'A missing attribute without a default is nil')
+   assert(animgen.tagAttrib(rect, 'missing', 'fallback') is 'fallback', 'A missing attribute returns the default')
+   assert(animgen.tagAttrib(rect, 'empty', 'fallback') is '', 'An empty attribute is present and not defaulted')
+   assert(animgen.tagAttrib(rect, 'rect') is nil, 'The element name is not treated as an attribute')
+   assert(animgen.hasAttrib(rect, 'empty') and not animgen.hasAttrib(rect, 'missing'), 'Attribute presence')
+end
+
+@Test function Booleans()
+   local rect = sampleRect()
+   assert(animgen.tagBool(rect, 'flag', false) is true, 'Parse true')
+   assert(animgen.tagBool(rect, 'off', true) is false, 'Parse false')
+   assert(animgen.tagBool(rect, 'missing', true) is true, 'A missing boolean returns the default')
+
+   try
+      animgen.tagBool(rect, 'bad', false)
+      assert(false, 'An invalid boolean must raise')
+   except ex
+      assert(ex.message.find('"yes"') != nil and ex.message.find('<element> at line') != nil,
+         f'The error names the value and location: {ex.message}')
+   end
+end
+
+@Test function TextContent()
+   local rect = sampleRect()
+   local text = animgen.tagText(rect)
+   assert(text.startsWith('Leading text'), f'Text is trimmed: [{text}]')
+   assert(text.find('& trailing') != nil, f'Entities are expanded: [{text}]')
+   assert(text.endsWith('<raw>'), f'CDATA content is included: [{text}]')
+   assert(animgen.tagText(animgen.childTags(rect)[0]) is '', 'An empty element has no text')
+end
+
+@Test function MalformedInputRaises()
+   try
+      animgen.parseXML('<svg-animation><unclosed></svg-animation>', 'malformed sample')
+      assert(false, 'Malformed XML must raise')
+   except ex
+      assert(ex.message.find('malformed sample') != nil, f'The error names the origin: {ex.message}')
+   end
+
+   try
+      animgen.loadXML('temp:does_not_exist_anim.xml')
+      assert(false, 'A missing file must raise')
+   except ex
+      assert(ex.message.find('does_not_exist_anim.xml') != nil, f'The error names the path: {ex.message}')
+   end
+end
+
+@Test function ResolveSDK()
+   local sdk = animgen.resolveSDK(nil)
+   local err, _ = mSys.ResolvePath(f'{sdk}src/svg/gen_animation.tiri')
+   assert(err is ERR_Okay, f'The discovered SDK root contains the generator: {sdk}')
+
+   try
+      animgen.resolveSDK('temp:no_such_sdk_dir')
+      assert(false, 'An invalid SDK path must raise')
+   except ex
+      assert(ex.message.find('no_such_sdk_dir') != nil, f'The error names the searched path: {ex.message}')
+   end
+end
+
+-----------------------------------------------------------------------------------------------------------------------
+-- The real specification, src/svg/animation.xml
+
+local glSDK, glSpec
+
+function realSpec():str
+   if not glSpec then
+      glSDK = animgen.resolveSDK(nil)
+      local fl = io.open(f'{glSDK}src/svg/animation.xml', 'r')
+      assert(fl, 'Open animation.xml')
+      glSpec = fl.read('*a')
+      fl.close()
+   end
+   return glSpec
+end
+
+function generateFrom(Text:str!):table
+   return animgen.generate({ root = animgen.parseXML(Text, 'test spec'), sdk = glSDK })
+end
+
+function readFile(Path:str!):str
+   local fl = io.open(Path, 'r')
+   assert(fl, f'Open {Path}')
+   local text = fl.read('*a')
+   fl.close()
+   return text
+end
+
+@Test function RealSpecValidates()
+   local result = generateFrom(realSpec())
+   assert(#result.errors is 0, f'animation.xml must validate: {result.errors.concat("; ")}')
+   local names = { }
+   for element in values(result.ir.elements) do
+      names[element.ns is 'xvg' and f'xvg:{element.name}' or element.name] = true
+   end
+   for name in values(array<str> { 'rect', 'circle', 'ellipse', 'line', 'polygon', 'polyline', 'path', 'svg', 'text',
+         'use', 'g', 'a', 'image', 'xvg:shape', 'xvg:spiral', 'xvg:wave' }) do
+      assert(names[name], f'Phase 1 element "{name}" must be declared')
+   end
+end
+
+@Test function OutputIsDeterministicAndCurrent()
+   local first = generateFrom(realSpec())
+   local second = generateFrom(realSpec())
+   assert(first.header is second.header and first.source is second.source, 'Generation must be deterministic')
+   assert(readFile(f'{glSDK}src/svg/anim_generated.h') is first.header,
+      'anim_generated.h is stale; run cmake --build --preset agents-headers')
+   assert(readFile(f'{glSDK}src/svg/anim_generated.cpp') is first.source,
+      'anim_generated.cpp is stale; run cmake --build --preset agents-headers')
+end
+
+-- Each case applies one replacement to the real specification and expects a matching diagnostic.
+
+@Test function InvalidSpecsAreDiagnosed()
+   local rx = 'field="CornerX" unit-context="viewport-x" min="0"/>'
+   local cases = array<table> {
+      { '<element name="rect" class="VectorRectangle"', '<element name="rect" class="VectorNoSuchClass"',
+        'class "VectorNoSuchClass" has no documentation' },
+      { 'codec="length" field="CornerX"', 'codec="length" field="Matrices"',
+        'read-only field VectorRectangle.Matrices' },
+      { 'kotuku="MITER_ROUND"', 'kotuku="MITER_NOPE"', 'to unknown constant' },
+      { '<attr name="rx"      domain', '<attr name="rx" aliases="ry" domain', 'duplicate attribute "ry"' },
+      { rx, 'field="CornerX" unit-context="viewport-x" min="0" max="-1"/>', 'has min 0 > max -1' },
+      { rx, 'field="CornerX" unit-context="viewport-x" min="0"><bind slot="1" field="CornerX"/></attr>',
+        'slots must be contiguous' },
+      { rx, 'field="NoSuchField" unit-context="viewport-x"/>', 'binds unknown field VectorRectangle.NoSuchField' },
+      { 'member="RGB.Alpha"', 'member="RGB.Missing"', 'struct member GradientStop.RGB.Missing does not exist' },
+      { 'count-member="Count"', 'count-member="Missing"', 'struct RemapTransfer has no count member "Missing"' }
+   }
+   for case in values(cases) do
+      local spec = realSpec()
+      local first = spec.find(case[0])
+      assert(first and not spec.find(case[0], first + 1), f'The replacement target must be unique: {case[0]}')
+      local result = generateFrom(spec.replace(case[0], case[1]))
+      local found = false
+      for message in values(result.errors) do
+         if message.find(case[2]) then found = true end
+      end
+      assert(found, f'Expected "{case[2]}"; got: {result.errors.concat("; ")}')
+      assert(result.header is nil, 'No output is generated for an invalid specification')
+   end
+end
+
+-- Inspect the live dictionaries without creating effects that require a filter and initialised inputs.
+
+@Test function BoundFieldsExistOnLiveClasses()
+   local result = generateFrom(realSpec())
+   local checked = 0
+   for element in values(result.ir.elements) do
+      local name = element.parent_class ?? element.class
+      local meta = mSys.FindClass(name.lower().hash(), 0)
+      assert(meta, f'Unable to load {name}')
+      local function checkField(Name:str!)
+         local err, field = meta.mtFindField(animgen.camelName(Name).hash(true))
+         assert(err is ERR_Okay and field, f'{element.name}: missing {name}.{Name}')
+         assert((field.flags & FD_WRITE) != 0, f'{element.name}: {name}.{Name} must be writable after init')
+         checked++
+      end
+      for attr in values(element.attrs) do
+         if attr.field then checkField(attr.field) end
+         for slot in values(attr.binds) do checkField(slot.field) end
+         for input in values(attr.inputs) do
+            checkField(input.type_field)
+            checkField(input.ref_field)
+         end
+      end
+   end
+   assert(checked > 500, f'Expected the bound fields to be checked, got {checked}')
+end

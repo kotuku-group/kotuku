@@ -80,13 +80,89 @@ ERR svgState::parse_fe_blur(objVectorFilter *Filter, XTag &Tag) noexcept
    apply_primitive_colour_space(fx, Tag);
    if (!fx->init()) {
       parse_fe_param_maps(Filter, fx, Tag);
-      if (!result_name.empty()) parse_result(Self, fx, result_name);
+      scan_effect_animations(Tag, fx);
+      if (not result_name.empty()) parse_result(Self, fx, result_name);
       return ERR::Okay;
    }
    else {
       FreeResource(fx);
       return ERR::Init;
    }
+}
+
+//********************************************************************************************************************
+
+ERR svgState::parse_fe_drop_shadow(objVectorFilter *Filter, XTag &Tag) noexcept
+{
+   // A drop shadow is a blurred and offset copy of the input alpha, coloured by a flood and drawn below the input.
+   std::array<Object *, 5> stages {};
+   size_t count = 0;
+   auto cleanup = kt::Defer([&]() {
+      while (count) FreeResource(stages[--count]);
+   });
+   auto make_stage = [&](CLASSID Class, auto &Stage) {
+      if (NewObject(Class, &Stage) != ERR::Okay) return false;
+      stages[count++] = Stage;
+      return SetOwner(Stage, Filter) IS ERR::Okay;
+   };
+
+   objBlurFX *blur;
+   objOffsetFX *offset;
+   objFloodFX *flood;
+   objCompositeFX *mask;
+   objMergeFX *output;
+   if (not make_stage(CLASSID::BLURFX, blur) or not make_stage(CLASSID::OFFSETFX, offset) or
+       not make_stage(CLASSID::FLOODFX, flood) or not make_stage(CLASSID::COMPOSITEFX, mask) or
+       not make_stage(CLASSID::MERGEFX, output)) return ERR::NewObject;
+
+   double sx = 2, sy = -1, dx = 2, dy = 2, opacity = 1;
+   FRGB colour { 0, 0, 0, 1 };
+   std::string result;
+   for (const auto &attr : Tag.Attribs | std::views::drop(1)) {
+      const auto &value = attr.Value;
+      switch (strhash(attr.Name)) {
+         case SVF_in: parse_input_source(Self, blur, value); break;
+         case SVF_result: result = value; break;
+         case SVF_stdDeviation: read_numseq(value, { &sx, &sy }); break;
+         case SVF_dx: read_numseq(value, { &dx }); break;
+         case SVF_dy: read_numseq(value, { &dy }); break;
+         case SVF_flood_color: case SVF_flood_colour: {
+            VectorPainter paint {};
+            if (vec::ReadPainter(nullptr, value, &paint, nullptr) IS ERR::Okay) colour = paint.Colour;
+            break;
+         }
+         case SVF_flood_opacity: opacity = std::clamp(svtonum<double>(value), 0.0, 1.0); break;
+         case SVF_x: output->setX(SVGUnit(value)); break;
+         case SVF_y: output->setY(SVGUnit(value)); break;
+         case SVF_width: output->setWidth(SVGUnit(value)); break;
+         case SVF_height: output->setHeight(SVGUnit(value)); break;
+      }
+   }
+
+   blur->setSX(std::max(0.0, sx));
+   blur->setSY(std::max(0.0, sy < 0 ? sx : sy));
+   offset->setXOffset(dx);
+   offset->setYOffset(dy);
+   flood->setColour(colour);
+   flood->setOpacity(opacity);
+   if ((offset->setInput(blur) != ERR::Okay) or (mask->setInput(flood) != ERR::Okay) or
+       (mask->setMix(offset) != ERR::Okay) or (mask->setOperator(OP::IN) != ERR::Okay)) return ERR::InvalidValue;
+   for (auto effect : { (objFilterEffect *)blur, (objFilterEffect *)offset, (objFilterEffect *)flood,
+       (objFilterEffect *)mask, (objFilterEffect *)output }) {
+      apply_primitive_colour_space(effect, Tag);
+      if ((effect != output) and (effect->init() != ERR::Okay)) return ERR::Init;
+   }
+   const std::array layers {
+      MergeLayer { VSF::REFERENCE, mask->UID, 1, 1 },
+      MergeLayer { blur->SourceType, blur->Input ? blur->Input->UID : 0, 1, 1 }
+   };
+   if ((output->setLayers(layers) != ERR::Okay) or (output->init() != ERR::Okay)) return ERR::Init;
+
+   Self->DropShadows.emplace(blur->UID, extSVG::DropShadowEffects { offset->UID, flood->UID, output->UID });
+   scan_effect_animations(Tag, blur);
+   if (not result.empty()) parse_result(Self, output, std::move(result));
+   count = 0;
+   return ERR::Okay;
 }
 
 //********************************************************************************************************************
@@ -119,7 +195,8 @@ ERR svgState::parse_fe_offset(objVectorFilter *Filter, XTag &Tag) noexcept
    parse_filter_resampling(Self, Tag, fx);
    apply_primitive_colour_space(fx, Tag);
    if (!fx->init()) {
-      if (!result_name.empty()) parse_result(Self, fx, result_name);
+      scan_effect_animations(Tag, fx);
+      if (not result_name.empty()) parse_result(Self, fx, result_name);
       return ERR::Okay;
    }
    else {
@@ -179,7 +256,8 @@ ERR svgState::parse_fe_tile(objVectorFilter *Filter, XTag &Tag) noexcept
    parse_filter_resampling(Self, Tag, fx);
    apply_primitive_colour_space(fx, Tag);
    if (!fx->init()) {
-      if (!result_name.empty()) parse_result(Self, fx, result_name);
+      scan_effect_animations(Tag, fx);
+      if (not result_name.empty()) parse_result(Self, fx, result_name);
       return ERR::Okay;
    }
    else {
@@ -214,6 +292,7 @@ ERR svgState::parse_fe_merge(objVectorFilter *Filter, XTag &Tag) noexcept
 
    std::vector<MergeLayer> layers;
    for (auto &child : Tag.Children) {
+      if (not child.isTag() or is_value_animation(svg_tag_hash(child))) continue;
       if (svg_tag_hash(child) != SVF_feMergeNode) {
          log.warning("Unrecognised feMerge child node '%s'", child.name());
          continue;
@@ -296,7 +375,8 @@ ERR svgState::parse_fe_merge(objVectorFilter *Filter, XTag &Tag) noexcept
    apply_primitive_colour_space(fx, Tag);
 
    if (!fx->init()) {
-      if (!result_name.empty()) parse_result(Self, fx, result_name);
+      scan_effect_animations(Tag, fx);
+      if (not result_name.empty()) parse_result(Self, fx, result_name);
       return ERR::Okay;
    }
    else {
@@ -408,7 +488,8 @@ ERR svgState::parse_fe_colour_matrix(objVectorFilter *Filter, XTag &Tag) noexcep
 
    apply_primitive_colour_space(fx, Tag);
    if (!fx->init()) {
-      if (!result_name.empty()) parse_result(Self, fx, result_name);
+      scan_effect_animations(Tag, fx);
+      if (not result_name.empty()) parse_result(Self, fx, result_name);
       return ERR::Okay;
    }
    else {
@@ -522,7 +603,8 @@ ERR svgState::parse_fe_convolve_matrix(objVectorFilter *Filter, XTag &Tag) noexc
    apply_primitive_colour_space(fx, Tag);
    if (!fx->init()) {
       parse_fe_param_maps(Filter, fx, Tag);
-      if (!result_name.empty()) parse_result(Self, fx, result_name);
+      scan_effect_animations(Tag, fx);
+      if (not result_name.empty()) parse_result(Self, fx, result_name);
       return ERR::Okay;
    }
    else {
@@ -911,7 +993,7 @@ ERR svgState::parse_fe_lighting(objVectorFilter *Filter, XTag &Tag, LT Type) noe
          }
       }
 
-      parse_light_animations(fx, light_index, Child);
+      Self->LightSettings.insert_or_assign(std::make_pair(fx->UID, light_index), options);
       light_index++;
       return ERR::Okay;
    };
@@ -922,7 +1004,7 @@ ERR svgState::parse_fe_lighting(objVectorFilter *Filter, XTag &Tag, LT Type) noe
    ERR light_error = ERR::Okay;
    if (combined) {
       for (auto &child : Tag.Children) {
-         if (not child.isTag()) continue;
+         if (not child.isTag() or is_value_animation(svg_tag_hash(child))) continue;
          if (((child.NamespaceID IS glKotukuNamespace) or (child.NamespaceID IS glKotukuSVGNamespace)) and
              (svg_tag_hash(child) IS SVF_kotuku_param)) continue;
          if (svg_tag_is(child, SVF_desc) or svg_tag_is(child, SVF_title) or iequals("metadata", child.name())) {
@@ -935,10 +1017,12 @@ ERR svgState::parse_fe_lighting(objVectorFilter *Filter, XTag &Tag, LT Type) noe
          else log.warning("Unrecognised %s child node '%s'", Tag.name(), child.name());
       }
    }
-   else if (not Tag.Children.empty()) {
-      auto &child = Tag.Children.front();
-      if ((not normal_map) or svg_tag_is(child, SVF_fePointLight) or svg_tag_is(child, SVF_feSpotLight) or
-          svg_tag_is(child, SVF_feDistantLight)) light_error = parse_light(child, false);
+   else for (auto &child : Tag.Children) {
+      if (svg_tag_is(child, SVF_fePointLight) or svg_tag_is(child, SVF_feSpotLight) or
+          svg_tag_is(child, SVF_feDistantLight)) {
+         light_error = parse_light(child, false);
+         break;
+      }
    }
 
    if (light_error != ERR::Okay) {
@@ -949,67 +1033,13 @@ ERR svgState::parse_fe_lighting(objVectorFilter *Filter, XTag &Tag, LT Type) noe
    apply_primitive_colour_space(fx, Tag);
    if (!fx->init()) {
       if (combined) parse_fe_param_maps(Filter, fx, Tag);
-      if (!result_name.empty()) parse_result(Self, fx, result_name);
+      scan_effect_animations(Tag, fx);
+      if (not result_name.empty()) parse_result(Self, fx, result_name);
       return ERR::Okay;
    }
    else {
       FreeResource(fx);
       return ERR::Init;
-   }
-}
-
-//********************************************************************************************************************
-// <animate> and <set> children of a light source element animate the light's attributes, such as feSpotLight's
-// pointsAtX.  The animations target the light at Index of the LightingFX, starting from its parsed geometry.
-
-void svgState::parse_light_animations(objLightingFX *Effect, int Index, XTag &Light) noexcept
-{
-   kt::Log log(__FUNCTION__);
-
-   LightGeometry base;
-   bool have_base = false;
-
-   for (auto &child : Light.Children) {
-      if (not child.isTag()) continue;
-      const bool set = svg_tag_is(child, SVF_set);
-      if ((not set) and (not svg_tag_is(child, SVF_animate))) {
-         if ((not svg_tag_is(child, SVF_desc)) and (not svg_tag_is(child, SVF_title))) {
-            log.warning("Unsupported %s child node '%s'", Light.name(), child.name());
-         }
-         continue;
-      }
-
-      if ((not have_base) and (Effect->getLight(Index, &base) != ERR::Okay)) return;
-      have_base = true;
-
-      auto &new_anim = Self->Animations.emplace_back(anim_light { Self, Effect->UID, Index, base });
-      auto &anim = std::get<anim_light>(new_anim);
-
-      for (int a=1; a < std::ssize(child.Attribs); a++) {
-         auto &value = child.Attribs[a].Value;
-         if (value.empty()) continue;
-         const auto hash = strhash(child.Attribs[a].Name);
-         if ((hash IS SVF_href) or (hash IS SVF_xlink_href)) {
-            log.warning("The href of an animation in %s is not supported; the light is animated.", Light.name());
-         }
-         else set_anim_property(anim, child, hash, value);
-      }
-
-      if (set) {
-         anim.calc_mode = CMODE::DISCRETE;
-         anim.non_interpolating = true;
-      }
-
-      if (auto member = light_member(anim.base, strhash(anim.target_attrib))) {
-         if (not anim.prepare(*member)) {
-            log.warning("Invalid animation values for %s.%s.", Light.name(), anim.target_attrib.c_str());
-            Self->Animations.pop_back();
-         }
-      }
-      else {
-         log.warning("%s cannot animate the '%s' attribute.", Light.name(), anim.target_attrib.c_str());
-         Self->Animations.pop_back();
-      }
    }
 }
 
@@ -1115,7 +1145,8 @@ ERR svgState::parse_fe_displacement_map(objVectorFilter *Filter, XTag &Tag) noex
    apply_primitive_colour_space(fx, Tag);
 
    if (!fx->init()) {
-      if (!result_name.empty()) parse_result(Self, fx, result_name);
+      scan_effect_animations(Tag, fx);
+      if (not result_name.empty()) parse_result(Self, fx, result_name);
       return ERR::Okay;
    }
    else {
@@ -1182,6 +1213,7 @@ bool svgState::parse_fe_param_maps(objVectorFilter *Filter, objFilterEffect *Eff
       for (size_t i = 1; i < child.Attribs.size(); i++) {
          const auto &attribute = child.Attribs[i];
 
+         if (attribute.Name IS "id") continue;
          if ((attribute.Name IS "xmlns") or attribute.Name.starts_with("xmlns:")) continue;
 
          const auto name = std::ranges::find(attributes, attribute.Name);
@@ -1480,7 +1512,8 @@ template<class FX> ERR svgState::parse_fe_cellular(objVectorFilter *Filter, XTag
    apply_primitive_colour_space(fx, Tag);
    if (!fx->init()) {
       parse_fe_param_maps(Filter, fx, Tag);
-      if (!result_name.empty()) parse_result(Self, fx, result_name);
+      scan_effect_animations(Tag, fx);
+      if (not result_name.empty()) parse_result(Self, fx, result_name);
 
       if (Tag.hasChildTags()) {
          auto stops = process_gradient_stops(Tag);
@@ -1715,7 +1748,8 @@ ERR svgState::parse_fe_paving(objVectorFilter *Filter, XTag &Tag) noexcept
    apply_primitive_colour_space(fx, Tag);
    if (!fx->init()) {
       parse_fe_param_maps(Filter, fx, Tag);
-      if (!result_name.empty()) parse_result(Self, fx, result_name);
+      scan_effect_animations(Tag, fx);
+      if (not result_name.empty()) parse_result(Self, fx, result_name);
 
       if (Tag.hasChildTags()) {
          auto stops = process_gradient_stops(Tag);
@@ -1886,6 +1920,7 @@ ERR svgState::parse_fe_halftone(objVectorFilter *Filter, XTag &Tag) noexcept
       return error;
    }
    parse_fe_param_maps(Filter, fx, Tag);
+   scan_effect_animations(Tag, fx);
    if (not result_name.empty()) parse_result(Self, fx, result_name);
    return ERR::Okay;
 }
@@ -2087,7 +2122,7 @@ ERR svgState::parse_fe_scatter(objVectorFilter *Filter, XTag &Tag) noexcept
    for (auto &child : Tag.Children) {
       if (not child.isTag()) continue;
       const auto hash = svg_tag_hash(child);
-      if (hash IS SVF_kotuku_param) continue;
+      if ((hash IS SVF_kotuku_param) or is_value_animation(hash)) continue;
       if ((hash != SVF_kotuku_particle) or ((child.NamespaceID != glKotukuNamespace) and
           (child.NamespaceID != glKotukuSVGNamespace))) {
          log.warning("Unrecognised %s child node '%s'", Tag.name(), child.name());
@@ -2159,7 +2194,8 @@ ERR svgState::parse_fe_scatter(objVectorFilter *Filter, XTag &Tag) noexcept
    apply_primitive_colour_space(fx, Tag);
    if (!fx->init()) {
       parse_fe_param_maps(Filter, fx, Tag);
-      if (!result_name.empty()) parse_result(Self, fx, result_name);
+      scan_effect_animations(Tag, fx);
+      if (not result_name.empty()) parse_result(Self, fx, result_name);
       return ERR::Okay;
    }
    else {
@@ -2343,6 +2379,7 @@ ERR svgState::parse_fe_flow(objVectorFilter *Filter, XTag &Tag) noexcept
    }
 
    parse_fe_param_maps(Filter, fx, Tag);
+   scan_effect_animations(Tag, fx);
    if (not result_name.empty()) parse_result(Self, fx, result_name);
 
    if (Tag.hasChildTags()) {
@@ -2474,6 +2511,7 @@ ERR svgState::parse_fe_gabor(objVectorFilter *Filter, XTag &Tag) noexcept
    }
 
    parse_fe_param_maps(Filter, fx, Tag);
+   scan_effect_animations(Tag, fx);
    if (not result_name.empty()) parse_result(Self, fx, result_name);
 
    if (Tag.hasChildTags()) {
@@ -2666,6 +2704,7 @@ ERR svgState::parse_fe_weave(objVectorFilter *Filter, XTag &Tag) noexcept
    }
 
    parse_fe_param_maps(Filter, fx, Tag);
+   scan_effect_animations(Tag, fx);
    if (not result_name.empty()) parse_result(Self, fx, result_name);
 
    if (Tag.hasChildTags()) {
@@ -2869,7 +2908,8 @@ ERR svgState::parse_fe_gradient_map(objVectorFilter *Filter, XTag &Tag) noexcept
 
    apply_primitive_colour_space(fx, Tag);
    if (!fx->init()) {
-      if (!result_name.empty()) parse_result(Self, fx, result_name);
+      scan_effect_animations(Tag, fx);
+      if (not result_name.empty()) parse_result(Self, fx, result_name);
 
       if (Tag.hasChildTags()) {
          auto stops = process_gradient_stops(Tag);
@@ -3041,7 +3081,8 @@ ERR svgState::parse_fe_math(objVectorFilter *Filter, XTag &Tag) noexcept
 
    apply_primitive_colour_space(fx, Tag);
    if (!fx->init()) {
-      if (!result_name.empty()) parse_result(Self, fx, result_name);
+      scan_effect_animations(Tag, fx);
+      if (not result_name.empty()) parse_result(Self, fx, result_name);
       return ERR::Okay;
    }
    else {
@@ -3212,7 +3253,8 @@ ERR svgState::parse_fe_channel(objVectorFilter *Filter, XTag &Tag) noexcept
 
    apply_primitive_colour_space(fx, Tag);
    if (!fx->init()) {
-      if (!result_name.empty()) parse_result(Self, fx, result_name);
+      scan_effect_animations(Tag, fx);
+      if (not result_name.empty()) parse_result(Self, fx, result_name);
       return ERR::Okay;
    }
    else {
@@ -3317,7 +3359,8 @@ ERR svgState::parse_fe_lookup(objVectorFilter *Filter, XTag &Tag) noexcept
 
    apply_primitive_colour_space(fx, Tag);
    if (!fx->init()) {
-      if (!result_name.empty()) parse_result(Self, fx, result_name);
+      scan_effect_animations(Tag, fx);
+      if (not result_name.empty()) parse_result(Self, fx, result_name);
       return ERR::Okay;
    }
    else {
@@ -3453,6 +3496,7 @@ ERR svgState::parse_fe_refraction(objVectorFilter *Filter, XTag &Tag) noexcept
    }
 
    parse_fe_param_maps(Filter, fx, Tag);
+   scan_effect_animations(Tag, fx);
    if (not result_name.empty()) parse_result(Self, fx, result_name);
    return ERR::Okay;
 }
@@ -3569,6 +3613,8 @@ ERR svgState::parse_fe_symmetry(objVectorFilter *Filter, XTag &Tag) noexcept
       return error;
    }
 
+   scan_effect_animations(Tag, fx);
+
    if (not result_name.empty()) parse_result(Self, fx, result_name);
    return ERR::Okay;
 }
@@ -3678,6 +3724,8 @@ ERR svgState::parse_fe_contour(objVectorFilter *Filter, XTag &Tag) noexcept
       FreeResource(fx);
       return error;
    }
+
+   scan_effect_animations(Tag, fx);
 
    if (not result_name.empty()) parse_result(Self, fx, result_name);
 
@@ -3797,6 +3845,7 @@ ERR svgState::parse_fe_edge(objVectorFilter *Filter, XTag &Tag) noexcept
    }
 
    parse_fe_param_maps(Filter, fx, Tag);
+   scan_effect_animations(Tag, fx);
    if (not result_name.empty()) parse_result(Self, fx, result_name);
    return ERR::Okay;
 }
@@ -3871,6 +3920,7 @@ ERR svgState::parse_fe_motion_blur(objVectorFilter *Filter, XTag &Tag) noexcept
    }
 
    parse_fe_param_maps(Filter, fx, Tag);
+   scan_effect_animations(Tag, fx);
    if (not result_name.empty()) parse_result(Self, fx, result_name);
    return ERR::Okay;
 }
@@ -3949,6 +3999,7 @@ ERR svgState::parse_fe_radial_blur(objVectorFilter *Filter, XTag &Tag) noexcept
    }
 
    parse_fe_param_maps(Filter, fx, Tag);
+   scan_effect_animations(Tag, fx);
    if (not result_name.empty()) parse_result(Self, fx, result_name);
    return ERR::Okay;
 }
@@ -4056,6 +4107,7 @@ ERR svgState::parse_fe_percentile(objVectorFilter *Filter, XTag &Tag) noexcept
    }
 
    parse_fe_param_maps(Filter, fx, Tag);
+   scan_effect_animations(Tag, fx);
    if (not result_name.empty()) parse_result(Self, fx, result_name);
    return ERR::Okay;
 }
@@ -4086,6 +4138,7 @@ ERR svgState::parse_fe_component_xfer(objVectorFilter *Filter, XTag &Tag) noexce
    }
 
    for (auto &child : Tag.Children) {
+      if (not child.isTag() or is_value_animation(svg_tag_hash(child))) continue;
       auto child_name = svg_local_name(child);
       if (wildcmp("feFunc?", std::string(child_name))) {
          auto cmp = CMP::NIL;
@@ -4112,6 +4165,7 @@ ERR svgState::parse_fe_component_xfer(objVectorFilter *Filter, XTag &Tag) noexce
                case SVF_exponent:    read_numseq(child.Attribs[a].Value, { &exp }); break;
                case SVF_offset:      read_numseq(child.Attribs[a].Value, { &offset }); break;
                case SVF_mask:        svtonum(child.Attribs[a].Value, mask); break;
+               case SVF_id:          break;
                case SVF_tableValues: {
                   values = read_array<double>(child.Attribs[a].Value);
                   break;
@@ -4129,6 +4183,7 @@ ERR svgState::parse_fe_component_xfer(objVectorFilter *Filter, XTag &Tag) noexce
 
          if (const auto extension = find_kotuku_attrib(Self, child, "type")) type = strhash(*extension);
 
+         if (not type) type = SVF_identity;
          if (type) {
             // An empty tableValues list is equivalent to the identity function for table and discrete types.
 
@@ -4163,7 +4218,8 @@ ERR svgState::parse_fe_component_xfer(objVectorFilter *Filter, XTag &Tag) noexce
 
    apply_primitive_colour_space(fx, Tag);
    if (!fx->init()) {
-      if (!result_name.empty()) parse_result(Self, fx, result_name);
+      scan_effect_animations(Tag, fx);
+      if (not result_name.empty()) parse_result(Self, fx, result_name);
       return ERR::Okay;
    }
    else {
@@ -4314,8 +4370,8 @@ ERR svgState::parse_fe_composite(objVectorFilter *Filter, XTag &Tag) noexcept
    apply_primitive_colour_space(fx, Tag);
 
    if (!fx->init()) {
-      for (const auto &child : Tag.Children) parse_definition_animation(child, fx, SVF_in);
-      if (!result_name.empty()) parse_result(Self, fx, result_name);
+      scan_effect_animations(Tag, fx);
+      if (not result_name.empty()) parse_result(Self, fx, result_name);
       return ERR::Okay;
    }
    else {
@@ -4367,7 +4423,8 @@ ERR svgState::parse_fe_flood(objVectorFilter *Filter, XTag &Tag) noexcept
 
    apply_primitive_colour_space(fx, Tag);
    if (!fx->init()) {
-      if (!result_name.empty()) parse_result(Self, fx, result_name);
+      scan_effect_animations(Tag, fx);
+      if (not result_name.empty()) parse_result(Self, fx, result_name);
       return ERR::Okay;
    }
    else {
@@ -4438,7 +4495,8 @@ ERR svgState::parse_fe_turbulence(objVectorFilter *Filter, XTag &Tag) noexcept
             return log.warning(error);
          }
       }
-      if (!result_name.empty()) parse_result(Self, fx, result_name);
+      scan_effect_animations(Tag, fx);
+      if (not result_name.empty()) parse_result(Self, fx, result_name);
       return ERR::Okay;
    }
    else {
@@ -4589,7 +4647,8 @@ ERR svgState::parse_fe_fractal_noise(objVectorFilter *Filter, XTag &Tag) noexcep
    apply_primitive_colour_space(fx, Tag);
    if (!fx->init()) {
       parse_fe_param_maps(Filter, fx, Tag);
-      if (!result_name.empty()) parse_result(Self, fx, result_name);
+      scan_effect_animations(Tag, fx);
+      if (not result_name.empty()) parse_result(Self, fx, result_name);
 
       if (Tag.hasChildTags()) {
          auto stops = process_gradient_stops(Tag);
@@ -4667,7 +4726,8 @@ ERR svgState::parse_fe_morphology(objVectorFilter *Filter, XTag &Tag) noexcept
 
    apply_primitive_colour_space(fx, Tag);
    if (!fx->init()) {
-      if (!result_name.empty()) parse_result(Self, fx, result_name);
+      scan_effect_animations(Tag, fx);
+      if (not result_name.empty()) parse_result(Self, fx, result_name);
       return ERR::Okay;
    }
    else {
@@ -4699,6 +4759,26 @@ static ERR parse_filter_view_box(extSVG *Self, const XTag &Tag, Effect *FX)
    if (not next_value(value).empty()) return ERR::InvalidValue;
 
    return FX->setViewBox(std::span<const double>(fields));
+}
+
+//********************************************************************************************************************
+// Instantiate a referenced vector in the scene's definitions when the document has not rendered it directly.
+
+ERR svgState::resolve_filter_source(XTag &Tag, std::string_view Reference) noexcept
+{
+   const auto name = uri_name(Reference);
+   if (name.empty()) return ERR::FieldNotSet;
+   if (Self->Scene->findDef(name, nullptr) IS ERR::Okay) return ERR::Okay;
+
+   const auto tag = find_href_tag(Self, name);
+   if (not tag) return ERR::Search;
+
+   auto state = *this;
+   state.m_processing_definition = true;
+   objVector *vector = nullptr;
+   const auto error = state.process_tag(*tag, Tag, Self->Scene, vector);
+   if (error != ERR::Okay) return error;
+   return Self->Scene->findDef(name, nullptr);
 }
 
 //********************************************************************************************************************
@@ -4742,41 +4822,17 @@ ERR svgState::parse_fe_source(objVectorFilter *Filter, XTag &Tag, std::string_vi
    }
 
    auto error = parse_filter_view_box(Self, Tag, fx);
-   objVector *vector = nullptr;
-   OBJECTPTR def = nullptr;
-   if (error != ERR::Okay) {
-      FreeResource(fx);
-      return required ? log.warning(error) : ERR::Okay;
+   if (error IS ERR::Okay) error = resolve_filter_source(Tag, Reference);
+   if (error IS ERR::Okay) error = fx->setSourceName(uri_name(Reference));
+   if (error IS ERR::Okay) {
+      apply_primitive_colour_space(fx, Tag);
+      error = fx->init();
    }
-   if (!Reference.empty()) {
-      if (Self->Scene->findDef(Reference, &def) IS ERR::Okay) vector = (objVector *)def;
-      else {
-         // The reference is not an existing vector but should be a pre-registered declaration that would allow
-         // us to create it.  Note that creation only occurs once.  Subsequent use of the ID will result in the
-         // live reference being found.
-
-         if (auto tagref = find_href_tag(Self, Reference)) {
-            auto state = *this;
-            state.m_processing_definition = true;
-            state.process_tag(*tagref, Tag, Self->Scene, vector);
-         }
-         else log.warning("Element id '%.*s' not found.", int(Reference.size()), Reference.data());
-      }
-
-      if (vector) {
-         error = fx->setSourceName(Reference);
-         if (error IS ERR::Okay) {
-            apply_primitive_colour_space(fx, Tag);
-            error = fx->init();
-         }
-         if (error IS ERR::Okay) {
-            if (!result_name.empty()) parse_result(Self, fx, result_name);
-            return ERR::Okay;
-         }
-      }
-      else error = ERR::Search;
+   if (error IS ERR::Okay) {
+      scan_effect_animations(Tag, fx);
+      if (not result_name.empty()) parse_result(Self, fx, result_name);
+      return ERR::Okay;
    }
-   else error = ERR::FieldNotSet;
 
    FreeResource(fx);
    if (required) return log.warning(error);
@@ -4872,8 +4928,61 @@ ERR svgState::parse_fe_image(objVectorFilter *Filter, XTag &Tag) noexcept
       else return ERR::Okay;
    }
    else {
-      if (!result_name.empty()) parse_result(Self, fx, result_name);
+      scan_effect_animations(Tag, fx);
+      if (not result_name.empty()) parse_result(Self, fx, result_name);
       return ERR::Okay;
+   }
+}
+
+//********************************************************************************************************************
+
+void svgState::scan_effect_animations(XTag &Tag, objFilterEffect *Effect) noexcept
+{
+   const auto count = Self->Animations.size();
+   const auto ids = Self->AnimationTargets.size();
+   scan_definition_animations(Tag, Effect);
+
+   bool animated_stops = false;
+   int layer = 0, particle = 0, light = 0, stop = 0;
+   for (auto &child : Tag.Children) {
+      if (not child.isTag()) continue;
+      switch (svg_tag_hash(child)) {
+         case SVF_feMergeNode: scan_definition_animations(child, Effect, layer++); break;
+         case SVF_kotuku_particle: scan_definition_animations(child, Effect, particle++); break;
+         case kt::strhash("feFuncR"): case kt::strhash("feFuncG"):
+         case kt::strhash("feFuncB"): case kt::strhash("feFuncA"):
+            scan_definition_animations(child, Effect);
+            break;
+         case SVF_fePointLight: case SVF_feSpotLight: case SVF_feDistantLight: {
+            LightGeometry geometry;
+            if ((Effect->classID() IS CLASSID::LIGHTINGFX) and
+                (((objLightingFX *)Effect)->getLight(light, &geometry) IS ERR::Okay)) {
+               scan_definition_animations(child, Effect, light++);
+            }
+            break;
+         }
+         case SVF_kotuku_param:
+            if (auto key = child.attrib("target")) {
+               std::string existing;
+               if (acGetKey(Effect, *key, existing) IS ERR::Okay) {
+                  scan_definition_animations(child, Effect, -1, *key);
+               }
+            }
+            break;
+         case kt::strhash("stop"):
+            if (FindField(Effect, kt::fieldhash("Stops"), nullptr) and scan_stop_animations(child, Effect, stop++)) {
+               animated_stops = true;
+            }
+            break;
+      }
+   }
+
+   if (animated_stops) Self->AnimatedStops.try_emplace(Effect->UID, parse_gradient_stops(Tag));
+
+   // Saving the visible names here preserves SVG's nearest preceding definition when a result name is reused.
+   if ((count != Self->Animations.size()) or (ids != Self->AnimationTargets.size())) {
+      auto &inputs = Self->EffectInputs[Effect->UID];
+      for (const auto &[name, producer] : Self->Effects) inputs.emplace(name, producer->UID);
    }
 }
 
@@ -4961,7 +5070,12 @@ void svgState::proc_filter(XTag &Tag) noexcept
       if ((!id.empty()) and (!filter->init())) {
          SetName(filter, id);
 
-         for (auto child : Tag.Children) {
+         auto outer_results = std::move(Self->Effects);
+         Self->Effects.clear();
+         scan_definition_animations(Tag, filter);
+
+         for (auto &child : Tag.Children) {
+            if (not child.isTag() or is_value_animation(svg_tag_hash(child))) continue;
             log.trace("Parsing filter element '%s'", child.name());
 
             switch(svg_tag_hash(child)) {
@@ -4972,7 +5086,7 @@ void svgState::proc_filter(XTag &Tag) noexcept
                case SVF_feColorMatrix:       // American spelling
                case SVF_feColourMatrix:      parse_fe_colour_matrix(filter, child); break;
                case SVF_feConvolveMatrix:    parse_fe_convolve_matrix(filter, child); break;
-               case SVF_feDropShadow:        log.warning("Support for feDropShadow not yet implemented."); break;
+               case SVF_feDropShadow:        parse_fe_drop_shadow(filter, child); break;
                case SVF_feBlend:             // Blend and composite share the same code.
                case SVF_feComposite:         parse_fe_composite(filter, child); break;
                case SVF_feFlood:             parse_fe_flood(filter, child); break;
@@ -5151,7 +5265,9 @@ void svgState::proc_filter(XTag &Tag) noexcept
             }
          }
 
-         Self->Effects.clear();
+         auto &results = Self->FilterResults[filter->UID];
+         for (const auto &[name, effect] : Self->Effects) results.emplace(name, effect->UID);
+         Self->Effects = std::move(outer_results);
 
          if (!Self->Cloning) Self->Scene->addDef(id, filter);
 

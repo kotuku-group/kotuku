@@ -2,9 +2,14 @@
 // https://www.w3.org/TR/SVG11/animate.html#ToAttribute
 // https://www.w3.org/TR/2001/REC-smil-animation-20010904
 
+#include <array>
 #include <cmath>
+#include <limits>
+#include <optional>
+#include <span>
 #include <string>
 #include "anim_timeline.h"
+#include "anim_generated.h"
 
 static const double DEG2RAD = 0.01745329251994329576923690768489;  // Multiple any angle by this value to convert to radians
 static const double RAD2DEG = 57.295779513082320876798154814105;
@@ -129,16 +134,16 @@ public:
    double get_total_dist();
    double get_dimension(objVector &, FIELD);
    double get_numeric_value(objVector &, FIELD);
+   template <class PARSE> double sample_scalar(PARSE &&, bool = true);
    double interpolate_numeric(double, double, double) const;
+   double interpolate_numeric(double, double, double, double, bool = true) const;
    static double interval_seek(double, double, double) noexcept;
    static double mod_seek(double, int) noexcept;
    static double spline_seek(const spline_path &, double) noexcept;
    size_t value_interval(size_t Count, double &Progress) const noexcept;
    size_t discrete_index(size_t Count) const noexcept;
    std::string get_string();
-   FRGB get_colour_value(objVector &);
-   void set_orig_value(svgState &);
-   std::string read_orig_value(objVector &, const std::string &);
+   FRGB get_colour_value(Object &);
 
    virtual bool is_valid() {
       if (values.size() >= 2) return true;
@@ -221,19 +226,25 @@ class anim_value : public anim_base {
    bool list_prepared = false;
    std::optional<double> list_percent_extent;
 
-   bool sample_list(uint32_t, number_list &, objVectorText * = nullptr);
    bool prepare_path();
    bool select_path_frames(const PATH *&, const PATH *&, double &);
 
 public:
    double root_font_size = 16;
    bool prepare_list(uint32_t, objVectorText * = nullptr);
-   XTag *tag = nullptr;
+   bool sample_list(uint32_t, number_list &, objVectorText * = nullptr);
+   XTag *tag = nullptr; // The target element's tag
+   int source_tag_id;   // The animation element's position in the source XML
+   AnimTarget location;
+   std::string_view transform_function; // For animateTransform on definition objects
 
-   anim_value(extSVG *pSVG, OBJECTID pTarget, XTag *pTag) : anim_base(pSVG, pTarget), tag(pTag) { }
-   bool set_value(objVector &Vector);
-   void set_scalar_value(objVector &Vector);
+   anim_value(extSVG *pSVG, OBJECTID pTarget, XTag *pTag, int SourceTagID = 0) :
+      anim_base(pSVG, pTarget), tag(pTag), source_tag_id(SourceTagID) { }
+   bool set_value(Object &, const AnimAttrDesc &, const AnimTarget &);
    void apply_path(objVectorPath &Path);
+   void set_orig_value(svgState &);
+   std::string read_orig_value(Object &, const std::string &);
+   std::string read_base_value(Object &, const AnimAttrDesc &, const AnimTarget &, const std::string &);
 
    bool is_valid() override {
       // A single path keyframe is valid and applies for the whole duration.
@@ -243,39 +254,14 @@ public:
 };
 
 //********************************************************************************************************************
-// Animates a numeric attribute of a light source element, such as feSpotLight's pointsAtX.  The light belongs to a
-// LightingFX, so target_vector holds the UID of that effect rather than a vector.  Every animation of a light starts
-// from the same base geometry, which is the light as parsed.
+// The value source for apply_generated_attr(): an animation to sample at its current time, or a fixed value when an
+// effect is removed and the base value is restored.
 
-class anim_light : public anim_base {
-public:
-   LightGeometry base;    // Geometry of the light before animation
-   int light_index = 0;   // Index of the light within the effect
-   bool applied = false;  // True if the animation contributed to the last frame
-   std::vector<double> samples;
-
-   anim_light(extSVG *pSVG, OBJECTID pEffect, int pIndex, const LightGeometry &pBase) :
-      anim_base(pSVG, pEffect), base(pBase), light_index(pIndex) { }
-
-   bool prepare(double);
-   void apply(LightGeometry &);
+struct AnimSample {
+   anim_value *anim = nullptr;
+   std::string_view value;
+   [[nodiscard]] bool restoring() const noexcept { return not anim; }
 };
-
-//********************************************************************************************************************
-
-// A definition stores its imported value and resolves named filter inputs while their scope is available.
-// An empty sample in a to-only animation takes the underlying value.
-using definition_sample = std::variant<std::monostate, VSPREAD, VUNIT, VSF, OBJECTID>;
-
-class anim_definition : public anim_base {
-public:
-   using anim_base::anim_base;
-   definition_sample base;
-   std::vector<definition_sample> samples;
-   bool applied = false;
-};
-
-//********************************************************************************************************************
 
 template <class T = float> double get_angle(kt::POINT<T> &A, kt::POINT<T> &B) {
    return std::atan2(B.y - A.y, B.x - A.x) * RAD2DEG;

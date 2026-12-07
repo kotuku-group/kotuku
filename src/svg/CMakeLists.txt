@@ -8,6 +8,41 @@ idl_gen ("${MOD}.tdl" NAME ${MOD}_defs
 
 idl_compile ("${MOD}.tdl" NAME ${MOD}_idl OUTPUT "${CMAKE_CURRENT_SOURCE_DIR}/${MOD}_def.c")
 
+# The animation lookup tables are generated from animation.xml and the class and module documentation.  The output is
+# checked in, so only the build_headers stamp is tracked for cleaning.
+
+if (KOTUKU_DEFS_AVAILABLE)
+   set (ANIM_GEN_SCRIPT "${CMAKE_CURRENT_SOURCE_DIR}/gen_animation.tiri")
+   set (ANIM_GEN_STAMP "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/svg_anim_gen.stamp")
+   file (GLOB ANIM_GEN_CLASS_DOCS CONFIGURE_DEPENDS
+      "${PROJECT_SOURCE_DIR}/docs/xml/modules/classes/vector*.xml"
+      "${PROJECT_SOURCE_DIR}/docs/xml/modules/classes/gradient*.xml"
+      "${PROJECT_SOURCE_DIR}/docs/xml/modules/classes/filtereffect.xml"
+      "${PROJECT_SOURCE_DIR}/docs/xml/modules/classes/*fx.xml")
+
+   add_custom_command (OUTPUT "${ANIM_GEN_STAMP}"
+      COMMAND ${ORIGO_CMD} "${ANIM_GEN_SCRIPT}" "--log-warning" "sdk=${PROJECT_SOURCE_DIR}"
+         "src=${CMAKE_CURRENT_SOURCE_DIR}/animation.xml"
+         "output-header=${CMAKE_CURRENT_SOURCE_DIR}/anim_generated.h"
+         "output-source=${CMAKE_CURRENT_SOURCE_DIR}/anim_generated.cpp"
+      COMMAND ${CMAKE_COMMAND} -E touch "${ANIM_GEN_STAMP}"
+      WORKING_DIRECTORY ${PROJECT_SOURCE_DIR}
+      DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/animation.xml" "${ANIM_GEN_SCRIPT}"
+         "${PROJECT_SOURCE_DIR}/docs/xml/modules/core.xml"
+         "${PROJECT_SOURCE_DIR}/docs/xml/modules/vector.xml" "${PROJECT_SOURCE_DIR}/docs/xml/modules/filter.xml"
+         ${ANIM_GEN_CLASS_DOCS}
+      COMMENT "Generating SVG animation tables from animation.xml"
+      VERBATIM)
+
+   add_custom_target (svg_anim_gen DEPENDS "${ANIM_GEN_STAMP}")
+   register_generated_header_target (svg_anim_gen)
+   # The header presets also run with BUILD_DEFS disabled. Order metadata generation in those builds too.
+   cmake_language (DEFER DIRECTORY "${PROJECT_SOURCE_DIR}" CALL add_dependencies svg_anim_gen core_defs vector_defs)
+   if (NOT DISABLE_FILTERS)
+      cmake_language (DEFER DIRECTORY "${PROJECT_SOURCE_DIR}" CALL add_dependencies svg_anim_gen filter_defs)
+   endif ()
+endif ()
+
 add_library (${MOD})
 
 set_module_defaults (${MOD} "Svg")
@@ -44,3 +79,6 @@ flute_test (svg_params "tests/test_svg_params.tiri")
 flute_test (svg_filter_primitives "tests/test_filter_primitives.tiri")
 flute_test (svg_animation "tests/test_animation.tiri")
 flute_test (svg_compositing "tests/test_compositing.tiri")
+
+# Manually run tests
+# flute_test (svg_anim_generator "tests/test_anim_generator.tiri")

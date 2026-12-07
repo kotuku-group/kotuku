@@ -39,18 +39,69 @@ static bool inherits_text_property(extSVG *SVG, OBJECTID Text, OBJECTID Group, u
 }
 
 //********************************************************************************************************************
+// Materialise fragment sources after rendering the document tree so a forward reference can reuse a visible vector.
+
+static void prepare_filter_image_sources(extSVG *SVG)
+{
+   svgState state(SVG);
+   for (const auto &record : SVG->Animations) {
+      const auto anim = std::get_if<anim_value>(&record);
+      if (not anim or (anim->target_attrib != "href" and anim->target_attrib != "xlink:href")) continue;
+
+      auto id = anim->target_vector;
+      auto tag = anim->tag;
+      if (not id) {
+         auto target = SVG->AnimationTargets.find(anim->target_ref);
+         if (target IS SVG->AnimationTargets.end()) continue;
+         id = target->second.owner;
+         tag = target->second.tag;
+      }
+      if (not tag or not svg_tag_is(*tag, SVF_feImage)) continue;
+      {
+         kt::ScopedObjectLock<Object> effect(id, 1000);
+         if (not effect.granted() or (effect->classID() != CLASSID::SOURCEFX)) continue;
+      }
+
+      auto prepare = [&](std::string_view Value) {
+         if (trim_ws(Value).starts_with('#')) state.resolve_filter_source(*tag, Value);
+      };
+      if (anim->values.empty()) {
+         prepare(anim->from);
+         prepare(anim->to);
+      }
+      else for (const auto &value : anim->values) prepare(value);
+   }
+}
+
+//********************************************************************************************************************
 // Finalise animation targets after parsing. Each animated attribute has one base value and an ordered list of
 // effects, including group effects on children without client-defined attributes.
 
 static void prepare_value_animations(extSVG *SVG)
 {
+   prepare_filter_image_sources(SVG);
+
    // Resolve forward references now that all renderable targets have been instantiated.
    SVG->Animations.remove_if([SVG](auto &Record) {
       return std::visit([SVG](auto &Anim) {
          if (Anim.target_vector) return false;
-         OBJECTPTR target;
-         if (Anim.target_ref.empty() or (SVG->Scene->findDef(Anim.target_ref, &target) != ERR::Okay)) return true;
-         Anim.target_vector = target->UID;
+         if (Anim.target_ref.empty()) return true;
+         if (auto entry = SVG->AnimationTargets.find(Anim.target_ref); entry != SVG->AnimationTargets.end()) {
+            Anim.target_vector = entry->second.owner;
+            if constexpr (std::is_same_v<std::decay_t<decltype(Anim)>, anim_value>) {
+               Anim.location = entry->second;
+               Anim.tag = entry->second.tag;
+            }
+            else if (entry->second.kind != AnimTargetKind::VECTOR) return true;
+         }
+         else {
+            OBJECTPTR target;
+            if (SVG->Scene->findDef(Anim.target_ref, &target) != ERR::Okay) return true;
+            if constexpr (not std::is_same_v<std::decay_t<decltype(Anim)>, anim_value>) {
+               if (target->baseClassID() != CLASSID::VECTOR and target->classID() != CLASSID::VECTOR) return true;
+            }
+            Anim.target_vector = target->UID;
+         }
          Anim.target_ref.clear();
          return false;
       }, Record);
@@ -58,24 +109,36 @@ static void prepare_value_animations(extSVG *SVG)
 
    auto previous = std::move(SVG->ValueAnimations);
    SVG->ValueAnimations.clear();
-   using key_type = std::pair<OBJECTID, uint32_t>;
+   using key_type = std::tuple<OBJECTID, uint32_t, int, std::string_view, uint32_t>;
+   auto stack_key = [](const AnimTarget &Loc, uint32_t Field) -> key_type {
+      return { Loc.owner, Loc.sub_field_hash, Loc.sub_index, Loc.key, Field };
+   };
    std::map<key_type, size_t> attributes, originals;
 
-   for (size_t i=0; i < previous.size(); i++) originals.emplace(key_type(previous[i].target, previous[i].field), i);
+   for (size_t i=0; i < previous.size(); i++) originals.emplace(stack_key(previous[i].location, previous[i].field), i);
 
    for (auto &record : SVG->Animations) {
       auto anim = std::get_if<anim_value>(&record);
       if (!anim) continue;
-      auto bind = [&](OBJECTID Target) {
-         kt::ScopedObjectLock<objVector> vector(Target, 1000);
-         if (!vector.granted()) return;
-         const auto attribute = strhash(anim->target_attrib);
-         if (((attribute IS SVF_points) or (attribute IS SVF_viewBox) or (attribute IS SVF_stroke_dasharray)) and
-             (not anim->prepare_list(attribute))) return;
-         if ((vector->classID() IS CLASSID::VECTORTEXT) and ((attribute IS SVF_x) or (attribute IS SVF_y)) and
-             (not anim->prepare_list(attribute, (objVectorText *)*vector))) return;
-         const auto field = animation_field(anim->target_attrib, **vector);
-         auto key = std::make_pair(Target, field);
+      auto bind = [&](AnimTarget Loc) {
+         kt::ScopedObjectLock<Object> target(Loc.owner, 1000);
+         if (not target.granted()) return;
+         const auto element = Loc.tag_hash ? find_anim_element(Loc.tag_hash) : anim_element(Loc.tag, **target);
+         auto desc = element ? anim_attribute(*element, anim->target_attrib) : nullptr;
+         if (not desc) return;
+         if (Loc.kind IS AnimTargetKind::SUBELEMENT and element->kind != AnimTargetKind::SUBELEMENT) return;
+         switch (desc->codec) {
+            case AnimCodec::POINTS: case AnimCodec::VIEWBOX: case AnimCodec::NUMBER_LIST:
+               if (not anim->prepare_list(strhash(desc->name))) return;
+               break;
+            case AnimCodec::LENGTH_LIST: {
+               auto text = (target->classID() IS CLASSID::VECTORTEXT) ? (objVectorText *)*target : nullptr;
+               if (not anim->prepare_list(strhash(desc->name), text)) return;
+               break;
+            }
+            default: break;
+         }
+         auto key = stack_key(Loc, desc->key_hash);
          const auto [entry, inserted] = attributes.emplace(key, SVG->ValueAnimations.size());
 
          if (inserted) {
@@ -83,37 +146,66 @@ static void prepare_value_animations(extSVG *SVG)
                auto &value = SVG->ValueAnimations.emplace_back(std::move(previous[old->second]));
                value.animations.clear();
             }
-            else SVG->ValueAnimations.push_back({ Target, field, anim->target_attrib,
-               anim->read_orig_value(**vector, anim->target_attrib_orig), {} });
+            else SVG->ValueAnimations.push_back({ Loc.owner, desc->key_hash, anim->target_attrib,
+               anim->read_base_value(**target, *desc, Loc, anim->target_attrib_orig), {} });
+            SVG->ValueAnimations.back().location = Loc;
+            SVG->ValueAnimations.back().desc = desc;
+            SVG->ValueAnimations.back().tag = Loc.tag;
          }
          SVG->ValueAnimations[entry->second].animations.push_back(anim);
       };
 
-      kt::ScopedObjectLock<objVector> target(anim->target_vector, 1000);
+      if (anim->location.owner and anim->location.kind != AnimTargetKind::VECTOR) {
+         bind(anim->location);
+         continue;
+      }
+
+      auto bind_vector = [&](OBJECTID Target, XTag *Tag) { bind({ .owner = Target, .key = {}, .tag = Tag }); };
+      kt::ScopedObjectLock<Object> target(anim->target_vector, 1000);
 
       if (!target.granted()) continue;
 
-      const auto attribute = strhash(anim->target_attrib);
-      if ((attribute IS SVF_href) or (attribute IS SVF_xlink_href)) {
+      const auto target_desc = resolve_anim_attr(anim->tag, **target, anim->target_attrib);
+      if (target_desc and (target_desc->codec IS AnimCodec::HREF)) {
          auto id = anim->target_vector;
          // An image ID names its reusable paint definition. The animated consumer is its rendered rectangle.
          if ((not SVG->LiveHrefs.contains(id)) and anim->tag and svg_tag_is(*anim->tag, SVF_image)) {
             if (auto rect = anim->tag->attrib("_id")) id = svtonum<OBJECTID>(*rect);
          }
-         if (SVG->LiveHrefs.contains(id)) bind(id);
+         if (SVG->LiveHrefs.contains(id)) bind_vector(id, anim->tag);
+         continue;
       }
-      else if ((attribute IS SVF_display) or paint_property(attribute) or (attribute IS SVF_class)) {
-         bind(anim->target_vector);
+
+      // Each href variant has its own viewport and base geometry.  Sample all variants before they can be shown.
+      if (target_desc and (target_desc->hook IS apply_use_geometry)) {
+         if (auto href = SVG->LiveHrefs.find(anim->target_vector); href != SVG->LiveHrefs.end()) {
+            for (auto viewport : href->second.viewports) bind_vector(viewport, anim->tag);
+            continue;
+         }
       }
-      else if (target->classID() IS CLASSID::VECTORGROUP) {
-         if (const auto property = animated_text_property(strhash(anim->target_attrib))) {
+
+      if (target->classID() != CLASSID::VECTORGROUP) {
+         bind_vector(anim->target_vector, anim->tag);
+         continue;
+      }
+
+      // Attributes that a container does not render are applied to its children.
+      switch (target_desc ? target_desc->propagate : AnimPropagate::CHILDREN) {
+         case AnimPropagate::NONE:
+         case AnimPropagate::LIVE_STYLE:
+            bind_vector(anim->target_vector, anim->tag);
+            break;
+
+         case AnimPropagate::TEXT_CASCADE: {
+            const auto property = animated_text_property(strhash(anim->target_attrib));
+            if ((not property) or (not anim->tag)) break;
             auto visit = [&](auto &Visit, XTag &Tag) -> void {
                for (auto &child : Tag.Children) {
                   if (not child.isTag()) continue;
                   if (svg_tag_is(child, SVF_text)) {
                      if (auto id = child.attrib("_id")) {
                         const auto uid = svtonum<OBJECTID>(*id);
-                        if (inherits_text_property(SVG, uid, anim->target_vector, property)) bind(uid);
+                        if (inherits_text_property(SVG, uid, anim->target_vector, property)) bind_vector(uid, &child);
                      }
                   }
                   else {
@@ -125,19 +217,30 @@ static void prepare_value_animations(extSVG *SVG)
                }
             };
             visit(visit, *anim->tag);
-            continue;
+            break;
          }
-         for (auto &child : anim->tag->Children) {
-            if (!child.isTag() or child.attrib(anim->target_attrib)) continue;
-            if (auto id = child.attrib("_id")) bind(std::stoi(*id));
-         }
+
+         case AnimPropagate::CHILDREN:
+            if (not anim->tag) break;
+            for (auto &child : anim->tag->Children) {
+               if (!child.isTag() or child.attrib(anim->target_attrib)) continue;
+               if (auto id = child.attrib("_id")) bind_vector(svtonum<OBJECTID>(*id), &child);
+            }
+            break;
       }
-      else bind(anim->target_vector);
+   }
+
+   // Definition scanners collect explicit targets separately from nested stop animations.
+   for (auto &value : SVG->ValueAnimations) {
+      if ((value.location.tag_hash IS kt::strhash("stop")) and (value.animations.size() > 1)) {
+         std::ranges::stable_sort(value.animations, {}, &anim_value::source_tag_id);
+      }
    }
 
    // Resolve ancestor paint before dependent animation endpoints, even if the child is first in the XML.
    auto rank = [SVG](const svgValueAnimation &Value) {
-      const auto property = paint_property(strhash(Value.attribute));
+      if (Value.desc->codec != AnimCodec::PAINT) return 0;
+      const auto property = paint_property(strhash(Value.desc->name));
       if (not property) return 0;
       int order = property IS SVF_color ? 1 : 2;
       auto node = SVG->LiveStyles.find(Value.target);
@@ -150,10 +253,14 @@ static void prepare_value_animations(extSVG *SVG)
    if (SVG->TrackStyles) std::stable_sort(SVG->ValueAnimations.begin(), SVG->ValueAnimations.end(),
       [&](const auto &Left, const auto &Right) { return rank(Left) < rank(Right); });
 
+   // Definition fields run after the paint cascade, which may replace a gradient's underlying stop ramp.
+   std::stable_partition(SVG->ValueAnimations.begin(), SVG->ValueAnimations.end(), [](const auto &Value) {
+      return Value.desc->eval_order != AnimEvalOrder::DEFINITION;
+   });
+
    // Text percentages depend on viewport geometry, even when the text animation appears first in the XML.
    std::stable_partition(SVG->ValueAnimations.begin(), SVG->ValueAnimations.end(), [](const auto &Value) {
-      const auto attribute = strhash(Value.attribute);
-      return (attribute IS SVF_viewBox) or (attribute IS SVF_width) or (attribute IS SVF_height);
+      return Value.desc->eval_order IS AnimEvalOrder::VIEWPORT;
    });
 }
 
@@ -184,38 +291,40 @@ static void reset_animation_matrices(extSVG *SVG)
 
 //********************************************************************************************************************
 // Returns true if an animation's value is computed from the underlying value, so the effects beneath it must be
-// applied first.  This is the case for to-only animations, and for path animations that are by-only or additive.
+// applied first.  This includes to-only animations and effects that add to an underlying path or matrix.
 
-static bool needs_underlying(const anim_value &Anim, objVector &Vector)
+static bool needs_underlying(const anim_value &Anim, const AnimAttrDesc &Attr)
 {
    if (Anim.non_interpolating) return false;
    const bool no_start = Anim.from.empty() and Anim.values.empty();
-   switch (strhash(Anim.target_attrib)) {
-      case SVF_x: case SVF_y:
-         if (Vector.classID() IS CLASSID::VECTORTEXT) return no_start or (Anim.additive IS ADD::SUM);
-         break;
-      case SVF_d: case SVF_points: case SVF_viewBox: case SVF_stroke_dasharray:
+   switch (Attr.codec) {
+      case AnimCodec::PATH: case AnimCodec::POINTS: case AnimCodec::VIEWBOX: case AnimCodec::LENGTH_LIST:
+      case AnimCodec::NUMBER_LIST:
          return no_start or (Anim.additive IS ADD::SUM);
+      case AnimCodec::TRANSFORM:
+         return adds_definition_transform(Anim) or (no_start and (not Anim.to.empty()));
+      default: break;
    }
    return no_start and (not Anim.to.empty());
 }
 
 //********************************************************************************************************************
 // Follow the underlying effects required by an animation.  Frozen to-only effects sample the lower layers at their
-// endpoint; frozen additive paths retain their offset while the underlying path continues to animate.
+// endpoint; frozen additive paths and transforms continue to compose with the live underlying value.
 
-static bool apply_value_animation(svgValueAnimation &Value, objVector &Vector, double Time)
+static bool apply_value_animation(svgValueAnimation &Value, Object &Target, double Time)
 {
    auto apply = [&](anim_value &Anim, bool Underlying) {
       std::string lower_value;
       auto &original = Underlying ? lower_value : Value.original;
       if (Underlying) {
-         const auto attribute = strhash(Anim.target_attrib);
-         if (const auto property = paint_property(attribute)) original = resolved_paint(Anim.svg, Vector.UID, property);
-         else original = Anim.read_orig_value(Vector, Value.original);
+         if (Value.desc->codec IS AnimCodec::PAINT) {
+            original = resolved_paint(Anim.svg, Target.UID, paint_property(strhash(Value.desc->name)));
+         }
+         else original = Anim.read_base_value(Target, *Value.desc, Value.location, Value.original);
       }
       std::swap(Anim.target_attrib_orig, original);
-      const bool applied = Anim.set_value(Vector);
+      const bool applied = Anim.set_value(Target, *Value.desc, Value.location);
       std::swap(Anim.target_attrib_orig, original);
       return applied;
    };
@@ -233,14 +342,15 @@ static bool apply_value_animation(svgValueAnimation &Value, objVector &Vector, d
          auto &anim = *Value.animations[--count];
          if (retimed) anim.evaluate(time);
          if (not anim.contributes()) continue;
-         if (not needs_underlying(anim, Vector)) {
+         if (not needs_underlying(anim, *Value.desc)) {
             applied = apply(anim, false);
             if (applied) break;
             continue;
          }
          pending.push_back({ count, time });
          const bool to_only = anim.values.empty() and anim.from.empty() and not anim.to.empty();
-         if (anim.effect_ended and ((strhash(anim.target_attrib) != SVF_d) or to_only)) {
+         const bool live_base = (Value.desc->codec IS AnimCodec::PATH) or (Value.desc->codec IS AnimCodec::TRANSFORM);
+         if (anim.effect_ended and (not live_base or to_only)) {
             time = anim.start_time + anim.sampled_duration;
             retimed = true;
          }
@@ -260,65 +370,6 @@ static bool apply_value_animation(svgValueAnimation &Value, objVector &Vector, d
       for (auto anim : Value.animations) anim->evaluate(Time);
    }
    return applied;
-}
-
-//********************************************************************************************************************
-// Each supported definition has one animated field. Compose samples in document order before changing the
-// live field, so a held sample does not repeatedly invalidate a shared gradient, clip or filter graph.
-
-static void apply_definition_animations(extSVG *SVG)
-{
-   std::map<OBJECTID, definition_sample> fields;
-   for (auto &record : SVG->Animations) {
-      auto anim = std::get_if<anim_definition>(&record);
-      if (not anim) continue;
-      const bool active = anim->contributes();
-      if (active or anim->applied) {
-         auto &value = fields.try_emplace(anim->target_vector, anim->base).first->second;
-         if (active) {
-            const auto &sample = anim->samples[anim->discrete_index(anim->samples.size())];
-            if (not std::holds_alternative<std::monostate>(sample)) value = sample;
-         }
-      }
-      anim->applied = active;
-   }
-
-   for (auto &[id, value] : fields) {
-      kt::ScopedObjectLock<Object> target(id, 1000);
-      if (not target.granted()) continue;
-      if (auto spread = std::get_if<VSPREAD>(&value)) {
-         auto gradient = (objGradient *)*target;
-         if (gradient->SpreadMethod != *spread) gradient->setSpreadMethod(*spread);
-      }
-      else if (auto units = std::get_if<VUNIT>(&value)) {
-         auto clip = (objVectorClip *)*target;
-         if (clip->Units != *units) {
-            clip->setUnits(*units);
-            // Import gives bounding-box clips a unit viewBox. Drawing one also moves its viewport to the
-            // consumer's bounds. Restore the SVG viewport defaults when switching coordinate systems.
-            const bool bounding = *units IS VUNIT::BOUNDING_BOX;
-            clip->Viewport->setViewWidth(bounding ? 1.0 : 0.0);
-            clip->Viewport->setViewHeight(bounding ? 1.0 : 0.0);
-            if (not bounding) {
-               clip->Viewport->setX(0);
-               clip->Viewport->setY(0);
-            }
-         }
-      }
-      else {
-         auto effect = (objFilterEffect *)*target;
-         if (auto source = std::get_if<VSF>(&value)) {
-            if (effect->Input) effect->setInput(nullptr);
-            if (effect->SourceType != *source) effect->setSourceType(*source);
-         }
-         else if (auto reference = std::get_if<OBJECTID>(&value)) {
-            kt::ScopedObjectLock<objFilterEffect> input(*reference, 1000);
-            if (input.granted() and ((effect->Input != *input) or (effect->SourceType != VSF::REFERENCE))) {
-               effect->setInput(*input);
-            }
-         }
-      }
-   }
 }
 
 //********************************************************************************************************************
@@ -344,8 +395,13 @@ static void render_frame(extSVG *SVG, double Time)
 
    update_animated_classes(SVG);
    svgState state(SVG);
+   bool refreshed_paints = false;
    for (auto &value : SVG->ValueAnimations) {
-      if (strhash(value.attribute) IS SVF_class) continue;
+      if ((not refreshed_paints) and (value.desc->eval_order IS AnimEvalOrder::DEFINITION)) {
+         refresh_animated_paints(SVG);
+         refreshed_paints = true;
+      }
+      if (value.desc->eval_order IS AnimEvalOrder::CLASS) continue;
       anim_value *selected = nullptr;
       for (auto anim : value.animations) {
          if (anim->contributes()) selected = anim;
@@ -353,11 +409,11 @@ static void render_frame(extSVG *SVG, double Time)
 
       if (!selected and !value.applied) continue;
 
-      kt::ScopedObjectLock<objVector> vector(value.target, 1000);
+      kt::ScopedObjectLock<Object> target(value.target, 1000);
 
-      if (!vector.granted()) continue;
+      if (not target.granted()) continue;
 
-      const auto property = paint_property(strhash(value.attribute));
+      const auto property = (value.desc->codec IS AnimCodec::PAINT) ? paint_property(strhash(value.desc->name)) : 0;
       std::map<uint32_t, std::string>::node_type previous;
       if (property) {
          auto it = SVG->LiveStyles.find(value.target);
@@ -365,7 +421,7 @@ static void render_frame(extSVG *SVG, double Time)
          previous = it->second.animated.extract(property);
          value.original = resolved_paint(SVG, value.target, property);
       }
-      const bool applied = selected and apply_value_animation(value, **vector, Time);
+      const bool applied = selected and apply_value_animation(value, **target, Time);
       if (property) {
          auto &animated = SVG->LiveStyles.find(value.target)->second.animated;
          auto now = animated.find(property);
@@ -374,33 +430,18 @@ static void render_frame(extSVG *SVG, double Time)
          }
       }
       if ((not applied) and (not property)) {
-         const auto attribute = strhash(value.attribute);
-         if (value.field IS SVF_href) SVG->LiveHrefs.at(value.target).select(**vector, value.original);
-         else if (vector->classID() IS CLASSID::VECTORTEXT) {
-            auto text = (objVectorText *)*vector;
-            switch (attribute) {
-               case SVF_font_family: text->setFace(value.original); break;
-               case SVF_font_style: set_animated_font_style(*text, value.original); break;
-               case SVF_font_weight: text->setWeight(svtonum<int>(value.original)); break;
-               case SVF_font_size: text->setFontSize(value.original); break;
-               case SVF_text_anchor:
-                  text->setAlign(value.original IS "end" ? ALIGN::RIGHT :
-                     (value.original IS "middle" ? ALIGN::HORIZONTAL : ALIGN::LEFT));
-                  break;
-               default: state.set_property(*vector, attribute, *value.animations.front()->tag, value.original); break;
+         // Restore the base value, falling back to the static attribute parser if the codec cannot.
+         const AnimSample restore { nullptr, value.original };
+         if (not apply_generated_attr(SVG, *target, value.location, *value.desc, restore)) {
+            if (value.tag and value.location.kind IS AnimTargetKind::VECTOR) {
+               state.set_property((objVector *)*target, strhash(value.attribute), *value.tag, value.original);
             }
          }
-         else if ((attribute IS SVF_preserveAspectRatio) and (vector->classID() IS CLASSID::VECTORVIEWPORT)) {
-            ((objVectorViewport *)*vector)->setAspectRatio(parse_aspect_ratio(value.original));
-         }
-         else state.set_property(*vector, attribute, *value.animations.front()->tag, value.original);
       }
       value.applied = applied;
    }
 
-   refresh_animated_paints(SVG);
-   apply_definition_animations(SVG);
-   apply_light_animations(SVG);
+   if (not refreshed_paints) refresh_animated_paints(SVG);
 
    for (auto &record : SVG->Animations) {
       if (auto motion = std::get_if<anim_motion>(&record)) {
