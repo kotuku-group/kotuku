@@ -99,7 +99,7 @@
       <input>
         <param type="INT" name="Width">Width of the output area in pixels, from 1 to 65535.</param>
         <param type="INT" name="Height">Height of the output area in pixels, from 1 to 65535.</param>
-        <param type="objBitmap *" name="Source">Optional 32-bit bitmap for <code>SourceGraphic</code> and <code>SourceAlpha</code>, aligned to the output's top-left.</param>
+        <param type="objBitmap *" name="Source">Optional packed 32-bit bitmap for <code>SourceGraphic</code> and <code>SourceAlpha</code>, aligned to the top-left.</param>
         <param type="std::span&lt;float&gt;" name="Samples">Receives the result, in rows of <code>Width</code> pixels.</param>
       </input>
       <description>
@@ -125,7 +125,7 @@ check filter.mtEvaluate(64, 64, nil, field)
         <error code="AllocMemory">The output area exceeds the filter's storage limits.</error>
         <error code="NotInitialised">The filter has not been initialised.</error>
         <error code="NullArgs">Function call missing argument value(s)</error>
-        <error code="InvalidObject"><code>Source</code> is not a 32-bit bitmap.</error>
+        <error code="InvalidObject"><code>Source</code> is not a packed 32-bit bitmap with 8-bit channels.</error>
         <error code="Recursion">The filter is already drawing.</error>
       </result>
       <tags>mutates-input</tags>
@@ -137,8 +137,8 @@ check filter.mtEvaluate(64, 64, nil, field)
       <prototype>ERR vf::RenderTo(OBJECTPTR Object, objBitmap * Target, objBitmap * Source)</prototype>
       <tiriPrototype>err = RenderTo(Target:obj, Source:obj)</tiriPrototype>
       <input>
-        <param type="objBitmap *" name="Target">A 32-bit bitmap that receives the result.  Its dimensions define the output area.</param>
-        <param type="objBitmap *" name="Source">Optional.  A 32-bit bitmap that supplies <code>SourceGraphic</code> and <code>SourceAlpha</code>.</param>
+        <param type="objBitmap *" name="Target">A packed 32-bit bitmap that receives the result.  Its dimensions define the output area.</param>
+        <param type="objBitmap *" name="Source">Optional.  A packed 32-bit bitmap that supplies <code>SourceGraphic</code> and <code>SourceAlpha</code>.</param>
       </input>
       <description>
 <p>RenderTo draws the filter pipeline independently of any vector, and replaces the content of <code>Target</code> with the result. This allows a filter to be used as a general purpose image processor, for instance to bake textures, height maps and normal maps in advance.  The filter must be initialised, but it does not need to be referenced by a vector and the <class name="VectorScene">VectorScene</class> that owns it is not drawn.</p>
@@ -155,7 +155,7 @@ check filter.mtEvaluate(64, 64, nil, field)
         <error code="AllocMemory">The output area exceeds the filter's storage limits.</error>
         <error code="NotInitialised">The filter has not been initialised.</error>
         <error code="NullArgs">Function call missing argument value(s)</error>
-        <error code="InvalidObject"><code>Target</code> or <code>Source</code> is not a 32-bit bitmap.</error>
+        <error code="InvalidObject"><code>Target</code> or <code>Source</code> is not a packed 32-bit bitmap with 8-bit channels.</error>
         <error code="Recursion">The filter is already drawing.</error>
       </result>
     </method>

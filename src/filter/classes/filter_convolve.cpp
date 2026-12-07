@@ -999,7 +999,9 @@ the impact on performance.  The default value is `3`.
 static ERR CONVOLVEFX_SET_MatrixColumns(extConvolveFX *Self, int Value)
 {
    if (Value <= 0) return ERR::InvalidValue;
+   if (Self->MatrixColumns IS Value) return ERR::Okay;
    Self->MatrixColumns = Value;
+   effect_modified(Self);
    return ERR::Okay;
 }
 
@@ -1017,7 +1019,9 @@ the impact on performance.  The default value is 3.
 static ERR CONVOLVEFX_SET_MatrixRows(extConvolveFX *Self, int Value)
 {
    if (Value <= 0) return ERR::InvalidValue;
+   if (Self->MatrixRows IS Value) return ERR::Okay;
    Self->MatrixRows = Value;
+   effect_modified(Self);
    return ERR::Okay;
 }
 

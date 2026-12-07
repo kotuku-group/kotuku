@@ -168,20 +168,10 @@ class extPavingFX : public extFilterEffect {
    }
 
    std::unique_ptr<GradientColours> Colours;
-   objBitmap *Bitmap = nullptr;
-   bool Dirty = true;
-   agg::trans_affine CacheTransform;
-   TClipRectangle<double> CacheRegion = {};
-   TClipRectangle<double> CacheDomain = {};
-   VCS CacheColourSpace = VCS::INHERIT;
 
    extPavingFX(objMetaClass *ClassPtr, OBJECTID ObjectID) noexcept : extFilterEffect(ClassPtr, ObjectID) {
       SourceType = VSF::NONE;
       FilterExtension = &Extension;
-   }
-
-   ~extPavingFX() {
-      if (Bitmap) FreeResource(Bitmap);
    }
 };
 
@@ -546,7 +536,6 @@ static ERR PAVINGFX_Draw(extPavingFX *Self, struct acDraw *Args)
       double unused;
       param_range_bounds(Self, PAVING_PARAM_CORNER_RADIUS, corner_r, unused, max_corner, diagonal);
       param_range_bounds(Self, PAVING_PARAM_EDGE_SOFTNESS, edge_soft, unused, max_softness, diagonal);
-      Self->Dirty = true;
    }
 
    if (not mapped) {
@@ -574,6 +563,7 @@ static ERR PAVINGFX_Draw(extPavingFX *Self, struct acDraw *Args)
    }
    if (not sampler.lattice_fits(min_qx, min_qy, max_qx, max_qy)) return ERR::OutOfRange;
 
+   const auto target = Self->Target;
    const bool linear_rgb = effect_colour_space(Self) IS VCS::LINEAR_RGB;
    const bool colour_mode = Self->Mode IS LMD::COLOUR;
    const bool has_upstream = (not scalar) and colour_mode and
@@ -585,23 +575,6 @@ static ERR PAVINGFX_Draw(extPavingFX *Self, struct acDraw *Args)
           error != ERR::Okay) return error;
       if (auto error = prepare_paving_map(Self, Self->JointMap, false, linear_rgb, joint_map);
           error != ERR::Okay) return error;
-      Self->Dirty = true;
-   }
-
-   objBitmap *dest_bitmap = Self->Target;
-   const bool use_cache = (not scalar) and (not has_upstream) and (not mapped);
-
-   if (use_cache) {
-      if (auto error = prepare_cache_bitmap(Self->Bitmap, "paving_bmp", width, height, Self->Dirty);
-          error != ERR::Okay) return error;
-
-      if ((not Self->CacheTransform.is_equal(sampling, 0.0)) or (Self->CacheColourSpace != effect_colour_space(Self)) or
-          (Self->CacheRegion.as_array() != region.as_array()) or (Self->CacheDomain.as_array() != domain.as_array())) {
-         Self->Dirty = true;
-      }
-
-      if (not Self->Dirty) return gfx::CopyArea(Self->Bitmap, Self->Target, BAF::NIL, 0, 0, width, height, 0, 0);
-      dest_bitmap = Self->Bitmap;
    }
 
    const auto colours = Self->Colours.get();
@@ -696,14 +669,14 @@ static ERR PAVINGFX_Draw(extPavingFX *Self, struct acDraw *Args)
          return;
       }
 
-      const uint8_t a = dest_bitmap->ColourFormat->AlphaPos>>3;
-      const uint8_t r = dest_bitmap->ColourFormat->RedPos>>3;
-      const uint8_t g = dest_bitmap->ColourFormat->GreenPos>>3;
-      const uint8_t b = dest_bitmap->ColourFormat->BluePos>>3;
+      const uint8_t a = target->ColourFormat->AlphaPos>>3;
+      const uint8_t r = target->ColourFormat->RedPos>>3;
+      const uint8_t g = target->ColourFormat->GreenPos>>3;
+      const uint8_t b = target->ColourFormat->BluePos>>3;
 
       if (not colour_mode) {
          for (int y=Start; y < End; ++y) {
-            auto row = dest_bitmap->Data + std::ptrdiff_t(y) * dest_bitmap->LineWidth;
+            auto row = target->Data + std::ptrdiff_t(y) * target->LineWidth;
             for (int x=0; x < width; ++x) {
                auto pixel = row + std::ptrdiff_t(x) * 4;
                double px, py;
@@ -778,7 +751,7 @@ static ERR PAVINGFX_Draw(extPavingFX *Self, struct acDraw *Args)
       };
 
       for (int y=Start; y < End; ++y) {
-         auto row = dest_bitmap->Data + std::ptrdiff_t(y) * dest_bitmap->LineWidth;
+         auto row = target->Data + std::ptrdiff_t(y) * target->LineWidth;
          for (int x=0; x < width; ++x) {
             auto pixel = row + std::ptrdiff_t(x) * 4;
             double px, py;
@@ -826,28 +799,14 @@ static ERR PAVINGFX_Draw(extPavingFX *Self, struct acDraw *Args)
       }
    }, PROCEDURAL_PIXEL_COST);
 
-   if (scalar or (not use_cache)) return ERR::Okay;
-
-   Self->CacheTransform = sampling;
-   Self->CacheRegion = region;
-   Self->CacheDomain = domain;
-   Self->CacheColourSpace = effect_colour_space(Self);
-   Self->Dirty = false;
-   return gfx::CopyArea(Self->Bitmap, Self->Target, BAF::NIL, 0, 0, width, height, 0, 0);
+   return ERR::Okay;
 }
 
 //********************************************************************************************************************
-// Field updates invalidate the cached image and notify the scene only when the value changes.
-
-static void paving_modified(extPavingFX *Self)
-{
-   Self->Dirty = true;
-   effect_modified(Self);
-}
 
 template <class T> static ERR update_paving(extPavingFX *Self, T &Field, T Value)
 {
-   if (filter_assign(Field, Value)) paving_modified(Self);
+   if (filter_assign(Field, Value)) effect_modified(Self);
    return ERR::Okay;
 }
 
@@ -968,7 +927,7 @@ greyscale output.  Unknown names fail with `ERR::NotFound`.
 static ERR PAVINGFX_SET_ColourMap(extPavingFX *Self, const std::string_view &Value)
 {
    if (auto error = set_colour_ramp_map(*Self, Value); error != ERR::Okay) return error;
-   paving_modified(Self);
+   effect_modified(Self);
    return ERR::Okay;
 }
 
@@ -1099,10 +1058,7 @@ static ERR PAVINGFX_GET_ElementMap(extPavingFX *Self, objFilterEffect **Value)
 
 static ERR PAVINGFX_SET_ElementMap(extPavingFX *Self, objFilterEffect *Value)
 {
-   if (auto error = set_named_filter_input(Self, Self->ElementMap.Name, Value ? VSF::REFERENCE : VSF::NONE, Value);
-       error != ERR::Okay) return error;
-   Self->Dirty = true;
-   return ERR::Okay;
+   return set_named_filter_input(Self, Self->ElementMap.Name, Value ? VSF::REFERENCE : VSF::NONE, Value);
 }
 
 /*********************************************************************************************************************
@@ -1139,7 +1095,7 @@ static ERR PAVINGFX_SET_FillMode(extPavingFX *Self, LFM Value)
       Self->FillMode = Value;
       Self->ElementMap.Contract.WholeProducer = (Value IS LFM::LOCAL);
       if (Self->Filter) Self->Filter->GraphRevision++;
-      paving_modified(Self);
+      effect_modified(Self);
    }
    return ERR::Okay;
 }
@@ -1222,10 +1178,7 @@ static ERR PAVINGFX_GET_JointMap(extPavingFX *Self, objFilterEffect **Value)
 
 static ERR PAVINGFX_SET_JointMap(extPavingFX *Self, objFilterEffect *Value)
 {
-   if (auto error = set_named_filter_input(Self, Self->JointMap.Name, Value ? VSF::REFERENCE : VSF::NONE, Value);
-       error != ERR::Okay) return error;
-   Self->Dirty = true;
-   return ERR::Okay;
+   return set_named_filter_input(Self, Self->JointMap.Name, Value ? VSF::REFERENCE : VSF::NONE, Value);
 }
 
 /*********************************************************************************************************************
@@ -1292,7 +1245,7 @@ static ERR PAVINGFX_SET_Mode(extPavingFX *Self, LMD Value)
    if (Self->Mode != Value) {
       Self->Mode = Value;
       if (Self->Filter) Self->Filter->GraphRevision++;
-      paving_modified(Self);
+      effect_modified(Self);
    }
    return ERR::Okay;
 }
@@ -1345,7 +1298,7 @@ static ERR PAVINGFX_SET_OutputMode(extPavingFX *Self, FOM Value)
       Self->Extension.Format = (Value IS FOM::HEIGHT) ?
          filter_surface_format::SCALAR_F32 : filter_surface_format::RGBA8;
       if (Self->Filter) Self->Filter->GraphRevision++;
-      paving_modified(Self);
+      effect_modified(Self);
    }
    return ERR::Okay;
 }
@@ -1442,7 +1395,7 @@ ramp and restore greyscale output.
 static ERR PAVINGFX_SET_Stops(extPavingFX *Self, std::span<const GradientStop> &Value)
 {
    if (auto error = set_colour_ramp_stops(*Self, Value); error != ERR::Okay) return error;
-   paving_modified(Self);
+   effect_modified(Self);
    return ERR::Okay;
 }
 
@@ -1606,7 +1559,8 @@ filter_operation describe_pavingfx(const extFilterEffect *Effect)
    return {
       .Inputs = filter_inputs::GENERATOR,
       .Format = ((const extPavingFX *)Effect)->OutputMode IS FOM::HEIGHT ?
-                filter_surface_format::SCALAR_F32 : filter_surface_format::RGBA8
+                filter_surface_format::SCALAR_F32 : filter_surface_format::RGBA8,
+      .LocalCoordinates = true
    };
 }
 

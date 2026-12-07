@@ -40,8 +40,7 @@ height of the #Profile at its current #StripeWidth.  `PHASE` and `AMPLITUDE` are
 
 The cost of a pixel is roughly proportional to #Density and does not depend on #Wavelength.  #AngleJitter,
 #WavelengthJitter, a direction field and the Angle and Wavelength parameter maps each require a slower evaluation of
-every impulse.  `IMAGE` output without a direction field or parameter maps is cached, and is only redrawn when a
-field or the drawing transform changes.
+every impulse.
 
 SVG documents can use the effect with the `xvg:feGabor` element.  Refer to the @SVG class for its attributes.
 #Angle, #Wavelength and #WavelengthJitter can be varied through parameter maps configured with @FilterEffect.SetKey()
@@ -125,20 +124,10 @@ class extGaborFX : public extFilterEffect {
    };
 
    std::unique_ptr<GradientColours> Colours;
-   objBitmap *Bitmap = nullptr;
-   bool Dirty = true;
-   agg::trans_affine CacheTransform;
-   TClipRectangle<double> CacheRegion = {};
-   TClipRectangle<double> CacheDomain = {};
-   VCS CacheColourSpace = VCS::INHERIT;
 
    extGaborFX(objMetaClass *ClassPtr, OBJECTID ObjectID) noexcept : extFilterEffect(ClassPtr, ObjectID) {
       SourceType = VSF::NONE;
       FilterExtension = &Extension;
-   }
-
-   ~extGaborFX() {
-      if (Bitmap) FreeResource(Bitmap);
    }
 };
 
@@ -191,24 +180,8 @@ static ERR GABORFX_Draw(extGaborFX *Self, struct acDraw *Args)
        (samples.left >= region.right) or (samples.top >= region.bottom)) return ERR::Okay;
    samples.shrinking(region);
 
-   objBitmap *dest_bitmap = Self->Target;
    const bool external = Self->FieldMode != GBF::NONE;
    const bool mapped = not planned_filter_params(Self).empty();
-   const bool cache_image = not (scalar or external or mapped);
-   if (cache_image) {
-      if (auto error = prepare_cache_bitmap(Self->Bitmap, "gabor_bmp", width, height, Self->Dirty);
-          error != ERR::Okay) return error;
-
-      if ((not Self->CacheTransform.is_equal(sampling, 0.0)) or
-          (Self->CacheColourSpace != effect_colour_space(Self)) or
-          (Self->CacheRegion.as_array() != region.as_array()) or
-          (Self->CacheDomain.as_array() != domain.as_array())) {
-         Self->Dirty = true;
-      }
-
-      if (not Self->Dirty) return gfx::CopyArea(Self->Bitmap, Self->Target, BAF::NIL, 0, 0, width, height, 0, 0);
-      dest_bitmap = Self->Bitmap;
-   }
 
    // Build the impulse lattice around the sampled area.
 
@@ -306,6 +279,7 @@ static ERR GABORFX_Draw(extGaborFX *Self, struct acDraw *Args)
    const int scene_x = render.VectorClip.left, scene_y = render.VectorClip.top;
    const auto rotation = std::polar(1.0, gabor::TAU * std::remainder(Self->Phase, 1.0));
    const double scale = 1 / (3 * gabor::sigma(Self->Density));
+   const auto target = Self->Target;
    const bool linear_rgb = effect_colour_space(Self) IS VCS::LINEAR_RGB;
    const auto colours = Self->Colours.get();
 
@@ -368,12 +342,12 @@ static ERR GABORFX_Draw(extGaborFX *Self, struct acDraw *Args)
          });
       }
       else {
-         const uint8_t a = dest_bitmap->ColourFormat->AlphaPos>>3;
-         const uint8_t r = dest_bitmap->ColourFormat->RedPos>>3;
-         const uint8_t g = dest_bitmap->ColourFormat->GreenPos>>3;
-         const uint8_t b = dest_bitmap->ColourFormat->BluePos>>3;
+         const uint8_t a = target->ColourFormat->AlphaPos>>3;
+         const uint8_t r = target->ColourFormat->RedPos>>3;
+         const uint8_t g = target->ColourFormat->GreenPos>>3;
+         const uint8_t b = target->ColourFormat->BluePos>>3;
          draw_band([&](int X, int Y, bool Covered, double Value) {
-            auto pixel = dest_bitmap->Data + std::ptrdiff_t(Y) * dest_bitmap->LineWidth + std::ptrdiff_t(X) * 4;
+            auto pixel = target->Data + std::ptrdiff_t(Y) * target->LineWidth + std::ptrdiff_t(X) * 4;
             if (not Covered) {
                pixel[r] = pixel[g] = pixel[b] = pixel[a] = 0;
                return;
@@ -389,30 +363,16 @@ static ERR GABORFX_Draw(extGaborFX *Self, struct acDraw *Args)
       }
    }, PROCEDURAL_PIXEL_COST);
 
-   if (not cache_image) return ERR::Okay;
-
-   Self->CacheTransform = sampling;
-   Self->CacheRegion = region;
-   Self->CacheDomain = domain;
-   Self->CacheColourSpace = effect_colour_space(Self);
-   Self->Dirty = false;
-   return gfx::CopyArea(Self->Bitmap, Self->Target, BAF::NIL, 0, 0, width, height, 0, 0);
+   return ERR::Okay;
 }
 
 //********************************************************************************************************************
-// Field updates invalidate the cached image and notify the scene only when the value changes.
-
-static void gabor_modified(extGaborFX *Self)
-{
-   Self->Dirty = true;
-   effect_modified(Self);
-}
 
 template <class T> static ERR update_gabor(extGaborFX *Self, T &Field, T Value)
 {
    if (Field != Value) {
       Field = Value;
-      gabor_modified(Self);
+      effect_modified(Self);
    }
    return ERR::Okay;
 }
@@ -430,7 +390,7 @@ static ERR update_gabor_unit(extGaborFX *Self, Unit &Field, const Unit &Value, b
    if (Positive and (Value.Value <= 0)) return ERR::OutOfRange;
    if ((Field.Value != Value.Value) or (Field.scaled() != Value.scaled())) {
       Field = Unit(Value.Value, Value.scaled() ? FD_SCALED : 0);
-      gabor_modified(Self);
+      effect_modified(Self);
    }
    return ERR::Okay;
 }
@@ -440,7 +400,7 @@ static ERR update_gabor_unit(extGaborFX *Self, Unit &Field, const Unit &Value, b
 static void gabor_graph_modified(extGaborFX *Self)
 {
    if (Self->Filter) Self->Filter->GraphRevision++;
-   gabor_modified(Self);
+   effect_modified(Self);
 }
 
 /*********************************************************************************************************************
@@ -495,7 +455,7 @@ output ignores the ramp.  Unknown names fail with `ERR::NotFound`.
 static ERR GABORFX_SET_ColourMap(extGaborFX *Self, const std::string_view &Value)
 {
    if (auto error = set_colour_ramp_map(*Self, Value); error != ERR::Okay) return error;
-   gabor_modified(Self);
+   effect_modified(Self);
    return ERR::Okay;
 }
 
@@ -854,7 +814,7 @@ output ignores the ramp.
 static ERR GABORFX_SET_Stops(extGaborFX *Self, std::span<const GradientStop> &Value)
 {
    if (auto error = set_colour_ramp_stops(*Self, Value); error != ERR::Okay) return error;
-   gabor_modified(Self);
+   effect_modified(Self);
    return ERR::Okay;
 }
 
@@ -1042,7 +1002,8 @@ filter_operation describe_gaborfx(const extFilterEffect *Effect)
          return filter_sampling { .X = fringe, .Y = fringe, .EntireRegion = whole };
       },
       .Format = ((const extGaborFX *)Effect)->OutputMode IS FOM::HEIGHT ?
-                filter_surface_format::SCALAR_F32 : filter_surface_format::RGBA8
+                filter_surface_format::SCALAR_F32 : filter_surface_format::RGBA8,
+      .LocalCoordinates = true
    };
 }
 

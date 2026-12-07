@@ -1,0 +1,681 @@
+   include 'vector', 'filter'
+   module display as mGfx
+   module vector as mVec
+
+SIZE <const> = 32
+
+function makeScene():obj
+   return obj.new('VectorScene', { pageWidth=SIZE, pageHeight=SIZE, compliance=VSC_NONE })
+end
+
+function makeViewport(Scene:obj):obj
+   return Scene.new('VectorViewport', { width=SIZE, height=SIZE, colourSpace=VCS_SRGB })
+end
+
+function makeFilter(Scene:obj, Width:num, Height:num):obj
+   return Scene.new('VectorFilter', { units=VUNIT_USERSPACE, primitiveUnits=VUNIT_USERSPACE,
+      x=0, y=0, width=Width ?? SIZE, height=Height ?? SIZE, colourSpace=VCS_SRGB })
+end
+
+function makeBitmap():obj
+   return obj.new('Bitmap', { width=SIZE, height=SIZE, bitsPerPixel=32, flags=BMF_ALPHA_CHANNEL,
+      bkgd='0,0,0,0', blendMode=BLM_NONE })
+end
+
+function render(Filter:obj, Source:obj):obj
+   local target = makeBitmap()
+   check Filter.mtRenderTo(target, Source)
+   return target
+end
+
+function draw(Scene:obj):obj
+   local target = makeBitmap()
+   check target.acClear()
+   Scene.bitmap = target
+   defer Scene.bitmap = nil end
+   check Scene.acDraw()
+   return target
+end
+
+function fill(Bitmap:obj, Red:num, Green:num, Blue:num, Alpha:num)
+   local _, colour = check Bitmap.mtGetColour(Red, Green, Blue, Alpha)
+   check Bitmap.mtDrawRectangle(0, 0, SIZE, SIZE, colour, BAF_FILL)
+end
+
+function pixel(Bitmap:obj, X:num, Y:num):num
+   local p = mGfx.ReadRGBPixel(Bitmap, X, Y)
+   return p.red * 0x1000000 + p.green * 0x10000 + p.blue * 0x100 + p.alpha
+end
+
+function samePixels(A:obj, B:obj):bool
+   for y in {0 to SIZE} do
+      for x in {0 to SIZE} do
+         if pixel(A, x, y) != pixel(B, x, y) then return false end
+      end
+   end
+   return true
+end
+
+function evaluate(Filter:obj, Components:num, Source:obj):array<float>
+   local samples = array<float, (SIZE * SIZE * Components)>
+   check Filter.mtEvaluate(SIZE, SIZE, Source, samples)
+   return samples
+end
+
+function assertSamples(Samples:array<float>, Expected:array<float>)
+   for i, value in Samples do
+      assert(value is Expected[i], f'Sample {i}: expected {Expected[i]}, got {value}')
+   end
+end
+
+-- Read the test-only Draw counters without subscribing, so the effects remain eligible for caching.
+
+function drawCount(Effect:obj):num
+   local _, count = check Effect.acGetKey('@test-draw-count')
+   return tonumber(count)
+end
+
+function watch(Effects:array<obj>):func
+   local draws = array<int, (#Effects)>
+   for i, effect in Effects do
+      draws[i] = drawCount(effect)
+   end
+   return function(Expected:array<int>, Pass:str)
+      assert(#Expected is #draws, 'Supply one draw count per watched effect')
+      for i, effect in Effects do
+         local total = drawCount(effect)
+         local count = total - draws[i]
+         assert(count is Expected[i], f'{Pass}, step {i + 1}: expected {Expected[i]} draws, got {count}')
+         draws[i] = total
+      end
+   end
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+function heightFilter(Scene:obj, Settings:table):<obj, array<obj>>
+   local filter = makeFilter(Scene)
+   local map = filter.new('MathFX', { name='parameter_map', sourceType=VSF_NONE, valueA={0.8}, valueB={0} })
+   local noise = filter.new('TurbulenceFX', { type=TB_NOISE, fx=0.07, fy=0.11, octaves=3, outputMode=FOM_HEIGHT,
+      seed=Settings.seed ?? 7, x=Settings.x ?? 0, y=Settings.y ?? 0,
+      width=Settings.width ?? SIZE, height=Settings.height ?? SIZE })
+   if Settings.map then check noise.acSetKey('Persistence', Settings.map) end
+   local maths = filter.new('MathFX', { input=Settings.useMap ? map : noise, operator=MTH_MULTIPLY, valueB={0.75} })
+   local ramp = filter.new('GradientMapFX', { input=maths, gamma=Settings.gamma ?? 1 })
+   return filter, array<obj> { map, noise, maths, ramp }
+end
+
+@Test function ScalarStagesSurviveDownstreamEdits()
+   local scene <close> = makeScene()
+   local filter, steps = heightFilter(scene, {})
+   local expect = watch(steps)
+   local before <close> = render(filter)
+   expect(array<int> {1, 1, 1, 1}, 'Cold draw')
+
+   local warm <close> = render(filter)
+   expect(array<int> {0, 0, 0, 0}, 'Warm draw')
+   assert(samePixels(warm, before), 'Warm scalar pipeline must reproduce the cold pixels')
+
+   steps[3].gamma = 2
+   local edited <close> = render(filter)
+   expect(array<int> {0, 0, 0, 1}, 'Ramp edit')
+   local fresh <close> = heightFilter(scene, { gamma=2 })
+   local reference <close> = render(fresh)
+   assert(samePixels(edited, reference), 'Edited ramp must match a fresh filter')
+   assert(not samePixels(edited, before), 'The gamma edit must change the result')
+end
+
+@Test function ScalarEditsInvalidateTheirDescendants()
+   local scene <close> = makeScene()
+   local settings = {}
+   local filter, steps = heightFilter(scene, settings)
+   local expect = watch(steps)
+   local before = render(filter)
+   defer before.free() end
+   expect(array<int> {1, 1, 1, 1}, 'Cold draw')
+
+   local function verify(Draws:array<int>, Pass:str)
+      local after = render(filter)
+      expect(Draws, Pass)
+      local fresh <close> = heightFilter(scene, settings)
+      local reference <close> = render(fresh)
+      assert(samePixels(after, reference), f'{Pass} must match a fresh filter')
+      assert(not samePixels(after, before), f'{Pass} must change the rendered pixels')
+      before.free()
+      before = after
+   end
+
+   settings.seed = 11
+   steps[1].seed = settings.seed
+   verify(array<int> {0, 1, 1, 1}, 'Noise seed edit')
+
+   settings.{ x=3, y=4, width=22, height=21 }
+   steps[1].{ x=settings.x, y=settings.y, width=settings.width, height=settings.height }
+   verify(array<int> {0, 1, 1, 1}, 'Subregion edit')
+
+   settings.map = 'parameter_map 0.1 0.9'
+   check steps[1].acSetKey('Persistence', settings.map)
+   verify(array<int> {0, 1, 1, 1}, 'SetKey parameter map edit')
+
+   settings.useMap = true
+   steps[2].input = steps[0]
+   verify(array<int> {0, 0, 1, 1}, 'Input binding edit')
+end
+
+function lightingFilter(Scene:obj, Constant:num):<obj, obj, obj>
+   local filter = makeFilter(Scene)
+   local blur = filter.new('BlurFX', { sourceType=VSF_ALPHA, sx=1.5, sy=1.5 })
+   local light = filter.new('LightingFX', { input=blur, type=LT_DIFFUSE, constant=Constant, scale=5 })
+   check light.mtSetDistantLight(225, 52)
+   return filter, blur, light
+end
+
+@Test function LightingEditReusesTheBlur()
+   local scene <close> = makeScene()
+   local source <close> = makeBitmap()
+   fill(source, 255, 255, 255, 128)
+   local filter, blur, light = lightingFilter(scene, 1)
+   local expect = watch(array<obj> {blur, light})
+   local before <close> = render(filter, source)
+   expect(array<int> {1, 1}, 'Cold draw')
+   local warm <close> = render(filter, source)
+   expect(array<int> {0, 0}, 'Warm draw')
+   assert(samePixels(warm, before), 'Cached lighting must reproduce the cold pixels')
+
+   light.constant = 0.5
+   local edited <close> = render(filter, source)
+   expect(array<int> {0, 1}, 'Light edit')
+   local fresh <close> = lightingFilter(scene, 0.5)
+   local reference <close> = render(fresh, source)
+   assert(samePixels(edited, reference), 'Edited lighting must match a fresh filter')
+   assert(not samePixels(edited, before), 'The light edit must change the result')
+end
+
+@Test function ViewportPanningReusesTheFullFilterRegion()
+   local scene <close> = makeScene()
+   local root = makeViewport(scene)
+   root.overflow = 'hidden'
+   local page = root.new('VectorViewport', { width=48, height=48 })
+   local filter = makeFilter(scene, 48, 48)
+   check scene.mtAddDef('fx', filter)
+   page.new('VectorRectangle', { width=48, height=48, filter='url(#fx)' })
+
+   local flow = filter.new('FlowFX', { mode=FLM_FOLDS, outputMode=FOM_HEIGHT, strandWidth=5, fieldStrength=0.5 })
+   local ramp = filter.new('GradientMapFX', { input=flow })
+   local flood = filter.new('FloodFX', { colour='#2a170a' })
+   local albedo = filter.new('CompositeFX', { input=ramp, mix=flood, operator=OP_OVER, amount=0.85 })
+   local light = filter.new('LightingFX', { input=flow, mix=albedo, type=LT_COMBINED, scale=3 })
+   check light.mtSetDistantLight(225, 50)
+   local expect = watch(array<obj> { flow, ramp, flood, albedo, light })
+
+   local before <close> = draw(scene)
+   expect(array<int> {1, 1, 1, 1, 1}, 'Cold draw')
+   assert(pixel(before, 12, 12) is not 0, 'The lighting pipeline must produce visible pixels')
+
+   page.{ x=-5, y=-7 }
+   local panned <close> = draw(scene)
+   expect(array<int> {0, 0, 0, 0, 0}, 'Whole-pixel viewport pan')
+   assert(not samePixels(before, panned), 'The visible content must move')
+   for y in {0 to SIZE - 7} do
+      for x in {0 to SIZE - 5} do
+         assert(pixel(panned, x, y) is pixel(before, x + 5, y + 7), f'Incorrect pan pixel at ({x},{y})')
+      end
+   end
+
+   flow.fieldStrength = 0
+   flow.fieldStrength = 0.5
+   local fresh <close> = draw(scene)
+   expect(array<int> {1, 1, 0, 1, 1}, 'Recompute the full region at the panned position')
+   assert(samePixels(fresh, panned), 'Newly exposed pixels must match a freshly computed filter')
+
+   page.x = -5.5
+   local fractional <close> = draw(scene)
+   expect(array<int> {1, 1, 1, 1, 1}, 'Fractional viewport pan')
+   assert(not samePixels(fractional, panned), 'Fractional placement must update the pixel samples')
+
+   page.{ viewWidth=40, viewHeight=40 }
+   local zoomed <close> = draw(scene)
+   expect(array<int> {1, 1, 1, 1, 1}, 'Viewport zoom')
+   assert(not samePixels(zoomed, fractional), 'Zoom must update the pixel samples')
+
+   page.{ x=-8.5, y=-9 }
+   local zoomed_pan <close> = draw(scene)
+   expect(array<int> {0, 0, 0, 0, 0}, 'Whole-pixel pan at the new zoom and phase')
+   assert(not samePixels(zoomed_pan, zoomed), 'Panning at the new zoom must move the filtered content')
+end
+
+@Test function RadialBlurReusesATranslatedSourceGraphic()
+   local scene <close> = makeScene()
+   local root = makeViewport(scene)
+   root.overflow = 'hidden'
+   local page = root.new('VectorViewport', { width=48, height=48 })
+   local filter = makeFilter(scene, 48, 48)
+   check scene.mtAddDef('fx', filter)
+   local group = page.new('VectorGroup', { filter='url(#fx)' })
+   group.new('VectorRectangle', { width=48, height=48, fill='red' })
+   local detail = group.new('VectorRectangle', { x=8, y=8, width=14, height=14, fill='blue' })
+   local radial = filter.new('RadialBlurFX', { sourceType=VSF_GRAPHIC, zoom=0.3, edgeMode=FEM_CLAMP })
+   local expect = watch(array<obj> { radial })
+
+   local before <close> = draw(scene)
+   expect(array<int> {1}, 'Cold draw')
+   assert(pixel(before, 12, 12) is not 0, 'Radial blur must produce visible pixels')
+
+   page.{ x=-5, y=-7 }
+   local panned <close> = draw(scene)
+   expect(array<int> {0}, 'Whole-pixel pan with the same SourceGraphic')
+   assert(not samePixels(before, panned), 'The blurred detail must move with the page')
+   for y in {0 to SIZE - 7} do
+      for x in {0 to SIZE - 5} do
+         assert(pixel(panned, x, y) is pixel(before, x + 5, y + 7), f'Incorrect pan pixel at ({x},{y})')
+      end
+   end
+
+   detail.fill = 'lime'
+   local edited <close> = draw(scene)
+   expect(array<int> {1}, 'Edit the captured SourceGraphic')
+   assert(not samePixels(edited, panned), 'The digest must invalidate the blur after a source edit')
+
+   radial.sourceType = VSF_ALPHA
+   local alpha <close> = draw(scene)
+   expect(array<int> {1}, 'Switch to SourceAlpha')
+   assert(pixel(alpha, 12, 12) is 0x000000ff, 'The opaque source must blur to black in SourceAlpha mode')
+   detail.fill = 'blue'
+   page.x = -9
+   local panned_alpha <close> = draw(scene)
+   expect(array<int> {0}, 'Pan and change only the source colour')
+   assert(samePixels(alpha, panned_alpha), 'The source colour must leave the blurred alpha unchanged')
+end
+
+@Test function OversizedGraphReusesItsFinalSurfaceDuringAPan()
+   local scene <close> = makeScene()
+   local root = makeViewport(scene)
+   local extent = 2048
+   local page = root.new('VectorViewport', { width=extent, height=extent })
+   local filter = makeFilter(scene, extent, extent)
+   check scene.mtAddDef('fx', filter)
+   page.new('VectorRectangle', { width=extent, height=extent, filter='url(#fx)' })
+
+   -- Each step costs 16 MiB. All five fit in live storage, but the idle cache cannot hold them together.
+   local first = filter.new('FloodFX', { colour='red' })
+   local steps = array<obj> { first }
+   local last = first
+   for i in {0 to 4} do
+      last = filter.new('CompositeFX', { input=first, mix=last, operator=OP_OVER })
+      steps.push(last)
+   end
+   local expect = watch(steps)
+
+   local before <close> = draw(scene)
+   expect(array<int> {1, 1, 1, 1, 1}, 'Cold draw')
+   assert(last.target.width is extent, 'The final bitmap must cover the full region')
+
+   check last.target.acClear()
+   page.{ x=-5, y=-7 }
+   local panned <close> = draw(scene)
+   expect(array<int> {0, 0, 0, 0, 0}, 'Pan with only the final surface retained')
+   assert(last.target.width is extent and samePixels(before, panned), 'The full red surface must be reused')
+
+   first.colour = 'blue'
+   local edited <close> = draw(scene)
+   expect(array<int> {1, 1, 1, 1, 1}, 'Upstream change invalidates the final surface')
+   assert(pixel(edited, 12, 12) is 0x0000ffff, 'The final cache must contain the recomputed blue surface')
+end
+
+@Test function WholeRegionLatticeLimitRetriesTheVisiblePortion()
+   local scene <close> = makeScene()
+   local root = makeViewport(scene)
+   local extent = 600
+   local filter = makeFilter(scene, extent, extent)
+   check scene.mtAddDef('fx', filter)
+   root.new('VectorRectangle', { width=extent, height=extent, filter='url(#fx)' })
+
+   -- The full region has more than 2^18 lattice cells. The visible portion fits.
+   local cells = filter.new('CellStructureFX', { cellWidth=1, cellHeight=1, jitter=0 })
+   local bitmap <close> = draw(scene)
+   assert(cells.target.width is SIZE, 'The filter must retry using the viewport-sized target')
+   assert(pixel(bitmap, 12, 12) is not 0, 'The retry must render visible pixels')
+end
+
+function morphologyScene(Settings:table):<obj, obj, array<obj>>
+   local scene = makeScene()
+   local root = makeViewport(scene)
+   local filter = makeFilter(scene)
+   check scene.mtAddDef('fx', filter)
+   local client = root.new('VectorRectangle', { x=Settings.x ?? 5, y=6, width=9, height=11,
+      fill=Settings.fill ?? '#825040', filter='url(#fx)' })
+   local morphology = filter.new('MorphologyFX', { sourceType=VSF_GRAPHIC, radiusX=1, radiusY=1,
+      operator=MOP_DILATE })
+   local colour = filter.new('ColourFX', { input=morphology, mode=CM_BRIGHTNESS,
+      values={0.25}, colourSpace=Settings.space ?? VCS_SRGB })
+   local composite = filter.new('CompositeFX', { input=colour, mixType=VSF_GRAPHIC, operator=OP_OVER,
+      amount=Settings.amount ?? 1 })
+   return scene, client, array<obj> { morphology, colour, composite }
+end
+
+@Test function ImageStagesFollowEditsAndSourceGraphic()
+   local settings = {}
+   local scene <close>, client, steps = morphologyScene(settings)
+   local expect = watch(steps)
+   local before = draw(scene)
+   defer before.free() end
+   expect(array<int> {1, 1, 1}, 'Cold draw')
+
+   do
+      local warm <close> = draw(scene)
+      expect(array<int> {0, 0, 0}, 'Warm draw')
+      assert(samePixels(warm, before), 'Cached image pipeline must reproduce the cold pixels')
+   end
+
+   local function verify(Draws:array<int>, Pass:str)
+      local after = draw(scene)
+      expect(Draws, Pass)
+      local fresh <close> = morphologyScene(settings)
+      local reference <close> = draw(fresh)
+      assert(samePixels(after, reference), f'{Pass} must match a fresh filter')
+      assert(not samePixels(after, before), f'{Pass} must change the rendered pixels')
+      before.free()
+      before = after
+   end
+
+   settings.amount = 0.5
+   steps[2].amount = settings.amount
+   verify(array<int> {0, 0, 1}, 'Composite edit')
+
+   settings.space = VCS_LINEAR_RGB
+   steps[1].colourSpace = settings.space
+   verify(array<int> {0, 1, 1}, 'ColourSpace edit')
+
+   settings.fill = '#4050b0'
+   client.fill = settings.fill
+   verify(array<int> {1, 1, 1}, 'SourceGraphic fill edit')
+
+   settings.x = 12
+   client.x = settings.x
+   verify(array<int> {1, 1, 1}, 'SourceGraphic geometry edit')
+end
+
+@Test function MovingTheBackdropInvalidatesItsConsumers()
+   local scene <close> = makeScene()
+   local root = makeViewport(scene)
+   local filter = makeFilter(scene)
+   check scene.mtAddDef('fx', filter)
+   local back = root.new('VectorRectangle', { x=2, y=6, width=4, height=8, fill='red' })
+   root.new('VectorRectangle', { width=SIZE, height=SIZE, filter='url(#fx)' })
+   local offset = filter.new('OffsetFX', { sourceType=VSF_BKGD, xOffset=12 })
+   local tail = filter.new('OffsetFX', { input=offset })
+   local expect = watch(array<obj> {offset, tail})
+   local before <close> = draw(scene)
+   expect(array<int> {1, 1}, 'Cold draw')
+   assert(pixel(before, 15, 8) is 0xff0000ff, 'BackgroundImage must capture the red rectangle')
+
+   local warm <close> = draw(scene)
+   expect(array<int> {0, 0}, 'Warm draw')
+   assert(samePixels(warm, before), 'Unchanged backdrop must produce the same pixels')
+
+   back.x = 8
+   local moved <close> = draw(scene)
+   expect(array<int> {1, 1}, 'BackgroundImage geometry edit')
+   local old_pixel, new_pixel = pixel(moved, 15, 8), pixel(moved, 21, 8)
+   assert(old_pixel is pixel(before, 21, 8) and new_pixel is 0xff0000ff,
+      f'The filtered copy must follow the backdrop to its new position, got {old_pixel}, {new_pixel}')
+end
+
+@Test function CompositeWithBackdropKeepsSceneCoordinates()
+   local scene <close> = makeScene()
+   local root = makeViewport(scene)
+   root.new('VectorRectangle', { width=SIZE, height=SIZE, fill='white' })
+   root.new('VectorRectangle', { x=8, y=6, width=3, height=8, fill='red' })
+
+   local page = root.new('VectorViewport', { x=2, width=20, height=SIZE })
+   local filter = makeFilter(scene, 20, SIZE)
+   check scene.mtAddDef('fx', filter)
+   page.new('VectorRectangle', { width=20, height=SIZE, filter='url(#fx)' })
+   local flood = filter.new('FloodFX', { colour='#00ffff' })
+   local composite = filter.new('CompositeFX', { input=flood, mixType=VSF_BKGD, operator=OP_MULTIPLY })
+   local expect = watch(array<obj> { flood, composite })
+
+   for x in {2 to 4} do
+      page.x = x
+      local bitmap <close> = draw(scene)
+      expect(array<int> {1, 1}, 'View of the scene backdrop')
+      assert(pixel(bitmap, 9, 8) is 0x000000ff, 'The stationary red rectangle must multiply to black')
+      assert(pixel(bitmap, 13, 8) is 0x00ffffff, 'The white backdrop beside the rectangle must multiply to cyan')
+   end
+end
+
+@Test function RenderToHashesInPlaceBitmapEdits()
+   local scene <close> = makeScene()
+   local source <close> = makeBitmap()
+   local filter = makeFilter(scene)
+   local head = filter.new('OffsetFX', { sourceType=VSF_GRAPHIC })
+   local tail = filter.new('OffsetFX', { input=head, xOffset=3 })
+   local expect = watch(array<obj> {head, tail})
+
+   fill(source, 255, 0, 0, 255)
+   local before <close> = render(filter, source)
+   expect(array<int> {1, 1}, 'Cold draw')
+   local warm <close> = render(filter, source)
+   expect(array<int> {0, 0}, 'Warm draw')
+   assert(samePixels(warm, before) and pixel(warm, 4, 4) is 0xff0000ff, 'Cached output must be red')
+
+   fill(source, 0, 0, 255, 255)
+   local edited <close> = render(filter, source)
+   expect(array<int> {1, 1}, 'In-place source bitmap edit')
+   assert(pixel(edited, 4, 4) is 0x0000ffff and pixel(edited, 2, 4) is 0,
+      'RenderTo must read and offset the new blue source pixels')
+end
+
+function vectorFilter(Scene:obj, Addend:num):<obj, obj, obj>
+   local filter = makeFilter(Scene)
+   local field = filter.new('MathFX', { sourceType=VSF_GRAPHIC, channel=MCH_ALPHA, operator=MTH_MULTIPLY,
+      valueB={2, -1}, outputMode=FOM_VECTOR })
+   local maths = filter.new('MathFX', { input=field, operator=MTH_ADD, valueB={Addend, 0.25},
+      outputMode=FOM_VECTOR })
+   return filter, field, maths
+end
+
+@Test function EvaluateCachesVectorFieldsAndHashesBitmapEdits()
+   local scene <close> = makeScene()
+   local source <close> = makeBitmap()
+   local filter, field, maths = vectorFilter(scene, 0)
+   local expect = watch(array<obj> {field, maths})
+
+   fill(source, 0, 0, 0, 255)
+   local before = evaluate(filter, 2, source)
+   expect(array<int> {1, 1}, 'Cold draw')
+   assert(before[0] is 2 and before[1] is -0.75, 'Both vector components must contain the initial result')
+   assertSamples(evaluate(filter, 2, source), before)
+   expect(array<int> {0, 0}, 'Warm draw')
+
+   maths.valueB = {0.5, 0.25}
+   local edited = evaluate(filter, 2, source)
+   expect(array<int> {0, 1}, 'Vector consumer edit')
+   local fresh <close> = vectorFilter(scene, 0.5)
+   assertSamples(edited, evaluate(fresh, 2, source))
+   assert(edited[0] is 2.5 and edited[1] is -0.75, 'The edit changes the X component')
+
+   fill(source, 0, 0, 0, 0)
+   local changed = evaluate(filter, 2, source)
+   expect(array<int> {1, 1}, 'In-place source alpha edit')
+   assert(changed[0] is 0.5 and changed[1] is 0.25, 'Edited source alpha must update both components')
+   assertSamples(changed, evaluate(fresh, 2, source))
+end
+
+@Test function CustomCallbacksInvalidateOnlyTheirConsumers()
+   local scene <close> = makeScene()
+   local filter = makeFilter(scene)
+   local head = filter.new('FloodFX', { colour='red' })
+   local callbacks = 0
+   local custom = filter.new('CustomFX', { input=head, drawCallback=function(Effect, Source, Target)
+      callbacks++
+      local p = mGfx.ReadRGBPixel(Source, 0, 0)
+      assert(p.red is 255 and p.alpha is 255, 'The callback must see the upstream red pixels')
+      fill(Target, 0, callbacks * 40, 0, 255)
+   end })
+   local next_step = filter.new('OffsetFX', { input=custom, xOffset=2 })
+   local tail = filter.new('OffsetFX', { input=next_step, xOffset=1 })
+   local expect = watch(array<obj> {head, next_step, tail})
+
+   for pass in {1 to 4} do
+      local target <close> = render(filter)
+      expect(array<int> {pass is 1 ? 1 : 0, 1, 1}, f'Draw {pass}')
+      assert(callbacks is pass, f'CustomFX must invoke its callback on draw {pass}')
+      assert(pixel(target, 2, 4) is 0 and pixel(target, 3, 4) is (pass * 40 * 0x10000 + 255),
+         f'Draw {pass} must contain the current callback result')
+   end
+end
+
+@Test function SourceFXLetsConsumersReuseUnchangedCaptures()
+   local scene <close> = makeScene()
+   local root = makeViewport(scene)
+   local source = root.new('VectorRectangle', { x=2, y=6, width=4, height=8, fill='red' })
+   local filter = makeFilter(scene)
+   check scene.mtAddDef('fx', filter)
+   root.new('VectorRectangle', { width=SIZE, height=SIZE, filter='url(#fx)' })
+   local capture = filter.new('SourceFX', { source=source })
+   local tail = filter.new('OffsetFX', { input=capture, xOffset=12 })
+   local expect = watch(array<obj> {capture, tail})
+
+   local before <close> = draw(scene)
+   expect(array<int> {1, 1}, 'Cold draw')
+   local warm <close> = draw(scene)
+   expect(array<int> {1, 0}, 'Unchanged SourceFX capture')
+   assert(samePixels(warm, before) and pixel(warm, 15, 8) is 0xff0000ff, 'Cached capture must remain red')
+
+   source.fill = 'blue'
+   local edited <close> = draw(scene)
+   expect(array<int> {1, 1}, 'SourceFX capture edit')
+   assert(pixel(edited, 15, 8) is 0x0000ffff, 'SourceFX consumers must see the edited branch')
+end
+
+@Test function ImageRefreshInvalidatesTheCachedBitmap()
+   local scene <close> = makeScene()
+   local source <close> = makeBitmap()
+   fill(source, 255, 0, 0, 255)
+   local filter = makeFilter(scene)
+   local image = filter.new('ImageFX', { bitmap=source })
+   local tail = filter.new('OffsetFX', { input=image, xOffset=3 })
+   local expect = watch(array<obj> {image, tail})
+
+   local before <close> = render(filter)
+   expect(array<int> {1, 1}, 'Cold draw')
+   local warm <close> = render(filter)
+   expect(array<int> {0, 0}, 'Warm draw')
+   assert(samePixels(warm, before) and pixel(warm, 4, 4) is 0xff0000ff, 'Cached image must be red')
+
+   fill(source, 0, 0, 255, 255)
+   check image.acRefresh()
+   local edited <close> = render(filter)
+   expect(array<int> {1, 1}, 'ImageFX.Refresh')
+   local fresh <close> = makeFilter(scene)
+   local fresh_image = fresh.new('ImageFX', { bitmap=source })
+   fresh.new('OffsetFX', { input=fresh_image, xOffset=3 })
+   local reference <close> = render(fresh)
+   assert(samePixels(edited, reference) and pixel(edited, 4, 4) is 0x0000ffff,
+      'The refreshed bitmap must match a fresh filter using the new pixels')
+end
+
+function sharedScene(Shared:bool):<obj, obj, obj>
+   local scene = makeScene()
+   local root = makeViewport(scene)
+   local function addFilter(Name:str):obj
+      local filter = scene.new('VectorFilter', { units=VUNIT_BOUNDING_BOX, primitiveUnits=VUNIT_USERSPACE,
+         x=0, y=0, width=1, height=1, colourSpace=VCS_SRGB })
+      check scene.mtAddDef(Name, filter)
+      return filter.new('LookupFX', { sourceType=VSF_GRAPHIC, scaleX=-1, offsetX=1 })
+   end
+   local first = addFilter('first')
+   if not Shared then addFilter('second') end
+   local a = root.new('VectorGroup', { filter='url(#first)' })
+   a.new('VectorRectangle', { width=4, height=6, fill='red' })
+   a.new('VectorRectangle', { x=4, width=6, height=6, fill='lime' })
+   local b = root.new('VectorGroup', { filter=Shared ? 'url(#first)' : 'url(#second)' })
+   local _, matrix = check b.mtNewMatrix()
+   check mVec.Scale(matrix, 2, 1)
+   check mVec.Translate(matrix, 26, 12)
+   b.new('VectorRectangle', { x=-7, width=2, height=8, fill='blue' })
+   local child = b.new('VectorRectangle', { x=-5, width=5, height=8, fill='yellow' })
+   return scene, first, child
+end
+
+@Test function SharedClientsKeepIndependentCachedResults()
+   local scene <close>, effect, child = sharedScene(true)
+   local expect = watch(array<obj> {effect})
+   local before <close> = draw(scene)
+   expect(array<int> {2}, 'Cold draw of two clients')
+   assert(pixel(before, 1, 2) is 0x00ff00ff and pixel(before, 13, 14) is 0xffff00ff,
+      'Each client must reflect its own source within its own bounds')
+   local warm <close> = draw(scene)
+   expect(array<int> {0}, 'Warm draw of two clients')
+   assert(samePixels(warm, before), 'Both clients must reuse the correct cache entry')
+
+   child.fill = 'white'
+   local edited <close> = draw(scene)
+   expect(array<int> {1}, 'One client changes')
+   local fresh <close>, _, reference_child = sharedScene(false)
+   reference_child.fill = 'white'
+   local reference <close> = draw(fresh)
+   assert(samePixels(edited, reference) and pixel(edited, 13, 14) is 0xffffffff,
+      'Shared output must agree with separate fresh filters after a client edit')
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Six 16 MiB results compete for four retained slots. After a pass, the newest four should still be cached.
+
+@Test function RetainedBudgetEvictsTheOldestStep()
+   local scene <close> = makeScene()
+   local filter = makeFilter(scene, 2048, 2048)
+   local effects = array<obj>
+   for i in {0 to 5} do
+      effects.push(filter.new('FloodFX', { colour='red' }))
+   end
+   local tail = filter.new('LookupFX', { input=effects[4] })
+   effects.push(tail)
+   local expect = watch(effects)
+   local before <close> = render(filter)
+   expect(array<int> {1, 1, 1, 1, 1, 1}, 'Cold draw')
+   assert(pixel(before, 4, 4) is 0xff0000ff, 'The large pipeline must render')
+
+   local warm <close> = render(filter)
+   expect(array<int> {1, 1, 1, 1, 1, 1}, 'LRU rotation through six surfaces and four slots')
+   assert(samePixels(warm, before), 'Eviction and recycling must preserve the output')
+
+   effects[0].free()
+   effects[1].free()
+   local expect_retained = watch(array<obj> { effects[2], effects[3], effects[4], effects[5] })
+   local retained <close> = render(filter)
+   expect_retained(array<int> {0, 0, 0, 0}, 'Four newest results survive')
+   assert(samePixels(retained, before), 'The retained result must remain intact after removing unused effects')
+end
+
+-- LookupFX asks for the whole 2048 x 4096 region on the first pass. Eight 32 MiB producer surfaces
+-- are live at MergeFX, so allocating its output fails. The bounded retry must finish with the smaller targets.
+-- On the next expanded attempt the discarded large results must be eligible for eviction and recomputation.
+
+@Test function BoundedRetryReleasesPinsFromTheFailedPass()
+   local scene <close> = makeScene()
+   local filter = makeFilter(scene, 2048, 4096)
+   local first = filter.new('FloodFX', { colour='red' })
+   local sources = { struct<MergeSource> { sourceType=VSF_REFERENCE, effect=first } }
+   local effects = array<obj> { first }
+   for i in {1 to 8} do
+      local effect = filter.new('FloodFX', { colour='red' })
+      effects.push(effect)
+      sources[i] = struct<MergeSource> { sourceType=VSF_REFERENCE, effect=effect }
+   end
+   local merge = filter.new('MergeFX', { sourceList=sources })
+   local lookup = filter.new('LookupFX', { input=merge, scaleX=0, scaleY=0, offsetX=0.002, offsetY=0.001 })
+   effects.push(merge)
+   effects.push(lookup)
+   local expect = watch(effects)
+   local draws = array<int> {2, 2, 2, 2, 2, 2, 2, 2, 1, 1}
+
+   local before <close> = render(filter)
+   expect(draws, 'Expanded pass and bounded retry')
+   assert(pixel(before, 4, 4) is 0xff0000ff, 'The bounded retry must render correctly')
+
+   local warm <close> = render(filter)
+   expect(draws, 'A second expanded pass recomputes the discarded large results')
+   assert(samePixels(warm, before), 'Both bounded retries must reproduce the same output')
+end

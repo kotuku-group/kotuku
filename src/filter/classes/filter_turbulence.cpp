@@ -132,14 +132,8 @@ class extTurbulenceFX : public extFilterEffect {
          (not self->PeriodX) and (not self->PeriodY) and (not self->PhasePeriod);
    }
 
-   objBitmap *Bitmap = nullptr;
    double Gradient[GSIZE][LSIZE][GSUBSIZE];
    int    Lattice[LSIZE];
-   bool   Dirty = true;
-   agg::trans_affine CacheTransform;
-   agg::trans_affine CacheDomain;
-   TClipRectangle<double> CacheRegion = {};
-   VCS CacheColourSpace = VCS::INHERIT;
 
    // Phase animation samples a third lattice axis.  Layer k hashes to the 2-D gradients shifted by ZOffset[k], with
    // an additional z component from GradientZ.  ZOffset[0] is zero, so the layer at z = 0 is the 2-D noise.
@@ -334,10 +328,6 @@ class extTurbulenceFX : public extFilterEffect {
       return std::clamp(channel, 0, 255);
    }
 
-   ~extTurbulenceFX() {
-      if (Bitmap) FreeResource(Bitmap);
-   }
-
    extTurbulenceFX(objMetaClass *ClassPtr, OBJECTID ObjectID) noexcept : extFilterEffect(ClassPtr, ObjectID) {
       SourceType = VSF::NONE;
       FilterExtension = &Extension;
@@ -523,25 +513,9 @@ static ERR TURBULENCEFX_Draw(extTurbulenceFX *Self, struct acDraw *Args)
           error != ERR::Okay) return error;
       if (auto error = prepare_param_sampler(Self, TURB_PARAM_LACUNARITY, Self->Lacunarity, lacunarity_map);
           error != ERR::Okay) return error;
-      Self->Dirty = true;
    }
 
-   objBitmap *dest_bitmap = Self->Target;
-   const bool use_cache = (not scalar) and (not mapped);
-
-   if (use_cache) {
-      if (auto error = prepare_cache_bitmap(Self->Bitmap, "turbulence_bmp", width, height, Self->Dirty);
-          error != ERR::Okay) return error;
-
-      if ((not Self->CacheTransform.is_equal(sampling, 0.0)) or (not Self->CacheDomain.is_equal(domain, 0.0)) or
-          (Self->CacheColourSpace != effect_colour_space(Self)) or
-          (Self->CacheRegion.left != region.left) or (Self->CacheRegion.top != region.top) or
-          (Self->CacheRegion.right != region.right) or (Self->CacheRegion.bottom != region.bottom)) Self->Dirty = true;
-
-      if (not Self->Dirty) return gfx::CopyArea(Self->Bitmap, Self->Target, BAF::NIL, 0, 0, width, height, 0, 0);
-      dest_bitmap = Self->Bitmap;
-   }
-
+   const auto target = Self->Target;
    const bool linear_rgb = effect_colour_space(Self) IS VCS::LINEAR_RGB;
    double fx = Self->FX, fy = Self->FY;
    int stitch_width = 0, stitch_height = 0, wrap_x = PerlinN, wrap_y = PerlinN;
@@ -712,12 +686,12 @@ static ERR TURBULENCEFX_Draw(extTurbulenceFX *Self, struct acDraw *Args)
       }
       else {
          const auto colours = Self->Colours.get();
-         const uint8_t a = dest_bitmap->ColourFormat->AlphaPos>>3;
-         const uint8_t r = dest_bitmap->ColourFormat->RedPos>>3;
-         const uint8_t g = dest_bitmap->ColourFormat->GreenPos>>3;
-         const uint8_t b = dest_bitmap->ColourFormat->BluePos>>3;
+         const uint8_t a = target->ColourFormat->AlphaPos>>3;
+         const uint8_t r = target->ColourFormat->RedPos>>3;
+         const uint8_t g = target->ColourFormat->GreenPos>>3;
+         const uint8_t b = target->ColourFormat->BluePos>>3;
          render([&](int X, int Y, bool Covered, auto Sum, const turbulence_mapping &PixelMapping) {
-            auto pixel = dest_bitmap->Data + std::ptrdiff_t(Y) * dest_bitmap->LineWidth + std::ptrdiff_t(X) * 4;
+            auto pixel = target->Data + std::ptrdiff_t(Y) * target->LineWidth + std::ptrdiff_t(X) * 4;
             if (not Covered) {
                pixel[r] = pixel[g] = pixel[b] = pixel[a] = 0;
                return;
@@ -739,13 +713,8 @@ static ERR TURBULENCEFX_Draw(extTurbulenceFX *Self, struct acDraw *Args)
          });
       }
    }, PROCEDURAL_PIXEL_COST);
-   if (scalar or (not use_cache)) return ERR::Okay;
-   Self->CacheTransform = sampling;
-   Self->CacheDomain = domain;
-   Self->CacheRegion = region;
-   Self->CacheColourSpace = effect_colour_space(Self);
-   Self->Dirty = false;
-   return gfx::CopyArea(Self->Bitmap, Self->Target, BAF::NIL, 0, 0, width, height, 0, 0);
+
+   return ERR::Okay;
 }
 
 //********************************************************************************************************************
@@ -818,14 +787,6 @@ static ERR TURBULENCEFX_Init(extTurbulenceFX *Self)
 }
 
 //********************************************************************************************************************
-
-static void turbulence_modified(extTurbulenceFX *Self)
-{
-   Self->Dirty = true;
-   effect_modified(Self);
-}
-
-//********************************************************************************************************************
 // Writes an extension field.  Once initialised with an explicit SVG compliance, only the default value is accepted.
 
 template <class T> static ERR update_extension(extTurbulenceFX *Self, T &Field, T Value, T Default)
@@ -833,7 +794,7 @@ template <class T> static ERR update_extension(extTurbulenceFX *Self, T &Field, 
    if ((Value != Default) and Self->initialised() and svg_compliance(Self->Compliance)) return ERR::NoSupport;
    if (Field != Value) {
       Field = Value;
-      turbulence_modified(Self);
+      effect_modified(Self);
    }
    return ERR::Okay;
 }
@@ -847,7 +808,7 @@ static ERR update_origin(extTurbulenceFX *Self, Unit &Field, const Unit &Value)
    if ((Value.Value != 0) and Self->initialised() and svg_compliance(Self->Compliance)) return ERR::NoSupport;
    if ((Field.Value != Value.Value) or (Field.scaled() != Value.scaled())) {
       Field = Unit(Value.Value, Value.scaled() ? FD_SCALED : 0);
-      turbulence_modified(Self);
+      effect_modified(Self);
    }
    return ERR::Okay;
 }
@@ -909,7 +870,7 @@ static ERR TURBULENCEFX_SET_ColourMap(extTurbulenceFX *Self, const std::string_v
 {
    if ((not Value.empty()) and Self->initialised() and svg_compliance(Self->Compliance)) return ERR::NoSupport;
    if (auto error = set_colour_ramp_map(*Self, Value); error != ERR::Okay) return error;
-   turbulence_modified(Self);
+   effect_modified(Self);
    return ERR::Okay;
 }
 
@@ -947,7 +908,7 @@ static ERR TURBULENCEFX_SET_Compliance(extTurbulenceFX *Self, FXC Value)
    if (Self->Compliance != Value) {
       Self->Compliance = Value;
       if (Self->Filter) Self->Filter->GraphRevision++;
-      turbulence_modified(Self);
+      effect_modified(Self);
    }
    return ERR::Okay;
 }
@@ -965,7 +926,7 @@ static ERR TURBULENCEFX_SET_FX(extTurbulenceFX *Self, double Value)
 {
    if ((not std::isfinite(Value)) or (Value < 0)) return ERR::InvalidValue;
    Self->FX = Value;
-   turbulence_modified(Self);
+   effect_modified(Self);
    return ERR::Okay;
 }
 
@@ -982,7 +943,7 @@ static ERR TURBULENCEFX_SET_FY(extTurbulenceFX *Self, double Value)
 {
    if ((not std::isfinite(Value)) or (Value < 0)) return ERR::InvalidValue;
    Self->FY = Value;
-   turbulence_modified(Self);
+   effect_modified(Self);
    return ERR::Okay;
 }
 
@@ -1038,7 +999,7 @@ static ERR TURBULENCEFX_SET_Octaves(extTurbulenceFX *Self, int Value)
 {
    if (Self->initialised() and ((Value < 0) or (Value > 30))) return ERR::OutOfRange;
    Self->Octaves = Value;
-   turbulence_modified(Self);
+   effect_modified(Self);
    return ERR::Okay;
 }
 
@@ -1205,7 +1166,7 @@ static ERR TURBULENCEFX_SET_Seed(extTurbulenceFX *Self, int Value)
    if (Self->Seed IS Value) return ERR::Okay;
    Self->Seed = Value;
    if (Self->initialised()) build_turbulence_lattice(Self);
-   turbulence_modified(Self);
+   effect_modified(Self);
    return ERR::Okay;
 }
 
@@ -1231,7 +1192,7 @@ cases, copy the lattice vector from the opposite edge of the active area.
 static ERR TURBULENCEFX_SET_Stitch(extTurbulenceFX *Self, int Value)
 {
    Self->Stitch = Value;
-   turbulence_modified(Self);
+   effect_modified(Self);
    return ERR::Okay;
 }
 
@@ -1255,7 +1216,7 @@ static ERR TURBULENCEFX_SET_Stops(extTurbulenceFX *Self, std::span<const Gradien
 {
    if ((not Value.empty()) and Self->initialised() and svg_compliance(Self->Compliance)) return ERR::NoSupport;
    if (auto error = set_colour_ramp_stops(*Self, Value); error != ERR::Okay) return error;
-   turbulence_modified(Self);
+   effect_modified(Self);
    return ERR::Okay;
 }
 
@@ -1289,7 +1250,7 @@ static ERR TURBULENCEFX_SET_Type(extTurbulenceFX *Self, TB Value)
    if (Self->initialised() and svg_compliance(Self->Compliance) and
        ((Value IS TB::BILLOW) or (Value IS TB::RIDGED))) return ERR::NoSupport;
    Self->Type = Value;
-   turbulence_modified(Self);
+   effect_modified(Self);
    return ERR::Okay;
 }
 
@@ -1446,6 +1407,7 @@ filter_operation describe_turbulencefx(const extFilterEffect *Effect)
    return {
       .Inputs = filter_inputs::GENERATOR,
       .Format = ((const extTurbulenceFX *)Effect)->OutputMode IS FOM::HEIGHT ?
-                filter_surface_format::SCALAR_F32 : filter_surface_format::RGBA8
+                filter_surface_format::SCALAR_F32 : filter_surface_format::RGBA8,
+      .LocalCoordinates = true
    };
 }

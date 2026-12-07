@@ -50,7 +50,7 @@ At zero #ThresholdSoftness, `STRUCTURE` image output averages four threshold sam
 Height output uses a binary step at the pixel centre.  `CELL_ID` always samples at the pixel centre.
 
 #CellularBlend, #Smoothness, #Threshold, #FeatureFalloff and #FeatureAnisotropy accept per-pixel parameter maps
-through @FilterEffect.SetKey().  `IMAGE` output is cached unless a parameter map or direction field is in use.
+through @FilterEffect.SetKey().
 
 SVG documents can use the effect with the `xvg:feCellStructure` element.  Refer to the @SVG class for its attributes.
 
@@ -160,12 +160,6 @@ class extCellStructureFX : public extFilterEffect {
    };
 
    std::unique_ptr<GradientColours> Colours;
-   objBitmap *Bitmap = nullptr;
-   bool Dirty = true;
-   agg::trans_affine CacheTransform;
-   TClipRectangle<double> CacheRegion = {};
-   TClipRectangle<double> CacheDomain = {};
-   VCS CacheColourSpace = VCS::INHERIT;
 
    cs::parameters params() const {
       cs::output output = cs::output::INTENSITY;
@@ -197,10 +191,6 @@ class extCellStructureFX : public extFilterEffect {
    extCellStructureFX(objMetaClass *ClassPtr, OBJECTID ObjectID) noexcept : extFilterEffect(ClassPtr, ObjectID) {
       SourceType = VSF::NONE;
       FilterExtension = &Extension;
-   }
-
-   ~extCellStructureFX() {
-      if (Bitmap) FreeResource(Bitmap);
    }
 };
 
@@ -381,10 +371,7 @@ static ERR CELLSTRUCTUREFX_Draw(extCellStructureFX *Self, struct acDraw *Args)
          if (auto error = prepare_param_sampler(Self, desc.ParamID, constants[desc.ParamID], maps[desc.ParamID]);
              error != ERR::Okay) return error;
       }
-      Self->Dirty = true;
    }
-
-   // The direction field is drawn by another effect, so the cached image cannot detect changes to it.
 
    const bool steered = cellstructure_steered(Self);
    filter_map_view field_map;
@@ -396,22 +383,6 @@ static ERR CELLSTRUCTUREFX_Draw(extCellStructureFX *Self, struct acDraw *Args)
       field.ToScene = frame.transform(render.ToScene);
       field.Angle = Self->FieldMode IS GBF::ANGLE;
       field.Encoded = field_map.Source.Format IS filter_surface_format::RGBA8;
-   }
-
-   objBitmap *dest_bitmap = Self->Target;
-   const bool use_cache = (not scalar) and (not mapped) and (not steered);
-
-   if (use_cache) {
-      if (auto error = prepare_cache_bitmap(Self->Bitmap, "cellstructure_bmp", width, height, Self->Dirty);
-          error != ERR::Okay) return error;
-
-      if ((not Self->CacheTransform.is_equal(sampling, 0.0)) or (Self->CacheColourSpace != effect_colour_space(Self)) or
-          (Self->CacheRegion.as_array() != region.as_array()) or (Self->CacheDomain.as_array() != domain.as_array())) {
-         Self->Dirty = true;
-      }
-
-      if (not Self->Dirty) return gfx::CopyArea(Self->Bitmap, Self->Target, BAF::NIL, 0, 0, width, height, 0, 0);
-      dest_bitmap = Self->Bitmap;
    }
 
    // Generate the features around the sampled area in scratch storage, then their boundary rings in parallel.
@@ -459,6 +430,7 @@ static ERR CELLSTRUCTUREFX_Draw(extCellStructureFX *Self, struct acDraw *Args)
       }, ORIENT_COST);
    }
 
+   const auto target = Self->Target;
    const bool linear_rgb = effect_colour_space(Self) IS VCS::LINEAR_RGB;
    const auto colours = Self->Colours.get();
    const int origin_x = render.VectorClip.left, origin_y = render.VectorClip.top;
@@ -515,12 +487,12 @@ static ERR CELLSTRUCTUREFX_Draw(extCellStructureFX *Self, struct acDraw *Args)
          });
       }
       else {
-         const uint8_t a = dest_bitmap->ColourFormat->AlphaPos>>3;
-         const uint8_t r = dest_bitmap->ColourFormat->RedPos>>3;
-         const uint8_t g = dest_bitmap->ColourFormat->GreenPos>>3;
-         const uint8_t b = dest_bitmap->ColourFormat->BluePos>>3;
+         const uint8_t a = target->ColourFormat->AlphaPos>>3;
+         const uint8_t r = target->ColourFormat->RedPos>>3;
+         const uint8_t g = target->ColourFormat->GreenPos>>3;
+         const uint8_t b = target->ColourFormat->BluePos>>3;
          draw_band([&](int X, int Y, bool Covered, double Value) {
-            auto pixel = dest_bitmap->Data + std::ptrdiff_t(Y) * dest_bitmap->LineWidth + std::ptrdiff_t(X) * 4;
+            auto pixel = target->Data + std::ptrdiff_t(Y) * target->LineWidth + std::ptrdiff_t(X) * 4;
             if (not Covered) {
                pixel[r] = pixel[g] = pixel[b] = pixel[a] = 0;
                return;
@@ -536,38 +508,23 @@ static ERR CELLSTRUCTUREFX_Draw(extCellStructureFX *Self, struct acDraw *Args)
       }
    }, PROCEDURAL_PIXEL_COST);
 
-   if (not use_cache) return ERR::Okay;
-
-   Self->CacheTransform = sampling;
-   Self->CacheRegion = region;
-   Self->CacheDomain = domain;
-   Self->CacheColourSpace = effect_colour_space(Self);
-   Self->Dirty = false;
-   return gfx::CopyArea(Self->Bitmap, Self->Target, BAF::NIL, 0, 0, width, height, 0, 0);
+   return ERR::Okay;
 }
 
 //********************************************************************************************************************
-// Field updates invalidate the cached image and notify the scene only when the value changes.
-
-static void cellstructure_modified(extCellStructureFX *Self)
-{
-   Self->Dirty = true;
-   effect_modified(Self);
-}
-
 // Changes that alter which inputs the effect reads also require the filter to be planned again.
 
 static void cellstructure_graph_modified(extCellStructureFX *Self)
 {
    if (Self->Filter) Self->Filter->GraphRevision++;
-   cellstructure_modified(Self);
+   effect_modified(Self);
 }
 
 template <class T> static ERR update_cellstructure(extCellStructureFX *Self, T &Field, T Value)
 {
    if (Field != Value) {
       Field = Value;
-      cellstructure_modified(Self);
+      effect_modified(Self);
    }
    return ERR::Okay;
 }
@@ -585,7 +542,7 @@ static ERR update_cellstructure_unit(extCellStructureFX *Self, Unit &Field, cons
    if (Positive and (Value.Value <= 0)) return kt::Log().warning(ERR::OutOfRange);
    if ((Field.Value != Value.Value) or (Field.scaled() != Value.scaled())) {
       Field = Unit(Value.Value, Value.scaled() ? FD_SCALED : 0);
-      cellstructure_modified(Self);
+      effect_modified(Self);
    }
    return ERR::Okay;
 }
@@ -671,7 +628,7 @@ output ignores the ramp.  Unknown names fail with `ERR::NotFound`.
 static ERR CELLSTRUCTUREFX_SET_ColourMap(extCellStructureFX *Self, const std::string_view &Value)
 {
    if (auto error = set_colour_ramp_map(*Self, Value); error != ERR::Okay) return error;
-   cellstructure_modified(Self);
+   effect_modified(Self);
    return ERR::Okay;
 }
 
@@ -996,7 +953,7 @@ static ERR CELLSTRUCTUREFX_SET_OutputMode(extCellStructureFX *Self, FOM Value)
       Self->Extension.Format = (Value IS FOM::HEIGHT) ?
          filter_surface_format::SCALAR_F32 : filter_surface_format::RGBA8;
       if (Self->Filter) Self->Filter->GraphRevision++;
-      cellstructure_modified(Self);
+      effect_modified(Self);
    }
 
    return ERR::Okay;
@@ -1082,7 +1039,7 @@ output ignores the ramp.
 static ERR CELLSTRUCTUREFX_SET_Stops(extCellStructureFX *Self, std::span<const GradientStop> &Value)
 {
    if (auto error = set_colour_ramp_stops(*Self, Value); error != ERR::Okay) return error;
-   cellstructure_modified(Self);
+   effect_modified(Self);
    return ERR::Okay;
 }
 
@@ -1362,7 +1319,8 @@ filter_operation describe_cellstructurefx(const extFilterEffect *Effect)
          return filter_sampling { .EntireRegion = whole };
       },
       .Format = ((const extCellStructureFX *)Effect)->OutputMode IS FOM::HEIGHT ?
-                filter_surface_format::SCALAR_F32 : filter_surface_format::RGBA8
+                filter_surface_format::SCALAR_F32 : filter_surface_format::RGBA8,
+      .LocalCoordinates = true
    };
 }
 

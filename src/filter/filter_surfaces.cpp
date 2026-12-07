@@ -1,8 +1,9 @@
 // Surface storage: acquisition, recycling and numeric targets.
 
 //********************************************************************************************************************
-// Trim idle storage only.  The draw owns every checked-out slot, and the renderer owns the final slot until
-// composition returns.  Keep the most recently released slots first.
+// Reduces SurfaceBytes to Limit where possible.  Idle slots are trimmed first, keeping the most recently released,
+// and then the least recently used cached results.  The draw owns every checked-out slot, pinned cache entries are in
+// use by the draw or the composition, and the renderer owns the final slot until composition returns.
 
 void trim_filter_surfaces(extVectorFilter *Self, size_t Limit)
 {
@@ -25,13 +26,20 @@ void trim_filter_surfaces(extVectorFilter *Self, size_t Limit)
          delete slot;
       }
    }
+
+   if ((Self->SurfaceBytes > Limit) and Self->StepCache) {
+      const auto cached = Self->StepCache->bytes();
+      const auto over = Self->SurfaceBytes - Limit;
+      Self->SurfaceBytes -= Self->StepCache->trim_to(cached > over ? cached - over : 0);
+   }
 }
 
 //********************************************************************************************************************
 // Checks out a surface of exactly Bytes from the free list, or allocates a new one.  The content of the surface is
 // undefined.  Allocation is refused if the live storage of the draw would exceed MAX_FILTER_SURFACE_BYTES.
 
-ERR acquire_filter_surface(extVectorFilter *Self, size_t Bytes, filter_surface *&Surface, bool Numerical)
+ERR acquire_filter_surface(extVectorFilter *Self, size_t Bytes, filter_surface *&Surface,
+   filter_surface_storage Storage)
 {
    auto &render = *Self->Render;
    if ((not Bytes) or (Bytes > MAX_FILTER_SURFACE_BYTES - render.LiveBytes)) {
@@ -40,8 +48,22 @@ ERR acquire_filter_surface(extVectorFilter *Self, size_t Bytes, filter_surface *
       return ERR::AllocMemory;
    }
 
-   auto link = &Self->FreeSurfaces;
-   while (*link and (((*link)->Bytes != Bytes) or ((*link)->Numerical != Numerical))) link = &(*link)->Next;
+   auto find_free = [&]() {
+      auto link = &Self->FreeSurfaces;
+      while (*link and (((*link)->Bytes != Bytes) or ((*link)->Storage != Storage))) link = &(*link)->Next;
+      return link;
+   };
+
+   auto link = find_free();
+
+   // Before storage is trimmed to make room, recycle the least recently used cached results so that a slot of the
+   // right size can be reused without allocation.
+
+   if ((not *link) and Self->StepCache and (Self->SurfaceBytes + Bytes > MAX_FILTER_SURFACE_BYTES)) {
+      Self->StepCache->evict_to_free_list(Self->SurfaceBytes + Bytes - MAX_FILTER_SURFACE_BYTES, Self->FreeSurfaces);
+      link = find_free();
+   }
+
    if (*link) {
       Surface = *link;
       *link = Surface->Next;
@@ -55,7 +77,7 @@ ERR acquire_filter_surface(extVectorFilter *Self, size_t Bytes, filter_surface *
       surface->Data.reset(new (std::nothrow) uint8_t[Bytes]);
       if (not surface->Data) return ERR::AllocMemory;
       surface->Bytes = Bytes;
-      surface->Numerical = Numerical;
+      surface->Storage = Storage;
       Self->SurfaceBytes += Bytes;
       render.Allocations++;
       render.AllocatedBytes += Bytes;
@@ -98,11 +120,11 @@ void release_filter_surfaces(extVectorFilter *Self, filter_surface *&List, const
 }
 
 //********************************************************************************************************************
-// Every bitmap exposes a fully initialised, tightly packed RGBA8 rectangle.  Targets in particular may blend or
-// write only a primitive subregion, so initialise the entire processing region before making it addressable.
+// Every bitmap exposes a fully initialised, tightly packed RGBA8 rectangle.  Initialise it from the supplied
+// pixels when copying a result.  New targets start clear because effects may blend or write only a subregion.
 
 ERR bind_filter_bitmap(extVectorFilter *Self, filter_surface &Surface, objBitmap *&Bitmap,
-   CSTRING Name)
+   CSTRING Name, const uint8_t *Pixels)
 {
    const auto clip = Self->Render->scratch_clip();
    Bitmap = Surface.BitmapID ? (objBitmap *)GetObjectPtr(Surface.BitmapID) : nullptr;
@@ -124,7 +146,8 @@ ERR bind_filter_bitmap(extVectorFilter *Self, filter_surface &Surface, objBitmap
    Bitmap->Flags &= ~BMF::PREMUL;
    Bitmap->Data = Surface.Data.get();
    Bitmap->CreatorMeta = Bitmap->Data;
-   std::memset(Bitmap->Data, 0, Surface.Bytes);
+   if (Pixels) std::memcpy(Bitmap->Data, Pixels, Surface.Bytes);
+   else std::memset(Bitmap->Data, 0, Surface.Bytes);
    return ERR::Okay;
 }
 
@@ -185,7 +208,8 @@ ERR acquire_numeric_target(extVectorFilter *Filter, filter_step &Step)
       return error;
    }
 
-   if (auto error = acquire_filter_surface(Filter, bytes, Step.Surface, true); error != ERR::Okay) return error;
+   if (auto error = acquire_filter_surface(Filter, bytes, Step.Surface, filter_surface_storage::NUMERICAL);
+       error != ERR::Okay) return error;
 
    std::fill_n((float *)Step.Surface->Data.get(), bytes / sizeof(float), Step.Operation.NumericClipValue);
 

@@ -374,7 +374,7 @@ static ERR CUSTOMFX_Draw(extCustomFX *Self)
    }
 
    const auto callback = Self->Callback;
-   render.InvokedCustom = true;
+   render.InvokedCallback = true;
    if (callback.stale()) return ERR::InvalidState;
 
    ScopedObjectAccess access(callback.Context);

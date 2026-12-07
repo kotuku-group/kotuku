@@ -1,0 +1,368 @@
+#include "../filter_cache.h"
+#include "unit_filter_check.h"
+
+#include <array>
+#include <cstring>
+#include <limits>
+#include <vector>
+
+namespace {
+
+filter_surface * make_test_surface(size_t Bytes, bool Numerical = false)
+{
+   auto *surface = new filter_surface;
+   surface->Data.reset(new uint8_t[Bytes]());
+   surface->Bytes = Bytes;
+   surface->Storage = Numerical ? filter_surface_storage::NUMERICAL : filter_surface_storage::WORKING;
+   return surface;
+}
+
+void delete_free_list(filter_surface *&List)
+{
+   while (List) {
+      auto *next = List->Next;
+      delete List;
+      List = next;
+   }
+}
+
+bool test_hasher_canonicalisation(kt::Log &Log)
+{
+   // Determinism across repeated runs
+   filter_cache_hasher h1, h2;
+   h1.mix_u64(0x123456789abcdef0ULL);
+   h1.mix_double(3.141592653589793);
+   h1.mix_float(-2.5f);
+   h2.mix_u64(0x123456789abcdef0ULL);
+   h2.mix_double(3.141592653589793);
+   h2.mix_float(-2.5f);
+   const auto k1 = h1.finish();
+   const auto k2 = h2.finish();
+   CHECK(k1.valid() and (k1 IS k2), "Identical inputs must produce identical 128-bit keys");
+
+   // -0.0 vs +0.0 canonicalisation for double and float
+   filter_cache_hasher pos_zero, neg_zero;
+   pos_zero.mix_double(0.0);
+   pos_zero.mix_float(0.0f);
+   neg_zero.mix_double(-0.0);
+   neg_zero.mix_float(-0.0f);
+   CHECK(pos_zero.finish() IS neg_zero.finish(), "-0.0 and +0.0 must canonicalise to the same key");
+
+   // NaN payload canonicalisation for double and float
+   const double nan_a = std::bit_cast<double>(0x7ff8000000000001ULL);
+   const double nan_b = std::bit_cast<double>(0xfff8000012345678ULL);
+   const float fnan_a = std::bit_cast<float>(0x7fc00001U);
+   const float fnan_b = std::bit_cast<float>(0xffc01234U);
+
+   filter_cache_hasher h_nan_a, h_nan_b;
+   h_nan_a.mix_double(nan_a);
+   h_nan_a.mix_float(fnan_a);
+   h_nan_b.mix_double(nan_b);
+   h_nan_b.mix_float(fnan_b);
+   CHECK(h_nan_a.finish() IS h_nan_b.finish(), "Distinct NaN bit patterns must canonicalise to the same key");
+
+   // Nonce uniqueness
+   const auto n1 = filter_cache_key::nonce(1);
+   const auto n2 = filter_cache_key::nonce(2);
+   CHECK(n1.valid() and n2.valid() and (n1 != n2), "Distinct nonces must produce distinct keys");
+   CHECK((n1.Lo != n2.Lo) and (n1.Hi != n2.Hi), "Nonce change must avalanche across both 64-bit lanes");
+
+   return true;
+}
+
+bool test_step_key_sensitivity(kt::Log &Log)
+{
+   extFilterEffect effect(nullptr, 42);
+   effect.EditRevision = 7;
+
+   filter_render_context render = {};
+   render.VectorClip = { 10, 20, 110, 120 };
+   render.FilterRegion = { 0.0, 0.0, 100.0, 100.0 };
+   render.ToScene = agg::trans_affine(1.0, 0.0, 0.0, 1.0, 5.0, -3.0);
+   render.PrimitiveUnits = VUNIT::USERSPACE;
+   render.AspectRatio = VFA::NONE;
+   render.BoundWidth = 100.0;
+   render.BoundHeight = 100.0;
+   render.ClientBounds = { 0.0, 0.0, 100.0, 100.0 };
+   render.ViewportWidth = 640.0;
+   render.ViewportHeight = 480.0;
+   render.ContainerWidth = 640.0;
+   render.ContainerHeight = 480.0;
+
+   std::array<filter_input, 1> inputs = {{
+      { .Source = VSF::REFERENCE, .Role = filter_input_role::INPUT, .Slot = 0, .Producer = nullptr, .Contract = {} }
+   }};
+   std::array<filter_cache_key, 1> upstream = {{ filter_cache_key::nonce(99) }};
+
+   filter_step step = {};
+   step.Effect = &effect;
+   step.Inputs = inputs;
+   step.Format = filter_surface_format::RGBA8;
+   step.Subregion = { 0.0, 0.0, 100.0, 100.0 };
+   step.Operation.NumericClipValue = std::bit_cast<float>(0x7fc00001U);
+
+   const auto base = compute_step_cache_key(render, step, VCS::SRGB, upstream);
+   CHECK(base.valid(), "Base step key must be valid");
+   CHECK(base IS compute_step_cache_key(render, step, VCS::SRGB, upstream), "Step key must be deterministic");
+
+   // Equivalent NaN payload in NumericClipValue and -0.0 in Subregion must produce the same key
+   {
+      auto step_equiv = step;
+      step_equiv.Subregion.left = -0.0;
+      step_equiv.Operation.NumericClipValue = std::bit_cast<float>(0xffc0abcdU);
+      CHECK(compute_step_cache_key(render, step_equiv, VCS::SRGB, upstream) IS base,
+         "Canonicalised -0.0 and NaN in step must match base key");
+   }
+
+   auto check_diff = [&](const filter_cache_key &Modified, const char *Label) -> bool {
+      if ((Modified IS base) or (Modified.Lo IS base.Lo) or (Modified.Hi IS base.Hi)) {
+         Log.error("Key did not avalanche across both lanes for %s", Label);
+         return false;
+      }
+      return true;
+   };
+
+   // EditRevision sensitivity (including effect_modified() increment)
+   {
+      effect_modified(&effect);
+      CHECK(effect.EditRevision IS 8, "effect_modified() must increment EditRevision unconditionally");
+      if (not check_diff(compute_step_cache_key(render, step, VCS::SRGB, upstream), "EditRevision")) return false;
+      effect.EditRevision = 7;
+   }
+
+   // Subregion single-bit sensitivity
+   {
+      auto step_mod = step;
+      step_mod.Subregion.right = std::nextafter(step_mod.Subregion.right, 200.0);
+      if (not check_diff(compute_step_cache_key(render, step_mod, VCS::SRGB, upstream), "Subregion")) return false;
+   }
+
+   // VectorClip sensitivity
+   {
+      auto render_mod = render;
+      render_mod.VectorClip.right += 1;
+      if (not check_diff(compute_step_cache_key(render_mod, step, VCS::SRGB, upstream), "VectorClip")) return false;
+   }
+
+   // ToScene single-bit sensitivity
+   {
+      auto render_mod = render;
+      render_mod.ToScene.tx = std::nextafter(render_mod.ToScene.tx, 10.0);
+      if (not check_diff(compute_step_cache_key(render_mod, step, VCS::SRGB, upstream), "ToScene")) return false;
+   }
+
+   // ColourSpace sensitivity
+   {
+      if (not check_diff(compute_step_cache_key(render, step, VCS::LINEAR_RGB, upstream), "ColourSpace")) return false;
+   }
+
+   // Upstream key sensitivity
+   {
+      auto upstream_mod = upstream;
+      upstream_mod[0].Lo ^= 1ULL;
+      if (not check_diff(compute_step_cache_key(render, step, VCS::SRGB, upstream_mod), "UpstreamKey")) return false;
+   }
+
+   return true;
+}
+
+bool test_lru_cache_operations(kt::Log &Log)
+{
+   filter_step_cache cache;
+   const TClipRectangle<int> clip = { 0, 0, 16, 16 };
+   const auto k_a = filter_cache_key::nonce(101);
+   const auto k_b = filter_cache_key::nonce(102);
+   const auto k_c = filter_cache_key::nonce(103);
+   const auto k_big = filter_cache_key::nonce(104);
+
+   filter_surface_view view = { .Width = 16, .Height = 16, .Stride = 64, .Format = filter_surface_format::RGBA8 };
+
+   // Oversized surface (> MAX_CACHED_STEP_BYTES) must be rejected without taking ownership
+   {
+      auto *oversized = new filter_surface;
+      oversized->Bytes = MAX_CACHED_STEP_BYTES + 1;
+      CHECK(cache.insert(k_big, 1, clip, oversized, view) IS nullptr,
+         "Surfaces exceeding MAX_CACHED_STEP_BYTES must be rejected");
+      CHECK(cache.empty() and (cache.bytes() IS 0), "Rejected insert must leave cache empty");
+      delete oversized;
+   }
+
+   // Insert A (1000), B (1000), C (1000). Order MRU -> LRU: C, B, A.
+   auto *e_a = cache.insert(k_a, 10, clip, make_test_surface(1000), view, 0);
+   auto *e_b = cache.insert(k_b, 20, clip, make_test_surface(1000), view, 0);
+   auto *e_c = cache.insert(k_c, 10, clip, make_test_surface(1000), view, 0);
+   CHECK(e_a and e_b and e_c, "Valid inserts must succeed");
+   CHECK((cache.size() IS 3) and (cache.bytes() IS 3000), "Cache size and byte totals must match");
+
+   // Exact metadata verification on lookup (mismatched UID, format, or clip must miss)
+   CHECK(cache.find(k_a, 99, filter_surface_format::RGBA8, clip) IS nullptr, "Mismatched EffectUID must miss");
+   CHECK(cache.find(k_a, 10, filter_surface_format::SCALAR_F32, clip) IS nullptr, "Mismatched Format must miss");
+   CHECK(cache.find(k_a, 10, filter_surface_format::RGBA8, { 1, 0, 16, 16 }) IS nullptr, "Mismatched VectorClip must miss");
+
+   // Hit on A promotes A to MRU (order: A, C, B) and increments PinCount
+   auto *hit_a = cache.find(k_a, 10, filter_surface_format::RGBA8, clip);
+   CHECK((hit_a IS e_a) and (hit_a->PinCount IS 1), "Hit must return entry and increment PinCount");
+   cache.unpin(hit_a);
+   CHECK(hit_a->PinCount IS 0, "Unpin must decrement PinCount");
+
+   // Trim to 2000 bytes must evict B (oldest), keeping A and C
+   const size_t trimmed = cache.trim_to(2000);
+   CHECK((trimmed IS 1000) and (cache.size() IS 2) and (cache.bytes() IS 2000), "trim_to must evict LRU entry B");
+   CHECK(cache.find(k_b, 20, filter_surface_format::RGBA8, clip) IS nullptr, "Evicted entry B must miss");
+
+   // Pin C (currently LRU) and verify trim_to(0) skips pinned C and evicts unpinned A
+   auto *hit_c = cache.find(k_c, 10, filter_surface_format::RGBA8, clip);
+   CHECK(hit_c IS e_c, "Entry C must still be resident");
+   // Re-promote A so C becomes LRU again (order: A, C)
+   auto *hit_a2 = cache.find(k_a, 10, filter_surface_format::RGBA8, clip);
+   cache.unpin(hit_a2);
+
+   const size_t trimmed_pinned = cache.trim_to(0);
+   CHECK((trimmed_pinned IS 1000) and (cache.size() IS 1) and (cache.bytes() IS 1000),
+      "trim_to(0) must preserve pinned entry C and evict unpinned A");
+   CHECK(cache.find(k_a, 10, filter_surface_format::RGBA8, clip) IS nullptr, "Unpinned entry A must be evicted");
+
+   // evict_to_free_list skips pinned C, then recycles C once unpinned
+   filter_surface *free_list = nullptr;
+   CHECK(cache.evict_to_free_list(1000, free_list) IS 0, "Pinned entry must not be evicted to free list");
+   CHECK(free_list IS nullptr, "Free list must remain empty when only pinned entries exist");
+
+   cache.unpin(hit_c);
+   CHECK(cache.evict_to_free_list(500, free_list) IS 1000, "Unpinned entry C must move to free list");
+   CHECK(cache.empty() and (free_list != nullptr) and (free_list->Bytes IS 1000),
+      "Moved surface must be present on free list");
+   delete_free_list(free_list);
+
+   // evict_effect() evicts only unpinned entries matching EffectUID
+   auto *e1 = cache.insert(k_a, 50, clip, make_test_surface(512), view, 0);
+   auto *e2 = cache.insert(k_b, 50, clip, make_test_surface(768), view, 1); // Pinned
+   auto *e3 = cache.insert(k_c, 60, clip, make_test_surface(256), view, 0);
+   CHECK(e1 and e2 and e3, "Re-inserts for evict_effect test must succeed");
+
+   size_t deleted_bytes = 0;
+   const size_t evicted_uid = cache.evict_effect(50, nullptr, &deleted_bytes);
+   CHECK((evicted_uid IS 512) and (deleted_bytes IS 512), "evict_effect must evict unpinned UID 50 only");
+   CHECK((cache.size() IS 2) and (cache.bytes() IS 1024), "Pinned UID 50 and other UID 60 must remain");
+
+   // clear() unconditionally frees all entries including pinned ones
+   const size_t cleared = cache.clear();
+   CHECK((cleared IS 1024) and cache.empty() and (cache.bytes() IS 0), "clear() must free all remaining bytes");
+
+   return true;
+}
+
+bool test_surface_view_hashing(kt::Log &Log)
+{
+   // 1. RGBA8: tightly packed vs padded stride + garbage outside Valid rectangle
+   constexpr int width = 10, height = 6;
+   constexpr int tight_stride = width * 4;
+   constexpr int padded_stride = width * 4 + 28; // Arbitrary row padding
+
+   std::vector<uint8_t> tight_buf(size_t(tight_stride) * height, 0xaa);
+   std::vector<uint8_t> padded_buf(size_t(padded_stride) * height, 0x55);
+
+   const TClipRectangle<int> valid = { 2, 1, 8, 5 }; // 6x4 sub-rectangle
+
+   for (int y = valid.top; y < valid.bottom; ++y) {
+      for (int x = valid.left; x < valid.right; ++x) {
+         const uint8_t pixel[4] = {
+            uint8_t((x * 17 + y * 31) & 0xff),
+            uint8_t((x * 53 + y * 7) & 0xff),
+            uint8_t((x * 11 + y * 61) & 0xff),
+            uint8_t(200 + ((x + y) & 0x3f))
+         };
+         std::memcpy(tight_buf.data() + size_t(y) * tight_stride + size_t(x) * 4, pixel, 4);
+         std::memcpy(padded_buf.data() + size_t(y) * padded_stride + size_t(x) * 4, pixel, 4);
+      }
+   }
+
+   filter_surface_view tight_view = {
+      .Data = tight_buf.data(), .Width = width, .Height = height, .Stride = tight_stride,
+      .OriginX = 4, .OriginY = 8, .Encoding = CS::SRGB, .Alpha = filter_alpha::STRAIGHT,
+      .Valid = valid, .Format = filter_surface_format::RGBA8
+   };
+   filter_surface_view padded_view = {
+      .Data = padded_buf.data(), .Width = width, .Height = height, .Stride = padded_stride,
+      .OriginX = 4, .OriginY = 8, .Encoding = CS::SRGB, .Alpha = filter_alpha::STRAIGHT,
+      .Valid = valid, .Format = filter_surface_format::RGBA8
+   };
+
+   const auto h_tight = hash_filter_surface_view(tight_view);
+   const auto h_padded = hash_filter_surface_view(padded_view);
+   CHECK(h_tight.valid() and (h_tight IS h_padded),
+      "Tightly packed and padded RGBA8 views with identical Valid pixels must hash identically");
+
+   // Modifying a pixel outside Valid must not change the hash
+   tight_buf[0] ^= 0xff;
+   CHECK(hash_filter_surface_view(tight_view) IS h_tight, "Pixels outside Valid must not affect hash");
+
+   // Flipping a single bit inside Valid must change both 64-bit lanes
+   tight_buf[size_t(valid.top) * tight_stride + size_t(valid.left) * 4] ^= 0x01;
+   const auto h_flipped = hash_filter_surface_view(tight_view);
+   CHECK((h_flipped.Lo != h_tight.Lo) and (h_flipped.Hi != h_tight.Hi),
+      "Single-bit change inside Valid must avalanche across both lanes");
+
+   // 2. SCALAR_F32: padded stride, -0.0f vs +0.0f, and NaN payload canonicalisation
+   constexpr int f_tight_stride = width * int(sizeof(float));
+   constexpr int f_padded_stride = width * int(sizeof(float)) + 16;
+   std::vector<uint8_t> f_tight_buf(size_t(f_tight_stride) * height, 0xcd);
+   std::vector<uint8_t> f_padded_buf(size_t(f_padded_stride) * height, 0x33);
+
+   for (int y = valid.top; y < valid.bottom; ++y) {
+      auto *row_t = (float *)(f_tight_buf.data() + size_t(y) * f_tight_stride);
+      auto *row_p = (float *)(f_padded_buf.data() + size_t(y) * f_padded_stride);
+      for (int x = valid.left; x < valid.right; ++x) {
+         if ((x IS valid.left) and (y IS valid.top)) {
+            row_t[x] = 0.0f;
+            row_p[x] = -0.0f;
+         }
+         else if ((x IS valid.left + 1) and (y IS valid.top)) {
+            row_t[x] = std::bit_cast<float>(0x7fc00001U);
+            row_p[x] = std::bit_cast<float>(0xffc09876U);
+         }
+         else {
+            const float v = float(x) * 0.25f - float(y) * 0.5f;
+            row_t[x] = v;
+            row_p[x] = v;
+         }
+      }
+   }
+
+   filter_surface_view f_tight_view = {
+      .Data = f_tight_buf.data(), .Width = width, .Height = height, .Stride = f_tight_stride,
+      .Valid = valid, .Format = filter_surface_format::SCALAR_F32
+   };
+   filter_surface_view f_padded_view = {
+      .Data = f_padded_buf.data(), .Width = width, .Height = height, .Stride = f_padded_stride,
+      .Valid = valid, .Format = filter_surface_format::SCALAR_F32
+   };
+
+   const auto hf_tight = hash_filter_surface_view(f_tight_view);
+   const auto hf_padded = hash_filter_surface_view(f_padded_view);
+   CHECK(hf_tight.valid() and (hf_tight IS hf_padded),
+      "SCALAR_F32 views must ignore row padding and canonicalise -0.0f and NaN");
+
+   // Modifying a valid float changes the hash
+   ((float *)(f_tight_buf.data() + size_t(valid.bottom - 1) * f_tight_stride))[valid.right - 1] += 0.001f;
+   CHECK(hash_filter_surface_view(f_tight_view) != hf_tight, "Changing a valid SCALAR_F32 sample must change hash");
+
+   // 3. Empty / null view hashes safely
+   filter_surface_view empty_view = { .Data = nullptr, .Width = 0, .Height = 0, .Valid = { 0, 0, 0, 0 } };
+   CHECK(hash_filter_surface_view(empty_view).valid(), "Empty view must hash deterministically without crashing");
+
+   return true;
+}
+
+} // namespace
+
+void filter_cache_unit_tests(int &Passed, int &Total)
+{
+   kt::Log log("FilterCacheTests");
+   for (auto test : { test_hasher_canonicalisation, test_step_key_sensitivity, test_lru_cache_operations,
+         test_surface_view_hashing }) {
+      ++Total;
+      if (test(log)) ++Passed;
+   }
+}
+
+#undef CHECK

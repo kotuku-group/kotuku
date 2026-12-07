@@ -3186,7 +3186,9 @@ filter_operation describe_lightingfx(const extFilterEffect *Effect)
          return ((const extLightingFX *)Step.Effect)->sampling(format);
       },
       .Primary = primary,
-      .NormalMap = (lighting->Type IS LT::NORMAL)
+      .NormalMap = (lighting->Type IS LT::NORMAL),
+      .ContentKeyed = (lighting->Type IS LT::COMBINED) and lighting->Matcap,
+      .LocalCoordinates = true
    };
 }
 

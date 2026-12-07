@@ -903,6 +903,29 @@ function drawScene(Scene:obj!):obj
    return bmp
 end
 
+@Test function MatcapPixelEditsAppearOnTheNextDraw()
+   local scene <close> = boundMatcapScene(false)
+   local matcap = newMatcap((X, Y) => { 255, 0, 0, 255 })
+   local light = sceneLight(scene)
+   light.matcap = matcap
+   local _, filter = check scene.mtFindDef('fx')
+   filter.new('OffsetFX', { input=light })
+   local initial <close> = drawScene(scene)
+   local first = rgba(initial, 5, 5)
+   assert(first.red is 255 and first.blue is 0, 'The first draw must use the red matcap')
+
+   local blue = struct<RGB8> { blue=255, alpha=255 }
+   for y in {0 to MATCAP} do
+      for x in {0 to MATCAP} do
+         mGfx.DrawRGBPixel(matcap, x, y, blue)
+      end
+   end
+
+   local redrawn <close> = drawScene(scene)
+   local edited = rgba(redrawn, 5, 5)
+   assert(edited.red is 0 and edited.blue is 255, 'The next draw must use the edited blue matcap')
+end
+
 -- The bound result gives the same output as the same matcap supplied as a bitmap, wherever its frame lies.
 
 @Test function MatcapEffectMatchesTheBitmap()

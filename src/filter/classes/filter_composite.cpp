@@ -1276,8 +1276,9 @@ filter_operation describe_compositefx(const extFilterEffect *Effect)
          .Inputs = filter_inputs::DUAL,
          .Primary = filter_input_kind::SCALAR_MAP,
          .Format = filter_surface_format::SCALAR_F32,
-         .Secondary = filter_input_kind::SCALAR_MAP
+         .Secondary = filter_input_kind::SCALAR_MAP,
+         .LocalCoordinates = true
       };
    }
-   return { filter_inputs::DUAL };
+   return { .Inputs = filter_inputs::DUAL, .LocalCoordinates = true };
 }

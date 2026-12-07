@@ -139,6 +139,10 @@ void unlink_filter_effect(extFilterEffect *Effect)
       return true;
    });
 
+   // Free the removed effect's cached results.  Any that are pinned by an aborted draw age out of the cache.
+
+   if (filter->StepCache) filter->SurfaceBytes -= filter->StepCache->evict_effect(Effect->UID);
+
    Effect->Filter = nullptr;
    Effect->Prev = Effect->Next = nullptr;
    Effect->Target = nullptr;

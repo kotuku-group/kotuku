@@ -3,52 +3,24 @@
 static ERR get_source_graphic(extVectorFilter *, filter_surface_view &);
 
 //********************************************************************************************************************
-// Resolves an input binding to a surface view.  References return the producer's result, and standard sources are
-// populated lazily and shared by their readers until their last planned use.  Returns ERR::Continue for an unset
-// optional input.
+// Returns a standard source, populating it on first use.  The caller must re-check its own state afterwards, because
+// capturing SourceGraphic can run client code.
 
-ERR read_filter_input(extFilterEffect *Effect, const filter_input &Input, filter_surface_view &Output)
+static ERR read_standard_source(extVectorFilter *Self, VSF Type, filter_surface_view &Output)
 {
-   kt::Log log(__FUNCTION__);
-   Output = {};
-   auto filter = Effect->Filter;
-   auto &render = *filter->Render;
-   kt::SwitchContext ctx(filter);
+   if (Type IS VSF::GRAPHIC) return get_source_graphic(Self, Output);
 
-   log.msg(VLF::BRANCH|VLF::DETAIL, "%s #%d <- ID: #%u, Type: %d", Effect->className(), Effect->UID,
-      Input.Producer ? Input.Producer->Effect->UID : 0, int(Input.Source));
-
-   if (not active_filter_step(Effect)) return ERR::InvalidState;
-
-   if (Input.Source IS VSF::REFERENCE) {
-      if (not Input.Producer->Result.Data) {
-         return filter_input_error(Effect, Input.Role, Input.Slot, ERR::NoData, "producer has no result in this draw",
-            Input.Producer->Effect->UID);
-      }
-      Output = Input.Producer->Result;
-      return ERR::Okay;
-   }
-
-   if (Input.Source IS VSF::NONE) return ERR::Continue;
-
-   if (Input.Source IS VSF::GRAPHIC) {
-      auto error = get_source_graphic(filter, Output);
-      if (error != ERR::Okay) return error;
-      if (not active_filter_step(Effect)) return ERR::InvalidState;
-      return ERR::Okay;
-   }
-
-   auto &source = render.Plan.standard_source(Input.Source);
+   auto &render = *Self->Render;
+   auto &source = render.Plan.standard_source(Type);
    if (not source.View.Bitmap) {
       objBitmap *bmp;
-      if (auto error = acquire_filter_bitmap(filter, source.Surface, bmp); error != ERR::Okay) return error;
-      if (not active_filter_step(Effect)) return ERR::InvalidState;
+      if (auto error = acquire_filter_bitmap(Self, source.Surface, bmp); error != ERR::Okay) return error;
 
-      if (Input.Source IS VSF::ALPHA) {
+      if (Type IS VSF::ALPHA) {
          filter_surface_view graphic;
 
-         if (auto error = get_source_graphic(filter, graphic); error != ERR::Okay) return error;
-         if (not active_filter_step(Effect)) return ERR::InvalidState;
+         if (auto error = get_source_graphic(Self, graphic); error != ERR::Okay) return error;
+         if ((Self->GraphRevision != render.Revision) or Self->collecting()) return ERR::InvalidState;
 
          for (int y = graphic.Valid.top; y < graphic.Valid.bottom; y++) {
             const auto src = (const uint32_t *)graphic.row(y);
@@ -56,7 +28,7 @@ ERR read_filter_input(extFilterEffect *Effect, const filter_input &Input, filter
             for (int x = graphic.Valid.left; x < graphic.Valid.right; x++) dest[x] = src[x] & 0xff000000;
          }
 
-         consume_filter_source(filter, render.Plan.standard_source(VSF::GRAPHIC));
+         consume_filter_source(Self, render.Plan.standard_source(VSF::GRAPHIC));
       }
       else {
          auto background = render.BkgdBitmap;
@@ -67,7 +39,7 @@ ERR read_filter_input(extFilterEffect *Effect, const filter_input &Input, filter
             const int left = clip.left - render.BkgdOriginX;
             const int top = clip.top - render.BkgdOriginY;
 
-            if (Input.Source IS VSF::BKGD) {
+            if (Type IS VSF::BKGD) {
                if (auto error = copy_filter_bitmap(background, bmp, BAF::NIL, left, top,
                    clip.width(), clip.height(), 0, 0); error != ERR::Okay) return error;
                if (background->ColourSpace IS CS::LINEAR_RGB) {
@@ -93,6 +65,59 @@ ERR read_filter_input(extFilterEffect *Effect, const filter_input &Input, filter
    }
 
    Output = source.View;
+   return ERR::Okay;
+}
+
+//********************************************************************************************************************
+// Returns the content digest of a standard source for step cache keys, populating the source if necessary.  The
+// digest is computed once per draw and shared by every consumer.  Fails with ERR::InvalidState if the filter graph
+// changes while the source is captured.
+
+ERR standard_source_digest(extVectorFilter *Self, VSF Type, filter_cache_key &Digest)
+{
+   auto &render = *Self->Render;
+   auto &source = render.Plan.standard_source(Type);
+   if (not source.Digest.valid()) {
+      filter_surface_view view;
+      if (auto error = read_standard_source(Self, Type, view); error != ERR::Okay) return error;
+      if ((Self->GraphRevision != render.Revision) or Self->collecting()) return ERR::InvalidState;
+      source.Digest = hash_filter_surface_view(view);
+   }
+
+   Digest = source.Digest;
+   return ERR::Okay;
+}
+
+//********************************************************************************************************************
+// Resolves an input binding to a surface view.  References return the producer's result, and standard sources are
+// populated lazily and shared by their readers until their last planned use.  Returns ERR::Continue for an unset
+// optional input.
+
+ERR read_filter_input(extFilterEffect *Effect, const filter_input &Input, filter_surface_view &Output)
+{
+   kt::Log log(__FUNCTION__);
+   Output = {};
+   auto filter = Effect->Filter;
+   kt::SwitchContext ctx(filter);
+
+   log.msg(VLF::BRANCH|VLF::DETAIL, "%s #%d <- ID: #%u, Type: %d", Effect->className(), Effect->UID,
+      Input.Producer ? Input.Producer->Effect->UID : 0, int(Input.Source));
+
+   if (not active_filter_step(Effect)) return ERR::InvalidState;
+
+   if (Input.Source IS VSF::REFERENCE) {
+      if (not Input.Producer->Result.Data) {
+         return filter_input_error(Effect, Input.Role, Input.Slot, ERR::NoData, "producer has no result in this draw",
+            Input.Producer->Effect->UID);
+      }
+      Output = Input.Producer->Result;
+      return ERR::Okay;
+   }
+
+   if (Input.Source IS VSF::NONE) return ERR::Continue;
+
+   if (auto error = read_standard_source(filter, Input.Source, Output); error != ERR::Okay) return error;
+   if (not active_filter_step(Effect)) return ERR::InvalidState;
    return ERR::Okay;
 }
 
@@ -449,7 +474,8 @@ static ERR get_source_graphic(extVectorFilter *Self, filter_surface_view &Output
    auto saved_colour = std::exchange(viewport->ColourSpace, render.ClientColourSpace);
    auto restore_colour = kt::Defer([&]() { viewport->ColourSpace = saved_colour; });
 
-   auto error = draw_filter_capture(Self, Self->SourceScene, client, sg, render.VectorClip.left, render.VectorClip.top);
+   auto error = draw_filter_capture(Self, Self->SourceScene, client, sg,
+      render.VectorClip.left + render.OutputOffsetX, render.VectorClip.top + render.OutputOffsetY);
    if (error != ERR::Okay) return error;
    if ((Self->GraphRevision != render.Revision) or Self->collecting() or client->collecting()) {
       return ERR::InvalidState;

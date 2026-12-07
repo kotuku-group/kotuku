@@ -103,12 +103,6 @@ class extCellularFX : public extFilterEffect {
    filter_effect_extension Extension = { {}, filter_surface_format::RGBA8, nullptr, glCellularParams };
 
    std::unique_ptr<GradientColours> Colours;
-   objBitmap *Bitmap = nullptr;
-   bool Dirty = true;
-   agg::trans_affine CacheTransform;
-   TClipRectangle<double> CacheRegion = {};
-   TClipRectangle<double> CacheDomain = {};
-   VCS CacheColourSpace = VCS::INHERIT;
 
    cellular_params params() const {
       return {
@@ -129,10 +123,6 @@ class extCellularFX : public extFilterEffect {
    extCellularFX(objMetaClass *ClassPtr, OBJECTID ObjectID) noexcept : extFilterEffect(ClassPtr, ObjectID) {
       SourceType = VSF::NONE;
       FilterExtension = &Extension;
-   }
-
-   ~extCellularFX() {
-      if (Bitmap) FreeResource(Bitmap);
    }
 };
 
@@ -262,25 +252,9 @@ static ERR CELLULARFX_Draw(extCellularFX *Self, struct acDraw *Args)
           error != ERR::Okay) return error;
       if (auto error = prepare_param_sampler(Self, CELL_PARAM_PERSISTENCE, Self->Persistence, persistence_map);
           error != ERR::Okay) return error;
-      Self->Dirty = true;
    }
 
-   objBitmap *dest_bitmap = Self->Target;
-   const bool use_cache = (not scalar) and (not mapped);
-
-   if (use_cache) {
-      if (auto error = prepare_cache_bitmap(Self->Bitmap, "cellular_bmp", width, height, Self->Dirty);
-          error != ERR::Okay) return error;
-
-      if ((not Self->CacheTransform.is_equal(sampling, 0.0)) or (Self->CacheColourSpace != effect_colour_space(Self)) or
-          (Self->CacheRegion.as_array() != region.as_array()) or (Self->CacheDomain.as_array() != domain.as_array())) {
-         Self->Dirty = true;
-      }
-
-      if (not Self->Dirty) return gfx::CopyArea(Self->Bitmap, Self->Target, BAF::NIL, 0, 0, width, height, 0, 0);
-      dest_bitmap = Self->Bitmap;
-   }
-
+   const auto target = Self->Target;
    const bool linear_rgb = effect_colour_space(Self) IS VCS::LINEAR_RGB;
    const auto colours = Self->Colours.get();
    const int origin_px = render.VectorClip.left;
@@ -322,12 +296,12 @@ static ERR CELLULARFX_Draw(extCellularFX *Self, struct acDraw *Args)
          });
       }
       else {
-         const uint8_t a = dest_bitmap->ColourFormat->AlphaPos>>3;
-         const uint8_t r = dest_bitmap->ColourFormat->RedPos>>3;
-         const uint8_t g = dest_bitmap->ColourFormat->GreenPos>>3;
-         const uint8_t b = dest_bitmap->ColourFormat->BluePos>>3;
+         const uint8_t a = target->ColourFormat->AlphaPos>>3;
+         const uint8_t r = target->ColourFormat->RedPos>>3;
+         const uint8_t g = target->ColourFormat->GreenPos>>3;
+         const uint8_t b = target->ColourFormat->BluePos>>3;
          draw_band([&](int X, int Y, bool Covered, double Value) {
-            auto pixel = dest_bitmap->Data + std::ptrdiff_t(Y) * dest_bitmap->LineWidth + std::ptrdiff_t(X) * 4;
+            auto pixel = target->Data + std::ptrdiff_t(Y) * target->LineWidth + std::ptrdiff_t(X) * 4;
             if (not Covered) {
                pixel[r] = pixel[g] = pixel[b] = pixel[a] = 0;
                return;
@@ -343,30 +317,16 @@ static ERR CELLULARFX_Draw(extCellularFX *Self, struct acDraw *Args)
       }
    }, PROCEDURAL_PIXEL_COST);
 
-   if (scalar or (not use_cache)) return ERR::Okay;
-
-   Self->CacheTransform = sampling;
-   Self->CacheRegion = region;
-   Self->CacheDomain = domain;
-   Self->CacheColourSpace = effect_colour_space(Self);
-   Self->Dirty = false;
-   return gfx::CopyArea(Self->Bitmap, Self->Target, BAF::NIL, 0, 0, width, height, 0, 0);
+   return ERR::Okay;
 }
 
 //********************************************************************************************************************
-// Field updates invalidate the cached image and notify the scene only when the value changes.
-
-static void cellular_modified(extCellularFX *Self)
-{
-   Self->Dirty = true;
-   effect_modified(Self);
-}
 
 template <class T> static ERR update_cellular(extCellularFX *Self, T &Field, T Value)
 {
    if (Field != Value) {
       Field = Value;
-      cellular_modified(Self);
+      effect_modified(Self);
    }
    return ERR::Okay;
 }
@@ -384,7 +344,7 @@ static ERR update_cellular_unit(extCellularFX *Self, Unit &Field, const Unit &Va
    if (Positive and (Value.Value <= 0)) return ERR::OutOfRange;
    if ((Field.Value != Value.Value) or (Field.scaled() != Value.scaled())) {
       Field = Unit(Value.Value, Value.scaled() ? FD_SCALED : 0);
-      cellular_modified(Self);
+      effect_modified(Self);
    }
    return ERR::Okay;
 }
@@ -455,7 +415,7 @@ output ignores the ramp.  Unknown names fail with `ERR::NotFound`.
 static ERR CELLULARFX_SET_ColourMap(extCellularFX *Self, const std::string_view &Value)
 {
    if (auto error = set_colour_ramp_map(*Self, Value); error != ERR::Okay) return error;
-   cellular_modified(Self);
+   effect_modified(Self);
    return ERR::Okay;
 }
 
@@ -586,7 +546,7 @@ static ERR CELLULARFX_SET_OutputMode(extCellularFX *Self, FOM Value)
       Self->Extension.Format = (Value IS FOM::HEIGHT) ?
          filter_surface_format::SCALAR_F32 : filter_surface_format::RGBA8;
       if (Self->Filter) Self->Filter->GraphRevision++;
-      cellular_modified(Self);
+      effect_modified(Self);
    }
 
    return ERR::Okay;
@@ -669,7 +629,7 @@ output ignores the ramp.
 static ERR CELLULARFX_SET_Stops(extCellularFX *Self, std::span<const GradientStop> &Value)
 {
    if (auto error = set_colour_ramp_stops(*Self, Value); error != ERR::Okay) return error;
-   cellular_modified(Self);
+   effect_modified(Self);
    return ERR::Okay;
 }
 
@@ -827,6 +787,7 @@ filter_operation describe_cellularfx(const extFilterEffect *Effect)
    return {
       .Inputs = filter_inputs::GENERATOR,
       .Format = ((const extCellularFX *)Effect)->OutputMode IS FOM::HEIGHT ?
-                filter_surface_format::SCALAR_F32 : filter_surface_format::RGBA8
+                filter_surface_format::SCALAR_F32 : filter_surface_format::RGBA8,
+      .LocalCoordinates = true
    };
 }
