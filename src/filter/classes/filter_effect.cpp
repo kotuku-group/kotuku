@@ -70,6 +70,12 @@ static ERR FILTEREFFECT_GetKey(extFilterEffect *Self, struct acGetKey *Args)
 
    if (auto error = filter->lock(0); error != ERR::Okay) return error;
    const auto unlock = kt::Defer([&]() { filter->unlock(); });
+   #ifdef UNIT_TESTS
+      if (Args->Key IS "@test-draw-count") {
+         *Args->Value = std::to_string(Self->TestDrawCount);
+         return ERR::Okay;
+      }
+   #endif
    return get_filter_param(Self, Args->Key, *Args->Value);
 }
 

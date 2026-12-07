@@ -3148,7 +3148,8 @@ filter_operation describe_flowfx(const extFilterEffect *Effect)
       .Inputs = filter_inputs::GENERATOR,
       .Sampling = [](const filter_step &Step) { return ((const extFlowFX *)Step.Effect)->sampling(); },
       .Format = format,
-      .NumericClipValue = 0.0f
+      .NumericClipValue = 0.0f,
+      .LocalCoordinates = true
    };
 }
 

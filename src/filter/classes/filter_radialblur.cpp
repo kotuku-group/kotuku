@@ -751,6 +751,7 @@ filter_operation describe_radialblurfx(const extFilterEffect *Effect)
    return {
       .Inputs = filter_inputs::SINGLE,
       .Sampling = [](const filter_step &Step) { return ((const extRadialBlurFX *)Step.Effect)->sampling(); },
-      .InputFormat = true
+      .InputFormat = true,
+      .LocalCoordinates = true
    };
 }

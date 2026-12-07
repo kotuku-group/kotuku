@@ -69,8 +69,10 @@ constexpr size_t MAX_FILTER_EFFECTS = 4096;                     // Maximum effec
 constexpr size_t MAX_FILTER_INPUTS = 65536;                     // Maximum input bindings across all effects
 constexpr size_t MAX_FILTER_SURFACE_BYTES = 256 * 1024 * 1024;  // Maximum live surface storage during a draw
 constexpr size_t MAX_RETAINED_FILTER_BYTES = 64 * 1024 * 1024;  // Maximum idle storage retained between draws
+constexpr size_t MAX_CACHED_STEP_BYTES = 32 * 1024 * 1024;      // Maximum size of a single cached step surface
 
 enum class filter_surface_format { RGBA8, SCALAR_F32, VECTOR_F32 };
+enum class filter_surface_storage { WORKING, NUMERICAL, SCENE_SNAPSHOT };
 
 //********************************************************************************************************************
 // A storage slot for an intermediate filter result.  Slots own their backing memory and are recycled through the
@@ -80,7 +82,7 @@ struct filter_surface {
    filter_surface *Next = nullptr; // Link in the free list or a working list
    std::unique_ptr<uint8_t[]> Data; // Backing memory, shared with the attached bitmap if any
    size_t Bytes; // Size of Data
-   bool Numerical; // True if the slot holds float samples; such slots are only recycled for numerical results
+   filter_surface_storage Storage = filter_surface_storage::WORKING;
    OBJECTID BitmapID = 0; // Bitmap bound to Data on demand, otherwise zero
 
    ~filter_surface() {
@@ -147,6 +149,9 @@ struct filter_operation {
    bool SecondaryOptional = false;    // Allow MixType == VSF::NONE on Mix
    float NumericClipValue = INVALID_FILTER_SAMPLE; // Fill value for unrendered or clipped numerical pixels
    bool NormalMap = false;                         // True if an RGBA8 result stores signed normal components as data
+   bool Cacheable = true;    // False for stateful or arbitrary-callback effects (e.g. CustomFX)
+   bool ContentKeyed = false; // Drawn on every pass because it reads external state; its key digests the output
+   bool LocalCoordinates = false; // Can render with the full filter region as the device-pixel origin
 };
 
 //********************************************************************************************************************
@@ -272,6 +277,28 @@ inline float filter_height_sample(const uint8_t *Row, int X, int Alpha)
 }
 
 //********************************************************************************************************************
+// 128-bit deterministic digest identifying a single filter_step output.  See filter_cache.h.
+
+struct filter_cache_key {
+   uint64_t Lo = 0;
+   uint64_t Hi = 0;
+
+   bool operator==(const filter_cache_key &Other) const noexcept = default;
+
+   bool valid() const noexcept { return (Lo != 0) or (Hi != 0); }
+
+   static filter_cache_key nonce(uint64_t Value) noexcept;
+};
+
+struct filter_cache_key_hash {
+   size_t operator()(const filter_cache_key &Key) const noexcept {
+      return size_t(Key.Lo ^ (Key.Hi * 0x9e3779b97f4a7c15ULL));
+   }
+};
+
+struct filter_cache_entry;
+
+//********************************************************************************************************************
 // A resolved input binding in the draw plan.  Producer is set for references to earlier effects, otherwise Source
 // names a standard source.
 
@@ -296,8 +323,11 @@ struct filter_step {
    TClipRectangle<double> RequiredOutput = { 0.0 }; // Scene pixels needed by consumers during radial blur planning.
    bool CaptureInputs = false;         // This step is an upstream dependency of a required radial blur
    size_t Consumers = 0;               // Remaining bindings that read Result
-   filter_surface *Surface = nullptr;  // Storage for Result while it is live
+   filter_surface *Surface = nullptr;  // Storage for Result while it is live, unless the step cache owns it
    filter_surface_view Result = {};    // Output of the step, valid after it has drawn
+   filter_cache_key CacheKey = {};     // Identifies Result for consumers' keys; a nonce if the step is volatile
+   filter_cache_entry *CacheEntry = nullptr; // Pinned cache entry that holds Result, otherwise null
+   bool Volatile = false;              // Not cacheable, or reads a result that is not; never looked up or cached
 };
 
 //********************************************************************************************************************
@@ -308,6 +338,7 @@ struct filter_standard_source {
    size_t Consumers = 0;              // Remaining planned reads
    filter_surface *Surface = nullptr; // Storage for View once populated
    filter_surface_view View = {};     // Populated on first read; empty until then
+   filter_cache_key Digest = {};      // Content digest of View for step cache keys, computed once per draw
 };
 
 //********************************************************************************************************************
@@ -345,7 +376,12 @@ struct filter_render_context {
    const objBitmap *SourceBitmap = nullptr; // Off-scene SourceGraphic content at scene (0,0), or null if transparent
    bool Bounded = false;  // Limit processing to the page and margin, and tiles, even where effects need more
    bool Expanded = false; // True if processing includes extra input coverage that a bounded retry can omit
-   bool InvokedCustom = false; // A bounded retry must not repeat a custom callback.
+   bool PreferLocalCoordinates = false; // Allow a whole-region draw for reuse across pans
+   bool LocalCoordinates = false; // This pass uses the filter region as the device-pixel origin
+   bool CacheFinalOnly = false; // The full result fits the cache, but the full graph does not
+   bool InvokedCallback = false; // A retry must not repeat a callback.
+   int OutputOffsetX = 0, OutputOffsetY = 0; // Scene position of a filter rendered in local device coordinates
+   int ViewportOffsetX = 0, ViewportOffsetY = 0; // Local origin relative to the viewport's whole-pixel origin
    filter_plan Plan;
    const filter_step *ActiveStep = nullptr;           // Step currently drawing, otherwise null
    TClipRectangle<int> VectorClip = { 0 };            // Processing rectangle in scene pixels.  Left/top are the bitmap origin.
@@ -368,6 +404,7 @@ struct filter_render_context {
    size_t LiveBytes = 0, PeakLiveBytes = 0;       // Checked-out surface storage, enforced by MAX_FILTER_SURFACE_BYTES
    size_t LiveSurfaces = 0, PeakLiveSurfaces = 0; // Checked-out surface count
    size_t Allocations = 0, AllocatedBytes = 0, Reuses = 0; // Storage statistics for diagnostic logging
+   size_t CacheHits = 0, CacheMisses = 0;         // Step cache statistics for diagnostic logging
 
    TClipRectangle<int> scratch_clip() const { return { 0, 0, VectorClip.width(), VectorClip.height() }; }
 
@@ -811,10 +848,12 @@ ERR prepare_filter_geometry(extVectorFilter *);
 
 // filter_surfaces.cpp
 void trim_filter_surfaces(extVectorFilter *, size_t);
-ERR acquire_filter_surface(extVectorFilter *, size_t, filter_surface *&, bool = false);
+ERR acquire_filter_surface(extVectorFilter *, size_t, filter_surface *&,
+   filter_surface_storage = filter_surface_storage::WORKING);
 void release_filter_surface(extVectorFilter *, filter_surface *&);
 void release_filter_surfaces(extVectorFilter *, filter_surface *&, const filter_surface * = nullptr);
-ERR bind_filter_bitmap(extVectorFilter *, filter_surface &, objBitmap *&, CSTRING = "dummy_fx_bitmap");
+ERR bind_filter_bitmap(extVectorFilter *, filter_surface &, objBitmap *&, CSTRING = "dummy_fx_bitmap",
+   const uint8_t * = nullptr);
 ERR acquire_filter_bitmap(extVectorFilter *, filter_surface *&, objBitmap *&, CSTRING = "dummy_fx_bitmap");
 ERR get_filter_bitmap(extVectorFilter *, filter_surface *&, objBitmap *&);
 ERR filter_surface_size(int, int, size_t, size_t &, int &);
@@ -824,6 +863,7 @@ void consume_filter_source(extVectorFilter *, filter_standard_source &);
 
 // filter_inputs.cpp
 ERR read_filter_input(extFilterEffect *, const filter_input &, filter_surface_view &);
+ERR standard_source_digest(extVectorFilter *, VSF, filter_cache_key &);
 ERR get_source_view(extFilterEffect *, filter_surface_view &, filter_input_role, size_t = 0);
 ERR get_source_bitmap(extFilterEffect *, const objBitmap **, filter_input_role, size_t = 0);
 const filter_input * planned_named_input(const extFilterEffect *, std::string_view);
@@ -1015,6 +1055,7 @@ void filter_weave_unit_tests(int &, int &);
 void filter_percentile_unit_tests(int &, int &);
 void filter_channel_unit_tests(int &, int &);
 void filter_symmetry_unit_tests(int &, int &);
+void filter_cache_unit_tests(int &, int &);
 #endif
 
 //********************************************************************************************************************
@@ -1152,25 +1193,6 @@ struct primitive_frame {
       return result;
    }
 };
-
-//********************************************************************************************************************
-// Prepares the retained 32-bit image of a procedural effect at Width x Height.  Dirty is set if the bitmap is created
-// or resized, because its content is then undefined.
-
-inline ERR prepare_cache_bitmap(objBitmap *&Bitmap, CSTRING Name, int Width, int Height, bool &Dirty)
-{
-   if (not Bitmap) {
-      Dirty = true;
-      Bitmap = objBitmap::create::local(fl::Name(Name), fl::Width(Width), fl::Height(Height), fl::BitsPerPixel(32),
-         fl::Flags(BMF::ALPHA_CHANNEL), fl::BlendMode(BLM::NONE), fl::ColourSpace(CS::SRGB));
-      return Bitmap ? ERR::Okay : ERR::CreateObject;
-   }
-   else if ((Bitmap->Width != Width) or (Bitmap->Height != Height)) {
-      Dirty = true;
-      return Bitmap->resize(Width, Height);
-   }
-   return ERR::Okay;
-}
 
 //********************************************************************************************************************
 // Row-parallel processing.  Each worker receives at least MIN_ROWS_PER_WORKER rows and MIN_PIXELS_PER_WORKER pixels,
@@ -1344,4 +1366,15 @@ inline ERR get_filter_scratch(extFilterEffect *Effect, size_t Count, T *&Data)
    working = surface;
    Data = (T *)surface->Data.get();
    return ERR::Okay;
+}
+
+//********************************************************************************************************************
+
+#include "filter_cache.h"
+
+//********************************************************************************************************************
+
+inline bool has_filter_draw_subscribers(const extFilterEffect *Effect)
+{
+   return Effect->NotifyFlags.load(std::memory_order_relaxed) & (1ULL << int(AC::Draw));
 }

@@ -307,8 +307,9 @@ static ERR include_radial_inputs(filter_render_context &Render, TClipRectangle<d
    })) return ERR::Okay;
 
    for (auto &step : steps) step.Subregion = resolve_subregion(Render, step);
-   Render.Plan.Final->RequiredOutput = { 0, 0, double(Render.PageWidth), double(Render.PageHeight) };
-   Render.Plan.Final->RequiredOutput.shrinking(Render.FilterClip);
+   auto &required = Render.Plan.Final->RequiredOutput;
+   required = Render.FilterClip;
+   if (not Render.LocalCoordinates) required.shrinking({ 0, 0, double(Render.PageWidth), double(Render.PageHeight) });
 
    auto capture = Clip;
    auto require = [&](const filter_input &Input, TClipRectangle<double> Read, bool Capture) {
@@ -421,6 +422,45 @@ static bool surface_clip_in_range(const TClipRectangle<double> &Clip)
 }
 
 //********************************************************************************************************************
+// A scene filter can render its entire region once and composite it at any whole-pixel offset. The backdrop is
+// stationary in the scene. SourceGraphic and SourceAlpha can move, with their captured pixels checked on each draw.
+
+static bool can_render_filter_locally(filter_render_context &Render, const TClipRectangle<double> &Region)
+{
+   if ((not Render.ClientVector) or (not Render.PreferLocalCoordinates) or
+       (not surface_clip_in_range(Region))) return false;
+   if ((Region.right <= 0) or (Region.bottom <= 0) or
+       (Region.left >= Render.PageWidth) or (Region.top >= Render.PageHeight)) return false;
+   const auto &plan = Render.Plan;
+   if (Render.Plan.standard_source(VSF::BKGD).Consumers or Render.Plan.standard_source(VSF::BKGD_ALPHA).Consumers) {
+      return false;
+   }
+
+   size_t total = 0;
+   bool final_only = false;
+   for (const auto &step : plan.Steps) {
+      if ((not step.Operation.LocalCoordinates) or (not step.Operation.Cacheable) or step.Operation.ContentKeyed) {
+         return false;
+      }
+      if (has_filter_draw_subscribers(step.Effect)) return false;
+      size_t bytes;
+      int stride;
+      const size_t pixel_bytes = (step.Format IS filter_surface_format::VECTOR_F32) ? 8 : 4;
+      if (filter_surface_size(int(Region.width()), int(Region.height()), pixel_bytes, bytes, stride) != ERR::Okay) {
+         return false;
+      }
+      if ((&step IS plan.Final) and (bytes > MAX_CACHED_STEP_BYTES)) return false;
+      if (bytes > MAX_FILTER_SURFACE_BYTES - total) return false;
+      total += bytes;
+      final_only = final_only or (bytes > MAX_CACHED_STEP_BYTES) or (total > MAX_RETAINED_FILTER_BYTES);
+   }
+   if (final_only and (Render.Plan.standard_source(VSF::GRAPHIC).Consumers or
+       Render.Plan.standard_source(VSF::ALPHA).Consumers)) return false;
+   Render.CacheFinalOnly = final_only;
+   return true;
+}
+
+//********************************************************************************************************************
 // Computes the processing rectangle in scene device pixels.  The filter region is extended by the pipeline's
 // sampling reach.  Effects that need the whole filter region use it directly when its processing surface fits.
 // Otherwise the processing rectangle is limited to the visible page plus a bounded margin, the source tiles and the
@@ -498,7 +538,8 @@ ERR set_clip_region(extVectorFilter *Self)
    const auto fits_expansion = [&](const TClipRectangle<double> &Clip) {
       return (not render.Bounded) and allocatable(Clip);
    };
-   const bool whole_region = entire_region and fits_expansion(region);
+   render.LocalCoordinates = can_render_filter_locally(render, region);
+   const bool whole_region = render.LocalCoordinates or (entire_region and fits_expansion(region));
    const double max_margin = std::max(page_width, page_height);
    const double margin_x = std::ceil(std::min(reach_x, max_margin));
    const double margin_y = std::ceil(std::min(reach_y, max_margin));
@@ -508,6 +549,23 @@ ERR set_clip_region(extVectorFilter *Self)
       clip.shrinking({ -margin_x, -margin_y, page_width + margin_x, page_height + margin_y });
       if (not clip.valid()) return ERR::NothingDone;
       if (include_whole_inputs(render, region, margin_x, margin_y, clip, fits_expansion)) render.Expanded = true;
+   }
+
+   if (render.LocalCoordinates) {
+      // Keeping the original pixel phase in ToScene distinguishes fractional moves and changes of scale.
+      render.OutputOffsetX = int(clip.left);
+      render.OutputOffsetY = int(clip.top);
+      const double viewport_x = std::floor(viewport->vpBounds.left);
+      const double viewport_y = std::floor(viewport->vpBounds.top);
+      const TClipRectangle<double> relative = {
+         clip.left - viewport_x, clip.top - viewport_y, clip.right - viewport_x, clip.bottom - viewport_y
+      };
+      if (finite_region(relative) and surface_clip_in_range(relative)) {
+         render.ViewportOffsetX = int(relative.left);
+         render.ViewportOffsetY = int(relative.top);
+      }
+      render.ToScene.translate(-clip.left, -clip.top);
+      clip = render.FilterClip = { 0, 0, clip.width(), clip.height() };
    }
 
    if (auto error = include_radial_inputs(render, clip, fits_expansion); error != ERR::Okay) return error;

@@ -521,6 +521,9 @@ filter_operation describe_sourcefx(const extFilterEffect *Effect)
    return {
       .Inputs = filter_inputs::GENERATOR,
       .Format = ((const extSourceFX *)Effect)->OutputMode IS FOM::HEIGHT ?
-                filter_surface_format::SCALAR_F32 : filter_surface_format::RGBA8
+                filter_surface_format::SCALAR_F32 : filter_surface_format::RGBA8,
+      // The source branch can change without notifying the filter, so it is drawn on every pass.  Consumers are
+      // keyed by a digest of the output and still benefit from the step cache.
+      .ContentKeyed = true
    };
 }

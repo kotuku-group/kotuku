@@ -317,13 +317,13 @@ defaults to X.  Sets <class name="CellStructureFX" field="OriginX">CellStructure
 shape the kernel inside each cell.  They set <class name="CellStructureFX" field="FeatureFalloff">CellStructureFX.FeatureFalloff</class>, <class name="CellStructureFX" field="FeatureAnisotropy">CellStructureFX.FeatureAnisotropy</class>,
 <class name="CellStructureFX" field="FeatureAngle">CellStructureFX.FeatureAngle</class>, <class name="CellStructureFX" field="FeatureAngleJitter">CellStructureFX.FeatureAngleJitter</class> and <class name="CellStructureFX" field="FeatureJitter">CellStructureFX.FeatureJitter</class>.</li>
 <li><code>field</code>: an earlier result or standard input that orients the kernels in place of <code>featureAngle</code>.  Sets
-<class name="CellStructureFX" field="FieldFilter">_CellStructureFX.FieldFilter_</class> or <class name="CellStructureFX" field="FieldType">_CellStructureFX.FieldType_</class>.</li>
+<class name="CellStructureFX" field="FieldFilter">CellStructureFX.FieldFilter</class> or <class name="CellStructureFX" field="FieldType">CellStructureFX.FieldType</class>.</li>
 <li><code>fieldMode</code>: <code>none</code> (the default), <code>vector</code> or <code>angle</code>.  Selects how <code>field</code> is read.  Sets
-<class name="CellStructureFX" field="FieldMode">_CellStructureFX.FieldMode_</class>.</li>
+<class name="CellStructureFX" field="FieldMode">CellStructureFX.FieldMode</class>.</li>
 <li><code>fieldChannel</code>: <code>red</code>, <code>green</code>, <code>blue</code>, <code>alpha</code> or <code>luminance</code> (the default), the image channel read as an angle.
-Sets <class name="CellStructureFX" field="FieldChannel">_CellStructureFX.FieldChannel_</class>.</li>
+Sets <class name="CellStructureFX" field="FieldChannel">CellStructureFX.FieldChannel</class>.</li>
 <li><code>fieldStrength</code>: a number from 0 to 1 that blends the field with <code>featureAngle</code>.  The default is 1.  Sets
-<class name="CellStructureFX" field="FieldStrength">_CellStructureFX.FieldStrength_</class>.</li>
+<class name="CellStructureFX" field="FieldStrength">CellStructureFX.FieldStrength</class>.</li>
 <li><code>warpAmplitude</code> and <code>warpOctaves</code>: the strength of a fractal noise warp in lattice units, and its number of
 octaves from 1 to 8.  Set <class name="CellStructureFX" field="WarpAmplitude">CellStructureFX.WarpAmplitude</class> and <class name="CellStructureFX" field="WarpOctaves">CellStructureFX.WarpOctaves</class>.</li>
 <li><code>mode</code>: <code>intensity</code> (the default), <code>structure</code>, <code>cell-distance</code> or <code>cell-id</code>.  Sets <class name="CellStructureFX" field="Mode">CellStructureFX.Mode</class>.</li>

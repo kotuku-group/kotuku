@@ -97,6 +97,7 @@ static ERR VECTORFILTER_Clear(extVectorFilter *Self)
    Self->GraphRevision++;
    filter_modified(Self);
    release_filter_surface(Self, Self->LastOutput);
+   if (Self->StepCache) Self->StepCache->clear();
    auto surfaces = std::exchange(Self->FreeSurfaces, nullptr);
    Self->SurfaceBytes = 0;
    auto source_scene = std::exchange(Self->SourceScene, nullptr);

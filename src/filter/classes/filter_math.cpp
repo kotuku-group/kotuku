@@ -1089,7 +1089,8 @@ filter_operation describe_mathfx(const extFilterEffect *Effect)
       .Format = math_output_format(math->OutputMode),
       .Secondary = filter_input_kind::ANY,
       .PrimaryOptional = true,
-      .SecondaryOptional = true
+      .SecondaryOptional = true,
+      .LocalCoordinates = (math->DomainPolicy != MDP::ERROR)
    };
 }
 

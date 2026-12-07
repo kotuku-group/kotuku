@@ -11,7 +11,8 @@ filter_operation describe_filter_operation(const extFilterEffect *Effect)
    const auto class_id = ((extFilterEffect *)Effect)->classID();
 
 #ifdef UNIT_TESTS
-   if (class_id IS CLASSID(kt::strihash(glFilterSurfaceTestClass))) return { GENERATOR };
+   // Test effects run arbitrary closures, so they are drawn on every pass in the same way as CustomFX.
+   if (class_id IS CLASSID(kt::strihash(glFilterSurfaceTestClass))) return { .Inputs = GENERATOR, .Cacheable = false };
 #endif
 
    switch (class_id) {
@@ -20,7 +21,7 @@ filter_operation describe_filter_operation(const extFilterEffect *Effect)
       case CLASSID::CELLULARFX:     return describe_cellularfx(Effect);
       case CLASSID::CELLSTRUCTUREFX: return describe_cellstructurefx(Effect);
       case CLASSID::CHANNELFX:      return describe_channelfx(Effect);
-      case CLASSID::COLOURFX:       return { SINGLE };
+      case CLASSID::COLOURFX:       return { .Inputs = SINGLE, .LocalCoordinates = true };
       case CLASSID::COMPOSITEFX:    return describe_compositefx(Effect);
       case CLASSID::CONVOLVEFX:     return describe_convolvefx(Effect);
       case CLASSID::CUSTOMFX:
@@ -29,24 +30,26 @@ filter_operation describe_filter_operation(const extFilterEffect *Effect)
             .Sampling = [](const filter_step &) -> filter_sampling {
                return { filter_access::FULL_INPUT, filter_sampling::UNBOUNDED, filter_sampling::UNBOUNDED, true };
             },
-            .InputRegion = false
+            .InputRegion = false,
+            .Cacheable = false
          };
       case CLASSID::DISPLACEMENTFX: return describe_displacementfx(Effect);
       case CLASSID::EDGEFX:         return describe_edgefx(Effect);
-      case CLASSID::FLOODFX:        return { GENERATOR };
+      case CLASSID::FLOODFX:        return { .Inputs = GENERATOR, .LocalCoordinates = true };
       case CLASSID::FLOWFX:         return describe_flowfx(Effect);
       case CLASSID::GRADIENTMAPFX:
          return {
             .Inputs = SINGLE,
             .Primary = filter_input_kind::SCALAR_MAP,
-            .Format = filter_surface_format::RGBA8
+            .Format = filter_surface_format::RGBA8,
+            .LocalCoordinates = true
          };
       case CLASSID::HALFTONEFX:     return describe_halftonefx(Effect);
       case CLASSID::IMAGEFX:        return describe_imagefx(Effect);
       case CLASSID::LIGHTINGFX:     return describe_lightingfx(Effect);
       case CLASSID::LOOKUPFX:       return describe_lookupfx(Effect);
       case CLASSID::MATHFX:         return describe_mathfx(Effect);
-      case CLASSID::MERGEFX:        return { MERGE };
+      case CLASSID::MERGEFX:        return { .Inputs = MERGE, .LocalCoordinates = true };
       case CLASSID::MORPHOLOGYFX:   return describe_morphfx(Effect);
       case CLASSID::MOTIONBLURFX:   return describe_motionblurfx(Effect);
       case CLASSID::OFFSETFX:       return describe_offsetfx(Effect);
@@ -54,7 +57,7 @@ filter_operation describe_filter_operation(const extFilterEffect *Effect)
       case CLASSID::PERCENTILEFX:   return describe_percentilefx(Effect);
       case CLASSID::RADIALBLURFX:   return describe_radialblurfx(Effect);
       case CLASSID::REFRACTIONFX:   return describe_refractionfx(Effect);
-      case CLASSID::REMAPFX:        return { SINGLE };
+      case CLASSID::REMAPFX:        return { .Inputs = SINGLE, .LocalCoordinates = true };
       case CLASSID::SCATTERFX:      return describe_scatterfx(Effect);
       case CLASSID::SOURCEFX:       return describe_sourcefx(Effect);
       case CLASSID::SYMMETRYFX:     return describe_symmetryfx(Effect);
@@ -62,21 +65,23 @@ filter_operation describe_filter_operation(const extFilterEffect *Effect)
          return {
             .Inputs = SINGLE,
             .InputFormat = true,
-            .InputRegion = false
+            .InputRegion = false,
+            .LocalCoordinates = true
          };
       case CLASSID::TURBULENCEFX:   return describe_turbulencefx(Effect);
       case CLASSID::WEAVEFX:        return describe_weavefx(Effect);
 
       default:
          return {
-            SINGLE,
-            [](const filter_step &) -> filter_sampling {
+            .Inputs = SINGLE,
+            .Sampling = [](const filter_step &) -> filter_sampling {
                return {
                   filter_access::FULL_INPUT,
                   filter_sampling::UNBOUNDED,
                   filter_sampling::UNBOUNDED
                };
-            }
+            },
+            .Cacheable = false
          };
    }
 }

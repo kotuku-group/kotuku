@@ -25,6 +25,7 @@ void filter_unit_tests(std::string_view Options, int &Passed, int &Total)
    if (Options.empty() or (Options IS "filter:percentile")) filter_percentile_unit_tests(Passed, Total);
    if (Options.empty() or (Options IS "filter:channel")) filter_channel_unit_tests(Passed, Total);
    if (Options.empty() or (Options IS "filter:symmetry")) filter_symmetry_unit_tests(Passed, Total);
+   if (Options.empty() or (Options IS "filter:cache")) filter_cache_unit_tests(Passed, Total);
 }
 #endif
 
@@ -43,16 +44,68 @@ static bool normal_map_result(const filter_step &Step)
 }
 
 //********************************************************************************************************************
-// A single attempt at the draw.  If Bounded is true, processing is limited to the page, margin and source tiles.
+// Returns the filter's step cache, creating it on first use.  Returns null if it cannot be allocated, in which case
+// the draw proceeds without caching.
+
+static filter_step_cache * step_cache(extVectorFilter *Self)
+{
+   if (not Self->StepCache) Self->StepCache.reset(new (std::nothrow) filter_step_cache);
+   return Self->StepCache.get();
+}
+
+//********************************************************************************************************************
+// Counts a pinned cache entry as live storage of the active draw.  It is subject to MAX_FILTER_SURFACE_BYTES in the
+// same way as a surface checked out by acquire_filter_surface().
+
+static void track_cached_result(filter_render_context &Render, const filter_cache_entry *Entry)
+{
+   Render.LiveBytes += Entry->Surface->Bytes;
+   Render.PeakLiveBytes = std::max(Render.PeakLiveBytes, Render.LiveBytes);
+   Render.LiveSurfaces++;
+   Render.PeakLiveSurfaces = std::max(Render.PeakLiveSurfaces, Render.LiveSurfaces);
+}
+
+//********************************************************************************************************************
+// Releases a pin on a cached result and clears the caller's pointer.  The result stays resident in the cache.
+
+static void unpin_cached_result(extVectorFilter *Self, filter_cache_entry *&Entry)
+{
+   if (not Entry) return;
+   auto entry = std::exchange(Entry, nullptr);
+   if (auto render = Self->Render; render) {
+      render->LiveBytes -= entry->Surface->Bytes;
+      render->LiveSurfaces--;
+   }
+   Self->StepCache->unpin(entry);
+}
+
+//********************************************************************************************************************
+// Applies the retention policy at the end of a draw.  Idle slots are limited to the larger of Live (storage the
+// caller still holds) and Retain, as cached results are retained in addition.  The idle slots and the cache then
+// share MAX_RETAINED_FILTER_BYTES, with the least recently used cache entries evicted after the idle slots.
+
+static void trim_retained_storage(extVectorFilter *Self, size_t Live, size_t Retain)
+{
+   const size_t cached = Self->StepCache ? Self->StepCache->bytes() : 0;
+   trim_filter_surfaces(Self, std::max(Live, Retain) + cached);
+   trim_filter_surfaces(Self, std::max(Live, MAX_RETAINED_FILTER_BYTES));
+}
+
+//********************************************************************************************************************
+// A single attempt at the draw. A local pass can retry with scene geometry. A bounded pass limits processing to the
+// page, margin and source tiles.
 //
 // Exactly one of Request and OffScene is set.  A scene draw retains the final surface for composition and returns it
 // in Output.  An off-scene draw passes the final step to OffScene->Deliver() and then releases its storage.
 
+enum class filter_pass_mode { LOCAL, SCENE, BOUNDED, NONE };
+
 static ERR render_filter_pass(extVectorFilter *Self, const filter_render_request *Request,
-   const filter_offscene_request *OffScene, filter_render_result &Output, bool Bounded, bool &Expanded)
+   const filter_offscene_request *OffScene, filter_render_result &Output, filter_pass_mode Mode,
+   filter_pass_mode &Retry)
 {
    kt::Log log(__FUNCTION__);
-   Expanded = false;
+   Retry = filter_pass_mode::NONE;
    const bool diagnostics = GetResource(RES::LOG_LEVEL) >= 6;
 
    filter_render_context render = {};
@@ -73,7 +126,8 @@ static ERR render_filter_pass(extVectorFilter *Self, const filter_render_request
       render.SourceBitmap      = OffScene->Source;
    }
    render.Revision = Self->GraphRevision;
-   render.Bounded  = Bounded;
+   render.Bounded = (Mode IS filter_pass_mode::BOUNDED);
+   render.PreferLocalCoordinates = (Mode IS filter_pass_mode::LOCAL);
 
    for (auto effect : Self->Effects) effect->Target = nullptr;
 
@@ -85,14 +139,20 @@ static ERR render_filter_pass(extVectorFilter *Self, const filter_render_request
    bool completed = false;
 
    auto cleanup = kt::Defer([&]() {
-      if (render.InvokedCustom) Expanded = false;
       if (not completed) {
-         if (render.InvokedCustom and (not Self->collecting())) filter_modified(Self);
+         if (not render.InvokedCallback) {
+            if (render.LocalCoordinates) Retry = filter_pass_mode::SCENE;
+            else if (render.Expanded and (not render.Bounded)) Retry = filter_pass_mode::BOUNDED;
+         }
+         if (render.InvokedCallback and (not Self->collecting())) filter_modified(Self);
          for (auto effect : Self->Effects) effect->Target = nullptr;
-         for (auto &step : render.Plan.Steps) release_filter_surface(Self, step.Surface);
+         for (auto &step : render.Plan.Steps) {
+            unpin_cached_result(Self, step.CacheEntry);
+            release_filter_surface(Self, step.Surface);
+         }
          release_filter_surfaces(Self, render.WorkingSurfaces);
          for (auto &source : render.Plan.StandardSources) release_filter_surface(Self, source.Surface);
-         trim_filter_surfaces(Self, std::min(render.PeakLiveBytes, MAX_RETAINED_FILTER_BYTES));
+         trim_retained_storage(Self, 0, std::min(render.PeakLiveBytes, MAX_RETAINED_FILTER_BYTES));
       }
 
       Self->Render = nullptr;
@@ -145,17 +205,135 @@ static ERR render_filter_pass(extVectorFilter *Self, const filter_render_request
       return ERR::NothingDone;
    }
 
-   Expanded = render.Expanded;
+   // A result is released after its last use.  A cached result stays resident in the step cache.
 
    auto release_result = [&](filter_step &Step) {
       Step.Effect->Target = nullptr;
       Step.Result = {};
-      release_filter_surface(Self, Step.Surface);
+      if (Step.CacheEntry) unpin_cached_result(Self, Step.CacheEntry);
+      else release_filter_surface(Self, Step.Surface);
    };
 
-   for (auto &step : plan.Steps) {
+   // A reference is counted even if the current effect skips reading it.  Repeated inputs to the same effect each
+   // consume a binding, and the last binding releases the result.
+
+   auto consume_inputs = [&](const filter_step &Step) {
+      for (const auto &input : Step.Inputs) {
+         if (auto producer = input.Producer; producer) {
+            if (not --producer->Consumers) release_result(*producer);
+         }
+         else if (input.Source != VSF::NONE) {
+            auto &source = plan.standard_source(input.Source);
+            // The last alpha binding can complete without sampling (for example, an empty primitive).
+            if ((input.Source IS VSF::ALPHA) and (source.Consumers IS 1) and (not source.View.Bitmap)) {
+               consume_filter_source(Self, plan.standard_source(VSF::GRAPHIC));
+            }
+            consume_filter_source(Self, source);
+         }
+      }
+   };
+
+   // Steps are memoised by a key over the effect's edit revision, the draw geometry and the keys of its inputs.
+   // Standard sources are keyed by a digest of their content, so they are captured before the lookup when Digests is
+   // true.  Otherwise the step will not read them and they are left unpopulated.
+
+   auto cache = step_cache(Self);
+   if (cache) cache->reset_evictions();
+   std::vector<filter_cache_key> input_keys;
+   bool cache_scene_output = false;
+
+   auto compute_key = [&](filter_step &Step, bool Digests) -> ERR {
+      input_keys.clear();
+      for (const auto &input : Step.Inputs) {
+         filter_cache_key key;
+         if (auto producer = input.Producer; producer) key = producer->CacheKey;
+         else if (Digests and (input.Source >= VSF::GRAPHIC) and (input.Source <= VSF::BKGD_ALPHA)) {
+            if (auto error = standard_source_digest(Self, input.Source, key); error != ERR::Okay) return error;
+         }
+         input_keys.push_back(key);
+      }
+      Step.CacheKey = compute_step_cache_key(render, Step, effect_colour_space(Step.Effect), input_keys);
+      return ERR::Okay;
+   };
+
+   auto draw_steps = std::span(plan.Steps);
+   if (cache and render.CacheFinalOnly and cache->bytes() and
+       std::ranges::none_of(draw_steps, [](const filter_step &Step) {
+          return has_filter_draw_subscribers(Step.Effect);
+       })) {
+      // These graphs have no standard sources or content-keyed effects. Their dependency keys can be resolved
+      // without drawing, even when all the intermediate surfaces have been evicted.
+      for (auto &step : draw_steps) {
+         if (auto error = compute_subregion(render, step); error != ERR::Okay) return error;
+         if (auto error = compute_key(step, false); error != ERR::Okay) return error;
+      }
+
+      auto &final = *plan.Final;
+      if (final.Subregion.valid()) {
+         if (auto entry = cache->find(final.CacheKey, final.Effect->UID, final.Format, render.VectorClip)) {
+            final.CacheEntry = entry;
+            final.Result = entry->View;
+            track_cached_result(render, entry);
+            render.CacheHits++;
+            draw_steps = {};
+            if (diagnostics) {
+               log.detail("Filter effect: %s #%u cached", final.Effect->className(), final.Effect->UID);
+            }
+         }
+      }
+   }
+
+   for (auto &step : draw_steps) {
       const auto effect = step.Effect;
       const auto started = diagnostics ? PreciseTime() : 0;
+      const bool final = &step IS plan.Final;
+      const bool needed = final or step.Consumers;
+
+      // A step that is not cacheable, or that reads such a step, has a unique key so that its consumers always miss.
+      // A content-keyed step is always drawn, and its key is completed from its output.
+
+      step.Volatile = (not step.Operation.Cacheable) or has_filter_draw_subscribers(effect) or
+         std::ranges::any_of(step.Inputs, [](const filter_input &Input) {
+            return Input.Producer and Input.Producer->Volatile;
+         });
+      auto cacheable = [&]() {
+         return cache and (not step.Volatile) and (not step.Operation.ContentKeyed) and
+            ((not render.CacheFinalOnly) or final);
+      };
+
+      if (cache) {
+         if (auto error = compute_subregion(render, step); error != ERR::Okay) return error;
+
+         if (step.Volatile) step.CacheKey = filter_cache_key::nonce(++Self->CacheNonce);
+         else if (auto error = compute_key(step, cacheable() and step.Subregion.valid()); error != ERR::Okay) {
+            return error;
+         }
+         if (graph_changed()) return log.warning(ERR::InvalidState);
+
+         // Capturing source pixels can run client code, including installing a subscription on this effect.
+         if (has_filter_draw_subscribers(effect)) step.Volatile = true;
+         if (cacheable() and step.Subregion.valid()) {
+            if (auto entry = cache->find(step.CacheKey, effect->UID, step.Format, render.VectorClip)) {
+               render.CacheHits++;
+               step.CacheEntry = entry;
+               track_cached_result(render, entry);
+               if (needed) {
+                  step.Result = entry->View;
+                  effect->Target = ((step.Format IS filter_surface_format::RGBA8) and (not (Request and final))) ?
+                     (objBitmap *)entry->View.Bitmap : nullptr;
+               }
+               else release_result(step);
+
+               consume_inputs(step);
+               if (diagnostics) log.detail("Filter effect: %s #%u cached", effect->className(), effect->UID);
+               continue;
+            }
+
+            render.CacheMisses++;
+            // Recycle the effect's superseded results, such as its output before the latest edit.
+            cache->evict_superseded(step.CacheKey, effect->UID, step.Format, render.VectorClip, Self->FreeSurfaces);
+         }
+      }
 
       objBitmap *target = nullptr;
       if (step.Format IS filter_surface_format::RGBA8) {
@@ -169,14 +347,28 @@ static ERR render_filter_pass(extVectorFilter *Self, const filter_render_request
       if (graph_changed()) return log.warning(ERR::InvalidState);
       effect->Target = target;
 
-      // Earlier draw and bitmap allocation callbacks can edit this primitive's dimensions.
+      // Earlier draw and bitmap allocation callbacks can edit this primitive's dimensions.  An edit also changes the
+      // key, so it is computed again.
 
       if (auto error = compute_subregion(render, step); error != ERR::Okay) return error;
+
+      if (has_filter_draw_subscribers(effect)) step.Volatile = true;
+      if (cache and (not step.Volatile)) {
+         if (auto error = compute_key(step, cacheable() and step.Subregion.valid()); error != ERR::Okay) return error;
+         if (graph_changed()) return log.warning(ERR::InvalidState);
+      }
 
       render.ActiveStep = &step;
       auto finish_step = kt::Defer([&]() { render.ActiveStep = nullptr; });
 
       if (step.Subregion.valid()) {
+         if (has_filter_draw_subscribers(effect)) {
+            step.Volatile = true;
+            render.InvokedCallback = true;
+         }
+         #ifdef UNIT_TESTS
+            effect->TestDrawCount++;
+         #endif
          if (auto error = acDraw(effect); error != ERR::Okay) return log.warning(error);
       }
 
@@ -192,30 +384,41 @@ static ERR render_filter_pass(extVectorFilter *Self, const filter_render_request
          return log.warning(ERR::InvalidState);
       }
 
-      if ((&step IS plan.Final) or step.Consumers) {
-         if (target) {
-            step.Result = filter_view(render, target);
-            step.Result.NormalMap = normal_map_result(step);
-         }
+      if (target) {
+         step.Result = filter_view(render, target);
+         step.Result.NormalMap = normal_map_result(step);
       }
-      else release_result(step);
 
-      // A reference is counted even if the current effect skips reading it.  Repeated inputs to the same
-      // effect each consume a binding, and the last binding releases the result.
+      if (cache and step.Operation.ContentKeyed and (not step.Volatile) and step.Consumers) {
+         filter_cache_hasher hasher;
+         hasher.mix_key(step.CacheKey);
+         hasher.mix_key(hash_filter_surface_view(step.Result));
+         step.CacheKey = hasher.finish();
+      }
 
-      for (const auto &input : step.Inputs) {
-         if (auto producer = input.Producer; producer) {
-            if (not --producer->Consumers) release_result(*producer);
-         }
-         else if (input.Source != VSF::NONE) {
-            auto &source = plan.standard_source(input.Source);
-            // The last alpha binding can complete without sampling (for example, an empty primitive).
-            if ((input.Source IS VSF::ALPHA) and (source.Consumers IS 1) and (not source.View.Bitmap)) {
-               consume_filter_source(Self, plan.standard_source(VSF::GRAPHIC));
+      // The cache takes ownership of a completed result.  It stays pinned while the draw needs it.
+
+      if (cacheable() and step.Subregion.valid()) {
+         if (Request and final) cache_scene_output = true;
+         else if (auto entry = cache->insert(step.CacheKey, effect->UID, render.VectorClip, step.Surface, step.Result,
+               needed ? 1 : 0, &Self->FreeSurfaces)) {
+            step.Surface = nullptr;
+            if (needed) step.CacheEntry = entry;
+            else {
+               render.LiveBytes -= entry->Surface->Bytes;
+               render.LiveSurfaces--;
             }
-            consume_filter_source(Self, source);
+
+            // Hold the cache to the retained budget during the draw, recycling the oldest results for later steps.
+            if (cache->bytes() > MAX_RETAINED_FILTER_BYTES) {
+               cache->evict_to_free_list(cache->bytes() - MAX_RETAINED_FILTER_BYTES, Self->FreeSurfaces);
+            }
          }
       }
+
+      if (not needed) release_result(step);
+
+      consume_inputs(step);
 
       release_filter_surfaces(Self, render.WorkingSurfaces);
       if (diagnostics) {
@@ -226,16 +429,55 @@ static ERR render_filter_pass(extVectorFilter *Self, const filter_render_request
       if (graph_changed()) return log.warning(ERR::InvalidState);
    }
 
-   const auto final_bytes = plan.Final->Surface->Bytes;
+   // Scene composition and Target use a writable bitmap, with a private copy kept in the cache.
+
+   if (graph_changed()) return log.warning(ERR::InvalidState);
+   auto &final = *plan.Final;
+   auto out = final.Effect->Target;
+   if (Request and final.CacheEntry) {
+      if (auto error = acquire_filter_surface(Self, render.BitmapBytes, final.Surface); error != ERR::Okay) {
+         return error;
+      }
+      if (graph_changed()) return log.warning(ERR::InvalidState);
+      if (auto error = bind_filter_bitmap(Self, *final.Surface, out, "dummy_fx_bitmap", final.Result.Data);
+          error != ERR::Okay) return error;
+      const auto &valid = final.Result.Valid;
+      out->Clip = { valid.left, valid.top, valid.right, valid.bottom };
+      final.Result.Bitmap = out;
+      final.Result.Data = out->Data;
+      unpin_cached_result(Self, final.CacheEntry);
+   }
+   else if (cache_scene_output and (final.Surface->Bytes <= MAX_CACHED_STEP_BYTES)) {
+      filter_surface *snapshot = nullptr;
+      auto release = kt::Defer([&]() { release_filter_surface(Self, snapshot); });
+      if (auto error = acquire_filter_surface(Self, final.Surface->Bytes, snapshot,
+            filter_surface_storage::SCENE_SNAPSHOT); error IS ERR::Okay) {
+         if (graph_changed()) return log.warning(ERR::InvalidState);
+         auto view = final.Result;
+         view.Bitmap = nullptr;
+         view.Data = snapshot->Data.get();
+         std::memcpy(snapshot->Data.get(), final.Result.Data, snapshot->Bytes);
+         if (auto entry = cache->insert(final.CacheKey, final.Effect->UID, render.VectorClip, snapshot, view,
+               0, &Self->FreeSurfaces)) {
+            snapshot = nullptr;
+            render.LiveBytes -= entry->Surface->Bytes;
+            render.LiveSurfaces--;
+         }
+      }
+   }
+
+   const size_t final_bytes = final.Surface ? final.Surface->Bytes : 0;
    const auto retain = std::min(render.PeakLiveBytes, MAX_RETAINED_FILTER_BYTES);
-   trim_filter_surfaces(Self, std::max(final_bytes, retain));
+   trim_retained_storage(Self, final_bytes, retain);
    if (graph_changed()) return log.warning(ERR::InvalidState);
 
    if (diagnostics) {
       const auto retained = Self->SurfaceBytes - (final_bytes > retain ? final_bytes : 0);
       log.detail("Filter storage: allocations=%zu allocated_bytes=%zu reuses=%zu retained_bytes=%zu "
-         "peak_live_bytes=%zu peak_live_surfaces=%zu", render.Allocations, render.AllocatedBytes, render.Reuses,
-         retained, render.PeakLiveBytes, render.PeakLiveSurfaces);
+         "peak_live_bytes=%zu peak_live_surfaces=%zu cache_hits=%zu cache_misses=%zu cache_evictions=%zu "
+         "cached_bytes=%zu", render.Allocations, render.AllocatedBytes, render.Reuses, retained,
+         render.PeakLiveBytes, render.PeakLiveSurfaces, render.CacheHits, render.CacheMisses,
+         cache ? cache->evictions() : 0, cache ? cache->bytes() : 0);
    }
 
    if (graph_changed()) return log.warning(ERR::InvalidState);
@@ -246,21 +488,24 @@ static ERR render_filter_pass(extVectorFilter *Self, const filter_render_request
 
       for (auto effect : Self->Effects) effect->Target = nullptr;
       release_filter_surface(Self, plan.Final->Surface);
-      trim_filter_surfaces(Self, retain);
+      unpin_cached_result(Self, plan.Final->CacheEntry);
+      trim_retained_storage(Self, 0, retain);
       completed = true;
       return ERR::Okay;
    }
 
-   const auto &result = plan.Final->Result;
-   auto out = plan.Final->Effect->Target;
+   const auto &result = final.Result;
 
    #ifdef EXPORT_FILTER_BITMAP
       save_bitmap(out, std::to_string(Self->UID) + "_" + std::to_string(Request->Vector->UID) + "_output");
    #endif
 
-   Self->LastOutput = std::exchange(plan.Final->Surface, nullptr);
+   // The renderer composites the final result before finish_filter_composition() releases it.
+
+   final.Effect->Target = out;
+   Self->LastOutput = std::exchange(final.Surface, nullptr);
    Self->Composing = true;
-   Output = { out, result.OriginX, result.OriginY, Self->Opacity };
+   Output = { out, result.OriginX + render.OutputOffsetX, result.OriginY + render.OutputOffsetY, Self->Opacity };
    completed = true;
    return ERR::Okay;
 }
@@ -287,13 +532,19 @@ static ERR render_filter(extVectorFilter *Self, const filter_render_request &Req
    kt::SwitchContext context(Self);
 
    const uint64_t revision = Self->GraphRevision;
-   bool expanded;
-   auto error = render_filter_pass(Self, &Request, nullptr, Output, false, expanded);
-   if ((error != ERR::AllocMemory) or (not expanded) or (Self->GraphRevision != revision) or
-       Self->collecting()) return error;
+   auto same_graph = [&]() { return (Self->GraphRevision IS revision) and (not Self->collecting()); };
+   filter_pass_mode retry;
+   auto error = render_filter_pass(Self, &Request, nullptr, Output, filter_pass_mode::LOCAL, retry);
+   if ((retry IS filter_pass_mode::SCENE) and same_graph() and
+       ((error IS ERR::AllocMemory) or (error IS ERR::OutOfRange) or (error IS ERR::InvalidValue))) {
+      log.detail("Filter #%d exceeded a rendering limit in local coordinates; retrying with scene geometry.",
+         Self->UID);
+      error = render_filter_pass(Self, &Request, nullptr, Output, filter_pass_mode::SCENE, retry);
+   }
+   if ((error != ERR::AllocMemory) or (retry != filter_pass_mode::BOUNDED) or (not same_graph())) return error;
 
    log.detail("Filter #%d ran out of storage with an expanded clip; retrying with a bounded clip.", Self->UID);
-   return render_filter_pass(Self, &Request, nullptr, Output, true, expanded);
+   return render_filter_pass(Self, &Request, nullptr, Output, filter_pass_mode::BOUNDED, retry);
 }
 
 //********************************************************************************************************************
@@ -319,13 +570,13 @@ ERR render_filter_offscene(extVectorFilter *Self, const filter_offscene_request 
 
    filter_render_result output;
    const uint64_t revision = Self->GraphRevision;
-   bool expanded;
-   auto error = render_filter_pass(Self, nullptr, &Request, output, false, expanded);
-   if ((error != ERR::AllocMemory) or (not expanded) or (Self->GraphRevision != revision) or
+   filter_pass_mode retry;
+   auto error = render_filter_pass(Self, nullptr, &Request, output, filter_pass_mode::SCENE, retry);
+   if ((error != ERR::AllocMemory) or (retry != filter_pass_mode::BOUNDED) or (Self->GraphRevision != revision) or
        Self->collecting()) return error;
 
    log.detail("Filter #%d ran out of storage with an expanded clip; retrying with a bounded clip.", Self->UID);
-   return render_filter_pass(Self, nullptr, &Request, output, true, expanded);
+   return render_filter_pass(Self, nullptr, &Request, output, filter_pass_mode::BOUNDED, retry);
 }
 
 //********************************************************************************************************************
@@ -334,7 +585,7 @@ ERR render_filter_offscene(extVectorFilter *Self, const filter_offscene_request 
 
 static void finish_filter_composition(extVectorFilter *Self)
 {
-   if (Self->LastOutput->Bytes > MAX_RETAINED_FILTER_BYTES) {
+   if (Self->LastOutput and (Self->LastOutput->Bytes > MAX_RETAINED_FILTER_BYTES)) {
       for (auto effect : Self->Effects) effect->Target = nullptr;
       auto slot = std::exchange(Self->LastOutput, nullptr);
       Self->SurfaceBytes -= slot->Bytes;

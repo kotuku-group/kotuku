@@ -103,6 +103,7 @@ struct filter_effect_extension;
 struct filter_param_desc;
 struct filter_render_context;
 struct filter_surface;
+class filter_step_cache;
 class extVectorViewport;
 class extVectorClip;
 
@@ -772,7 +773,9 @@ class extVectorFilter : public objVectorFilter {
    std::vector<filter_param_binding> ParamMaps; // Grouped by consumer UID.
    filter_surface *FreeSurfaces = nullptr;
    filter_surface *LastOutput = nullptr;
-   size_t SurfaceBytes = 0;
+   std::unique_ptr<filter_step_cache> StepCache; // Intermediate results retained between draws; created on demand
+   uint64_t CacheNonce = 0; // Source of unique keys for volatile steps
+   size_t SurfaceBytes = 0; // All owned storage: live, idle (FreeSurfaces), cached and LastOutput
    bool Composing = false;
 
    const filter_interface *Interface = nullptr; // Assigned by the module that implements the class
@@ -790,7 +793,9 @@ class extFilterEffect : public objFilterEffect {
    const filter_effect_extension *FilterExtension = nullptr; // Optional, owned by the derived effect.
    // Preserve the base size and the starting offset of derived fields.
    alignas(TClipRectangle<double>) VCS ColourSpace = VCS::INHERIT; // INHERIT uses the parent filter's ColourSpace
-   uint8_t Reserved[sizeof(TClipRectangle<double>) - sizeof(VCS)];
+   uint64_t EditRevision = 1; // Monotonic edit counter for DAG step cache invalidation
+   int64_t TestDrawCount = 0; // Used by filter tests built with UNIT_TESTS
+   uint8_t Reserved[sizeof(TClipRectangle<double>) - 24];
 
    extFilterEffect(objMetaClass *ClassPtr, OBJECTID ObjectID) noexcept : objFilterEffect(ClassPtr, ObjectID) {
       SourceType = VSF::PREVIOUS; // Use previous effect as input, or SourceGraphic if no previous effect.
@@ -1483,6 +1488,7 @@ inline static void filter_modified(extVectorFilter *Filter)
 
 inline static void effect_modified(extFilterEffect *Effect)
 {
+   Effect->EditRevision++;
    if (Effect->initialised()) {
       auto scene = Effect->Filter->Scene;
       if (scene->HostScene) ((extVectorScene *)scene->HostScene)->ShareVersion++;
