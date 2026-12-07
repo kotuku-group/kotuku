@@ -1166,6 +1166,7 @@ struct ImportedModuleUnit {
    std::shared_ptr<BlockStmt> body;
    std::string module_identity;
    tiri::import_cache::Identity module_cache_identity;
+   std::string_view module_cache_miss_reason = "new";
    std::optional<tiri::PackageIdentity> declared_package;
    std::optional<tiri::DependencyRequirements> dependency_requirements;
    tiri::import_cache::FinalisedInterfacePtr interface_artifact;

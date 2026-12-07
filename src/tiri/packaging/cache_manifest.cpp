@@ -4,14 +4,29 @@
 
 #include "cache_manifest.h"
 #include "../bytecode_storage.h"
+#include "lj_bcdump.h"
 
 #include <algorithm>
 #include <bit>
+#include <chrono>
 #include <cstdlib>
 #include <cstring>
+#include <format>
 #include <limits>
 #include <ranges>
 #include <tuple>
+
+#ifdef _WIN32
+ #ifndef NOMINMAX
+  #define NOMINMAX
+ #endif
+ #include <windows.h>
+#else
+ #include <cerrno>
+ #include <fcntl.h>
+ #include <sys/stat.h>
+ #include <unistd.h>
+#endif
 
 namespace tiri::cache {
 
@@ -39,6 +54,94 @@ const std::string & cache_directory()
       return "temp:tiri/cache/";
    }();
    return directory;
+}
+
+//********************************************************************************************************************
+// A nonempty log starts with the UTC timestamp and tab written by log_generation().
+
+static constexpr std::string_view glLogPrefixPattern = "0000-00-00T00:00:00Z\t";
+
+static bool is_log_prefix(std::string_view Prefix)
+{
+   if (Prefix.empty()) return true;
+   if (Prefix.size() != glLogPrefixPattern.size()) return false;
+   for (size_t i = 0; i < glLogPrefixPattern.size(); i++) {
+      if (glLogPrefixPattern[i] IS '0') {
+         if ((Prefix[i] < '0') or (Prefix[i] > '9')) return false;
+      }
+      else if (Prefix[i] != glLogPrefixPattern[i]) return false;
+   }
+   return true;
+}
+
+//********************************************************************************************************************
+// Each record is appended in a single native write so separate processes can share the log.
+
+void log_generation(std::string_view Directory, std::string_view Source, std::string_view Reason,
+   std::string_view Kind, std::string_view Build)
+{
+   kt::Log log(__FUNCTION__);
+   std::string location(Directory);
+   if (not location.ends_with('/') and not location.ends_with('\\') and not location.ends_with(':')) {
+      location.push_back('/');
+   }
+   location.append("cache.log");
+   if (CompareFilePaths(location, Source) IS ERR::Okay) return;
+
+   std::string path;
+   if (auto error = ResolvePath(location, RSF::NO_FILE_CHECK|RSF::CHECK_VIRTUAL, &path); error != ERR::Okay) {
+      log.warning("Failed to resolve Tiri cache log '%s': %s", location.c_str(), GetErrorMsg(error));
+      return;
+   }
+
+   auto now = std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now());
+   auto record = std::format("{:%FT%T}Z\t{}\t{}\t", now, Reason, Kind);
+   // Percent-escape path characters that could break the tab-separated record.
+   for (unsigned char value : Source) {
+      if ((value < 0x20) or (value IS 0x7f) or (value IS '%')) record.append(std::format("%{:02X}", value));
+      else record.push_back(char(value));
+   }
+   record.append(std::format("\t{}\t0x{:02x}\n", Build, BCDUMP_VERSION));
+
+   // Check the opened file so an explicit cache at this path cannot be mistaken for a log after a concurrent move.
+
+   std::array<char, glLogPrefixPattern.size()> prefix;
+   bool written = false;
+#ifdef _WIN32
+   int size = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path.c_str(), -1, nullptr, 0);
+   if (size > 0) {
+      std::wstring wide_path(size, L'\0');
+      if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path.c_str(), -1, wide_path.data(), size) IS size) {
+         auto file = CreateFileW(wide_path.c_str(), FILE_READ_DATA|FILE_APPEND_DATA,
+            FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+         if (file != INVALID_HANDLE_VALUE) {
+            DWORD count = 0;
+            if ((GetFileType(file) IS FILE_TYPE_DISK) and
+                ReadFile(file, prefix.data(), DWORD(prefix.size()), &count, nullptr) and
+                is_log_prefix(std::string_view(prefix.data(), count))) {
+               written = WriteFile(file, record.data(), DWORD(record.size()), &count, nullptr) and
+                  (count IS record.size());
+            }
+            CloseHandle(file);
+         }
+      }
+   }
+#else
+   int file = open(path.c_str(), O_RDWR|O_CREAT|O_APPEND|O_CLOEXEC|O_NONBLOCK, 0600);
+   if (file >= 0) {
+      struct stat info;
+      if ((fstat(file, &info) IS 0) and S_ISREG(info.st_mode)) {
+         ssize_t count;
+         do { count = pread(file, prefix.data(), prefix.size(), 0); } while ((count < 0) and (errno IS EINTR));
+         if ((count >= 0) and is_log_prefix(std::string_view(prefix.data(), size_t(count)))) {
+            do { count = write(file, record.data(), record.size()); } while ((count < 0) and (errno IS EINTR));
+            written = count IS ssize_t(record.size());
+         }
+      }
+      close(file);
+   }
+#endif
+   if (not written) log.warning("Failed to append to Tiri cache log '%s'.", location.c_str());
 }
 
 namespace {

@@ -941,10 +941,10 @@ static ERR TIRI_Query(extTiri *Self)
    if (not Self->MainChunkRef) {
       if (auto error = prepare_compilation(Self); error != ERR::Okay) return error;
 
-      std::optional<std::string> cache_fallback_source;
-      if (auto error = prepare_query_cache(Self, cache_fallback_source); error != ERR::Okay) return error;
+      ScriptCacheLookup lookup;
+      if (auto error = prepare_query_cache(Self, lookup); error != ERR::Okay) return error;
 
-      auto error = load_statement_with_cache_fallback(Self, cache_fallback_source);
+      auto error = load_statement_with_cache_fallback(Self, lookup);
       if (error != ERR::Okay) {
          log.warning("%s", Self->ErrorMessage.c_str());
          return error;
@@ -953,7 +953,7 @@ static ERR TIRI_Query(extTiri *Self)
       lua_pushvalue(Self->Lua, -1);
       Self->MainChunkRef = luaL_ref(Self->Lua, LUA_REGISTRYINDEX);
 
-      publish_pending_cache(Self);
+      publish_pending_cache(Self, lookup.Reason);
 
       return ERR::Okay;
    }

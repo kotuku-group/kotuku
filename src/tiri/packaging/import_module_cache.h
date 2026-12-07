@@ -56,6 +56,7 @@ struct CompiledModule {
    std::string Payload;                         // Stores the serialised compiled-module payload.
    std::string CachePath;                       // Stores the path of the cached module file.
    std::string Diagnostic;                      // Stores a diagnostic produced during compilation or loading.
+   std::string_view CacheMissReason = "new";     // Names the reason for rebuilding the module.
    bool CacheHit = false;                       // Indicates whether the module was obtained from the cache.
 };
 
@@ -101,7 +102,7 @@ using PayloadValidator = std::function<bool(std::string_view, std::string &)>;
 [[nodiscard]] ERR lookup_module(const CompilationRequest &, const IdentityValidator &, const PayloadValidator &,
    LifecycleCounters &, ModuleLookup &);
 [[nodiscard]] ERR publish_module(const CompilationRequest &, const Identity &, const FinalisedInterface &,
-   std::string_view, LifecycleCounters &, ModulePublication &);
+   std::string_view, LifecycleCounters &, ModulePublication &, std::string_view Reason = "new");
 
 #ifdef UNIT_TESTS
 enum class ModulePublishFailure : uint8_t { NIL, CREATE, WRITE, FLUSH, MOVE };
