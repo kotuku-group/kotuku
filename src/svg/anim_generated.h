@@ -119,6 +119,7 @@ struct AnimAttrDesc {
    std::string_view name;      // Primary attribute name
    uint32_t key_hash;          // Effect stack key shared by aliases: the field hash, or the name hash
    uint32_t field_hash;        // kt::fieldhash() of the bound field, or 0
+   uint32_t member_hash;       // Struct member path for a sub-element
    AnimCodec codec;
    AnimNsRule ns;
    AnimDomain domain;
@@ -130,6 +131,7 @@ struct AnimAttrDesc {
    AnimStatus status;
    bool inherited;
    bool clamp;
+   bool ordered_slots;
    double min, max;            // Infinite when unbounded
    int16_t enum_id;            // Index into glAnimEnums, or -1
    uint16_t first_slot, slot_count;
@@ -152,6 +154,8 @@ struct AnimElementDesc {
    CLASSID class_id;
    CLASSID base_class_id;
    AnimTargetKind kind;
+   AnimSubStorage sub_storage;
+   uint32_t sub_field_hash;
    AnimEvalOrder eval_order;
    AnimSpec spec;
    AnimStatus status;
@@ -164,7 +168,15 @@ static bool apply_animated_class(extSVG *, Object *, const AnimTarget &, const A
    const AnimSample &) noexcept;
 static bool apply_aspect_ratio(extSVG *, Object *, const AnimTarget &, const AnimAttrDesc &,
    const AnimSample &) noexcept;
+static bool apply_clip_units(extSVG *, Object *, const AnimTarget &, const AnimAttrDesc &,
+   const AnimSample &) noexcept;
 static bool apply_dash_array(extSVG *, Object *, const AnimTarget &, const AnimAttrDesc &,
+   const AnimSample &) noexcept;
+static bool apply_definition_transform(extSVG *, Object *, const AnimTarget &, const AnimAttrDesc &,
+   const AnimSample &) noexcept;
+static bool apply_filter_aspect(extSVG *, Object *, const AnimTarget &, const AnimAttrDesc &,
+   const AnimSample &) noexcept;
+static bool apply_filter_image(extSVG *, Object *, const AnimTarget &, const AnimAttrDesc &,
    const AnimSample &) noexcept;
 static bool apply_font_family(extSVG *, Object *, const AnimTarget &, const AnimAttrDesc &,
    const AnimSample &) noexcept;
@@ -176,13 +188,27 @@ static bool apply_font_weight(extSVG *, Object *, const AnimTarget &, const Anim
    const AnimSample &) noexcept;
 static bool apply_group_offset(extSVG *, Object *, const AnimTarget &, const AnimAttrDesc &,
    const AnimSample &) noexcept;
+static bool apply_layer_input(extSVG *, Object *, const AnimTarget &, const AnimAttrDesc &,
+   const AnimSample &) noexcept;
+static bool apply_light_option(extSVG *, Object *, const AnimTarget &, const AnimAttrDesc &,
+   const AnimSample &) noexcept;
 static bool apply_live_href(extSVG *, Object *, const AnimTarget &, const AnimAttrDesc &,
    const AnimSample &) noexcept;
 static bool apply_live_paint(extSVG *, Object *, const AnimTarget &, const AnimAttrDesc &,
    const AnimSample &) noexcept;
+static bool apply_matrix_values(extSVG *, Object *, const AnimTarget &, const AnimAttrDesc &,
+   const AnimSample &) noexcept;
+static bool apply_particle_rect(extSVG *, Object *, const AnimTarget &, const AnimAttrDesc &,
+   const AnimSample &) noexcept;
 static bool apply_path_data(extSVG *, Object *, const AnimTarget &, const AnimAttrDesc &,
    const AnimSample &) noexcept;
+static bool apply_pattern_viewbox(extSVG *, Object *, const AnimTarget &, const AnimAttrDesc &,
+   const AnimSample &) noexcept;
 static bool apply_points(extSVG *, Object *, const AnimTarget &, const AnimAttrDesc &,
+   const AnimSample &) noexcept;
+static bool apply_shadow_field(extSVG *, Object *, const AnimTarget &, const AnimAttrDesc &,
+   const AnimSample &) noexcept;
+static bool apply_stitch(extSVG *, Object *, const AnimTarget &, const AnimAttrDesc &,
    const AnimSample &) noexcept;
 static bool apply_svg_display(extSVG *, Object *, const AnimTarget &, const AnimAttrDesc &,
    const AnimSample &) noexcept;
@@ -202,7 +228,15 @@ static bool read_animated_class(extSVG *, Object *, const AnimTarget &, const An
    std::string &) noexcept;
 static bool read_aspect_ratio(extSVG *, Object *, const AnimTarget &, const AnimAttrDesc &,
    std::string &) noexcept;
+static bool read_clip_units(extSVG *, Object *, const AnimTarget &, const AnimAttrDesc &,
+   std::string &) noexcept;
+static bool read_definition_transform(extSVG *, Object *, const AnimTarget &, const AnimAttrDesc &,
+   std::string &) noexcept;
 static bool read_fill_opacity(extSVG *, Object *, const AnimTarget &, const AnimAttrDesc &,
+   std::string &) noexcept;
+static bool read_filter_aspect(extSVG *, Object *, const AnimTarget &, const AnimAttrDesc &,
+   std::string &) noexcept;
+static bool read_filter_image(extSVG *, Object *, const AnimTarget &, const AnimAttrDesc &,
    std::string &) noexcept;
 static bool read_font_family(extSVG *, Object *, const AnimTarget &, const AnimAttrDesc &,
    std::string &) noexcept;
@@ -214,13 +248,27 @@ static bool read_font_weight(extSVG *, Object *, const AnimTarget &, const AnimA
    std::string &) noexcept;
 static bool read_group_offset(extSVG *, Object *, const AnimTarget &, const AnimAttrDesc &,
    std::string &) noexcept;
+static bool read_layer_input(extSVG *, Object *, const AnimTarget &, const AnimAttrDesc &,
+   std::string &) noexcept;
+static bool read_light_option(extSVG *, Object *, const AnimTarget &, const AnimAttrDesc &,
+   std::string &) noexcept;
 static bool read_live_href(extSVG *, Object *, const AnimTarget &, const AnimAttrDesc &,
    std::string &) noexcept;
 static bool read_live_paint(extSVG *, Object *, const AnimTarget &, const AnimAttrDesc &,
    std::string &) noexcept;
+static bool read_matrix_values(extSVG *, Object *, const AnimTarget &, const AnimAttrDesc &,
+   std::string &) noexcept;
+static bool read_particle_rect(extSVG *, Object *, const AnimTarget &, const AnimAttrDesc &,
+   std::string &) noexcept;
 static bool read_path_data(extSVG *, Object *, const AnimTarget &, const AnimAttrDesc &,
    std::string &) noexcept;
+static bool read_pattern_viewbox(extSVG *, Object *, const AnimTarget &, const AnimAttrDesc &,
+   std::string &) noexcept;
 static bool read_points(extSVG *, Object *, const AnimTarget &, const AnimAttrDesc &,
+   std::string &) noexcept;
+static bool read_shadow_field(extSVG *, Object *, const AnimTarget &, const AnimAttrDesc &,
+   std::string &) noexcept;
+static bool read_stitch(extSVG *, Object *, const AnimTarget &, const AnimAttrDesc &,
    std::string &) noexcept;
 static bool read_svg_display(extSVG *, Object *, const AnimTarget &, const AnimAttrDesc &,
    std::string &) noexcept;
@@ -240,6 +288,10 @@ static bool read_view_box(extSVG *, Object *, const AnimTarget &, const AnimAttr
    std::string &) noexcept;
 
 // Generic codec implementations provided by the runtime.
+static bool apply_anim_subfield(extSVG *, Object *, const AnimTarget &, const AnimAttrDesc &,
+   const AnimSample &) noexcept;
+static bool read_anim_subfield(extSVG *, Object *, const AnimTarget &, const AnimAttrDesc &,
+   std::string &) noexcept;
 static bool apply_anim_field(extSVG *, Object *, const AnimTarget &, const AnimAttrDesc &,
    const AnimSample &) noexcept;
 static bool read_anim_field(extSVG *, Object *, const AnimTarget &, const AnimAttrDesc &,

@@ -179,7 +179,7 @@
     <field>
       <name>Units</name>
       <comment>Defines the coordinate system for gradient coordinates.</comment>
-      <access read="R" write="I">Read/Init</access>
+      <access read="R" write="S">Read/Set</access>
       <type lookup="VUNIT">VUNIT</type>
       <description>
 <p>The default coordinate system for gradients is <code>BOUNDING_BOX</code>, which positions the gradient around the vector that references it.  The alternative is <code>USERSPACE</code>, which positions the gradient scaled to the current viewport.</p>

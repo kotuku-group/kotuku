@@ -2150,6 +2150,23 @@ end
       'clipPathUnits', 'objectBoundingBox', 'userSpaceOnUse', false)
 end
 
+@Test global function ClipPathAnimationCanTransformAReferencedVector()
+   local body = [[<defs><clipPath id="clip"><rect width="48" height="48"/>{animation}</clipPath></defs>
+      <rect id="moving" width="8" height="8" clip-path="url(#clip)" transform="translate({x} 0)"/>]]
+   local function document(X:str!, Animation:str!):obj
+      return layoutDocument(body.replace('{x}', X).replace('{animation}', Animation))
+   end
+   local base <close> = document('0', '')
+   local halfway <close> = document('10', '')
+   local animated <close> = document('0', [[<animateTransform href="#moving" attributeName="transform"
+      type="translate" from="0 0" to="20 0" dur="2s"/>]])
+   assert(renderDifference(base, halfway) > 0, 'Moving the rectangle must change the rendering')
+   for time in values(array<double> { 1, 3, 1 }) do
+      check animated.acSeek(time, SEEK_START)
+      nearValue(renderDifference(animated, time is 1 and halfway or base), 0, f'Referenced transform at {time}')
+   end
+end
+
 @Test global function CompositeNamedInputAnimation()
    checkDefinitionSwitch([[
       <filter id="f" x="0" y="0" width="1" height="1">
@@ -2662,4 +2679,344 @@ end
       if Time >= 1 and Time < 5 then return rect('clip-path', 'clip', '') end
       return rect('mask', 'base', '')
    end, array<double> { 0, 1, 2, 3, 5, 3, 0 }, 'Clip and mask after CSS class changes')
+end
+
+@Test global function FilterPrimitiveAnimationsMatchStaticControls()
+   local body = [[
+      <defs><filter id="filter_phase2" x="0" y="0" width="48" height="48" filterUnits="userSpaceOnUse">
+         <feGaussianBlur id="blur_phase2" stdDeviation="{blur}" result="soft"/>
+         <feOffset in="soft" dx="{offset}"/>
+      </filter>{external}</defs>
+      <rect x="8" y="8" width="12" height="12" fill="#b34" filter="url(#filter_phase2)"/>]]
+   local function document(Blur:str!, Offset:str!, Animation:str!):obj
+      return layoutDocument(body.replace('{blur}', Blur).replace('{offset}', Offset).replace('{external}', Animation))
+   end
+   local base <close> = document('1', '0', '')
+   local halfway <close> = document('3 5', '3', '')
+   local svg <close> = document('1', '0', [[
+      <animate href="#blur_phase2" attributeName="stdDeviation" from="1" to="5 9" dur="2s"/>
+      <set href="#unused_phase2" attributeName="dx" to="8"/>]])
+   local offset <close> = layoutDocument(body.replace('{blur}', '1').replace('{offset}', '0')
+      .replace('{external}', '<animate href="#blur_phase2" attributeName="stdDeviation" from="1" to="5 9" dur="2s"/>')
+      .replace('<feOffset in="soft" dx="0"/>',
+         '<feOffset in="soft" dx="0"><animate attributeName="dx" from="0" to="6" dur="2s"/></feOffset>'))
+   assert(renderDifference(base, halfway) > 0, 'The static controls must render differently')
+   for time in values(array<double> { 1, 3, 1, 0 }) do
+      check offset.acSeek(time, SEEK_START)
+      nearValue(renderDifference(offset, time is 1 and halfway or base), 0, f'Filter rendering at {time}')
+   end
+   check svg.acSeek(1, SEEK_START)
+   local _, filter = check svg.scene.mtFindDef('filter_phase2')
+   local blur = obj.find(filter.children('BlurFX')[0])
+   nearValue(blur.sx, 3, 'Explicit blur X')
+   nearValue(blur.sy, 5, 'Explicit blur Y')
+end
+
+@Test global function StopsAnimateIndependentlyOnSharedPaintServer()
+   local body = [[<defs><linearGradient id="phase2_gradient" x2="{x2}">
+      <stop offset="0" stop-color="{first}"/>
+      <stop id="phase2_stop" offset="{middle}" stop-color="green" stop-opacity="{alpha}">{nested}</stop>
+      <stop offset="1" stop-color="blue"/>
+   </linearGradient>{external}</defs>
+   <rect width="24" height="48" fill="url(#phase2_gradient)"/>
+   <rect x="24" width="24" height="48" fill="url(#phase2_gradient)"/>]]
+   local function document(X2:str!, Middle:str!, Alpha:str!, Nested:str!, External:str!):obj
+      return layoutDocument(body.replace('{x2}', X2).replace('{middle}', Middle).replace('{alpha}', Alpha)
+         .replace('{first}', 'red').replace('{nested}', Nested).replace('{external}', External))
+   end
+   local base <close> = document('50%', '25%', '1', '', '')
+   local sampled <close> = document('75%', '50%', '.5', '', '')
+   local animated <close> = document('50%', '25%', '1',
+      '<animate attributeName="offset" from="25%" to="75%" dur="2s"/>', [[
+      <animate href="#phase2_stop" attributeName="stop-opacity" from="1" to="0" dur="2s"/>
+      <animate href="#phase2_gradient" attributeName="x2" from="50%" to="100%" dur="2s"/>]])
+   assert(renderDifference(base, sampled) > 0, 'The stop and geometry controls must render differently')
+   for time in values(array<double> { 1, 2, 1, 0 }) do
+      check animated.acSeek(time, SEEK_START)
+      nearValue(renderDifference(animated, time is 1 and sampled or base), 0, f'Animated gradient at {time}')
+   end
+end
+
+@Test global function RemapAndMergeChildrenUseSeparateTargets()
+   local body = [[<defs><filter id="phase2_remap">
+      <feFlood flood-color="#408080" result="base"/>
+      <feComponentTransfer in="base" result="tone">
+         <feFuncR id="phase2_red" type="linear" slope="{red}"/>
+         <feFuncG type="linear" slope="{green}">{green_animation}</feFuncG>
+      </feComponentTransfer>
+      <feMerge><feMergeNode in="{layer}">{layer_animation}</feMergeNode></feMerge>
+   </filter>{external}</defs><rect x="5" y="5" width="32" height="32" filter="url(#phase2_remap)"/>]]
+   local function document(Red:str!, Green:str!, Layer:str!, External:str!, Func:str!, Merge:str!):obj
+      return layoutDocument(body.replace('{red}', Red).replace('{green}', Green).replace('{layer}', Layer)
+         .replace('{external}', External).replace('{green_animation}', Func).replace('{layer_animation}', Merge))
+   end
+   local base <close> = document('1', '1', 'base', '', '', '')
+   local sampled <close> = document('2', '.5', 'tone', '', '', '')
+   local animated <close> = document('1', '1', 'base',
+      '<animate href="#phase2_red" attributeName="slope" from="1" to="3" dur="2s"/>',
+      '<animate attributeName="slope" from="1" to="0" dur="2s"/>', '<set attributeName="in" to="tone" dur="2s"/>')
+   assert(renderDifference(base, sampled) > 0, 'The remap and merge controls must render differently')
+   for time in values(array<double> { 1, 3, 1 }) do
+      check animated.acSeek(time, SEEK_START)
+      nearValue(renderDifference(animated, time is 1 and sampled or base), 0, f'Remap and merge at {time}')
+   end
+end
+
+@Test global function XvgEffectAndParameterAnimationsUseLiveFields()
+   local svg <close> = layoutDocument([[
+      <defs xmlns:xvg="http://www.kotuku.dev/xmlns/svg"><filter id="phase2_cellular">
+         <xvg:feCellular angle="0" jitter="0.5">
+            <animate attributeName="angle" from="0" to="90" dur="2s"/>
+            <xvg:param id="phase2_param" target="jitter" in="SourceAlpha" min="0.2" max="0.6"/>
+         </xvg:feCellular>
+         </filter>
+         <animate href="#phase2_param" attributeName="max" from="0.6" to="1" dur="2s"/>
+      </defs><rect width="40" height="40" filter="url(#phase2_cellular)"/>]])
+   local _, filter = check svg.scene.mtFindDef('phase2_cellular')
+   local effect = obj.find(filter.children('CellularFX')[0])
+   for time in values(array<double> { 1, 3, 1 }) do
+      check svg.acSeek(time, SEEK_START)
+      nearValue(effect.angle, time is 1 and 45 or 0, f'Cellular angle at {time}')
+      local _, binding = check effect.acGetKey('jitter')
+      assert(binding.find(time is 1 and 'max=0.8' or 'max=0.6') != nil, f'Parameter binding at {time}: {binding}')
+   end
+end
+
+@Test global function PatternTransformAndWidthAnimate()
+   local body = [[<defs><pattern id="phase2_pattern" patternUnits="userSpaceOnUse"
+      width="{width}" height="8" patternTransform="{transform}">
+         <rect width="2" height="8" fill="blue"/>{animation}
+      </pattern></defs><rect width="48" height="48" fill="url(#phase2_pattern)"/>]]
+   local function document(Width:str!, Transform:str!, Animation:str!):obj
+      return layoutDocument(body.replace('{width}', Width).replace('{transform}', Transform)
+         .replace('{animation}', Animation))
+   end
+   local base <close> = document('4', 'translate(0 0)', '')
+   local halfway <close> = document('8', 'translate(1 0)', '')
+   local animated <close> = document('4', 'translate(0 0)', [[
+      <animate attributeName="width" from="4" to="12" dur="2s"/>
+      <animateTransform attributeName="patternTransform" type="translate" from="0 0" to="2 0" dur="2s"/>]])
+   assert(renderDifference(base, halfway) > 0, 'The pattern controls must render differently')
+   for time in values(array<double> { 1, 3, 1 }) do
+      check animated.acSeek(time, SEEK_START)
+      nearValue(renderDifference(animated, time is 1 and halfway or base), 0, f'Pattern rendering at {time}')
+   end
+end
+
+@Test global function DropShadowAnimatesItsComponentEffects()
+   local body = [[<defs><filter id="phase2_shadow" x="0" y="0" width="48" height="48" filterUnits="userSpaceOnUse">
+      <feDropShadow dx="{dx}" dy="4" stdDeviation="{blur}" flood-color="#1248a0" flood-opacity="{alpha}">
+         {animation}
+      </feDropShadow>
+   </filter></defs><rect x="8" y="8" width="12" height="12" fill="#641" filter="url(#phase2_shadow)"/>]]
+   local function document(DX:str!, Blur:str!, Alpha:str!, Animation:str!):obj
+      return layoutDocument(body.replace('{dx}', DX).replace('{blur}', Blur).replace('{alpha}', Alpha)
+         .replace('{animation}', Animation))
+   end
+   local base <close> = document('1', '1', '.5', '')
+   local halfway <close> = document('5', '2', '.75', '')
+   local animated <close> = document('1', '1', '.5', [[
+      <animate attributeName="dx" from="1" to="9" dur="2s"/>
+      <animate attributeName="stdDeviation" from="1" to="3" dur="2s"/>
+      <animate attributeName="flood-opacity" from=".5" to="1" dur="2s"/>]])
+   local expanded <close> = layoutDocument([[
+      <defs><filter id="phase2_expanded" x="0" y="0" width="48" height="48" filterUnits="userSpaceOnUse">
+         <feGaussianBlur in="SourceGraphic" stdDeviation="1" result="blur"/>
+         <feOffset in="blur" dx="1" dy="4" result="offset"/>
+         <feFlood flood-color="#1248a0" flood-opacity=".5" result="ink"/>
+         <feComposite in="ink" in2="offset" operator="in" result="shadow"/>
+         <feMerge><feMergeNode in="shadow"/><feMergeNode in="SourceGraphic"/></feMerge>
+      </filter></defs><rect x="8" y="8" width="12" height="12" fill="#641" filter="url(#phase2_expanded)"/>]])
+   nearValue(renderDifference(base, expanded), 0, 'The static drop shadow matches its primitive expansion')
+   assert(renderDifference(base, halfway) > 0, 'The drop shadow controls must render differently')
+   for time in values(array<double> { 1, 3, 1 }) do
+      check animated.acSeek(time, SEEK_START)
+      nearValue(renderDifference(animated, time is 1 and halfway or base), 0, f'Drop shadow at {time}')
+   end
+end
+
+@Test global function ParticleAndTransitionStopsRestoreIndependently()
+   local svg <close> = layoutDocument([[
+      <defs xmlns:xvg="http://www.kotuku.dev/xmlns/svg">
+         <filter id="phase2_scatter"><xvg:feScatter>
+            <xvg:particle in="SourceGraphic" weight="2"/>
+            <xvg:particle id="phase2_particle" in="SourceGraphic" weight="3"/>
+         </xvg:feScatter></filter>
+         <xvg:transition id="phase2_transition">
+            <stop offset="0" transform="translate(0)"/>
+            <stop id="phase2_transition_stop" offset=".25" transform="translate(2)"/>
+            <stop offset="1" transform="translate(4)"/>
+         </xvg:transition>
+         <animate href="#phase2_particle" attributeName="weight" from="3" to="5" dur="2s"/>
+         <animate href="#phase2_transition_stop" attributeName="offset" from=".25" to=".75" dur="2s"/>
+      </defs>
+      <rect width="40" height="40" fill="blue" filter="url(#phase2_scatter)"/>]])
+   local _, filter = check svg.scene.mtFindDef('phase2_scatter')
+   local effect = obj.find(filter.children('ScatterFX')[0])
+   local _, transition = check svg.scene.mtFindDef('phase2_transition')
+   for time in values(array<double> { 1, 3, 1 }) do
+      check svg.acSeek(time, SEEK_START)
+      local particles = effect.particles
+      nearValue(particles[0].weight, 2, f'First particle at {time}')
+      nearValue(particles[1].weight, time is 1 and 4 or 3, f'Second particle at {time}')
+      assert(transition.xmlDef.find(time is 1 and 'offset="0.5"' or 'offset="0.25"') != nil,
+         f'Transition stop at {time}: {transition.xmlDef}')
+   end
+end
+
+@Test global function FilterSubregionRestoresItsImplicitBounds()
+   local body = [[<defs><filter id="phase2_region" x="0" y="0" width="48" height="48" filterUnits="userSpaceOnUse">
+      <feFlood flood-color="red" {width}>{animation}</feFlood>
+   </filter></defs><rect width="48" height="48" filter="url(#phase2_region)"/>]]
+   local function document(Width:str!, Animation:str!):obj
+      return layoutDocument(body.replace('{width}', Width).replace('{animation}', Animation))
+   end
+   local base <close> = document('', '')
+   local narrow <close> = document('width="12"', '')
+   local animated <close> = document('', '<set attributeName="width" to="12" dur="2s"/>')
+   assert(renderDifference(base, narrow) > 0, 'Explicit and implicit primitive regions must render differently')
+   for time in values(array<double> { 1, 3, 1 }) do
+      check animated.acSeek(time, SEEK_START)
+      nearValue(renderDifference(animated, time is 1 and narrow or base), 0, f'Primitive region at {time}')
+   end
+end
+
+@Test global function StopColourAlphaAndOpacityCompose()
+   local body = [[<defs><linearGradient id="phase2_alpha">
+      <stop offset="0" stop-color="{colour}" stop-opacity="{opacity}">{animation}</stop>
+      <stop offset="1" stop-color="blue"/>
+   </linearGradient></defs><rect width="48" height="48" fill="url(#phase2_alpha)"/>]]
+   local function document(Colour:str!, Opacity:str!, Animation:str!):obj
+      return layoutDocument(body.replace('{colour}', Colour).replace('{opacity}', Opacity)
+         .replace('{animation}', Animation))
+   end
+   local base <close> = document('rgba(255,0,0,0.5)', '.8', '')
+   local sampled <close> = document('rgba(0,255,0,0.75)', '.4', '')
+   local animated <close> = document('rgba(255,0,0,0.5)', '.8', [[
+      <set attributeName="stop-color" to="rgba(0,255,0,0.75)" dur="2s"/>
+      <animate attributeName="stop-opacity" from=".8" to="0" dur="2s"/>]])
+   assert(renderDifference(base, sampled) > 0, 'The translucent stop controls must render differently')
+   for time in values(array<double> { 1, 3, 1 }) do
+      check animated.acSeek(time, SEEK_START)
+      nearValue(renderDifference(animated, time is 1 and sampled or base), 0, f'Translucent stop at {time}')
+   end
+end
+
+@Test global function GradientAnimateTransformInterpolatesRotationAngles()
+   local body = [[<defs><linearGradient id="phase2_rotation" gradientTransform="{transform}">
+      <stop offset="0" stop-color="red"/><stop offset="1" stop-color="blue"/>{animated}
+   </linearGradient></defs><rect x="8" y="8" width="32" height="32" fill="url(#phase2_rotation)"/>]]
+   local function document(Transform:str!, Animated:str!):obj
+      return layoutDocument(body.replace('{transform}', Transform).replace('{animated}', Animated))
+   end
+   local base <close> = document('rotate(0 .5 .5)', '')
+   local sampled <close> = document('rotate(45 .5 .5)', '')
+   local animated <close> = document('rotate(0 .5 .5)', [[
+      <animateTransform attributeName="gradientTransform" type="rotate" from="0 .5 .5" to="90 .5 .5" dur="2s"/>]])
+   local explicit <close> = layoutDocument(body.replace('{transform}', 'rotate(0 .5 .5)').replace('{animated}', '')
+      .replace('</linearGradient>', [[</linearGradient>
+         <animateTransform href="#phase2_rotation" attributeName="gradientTransform" type="rotate"
+            from="0 .5 .5" to="90 .5 .5" dur="2s"/>]]))
+   assert(renderDifference(base, sampled) > 0, 'Rotating the gradient changes the fill')
+   for time in values(array<double> { 1, 3, 1 }) do
+      check animated.acSeek(time, SEEK_START)
+      check explicit.acSeek(time, SEEK_START)
+      nearValue(renderDifference(animated, time is 1 and sampled or base), 0, f'Gradient rotation at {time}')
+      nearValue(renderDifference(explicit, animated), 0, f'Explicit gradient rotation at {time}')
+   end
+end
+
+@Test global function GradientAdditiveTransformsComposeWithTheUnderlyingMatrix()
+   local body = [[<defs><linearGradient id="additive" gradientTransform="{transform}">
+      <stop offset="0" stop-color="red"/><stop offset="1" stop-color="blue"/>{animation}
+   </linearGradient></defs><rect width="48" height="48" fill="url(#additive)"/>]]
+   local function document(Transform:str!, Animation:str!):str
+      return body.replace('{transform}', Transform).replace('{animation}', Animation)
+   end
+   checkStaticSamples(document('translate(.25 0)', [[
+      <animateTransform attributeName="gradientTransform" type="translate" from="0 0" to=".5 0"
+         additive="sum" dur="2s"/>]]),
+      (Time => document(Time is 1 ? 'translate(.5 0)' : 'translate(.25 0)', '')),
+      array<double> { 1, 3, 1, 0 }, 'Additive gradient translation')
+
+   checkStaticSamples(document('translate(.25 0)', [[
+      <animateTransform attributeName="gradientTransform" type="translate" by=".5 0" additive="sum" dur="2s"/>]]),
+      (Time => document(Time is 1 ? 'translate(.5 0)' : 'translate(.25 0)', '')),
+      array<double> { 0, 1, 3 }, 'Additive gradient translation by a delta')
+
+   checkStaticSamples(document('scale(.5)', [[
+      <animateTransform attributeName="gradientTransform" type="scale" from="1" to="3" dur="4s"/>
+      <animateTransform attributeName="gradientTransform" type="translate" values="0 0;.25 0"
+         calcMode="discrete" additive="sum" dur="2s" fill="freeze"/>]]), function(Time:num!):str
+      local scale = Time < 4 ? 1 + Time / 2 : .5
+      local translate = Time < 1 ? 0 : .25
+      return document(f'scale({scale}) translate({translate} 0)', '')
+   end, array<double> { 0, 1, 3, 4, 3, 0 }, 'Frozen additive gradient transform')
+end
+
+@Test global function StopAnimationsFollowDocumentOrder()
+   local body = [[<defs><linearGradient id="ordered">
+      {before}<stop id="first" offset="0" stop-color="{colour}">{nested}</stop>{after}
+      <stop offset="1" stop-color="blue"/></linearGradient></defs>
+      <rect width="48" height="48" fill="url(#ordered)"/>]]
+   local function document(Colour:str!, Before:str!, Nested:str!, After:str!):str
+      return body.replace('{colour}', Colour).replace('{before}', Before).replace('{nested}', Nested)
+         .replace('{after}', After)
+   end
+   local explicit = '<set href="#first" attributeName="stop-color" to="yellow" dur="2s"/>'
+   local nested = '<set attributeName="stop-color" to="green" dur="2s"/>'
+   for explicit_last in values({ false, true }) do
+      local animated = explicit_last ? document('red', '', nested, explicit) : document('red', explicit, nested, '')
+      local active_colour = explicit_last ? 'yellow' : 'green'
+      checkStaticSamples(animated, (Time => document(Time < 2 ? active_colour : 'red', '', '', '')),
+         array<double> { 1, 3, 1 }, 'Stop animation document order')
+   end
+end
+
+@Test global function StopAnimationRestoresLiveInheritedOpacity()
+   local body = [[<defs><g stop-opacity=".25">{ancestor}
+      <linearGradient id="inherited" stop-opacity="inherit">
+         <stop offset="0" stop-color="rgba(255,0,0,.5)" stop-opacity="{opacity}">{animation}</stop>
+         <stop offset="1" stop-color="blue"/>
+      </linearGradient></g></defs><rect width="48" height="48" fill="url(#inherited)"/>]]
+   local function document(Opacity:str!, Ancestor:str!, Animation:str!):str
+      return body.replace('{opacity}', Opacity).replace('{ancestor}', Ancestor).replace('{animation}', Animation)
+   end
+   local animated = document('inherit', '<set attributeName="stop-opacity" to=".75" begin="1s" dur="3s"/>',
+      '<set attributeName="stop-opacity" to=".5" begin=".5s" dur="1.5s"/>')
+   checkStaticSamples(animated, function(Time:num!):str
+      local opacity = Time < .5 or Time >= 4 ? '.25' : Time < 2 ? '.5' : '.75'
+      return document(opacity, '', '')
+   end, array<double> { 0, .75, 1.5, 2.5, 4, 2.5, 1.5 }, 'Inherited stop opacity')
+end
+
+@Test global function AnimatedStopOffsetsClampAgainstTheSampledRamp()
+   local body = [[<defs><linearGradient id="offsets"><stop offset="0" stop-color="red"/>
+      <stop offset="{offset}" stop-color="yellow">{animation}</stop>
+      <stop offset="30%" stop-color="green"/><stop offset="1" stop-color="blue"/>
+   </linearGradient></defs><rect width="48" height="48" fill="url(#offsets)"/>]]
+   local function document(Offset:str!, Animation:str!):str
+      return body.replace('{offset}', Offset).replace('{animation}', Animation)
+   end
+   checkStaticSamples(document('70%', '<set attributeName="offset" to="20%" dur="2s"/>'),
+      (Time => document(Time < 2 ? '20%' : '70%', '')),
+      array<double> { 1, 3, 1 }, 'Stop offsets following a sampled stop')
+end
+
+@Test global function AnimatedFilterImageFindsFragmentDefinitions()
+   local body = [[<defs><rect id="red" width="20" height="20" fill="red"/>
+      <rect id="blue" width="20" height="20" fill="blue"/><rect id="green" width="20" height="20" fill="green"/>
+      <filter id="fragment_filter"><feImage id="fragment_source" href="#{source}">{nested}</feImage></filter>
+      {external}</defs><rect x="4" y="4" width="20" height="20" filter="url(#fragment_filter)"/>]]
+   local function document(Source:str!, Nested:str!, External:str!):str
+      return body.replace('{source}', Source).replace('{nested}', Nested).replace('{external}', External)
+   end
+   local animation = '<animate {target} attributeName="href" values="#blue;#green" dur="2s"/>'
+   for external in values({ false, true }) do
+      local animated = external ? document('red', '', animation.replace('{target}', 'href="#fragment_source"')) :
+         document('red', animation.replace('{target}', ''), '')
+      checkStaticSamples(animated, function(Time:num!):str
+         return document(Time < 1 ? 'blue' : Time < 2 ? 'green' : 'red', '', '')
+      end, array<double> { .5, 1.5, 3, .5 }, 'Animated filter image source')
+   end
 end

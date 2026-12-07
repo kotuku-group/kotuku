@@ -1,6 +1,6 @@
 //********************************************************************************************************************
 
-void svgState::proc_paint_server(const XTag &Tag) noexcept
+void svgState::proc_paint_server(XTag &Tag) noexcept
 {
    switch(svg_tag_hash(Tag)) {
       case SVF_contourGradient:   proc_contourgradient(Tag); break;
@@ -103,7 +103,7 @@ std::string svgState::resolve_paint_server(const std::string &Value) noexcept
    if ((m_param_scope) and (not Self->ParamAttribs.empty())) {
       if (auto scoped_id = scoped_paint_id(*tag->second, lookup); not scoped_id.empty()) {
          if (Self->Scene->findDef(scoped_id, nullptr) != ERR::Okay) {
-            XTag clone = *tag->second;
+            auto &clone = Self->TagInstances.emplace_back(*tag->second);
             auto paint_scope = param_values_only(*m_param_scope);
             rescope_params(Self, clone, &paint_scope);
             for (int a=1; a < std::ssize(clone.Attribs); a++) {
@@ -746,6 +746,14 @@ void svgState::proc_pathtransition(XTag &Tag) noexcept
 
             if (!InitObject(trans)) {
                if (!Self->Cloning) Self->Scene->addDef(id, trans);
+               scan_definition_animations(Tag, trans);
+               Self->TransitionStops.emplace(trans->UID, std::move(stops));
+               int index = 0;
+               for (auto &child : Tag.Children) {
+                  if (svg_tag_is(child, kt::strhash("stop"))) {
+                     scan_definition_animations(child, trans, index++, {}, kt::strhash("xvg:transitionStop"));
+                  }
+               }
                track_object(Self, trans);
                return;
             }
@@ -760,54 +768,91 @@ void svgState::proc_pathtransition(XTag &Tag) noexcept
 
 //********************************************************************************************************************
 
-void svgState::parse_definition_animation(const XTag &Tag, OBJECTPTR Target, uint32_t Attribute) noexcept
+static bool is_value_animation(uint32_t Kind)
 {
-   const auto kind = svg_tag_hash(Tag);
-   if ((kind != SVF_animate) and (kind != SVF_set)) return;
-   const auto name = Tag.attrib("attributeName");
-   if ((not name) or (strhash(*name) != Attribute) or (not element_conditions_pass(Tag, kind))) return;
-   if (Tag.attrib("href") or Tag.attrib("xlink:href")) return;
+   return (Kind IS SVF_animate) or (Kind IS SVF_set) or (Kind IS SVF_animateColor) or (Kind IS SVF_animateColour);
+}
 
-   anim_definition anim(Self, Target->UID);
-   for (auto &attr : Tag.Attribs | std::views::drop(1)) {
-      if (not attr.Value.empty()) set_anim_property(anim, Tag, strhash(attr.Name), attr.Value);
+//********************************************************************************************************************
+
+static bool set_definition_transform(anim_value &Animation, const XTag &Tag)
+{
+   const auto type = Tag.attrib("type");
+   if (not type or (*type != "translate" and *type != "scale" and *type != "rotate" and
+       *type != "skewX" and *type != "skewY")) return false;
+
+   Animation.transform_function = *type;
+   auto wrap = [&](std::string &Value) {
+      if (not Value.empty()) Value = *type + '(' + Value + ')';
+   };
+   wrap(Animation.from);
+   wrap(Animation.to);
+   wrap(Animation.by);
+   for (auto &value : Animation.values) wrap(value);
+   return true;
+}
+
+//********************************************************************************************************************
+
+void svgState::scan_definition_animations(XTag &Tag, Object *Target, int Index, std::string_view Key,
+   uint32_t TagHash) noexcept
+{
+   const auto hash = TagHash ? TagHash : svg_tag_hash(Tag);
+   const auto element = find_anim_element(hash);
+   if (not element) return;
+   if ((element->kind IS AnimTargetKind::SUBELEMENT) and (Target->classID() != element->class_id) and
+       (Target->baseClassID() != element->class_id) and
+       not ((element->class_id IS CLASSID::GRADIENT) and (Target->baseClassID() IS CLASSID::FILTEREFFECT))) return;
+
+   AnimTarget location {
+      .owner = Target->UID,
+      .kind = element->kind,
+      .sub_storage = element->sub_storage,
+      .sub_index = Index,
+      .tag_hash = hash,
+      .sub_field_hash = element->sub_field_hash,
+      .key = Key,
+      .tag = &Tag
+   };
+
+   if (not Self->Cloning) {
+      if (const auto id = Tag.attrib("id"); id and not id->empty()) Self->AnimationTargets.try_emplace(*id, location);
    }
 
-   if (Attribute IS SVF_spreadMethod) anim.base = ((objGradient *)Target)->SpreadMethod;
-   else if (Attribute IS SVF_clipPathUnits) anim.base = ((objVectorClip *)Target)->Units;
-   else {
-      auto effect = (objFilterEffect *)Target;
-      if ((effect->SourceType IS VSF::REFERENCE) and effect->Input) anim.base = effect->Input->UID;
-      else anim.base = effect->SourceType;
-   }
+   for (auto &child : Tag.Children) {
+      if (not child.isTag()) continue;
+      const auto kind = svg_tag_hash(child);
+      const bool transform = kind IS SVF_animateTransform;
+      if ((not is_value_animation(kind) and not transform) or not element_conditions_pass(child, kind)) continue;
 
-   if ((kind IS SVF_set) or anim.values.empty()) {
-      if (anim.to.empty()) return;
-      if (kind IS SVF_set) anim.values = { anim.to };
-      else anim.values = { anim.from, anim.to };
-   }
-
-   anim.samples.reserve(anim.values.size());
-   for (const auto &value : anim.values) {
-      auto &sample = anim.samples.emplace_back();
-      if (Attribute IS SVF_spreadMethod) {
-         if (auto spread = gradient_spread(value)) sample.emplace<VSPREAD>(*spread);
-      }
-      else if (Attribute IS SVF_clipPathUnits) {
-         if (iequals(value, "userSpaceOnUse")) sample.emplace<VUNIT>(VUNIT::USERSPACE);
-         else if (iequals(value, "objectBoundingBox")) sample.emplace<VUNIT>(VUNIT::BOUNDING_BOX);
-      }
-      else {
-         const auto type = standard_filter_input(value);
-         if (type != VSF::REFERENCE) sample.emplace<VSF>(type);
-         else if (auto it = Self->Effects.find(value); it != Self->Effects.end()) {
-            sample.emplace<OBJECTID>(it->second->UID);
+      const auto href = animation_href(child);
+      if (transform and href) {
+         const auto tag = find_href_tag(Self, uri_name(*href));
+         const auto target_element = tag ? find_anim_element(svg_tag_hash(*tag)) : nullptr;
+         if (not target_element or (target_element->kind IS AnimTargetKind::VECTOR)) {
+            proc_animate_transform(child, Target);
+            continue;
          }
       }
 
-      if (std::holds_alternative<std::monostate>(sample) and (not value.empty())) return;
+      const auto name = child.attrib("attributeName");
+      if (not name) continue;
+      if (not href) {
+         const auto colon = name->find(':');
+         const auto ns = colon IS name->npos ? AnimNsRule::SVG : AnimNsRule::XVG;
+         if (not find_anim_attr(*element, strhash(*name), AnimNsRule::SVG) and
+             not find_anim_attr(*element, strhash(std::string_view(*name).substr(colon + 1)), ns)) continue;
+      }
+
+      const auto count = Self->Animations.size();
+      if (kind IS SVF_set) proc_set(child, Tag, Target);
+      else proc_animate(child, Tag, Target);
+      if (Self->Animations.size() > count) {
+         auto &animation = std::get<anim_value>(Self->Animations.back());
+         if (animation.target_vector) animation.location = location;
+         if (transform and not set_definition_transform(animation, child)) Self->Animations.pop_back();
+      }
    }
-   Self->Animations.emplace_back(std::move(anim));
 }
 
 //********************************************************************************************************************
@@ -870,17 +915,16 @@ void svgState::proc_clippath(XTag &Tag) noexcept
 
             objVectorViewport *vp;
             clip->getViewport(vp);
+            parse_transform(vp, transform, MTAG_SVG_TRANSFORM);
             objVector *sibling = nullptr;
             for (auto &child : Tag.Children) {
                if (not child.isTag()) continue;
-               const auto attribute = child.attrib("attributeName");
-               if (attribute and (*attribute IS "clipPathUnits") and
-                   (svg_tag_is(child, SVF_animate) or svg_tag_is(child, SVF_set))) {
-                  state.parse_definition_animation(child, clip, SVF_clipPathUnits);
+               if (not is_value_animation(svg_tag_hash(child)) and not svg_tag_is(child, SVF_animateTransform)) {
+                  state.process_tag(child, Tag, vp, sibling);
                }
-               else state.process_tag(child, Tag, vp, sibling);
             }
 
+            scan_definition_animations(Tag, clip);
             Self->Scene->addDef(id, clip);
             track_object(Self, clip);
          }
@@ -953,14 +997,20 @@ void svgState::proc_mask(XTag &Tag) noexcept
       clip->setUnits(units);
       clip->setSID(id);
 
-      if (!transform.empty()) parse_transform((objVector *)clip, transform, MTAG_SVG_TRANSFORM);
-
       if (!InitObject(clip)) {
          svgState state(Self);
          state.m_processing_definition = true;
          objVectorViewport *vp;
          clip->getViewport(vp);
-         state.process_children(Tag, vp);
+         parse_transform(vp, transform, MTAG_SVG_TRANSFORM);
+         objVector *sibling = nullptr;
+         for (auto &child : Tag.Children) {
+            if (child.isTag() and not is_value_animation(svg_tag_hash(child)) and
+                not svg_tag_is(child, SVF_animateTransform)) {
+               state.process_tag(child, Tag, vp, sibling);
+            }
+         }
+         scan_definition_animations(Tag, clip);
 
          Self->Scene->addDef(id, clip);
          track_object(Self, clip);
@@ -1090,7 +1140,10 @@ void svgState::proc_pattern(XTag &Tag) noexcept
          }
       }
 
-      if ((not content) and (tag->hasChildTags())) content = tag;
+      if ((not content) and std::ranges::any_of(tag->Children, [](const XTag &Child) {
+         return Child.isTag() and not is_value_animation(svg_tag_hash(Child)) and
+            not svg_tag_is(Child, SVF_animateTransform);
+      })) content = tag;
       tag = next;
    }
 
@@ -1127,10 +1180,17 @@ void svgState::proc_pattern(XTag &Tag) noexcept
       if (content) {
          svgState state(Self);
          state.m_processing_definition = true;
-         state.process_children(*content, viewport);
+         objVector *sibling = nullptr;
+         for (auto &child : content->Children) {
+            if (child.isTag() and not is_value_animation(svg_tag_hash(child)) and
+                not svg_tag_is(child, SVF_animateTransform)) {
+               state.process_tag(child, *content, viewport, sibling);
+            }
+         }
       }
 
       if (!Self->Cloning) {
+         scan_definition_animations(Tag, pattern);
          Self->Scene->addDef(id, pattern);
          track_object(Self, pattern);
       }
@@ -1741,6 +1801,11 @@ ERR svgState::proc_defs(XTag &Tag, OBJECTPTR Parent) noexcept
             if (contains_gradient(child)) state.proc_defs(child, Parent);
             break;
          case SVF_animate: case SVF_animateColor: case SVF_animateColour: case SVF_set: {
+            if (animation_href(child)) {
+               if (svg_tag_is(child, SVF_set)) state.proc_set(child, Tag, Parent);
+               else state.proc_animate(child, Tag, Parent);
+               break;
+            }
             auto name = child.attrib("attributeName");
             if ((not Self->TrackStyles) or (not name) or (state.m_style_parent IS m_style_parent)) break;
             if ((not paint_property(strhash(*name))) and (strhash(*name) != SVF_class)) break;
@@ -1753,12 +1818,15 @@ ERR svgState::proc_defs(XTag &Tag, OBJECTPTR Parent) noexcept
             if (Self->TrackStyles) Self->GradientParents[child.ID] = state.m_style_parent;
             state.proc_paint_server(child);
             break;
+         case SVF_animateTransform:
+            if (animation_href(child)) state.proc_animate_transform(child, Parent);
+            break;
          case SVF_pattern:         state.proc_pattern(child); break;
          case SVF_image:           state.proc_def_image(child); break;
          case SVF_filter:          state.proc_filter(child); break;
          case SVF_clipPath:        state.proc_clippath(child); break;
          case SVF_mask:            state.proc_mask(child); break;
-         case SVF_kotuku_transition: state.proc_pathtransition(child); break;
+         case SVF_kotuku_pathTransition: case SVF_kotuku_transition: state.proc_pathtransition(child); break;
       }
    }
 
@@ -1904,6 +1972,7 @@ void svgState::proc_animated_use(XTag &Tag, OBJECTPTR Parent, objVector * &Vecto
 
    // Keep the selection flag on a separate group so display animations inside an instance remain independent.
    std::map<std::string, OBJECTID> instances;
+   std::vector<OBJECTID> viewports;
    for (const auto &ref : Choices) {
       if (ref.empty()) continue;
       auto slot = objVectorGroup::create::global(fl::Owner(host->UID), fl::Visibility(VIS::INHERIT));
@@ -1919,7 +1988,9 @@ void svgState::proc_animated_use(XTag &Tag, OBJECTPTR Parent, objVector * &Vecto
       });
       use.Attribs.erase(attrs.begin(), attrs.end());
       use.Attribs.emplace_back("href", ref);
-      state.proc_use(use, slot);
+      OBJECTID viewport = 0;
+      state.proc_use(use, slot, &viewport);
+      if (viewport) viewports.push_back(viewport);
       instances.emplace(ref, slot->UID);
       if (ref != original) set_svg_display(*slot, "none");
    }
@@ -1930,7 +2001,7 @@ void svgState::proc_animated_use(XTag &Tag, OBJECTPTR Parent, objVector * &Vecto
             kt::ScopedObjectLock<objVector> slot(id, 1000);
             if (slot.granted()) set_svg_display(**slot, href IS Ref ? "inline" : "none");
          }
-      } };
+      }, std::move(viewports) };
    process_shape_children(Tag, host);
 }
 
@@ -1942,7 +2013,7 @@ void svgState::proc_animated_use(XTag &Tag, OBJECTPTR Parent, objVector * &Vecto
 // non-exposed DOM tree which had the 'use' element as its parent and all of the 'use' element's ancestors as its
 // higher-level ancestors.
 
-void svgState::proc_use(XTag &Tag, OBJECTPTR Parent) noexcept
+void svgState::proc_use(XTag &Tag, OBJECTPTR Parent, OBJECTID *ViewportID) noexcept
 {
    kt::Log log(__FUNCTION__);
 
@@ -2123,6 +2194,7 @@ void svgState::proc_use(XTag &Tag, OBJECTPTR Parent) noexcept
       }
 
       if (viewport->init() != ERR::Okay) { FreeResource(viewport); return; }
+      if (ViewportID) *ViewportID = viewport->UID;
 
       // Add all child elements in <symbol> to the viewport.
 
@@ -2617,6 +2689,25 @@ ERR svgState::proc_animate_transform(XTag &Tag, OBJECTPTR Parent) noexcept
 {
    kt::Log log(__FUNCTION__);
 
+   if (auto href = animation_href(Tag)) {
+      if (auto target = find_href_tag(Self, uri_name(*href))) {
+         const auto element = find_anim_element(svg_tag_hash(*target));
+         const auto name = Tag.attrib("attributeName");
+         if (element and name and (element->kind != AnimTargetKind::VECTOR)) {
+            const auto attr = find_anim_attr(*element, strhash(*name), AnimNsRule::SVG);
+            if (attr and (attr->codec IS AnimCodec::TRANSFORM)) {
+               const auto count = Self->Animations.size();
+               auto result = proc_animate(Tag, *target, Parent);
+               if ((Self->Animations.size() > count) and
+                   not set_definition_transform(std::get<anim_value>(Self->Animations.back()), Tag)) {
+                  Self->Animations.pop_back();
+               }
+               return result;
+            }
+         }
+      }
+   }
+
    auto &new_anim = Self->Animations.emplace_back(anim_transform { Self, Parent->UID });
    auto &anim = std::get<anim_transform>(new_anim);
    set_animation_target(anim, Tag);
@@ -2659,7 +2750,7 @@ ERR svgState::proc_animate(XTag &Tag, XTag &ParentTag, OBJECTPTR Parent) noexcep
 {
    kt::Log log(__FUNCTION__);
 
-   auto &new_anim = Self->Animations.emplace_back(anim_value { Self, Parent->UID, &ParentTag });
+   auto &new_anim = Self->Animations.emplace_back(anim_value { Self, Parent->UID, &ParentTag, Tag.ID });
    auto &anim = std::get<anim_value>(new_anim);
    anim.root_font_size = m_root_font_size;
    set_animation_target(anim, Tag, &anim.tag);
@@ -2707,7 +2798,7 @@ ERR svgState::proc_animate(XTag &Tag, XTag &ParentTag, OBJECTPTR Parent) noexcep
 
 ERR svgState::proc_set(XTag &Tag, XTag &ParentTag, OBJECTPTR Parent) noexcept
 {
-   auto &new_anim = Self->Animations.emplace_back(anim_value { Self, Parent->UID, &ParentTag });
+   auto &new_anim = Self->Animations.emplace_back(anim_value { Self, Parent->UID, &ParentTag, Tag.ID });
    auto &anim = std::get<anim_value>(new_anim);
    anim.root_font_size = m_root_font_size;
    set_animation_target(anim, Tag, &anim.tag);
@@ -2735,7 +2826,7 @@ ERR svgState::proc_set(XTag &Tag, XTag &ParentTag, OBJECTPTR Parent) noexcept
 
 ERR svgState::proc_animate_colour(XTag &Tag, XTag &ParentTag, OBJECTPTR Parent) noexcept
 {
-   auto &new_anim = Self->Animations.emplace_back(anim_value { Self, Parent->UID, &ParentTag });
+   auto &new_anim = Self->Animations.emplace_back(anim_value { Self, Parent->UID, &ParentTag, Tag.ID });
    auto &anim = std::get<anim_value>(new_anim);
    set_animation_target(anim, Tag, &anim.tag);
 
@@ -3289,6 +3380,9 @@ ERR svgState::set_property(objVector *Vector, uint32_t Hash, XTag &Tag, const st
       case SVF_id:
          if (!Self->Cloning) {
             Vector->setSID(StrValue);
+            Self->AnimationTargets.try_emplace(StrValue, AnimTarget {
+               .owner = Vector->UID, .tag_hash = svg_tag_hash(Tag), .key = {}, .tag = &Tag
+            });
             if ((Self->Scene->addDef(StrValue, Vector) IS ERR::Okay) and
                 (m_processing_definition) and (Vector->Owner IS Self->Scene)) {
                // Lazy feImage sources live outside the SVG viewport and need explicit tracking.

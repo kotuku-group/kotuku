@@ -134,7 +134,7 @@ static void warn_unknown_gradient_attribute(kt::Log &Log, const XTag &Tag, const
 // attributes, so processing in order gives them CSS precedence.  'inherit' resolves against the current state's
 // stop-color/stop-opacity and 'currentColor' against the current 'color' value.
 
-FRGB svgState::resolve_stop_colour(const XTag &Tag) noexcept
+FRGB svgState::resolve_stop_colour(const XTag &Tag, double *Opacity) noexcept
 {
    FRGB colour(0,0,0,1);
    double stop_opacity = 1.0;
@@ -174,26 +174,26 @@ FRGB svgState::resolve_stop_colour(const XTag &Tag) noexcept
       }
    }
 
-   colour.Alpha = float(double(colour.Alpha) * stop_opacity);
+   if (Opacity) *Opacity = stop_opacity;
+   else colour.Alpha = float(double(colour.Alpha) * stop_opacity);
    return colour;
 }
 
 //********************************************************************************************************************
-// Note that all offsets are percentages.
+// Retain the individual offsets and alpha components for animation sampling.
 
-const kt::vector<GradientStop> svgState::process_gradient_stops(const XTag &Tag) noexcept
+std::vector<svgGradientStop> svgState::parse_gradient_stops(const XTag &Tag) noexcept
 {
    kt::Log log(__FUNCTION__);
 
    log.traceBranch();
 
-   double last_stop = 0;
-   kt::vector<GradientStop> stops;
+   std::vector<svgGradientStop> stops;
    for (auto &scan : Tag.Children) {
       if (svg_tag_hash(scan) IS kt::strhash("stop")) {
-         GradientStop stop;
-         stop.Offset = 0;
-         stop.RGB = resolve_stop_colour(scan);
+         auto &entry = stops.emplace_back();
+         entry.stop.Offset = 0;
+         entry.stop.RGB = resolve_stop_colour(scan, &entry.opacity);
 
          for (int a=1; a < std::ssize(scan.Attribs); a++) {
             auto &name  = scan.Attribs[a].Name;
@@ -201,19 +201,8 @@ const kt::vector<GradientStop> svgState::process_gradient_stops(const XTag &Tag)
             if (value.empty()) continue;
 
             if (iequals("offset", name)) {
-               stop.Offset = svtonum<double>(value);
-               for (int j=0; value[j]; j++) {
-                  if (value[j] IS '%') {
-                     stop.Offset = stop.Offset * 0.01; // Must be in the range of 0 - 1.0
-                     break;
-                  }
-               }
-
-               if (stop.Offset < 0.0) stop.Offset = 0;
-               else if (stop.Offset > 1.0) stop.Offset = 1.0;
-
-               if (stop.Offset < last_stop) stop.Offset = last_stop;
-               else last_stop = stop.Offset;
+               const auto offset = svtonum<double>(value) * (value.find('%') != value.npos ? 0.01 : 1.0);
+               entry.stop.Offset = std::clamp(offset, 0.0, 1.0);
             }
             else if (iequals("stop-color", name));   // Resolved by resolve_stop_colour()
             else if (iequals("stop-colour", name));  // Resolved by resolve_stop_colour()
@@ -223,20 +212,39 @@ const kt::vector<GradientStop> svgState::process_gradient_stops(const XTag &Tag)
             }
             else log.warning("Unable to process stop attribute '%s'", name.c_str());
          }
-
-         stops.emplace_back(stop);
       }
-      else log.warning("Unknown element in gradient, '%s'", scan.name());
+      else if (scan.isTag() and not is_value_animation(svg_tag_hash(scan)) and
+          not svg_tag_is(scan, SVF_animateTransform)) log.warning("Unknown element in gradient, '%s'", scan.name());
+   }
+
+   return stops;
+}
+
+//********************************************************************************************************************
+
+static kt::vector<GradientStop> gradient_stop_ramp(std::span<const svgGradientStop> Stops)
+{
+   kt::vector<GradientStop> ramp;
+   double last_offset = 0;
+   for (const auto &entry : Stops) {
+      auto &stop = ramp.emplace_back(entry.stop);
+      stop.Offset = last_offset = std::max(stop.Offset, last_offset);
+      stop.RGB.Alpha = float(double(stop.RGB.Alpha) * entry.opacity);
    }
 
    // SVG single-stop gradients paint a solid colour.  Coincident stops avoid a full OKLCH longer-hue sweep.
 
-   if (stops.size() IS 1) {
-      stops[0].Offset = 0;
-      stops.emplace_back(stops[0]);
+   if (ramp.size() IS 1) {
+      ramp[0].Offset = 0;
+      ramp.emplace_back(ramp[0]);
    }
 
-   return stops;
+   return ramp;
+}
+
+const kt::vector<GradientStop> svgState::process_gradient_stops(const XTag &Tag) noexcept
+{
+   return gradient_stop_ramp(parse_gradient_stops(Tag));
 }
 
 //********************************************************************************************************************
@@ -762,7 +770,31 @@ void svgState::parse_meshgradient(const XTag &Tag, objGradientMesh *Gradient, st
 
 //********************************************************************************************************************
 
-ERR svgState::proc_meshgradient(const XTag &Tag) noexcept
+bool svgState::scan_stop_animations(XTag &Tag, Object *Target, int Index) noexcept
+{
+   const auto count = Self->Animations.size();
+   scan_definition_animations(Tag, Target, Index);
+   return (count != Self->Animations.size()) or Tag.attrib("id");
+}
+
+//********************************************************************************************************************
+
+void svgState::scan_gradient_animations(XTag &Tag, objGradient *Gradient) noexcept
+{
+   scan_definition_animations(Tag, Gradient);
+   bool animated_stops = false;
+   int index = 0;
+   for (auto &child : Tag.Children) {
+      if (svg_tag_is(child, kt::strhash("stop"))) {
+         if (scan_stop_animations(child, Gradient, index++)) animated_stops = true;
+      }
+   }
+   if (animated_stops) Self->AnimatedStops.try_emplace(Gradient->UID, parse_gradient_stops(Tag));
+}
+
+//********************************************************************************************************************
+
+ERR svgState::proc_meshgradient(XTag &Tag) noexcept
 {
    objGradientMesh *gradient;
    std::string id;
@@ -780,6 +812,7 @@ ERR svgState::proc_meshgradient(const XTag &Tag) noexcept
       if (!InitObject(gradient)) {
          if (!id.empty()) {
             SetName(gradient, id.c_str());
+            state.scan_gradient_animations(Tag, gradient);
             track_object(Self, gradient);
             return Self->Scene->addDef(id.c_str(), gradient);
          }
@@ -932,7 +965,7 @@ void svgState::parse_diffusiongradient(const XTag &Tag, objGradientDiffusion *Gr
 
 //********************************************************************************************************************
 
-ERR svgState::proc_diffusiongradient(const XTag &Tag) noexcept
+ERR svgState::proc_diffusiongradient(XTag &Tag) noexcept
 {
    objGradientDiffusion *gradient;
    std::string id;
@@ -950,6 +983,7 @@ ERR svgState::proc_diffusiongradient(const XTag &Tag) noexcept
       if (!InitObject(gradient)) {
          if (!id.empty()) {
             SetName(gradient, id.c_str());
+            state.scan_gradient_animations(Tag, gradient);
             track_object(Self, gradient);
             return Self->Scene->addDef(id.c_str(), gradient);
          }
@@ -1093,7 +1127,7 @@ void svgState::parse_contourgradient(const XTag &Tag, objGradientContour *Gradie
 
 //********************************************************************************************************************
 
-ERR svgState::proc_lineargradient(const XTag &Tag) noexcept
+ERR svgState::proc_lineargradient(XTag &Tag) noexcept
 {
    objGradientLinear *gradient;
 
@@ -1116,12 +1150,9 @@ ERR svgState::proc_lineargradient(const XTag &Tag) noexcept
       if (!InitObject(gradient)) {
          if (!id.empty()) {
             SetName(gradient, id.c_str());
+            state.scan_gradient_animations(Tag, gradient);
             track_object(Self, gradient);
-            auto error = Self->Scene->addDef(id.c_str(), gradient);
-            if (error IS ERR::Okay) {
-               for (const auto &child : Tag.Children) state.parse_definition_animation(child, gradient, SVF_spreadMethod);
-            }
-            return error;
+            return Self->Scene->addDef(id.c_str(), gradient);
          }
          else return ERR::Okay;
       }
@@ -1132,7 +1163,7 @@ ERR svgState::proc_lineargradient(const XTag &Tag) noexcept
 
 //********************************************************************************************************************
 
-ERR svgState::proc_radialgradient(const XTag &Tag) noexcept
+ERR svgState::proc_radialgradient(XTag &Tag) noexcept
 {
    objGradientRadial *gradient;
 
@@ -1154,6 +1185,7 @@ ERR svgState::proc_radialgradient(const XTag &Tag) noexcept
       if (!InitObject(gradient)) {
          if (!id.empty()) {
             SetName(gradient, id.c_str());
+            state.scan_gradient_animations(Tag, gradient);
             track_object(Self, gradient);
             return Self->Scene->addDef(id.c_str(), gradient);
          }
@@ -1166,7 +1198,7 @@ ERR svgState::proc_radialgradient(const XTag &Tag) noexcept
 
 //********************************************************************************************************************
 
-ERR svgState::proc_diamondgradient(const XTag &Tag) noexcept
+ERR svgState::proc_diamondgradient(XTag &Tag) noexcept
 {
    objGradientDiamond *gradient;
    std::string id;
@@ -1188,6 +1220,7 @@ ERR svgState::proc_diamondgradient(const XTag &Tag) noexcept
       if (!InitObject(gradient)) {
          if (!id.empty()) {
             SetName(gradient, id);
+            state.scan_gradient_animations(Tag, gradient);
             track_object(Self, gradient);
             return Self->Scene->addDef(id, gradient);
          }
@@ -1201,7 +1234,7 @@ ERR svgState::proc_diamondgradient(const XTag &Tag) noexcept
 //********************************************************************************************************************
 // NB: Contour gradients are not part of the SVG standard.
 
-ERR svgState::proc_contourgradient(const XTag &Tag) noexcept
+ERR svgState::proc_contourgradient(XTag &Tag) noexcept
 {
    objGradientContour *gradient;
    std::string id;
@@ -1219,6 +1252,7 @@ ERR svgState::proc_contourgradient(const XTag &Tag) noexcept
       if (!InitObject(gradient)) {
          if (!id.empty()) {
             SetName(gradient, id);
+            state.scan_gradient_animations(Tag, gradient);
             track_object(Self, gradient);
             return Self->Scene->addDef(id, gradient);
          }
@@ -1268,7 +1302,7 @@ void svgState::parse_distalgradient(const XTag &Tag, objGradientDistal *Gradient
 //********************************************************************************************************************
 // NB: Distal gradients are not part of the SVG standard.
 
-ERR svgState::proc_distalgradient(const XTag &Tag) noexcept
+ERR svgState::proc_distalgradient(XTag &Tag) noexcept
 {
    objGradientDistal *gradient;
    std::string id;
@@ -1286,6 +1320,7 @@ ERR svgState::proc_distalgradient(const XTag &Tag) noexcept
       if (!InitObject(gradient)) {
          if (!id.empty()) {
             SetName(gradient, id);
+            state.scan_gradient_animations(Tag, gradient);
             track_object(Self, gradient);
             return Self->Scene->addDef(id, gradient);
          }
@@ -1330,7 +1365,7 @@ void svgState::parse_conicgradient(const XTag &Tag, objGradientConic *Gradient, 
 
 //********************************************************************************************************************
 
-ERR svgState::proc_conicgradient(const XTag &Tag) noexcept
+ERR svgState::proc_conicgradient(XTag &Tag) noexcept
 {
    objGradientConic *gradient;
 
@@ -1352,6 +1387,7 @@ ERR svgState::proc_conicgradient(const XTag &Tag) noexcept
       if (!InitObject(gradient)) {
          if (!id.empty()) {
             SetName(gradient, id.c_str());
+            state.scan_gradient_animations(Tag, gradient);
             track_object(Self, gradient);
             return Self->Scene->addDef(id.c_str(), gradient);
          }

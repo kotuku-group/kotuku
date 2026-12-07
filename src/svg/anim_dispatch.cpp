@@ -52,18 +52,18 @@ static const AnimAttrDesc * resolve_anim_attr(const XTag *Tag, Object &Target, s
 //********************************************************************************************************************
 // Base value readers.  The fallback is used when the attribute has no readable value on the target.
 
-std::string anim_value::read_base_value(objVector &Vector, const AnimAttrDesc &Attr, XTag *Tag,
+std::string anim_value::read_base_value(Object &Target, const AnimAttrDesc &Attr, const AnimTarget &Loc,
    const std::string &Fallback)
 {
    std::string out = Fallback;
-   if (read_generated_attr(svg, &Vector, anim_target(Vector, Tag), Attr, out)) return out;
+   if (read_generated_attr(svg, &Target, Loc, Attr, out)) return out;
    return Fallback;
 }
 
-std::string anim_value::read_orig_value(objVector &Vector, const std::string &Fallback)
+std::string anim_value::read_orig_value(Object &Target, const std::string &Fallback)
 {
-   auto attr = resolve_anim_attr(tag, Vector, target_attrib);
-   return attr ? read_base_value(Vector, *attr, tag, Fallback) : Fallback;
+   auto attr = resolve_anim_attr(tag, Target, target_attrib);
+   return attr ? read_base_value(Target, *attr, anim_target(Target, tag), Fallback) : Fallback;
 }
 
 //********************************************************************************************************************
@@ -87,7 +87,7 @@ void anim_value::set_orig_value(svgState &State)
       return;
    }
 
-   kt::ScopedObjectLock<objVector> vector(target_vector);
+   kt::ScopedObjectLock<Object> vector(target_vector);
    if (vector.granted()) target_attrib_orig = read_orig_value(**vector, fallback);
 }
 
@@ -148,6 +148,13 @@ static double anim_reference_length(Object &Target, AnimUnitCtx Context) noexcep
       case AnimUnitCtx::FONT_SIZE: return anim_font_size(Target);
       case AnimUnitCtx::FRACTION:  return 1.0;
       case AnimUnitCtx::VIEWPORT_X: case AnimUnitCtx::VIEWPORT_Y: case AnimUnitCtx::VIEWPORT_DIAG: break;
+      case AnimUnitCtx::OBJECT_BBOX_X: case AnimUnitCtx::OBJECT_BBOX_Y: case AnimUnitCtx::OBJECT_BBOX_DIAG:
+         return 1.0;
+      case AnimUnitCtx::PRIMITIVE_X: case AnimUnitCtx::PRIMITIVE_Y: case AnimUnitCtx::PRIMITIVE_DIAG:
+         if (auto owner = Target.Owner; owner and (owner->classID() IS CLASSID::VECTORFILTER)) {
+            if (((objVectorFilter *)owner)->PrimitiveUnits IS VUNIT::BOUNDING_BOX) return 1.0;
+         }
+         break;
       default: return 0;
    }
 
@@ -171,8 +178,8 @@ static double anim_reference_length(Object &Target, AnimUnitCtx Context) noexcep
       }
       break;
    }
-   if (Context IS AnimUnitCtx::VIEWPORT_X) return width;
-   if (Context IS AnimUnitCtx::VIEWPORT_Y) return height;
+   if ((Context IS AnimUnitCtx::VIEWPORT_X) or (Context IS AnimUnitCtx::PRIMITIVE_X)) return width;
+   if ((Context IS AnimUnitCtx::VIEWPORT_Y) or (Context IS AnimUnitCtx::PRIMITIVE_Y)) return height;
    return std::sqrt(((width * width) + (height * height)) * 0.5);
 }
 
@@ -235,8 +242,12 @@ static std::optional<Unit> parse_fixed_length(Object &Target, const AnimAttrDesc
 
 static std::string format_anim_length(const Unit &Value)
 {
+   if (not Value.defined()) return {};
    return animation_number(Value.scaled() ? Value.Value * 100 : Value.Value) + (Value.scaled() ? "%" : "");
 }
+
+//********************************************************************************************************************
+#include "anim_resources.cpp"
 
 //********************************************************************************************************************
 // Generic codecs that write one field of the target.
@@ -244,6 +255,11 @@ static std::string format_anim_length(const Unit &Value)
 static bool apply_anim_field(extSVG *SVG, Object *Target, const AnimTarget &Loc, const AnimAttrDesc &Attr,
    const AnimSample &Sample) noexcept
 {
+   if (Attr.slot_count) return apply_anim_slots(Target, Attr, Sample);
+   if ((Attr.codec IS AnimCodec::EFFECT_REF) or (Attr.codec IS AnimCodec::FILTER_INPUT)) {
+      return apply_anim_filter_input(SVG, Target, Attr, Sample);
+   }
+
    OBJECTPTR owner = nullptr;
    auto field = FindField(Target, Attr.field_hash, &owner);
    if (not field) return false;
@@ -266,27 +282,55 @@ static bool apply_anim_field(extSVG *SVG, Object *Target, const AnimTarget &Loc,
          if (anim) {
             if (not sample_anim_length(*anim, *Target, Attr, value)) return false;
          }
+         else if (Sample.value.empty() and (Target->baseClassID() IS CLASSID::FILTEREFFECT)) value = Unit();
          else if (auto fixed = parse_fixed_length(*Target, Attr, Sample.value, 16.0)) value = *fixed;
          else return false;
+         Unit previous;
+         if ((Target->get(Attr.field_hash, previous) IS ERR::Okay) and
+             (previous.Value IS value.Value) and (previous.scaled() IS value.scaled())) return true;
          return owner->set(field, value) IS ERR::Okay;
+      }
+
+      case AnimCodec::COLOUR: {
+         auto colour = anim_sample_colour(*Target, Sample);
+         if (not colour) return false;
+         FRGB *previous;
+         if ((Target->get(Attr.field_hash, previous) IS ERR::Okay) and previous and
+             same_anim_colour(*previous, *colour)) return true;
+         return owner->set(field, (const void *)&*colour) IS ERR::Okay;
       }
 
       case AnimCodec::NUMBER:
       case AnimCodec::ANGLE: {
          double value;
          if (not number(value)) return false;
+         double previous;
+         if ((Target->get(Attr.field_hash, previous) IS ERR::Okay) and (previous IS value)) return true;
          return owner->set(field, value) IS ERR::Okay;
       }
 
       case AnimCodec::INTEGER: {
          double value;
          if (not number(value)) return false;
+         if ((value < INT_MIN) or (value > INT_MAX)) return false;
          return owner->set(field, int(std::lround(value))) IS ERR::Okay;
       }
 
       case AnimCodec::INT64: {
+         if (not anim or anim->non_interpolating or (anim->calc_mode IS CMODE::DISCRETE) or
+             (anim->values.size() IS 1)) {
+            const auto sample = text();
+            auto token = kt::font_traits::trim(std::string_view(sample));
+            if (token.starts_with('+')) token.remove_prefix(1);
+            int64_t exact;
+            const auto [end, error] = std::from_chars(token.data(), token.data() + token.size(), exact);
+            if ((error != std::errc()) or (end != token.data() + token.size())) return false;
+            return owner->set(field, exact) IS ERR::Okay;
+         }
          double value;
          if (not number(value)) return false;
+         constexpr double limit = 0x1p63;
+         if ((value < -limit) or (value >= limit)) return false;
          return owner->set(field, int64_t(std::llround(value))) IS ERR::Okay;
       }
 
@@ -301,6 +345,8 @@ static bool apply_anim_field(extSVG *SVG, Object *Target, const AnimTarget &Loc,
          const auto ns = (Attr.ns IS AnimNsRule::XVG) ? AnimNsRule::XVG : AnimNsRule::SVG;
          auto value = lookup_anim_enum(Attr.enum_id, kt::font_traits::trim(text()), ns);
          if (not value) return false;
+         int previous;
+         if ((Target->get(Attr.field_hash, previous) IS ERR::Okay) and (previous IS *value)) return true;
          return owner->set(field, *value) IS ERR::Okay;
       }
 
@@ -349,10 +395,22 @@ static bool apply_anim_field(extSVG *SVG, Object *Target, const AnimTarget &Loc,
 static bool read_anim_field(extSVG *SVG, Object *Target, const AnimTarget &Loc, const AnimAttrDesc &Attr,
    std::string &Out) noexcept
 {
+   if (Attr.slot_count) return read_anim_slots(Target, Attr, Out);
+   if ((Attr.codec IS AnimCodec::EFFECT_REF) or (Attr.codec IS AnimCodec::FILTER_INPUT)) {
+      return read_anim_filter_input(Target, Attr, Out);
+   }
+
    const auto field = FindField(Target, Attr.field_hash, nullptr);
    if (not field) return false;
 
    switch (Attr.codec) {
+      case AnimCodec::COLOUR: {
+         FRGB *value;
+         if ((Target->get(Attr.field_hash, value) != ERR::Okay) or (not value)) return false;
+         Out = format_anim_colour(*value);
+         return true;
+      }
+
       case AnimCodec::LENGTH: {
          Unit value;
          if (Target->get(Attr.field_hash, value) != ERR::Okay) return false;

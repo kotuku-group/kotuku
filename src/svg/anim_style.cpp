@@ -91,7 +91,8 @@ static void apply_class_style(extSVG *SVG, OBJECTID ID, svgLiveStyle &Style, XTa
       }
       for (auto &effect : SVG->ValueAnimations) {
          if ((effect.target IS ID) and (effect.field IS kt::fieldhash("Mask"))) {
-            effect.original = effect.animations.front()->read_base_value(**vector, *effect.desc, effect.tag, "none");
+            effect.original = effect.animations.front()->read_base_value(**vector, *effect.desc,
+               effect.location, "none");
          }
       }
    }
@@ -115,7 +116,8 @@ static void apply_class_style(extSVG *SVG, OBJECTID ID, svgLiveStyle &Style, XTa
       else New.state.set_property(*vector, key, Tag, value);
       for (auto &effect : SVG->ValueAnimations) {
          if ((effect.target IS ID) and (strhash(effect.attribute) IS key)) {
-            effect.original = effect.animations.front()->read_base_value(**vector, *effect.desc, effect.tag, value);
+            effect.original = effect.animations.front()->read_base_value(**vector, *effect.desc,
+               effect.location, value);
          }
       }
    }
@@ -192,12 +194,28 @@ static void refresh_animated_paints(extSVG *SVG)
          kt::ScopedObjectLock<objGradient> gradient(id, 1000);
          if (not gradient.granted()) continue;
          svgState state(SVG);
-         state.m_colour = style.colour = colour;
-         state.m_stop_colour = style.stop_colour = stop;
-         style.stop_opacity = opacity;
+         state.m_colour = colour;
+         state.m_stop_colour = stop;
          state.m_stop_opacity = std::clamp(svtonum<double>(opacity), 0.0, 1.0);
-         auto stops = state.process_gradient_stops(style.tag);
-         if (stops.size() >= 2) gradient->setStops(std::span<GradientStop>(stops.data(), stops.size()));
+         auto stops = state.parse_gradient_stops(style.tag);
+         auto ramp = gradient_stop_ramp(stops);
+         if (ramp.empty() or (gradient->setStops(std::span<GradientStop>(ramp.data(), ramp.size())) != ERR::Okay)) {
+            continue;
+         }
+         style.colour = std::move(colour);
+         style.stop_colour = std::move(stop);
+         style.stop_opacity = std::move(opacity);
+
+         // Refresh the underlying values before the active stop effects are sampled again.
+         if (auto animated = SVG->AnimatedStops.find(id); animated != SVG->AnimatedStops.end()) {
+            animated->second = std::move(stops);
+            for (auto &effect : SVG->ValueAnimations) {
+               if ((effect.target IS id) and (effect.location.tag_hash IS kt::strhash("stop"))) {
+                  effect.original = effect.animations.front()->read_base_value(**gradient, *effect.desc,
+                     effect.location, effect.original);
+               }
+            }
+         }
       }
       else {
          // Image rectangles use their fill to hold the bitmap.

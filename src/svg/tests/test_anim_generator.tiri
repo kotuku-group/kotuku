@@ -1,6 +1,6 @@
 -- Tests for src/svg/gen_animation.tiri, the SVG animation table generator.
 
-   include 'xml'
+   include 'xml', 'vector', 'filter'
 
    import '../gen_animation'
 
@@ -186,7 +186,9 @@ end
       { rx, 'field="CornerX" unit-context="viewport-x" min="0" max="-1"/>', 'has min 0 > max -1' },
       { rx, 'field="CornerX" unit-context="viewport-x" min="0"><bind slot="1" field="CornerX"/></attr>',
         'slots must be contiguous' },
-      { rx, 'field="NoSuchField" unit-context="viewport-x"/>', 'binds unknown field VectorRectangle.NoSuchField' }
+      { rx, 'field="NoSuchField" unit-context="viewport-x"/>', 'binds unknown field VectorRectangle.NoSuchField' },
+      { 'member="RGB.Alpha"', 'member="RGB.Missing"', 'struct member GradientStop.RGB.Missing does not exist' },
+      { 'count-member="Count"', 'count-member="Missing"', 'struct RemapTransfer has no count member "Missing"' }
    }
    for case in values(cases) do
       local spec = realSpec()
@@ -202,27 +204,29 @@ end
    end
 end
 
--- Every bound field must be readable on a live instance of its class, as the documentation claims.
+-- Inspect the live dictionaries without creating effects that require a filter and initialised inputs.
 
-@Test function BoundFieldsExistOnLiveObjects()
+@Test function BoundFieldsExistOnLiveClasses()
    local result = generateFrom(realSpec())
-   local scene <close> = obj.new('VectorScene', { pageWidth=10, pageHeight=10 })
-   local viewport = scene.new('VectorViewport', { })
    local checked = 0
    for element in values(result.ir.elements) do
-      local instance = viewport.new(element.class, { })
+      local name = element.parent_class ?? element.class
+      local meta = mSys.FindClass(name.lower().hash(), 0)
+      assert(meta, f'Unable to load {name}')
+      local function checkField(Name:str!)
+         local err, field = meta.mtFindField(animgen.camelName(Name).hash(true))
+         assert(err is ERR_Okay and field, f'{element.name}: missing {name}.{Name}')
+         assert((field.flags & FD_WRITE) != 0, f'{element.name}: {name}.{Name} must be writable after init')
+         checked++
+      end
       for attr in values(element.attrs) do
-         if attr.field and attr.status != 'unsupported' and attr.status != 'deferred' then
-            local name = animgen.camelName(attr.field)
-            try
-               local _ = instance[name]
-               checked++
-            except ex
-               assert(false, f'{element.name}.{attr.name}: {element.class}.{name} is not readable: {ex.message}')
-            end
+         if attr.field then checkField(attr.field) end
+         for slot in values(attr.binds) do checkField(slot.field) end
+         for input in values(attr.inputs) do
+            checkField(input.type_field)
+            checkField(input.ref_field)
          end
       end
-      instance.free()
    end
-   assert(checked > 50, f'Expected the bound fields to be checked, got {checked}')
+   assert(checked > 500, f'Expected the bound fields to be checked, got {checked}')
 end

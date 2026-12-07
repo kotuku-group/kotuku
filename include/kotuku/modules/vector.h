@@ -935,9 +935,8 @@ class objGradient : public Object {
    }
 
    inline ERR setUnits(const VUNIT Value) noexcept {
-      if (this->initialised()) return ERR::ImmutableField;
-      this->Units = Value;
-      return ERR::Okay;
+      auto field = &this->Class->Dictionary[4];
+      return field->WriteValue(this, field, FD_INT, &Value);
    }
 
    inline ERR setColourSpace(const VCS Value) noexcept {

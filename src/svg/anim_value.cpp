@@ -1,4 +1,3 @@
-static AnimTarget anim_target(Object &, XTag *) noexcept;
 
 //********************************************************************************************************************
 
@@ -184,8 +183,8 @@ bool anim_value::sample_list(uint32_t Attribute, number_list &Result, objVectorT
 //********************************************************************************************************************
 // Apply the animation's current sample to one attribute of a target.  Tag is the target's own element.
 
-bool anim_value::set_value(objVector &Vector, const AnimAttrDesc &Attr, XTag *Tag)
+bool anim_value::set_value(Object &Target, const AnimAttrDesc &Attr, const AnimTarget &Loc)
 {
    const AnimSample sample { this, { } };
-   return apply_generated_attr(svg, &Vector, anim_target(Vector, Tag), Attr, sample);
+   return apply_generated_attr(svg, &Target, Loc, Attr, sample);
 }

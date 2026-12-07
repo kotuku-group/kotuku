@@ -56,6 +56,7 @@ struct svgLink {
 struct svgHref {
    std::string current;
    std::function<void(objVector &, const std::string &)> apply;
+   std::vector<OBJECTID> viewports = {}; // Symbol viewports belonging to a <use> with animated href
 
    void select(objVector &Target, const std::string &Ref) {
       if (Ref IS current) return;
@@ -152,6 +153,7 @@ struct svgValueAnimation {
    const AnimAttrDesc *desc = nullptr;
    XTag *tag = nullptr;
    bool applied = false;
+   AnimTarget location;
 };
 
 //********************************************************************************************************************
@@ -170,11 +172,24 @@ struct svgLiveStyle {
    bool paint_initialised = false;
 };
 
+struct svgGradientStop {
+   GradientStop stop;
+   double opacity;
+};
+
 class extSVG : public objSVG {
    public:
    FUNCTION FrameCallback;
    SVGStringLookupMap<XTag *> IDs;
-   // All effects, registered by their SVG identifier.
+   SVGStringLookupMap<AnimTarget> AnimationTargets;
+   std::map<OBJECTID, SVGStringLookupMap<OBJECTID>> FilterResults;
+   std::map<OBJECTID, SVGStringLookupMap<OBJECTID>> EffectInputs;
+   std::map<std::pair<OBJECTID, int>, LightOptions> LightSettings;
+   std::map<OBJECTID, std::vector<Transition>> TransitionStops;
+   std::map<OBJECTID, std::vector<svgGradientStop>> AnimatedStops;
+   struct DropShadowEffects { OBJECTID offset, flood, output; };
+   std::map<OBJECTID, DropShadowEffects> DropShadows;
+   // Results visible while parsing a single filter.
    ankerl::unordered_dense::map<std::string, objFilterEffect *> Effects;
    double SVGVersion;
    double AnimEpoch;  // Epoch time for the animations, measured on the animation clock.
@@ -183,7 +198,7 @@ class extSVG : public objSVG {
    objXML *XML;
    std::string Folder;
    // NB: Pointer stability is a container requirement
-   std::list<std::variant<anim_transform, anim_motion, anim_value, anim_light, anim_definition>> Animations;
+   std::list<std::variant<anim_transform, anim_motion, anim_value>> Animations;
    // For animated transforms, a vector may have one matrix only.
    ankerl::unordered_dense::map<OBJECTID, svgAnimState> Animatrix;
    std::vector<std::unique_ptr<svgLink>> Links;
@@ -271,7 +286,9 @@ public:
    std::string resolve_paint_server(const std::string &) noexcept;
    void applyTag(const XTag &, OBJECTID Target = 0) noexcept;
    ERR apply_text_properties(objVectorText *) const noexcept;
+   std::vector<svgGradientStop> parse_gradient_stops(const XTag &) noexcept;
    const kt::vector<GradientStop> process_gradient_stops(const XTag &) noexcept;
+   ERR resolve_filter_source(XTag &, std::string_view) noexcept;
 
    void process_children(XTag &, OBJECTPTR) noexcept;
    ERR  process_tag(XTag &, XTag &, OBJECTPTR, objVector * &, bool ConditionsChecked = false) noexcept;
@@ -281,14 +298,16 @@ private:
    ERR resolve_text_property(uint32_t, std::string_view, const svgState &) noexcept;
    ERR collect_text(XTag &, objVectorText *) noexcept;
    void applyStateToVector(objVector *) const noexcept;
-   FRGB resolve_stop_colour(const XTag &) noexcept;
+   FRGB resolve_stop_colour(const XTag &, double * = nullptr) noexcept;
+   bool scan_stop_animations(XTag &, Object *, int) noexcept;
    void proc_svg(XTag &, OBJECTPTR, objVector *&) noexcept;
 
    ERR  proc_defs(XTag &, OBJECTPTR) noexcept;
    ERR  proc_set(XTag &, XTag &, OBJECTPTR) noexcept;
    ERR  proc_animate(XTag &, XTag &, OBJECTPTR) noexcept;
-   void parse_definition_animation(const XTag &, OBJECTPTR, uint32_t) noexcept;
-   void parse_light_animations(objLightingFX *, int, XTag &) noexcept;
+   void scan_definition_animations(XTag &, Object *, int = -1, std::string_view = {}, uint32_t = 0) noexcept;
+   void scan_gradient_animations(XTag &, objGradient *) noexcept;
+   void scan_effect_animations(XTag &, objFilterEffect *) noexcept;
    ERR  proc_animate_colour(XTag &, XTag &, OBJECTPTR) noexcept;
    ERR  proc_animate_motion(XTag &, OBJECTPTR) noexcept;
    ERR  proc_animate_transform(XTag &, OBJECTPTR) noexcept;
@@ -305,25 +324,25 @@ private:
    bool element_conditions_pass(const XTag &, uint32_t) const noexcept;
    void proc_switch(XTag &, OBJECTPTR, objVector * &) noexcept;
    void proc_animated_use(XTag &, OBJECTPTR, objVector * &, std::set<std::string> &) noexcept;
-   void proc_use(XTag &, OBJECTPTR) noexcept;
+   void proc_use(XTag &, OBJECTPTR, OBJECTID * = nullptr) noexcept;
    void proc_clippath(XTag &) noexcept;
    void proc_guide_path(XTag &Tag, OBJECTPTR Parent) noexcept;
    ERR  proc_style(XTag &);
    void proc_symbol(XTag &Tag) noexcept;
-   ERR  proc_conicgradient(const XTag &) noexcept;
-   ERR  proc_contourgradient(const XTag &) noexcept;
-   ERR  proc_diamondgradient(const XTag &) noexcept;
-   ERR  proc_diffusiongradient(const XTag &) noexcept;
-   ERR  proc_distalgradient(const XTag &) noexcept;
-   ERR  proc_lineargradient(const XTag &) noexcept;
-   ERR  proc_meshgradient(const XTag &) noexcept;
-   ERR  proc_radialgradient(const XTag &) noexcept;
+   ERR  proc_conicgradient(XTag &) noexcept;
+   ERR  proc_contourgradient(XTag &) noexcept;
+   ERR  proc_diamondgradient(XTag &) noexcept;
+   ERR  proc_diffusiongradient(XTag &) noexcept;
+   ERR  proc_distalgradient(XTag &) noexcept;
+   ERR  proc_lineargradient(XTag &) noexcept;
+   ERR  proc_meshgradient(XTag &) noexcept;
+   ERR  proc_radialgradient(XTag &) noexcept;
 
    void process_attrib(XTag &, objVector *) noexcept;
    void process_inherit_refs(XTag &) noexcept;
    void process_shape_children(XTag &, OBJECTPTR) noexcept;
    std::string scoped_paint_id(const XTag &, const std::string &) noexcept;
-   void proc_paint_server(const XTag &) noexcept;
+   void proc_paint_server(XTag &) noexcept;
    bool current_colour(objVector *, FRGB &) noexcept;
 
    void parse_contourgradient(const XTag &, objGradientContour *, std::string &) noexcept;
@@ -348,6 +367,7 @@ private:
    ERR  parse_fe_component_xfer(objVectorFilter *, XTag &) noexcept;
    ERR  parse_fe_composite(objVectorFilter *, XTag &) noexcept;
    ERR  parse_fe_convolve_matrix(objVectorFilter *, XTag &) noexcept;
+   ERR  parse_fe_drop_shadow(objVectorFilter *, XTag &) noexcept;
    ERR  parse_fe_displacement_map(objVectorFilter *, XTag &) noexcept;
    ERR  parse_fe_contour(objVectorFilter *, XTag &) noexcept;
    ERR  parse_fe_edge(objVectorFilter *, XTag &) noexcept;

@@ -585,6 +585,17 @@ references it.  The alternative is `USERSPACE`, which positions the gradient sca
 
 *********************************************************************************************************************/
 
+static ERR GRADIENT_SET_Units(extGradient *Self, VUNIT Value)
+{
+   if ((Value < VUNIT::NIL) or (Value >= VUNIT::END)) return ERR::OutOfRange;
+   if (Self->Units IS Value) return ERR::Okay;
+   Self->Units = Value;
+   if (Self->initialised()) Self->modified();
+   return ERR::Okay;
+}
+
+//********************************************************************************************************************
+
 extGradient::~extGradient() {
    if (Colours) delete Colours;
 }
@@ -602,7 +613,7 @@ static const FieldArray clGradientFields[] = {
    { "Gamma",         FDF_DOUBLE|FDF_RW,         nullptr, GRADIENT_SET_Gamma },
    { "Colour",        FDF_STRUCT|FD_RW,          nullptr, GRADIENT_SET_Colour, "FRGB" },
    { "SpreadMethod",  FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, GRADIENT_SET_SpreadMethod, &clGradientSpreadMethod },
-   { "Units",         FDF_INT|FDF_LOOKUP|FDF_RI, nullptr, nullptr, &clGradientUnits },
+   { "Units",         FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, GRADIENT_SET_Units, &clGradientUnits },
    { "ColourSpace",   FDF_INT|FDF_RI,            nullptr, nullptr, &clGradientColourSpace },
    { "Easing",        FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, GRADIENT_SET_Easing, &clGradientEasing },
    { "Interpolation", FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, GRADIENT_SET_Interpolation, &clGradientInterpolation },

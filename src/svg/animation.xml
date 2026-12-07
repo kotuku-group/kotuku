@@ -14,6 +14,7 @@
 
   <metadata>
     <class-docs path="docs/xml/modules/classes"/>
+    <module-doc path="docs/xml/modules/core.xml"/>
     <module-doc path="docs/xml/modules/vector.xml"/>
     <module-doc path="docs/xml/modules/filter.xml"/>
     <output header="src/svg/anim_generated.h" source="src/svg/anim_generated.cpp"/>
@@ -87,6 +88,95 @@
     <enum name="WVC" kotuku="WVC" auto="lower"/>
     <enum name="WVE" kotuku="WVE" auto="lower"/>
     <enum name="WVT" kotuku="WVT" auto="lower"/>
+
+    <enum name="VUNIT" kotuku="VUNIT" auto="none">
+      <map svg="userSpaceOnUse" kotuku="USERSPACE"/>
+      <map svg="objectBoundingBox" kotuku="BOUNDING_BOX"/>
+    </enum>
+
+    <enum name="VSPREAD" kotuku="VSPREAD" auto="none">
+      <map svg="pad" kotuku="PAD"/>
+      <map svg="reflect" kotuku="REFLECT"/>
+      <map svg="repeat" kotuku="REPEAT"/>
+      <map svg="reflectX" kotuku="REFLECT_X"/>
+      <map svg="reflectY" kotuku="REFLECT_Y"/>
+      <map svg="clip" kotuku="CLIP"/>
+    </enum>
+
+    <enum name="VCS_FILTER" kotuku="VCS" auto="none">
+      <map svg="sRGB" kotuku="SRGB"/>
+      <map svg="linearRGB" kotuku="LINEAR_RGB"/>
+      <map svg="auto" kotuku="LINEAR_RGB"/>
+      <map svg="inherit" kotuku="INHERIT"/>
+    </enum>
+
+    <enum name="FEM_SVG" kotuku="FEM" auto="none">
+      <map svg="none" kotuku="TRANSPARENT" aliases="transparent"/>
+      <map svg="duplicate" kotuku="CLAMP" aliases="clamp"/>
+      <map svg="wrap" kotuku="REPEAT" aliases="repeat"/>
+      <map svg="mirror" kotuku="MIRROR"/>
+    </enum>
+
+    <enum name="CM_SVG" kotuku="CM" auto="none">
+      <map svg="matrix" kotuku="MATRIX"/>
+      <map svg="saturate" kotuku="SATURATE"/>
+      <map svg="hueRotate" kotuku="HUE_ROTATE"/>
+      <map svg="luminanceToAlpha" kotuku="LUMINANCE_ALPHA"/>
+      <map svg="contrast" kotuku="CONTRAST"/>
+      <map svg="brightness" kotuku="BRIGHTNESS"/>
+      <map svg="hue" kotuku="HUE"/>
+      <map svg="desaturate" kotuku="DESATURATE"/>
+      <map svg="colourise" kotuku="COLOURISE"/>
+    </enum>
+
+    <enum name="TB_SVG" kotuku="TB" auto="none">
+      <map svg="turbulence" kotuku="TURBULENCE"/>
+      <map svg="fractalNoise" kotuku="NOISE"/>
+      <map svg="billow" kotuku="BILLOW"/>
+      <map svg="ridged" kotuku="RIDGED"/>
+    </enum>
+
+    <enum name="CMP_RGBA" kotuku="CMP" auto="none">
+      <map svg="R" kotuku="RED"/>
+      <map svg="G" kotuku="GREEN"/>
+      <map svg="B" kotuku="BLUE"/>
+      <map svg="A" kotuku="ALPHA"/>
+    </enum>
+
+    <enum name="OP_SVG" kotuku="OP" auto="none">
+      <map svg="over" kotuku="OVER"/>
+      <map svg="in" kotuku="IN"/>
+      <map svg="out" kotuku="OUT"/>
+      <map svg="atop" kotuku="ATOP"/>
+      <map svg="xor" kotuku="XOR"/>
+      <map svg="arithmetic" kotuku="ARITHMETIC"/>
+      <map svg="screen" kotuku="SCREEN"/>
+      <map svg="multiply" kotuku="MULTIPLY"/>
+      <map svg="lighten" kotuku="LIGHTEN"/>
+      <map svg="darken" kotuku="DARKEN"/>
+      <map svg="overlay" kotuku="OVERLAY"/>
+      <map svg="dodge" kotuku="DODGE"/>
+      <map svg="burn" kotuku="BURN"/>
+      <map svg="difference" kotuku="DIFFERENCE"/>
+      <map svg="exclusion" kotuku="EXCLUSION"/>
+      <map svg="hard-light" kotuku="HARD_LIGHT"/>
+      <map svg="soft-light" kotuku="SOFT_LIGHT"/>
+      <map svg="plus" kotuku="PLUS"/>
+      <map svg="minus" kotuku="MINUS"/>
+      <map svg="normal" kotuku="OVER"/>
+      <map svg="color-dodge" kotuku="DODGE"/>
+      <map svg="color-burn" kotuku="BURN"/>
+    </enum>
+
+    <enum name="RFT_SVG" kotuku="RFT" auto="none">
+      <map svg="identity" kotuku="IDENTITY"/>
+      <map svg="discrete" kotuku="DISCRETE"/>
+      <map svg="linear" kotuku="LINEAR"/>
+      <map svg="gamma" kotuku="GAMMA"/>
+      <map svg="table" kotuku="TABLE"/>
+      <map svg="invert" kotuku="INVERT"/>
+      <map svg="mask" kotuku="MASK"/>
+    </enum>
   </enums>
 
   <groups>
@@ -189,6 +279,50 @@
             field="LetterSpacing" unit-context="font-size"/>
       <attr name="word-spacing" domain="presentation" inherited="true" initial="normal" codec="length"
             field="WordSpacing" unit-context="font-size"/>
+    </group>
+
+    <group name="filter-primitive">
+      <attr name="x" field="X" codec="length" ns="any" unit-context="primitive-x"/>
+      <attr name="y" field="Y" codec="length" ns="any" unit-context="primitive-y"/>
+      <attr name="width" field="Width" codec="length" ns="any" unit-context="primitive-x" min="0" clamp="true"/>
+      <attr name="height" field="Height" codec="length" ns="any" unit-context="primitive-y" min="0" clamp="true"/>
+      <attr name="color-interpolation-filters" field="ColourSpace" codec="enum" enum="VCS_FILTER" aliases="colour-interpolation-filters" domain="presentation"/>
+    </group>
+
+    <group name="filter-in">
+      <attr name="in" codec="filter-input" ns="any">
+        <input type-field="SourceType" ref-field="Input" allow-none="true" allow-paint="true"/>
+      </attr>
+    </group>
+
+    <group name="gradient-common">
+      <attr name="spreadMethod" field="SpreadMethod" codec="enum" enum="VSPREAD"/>
+      <attr name="gradientTransform" field="Transform" codec="transform" hook="apply_definition_transform" read-hook="read_definition_transform"/>
+      <attr name="gradientUnits" codec="enum" field="Units" enum="VUNIT"/>
+    </group>
+
+    <group name="transfer">
+      <attr name="type" codec="enum" enum="RFT_SVG" member="Type" ns="any"/>
+      <attr name="tableValues" codec="number-list" member="Values" count-member="Count"/>
+      <attr name="slope" codec="number" member="Slope"/>
+      <attr name="intercept" codec="number" member="Intercept"/>
+      <attr name="amplitude" codec="number" member="Amplitude"/>
+      <attr name="exponent" codec="number" member="Exponent"/>
+      <attr name="offset" codec="number" member="Offset"/>
+      <attr name="mask" codec="integer" member="Mask" ns="any" min="0" max="255"/>
+    </group>
+
+    <group name="point-light">
+      <attr name="x" codec="number" member="X"/>
+      <attr name="y" codec="number" member="Y"/>
+      <attr name="z" codec="number" member="Z"/>
+    </group>
+
+    <group name="light-options">
+      <attr name="intensity" codec="number" hook="apply_light_option" read-hook="read_light_option" ns="any"/>
+      <attr name="range" codec="number" hook="apply_light_option" read-hook="read_light_option" ns="any"/>
+      <attr name="shadows" codec="bool" hook="apply_light_option" read-hook="read_light_option" ns="any"/>
+      <attr name="colour" codec="colour" hook="apply_light_option" read-hook="read_light_option" ns="any" aliases="color"/>
     </group>
   </groups>
 
@@ -405,5 +539,554 @@
     <element name="foreignObject" status="unsupported" spec="svg1.1"/>
     <element name="tspan"         status="deferred"    spec="svg1.1"/>
     <element name="textPath"      status="deferred"    spec="svg1.1"/>
+
+    <element name="filter" class="VectorFilter" target-kind="object" eval-order="definition">
+      <attr name="x" field="X" codec="length" ns="any" unit-context="object-bbox-x"/>
+      <attr name="y" field="Y" codec="length" ns="any" unit-context="object-bbox-y"/>
+      <attr name="width" field="Width" codec="length" ns="any" unit-context="object-bbox-x" min="0" clamp="true"/>
+      <attr name="height" field="Height" codec="length" ns="any" unit-context="object-bbox-y" min="0" clamp="true"/>
+      <attr name="filterUnits" field="Units" codec="enum" enum="VUNIT"/>
+      <attr name="primitiveUnits" field="PrimitiveUnits" codec="enum" enum="VUNIT"/>
+      <attr name="opacity" field="Opacity" codec="number" ns="any" min="0" max="1" clamp="true"/>
+      <attr name="color-interpolation-filters" field="ColourSpace" codec="enum" enum="VCS_FILTER" domain="presentation" aliases="colour-interpolation-filters"/>
+      <attr name="aspectRatio" field="AspectRatio" codec="enum" ns="xvg"/>
+      <attr name="filterRes" codec="int-opt-pair" status="deferred"/>
+    </element>
+
+    <element name="feGaussianBlur" class="BlurFX" base-class="FilterEffect" target-kind="object" eval-order="definition" aliases="feBlur">
+      <include group="filter-primitive"/>
+      <include group="filter-in"/>
+      <attr name="stdDeviation" codec="number-opt-pair" min="0" clamp="true">
+        <bind slot="0" field="SX"/>
+        <bind slot="1" field="SY" fallback-slot="0"/>
+      </attr>
+      <attr name="edgeMode" field="EdgeMode" codec="enum" enum="FEM_SVG" ns="any"/>
+      <attr name="outputMode" field="OutputMode" codec="enum" ns="xvg"/>
+    </element>
+
+    <element name="feOffset" class="OffsetFX" base-class="FilterEffect" target-kind="object" eval-order="definition">
+      <include group="filter-primitive"/>
+      <include group="filter-in"/>
+      <attr name="dx" field="XOffset"/>
+      <attr name="dy" field="YOffset"/>
+      <attr name="resampleMethod" field="ResampleMethod" codec="enum" ns="xvg"/>
+    </element>
+
+    <element name="feMerge" class="MergeFX" base-class="FilterEffect" target-kind="object" eval-order="definition">
+      <include group="filter-primitive"/>
+    </element>
+
+    <element name="feColorMatrix" class="ColourFX" base-class="FilterEffect" target-kind="object" eval-order="definition" aliases="feColourMatrix">
+      <include group="filter-primitive"/>
+      <include group="filter-in"/>
+      <attr name="values" field="Values" codec="number-list" hook="apply_matrix_values" read-hook="read_matrix_values"/>
+      <attr name="type" field="Mode" codec="enum" enum="CM_SVG" ns="any"/>
+    </element>
+
+    <element name="feConvolveMatrix" class="ConvolveFX" base-class="FilterEffect" target-kind="object" eval-order="definition">
+      <include group="filter-primitive"/>
+      <include group="filter-in"/>
+      <attr name="kernelMatrix" field="Matrix" codec="number-list"/>
+      <attr name="divisor" field="Divisor"/>
+      <attr name="bias" field="Bias"/>
+      <attr name="targetX" field="TargetX"/>
+      <attr name="targetY" field="TargetY"/>
+      <attr name="preserveAlpha" field="PreserveAlpha" codec="bool"/>
+      <attr name="edgeMode" field="EdgeMode" codec="enum"/>
+      <attr name="kernelUnitLength" codec="number-opt-pair">
+        <bind slot="0" field="UnitX"/>
+        <bind slot="1" field="UnitY" fallback-slot="0"/>
+      </attr>
+      <attr name="order" codec="int-opt-pair" status="deferred"/>
+    </element>
+
+    <element name="feComposite" class="CompositeFX" base-class="FilterEffect" target-kind="object" eval-order="definition">
+      <include group="filter-primitive"/>
+      <include group="filter-in"/>
+      <attr name="in2" codec="filter-input" ns="any">
+        <input type-field="MixType" ref-field="Mix" allow-none="true" allow-paint="true"/>
+      </attr>
+      <attr name="operator" field="Operator" codec="enum" enum="OP_SVG"/>
+      <attr name="k1" field="K1"/>
+      <attr name="k2" field="K2"/>
+      <attr name="k3" field="K3"/>
+      <attr name="k4" field="K4"/>
+    </element>
+
+    <element name="feBlend" class="CompositeFX" base-class="FilterEffect" target-kind="object" eval-order="definition">
+      <include group="filter-primitive"/>
+      <include group="filter-in"/>
+      <attr name="in2" codec="filter-input" ns="any">
+        <input type-field="MixType" ref-field="Mix" allow-none="true" allow-paint="true"/>
+      </attr>
+      <attr name="mode" field="Operator" codec="enum" enum="OP_SVG"/>
+    </element>
+
+    <element name="feFlood" class="FloodFX" base-class="FilterEffect" target-kind="object" eval-order="definition">
+      <include group="filter-primitive"/>
+      <attr name="flood-color" field="Colour" codec="colour" aliases="flood-colour" domain="presentation"/>
+      <attr name="flood-opacity" field="Opacity" codec="number" domain="presentation" min="0" max="1" clamp="true"/>
+    </element>
+
+    <element name="feTurbulence" class="TurbulenceFX" base-class="FilterEffect" target-kind="object" eval-order="definition">
+      <include group="filter-primitive"/>
+      <attr name="baseFrequency" codec="number-opt-pair">
+        <bind slot="0" field="FX"/>
+        <bind slot="1" field="FY" fallback-slot="0"/>
+      </attr>
+      <attr name="numOctaves" field="Octaves"/>
+      <attr name="seed" field="Seed"/>
+      <attr name="stitchTiles" field="Stitch" codec="bool" hook="apply_stitch" read-hook="read_stitch"/>
+      <attr name="type" field="Type" codec="enum" enum="TB_SVG"/>
+    </element>
+
+    <element name="feMorphology" class="MorphologyFX" base-class="FilterEffect" target-kind="object" eval-order="definition">
+      <include group="filter-primitive"/>
+      <include group="filter-in"/>
+      <attr name="radius" codec="number-opt-pair" min="0" clamp="true">
+        <bind slot="0" field="RadiusX"/>
+        <bind slot="1" field="RadiusY" fallback-slot="0"/>
+      </attr>
+      <attr name="operator" field="Operator" codec="enum"/>
+    </element>
+
+    <element name="feImage" class="ImageFX" base-class="FilterEffect" target-kind="object" eval-order="definition" status="partial" aliases="feSource">
+      <include group="filter-primitive"/>
+      <attr name="href" codec="url-ref" hook="apply_filter_image" read-hook="read_filter_image" aliases="xlink:href"/>
+      <attr name="preserveAspectRatio" field="AspectRatio" codec="aspect-ratio" hook="apply_filter_aspect" read-hook="read_filter_aspect"/>
+    </element>
+
+    <element name="feComponentTransfer" class="RemapFX" base-class="FilterEffect" target-kind="object" eval-order="definition">
+      <include group="filter-primitive"/>
+      <include group="filter-in"/>
+    </element>
+
+    <element name="feDiffuseLighting" class="LightingFX" base-class="FilterEffect" target-kind="object" eval-order="definition">
+      <include group="filter-primitive"/>
+      <include group="filter-in"/>
+      <attr name="surfaceScale" field="Scale"/>
+      <attr name="diffuseConstant" field="Constant"/>
+      <attr name="lighting-color" field="Colour" codec="colour" aliases="lighting-colour" domain="presentation"/>
+      <attr name="kernelUnitLength" codec="number-opt-pair">
+        <bind slot="0" field="UnitX"/>
+        <bind slot="1" field="UnitY" fallback-slot="0"/>
+      </attr>
+    </element>
+
+    <element name="feSpecularLighting" class="LightingFX" base-class="FilterEffect" target-kind="object" eval-order="definition">
+      <include group="filter-primitive"/>
+      <include group="filter-in"/>
+      <attr name="surfaceScale" field="Scale"/>
+      <attr name="specularConstant" field="Constant"/>
+      <attr name="specularExponent" field="Exponent"/>
+      <attr name="lighting-color" field="Colour" codec="colour" aliases="lighting-colour" domain="presentation"/>
+      <attr name="kernelUnitLength" codec="number-opt-pair">
+        <bind slot="0" field="UnitX"/>
+        <bind slot="1" field="UnitY" fallback-slot="0"/>
+      </attr>
+    </element>
+
+    <element name="feDisplacementMap" class="DisplacementFX" base-class="FilterEffect" target-kind="object" eval-order="definition">
+      <include group="filter-primitive"/>
+      <include group="filter-in"/>
+      <attr name="in2" codec="filter-input" ns="any">
+        <input type-field="MixType" ref-field="Mix" allow-none="true" allow-paint="true"/>
+      </attr>
+      <attr name="scale" field="Scale"/>
+      <attr name="xChannelSelector" field="XChannel" codec="enum" enum="CMP_RGBA"/>
+      <attr name="yChannelSelector" field="YChannel" codec="enum" enum="CMP_RGBA"/>
+      <attr name="vectorMap" field="VectorMap" codec="effect-ref" ns="any"/>
+    </element>
+
+    <element name="feTile" class="TileFX" base-class="FilterEffect" target-kind="object" eval-order="definition">
+      <include group="filter-primitive"/>
+      <include group="filter-in"/>
+      <auto-fields ns="any" unit-context="primitive-diag" exclude="XMLDef,Next,Prev,Target,Input,Mix,Compliance"/>
+    </element>
+
+    <element name="feDropShadow" class="BlurFX" base-class="FilterEffect" target-kind="object"
+             eval-order="definition" spec="fe1">
+      <include group="filter-in"/>
+      <attr name="stdDeviation" codec="number-opt-pair" min="0" clamp="true">
+        <bind slot="0" field="SX"/>
+        <bind slot="1" field="SY" fallback-slot="0"/>
+      </attr>
+      <attr name="dx" codec="number" hook="apply_shadow_field" read-hook="read_shadow_field"/>
+      <attr name="dy" codec="number" hook="apply_shadow_field" read-hook="read_shadow_field"/>
+      <attr name="flood-color" aliases="flood-colour" codec="colour" domain="presentation"
+            hook="apply_shadow_field" read-hook="read_shadow_field"/>
+      <attr name="flood-opacity" codec="number" domain="presentation" min="0" max="1" clamp="true"
+            hook="apply_shadow_field" read-hook="read_shadow_field"/>
+      <attr name="x" codec="length" unit-context="primitive-x" hook="apply_shadow_field" read-hook="read_shadow_field"/>
+      <attr name="y" codec="length" unit-context="primitive-y" hook="apply_shadow_field" read-hook="read_shadow_field"/>
+      <attr name="width" codec="length" unit-context="primitive-x" min="0" clamp="true"
+            hook="apply_shadow_field" read-hook="read_shadow_field"/>
+      <attr name="height" codec="length" unit-context="primitive-y" min="0" clamp="true"
+            hook="apply_shadow_field" read-hook="read_shadow_field"/>
+    </element>
+
+    <element name="feCellular" class="CellularFX" base-class="FilterEffect" ns="xvg" spec="xvg" target-kind="object" eval-order="definition">
+      <include group="filter-primitive"/>
+      <auto-fields ns="any" unit-context="primitive-diag" exclude="XMLDef,Next,Prev,Target,Input,Mix,Compliance"/>
+      <attr name="origin" codec="length-pair" ns="any">
+        <bind slot="0" field="OriginX" unit-context="primitive-x"/>
+        <bind slot="1" field="OriginY" unit-context="primitive-y"/>
+      </attr>
+      <attr name="cellSize" codec="length-opt-pair" ns="any">
+        <bind slot="0" field="CellWidth" unit-context="primitive-x"/>
+        <bind slot="1" field="CellHeight" unit-context="primitive-y" fallback-slot="0"/>
+      </attr>
+      <attr name="period" codec="int-opt-pair" ns="any" min="0">
+        <bind slot="0" field="PeriodX"/>
+        <bind slot="1" field="PeriodY"/>
+      </attr>
+    </element>
+
+    <element name="feCellStructure" class="CellStructureFX" base-class="FilterEffect" ns="xvg" spec="xvg" target-kind="object" eval-order="definition">
+      <include group="filter-primitive"/>
+      <auto-fields ns="any" unit-context="primitive-diag" exclude="XMLDef,Next,Prev,Target,Input,Mix,Compliance"/>
+      <attr name="origin" codec="length-pair" ns="any">
+        <bind slot="0" field="OriginX" unit-context="primitive-x"/>
+        <bind slot="1" field="OriginY" unit-context="primitive-y"/>
+      </attr>
+      <attr name="cellSize" codec="length-opt-pair" ns="any">
+        <bind slot="0" field="CellWidth" unit-context="primitive-x"/>
+        <bind slot="1" field="CellHeight" unit-context="primitive-y" fallback-slot="0"/>
+      </attr>
+      <attr name="period" codec="int-opt-pair" ns="any" min="0">
+        <bind slot="0" field="PeriodX"/>
+        <bind slot="1" field="PeriodY"/>
+      </attr>
+      <attr name="field" field="FieldFilter" codec="effect-ref" ns="any"/>
+    </element>
+
+    <element name="feChannel" class="ChannelFX" base-class="FilterEffect" ns="xvg" spec="xvg" target-kind="object" eval-order="definition">
+      <include group="filter-primitive"/>
+      <include group="filter-in"/>
+      <auto-fields ns="any" unit-context="primitive-diag" exclude="XMLDef,Next,Prev,Target,Input,Mix,Compliance"/>
+    </element>
+
+    <element name="feContour" class="ContourFX" base-class="FilterEffect" ns="xvg" spec="xvg" target-kind="object" eval-order="definition">
+      <include group="filter-primitive"/>
+      <include group="filter-in"/>
+      <auto-fields ns="any" unit-context="primitive-diag" exclude="XMLDef,Next,Prev,Target,Input,Mix,Compliance"/>
+    </element>
+
+    <element name="feEdge" class="EdgeFX" base-class="FilterEffect" ns="xvg" spec="xvg" target-kind="object" eval-order="definition">
+      <include group="filter-primitive"/>
+      <include group="filter-in"/>
+      <auto-fields ns="any" unit-context="primitive-diag" exclude="XMLDef,Next,Prev,Target,Input,Mix,Compliance"/>
+    </element>
+
+    <element name="feFlow" class="FlowFX" base-class="FilterEffect" ns="xvg" spec="xvg" target-kind="object" eval-order="definition">
+      <include group="filter-primitive"/>
+      <include group="filter-in"/>
+      <auto-fields ns="any" unit-context="primitive-diag" exclude="XMLDef,Next,Prev,Target,Input,Mix,Compliance"/>
+      <attr name="field" field="FieldFilter" codec="effect-ref" ns="any"/>
+    </element>
+
+    <element name="feFractalNoise" class="TurbulenceFX" base-class="FilterEffect" ns="xvg" spec="xvg" target-kind="object" eval-order="definition">
+      <include group="filter-primitive"/>
+      <auto-fields ns="any" unit-context="primitive-diag" exclude="XMLDef,Next,Prev,Target,Input,Mix,Compliance"/>
+      <attr name="origin" codec="length-pair" ns="any">
+        <bind slot="0" field="OriginX" unit-context="primitive-x"/>
+        <bind slot="1" field="OriginY" unit-context="primitive-y"/>
+      </attr>
+      <attr name="baseFrequency" codec="number-opt-pair" ns="any">
+        <bind slot="0" field="FX"/>
+        <bind slot="1" field="FY" fallback-slot="0"/>
+      </attr>
+      <attr name="numOctaves" field="Octaves" ns="any"/>
+      <attr name="stitchTiles" field="Stitch" codec="bool" hook="apply_stitch" read-hook="read_stitch" ns="any"/>
+      <attr name="type" field="Type" codec="enum" enum="TB_SVG" ns="any"/>
+    </element>
+
+    <element name="feGabor" class="GaborFX" base-class="FilterEffect" ns="xvg" spec="xvg" target-kind="object" eval-order="definition">
+      <include group="filter-primitive"/>
+      <auto-fields ns="any" unit-context="primitive-diag" exclude="XMLDef,Next,Prev,Target,Input,Mix,Compliance"/>
+      <attr name="origin" codec="length-pair" ns="any">
+        <bind slot="0" field="OriginX" unit-context="primitive-x"/>
+        <bind slot="1" field="OriginY" unit-context="primitive-y"/>
+      </attr>
+      <attr name="field" field="FieldFilter" codec="effect-ref" ns="any"/>
+    </element>
+
+    <element name="feGradientMap" class="GradientMapFX" base-class="FilterEffect" ns="xvg" spec="xvg" target-kind="object" eval-order="definition">
+      <include group="filter-primitive"/>
+      <include group="filter-in"/>
+      <auto-fields ns="any" unit-context="primitive-diag" exclude="XMLDef,Next,Prev,Target,Input,Mix,Compliance"/>
+    </element>
+
+    <element name="feHalftone" class="HalftoneFX" base-class="FilterEffect" ns="xvg" spec="xvg" target-kind="object" eval-order="definition">
+      <include group="filter-primitive"/>
+      <include group="filter-in"/>
+      <auto-fields ns="any" unit-context="primitive-diag" exclude="XMLDef,Next,Prev,Target,Input,Mix,Compliance"/>
+      <attr name="origin" codec="length-pair" ns="any">
+        <bind slot="0" field="OriginX" unit-context="primitive-x"/>
+        <bind slot="1" field="OriginY" unit-context="primitive-y"/>
+      </attr>
+      <attr name="dotOffset" codec="length-pair" ns="any">
+        <bind slot="0" field="DotOffsetX" unit-context="primitive-x"/>
+        <bind slot="1" field="DotOffsetY" unit-context="primitive-y"/>
+      </attr>
+      <attr name="threshold" codec="number-pair" ns="any" min="0" max="1">
+        <bind slot="0" field="ThresholdMin"/>
+        <bind slot="1" field="ThresholdMax"/>
+        <constraint expr="slot[0] &lt;= slot[1]"/>
+      </attr>
+    </element>
+
+    <element name="feMath" class="MathFX" base-class="FilterEffect" ns="xvg" spec="xvg" target-kind="object" eval-order="definition">
+      <include group="filter-primitive"/>
+      <include group="filter-in"/>
+      <auto-fields ns="any" unit-context="primitive-diag" exclude="XMLDef,Next,Prev,Target,Input,Mix,Compliance"/>
+    </element>
+
+    <element name="feLookup" class="LookupFX" base-class="FilterEffect" ns="xvg" spec="xvg" target-kind="object" eval-order="definition">
+      <include group="filter-primitive"/>
+      <include group="filter-in"/>
+      <auto-fields ns="any" unit-context="primitive-diag" exclude="XMLDef,Next,Prev,Target,Input,Mix,Compliance"/>
+    </element>
+
+    <element name="feMotionBlur" class="MotionBlurFX" base-class="FilterEffect" ns="xvg" spec="xvg" target-kind="object" eval-order="definition">
+      <include group="filter-primitive"/>
+      <include group="filter-in"/>
+      <auto-fields ns="any" unit-context="primitive-diag" exclude="XMLDef,Next,Prev,Target,Input,Mix,Compliance"/>
+    </element>
+
+    <element name="fePaving" class="PavingFX" base-class="FilterEffect" ns="xvg" spec="xvg" target-kind="object" eval-order="definition">
+      <include group="filter-primitive"/>
+      <include group="filter-in"/>
+      <auto-fields ns="any" unit-context="primitive-diag" exclude="XMLDef,Next,Prev,Target,Input,Mix,Compliance"/>
+      <attr name="origin" codec="length-pair" ns="any">
+        <bind slot="0" field="OriginX" unit-context="primitive-x"/>
+        <bind slot="1" field="OriginY" unit-context="primitive-y"/>
+      </attr>
+    </element>
+
+    <element name="fePercentile" class="PercentileFX" base-class="FilterEffect" ns="xvg" spec="xvg" target-kind="object" eval-order="definition">
+      <include group="filter-primitive"/>
+      <include group="filter-in"/>
+      <auto-fields ns="any" unit-context="primitive-diag" exclude="XMLDef,Next,Prev,Target,Input,Mix,Compliance"/>
+    </element>
+
+    <element name="feRadialBlur" class="RadialBlurFX" base-class="FilterEffect" ns="xvg" spec="xvg" target-kind="object" eval-order="definition">
+      <include group="filter-primitive"/>
+      <include group="filter-in"/>
+      <auto-fields ns="any" unit-context="primitive-diag" exclude="XMLDef,Next,Prev,Target,Input,Mix,Compliance"/>
+    </element>
+
+    <element name="feRefraction" class="RefractionFX" base-class="FilterEffect" ns="xvg" spec="xvg" target-kind="object" eval-order="definition">
+      <include group="filter-primitive"/>
+      <include group="filter-in"/>
+      <auto-fields ns="any" unit-context="primitive-diag" exclude="XMLDef,Next,Prev,Target,Input,Mix,Compliance"/>
+    </element>
+
+    <element name="feScatter" class="ScatterFX" base-class="FilterEffect" ns="xvg" spec="xvg" target-kind="object" eval-order="definition">
+      <include group="filter-primitive"/>
+      <include group="filter-in"/>
+      <auto-fields ns="any" unit-context="primitive-diag" exclude="XMLDef,Next,Prev,Target,Input,Mix,Compliance"/>
+      <attr name="background" field="BkgdFilter" codec="effect-ref" ns="any"/>
+    </element>
+
+    <element name="feSymmetry" class="SymmetryFX" base-class="FilterEffect" ns="xvg" spec="xvg" target-kind="object" eval-order="definition">
+      <include group="filter-primitive"/>
+      <include group="filter-in"/>
+      <auto-fields ns="any" unit-context="primitive-diag" exclude="XMLDef,Next,Prev,Target,Input,Mix,Compliance"/>
+    </element>
+
+    <element name="feWeave" class="WeaveFX" base-class="FilterEffect" ns="xvg" spec="xvg" target-kind="object" eval-order="definition">
+      <include group="filter-primitive"/>
+      <auto-fields ns="any" unit-context="primitive-diag" exclude="XMLDef,Next,Prev,Target,Input,Mix,Compliance"/>
+    </element>
+
+    <element name="feLighting" class="LightingFX" base-class="FilterEffect" ns="xvg" spec="xvg" target-kind="object" eval-order="definition">
+      <include group="filter-primitive"/>
+      <include group="filter-in"/>
+      <auto-fields ns="any" unit-context="primitive-diag" exclude="XMLDef,Next,Prev,Target,Input,Mix,Compliance,Type,MatcapPath"/>
+      <attr name="kernelUnitLength" codec="number-opt-pair" ns="any">
+        <bind slot="0" field="UnitX"/>
+        <bind slot="1" field="UnitY" fallback-slot="0"/>
+      </attr>
+      <attr name="surfaceScale" field="Scale" ns="any"/>
+      <attr name="lighting-color" field="Colour" codec="colour" aliases="lighting-colour"/>
+      <attr name="normalMap" field="NormalMap" codec="effect-ref" ns="any"/>
+      <attr name="occlusionMap" field="OcclusionMap" codec="effect-ref" ns="any"/>
+      <attr name="roughnessMap" field="RoughnessMap" codec="effect-ref" ns="any"/>
+    </element>
+
+    <element name="feNormalMap" class="LightingFX" base-class="FilterEffect" ns="xvg" spec="xvg" target-kind="object" eval-order="definition">
+      <include group="filter-primitive"/>
+      <include group="filter-in"/>
+      <auto-fields ns="any" unit-context="primitive-diag" exclude="XMLDef,Next,Prev,Target,Input,Mix,Compliance,Type,MatcapPath"/>
+      <attr name="kernelUnitLength" codec="number-opt-pair" ns="any">
+        <bind slot="0" field="UnitX"/>
+        <bind slot="1" field="UnitY" fallback-slot="0"/>
+      </attr>
+      <attr name="surfaceScale" field="Scale" ns="any"/>
+      <attr name="lighting-color" field="Colour" codec="colour" aliases="lighting-colour"/>
+      <attr name="normalMap" field="NormalMap" codec="effect-ref" ns="any"/>
+    </element>
+
+    <element name="linearGradient" class="GradientLinear" base-class="Gradient" target-kind="object" eval-order="definition" invalidate="gradient-stops">
+      <include group="gradient-common"/>
+      <attr name="x1" field="X1" unit-context="object-bbox-x"/>
+      <attr name="y1" field="Y1" unit-context="object-bbox-y"/>
+      <attr name="x2" field="X2" unit-context="object-bbox-x"/>
+      <attr name="y2" field="Y2" unit-context="object-bbox-y"/>
+    </element>
+
+    <element name="radialGradient" class="GradientRadial" base-class="Gradient" target-kind="object" eval-order="definition" invalidate="gradient-stops">
+      <include group="gradient-common"/>
+      <attr name="cx" field="CX" unit-context="object-bbox-x"/>
+      <attr name="cy" field="CY" unit-context="object-bbox-y"/>
+      <attr name="r" field="Radius" unit-context="object-bbox-x"/>
+      <attr name="fx" field="FX" unit-context="object-bbox-x"/>
+      <attr name="fy" field="FY" unit-context="object-bbox-y"/>
+      <attr name="fr" field="FocalRadius" unit-context="object-bbox-x"/>
+    </element>
+
+    <element name="conicGradient" class="GradientConic" base-class="Gradient" target-kind="object" eval-order="definition" invalidate="gradient-stops">
+      <include group="gradient-common"/>
+      <attr name="cx" field="CX" unit-context="object-bbox-x"/>
+      <attr name="cy" field="CY" unit-context="object-bbox-y"/>
+      <attr name="r" field="Radius" unit-context="object-bbox-x"/>
+      <attr name="span" field="Span"/>
+      <auto-fields ns="any" unit-context="primitive-diag" exclude="XMLDef,Next,Prev,Target,Input,Mix,Compliance,CX,CY,Radius,Span"/>
+    </element>
+
+    <element name="diamondGradient" class="GradientDiamond" base-class="Gradient" target-kind="object" eval-order="definition" invalidate="gradient-stops">
+      <include group="gradient-common"/>
+      <attr name="cx" field="CX" unit-context="object-bbox-x"/>
+      <attr name="cy" field="CY" unit-context="object-bbox-y"/>
+      <attr name="r" field="Radius" unit-context="object-bbox-x"/>
+      <auto-fields ns="any" unit-context="primitive-diag" exclude="XMLDef,Next,Prev,Target,Input,Mix,Compliance,CX,CY,Radius"/>
+    </element>
+
+    <element name="distalGradient" class="GradientDistal" base-class="Gradient" target-kind="object" eval-order="definition" invalidate="gradient-stops">
+      <include group="gradient-common"/>
+      <attr name="r" field="Radius" unit-context="object-bbox-x"/>
+      <attr name="innerRadius" field="InnerRadius" unit-context="object-bbox-x"/>
+      <attr name="floor" field="Floor"/>
+      <attr name="multiplier" field="Multiplier"/>
+      <auto-fields ns="any" unit-context="primitive-diag" exclude="XMLDef,Next,Prev,Target,Input,Mix,Compliance,Radius,InnerRadius,Floor,Multiplier"/>
+    </element>
+
+    <element name="contourGradient" class="GradientContour" base-class="Gradient" target-kind="object" eval-order="definition" invalidate="gradient-stops">
+      <include group="gradient-common"/>
+      <attr name="floor" field="Floor"/>
+      <attr name="multiplier" field="Multiplier"/>
+      <auto-fields ns="any" unit-context="primitive-diag" exclude="XMLDef,Next,Prev,Target,Input,Mix,Compliance,Floor,Multiplier"/>
+    </element>
+
+    <element name="meshgradient" class="GradientMesh" base-class="Gradient" target-kind="object" eval-order="definition" invalidate="gradient-stops">
+      <include group="gradient-common"/>
+      <attr name="type" field="Mode"/>
+    </element>
+
+    <element name="diffusionGradient" class="GradientDiffusion" base-class="Gradient" target-kind="object" eval-order="definition" invalidate="gradient-stops">
+      <include group="gradient-common"/>
+    </element>
+
+    <element name="pattern" class="VectorPattern" target-kind="object" eval-order="definition" invalidate="pattern-tile">
+      <attr name="x" field="X" codec="length" ns="any" unit-context="object-bbox-x"/>
+      <attr name="y" field="Y" codec="length" ns="any" unit-context="object-bbox-y"/>
+      <attr name="width" field="Width" codec="length" ns="any" unit-context="object-bbox-x" min="0" clamp="true"/>
+      <attr name="height" field="Height" codec="length" ns="any" unit-context="object-bbox-y" min="0" clamp="true"/>
+      <attr name="patternUnits" field="Units" codec="enum" enum="VUNIT"/>
+      <attr name="patternContentUnits" field="ContentUnits" codec="enum" enum="VUNIT"/>
+      <attr name="patternTransform" field="Transform" codec="transform" hook="apply_definition_transform" read-hook="read_definition_transform"/>
+      <attr name="viewBox" codec="viewbox" hook="apply_pattern_viewbox" read-hook="read_pattern_viewbox"/>
+      <attr name="preserveAspectRatio" field="AspectRatio" codec="aspect-ratio" hook="apply_filter_aspect" read-hook="read_filter_aspect"/>
+      <attr name="opacity" field="Opacity" codec="number" ns="any" min="0" max="1" clamp="true"/>
+    </element>
+
+    <element name="clipPath" class="VectorClip" target-kind="object" eval-order="definition" invalidate="clip-viewport">
+      <attr name="clipPathUnits" field="Units" codec="enum" hook="apply_clip_units" read-hook="read_clip_units" enum="VUNIT"/>
+      <attr name="transform" codec="transform" hook="apply_definition_transform" read-hook="read_definition_transform"/>
+    </element>
+
+    <element name="mask" class="VectorClip" target-kind="object" eval-order="definition" status="partial" invalidate="clip-viewport">
+      <attr name="maskUnits" field="Units" codec="enum" hook="apply_clip_units" read-hook="read_clip_units" enum="VUNIT"/>
+      <attr name="transform" codec="transform" hook="apply_definition_transform" read-hook="read_definition_transform"/>
+      <attr name="x" codec="length" status="deferred"/>
+      <attr name="y" codec="length" status="deferred"/>
+      <attr name="width" codec="length" status="deferred"/>
+      <attr name="height" codec="length" status="deferred"/>
+      <attr name="maskContentUnits" codec="enum" status="deferred"/>
+    </element>
+
+    <element name="stop" class="GradientStop" target-kind="subelement" parent-class="Gradient" sub-storage="array-field" sub-field="Stops" eval-order="definition">
+      <attr name="offset" codec="length" member="Offset" unit-context="fraction" min="0" max="1" clamp="true"/>
+      <attr name="stop-color" codec="colour" member="RGB" aliases="stop-colour" domain="presentation"/>
+      <attr name="stop-opacity" codec="number" member="RGB.Alpha" min="0" max="1" clamp="true" domain="presentation"/>
+    </element>
+
+    <element name="feFuncR" class="RemapTransfer" target-kind="subelement" parent-class="RemapFX" sub-storage="struct-field" sub-field="RedTransfer" eval-order="definition">
+      <include group="transfer"/>
+    </element>
+
+    <element name="feFuncG" class="RemapTransfer" target-kind="subelement" parent-class="RemapFX" sub-storage="struct-field" sub-field="GreenTransfer" eval-order="definition">
+      <include group="transfer"/>
+    </element>
+
+    <element name="feFuncB" class="RemapTransfer" target-kind="subelement" parent-class="RemapFX" sub-storage="struct-field" sub-field="BlueTransfer" eval-order="definition">
+      <include group="transfer"/>
+    </element>
+
+    <element name="feFuncA" class="RemapTransfer" target-kind="subelement" parent-class="RemapFX" sub-storage="struct-field" sub-field="AlphaTransfer" eval-order="definition">
+      <include group="transfer"/>
+    </element>
+
+    <element name="feDistantLight" class="LightGeometry" target-kind="subelement" parent-class="LightingFX" sub-storage="indexed-api" sub-field="Light" eval-order="definition">
+      <attr name="azimuth" codec="number" member="Azimuth"/>
+      <attr name="elevation" codec="number" member="Elevation"/>
+      <include group="light-options"/>
+    </element>
+
+    <element name="fePointLight" class="LightGeometry" target-kind="subelement" parent-class="LightingFX" sub-storage="indexed-api" sub-field="Light" eval-order="definition">
+      <include group="point-light"/>
+      <include group="light-options"/>
+    </element>
+
+    <element name="feSpotLight" class="LightGeometry" target-kind="subelement" parent-class="LightingFX" sub-storage="indexed-api" sub-field="Light" eval-order="definition">
+      <include group="point-light"/>
+      <include group="light-options"/>
+      <attr name="pointsAtX" codec="number" member="PX"/>
+      <attr name="pointsAtY" codec="number" member="PY"/>
+      <attr name="pointsAtZ" codec="number" member="PZ"/>
+      <attr name="specularExponent" codec="number" member="Exponent"/>
+      <attr name="limitingConeAngle" codec="number" member="ConeAngle"/>
+    </element>
+
+    <element name="feMergeNode" class="MergeLayer" target-kind="subelement" parent-class="MergeFX" sub-storage="array-field" sub-field="Layers" eval-order="definition">
+      <attr name="in" codec="filter-input" hook="apply_layer_input" read-hook="read_layer_input" aliases="source" ns="any"/>
+      <attr name="opacity" codec="number" member="Opacity" ns="xvg" min="0" max="1" clamp="true"/>
+      <attr name="enabled" codec="bool" member="Enabled" ns="xvg"/>
+    </element>
+
+    <element name="particle" class="ScatterParticle" ns="xvg" spec="xvg" target-kind="subelement" parent-class="ScatterFX" sub-storage="array-field" sub-field="Particles" eval-order="definition">
+      <attr name="in" codec="filter-input" hook="apply_layer_input" read-hook="read_layer_input" ns="any"/>
+      <attr name="weight" codec="number" member="Weight" ns="any" min="0" clamp="true"/>
+      <attr name="rect" codec="number-list" hook="apply_particle_rect" read-hook="read_particle_rect" ns="any"/>
+    </element>
+
+    <element name="param" class="FilterEffect" ns="xvg" spec="xvg" target-kind="subelement" parent-class="FilterEffect" sub-storage="key-api" sub-field="Key" eval-order="definition">
+      <attr name="in" codec="filter-input" ns="any"/>
+      <attr name="min" codec="length" ns="any"/>
+      <attr name="max" codec="length" ns="any"/>
+      <attr name="channel" codec="string" ns="any"/>
+      <attr name="transfer" codec="string" ns="any"/>
+      <attr name="edge" codec="string" ns="any"/>
+    </element>
+
+    <element name="transition" class="VectorTransition" ns="xvg" spec="xvg" target-kind="object" eval-order="definition" aliases="pathTransition">
+      <attr name="stops" codec="custom" status="deferred"/>
+    </element>
+
+    <element name="transitionStop" class="Transition" ns="xvg" spec="xvg" target-kind="subelement" parent-class="VectorTransition" sub-storage="array-field" sub-field="Stops" eval-order="definition">
+      <attr name="offset" codec="length" member="Offset" unit-context="fraction" min="0" max="1" clamp="true" ns="any"/>
+      <attr name="transform" codec="transform" member="Transform" ns="any"/>
+    </element>
   </elements>
 </svg-animation>

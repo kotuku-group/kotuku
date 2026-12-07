@@ -74,6 +74,7 @@ svgState::svgState(extSVG *SVG) :
 static ERR  animation_timer(extSVG *, int64_t, int64_t);
 static void collect_href_choices(extSVG *, XTag &);
 static std::optional<std::set<std::string>> href_choices(extSVG *, const XTag &);
+static bool is_value_animation(uint32_t);
 static void prepare_value_animations(extSVG *);
 static void resolve_animations(extSVG *);
 static void reset_animation_matrices(extSVG *);

@@ -312,7 +312,8 @@ double anim_base::interpolate_numeric(double From, double To, double Progress) c
 
 // RepeatOffset is the value contributed by each completed iteration when accumulating.
 
-double anim_base::interpolate_numeric(double From, double To, double Progress, double RepeatOffset) const
+double anim_base::interpolate_numeric(double From, double To, double Progress, double RepeatOffset,
+   bool ApplyAdditive) const
 {
    const auto offset = To;
 
@@ -322,7 +323,7 @@ double anim_base::interpolate_numeric(double From, double To, double Progress, d
       To += RepeatOffset * repeat_index;
    }
 
-   if (additive IS ADD::SUM) {
+   if (ApplyAdditive and (additive IS ADD::SUM)) {
       From += offset;
       To   += offset;
    }
@@ -382,7 +383,7 @@ std::string anim_base::get_string()
 // underlying value for to-only and by-only animations, to the number space that is interpolated.  It returns nullopt
 // for an unreadable value, which counts as zero.
 
-template <class PARSE> double anim_base::sample_scalar(PARSE &&Parse)
+template <class PARSE> double anim_base::sample_scalar(PARSE &&Parse, bool ApplyAdditive)
 {
    auto read = [&](std::string_view Value) -> double {
       const std::optional<double> result = Parse(Value);
@@ -445,7 +446,7 @@ template <class PARSE> double anim_base::sample_scalar(PARSE &&Parse)
 
    if (values.empty() and (calc_mode IS CMODE::DISCRETE)) seek_to = discrete_index(2);
    const double repeat_offset = values.empty() ? to_val : read(values.back());
-   return interpolate_numeric(from_val, to_val, seek_to, repeat_offset);
+   return interpolate_numeric(from_val, to_val, seek_to, repeat_offset, ApplyAdditive);
 }
 
 //********************************************************************************************************************
@@ -466,17 +467,17 @@ double anim_base::get_dimension(objVector &, FIELD)
 
 //********************************************************************************************************************
 
-FRGB anim_base::get_colour_value(objVector &Vector)
+FRGB anim_base::get_colour_value(Object &Target)
 {
    const auto property = paint_property(strhash(target_attrib));
    auto read = [&](const std::string &Value, VectorPainter &Painter) {
       std::string value = Value;
       if ((value IS "inherit") or ((property IS SVF_color) and is_current_colour(value))) {
-         auto it = svg->LiveStyles.find(Vector.UID);
+         auto it = svg->LiveStyles.find(Target.UID);
          if (it != svg->LiveStyles.end()) value = resolved_paint(svg, it->second.parent, property);
       }
       else if (is_current_colour(value)) {
-         value = style_value(svg, Vector.UID, SVF_color);
+         value = style_value(svg, Target.UID, SVF_color);
       }
       vec::ReadPainter(nullptr, value, &Painter, nullptr);
    };

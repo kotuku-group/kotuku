@@ -2675,7 +2675,6 @@ content.
 *********************************************************************************************************************/
 
 #include "anim_metrics.cpp"
-#include "anim_light.cpp"
 #include "anim_parsing.cpp"
 #include "anim_motion.cpp"
 #include "anim_transform.cpp"

@@ -96,14 +96,8 @@ static void set_animation_target(anim_base &Anim, const XTag &Tag, XTag **Target
    if (TargetTag) {
       if (auto tag = find_href_tag(Anim.svg, ref)) *TargetTag = tag;
    }
-   OBJECTPTR target;
-   if ((not ref.empty()) and (Anim.svg->Scene->findDef(ref, &target) IS ERR::Okay)) {
-      Anim.target_vector = target->UID;
-   }
-   else {
-      Anim.target_vector = 0;
-      Anim.target_ref = ref;
-   }
+   Anim.target_vector = 0;
+   Anim.target_ref = ref;
 }
 
 //********************************************************************************************************************

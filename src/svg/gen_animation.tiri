@@ -577,7 +577,7 @@ function expandAutoFields(IR:table!, Meta:table!, Element:table!, Tag:table!, Lo
    local exclude = animgen.splitList(animgen.tagAttrib(Tag, 'exclude', 'XMLDef,Next,Prev,Target,Input,Mix'))
    local unit_ctx = choice(Tag, 'unit-context', UNIT_CONTEXTS)
    local colour_aliases = animgen.tagBool(Tag, 'colour-aliases', true)
-   local ns = choice(Tag, 'ns', NS_RULES)
+   local ns = choice(Tag, 'ns', NS_RULES, Element.ns)
 
    for field_name in values(doc.order) do
       local field = doc.fields[field_name]
@@ -598,6 +598,8 @@ function expandAutoFields(IR:table!, Meta:table!, Element:table!, Tag:table!, Lo
          end
       end
 
+      if field.ref_class is 'FilterEffect' then codec = 'effect-ref' end
+
       if not codec then
          Log(f'{Element.name}: auto-fields skips {doc.name}.{field_name} of unmapped type "{field.type}"')
          continue
@@ -609,8 +611,10 @@ function expandAutoFields(IR:table!, Meta:table!, Element:table!, Tag:table!, Lo
 
       local aliases = array<str>
       if colour_aliases then
-         if name.find('Colour') != nil then aliases.push(name.replace('Colour', 'Color')) end
-         if name.find('colour') != nil then aliases.push(name.replace('colour', 'color')) end
+         local alias:str, changes:num = name.replace('Colour', 'Color')
+         if changes > 0 then aliases.push(alias) end
+         alias, changes = name.replace('colour', 'color')
+         if changes > 0 then aliases.push(alias) end
       end
 
       result.push({
@@ -826,7 +830,8 @@ CODEC_FIELD_TYPES <const> = {
 -- Codecs implemented generically by the runtime.  Any other codec needs a hook.
 
 GENERIC_CODECS <const> = array<str> { 'number', 'integer', 'int64', 'length', 'angle', 'number-list', 'string',
-   'url-ref', 'enum', 'flags', 'bool' }
+      'url-ref', 'enum', 'flags', 'bool', 'colour', 'effect-ref', 'filter-input',
+   'number-opt-pair', 'number-pair', 'int-opt-pair', 'length-pair', 'length-opt-pair', 'transform' }
 
 function animgen.validate(IR:table!, Meta:table!):array<str>
    local errors = array<str>
@@ -867,7 +872,19 @@ function animgen.validate(IR:table!, Meta:table!):array<str>
 
       -- Class existence
 
-      local doc = element.class and animgen.loadClass(Meta, element.class)
+      local class_name = element.target_kind is 'subelement' and element.parent_class or element.class
+      local doc = class_name and animgen.loadClass(Meta, class_name)
+      if element.target_kind is 'subelement' then
+         if not element.parent_class or not element.sub_field or element.sub_storage is 'none' then
+            fail(ctx, 'a subelement requires parent-class, sub-field and sub-storage')
+         elseif element.sub_storage in array<str> { 'array-field', 'struct-field' } then
+            local storage = animgen.findField(Meta, element.parent_class, element.base_class, element.sub_field)
+            if not storage or not storage.writable or
+               (storage.read is '' and element.parent_class != 'VectorTransition') then
+               fail(ctx, f'invalid sub-element storage field {element.parent_class}.{element.sub_field}')
+            end
+         end
+      end
       if not doc then fail(ctx, f'class "{element.class ?? ""}" has no documentation in {Meta.class_docs}')
       elseif doc.idstring is '' then fail(ctx, f'class "{element.class}" has no <idstring>') end
       for extra in values(array<str> { element.base_class ?? '', element.parent_class ?? '' }) do
@@ -877,12 +894,16 @@ function animgen.validate(IR:table!, Meta:table!):array<str>
          end
       end
 
-      local qualified = element.ns is 'xvg' and f'xvg:{element.name}' or element.name
-      if element_names[qualified] then fail(ctx, f'duplicate element "{qualified}"') end
-      element_names[qualified] = true
-      local tag_hash = animgen.strhash(qualified)
-      if tag_hashes[tag_hash] then fail(ctx, f'tag hash of "{qualified}" collides with "{tag_hashes[tag_hash]}"') end
-      tag_hashes[tag_hash] = qualified
+      local element_aliases = array<str> { element.name }
+      for alias in values(element.aliases) do element_aliases.push(alias) end
+      for name in values(element_aliases) do
+         local qualified = element.ns is 'xvg' and f'xvg:{name}' or name
+         if element_names[qualified] then fail(ctx, f'duplicate element "{qualified}"') end
+         element_names[qualified] = true
+         local tag_hash = animgen.strhash(qualified)
+         if tag_hashes[tag_hash] then fail(ctx, f'tag hash of "{qualified}" collides with "{tag_hashes[tag_hash]}"') end
+         tag_hashes[tag_hash] = qualified
+      end
 
       local keys = { }
       for attr in values(element.attrs) do
@@ -917,7 +938,8 @@ function animgen.validate(IR:table!, Meta:table!):array<str>
          if not attr.hook then
             if not (attr.codec in GENERIC_CODECS) then
                fail(actx, f'codec "{attr.codec}" on "{attr.name}" requires a hook')
-            elseif not attr.field and #attr.binds is 0 then
+            elseif not attr.field and not attr.member and #attr.binds is 0 and #attr.inputs is 0 and
+               element.sub_storage != 'key-api' then
                fail(actx, f'attribute "{attr.name}" has neither a field nor a hook')
             end
          end
@@ -940,13 +962,23 @@ function animgen.validate(IR:table!, Meta:table!):array<str>
          if attr.min and attr.max and attr.min > attr.max then
             fail(actx, f'attribute "{attr.name}" has min {attr.min} > max {attr.max}')
          end
+         if #attr.binds > 4 then fail(actx, 'an attribute can bind at most four slots') end
          for i, bind in attr.binds do
             if bind.slot != i then fail(bind.context, f'<bind> slots must be contiguous from 0; expected {i}') end
-            if bind.fallback_slot and bind.fallback_slot >= (bind.slot ?? 0) then
+            if bind.fallback_slot != nil and
+               (bind.fallback_slot < 0 or bind.fallback_slot >= i or bind.fallback_slot % 1 != 0) then
                fail(bind.context, 'fallback-slot must refer to a lower slot')
             end
-            if not bind.field or not animgen.findField(Meta, element.class, element.base_class, bind.field) then
+            local bound = bind.field and animgen.findField(Meta, element.class, element.base_class, bind.field)
+            if not bound then
                fail(bind.context, f'<bind> refers to unknown field "{bind.field ?? ""}"')
+            elseif not bound.writable then
+               fail(bind.context, f'<bind> field "{bind.field}" is read-only')
+            end
+         end
+         for constraint in values(attr.constraints) do
+            if constraint != 'slot[0] <= slot[1]' or #attr.binds != 2 then
+               fail(actx, f'unsupported slot constraint "{constraint}"')
             end
          end
          for input in values(attr.inputs) do
@@ -970,6 +1002,9 @@ function animgen.validate(IR:table!, Meta:table!):array<str>
                if not inner or not inner.fields[path[1]] then
                   fail(actx, f'struct member {struct_name}.{attr.member} does not exist')
                end
+            end
+            if attr.count_member and (not st or not st.fields[attr.count_member]) then
+               fail(actx, f'struct {struct_name} has no count member "{attr.count_member}"')
             end
          end
 
@@ -1065,6 +1100,10 @@ function sortedElements(IR:table!):array<table>
    for element in values(IR.elements) do
       local qualified = element.ns is 'xvg' and f'xvg:{element.name}' or element.name
       list.push({ element = element, qualified = qualified, hash = animgen.strhash(qualified) })
+      for alias in values(element.aliases) do
+         local name = element.ns is 'xvg' and f'xvg:{alias}' or alias
+         list.push({ element = element, qualified = name, hash = animgen.strhash(name), alias = true })
+      end
    end
    list.sort((A, B) => A.hash < B.hash)
    return list
@@ -1149,6 +1188,7 @@ function animgen.emitHeader(IR:table!):str
    lines.push('   std::string_view name;      // Primary attribute name')
    lines.push('   uint32_t key_hash;          // Effect stack key shared by aliases: the field hash, or the name hash')
    lines.push('   uint32_t field_hash;        // kt::fieldhash() of the bound field, or 0')
+   lines.push('   uint32_t member_hash;       // Struct member path for a sub-element')
    lines.push('   AnimCodec codec;')
    lines.push('   AnimNsRule ns;')
    lines.push('   AnimDomain domain;')
@@ -1160,6 +1200,7 @@ function animgen.emitHeader(IR:table!):str
    lines.push('   AnimStatus status;')
    lines.push('   bool inherited;')
    lines.push('   bool clamp;')
+   lines.push('   bool ordered_slots;')
    lines.push('   double min, max;            // Infinite when unbounded')
    lines.push('   int16_t enum_id;            // Index into glAnimEnums, or -1')
    lines.push('   uint16_t first_slot, slot_count;')
@@ -1182,6 +1223,8 @@ function animgen.emitHeader(IR:table!):str
    lines.push('   CLASSID class_id;')
    lines.push('   CLASSID base_class_id;')
    lines.push('   AnimTargetKind kind;')
+   lines.push('   AnimSubStorage sub_storage;')
+   lines.push('   uint32_t sub_field_hash;')
    lines.push('   AnimEvalOrder eval_order;')
    lines.push('   AnimSpec spec;')
    lines.push('   AnimStatus status;')
@@ -1202,6 +1245,10 @@ function animgen.emitHeader(IR:table!):str
    end
    lines.push('')
    lines.push('// Generic codec implementations provided by the runtime.')
+   lines.push('static bool apply_anim_subfield(extSVG *, Object *, const AnimTarget &, const AnimAttrDesc &,')
+   lines.push('   const AnimSample &) noexcept;')
+   lines.push('static bool read_anim_subfield(extSVG *, Object *, const AnimTarget &, const AnimAttrDesc &,')
+   lines.push('   std::string &) noexcept;')
    lines.push('static bool apply_anim_field(extSVG *, Object *, const AnimTarget &, const AnimAttrDesc &,\n' ..
       '   const AnimSample &) noexcept;')
    lines.push('static bool read_anim_field(extSVG *, Object *, const AnimTarget &, const AnimAttrDesc &,\n' ..
@@ -1260,6 +1307,41 @@ function animgen.emitSource(IR:table!, Meta:table!):str
    lines.push('}};')
    lines.push('')
 
+   -- Generate typed member access only for the structs used by the specification.
+   local structs = { }
+   local struct_names = array<str>
+   for element in values(IR.elements) do
+      if element.target_kind != 'subelement' then continue end
+      for attr in values(element.attrs) do
+         if not attr.member or (attr.hook and attr.read_hook) then continue end
+         local name = attr.struct ?? element.class
+         if not structs[name] then
+            structs[name] = { }
+            struct_names.push(name)
+         end
+         structs[name][attr.member] = attr.count_member ?? ''
+      end
+   end
+   struct_names.sort()
+   for name in values(struct_names) do
+      local members = array<str>
+      for member, _ in pairs(structs[name]) do members.push(member) end
+      members.sort()
+      lines.push('template<class Visit>')
+      lines.push(f'static bool visit_anim_member({name} &Value, uint32_t Member, Visit &&Visitor)')
+      lines.push('{')
+      lines.push('   switch (Member) {')
+      for member in values(members) do
+         local count = structs[name][member]
+         local args = count is '' and f'Value.{member}' or f'Value.{member}, Value.{count}'
+         lines.push(f'      case kt::strhash({cppString(member)}): return Visitor({args});')
+      end
+      lines.push('      default: return false;')
+      lines.push('   }')
+      lines.push('}')
+      lines.push('')
+   end
+
    -- Attributes, keys, slots and inputs, grouped by element in tag hash order
 
    local elements = sortedElements(IR)
@@ -1276,7 +1358,8 @@ function animgen.emitSource(IR:table!, Meta:table!):str
       for attr in values(element.attrs) do
          local first_slot, first_input = slot_count, input_count
          for bind in values(attr.binds) do
-            slot_lines.push(f'   {{ kt::fieldhash({cppString(bind.field)}), {bind.fallback_slot ?? -1}, ' ..
+            local fallback = bind.fallback_slot is nil ? -1 : bind.fallback_slot
+            slot_lines.push(f'   {{ kt::fieldhash({cppString(bind.field)}), {fallback}, ' ..
                f'AnimUnitCtx::{animgen.enumerator(bind.unit_ctx ?? attr.unit_ctx)} }},')
             slot_count++
          end
@@ -1288,19 +1371,22 @@ function animgen.emitSource(IR:table!, Meta:table!):str
          end
 
          local field_hash = attr.field and f'kt::fieldhash({cppString(attr.field)})' or '0'
-         local key_hash = attr.field and field_hash or hashOf(attr.name)
+         local member_hash = attr.member and hashOf(attr.member) or '0'
+         local key_hash = attr.field and field_hash or (attr.member and member_hash or hashOf(attr.name))
          local invalidate = array<str>
          for flag in values(attr.invalidate) do invalidate.push(f'AnimInvalidate::{animgen.enumerator(flag)}') end
          local invalidate_text = #invalidate > 0 and invalidate.concat('|') or 'AnimInvalidate::NIL'
 
          local row = array<str> {
-            f'{{ {cppString(attr.name)}', key_hash, field_hash, f'AnimCodec::{animgen.enumerator(attr.codec)}',
+            f'{{ {cppString(attr.name)}', key_hash, field_hash, member_hash,
+            f'AnimCodec::{animgen.enumerator(attr.codec)}',
             f'AnimNsRule::{animgen.enumerator(attr.ns)}', f'AnimDomain::{animgen.enumerator(attr.domain)}',
             f'AnimUnitCtx::{animgen.enumerator(attr.unit_ctx)}',
             f'AnimEvalOrder::{animgen.enumerator(attr.eval_order)}',
             f'AnimPropagate::{animgen.enumerator(attr.propagate)}', invalidate_text,
             f'AnimSpec::{animgen.enumerator(attr.spec)}', f'AnimStatus::{animgen.enumerator(attr.status)}',
             attr.inherited and 'true' or 'false', attr.clamp and 'true' or 'false',
+            #attr.constraints > 0 and 'true' or 'false',
             attr.min is nil and '-ANIM_INF' or cppDouble(attr.min),
             attr.max is nil and 'ANIM_INF' or cppDouble(attr.max),
             tostring(attr.enum and enum_ids[attr.enum] or -1), tostring(first_slot), tostring(#attr.binds),
@@ -1332,11 +1418,15 @@ function animgen.emitSource(IR:table!, Meta:table!):str
       end
 
       hashOf(item.qualified)
-      local doc = animgen.loadClass(Meta, element.class)
+      local class_name = element.target_kind is 'subelement' and element.parent_class or element.class
+      local doc = animgen.loadClass(Meta, class_name)
       local base = element.base_class and animgen.loadClass(Meta, element.base_class)
-      element_lines.push(f'   {{ {cppString(item.qualified)}, {animgen.hex(item.hash)}, CLASSID::{doc.idstring}, ' ..
-         f'CLASSID::{base and base.idstring or "NIL"}, AnimTargetKind::{animgen.enumerator(element.target_kind)}, ' ..
-         f'AnimEvalOrder::{animgen.enumerator(element.eval_order)},')
+      local sub_field = element.sub_field and hashOf(element.sub_field) or '0'
+      element_lines.push(f'   {{ {cppString(item.qualified)}, {animgen.hex(item.hash)}, CLASSID::{doc.idstring},')
+      element_lines.push(f'     CLASSID::{base and base.idstring or "NIL"}, ' ..
+         f'AnimTargetKind::{animgen.enumerator(element.target_kind)}, ' ..
+         f'AnimSubStorage::{animgen.enumerator(element.sub_storage)}, {sub_field},')
+      element_lines.push(f'     AnimEvalOrder::{animgen.enumerator(element.eval_order)},')
       element_lines.push(f'     AnimSpec::{animgen.enumerator(element.spec)}, ' ..
          f'AnimStatus::{animgen.enumerator(element.status)}, ' ..
          f'{first_attr}, {attr_count - first_attr}, {first_key}, {key_count - first_key} }},')
@@ -1414,7 +1504,7 @@ static const AnimElementDesc * find_anim_element(uint32_t TagHash) noexcept
 static const AnimElementDesc * find_anim_element(CLASSID ClassID) noexcept
 {
    for (const auto &element : glAnimElements) {
-      if (element.class_id IS ClassID) return &element;
+      if ((element.class_id IS ClassID) and (element.kind != AnimTargetKind::SUBELEMENT)) return &element;
    }
    return nullptr;
 }
@@ -1462,6 +1552,7 @@ static bool apply_generated_attr(extSVG *SVG, Object *Target, const AnimTarget &
 {
    if (Sample.restoring() and Attr.restore_hook) return Attr.restore_hook(SVG, Target, Loc, Attr, Sample);
    if (Attr.hook) return Attr.hook(SVG, Target, Loc, Attr, Sample);
+   if (Loc.kind IS AnimTargetKind::SUBELEMENT) return apply_anim_subfield(SVG, Target, Loc, Attr, Sample);
    return apply_anim_field(SVG, Target, Loc, Attr, Sample);
 }
 
@@ -1469,6 +1560,7 @@ static bool read_generated_attr(extSVG *SVG, Object *Target, const AnimTarget &L
    std::string &Out) noexcept
 {
    if (Attr.read_hook) return Attr.read_hook(SVG, Target, Loc, Attr, Out);
+   if (Loc.kind IS AnimTargetKind::SUBELEMENT) return read_anim_subfield(SVG, Target, Loc, Attr, Out);
    return read_anim_field(SVG, Target, Loc, Attr, Out);
 }]])
    lines.push('')

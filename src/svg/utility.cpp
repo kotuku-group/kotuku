@@ -214,11 +214,13 @@ static std::vector<Transition> process_transition_stops(extSVG *Self, const objX
             else if (iequals("transform", name)) {
                stop.Transform = value;
             }
-            else log.warning("Unable to process stop attribute '%s'", name.c_str());
+            else if (name != "id") log.warning("Unable to process stop attribute '%s'", name.c_str());
          }
          stops.emplace_back(stop);
       }
-      else log.warning("Unknown element in transition, '%s'", scan.name());
+      else if (scan.isTag() and not is_value_animation(svg_tag_hash(scan))) {
+         log.warning("Unknown element in transition, '%s'", scan.name());
+      }
    }
 
    return stops;
@@ -1177,7 +1179,7 @@ public:
 class TagInstance {
    extSVG *m_svg;
    std::list<XTag>::iterator m_copy;
-   size_t m_animations = 0;
+   size_t m_animations = 0, m_targets = 0;
    bool m_copied = false;
 
 public:
@@ -1188,6 +1190,7 @@ public:
       m_copy = Self->TagInstances.emplace(Self->TagInstances.end(), Tag);
       tag = &*m_copy;
       m_animations = Self->Animations.size();
+      m_targets = Self->AnimationTargets.size();
       m_copied = true;
    }
 
@@ -1197,7 +1200,8 @@ public:
    }
 
    ~TagInstance() {
-      if ((m_copied) and (m_svg->Animations.size() IS m_animations)) m_svg->TagInstances.erase(m_copy);
+      if (m_copied and (m_svg->Animations.size() IS m_animations) and
+          (m_svg->AnimationTargets.size() IS m_targets)) m_svg->TagInstances.erase(m_copy);
    }
 
    TagInstance(const TagInstance &) = delete;
@@ -1510,6 +1514,13 @@ static ERR parse_svg(extSVG *Self, std::string_view Path, std::string_view Buffe
    Self->ValueAnimations.clear();
    Self->Animations.clear();
    Self->Animatrix.clear();
+   Self->AnimationTargets.clear();
+   Self->FilterResults.clear();
+   Self->EffectInputs.clear();
+   Self->LightSettings.clear();
+   Self->TransitionStops.clear();
+   Self->AnimatedStops.clear();
+   Self->DropShadows.clear();
    Self->TagInstances.clear();
    Self->AnimEpoch = Self->LastAnimTime = Self->PausedTime = 0;
    if (Self->PauseStart) Self->PauseStart = double(PreciseTime()) / 1000000.0;
