@@ -534,24 +534,56 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     ~int(FOM) OutputMode
   ]])
 
-  enums('CST', { type='int', start=0, comment='Base tiling of the CellStructureFX point process.' },
-    'REGULAR: Square grid.', 'BRICK: Running bond, alternate rows offset by half a tile.',
-    'STAGGERED: Rows offset by successive thirds of a tile.', 'IRREGULAR: Irregular rows and columns.',
-    'IRREGULAR_X: Uniform rows of irregular width.', 'CROSS_2: Interlocking 2:1 herringbone bars.',
-    'CROSS_3: Interlocking 3:1 herringbone bars.', 'BISQUARE: Pythagorean tiling of large and small squares.')
+  enums('CST', { type='int', start=0, comment='Reference point-process tiling presets.' },
+    'REGULAR: Square grid.',
+    'REGULAR_SUBDIVIDED: Subdivided square grid.',
+    'REGULAR_RELAXED: Relaxed fully subdivided square grid.',
+    'REGULAR_SUBDIVIDED_RELAXED: Relaxed partly subdivided square grid.',
+    'BRICK: Rows offset by half a tile.',
+    'STAGGERED: Rows offset by successive thirds of a tile.',
+    'IRREGULAR: Irregular rows and columns.',
+    'IRREGULAR_SUBDIVIDED: Subdivided irregular grid.',
+    'IRREGULAR_X: Uniform rows of irregular width.',
+    'IRREGULAR_X_SUBDIVIDED: Subdivided irregular-width grid.',
+    'CROSS_2: Interlocking 2:1 herringbone bars.',
+    'CROSS_2_SUBDIVIDED: Subdivided interlocking 2:1 bars.',
+    'CROSS_3: Interlocking 3:1 herringbone bars.',
+    'CROSS_3_SUBDIVIDED: Subdivided interlocking 3:1 bars.',
+    'BISQUARE: Large and small interlocking squares.',
+    'BISQUARE_SUBDIVIDED: Subdivided bisquare tiling.',
+    'PAVEMENT: Interlocking squares and rectangles.',
+    'PAVEMENT_SUBDIVIDED: Subdivided squares and rectangles.')
+
+  enums('CSW', { type='int', start=0, comment='Regular window and footprint.' },
+    'NORMALISED_EXPONENTIAL: Normalised radial exponential.',
+    'EXPONENTIAL: Radial exponential.',
+    'TRIANGLE: Radial triangle.',
+    'BOX: Box support.')
+
+  enums('CSF', { type='int', start=0, comment='Reference feature mixtures.' },
+    'CONSTANT: A constant feature value of one.',
+    'SIGNED_GABOR: Signed stringed Gabor.',
+    'POSITIVE_GABOR: Positive stringed Gabor.',
+    'PRIORITY: Highest-priority qualifying kernel across neighbouring cells.',
+    'NEIGHBOUR_MAX: Maximum kernel value across neighbouring cells.',
+    'MARKOV_PLACEHOLDER: Reference fallback with constant features and inversion.',
+    'RESERVED_PLACEHOLDER: Reference fallback for viewer IDs 6 through 8.')
 
   enums('CSM', { type='int', start=0, comment='Output derived by CellStructureFX.' },
-    'INTENSITY: Continuous basis function value.', 'STRUCTURE: Intensity thresholded to a structure map.',
-    'CELL_DISTANCE: Normalised radial distance, 1 at each seed and 0 on the cell boundary.',
-    'CELL_ID: Seeded value in [0, 1) that is constant across each cell.')
+    'INTENSITY: Continuous basis function.',
+    'STRUCTURE: Threshold preview.',
+    'CELL_DISTANCE: Owning-cell boundary profile.',
+    'CELL_ID: Seeded value that is constant within the owning cell.')
 
   klass('CellStructureFX', {
     base='FilterEffect', src='classes/filter_cellstructure.cpp', output='classes/filter_cellstructure_def.c',
-    comment='Cellular point process texture generator.', extended=true,
-    references={ 'CST', 'CSM', 'FOM', 'GBF', 'MCH', 'VSF' }
+    comment='PPTBF cellular texture generator.', extended=true,
+    references={ 'CST', 'CSM', 'CSF', 'CSW', 'FOM', 'GBF', 'MCH', 'VSF' }
   }, [[
     ~vector(struct(GradientStop)) Stops
     ~int(CST) Tiling
+    ~int(CSW) WindowShape
+    ~int(CSF) FeatureMixture
     ~int(CSM) Mode
     ~int(FOM) OutputMode
     ~int(GBF) FieldMode

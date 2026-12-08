@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 
 <!-- CellStructureFX kernels steered by direction fields.  Kernels are stretched across the field direction, so
-     radial fields give rings, tangential fields give rays and gradient fields give streaks along their contours. -->
+     radial fields give rings, tangential fields give rays and gradient fields give streaks along their contours.
+     Each tile uses a different kernel style, so that steering can be compared across a range of shapes. -->
 
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
   xmlns:xvg="http://www.kotuku.dev/xmlns/svg" width="980" height="740" viewBox="0 0 980 740">
@@ -12,8 +13,9 @@
       color-interpolation-filters="sRGB">
       <xvg:feMath operator="position" outputMode="vector" result="position"/>
       <xvg:feMath in="position" operator="subtract" valueB="0.5" outputMode="vector" result="radial"/>
-      <xvg:feCellStructure seed="21" tiling="regular" cellSize="9%" jitter="0.8" cellularBlend="0.35"
-        mergeRadius="1.6" featureFalloff="1.6" featureAnisotropy="3" field="radial" fieldMode="vector">
+      <xvg:feCellStructure shiftX="0.42" tiling="regular" resolution="20" featureMixture="positive-gabor"
+        featureCorrelation="0.8" featureDecay="1.6" windowShape="normalised-exponential" jitter="0.8"
+        cellularBlend="0.35" featureAnisotropy="3" field="radial" fieldMode="vector">
         <stop offset="0" stop-color="#2b1a12"/>
         <stop offset="0.45" stop-color="#9a5a2e"/>
         <stop offset="0.8" stop-color="#e8c48a"/>
@@ -29,9 +31,9 @@
       <xvg:feMath in="radial" operator="vecY" result="y"/>
       <xvg:feMath in="y" operator="negate" result="minus_y"/>
       <xvg:feMath in="minus_y" in2="x" operator="pack" outputMode="vector" result="tangent"/>
-      <xvg:feCellStructure seed="22" tiling="regular" cellSize="8%" jitter="0.9" subdivision="0.5"
-        cellularBlend="0.6" smoothness="0.5" featureFalloff="2" featureAnisotropy="3.5" mode="structure"
-        threshold="0.3" thresholdSoftness="0.15" field="tangent" fieldMode="vector">
+      <xvg:feCellStructure shiftX="0.44" tiling="regular" resolution="30" featureMixture="priority"
+        featureCorrelation="0.6" featureDecay="3" featureNorm="1" featureAnisotropy="3" jitter="0.7" mode="structure"
+        threshold="0.25" thresholdSoftness="0.05" field="tangent" fieldMode="vector">
         <stop offset="0" stop-color="#1d1033"/>
         <stop offset="1" stop-color="#ffcf5a"/>
       </xvg:feCellStructure>
@@ -47,9 +49,10 @@
       <xvg:feMath in="minus_y" in2="x" operator="pack" outputMode="vector" result="tangent"/>
       <xvg:feMath in="radial" operator="multiply" valueB="0.6" outputMode="vector" result="inward"/>
       <xvg:feMath in="tangent" in2="inward" operator="add" outputMode="vector" result="swirl"/>
-      <xvg:feCellStructure seed="23" tiling="regular" cellSize="7%" cellularBlend="0.2"
-        mergeRadius="1.8" featureFalloff="2.5" featureAnisotropy="3.5" field="swirl" fieldMode="vector"
-        colormap="cmap:magma"/>
+      <xvg:feCellStructure shiftX="0.46" tiling="regular" resolution="32" featureMixture="positive-gabor"
+        featureCorrelation="1" featureDecay="1" featureCycles="3" featureCurvature="0.8" featureThickness="0.3"
+        featureAnisotropy="1.2" jitter="0.7" cellularBlend="0" windowShape="normalised-exponential" field="swirl"
+        fieldMode="vector" colormap="cmap:magma"/>
     </filter>
 
     <!-- Luminance from 0 to 0.5 is read as 0 to 180 degrees, so the kernels fan out from left to right. -->
@@ -63,8 +66,9 @@
     <filter id="fan" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
       color-interpolation-filters="sRGB">
       <feImage href="#fan_map" width="220" height="220" result="angles"/>
-      <xvg:feCellStructure seed="24" tiling="brick" cellSize="10% 7%" jitter="0.5" cellularBlend="0.5"
-        featureFalloff="2" featureAnisotropy="3" field="angles" fieldMode="angle" colormap="cmap:mako"/>
+      <xvg:feCellStructure shiftX="0.48" tiling="brick" resolution="15" rescaleX="1.428571"
+        featureMixture="positive-gabor" featureCorrelation="0.8" featureDecay="2" jitter="0.5"
+        cellularBlend="0.5" featureAnisotropy="3" field="angles" fieldMode="angle" colormap="cmap:mako"/>
     </filter>
 
     <!-- Row 2: organic fields -->
@@ -73,9 +77,10 @@
       color-interpolation-filters="sRGB">
       <feTurbulence type="fractalNoise" baseFrequency="0.012" numOctaves="2" seed="5" result="noise"/>
 
-      <xvg:feCellStructure seed="25" tiling="staggered" cellSize="6%" jitter="0.8" cellularBlend="0.25"
-        mergeRadius="1.6" featureFalloff="2.5" featureAnisotropy="4" field="noise" fieldMode="angle"
-        fieldChannel="red">
+      <xvg:feCellStructure shiftX="0.5" tiling="irregular" resolution="48" featureMixture="positive-gabor"
+        featureCorrelation="0" featureDecay="0.8" featureDecayVariation="3" featureAnisotropy="4.5"
+        featureMinKernels="2" featureMaxKernels="5" cellularBlend="0" windowShape="normalised-exponential"
+        warpAmplitude="0.06" warpFrequency="1.5" field="noise" fieldMode="angle" fieldChannel="red">
         <stop offset="0" stop-color="#3a3f47"/>
         <stop offset="0.6" stop-color="#b9bcc2"/>
         <stop offset="1" stop-color="#f7f7f4"/>
@@ -92,8 +97,9 @@
       <xvg:feMath in="flow" operator="vecY" result="y"/>
       <xvg:feMath in="y" operator="negate" result="minus_y"/>
       <xvg:feMath in="minus_y" in2="x" operator="pack" outputMode="vector" result="along"/>
-      <xvg:feCellStructure seed="26" tiling="regular" cellSize="5%" jitter="0.9" cellularBlend="0.15"
-        mergeRadius="2" featureFalloff="3" featureAnisotropy="4.5" field="along" fieldMode="vector">
+      <xvg:feCellStructure shiftX="0.52" tiling="regular" resolution="14" featureMixture="neighbour-max"
+        featureCorrelation="0" featureDecay="4" featureDecayVariation="2" featureAnisotropy="5.5" featureMinKernels="6"
+        featureMaxKernels="10" jitter="1" field="along" fieldMode="vector">
         <stop offset="0" stop-color="#2a1608"/>
         <stop offset="0.5" stop-color="#a5622a"/>
         <stop offset="1" stop-color="#f6d7a0"/>
@@ -110,9 +116,9 @@
       <feImage href="#star" width="220" height="220" result="shape"/>
       <feGaussianBlur in="shape" stdDeviation="22" result="soft"/>
       <xvg:feEdge in="soft" channel="A" outputMode="gradient" result="slope"/>
-      <xvg:feCellStructure seed="27" tiling="regular" cellSize="6%" jitter="0.9" cellularBlend="0.3"
-        mergeRadius="1.5" featureFalloff="2.5" featureAnisotropy="3.5" field="slope" fieldMode="vector"
-        colormap="cmap:viridis"/>
+      <xvg:feCellStructure shiftX="0.54" tiling="regular" resolution="13" featureMixture="positive-gabor"
+        featureCorrelation="0.8" featureDecay="2.5" windowShape="normalised-exponential" jitter="0.9"
+        cellularBlend="0.3" featureAnisotropy="3.5" field="slope" fieldMode="vector" colormap="cmap:viridis"/>
     </filter>
 
     <!-- The same circular field at a strength of 0.35 (top) and 1 (bottom), blended with a featureAngle of 90. -->
@@ -126,12 +132,14 @@
       <xvg:feMath in="y" operator="negate" result="minus_y"/>
       <xvg:feMath in="minus_y" in2="x" operator="pack" outputMode="vector" result="tangent"/>
       <xvg:feMath in="tangent" operator="normalise" outputMode="vector" result="unit"/>
-      <xvg:feCellStructure seed="28" tiling="brick" cellSize="8%" cellularBlend="0.4" featureFalloff="2"
-        featureAnisotropy="3.5" featureAngle="90" field="unit" fieldMode="vector" fieldStrength="0.35"
-        colormap="cmap:crest" y="0" height="110" result="top"/>
-      <xvg:feCellStructure seed="28" tiling="brick" cellSize="8%" cellularBlend="0.4" featureFalloff="2"
-        featureAnisotropy="3.5" featureAngle="90" field="unit" fieldMode="vector" colormap="cmap:crest"
-        y="110" height="110" result="bottom"/>
+      <xvg:feCellStructure shiftX="0.56" tiling="brick" resolution="30" featureMixture="signed-gabor"
+        featureCorrelation="1" featureDecay="1.5" featureCycles="1" jitter="0.2" cellularBlend="0"
+        windowShape="normalised-exponential" featureAngle="90" mode="structure" threshold="0.5" thresholdSoftness="0.12"
+        field="unit" fieldMode="vector" fieldStrength="0.35" colormap="cmap:crest" y="0" height="110" result="top"/>
+      <xvg:feCellStructure shiftX="0.56" tiling="brick" resolution="30" featureMixture="signed-gabor"
+        featureCorrelation="1" featureDecay="1.5" featureCycles="1" jitter="0.2" cellularBlend="0"
+        windowShape="normalised-exponential" featureAngle="90" mode="structure" threshold="0.5" thresholdSoftness="0.12"
+        field="unit" fieldMode="vector" colormap="cmap:crest" y="110" height="110" result="bottom"/>
       <feMerge><feMergeNode in="top"/><feMergeNode in="bottom"/></feMerge>
     </filter>
 
@@ -141,23 +149,25 @@
       color-interpolation-filters="sRGB">
       <xvg:feFlow seed="11" mode="lic" content="direction" outputMode="vector" wavelengthX="90%" wavelengthY="90%"
         result="flow"/>
-      <xvg:feCellStructure seed="29" tiling="brick" cellSize="9%" jitter="0.3" cellularBlend="0.7" smoothness="1"
-        featureFalloff="2" featureAnisotropy="3.5" mode="structure" threshold="0.25" thresholdSoftness="0.15"
-        field="flow" fieldMode="vector">
+      <xvg:feCellStructure shiftX="0.58" tiling="brick" resolution="20" featureMixture="positive-gabor"
+        featureCorrelation="0.8" featureDecay="2" jitter="0.3" cellularBlend="0.7" smoothness="1"
+        featureAnisotropy="3.5" mode="structure" threshold="0.25" thresholdSoftness="0.15" field="flow"
+        fieldMode="vector">
         <stop offset="0" stop-color="#0d2b2a"/>
         <stop offset="0.6" stop-color="#2f8f7a"/>
         <stop offset="1" stop-color="#c9f2d8"/>
       </xvg:feCellStructure>
     </filter>
 
-    <!-- Each periodic copy reads the field at its original position, so the 55 px tile repeats seamlessly. -->
+    <!-- Each periodic copy reads the field at its canonical position, so the 56 px tile repeats seamlessly. -->
 
     <filter id="periodic" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
       color-interpolation-filters="sRGB">
       <feTurbulence type="fractalNoise" baseFrequency="0.03" numOctaves="1" seed="8" result="noise"/>
-      <xvg:feCellStructure seed="30" tiling="regular" cellSize="13.75" period="4" jitter="0.8" cellularBlend="0.6"
-        mergeRadius="1.6" featureFalloff="3" featureAnisotropy="3.5" field="noise" fieldMode="angle"
-        fieldChannel="red" x="0" y="0" width="55" height="55">
+      <xvg:feCellStructure shiftX="0.6" tiling="regular" resolution="14" period="4" featureMixture="positive-gabor"
+        featureCorrelation="0.8" featureDecay="3" windowShape="normalised-exponential" jitter="0.8"
+        cellularBlend="0.6" featureAnisotropy="3.5" field="noise" fieldMode="angle" fieldChannel="red" x="0"
+        y="0" width="56" height="56">
         <stop offset="0" stop-color="#2a1d3d"/>
         <stop offset="1" stop-color="#f0c6e8"/>
       </xvg:feCellStructure>
@@ -168,9 +178,10 @@
       color-interpolation-filters="sRGB">
       <xvg:feMath operator="position" outputMode="vector" result="position"/>
       <xvg:feMath in="position" operator="subtract" valueB="0.5" outputMode="vector" result="radial"/>
-      <xvg:feCellStructure seed="31" tiling="regular" cellSize="6%" jitter="0.9" cellularBlend="0.2"
-        mergeRadius="1.8" featureFalloff="2.5" featureAnisotropy="4" field="radial" fieldMode="vector"
-        xvg:outputMode="height" result="height"/>
+      <xvg:feCellStructure shiftX="0.62" tiling="regular" resolution="13" featureMixture="positive-gabor"
+        featureCorrelation="0.8" featureDecay="2.5" windowShape="normalised-exponential" jitter="0.9"
+        cellularBlend="0.2" featureAnisotropy="4" field="radial" fieldMode="vector" xvg:outputMode="height"
+        result="height"/>
       <xvg:feLighting in="height" in2="SourceGraphic" surfaceScale="6" diffuseConstant="1" specularConstant="0.6"
         specularExponent="20" ambient="#303030">
         <feDistantLight azimuth="225" elevation="50"/>
@@ -188,9 +199,10 @@
     <filter id="feathers" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
       color-interpolation-filters="sRGB">
       <feImage href="#feather_map" width="220" height="220" result="angles"/>
-      <xvg:feCellStructure seed="32" tiling="staggered" cellSize="7% 12%" jitter="0.4" cellularBlend="0.7"
-        smoothness="1" featureFalloff="3" featureAnisotropy="3" featureAngleJitter="8" mode="structure"
-        threshold="0.2" thresholdSoftness="0.25" field="angles" fieldMode="angle">
+      <xvg:feCellStructure shiftX="0.64" tiling="staggered" resolution="26" rescaleX="0.5833333"
+        featureMixture="positive-gabor" featureCorrelation="0.8" featureDecay="3" jitter="0.4"
+        cellularBlend="0.7" smoothness="1" featureAnisotropy="3" mode="structure" threshold="0.2"
+        thresholdSoftness="0.25" field="angles" fieldMode="angle" featureOrientation="8">
         <stop offset="0" stop-color="#101c2c"/>
         <stop offset="0.5" stop-color="#3a6ea5"/>
         <stop offset="1" stop-color="#e6f0fa"/>

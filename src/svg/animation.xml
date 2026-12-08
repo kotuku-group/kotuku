@@ -745,14 +745,6 @@
     <element name="feCellStructure" class="CellStructureFX" base-class="FilterEffect" ns="xvg" spec="xvg" target-kind="object" eval-order="definition">
       <include group="filter-primitive"/>
       <auto-fields ns="any" unit-context="primitive-diag" exclude="XMLDef,Next,Prev,Target,Input,Mix,Compliance"/>
-      <attr name="origin" codec="length-pair" ns="any">
-        <bind slot="0" field="OriginX" unit-context="primitive-x"/>
-        <bind slot="1" field="OriginY" unit-context="primitive-y"/>
-      </attr>
-      <attr name="cellSize" codec="length-opt-pair" ns="any">
-        <bind slot="0" field="CellWidth" unit-context="primitive-x"/>
-        <bind slot="1" field="CellHeight" unit-context="primitive-y" fallback-slot="0"/>
-      </attr>
       <attr name="period" codec="int-opt-pair" ns="any" min="0">
         <bind slot="0" field="PeriodX"/>
         <bind slot="1" field="PeriodY"/>

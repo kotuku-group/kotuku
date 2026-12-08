@@ -1045,7 +1045,7 @@ inline constexpr CSTRING glFilterSurfaceTestClass = "FilterSurfaceTestFX";
 void filter_sampling_unit_tests(int &, int &);
 void filter_convolve_unit_tests(int &, int &);
 void filter_motionblur_unit_tests(int &, int &);
-void filter_cellstructure_unit_tests(int &, int &);
+void filter_pptbf_unit_tests(int &, int &);
 void filter_contour_unit_tests(int &, int &);
 void filter_gabor_unit_tests(int &, int &);
 void filter_radialblur_unit_tests(int &, int &);

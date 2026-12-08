@@ -1,8 +1,7 @@
    include 'vector', 'filter'
    module display as mGfx
 
--- Field ranges, draw-time validation, output modes, clip invariance, HEIGHT consumers and the IMAGE cache of
--- CellStructureFX.  The C-PPTBF engine itself is verified by the filter:cellstructure unit tests.
+-- Class-level PPTBF controls, numerical output, caching and crop invariance.
 
 SIZE <const> = 64
 
@@ -63,389 +62,175 @@ function signature(Bitmap:obj):str
    return result
 end
 
--- The cellular window of a normalised radial distance, in 8-bit levels.
-
-function windowLevel(Distance:num):num
-   return math.floor((math.exp(Distance) - 1) / (math.exp(1) - 1) * 255 + 0.5)
+local function heights(Filter:obj, Width:num, Height:num):array<float>
+   local field = array<float, (Width * Height)>
+   check Filter.mtEvaluate(Width, Height, nil, field)
+   return field
 end
 
--- A regular, unjittered grid of 16 px cells with a feature on the centre of pixel (8, 8), so that every cell is an
--- exact square and distances can be computed directly.
-
-REGULAR <const> = { jitter=0, cellWidth=16, cellHeight=16, originX=0.5, originY=0.5, featureFalloff=0 }
-
---------------------------------------------------------------------------------------------------------------------
+local function maximumDifference(A:array<float>, B:array<float>):num
+   local result = 0
+   for i in {0 to #A} do
+      result = math.max(result, math.abs(A[i] - B[i]))
+   end
+   return result
+end
 
 @Test function FieldsHaveTheDocumentedDefaults()
    local scene <close>, filter = cellScene()
    local fx = filter.new('CellStructureFX', { })
-   assert((fx.seed is 0) and (fx.cellWidth is 0.125) and (fx.cellHeight is 0.125), 'Seed and cell defaults')
-   assert((fx.originX is 0) and (fx.originY is 0) and (fx.angle is 0), 'Domain defaults')
-   assert((fx.tiling is CST_REGULAR) and (fx.subdivision is 0) and (fx.jitter is 0.5), 'Tiling defaults')
-   assert((fx.cellularBlend is 1) and (fx.tileBlend is 0) and (fx.smoothness is 0) and (fx.mergeRadius is 1),
-      'Window defaults')
-   assert((fx.featureFalloff is 1) and (fx.featureAnisotropy is 0) and (fx.featureAngle is 0) and
-      (fx.featureAngleJitter is 0) and (fx.featureJitter is 0), 'Kernel defaults')
-   assert((fx.warpAmplitude is 0) and (fx.warpOctaves is 4), 'Warp defaults')
-   assert((fx.mode is CSM_INTENSITY) and (fx.threshold is 0.5) and (fx.thresholdSoftness is 0), 'Mode defaults')
-   assert((fx.periodX is 0) and (fx.periodY is 0) and (fx.outputMode is FOM_IMAGE), 'Output defaults')
-   assert(fx.xmlDef is 'xvg:feCellStructure', f'Default fields must not be written to XMLDef, got {fx.xmlDef}')
+   assert((fx.tiling is CST_REGULAR) and (fx.resolution is 20) and (fx.jitter is 0.8), 'Point process defaults')
+   assert((fx.shiftX is 0) and (fx.shiftY is 0) and (fx.angle is 0) and (fx.rescaleX is 1), 'Transform defaults')
+   assert((fx.warpAmplitude is 0) and (fx.warpGain is 0.4) and (fx.warpFrequency is 0.75), 'Turbulence defaults')
+   assert((fx.windowShape is CSW_EXPONENTIAL) and (fx.cellularBlend is 1) and (fx.tileBlend is 0), 'Window blend')
+   assert((fx.windowArity is 3) and (fx.smoothness is 0.5) and (fx.windowNorm is 2) and (fx.windowDecay is 1),
+      'Cellular window defaults')
+   assert((fx.featureMixture is CSF_CONSTANT) and (fx.featureMinKernels is 1) and (fx.featureMaxKernels is 1),
+      'Feature mixture and count defaults')
+   assert((fx.featureCycles is 0) and (fx.featureInversion is 0) and (fx.featureOrientation is 0), 'Carrier defaults')
+   assert((fx.featureAngle is 0) and (fx.carrierPhase is 0) and (fx.carrierPhaseJitter is 0), 'Extension defaults')
+   assert((fx.periodX is 0) and (fx.periodY is 0), 'Period defaults')
+   assert((fx.fieldMode is GBF_NONE) and (fx.mode is CSM_INTENSITY) and (fx.outputMode is FOM_IMAGE), 'Output defaults')
+   assert(fx.xmlDef is 'xvg:feCellStructure', f'Default fields must be omitted, got {fx.xmlDef}')
 end
 
-@Test function SettersAcceptLookupsAndRejectInvalidValues()
+@Test function SettersAcceptReferenceRangesAndRejectInvalidValues()
    local scene <close>, filter = cellScene()
-   local fx = filter.new('CellStructureFX', { })
-
-   fx.tiling = 'IrregularX'
-   assert(fx.tiling is CST_IRREGULAR_X, 'Tilings must be selectable by name')
-   fx.tiling = 'Cross3'
-   assert(fx.tiling is CST_CROSS_3, 'Herringbone tilings must be selectable by name')
-   fx.mode = 'CellDistance'
-   assert(fx.mode is CSM_CELL_DISTANCE, 'Modes must be selectable by name')
-   fx.outputMode = 'Height'
-   assert(fx.outputMode is FOM_HEIGHT, 'The height mode must be selectable by name')
-   fx.seed = -5000000000
-   assert(fx.seed is -5000000000, 'Seeds must not be truncated to 32 bits')
-
-   local nan = 0 / 0
-   local cases = {
-      { 'cellWidth', 0, ERR_OutOfRange }, { 'cellWidth', '-5%', ERR_OutOfRange },
-      { 'cellWidth', nan, ERR_InvalidValue }, { 'cellHeight', -1, ERR_OutOfRange },
-      { 'originX', nan, ERR_InvalidValue }, { 'originY', 1/0, ERR_InvalidValue }, { 'angle', nan, ERR_InvalidValue },
-      { 'subdivision', 1.01, ERR_OutOfRange }, { 'subdivision', -0.01, ERR_OutOfRange },
-      { 'jitter', 1.01, ERR_OutOfRange }, { 'jitter', nan, ERR_InvalidValue },
-      { 'cellularBlend', -0.01, ERR_OutOfRange }, { 'tileBlend', 1.01, ERR_OutOfRange },
-      { 'smoothness', 1.5, ERR_OutOfRange }, { 'mergeRadius', 0.09, ERR_OutOfRange },
-      { 'mergeRadius', 4.01, ERR_OutOfRange }, { 'featureFalloff', 10.01, ERR_OutOfRange },
-      { 'featureFalloff', -1, ERR_OutOfRange }, { 'featureAnisotropy', 5.01, ERR_OutOfRange },
-      { 'featureAngle', nan, ERR_InvalidValue }, { 'featureAngleJitter', 90.01, ERR_OutOfRange },
-      { 'featureJitter', 1.01, ERR_OutOfRange }, { 'warpAmplitude', 2.01, ERR_OutOfRange },
-      { 'warpAmplitude', nan, ERR_InvalidValue }, { 'warpOctaves', 0, ERR_OutOfRange },
-      { 'warpOctaves', 9, ERR_OutOfRange }, { 'threshold', 1.01, ERR_OutOfRange },
-      { 'thresholdSoftness', -0.01, ERR_OutOfRange }, { 'periodX', -1, ERR_OutOfRange },
-      { 'periodY', 65537, ERR_OutOfRange }, { 'tiling', 8, ERR_OutOfRange }, { 'tiling', -1, ERR_OutOfRange },
-      { 'mode', 4, ERR_OutOfRange }, { 'outputMode', FOM_NATIVE, ERR_OutOfRange },
-      { 'colourMap', 'cmap:unknown', ERR_NotFound }
-   }
-
-   for _, entry in cases do
+   local fx = filter.new('CellStructureFX', { tiling='RegularSubdividedRelaxed', windowShape='Box',
+      featureMixture='NeighbourMax', windowArity=10, smoothness=2, featureMinKernels=9, featureMaxKernels=9 })
+   assert(fx.tiling is CST_REGULAR_SUBDIVIDED_RELAXED and fx.windowShape is CSW_BOX, 'Tiling and shape lookup')
+   assert(fx.featureMixture is CSF_NEIGHBOUR_MAX and fx.featureMaxKernels is 9, 'Mixture and count')
+   local nan = 0/0
+   for _, entry in {
+      { 'resolution', 0, ERR_OutOfRange }, { 'tiling', 18, ERR_OutOfRange },
+      { 'angle', nan, ERR_InvalidValue }, { 'rescaleX', 0, ERR_OutOfRange },
+      { 'shiftY', 1/0, ERR_InvalidValue }, { 'jitter', 1.1, ERR_OutOfRange },
+      { 'windowShape', 4, ERR_OutOfRange }, { 'windowArity', 10.5, ERR_OutOfRange },
+      { 'windowNorm', 0.5, ERR_OutOfRange }, { 'smoothness', 2.1, ERR_OutOfRange },
+      { 'windowDecay', -1, ERR_OutOfRange }, { 'featureMixture', 7, ERR_OutOfRange },
+      { 'featureMinKernels', -1, ERR_OutOfRange }, { 'featureMaxKernels', 21, ERR_OutOfRange },
+      { 'featureCycles', -1, ERR_OutOfRange }, { 'featureInversion', 1.1, ERR_OutOfRange },
+      { 'featureCurvature', 1.1, ERR_OutOfRange }, { 'carrierPhaseJitter', 1.1, ERR_OutOfRange },
+      { 'warpGain', nan, ERR_InvalidValue }, { 'warpFrequency', -1, ERR_OutOfRange },
+      { 'fieldMode', 3, ERR_OutOfRange }, { 'fieldChannel', 5, ERR_OutOfRange },
+      { 'fieldStrength', 1.1, ERR_OutOfRange }, { 'fieldType', VSF_PREVIOUS, ERR_NoSupport },
+      { 'periodX', -1, ERR_OutOfRange }, { 'periodY', 8193, ERR_OutOfRange }
+   } do
       local field, value, expected = entry[0], entry[1], entry[2]
       local before = fx.get(field)
       local error = fx.set(field, value)
       assert(error is expected, f'{field} = {value} returned {mSys.GetErrorMsg(error)}')
       assert(fx.get(field) is before, f'A rejected {field} must keep its previous value')
    end
-
-   try
-      fx.stops = array<struct<GradientStop>> { stop(0, 1, 0, 0) }
-      raise 'A single stop must be rejected'
-   except e when ERR_InvalidValue
-   end
-
-   -- Boundary values are accepted.
-
-   for _, entry in { { 'subdivision', 1 }, { 'jitter', 0 }, { 'cellularBlend', 0 }, { 'tileBlend', 1 },
-         { 'smoothness', 1 }, { 'mergeRadius', 0.1 }, { 'mergeRadius', 4 }, { 'featureFalloff', 10 },
-         { 'featureAnisotropy', 5 }, { 'featureAngleJitter', 90 }, { 'featureJitter', 1 }, { 'warpAmplitude', 2 },
-         { 'warpOctaves', 8 }, { 'threshold', 0 }, { 'thresholdSoftness', 1 }, { 'periodX', 65536 },
-         { 'tiling', CST_BISQUARE }, { 'mode', CSM_CELL_ID }, { 'cellWidth', '0.5%' } } do
-      assert(fx.set(entry[0], entry[1]) is ERR_Okay, f'{entry[0]} = {entry[1]} must be accepted')
-   end
 end
 
-@Test function InvalidCombinationsFailAtDrawTime()
+@Test function InvalidCombinationsRecoverOnTheSameObject()
    local scene <close>, filter = cellScene()
-   local fx = filter.new('CellStructureFX', { periodX=4, angle=45 })
-
-   -- Each pair is an invalid combination and the change that repairs it.
-
-   local repairs = {
-      { function() end, function() fx.angle = 360 end },
-      { function() fx.{ tiling=CST_BRICK, periodY=3 } end, function() fx.periodY = 4 end },
-      { function() fx.{ tiling=CST_STAGGERED, periodY=4 } end, function() fx.periodY = 6 end },
-      { function() fx.{ cellWidth=0.01, cellHeight=0.01 } end, function() fx.{ cellWidth=16, cellHeight=16 } end },
-      { function() fx.{ periodX=0, periodY=0, originX=1e17 } end, function() fx.originX = 0 end }
-   }
-
-   for index, repair in repairs do
-      repair[0]()
-      local rejected <close> = drawCells(scene)
-      assert(isBackground(pixel(rejected, 20, 20)), f'Invalid combination {index} must not draw')
-      repair[1]()
-      local repaired <close> = drawCells(scene)
-      assert(not isBackground(pixel(repaired, 20, 20)), f'Repaired combination {index} must draw')
-   end
+   local fx = filter.new('CellStructureFX', { featureMixture=CSF_POSITIVE_GABOR, featureMinKernels=9,
+      outputMode=FOM_HEIGHT })
+   local samples = array<float, (SIZE * SIZE)>
+   assert(filter.mtEvaluate(SIZE, SIZE, nil, samples) is ERR_InvalidValue, 'Reversed count bounds must fail')
+   fx.featureMaxKernels = 9
+   check filter.mtEvaluate(SIZE, SIZE, nil, samples)
+   assert(samples.any(Value => Value > 0), 'Repaired bounds must render')
+   fx.{ resolution=1, shiftX=1024, rescaleX=0.1 }
+   assert(filter.mtEvaluate(SIZE, SIZE, nil, samples) is ERR_OutOfRange, 'Coordinates beyond the lattice must fail')
+   fx.{ shiftX=0, resolution=12, rescaleX=1, fieldMode=GBF_VECTOR }
+   assert(filter.mtEvaluate(SIZE, SIZE, nil, samples) is ERR_FieldNotSet, 'Active steering requires an input')
+   fx.fieldStrength = 0
+   check filter.mtEvaluate(SIZE, SIZE, nil, samples)
+   assert(samples.any(Value => Value > 0), 'Neutral steering must restore rendering')
+   fx.fieldStrength = 1
+   assert(filter.mtEvaluate(SIZE, SIZE, nil, samples) is ERR_FieldNotSet, 'Re-enabling the field replans the graph')
+   fx.{ fieldMode=GBF_NONE, periodX=2, angle=45 }
+   assert(filter.mtEvaluate(SIZE, SIZE, nil, samples) is ERR_InvalidValue, 'Rotated periodic pattern must fail')
+   fx.angle = 360
+   check filter.mtEvaluate(SIZE, SIZE, nil, samples)
+   fx.{ tiling=CST_BRICK, periodY=3 }
+   assert(filter.mtEvaluate(SIZE, SIZE, nil, samples) is ERR_InvalidValue, 'Brick must reject odd periodY')
+   fx.periodY = 4
+   check filter.mtEvaluate(SIZE, SIZE, nil, samples)
+   fx.{ tiling=CST_STAGGERED, periodY=4 }
+   assert(filter.mtEvaluate(SIZE, SIZE, nil, samples) is ERR_InvalidValue, 'Staggered must reject non-multiple of 3')
+   fx.periodY = 6
+   check filter.mtEvaluate(SIZE, SIZE, nil, samples)
 end
 
-@Test function ModesMatchTheRegularGrid()
+@Test function CellDiagnosticsAndRawRange()
    local scene <close>, filter = cellScene()
-   local fx = filter.new('CellStructureFX', REGULAR)
-   fx.{ x=4, y=2, width=56, height=60 }
+   local fx = filter.new('CellStructureFX', { outputMode=FOM_HEIGHT, mode=CSM_CELL_DISTANCE,
+      resolution=16, jitter=0, tileBlend=1, smoothness=0 })
+   local distance = heights(filter, SIZE, SIZE)
+   assert(distance[8 * SIZE + 8] is 1, 'The centre of the regular cell must be one')
+   assert(distance[8 * SIZE + 15] < 0.2, 'The boundary profile must fall towards zero')
+   fx.{ mode=CSM_CELL_ID, featureInversion=1, windowDecay=3 }
+   local ids = heights(filter, SIZE, SIZE)
+   assert(ids[8 * SIZE + 7] is ids[8 * SIZE + 8], 'A cell has one diagnostic ID')
+   assert(ids[8 * SIZE + 7] != ids[8 * SIZE + 24], 'Adjacent cells use different seeded IDs')
 
-   -- Each cell is a square of half-width 8 px, so the radial distance is 1 - max(|dx|, |dy|) / 8.
-
-   local distances = { { 8, 8, 1 }, { 12, 8, 0.5 }, { 8, 13, 0.375 }, { 12, 12, 0.5 }, { 14, 10, 0.25 },
-      { 16, 8, 0 }, { 40, 28, 0.5 } }
-
-   fx.mode = CSM_CELL_DISTANCE
-   local distance <close> = drawCells(scene)
-   assert(pixel(distance, 2, 30).alpha is 0, 'Pixels outside the subregion must be clear')
-   for _, s in distances do
-      local p = pixel(distance, s[0], s[1])
-      local expected = math.floor(s[2] * 255 + 0.5)
-      assert((p.red is p.green) and (p.green is p.blue) and (p.alpha is 255), f'Pixel {s[0]},{s[1]} must be grey')
-      assert(math.abs(p.red - expected) <= 1, f'Distance at {s[0]},{s[1]} was {p.red}, expected {expected}')
-   end
-
-   fx.mode = CSM_INTENSITY
-   local intensity <close> = drawCells(scene)
-   for _, s in distances do
-      local level = pixel(intensity, s[0], s[1]).red
-      assert(math.abs(level - windowLevel(s[2])) <= 1,
-         f'Intensity at {s[0]},{s[1]} was {level}, expected {windowLevel(s[2])}')
-   end
-
-   fx.{ mode=CSM_STRUCTURE, threshold=0.3 }
-   local structure <close> = drawCells(scene)
-   for _, s in distances do
-      local hits = 0
-      for _, tap in { { -0.375, -0.125 }, { 0.125, -0.375 }, { 0.375, 0.125 }, { -0.125, 0.375 } } do
-         local dx, dy = (s[0] + tap[0]) % 16 - 8, (s[1] + tap[1]) % 16 - 8
-         local distance = 1 - math.max(math.abs(dx), math.abs(dy)) / 8
-         if (math.exp(distance) - 1) / (math.exp(1) - 1) >= 0.3 then hits++ end
-      end
-      local expected = math.floor(hits * 255 / 4 + 0.5)
-      assert(pixel(structure, s[0], s[1]).red is expected, f'Structure at {s[0]},{s[1]} must be {expected}')
-   end
-
-   -- A soft threshold of width 0.4 maps the window values 0.3775 and 0.1653 to smooth intermediate levels.
-
-   fx.thresholdSoftness = 0.4
-   local soft <close> = drawCells(scene)
-   for _, s in { { 12, 8, 0.5 }, { 14, 10, 0.25 } } do
-      local w = (math.exp(s[2]) - 1) / (math.exp(1) - 1)
-      local t = math.min(1, math.max(0, (w - 0.3) / 0.4 + 0.5))
-      local expected = math.floor(t * t * (3 - 2 * t) * 255 + 0.5)
-      local level = pixel(soft, s[0], s[1]).red
-      assert(math.abs(level - expected) <= 1, f'Soft structure at {s[0]},{s[1]} was {level}, expected {expected}')
-   end
+   fx.{ mode=CSM_INTENSITY, featureMixture=CSF_POSITIVE_GABOR, featureInversion=0, featureDecay=0, featureCycles=0,
+      featureMinKernels=9, featureMaxKernels=9, windowShape=CSW_BOX, cellularBlend=0 }
+   local raw = heights(filter, SIZE, SIZE)
+   assert(raw.any(Value => Value > 2), 'The box sum must preserve heights above one')
+   fx.{ mode=CSM_STRUCTURE, threshold=0.5 }
+   local mask = heights(filter, SIZE, SIZE)
+   assert(mask.all(Value => Value is 0 or Value is 1), 'Hard height previews must use a binary step')
 end
 
-@Test function SmoothingRoundsTheCellCorners()
+@Test function ChebyshevWindowChoosesTheClosestSeed()
    local scene <close>, filter = cellScene()
-   local fx = filter.new('CellStructureFX', REGULAR)
-   fx.mode = CSM_CELL_DISTANCE
-
-   -- The eight ring vertices lie on the square at 22.5 degrees either side of each axis.  Their chord midpoints
-   -- lie on the axes and the diagonals, at radius 8 px, so full smoothing turns the square into a near-circle.
-
-   local raw <close> = drawCells(scene)
-   fx.smoothness = 1
-   local smooth <close> = drawCells(scene)
-   fx.smoothness = 0.5
-   local half <close> = drawCells(scene)
-
-   -- Half smoothing averages the two distance ratios before clamping, so (14, 14) stays above zero.
-
-   for _, s in { { 12, 8, 128, 128, 128 }, { 12, 12, 128, 75, 101 }, { 14, 14, 64, 0, 24 }, { 8, 3, 96, 96, 96 } } do
-      local a, b, c = pixel(raw, s[0], s[1]).red, pixel(smooth, s[0], s[1]).red, pixel(half, s[0], s[1]).red
-      assert(math.abs(a - s[2]) <= 1, f'Raw distance at {s[0]},{s[1]} was {a}, expected {s[2]}')
-      assert(math.abs(b - s[3]) <= 1, f'Smoothed distance at {s[0]},{s[1]} was {b}, expected {s[3]}')
-      assert(math.abs(c - s[4]) <= 1, f'Half smoothing at {s[0]},{s[1]} was {c}, expected {s[4]}')
-   end
-end
-
-@Test function TileCellsAreExactWhenTileBlendIsOne()
-   local scene <close>, filter = cellScene()
-   local fx = filter.new('CellStructureFX', { tileBlend=1, jitter=1, cellWidth=16, cellHeight=16, mode='CellId',
-      seed=99 })
-   local ids <close> = drawCells(scene)
-
-   -- With a tile distance the cells are the 16 px tiles themselves, whatever the jitter of their features.
-
-   local values = { }
-   for cy in {0 to 4} do
-      for cx in {0 to 4} do
-         local id = pixel(ids, cx * 16 + 8, cy * 16 + 8).red
-         for _, offset in { { 0, 0 }, { 15, 0 }, { 0, 15 }, { 15, 15 }, { 3, 11 } } do
-            local p = pixel(ids, cx * 16 + offset[0], cy * 16 + offset[1])
-            assert(p.red is id, f'Tile {cx},{cy} must have one identity, found {p.red} and {id}')
-         end
-         values[id] = true
-      end
-   end
-   assert(table.size(values) >= 12, f'Cells must have distinct identities, found {table.size(values)}')
-end
-
-@Test function EveryTilingDrawsDistinctCells()
-   local scene <close>, filter = cellScene()
-   local fx = filter.new('CellStructureFX', { tileBlend=1, cellWidth=16, cellHeight=16, mode=CSM_CELL_ID, seed=4 })
-   local tilings = { CST_REGULAR, CST_BRICK, CST_STAGGERED, CST_IRREGULAR, CST_IRREGULAR_X, CST_CROSS_2, CST_CROSS_3,
-      CST_BISQUARE }
-   local seen = { }
-
-   for _, tiling in tilings do
-      local counts = array<int> { }
-      for _, subdivision in { 0, 0.5 } do
-         fx.{ tiling=tiling, subdivision=subdivision }
-         local bitmap <close> = drawCells(scene)
-         local sig = signature(bitmap)
-         assert(not seen[sig], f'Tiling {tiling} with subdivision {subdivision} must differ from the others')
-         seen[sig] = true
-
-         -- Every tiling has a mean tile area of one 16 x 16 cell, so about 16 cells cover the 64 x 64 image
-         -- before partial cells at the edges and subdivision are counted.
-
-         local values = { }
-         for y in {0 to SIZE by 2} do
-            for x in {0 to SIZE by 2} do
-               local p = pixel(bitmap, x, y)
-               assert((p.red is p.green) and (p.green is p.blue) and (p.alpha is 255), 'Cells must be opaque grey')
-               values[p.red] = true
-            end
-         end
-         counts.push(table.size(values))
-      end
-      assert((counts[0] >= 10) and (counts[0] <= 45), f'Tiling {tiling} produced {counts[0]} cells')
-      assert(counts[1] > counts[0], f'Subdividing tiling {tiling} must add cells, got {counts[0]} and {counts[1]}')
-   end
-
-   -- Each mode draws a different field from the same tiling.
-
-   fx.{ tiling=CST_IRREGULAR, subdivision=0.5, tileBlend=0.5, smoothness=0.5 }
-   local modes = { }
-   for _, mode in { CSM_INTENSITY, CSM_STRUCTURE, CSM_CELL_DISTANCE, CSM_CELL_ID } do
-      fx.mode = mode
-      local bitmap <close> = drawCells(scene)
-      local sig = signature(bitmap)
-      assert(not modes[sig], f'Mode {mode} must differ from the other modes')
-      modes[sig] = true
-   end
+   filter.new('CellStructureFX', { outputMode=FOM_HEIGHT, mode=CSM_CELL_ID, resolution=16, windowNorm=3,
+      shiftX=-0.25, shiftY=-0.25 })
+   local ids = heights(filter, SIZE, SIZE)
+   -- The probe is closer to the upper-left seed by Chebyshev distance and to the lower-right seed by L3 distance.
+   local probe = ids[16 * SIZE + 18]
+   assert(probe is ids[7 * SIZE + 11], 'WindowNorm 3 must select the upper-left seed')
+   assert(probe != ids[21 * SIZE + 27], 'The competing seed must have a different cell ID')
 end
 
 @Test function PartialRedrawsMatchFullDraws()
    local scene <close>, filter = cellScene()
-   local fx = filter.new('CellStructureFX', { tiling=CST_IRREGULAR, subdivision=0.5, cellWidth=14, cellHeight=11,
-      angle=20, seed=3, featureAnisotropy=1.5, featureAngleJitter=30, featureJitter=0.4, mergeRadius=1.5,
-      x=6, y=8, width=48, height=44 })
+   local fx = filter.new('CellStructureFX', { tiling=CST_IRREGULAR_SUBDIVIDED, resolution=11, rescaleX=1.2,
+      angle=20, shiftX=0.17, shiftY=-0.25, featureMixture=CSF_POSITIVE_GABOR, featureCycles=2.25,
+      featureAnisotropy=1.5, featureOrientation=30, featureCurvature=0.3, featureMaxKernels=4,
+      warpAmplitude=0.13, smoothness=1.4, windowArity=3.5, cellularBlend=0.5, x=6, y=8, width=48, height=44 })
    local clip = { 17, 13, 43, 41 }
-
-   local function compare(Label:str)
+   for _, mode in { CSM_INTENSITY, CSM_STRUCTURE, CSM_CELL_DISTANCE, CSM_CELL_ID } do
+      fx.mode = mode
       local full <close> = drawCells(scene)
-      -- Toggle the seed so that the partial draw cannot be served from the cached image.
-      fx.seed = 4
-      fx.seed = 3
+      -- Invalidate the cached image and redraw with the same settings.
+      fx.shiftY = -0.24
+      fx.shiftY = -0.25
       local crop <close> = drawCells(scene, clip)
-      assert(not isBackground(pixel(full, 30, 30)), f'{Label} must draw')
-      for _, xy in { { 10, 10 }, { 50, 45 } } do
-         assert((pixel(full, xy[0], xy[1]).alpha is 255) and (pixel(crop, xy[0], xy[1]).alpha is 0),
-            f'{Label} must only be drawn inside the clip')
-      end
+      assert(not isBackground(pixel(full, 30, 30)), 'The full image must render')
       for y in {clip[1] to clip[3]} do
          for x in {clip[0] to clip[2]} do
             local a, b = pixel(full, x, y), pixel(crop, x, y)
-            assert((a.red is b.red) and (a.green is b.green) and (a.blue is b.blue) and (a.alpha is b.alpha),
-               f'{Label}: clipped pixel {x},{y} was {b.red}, expected {a.red}')
+            assert(a.red is b.red and a.green is b.green and a.blue is b.blue and a.alpha is b.alpha,
+               f'Mode {mode} changed the clipped pixel at {x},{y}')
          end
       end
    end
-
-   local index = 0
-   for _, tile_blend in { 0, 0.5, 1 } do
-      for _, smoothness in { 0, 0.5, 1 } do
-         for _, cellular_blend in { 0, 0.5, 1 } do
-            local warp = (index % 2 is 0) ? 0 : 0.3
-            fx.{ tileBlend=tile_blend, smoothness=smoothness, cellularBlend=cellular_blend, warpAmplitude=warp }
-            compare(f'TileBlend {tile_blend}, Smoothness {smoothness}, CellularBlend {cellular_blend}, Warp {warp}')
-            index++
-         end
-      end
-   end
-
-   -- HEIGHT output is compared through a gradient map.
-
-   fx.{ outputMode=FOM_HEIGHT, cellularBlend=0.5, warpAmplitude=0.25, angle=0, tiling=CST_CROSS_2 }
-   filter.new('GradientMapFX', { input=fx, inputMin=0, inputMax=1.2 })
-   compare('Height output')
 end
 
-@Test function ColourRampsReplaceGreyscale()
+@Test function ImageCacheRefreshesAfterSettingsChange()
    local scene <close>, filter = cellScene()
-   local fx = filter.new('CellStructureFX', REGULAR)
-   fx.mode = CSM_CELL_DISTANCE
-   fx.stops = array<struct<GradientStop>> { stop(0, 0, 0, 0), stop(1, 1, 0, 0) }
-   local ramp <close> = drawCells(scene)
-   local centre = pixel(ramp, 8, 8)
-   local edge = pixel(ramp, 16, 8)
-   assert((centre.green is 0) and (centre.blue is 0) and (centre.red > 240), 'Seeds must use the red end of the ramp')
-   assert(edge.red < 16, 'Cell boundaries must use the dark end of the ramp')
-
-   fx.colourMap = 'cmap:viridis'
-   assert(fx.stops is nil or #fx.stops is 0, 'A colourmap must replace the stops')
-   local viridis <close> = drawCells(scene)
-   local p = pixel(viridis, 16, 8)
-   assert((p.blue > p.green) and (p.alpha is 255), 'The low end of viridis must be blue-violet')
-
-   fx.colourMap = ''
-   local grey <close> = drawCells(scene)
-   p = pixel(grey, 12, 8)
-   assert((p.red is p.green) and (p.green is p.blue), 'An empty colourmap must restore greyscale')
-end
-
-@Test function HeightFeedsGradientMapsAndLighting()
-   local scene <close>, filter = cellScene()
-   local fx = filter.new('CellStructureFX', { tiling=CST_BISQUARE, subdivision=0.5, smoothness=0.7,
-      cellWidth=16, cellHeight=16, seed=8 })
-   local grey <close> = drawCells(scene)
-
-   fx.outputMode = FOM_HEIGHT
-   local mapped = filter.new('GradientMapFX', { input=fx, inputMin=0, inputMax=1 })
-   local remapped <close> = drawCells(scene)
-   for y in {1 to 62 by 3} do
-      for x in {1 to 62 by 3} do
-         assert(math.abs(pixel(remapped, x, y).red - pixel(grey, x, y).red) <= 1,
-            f'Height remapped from [0, 1] must agree with greyscale at {x},{y}')
-      end
-   end
-
-   mapped.free()
-   local light = filter.new('LightingFX', { input=fx, type=LT_COMBINED, specularConstant=0, scale=12, features=0 })
-   check light.mtSetDistantLight(45, 45)
-   local lit <close> = drawCells(scene)
-   local minimum, maximum = 255, 0
-   for y in {2 to 61 by 3} do
-      for x in {2 to 61 by 3} do
-         local level = pixel(lit, x, y).red
-         minimum, maximum = math.min(minimum, level), math.max(maximum, level)
-      end
-   end
-   assert(maximum - minimum > 32, f'Lighting over the cell heights spans {minimum} to {maximum}')
-end
-
-@Test function ImageCacheRefreshesAfterEveryFieldChange()
-   local scene <close>, filter = cellScene()
-   local fx = filter.new('CellStructureFX', { cellWidth=20, cellHeight=20, cellularBlend=0.5 })
+   local fx = filter.new('CellStructureFX', { cellularBlend=0.5, featureMixture=CSF_POSITIVE_GABOR,
+      featureCycles=1.3, featureCurvature=0.3, featureMaxKernels=4, warpAmplitude=0.1 })
    local first <close> = drawCells(scene)
-   local previous = signature(first)
    local again <close> = drawCells(scene)
+   local previous = signature(first)
    assert(signature(again) is previous, 'An unchanged effect must redraw identically')
 
-   local changes = {
-      { 'seed', 3 }, { 'cellWidth', 13 }, { 'cellHeight', '25%' }, { 'originX', 5 }, { 'originY', '10%' },
-      { 'angle', 20 }, { 'tiling', CST_IRREGULAR }, { 'subdivision', 0.6 }, { 'jitter', 0.9 },
-      { 'cellularBlend', 0.2 }, { 'tileBlend', 1 }, { 'smoothness', 0.8 }, { 'mergeRadius', 2 },
-      { 'featureFalloff', 3 }, { 'featureAnisotropy', 2 }, { 'featureAngle', 40 }, { 'featureAngleJitter', 25 },
-      { 'featureJitter', 0.7 }, { 'warpAmplitude', 0.3 }, { 'warpOctaves', 2 }, { 'mode', CSM_STRUCTURE },
-      { 'threshold', 0.2 }, { 'thresholdSoftness', 0.3 }, { 'angle', 0 }, { 'periodX', 2 }, { 'periodY', 1 },
-      { 'colourMap', 'cmap:magma' }, { 'stops', array<struct<GradientStop>> { stop(0, 0, 1, 0), stop(1, 0, 0, 1) } }
-   }
-
-   for _, change in changes do
-      if change[0] is 'stops' then
-         fx.stops = change[1]
-      else
-         check fx.set(change[0], change[1])
-      end
+   for _, change in {
+      { 'tiling', CST_IRREGULAR }, { 'resolution', 13 }, { 'shiftX', 0.3 }, { 'shiftY', -0.1 }, { 'angle', 30 },
+      { 'rescaleX', 1.25 }, { 'windowShape', CSW_BOX }, { 'windowArity', 5 }, { 'windowNorm', 2.5 },
+      { 'smoothness', 1.3 }, { 'windowDecay', 2 }, { 'tileBlend', 0.3 }, { 'featureNorm', 1.5 },
+      { 'featureAnisotropy', 1.2 }, { 'featureCycles', 3.4 }, { 'featureThickness', 0.25 },
+      { 'featureOrientation', 50 }, { 'featureMixture', CSF_SIGNED_GABOR }, { 'featureInversion', 0.8 },
+      { 'carrierPhase', 0.15 }, { 'carrierPhaseJitter', 0.5 }, { 'warpGain', 0.8 }, { 'warpFrequency', 1.5 }
+   } do
+      check fx.set(change[0], change[1])
       local bitmap <close> = drawCells(scene)
       local current = signature(bitmap)
       assert(current != previous, f'Changing {change[0]} must refresh the cached image')
@@ -453,303 +238,48 @@ end
    end
 end
 
-@Test function XMLDefDescribesNonDefaultFields()
+@Test function DirectionFieldSteersStraightStripes()
    local scene <close>, filter = cellScene()
-   local fx = filter.new('CellStructureFX', {
-      seed=-12, tiling='Cross2', subdivision=0.5, cellWidth=10, cellHeight='20%', originX=2, originY=0, angle=15,
-      jitter=0.25, cellularBlend=0.75, tileBlend=0.5, smoothness=0.4, mergeRadius=2, featureFalloff=3,
-      featureAnisotropy=1, featureAngle=30, featureAngleJitter=10, featureJitter=0.2, warpAmplitude=0.3,
-      warpOctaves=3, mode='CellDistance', threshold=0.6, thresholdSoftness=0.1, periodX=5, periodY=5,
-      outputMode='Height', x=1, width=50
-   })
-   local expected = 'xvg:feCellStructure seed="-12" tiling="cross-2" subdivision="0.5" cellSize="10 20%" ' ..
-      'origin="2 0" angle="15" jitter="0.25" cellularBlend="0.75" tileBlend="0.5" smoothness="0.4" ' ..
-      'mergeRadius="2" featureFalloff="3" featureAnisotropy="1" featureAngle="30" featureAngleJitter="10" ' ..
-      'featureJitter="0.2" warpAmplitude="0.3" warpOctaves="3" mode="cell-distance" threshold="0.6" ' ..
-      'thresholdSoftness="0.1" period="5" xvg:outputMode="height" x="1" width="50"'
-   assert(fx.xmlDef is expected, f'XMLDef was: {fx.xmlDef}')
-
-   fx.{ cellHeight=10, periodY=0, tiling=CST_IRREGULAR_X, mode=CSM_CELL_ID, outputMode=FOM_IMAGE,
-      colourMap='cmap:viridis' }
-   local xml = fx.xmlDef
-   assert(xml.find('cellSize="10" ') and xml.find('period="5 0"') and xml.find('tiling="irregular-x"') and
-      xml.find('mode="cell-id"') and xml.find('colormap="cmap:viridis"') and not xml.find('outputMode'),
-      f'XMLDef was: {xml}')
-end
-
-@Test function ZeroSoftnessHeightKeepsBinaryEdges()
-   local scene <close>, filter = cellScene()
-   local fx = filter.new('CellStructureFX', REGULAR)
-   fx.{ mode=CSM_STRUCTURE, threshold=(math.exp(0.5) - 1) / (math.exp(1) - 1) }
-   local image <close> = drawCells(scene)
-   assert(pixel(image, 12, 8).red is 128, 'An edge through the pixel centre must cover half the pixel')
-   fx.outputMode = FOM_HEIGHT
-   filter.new('GradientMapFX', { input=fx, inputMin=0, inputMax=1 })
-   local height <close> = drawCells(scene)
-   for x in {8 to 17} do
-      local level = pixel(height, x, 8).red
-      assert((level is 0) or (level is 255), f'Zero-softness height must be binary at {x},8')
-   end
-   assert(pixel(height, 8, 8).red is 255 and pixel(height, 16, 8).red is 0, 'Height must cross the threshold')
-end
-
-@Test function TileRepeatsMatchPeriodicField()
-   for _, entry in { { CST_REGULAR, 1, 2 }, { CST_BRICK, 1, 2 }, { CST_STAGGERED, 1, 3 },
-         { CST_IRREGULAR, 1, 2 }, { CST_IRREGULAR_X, 1, 2 }, { CST_CROSS_2, math.sqrt(8), 2 },
-         { CST_CROSS_3, math.sqrt(12), 2 }, { CST_BISQUARE, math.sqrt(10), 2 } } do
-      local scene <close>, filter = cellScene()
-      local fx = filter.new('CellStructureFX', { tiling=entry[0], periodX=2, periodY=entry[2],
-         cellWidth=16 / entry[1], cellHeight=32 / (entry[1] * entry[2]), originX=4.25, originY=7.125,
-         subdivision=0.5, warpAmplitude=0.3, smoothness=0.6, cellularBlend=0.4 })
-      local direct <close> = drawCells(scene)
-      fx.{ width=32, height=32 }
-      filter.new('TileFX', { input=fx, x=0, y=0, width=SIZE, height=SIZE })
-      local tiled <close> = drawCells(scene)
-      assert(not isBackground(pixel(direct, 20, 20)), 'The periodic field must draw')
-      assert(mSys.GenCRC32(0, direct.data, direct.size) is mSys.GenCRC32(0, tiled.data, tiled.size),
-         f'Tiling {entry[0]} must match its repeated 32 x 32 tile')
-   end
-end
-
-@Test function GradientParameterMapsMatchConstantEndpoints()
-   local scene <close>, filter, rect = cellScene()
-   local grad = scene.new('GradientLinear', { x1=16, y1=0, x2=48, y2=0, units=VUNIT_USERSPACE,
-      colourSpace=VCS_SRGB, stops={ stop(0, 0, 0, 0), stop(1, 1, 1, 1) } })
-   check scene.mtAddDef('sweep', grad)
-   rect.fill = 'url(#sweep)'
-   local fx = filter.new('CellStructureFX', { cellWidth=12, cellHeight=13, tileBlend=1, seed=3,
-      warpAmplitude=0.2, mergeRadius=1.6 })
-   local clip = { 9, 14, 55, 42 }
-
-   for _, entry in { { 'Threshold', 1, CSM_STRUCTURE }, { 'Smoothness', 1, CSM_CELL_DISTANCE },
-         { 'CellularBlend', 1, CSM_INTENSITY }, { 'FeatureFalloff', 10, CSM_INTENSITY },
-         { 'FeatureAnisotropy', 5, CSM_INTENSITY } } do
-      local field, maximum = entry[0], entry[1]
-      fx.mode = entry[2]
-      local previous = fx.get(field)
-      check fx.set(field, maximum)
-      local high <close> = drawCells(scene)
-      check fx.set(field, 0)
-      local low <close> = drawCells(scene)
-      check fx.acSetKey(field, f'SourceGraphic 0 {maximum} red stored')
-      local sweep <close> = drawCells(scene)
-      local crop <close> = drawCells(scene, clip)
-      local intermediate = 0
-      for y in {clip[1] to clip[3]} do
-         for x in {clip[0] to clip[2]} do
-            local a, b = pixel(low, x, y).red, pixel(high, x, y).red
-            local full, clipped = pixel(sweep, x, y), pixel(crop, x, y)
-            local level = full.red
-            assert((clipped.red is level) and (clipped.green is full.green) and (clipped.blue is full.blue) and
-               (clipped.alpha is full.alpha), f'{field} changed in the clipped draw at {x},{y}')
-            if x < 15 then assert(level is a, f'{field} must match its minimum at {x},{y}')
-            elseif x > 49 then assert(level is b, f'{field} must match its maximum at {x},{y}')
-            elseif (level != a) and (level != b) then intermediate++ end
-         end
-      end
-      assert(intermediate > 0, f'{field} must produce intermediate values across the gradient')
-      rect.fill = 'white'
-      local updated <close> = drawCells(scene)
-      assert(signature(updated) is signature(high), f'{field} must refresh when only the producer changes')
-      rect.fill = 'url(#sweep)'
-      check fx.acSetKey(field, '')
-      check fx.set(field, previous)
-   end
-end
-
---------------------------------------------------------------------------------------------------------------------
--- Direction fields.  Unsubdivided REGULAR tiles of 16 x 16 px share the frame of primitive coordinates, so a uniform
--- field must reproduce the FeatureAngle of the same direction.
-
-STEERED <const> = { jitter=0.6, cellWidth=16, cellHeight=16, featureAnisotropy=3, featureFalloff=2,
-   featureAngleJitter=20, cellularBlend=0.6, seed=5 }
-
-function maxDifference(A:obj, B:obj):num
-   local worst = 0
-   for y in {0 to SIZE} do
-      for x in {0 to SIZE} do
-         local a, b = pixel(A, x, y), pixel(B, x, y)
-         worst = math.max(worst, math.abs(a.red - b.red), math.abs(a.green - b.green), math.abs(a.blue - b.blue),
-            math.abs(a.alpha - b.alpha))
-      end
-   end
-   return worst
-end
-
--- Asserts that the scene draws within Tolerance of the reference bitmap.
-
-function compareDraw(Scene:obj, Reference:obj, Tolerance:num, Label:str)
-   local bitmap <close> = drawCells(Scene)
-   local diff = maxDifference(bitmap, Reference)
-   assert(diff <= Tolerance, f'{Label}: maximum difference {diff}')
-end
-
-@Test function FieldDefaultsAndValidation()
-   local scene <close>, filter = cellScene()
-   local fx = filter.new('CellStructureFX', STEERED)
-   assert((fx.fieldMode is GBF_NONE) and (fx.fieldStrength is 1) and (fx.fieldType is VSF_NONE) and
-      (fx.fieldChannel is MCH_LUMINANCE) and (fx.fieldFilter is nil), 'Field defaults')
-
-   for _, entry in { { 'fieldMode', 3, ERR_OutOfRange }, { 'fieldChannel', 5, ERR_OutOfRange },
-         { 'fieldStrength', -0.01, ERR_OutOfRange }, { 'fieldStrength', 1.01, ERR_OutOfRange },
-         { 'fieldStrength', 0 / 0, ERR_InvalidValue }, { 'fieldType', VSF_PREVIOUS, ERR_NoSupport } } do
-      local before = fx.get(entry[0])
-      local error = fx.set(entry[0], entry[1])
-      assert(error is entry[2], f'{entry[0]} = {entry[1]} returned {mSys.GetErrorMsg(error)}')
-      assert(fx.get(entry[0]) is before, f'A rejected {entry[0]} must keep its previous value')
-   end
-
-   fx.fieldMode = 'Angle'
-   assert(fx.fieldMode is GBF_ANGLE, 'Field modes must be selectable by name')
-
-   -- An active field mode needs a producer, even for outputs that do not read it.
-
-   for _, mode in { CSM_INTENSITY, CSM_CELL_ID } do
-      fx.mode = mode
-      local missing <close> = drawCells(scene)
-      assert(isBackground(pixel(missing, 30, 30)), f'Mode {mode} must not draw without a field producer')
-   end
-   fx.fieldMode = GBF_NONE
-   local drawn <close> = drawCells(scene)
-   assert(not isBackground(pixel(drawn, 30, 30)), 'Clearing the field mode must restore drawing')
-
-   fx.{ fieldMode=GBF_ANGLE, fieldType=VSF_GRAPHIC, fieldChannel=MCH_RED, fieldStrength=0.5 }
-   local xml = fx.xmlDef
-   for _, expected in { 'field="SourceGraphic"', 'fieldMode="angle"', 'fieldChannel="red"', 'fieldStrength="0.5"' } do
-      assert(xml.find(expected), f'XMLDef must write {expected}: {xml}')
-   end
-end
-
-@Test function UniformFieldsMatchFeatureAngle()
-   local scene <close>, filter = cellScene()
-   local scalar = filter.new('MathFX', { sourceType=VSF_NONE, valueA={0.25}, valueB={0} })
-   local flood = filter.new('FloodFX', { colour=struct<FRGB> { red=128.1/255, green=1, blue=0, alpha=1 } })
-   local angled = filter.new('FloodFX', { colour=struct<FRGB> { red=0, green=64.1/255, blue=1, alpha=1 } })
-   local fx = filter.new('CellStructureFX', STEERED)
-
-   local horizontal <close> = drawCells(scene)
-   fx.featureAngle = 90
-   local vertical <close> = drawCells(scene)
-   assert(maxDifference(horizontal, vertical) > 32, 'The kernel orientation must be visible')
-
-   -- An angle of 0.25 turns replaces a FeatureAngle of 0 with 90 degrees.
-
-   fx.{ featureAngle=0, fieldMode=GBF_ANGLE, fieldFilter=scalar }
-   assert(fx.fieldType is VSF_REFERENCE, 'Binding a producer must set the field type')
-   compareDraw(scene, vertical, 1, 'Angle field')
-
-   -- Half strength adds the unit field to the unit base direction.
-
-   fx.fieldStrength = 0.5
-   local blended <close> = drawCells(scene)
-   fx.{ fieldMode=GBF_NONE, featureAngle=45 }
-   compareDraw(scene, blended, 1, 'Half-strength field')
-
-   -- Zero strength ignores the field exactly.
-
-   fx.{ fieldMode=GBF_ANGLE, featureAngle=0, fieldStrength=0 }
-   compareDraw(scene, horizontal, 0, 'Zero-strength field')
-
-   -- Field directions do not turn with the lattice.
-
-   fx.{ fieldStrength=1, angle=30 }
-   local rotated <close> = drawCells(scene)
-   fx.{ fieldMode=GBF_NONE, featureAngle=60 }
-   compareDraw(scene, rotated, 1, 'Rotated lattice')
-   fx.{ angle=0, featureAngle=0 }
-
-   -- RGBA8 vectors are decoded as (2R - 1, 2G - 1), and angles are read from the selected channel.
-
-   fx.{ fieldMode=GBF_VECTOR, fieldFilter=flood }
-   local vector <close> = drawCells(scene)
-   fx.{ fieldMode=GBF_NONE, featureAngle=math.atan2(1, 2*128/255 - 1) * 180 / math.pi }
-   compareDraw(scene, vector, 1, 'Vector field')
-
-   fx.{ featureAngle=0, fieldMode=GBF_ANGLE, fieldChannel=MCH_GREEN, fieldFilter=angled }
-   local channel <close> = drawCells(scene)
-   fx.{ fieldMode=GBF_NONE, featureAngle=360 * 64 / 255 }
-   compareDraw(scene, channel, 1, 'Green channel angle')
-
-   -- Changing the producer refreshes the steered result, which is never served from the image cache.
-
-   fx.{ featureAngle=0, fieldMode=GBF_ANGLE, fieldChannel=MCH_LUMINANCE, fieldFilter=scalar }
-   compareDraw(scene, vertical, 1, 'Scalar field before the producer changes')
-   scalar.valueA = {0.5}
-   compareDraw(scene, horizontal, 1, 'Scalar field after the producer changes')
-end
-
--- A field read from SourceGraphic varies across the image.  Kernel centres outside the drawn area must still read
--- the source, so clipped draws match full draws exactly.
-
-@Test function GraphicFieldsSteerKernelsAndSurviveClipping()
-   local scene <close>, filter, rect = cellScene()
-   local grad = scene.new('GradientLinear', { x1=16, y1=0, x2=48, y2=0, units=VUNIT_USERSPACE,
-      colourSpace=VCS_SRGB, stops={ stop(0, 0, 0, 0), stop(1, 0.25, 0.25, 0.25) } })
-   check scene.mtAddDef('quarter', grad)
-   rect.fill = 'url(#quarter)'
-   local fx = filter.new('CellStructureFX', STEERED)
-   fx.{ cellWidth=8, cellHeight=8 }
-   local horizontal <close> = drawCells(scene)
+   local field = filter.new('FloodFX', { colour='#404040' })
+   local fx = filter.new('CellStructureFX', { outputMode=FOM_HEIGHT, resolution=11, jitter=0,
+      featureMixture=CSF_POSITIVE_GABOR, featureCycles=2.2, featureDecay=0, featureCorrelation=1, fieldFilter=field })
+   local straight = heights(filter, SIZE, SIZE)
    fx.featureAngle = 360 * 64 / 255
-   local vertical <close> = drawCells(scene)
-   fx.{ featureAngle=0, fieldMode=GBF_ANGLE, fieldType=VSF_GRAPHIC, fieldChannel=MCH_RED }
-   local steered <close> = drawCells(scene)
-
-   -- The field is 0 turns left of x = 16 and 64/255 turns right of x = 48.  Columns near each edge are covered
-   -- by kernels whose centres lie inside those constant regions.
-
-   for y in {0 to SIZE} do
-      for x in {0 to 3} do
-         assert(math.abs(pixel(steered, x, y).red - pixel(horizontal, x, y).red) <= 1,
-            f'The left edge must follow the horizontal field at {x},{y}')
-      end
-      for x in {61 to SIZE} do
-         assert(math.abs(pixel(steered, x, y).red - pixel(vertical, x, y).red) <= 1,
-            f'The right edge must follow the vertical field at {x},{y}')
-      end
-   end
-
-   for _, setup in { { mode=CSM_INTENSITY, warpAmplitude=0 }, { mode=CSM_STRUCTURE, warpAmplitude=0.3 },
-         { mode=CSM_INTENSITY, warpAmplitude=0.2, featureJitter=0.8, mergeRadius=2 } } do
-      fx.{ mode=setup.mode, warpAmplitude=setup.warpAmplitude, featureJitter=setup.featureJitter ?? 0,
-         mergeRadius=setup.mergeRadius ?? 1 }
-      local full <close> = drawCells(scene)
-      for _, clip in { { 20, 22, 44, 40 }, { 0, 30, 18, 58 }, { 50, 2, 64, 20 } } do
-         local crop <close> = drawCells(scene, clip)
-         for y in {clip[1] to clip[3]} do
-            for x in {clip[0] to clip[2]} do
-               local a, b = pixel(full, x, y), pixel(crop, x, y)
-               assert((a.red is b.red) and (a.alpha is b.alpha),
-                  f'Mode {setup.mode}, warp {setup.warpAmplitude}: clipped pixel {x},{y} was {b.red}, ' ..
-                  f'expected {a.red}')
-            end
-         end
-      end
-   end
+   local rotated = heights(filter, SIZE, SIZE)
+   assert(maximumDifference(straight, rotated) > 0.1, 'A base angle must turn the stripe axis')
+   fx.{ featureAngle=0, fieldMode=GBF_ANGLE, fieldChannel=MCH_RED }
+   local steered = heights(filter, SIZE, SIZE)
+   assert(maximumDifference(steered, rotated) < 1e-5, 'A uniform angle field must turn the same axis')
+   fx.fieldStrength = 0
+   assert(maximumDifference(heights(filter, SIZE, SIZE), straight) is 0, 'Neutral steering must match the raw path')
 end
 
--- Copies of a periodic feature read the field at their original position, so the steered pattern still repeats.
+@Test function ColourRampsAndNumericConsumers()
+   local scene <close>, filter = cellScene()
+   local fx = filter.new('CellStructureFX', { resolution=12 })
+   local grey <close> = drawCells(scene)
+   fx.colourMap = 'cmap:magma'
+   local mapped <close> = drawCells(scene)
+   assert(signature(mapped) != signature(grey), 'The colour map must replace greyscale')
 
-@Test function PeriodicFieldsRepeatWithThePattern()
-   for _, entry in { { CST_REGULAR, 1 }, { CST_IRREGULAR, 1 }, { CST_CROSS_2, math.sqrt(8) },
-         { CST_BISQUARE, math.sqrt(10) } } do
-      local scene <close>, filter, rect = cellScene()
-      local grad = scene.new('GradientLinear', { x1=0, y1=0, x2=SIZE, y2=SIZE, units=VUNIT_USERSPACE,
-         colourSpace=VCS_SRGB, stops={ stop(0, 0, 0, 0), stop(1, 1, 1, 1) } })
-      check scene.mtAddDef('diagonal', grad)
-      rect.fill = 'url(#diagonal)'
-      local fx = filter.new('CellStructureFX', { tiling=entry[0], periodX=2, periodY=2,
-         cellWidth=16 / entry[1], cellHeight=16 / entry[1], originX=4.25, originY=7.125, subdivision=0.5,
-         featureAnisotropy=2.5, featureFalloff=2, cellularBlend=0.4, fieldMode=GBF_ANGLE, fieldType=VSF_GRAPHIC,
-         fieldChannel=MCH_RED })
-      local direct <close> = drawCells(scene)
-      fx.{ width=32, height=32 }
-      filter.new('TileFX', { input=fx, x=0, y=0, width=SIZE, height=SIZE })
-      local tiled <close> = drawCells(scene)
-      assert(not isBackground(pixel(direct, 20, 20)), 'The periodic field must draw')
-      assert(mSys.GenCRC32(0, direct.data, direct.size) is mSys.GenCRC32(0, tiled.data, tiled.size),
-         f'Steered tiling {entry[0]} must match its repeated 32 x 32 tile')
+   fx.stops = array<struct<GradientStop>> { stop(0, 0, 1, 0), stop(1, 0, 0, 1) }
+   local custom <close> = drawCells(scene)
+   assert(signature(custom) != signature(mapped), 'Custom stops must replace the named ramp')
+   fx.outputMode = FOM_HEIGHT
+   local mapper = filter.new('GradientMapFX', { input=fx, inputMin=0, inputMax=1 })
+   local remapped <close> = drawCells(scene)
+   for y in {1 to 62 by 7} do
+      for x in {1 to 62 by 7} do
+         assert(math.abs(pixel(remapped, x, y).red - pixel(grey, x, y).red) <= 1,
+            f'Raw height must feed a greyscale ramp at {x},{y}')
+      end
    end
+   mapper.free()
+   local light = filter.new('LightingFX', { input=fx, type=LT_COMBINED, specularConstant=0, scale=12, features=0 })
+   check light.mtSetDistantLight(45, 45)
+   local lit <close> = drawCells(scene)
+   assert(signature(lit) != signature(grey) and not isBackground(pixel(lit, 30, 30)),
+      'Lighting must render from the raw height')
 end
 
 -- The processing area is limited to the page plus a margin, so a standard field source is only rendered beyond the
@@ -773,15 +303,13 @@ function pageScene(Page:num, Offset:num):<obj, obj>
 end
 
 @Test function GraphicFieldsReachBeyondThePage()
-   for _, setup in { { featureJitter=0, warpAmplitude=0, mergeRadius=1 },
-         { featureJitter=0.9, warpAmplitude=0.4, mergeRadius=2.5 } } do
+   for warp in values(array<double> { 0, 0.025 }) do
       local results = { }
       for _, layout in { { SIZE, 0 }, { 3 * SIZE, SIZE } } do
          local scene <close>, filter = pageScene(layout[0], layout[1])
-         filter.new('CellStructureFX', { jitter=0.6, cellWidth=10, cellHeight=10, featureAnisotropy=3,
-            featureFalloff=2, cellularBlend=0.3, seed=11, fieldMode=GBF_ANGLE, fieldType=VSF_GRAPHIC,
-            fieldChannel=MCH_RED, featureJitter=setup.featureJitter, warpAmplitude=setup.warpAmplitude,
-            mergeRadius=setup.mergeRadius })
+         filter.new('CellStructureFX', { resolution=10, shiftX=0.17, jitter=0.6, featureAnisotropy=3,
+            featureMixture=CSF_POSITIVE_GABOR, featureCycles=1.7, featureDecay=2, cellularBlend=0.3,
+            fieldMode=GBF_ANGLE, fieldType=VSF_GRAPHIC, fieldChannel=MCH_RED, warpAmplitude=warp })
          local bitmap = obj.new('Bitmap', { width=layout[0], height=layout[0], bitsPerPixel=32,
             flags=BMF_ALPHA_CHANNEL, bkgd='0,0,255,255', blendMode=BLM_NONE })
          check bitmap.acClear()
@@ -800,7 +328,139 @@ end
       end
       small.bitmap.free()
       large.bitmap.free()
-      assert(mismatches is 0, f'Jitter {setup.featureJitter}, warp {setup.warpAmplitude}: {mismatches} pixels ' ..
-         'of the page differ from the larger page')
+      assert(mismatches is 0, f'Warp {warp}: {mismatches} pixels differ from the larger page')
+   end
+end
+
+@Test function PeriodicPatternsTileSeamlessly()
+   local tilings = {
+      CST_REGULAR, CST_REGULAR_SUBDIVIDED_RELAXED, CST_BRICK, CST_IRREGULAR, CST_IRREGULAR_X,
+      CST_CROSS_2, CST_CROSS_3, CST_BISQUARE, CST_PAVEMENT
+   }
+   for _, tiling in tilings do
+      local scene <close>, filter = cellScene()
+      local fx = filter.new('CellStructureFX', { tiling=tiling, resolution=16, periodX=2, periodY=2,
+         shiftX=0.11, shiftY=0.23, jitter=0.7, cellularBlend=0.5, smoothness=1.1,
+         featureMixture=CSF_POSITIVE_GABOR, featureMaxKernels=3, featureCycles=1.5, warpAmplitude=0.05 })
+      local direct <close> = drawCells(scene)
+      fx.{ width=32, height=32 }
+      filter.new('TileFX', { input=fx, x=0, y=0, width=SIZE, height=SIZE })
+      local tiled <close> = drawCells(scene)
+      assert(not isBackground(pixel(direct, 20, 20)), f'Periodic tiling {tiling} must render')
+      assert(mSys.GenCRC32(0, direct.data, direct.size) is mSys.GenCRC32(0, tiled.data, tiled.size),
+         f'Periodic tiling {tiling} must match its repeated 32 x 32 tile')
+   end
+
+   -- Staggered requires a vertical period that is a multiple of 3.
+   local size = 96
+   local scene <close> = obj.new('VectorScene', { pageWidth=size, pageHeight=size, compliance=VSC_NONE })
+   local root = scene.new('VectorViewport', { width=size, height=size, colourSpace=VCS_SRGB })
+   local filter = scene.new('VectorFilter', {
+      units=VUNIT_USERSPACE, primitiveUnits=VUNIT_USERSPACE, x=0, y=0, width=size, height=size,
+      colourSpace=VCS_SRGB
+   })
+   check scene.mtAddDef('staggered', filter)
+   root.new('VectorRectangle', { width=size, height=size, fill='white', filter='url(#staggered)' })
+   local fx = filter.new('CellStructureFX', { tiling=CST_STAGGERED, resolution=16, periodX=3, periodY=3,
+      warpAmplitude=0.04, featureMixture=CSF_POSITIVE_GABOR, featureCycles=1.2 })
+   local draw_96 = function():obj
+      local bitmap = obj.new('Bitmap', { width=size, height=size, bitsPerPixel=32,
+         flags=BMF_ALPHA_CHANNEL, bkgd='0,0,255,255', blendMode=BLM_NONE })
+      check bitmap.acClear()
+      scene.bitmap = bitmap
+      check scene.acDraw()
+      return bitmap
+   end
+   local direct <close> = draw_96()
+   fx.{ width=48, height=48 }
+   filter.new('TileFX', { input=fx, x=0, y=0, width=size, height=size })
+   local tiled <close> = draw_96()
+   assert(mSys.GenCRC32(0, direct.data, direct.size) is mSys.GenCRC32(0, tiled.data, tiled.size),
+      'Staggered tiling must match its repeated 48 x 48 tile')
+end
+
+@Test function PeriodicComplexTilingsJoinAtTheWrap()
+   local scene <close>, filter = cellScene()
+   local fx = filter.new('CellStructureFX', { outputMode=FOM_HEIGHT, resolution=16, periodX=1 })
+   for _, entry in { { CST_CROSS_3, 3.495 }, { CST_BISQUARE, 2.395 }, { CST_PAVEMENT, 5.405 } } do
+      -- The top-left sample is at x = 100 and the selected lattice Y before shifting across the wrap.
+      fx.{ tiling=entry[0], shiftY=(entry[1] - 100) / 4, shiftX=-0.0000025 }
+      local left = heights(filter, SIZE, SIZE)
+      fx.shiftX = 0.0000025
+      local right = heights(filter, SIZE, SIZE)
+      assert(math.abs(left[0] - right[0]) < 0.005, f'Tiling {entry[0]} jumps at the wrap: {left[0]}, {right[0]}')
+   end
+end
+
+@Test function PeriodicRectanglesUseTheSameResolutionOnBothAxes()
+   local scene <close>, filter = cellScene()
+   filter.{ width=127.5, height=63.25 }
+   local fx = filter.new('CellStructureFX', { outputMode=FOM_HEIGHT, resolution=16, periodX=2, periodY=2,
+      shiftX=0.07, shiftY=0.13 })
+   for warp in values(array<double> { 0, 0.04 }) do
+      fx.warpAmplitude = warp
+      local field = heights(filter, 128, 64)
+      local half_period = 0
+      for y in {0 to 30} do
+         for x in {0 to 90} do
+            local i = y * 128 + x
+            assert(math.abs(field[i] - field[i + 32]) < 0.0001, 'X must repeat every 32 user units')
+            assert(math.abs(field[i] - field[i + 32 * 128]) < 0.0001, 'Y must repeat every 32 user units')
+            half_period = math.max(half_period, math.abs(field[i] - field[i + 16 * 128]))
+         end
+      end
+      assert(half_period > 0.1, 'Y needs the full 32 user units to repeat')
+   end
+end
+
+-- A periodic raster is measured in user space, so bounding-box primitive units must not collapse it to one pixel.
+
+@Test function PeriodicPatternsUseUserSpaceInBoundingBoxUnits()
+   local draw = function(BoundingBox:bool):<num, num>
+      local scene <close> = obj.new('VectorScene', { pageWidth=SIZE, pageHeight=SIZE, compliance=VSC_NONE })
+      local root = scene.new('VectorViewport', { width=SIZE, height=SIZE, colourSpace=VCS_SRGB })
+      local filter = scene.new('VectorFilter', BoundingBox and {
+         units=VUNIT_BOUNDING_BOX, primitiveUnits=VUNIT_BOUNDING_BOX, x=0, y=0, width=1, height=1,
+         colourSpace=VCS_SRGB
+      } or {
+         units=VUNIT_USERSPACE, primitiveUnits=VUNIT_USERSPACE, x=0, y=0, width=SIZE, height=SIZE,
+         colourSpace=VCS_SRGB
+      })
+      check scene.mtAddDef('cells', filter)
+      root.new('VectorRectangle', { width=SIZE, height=SIZE, fill='white', filter='url(#cells)' })
+      filter.new('CellStructureFX', { mode=CSM_CELL_ID, resolution=16, periodX=2, periodY=2 })
+      local bitmap <close> = drawCells(scene)
+      local levels = {}
+      for y in {0 to SIZE by 4} do
+         for x in {0 to SIZE by 4} do levels[pixel(bitmap, x, y).red] = true end
+      end
+      return mSys.GenCRC32(0, bitmap.data, bitmap.size), table.size(levels)
+   end
+
+   local user_crc, user_levels = draw(false)
+   local bbox_crc, bbox_levels = draw(true)
+   assert(user_levels >= 4, f'The user-space pattern must show several cells, found {user_levels}')
+   assert(bbox_levels is user_levels, f'Bounding-box units drew {bbox_levels} cell levels, expected {user_levels}')
+   assert(bbox_crc is user_crc, 'Bounding-box and user-space primitive units must draw the same periodic pattern')
+end
+
+@Test function PeriodicFieldsRepeatWithThePattern()
+   for _, tiling in { CST_REGULAR, CST_IRREGULAR, CST_CROSS_2, CST_BISQUARE } do
+      local scene <close>, filter, rect = cellScene()
+      local grad = scene.new('GradientLinear', { x1=0, y1=0, x2=SIZE, y2=SIZE, units=VUNIT_USERSPACE,
+         colourSpace=VCS_SRGB, stops={ stop(0, 0, 0, 0), stop(1, 1, 1, 1) } })
+      check scene.mtAddDef('diagonal', grad)
+      rect.fill = 'url(#diagonal)'
+      local fx = filter.new('CellStructureFX', { tiling=tiling, resolution=16, periodX=2, periodY=2,
+         shiftX=0.07, shiftY=0.13, featureMixture=CSF_POSITIVE_GABOR, featureAnisotropy=2.5,
+         featureCycles=1.8, featureDecay=2, cellularBlend=0.4, fieldMode=GBF_ANGLE, fieldType=VSF_GRAPHIC,
+         fieldChannel=MCH_RED })
+      local direct <close> = drawCells(scene)
+      fx.{ width=32, height=32 }
+      filter.new('TileFX', { input=fx, x=0, y=0, width=SIZE, height=SIZE })
+      local tiled <close> = drawCells(scene)
+      assert(not isBackground(pixel(direct, 20, 20)), 'The periodic field must draw')
+      assert(mSys.GenCRC32(0, direct.data, direct.size) is mSys.GenCRC32(0, tiled.data, tiled.size),
+         f'Steered tiling {tiling} must match its repeated 32 x 32 tile')
    end
 end

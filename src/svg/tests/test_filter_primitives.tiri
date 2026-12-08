@@ -3445,56 +3445,79 @@ end
    assert(mGfx.ReadRGBPixel(original, 10, 20).alpha is 255, 'The merged cellular result must be drawn')
 end
 
-@Test global function CellStructureXMLRoundTrips()
-   local effects = [[
-      <xvg:feCellStructure seed="-9007199254740993" tiling="irregular-x" subdivision="0.4" cellSize="25% 12"
-         origin="-2px 3%" angle="30" jitter="0.8" cellularBlend="0.7" tileBlend="1" smoothness="0.6"
-         mergeRadius="2" featureFalloff="3" featureAnisotropy="2" featureAngle="15" featureAngleJitter="45"
-         featureJitter="0.4" warpAmplitude="0.25" warpOctaves="2" mode="structure" threshold="0.3"
-         thresholdSoftness="0.2" outputMode="height" result="mask"/>
-      <xvg:feCellStructure tiling="brick" cellSize="8" period="3 2" mode="structure" x="4" y="6" width="48" height="52">
-         <stop offset="0" stop-color="#102030"/>
-         <stop offset="0.5" stop-color="#40a0c0"/>
-         <stop offset="1" stop-color="#e0f4ff"/>
-         <xvg:param target="smoothness" in="mask" min="0" max="1"/>
-         <xvg:param target="cellularBlend" in="mask" min="0.2" max="1"/>
-         <xvg:param target="threshold" in="mask" min="0.4" max="0.1"/>
-         <xvg:param target="featureFalloff" in="mask" min="0" max="3"/>
-         <xvg:param target="featureAnisotropy" in="mask" min="0" max="2"/>
-      </xvg:feCellStructure>]]
+@Test global function CellStructureMapsKeepTheirUnits()
    local units = 'filterUnits="userSpaceOnUse"'
-   local svg <close> = document(effects, nil, 64, KOTUKU_NS, units)
-   local xml = effectXML(svg)
-   for _, expected in array<str> { 'seed="-9007199254740993"', 'tiling="irregular-x"', 'subdivision="0.4"',
-      'cellSize="25% 12"', 'origin="-2 3%"', 'angle="30"', 'jitter="0.8"', 'cellularBlend="0.7"', 'tileBlend="1"',
-      'smoothness="0.6"', 'mergeRadius="2"', 'featureFalloff="3"', 'featureAnisotropy="2"', 'featureAngle="15"',
-      'featureAngleJitter="45"', 'featureJitter="0.4"', 'warpAmplitude="0.25"', 'warpOctaves="2"',
-      'mode="structure"', 'threshold="0.3"', 'thresholdSoftness="0.2"', 'xvg:outputMode="height"', 'result="effect0"',
-      'tiling="brick"', 'cellSize="8"', 'period="3 2"', 'x="4"', 'y="6"', 'width="48"', 'height="52"',
-      '<stop offset="0.5"', '<xvg:param', 'target="smoothness"', 'target="cellularBlend"', 'target="threshold"',
-      'target="featureFalloff"', 'target="featureAnisotropy"', 'in="effect0"' } do
-      assert(xml.find(expected), f'Missing {expected} in {xml}')
+   local producer = '<feFlood flood-color="white" result="control"/>'
+   local effect = '<xvg:feCellStructure resolution="16" featureMixture="positive-gabor" featureMaxKernels="3"'
+   local attributes = ' featureCycles="2.5" featureDecay="0.6" featureAnisotropy="1.2"'
+   local bindings = [[
+         <xvg:param target="featureCycles" in="control" min="0" max="2.5" channel="red"/>
+         <xvg:param target="featureDecay" in="control" min="0" max="0.6" channel="red"/>
+         <xvg:param target="featureAnisotropy" in="control" min="0" max="1.2" channel="red"/>
+      </xvg:feCellStructure>]]
+   local mapped <close> = document(producer .. effect .. '>' .. bindings, nil, 64, KOTUKU_NS, units)
+   local constant <close> = document(producer .. effect .. attributes .. '/>', nil, 64, KOTUKU_NS, units)
+   local plain <close> = document(producer .. effect .. '/>', nil, 64, KOTUKU_NS, units)
+   local image <close> = draw(mapped, 64)
+   assert(imageDifference(image, draw(plain, 64)) > 0, 'Maps must change the stripe spacing and envelope')
+   assert(imageDifference(image, draw(constant, 64)) is 0, 'Map endpoints must match the same constants')
+   local xml = effectXML(mapped)
+   for name in values(array<str> { 'featureCycles', 'featureDecay', 'featureAnisotropy' }) do
+      assert(xml.find(f'target="{name}" in="effect0"', 0, true), f'XML must preserve the {name} map')
    end
+   local saved <close> = obj.new('SVG', { statement=saveFilterDocument(mapped) })
+   assert(effectXML(saved) is xml, 'The mapped SVG must preserve the bindings')
+   assert(imageDifference(image, draw(saved, 64)) is 0, 'Mapped output must survive SVG save and reload')
+end
 
-   local original <close> = draw(svg, 64)
-   assert(mGfx.ReadRGBPixel(original, 10, 20).alpha is 255, 'The mapped colour ramp must render')
-   local parsed <close> = document(xml, nil, 64, KOTUKU_NS, units)
-   local saved <close> = obj.new('svg', { statement=saveFilterDocument(svg) })
-   for _, restored in { parsed, saved } do
-      assert(effectXML(restored) is xml, 'Both XMLDef and a saved SVG must preserve the complete filter graph')
-      assert(imageDifference(original, draw(restored, 64)) is 0, 'The restored graph must render pixel-identically')
+@Test global function CellStructureRasterOrigin()
+   local svg <close> = obj.new('SVG', { statement=[[<svg xmlns="http://www.w3.org/2000/svg"
+         xmlns:xvg="http://www.kotuku.dev/xmlns/svg" width="30" height="20">
+      <filter id="a" filterUnits="userSpaceOnUse" x="0" y="0" width="19" height="11">
+         <xvg:feCellStructure xvg:outputMode="height"/>
+      </filter>
+      <filter id="b" filterUnits="userSpaceOnUse" x="7" y="4" width="19" height="11">
+         <xvg:feCellStructure xvg:outputMode="height"/>
+      </filter></svg>]] })
+   local _, a = check svg.scene.mtFindDef('a')
+   local _, b = check svg.scene.mtFindDef('b')
+   local zero = array<float, 600>
+   local shifted = array<float, 600>
+   check a.mtEvaluate(30, 20, nil, zero)
+   check b.mtEvaluate(30, 20, nil, shifted)
+   assert(zero.any(Value => Value > 0), 'The default must produce non-zero samples')
+   for y in {0 to 11} do
+      for x in {0 to 19} do
+         assert(zero[y * 30 + x] is shifted[(y + 4) * 30 + x + 7], f'Raster origin shifted the pattern at {x},{y}')
+      end
    end
 end
 
+@Test global function CellStructureAnimationUsesCanonicalFields()
+   local effects = [[<xvg:feCellStructure featureMixture="positive-gabor" featureCycles="1">
+      <animate attributeName="featureCycles" from="1" to="5" dur="2s" fill="freeze"/>
+      <animate attributeName="shiftY" from="0" to="0.6" dur="2s" fill="freeze"/>
+   </xvg:feCellStructure>]]
+   local units = 'filterUnits="userSpaceOnUse"'
+   local svg <close> = document(effects, nil, 64, KOTUKU_NS, units)
+   local expected <close> = document('<xvg:feCellStructure featureMixture="positive-gabor" ' ..
+      'featureCycles="3" shiftY="0.3"/>', nil, 64, KOTUKU_NS, units)
+   check svg.acSeek(0, SEEK_START)
+   local first <close> = draw(svg, 64)
+   check svg.acSeek(1, SEEK_START)
+   local current <close> = draw(svg, 64)
+   assert(imageDifference(first, current) > 0, 'Animating PPTBF fields must refresh the cached image')
+   assert(imageDifference(current, draw(expected, 64)) is 0, 'Animated fields must use the same units as setters')
+end
+
 @Test global function CellStructureAttributeDefaultsAndAliases()
-   local defaults = [[<xvg:feCellStructure seed="0" tiling="regular" subdivision="0" cellSize="12.5%" origin="0"
-      angle="0" jitter="0.5" cellularBlend="1" tileBlend="0" smoothness="0" mergeRadius="1" featureFalloff="1"
-      featureAnisotropy="0" featureAngle="0" featureAngleJitter="0" featureJitter="0" warpAmplitude="0"
-      warpOctaves="4" mode="intensity" threshold="0.5" thresholdSoftness="0" period="0" xvg:outputMode="image"
-      fieldMode="none" fieldChannel="luminance" fieldStrength="1"/>]]
+   local defaults = [[<xvg:feCellStructure resolution="20" shiftX="0" shiftY="0" angle="0" rescaleX="1"
+      tiling="regular" jitter="0.8" windowShape="exponential" windowArity="3" windowNorm="2" windowDecay="1"
+      cellularBlend="1" tileBlend="0" smoothness="0.5" featureMixture="constant" featureMinKernels="1"
+      featureMaxKernels="1" featureCycles="0" featureInversion="0" warpAmplitude="0" warpGain="0.4"
+      warpFrequency="0.75" period="0" fieldMode="none" fieldChannel="luminance" fieldStrength="1" outputMode="image"/>]]
    local plain <close> = document(defaults, nil, 64, KOTUKU_NS)
    assert(effectXML(plain) is '<xvg:feCellStructure/>', 'Explicit defaults must serialise as an empty element')
-
    local ns = 'xmlns:k="http://www.kotuku.dev/xmlns/svg" xmlns:foreign="urn:foreign"'
    for _, attr in { 'colourMap', 'colormap' } do
       local svg <close> = document('<feCellStructure/><foreign:feCellStructure/>' ..
@@ -3502,57 +3525,42 @@ end
       assert(effectXML(svg) is '<xvg:feCellStructure mode="cell-id" xvg:outputMode="height" colormap="cmap:rocket"/>',
          f'Namespace and colour map aliases must produce canonical XML: {effectXML(svg)}')
    end
-   for _, tiling in { 'brick', 'staggered', 'irregular', 'irregular-x', 'cross-2', 'cross-3', 'bisquare' } do
-      local element = f'<xvg:feCellStructure tiling="{tiling}" mode="cell-distance" period="6"/>'
-      local svg <close> = document(element, nil, 64, KOTUKU_NS)
-      assert(effectXML(svg) is element, f'{tiling} and its shared period must round-trip')
-   end
 end
 
--- The direction field binds a standard source or an earlier result, and both forms survive XMLDef and SVG round
--- trips.
-
-@Test global function CellStructureFieldAttributes()
-   local standard <close> = document('<xvg:feCellStructure field="SourceAlpha" fieldMode="angle" ' ..
-      'fieldChannel="ALPHA" fieldStrength="0.5" featureAnisotropy="2"/>', nil, 64, KOTUKU_NS)
-   local _, filter = check standard.scene.mtFindDef('f')
-   local fx = obj.find(filter.children('CellStructureFX')[0])
-   assert((fx.fieldType is VSF_ALPHA) and (fx.fieldMode is GBF_ANGLE) and (fx.fieldChannel is MCH_ALPHA) and
-      (fx.fieldStrength is 0.5), 'The field attributes must set their fields')
-   local xml = effectXML(standard)
-   for _, expected in array<str> { 'field="SourceAlpha"', 'fieldMode="angle"', 'fieldChannel="alpha"',
-      'fieldStrength="0.5"', 'featureAnisotropy="2"' } do
-      assert(xml.find(expected), f'Missing {expected} in {xml}')
-   end
-
-   local effects = [[
-      <feFlood flood-color="#80ff40" result="direction"/>
-      <xvg:feCellStructure field="direction" fieldMode="vector" featureAnisotropy="3" featureFalloff="2"
-         cellSize="16" seed="3"/>]]
-   local units = 'filterUnits="userSpaceOnUse"'
-   local svg <close> = document(effects, nil, 64, KOTUKU_NS, units)
-   xml = effectXML(svg)
-   assert(xml.find('field="effect0"') and xml.find('fieldMode="vector"'), f'The bound field must be written: {xml}')
-   local original <close> = draw(svg, 64)
-   local parsed <close> = document(xml, nil, 64, KOTUKU_NS, units)
-   local saved <close> = obj.new('svg', { statement=saveFilterDocument(svg) })
-   for _, restored in { parsed, saved } do
-      assert(effectXML(restored) is xml, f'The field binding must round-trip: {effectXML(restored)}')
-      assert(imageDifference(original, draw(restored, 64)) is 0, 'The restored field must render identically')
-   end
-end
-
-@Test global function CellStructureRejectsInvalidAttributes()
-   local invalid = [[<xvg:feCellStructure seed="9223372036854775808" tiling="diagonal" subdivision="-1"
-      cellSize="12 0" origin="5 bad" angle="30deg" jitter="1.1" cellularBlend="2" tileBlend="-1" smoothness="nan"
-      mergeRadius="0" featureFalloff="11" featureAnisotropy="6" featureAngle="inf" featureAngleJitter="91"
-      featureJitter="-1" warpAmplitude="3" warpOctaves="2.5" mode="distance" threshold="-0.1" thresholdSoftness="2"
-      period="4 65537" xvg:outputMode="vector" colourMap="cmap:unknown" fieldMode="sideways" fieldChannel="cyan"
-      fieldStrength="2" field="missing">
-      <xvg:param target="smoothness" in="missing" min="0" max="1"/>
+@Test global function CellStructureRejectsInvalidAttributesAndCombinations()
+   local invalid = [[<xvg:feCellStructure tiling="diagonal" resolution="1.5" angle="30deg" jitter="1.1"
+      shiftX="nan" shiftY="50%" rescaleX="0" cellularBlend="2" tileBlend="-1" smoothness="2.1"
+      windowShape="rounded" windowArity="11" windowDecay="-1" featureMixture="sum" featureMinKernels="2.5"
+      featureMaxKernels="21" featureDecay="-1" featureOrientation="361" featureCycles="2px" featureInversion="2"
+      carrierPhase="0.5turn" carrierPhaseJitter="nan" warpGain="-1" period="8193" xvg:outputMode="vector" colorMap="cmap:unknown"
+      fieldMode="sideways" fieldChannel="cyan" field="missing">
+      <xvg:param target="smoothness" in="missing" min="0" max="2"/>
+      <xvg:param target="featureCycles" in="SourceGraphic" min="0" max="65"/>
    </xvg:feCellStructure>]]
    local svg <close> = document(invalid, nil, 64, KOTUKU_NS)
    assert(effectXML(svg) is '<xvg:feCellStructure/>', f'Invalid attributes changed the effect: {effectXML(svg)}')
+
+   local bad = '<xvg:feCellStructure featureMinKernels="9" featureMaxKernels="2" xvg:outputMode="height"/>'
+   local ordered <close> = document(bad, nil, 64, KOTUKU_NS, 'filterUnits="userSpaceOnUse"')
+   local _, filter = check ordered.scene.mtFindDef('f')
+   local samples = array<float, (64 * 64)>
+   assert(filter.mtEvaluate(64, 64, nil, samples) is ERR_InvalidValue, 'Reversed kernel bounds must fail on draw')
+
+   local square <close> = document('<xvg:feCellStructure period="2"/>', nil, 64, KOTUKU_NS)
+   assert(effectXML(square) is '<xvg:feCellStructure period="2"/>', f'Square period XML: {effectXML(square)}')
+   local rect_period <close> = document('<xvg:feCellStructure period="2 4"/>', nil, 64, KOTUKU_NS)
+   assert(effectXML(rect_period) is '<xvg:feCellStructure period="2 4"/>', f'Rect period XML: {effectXML(rect_period)}')
+
+   local direct_svg <close> = document('<xvg:feCellStructure tiling="irregular" resolution="16" period="2" ' ..
+      'warpAmplitude="0.05" featureMixture="positive-gabor" featureCycles="1.5"/>', nil, 64, KOTUKU_NS,
+      'filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse"')
+   local tiled_svg <close> = document('<xvg:feCellStructure tiling="irregular" resolution="16" period="2" ' ..
+      'warpAmplitude="0.05" featureMixture="positive-gabor" featureCycles="1.5" width="32" height="32" result="t"/>' ..
+      '<feTile in="t" x="0" y="0" width="64" height="64"/>', nil, 64, KOTUKU_NS,
+      'filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse"')
+   local direct_img <close> = draw(direct_svg, 64)
+   local tiled_img <close> = draw(tiled_svg, 64)
+   assert(imageDifference(direct_img, tiled_img) is 0, 'Periodic SVG feCellStructure must match its feTile repeat')
 end
 
 -- A default feCellular writes no attributes, and invalid or out-of-range attributes are rejected without changing

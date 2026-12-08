@@ -681,18 +681,51 @@ enum class GBF : int {
    ANGLE = 2,
 };
 
-// Base tiling of the CellStructureFX point process.
+// Reference point-process tiling presets.
 
 enum class CST : int {
    NIL = 0,
    REGULAR = 0,
-   BRICK = 1,
-   STAGGERED = 2,
-   IRREGULAR = 3,
-   IRREGULAR_X = 4,
-   CROSS_2 = 5,
-   CROSS_3 = 6,
-   BISQUARE = 7,
+   REGULAR_SUBDIVIDED = 1,
+   REGULAR_RELAXED = 2,
+   REGULAR_SUBDIVIDED_RELAXED = 3,
+   BRICK = 4,
+   STAGGERED = 5,
+   IRREGULAR = 6,
+   IRREGULAR_SUBDIVIDED = 7,
+   IRREGULAR_X = 8,
+   IRREGULAR_X_SUBDIVIDED = 9,
+   CROSS_2 = 10,
+   CROSS_2_SUBDIVIDED = 11,
+   CROSS_3 = 12,
+   CROSS_3_SUBDIVIDED = 13,
+   BISQUARE = 14,
+   BISQUARE_SUBDIVIDED = 15,
+   PAVEMENT = 16,
+   PAVEMENT_SUBDIVIDED = 17,
+};
+
+// Regular window and footprint.
+
+enum class CSW : int {
+   NIL = 0,
+   NORMALISED_EXPONENTIAL = 0,
+   EXPONENTIAL = 1,
+   TRIANGLE = 2,
+   BOX = 3,
+};
+
+// Reference feature mixtures.
+
+enum class CSF : int {
+   NIL = 0,
+   CONSTANT = 0,
+   SIGNED_GABOR = 1,
+   POSITIVE_GABOR = 2,
+   PRIORITY = 3,
+   NEIGHBOUR_MAX = 4,
+   MARKOV_PLACEHOLDER = 5,
+   RESERVED_PLACEHOLDER = 6,
 };
 
 // Output derived by CellStructureFX.
@@ -1747,37 +1780,47 @@ class objCellStructureFX : public objFilterEffect {
    }
 
    inline ERR getTiling(CST &Value) noexcept {
-      Value = *((CST *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 256));
+      Value = *((CST *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 316));
+      return ERR::Okay;
+   }
+
+   inline ERR getWindowShape(CSW &Value) noexcept {
+      Value = *((CSW *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 320));
+      return ERR::Okay;
+   }
+
+   inline ERR getFeatureMixture(CSF &Value) noexcept {
+      Value = *((CSF *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 324));
       return ERR::Okay;
    }
 
    inline ERR getMode(CSM &Value) noexcept {
-      Value = *((CSM *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 260));
+      Value = *((CSM *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 328));
       return ERR::Okay;
    }
 
    inline ERR getOutputMode(FOM &Value) noexcept {
-      Value = *((FOM *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 276));
+      Value = *((FOM *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 332));
       return ERR::Okay;
    }
 
    inline ERR getFieldMode(GBF &Value) noexcept {
-      Value = *((GBF *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 280));
+      Value = *((GBF *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 336));
       return ERR::Okay;
    }
 
    inline ERR getFieldChannel(MCH &Value) noexcept {
-      Value = *((MCH *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 284));
+      Value = *((MCH *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 340));
       return ERR::Okay;
    }
 
    inline ERR getFieldFilter(objFilterEffect * &Value) noexcept {
-      auto field = &this->Class->Dictionary[46];
+      auto field = &this->Class->Dictionary[61];
       return field->GetValue(this, &Value);
    }
 
    inline ERR getFieldType(VSF &Value) noexcept {
-      auto field = &this->Class->Dictionary[35];
+      auto field = &this->Class->Dictionary[47];
       return field->GetValue(this, &Value);
    }
 
@@ -1786,123 +1829,178 @@ class objCellStructureFX : public objFilterEffect {
       return ERR::Okay;
    }
 
-   inline ERR getSeed(int64_t &Value) noexcept {
-      Value = *((int64_t *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 56));
-      return ERR::Okay;
-   }
-
-   inline ERR getCellWidth(Unit &Value) noexcept {
-      Value = *((Unit *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 64));
-      return ERR::Okay;
-   }
-
-   inline ERR getCellHeight(Unit &Value) noexcept {
-      Value = *((Unit *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 80));
-      return ERR::Okay;
-   }
-
-   inline ERR getOriginX(Unit &Value) noexcept {
-      Value = *((Unit *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 96));
-      return ERR::Okay;
-   }
-
-   inline ERR getOriginY(Unit &Value) noexcept {
-      Value = *((Unit *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 112));
-      return ERR::Okay;
-   }
-
    inline ERR getAngle(double &Value) noexcept {
-      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 128));
+      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 56));
       return ERR::Okay;
    }
 
-   inline ERR getSubdivision(double &Value) noexcept {
-      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 136));
+   inline ERR getShiftX(double &Value) noexcept {
+      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 64));
+      return ERR::Okay;
+   }
+
+   inline ERR getShiftY(double &Value) noexcept {
+      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 72));
+      return ERR::Okay;
+   }
+
+   inline ERR getRescaleX(double &Value) noexcept {
+      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 80));
       return ERR::Okay;
    }
 
    inline ERR getJitter(double &Value) noexcept {
-      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 144));
+      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 88));
       return ERR::Okay;
    }
 
    inline ERR getCellularBlend(double &Value) noexcept {
-      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 152));
+      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 96));
       return ERR::Okay;
    }
 
    inline ERR getTileBlend(double &Value) noexcept {
-      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 160));
+      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 104));
       return ERR::Okay;
    }
 
    inline ERR getSmoothness(double &Value) noexcept {
-      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 168));
+      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 112));
       return ERR::Okay;
    }
 
-   inline ERR getMergeRadius(double &Value) noexcept {
-      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 176));
+   inline ERR getWindowArity(double &Value) noexcept {
+      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 120));
       return ERR::Okay;
    }
 
-   inline ERR getFeatureFalloff(double &Value) noexcept {
-      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 184));
+   inline ERR getWindowNorm(double &Value) noexcept {
+      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 128));
+      return ERR::Okay;
+   }
+
+   inline ERR getWindowDecay(double &Value) noexcept {
+      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 136));
+      return ERR::Okay;
+   }
+
+   inline ERR getFeatureNorm(double &Value) noexcept {
+      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 144));
+      return ERR::Okay;
+   }
+
+   inline ERR getFeatureCorrelation(double &Value) noexcept {
+      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 152));
       return ERR::Okay;
    }
 
    inline ERR getFeatureAnisotropy(double &Value) noexcept {
+      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 160));
+      return ERR::Okay;
+   }
+
+   inline ERR getFeatureDecay(double &Value) noexcept {
+      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 168));
+      return ERR::Okay;
+   }
+
+   inline ERR getFeatureDecayVariation(double &Value) noexcept {
+      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 176));
+      return ERR::Okay;
+   }
+
+   inline ERR getFeatureCycles(double &Value) noexcept {
+      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 184));
+      return ERR::Okay;
+   }
+
+   inline ERR getFeatureInversion(double &Value) noexcept {
       Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 192));
       return ERR::Okay;
    }
 
-   inline ERR getFeatureAngle(double &Value) noexcept {
+   inline ERR getFeatureThickness(double &Value) noexcept {
       Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 200));
       return ERR::Okay;
    }
 
-   inline ERR getFeatureAngleJitter(double &Value) noexcept {
+   inline ERR getFeatureCurvature(double &Value) noexcept {
       Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 208));
       return ERR::Okay;
    }
 
-   inline ERR getFeatureJitter(double &Value) noexcept {
+   inline ERR getFeatureAngle(double &Value) noexcept {
       Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 216));
       return ERR::Okay;
    }
 
-   inline ERR getWarpAmplitude(double &Value) noexcept {
+   inline ERR getFeatureOrientation(double &Value) noexcept {
       Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 224));
       return ERR::Okay;
    }
 
-   inline ERR getThreshold(double &Value) noexcept {
+   inline ERR getCarrierPhase(double &Value) noexcept {
       Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 232));
       return ERR::Okay;
    }
 
-   inline ERR getThresholdSoftness(double &Value) noexcept {
+   inline ERR getCarrierPhaseJitter(double &Value) noexcept {
       Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 240));
       return ERR::Okay;
    }
 
-   inline ERR getFieldStrength(double &Value) noexcept {
+   inline ERR getWarpAmplitude(double &Value) noexcept {
       Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 248));
       return ERR::Okay;
    }
 
-   inline ERR getWarpOctaves(int &Value) noexcept {
-      Value = *((int *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 264));
+   inline ERR getWarpGain(double &Value) noexcept {
+      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 256));
+      return ERR::Okay;
+   }
+
+   inline ERR getWarpFrequency(double &Value) noexcept {
+      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 264));
+      return ERR::Okay;
+   }
+
+   inline ERR getThreshold(double &Value) noexcept {
+      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 272));
+      return ERR::Okay;
+   }
+
+   inline ERR getThresholdSoftness(double &Value) noexcept {
+      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 280));
+      return ERR::Okay;
+   }
+
+   inline ERR getFieldStrength(double &Value) noexcept {
+      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 288));
+      return ERR::Okay;
+   }
+
+   inline ERR getResolution(int &Value) noexcept {
+      Value = *((int *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 296));
+      return ERR::Okay;
+   }
+
+   inline ERR getFeatureMinKernels(int &Value) noexcept {
+      Value = *((int *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 300));
+      return ERR::Okay;
+   }
+
+   inline ERR getFeatureMaxKernels(int &Value) noexcept {
+      Value = *((int *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 304));
       return ERR::Okay;
    }
 
    inline ERR getPeriodX(int &Value) noexcept {
-      Value = *((int *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 268));
+      Value = *((int *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 308));
       return ERR::Okay;
    }
 
    inline ERR getPeriodY(int &Value) noexcept {
-      Value = *((int *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 272));
+      Value = *((int *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 312));
       return ERR::Okay;
    }
 
@@ -1915,132 +2013,177 @@ class objCellStructureFX : public objFilterEffect {
    // Customised field setting
 
    inline ERR setStops(const std::span<const GradientStop> Value) noexcept {
-      auto field = &this->Class->Dictionary[49];
+      auto field = &this->Class->Dictionary[63];
       return field->WriteValue(this, field, 0x00001310, &Value);
    }
 
    inline ERR setTiling(const CST Value) noexcept {
-      auto field = &this->Class->Dictionary[47];
+      auto field = &this->Class->Dictionary[62];
       return field->WriteValue(this, field, FD_INT, &Value);
    }
 
-   inline ERR setMode(const CSM Value) noexcept {
-      auto field = &this->Class->Dictionary[32];
+   inline ERR setWindowShape(const CSW Value) noexcept {
+      auto field = &this->Class->Dictionary[25];
       return field->WriteValue(this, field, FD_INT, &Value);
    }
 
-   inline ERR setOutputMode(const FOM Value) noexcept {
-      auto field = &this->Class->Dictionary[37];
-      return field->WriteValue(this, field, FD_INT, &Value);
-   }
-
-   inline ERR setFieldMode(const GBF Value) noexcept {
+   inline ERR setFeatureMixture(const CSF Value) noexcept {
       auto field = &this->Class->Dictionary[38];
       return field->WriteValue(this, field, FD_INT, &Value);
    }
 
+   inline ERR setMode(const CSM Value) noexcept {
+      auto field = &this->Class->Dictionary[43];
+      return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
+   inline ERR setOutputMode(const FOM Value) noexcept {
+      auto field = &this->Class->Dictionary[49];
+      return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
+   inline ERR setFieldMode(const GBF Value) noexcept {
+      auto field = &this->Class->Dictionary[51];
+      return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
    inline ERR setFieldChannel(const MCH Value) noexcept {
-      auto field = &this->Class->Dictionary[40];
+      auto field = &this->Class->Dictionary[53];
       return field->WriteValue(this, field, FD_INT, &Value);
    }
 
    inline ERR setFieldFilter(objFilterEffect * Value) noexcept {
-      auto field = &this->Class->Dictionary[46];
+      auto field = &this->Class->Dictionary[61];
       return field->WriteValue(this, field, 0x08100309, Value);
    }
 
    inline ERR setFieldType(const VSF Value) noexcept {
-      auto field = &this->Class->Dictionary[35];
+      auto field = &this->Class->Dictionary[47];
       return field->WriteValue(this, field, FD_INT, &Value);
    }
 
    inline ERR setColourMap(const std::string_view &Value) noexcept {
-      auto field = &this->Class->Dictionary[30];
+      auto field = &this->Class->Dictionary[40];
       return field->WriteValue(this, field, 0x00804300, &Value);
    }
 
-   inline ERR setSeed(const int64_t Value) noexcept {
-      auto field = &this->Class->Dictionary[42];
-      return field->WriteValue(this, field, FD_INT64, &Value);
-   }
-
-   inline ERR setCellWidth(const Unit Value) noexcept {
-      auto field = &this->Class->Dictionary[48];
-      return field->WriteValue(this, field, FD_UNIT, &Value);
-   }
-
-   inline ERR setCellHeight(const Unit Value) noexcept {
-      auto field = &this->Class->Dictionary[28];
-      return field->WriteValue(this, field, FD_UNIT, &Value);
-   }
-
-   inline ERR setOriginX(const Unit Value) noexcept {
-      auto field = &this->Class->Dictionary[34];
-      return field->WriteValue(this, field, FD_UNIT, &Value);
-   }
-
-   inline ERR setOriginY(const Unit Value) noexcept {
-      auto field = &this->Class->Dictionary[29];
-      return field->WriteValue(this, field, FD_UNIT, &Value);
-   }
-
    inline ERR setAngle(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[24];
+      auto field = &this->Class->Dictionary[29];
       return field->WriteValue(this, field, FD_DOUBLE, &Value);
    }
 
-   inline ERR setSubdivision(const double Value) noexcept {
+   inline ERR setShiftX(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[31];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setShiftY(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[50];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setRescaleX(const double Value) noexcept {
       auto field = &this->Class->Dictionary[26];
       return field->WriteValue(this, field, FD_DOUBLE, &Value);
    }
 
    inline ERR setJitter(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[43];
+      auto field = &this->Class->Dictionary[58];
       return field->WriteValue(this, field, FD_DOUBLE, &Value);
    }
 
    inline ERR setCellularBlend(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[44];
+      auto field = &this->Class->Dictionary[60];
       return field->WriteValue(this, field, FD_DOUBLE, &Value);
    }
 
    inline ERR setTileBlend(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[21];
+      auto field = &this->Class->Dictionary[24];
       return field->WriteValue(this, field, FD_DOUBLE, &Value);
    }
 
    inline ERR setSmoothness(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[36];
+      auto field = &this->Class->Dictionary[48];
       return field->WriteValue(this, field, FD_DOUBLE, &Value);
    }
 
-   inline ERR setMergeRadius(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[22];
+   inline ERR setWindowArity(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[28];
       return field->WriteValue(this, field, FD_DOUBLE, &Value);
    }
 
-   inline ERR setFeatureFalloff(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[45];
+   inline ERR setWindowNorm(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[44];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setWindowDecay(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[39];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setFeatureNorm(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[37];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setFeatureCorrelation(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[42];
       return field->WriteValue(this, field, FD_DOUBLE, &Value);
    }
 
    inline ERR setFeatureAnisotropy(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[41];
+      auto field = &this->Class->Dictionary[55];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setFeatureDecay(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[56];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setFeatureDecayVariation(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[23];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setFeatureCycles(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[54];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setFeatureInversion(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[27];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setFeatureThickness(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[59];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setFeatureCurvature(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[30];
       return field->WriteValue(this, field, FD_DOUBLE, &Value);
    }
 
    inline ERR setFeatureAngle(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[33];
+      auto field = &this->Class->Dictionary[45];
       return field->WriteValue(this, field, FD_DOUBLE, &Value);
    }
 
-   inline ERR setFeatureAngleJitter(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[50];
+   inline ERR setFeatureOrientation(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[46];
       return field->WriteValue(this, field, FD_DOUBLE, &Value);
    }
 
-   inline ERR setFeatureJitter(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[31];
+   inline ERR setCarrierPhase(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[41];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setCarrierPhaseJitter(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[21];
       return field->WriteValue(this, field, FD_DOUBLE, &Value);
    }
 
@@ -2049,33 +2192,53 @@ class objCellStructureFX : public objFilterEffect {
       return field->WriteValue(this, field, FD_DOUBLE, &Value);
    }
 
-   inline ERR setThreshold(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[27];
-      return field->WriteValue(this, field, FD_DOUBLE, &Value);
-   }
-
-   inline ERR setThresholdSoftness(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[20];
-      return field->WriteValue(this, field, FD_DOUBLE, &Value);
-   }
-
-   inline ERR setFieldStrength(const double Value) noexcept {
+   inline ERR setWarpGain(const double Value) noexcept {
       auto field = &this->Class->Dictionary[19];
       return field->WriteValue(this, field, FD_DOUBLE, &Value);
    }
 
-   inline ERR setWarpOctaves(const int Value) noexcept {
-      auto field = &this->Class->Dictionary[23];
+   inline ERR setWarpFrequency(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[33];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setThreshold(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[36];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setThresholdSoftness(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[22];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setFieldStrength(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[20];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setResolution(const int Value) noexcept {
+      auto field = &this->Class->Dictionary[34];
+      return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
+   inline ERR setFeatureMinKernels(const int Value) noexcept {
+      auto field = &this->Class->Dictionary[57];
+      return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
+   inline ERR setFeatureMaxKernels(const int Value) noexcept {
+      auto field = &this->Class->Dictionary[35];
       return field->WriteValue(this, field, FD_INT, &Value);
    }
 
    inline ERR setPeriodX(const int Value) noexcept {
-      auto field = &this->Class->Dictionary[25];
+      auto field = &this->Class->Dictionary[32];
       return field->WriteValue(this, field, FD_INT, &Value);
    }
 
    inline ERR setPeriodY(const int Value) noexcept {
-      auto field = &this->Class->Dictionary[39];
+      auto field = &this->Class->Dictionary[52];
       return field->WriteValue(this, field, FD_INT, &Value);
    }
 

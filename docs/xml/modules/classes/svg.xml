@@ -299,46 +299,34 @@ instead.</li>
   &lt;/xvg:feLighting&gt;
 &lt;/filter&gt;
 </pre>
-<p>The <code>xvg:feCellStructure</code> element generates cellular stochastic structures with <class name="CellStructureFX">CellStructureFX</class>, for stone, cobbles, scales, tissue, flakes, cracks, masonry and parquet.  Unlike <code>xvg:feCellular</code>, the cells can follow a brick, irregular, herringbone or Pythagorean tiling, merge into blobs, take rounded corners and carry stretched features.  It takes no primary input.  Its own attributes are unprefixed:</p>
+<p>The <code>xvg:feCellStructure</code> source element renders the 2020 point process texture basis function with <class name="CellStructureFX">CellStructureFX</class>. Its attributes use the unprefixed lower-camel-case field names.</p>
 <list type="bullet">
-<li><code>seed</code>: a 64-bit integer that selects the tiles, feature positions, orientations, cell values and warp.  Sets
-<class name="CellStructureFX" field="Seed">CellStructureFX.Seed</class>.</li>
-<li><code>tiling</code>: <code>regular</code> (the default), <code>brick</code>, <code>staggered</code>, <code>irregular</code>, <code>irregular-x</code>, <code>cross-2</code>, <code>cross-3</code> or
-<code>bisquare</code>.  Sets <class name="CellStructureFX" field="Tiling">CellStructureFX.Tiling</class>.</li>
-<li><code>cellSize</code>: the width and optional height of one lattice unit.  The height defaults to the width, and a percentage
-refers to the filter region.  The default is <code>12.5%</code>.  Sets <class name="CellStructureFX" field="CellWidth">CellStructureFX.CellWidth</class> and
-<class name="CellStructureFX" field="CellHeight">CellStructureFX.CellHeight</class>.</li>
-<li><code>origin</code>: the X and optional Y position of the lattice, relative to the filter region's top-left corner.  Y
-defaults to X.  Sets <class name="CellStructureFX" field="OriginX">CellStructureFX.OriginX</class> and <class name="CellStructureFX" field="OriginY">CellStructureFX.OriginY</class>.</li>
-<li><code>subdivision</code>, <code>angle</code>, <code>jitter</code>, <code>cellularBlend</code>, <code>tileBlend</code>, <code>smoothness</code> and <code>mergeRadius</code>: numbers that set
-<class name="CellStructureFX" field="Subdivision">CellStructureFX.Subdivision</class>, <class name="CellStructureFX" field="Angle">CellStructureFX.Angle</class>, <class name="CellStructureFX" field="Jitter">CellStructureFX.Jitter</class>, <class name="CellStructureFX" field="CellularBlend">CellStructureFX.CellularBlend</class>,
-<class name="CellStructureFX" field="TileBlend">CellStructureFX.TileBlend</class>, <class name="CellStructureFX" field="Smoothness">CellStructureFX.Smoothness</class> and <class name="CellStructureFX" field="MergeRadius">CellStructureFX.MergeRadius</class>.</li>
-<li><code>featureFalloff</code>, <code>featureAnisotropy</code>, <code>featureAngle</code>, <code>featureAngleJitter</code> and <code>featureJitter</code>: numbers that
-shape the kernel inside each cell.  They set <class name="CellStructureFX" field="FeatureFalloff">CellStructureFX.FeatureFalloff</class>, <class name="CellStructureFX" field="FeatureAnisotropy">CellStructureFX.FeatureAnisotropy</class>,
-<class name="CellStructureFX" field="FeatureAngle">CellStructureFX.FeatureAngle</class>, <class name="CellStructureFX" field="FeatureAngleJitter">CellStructureFX.FeatureAngleJitter</class> and <class name="CellStructureFX" field="FeatureJitter">CellStructureFX.FeatureJitter</class>.</li>
-<li><code>field</code>: an earlier result or standard input that orients the kernels in place of <code>featureAngle</code>.  Sets
-<class name="CellStructureFX" field="FieldFilter">CellStructureFX.FieldFilter</class> or <class name="CellStructureFX" field="FieldType">CellStructureFX.FieldType</class>.</li>
-<li><code>fieldMode</code>: <code>none</code> (the default), <code>vector</code> or <code>angle</code>.  Selects how <code>field</code> is read.  Sets
-<class name="CellStructureFX" field="FieldMode">CellStructureFX.FieldMode</class>.</li>
-<li><code>fieldChannel</code>: <code>red</code>, <code>green</code>, <code>blue</code>, <code>alpha</code> or <code>luminance</code> (the default), the image channel read as an angle.
-Sets <class name="CellStructureFX" field="FieldChannel">CellStructureFX.FieldChannel</class>.</li>
-<li><code>fieldStrength</code>: a number from 0 to 1 that blends the field with <code>featureAngle</code>.  The default is 1.  Sets
-<class name="CellStructureFX" field="FieldStrength">CellStructureFX.FieldStrength</class>.</li>
-<li><code>warpAmplitude</code> and <code>warpOctaves</code>: the strength of a fractal noise warp in lattice units, and its number of
-octaves from 1 to 8.  Set <class name="CellStructureFX" field="WarpAmplitude">CellStructureFX.WarpAmplitude</class> and <class name="CellStructureFX" field="WarpOctaves">CellStructureFX.WarpOctaves</class>.</li>
-<li><code>mode</code>: <code>intensity</code> (the default), <code>structure</code>, <code>cell-distance</code> or <code>cell-id</code>.  Sets <class name="CellStructureFX" field="Mode">CellStructureFX.Mode</class>.</li>
-<li><code>threshold</code> and <code>thresholdSoftness</code>: the level and transition width of <code>structure</code> output.  Set
-<class name="CellStructureFX" field="Threshold">CellStructureFX.Threshold</class> and <class name="CellStructureFX" field="ThresholdSoftness">CellStructureFX.ThresholdSoftness</class>.</li>
-<li><code>period</code>: whole numbers of macro-cells, up to 65536, after which the pattern repeats horizontally and, optionally,
-vertically.  The vertical period defaults to the horizontal one.  Sets <class name="CellStructureFX" field="PeriodX">CellStructureFX.PeriodX</class> and
-<class name="CellStructureFX" field="PeriodY">CellStructureFX.PeriodY</class>.</li>
-<li><code>colormap</code>: a named colour map such as <code>cmap:viridis</code>.  Child <code>stop</code> elements define a custom colour ramp
-instead.</li>
+<li><code>tiling</code> selects a reference preset. In preset order the values are <code>regular</code>, <code>regular-subdivided</code>,
+<code>regular-relaxed</code>, <code>regular-subdivided-relaxed</code>, <code>brick</code>, <code>staggered</code>, <code>irregular</code>, <code>irregular-subdivided</code>,
+<code>irregular-x</code>, <code>irregular-x-subdivided</code>, <code>cross-2</code>, <code>cross-2-subdivided</code>, <code>cross-3</code>, <code>cross-3-subdivided</code>,
+<code>bisquare</code>, <code>bisquare-subdivided</code>, <code>pavement</code> and <code>pavement-subdivided</code>. <code>jitter</code> moves points within the tiles.</li>
+<li><code>resolution</code>, <code>angle</code>, <code>rescaleX</code>, <code>shiftX</code> and <code>shiftY</code> transform the full filter raster.
+<code>warpAmplitude</code>, <code>warpGain</code> and <code>warpFrequency</code> control its four turbulence octaves. <code>period</code> sets whole numbers of
+lattice units, up to 8192, after which the pattern repeats horizontally and, optionally, vertically (defaulting to the
+horizontal period), setting <class name="CellStructureFX" field="PeriodX">CellStructureFX.PeriodX</class> and <class name="CellStructureFX" field="PeriodY">CellStructureFX.PeriodY</class>.</li>
+<li><code>windowShape</code> selects <code>normalised-exponential</code>, <code>exponential</code>, <code>triangle</code> or <code>box</code>.
+<code>cellularBlend</code>, <code>tileBlend</code>, <code>windowNorm</code>, <code>windowArity</code>, <code>smoothness</code> and <code>windowDecay</code> shape the window.</li>
+<li><code>featureMixture</code> selects <code>constant</code>, <code>signed-gabor</code>, <code>positive-gabor</code>, <code>priority</code>, <code>neighbour-max</code> or
+<code>markov-placeholder</code> or <code>reserved-placeholder</code>. <code>featureMinKernels</code> and <code>featureMaxKernels</code> set the count range.
+The other reference feature attributes are <code>featureNorm</code>, <code>featureCorrelation</code>, <code>featureAnisotropy</code>, <code>featureDecay</code>,
+<code>featureDecayVariation</code>, <code>featureCycles</code>, <code>featureInversion</code>, <code>featureThickness</code>, <code>featureCurvature</code> and
+<code>featureOrientation</code>. Cycles are measured along the carrier radius and orientation spread is in degrees.</li>
+<li><code>featureAngle</code>, <code>carrierPhase</code> and <code>carrierPhaseJitter</code> are optional controls for the base stripe direction
+and phase. An earlier result or standard source named in <code>field</code> can steer the stripes. Use <code>fieldMode</code>
+(<code>none</code>, <code>vector</code> or <code>angle</code>), <code>fieldChannel</code> and <code>fieldStrength</code> to control how it is read.</li>
+<li><code>mode</code> selects <code>intensity</code>, <code>structure</code>, <code>cell-distance</code> or <code>cell-id</code>. <code>threshold</code> and <code>thresholdSoftness</code>
+control the structure preview. <code>colormap</code> or child <code>stop</code> elements supply an optional colour ramp.</li>
 </list>
-<p>The <code>xvg:param</code> targets are <code>cellularBlend</code>, <code>smoothness</code>, <code>threshold</code>, <code>featureFalloff</code> and <code>featureAnisotropy</code>, so that porosity, rounding or grain can vary across one render.  The shared <code>x</code>, <code>y</code>, <code>width</code>, <code>height</code>, <code>result</code> and <code>color-interpolation-filters</code> attributes apply as they do to standard primitives.  <code>xvg:outputMode=&quot;height&quot;</code> produces a floating-point height result for enhanced lighting and other numerical inputs, and the unprefixed <code>outputMode</code> is also accepted.  An invalid value is reported and the field keeps its default.  Some combinations can only be checked when the filter is drawn, and the element then draws nothing: a <code>period</code> with an <code>angle</code> that is not a multiple of 360, an odd vertical period with <code>tiling=&quot;brick&quot;</code>, a vertical period that is not a multiple of 3 with <code>tiling=&quot;staggered&quot;</code>, and cells so small that the drawn area exceeds the limits of <class name="CellStructureFX" method="Draw">CellStructureFX.Draw()</class>.  Other renderers do not draw the element.</p>
+<p>The default is a pure cellular window over the regular preset, with jitter 0.8, resolution 20, an exponential window shape, arity 3, smoothness 0.5, window decay 1 and the constant feature mixture. The full filter region gives the raster origin and size. At one device pixel per user unit, its first pixel maps to reference pixel (0, 0), with rows increasing downwards. Set explicit user-space filter bounds to reproduce an upstream settings file.</p>
+<p>The <code>xvg:param</code> targets are <code>cellularBlend</code>, <code>smoothness</code>, <code>threshold</code>, <code>featureDecay</code>, <code>featureAnisotropy</code> and <code>featureCycles</code>. Common filter primitive attributes include <code>x</code>, <code>y</code>, <code>width</code>, <code>height</code>, <code>result</code> and <code>color-interpolation-filters</code>. <code>xvg:outputMode=&quot;height&quot;</code> passes the unclamped scalar field to numeric consumers or to <class name="VectorFilter" method="Evaluate">VectorFilter.Evaluate()</class>. The unprefixed <code>outputMode</code> is also accepted. Invalid attributes keep their default. Reversed kernel bounds, a <code>period</code> combined with an <code>angle</code> that is not a multiple of 360, an incompatible vertical period for <code>brick</code> or <code>staggered</code>, or samples outside the supported lattice range fail when drawn.</p>
 <pre>&lt;filter id=&quot;cobbles&quot; xmlns:xvg=&quot;http://www.kotuku.dev/xmlns/svg&quot;&gt;
-  &lt;xvg:feCellStructure seed=&quot;4&quot; tiling=&quot;irregular&quot; smoothness=&quot;1&quot; featureFalloff=&quot;0.5&quot; warpAmplitude=&quot;0.15&quot;
-      outputMode=&quot;height&quot; result=&quot;height&quot;/&gt;
+  &lt;xvg:feCellStructure tiling=&quot;irregular&quot; resolution=&quot;24&quot; smoothness=&quot;1&quot; featureMixture=&quot;positive-gabor&quot;
+      featureCorrelation=&quot;1&quot; featureDecay=&quot;0.5&quot; xvg:outputMode=&quot;height&quot; result=&quot;height&quot;/&gt;
   &lt;xvg:feLighting in=&quot;height&quot; in2=&quot;SourceGraphic&quot; surfaceScale=&quot;10&quot;&gt;
     &lt;feDistantLight azimuth=&quot;225&quot; elevation=&quot;45&quot;/&gt;
   &lt;/xvg:feLighting&gt;
@@ -916,18 +904,19 @@ as an alias of <code>scalar</code>, and <code>xvg:outputMode</code> is also acce
 </list>
 <p>The shared <code>x</code>, <code>y</code>, <code>width</code>, <code>height</code>, <code>result</code> and <code>color-interpolation-filters</code> attributes apply as they do to standard primitives.  Invalid attribute values log a warning and retain their defaults.  Other renderers do not draw the element.</p>
 <p>The scalar output is usually shaped by <code>xvg:feGradientMap</code>, which draws bands, outlines and glows from ranges of distance, and by <code>xvg:feMath</code>, whose <code>smoothstep</code> operator turns the inner distances into a bevel height for <code>xvg:feLighting</code>.  Because <code>xvg:feMath</code> produces a floating-point map, use <code>xvg:feGradientMap</code> to produce masks for <code>feComposite</code>.</p>
-<p>The first filter below draws concentric contour bands around a wordmark and a lit bevel inside it, from one field. The second draws a white outline 3 pixels wide and a glow fading over 16 pixels.  The third steers <code>xvg:feFlow</code> strands around the silhouette by turning the vector output through 90 degrees.</p>
+<p>Distances in <code>pixels</code> are measured in render pixels, so they change with the scale of the client.  Use <code>normalised</code> units for thresholds that must meet the clamped end of the range, such as a fade at the edge of the bands: a normalised distance is the same at any uniform scale.</p>
+<p>The first filter below draws concentric contour bands around a wordmark and a lit bevel inside it, from one field. Its distances are normalised, so the bands repeat every 12 units of the 48 unit range and the bevel is 14 units wide. The second draws a white outline 3 pixels wide and a glow fading over 16 pixels.  The third steers <code>xvg:feFlow</code> strands around the silhouette by turning the vector output through 90 degrees.</p>
 <pre>&lt;defs xmlns:xvg=&quot;http://www.kotuku.dev/xmlns/svg&quot;&gt;
   &lt;filter id=&quot;chisel&quot;&gt;
-    &lt;xvg:feContour in=&quot;SourceAlpha&quot; range=&quot;48&quot; result=&quot;sdf&quot;/&gt;
-    &lt;xvg:feGradientMap in=&quot;sdf&quot; inputMin=&quot;0&quot; inputMax=&quot;48&quot; repeat=&quot;4&quot; spreadMethod=&quot;repeat&quot;
+    &lt;xvg:feContour in=&quot;SourceAlpha&quot; range=&quot;48&quot; units=&quot;normalised&quot; result=&quot;sdf&quot;/&gt;
+    &lt;xvg:feGradientMap in=&quot;sdf&quot; inputMin=&quot;0&quot; inputMax=&quot;1&quot; repeat=&quot;4&quot; spreadMethod=&quot;repeat&quot;
       colormap=&quot;cmap:mako&quot; result=&quot;bands&quot;/&gt;
-    &lt;xvg:feGradientMap in=&quot;sdf&quot; inputMin=&quot;40&quot; inputMax=&quot;48&quot; result=&quot;fade&quot;&gt;
+    &lt;xvg:feGradientMap in=&quot;sdf&quot; inputMin=&quot;0.8&quot; inputMax=&quot;1&quot; result=&quot;fade&quot;&gt;
       &lt;stop offset=&quot;0&quot; stop-color=&quot;white&quot;/&gt;
       &lt;stop offset=&quot;1&quot; stop-color=&quot;white&quot; stop-opacity=&quot;0&quot;/&gt;
     &lt;/xvg:feGradientMap&gt;
     &lt;feComposite in=&quot;bands&quot; in2=&quot;fade&quot; operator=&quot;in&quot; result=&quot;contours&quot;/&gt;
-    &lt;xvg:feMath in=&quot;sdf&quot; operator=&quot;smoothstep&quot; valueB=&quot;0&quot; valueC=&quot;-14&quot; result=&quot;bevel&quot;/&gt;
+    &lt;xvg:feMath in=&quot;sdf&quot; operator=&quot;smoothstep&quot; valueB=&quot;0&quot; valueC=&quot;-0.29&quot; result=&quot;bevel&quot;/&gt;
     &lt;xvg:feLighting in=&quot;bevel&quot; in2=&quot;SourceGraphic&quot; surfaceScale=&quot;18&quot; specularConstant=&quot;0.6&quot;&gt;
       &lt;feDistantLight azimuth=&quot;225&quot; elevation=&quot;38&quot;/&gt;
     &lt;/xvg:feLighting&gt;

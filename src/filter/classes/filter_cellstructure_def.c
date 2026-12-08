@@ -2,13 +2,23 @@
 
 static const struct FieldDef clCellStructureFXCST[] = {
    { "Regular", 0x00000000 },
-   { "Brick", 0x00000001 },
-   { "Staggered", 0x00000002 },
-   { "Irregular", 0x00000003 },
-   { "IrregularX", 0x00000004 },
-   { "Cross2", 0x00000005 },
-   { "Cross3", 0x00000006 },
-   { "Bisquare", 0x00000007 },
+   { "RegularSubdivided", 0x00000001 },
+   { "RegularRelaxed", 0x00000002 },
+   { "RegularSubdividedRelaxed", 0x00000003 },
+   { "Brick", 0x00000004 },
+   { "Staggered", 0x00000005 },
+   { "Irregular", 0x00000006 },
+   { "IrregularSubdivided", 0x00000007 },
+   { "IrregularX", 0x00000008 },
+   { "IrregularXSubdivided", 0x00000009 },
+   { "Cross2", 0x0000000a },
+   { "Cross2Subdivided", 0x0000000b },
+   { "Cross3", 0x0000000c },
+   { "Cross3Subdivided", 0x0000000d },
+   { "Bisquare", 0x0000000e },
+   { "BisquareSubdivided", 0x0000000f },
+   { "Pavement", 0x00000010 },
+   { "PavementSubdivided", 0x00000011 },
    { nullptr, 0 }
 };
 
@@ -17,6 +27,25 @@ static const struct FieldDef clCellStructureFXCSM[] = {
    { "Structure", 0x00000001 },
    { "CellDistance", 0x00000002 },
    { "CellId", 0x00000003 },
+   { nullptr, 0 }
+};
+
+static const struct FieldDef clCellStructureFXCSF[] = {
+   { "Constant", 0x00000000 },
+   { "SignedGabor", 0x00000001 },
+   { "PositiveGabor", 0x00000002 },
+   { "Priority", 0x00000003 },
+   { "NeighbourMax", 0x00000004 },
+   { "MarkovPlaceholder", 0x00000005 },
+   { "ReservedPlaceholder", 0x00000006 },
+   { nullptr, 0 }
+};
+
+static const struct FieldDef clCellStructureFXCSW[] = {
+   { "NormalisedExponential", 0x00000000 },
+   { "Exponential", 0x00000001 },
+   { "Triangle", 0x00000002 },
+   { "Box", 0x00000003 },
    { nullptr, 0 }
 };
 
