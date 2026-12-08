@@ -36,7 +36,7 @@ struct svgClassStyle {
 
    void apply(const XTag &Tag) {
       state.applyTag(Tag);
-      for (auto key : { SVF_opacity, SVF_display, SVF_filter, SVF_clip_path, SVF_mask,
+      for (auto key : { SVF_opacity, SVF_display, SVF_visibility, SVF_filter, SVF_clip_path, SVF_mask,
            SVF_x, SVF_y, SVF_width, SVF_height, SVF_cx, SVF_cy, SVF_r, SVF_rx, SVF_ry, SVF_d }) {
          properties.erase(key);
       }
@@ -97,6 +97,26 @@ static void apply_class_style(extSVG *SVG, OBJECTID ID, svgLiveStyle &Style, XTa
       }
    }
 
+   // Keep only this element's declaration. The parent mode is resolved by Vector during each hit test.
+   const auto pointer_mode = [SVG, ID](const XTag &Element) {
+      for (const auto &attr : Element.Attribs | std::views::reverse) {
+         if (attr.Name IS "pointer-events") {
+            if (auto mode = parse_pointer_events(attr.Value)) return *mode;
+         }
+      }
+      return (SVG->Viewport and (SVG->Viewport->UID IS ID)) ? VPE::VISIBLE_PAINTED : VPE::INHERIT;
+   };
+   const auto mode = pointer_mode(Tag);
+   if (mode != pointer_mode(Style.tag)) {
+      vector->setPointerEvents(mode);
+      for (auto &effect : SVG->ValueAnimations) {
+         if ((effect.target IS ID) and (strhash(effect.attribute) IS SVF_pointer_events)) {
+            effect.original = effect.animations.front()->read_base_value(**vector, *effect.desc,
+               effect.location, effect.original);
+         }
+      }
+   }
+
    const bool rectangle = vector->classID() IS CLASSID::VECTORRECTANGLE;
    const auto initial_position = rectangle or (vector->classID() IS CLASSID::VECTORVIEWPORT) ? "auto" : "0";
    const auto initial_corner = rectangle ? "auto" : "0";
@@ -123,6 +143,20 @@ static void apply_class_style(extSVG *SVG, OBJECTID ID, svgLiveStyle &Style, XTa
    }
 }
 
+//********************************************************************************************************************
+// Later interval starts take priority. Stable ordering preserves document order for equal starts.
+
+static auto order_value_effects(const svgValueAnimation &Value)
+{
+   auto effects = Value.animations;
+   std::stable_sort(effects.begin(), effects.end(), [](const anim_value *Left, const anim_value *Right) {
+      return Left->start_time < Right->start_time;
+   });
+   return effects;
+}
+
+//********************************************************************************************************************
+
 static void update_animated_classes(extSVG *SVG)
 {
    if (SVG->StyleSource.empty()) return;
@@ -132,7 +166,7 @@ static void update_animated_classes(extSVG *SVG)
       auto it = SVG->LiveStyles.find(value.target);
       if (it IS SVG->LiveStyles.end()) continue;
       std::optional<std::string> selected;
-      for (auto anim : value.animations) {
+      for (auto anim : order_value_effects(value)) {
          if (anim->contributes()) {
             anim->target_attrib_orig = selected.value_or(value.original);
             selected = anim->get_string();

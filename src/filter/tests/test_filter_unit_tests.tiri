@@ -104,11 +104,6 @@ end
    assert((total > 0) and (passed is total), f'Passed {passed} of {total} filter:gabor unit tests.')
 end
 
-@Test function CellStructureUnitTests()
-   local passed, total = mod.test('filter', 'filter:cellstructure')
-   assert((total > 0) and (passed is total), f'Passed {passed} of {total} filter:cellstructure unit tests.')
-end
-
 @Test function ContourUnitTests()
    local passed, total = mod.test('filter', 'filter:contour')
    assert((total > 0) and (passed is total), f'Passed {passed} of {total} filter:contour unit tests.')

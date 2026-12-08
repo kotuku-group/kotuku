@@ -177,6 +177,19 @@
       <map svg="invert" kotuku="INVERT"/>
       <map svg="mask" kotuku="MASK"/>
     </enum>
+
+    <enum name="VPE" kotuku="VPE" auto="none">
+      <map svg="visiblePainted" kotuku="VISIBLE_PAINTED" aliases="auto,initial"/>
+      <map svg="visibleFill"    kotuku="VISIBLE_FILL"/>
+      <map svg="visibleStroke"  kotuku="VISIBLE_STROKE"/>
+      <map svg="visible"        kotuku="VISIBLE"/>
+      <map svg="painted"        kotuku="PAINTED"/>
+      <map svg="fill"           kotuku="FILL"/>
+      <map svg="stroke"         kotuku="STROKE"/>
+      <map svg="all"            kotuku="ALL"/>
+      <map svg="none"           kotuku="NONE"/>
+      <map svg="inherit"        kotuku="INHERIT" aliases="unset"/>
+    </enum>
   </enums>
 
   <groups>
@@ -232,11 +245,11 @@
       <attr name="class" domain="xml" codec="string" eval-order="class" group-propagate="none"
             invalidate="style-cascade" hook="apply_animated_class" read-hook="read_animated_class"/>
       <attr name="opacity" domain="presentation" initial="1"
-            codec="number" field="Opacity" min="0" max="1" clamp="true" group-propagate="children"/>
+            codec="number" field="Opacity" min="0" max="1" clamp="true" group-propagate="none"/>
       <attr name="display" domain="presentation" initial="inline" group-propagate="none"
             codec="custom" hook="apply_svg_display" read-hook="read_svg_display"/>
       <attr name="visibility" domain="presentation" inherited="true" initial="visible"
-            codec="enum" enum="VIS" field="Visibility" group-propagate="children"/>
+            codec="enum" enum="VIS" field="Visibility" group-propagate="none"/>
       <attr name="clip-rule" domain="presentation" inherited="true" initial="nonzero"
             codec="enum" enum="VFR" field="ClipRule" group-propagate="children"/>
       <attr name="clip-path" domain="presentation" initial="none" group-propagate="none"
@@ -250,7 +263,7 @@
       <attr name="shape-rendering" domain="presentation" inherited="true" initial="auto"
             codec="enum" enum="RQ_SVG" field="PathQuality" group-propagate="children"/>
       <attr name="pointer-events" domain="presentation" inherited="true" initial="visiblePainted"
-            codec="enum" status="unsupported"/>
+            codec="enum" enum="VPE" field="PointerEvents" group-propagate="none"/>
       <attr name="transform" domain="presentation" codec="transform" eval-order="transform" status="deferred"/>
       <attr name="transition" ns="xvg" domain="xml" codec="url-ref" field="Transition" spec="xvg" status="deferred"/>
     </group>

@@ -678,6 +678,18 @@ hatch pattern over a solid fill.  This format is a Kōtuku extension and is not 
     </field>
 
     <field>
+      <name>PointerEvents</name>
+      <comment>Selects the geometry eligible for pointer input.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type lookup="VPE">VPE</type>
+      <description>
+<p><code>AUTO</code> uses the native hit path.  The SVG modes select fill geometry, stroke geometry or both, and can require visibility or paint.  Transparent paint counts as paint.  <code>INHERIT</code> follows the live parent chain and uses <code>VISIBLE_PAINTED</code> if no SVG mode is specified by an ancestor.</p>
+<p>This field affects scene pointer routing.  <method>PointInPath</method> continues to query the vector's path.</p>
+<types lookup="VPE"/>
+      </description>
+    </field>
+
+    <field>
       <name>Prev</name>
       <comment>The previous vector in the branch, or <code>NULL</code>.</comment>
       <access read="R" write="S">Read/Set</access>
@@ -948,6 +960,20 @@ Z: Close Path
       <const name="Y_MAX">Align the source so that it is morphed along the bottom of the target path.</const>
       <const name="Y_MID">Align the source so that it is morphed along the middle of the target path.</const>
       <const name="Y_MIN">Align the source so that it is morphed along the top of the target path.</const>
+    </constants>
+
+    <constants lookup="VPE" comment="Options for the Vector class' PointerEvents field.">
+      <const name="ALL">Hit fill or stroke geometry regardless of visibility.</const>
+      <const name="AUTO">Use native Vector hit testing.</const>
+      <const name="FILL">Hit fill geometry regardless of visibility.</const>
+      <const name="INHERIT">Inherit the mode from the parent, falling back to VISIBLE_PAINTED.</const>
+      <const name="NONE">Exclude the vector from pointer hit testing.</const>
+      <const name="PAINTED">Hit fill or stroke where it has paint, regardless of visibility.</const>
+      <const name="STROKE">Hit stroke geometry regardless of visibility.</const>
+      <const name="VISIBLE">Hit visible fill or stroke geometry.</const>
+      <const name="VISIBLE_FILL">Hit visible fill geometry.</const>
+      <const name="VISIBLE_PAINTED">Hit visible fill or stroke where it has paint.</const>
+      <const name="VISIBLE_STROKE">Hit visible stroke geometry.</const>
     </constants>
 
     <constants lookup="VPO" comment="Painting order options for the PaintOrder field in the Vector class.">

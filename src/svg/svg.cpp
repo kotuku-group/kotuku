@@ -32,6 +32,7 @@ https://www.w3.org/Graphics/SVG/Test/Overview.html
 #include "svg_def.c"
 #include <katana.h>
 #include "../link/base64.h"
+#include "../link/unicode.h"
 #include "../link/filter_resource.h"
 #include "../xml/uri_utils.h"
 
@@ -76,6 +77,9 @@ static void collect_href_choices(extSVG *, XTag &);
 static std::optional<std::set<std::string>> href_choices(extSVG *, const XTag &);
 static bool is_value_animation(uint32_t);
 static void prepare_value_animations(extSVG *);
+static void clear_animation_input(extSVG *);
+static void prepare_animation_input(extSVG *);
+static std::optional<VPE> parse_pointer_events(std::string_view);
 static void resolve_animations(extSVG *);
 static void reset_animation_matrices(extSVG *);
 static void render_frame(extSVG *, double);

@@ -168,7 +168,7 @@ public:
       void draw(SceneRenderer &);
       void draw_viewport(SceneRenderer &);
       void draw_clips(SceneRenderer &, extVector *, agg::rasterizer_scanline_aa<> &,
-         agg::renderer_base<agg::pixfmt_gray8> &, const agg::trans_affine &, double = 1.0);
+         agg::renderer_base<agg::pixfmt_gray8> &, const agg::trans_affine &, double = 1.0, VIS = VIS::VISIBLE);
       void draw_bounding_box(SceneRenderer &);
       void draw_userspace(SceneRenderer &);
       bool use_cached_mask(const agg::trans_affine &, double, double);
@@ -203,6 +203,8 @@ private:
    template<class Fn> void render_height_fallback(const char *, extVector &, Fn &&);
    void copy_filter_bitmap(const filter_render_result &, BLM, double);
    bool shape_intersects_clip(extVector *);
+   void add_shape_input_boundary(extVector *, const VectorState &);
+   void collect_svg_input_branch(extVector *, VectorState, bool);
    void draw_vectors(extVector *, VectorState &, bool = true);
    static const agg::trans_affine build_fill_transform(extVector &, bool,  VectorState &);
 
@@ -1142,6 +1144,98 @@ bool SceneRenderer::shape_intersects_clip(extVector *Shape)
 }
 
 //********************************************************************************************************************
+// SVG candidates include both geometries so a callback can change the effective mode between input events.
+
+void SceneRenderer::add_shape_input_boundary(extVector *Shape, const VectorState &State)
+{
+   if (not has_input_boundary(Shape)) return;
+
+   const bool svg_mode = Shape->pointer_events() != VPE::AUTO;
+   TClipRectangle<double> bounds { -1, -1, -1, -1 };
+   if (svg_mode and (Shape->classID() IS CLASSID::VECTORTEXT)) {
+      bounds = text_cell_bounds((extVectorText *)Shape);
+   }
+   else if (not Shape->BasePath.empty()) {
+      if (Shape->Transform.is_normal()) bounds = Shape;
+      else {
+         auto path = Shape->Bounds.as_path(Shape->Transform);
+         bounds = get_bounds(path);
+      }
+
+      if (svg_mode and (Shape->classID() != CLASSID::VECTORTEXT) and (Shape->fixed_stroke_width() > 0)) {
+         const auto outline = with_stroke_outline(*Shape, [](auto &Outline) { return get_bounds(Outline); });
+         if (outline.valid()) bounds.expanding(outline);
+      }
+   }
+
+   const double abs_x = bounds.left;
+   const double abs_y = bounds.top;
+
+   const auto clip = mRenderBase.clip_box();
+   TClipRectangle<double> routing_clip { double(clip.x1), double(clip.y1), double(clip.x2), double(clip.y2) };
+   if (svg_mode) {
+      // AGG's render clip includes its right and bottom pixels.
+      routing_clip.right++;
+      routing_clip.bottom++;
+      routing_clip.shrinking(State.mClip);
+   }
+   else if (not mClipStack.empty()) {
+      auto &top = mClipStack.top();
+      if (top.m_clip and top.m_clip->Bounds.valid()) routing_clip.shrinking(top.m_clip->Bounds);
+   }
+   bounds.shrinking(routing_clip);
+
+   auto &boundary = mInputBounds.emplace_back(Shape->UID, Shape->Cursor, bounds, abs_x, abs_y,
+      not has_input_subscriptions(Shape), svg_mode);
+   boundary.path_timestamp = Shape->PathTimestamp;
+   boundary.routing_clip = routing_clip;
+}
+
+//********************************************************************************************************************
+
+static void apply_viewport_clip(extVectorViewport *View, VectorState &State, ARF AspectRatio)
+{
+   if (View->vpOverflowX != VOF::INHERIT) State.mOverflowX = View->vpOverflowX;
+   if (View->vpOverflowY != VOF::INHERIT) State.mOverflowY = View->vpOverflowY;
+   const bool slice = (AspectRatio & ARF::SLICE) != ARF::NIL;
+   if (slice or (State.mOverflowX IS VOF::HIDDEN) or (State.mOverflowX IS VOF::SCROLL)) {
+      State.mClip.left = std::max(State.mClip.left, View->vpBounds.left);
+      State.mClip.right = std::min(State.mClip.right, View->vpBounds.right);
+   }
+   if (slice or (State.mOverflowY IS VOF::HIDDEN) or (State.mOverflowY IS VOF::SCROLL)) {
+      State.mClip.top = std::max(State.mClip.top, View->vpBounds.top);
+      State.mClip.bottom = std::min(State.mClip.bottom, View->vpBounds.bottom);
+   }
+}
+
+//********************************************************************************************************************
+// Collect SVG geometry for branches skipped by the drawing traversal. Filters draw their children in a separate
+// renderer, and display animations can reveal a hidden branch before the next draw.
+
+void SceneRenderer::collect_svg_input_branch(extVector *Shape, VectorState State, bool InViewport)
+{
+   if (Shape->collecting() or (Shape->baseClassID() != CLASSID::VECTOR)) return;
+   if (Shape->dirty()) gen_vector_path(Shape);
+   if (not Shape->ValidState) return;
+
+   if (Shape->classID() IS CLASSID::VECTORVIEWPORT) {
+      auto view = (extVectorViewport *)Shape;
+      apply_viewport_clip(view, State, viewport_source(view).AspectRatio);
+      if (view->vpClip) State.mClip.shrinking(view->vpBounds);
+      InViewport = true;
+   }
+   else if (InViewport and Shape->GeneratePath and (Shape->pointer_events() != VPE::AUTO)) {
+      add_shape_input_boundary(Shape, State);
+   }
+
+   if (State.mClip.valid()) {
+      for (auto child = (extVector *)Shape->Child; child; child = (extVector *)child->Next) {
+         collect_svg_input_branch(child, State, InViewport);
+      }
+   }
+}
+
+//********************************************************************************************************************
 // Composites a filter's output into the render target.  The output is an sRGB-encoded source image that is drawn 1:1
 // through the render target with the vector's resolved blend mode, so the result is the same whether or not a mask
 // applies.  Filter bitmaps use local coordinates in which (0,0) is the result origin in scene coordinates.  The render
@@ -1239,7 +1333,13 @@ void SceneRenderer::draw_vectors(extVector *CurrentVector, VectorState &ParentSt
          log.trace("Non-Vector discovered in the vector tree.");
          continue;
       }
-      else if ((not shape->Scene) or ((shape->Flags & VF::DISPLAY_NONE) != VF::NIL)) continue;
+      else if (not shape->Scene) continue;
+      else if ((shape->Flags & VF::DISPLAY_NONE) != VF::NIL) {
+         if (Scene->SurfaceID and (shape->pointer_events() != VPE::AUTO)) {
+            collect_svg_input_branch(shape, state, mView != nullptr);
+         }
+         continue;
+      }
 
       if (shape->dirty()) gen_vector_path(shape);
       else log.trace("%s: #%d, Dirty: NO, ParentView: #%d", shape->Class->ClassName.c_str(), shape->UID, shape->ParentView ? shape->ParentView->UID : 0);
@@ -1254,11 +1354,16 @@ void SceneRenderer::draw_vectors(extVector *CurrentVector, VectorState &ParentSt
 
       if (shape->Visibility != VIS::INHERIT) state.mVisible = shape->Visibility;
 
+      const bool svg_input = shape->pointer_events() != VPE::AUTO;
       const bool inherited_viewport = (shape->classID() IS CLASSID::VECTORVIEWPORT) and
-         (shape->Visibility IS VIS::INHERIT);
+         ((shape->Visibility IS VIS::INHERIT) or svg_input);
       if ((shape->classID() != CLASSID::VECTORGROUP) and
           ((not shape->ValidState) or ((state.mVisible != VIS::VISIBLE) and (not inherited_viewport)))) {
          log.trace("%s: #%d, Not Visible", get_name(shape), shape->UID);
+         if (svg_input and mView and shape->ValidState and shape->GeneratePath) {
+            validate_clip_mask(shape);
+            add_shape_input_boundary(shape, state);
+         }
          continue;
       }
 
@@ -1271,6 +1376,7 @@ void SceneRenderer::draw_vectors(extVector *CurrentVector, VectorState &ParentSt
 
       auto filter = (extVectorFilter *)shape->Filter;
       if (filter and ((not Scene->FilterCapture) or (Scene->FilterCapture->SuppressedFilter != filter))) {
+         if (svg_input and Scene->SurfaceID) collect_svg_input_branch(shape, state, mView != nullptr);
          #ifdef DBG_DRAW
             log.traceBranch("Rendering filter for %s.", get_name(shape));
          #endif
@@ -1396,25 +1502,10 @@ void SceneRenderer::draw_vectors(extVector *CurrentVector, VectorState &ParentSt
             Scene->FilterCapture->Root : nullptr;
          auto child = capture_root ? capture_root : (extVector *)view->Child;
          if (child or has_input_boundary(shape) or has_fill_pattern) {
-            if (view->vpOverflowX != VOF::INHERIT) state.mOverflowX = view->vpOverflowX;
-            if (view->vpOverflowY != VOF::INHERIT) state.mOverflowY = view->vpOverflowY;
-
             auto save_clip = state.mClip;
             auto clip = state.mClip;
-
             auto source = viewport_source(view);
-
-            if ((state.mOverflowX IS VOF::HIDDEN) or (state.mOverflowX IS VOF::SCROLL) or
-                ((source.AspectRatio & ARF::SLICE) != ARF::NIL)) {
-               if (view->vpBounds.left > state.mClip.left) state.mClip.left = view->vpBounds.left;
-               if (view->vpBounds.right < state.mClip.right) state.mClip.right = view->vpBounds.right;
-            }
-
-            if ((state.mOverflowY IS VOF::HIDDEN) or (state.mOverflowY IS VOF::SCROLL) or
-                ((source.AspectRatio & ARF::SLICE) != ARF::NIL)) {
-               if (view->vpBounds.top > state.mClip.top) state.mClip.top = view->vpBounds.top;
-               if (view->vpBounds.bottom < state.mClip.bottom) state.mClip.bottom = view->vpBounds.bottom;
-            }
+            apply_viewport_clip(view, state, source.AspectRatio);
 
             #ifdef DBG_DRAW
                log.traceBranch("Viewport #%d clip region (%.2f %.2f %.2f %.2f)", shape->UID, state.mClip.left, state.mClip.top, state.mClip.right, state.mClip.bottom);
@@ -1454,9 +1545,12 @@ void SceneRenderer::draw_vectors(extVector *CurrentVector, VectorState &ParentSt
 
                // For viewports that read user input, we record the collision box for the cursor.
 
-               if ((state.mVisible IS VIS::VISIBLE) and has_input_boundary(shape)) {
+               if (((state.mVisible IS VIS::VISIBLE) or svg_input) and has_input_boundary(shape)) {
                   clip.shrinking(view);
-                  mInputBounds.emplace_back(shape->UID, view->Cursor, clip, view->vpBounds.left, view->vpBounds.top);
+                  auto &boundary = mInputBounds.emplace_back(shape->UID, view->Cursor, clip, view->vpBounds.left,
+                     view->vpBounds.top, false, svg_input);
+                  boundary.path_timestamp = shape->PathTimestamp;
+                  boundary.routing_clip = state.mClip;
                }
 
                if (mBitmap and (state.mVisible IS VIS::VISIBLE) and ((Scene->Flags & VPF::OUTLINE_VIEWPORTS) != VPF::NIL)) {
@@ -1748,39 +1842,7 @@ void SceneRenderer::draw_vectors(extVector *CurrentVector, VectorState &ParentSt
                }
             }
 
-            if (has_input_boundary(shape)) {
-               // If the vector receives user input events then we record the collision box for the mouse cursor.
-
-               TClipRectangle b;
-
-               if (not shape->BasePath.empty()) {
-                  if (shape->Transform.is_normal()) b = shape;
-                  else {
-                     auto path = shape->Bounds.as_path(shape->Transform);
-                     b = get_bounds(path);
-                  }
-
-                  // Clipping masks can reduce the boundary further.
-
-                  if (not mClipStack.empty()) {
-                     auto &top = mClipStack.top();
-                     if ((top.m_clip) and (top.m_clip->Bounds.valid())) {
-                        // NB: This hasn't had much testing and doesn't consider nested clips.
-                        // The Clip bounds should be post-transform
-                        b.shrinking(top.m_clip->Bounds);
-                     }
-                  }
-               }
-               else b = { -1, -1, -1, -1 };
-
-               const double abs_x = b.left;
-               const double abs_y = b.top;
-
-               TClipRectangle<double> rb_bounds = { double(mRenderBase.xmin()), double(mRenderBase.ymin()), double(mRenderBase.xmax()), double(mRenderBase.ymax()) };
-               b.shrinking(rb_bounds);
-
-               mInputBounds.emplace_back(shape->UID, shape->Cursor, b, abs_x, abs_y, has_input_subscriptions(shape) ? false : true);
-            }
+            add_shape_input_boundary(shape, state);
          } // if: shape->GeneratePath
 
          if (shape->Child) draw_vectors((extVector *)shape->Child, state);

@@ -123,8 +123,6 @@ public:
    ADD    additive     = ADD::REPLACE;
    bool   accumulate   = false;
    bool   non_interpolating = false; // True for <set>, which applies target values directly.
-   bool   begin_on_key = false; // Animation starts if the user hits a key
-   bool   begin_on_click = false; // Animation starts if the user clicks anywhere in the scene graph
 
    // Functionality
 

@@ -470,13 +470,6 @@ void svgState::applyStateToVector(objVector *Vector) const noexcept
       Vector->setPaintOrder(VPO::NORMAL);
    }
 
-   if (!m_visibility.empty()) {
-      if (iequals("visible", m_visibility))       Vector->setVisibility(VIS::VISIBLE);
-      else if (iequals("hidden", m_visibility))   Vector->setVisibility(VIS::HIDDEN);
-      else if (iequals("collapse", m_visibility)) Vector->setVisibility(VIS::COLLAPSE); // Same effect as hidden, kept for SVG compatibility
-      else if (iequals("inherit", m_visibility))  Vector->setVisibility(VIS::INHERIT);
-   }
-
    // NB: 'opacity' is not an inherited property.  It is applied only to the element that declares it, and the
    // renderer accounts for the opacity of any parent group.
 
@@ -623,7 +616,6 @@ void svgState::applyTag(const XTag &Tag, OBJECTID Target) noexcept
          case SVF_stop_color:
             m_stop_colour = val IS "inherit" ? parent.m_stop_colour : val;
             break;
-         case SVF_visibility: m_visibility = val; break;
 
          case SVF_stroke_linejoin:
             switch(strhash(val)) {
@@ -1199,6 +1191,30 @@ void svgState::proc_pattern(XTag &Tag) noexcept
       FreeResource(pattern);
       log.trace("Pattern initialisation failed.");
    }
+}
+
+//********************************************************************************************************************
+// Record live SVG nodes separately from definitions, which may have multiple render instances.
+
+static void track_svg_input(extSVG *SVG, const XTag &Tag, objVector *Vector, bool Clone)
+{
+   auto id = Tag.attrib("id");
+   SVG->InputNodes.insert_or_assign(Vector->UID, svgInputNode { id ? *id : "", Clone ? Tag.ID : 0 });
+}
+
+//********************************************************************************************************************
+
+static void register_vector_id(extSVG *SVG, objVector *Vector, XTag &Tag, const std::string &ID, bool Definition)
+{
+   Vector->setSID(ID);
+   SVG->AnimationTargets.try_emplace(ID, AnimTarget {
+      .owner = Vector->UID, .tag_hash = svg_tag_hash(Tag), .key = {}, .tag = &Tag
+   });
+   if ((SVG->Scene->addDef(ID, Vector) IS ERR::Okay) and Definition and (Vector->Owner IS SVG->Scene)) {
+      // Lazy feImage sources live outside the SVG viewport and need explicit tracking.
+      track_object(SVG, Vector);
+   }
+   SetName(Vector, ID);
 }
 
 //********************************************************************************************************************
@@ -1960,7 +1976,13 @@ void svgState::proc_animated_use(XTag &Tag, OBJECTPTR Parent, objVector * &Vecto
    if (not host) return;
    Vector = host;
    set_vector_id(Tag, host->UID);
+   if (not m_processing_definition) track_svg_input(Self, Tag, host, Self->Cloning);
+   host->setPointerEvents(VPE::INHERIT);
    if (auto id = Tag.attrib("id")) set_property(host, SVF_id, Tag, *id);
+   for (const auto &attr : Tag.Attribs) {
+      const auto hash = strhash(attr.Name);
+      if ((hash IS SVF_pointer_events) or (hash IS SVF_visibility)) set_property(host, hash, Tag, attr.Value);
+   }
 
    auto state = *this;
    state.m_style_parent = register_style(Self, host->UID, m_style_parent, Tag, m_param_scope);
@@ -1977,6 +1999,7 @@ void svgState::proc_animated_use(XTag &Tag, OBJECTPTR Parent, objVector * &Vecto
       if (ref.empty()) continue;
       auto slot = objVectorGroup::create::global(fl::Owner(host->UID), fl::Visibility(VIS::INHERIT));
       if (not slot) continue;
+      slot->setPointerEvents(VPE::INHERIT);
       TagInstance instance(Self, Tag, true);
       auto &use = *instance.tag;
       auto children = std::ranges::remove_if(use.Children, [](const XTag &Child) {
@@ -1984,7 +2007,8 @@ void svgState::proc_animated_use(XTag &Tag, OBJECTPTR Parent, objVector * &Vecto
       });
       use.Children.erase(children.begin(), children.end());
       auto attrs = std::ranges::remove_if(use.Attribs, [](const XMLAttrib &Attr) {
-         return (Attr.Name IS "href") or (Attr.Name IS "xlink:href") or (Attr.Name IS "id") or (Attr.Name IS "_id");
+         return (Attr.Name IS "href") or (Attr.Name IS "xlink:href") or (Attr.Name IS "id") or
+            (Attr.Name IS "_id") or (Attr.Name IS "pointer-events") or (Attr.Name IS "visibility");
       });
       use.Attribs.erase(attrs.begin(), attrs.end());
       use.Attribs.emplace_back("href", ref);
@@ -2139,7 +2163,17 @@ void svgState::proc_use(XTag &Tag, OBJECTPTR Parent, OBJECTID *ViewportID) noexc
       viewport->setWidth(Unit(1.0, FD_SCALED));
       viewport->setHeight(Unit(1.0, FD_SCALED)); // SVG default
 
+      viewport->setPointerEvents(VPE::INHERIT);
+      viewport->setVisibility(VIS::INHERIT);
       auto style_target = group ? group : (objVector *)viewport;
+      style_target->setPointerEvents(VPE::INHERIT);
+      if (not m_processing_definition) {
+         track_svg_input(Self, Tag, style_target, Self->Cloning > 1);
+         if (group) track_svg_input(Self, *tagref, viewport, true);
+      }
+      if (Self->Cloning IS 1) {
+         if (auto id = Tag.attrib("id")) register_vector_id(Self, style_target, Tag, *id, m_processing_definition);
+      }
       state.m_style_parent = register_style(Self, style_target->UID, m_style_parent, Tag, m_param_scope);
 
       // Apply attributes from 'use' to the group and/or viewport
@@ -2184,6 +2218,9 @@ void svgState::proc_use(XTag &Tag, OBJECTPTR Parent, OBJECTID *ViewportID) noexc
                viewport->setViewHeight(height);
                break;
             }
+            case SVF_pointer_events:
+               if (group) state.set_property(viewport, SVF_pointer_events, *tagref, val);
+               break;
             case SVF_id: break; // Ignore (already processed).
             default:
                if (not is_conditional_attrib(tagref->Attribs[a].Name)) {
@@ -2242,6 +2279,9 @@ void svgState::proc_use(XTag &Tag, OBJECTPTR Parent, OBJECTID *ViewportID) noexc
             case SVF_height:
             case SVF_xlink_href:
             case SVF_href: break;
+            case SVF_pointer_events:
+            case SVF_visibility:
+            case SVF_id: expanded.Attribs.push_back(attrib); break;
             default: group->Attribs.push_back(attrib); break;
          }
       }
@@ -2255,52 +2295,20 @@ void svgState::proc_use(XTag &Tag, OBJECTPTR Parent, OBJECTID *ViewportID) noexc
 
       objVector *new_group = nullptr;
       proc_group(expanded, Parent, new_group);
-      if ((&expanded != &Tag) and (new_group)) set_vector_id(Tag, new_group->UID);
+      if (new_group) {
+         if (&expanded != &Tag) set_vector_id(Tag, new_group->UID);
+         if (not m_processing_definition) track_svg_input(Self, Tag, new_group, Self->Cloning > 1);
+         if (Self->Cloning IS 1) {
+            if (auto id = Tag.attrib("id")) register_vector_id(Self, new_group, Tag, *id, m_processing_definition);
+         }
+      }
    }
 }
 
 //********************************************************************************************************************
-// "a href" link support.  The child vectors belonging to the link must be monitored for click events.
-// https://www.w3.org/TR/SVG2/linking.html
-
-static ERR link_event(objVector *Vector, const InputEvent *Events, svgLink *Link)
-{
-   kt::Log log(__FUNCTION__);
-
-   auto Self = (extSVG *)CurrentContext();
-
-   for (auto event=Events; event; event=event->Next) {
-      if ((event->Type IS JET::LMB) and ((event->Flags & JTYPE::REPEATED) IS JTYPE::NIL)) {
-         if (!event->Value) continue;
-
-         if (Link->ref.starts_with('#')) {
-            // The link activates a document node, like an animation.
-            if (find_href_tag(Self, Link->ref)) {
-               for (auto &record : Self->Animations) {
-                  std::visit([ Link, Self ](auto &Anim) {
-                     if (Anim.id IS Link->ref.substr(1)) {
-                        const double time = Self->AnimEpoch ? Self->anim_clock() - Self->AnimEpoch : 0;
-                        Anim.record_event(time);
-                        Self->AnimTimingDirty = true;
-                     }
-                  }, record);
-               }
-            }
-            else log.warning("Unknown reference '%s'", Link->ref.c_str());
-         }
-         else {
-            // The link is a URI that could refer to an HTTP location, local file, etc...
-            log.warning("URI links are not yet supported.");
-         }
-      }
-   }
-
-   return ERR::Okay;
-}
-
 void svgState::proc_link(XTag &Tag, OBJECTPTR Parent, objVector * &Vector) noexcept
 {
-   auto link = std::make_unique<svgLink>();
+   std::string link;
 
    if (Tag.Children.empty()) return;
 
@@ -2311,7 +2319,7 @@ void svgState::proc_link(XTag &Tag, OBJECTPTR Parent, objVector * &Vector) noexc
       switch(strhash(Tag.Attribs[a].Name)) {
          case SVF_href:
          case SVF_xlink_href:
-            link.get()->ref = val;
+            link = val;
             break;
          // SVF_target: _self, _parent, _top, _blank
          // SVF_download, SVF_ping, SVF_rel, SVF_hrefLang, SVF_type, SVF_referrerPolicy
@@ -2323,28 +2331,21 @@ void svgState::proc_link(XTag &Tag, OBJECTPTR Parent, objVector * &Vector) noexc
    objVector *group;
    if (!NewObject(CLASSID::VECTORGROUP, &group)) {
       SetOwner(group, Parent);
-      group->setVisibility(VIS::INHERIT);
 
       auto state = *this;
       state.applyTag(Tag, group->UID);
       state.process_attrib(Tag, group);
       state.process_children(Tag, group);
 
-      kt::vector<ChildEntry> list;
-      if (!ListChildren(group->UID, &list)) {
-         for (auto &child : list) {
-            auto obj = (objVector *)GetObjectPtr(child.ObjectID);
-            obj->subscribeInput(JTYPE::BUTTON, C_FUNCTION(link_event, link.get()));
-         }
+      if (group->init() IS ERR::Okay) {
+         Vector = group;
+         auto &destination = Self->Links.emplace(group->UID, std::move(link)).first->second;
          if (href_choices(Self, Tag)) {
-            Self->LiveHrefs[group->UID] = { link->ref, [dest = link.get()](objVector &, const std::string &Ref) {
-               dest->ref = Ref;
+            Self->LiveHrefs[group->UID] = { destination, [link = &destination](objVector &, const std::string &Ref) {
+               *link = Ref;
             } };
          }
-         Self->Links.emplace_back(std::move(link));
       }
-
-      if ((!Self->Links.empty()) and (!group->init())) Vector = group;
       else FreeResource(group);
    }
 }
@@ -2443,7 +2444,6 @@ void svgState::proc_switch(XTag &Tag, OBJECTPTR Parent, objVector * &Vector) noe
    objVector *group;
    if (NewObject(CLASSID::VECTORGROUP, &group) != ERR::Okay) return;
    SetOwner(group, Parent);
-   group->setVisibility(VIS::INHERIT);
    auto state = *this;
    state.applyTag(Tag, group->UID);
    state.process_attrib(Tag, group);
@@ -2474,8 +2474,6 @@ void svgState::proc_group(XTag &Tag, OBJECTPTR Parent, objVector * &Vector) noex
    objVector *group;
    if (NewObject(CLASSID::VECTORGROUP, &group) != ERR::Okay) return;
    SetOwner(group, Parent);
-   // SVG visibility inherits through groups unless an attribute overrides it.
-   group->setVisibility(VIS::INHERIT);
    state.applyTag(Tag, group->UID); // Apply all group attribute values to the current state.
    state.process_attrib(Tag, group);
    state.process_children(Tag, group);
@@ -2528,6 +2526,11 @@ void svgState::proc_svg(XTag &Tag, OBJECTPTR Parent, objVector * &Vector) noexce
    }
 
    // Process <svg> attributes
+
+   const bool document_root = (Parent IS Self->Scene) or (Parent IS Self->Target);
+   viewport->setPointerEvents(document_root ? VPE::VISIBLE_PAINTED : VPE::INHERIT);
+   if (not document_root) viewport->setVisibility(VIS::INHERIT);
+   if (not m_processing_definition) track_svg_input(Self, Tag, viewport, Self->Cloning);
 
    auto state = *this;
    register_style(Self, viewport->UID, m_style_parent, Tag, m_param_scope);
@@ -2632,6 +2635,8 @@ void svgState::proc_svg(XTag &Tag, OBJECTPTR Parent, objVector * &Vector) noexce
          }
 
          case SVF_display: set_svg_display(*viewport, val); break;
+         case SVF_pointer_events:
+         case SVF_visibility: state.set_property(viewport, hash, Tag, val); break;
          case SVF_paint_order:
          case SVF_xml_space: break; // Element-scoped state is resolved by applyTag().
 
@@ -2917,10 +2922,24 @@ ERR svgState::proc_animate_motion(XTag &Tag, OBJECTPTR Parent) noexcept
 
 //********************************************************************************************************************
 
+static std::optional<VPE> parse_pointer_events(std::string_view Value)
+{
+   const auto element = find_anim_element(SVF_rect);
+   const auto field = find_anim_attr(*element, SVF_pointer_events, AnimNsRule::SVG);
+   if (auto mode = lookup_anim_enum(field->enum_id, trim_ws(Value), AnimNsRule::SVG)) return VPE(*mode);
+   return std::nullopt;
+}
+
+//********************************************************************************************************************
+
 void svgState::process_attrib(XTag &Tag, objVector *Vector) noexcept
 {
    kt::Log log(__FUNCTION__);
 
+   // The renderer resolves inherited visibility against the live parent state.
+   Vector->setVisibility(VIS::INHERIT);
+   Vector->setPointerEvents(VPE::INHERIT);
+   if (not m_processing_definition) track_svg_input(Self, Tag, Vector, Self->Cloning);
    m_style_parent = register_style(Self, Vector->UID, m_style_parent, Tag, m_param_scope);
    for (int t=1; t < std::ssize(Tag.Attribs); t++) {
       if (Tag.Attribs[t].Value.empty()) continue;
@@ -3370,19 +3389,12 @@ ERR svgState::set_property(objVector *Vector, uint32_t Hash, XTag &Tag, const st
          break;
 
       case SVF_id:
-         if (!Self->Cloning) {
-            Vector->setSID(StrValue);
-            Self->AnimationTargets.try_emplace(StrValue, AnimTarget {
-               .owner = Vector->UID, .tag_hash = svg_tag_hash(Tag), .key = {}, .tag = &Tag
-            });
-            if ((Self->Scene->addDef(StrValue, Vector) IS ERR::Okay) and
-                (m_processing_definition) and (Vector->Owner IS Self->Scene)) {
-               // Lazy feImage sources live outside the SVG viewport and need explicit tracking.
-               track_object(Self, Vector);
-            }
-            SetName(Vector, StrValue);
-         }
+         if (not Self->Cloning) register_vector_id(Self, Vector, Tag, StrValue, m_processing_definition);
          break;
+
+      case SVF_pointer_events:
+         if (auto mode = parse_pointer_events(StrValue)) return Vector->setPointerEvents(*mode);
+         return ERR::InvalidValue;
 
       case SVF_display:
          set_svg_display(*Vector, StrValue);

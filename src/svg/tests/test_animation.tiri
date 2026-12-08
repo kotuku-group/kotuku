@@ -533,6 +533,46 @@ end
    end
 end
 
+@Test global function SeekResolvesMotionPathReferences()
+   local svg <close> = seekDocument([[
+      <defs>
+         <path id="motion_definition" d="M10 0 H50"/>
+         <path id="unused_motion_definition" d="M0 0 H10"/>
+      </defs>
+      <rect id="mpath_first" width="1" height="1">
+         <animateMotion dur="4s" path="M0 0 H1"><mpath href="#motion_definition"/></animateMotion>
+      </rect>
+      <rect id="mpath_second" x="2" width="1" height="1">
+         <animateMotion dur="4s">
+            <mpath xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="#motion_definition"/>
+         </animateMotion>
+      </rect>
+      <rect id="mpath_forward" width="1" height="1">
+         <animateMotion dur="4s"><mpath href="#visible_motion_path"/></animateMotion>
+      </rect>
+      <rect id="mpath_fallback" width="1" height="1">
+         <animateMotion dur="4s" path="M5 0 H25"><mpath href="#missing_motion_path"/></animateMotion>
+      </rect>
+      <path id="visible_motion_path" visibility="visible" d="M60 0 H100"/>
+   ]])
+   local _, hidden = check svg.scene.mtFindDef('motion_definition')
+   assert(hidden.visibility is VIS_HIDDEN, 'Motion path definitions must stay hidden')
+   assert(svg.scene.mtFindDef('unused_motion_definition') is ERR_Search, 'Only referenced paths should be created')
+   local _, visible = check svg.scene.mtFindDef('visible_motion_path')
+   assert(visible.visibility is VIS_VISIBLE, 'Forward references must reuse the visible path')
+
+   for time in values(array<double> { 1, 3, 1 }) do
+      check svg.acSeek(time, SEEK_START)
+      for name, expected in {
+         mpath_first = 10 + time * 10, mpath_second = 12 + time * 10,
+         mpath_forward = 60 + time * 10, mpath_fallback = 5 + time * 5
+      } do
+         local _, x = check obj.find(name).mtGetBoundary(0)
+         nearValue(x, expected, f'{name} position at {time}')
+      end
+   end
+end
+
 @Test global function SeekPreservesPlaybackState()
    local svg <close> = seekDocument([[
       <rect id="seek_playing" width="1" height="1">
@@ -672,7 +712,7 @@ end
          <rect id="motion_frozen" x="2" width="1" height="1">
             <animateMotion from="0 0" to="20 0" dur="0.02s" max="0.01s" fill="freeze"/>
          </rect>
-         <g opacity="0.25">
+         <g id="group_opacity" opacity="0.25">
             <animate attributeName="opacity" from="0.4" to="0.9" dur="0.03s"/>
             <rect id="group_child" width="1" height="1"/>
             <rect id="group_override" width="1" height="1" opacity="0.6"/>
@@ -692,6 +732,7 @@ end
    local negative = obj.find('negative_offset')
    local series = obj.find('series')
    local priority = obj.find('priority')
+   local group = obj.find('group_opacity')
    local child = obj.find('group_child')
    local override = obj.find('group_override')
    local paint = obj.find('paint_restore')
@@ -708,11 +749,11 @@ end
          if time >= begin and time < begin + 0.02 then expected_series = 10 + (time - begin) * 1000 end
       end
       local expected_priority = time >= 0.03 and time < 0.08 ? 300 + (time - 0.03) * 2000 : 100 + time * 100
-      local expected_child = time < 0.03 ? 0.4 + time / 0.03 * 0.5 : 1
+      local expected_group = time < 0.03 ? 0.4 + time / 0.03 * 0.5 : 0.25
       max_error = math.max(max_error, math.abs(loop.x - time * 1000),
          math.abs(dependent.x - expected_dependent), math.abs(negative.x - expected_negative),
          math.abs(series.x - expected_series), math.abs(priority.x - expected_priority),
-         math.abs(child.opacity - expected_child))
+         math.abs(group.opacity - expected_group))
       frame_count += 1
    end
    check svg.acActivate()
@@ -723,8 +764,9 @@ end
    check svg.acDeactivate()
    assert(clock.x >= 0.25 and frame_count >= 3, 'Expected document time and frame callbacks to advance')
    assert(max_error < 0.00001, f'Playback diverged from the analytical timeline by {max_error}')
-   assert(child.opacity is 1, f'A group effect must restore its child base value, got {child.opacity}')
-   assert(math.abs(override.opacity - 0.6) < 0.00001, 'Group animation must respect child-defined attributes')
+   nearValue(group.opacity, 0.25, 'Removing the group animation restores group opacity')
+   nearValue(child.opacity, 1, 'The child retains its default opacity')
+   nearValue(override.opacity, 0.6, 'The child retains its explicit opacity')
    assert(paint.fill is original_paint, 'Removing a colour animation must restore its original paint server')
    assert(cycle.x is 9, 'A syncbase cycle must remain unresolved')
    assert(math.abs(obj.find('fractional').x - 25) < 0.00001, 'A fractional repeat must freeze at its partial end')
@@ -1253,6 +1295,745 @@ function feedPointer(Type:num!, Value0:num!, Value1:num!)
    processing.sleep(0)
 end
 
+----------------------------------------------------------------------------------------------------------------------
+-- Exercise SVG event timing on a surface with the document clock stopped.
+
+local function inputDocument(Body:str, Fixture:str):<obj, obj>
+   local surface = obj.new('Surface', { x=50, y=50, width=480, height=360 })
+   local scene = surface.new('VectorScene', { surface=surface })
+   local svg
+   if Fixture then
+      svg = obj.new('svg', { target=scene, path=glAnimationFolder .. 'w3-animate-' .. Fixture .. '-t.svg' })
+   else
+      svg = obj.new('svg', { target=scene, statement=
+         '<svg xmlns="http://www.w3.org/2000/svg" width="480" height="360">' .. Body .. '</svg>' })
+   end
+   check surface.acShow()
+   check surface.acFocus()
+   check surface.acDraw()
+   processing.sleep(0)
+   obj.find('SystemPointer').surface = surface.id
+   feedPointer(JET_ABS_XY, surface.absX + 475, surface.absY + 355)
+   feedPointer(JET_LMB, 0, 0)
+   return surface, svg
+end
+
+local function movePointer(Surface:obj!, X:num!, Y:num!)
+   feedPointer(JET_ABS_XY, Surface.absX + X, Surface.absY + Y)
+end
+
+local function clickAt(Surface:obj!, X:num!, Y:num!)
+   movePointer(Surface, X, Y)
+   feedPointer(JET_LMB, 1, 0)
+   feedPointer(JET_LMB, 0, 0)
+end
+
+local function animationKey(Code:num!, Unicode:num!, Qualifiers:num!)
+   local ev = array<int, 6>
+   ev[0] = ('keypress').hash()
+   ev[1] = (EVG_IO << 24) | (('keyboard').hash() & 0xffffff)
+   ev[2] = Qualifiers
+   ev[3] = Code
+   ev[4] = Unicode
+   check mSys.BroadcastEvent(ev, 24)
+   processing.sleep(0)
+end
+
+local function typeAnimationKey(Code:num!, Unicode:num!)
+   animationKey(Code, Unicode, KQ_PRESSED)
+   animationKey(Code, Unicode, KQ_RELEASED)
+end
+
+local function drawInputDocument(SVG:obj!, Bitmap:obj!)
+   SVG.scene.bitmap = Bitmap
+   check Bitmap.acClear()
+   check SVG.scene.acDraw()
+end
+
+@Test global function ClickFadesGroupAndStandaloneShape()
+   local surface <close>, svg <close> = inputDocument([=[
+      <defs><filter id="fade_blur"><feGaussianBlur stdDeviation="1"/></filter></defs>
+      <rect id="fade_on" x="350" y="10" width="30" height="30"/>
+      <rect id="fade_off" x="400" y="10" width="30" height="30"/>
+      <g id="fade_group" opacity="0">
+         <animate attributeName="opacity" begin="fade_on.click" to="1" dur="1s" fill="freeze"/>
+         <animate attributeName="opacity" begin="fade_off.click" to="0" dur="1s" fill="freeze"/>
+         <rect x="20" y="20" width="40" height="40" filter="url(#fade_blur)"/>
+         <rect x="80" y="20" width="40" height="40" filter="url(#fade_blur)" opacity="0.5"/>
+      </g>
+      <rect x="140" y="20" width="40" height="40" opacity="0">
+         <animate attributeName="opacity" begin="fade_on.click" to="1" dur="1s" fill="freeze"/>
+         <animate attributeName="opacity" begin="fade_off.click" to="0" dur="1s" fill="freeze"/>
+      </rect>
+   ]=])
+   local bitmap <close> = obj.new('bitmap', { width=480, height=360, bitsPerPixel=32, bkgd=glWhite })
+   local group = obj.find('fade_group')
+   local function sample(Time:num!, Opacity:num!)
+      check svg.acSeek(Time, SEEK_START)
+      nearValue(group.opacity, Opacity, f'Group opacity at {Time}s')
+      drawInputDocument(svg, bitmap)
+      for x, base in { [40]=1, [100]=0.5, [160]=1 } do
+         local pixel = mGfx.ReadRGBPixel(bitmap, x, 40)
+         local expected = 255 * (1 - base * Opacity)
+         assert(math.abs(pixel.red - expected) <= 2, f'At {Time}s, pixel {x} expected {expected}, got {pixel.red}')
+      end
+   end
+
+   sample(1, 0)
+   clickAt(surface, 365, 25)
+   sample(1.5, 0.5)
+   sample(2, 1)
+   clickAt(surface, 415, 25)
+   sample(2.5, 0.5)
+   sample(3, 0)
+end
+
+@Test global function ClickRevealsNestedGroupControls()
+   local surface <close>, svg <close> = inputDocument([[
+      <rect id="show_controls" width="30" height="30"/>
+      <rect id="hide_controls" x="40" width="30" height="30"/>
+      <g visibility="hidden">
+         <set attributeName="visibility" begin="show_controls.click" to="visible" fill="freeze"/>
+         <set attributeName="visibility" begin="hide_controls.click" to="hidden" fill="freeze"/>
+         <rect x="100" y="60" width="30" height="30"/>
+         <g><g>
+            <rect id="nested_control" x="140" y="60" width="30" height="30"/>
+            <rect x="180" y="60" width="30" height="30" visibility="visible"/>
+            <rect x="220" y="60" width="30" height="30" visibility="hidden"/>
+         </g></g>
+      </g>
+      <rect id="control_result" x="260" y="60" width="30" height="30">
+         <set attributeName="opacity" begin="nested_control.click" to="0.5"/>
+      </rect>
+   ]])
+   local bitmap <close> = obj.new('bitmap', { width=480, height=360, bitsPerPixel=32, bkgd=glWhite })
+   local result = obj.find('control_result')
+   local function checkControls(Visible:bool!)
+      drawInputDocument(svg, bitmap)
+      local expected = Visible ? 0 : 255
+      assert(mGfx.ReadRGBPixel(bitmap, 115, 75).red is expected, 'The direct child follows group visibility')
+      assert(mGfx.ReadRGBPixel(bitmap, 155, 75).red is expected, 'The nested control follows group visibility')
+      assert(mGfx.ReadRGBPixel(bitmap, 195, 75).red is 0, 'The explicitly visible descendant stays visible')
+      assert(mGfx.ReadRGBPixel(bitmap, 235, 75).red is 255, 'The explicitly hidden descendant stays hidden')
+   end
+
+   check svg.acSeek(1, SEEK_START)
+   checkControls(false)
+   clickAt(surface, 155, 75)
+   assert(result.opacity is 1, 'The hidden control cannot be clicked')
+   clickAt(surface, 15, 15)
+   checkControls(true)
+   clickAt(surface, 155, 75)
+   assert(result.opacity is 0.5, 'The revealed control receives clicks')
+   check svg.acSeek(2, SEEK_START)
+   clickAt(surface, 55, 15)
+   checkControls(false)
+end
+
+@Test global function PointerEventsFollowClipGeometry()
+   local surface <close>, svg <close> = inputDocument([=[
+      <defs>
+         <clipPath id="split_user_clip">
+            <rect x="10" y="10" width="20" height="40"/>
+            <rect x="90" y="10" width="20" height="40"/>
+         </clipPath>
+         <clipPath id="split_box_clip" clipPathUnits="objectBoundingBox">
+            <path clip-rule="evenodd" d="M0 0 H1 V1 H0 Z M.2 .05 H.8 V.95 H.2 Z"/>
+         </clipPath>
+         <clipPath id="ancestor_clip"><rect x="10" y="10" width="100" height="20"/></clipPath>
+      </defs>
+      <rect id="behind_clip" x="10" y="10" width="100" height="40">
+         <set attributeName="opacity" to="0.5" begin="click"/>
+      </rect>
+      <rect id="user_clipped" x="10" y="10" width="100" height="40" clip-path="url(#split_user_clip)">
+         <set attributeName="opacity" to="0.5" begin="click"/>
+      </rect>
+      <g transform="translate(150 0)" clip-path="url(#ancestor_clip)">
+         <rect id="nested_clipped" x="10" y="10" width="100" height="40" clip-path="url(#split_box_clip)">
+            <set attributeName="opacity" to="0.5" begin="click"/>
+         </rect>
+      </g>]=])
+   local user_clipped = obj.find('user_clipped')
+   local nested_clipped = obj.find('nested_clipped')
+   check svg.acSeek(1, SEEK_START)
+   clickAt(surface, 60, 30)
+   assert(user_clipped.opacity is 1, 'The gap between user-space clip shapes should exclude input')
+   assert(obj.find('behind_clip').opacity is 0.5, 'The shape behind the gap should receive input')
+   clickAt(surface, 20, 30)
+   assert(user_clipped.opacity is 0.5, 'The visible part of the user-space clip should receive input')
+   clickAt(surface, 170, 40)
+   assert(nested_clipped.opacity is 1, 'The ancestor clip should exclude input even inside the child clip')
+   clickAt(surface, 210, 20)
+   assert(nested_clipped.opacity is 1, 'The gap in the transformed bounding-box clip should pass through input')
+   clickAt(surface, 170, 20)
+   assert(nested_clipped.opacity is 0.5, 'The intersection of both clips should receive input')
+end
+
+@Test global function EventOffsetsUsePartialAndFullClocks()
+   local surface <close>, svg <close> = inputDocument([=[
+      <rect id="clock_offset_target" x="10" y="10" width="60" height="60">
+         <set attributeName="opacity" to="0.5" begin="click + 00:02" end="click + 00:00:03.5"/>
+      </rect>]=])
+   local target = obj.find('clock_offset_target')
+   check svg.acSeek(1, SEEK_START)
+   clickAt(surface, 30, 30)
+   check svg.acSeek(2.5, SEEK_START)
+   assert(target.opacity is 1, 'The two-second begin offset should still be pending')
+   check svg.acSeek(3, SEEK_START)
+   assert(target.opacity is 0.5, 'The partial-clock begin should fire two seconds after the click')
+   check svg.acSeek(4.5, SEEK_START)
+   assert(target.opacity is 1, 'The full-clock end should fire three and a half seconds after the click')
+end
+
+@Test global function SVGViewportReceivesNativeInputSubscriptions()
+   local surface <close>, svg <close> = inputDocument('<rect width="20" height="20"/>')
+   local viewport = svg.viewport
+   local presses = 0
+   check viewport.mtSubscribeInput(JTYPE_BUTTON, function(Vector, Event)
+      if Event.value > 0 then presses++ end
+   end)
+   check surface.acDraw()
+   clickAt(surface, 175, 40)
+   assert(presses is 1, 'The unpainted SVG viewport should receive clicks through an explicit subscription')
+
+   viewport.pointerEvents = VPE_NONE
+   check surface.acDraw()
+   clickAt(surface, 175, 40)
+   assert(presses is 1, 'An explicit pointer-events mode of none should suppress viewport input')
+end
+
+@Test global function W3ClickUsesTheExplicitTargetGroup()
+   local surface <close>, svg <close> = inputDocument(nil, 'elem-52')
+   local bitmap <close> = obj.new('bitmap', { width=480, height=360, bitsPerPixel=32 })
+   local function yellowAt(X)
+      local pixel = mGfx.ReadRGBPixel(bitmap, X, 70)
+      return pixel.red is 255 and pixel.green is 255 and pixel.blue is 0
+   end
+
+   check svg.acSeek(1, SEEK_START)
+   movePointer(surface, 40, 70)
+   feedPointer(JET_LMB, 1, 0)
+   movePointer(surface, 390, 70)
+   feedPointer(JET_LMB, 0, 0)
+   clickAt(surface, 390, 70)
+   drawInputDocument(svg, bitmap)
+   assert(not yellowAt(40) and not yellowAt(140) and not yellowAt(240) and not yellowAt(390),
+      'A release on D must not click A, and clicking D must not trigger any group')
+
+   clickAt(surface, 40, 70)
+   clickAt(surface, 140, 70)
+   clickAt(surface, 240, 70)
+   drawInputDocument(svg, bitmap)
+   assert(yellowAt(40) and not yellowAt(140) and not yellowAt(240), 'A must change at the release time')
+   check svg.acSeek(3, SEEK_START)
+   drawInputDocument(svg, bitmap)
+   assert(yellowAt(140) and not yellowAt(240), 'B must change after two seconds')
+   check svg.acSeek(5, SEEK_START)
+   drawInputDocument(svg, bitmap)
+   assert(yellowAt(240) and not yellowAt(390), 'C must change after four seconds while D is unchanged')
+end
+
+@Test global function W3ScopedClicksAndAccessKeyBegins()
+   do
+      local surface <close>, svg <close> = inputDocument(nil, 'elem-60')
+      local bitmap <close> = obj.new('bitmap', { width=480, height=360, bitsPerPixel=32 })
+      check svg.acSeek(3, SEEK_START)
+      clickAt(surface, 320, 130)
+      typeAnimationKey(KEY_A, 97)
+      drawInputDocument(svg, bitmap)
+      for y in values(array<int> { 130, 230 }) do
+         assert(mGfx.ReadRGBPixel(bitmap, 320, y).green is 255, f'The zero-offset begin at row {y} must apply')
+         assert(mGfx.ReadRGBPixel(bitmap, 344, y).red is 255, f'The delayed begin at row {y} must wait')
+      end
+      check svg.acSeek(5, SEEK_START)
+      drawInputDocument(svg, bitmap)
+      for y in values(array<int> { 130, 230 }) do
+         assert(mGfx.ReadRGBPixel(bitmap, 344, y).green is 255, f'The two-second delay at row {y} must elapse')
+      end
+   end
+
+   local surface <close>, svg <close> = inputDocument(nil, 'elem-61')
+   local pointer_target = obj.find('setFourTarget')
+   local key_target = obj.find('setFiveTarget')
+   local mixed_target = obj.find('setSixTarget')
+   check svg.acSeek(1, SEEK_START)
+   nearValue(mixed_target.x, 34, 'Clock begin in a mixed list')
+   check svg.acSeek(2, SEEK_START)
+   clickAt(surface, 250, 220)
+   typeAnimationKey(KEY_A, 97)
+   typeAnimationKey(KEY_B, 98)
+   nearValue(pointer_target.x, 34, 'ID-scoped click begin')
+   nearValue(key_target.x, 34, 'Access key begin')
+   nearValue(mixed_target.x, 34, 'Access key in a mixed list')
+   check svg.acSeek(6, SEEK_START)
+   nearValue(pointer_target.x, 34, 'Second click instance from one trigger')
+   nearValue(key_target.x, 34, 'Second access-key instance from one trigger')
+end
+
+@Test global function W3EventEndsUseOffsetsAndClockLists()
+   do
+      local surface <close>, svg <close> = inputDocument(nil, 'elem-62')
+      local target = obj.find('setThreeTarget')
+      check svg.acSeek(3, SEEK_START)
+      nearValue(target.fillColour.red, 1, 'An interval with an unresolved event end is active')
+      clickAt(surface, 320, 130)
+      nearValue(target.fillColour.red, 0.2, 'Click end restores the base immediately')
+      check svg.acSeek(2, SEEK_START)
+      nearValue(target.fillColour.red, 1, 'A backward seek removes the recorded end')
+   end
+
+   local surface <close>, svg <close> = inputDocument(nil, 'elem-63')
+   local pointer_target = obj.find('setFourTarget')
+   local key_target = obj.find('setFiveTarget')
+   local mixed_target = obj.find('setSixTarget')
+   check svg.acSeek(1.5, SEEK_START)
+   clickAt(surface, 290, 220)
+   typeAnimationKey(KEY_A, 97)
+   typeAnimationKey(KEY_B, 98)
+   nearValue(pointer_target.x, 34, 'An end before the begin is skipped in favour of the positive offset')
+   nearValue(key_target.x, 34, 'An access-key end uses the same offset rules')
+   nearValue(mixed_target.x, -6, 'An access key can end a clock-started interval')
+   check svg.acSeek(6.5, SEEK_START)
+   nearValue(pointer_target.x, -6, 'Delayed click end')
+   nearValue(key_target.x, -6, 'Delayed access-key end')
+
+   check svg.acSeek(0, SEEK_START)
+   check svg.acSeek(6, SEEK_START)
+   clickAt(surface, 290, 220)
+   typeAnimationKey(KEY_A, 97)
+   nearValue(pointer_target.x, -6, 'A negative click offset can end the effect immediately')
+   nearValue(key_target.x, -6, 'A negative key offset can end the effect immediately')
+   check svg.acSeek(3, SEEK_START)
+   nearValue(pointer_target.x, 34, 'Seeking before the trigger discards its negative-offset end')
+   nearValue(key_target.x, 34, 'Seeking before the key press discards its negative-offset end')
+end
+
+@Test global function EventHistoryUsesTriggerTimeAndUpdatesDuration()
+   local surface <close>, svg <close> = inputDocument([[
+      <rect id="history_button" width="60" height="60"/>
+      <rect id="history_delayed" x="70" width="10" height="10">
+         <set id="delayed" attributeName="x" to="100" begin="history_button.click + 5s" dur="1s"/>
+      </rect>
+      <rect id="history_early" x="80" width="10" height="10">
+         <set attributeName="x" to="110" begin="history_button.click - 5s" dur="1s" fill="freeze"/>
+      </rect>
+      <rect id="history_end" x="90" width="10" height="10">
+         <set id="ended" attributeName="x" to="120" end="access-key(é) - 5s; accessKey(é) + 5s"/>
+         <set attributeName="y" to="10" begin="ended.end" dur="1s" fill="freeze"/>
+      </rect>
+   ]])
+   local delayed = obj.find('history_delayed')
+   local early = obj.find('history_early')
+   local ended = obj.find('history_end')
+
+   check svg.acSeek(2, SEEK_START)
+   clickAt(surface, 20, 20)
+   check svg.acSeek(6, SEEK_START)
+   check svg.acSeek(3, SEEK_START)
+   check svg.acSeek(7, SEEK_START)
+   nearValue(delayed.x, 100, 'A future instance survives a seek later than its trigger')
+   check svg.acSeek(1, SEEK_START)
+   check svg.acSeek(7, SEEK_START)
+   nearValue(delayed.x, 70, 'Seeking before the trigger discards the future instance')
+
+   check svg.acSeek(6, SEEK_START)
+   clickAt(surface, 20, 20)
+   animationKey(KEY_E, 101, KQ_PRESSED)
+   animationKey(KEY_E, 233, KQ_PRESSED | KQ_REPEAT)
+   animationKey(KEY_E, 233, KQ_RELEASED)
+   nearValue(ended.x, 120, 'Other Unicode values, repeats and releases must leave the effect active')
+   typeAnimationKey(KEY_E, 233)
+   nearValue(svg.position, 6, 'Events preserve the paused position')
+   nearValue(early.x, 110, 'Negative-offset begin is sampled immediately')
+   nearValue(ended.x, 90, 'Negative-offset Unicode end restores the base immediately')
+   nearValue(ended.y, 10, 'A dependent syncbase sees the recorded end')
+   nearValue(svg.duration, 12, 'Duration includes the delayed begin and its simple duration')
+
+   check svg.acSeek(3, SEEK_START)
+   nearValue(early.x, 80, 'The earlier resolved begin is removed when its trigger is discarded')
+   nearValue(ended.x, 120, 'Seeking before the trigger restores the open interval')
+   nearValue(ended.y, 0, 'The dependent effect is removed when its source end is discarded')
+   assert(svg.duration is -1, 'Discarding the triggers restores indefinite duration')
+end
+
+@Test global function EventTimingAppliesToTransformAndMotion()
+   local surface <close>, svg <close> = inputDocument([[
+      <rect id="event_matrix_button" width="30" height="30"/>
+      <rect id="event_transform" x="60" y="70" width="10" height="10">
+         <animateTransform attributeName="transform" type="translate" from="0 0" to="40 0" dur="4s"
+            begin="event_matrix_button.mousedown" end="accessKey(a)"/>
+      </rect>
+      <rect id="event_motion" x="60" y="90" width="10" height="10">
+         <animateMotion from="0 0" to="40 0" dur="4s" begin="accessKey(b)" end="event_matrix_button.mouseup"/>
+      </rect>
+   ]])
+   local transform = obj.find('event_transform')
+   local motion = obj.find('event_motion')
+   check svg.acSeek(1, SEEK_START)
+   movePointer(surface, 15, 15)
+   feedPointer(JET_LMB, 1, 0)
+   typeAnimationKey(KEY_B, 98)
+   check svg.acSeek(3, SEEK_START)
+   local _, transform_x:num = check transform.mtGetBoundary(0)
+   local _, motion_x:num = check motion.mtGetBoundary(0)
+   nearValue(transform_x, 80, 'Mouse press begins transform timing')
+   nearValue(motion_x, 80, 'Access key begins motion timing')
+   typeAnimationKey(KEY_A, 97)
+   feedPointer(JET_LMB, 0, 0)
+   _, transform_x = check transform.mtGetBoundary(0)
+   _, motion_x = check motion.mtGetBoundary(0)
+   nearValue(transform_x, 60, 'Access key ends transform timing immediately')
+   nearValue(motion_x, 60, 'Mouse release ends motion timing immediately')
+end
+
+@Test global function W3AnimatedPointerEventsToggleBothWays()
+   local surface <close>, svg <close> = inputDocument(nil, 'interact-pevents-02')
+   local circle = obj.find('c12')
+   local rectangle = obj.find('r11')
+   local on_button = obj.find('on')
+   local off_button = obj.find('off')
+
+   check svg.acSeek(1, SEEK_START)
+   local _, circle_left, circle_top, _, circle_height = check circle.mtGetBoundary(0)
+   local _, rect_left, _, rect_width = check rectangle.mtGetBoundary(0)
+   local overlap_x = math.floor((circle_left + rect_left + rect_width) * 0.5)
+   local overlap_y = math.floor(circle_top + circle_height * 0.5)
+   movePointer(surface, overlap_x, overlap_y)
+   nearValue(circle.fillColour.red, 1, 'Circle receives hover at the overlap')
+   nearValue(rectangle.fillColour.red, 85 / 255, 'Circle occludes the rectangle')
+
+   for i in {0 to 4} do
+      local is_on = i % 2 is 1
+      check svg.acSeek(2 + i, SEEK_START)
+      movePointer(surface, is_on ? 385 : 415, 75)
+      feedPointer(JET_LMB, 1, 0)
+      for id in values(array<str> { 'c10', 'c11', 'c12' }) do
+         assert(obj.find(id).pointerEvents is (is_on ? VPE_ALL : VPE_NONE), f'{id} must toggle on the press')
+      end
+      assert(obj.find('all').visibility is (is_on ? VIS_VISIBLE : VIS_HIDDEN), 'ALL label must update immediately')
+      assert(obj.find('none').visibility is (is_on ? VIS_HIDDEN : VIS_VISIBLE), 'NONE label must update immediately')
+      nearValue(on_button.strokeWidth, is_on ? 3 : 1, 'On button stroke after press')
+      nearValue(off_button.strokeWidth, is_on ? 1 : 3, 'Off button stroke after press')
+      feedPointer(JET_LMB, 0, 0)
+      movePointer(surface, overlap_x, overlap_y)
+      nearValue(circle.fillColour.red, is_on ? 1 : 153 / 255, 'Toggle changes circle hit eligibility')
+      nearValue(rectangle.fillColour.red, is_on ? 85 / 255 : 1, 'Next hover reaches the enabled shape')
+   end
+
+   check svg.acSeek(8, SEEK_START)
+   clickAt(surface, 415, 75)
+   clickAt(surface, 385, 75)
+   assert(circle.pointerEvents is VPE_NONE, 'Later binding wins when on and off start at the same time')
+end
+
+@Test global function W3UseDefinitionEventsAndAncestors()
+   local surface <close>, svg <close> = inputDocument(nil, 'interact-events-01')
+   local bitmap <close> = obj.new('bitmap', { width=480, height=360, bitsPerPixel=32 })
+   for i in {0 to 4} do
+      local y = 55 + 70 * i
+      check svg.acSeek(2 * i + 1, SEEK_START)
+      movePointer(surface, 54, y)
+      drawInputDocument(svg, bitmap)
+      for row in {0 to 4} do
+         local pixel = mGfx.ReadRGBPixel(bitmap, 54, 55 + 70 * row)
+         assert(pixel.blue is 255 and pixel.red is 0, f'Hover over instance {i} must animate shared instance {row}')
+      end
+      if i > 0 then
+         local pixel = mGfx.ReadRGBPixel(bitmap, 31, y)
+         assert(pixel.blue is (i is 3 ? 255 : 0), f'Unexpected stroke for hovered instance {i}: blue={pixel.blue}')
+      end
+      if i is 3 then
+         feedPointer(JET_LMB, 1, 0)
+         drawInputDocument(svg, bitmap)
+         assert(mGfx.ReadRGBPixel(bitmap, 31, y).blue is 0, 'The use descendant must trigger mousedown')
+         check svg.acSeek(8, SEEK_START)
+         feedPointer(JET_LMB, 0, 0)
+         drawInputDocument(svg, bitmap)
+         assert(mGfx.ReadRGBPixel(bitmap, 31, y).blue is 255, 'The use descendant must trigger mouseup')
+      end
+      movePointer(surface, 5, y)
+      drawInputDocument(svg, bitmap)
+      assert(mGfx.ReadRGBPixel(bitmap, 54, y).red is 255, 'Leaving the instance must end shared hover')
+   end
+end
+
+@Test global function W3PointerEventsShapeGeometry()
+   local function shapeHits(Fixture, Fill, Stroke)
+      local surface <close>, svg <close> = inputDocument(nil, Fixture)
+      local bitmap <close> = obj.new('bitmap', { width=480, height=360, bitsPerPixel=32, bkgd=glWhite })
+      local time = 1
+      for row in {0 to 5} do
+         local y = 70 + row * 50
+         for col in {0 to 4} do
+            local x = 25 + col * 50
+            for edge in {0 to 2} do
+               check svg.acSeek(time, SEEK_START)
+               time += 1
+               movePointer(surface, 5, y)
+               check svg.acSeek(time, SEEK_START)
+               time += 1
+               movePointer(surface, x + (edge is 0 ? 15 : -3), y)
+               drawInputDocument(svg, bitmap)
+               local pixel = mGfx.ReadRGBPixel(bitmap, 18, y)
+               local expected = (edge is 0 ? Fill : Stroke)[row].sub(col, col + 1) is '1'
+               assert((pixel.green < 200) is expected,
+                  f'{Fixture} row {row}, column {col}, stroke {edge}: {pixel.green}')
+            end
+         end
+      end
+   end
+
+   shapeHits('interact-pevents-03', array<str> { '1010', '1010', '1110', '0000', '1110' },
+      array<str> { '1010', '1010', '0000', '1110', '1110' })
+   shapeHits('interact-pevents-04', array<str> { '1011', '1111', '0000', '1111', '0000' },
+      array<str> { '1011', '0000', '1111', '1111', '0000' })
+end
+
+@Test global function W3PointerEventsTextGeometry()
+   local surface <close>, svg <close> = inputDocument(nil, 'interact-pevents-01')
+   local groups = array<str> { 'first-line', 'second-line', 'third-line', 'fourth-line' }
+   local expected = array<str> { '1111111110', '1111111110', '0000011110', '0011101110' }
+   local time = 1
+   for row, id in groups do
+      local _, group = check svg.scene.mtFindDef(id)
+      local children = group.children('VectorText')
+      assert(#children is 10, f'{id} must have ten text targets')
+      for col, child in children do
+         local text = obj.find(child)
+         local _, x, y, width, height = check text.mtGetBoundary(0)
+         check svg.acSeek(time, SEEK_START)
+         time += 1
+         movePointer(surface, math.floor(x + width * 0.5), math.floor(y + height * 0.5))
+         local hit = expected[row].sub(col, col + 1) is '1'
+         assert((text.fillColour.green > 0) is hit, f'Unexpected pointer hit in {id}, column {col}')
+      end
+   end
+end
+
+@Test global function PositionedTextPointerEventsUseCharacterCells()
+   local surface <close>, svg <close> = inputDocument([=[
+      <rect id="behind_text_gap" x="40" y="70" width="100" height="40">
+         <set attributeName="opacity" to="0.5" begin="click"/>
+      </rect>
+      <text id="positioned_text_cells" x="10 150" y="100" font-size="32">OO
+         <set attributeName="opacity" to="0.5" begin="click" dur="1s"/>
+      </text>
+      <g transform="translate(420 30) rotate(90)">
+         <text id="rotated_text_cells" x="10 150" y="100" font-size="32">OO
+            <set attributeName="opacity" to="0.5" begin="click"/>
+         </text>
+      </g>]=])
+   local text = obj.find('positioned_text_cells')
+   local rotated = obj.find('rotated_text_cells')
+   check svg.acSeek(1, SEEK_START)
+   clickAt(surface, 80, 90)
+   assert(text.opacity is 1, 'A gap between positioned characters should exclude pointer hits')
+   assert(obj.find('behind_text_gap').opacity is 0.5, 'Input should reach the shape underneath the text gap')
+   clickAt(surface, 22, 85)
+   assert(text.opacity is 0.5, 'The cell of the first character should receive pointer hits')
+   check svg.acSeek(2, SEEK_START)
+   clickAt(surface, 162, 85)
+   assert(text.opacity is 0.5, 'The cell of the second character should receive pointer hits')
+   clickAt(surface, 335, 110)
+   assert(rotated.opacity is 1, 'The gap should follow the text transform')
+   clickAt(surface, 335, 52)
+   assert(rotated.opacity is 0.5, 'The character cell should follow the text transform')
+end
+
+@Test global function BitmapTextPointerCellsFollowTabStops()
+   local surface <close>, svg <close> = inputDocument([=[
+      <text id="bitmap_tab" x="20" y="100" font-family="Clean" font-size="12">OO
+         <set attributeName="opacity" to="0.5" begin="click"/>
+      </text>]=])
+   local text = obj.find('bitmap_tab')
+   text.string = 'O\tO'
+   local bitmap <close> = obj.new('bitmap', { width=480, height=360, bitsPerPixel=32, bkgd=glWhite })
+   drawInputDocument(svg, bitmap)
+   local hit_x, hit_y = 0, 0
+   for x in {20 + math.floor(text.textWidth * 0.75) to 20 + text.textWidth} do
+      for y in {80 to 101} do
+         if mGfx.ReadRGBPixel(bitmap, x, y).red is 0 then
+            hit_x, hit_y = x, y
+            break
+         end
+      end
+      if hit_x > 0 then break end
+   end
+   assert(hit_x > 0, 'The second bitmap glyph should be painted after the tab stop')
+   check surface.acDraw()
+   check svg.acSeek(1, SEEK_START)
+   clickAt(surface, hit_x, hit_y)
+   assert(text.opacity is 0.5, 'The cell should receive a click on the glyph after the tab')
+end
+
+@Test global function StretchedTextPointerCellsFollowGuideBends()
+   local surface <close>, svg <close> = inputDocument([=[
+      <defs><path id="cell_guide" d="M 50 130 L 75 130 L 75 260"/></defs>
+      <text id="bent_cell" font-family="Noto Sans" font-size="80">
+         <textPath xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="#cell_guide" method="stretch">H</textPath>
+         <set attributeName="opacity" to="0.5" begin="click"/>
+      </text>]=])
+   local text = obj.find('bent_cell')
+   local bitmap <close> = obj.new('bitmap', { width=480, height=360, bitsPerPixel=32, bkgd=glWhite })
+   drawInputDocument(svg, bitmap)
+   assert(mGfx.ReadRGBPixel(bitmap, 58, 78).red < 128, 'The first part of the glyph should be painted here')
+   check surface.acDraw()
+   check svg.acSeek(1, SEEK_START)
+   clickAt(surface, 95, 116)
+   assert(text.opacity is 1, 'Space outside both segments should exclude pointer hits')
+   clickAt(surface, 58, 78)
+   assert(text.opacity is 0.5, 'A click on the first part of the glyph should hit the stretched cell')
+end
+
+@Test global function PointerEventsTracksGroupAnimationAndClassBase()
+   local surface <close>, svg <close> = inputDocument([[
+      <defs>
+         <rect id="pointer_use_default" width="30" height="30"/>
+         <rect id="pointer_use_other" width="30" height="30" fill="blue"/>
+      </defs>
+      <use id="pointer_use" href="#pointer_use_default" x="300" pointer-events="none">
+         <set attributeName="href" to="#pointer_use_other" begin="2s" dur="4s"/>
+         <set attributeName="pointer-events" to="all" begin="2s" dur="3s"/>
+      </use>
+      <rect id="pointer_use_observer" x="340" y="40" width="10" height="10">
+         <set attributeName="opacity" to="0.5" begin="pointer_use.click"/>
+      </rect>
+      <style>.ignore { pointer-events: none } .accept { pointer-events: visibleFill }</style>
+      <g id="pointer_group" pointer-events="none">
+         <animate attributeName="pointer-events" values="none;all;none" calcMode="discrete" dur="6s"/>
+         <rect id="pointer_inherit" width="30" height="30" fill="none">
+            <set attributeName="opacity" to="0.25" begin="click"/>
+         </rect>
+         <rect id="pointer_override" x="40" width="30" height="30" pointer-events="fill" fill="none">
+            <set attributeName="opacity" to="0.25" begin="click"/>
+         </rect>
+      </g>
+      <rect id="pointer_class" x="80" width="30" height="30" class="ignore" fill="none">
+         <set attributeName="class" to="accept" begin="2s" dur="4s"/>
+         <set attributeName="pointer-events" to="all" begin="1s" dur="3s"/>
+      </rect>
+      <rect id="pointer_transparent" x="120" width="30" height="30" fill="rgba(0,0,0,0)">
+         <set attributeName="opacity" to="0.5" begin="click"/>
+      </rect>
+      <rect id="pointer_display" x="160" width="30" height="30" pointer-events="all" display="none">
+         <set attributeName="opacity" to="0.5" begin="click"/>
+      </rect>
+      <rect id="pointer_transformed" width="20" height="20" stroke-width="8" fill="none"
+         transform="matrix(0,2,-3,0,240,50)" pointer-events="stroke">
+         <set attributeName="opacity" to="0.5" begin="click"/>
+      </rect>
+   ]])
+   local inherited = obj.find('pointer_inherit')
+   local overridden = obj.find('pointer_override')
+   local styled = obj.find('pointer_class')
+   check svg.acSeek(0, SEEK_START)
+   clickAt(surface, 15, 15)
+   clickAt(surface, 55, 15)
+   clickAt(surface, 135, 15)
+   clickAt(surface, 315, 15)
+   nearValue(obj.find('pointer_use_observer').opacity, 1, 'The use instance inherits the host mode')
+   clickAt(surface, 175, 15)
+   clickAt(surface, 248, 70)
+   nearValue(obj.find('pointer_transformed').opacity, 0.5, 'A transformed unpainted stroke extends beyond the fill')
+   nearValue(inherited.opacity, 1, 'A child inherits none')
+   nearValue(overridden.opacity, 0.25, 'An explicit child overrides none')
+   nearValue(obj.find('pointer_transparent').opacity, 0.5, 'Transparent fill is painted')
+   nearValue(obj.find('pointer_display').opacity, 1, 'Display none prevents pointer routing')
+   assert(styled.pointerEvents is VPE_NONE, 'The original class supplies pointer-events')
+
+   check svg.acSeek(2, SEEK_START)
+   assert(inherited.pointerEvents is VPE_INHERIT, 'The discrete animation leaves inheritance live')
+   clickAt(surface, 15, 15)
+   nearValue(inherited.opacity, 0.25, 'Animating a group changes the hit eligibility of its child')
+   clickAt(surface, 315, 15)
+   nearValue(obj.find('pointer_use_observer').opacity, 0.5, 'The selected use instance follows the animated mode')
+   assert(styled.pointerEvents is VPE_ALL, 'An active event-mode effect supersedes the new class')
+   check svg.acSeek(4, SEEK_START)
+   assert(styled.pointerEvents is VPE_VISIBLE_FILL, 'Expiration restores the current class value')
+   check svg.acSeek(0.5, SEEK_START)
+   assert(styled.pointerEvents is VPE_NONE, 'Seeking restores the original class value')
+end
+
+@Test global function ContainerHoverSurvivesSiblingCrossings()
+   local surface <close>, svg <close> = inputDocument([[
+      <filter id="sibling_blur"><feGaussianBlur stdDeviation="0.5"/></filter>
+      <g id="siblings" filter="url(#sibling_blur)">
+         <rect width="20" height="20"/>
+         <rect x="20" width="20" height="20"/>
+      </g>
+      <rect id="sibling_observer" width="10" height="10" y="40">
+         <set attributeName="opacity" to="0.5" begin="siblings.mouseover" end="siblings.mouseout"/>
+         <set attributeName="x" to="20" begin="siblings.mouseover" dur="1s"/>
+      </rect>
+   ]])
+   local observer = obj.find('sibling_observer')
+   check svg.acSeek(1, SEEK_START)
+   movePointer(surface, 10, 10)
+   nearValue(observer.opacity, 0.5, 'Entering a descendant enters the group')
+   check svg.acSeek(2, SEEK_START)
+   movePointer(surface, 30, 10)
+   nearValue(observer.opacity, 0.5, 'Moving between descendants does not leave the group')
+   nearValue(observer.x, 0, 'Moving between descendants does not restart the group hover')
+   check svg.acSeek(3, SEEK_START)
+   movePointer(surface, 50, 10)
+   nearValue(observer.opacity, 1, 'Leaving all descendants ends the effect')
+end
+
+@Test global function EventBindingsRefreshAfterParseSymbolAndDataFeed()
+   local surface <close>, svg <close> = inputDocument([[
+      <defs><symbol id="events_symbol">
+         <rect id="symbol_button" width="30" height="30">
+            <set attributeName="opacity" to="0.25" begin="click;accessKey(a)"/>
+         </rect>
+      </symbol></defs>
+   ]])
+   check svg.mtParseSymbol('events_symbol', svg.viewport)
+   check surface.acDraw()
+   clickAt(surface, 15, 15)
+   nearValue(svg.position, 0, 'Input before activation samples time zero')
+   local old_button = obj.find('symbol_button')
+   nearValue(old_button.opacity, 0.25, 'ParseSymbol attaches the new descendant input binding')
+
+   check svg.acDataFeed(nil, DATA_XML, [[<svg xmlns="http://www.w3.org/2000/svg" width="480" height="360">
+      <rect id="replacement_button" x="50" width="30" height="30">
+         <set attributeName="opacity" to="0.75" begin="click;accessKey(b)"/>
+      </rect></svg>]])
+   check surface.acDraw()
+   check svg.acSeek(1, SEEK_START)
+   local frames = 0
+   svg.frameCallback = function(SVG) frames++ end
+   clickAt(surface, 15, 15)
+   typeAnimationKey(KEY_A, 97)
+   assert(frames is 0, 'Reparse detaches pointer and keyboard subscriptions of the old document')
+   typeAnimationKey(KEY_B, 98)
+   nearValue(obj.find('replacement_button').opacity, 0.75, 'Reparse registers the new access key')
+   assert(frames is 1, 'The new subscription requests one frame')
+end
+
+@Test global function AnimationInputCanReenterAFrameCallback()
+   local surface <close>, svg <close> = inputDocument([[
+      <rect id="callback_button" width="30" height="30">
+         <set attributeName="pointer-events" to="none" begin="mousedown"/>
+      </rect>
+      <rect id="callback_observer" x="60" width="30" height="30">
+         <set attributeName="opacity" to="0.5" begin="accessKey(a)"/>
+      </rect>
+   ]])
+   check svg.acSeek(2, SEEK_START)
+   movePointer(surface, 15, 15)
+   local callbacks = 0
+   svg.frameCallback = function(SVG)
+      callbacks++
+      typeAnimationKey(KEY_A, 97)
+      nearValue(obj.find('callback_observer').opacity, 0.5, 'Nested input applies its effect within the callback')
+   end
+   feedPointer(JET_LMB, 1, 0)
+   feedPointer(JET_LMB, 0, 0)
+   assert(callbacks is 1, 'Nested renders must avoid recursive frame notification')
+   assert(obj.find('callback_button').pointerEvents is VPE_NONE, 'The captured button can lose eligibility')
+   nearValue(svg.position, 2, 'Re-entrant input preserves the paused clock')
+end
+
 @Test global function DurationFollowsEventInstances()
    local surface <close> = obj.new('Surface', { x=50, y=50, width=200, height=200 })
    local scene = surface.new('VectorScene', { surface=surface })
@@ -1282,6 +2063,7 @@ end
    feedPointer(JET_LMB, 1, 0)
    feedPointer(JET_LMB, 0, 0)
 
+   nearValue(obj.find('event_target').x, 20, 'The fragment link applies its first sample immediately')
    nearValue(svg.position, 2, 'Recording an event must not move the paused clock')
    for attempt in {0 to 3} do
       assert(svg.duration is 5, f'A recorded begin at 2s must resolve the duration to 5, got {svg.duration}')

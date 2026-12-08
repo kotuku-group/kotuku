@@ -243,9 +243,13 @@ public:
    TClipRectangle<double> bounds; // Collision boundary
    double x, y; // Absolute X,Y without collision
    bool pass_through; // True if input events should drop through (the cursor will still apply, if defined)
+   bool svg_mode;
+   int path_timestamp = 0;
+   TClipRectangle<double> routing_clip = { 0, 0, 0, 0 };
 
-   InputBoundary(OBJECTID pV, PTC pC, TClipRectangle<double> &pBounds, double p5, double p6, bool pPass = false) :
-      vector_id(pV), cursor(pC), bounds(pBounds), x(p5), y(p6), pass_through(pPass) {};
+   InputBoundary(OBJECTID VectorID, PTC Cursor, const TClipRectangle<double> &Bounds, double X, double Y,
+      bool PassThrough = false, bool SVGMode = false) :
+      vector_id(VectorID), cursor(Cursor), bounds(Bounds), x(X), y(Y), pass_through(PassThrough), svg_mode(SVGMode) {};
 };
 
 //********************************************************************************************************************
@@ -894,6 +898,9 @@ class extVector : public objVector {
    uint16_t  ValidState:1;         // Can be set to false during path generation if the shape is invalid
    uint16_t  RequiresRedraw:1;
    uint16_t  InputSubscriptionsDirty:1 = 0; // InputSubscriptions holds cleared entries awaiting compaction
+   uint16_t  InputPointerEvents:4 = uint16_t(VPE::AUTO);
+   uint16_t  FillPainted:1 = false;
+   uint16_t  StrokePainted:1 = false;
    RC    Dirty;
    uint8_t   PaintOrder = 0;       // A VPO value, stored as a byte to avoid growing the structure
 
@@ -920,6 +927,7 @@ class extVector : public objVector {
    void reset_fill() {
       Fill.reset();
       ExtFill.reset();
+      FillPainted = false;
    }
 
    // Methods
@@ -927,6 +935,8 @@ class extVector : public objVector {
    double fixed_stroke_width();
 
    inline bool dirty() { return (Dirty & RC::DIRTY) != RC::NIL; }
+
+   inline VPE pointer_events() const { return VPE(InputPointerEvents); }
 
    inline VectorMatrix * matrices() { return Matrices.empty() ? nullptr : &Matrices.front(); }
 
@@ -1405,6 +1415,12 @@ inline static bool has_input_boundary(const extVector *Vector)
 {
    // PTC::DEFAULT is an explicit choice that overrides the cursor of a vector behind this one.
    return has_input_subscriptions(Vector) or (Vector->Cursor != PTC::NIL);
+}
+
+inline static bool needs_text_pointer_cells(const extVector *Vector)
+{
+   return (Vector->Class->ClassID IS CLASSID::VECTORTEXT) and
+      (Vector->pointer_events() != VPE::AUTO) and has_input_boundary(Vector);
 }
 
 inline static void update_input_subscription_state(extVector *Vector)
@@ -2035,6 +2051,28 @@ void configure_stroke(extVector &Vector, T &Stroke)
 
 //********************************************************************************************************************
 
+template <class Function>
+auto with_stroke_outline(extVector &Vector, Function Inspect)
+{
+   const auto inspect_stroke = [&](auto &Stroke) {
+      configure_stroke(Vector, Stroke);
+      Stroke.approximation_scale(Vector.Transform.max_scale());
+      agg::conv_transform<std::remove_reference_t<decltype(Stroke)>, agg::trans_affine> outline(
+         Stroke, Vector.Transform);
+      return Inspect(outline);
+   };
+
+   Vector.BasePath.approximation_scale(Vector.Transform.scale());
+   if (Vector.DashArray) {
+      Vector.DashArray->path.attach(Vector.BasePath);
+      return inspect_stroke(Vector.DashArray->stroke);
+   }
+   agg::conv_stroke<agg::path_storage> stroke(Vector.BasePath);
+   return inspect_stroke(stroke);
+}
+
+//********************************************************************************************************************
+
 inline static int get_utf8(const std::string_view &Value, uint32_t &Unicode, std::size_t Index = 0)
 {
    int len, code;
@@ -2097,6 +2135,9 @@ extern double glDisplayVDPI, glDisplayHDPI, glDisplayDPI;
 
 extern void set_text_final_xy(extVectorText *);
 extern void align_raster_text(extVectorText *);
+extern void sync_text_pointer_cells(extVector *, bool);
+extern TClipRectangle<double> text_cell_bounds(extVectorText *);
+extern bool text_cell_hit(const extVectorText *, double, double);
 
 namespace vec {
 extern ERR DrawPath(objBitmap * Bitmap, APTR Path, double StrokeWidth, OBJECTPTR StrokeStyle, OBJECTPTR FillStyle);
