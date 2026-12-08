@@ -181,6 +181,7 @@ class anim_motion : public anim_base {
 public:
    ART auto_rotate = ART::NIL; // Inline rotation along the path
    double rotate = 0; // Fixed angle rotation
+   std::string mpath_ref; // Resolved after the drawable tree has been built
    objVector *mpath = nullptr; // External vector path (untracked)
    VectorMatrix *matrix = nullptr;
    kt::GuardedObject<objVector> path; // Client provided path sequence

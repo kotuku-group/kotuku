@@ -1,108 +1,99 @@
 /*********************************************************************************************************************
 
 -CLASS-
-CellStructureFX: Generates cellular stochastic structures such as stone, cobbles, scales, tissue, cracks and masonry.
+CellStructureFX: Generates point process texture basis functions for paving, cobbles, tiles and similar cell textures.
 
-CellStructureFX is a source effect that takes no input.  It implements the cellular point process texture basis
-function (C-PPTBF) of Baldi, Allègre and Dischler (2023).  The plane is partitioned into rectangular tiles by a
-procedural #Tiling, each tile holds one feature point, and each output sample combines a window around the cells of
-nearby features with a kernel centred on each feature.  The result fills the primitive subregion, and every sample
-depends only on its position in primitive units.  Clipped, partial and full redraws therefore produce identical
-values.
+CellStructureFX is a source effect that takes no input.  It implements the point process texture basis function
+(PPTBF) of Guehl et al. (2020) and follows the arithmetic of the authors' reference implementation, so parameter sets
+taken from that work reproduce the reference values.  The function is built from three parts:
 
-The lattice is defined by #CellWidth and #CellHeight, positioned by #OriginX and #OriginY, and rotated by #Angle.
-Percentages in these fields refer to the filter region, so `CellWidth = 12.5%` gives eight cells across it.  Every
-tiling is scaled so that its tiles have a mean area of one lattice unit, and #Subdivision splits a seeded fraction of
-the tiles into smaller ones for clustered, multi-scale cells.  Each feature lies #Jitter of the way from the centre
-of its tile towards a seeded position inside it.
+<list type="bullet">
+<li>A point process divides the plane into cells around feature points.  #Tiling selects one of 18 reference
+presets, from square grids to bricks, herringbone bars and pavements, and #Jitter moves each point away from the
+centre of its tile.</li>
+<li>A window weights each cell around its point.  #CellularBlend blends a regular window, chosen by #WindowShape,
+with a cellular window that follows the cell boundary.  #TileBlend, #WindowNorm, #WindowArity, #Smoothness and
+#WindowDecay shape the cellular window.</li>
+<li>Features fill each cell with a pattern.  #FeatureMixture selects how the features are combined.  The default,
+`CONSTANT`, produces the window alone.  The Gabor and kernel mixtures place between #FeatureMinKernels and
+#FeatureMaxKernels oscillating kernels in each cell, shaped by the other Feature fields and by #CarrierPhase and
+#CarrierPhaseJitter.</li>
+</list>
 
-The cells are Voronoi cells of the features under a distance that #TileBlend morphs from Euclidean, which gives
-organic polygons, to a tile distance that reproduces the rectangular tiles.  The cellular window is 1 at each
-feature and falls to 0 on its cell boundary, and #Smoothness rounds the corners of the boundary.  The merging window
-instead sums overlapping discs of radius #MergeRadius around every feature, and #CellularBlend interpolates from
-merging blobs at 0 to separate cells at 1.  Each window is multiplied by a feature kernel whose sharpness, stretch,
-orientation and centre are set by #FeatureFalloff, #FeatureAnisotropy, #FeatureAngle, #FeatureAngleJitter and
-#FeatureJitter.  #WarpAmplitude displaces the whole pattern with fractal gradient noise.
+The pattern is evaluated on a raster that covers the full filter region, whatever the primitive subregion and
+whichever part is drawn, so clipped, partial and full redraws produce identical values.  The raster width divided by
+#Resolution gives the number of lattice units across the region.  #ShiftX, #ShiftY, #Angle and #RescaleX position
+the lattice, and #WarpAmplitude, #WarpGain and #WarpFrequency distort it with four octaves of turbulence.  The effect
+has no seed.  Its random values come from fixed reference tables, so use #ShiftX and #ShiftY to select a different
+part of the pattern.
 
-To orient the kernels by an image, set #FieldMode to `VECTOR` or `ANGLE` and supply a direction field through
-#FieldFilter or #FieldType.  The field is sampled once at the centre of each kernel and is blended with
-#FeatureAngle by #FieldStrength, so that streaks can follow flow lines, contours or a hand-painted map.
+When the pattern is not periodic, the raster is measured in device pixels.  A lattice unit therefore spans
+#Resolution device pixels, and scaling the vector changes the number of cells that cover it rather than their size on
+screen.  Setting #PeriodX or #PeriodY makes the pattern repeat seamlessly after a whole number of lattice units.  A
+periodic raster is measured in user units instead, so a lattice unit spans #Resolution user units, the cells scale
+with the vector and tiled subregions stay seamless at any zoom.  This also applies when the filter uses
+bounding-box primitive units.  A periodic pattern cannot be rotated, and the `BRICK` and `STAGGERED` presets restrict
+#PeriodY.
 
-#Mode selects the output.  `INTENSITY` is the continuous basis function, which peaks at 1 when #CellularBlend is 1.
-`STRUCTURE` thresholds the intensity at #Threshold, with a smooth transition of width #ThresholdSoftness.
-`CELL_DISTANCE` is the rounded radial distance within each cell, and `CELL_ID` is a seeded value that is constant
-across each cell.  #PeriodX and #PeriodY make the pattern repeat after a whole number of macro-cells.
+#Mode selects the result.  `INTENSITY`, the default, outputs the continuous basis function.  `STRUCTURE` applies
+#Threshold and #ThresholdSoftness to preview the binary structure.  `CELL_DISTANCE` and `CELL_ID` are diagnostics
+that show the window profile and a seeded value for each owning cell.
+
+To steer the kernels, set #FieldMode to `VECTOR` or `ANGLE` and supply a direction field through #FieldFilter or
+#FieldType.  The field is sampled at each kernel centre and blended with #FeatureAngle according to #FieldStrength.
+Steering only applies in the `INTENSITY` and `STRUCTURE` modes, with the `SIGNED_GABOR`, `POSITIVE_GABOR`,
+`PRIORITY` and `NEIGHBOUR_MAX` mixtures.
 
 In `IMAGE` mode, values are clamped to [0, 1] and drawn as opaque greyscale, or through the colour ramp of
 #ColourMap or #Stops.  Set #OutputMode to `HEIGHT` to produce an unclamped floating-point scalar field for numerical
-inputs, such as the height map of an enhanced @LightingFX.
+inputs, such as the height map of an enhanced @LightingFX or the amount mask of a @CompositeFX.  Prefer `HEIGHT` for
+lighting, because the 8-bit greyscale of `IMAGE` output produces visible terraces.
 
 Greyscale output is written in the effect's colour space.  In a linear RGB filter, which is the SVG default, values
 are therefore treated as linear light and appear brighter once they are converted for display.  Draw the effect in
 an sRGB filter to display values directly.  Colour ramps are drawn as authored in either colour space.
 
+Samples are taken once at each pixel centre.  The exception is `STRUCTURE` mode with `IMAGE` output and a
+#ThresholdSoftness of 0, which averages four subpixel threshold tests to antialias the edges.
+
 Some combinations of fields can only be checked when the effect is drawn, because fields may be set in any order.
-A period with an #Angle that is not a multiple of 360, an odd #PeriodY with the `BRICK` tiling and a #PeriodY that is
-not a multiple of 3 with the `STAGGERED` tiling each cause the effect to draw nothing.  `Draw` then logs a warning
-and returns `ERR::InvalidValue`.
+Refer to #Draw() for the conditions that cause it to fail.
 
-At zero #ThresholdSoftness, `STRUCTURE` image output averages four threshold samples within each device pixel.
-Height output uses a binary step at the pixel centre.  `CELL_ID` always samples at the pixel centre.
-
-#CellularBlend, #Smoothness, #Threshold, #FeatureFalloff and #FeatureAnisotropy accept per-pixel parameter maps
-through @FilterEffect.SetKey().
-
-SVG documents can use the effect with the `xvg:feCellStructure` element.  Refer to the @SVG class for its attributes.
+SVG documents can use the effect with the `xvg:feCellStructure` element.  Refer to the @SVG class for its
+attributes.  #CellularBlend, #Smoothness, #Threshold, #FeatureDecay, #FeatureAnisotropy and #FeatureCycles can also
+be varied per pixel through parameter maps configured with @FilterEffect.SetKey() or `xvg:param` child elements.
 
 -END-
 
-Future work:
-
-- SIMD vectorisation (SSE2/AVX2/NEON) of the inner neighbour distance loop (`d_c` and `w_m * f_i`).
-
-- Optional Lloyd-relaxed Poisson-disk tilings (the 3 Gibbs tilings from Guehl et al. 2020 omitted from Baldi et al.'s
-  differentiable subset).
-
-- Multi-kernel / Gabor-in-cell feature functions from the full Guehl et al. (2020) PPTBF.
-
-- Analytical screen-space prefiltering (MIP/footprint fade when `CellWidth`/`CellHeight` drops below ~2 device
-  pixels) similar to `GaborFX`'s pixel filter.
-
-- `CELL_CENTRE` / `VECTOR_F32` output mode exposing the vector from each pixel to its nearest feature point for
-  downstream `LookupFX` or `DisplacementFX` effects.
-
 *********************************************************************************************************************/
 
-#include "../cell_structure.h"
+#include "../pptbf.h"
 #include "../filter_colour_ramp.h"
 #include "flow_direction_field.h"
 
-namespace cs = cell_structure;
+#include <atomic>
 
-static_assert((int(CST::REGULAR) IS int(cs::tiling::REGULAR)) and (int(CST::BISQUARE) IS int(cs::tiling::BISQUARE)));
+namespace pf = pptbf;
 
-// Each ring solves eight boundary rays against the neighbouring features, so 256 rings justify a second worker.
+constexpr double CELLSTRUCTURE_TAU = 2 * std::numbers::pi;
+constexpr double CELLSTRUCTURE_DEG = std::numbers::pi / 180;
+constexpr int CELLSTRUCTURE_MAX_RESOLUTION = 65535;
 
-constexpr size_t RING_COST = 256;
-
-// Orienting a macro-cell samples the direction field for each of its features, about twice the cost of a pixel.
-
-constexpr size_t ORIENT_COST = 2 * PROCEDURAL_PIXEL_COST;
-constexpr int CELLSTRUCTURE_MAX_PERIOD = 65536;
-
-enum cellstructure_param : uint16_t { CS_BLEND, CS_SMOOTHNESS, CS_THRESHOLD, CS_FALLOFF, CS_ANISOTROPY };
+enum cellstructure_param : uint16_t { CS_BLEND, CS_SMOOTHNESS, CS_THRESHOLD, CS_DECAY, CS_ANISOTROPY, CS_CYCLES };
 
 static constexpr std::array glCellStructureParams {
    filter_param_desc { "CellularBlend", "cellularBlend", CS_BLEND,
-      filter_param_kind::DOUBLE, filter_param_cadence::PIXEL, 0.0, 1.0 },
+      filter_param_kind::DOUBLE, filter_param_cadence::PIXEL, 0, 1 },
    filter_param_desc { "Smoothness", "smoothness", CS_SMOOTHNESS,
-      filter_param_kind::DOUBLE, filter_param_cadence::PIXEL, 0.0, 1.0 },
+      filter_param_kind::DOUBLE, filter_param_cadence::PIXEL, 0, 2 },
    filter_param_desc { "Threshold", "threshold", CS_THRESHOLD,
-      filter_param_kind::DOUBLE, filter_param_cadence::PIXEL, 0.0, 1.0 },
-   filter_param_desc { "FeatureFalloff", "featureFalloff", CS_FALLOFF,
-      filter_param_kind::DOUBLE, filter_param_cadence::PIXEL, 0.0, 10.0 },
+      filter_param_kind::DOUBLE, filter_param_cadence::PIXEL, 0, 1 },
+   filter_param_desc { "FeatureDecay", "featureDecay", CS_DECAY,
+      filter_param_kind::DOUBLE, filter_param_cadence::PIXEL, 0, 128 },
    filter_param_desc { "FeatureAnisotropy", "featureAnisotropy", CS_ANISOTROPY,
-      filter_param_kind::DOUBLE, filter_param_cadence::PIXEL, 0.0, 5.0 }
+      filter_param_kind::DOUBLE, filter_param_cadence::PIXEL, 0, 16 },
+   filter_param_desc { "FeatureCycles", "featureCycles", CS_CYCLES,
+      filter_param_kind::DOUBLE, filter_param_cadence::PIXEL, 0, 64 }
 };
 
 class extCellStructureFX : public extFilterEffect {
@@ -111,41 +102,52 @@ class extCellStructureFX : public extFilterEffect {
    static constexpr CSTRING CLASS_NAME = "CellStructureFX";
    using create = kt::Create<extCellStructureFX>;
 
-   // The exported fields are declared first, in the order of the field table, so that their offsets match it.
-   // Eight-byte fields precede four-byte fields so that no padding is required between them.
+   // The exported fields follow the registration table, with eight-byte fields before four-byte fields.
+   static constexpr auto &Defaults = pf::glCellStructureDefaults;
    std::string ColourMap;
    kt::vector<GradientStop> Stops;
-   int64_t Seed = 0;
-   Unit CellWidth = Unit(0.125, FD_SCALED);
-   Unit CellHeight = Unit(0.125, FD_SCALED);
-   Unit OriginX = Unit(0.0);
-   Unit OriginY = Unit(0.0);
    double Angle = 0;
-   double Subdivision = 0;
-   double Jitter = 0.5;
-   double CellularBlend = 1.0;
-   double TileBlend = 0;
-   double Smoothness = 0;
-   double MergeRadius = 1.0;
-   double FeatureFalloff = 1.0;
-   double FeatureAnisotropy = 0;
+   double ShiftX = Defaults.Transform.ShiftX;
+   double ShiftY = Defaults.Transform.ShiftY;
+   double RescaleX = Defaults.Transform.RescaleX;
+   double Jitter = pf::DEFAULT_JITTER;
+   double CellularBlend = Defaults.Window.Blend;
+   double TileBlend = Defaults.Window.TileBlend;
+   double Smoothness = Defaults.Window.Smoothness;
+   double WindowArity = Defaults.Window.Arity;
+   double WindowNorm = Defaults.Window.Norm;
+   double WindowDecay = Defaults.Window.Decay;
+   double FeatureNorm = Defaults.Feature.Norm;
+   double FeatureCorrelation = Defaults.Feature.Correlation;
+   double FeatureAnisotropy = Defaults.Feature.Anisotropy;
+   double FeatureDecay = Defaults.Feature.Decay;
+   double FeatureDecayVariation = Defaults.Feature.DecayVariation;
+   double FeatureCycles = Defaults.Feature.Frequency / 2;
+   double FeatureInversion = 0;
+   double FeatureThickness = Defaults.Feature.Thickness;
+   double FeatureCurvature = Defaults.Feature.Curvature;
    double FeatureAngle = 0;
-   double FeatureAngleJitter = 0;
-   double FeatureJitter = 0;
-   double WarpAmplitude = 0;
+   double FeatureOrientation = 0;
+   double CarrierPhase = 0;
+   double CarrierPhaseJitter = 0;
+   double WarpAmplitude = Defaults.Transform.Turbulence;
+   double WarpGain = pf::DEFAULT_WARP_GAIN;
+   double WarpFrequency = Defaults.Transform.NoiseFrequency;
    double Threshold = 0.5;
    double ThresholdSoftness = 0;
    double FieldStrength = 1;
-   CST Tiling = CST::REGULAR;
-   CSM Mode = CSM::INTENSITY;
-   int WarpOctaves = 4;
+   int Resolution = Defaults.Transform.Resolution;
+   int FeatureMinKernels = Defaults.Feature.MinKernels;
+   int FeatureMaxKernels = Defaults.Feature.MaxKernels;
    int PeriodX = 0;
    int PeriodY = 0;
+   CST Tiling = CST(Defaults.Points.Preset);
+   CSW WindowShape = CSW(Defaults.Window.Shape);
+   CSF FeatureMixture = CSF(Defaults.Feature.Mixture);
+   CSM Mode = CSM::INTENSITY;
    FOM OutputMode = FOM::IMAGE;
    GBF FieldMode = GBF::NONE;
    MCH FieldChannel = MCH::LUMINANCE;
-
-   // Private draw state starts here.
 
    filter_named_input FieldInput { "Field", { .Kind = filter_input_kind::VECTOR_MAP, .ContributesRegion = false,
       .Optional = true, .XChannel = filter_map_channel::RED, .YChannel = filter_map_channel::GREEN,
@@ -154,37 +156,38 @@ class extCellStructureFX : public extFilterEffect {
    filter_effect_extension Extension {
       .Inputs = { &FieldInput, 1 },
       .Active = [](const extFilterEffect *Effect, size_t) {
-         return ((const extCellStructureFX *)Effect)->FieldMode != GBF::NONE;
+         return ((const extCellStructureFX *)Effect)->uses_field();
       },
       .Params = glCellStructureParams
    };
 
    std::unique_ptr<GradientColours> Colours;
 
-   cs::parameters params() const {
-      cs::output output = cs::output::INTENSITY;
-      if (Mode IS CSM::CELL_DISTANCE) output = cs::output::CELL_DISTANCE;
-      else if (Mode IS CSM::CELL_ID) output = cs::output::CELL_ID;
+   bool periodic() const { return PeriodX > 0 or PeriodY > 0; }
 
+   bool uses_field() const {
+      return FieldMode != GBF::NONE and FieldStrength > 0 and FeatureMaxKernels > 0 and
+         (Mode IS CSM::INTENSITY or Mode IS CSM::STRUCTURE) and pf::uses_kernels(pf::mixture(FeatureMixture));
+   }
+
+   pf::raster_parameters params() const {
+      const double angle = (periodic() and std::fmod(Angle, 360.0) IS 0) ? 0.0 : Angle;
       return {
-         .Tiling             = cs::tiling(int(Tiling)),
-         .Seed               = uint64_t(Seed),
-         .PeriodX            = PeriodX,
-         .PeriodY            = PeriodY,
-         .WarpOctaves        = WarpOctaves,
-         .Subdivision        = Subdivision,
-         .Jitter             = Jitter,
-         .TileBlend          = TileBlend,
-         .Smoothness         = Smoothness,
-         .CellularBlend      = CellularBlend,
-         .MergeRadius        = MergeRadius,
-         .FeatureFalloff     = FeatureFalloff,
-         .FeatureAnisotropy  = FeatureAnisotropy,
-         .FeatureAngle       = FeatureAngle,
-         .FeatureAngleJitter = FeatureAngleJitter,
-         .FeatureJitter      = FeatureJitter,
-         .WarpAmplitude      = WarpAmplitude,
-         .Output             = output
+         .Points = { int(Tiling), float(Jitter), PeriodX, PeriodY },
+         .Window = { pf::window_shape(WindowShape), float(WindowNorm), float(TileBlend), float(CellularBlend),
+            float(WindowArity), float(Smoothness), float(WindowDecay) },
+         .Transform = { Resolution, float(ShiftX), float(ShiftY), float(angle * CELLSTRUCTURE_DEG),
+            float(RescaleX), float(WarpAmplitude), float(WarpGain), float(WarpFrequency) },
+         .Feature = {
+            .Mixture = pf::mixture(FeatureMixture),
+            .MinKernels = FeatureMinKernels, .MaxKernels = FeatureMaxKernels,
+            .Frequency = 2 * FeatureCycles, .Norm = FeatureNorm, .Correlation = FeatureCorrelation,
+            .Anisotropy = FeatureAnisotropy, .Decay = FeatureDecay, .DecayVariation = FeatureDecayVariation,
+            .Phase = FeatureInversion * (std::numbers::pi / 2), .Thickness = FeatureThickness,
+            .Curvature = FeatureCurvature, .OrientationSpread = FeatureOrientation * CELLSTRUCTURE_DEG,
+            .BaseAngle = -FeatureAngle * CELLSTRUCTURE_DEG, .CarrierPhase = CarrierPhase * CELLSTRUCTURE_TAU,
+            .CarrierPhaseJitter = CarrierPhaseJitter * CELLSTRUCTURE_TAU
+         }
       };
    }
 
@@ -195,52 +198,77 @@ class extCellStructureFX : public extFilterEffect {
 };
 
 //********************************************************************************************************************
-// Builds the transform from primitive units to lattice units.  Domain is the filter region in primitive units.
-// Returns ERR::NothingDone if the domain collapses a percentage cell size to zero.
+// The effective raster covers the full filter region, regardless of which part is drawn.
 
-static ERR cellstructure_lattice_transform(const extCellStructureFX *Self, const TClipRectangle<double> &Domain,
-   double Angle, agg::trans_affine &Lattice)
+static bool cellstructure_raster(const TClipRectangle<double> &Domain, const agg::trans_affine &ToScene,
+   const primitive_frame &Frame, pf::raster_domain &Raster, bool Periodic = false)
 {
-   const double width = Domain.width(), height = Domain.height();
-
-   const double cell_width = resolve_unit(Self->CellWidth, width);
-   const double cell_height = resolve_unit(Self->CellHeight, height);
-   const double origin_x = Domain.left + resolve_unit(Self->OriginX, width);
-   const double origin_y = Domain.top + resolve_unit(Self->OriginY, height);
-   if ((not std::isfinite(cell_width)) or (not std::isfinite(cell_height)) or (not std::isfinite(origin_x)) or
-       (not std::isfinite(origin_y))) return ERR::InvalidValue;
-   if ((cell_width <= 0) or (cell_height <= 0)) return ERR::NothingDone;
-
-   Lattice.reset();
-   Lattice.translate(-origin_x, -origin_y);
-   if (Angle != 0) Lattice.rotate(-Angle * agg::pi / 180.0);
-   Lattice.scale(1.0 / cell_width, 1.0 / cell_height);
-   return finite_transform(Lattice) ? ERR::Okay : ERR::InvalidValue;
+   const auto [sx, sy] = filter_render_context::axis_scales(ToScene);
+   if (not finite_region(Domain) or not Domain.valid() or not std::isfinite(sx) or not std::isfinite(sy)) {
+      return false;
+   }
+   // Periodic patterns lock their lattice scale to user-space filter units so tiled subregions stay seamless across
+   // viewport zoom and DPI scaling.  The frame converts bounding-box primitive units to user space.
+   const double extent_x = Domain.width() * (Periodic ? Frame.Width : sx);
+   const double extent_y = Domain.height() * (Periodic ? Frame.Height : sy);
+   if (not std::isfinite(extent_x) or not std::isfinite(extent_y)) return false;
+   const double width = std::max(1.0, std::round(extent_x));
+   const double height = std::max(1.0, std::round(extent_y));
+   if (width > std::numeric_limits<int>::max() or height > std::numeric_limits<int>::max()) return false;
+   Raster = { 0, 0, int(width), int(height) };
+   if (Periodic) Raster.PeriodicExtent = { extent_x, extent_y };
+   return true;
 }
 
 //********************************************************************************************************************
-// Checks the combinations of fields that individual setters cannot, because fields may be set in any order.
+// Field positions use the inverse of the unwarped model transform. The stripe axis is blended in primitive units.
 
-static ERR validate_cellstructure(const extCellStructureFX *Self, double Angle)
+struct cellstructure_direction {
+   flow_direction_field Field;
+   agg::trans_affine ToPrimitive, ToLattice;
+   double Strength;
+   int PeriodX = 0, PeriodY = 0;
+   double OriginX = 0, OriginY = 0;
+
+   static double angle(const void *Context, const pf::cell &Cell, pf::point Centre, double BaseAngle) {
+      const auto &source = *(const cellstructure_direction *)Context;
+      double bx = std::cos(BaseAngle) * Cell.Half.X, by = -std::sin(BaseAngle) * Cell.Half.Y;
+      source.ToPrimitive.transform_2x2(&bx, &by);
+      if (source.PeriodX > 0) {
+         const double period = source.PeriodX;
+         Centre.X -= std::floor((Centre.X - source.OriginX) / period) * period;
+      }
+      if (source.PeriodY > 0) {
+         const double period = source.PeriodY;
+         Centre.Y -= std::floor((Centre.Y - source.OriginY) / period) * period;
+      }
+      source.ToPrimitive.transform(&Centre.X, &Centre.Y);
+      const auto direction = source.Field(Centre.X, Centre.Y, flow_base_direction(std::atan2(by, bx)),
+         source.Strength);
+      double lx = direction.X, ly = direction.Y;
+      source.ToLattice.transform_2x2(&lx, &ly);
+      return -std::atan2(ly / Cell.Half.Y, lx / Cell.Half.X);
+   }
+};
+
+static agg::trans_affine cellstructure_affine(const TClipRectangle<double> &Domain, const pf::raster_domain &Raster,
+   const pf::domain_transform &Transform, bool Periodic)
 {
-   kt::Log log("CellStructureFX");
-
-   if (((Self->PeriodX > 0) or (Self->PeriodY > 0)) and (Angle != 0)) {
-      log.warning("#%d: A periodic pattern cannot be rotated.", Self->UID);
-      return ERR::InvalidValue;
-   }
-
-   if (not cs::compatible_period(Self->params())) {
-      log.warning("#%d: PeriodY must be a multiple of %d for this tiling.", Self->UID,
-         (Self->Tiling IS CST::BRICK) ? 2 : 3);
-      return ERR::InvalidValue;
-   }
-
-   return ERR::Okay;
+   const auto extent = Raster.extent();
+   const double zoom_x = extent.X / Transform.Resolution;
+   const double zoom_y = Periodic ? extent.Y / Transform.Resolution : zoom_x;
+   agg::trans_affine affine;
+   affine.translate(-Domain.left, -Domain.top);
+   affine.scale(1 / Domain.width(), 1 / Domain.height());
+   affine.translate(Transform.ShiftX - 0.5 / extent.X, Transform.ShiftY - 0.5 / extent.Y);
+   affine.rotate(Transform.Rotation);
+   affine.scale(zoom_x / Transform.RescaleX, zoom_y);
+   affine.translate(100, 100);
+   return affine;
 }
 
 //********************************************************************************************************************
-// Converts an intensity to a structure map, with a Hermite transition of width Softness centred on Threshold.
+// A hard preview is a step. A positive softness uses a Hermite transition around the cutoff.
 
 static double structure_value(double Value, double Threshold, double Softness)
 {
@@ -249,29 +277,19 @@ static double structure_value(double Value, double Threshold, double Softness)
    return t * t * (3.0 - 2.0 * t);
 }
 
-//********************************************************************************************************************
-// True if the direction field can change the output.  The kernel orientation only matters to outputs that use the
-// kernel, when the kernel is both stretched and not flat.
-
-static bool cellstructure_steered(const extCellStructureFX *Self)
-{
-   if ((Self->FieldMode IS GBF::NONE) or (Self->FieldStrength <= 0)) return false;
-   if ((Self->Mode != CSM::INTENSITY) and (Self->Mode != CSM::STRUCTURE)) return false;
-   const bool stretched = (Self->FeatureAnisotropy > 0) or active_filter_param(Self, CS_ANISOTROPY);
-   const bool shaped = (Self->FeatureFalloff > 0) or active_filter_param(Self, CS_FALLOFF);
-   return stretched and shaped;
-}
-
 /*********************************************************************************************************************
--ACTION-
-Draw: Render the effect to the target bitmap.
 
-Draw fails with `ERR::InvalidValue` if a periodic pattern is rotated, or if #PeriodY does not suit the `BRICK` or
-`STAGGERED` tiling.  It fails with `ERR::OutOfRange` and logs a warning if the drawn area needs more than 2^18
-macro-cells or 2^20 features, or lies so far from the lattice origin that cell positions are no longer exact.  Cells
-that are very small relative to a large drawn area can exceed these limits.  Draw fails with `ERR::FieldNotSet` if
-#FieldMode is set without a field source.
+-ACTION-
+Draw: Renders the effect to the current filter surface.
+
+Draw returns `ERR::InvalidValue` if #FeatureMinKernels exceeds #FeatureMaxKernels, if a periodic pattern is rotated
+by an #Angle that is not a multiple of 360, or if #PeriodY is incompatible with `BRICK` (odd) or `STAGGERED` (not a
+multiple of 3). It returns `ERR::OutOfRange` if a covered sample exceeds the supported lattice bounds and
+`ERR::FieldNotSet` if active field steering has no source. It returns `ERR::AllocMemory` if a worker cannot allocate
+its kernel cache. Setters accept the kernel bounds in either order before drawing.
+
 -END-
+
 *********************************************************************************************************************/
 
 static ERR CELLSTRUCTUREFX_Draw(extCellStructureFX *Self, struct acDraw *Args)
@@ -288,231 +306,174 @@ static ERR CELLSTRUCTUREFX_Draw(extCellStructureFX *Self, struct acDraw *Args)
    }
    else if ((not Self->Target) or (Self->Target->BytesPerPixel != 4)) return ERR::InvalidState;
 
-   const double angle = std::fmod(Self->Angle, 360.0);
-   if (auto error = validate_cellstructure(Self, angle); error != ERR::Okay) return error;
+   if (Self->FeatureMinKernels > Self->FeatureMaxKernels) {
+      log.warning("FeatureMinKernels exceeds FeatureMaxKernels.");
+      return ERR::InvalidValue;
+   }
 
-   if (Self->FieldMode != GBF::NONE) {
-      const auto input = planned_named_input(Self, "Field");
-      if ((not input) or (input->Source IS VSF::NONE)) return log.warning(ERR::FieldNotSet);
+   if (Self->periodic()) {
+      if (std::fmod(Self->Angle, 360.0) != 0) {
+         log.warning("A periodic CellStructureFX pattern cannot be rotated.");
+         return ERR::InvalidValue;
+      }
+      if (not pf::valid_period(int(Self->Tiling), Self->PeriodX, Self->PeriodY)) {
+         log.warning("PeriodY is incompatible with the selected tiling.");
+         return ERR::InvalidValue;
+      }
    }
 
    const auto &render = *Self->Filter->Render;
    const auto clip = render.scratch_clip();
-   const int width = clip.right;
-   const int height = clip.bottom;
-   if ((width <= 0) or (height <= 0)) return ERR::Okay;
-
-   // Express the primitive subregion, the filter region and the inverse sampling transform in primitiveUnits.
+   const int width = clip.right, height = clip.bottom;
+   if (width <= 0 or height <= 0) return ERR::Okay;
 
    primitive_frame frame;
    if (not frame.init(render)) return ERR::Okay;
    const auto region = frame.map(step->Subregion);
    const auto domain = frame.map(render.FilterRegion);
-
+   const auto to_scene = frame.transform(render.ToScene);
    auto sampling = frame.transform(render.Transform);
-   TClipRectangle<double> samples = { filter_pixel_centre(0), filter_pixel_centre(0),
-      filter_pixel_centre(width - 1), filter_pixel_centre(height - 1) };
-   if ((not finite_region(region)) or (not finite_region(domain)) or (not invert_filter_transform(sampling)) or
-       (not transform_filter_region(samples, sampling))) return ERR::InvalidValue;
+   if (not finite_region(region) or not invert_filter_transform(sampling)) return ERR::InvalidValue;
+   if (not region.valid() or not domain.valid()) return ERR::Okay;
 
-   // Only pixel centres inside both the processing bitmap and the primitive can reach the lattice.
+   pf::raster_domain raster;
+   if (not cellstructure_raster(domain, to_scene, frame, raster, Self->periodic())) return ERR::OutOfRange;
+   const auto extent = raster.extent();
+   const double scale_x = extent.X / domain.width(), scale_y = extent.Y / domain.height();
 
-   if ((not region.valid()) or (samples.right < region.left) or (samples.bottom < region.top) or
-       (samples.left >= region.right) or (samples.top >= region.bottom)) return ERR::Okay;
-   samples.shrinking(region);
-
-   agg::trans_affine lattice;
-   if (auto error = cellstructure_lattice_transform(Self, domain, angle, lattice); error != ERR::Okay) {
-      return (error IS ERR::NothingDone) ? ERR::Okay : error;
-   }
-
-   // The lattice bounds of the sampled area vary with the clip, but the anchor at the corner of the filter region
-   // does not.  Building every lattice about the same anchor makes partial redraws match full ones exactly.
-
-   cs::point min { std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity() };
-   cs::point max { -min.X, -min.Y };
-   for (auto [x, y] : { std::pair(samples.left, samples.top), std::pair(samples.right, samples.top),
-         std::pair(samples.left, samples.bottom), std::pair(samples.right, samples.bottom) }) {
-      lattice.transform(&x, &y);
-      min = { std::min(min.X, x), std::min(min.Y, y) };
-      max = { std::max(max.X, x), std::max(max.Y, y) };
-   }
-
-   // Rotate the four subpixel taps in device space, then carry their footprint into the lattice bounds.
+   auto params = Self->params();
    const bool structure = Self->Mode IS CSM::STRUCTURE;
-   const bool antialias = structure and (not scalar) and (Self->ThresholdSoftness IS 0);
-   std::array<cs::point, 4> taps {{ { -0.375, -0.125 }, { 0.125, -0.375 }, { 0.375, 0.125 }, { -0.125, 0.375 } }};
-   if (antialias) {
-      cs::point pad {};
-      for (auto &tap : taps) {
-         sampling.transform_2x2(&tap.X, &tap.Y);
-         lattice.transform_2x2(&tap.X, &tap.Y);
-         pad = { std::max(pad.X, std::abs(tap.X)), std::max(pad.Y, std::abs(tap.Y)) };
-      }
-      min = min - pad;
-      max = max + pad;
+   const auto diagnostic = Self->Mode IS CSM::CELL_DISTANCE ? pf::diagnostic::CELL_DISTANCE :
+      (Self->Mode IS CSM::CELL_ID ? pf::diagnostic::CELL_ID : pf::diagnostic::NONE);
+   if (diagnostic != pf::diagnostic::NONE) params.Feature.Mixture = pf::mixture::CONSTANT;
+   if (not pf::valid_raster_parameters(params, raster)) {
+      log.warning("The effective sampling parameters are invalid.");
+      return ERR::InvalidValue;
    }
 
-   cs::point anchor { domain.left, domain.top };
-   lattice.transform(&anchor.X, &anchor.Y);
-   const double extent = std::max({ std::abs(min.X), std::abs(min.Y), std::abs(max.X), std::abs(max.Y),
-      std::abs(anchor.X), std::abs(anchor.Y) });
-   if (not (extent < cs::MAX_COORDINATE)) {
-      log.warning("#%d: The drawn area lies too far from the lattice origin.", Self->UID);
-      return ERR::OutOfRange;
+   filter_map_view field_map;
+   cellstructure_direction direction;
+   pf::orientation_field orientation;
+   if (Self->uses_field()) {
+      const auto input = planned_named_input(Self, "Field");
+      if (not input or input->Source IS VSF::NONE) return log.warning(ERR::FieldNotSet);
+      if (auto error = get_filter_map(Self, "Field", field_map); error != ERR::Okay) return error;
+      if (not field_map.Source.Data) return ERR::InvalidState;
+      direction.Field = { .Map = &field_map, .ToScene = to_scene, .Angle = Self->FieldMode IS GBF::ANGLE,
+         .Encoded = field_map.Source.Format IS filter_surface_format::RGBA8 };
+      direction.Strength = Self->FieldStrength;
+      direction.PeriodX = Self->PeriodX;
+      direction.PeriodY = Self->PeriodY;
+      direction.OriginX = 100.0 + double(params.Transform.ShiftX) * extent.X /
+         (params.Transform.Resolution * double(params.Transform.RescaleX));
+      direction.OriginY = 100.0 + double(params.Transform.ShiftY) * extent.Y / params.Transform.Resolution;
+      direction.ToLattice = cellstructure_affine(domain, raster, params.Transform, Self->periodic());
+      direction.ToPrimitive = direction.ToLattice;
+      if (not invert_filter_transform(direction.ToPrimitive)) return ERR::InvalidValue;
+      orientation = { &direction, cellstructure_direction::angle };
    }
 
    const bool mapped = has_param_maps(Self);
    std::array<filter_param_sampler, glCellStructureParams.size()> maps;
    if (mapped) {
-      const std::array constants { Self->CellularBlend, Self->Smoothness, Self->Threshold, Self->FeatureFalloff,
-         Self->FeatureAnisotropy };
+      const std::array constants{ Self->CellularBlend, Self->Smoothness, Self->Threshold, Self->FeatureDecay,
+         Self->FeatureAnisotropy, Self->FeatureCycles };
       for (const auto &desc : glCellStructureParams) {
          if (auto error = prepare_param_sampler(Self, desc.ParamID, constants[desc.ParamID], maps[desc.ParamID]);
              error != ERR::Okay) return error;
       }
    }
 
-   const bool steered = cellstructure_steered(Self);
-   filter_map_view field_map;
-   flow_direction_field field;
-   if (steered) {
-      if (auto error = get_filter_map(Self, "Field", field_map); error != ERR::Okay) return error;
-      if (not field_map.Source.Data) return ERR::InvalidState;
-      field.Map = &field_map;
-      field.ToScene = frame.transform(render.ToScene);
-      field.Angle = Self->FieldMode IS GBF::ANGLE;
-      field.Encoded = field_map.Source.Format IS filter_surface_format::RGBA8;
-   }
-
-   // Generate the features around the sampled area in scratch storage, then their boundary rings in parallel.
-
-   cs::lattice grid;
-   ERR alloc_error = ERR::Okay;
-   auto allocate = [&](size_t Count, auto *&Data) {
-      alloc_error = get_filter_scratch(Self, Count, Data);
-      return alloc_error IS ERR::Okay;
-   };
-
-   if (not grid.build(Self->params(), min, max, anchor, allocate, maps[CS_BLEND].Bound, maps[CS_SMOOTHNESS].Bound)) {
-      if (alloc_error != ERR::Okay) return alloc_error;
-      log.warning("#%d: The drawn area needs more than %d macro-cells or %d features.", Self->UID,
-         int(cs::MAX_MACRO_CELLS), int(cs::MAX_FEATURES));
-      return ERR::OutOfRange;
-   }
-
-   filter_rows(1, 0, int(grid.Rings.size()), [&grid](int Start, int End) {
-      grid.make_rings(size_t(Start), size_t(End));
-   }, RING_COST);
-
-   if (steered) {
-      // Kernel coordinates are lattice offsets divided by the half-extents of the tile.  The base direction is
-      // carried into primitive coordinates, blended with the field there, and the result is carried back.
-
-      auto to_primitive = lattice;
-      to_primitive.invert();
-      const cs::point origin { double(grid.OriginX) * grid.Scale, double(grid.OriginY) * grid.Scale };
-      const double base = std::remainder(Self->FeatureAngle, 360.0) * agg::pi / 180.0;
-      const cs::point base_unit { std::cos(base), std::sin(base) };
-      const double strength = Self->FieldStrength;
-
-      filter_rows(grid.Width, 0, grid.Height, [&](int Start, int End) {
-         grid.orient(Start, End, [&](const cs::feature &F, cs::point Centre) {
-            double bx = base_unit.X * F.Half.X, by = base_unit.Y * F.Half.Y;
-            to_primitive.transform_2x2(&bx, &by);
-            double px = Centre.X + origin.X, py = Centre.Y + origin.Y;
-            to_primitive.transform(&px, &py);
-            const auto direction = field(px, py, flow_base_direction(std::atan2(by, bx)), strength);
-            double lx = direction.X, ly = direction.Y;
-            lattice.transform_2x2(&lx, &ly);
-            return cs::point { lx / F.Half.X, ly / F.Half.Y };
-         });
-      }, ORIENT_COST);
-   }
-
+   const bool antialias = structure and not scalar and Self->ThresholdSoftness IS 0;
    const auto target = Self->Target;
-   const bool linear_rgb = effect_colour_space(Self) IS VCS::LINEAR_RGB;
+   uint8_t r = 0, g = 0, b = 0, a = 0;
+   if (not scalar) {
+      const auto format = target->ColourFormat;
+      r = format->RedPos >> 3;
+      g = format->GreenPos >> 3;
+      b = format->BluePos >> 3;
+      a = format->AlphaPos >> 3;
+   }
    const auto colours = Self->Colours.get();
-   const int origin_x = render.VectorClip.left, origin_y = render.VectorClip.top;
-   const double threshold = Self->Threshold;
-   const double softness = Self->ThresholdSoftness;
+   const bool linear_rgb = effect_colour_space(Self) IS VCS::LINEAR_RGB;
+   std::atomic<ERR> failure = ERR::Okay;
 
-   filter_rows(width, 0, height, [=, &grid, &maps](int Start, int End) {
-      // Calls WritePixel(X, Y, Covered, Value) for each pixel in the band.  Value is meaningless when uncovered.
+   filter_rows(width, 0, height, [&](int Start, int End) {
+      pf::raster_sampler sampler;
+      if (not sampler.initialise(params, raster, orientation)) { // The parameters were validated before drawing.
+         failure.store(ERR::AllocMemory, std::memory_order_relaxed);
+         return;
+      }
 
-      auto draw_band = [&](auto WritePixel) {
-         for (int y=Start; y < End; ++y) {
-            for (int x=0; x < width; ++x) {
-               double px, py;
-               map_filter_pixel_centre(sampling, x, y, px, py);
-               const bool covered = (px >= region.left) and (px < region.right) and
-                  (py >= region.top) and (py < region.bottom);
-               double value = 0;
+      pf::sample_controls controls{ params.Window, pf::feature_controls(params.Feature) };
 
-               if (covered) {
-                  lattice.transform(&px, &py);
-                  const cs::point q { px, py };
-                  auto controls = grid.Controls;
-                  double cutoff = threshold;
-                  if (mapped) {
-                     const int sx = origin_x + x, sy = origin_y + y;
-                     controls.CellularBlend = maps[CS_BLEND].sample_pixel(sx, sy);
-                     controls.Smoothness = maps[CS_SMOOTHNESS].sample_pixel(sx, sy);
-                     controls.FeatureFalloff = maps[CS_FALLOFF].sample_pixel(sx, sy);
-                     if (maps[CS_ANISOTROPY].Bound) {
-                        controls.Stretch = std::exp2(-maps[CS_ANISOTROPY].sample_pixel(sx, sy));
-                     }
-                     cutoff = maps[CS_THRESHOLD].sample_pixel(sx, sy);
+      for (int y = Start; y < End and failure.load(std::memory_order_relaxed) IS ERR::Okay; ++y) {
+         const auto height_row = scalar ? heights + std::ptrdiff_t(y) * (layout.Stride / sizeof(float)) : nullptr;
+         const auto pixel_row = scalar ? nullptr : target->Data + std::ptrdiff_t(y) * target->LineWidth;
+         for (int x = 0; x < width; ++x) {
+            double px, py;
+            map_filter_pixel_centre(sampling, x, y, px, py);
+            const bool covered = px >= region.left and px < region.right and py >= region.top and py < region.bottom;
+            double value = 0;
+            if (covered) {
+               double cutoff = Self->Threshold;
+               if (mapped) {
+                  const int sx = render.VectorClip.left + x, sy = render.VectorClip.top + y;
+                  controls.Window.Blend = float(maps[CS_BLEND].sample_pixel(sx, sy));
+                  controls.Window.Smoothness = float(maps[CS_SMOOTHNESS].sample_pixel(sx, sy));
+                  controls.Feature = pf::feature_controls(maps[CS_DECAY].sample_pixel(sx, sy),
+                     maps[CS_ANISOTROPY].sample_pixel(sx, sy), 2 * maps[CS_CYCLES].sample_pixel(sx, sy));
+                  cutoff = maps[CS_THRESHOLD].sample_pixel(sx, sy);
+               }
+
+               auto sample = [&](double X, double Y) {
+                  pf::position lattice;
+                  float raw = 0;
+                  const double rx = (X - domain.left) * scale_x - 0.5;
+                  const double ry = (Y - domain.top) * scale_y - 0.5;
+                  if (not sampler.map_raster(rx, ry, lattice) or
+                      not sampler.sample_lattice(lattice, raw, mapped ? &controls : nullptr, diagnostic)) {
+                     failure.store(ERR::OutOfRange, std::memory_order_relaxed);
                   }
+                  return raw;
+               };
 
-                  if (antialias) {
-                     for (auto tap : taps) {
-                        if (grid.sample(q + tap, controls) >= cutoff) value += 0.25;
-                     }
-                  }
-                  else {
-                     value = grid.sample(q, controls);
-                     if (structure) value = structure_value(value, cutoff, softness);
+               if (antialias) {
+                  constexpr pf::point taps[] = {
+                     { -0.375, -0.125 }, { 0.125, -0.375 }, { 0.375, 0.125 }, { -0.125, 0.375 }
+                  };
+                  for (auto tap : taps) {
+                     sampling.transform_2x2(&tap.X, &tap.Y);
+                     if (sample(px + tap.X, py + tap.Y) >= cutoff) value += 0.25;
                   }
                }
-               WritePixel(x, y, covered, value);
+               else {
+                  value = sample(px, py);
+                  if (structure) value = structure_value(value, cutoff, Self->ThresholdSoftness);
+               }
+            }
+
+            if (scalar) height_row[x] = float(value);
+            else {
+               auto pixel = pixel_row + std::ptrdiff_t(x) * 4;
+               if (not covered) pixel[r] = pixel[g] = pixel[b] = pixel[a] = 0;
+               else if (colours) write_colour_ramp_pixel(*colours, value, pixel, r, g, b, a);
+               else {
+                  const auto level = uint8_t(std::lround(std::clamp(value, 0.0, 1.0) * 255));
+                  pixel[r] = pixel[g] = pixel[b] = linear_rgb ? glLinearRGB.invert(level) : level;
+                  pixel[a] = 255;
+               }
             }
          }
-      };
-
-      if (scalar) {
-         draw_band([&](int X, int Y, bool Covered, double Value) {
-            auto row = heights + std::ptrdiff_t(Y) * (layout.Stride / sizeof(float));
-            row[X] = Covered ? float(Value) : 0.0f;
-         });
-      }
-      else {
-         const uint8_t a = target->ColourFormat->AlphaPos>>3;
-         const uint8_t r = target->ColourFormat->RedPos>>3;
-         const uint8_t g = target->ColourFormat->GreenPos>>3;
-         const uint8_t b = target->ColourFormat->BluePos>>3;
-         draw_band([&](int X, int Y, bool Covered, double Value) {
-            auto pixel = target->Data + std::ptrdiff_t(Y) * target->LineWidth + std::ptrdiff_t(X) * 4;
-            if (not Covered) {
-               pixel[r] = pixel[g] = pixel[b] = pixel[a] = 0;
-               return;
-            }
-
-            if (colours) write_colour_ramp_pixel(*colours, Value, pixel, r, g, b, a);
-            else {
-               const auto level = uint8_t(std::lround(std::clamp(Value, 0.0, 1.0) * 255.0));
-               pixel[r] = pixel[g] = pixel[b] = linear_rgb ? glLinearRGB.invert(level) : level;
-               pixel[a] = 255;
-            }
-         });
       }
    }, PROCEDURAL_PIXEL_COST);
 
+   if (auto error = failure.load(std::memory_order_relaxed); error != ERR::Okay) return log.warning(error);
    return ERR::Okay;
 }
 
 //********************************************************************************************************************
-// Changes that alter which inputs the effect reads also require the filter to be planned again.
+// Plan changes affect the active direction-field dependency as well as the generated pixels.
 
 static void cellstructure_graph_modified(extCellStructureFX *Self)
 {
@@ -522,103 +483,83 @@ static void cellstructure_graph_modified(extCellStructureFX *Self)
 
 template <class T> static ERR update_cellstructure(extCellStructureFX *Self, T &Field, T Value)
 {
-   if (Field != Value) {
-      Field = Value;
-      effect_modified(Self);
+   const bool used_field = Self->uses_field();
+   if (filter_assign(Field, Value)) {
+      if (Self->uses_field() != used_field) cellstructure_graph_modified(Self);
+      else effect_modified(Self);
    }
    return ERR::Okay;
 }
 
 static ERR update_cellstructure_range(extCellStructureFX *Self, double &Field, double Value, double Min, double Max)
 {
-   if (not std::isfinite(Value)) return kt::Log().warning(ERR::InvalidValue);
-   if ((Value < Min) or (Value > Max)) return kt::Log().warning(ERR::OutOfRange);
+   if (not std::isfinite(Value)) return ERR::InvalidValue;
+   if (Value < Min or Value > Max) return ERR::OutOfRange;
    return update_cellstructure(Self, Field, Value);
-}
-
-static ERR update_cellstructure_unit(extCellStructureFX *Self, Unit &Field, const Unit &Value, bool Positive)
-{
-   if (not std::isfinite(Value.Value)) return kt::Log().warning(ERR::InvalidValue);
-   if (Positive and (Value.Value <= 0)) return kt::Log().warning(ERR::OutOfRange);
-   if ((Field.Value != Value.Value) or (Field.scaled() != Value.scaled())) {
-      Field = Unit(Value.Value, Value.scaled() ? FD_SCALED : 0);
-      effect_modified(Self);
-   }
-   return ERR::Okay;
 }
 
 /*********************************************************************************************************************
 
 -FIELD-
-Angle: Rotates the lattice clockwise about its origin, in degrees.
+Angle: Rotates the texture in the reference model, in degrees.
 
-The rotation is applied about the point given by #OriginX and #OriginY.  The value must be finite and defaults to 0.
-A periodic pattern cannot be rotated: if #PeriodX or #PeriodY is set, the Angle must be a multiple of 360 or the
-effect will fail to draw.
+Rotation takes place after the raster shift and turbulence. Defaults to 0. The range is [-3600, 3600].
 
 *********************************************************************************************************************/
 
 static ERR CELLSTRUCTUREFX_SET_Angle(extCellStructureFX *Self, double Value)
 {
-   if (not std::isfinite(Value)) return ERR::InvalidValue;
-   return update_cellstructure(Self, Self->Angle, Value);
+   return update_cellstructure_range(Self, Self->Angle, Value, -3600, 3600);
 }
 
 /*********************************************************************************************************************
 
 -FIELD-
-CellHeight: The height of one lattice unit.
+CarrierPhase: Offsets the oscillating carrier, in turns.
 
-The value must be finite and greater than zero.  A percentage refers to the height of the filter region.  The
-default is 12.5%, which gives eight rows of unit tiles within the filter region.
+A full turn moves the carrier by one cycle. Defaults to 0. The range is [-16, 16].
 
 *********************************************************************************************************************/
 
-static ERR CELLSTRUCTUREFX_SET_CellHeight(extCellStructureFX *Self, Unit &Value)
+static ERR CELLSTRUCTUREFX_SET_CarrierPhase(extCellStructureFX *Self, double Value)
 {
-   return update_cellstructure_unit(Self, Self->CellHeight, Value, true);
+   return update_cellstructure_range(Self, Self->CarrierPhase, Value, -16, 16);
 }
 
 /*********************************************************************************************************************
 
 -FIELD-
-CellWidth: The width of one lattice unit.
+CarrierPhaseJitter: Adds seeded phase variation to the oscillating carrier, in turns.
 
-The value must be finite and greater than zero.  A percentage refers to the width of the filter region.  The default
-is 12.5%, which gives eight columns of unit tiles within the filter region.  Every #Tiling has a mean tile area of
-one lattice unit, so changing the tiling preserves the density of cells.
+Each kernel draws a signed offset in this range. Defaults to 0. The range is [0, 1].
 
 *********************************************************************************************************************/
 
-static ERR CELLSTRUCTUREFX_SET_CellWidth(extCellStructureFX *Self, Unit &Value)
+static ERR CELLSTRUCTUREFX_SET_CarrierPhaseJitter(extCellStructureFX *Self, double Value)
 {
-   return update_cellstructure_unit(Self, Self->CellWidth, Value, true);
+   return update_cellstructure_range(Self, Self->CarrierPhaseJitter, Value, 0, 1);
 }
 
 /*********************************************************************************************************************
 
 -FIELD-
-CellularBlend: Interpolates from merging blobs (0) to separate cells (1).
+CellularBlend: Blends the regular and cellular windows.
 
-At 1, the default, each sample takes the cellular window of the cell that contains it, which is 1 at the feature and
-0 on the cell boundary.  At 0, each sample sums the merging windows of every feature within #MergeRadius, so that
-neighbouring features coalesce into blobs and networks.  The value must lie in the range [0, 1].
+A value of 0 uses the regular window alone. A value of 1, the default, uses the cellular window alone. The range is
+[0, 1].
 
 *********************************************************************************************************************/
 
 static ERR CELLSTRUCTUREFX_SET_CellularBlend(extCellStructureFX *Self, double Value)
 {
-   return update_cellstructure_range(Self, Self->CellularBlend, Value, 0.0, 1.0);
+   const auto &range = glCellStructureParams[CS_BLEND];
+   return update_cellstructure_range(Self, Self->CellularBlend, Value, range.MinLimit, range.MaxLimit);
 }
 
 /*********************************************************************************************************************
 
 -FIELD-
 ColourMap: Draws `IMAGE` output through a pre-defined colour ramp.
-
-The clamped value of each sample selects a colour from the named colourmap, from the first colour at 0 to the last at
-1.  The following colourmaps from the matplotlib and seaborn projects are supported: `cmap:crest`, `cmap:flare`,
-`cmap:icefire`, `cmap:inferno`, `cmap:magma`, `cmap:mako`, `cmap:plasma`, `cmap:rocket`, `cmap:viridis`.
 
 Setting a colourmap replaces custom #Stops.  Set an empty string to clear the ramp and draw in greyscale.  `HEIGHT`
 output ignores the ramp.  Unknown names fail with `ERR::NotFound`.
@@ -635,81 +576,219 @@ static ERR CELLSTRUCTUREFX_SET_ColourMap(extCellStructureFX *Self, const std::st
 /*********************************************************************************************************************
 
 -FIELD-
-FeatureAngle: The base orientation of the feature kernels, in degrees clockwise.
+FeatureAngle: Sets the base stripe direction in tile coordinates, in degrees.
 
-The orientation is relative to the lattice, so it turns with #Angle.  It only has a visible effect when
-#FeatureAnisotropy stretches the kernels.  The value must be finite and defaults to 0.  A direction field set
-through #FieldMode is blended with it by #FieldStrength.
+Zero aligns straight stripes with the tile X axis. Positive angles turn towards the tile Y axis.
+#FeatureOrientation adds a seeded deviation. Defaults to 0. The range is [-3600, 3600].
 
 *********************************************************************************************************************/
 
 static ERR CELLSTRUCTUREFX_SET_FeatureAngle(extCellStructureFX *Self, double Value)
 {
-   if (not std::isfinite(Value)) return ERR::InvalidValue;
-   return update_cellstructure(Self, Self->FeatureAngle, Value);
+   return update_cellstructure_range(Self, Self->FeatureAngle, Value, -3600, 3600);
 }
 
 /*********************************************************************************************************************
 
 -FIELD-
-FeatureAngleJitter: The maximum seeded deviation of each kernel from #FeatureAngle, in degrees.
+FeatureAnisotropy: Stretches the kernel across its stripe direction.
 
-Each feature turns its kernel by a seeded angle of up to this value in either direction.  The value must lie in the
-range [0, 90] and defaults to 0.
-
-*********************************************************************************************************************/
-
-static ERR CELLSTRUCTUREFX_SET_FeatureAngleJitter(extCellStructureFX *Self, double Value)
-{
-   return update_cellstructure_range(Self, Self->FeatureAngleJitter, Value, 0.0, 90.0);
-}
-
-/*********************************************************************************************************************
-
--FIELD-
-FeatureAnisotropy: Stretches the feature kernels along #FeatureAngle.
-
-The kernel is stretched by a factor of 2^FeatureAnisotropy across its orientation, which turns round peaks into
-streaks for flakes, grain and fibres.  The value must lie in the range [0, 5] and defaults to 0, which leaves the
-kernels isotropic.
+The transverse coordinate is divided by 2 raised to this value, affecting stripe spacing and the envelope.
+Defaults to 0. The range is [0, 16].
 
 *********************************************************************************************************************/
 
 static ERR CELLSTRUCTUREFX_SET_FeatureAnisotropy(extCellStructureFX *Self, double Value)
 {
-   return update_cellstructure_range(Self, Self->FeatureAnisotropy, Value, 0.0, 5.0);
+   const auto &range = glCellStructureParams[CS_ANISOTROPY];
+   return update_cellstructure_range(Self, Self->FeatureAnisotropy, Value, range.MinLimit, range.MaxLimit);
 }
 
 /*********************************************************************************************************************
 
 -FIELD-
-FeatureFalloff: The sharpness of the feature kernels.
+FeatureCorrelation: Controls kernel placement within each tile.
 
-Each kernel is `exp(-(FeatureFalloff / MergeRadius) * d)`, where `d` is the distance from the kernel centre measured
-relative to the size of its tile.  Higher values concentrate each cell's intensity around its centre.  The value must
-lie in the range [0, 10] and defaults to 1.  A value of 0 gives a flat kernel, which leaves only the windows.
+At 0, the default, kernel centres are scattered within the tile. At 1 they coincide with the jittered seed. The
+range is [0, 1].
 
 *********************************************************************************************************************/
 
-static ERR CELLSTRUCTUREFX_SET_FeatureFalloff(extCellStructureFX *Self, double Value)
+static ERR CELLSTRUCTUREFX_SET_FeatureCorrelation(extCellStructureFX *Self, double Value)
 {
-   return update_cellstructure_range(Self, Self->FeatureFalloff, Value, 0.0, 10.0);
+   return update_cellstructure_range(Self, Self->FeatureCorrelation, Value, 0, 1);
 }
 
 /*********************************************************************************************************************
 
 -FIELD-
-FeatureJitter: Moves each kernel centre away from its feature point.
+FeatureCurvature: Curves the carrier from straight stripes towards rings.
 
-At 0, the default, each kernel is centred on the feature point of its cell.  Higher values move the centre towards an
-independently seeded position within the tile, so that the brightest point of a cell no longer coincides with the
-centre of its window.  The value must lie in the range [0, 1].
+At 1 the carrier is circular when #FeatureAnisotropy is 0. Defaults to 0. The range is [0, 1].
 
 *********************************************************************************************************************/
 
-static ERR CELLSTRUCTUREFX_SET_FeatureJitter(extCellStructureFX *Self, double Value)
+static ERR CELLSTRUCTUREFX_SET_FeatureCurvature(extCellStructureFX *Self, double Value)
 {
-   return update_cellstructure_range(Self, Self->FeatureJitter, Value, 0.0, 1.0);
+   return update_cellstructure_range(Self, Self->FeatureCurvature, Value, 0, 1);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+FeatureCycles: Sets the cycles per unit of carrier radius.
+
+The unit is measured in half-tile coordinates before #FeatureAnisotropy. A reference frequency of 8
+corresponds to 4 cycles. The default of 0 gives a flat carrier. The range is [0, 64].
+
+*********************************************************************************************************************/
+
+static ERR CELLSTRUCTUREFX_SET_FeatureCycles(extCellStructureFX *Self, double Value)
+{
+   const auto &range = glCellStructureParams[CS_CYCLES];
+   return update_cellstructure_range(Self, Self->FeatureCycles, Value, range.MinLimit, range.MaxLimit);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+FeatureDecay: Controls the exponential decay of the feature kernels.
+
+Defaults to 1. A value of 0 gives a flat envelope. #WindowShape and #Tiling also set the decay footprint. The range
+is [0, 128].
+
+*********************************************************************************************************************/
+
+static ERR CELLSTRUCTUREFX_SET_FeatureDecay(extCellStructureFX *Self, double Value)
+{
+   const auto &range = glCellStructureParams[CS_DECAY];
+   return update_cellstructure_range(Self, Self->FeatureDecay, Value, range.MinLimit, range.MaxLimit);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+FeatureDecayVariation: Adds seeded variation to kernel decay.
+
+The decay of each kernel is multiplied by a seeded factor between 1 and 1 plus this value. Defaults to 0. The range
+is [0, 16].
+
+*********************************************************************************************************************/
+
+static ERR CELLSTRUCTUREFX_SET_FeatureDecayVariation(extCellStructureFX *Self, double Value)
+{
+   return update_cellstructure_range(Self, Self->FeatureDecayVariation, Value, 0, 16);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+FeatureInversion: Blends the cell response with its complement.
+
+A value of 0 preserves the response, 0.5 gives an even blend, and 1 inverts it. The complement receives
+a weight of sin²(value × π/2). Applies to the signed and positive mixtures and the Markov fallback. The range is [0, 1].
+
+*********************************************************************************************************************/
+
+static ERR CELLSTRUCTUREFX_SET_FeatureInversion(extCellStructureFX *Self, double Value)
+{
+   return update_cellstructure_range(Self, Self->FeatureInversion, Value, 0, 1);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+FeatureMaxKernels: Sets the upper bound used to draw the number of kernels per cell.
+
+Set the same value as #FeatureMinKernels for a fixed count. In the positive mixture, this bound also
+determines the normalisation divisor. Valid values range from 0 to 20. Defaults to 1.
+
+*********************************************************************************************************************/
+
+static ERR CELLSTRUCTUREFX_SET_FeatureMaxKernels(extCellStructureFX *Self, int Value)
+{
+   if (Value < 0 or Value > pf::MAX_KERNELS_PER_CELL) return ERR::OutOfRange;
+   return update_cellstructure(Self, Self->FeatureMaxKernels, Value);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+FeatureMinKernels: Sets the minimum number of kernels per cell.
+
+The seeded draw interpolates from this value to #FeatureMaxKernels and truncates the result.
+Valid values range from 0 to 20. Defaults to 1.
+
+*********************************************************************************************************************/
+
+static ERR CELLSTRUCTUREFX_SET_FeatureMinKernels(extCellStructureFX *Self, int Value)
+{
+   if (Value < 0 or Value > pf::MAX_KERNELS_PER_CELL) return ERR::OutOfRange;
+   return update_cellstructure(Self, Self->FeatureMinKernels, Value);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+FeatureMixture: Selects how the reference kernels combine across cells.
+Lookup: CSF
+
+`CONSTANT`, the default, produces the window alone. `SIGNED_GABOR` sums signed kernel amplitudes and
+remaps around 0.5. `POSITIVE_GABOR` divides the positive sum by max(1, floor(#FeatureMaxKernels / 2)).
+`PRIORITY` takes the highest priority eligible kernel. `NEIGHBOUR_MAX` takes the strongest kernel
+response. These two modes bypass window weighting and inversion. `MARKOV_PLACEHOLDER` reproduces the
+reference fallback, a constant per-cell response with inversion. `RESERVED_PLACEHOLDER` uses one for cells
+with a non-zero drawn kernel count and zero elsewhere, then applies inversion.
+
+*********************************************************************************************************************/
+
+static ERR CELLSTRUCTUREFX_SET_FeatureMixture(extCellStructureFX *Self, CSF Value)
+{
+   if (int(Value) < 0 or int(Value) > int(CSF::RESERVED_PLACEHOLDER)) return ERR::OutOfRange;
+   return update_cellstructure(Self, Self->FeatureMixture, Value);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+FeatureNorm: Selects the distance norm for the kernel envelope.
+
+The range from 1 to 3 passes through Manhattan, Euclidean and Chebyshev distances. Defaults to Euclidean. The range
+is [1, 3].
+
+*********************************************************************************************************************/
+
+static ERR CELLSTRUCTUREFX_SET_FeatureNorm(extCellStructureFX *Self, double Value)
+{
+   return update_cellstructure_range(Self, Self->FeatureNorm, Value, 1, 3);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+FeatureOrientation: Sets the seeded angular spread around #FeatureAngle, in degrees.
+
+Each kernel rotates by a seeded angle drawn between minus and plus this value. Defaults to 0. The range is [0, 360].
+
+*********************************************************************************************************************/
+
+static ERR CELLSTRUCTUREFX_SET_FeatureOrientation(extCellStructureFX *Self, double Value)
+{
+   return update_cellstructure_range(Self, Self->FeatureOrientation, Value, 0, 360);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+FeatureThickness: Controls the thickness of the stripes.
+
+Smaller values sharpen the carrier peaks. Defaults to 1. The range is [0, 1].
+
+*********************************************************************************************************************/
+
+static ERR CELLSTRUCTUREFX_SET_FeatureThickness(extCellStructureFX *Self, double Value)
+{
+   return update_cellstructure_range(Self, Self->FeatureThickness, Value, 0, 1);
 }
 
 /*********************************************************************************************************************
@@ -744,9 +823,9 @@ Bind an earlier effect in the same filter to orient the kernels when #FieldMode 
 result of the producer is computed, even when only part of the CellStructureFX is drawn.  Setting a non-null producer
 sets #FieldType to `REFERENCE`, and setting `NULL` sets it to `NONE`.
 
-The field is sampled at kernel centres.  A kernel can reach the drawn area from a centre that lies several cells
-outside it, and samples beyond the edge of the producer read its clamped edge.  The field does not contribute to the
-default primitive subregion.
+The field is sampled at each kernel centre.  A kernel can reach the drawn area from a centre
+that lies several cells outside it, and samples beyond the edge of the producer read its clamped edge.  The field
+does not contribute to the default primitive subregion.
 
 *********************************************************************************************************************/
 
@@ -773,16 +852,9 @@ channels of an `RGBA8` image decoded as `(2R - 1, 2G - 1)`.  `ANGLE` reads a `SC
 Vectors are sampled bilinearly, and angles are interpolated as unit vectors so that they do not sweep across the
 0/360 degree wrap.  Set the field source with #FieldFilter or #FieldType.
 
-The field is read once at the centre of each kernel and takes the place of #FeatureAngle, which it is blended with by
-#FieldStrength.  As with #FeatureAngle, kernels are stretched across the field direction, so a gradient field gives
-streaks that follow its contours.  Field directions are measured in primitive coordinates and do not turn with
-#Angle.  They are converted to the frame of each tile in the same way as #FeatureAngle, so a uniform field over an
-unrotated lattice of square tiles matches a #FeatureAngle of the same direction.  #FeatureAngleJitter is still added
-to every kernel.  Copies of a feature in a periodic pattern read the field at the position of the original copy, in
-the first period after the lattice origin, so the pattern remains periodic.
-
-The field only changes `INTENSITY` and `STRUCTURE` output, and only where #FeatureAnisotropy stretches the kernels.
-It is not read in other cases.
+The field is sampled at each kernel centre, mapped through the inverse unwarped model transform. It blends
+with #FeatureAngle in primitive coordinates, then #FeatureOrientation adds its seeded deviation. The
+direction follows the straight stripe axis. Steering applies to intensity and structure in kernel mixtures.
 
 *********************************************************************************************************************/
 
@@ -800,20 +872,16 @@ static ERR CELLSTRUCTUREFX_SET_FieldMode(extCellStructureFX *Self, GBF Value)
 /*********************************************************************************************************************
 
 -FIELD-
-FieldStrength: Blends the field direction with the base #FeatureAngle.
+FieldStrength: Blends the supplied direction field with #FeatureAngle.
 
-A value of 1, the default, follows the field, and 0 ignores it and gives the uniform orientation of #FeatureAngle.
-The value must lie in the range [0, 1].
-
-Intermediate values add the field to the base direction in proportion to the field's local strength.  A `VECTOR`
-field pulls in proportion to its length, so a unit vector pulls as strongly as the base direction.  Angles read in
-`ANGLE` mode are unit vectors.  Where a vector field has no length, kernels keep the base direction.
+The default of 1 follows the field. Zero uses the base direction. With vector input, influence is also
+weighted by the vector length. A zero vector preserves the base direction. The range is [0, 1].
 
 *********************************************************************************************************************/
 
 static ERR CELLSTRUCTUREFX_SET_FieldStrength(extCellStructureFX *Self, double Value)
 {
-   return update_cellstructure_range(Self, Self->FieldStrength, Value, 0.0, 1.0);
+   return update_cellstructure_range(Self, Self->FieldStrength, Value, 0, 1);
 }
 
 /*********************************************************************************************************************
@@ -853,83 +921,33 @@ static ERR CELLSTRUCTUREFX_SET_FieldType(extCellStructureFX *Self, VSF Value)
 /*********************************************************************************************************************
 
 -FIELD-
-Jitter: Moves each feature point from the centre of its tile towards a seeded position inside it.
+Jitter: Moves feature points from their tile centres towards seeded positions.
 
-A value of 0 places every feature at the centre of its tile.  A value of 1 moves it to a seeded position that stays at
-least a tenth of the tile's half-extent from every edge.  The value must lie in the range [0, 1] and defaults to 0.5.
+Defaults to 0.8. Relaxed tilings place their points using the reference relaxation process. The range is [0, 1].
 
 *********************************************************************************************************************/
 
 static ERR CELLSTRUCTUREFX_SET_Jitter(extCellStructureFX *Self, double Value)
 {
-   return update_cellstructure_range(Self, Self->Jitter, Value, 0.0, 1.0);
+   return update_cellstructure_range(Self, Self->Jitter, Value, 0, 1);
 }
 
 /*********************************************************************************************************************
 
 -FIELD-
-MergeRadius: The radius of the merging windows, in lattice units.
-
-Each feature contributes a merging window that falls from 1 at the feature point to exactly 0 at this radius.  Larger
-radii make neighbouring features coalesce further when #CellularBlend is below 1.  The radius also scales the
-#FeatureFalloff.  The value must lie in the range [0.1, 4] and defaults to 1.
-
-*********************************************************************************************************************/
-
-static ERR CELLSTRUCTUREFX_SET_MergeRadius(extCellStructureFX *Self, double Value)
-{
-   return update_cellstructure_range(Self, Self->MergeRadius, Value, 0.1, 4.0);
-}
-
-/*********************************************************************************************************************
-
--FIELD-
-Mode: Selects the output derived from the cellular structure.
+Mode: Selects the intensity, preview structure, or an owning-cell diagnostic.
 Lookup: CSM
 
-`INTENSITY`, the default, gives the continuous basis function.  It lies in [0, 1] when #CellularBlend is 1 and peaks
-at 1 on each feature point when #FeatureJitter is 0; overlapping merging windows can exceed 1.  `STRUCTURE`
-thresholds the intensity at #Threshold to give 0 or 1, with a smooth transition of width #ThresholdSoftness.
-
-`CELL_DISTANCE` gives the normalised radial distance within each cell, rounded by #Smoothness.  It is 1 on each
-feature point and 0 on the cell boundary, independently of #CellularBlend and the feature kernel.  `CELL_ID` gives
-each cell a seeded value in [0, 1) that is constant across the cell, which suits per-cell colouring.
+`INTENSITY` is the default. `STRUCTURE` applies #Threshold and #ThresholdSoftness. `CELL_DISTANCE`
+reports the owning-cell boundary profile before decay, with 1 at the seed and 0 at the boundary.
+`CELL_ID` gives a stable seeded greyscale value per cell.
 
 *********************************************************************************************************************/
 
 static ERR CELLSTRUCTUREFX_SET_Mode(extCellStructureFX *Self, CSM Value)
 {
-   if ((int(Value) < int(CSM::INTENSITY)) or (int(Value) > int(CSM::CELL_ID))) return ERR::OutOfRange;
+   if (int(Value) < 0 or int(Value) > int(CSM::CELL_ID)) return ERR::OutOfRange;
    return update_cellstructure(Self, Self->Mode, Value);
-}
-
-/*********************************************************************************************************************
-
--FIELD-
-OriginX: The horizontal origin of the lattice, relative to the left edge of the filter region.
-
-A percentage refers to the width of the filter region.  The value must be finite and defaults to 0.  Moving the
-origin translates the pattern without changing it, and #Angle rotates the lattice about this point.
-
-*********************************************************************************************************************/
-
-static ERR CELLSTRUCTUREFX_SET_OriginX(extCellStructureFX *Self, Unit &Value)
-{
-   return update_cellstructure_unit(Self, Self->OriginX, Value, false);
-}
-
-/*********************************************************************************************************************
-
--FIELD-
-OriginY: The vertical origin of the lattice, relative to the top edge of the filter region.
-
-A percentage refers to the height of the filter region.  The value must be finite and defaults to 0.
-
-*********************************************************************************************************************/
-
-static ERR CELLSTRUCTUREFX_SET_OriginY(extCellStructureFX *Self, Unit &Value)
-{
-   return update_cellstructure_unit(Self, Self->OriginY, Value, false);
 }
 
 /*********************************************************************************************************************
@@ -939,8 +957,9 @@ OutputMode: Selects an image or a floating-point scalar result.
 Lookup: FOM
 
 `IMAGE`, the default, draws clamped greyscale or colour-mapped pixels.  `HEIGHT` writes the unclamped field values
-to a scalar surface for numerical inputs and ignores the colour ramp.  A height cannot be the final result of a
-filter, so a `HEIGHT` effect must be read by a later effect.  `NATIVE` is unsupported.
+to a scalar surface for numerical inputs and ignores the colour ramp.  Use @VectorFilter.Evaluate() to read a final
+height field directly or connect it to a numerical input for an image filter. The supported formats are `IMAGE` and
+`HEIGHT`.
 
 *********************************************************************************************************************/
 
@@ -962,65 +981,110 @@ static ERR CELLSTRUCTUREFX_SET_OutputMode(extCellStructureFX *Self, FOM Value)
 /*********************************************************************************************************************
 
 -FIELD-
-PeriodX: Repeats the pattern horizontally after this number of macro-cells.
+PeriodX: Repeats the pattern horizontally after this number of lattice units.
 
-A macro-cell is the repeating unit of the #Tiling.  It measures one lattice unit for the rectangular tilings, and
-2&radic;2, 2&radic;3 and &radic;10 lattice units for `CROSS_2`, `CROSS_3` and `BISQUARE`.  The value must lie in the
-range [0, 65536], and 0, the default, disables horizontal repetition.  The warp of #WarpAmplitude repeats with the
-same period, so a warped pattern still tiles seamlessly.  A periodic pattern cannot be rotated.
+Each preset repeats after one lattice unit, so a positive value wraps the point process, warp turbulence and
+direction-field lookup every `PeriodX` units along X with no seam. The value must lie in the range [0, 8192], and 0,
+the default, disables horizontal repetition. A periodic pattern cannot be rotated.
 
 *********************************************************************************************************************/
 
 static ERR CELLSTRUCTUREFX_SET_PeriodX(extCellStructureFX *Self, int Value)
 {
-   if ((Value < 0) or (Value > CELLSTRUCTURE_MAX_PERIOD)) return ERR::OutOfRange;
+   if (Value < 0 or Value > pf::MAX_PERIOD) return ERR::OutOfRange;
    return update_cellstructure(Self, Self->PeriodX, Value);
 }
 
 /*********************************************************************************************************************
 
 -FIELD-
-PeriodY: Repeats the pattern vertically after this number of macro-cells.
+PeriodY: Repeats the pattern vertically after this number of lattice units.
 
-The value must lie in the range [0, 65536], and 0, the default, disables vertical repetition.  The `BRICK` tiling
-requires an even period and the `STAGGERED` tiling a multiple of 3, or the effect will fail to draw.  See #PeriodX.
+The value must lie in the range [0, 8192], and 0, the default, disables vertical repetition. `BRICK` requires an even
+PeriodY and `STAGGERED` requires a multiple of 3. See #PeriodX.
 
 *********************************************************************************************************************/
 
 static ERR CELLSTRUCTUREFX_SET_PeriodY(extCellStructureFX *Self, int Value)
 {
-   if ((Value < 0) or (Value > CELLSTRUCTURE_MAX_PERIOD)) return ERR::OutOfRange;
+   if (Value < 0 or Value > pf::MAX_PERIOD) return ERR::OutOfRange;
    return update_cellstructure(Self, Self->PeriodY, Value);
 }
 
 /*********************************************************************************************************************
 
 -FIELD-
-Seed: Selects the tiles, subdivisions, feature positions, orientations, cell values and warp.
+RescaleX: Divides the rotated lattice X coordinate.
 
-Any 64-bit value is accepted, including 0, which is the default.  The same seed always produces the same pattern.
+Defaults to 1. The range is [0.0001, 10000].
 
 *********************************************************************************************************************/
 
-static ERR CELLSTRUCTUREFX_SET_Seed(extCellStructureFX *Self, int64_t Value)
+static ERR CELLSTRUCTUREFX_SET_RescaleX(extCellStructureFX *Self, double Value)
 {
-   return update_cellstructure(Self, Self->Seed, Value);
+   return update_cellstructure_range(Self, Self->RescaleX, Value, 0.0001, 10000);
 }
 
 /*********************************************************************************************************************
 
 -FIELD-
-Smoothness: Rounds the corners of the cellular windows.
+Resolution: Sets the reference sampling scale, in pixels.
 
-At 0, the default, the cellular window follows the exact polygonal boundary of each cell.  At 1, the boundary is
-replaced by quadratic B&eacute;zier arcs through eight points on it, which softens polygons into pebbles, droplets
-and biological cells.  Intermediate values blend the two.  The value must lie in the range [0, 1].
+The full raster width divided by Resolution gives the lattice zoom. Defaults to 20.
+Valid values range from 1 to 65,535.
+
+*********************************************************************************************************************/
+
+static ERR CELLSTRUCTUREFX_SET_Resolution(extCellStructureFX *Self, int Value)
+{
+   if (Value < 1 or Value > CELLSTRUCTURE_MAX_RESOLUTION) return ERR::OutOfRange;
+   return update_cellstructure(Self, Self->Resolution, Value);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+ShiftX: Translates the sampling position along X.
+
+The unit is one full raster width. Defaults to 0. The reference parameter-generation workflow uses 10. The range is
+[-8192, 8192].
+
+*********************************************************************************************************************/
+
+static ERR CELLSTRUCTUREFX_SET_ShiftX(extCellStructureFX *Self, double Value)
+{
+   return update_cellstructure_range(Self, Self->ShiftX, Value, -8192, 8192);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+ShiftY: Translates the sampling position along Y.
+
+The unit is one full raster height. Defaults to 0. The reference parameter-generation workflow uses 10. The range
+is [-8192, 8192].
+
+*********************************************************************************************************************/
+
+static ERR CELLSTRUCTUREFX_SET_ShiftY(extCellStructureFX *Self, double Value)
+{
+   return update_cellstructure_range(Self, Self->ShiftY, Value, -8192, 8192);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+Smoothness: Rounds the cellular window boundary in two stages.
+
+From 0 to 1, interpolates from the polygon to a chord between edge midpoints. From 1 to 2, interpolates
+from the chord to a quadratic curve. Defaults to 0.5. The range is [0, 2].
 
 *********************************************************************************************************************/
 
 static ERR CELLSTRUCTUREFX_SET_Smoothness(extCellStructureFX *Self, double Value)
 {
-   return update_cellstructure_range(Self, Self->Smoothness, Value, 0.0, 1.0);
+   const auto &range = glCellStructureParams[CS_SMOOTHNESS];
+   return update_cellstructure_range(Self, Self->Smoothness, Value, range.MinLimit, range.MaxLimit);
 }
 
 /*********************************************************************************************************************
@@ -1046,121 +1110,171 @@ static ERR CELLSTRUCTUREFX_SET_Stops(extCellStructureFX *Self, std::span<const G
 /*********************************************************************************************************************
 
 -FIELD-
-Subdivision: The probability that a tile splits into smaller tiles.
+Threshold: Sets the raw cutoff for the structure preview.
 
-Each tile draws a seeded value and splits when it is below Subdivision.  Near-square tiles split into four and
-elongated tiles into two, which produces clustered, multi-scale cells.  The value must lie in the range [0, 1] and
-defaults to 0.  A value of 0.5 reproduces the clustered tilings of Baldi et al.
-
-*********************************************************************************************************************/
-
-static ERR CELLSTRUCTUREFX_SET_Subdivision(extCellStructureFX *Self, double Value)
-{
-   return update_cellstructure_range(Self, Self->Subdivision, Value, 0.0, 1.0);
-}
-
-/*********************************************************************************************************************
-
--FIELD-
-Threshold: The intensity at which `STRUCTURE` output changes from 0 to 1.
-
-The value must lie in the range [0, 1] and defaults to 0.5.  Lower thresholds enlarge the cells of the structure map.
+Used when #Mode is `STRUCTURE`. Values at or above the cutoff are included. Defaults to 0.5. The range is [0, 1].
 
 *********************************************************************************************************************/
 
 static ERR CELLSTRUCTUREFX_SET_Threshold(extCellStructureFX *Self, double Value)
 {
-   return update_cellstructure_range(Self, Self->Threshold, Value, 0.0, 1.0);
+   const auto &range = glCellStructureParams[CS_THRESHOLD];
+   return update_cellstructure_range(Self, Self->Threshold, Value, range.MinLimit, range.MaxLimit);
 }
 
 /*********************************************************************************************************************
 
 -FIELD-
-ThresholdSoftness: The width of the transition around #Threshold in `STRUCTURE` output.
+ThresholdSoftness: Sets the width of the transition around #Threshold.
 
-A positive value replaces the hard step with a Hermite transition from `Threshold - ThresholdSoftness / 2` to
-`Threshold + ThresholdSoftness / 2`.  The value must lie in the range [0, 1] and defaults to 0.
-At zero softness, `IMAGE` averages four binary samples per pixel and `HEIGHT` returns a single binary sample.
+A positive value applies a smooth transition. At the default of 0, height output uses one binary sample
+per pixel and image output averages four subpixel threshold samples. The range is [0, 1].
 
 *********************************************************************************************************************/
 
 static ERR CELLSTRUCTUREFX_SET_ThresholdSoftness(extCellStructureFX *Self, double Value)
 {
-   return update_cellstructure_range(Self, Self->ThresholdSoftness, Value, 0.0, 1.0);
+   return update_cellstructure_range(Self, Self->ThresholdSoftness, Value, 0, 1);
 }
 
 /*********************************************************************************************************************
 
 -FIELD-
-TileBlend: Morphs the cells from Voronoi polygons (0) to the rectangular tiles (1).
+TileBlend: Blends Voronoi ownership with distance to the pavement edges.
 
-At 0, the default, cells are the Euclidean Voronoi cells of the feature points.  At 1, each cell is the tile that holds
-its feature point, which gives masonry, paving and parquet.  Intermediate values blend the two distances, which is
-slower to draw unless #Smoothness is 1.  The value must lie in the range [0, 1].
+A value of 0, the default, uses #WindowNorm around the jittered seeds. A value of 1 follows the tiles. The range is
+[0, 1].
 
 *********************************************************************************************************************/
 
 static ERR CELLSTRUCTUREFX_SET_TileBlend(extCellStructureFX *Self, double Value)
 {
-   return update_cellstructure_range(Self, Self->TileBlend, Value, 0.0, 1.0);
+   return update_cellstructure_range(Self, Self->TileBlend, Value, 0, 1);
 }
 
 /*********************************************************************************************************************
 
 -FIELD-
-Tiling: Selects the procedural tiling that positions the feature points.
+Tiling: Selects one of the 18 reference point-process presets.
 Lookup: CST
 
-`REGULAR` is a square grid, `BRICK` offsets alternate rows by half a tile and `STAGGERED` offsets rows by successive
-thirds.  `IRREGULAR` varies both the row heights and the column widths, and `IRREGULAR_X` varies only the column
-widths, as in coursed ashlar.  `CROSS_2` and `CROSS_3` interlock horizontal and vertical bars with 2:1 and 3:1
-aspect ratios, as in herringbone parquet.  `BISQUARE` is the Pythagorean tiling of large and small squares.
+Defaults to `REGULAR` (preset 0). Subdivision and relaxation belong to the preset.
 
 *********************************************************************************************************************/
 
 static ERR CELLSTRUCTUREFX_SET_Tiling(extCellStructureFX *Self, CST Value)
 {
-   if ((int(Value) < int(CST::REGULAR)) or (int(Value) > int(CST::BISQUARE))) return ERR::OutOfRange;
+   if (int(Value) < 0 or int(Value) >= pf::PRESET_COUNT) return ERR::OutOfRange;
    return update_cellstructure(Self, Self->Tiling, Value);
 }
 
 /*********************************************************************************************************************
 
 -FIELD-
-WarpAmplitude: Displaces the pattern with fractal gradient noise, in lattice units.
+WarpAmplitude: Sets the initial amplitude of the reference turbulence.
 
-Each sample is displaced by up to twice this amplitude, which bends straight tile edges into natural irregularity.
-The value must lie in the range [0, 2] and defaults to 0, which disables the warp.
+Displacements use normalised raster coordinates and four value-noise octaves. Defaults to 0. The range is [0, 16].
 
 *********************************************************************************************************************/
 
 static ERR CELLSTRUCTUREFX_SET_WarpAmplitude(extCellStructureFX *Self, double Value)
 {
-   return update_cellstructure_range(Self, Self->WarpAmplitude, Value, 0.0, 2.0);
+   return update_cellstructure_range(Self, Self->WarpAmplitude, Value, 0, 16);
 }
 
 /*********************************************************************************************************************
 
 -FIELD-
-WarpOctaves: The number of noise octaves summed by the warp.
+WarpFrequency: Scales the input coordinates of the turbulence.
 
-Each octave doubles the frequency and halves the amplitude of the last.  The value must lie in the range [1, 8] and
-defaults to 4.  It has no effect unless #WarpAmplitude is set.
+Defaults to 0.75. The range is [0, 64].
 
 *********************************************************************************************************************/
 
-static ERR CELLSTRUCTUREFX_SET_WarpOctaves(extCellStructureFX *Self, int Value)
+static ERR CELLSTRUCTUREFX_SET_WarpFrequency(extCellStructureFX *Self, double Value)
 {
-   if ((Value < 1) or (Value > 8)) return ERR::OutOfRange;
-   return update_cellstructure(Self, Self->WarpOctaves, Value);
+   return update_cellstructure_range(Self, Self->WarpFrequency, Value, 0, 64);
 }
 
-#include "filter_cellstructure_def.c"
+/*********************************************************************************************************************
+
+-FIELD-
+WarpGain: Multiplies the turbulence amplitude between successive octaves.
+
+Defaults to 0.4. The range is [0, 4].
+
+*********************************************************************************************************************/
+
+static ERR CELLSTRUCTUREFX_SET_WarpGain(extCellStructureFX *Self, double Value)
+{
+   return update_cellstructure_range(Self, Self->WarpGain, Value, 0, 4);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+WindowArity: Controls the angular resolution of the cellular boundary.
+
+The number of sectors is 2 raised to the nearest integer arity. Defaults to 3. The range is [1, 10].
+
+*********************************************************************************************************************/
+
+static ERR CELLSTRUCTUREFX_SET_WindowArity(extCellStructureFX *Self, double Value)
+{
+   return update_cellstructure_range(Self, Self->WindowArity, Value, 1, 10);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+WindowDecay: Controls the exponential falloff of the cellular window.
+
+Defaults to 1. A decay of 0 gives a linear profile from seed to boundary. The range is [0, 128].
+
+*********************************************************************************************************************/
+
+static ERR CELLSTRUCTUREFX_SET_WindowDecay(extCellStructureFX *Self, double Value)
+{
+   return update_cellstructure_range(Self, Self->WindowDecay, Value, 0, 128);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+WindowNorm: Selects the distance norm used for window weights and ownership.
+
+The range from 1 to 3 passes through Manhattan, Euclidean and Chebyshev distances. Defaults to Euclidean. The range
+is [1, 3].
+
+*********************************************************************************************************************/
+
+static ERR CELLSTRUCTUREFX_SET_WindowNorm(extCellStructureFX *Self, double Value)
+{
+   return update_cellstructure_range(Self, Self->WindowNorm, Value, 1, 3);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+WindowShape: Selects the regular window and its footprint.
+Lookup: CSW
+
+Shape 0 divides the weighted sum by the sum of window weights. Shape 1, the default, omits this
+normalisation. Shapes 2 and 3 use a triangle or a box. The footprint also scales feature decay.
+
+*********************************************************************************************************************/
+
+static ERR CELLSTRUCTUREFX_SET_WindowShape(extCellStructureFX *Self, CSW Value)
+{
+   if (int(Value) < 0 or int(Value) > int(CSW::BOX)) return ERR::OutOfRange;
+   return update_cellstructure(Self, Self->WindowShape, Value);
+}
 
 /*********************************************************************************************************************
 
 -FIELD-
 XMLDef: Describes the primitive using the @FilterEffect.XMLDef format.
+
 -END-
 
 *********************************************************************************************************************/
@@ -1168,71 +1282,95 @@ XMLDef: Describes the primitive using the @FilterEffect.XMLDef format.
 ERR cellstructure_xml(const extFilterEffect &Base, filter_xml_element &Element)
 {
    const auto &effect = (const extCellStructureFX &)Base;
-   auto same_length = [](const Unit &A, const Unit &B) {
-      return (A.Value IS B.Value) and (A.scaled() IS B.scaled());
-   };
-
+   const auto &defaults = pf::glCellStructureDefaults;
    Element.Name = "xvg:feCellStructure";
-   if (effect.Seed) Element.attribute("seed", effect.Seed);
-
-   static constexpr std::string_view tilings[] = {
-      "regular", "brick", "staggered", "irregular", "irregular-x", "cross-2", "cross-3", "bisquare"
-   };
-   if (effect.Tiling != CST::REGULAR) Element.attribute("tiling", tilings[int(effect.Tiling)]);
-   if (effect.Subdivision != 0) Element.attribute("subdivision", effect.Subdivision);
-
-   const Unit default_cell(0.125, FD_SCALED);
-   if ((not same_length(effect.CellWidth, default_cell)) or (not same_length(effect.CellHeight, default_cell))) {
-      if (same_length(effect.CellWidth, effect.CellHeight)) {
-         Element.attribute("cellSize", format_filter_xml_unit(Element, effect.CellWidth));
-      }
-      else Element.attribute("cellSize", format_filter_xml_units(Element, effect.CellWidth, effect.CellHeight));
-   }
-
-   if ((effect.OriginX.Value != 0) or (effect.OriginY.Value != 0)) {
-      Element.attribute("origin", format_filter_xml_units(Element, effect.OriginX, effect.OriginY));
-   }
-
    if (effect.Angle != 0) Element.attribute("angle", effect.Angle);
-   if (effect.Jitter != 0.5) Element.attribute("jitter", effect.Jitter);
-   if (effect.CellularBlend != 1.0) Element.attribute("cellularBlend", effect.CellularBlend);
-   if (effect.TileBlend != 0) Element.attribute("tileBlend", effect.TileBlend);
-   if (effect.Smoothness != 0) Element.attribute("smoothness", effect.Smoothness);
-   if (effect.MergeRadius != 1.0) Element.attribute("mergeRadius", effect.MergeRadius);
-   if (effect.FeatureFalloff != 1.0) Element.attribute("featureFalloff", effect.FeatureFalloff);
-   if (effect.FeatureAnisotropy != 0) Element.attribute("featureAnisotropy", effect.FeatureAnisotropy);
+   if (effect.ShiftX != defaults.Transform.ShiftX) Element.attribute("shiftX", effect.ShiftX);
+   if (effect.ShiftY != defaults.Transform.ShiftY) Element.attribute("shiftY", effect.ShiftY);
+   if (effect.RescaleX != defaults.Transform.RescaleX) Element.attribute("rescaleX", effect.RescaleX);
+   if (effect.Jitter != pf::DEFAULT_JITTER) Element.attribute("jitter", effect.Jitter);
+   if (effect.CellularBlend != defaults.Window.Blend) Element.attribute("cellularBlend", effect.CellularBlend);
+   if (effect.TileBlend != defaults.Window.TileBlend) Element.attribute("tileBlend", effect.TileBlend);
+   if (effect.Smoothness != defaults.Window.Smoothness) Element.attribute("smoothness", effect.Smoothness);
+   if (effect.WindowArity != defaults.Window.Arity) Element.attribute("windowArity", effect.WindowArity);
+   if (effect.WindowNorm != defaults.Window.Norm) Element.attribute("windowNorm", effect.WindowNorm);
+   if (effect.WindowDecay != defaults.Window.Decay) Element.attribute("windowDecay", effect.WindowDecay);
+   if (effect.FeatureNorm != defaults.Feature.Norm) Element.attribute("featureNorm", effect.FeatureNorm);
+   if (effect.FeatureCorrelation != defaults.Feature.Correlation) {
+      Element.attribute("featureCorrelation", effect.FeatureCorrelation);
+   }
+   if (effect.FeatureAnisotropy != defaults.Feature.Anisotropy) {
+      Element.attribute("featureAnisotropy", effect.FeatureAnisotropy);
+   }
+   if (effect.FeatureDecay != defaults.Feature.Decay) Element.attribute("featureDecay", effect.FeatureDecay);
+   if (effect.FeatureDecayVariation != defaults.Feature.DecayVariation) {
+      Element.attribute("featureDecayVariation", effect.FeatureDecayVariation);
+   }
+   if (effect.FeatureCycles != defaults.Feature.Frequency / 2) Element.attribute("featureCycles", effect.FeatureCycles);
+   if (effect.FeatureInversion != 0) Element.attribute("featureInversion", effect.FeatureInversion);
+   if (effect.FeatureThickness != defaults.Feature.Thickness) {
+      Element.attribute("featureThickness", effect.FeatureThickness);
+   }
+   if (effect.FeatureCurvature != defaults.Feature.Curvature) {
+      Element.attribute("featureCurvature", effect.FeatureCurvature);
+   }
    if (effect.FeatureAngle != 0) Element.attribute("featureAngle", effect.FeatureAngle);
-   if (effect.FeatureAngleJitter != 0) Element.attribute("featureAngleJitter", effect.FeatureAngleJitter);
-   if (effect.FeatureJitter != 0) Element.attribute("featureJitter", effect.FeatureJitter);
-   if (effect.WarpAmplitude != 0) Element.attribute("warpAmplitude", effect.WarpAmplitude);
-   if (effect.WarpOctaves != 4) Element.attribute("warpOctaves", effect.WarpOctaves);
-
-   static constexpr std::string_view modes[] = { "intensity", "structure", "cell-distance", "cell-id" };
-   if (effect.Mode != CSM::INTENSITY) Element.attribute("mode", modes[int(effect.Mode)]);
+   if (effect.FeatureOrientation != 0) Element.attribute("featureOrientation", effect.FeatureOrientation);
+   if (effect.CarrierPhase != 0) Element.attribute("carrierPhase", effect.CarrierPhase);
+   if (effect.CarrierPhaseJitter != 0) Element.attribute("carrierPhaseJitter", effect.CarrierPhaseJitter);
+   if (effect.WarpAmplitude != defaults.Transform.Turbulence) Element.attribute("warpAmplitude", effect.WarpAmplitude);
+   if (effect.WarpGain != pf::DEFAULT_WARP_GAIN) Element.attribute("warpGain", effect.WarpGain);
+   if (effect.WarpFrequency != defaults.Transform.NoiseFrequency) {
+      Element.attribute("warpFrequency", effect.WarpFrequency);
+   }
    if (effect.Threshold != 0.5) Element.attribute("threshold", effect.Threshold);
    if (effect.ThresholdSoftness != 0) Element.attribute("thresholdSoftness", effect.ThresholdSoftness);
-
-   if ((effect.PeriodX != 0) or (effect.PeriodY != 0)) {
+   if (effect.FieldStrength != 1) Element.attribute("fieldStrength", effect.FieldStrength);
+   if (effect.Resolution != defaults.Transform.Resolution) Element.attribute("resolution", effect.Resolution);
+   if (effect.FeatureMinKernels != defaults.Feature.MinKernels) {
+      Element.attribute("featureMinKernels", effect.FeatureMinKernels);
+   }
+   if (effect.FeatureMaxKernels != defaults.Feature.MaxKernels) {
+      Element.attribute("featureMaxKernels", effect.FeatureMaxKernels);
+   }
+   if (effect.PeriodX != 0 or effect.PeriodY != 0) {
       if (effect.PeriodX IS effect.PeriodY) Element.attribute("period", effect.PeriodX);
       else Element.attribute("period", Element.number(effect.PeriodX) + ' ' + Element.number(effect.PeriodY));
    }
+   static constexpr std::string_view tilings[] = {
+      "regular", "regular-subdivided", "regular-relaxed", "regular-subdivided-relaxed", "brick", "staggered",
+      "irregular", "irregular-subdivided", "irregular-x", "irregular-x-subdivided", "cross-2",
+      "cross-2-subdivided", "cross-3", "cross-3-subdivided", "bisquare", "bisquare-subdivided", "pavement",
+      "pavement-subdivided"
+   };
+   if (effect.Tiling != CST(defaults.Points.Preset)) Element.attribute("tiling", tilings[int(effect.Tiling)]);
+   static constexpr std::string_view shapes[] = {
+      "normalised-exponential", "exponential", "triangle", "box"
+   };
+   if (effect.WindowShape != CSW(defaults.Window.Shape)) {
+      Element.attribute("windowShape", shapes[int(effect.WindowShape)]);
+   }
+   static constexpr std::string_view mixtures[] = {
+      "constant", "signed-gabor", "positive-gabor", "priority", "neighbour-max", "markov-placeholder",
+      "reserved-placeholder"
+   };
+   if (effect.FeatureMixture != CSF(defaults.Feature.Mixture)) {
+      Element.attribute("featureMixture", mixtures[int(effect.FeatureMixture)]);
+   }
+   static constexpr std::string_view modes[] = {
+      "intensity", "structure", "cell-distance", "cell-id"
+   };
+   if (effect.Mode != CSM::INTENSITY) Element.attribute("mode", modes[int(effect.Mode)]);
 
    static constexpr std::string_view field_modes[] = { "none", "vector", "angle" };
    if (effect.FieldMode != GBF::NONE) Element.attribute("fieldMode", field_modes[int(effect.FieldMode)]);
-   if (effect.FieldChannel != MCH::LUMINANCE) {
-      bool known = false;
-      for (auto option = clCellStructureFXMCH; option->Name; option++) {
-         if (option->Value != int(effect.FieldChannel)) continue;
-         std::string text(option->Name);
-         text.front() = char(std::tolower(uint8_t(text.front())));
-         Element.attribute("fieldChannel", text);
-         known = true;
-         break;
-      }
-      if (not known) Element.Valid = false;
+   switch (effect.FieldChannel) {
+      case MCH::RED: Element.attribute("fieldChannel", "red"); break;
+      case MCH::GREEN: Element.attribute("fieldChannel", "green"); break;
+      case MCH::BLUE: Element.attribute("fieldChannel", "blue"); break;
+      case MCH::ALPHA: Element.attribute("fieldChannel", "alpha"); break;
+      default: break;
    }
-   if (effect.FieldStrength != 1) Element.attribute("fieldStrength", effect.FieldStrength);
-
    if (effect.OutputMode IS FOM::HEIGHT) Element.attribute("xvg:outputMode", "height");
 
    return colour_ramp_xml(effect, Element);
@@ -1240,44 +1378,56 @@ ERR cellstructure_xml(const extFilterEffect &Base, filter_xml_element &Element)
 
 //********************************************************************************************************************
 
+#include "filter_cellstructure_def.c"
+
 static const FieldArray clCellStructureFXFields[] = {
-   { "ColourMap",          FDF_CPPSTRING|FDF_RW, nullptr, CELLSTRUCTUREFX_SET_ColourMap },
-   { "Stops",              FDF_VECTOR|FDF_STRUCT|FDF_RW, nullptr, CELLSTRUCTUREFX_SET_Stops, "GradientStop" },
-   { "Seed",               FDF_INT64|FDF_RW, nullptr, CELLSTRUCTUREFX_SET_Seed },
-   { "CellWidth",          FDF_UNIT|FDF_RW, nullptr, CELLSTRUCTUREFX_SET_CellWidth },
-   { "CellHeight",         FDF_UNIT|FDF_RW, nullptr, CELLSTRUCTUREFX_SET_CellHeight },
-   { "OriginX",            FDF_UNIT|FDF_RW, nullptr, CELLSTRUCTUREFX_SET_OriginX },
-   { "OriginY",            FDF_UNIT|FDF_RW, nullptr, CELLSTRUCTUREFX_SET_OriginY },
-   { "Angle",              FDF_DOUBLE|FDF_RW, nullptr, CELLSTRUCTUREFX_SET_Angle },
-   { "Subdivision",        FDF_DOUBLE|FDF_RW, nullptr, CELLSTRUCTUREFX_SET_Subdivision },
-   { "Jitter",             FDF_DOUBLE|FDF_RW, nullptr, CELLSTRUCTUREFX_SET_Jitter },
-   { "CellularBlend",      FDF_DOUBLE|FDF_RW, nullptr, CELLSTRUCTUREFX_SET_CellularBlend },
-   { "TileBlend",          FDF_DOUBLE|FDF_RW, nullptr, CELLSTRUCTUREFX_SET_TileBlend },
-   { "Smoothness",         FDF_DOUBLE|FDF_RW, nullptr, CELLSTRUCTUREFX_SET_Smoothness },
-   { "MergeRadius",        FDF_DOUBLE|FDF_RW, nullptr, CELLSTRUCTUREFX_SET_MergeRadius },
-   { "FeatureFalloff",     FDF_DOUBLE|FDF_RW, nullptr, CELLSTRUCTUREFX_SET_FeatureFalloff },
-   { "FeatureAnisotropy",  FDF_DOUBLE|FDF_RW, nullptr, CELLSTRUCTUREFX_SET_FeatureAnisotropy },
-   { "FeatureAngle",       FDF_DOUBLE|FDF_RW, nullptr, CELLSTRUCTUREFX_SET_FeatureAngle },
-   { "FeatureAngleJitter", FDF_DOUBLE|FDF_RW, nullptr, CELLSTRUCTUREFX_SET_FeatureAngleJitter },
-   { "FeatureJitter",      FDF_DOUBLE|FDF_RW, nullptr, CELLSTRUCTUREFX_SET_FeatureJitter },
-   { "WarpAmplitude",      FDF_DOUBLE|FDF_RW, nullptr, CELLSTRUCTUREFX_SET_WarpAmplitude },
-   { "Threshold",          FDF_DOUBLE|FDF_RW, nullptr, CELLSTRUCTUREFX_SET_Threshold },
-   { "ThresholdSoftness",  FDF_DOUBLE|FDF_RW, nullptr, CELLSTRUCTUREFX_SET_ThresholdSoftness },
-   { "FieldStrength",      FDF_DOUBLE|FDF_RW, nullptr, CELLSTRUCTUREFX_SET_FieldStrength },
-   { "Tiling",             FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, CELLSTRUCTUREFX_SET_Tiling, &clCellStructureFXCST },
-   { "Mode",               FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, CELLSTRUCTUREFX_SET_Mode, &clCellStructureFXCSM },
-   { "WarpOctaves",        FDF_INT|FDF_RW, nullptr, CELLSTRUCTUREFX_SET_WarpOctaves },
-   { "PeriodX",            FDF_INT|FDF_RW, nullptr, CELLSTRUCTUREFX_SET_PeriodX },
-   { "PeriodY",            FDF_INT|FDF_RW, nullptr, CELLSTRUCTUREFX_SET_PeriodY },
-   { "OutputMode",         FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, CELLSTRUCTUREFX_SET_OutputMode, &clCellStructureFXFOM },
-   { "FieldMode",          FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, CELLSTRUCTUREFX_SET_FieldMode, &clCellStructureFXGBF },
-   { "FieldChannel",       FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, CELLSTRUCTUREFX_SET_FieldChannel,
-      &clCellStructureFXMCH },
-   { "FieldFilter",        FDF_VIRTUAL|FDF_OBJECT|FDF_RW|FDF_PURE, CELLSTRUCTUREFX_GET_FieldFilter,
-      CELLSTRUCTUREFX_SET_FieldFilter, CLASSID::FILTEREFFECT },
-   { "FieldType",          FDF_VIRTUAL|FDF_INT|FDF_LOOKUP|FDF_RW|FDF_PURE, CELLSTRUCTUREFX_GET_FieldType,
-      CELLSTRUCTUREFX_SET_FieldType, &clCellStructureFXVSF },
-   { "XMLDef",             FDF_VIRTUAL|FDF_CPPSTRING|FDF_STORE|FDF_R|FDF_PURE, FILTEREFFECT_GET_XMLDef },
+   { "ColourMap",              FDF_CPPSTRING|FDF_RW, nullptr, CELLSTRUCTUREFX_SET_ColourMap },
+   { "Stops",                  FDF_VECTOR|FDF_STRUCT|FDF_RW, nullptr, CELLSTRUCTUREFX_SET_Stops, "GradientStop" },
+   { "Angle",                  FDF_DOUBLE|FDF_RW, nullptr, CELLSTRUCTUREFX_SET_Angle },
+   { "ShiftX",                 FDF_DOUBLE|FDF_RW, nullptr, CELLSTRUCTUREFX_SET_ShiftX },
+   { "ShiftY",                 FDF_DOUBLE|FDF_RW, nullptr, CELLSTRUCTUREFX_SET_ShiftY },
+   { "RescaleX",               FDF_DOUBLE|FDF_RW, nullptr, CELLSTRUCTUREFX_SET_RescaleX },
+   { "Jitter",                 FDF_DOUBLE|FDF_RW, nullptr, CELLSTRUCTUREFX_SET_Jitter },
+   { "CellularBlend",          FDF_DOUBLE|FDF_RW, nullptr, CELLSTRUCTUREFX_SET_CellularBlend },
+   { "TileBlend",              FDF_DOUBLE|FDF_RW, nullptr, CELLSTRUCTUREFX_SET_TileBlend },
+   { "Smoothness",             FDF_DOUBLE|FDF_RW, nullptr, CELLSTRUCTUREFX_SET_Smoothness },
+   { "WindowArity",            FDF_DOUBLE|FDF_RW, nullptr, CELLSTRUCTUREFX_SET_WindowArity },
+   { "WindowNorm",             FDF_DOUBLE|FDF_RW, nullptr, CELLSTRUCTUREFX_SET_WindowNorm },
+   { "WindowDecay",            FDF_DOUBLE|FDF_RW, nullptr, CELLSTRUCTUREFX_SET_WindowDecay },
+   { "FeatureNorm",            FDF_DOUBLE|FDF_RW, nullptr, CELLSTRUCTUREFX_SET_FeatureNorm },
+   { "FeatureCorrelation",     FDF_DOUBLE|FDF_RW, nullptr, CELLSTRUCTUREFX_SET_FeatureCorrelation },
+   { "FeatureAnisotropy",      FDF_DOUBLE|FDF_RW, nullptr, CELLSTRUCTUREFX_SET_FeatureAnisotropy },
+   { "FeatureDecay",           FDF_DOUBLE|FDF_RW, nullptr, CELLSTRUCTUREFX_SET_FeatureDecay },
+   { "FeatureDecayVariation",  FDF_DOUBLE|FDF_RW, nullptr, CELLSTRUCTUREFX_SET_FeatureDecayVariation },
+   { "FeatureCycles",          FDF_DOUBLE|FDF_RW, nullptr, CELLSTRUCTUREFX_SET_FeatureCycles },
+   { "FeatureInversion",       FDF_DOUBLE|FDF_RW, nullptr, CELLSTRUCTUREFX_SET_FeatureInversion },
+   { "FeatureThickness",       FDF_DOUBLE|FDF_RW, nullptr, CELLSTRUCTUREFX_SET_FeatureThickness },
+   { "FeatureCurvature",       FDF_DOUBLE|FDF_RW, nullptr, CELLSTRUCTUREFX_SET_FeatureCurvature },
+   { "FeatureAngle",           FDF_DOUBLE|FDF_RW, nullptr, CELLSTRUCTUREFX_SET_FeatureAngle },
+   { "FeatureOrientation",     FDF_DOUBLE|FDF_RW, nullptr, CELLSTRUCTUREFX_SET_FeatureOrientation },
+   { "CarrierPhase",           FDF_DOUBLE|FDF_RW, nullptr, CELLSTRUCTUREFX_SET_CarrierPhase },
+   { "CarrierPhaseJitter",     FDF_DOUBLE|FDF_RW, nullptr, CELLSTRUCTUREFX_SET_CarrierPhaseJitter },
+   { "WarpAmplitude",          FDF_DOUBLE|FDF_RW, nullptr, CELLSTRUCTUREFX_SET_WarpAmplitude },
+   { "WarpGain",               FDF_DOUBLE|FDF_RW, nullptr, CELLSTRUCTUREFX_SET_WarpGain },
+   { "WarpFrequency",          FDF_DOUBLE|FDF_RW, nullptr, CELLSTRUCTUREFX_SET_WarpFrequency },
+   { "Threshold",              FDF_DOUBLE|FDF_RW, nullptr, CELLSTRUCTUREFX_SET_Threshold },
+   { "ThresholdSoftness",      FDF_DOUBLE|FDF_RW, nullptr, CELLSTRUCTUREFX_SET_ThresholdSoftness },
+   { "FieldStrength",          FDF_DOUBLE|FDF_RW, nullptr, CELLSTRUCTUREFX_SET_FieldStrength },
+   { "Resolution",             FDF_INT|FDF_RW, nullptr, CELLSTRUCTUREFX_SET_Resolution },
+   { "FeatureMinKernels",      FDF_INT|FDF_RW, nullptr, CELLSTRUCTUREFX_SET_FeatureMinKernels },
+   { "FeatureMaxKernels",      FDF_INT|FDF_RW, nullptr, CELLSTRUCTUREFX_SET_FeatureMaxKernels },
+   { "PeriodX",                FDF_INT|FDF_RW, nullptr, CELLSTRUCTUREFX_SET_PeriodX },
+   { "PeriodY",                FDF_INT|FDF_RW, nullptr, CELLSTRUCTUREFX_SET_PeriodY },
+   { "Tiling",                 FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, CELLSTRUCTUREFX_SET_Tiling, &clCellStructureFXCST },
+   { "WindowShape",            FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, CELLSTRUCTUREFX_SET_WindowShape, &clCellStructureFXCSW },
+   { "FeatureMixture",         FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, CELLSTRUCTUREFX_SET_FeatureMixture, &clCellStructureFXCSF },
+   { "Mode",                   FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, CELLSTRUCTUREFX_SET_Mode, &clCellStructureFXCSM },
+   { "OutputMode",             FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, CELLSTRUCTUREFX_SET_OutputMode, &clCellStructureFXFOM },
+   { "FieldMode",              FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, CELLSTRUCTUREFX_SET_FieldMode, &clCellStructureFXGBF },
+   { "FieldChannel",           FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, CELLSTRUCTUREFX_SET_FieldChannel, &clCellStructureFXMCH },
+   { "FieldFilter",            FDF_VIRTUAL|FDF_OBJECT|FDF_RW|FDF_PURE, CELLSTRUCTUREFX_GET_FieldFilter, CELLSTRUCTUREFX_SET_FieldFilter, CLASSID::FILTEREFFECT },
+   { "FieldType",              FDF_VIRTUAL|FDF_INT|FDF_LOOKUP|FDF_RW|FDF_PURE, CELLSTRUCTUREFX_GET_FieldType, CELLSTRUCTUREFX_SET_FieldType, &clCellStructureFXVSF },
+   { "XMLDef",                 FDF_VIRTUAL|FDF_CPPSTRING|FDF_STORE|FDF_R|FDF_PURE, FILTEREFFECT_GET_XMLDef },
    END_FIELD
 };
 
@@ -1307,11 +1457,10 @@ filter_operation describe_cellstructurefx(const extFilterEffect *Effect)
       .Sampling = [](const filter_step &Step) {
          const auto &fx = *(const extCellStructureFX *)Step.Effect;
 
-         // Copies of a periodic feature read a standard field source at their original position, which can lie
-         // anywhere in the first period, even on a partial draw.
+         // Copies of a periodic feature read a standard field source at their canonical position in the first period,
+         // even on a partial draw.
 
-         const bool periodic = (fx.PeriodX > 0) or (fx.PeriodY > 0);
-         const bool whole = periodic and cellstructure_steered(&fx) and
+         const bool whole = fx.periodic() and fx.uses_field() and
             std::ranges::any_of(Step.Inputs, [](const auto &Input) {
                return (Input.Role IS filter_input_role::NAMED) and (Input.Source != VSF::NONE) and
                   (Input.Source != VSF::REFERENCE);
@@ -1325,28 +1474,30 @@ filter_operation describe_cellstructurefx(const extFilterEffect *Effect)
 }
 
 //********************************************************************************************************************
-// Distance in scene pixels by which a standard field source must extend beyond the drawn area to reach every kernel
-// centre that affects it.  A sample is displaced by the warp, then reaches its owner within the lattice REACH or a
-// merging feature within MergeRadius, and that feature's kernel centre lies within the diagonal of its tile.  One
-// pixel is added for the interpolation taps of the field and one for the subpixel taps of structure output.
+// Account for the local pavement and for the distance turbulence can move the field lookup.
 
 std::pair<double, double> cellstructure_map_reach(const extFilterEffect *Base, const filter_render_context &Render)
 {
    const auto &fx = *(const extCellStructureFX *)Base;
-   if (not cellstructure_steered(&fx)) return {};
+   if (not fx.uses_field()) return {};
 
    primitive_frame frame;
    if (not frame.init(Render)) return {};
    const auto domain = frame.map(Render.FilterRegion);
-   const double cell = std::max(resolve_unit(fx.CellWidth, domain.width()),
-      resolve_unit(fx.CellHeight, domain.height()));
-
-   double reach = 2 * std::numbers::sqrt2 * fx.WarpAmplitude + std::max(cs::lattice::REACH, fx.MergeRadius);
-   if (fx.FeatureJitter > 0) reach += cs::MAX_TILE_DIAGONAL;
-   const double radius = reach * cell;
-   if (not std::isfinite(radius)) return {};
-
-   const auto transform = frame.transform(Render.ToScene);
-   return { (radius * std::hypot(transform.sx, transform.shx)) + 2,
-      (radius * std::hypot(transform.shy, transform.sy)) + 2 };
+   const auto to_scene = frame.transform(Render.ToScene);
+   pf::raster_domain raster;
+   if (not cellstructure_raster(domain, to_scene, frame, raster, fx.periodic())) return {};
+   auto from_lattice = cellstructure_affine(domain, raster, fx.params().Transform, fx.periodic());
+   if (not invert_filter_transform(from_lattice)) return {};
+   from_lattice *= to_scene;
+   constexpr double pavement_reach = 3; // The local search reaches a neighbouring tile in each direction.
+   const double gain = fx.WarpGain;
+   const double warp = fx.WarpAmplitude * (1 + gain + gain * gain + gain * gain * gain);
+   const double warp_x = warp * domain.width(), warp_y = warp * domain.height();
+   return {
+      pavement_reach * (std::abs(from_lattice.sx) + std::abs(from_lattice.shx)) +
+         warp_x * std::abs(to_scene.sx) + warp_y * std::abs(to_scene.shx) + 2,
+      pavement_reach * (std::abs(from_lattice.shy) + std::abs(from_lattice.sy)) +
+         warp_x * std::abs(to_scene.shy) + warp_y * std::abs(to_scene.sy) + 2
+   };
 }

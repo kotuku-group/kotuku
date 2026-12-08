@@ -2899,25 +2899,17 @@ ERR svgState::proc_animate_motion(XTag &Tag, OBJECTPTR Parent) noexcept
       }
    }
 
-   if (!Tag.Children.empty()) {
-      // Search for mpath references, e.g. <mpath xlink:href="#mpathRef"/>
-
-      for (auto &child : Tag.Children) {
-         if ((child.isTag()) and (svg_tag_hash(child) IS kt::strhash("mpath"))) {
-            auto href = child.attrib("xlink:href");
-            if (!href) href = child.attrib("href");
-
-            if (href) {
-               OBJECTPTR path;
-               if (!Self->Scene->findDef(href->c_str(), &path)) {
-                  anim.mpath = (objVector *)path;
-               }
-            }
-         }
+   for (const auto &child : Tag.Children) {
+      if (not svg_tag_is(child, kt::strhash("mpath"))) continue;
+      auto href = child.attrib("xlink:href");
+      if (not href) href = child.attrib("href");
+      if (href and not trim_ws(*href).empty()) {
+         anim.mpath_ref = trim_ws(*href);
+         break;
       }
    }
 
-   if (!anim.is_valid()) {
+   if (anim.mpath_ref.empty() and not anim.is_valid()) {
       Self->Animations.pop_back();
    }
    return ERR::Okay;

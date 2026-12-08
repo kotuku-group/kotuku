@@ -1,0 +1,788 @@
+#!/usr/bin/env origo
+--[[
+CellStructureFX Explorer
+
+CellStructureFX combines a point process, a cellular window and stringed Gabor kernels, and it has more settings
+than can be explored comfortably by hand.  This example draws nine tiles with random settings.  Press Generate for a
+new set, and click a tile to make it active.  The controls on the left show the settings of the active tile, and
+changing them redraws it.  Press Copy SVG to copy the filter of the active tile to the clipboard.
+
+The effect has no seed.  ShiftX and ShiftY move the sampling position through the lattice instead, so they act as
+the seed for each tile.  Some tiles are drawn as a height field under LightingFX, using the tile fill as the albedo.
+--]]
+
+   import 'gui', 'gui/window', 'gui/button', 'gui/combobox', 'gui/slider'
+   include 'vector', 'filter'
+
+local glWindow, glViewport, glStatus, glClipboard, glProbeFilter, glProbeEffect, glTextFill, glHeadingFont
+local glActive:table -- The tile that the controls edit
+local glUpdateTimer  -- Pending timer for a deferred update of the active tile
+local glLastUpdate = 0
+
+glTiles    = array<table> -- One table per tile, holding its vectors, effects and current settings
+glControls = { }          -- Controls keyed by setting name.  Held here so that they are not collected.
+
+TILE_SIZE   <const> = 200
+TILE_GAP    <const> = 16
+BAR_HEIGHT  <const> = 48
+GRID_SIZE   <const> = 3
+TILE_COUNT  <const> = GRID_SIZE * GRID_SIZE
+PANEL_X     <const> = 16
+CONTENT_Y   <const> = 16 + BAR_HEIGHT
+UPDATE_GAP  <const> = 0.1 -- Minimum seconds between updates of the active tile, which limits redraws during a drag
+ACTIVE_STROKE <const> = '#ffb000'
+
+COLUMN_WIDTH = gui.rpixel('380dp')
+COLUMN_GAP   = gui.rpixel('16dp')
+LABEL_WIDTH  = gui.rpixel('100dp')
+STATUS_HEIGHT = gui.rpixel('36dp')
+GRID_X       = PANEL_X + (COLUMN_WIDTH * 2) + COLUMN_GAP + gui.rpixel('24dp')
+
+-- Candidate settings are re-rolled when their output is flat, or when its detail is confined to part of the tile.
+-- The raw field is clamped to [0, 1] and measured by its standard deviation, over the whole tile and in each of
+-- 4 x 4 blocks.  The best of the attempts is kept if none passes.
+
+MIN_CONTRAST     <const> = 0.1  -- Standard deviation required over the whole tile
+MIN_LOCAL        <const> = 0.03 -- Standard deviation that marks a block as detailed
+MIN_DETAILED     <const> = 0.6  -- Fraction of the blocks that must be detailed
+BLOCKS           <const> = 4
+MAX_ATTEMPTS     <const> = 6
+
+glProbeSamples = array<float, (TILE_SIZE * TILE_SIZE)>
+
+-- Names for the enumerated settings, in the order of their constants.
+
+TILINGS <const> = array<str> {
+   'regular', 'regular-subdivided', 'regular-relaxed', 'regular-subdivided-relaxed', 'brick', 'staggered',
+   'irregular', 'irregular-subdivided', 'irregular-x', 'irregular-x-subdivided', 'cross-2', 'cross-2-subdivided',
+   'cross-3', 'cross-3-subdivided', 'bisquare', 'bisquare-subdivided', 'pavement', 'pavement-subdivided'
+}
+
+MIXTURES <const> = array<str> {
+   'constant', 'signed-gabor', 'positive-gabor', 'priority', 'neighbour-max', 'markov-placeholder'
+}
+
+MODES <const> = array<str> { 'intensity', 'structure', 'cell-distance', 'cell-id' }
+
+WINDOW_SHAPES <const> = array<str> { 'normalised-exponential', 'exponential', 'triangle', 'box' }
+
+COLOUR_MAPS <const> = array<str> {
+   'crest', 'flare', 'icefire', 'inferno', 'magma', 'mako', 'plasma', 'rocket', 'viridis'
+}
+
+-- Custom ramps, from dark to light.  Colours are whole 8-bit steps so that the copied stops stay readable.
+
+PALETTES <const> = array<table> {
+   { name = 'wood',   colours = array<int> { 0x3b2210, 0x9a6131, 0xe9bf86 } },
+   { name = 'stone',  colours = array<int> { 0x2d2a26, 0x7d756a, 0xd9d0c1 } },
+   { name = 'moss',   colours = array<int> { 0x102a1c, 0x4f9a60, 0xe8f6c8 } },
+   { name = 'ocean',  colours = array<int> { 0x061a33, 0x1f6f8b, 0xbfeaf2 } },
+   { name = 'ember',  colours = array<int> { 0x1a0505, 0xa3260f, 0xffd166 } },
+   { name = 'denim',  colours = array<int> { 0x1b2a4a, 0x46679e, 0xdfe7f2 } },
+   { name = 'marble', colours = array<int> { 0x3a3d40, 0xb9b4ac, 0xfbf8f2 } }
+}
+
+-- Albedo colours for tiles drawn as a lit height field.
+
+RELIEF_FILLS <const> = array<str> { '#8a9aa4', '#c8b490', '#9fb58a', '#b48a7a', '#a8a2c4', '#d0d0d0' }
+
+-- Layout of the control panel.  Entries with names are enumerated settings, and the others are sliders with a
+-- precision of Places decimals.  Slider ranges cover the values that the randomiser produces.  The palette entry is
+-- not an effect field; it selects the colour ramp or the relief rendering.
+
+PANEL <const> = array<table> {
+   { heading = 'Lattice' },
+   { field = 'tiling',        label = 'Tiling', names = TILINGS },
+   { field = 'resolution',    label = 'Resolution', min = 4, max = 120, places = 0 },
+   { field = 'jitter',        label = 'Jitter', min = 0, max = 1 },
+   { field = 'angle',         label = 'Angle', min = -180, max = 180, places = 1 },
+   { field = 'rescaleX',      label = 'Rescale X', min = 0.1, max = 5 },
+   { field = 'shiftX',        label = 'Shift X', min = 0, max = 10, places = 3 },
+   { field = 'shiftY',        label = 'Shift Y', min = 0, max = 10, places = 3 },
+   { heading = 'Window' },
+   { field = 'windowShape',   label = 'Shape', names = WINDOW_SHAPES },
+   { field = 'cellularBlend', label = 'Cellular Blend', min = 0, max = 1 },
+   { field = 'tileBlend',     label = 'Tile Blend', min = 0, max = 1 },
+   { field = 'smoothness',    label = 'Smoothness', min = 0, max = 2 },
+   { field = 'windowArity',   label = 'Arity', min = 1, max = 10, places = 0 },
+   { field = 'windowDecay',   label = 'Decay', min = 0, max = 8 },
+   { field = 'windowNorm',    label = 'Norm', min = 1, max = 3 },
+   { heading = 'Warp' },
+   { field = 'warpAmplitude', label = 'Amplitude', min = 0, max = 0.2, places = 3 },
+   { field = 'warpFrequency', label = 'Frequency', min = 0, max = 8 },
+   { field = 'warpGain',      label = 'Gain', min = 0, max = 2 },
+   { column = true },
+   { heading = 'Features' },
+   { field = 'featureMixture',        label = 'Mixture', names = MIXTURES },
+   { field = 'featureMinKernels',     label = 'Min Kernels', min = 0, max = 20, places = 0 },
+   { field = 'featureMaxKernels',     label = 'Max Kernels', min = 0, max = 20, places = 0 },
+   { field = 'featureCycles',         label = 'Cycles', min = 0, max = 16 },
+   { field = 'featureCurvature',      label = 'Curvature', min = 0, max = 1 },
+   { field = 'featureThickness',      label = 'Thickness', min = 0, max = 1 },
+   { field = 'featureAnisotropy',     label = 'Anisotropy', min = 0, max = 4 },
+   { field = 'featureCorrelation',    label = 'Correlation', min = 0, max = 1 },
+   { field = 'featureDecay',          label = 'Decay', min = 0, max = 8 },
+   { field = 'featureDecayVariation', label = 'Decay Variation', min = 0, max = 4 },
+   { field = 'featureOrientation',    label = 'Orientation', min = 0, max = 180, places = 1 },
+   { field = 'featureAngle',          label = 'Angle', min = 0, max = 180, places = 1 },
+   { field = 'featureNorm',           label = 'Norm', min = 1, max = 3 },
+   { field = 'featureInversion',      label = 'Inversion', min = 0, max = 1 },
+   { field = 'carrierPhaseJitter',    label = 'Phase Jitter', min = 0, max = 1 },
+   { heading = 'Output' },
+   { field = 'mode',              label = 'Mode', names = MODES },
+   { field = 'threshold',         label = 'Threshold', min = 0, max = 1 },
+   { field = 'thresholdSoftness', label = 'Softness', min = 0, max = 0.5, places = 3 },
+   { field = 'palette',           label = 'Colours', palette = true }
+}
+
+-- Settings of the Gabor kernels, which the constant and Markov mixtures do not use.
+
+KERNEL_FIELDS <const> = array<str> {
+   'featureMinKernels', 'featureMaxKernels', 'featureCycles', 'featureCurvature', 'featureThickness',
+   'featureAnisotropy', 'featureCorrelation', 'featureDecay', 'featureDecayVariation', 'featureOrientation',
+   'featureAngle', 'featureNorm', 'carrierPhaseJitter'
+}
+
+-- Changes to these settings can enable or disable other controls.
+
+AVAILABILITY_FIELDS <const> = array<str> { 'mode', 'warpAmplitude', 'cellularBlend', 'featureMixture' }
+
+----------------------------------------------------------------------------------------------------------------------
+-- Random helpers.  Values are rounded so that the copied XML stays short.
+
+function chance(Probability:num):bool
+   return math.random() < Probability
+end
+
+function round(Value:num!, Places:num):num
+   local scale = 10 ** (Places ?? 2)
+   return math.floor(Value * scale + 0.5) / scale
+end
+
+function between(Low:num, High:num, Places:num):num
+   return round(Low + math.random() * (High - Low), Places)
+end
+
+function pick(Items:array<any>):any
+   return Items[math.random(#Items)]
+end
+
+function makeStops(Colours:array<int>):array<struct<GradientStop>>
+   local stops = array<struct<GradientStop>>
+   local last = #Colours - 1
+   for i, colour in Colours do
+      local stop = struct<GradientStop>
+      stop.offset = i / last
+      stop.rgb.red   = ((colour >> 16) & 255) / 255
+      stop.rgb.green = ((colour >> 8) & 255) / 255
+      stop.rgb.blue  = (colour & 255) / 255
+      stop.rgb.alpha = 1
+      stops.push(stop)
+   end
+   return stops
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Every field that the randomiser touches is assigned on each generation, so that nothing is left over from the
+-- previous settings of a tile.  The setting values are biased towards the defaults where an extreme value tends to
+-- produce a flat or noisy tile.
+
+function randomSettings():table
+   local tiling = math.random(#TILINGS)
+   local subdivided = TILINGS[tiling].endsWith('subdivided') or TILINGS[tiling].endsWith('relaxed')
+
+   local fields = {
+      tiling        = tiling,
+      resolution    = math.random(subdivided ? 24 : 12, subdivided ? 70 : 50),
+      jitter        = between(0, 1),
+      angle         = chance(0.5) ? 0 : between(-45, 45, 1),
+      rescaleX      = chance(0.7) ? 1 : between(0.5, 3),
+      shiftX        = between(0, 10, 3),
+      shiftY        = between(0, 10, 3),
+      windowShape   = math.random(4),
+      cellularBlend = chance(0.3) ? 0 : (chance(0.4) ? 1 : between(0, 1)),
+      tileBlend     = chance(0.6) ? 0 : between(0, 1),
+      smoothness    = between(0, 2),
+      windowArity   = math.random(2, 6),
+      windowDecay   = between(0, 3),
+      windowNorm    = chance(0.6) ? 2 : between(1, 3),
+      warpAmplitude = chance(0.6) ? 0 : between(0.005, 0.05, 3),
+      warpFrequency = between(0.5, 3),
+      warpGain      = between(0.2, 0.6),
+
+      featureMinKernels     = math.random(1, 4),
+      featureCycles         = chance(0.15) ? 0 : between(0.5, 8),
+      featureCurvature      = between(0, 1),
+      featureThickness      = between(0.1, 1),
+      featureAnisotropy     = chance(0.4) ? 0 : between(0, 3),
+      featureCorrelation    = between(0, 1),
+      featureDecay          = between(0.2, 3),
+      featureDecayVariation = chance(0.5) ? 0 : between(0, 3),
+      featureOrientation    = chance(0.3) ? 0 : between(0, 180, 1),
+      featureAngle          = between(0, 180, 1),
+      featureNorm           = chance(0.6) ? 2 : between(1, 3),
+      featureInversion      = chance(0.7) ? 0 : between(0, 1),
+      carrierPhaseJitter    = chance(0.5) ? 0 : between(0, 1),
+      threshold             = between(0.2, 0.6),
+      thresholdSoftness     = chance(0.5) ? 0 : between(0, 0.1, 3)
+   }
+
+   fields.featureMaxKernels = math.min(fields.featureMinKernels + math.random(0, 4), 8)
+
+   -- The Gabor mixtures are weighted above the others because they show the kernels.
+
+   local roll = math.random()
+   if roll < 0.35 then fields.featureMixture = CSF_POSITIVE_GABOR
+   elseif roll < 0.55 then fields.featureMixture = CSF_SIGNED_GABOR
+   elseif roll < 0.7 then fields.featureMixture = CSF_PRIORITY
+   elseif roll < 0.85 then fields.featureMixture = CSF_NEIGHBOUR_MAX
+   elseif roll < 0.95 then fields.featureMixture = CSF_CONSTANT
+   else fields.featureMixture = CSF_MARKOV_PLACEHOLDER end
+
+   -- The constant mixture is only the window, which is flat when the window is regular.
+
+   if fields.featureMixture is CSF_CONSTANT then fields.cellularBlend = math.max(fields.cellularBlend, 0.5) end
+
+   roll = math.random()
+   if roll < 0.7 then fields.mode = CSM_INTENSITY
+   elseif roll < 0.85 then fields.mode = CSM_STRUCTURE
+   elseif roll < 0.93 then fields.mode = CSM_CELL_DISTANCE
+   else fields.mode = CSM_CELL_ID end
+
+   -- Settings that have no effect are returned to their defaults, which keeps them out of the copied XML.
+
+   if fields.mode != CSM_STRUCTURE then fields.{ threshold = 0.5, thresholdSoftness = 0 } end
+   if fields.warpAmplitude is 0 then fields.{ warpFrequency = 0.75, warpGain = 0.4 } end
+   if fields.cellularBlend is 0 then fields.{ smoothness = 0.5, windowArity = 3, windowDecay = 1 } end
+   if fields.featureMixture is CSF_PRIORITY or fields.featureMixture is CSF_NEIGHBOUR_MAX then
+      fields.featureInversion = 0 -- These mixtures bypass inversion
+   end
+
+   local settings = { fields = fields, relief = (fields.mode is CSM_INTENSITY) and chance(0.2) }
+
+   if settings.relief then
+      settings.fill = pick(RELIEF_FILLS)
+      settings.palette = 'relief'
+   else
+      roll = math.random()
+      if roll < 0.15 then
+         settings.palette = 'grey'
+      elseif roll < 0.6 then
+         settings.colourMap = pick(COLOUR_MAPS)
+         settings.palette = settings.colourMap
+      else
+         local palette = pick(PALETTES)
+         settings.stops = makeStops(palette.colours)
+         settings.palette = palette.name
+      end
+   end
+
+   return settings
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Each tile owns two filters: a coloured image, and a height field under lighting.  The tile rectangle switches
+-- between them, and only the effect in use receives the new settings.
+
+function filterDefs():str
+   local defs = array<str>
+   defs.push('<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg">')
+   for i in {0 to TILE_COUNT} do
+      defs.push(f'<filter id="tile{i}" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB">')
+      defs.push('  <xvg:feCellStructure/>')
+      defs.push('</filter>')
+      defs.push(f'<filter id="tile{i}_relief" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB">')
+      defs.push('  <xvg:feCellStructure xvg:outputMode="height" result="height"/>')
+      defs.push('  <xvg:feLighting in="height" in2="SourceGraphic" surfaceScale="3" diffuseConstant="0.8"')
+      defs.push('    specularConstant="0.4" specularExponent="30" ambient="#303030">')
+      defs.push('    <feDistantLight azimuth="225" elevation="50"/>')
+      defs.push('  </xvg:feLighting>')
+      defs.push('</filter>')
+   end
+   defs.push(f'<filter id="probe" filterUnits="userSpaceOnUse" x="0" y="0" width="{TILE_SIZE}" ' ..
+      f'height="{TILE_SIZE}"><xvg:feCellStructure xvg:outputMode="height"/></filter>')
+   defs.push('</svg>')
+   return defs.concat('\n')
+end
+
+function findEffect(ID:str!):<obj, obj>
+   local _, filter = check glViewport.scene.mtFindDef(ID)
+   return filter, obj.find(filter.children('CellStructureFX')[0])
+end
+
+-- Evaluates the raw field of a candidate off-scene, at the size of a tile, and scores it.  A score of MIN_CONTRAST
+-- or more is acceptable.
+
+function deviation(Sum:num, SumSquares:num, Count:num):num
+   if Count is 0 then return 0 end
+   local mean = Sum / Count
+   return math.sqrt(math.max(SumSquares / Count - mean * mean, 0))
+end
+
+function score(Settings:table!):num
+   for field, value in Settings.fields do glProbeEffect[field] = value end
+   if glProbeFilter.mtEvaluate(TILE_SIZE, TILE_SIZE, nil, glProbeSamples) != ERR_Okay then return 0 end
+
+   local block_size = TILE_SIZE / BLOCKS
+   local sums, squares, counts = array<double, (BLOCKS * BLOCKS)>, array<double, (BLOCKS * BLOCKS)>,
+      array<int, (BLOCKS * BLOCKS)>
+   for index, sample in glProbeSamples do
+      if sample != sample then continue end -- NaN
+      local value = math.clamp(sample, 0, 1)
+      local block = math.floor(math.floor(index / TILE_SIZE) / block_size) * BLOCKS +
+         math.floor((index % TILE_SIZE) / block_size)
+      sums[block] += value
+      squares[block] += value * value
+      counts[block] += 1
+   end
+
+   local sum, sum_squares, count, detailed = 0, 0, 0, 0
+   for block in {0 to BLOCKS * BLOCKS} do
+      sum += sums[block]
+      sum_squares += squares[block]
+      count += counts[block]
+      if deviation(sums[block], squares[block], counts[block]) >= MIN_LOCAL then detailed++ end
+   end
+
+   local overall = deviation(sum, sum_squares, count)
+   local fraction = detailed / (BLOCKS * BLOCKS)
+   return (fraction >= MIN_DETAILED) ? overall : overall * fraction
+end
+
+function chooseSettings():table
+   local best:table, best_contrast = nil, -1
+   for _ in {0 to MAX_ATTEMPTS} do
+      local settings = randomSettings()
+      local value = score(settings)
+      if value >= MIN_CONTRAST then return settings end
+      if value > best_contrast then best, best_contrast = settings, value end
+   end
+   return best
+end
+
+function applySettings(Tile:table!, Settings:table!)
+   Tile.settings = Settings
+   local filter, effect = Settings.relief ? Tile.reliefFilter : Tile.filter,
+      Settings.relief ? Tile.reliefEffect : Tile.effect
+   Tile.activeFilter = filter
+
+   for field, value in Settings.fields do effect[field] = value end
+
+   if Settings.stops then
+      effect.stops = Settings.stops
+   else
+      effect.colourMap = Settings.colourMap ? 'cmap:' .. Settings.colourMap : ''
+   end
+
+   Tile.rect.fill = Settings.fill ?? '#000000'
+   Tile.rect.filter = Settings.relief ? f'url(#tile{Tile.index}_relief)' : f'url(#tile{Tile.index})'
+end
+
+function redraw()
+   glViewport.scene.surface.mtScheduleRedraw()
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Control changes are written to the settings of the active tile at once, but the effect is updated at most once in
+-- every UPDATE_GAP seconds.  A change inside the gap schedules a single update at its end, which picks up every change
+-- made in the meantime.
+
+function updateActive()
+   glLastUpdate = mSys.PreciseTime()
+   if glActive then applySettings(glActive, glActive.settings) end
+   redraw()
+end
+
+function cancelUpdate()
+   if glUpdateTimer then
+      mSys.UpdateTimer(glUpdateTimer, 0)
+      glUpdateTimer = nil
+   end
+end
+
+-- Applies a pending update immediately, e.g. before the active tile changes.
+
+function flushUpdate()
+   if glUpdateTimer then
+      cancelUpdate()
+      updateActive()
+   end
+end
+
+function requestUpdate()
+   if glUpdateTimer then return end -- The pending update will include this change
+
+   local wait = UPDATE_GAP - (mSys.PreciseTime() - glLastUpdate) / 1000000
+   if wait <= 0 then
+      updateActive()
+   else
+      _, glUpdateTimer = check mSys.SubscribeTimer(wait, function(Subscriber, Elapsed, Current)
+         glUpdateTimer = nil
+         updateActive()
+         raise ERR_Terminate
+      end)
+   end
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Controls are disabled when the active settings make them irrelevant.  The rules match the defaults that the
+-- randomiser restores for unused settings.
+
+function setEnabled(Field:str!, Enabled:bool)
+   if Enabled then glControls[Field].enable() else glControls[Field].disable() end
+end
+
+function refreshAvailability()
+   local f = glActive.settings.fields
+   local mixture = f.featureMixture
+   local kernels = (mixture != CSF_CONSTANT) and (mixture != CSF_MARKOV_PLACEHOLDER)
+
+   for _, field in KERNEL_FIELDS do setEnabled(field, kernels) end
+   setEnabled('featureInversion', (mixture is CSF_SIGNED_GABOR) or (mixture is CSF_POSITIVE_GABOR) or
+      (mixture is CSF_MARKOV_PLACEHOLDER))
+   setEnabled('threshold', f.mode is CSM_STRUCTURE)
+   setEnabled('thresholdSoftness', f.mode is CSM_STRUCTURE)
+   setEnabled('warpFrequency', f.warpAmplitude > 0)
+   setEnabled('warpGain', f.warpAmplitude > 0)
+   setEnabled('smoothness', f.cellularBlend > 0)
+   setEnabled('windowArity', f.cellularBlend > 0)
+   setEnabled('windowDecay', f.cellularBlend > 0)
+end
+
+-- Reflects the settings of the active tile in the controls, without reporting the changes back.
+
+function syncControls()
+   local settings = glActive.settings
+   for _, def in PANEL do
+      if not def.field then continue end
+      local control = glControls[def.field]
+      if def.palette then
+         control.setText(settings.palette)
+      elseif def.names then
+         control.setText(def.names[settings.fields[def.field]])
+      else
+         control.setValue(settings.fields[def.field], true)
+      end
+   end
+   refreshAvailability()
+end
+
+function setField(Field:str!, Value:num!)
+   if not glActive then return end
+   local fields = glActive.settings.fields
+   fields[Field] = Value
+
+   -- Keep the kernel count range ordered by moving the other bound.
+
+   if Field is 'featureMinKernels' and fields.featureMaxKernels < Value then
+      fields.featureMaxKernels = Value
+      glControls.featureMaxKernels.setValue(Value, true)
+   elseif Field is 'featureMaxKernels' and fields.featureMinKernels > Value then
+      fields.featureMinKernels = Value
+      glControls.featureMinKernels.setValue(Value, true)
+   end
+
+   if Field in AVAILABILITY_FIELDS then refreshAvailability() end
+   requestUpdate()
+end
+
+function setPalette(Name:str!)
+   if not glActive then return end
+   local settings = glActive.settings
+   local fill = settings.fill
+
+   settings.palette   = Name
+   settings.relief    = (Name is 'relief')
+   settings.fill      = nil
+   settings.colourMap = nil
+   settings.stops     = nil
+
+   if settings.relief then
+      settings.fill = fill ?? pick(RELIEF_FILLS)
+   elseif Name in COLOUR_MAPS then
+      settings.colourMap = Name
+   else
+      local palette = PALETTES.find(Palette => Palette.name is Name)
+      if palette then settings.stops = makeStops(palette.colours) end
+   end
+
+   requestUpdate()
+end
+
+function selectTile(Tile:table!)
+   if rawequal(Tile, glActive) then return end
+   flushUpdate() -- Changes intended for the previous tile must not be applied to the new one
+   if glActive then glActive.selection.visibility = VIS_HIDDEN end
+   glActive = Tile
+   Tile.selection.visibility = VIS_VISIBLE
+   syncControls()
+   glStatus.string = f'Editing tile {Tile.index + 1}.'
+   redraw()
+end
+
+function generate()
+   cancelUpdate() -- The settings of the active tile are about to be replaced
+   for _, tile in glTiles do applySettings(tile, chooseSettings()) end
+   if glActive then syncControls() end
+   glStatus.string = 'Click a tile to edit its settings.'
+   redraw()
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- The copied filter declares the Kotuku namespace itself, so that it can be pasted into any SVG document.  It uses
+-- bounding box units, so it reproduces the tile on any 200 x 200 shape.  Resolution is measured in pixels, so a
+-- larger shape shows more cells.
+
+function tileXML(Tile:table!):str
+   local lines = array<str>
+   if Tile.settings.relief then
+      lines.push(f'<!-- Apply to a shape filled with {Tile.settings.fill}, which supplies the albedo. -->')
+   end
+   lines.push('<filter id="cell-structure" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" x="0" y="0" width="1" ' ..
+      'height="1" color-interpolation-filters="sRGB">')
+   lines.push('  ' .. Tile.activeFilter.effectXML)
+   lines.push('</filter>')
+   return lines.concat('\n')
+end
+
+function copyTile(Tile:table)
+   if not Tile then return end
+   flushUpdate() -- The copy must include changes that are still pending
+
+   local xml
+   try
+      xml = tileXML(Tile)
+   except e
+      glStatus.string = f'Tile {Tile.index + 1} could not be serialised: {e.message}'
+      return
+   end
+
+   glClipboard ?= obj.new('clipboard')
+   if glClipboard.mtAddText(xml) is ERR_Okay then
+      glStatus.string = f'Copied tile {Tile.index + 1} to the clipboard.'
+   else
+      glStatus.string = 'The filter could not be copied to the clipboard.'
+   end
+end
+
+-- Each subscription captures its own tile rather than the loop's changing binding.
+
+function subscribeTile(Tile:table!)
+   Tile.viewport.mtSubscribeInput(JTYPE_CROSSING | JTYPE_BUTTON, function(Viewport, Events)
+      local ev:any = Events
+      while ev do
+         if ev.type is JET_CROSSED_IN then
+            Tile.outline.visibility = VIS_VISIBLE
+            redraw()
+         elseif ev.type is JET_CROSSED_OUT then
+            Tile.outline.visibility = VIS_HIDDEN
+            redraw()
+         elseif ev.type is JET_LMB and ev.value > 0 then
+            selectTile(Tile)
+         end
+         ev = ev.next
+      end
+   end)
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- The control panel is laid out in two columns to the left of the tiles.  glX and glY are the layout cursor.
+
+glX, glY, glPanelBottom = PANEL_X, CONTENT_Y, CONTENT_Y
+
+function placeControl(Control:table!)
+   glY += Control.viewport.height + gui.sizing.widget.gap
+   glPanelBottom = math.max(glPanelBottom, glY)
+end
+
+function addHeading(Text:str!)
+   if glY > CONTENT_Y then glY += gui.rpixel('8dp') end
+   glViewport.new('VectorText', {
+      x = glX, y = glY + gui.rpixel('20dp'), string = Text, fill = glTextFill, fontStyle = glHeadingFont
+   })
+   glY += gui.rpixel('30dp')
+end
+
+function addSlider(Def:table!)
+   local places = Def.places ?? 2
+   local slider = gui.slider({
+      target   = glViewport,
+      label    = Def.label,
+      labelPos = 'in-min',
+      valuePos = 'in-max',
+      min      = Def.min,
+      max      = Def.max,
+      step     = 1 / (10 ** places),
+      value    = Def.min,
+      x        = glX,
+      y        = glY,
+      width    = COLUMN_WIDTH,
+      events   = {
+         activate = function(Value:num!)
+            setField(Def.field, round(Value, places))
+         end
+      }
+   })
+   glControls[Def.field] = slider
+   placeControl(slider)
+end
+
+function addChoice(Def:table!, Items:array<table>!, Activate:func!)
+   local combobox = gui.combobox({
+      target     = glViewport,
+      label      = Def.label .. ':',
+      labelWidth = LABEL_WIDTH,
+      x          = glX,
+      y          = glY,
+      width      = COLUMN_WIDTH,
+      items      = Items,
+      events     = { activate = Activate }
+   })
+   glControls[Def.field] = combobox
+   placeControl(combobox)
+end
+
+function nameItems(Names:array<str>!):array<table>
+   local items = array<table>
+   for _, name in Names do items.push({ label = name }) end
+   return items
+end
+
+function paletteItems():array<table>
+   local items = array<table> { { label = 'grey' }, { label = 'relief' }, { group = 'Colour Maps' } }
+   for _, name in COLOUR_MAPS do items.push({ label = name }) end
+   items.push({ group = 'Palettes' })
+   for _, palette in PALETTES do items.push({ label = palette.name }) end
+   return items
+end
+
+function buildPanel()
+   for _, def in PANEL do
+      if def.heading then
+         addHeading(def.heading)
+      elseif def.column then
+         glX += COLUMN_WIDTH + COLUMN_GAP
+         glY = CONTENT_Y
+      elseif def.palette then
+         addChoice(def, paletteItems(), function(Item:table!) setPalette(Item.label) end)
+      elseif def.names then
+         addChoice(def, nameItems(def.names), function(Item:table!)
+            setField(def.field, def.names.indexOf(Item.label))
+         end)
+      else
+         addSlider(def)
+      end
+   end
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+function buildScene()
+   local theme = gui.getTheme(glViewport)
+   glTextFill = theme.window.text.fill ?? 'black'
+   glHeadingFont = gui.fontStyle(table.merge(theme.window.text, { size = '10pt', weight = 700 }))
+
+   obj.new('svg', { target = glViewport, statement = filterDefs() })
+   glProbeFilter, glProbeEffect = findEffect('probe')
+
+   local btn_generate = gui.button({
+      target = glViewport,
+      label  = 'Randomise',
+      tip    = 'Randomise the settings of every tile',
+      x      = PANEL_X,
+      y      = 16,
+      events = { activate = function() generate() end }
+   })
+   glControls.generate = btn_generate
+
+   local btn_copy = gui.button({
+      target = glViewport,
+      label  = 'Copy SVG',
+      tip    = 'Copy the filter of the active tile to the clipboard',
+      x      = PANEL_X + btn_generate.viewport.width + gui.rpixel('8dp'),
+      y      = 16,
+      events = { activate = function() copyTile(glActive) end }
+   })
+   glControls.copy = btn_copy
+
+   -- The status bar spans the bottom edge of the window and follows it when the window is resized.
+
+   local status_bar = glViewport.new('VectorViewport', {
+      x = 0, xOffset = 0, yOffset = 0, height = STATUS_HEIGHT, overflow = 'hidden'
+   })
+
+   -- A translucent tint lightens a dark window and darkens a light one, which keeps the text readable on both.
+
+   local tint = ((theme.scheme ?? theme.palette?.type) is 'dark') ? 'rgb(255 255 255 / .08)' : 'rgb(0 0 0 / .07)'
+   status_bar.new('VectorRectangle', { width = '100%', height = '100%', fill = tint })
+
+   glStatus = status_bar.new('VectorText', {
+      x = PANEL_X, fill = glTextFill, fontStyle = gui.fontStyle(gui.fonts.small)
+   })
+   glStatus.y = math.round((STATUS_HEIGHT + glStatus.displayHeight) / 2 - glStatus.descent)
+
+   buildPanel()
+
+   for i in {0 to TILE_COUNT} do
+      local x = GRID_X + (i % GRID_SIZE) * (TILE_SIZE + TILE_GAP)
+      local y = CONTENT_Y + math.floor(i / GRID_SIZE) * (TILE_SIZE + TILE_GAP)
+
+      local viewport = glViewport.new('VectorViewport', {
+         x = x, y = y, width = TILE_SIZE, height = TILE_SIZE, overflow = 'hidden', cursor = 'hand'
+      })
+
+      local filter, effect = findEffect(f'tile{i}')
+      local relief_filter, relief_effect = findEffect(f'tile{i}_relief')
+
+      local tile = {
+         index        = i,
+         viewport     = viewport,
+         filter       = filter,
+         effect       = effect,
+         reliefFilter = relief_filter,
+         reliefEffect = relief_effect,
+         rect         = viewport.new('VectorRectangle', { width = '100%', height = '100%' }),
+         outline      = viewport.new('VectorRectangle', {
+            x = 1, y = 1, width = TILE_SIZE - 2, height = TILE_SIZE - 2, fill = 'none', stroke = '#ffffff',
+            strokeWidth = 2, visibility = VIS_HIDDEN
+         }),
+         selection    = viewport.new('VectorRectangle', {
+            x = 2, y = 2, width = TILE_SIZE - 4, height = TILE_SIZE - 4, fill = 'none', stroke = ACTIVE_STROKE,
+            strokeWidth = 4, visibility = VIS_HIDDEN
+         })
+      }
+
+      glTiles.push(tile)
+      subscribeTile(tile)
+   end
+
+   generate()
+   selectTile(glTiles[0])
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+   math.randomSeed(mSys.PreciseTime())
+
+   local width  = GRID_X + GRID_SIZE * TILE_SIZE + (GRID_SIZE - 1) * TILE_GAP + 16
+   local height = CONTENT_Y + GRID_SIZE * TILE_SIZE + (GRID_SIZE - 1) * TILE_GAP + 16 + STATUS_HEIGHT
+
+   glWindow = gui.window({
+      title = 'CellStructureFX Explorer', insideWidth = width, insideHeight = height, minWidth = width,
+      minHeight = height
+   })
+
+   glViewport = glWindow.clientViewport()
+
+   buildScene()
+
+   -- The panel can be taller than the tiles at a high interface density.
+
+   if glPanelBottom + 16 + STATUS_HEIGHT > height then
+      height = glPanelBottom + 16 + STATUS_HEIGHT
+      glWindow.sizeHints(width, height)
+      glWindow.resizeClientArea(width, height)
+   end
+
+   glWindow.show()
+   processing.sleep()

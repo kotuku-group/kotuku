@@ -1339,37 +1339,109 @@ static bool read_cellular_attribute(objCellularFX *FX, uint32_t Name, std::strin
    }
 }
 
+template<class FX, class TYPE, size_t N>
+static bool set_cellstructure_lookup(FX *Effect, ERR (FX::*Setter)(TYPE) noexcept, std::string_view Value,
+   const std::string_view (&Names)[N])
+{
+   const auto text = kt::font_traits::trim(Value);
+   for (size_t i = 0; i < N; ++i) {
+      if (iequals(Names[i], text)) return (Effect->*Setter)(TYPE(i)) IS ERR::Okay;
+   }
+   return false;
+}
+
 static bool read_cellular_attribute(objCellStructureFX *FX, uint32_t Name, std::string_view Value)
 {
+   static constexpr std::string_view tilings[] = {
+      "regular", "regular-subdivided", "regular-relaxed", "regular-subdivided-relaxed", "brick", "staggered",
+      "irregular", "irregular-subdivided", "irregular-x", "irregular-x-subdivided", "cross-2",
+      "cross-2-subdivided", "cross-3", "cross-3-subdivided", "bisquare", "bisquare-subdivided", "pavement",
+      "pavement-subdivided"
+   };
+   static constexpr std::string_view shapes[] = { "normalised-exponential", "exponential", "triangle", "box" };
+   static constexpr std::string_view mixtures[] = {
+      "constant", "signed-gabor", "positive-gabor", "priority", "neighbour-max", "markov-placeholder",
+      "reserved-placeholder"
+   };
+   static constexpr std::string_view modes[] = { "intensity", "structure", "cell-distance", "cell-id" };
+
    switch (Name) {
-      case strhash("subdivision"):
-         return set_cellular_number(FX, &objCellStructureFX::setSubdivision, Value);
+      case strhash("carrierPhase"):
+         return set_cellular_number(FX, &objCellStructureFX::setCarrierPhase, Value);
+      case strhash("carrierPhaseJitter"):
+         return set_cellular_number(FX, &objCellStructureFX::setCarrierPhaseJitter, Value);
       case strhash("cellularBlend"):
          return set_cellular_number(FX, &objCellStructureFX::setCellularBlend, Value);
-      case strhash("tileBlend"):
-         return set_cellular_number(FX, &objCellStructureFX::setTileBlend, Value);
-      case strhash("smoothness"):
-         return set_cellular_number(FX, &objCellStructureFX::setSmoothness, Value);
-      case strhash("mergeRadius"):
-         return set_cellular_number(FX, &objCellStructureFX::setMergeRadius, Value);
-      case strhash("featureFalloff"):
-         return set_cellular_number(FX, &objCellStructureFX::setFeatureFalloff, Value);
-      case strhash("featureAnisotropy"):
-         return set_cellular_number(FX, &objCellStructureFX::setFeatureAnisotropy, Value);
       case strhash("featureAngle"):
          return set_cellular_number(FX, &objCellStructureFX::setFeatureAngle, Value);
-      case strhash("featureAngleJitter"):
-         return set_cellular_number(FX, &objCellStructureFX::setFeatureAngleJitter, Value);
-      case strhash("featureJitter"):
-         return set_cellular_number(FX, &objCellStructureFX::setFeatureJitter, Value);
-      case strhash("warpAmplitude"):
-         return set_cellular_number(FX, &objCellStructureFX::setWarpAmplitude, Value);
+      case strhash("featureAnisotropy"):
+         return set_cellular_number(FX, &objCellStructureFX::setFeatureAnisotropy, Value);
+      case strhash("featureCorrelation"):
+         return set_cellular_number(FX, &objCellStructureFX::setFeatureCorrelation, Value);
+      case strhash("featureCurvature"):
+         return set_cellular_number(FX, &objCellStructureFX::setFeatureCurvature, Value);
+      case strhash("featureCycles"):
+         return set_cellular_number(FX, &objCellStructureFX::setFeatureCycles, Value);
+      case strhash("featureDecay"):
+         return set_cellular_number(FX, &objCellStructureFX::setFeatureDecay, Value);
+      case strhash("featureDecayVariation"):
+         return set_cellular_number(FX, &objCellStructureFX::setFeatureDecayVariation, Value);
+      case strhash("featureInversion"):
+         return set_cellular_number(FX, &objCellStructureFX::setFeatureInversion, Value);
+      case strhash("featureNorm"):
+         return set_cellular_number(FX, &objCellStructureFX::setFeatureNorm, Value);
+      case strhash("featureOrientation"):
+         return set_cellular_number(FX, &objCellStructureFX::setFeatureOrientation, Value);
+      case strhash("featureThickness"):
+         return set_cellular_number(FX, &objCellStructureFX::setFeatureThickness, Value);
+      case strhash("fieldStrength"):
+         return set_cellular_number(FX, &objCellStructureFX::setFieldStrength, Value);
+      case strhash("rescaleX"):
+         return set_cellular_number(FX, &objCellStructureFX::setRescaleX, Value);
+      case strhash("shiftX"):
+         return set_cellular_number(FX, &objCellStructureFX::setShiftX, Value);
+      case strhash("shiftY"):
+         return set_cellular_number(FX, &objCellStructureFX::setShiftY, Value);
+      case strhash("smoothness"):
+         return set_cellular_number(FX, &objCellStructureFX::setSmoothness, Value);
       case strhash("threshold"):
          return set_cellular_number(FX, &objCellStructureFX::setThreshold, Value);
       case strhash("thresholdSoftness"):
          return set_cellular_number(FX, &objCellStructureFX::setThresholdSoftness, Value);
-      case strhash("fieldStrength"):
-         return set_cellular_number(FX, &objCellStructureFX::setFieldStrength, Value);
+      case strhash("tileBlend"):
+         return set_cellular_number(FX, &objCellStructureFX::setTileBlend, Value);
+      case strhash("warpAmplitude"):
+         return set_cellular_number(FX, &objCellStructureFX::setWarpAmplitude, Value);
+      case strhash("warpFrequency"):
+         return set_cellular_number(FX, &objCellStructureFX::setWarpFrequency, Value);
+      case strhash("warpGain"):
+         return set_cellular_number(FX, &objCellStructureFX::setWarpGain, Value);
+      case strhash("windowArity"):
+         return set_cellular_number(FX, &objCellStructureFX::setWindowArity, Value);
+      case strhash("windowDecay"):
+         return set_cellular_number(FX, &objCellStructureFX::setWindowDecay, Value);
+      case strhash("windowNorm"):
+         return set_cellular_number(FX, &objCellStructureFX::setWindowNorm, Value);
+      case strhash("resolution"): {
+         int number;
+         return read_integer_value(Value, number) and (FX->setResolution(number) IS ERR::Okay);
+      }
+      case strhash("featureMinKernels"): {
+         int number;
+         return read_integer_value(Value, number) and (FX->setFeatureMinKernels(number) IS ERR::Okay);
+      }
+      case strhash("featureMaxKernels"): {
+         int number;
+         return read_integer_value(Value, number) and (FX->setFeatureMaxKernels(number) IS ERR::Okay);
+      }
+      case strhash("tiling"):
+         return set_cellstructure_lookup(FX, &objCellStructureFX::setTiling, Value, tilings);
+      case strhash("windowShape"):
+         return set_cellstructure_lookup(FX, &objCellStructureFX::setWindowShape, Value, shapes);
+      case strhash("featureMixture"):
+         return set_cellstructure_lookup(FX, &objCellStructureFX::setFeatureMixture, Value, mixtures);
+      case strhash("mode"):
+         return set_cellstructure_lookup(FX, &objCellStructureFX::setMode, Value, modes);
       case strhash("fieldMode"): {
          const auto text = kt::font_traits::trim(Value);
          if (iequals("none", text)) return FX->setFieldMode(GBF::NONE) IS ERR::Okay;
@@ -1384,30 +1456,6 @@ static bool read_cellular_attribute(objCellStructureFX *FX, uint32_t Name, std::
          if (iequals("blue", text)) return FX->setFieldChannel(MCH::BLUE) IS ERR::Okay;
          if (iequals("alpha", text)) return FX->setFieldChannel(MCH::ALPHA) IS ERR::Okay;
          if (iequals("luminance", text)) return FX->setFieldChannel(MCH::LUMINANCE) IS ERR::Okay;
-         return false;
-      }
-      case strhash("warpOctaves"): {
-         int octaves;
-         return read_integer_value(Value, octaves) and (FX->setWarpOctaves(octaves) IS ERR::Okay);
-      }
-      case strhash("tiling"): {
-         const auto text = kt::font_traits::trim(Value);
-         if (iequals("regular", text)) return FX->setTiling(CST::REGULAR) IS ERR::Okay;
-         if (iequals("brick", text)) return FX->setTiling(CST::BRICK) IS ERR::Okay;
-         if (iequals("staggered", text)) return FX->setTiling(CST::STAGGERED) IS ERR::Okay;
-         if (iequals("irregular", text)) return FX->setTiling(CST::IRREGULAR) IS ERR::Okay;
-         if (iequals("irregular-x", text)) return FX->setTiling(CST::IRREGULAR_X) IS ERR::Okay;
-         if (iequals("cross-2", text)) return FX->setTiling(CST::CROSS_2) IS ERR::Okay;
-         if (iequals("cross-3", text)) return FX->setTiling(CST::CROSS_3) IS ERR::Okay;
-         if (iequals("bisquare", text)) return FX->setTiling(CST::BISQUARE) IS ERR::Okay;
-         return false;
-      }
-      case strhash("mode"): {
-         const auto text = kt::font_traits::trim(Value);
-         if (iequals("intensity", text)) return FX->setMode(CSM::INTENSITY) IS ERR::Okay;
-         if (iequals("structure", text)) return FX->setMode(CSM::STRUCTURE) IS ERR::Okay;
-         if (iequals("cell-distance", text)) return FX->setMode(CSM::CELL_DISTANCE) IS ERR::Okay;
-         if (iequals("cell-id", text)) return FX->setMode(CSM::CELL_ID) IS ERR::Okay;
          return false;
       }
       default: return true;
@@ -1451,19 +1499,25 @@ template<class FX> ERR svgState::parse_fe_cellular(objVectorFilter *Filter, XTag
       const auto name_hash = strhash(Tag.Attribs[a].Name);
       switch (name_hash) {
          case SVF_seed: {
-            const auto text = kt::font_traits::trim(std::string_view(val));
-            int64_t seed;
-            const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), seed);
-            valid = (error IS std::errc()) and (end IS text.data() + text.size()) and (fx->setSeed(seed) IS ERR::Okay);
+            if constexpr (not structure) {
+               const auto text = kt::font_traits::trim(std::string_view(val));
+               int64_t seed;
+               const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), seed);
+               valid = (error IS std::errc()) and (end IS text.data() + text.size()) and
+                  (fx->setSeed(seed) IS ERR::Okay);
+            }
+            else valid = false;
             break;
          }
 
          case SVF_cellSize:
-            valid = set_units(val, &FX::setCellWidth, &FX::setCellHeight, true);
+            if constexpr (not structure) valid = set_units(val, &FX::setCellWidth, &FX::setCellHeight, true);
+            else valid = false;
             break;
 
          case SVF_origin:
-            valid = set_units(val, &FX::setOriginX, &FX::setOriginY, false);
+            if constexpr (not structure) valid = set_units(val, &FX::setOriginX, &FX::setOriginY, false);
+            else valid = false;
             break;
 
          case SVF_angle:  valid = set_cellular_number(fx, &FX::setAngle, val); break;
@@ -1472,7 +1526,7 @@ template<class FX> ERR svgState::parse_fe_cellular(objVectorFilter *Filter, XTag
          case SVF_period: {
             std::string_view x, y;
             int px, py;
-            constexpr int limit = std::is_same_v<FX, objCellStructureFX> ? 65536 : (1 << 20);
+            constexpr int limit = structure ? 8192 : (1 << 20);
             valid = read_value_pair(val, x, y) and read_effect_period(x, px, limit) and
                read_effect_period(y, py, limit) and
                (fx->setPeriodX(px) IS ERR::Okay) and (fx->setPeriodY(py) IS ERR::Okay);

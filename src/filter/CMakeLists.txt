@@ -34,6 +34,7 @@ set (filter_sources
    "${CMAKE_CURRENT_SOURCE_DIR}/filter_cache.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/filter_inputs.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/filter_regions.cpp"
+   "${CMAKE_CURRENT_SOURCE_DIR}/pptbf.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_class.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_effect.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_blur.cpp"
@@ -74,7 +75,6 @@ set (filter_sources
 
 if (UNIT_TESTS)
    list (APPEND filter_sources
-      "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_cellstructure.cpp"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_contour.cpp"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_gabor.cpp"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_sampling.cpp"

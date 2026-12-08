@@ -330,8 +330,8 @@ end
    check scene.mtAddDef('fx', filter)
    root.new('VectorRectangle', { width=extent, height=extent, filter='url(#fx)' })
 
-   -- The full region has more than 2^18 lattice cells. The visible portion fits.
-   local cells = filter.new('CellStructureFX', { cellWidth=1, cellHeight=1, jitter=0 })
+   -- The full region exceeds the PPTBF coordinate bound. The visible portion fits.
+   local cells = filter.new('CellStructureFX', { resolution=1, rescaleX=0.05 })
    local bitmap <close> = draw(scene)
    assert(cells.target.width is SIZE, 'The filter must retry using the viewport-sized target')
    assert(pixel(bitmap, 12, 12) is not 0, 'The retry must render visible pixels')

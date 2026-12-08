@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+  xmlns:xvg="http://www.kotuku.dev/xmlns/svg" width="980" height="740" viewBox="0 0 980 740">
+  <defs>
+    <!-- Row 1 -->
+
+    <filter id="filter-a" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feCellStructure shiftX="2.664" shiftY="2.011" rescaleX="2.8" jitter="0.43" cellularBlend="0.52" tileBlend="0.95" smoothness="0.85" windowArity="6" windowDecay="0.77" featureCorrelation="0.46" featureDecay="4.71" featureDecayVariation="1.87" featureCycles="0.95" featureThickness="0.74" featureCurvature="0.26" featureAngle="11.9" featureOrientation="112.2" threshold="0.54" resolution="28" featureMinKernels="3" featureMaxKernels="7" tiling="irregular-subdivided" windowShape="triangle" featureMixture="signed-gabor" mode="structure"/>
+    </filter>
+
+    <filter id="filter-b" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="linearRGB">
+      <xvg:feCellStructure shiftX="5.466" shiftY="3.853" rescaleX="1.39" jitter="0.96" cellularBlend="0" tileBlend="0.46" featureCorrelation="0.9" featureAnisotropy="2.17" featureDecay="0.97" featureCycles="4.82" featureThickness="0.88" featureCurvature="0.21" featureAngle="169.5" warpAmplitude="0.031" warpGain="0.57" warpFrequency="2.52" resolution="42" featureMinKernels="4" featureMaxKernels="5" tiling="staggered" windowShape="normalised-exponential" featureMixture="positive-gabor" colormap="cmap:mako"/>
+    </filter>
+
+    <filter id="filter-c" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="linearRGB">
+      <xvg:feCellStructure angle="25.8" shiftX="1.353" shiftY="8.174" rescaleX="0.91" jitter="1" cellularBlend="0" featureCorrelation="0.03" featureDecay="1.05" featureCycles="2.09" featureThickness="0.75" featureAngle="2.7" featureOrientation="129.7" carrierPhaseJitter="0.37" resolution="44" featureMinKernels="2" featureMaxKernels="18" tiling="staggered" featureMixture="neighbour-max"/>
+    </filter>
+
+    <filter id="filter-d" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feCellStructure angle="25.8" shiftX="1.353" shiftY="8.174" rescaleX="0.91" jitter="1" cellularBlend="0" featureNorm="2.43" featureAnisotropy="4" featureDecay="6.31" featureCycles="2.09" featureThickness="0.75" featureAngle="2.7" featureOrientation="129.7" carrierPhaseJitter="0.56" resolution="44" featureMinKernels="2" featureMaxKernels="18" tiling="staggered" featureMixture="neighbour-max"/>
+    </filter>
+
+    <!-- Row 2 -->
+
+    <filter id="filter-e" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feCellStructure angle="25.8" shiftX="1.353" shiftY="8.174" rescaleX="0.91" jitter="1" cellularBlend="0" featureNorm="2.17" featureCorrelation="1" featureAnisotropy="4" featureDecay="6.31" featureCycles="16" featureThickness="0.88" featureAngle="2.7" carrierPhaseJitter="0.48" resolution="44" featureMinKernels="2" featureMaxKernels="20" tiling="staggered" featureMixture="neighbour-max"/>
+    </filter>
+
+    <filter id="filter-f" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+    </filter>
+
+    <filter id="filter-g" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+    </filter>
+
+    <filter id="filter-h" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+    </filter>
+
+    <!-- Row 3 -->
+
+    <filter id="filter-i" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+    </filter>
+
+    <filter id="filter-j" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+    </filter>
+
+    <filter id="filter-k" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+    </filter>
+
+    <filter id="filter-l" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+    </filter>
+  </defs>
+
+  <rect width="100%" height="100%" fill="#808080"/>
+
+  <g transform="translate(20 20)"><rect width="220" height="220" filter="url(#filter-a)"/></g>
+  <g transform="translate(260 20)"><rect width="220" height="220" filter="url(#filter-b)"/></g>
+  <g transform="translate(500 20)"><rect width="220" height="220" filter="url(#filter-c)"/></g>
+  <g transform="translate(740 20)"><rect width="220" height="220" filter="url(#filter-d)"/></g>
+  <g transform="translate(20 260)"><rect width="220" height="220" fill="#9fb58a" filter="url(#filter-e)"/></g>
+  <g transform="translate(260 260)"><rect width="220" height="220" filter="url(#filter-f)"/></g>
+  <g transform="translate(500 260)"><rect width="220" height="220" filter="url(#filter-g)"/></g>
+  <g transform="translate(740 260)"><rect width="220" height="220" fill="#8a9aa4" filter="url(#filter-h)"/></g>
+  <g transform="translate(20 500)"><rect width="220" height="220" filter="url(#filter-i)"/></g>
+  <g transform="translate(260 500)"><rect width="220" height="220" filter="url(#filter-j)"/></g>
+  <g transform="translate(500 500)"><rect width="220" height="220" filter="url(#filter-k)"/></g>
+  <g transform="translate(740 500)"><rect width="220" height="220" fill="#8a9aa4" filter="url(#filter-l)"/></g>
+</svg>

@@ -74,6 +74,36 @@ static void prepare_filter_image_sources(extSVG *SVG)
 }
 
 //********************************************************************************************************************
+// Reuse drawable paths once forward references are available, or materialise a hidden definition for motion.
+
+static objVector * resolve_motion_path(extSVG *SVG, std::string_view Reference)
+{
+   OBJECTPTR definition;
+   if (SVG->Scene->findDef(Reference, &definition) IS ERR::Okay) {
+      if ((definition->baseClassID() IS CLASSID::VECTOR) or (definition->classID() IS CLASSID::VECTOR)) {
+         return (objVector *)definition;
+      }
+      return nullptr;
+   }
+
+   const auto tag = find_href_tag(SVG, Reference);
+   if (not tag or not svg_tag_is(*tag, SVF_path)) return nullptr;
+   const auto sequence = tag->attrib("d");
+   if (not sequence or sequence->empty()) return nullptr;
+
+   auto path = objVectorPath::create::global(fl::Owner(SVG->Scene->UID), fl::Sequence(*sequence),
+      fl::Visibility(VIS::HIDDEN));
+   if (not path) return nullptr;
+
+   if (SVG->Scene->addDef(uri_name(Reference), path) != ERR::Okay) {
+      FreeResource(path);
+      return nullptr;
+   }
+   track_object(SVG, path);
+   return path;
+}
+
+//********************************************************************************************************************
 // Finalise animation targets after parsing. Each animated attribute has one base value and an ordered list of
 // effects, including group effects on children without client-defined attributes.
 
@@ -84,6 +114,13 @@ static void prepare_value_animations(extSVG *SVG)
    // Resolve forward references now that all renderable targets have been instantiated.
    SVG->Animations.remove_if([SVG](auto &Record) {
       return std::visit([SVG](auto &Anim) {
+         if constexpr (std::is_same_v<std::decay_t<decltype(Anim)>, anim_motion>) {
+            if (not Anim.mpath_ref.empty()) {
+               Anim.mpath = resolve_motion_path(SVG, Anim.mpath_ref);
+               Anim.mpath_ref.clear();
+               if (not Anim.is_valid()) return true;
+            }
+         }
          if (Anim.target_vector) return false;
          if (Anim.target_ref.empty()) return true;
          if (auto entry = SVG->AnimationTargets.find(Anim.target_ref); entry != SVG->AnimationTargets.end()) {

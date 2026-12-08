@@ -474,61 +474,48 @@ nothing: `mode="cell"` with more than one octave, a `period` with an `angle` tha
 &lt;/filter&gt;
 </pre>
 
-The `xvg:feCellStructure` element generates cellular stochastic structures with @CellStructureFX, for stone,
-cobbles, scales, tissue, flakes, cracks, masonry and parquet.  Unlike `xvg:feCellular`, the cells can follow a brick,
-irregular, herringbone or Pythagorean tiling, merge into blobs, take rounded corners and carry stretched features.  It
-takes no primary input.  Its own attributes are unprefixed:
+The `xvg:feCellStructure` source element renders the 2020 point process texture basis function with
+@CellStructureFX. Its attributes use the unprefixed lower-camel-case field names.
 
 <list type="bullet">
-<li>`seed`: a 64-bit integer that selects the tiles, feature positions, orientations, cell values and warp.  Sets
-@CellStructureFX.Seed.</li>
-<li>`tiling`: `regular` (the default), `brick`, `staggered`, `irregular`, `irregular-x`, `cross-2`, `cross-3` or
-`bisquare`.  Sets @CellStructureFX.Tiling.</li>
-<li>`cellSize`: the width and optional height of one lattice unit.  The height defaults to the width, and a percentage
-refers to the filter region.  The default is `12.5%`.  Sets @CellStructureFX.CellWidth and
-@CellStructureFX.CellHeight.</li>
-<li>`origin`: the X and optional Y position of the lattice, relative to the filter region's top-left corner.  Y
-defaults to X.  Sets @CellStructureFX.OriginX and @CellStructureFX.OriginY.</li>
-<li>`subdivision`, `angle`, `jitter`, `cellularBlend`, `tileBlend`, `smoothness` and `mergeRadius`: numbers that set
-@CellStructureFX.Subdivision, @CellStructureFX.Angle, @CellStructureFX.Jitter, @CellStructureFX.CellularBlend,
-@CellStructureFX.TileBlend, @CellStructureFX.Smoothness and @CellStructureFX.MergeRadius.</li>
-<li>`featureFalloff`, `featureAnisotropy`, `featureAngle`, `featureAngleJitter` and `featureJitter`: numbers that
-shape the kernel inside each cell.  They set @CellStructureFX.FeatureFalloff, @CellStructureFX.FeatureAnisotropy,
-@CellStructureFX.FeatureAngle, @CellStructureFX.FeatureAngleJitter and @CellStructureFX.FeatureJitter.</li>
-<li>`field`: an earlier result or standard input that orients the kernels in place of `featureAngle`.  Sets
-@CellStructureFX.FieldFilter or @CellStructureFX.FieldType.</li>
-<li>`fieldMode`: `none` (the default), `vector` or `angle`.  Selects how `field` is read.  Sets
-@CellStructureFX.FieldMode.</li>
-<li>`fieldChannel`: `red`, `green`, `blue`, `alpha` or `luminance` (the default), the image channel read as an angle.
-Sets @CellStructureFX.FieldChannel.</li>
-<li>`fieldStrength`: a number from 0 to 1 that blends the field with `featureAngle`.  The default is 1.  Sets
-@CellStructureFX.FieldStrength.</li>
-<li>`warpAmplitude` and `warpOctaves`: the strength of a fractal noise warp in lattice units, and its number of
-octaves from 1 to 8.  Set @CellStructureFX.WarpAmplitude and @CellStructureFX.WarpOctaves.</li>
-<li>`mode`: `intensity` (the default), `structure`, `cell-distance` or `cell-id`.  Sets @CellStructureFX.Mode.</li>
-<li>`threshold` and `thresholdSoftness`: the level and transition width of `structure` output.  Set
-@CellStructureFX.Threshold and @CellStructureFX.ThresholdSoftness.</li>
-<li>`period`: whole numbers of macro-cells, up to 65536, after which the pattern repeats horizontally and, optionally,
-vertically.  The vertical period defaults to the horizontal one.  Sets @CellStructureFX.PeriodX and
-@CellStructureFX.PeriodY.</li>
-<li>`colormap`: a named colour map such as `cmap:viridis`.  Child `stop` elements define a custom colour ramp
-instead.</li>
+<li>`tiling` selects a reference preset. In preset order the values are `regular`, `regular-subdivided`,
+`regular-relaxed`, `regular-subdivided-relaxed`, `brick`, `staggered`, `irregular`, `irregular-subdivided`,
+`irregular-x`, `irregular-x-subdivided`, `cross-2`, `cross-2-subdivided`, `cross-3`, `cross-3-subdivided`,
+`bisquare`, `bisquare-subdivided`, `pavement` and `pavement-subdivided`. `jitter` moves points within the tiles.</li>
+<li>`resolution`, `angle`, `rescaleX`, `shiftX` and `shiftY` transform the full filter raster.
+`warpAmplitude`, `warpGain` and `warpFrequency` control its four turbulence octaves. `period` sets whole numbers of
+lattice units, up to 8192, after which the pattern repeats horizontally and, optionally, vertically (defaulting to the
+horizontal period), setting @CellStructureFX.PeriodX and @CellStructureFX.PeriodY.</li>
+<li>`windowShape` selects `normalised-exponential`, `exponential`, `triangle` or `box`.
+`cellularBlend`, `tileBlend`, `windowNorm`, `windowArity`, `smoothness` and `windowDecay` shape the window.</li>
+<li>`featureMixture` selects `constant`, `signed-gabor`, `positive-gabor`, `priority`, `neighbour-max` or
+`markov-placeholder` or `reserved-placeholder`. `featureMinKernels` and `featureMaxKernels` set the count range.
+The other reference feature attributes are `featureNorm`, `featureCorrelation`, `featureAnisotropy`, `featureDecay`,
+`featureDecayVariation`, `featureCycles`, `featureInversion`, `featureThickness`, `featureCurvature` and
+`featureOrientation`. Cycles are measured along the carrier radius and orientation spread is in degrees.</li>
+<li>`featureAngle`, `carrierPhase` and `carrierPhaseJitter` are optional controls for the base stripe direction
+and phase. An earlier result or standard source named in `field` can steer the stripes. Use `fieldMode`
+(`none`, `vector` or `angle`), `fieldChannel` and `fieldStrength` to control how it is read.</li>
+<li>`mode` selects `intensity`, `structure`, `cell-distance` or `cell-id`. `threshold` and `thresholdSoftness`
+control the structure preview. `colormap` or child `stop` elements supply an optional colour ramp.</li>
 </list>
 
-The `xvg:param` targets are `cellularBlend`, `smoothness`, `threshold`, `featureFalloff` and `featureAnisotropy`, so
-that porosity, rounding or grain can vary across one render.  The shared `x`, `y`, `width`, `height`, `result` and
-`color-interpolation-filters` attributes apply as they do to standard primitives.  `xvg:outputMode="height"`
-produces a floating-point height result for enhanced lighting and other numerical inputs, and the unprefixed
-`outputMode` is also accepted.  An invalid value is reported and the field keeps its default.  Some combinations can
-only be checked when the filter is drawn, and the element then draws nothing: a `period` with an `angle` that is not
-a multiple of 360, an odd vertical period with `tiling="brick"`, a vertical period that is not a multiple of 3 with
-`tiling="staggered"`, and cells so small that the drawn area exceeds the limits of @CellStructureFX.Draw().  Other
-renderers do not draw the element.
+The default is a pure cellular window over the regular preset, with jitter 0.8, resolution 20, an exponential
+window shape, arity 3, smoothness 0.5, window decay 1 and the constant feature mixture. The full filter region gives
+the raster origin and size. At one device pixel per user unit, its first pixel maps to reference pixel (0, 0), with
+rows increasing downwards. Set explicit user-space filter bounds to reproduce an upstream settings file.
+
+The `xvg:param` targets are `cellularBlend`, `smoothness`, `threshold`, `featureDecay`, `featureAnisotropy` and
+`featureCycles`. Common filter primitive attributes include `x`, `y`, `width`, `height`, `result` and
+`color-interpolation-filters`. `xvg:outputMode="height"` passes the unclamped scalar field to numeric consumers
+or to @VectorFilter.Evaluate(). The unprefixed `outputMode` is also accepted. Invalid attributes keep their default.
+Reversed kernel bounds, a `period` combined with an `angle` that is not a multiple of 360, an incompatible vertical
+period for `brick` or `staggered`, or samples outside the supported lattice range fail when drawn.
 
 <pre>
 &lt;filter id="cobbles" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"&gt;
-  &lt;xvg:feCellStructure seed="4" tiling="irregular" smoothness="1" featureFalloff="0.5" warpAmplitude="0.15"
-      outputMode="height" result="height"/&gt;
+  &lt;xvg:feCellStructure tiling="irregular" resolution="24" smoothness="1" featureMixture="positive-gabor"
+      featureCorrelation="1" featureDecay="0.5" xvg:outputMode="height" result="height"/&gt;
   &lt;xvg:feLighting in="height" in2="SourceGraphic" surfaceScale="10"&gt;
     &lt;feDistantLight azimuth="225" elevation="45"/&gt;
   &lt;/xvg:feLighting&gt;
