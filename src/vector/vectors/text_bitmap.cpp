@@ -20,6 +20,7 @@ static void raster_text_to_bitmap(extVectorText *Vector)
    const int paragraph_spacing = int(Vector->paragraph_spacing());
    const bool align_rows = needs_row_alignment(Vector);
    const bool decorate = (Vector->txFlags & (VTXF::UNDERLINE|VTXF::OVERLINE|VTXF::LINE_THROUGH)) != VTXF::NIL;
+   const bool pointer_cells = Vector->needs_pointer_cells();
    const bool record_rows = align_rows or decorate;
    std::vector<TextRow> rows;
 
@@ -232,6 +233,9 @@ static void raster_text_to_bitmap(extVectorText *Vector)
    Vector->txBitmapFont->Colour.Alpha = int(Vector->Fill.Colour.Alpha * 255.0);
 
    const auto colour = Vector->txAlphaBitmap->getColour(Vector->txBitmapFont->Colour);
+   const auto spacing = Vector->txBitmapFont->GlyphSpacing;
+   const int tab_width = pointer_cells ?
+      int16_t(fnt::CharWidth(Vector->txBitmapFont, 'o') * spacing * Vector->txBitmapFont->TabSize) : 0;
    int y = Vector->txBitmapFont->Leading - bitmap_top;
    size_t row_index = 0;
    auto draw_line = [&](std::string_view Line) {
@@ -242,6 +246,29 @@ static void raster_text_to_bitmap(extVectorText *Vector)
          Vector->txBitmapFont->X = x;
          Vector->txBitmapFont->Y = y;
          acDraw(Vector->txBitmapFont);
+
+         if (pointer_cells) {
+            // Use the rendered row origin and the tab stops used by Font's bitmap drawing loop.
+            const int top = y + bitmap_top - Vector->txBitmapFont->Leading;
+            if ((spacing <= 1.0) and (Line.find('\t') IS std::string_view::npos)) {
+               const int width = row ? int(row->width) : fnt::StringWidth(Vector->txBitmapFont, Line, -1);
+               add_text_cell(Vector, agg::trans_affine_translation(x, 0), width, top, top + font_height);
+            }
+            else {
+               int offset = 0;
+               for (auto remaining = Line; not remaining.empty(); ) {
+                  uint32_t unicode;
+                  const auto length = get_utf8(remaining, unicode);
+                  const bool tab = remaining.front() IS '\t';
+                  const int width = tab ?
+                     (tab_width ? tab_width - offset % tab_width : 0) :
+                     fnt::StringWidth(Vector->txBitmapFont, remaining, 1);
+                  add_text_cell(Vector, agg::trans_affine_translation(x + offset, 0), width, top, top + font_height);
+                  offset += tab ? width : int(width * spacing);
+                  remaining.remove_prefix(length);
+               }
+            }
+         }
       }
       if (decorate and (row->visible_width > 0)) {
          for (size_t i=0; i < line_flags.size(); i++) {
@@ -263,6 +290,8 @@ static void raster_text_to_bitmap(extVectorText *Vector)
       draw_line(text.substr(start));
       if (&line != &lines.back()) y += paragraph_spacing;
    }
+   merge_text_cells(Vector);
+   update_text_cell_bounds(Vector);
 
    // Text paths are always oriented around (0,0) and are transformed later
 

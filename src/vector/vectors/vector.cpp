@@ -843,6 +843,7 @@ static ERR VECTOR_SubscribeInput(extVector *Self, struct vec::SubscribeInput *Ar
 
    if ((not Args) or (not Args->Callback.defined())) return log.warning(ERR::NullArgs);
 
+   const bool had_pointer_cells = needs_text_pointer_cells(Self);
    if (Args->Mask != JTYPE::NIL) {
       if ((!Self->Scene) or (!Self->Scene->SurfaceID)) return ERR::FieldNotSet;
 
@@ -866,6 +867,7 @@ static ERR VECTOR_SubscribeInput(extVector *Self, struct vec::SubscribeInput *Ar
       Self->InputSubscriptions->emplace_back(Args->Callback, mask);
       retained_callback = true;
       update_input_subscription_state(Self);
+      sync_text_pointer_cells(Self, had_pointer_cells);
       mark_input_boundary_dirty(Self);
    }
    else if (Self->InputSubscriptions) { // Remove existing subscriptions for this callback
@@ -878,6 +880,7 @@ static ERR VECTOR_SubscribeInput(extVector *Self, struct vec::SubscribeInput *Ar
       }
 
       update_input_subscription_state(Self);
+      sync_text_pointer_cells(Self, had_pointer_cells);
       mark_input_boundary_dirty(Self);
    }
 
@@ -1193,7 +1196,9 @@ It is a pre-requisite that the associated @VectorScene has been linked to a @Sur
 
 static ERR VECTOR_SET_Cursor(extVector *Self, PTC Value)
 {
+   const bool had_pointer_cells = needs_text_pointer_cells(Self);
    Self->Cursor = Value;
+   sync_text_pointer_cells(Self, had_pointer_cells);
    mark_input_boundary_dirty(Self);
 
    if (Self->initialised()) {
@@ -2014,8 +2019,11 @@ static ERR VECTOR_GET_PointerEvents(extVector *Self, VPE &Value)
 static ERR VECTOR_SET_PointerEvents(extVector *Self, VPE Value)
 {
    if ((Value < VPE::AUTO) or (Value > VPE::NONE)) return ERR::InvalidValue;
-   if (Self->pointer_events() != Value) {
+   const auto previous = Self->pointer_events();
+   if (previous != Value) {
+      const bool had_pointer_cells = needs_text_pointer_cells(Self);
       Self->InputPointerEvents = uint16_t(Value);
+      sync_text_pointer_cells(Self, had_pointer_cells);
       mark_input_boundary_dirty(Self);
    }
    return ERR::Okay;

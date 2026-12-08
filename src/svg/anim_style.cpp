@@ -36,7 +36,7 @@ struct svgClassStyle {
 
    void apply(const XTag &Tag) {
       state.applyTag(Tag);
-      for (auto key : { SVF_opacity, SVF_display, SVF_filter, SVF_clip_path, SVF_mask,
+      for (auto key : { SVF_opacity, SVF_display, SVF_visibility, SVF_filter, SVF_clip_path, SVF_mask,
            SVF_x, SVF_y, SVF_width, SVF_height, SVF_cx, SVF_cy, SVF_r, SVF_rx, SVF_ry, SVF_d }) {
          properties.erase(key);
       }

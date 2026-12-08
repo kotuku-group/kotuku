@@ -1,7 +1,7 @@
 
 #include "agg_trans_single_path.h"
 
-extern void morph_text_carets(extVectorText *, const agg::trans_single_path &, double);
+extern void morph_text_geometry(extVectorText *, const agg::trans_single_path &, double);
 extern double text_morph_y_offset(extVectorText *, VMF);
 static const int * text_fill_gamma(extVector *Vector);
 
@@ -324,7 +324,7 @@ void gen_vector_path(extVector *Vector)
 
                   Vector->BasePath.transform(trans_path); // Apply manipulation to the base path.
                   if (Vector->classID() IS CLASSID::VECTORTEXT) {
-                     morph_text_carets((extVectorText *)Vector, trans_path, caret_y_offset);
+                     morph_text_geometry((extVectorText *)Vector, trans_path, caret_y_offset);
                   }
                }
             }

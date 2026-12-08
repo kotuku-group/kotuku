@@ -168,7 +168,7 @@ public:
       void draw(SceneRenderer &);
       void draw_viewport(SceneRenderer &);
       void draw_clips(SceneRenderer &, extVector *, agg::rasterizer_scanline_aa<> &,
-         agg::renderer_base<agg::pixfmt_gray8> &, const agg::trans_affine &, double = 1.0);
+         agg::renderer_base<agg::pixfmt_gray8> &, const agg::trans_affine &, double = 1.0, VIS = VIS::VISIBLE);
       void draw_bounding_box(SceneRenderer &);
       void draw_userspace(SceneRenderer &);
       bool use_cached_mask(const agg::trans_affine &, double, double);
@@ -1152,7 +1152,10 @@ void SceneRenderer::add_shape_input_boundary(extVector *Shape, const VectorState
 
    const bool svg_mode = Shape->pointer_events() != VPE::AUTO;
    TClipRectangle<double> bounds { -1, -1, -1, -1 };
-   if (not Shape->BasePath.empty()) {
+   if (svg_mode and (Shape->classID() IS CLASSID::VECTORTEXT)) {
+      bounds = text_cell_bounds((extVectorText *)Shape);
+   }
+   else if (not Shape->BasePath.empty()) {
       if (Shape->Transform.is_normal()) bounds = Shape;
       else {
          auto path = Shape->Bounds.as_path(Shape->Transform);

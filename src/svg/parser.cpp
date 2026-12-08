@@ -470,13 +470,6 @@ void svgState::applyStateToVector(objVector *Vector) const noexcept
       Vector->setPaintOrder(VPO::NORMAL);
    }
 
-   if (!m_visibility.empty()) {
-      if (iequals("visible", m_visibility))       Vector->setVisibility(VIS::VISIBLE);
-      else if (iequals("hidden", m_visibility))   Vector->setVisibility(VIS::HIDDEN);
-      else if (iequals("collapse", m_visibility)) Vector->setVisibility(VIS::COLLAPSE); // Same effect as hidden, kept for SVG compatibility
-      else if (iequals("inherit", m_visibility))  Vector->setVisibility(VIS::INHERIT);
-   }
-
    // NB: 'opacity' is not an inherited property.  It is applied only to the element that declares it, and the
    // renderer accounts for the opacity of any parent group.
 
@@ -623,7 +616,6 @@ void svgState::applyTag(const XTag &Tag, OBJECTID Target) noexcept
          case SVF_stop_color:
             m_stop_colour = val IS "inherit" ? parent.m_stop_colour : val;
             break;
-         case SVF_visibility: m_visibility = val; break;
 
          case SVF_stroke_linejoin:
             switch(strhash(val)) {
@@ -1988,7 +1980,8 @@ void svgState::proc_animated_use(XTag &Tag, OBJECTPTR Parent, objVector * &Vecto
    host->setPointerEvents(VPE::INHERIT);
    if (auto id = Tag.attrib("id")) set_property(host, SVF_id, Tag, *id);
    for (const auto &attr : Tag.Attribs) {
-      if (attr.Name IS "pointer-events") set_property(host, SVF_pointer_events, Tag, attr.Value);
+      const auto hash = strhash(attr.Name);
+      if ((hash IS SVF_pointer_events) or (hash IS SVF_visibility)) set_property(host, hash, Tag, attr.Value);
    }
 
    auto state = *this;
@@ -2015,7 +2008,7 @@ void svgState::proc_animated_use(XTag &Tag, OBJECTPTR Parent, objVector * &Vecto
       use.Children.erase(children.begin(), children.end());
       auto attrs = std::ranges::remove_if(use.Attribs, [](const XMLAttrib &Attr) {
          return (Attr.Name IS "href") or (Attr.Name IS "xlink:href") or (Attr.Name IS "id") or
-            (Attr.Name IS "_id") or (Attr.Name IS "pointer-events");
+            (Attr.Name IS "_id") or (Attr.Name IS "pointer-events") or (Attr.Name IS "visibility");
       });
       use.Attribs.erase(attrs.begin(), attrs.end());
       use.Attribs.emplace_back("href", ref);
@@ -2287,6 +2280,7 @@ void svgState::proc_use(XTag &Tag, OBJECTPTR Parent, OBJECTID *ViewportID) noexc
             case SVF_xlink_href:
             case SVF_href: break;
             case SVF_pointer_events:
+            case SVF_visibility:
             case SVF_id: expanded.Attribs.push_back(attrib); break;
             default: group->Attribs.push_back(attrib); break;
          }
@@ -2337,7 +2331,6 @@ void svgState::proc_link(XTag &Tag, OBJECTPTR Parent, objVector * &Vector) noexc
    objVector *group;
    if (!NewObject(CLASSID::VECTORGROUP, &group)) {
       SetOwner(group, Parent);
-      group->setVisibility(VIS::INHERIT);
 
       auto state = *this;
       state.applyTag(Tag, group->UID);
@@ -2451,7 +2444,6 @@ void svgState::proc_switch(XTag &Tag, OBJECTPTR Parent, objVector * &Vector) noe
    objVector *group;
    if (NewObject(CLASSID::VECTORGROUP, &group) != ERR::Okay) return;
    SetOwner(group, Parent);
-   group->setVisibility(VIS::INHERIT);
    auto state = *this;
    state.applyTag(Tag, group->UID);
    state.process_attrib(Tag, group);
@@ -2482,8 +2474,6 @@ void svgState::proc_group(XTag &Tag, OBJECTPTR Parent, objVector * &Vector) noex
    objVector *group;
    if (NewObject(CLASSID::VECTORGROUP, &group) != ERR::Okay) return;
    SetOwner(group, Parent);
-   // SVG visibility inherits through groups unless an attribute overrides it.
-   group->setVisibility(VIS::INHERIT);
    state.applyTag(Tag, group->UID); // Apply all group attribute values to the current state.
    state.process_attrib(Tag, group);
    state.process_children(Tag, group);
@@ -2946,6 +2936,8 @@ void svgState::process_attrib(XTag &Tag, objVector *Vector) noexcept
 {
    kt::Log log(__FUNCTION__);
 
+   // The renderer resolves inherited visibility against the live parent state.
+   Vector->setVisibility(VIS::INHERIT);
    Vector->setPointerEvents(VPE::INHERIT);
    if (not m_processing_definition) track_svg_input(Self, Tag, Vector, Self->Cloning);
    m_style_parent = register_style(Self, Vector->UID, m_style_parent, Tag, m_param_scope);

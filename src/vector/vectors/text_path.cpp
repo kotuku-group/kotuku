@@ -297,6 +297,8 @@ static void generate_text(extVectorText *Vector, agg::path_storage &Path)
 {
    kt::Log log(__FUNCTION__);
 
+   Vector->txPointerCells.clear();
+   Vector->txPointerBounds = TCR_EXPANDING;
    if (!Vector->txHandle) {
       if (reset_font(Vector) != ERR::Okay) return;
    }
@@ -396,6 +398,9 @@ static void generate_text(extVectorText *Vector, agg::path_storage &Path)
       double angle = 0;
       for (auto &line : lines) {
          const auto &shaped = Vector->shaped_line(line);
+         if (Vector->needs_pointer_cells()) {
+            Vector->txPointerCells.reserve(Vector->txPointerCells.size() + shaped.size());
+         }
          size_t visible_decorations = character_decorations.size();
          const bool attached_marks = std::ranges::any_of(shaped, [](const auto &Glyph) {
             return Glyph.attachment != shaped_glyph::INVISIBLE;
@@ -433,7 +438,8 @@ static void generate_text(extVectorText *Vector, agg::path_storage &Path)
             // to stay attached.  The look-ahead precedes the glyph reference because it can modify the glyph cache.
 
             const bool cluster_last = (i + 1 IS cluster_end);
-            double spacing = (cluster_last and is_word_gap(unicode)) ? word_spacing : 0;
+            const double word_gap = (cluster_last and is_word_gap(unicode)) ? word_spacing : 0;
+            double spacing = word_gap;
             if (cluster_last and (letter_spacing != 0) and next_glyph) {
                for (size_t next=i + 1; (next < shaped.size()) and
                     (shaped[next].cluster IS next_glyph->cluster); next++) {
@@ -506,6 +512,8 @@ static void generate_text(extVectorText *Vector, agg::path_storage &Path)
             transform.rotate(angle); // Rotate the character in accordance with its position on the path angle.
             transform.translate(tx + placement * advance_scale * cos(angle),
                ty + placement * advance_scale * sin(angle));
+            add_text_cell(Vector, transform, glyph.adv_x + adjustment.second_advance + word_gap,
+               -pt.ascent, pt.descent);
             if (attached_marks) origins[i] = transform;
             if (unicode > 0x20) {
                auto drawing = transform;
@@ -570,6 +578,9 @@ static void generate_text(extVectorText *Vector, agg::path_storage &Path)
 
       for (auto &line : lines) {
          const auto &shaped = Vector->shaped_line(line);
+         if (Vector->needs_pointer_cells()) {
+            Vector->txPointerCells.reserve(Vector->txPointerCells.size() + shaped.size());
+         }
          const bool attached_marks = std::ranges::any_of(shaped, [](const auto &Glyph) {
             return Glyph.attachment != shaped_glyph::INVISIBLE;
          });
@@ -589,6 +600,7 @@ static void generate_text(extVectorText *Vector, agg::path_storage &Path)
          double visible_dx = 0; // Position after the last non-whitespace character of the visual line
          double ink_dx = 0; // Decorations stop at the last character that actually has an outline
          size_t row_first_char = 0;
+         size_t row_first_cell = Vector->txPointerCells.size(), previous_cell = row_first_cell;
          unsigned row_first_vertex = previous_start;
          std::vector<TextGap> row_gaps;
          size_t visible_decorations = character_decorations.size();
@@ -599,10 +611,12 @@ static void generate_text(extVectorText *Vector, agg::path_storage &Path)
             if (Width > longest_line_width) longest_line_width = Width;
             if (align_rows or decorate) {
                rows.push_back({ &line, row_first_char, line.chars.size(), row_first_vertex,
-                  Path.total_vertices(), Width, SoftWrapped, std::move(row_gaps), dy, ink_dx });
+                  Path.total_vertices(), Width, SoftWrapped, std::move(row_gaps), dy, ink_dx,
+                  row_first_cell, Vector->txPointerCells.size() });
                row_gaps.clear();
             }
             row_first_char = line.chars.size();
+            row_first_cell = Vector->txPointerCells.size();
             row_first_vertex = Path.total_vertices();
          };
 
@@ -734,7 +748,7 @@ static void generate_text(extVectorText *Vector, agg::path_storage &Path)
             // A word that follows visible text on its row can be moved by justification.
 
             if (justify and word_start and (visible_dx > 0)) {
-               row_gaps.push_back({ Path.total_vertices(), line.chars.size() });
+               row_gaps.push_back({ Path.total_vertices(), line.chars.size(), Vector->txPointerCells.size() });
             }
 
             dx += kx;
@@ -742,7 +756,8 @@ static void generate_text(extVectorText *Vector, agg::path_storage &Path)
             if (glyph.adv_x != 0) line_started = true;
 
             const double word_gap = (cluster_start and is_word_gap(unicode)) ? word_spacing : 0;
-            double char_width = (glyph.adv_x + adjustment.second_advance + word_gap) * std::abs(transform.sx);
+            const double cell_width = glyph.adv_x + adjustment.second_advance + word_gap;
+            const double char_width = cell_width * std::abs(transform.sx);
 
             // Apply first-glyph placement only after wrapping has decided whether this pair stays together.
             // Attachment is applied after pair positioning, so later pair placement cannot move an attached mark
@@ -759,6 +774,12 @@ static void generate_text(extVectorText *Vector, agg::path_storage &Path)
                   origins[previous_index].tx += adjustment.first_placement * previous_sx;
                   origins[previous_index].ty += adjustment.first_placement * previous_shy;
                }
+               if (previous_cell < Vector->txPointerCells.size()) {
+                  for (auto &point : Vector->txPointerCells[previous_cell]) {
+                     point.x += adjustment.first_placement * previous_sx;
+                     point.y += adjustment.first_placement * previous_shy;
+                  }
+               }
                for (auto vertex=previous_start; vertex < previous_end; vertex++) {
                   double x, y;
                   if (agg::is_vertex(Path.vertex(vertex, &x, &y))) {
@@ -770,6 +791,8 @@ static void generate_text(extVectorText *Vector, agg::path_storage &Path)
             const double placement = adjustment.second_placement;
             transform.translate(dx + placement, dy);
             if (current.glyph != shaped_glyph::INVISIBLE) {
+               previous_cell = Vector->txPointerCells.size();
+               add_text_cell(Vector, transform, cell_width, -pt.ascent, pt.descent);
                previous_start = Path.total_vertices();
                previous_sx = transform.sx;
                previous_shy = transform.shy;
@@ -867,7 +890,7 @@ static void generate_text(extVectorText *Vector, agg::path_storage &Path)
       }
 
       if (justify and wrapped_lines) { // Text that doesn't wrap has nothing to justify and keeps its natural width
-         justify_text_rows(rows, Vector->txInlineSize, Path);
+         justify_text_rows(Vector, rows, Path);
          longest_line_width = std::max(longest_line_width, Vector->txInlineSize);
       }
 
@@ -928,6 +951,8 @@ static void generate_text(extVectorText *Vector, agg::path_storage &Path)
 
    if (Vector->needs_caret_geometry()) Vector->txCursor.reset_vector(Vector);
    rebuild_selection(Vector);
+   merge_text_cells(Vector);
+   update_text_cell_bounds(Vector);
 
    // Text paths are always oriented around (0,0) and are transformed later
 

@@ -268,7 +268,6 @@ struct svgState {
    std::string m_font_style;  // VectorText FontStyle descriptors from font-stretch, font-style etc; empty if undefined
    std::string m_xml_space = "default";
    std::unordered_map<uint32_t, std::string> m_text_properties; // Computed values, distinct from XML declarations
-   std::string m_visibility;
    double  m_root_font_size = 16;
    double  m_viewport_width = 0;
    bool    m_has_root_font_size = false;

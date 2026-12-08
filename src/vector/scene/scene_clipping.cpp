@@ -100,15 +100,16 @@ static void apply_clip_rule(agg::rasterizer_scanline_aa<> &Raster, VFR Rule)
 //********************************************************************************************************************
 
 void SceneRenderer::ClipBuffer::draw_clips(SceneRenderer &Render, extVector *Shape, agg::rasterizer_scanline_aa<> &Raster,
-   agg::renderer_base<agg::pixfmt_gray8> &Base, const agg::trans_affine &Transform, double ParentOpacity)
+   agg::renderer_base<agg::pixfmt_gray8> &Base, const agg::trans_affine &Transform, double ParentOpacity,
+   VIS ParentVisibility)
 {
    agg::scanline32_p8 sl;
    for (auto node=Shape; node; node=(extVector *)node->Next) {
       if ((node->Flags & VF::DISPLAY_NONE) != VF::NIL) continue;
       const double opacity = ParentOpacity * node->Opacity;
-      if (node->Class->BaseClassID IS CLASSID::VECTOR) {
-         if (node->Visibility != VIS::VISIBLE);
-         else if (!node->BasePath.empty()) {
+      const auto visibility = (node->Visibility IS VIS::INHERIT) ? ParentVisibility : node->Visibility;
+      if ((node->Class->BaseClassID IS CLASSID::VECTOR) and (visibility IS VIS::VISIBLE)) {
+         if (not node->BasePath.empty()) {
             auto t = node->Transform * Transform;
             t.translate(-m_origin_x, -m_origin_y);
 
@@ -234,7 +235,7 @@ void SceneRenderer::ClipBuffer::draw_clips(SceneRenderer &Render, extVector *Sha
          }
       }
 
-      if (node->Child) draw_clips(Render, (extVector *)node->Child, Raster, Base, Transform, opacity);
+      if (node->Child) draw_clips(Render, (extVector *)node->Child, Raster, Base, Transform, opacity, visibility);
    }
 }
 
@@ -243,11 +244,12 @@ void SceneRenderer::ClipBuffer::draw_clips(SceneRenderer &Render, extVector *Sha
 // can underestimate miter joins, square caps and strokes under non-uniform transforms.
 
 static void expand_clip_stroke_bounds(extVector *Shape, const agg::trans_affine &Transform,
-   TClipRectangle<double> &Bounds)
+   TClipRectangle<double> &Bounds, VIS ParentVisibility = VIS::VISIBLE)
 {
    for (auto node = Shape; node; node = (extVector *)node->Next) {
       if ((node->Flags & VF::DISPLAY_NONE) != VF::NIL) continue;
-      if ((node->Class->BaseClassID IS CLASSID::VECTOR) and (node->Visibility IS VIS::VISIBLE) and
+      const auto visibility = (node->Visibility IS VIS::INHERIT) ? ParentVisibility : node->Visibility;
+      if ((node->Class->BaseClassID IS CLASSID::VECTOR) and (visibility IS VIS::VISIBLE) and
           node->StrokeRaster and (not node->BasePath.empty())) {
          auto transform = node->Transform * Transform;
          node->BasePath.approximation_scale(transform.scale());
@@ -261,7 +263,7 @@ static void expand_clip_stroke_bounds(extVector *Shape, const agg::trans_affine 
          if (bounds.valid()) Bounds.expanding(bounds);
       }
 
-      if (node->Child) expand_clip_stroke_bounds((extVector *)node->Child, Transform, Bounds);
+      if (node->Child) expand_clip_stroke_bounds((extVector *)node->Child, Transform, Bounds, visibility);
    }
 }
 
@@ -458,12 +460,13 @@ void SceneRenderer::ClipBuffer::draw_bounding_box(SceneRenderer &Render)
 //********************************************************************************************************************
 
 static bool clip_geometry_hit(extVector *Shape, const agg::trans_affine &Transform,
-   agg::rasterizer_scanline_aa<> &Raster, double X, double Y)
+   agg::rasterizer_scanline_aa<> &Raster, double X, double Y, VIS ParentVisibility = VIS::VISIBLE)
 {
    for (auto node = Shape; node; node = (extVector *)node->Next) {
       if ((node->baseClassID() != CLASSID::VECTOR) or ((node->Flags & VF::DISPLAY_NONE) != VF::NIL)) continue;
       if (node->dirty()) gen_vector_path(node);
-      if ((node->Visibility IS VIS::VISIBLE) and not node->BasePath.empty()) {
+      const auto visibility = (node->Visibility IS VIS::INHERIT) ? ParentVisibility : node->Visibility;
+      if ((visibility IS VIS::VISIBLE) and not node->BasePath.empty()) {
          auto transform = node->Transform * Transform;
          node->BasePath.approximation_scale(transform.scale());
          agg::conv_transform<agg::path_storage, agg::trans_affine> path(node->BasePath, transform);
@@ -472,7 +475,7 @@ static bool clip_geometry_hit(extVector *Shape, const agg::trans_affine &Transfo
          Raster.add_path(path);
          if (Raster.hit_test(X, Y)) return true;
       }
-      if (node->Child and clip_geometry_hit((extVector *)node->Child, Transform, Raster, X, Y)) return true;
+      if (node->Child and clip_geometry_hit((extVector *)node->Child, Transform, Raster, X, Y, visibility)) return true;
    }
    return false;
 }

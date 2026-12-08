@@ -128,8 +128,10 @@ static void send_input_events(extVector *Vector, InputEvent *Event, bool Propaga
       if (not subscriptions[index].Callback.defined()) continue; // Removed during this traversal
 
       if (subscriptions[index].Callback.Context->terminating()) {
+         const bool had_pointer_cells = needs_text_pointer_cells(Vector);
          remove_input_subscription(Vector, index);
          update_input_subscription_state(Vector);
+         sync_text_pointer_cells(Vector, had_pointer_cells);
          mark_input_boundary_dirty(Vector);
          continue;
       }
@@ -157,8 +159,10 @@ static void send_input_events(extVector *Vector, InputEvent *Event, bool Propaga
       // The callback may have unsubscribed itself, in which case its entry is already cleared.
 
       if ((result IS ERR::Terminate) and (subscriptions[index].Callback.defined())) {
+         const bool had_pointer_cells = needs_text_pointer_cells(Vector);
          remove_input_subscription(Vector, index);
          update_input_subscription_state(Vector);
+         sync_text_pointer_cells(Vector, had_pointer_cells);
          mark_input_boundary_dirty(Vector);
       }
    }
@@ -277,7 +281,7 @@ static bool pointer_hit(extVector *Vector, double X, double Y)
    }
    if (Vector->classID() IS CLASSID::VECTORTEXT) {
       // SVG applies hit rules to character cells for both fill and stroke modes.
-      return (fill or stroke) and (Vector->pointInPath(X, Y) IS ERR::Okay);
+      return (fill or stroke) and text_cell_hit((extVectorText *)Vector, X, Y);
    }
    if (not Vector->ValidState or Vector->BasePath.empty()) return false;
    if (fill) {

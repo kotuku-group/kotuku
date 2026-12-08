@@ -1417,6 +1417,12 @@ inline static bool has_input_boundary(const extVector *Vector)
    return has_input_subscriptions(Vector) or (Vector->Cursor != PTC::NIL);
 }
 
+inline static bool needs_text_pointer_cells(const extVector *Vector)
+{
+   return (Vector->Class->ClassID IS CLASSID::VECTORTEXT) and
+      (Vector->pointer_events() != VPE::AUTO) and has_input_boundary(Vector);
+}
+
 inline static void update_input_subscription_state(extVector *Vector)
 {
    JTYPE mask = JTYPE::NIL;
@@ -2129,6 +2135,9 @@ extern double glDisplayVDPI, glDisplayHDPI, glDisplayDPI;
 
 extern void set_text_final_xy(extVectorText *);
 extern void align_raster_text(extVectorText *);
+extern void sync_text_pointer_cells(extVector *, bool);
+extern TClipRectangle<double> text_cell_bounds(extVectorText *);
+extern bool text_cell_hit(const extVectorText *, double, double);
 
 namespace vec {
 extern ERR DrawPath(objBitmap * Bitmap, APTR Path, double StrokeWidth, OBJECTPTR StrokeStyle, OBJECTPTR FillStyle);

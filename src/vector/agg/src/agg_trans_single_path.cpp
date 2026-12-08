@@ -11,6 +11,7 @@
 #include "agg_math.h"
 #include "agg_vertex_sequence.h"
 #include "agg_trans_single_path.h"
+#include <limits>
 
 namespace agg
 {
@@ -106,6 +107,42 @@ namespace agg
             0.0;
     }
 
+
+    //------------------------------------------------------------------------
+    unsigned trans_single_path::preserved_segment_index(double X) const
+    {
+        const unsigned count = segment_count();
+        if (count <= 1) return 0;
+
+        const double scale = m_base_length > 1e-10 ?
+            m_base_length / m_src_vertices[count].dist : 1.0;
+        const double target = X * scale;
+        unsigned lo = 0, hi = count - 1;
+        while (lo < hi) {
+            const unsigned mid = lo + (hi - lo) / 2;
+            if (m_src_vertices[mid + 1].dist > target) hi = mid;
+            else lo = mid + 1;
+        }
+        return lo;
+    }
+
+    //------------------------------------------------------------------------
+    trans_single_path::segment trans_single_path::preserved_segment(unsigned Index) const
+    {
+        const auto &start = m_src_vertices[Index];
+        const auto &finish = m_src_vertices[Index + 1];
+        const double distance = finish.dist - start.dist;
+        const double dx = (finish.x - start.x) / distance;
+        const double dy = (finish.y - start.y) / distance;
+        const double scale = m_base_length > 1e-10 ?
+            m_base_length / m_src_vertices[m_src_vertices.size() - 1].dist : 1.0;
+        const double start_edge = Index IS 0 ?
+            -std::numeric_limits<double>::infinity() : start.dist / scale;
+        const double end_edge = Index + 1 IS segment_count() ?
+            std::numeric_limits<double>::infinity() : finish.dist / scale;
+        return { start_edge, end_edge,
+            { dx * scale, dy * scale, -dy, dx, start.x - dx * start.dist, start.y - dy * start.dist } };
+    }
 
     //------------------------------------------------------------------------
     void trans_single_path::transform(double *x, double *y) const

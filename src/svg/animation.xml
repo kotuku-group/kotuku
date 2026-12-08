@@ -245,11 +245,11 @@
       <attr name="class" domain="xml" codec="string" eval-order="class" group-propagate="none"
             invalidate="style-cascade" hook="apply_animated_class" read-hook="read_animated_class"/>
       <attr name="opacity" domain="presentation" initial="1"
-            codec="number" field="Opacity" min="0" max="1" clamp="true" group-propagate="children"/>
+            codec="number" field="Opacity" min="0" max="1" clamp="true" group-propagate="none"/>
       <attr name="display" domain="presentation" initial="inline" group-propagate="none"
             codec="custom" hook="apply_svg_display" read-hook="read_svg_display"/>
       <attr name="visibility" domain="presentation" inherited="true" initial="visible"
-            codec="enum" enum="VIS" field="Visibility" group-propagate="children"/>
+            codec="enum" enum="VIS" field="Visibility" group-propagate="none"/>
       <attr name="clip-rule" domain="presentation" inherited="true" initial="nonzero"
             codec="enum" enum="VFR" field="ClipRule" group-propagate="children"/>
       <attr name="clip-path" domain="presentation" initial="none" group-propagate="none"
