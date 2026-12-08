@@ -91,6 +91,14 @@ void SceneRenderer::ClipBuffer::store_cached_mask(const agg::trans_affine &Trans
 
 //********************************************************************************************************************
 
+static void apply_clip_rule(agg::rasterizer_scanline_aa<> &Raster, VFR Rule)
+{
+   if (Rule IS VFR::NON_ZERO) Raster.filling_rule(agg::fill_non_zero);
+   else if (Rule IS VFR::EVEN_ODD) Raster.filling_rule(agg::fill_even_odd);
+}
+
+//********************************************************************************************************************
+
 void SceneRenderer::ClipBuffer::draw_clips(SceneRenderer &Render, extVector *Shape, agg::rasterizer_scanline_aa<> &Raster,
    agg::renderer_base<agg::pixfmt_gray8> &Base, const agg::trans_affine &Transform, double ParentOpacity)
 {
@@ -110,8 +118,7 @@ void SceneRenderer::ClipBuffer::draw_clips(SceneRenderer &Render, extVector *Sha
 
             node->BasePath.approximation_scale(t.scale());
 
-            if (node->ClipRule IS VFR::NON_ZERO) Raster.filling_rule(agg::fill_non_zero);
-            else if (node->ClipRule IS VFR::EVEN_ODD) Raster.filling_rule(agg::fill_even_odd);
+            apply_clip_rule(Raster, node->ClipRule);
 
             agg::renderer_scanline_aa_solid<agg::renderer_base<agg::pixfmt_gray8>> solid(Base);
 
@@ -348,43 +355,58 @@ void SceneRenderer::ClipBuffer::draw(SceneRenderer &Scene)
 }
 
 //********************************************************************************************************************
-// This clip drawing technique borrows the same strategy from Viewport pattern drawing.
+// Use the same clip viewport placement for rendering and pointer hit testing.
 
-void SceneRenderer::ClipBuffer::draw_userspace(SceneRenderer &Scene)
+static agg::trans_affine clip_userspace_transform(extVector &Shape, const extVectorClip &Clip)
 {
-   auto transform = m_shape->Transform;
+   auto transform = Shape.Transform;
 
-   if ((m_shape->classID() IS CLASSID::VECTORVIEWPORT) and
-       ((m_clip->Flags & VCLF::VIEWPORT_RELATIVE) IS VCLF::NIL)) {
+   if ((Shape.classID() IS CLASSID::VECTORVIEWPORT) and ((Clip.Flags & VCLF::VIEWPORT_RELATIVE) IS VCLF::NIL)) {
       // Compose the viewport's explicit transforms with its ancestors to keep the clip in parent space.
 
-      transform = build_matrix_transform(m_shape->matrices());
-      apply_parent_transforms(get_parent(m_shape), transform);
+      transform = build_matrix_transform(Shape.matrices());
+      apply_parent_transforms(get_parent(&Shape), transform);
    }
-   else if (m_shape->classID() IS CLASSID::VECTORTEXT) {
+   else if (Shape.classID() IS CLASSID::VECTORTEXT) {
       // This feels a bit hacky and might not necessarily be right... but it does get around the
       // issue of VectorText's positioning around the baseline and having path bounds in negative space.
       transform.tx = 0;
       transform.ty = 0;
    }
+   return transform;
+}
+
+static bool configure_clip_viewport(extVectorClip &Clip, extVector *Shape, const agg::trans_affine &Transform,
+   double ParentWidth = 0, double ParentHeight = 0)
+{
+   auto viewport = (extVectorViewport *)Clip.Viewport;
+   viewport->vpClipConfiguring = true;
+   auto restore = kt::Defer([viewport] { viewport->vpClipConfiguring = false; });
+
+   if (Clip.Units IS VUNIT::BOUNDING_BOX) {
+      TClipRectangle<double> bounds = TCR_EXPANDING;
+      calc_full_boundary(Shape, bounds, false, false, false);
+      set_viewport_fixed_bounds(Clip.Viewport, bounds.left, bounds.top, bounds.width(), bounds.height());
+      return set_render_transform(Clip.Viewport, build_matrix_transform(Shape->matrices()));
+   }
+
+   if (not set_render_transform(Clip.Viewport, Transform)) return false;
+   // The viewport dimensions resolve scaled coordinates in user-space clip paths.
+   set_viewport_fixed_size(Clip.Viewport, ParentWidth, ParentHeight);
+   return true;
+}
+
+//********************************************************************************************************************
+
+void SceneRenderer::ClipBuffer::draw_userspace(SceneRenderer &Scene)
+{
+   const auto transform = clip_userspace_transform(*m_shape, *m_clip);
 
    auto parent_width  = get_parent_width(m_shape);
    auto parent_height = get_parent_height(m_shape);
 
    if (use_cached_mask(transform, parent_width, parent_height)) return;
-
-   auto clip_viewport = (extVectorViewport *)m_clip->Viewport;
-   clip_viewport->vpClipConfiguring = true;
-   if (!set_render_transform(m_clip->Viewport, transform)) {
-      clip_viewport->vpClipConfiguring = false;
-      return;
-   }
-
-   // Defining the viewport's dimensions is important for clip paths that use scaled coordinates
-   //m_clip->Viewport->setX(m_shape->ParentView->vpTargetX);
-   //m_clip->Viewport->setY(m_shape->ParentView->vpTargetY);
-   set_viewport_fixed_size(m_clip->Viewport, parent_width, parent_height);
-   clip_viewport->vpClipConfiguring = false;
+   if (not configure_clip_viewport(*m_clip, m_shape, transform, parent_width, parent_height)) return;
 
    const auto bounds = get_clip_mask_bounds(*m_clip, agg::trans_affine());
    m_clip->Bounds = bounds;
@@ -412,23 +434,7 @@ void SceneRenderer::ClipBuffer::draw_bounding_box(SceneRenderer &Render)
    const auto transform = m_shape->Transform;
 
    if (use_cached_mask(transform, 0, 0)) return;
-
-   TClipRectangle<double> shape_bounds = TCR_EXPANDING; // Bounds *without transforms*
-   calc_full_boundary(m_shape, shape_bounds, false, false, false);
-
-   // Set the target area to mock the shape.  The viewbox will remain at (0 0 1 1), or whatever the
-   // client has defined if the default is overridden.
-
-   auto clip_viewport = (extVectorViewport *)m_clip->Viewport;
-   clip_viewport->vpClipConfiguring = true;
-   set_viewport_fixed_bounds(m_clip->Viewport, shape_bounds.left, shape_bounds.top,
-      shape_bounds.width(), shape_bounds.height());
-
-   if (!set_render_transform(m_clip->Viewport, build_matrix_transform(m_shape->matrices()))) {
-      clip_viewport->vpClipConfiguring = false;
-      return;
-   }
-   clip_viewport->vpClipConfiguring = false;
+   if (not configure_clip_viewport(*m_clip, m_shape, transform)) return;
 
    const auto bounds = get_clip_mask_bounds(*m_clip, transform);
    m_clip->Bounds = bounds;
@@ -447,4 +453,50 @@ void SceneRenderer::ClipBuffer::draw_bounding_box(SceneRenderer &Render)
 
    draw_clips(Render, (extVector *)m_clip->Viewport->Child, rasterizer, rb, transform);
    store_cached_mask(transform, 0, 0);
+}
+
+//********************************************************************************************************************
+
+static bool clip_geometry_hit(extVector *Shape, const agg::trans_affine &Transform,
+   agg::rasterizer_scanline_aa<> &Raster, double X, double Y)
+{
+   for (auto node = Shape; node; node = (extVector *)node->Next) {
+      if ((node->baseClassID() != CLASSID::VECTOR) or ((node->Flags & VF::DISPLAY_NONE) != VF::NIL)) continue;
+      if (node->dirty()) gen_vector_path(node);
+      if ((node->Visibility IS VIS::VISIBLE) and not node->BasePath.empty()) {
+         auto transform = node->Transform * Transform;
+         node->BasePath.approximation_scale(transform.scale());
+         agg::conv_transform<agg::path_storage, agg::trans_affine> path(node->BasePath, transform);
+         apply_clip_rule(Raster, node->ClipRule);
+         Raster.reset();
+         Raster.add_path(path);
+         if (Raster.hit_test(X, Y)) return true;
+      }
+      if (node->Child and clip_geometry_hit((extVector *)node->Child, Transform, Raster, X, Y)) return true;
+   }
+   return false;
+}
+
+//********************************************************************************************************************
+
+static bool pointer_inside_clips(extVector *Vector, double X, double Y)
+{
+   for (auto node = Vector; node; node = get_parent(node)) {
+      validate_clip_mask(node);
+      auto clip = node->ClipMask;
+      // Painted masks affect compositing rather than the eligible pointer geometry.
+      if (not clip or ((clip->Flags & (VCLF::APPLY_FILLS | VCLF::APPLY_STROKES)) != VCLF::NIL)) continue;
+
+      const bool bounding_box = clip->Units IS VUNIT::BOUNDING_BOX;
+      const auto transform = bounding_box ? node->Transform : clip_userspace_transform(*node, *clip);
+      if (not configure_clip_viewport(*clip, node, transform, get_parent_width(node), get_parent_height(node))) {
+         return false;
+      }
+      auto viewport = (extVectorViewport *)clip->Viewport;
+      if (viewport->dirty()) gen_vector_path(viewport);
+      const auto path_transform = bounding_box ? transform : agg::trans_affine();
+      agg::rasterizer_scanline_aa<> raster;
+      if (not clip_geometry_hit((extVector *)viewport->Child, path_transform, raster, X, Y)) return false;
+   }
+   return true;
 }

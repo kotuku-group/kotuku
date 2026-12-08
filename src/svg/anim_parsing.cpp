@@ -13,6 +13,63 @@ static ERR parse_spline(APTR Path, int Index, int Command, double X, double Y, a
 
 //********************************************************************************************************************
 
+static std::optional<double> parse_timing_offset(std::string_view Value)
+{
+   Value = trim_ws(Value);
+   if (Value.empty()) return 0.0;
+   if ((Value.front() != '+') and (Value.front() != '-')) return std::nullopt;
+   const bool negative = Value.front() IS '-';
+   Value = trim_ws(Value.substr(1));
+   if (Value.empty() or (Value.front() IS '-')) return std::nullopt;
+   double number;
+   const auto [end, error] = std::from_chars(Value.data(), Value.data() + Value.size(), number);
+   if (error != std::errc() or not std::isfinite(number)) return std::nullopt;
+   const auto unit = Value.substr(end - Value.data());
+   if (unit.starts_with(':')) {
+      if (auto offset = read_clock_tail(unit.substr(1), number); offset and std::isfinite(*offset)) {
+         return negative ? -*offset : *offset;
+      }
+   }
+   else if (unit.empty() or (unit IS "s") or (unit IS "ms") or (unit IS "min") or (unit IS "h")) {
+      const auto offset = read_time(Value) * (negative ? -1 : 1);
+      if (std::isfinite(offset)) return offset;
+   }
+   return std::nullopt;
+}
+
+//********************************************************************************************************************
+
+static std::optional<anim_timeline::event_ref> parse_timing_event(std::string_view Value)
+{
+   for (auto prefix : { std::string_view("accessKey("), std::string_view("access-key(") }) {
+      if (not Value.starts_with(prefix)) continue;
+      auto key = Value.substr(prefix.size());
+      int length;
+      const auto code = UTF8ReadValue(key, &length);
+      if (not code or (key.size() <= size_t(length)) or (key[length] != ')')) return std::nullopt;
+      if (auto offset = parse_timing_offset(key.substr(length + 1))) {
+         return anim_timeline::event_ref { ANIM_EVENT::ACCESS_KEY, {}, code, *offset };
+      }
+      return std::nullopt;
+   }
+
+   for (const auto &[name, kind] : {
+      std::pair(std::string_view("click"), ANIM_EVENT::CLICK),
+      { "mousedown", ANIM_EVENT::MOUSE_DOWN }, { "mouseup", ANIM_EVENT::MOUSE_UP },
+      { "mouseover", ANIM_EVENT::MOUSE_OVER }, { "mouseout", ANIM_EVENT::MOUSE_OUT } }) {
+      const auto position = Value.rfind(name);
+      if (position IS std::string_view::npos) continue;
+      if (position and ((position IS 1) or (Value[position-1] != '.'))) continue;
+      if (auto offset = parse_timing_offset(Value.substr(position + name.size()))) {
+         auto id = position ? Value.substr(0, position-1) : std::string_view();
+         return anim_timeline::event_ref { kind, std::string(id), 0, *offset };
+      }
+   }
+   return std::nullopt;
+}
+
+//********************************************************************************************************************
+
 static double parse_timing_instance(anim_base &Anim, std::string_view Value, bool Begin)
 {
    while (!Value.empty() and (Value.front() <= 0x20)) Value.remove_prefix(1);
@@ -21,6 +78,12 @@ static double parse_timing_instance(anim_base &Anim, std::string_view Value, boo
    const double indefinite = std::numeric_limits<double>::infinity();
    if (Value.empty()) return indefinite;
    if (Value IS "indefinite") {
+      if (not Begin) Anim.open_end = true;
+      return indefinite;
+   }
+
+   if (auto event = parse_timing_event(Value)) {
+      (Begin ? Anim.begin_events : Anim.end_events).push_back(std::move(*event));
       if (not Begin) Anim.open_end = true;
       return indefinite;
    }
@@ -44,27 +107,15 @@ static double parse_timing_instance(anim_base &Anim, std::string_view Value, boo
    }
 
    if (position != std::string_view::npos) {
-      auto offset = Value.substr(suffix);
-
-      while (!offset.empty() and (offset.front() <= 0x20)) offset.remove_prefix(1);
-      double seconds = 0;
-
-      if (!offset.empty()) {
-         if ((offset.front() != '+') and (offset.front() != '-')) return indefinite;
-         const bool negative = offset.front() IS '-';
-         offset.remove_prefix(1);
-         seconds = read_time(offset) * (negative ? -1 : 1);
-      }
-
+      auto offset = parse_timing_offset(Value.substr(suffix));
+      if (not offset) return indefinite;
       auto &refs = Begin ? Anim.begin_refs : Anim.end_refs;
-      refs.push_back({ std::string(Value.substr(0, position)), seconds, end, repeat });
+      refs.push_back({ std::string(Value.substr(0, position)), *offset, end, repeat });
       if (repeat and not Begin) Anim.open_end = true;
       return indefinite;
    }
 
-   if (Begin and Value.starts_with("access-key")) Anim.begin_on_key = true;
-   else if (Begin and Value.ends_with("click")) Anim.begin_on_click = true;
-   else if ((Value.front() >= '0' and Value.front() <= '9') or
+   if ((Value.front() >= '0' and Value.front() <= '9') or
       (Value.front() IS '.') or (Value.front() IS '-') or (Value.front() IS '+')) {
       if (Value.front() IS '+') Value.remove_prefix(1);
       return read_time(Value);
@@ -156,10 +207,18 @@ static ERR set_anim_property(anim_base &Anim, const XTag &Tag, uint32_t Hash, co
          auto &series = begin ? Anim.begin_series : Anim.end_series;
          series.clear();
          (begin ? Anim.begin_refs : Anim.end_refs).clear();
+         (begin ? Anim.begin_events : Anim.end_events).clear();
          if (begin) Anim.begin_offset = std::numeric_limits<double>::infinity();
          else Anim.open_end = false;
          for (size_t start=0; start < Value.size(); ) {
+            auto first = Value.find_first_not_of(" \t\r\n", start);
             auto end = Value.find(';', start);
+            if ((first != std::string_view::npos) and (end != std::string_view::npos)) {
+               const auto entry = Value.substr(first);
+               if ((entry.starts_with("accessKey(;)")) or (entry.starts_with("access-key(;)"))) {
+                  end = Value.find(';', end + 1);
+               }
+            }
             if (end IS std::string_view::npos) end = Value.size();
             const auto value = Value.substr(start, end - start);
             const double instance = parse_timing_instance(Anim, value, begin);

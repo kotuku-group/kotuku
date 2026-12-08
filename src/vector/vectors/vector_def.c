@@ -119,6 +119,21 @@ static const struct FieldDef clVectorVPO[] = {
    { nullptr, 0 }
 };
 
+static const struct FieldDef clVectorVPE[] = {
+   { "Auto", 0x00000000 },
+   { "Inherit", 0x00000001 },
+   { "VisiblePainted", 0x00000002 },
+   { "VisibleFill", 0x00000003 },
+   { "VisibleStroke", 0x00000004 },
+   { "Visible", 0x00000005 },
+   { "Painted", 0x00000006 },
+   { "Fill", 0x00000007 },
+   { "Stroke", 0x00000008 },
+   { "All", 0x00000009 },
+   { "None", 0x0000000a },
+   { nullptr, 0 }
+};
+
 FDEF maPush[] = { { "Position", FD_INT }, { 0, 0 } };
 FDEF maTrace[] = { { "Callback", FD_FUNCTION }, { "Scale", FD_DOUBLE }, { "Transform", FD_INT }, { 0, 0 } };
 FDEF maGetBoundary[] = { { "Flags", FD_INT }, { "X", FD_RESULT|FD_DOUBLE }, { "Y", FD_RESULT|FD_DOUBLE }, { "Width", FD_RESULT|FD_DOUBLE }, { "Height", FD_RESULT|FD_DOUBLE }, { 0, 0 } };

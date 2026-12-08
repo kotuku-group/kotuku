@@ -1331,7 +1331,9 @@ static ERR TEXT_SET_Fill(extVectorText *Self, const std::string_view &Value)
       return ERR::Okay;
    }
 
-   if (auto error = read_fill_painters(Self->Scene, Value, Self->Fill, Self->ExtFill); !error) {
+   bool painted;
+   if (auto error = read_fill_painters(Self->Scene, Value, Self->Fill, Self->ExtFill, painted); !error) {
+      Self->FillPainted = painted;
       Self->FillString = Value;
 
       // Bitmap font reset/redraw required

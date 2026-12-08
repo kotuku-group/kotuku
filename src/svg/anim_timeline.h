@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <iterator>
 #include <limits>
 #include <string>
@@ -10,6 +11,7 @@
 #include <vector>
 
 enum class RST : char { ALWAYS, WHEN_NOT_ACTIVE, NEVER };
+enum class ANIM_EVENT : char { CLICK, MOUSE_DOWN, MOUSE_UP, MOUSE_OVER, MOUSE_OUT, ACCESS_KEY };
 enum class ANIM_STATE : char { BEFORE, ACTIVE, AFTER };
 
 // Source timing is kept separately from the state derived for a particular document time.
@@ -20,6 +22,18 @@ struct anim_timeline {
       double offset = 0;
       bool end = false;
       int repeat = 0;
+   };
+
+   struct event_ref {
+      ANIM_EVENT kind;
+      std::string id;
+      uint32_t key = 0;
+      double offset = 0;
+   };
+
+   struct event_instance {
+      double trigger_time;
+      double instance_time;
    };
 
    // One start or a regular run of starts. An unbounded run has an infinite last time.
@@ -54,7 +68,8 @@ struct anim_timeline {
    std::vector<syncbase> end_refs;
    std::vector<start_run> ends;
    bool open_end = false;
-   std::vector<double> event_times;
+   std::vector<event_ref> begin_events, end_events;
+   std::vector<event_instance> event_begins, event_ends;
    std::vector<start_run> starts;
    double begin_offset = 0;
    double duration = -1; // A missing or indefinite simple duration has no interpolation progress.
@@ -167,14 +182,17 @@ struct anim_timeline {
       return (state != ANIM_STATE::BEFORE) and (!effect_ended or freeze);
    }
 
-   void record_event(double Time) {
-      if (std::isfinite(Time)) event_times.push_back(Time);
+   void record_event(double Time, double Offset = 0, bool Begin = true) {
+      if (std::isfinite(Time + Offset)) {
+         (Begin ? event_begins : event_ends).push_back({ Time, Time + Offset });
+      }
    }
 
    bool discard_events_after(double Time) {
-      const auto size = event_times.size();
-      std::erase_if(event_times, [Time](double Instance) { return Instance > Time; });
-      return size != event_times.size();
+      const auto future = [Time](const event_instance &Instance) { return Instance.trigger_time > Time; };
+      const auto begins = std::erase_if(event_begins, future);
+      const auto ends = std::erase_if(event_ends, future);
+      return begins or ends;
    }
 };
 
@@ -359,9 +377,10 @@ inline double resolve_animation_times(const std::vector<anim_timeline *> &Animat
       std::vector<anim_timeline::start_run> runs;
       if (Anim.begin_series.empty()) begins.push_back(Anim.begin_offset);
       else begins = Anim.begin_series;
-      begins.insert(begins.end(), Anim.event_times.begin(), Anim.event_times.end());
+      for (const auto &begin : Anim.event_begins) begins.push_back(begin.instance_time);
       Anim.ends.clear();
       for (double end : Anim.end_series) Anim.ends.push_back({ end, end, 0 });
+      for (const auto &end : Anim.event_ends) Anim.ends.push_back({ end.instance_time, end.instance_time, 0 });
       for (const auto &ref : Anim.end_refs) {
          if (auto source = ids.find(ref.id); source != ids.end()) {
             append_syncbase_runs(*source->second, ref, Anim.ends);

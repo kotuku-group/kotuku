@@ -109,6 +109,7 @@ static objVector * resolve_motion_path(extSVG *SVG, std::string_view Reference)
 
 static void prepare_value_animations(extSVG *SVG)
 {
+   clear_animation_input(SVG);
    prepare_filter_image_sources(SVG);
 
    // Resolve forward references now that all renderable targets have been instantiated.
@@ -374,13 +375,19 @@ static bool apply_value_animation(svgValueAnimation &Value, Object &Target, doub
    // result. A failed frozen effect may need to revisit lower effects at the requested time.
    struct Pending { size_t index; double time; };
    std::vector<Pending> pending;
-   size_t count = Value.animations.size();
+   std::vector<anim_value *> ordered;
+   std::span<anim_value *const> effects(Value.animations);
+   if (effects.size() > 1) {
+      ordered = order_value_effects(Value);
+      effects = ordered;
+   }
+   size_t count = effects.size();
    double time = Time;
    bool applied = false;
    bool retimed = false;
    for (;;) {
       while (count) {
-         auto &anim = *Value.animations[--count];
+         auto &anim = *effects[--count];
          if (retimed) anim.evaluate(time);
          if (not anim.contributes()) continue;
          if (not needs_underlying(anim, *Value.desc)) {
@@ -400,7 +407,7 @@ static bool apply_value_animation(svgValueAnimation &Value, Object &Target, doub
       const auto effect = pending.back();
       pending.pop_back();
       count = 0;
-      if (apply(*Value.animations[effect.index], applied)) applied = true;
+      if (apply(*effects[effect.index], applied)) applied = true;
       else if (time != effect.time) {
          count = effect.index;
          applied = false;
@@ -550,14 +557,18 @@ static void render_frame(extSVG *SVG, double Time)
       }
    }
 
-   SVG->Scene->Viewport->draw();
+   if (SVG->Scene and SVG->Scene->SurfaceID and SVG->Scene->Viewport) SVG->Scene->Viewport->draw();
 
+   // Inline input from a frame callback can update the sample immediately. Suppress recursive notification.
+   if (SVG->InFrameCallback) return;
    if (SVG->FrameCallback.stale()) {
       SVG->FrameCallback.unpin();
       SVG->FrameCallback.clear();
    }
 
    if (SVG->FrameCallback.defined()) {
+      SVG->InFrameCallback = true;
+      auto end_callback = kt::Defer([SVG] { SVG->InFrameCallback = false; });
       if (SVG->FrameCallback.isC()) {
          kt::SwitchContext context(SVG->FrameCallback.Context);
          auto routine = (void (*)(extSVG *, APTR))SVG->FrameCallback.Routine;

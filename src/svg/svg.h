@@ -49,8 +49,16 @@ struct svgInherit {
    std::string ID;
 };
 
-struct svgLink {
-   std::string ref;
+struct svgInputNode {
+   std::string id;
+   int source_tag = 0; // Shared by the render instances of a definition expanded by <use>.
+};
+
+struct svgEventBinding {
+   anim_timeline *timeline;
+   ANIM_EVENT kind;
+   double offset;
+   bool begin;
 };
 
 struct svgHref {
@@ -201,7 +209,14 @@ class extSVG : public objSVG {
    std::list<std::variant<anim_transform, anim_motion, anim_value>> Animations;
    // For animated transforms, a vector may have one matrix only.
    ankerl::unordered_dense::map<OBJECTID, svgAnimState> Animatrix;
-   std::vector<std::unique_ptr<svgLink>> Links;
+   std::map<OBJECTID, std::string> Links;
+   std::unordered_map<OBJECTID, svgInputNode> InputNodes;
+   std::unordered_multimap<OBJECTID, svgEventBinding> PointerEvents;
+   std::unordered_multimap<uint32_t, svgEventBinding> AccessKeys;
+   std::vector<OBJECTID> InputSubscriptions;
+   std::vector<OBJECTID> PressedInputPath, HoveredInputPath;
+   int AccessKeyHandle = 0;
+   bool InFrameCallback = false;
    std::map<int, std::set<std::string>> HrefChoices; // Source tag ID to externally declared animation endpoints
    std::map<OBJECTID, svgHref> LiveHrefs;
    std::vector<svgInherit> Inherit;
@@ -758,6 +773,7 @@ inline constexpr auto SVF_overflow            = kt::strhash("overflow");
 inline constexpr auto SVF_overflow_wrap       = kt::strhash("overflow-wrap");
 inline constexpr auto SVF_overlay             = kt::strhash("overlay");
 inline constexpr auto SVF_overline            = kt::strhash("overline");
+inline constexpr auto SVF_pointer_events     = kt::strhash("pointer-events");
 inline constexpr auto SVF_paint_order         = kt::strhash("paint-order");
 inline constexpr auto SVF_param               = kt::strhash("param");
 inline constexpr auto SVF_particle            = kt::strhash("particle");

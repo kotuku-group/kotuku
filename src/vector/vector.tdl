@@ -61,6 +61,19 @@ struct KeyValue;
     "COLLAPSE: Hide the vector and its children.  Do not use - provided for SVG compatibility only.",
     "INHERIT: Inherit the visibility state from the parent.")
 
+  enums("VPE", { type="int", start=0, comment="Options for the Vector class' PointerEvents field." },
+    "AUTO: Use native Vector hit testing.",
+    "INHERIT: Inherit the mode from the parent, falling back to VISIBLE_PAINTED.",
+    "VISIBLE_PAINTED: Hit visible fill or stroke where it has paint.",
+    "VISIBLE_FILL: Hit visible fill geometry.",
+    "VISIBLE_STROKE: Hit visible stroke geometry.",
+    "VISIBLE: Hit visible fill or stroke geometry.",
+    "PAINTED: Hit fill or stroke where it has paint, regardless of visibility.",
+    "FILL: Hit fill geometry regardless of visibility.",
+    "STROKE: Hit stroke geometry regardless of visibility.",
+    "ALL: Hit fill or stroke geometry regardless of visibility.",
+    "NONE: Exclude the vector from pointer hit testing.")
+
   enums("VOF", { type="int", comment="Viewport overflow options." },
     "VISIBLE: The content is not clipped to the viewport's boundary.  This is the default.",
     "HIDDEN: All content is clipped to within the viewport's boundary.",
@@ -409,7 +422,7 @@ struct KeyValue;
     { id=10, name='FreeMatrix' }
   })
 
-  klass('Vector', { src='vectors/vector.cpp', output='vectors/vector_def.c', version=1, extended=true, references={ 'VIJ', 'VLC', 'VLJ', 'VFR', 'VMF', 'VPO' } }, [[
+  klass('Vector', { src='vectors/vector.cpp', output='vectors/vector_def.c', version=1, extended=true, references={ 'VIJ', 'VLC', 'VLJ', 'VFR', 'VMF', 'VPO', 'VPE' } }, [[
     obj(Vector) Child       # The first child vector, or `NULL`.
     obj(VectorScene) Scene  # Short-cut to the top-level @VectorScene.
     obj(Vector) Next        # The next vector in the branch, or `NULL`.
@@ -437,6 +450,7 @@ struct KeyValue;
     ~int(VLC) LineCap
     ~int(VIJ) InnerJoin
     ~int(VPO) PaintOrder
+    ~int(VPE) PointerEvents
   ]])
 
   -- VectorPath method ID's start high enough to give a cushion from inherited Vector methods.

@@ -1700,17 +1700,10 @@ static ERR SVG_Activate(extSVG *Self)
 
 /*********************************************************************************************************************
 -ACTION-
-Deactivate: Halts all SVG animation playback and suspends frame processing.
+Deactivate: Pauses automatic SVG animation playback.
 
-This action immediately terminates any active animation playback, stopping all animation timers and suspending
-frame processing.  The SVG document will remain visible in its current state, but no further animation updates will
-occur until the object is reactivated.
-
-The deactivation process is immediate and does not affect the underlying scene graph structure.  Animation sequences
-can be resumed from their current positions by calling the #Activate() action again.
-
-This action is particularly useful for implementing pause functionality or conserving system resources when
-animations are not required.
+This action stops the animation timer and freezes the document clock.  #Seek() and user input can still update
+the displayed frame.  Call #Activate() to resume playback from the paused position.
 
 -END-
 *********************************************************************************************************************/
@@ -1740,9 +1733,9 @@ position until #Activate() is called.
 
 The document duration is the latest resolved animation end, as reported by #Duration.  If any animation has an
 unresolved or indefinite end, `SEEK::END` and `SEEK::RELATIVE` return `ERR::NoSupport`.  Start and current positions
-remain available.  Seeking backwards discards recorded event-triggered begins after the new position.  Documents
-without animations return success without rendering or invoking the callback.  The selected time can be read back
-from #Position.
+remain available.  Seeking backwards discards event-triggered begin and end instances whose input occurred after
+the new position.  Documents without animations return success without rendering or invoking the callback.
+Read #Position to obtain the selected time.
 
 -ERRORS-
 Okay
@@ -1935,6 +1928,7 @@ static ERR SVG_ParseSymbol(extSVG *Self, struct svg::ParseSymbol *Args)
       state.process_children(*symbol.tag, Args->Viewport);
       Self->AnimTimingDirty = true;
       prepare_value_animations(Self);
+      prepare_animation_input(Self);
       resolve_animations(Self);
       return ERR::Okay;
    }
@@ -2363,12 +2357,12 @@ uses for `SEEK::END` and `SEEK::RELATIVE`, accounting for begin offsets, multipl
 documents whose animations all end at or before zero, report `0`.
 
 A value of `-1` indicates that at least one animation has an indefinite or unresolved end, for instance an indefinite
-repeat without a finite bound, a begin that waits on a user event, a missing syncbase reference or a timing cycle.  In
+repeat without a finite bound, an interval that waits on user input, a missing syncbase reference or a timing cycle.  In
 this state `SEEK::END` and `SEEK::RELATIVE` are unavailable, while absolute and current seeking remain supported.
 Clients should only enable a proportional scrubber when the duration is greater than zero.
 
 The value is a snapshot of the resolved timing and does not count down during playback.  It can change when a symbol
-is instantiated through #ParseSymbol(), when a user event records a new begin instance, when a seek backwards
+is instantiated through #ParseSymbol(), when user input records a begin or end instance, when a seek backwards
 discards a recorded event instance, and when a new document is parsed.  Future event instances are not predicted.
 
 Reading this field does not start playback, render a frame or alter the #Position.
@@ -2675,11 +2669,14 @@ content.
 #include "anim_dispatch.cpp"
 #include "anim_style.cpp"
 #include "anim_timing.cpp"
+#include "anim_input.cpp"
 
 //********************************************************************************************************************
 
 extSVG::~extSVG()
 {
+   clear_animation_input(this);
+
    if (AnimationTimer) {
       UpdateTimer(AnimationTimer, 0);
       if (Scene) UnsubscribeAction(Scene, AC::Free);

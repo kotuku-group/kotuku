@@ -306,44 +306,45 @@ static XTag * find_href_tag(extSVG *Self, std::string_view Ref)
 **  45min   = 45 minutes
 **  30s     = 30 seconds
 **  5ms     = 5 milliseconds
-**  12.467  = 12
+**  12.467  = 12 seconds and 467 milliseconds
 */
 
-static double read_time(const std::string_view Value)
+static std::optional<double> read_clock_tail(std::string_view Tail, double First)
 {
-   std::array<double, 3> units;
+   const auto end = Tail.data() + Tail.size();
+   double second;
+   const auto [next, error] = std::from_chars(Tail.data(), end, second);
+   if ((error != std::errc()) or (second < 0) or (second >= 60) or not std::isfinite(second)) return std::nullopt;
 
-   std::size_t i = 0;
-   while ((i < Value.size()) and (unsigned(Value[i]) <= 0x20)) i++;
+   const auto partial = std::abs(First) * 60 + second;
+   if (next IS end) return std::copysign(partial, First); // mm:ss
+   if (*next != ':') return std::nullopt;
 
-   double num;
-   auto [ v, error ] = std::from_chars(Value.data() + i, Value.data() + Value.size(), num);
-
-   if (error IS std::errc()) {
-      units[0] = num;
-
-      if (v[0] IS ':') {
-         v++;
-         units[1] = strtod(v, (char **)&v);
-
-         if (v[0] IS ':') {
-            v++;
-            units[2] = strtod(v, (char **)&v);
-
-            // hh:nn:ss
-            return (units[0] * 60 * 60) + (units[1] * 60) + units[2];
-         }
-         else { // hh:nn
-            return (units[0] * 60 * 60) + (units[1] * 60);
-         }
-      }
-      else if (Value.ends_with("h")) return units[0] * 60 * 60;
-      else if (Value.ends_with("min")) return units[0] * 60;
-      else if (Value.ends_with("ms")) return double(units[0]) / 1000.0;
-      else if (Value.ends_with("s")) return units[0];
-      else return units[0];
+   double seconds;
+   const auto [last, result] = std::from_chars(next + 1, end, seconds);
+   if ((result != std::errc()) or (last != end) or (seconds < 0) or (seconds >= 60) or not std::isfinite(seconds)) {
+      return std::nullopt;
    }
-   else return 0;
+   return std::copysign(partial * 60 + seconds, First); // hh:mm:ss
+}
+
+static double read_time(std::string_view Value)
+{
+   while (not Value.empty() and (unsigned(Value.front()) <= 0x20)) Value.remove_prefix(1);
+   while (not Value.empty() and (unsigned(Value.back()) <= 0x20)) Value.remove_suffix(1);
+   if (Value.empty()) return 0;
+
+   const auto end = Value.data() + Value.size();
+   double number;
+   const auto [next, error] = std::from_chars(Value.data(), end, number);
+   if (error != std::errc()) return 0;
+   if ((next != end) and (*next IS ':')) {
+      return read_clock_tail(Value.substr(next - Value.data() + 1), number).value_or(0.0);
+   }
+   if (Value.ends_with("h")) return number * 3600;
+   if (Value.ends_with("min")) return number * 60;
+   if (Value.ends_with("ms")) return number / 1000;
+   return number;
 }
 
 //********************************************************************************************************************
@@ -1503,6 +1504,11 @@ static ERR parse_svg(extSVG *Self, std::string_view Path, std::string_view Buffe
 #endif
 
    // Animation records can retain pointers into the XML tree.  Discard them before replacing that tree.
+   clear_animation_input(Self);
+   Self->InputNodes.clear();
+   Self->PressedInputPath.clear();
+   Self->HoveredInputPath.clear();
+   Self->Links.clear();
    reset_animation_matrices(Self);
    Self->GradientParents.clear();
    Self->LiveStyles.clear();
@@ -1610,6 +1616,7 @@ static ERR parse_svg(extSVG *Self, std::string_view Path, std::string_view Buffe
          }
          refresh_animated_paints(Self);
          prepare_value_animations(Self);
+         prepare_animation_input(Self);
          resolve_animations(Self);
 
          // Support for inheritance

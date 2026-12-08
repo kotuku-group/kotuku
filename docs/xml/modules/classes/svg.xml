@@ -1227,13 +1227,11 @@ drawing if a visible pixel is out of gamut.  Sets <class name="ChannelFX" field=
 
     <action>
       <name>Deactivate</name>
-      <comment>Halts all SVG animation playback and suspends frame processing.</comment>
+      <comment>Pauses automatic SVG animation playback.</comment>
       <prototype>ERR acDeactivate(*Object)</prototype>
       <tiriPrototype>err = Object.acDeactivate()</tiriPrototype>
       <description>
-<p>This action immediately terminates any active animation playback, stopping all animation timers and suspending frame processing.  The SVG document will remain visible in its current state, but no further animation updates will occur until the object is reactivated.</p>
-<p>The deactivation process is immediate and does not affect the underlying scene graph structure.  Animation sequences can be resumed from their current positions by calling the <action>Activate</action> action again.</p>
-<p>This action is particularly useful for implementing pause functionality or conserving system resources when animations are not required.</p>
+<p>This action stops the animation timer and freezes the document clock.  <action>Seek</action> and user input can still update the displayed frame.  Call <action>Activate</action> to resume playback from the paused position.</p>
       </description>
     </action>
 
@@ -1324,7 +1322,7 @@ drawing if a visible pixel is out of gamut.  Sets <class name="ChannelFX" field=
       <description>
 <p>Seek updates the scene immediately and invokes <fl>FrameCallback</fl>, including while playback is paused or before the first <action>Activate</action>.  It preserves the playing or paused state.  Seeking before activation leaves playback paused at the new position until <action>Activate</action> is called.</p>
 <p><code>SEEK::START</code> uses <code>Offset</code> as the document time.  <code>SEEK::CURRENT</code> adds <code>Offset</code> to the current document time. <code>SEEK::END</code> subtracts <code>Offset</code> from the document duration, and <code>SEEK::RELATIVE</code> multiplies that duration by <code>Offset</code> (e.g. <code>0.5</code> selects the midpoint).  Negative results are clamped to zero; positions beyond the end are allowed.</p>
-<p>The document duration is the latest resolved animation end, as reported by <fl>Duration</fl>.  If any animation has an unresolved or indefinite end, <code>SEEK::END</code> and <code>SEEK::RELATIVE</code> return <code>ERR::NoSupport</code>.  Start and current positions remain available.  Seeking backwards discards recorded event-triggered begins after the new position.  Documents without animations return success without rendering or invoking the callback.  The selected time can be read back from <fl>Position</fl>.</p>
+<p>The document duration is the latest resolved animation end, as reported by <fl>Duration</fl>.  If any animation has an unresolved or indefinite end, <code>SEEK::END</code> and <code>SEEK::RELATIVE</code> return <code>ERR::NoSupport</code>.  Start and current positions remain available.  Seeking backwards discards event-triggered begin and end instances whose input occurred after the new position.  Documents without animations return success without rendering or invoking the callback. Read <fl>Position</fl> to obtain the selected time.</p>
       </description>
       <result>
         <error code="Okay">Operation successful.</error>
@@ -1422,8 +1420,8 @@ drawing if a visible pixel is out of gamut.  Sets <class name="ChannelFX" field=
       <type>DOUBLE</type>
       <description>
 <p>Duration reports the latest resolved end of all animations in the document.  It is the same duration that <action>Seek</action> uses for <code>SEEK::END</code> and <code>SEEK::RELATIVE</code>, accounting for begin offsets, multiple begin instances, repeat counts, <code>repeatDur</code>, <code>min</code> and <code>max</code> bounds, restart interruptions and syncbase chains.  Documents without animations, and documents whose animations all end at or before zero, report <code>0</code>.</p>
-<p>A value of <code>-1</code> indicates that at least one animation has an indefinite or unresolved end, for instance an indefinite repeat without a finite bound, a begin that waits on a user event, a missing syncbase reference or a timing cycle.  In this state <code>SEEK::END</code> and <code>SEEK::RELATIVE</code> are unavailable, while absolute and current seeking remain supported. Clients should only enable a proportional scrubber when the duration is greater than zero.</p>
-<p>The value is a snapshot of the resolved timing and does not count down during playback.  It can change when a symbol is instantiated through <method>ParseSymbol</method>, when a user event records a new begin instance, when a seek backwards discards a recorded event instance, and when a new document is parsed.  Future event instances are not predicted.</p>
+<p>A value of <code>-1</code> indicates that at least one animation has an indefinite or unresolved end, for instance an indefinite repeat without a finite bound, an interval that waits on user input, a missing syncbase reference or a timing cycle.  In this state <code>SEEK::END</code> and <code>SEEK::RELATIVE</code> are unavailable, while absolute and current seeking remain supported. Clients should only enable a proportional scrubber when the duration is greater than zero.</p>
+<p>The value is a snapshot of the resolved timing and does not count down during playback.  It can change when a symbol is instantiated through <method>ParseSymbol</method>, when user input records a begin or end instance, when a seek backwards discards a recorded event instance, and when a new document is parsed.  Future event instances are not predicted.</p>
 <p>Reading this field does not start playback, render a frame or alter the <fl>Position</fl>.</p>
       </description>
     </field>

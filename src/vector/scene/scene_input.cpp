@@ -94,7 +94,11 @@ extVectorViewport * get_drop_target_at_xy(extVectorScene *Scene, double X, doubl
 
 static void send_input_events(extVector *Vector, InputEvent *Event, bool Propagate = false)
 {
-   if (input_disabled(Vector)) return;
+   // A vector can become ineligible while hovered or captured. Complete that SVG input sequence.
+   const bool svg_departure = (Vector->pointer_events() != VPE::AUTO) and
+      ((Event->Type IS JET::CROSSED_OUT) or
+       ((Event->Type IS JET::LMB) and (not Event->Value) and (Vector->UID != Event->OverID)));
+   if (not svg_departure and input_disabled(Vector)) return;
 
    if (not Vector->InputSubscriptions) {
       if ((Propagate) and (Vector->Parent) and (Vector->Parent->Class->BaseClassID IS CLASSID::VECTOR)) {
@@ -120,7 +124,7 @@ static void send_input_events(extVector *Vector, InputEvent *Event, bool Propaga
 
    bool consumed = false;
    for (size_t index=0; index < subscriptions.size(); index++) {
-      if (input_disabled(Vector)) return;
+      if (not svg_departure and input_disabled(Vector)) return;
       if (not subscriptions[index].Callback.defined()) continue; // Removed during this traversal
 
       if (subscriptions[index].Callback.Context->terminating()) {
@@ -232,6 +236,104 @@ static void send_wheel_event(extVectorScene *Scene, extVector *Vector, const Inp
       .Mask        = JTYPE::EXT_MOVEMENT
    };
    send_input_events(Vector, &event);
+}
+
+//********************************************************************************************************************
+
+static bool pointer_hit(extVector *Vector, double X, double Y)
+{
+   if (Vector->pointer_events() IS VPE::AUTO) return Vector->pointInPath(X, Y) IS ERR::Okay;
+   if (input_disabled(Vector) or not has_input_boundary(Vector)) return false;
+
+   auto mode = Vector->pointer_events();
+   auto visibility = Vector->Visibility;
+   for (auto node = Vector->Parent; node and (node->Class->BaseClassID IS CLASSID::VECTOR);
+        node = ((extVector *)node)->Parent) {
+      auto parent = (extVector *)node;
+      if ((mode IS VPE::INHERIT) and (parent->pointer_events() != VPE::AUTO)) mode = parent->pointer_events();
+      if (visibility IS VIS::INHERIT) visibility = parent->Visibility;
+   }
+   if (mode IS VPE::INHERIT) mode = VPE::VISIBLE_PAINTED;
+   if (mode IS VPE::NONE) return false;
+   if ((mode >= VPE::VISIBLE_PAINTED) and (mode <= VPE::VISIBLE) and
+       (visibility != VIS::VISIBLE) and (visibility != VIS::INHERIT)) return false;
+
+   gen_vector_tree(Vector);
+   if (not pointer_inside_clips(Vector, X, Y)) return false;
+   if (Vector->classID() IS CLASSID::VECTORVIEWPORT) {
+      // A viewport subscription uses the viewport's bounds independently of its background paint.
+      return Vector->pointInPath(X, Y) IS ERR::Okay;
+   }
+
+   const auto painted = [](const extPainter &Paint) {
+      return Paint.Colour.Alpha or Paint.Gradient or Paint.Pattern or Paint.Image;
+   };
+   bool fill = mode != VPE::STROKE and mode != VPE::VISIBLE_STROKE;
+   bool stroke = mode != VPE::FILL and mode != VPE::VISIBLE_FILL;
+   if ((mode IS VPE::PAINTED) or (mode IS VPE::VISIBLE_PAINTED)) {
+      fill = Vector->FillPainted or painted(Vector->Fill) or
+         (Vector->ExtFill and std::ranges::any_of(*Vector->ExtFill, painted));
+      stroke = Vector->StrokePainted or painted(Vector->Stroke);
+   }
+   if (Vector->classID() IS CLASSID::VECTORTEXT) {
+      // SVG applies hit rules to character cells for both fill and stroke modes.
+      return (fill or stroke) and (Vector->pointInPath(X, Y) IS ERR::Okay);
+   }
+   if (not Vector->ValidState or Vector->BasePath.empty()) return false;
+   if (fill) {
+      auto rule = Vector->FillRule;
+      for (auto node = Vector->Parent; (rule IS VFR::INHERIT) and node and
+           (node->Class->BaseClassID IS CLASSID::VECTOR); node = ((extVector *)node)->Parent) {
+         rule = ((extVector *)node)->FillRule;
+      }
+      agg::conv_transform<agg::path_storage, agg::trans_affine> path(Vector->BasePath, Vector->Transform);
+      agg::rasterizer_scanline_aa<> raster;
+      raster.filling_rule(rule IS VFR::EVEN_ODD ? agg::fill_even_odd : agg::fill_non_zero);
+      raster.add_path(path);
+      if (raster.hit_test(X, Y)) return true;
+   }
+
+   if (not stroke or (Vector->fixed_stroke_width() <= 0)) return false;
+   if (Vector->StrokeRaster) return Vector->StrokeRaster->hit_test(X, Y);
+   return with_stroke_outline(*Vector, [X, Y](auto &Outline) {
+      agg::rasterizer_scanline_aa<> raster;
+      raster.add_path(Outline);
+      return raster.hit_test(X, Y);
+   });
+}
+
+//********************************************************************************************************************
+
+static bool pointer_candidate(const InputBoundary &Bounds, const extVectorScene *Scene, double X, double Y)
+{
+   return Bounds.bounds.hit_test(X, Y) or
+      (Bounds.svg_mode and Scene->SubtreeDirty and Bounds.routing_clip.hit_test(X, Y));
+}
+
+//********************************************************************************************************************
+
+static bool pointer_boundary_hit(extVector *Vector, const InputBoundary &Bounds, double X, double Y)
+{
+   // An SVG input callback can resample geometry before this batch reaches the next pointer event.
+   if (Bounds.svg_mode and (Vector->dirty() or (Vector->PathTimestamp != Bounds.path_timestamp))) {
+      if (not Bounds.routing_clip.hit_test(X, Y)) return false;
+   }
+   else if (not Bounds.bounds.hit_test(X, Y)) return false;
+   return pointer_hit(Vector, X, Y);
+}
+
+//********************************************************************************************************************
+
+static OBJECTID pointer_target_at(extVectorScene *Scene, double X, double Y)
+{
+   // Path regeneration can issue feedback callbacks.  Keep the candidate list stable across those calls.
+   const auto boundaries = Scene->InputBoundaries;
+   for (auto it = boundaries.rbegin(); it != boundaries.rend(); it++) {
+      if (it->pass_through or not pointer_candidate(*it, Scene, X, Y)) continue;
+      kt::ScopedObjectLock<extVector> vector(it->vector_id);
+      if (vector.granted() and pointer_boundary_hit(*vector, *it, X, Y)) return it->vector_id;
+   }
+   return 0;
 }
 
 //********************************************************************************************************************
@@ -354,7 +456,8 @@ ERR scene_input_events(const InputEvent *Events, int Handle)
       if ((input->Type IS JET::WHEEL) or (input->Type IS JET::WHEEL_X)) {
          if (Self->ActiveVector) {
             kt::ScopedObjectLock<extVector> lock(Self->ActiveVector);
-            if (lock.granted()) send_wheel_event(Self, lock.obj, input);
+            if (lock.granted() and ((lock->pointer_events() IS VPE::AUTO) or
+                pointer_hit(*lock, input->X, input->Y))) send_wheel_event(Self, lock.obj, input);
          }
       }
       else if (input->Type IS JET::CROSSED_OUT) {
@@ -372,23 +475,39 @@ ERR scene_input_events(const InputEvent *Events, int Handle)
       else if (input->Type IS JET::CROSSED_IN);
       else if ((input->Flags & JTYPE::BUTTON) != JTYPE::NIL) {
          OBJECTID target = Self->ButtonLock ? Self->ButtonLock : Self->ActiveVector;
+         OBJECTID over = Self->ActiveVector;
+         bool check_hit = false;
+         if (Self->ButtonLock) {
+            kt::ScopedObjectLock<extVector> captured(target);
+            check_hit = captured.granted() and (captured->pointer_events() != VPE::AUTO);
+         }
+         else check_hit = std::ranges::any_of(Self->InputBoundaries, &InputBoundary::svg_mode);
+
+         if (check_hit) {
+            over = pointer_target_at(Self, input->X, input->Y);
+            if (Self->InputGeneration != generation) continue;
+            if (not Self->ButtonLock) target = over;
+         }
+
+         if ((input->Type IS JET::LMB) and ((input->Flags & JTYPE::REPEATED) IS JTYPE::NIL)) {
+            Self->ButtonLock = input->Value ? target : 0;
+         }
 
          if (target) {
             kt::ScopedObjectLock<extVector> lk_vector(target);
             if (lk_vector.granted()) {
                InputEvent event = *input;
                event.Next   = nullptr;
-               event.OverID = Self->ActiveVector;
+               event.OverID = over;
                event.AbsX   = input->X; // Absolute coordinates are not translated.
                event.AbsY   = input->Y;
                event.X      = Self->ActiveVectorX;
                event.Y      = Self->ActiveVectorY;
 
-               // The lock is updated before the callback, which may process newer input before it returns.  A
-               // release must not leave input captured, and a press must not lock after a nested release.
-
-               if ((input->Type IS JET::LMB) and ((input->Flags & JTYPE::REPEATED) IS JTYPE::NIL)) {
-                  Self->ButtonLock = input->Value ? target : 0;
+               if ((lk_vector->pointer_events() != VPE::AUTO) and (target != Self->ActiveVector)) {
+                  auto local = (~lk_vector->Transform).transform({ input->X, input->Y });
+                  event.X = local.x;
+                  event.Y = local.y;
                }
 
                send_input_events(lk_vector.obj, &event);
@@ -412,13 +531,14 @@ ERR scene_input_events(const InputEvent *Events, int Handle)
 
                   if ((processed) and (bounds.cursor IS PTC::NIL)) continue;
 
-                  if (not bounds.bounds.hit_test(input->X, input->Y)) continue;
+                  if (not pointer_candidate(bounds, Self, input->X, input->Y)) continue;
 
                   kt::ScopedObjectLock<extVector> lock(bounds.vector_id);
                   if (not lock.granted()) continue;
                   auto vector = lock.obj;
 
-                  if (vector->pointInPath(input->X, input->Y) != ERR::Okay) continue;
+                  if (not pointer_boundary_hit(vector, bounds, input->X, input->Y)) continue;
+                  if (Self->InputGeneration != generation) break;
 
                   const bool select_cursor = not cursor_set;
 
@@ -496,7 +616,7 @@ ERR scene_input_events(const InputEvent *Events, int Handle)
             if ((Self->ButtonLock) and (Self->ButtonLock IS bounds.vector_id));
             else if ((Self->ButtonLock) and (Self->ButtonLock != bounds.vector_id)) continue;
             else { // No button lock, perform a simple bounds check
-               in_bounds = bounds.bounds.hit_test(input->X, input->Y);
+               in_bounds = pointer_candidate(bounds, Self, input->X, input->Y);
                if (not in_bounds) continue;
             }
 
@@ -512,7 +632,8 @@ ERR scene_input_events(const InputEvent *Events, int Handle)
             // Additional bounds check to cater for transforms, clip masks etc.
 
             if (in_bounds) {
-               if (vector->pointInPath(input->X, input->Y) != ERR::Okay) continue;
+               if (not pointer_boundary_hit(vector, bounds, input->X, input->Y)) continue;
+               if (Self->InputGeneration != generation) { superseded = true; break; }
             }
 
             // Preserve a cursor selected by a pass-through vector in front of this one.
