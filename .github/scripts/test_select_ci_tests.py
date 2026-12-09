@@ -12,8 +12,16 @@ class PathSelectionTests(unittest.TestCase):
     def test_mapped_paths(self):
         cases = (
             ([b"src/network/CMakeLists.txt", b"src/network/tests/fixture\xff"], ("suite_network",)),
+            ([b"src/http/http.cpp", b"src/websocket/ws_frame.cpp"], ("suite_network",)),
+            ([b"src/webrtc/ice/ice.cpp", b"src/backstage/backstage.cpp"], ("suite_network",)),
             ([b"src/display/display.tdl"], ("suite_graphics",)),
+            ([b"src/vector/vector.cpp", b"src/svg/parser.cpp", b"src/filter/filter.cpp"], ("suite_graphics",)),
+            ([b"src/font/font.cpp", b"src/image/image.cpp", b"src/document/document.cpp"], ("suite_graphics",)),
+            ([b"src/scintilla/scintilla.cpp"], ("suite_graphics",)),
+            ([b"src/xml/xml.cpp", b"src/xquery/xquery.cpp"], ("suite_xml",)),
+            ([b"tools/tiri_lsp/server.tiri"], ("suite_tiri_lsp",)),
             ([b"src/network/test\nfile", b"src/display/driver.cpp"], ("suite_graphics", "suite_network")),
+            ([b"src/xquery/eval.cpp", b"tools/tiri_lsp/tests/test_hover.tiri"], ("suite_tiri_lsp", "suite_xml")),
         )
         for paths, suites in cases:
             with self.subTest(paths=paths):

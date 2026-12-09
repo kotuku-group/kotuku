@@ -10,7 +10,21 @@ from pathlib import Path
 
 PATH_SUITES = {
     b"src/network/": "suite_network",
+    b"src/http/": "suite_network",
+    b"src/websocket/": "suite_network",
+    b"src/webrtc/": "suite_network",
+    b"src/backstage/": "suite_network",
     b"src/display/": "suite_graphics",
+    b"src/font/": "suite_graphics",
+    b"src/image/": "suite_graphics",
+    b"src/vector/": "suite_graphics",
+    b"src/svg/": "suite_graphics",
+    b"src/filter/": "suite_graphics",
+    b"src/document/": "suite_graphics",
+    b"src/scintilla/": "suite_graphics",
+    b"src/xml/": "suite_xml",
+    b"src/xquery/": "suite_xml",
+    b"tools/tiri_lsp/": "suite_tiri_lsp",
 }
 
 
