@@ -27,20 +27,6 @@ static const struct FieldDef clPavingFXLFM[] = {
    { nullptr, 0 }
 };
 
-static const struct FieldDef clPavingFXGEZ[] = {
-   { "Linear", 0x00000000 },
-   { "In", 0x00000001 },
-   { "Out", 0x00000002 },
-   { "InOut", 0x00000003 },
-   { "CubicIn", 0x00000004 },
-   { "CubicOut", 0x00000005 },
-   { "CubicInOut", 0x00000006 },
-   { "CircleIn", 0x00000007 },
-   { "CircleOut", 0x00000008 },
-   { "CircleInOut", 0x00000009 },
-   { nullptr, 0 }
-};
-
 static const struct FieldDef clPavingFXFOM[] = {
    { "Image", 0x00000000 },
    { "Height", 0x00000001 },

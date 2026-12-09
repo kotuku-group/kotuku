@@ -16,7 +16,7 @@
 <p>GradientMapFX maps an upstream scalar field (<code>SCALAR_F32</code>) or a selected channel or luminance of an RGBA8 image through a colour ramp supplied by explicit <fl>Stops</fl>, a named <fl>ColourMap</fl>, or the horizontal centre row of an upstream RGBA8 <fl>Gradient</fl> filter effect, producing an RGBA8 image.  When no ramp source is active, a default black-to-white ramp from <code>(0, 0, 0, 1)</code> to <code>(1, 1, 1, 1)</code> is used.</p>
 <p>For RGBA8 inputs, <fl>Channel</fl> selects whether linear Rec. 709 luminance (<code>LUMINANCE</code>, the default), a colour channel (<code>RED</code>, <code>GREEN</code>, <code>BLUE</code>), or the <code>ALPHA</code> channel supplies the scalar input value.  For <code>SCALAR_F32</code> inputs, <fl>Channel</fl> is ignored and uncovered or non-finite samples render as transparent black.</p>
 <p>Scalar inputs are normalised across the range <fl>InputMin</fl> to <fl>InputMax</fl>, scaled by <fl>Repeat</fl>, shifted by <fl>Offset</fl>, folded into <code>[0, 1]</code> according to <fl>SpreadMethod</fl> (<code>PAD</code>, <code>REPEAT</code> or <code>REFLECT</code>), and optionally reversed with <fl>Reverse</fl>. The <code>CLIP</code> spread method leaves samples outside <code>[0, 1]</code> transparent instead.  Setting <fl>InputMin</fl> greater than <fl>InputMax</fl> inverts the input domain; equal values are rejected at draw time with <code>ERR::InvalidValue</code>.</p>
-<p>The ramp itself is shaped as it is by <class name="Gradient">Gradient</class>: <fl>Gamma</fl> remaps the ramp position, <fl>Easing</fl> shapes the transition between each pair of stops, and <fl>Resolution</fl> reduces the ramp to bands of averaged colour.</p>
+<p>An optional <fl>Profile</fl> remaps the resulting position before the ramp is sampled. The ramp itself is shaped as it is by <class name="Gradient">Gradient</class>: <fl>Gamma</fl> remaps the ramp position, <fl>Easing</fl> shapes the transition between each pair of stops, and <fl>Resolution</fl> reduces the ramp to bands of averaged colour.</p>
 <p>Ramps are evaluated in floating point within the effect's working colour space (<code>SRGB</code> or <code>LINEAR_RGB</code>), quantising to RGBA8 only when writing output pixels.  When <fl>Stops</fl> is active, <fl>Interpolation</fl> can select perceptual CSS Color 4 <code>OKLAB</code> or <code>OKLCH</code> interpolation (with <fl>HueMethod</fl> controlling the <code>OKLCH</code> hue arc), or <code>PIGMENT</code> mixing, taking precedence over the working colour space for stop interpolation.  <fl>AlphaMode</fl> selects how the input alpha or coverage combines with the sampled ramp alpha (<code>MULTIPLY</code>, <code>INPUT</code> or <code>RAMP</code>).</p></description>
     <source>
       <file path="classes/">filter_gradientmap.cpp</file>
@@ -156,6 +156,26 @@
       <type>DOUBLE</type>
       <description>
 <p>Must be finite; defaults to 0.0.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>Profile</name>
+      <comment>Remaps the normalised input position before the colour ramp is sampled.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type>STRING</type>
+      <description>
+<p>Assign an expression, preset, or <code>#name</code> reference to a <class name="FilterCurve">FilterCurve</class> owned by this filter.  Reading returns the canonical expression.  Assign an empty string to clear it.  Profiles require scene compliance <code>NONE</code>.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>ProfileCurve</name>
+      <comment>Provides direct access to the <class name="FilterCurve">FilterCurve</class> used by <fl>Profile</fl>.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type class="FilterCurve">*FilterCurve</type>
+      <description>
+<p>Assign a curve to share it with other effects.  Assign NULL to clear the profile.</p>
       </description>
     </field>
 

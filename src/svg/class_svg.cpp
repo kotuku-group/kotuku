@@ -583,8 +583,9 @@ Y defaults to X.  Sets @PavingFX.OriginX and @PavingFX.OriginY.</li>
 @PavingFX.CornerRadius.</li>
 <li>`edgeSoftness`: the width of the fringe over which elements blend into joints (default `0`, a one-pixel edge).
 Sets @PavingFX.EdgeSoftness.</li>
-<li>`bevelProfile` and `edgeProfile`: `linear` (the default), `in`, `out`, `inOut`, `cubicIn`, `cubicOut`,
-`cubicInOut`, `circleIn`, `circleOut` or `circleInOut`.  Sets @PavingFX.BevelProfile and @PavingFX.EdgeProfile.</li>
+<li>`bevelProfile` and `edgeProfile` shape the bevel height and element coverage, respectively.  Each accepts a
+@FilterCurve expression, preset or `#name` reference to a curve in the same filter.  The default is linear.
+Requires scene compliance `NONE`.  These attributes set @PavingFX.BevelProfile and @PavingFX.EdgeProfile.</li>
 <li>`angle`, `rowOffset`, `elementHeight`, `jointHeight`, `hueJitter`, `chromaJitter`, `lightJitter` and
 `heightJitter`: numbers that set @PavingFX.Angle, @PavingFX.RowOffset, @PavingFX.ElementHeightValue,
 @PavingFX.JointHeightValue, @PavingFX.HueJitter, @PavingFX.ChromaJitter, @PavingFX.LightJitter and
@@ -616,7 +617,7 @@ renderers do not draw the element.
 &lt;filter id="bricks" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"&gt;
   &lt;xvg:fePaving seed="7" elementSize="48 24" jointWidth="3" bevelWidth="4" elementColor="#b25a42"
       jointColor="#c8c0b4" hueJitter="8" lightJitter="0.06" result="albedo"/&gt;
-  &lt;xvg:fePaving seed="7" mode="height" elementSize="48 24" jointWidth="3" bevelWidth="4" bevelProfile="circleOut"
+  &lt;xvg:fePaving seed="7" mode="height" elementSize="48 24" jointWidth="3" bevelWidth="4" bevelProfile="CircleOut"
       heightJitter="0.15" outputMode="height" result="height"/&gt;
   &lt;xvg:feLighting in="height" in2="albedo" surfaceScale="10" specularConstant="0.2"&gt;
     &lt;feDistantLight azimuth="225" elevation="45"/&gt;
@@ -771,7 +772,8 @@ the field at every pixel, or `folds`, which raises cloth-like folds along the `c
 @FlowFX.FieldType.</li>
 <li>`fieldChannel`: `red`, `green`, `blue`, `alpha` or `luminance` (the default), read as an angle from an image
 field.  Sets @FlowFX.FieldChannel.</li>
-<li>`profile`: `cylinder` (the default), `parabola`, `cosine`, `linear` or `flat`.  Sets @FlowFX.Profile.</li>
+<li>`profile`: a curve expression, a `#name` reference or a preset such as `cylinder` (the default), `parabola`,
+`cosine`, `linear` or `flat`.  Sets @FlowFX.Profile.</li>
 <li>`combineMode`: `max` (the default), `over` or `add`.  Sets @FlowFX.CombineMode.</li>
 <li>`content`: `height` (the default), `id`, `direction`, `coverage` or `colour`.  Sets @FlowFX.Content.</li>
 <li>`colormap`: a named colourmap such as `cmap:viridis` for `colour` content.  Sets @FlowFX.ColourMap.  Child `stop`
@@ -830,7 +832,8 @@ pattern default.  Set the corresponding @WeaveFX fields.</li>
 @WeaveFX.Content.</li>
 <li>`outputMode`: `image` (the default), `height` or `vector`.  `vector` is required with `direction` content.
 The unprefixed `outputMode` is also accepted.  Sets @WeaveFX.OutputMode.</li>
-<li>`profile`: `cylinder` (the default), `parabola`, `cosine`, `linear` or `flat`.  Sets @WeaveFX.Profile.</li>
+<li>`profile`: a curve expression, a `#name` reference or a preset such as `cylinder` (the default), `parabola`,
+`cosine`, `linear` or `flat`.  Sets @WeaveFX.Profile.</li>
 <li>`warpSpacing`, `weftSpacing`, `originX` and `originY`: lengths that set the corresponding @WeaveFX fields.
 Percentages in `warpSpacing` and `originX` refer to the width of the filter region and percentages in `weftSpacing`
 and `originY` to its height.</li>
@@ -901,6 +904,17 @@ and `metalness` to vary the material in combined lighting.
 
 The SVG parser ignores these children in `SVG1` and `SVG2` scenes.  @VectorFilter.EffectXML includes parameter
 maps and the result names of their referenced producers.
+
+Within a filter, <code>&lt;xvg:curve id="rings" expression="Wave(frequency=0.05)"/&gt;</code> defines a shared
+@FilterCurve.  Effects can reference it with `#rings` or supply an inline expression or preset.  Use
+`octaveProfile` for cellular noise and `profile` for gradient maps, contours, flow and weave.  Paving accepts
+`bevelProfile` and `edgeProfile`.  On standard primitives use `xvg:octaveProfile` for `feTurbulence` and
+`xvg:profile` for `feComponentTransfer`.  The latter accepts `xvg:preserveColour="true"` for luminance remapping.
+
+Curve definitions may include `xvg:param` children.  The target is a curve parameter path, for example
+`wave.shape`.  The source must precede each effect that reads the curve.  The parser reads curve definitions
+and these attributes in scenes with `NONE` compliance.  @VectorFilter.EffectXML exports shared definitions
+once per filter, together with their parameter maps.
 
 Two attributes control the pixel grid of a filter primitive.  Use unprefixed attribute names on Kōtuku primitives
 such as `xvg:feContour`.  On standard SVG primitives such as `feTurbulence`, qualify the attributes with the Kōtuku

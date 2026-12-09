@@ -100,7 +100,10 @@ class extCellularFX : public extFilterEffect {
    int PeriodY = 0;
    FOM OutputMode = FOM::IMAGE;
 
-   filter_effect_extension Extension = { {}, filter_surface_format::RGBA8, nullptr, glCellularParams };
+   extFilterCurve *OctaveCurve = nullptr;
+   enum : uint16_t { OCTAVE_PROFILE };
+   static const std::array<filter_curve_slot, 1> CurveSlots;
+   filter_effect_extension Extension = { .Params = glCellularParams, .Curves = CurveSlots };
 
    std::unique_ptr<GradientColours> Colours;
 
@@ -125,6 +128,12 @@ class extCellularFX : public extFilterEffect {
       FilterExtension = &Extension;
    }
 };
+
+const std::array<filter_curve_slot, 1> extCellularFX::CurveSlots {
+   make_filter_curve_slot<extCellularFX, &extCellularFX::OctaveCurve>("OctaveProfile", "octaveProfile", OCTAVE_PROFILE)
+};
+
+using CELLULARFX_Profile = filter_curve_fields<extCellularFX::OCTAVE_PROFILE>;
 
 //********************************************************************************************************************
 // Builds the transform from primitive units to base lattice units.  Domain is the filter region in primitive units.
@@ -259,12 +268,18 @@ static ERR CELLULARFX_Draw(extCellularFX *Self, struct acDraw *Args)
    const auto colours = Self->Colours.get();
    const int origin_px = render.VectorClip.left;
    const int origin_py = render.VectorClip.top;
+   filter_curve_sampler profile;
+   if (Self->OctaveCurve) {
+      if (auto error = prepare_curve_sampler(Self, extCellularFX::OCTAVE_PROFILE, profile); error != ERR::Okay) {
+         return error;
+      }
+   }
 
-   filter_rows(width, 0, height, [=, &sampler, &jitter_map, &height_min_map, &height_max_map, &persistence_map]
-      (int start, int end) {
+   filter_rows(width, 0, height,
+      [=, &sampler, &jitter_map, &height_min_map, &height_max_map, &persistence_map, &profile](int Start, int End) {
       // Calls WritePixel(X, Y, Covered, Value) for each pixel in the band.  Value is meaningless when uncovered.
       auto draw_band = [&](auto WritePixel) {
-         for (int y=start; y < end; ++y) {
+         for (int y = Start; y < End; ++y) {
             const int sy = origin_py + y;
             for (int x=0; x < width; ++x) {
                double px, py;
@@ -274,7 +289,16 @@ static ERR CELLULARFX_Draw(extCellularFX *Self, struct acDraw *Args)
                double value = 0;
                if (covered) {
                   lattice.transform(&px, &py);
-                  if (mapped) {
+                  if (profile.Program) {
+                     const int sx = origin_px + x;
+                     value = sampler.sample(px, py,
+                        mapped ? jitter_map.sample_pixel(sx, sy) : params.Jitter,
+                        mapped ? height_min_map.sample_pixel(sx, sy) : params.HeightMin,
+                        mapped ? height_max_map.sample_pixel(sx, sy) : params.HeightMax,
+                        mapped ? persistence_map.sample_pixel(sx, sy) : params.Persistence,
+                        [&](double Sample) { return profile.eval_pixel(Sample, sx, sy); });
+                  }
+                  else if (mapped) {
                      const int sx = origin_px + x;
                      value = sampler.sample(px, py,
                         jitter_map.sample_pixel(sx, sy),
@@ -497,6 +521,18 @@ static ERR CELLULARFX_SET_Octaves(extCellularFX *Self, int Value)
 }
 
 /*********************************************************************************************************************
+
+-FIELD-
+OctaveCurve: Provides direct access to the @FilterCurve used by #OctaveProfile.
+
+Assign a shared curve or NULL to clear the profile.
+
+-FIELD-
+OctaveProfile: Shapes each cellular noise octave before weighted accumulation.
+
+The curve receives the octave value clamped to the unit interval.  Assign an expression, preset or a
+`#name` reference to a filter-owned @FilterCurve.  Reading returns the canonical expression.  Assign an
+empty string to restore the original octave values.  Requires scene compliance `NONE`.
 
 -FIELD-
 OriginX: The horizontal origin of the lattice, relative to the left edge of the filter region.
@@ -759,7 +795,10 @@ static const FieldArray clCellularFXFields[] = {
    { "PeriodX",      FDF_INT|FDF_RW, nullptr, CELLULARFX_SET_PeriodX },
    { "PeriodY",      FDF_INT|FDF_RW, nullptr, CELLULARFX_SET_PeriodY },
    { "OutputMode",   FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, CELLULARFX_SET_OutputMode, &clCellularFXFOM },
-   { "XMLDef",       FDF_VIRTUAL|FDF_CPPSTRING|FDF_STORE|FDF_R|FDF_PURE, FILTEREFFECT_GET_XMLDef },
+   // Virtual fields
+   { "OctaveProfile", FDF_VIRTUAL|FDF_CPPSTRING|FDF_RW, CELLULARFX_Profile::get_expression, CELLULARFX_Profile::set_expression },
+   { "OctaveCurve",   FDF_VIRTUAL|FDF_OBJECT|FDF_RW|FDF_PURE, CELLULARFX_Profile::get_curve, CELLULARFX_Profile::set_curve, CLASSID::FILTERCURVE },
+   { "XMLDef",        FDF_VIRTUAL|FDF_CPPSTRING|FDF_STORE|FDF_R|FDF_PURE, FILTEREFFECT_GET_XMLDef },
    END_FIELD
 };
 

@@ -376,6 +376,8 @@ end
 @Test global function RefractionFilters()  hashTestSVG('filters/refraction.svg', 0xc5105ecc) end
 @Test global function SymmetryFilters()    hashTestSVG('filters/symmetry.svg', 0x90769f7b) end
 @Test global function EdgeFilters()        hashTestSVG('filters/edge.svg', 0x0f92f986) end
+@Test global function ContourFilters()     hashTestSVG('filters/contour.svg', 0x932b21b5, true) end
+@Test global function FilterCurves()       hashTestSVG('filters/curves.svg', 0x56200815, true, 2451) end
 @Test global function PercentileFilters()  hashTestSVG('filters/percentile.svg', 0x9ff0677a) end
 @Test global function MotionBlurFilters()  hashTestSVG('filters/motion_blur.svg', 0xc98d9103) end
 @Test global function RadialBlurFilters()  hashTestSVG('filters/radial_blur.svg', 0x811405ac) end

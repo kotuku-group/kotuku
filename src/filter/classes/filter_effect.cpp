@@ -24,6 +24,9 @@ The map interpolates between the two endpoints.  Length parameters accept percen
 <code>none</code> to restore the constant field value.  <code>GetKey</code> returns the canonical binding or lists
 the configured parameters when the key is empty.
 
+Effects that read a @FilterCurve through a curve slot, such as a <code>Profile</code> field, forward keys of the form
+<code>slot.path</code> to the bound curve, e.g. <code>Profile.min.wave.shape</code>.
+
 -END-
 
 *********************************************************************************************************************/
@@ -47,8 +50,11 @@ e.g. <code>JointWidth</code> or <code>jointWidth</code>.
 Pass an empty Key to retrieve a comma-separated list of the parameters that currently have a binding, e.g.
 <code>JointWidth,HueJitter</code>.  The list uses field names and is empty if no parameters are bound.
 
+If the effect reads a @FilterCurve through a curve slot, a Key of the form <code>slot.path</code> is forwarded to
+@FilterCurve.GetKey() for the curve bound to the slot, e.g. <code>Profile.rings.shape</code>.
+
 -INPUT-
-strview Key: The name of a mappable parameter, or an empty string to list the bound parameters.
+strview Key: The name of a mappable parameter or a curve slot path, or an empty string to list the bound parameters.
 &str Value: The binding or parameter list is returned here.
 
 -ERRORS-
@@ -58,6 +64,7 @@ InvalidState: The effect is not attached to a live VectorFilter.
 TimeOut: The parent VectorFilter is locked by another thread, e.g. while it is being drawn.
 NoSupport: The effect does not support a parameter map for the named parameter.
 Search: The named parameter has no binding.
+FieldNotSet: The named curve slot has no curve.
 -END-
 
 *********************************************************************************************************************/
@@ -78,6 +85,13 @@ static ERR FILTEREFFECT_GetKey(extFilterEffect *Self, struct acGetKey *Args)
          return ERR::Okay;
       }
    #endif
+   if (const auto dot = Args->Key.find('.'); dot != std::string_view::npos) {
+      if (const auto slot = find_filter_curve_slot(Self, Args->Key.substr(0, dot))) {
+         const auto curve = slot->Get(Self);
+         if (not curve) return ERR::FieldNotSet;
+         return get_filter_curve_key(curve, Args->Key.substr(dot + 1), *Args->Value);
+      }
+   }
    return get_filter_param(Self, Args->Key, *Args->Value);
 }
 
@@ -150,6 +164,7 @@ static ERR FILTEREFFECT_MoveToFront(extFilterEffect *Self)
 static ERR FILTEREFFECT_NewOwner(extFilterEffect *Self, struct acNewOwner *Args)
 {
    if ((not Args) or (not Args->NewOwner)) return ERR::NullArgs;
+   if (Self->initialised() and (Args->NewOwner != Self->Owner)) return ERR::Immutable;
 
    if (Self->Filter and (Args->NewOwner != Self->Filter)) {
       clear_filter_references(Self);
@@ -198,6 +213,10 @@ restore the constant field value.  Removing a binding that does not exist is not
 Bindings cannot be changed while the parent filter is rendering.  A successful change marks the effect as modified
 so that the filter is redrawn.  Use #GetKey() to read a binding back in canonical form.
 
+If the effect reads a @FilterCurve through a curve slot, a Key of the form <code>slot.path</code> is forwarded to
+@FilterCurve.SetKey() for the curve bound to the slot, e.g. <code>Profile.min.wave.shape</code>.  The slot name is
+case-insensitive.  Keys without a full stop, or whose first part does not name a curve slot, are parameter names.
+
 -INPUT-
 strview Key: The name of a mappable parameter.
 strview Value: The binding definition, or an empty string or <code>none</code> to remove the binding.
@@ -215,6 +234,7 @@ OutOfRange: An endpoint lies outside the parameter's permitted range.
 Search: No effect in the filter matches the <code>in</code> reference.
 Recursion: The effect references itself.
 ArrayFull: The filter has reached its limit of parameter bindings.
+FieldNotSet: The named curve slot has no curve.
 -END-
 
 *********************************************************************************************************************/
@@ -226,6 +246,13 @@ static ERR FILTEREFFECT_SetKey(extFilterEffect *Self, struct acSetKey *Args)
    if (not filter) return ERR::InvalidState;
    if (auto error = filter->lock(0); error != ERR::Okay) return error;
    const auto unlock = kt::Defer([&]() { filter->unlock(); });
+   if (const auto dot = Args->Key.find('.'); dot != std::string_view::npos) {
+      if (const auto slot = find_filter_curve_slot(Self, Args->Key.substr(0, dot))) {
+         const auto curve = slot->Get(Self);
+         if (not curve) return ERR::FieldNotSet;
+         return set_filter_curve_key(curve, Args->Key.substr(dot + 1), Args->Value);
+      }
+   }
    return set_filter_param(Self, Args->Key, Args->Value);
 }
 
@@ -560,6 +587,7 @@ ERR init_filtereffect(void)
       fl::ClassVersion(VER_FILTEREFFECT),
       fl::Name("FilterEffect"),
       fl::Category(CCF::GRAPHICS),
+      fl::Flags(CLF::FIXED_OWNER),
       fl::Actions(clFilterEffectActions),
       fl::Fields(clFilterEffectFields),
       fl::Size(sizeof(extFilterEffect)),

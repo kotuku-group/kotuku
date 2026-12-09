@@ -14,10 +14,11 @@
     <copyright>Paul Manias © 2010-2026</copyright>
     <description>
 <p>The FilterEffect class provides base-class functionality for effect classes.  FilterEffect objects must not be instantiated directly by the client.</p>
-<p>The documented fields and actions here are integral to all effects that utilise this class.</p>
+<p>The documented fields and actions here are integral to all effects that utilise this class.  An effect retains its owning <class name="VectorFilter">VectorFilter</class> after initialisation.</p>
 <p>The <fl>Target</fl> bitmap is available while the effect renders and while a later effect still needs its result. After the last consumer finishes, the renderer clears <fl>Target</fl> and can reuse the storage.  The final effect's target remains available through scene composition and can be retained internally until the next draw.</p>
 <p>For effects that support parameter maps, use <code>SetKey</code> with a case-insensitive parameter name.  A binding takes <code>in=source min=value max=value</code> with optional <code>channel</code>, <code>transfer</code> and <code>edge</code> settings.  The positional form is <code>source min max [channel] [transfer] [edge]</code>. Use <code>SourceGraphic</code>, <code>SourceAlpha</code>, <code>BackgroundImage</code> or <code>BackgroundAlpha</code>, or identify an earlier effect by its unique name or numeric object ID prefixed with <code>#</code>.</p>
-<p>The map interpolates between the two endpoints.  Length parameters accept percentages.  Pass an empty value or <code>none</code> to restore the constant field value.  <code>GetKey</code> returns the canonical binding or lists the configured parameters when the key is empty.</p></description>
+<p>The map interpolates between the two endpoints.  Length parameters accept percentages.  Pass an empty value or <code>none</code> to restore the constant field value.  <code>GetKey</code> returns the canonical binding or lists the configured parameters when the key is empty.</p>
+<p>Effects that read a <class name="FilterCurve">FilterCurve</class> through a curve slot, such as a <code>Profile</code> field, forward keys of the form <code>slot.path</code> to the bound curve, e.g. <code>Profile.min.wave.shape</code>.</p></description>
     <source>
       <file path="classes/">filter_effect.cpp</file>
     </source>
@@ -37,12 +38,14 @@
 <p>GetKey reports the parameter maps configured with <action>SetKey</action>.  Name a mappable parameter in the Key to retrieve its binding in canonical key-value form, for example <code>in=#4021 min=0 max=10% channel=red</code>.  The <code>in</code>, <code>min</code> and <code>max</code> settings are always present.  The <code>channel</code>, <code>transfer</code> and <code>edge</code> settings are included only when they differ from their defaults. Standard sources are reported by their full names, such as <code>SourceGraphic</code>, and references to other effects are reported by numeric object ID prefixed with <code>#</code>.  The result can be passed back to <action>SetKey</action> unchanged.</p>
 <p>Parameter names are case-insensitive and accept either the field name or the SVG attribute name of the parameter, e.g. <code>JointWidth</code> or <code>jointWidth</code>.</p>
 <p>Pass an empty Key to retrieve a comma-separated list of the parameters that currently have a binding, e.g. <code>JointWidth,HueJitter</code>.  The list uses field names and is empty if no parameters are bound.</p>
+<p>If the effect reads a <class name="FilterCurve">FilterCurve</class> through a curve slot, a Key of the form <code>slot.path</code> is forwarded to <class name="FilterCurve" method="GetKey">FilterCurve.GetKey()</class> for the curve bound to the slot, e.g. <code>Profile.rings.shape</code>.</p>
       </description>
       <result>
         <error code="Okay">Operation successful.</error>
         <error code="Search">The named parameter has no binding.</error>
         <error code="NoSupport">The effect does not support a parameter map for the named parameter.</error>
         <error code="TimeOut">The parent VectorFilter is locked by another thread, e.g. while it is being drawn.</error>
+        <error code="FieldNotSet">The named curve slot has no curve.</error>
         <error code="InvalidState">The effect is not attached to a live VectorFilter.</error>
         <error code="NullArgs">Function call missing argument value(s)</error>
       </result>
@@ -88,6 +91,7 @@ SourceGraphic 2 12 red stored clamp</pre>
 </types>
 <p>Option names and values, other than standard source names, are case-insensitive.  A new binding replaces any existing binding for the same parameter.  Pass an empty Value or <code>none</code> to remove the binding and restore the constant field value.  Removing a binding that does not exist is not an error.</p>
 <p>Bindings cannot be changed while the parent filter is rendering.  A successful change marks the effect as modified so that the filter is redrawn.  Use <action>GetKey</action> to read a binding back in canonical form.</p>
+<p>If the effect reads a <class name="FilterCurve">FilterCurve</class> through a curve slot, a Key of the form <code>slot.path</code> is forwarded to <class name="FilterCurve" method="SetKey">FilterCurve.SetKey()</class> for the curve bound to the slot, e.g. <code>Profile.min.wave.shape</code>.  The slot name is case-insensitive.  Keys without a full stop, or whose first part does not name a curve slot, are parameter names.</p>
       </description>
       <result>
         <error code="Okay">Operation successful.</error>
@@ -97,6 +101,7 @@ SourceGraphic 2 12 red stored clamp</pre>
         <error code="TimeOut">The parent VectorFilter is locked by another thread, e.g. while it is being drawn.</error>
         <error code="OutOfRange">An endpoint lies outside the parameter's permitted range.</error>
         <error code="ArrayFull">The filter has reached its limit of parameter bindings.</error>
+        <error code="FieldNotSet">The named curve slot has no curve.</error>
         <error code="Syntax">The Value is malformed, a setting is repeated, or a mandatory setting is missing.</error>
         <error code="InvalidState">The effect is not attached to a live VectorFilter.</error>
         <error code="NullArgs">The Key is empty.</error>

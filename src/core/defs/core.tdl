@@ -227,7 +227,8 @@ module({ name="Core", copyright="Paul Manias 1996-2026", timestamp=20241015,
 
   flags("CLF", { comment="Flags for the MetaClass." },
     "INHERIT_LOCAL: Inherit the functionality of local objects defined in the class spec.",
-    "NO_OWNERSHIP: Objects created will not be tracked to the creating process, nor any parent object (~Core.SetOwner() will not work either).")
+    "NO_OWNERSHIP: Objects created will not be tracked to the creating process, nor any parent object (~Core.SetOwner() will not work either).",
+    "FIXED_OWNER: Objects retain their owner after initialisation. Derived classes inherit this restriction.")
 
 -- Please note that when the user is using an international keyboard, the name of the key will not
 -- actually match what the symbol represents for some key types.

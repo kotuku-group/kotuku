@@ -32,11 +32,13 @@ set (filter_sources
    "${CMAKE_CURRENT_SOURCE_DIR}/filter_geometry.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/filter_surfaces.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/filter_cache.cpp"
+   "${CMAKE_CURRENT_SOURCE_DIR}/filter_curve_eval.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/filter_inputs.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/filter_regions.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/pptbf.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_class.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_effect.cpp"
+   "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_curve.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_blur.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_gabor.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_cellular.cpp"
@@ -116,6 +118,7 @@ flute_test(filter_turbulence "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_turb
 flute_test(filter_numeric "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_numeric.tiri")
 flute_test(filter_parameters "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_parameters.tiri")
 flute_test(filter_lookup "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_lookup.tiri")
+flute_test(filter_curve "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_curve.tiri")
 flute_test(filter_refraction "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_refraction.tiri")
 flute_test(filter_edge "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_edge.tiri")
 flute_test(filter_percentile "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_percentile.tiri")

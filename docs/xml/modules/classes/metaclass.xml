@@ -326,6 +326,7 @@
     </constants>
 
     <constants lookup="CLF" comment="Flags for the MetaClass.">
+      <const name="FIXED_OWNER">Objects retain their owner after initialisation. Derived classes inherit this restriction.</const>
       <const name="INHERIT_LOCAL">Inherit the functionality of local objects defined in the class spec.</const>
       <const name="NO_OWNERSHIP">Objects created will not be tracked to the creating process, nor any parent object (<function module="Core">SetOwner</function> will not work either).</const>
     </constants>

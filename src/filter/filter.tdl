@@ -423,7 +423,7 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     'INPUT_VECTOR: Sample a 2D direction vector from FieldFilter (VECTOR_F32 or RG channels).',
     'INPUT_ANGLE: Sample a scalar angle from FieldFilter (SCALAR_F32 or FieldChannel mapped to [0, 360) degrees).')
 
-  enums('FLP', { type='int', start=0, comment='Cross-section height profiles for FlowFX strands and WeaveFX yarns.' },
+  enums('FLP', { type='int', start=0, comment='Analytic cross-section height profiles.' },
     'CYLINDER: Semicircular ridge sqrt(1 - d^2); produces natural cylindrical highlights under LightingFX.',
     'PARABOLA: Smooth parabolic arch 1 - d^2.',
     'COSINE: Raised cosine arch 0.5 * (1 + cos(pi * d)).',
@@ -535,6 +535,8 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     ~int(WLF) WorleyMode
     ~int(WLM) WorleyMetric
     ~int(FOM) OutputMode
+    ~string OctaveProfile
+    ~obj(FilterCurve) OctaveCurve
   ]])
 
   enums('CST', { type='int', start=0, comment='Reference point-process tiling presets.' },
@@ -702,6 +704,8 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     ~int(MCH) Channel
     ~int(FEM) EdgeMode
     ~int(FOM) OutputMode
+    ~string Profile
+    ~obj(FilterCurve) ProfileCurve
   ]])
 
   klass('EdgeFX', {
@@ -727,7 +731,7 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
   klass('FlowFX', {
     base='FilterEffect', src='classes/filter_flow.cpp', output='classes/filter_flow_def.c',
     comment='Directional flow-field streamline and fibre filter support class.', extended=true,
-    references={ 'FLM', 'FLD', 'FLP', 'FLC', 'FLK', 'VSF', 'MCH', 'FOM', 'GEZ', 'FLS', 'FLF' }
+    references={ 'FLM', 'FLD', 'FLC', 'FLK', 'VSF', 'MCH', 'FOM', 'GEZ', 'FLS', 'FLF' }
   }, [[
     ~vector(struct(GradientStop)) Stops
     ~int(FLM) Mode
@@ -735,13 +739,14 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     ~obj(FilterEffect) FieldFilter
     ~int(VSF) FieldType
     ~int(MCH) FieldChannel
-    ~int(FLP) Profile
     ~int(FLC) CombineMode
     ~int(FLK) Content
     ~int(FOM) OutputMode
     ~int(GEZ) Easing
     ~int(FLS) Stacking
     ~int(FLF) Flags
+    ~obj(FilterCurve) ProfileCurve
+    ~string Profile
   ]])
 
   klass('GradientMapFX', {
@@ -757,6 +762,8 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     ~int(GHM) HueMethod
     ~int(GEZ) Easing
     ~obj(FilterEffect) Gradient
+    ~string Profile
+    ~obj(FilterCurve) ProfileCurve
   ]])
 
   klass('LightingFX', {
@@ -883,7 +890,7 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
   klass('PavingFX', {
     base='FilterEffect', src='classes/filter_paving.cpp', output='classes/filter_paving_def.c',
     comment='Procedural masonry, paving, tile and checker filter class.', extended=true,
-    references={ 'LAY', 'LMD', 'LFM', 'GEZ', 'FOM', 'VSM' }
+    references={ 'LAY', 'LMD', 'LFM', 'FOM', 'VSM' }
   }, [[
     ~vector(struct(GradientStop)) Stops
     ~struct(FRGB) ElementColour
@@ -892,12 +899,14 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     ~int(LAY) Layout
     ~int(LMD) Mode
     ~int(LFM) FillMode
-    ~int(GEZ) BevelProfile
-    ~int(GEZ) EdgeProfile
     ~int(FOM) OutputMode
     ~int(VSM) ResampleMethod
     ~obj(FilterEffect) ElementMap
     ~obj(FilterEffect) JointMap
+    ~string BevelProfile
+    ~obj(FilterCurve) BevelCurve
+    ~string EdgeProfile
+    ~obj(FilterCurve) EdgeCurve
   ]])
 
   klass('PercentileFX', {
@@ -953,12 +962,16 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
 
   klass('RemapFX', {
     base='FilterEffect', src='classes/filter_remap.cpp', output='classes/filter_remap_def.c',
-    comment='Remap filter support class.', extended=true
+    comment='Remap filter support class.', references={ 'FXC' }, extended=true
   }, [[
     ~struct(RemapTransfer) RedTransfer
     ~struct(RemapTransfer) GreenTransfer
     ~struct(RemapTransfer) BlueTransfer
     ~struct(RemapTransfer) AlphaTransfer
+    ~int(FXC) Compliance
+    ~int PreserveColour
+    ~string Profile
+    ~obj(FilterCurve) ProfileCurve
   ]])
 
   klass('ScatterFX', {
@@ -1011,25 +1024,41 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     ~int(TB) Type
     ~int(FXC) Compliance
     ~int(FOM) OutputMode
+    ~string OctaveProfile
+    ~obj(FilterCurve) OctaveCurve
   ]])
 
   klass('WeaveFX', {
     base='FilterEffect', src='classes/filter_weave.cpp', output='classes/filter_weave_def.c',
     comment='Procedural woven textile filter support class.', extended=true,
-    references={ 'WVP', 'WVK', 'FLP', 'LFM', 'FOM', 'VSM' }
+    references={ 'WVP', 'WVK', 'LFM', 'FOM', 'VSM' }
   }, [[
     ~vector(struct(GradientStop)) Stops
     ~struct(FRGB) WarpColour
     ~struct(FRGB) WeftColour
     ~struct(FRGB) GapColour
     ~int(WVP) Pattern
-    ~int(FLP) Profile
     ~int(WVK) Content
     ~int(FOM) OutputMode
     ~int(LFM) FillMode
     ~int(VSM) ResampleMethod
     ~obj(FilterEffect) WarpMap
     ~obj(FilterEffect) WeftMap
+    ~obj(FilterCurve) ProfileCurve
+    ~string Profile
+  ]])
+
+  methods('FilterCurve', 'FC', {
+    { id=1, name='Evaluate' },
+    { id=2, name='Sample' },
+    { id=3, name='ResolveKey' }
+  })
+
+  klass('FilterCurve', {
+    src='classes/filter_curve.cpp', output='classes/filter_curve_def.c',
+    comment='Composable 1D curve profiles for filter effects.', extended=true
+  }, [[
+    ~string Expression # The curve expression in canonical form.
   ]])
 
   methods('VectorFilter', 'VF', {

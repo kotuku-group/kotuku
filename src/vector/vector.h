@@ -98,6 +98,7 @@ extern const int * small_text_gamma();
 class extVector;
 class extVectorScene;
 class extFilterEffect;
+class extFilterCurve;
 class extVectorFilter;
 struct filter_effect_extension;
 struct filter_param_desc;
@@ -777,6 +778,8 @@ class extVectorFilter : public objVectorFilter {
    std::atomic_uint64_t GraphRevision = 0;
    std::vector<extFilterEffect *> Effects; // Authoritative order of owned effects.
    std::vector<filter_param_binding> ParamMaps; // Grouped by consumer UID.
+   std::vector<extFilterCurve *> Curves;        // FilterCurve children, in creation order.
+   std::vector<extFilterCurve *> MappedCurves;  // Curves with maps from this filter, including effect-owned curves.
    filter_surface *FreeSurfaces = nullptr;
    filter_surface *LastOutput = nullptr;
    std::unique_ptr<filter_step_cache> StepCache; // Intermediate results retained between draws; created on demand
@@ -788,7 +791,6 @@ class extVectorFilter : public objVectorFilter {
 
    extVectorFilter(objMetaClass *ClassPtr, OBJECTID ObjectID) noexcept; // Defined by the implementing module
    ~extVectorFilter();
-
 };
 
 class extFilterEffect : public objFilterEffect {

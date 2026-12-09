@@ -13,7 +13,7 @@
     <category>Graphics</category>
     <copyright>Paul Manias © 2010-2026</copyright>
     <description>
-<p>The RemapFX class provides an implementation of the <code>feComponentTransfer</code> functionality in SVG.</p>
+<p>The transfer fields implement SVG <code>feComponentTransfer</code>.  A <fl>Profile</fl> can instead remap RGB channels or a scalar field through a shared <class name="FilterCurve">FilterCurve</class>.  Set <fl>PreserveColour</fl> to remap linear luminance while keeping the RGB ratios.</p>
 <p>Internally the pixel rendering process is implemented using pixel lookup tables.  As such this particular effect carries minimal overhead compared to most other effect classes.</p></description>
     <source>
       <file path="classes/">filter_remap.cpp</file>
@@ -172,6 +172,17 @@
     </field>
 
     <field>
+      <name>Compliance</name>
+      <comment>Selects the effect's SVG compliance mode.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type lookup="FXC">FXC</type>
+      <description>
+<p><code>INHERIT</code> uses the scene's compliance.  Profiles and <fl>PreserveColour</fl> require <code>NONE</code> on both the effect and its scene. Clear those fields before setting <code>SVG1</code> or <code>SVG2</code>.</p>
+<types lookup="FXC"/>
+      </description>
+    </field>
+
+    <field>
       <name>GreenTransfer</name>
       <comment>The green channel's transfer configuration. See <fl>RedTransfer</fl>.</comment>
       <access read="G" write="S">Get/Set</access>
@@ -180,6 +191,36 @@
 <p>-ERRORS- Okay: NullArgs: InvalidValue: The Type is unrecognised or a parameter used by the Type is invalid.</p>
       </description>
       <tags>caller-owns-result</tags>
+    </field>
+
+    <field>
+      <name>PreserveColour</name>
+      <comment>Remaps linear luminance while retaining the RGB channel ratios.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type>INT</type>
+      <description>
+<p>With <fl>Profile</fl> set, the curve maps Rec. 709 luminance and RGB is scaled by a common gain limited to the displayable range.  Black maps to neutral grey if the curve lifts zero.  Alpha is preserved in either mode.  Defaults to zero, which applies the curve independently to each RGB channel.  Scalar inputs ignore this field.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>Profile</name>
+      <comment>Defines the curve used to remap RGB channels or a scalar field.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type>STRING</type>
+      <description>
+<p>Assign an expression, preset, or <code>#name</code> reference to a <class name="FilterCurve">FilterCurve</class> owned by this filter.  Reading returns the canonical expression.  Clear this field with an empty string to use the component transfer fields again.  A profile maps finite scalar samples and preserves non-finite samples.  A scene output still requires an RGBA8 final effect.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>ProfileCurve</name>
+      <comment>Provides direct access to the <class name="FilterCurve">FilterCurve</class> used by <fl>Profile</fl>.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type class="FilterCurve">*FilterCurve</type>
+      <description>
+<p>Assign a curve to share it with other effects.  Assign NULL to clear the profile.</p>
+      </description>
     </field>
 
     <field>
@@ -225,6 +266,13 @@ interval containing <code>C</code>.</li>
       <const name="BLUE">The blue colour channel.</const>
       <const name="GREEN">The green colour channel.</const>
       <const name="RED">The red colour channel.</const>
+    </constants>
+
+    <constants lookup="FXC">
+      <const name="INHERIT">Use the Compliance of the scene that owns the filter, or <code>NONE</code> if there is no scene.</const>
+      <const name="NONE">Kotuku extensions to the standard are permitted.</const>
+      <const name="SVG1">SVG 1.1 restrictions apply.</const>
+      <const name="SVG2">SVG 2 restrictions apply.</const>
     </constants>
 
     <constants lookup="RFT" comment="Remap transfer function.">

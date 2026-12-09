@@ -32,7 +32,7 @@
 #include "ankerl/unordered_dense.h"
 #endif
 
-#define CORE_BUILD_DATE 20261207
+#define CORE_BUILD_DATE 20261209
 class objObject;
 class objMetaClass;
 
@@ -428,6 +428,7 @@ enum class CLF : uint32_t {
    NIL = 0,
    INHERIT_LOCAL = 0x00000001,
    NO_OWNERSHIP = 0x00000002,
+   FIXED_OWNER = 0x00000004,
 };
 
 DEFINE_ENUM_FLAG_OPERATORS(CLF)

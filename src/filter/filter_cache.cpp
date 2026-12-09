@@ -190,6 +190,16 @@ filter_cache_key compute_step_cache_key(const filter_render_context &Render, con
       else hasher.mix_key({});
    }
 
+   // 4. Curves read through the effect's curve slots.  Their parameter maps are inputs and are covered by step 3.
+   if (Step.Effect and Step.Effect->FilterExtension) {
+      for (const auto &slot : Step.Effect->FilterExtension->Curves) {
+         const auto curve = filter_effect_curve(Step.Effect, slot.CurveSlotID);
+         hasher.mix_u64(slot.CurveSlotID);
+         hasher.mix_i32(curve ? curve->UID : 0);
+         hasher.mix_u64(curve ? curve->EditRevision : 0);
+      }
+   }
+
    return hasher.finish();
 }
 

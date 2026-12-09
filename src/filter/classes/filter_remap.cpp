@@ -3,7 +3,8 @@
 -CLASS-
 RemapFX: Provides pixel remapping; equivalent to feComponentTransfer in SVG.
 
-The RemapFX class provides an implementation of the `feComponentTransfer` functionality in SVG.
+The transfer fields implement SVG `feComponentTransfer`.  A #Profile can instead remap RGB channels or a scalar
+field through a shared @FilterCurve.  Set #PreserveColour to remap linear luminance while keeping the RGB ratios.
 
 Internally the pixel rendering process is implemented using pixel lookup tables.  As such this particular effect
 carries minimal overhead compared to most other effect classes.
@@ -116,9 +117,23 @@ class extRemapFX : public extFilterEffect {
    Component Green;
    Component Blue;
    Component Alpha;
+   extFilterCurve *ProfileCurve = nullptr;
+   FXC Compliance = FXC::INHERIT;
+   int PreserveColour = false;
+
+   enum : uint16_t { PROFILE };
+   static const std::array<filter_curve_slot, 1> CurveSlots;
+   filter_effect_extension Extension = {
+      .Curves = CurveSlots,
+      .CurvesAllowed = [](const extFilterEffect *Effect) {
+         return ((const extRemapFX *)Effect)->Compliance <= FXC::NONE;
+      }
+   };
 
    extRemapFX(objMetaClass *ClassPtr, OBJECTID ObjectID) :
-      extFilterEffect(ClassPtr, ObjectID) { }
+      extFilterEffect(ClassPtr, ObjectID) {
+      FilterExtension = &Extension;
+   }
 
    Component * getComponent(CMP Component) {
       switch(Component) {
@@ -130,6 +145,12 @@ class extRemapFX : public extFilterEffect {
       }
    }
 };
+
+const std::array<filter_curve_slot, 1> extRemapFX::CurveSlots {
+   make_filter_curve_slot<extRemapFX, &extRemapFX::ProfileCurve>("Profile", "profile", PROFILE)
+};
+
+using REMAPFX_Profile = filter_curve_fields<extRemapFX::PROFILE>;
 
 //********************************************************************************************************************
 
@@ -153,6 +174,130 @@ static ERR select_remap_table(extRemapFX *Self, CMP Channel, RFT Type, const kt:
    return set_remap_transfer(Self, Self->getComponent(Channel), transfer);
 }
 
+//********************************************************************************************************************
+
+static bool remap_extensions_allowed(const extRemapFX *Self)
+{
+   const auto scene = Self->Filter ? Self->Filter->Scene : nullptr;
+   return (Self->Compliance <= FXC::NONE) and ((not scene) or (scene->Compliance IS VSC::NONE));
+}
+
+static ERR draw_remap_profile(extRemapFX *Self)
+{
+   filter_curve_sampler curve;
+   if (auto error = prepare_curve_sampler(Self, extRemapFX::PROFILE, curve); error != ERR::Okay) return error;
+
+   filter_surface_view source;
+   if (auto error = get_source_view(Self, source, filter_input_role::INPUT); error != ERR::Okay) return error;
+
+   if (source.Format IS filter_surface_format::SCALAR_F32) {
+      filter_surface_view target;
+      float *data;
+      if (auto error = get_numeric_target(Self, target, data); error != ERR::Okay) return error;
+      auto clip = target.Valid;
+      clip.shrinking(source.Valid);
+      if (not clip.valid()) return ERR::Okay;
+
+      filter_rows(clip.width(), clip.top, clip.bottom, [&](int StartY, int EndY) {
+         for (int y = StartY; y < EndY; y++) {
+            const auto in = (const float *)source.row(y);
+            auto out = data + std::ptrdiff_t(y) * (target.Stride / sizeof(float));
+            for (int x = clip.left; x < clip.right; x++) {
+               const float sample = in[x];
+               out[x] = std::isfinite(sample) ?
+                  float(curve.eval_pixel(sample, target.OriginX + x, target.OriginY + y)) : sample;
+            }
+         }
+      });
+      return ERR::Okay;
+   }
+
+   if (source.Format != filter_surface_format::RGBA8) return ERR::NoSupport;
+   auto target = Self->Target;
+   if ((not target) or (target->BytesPerPixel != 4)) return ERR::InvalidState;
+
+   filter_surface_view straight;
+   if (auto error = working_input(Self, source, source.Encoding, filter_alpha::STRAIGHT, straight);
+       error != ERR::Okay) return error;
+   if ((not straight.Bitmap) or (straight.Bitmap->BytesPerPixel != 4)) return ERR::InvalidState;
+
+   TClipRectangle<int> clip = { target->Clip.Left, target->Clip.Top, target->Clip.Right, target->Clip.Bottom };
+   clip.shrinking(source.Valid);
+   if (not clip.valid()) return ERR::Okay;
+
+   const auto &src = *straight.Bitmap->ColourFormat;
+   const auto &dst = *target->ColourFormat;
+   const int sr = src.RedPos >> 3, sg = src.GreenPos >> 3, sb = src.BluePos >> 3, sa = src.AlphaPos >> 3;
+   const int dr = dst.RedPos >> 3, dg = dst.GreenPos >> 3, db = dst.BluePos >> 3, da = dst.AlphaPos >> 3;
+   const bool preserve = Self->PreserveColour;
+   const bool linear = preserve or (effect_colour_space(Self) IS VCS::LINEAR_RGB);
+   const bool src_linear = straight.Encoding IS CS::LINEAR_RGB;
+   const auto encode = [linear](double Value) {
+      return uint8_t(std::lround(255.0 * (linear ? filter_linear_to_srgb(Value) : Value)));
+   };
+
+   std::array<double, 256> decode;
+   std::array<uint8_t, 256> lut;
+   const bool use_lut = (not preserve) and (not curve.Spatial);
+   for (int i = 0; i < 256; i++) {
+      const double value = double(i) / 255.0;
+      if (linear) decode[i] = src_linear ? value : filter_srgb_to_linear(value);
+      else decode[i] = src_linear ? filter_linear_to_srgb(value) : value;
+      if (use_lut) lut[i] = encode(curve.eval(decode[i]));
+   }
+
+   if (use_lut) {
+      for (int y = clip.top; y < clip.bottom; y++) {
+         auto in = straight.row(y) + std::ptrdiff_t(clip.left) * 4;
+         auto out = target->Data + std::ptrdiff_t(y) * target->LineWidth + std::ptrdiff_t(clip.left) * 4;
+         for (int x = clip.left; x < clip.right; x++, in += 4, out += 4) {
+            if ((out[da] = in[sa])) {
+               out[dr] = lut[in[sr]];
+               out[dg] = lut[in[sg]];
+               out[db] = lut[in[sb]];
+            }
+            else out[dr] = out[dg] = out[db] = 0;
+         }
+      }
+      return ERR::Okay;
+   }
+
+   filter_rows(clip.width(), clip.top, clip.bottom, [&](int StartY, int EndY) {
+      for (int y = StartY; y < EndY; y++) {
+         const int sy = source.OriginY + y;
+         auto in = straight.row(y) + std::ptrdiff_t(clip.left) * 4;
+         auto out = target->Data + std::ptrdiff_t(y) * target->LineWidth + std::ptrdiff_t(clip.left) * 4;
+         for (int x = clip.left; x < clip.right; x++, in += 4, out += 4) {
+            out[da] = in[sa];
+            if (not out[da]) {
+               out[dr] = out[dg] = out[db] = 0;
+               continue;
+            }
+            const int sx = source.OriginX + x;
+            const double r = decode[in[sr]], g = decode[in[sg]], b = decode[in[sb]];
+            if (preserve) {
+               const double luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+               const double mapped = curve.eval_pixel(luminance, sx, sy);
+               if (luminance > 0.0) {
+                  // A common gain keeps the channel ratios intact when the requested luminance exceeds gamut.
+                  const double gain = std::min(mapped / luminance, 1.0 / std::max({r, g, b}));
+                  out[dr] = encode(r * gain);
+                  out[dg] = encode(g * gain);
+                  out[db] = encode(b * gain);
+               }
+               else out[dr] = out[dg] = out[db] = encode(mapped);
+            }
+            else {
+               out[dr] = encode(curve.eval_pixel(r, sx, sy));
+               out[dg] = encode(curve.eval_pixel(g, sx, sy));
+               out[db] = encode(curve.eval_pixel(b, sx, sy));
+            }
+         }
+      }
+   });
+   return ERR::Okay;
+}
+
 /*********************************************************************************************************************
 -ACTION-
 Draw: Render the effect to the target bitmap.
@@ -161,6 +306,10 @@ Draw: Render the effect to the target bitmap.
 
 static ERR REMAPFX_Draw(extRemapFX *Self, struct acDraw *Args)
 {
+   if (Self->ProfileCurve or Self->PreserveColour) {
+      if (not remap_extensions_allowed(Self)) return ERR::NoSupport;
+      if (Self->ProfileCurve) return draw_remap_profile(Self);
+   }
    if ((not Self->Target) or (Self->Target->BytesPerPixel != 4)) return ERR::InvalidState;
 
    const objBitmap *bmp;
@@ -539,6 +688,67 @@ static ERR REMAPFX_SET_Transfer(extRemapFX *Self, const RemapTransfer *Value)
 /*********************************************************************************************************************
 
 -FIELD-
+Compliance: Selects the effect's SVG compliance mode.
+Lookup: FXC
+
+`INHERIT` uses the scene's compliance.  Profiles and #PreserveColour require `NONE` on both the effect and its scene.
+Clear those fields before setting `SVG1` or `SVG2`.
+
+*********************************************************************************************************************/
+
+static ERR REMAPFX_GET_Compliance(extRemapFX *Self, FXC *Value)
+{
+   *Value = Self->Compliance;
+   return ERR::Okay;
+}
+
+static ERR REMAPFX_SET_Compliance(extRemapFX *Self, FXC Value)
+{
+   if ((Value < FXC::INHERIT) or (Value > FXC::SVG2)) return ERR::OutOfRange;
+   if ((Value >= FXC::SVG1) and (Self->ProfileCurve or Self->PreserveColour)) return ERR::InvalidState;
+   if (filter_assign(Self->Compliance, Value)) effect_modified(Self);
+   return ERR::Okay;
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+PreserveColour: Remaps linear luminance while retaining the RGB channel ratios.
+
+With #Profile set, the curve maps Rec. 709 luminance and RGB is scaled by a common gain limited to the displayable
+range.  Black maps to neutral grey if the curve lifts zero.  Alpha is preserved in either mode.  Defaults to zero,
+which applies the curve independently to each RGB channel.  Scalar inputs ignore this field.
+
+*********************************************************************************************************************/
+
+static ERR REMAPFX_GET_PreserveColour(extRemapFX *Self, int *Value)
+{
+   *Value = Self->PreserveColour;
+   return ERR::Okay;
+}
+
+static ERR REMAPFX_SET_PreserveColour(extRemapFX *Self, int Value)
+{
+   if (Value and (not remap_extensions_allowed(Self))) return ERR::NoSupport;
+   if (filter_assign(Self->PreserveColour, int(Value != 0))) effect_modified(Self);
+   return ERR::Okay;
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+Profile: Defines the curve used to remap RGB channels or a scalar field.
+
+Assign an expression, preset, or `#name` reference to a @FilterCurve owned by this filter.  Reading returns the
+canonical expression.  Clear this field with an empty string to use the component transfer fields again.  A profile
+maps finite scalar samples and preserves non-finite samples.  A scene output still requires an RGBA8 final effect.
+
+-FIELD-
+ProfileCurve: Provides direct access to the @FilterCurve used by #Profile.
+
+Assign a curve to share it with other effects.  Assign NULL to clear the profile.
+
+-FIELD-
 XMLDef: Describes the primitive using the @FilterEffect.XMLDef format.
 -END-
 
@@ -549,6 +759,7 @@ ERR remap_xml(const extFilterEffect &Base, filter_xml_element &Element)
    const auto &Effect = (const extRemapFX &)Base;
    Element.Name = "feComponentTransfer";
    Element.Complete = true;
+   if (Effect.PreserveColour) Element.attribute("xvg:preserveColour", "true");
    const std::pair<std::string_view, const Component *> channels[] = {
       { "feFuncR", &Effect.Red }, { "feFuncG", &Effect.Green },
       { "feFuncB", &Effect.Blue }, { "feFuncA", &Effect.Alpha }
@@ -607,6 +818,10 @@ static const FieldArray clRemapFXFields[] = {
    { "GreenTransfer", FDF_VIRTUAL|FDF_STRUCT|FDF_RW|FDF_RESOURCE|FDF_STORE, REMAPFX_GET_Transfer<&extRemapFX::Green>, REMAPFX_SET_Transfer<&extRemapFX::Green>, "RemapTransfer" },
    { "BlueTransfer",  FDF_VIRTUAL|FDF_STRUCT|FDF_RW|FDF_RESOURCE|FDF_STORE, REMAPFX_GET_Transfer<&extRemapFX::Blue>, REMAPFX_SET_Transfer<&extRemapFX::Blue>, "RemapTransfer" },
    { "AlphaTransfer", FDF_VIRTUAL|FDF_STRUCT|FDF_RW|FDF_RESOURCE|FDF_STORE, REMAPFX_GET_Transfer<&extRemapFX::Alpha>, REMAPFX_SET_Transfer<&extRemapFX::Alpha>, "RemapTransfer" },
+   { "Compliance",    FDF_VIRTUAL|FDF_INT|FDF_LOOKUP|FDF_RW, REMAPFX_GET_Compliance, REMAPFX_SET_Compliance, &clRemapFXFXC },
+   { "PreserveColour", FDF_VIRTUAL|FDF_INT|FDF_RW, REMAPFX_GET_PreserveColour, REMAPFX_SET_PreserveColour },
+   { "Profile",       FDF_VIRTUAL|FDF_CPPSTRING|FDF_RW, REMAPFX_Profile::get_expression, REMAPFX_Profile::set_expression },
+   { "ProfileCurve",  FDF_VIRTUAL|FDF_OBJECT|FDF_RW|FDF_PURE, REMAPFX_Profile::get_curve, REMAPFX_Profile::set_curve, CLASSID::FILTERCURVE },
    { "XMLDef",        FDF_VIRTUAL|FDF_CPPSTRING|FDF_STORE|FDF_R|FDF_PURE, FILTEREFFECT_GET_XMLDef },
    END_FIELD
 };
@@ -627,4 +842,17 @@ ERR init_remapfx(void)
       fl::Path(MOD_PATH));
 
    return clRemapFX ? ERR::Okay : ERR::AddClass;
+}
+
+//********************************************************************************************************************
+
+filter_operation describe_remapfx(const extFilterEffect *Effect)
+{
+   const bool profile = ((const extRemapFX *)Effect)->ProfileCurve != nullptr;
+   return {
+      .Inputs = filter_inputs::SINGLE,
+      .Primary = profile ? filter_input_kind::SCALAR_MAP : filter_input_kind::IMAGE,
+      .InputFormat = profile,
+      .LocalCoordinates = true
+   };
 }

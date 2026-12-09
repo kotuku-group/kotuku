@@ -28,6 +28,10 @@ For effects that support parameter maps, use <code>SetKey</code> with <code>effe
 effect by its unique object name or by its numeric object ID prefixed with <code>#</code>.
 <code>GetKey</code> returns the canonical binding.  Pass an empty key to list configured bindings by effect ID.
 
+@FilterCurve objects owned by the filter define reusable curve profiles that effects can share.  Their parameters are
+addressed through the filter with <code>curve.path</code>, and through an effect's curve slot with
+<code>effect.slot.path</code>, e.g. <code>noise.OctaveProfile.rings.frequency</code>.
+
 The filter's output is composited into the target with the blend mode resolved for the client vector, as described
 for @Vector.ColourSpace, and the filter's #Opacity is applied at the same time.  The filter's own #ColourSpace
 governs effect processing only and does not affect how the output is composited.
@@ -72,7 +76,7 @@ extVectorFilter::extVectorFilter(objMetaClass *ClassPtr, OBJECTID ObjectID) noex
 
 /*********************************************************************************************************************
 -ACTION-
-Clear: Removes all filter effects and releases their working storage.
+Clear: Removes all filter effects and curves, and releases their working storage.
 -END-
 *********************************************************************************************************************/
 
@@ -82,6 +86,7 @@ static ERR VECTORFILTER_Clear(extVectorFilter *Self)
 
    if (Self->Render or Self->Composing) return log.warning(ERR::InUse);
 
+   release_filter_curves(Self); // Before Effects is detached, so that effect-owned curves lose their maps
    auto detached = std::exchange(Self->Effects, {});
    Self->ParamMaps.clear();
    std::vector<OBJECTID> ids;
@@ -126,23 +131,28 @@ extVectorFilter::~extVectorFilter()
 /*********************************************************************************************************************
 
 -ACTION-
-GetKey: Read the parameter maps bound to the filter's effects.
+GetKey: Read the parameter maps bound to the filter's effects, or the parameters of its curves.
 
 GetKey reports parameter maps on behalf of the filter's effects, so that a binding can be read without first
 acquiring the effect.  The Key takes the form <code>effect.parameter</code>, where the effect is identified by its
 unique object name or by its numeric object ID prefixed with <code>#</code>, e.g. <code>bricks.JointWidth</code> or
-<code>#4021.jointWidth</code>.  The Key is split at its last full stop, so effect names that contain a full stop are
-permitted.  Effect names and parameter names are case-insensitive.
+<code>#4021.jointWidth</code>.  The Key is first split at its last full stop, so effect names that contain a full stop
+are permitted.  Effect names and parameter names are case-insensitive.
 
 The binding is returned in the canonical form described for @FilterEffect.GetKey(), e.g.
 <code>in=SourceGraphic min=2 max=12</code>.
 
+Curve parameters are read with the key forms described for #SetKey(), and are returned as described for
+@FilterCurve.GetKey().
+
 Pass an empty Key to retrieve a comma-separated list of every binding in the filter, e.g.
 <code>#4021.JointWidth,#4021.HueJitter,#4025.Jitter</code>.  Each entry names the effect by object ID and the
-parameter by field name, and can be used as a Key.  The list is empty if no parameters are bound.
+parameter by field name, and can be used as a Key.  The parameter maps of the filter's curves follow, each named by
+the curve's object ID and the canonical path of the parameter, e.g. <code>#4030.rings.shape</code>.  The list is
+empty if no parameters are bound.
 
 -INPUT-
-strview Key: An <code>effect.parameter</code> reference, or an empty string to list all bindings.
+strview Key: An <code>effect.parameter</code> or curve reference, or an empty string to list all bindings.
 &str Value: The binding or binding list is returned here.
 
 -ERRORS-
@@ -151,6 +161,7 @@ NullArgs: The Key has no full stop, or the effect or parameter part is empty.
 Search: No effect matches the reference, or the named parameter has no binding.
 InvalidValue: The effect name is ambiguous, or the object ID does not refer to an effect of this filter.
 NoSupport: The effect does not support a parameter map for the named parameter.
+FieldNotSet: The effect's curve slot has no curve.
 -END-
 
 *********************************************************************************************************************/
@@ -175,23 +186,40 @@ static ERR VECTORFILTER_GetKey(extVectorFilter *Self, struct acGetKey *Args)
          value += '.';
          value += binding.Desc->Name;
       }
+      for (const auto curve : Self->Curves) {
+         for (const auto &binding : curve->MapBindings) {
+            if (not value.empty()) value += ',';
+            value += '#';
+            value += std::to_string(curve->UID);
+            value += '.';
+            value += curve->Program->param_path(binding.Ref);
+         }
+      }
       return ERR::Okay;
    }
-   extFilterEffect *effect;
-   if (auto error = resolve_filter_param_key(Self, key, effect); error != ERR::Okay) return error;
-   return get_filter_param(effect, key, value);
+
+   filter_key_route route;
+   if (auto error = resolve_filter_key(Self, key, route); error != ERR::Okay) return error;
+   if (route.Curve) return get_filter_curve_key(route.Curve, route.Key, value);
+   if (route.CurveSlot) {
+      const auto dot = route.Key.find('.');
+      const auto curve = find_filter_curve_slot(route.Effect, route.Key.substr(0, dot))->Get(route.Effect);
+      if (not curve) return ERR::FieldNotSet;
+      return get_filter_curve_key(curve, route.Key.substr(dot + 1), value);
+   }
+   return get_filter_param(route.Effect, route.Key, value);
 }
 
 /*********************************************************************************************************************
 
 -ACTION-
-SetKey: Bind a parameter map to a parameter of one of the filter's effects, or remove an existing binding.
+SetKey: Bind a parameter map to a parameter of one of the filter's effects, or configure one of its curves.
 
 SetKey configures parameter maps on behalf of the filter's effects, which is convenient when the effects are
 identified by name.  The Key takes the form <code>effect.parameter</code>, where the effect is identified by its
 unique object name or by its numeric object ID prefixed with <code>#</code>, e.g. <code>bricks.JointWidth</code> or
-<code>#4021.jointWidth</code>.  The Key is split at its last full stop, so effect names that contain a full stop are
-permitted.  Effect names and parameter names are case-insensitive.
+<code>#4021.jointWidth</code>.  The Key is first split at its last full stop, so effect names that contain a full stop
+are permitted.  Effect names and parameter names are case-insensitive.
 
 The Value and the behaviour of the binding are identical to @FilterEffect.SetKey(), which describes the settings in
 full.  For example, the following binds the joint width of a paving effect to the red channel of an earlier effect:
@@ -201,9 +229,16 @@ full.  For example, the following binds the joint width of a paving effect to th
 Pass an empty Value or <code>none</code> to remove the binding.  Use #GetKey() to read a binding back in canonical
 form.
 
+If the Key does not name a parameter map of an effect, it can address the parameters of a @FilterCurve in one of
+two forms.  <code>effect.slot.path</code> forwards <code>slot.path</code> to @FilterEffect.SetKey(), which passes the
+path to the curve bound to the named curve slot of the effect, e.g. <code>noise.OctaveProfile.rings.frequency</code>.
+<code>curve.path</code> addresses a curve owned by the filter by its name or by its numeric object ID prefixed with
+<code>#</code>.  The path and the Value are interpreted as described for @FilterCurve.SetKey().
+
 -INPUT-
-strview Key: An <code>effect.parameter</code> reference.
-strview Value: The binding definition, or an empty string or <code>none</code> to remove the binding.
+strview Key: An <code>effect.parameter</code> or curve reference.
+strview Value: The binding definition, a curve parameter value, or an empty string or <code>none</code> to remove the
+binding.
 
 -ERRORS-
 Okay
@@ -214,6 +249,7 @@ InUse: The filter is currently rendering.
 NoSupport: The effect does not support a parameter map for the named parameter.
 Syntax: The Value is malformed.
 OutOfRange: An endpoint lies outside the parameter's permitted range.
+FieldNotSet: The effect's curve slot has no curve.
 -END-
 
 *********************************************************************************************************************/
@@ -221,10 +257,16 @@ OutOfRange: An endpoint lies outside the parameter's permitted range.
 static ERR VECTORFILTER_SetKey(extVectorFilter *Self, struct acSetKey *Args)
 {
    if (not Args) return ERR::NullArgs;
-   auto key = Args->Key;
-   extFilterEffect *effect;
-   if (auto error = resolve_filter_param_key(Self, key, effect); error != ERR::Okay) return error;
-   return set_filter_param(effect, key, Args->Value);
+   filter_key_route route;
+   if (auto error = resolve_filter_key(Self, Args->Key, route); error != ERR::Okay) return error;
+   if (route.Curve) return set_filter_curve_key(route.Curve, route.Key, Args->Value);
+   if (route.CurveSlot) {
+      const auto dot = route.Key.find('.');
+      const auto curve = find_filter_curve_slot(route.Effect, route.Key.substr(0, dot))->Get(route.Effect);
+      if (not curve) return ERR::FieldNotSet;
+      return set_filter_curve_key(curve, route.Key.substr(dot + 1), Args->Value);
+   }
+   return set_filter_param(route.Effect, route.Key, Args->Value);
 }
 
 //********************************************************************************************************************
@@ -255,6 +297,9 @@ static ERR VECTORFILTER_NewChild(extVectorFilter *Self, struct acNewChild *Args)
    if (Args->Object->Class->BaseClassID IS CLASSID::FILTEREFFECT) {
       auto effect = (extFilterEffect *)Args->Object;
       if (effect->Filter IS Self) return ERR::Okay;
+
+      if (effect->initialised()) return ERR::Immutable;
+
       if (effect->Filter) {
          clear_filter_references(effect);
          unlink_filter_effect(effect);
@@ -267,6 +312,9 @@ static ERR VECTORFILTER_NewChild(extVectorFilter *Self, struct acNewChild *Args)
       effect->Next = nullptr;
       if (prev) prev->Next = effect;
       Self->GraphRevision++;
+   }
+   else if (Args->Object->classID() IS CLASSID::FILTERCURVE) {
+      register_filter_curve(Self, (extFilterCurve *)Args->Object);
    }
 
    return ERR::Okay;
@@ -512,6 +560,86 @@ static ERR bind_filter_param_xml(std::span<const filter_param_binding> Bindings,
 
 //********************************************************************************************************************
 
+// Collect named and shared curves once per fragment.  An inline curve without maps can stay on its primitive.
+
+struct filter_xml_curves {
+   struct definition {
+      const extFilterCurve *Curve;
+      std::string Name;
+      size_t FirstConsumer;
+   };
+   std::vector<definition> Definitions;
+
+   void add(const extFilterCurve *Curve, size_t Consumer) {
+      const auto existing = std::ranges::find(Definitions, Curve, &definition::Curve);
+      if (existing != Definitions.end()) {
+         existing->FirstConsumer = std::min(existing->FirstConsumer, Consumer);
+         return;
+      }
+      auto used = [&](std::string_view Name) {
+         return std::ranges::any_of(Definitions, [&](const auto &Entry) { return kt::iequals(Entry.Name, Name); });
+      };
+      auto letter = [](char C) { return ((C >= 'a') and (C <= 'z')) or ((C >= 'A') and (C <= 'Z')) or (C IS '_'); };
+      std::string name(Curve->Name);
+      if (name.empty() or (not letter(name.front())) or std::ranges::any_of(name, [&](char C) {
+         return (not letter(C)) and ((C < '0') or (C > '9')) and (C != '-') and (C != '.');
+      }) or used(name)) {
+         size_t suffix = Definitions.size();
+         do { name = "curve" + std::to_string(suffix++); } while (used(name));
+      }
+      Definitions.push_back({ Curve, std::move(name), Consumer });
+   }
+
+   void collect(const extFilterEffect *Effect, size_t Index, size_t End) {
+      if (not Effect->FilterExtension) return;
+      const auto slots = Effect->FilterExtension->Curves;
+      for (const auto &slot : slots) {
+         const auto curve = slot.Get(Effect);
+         if (not curve) continue;
+         if ((not curve->Implicit) or (not curve->MapBindings.empty()) or (curve->Consumers.size() > 1) or
+             (std::ranges::count_if(slots, [&](const auto &Slot) { return Slot.Get(Effect) IS curve; }) > 1)) {
+            add(curve, filter_effect_curve(Effect, slot.CurveSlotID) ? Index : End);
+         }
+      }
+   }
+
+   void attributes(const extFilterEffect *Effect, filter_xml_element &Element) const {
+      if (not Effect->FilterExtension) return;
+      for (const auto &slot : Effect->FilterExtension->Curves) {
+         const auto curve = slot.Get(Effect);
+         if ((not curve) or (not slot.XMLName)) continue;
+         const auto existing = std::ranges::find(Definitions, curve, &definition::Curve);
+         const bool occupied = std::ranges::any_of(Element.Attributes, [&](const auto &Attribute) {
+            return Attribute.first IS slot.XMLName;
+         });
+         const bool qualified = (not Element.Name.starts_with("xvg:")) or occupied;
+         const std::string name = qualified ? std::string("xvg:") + slot.XMLName : slot.XMLName;
+         if (existing != Definitions.end()) Element.attribute(name, '#' + existing->Name);
+         else Element.attribute(name, curve->ExpressionText);
+      }
+   }
+
+   ERR write(std::string &XML, const filter_positions &Positions, std::span<filter_xml_element> Graph = {}) const {
+      for (const auto &[curve, name, consumer] : Definitions) {
+         filter_xml_element definition { .Name = "xvg:curve" };
+         definition.attribute("id", name);
+         definition.attribute("expression", curve->ExpressionText);
+         for (const auto &map : curve->MapBindings) {
+            auto &child = definition.child("xvg:param");
+            child.attribute("target", curve->Program->param_path(map.Ref));
+            const auto &binding = map.Binding;
+            if (auto error = bind_filter_xml_input(child, "in", binding.Source, binding.Reference, Positions,
+                consumer, Graph); error != ERR::Okay) return error;
+            write_filter_param_xml_attributes(binding, child);
+         }
+         if (auto error = definition.write(XML); error != ERR::Okay) return error;
+      }
+      return ERR::Okay;
+   }
+};
+
+//********************************************************************************************************************
+
 static ERR bind_filter_xml(std::span<extFilterEffect * const> Effects, std::span<filter_xml_element> Elements)
 {
    const auto positions = filter_xml_positions(Effects);
@@ -621,9 +749,12 @@ ERR FILTEREFFECT_GET_XMLDef(extFilterEffect *Self, std::string &Value)
          return Input.Source IS VSF::REFERENCE;
       });
    const auto bindings = active_filter_params(Self);
+   const size_t end = Self->Filter ? Self->Filter->Effects.size() : 0;
+   filter_xml_curves curves;
    filter_positions positions;
    size_t consumer = 0;
-   if (merge or scatter or weave_maps or (not bindings.empty()) or
+   const bool has_curves = Self->FilterExtension and (not Self->FilterExtension->Curves.empty());
+   if (merge or scatter or weave_maps or (not bindings.empty()) or (has_curves and Self->Filter) or
        (source_input and (source_input->Source IS VSF::REFERENCE))) {
       if (not Self->Filter) return ERR::InvalidState;
       positions = filter_xml_positions(Self->Filter->Effects);
@@ -649,8 +780,11 @@ ERR FILTEREFFECT_GET_XMLDef(extFilterEffect *Self, std::string &Value)
    if (auto error = bind_filter_param_xml(bindings, element, positions, consumer);
        error != ERR::Okay) return error;
    if (auto error = describe_filter_xml(Self, element); error != ERR::Okay) return error;
+   curves.collect(Self, consumer, end);
+   curves.attributes(Self, element);
    std::string xml;
-   const bool fragment = (not element.Complete) and element.Children.empty();
+   if (auto error = curves.write(xml, positions); error != ERR::Okay) return error;
+   const bool fragment = xml.empty() and (not element.Complete) and element.Children.empty();
    if (auto error = element.write(xml, fragment); error != ERR::Okay) return error;
    Value = std::move(xml);
    return ERR::Okay;
@@ -665,6 +799,7 @@ The fragment contains complete elements in pipeline order, including primitive b
 required Kōtuku extensions.  Embed it in an SVG filter element with the required Kōtuku and XLink namespace
 declarations.  Result names are derived from the authored pipeline order and are local to this fragment.
 Parameter maps are included as <code>xvg:param</code> children, with the same result names used for their sources.
+Shared curves are included as <code>xvg:curve</code> definitions before the primitives that reference them.
 
 An unsupported effect or resource returns `ERR::NoSupport`.  File-backed resources must have a document-relative
 reference.  A vector source must be a named definition in the filter's scene.  A broken input binding returns an
@@ -679,10 +814,19 @@ static ERR VECTORFILTER_GET_EffectXML(extVectorFilter *Self, std::string &Value)
    if (auto error = bind_filter_xml(Self->Effects, elements); error != ERR::Okay) return error;
 
    std::string xml;
+   filter_xml_curves curves;
+   for (auto curve : Self->Curves) curves.add(curve, elements.size());
+   for (size_t i = 0; i < elements.size(); i++) curves.collect(Self->Effects[i], i, elements.size());
+   if (not curves.Definitions.empty()) {
+      if (auto error = curves.write(xml, filter_xml_positions(Self->Effects), elements); error != ERR::Okay) {
+         return error;
+      }
+   }
    for (size_t i = 0; i < elements.size(); i++) {
       auto &element = elements[i];
       if (not element.Result.empty()) element.attribute("result", element.Result);
       if (auto error = describe_filter_xml(Self->Effects[i], element); error != ERR::Okay) return error;
+      curves.attributes(Self->Effects[i], element);
       if (auto error = element.write(xml); error != ERR::Okay) return error;
    }
    Value = std::move(xml);

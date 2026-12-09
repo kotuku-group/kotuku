@@ -736,7 +736,7 @@ end
    local edge = filter.new('EdgeFX', { input=ramp, outputMode=EOM_GRADIENT })
    local flow = filter.new('FlowFX', { outputMode=FOM_IMAGE, angle=90, fieldStrength=0, jitter=0, stepsJitter=0,
       widthJitter=0, heightJitter=0, taper=1, cellWidth=16, cellHeight=16, steps=16, stepLength=2, strandWidth=6,
-      profile=FLP_FLAT, combineMode=FLC_MAX, peakHeight=1 })
+      profile='flat', combineMode=FLC_MAX, peakHeight=1 })
    local reference <close> = drawScene(scene)
    assert((pixel(reference, 8, 16).red is 255) and (pixel(reference, 16, 16).red is 0),
       'The reference must have a vertical strand and gap')

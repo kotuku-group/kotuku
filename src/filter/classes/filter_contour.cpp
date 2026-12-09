@@ -79,7 +79,16 @@ class extContourFX : public extFilterEffect {
 
    // Private draw state starts here.
 
-   filter_effect_extension Extension = { .Format = filter_surface_format::SCALAR_F32 };
+   extFilterCurve *ProfileCurve = nullptr;
+   enum : uint16_t { PROFILE };
+   static const std::array<filter_curve_slot, 1> CurveSlots;
+   filter_effect_extension Extension = {
+      .Format = filter_surface_format::SCALAR_F32,
+      .Curves = CurveSlots,
+      .CurveActive = [](const extFilterEffect *Effect, uint16_t Slot) {
+         return ((const extContourFX *)Effect)->OutputMode != FOM::VECTOR;
+      }
+   };
    std::unique_ptr<GradientColours> Colours;
 
    extContourFX(objMetaClass *ClassPtr, OBJECTID ObjectID) noexcept : extFilterEffect(ClassPtr, ObjectID) {
@@ -94,6 +103,12 @@ class extContourFX : public extFilterEffect {
 
    filter_sampling sampling() const;
 };
+
+const std::array<filter_curve_slot, 1> extContourFX::CurveSlots {
+   make_filter_curve_slot<extContourFX, &extContourFX::ProfileCurve>("Profile", "profile", PROFILE)
+};
+
+using CONTOURFX_Profile = filter_curve_fields<extContourFX::PROFILE>;
 
 //********************************************************************************************************************
 // Resolves Range in render pixels.  A percentage refers to the normalised diagonal of the filter region, and bounding
@@ -562,7 +577,11 @@ static ERR CONTOURFX_Draw(extContourFX *Self, struct acDraw *Args)
    const auto precision = (Self->Precision IS CNE::BINARY) ?
       signed_distance::precision::BINARY : signed_distance::precision::ANTI_ALIASED;
    const bool normalised = Self->Units IS CNU::NORMALISED;
-   const bool normalise_during_transform = (bitmap or normalised) and
+   filter_curve_sampler profile;
+   if (Self->ProfileCurve) {
+      if (auto error = prepare_curve_sampler(Self, extContourFX::PROFILE, profile); error != ERR::Okay) return error;
+   }
+   const bool normalise_during_transform = (bitmap or normalised or profile.Program) and
       (not distance.empty()) and (range_px < std::numeric_limits<float>::min());
    // TODO: A full mixed 3840x2160 mask can exhaust the 256 MiB draw budget in anti-aliased mode, even at Range=32.
    // Tile the transform scratch using ceil(range_px) + ANTI_ALIASED_REACH overlap and copy only tile interiors.
@@ -599,10 +618,27 @@ static ERR CONTOURFX_Draw(extContourFX *Self, struct acDraw *Args)
       for (int ry = Start; ry < End; ry++) {
          const int y = output.top + ry;
          const size_t src_off = size_t(x_off) + size_t(y - work.top) * width;
+         auto profile_at = [&](int X) {
+            const double normal = double(distance[src_off + X]) / (normalise_during_transform ? 1.0 : range_px);
+            const double t = signed_mode ? 0.5 + 0.5 * normal : normal;
+            return profile.eval_pixel(t, render.VectorClip.left + output.left + X, render.VectorClip.top + y);
+         };
          if (bitmap) {
             const uint8_t r = bitmap->ColourFormat->RedPos >> 3, g = bitmap->ColourFormat->GreenPos >> 3;
             const uint8_t b = bitmap->ColourFormat->BluePos >> 3, a = bitmap->ColourFormat->AlphaPos >> 3;
             uint8_t *dst = bitmap->Data + std::ptrdiff_t(y) * bitmap->LineWidth + std::ptrdiff_t(output.left) * 4;
+            if (profile.Program) {
+               for (int x = 0; x < out_w; x++, dst += 4) {
+                  const double value = profile_at(x);
+                  if (colours) write_colour_ramp_pixel(*colours, value, dst, r, g, b, a);
+                  else {
+                     const uint8_t level = uint8_t(std::lround(value * 255.0));
+                     dst[r] = dst[g] = dst[b] = linear_rgb ? glLinearRGB.invert(level) : level;
+                     dst[a] = 255;
+                  }
+               }
+               continue;
+            }
 #ifdef KOTUKU_AVX2
             if (use_avx2) {
                contour_encode_simd::encode_image_row_avx2(distance.data() + src_off, dst, out_w, img_scale, img_bias,
@@ -639,6 +675,14 @@ static ERR CONTOURFX_Draw(extContourFX *Self, struct acDraw *Args)
          }
          else {
             float *dst = numeric_data + std::ptrdiff_t(y) * float_stride + output.left;
+            if (profile.Program) {
+               const double units = normalised ? 1.0 : range_px / step->Scale;
+               for (int x = 0; x < out_w; x++) {
+                  const double value = profile_at(x);
+                  dst[x] = float(units * (signed_mode ? 2.0 * value - 1.0 : value));
+               }
+               continue;
+            }
 #ifdef KOTUKU_AVX2
             if (use_avx2) contour_encode_simd::encode_scalar_row_avx2(distance.data() + src_off, dst, out_w, scale);
             else contour_encode_simd::encode_scalar_row_sse2(distance.data() + src_off, dst, out_w, scale);
@@ -804,6 +848,19 @@ static ERR CONTOURFX_SET_Precision(extContourFX *Self, CNE Value)
 /*********************************************************************************************************************
 
 -FIELD-
+Profile: Reshapes the normalised distance before encoding the result.
+
+The curve receives the magnitude divided by #Range, with signed distances mapped from −1 to 1 into 0 to 1.
+Scalar output converts the result back to the requested #Units and sign convention.  Image output uses
+the result as its ramp position.  Vector output uses the unshaped gradient.  Assign an expression, preset
+or a `#name` reference to a filter-owned @FilterCurve.  Requires scene compliance `NONE`.
+
+-FIELD-
+ProfileCurve: Provides direct access to the @FilterCurve used by #Profile.
+
+Assign a shared curve or NULL to clear the profile.
+
+-FIELD-
 Range: The greatest distance that is measured.
 
 Distances beyond the range are clamped to it.  The range also sets how far beyond the output area the input is read,
@@ -932,7 +989,10 @@ static const FieldArray clContourFXFields[] = {
    { "Channel",    FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, CONTOURFX_SET_Channel, &clContourFXMCH },
    { "EdgeMode",   FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, CONTOURFX_SET_EdgeMode, &clContourFXFEM },
    { "OutputMode", FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, CONTOURFX_SET_OutputMode, &clContourFXFOM },
-   { "XMLDef",     FDF_VIRTUAL|FDF_CPPSTRING|FDF_STORE|FDF_R|FDF_PURE, FILTEREFFECT_GET_XMLDef },
+   // Virtual fields
+   { "Profile",      FDF_VIRTUAL|FDF_CPPSTRING|FDF_RW, CONTOURFX_Profile::get_expression, CONTOURFX_Profile::set_expression },
+   { "ProfileCurve", FDF_VIRTUAL|FDF_OBJECT|FDF_RW|FDF_PURE, CONTOURFX_Profile::get_curve, CONTOURFX_Profile::set_curve, CLASSID::FILTERCURVE },
+   { "XMLDef",       FDF_VIRTUAL|FDF_CPPSTRING|FDF_STORE|FDF_R|FDF_PURE, FILTEREFFECT_GET_XMLDef },
    END_FIELD
 };
 

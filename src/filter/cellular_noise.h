@@ -14,6 +14,7 @@
 #include <cassert>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <limits>
 #include <utility>
 #include <kotuku/modules/vector.h>
@@ -342,11 +343,13 @@ public:
 
    // Per-sample mapped evaluation for parameter maps.  Matches sample() identically when given the constant parameters.
 
-   double sample(double X, double Y, double Jitter, double HeightMin, double HeightMax, double Persistence) const {
+   template<class Profile = std::identity>
+   double sample(double X, double Y, double Jitter, double HeightMin, double HeightMax, double Persistence,
+      Profile Shape = {}) const {
       const double jitter = std::clamp(Jitter, 0.0, 1.0);
       const double h_min = std::clamp(std::min(HeightMin, HeightMax), -CELLULAR_MAX_HEIGHT, CELLULAR_MAX_HEIGHT);
       const double h_max = std::clamp(std::max(HeightMin, HeightMax), -CELLULAR_MAX_HEIGHT, CELLULAR_MAX_HEIGHT);
-      if (m_octaves IS 1) return m_eval(m_layers[0], X, Y, jitter, h_min, h_max);
+      if (m_octaves IS 1) return Shape(m_eval(m_layers[0], X, Y, jitter, h_min, h_max));
 
       const double persistence = std::clamp(Persistence, 0.0, 1.0);
       double amplitude = 1.0;
@@ -355,7 +358,7 @@ public:
       for (int k=0; k < m_octaves; k++) {
          if (amplitude IS 0.0) break;
          const auto &layer = m_layers[k];
-         total += amplitude * m_eval(layer, X * layer.Frequency, Y * layer.Frequency, jitter, h_min, h_max);
+         total += amplitude * Shape(m_eval(layer, X * layer.Frequency, Y * layer.Frequency, jitter, h_min, h_max));
          weight_total += amplitude;
          amplitude *= persistence;
       }

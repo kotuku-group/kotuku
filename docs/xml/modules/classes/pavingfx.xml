@@ -25,7 +25,7 @@ diamond inserts in <code>OCTAGON</code>) or an upstream <fl>ElementMap</fl>, sep
 Edges between elements and joints are analytically anti-aliased when <fl>JointWidth</fl> is positive.  <fl>EdgeSoftness</fl>
 widens that transition, and <fl>EdgeProfile</fl> shapes it.  For thin joints, coverage includes the elements on either
 side of the joint and caps the sampling footprint at the scale of the layout.</li>
-<li><code>HEIGHT</code>: Produces a bevelled relief field rising from <fl>JointHeightValue</fl> in joints to <code><fl>ElementHeightValue</fl></code> plus
+<li><code>HEIGHT</code>: Produces a bevelled relief field rising from <fl>JointHeightValue</fl> in joints to <fl>ElementHeightValue</fl> plus
 seeded <fl>HeightJitter</fl> on element interiors, shaped across <fl>BevelWidth</fl> by <fl>BevelProfile</fl>.</li>
 <li><code>MASK</code>: Produces element coverage in [0, 1], with analytic edge anti-aliasing when <fl>JointWidth</fl> is positive,
 widened by <fl>EdgeSoftness</fl> and shaped by <fl>EdgeProfile</fl>.</li>
@@ -80,13 +80,22 @@ widened by <fl>EdgeSoftness</fl> and shaped by <fl>EdgeProfile</fl>.</li>
     </field>
 
     <field>
-      <name>BevelProfile</name>
-      <comment>Shapes the height transition across <fl>BevelWidth</fl>.</comment>
-      <access read="R" write="S">Read/Set</access>
-      <type lookup="GEZ">GEZ</type>
+      <name>BevelCurve</name>
+      <comment>Provides direct access to the <class name="FilterCurve">FilterCurve</class> used by <fl>BevelProfile</fl>.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type class="FilterCurve">*FilterCurve</type>
       <description>
-<p>Selects the easing curve used to interpolate from <fl>JointHeightValue</fl> to the element interior height in <code>HEIGHT</code> mode. Defaults to <code>LINEAR</code>.</p>
-<types lookup="GEZ"/>
+<p>Assign a curve to share it with other effects.  Assign NULL to clear the curve.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>BevelProfile</name>
+      <comment>Shapes the bevel of each element in <code>HEIGHT</code> mode.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type>STRING</type>
+      <description>
+<p>Assign an expression, preset, or <code>#name</code> reference to a <class name="FilterCurve">FilterCurve</class> owned by this filter.  The curve maps the normalised distance into the bevel to the fraction of the element height above the joint height.  Reading returns the canonical expression.  Assign an empty string to restore the default linear bevel.  Requires scene compliance <code>NONE</code>.</p>
       </description>
     </field>
 
@@ -131,14 +140,23 @@ widened by <fl>EdgeSoftness</fl> and shaped by <fl>EdgeProfile</fl>.</li>
     </field>
 
     <field>
-      <name>EdgeProfile</name>
-      <comment>Shapes the coverage transition between elements and joints.</comment>
-      <access read="R" write="S">Read/Set</access>
-      <type lookup="GEZ">GEZ</type>
+      <name>EdgeCurve</name>
+      <comment>Provides direct access to the <class name="FilterCurve">FilterCurve</class> used by <fl>EdgeProfile</fl>.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type class="FilterCurve">*FilterCurve</type>
       <description>
-<p>Selects the easing curve applied to element coverage across the edge in <code>COLOUR</code> and <code>MASK</code> modes.  With the default <code>LINEAR</code> profile, coverage ramps evenly across the band set by <fl>EdgeSoftness</fl>.  <code>IN_OUT</code>, <code>CUBIC_IN_OUT</code> and <code>CIRCLE_IN_OUT</code> hold the element and joint colours longer at either side and blend more steeply through the middle. These profiles preserve 50% coverage wherever the linear ramp yields 50%.  The <code>IN</code> profiles keep joint colour over more of the band so that the fringe falls on the element side of the edge, and the <code>OUT</code> profiles move it into the joint instead.</p>
-<p>Where a thin joint is covered by more than one element, the profile shapes their combined coverage and each element keeps its share of the result.  When <fl>EdgeSoftness</fl> is narrower than an output pixel, the profile shapes the one-pixel anti-aliasing ramp instead.  <code>HEIGHT</code> and <code>ID</code> modes are unaffected; see <fl>BevelProfile</fl> for the relief.</p>
-<types lookup="GEZ"/>
+<p>Assign a curve to share it with other effects.  Assign NULL to clear the curve.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>EdgeProfile</name>
+      <comment>Shapes partial element coverage in <code>MASK</code> and <code>COLOUR</code> modes.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type>STRING</type>
+      <description>
+<p>Assign an expression, preset, or <code>#name</code> reference to a <class name="FilterCurve">FilterCurve</class> owned by this filter.  The curve is applied to the coverage between a fully covered element and a joint, including antialiased edges.  Reading returns the canonical expression.  Assign an empty string to restore the default linear coverage.  Requires scene compliance <code>NONE</code>.</p>
+<p>Where a thin joint is covered by more than one element, the curve shapes their combined coverage and each element keeps its share of the result.  When <fl>EdgeSoftness</fl> is narrower than an output pixel, the curve shapes the one-pixel anti-aliasing ramp.</p>
       </description>
     </field>
 
@@ -148,7 +166,7 @@ widened by <fl>EdgeSoftness</fl> and shaped by <fl>EdgeProfile</fl>.</li>
       <access read="R" write="S">Read/Set</access>
       <type>UNIT</type>
       <description>
-<p>By default, element edges are anti-aliased across one output pixel, which leaves a hard boundary between elements and joints when the pattern is magnified.  EdgeSoftness sets a minimum width for that transition.  Element coverage then ramps from 0 to 1 across a band of this width, centred on the element edge and shaped by <fl>EdgeProfile</fl>, so that in <code>COLOUR</code> mode the element colour blends into the joint colour.  The same widened coverage is produced in <code>MASK</code> mode. <code>HEIGHT</code> and <code>ID</code> modes are unaffected; shape the relief with <fl>BevelWidth</fl> instead.</p>
+<p>By default, element edges are anti-aliased across one output pixel, which leaves a hard boundary between elements and joints when the pattern is magnified.  EdgeSoftness sets a minimum width for that transition.  Element coverage then ramps from 0 to 1 across a band of this width, centred on the element edge and shaped by <fl>EdgeProfile</fl>, so that in <code>COLOUR</code> mode the element colour blends into the joint colour.  The same widened coverage is produced in <code>MASK</code> mode. Use <fl>BevelWidth</fl> and <fl>BevelProfile</fl> to shape the relief in <code>HEIGHT</code> mode.</p>
 <p>The value must be finite and non-negative.  A percentage refers to the normalised diagonal of the filter region. Defaults to 0, which keeps the one-pixel edge.  The band is limited to the shortest element dimension.  If it is wider than <fl>JointWidth</fl>, no part of a joint shows the pure joint colour; keeping the fringe within <fl>BevelWidth</fl> aligns the colour transition with the bevelled relief.</p>
       </description>
     </field>
@@ -413,19 +431,6 @@ widened by <fl>EdgeSoftness</fl> and shaped by <fl>EdgeProfile</fl>.</li>
       <const name="IMAGE">Produce the usual RGBA8 colour image.</const>
       <const name="NATIVE">BlurFX preserves its input format, including scalar and vector floats.</const>
       <const name="VECTOR">Produce a two-component VECTOR_F32 floating-point surface.</const>
-    </constants>
-
-    <constants lookup="GEZ" comment="Gradient easing functions.">
-      <const name="CIRCLE_IN">Circular ease-in, following a quarter circle.  The slope is vertical at the end.</const>
-      <const name="CIRCLE_IN_OUT">Circular ease-in and ease-out.  The slope is vertical at the midpoint.</const>
-      <const name="CIRCLE_OUT">Circular ease-out, following a quarter circle.  The slope is vertical at the start.</const>
-      <const name="CUBIC_IN">Cubic ease-in.</const>
-      <const name="CUBIC_IN_OUT">Cubic ease-in and ease-out.</const>
-      <const name="CUBIC_OUT">Cubic ease-out.</const>
-      <const name="IN">Ease-in (slow start).</const>
-      <const name="IN_OUT">Smoothstep-style ease-in and ease-out.</const>
-      <const name="LINEAR">Linear interpolation (no easing) - the default.</const>
-      <const name="OUT">Ease-out (slow end).</const>
     </constants>
 
     <constants lookup="LAY" comment="Arrangement styles for PavingFX.">

@@ -145,6 +145,20 @@ ERR prepare_filter_plan(extVectorFilter *Filter, filter_plan &Plan, bool SceneOu
          const auto map_count = size_t(std::ranges::distance(planned_filter_params(effect)));
          if (map_count > MAX_FILTER_INPUTS - input_count) return log.warning(ERR::ArrayFull);
          input_count += map_count;
+
+         for (const auto &slot : extension->Curves) {
+            const auto curve = slot.Get(effect);
+            if (not curve) continue;
+            if ((Filter->Scene and (Filter->Scene->Compliance != VSC::NONE)) or
+                (extension->CurvesAllowed and (not extension->CurvesAllowed(effect)))) {
+               log.warning("%s #%d %s requires Compliance NONE.", effect->className(), effect->UID, slot.Name);
+               return ERR::NoSupport;
+            }
+            if (auto owner = curve_filter(curve); owner and (owner != Filter)) return ERR::InvalidValue;
+            if (extension->CurveActive and (not extension->CurveActive(effect, slot.CurveSlotID))) continue;
+            if (curve->MapBindings.size() > MAX_FILTER_INPUTS - input_count) return log.warning(ERR::ArrayFull);
+            input_count += curve->MapBindings.size();
+         }
       }
    }
 
@@ -167,7 +181,8 @@ ERR prepare_filter_plan(extVectorFilter *Filter, filter_plan &Plan, bool SceneOu
 
       auto add_input = [&](VSF Type, objFilterEffect *Reference, filter_input_role Role, size_t Slot = 0,
                            const filter_input_contract &Contract = {}) -> ERR {
-         if ((Role != filter_input_role::PARAMETER) and (Contract.Kind != filter_input_kind::IMAGE) and
+         if ((Role != filter_input_role::PARAMETER) and (Role != filter_input_role::CURVE_PARAM) and
+             (Contract.Kind != filter_input_kind::IMAGE) and
              (Contract.Kind != filter_input_kind::ANY) and
              ((not std::isfinite(Contract.Fallback[0])) or (not std::isfinite(Contract.Fallback[1])))) {
             const bool permitted = Contract.InvalidFallback and
@@ -284,6 +299,20 @@ ERR prepare_filter_plan(extVectorFilter *Filter, filter_plan &Plan, bool SceneOu
 
             if (auto error = add_input(binding.Source, binding.Reference, filter_input_role::PARAMETER, id, contract);
                 error != ERR::Okay) return error;
+         }
+
+         // Curve parameter maps precede the named inputs, which planned_named_input() expects at the end.
+
+         for (const auto &slot : extension->Curves) {
+            const auto curve = filter_effect_curve(effect, slot.CurveSlotID);
+            if (not curve) continue;
+            for (size_t map = 0; map < curve->MapBindings.size(); map++) {
+               const auto &binding = curve->MapBindings[map].Binding;
+               if (auto error = add_input(binding.Source, binding.Reference, filter_input_role::CURVE_PARAM,
+                   encode_curve_input(slot.CurveSlotID, map), filter_param_contract(binding)); error != ERR::Okay) {
+                  return error;
+               }
+            }
          }
 
          for (size_t slot = 0; slot < extension->Inputs.size(); slot++) {

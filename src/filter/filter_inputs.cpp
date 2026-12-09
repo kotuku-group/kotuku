@@ -292,6 +292,8 @@ void param_range_bounds(const extFilterEffect *Effect, uint16_t ParamID, double 
 
 //********************************************************************************************************************
 
+static ERR bind_param_map(extFilterEffect *, const filter_input &, filter_param_sampler &);
+
 // Resolve percentage and unscaled endpoints independently when the primitive uses bounding box units.
 
 ERR prepare_param_sampler(extFilterEffect *Effect, uint16_t ParamID, double Constant,
@@ -319,7 +321,16 @@ ERR prepare_param_sampler(extFilterEffect *Effect, uint16_t ParamID, double Cons
    Output.Min = endpoint(binding->Min);
    Output.Max = endpoint(binding->Max);
    if ((not std::isfinite(Output.Min)) or (not std::isfinite(Output.Max))) return ERR::OutOfRange;
+   return bind_param_map(Effect, *input, Output);
+}
 
+//********************************************************************************************************************
+// Reads a planned map input into a parameter sampler and prepares its addressing.  The sampler's Constant, Min and
+// Max must already be set.
+
+static ERR bind_param_map(extFilterEffect *Effect, const filter_input &Input, filter_param_sampler &Output)
+{
+   const auto input = &Input;
    Output.Map.Contract = input->Contract;
    if (auto error = read_filter_input(Effect, *input, Output.Map.Source); error != ERR::Okay) return error;
 
@@ -346,6 +357,49 @@ ERR prepare_param_sampler(extFilterEffect *Effect, uint16_t ParamID, double Cons
 
    Output.prepare_lut();
    Output.Bound = true;
+   return ERR::Okay;
+}
+
+//********************************************************************************************************************
+// Prepares the curve bound to one of the active effect's curve slots for evaluation during the current draw.  An
+// unbound slot yields a sampler that evaluates the identity curve.  Pixels with no map sample use the scalar value of
+// the mapped parameter.
+
+ERR prepare_curve_sampler(extFilterEffect *Effect, uint16_t CurveSlotID, filter_curve_sampler &Output)
+{
+   Output.Program.reset();
+   Output.Maps.clear();
+   Output.Spatial = false;
+
+   const auto step = active_filter_step(Effect);
+   if (not step) return ERR::InvalidState;
+
+   const auto curve = filter_effect_curve(Effect, CurveSlotID);
+   if (not curve) return ERR::Okay;
+
+   Output.Program = curve->Program;
+   const auto &bindings = curve->MapBindings;
+   if (bindings.empty()) return ERR::Okay;
+
+   Output.Maps.resize(bindings.size());
+   std::vector<bool> bound(bindings.size());
+   for (const auto &input : step->Inputs) {
+      if ((input.Role != filter_input_role::CURVE_PARAM) or (curve_input_slot(input.Slot) != CurveSlotID)) continue;
+      const auto index = curve_input_map(input.Slot);
+      if ((index >= bindings.size()) or bound[index]) return ERR::InvalidState;
+
+      const auto &binding = bindings[index];
+      auto &sampler = Output.Maps[index];
+      sampler.Constant = Output.Program->get_value(binding.Ref);
+      sampler.Min = binding.Binding.Min.Value;
+      sampler.Max = binding.Binding.Max.Value;
+      if (auto error = bind_param_map(Effect, input, sampler); error != ERR::Okay) return error;
+      bound[index] = true;
+   }
+
+   // The plan is fixed for the draw and the curve cannot be edited while the filter renders.
+   if (std::ranges::find(bound, false) != bound.end()) return ERR::InvalidState;
+   Output.Spatial = true;
    return ERR::Okay;
 }
 

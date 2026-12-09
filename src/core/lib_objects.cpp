@@ -2657,6 +2657,9 @@ Internally, setting a new owner will cause three things to happen:
 If the `Object` does not support the NewOwner action, or the `Owner` does not support the NewChild action, then the
 process will not fail.  It will continue on the assumption that neither party is concerned about ownership management.
 
+An initialised object whose class or base class has the `FIXED_OWNER` flag retains its owner.  Requests to
+change the owner of such an object are rejected before either action is called.
+
 -INPUT-
 obj Object: The object to modify.
 obj Owner: The new owner for the `Object`.
@@ -2665,6 +2668,7 @@ obj Owner: The new owner for the `Object`.
 Okay
 NullArgs
 Recursion
+Immutable: The object's class fixes its owner after initialisation.
 SystemCorrupt
 SystemLocked
 NoSupport
@@ -2690,6 +2694,12 @@ ERR SetOwner(OBJECTPTR Object, OBJECTPTR Owner)
    }
 
    if (Object IS Owner) return log.warning(ERR::Recursion);
+
+   if (Object->initialised()) {
+      const auto base = Object->ExtClass->Base;
+      const auto flags = Object->ExtClass->Flags | (base ? base->Flags : CLF::NIL);
+      if ((flags & CLF::FIXED_OWNER) != CLF::NIL) return log.warning(ERR::Immutable);
+   }
 
    //log.msg("Object: %d, New Owner: %d, Current Owner: %d", Object->UID, Owner->UID, Object->ownerID());
 

@@ -98,7 +98,7 @@ end
 function ridgeFields(Extra:table):table
    local fields = {
       outputMode=FOM_IMAGE, fieldStrength=0, angle=0, jitter=0, stepsJitter=0, widthJitter=0, heightJitter=0,
-      taper=1, cellWidth=16, cellHeight=16, steps=16, stepLength=2, strandWidth=6, profile=FLP_FLAT,
+      taper=1, cellWidth=16, cellHeight=16, steps=16, stepLength=2, strandWidth=6, profile='flat',
       combineMode=FLC_MAX, peakHeight=1
    }
    for k, v in Extra ?? {} do fields[k] = v end
@@ -146,7 +146,7 @@ end
    assert(fx.taper is 1, 'Taper default')
    assert(fx.easing is GEZ_LINEAR, 'Easing defaults to LINEAR')
    assert(fx.stacking is FLS_RANDOM, 'Stacking defaults to RANDOM')
-   assert(fx.profile is FLP_CYLINDER, 'Profile defaults to CYLINDER')
+   assert(not fx.profileCurve, 'A default FlowFX must have no custom profile')
    assert(fx.combineMode is FLC_MAX, 'CombineMode defaults to MAX')
    assert(fx.peakHeight is 1, 'PeakHeight default')
    assert(fx.heightJitter is 0.15, 'HeightJitter default')
@@ -282,7 +282,7 @@ end
    local scene_h <close>, filter_h = makeScene()
    filter_h.new('FlowFX', {
       outputMode=FOM_IMAGE, fieldStrength=0, angle=0, jitter=0, stepsJitter=0, widthJitter=0, heightJitter=0,
-      taper=1, cellWidth=16, cellHeight=16, steps=16, stepLength=2, strandWidth=6, profile=FLP_FLAT,
+      taper=1, cellWidth=16, cellHeight=16, steps=16, stepLength=2, strandWidth=6, profile='flat',
       combineMode=FLC_MAX, peakHeight=1
    })
    local px_h = render(scene_h)
@@ -299,7 +299,7 @@ end
    local scene_v <close>, filter_v = makeScene()
    filter_v.new('FlowFX', {
       outputMode=FOM_IMAGE, fieldStrength=0, angle=90, jitter=0, stepsJitter=0, widthJitter=0, heightJitter=0,
-      taper=1, cellWidth=16, cellHeight=16, steps=16, stepLength=2, strandWidth=6, profile=FLP_FLAT,
+      taper=1, cellWidth=16, cellHeight=16, steps=16, stepLength=2, strandWidth=6, profile='flat',
       combineMode=FLC_MAX, peakHeight=1
    })
    local px_v = render(scene_v)
@@ -316,7 +316,7 @@ end
    -- Single horizontal strand at y = 32.5 (cellHeight = 64, originY = 0.5, jitter = 0), radius = 8 (strandWidth = 16).
    -- Sample at pixel (32, 32) centre (32.5, 32.5) where q = 0, and pixel (32, 36) centre (32.5, 36.5) where q = 0.5.
    local half_values = {}
-   for _, prof in { FLP_FLAT, FLP_CYLINDER, FLP_PARABOLA, FLP_COSINE, FLP_LINEAR } do
+   for _, prof in { 'flat', 'cylinder', 'parabola', 'cosine', 'linear' } do
       local scene <close>, filter = makeScene()
       filter.new('FlowFX', {
          outputMode=FOM_IMAGE, fieldStrength=0, angle=0, jitter=0, stepsJitter=0, widthJitter=0, heightJitter=0,
@@ -330,9 +330,9 @@ end
       half_values[prof] = half
    end
 
-   assert(half_values[FLP_FLAT] > half_values[FLP_CYLINDER], 'FLAT must exceed CYLINDER at half radius')
-   assert(half_values[FLP_CYLINDER] > half_values[FLP_PARABOLA], 'CYLINDER must exceed PARABOLA at half radius')
-   assert(half_values[FLP_PARABOLA] > half_values[FLP_LINEAR], 'PARABOLA must exceed LINEAR at half radius')
+   assert(half_values['flat'] > half_values['cylinder'], 'FLAT must exceed CYLINDER at half radius')
+   assert(half_values['cylinder'] > half_values['parabola'], 'CYLINDER must exceed PARABOLA at half radius')
+   assert(half_values['parabola'] > half_values['linear'], 'PARABOLA must exceed LINEAR at half radius')
 
    -- Combine modes MAX, OVER, ADD on overlapping strands with peakHeight = 0.4.
    local max_sum, add_sum, over_nonzero = 0, 0, 0
@@ -1094,7 +1094,7 @@ end
    -- COVERAGE: 1 on strands and 0 in the gaps, regardless of PeakHeight.
 
    local scene_c <close>, filter_c = makeScene()
-   filter_c.new('FlowFX', ridgeFields({ content=FLK_COVERAGE, peakHeight=0, profile=FLP_CYLINDER }))
+   filter_c.new('FlowFX', ridgeFields({ content=FLK_COVERAGE, peakHeight=0, profile='cylinder' }))
    local cover = render(scene_c)
    for x in {4 to SIZE - 4} do
       assert(at(cover, x, 8) is '255,255,255,255',
@@ -1398,7 +1398,7 @@ end
 
 function folds(Extra:table, Page:num):table
    local scene <close>, filter = makeScene({ page=Page ?? SIZE })
-   local fields = { mode=FLM_FOLDS, outputMode=FOM_IMAGE, seed=7, strandWidth=12, profile=FLP_COSINE,
+   local fields = { mode=FLM_FOLDS, outputMode=FOM_IMAGE, seed=7, strandWidth=12, profile='cosine',
       fieldStrength=0.5, wavelengthX=40, wavelengthY=40, density=0.6, foldLength=24, heightJitter=0.5 }
    for k, v in Extra ?? {} do fields[k] = v end
    filter.new('FlowFX', fields)
@@ -1536,7 +1536,7 @@ end
       local scene <close>, filter = makeScene({ page=Page })
       local map = flowHalfMap(filter)
       local flow = filter.new('FlowFX', {
-         mode=FLM_FOLDS, fieldStrength=0, profile=FLP_COSINE, heightJitter=0,
+         mode=FLM_FOLDS, fieldStrength=0, profile='cosine', heightJitter=0,
          content=Direction ? FLK_DIRECTION : FLK_HEIGHT, outputMode=Direction ? FOM_VECTOR : FOM_IMAGE
       })
       check flow.acSetKey('StrandWidth', f'#{map.id} 8 16')

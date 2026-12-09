@@ -57,7 +57,8 @@ end
    local scene <close>, filter = makeScene()
    local fx = filter.new('WeaveFX', {})
    assert(fx.sourceType is VSF_NONE, 'WeaveFX must act as a generator')
-   assert((fx.pattern is WVP_PLAIN) and (fx.profile is FLP_CYLINDER), 'Unexpected pattern or profile default')
+   assert((fx.pattern is WVP_PLAIN) and (not fx.profileCurve),
+      'Unexpected pattern or cross-section default')
    assert((fx.content is WVK_COLOUR) and (fx.outputMode is FOM_IMAGE), 'Unexpected content or output default')
    assert((fx.floatOver is 0) and (fx.floatUnder is 0) and (fx.twillStep is 0) and (fx.chevronWidth is 4),
       'Unexpected lift defaults')
@@ -104,7 +105,7 @@ end
 @Test function FullWidthPlainWeaveHasBinaryCrossingsAndInvalidatesTheCache()
    local scene <close>, filter = makeScene()
    local fx = filter.new('WeaveFX', {
-      warpSpacing='12.5%', weftSpacing=8, warpWidth='100%', weftWidth=12, profile=FLP_FLAT, crimp=0, shading=0,
+      warpSpacing='12.5%', weftSpacing=8, warpWidth='100%', weftWidth=12, profile='flat', crimp=0, shading=0,
       warpColour=colour(1, 0, 0), weftColour=colour(0, 1, 0)
    })
 
@@ -173,7 +174,7 @@ end
    local numeric <close> = drawScene(scene)
    assert(pixel(numeric, 4, 4) is '0,0,0,255', 'Numeric height must preserve GapHeight without ramp or quantisation')
 
-   fx.{ warpWidth='100%', weftWidth='100%', profile=FLP_FLAT, crimp=0, peakHeight=1.3125 }
+   fx.{ warpWidth='100%', weftWidth='100%', profile='flat', crimp=0, peakHeight=1.3125 }
    diff.valueB = {1.3125}
    local peak <close> = drawScene(scene)
    assert(pixel(peak, 4, 4) is '0,0,0,255', 'Numeric height must preserve peaks above 1')
@@ -400,7 +401,7 @@ end
 @Test function MinificationAveragesTheFabricAndPreservesResolvedYarns()
    local scene <close>, filter = makeScene()
    local fx = filter.new('WeaveFX', {
-      warpSpacing=0.45, weftSpacing=0.65, warpWidth='50%', weftWidth='50%', shading=0, crimp=0, profile=FLP_FLAT,
+      warpSpacing=0.45, weftSpacing=0.65, warpWidth='50%', weftWidth='50%', shading=0, crimp=0, profile='flat',
       warpColour=colour(1, 0, 0), weftColour=colour(0, 1, 0), peakHeight=0.5
    })
    local expected = {
@@ -495,7 +496,7 @@ end
    assert(pixel(rotated, 8, 8) is '0,64,0,255', 'A 90-degree warp must point along primitive negative X')
    filter.new('FlowFX', {
       outputMode=FOM_IMAGE, fieldMode=FLD_INPUT_VECTOR, fieldFilter=direction,
-      fieldStrength=1, cellWidth=16, cellHeight=16, strandWidth=4, profile=FLP_FLAT
+      fieldStrength=1, cellWidth=16, cellHeight=16, strandWidth=4, profile='flat'
    })
    local flowed <close> = drawScene(scene)
    local visible = 0
@@ -583,7 +584,8 @@ end
    local scene <close>, filter = makeScene()
    halfMap(filter)
    local fx = filter.new('WeaveFX', {
-      content=WVK_HEIGHT, warpSpacing=8, weftSpacing=8, warpWidth='100%', weftWidth='100%', profile=FLP_FLAT, crimp=0
+      content=WVK_HEIGHT, warpSpacing=8, weftSpacing=8, warpWidth='100%', weftWidth='100%', profile='flat',
+      crimp=0
    })
    check fx.acSetKey('PeakHeight', 'half 0.2 1')
    local relief <close> = drawScene(scene)

@@ -375,8 +375,9 @@ Y defaults to X.  Sets <class name="PavingFX" field="OriginX">PavingFX.OriginX</
 <class name="PavingFX" field="CornerRadius">PavingFX.CornerRadius</class>.</li>
 <li><code>edgeSoftness</code>: the width of the fringe over which elements blend into joints (default <code>0</code>, a one-pixel edge).
 Sets <class name="PavingFX" field="EdgeSoftness">PavingFX.EdgeSoftness</class>.</li>
-<li><code>bevelProfile</code> and <code>edgeProfile</code>: <code>linear</code> (the default), <code>in</code>, <code>out</code>, <code>inOut</code>, <code>cubicIn</code>, <code>cubicOut</code>,
-<code>cubicInOut</code>, <code>circleIn</code>, <code>circleOut</code> or <code>circleInOut</code>.  Sets <class name="PavingFX" field="BevelProfile">PavingFX.BevelProfile</class> and <class name="PavingFX" field="EdgeProfile">PavingFX.EdgeProfile</class>.</li>
+<li><code>bevelProfile</code> and <code>edgeProfile</code> shape the bevel height and element coverage, respectively.  Each accepts a
+<class name="FilterCurve">FilterCurve</class> expression, preset or <code>#name</code> reference to a curve in the same filter.  The default is linear.
+Requires scene compliance <code>NONE</code>.  These attributes set <class name="PavingFX" field="BevelProfile">PavingFX.BevelProfile</class> and <class name="PavingFX" field="EdgeProfile">PavingFX.EdgeProfile</class>.</li>
 <li><code>angle</code>, <code>rowOffset</code>, <code>elementHeight</code>, <code>jointHeight</code>, <code>hueJitter</code>, <code>chromaJitter</code>, <code>lightJitter</code> and
 <code>heightJitter</code>: numbers that set <class name="PavingFX" field="Angle">PavingFX.Angle</class>, <class name="PavingFX" field="RowOffset">PavingFX.RowOffset</class>, <class name="PavingFX" field="ElementHeightValue">PavingFX.ElementHeightValue</class>,
 <class name="PavingFX" field="JointHeightValue">PavingFX.JointHeightValue</class>, <class name="PavingFX" field="HueJitter">PavingFX.HueJitter</class>, <class name="PavingFX" field="ChromaJitter">PavingFX.ChromaJitter</class>, <class name="PavingFX" field="LightJitter">PavingFX.LightJitter</class> and
@@ -398,7 +399,7 @@ custom colour ramp instead.</li>
 <pre>&lt;filter id=&quot;bricks&quot; xmlns:xvg=&quot;http://www.kotuku.dev/xmlns/svg&quot;&gt;
   &lt;xvg:fePaving seed=&quot;7&quot; elementSize=&quot;48 24&quot; jointWidth=&quot;3&quot; bevelWidth=&quot;4&quot; elementColor=&quot;#b25a42&quot;
       jointColor=&quot;#c8c0b4&quot; hueJitter=&quot;8&quot; lightJitter=&quot;0.06&quot; result=&quot;albedo&quot;/&gt;
-  &lt;xvg:fePaving seed=&quot;7&quot; mode=&quot;height&quot; elementSize=&quot;48 24&quot; jointWidth=&quot;3&quot; bevelWidth=&quot;4&quot; bevelProfile=&quot;circleOut&quot;
+  &lt;xvg:fePaving seed=&quot;7&quot; mode=&quot;height&quot; elementSize=&quot;48 24&quot; jointWidth=&quot;3&quot; bevelWidth=&quot;4&quot; bevelProfile=&quot;CircleOut&quot;
       heightJitter=&quot;0.15&quot; outputMode=&quot;height&quot; result=&quot;height&quot;/&gt;
   &lt;xvg:feLighting in=&quot;height&quot; in2=&quot;albedo&quot; surfaceScale=&quot;10&quot; specularConstant=&quot;0.2&quot;&gt;
     &lt;feDistantLight azimuth=&quot;225&quot; elevation=&quot;45&quot;/&gt;
@@ -513,7 +514,8 @@ the field at every pixel, or <code>folds</code>, which raises cloth-like folds a
 <class name="FlowFX" field="FieldType">FlowFX.FieldType</class>.</li>
 <li><code>fieldChannel</code>: <code>red</code>, <code>green</code>, <code>blue</code>, <code>alpha</code> or <code>luminance</code> (the default), read as an angle from an image
 field.  Sets <class name="FlowFX" field="FieldChannel">FlowFX.FieldChannel</class>.</li>
-<li><code>profile</code>: <code>cylinder</code> (the default), <code>parabola</code>, <code>cosine</code>, <code>linear</code> or <code>flat</code>.  Sets <class name="FlowFX" field="Profile">FlowFX.Profile</class>.</li>
+<li><code>profile</code>: a curve expression, a <code>#name</code> reference or a preset such as <code>cylinder</code> (the default), <code>parabola</code>,
+<code>cosine</code>, <code>linear</code> or <code>flat</code>.  Sets <class name="FlowFX" field="Profile">FlowFX.Profile</class>.</li>
 <li><code>combineMode</code>: <code>max</code> (the default), <code>over</code> or <code>add</code>.  Sets <class name="FlowFX" field="CombineMode">FlowFX.CombineMode</class>.</li>
 <li><code>content</code>: <code>height</code> (the default), <code>id</code>, <code>direction</code>, <code>coverage</code> or <code>colour</code>.  Sets <class name="FlowFX" field="Content">FlowFX.Content</class>.</li>
 <li><code>colormap</code>: a named colourmap such as <code>cmap:viridis</code> for <code>colour</code> content.  Sets <class name="FlowFX" field="ColourMap">FlowFX.ColourMap</class>.  Child <code>stop</code>
@@ -562,7 +564,8 @@ pattern default.  Set the corresponding <class name="WeaveFX">WeaveFX</class> fi
 <class name="WeaveFX" field="Content">WeaveFX.Content</class>.</li>
 <li><code>outputMode</code>: <code>image</code> (the default), <code>height</code> or <code>vector</code>.  <code>vector</code> is required with <code>direction</code> content.
 The unprefixed <code>outputMode</code> is also accepted.  Sets <class name="WeaveFX" field="OutputMode">WeaveFX.OutputMode</class>.</li>
-<li><code>profile</code>: <code>cylinder</code> (the default), <code>parabola</code>, <code>cosine</code>, <code>linear</code> or <code>flat</code>.  Sets <class name="WeaveFX" field="Profile">WeaveFX.Profile</class>.</li>
+<li><code>profile</code>: a curve expression, a <code>#name</code> reference or a preset such as <code>cylinder</code> (the default), <code>parabola</code>,
+<code>cosine</code>, <code>linear</code> or <code>flat</code>.  Sets <class name="WeaveFX" field="Profile">WeaveFX.Profile</class>.</li>
 <li><code>warpSpacing</code>, <code>weftSpacing</code>, <code>originX</code> and <code>originY</code>: lengths that set the corresponding <class name="WeaveFX">WeaveFX</class> fields.
 Percentages in <code>warpSpacing</code> and <code>originX</code> refer to the width of the filter region and percentages in <code>weftSpacing</code>
 and <code>originY</code> to its height.</li>
@@ -611,6 +614,8 @@ fields.</li>
 <p>Filter primitives with mappable controls accept <code>xvg:param</code> children in <code>http://www.kotuku.dev/xmlns/svg</code>.  The unprefixed <code>target</code> attribute names the control.  Set <code>in</code> to the <code>result</code> of an earlier primitive or to <code>SourceGraphic</code>, <code>SourceAlpha</code>, <code>BackgroundImage</code> or <code>BackgroundAlpha</code>.  The required <code>min</code> and <code>max</code> values correspond to a source sample of 0 and 1 respectively. Length controls accept percentages.  The optional <code>channel</code>, <code>transfer</code> and <code>edge</code> attributes use the same values as <class name="FilterEffect" method="SetKey">FilterEffect.SetKey()</class>.  Each target can be mapped once per primitive.  Invalid declarations leave the constant field value in effect.</p>
 <p>On <code>feGaussianBlur</code>, use <code>sx</code> and <code>sy</code> to vary the standard deviations.  On <code>feConvolveMatrix</code>, use <code>unitX</code> and <code>unitY</code> to vary the spacing of the matrix taps.  On <code>xvg:feLighting</code>, use <code>anisotropy</code>, <code>anisotropyAngle</code> and <code>metalness</code> to vary the material in combined lighting.</p>
 <p>The SVG parser ignores these children in <code>SVG1</code> and <code>SVG2</code> scenes.  <class name="VectorFilter" field="EffectXML">VectorFilter.EffectXML</class> includes parameter maps and the result names of their referenced producers.</p>
+<p>Within a filter, <code>&lt;xvg:curve id=&quot;rings&quot; expression=&quot;Wave(frequency=0.05)&quot;/&gt;</code> defines a shared <class name="FilterCurve">FilterCurve</class>.  Effects can reference it with <code>#rings</code> or supply an inline expression or preset.  Use <code>octaveProfile</code> for cellular noise and <code>profile</code> for gradient maps, contours, flow and weave.  Paving accepts <code>bevelProfile</code> and <code>edgeProfile</code>.  On standard primitives use <code>xvg:octaveProfile</code> for <code>feTurbulence</code> and <code>xvg:profile</code> for <code>feComponentTransfer</code>.  The latter accepts <code>xvg:preserveColour=&quot;true&quot;</code> (or <code>xvg:preserveColor=&quot;true&quot;</code>) for luminance remapping.</p>
+<p>Curve definitions may include <code>xvg:param</code> children.  The target is a curve parameter path, for example <code>wave.shape</code>.  The source must precede each effect that reads the curve.  The parser reads curve definitions and these attributes in scenes with <code>NONE</code> compliance.  <class name="VectorFilter" field="EffectXML">VectorFilter.EffectXML</class> exports shared definitions once per filter, together with their parameter maps.</p>
 <p>Two attributes control the pixel grid of a filter primitive.  Use unprefixed attribute names on Kōtuku primitives such as <code>xvg:feContour</code>.  On standard SVG primitives such as <code>feTurbulence</code>, qualify the attributes with the Kōtuku SVG namespace, for example <code>xvg:resolutionScale</code> and <code>xvg:scaleFilter</code>.</p>
 <list type="bullet">
 <li><code>resolutionScale</code> accepts a number from 0.125 to 4.0.  The default of 1.0 uses the composition's pixel grid.

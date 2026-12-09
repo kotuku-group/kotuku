@@ -180,13 +180,15 @@ static ERR SOURCEFX_Draw(extSourceFX *Self, struct acDraw *Args)
       if ((not std::isfinite(width)) or (not std::isfinite(height)) or (width <= 0) or (height <= 0)) {
          return ERR::InvalidDimension;
       }
-
-      transform.premultiply(agg::trans_affine_translation(x, y));
-      x = y = 0;
    }
 
-   if (auto error = scene->Viewport->setX(x); error != ERR::Okay) return error;
-   if (auto error = scene->Viewport->setY(y); error != ERR::Okay) return error;
+   // The origin is in filter user space.  The viewport position would be applied after the transform, i.e. in
+   // device pixels, so the origin is folded into the transform to scale and rotate with the client.
+
+   transform.premultiply(agg::trans_affine_translation(x, y));
+
+   if (auto error = scene->Viewport->setX(0); error != ERR::Okay) return error;
+   if (auto error = scene->Viewport->setY(0); error != ERR::Okay) return error;
    if (auto error = scene->Viewport->setWidth(width); error != ERR::Okay) return error;
    if (auto error = scene->Viewport->setHeight(height); error != ERR::Okay) return error;
    if (auto error = scene->Viewport->setAspectRatio(aspect); error != ERR::Okay) return error;

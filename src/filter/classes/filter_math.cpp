@@ -1,5 +1,10 @@
 /*********************************************************************************************************************
 
+The source code of the Kotuku project is made publicly available under the terms described in the LICENSE.TXT file
+that is distributed with this package.  Please refer to it for further information on licensing.
+
+**********************************************************************************************************************
+
 -CLASS-
 MathFX: Pointwise mathematical field and colour filter effect.
 

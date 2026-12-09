@@ -306,7 +306,7 @@
 
   </fields>
   <types>
-    <constants lookup="FLP" comment="Cross-section height profiles for FlowFX strands and WeaveFX yarns.">
+    <constants lookup="FLP" comment="Analytic cross-section height profiles.">
       <const name="COSINE">Raised cosine arch 0.5 * (1 + cos(pi * d)).</const>
       <const name="CYLINDER">Semicircular ridge sqrt(1 - d^2); produces natural cylindrical highlights under LightingFX.</const>
       <const name="FLAT">Constant height across the strand width with an anti-aliased edge.</const>

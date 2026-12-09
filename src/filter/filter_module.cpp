@@ -32,7 +32,7 @@ OBJECTPTR clGradientMapFX = nullptr, clMathFX = nullptr, clLookupFX = nullptr, c
 OBJECTPTR clFlowFX = nullptr, clWeaveFX = nullptr;
 OBJECTPTR clRefractionFX = nullptr, clEdgeFX = nullptr, clPercentileFX = nullptr, clChannelFX = nullptr;
 OBJECTPTR clSymmetryFX = nullptr, clMotionBlurFX = nullptr, clRadialBlurFX = nullptr;
-OBJECTPTR clHalftoneFX = nullptr;
+OBJECTPTR clHalftoneFX = nullptr, clFilterCurve = nullptr;
 static OBJECTPTR glCustomFX = nullptr;
 
 ERR init_customfx(OBJECTPTR &);
@@ -52,6 +52,7 @@ static ERR MODInit(OBJECTPTR argModule, struct CoreBase *argCoreBase)
    ERR error;
    if ((error = init_filter()) != ERR::Okay) return error;
    if ((error = init_filtereffect()) != ERR::Okay) return error; // Base class of the effects
+   if ((error = init_filtercurve()) != ERR::Okay) return error;
    if ((error = init_imagefx()) != ERR::Okay) return error;
    if ((error = init_sourcefx()) != ERR::Okay) return error;
    if ((error = init_blurfx()) != ERR::Okay) return error;
@@ -138,6 +139,7 @@ static ERR MODExpunge(void)
    // Base-classes
 
    if (clFilterEffect)     { FreeResource(clFilterEffect);     clFilterEffect = nullptr; }
+   if (clFilterCurve)      { FreeResource(clFilterCurve);      clFilterCurve = nullptr; }
 
    if (glModVector) { FreeResource(glModVector); glModVector = nullptr; }
    if (modDisplay)  { FreeResource(modDisplay); modDisplay = nullptr; }

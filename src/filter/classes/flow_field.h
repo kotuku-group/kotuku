@@ -539,7 +539,8 @@ struct flow_fold_shaper {
    // Phase is the stream value divided by the spacing, with crests at whole phases.  PitchRatio is the local crest
    // spacing over the nominal spacing.  Fade blends the cross-section to its mean as folds approach the pixel scale.
 
-   double height(double X, double Y, double Phase, double PitchRatio, double Coverage, double Fade) const {
+   double height(double X, double Y, double Phase, double PitchRatio, double Coverage, double Fade,
+      double Ridge = -1.0) const {
       const double lower = std::floor(Phase);
       if (not (std::abs(lower) < FLOW_LATTICE_LIMIT)) return Mean;
       const auto n = int64_t(lower);
@@ -550,7 +551,8 @@ struct flow_fold_shaper {
       double amplitude = a0 + ((a1 - a0) * w);
       amplitude *= std::clamp(PitchRatio, 0.0, FLOW_FOLD_MAX_PITCH_GAIN) / FLOW_FOLD_MAX_PITCH_GAIN;
       amplitude *= 1.0 - Fade;
-      return Mean + (amplitude * (flow_fold_ridge(Profile, Phase) - Mean));
+      const double ridge = (Ridge >= 0.0) ? Ridge : flow_fold_ridge(Profile, Phase);
+      return Mean + (amplitude * (ridge - Mean));
    }
 };
 

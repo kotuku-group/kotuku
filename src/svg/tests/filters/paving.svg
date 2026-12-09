@@ -25,7 +25,7 @@ Each tile is a 220 x 220 filter region in its own user space. -->
         angle="45" origin="110 110" elementColor="#9b8a76" jointColor="#423d37" hueJitter="6"
         chromaJitter="0.02" lightJitter="0.07" result="albedo"/>
       <xvg:fePaving seed="11" layout="herringbone" mode="height" elementSize="44 22" jointWidth="2.5"
-        bevelWidth="4" bevelProfile="circleOut" angle="45" origin="110 110" heightJitter="0.18"
+        bevelWidth="4" bevelProfile="CircleOut" angle="45" origin="110 110" heightJitter="0.18"
         xvg:outputMode="height" result="height"/>
       <xvg:feLighting in="height" in2="albedo" surfaceScale="12" diffuseConstant="1" specularConstant="0.25"
         specularExponent="14" ambient="#343434">
@@ -58,7 +58,7 @@ Each tile is a 220 x 220 filter region in its own user space. -->
     <filter id="bevel_circle_in" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
       color-interpolation-filters="sRGB">
       <xvg:fePaving seed="31" layout="stack" mode="height" elementSize="55" jointWidth="4" bevelWidth="14"
-        bevelProfile="circleIn" xvg:outputMode="height" result="height"/>
+        bevelProfile="CircleIn" xvg:outputMode="height" result="height"/>
       <xvg:feLighting in="height" in2="SourceGraphic" surfaceScale="14" diffuseConstant="1" specularConstant="0.35"
         specularExponent="18" ambient="#2c2c2c">
         <feDistantLight azimuth="225" elevation="38"/>
@@ -68,7 +68,7 @@ Each tile is a 220 x 220 filter region in its own user space. -->
     <filter id="bevel_linear" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
       color-interpolation-filters="sRGB">
       <xvg:fePaving seed="31" layout="stack" mode="height" elementSize="55" jointWidth="4" bevelWidth="14"
-        bevelProfile="linear" xvg:outputMode="height" result="height"/>
+        bevelProfile="Linear" xvg:outputMode="height" result="height"/>
       <xvg:feLighting in="height" in2="SourceGraphic" surfaceScale="14" diffuseConstant="1" specularConstant="0.35"
         specularExponent="18" ambient="#2c2c2c">
         <feDistantLight azimuth="225" elevation="38"/>
@@ -78,7 +78,7 @@ Each tile is a 220 x 220 filter region in its own user space. -->
     <filter id="bevel_circle_out" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
       color-interpolation-filters="sRGB">
       <xvg:fePaving seed="31" layout="stack" mode="height" elementSize="55" jointWidth="4" bevelWidth="14"
-        bevelProfile="circleOut" xvg:outputMode="height" result="height"/>
+        bevelProfile="CircleOut" xvg:outputMode="height" result="height"/>
       <xvg:feLighting in="height" in2="SourceGraphic" surfaceScale="14" diffuseConstant="1" specularConstant="0.35"
         specularExponent="18" ambient="#2c2c2c">
         <feDistantLight azimuth="225" elevation="38"/>
@@ -88,7 +88,7 @@ Each tile is a 220 x 220 filter region in its own user space. -->
     <filter id="height_ramp" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
       color-interpolation-filters="sRGB">
       <xvg:fePaving seed="41" layout="running" mode="height" elementSize="44 22" period="5 10" jointWidth="3"
-        bevelWidth="6" bevelProfile="cubicInOut" heightJitter="0.25">
+        bevelWidth="6" bevelProfile="CubicInOut" heightJitter="0.25">
         <stop offset="0" stop-color="#1a2232"/>
         <stop offset="0.35" stop-color="#3c6e8c"/>
         <stop offset="0.8" stop-color="#c2d8a8"/>
