@@ -880,6 +880,7 @@ ERR init_filtercurve(void)
       fl::BaseClassID(CLASSID::FILTERCURVE),
       fl::Name("FilterCurve"),
       fl::Category(CCF::GRAPHICS),
+      fl::Flags(CLF::FIXED_OWNER),
       fl::Actions(clFilterCurveActions),
       fl::Methods(clFilterCurveMethods),
       fl::Fields(clFilterCurveFields),

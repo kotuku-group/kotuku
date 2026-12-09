@@ -1,0 +1,381 @@
+-- Verifies the constant-opacity and 16-bit blending paths of CopyArea() against an exact reference of the formula
+-- round(S * A / 255) + round(D * (255 - A) / 255).  The reference uses floating-point division, so it is independent
+-- of the integer arithmetic in the implementation.  Each grid is blitted whole and in vertical strips of 1 to 17
+-- pixels, so that every pixel is also produced by the scalar tail of a vectorised loop at least once.
+--
+-- See docs/plans/graphics/2_display_vectorisation.md, item 3.
+
+   module display as mGfx
+
+GRID <const> = 256
+STRIPS = array<int> { 256, 1, 3, 4, 5, 15, 16, 17 }
+OPACITIES = array<int> { 1, 77, 128, 254 }
+
+function mulDiv255(V:num, A:num):num
+   return math.floor(((V * A) / 255) + 0.5) -- V * A / 255 is never exactly halfway between integers
+end
+
+function mix(S:num, D:num, A:num):num
+   return mulDiv255(S, A) + mulDiv255(D, 255 - A)
+end
+
+-- Raw 16-bit pixel values for the source and destination grids.
+
+function src16(X:num, Y:num):num return ((X * 257) ^ (Y * 4093) ^ ((X * Y) << 3)) & 0xffff end
+function dest16(X:num, Y:num):num return ((X * 3001) ^ (Y * 61) ^ ((X + Y) << 9)) & 0xffff end
+
+-- Copies a 15/16-bit colour format into a plain table, which is much faster to read in the pixel loops than the
+-- native struct.
+
+function plainFormat(Format:any):table
+   return {
+      redPos=Format.redPos, redMask=Format.redMask, redShift=Format.redShift,
+      greenPos=Format.greenPos, greenMask=Format.greenMask, greenShift=Format.greenShift,
+      bluePos=Format.bluePos, blueMask=Format.blueMask, blueShift=Format.blueShift
+   }
+end
+
+-- Unpack and pack the colour channels of a 15/16-bit pixel, as objBitmap's unpackRed() and packPixel() do.
+
+function unpackRed(F:table, P:num):num return (((P >> F.redPos) & F.redMask) << F.redShift) & 255 end
+function unpackGreen(F:table, P:num):num return (((P >> F.greenPos) & F.greenMask) << F.greenShift) & 255 end
+function unpackBlue(F:table, P:num):num return (((P >> F.bluePos) & F.blueMask) << F.blueShift) & 255 end
+
+function pack16(F:table, R:num, G:num, B:num):num
+   return (((R >> F.redShift) & F.redMask) << F.redPos) | (((G >> F.greenShift) & F.greenMask) << F.greenPos) |
+      (((B >> F.blueShift) & F.blueMask) << F.bluePos)
+end
+
+-- Creates a GRID x GRID bitmap and fills it through Write().  Fill(X, Y, Buffer, Offset, Format) writes one pixel.
+
+function newGrid(Bits:num, Flags:num, Fill:func, Extra:table):<obj, array<byte>>
+   local fields = { width=GRID, height=GRID, bitsPerPixel=Bits, flags=Flags }
+   if Extra then
+      for k, v in Extra do fields[k] = v end
+   end
+   local bmp = obj.new('Bitmap', fields)
+   local buffer = array<byte, bmp.size>
+   local line_width = bmp.lineWidth
+   local bytes = bmp.bytesPerPixel
+   local format = bmp.colourFormat
+   for y in {0 to GRID} do
+      for x in {0 to GRID} do
+         Fill(x, y, buffer, (y * line_width) + (x * bytes), format)
+      end
+   end
+   check bmp.acWrite(buffer)
+   return bmp, buffer
+end
+
+function put32(Buffer:array<byte>, Offset:num, Format:any, R:num, G:num, B:num, A:num)
+   Buffer[Offset + (Format.redPos >> 3)]   = R
+   Buffer[Offset + (Format.greenPos >> 3)] = G
+   Buffer[Offset + (Format.bluePos >> 3)]  = B
+   Buffer[Offset + (Format.alphaPos >> 3)] = A
+end
+
+function put16(Buffer:array<byte>, Offset:num, Value:num)
+   Buffer[Offset]     = Value & 0xff
+   Buffer[Offset + 1] = Value >> 8
+end
+
+function restore(Bitmap:obj, Buffer:array<byte>)
+   check Bitmap.acSeek(0, SEEK_START)
+   check Bitmap.acWrite(Buffer)
+end
+
+function blitStrips(Source:obj, Dest:obj, Flags:num, Strip:num)
+   for x in {0 to GRID by Strip} do
+      check mGfx.CopyArea(Source, Dest, Flags, x, 0, math.min(Strip, GRID - x), GRID, x, 0)
+   end
+end
+
+-- Compares every pixel of Dest against Expected(X, Y, Pixels, Offset), which returns nil for a match or a
+-- description of the difference.  Returns the mismatch count and the first description.
+
+function compare(Dest:obj, Expected:func):<num, str>
+   local pixels <view> = Dest.data
+   local line_width = Dest.lineWidth
+   local bytes = Dest.bytesPerPixel
+   local mismatches = 0
+   local first = ''
+   for y in {0 to GRID} do
+      for x in {0 to GRID} do
+         local problem = Expected(x, y, pixels, (y * line_width) + (x * bytes))
+         if problem then
+            if mismatches is 0 then first = f'at {x},{y}: {problem}' end
+            mismatches++
+         end
+      end
+   end
+   return mismatches, first
+end
+
+@Test function Opacity32MatchesReference()
+   local source = newGrid(32, BMF_ALPHA_CHANNEL, function(X, Y, Buffer, Offset, Format)
+      put32(Buffer, Offset, Format, X, Y, X ^ Y, ((X * 13) + Y) & 255)
+   end)
+   local dest, pristine = newGrid(32, BMF_ALPHA_CHANNEL, function(X, Y, Buffer, Offset, Format)
+      put32(Buffer, Offset, Format, Y, X, ((X * 5) + (Y * 3)) & 255, (X + (Y * 7)) & 255)
+   end)
+
+   local f = dest.colourFormat
+   local r_pos, g_pos, b_pos, a_pos = f.redPos >> 3, f.greenPos >> 3, f.bluePos >> 3, f.alphaPos >> 3
+
+   for _, opacity in OPACITIES do
+      source.opacity = opacity
+      for _, strip in STRIPS do
+         restore(dest, pristine)
+         blitStrips(source, dest, 0, strip)
+         local mismatches, first = compare(dest, function(X, Y, Pixels, I)
+            local er, eg, eb = mix(X, Y, opacity), mix(Y, X, opacity), mix(X ^ Y, ((X * 5) + (Y * 3)) & 255, opacity)
+            local r, g, b, a = Pixels[I + r_pos], Pixels[I + g_pos], Pixels[I + b_pos], Pixels[I + a_pos]
+            if (r != er) or (g != eg) or (b != eb) or (a != 255) then
+               return f'got {r},{g},{b},{a}, expected {er},{eg},{eb},255'
+            end
+         end)
+         assert(mismatches is 0, f'Opacity {opacity}, strip {strip}: {mismatches} pixels differ; first {first}')
+      end
+   end
+end
+
+@Test function Opacity16MatchesReference()
+   local source = newGrid(16, 0, function(X, Y, Buffer, Offset, Format)
+      put16(Buffer, Offset, src16(X, Y))
+   end)
+   local dest, pristine = newGrid(16, 0, function(X, Y, Buffer, Offset, Format)
+      put16(Buffer, Offset, dest16(X, Y))
+   end)
+
+   local sf, df = plainFormat(source.colourFormat), plainFormat(dest.colourFormat)
+
+   for _, opacity in OPACITIES do
+      source.opacity = opacity
+      for _, strip in STRIPS do
+         restore(dest, pristine)
+         blitStrips(source, dest, 0, strip)
+         local mismatches, first = compare(dest, function(X, Y, Pixels, I)
+            local s, d = src16(X, Y), dest16(X, Y)
+            local expected = pack16(df, mix(unpackRed(sf, s), unpackRed(df, d), opacity),
+               mix(unpackGreen(sf, s), unpackGreen(df, d), opacity),
+               mix(unpackBlue(sf, s), unpackBlue(df, d), opacity))
+            local got = Pixels[I] | (Pixels[I + 1] << 8)
+            if got != expected then return f'got {got}, expected {expected}' end
+         end)
+         assert(mismatches is 0, f'Opacity {opacity}, strip {strip}: {mismatches} pixels differ; first {first}')
+      end
+   end
+end
+
+-- A 32-bit source with per-pixel alpha blended onto a 16-bit destination.  Source alpha follows the y axis, so
+-- alpha 0 (the destination is kept) and 255 (the source replaces it) are both covered.
+
+@Test function BlendTo16MatchesReference()
+   local source = newGrid(32, BMF_ALPHA_CHANNEL, function(X, Y, Buffer, Offset, Format)
+      put32(Buffer, Offset, Format, X, (X * 7) & 255, X ^ Y, Y)
+   end)
+   local dest, pristine = newGrid(16, 0, function(X, Y, Buffer, Offset, Format)
+      put16(Buffer, Offset, dest16(X, Y))
+   end)
+
+   local df = plainFormat(dest.colourFormat)
+
+   for _, opacity in array<int> { 255, 160 } do
+      source.opacity = opacity
+      for _, strip in STRIPS do
+         restore(dest, pristine)
+         blitStrips(source, dest, BAF_BLEND, strip)
+         local mismatches, first = compare(dest, function(X, Y, Pixels, I)
+            local d = dest16(X, Y)
+            local a = mulDiv255(Y, opacity)
+            local expected = pack16(df, mix(X, unpackRed(df, d), a),
+               mix((X * 7) & 255, unpackGreen(df, d), a), mix(X ^ Y, unpackBlue(df, d), a))
+            local got = Pixels[I] | (Pixels[I + 1] << 8)
+            if got != expected then return f'got {got}, expected {expected} (alpha {a})' end
+         end)
+         assert(mismatches is 0, f'Opacity {opacity}, strip {strip}: {mismatches} pixels differ; first {first}')
+      end
+   end
+end
+
+-- A colour-keyed copy at constant opacity.  Key pixels leave the destination unchanged; the rest are mixed.
+
+@Test function KeyedOpacityMatchesReference()
+   local key = struct<RGB8> { red=0x12, green=0x34, blue=0x56, alpha=255 }
+   local isKey = (X, Y) => ((X + Y) % 7) is 0
+
+   local source = newGrid(32, BMF_TRANSPARENT, function(X, Y, Buffer, Offset, Format)
+      if isKey(X, Y) then put32(Buffer, Offset, Format, 0x12, 0x34, 0x56, 255)
+      else put32(Buffer, Offset, Format, X, Y, X ^ Y, 0x80) end
+   end, { transColour=key })
+   local dest, pristine = newGrid(32, BMF_ALPHA_CHANNEL, function(X, Y, Buffer, Offset, Format)
+      put32(Buffer, Offset, Format, Y, X, ((X * 5) + (Y * 3)) & 255, 255)
+   end)
+
+   local f = dest.colourFormat
+   local r_pos, g_pos, b_pos = f.redPos >> 3, f.greenPos >> 3, f.bluePos >> 3
+
+   for _, opacity in OPACITIES do
+      source.opacity = opacity
+      restore(dest, pristine)
+      blitStrips(source, dest, 0, 256)
+      local mismatches, first = compare(dest, function(X, Y, Pixels, I)
+         local er:num, eg:num, eb:num = Y, X, ((X * 5) + (Y * 3)) & 255
+         if not isKey(X, Y) then
+            er, eg, eb = mix(X, er, opacity), mix(Y, eg, opacity), mix(X ^ Y, eb, opacity)
+         end
+         local r, g, b = Pixels[I + r_pos], Pixels[I + g_pos], Pixels[I + b_pos]
+         if (r != er) or (g != eg) or (b != eb) then return f'got {r},{g},{b}, expected {er},{eg},{eb}' end
+      end)
+      assert(mismatches is 0, f'Opacity {opacity}: {mismatches} pixels differ; first {first}')
+   end
+end
+
+-- CopyArea() permits copying within a bitmap, including overlapping regions.  Each row is processed from left to
+-- right, so a copy a few pixels to the right reads source pixels that the same call has already written.  The SIMD
+-- and vectorised loops must not change that result.  The reference copies the same row one pixel at a time, which
+-- never reaches a vector loop.  The shifts cover overlaps of under 16 bytes (where the SIMD loops must be bypassed),
+-- 16 to 31 bytes (where the 16-byte SSE2 loops remain valid but the 32-byte AVX2 loops must be bypassed), 32 bytes or
+-- more (where both remain valid) and copies to the left.
+
+OVERLAP_W <const> = 64
+OVERLAP_H <const> = 8
+SHIFTS = array<int> { 1, 2, 3, 4, 5, 7, 8, 9, -1, -3, -8 }
+KEY32 = struct<RGB8> { red=0x12, green=0x34, blue=0x56, alpha=255 }
+
+KEY16 <const> = 0x11aa -- KEY32 packed as RGB565
+
+function overlapPixel(X:num, Y:num, Bits:num, Buffer:array<byte>, Offset:num, Format:any, Keyed:bool)
+   local h = ((X * 167) + (Y * 4093) + (X * Y * 31)) & 0xffff
+   local is_key = Keyed and ((X % 5) is 0)
+   if Bits is 16 then
+      put16(Buffer, Offset, is_key ? KEY16 : h)
+   elseif is_key then
+      put32(Buffer, Offset, Format, 0x12, 0x34, 0x56, 255)
+   else
+      -- Alpha mixes empty, opaque and translucent pixels for the blend modes
+      local a = ((X % 4) is 0) ? 0 : (((X % 4) is 1) ? 255 : ((h * 3) & 255))
+      put32(Buffer, Offset, Format, h & 255, ((h * 7) + 13) & 255, (h >> 8) ^ (X << 2), a)
+   end
+end
+
+-- Copies a region within one bitmap in a single call, and again one pixel at a time on a second bitmap with the
+-- same content, then compares the two.
+
+function checkOverlap(Name:str, Bits:num, Flags:num, Opacity:num, Keyed:bool)
+   local bmp_flags = (Bits is 32) ? BMF_ALPHA_CHANNEL : 0
+   local extra = nil
+   if Keyed then
+      bmp_flags = BMF_TRANSPARENT
+      extra = { transColour=KEY32 }
+   end
+
+   local make = function():<obj, array<byte>>
+      local bmp = obj.new('Bitmap', table.merge({ width=OVERLAP_W, height=OVERLAP_H, bitsPerPixel=Bits,
+         flags=bmp_flags }, extra ?? { }))
+      local buffer = array<byte, bmp.size>
+      local format = bmp.colourFormat
+      for y in {0 to OVERLAP_H} do
+         for x in {0 to OVERLAP_W} do
+            overlapPixel(x, y, Bits, buffer, (y * bmp.lineWidth) + (x * bmp.bytesPerPixel), format, Keyed)
+         end
+      end
+      check bmp.acWrite(buffer)
+      bmp.opacity = Opacity
+      return bmp, buffer
+   end
+
+   local whole, pristine = make()
+   local single = make()
+
+   for _, shift in SHIFTS do
+      restore(whole, pristine)
+      restore(single, pristine)
+      local src_x = (shift > 0) ? 0 : -shift
+      local dest_x = (shift > 0) ? shift : 0
+      local width = OVERLAP_W - math.abs(shift)
+
+      check mGfx.CopyArea(whole, whole, Flags, src_x, 0, width, OVERLAP_H, dest_x, 0)
+      for y in {0 to OVERLAP_H} do
+         for x in {0 to width} do
+            check mGfx.CopyArea(single, single, Flags, src_x + x, y, 1, 1, dest_x + x, y)
+         end
+      end
+
+      local a <view> = whole.data
+      local b <view> = single.data
+      local mismatches, first = 0, -1
+      for i in {0 to whole.size} do
+         if a[i] != b[i] then
+            if first < 0 then first = i end
+            mismatches++
+         end
+      end
+      assert(mismatches is 0, f'{Name}, shift {shift}: {mismatches} bytes differ from a pixel-by-pixel copy, ' ..
+         f'first at byte {first}')
+   end
+end
+
+@Test function OverlappingCopiesMatchSequentialCopies()
+   checkOverlap('32-bit opacity', 32, 0, 128, false)
+   checkOverlap('32-bit BAF_BLEND', 32, BAF_BLEND, 255, false)
+   checkOverlap('32-bit BAF_BLEND opacity 160', 32, BAF_BLEND, 160, false)
+   checkOverlap('32-bit BAF_BLEND|BAF_COPY', 32, BAF_BLEND|BAF_COPY, 255, false)
+   checkOverlap('32-bit BAF_BLEND|BAF_LINEAR', 32, BAF_BLEND|BAF_LINEAR, 255, false)
+   checkOverlap('32-bit BAF_BLEND|BAF_LINEAR opacity 160', 32, BAF_BLEND|BAF_LINEAR, 160, false)
+   checkOverlap('32-bit BAF_BLEND|BAF_COPY|BAF_LINEAR', 32, BAF_BLEND|BAF_COPY|BAF_LINEAR, 255, false)
+   checkOverlap('32-bit colour key', 32, 0, 255, true)
+   checkOverlap('16-bit opacity', 16, 0, 128, false)
+   checkOverlap('16-bit colour key', 16, 0, 255, true)
+end
+
+-- A colour-keyed copy at full opacity between bitmaps of the same depth takes the select loops (item 6).  Key pixels
+-- leave the destination unchanged and every other pixel is copied exactly, including its alpha byte.  The expected
+-- result is taken from the raw bytes, so a key is any source pixel whose bytes equal those of the key at 0,0.
+
+@Test function KeyedCopyMatchesReference()
+   local isKey = (X, Y) => (((X * 3) + Y) % 5) is 0
+   for _, bits in array<int> { 32, 16 } do
+      local source, src_buffer = newGrid(bits, BMF_TRANSPARENT, function(X, Y, Buffer, Offset, Format)
+         if bits is 16 then
+            put16(Buffer, Offset, isKey(X, Y) ? KEY16 : src16(X, Y))
+         elseif isKey(X, Y) then
+            put32(Buffer, Offset, Format, 0x12, 0x34, 0x56, 255)
+         else
+            put32(Buffer, Offset, Format, X, Y, X ^ Y, ((X * 13) + Y) & 255)
+         end
+      end, { transColour=KEY32 })
+      local dest, pristine = newGrid(bits, (bits is 32) ? BMF_ALPHA_CHANNEL : 0, function(X, Y, Buffer, Offset, Format)
+         if bits is 16 then put16(Buffer, Offset, dest16(X, Y))
+         else put32(Buffer, Offset, Format, Y, X, ((X * 5) + (Y * 3)) & 255, (X + (Y * 7)) & 255) end
+      end)
+
+      local bytes = source.bytesPerPixel
+      local src_line = source.lineWidth
+      local matchesKey = function(Offset:num):bool
+         for b in {0 to bytes} do
+            if src_buffer[Offset + b] != src_buffer[b] then return false end
+         end
+         return true
+      end
+
+      for _, strip in STRIPS do
+         restore(dest, pristine)
+         blitStrips(source, dest, 0, strip)
+         local keys = 0
+         local mismatches, first = compare(dest, function(X, Y, Pixels, I)
+            local so = (Y * src_line) + (X * bytes)
+            local keyed = matchesKey(so)
+            if keyed then keys++ end
+            for b in {0 to bytes} do
+               local expected = keyed ? pristine[I + b] : src_buffer[so + b]
+               if Pixels[I + b] != expected then
+                  return f'byte {b} is {Pixels[I + b]}, expected {expected} (key {keyed})'
+               end
+            end
+         end)
+         assert(keys > 0, f'{bits}-bit: the source grid contains no key pixels')
+         assert(mismatches is 0, f'{bits}-bit, strip {strip}: {mismatches} pixels differ; first {first}')
+      end
+   end
+end

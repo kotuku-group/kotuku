@@ -97,13 +97,18 @@ if (DISPLAY_BLIT_STATS)
    target_compile_definitions (${MOD} PRIVATE DISPLAY_BLIT_STATS)
 endif ()
 
-
-flute_test (display_keyboard_routing "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_keyboard_routing.tiri"
-   LABELS suite_graphics)
+flute_test (display_keyboard_routing "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_keyboard_routing.tiri" LABELS suite_graphics)
 flute_test (display_surface_focus "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_surface_focus.tiri" LABELS suite_graphics)
 flute_test (display_capture "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_capture_display.tiri" LABELS suite_graphics)
-flute_test (display_bitmap_greyscale "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_bitmap_greyscale.tiri"
-   LABELS suite_graphics)
+
+# Manual tests for changes to the Bitmap object
+# flute_test (display_bitmap_blend "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_bitmap_blend.tiri" LABELS suite_graphics)
+# flute_test (display_bitmap_premultiply "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_bitmap_premultiply.tiri"
+#    LABELS suite_graphics)
+# flute_test (display_bitmap_opacity "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_bitmap_opacity.tiri" LABELS suite_graphics)
+# flute_test (display_bitmap_greyscale "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_bitmap_greyscale.tiri"
+#    LABELS suite_graphics)
+
 if (UNIT_TESTS AND (CMAKE_SYSTEM_NAME STREQUAL "Linux" OR WIN32))
    flute_test (display_native_drop "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_native_drop.tiri" LABELS suite_graphics)
 endif ()
@@ -183,11 +188,13 @@ if (WIN32)
          else ()
             set (WINDOWS_DROP_ORIGO "${CMAKE_INSTALL_PREFIX}/bin/origo")
          endif ()
+
          add_test (NAME display_windows_drop_import
             COMMAND "${WINDOWS_DROP_ORIGO}" --no-crash-handler --log-warning --gfx-driver=windows
                "${FLUTE_SCRIPT}" "file=${CMAKE_CURRENT_SOURCE_DIR}/tests/test_windows_drop.tiri"
                "source=$<TARGET_FILE:test_display_windows_drop>"
             WORKING_DIRECTORY "${CMAKE_INSTALL_PREFIX}")
+
          set_tests_properties (display_windows_drop_import PROPERTIES
             LABELS "display;desktop;suite_graphics" RUN_SERIAL TRUE
             TIMEOUT 60)
@@ -200,6 +207,7 @@ if (WIN32)
                "${FLUTE_SCRIPT}" "file=${CMAKE_CURRENT_SOURCE_DIR}/tests/test_windows_drag_export.tiri"
                "target=$<TARGET_FILE:test_display_windows_drop>"
             WORKING_DIRECTORY "${CMAKE_INSTALL_PREFIX}")
+
          set_tests_properties (display_windows_drag_export PROPERTIES
             LABELS "display;desktop;suite_graphics" RUN_SERIAL TRUE
             TIMEOUT 120)

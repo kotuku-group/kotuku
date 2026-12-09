@@ -290,7 +290,8 @@ bool test_lut(kt::Log &Log)
    for (const auto &[expression, peak] : {
          std::pair { "Impulse(position=0.0039215686274509665, width=0.000006)", 128.0 / 255.0 },
          std::pair { "Phase(Gaussian(width=0.0001), phase=0.0002)", 0.4998 },
-         std::pair { "Repeat(Impulse(width=0.005), repeat=4)", 0.125 } }) {
+         std::pair { "Repeat(Impulse(width=0.005), repeat=4)", 0.125 },
+         std::pair { "RemapAmplitude(Linear(start=0.5,end=0.5001), Impulse())", 0.50005 } }) {
       fcurve::program program;
       if (not compile(Log, expression, program)) return false;
       CHECK(not program.LUTEligible, "%s must bypass the lookup table", expression);

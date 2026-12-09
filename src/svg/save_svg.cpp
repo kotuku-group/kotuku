@@ -763,14 +763,30 @@ struct collection_export_attribute {
    int TagID;
    unsigned Index;
    std::string Value;
+   bool FragmentReference;
 };
 
-static void collect_export_attributes(const XTag &Tag, std::vector<collection_export_attribute> &Attributes)
+static bool is_filter_profile_attribute(std::string_view Name)
+{
+   if (Name.starts_with("xvg:")) Name.remove_prefix(4);
+   return (Name IS "profile") or (Name IS "octaveProfile") or (Name IS "bevelProfile") or (Name IS "edgeProfile");
+}
+
+static void collect_export_attributes(const XTag &Tag, std::vector<collection_export_attribute> &Attributes,
+   bool FilterChild = false)
 {
    for (unsigned i=1; i < Tag.Attribs.size(); i++) {
-      Attributes.push_back({ Tag.ID, i, Tag.Attribs[i].Value });
+      const auto &attribute = Tag.Attribs[i];
+      const bool fragment_reference = attribute.Value.starts_with('#') and
+         ((attribute.Name IS "href") or (attribute.Name IS "xlink:href") or
+          (FilterChild and is_filter_profile_attribute(attribute.Name)));
+      Attributes.push_back({ Tag.ID, i, attribute.Value, fragment_reference });
    }
-   for (auto &child : Tag.Children) collect_export_attributes(child, Attributes);
+
+   const bool filter = (not Tag.Attribs.empty()) and (Tag.Attribs[0].Name IS "filter");
+   for (auto &child : Tag.Children) {
+      collect_export_attributes(child, Attributes, filter);
+   }
 }
 
 static ERR embed_collection_paints(extSVG *Self, objXML *XML, int Root)
@@ -800,7 +816,7 @@ static ERR embed_collection_paints(extSVG *Self, objXML *XML, int Root)
          if (name IS "id") {
             if (auto id = ids.find(value); id != ids.end()) value = id->second;
          }
-         else if (((name IS "href") or (name IS "xlink:href")) and value.starts_with('#')) {
+         else if (attribute.FragmentReference) {
             if (auto id = ids.find(value.substr(1)); id != ids.end()) value = "#" + id->second;
          }
          else {

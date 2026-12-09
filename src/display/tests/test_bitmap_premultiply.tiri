@@ -1,0 +1,153 @@
+-- Verifies Bitmap Premultiply() and Demultiply() against references of the original per-pixel implementations, for
+-- every pairing of channel value and alpha.  Each bitmap width lays the 65536 pairs out row by row, so that narrow
+-- widths exercise the scalar tail of a vectorised row loop and wide widths its body.
+--
+-- Both methods are exact, so the comparison is exact (see docs/plans/graphics/2_display_vectorisation.md).
+
+   include 'display'
+
+PAIRS <const> = 65536
+WIDTHS = array<int> { 256, 1, 3, 4, 5, 15, 16, 17 }
+
+-- Channel values derived from the pair index.  Red takes the value directly, green its inverse and blue a scrambled
+-- form, so every channel meets every value at every alpha.
+
+function pairRed(I:num):num return I & 255 end
+function pairGreen(I:num):num return 255 - (I & 255) end
+function pairBlue(I:num):num return (I & 255) ^ 0x5a end
+function pairAlpha(I:num):num return (I >> 8) & 255 end
+
+function premultiplied(V:num, A:num):num
+   if A is 255 then return V end
+   if A is 0 then return 0 end
+   return ((V * A) + 255) >> 8
+end
+
+function demultiplied(V:num, A:num):num
+   if A is 255 then return V end
+   if A is 0 then return 0 end
+   return math.min(255, math.floor((V * 255) / A))
+end
+
+-- Returns a bitmap of the given width that holds every value and alpha pair, starting at pixel 0, and the raw buffer
+-- that was written to it.  Pixels beyond the last pair repeat the sequence.
+
+function pairBitmap(Width:num):<obj, array<byte>>
+   local height = math.ceil(PAIRS / Width)
+   local bmp = obj.new('Bitmap', { width=Width, height=height, bitsPerPixel=32, flags=BMF_ALPHA_CHANNEL })
+   local format = bmp.colourFormat
+   local r_pos, g_pos = format.redPos >> 3, format.greenPos >> 3
+   local b_pos, a_pos = format.bluePos >> 3, format.alphaPos >> 3
+   local line_width = bmp.lineWidth
+   local buffer = array<byte, bmp.size>
+
+   for y in {0 to height} do
+      for x in {0 to Width} do
+         local pair = ((y * Width) + x) & (PAIRS - 1)
+         local i = (y * line_width) + (x * 4)
+         buffer[i + r_pos] = pairRed(pair)
+         buffer[i + g_pos] = pairGreen(pair)
+         buffer[i + b_pos] = pairBlue(pair)
+         buffer[i + a_pos] = pairAlpha(pair)
+      end
+   end
+
+   check bmp.acWrite(buffer)
+   return bmp, buffer
+end
+
+-- Compares every pixel of a pair bitmap against Reference.  Returns the number of mismatches and a description of
+-- the first.
+
+function comparePairs(Bitmap:obj, Reference:func, Name:str):<num, str>
+   local format = Bitmap.colourFormat
+   local r_pos, g_pos = format.redPos >> 3, format.greenPos >> 3
+   local b_pos, a_pos = format.bluePos >> 3, format.alphaPos >> 3
+   local line_width = Bitmap.lineWidth
+   local width = Bitmap.width
+   local pixels <view> = Bitmap.data
+   local mismatches = 0
+   local first = ''
+
+   for y in {0 to Bitmap.height} do
+      for x in {0 to width} do
+         local pair = ((y * width) + x) & (PAIRS - 1)
+         local i = (y * line_width) + (x * 4)
+         local a = pairAlpha(pair)
+         local r, g, b = pixels[i + r_pos], pixels[i + g_pos], pixels[i + b_pos]
+         local er, eg, eb = Reference(pairRed(pair), a), Reference(pairGreen(pair), a), Reference(pairBlue(pair), a)
+         if (r != er) or (g != eg) or (b != eb) or (pixels[i + a_pos] != a) then
+            if mismatches is 0 then
+               first = f'{Name} at width {width}, alpha {a}: got {r},{g},{b},{pixels[i + a_pos]}, ' ..
+                  f'expected {er},{eg},{eb},{a}'
+            end
+            mismatches++
+         end
+      end
+   end
+   return mismatches, first
+end
+
+@Test function PremultiplyMatchesReference()
+   for _, width in WIDTHS do
+      local bmp = pairBitmap(width)
+      check bmp.mtPremultiply()
+      local mismatches, first = comparePairs(bmp, premultiplied, 'Premultiply')
+      assert(mismatches is 0, f'{mismatches} pixels differ from the reference; first {first}')
+   end
+end
+
+@Test function DemultiplyMatchesReference()
+   for _, width in WIDTHS do
+      local bmp, buffer = pairBitmap(width)
+      check bmp.mtPremultiply()  -- Sets BMF_PREMUL; the content is then restored to the full set of pairs
+      check bmp.acSeek(0, SEEK_START)
+      check bmp.acWrite(buffer)
+      check bmp.mtDemultiply()
+      local mismatches, first = comparePairs(bmp, demultiplied, 'Demultiply')
+      assert(mismatches is 0, f'{mismatches} pixels differ from the reference; first {first}')
+   end
+end
+
+-- Both methods process only the clipping region.  Pixels outside it must keep their original values.
+
+@Test function MethodsRespectTheClipRegion()
+   local bmp, before = pairBitmap(256)
+   local after <view> = bmp.data
+   local line_width = bmp.lineWidth
+   local a_pos = bmp.colourFormat.alphaPos >> 3
+
+   check bmp.mtSetClipRegion(5, 7, 22, 40)
+   check bmp.mtPremultiply()
+   check bmp.mtDemultiply()
+
+   local inside, changed_outside = 0, 0
+   for y in {0 to 256} do
+      for x in {0 to 256} do
+         local i = (y * line_width) + (x * 4)
+         local differs = false
+         for c in {0 to 4} do
+            if after[i + c] != before[i + c] then differs = true end
+         end
+         if (x >= 5) and (x < 22) and (y >= 7) and (y < 40) then
+            if differs then inside++ end
+         elseif differs then
+            changed_outside++
+         end
+         assert(after[i + a_pos] is before[i + a_pos], f'Alpha changed at {x},{y}')
+      end
+   end
+
+   assert(changed_outside is 0, f'{changed_outside} pixels outside the clip region were modified')
+   assert(inside > 0, 'No pixels inside the clip region were modified')
+end
+
+@Test function PremulFlagIsTracked()
+   local bmp = obj.new('Bitmap', { width=4, height=4, bitsPerPixel=32, flags=BMF_ALPHA_CHANNEL })
+   assert(bmp.mtDemultiply() is ERR_NothingDone, 'Demultiply() should do nothing without BMF_PREMUL')
+   check bmp.mtPremultiply()
+   assert((bmp.flags & BMF_PREMUL) != 0, 'Premultiply() should set BMF_PREMUL')
+   assert(bmp.mtPremultiply() is ERR_NothingDone, 'Premultiply() should do nothing when already premultiplied')
+   check bmp.mtDemultiply()
+   assert((bmp.flags & BMF_PREMUL) is 0, 'Demultiply() should clear BMF_PREMUL')
+end
