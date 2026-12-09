@@ -14,20 +14,20 @@ read from the rendered result of that source, so every particle of an entry shar
 selected at random in proportion to their weights.
 
 Particles are placed on a lattice of cells of #CellWidth by #CellHeight, anchored at #OriginX and #OriginY.  Each
-cell receives #Density particles on average, each displaced at random within its cell by up to #Jitter.  The
+cell receives #Density candidates on average, each displaced at random within its cell by up to #Jitter.  The
 longest side of each particle is #Size, varied by #SizeJitter, and the motif's aspect ratio is preserved unless
 #AspectJitter is set.  #Rotation and #RotationJitter turn each particle about its centre, and #FlipX and #FlipY
 mirror a random share of the particles so that asymmetric motifs appear in both orientations.  #Opacity, #Tint and
 #TintAmount control each particle's appearance, and #HueJitter, #ChromaJitter and #LightJitter vary each particle's
 colour in the OKLCH colour space, so that a single motif can yield natural variation in foliage, minerals and
-confetti.  Overlapping particles are stacked in a random order that is fixed by #Seed.
+confetti.  #Spacing controls overlap within each layer.  Overlapping particles are stacked in a random order that
+is fixed by #Seed.
 
 #Density, #Size, #Rotation, #Opacity, #TintAmount, #HueJitter, #ChromaJitter, #LightJitter, #SizeJitter,
 #RotationJitter and #AspectJitter accept parameter maps through @FilterEffect.SetKey().  For example,
-`fx.acSetKey('Density', 'noise 0 3')` binds the particle density.  Each map is sampled once at a
+`fx.acSetKey('Density', 'noise 0 3')` binds the particle density.  Each map is sampled at a
 particle's centre, before the particle's random variation is applied, so a particle is never cut by a change in the
-map.  Raising the mapped density adds particles without moving existing ones.  Percentages in a mapped size refer to
-the normalised diagonal of the filter region, as for #Size.
+map.  Percentages in a mapped size refer to the normalised diagonal of the filter region, as for #Size.
 
 Particles are drawn over #BkgdFilter, which can be an earlier effect or a standard source, or over the solid
 #BkgdColour, which is transparent by default.
@@ -36,8 +36,8 @@ Set #OutputMode to `HEIGHT` to produce a floating-point height map instead of a 
 aggregate, pebbles and flakes can be lit directly by @LightingFX.  Each particle contributes the alpha of its motif as
 its height, and overlapping particles stack.  See #OutputMode.
 
-All placement decisions are a function of #Seed and the cell coordinates alone, so clipped, partial and full
-redraws produce identical pixels.
+Particle placement and overlap decisions are deterministic, so clipped, partial and full redraws produce identical
+pixels.
 
 Lengths are in primitive units.  Percentages in #CellWidth and #OriginX refer to the width of the filter region, and
 percentages in #CellHeight and #OriginY refer to its height.  Percentages in #Size refer to the normalised diagonal of
@@ -47,22 +47,11 @@ primitive subregion, which is the filter region unless X, Y, Width and Height ar
 In SVG, the effect is declared with the `xvg:feScatter` element, its motifs with `xvg:particle` children and its
 parameter maps with `xvg:param` children.  See #XMLDef and the @SVG class for the attributes.
 
-Rendering cost grows with the number of particles and the area each one covers.  The draw fails with
-`ERR::OutOfRange` rather than dropping particles if more than one million cells or 250,000 particles would be
-processed.
+Rendering cost grows with the number of particles and the area each one covers.  Draw fails with `ERR::OutOfRange`
+if more than one million cells or 250,000 drawn particles would be processed.  With #Spacing, each layer may use
+up to one million candidate footprints.
 
 -END-
-
-TODO: Optional overlap prevention through a minimum particle distance (for example a `Spacing` field, as a fraction of
-each particle's radius).  Candidates are generated per cell with no knowledge of their neighbours, so overlap can
-currently only be avoided with `Density <= 1` and `sqrt(2) * Size * (1 + SizeJitter) <= (1 - Jitter) * cell`.  A
-clip-invariant implementation would generate every candidate in the surrounding cells (enough to cover the largest
-possible particle reach) and reject a candidate whose footprint comes within the minimum distance of a neighbour with
-a higher priority, using the existing per-candidate hash (such as the stacking key) as the priority, in the manner of
-hash-ordered Poisson disc sampling.  Points to resolve: rejection removes particles, so the effective density falls
-below `Density` and changes where parameter maps vary the density or size; whether the test spans all `Layers` or only
-particles of the same layer; periodic wrapping of neighbour cells; distance measured between bounding circles or
-oriented rectangles; and the extra cost of generating neighbour candidates.
 
 *********************************************************************************************************************/
 
@@ -137,6 +126,7 @@ class extScatterFX : public extFilterEffect {
    double FlipY = 0.0;
    double LayerScale = 0.5;
    double LayerOpacity = 0.5;
+   double Spacing = 0.0;
    FRGB BkgdColour = { 0.0f, 0.0f, 0.0f, 0.0f };
    FRGB Tint = { 1.0f, 1.0f, 1.0f, 1.0f };
    OP BlendMode = OP::OVER;
@@ -236,6 +226,16 @@ struct scatter_motif {
    std::vector<scatter_mip> Mips;    // Dimensions of every level; data for levels 1+ once built
    bool NeedsMips = false;           // True if a particle samples a level above 0
    bool HasPixels = false;
+
+   bool has_alpha() const {
+      for (int y = Sampler.Top; y < Sampler.Bottom; y++) {
+         const auto row = Image.View.row(y);
+         for (int x = Sampler.Left; x < Sampler.Right; x++) {
+            if (row[std::ptrdiff_t(x) * 4 + Image.A] and ((not Resolver) or Resolver->inside(x, y))) return true;
+         }
+      }
+      return false;
+   }
 
    // Reads the motif at a sample index as straight-alpha bytes.
 
@@ -553,7 +553,9 @@ Draw: Render the effect to the target bitmap.
 Draw fails with `ERR::FieldNotSet` if #Particles is empty, with `ERR::InvalidValue` if #PeriodX or #PeriodY is not a
 whole number of cells in every layer, and with `ERR::OutOfRange` if the lattice coordinates of the drawn area exceed
 2^52, if more than one million cells would be enumerated across all layers, or if more than 250,000 particles would
-be drawn.  In `HEIGHT` #OutputMode, a #BlendMode other than `OVER`, `PLUS` or `LIGHTEN` fails with `ERR::NoSupport`.
+be drawn.  When #Spacing is enabled, the cell limit includes neighbouring cells examined for overlap, and the draw
+also fails with `ERR::OutOfRange` if a layer requires more than one million candidate footprints.
+In `HEIGHT` #OutputMode, a #BlendMode other than `OVER`, `PLUS` or `LIGHTEN` fails with `ERR::NoSupport`.
 -END-
 *********************************************************************************************************************/
 
@@ -680,6 +682,7 @@ static ERR SCATTERFX_Draw(extScatterFX *Self, struct acDraw *Args)
 
    const bool linear_rgb = effect_colour_space(Self) IS VCS::LINEAR_RGB;
    const bool nearest = Self->ResampleMethod IS VSM::NEIGHBOUR;
+   const bool spaced = Self->Spacing > 0;
 
    // Prepare the motif of every active particle entry.  Dormant entries are planned as unset inputs.
 
@@ -740,8 +743,8 @@ static ERR SCATTERFX_Draw(extScatterFX *Self, struct acDraw *Args)
          if (not frame.valid()) continue;
          motif.Sampler = { view.Data, view.Stride, frame.left, frame.top, frame.right, frame.bottom };
       }
-      if (not nearest) scatter_plan_mips(motif);
-      motif.HasPixels = true;
+      motif.HasPixels = (not spaced) or motif.has_alpha();
+      if (motif.HasPixels and (not nearest)) scatter_plan_mips(motif);
    }
 
    scatter_weights selector;
@@ -812,7 +815,7 @@ static ERR SCATTERFX_Draw(extScatterFX *Self, struct acDraw *Args)
          std::hypot(to_primitive.shx, to_primitive.sy));
 
       std::array<scatter_layer, SCATTER_MAX_LAYERS> layers;
-      std::array<scatter_cell_range, SCATTER_MAX_LAYERS> ranges;
+      std::array<scatter_cell_range, SCATTER_MAX_LAYERS> ranges, halo_ranges;
       double total_cells = 0;
       for (int l = 0; l < layer_count; l++) {
          const double scale = std::pow(Self->LayerScale, double(l));
@@ -827,20 +830,33 @@ static ERR SCATTERFX_Draw(extScatterFX *Self, struct acDraw *Args)
             .FlipX             = Self->FlipX,
             .FlipY             = Self->FlipY,
             .OpacityScale      = std::pow(Self->LayerOpacity, double(l)),
-            .Layer             = l
+            .Layer             = l,
+            .PreciseCentres    = spaced
          };
 
-         const double radius = scatter_max_radius(max_size * scale, max_size_jitter) + 1.5 * pixel;
+         const double particle_radius = scatter_max_radius(max_size * scale, max_size_jitter);
+         const double radius = particle_radius + 1.5 * pixel;
          if (not scatter_cells(layers[l], samples.left, samples.top, samples.right, samples.bottom, radius,
              ranges[l])) {
             log.warning("#%d: Lattice coordinates of the drawn area exceed 2^52.", Self->UID);
             return ERR::OutOfRange;
          }
-         total_cells += ranges[l].count();
+         if (spaced) {
+            const double conflict_radius = std::max(particle_radius * Self->Spacing,
+               std::numeric_limits<double>::denorm_min());
+            const double halo_radius = radius + 2.0 * conflict_radius;
+            if (not scatter_cells(layers[l], samples.left, samples.top, samples.right, samples.bottom, halo_radius,
+                halo_ranges[l])) {
+               log.warning("#%d: Lattice coordinates of the overlap halo exceed 2^52.", Self->UID);
+               return ERR::OutOfRange;
+            }
+            total_cells += halo_ranges[l].count();
+         }
+         else total_cells += ranges[l].count();
       }
 
       if (total_cells > double(SCATTER_MAX_CELLS)) {
-         log.warning("#%d: The drawn area spans %.0f cells, exceeding the limit of %" PRId64 ".", Self->UID,
+         log.warning("#%d: The scatter requires %.0f cells, exceeding the limit of %" PRId64 ".", Self->UID,
             total_cells, SCATTER_MAX_CELLS);
          return ERR::OutOfRange;
       }
@@ -848,12 +864,13 @@ static ERR SCATTERFX_Draw(extScatterFX *Self, struct acDraw *Args)
       const scatter_local constants = { Self->Density, size, Self->Rotation, Self->Opacity, Self->TintAmount,
          Self->HueJitter, Self->ChromaJitter, Self->LightJitter, Self->SizeJitter, Self->RotationJitter,
          Self->AspectJitter };
-      auto local = [&](double X, double Y) -> scatter_local {
+      auto local = [&]<bool Appearance = true>(double X, double Y) -> scatter_local {
          if (not mapped) return constants;
          to_scene.transform(&X, &Y);
          return { density_map.sample_point(X, Y), size_map.sample_point(X, Y), rotation_map.sample_point(X, Y),
-            opacity_map.sample_point(X, Y), tint_map.sample_point(X, Y), hue_map.sample_point(X, Y),
-            chroma_map.sample_point(X, Y), light_map.sample_point(X, Y), size_jitter_map.sample_point(X, Y),
+            opacity_map.sample_point(X, Y), Appearance ? tint_map.sample_point(X, Y) : 0.0,
+            Appearance ? hue_map.sample_point(X, Y) : 0.0, Appearance ? chroma_map.sample_point(X, Y) : 0.0,
+            Appearance ? light_map.sample_point(X, Y) : 0.0, size_jitter_map.sample_point(X, Y),
             rotation_jitter_map.sample_point(X, Y), aspect_jitter_map.sample_point(X, Y) };
       };
       bool overflow = false;
@@ -950,13 +967,48 @@ static ERR SCATTERFX_Draw(extScatterFX *Self, struct acDraw *Args)
 
       // Cells are keyed by their indices wrapped to the layer's period, so that the scatter repeats.
 
-      for (int l = 0; (l < layer_count) and (not overflow); l++) {
-         const auto &range = ranges[l];
-         for (int64_t j = range.J0; (j <= range.J1) and (not overflow); j++) {
-            const int64_t wj = cellular_wrap(j, period_y[l]);
-            for (int64_t i = range.I0; (i <= range.I1) and (not overflow); i++) {
-               scatter_cell(layers[l], selector, extents, i, j, cellular_wrap(i, period_x[l]), wj, max_candidates,
-                  local, visit);
+      if (not spaced) {
+         for (int l = 0; (l < layer_count) and (not overflow); l++) {
+            const auto &range = ranges[l];
+            for (int64_t j = range.J0; (j <= range.J1) and (not overflow); j++) {
+               const int64_t wj = cellular_wrap(j, period_y[l]);
+               for (int64_t i = range.I0; (i <= range.I1) and (not overflow); i++) {
+                  scatter_cell(layers[l], selector, extents, i, j, cellular_wrap(i, period_x[l]), wj, max_candidates,
+                     local, visit);
+               }
+            }
+         }
+      }
+      else {
+         auto footprint_local = [&](double X, double Y) { return local.operator()<false>(X, Y); };
+         auto has_pixels = [&](uint32_t Motif) { return motifs[Motif].HasPixels; };
+         for (int l = 0; (l < layer_count) and (not overflow); l++) {
+            const auto &layer = layers[l];
+            const auto &range = ranges[l];
+            scatter_halo_grid halo;
+            if (not halo.build(layer, halo_ranges[l], [&](int64_t I, int64_t J, auto &Append) {
+               scatter_cell_footprints(layer, selector, extents, I, J, cellular_wrap(I, period_x[l]),
+                  cellular_wrap(J, period_y[l]), max_candidates, Self->Spacing, footprint_local, has_pixels, Append);
+            })) {
+               log.warning("#%d: The overlap halo for layer %d exceeds %zu candidate footprints.", Self->UID, l,
+                  SCATTER_MAX_HALO_CANDIDATES);
+               return ERR::OutOfRange;
+            }
+
+            for (int64_t j = range.J0; (j <= range.J1) and (not overflow); j++) {
+               const int64_t wj = cellular_wrap(j, period_y[l]);
+               for (int64_t i = range.I0; (i <= range.I1) and (not overflow); i++) {
+                  uint32_t survivors = 0;
+                  for (const auto &footprint : halo.cell(i, j)) {
+                     if (not halo.blocked(layer, footprint)) {
+                        survivors |= uint32_t(1) << footprint.K;
+                     }
+                  }
+                  if (survivors) {
+                     scatter_cell<true>(layer, selector, extents, i, j, cellular_wrap(i, period_x[l]), wj,
+                        max_candidates, local, visit, survivors);
+                  }
+               }
             }
          }
       }
@@ -1382,11 +1434,12 @@ static ERR SCATTERFX_SET_ChromaJitter(extScatterFX *Self, double Value)
 /*********************************************************************************************************************
 
 -FIELD-
-Density: Expected number of particles per cell.
+Density: Expected number of candidate particles per cell.
 
-The value must lie in [0, 16] and defaults to 1.  A whole number gives exactly that many particles in every cell, and
-the fractional part gives the probability of one more.  Raising the density only adds particles, so existing
-particles keep their positions.  A value of 0 draws the background alone.
+The value must lie in [0, 16] and defaults to 1.  A whole number gives exactly that many candidates in every cell, and
+the fractional part gives the probability of one more.  When #Spacing is enabled, competing candidates reduce the
+number of particles drawn.  Raising the density preserves candidate positions and can change which particles survive.
+A value of 0 draws the background alone.
 
 *********************************************************************************************************************/
 
@@ -1874,6 +1927,32 @@ static ERR SCATTERFX_SET_SizeJitter(extScatterFX *Self, double Value)
 /*********************************************************************************************************************
 
 -FIELD-
+Spacing: Removes particles whose scaled footprints overlap, controlling overlap within each layer.
+
+Each particle's footprint is its rotated bounding rectangle, scaled about its centre by this factor.  A candidate is
+removed if its footprint overlaps the footprint of any candidate stacked above it in the same layer, so the topmost
+particles always survive.  Footprints that only touch do not overlap.  Every higher candidate is tested, including
+those that are themselves removed, so the result is a sparse spacing rather than the tightest packing.
+
+A value of 1 prevents the bounding rectangles of particles from overlapping, although a motif that does not fill its
+rectangle will leave visible gaps.  Lower values permit partial overlap, and higher values enforce a gap; two
+particles of equal size and orientation that sit side by side are separated by at least `Spacing - 1` times their
+width.  Particles in different #Layers never compete, and fully transparent particles and motifs without pixels
+neither compete nor block others.
+
+The value must lie in [0, 4] and defaults to 0, which disables overlap tests so that all candidates are drawn.
+Enabling spacing increases the cost of drawing, because neighbouring cells must be examined for every drawn cell.
+
+*********************************************************************************************************************/
+
+static ERR SCATTERFX_SET_Spacing(extScatterFX *Self, double Value)
+{
+   return update_scatter_range(Self, Self->Spacing, Value, 0.0, SCATTER_MAX_SPACING);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
 Tint: Colour that multiplies the colour of each particle.
 
 Stored in straight sRGB RGBA format with components clamped to [0, 1].  The alpha component is ignored.  Defaults to
@@ -1951,6 +2030,7 @@ ERR scatter_xml(const extFilterEffect &Base, filter_xml_element &Element)
    if (Effect.Rotation != 0) Element.attribute("rotation", Effect.Rotation);
    if (Effect.RotationJitter != 180.0) Element.attribute("rotationJitter", Effect.RotationJitter);
    if (Effect.AspectJitter != 0) Element.attribute("aspectJitter", Effect.AspectJitter);
+   if (Effect.Spacing != 0.0) Element.attribute("spacing", Effect.Spacing);
    if (Effect.FlipX != 0) Element.attribute("flipX", Effect.FlipX);
    if (Effect.FlipY != 0) Element.attribute("flipY", Effect.FlipY);
    if (Effect.Opacity != 1.0) Element.attribute("opacity", Effect.Opacity);
@@ -2027,6 +2107,7 @@ static const FieldArray clScatterFXFields[] = {
    { "FlipY",             FDF_DOUBLE|FDF_RW, nullptr, SCATTERFX_SET_FlipY },
    { "LayerScale",        FDF_DOUBLE|FDF_RW, nullptr, SCATTERFX_SET_LayerScale },
    { "LayerOpacity",      FDF_DOUBLE|FDF_RW, nullptr, SCATTERFX_SET_LayerOpacity },
+   { "Spacing",           FDF_DOUBLE|FDF_RW, nullptr, SCATTERFX_SET_Spacing },
    { "BkgdColour",        FDF_STRUCT|FDF_RW, nullptr, SCATTERFX_SET_BkgdColour, "FRGB" },
    { "Tint",              FDF_STRUCT|FDF_RW, nullptr, SCATTERFX_SET_Tint, "FRGB" },
    { "BlendMode",         FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, SCATTERFX_SET_BlendMode, &clScatterFXOP },
@@ -2111,8 +2192,8 @@ void scatterfx_particle_source_rect(const extFilterEffect *Effect, size_t Index,
    }
 }
 
-// A drawn particle's centre lies within its largest radius of the pixels that it covers, plus the anti-aliased fringe
-// added to its bounds.  Allow one more pixel for the bilinear sampling of the map at that centre.
+// Maps are sampled at the centres of drawn particles and at the centres of any neighbours that can block them.
+// Include the anti-aliased fringe and allow one more pixel for bilinear sampling.
 
 std::pair<double, double> scatter_map_reach(const extFilterEffect *Base, const filter_render_context &Render)
 {
@@ -2129,7 +2210,7 @@ std::pair<double, double> scatter_map_reach(const extFilterEffect *Base, const f
       min_size, max_size, diagonal);
    double min_jitter, max_jitter;
    param_range_bounds(&effect, SCATTER_PARAM_SIZE_JITTER, effect.SizeJitter, min_jitter, max_jitter);
-   const double radius = scatter_max_radius(max_size, max_jitter);
+   const double radius = scatter_max_radius(max_size, max_jitter) * (1.0 + 2.0 * effect.Spacing);
    if ((not std::isfinite(radius)) or (radius <= 0)) return {};
 
    agg::trans_affine to_scene;

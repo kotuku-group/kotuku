@@ -709,6 +709,10 @@ of the filter region.  The default is `10%`.  Sets @ScatterFX.Size.</li>
 @ScatterFX.SizeJitter, @ScatterFX.Rotation, @ScatterFX.RotationJitter, @ScatterFX.AspectJitter,
 @ScatterFX.Opacity, @ScatterFX.TintAmount, @ScatterFX.LayerScale and @ScatterFX.LayerOpacity.  Existing documents can
 use the former `Variation` suffix for the size, rotation and aspect jitter attributes.</li>
+<li>`spacing`: a uniform footprint multiplier from 0 to 4 that sets @ScatterFX.Spacing.  The default, 0, disables
+overlap prevention.  At 1, particle rectangles within each layer may touch along their edges and have separate
+interiors.  Positive values below 1 protect the inner part of each motif, and values above 1 add a proportional gap.
+Overlap checks can reduce the number of particles drawn for a given `density`.</li>
 <li>`hueJitter`, `chromaJitter` and `lightJitter`: numbers that vary each particle's colour in OKLCH, setting
 @ScatterFX.HueJitter (degrees), @ScatterFX.ChromaJitter and @ScatterFX.LightJitter.</li>
 <li>`flipX` and `flipY`: probabilities from 0 to 1 that each particle is mirrored about its own vertical or
@@ -727,7 +731,7 @@ a height result.  The unprefixed `outputMode` is also accepted.  Sets @ScatterFX
 </list>
 
 The shared `x`, `y`, `width`, `height`, `result` and `color-interpolation-filters` attributes apply as they do to
-standard primitives.  The particle controls listed in @ScatterFX accept `xvg:param` children, including
+standard primitives.  Particle controls documented as mappable in @ScatterFX accept `xvg:param` children, including
 `sizeJitter`, `rotationJitter` and `aspectJitter`.  An invalid value is reported and the field keeps its default.
 A `period` that does not divide evenly into every layer can only be checked when the filter is drawn, and
 the element then draws nothing.  Other renderers do not draw the element.
@@ -736,7 +740,7 @@ the element then draws nothing.  Other renderers do not draw the element.
 &lt;filter id="terrazzo" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"&gt;
   &lt;feFlood flood-color="#c8563c" x="0" y="0" width="12" height="9" result="chip"/&gt;
   &lt;feFlood flood-color="#3c6e8c" x="0" y="0" width="7" height="7" result="fleck"/&gt;
-  &lt;xvg:feScatter seed="4" cellSize="16" size="12" sizeJitter="0.4" aspectJitter="0.3" layers="2"
+  &lt;xvg:feScatter seed="4" cellSize="16" size="12" sizeJitter="0.4" aspectJitter="0.3" spacing="1" layers="2"
       backgroundColor="#ece6da"&gt;
     &lt;xvg:particle in="chip" weight="2"/&gt;
     &lt;xvg:particle in="fleck"/&gt;

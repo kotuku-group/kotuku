@@ -5091,6 +5091,7 @@ end
 @Test global function ScatterRejectsInvalidAttributes()
    local svg <close> = document('<xvg:feScatter/>', nil, 64, KOTUKU_NS)
    assert(effectXML(svg) is '<xvg:feScatter/>', f'A default element must write no attributes: {effectXML(svg)}')
+   assert(scatterFX(svg).xmlDef is 'xvg:feScatter', 'A default XMLDef must omit spacing')
 
    local invalid <close> = document('<xvg:feScatter background="missing" backgroundColor="bogus" tint="none" ' ..
       'seed="1.5" cellSize="0" origin="1 2 3" size="-1" density="17" jitter="2" sizeJitter="-0.1" ' ..
@@ -5102,7 +5103,8 @@ end
 
    for attr in values(array<str> { 'cellSize="16 0"', 'cellSize="16 bad"', 'cellSize="8pxjunk"', 'origin="3 bad"',
       'size="4pxjunk"', 'layers="2.5"', 'layers="0"', 'blendMode="arithmetic"', 'blendMode="in"', 'period="4 -1"',
-      'period="4 1048577"', 'xvg:outputMode="vector"', 'outputMode="native"' }) do
+      'period="4 1048577"', 'xvg:outputMode="vector"', 'outputMode="native"', 'spacing="-1"', 'spacing="5"',
+      'spacing="bogus"', 'spacing="80%"', 'spacing="nan"', 'spacing="inf"' }) do
       local malformed <close> = document(f'<xvg:feScatter {attr}/>', nil, 64, KOTUKU_NS)
       assert(effectXML(malformed) is '<xvg:feScatter/>', f'{attr} must leave every default in place')
    end
@@ -5147,6 +5149,20 @@ end
    assertRGBA(mGfx.ReadRGBPixel(bmp, 20, 20), 0, 0, 0, 255, 'An unresolved particle input must invalidate the filter')
 end
 
+@Test global function ScatterSpacingRoundTrips()
+   for _, spacing in { 0, 0.8, 1, 4 } do
+      local source = f'<xvg:feScatter spacing="{spacing}"/>'
+      local expected = (spacing is 0) ? 'xvg:feScatter' : f'xvg:feScatter spacing="{spacing}"'
+      local svg <close> = document(source, nil, 64, KOTUKU_NS)
+      local fx = scatterFX(svg)
+      assert(fx.spacing is spacing, f'Spacing {spacing} must parse')
+      assert(effectXML(svg) is f'<{expected}/>', f'EffectXML must write canonical spacing: {effectXML(svg)}')
+      assert(fx.xmlDef is expected, f'XMLDef must write canonical spacing: {fx.xmlDef}')
+      local restored <close> = document(f'<{fx.xmlDef}/>', nil, 64, KOTUKU_NS)
+      assert(scatterFX(restored).spacing is spacing, f'XMLDef must round-trip spacing {spacing}')
+   end
+end
+
 -- Every attribute, particle and background binding round-trips through EffectXML and an SVG save/reload to produce
 -- identical markup and pixels.
 
@@ -5155,7 +5171,7 @@ end
    <feFlood flood-color="#d04020" x="0" y="0" width="8" height="5" result="chip"/>
    <feFlood flood-color="#204060" result="ground"/>
    <xvg:feScatter background="ground" seed="-9007199254740993" cellSize="16 12" origin="3 4.5" density="1.5"
-      jitter="0.75" size="10" sizeJitter="0.3" rotation="15" rotationJitter="40" aspectJitter="0.25"
+      jitter="0.75" size="10" sizeJitter="0.3" rotation="15" rotationJitter="40" aspectJitter="0.25" spacing="0.8"
       flipX="0.5" flipY="0.25" opacity="0.9" tint="#80ff80" tintAmount="0.5" hueJitter="25" chromaJitter="0.04"
       lightJitter="0.12" layers="2" layerScale="0.75" layerOpacity="0.6" blendMode="screen" resampleMethod="neighbour"
       x="0" y="0" width="32" height="64" result="left">
@@ -5183,7 +5199,7 @@ end
    local xml = effectXML(svg)
    for _, expected in array<str> { 'background="effect1"', 'seed="-9007199254740993"', 'cellSize="16 12"',
       'origin="3 4.5"', 'density="1.5"', 'jitter="0.75"', 'size="10"', 'sizeJitter="0.3"', 'rotation="15"',
-      'rotationJitter="40"', 'aspectJitter="0.25"', 'flipX="0.5"', 'flipY="0.25"', 'opacity="0.9"',
+      'rotationJitter="40"', 'aspectJitter="0.25"', 'spacing="0.8"', 'flipX="0.5"', 'flipY="0.25"', 'opacity="0.9"',
       'tint="rgb(128 255 128)"',
       'tintAmount="0.5"', 'hueJitter="25"', 'chromaJitter="0.04"', 'lightJitter="0.12"', 'layers="2"',
       'layerScale="0.75"', 'layerOpacity="0.6"', 'blendMode="screen"',

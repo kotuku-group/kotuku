@@ -2241,6 +2241,7 @@ ERR svgState::parse_fe_scatter(objVectorFilter *Filter, XTag &Tag) noexcept
          case strhash("rotation"):          valid = set_number(val, &objScatterFX::setRotation); break;
          case strhash("rotationJitter"):    valid = set_number(val, &objScatterFX::setRotationJitter); break;
          case strhash("aspectJitter"):      valid = set_number(val, &objScatterFX::setAspectJitter); break;
+         case SVF_spacing:                 valid = set_number(val, &objScatterFX::setSpacing); break;
          case strhash("flipX"):             valid = set_number(val, &objScatterFX::setFlipX); break;
          case strhash("flipY"):             valid = set_number(val, &objScatterFX::setFlipY); break;
          case SVF_opacity:                  valid = set_number(val, &objScatterFX::setOpacity); break;

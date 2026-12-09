@@ -5,10 +5,11 @@
 -- ScatterFX: field defaults and validation, Particles validation and producer lifecycle, regular grids, aspect ratios,
 -- source rectangles, motif weights, tinting, opacity, background colours and sources, resampling, rotated clients,
 -- determinism and clip invariance, resource limits, layers, periodic wrapping, blend modes, off-page standard-source
--- patches, minification, OKLCH colour jitter, random mirroring, parameter maps and HEIGHT output.  The C++ unit tests
--- run from test_filter_unit_tests.tiri.
+-- patches, minification, OKLCH colour jitter, random mirroring, parameter maps, overlap prevention and HEIGHT output.
+-- The C++ unit tests run from test_filter_unit_tests.tiri.
 
 SIZE <const> = 64
+PIXELS <const> = SIZE * SIZE
 
 -- A filter covering SIZE x SIZE, applied to a white rectangle of that size.  The page can be smaller than the filter
 -- region, which limits processing to the page.  Transform applies to the rectangle.  PrimitiveUnits defaults to
@@ -142,6 +143,7 @@ end
    assert(fx.seed is 0, 'Seed default')
    assert(fx.density is 1, 'Density default')
    assert(fx.jitter is 1, 'Jitter default')
+   assert(fx.spacing is 0, 'Spacing default')
    assert(fx.sizeJitter is 0.25, 'SizeJitter default')
    assert(fx.rotation is 0, 'Rotation default')
    assert(fx.rotationJitter is 180, 'RotationJitter default')
@@ -179,6 +181,8 @@ end
       { 'size', -1, ERR_OutOfRange }, { 'size', inf, ERR_InvalidValue },
       { 'density', -0.1, ERR_OutOfRange }, { 'density', 16.5, ERR_OutOfRange }, { 'density', nan, ERR_InvalidValue },
       { 'jitter', -0.1, ERR_OutOfRange }, { 'jitter', 1.1, ERR_OutOfRange },
+      { 'spacing', -0.1, ERR_OutOfRange }, { 'spacing', 4.1, ERR_OutOfRange },
+      { 'spacing', nan, ERR_InvalidValue }, { 'spacing', inf, ERR_InvalidValue }, { 'spacing', -inf, ERR_InvalidValue },
       { 'sizeJitter', -0.1, ERR_OutOfRange }, { 'sizeJitter', 1.1, ERR_OutOfRange },
       { 'rotation', nan, ERR_InvalidValue }, { 'rotationJitter', -1, ERR_OutOfRange },
       { 'rotationJitter', inf, ERR_InvalidValue },
@@ -204,6 +208,11 @@ end
       local error = fx.set(field, value)
       assert(error is expected, f'{field} = {value} returned {mSys.GetErrorMsg(error)}')
       assert(fx.get(field) is before, f'A rejected {field} must keep its previous value')
+   end
+
+   for _, spacing in { 0.8, 1, 4, 0 } do
+      fx.spacing = spacing
+      assert(fx.spacing is spacing, f'Spacing {spacing} must be accepted')
    end
 
    fx.resampleMethod = VSM_AUTO
@@ -563,6 +572,40 @@ end
    assert(changed, 'A different seed must change the result')
 end
 
+@Test function SpacingClipInvariance()
+   local function draw(Page:num, Spacing:num):table
+      local scene <close>, filter = makeScene({ page=Page, transform='translate(-9,-5)' })
+      local red = flood(filter, colour(1, 0, 0), { 0, 0, 6, 4 })
+      local green = flood(filter, colour(0, 0.6, 0.2, 0.8), { 6, 0, 3, 3 })
+      local fx = filter.new('ScatterFX', {
+         cellWidth=8, cellHeight=10, size=10, density=3, aspectJitter=0.5, seed=7, layers=2
+      })
+      if Spacing != nil then fx.spacing = Spacing end
+      fx.particles = { particle(red, 1), particle(green, 2) }
+      return render(scene)
+   end
+
+   local default = draw(SIZE)
+   local zero = draw(SIZE, 0)
+   local spaced = draw(SIZE, 1)
+   local clipped = draw(37, 1)
+   local different = false
+   local visible = false
+   for y in {0 to SIZE} do
+      for x in {0 to SIZE} do
+         assert(at(default, x, y) is at(zero, x, y), f'Zero spacing changed pixel {x},{y}')
+         if (x < 37) and (y < 37) then
+            local full_pixel = at(spaced, x, y)
+            assert(not isBlue(spaced, x, y), f'The spaced draw failed at {x},{y}')
+            assert(full_pixel is at(clipped, x, y), f'Spacing changed pixel {x},{y} after clipping')
+            if at(zero, x, y) != full_pixel then different = true end
+            if full_pixel != '0,0,0,0' then visible = true end
+         end
+      end
+   end
+   assert(different and visible, 'Spacing must remove some particles and retain others')
+end
+
 --********************************************************************************************************************
 -- FlipX and FlipY mirror the motif about its own axes, before rotation.  The motif has four coloured quadrants, and
 -- grid particles of size 8 cover 4..12 within each 16 x 16 cell, so each quadrant is sampled at its centre.
@@ -809,6 +852,25 @@ end
    fx.particles = { particle(red, 1) }
    local pixels = render(scene)
    assert(isBlue(pixels, 8, 8), 'Exceeding the cell limit must fail to draw')
+end
+
+@Test function SpacingResourceLimits()
+   local scene <close>, filter = makeScene()
+   local red = flood(filter, colour(1, 0, 0), { 0, 0, 4, 4 })
+   local fx = filter.new('ScatterFX', {
+      cellWidth=0.1, cellHeight=0.1, size=6, spacing=4, outputMode=FOM_HEIGHT
+   })
+   fx.particles = { particle(red) }
+   local samples = array<float, PIXELS>
+   assert(filter.mtEvaluate(SIZE, SIZE, nil, samples) is ERR_OutOfRange, 'The halo exceeds the cell budget')
+
+   -- About 70,000 cells with sixteen candidates apiece exceed the footprint limit.
+
+   apply(fx, { cellWidth=0.25, cellHeight=0.25, size=0.12, sizeJitter=0, spacing=1, density=16 })
+   assert(filter.mtEvaluate(SIZE, SIZE, nil, samples) is ERR_OutOfRange, 'The halo exceeds the footprint budget')
+   apply(fx, gridFields(16, 12))
+   check filter.mtEvaluate(SIZE, SIZE, nil, samples)
+   assert(samples[8 * SIZE + 8] is 1, 'The same filter must render after reducing its halo')
 end
 
 --********************************************************************************************************************
@@ -1315,17 +1377,17 @@ end
 -- producer subregion to reserve, so only the reach makes it available at centres beyond the page.
 
 @Test function MappedClipInvariance()
-   local function draw(Page:num, Units:num):table
+   local function draw(Page:num, Units:num, Spacing:num):table
       local scene <close>, filter = makeScene({ page=Page, transform='skewX(12)', primitiveUnits=Units, gradient=true })
       local u = (Units is VUNIT_BOUNDING_BOX) ? 1 / SIZE : 1
       local red = flood(filter, colour(1, 0, 0), { 0, 0, 6 * u, 4 * u })
       local green = flood(filter, colour(0, 0.8, 0.2, 0.7), { 6 * u, 0, 3 * u, 3 * u })
       local fx = filter.new('ScatterFX', {
-         cellWidth=10 * u, cellHeight=10 * u, layers=2, seed=5, tint=colour(0, 0, 1), aspectJitter=0.3
+         cellWidth=10 * u, cellHeight=10 * u, layers=2, seed=5, tint=colour(0, 0, 1), aspectJitter=0.3, spacing=Spacing
       })
       fx.particles = { particle(red, 1), particle(green, 1) }
       check fx.acSetKey('Density', 'SourceGraphic 2.5 0.5 red')
-      check fx.acSetKey('Size', 'SourceGraphic 8% 25% red')
+      check fx.acSetKey('Size', (Spacing > 0) ? 'SourceGraphic 8% 18% red' : 'SourceGraphic 8% 25% red')
       check fx.acSetKey('Rotation', 'SourceGraphic -90 90 green')
       check fx.acSetKey('Opacity', 'SourceGraphic 1 0.3 blue')
       check fx.acSetKey('TintAmount', 'SourceGraphic 0 1 red')
@@ -1333,19 +1395,77 @@ end
       return render(scene)
    end
 
-   for _, units in { VUNIT_USERSPACE, VUNIT_BOUNDING_BOX } do
-      local full = draw(SIZE, units)
-      local clipped = draw(37, units)
-      local drawn = false
-      for y in {0 to 37} do
-         for x in {0 to 37} do
-            assert(at(clipped, x, y) is at(full, x, y),
-               f'Units {units}: clipped draw differs at {x},{y}: {at(clipped, x, y)} vs {at(full, x, y)}')
-            if at(full, x, y) != '0,0,0,0' then drawn = true end
+   for _, spacing in { 0, 1 } do
+      local page = (spacing > 0) ? 26 : 37
+      for _, units in { VUNIT_USERSPACE, VUNIT_BOUNDING_BOX } do
+         local full = draw(SIZE, units, spacing)
+         local clipped = draw(page, units, spacing)
+         local drawn = false
+         for y in {0 to page} do
+            for x in {0 to page} do
+               assert(not isBlue(full, x, y), f'Units {units}, spacing {spacing}: the full draw failed')
+               assert(at(clipped, x, y) is at(full, x, y),
+                  f'Units {units}, spacing {spacing}: clipped draw differs at {x},{y}')
+               if at(full, x, y) != '0,0,0,0' then drawn = true end
+            end
          end
+         assert(drawn, f'Units {units}, spacing {spacing}: the mapped scatter must draw')
       end
-      assert(drawn, f'Units {units}: the mapped scatter must draw')
    end
+end
+
+@Test function InvisibleSpacingCandidates()
+   -- The mask produces candidates at (24,24) and (40,24), with the left candidate taking priority at seed 0.
+
+   local function draw(IncludeLeft:bool, HideLeft:bool):array<float>
+      local scene <close>, filter = makeScene()
+      local left = IncludeLeft ? 16 : 32
+      local black = flood(filter, colour(0, 0, 0), { 0, 0, SIZE, SIZE })
+      local white = flood(filter, colour(1, 1, 1), { left, 16, 48 - left, 16 })
+      local density_map = filter.new('CompositeFX', { input=white, mix=black, operator=OP_OVER })
+      local opacity_map = HideLeft ? halves(filter) : nil
+      local motif = flood(filter, colour(1, 0, 0), { 0, 0, 4, 4 })
+      local fx = filter.new('ScatterFX', gridFields(16, 20))
+      apply(fx, { spacing=1, outputMode=FOM_HEIGHT, resampleMethod=VSM_NEIGHBOUR })
+      fx.particles = { particle(motif) }
+      check fx.acSetKey('Density', f'#{density_map.id} 0 1 red')
+      if HideLeft then check fx.acSetKey('Opacity', f'#{opacity_map.id} 0 1 red') end
+      local samples = array<float, PIXELS>
+      check filter.mtEvaluate(SIZE, SIZE, nil, samples)
+      return samples
+   end
+
+   local density = draw(false, false)
+   local opacity = draw(true, true)
+   local unmasked = draw(true, false)
+   local left = 24 * SIZE + 24
+   local right = 24 * SIZE + 40
+   assert((unmasked[left] is 1) and (unmasked[right] is 0), 'The opaque left particle must block the right particle')
+   assert(density[right] is 1, 'Removing the left candidate must restore the right particle')
+   assert(opacity is density, 'A zero-opacity candidate must have the same result as removing it')
+end
+
+@Test function TransparentMotifCannotBlockSpacing()
+   local scene <close>, filter = makeScene()
+   local black = flood(filter, colour(0, 0, 0), { 0, 0, SIZE, SIZE })
+   local white = flood(filter, colour(1, 1, 1), { 16, 16, 32, 16 })
+   local mask = filter.new('CompositeFX', { input=white, mix=black, operator=OP_OVER })
+   local left_motif = flood(filter, colour(1, 0, 0), { 0, 0, 4, 4 })
+   local right_motif = flood(filter, colour(1, 0, 0), { 4, 0, 4, 4 })
+   local fx = filter.new('ScatterFX', gridFields(16, 20))
+   apply(fx, { seed=21, spacing=1, outputMode=FOM_HEIGHT, resampleMethod=VSM_NEIGHBOUR })
+   fx.particles = { particle(left_motif), particle(right_motif) }
+   check fx.acSetKey('Density', f'#{mask.id} 0 1 red')
+
+   local samples = array<float, PIXELS>
+   local left = 24 * SIZE + 24
+   local right = 24 * SIZE + 40
+   check filter.mtEvaluate(SIZE, SIZE, nil, samples)
+   assert((samples[left] is 1) and (samples[right] is 0), 'The opaque left motif must block the right one')
+
+   left_motif.opacity = 0
+   check filter.mtEvaluate(SIZE, SIZE, nil, samples)
+   assert((samples[left] is 0) and (samples[right] is 1), 'A transparent motif must leave its neighbour visible')
 end
 
 --********************************************************************************************************************
@@ -1382,6 +1502,55 @@ function heightNear(Pixels:table, X:num, Y:num, Expected:num, Label:str)
    local h = heightAt(Pixels, X, Y)
    assert(h != nil, f'{Label}: the filter must draw')
    assert(math.abs(h - Expected) <= 1 / (255 * HEIGHT_SCALE), f'{Label}: height at {X},{Y} is {h}, expected {Expected}')
+end
+
+@Test function SpacingPreventsHeightStackingAcrossSeams()
+   local scene <close>, filter = makeScene()
+   local motif = flood(filter, colour(1, 0, 0), { 0, 0, 8, 8 })
+   local fx = filter.new('ScatterFX', { cellWidth=8, cellHeight=8, size=10, density=3, jitter=1,
+      rotationJitter=180, aspectJitter=0.4, periodX=4, periodY=4, seed=1, outputMode=FOM_HEIGHT,
+      blendMode=OP_OVER })
+   fx.particles = { particle(motif) }
+
+   -- Sample the heights directly, before conversion to a colour image can clamp them.
+
+   local samples = array<float, PIXELS>
+   check filter.mtEvaluate(SIZE, SIZE, nil, samples)
+   assert(samples.any(Value => Value > 1), 'The fixture must stack particles with spacing disabled')
+
+   fx.spacing = 1
+   check filter.mtEvaluate(SIZE, SIZE, nil, samples)
+   assert(samples.any(Value => Value is 1), 'The spaced field must contain opaque particles')
+   assert(samples.all(Value => Value <= 1), 'Spaced particles must never stack, including across the seams')
+
+   local tile = 32
+   local crosses_x = false
+   local crosses_y = false
+   for y in {0 to SIZE} do
+      for x in {0 to SIZE} do
+         local i = y * SIZE + x
+         local height = samples[i]
+         assert(height is samples[(y % tile) * SIZE + (x % tile)], f'The height at {x},{y} must repeat exactly')
+         if (x is tile) and (height > 0) and (samples[i - 1] > 0) then crosses_x = true end
+         if (y is tile) and (height > 0) and (samples[i - SIZE] > 0) then crosses_y = true end
+      end
+   end
+   assert(crosses_x and crosses_y, 'The fixture must draw particles crossing both seams')
+end
+
+@Test function SpacingAtLargeLatticeIndices()
+   local scene <close>, filter = makeScene()
+   local motif = flood(filter, colour(1, 0, 0), { 0, 0, 4, 4 })
+   local fx = filter.new('ScatterFX', gridFields(8, 5))
+   local origin = 2 ** 55 - 2000
+   apply(fx, { spacing=1, originX=origin, originY=origin, density=3, jitter=1,
+      outputMode=FOM_HEIGHT, resampleMethod=VSM_NEIGHBOUR })
+   fx.particles = { particle(motif) }
+
+   local samples = array<float, PIXELS>
+   check filter.mtEvaluate(SIZE, SIZE, nil, samples)
+   assert(samples.any(Value => Value is 1), 'The large-origin scatter must contain visible particles')
+   assert(samples.all(Value => Value <= 1), 'Subcell offsets must agree between overlap checks and rendering')
 end
 
 @Test function HeightOutputSelection()

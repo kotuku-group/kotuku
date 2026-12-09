@@ -15,14 +15,14 @@
     <description>
 <p>ScatterFX is a source effect that places copies of one or more pre-rendered motifs across its primitive subregion. Each copy, or particle, can vary in motif choice, position, size, rotation, aspect ratio and opacity, and can be tinted.  Use it for aggregate, terrazzo, foliage, flakes, confetti, debris, scratches and worn-surface overlays that cannot be produced cleanly by continuous noise or regular tiling.</p>
 <p>Motifs are declared in <fl>Particles</fl>.  Each entry names an earlier effect in the same filter, such as <class name="SourceFX">SourceFX</class>, <class name="ImageFX">ImageFX</class> or <class name="FloodFX">FloodFX</class>, or a standard source such as <code>SourceGraphic</code>, optionally cropped to a rectangle.  The motif is read from the rendered result of that source, so every particle of an entry shares the same image.  Entries are selected at random in proportion to their weights.</p>
-<p>Particles are placed on a lattice of cells of <fl>CellWidth</fl> by <fl>CellHeight</fl>, anchored at <fl>OriginX</fl> and <fl>OriginY</fl>.  Each cell receives <fl>Density</fl> particles on average, each displaced at random within its cell by up to <fl>Jitter</fl>.  The longest side of each particle is <fl>Size</fl>, varied by <fl>SizeJitter</fl>, and the motif's aspect ratio is preserved unless <fl>AspectJitter</fl> is set.  <fl>Rotation</fl> and <fl>RotationJitter</fl> turn each particle about its centre, and <fl>FlipX</fl> and <fl>FlipY</fl> mirror a random share of the particles so that asymmetric motifs appear in both orientations.  <fl>Opacity</fl>, <fl>Tint</fl> and <fl>TintAmount</fl> control each particle's appearance, and <fl>HueJitter</fl>, <fl>ChromaJitter</fl> and <fl>LightJitter</fl> vary each particle's colour in the OKLCH colour space, so that a single motif can yield natural variation in foliage, minerals and confetti.  Overlapping particles are stacked in a random order that is fixed by <fl>Seed</fl>.</p>
-<p><fl>Density</fl>, <fl>Size</fl>, <fl>Rotation</fl>, <fl>Opacity</fl>, <fl>TintAmount</fl>, <fl>HueJitter</fl>, <fl>ChromaJitter</fl>, <fl>LightJitter</fl>, <fl>SizeJitter</fl>, <fl>RotationJitter</fl> and <fl>AspectJitter</fl> accept parameter maps through <class name="FilterEffect" method="SetKey">FilterEffect.SetKey()</class>.  For example, <code>fx.acSetKey('Density', 'noise 0 3')</code> binds the particle density.  Each map is sampled once at a particle's centre, before the particle's random variation is applied, so a particle is never cut by a change in the map.  Raising the mapped density adds particles without moving existing ones.  Percentages in a mapped size refer to the normalised diagonal of the filter region, as for <fl>Size</fl>.</p>
+<p>Particles are placed on a lattice of cells of <fl>CellWidth</fl> by <fl>CellHeight</fl>, anchored at <fl>OriginX</fl> and <fl>OriginY</fl>.  Each cell receives <fl>Density</fl> candidates on average, each displaced at random within its cell by up to <fl>Jitter</fl>.  The longest side of each particle is <fl>Size</fl>, varied by <fl>SizeJitter</fl>, and the motif's aspect ratio is preserved unless <fl>AspectJitter</fl> is set.  <fl>Rotation</fl> and <fl>RotationJitter</fl> turn each particle about its centre, and <fl>FlipX</fl> and <fl>FlipY</fl> mirror a random share of the particles so that asymmetric motifs appear in both orientations.  <fl>Opacity</fl>, <fl>Tint</fl> and <fl>TintAmount</fl> control each particle's appearance, and <fl>HueJitter</fl>, <fl>ChromaJitter</fl> and <fl>LightJitter</fl> vary each particle's colour in the OKLCH colour space, so that a single motif can yield natural variation in foliage, minerals and confetti.  <fl>Spacing</fl> controls overlap within each layer.  Overlapping particles are stacked in a random order that is fixed by <fl>Seed</fl>.</p>
+<p><fl>Density</fl>, <fl>Size</fl>, <fl>Rotation</fl>, <fl>Opacity</fl>, <fl>TintAmount</fl>, <fl>HueJitter</fl>, <fl>ChromaJitter</fl>, <fl>LightJitter</fl>, <fl>SizeJitter</fl>, <fl>RotationJitter</fl> and <fl>AspectJitter</fl> accept parameter maps through <class name="FilterEffect" method="SetKey">FilterEffect.SetKey()</class>.  For example, <code>fx.acSetKey('Density', 'noise 0 3')</code> binds the particle density.  Each map is sampled at a particle's centre, before the particle's random variation is applied, so a particle is never cut by a change in the map.  Percentages in a mapped size refer to the normalised diagonal of the filter region, as for <fl>Size</fl>.</p>
 <p>Particles are drawn over <fl>BkgdFilter</fl>, which can be an earlier effect or a standard source, or over the solid <fl>BkgdColour</fl>, which is transparent by default.</p>
 <p>Set <fl>OutputMode</fl> to <code>HEIGHT</code> to produce a floating-point height map instead of a colour image, so that scattered aggregate, pebbles and flakes can be lit directly by <class name="LightingFX">LightingFX</class>.  Each particle contributes the alpha of its motif as its height, and overlapping particles stack.  See <fl>OutputMode</fl>.</p>
-<p>All placement decisions are a function of <fl>Seed</fl> and the cell coordinates alone, so clipped, partial and full redraws produce identical pixels.</p>
+<p>Particle placement and overlap decisions are deterministic, so clipped, partial and full redraws produce identical pixels.</p>
 <p>Lengths are in primitive units.  Percentages in <fl>CellWidth</fl> and <fl>OriginX</fl> refer to the width of the filter region, and percentages in <fl>CellHeight</fl> and <fl>OriginY</fl> refer to its height.  Percentages in <fl>Size</fl> refer to the normalised diagonal of the filter region (<code>sqrt((width^2 + height^2) / 2)</code>).  The particle sources do not contribute to the default primitive subregion, which is the filter region unless X, Y, Width and Height are set.</p>
 <p>In SVG, the effect is declared with the <code>xvg:feScatter</code> element, its motifs with <code>xvg:particle</code> children and its parameter maps with <code>xvg:param</code> children.  See <fl>XMLDef</fl> and the <class name="SVG">SVG</class> class for the attributes.</p>
-<p>Rendering cost grows with the number of particles and the area each one covers.  The draw fails with <code>ERR::OutOfRange</code> rather than dropping particles if more than one million cells or 250,000 particles would be processed.</p></description>
+<p>Rendering cost grows with the number of particles and the area each one covers.  Draw fails with <code>ERR::OutOfRange</code> if more than one million cells or 250,000 drawn particles would be processed.  With <fl>Spacing</fl>, each layer may use up to one million candidate footprints.</p></description>
     <source>
       <file path="classes/">filter_scatter.cpp</file>
     </source>
@@ -41,7 +41,7 @@
         <param type="INT" name="Height">The height of the region to be drawn.</param>
       </input>
       <description>
-<p>Draw fails with <code>ERR::FieldNotSet</code> if <fl>Particles</fl> is empty, with <code>ERR::InvalidValue</code> if <fl>PeriodX</fl> or <fl>PeriodY</fl> is not a whole number of cells in every layer, and with <code>ERR::OutOfRange</code> if the lattice coordinates of the drawn area exceed 2^52, if more than one million cells would be enumerated across all layers, or if more than 250,000 particles would be drawn.  In <code>HEIGHT</code> <fl>OutputMode</fl>, a <fl>BlendMode</fl> other than <code>OVER</code>, <code>PLUS</code> or <code>LIGHTEN</code> fails with <code>ERR::NoSupport</code>.</p>
+<p>Draw fails with <code>ERR::FieldNotSet</code> if <fl>Particles</fl> is empty, with <code>ERR::InvalidValue</code> if <fl>PeriodX</fl> or <fl>PeriodY</fl> is not a whole number of cells in every layer, and with <code>ERR::OutOfRange</code> if the lattice coordinates of the drawn area exceed 2^52, if more than one million cells would be enumerated across all layers, or if more than 250,000 particles would be drawn.  When <fl>Spacing</fl> is enabled, the cell limit includes neighbouring cells examined for overlap, and the draw also fails with <code>ERR::OutOfRange</code> if a layer requires more than one million candidate footprints. In <code>HEIGHT</code> <fl>OutputMode</fl>, a <fl>BlendMode</fl> other than <code>OVER</code>, <code>PLUS</code> or <code>LIGHTEN</code> fails with <code>ERR::NoSupport</code>.</p>
       </description>
     </action>
 
@@ -140,11 +140,11 @@
 
     <field>
       <name>Density</name>
-      <comment>Expected number of particles per cell.</comment>
+      <comment>Expected number of candidate particles per cell.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
       <description>
-<p>The value must lie in [0, 16] and defaults to 1.  A whole number gives exactly that many particles in every cell, and the fractional part gives the probability of one more.  Raising the density only adds particles, so existing particles keep their positions.  A value of 0 draws the background alone.</p>
+<p>The value must lie in [0, 16] and defaults to 1.  A whole number gives exactly that many candidates in every cell, and the fractional part gives the probability of one more.  When <fl>Spacing</fl> is enabled, competing candidates reduce the number of particles drawn.  Raising the density preserves candidate positions and can change which particles survive. A value of 0 draws the background alone.</p>
       </description>
     </field>
 
@@ -376,6 +376,18 @@
       <type>DOUBLE</type>
       <description>
 <p>Each particle's size is multiplied by a random factor in <code>1 ± SizeJitter</code>.  The value must lie in [0, 1] and defaults to 0.25.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>Spacing</name>
+      <comment>Removes particles whose scaled footprints overlap, controlling overlap within each layer.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>Each particle's footprint is its rotated bounding rectangle, scaled about its centre by this factor.  A candidate is removed if its footprint overlaps the footprint of any candidate stacked above it in the same layer, so the topmost particles always survive.  Footprints that only touch do not overlap.  Every higher candidate is tested, including those that are themselves removed, so the result is a sparse spacing rather than the tightest packing.</p>
+<p>A value of 1 prevents the bounding rectangles of particles from overlapping, although a motif that does not fill its rectangle will leave visible gaps.  Lower values permit partial overlap, and higher values enforce a gap; two particles of equal size and orientation that sit side by side are separated by at least <code>Spacing - 1</code> times their width.  Particles in different <fl>Layers</fl> never compete, and fully transparent particles and motifs without pixels neither compete nor block others.</p>
+<p>The value must lie in [0, 4] and defaults to 0, which disables overlap tests so that all candidates are drawn. Enabling spacing increases the cost of drawing, because neighbouring cells must be examined for every drawn cell.</p>
       </description>
     </field>
 
