@@ -132,7 +132,7 @@ end
    assertPixel(bmp, 21, 12, 0, 255, 255)
 end
 
-@Test function DeleteRepairAndClear()
+@Test function DeleteRepairAndRebuild()
    local scene <close>, filter = newScene()
    local producer = filter.new('OffsetFX', { xOffset=4 })
    local consumer = filter.new('OffsetFX', { input=producer, xOffset=6 })
@@ -163,9 +163,11 @@ end
 
    for iteration in {0 to 2} do
       local ids = array<int> { replacement.id, consumer.id, composite.id }
-      check filter.acClear()
+      composite.free()
+      consumer.free()
+      replacement.free()
       for id in values(ids) do
-         assert(obj.find(id) is nil, f'Clear must free effect {id}')
+         assert(obj.find(id) is nil, f'Effect {id} must be freed before rebuilding')
       end
       replacement = filter.new('OffsetFX', { xOffset=2 + iteration })
       consumer = filter.new('OffsetFX', { xOffset=3 })
@@ -341,10 +343,9 @@ end
    filter.{ width=8192, height=4097 }
    assertRejectedDraw(scene, array<obj> { effect })
 
-   check filter.acClear()
    scene.{ pageWidth=SIZE, pageHeight=SIZE }
    filter.{ width=SIZE, height=SIZE }
-   filter.new('OffsetFX', { xOffset=6 })
+   effect.xOffset = 6
    local repaired <close> = draw(scene)
    assertPixel(repaired, 11, 12, 255, 0, 128)
    assertPixel(repaired, 5, 12, 0, 0, 0)
@@ -488,7 +489,7 @@ end
    assertPixel(repaired, 18, 12, 0, 0, 0)
 end
 
-@Test function ClearDetachesEffectsWithDeferredDestruction()
+@Test function FilterDestructionDetachesLockedEffects()
    local scene <close>, filter = newScene()
    local locked = filter.new('OffsetFX', { xOffset=4 })
    local last = filter.new('OffsetFX', { xOffset=6 })
@@ -497,15 +498,13 @@ end
       assertPixel(bmp, 15, 12, 255, 0, 128)
    end
 
-   local last_id = last.id
+   local locked_id, last_id = locked.id, last.id
    with locked do
-      check filter.acClear()
-      assert(obj.find(last_id) is nil, 'Unlocked effects must be freed during Clear')
-      filter.new('OffsetFX', { xOffset=2 })
-      local rebuilt <close> = draw(scene)
-      assertPixel(rebuilt, 7, 12, 255, 0, 128)
-      assertPixel(rebuilt, 15, 12, 0, 0, 0)
+      filter.free()
+      assert(obj.find(last_id) is nil, 'Destroying the filter must free unlocked effects immediately')
+      assert(locked.prev is nil and locked.next is nil, 'Destroying the filter must detach locked effects')
    end
+   assert(obj.find(locked_id) is nil, 'The locked effect must be freed on unlock')
 end
 
 @Test function DeletionDuringTargetAllocationDiscardsThePlan()

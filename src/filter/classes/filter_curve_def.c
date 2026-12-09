@@ -27,7 +27,6 @@ static const struct ActionArray clFilterCurveActions[] = {
    { AC::GetKey, FILTERCURVE_GetKey },
    { AC::Init, FILTERCURVE_Init },
    { AC::New, FILTERCURVE_New },
-   { AC::NewOwner, FILTERCURVE_NewOwner },
    { AC::SetKey, FILTERCURVE_SetKey },
    { AC::NIL, nullptr }
 };

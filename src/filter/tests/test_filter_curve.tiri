@@ -174,11 +174,11 @@ end
    err, value = getKey(curve, 'bias')
    assert(value is '0.5', f'The constant must be restored, got {value}')
 
-   -- Clearing the filter frees its curves.
+   -- Destroying the filter frees its curves.
 
    local curve_id = curve.id
-   check filter.acClear()
-   assert(obj.find(curve_id) is nil, 'Clearing the filter must free its curves')
+   filter.free()
+   assert(obj.find(curve_id) is nil, 'Destroying the filter must free its curves')
 end
 
 ----------------------------------------------------------------------------------------------------------------------

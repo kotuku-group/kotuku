@@ -393,7 +393,7 @@ static CSTRING turbulence_extension(const extTurbulenceFX *Self, bool IncludePro
    if (Self->PhasePeriod) return "PhasePeriod";
    if (not Self->ColourMap.empty()) return "ColourMap";
    if (not Self->Stops.empty()) return "Stops";
-   if (IncludeProfile and Self->OctaveCurve) return "OctaveProfile";
+   if (IncludeProfile and live_filter_curve(Self->OctaveCurve)) return "OctaveProfile";
    return nullptr;
 }
 
@@ -529,8 +529,8 @@ static ERR TURBULENCEFX_Draw(extTurbulenceFX *Self, struct acDraw *Args)
 
    const bool mapped = not planned_filter_params(Self).empty();
    filter_curve_sampler octave_curve;
-   if (Self->OctaveCurve) {
-      if (auto error = prepare_curve_sampler(Self, extTurbulenceFX::OCTAVE_PROFILE, octave_curve);
+   if (auto curve = live_filter_curve(Self->OctaveCurve)) {
+      if (auto error = prepare_curve_sampler(Self, extTurbulenceFX::OCTAVE_PROFILE, octave_curve, curve);
           error != ERR::Okay) return error;
    }
    filter_param_sampler persistence_map, phase_map, lacunarity_map;

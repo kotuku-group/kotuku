@@ -57,9 +57,6 @@ It is a requirement that VectorFilter objects are owned by the @VectorScene they
 
 *********************************************************************************************************************/
 
-
-//********************************************************************************************************************
-
 extVectorFilter::extVectorFilter(objMetaClass *ClassPtr, OBJECTID ObjectID) noexcept :
    objVectorFilter(ClassPtr, ObjectID), Interface(&glFilterInterface)
 {
@@ -74,58 +71,47 @@ extVectorFilter::extVectorFilter(objMetaClass *ClassPtr, OBJECTID ObjectID) noex
    ColourSpace    = VCS::SRGB; // sRGB is preferred for speed.  The SVG class changes this to linear by default.
 }
 
-/*********************************************************************************************************************
--ACTION-
-Clear: Removes all filter effects and curves, and releases their working storage.
--END-
-*********************************************************************************************************************/
+//********************************************************************************************************************
 
-static ERR VECTORFILTER_Clear(extVectorFilter *Self)
+extVectorFilter::~extVectorFilter()
 {
-   kt::Log log;
+   if (Render or Composing) {
+      kt::Log().warning(ERR::InUse);
+      return;
+   }
 
-   if (Self->Render or Self->Composing) return log.warning(ERR::InUse);
-
-   release_filter_curves(Self); // Before Effects is detached, so that effect-owned curves lose their maps
-   auto detached = std::exchange(Self->Effects, {});
-   Self->ParamMaps.clear();
+   release_filter_curves(this); // Before Effects is detached, so that effect-owned curves lose their maps
+   auto detached = std::exchange(Effects, {});
+   ParamMaps.clear();
    std::vector<OBJECTID> ids;
    ids.reserve(detached.size());
    for (auto effect : detached) {
       ids.push_back(effect->UID);
       clear_filter_references(effect);
       effect->Filter = nullptr;
-      effect->Prev = effect->Next = nullptr;
+      effect->Prev   = effect->Next = nullptr;
       effect->Target = nullptr;
    }
 
-   Self->GraphRevision++;
-   filter_modified(Self);
-   release_filter_surface(Self, Self->LastOutput);
-   if (Self->StepCache) Self->StepCache->clear();
-   auto surfaces = std::exchange(Self->FreeSurfaces, nullptr);
-   Self->SurfaceBytes = 0;
-   auto source_scene = std::exchange(Self->SourceScene, nullptr);
+   GraphRevision++;
+   filter_modified(this);
+   release_filter_surface(this, LastOutput);
+   if (StepCache) StepCache->clear();
+   auto surfaces = std::exchange(FreeSurfaces, nullptr);
+   SurfaceBytes = 0;
+   auto source_scene = std::exchange(SourceScene, nullptr);
    while (surfaces) {
       auto slot = surfaces;
       surfaces = slot->Next;
       delete slot;
    }
+
    if (source_scene) FreeResource(source_scene);
 
    // Callbacks and deferred destruction can change ownership while the detached effects are being freed.
    for (auto id : ids) {
-      if (auto effect = GetObjectPtr(id); effect and (effect->Owner IS Self)) FreeResource(id);
+      if (auto effect = GetObjectPtr(id); effect and (effect->Owner IS this)) FreeResource(id);
    }
-
-   return ERR::Okay;
-}
-
-//********************************************************************************************************************
-
-extVectorFilter::~extVectorFilter()
-{
-   VECTORFILTER_Clear(this);
 }
 
 /*********************************************************************************************************************
@@ -169,6 +155,7 @@ FieldNotSet: The effect's curve slot has no curve.
 static ERR VECTORFILTER_GetKey(extVectorFilter *Self, struct acGetKey *Args)
 {
    if ((not Args) or (not Args->Value)) return ERR::NullArgs;
+
    auto &value = *Args->Value;
    auto key = Args->Key;
    #ifdef UNIT_TESTS
@@ -177,6 +164,7 @@ static ERR VECTORFILTER_GetKey(extVectorFilter *Self, struct acGetKey *Args)
          return ERR::Okay;
       }
    #endif
+
    if (key.empty()) {
       value.clear();
       for (const auto &binding : Self->ParamMaps) {
@@ -201,12 +189,14 @@ static ERR VECTORFILTER_GetKey(extVectorFilter *Self, struct acGetKey *Args)
    filter_key_route route;
    if (auto error = resolve_filter_key(Self, key, route); error != ERR::Okay) return error;
    if (route.Curve) return get_filter_curve_key(route.Curve, route.Key, value);
+
    if (route.CurveSlot) {
       const auto dot = route.Key.find('.');
       const auto curve = find_filter_curve_slot(route.Effect, route.Key.substr(0, dot))->Get(route.Effect);
       if (not curve) return ERR::FieldNotSet;
       return get_filter_curve_key(curve, route.Key.substr(dot + 1), value);
    }
+
    return get_filter_param(route.Effect, route.Key, value);
 }
 
@@ -258,14 +248,17 @@ static ERR VECTORFILTER_SetKey(extVectorFilter *Self, struct acSetKey *Args)
 {
    if (not Args) return ERR::NullArgs;
    filter_key_route route;
+
    if (auto error = resolve_filter_key(Self, Args->Key, route); error != ERR::Okay) return error;
    if (route.Curve) return set_filter_curve_key(route.Curve, route.Key, Args->Value);
+
    if (route.CurveSlot) {
       const auto dot = route.Key.find('.');
       const auto curve = find_filter_curve_slot(route.Effect, route.Key.substr(0, dot))->Get(route.Effect);
       if (not curve) return ERR::FieldNotSet;
       return set_filter_curve_key(curve, route.Key.substr(dot + 1), Args->Value);
    }
+
    return set_filter_param(route.Effect, route.Key, Args->Value);
 }
 
@@ -292,6 +285,7 @@ static ERR VECTORFILTER_Init(extVectorFilter *Self)
 static ERR VECTORFILTER_NewChild(extVectorFilter *Self, struct acNewChild *Args)
 {
    if ((not Args) or (not Args->Object)) return ERR::NullArgs;
+
    if (Self->collecting()) return ERR::MarkedForDeletion;
 
    if (Args->Object->Class->BaseClassID IS CLASSID::FILTEREFFECT) {
@@ -312,9 +306,6 @@ static ERR VECTORFILTER_NewChild(extVectorFilter *Self, struct acNewChild *Args)
       effect->Next = nullptr;
       if (prev) prev->Next = effect;
       Self->GraphRevision++;
-   }
-   else if (Args->Object->classID() IS CLASSID::FILTERCURVE) {
-      register_filter_curve(Self, (extFilterCurve *)Args->Object);
    }
 
    return ERR::Okay;
@@ -486,10 +477,9 @@ ERR bind_filter_xml_input(filter_xml_element &Element, CSTRING Attribute, VSF So
       case VSF::NONE: return ERR::FieldNotSet;
       default: return ERR::NoSupport;
    }
+
    return ERR::Okay;
 }
-
-//********************************************************************************************************************
 
 //********************************************************************************************************************
 // Writes a named input such as the FlowFX field, HalftoneFX tone map or RefractionFX height map.
@@ -596,7 +586,7 @@ struct filter_xml_curves {
       for (const auto &slot : slots) {
          const auto curve = slot.Get(Effect);
          if (not curve) continue;
-         if ((not curve->Implicit) or (not curve->MapBindings.empty()) or (curve->Consumers.size() > 1) or
+         if ((not curve->Implicit) or (not curve->MapBindings.empty()) or (live_curve_consumers(curve) > 1) or
              (std::ranges::count_if(slots, [&](const auto &Slot) { return Slot.Get(Effect) IS curve; }) > 1)) {
             add(curve, filter_effect_curve(Effect, slot.CurveSlotID) ? Index : End);
          }
@@ -1041,9 +1031,12 @@ static bool packed_offscene_format(const objBitmap *Bitmap)
    return true;
 }
 
+//********************************************************************************************************************
+
 static ERR access_offscene_bitmap(objBitmap *Bitmap, std::optional<ScopedObjectAccess> &Lock)
 {
    kt::Log log(__FUNCTION__);
+
    if ((Bitmap->classID() != CLASSID::BITMAP) or (not Bitmap->initialised())) return log.warning(ERR::InvalidObject);
    Lock.emplace(Bitmap);
    if (not Lock->granted()) return log.warning(Lock->error);
@@ -1085,8 +1078,8 @@ static void for_offscene_pixels(const filter_surface_view &View, int Width, int 
 static void write_offscene_bitmap(const filter_surface_view &View, objBitmap *Target)
 {
    const auto &clip = Target->Clip;
-   const int left = std::max(0, clip.Left), top = std::max(0, clip.Top);
-   const int right = std::min(Target->Width, clip.Right), bottom = std::min(Target->Height, clip.Bottom);
+   const int left   = std::max(0, clip.Left), top = std::max(0, clip.Top);
+   const int right  = std::min(Target->Width, clip.Right), bottom = std::min(Target->Height, clip.Bottom);
 
    if (not View.Bitmap) {
       for (int y = top; y < bottom; y++) {
@@ -1096,20 +1089,20 @@ static void write_offscene_bitmap(const filter_surface_view &View, objBitmap *Ta
       return;
    }
 
-   const auto &sf = *View.Bitmap->ColourFormat;
-   const auto &df = *Target->ColourFormat;
-   const int sr = sf.RedPos >> 3, sg = sf.GreenPos >> 3, sb = sf.BluePos >> 3, sa = sf.AlphaPos >> 3;
-   const int dr = df.RedPos >> 3, dg = df.GreenPos >> 3, db = df.BluePos >> 3, da = df.AlphaPos >> 3;
+   const auto &sf       = *View.Bitmap->ColourFormat;
+   const auto &df       = *Target->ColourFormat;
+   const int sr         = sf.RedPos >> 3, sg = sf.GreenPos >> 3, sb = sf.BluePos >> 3, sa = sf.AlphaPos >> 3;
+   const int dr         = df.RedPos >> 3, dg = df.GreenPos >> 3, db = df.BluePos >> 3, da = df.AlphaPos >> 3;
    const bool has_alpha = (Target->Flags & BMF::ALPHA_CHANNEL) != BMF::NIL;
-   const bool premul = has_alpha and ((Target->Flags & BMF::PREMUL) != BMF::NIL);
-   const bool linear = Target->ColourSpace IS CS::LINEAR_RGB;
+   const bool premul    = has_alpha and ((Target->Flags & BMF::PREMUL) != BMF::NIL);
+   const bool linear    = Target->ColourSpace IS CS::LINEAR_RGB;
 
    for (int y = top; y < bottom; y++) {
-      auto dest = Target->Data + std::ptrdiff_t(y) * Target->LineWidth;
+      auto dest    = Target->Data + std::ptrdiff_t(y) * Target->LineWidth;
       const int ly = y - View.OriginY;
       const bool row_valid = (ly >= View.Valid.top) and (ly < View.Valid.bottom);
       for (int x = left; x < right; x++) {
-         auto pixel = dest + std::ptrdiff_t(x) * 4;
+         auto pixel   = dest + std::ptrdiff_t(x) * 4;
          const int lx = x - View.OriginX;
          if ((not row_valid) or (lx < View.Valid.left) or (lx >= View.Valid.right)) {
             ((uint32_t *)pixel)[0] = 0;
@@ -1120,15 +1113,15 @@ static void write_offscene_bitmap(const filter_surface_view &View, objBitmap *Ta
          const int alpha = src[sa];
          int red = src[sr], green = src[sg], blue = src[sb];
          if (linear) {
-            red = glLinearRGB.convert(red);
+            red   = glLinearRGB.convert(red);
             green = glLinearRGB.convert(green);
-            blue = glLinearRGB.convert(blue);
+            blue  = glLinearRGB.convert(blue);
          }
 
          if (premul) {
-            red = (red * alpha + 127) / 255;
+            red   = (red * alpha + 127) / 255;
             green = (green * alpha + 127) / 255;
-            blue = (blue * alpha + 127) / 255;
+            blue  = (blue * alpha + 127) / 255;
          }
 
          if (has_alpha) pixel[da] = uint8_t(alpha);
@@ -1307,6 +1300,7 @@ static ERR VECTORFILTER_RenderTo(extVectorFilter *Self, struct vf::RenderTo *Arg
 
    std::optional<ScopedObjectAccess> target_lock;
    if (auto error = access_offscene_bitmap(Args->Target, target_lock); error != ERR::Okay) return error;
+
    auto target = Args->Target;
    if ((target->Width < 1) or (target->Height < 1) or (target->Width > 0xffff) or (target->Height > 0xffff)) {
       return log.warning(ERR::OutOfRange);
@@ -1326,6 +1320,8 @@ static ERR VECTORFILTER_RenderTo(extVectorFilter *Self, struct vf::RenderTo *Arg
 
    return render_filter_offscene(Self, request);
 }
+
+//********************************************************************************************************************
 
 #include "filter_def.c"
 

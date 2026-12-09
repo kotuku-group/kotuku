@@ -169,9 +169,10 @@ end
 
    check consumer.acSetKey('Jitter', 'SourceAlpha 0 1 alpha')
    assert(not rejected(scene), 'A standard source must be accepted as a producer')
-   check filter.acClear()
+   consumer.free()
    local err, value = getKey(filter, '')
-   assert((value ?? '') is '', f'Clearing the filter must remove its parameter table, got {value}')
+   assert((err is ERR_Okay) and ((value ?? '') is ''),
+      f'Deleting the last mapped effect must remove its binding, got {value}')
 end
 
 ----------------------------------------------------------------------------------------------------------------------

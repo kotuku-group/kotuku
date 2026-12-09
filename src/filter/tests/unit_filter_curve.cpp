@@ -542,11 +542,9 @@ struct extCurveTestFX : extFilterEffect {
 
 constexpr uint16_t PROFILE_SLOT = 1;
 
-const filter_curve_slot glProfileSlot[] = { {
-   "Profile", "profile", PROFILE_SLOT,
-   +[](const extFilterEffect *Effect) { return ((const extCurveTestFX *)Effect)->Profile; },
-   +[](extFilterEffect *Effect, extFilterCurve *Curve) { ((extCurveTestFX *)Effect)->Profile = Curve; }
-} };
+const filter_curve_slot glProfileSlot[] = {
+   make_filter_curve_slot<extCurveTestFX, &extCurveTestFX::Profile>("Profile", "profile", PROFILE_SLOT)
+};
 
 const filter_effect_extension glCurveConsumer = { .Curves = glProfileSlot };
 const filter_effect_extension glScalarField = { {}, filter_surface_format::SCALAR_F32 };
@@ -629,6 +627,105 @@ extFilterCurve * create_curve(OBJECTID Owner, CSTRING Name, std::string_view Exp
       return nullptr;
    }
    return curve;
+}
+
+//********************************************************************************************************************
+// A pending curve stores map settings locally and joins the final filter only when initialised.
+
+bool test_curve_initialisation(kt::Log &Log)
+{
+   lookup_scene scene;
+   lookup_scene other_scene;
+   CHECK(scene.ready() and other_scene.ready(), "Scene setup failed");
+   CHECK(CheckAction(scene.Filter, AC::Clear) IS ERR::False, "VectorFilter must not expose the Clear action");
+   auto producer = ramp_producer(scene, "ramp");
+   CHECK(producer, "Producer creation failed");
+
+   extFilterCurve::create curve;
+   extFilterCurve::create moved;
+   CHECK(curve.ok() and moved.ok(), "Curve creation failed");
+   for (auto object : { curve.get(), moved.get() }) {
+      CHECK(object->setOwner(scene.Filter) IS ERR::Okay, "Curve assignment failed");
+      CHECK(FILTERCURVE_SET_Expression(object, "Bias(bias=0.25)") IS ERR::Okay, "Expression setup failed");
+      CHECK(set_filter_curve_key(object, "bias", "ramp -1 1") IS ERR::Okay, "Pre-init map setup failed");
+   }
+   CHECK(scene.Filter->Curves.empty() and scene.Filter->MappedCurves.empty(), "Pending curves must stay local");
+
+   std::string value;
+   CHECK(get_filter_curve_key(curve.get(), "bias", value) IS ERR::Okay and value.starts_with("in=#"),
+      "Reading a pending map must resolve its producer");
+   CHECK(curve->init() IS ERR::Okay, "Curve initialisation failed");
+   CHECK(scene.Filter->Curves.size() IS 1 and scene.Filter->MappedCurves.size() IS 1,
+      "Initialisation must register the curve and its map");
+   CHECK(curve->MapBindings.front().Binding.Reference IS producer, "Initialisation must resolve the producer");
+
+   CHECK(moved->setOwner(other_scene.Filter) IS ERR::Okay and moved->init() IS ERR::Okay,
+      "Initialising in another filter failed");
+   CHECK(moved->Filter IS other_scene.Filter and moved->MapBindings.empty(), "A foreign map must be discarded");
+
+   extFilterCurve::create pending(NF::LOCAL);
+   CHECK(pending.ok() and pending->setOwner(scene.Filter) IS ERR::Okay, "Pending curve setup failed");
+   const auto pending_id = pending.detach()->UID;
+   (void)curve.detach();
+   CHECK(FreeResource(std::exchange(scene.Filter, nullptr)) IS ERR::Okay, "Filter destruction failed");
+   CHECK(not GetObjectPtr(pending_id), "Destroying the filter must free pending children");
+   return true;
+}
+
+//********************************************************************************************************************
+// A shared curve must retain the same filter as its consumer for the lifetime of the attachment.
+
+bool test_attachment_ownership(kt::Log &Log)
+{
+   lookup_scene scene;
+   lookup_scene other_scene;
+   CHECK(scene.ready() and other_scene.ready(), "Scene setup failed");
+   curve_capture capture;
+   auto consumer = capture.create(scene, "consumer");
+   CHECK(consumer, "Effect creation failed");
+
+   kt::Create<extFilterCurve> standalone({ fl::Name("standalone") });
+   auto shared = create_curve(scene.Filter->UID, "shared", "Linear()");
+   auto foreign = create_curve(other_scene.Filter->UID, "foreign", "Invert()");
+   CHECK(standalone.ok() and shared and foreign, "Curve creation failed");
+   CHECK(set_effect_curve(consumer, PROFILE_SLOT, shared) IS ERR::Okay, "Same-filter attachment failed");
+   CHECK(set_effect_curve(consumer, PROFILE_SLOT, standalone.get()) IS ERR::InvalidValue,
+      "A standalone curve must be rejected");
+   CHECK(set_effect_curve(consumer, PROFILE_SLOT, foreign) IS ERR::InvalidValue,
+      "A curve from another filter must be rejected");
+   CHECK(filter_effect_curve(consumer, PROFILE_SLOT) IS shared, "A rejected attachment must preserve the slot");
+   CHECK(shared->setOwner(other_scene.Filter) IS ERR::Immutable, "A shared curve must retain its owner");
+
+   kt::Create<extCurveTestFX> pending;
+   CHECK(pending.ok() and (pending->setOwner(scene.Filter) IS ERR::Okay), "Pending effect creation failed");
+   pending->FilterExtension = &glCurveConsumer;
+   auto child = create_curve(pending->UID, "child", "Invert()");
+   CHECK(child, "Effect-owned curve creation failed");
+   CHECK(set_effect_curve(consumer, PROFILE_SLOT, child) IS ERR::InvalidValue,
+      "Sharing requires an initialised owning effect");
+   CHECK(set_effect_curve(pending.get(), PROFILE_SLOT, shared) IS ERR::Okay, "Pre-init attachment failed");
+   CHECK(std::ranges::find(shared->Consumers, pending->UID) != shared->Consumers.end(),
+      "A pending curve assignment must register a consumer");
+   CHECK(pending->setOwner(other_scene.Filter) IS ERR::Okay, "Moving to another filter failed");
+   CHECK(not filter_effect_curve(pending.get(), PROFILE_SLOT), "The old filter's curve must be detached");
+   CHECK(std::ranges::find(shared->Consumers, pending->UID) IS shared->Consumers.end(),
+      "Moving to another filter must unregister the consumer");
+   CHECK(set_effect_curve(pending.get(), PROFILE_SLOT, foreign) IS ERR::Okay, "New filter attachment failed");
+   CHECK(pending->setOwner(scene.Scene.get()) IS ERR::Okay, "Moving out of a filter failed");
+   CHECK(not filter_effect_curve(pending.get(), PROFILE_SLOT), "Leaving a filter must detach its shared curve");
+   CHECK(std::ranges::find(foreign->Consumers, pending->UID) IS foreign->Consumers.end(),
+      "Leaving a filter must unregister the consumer");
+   FreeResource(foreign);
+   CHECK(pending->setOwner(other_scene.Filter) IS ERR::Okay, "Moving back into a filter failed");
+   CHECK(not filter_effect_curve(pending.get(), PROFILE_SLOT), "A deleted curve must not resolve after moving back");
+   CHECK(set_effect_curve(pending.get(), PROFILE_SLOT, child) IS ERR::Okay, "Effect-owned attachment failed");
+   CHECK(pending->setOwner(scene.Filter) IS ERR::Okay, "Returning to the original filter failed");
+   CHECK(filter_effect_curve(pending.get(), PROFILE_SLOT) IS child, "An effect-owned curve must follow its effect");
+   CHECK(pending->init() IS ERR::Okay, "Effect initialisation failed");
+   CHECK(std::ranges::find(child->Consumers, pending->UID) != child->Consumers.end(),
+      "Effect must remain registered as a consumer after initialisation");
+   CHECK(set_effect_curve(consumer, PROFILE_SLOT, child) IS ERR::Okay, "Effect-owned sharing failed");
+   return true;
 }
 
 //********************************************************************************************************************
@@ -823,7 +920,7 @@ bool test_cache_key(kt::Log &Log)
 }
 
 //********************************************************************************************************************
-// SetKey and GetKey forwarding through the effect and the filter, and Clear.
+// SetKey and GetKey forwarding through the effect and filter, curve reset, and filter destruction.
 
 bool test_forwarding(kt::Log &Log)
 {
@@ -871,14 +968,13 @@ bool test_forwarding(kt::Log &Log)
    CHECK(value.find(listed) != std::string::npos, "The filter's key list '%s' must include '%s'", value.c_str(),
       listed.c_str());
 
-   // Clear resets the curve and drops its maps; clearing the filter frees its curves.
+   // Clear resets the curve and drops its maps.  Destroying the filter frees its curves.
 
    CHECK(acClear(curve) IS ERR::Okay, "Clearing the curve failed");
    CHECK((curve->ExpressionText IS "Linear()") and curve->MapBindings.empty(), "Clear must reset the curve");
    const auto curve_id = curve->UID;
-   CHECK(acClear(scene.Filter) IS ERR::Okay, "Clearing the filter failed");
-   CHECK(not GetObjectPtr(curve_id), "Clearing the filter must free its curves");
-   CHECK(scene.Filter->Curves.empty(), "Clearing the filter must empty its curve list");
+   CHECK(FreeResource(std::exchange(scene.Filter, nullptr)) IS ERR::Okay, "Filter destruction failed");
+   CHECK(not GetObjectPtr(curve_id), "Destroying the filter must free its curves");
    return true;
 }
 
@@ -916,6 +1012,8 @@ void filter_curve_unit_tests(int &Passed, int &Total)
    }
 
    static constexpr std::pair<CSTRING, bool (*)(kt::Log &)> filter_tests[] = {
+      { "curve_initialisation", curve_tests::test_curve_initialisation },
+      { "attachment_ownership", curve_tests::test_attachment_ownership },
       { "map_binding", curve_tests::test_map_binding },
       { "graph_rules", curve_tests::test_graph_rules },
       { "cache_key", curve_tests::test_cache_key },

@@ -578,8 +578,9 @@ static ERR CONTOURFX_Draw(extContourFX *Self, struct acDraw *Args)
       signed_distance::precision::BINARY : signed_distance::precision::ANTI_ALIASED;
    const bool normalised = Self->Units IS CNU::NORMALISED;
    filter_curve_sampler profile;
-   if (Self->ProfileCurve) {
-      if (auto error = prepare_curve_sampler(Self, extContourFX::PROFILE, profile); error != ERR::Okay) return error;
+   if (auto curve = live_filter_curve(Self->ProfileCurve)) {
+      if (auto error = prepare_curve_sampler(Self, extContourFX::PROFILE, profile, curve);
+          error != ERR::Okay) return error;
    }
    const bool normalise_during_transform = (bitmap or normalised or profile.Program) and
       (not distance.empty()) and (range_px < std::numeric_limits<float>::min());

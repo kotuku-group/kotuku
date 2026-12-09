@@ -33,13 +33,6 @@
 
   <actions>
     <action>
-      <name>Clear</name>
-      <comment>Removes all filter effects and curves, and releases their working storage.</comment>
-      <prototype>ERR acClear(*Object)</prototype>
-      <tiriPrototype>err = Object.acClear()</tiriPrototype>
-    </action>
-
-    <action>
       <name>GetKey</name>
       <comment>Read the parameter maps bound to the filter's effects, or the parameters of its curves.</comment>
       <prototype>ERR acGetKey(*Object, std::string_view Key, std::string &amp;Value)</prototype>

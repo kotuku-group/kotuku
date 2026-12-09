@@ -555,8 +555,11 @@ static ERR WEAVEFX_Draw(extWeaveFX *Self, struct acDraw *Args)
    const uint64_t seed = uint64_t(Self->Seed);
    const bool use_relief = relief or (colour and (bounds(WEAVE_PARAM_SHADING, Self->Shading).second > 0.0));
    filter_curve_sampler profile;
-   if (use_relief and Self->ProfileCurve) {
-      if (auto error = prepare_curve_sampler(Self, extWeaveFX::PROFILE, profile); error != ERR::Okay) return error;
+   if (use_relief) {
+      if (auto curve = live_filter_curve(Self->ProfileCurve)) {
+         if (auto error = prepare_curve_sampler(Self, extWeaveFX::PROFILE, profile, curve);
+             error != ERR::Okay) return error;
+      }
    }
    const auto preset = flow_profile_preset(profile);
    auto width_ratio = [](const Unit &Width, double Spacing) {

@@ -112,6 +112,7 @@ void clear_filter_references(extFilterEffect *Effect, objFilterEffect *Producer)
             if (input.Contract.Optional and (input.Source IS VSF::REFERENCE)) input.Source = VSF::NONE;
          }
       }
+      detach_filter_curves(Effect, Producer);
    }
 }
 

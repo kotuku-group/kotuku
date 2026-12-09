@@ -965,8 +965,9 @@ static ERR draw_flow_folds(flow_draw_context &Ctx)
    envelope_params.Octaves = 1;
    const flow_field_sampler envelope(envelope_params);
    filter_curve_sampler profile;
-   if (Self->ProfileCurve) {
-      if (auto error = prepare_curve_sampler(Self, extFlowFX::PROFILE, profile); error != ERR::Okay) return error;
+   if (auto curve = live_filter_curve(Self->ProfileCurve)) {
+      if (auto error = prepare_curve_sampler(Self, extFlowFX::PROFILE, profile, curve);
+          error != ERR::Okay) return error;
    }
    const auto preset = flow_profile_preset(profile);
    const auto cross_section = preset.value_or(FLP::CYLINDER);
@@ -1684,8 +1685,9 @@ static ERR draw_flow_streamlines(flow_draw_context &Ctx)
    const int64_t scene_sub_x = (int64_t(render.VectorClip.left) * ss) - halo_sub;
    const int64_t scene_sub_y = (int64_t(render.VectorClip.top) * ss) - halo_sub;
    filter_curve_sampler profile_curve;
-   if (Self->ProfileCurve) {
-      if (auto error = prepare_curve_sampler(Self, extFlowFX::PROFILE, profile_curve); error != ERR::Okay) return error;
+   if (auto curve = live_filter_curve(Self->ProfileCurve)) {
+      if (auto error = prepare_curve_sampler(Self, extFlowFX::PROFILE, profile_curve, curve);
+          error != ERR::Okay) return error;
    }
    const auto preset = flow_profile_preset(profile_curve);
 

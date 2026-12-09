@@ -7806,7 +7806,6 @@ class objVectorFilter : public Object {
 
    // Action stubs
 
-   inline ERR clear() noexcept { return Action(AC::Clear, this, nullptr); }
    inline ERR getKey(std::string_view Key, std::string &Value) noexcept {
       struct acGetKey args = { Key, &Value };
       auto error = Action(AC::GetKey, this, &args);

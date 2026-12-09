@@ -102,10 +102,13 @@ static ERR FILTEREFFECT_Init(extFilterEffect *Self)
    kt::Log log;
 
    if ((not Self->Filter) or (Self->Owner != Self->Filter)) return log.warning(ERR::UnsupportedOwner);
+   auto filter = Self->Filter;
+   if (auto error = filter->lock(0); error != ERR::Okay) return error;
+   const auto unlock = kt::Defer([&]() { filter->unlock(); });
 
    // Resolve the implicit input once, using the current authored order.
    if (Self->SourceType IS VSF::PREVIOUS) {
-      const auto &effects = Self->Filter->Effects;
+      const auto &effects = filter->Effects;
 
       auto position = std::ranges::find(effects, Self);
       if (position IS effects.end()) return log.warning(ERR::InvalidState);
@@ -117,7 +120,7 @@ static ERR FILTEREFFECT_Init(extFilterEffect *Self)
       else Self->SourceType = VSF::GRAPHIC;
    }
 
-   filter_modified(Self->Filter); // An effect added to a live filter changes its output
+   filter_modified(filter); // An effect added to a live filter changes its output
    return ERR::Okay;
 }
 
@@ -165,6 +168,8 @@ static ERR FILTEREFFECT_NewOwner(extFilterEffect *Self, struct acNewOwner *Args)
 {
    if ((not Args) or (not Args->NewOwner)) return ERR::NullArgs;
    if (Self->initialised() and (Args->NewOwner != Self->Owner)) return ERR::Immutable;
+
+   // Edge-case handling if the owner changes prior to initialisation
 
    if (Self->Filter and (Args->NewOwner != Self->Filter)) {
       clear_filter_references(Self);
