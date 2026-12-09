@@ -11,8 +11,7 @@ local focalEllipse, contourShape, distalShape, uiEvent
 -- Keep the controls alive after buildScene() returns; slider callbacks hold only weak widget references.
 local slResolution, slRadius, slGamma
 local cmbInterpolation, cmbHue
--- The Cellular pattern is a filter rather than a gradient: CellularFX generates the field and GradientMapFX colours it.
-local cellularFX, cellularMap
+local patterns = { }
 
 radiusChanged    = function() end
 glSpreadMethod   = VSPREAD_REFLECT
@@ -114,33 +113,120 @@ function createGradient(ClassName:str!, Options:table!):obj
 end
 
 ----------------------------------------------------------------------------------------------------------------------
--- The Cellular pattern renders CellularFX as an unclamped height field and colours it with GradientMapFX, which
--- supports the same ramp settings as the gradients.  The filter covers the gradient viewport, so cell sizes are in
--- pixels.  The rectangle fill is only a coverage mask for the filter, so it must be opaque.
+-- Each pattern produces a scalar field.  GradientMapFX provides the same ramp controls as the vector gradients.
+-- The filter covers the viewport, with pattern dimensions specified in pixels unless marked as percentages.
 
-function createCellular():obj
-   if not cellularMap then
-      local filter = viewport.scene.new('VectorFilter', {
-         units = VUNIT_USERSPACE, x = 0, y = 0, width = '100%', height = '100%', colourSpace = VCS_SRGB
+function createPattern(Name:str!):table
+   local filter = viewport.scene.new('VectorFilter', {
+      units = VUNIT_USERSPACE, primitiveUnits = VUNIT_USERSPACE,
+      x = 0, y = 0, width = '100%', height = '100%', colourSpace = VCS_SRGB
+   })
+   local field:obj, resize:func
+   local input_min, input_max = 0, 1
+   local seed = 20260615
+
+   if Name is 'Cellular' then
+      field = filter.new('CellularFX', {
+         outputMode = FOM_HEIGHT, seed = seed, worleyMode = WLF_F2_F1, worleyMetric = WLM_EUCLIDEAN, jitter = 0.35
       })
-      check viewport.scene.mtAddDef('CellularPattern', filter)
-
-      cellularFX = filter.new('CellularFX', {
-         outputMode   = FOM_HEIGHT,
-         seed         = 20260615,
-         worleyMode   = WLF_F2_F1,
-         worleyMetric = WLM_EUCLIDEAN,
-         jitter       = 0.35,
-         cellWidth    = glRadius,
-         cellHeight   = glRadius
+      input_max = 0.6
+      resize = function(Radius:num!)
+         field.cellWidth  = Radius
+         field.cellHeight = Radius
+      end
+   elseif Name is 'Gabor' then
+      field = filter.new('GaborFX', {
+         outputMode = FOM_HEIGHT, mode = GBM_PHASOR, seed = seed, angle = 25, density = 16
       })
-
-      cellularMap = filter.new('GradientMapFX', { input = cellularFX, inputMin = 0, inputMax = 0.6 })
+      resize = function(Radius:num!)
+         field.wavelength = math.max(12, Radius)
+      end
+   elseif Name is 'Cell Structure' then
+      field = filter.new('CellStructureFX', {
+         outputMode = FOM_HEIGHT, shiftX = seed / 256, featureMixture = CSF_POSITIVE_GABOR,
+         featureAnisotropy = 1.6, featureOrientation = 45, featureCycles = 1.5
+      })
+      resize = function(Radius:num!)
+         field.resolution = math.max(1, math.floor(Radius + 0.5))
+      end
+   elseif Name is 'Paving' then
+      field = filter.new('PavingFX', {
+         outputMode = FOM_HEIGHT, seed = seed, layout = LAY_RUNNING, mode = LMD_HEIGHT, heightJitter = 0.5
+      })
+      resize = function(Radius:num!)
+         local width = math.max(12, Radius * 0.75)
+         field.elementWidth  = width
+         field.elementHeight = width * 0.5
+         field.jointWidth    = width * 0.06
+         field.bevelWidth    = width * 0.08
+      end
+   elseif Name is 'Flow' then
+      field = filter.new('FlowFX', { mode = FLM_FOLDS, seed = seed, fieldStrength = 0.5 })
+      resize = function(Radius:num!)
+         local wavelength = math.max(24, Radius)
+         field.wavelengthX = wavelength
+         field.wavelengthY = wavelength
+         field.foldLength  = wavelength * 0.5
+         field.strandWidth = wavelength * 0.5
+      end
+   elseif Name is 'Contour Bands' then
+      -- Keep the silhouette inside an opaque preview so that the field includes the exterior as well.
+      local silhouette = viewport.scene.new('VectorEllipse', {
+         cx = '50%', cy = '50%', radiusX = '28%', radiusY = '20%', fill = 'white'
+      })
+      local mask = filter.new('SourceFX', { source = silhouette })
+      field = filter.new('ContourFX', { input = mask, range = 1024 })
+      input_max = 24
+   elseif Name is 'Halftone' then
+      local position = filter.new('MathFX', { operator = MTH_POSITION, outputMode = FOM_VECTOR })
+      local tone = filter.new('MathFX', { input = position, operator = MTH_VEC_X })
+      local dots = filter.new('HalftoneFX', { toneMap = tone, outputMode = FOM_HEIGHT, angle = 20 })
+      -- The same tone field controls dot size and varies the ramp colour across the screen.
+      field = filter.new('MathFX', { input = dots, mix = tone, operator = MTH_MULTIPLY })
+      resize = function(Radius:num!)
+         dots.spacing = math.max(4, Radius * 0.2)
+      end
+   elseif Name is 'Math Waves' then
+      local position = filter.new('MathFX', { operator = MTH_POSITION, outputMode = FOM_VECTOR })
+      local phase = filter.new('MathFX', { input = position, operator = MTH_MULTIPLY, outputMode = FOM_VECTOR })
+      local waves = filter.new('MathFX', { input = phase, operator = MTH_SIN, outputMode = FOM_VECTOR })
+      field = filter.new('MathFX', { input = waves, operator = MTH_DOT, valueB = { 0.5, 0.5 } })
+      input_min = -1
+      resize = function(Radius:num!)
+         local phase_x = math.pi * 800 / math.max(20, Radius)
+         phase.valueB = { phase_x, phase_x * 0.75 }
+      end
+   else
+      raise f'Unknown gradient pattern: {Name}'
    end
 
-   rect.fill   = 'white'
-   rect.filter = 'url(#CellularPattern)'
-   return cellularMap
+   local map = filter.new('GradientMapFX', { input = field, inputMin = input_min, inputMax = input_max })
+   if Name is 'Contour Bands' then
+      -- Change band spacing on the mapper so the distance field can be reused.
+      resize = function(Radius:num!)
+         map.repeat = 100 / math.max(8, Radius)
+      end
+   end
+
+   local drag = function(Event:table!)
+      local x = math.max(0, math.min(1, Event.x / gradientVP.width))
+      local y = math.max(0, math.min(1, Event.y / gradientVP.height))
+      local span = input_max - input_min
+      if Name is 'Cellular' then
+         map.inputMin = x * 0.9
+         map.inputMax = map.inputMin + 0.05 + y * 1.5
+      else
+         -- Horizontal movement shifts the window.  Vertical movement changes its width about the centre.
+         local centre = (input_min + input_max) * 0.5 + (x - 0.5) * span
+         local half_span = (0.1 + y * 0.8) * span
+         map.inputMin = centre - half_span
+         map.inputMax = centre + half_span
+      end
+   end
+
+   local definition = Name.replace(' ', '') .. 'Pattern'
+   check viewport.scene.mtAddDef(definition, filter)
+   return { map = map, resize = resize, drag = drag, url = f'url(#{definition})' }
 end
 
 ----------------------------------------------------------------------------------------------------------------------
@@ -305,24 +391,6 @@ function selectGradient(Text):obj
       radiusChanged = function(Radius:num!)
          distalShape?.radius = Radius
       end
-   elseif Text is 'Cellular' then
-      gradient = createCellular()
-      cellularFX.cellWidth  = glRadius
-      cellularFX.cellHeight = glRadius
-
-      -- Dragging selects the range of distances that the colours span.  The horizontal position raises the
-      -- distance mapped to the first colour, and the vertical position widens the range above it.
-
-      uiEvent = function(ev)
-         local input_min = (ev.x / gradientVP.width) * 0.9
-         gradient.inputMin = input_min
-         gradient.inputMax = input_min + 0.05 + ((ev.y / gradientVP.height) * 1.5)
-      end
-
-      radiusChanged = function(Radius:num!)
-         cellularFX?.cellWidth  = Radius
-         cellularFX?.cellHeight = Radius
-      end
    elseif Text is 'Linear' then
       gradient = createGradient('GradientLinear', {
          units='boundingBox', spreadMethod=glSpreadMethod,
@@ -353,6 +421,18 @@ function selectGradient(Text):obj
          gouraudColours[0][2] = 1.0 - (ev.x / gradientVP.width)
          applyGouraudMesh(gradient)
       end
+   else
+      local pattern = patterns[Text]
+      if not pattern then
+         pattern = createPattern(Text)
+         patterns[Text] = pattern
+      end
+      rect.fill   = 'white'
+      rect.filter = pattern.url
+      gradient = pattern.map
+      radiusChanged = pattern.resize
+      radiusChanged(glRadius)
+      uiEvent = pattern.drag
    end
 
    gradient.gamma         = glGamma
@@ -404,8 +484,16 @@ function buildScene()
          { label='Contour' },
          { label='Contour Path' },
          { label='Distal' },
+         { label='Gouraud' },
+         { group = 'Filters' },
+         { label='Math Waves' },
+         { label='Halftone' },
          { label='Cellular' },
-         { label='Gouraud' }
+         { label='Gabor' },
+         { label='Cell Structure' },
+         { label='Paving' },
+         { label='Flow' },
+         { label='Contour Bands' }
       },
       events = {
          activate = function(Item:table!)
