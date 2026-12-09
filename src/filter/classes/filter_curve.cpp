@@ -978,9 +978,9 @@ static const FieldArray clFilterCurveFields[] = {
 
 //********************************************************************************************************************
 
-ERR init_filtercurve(void)
+ERR init_filtercurve(OBJECTPTR &Class)
 {
-   clFilterCurve = objMetaClass::create::global(
+   Class = objMetaClass::create::global(
       fl::BaseClassID(CLASSID::FILTERCURVE),
       fl::Name("FilterCurve"),
       fl::Category(CCF::GRAPHICS),
@@ -991,7 +991,7 @@ ERR init_filtercurve(void)
       fl::Size(sizeof(extFilterCurve)),
       fl::Path(MOD_PATH));
 
-   return clFilterCurve ? ERR::Okay : ERR::AddClass;
+   return Class ? ERR::Okay : ERR::AddClass;
 }
 
 #ifdef UNIT_TESTS

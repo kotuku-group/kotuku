@@ -151,7 +151,7 @@ class extCellStructureFX : public extFilterEffect {
 
    filter_named_input FieldInput { "Field", { .Kind = filter_input_kind::VECTOR_MAP, .ContributesRegion = false,
       .Optional = true, .XChannel = filter_map_channel::RED, .YChannel = filter_map_channel::GREEN,
-      .Interpolation = filter_interpolation::BILINEAR, .Edge = FEM::CLAMP, .WholeProducer = true } };
+      .Interpolation = filter_interpolation::BILINEAR, .Edge = FEM::CLAMP, .WholeProducer = true }, "field" };
 
    filter_effect_extension Extension {
       .Inputs = { &FieldInput, 1 },
@@ -1433,9 +1433,9 @@ static const FieldArray clCellStructureFXFields[] = {
 
 //********************************************************************************************************************
 
-ERR init_cellstructurefx(void)
+ERR init_cellstructurefx(OBJECTPTR &Class)
 {
-   clCellStructureFX = objMetaClass::create::global(
+   Class = objMetaClass::create::global(
       fl::BaseClassID(CLASSID::FILTEREFFECT),
       fl::ClassID(CLASSID::CELLSTRUCTUREFX),
       fl::Name("CellStructureFX"),
@@ -1445,7 +1445,39 @@ ERR init_cellstructurefx(void)
       fl::Size(sizeof(extCellStructureFX)),
       fl::Path(MOD_PATH));
 
-   return clCellStructureFX ? ERR::Okay : ERR::AddClass;
+   return Class ? ERR::Okay : ERR::AddClass;
+}
+
+//********************************************************************************************************************
+// Account for the local pavement and for the distance turbulence can move the field lookup.
+
+static std::pair<double, double> cellstructure_map_reach(const extFilterEffect *Base,
+   const filter_render_context &Render, bool, bool StandardField)
+{
+   if (not StandardField) return {};
+
+   const auto &fx = *(const extCellStructureFX *)Base;
+   if (not fx.uses_field()) return {};
+
+   primitive_frame frame;
+   if (not frame.init(Render)) return {};
+   const auto domain = frame.map(Render.FilterRegion);
+   const auto to_scene = frame.transform(Render.ToScene);
+   pf::raster_domain raster;
+   if (not cellstructure_raster(domain, to_scene, frame, raster, fx.periodic())) return {};
+   auto from_lattice = cellstructure_affine(domain, raster, fx.params().Transform, fx.periodic());
+   if (not invert_filter_transform(from_lattice)) return {};
+   from_lattice *= to_scene;
+   constexpr double pavement_reach = 3; // The local search reaches a neighbouring tile in each direction.
+   const double gain = fx.WarpGain;
+   const double warp = fx.WarpAmplitude * (1 + gain + gain * gain + gain * gain * gain);
+   const double warp_x = warp * domain.width(), warp_y = warp * domain.height();
+   return {
+      pavement_reach * (std::abs(from_lattice.sx) + std::abs(from_lattice.shx)) +
+         warp_x * std::abs(to_scene.sx) + warp_y * std::abs(to_scene.shx) + 2,
+      pavement_reach * (std::abs(from_lattice.shy) + std::abs(from_lattice.sy)) +
+         warp_x * std::abs(to_scene.shy) + warp_y * std::abs(to_scene.sy) + 2
+   };
 }
 
 //********************************************************************************************************************
@@ -1469,35 +1501,7 @@ filter_operation describe_cellstructurefx(const extFilterEffect *Effect)
       },
       .Format = ((const extCellStructureFX *)Effect)->OutputMode IS FOM::HEIGHT ?
                 filter_surface_format::SCALAR_F32 : filter_surface_format::RGBA8,
-      .LocalCoordinates = true
-   };
-}
-
-//********************************************************************************************************************
-// Account for the local pavement and for the distance turbulence can move the field lookup.
-
-std::pair<double, double> cellstructure_map_reach(const extFilterEffect *Base, const filter_render_context &Render)
-{
-   const auto &fx = *(const extCellStructureFX *)Base;
-   if (not fx.uses_field()) return {};
-
-   primitive_frame frame;
-   if (not frame.init(Render)) return {};
-   const auto domain = frame.map(Render.FilterRegion);
-   const auto to_scene = frame.transform(Render.ToScene);
-   pf::raster_domain raster;
-   if (not cellstructure_raster(domain, to_scene, frame, raster, fx.periodic())) return {};
-   auto from_lattice = cellstructure_affine(domain, raster, fx.params().Transform, fx.periodic());
-   if (not invert_filter_transform(from_lattice)) return {};
-   from_lattice *= to_scene;
-   constexpr double pavement_reach = 3; // The local search reaches a neighbouring tile in each direction.
-   const double gain = fx.WarpGain;
-   const double warp = fx.WarpAmplitude * (1 + gain + gain * gain + gain * gain * gain);
-   const double warp_x = warp * domain.width(), warp_y = warp * domain.height();
-   return {
-      pavement_reach * (std::abs(from_lattice.sx) + std::abs(from_lattice.shx)) +
-         warp_x * std::abs(to_scene.sx) + warp_y * std::abs(to_scene.shx) + 2,
-      pavement_reach * (std::abs(from_lattice.shy) + std::abs(from_lattice.sy)) +
-         warp_x * std::abs(to_scene.shy) + warp_y * std::abs(to_scene.sy) + 2
+      .LocalCoordinates = true,
+      .PointReach = cellstructure_map_reach
    };
 }

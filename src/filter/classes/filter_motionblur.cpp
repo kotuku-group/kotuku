@@ -831,9 +831,9 @@ static const FieldArray clMotionBlurFXFields[] = {
 
 //********************************************************************************************************************
 
-ERR init_motionblurfx(void)
+ERR init_motionblurfx(OBJECTPTR &Class)
 {
-   clMotionBlurFX = objMetaClass::create::global(
+   Class = objMetaClass::create::global(
       fl::BaseClassID(CLASSID::FILTEREFFECT),
       fl::ClassID(CLASSID::MOTIONBLURFX),
       fl::Name("MotionBlurFX"),
@@ -843,7 +843,7 @@ ERR init_motionblurfx(void)
       fl::Size(sizeof(extMotionBlurFX)),
       fl::Path(MOD_PATH));
 
-   return clMotionBlurFX ? ERR::Okay : ERR::AddClass;
+   return Class ? ERR::Okay : ERR::AddClass;
 }
 
 //********************************************************************************************************************
@@ -853,11 +853,9 @@ filter_operation describe_motionblurfx(const extFilterEffect *Effect)
    return {
       .Inputs = filter_inputs::SINGLE,
       .Sampling = [](const filter_step &Step) { return ((const extMotionBlurFX *)Step.Effect)->sampling(); },
-      .InputFormat = true
+      .InputFormat = true,
+      .ClampsInput = [](const extFilterEffect *Effect) {
+         return ((const extMotionBlurFX *)Effect)->EdgeMode IS FEM::CLAMP;
+      }
    };
-}
-
-bool motionblurfx_clamps_edge(const extFilterEffect *Effect)
-{
-   return ((const extMotionBlurFX *)Effect)->EdgeMode IS FEM::CLAMP;
 }

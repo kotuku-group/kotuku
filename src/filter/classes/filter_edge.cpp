@@ -676,9 +676,9 @@ static const FieldArray clEdgeFXFields[] = {
 
 //********************************************************************************************************************
 
-ERR init_edgefx(void)
+ERR init_edgefx(OBJECTPTR &Class)
 {
-   clEdgeFX = objMetaClass::create::global(
+   Class = objMetaClass::create::global(
       fl::BaseClassID(CLASSID::FILTEREFFECT),
       fl::ClassID(CLASSID::EDGEFX),
       fl::Name("EdgeFX"),
@@ -688,17 +688,10 @@ ERR init_edgefx(void)
       fl::Size(sizeof(extEdgeFX)),
       fl::Path(MOD_PATH));
 
-   return clEdgeFX ? ERR::Okay : ERR::AddClass;
+   return Class ? ERR::Okay : ERR::AddClass;
 }
 
 //********************************************************************************************************************
-
-bool edgefx_clamps_mapped_edge(const extFilterEffect *Effect)
-{
-   const auto effect = (const extEdgeFX *)Effect;
-   return (effect->EdgeMode IS FEM::CLAMP) and
-      (active_filter_param(Effect, EDGE_PARAM_UNIT_X) or active_filter_param(Effect, EDGE_PARAM_UNIT_Y));
-}
 
 filter_operation describe_edgefx(const extFilterEffect *Effect)
 {
@@ -708,7 +701,12 @@ filter_operation describe_edgefx(const extFilterEffect *Effect)
       .Sampling = [](const filter_step &Step) { return ((const extEdgeFX *)Step.Effect)->sampling(); },
       .Primary = filter_input_kind::SCALAR_MAP,
       .Format = edge_output_format(mode),
-      .NormalMap = (mode IS EOM::NORMAL)
+      .NormalMap = (mode IS EOM::NORMAL),
+      .ClampsInput = [](const extFilterEffect *Effect) {
+         const auto effect = (const extEdgeFX *)Effect;
+         return (effect->EdgeMode IS FEM::CLAMP) and
+            (active_filter_param(Effect, EDGE_PARAM_UNIT_X) or active_filter_param(Effect, EDGE_PARAM_UNIT_Y));
+      }
    };
 }
 

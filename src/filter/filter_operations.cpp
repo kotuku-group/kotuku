@@ -67,7 +67,8 @@ filter_operation describe_filter_operation(const extFilterEffect *Effect)
             .Inputs = SINGLE,
             .InputFormat = true,
             .InputRegion = false,
-            .LocalCoordinates = true
+            .LocalCoordinates = true,
+            .PropagatesNormalMap = true
          };
       case CLASSID::TURBULENCEFX:   return describe_turbulencefx(Effect);
       case CLASSID::WEAVEFX:        return describe_weavefx(Effect);

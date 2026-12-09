@@ -22,20 +22,89 @@ JUMPTABLE_CORE
 JUMPTABLE_DISPLAY
 JUMPTABLE_VECTOR
 
-OBJECTPTR clVectorFilter = nullptr, clFilterEffect = nullptr, clImageFX = nullptr, clSourceFX = nullptr;
-OBJECTPTR clBlurFX = nullptr, clColourFX = nullptr, clCompositeFX = nullptr, clConvolveFX = nullptr;
-OBJECTPTR clFloodFX = nullptr, clMergeFX = nullptr, clMorphologyFX = nullptr, clOffsetFX = nullptr;
-OBJECTPTR clTileFX = nullptr, clTurbulenceFX = nullptr, clRemapFX = nullptr, clLightingFX = nullptr;
-OBJECTPTR clGaborFX = nullptr, clCellStructureFX = nullptr, clContourFX = nullptr;
-OBJECTPTR clDisplacementFX = nullptr, clCellularFX = nullptr, clPavingFX = nullptr;
-OBJECTPTR clGradientMapFX = nullptr, clMathFX = nullptr, clLookupFX = nullptr, clScatterFX = nullptr;
-OBJECTPTR clFlowFX = nullptr, clWeaveFX = nullptr;
-OBJECTPTR clRefractionFX = nullptr, clEdgeFX = nullptr, clPercentileFX = nullptr, clChannelFX = nullptr;
-OBJECTPTR clSymmetryFX = nullptr, clMotionBlurFX = nullptr, clRadialBlurFX = nullptr;
-OBJECTPTR clHalftoneFX = nullptr, clFilterCurve = nullptr;
-static OBJECTPTR glCustomFX = nullptr;
-
+ERR init_blurfx(OBJECTPTR &);
+ERR init_cellstructurefx(OBJECTPTR &);
+ERR init_cellularfx(OBJECTPTR &);
+ERR init_channelfx(OBJECTPTR &);
+ERR init_colourfx(OBJECTPTR &);
+ERR init_compositefx(OBJECTPTR &);
+ERR init_contourfx(OBJECTPTR &);
+ERR init_convolvefx(OBJECTPTR &);
 ERR init_customfx(OBJECTPTR &);
+ERR init_displacementfx(OBJECTPTR &);
+ERR init_edgefx(OBJECTPTR &);
+ERR init_filter(OBJECTPTR &);
+ERR init_filtercurve(OBJECTPTR &);
+ERR init_filtereffect(OBJECTPTR &);
+ERR init_floodfx(OBJECTPTR &);
+ERR init_flowfx(OBJECTPTR &);
+ERR init_gaborfx(OBJECTPTR &);
+ERR init_gradientmapfx(OBJECTPTR &);
+ERR init_halftonefx(OBJECTPTR &);
+ERR init_imagefx(OBJECTPTR &);
+ERR init_lightingfx(OBJECTPTR &);
+ERR init_lookupfx(OBJECTPTR &);
+ERR init_mathfx(OBJECTPTR &);
+ERR init_mergefx(OBJECTPTR &);
+ERR init_morphfx(OBJECTPTR &);
+ERR init_motionblurfx(OBJECTPTR &);
+ERR init_offsetfx(OBJECTPTR &);
+ERR init_pavingfx(OBJECTPTR &);
+ERR init_percentilefx(OBJECTPTR &);
+ERR init_radialblurfx(OBJECTPTR &);
+ERR init_refractionfx(OBJECTPTR &);
+ERR init_remapfx(OBJECTPTR &);
+ERR init_scatterfx(OBJECTPTR &);
+ERR init_sourcefx(OBJECTPTR &);
+ERR init_symmetryfx(OBJECTPTR &);
+ERR init_tilefx(OBJECTPTR &);
+ERR init_turbulencefx(OBJECTPTR &);
+ERR init_weavefx(OBJECTPTR &);
+
+static OBJECTPTR glFilterClass = nullptr;
+static OBJECTPTR glEffectClass = nullptr;
+static OBJECTPTR glCurveClass = nullptr;
+
+static struct filter_class_registration {
+   ERR (*Init)(OBJECTPTR &);
+   OBJECTPTR Class = nullptr;
+} glEffectClasses[] = {
+   { init_imagefx },
+   { init_sourcefx },
+   { init_blurfx },
+   { init_colourfx },
+   { init_compositefx },
+   { init_convolvefx },
+   { init_customfx },
+   { init_floodfx },
+   { init_mergefx },
+   { init_morphfx },
+   { init_offsetfx },
+   { init_tilefx },
+   { init_turbulencefx },
+   { init_remapfx },
+   { init_lightingfx },
+   { init_displacementfx },
+   { init_gaborfx },
+   { init_cellularfx },
+   { init_cellstructurefx },
+   { init_contourfx },
+   { init_channelfx },
+   { init_pavingfx },
+   { init_percentilefx },
+   { init_motionblurfx },
+   { init_radialblurfx },
+   { init_gradientmapfx },
+   { init_halftonefx },
+   { init_mathfx },
+   { init_lookupfx },
+   { init_refractionfx },
+   { init_scatterfx },
+   { init_flowfx },
+   { init_weavefx },
+   { init_edgefx },
+   { init_symmetryfx }
+};
 
 static OBJECTPTR modDisplay = nullptr;
 static OBJECTPTR glModVector = nullptr;
@@ -49,45 +118,12 @@ static ERR MODInit(OBJECTPTR argModule, struct CoreBase *argCoreBase)
    if (objModule::load("display", &modDisplay, &DisplayBase) != ERR::Okay) return ERR::InitModule;
    if (objModule::load("vector", &glModVector, &VectorBase) != ERR::Okay) return ERR::InitModule;
 
-   ERR error;
-   if ((error = init_filter()) != ERR::Okay) return error;
-   if ((error = init_filtereffect()) != ERR::Okay) return error; // Base class of the effects
-   if ((error = init_filtercurve()) != ERR::Okay) return error;
-   if ((error = init_imagefx()) != ERR::Okay) return error;
-   if ((error = init_sourcefx()) != ERR::Okay) return error;
-   if ((error = init_blurfx()) != ERR::Okay) return error;
-   if ((error = init_colourfx()) != ERR::Okay) return error;
-   if ((error = init_compositefx()) != ERR::Okay) return error;
-   if ((error = init_convolvefx()) != ERR::Okay) return error;
-   if ((error = init_customfx(glCustomFX)) != ERR::Okay) return error;
-   if ((error = init_floodfx()) != ERR::Okay) return error;
-   if ((error = init_mergefx()) != ERR::Okay) return error;
-   if ((error = init_morphfx()) != ERR::Okay) return error;
-   if ((error = init_offsetfx()) != ERR::Okay) return error;
-   if ((error = init_tilefx()) != ERR::Okay) return error;
-   if ((error = init_turbulencefx()) != ERR::Okay) return error;
-   if ((error = init_remapfx()) != ERR::Okay) return error;
-   if ((error = init_lightingfx()) != ERR::Okay) return error;
-   if ((error = init_displacementfx()) != ERR::Okay) return error;
-   if ((error = init_gaborfx()) != ERR::Okay) return error;
-   if ((error = init_cellularfx()) != ERR::Okay) return error;
-   if ((error = init_cellstructurefx()) != ERR::Okay) return error;
-   if ((error = init_contourfx()) != ERR::Okay) return error;
-   if ((error = init_channelfx()) != ERR::Okay) return error;
-   if ((error = init_pavingfx()) != ERR::Okay) return error;
-   if ((error = init_percentilefx()) != ERR::Okay) return error;
-   if ((error = init_motionblurfx()) != ERR::Okay) return error;
-   if ((error = init_radialblurfx()) != ERR::Okay) return error;
-   if ((error = init_gradientmapfx()) != ERR::Okay) return error;
-   if ((error = init_halftonefx()) != ERR::Okay) return error;
-   if ((error = init_mathfx()) != ERR::Okay) return error;
-   if ((error = init_lookupfx()) != ERR::Okay) return error;
-   if ((error = init_refractionfx()) != ERR::Okay) return error;
-   if ((error = init_scatterfx()) != ERR::Okay) return error;
-   if ((error = init_flowfx()) != ERR::Okay) return error;
-   if ((error = init_weavefx()) != ERR::Okay) return error;
-   if ((error = init_edgefx()) != ERR::Okay) return error;
-   if ((error = init_symmetryfx()) != ERR::Okay) return error;
+   if (auto error = init_filter(glFilterClass); error != ERR::Okay) return error;
+   if (auto error = init_filtereffect(glEffectClass); error != ERR::Okay) return error;
+   if (auto error = init_filtercurve(glCurveClass); error != ERR::Okay) return error;
+   for (auto &entry : glEffectClasses) {
+      if (auto error = entry.Init(entry.Class); error != ERR::Okay) return error;
+   }
    return ERR::Okay;
 }
 
@@ -97,49 +133,13 @@ static ERR MODExpunge(void)
 {
    shutdown_filter_thread_pool();
 
-   // Sub-classes
+   for (auto &entry : glEffectClasses) {
+      if (entry.Class) FreeResource(std::exchange(entry.Class, nullptr));
+   }
 
-   if (clImageFX)          { FreeResource(clImageFX);          clImageFX = nullptr; }
-   if (clSourceFX)         { FreeResource(clSourceFX);         clSourceFX = nullptr; }
-   if (clBlurFX)           { FreeResource(clBlurFX);           clBlurFX = nullptr; }
-   if (clColourFX)         { FreeResource(clColourFX);         clColourFX = nullptr; }
-   if (clCompositeFX)      { FreeResource(clCompositeFX);      clCompositeFX = nullptr; }
-   if (clConvolveFX)       { FreeResource(clConvolveFX);       clConvolveFX = nullptr; }
-   if (glCustomFX)         { FreeResource(glCustomFX);         glCustomFX = nullptr; }
-   if (clFloodFX)          { FreeResource(clFloodFX);          clFloodFX = nullptr; }
-   if (clMergeFX)          { FreeResource(clMergeFX);          clMergeFX = nullptr; }
-   if (clMorphologyFX)     { FreeResource(clMorphologyFX);     clMorphologyFX = nullptr; }
-   if (clOffsetFX)         { FreeResource(clOffsetFX);         clOffsetFX = nullptr; }
-   if (clTileFX)           { FreeResource(clTileFX);           clTileFX = nullptr; }
-   if (clTurbulenceFX)     { FreeResource(clTurbulenceFX);     clTurbulenceFX = nullptr; }
-   if (clRemapFX)          { FreeResource(clRemapFX);          clRemapFX = nullptr; }
-   if (clLightingFX)       { FreeResource(clLightingFX);       clLightingFX = nullptr; }
-   if (clDisplacementFX)   { FreeResource(clDisplacementFX);   clDisplacementFX = nullptr; }
-   if (clGaborFX)          { FreeResource(clGaborFX);          clGaborFX = nullptr; }
-   if (clCellularFX)       { FreeResource(clCellularFX);       clCellularFX = nullptr; }
-   if (clCellStructureFX)  { FreeResource(clCellStructureFX);  clCellStructureFX = nullptr; }
-   if (clContourFX)        { FreeResource(clContourFX);        clContourFX = nullptr; }
-   if (clChannelFX)        { FreeResource(clChannelFX);        clChannelFX = nullptr; }
-   if (clPavingFX)         { FreeResource(clPavingFX);         clPavingFX = nullptr; }
-   if (clPercentileFX)     { FreeResource(clPercentileFX);     clPercentileFX = nullptr; }
-   if (clMotionBlurFX)     { FreeResource(clMotionBlurFX);     clMotionBlurFX = nullptr; }
-   if (clRadialBlurFX)     { FreeResource(clRadialBlurFX);     clRadialBlurFX = nullptr; }
-   if (clGradientMapFX)    { FreeResource(clGradientMapFX);    clGradientMapFX = nullptr; }
-   if (clHalftoneFX)       { FreeResource(clHalftoneFX);       clHalftoneFX = nullptr; }
-   if (clMathFX)           { FreeResource(clMathFX);           clMathFX = nullptr; }
-   if (clLookupFX)         { FreeResource(clLookupFX);         clLookupFX = nullptr; }
-   if (clRefractionFX)     { FreeResource(clRefractionFX);     clRefractionFX = nullptr; }
-   if (clScatterFX)        { FreeResource(clScatterFX);        clScatterFX = nullptr; }
-   if (clFlowFX)           { FreeResource(clFlowFX);           clFlowFX = nullptr; }
-   if (clWeaveFX)          { FreeResource(clWeaveFX);          clWeaveFX = nullptr; }
-   if (clEdgeFX)           { FreeResource(clEdgeFX);           clEdgeFX = nullptr; }
-   if (clSymmetryFX)       { FreeResource(clSymmetryFX);       clSymmetryFX = nullptr; }
-   if (clVectorFilter)     { FreeResource(clVectorFilter);     clVectorFilter = nullptr; }
-
-   // Base-classes
-
-   if (clFilterEffect)     { FreeResource(clFilterEffect);     clFilterEffect = nullptr; }
-   if (clFilterCurve)      { FreeResource(clFilterCurve);      clFilterCurve = nullptr; }
+   if (glFilterClass) FreeResource(std::exchange(glFilterClass, nullptr));
+   if (glEffectClass) FreeResource(std::exchange(glEffectClass, nullptr));
+   if (glCurveClass) FreeResource(std::exchange(glCurveClass, nullptr));
 
    if (glModVector) { FreeResource(glModVector); glModVector = nullptr; }
    if (modDisplay)  { FreeResource(modDisplay); modDisplay = nullptr; }

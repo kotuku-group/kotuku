@@ -145,7 +145,7 @@ class extFlowFX : public extFilterEffect {
    std::array<filter_named_input, 1> MapInputs = {{
       { "Field", { .Kind = filter_input_kind::VECTOR_MAP, .ContributesRegion = false, .Optional = true,
          .XChannel = filter_map_channel::RED, .YChannel = filter_map_channel::GREEN,
-         .Interpolation = filter_interpolation::BILINEAR, .Edge = FEM::CLAMP, .WholeProducer = true } }
+         .Interpolation = filter_interpolation::BILINEAR, .Edge = FEM::CLAMP, .WholeProducer = true }, "field" }
    }};
    filter_named_input &FieldInput = MapInputs[0];
    extFilterCurve *ProfileCurve = nullptr;
@@ -171,6 +171,15 @@ class extFlowFX : public extFilterEffect {
          const auto self = (const extFlowFX *)Effect;
          return (self->Mode IS FLM::STREAMLINES) or
             ((self->Mode IS FLM::FOLDS) and (self->Content IS FLK::HEIGHT));
+      },
+      .ParamSampling = [](const extFilterEffect *Effect, uint16_t ParamID, filter_sampling &Sampling) {
+         // The fold phase gradient reads neighbouring map pixels.
+         if ((((const extFlowFX *)Effect)->Mode IS FLM::FOLDS) and
+             ((ParamID IS FLOW_PARAM_ANGLE) or (ParamID IS FLOW_PARAM_FIELD_STRENGTH) or
+              (ParamID IS FLOW_PARAM_STRAND_WIDTH))) {
+            Sampling.Access = filter_access::BOUNDED;
+            Sampling.X = Sampling.Y = 1;
+         }
       }
    };
 
@@ -3200,9 +3209,9 @@ static const FieldArray clFlowFXFields[] = {
 
 //********************************************************************************************************************
 
-ERR init_flowfx(void)
+ERR init_flowfx(OBJECTPTR &Class)
 {
-   clFlowFX = objMetaClass::create::global(
+   Class = objMetaClass::create::global(
       fl::BaseClassID(CLASSID::FILTEREFFECT),
       fl::ClassID(CLASSID::FLOWFX),
       fl::Name("FlowFX"),
@@ -3212,39 +3221,16 @@ ERR init_flowfx(void)
       fl::Size(sizeof(extFlowFX)),
       fl::Path(MOD_PATH));
 
-   return clFlowFX ? ERR::Okay : ERR::AddClass;
+   return Class ? ERR::Okay : ERR::AddClass;
 }
 
 //********************************************************************************************************************
 
-filter_operation describe_flowfx(const extFilterEffect *Effect)
-{
-   const auto flow = (const extFlowFX *)Effect;
-   auto format = filter_surface_format::SCALAR_F32;
-   if ((flow->Content IS FLK::DIRECTION) or (flow->OutputMode IS FOM::VECTOR)) {
-      format = filter_surface_format::VECTOR_F32;
-   }
-   else if (flow->OutputMode IS FOM::IMAGE) format = filter_surface_format::RGBA8;
-   return {
-      .Inputs = filter_inputs::GENERATOR,
-      .Sampling = [](const filter_step &Step) { return ((const extFlowFX *)Step.Effect)->sampling(); },
-      .Format = format,
-      .NumericClipValue = 0.0f,
-      .LocalCoordinates = true
-   };
-}
-
-bool flowfx_param_needs_neighbours(const extFilterEffect *Effect, uint16_t ParamID)
-{
-   return (((const extFlowFX *)Effect)->Mode IS FLM::FOLDS) and
-      ((ParamID IS FLOW_PARAM_ANGLE) or (ParamID IS FLOW_PARAM_FIELD_STRENGTH) or (ParamID IS FLOW_PARAM_STRAND_WIDTH));
-}
-
 // A contributing strand can read maps at its seed and the field at any point on its trace.  LIC reads maps at the
 // output pixel and the external field along the kernel.  Include the pixel footprint and bilinear fringe.
 
-std::pair<double, double> flow_map_reach(const extFilterEffect *Base, const filter_render_context &Render,
-   bool StandardField)
+static std::pair<double, double> flow_map_reach(const extFilterEffect *Base,
+   const filter_render_context &Render, bool, bool StandardField)
 {
    const auto &effect = *(const extFlowFX *)Base;
    const bool bounding_box = Render.PrimitiveUnits IS VUNIT::BOUNDING_BOX;
@@ -3276,6 +3262,26 @@ std::pair<double, double> flow_map_reach(const extFilterEffect *Base, const filt
 
    return { reach * std::hypot(to_scene.sx, to_scene.shx) + fringe,
       reach * std::hypot(to_scene.shy, to_scene.sy) + fringe };
+}
+
+//********************************************************************************************************************
+
+filter_operation describe_flowfx(const extFilterEffect *Effect)
+{
+   const auto flow = (const extFlowFX *)Effect;
+   auto format = filter_surface_format::SCALAR_F32;
+   if ((flow->Content IS FLK::DIRECTION) or (flow->OutputMode IS FOM::VECTOR)) {
+      format = filter_surface_format::VECTOR_F32;
+   }
+   else if (flow->OutputMode IS FOM::IMAGE) format = filter_surface_format::RGBA8;
+   return {
+      .Inputs = filter_inputs::GENERATOR,
+      .Sampling = [](const filter_step &Step) { return ((const extFlowFX *)Step.Effect)->sampling(); },
+      .Format = format,
+      .NumericClipValue = 0.0f,
+      .LocalCoordinates = true,
+      .PointReach = flow_map_reach
+   };
 }
 
 #ifdef UNIT_TESTS

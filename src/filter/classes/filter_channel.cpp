@@ -91,10 +91,6 @@ Future work:
 
 enum channel_slot : size_t { CHANNEL_FIRST, CHANNEL_SECOND, CHANNEL_THIRD, CHANNEL_ALPHA, CHANNEL_SLOT_COUNT };
 
-static constexpr std::array<CSTRING, CHANNEL_SLOT_COUNT> glChannelInputAttributes {
-   "first", "second", "third", "alpha"
-};
-
 static constexpr filter_input_contract glChannelMapContract = {
    .Kind = filter_input_kind::SCALAR_MAP,
    .Optional = true,
@@ -126,16 +122,17 @@ class extChannelFX : public extFilterEffect {
    MCH AlphaChannel  = MCH::ALPHA;
 
    std::array<filter_named_input, CHANNEL_SLOT_COUNT> MapInputs = {{
-      { "First",   glChannelMapContract },
-      { "Second",  glChannelMapContract },
-      { "Third",   glChannelMapContract },
-      { "Alpha",   glChannelMapContract }
+      { "First",   glChannelMapContract, "first" },
+      { "Second",  glChannelMapContract, "second" },
+      { "Third",   glChannelMapContract, "third" },
+      { "Alpha",   glChannelMapContract, "alpha" }
    }};
 
    filter_effect_extension Extension = {
-      std::span(MapInputs),
-      filter_surface_format::SCALAR_F32,
-      channel_input_active
+      .Inputs = MapInputs,
+      .Format = filter_surface_format::SCALAR_F32,
+      .Active = channel_input_active,
+      .XMLActiveOnly = true
    };
 
    extChannelFX(objMetaClass *ClassPtr, OBJECTID ObjectID) noexcept : extFilterEffect(ClassPtr, ObjectID) {
@@ -733,9 +730,9 @@ static const FieldArray clChannelFXFields[] = {
 
 //********************************************************************************************************************
 
-ERR init_channelfx(void)
+ERR init_channelfx(OBJECTPTR &Class)
 {
-   clChannelFX = objMetaClass::create::global(
+   Class = objMetaClass::create::global(
       fl::BaseClassID(CLASSID::FILTEREFFECT),
       fl::ClassID(CLASSID::CHANNELFX),
       fl::Name("ChannelFX"),
@@ -745,7 +742,7 @@ ERR init_channelfx(void)
       fl::Size(sizeof(extChannelFX)),
       fl::Path(MOD_PATH));
 
-   return clChannelFX ? ERR::Okay : ERR::AddClass;
+   return Class ? ERR::Okay : ERR::AddClass;
 }
 
 //********************************************************************************************************************
@@ -763,16 +760,3 @@ filter_operation describe_channelfx(const extFilterEffect *Effect)
 #include "../tests/unit_filter_scene.h"
 #include "../tests/unit_filter_channel.cpp"
 #endif
-
-ERR bind_channel_xml(const extFilterEffect &Base, filter_xml_element &Element, const filter_positions &Positions,
-   size_t Consumer, std::span<filter_xml_element> Graph)
-{
-   const auto channel = (const extChannelFX *)&Base;
-   for (size_t slot = 0; slot < channel->MapInputs.size(); slot++) {
-      const auto &input = channel->MapInputs[slot];
-      if ((input.Source IS VSF::NONE) or (not channel_input_active(channel, slot))) continue;
-      if (auto error = bind_filter_xml_input(Element, glChannelInputAttributes[slot], input.Source, input.Reference,
-          Positions, Consumer, Graph); error != ERR::Okay) return error;
-   }
-   return ERR::Okay;
-}

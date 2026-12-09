@@ -1072,7 +1072,7 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     unit Width                # Width of filter area
     unit Height               # Height of filter area
     double Opacity            # Level of opacity from 0 - 1.0
-    obj(VectorFilter) Inherit # Reference to another pattern from which to inherit attributes
+    obj(VectorFilter) Inherit # Reference to another VectorFilter for attribute inheritance
     int ResX                  # Requested horizontal filter resolution (compatibility only)
     int ResY                  # Requested vertical filter resolution (compatibility only)
     int(VUNIT) Units          # VUNIT constant

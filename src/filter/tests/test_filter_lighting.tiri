@@ -1051,11 +1051,19 @@ end
    assert(diff <= 1, f'Content within the page must cast the same shadows (max difference {diff})')
 end
 
--- XMLDef writes the binding as a result name that the parser resolves again.
+@Test function UnattachedLightingExportsXMLDef()
+   local light <close> = obj.new('LightingFX')
+   local xml = light.xmlDef
+   assert(xml.startsWith('<feDiffuseLighting ') and xml.find('<feDistantLight ', 0, true), xml)
+end
+
+-- The matcap binding uses a result name that the parser resolves again.
 
 @Test function MatcapEffectRoundTrips()
    local scene <close> = boundMatcapScene(true)
    local light = sceneLight(scene)
+   local definition = light.xmlDef
+   assert(definition.find('xvg:matcap="#effect', 0, true), f'XMLDef must write the matcap binding: {definition}')
    local _, filter = check scene.mtFindDef('fx')
    local xml = filter.effectXML
    assert(xml.find('xvg:matcap="#effect', 0, true), f'EffectXML must write the matcap binding as #name: {xml}')

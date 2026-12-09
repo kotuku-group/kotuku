@@ -12,55 +12,6 @@
 #include "filter_sampling.h"
 #include "../link/filter_resource.h"
 
-extern OBJECTPTR clVectorFilter, clFilterEffect, clImageFX, clSourceFX, clBlurFX, clColourFX, clCompositeFX;
-extern OBJECTPTR clConvolveFX, clFloodFX, clMergeFX, clMorphologyFX, clOffsetFX, clTileFX, clTurbulenceFX;
-extern OBJECTPTR clRemapFX, clLightingFX, clDisplacementFX, clCellularFX, clPavingFX;
-extern OBJECTPTR clHalftoneFX;
-extern OBJECTPTR clGradientMapFX, clMathFX, clLookupFX, clScatterFX, clFlowFX, clWeaveFX;
-extern OBJECTPTR clRefractionFX, clEdgeFX, clPercentileFX, clChannelFX, clSymmetryFX, clMotionBlurFX;
-extern OBJECTPTR clRadialBlurFX, clFilterCurve;
-
-extern ERR init_blurfx(void);
-extern OBJECTPTR clGaborFX;
-extern ERR init_gaborfx(void);
-extern OBJECTPTR clCellStructureFX;
-extern ERR init_cellstructurefx(void);
-extern OBJECTPTR clContourFX;
-extern ERR init_contourfx(void);
-extern ERR init_cellularfx(void);
-extern ERR init_channelfx(void);
-extern ERR init_colourfx(void);
-extern ERR init_compositefx(void);
-extern ERR init_convolvefx(void);
-extern ERR init_displacementfx(void);
-extern ERR init_edgefx(void);
-extern ERR init_filter(void);
-extern ERR init_filtercurve(void);
-extern ERR init_filtereffect(void);
-extern ERR init_floodfx(void);
-extern ERR init_flowfx(void);
-extern ERR init_gradientmapfx(void);
-extern ERR init_imagefx(void);
-extern ERR init_lightingfx(void);
-extern ERR init_lookupfx(void);
-extern ERR init_refractionfx(void);
-extern ERR init_mathfx(void);
-extern ERR init_mergefx(void);
-extern ERR init_morphfx(void);
-extern ERR init_offsetfx(void);
-extern ERR init_pavingfx(void);
-extern ERR init_halftonefx(void);
-extern ERR init_percentilefx(void);
-extern ERR init_motionblurfx(void);
-extern ERR init_radialblurfx(void);
-extern ERR init_remapfx(void);
-extern ERR init_scatterfx(void);
-extern ERR init_sourcefx(void);
-extern ERR init_symmetryfx(void);
-extern ERR init_tilefx(void);
-extern ERR init_turbulencefx(void);
-extern ERR init_weavefx(void);
-
 #ifdef UNIT_TESTS
 extern void filter_unit_tests(std::string_view, int &, int &);
 #endif
@@ -138,6 +89,7 @@ struct filter_sampling {
 // The input arrangement and sampling reach of an effect class.  See describe_filter_operation().
 
 struct filter_step;
+struct filter_render_context;
 
 struct filter_operation {
    filter_inputs Inputs; // The standard input fields that the effect consumes
@@ -155,6 +107,13 @@ struct filter_operation {
    bool Cacheable = true;    // False for stateful or arbitrary-callback effects (e.g. CustomFX)
    bool ContentKeyed = false; // Drawn on every pass because it reads external state; its key digests the output
    bool LocalCoordinates = false; // Can render with the full filter region as the device-pixel origin
+   bool PropagatesNormalMap = false; // Preserve normal-map data from the primary producer
+   bool ViewportOffsetKeyed = false; // Include the viewport offset when caching in local coordinates
+   bool PointReachIncludesSampling = false; // Samples can contribute to output at a distance of Sampling
+   bool (*ClampsInput)(const extFilterEffect *) = nullptr; // Primary input can read its nearest edge off-page
+   // Additional reach on the step grid for bilinear point maps or named bindings to standard sources.
+   std::pair<double, double> (*PointReach)(const extFilterEffect *, const filter_render_context &,
+      bool PointSampled, bool StandardField) = nullptr;
 };
 
 //********************************************************************************************************************
@@ -189,6 +148,8 @@ struct filter_input_contract {
 struct filter_named_input {
    CSTRING Name;                         // Slot name, matched case-sensitively
    filter_input_contract Contract;       // Requirements fixed by the effect
+   CSTRING XMLName = nullptr;            // SVG attribute; null when bound by a custom callback
+   bool ReferenceOnly = false;           // The SVG attribute accepts only an earlier effect's result
    VSF Source = VSF::NONE;               // Assigned source; NONE leaves the slot unset
    objFilterEffect *Reference = nullptr; // Producer when Source is VSF::REFERENCE, otherwise null
 };
@@ -226,6 +187,10 @@ struct filter_curve_slot {
 };
 
 //********************************************************************************************************************
+
+struct filter_xml_element;
+using filter_positions = std::unordered_map<objFilterEffect *, size_t>;
+
 // Optional extension for effects that declare named inputs or parameter maps, or produce numerical output.
 
 struct filter_effect_extension {
@@ -242,6 +207,10 @@ struct filter_effect_extension {
    // Optional.  Returns false for a curve slot that the effect's current settings do not read.
    bool (*CurveActive)(const extFilterEffect *, uint16_t CurveSlotID) = nullptr;
    bool (*CurvesAllowed)(const extFilterEffect *) = nullptr; // Optional effect-level compliance check
+   void (*ParamSampling)(const extFilterEffect *, uint16_t ParamID, filter_sampling &) = nullptr;
+   bool XMLActiveOnly = false; // Omit dormant named bindings when the effect's syntax depends on its active inputs
+   ERR (*BindXML)(const extFilterEffect &, filter_xml_element &, const filter_positions &, size_t Consumer,
+      std::span<filter_xml_element>) = nullptr;
 };
 
 enum class filter_alpha { STRAIGHT, PREMULTIPLIED };
@@ -522,14 +491,17 @@ public:
    step_render_frame & operator=(const step_render_frame &) = delete;
 };
 
-using filter_positions = std::unordered_map<objFilterEffect *, size_t>;
-
 //********************************************************************************************************************
 // Returns the number of floats per pixel for a numerical surface format.
 
 inline int filter_components(filter_surface_format Format)
 {
    return (Format IS filter_surface_format::VECTOR_F32) ? 2 : 1;
+}
+
+inline size_t filter_pixel_bytes(filter_surface_format Format)
+{
+   return (Format IS filter_surface_format::RGBA8) ? 4 : filter_components(Format) * sizeof(float);
 }
 
 //********************************************************************************************************************
@@ -1041,8 +1013,6 @@ ERR acquire_numeric_target(extVectorFilter *, filter_step &);
 ERR get_numeric_target(extFilterEffect *, filter_surface_view &, float *&);
 void consume_filter_source(extVectorFilter *, filter_standard_source &);
 void release_adapted_inputs(extVectorFilter *, const uint8_t * = nullptr);
-BS::thread_pool<> * filter_thread_pool();
-void shutdown_filter_thread_pool();
 
 // filter_inputs.cpp
 ERR read_filter_input(extFilterEffect *, const filter_input &, filter_surface_view &);
@@ -1084,11 +1054,12 @@ const filter_param_binding * active_filter_param(const extFilterEffect *, uint16
 filter_input_contract filter_param_contract(const filter_param_binding &);
 ERR set_filter_param(extFilterEffect *, std::string_view, std::string_view);
 ERR get_filter_param(extFilterEffect *, std::string_view, std::string &);
+ERR resolve_effect_curve_key(const extFilterEffect *, std::string_view, extFilterCurve *&, std::string_view &);
+
 struct filter_key_route {
    extFilterEffect *Effect = nullptr; // The effect that handles the key, or null
-   extFilterCurve *Curve = nullptr;   // The filter-owned curve that handles the key, or null
+   extFilterCurve *Curve = nullptr;   // The curve that handles the key, or null
    std::string_view Key;              // The remainder of the key for the handler
-   bool CurveSlot = false;            // Key starts with one of the effect's curve slot names
 };
 
 ERR resolve_filter_key(extVectorFilter *, std::string_view, filter_key_route &);
@@ -1157,6 +1128,8 @@ ERR bind_filter_xml_input(filter_xml_element &, CSTRING, VSF, objFilterEffect *,
 ERR prepare_filter_plan(extVectorFilter *, filter_plan &, bool = true);
 
 // filter.cpp
+BS::thread_pool<> * filter_thread_pool();
+void shutdown_filter_thread_pool();
 
 struct filter_offscene_request {
    int Width = 0, Height = 0;         // Output area in pixels, which is also the user space of the draw
@@ -1214,20 +1187,9 @@ size_t scatterfx_particle_count(const extFilterEffect *);
 void scatterfx_particle_input(const extFilterEffect *, size_t, VSF &, objFilterEffect *&, filter_input_contract &);
 void scatterfx_particle_source_rect(const extFilterEffect *, size_t, const filter_render_context &, double, double,
    double, double, TClipRectangle<double> &);
-std::pair<double, double> scatter_map_reach(const extFilterEffect *, const filter_render_context &);
 
-bool flowfx_param_needs_neighbours(const extFilterEffect *, uint16_t);
 std::optional<FLP> flow_profile_preset(const filter_curve_sampler &);
-std::pair<double, double> gabor_map_reach(const extFilterEffect *, const filter_render_context &);
-std::pair<double, double> cellstructure_map_reach(const extFilterEffect *, const filter_render_context &);
-std::pair<double, double> flow_map_reach(const extFilterEffect *, const filter_render_context &, bool);
 
-std::pair<double, double> paving_map_reach(const extFilterEffect *, const filter_render_context &);
-bool percentilefx_clamps_edge(const extFilterEffect *);
-bool contourfx_clamps_edge(const extFilterEffect *);
-bool convolvefx_clamps_mapped_edge(const extFilterEffect *);
-bool edgefx_clamps_mapped_edge(const extFilterEffect *);
-bool motionblurfx_clamps_edge(const extFilterEffect *);
 TClipRectangle<double> offsetfx_source_read(const extFilterEffect *, const TClipRectangle<double> &);
 ERR radialblurfx_source_read(const filter_render_context &, const filter_step &, const TClipRectangle<double> &,
    TClipRectangle<double> &);
@@ -1267,18 +1229,6 @@ ERR symmetry_xml(const extFilterEffect &, filter_xml_element &);
 ERR tile_xml(const extFilterEffect &, filter_xml_element &);
 ERR turbulence_xml(const extFilterEffect &, filter_xml_element &);
 ERR weave_xml(const extFilterEffect &, filter_xml_element &);
-ERR bind_merge_xml(const extFilterEffect &, filter_xml_element &, const filter_positions &, size_t,
-   std::span<filter_xml_element> = {});
-ERR bind_scatter_xml(const extFilterEffect &, filter_xml_element &, const filter_positions &, size_t,
-   std::span<filter_xml_element> = {});
-ERR bind_math_xml(extFilterEffect *, filter_xml_element &, const filter_positions &, size_t,
-   std::span<filter_xml_element>);
-ERR bind_channel_xml(const extFilterEffect &, filter_xml_element &, const filter_positions &, size_t,
-   std::span<filter_xml_element>);
-ERR bind_lookup_xml(const extFilterEffect &, filter_xml_element &, const filter_positions &, size_t,
-   std::span<filter_xml_element>);
-ERR bind_lighting_xml(const extFilterEffect &, filter_xml_element &, const filter_positions &, size_t,
-   std::span<filter_xml_element>);
 
 #ifdef UNIT_TESTS
 inline constexpr CSTRING glFilterSurfaceTestClass = "FilterSurfaceTestFX";
@@ -1286,7 +1236,6 @@ inline constexpr CSTRING glFilterSurfaceTestClass = "FilterSurfaceTestFX";
 void filter_sampling_unit_tests(int &, int &);
 void filter_convolve_unit_tests(int &, int &);
 void filter_motionblur_unit_tests(int &, int &);
-void filter_pptbf_unit_tests(int &, int &);
 void filter_contour_unit_tests(int &, int &);
 void filter_gabor_unit_tests(int &, int &);
 void filter_radialblur_unit_tests(int &, int &);

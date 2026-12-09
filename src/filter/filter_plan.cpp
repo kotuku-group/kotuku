@@ -291,11 +291,7 @@ ERR prepare_filter_plan(extVectorFilter *Filter, filter_plan &Plan, bool SceneOu
          for (const auto &binding : planned_filter_params(effect)) {
             const auto id = binding.Desc->ParamID;
             auto contract = filter_param_contract(binding);
-            if ((effect->classID() IS CLASSID::FLOWFX) and flowfx_param_needs_neighbours(effect, id)) {
-               // The fold phase gradient reads neighbouring map pixels.
-               contract.Sampling.Access = filter_access::BOUNDED;
-               contract.Sampling.X = contract.Sampling.Y = 1;
-            }
+            if (extension->ParamSampling) extension->ParamSampling(effect, id, contract.Sampling);
 
             if (auto error = add_input(binding.Source, binding.Reference, filter_input_role::PARAMETER, id, contract);
                 error != ERR::Okay) return error;

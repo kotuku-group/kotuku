@@ -766,9 +766,9 @@ static const FieldArray clMorphologyFXFields[] = {
 
 //********************************************************************************************************************
 
-ERR init_morphfx(void)
+ERR init_morphfx(OBJECTPTR &Class)
 {
-   clMorphologyFX = objMetaClass::create::global(
+   Class = objMetaClass::create::global(
       fl::BaseClassID(CLASSID::FILTEREFFECT),
       fl::ClassID(CLASSID::MORPHOLOGYFX),
       fl::Name("MorphologyFX"),
@@ -778,7 +778,7 @@ ERR init_morphfx(void)
       fl::Size(sizeof(extMorphologyFX)),
       fl::Path(MOD_PATH));
 
-   return clMorphologyFX ? ERR::Okay : ERR::AddClass;
+   return Class ? ERR::Okay : ERR::AddClass;
 }
 
 //********************************************************************************************************************

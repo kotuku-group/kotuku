@@ -49,7 +49,7 @@ class extDisplacementFX : public extFilterEffect {
    NMC NormalConvention = NMC::AUTO; // AUTO reads Mix as a normal map only if a normal-map producer wrote it
 
    filter_named_input VectorMap { "VectorMap", { .Kind = filter_input_kind::VECTOR_MAP, .Optional = true,
-      .NativeOnly = true } };
+      .NativeOnly = true }, "xvg:vectorMap", true };
    const filter_effect_extension Extension { std::span(&VectorMap, 1) };
 
    extDisplacementFX(objMetaClass *ClassPtr, OBJECTID ObjectID) noexcept : extFilterEffect(ClassPtr, ObjectID) {
@@ -477,9 +477,9 @@ static const FieldArray clDisplacementFXFields[] = {
 
 //********************************************************************************************************************
 
-ERR init_displacementfx(void)
+ERR init_displacementfx(OBJECTPTR &Class)
 {
-   clDisplacementFX = objMetaClass::create::global(
+   Class = objMetaClass::create::global(
       fl::BaseClassID(CLASSID::FILTEREFFECT),
       fl::ClassID(CLASSID::DISPLACEMENTFX),
       fl::Name("DisplacementFX"),
@@ -489,7 +489,7 @@ ERR init_displacementfx(void)
       fl::Size(sizeof(extDisplacementFX)),
       fl::Path(MOD_PATH));
 
-   return clDisplacementFX ? ERR::Okay : ERR::AddClass;
+   return Class ? ERR::Okay : ERR::AddClass;
 }
 
 //********************************************************************************************************************

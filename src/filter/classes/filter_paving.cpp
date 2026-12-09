@@ -146,8 +146,8 @@ class extPavingFX : public extFilterEffect {
 
    // Named input slots.  ElementMap reads its entire producer when FillMode is LOCAL.
    std::array<filter_named_input, 2> MapInputs = {{
-      { "ElementMap", { .ContributesRegion = false, .Optional = true, .WholeProducer = true } },
-      { "JointMap",   { .ContributesRegion = false, .Optional = true } }
+      { "ElementMap", { .ContributesRegion = false, .Optional = true, .WholeProducer = true }, "elementMap", true },
+      { "JointMap",   { .ContributesRegion = false, .Optional = true }, "jointMap", true }
    }};
    filter_named_input &ElementMap = MapInputs[0];
    filter_named_input &JointMap   = MapInputs[1];
@@ -1549,9 +1549,9 @@ static const FieldArray clPavingFXFields[] = {
 
 //********************************************************************************************************************
 
-ERR init_pavingfx(void)
+ERR init_pavingfx(OBJECTPTR &Class)
 {
-   clPavingFX = objMetaClass::create::global(
+   Class = objMetaClass::create::global(
       fl::BaseClassID(CLASSID::FILTEREFFECT),
       fl::ClassID(CLASSID::PAVINGFX),
       fl::Name("PavingFX"),
@@ -1561,23 +1561,16 @@ ERR init_pavingfx(void)
       fl::Size(sizeof(extPavingFX)),
       fl::Path(MOD_PATH));
 
-   return clPavingFX ? ERR::Okay : ERR::AddClass;
+   return Class ? ERR::Okay : ERR::AddClass;
 }
 
 //********************************************************************************************************************
 
-filter_operation describe_pavingfx(const extFilterEffect *Effect)
+static std::pair<double, double> paving_map_reach(const extFilterEffect *Base,
+   const filter_render_context &Render, bool PointSampled, bool)
 {
-   return {
-      .Inputs = filter_inputs::GENERATOR,
-      .Format = ((const extPavingFX *)Effect)->OutputMode IS FOM::HEIGHT ?
-                filter_surface_format::SCALAR_F32 : filter_surface_format::RGBA8,
-      .LocalCoordinates = true
-   };
-}
+   if (not PointSampled) return {};
 
-std::pair<double, double> paving_map_reach(const extFilterEffect *Base, const filter_render_context &Render)
-{
    const auto &effect = *(const extPavingFX *)Base;
    const bool bounding_box = Render.PrimitiveUnits IS VUNIT::BOUNDING_BOX;
    const double scale_x = bounding_box ? Render.ClientBounds.width() : 1.0;
@@ -1608,4 +1601,17 @@ std::pair<double, double> paving_map_reach(const extFilterEffect *Base, const fi
          fringe * (std::abs(to_scene.sx) + std::abs(to_scene.shx)),
       1.5 * (std::abs(to_scene.shy) * width + std::abs(to_scene.sy) * height) + 1 +
          fringe * (std::abs(to_scene.shy) + std::abs(to_scene.sy)) };
+}
+
+//********************************************************************************************************************
+
+filter_operation describe_pavingfx(const extFilterEffect *Effect)
+{
+   return {
+      .Inputs = filter_inputs::GENERATOR,
+      .Format = ((const extPavingFX *)Effect)->OutputMode IS FOM::HEIGHT ?
+                filter_surface_format::SCALAR_F32 : filter_surface_format::RGBA8,
+      .LocalCoordinates = true,
+      .PointReach = paving_map_reach
+   };
 }

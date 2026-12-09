@@ -999,9 +999,9 @@ static const FieldArray clContourFXFields[] = {
 
 //********************************************************************************************************************
 
-ERR init_contourfx(void)
+ERR init_contourfx(OBJECTPTR &Class)
 {
-   clContourFX = objMetaClass::create::global(
+   Class = objMetaClass::create::global(
       fl::BaseClassID(CLASSID::FILTEREFFECT),
       fl::ClassID(CLASSID::CONTOURFX),
       fl::Name("ContourFX"),
@@ -1011,15 +1011,10 @@ ERR init_contourfx(void)
       fl::Size(sizeof(extContourFX)),
       fl::Path(MOD_PATH));
 
-   return clContourFX ? ERR::Okay : ERR::AddClass;
+   return Class ? ERR::Okay : ERR::AddClass;
 }
 
 //********************************************************************************************************************
-
-bool contourfx_clamps_edge(const extFilterEffect *Effect)
-{
-   return ((const extContourFX *)Effect)->EdgeMode IS FEM::CLAMP;
-}
 
 filter_operation describe_contourfx(const extFilterEffect *Effect)
 {
@@ -1027,6 +1022,9 @@ filter_operation describe_contourfx(const extFilterEffect *Effect)
       .Inputs = filter_inputs::SINGLE,
       .Sampling = [](const filter_step &Step) { return ((const extContourFX *)Step.Effect)->sampling(); },
       .Primary = filter_input_kind::SCALAR_MAP,
-      .Format = contour_output_format(((const extContourFX *)Effect)->OutputMode)
+      .Format = contour_output_format(((const extContourFX *)Effect)->OutputMode),
+      .ClampsInput = [](const extFilterEffect *Effect) {
+         return ((const extContourFX *)Effect)->EdgeMode IS FEM::CLAMP;
+      }
    };
 }

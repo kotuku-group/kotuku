@@ -120,7 +120,7 @@ ERR adapt_filter_surface(extVectorFilter *Self, const filter_surface_view &Sourc
       options.TargetChannels = { to.RedPos >> 3, to.GreenPos >> 3, to.BluePos >> 3, to.AlphaPos >> 3 };
    }
    else {
-      const size_t pixel_bytes = filter_components(Source.Format) * sizeof(float);
+      const size_t pixel_bytes = filter_pixel_bytes(Source.Format);
       if (auto error = filter_surface_size(clip.width(), clip.height(), pixel_bytes, bytes, stride);
           error != ERR::Okay) return error;
       if (auto error = acquire_filter_surface(Self, bytes, surface, filter_surface_storage::NUMERICAL);

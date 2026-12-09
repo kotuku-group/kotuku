@@ -440,6 +440,9 @@ struct lighting_material {
    }
 };
 
+static ERR bind_lighting_xml(const extFilterEffect &Effect, filter_xml_element &Element,
+   const filter_positions &Positions, size_t Consumer, std::span<filter_xml_element> Graph);
+
 class extLightingFX : public extFilterEffect {
    public:
    static constexpr CLASSID CLASS_ID = CLASSID::LIGHTINGFX;
@@ -493,14 +496,14 @@ class extLightingFX : public extFilterEffect {
    // Named input slots.  The planner keeps their order, and the members below refer to them by name.
 
    std::array<filter_named_input, 4> MapInputs = {{
-      { "NormalMap", { .ContributesRegion = false, .Optional = true } },
+      { "NormalMap", { .ContributesRegion = false, .Optional = true }, "xvg:normalMap", true },
       { "OcclusionMap", { .Kind = filter_input_kind::SCALAR_MAP, .ContributesRegion = false, .Optional = true,
          .XChannel = filter_map_channel::RED, .Transfer = filter_map_transfer::STORED, .Fallback = { 1.0f, 0.0f },
-         .TransparentFallback = true } },
+         .TransparentFallback = true }, "xvg:occlusionMap", true },
       // The fallback is replaced per draw with the roughness of the Exponent field (see exponent_roughness()).
       { "RoughnessMap", { .Kind = filter_input_kind::SCALAR_MAP, .ContributesRegion = false, .Optional = true,
          .XChannel = filter_map_channel::RED, .Transfer = filter_map_transfer::STORED, .Fallback = { 0.0f, 0.0f },
-         .TransparentFallback = true } },
+         .TransparentFallback = true }, "xvg:roughnessMap", true },
       // Every output pixel can read any part of the matcap, so the producer's entire subregion must be rendered.
       { "Matcap", { .ContributesRegion = false, .Optional = true, .WholeProducer = true } }
    }};
@@ -514,7 +517,8 @@ class extLightingFX : public extFilterEffect {
       .Params = glLightingParams,
       .ParamsActive = [](const extFilterEffect *Effect) {
          return ((const extLightingFX *)Effect)->Type IS LT::COMBINED;
-      }
+      },
+      .BindXML = bind_lighting_xml
    };
 
    // Only the COMBINED type reads the matcap, so a binding on another type is ignored when planning.
@@ -3133,9 +3137,9 @@ static const FieldArray clLightingFXFields[] = {
 
 //********************************************************************************************************************
 
-ERR init_lightingfx(void)
+ERR init_lightingfx(OBJECTPTR &Class)
 {
-   clLightingFX = objMetaClass::create::global(
+   Class = objMetaClass::create::global(
       fl::BaseClassID(CLASSID::FILTEREFFECT),
       fl::ClassID(CLASSID::LIGHTINGFX),
       fl::Name("LightingFX"),
@@ -3146,7 +3150,7 @@ ERR init_lightingfx(void)
       fl::Size(sizeof(extLightingFX)),
       fl::Path(MOD_PATH));
 
-   return clLightingFX ? ERR::Okay : ERR::AddClass;
+   return Class ? ERR::Okay : ERR::AddClass;
 }
 
 //********************************************************************************************************************
@@ -3170,25 +3174,19 @@ filter_operation describe_lightingfx(const extFilterEffect *Effect)
    };
 }
 
-ERR bind_lighting_xml(const extFilterEffect &Base, filter_xml_element &Element, const filter_positions &Positions,
-   size_t Consumer, std::span<filter_xml_element> Graph)
+static ERR bind_lighting_xml(const extFilterEffect &Effect, filter_xml_element &Element,
+   const filter_positions &Positions, size_t Consumer, std::span<filter_xml_element> Graph)
 {
-   const auto lighting = (const extLightingFX *)&Base;
-   const bool combined = lighting->Type IS LT::COMBINED;
-   const CSTRING attributes[] = { "xvg:normalMap", "xvg:occlusionMap", "xvg:roughnessMap",
-      combined ? "xvg:matcap" : "xvg:combinedMatcap" };
-   const auto inputs = Base.FilterExtension->Inputs;
-
-   if (inputs.size() != std::size(attributes)) return ERR::NoSupport;
-
-   for (size_t slot = 0; slot < inputs.size(); slot++) {
-      const auto &input = inputs[slot];
-      if (input.Source IS VSF::NONE) continue;
-      if (input.Source != VSF::REFERENCE) return ERR::NoSupport;
-      // The matcap attribute also accepts a path, so its result reference takes a '#' prefix.
-      const std::string_view prefix = (&input IS &lighting->MatcapEffect) ? "#" : "";
-      if (auto error = bind_filter_xml_input(Element, attributes[slot], input.Source, input.Reference, Positions,
-          Consumer, Graph, prefix); error != ERR::Okay) return error;
+   const auto &lighting = (const extLightingFX &)Effect;
+   if ((not Graph.empty()) and (not lighting.reads_albedo()) and (lighting.MixType != VSF::NONE)) {
+      if (auto error = bind_filter_xml_input(Element, "xvg:albedo", lighting.MixType, lighting.Mix, Positions,
+          Consumer, Graph); error != ERR::Okay) return error;
    }
-   return ERR::Okay;
+
+   const auto &matcap = lighting.MatcapEffect;
+   if (matcap.Source IS VSF::NONE) return ERR::Okay;
+   if (matcap.Source != VSF::REFERENCE) return ERR::NoSupport;
+   // The matcap attribute also accepts a path, so its result reference takes a '#' prefix.
+   const auto attribute = (lighting.Type IS LT::COMBINED) ? "xvg:matcap" : "xvg:combinedMatcap";
+   return bind_filter_xml_input(Element, attribute, matcap.Source, matcap.Reference, Positions, Consumer, Graph, "#");
 }

@@ -127,18 +127,11 @@ static ERR filter_step_reach(const filter_step &Step, step_reach &Reach)
 static std::pair<double, double> filter_point_reach(const filter_render_context &Render, const filter_step &Step,
    const step_reach &Reach)
 {
-   if ((not Reach.PointSampled) and (not Reach.StandardField)) return {};
+   const auto measure = Step.Operation.PointReach;
+   if ((not measure) or ((not Reach.PointSampled) and (not Reach.StandardField))) return {};
 
-   const auto class_id = Step.Effect->classID();
-   const auto [x, y] = measure_on_step_grid(Step, [&]() -> std::pair<double, double> {
-      if (Reach.PointSampled and (class_id IS CLASSID::PAVINGFX)) return paving_map_reach(Step.Effect, Render);
-      if (Reach.PointSampled and (class_id IS CLASSID::SCATTERFX)) return scatter_map_reach(Step.Effect, Render);
-      if (Reach.StandardField and (class_id IS CLASSID::CELLSTRUCTUREFX)) {
-         return cellstructure_map_reach(Step.Effect, Render);
-      }
-      if (class_id IS CLASSID::GABORFX) return gabor_map_reach(Step.Effect, Render);
-      if (class_id IS CLASSID::FLOWFX) return flow_map_reach(Step.Effect, Render, Reach.StandardField);
-      return {};
+   const auto [x, y] = measure_on_step_grid(Step, [&]() {
+      return measure(Step.Effect, Render, Reach.PointSampled, Reach.StandardField);
    });
    return { x / Step.Scale, y / Step.Scale };
 }
@@ -169,7 +162,7 @@ static ERR filter_reach(const filter_render_context &Render, double &ReachX, dou
          ReachY += transition;
       }
       EntireRegion = EntireRegion or reach.EntireRegion;
-      if (step.Effect->classID() IS CLASSID::HALFTONEFX) {
+      if (step.Operation.PointReachIncludesSampling) {
          // Displaced dots can cover page pixels while sampling their original centres outside the page margin.
          PointReachX += reach.X;
          PointReachY += reach.Y;
@@ -229,14 +222,7 @@ static bool tile_reads_in_place(const filter_render_context &Render, const filte
 
 static bool clamps_filter_input(const filter_step &Step)
 {
-   switch (Step.Effect->classID()) {
-      case CLASSID::PERCENTILEFX: return percentilefx_clamps_edge(Step.Effect);
-      case CLASSID::CONTOURFX: return contourfx_clamps_edge(Step.Effect);
-      case CLASSID::CONVOLVEFX: return convolvefx_clamps_mapped_edge(Step.Effect);
-      case CLASSID::EDGEFX: return edgefx_clamps_mapped_edge(Step.Effect);
-      case CLASSID::MOTIONBLURFX: return motionblurfx_clamps_edge(Step.Effect);
-      default: return false;
-   }
+   return Step.Operation.ClampsInput and Step.Operation.ClampsInput(Step.Effect);
 }
 
 static std::pair<double, double> clamp_filter_axis(double Start, double End, double Min, double Max)
@@ -323,21 +309,15 @@ static bool include_whole_inputs(filter_render_context &Render, const TClipRecta
       if ((not step.Subregion.valid()) or (not is_scatter(step))) continue;
       const size_t particle_count = scatterfx_particle_count(step.Effect);
 
-      double unit_ox = 0, unit_oy = 0, unit_width = 1, unit_height = 1;
-      if (Render.PrimitiveUnits IS VUNIT::BOUNDING_BOX) {
-         unit_ox = Render.ClientBounds.left;
-         unit_oy = Render.ClientBounds.top;
-         unit_width = Render.ClientBounds.width();
-         unit_height = Render.ClientBounds.height();
-         if ((unit_width <= 0) or (unit_height <= 0)) continue;
-      }
+      primitive_frame frame;
+      if (not frame.init(Render)) continue;
 
       for (size_t i = 0; (i < particle_count) and (i < step.Inputs.size()); i++) {
          const auto &input = step.Inputs[i];
          if ((input.Role != filter_input_role::PARTICLE) or (input.Producer) or (input.Source IS VSF::NONE) or
              (input.Source IS VSF::REFERENCE)) continue;
          TClipRectangle<double> read;
-         scatterfx_particle_source_rect(step.Effect, i, Render, unit_ox, unit_oy, unit_width, unit_height, read);
+         scatterfx_particle_source_rect(step.Effect, i, Render, frame.X, frame.Y, frame.Width, frame.Height, read);
          include_if_fits(area_bounds(read));
       }
    }
@@ -568,7 +548,7 @@ static ERR prepare_step_clips(filter_render_context &Render)
          if (scaled.valid() and (width <= 0xffff) and (height <= 0xffff)) {
             size_t bytes;
             int stride;
-            const size_t pixel_bytes = (step.Format IS filter_surface_format::VECTOR_F32) ? 8 : 4;
+            const size_t pixel_bytes = filter_pixel_bytes(step.Format);
             if (filter_surface_size(int(width), int(height), pixel_bytes, bytes, stride) IS ERR::Okay) {
                step.StepClip = scaled;
                continue;
@@ -607,7 +587,7 @@ static bool can_render_filter_locally(filter_render_context &Render, const TClip
       if (has_filter_draw_subscribers(step.Effect)) return false;
       size_t bytes;
       int stride;
-      const size_t pixel_bytes = (step.Format IS filter_surface_format::VECTOR_F32) ? 8 : 4;
+      const size_t pixel_bytes = filter_pixel_bytes(step.Format);
       const TClipRectangle<double> local{ 0.0, 0.0, Region.width(), Region.height() };
       const auto clip = (step.Scale IS 1.0) ? local : filter_resample::scaled_grid_bounds(local, step.Scale);
       if ((not surface_clip_in_range(clip)) or

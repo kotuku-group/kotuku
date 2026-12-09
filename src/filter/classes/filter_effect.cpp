@@ -85,12 +85,11 @@ static ERR FILTEREFFECT_GetKey(extFilterEffect *Self, struct acGetKey *Args)
          return ERR::Okay;
       }
    #endif
-   if (const auto dot = Args->Key.find('.'); dot != std::string_view::npos) {
-      if (const auto slot = find_filter_curve_slot(Self, Args->Key.substr(0, dot))) {
-         const auto curve = slot->Get(Self);
-         if (not curve) return ERR::FieldNotSet;
-         return get_filter_curve_key(curve, Args->Key.substr(dot + 1), *Args->Value);
-      }
+   extFilterCurve *curve;
+   std::string_view path;
+   if (auto error = resolve_effect_curve_key(Self, Args->Key, curve, path); error != ERR::NoSupport) {
+      if (error != ERR::Okay) return error;
+      return get_filter_curve_key(curve, path, *Args->Value);
    }
    return get_filter_param(Self, Args->Key, *Args->Value);
 }
@@ -251,12 +250,11 @@ static ERR FILTEREFFECT_SetKey(extFilterEffect *Self, struct acSetKey *Args)
    if (not filter) return ERR::InvalidState;
    if (auto error = filter->lock(0); error != ERR::Okay) return error;
    const auto unlock = kt::Defer([&]() { filter->unlock(); });
-   if (const auto dot = Args->Key.find('.'); dot != std::string_view::npos) {
-      if (const auto slot = find_filter_curve_slot(Self, Args->Key.substr(0, dot))) {
-         const auto curve = slot->Get(Self);
-         if (not curve) return ERR::FieldNotSet;
-         return set_filter_curve_key(curve, Args->Key.substr(dot + 1), Args->Value);
-      }
+   extFilterCurve *curve;
+   std::string_view path;
+   if (auto error = resolve_effect_curve_key(Self, Args->Key, curve, path); error != ERR::NoSupport) {
+      if (error != ERR::Okay) return error;
+      return set_filter_curve_key(curve, path, Args->Value);
    }
    return set_filter_param(Self, Args->Key, Args->Value);
 }
@@ -534,10 +532,11 @@ static ERR FILTEREFFECT_SET_X(extFilterEffect *Self, Unit &Value)
 -FIELD-
 XMLDef: Describes an individual filter primitive in SVG syntax.
 
-For most primitives the string contains the element name and attributes, without angle brackets.  Lighting
-and component transfer return complete elements.  Merge also returns a complete element when it has child nodes,
-as do primitives with <code>xvg:param</code> children.  Use @VectorFilter.EffectXML for a
-complete pipeline with input and result attributes.  Merge nodes and parameter maps use result names from that fragment.
+For most primitives the string contains the element name and attributes, without angle brackets.  Lighting,
+component transfer and primitives with child nodes return complete elements.
+
+Named inputs, merge layers and parameter maps use the same result names as @VectorFilter.EffectXML.  Use that field to
+export the complete pipeline with its primary and secondary inputs and result declarations.
 
 Expressions specific to Kōtuku use the Kōtuku XML namespace.  Declare the `kotuku` prefix and, for image
 references, the `xlink` prefix on the enclosing document.  Unsupported effects and resources return
@@ -586,9 +585,9 @@ static const FieldArray clFilterEffectFields[] = {
 
 //********************************************************************************************************************
 
-ERR init_filtereffect(void)
+ERR init_filtereffect(OBJECTPTR &Class)
 {
-   clFilterEffect = objMetaClass::create::global(
+   Class = objMetaClass::create::global(
       fl::ClassVersion(VER_FILTEREFFECT),
       fl::Name("FilterEffect"),
       fl::Category(CCF::GRAPHICS),
@@ -598,5 +597,5 @@ ERR init_filtereffect(void)
       fl::Size(sizeof(extFilterEffect)),
       fl::Path(MOD_PATH));
 
-   return clFilterEffect ? ERR::Okay : ERR::AddClass;
+   return Class ? ERR::Okay : ERR::AddClass;
 }

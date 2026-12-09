@@ -68,7 +68,7 @@ class extGradientMapFX : public extFilterEffect {
          .Optional = true,
          .ValidateProducerFormat = true,
          .WholeProducer = true
-      } }
+      }, "gradient", true }
    }};
    filter_named_input &GradientInput = MapInputs[0];
    extFilterCurve *ProfileCurve = nullptr;
@@ -1240,9 +1240,9 @@ static const FieldArray clGradientMapFXFields[] = {
 
 //********************************************************************************************************************
 
-ERR init_gradientmapfx(void)
+ERR init_gradientmapfx(OBJECTPTR &Class)
 {
-   clGradientMapFX = objMetaClass::create::global(
+   Class = objMetaClass::create::global(
       fl::BaseClassID(CLASSID::FILTEREFFECT),
       fl::ClassID(CLASSID::GRADIENTMAPFX),
       fl::Name("GradientMapFX"),
@@ -1252,5 +1252,5 @@ ERR init_gradientmapfx(void)
       fl::Size(sizeof(extGradientMapFX)),
       fl::Path(MOD_PATH));
 
-   return clGradientMapFX ? ERR::Okay : ERR::AddClass;
+   return Class ? ERR::Okay : ERR::AddClass;
 }

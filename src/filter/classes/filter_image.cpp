@@ -540,9 +540,9 @@ static const FieldArray clImageFXFields[] = {
 
 //********************************************************************************************************************
 
-ERR init_imagefx(void)
+ERR init_imagefx(OBJECTPTR &Class)
 {
-   clImageFX = objMetaClass::create::global(
+   Class = objMetaClass::create::global(
       fl::BaseClassID(CLASSID::FILTEREFFECT),
       fl::ClassID(CLASSID::IMAGEFX),
       fl::Name("ImageFX"),
@@ -553,7 +553,7 @@ ERR init_imagefx(void)
       fl::Size(sizeof(extImageFX)),
       fl::Path(MOD_PATH));
 
-   return clImageFX ? ERR::Okay : ERR::AddClass;
+   return Class ? ERR::Okay : ERR::AddClass;
 }
 
 //********************************************************************************************************************

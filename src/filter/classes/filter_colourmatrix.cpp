@@ -563,9 +563,9 @@ static const FieldArray clColourFXFields[] = {
 
 //********************************************************************************************************************
 
-ERR init_colourfx(void)
+ERR init_colourfx(OBJECTPTR &Class)
 {
-   clColourFX = objMetaClass::create::global(
+   Class = objMetaClass::create::global(
       fl::BaseClassID(CLASSID::FILTEREFFECT),
       fl::ClassID(CLASSID::COLOURFX),
       fl::Name("ColourFX"),
@@ -576,5 +576,5 @@ ERR init_colourfx(void)
       fl::Size(sizeof(extColourFX)),
       fl::Path(MOD_PATH));
 
-   return clColourFX ? ERR::Okay : ERR::AddClass;
+   return Class ? ERR::Okay : ERR::AddClass;
 }

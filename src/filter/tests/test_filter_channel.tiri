@@ -261,7 +261,8 @@ end
       firstValue=60, secondValue=0.5, thirdValue=0.125, alphaValue=0.75,
       firstChannel=MCH_RED, secondChannel=MCH_GREEN, thirdChannel=MCH_BLUE, alphaChannel=MCH_LUMINANCE,
       gamutMode=CGM_ERROR })
-   assert(fx.xmlDef is 'xvg:feChannel operation="assemble" colourModel="hsv" firstValue="60" secondValue="0.5" ' ..
+   assert(fx.xmlDef is 'xvg:feChannel first="effect0" second="SourceGraphic" third="BackgroundImage" ' ..
+      'alpha="SourceAlpha" operation="assemble" colourModel="hsv" firstValue="60" secondValue="0.5" ' ..
       'thirdValue="0.125" alphaValue="0.75" firstChannel="R" secondChannel="G" thirdChannel="B" ' ..
       'alphaChannel="luminance" gamutMode="error"', fx.xmlDef)
    local xml:str = filter.effectXML
@@ -273,4 +274,7 @@ end
    xml = filter.effectXML
    assert(xml.find('in="effect0"') and xml.find('channel="alpha"') and xml.find('first="effect0"'), xml)
    assert(not xml.find(' second=') and not xml.find(' third=') and not xml.find(' alpha='), xml)
+   local def = fx.xmlDef
+   assert(def.find('first="effect0"') and not def.find(' in='), def)
+   assert(not def.find(' second=') and not def.find(' third=') and not def.find(' alpha='), def)
 end

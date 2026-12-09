@@ -959,9 +959,9 @@ static const FieldArray clTileFXFields[] = {
 
 //********************************************************************************************************************
 
-ERR init_tilefx(void)
+ERR init_tilefx(OBJECTPTR &Class)
 {
-   clTileFX = objMetaClass::create::global(
+   Class = objMetaClass::create::global(
       fl::BaseClassID(CLASSID::FILTEREFFECT),
       fl::ClassID(CLASSID::TILEFX),
       fl::Name("TileFX"),
@@ -971,7 +971,7 @@ ERR init_tilefx(void)
       fl::Size(sizeof(extTileFX)),
       fl::Path(MOD_PATH));
 
-   return clTileFX ? ERR::Okay : ERR::AddClass;
+   return Class ? ERR::Okay : ERR::AddClass;
 }
 
 #ifdef UNIT_TESTS

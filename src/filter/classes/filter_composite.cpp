@@ -26,7 +26,7 @@ class extCompositeFX : public extFilterEffect {
    OP Operator = OP::OVER;
    FOM OutputMode = FOM::IMAGE;
    filter_named_input AmountMask { "AmountMask", { .Kind = filter_input_kind::SCALAR_MAP,
-      .ContributesRegion = false, .Optional = true } };
+      .ContributesRegion = false, .Optional = true }, "xvg:amountMask" };
    filter_effect_extension Extension { std::span(&AmountMask, 1) }; // Format follows OutputMode
 
    extCompositeFX(objMetaClass *ClassPtr, OBJECTID ObjectID) noexcept : extFilterEffect(ClassPtr, ObjectID) {
@@ -1252,9 +1252,9 @@ static const FieldArray clCompositeFXFields[] = {
 
 //********************************************************************************************************************
 
-ERR init_compositefx(void)
+ERR init_compositefx(OBJECTPTR &Class)
 {
-   clCompositeFX = objMetaClass::create::global(
+   Class = objMetaClass::create::global(
       fl::BaseClassID(CLASSID::FILTEREFFECT),
       fl::ClassID(CLASSID::COMPOSITEFX),
       fl::Name("CompositeFX"),
@@ -1264,7 +1264,7 @@ ERR init_compositefx(void)
       fl::Size(sizeof(extCompositeFX)),
       fl::Path(MOD_PATH));
 
-   return clCompositeFX ? ERR::Okay : ERR::AddClass;
+   return Class ? ERR::Okay : ERR::AddClass;
 }
 
 //********************************************************************************************************************

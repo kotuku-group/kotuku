@@ -829,9 +829,9 @@ static const FieldArray clRemapFXFields[] = {
 
 //********************************************************************************************************************
 
-ERR init_remapfx(void)
+ERR init_remapfx(OBJECTPTR &Class)
 {
-   clRemapFX = objMetaClass::create::global(
+   Class = objMetaClass::create::global(
       fl::BaseClassID(CLASSID::FILTEREFFECT),
       fl::ClassID(CLASSID::REMAPFX),
       fl::Name("RemapFX"),
@@ -842,7 +842,7 @@ ERR init_remapfx(void)
       fl::Size(sizeof(extRemapFX)),
       fl::Path(MOD_PATH));
 
-   return clRemapFX ? ERR::Okay : ERR::AddClass;
+   return Class ? ERR::Okay : ERR::AddClass;
 }
 
 //********************************************************************************************************************
