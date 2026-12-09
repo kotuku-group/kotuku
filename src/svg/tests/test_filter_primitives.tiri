@@ -4161,8 +4161,7 @@ end
       f'Only the element bound to the Kotuku namespace must be parsed: {effectXML(svg)}')
 end
 
--- Every attribute, child stop, colour map, and elementMap/jointMap binding round-trips through EffectXML and an
--- SVG save/reload to produce identical markup and pixels.
+-- XMLDef preserves both texture map bindings.  EffectXML and SVG save/reload preserve the markup and pixels.
 
 @Test global function PavingXMLDefRoundTrips()
    local effects = [[
@@ -4195,6 +4194,10 @@ end
       (mapped.jointMap.id is filter.children('FloodFX')[0]),
       'elementMap and jointMap must bind to their earlier filter results')
 
+   local definition = mapped.xmlDef
+   assert(definition.find('elementMap="effect0"', 0, true) and definition.find('jointMap="effect1"', 0, true),
+      f'PavingFX.XMLDef must reference both texture map producers: {definition}')
+
    local original <close> = draw(svg, 64)
    local xml = effectXML(svg)
    for _, expected in array<str> { 'layout="herringbone"', 'seed="-9007199254740993"', 'elementSize="16 8"',
@@ -4203,8 +4206,8 @@ end
       'angle="30"', 'elementColour="rgb(192 80 48)"', 'jointColour="rgb(48 40 32)"',
       'alternateColour="rgb(80 96 112)"',
       'hueJitter="15"', 'chromaJitter="0.05"', 'lightJitter="0.1"', 'fillMode="continuous"',
-      'resampleMethod="neighbour"', 'elementMap="', 'jointMap="', 'mode="height"', 'elementSize="25% 12"',
-      'rowOffset="0.25"', 'elementHeight="1.5"', 'jointHeight="-0.25"', 'heightJitter="0.2"',
+      'resampleMethod="neighbour"', 'elementMap="effect0"', 'jointMap="effect1"', 'mode="height"',
+      'elementSize="25% 12"', 'rowOffset="0.25"', 'elementHeight="1.5"', 'jointHeight="-0.25"', 'heightJitter="0.2"',
       'bevelProfile="Ease(type=cubic-in-out)"', 'xvg:outputMode="height"', 'layout="checker"', 'mode="id"',
       'elementSize="12"', 'period="4 2"', 'colormap="cmap:viridis"', 'layout="basketWeave"', 'mode="mask"',
       '<stop offset="0.5"' } do

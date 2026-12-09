@@ -131,14 +131,21 @@ MoveToBack: Move an effect to the back of the VectorFilter's list order.
 
 static ERR FILTEREFFECT_MoveToBack(extFilterEffect *Self)
 {
-   if (not Self->Filter) return ERR::UnsupportedOwner;
+   auto filter = Self->Filter;
+   if (not filter) return ERR::UnsupportedOwner;
 
-   auto &effects = Self->Filter->Effects;
+   // Drawing locks the filter before the effect.  Avoid waiting for the parent while holding the child lock.
+
+   if (auto error = filter->lock(0); error != ERR::Okay) return error;
+   const auto unlock = kt::Defer([&]() { filter->unlock(); });
+   if (filter->Render or filter->Composing) return ERR::InUse;
+
+   auto &effects = filter->Effects;
    auto position = std::ranges::find(effects, Self);
    if (position IS effects.end()) return ERR::InvalidState;
 
    std::rotate(effects.begin(), position, std::next(position));
-   update_filter_links(Self->Filter);
+   update_filter_links(filter);
    return ERR::Okay;
 }
 
@@ -150,14 +157,18 @@ MoveToFront: Move an effect to the front of the VectorFilter's list order.
 
 static ERR FILTEREFFECT_MoveToFront(extFilterEffect *Self)
 {
-   if (not Self->Filter) return ERR::UnsupportedOwner;
+   auto filter = Self->Filter;
+   if (not filter) return ERR::UnsupportedOwner;
+   if (auto error = filter->lock(0); error != ERR::Okay) return error;
+   const auto unlock = kt::Defer([&]() { filter->unlock(); });
+   if (filter->Render or filter->Composing) return ERR::InUse;
 
-   auto &effects = Self->Filter->Effects;
+   auto &effects = filter->Effects;
    auto position = std::ranges::find(effects, Self);
    if (position IS effects.end()) return ERR::InvalidState;
 
    std::rotate(position, std::next(position), effects.end());
-   update_filter_links(Self->Filter);
+   update_filter_links(filter);
    return ERR::Okay;
 }
 
@@ -375,7 +386,7 @@ a reference to another effect, set the #Mix field instead and this field will be
 
 static ERR FILTEREFFECT_SET_MixType(extFilterEffect *Self, VSF Value)
 {
-   Self->MixType = Value;
+   if (filter_assign(Self->MixType, Value) and Self->Filter) Self->Filter->GraphRevision++;
    effect_modified(Self);
    return ERR::Okay;
 }
@@ -485,7 +496,7 @@ another effect, set the #Input field instead and this field will be set to `REFE
 
 ERR FILTEREFFECT_SET_SourceType(extFilterEffect *Self, VSF Value)
 {
-   Self->SourceType = Value;
+   if (filter_assign(Self->SourceType, Value) and Self->Filter) Self->Filter->GraphRevision++;
    effect_modified(Self);
    return ERR::Okay;
 }
@@ -573,12 +584,9 @@ static const FieldArray clFilterEffectFields[] = {
    { "Height",          FDF_UNIT|FDF_RW, nullptr, FILTEREFFECT_SET_Height },
    { "SourceType",      FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, FILTEREFFECT_SET_SourceType, &clFilterEffectSourceType },
    { "MixType",         FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, FILTEREFFECT_SET_MixType, &clFilterEffectMixType },
-   { "ColourSpace",     FDF_VIRTUAL|FDF_INT|FDF_LOOKUP|FDF_RW|FDF_PURE,
-      FILTEREFFECT_GET_ColourSpace, FILTEREFFECT_SET_ColourSpace, &clFilterEffectVCS },
-   { "ResolutionScale", FDF_VIRTUAL|FDF_DOUBLE|FDF_RW|FDF_PURE,
-      FILTEREFFECT_GET_ResolutionScale, FILTEREFFECT_SET_ResolutionScale },
-   { "ScaleFilter",     FDF_VIRTUAL|FDF_INT|FDF_LOOKUP|FDF_RW|FDF_PURE,
-      FILTEREFFECT_GET_ScaleFilter, FILTEREFFECT_SET_ScaleFilter, &clFilterEffectVSM },
+   { "ColourSpace",     FDF_VIRTUAL|FDF_INT|FDF_LOOKUP|FDF_RW|FDF_PURE, FILTEREFFECT_GET_ColourSpace, FILTEREFFECT_SET_ColourSpace, &clFilterEffectVCS },
+   { "ResolutionScale", FDF_VIRTUAL|FDF_DOUBLE|FDF_RW|FDF_PURE, FILTEREFFECT_GET_ResolutionScale, FILTEREFFECT_SET_ResolutionScale },
+   { "ScaleFilter",     FDF_VIRTUAL|FDF_INT|FDF_LOOKUP|FDF_RW|FDF_PURE, FILTEREFFECT_GET_ScaleFilter, FILTEREFFECT_SET_ScaleFilter, &clFilterEffectVSM },
    { "XMLDef",          FDF_VIRTUAL|FDF_CPPSTRING|FDF_STORE|FDF_R|FDF_PURE, FILTEREFFECT_GET_XMLDef },
    END_FIELD
 };

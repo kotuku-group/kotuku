@@ -12,6 +12,27 @@ Included by classes/filter_scatter.cpp and run through MODTest() with the option
 
 namespace scatter_tests {
 
+struct local_values {
+   double Density, Size, Rotation, Opacity, TintAmount;
+   double HueJitter, ChromaJitter, LightJitter, SizeJitter, RotationJitter, AspectJitter;
+};
+
+static auto test_maps(const auto &Sample)
+{
+   return scatter_parameters {
+      [Sample](double X, double Y) { return Sample(X, Y).Density; },
+      [Sample](double X, double Y) -> scatter_local_geometry {
+         const auto values = Sample(X, Y);
+         return { values.Size, values.Rotation, values.Opacity, values.SizeJitter, values.RotationJitter,
+            values.AspectJitter };
+      },
+      [Sample](double X, double Y) -> scatter_local_appearance {
+         const auto values = Sample(X, Y);
+         return { values.TintAmount, values.HueJitter, values.ChromaJitter, values.LightJitter };
+      }
+   };
+}
+
 scatter_layer default_layer(int64_t Seed = 1)
 {
    return {
@@ -26,11 +47,11 @@ std::vector<scatter_candidate> generate(const scatter_layer &Layer, const scatte
    double HueJitter = 0, double ChromaJitter = 0, double LightJitter = 0)
 {
    std::vector<scatter_candidate> result;
-   const scatter_local local = { Density, 5, 0, 1, 0, HueJitter, ChromaJitter, LightJitter, 0.25, 180, 0.5 };
+   const local_values local = { Density, 5, 0, 1, 0, HueJitter, ChromaJitter, LightJitter, 0.25, 180, 0.5 };
+   const auto params = test_maps([&](double, double) { return local; });
    for (int64_t j = J0; j <= J1; j++) {
       for (int64_t i = I0; i <= I1; i++) {
-         scatter_cell(Layer, Weights, Extents, i, j, i, j, scatter_max_candidates(Density),
-            [&](double, double) { return local; },
+         scatter_cell(Layer, Weights, Extents, i, j, i, j, scatter_max_candidates(Density), params,
             [&](const scatter_candidate &C) { result.push_back(C); });
       }
    }
@@ -270,6 +291,124 @@ bool test_coverage(kt::Log &Log)
 }
 
 //********************************************************************************************************************
+
+bool test_scanline_spans(kt::Log &Log)
+{
+   constexpr int width = 192, height = 12;
+   const agg::trans_affine transforms[] = {
+      { 1.0 / 64, 0, 0, 0.125, -0.5 / 64, -0.0625 },
+      { -1.0 / 32, 0, 0, -0.125, 4.5, 0.9375 },
+      { 0.014, -0.041, 0.41, 0.35, -2.3, 2.0 },
+      { 0.019, 0.043, -0.27, 1.15, 0.3, -8.8 }
+   };
+
+   for (const auto &transform : transforms) {
+      scatter_instance instance = {};
+      instance.ToUV = transform;
+      instance.ToSample = agg::trans_affine(0.39, -0.25, 0.71, 0.33, -3.2, 9.7);
+      instance.FootprintU = std::hypot(transform.sx, transform.shx);
+      instance.FootprintV = std::hypot(transform.shy, transform.sy);
+      instance.Left = 0;
+      instance.Right = width;
+      instance.Bottom = height;
+
+      auto check = [&]<bool Nearest>() {
+         std::array<float, width * height> coverage = {};
+         const scatter_band band = { coverage.data(), 0, height, width, Nearest, false, 0 };
+         bool valid_coordinates = true;
+         scatter_rasterise<1, Nearest>(band, instance, [&](float *Dest, double, double, double SX, double SY,
+             float Coverage) {
+            const auto i = Dest - coverage.data();
+            double x = filter_pixel_centre(int(i % width)), y = filter_pixel_centre(int(i / width));
+            instance.ToSample.transform(&x, &y);
+            valid_coordinates = valid_coordinates and (std::abs(SX - x) < 1e-10) and (std::abs(SY - y) < 1e-10);
+            *Dest = Coverage;
+         });
+         CHECK(valid_coordinates, "Scanline sample coordinates differ from the affine transform");
+
+         for (int y = 0; y < height; y++) {
+            for (int x = 0; x < width; x++) {
+               double u = filter_pixel_centre(x), v = filter_pixel_centre(y);
+               transform.transform(&u, &v);
+               const double cu = scatter_edge_coverage(u, Nearest ? 0 : instance.FootprintU);
+               const double cv = scatter_edge_coverage(v, Nearest ? 0 : instance.FootprintV);
+               CHECK(std::abs(coverage[y * width + x] - cu * cv) < 1e-7, "Coverage mismatch at %d,%d", x, y);
+            }
+         }
+         return true;
+      };
+      if (not check.template operator()<false>() or not check.template operator()<true>()) return false;
+   }
+   return true;
+}
+
+//********************************************************************************************************************
+
+bool test_premultiplied_sampling(kt::Log &Log)
+{
+   const uint8_t pixels[] = { 255, 0, 0, 0, 0, 255, 0, 1, 0, 0, 255, 255, 0, 0, 255, 255 };
+   scatter_motif motif;
+   motif.Sampler = { pixels, 8, 0, 0, 2, 2 };
+   motif.Image.G = 1;
+   motif.Image.B = 2;
+   motif.Image.A = 3;
+   for (int i = 0; i < 256; i++) motif.Image.ToWorking[i] = float(i) / 255.0f;
+
+   float sample[4];
+   motif.read<false>(sample, 0.5, 0.0);
+   const float faint = 0.5f / 255.0f;
+   CHECK((sample[0] IS 0) and (sample[2] IS 0), "Transparent red must not tint a green sample");
+   CHECK((sample[1] IS faint) and (sample[3] IS faint), "The sample must retain fractional byte alpha");
+
+   float texels[16];
+   for (int i = 0; i < 4; i++) motif.decode(pixels + i * 4, texels + i * 4);
+   const scatter_mip level = { texels, 2, 2 };
+   for (const double u : { 0.1, 0.25, 0.4, 0.5, 0.8 }) {
+      motif.read<false>(sample, u * 2 - 0.5, 0.33);
+      float mip_sample[4];
+      scatter_mip_sample(level, u, (0.33 + 0.5) / 2, mip_sample);
+      for (int c = 0; c < 4; c++) {
+         CHECK(std::abs(sample[c] - mip_sample[c]) < 1e-7f, "Level 0 and mip sampling disagree on channel %d", c);
+      }
+   }
+   return true;
+}
+
+//********************************************************************************************************************
+// HEIGHT reads the same alpha through its single-channel sampler for each addressing and rounding mode.
+
+bool test_alpha_sampling(kt::Log &Log)
+{
+   const uint8_t pixels[] = {
+      255, 0, 0, 0, 0, 255, 0, 1, 255, 0, 0, 64, 0, 0, 255, 255, 0, 255, 0, 127, 0, 0, 255, 255
+   };
+   scatter_motif motif;
+   motif.Sampler = { pixels, 12, 0, 0, 3, 2 };
+   motif.Image.G = 1;
+   motif.Image.B = 2;
+   motif.Image.A = 3;
+   for (int i = 0; i < 256; i++) motif.Image.ToWorking[i] = float(i) / 255.0f;
+
+   for (bool resolved : { false, true }) {
+      if (resolved) motif.Resolver.emplace(3.0, 0.6, -0.5, 0.35, 2.0, -0.5, FEM::CLAMP);
+      for (bool converted : { false, true }) {
+         motif.ConvertEncoding = converted;
+         for (double y : { -1.0, 0.0, 0.5, 1.0, 1.125, 2.25 }) {
+            for (double x : { -1.75, 0.0, 0.125, 0.5, 1.5, 2.0, 2.5, 4.0 }) {
+               float rgba[4];
+               motif.read<true>(rgba, x, y);
+               CHECK(motif.read_alpha<true>(x, y) IS rgba[3], "Nearest alpha differs at %g,%g", x, y);
+               motif.read<false>(rgba, x, y);
+               CHECK(std::abs(motif.read_alpha<false>(x, y) - rgba[3]) < 1e-7f,
+                  "Bilinear alpha differs at %g,%g", x, y);
+            }
+         }
+      }
+   }
+   return true;
+}
+
+//********************************************************************************************************************
 // Layer periods must be whole numbers of the layer's cells.  Wrapped cells repeat their particles exactly one period
 // away.
 
@@ -294,16 +433,17 @@ bool test_periods(kt::Log &Log)
    CHECK(weights.build(w), "Weights failed");
    const scatter_extent extents[] = { { 1, 1 }, { 2, 1 } };
    const auto layer = default_layer(3);
-   const scatter_local local = { 2.5, 5, 0, 1, 0, 0, 0, 0, 0.25, 180, 0.5 };
+   const local_values local = { 2.5, 5, 0, 1, 0, 0, 0, 0, 0.25, 180, 0.5 };
+   const auto params = test_maps([&](double, double) { return local; });
    const int64_t P = 4;
 
    for (int64_t j = -2; j < 3; j++) {
       for (int64_t i = -5; i < 5; i++) {
          std::vector<scatter_candidate> a, b;
          scatter_cell(layer, weights, extents, i, j, cellular_wrap(i, P), cellular_wrap(j, P), 3,
-            [&](double, double) { return local; }, [&](const scatter_candidate &C) { a.push_back(C); });
+            params, [&](const scatter_candidate &C) { a.push_back(C); });
          scatter_cell(layer, weights, extents, i + P, j - P, cellular_wrap(i + P, P), cellular_wrap(j - P, P), 3,
-            [&](double, double) { return local; }, [&](const scatter_candidate &C) { b.push_back(C); });
+            params, [&](const scatter_candidate &C) { b.push_back(C); });
          CHECK(a.size() IS b.size(), "Cell %" PRId64 ",%" PRId64 " count differs from its period copy", i, j);
          for (size_t k = 0; k < a.size(); k++) {
             CHECK(std::abs(b[k].X - a[k].X - double(P) * layer.CellWidth) < 1e-9, "X is not shifted by a period");
@@ -355,6 +495,64 @@ bool test_obb(kt::Log &Log)
 }
 
 //********************************************************************************************************************
+// Rejected candidates never sample geometry or appearance.  Halo generation omits appearance reads.
+
+bool test_parameter_sampling_order(kt::Log &Log)
+{
+   const auto layer = default_layer();
+   scatter_weights weights;
+   const double w[] = { 1 };
+   CHECK(weights.build(w), "Weights failed");
+   const scatter_extent extents[] = { { 1, 1 } };
+   int density_reads = 0, geometry_reads = 0, appearance_reads = 0;
+   const auto params = scatter_parameters {
+      [&](double &, double &) { density_reads++; return 1.0; },
+      [&](double, double) -> scatter_local_geometry { geometry_reads++; return { 2, 0, 1, 0, 0, 0 }; },
+      [&](double, double) -> scatter_local_appearance { appearance_reads++; return { 0, 0, 0, 0 }; }
+   };
+   constexpr int candidates = int(SCATTER_MAX_DENSITY);
+   int drawn = 0;
+   scatter_cell(layer, weights, extents, 0, 0, 0, 0, candidates, params,
+      [&](const scatter_candidate &) { drawn++; });
+   CHECK((density_reads IS candidates) and (geometry_reads IS 1) and (appearance_reads IS 1) and (drawn IS 1),
+      "Only accepted candidates may sample geometry and appearance");
+   int footprints = 0;
+   scatter_cell_footprints(layer, weights, extents, 0, 0, 0, 0, candidates, 1, params,
+      [](uint32_t) { return true; }, [&](const scatter_footprint &) { footprints++; });
+   CHECK((density_reads IS 2 * candidates) and (geometry_reads IS 2) and (appearance_reads IS 1) and
+      (footprints IS 1), "Halo generation must only sample density and accepted geometry");
+   return true;
+}
+
+//********************************************************************************************************************
+// Batches preserve row-major order across worker and batch boundaries, including at large lattice offsets.
+
+bool test_candidate_batches(kt::Log &Log)
+{
+   constexpr int64_t origin = int64_t(1) << 50;
+   const scatter_cell_range range = { origin - 81, origin + 81, -origin - 30, -origin + 30 };
+   using item = std::tuple<int64_t, int64_t, int>;
+   auto generate = [](int64_t I, int64_t J, const auto &Append) {
+      const int count = int((I + J + 128) % 3);
+      for (int k = 0; k < count; k++) Append(item { I, J, k });
+   };
+   auto buffered = scatter_buffered_cells<item>(range, 250000, generate);
+
+   for (int64_t j = range.J0; j <= range.J1; j++) {
+      for (int64_t i = range.I0; i <= range.I1; i++) {
+         int count = 0;
+         bool matches = true;
+         buffered(i, j, [&](const item &Item) {
+            matches = matches and (Item IS item(i, j, count));
+            count++;
+         });
+         CHECK(matches and (count IS (i + j + 128) % 3), "Buffered candidates differ at %" PRId64 ",%" PRId64, i, j);
+      }
+   }
+   return true;
+}
+
+//********************************************************************************************************************
 // Footprints share the full generator's draws, scaled dimensions and opacity tests.
 
 bool test_footprints(kt::Log &Log)
@@ -366,9 +564,9 @@ bool test_footprints(kt::Log &Log)
    const double w[] = { 1, 2, 1 };
    CHECK(weights.build(w), "Weights failed");
    const scatter_extent extents[] = { { 2, 1 }, { 1, 3 }, { 1, 0 } };
-   auto local = [](double X, double Y) -> scatter_local {
+   const auto params = test_maps([](double X, double Y) -> local_values {
       return { 2.5, 5, 15, Y < 5 ? 0.0 : 1.0, 0.5, 40, 0.1, 0.2, 0.25, X + 180, 0.5 };
-   };
+   });
 
    // The second motif has valid dimensions but no pixels.  The third motif has an empty rectangle.
 
@@ -379,11 +577,11 @@ bool test_footprints(kt::Log &Log)
       int inactive = 0;
       for (int64_t i = -4; i <= 4; i++) {
          const auto wi = cellular_wrap(i, 6);
-         scatter_cell(layer, weights, extents, i, 0, wi, 0, 3, local, [&](const scatter_candidate &C) {
+         scatter_cell(layer, weights, extents, i, 0, wi, 0, 3, params, [&](const scatter_candidate &C) {
             if ((C.Width > 0) and (C.Height > 0) and (C.Opacity > 0) and (C.Motif IS 0)) expected.push_back(C);
             else inactive++;
          });
-         scatter_cell_footprints(layer, weights, extents, i, 0, wi, 0, 3, spacing, local,
+         scatter_cell_footprints(layer, weights, extents, i, 0, wi, 0, 3, spacing, params,
             [](uint32_t Motif) { return Motif IS 0; },
             [&](const scatter_footprint &Footprint) { footprints.push_back(Footprint); });
       }
@@ -396,9 +594,16 @@ bool test_footprints(kt::Log &Log)
       for (size_t i = 0; i < footprints.size(); i++) {
          const auto &f = footprints[i];
          const auto &c = expected[i];
-         CHECK((f.X IS c.X) and (f.Y IS c.Y) and (f.ZKey IS c.ZKey) and (f.K IS c.K) and
-            (f.I IS c.I) and (f.J IS c.J) and (f.WI IS c.WI) and (f.WJ IS c.WJ),
-            "Footprint %zu changed a candidate draw", i);
+         scatter_candidate cached;
+         f.restore(cached, layer.Layer);
+         const auto key = scatter_candidate_key(cellular_cell_key(layer.Seed, f.WI, f.WJ), f.K);
+         scatter_complete_candidate(cached, layer, key, params.Appearance(f.X, f.Y));
+         CHECK(same_candidate(c, cached) and (cached.WI IS c.WI) and (cached.WJ IS c.WJ) and
+            (cached.Layer IS c.Layer) and (cached.Opacity IS c.Opacity), "Footprint %zu changed geometry", i);
+         CHECK((cached.TintAmount IS c.TintAmount) and (cached.Hue IS c.Hue) and (cached.Chroma IS c.Chroma) and
+            (cached.Light IS c.Light) and (cached.HueUnit IS c.HueUnit) and (cached.HueVaried IS c.HueVaried) and
+            (cached.ColourVaried IS c.ColourVaried) and (cached.FlipX IS c.FlipX) and (cached.FlipY IS c.FlipY),
+            "Footprint %zu changed appearance", i);
          CHECK((f.HalfW IS std::max((0.5 * c.Width) * spacing, tiny)) and
             (f.HalfH IS std::max((0.5 * c.Height) * spacing, tiny)) and
             (f.Radius IS std::hypot(f.HalfW, f.HalfH)), "Footprint %zu has the wrong scale", i);
@@ -483,7 +688,8 @@ bool thin(const scatter_layer &Layer, const scatter_cell_range &Visible, double 
    scatter_weights weights;
    if (not weights.build(w)) return false;
    const scatter_extent extents[] = { { 1, 1 }, { 1, 2 }, { 3, 1 } };
-   const scatter_local local = { Density, 9, 20, 1, 0, 0, 0, 0, 0.35, 180, 0.7 };
+   const local_values local = { Density, 9, 20, 1, 0, 0, 0, 0, 0.35, 180, 0.7 };
+   const auto params = test_maps([&](double, double) { return local; });
    const double radius = scatter_max_radius(local.Size * Layer.SizeScale, local.SizeJitter);
    const int64_t halo_x = int64_t(std::ceil(2.0 * radius / Layer.CellWidth));
    const int64_t halo_y = int64_t(std::ceil(2.0 * radius / Layer.CellHeight));
@@ -492,7 +698,7 @@ bool thin(const scatter_layer &Layer, const scatter_cell_range &Visible, double 
    scatter_halo_grid grid;
    if (not grid.build(Layer, halo, [&](int64_t I, int64_t J, auto &Append) {
       scatter_cell_footprints(Layer, weights, extents, I, J, cellular_wrap(I, Period), cellular_wrap(J, Period),
-         scatter_max_candidates(Density), 1.0, [&](double, double) { return local; },
+         scatter_max_candidates(Density), 1.0, params,
          [](uint32_t) { return true; }, Append);
    })) return false;
 
@@ -551,14 +757,14 @@ bool test_thinning_bounds(kt::Log &Log)
    const double w[] = { 1 };
    CHECK(weights.build(w), "Weights failed");
    const scatter_extent extents[] = { { 3, 1 } };
-   auto local = [](double X, double Y) -> scatter_local {
+   const auto params = test_maps([](double X, double Y) -> local_values {
       return { 2, ((X > 5) and (X < 15)) ? 80.0 : 4.0, X - Y, 1, 0, 0, 0, 0, 0.25, 35, 0.2 };
-   };
+   });
 
    std::vector<scatter_footprint> candidates;
    scatter_halo_grid grid;
    CHECK(grid.build(layer, { -8, 9, -3, 8 }, [&](int64_t I, int64_t J, auto &Append) {
-      scatter_cell_footprints(layer, weights, extents, I, J, I, J, 2, 1, local, [](uint32_t) { return true; },
+      scatter_cell_footprints(layer, weights, extents, I, J, I, J, 2, 1, params, [](uint32_t) { return true; },
          [&](const scatter_footprint &Footprint) {
             candidates.push_back(Footprint);
             Append(Footprint);
@@ -613,10 +819,11 @@ bool test_thinning_periods(kt::Log &Log)
    const double w[] = { 1 };
    CHECK(weights.build(w), "Weights failed");
    const scatter_extent extents[] = { { 2, 1 } };
-   const scatter_local local = { 1, layer.CellWidth, 0, 1, 0, 0, 0, 0, 0, 0, 0 };
+   const local_values local = { 1, layer.CellWidth, 0, 1, 0, 0, 0, 0, 0, 0, 0 };
+   const auto params = test_maps([&](double, double) { return local; });
    scatter_halo_grid grid;
    CHECK(grid.build(layer, { -5, 5, 0, 0 }, [&](int64_t I, int64_t J, auto &Append) {
-      scatter_cell_footprints(layer, weights, extents, I, J, 0, J, 1, 1.0, [&](double, double) { return local; },
+      scatter_cell_footprints(layer, weights, extents, I, J, 0, J, 1, 1.0, params,
          [](uint32_t) { return true; }, Append);
    }), "Touching periodic images grid failed");
    for (int64_t i = -4; i <= 4; i++) {
@@ -832,6 +1039,28 @@ bool test_colour(kt::Log &Log)
 }
 
 //********************************************************************************************************************
+
+bool test_colour_tables(kt::Log &Log)
+{
+   for (int i = 0; i <= 8192; i++) {
+      const double value = double(i) / 8192.0;
+      CHECK(std::abs(glScatterDecodeSRGB(value) - filter_srgb_to_linear(value)) < 2e-7,
+         "sRGB decode table differs at %g", value);
+      CHECK(std::abs(glScatterEncodeSRGB(value) - filter_linear_to_srgb(value)) < 7.5e-5,
+         "sRGB encode table differs at %g", value);
+   }
+   for (int exponent : { -1022, -600, -81, -9, -2, -1 }) {
+      for (int m = 0; m <= 2048; m++) {
+         const double value = std::ldexp(1.0 + double(m) / 2048.0, exponent);
+         const double exact = std::cbrt(value);
+         CHECK(std::abs(glScatterCubeRoot(value) - exact) < exact * 1.1e-7,
+            "Cube root table differs at %g", value);
+      }
+   }
+   return true;
+}
+
+//********************************************************************************************************************
 // Mirroring draws its own variates: enabling it leaves every other decision unchanged, the flip rate follows the
 // probability, the two axes are independent, and probabilities of 0 and 1 never and always flip.
 
@@ -911,8 +1140,13 @@ void filter_scatter_unit_tests(int &Passed, int &Total)
       { "order", scatter_tests::test_order },
       { "cells", scatter_tests::test_cells },
       { "coverage", scatter_tests::test_coverage },
+      { "scanline spans", scatter_tests::test_scanline_spans },
+      { "premultiplied sampling", scatter_tests::test_premultiplied_sampling },
+      { "alpha sampling", scatter_tests::test_alpha_sampling },
       { "periods", scatter_tests::test_periods },
       { "obb", scatter_tests::test_obb },
+      { "parameter sampling order", scatter_tests::test_parameter_sampling_order },
+      { "candidate batches", scatter_tests::test_candidate_batches },
       { "footprints", scatter_tests::test_footprints },
       { "priority", scatter_tests::test_priority },
       { "thinning", scatter_tests::test_thinning },
@@ -922,6 +1156,7 @@ void filter_scatter_unit_tests(int &Passed, int &Total)
       { "blend", scatter_tests::test_blend },
       { "mips", scatter_tests::test_mips },
       { "colour", scatter_tests::test_colour },
+      { "colour lookup tables", scatter_tests::test_colour_tables },
       { "flip", scatter_tests::test_flip }
    };
 

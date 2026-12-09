@@ -9,6 +9,8 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <limits>
@@ -169,15 +171,26 @@ struct scatter_layer {
    bool PreciseCentres = false;
 };
 
-// Values that can vary across the plane, evaluated once at each candidate's centre.  The colour jitters are OKLCH
-// offsets: hue in degrees, chroma and lightness in OKLCH units.
+// The geometry and appearance maps are sampled independently after density accepts a candidate.  The colour
+// jitters are OKLCH offsets: hue in degrees, chroma and lightness in OKLCH units.
 
-struct scatter_local {
-   double Density, Size, Rotation, Opacity, TintAmount;
-   double HueJitter = 0, ChromaJitter = 0, LightJitter = 0;
+struct scatter_local_geometry {
+   double Size, Rotation, Opacity;
    double SizeJitter;          // [0, 1]
    double RotationJitter;      // Degrees, >= 0
    double AspectJitter;        // [0, SCATTER_MAX_ASPECT]
+};
+
+struct scatter_local_appearance {
+   double TintAmount;
+   double HueJitter, ChromaJitter, LightJitter;
+};
+
+template<class DENSITY, class GEOMETRY, class APPEARANCE>
+struct scatter_parameters {
+   DENSITY Density;            // May map its arguments to the coordinate system of the other samplers
+   GEOMETRY Geometry;
+   APPEARANCE Appearance;
 };
 
 // Width and height of a motif's source rectangle, used for its aspect ratio.
@@ -186,9 +199,17 @@ struct scatter_extent {
    double Width, Height;
 };
 
-// An accepted candidate.
+// The stacking keys carried by drawn candidates.  Only these fields are retained for sorting.
 
-struct scatter_candidate {
+struct scatter_sort_key {
+   uint64_t ZKey;        // Stacking key
+   int64_t I, J;         // Cell indices
+   int64_t WI, WJ;       // Wrapped cell indices that keyed the cell
+   uint32_t K;           // Candidate index within the cell
+   int Layer;
+};
+
+struct scatter_candidate : scatter_sort_key {
    double X, Y;          // Centre in primitive units
    double Width, Height; // Drawn dimensions in primitive units, before rotation
    double Angle;         // Clockwise rotation in degrees
@@ -198,12 +219,7 @@ struct scatter_candidate {
    double Chroma;        // OKLCH chroma offset, [-ChromaJitter, ChromaJitter]
    double Light;         // OKLCH lightness offset, [-LightJitter, LightJitter]
    double HueUnit;       // The unscaled hue draw in [0, 1), which picks the hue of neutral colours
-   uint64_t ZKey;        // Stacking key
-   int64_t I, J;         // Cell indices
-   int64_t WI, WJ;       // Wrapped cell indices that keyed the cell
-   uint32_t K;           // Candidate index within the cell
    uint32_t Motif;       // Selected Particles entry
-   int Layer;
    bool HueVaried;       // True if HueJitter was non-zero, so that neutral colours take the hue HueUnit
    bool ColourVaried;    // True if any colour jitter was non-zero
    bool FlipX, FlipY;    // True if the motif is mirrored about its own vertical or horizontal axis
@@ -247,21 +263,18 @@ inline double scatter_centre(double Origin, double Pitch, int64_t Cell, double O
 }
 
 //********************************************************************************************************************
-// Generates the geometry and identity shared by drawn candidates and halo footprints.  Local(X, Y) returns the
-// scatter_local values at each centre.  Visit receives the partially populated candidate, its key, local values
-// and jitter offsets in cell units.
+// Generates the geometry and identity shared by drawn candidates and halo footprints.  Density maps the sample
+// coordinates and evaluates acceptance first.  Visit receives the candidate, its key, the mapped sample position
+// and the jitter offsets in cell units.
 
-template<bool FILTERED = false, class LOCAL, class VISIT>
+template<class PARAMETERS, class VISIT>
 inline void scatter_cell_geometry(const scatter_layer &Layer, const scatter_weights &Weights,
    std::span<const scatter_extent> Extents, int64_t I, int64_t J, int64_t WI, int64_t WJ, int Candidates,
-   LOCAL &&Local, VISIT &&Visit, uint32_t Selection = 0)
+   const PARAMETERS &Params, VISIT &&Visit)
 {
    if (Weights.empty()) return;
    const uint64_t cell_key = cellular_cell_key(Layer.Seed, WI, WJ);
    for (int k = 0; k < Candidates; k++) {
-      if constexpr (FILTERED) {
-         if (not (Selection & (uint32_t(1) << k))) continue;
-      }
       const uint64_t key = scatter_candidate_key(cell_key, k);
       const double offset_x = (scatter_unit(key, SCATTER_U_X) - 0.5) * Layer.Jitter;
       const double offset_y = (scatter_unit(key, SCATTER_U_Y) - 0.5) * Layer.Jitter;
@@ -269,9 +282,11 @@ inline void scatter_cell_geometry(const scatter_layer &Layer, const scatter_weig
       c.X = scatter_centre(Layer.OriginX, Layer.CellWidth, I, offset_x, Layer.PreciseCentres);
       c.Y = scatter_centre(Layer.OriginY, Layer.CellHeight, J, offset_y, Layer.PreciseCentres);
 
-      const scatter_local local = Local(c.X, c.Y);
-      if (not scatter_accept(k, local.Density, scatter_unit(key, SCATTER_U_DENSITY))) continue;
+      double sample_x = c.X, sample_y = c.Y;
+      const double density = Params.Density(sample_x, sample_y);
+      if (not scatter_accept(k, density, scatter_unit(key, SCATTER_U_DENSITY))) continue;
 
+      const auto local = Params.Geometry(sample_x, sample_y);
       c.Motif = Weights.select(scatter_unit(key, SCATTER_U_MOTIF));
       const scatter_extent extent = (c.Motif < Extents.size()) ? Extents[c.Motif] : scatter_extent { 0, 0 };
       scatter_dimensions(local.Size * Layer.SizeScale, local.SizeJitter, local.AspectJitter, extent,
@@ -285,46 +300,47 @@ inline void scatter_cell_geometry(const scatter_layer &Layer, const scatter_weig
       c.WJ = WJ;
       c.K = uint32_t(k);
       c.Layer = Layer.Layer;
-      Visit(c, key, local, offset_x, offset_y);
+      Visit(c, key, sample_x, sample_y, offset_x, offset_y);
    }
 }
 
-// Generates the full candidates of cell (I, J).  Candidates with an empty size or no opacity are still accepted,
-// so the caller decides whether to draw them.  When FILTERED is set, Selection contains the indices to regenerate.
+// Completes a candidate from its original appearance draws.  The same draws are used for spaced and unspaced
+// candidates, independent of how their geometry was obtained.
 
-template<bool FILTERED = false, class LOCAL, class VISIT>
+inline void scatter_complete_candidate(scatter_candidate &Candidate, const scatter_layer &Layer, uint64_t Key,
+   const scatter_local_appearance &Values)
+{
+   Candidate.TintAmount = std::clamp(Values.TintAmount, 0.0, 1.0);
+   Candidate.HueVaried = Values.HueJitter != 0.0;
+   Candidate.ColourVaried = Candidate.HueVaried or (Values.ChromaJitter != 0.0) or (Values.LightJitter != 0.0);
+   if (Candidate.ColourVaried) {
+      Candidate.HueUnit = scatter_unit(Key, SCATTER_U_HUE);
+      Candidate.Hue = ((2.0 * Candidate.HueUnit) - 1.0) * Values.HueJitter;
+      Candidate.Chroma = ((2.0 * scatter_unit(Key, SCATTER_U_CHROMA)) - 1.0) * Values.ChromaJitter;
+      Candidate.Light = ((2.0 * scatter_unit(Key, SCATTER_U_LIGHT)) - 1.0) * Values.LightJitter;
+   }
+   else Candidate.Hue = Candidate.Chroma = Candidate.Light = Candidate.HueUnit = 0.0;
+
+   Candidate.FlipX = scatter_unit(Key, SCATTER_U_FLIP_X) < Layer.FlipX;
+   Candidate.FlipY = scatter_unit(Key, SCATTER_U_FLIP_Y) < Layer.FlipY;
+}
+
+// Generates the full candidates of cell (I, J).  The caller decides whether their size and opacity allow drawing.
+
+template<class PARAMETERS, class VISIT>
 inline void scatter_cell(const scatter_layer &Layer, const scatter_weights &Weights,
    std::span<const scatter_extent> Extents, int64_t I, int64_t J, int64_t WI, int64_t WJ, int Candidates,
-   LOCAL &&Local, VISIT &&Visit, uint32_t Selection = 0)
+   const PARAMETERS &Params, VISIT &&Visit)
 {
-   auto complete = [&](scatter_candidate &C, uint64_t Key, const scatter_local &Values, double, double) {
-      C.TintAmount = std::clamp(Values.TintAmount, 0.0, 1.0);
-
-      // Colour draws use their own indices, so enabling colour variation leaves every other decision unchanged.
-
-      C.HueVaried = Values.HueJitter != 0.0;
-      C.ColourVaried = C.HueVaried or (Values.ChromaJitter != 0.0) or (Values.LightJitter != 0.0);
-      if (C.ColourVaried) {
-         C.HueUnit = scatter_unit(Key, SCATTER_U_HUE);
-         C.Hue = ((2.0 * C.HueUnit) - 1.0) * Values.HueJitter;
-         C.Chroma = ((2.0 * scatter_unit(Key, SCATTER_U_CHROMA)) - 1.0) * Values.ChromaJitter;
-         C.Light = ((2.0 * scatter_unit(Key, SCATTER_U_LIGHT)) - 1.0) * Values.LightJitter;
-      }
-      else C.Hue = C.Chroma = C.Light = C.HueUnit = 0.0;
-
-      // Mirroring draws also use their own indices.  A draw below the probability flips the motif, so a probability
-      // of 0 never flips and 1 always flips.
-
-      C.FlipX = scatter_unit(Key, SCATTER_U_FLIP_X) < Layer.FlipX;
-      C.FlipY = scatter_unit(Key, SCATTER_U_FLIP_Y) < Layer.FlipY;
-      Visit(C);
-   };
-   scatter_cell_geometry<FILTERED>(Layer, Weights, Extents, I, J, WI, WJ, Candidates, Local, complete, Selection);
+   scatter_cell_geometry(Layer, Weights, Extents, I, J, WI, WJ, Candidates, Params,
+      [&](scatter_candidate &Candidate, uint64_t Key, double X, double Y, double, double) {
+         scatter_complete_candidate(Candidate, Layer, Key, Params.Appearance(X, Y));
+         Visit(Candidate);
+      });
 }
 
 //********************************************************************************************************************
-// Scaled oriented rectangle of one active candidate.  Its rotation basis and circumradius are computed once for
-// the overlap tests.  A halo footprint needs no colour, tint or mirroring draws.
+// Scaled oriented rectangle of one active candidate, with the unscaled geometry needed to draw a survivor.
 
 struct scatter_footprint {
    double X, Y;
@@ -336,15 +352,29 @@ struct scatter_footprint {
    int64_t I, J;
    int64_t WI, WJ;
    uint32_t K;
+   uint32_t Motif = 0;
+   double Width = 0, Height = 0, Angle = 0, Opacity = 0;
+
+   void restore(scatter_candidate &Candidate, int Layer) const {
+      scatter_sort_key &key = Candidate;
+      key = { ZKey, I, J, WI, WJ, K, Layer };
+      Candidate.X = X;
+      Candidate.Y = Y;
+      Candidate.Width = Width;
+      Candidate.Height = Height;
+      Candidate.Angle = Angle;
+      Candidate.Opacity = Opacity;
+      Candidate.Motif = Motif;
+   }
 };
 
-template<class LOCAL, class ACTIVE, class VISIT>
+template<class PARAMETERS, class ACTIVE, class VISIT>
 inline void scatter_cell_footprints(const scatter_layer &Layer, const scatter_weights &Weights,
    std::span<const scatter_extent> Extents, int64_t I, int64_t J, int64_t WI, int64_t WJ, int Candidates,
-   double Spacing, LOCAL &&Local, ACTIVE &&Active, VISIT &&Visit)
+   double Spacing, const PARAMETERS &Params, ACTIVE &&Active, VISIT &&Visit)
 {
    if (not (Spacing > 0)) return;
-   auto emit = [&](const scatter_candidate &C, uint64_t, const scatter_local &, double OffsetX, double OffsetY) {
+   auto emit = [&](const scatter_candidate &C, uint64_t, double, double, double OffsetX, double OffsetY) {
       if ((not (C.Width > 0)) or (not (C.Height > 0)) or (not (C.Opacity > 0)) or (not Active(C.Motif))) return;
 
       // Keep active footprints representable even when the spacing factor is subnormal.
@@ -357,9 +387,9 @@ inline void scatter_cell_footprints(const scatter_layer &Layer, const scatter_we
       if ((not std::isfinite(radius)) or (not std::isfinite(angle)) or (not std::isfinite(C.X)) or
           (not std::isfinite(C.Y))) return;
       Visit(scatter_footprint { C.X, C.Y, OffsetX, OffsetY, half_w, half_h, std::cos(angle), std::sin(angle), radius,
-         C.ZKey, C.I, C.J, C.WI, C.WJ, C.K });
+         C.ZKey, C.I, C.J, C.WI, C.WJ, C.K, C.Motif, C.Width, C.Height, C.Angle, C.Opacity });
    };
-   scatter_cell_geometry(Layer, Weights, Extents, I, J, WI, WJ, Candidates, Local, emit);
+   scatter_cell_geometry(Layer, Weights, Extents, I, J, WI, WJ, Candidates, Params, emit);
 }
 
 //********************************************************************************************************************
@@ -564,7 +594,9 @@ class scatter_halo_grid {
       if ((range.I0 < -limit) or (range.I1 > limit) or (range.J0 < -limit) or (range.J1 > limit) or
           (range.I1 < range.I0) or (range.J1 < range.J0) or (range.count() > double(SCATTER_MAX_CELLS))) return false;
 
-      m_cell_offsets.reserve(size_t(range.count()) + 1);
+      const size_t cells = size_t(range.count());
+      m_cell_offsets.reserve(cells + 1);
+      m_footprints.reserve(cells);
       bool overflow = false;
       auto append = [&](const scatter_footprint &Footprint) {
          if (m_footprints.size() < SCATTER_MAX_HALO_CANDIDATES) m_footprints.push_back(Footprint);
@@ -580,7 +612,10 @@ class scatter_halo_grid {
       m_cell_offsets.push_back(uint32_t(m_footprints.size()));
       m_range = range;
       m_width = uint32_t(range.I1 - range.I0 + 1);
-      if (not m_footprints.empty()) build_node(Layer, 0, m_width, uint32_t(range.J1 - range.J0 + 1));
+      if (not m_footprints.empty()) {
+         m_nodes.reserve(cells / 2 + 1);
+         build_node(Layer, 0, m_width, uint32_t(range.J1 - range.J0 + 1));
+      }
       return true;
    }
 
@@ -588,6 +623,8 @@ class scatter_halo_grid {
       if ((I < m_range.I0) or (I > m_range.I1) or (J < m_range.J0) or (J > m_range.J1)) return {};
       return row(uint32_t(J - m_range.J0) * m_width + uint32_t(I - m_range.I0), 1);
    }
+
+   size_t footprint_count() const { return m_footprints.size(); }
 
    // An overlapping periodic image blocks both copies.  Its stacking key equals the candidate's key.
 
@@ -600,7 +637,7 @@ class scatter_halo_grid {
 // Stacking order within a layer.  The key depends only on the seed, the wrapped cell and the candidate index, so the
 // order is the same for every clip.  The unwrapped indices only separate hash ties.
 
-inline bool scatter_before(const scatter_candidate &A, const scatter_candidate &B)
+inline bool scatter_before(const scatter_sort_key &A, const scatter_sort_key &B)
 {
    if (A.Layer != B.Layer) return A.Layer < B.Layer;
    if (A.ZKey != B.ZKey) return A.ZKey < B.ZKey;
@@ -705,9 +742,11 @@ template<scatter_mode MODE> inline void scatter_composite(float *D, const float 
    }
    else {
       const float inverse_s = 1.0f - sa, inverse_d = 1.0f - da, both = sa * da;
+      // Use wider reciprocals so that even subnormal float alphas can be unpremultiplied.
+      const double inv_sa = 1.0 / sa, inv_da = (da > 0) ? 1.0 / da : 0.0;
       for (int c = 0; c < 3; c++) {
-         const float cs = std::clamp(S[c] / sa, 0.0f, 1.0f);
-         const float cb = (da > 0) ? std::clamp(D[c] / da, 0.0f, 1.0f) : 0.0f;
+         const float cs = std::clamp(float(S[c] * inv_sa), 0.0f, 1.0f);
+         const float cb = std::clamp(float(D[c] * inv_da), 0.0f, 1.0f);
          D[c] = (inverse_s * D[c]) + (inverse_d * S[c]) + (both * scatter_blend::separable<MODE>(cb, cs));
       }
       D[3] = sa + da - both;
@@ -759,6 +798,54 @@ inline scatter_colour_shift scatter_prepare_shift(const scatter_candidate &Candi
    };
 }
 
+//********************************************************************************************************************
+// Cube roots for the clipped colours tested during gamut mapping.  Interpolate the normalised mantissa over
+// [1, 2] and restore the exponent separately to retain precision down to black.
+
+struct scatter_cube_root_table {
+   static_assert(std::numeric_limits<double>::is_iec559 and (std::numeric_limits<double>::digits IS 53));
+   static constexpr size_t Steps = 512;
+   std::array<double, Steps + 1> Mantissa;
+   std::array<double, 1025> Scale = {};
+
+   scatter_cube_root_table() {
+      for (size_t i = 0; i <= Steps; i++) Mantissa[i] = std::cbrt(1.0 + double(i) / Steps);
+      for (size_t i = 1; i < Scale.size(); i++) Scale[i] = std::exp2((double(i) - 1023.0) / 3.0);
+   }
+
+   double operator()(double Value) const {
+      const auto bits = std::bit_cast<uint64_t>(Value);
+      const auto exponent = bits >> 52;
+      if ((bits << 1) IS 0) return Value;
+      if ((exponent IS 0) or (exponent >= Scale.size())) return std::cbrt(Value);
+      constexpr uint64_t one = std::bit_cast<uint64_t>(1.0);
+      constexpr uint64_t mantissa_mask = (uint64_t(1) << 52) - 1;
+      const double position = (std::bit_cast<double>((bits & mantissa_mask) | one) - 1.0) * Steps;
+      const auto i = size_t(position);
+      const double root = Mantissa[i] + (Mantissa[i + 1] - Mantissa[i]) * (position - double(i));
+      return root * Scale[exponent];
+   }
+};
+
+inline const scatter_cube_root_table glScatterCubeRoot;
+
+inline double scatter_gamut_distance(const oklab::Lab &Current, const agg::rgba &Clipped, double JND, double Epsilon)
+{
+   const auto lab = oklab::from_linear_rgb(Clipped.r, Clipped.g, Clipped.b, glScatterCubeRoot);
+   const double dl = Current.l - lab.l, da = Current.a - lab.a, db = Current.b - lab.b;
+   const double distance = std::sqrt((dl * dl) + (da * da) + (db * db));
+
+   // The interpolated roots affect Delta E by less than 1e-6.  Resolve close calls using the exact metric so that
+   // the accelerated mapper follows the same chroma search as the reference.
+
+   constexpr double error = 1e-6;
+   if ((std::abs(distance - JND) <= error) or (std::abs(distance - (JND - Epsilon)) <= error)) {
+      const auto exact = oklab::from_linear_rgb(Clipped.r, Clipped.g, Clipped.b);
+      return std::hypot(Current.l - exact.l, Current.a - exact.a, Current.b - exact.b);
+   }
+   return distance;
+}
+
 // Shifts a straight linear RGB colour in place.  Input channels are clamped to [0, 1] and so is the result.
 
 inline void scatter_shift_colour(const scatter_colour_shift &Shift, double &R, double &G, double &B)
@@ -766,7 +853,7 @@ inline void scatter_shift_colour(const scatter_colour_shift &Shift, double &R, d
    const auto lab = oklab::from_linear_rgb(std::clamp(R, 0.0, 1.0), std::clamp(G, 0.0, 1.0),
       std::clamp(B, 0.0, 1.0));
    const double l = std::clamp(lab.l + Shift.Light, 0.0, 1.0);
-   const double base_c = std::hypot(lab.a, lab.b);
+   const double base_c = std::sqrt((lab.a * lab.a) + (lab.b * lab.b));
 
    double c, ca, sa;
    if (base_c < 1e-6) { // Neutral
@@ -784,7 +871,7 @@ inline void scatter_shift_colour(const scatter_colour_shift &Shift, double &R, d
       sa = (ub * Shift.HueCos) + (ua * Shift.HueSin);
    }
 
-   const auto result = map_oklab_to_linear_rgb({ l, c * ca, c * sa }, 1.0);
+   const auto result = map_oklab_to_linear_rgb({ l, c * ca, c * sa }, 1.0, 0.02, scatter_gamut_distance);
    R = std::clamp(result.r, 0.0, 1.0);
    G = std::clamp(result.g, 0.0, 1.0);
    B = std::clamp(result.b, 0.0, 1.0);
