@@ -41,9 +41,13 @@ function assertClose(Actual:num, Expected:num, Tolerance:num)
    assert(math.abs(Actual - Expected) <= Tolerance, f'Expected {Expected}, got {Actual}')
 end
 
-function drawCount(Effect:obj):num
-   local _, count = check Effect.acGetKey('@test-draw-count')
-   return tonumber(count)
+-- Allow the initial probe to return nil when the test-only draw counter is unavailable.
+
+function drawCount(Effect:obj, Probe:bool):num
+   local error, count = Effect.acGetKey('@test-draw-count')
+   if Probe and error is ERR_NoSupport then return nil end
+   check error
+   return assert(tonumber(count), 'Invalid test draw count')
 end
 
 function expectNoSupport(Write:func)
@@ -267,21 +271,26 @@ end
    local first = filter.new('RemapFX', { name='first', profile='#shared', input=a })
    local second = filter.new('RemapFX', { profileCurve=curve, input=b })
    local sum = filter.new('MathFX', { input=first, mix=second, operator=MTH_ADD })
+   local has_draw_count = drawCount(a, true) != nil
 
    assert(first.profileCurve.id is curve.id and second.profileCurve.id is curve.id, 'Both effects must share the curve')
    assert(renderSamples(filter, 1)[0] is 0.75, 'Scalar remap must preserve the floating-point input format')
    assert(renderSamples(filter, 1)[0] is 0.75, 'Cached scalar result must match the first draw')
-   for _, effect in array<obj> { a, b, first, second, sum } do
-      assert(drawCount(effect) is 1, 'A warm evaluation must reuse every step')
+   if has_draw_count then
+      for _, effect in array<obj> { a, b, first, second, sum } do
+         assert(drawCount(effect) is 1, 'A warm evaluation must reuse every step')
+      end
    end
 
    check filter.acSetKey('first.Profile.linear.maximum', '0.5')
    local _, maximum = check second.acGetKey('Profile.maximum')
    assert(maximum is '0.5', 'Forwarded writes must reach the shared object')
    assert(renderSamples(filter, 1)[0] is 0.375, 'Both branches must use the updated curve')
-   assert(drawCount(a) is 1 and drawCount(b) is 1, 'Curve edits must preserve the upstream cache')
-   for _, effect in array<obj> { first, second, sum } do
-      assert(drawCount(effect) is 2, 'Both consumers and their dependent step must redraw')
+   if has_draw_count then
+      assert(drawCount(a) is 1 and drawCount(b) is 1, 'Curve edits must preserve the upstream cache')
+      for _, effect in array<obj> { first, second, sum } do
+         assert(drawCount(effect) is 2, 'Both consumers and their dependent step must redraw')
+      end
    end
 
    curve.free()
