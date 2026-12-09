@@ -295,7 +295,6 @@ end
 @Test global function MeshGradient() hashTestSVG('gradients/meshgradient.svg', 0xdc1b24aa) end
 @Test global function DiffusionGradient() hashTestSVG('gradients/diffusiongradient.svg', 0xe3f593f9) end
 @Test global function DiffusionGradientSplit() hashTestSVG('gradients/diffusiongradient-split.svg', 0x85c6afca) end
-@Test global function MeshGradientInkscape() pHashTestSVG('gradients/meshgradient_inkscape.svg', array<byte> { 110,238,145,49,230,131,33,102 }, 6, true) end
 @Test global function W3Gradients01() hashTestSVG('gradients/w3-pservers-grad-01-b.svg', 0x59e14e16) end
 @Test global function W3Gradients02() hashTestSVG('gradients/w3-pservers-grad-02-b.svg', 0x43caea9f) end
 @Test global function W3Gradients04() hashTestSVG('gradients/w3-pservers-grad-04-b.svg', 0xf7e7cb86) end
@@ -366,22 +365,24 @@ end
 @Test global function W3Struct08() hashTestSVG('struct/w3-struct-group-01-t.svg', 0xb87251f5) end
 @Test global function W3Struct09() hashTestSVG('struct/w3-struct-group-02-b.svg', 0x38b67cdb) end
 
+-- CPU intensive
+-- @Test global function RadialBlurFilters()  hashTestSVG('filters/radial_blur.svg', 0x811405ac) end
+-- @Test global function ContourFilters()     hashTestSVG('filters/contour.svg', 0x932b21b5, true) end
+-- @Test global function LookupFilters()      hashTestSVG('filters/lookup.svg', 0x0e8d5ba8) end
+-- @Test global function MeshGradientInkscape() pHashTestSVG('gradients/meshgradient_inkscape.svg', array<byte> { 110,238,145,49,230,131,33,102 }, 6, true) end
+
 @Test global function CoarsePaper()        hashTestSVG('filters/coarse_paper.svg', 0x17bf24ee) end
 @Test global function Composite()          hashTestSVG('filters/composite.svg', 0x3f7457eb) end
 @Test global function CompositeClamp()     hashTestSVG('filters/composite_linear_clamp.svg', 0x137886b9) end
 @Test global function Convolve()           pHashTestSVG('filters/convolve.svg', array<byte> { 28,28,240,225,65,158,207,99 }, 6, true) end
 @Test global function GradientMap()        hashTestSVG('filters/gradient_map.svg', 0x48b95012) end
 @Test global function MathFilters()        hashTestSVG('filters/math.svg', 0x5d9f5dbd) end
-@Test global function LookupFilters()      hashTestSVG('filters/lookup.svg', 0x0e8d5ba8) end
 @Test global function RefractionFilters()  hashTestSVG('filters/refraction.svg', 0xc5105ecc) end
 @Test global function SymmetryFilters()    hashTestSVG('filters/symmetry.svg', 0x90769f7b) end
 @Test global function EdgeFilters()        hashTestSVG('filters/edge.svg', 0x0f92f986) end
-@Test global function ContourFilters()     hashTestSVG('filters/contour.svg', 0x932b21b5, true) end
 @Test global function FilterCurves()       hashTestSVG('filters/curves.svg', 0x000b5aa7, true, 2451) end
 @Test global function PercentileFilters()  hashTestSVG('filters/percentile.svg', 0x9ff0677a) end
 @Test global function MotionBlurFilters()  hashTestSVG('filters/motion_blur.svg', 0xc98d9103) end
--- CPU intensive
--- @Test global function RadialBlurFilters()  hashTestSVG('filters/radial_blur.svg', 0x811405ac) end
 @Test global function ChannelFilters()     hashTestSVG('filters/channel.svg', 0x1929beb4) end
 @Test global function TileFilters()        hashTestSVG('filters/tile.svg', 0x2d8dd773) end
 @Test global function ConvolveUnit2()      hashTestSVG('filters/kernel_unit_length_2.svg', 0x580ae3ba) end

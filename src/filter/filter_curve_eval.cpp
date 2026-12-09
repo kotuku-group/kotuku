@@ -641,6 +641,9 @@ bool program::requires_direct_evaluation(uint16_t Index, double Scale) const {
          Scale *= p[REPEAT_REPEAT];
          if (Scale > LUT_MAX_CYCLES) return true;
          break;
+      case curve_op::REMAP_AMPLITUDE:
+         // The source can compress a remap feature between samples, including the midpoints checked by bake().
+         return true;
       case curve_op::TABLE:
          if (p[TABLE_DISCRETE] != 0.0) return true;
          break;
