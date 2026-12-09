@@ -195,7 +195,7 @@ if (WEBRTC_TEST_DNS_NAMESPACE)
    add_test (NAME webrtc_dns_teardown COMMAND "${Python3_EXECUTABLE}"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/interop/test_linux_dns_close.py" --probe "${PUBLIC_TURN_PROGRAM}")
    set_tests_properties (webrtc_dns_teardown PROPERTIES LABELS "webrtc;suite_network" TIMEOUT 45
-      WORKING_DIRECTORY "${CMAKE_INSTALL_PREFIX}")
+      RESOURCE_LOCK network WORKING_DIRECTORY "${CMAKE_INSTALL_PREFIX}")
 endif ()
 
 if (WEBRTC_TEST_INTERFACE_NAMESPACE)
@@ -206,12 +206,13 @@ if (WEBRTC_TEST_INTERFACE_NAMESPACE)
    add_test (NAME webrtc_interface_notifications COMMAND "${WEBRTC_ORIGO}"
       "${FLUTE_SCRIPT}" "file=${CMAKE_CURRENT_SOURCE_DIR}/tests/interop/test_interface_notifications.tiri"
       "monitor=$<TARGET_FILE:test_webrtc_interface_monitor>" --log-warning --gfx-driver=headless)
-   set_tests_properties (webrtc_interface_notifications PROPERTIES LABELS "webrtc;suite_network" TIMEOUT 30)
+   set_tests_properties (webrtc_interface_notifications PROPERTIES
+      LABELS "webrtc;suite_network" TIMEOUT 30 RESOURCE_LOCK network)
    add_test (NAME webrtc_ipv6_path_removal COMMAND "${Python3_EXECUTABLE}"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/interop/test_linux_path_removal.py" --probe "${PUBLIC_TURN_PROGRAM}"
       --evidence "${CMAKE_CURRENT_BINARY_DIR}/interop/ipv6_path_removal")
    set_tests_properties (webrtc_ipv6_path_removal PROPERTIES LABELS "webrtc_topology;suite_network" TIMEOUT 95
-      WORKING_DIRECTORY "${CMAKE_INSTALL_PREFIX}")
+      RESOURCE_LOCK network WORKING_DIRECTORY "${CMAKE_INSTALL_PREFIX}")
 endif ()
 
 # --------------------------------------------------------------------------------------------------------------------

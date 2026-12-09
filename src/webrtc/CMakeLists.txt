@@ -243,7 +243,7 @@ function (webrtc_unit_test Name)
    else ()
       add_test (NAME webrtc_${Name} COMMAND ${TARGET_NAME})
    endif ()
-   set_tests_properties (webrtc_${Name} PROPERTIES LABELS "webrtc;suite_network" TIMEOUT 60)
+   set_tests_properties (webrtc_${Name} PROPERTIES LABELS "webrtc;suite_network" TIMEOUT 60 RESOURCE_LOCK network)
 endfunction ()
 
 if (UNIT_TESTS)
@@ -321,7 +321,8 @@ if (UNIT_TESTS)
    webrtc_native_program (test_webrtc_public_webchannel PUBLIC_WEBCHANNEL_PROGRAM)
    add_test (NAME webrtc_public_webchannel COMMAND "${PUBLIC_WEBCHANNEL_PROGRAM}" --log-warning
       WORKING_DIRECTORY "${CMAKE_INSTALL_PREFIX}")
-   set_tests_properties (webrtc_public_webchannel PROPERTIES LABELS "webrtc;suite_network" TIMEOUT 200)
+   set_tests_properties (webrtc_public_webchannel PROPERTIES
+      LABELS "webrtc;suite_network" TIMEOUT 200 RESOURCE_LOCK network)
 endif ()
 
 # --------------------------------------------------------------------------------------------------------------------
@@ -365,7 +366,7 @@ if (UNIT_TESTS AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
          --log-warning --gfx-driver=headless WORKING_DIRECTORY "${CMAKE_INSTALL_PREFIX}")
       set_tests_properties (webrtc_network_change_${RECOVERY_CASE} PROPERTIES
          ENVIRONMENT "LD_PRELOAD=${WEBRTC_PRELOAD_PREFIX}$<TARGET_FILE:webrtc_interface_change>"
-         LABELS "webrtc;suite_network" TIMEOUT 60)
+         LABELS "webrtc;suite_network" TIMEOUT 60 RESOURCE_LOCK network)
    endforeach ()
 
    # Consumed by the TURN integration fixture in tests/interop/interop.cmake.
