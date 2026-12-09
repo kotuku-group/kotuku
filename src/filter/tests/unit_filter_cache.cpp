@@ -98,6 +98,7 @@ bool test_step_key_sensitivity(kt::Log &Log)
    step.Effect = &effect;
    step.Inputs = inputs;
    step.Format = filter_surface_format::RGBA8;
+   step.StepClip = render.VectorClip;
    step.Subregion = { 0.0, 0.0, 100.0, 100.0 };
    step.Operation.NumericClipValue = std::bit_cast<float>(0x7fc00001U);
 
@@ -137,11 +138,17 @@ bool test_step_key_sensitivity(kt::Log &Log)
       if (not check_diff(compute_step_cache_key(render, step_mod, VCS::SRGB, upstream), "Subregion")) return false;
    }
 
-   // VectorClip sensitivity
+   // Step geometry and resampling choices independently identify native results.
    {
-      auto render_mod = render;
-      render_mod.VectorClip.right += 1;
-      if (not check_diff(compute_step_cache_key(render_mod, step, VCS::SRGB, upstream), "VectorClip")) return false;
+      auto step_mod = step;
+      step_mod.StepClip.right += 1;
+      if (not check_diff(compute_step_cache_key(render, step_mod, VCS::SRGB, upstream), "StepClip")) return false;
+      step_mod = step;
+      step_mod.Scale = 0.5;
+      if (not check_diff(compute_step_cache_key(render, step_mod, VCS::SRGB, upstream), "Scale")) return false;
+      step_mod = step;
+      step_mod.ScaleFilter = VSM::NEIGHBOUR;
+      if (not check_diff(compute_step_cache_key(render, step_mod, VCS::SRGB, upstream), "ScaleFilter")) return false;
    }
 
    // ToScene single-bit sensitivity
@@ -291,6 +298,9 @@ bool test_surface_view_hashing(kt::Log &Log)
    const auto h_padded = hash_filter_surface_view(padded_view);
    CHECK(h_tight.valid() and (h_tight IS h_padded),
       "Tightly packed and padded RGBA8 views with identical Valid pixels must hash identically");
+   auto scaled_view = tight_view;
+   scaled_view.Scale = 0.5;
+   CHECK(hash_filter_surface_view(scaled_view) != h_tight, "Identical pixels on different grids must hash differently");
 
    // Modifying a pixel outside Valid must not change the hash
    tight_buf[0] ^= 0xff;

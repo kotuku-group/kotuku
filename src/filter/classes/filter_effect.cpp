@@ -1,3 +1,5 @@
+#include "../filter_resample.h"
+
 /*********************************************************************************************************************
 
 -CLASS-
@@ -351,6 +353,98 @@ static ERR FILTEREFFECT_SET_MixType(extFilterEffect *Self, VSF Value)
 /*********************************************************************************************************************
 
 -FIELD-
+ResolutionScale: Sets the pixel density at which this effect runs.
+
+The default is 1.0, which uses the composition's pixel grid.  Use a smaller scale for a coarse intermediate
+or a larger scale for supersampling.  The accepted range is 0.125 to 4.0, inclusive.  Values within 0.000001
+of 1.0 are rounded to 1.0.
+
+Rendering at other scales requires @VectorScene.Compliance to be `NONE`.  The renderer adapts inputs to the
+effect's grid according to #ScaleFilter and resolves the final result to the composition's pixel grid.
+
+Lengths given in user space, such as blur deviations and lighting coordinates, keep their size in the scene at any
+scale.  Effects that default to device pixels do not: @ConvolveFX without @ConvolveFX.UnitX and @ConvolveFX.UnitY,
+and @PercentileFX without @PercentileFX.RadiusX and @PercentileFX.RadiusY, cover a larger part of the scene when
+the scale is reduced.  Set explicit lengths if the footprint must not change with the scale.  @ContourFX returns
+`PIXELS` distances in composition pixels at any scale.
+
+Reducing the scale to 0.5 cuts the work and memory of a step by about four times, which suits wide blurs, deep
+distance fields and smooth procedural textures.  Each doubling of the scale quadruples the step's memory use.
+
+In SVG, set `resolutionScale` on Kōtuku filter primitives and `xvg:resolutionScale` on standard SVG filter
+primitives.
+
+-ERRORS-
+Okay
+InvalidValue: The scale is non-finite or non-positive.
+OutOfRange: The scale is outside the accepted range.
+-END-
+
+*********************************************************************************************************************/
+
+static ERR FILTEREFFECT_GET_ResolutionScale(extFilterEffect *Self, double &Value)
+{
+   Value = Self->ResolutionScale;
+   return ERR::Okay;
+}
+
+static ERR FILTEREFFECT_SET_ResolutionScale(extFilterEffect *Self, double Value)
+{
+   if ((not std::isfinite(Value)) or (Value <= 0.0)) return ERR::InvalidValue;
+   if (not filter_resample::valid_scale(Value)) return ERR::OutOfRange;
+   const double scale = ((Value >= 1.0 - 1e-6) and (Value <= 1.0 + 1e-6)) ? 1.0 : Value;
+   if (Self->ResolutionScale != scale) {
+      Self->ResolutionScale = scale;
+      if (Self->Filter) Self->Filter->GraphRevision++;
+      effect_modified(Self);
+   }
+   return ERR::Okay;
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+ScaleFilter: Selects the kernel for adapting inputs from other resolutions.
+Lookup: VSM
+
+`AUTO` and `BILINEAR` average source pixel coverage when reducing resolution and use bilinear interpolation
+when increasing it.  `NEIGHBOUR` selects the nearest source pixel.  `BICUBIC` uses the Catmull-Rom kernel.
+The default is `AUTO`.  The final effect also uses this kernel when resolving to the composition's pixel grid.
+The setter accepts only these four `VSM` values.
+
+When a scene filter shares a supersampled `SourceGraphic` or `SourceAlpha` capture, lower-resolution effects
+read that capture with `AUTO` to preserve pixel coverage.
+
+In SVG, set `scaleFilter` on Kōtuku filter primitives and `xvg:scaleFilter` on standard SVG filter primitives.
+The attribute accepts `auto`, `neighbour` (or `neighbor`), `bilinear` and `bicubic`.
+
+-ERRORS-
+Okay
+OutOfRange: The kernel is outside the supported set.
+-END-
+
+*********************************************************************************************************************/
+
+static ERR FILTEREFFECT_GET_ScaleFilter(extFilterEffect *Self, VSM &Value)
+{
+   Value = Self->ScaleFilter;
+   return ERR::Okay;
+}
+
+static ERR FILTEREFFECT_SET_ScaleFilter(extFilterEffect *Self, VSM Value)
+{
+   if (not filter_resample::valid_method(Value)) return ERR::OutOfRange;
+   if (Self->ScaleFilter != Value) {
+      Self->ScaleFilter = Value;
+      if (Self->Filter) Self->Filter->GraphRevision++;
+      effect_modified(Self);
+   }
+   return ERR::Okay;
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
 SourceType: Specifies an input source for the effect algorithm, if required.
 Lookup: VSF
 
@@ -437,19 +531,24 @@ static ERR FILTEREFFECT_SET_Y(extFilterEffect *Self, Unit &Value)
 #include "filter_effect_def.c"
 
 static const FieldArray clFilterEffectFields[] = {
-   { "Next",        FDF_OBJECT|FDF_RW, nullptr, nullptr, CLASSID::FILTEREFFECT },
-   { "Prev",        FDF_OBJECT|FDF_RW, nullptr, nullptr, CLASSID::FILTEREFFECT },
-   { "Target",      FDF_OBJECT|FDF_RW, nullptr, nullptr, CLASSID::BITMAP },
-   { "Input",       FDF_OBJECT|FDF_RW, nullptr, FILTEREFFECT_SET_Input, CLASSID::FILTEREFFECT },
-   { "Mix",         FDF_OBJECT|FDF_RW, nullptr, FILTEREFFECT_SET_Mix, CLASSID::FILTEREFFECT },
-   { "X",           FDF_UNIT|FDF_RW, nullptr, FILTEREFFECT_SET_X },
-   { "Y",           FDF_UNIT|FDF_RW, nullptr, FILTEREFFECT_SET_Y },
-   { "Width",       FDF_UNIT|FDF_RW, nullptr, FILTEREFFECT_SET_Width },
-   { "Height",      FDF_UNIT|FDF_RW, nullptr, FILTEREFFECT_SET_Height },
-   { "SourceType",  FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, FILTEREFFECT_SET_SourceType, &clFilterEffectSourceType },
-   { "MixType",     FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, FILTEREFFECT_SET_MixType, &clFilterEffectMixType },
-   { "ColourSpace", FDF_VIRTUAL|FDF_INT|FDF_LOOKUP|FDF_RW|FDF_PURE, FILTEREFFECT_GET_ColourSpace, FILTEREFFECT_SET_ColourSpace, &clFilterEffectVCS },
-   { "XMLDef",      FDF_VIRTUAL|FDF_CPPSTRING|FDF_STORE|FDF_R|FDF_PURE, FILTEREFFECT_GET_XMLDef },
+   { "Next",            FDF_OBJECT|FDF_RW, nullptr, nullptr, CLASSID::FILTEREFFECT },
+   { "Prev",            FDF_OBJECT|FDF_RW, nullptr, nullptr, CLASSID::FILTEREFFECT },
+   { "Target",          FDF_OBJECT|FDF_RW, nullptr, nullptr, CLASSID::BITMAP },
+   { "Input",           FDF_OBJECT|FDF_RW, nullptr, FILTEREFFECT_SET_Input, CLASSID::FILTEREFFECT },
+   { "Mix",             FDF_OBJECT|FDF_RW, nullptr, FILTEREFFECT_SET_Mix, CLASSID::FILTEREFFECT },
+   { "X",               FDF_UNIT|FDF_RW, nullptr, FILTEREFFECT_SET_X },
+   { "Y",               FDF_UNIT|FDF_RW, nullptr, FILTEREFFECT_SET_Y },
+   { "Width",           FDF_UNIT|FDF_RW, nullptr, FILTEREFFECT_SET_Width },
+   { "Height",          FDF_UNIT|FDF_RW, nullptr, FILTEREFFECT_SET_Height },
+   { "SourceType",      FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, FILTEREFFECT_SET_SourceType, &clFilterEffectSourceType },
+   { "MixType",         FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, FILTEREFFECT_SET_MixType, &clFilterEffectMixType },
+   { "ColourSpace",     FDF_VIRTUAL|FDF_INT|FDF_LOOKUP|FDF_RW|FDF_PURE,
+      FILTEREFFECT_GET_ColourSpace, FILTEREFFECT_SET_ColourSpace, &clFilterEffectVCS },
+   { "ResolutionScale", FDF_VIRTUAL|FDF_DOUBLE|FDF_RW|FDF_PURE,
+      FILTEREFFECT_GET_ResolutionScale, FILTEREFFECT_SET_ResolutionScale },
+   { "ScaleFilter",     FDF_VIRTUAL|FDF_INT|FDF_LOOKUP|FDF_RW|FDF_PURE,
+      FILTEREFFECT_GET_ScaleFilter, FILTEREFFECT_SET_ScaleFilter, &clFilterEffectVSM },
+   { "XMLDef",          FDF_VIRTUAL|FDF_CPPSTRING|FDF_STORE|FDF_R|FDF_PURE, FILTEREFFECT_GET_XMLDef },
    END_FIELD
 };
 

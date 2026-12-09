@@ -67,6 +67,7 @@ filter_cache_key hash_filter_surface_view(const filter_surface_view &View) noexc
    hasher.mix_enum(View.Encoding);
    hasher.mix_enum(View.Alpha);
    hasher.mix_bool(View.NormalMap);
+   hasher.mix_double(View.Scale);
    hasher.mix_i32(View.OriginX);
    hasher.mix_i32(View.OriginY);
 
@@ -139,6 +140,8 @@ filter_cache_key compute_step_cache_key(const filter_render_context &Render, con
    }
 
    hasher.mix_enum(Step.Format);
+   hasher.mix_double(Step.Scale);
+   hasher.mix_enum(Step.ScaleFilter);
    hasher.mix_enum(ColourSpace);
    hasher.mix_bool(Step.Operation.NormalMap);
    hasher.mix_float(Step.Operation.NumericClipValue);
@@ -146,7 +149,10 @@ filter_cache_key compute_step_cache_key(const filter_render_context &Render, con
    hasher.mix_bool(Render.ClientVector and (Render.Plan.Final IS &Step));
 
    // 2. Render and geometry state
-   hasher.mix_rect(Render.VectorClip);
+   hasher.mix_rect(Step.StepClip);
+   if (Render.ClientVector and (Render.Plan.Final IS &Step) and (Step.Scale != 1.0)) {
+      hasher.mix_rect(Render.BaseFrame.VectorClip);
+   }
    hasher.mix_rect(Step.Subregion);
    hasher.mix_rect(Render.FilterRegion);
    hasher.mix_affine(Render.ToScene);

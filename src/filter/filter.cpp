@@ -11,6 +11,7 @@ void filter_unit_tests(std::string_view Options, int &Passed, int &Total)
    if (Options.empty() or (Options IS "filter:gabor")) filter_gabor_unit_tests(Passed, Total);
    if (Options.empty() or (Options IS "filter:motionblur")) filter_motionblur_unit_tests(Passed, Total);
    if (Options.empty() or (Options IS "filter:radialblur")) filter_radialblur_unit_tests(Passed, Total);
+   if (Options.empty() or (Options IS "filter:resample")) filter_resample_unit_tests(Passed, Total);
    if (Options.empty() or (Options IS "filter:halftone")) filter_halftone_unit_tests(Passed, Total);
    if (Options.empty() or (Options IS "filter:convolve")) filter_convolve_unit_tests(Passed, Total);
    if (Options.empty() or (Options IS "filter:sampling")) filter_sampling_unit_tests(Passed, Total);
@@ -47,6 +48,34 @@ static bool normal_map_result(const filter_step &Step)
 // Returns the filter's step cache, creating it on first use.  Returns null if it cannot be allocated, in which case
 // the draw proceeds without caching.
 
+//********************************************************************************************************************
+// Shared worker pool for row-parallel filter operations, shut down on module expunge.
+
+static std::mutex glFilterPoolLock;
+static std::unique_ptr<BS::thread_pool<>> glFilterPool;
+static std::atomic<BS::thread_pool<> *> glFilterPoolPtr{ nullptr };
+
+BS::thread_pool<> * filter_thread_pool()
+{
+   if (auto pool = glFilterPoolPtr.load(std::memory_order_acquire); pool) return pool;
+   std::lock_guard lock(glFilterPoolLock);
+   if (not glFilterPool) {
+      const unsigned threads = std::max(1u, std::thread::hardware_concurrency());
+      glFilterPool.reset(new (std::nothrow) BS::thread_pool<>(threads));
+      glFilterPoolPtr.store(glFilterPool.get(), std::memory_order_release);
+   }
+   return glFilterPool.get();
+}
+
+void shutdown_filter_thread_pool()
+{
+   std::lock_guard lock(glFilterPoolLock);
+   glFilterPoolPtr.store(nullptr, std::memory_order_release);
+   glFilterPool.reset();
+}
+
+//********************************************************************************************************************
+
 static filter_step_cache * step_cache(extVectorFilter *Self)
 {
    if (not Self->StepCache) Self->StepCache.reset(new (std::nothrow) filter_step_cache);
@@ -57,12 +86,14 @@ static filter_step_cache * step_cache(extVectorFilter *Self)
 // Counts a pinned cache entry as live storage of the active draw.  It is subject to MAX_FILTER_SURFACE_BYTES in the
 // same way as a surface checked out by acquire_filter_surface().
 
-static void track_cached_result(filter_render_context &Render, const filter_cache_entry *Entry)
+static ERR track_cached_result(filter_render_context &Render, const filter_cache_entry *Entry)
 {
+   if (Entry->Surface->Bytes > MAX_FILTER_SURFACE_BYTES - Render.LiveBytes) return ERR::AllocMemory;
    Render.LiveBytes += Entry->Surface->Bytes;
    Render.PeakLiveBytes = std::max(Render.PeakLiveBytes, Render.LiveBytes);
    Render.LiveSurfaces++;
    Render.PeakLiveSurfaces = std::max(Render.PeakLiveSurfaces, Render.LiveSurfaces);
+   return ERR::Okay;
 }
 
 //********************************************************************************************************************
@@ -114,6 +145,7 @@ static ERR render_filter_pass(extVectorFilter *Self, const filter_render_request
       render.ClientViewport    = Request->Viewport;
       render.BkgdOriginX       = Request->BkgdOriginX;
       render.BkgdOriginY       = Request->BkgdOriginY;
+      render.SceneToDevice     = Request->SceneToDevice;
       render.ClientColourSpace = Request->ColourSpace;
       render.Services          = Request->Services;
       render.PageWidth         = Request->Viewport->Scene->PageWidth;
@@ -150,6 +182,7 @@ static ERR render_filter_pass(extVectorFilter *Self, const filter_render_request
             unpin_cached_result(Self, step.CacheEntry);
             release_filter_surface(Self, step.Surface);
          }
+         release_adapted_inputs(Self);
          release_filter_surfaces(Self, render.WorkingSurfaces);
          for (auto &source : render.Plan.StandardSources) release_filter_surface(Self, source.Surface);
          trim_retained_storage(Self, 0, std::min(render.PeakLiveBytes, MAX_RETAINED_FILTER_BYTES));
@@ -208,6 +241,7 @@ static ERR render_filter_pass(extVectorFilter *Self, const filter_render_request
    // A result is released after its last use.  A cached result stays resident in the step cache.
 
    auto release_result = [&](filter_step &Step) {
+      if (Step.Result.Data) release_adapted_inputs(Self, Step.Result.Data);
       Step.Effect->Target = nullptr;
       Step.Result = {};
       if (Step.CacheEntry) unpin_cached_result(Self, Step.CacheEntry);
@@ -256,6 +290,11 @@ static ERR render_filter_pass(extVectorFilter *Self, const filter_render_request
       return ERR::Okay;
    };
 
+   auto cache_clip = [&](const filter_step &Step) -> const TClipRectangle<int> & {
+      return (Request and (&Step IS plan.Final) and (Step.Scale != 1.0)) ?
+         render.BaseFrame.VectorClip : Step.StepClip;
+   };
+
    auto draw_steps = std::span(plan.Steps);
    if (cache and render.CacheFinalOnly and cache->bytes() and
        std::ranges::none_of(draw_steps, [](const filter_step &Step) {
@@ -264,16 +303,21 @@ static ERR render_filter_pass(extVectorFilter *Self, const filter_render_request
       // These graphs have no standard sources or content-keyed effects. Their dependency keys can be resolved
       // without drawing, even when all the intermediate surfaces have been evicted.
       for (auto &step : draw_steps) {
+         step_render_frame frame(render, &step);
+         if (frame.Error != ERR::Okay) return frame.Error;
          if (auto error = compute_subregion(render, step); error != ERR::Okay) return error;
          if (auto error = compute_key(step, false); error != ERR::Okay) return error;
       }
 
       auto &final = *plan.Final;
       if (final.Subregion.valid()) {
-         if (auto entry = cache->find(final.CacheKey, final.Effect->UID, final.Format, render.VectorClip)) {
+         if (auto entry = cache->find(final.CacheKey, final.Effect->UID, final.Format, cache_clip(final))) {
+            if (auto error = track_cached_result(render, entry); error != ERR::Okay) {
+               cache->unpin(entry);
+               return log.warning(error);
+            }
             final.CacheEntry = entry;
             final.Result = entry->View;
-            track_cached_result(render, entry);
             render.CacheHits++;
             draw_steps = {};
             if (diagnostics) {
@@ -284,6 +328,8 @@ static ERR render_filter_pass(extVectorFilter *Self, const filter_render_request
    }
 
    for (auto &step : draw_steps) {
+      step_render_frame frame(render, &step);
+      if (frame.Error != ERR::Okay) return frame.Error;
       const auto effect = step.Effect;
       const auto started = diagnostics ? PreciseTime() : 0;
       const bool final = &step IS plan.Final;
@@ -313,10 +359,14 @@ static ERR render_filter_pass(extVectorFilter *Self, const filter_render_request
          // Capturing source pixels can run client code, including installing a subscription on this effect.
          if (has_filter_draw_subscribers(effect)) step.Volatile = true;
          if (cacheable() and step.Subregion.valid()) {
-            if (auto entry = cache->find(step.CacheKey, effect->UID, step.Format, render.VectorClip)) {
+            const auto &lookup_clip = cache_clip(step);
+            if (auto entry = cache->find(step.CacheKey, effect->UID, step.Format, lookup_clip)) {
+               if (auto error = track_cached_result(render, entry); error != ERR::Okay) {
+                  cache->unpin(entry);
+                  return log.warning(error);
+               }
                render.CacheHits++;
                step.CacheEntry = entry;
-               track_cached_result(render, entry);
                if (needed) {
                   step.Result = entry->View;
                   effect->Target = ((step.Format IS filter_surface_format::RGBA8) and (not (Request and final))) ?
@@ -331,7 +381,7 @@ static ERR render_filter_pass(extVectorFilter *Self, const filter_render_request
 
             render.CacheMisses++;
             // Recycle the effect's superseded results, such as its output before the latest edit.
-            cache->evict_superseded(step.CacheKey, effect->UID, step.Format, render.VectorClip, Self->FreeSurfaces);
+            cache->evict_superseded(step.CacheKey, effect->UID, step.Format, lookup_clip, Self->FreeSurfaces);
          }
       }
 
@@ -400,7 +450,7 @@ static ERR render_filter_pass(extVectorFilter *Self, const filter_render_request
 
       if (cacheable() and step.Subregion.valid()) {
          if (Request and final) cache_scene_output = true;
-         else if (auto entry = cache->insert(step.CacheKey, effect->UID, render.VectorClip, step.Surface, step.Result,
+         else if (auto entry = cache->insert(step.CacheKey, effect->UID, step.StepClip, step.Surface, step.Result,
                needed ? 1 : 0, &Self->FreeSurfaces)) {
             step.Surface = nullptr;
             if (needed) step.CacheEntry = entry;
@@ -429,12 +479,26 @@ static ERR render_filter_pass(extVectorFilter *Self, const filter_render_request
       if (graph_changed()) return log.warning(ERR::InvalidState);
    }
 
+   release_adapted_inputs(Self);
+
    // Scene composition and Target use a writable bitmap, with a private copy kept in the cache.
 
    if (graph_changed()) return log.warning(ERR::InvalidState);
    auto &final = *plan.Final;
    auto out = final.Effect->Target;
-   if (Request and final.CacheEntry) {
+   if (final.Result.Scale != 1.0) {
+      filter_surface *surface;
+      filter_surface_view view;
+      if (auto error = adapt_filter_surface(Self, final.Result, final.ScaleFilter, effect_colour_space(final.Effect),
+            surface, view); error != ERR::Okay) return error;
+      release_result(final);
+      final.Surface = surface;
+      final.Result = view;
+      out = final.Effect->Target = (objBitmap *)view.Bitmap;
+      if (graph_changed()) return log.warning(ERR::InvalidState);
+      clip_to_subregion(render, final);
+   }
+   else if (Request and final.CacheEntry) {
       if (auto error = acquire_filter_surface(Self, render.BitmapBytes, final.Surface); error != ERR::Okay) {
          return error;
       }
@@ -447,7 +511,8 @@ static ERR render_filter_pass(extVectorFilter *Self, const filter_render_request
       final.Result.Data = out->Data;
       unpin_cached_result(Self, final.CacheEntry);
    }
-   else if (cache_scene_output and (final.Surface->Bytes <= MAX_CACHED_STEP_BYTES)) {
+
+   if (cache_scene_output and final.Surface and (final.Surface->Bytes <= MAX_CACHED_STEP_BYTES)) {
       filter_surface *snapshot = nullptr;
       auto release = kt::Defer([&]() { release_filter_surface(Self, snapshot); });
       if (auto error = acquire_filter_surface(Self, final.Surface->Bytes, snapshot,
@@ -457,7 +522,7 @@ static ERR render_filter_pass(extVectorFilter *Self, const filter_render_request
          view.Bitmap = nullptr;
          view.Data = snapshot->Data.get();
          std::memcpy(snapshot->Data.get(), final.Result.Data, snapshot->Bytes);
-         if (auto entry = cache->insert(final.CacheKey, final.Effect->UID, render.VectorClip, snapshot, view,
+         if (auto entry = cache->insert(final.CacheKey, final.Effect->UID, cache_clip(final), snapshot, view,
                0, &Self->FreeSurfaces)) {
             snapshot = nullptr;
             render.LiveBytes -= entry->Surface->Bytes;

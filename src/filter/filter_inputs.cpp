@@ -1,5 +1,7 @@
 // Reading effect inputs, standard sources and parameter samplers.
 
+#include "filter_resample.h"
+
 static ERR get_source_graphic(extVectorFilter *, filter_surface_view &);
 
 //********************************************************************************************************************
@@ -8,9 +10,11 @@ static ERR get_source_graphic(extVectorFilter *, filter_surface_view &);
 
 static ERR read_standard_source(extVectorFilter *Self, VSF Type, filter_surface_view &Output)
 {
+   auto &render = *Self->Render;
+   step_render_frame frame(render, is_client_source(Type) ? render.Plan.SourceCaptureStep : nullptr);
+   if (frame.Error != ERR::Okay) return frame.Error;
    if (Type IS VSF::GRAPHIC) return get_source_graphic(Self, Output);
 
-   auto &render = *Self->Render;
    auto &source = render.Plan.standard_source(Type);
    if (not source.View.Bitmap) {
       objBitmap *bmp;
@@ -89,6 +93,57 @@ ERR standard_source_digest(extVectorFilter *Self, VSF Type, filter_cache_key &Di
 }
 
 //********************************************************************************************************************
+// Allocate and fill an input or final result on the active grid.  The caller takes ownership of a successful
+// surface.  Scratch used by the separable resampler shares the draw's storage limit.
+
+ERR adapt_filter_surface(extVectorFilter *Self, const filter_surface_view &Source, VSM Method, VCS ColourSpace,
+   filter_surface *&Surface, filter_surface_view &Output)
+{
+   auto &render = *Self->Render;
+   const auto &clip = render.VectorClip;
+   filter_surface *surface = nullptr;
+   auto release = kt::Defer([&]() { release_filter_surface(Self, surface); });
+   filter_resample::options options{
+      .Method = Method, .ColourSpace = (ColourSpace IS VCS::LINEAR_RGB) ? CS::LINEAR_RGB : CS::SRGB
+   };
+   size_t bytes = render.BitmapBytes;
+   int stride = render.BitmapStride;
+   objBitmap *bitmap = nullptr;
+   if (Source.Format IS filter_surface_format::RGBA8) {
+      if (not Source.Bitmap) return ERR::InvalidState;
+      if (auto error = acquire_filter_bitmap(Self, surface, bitmap, "dummy_fx_bitmap", false); error != ERR::Okay) {
+         return error;
+      }
+      const auto &from = *Source.Bitmap->ColourFormat;
+      const auto &to = *bitmap->ColourFormat;
+      options.SourceChannels = { from.RedPos >> 3, from.GreenPos >> 3, from.BluePos >> 3, from.AlphaPos >> 3 };
+      options.TargetChannels = { to.RedPos >> 3, to.GreenPos >> 3, to.BluePos >> 3, to.AlphaPos >> 3 };
+   }
+   else {
+      const size_t pixel_bytes = filter_components(Source.Format) * sizeof(float);
+      if (auto error = filter_surface_size(clip.width(), clip.height(), pixel_bytes, bytes, stride);
+          error != ERR::Okay) return error;
+      if (auto error = acquire_filter_surface(Self, bytes, surface, filter_surface_storage::NUMERICAL);
+          error != ERR::Okay) return error;
+   }
+
+   if ((Self->GraphRevision != render.Revision) or Self->collecting()) return ERR::InvalidState;
+   options.ScratchLimit = MAX_FILTER_SURFACE_BYTES - render.LiveBytes;
+   const filter_resample::target_view target{ { surface->Data.get(), bytes }, clip, stride, render.Scale };
+   if (auto error = filter_resample::resample(Source, Source.Scale, target, options); error != ERR::Okay) {
+      return kt::Log(__FUNCTION__).warning(error);
+   }
+
+   Output = {
+      .Bitmap = bitmap, .Data = surface->Data.get(), .Width = clip.width(), .Height = clip.height(), .Stride = stride,
+      .OriginX = clip.left, .OriginY = clip.top, .Valid = render.scratch_clip(), .Format = Source.Format,
+      .NormalMap = Source.NormalMap, .Scale = render.Scale
+   };
+   Surface = std::exchange(surface, nullptr);
+   return ERR::Okay;
+}
+
+//********************************************************************************************************************
 // Resolves an input binding to a surface view.  References return the producer's result, and standard sources are
 // populated lazily and shared by their readers until their last planned use.  Returns ERR::Continue for an unset
 // optional input.
@@ -103,7 +158,8 @@ ERR read_filter_input(extFilterEffect *Effect, const filter_input &Input, filter
    log.msg(VLF::BRANCH|VLF::DETAIL, "%s #%d <- ID: #%u, Type: %d", Effect->className(), Effect->UID,
       Input.Producer ? Input.Producer->Effect->UID : 0, int(Input.Source));
 
-   if (not active_filter_step(Effect)) return ERR::InvalidState;
+   const auto step = active_filter_step(Effect);
+   if (not step) return ERR::InvalidState;
 
    if (Input.Source IS VSF::REFERENCE) {
       if (not Input.Producer->Result.Data) {
@@ -111,13 +167,47 @@ ERR read_filter_input(extFilterEffect *Effect, const filter_input &Input, filter
             Input.Producer->Effect->UID);
       }
       Output = Input.Producer->Result;
-      return ERR::Okay;
+   }
+   else {
+      if (Input.Source IS VSF::NONE) return ERR::Continue;
+      if (auto error = read_standard_source(filter, Input.Source, Output); error != ERR::Okay) return error;
+      if (not active_filter_step(Effect)) return ERR::InvalidState;
    }
 
-   if (Input.Source IS VSF::NONE) return ERR::Continue;
+   auto &render = *filter->Render;
+   if (not render.Plan.Scaled) return ERR::Okay;
+   const auto &clip = render.VectorClip;
+   if ((Output.Scale IS step->Scale) and (Output.OriginX IS clip.left) and (Output.OriginY IS clip.top) and
+       (Output.Width IS clip.width()) and (Output.Height IS clip.height())) return ERR::Okay;
 
-   if (auto error = read_standard_source(filter, Input.Source, Output); error != ERR::Okay) return error;
-   if (not active_filter_step(Effect)) return ERR::InvalidState;
+   const auto colour_space = effect_colour_space(Effect);
+   const auto method = filter_input_scale_method(render.Plan, *step, Input);
+   auto &adapted = render.AdaptedInputs;
+   for (const auto &entry : adapted) {
+      if ((entry.Data IS Output.Data) and (entry.Format IS Output.Format) and (entry.ColourSpace IS colour_space) and
+          (entry.Method IS method) and (entry.TargetScale IS step->Scale) and
+          (entry.TargetClip.as_array() IS clip.as_array())) {
+         Output = entry.View;
+         return ERR::Okay;
+      }
+   }
+
+   const auto source = Output;
+   filter_surface *surface;
+   if (auto error = adapt_filter_surface(filter, source, method, colour_space, surface, Output); error != ERR::Okay) {
+      return error;
+   }
+
+   const size_t remaining = Input.Producer ? Input.Producer->Consumers :
+      render.Plan.standard_source(Input.Source).Consumers;
+   if (remaining > 1) {
+      adapted.push_back({ source.Data, source.Format, colour_space, method, step->Scale, clip, surface, Output });
+   }
+   else {
+      surface->Next = render.WorkingSurfaces;
+      render.WorkingSurfaces = surface;
+   }
+
    return ERR::Okay;
 }
 
@@ -335,9 +425,9 @@ ERR premultiplied_input(extFilterEffect *Effect, const filter_surface_view &Sour
 // scene will still detect an active instance, including indirect recursion through another filter.
 
 ERR draw_filter_capture(const extVectorFilter *Suppressed, extVectorScene *Scene, extVector *Root,
-   objBitmap *Bitmap, int X, int Y, height_target *HeightTarget)
+   objBitmap *Bitmap, int X, int Y, height_target *HeightTarget, const agg::trans_affine &SceneToDevice)
 {
-   filter_capture capture { Suppressed, Root, ERR::Okay, HeightTarget };
+   filter_capture capture { Suppressed, Root, ERR::Okay, HeightTarget, SceneToDevice };
    auto saved_capture = std::exchange(Scene->FilterCapture, &capture);
    auto saved_bitmap = std::exchange(Scene->Bitmap, Bitmap);
    auto saved_x = std::exchange(Scene->RenderOriginX, X);
@@ -474,8 +564,19 @@ static ERR get_source_graphic(extVectorFilter *Self, filter_surface_view &Output
    auto saved_colour = std::exchange(viewport->ColourSpace, render.ClientColourSpace);
    auto restore_colour = kt::Defer([&]() { viewport->ColourSpace = saved_colour; });
 
-   auto error = draw_filter_capture(Self, Self->SourceScene, client, sg,
-      render.VectorClip.left + render.OutputOffsetX, render.VectorClip.top + render.OutputOffsetY);
+   auto scene_to_device = render.SceneToDevice;
+   int origin_x = render.VectorClip.left;
+   int origin_y = render.VectorClip.top;
+   if (render.Scale > 1.0) {
+      // Scale the base grid about its origin, which may be local to the filter region.
+      scene_to_device.translate(-double(render.OutputOffsetX), -double(render.OutputOffsetY));
+      scene_to_device.scale(render.Scale);
+   }
+   else {
+      origin_x += render.OutputOffsetX;
+      origin_y += render.OutputOffsetY;
+   }
+   auto error = draw_filter_capture(Self, Self->SourceScene, client, sg, origin_x, origin_y, nullptr, scene_to_device);
    if (error != ERR::Okay) return error;
    if ((Self->GraphRevision != render.Revision) or Self->collecting() or client->collecting()) {
       return ERR::InvalidState;

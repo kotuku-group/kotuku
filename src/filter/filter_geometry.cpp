@@ -84,7 +84,7 @@ ERR prepare_filter_geometry(extVectorFilter *Self)
 
    TClipRectangle<double> bounds;
    if (const auto client = render.ClientVector) {
-      render.ToScene = client->Transform;
+      render.ToScene = client->Transform * render.SceneToDevice;
       auto inverse = render.ToScene;
       if (not invert_filter_transform(inverse)) {
          // A finite transform can collapse a client to zero area during a zoom animation.
@@ -113,6 +113,7 @@ ERR prepare_filter_geometry(extVectorFilter *Self)
       if ((render.FilterUnits IS VUNIT::BOUNDING_BOX) and (render.AspectRatio != VFA::NONE)) {
          render.SceneBounds = initial_bounds;
          render.Services->calc_full_boundary(client, render.SceneBounds, false, true, false);
+         render.SceneBounds = render.device_bounds(render.SceneBounds);
       }
    }
    else {

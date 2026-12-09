@@ -1,0 +1,314 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" width="1140" height="1120"
+  viewBox="0 0 1140 1120">
+  <!-- Created in 2026 by Paul Manias.  Freely distributable under the deed of CC0 1.0 Universal -->
+  <title>Filter resolution scaling</title>
+  <desc>Each row draws one filter at three resolution scales, set per primitive with resolutionScale.  Smooth,
+    low-frequency effects look the same at a fraction of the pixel count, fine outlines gain precision from
+    supersampling, and scaleFilter selects how a coarse result is enlarged to the page.</desc>
+
+  <!-- resolutionScale sets the pixel density of a filter primitive relative to the page.  0.5 runs the primitive
+       on a grid with half the width and height (a quarter of the pixels), and 2 supersamples it.  Inputs are
+       converted between grids automatically, and a scaled final primitive is resolved to the page's grid with the
+       kernel named by scaleFilter.  Use the xvg: prefix for these attributes on standard SVG primitives and bare
+       names on Kōtuku primitives.  Strict SVG compliance disables both attributes.
+
+       Every panel's filter region is the panel itself (userSpaceOnUse, 0 0 340 150), so the regions line up with
+       the translated groups below.  Measured release frame times at 1024 x 768 are recorded in
+       docs/plans/graphics/vector_filter_resolution_scaling.md. -->
+
+  <style>
+    .title { font-size: 22px; font-weight: bold; fill: #f0f0f0; }
+    .heading { font-size: 16px; font-weight: bold; fill: #e8e8e8; }
+    .note { font-size: 13px; fill: #a8b0b8; }
+    .label { font-size: 13px; fill: #ffffff; }
+    .panel { fill: #1c2026; stroke: #3a4048; }
+    .label-back { fill: #000000; fill-opacity: 0.6; }
+  </style>
+
+  <defs>
+    <!-- Row 1: a wide glow.  The blur is the expensive primitive, and its output has no fine detail to lose. -->
+
+    <filter id="glow1" filterUnits="userSpaceOnUse" x="0" y="0" width="340" height="150">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="14" result="blur"/>
+      <feFlood flood-color="#ff7a30"/>
+      <feComposite in2="blur" operator="in" result="glow"/>
+      <feMerge><feMergeNode in="glow"/><feMergeNode in="glow"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+
+    <filter id="glow05" filterUnits="userSpaceOnUse" x="0" y="0" width="340" height="150">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="14" xvg:resolutionScale="0.5" result="blur"/>
+      <feFlood flood-color="#ff7a30"/>
+      <feComposite in2="blur" operator="in" result="glow"/>
+      <feMerge><feMergeNode in="glow"/><feMergeNode in="glow"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+
+    <filter id="glow025" filterUnits="userSpaceOnUse" x="0" y="0" width="340" height="150">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="14" xvg:resolutionScale="0.25" result="blur"/>
+      <feFlood flood-color="#ff7a30"/>
+      <feComposite in2="blur" operator="in" result="glow"/>
+      <feMerge><feMergeNode in="glow"/><feMergeNode in="glow"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+
+    <!-- Row 2: a signed distance field shaped into bands.  ContourFX returns distances in page pixels at any scale,
+         so the gradient map needs no change when the contour runs on a coarser grid. -->
+
+    <filter id="bands1" filterUnits="userSpaceOnUse" x="0" y="0" width="340" height="150">
+      <xvg:feContour in="SourceAlpha" range="48" result="distance"/>
+      <xvg:feGradientMap in="distance" inputMin="-48" inputMax="48" colormap="cmap:magma"/>
+    </filter>
+    <filter id="bands05" filterUnits="userSpaceOnUse" x="0" y="0" width="340" height="150">
+      <xvg:feContour in="SourceAlpha" range="48" resolutionScale="0.5" result="distance"/>
+      <xvg:feGradientMap in="distance" inputMin="-48" inputMax="48" colormap="cmap:magma"/>
+    </filter>
+    <filter id="bands025" filterUnits="userSpaceOnUse" x="0" y="0" width="340" height="150">
+      <xvg:feContour in="SourceAlpha" range="48" resolutionScale="0.25" result="distance"/>
+      <xvg:feGradientMap in="distance" inputMin="-48" inputMax="48" colormap="cmap:magma"/>
+    </filter>
+
+    <!-- Row 3: procedural stone.  Fractal noise is smooth, so it can be generated at half or quarter density and
+         enlarged for the lighting, or lit on the coarse grid as well. -->
+
+    <filter id="stone1" filterUnits="userSpaceOnUse" x="0" y="0" width="340" height="150"
+      color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" baseFrequency="0.025" numOctaves="4" seed="3" result="height"/>
+      <feDiffuseLighting in="height" surfaceScale="9" lighting-color="#f2e2c4">
+        <feDistantLight azimuth="135" elevation="38"/>
+      </feDiffuseLighting>
+    </filter>
+
+    <filter id="stone05" filterUnits="userSpaceOnUse" x="0" y="0" width="340" height="150"
+      color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" baseFrequency="0.025" numOctaves="4" seed="3" xvg:resolutionScale="0.5"
+        result="height"/>
+      <feDiffuseLighting in="height" surfaceScale="9" lighting-color="#f2e2c4">
+        <feDistantLight azimuth="135" elevation="38"/>
+      </feDiffuseLighting>
+    </filter>
+
+    <filter id="stoneBoth" filterUnits="userSpaceOnUse" x="0" y="0" width="340" height="150"
+      color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" baseFrequency="0.025" numOctaves="4" seed="3" xvg:resolutionScale="0.5"
+        result="height"/>
+      <feDiffuseLighting in="height" surfaceScale="9" lighting-color="#f2e2c4" xvg:resolutionScale="0.5">
+        <feDistantLight azimuth="135" elevation="38"/>
+      </feDiffuseLighting>
+    </filter>
+
+    <!-- Row 4: supersampling.  A thin outline is traced around fine strokes from a distance field.  At 2x and 4x the
+         source graphic is captured natively at the higher density, so the outline follows the true edge rather than
+         the page's pixel staircase. -->
+
+    <filter id="trace1" filterUnits="userSpaceOnUse" x="0" y="0" width="340" height="150">
+      <xvg:feContour in="SourceAlpha" range="3" result="distance"/>
+      <xvg:feGradientMap in="distance" inputMin="-3" inputMax="3">
+        <stop offset="0" stop-color="#1c2026" stop-opacity="0"/>
+        <stop offset="0.5" stop-color="#1c2026" stop-opacity="0"/>
+        <stop offset="0.62" stop-color="#40e0ff"/>
+        <stop offset="0.75" stop-color="#1c2026" stop-opacity="0"/>
+        <stop offset="1" stop-color="#1c2026" stop-opacity="0"/>
+      </xvg:feGradientMap>
+    </filter>
+
+    <filter id="trace2" filterUnits="userSpaceOnUse" x="0" y="0" width="340" height="150">
+      <xvg:feContour in="SourceAlpha" range="3" resolutionScale="2" result="distance"/>
+      <xvg:feGradientMap in="distance" inputMin="-3" inputMax="3" resolutionScale="2">
+        <stop offset="0" stop-color="#1c2026" stop-opacity="0"/>
+        <stop offset="0.5" stop-color="#1c2026" stop-opacity="0"/>
+        <stop offset="0.62" stop-color="#40e0ff"/>
+        <stop offset="0.75" stop-color="#1c2026" stop-opacity="0"/>
+        <stop offset="1" stop-color="#1c2026" stop-opacity="0"/>
+      </xvg:feGradientMap>
+    </filter>
+
+    <filter id="trace4" filterUnits="userSpaceOnUse" x="0" y="0" width="340" height="150">
+      <xvg:feContour in="SourceAlpha" range="3" resolutionScale="4" result="distance"/>
+      <xvg:feGradientMap in="distance" inputMin="-3" inputMax="3" resolutionScale="4">
+        <stop offset="0" stop-color="#1c2026" stop-opacity="0"/>
+        <stop offset="0.5" stop-color="#1c2026" stop-opacity="0"/>
+        <stop offset="0.62" stop-color="#40e0ff"/>
+        <stop offset="0.75" stop-color="#1c2026" stop-opacity="0"/>
+        <stop offset="1" stop-color="#1c2026" stop-opacity="0"/>
+      </xvg:feGradientMap>
+    </filter>
+
+    <!-- Row 5: the kernel that resolves a coarse result to the page.  An offset of zero passes the graphic through
+         unchanged on a grid of one-eighth density, which makes the choice of kernel plain to see. -->
+
+    <filter id="kernelNeighbour" filterUnits="userSpaceOnUse" x="0" y="0" width="340" height="150">
+      <feOffset in="SourceGraphic" dx="0" dy="0" xvg:resolutionScale="0.125" xvg:scaleFilter="neighbour"/>
+    </filter>
+    <filter id="kernelBilinear" filterUnits="userSpaceOnUse" x="0" y="0" width="340" height="150">
+      <feOffset in="SourceGraphic" dx="0" dy="0" xvg:resolutionScale="0.125" xvg:scaleFilter="bilinear"/>
+    </filter>
+    <filter id="kernelBicubic" filterUnits="userSpaceOnUse" x="0" y="0" width="340" height="150">
+      <feOffset in="SourceGraphic" dx="0" dy="0" xvg:resolutionScale="0.125" xvg:scaleFilter="bicubic"/>
+    </filter>
+
+    <!-- Panel contents -->
+
+    <g id="glowContent">
+      <text x="170" y="96" text-anchor="middle" font-size="56" font-weight="bold" fill="#fff4e8">Glow</text>
+    </g>
+
+    <g id="bandsContent">
+      <path d="M 170 22 L 196 62 L 244 66 L 208 96 L 220 138 L 170 114 L 120 138 L 132 96 L 96 66 L 144 62 Z"/>
+    </g>
+
+    <rect id="stoneContent" width="340" height="150"/>
+
+    <g id="traceContent" fill="none" stroke="white">
+      <path d="M 30 120 Q 90 20 150 120 T 270 120" stroke-width="0.6"/>
+      <path d="M 30 100 L 310 40" stroke-width="0.5"/>
+      <circle cx="250" cy="96" r="22" stroke-width="0.7"/>
+      <text x="30" y="40" font-size="15" fill="white" stroke="none">Hairline detail</text>
+    </g>
+
+    <g id="kernelContent">
+      <circle cx="120" cy="75" r="46" fill="#e04848"/>
+      <circle cx="190" cy="75" r="46" fill="#3c8ce0" fill-opacity="0.8"/>
+      <rect x="226" y="40" width="80" height="70" rx="10" fill="#48c070"/>
+    </g>
+  </defs>
+
+  <rect width="1140" height="1120" fill="#121417"/>
+  <text x="40" y="46" class="title">Filter resolution scaling</text>
+  <text x="40" y="70" class="note">resolutionScale runs a filter primitive at a lower or higher pixel density than
+    the page.  Each row repeats one filter at three settings.</text>
+
+  <!-- Row 1 -->
+  <g transform="translate(0 92)">
+    <text x="40" y="18" class="heading">Glow — feGaussianBlur, stdDeviation 14</text>
+    <text x="40" y="36" class="note">A low-frequency blur looks the same at 0.5 and 0.25, with a quarter and a
+      sixteenth of the pixels.</text>
+
+    <g transform="translate(40 48)">
+      <rect width="340" height="150" class="panel"/>
+      <use href="#glowContent" filter="url(#glow1)"/>
+      <rect x="4" y="127" width="196" height="20" rx="3" class="label-back"/>
+      <text x="10" y="142" class="label">1.0 (reference)</text>
+    </g>
+
+    <g transform="translate(400 48)">
+      <rect width="340" height="150" class="panel"/>
+      <use href="#glowContent" filter="url(#glow05)"/>
+      <rect x="4" y="127" width="196" height="20" rx="3" class="label-back"/>
+      <text x="10" y="142" class="label">xvg:resolutionScale="0.5"</text>
+    </g>
+
+    <g transform="translate(760 48)">
+      <rect width="340" height="150" class="panel"/>
+      <use href="#glowContent" filter="url(#glow025)"/>
+      <rect x="4" y="127" width="196" height="20" rx="3" class="label-back"/>
+      <text x="10" y="142" class="label">xvg:resolutionScale="0.25"</text>
+    </g>
+  </g>
+
+  <!-- Row 2 -->
+  <g transform="translate(0 296)">
+    <text x="40" y="18" class="heading">Distance bands — xvg:feContour, range 48</text>
+    <text x="40" y="36" class="note">Distances stay in page pixels at every scale, so the colour map is unchanged.
+      Fine corners soften first.</text>
+
+    <g transform="translate(40 48)">
+      <rect width="340" height="150" class="panel"/>
+      <use href="#bandsContent" filter="url(#bands1)"/>
+      <rect x="4" y="127" width="196" height="20" rx="3" class="label-back"/>
+      <text x="10" y="142" class="label">1.0 (reference)</text>
+    </g>
+
+    <g transform="translate(400 48)">
+      <rect width="340" height="150" class="panel"/>
+      <use href="#bandsContent" filter="url(#bands05)"/>
+      <rect x="4" y="127" width="196" height="20" rx="3" class="label-back"/>
+      <text x="10" y="142" class="label">resolutionScale="0.5"</text>
+    </g>
+
+    <g transform="translate(760 48)">
+      <rect width="340" height="150" class="panel"/>
+      <use href="#bandsContent" filter="url(#bands025)"/>
+      <rect x="4" y="127" width="196" height="20" rx="3" class="label-back"/>
+      <text x="10" y="142" class="label">resolutionScale="0.25"</text>
+    </g>
+  </g>
+
+  <!-- Row 3 -->
+  <g transform="translate(0 500)">
+    <text x="40" y="18" class="heading">Lit stone — feTurbulence and feDiffuseLighting</text>
+    <text x="40" y="36" class="note">Half-density noise keeps its shape.  Lighting on the coarse grid as well
+      trades fine grain for the largest saving.</text>
+
+    <g transform="translate(40 48)">
+      <use href="#stoneContent" filter="url(#stone1)"/>
+      <rect x="4" y="127" width="196" height="20" rx="3" class="label-back"/>
+      <text x="10" y="142" class="label">1.0 (reference)</text>
+    </g>
+
+    <g transform="translate(400 48)">
+      <use href="#stoneContent" filter="url(#stone05)"/>
+      <rect x="4" y="127" width="196" height="20" rx="3" class="label-back"/>
+      <text x="10" y="142" class="label">noise at 0.5</text>
+    </g>
+
+    <g transform="translate(760 48)">
+      <use href="#stoneContent" filter="url(#stoneBoth)"/>
+      <rect x="4" y="127" width="196" height="20" rx="3" class="label-back"/>
+      <text x="10" y="142" class="label">noise and lighting at 0.5</text>
+    </g>
+  </g>
+
+  <!-- Row 4 -->
+  <g transform="translate(0 704)">
+    <text x="40" y="18" class="heading">Supersampled outline — xvg:feContour, range 3</text>
+    <text x="40" y="36" class="note">The source graphic is captured at the higher density, so outlines of hairlines
+      and small text follow the true edge.</text>
+
+    <g transform="translate(40 48)">
+      <rect width="340" height="150" class="panel"/>
+      <use href="#traceContent" filter="url(#trace1)"/>
+      <rect x="4" y="127" width="196" height="20" rx="3" class="label-back"/>
+      <text x="10" y="142" class="label">1.0 (reference)</text>
+    </g>
+
+    <g transform="translate(400 48)">
+      <rect width="340" height="150" class="panel"/>
+      <use href="#traceContent" filter="url(#trace2)"/>
+      <rect x="4" y="127" width="196" height="20" rx="3" class="label-back"/>
+      <text x="10" y="142" class="label">resolutionScale="2"</text>
+    </g>
+
+    <g transform="translate(760 48)">
+      <rect width="340" height="150" class="panel"/>
+      <use href="#traceContent" filter="url(#trace4)"/>
+      <rect x="4" y="127" width="196" height="20" rx="3" class="label-back"/>
+      <text x="10" y="142" class="label">resolutionScale="4"</text>
+    </g>
+  </g>
+
+  <!-- Row 5 -->
+  <g transform="translate(0 908)">
+    <text x="40" y="18" class="heading">Resolving to the page — xvg:scaleFilter at 0.125</text>
+    <text x="40" y="36" class="note">The kernel that enlarges a coarse result: square pixels, a linear blend, or a
+      sharper cubic.</text>
+
+    <g transform="translate(40 48)">
+      <rect width="340" height="150" class="panel"/>
+      <use href="#kernelContent" filter="url(#kernelNeighbour)"/>
+      <rect x="4" y="127" width="196" height="20" rx="3" class="label-back"/>
+      <text x="10" y="142" class="label">xvg:scaleFilter="neighbour"</text>
+    </g>
+
+    <g transform="translate(400 48)">
+      <rect width="340" height="150" class="panel"/>
+      <use href="#kernelContent" filter="url(#kernelBilinear)"/>
+      <rect x="4" y="127" width="196" height="20" rx="3" class="label-back"/>
+      <text x="10" y="142" class="label">xvg:scaleFilter="bilinear"</text>
+    </g>
+
+    <g transform="translate(760 48)">
+      <rect width="340" height="150" class="panel"/>
+      <use href="#kernelContent" filter="url(#kernelBicubic)"/>
+      <rect x="4" y="127" width="196" height="20" rx="3" class="label-back"/>
+      <text x="10" y="142" class="label">xvg:scaleFilter="bicubic"</text>
+    </g>
+  </g>
+</svg>

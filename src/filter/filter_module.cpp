@@ -94,6 +94,8 @@ static ERR MODInit(OBJECTPTR argModule, struct CoreBase *argCoreBase)
 
 static ERR MODExpunge(void)
 {
+   shutdown_filter_thread_pool();
+
    // Sub-classes
 
    if (clImageFX)          { FreeResource(clImageFX);          clImageFX = nullptr; }

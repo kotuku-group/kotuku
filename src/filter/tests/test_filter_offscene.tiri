@@ -64,6 +64,150 @@ function isNaN(Value:num):bool
    return Value != Value
 end
 
+@Test function ResolutionFieldsValidateAndRespectCompliance()
+   local scene <close> = makeScene()
+   local filter = makeFilter(scene)
+   local flood = filter.new('FloodFX', { colour='red' })
+   assert(flood.resolutionScale is 1 and flood.scaleFilter is VSM_AUTO, 'New effects use the base grid and AUTO')
+   flood.resolutionScale = 0.999999
+   assert(flood.resolutionScale is 1, 'Scales close to one snap to the base grid')
+   try
+      flood.resolutionScale = 0
+      raise 'A zero scale must be rejected'
+   except e when ERR_InvalidValue
+   end
+   try
+      flood.resolutionScale = 8
+      raise 'An out-of-range scale must be rejected'
+   except e when ERR_OutOfRange
+   end
+   try
+      flood.scaleFilter = VSM_LANCZOS
+      raise 'An unsupported scale filter must be rejected'
+   except e when ERR_OutOfRange
+   end
+   assert(flood.resolutionScale is 1 and flood.scaleFilter is VSM_AUTO, 'Failed updates preserve the settings')
+
+   flood.resolutionScale = 0.5
+   local target <close> = makeTarget()
+   for mode in values(array<int> { VSC_SVG1, VSC_SVG2 }) do
+      scene.compliance = mode
+      assert(filter.mtRenderTo(target, nil) is ERR_NoSupport, 'Strict SVG compliance rejects scaled rendering')
+   end
+   scene.compliance = VSC_NONE
+   check filter.mtRenderTo(target, nil)
+   assert(rgba(pixel(target, 1, 1)) is '255,0,0,255', 'The same filter renders with compliance NONE')
+end
+
+@Test function OversizedScaledSurfacesFailCleanly()
+   local scene <close> = makeScene()
+   local filter = makeFilter(scene, 17000, 1)
+   local flood = filter.new('FloodFX', { colour='red', resolutionScale=4 })
+   local target <close> = makeTarget(17000, 1)
+   assert(filter.mtRenderTo(target, nil) is ERR_AllocMemory, 'A step wider than the bitmap limit must fail')
+   flood.resolutionScale = 1
+   check filter.mtRenderTo(target, nil)
+   assert(rgba(pixel(target, 16999, 0)) is '255,0,0,255', 'A smaller scale renders after the failed draw')
+end
+
+@Test function ScaledInputsAndFinalOutputsUseTheCorrectGrids()
+   local scene <close> = makeScene()
+   local filter = makeFilter(scene)
+   local source <close> = makeSource()
+   local target <close> = makeTarget()
+   local step = filter.new('OffsetFX', { sourceType=VSF_GRAPHIC, resolutionScale=0.5 })
+   check filter.mtRenderTo(target, source)
+   assert(rgba(pixel(target, 0, 0)) is '255,0,0,64', 'The standard source is captured at 1x and averaged to half size')
+   assert(rgba(pixel(target, 2, 0)) is '255,0,0,16', 'The final output is reconstructed on the base grid')
+
+   local chain = filter.new('OffsetFX', { input=step, resolutionScale=0.5 })
+   filter.new('OffsetFX', { input=chain })
+   local samples = floats(WIDTH * HEIGHT * 4)
+   check filter.mtEvaluate(WIDTH, HEIGHT, source, samples)
+   assert(samples[0] is 1 and math.abs(samples[3] - 64 / 255) < 1e-6,
+      'A same-scale chain feeding a base-scale consumer gives the same colour and coverage')
+   assert(samples[4 * 3 + 3] is 0, 'Samples outside the reconstruction footprint are transparent')
+end
+
+@Test function ScaledNumericOutputsPreserveComponentsAndClipping()
+   local scene <close> = makeScene()
+   local filter = makeFilter(scene)
+   local producer = filter.new('MathFX', { sourceType=VSF_NONE, valueA={0.25}, valueB={0},
+      resolutionScale=0.5, width=4 })
+   local heights = floats(WIDTH * HEIGHT)
+   check filter.mtEvaluate(WIDTH, HEIGHT, nil, heights)
+   assert(heights[3] is 0.25 and isNaN(heights[4]), 'Scalar resolve preserves values and the primitive subregion')
+
+   producer.{ valueA={0.25, -0.5}, valueB={0, 0}, outputMode=FOM_VECTOR }
+   filter.new('MathFX', { input=producer, valueB={0, 0}, outputMode=FOM_VECTOR, resolutionScale=2 })
+   local vectors = floats(WIDTH * HEIGHT * 2)
+   check filter.mtEvaluate(WIDTH, HEIGHT, nil, vectors)
+   assert(vectors[6] is 0.25 and vectors[7] is -0.5, 'Both vector components survive a scale transition and resolve')
+   assert(isNaN(vectors[8]) and isNaN(vectors[9]), 'Vector resolve preserves the clipping value')
+end
+
+@Test function FractionalChainsMatchAcrossOutputExtents()
+   local scene <close> = makeScene()
+   local filter = makeFilter(scene, 128, 12)
+   local source <close> = makeTarget(128, 12)
+   for x in {0 to 128 by 5} do
+      fill(source, x, 0, 1, 12, 255, 0, 0, 255)
+   end
+   local producer = filter.new('OffsetFX', { sourceType=VSF_GRAPHIC, resolutionScale=0.33 })
+   filter.new('OffsetFX', { input=producer, resolutionScale=0.75, scaleFilter=VSM_BICUBIC })
+   local full <close> = makeTarget(128, 12)
+   local cropped <close> = makeTarget(53, 7)
+   check filter.mtRenderTo(full, source)
+   check filter.mtRenderTo(cropped, source)
+   for y in {0 to cropped.height} do
+      for x in {0 to cropped.width} do
+         assert(rgba(pixel(cropped, x, y)) is rgba(pixel(full, x, y)), f'Scaled output differs at ({x},{y})')
+      end
+   end
+end
+
+@Test function ScaledRadialBlurCapturesTheSameFootprintAcrossOutputExtents()
+   local scene <close> = makeScene()
+   local filter = makeFilter(scene, 128, 64)
+   local source <close> = makeTarget(128, 64)
+   for x in {0 to 128 by 9} do
+      fill(source, x, 0, 1, 64, 255, 0, 0, 255)
+   end
+   local blur = filter.new('RadialBlurFX', { sourceType=VSF_GRAPHIC, cx=51, cy=24, zoom=0.4, edgeMode=FEM_CLAMP })
+   filter.new('OffsetFX', { input=blur, resolutionScale=0.75, xOffset=5, scaleFilter=VSM_BICUBIC })
+   for scale in values(array<double> { 0.33, 0.5, 1, 2 }) do
+      blur.resolutionScale = scale
+      local full <close> = makeTarget(128, 64)
+      local cropped <close> = makeTarget(53, 47)
+      check filter.mtRenderTo(full, source)
+      check filter.mtRenderTo(cropped, source)
+      for y in {0 to cropped.height} do
+         for x in {0 to cropped.width} do
+            assert(rgba(pixel(full, x, y)) is rgba(pixel(cropped, x, y)),
+               f'Radial blur at scale {scale} differs at ({x},{y})')
+         end
+      end
+   end
+end
+
+@Test function ScaledParameterMapsRespectProducerBounds()
+   local scene <close> = makeScene()
+   local filter = makeFilter(scene, 16, 8)
+   local source <close> = makeTarget(16, 8)
+   fill(source, 0, 0, 16, 8, 0, 0, 0, 0)
+   fill(source, 2, 4, 1, 1, 255, 0, 0, 255)
+   fill(source, 11, 4, 1, 1, 255, 0, 0, 255)
+   local map = filter.new('FloodFX', { colour='white', x=8, width=8, resolutionScale=0.5 })
+   local blur = filter.new('MotionBlurFX', { sourceType=VSF_GRAPHIC, length=0 })
+   check blur.acSetKey('Length', f'#{map.id} 0 6 alpha stored transparent')
+   local target <close> = makeTarget(16, 8)
+   check filter.mtRenderTo(target, source)
+   assert(pixel(target, 2, 4).alpha is 255 and pixel(target, 3, 4).alpha is 0,
+      'Outside the producer subregion the parameter uses its constant fallback')
+   assert(pixel(target, 11, 4).alpha < 255 and pixel(target, 12, 4).alpha > 0,
+      'Inside the producer subregion the resampled parameter controls the blur')
+end
+
 ----------------------------------------------------------------------------------------------------------------------
 -- Evaluate() returns numerical results at full precision, in rows from the top-left of the output area.
 

@@ -440,7 +440,7 @@ class extVectorText : public extVector {
 
 //********************************************************************************************************************
 
-static const int * text_fill_gamma(extVector *Vector)
+const int * text_fill_gamma(extVector *Vector)
 {
    if (Vector->classID() != CLASSID::VECTORTEXT) return nullptr;
    auto font = ((extVectorText *)Vector)->txHandle;

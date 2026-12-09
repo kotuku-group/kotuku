@@ -124,7 +124,7 @@ void release_filter_surfaces(extVectorFilter *Self, filter_surface *&List, const
 // pixels when copying a result.  New targets start clear because effects may blend or write only a subregion.
 
 ERR bind_filter_bitmap(extVectorFilter *Self, filter_surface &Surface, objBitmap *&Bitmap,
-   CSTRING Name, const uint8_t *Pixels)
+   CSTRING Name, const uint8_t *Pixels, bool Clear)
 {
    const auto clip = Self->Render->scratch_clip();
    Bitmap = Surface.BitmapID ? (objBitmap *)GetObjectPtr(Surface.BitmapID) : nullptr;
@@ -147,18 +147,18 @@ ERR bind_filter_bitmap(extVectorFilter *Self, filter_surface &Surface, objBitmap
    Bitmap->Data = Surface.Data.get();
    Bitmap->CreatorMeta = Bitmap->Data;
    if (Pixels) std::memcpy(Bitmap->Data, Pixels, Surface.Bytes);
-   else std::memset(Bitmap->Data, 0, Surface.Bytes);
+   else if (Clear) std::memset(Bitmap->Data, 0, Surface.Bytes);
    return ERR::Okay;
 }
 
 //********************************************************************************************************************
-// Acquires a surface sized for the processing region and binds a cleared RGBA8 bitmap to it.
+// Acquires a surface sized for the processing region and binds an RGBA8 bitmap to it.
 
 ERR acquire_filter_bitmap(extVectorFilter *Self, filter_surface *&Surface, objBitmap *&Bitmap,
-   CSTRING Name)
+   CSTRING Name, bool Clear)
 {
    if (auto error = acquire_filter_surface(Self, Self->Render->BitmapBytes, Surface); error != ERR::Okay) return error;
-   return bind_filter_bitmap(Self, *Surface, Bitmap, Name);
+   return bind_filter_bitmap(Self, *Surface, Bitmap, Name, nullptr, Clear);
 }
 
 //********************************************************************************************************************
@@ -217,7 +217,7 @@ ERR acquire_numeric_target(extVectorFilter *Filter, filter_step &Step)
       .Data = Step.Surface->Data.get(),
       .Width = clip.right, .Height = clip.bottom, .Stride = stride,
       .OriginX = render.VectorClip.left, .OriginY = render.VectorClip.top,
-      .Valid = clip, .Format = Step.Format
+      .Valid = clip, .Format = Step.Format, .Scale = render.Scale
    };
 
    return ERR::Okay;
@@ -241,11 +241,38 @@ ERR get_numeric_target(extFilterEffect *Effect, filter_surface_view &Layout, flo
 }
 
 //********************************************************************************************************************
+// Releases adapted input surfaces matching Data (or all adapted surfaces if Data is null).
+
+void release_adapted_inputs(extVectorFilter *Self, const uint8_t *Data)
+{
+   auto render = Self->Render;
+   if ((not render) or render->AdaptedInputs.empty()) return;
+
+   auto &adapted = render->AdaptedInputs;
+   if (not Data) {
+      for (auto &entry : adapted) release_filter_surface(Self, entry.Surface);
+      adapted.clear();
+      return;
+   }
+
+   size_t out = 0;
+   for (size_t i = 0; i < adapted.size(); ++i) {
+      if (adapted[i].Data IS Data) release_filter_surface(Self, adapted[i].Surface);
+      else {
+         if (out != i) adapted[out] = adapted[i];
+         ++out;
+      }
+   }
+   adapted.resize(out);
+}
+
+//********************************************************************************************************************
 // Consumes one planned use of a standard source, releasing its storage after the last use.
 
 void consume_filter_source(extVectorFilter *Self, filter_standard_source &Source)
 {
    if (not --Source.Consumers) {
+      if (Source.View.Data) release_adapted_inputs(Self, Source.View.Data);
       Source.View = {};
       release_filter_surface(Self, Source.Surface);
    }
