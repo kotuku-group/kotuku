@@ -365,7 +365,8 @@ static ERR bind_param_map(extFilterEffect *Effect, const filter_input &Input, fi
 // unbound slot yields a sampler that evaluates the identity curve.  Pixels with no map sample use the scalar value of
 // the mapped parameter.
 
-ERR prepare_curve_sampler(extFilterEffect *Effect, uint16_t CurveSlotID, filter_curve_sampler &Output)
+ERR prepare_curve_sampler(extFilterEffect *Effect, uint16_t CurveSlotID, filter_curve_sampler &Output,
+   extFilterCurve *Curve)
 {
    Output.Program.reset();
    Output.Maps.clear();
@@ -374,7 +375,14 @@ ERR prepare_curve_sampler(extFilterEffect *Effect, uint16_t CurveSlotID, filter_
    const auto step = active_filter_step(Effect);
    if (not step) return ERR::InvalidState;
 
-   const auto curve = filter_effect_curve(Effect, CurveSlotID);
+   auto curve = Curve;
+   if (curve) {
+      if (Effect->FilterExtension and Effect->FilterExtension->CurveActive and
+          (not Effect->FilterExtension->CurveActive(Effect, CurveSlotID))) {
+         curve = nullptr;
+      }
+   }
+   else curve = filter_effect_curve(Effect, CurveSlotID);
    if (not curve) return ERR::Okay;
 
    Output.Program = curve->Program;

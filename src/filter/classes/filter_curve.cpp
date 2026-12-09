@@ -13,9 +13,11 @@ octaves, gradient transitions, bevel cross-sections and tonal adjustments, and a
 number of effects.  The curve is defined by its #Expression, which composes curve generators and operations, e.g.
 <code>Min(rings:Wave(frequency=0.05), falloff:Bias(bias=0.4))</code>.
 
-A curve can be created without an owner, which is useful for evaluating a curve directly with #Evaluate() and
-#Sample().  To share a curve between the effects of a pipeline, create it as a child of the @VectorFilter.  Curves
-must belong to a @VectorFilter, or to an effect within one, before their parameters can be driven by parameter maps.
+A curve can be created without an owner for direct evaluation with #Evaluate() and #Sample().  To assign a curve to
+an effect, initialise it as a child of the consuming @VectorFilter or one of its effects.  When sharing an
+effect-owned curve, initialise the owning effect before assigning the curve to another effect.  The curve retains
+its owner after initialisation.  Parameter maps require a curve that belongs to a filter, either directly or
+through an effect.
 
 <header>Expressions</header>
 
@@ -165,8 +167,9 @@ extFilterCurve::extFilterCurve(objMetaClass *ClassPtr, OBJECTID ObjectID) noexce
 extVectorFilter * curve_filter(const extFilterCurve *Curve)
 {
    if (Curve->Filter) return Curve->Filter;
-   if (auto owner = Curve->Owner; owner and (owner->Class->BaseClassID IS CLASSID::FILTEREFFECT)) {
-      return ((extFilterEffect *)owner)->Filter;
+   if (auto owner = Curve->Owner) {
+      if (owner->baseClassID() IS CLASSID::FILTEREFFECT) return ((extFilterEffect *)owner)->Filter;
+      if ((not Curve->initialised()) and (owner->classID() IS CLASSID::VECTORFILTER)) return (extVectorFilter *)owner;
    }
    return nullptr;
 }
@@ -216,9 +219,18 @@ static bool reads_curve(const extFilterEffect *Effect, const extFilterCurve *Cur
 {
    if (not Effect->FilterExtension) return false;
    for (const auto &slot : Effect->FilterExtension->Curves) {
-      if (slot.Get(Effect) IS Curve) return true;
+      if (slot.Read(Effect) IS Curve) return true;
    }
    return false;
+}
+
+size_t live_curve_consumers(const extFilterCurve *Curve)
+{
+   size_t count = 0;
+   for (auto id : Curve->Consumers) {
+      if (curve_consumer(id)) count++;
+   }
+   return count;
 }
 
 //********************************************************************************************************************
@@ -228,17 +240,16 @@ static bool reads_curve(const extFilterEffect *Effect, const extFilterCurve *Cur
 static void curve_modified(extFilterCurve *Curve, bool GraphChanged)
 {
    Curve->EditRevision++;
-   if (GraphChanged) {
-      if (auto filter = curve_filter(Curve)) filter->GraphRevision++;
-   }
+   if (not Curve->initialised()) return;
+   const auto filter = curve_filter(Curve);
+   if (GraphChanged and filter) filter->GraphRevision++;
 
    std::erase_if(Curve->Consumers, [&](OBJECTID ID) {
       const auto effect = curve_consumer(ID);
-      if ((not effect) or (not reads_curve(effect, Curve))) return true;
-      if (effect->Filter) {
-         if (GraphChanged) effect->Filter->GraphRevision++;
-         effect_modified(effect);
-      }
+      if (not effect) return true;
+      if (not effect->initialised()) return false;
+      if ((not filter) or (effect->Filter != filter) or (not reads_curve(effect, Curve))) return true;
+      effect_modified(effect);
       return false;
    });
 }
@@ -265,9 +276,10 @@ static void install_program(extFilterCurve *Curve, fcurve::program &&Program, st
       Program.Nodes[ref.Node].MapSlots[ref.Param] = int16_t(i);
    }
    Program.MapCount = uint16_t(Curve->MapBindings.size());
-   Curve->ExpressionText = Expression.empty() ? Program.format() : std::move(Expression);
+   if (not Expression.empty()) Curve->ExpressionText = std::move(Expression);
    Curve->Program = std::make_shared<const fcurve::program>(std::move(Program));
-   track_curve_maps(Curve, Curve->MapBindings.empty() ? nullptr : curve_filter(Curve));
+   if (Curve->MapBindings.empty()) Curve->PendingMapFilter = 0;
+   if (Curve->initialised()) track_curve_maps(Curve, Curve->MapBindings.empty() ? nullptr : curve_filter(Curve));
 }
 
 //********************************************************************************************************************
@@ -294,33 +306,7 @@ void clear_curve_references(extVectorFilter *Filter, objFilterEffect *Producer)
 }
 
 //********************************************************************************************************************
-// Detaches a curve from the filter that owns it.  Its parameter maps name effects of that filter, so they are
-// removed.
-
-static void unregister_filter_curve(extFilterCurve *Curve)
-{
-   auto filter = Curve->Filter;
-   if (not filter) return;
-   std::erase(filter->Curves, Curve);
-   const bool mapped = not Curve->MapBindings.empty();
-   Curve->MapBindings.clear();
-   if (mapped) {
-      filter->GraphRevision++;
-      install_program(Curve, fcurve::program(*Curve->Program));
-   }
-   Curve->Filter = nullptr;
-   if (mapped) curve_modified(Curve, true);
-}
-
-void register_filter_curve(extVectorFilter *Filter, extFilterCurve *Curve)
-{
-   if (Curve->Filter IS Filter) return;
-   unregister_filter_curve(Curve);
-   Filter->Curves.push_back(Curve);
-   Curve->Filter = Filter;
-}
-
-// Detaches and frees the curves owned by a filter that is being cleared.
+// Detaches and frees initialised curves.  Core frees any uninitialised children after filter teardown.
 
 void release_filter_curves(extVectorFilter *Filter)
 {
@@ -328,10 +314,12 @@ void release_filter_curves(extVectorFilter *Filter)
    auto curves = std::exchange(Filter->Curves, {});
    std::vector<OBJECTID> ids;
    ids.reserve(curves.size());
+
    for (auto curve : curves) {
       curve->Filter = nullptr;
       ids.push_back(curve->UID);
    }
+
    for (auto id : ids) {
       if (auto curve = GetObjectPtr(id); curve and (curve->Owner IS Filter)) FreeResource(id);
    }
@@ -355,15 +343,24 @@ extFilterCurve::~extFilterCurve()
       if ((not effect) or (not effect->FilterExtension)) continue;
       bool detached = false;
       for (const auto &slot : effect->FilterExtension->Curves) {
-         if (slot.Get(effect) IS this) {
-            slot.Set(effect, nullptr);
+         if (slot.Read(effect) IS this) {
+            slot.Write(effect, nullptr);
             detached = true;
          }
       }
-      if (detached and effect->Filter) {
+      if (detached and effect->Filter and effect->initialised()) {
          effect->Filter->GraphRevision++;
          effect_modified(effect);
       }
+   }
+}
+
+//********************************************************************************************************************
+
+static void register_curve_consumer(extFilterCurve *Curve, const extFilterEffect *Effect)
+{
+   if (std::ranges::find(Curve->Consumers, Effect->UID) IS Curve->Consumers.end()) {
+      Curve->Consumers.push_back(Effect->UID);
    }
 }
 
@@ -376,23 +373,55 @@ ERR attach_filter_curve(extFilterEffect *Effect, uint16_t CurveSlotID, extFilter
    if (not slot) return ERR::NoSupport;
    if (Effect->Filter and (Effect->Filter->Render or Effect->Filter->Composing)) return ERR::InUse;
 
-   const auto previous = slot->Get(Effect);
-   if (previous IS Curve) return ERR::Okay;
-   slot->Set(Effect, Curve);
+   // Curve edits and draws must use the same filter lock.  An inline curve follows its own effect's filter.
 
-   if (previous and (not reads_curve(Effect, previous))) std::erase(previous->Consumers, Effect->UID);
-   if (Curve and (std::ranges::find(Curve->Consumers, Effect->UID) IS Curve->Consumers.end())) {
-      Curve->Consumers.push_back(Effect->UID);
+   if (Curve) {
+      const auto owner = Curve->Owner;
+      if ((not Curve->initialised()) or (not owner)) return ERR::InvalidValue;
+      if (owner != Effect) {
+         if ((not Effect->Filter) or (curve_filter(Curve) != Effect->Filter)) return ERR::InvalidValue;
+         if ((owner->baseClassID() IS CLASSID::FILTEREFFECT) and (not owner->initialised())) return ERR::InvalidValue;
+      }
    }
 
-   if (Effect->Filter) {
+   const auto current = slot->Read(Effect);
+   if (current IS Curve) return ERR::Okay;
+   const auto previous = live_filter_curve(current);
+   slot->Write(Effect, Curve);
+
+   const bool detached = previous and (not reads_curve(Effect, previous));
+   if (detached) {
+      std::erase_if(previous->Consumers, [&](OBJECTID ID) {
+         return (ID IS Effect->UID) or (not curve_consumer(ID));
+      });
+   }
+   if (Curve) register_curve_consumer(Curve, Effect);
+
+   if (Effect->initialised() and Effect->Filter) {
       Effect->Filter->GraphRevision++;
       effect_modified(Effect);
    }
-   if (previous and previous->Implicit and (previous->Owner IS Effect) and previous->Consumers.empty()) {
+   if (detached and previous->Implicit and (previous->Owner IS Effect) and previous->Consumers.empty()) {
       FreeResource(previous->UID);
    }
    return ERR::Okay;
+}
+
+//********************************************************************************************************************
+// Detaches curve slots owned by Producer, or all non-effect-owned curve slots when Producer is null.
+
+void detach_filter_curves(extFilterEffect *Effect, objFilterEffect *Producer)
+{
+   if (not Effect->FilterExtension) return;
+   for (const auto &slot : Effect->FilterExtension->Curves) {
+      auto curve = slot.Read(Effect);
+      if (not curve) continue;
+      if (Producer ? (curve->Owner != Producer) : (curve->Owner IS Effect)) continue;
+      slot.Write(Effect, nullptr);
+      if ((not curve->collecting()) and (not reads_curve(Effect, curve))) {
+         std::erase(curve->Consumers, Effect->UID);
+      }
+   }
 }
 
 //********************************************************************************************************************
@@ -442,6 +471,14 @@ static ERR resolve_curve_key(extFilterCurve *Curve, std::string_view Key, fcurve
    return error;
 }
 
+static extFilterEffect * pending_map_producer(const extVectorFilter *Filter, OBJECTID ID)
+{
+   for (auto effect : Filter->Effects) {
+      if ((effect->UID IS ID) and (effect->Owner IS Filter) and (not effect->collecting())) return effect;
+   }
+   return nullptr;
+}
+
 ERR set_filter_curve_key(extFilterCurve *Curve, std::string_view Key, std::string_view Value)
 {
    auto filter = curve_filter(Curve);
@@ -453,11 +490,22 @@ ERR set_filter_curve_key(extFilterCurve *Curve, std::string_view Key, std::strin
 
    Value = trim_curve_whitespace(Value);
    auto &bindings = Curve->MapBindings;
+   bool sync_program = false;
+   if (Curve->PendingMapFilter and ((not filter) or (Curve->PendingMapFilter != filter->UID))) {
+      bindings.clear();
+      Curve->PendingMapFilter = 0;
+      sync_program = true;
+   }
+   const auto flush_program = kt::Defer([&]() {
+      if (sync_program) install_program(Curve, fcurve::program(*Curve->Program));
+   });
+
    const auto existing = std::ranges::find(bindings, ref, &filter_curve_binding::Ref);
 
    if (Value.empty() or kt::iequals(Value, "none")) {
       if (existing IS bindings.end()) return ERR::Okay;
       bindings.erase(existing);
+      sync_program = false;
       install_program(Curve, fcurve::program(*Curve->Program));
       curve_modified(Curve, true);
       return ERR::Okay;
@@ -469,13 +517,24 @@ ERR set_filter_curve_key(extFilterCurve *Curve, std::string_view Key, std::strin
       if ((not spec) or ((spec->Kind != fcurve::param_kind::NUMBER) and (spec->Kind != fcurve::param_kind::INTEGER))) {
          return ERR::NoSupport;
       }
+
       if ((existing IS bindings.end()) and (bindings.size() >= fcurve::MAX_MAPS)) return ERR::ArrayFull;
 
       filter_param_binding parsed { .Desc = &curve_param_desc(Curve->Program->Nodes[ref.Node].Op, ref.Param) };
       if (auto error = parse_filter_param_binding(filter, Value, parsed); error != ERR::Okay) return error;
-      if (existing != bindings.end()) existing->Binding = parsed;
-      else bindings.push_back({ ref, parsed });
-      install_program(Curve, fcurve::program(*Curve->Program));
+      filter_curve_binding binding { ref, parsed };
+      if (not Curve->initialised()) {
+         Curve->PendingMapFilter = filter->UID;
+         if (auto producer = std::exchange(binding.Binding.Reference, nullptr)) binding.PendingProducer = producer->UID;
+      }
+
+      const bool added = existing IS bindings.end();
+      if (added) bindings.push_back(binding);
+      else *existing = binding;
+      if (added or sync_program) {
+         sync_program = false;
+         install_program(Curve, fcurve::program(*Curve->Program));
+      }
       curve_modified(Curve, true);
       return ERR::Okay;
    }
@@ -483,10 +542,14 @@ ERR set_filter_curve_key(extFilterCurve *Curve, std::string_view Key, std::strin
    fcurve::program program(*Curve->Program);
    if (auto error = program.set_value(ref, Value); error != ERR::Okay) return error;
    auto expression = program.format();
+
    if (expression.size() > fcurve::MAX_CANONICAL_EXPRESSION_BYTES) return ERR::ArrayFull;
+
    program.bake();
    const bool unmapped = existing != bindings.end();
    if (unmapped) bindings.erase(existing);
+
+   sync_program = false;
    install_program(Curve, std::move(program), std::move(expression));
    curve_modified(Curve, unmapped);
    return ERR::Okay;
@@ -503,9 +566,23 @@ ERR get_filter_curve_key(extFilterCurve *Curve, std::string_view Key, std::strin
    if (auto error = resolve_curve_key(Curve, Key, ref); error != ERR::Okay) return error;
    const auto &bindings = Curve->MapBindings;
    if (const auto binding = std::ranges::find(bindings, ref, &filter_curve_binding::Ref); binding != bindings.end()) {
-      format_filter_param_binding(binding->Binding, Value);
+      auto map = binding->Binding;
+      bool valid = true;
+      if (Curve->PendingMapFilter) {
+         const auto filter = curve_filter(Curve);
+         valid = filter and (Curve->PendingMapFilter IS filter->UID);
+         if (valid and binding->PendingProducer) {
+            map.Reference = pending_map_producer(filter, binding->PendingProducer);
+         }
+      }
+
+      if (valid and ((map.Source != VSF::REFERENCE) or map.Reference)) {
+         format_filter_param_binding(map, Value);
+         return ERR::Okay;
+      }
    }
-   else Value = Curve->Program->format_value(ref);
+
+   Value = Curve->Program->format_value(ref);
    return ERR::Okay;
 }
 
@@ -540,6 +617,7 @@ static ERR FILTERCURVE_Clear(extFilterCurve *Self)
    return with_curve_filter(Self, [&]() -> ERR {
       const bool mapped = not Self->MapBindings.empty();
       Self->MapBindings.clear();
+      Self->PendingMapFilter = 0;
       track_curve_maps(Self, nullptr);
       Self->Program = identity_program();
       Self->ExpressionText = Self->Program->format();
@@ -610,6 +688,46 @@ static ERR FILTERCURVE_GetKey(extFilterCurve *Self, struct acGetKey *Args)
    });
 }
 
+//********************************************************************************************************************
+
+static ERR FILTERCURVE_Init(extFilterCurve *Self)
+{
+   auto filter = curve_filter(Self);
+   const bool register_curve = filter and (Self->Owner IS filter) and (Self->Filter != filter);
+   if ((not Self->PendingMapFilter) and (not register_curve)) return ERR::Okay;
+
+   return with_filter_lock(filter, false, [&]() {
+      if (Self->PendingMapFilter) {
+         auto &maps = Self->MapBindings;
+         const auto count = maps.size();
+
+         if ((not filter) or (filter->UID != Self->PendingMapFilter)) maps.clear();
+         else {
+            for (auto &map : maps) {
+               if (auto id = std::exchange(map.PendingProducer, 0)) {
+                  map.Binding.Reference = pending_map_producer(filter, id);
+               }
+            }
+
+            std::erase_if(maps, [](const auto &Map) {
+               return (Map.Binding.Source IS VSF::REFERENCE) and (not Map.Binding.Reference);
+            });
+         }
+
+         if (maps.size() != count) install_program(Self, fcurve::program(*Self->Program));
+         Self->PendingMapFilter = 0;
+         if (not maps.empty()) track_curve_maps(Self, filter);
+      }
+
+      if (filter and (Self->Owner IS filter) and (Self->Filter != filter)) {
+         filter->Curves.push_back(Self);
+         Self->Filter = filter;
+      }
+
+      return ERR::Okay;
+   });
+}
+
 /*********************************************************************************************************************
 
 -METHOD-
@@ -638,35 +756,13 @@ static ERR FILTERCURVE_ResolveKey(extFilterCurve *Self, struct fc::ResolveKey *A
 {
    if ((not Args) or (not Args->Result)) return ERR::NullArgs;
    if (Args->Key.empty()) return ERR::NullArgs;
+
    return with_filter_lock(curve_filter(Self), false, [&]() {
       fcurve::param_ref ref;
       if (auto error = resolve_curve_key(Self, Args->Key, ref); error != ERR::Okay) return error;
       *Args->Result = Self->Program->param_path(ref);
       return ERR::Okay;
    });
-}
-
-//********************************************************************************************************************
-
-static ERR FILTERCURVE_Init(extFilterCurve *Self)
-{
-   if (Self->Owner and (Self->Owner->classID() IS CLASSID::VECTORFILTER)) {
-      register_filter_curve((extVectorFilter *)Self->Owner, Self);
-   }
-   return ERR::Okay;
-}
-
-//********************************************************************************************************************
-
-static ERR FILTERCURVE_NewOwner(extFilterCurve *Self, struct acNewOwner *Args)
-{
-   if ((not Args) or (not Args->NewOwner)) return ERR::NullArgs;
-   if (Self->Filter and (Args->NewOwner != Self->Filter)) unregister_filter_curve(Self);
-   const auto owner = Args->NewOwner;
-   const auto filter = (owner->classID() IS CLASSID::VECTORFILTER) ? (extVectorFilter *)owner :
-      ((owner->baseClassID() IS CLASSID::FILTEREFFECT) ? ((extFilterEffect *)owner)->Filter : nullptr);
-   if (Self->MapFilter and (Self->MapFilter != filter)) clear_curve_maps(Self, nullptr);
-   return ERR::Okay;
 }
 
 /*********************************************************************************************************************
@@ -697,6 +793,7 @@ static ERR FILTERCURVE_Sample(extFilterCurve *Self, struct fc::Sample *Args)
 {
    if (not Args) return ERR::NullArgs;
    if (Args->Values.empty()) return ERR::Args;
+
    double min = Args->Min, max = Args->Max;
    if ((not std::isfinite(min)) or (not std::isfinite(max))) return ERR::InvalidValue;
    if (min IS max) {
@@ -799,13 +896,16 @@ static ERR FILTERCURVE_SET_Expression(extFilterCurve *Self, const std::string_vi
    return with_curve_filter(Self, [&]() -> ERR {
       fcurve::program program;
       std::string message;
+
       if (auto error = fcurve::parse(Value, program, &message); error != ERR::Okay) {
          kt::Log("FilterCurve").warning("Invalid curve expression: %s.", message.c_str());
          return error;
       }
+
       const bool mapped = not Self->MapBindings.empty();
       Self->MapBindings.clear();
-      install_program(Self, std::move(program));
+      auto expression = program.format();
+      install_program(Self, std::move(program), std::move(expression));
       curve_modified(Self, mapped);
       return ERR::Okay;
    });
@@ -828,9 +928,8 @@ ERR set_effect_curve(extFilterEffect *Effect, uint16_t Slot, objFilterCurve *Val
          if (Value->classID() != CLASSID::FILTERCURVE) return ERR::InvalidValue;
          if (Value->collecting()) return ERR::MarkedForDeletion;
          if (not effect_curves_allowed(Effect)) return ERR::NoSupport;
-         const auto owner_filter = curve_filter((extFilterCurve *)Value);
-         if (owner_filter and Effect->Filter and (owner_filter != Effect->Filter)) return ERR::InvalidValue;
       }
+
       return attach_filter_curve(Effect, Slot, (extFilterCurve *)Value);
    });
 }
@@ -845,6 +944,7 @@ ERR set_effect_curve_expression(extFilterEffect *Effect, uint16_t Slot, std::str
       if (Value.starts_with('#')) {
          if (not Effect->Filter) return ERR::InvalidState;
          extFilterCurve *curve = nullptr;
+
          auto error = find_filter_curve(Effect->Filter, Value, curve);
          if (error IS ERR::Search) error = find_filter_curve(Effect->Filter, Value.substr(1), curve);
          if (error != ERR::Okay) return error;
@@ -853,11 +953,15 @@ ERR set_effect_curve_expression(extFilterEffect *Effect, uint16_t Slot, std::str
 
       kt::Create<extFilterCurve> curve;
       if (not curve.ok()) return curve.error;
+
       if (auto error = curve->setOwner(Effect); error != ERR::Okay) return error;
       if (auto error = FILTERCURVE_SET_Expression(curve.get(), Value); error != ERR::Okay) return error;
       if (auto error = InitObject(curve.get()); error != ERR::Okay) return error;
+
       curve->Implicit = true;
+
       if (auto error = attach_filter_curve(Effect, Slot, curve.get()); error != ERR::Okay) return error;
+
       (void)curve.detach();
       return ERR::Okay;
    });

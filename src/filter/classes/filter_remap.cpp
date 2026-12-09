@@ -182,10 +182,10 @@ static bool remap_extensions_allowed(const extRemapFX *Self)
    return (Self->Compliance <= FXC::NONE) and ((not scene) or (scene->Compliance IS VSC::NONE));
 }
 
-static ERR draw_remap_profile(extRemapFX *Self)
+static ERR draw_remap_profile(extRemapFX *Self, extFilterCurve *Profile)
 {
    filter_curve_sampler curve;
-   if (auto error = prepare_curve_sampler(Self, extRemapFX::PROFILE, curve); error != ERR::Okay) return error;
+   if (auto error = prepare_curve_sampler(Self, extRemapFX::PROFILE, curve, Profile); error != ERR::Okay) return error;
 
    filter_surface_view source;
    if (auto error = get_source_view(Self, source, filter_input_role::INPUT); error != ERR::Okay) return error;
@@ -306,9 +306,10 @@ Draw: Render the effect to the target bitmap.
 
 static ERR REMAPFX_Draw(extRemapFX *Self, struct acDraw *Args)
 {
-   if (Self->ProfileCurve or Self->PreserveColour) {
+   const auto profile = live_filter_curve(Self->ProfileCurve);
+   if (profile or Self->PreserveColour) {
       if (not remap_extensions_allowed(Self)) return ERR::NoSupport;
-      if (Self->ProfileCurve) return draw_remap_profile(Self);
+      if (profile) return draw_remap_profile(Self, profile);
    }
    if ((not Self->Target) or (Self->Target->BytesPerPixel != 4)) return ERR::InvalidState;
 
@@ -705,7 +706,7 @@ static ERR REMAPFX_GET_Compliance(extRemapFX *Self, FXC *Value)
 static ERR REMAPFX_SET_Compliance(extRemapFX *Self, FXC Value)
 {
    if ((Value < FXC::INHERIT) or (Value > FXC::SVG2)) return ERR::OutOfRange;
-   if ((Value >= FXC::SVG1) and (Self->ProfileCurve or Self->PreserveColour)) return ERR::InvalidState;
+   if ((Value >= FXC::SVG1) and (live_filter_curve(Self->ProfileCurve) or Self->PreserveColour)) return ERR::InvalidState;
    if (filter_assign(Self->Compliance, Value)) effect_modified(Self);
    return ERR::Okay;
 }
@@ -848,7 +849,7 @@ ERR init_remapfx(void)
 
 filter_operation describe_remapfx(const extFilterEffect *Effect)
 {
-   const bool profile = ((const extRemapFX *)Effect)->ProfileCurve != nullptr;
+   const bool profile = live_filter_curve(((const extRemapFX *)Effect)->ProfileCurve) != nullptr;
    return {
       .Inputs = filter_inputs::SINGLE,
       .Primary = profile ? filter_input_kind::SCALAR_MAP : filter_input_kind::IMAGE,

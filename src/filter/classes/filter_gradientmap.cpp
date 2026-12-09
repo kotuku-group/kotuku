@@ -587,8 +587,9 @@ static ERR GRADIENTMAPFX_Draw(extGradientMapFX *Self, struct acDraw *Args)
    if (auto error = ramp.prepare(Self, linear_rgb); error != ERR::Okay) return error;
    const bool encode_linear = linear_rgb or ramp.LinearOutput;
    filter_curve_sampler curve;
-   if (Self->ProfileCurve) {
-      if (auto error = prepare_curve_sampler(Self, extGradientMapFX::PROFILE, curve); error != ERR::Okay) return error;
+   if (auto profile = live_filter_curve(Self->ProfileCurve)) {
+      if (auto error = prepare_curve_sampler(Self, extGradientMapFX::PROFILE, curve, profile);
+          error != ERR::Okay) return error;
    }
 
    const auto position = [&](double Scalar) {

@@ -211,9 +211,7 @@ struct filter_param_desc {
 };
 
 //********************************************************************************************************************
-// A FilterCurve slot declared by an effect extension, such as RemapFX.Profile.  Get() returns the bound curve or null.
-// Set() binds a curve, or detaches it when passed null; use attach_filter_curve() rather than calling it directly, so
-// that the curve's consumer list stays current.
+// A FilterCurve slot declared by an effect extension, such as RemapFX.Profile.
 
 class extFilterCurve;
 
@@ -221,8 +219,10 @@ struct filter_curve_slot {
    CSTRING Name;          // Field name, e.g. "Profile".  Also the key prefix that SetKey() forwards to the curve.
    CSTRING XMLName;       // SVG attribute name, e.g. "profile"
    uint16_t CurveSlotID;  // Unique within the effect class; encoded in filter_input::Slot for CURVE_PARAM inputs
-   extFilterCurve * (*Get)(const extFilterEffect *);
-   void (*Set)(extFilterEffect *, extFilterCurve *);
+   extFilterCurve * (*Read)(const extFilterEffect *);
+   void (*Write)(extFilterEffect *, extFilterCurve *);
+
+   extFilterCurve * Get(const extFilterEffect *Effect) const;
 };
 
 //********************************************************************************************************************
@@ -776,6 +776,7 @@ constexpr size_t curve_input_map(size_t Slot) { return Slot & 0xffff; }
 struct filter_curve_binding {
    filter_curve::param_ref Ref;  // The mapped parameter
    filter_param_binding Binding; // Consumer is null; Desc carries the parameter's limits
+   OBJECTID PendingProducer = 0; // Producer ID until the curve is initialised.
 };
 
 class extFilterCurve : public objFilterCurve {
@@ -788,12 +789,23 @@ class extFilterCurve : public objFilterCurve {
    std::string ExpressionText;                           // Canonical expression of Program
    extVectorFilter *Filter = nullptr;                    // Set while registered in a filter's Curves list
    extVectorFilter *MapFilter = nullptr;                 // Set while registered in a filter's MappedCurves list
+   OBJECTID PendingMapFilter = 0;                        // Filter used to author pre-init maps
    uint64_t EditRevision = 1;                            // Monotonic edit counter for step cache keys
    bool Implicit = false;                                // Created by an effect's expression field
 
    extFilterCurve(objMetaClass *ClassPtr, OBJECTID ObjectID) noexcept;
    ~extFilterCurve();
 };
+
+inline extFilterCurve * live_filter_curve(extFilterCurve *Curve)
+{
+   return (Curve and (not Curve->collecting())) ? Curve : nullptr;
+}
+
+inline extFilterCurve * filter_curve_slot::Get(const extFilterEffect *Effect) const
+{
+   return live_filter_curve(Read(Effect));
+}
 
 // Evaluates a curve slot for one draw.  Prepared once per draw by prepare_curve_sampler(); a sampler without maps
 // reads the curve's lookup table where it is accurate enough, so callers can branch on Spatial outside of pixel loops.
@@ -1092,17 +1104,18 @@ const filter_curve_slot * find_filter_curve_slot(const extFilterEffect *, std::s
 const filter_curve_slot * find_filter_curve_slot(const extFilterEffect *, uint16_t);
 extFilterCurve * filter_effect_curve(const extFilterEffect *, uint16_t);
 ERR attach_filter_curve(extFilterEffect *, uint16_t, extFilterCurve *);
+void detach_filter_curves(extFilterEffect *, objFilterEffect * = nullptr);
+size_t live_curve_consumers(const extFilterCurve *);
 ERR find_filter_curve(const extVectorFilter *, std::string_view, extFilterCurve *&);
 ERR set_filter_curve_key(extFilterCurve *, std::string_view, std::string_view);
 ERR get_filter_curve_key(extFilterCurve *, std::string_view, std::string &);
 void clear_curve_references(extVectorFilter *, objFilterEffect *);
 void release_filter_curves(extVectorFilter *);
-void register_filter_curve(extVectorFilter *, extFilterCurve *);
-ERR prepare_curve_sampler(extFilterEffect *, uint16_t, filter_curve_sampler &);
+ERR prepare_curve_sampler(extFilterEffect *, uint16_t, filter_curve_sampler &, extFilterCurve * = nullptr);
 ERR set_effect_curve(extFilterEffect *, uint16_t, objFilterCurve *);
 ERR set_effect_curve_expression(extFilterEffect *, uint16_t, std::string_view);
 
-template<class T, extFilterCurve *T::*Member>
+template<class T, extFilterCurve * T::*Member>
 constexpr filter_curve_slot make_filter_curve_slot(CSTRING Name, CSTRING XMLName, uint16_t ID)
 {
    return { Name, XMLName, ID,

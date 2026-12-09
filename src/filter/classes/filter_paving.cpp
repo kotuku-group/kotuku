@@ -592,12 +592,12 @@ static ERR PAVINGFX_Draw(extPavingFX *Self, struct acDraw *Args)
 
    const auto colours = Self->Colours.get();
    filter_curve_sampler bevel_curve, edge_curve;
-   if (Self->BevelCurve) {
-      if (auto error = prepare_curve_sampler(Self, extPavingFX::BEVEL_CURVE, bevel_curve);
+   if (auto curve = live_filter_curve(Self->BevelCurve)) {
+      if (auto error = prepare_curve_sampler(Self, extPavingFX::BEVEL_CURVE, bevel_curve, curve);
           error != ERR::Okay) return error;
    }
-   if (Self->EdgeCurve) {
-      if (auto error = prepare_curve_sampler(Self, extPavingFX::EDGE_CURVE, edge_curve);
+   if (auto curve = live_filter_curve(Self->EdgeCurve)) {
+      if (auto error = prepare_curve_sampler(Self, extPavingFX::EDGE_CURVE, edge_curve, curve);
           error != ERR::Okay) return error;
    }
    const int origin_x = render.VectorClip.left, origin_y = render.VectorClip.top;

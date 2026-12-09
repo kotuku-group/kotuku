@@ -269,8 +269,9 @@ static ERR CELLULARFX_Draw(extCellularFX *Self, struct acDraw *Args)
    const int origin_px = render.VectorClip.left;
    const int origin_py = render.VectorClip.top;
    filter_curve_sampler profile;
-   if (Self->OctaveCurve) {
-      if (auto error = prepare_curve_sampler(Self, extCellularFX::OCTAVE_PROFILE, profile); error != ERR::Okay) {
+   if (auto curve = live_filter_curve(Self->OctaveCurve)) {
+      if (auto error = prepare_curve_sampler(Self, extCellularFX::OCTAVE_PROFILE, profile, curve);
+          error != ERR::Okay) {
          return error;
       }
    }
