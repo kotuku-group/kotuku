@@ -240,7 +240,7 @@ endif ()
 
 flute_test (core_classes "tests/test_classes.tiri")
 flute_test (core_filesystem "tests/test_filesystem.tiri")
-flute_test (core_misc "tests/test_misc.tiri")
+flute_test (core_misc "tests/test_misc.tiri" LABELS suite_xml)
 flute_test (core_compression "tests/test_compression.tiri")
 flute_test (core_config "tests/test_config.tiri")
 flute_test (core_messages "tests/test_messages.tiri")

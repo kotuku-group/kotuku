@@ -1002,6 +1002,7 @@ set (TIRI_NETWORK_TESTS builtin_methods module_result_contracts)
 set (TIRI_GRAPHICS_TESTS
    array_view async_actions function_context_binding jit_objects module_namespaces module_result_contracts object
    struct type_tests)
+set (TIRI_XML_TESTS processing struct)
 
 foreach (TEST_NAME ${TIRI_TESTS})
    set (TEST_SUITES)
@@ -1010,6 +1011,9 @@ foreach (TEST_NAME ${TIRI_TESTS})
    endif ()
    if (TEST_NAME IN_LIST TIRI_GRAPHICS_TESTS)
       list (APPEND TEST_SUITES suite_graphics)
+   endif ()
+   if (TEST_NAME IN_LIST TIRI_XML_TESTS)
+      list (APPEND TEST_SUITES suite_xml)
    endif ()
    flute_test(tiri_${TEST_NAME} "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_${TEST_NAME}.tiri" LABELS ${TEST_SUITES})
 endforeach ()
