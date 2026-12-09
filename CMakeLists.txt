@@ -441,6 +441,9 @@ function (flute_test name path)
          COMMAND "${FLUTE_EXE}" "--no-crash-handler" "--log-warning" "--gfx-driver=headless" "${FLUTE_SCRIPT}" "file=${FLUTE_FULL_PATH}"
          WORKING_DIRECTORY "${CMAKE_INSTALL_PREFIX}")
       set_tests_properties(${name} PROPERTIES LABELS "${FLUTE_LABELS}")
+      if ("suite_network" IN_LIST FLUTE_LABELS)
+         set_tests_properties(${name} PROPERTIES RESOURCE_LOCK network)
+      endif ()
    endif ()
 endfunction ()
 

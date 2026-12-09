@@ -8,6 +8,10 @@ on:
   pull_request:
     branches: [ master ]
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   build-and-test:
     name: ${{ matrix.os }} - ${{ matrix.build_type }}
@@ -113,7 +117,11 @@ jobs:
         if [[ -n "$CTEST_LABEL" ]]; then
           labels=(-L "$CTEST_LABEL")
         fi
-        ctest --preset ci --timeout 40 --no-tests=error "${labels[@]}"
+        ctest --preset ci --timeout 40 --no-tests=error --output-junit Testing/junit-gating.xml "${labels[@]}"
+
+    - name: Summarize gating CTests
+      if: ${{ !cancelled() }}
+      run: python3 -B .github/scripts/summarize_junit.py "Gating CTests" build/ci/Testing/junit-gating.xml
 
     - name: Upload build artifacts on failure
       if: failure()
@@ -124,6 +132,7 @@ jobs:
           build/ci/CMakeFiles/CMakeOutput.log
           build/ci/CMakeFiles/CMakeError.log
           build/ci/Testing/Temporary/LastTest.log
+          build/ci/Testing/junit-gating.xml
         retention-days: 7
 
     - name: Run advisory HTTP tests
@@ -139,7 +148,13 @@ jobs:
         if [[ -n "$CTEST_LABEL" ]]; then
           labels=(-L "$CTEST_LABEL")
         fi
-        ctest --preset ci-http --timeout 40 --no-tests=error "${labels[@]}"
+        ctest --preset ci-http --timeout 40 --no-tests=error --output-junit Testing/junit-http.xml "${labels[@]}"
+
+    - name: Summarize advisory HTTP tests
+      if: ${{ success() && steps.select-tests.outputs.run_http == 'true' }}
+      run: |
+        python3 -B .github/scripts/summarize_junit.py --advisory --top 5 \
+          "Advisory HTTP CTests" build/ci/Testing/junit-http.xml
 
     - name: Report advisory HTTP failure
       if: ${{ success() && steps.http-tests.outcome == 'failure' }}

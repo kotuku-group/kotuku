@@ -157,7 +157,7 @@ if (UNIT_TESTS)
    set_target_properties (test_network_mdns PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
    target_link_libraries (test_network_mdns PRIVATE network_mdns)
    add_test (NAME network_mdns COMMAND test_network_mdns)
-   set_tests_properties (network_mdns PROPERTIES LABELS "network;suite_network" TIMEOUT 30)
+   set_tests_properties (network_mdns PROPERTIES LABELS "network;suite_network" TIMEOUT 30 RESOURCE_LOCK network)
 endif ()
 
 option (NETWORK_MDNS_FUZZ "Build the internal mDNS codec/state libFuzzer target" OFF)
