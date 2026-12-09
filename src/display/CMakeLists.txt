@@ -86,7 +86,7 @@ if (UNIT_TESTS)
    add_executable (test_display_headless "tests/test_headless_driver.cpp" ${DISPLAY_DRIVERS})
    set_target_properties (test_display_headless PROPERTIES CXX_STANDARD 20)
    add_test (NAME display_headless_driver COMMAND test_display_headless)
-   set_tests_properties (display_headless_driver PROPERTIES LABELS display)
+   set_tests_properties (display_headless_driver PROPERTIES LABELS "display;suite_graphics")
 endif ()
 
 # Usage counters for the software blitting paths, printed to stderr when the module is expunged.  Diagnostic only;
@@ -98,12 +98,14 @@ if (DISPLAY_BLIT_STATS)
 endif ()
 
 
-flute_test (display_keyboard_routing "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_keyboard_routing.tiri")
-flute_test (display_surface_focus "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_surface_focus.tiri")
-flute_test (display_capture "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_capture_display.tiri")
-flute_test (display_bitmap_greyscale "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_bitmap_greyscale.tiri")
+flute_test (display_keyboard_routing "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_keyboard_routing.tiri"
+   LABELS suite_graphics)
+flute_test (display_surface_focus "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_surface_focus.tiri" LABELS suite_graphics)
+flute_test (display_capture "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_capture_display.tiri" LABELS suite_graphics)
+flute_test (display_bitmap_greyscale "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_bitmap_greyscale.tiri"
+   LABELS suite_graphics)
 if (UNIT_TESTS AND (CMAKE_SYSTEM_NAME STREQUAL "Linux" OR WIN32))
-   flute_test (display_native_drop "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_native_drop.tiri")
+   flute_test (display_native_drop "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_native_drop.tiri" LABELS suite_graphics)
 endif ()
 
 if (WIN32)
@@ -146,7 +148,7 @@ if (WIN32)
          "drivers/win32/controller_mapping.cpp")
       set_target_properties (test_display_windows_controller PROPERTIES CXX_STANDARD 20)
       add_test (NAME display_windows_controller COMMAND test_display_windows_controller)
-      set_tests_properties (display_windows_controller PROPERTIES LABELS display)
+      set_tests_properties (display_windows_controller PROPERTIES LABELS "display;suite_graphics")
 
       add_executable (test_display_windows_driver "tests/test_windows_driver.cpp")
       target_link_libraries (test_display_windows_driver PRIVATE display-windows gdi32 user32 dwmapi)
@@ -160,7 +162,7 @@ if (WIN32)
                "$<TARGET_FILE_DIR:test_display_windows_driver>")
       endif ()
       add_test (NAME display_windows_driver COMMAND test_display_windows_driver)
-      set_tests_properties (display_windows_driver PROPERTIES LABELS display)
+      set_tests_properties (display_windows_driver PROPERTIES LABELS "display;suite_graphics")
 
       # The OLE adapter test calls the drop target directly.  It needs a window station for its small non-activating
       # window, but never moves the cursor or changes the clipboard, so it runs with the standard presets.
@@ -169,7 +171,7 @@ if (WIN32)
       target_include_directories (test_display_windows_drop PRIVATE "${PROJECT_SOURCE_DIR}/include")
       target_link_libraries (test_display_windows_drop PRIVATE ole32 shell32 user32 uuid)
       add_test (NAME display_windows_drop COMMAND test_display_windows_drop)
-      set_tests_properties (display_windows_drop PROPERTIES LABELS display RUN_SERIAL TRUE TIMEOUT 30)
+      set_tests_properties (display_windows_drop PROPERTIES LABELS "display;suite_graphics" RUN_SERIAL TRUE TIMEOUT 30)
 
       # The import test runs DoDragDrop() from a separate process and drives the real cursor with SendInput(), so it
       # requires an unlocked desktop that is not in use.  The 'desktop' label is excluded from the standard presets;
@@ -186,7 +188,8 @@ if (WIN32)
                "${FLUTE_SCRIPT}" "file=${CMAKE_CURRENT_SOURCE_DIR}/tests/test_windows_drop.tiri"
                "source=$<TARGET_FILE:test_display_windows_drop>"
             WORKING_DIRECTORY "${CMAKE_INSTALL_PREFIX}")
-         set_tests_properties (display_windows_drop_import PROPERTIES LABELS "display;desktop" RUN_SERIAL TRUE
+         set_tests_properties (display_windows_drop_import PROPERTIES
+            LABELS "display;desktop;suite_graphics" RUN_SERIAL TRUE
             TIMEOUT 60)
 
          # The export test starts internal drags that leave the Kotuku window, with the same executable acting as the
@@ -197,7 +200,8 @@ if (WIN32)
                "${FLUTE_SCRIPT}" "file=${CMAKE_CURRENT_SOURCE_DIR}/tests/test_windows_drag_export.tiri"
                "target=$<TARGET_FILE:test_display_windows_drop>"
             WORKING_DIRECTORY "${CMAKE_INSTALL_PREFIX}")
-         set_tests_properties (display_windows_drag_export PROPERTIES LABELS "display;desktop" RUN_SERIAL TRUE
+         set_tests_properties (display_windows_drag_export PROPERTIES
+            LABELS "display;desktop;suite_graphics" RUN_SERIAL TRUE
             TIMEOUT 120)
       endif ()
    endif ()
@@ -389,7 +393,7 @@ else ()
                target_link_libraries (test_display_wayland_drop PRIVATE display-wayland PkgConfig::WAYLAND_CLIENT)
                set_target_properties (test_display_wayland_drop PROPERTIES CXX_STANDARD 20)
                add_test (NAME display_wayland_drop COMMAND test_display_wayland_drop)
-               set_tests_properties (display_wayland_drop PROPERTIES LABELS display)
+               set_tests_properties (display_wayland_drop PROPERTIES LABELS "display;suite_graphics")
             endif ()
             add_executable (test_display_wayland_decorations "tests/test_wayland_decorations.cpp")
             add_dependencies (test_display_wayland_decorations display-wayland)
@@ -397,7 +401,7 @@ else ()
             target_link_libraries (test_display_wayland_decorations PRIVATE PkgConfig::WAYLAND_CLIENT)
             set_target_properties (test_display_wayland_decorations PROPERTIES CXX_STANDARD 20)
             add_test (NAME display_wayland_decorations COMMAND test_display_wayland_decorations)
-            set_tests_properties (display_wayland_decorations PROPERTIES LABELS display)
+            set_tests_properties (display_wayland_decorations PROPERTIES LABELS "display;suite_graphics")
          endif ()
 
          if (KOTUKU_STATIC)
@@ -489,11 +493,11 @@ else ()
                COMMAND "${XVFB_RUN_PROGRAM}" -a -s "-screen 0 1024x768x24 -nolisten tcp"
                   $<TARGET_FILE:test_display_x11_driver>)
             set_tests_properties (display_x11_driver PROPERTIES
-               LABELS display
+               LABELS "display;suite_graphics"
                ENVIRONMENT_MODIFICATION "KOTUKU_XDISPLAY=unset:")
          else ()
             add_test (NAME display_x11_driver COMMAND test_display_x11_driver)
-            set_tests_properties (display_x11_driver PROPERTIES LABELS "display;desktop")
+            set_tests_properties (display_x11_driver PROPERTIES LABELS "display;desktop;suite_graphics")
          endif ()
       endif ()
    endif ()

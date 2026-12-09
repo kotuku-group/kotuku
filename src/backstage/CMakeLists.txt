@@ -37,4 +37,4 @@ if (BUILD_DEFS)
    endif ()
 endif ()
 
-flute_test (backstage_ping "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_backstage.tiri")
+flute_test (backstage_ping "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_backstage.tiri" LABELS suite_network)

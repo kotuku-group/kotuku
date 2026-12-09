@@ -182,14 +182,17 @@ add_dependencies (${MOD} network)
 # --------------------------------------------------------------------------------------------------------------------
 # Flute tests
 
-flute_test (webrtc_turn_configuration "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_turn_configuration.tiri")
-flute_test (webrtc_turn_fixtures "${CMAKE_CURRENT_SOURCE_DIR}/tests/verify_turn_fixtures.tiri")
-flute_test (webrtc_peer_loopback "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_peer_loopback.tiri")
-flute_test (webrtc_peer_restart "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_peer_restart.tiri")
-flute_test (webrtc_peer_stats "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_peer_stats.tiri")
-flute_test (webrtc_webchannel_loopback "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_webchannel_loopback.tiri")
-flute_test (webrtc_webchannel_lifecycle "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_webchannel_lifecycle.tiri")
-flute_test (webrtc_mdns_privacy "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_mdns_privacy.tiri")
+flute_test (webrtc_turn_configuration "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_turn_configuration.tiri"
+   LABELS suite_network)
+flute_test (webrtc_turn_fixtures "${CMAKE_CURRENT_SOURCE_DIR}/tests/verify_turn_fixtures.tiri" LABELS suite_network)
+flute_test (webrtc_peer_loopback "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_peer_loopback.tiri" LABELS suite_network)
+flute_test (webrtc_peer_restart "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_peer_restart.tiri" LABELS suite_network)
+flute_test (webrtc_peer_stats "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_peer_stats.tiri" LABELS suite_network)
+flute_test (webrtc_webchannel_loopback "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_webchannel_loopback.tiri"
+   LABELS suite_network)
+flute_test (webrtc_webchannel_lifecycle "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_webchannel_lifecycle.tiri"
+   LABELS suite_network)
+flute_test (webrtc_mdns_privacy "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_mdns_privacy.tiri" LABELS suite_network)
 
 if (BUILD_TESTS)
    set_tests_properties (webrtc_turn_fixtures PROPERTIES WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
@@ -240,7 +243,7 @@ function (webrtc_unit_test Name)
    else ()
       add_test (NAME webrtc_${Name} COMMAND ${TARGET_NAME})
    endif ()
-   set_tests_properties (webrtc_${Name} PROPERTIES LABELS webrtc TIMEOUT 60)
+   set_tests_properties (webrtc_${Name} PROPERTIES LABELS "webrtc;suite_network" TIMEOUT 60)
 endfunction ()
 
 if (UNIT_TESTS)
@@ -318,7 +321,7 @@ if (UNIT_TESTS)
    webrtc_native_program (test_webrtc_public_webchannel PUBLIC_WEBCHANNEL_PROGRAM)
    add_test (NAME webrtc_public_webchannel COMMAND "${PUBLIC_WEBCHANNEL_PROGRAM}" --log-warning
       WORKING_DIRECTORY "${CMAKE_INSTALL_PREFIX}")
-   set_tests_properties (webrtc_public_webchannel PROPERTIES LABELS webrtc TIMEOUT 200)
+   set_tests_properties (webrtc_public_webchannel PROPERTIES LABELS "webrtc;suite_network" TIMEOUT 200)
 endif ()
 
 # --------------------------------------------------------------------------------------------------------------------
@@ -339,7 +342,8 @@ if (UNIT_TESTS AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
 
    add_library (webrtc_mdns_unavailable SHARED ../network/mdns/unavailable_fixture.cpp)
    target_link_libraries (webrtc_mdns_unavailable PRIVATE ${CMAKE_DL_LIBS})
-   flute_test (webrtc_mdns_unavailable "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_mdns_unavailable.tiri")
+   flute_test (webrtc_mdns_unavailable "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_mdns_unavailable.tiri"
+      LABELS suite_network)
    if (BUILD_TESTS)
       set_tests_properties (webrtc_mdns_unavailable PROPERTIES
          ENVIRONMENT "LD_PRELOAD=${WEBRTC_PRELOAD_PREFIX}$<TARGET_FILE:webrtc_mdns_unavailable>")
@@ -361,7 +365,7 @@ if (UNIT_TESTS AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
          --log-warning --gfx-driver=headless WORKING_DIRECTORY "${CMAKE_INSTALL_PREFIX}")
       set_tests_properties (webrtc_network_change_${RECOVERY_CASE} PROPERTIES
          ENVIRONMENT "LD_PRELOAD=${WEBRTC_PRELOAD_PREFIX}$<TARGET_FILE:webrtc_interface_change>"
-         LABELS webrtc TIMEOUT 60)
+         LABELS "webrtc;suite_network" TIMEOUT 60)
    endforeach ()
 
    # Consumed by the TURN integration fixture in tests/interop/interop.cmake.
@@ -425,7 +429,8 @@ if (UNIT_TESTS AND WEBRTC_FUZZ)
       foreach (PROTOCOL sctp turn)
          add_test (NAME webrtc_${PROTOCOL}_${FUZZ_KIND}_fuzz_regression COMMAND fuzz_webrtc_${PROTOCOL}_${FUZZ_KIND}
             -runs=1 "${${PROTOCOL}_${FUZZ_KIND}_CORPUS}")
-         set_tests_properties (webrtc_${PROTOCOL}_${FUZZ_KIND}_fuzz_regression PROPERTIES LABELS webrtc TIMEOUT 60)
+         set_tests_properties (webrtc_${PROTOCOL}_${FUZZ_KIND}_fuzz_regression PROPERTIES
+            LABELS "webrtc;suite_network" TIMEOUT 60)
       endforeach ()
    endforeach ()
 
@@ -433,7 +438,7 @@ if (UNIT_TESTS AND WEBRTC_FUZZ)
    webrtc_fuzz_target (stun tests/fuzz_stun.cpp ${WEBRTC_STUN_SOURCES} ${FUZZ_PRECIS_SOURCES})
    add_test (NAME webrtc_stun_fuzz_regression COMMAND fuzz_webrtc_stun -runs=1
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/fuzz_stun/utf8proc_null_buffer.stun")
-   set_tests_properties (webrtc_stun_fuzz_regression PROPERTIES LABELS webrtc TIMEOUT 60)
+   set_tests_properties (webrtc_stun_fuzz_regression PROPERTIES LABELS "webrtc;suite_network" TIMEOUT 60)
 endif ()
 
 # --------------------------------------------------------------------------------------------------------------------

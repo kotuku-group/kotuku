@@ -18,16 +18,16 @@ jobs:
       matrix:
         os: [ubuntu-latest]
         build_type: [FastBuild]
-        include:
-          - os: ubuntu-latest
-            cmake_generator: "Unix Makefiles"
-            cmake_extra_args: ""
 
     steps:
     - name: Checkout repository
       uses: actions/checkout@v4
       with:
         submodules: recursive
+        fetch-depth: 2
+
+    - name: Test CI selection
+      run: python3 -B -m unittest discover -s .github/scripts
 
     - name: Install Linux dependencies
       if: runner.os == 'Linux'
@@ -57,18 +57,9 @@ jobs:
       if: matrix.build_type == 'FastBuild'
       shell: bash
       run: |
-        LAUNCHER=${{ 'ccache' }}
-        cmake -S . -B build/ci \
-          -G "${{ matrix.cmake_generator }}" \
-          ${{ matrix.cmake_extra_args }} \
-          -DCMAKE_BUILD_TYPE=FastBuild \
-          -DCMAKE_INSTALL_PREFIX=install/ci \
-          -DCMAKE_C_COMPILER_LAUNCHER=$LAUNCHER \
-          -DCMAKE_CXX_COMPILER_LAUNCHER=$LAUNCHER \
-          -DRUN_ANYWHERE=TRUE \
-          -DKOTUKU_STATIC=OFF \
-          -DBUILD_DEFS=OFF \
-          -DBUILD_TESTS=ON
+        cmake --preset ci \
+          -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+          -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
 
     - name: Build
       run: cmake --build build/ci --config ${{ matrix.build_type }} --parallel
@@ -105,13 +96,24 @@ jobs:
         path: build/ci/kotuku-install-${{ matrix.os }}-${{ matrix.build_type }}.tar.gz
         retention-days: 30
 
-    - name: Run CTests (excluding audio/http)
-      timeout-minutes: 10
-      run: ctest --build-config ${{ matrix.build_type }} --timeout 40 --test-dir build/ci --output-on-failure -E "(audio|http|network_udp_broadcast_multicast)"
+    - name: Select CTest suites
+      id: select-tests
+      env:
+        # Set CI_TEST_SELECTION to targeted after the hosted inventory audit.
+        CI_TEST_SELECTION: ${{ vars.CI_TEST_SELECTION }}
+      run: python3 .github/scripts/select_ci_tests.py
 
-    - name: Run http tests (allowed to fail)
+    - name: Run gating CTests
       timeout-minutes: 10
-      run: ctest --build-config ${{ matrix.build_type }} --timeout 40 --test-dir build/ci --output-on-failure -R "(http)" || true
+      shell: bash
+      env:
+        CTEST_LABEL: ${{ steps.select-tests.outputs.gating_label }}
+      run: |
+        labels=()
+        if [[ -n "$CTEST_LABEL" ]]; then
+          labels=(-L "$CTEST_LABEL")
+        fi
+        ctest --preset ci --timeout 40 --no-tests=error "${labels[@]}"
 
     - name: Upload build artifacts on failure
       if: failure()
@@ -123,6 +125,27 @@ jobs:
           build/ci/CMakeFiles/CMakeError.log
           build/ci/Testing/Temporary/LastTest.log
         retention-days: 7
+
+    - name: Run advisory HTTP tests
+      id: http-tests
+      if: ${{ success() && steps.select-tests.outputs.run_http == 'true' }}
+      continue-on-error: true
+      timeout-minutes: 10
+      shell: bash
+      env:
+        CTEST_LABEL: ${{ steps.select-tests.outputs.http_label }}
+      run: |
+        labels=()
+        if [[ -n "$CTEST_LABEL" ]]; then
+          labels=(-L "$CTEST_LABEL")
+        fi
+        ctest --preset ci-http --timeout 40 --no-tests=error "${labels[@]}"
+
+    - name: Report advisory HTTP failure
+      if: ${{ success() && steps.http-tests.outcome == 'failure' }}
+      run: |
+        echo "::warning::Advisory HTTP tests failed."
+        echo "- Advisory HTTP result — failed" >> "$GITHUB_STEP_SUMMARY"
 
   tag-stable:
     name: Tag as Stable

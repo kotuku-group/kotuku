@@ -27,4 +27,4 @@ install (TARGETS test_webrtc_dtls RUNTIME DESTINATION .)
 
 enable_testing ()
 add_test (NAME webrtc_dtls_schannel COMMAND "${CMAKE_INSTALL_PREFIX}/test_webrtc_dtls.exe")
-set_tests_properties (webrtc_dtls_schannel PROPERTIES LABELS "webrtc;webrtc_windows_essential" TIMEOUT 40)
+set_tests_properties (webrtc_dtls_schannel PROPERTIES LABELS "webrtc;webrtc_windows_essential;suite_network" TIMEOUT 40)
