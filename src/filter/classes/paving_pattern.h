@@ -19,7 +19,6 @@
 #include <utility>
 #include <kotuku/modules/vector.h>
 #include "../cellular_noise.h"
-#include "../../vector/easing.h"
 #include "../filter_oklch.h"
 
 // Layout values match the public LAY enumeration.
@@ -68,8 +67,6 @@ struct paving_params {
    double ChromaJitter = 0;       // OKLCH chroma, [0, 0.4]
    double LightJitter = 0;        // OKLCH lightness, [0, 1]
    double HeightJitter = 0;       // Height units, [0, 100]
-   GEZ BevelProfile = GEZ::LINEAR;
-   GEZ EdgeProfile = GEZ::LINEAR;   // Shapes the element-to-joint coverage ramp
    int64_t Seed = 0;
    int PeriodX = 0;               // Repeat in layout cells (see paving_sampler); 0 disables
    int PeriodY = 0;
@@ -77,6 +74,13 @@ struct paving_params {
    bool colour_varied() const {
       return (HueJitter != 0.0) or (ChromaJitter != 0.0) or (LightJitter != 0.0);
    }
+};
+
+struct paving_curve_sample {
+   const filter_curve_sampler *Curve = nullptr;
+   int X = 0, Y = 0;
+
+   double eval(double T) const { return Curve ? Curve->eval_pixel(T, X, Y) : T; }
 };
 
 // The element that owns a pattern position.  LX runs along the element's length (U) and LY across its thickness (V);
@@ -389,7 +393,6 @@ class paving_sampler {
    int64_t m_row_shift = 0;   // RUNNING: whole elements shifted per vertical period
    int64_t m_wrap_x = 0, m_wrap_y = 0;
    bool m_solid_joint;
-   bool m_shaped_edge;        // EdgeProfile is not LINEAR
    bool m_polygonal;
    paving_polygon m_tile, m_dot;
    static constexpr double OCTAGON_CUT = 0.29289321881345248;  // 1 / (2 + sqrt(2))
@@ -452,7 +455,7 @@ class paving_sampler {
 
    template<class CoverageFn, class Visitor>
    double visit_polygon_elements(const paving_sample &Sample, double RX, double RY, CoverageFn CoverageOf,
-      Visitor Visit) const {
+      Visitor Visit, const paving_curve_sample &Curve) const {
       const auto local = polygon_local(Sample);
 
       paving_sample elements[18];
@@ -489,7 +492,7 @@ class paving_sampler {
          }
       }
 
-      const double shaped = shape(std::min(total, 1.0));
+      const double shaped = shape(std::min(total, 1.0), Curve);
       if (total > 0.0) {
          for (int i=0; i < count; ++i) Visit(elements[i], weights[i] * (shaped / total));
       }
@@ -497,7 +500,8 @@ class paving_sampler {
    }
 
    template<class Visitor>
-   double visit_polygon_coverage(const paving_sample &Sample, double RX, double RY, Visitor Visit) const {
+   double visit_polygon_coverage(const paving_sample &Sample, double RX, double RY, Visitor Visit,
+      const paving_curve_sample &Curve) const {
       const auto &owner = Sample.Parity ? m_dot : m_tile;
       if (owner.interior(polygon_local(Sample)) >= std::hypot(RX, RY)) {
          Visit(Sample, 1.0);
@@ -505,13 +509,13 @@ class paving_sampler {
       }
       return visit_polygon_elements(Sample, RX, RY, [&](int Type, const paving_sample &, paving_point Point) {
          return (Type ? m_dot : m_tile).coverage(Point, RX, RY);
-      }, Visit);
+      }, Visit, Curve);
    }
 
-   // Map linear box-filtered coverage through EdgeProfile.
+   // Shape the transition between the joint and element while keeping fully covered and empty pixels intact.
 
-   double shape(double Coverage) const {
-      return m_shaped_edge ? std::clamp(gez_ease(m_params.EdgeProfile, Coverage), 0.0, 1.0) : Coverage;
+   double shape(double Coverage, const paving_curve_sample &Curve) const {
+      return ((Coverage > 0.0) and (Coverage < 1.0)) ? Curve.eval(Coverage) : Coverage;
    }
 
    double rectangle_radius(double Width) const {
@@ -576,7 +580,7 @@ class paving_sampler {
 
    template<bool NormaliseOverlap = false, class CoverageFn, class Visitor>
    double visit_corner_elements(const paving_sample &Sample, double RX, double RY, CoverageFn CoverageOf,
-      Visitor Visit) const {
+      Visitor Visit, const paving_curve_sample &Curve) const {
       paving_sample seen[4];
       paving_sample found[4];
       double weights[4];
@@ -606,10 +610,10 @@ class paving_sampler {
          }
       }
 
-      // EdgeProfile shapes the combined coverage, and each element keeps its linear share of the shaped total.
+      // The curve shapes the combined coverage, and each element keeps its linear share of the shaped total.
 
-      const double shaped = shape(std::min(coverage, 1.0));
-      const bool normalise = m_shaped_edge or (NormaliseOverlap and (coverage > 1.0));
+      const double shaped = shape(std::min(coverage, 1.0), Curve);
+      const bool normalise = Curve.Curve or (NormaliseOverlap and (coverage > 1.0));
       const double scale = (normalise and (coverage > 0.0)) ? shaped / coverage : 1.0;
       for (int i=0; i < contributors; i++) Visit(found[i], weights[i] * scale);
       return shaped;
@@ -631,7 +635,6 @@ public:
          m_thickness = m_length / double(m_ratio);
       }
 
-      m_shaped_edge = Params.EdgeProfile != GEZ::LINEAR;
       m_half_joint = Params.JointWidth * 0.5;
       m_polygonal = (Params.Layout IS paving_layout::HEXAGON) or (Params.Layout IS paving_layout::OCTAGON);
       double min_width = m_length, max_width = m_length;
@@ -881,7 +884,7 @@ public:
    // Report each contributing element and its coverage.  Wide joints only need the element at the pixel centre.
 
    template<class Visitor>
-   double visit_coverage(const paving_sample &Sample, Visitor Visit) const {
+   double visit_coverage(const paving_sample &Sample, Visitor Visit, const paving_curve_sample &Curve = {}) const {
       if ((m_params.JointWidth <= 0) and (m_corner_radius <= 0)) {
          Visit(Sample, 1.0);
          return 1.0;
@@ -889,7 +892,7 @@ public:
       if (m_solid_joint) return 0.0;
 
       const auto [rx, ry] = coverage_radius();
-      if (m_polygonal) return visit_polygon_coverage(Sample, rx, ry, Visit);
+      if (m_polygonal) return visit_polygon_coverage(Sample, rx, ry, Visit, Curve);
       const double dx = std::min(Sample.LX, Sample.Width - Sample.LX);
       const double dy = std::min(Sample.LY, m_thickness - Sample.LY);
       const double ru = Sample.Vertical ? ry : rx;
@@ -903,7 +906,7 @@ public:
          }
 
          if ((dx + m_half_joint >= ru) and (dy + m_half_joint >= rv)) {
-            const double coverage = shape(element_coverage(Sample.Width, Sample.LX, Sample.LY, ru, rv));
+            const double coverage = shape(element_coverage(Sample.Width, Sample.LX, Sample.LY, ru, rv), Curve);
             if (coverage > 0.0) Visit(Sample, coverage);
             return coverage;
          }
@@ -911,7 +914,7 @@ public:
          return visit_corner_elements(Sample, rx, ry,
             [this](const paving_sample &Element, double U, double V, double RU, double RV) {
                return element_coverage(Element.Width, U, V, RU, RV);
-            }, Visit);
+            }, Visit, Curve);
       }
 
       // Use the same coverage as the neighbour path.  Only the set of candidate elements changes at the threshold.
@@ -920,14 +923,15 @@ public:
       const double y = std::min(m_aa_y, m_min_size);
       const double radius_u = (Sample.Vertical ? y : x) * 0.5;
       const double radius_v = (Sample.Vertical ? x : y) * 0.5;
-      const double coverage = shape(element_coverage(Sample.Width, Sample.LX, Sample.LY, radius_u, radius_v));
+      const double coverage = shape(element_coverage(Sample.Width, Sample.LX, Sample.LY, radius_u, radius_v), Curve);
       if (coverage > 0.0) Visit(Sample, coverage);
       return coverage;
    }
 
    template<class StyleFn, class Visitor>
    double visit_coverage_mapped(const paving_sample &Sample, double MinJointWidth, double MaxJointWidth,
-      double MaxCornerRadius, double MaxSoftness, double AAX, double AAY, StyleFn StyleOf, Visitor Visit) const {
+      double MaxCornerRadius, double MaxSoftness, double AAX, double AAY, StyleFn StyleOf, Visitor Visit,
+      const paving_curve_sample &Curve = {}) const {
       if ((MaxJointWidth <= 0.0) and (MaxCornerRadius <= 0.0)) {
          Visit(Sample, 1.0);
          return 1.0;
@@ -939,7 +943,7 @@ public:
             const auto [half_joint, corner, softness] = StyleOf(Element);
             const auto [x, y] = mapped_coverage_radius(softness, AAX, AAY);
             return polygon_for_style(Type, half_joint, corner).coverage(Point, x, y);
-         }, Visit);
+         }, Visit, Curve);
       }
 
       auto coverage_of = [&](const paving_sample &Element, double U, double V) {
@@ -954,14 +958,14 @@ public:
       const double ru = Sample.Vertical ? ry : rx;
       const double rv = Sample.Vertical ? rx : ry;
       if (((dx >= ru) and (dy >= rv)) or ((MinJointWidth > 0.0) and (MinJointWidth >= std::max(rx * 2, ry * 2)))) {
-         const double coverage = shape(coverage_of(Sample, Sample.LX, Sample.LY));
+         const double coverage = shape(coverage_of(Sample, Sample.LX, Sample.LY), Curve);
          if (coverage > 0.0) Visit(Sample, coverage);
          return coverage;
       }
       return visit_corner_elements<true>(Sample, rx, ry,
          [&](const paving_sample &Element, double U, double V, double, double) {
             return coverage_of(Element, U, V);
-         }, Visit);
+         }, Visit, Curve);
    }
 
    double coverage(const paving_sample &Sample) const {
@@ -970,25 +974,26 @@ public:
 
    // Bevelled height.  HeightOffset is the element's seeded variation.Height.
 
-   double height(const paving_sample &Sample, double HeightOffset) const {
+   double height(const paving_sample &Sample, double HeightOffset, const paving_curve_sample &Curve = {}) const {
       return bevel_height(interior(Sample), m_params.BevelWidth, m_params.ElementHeightValue,
-         m_params.JointHeightValue, HeightOffset);
+         m_params.JointHeightValue, HeightOffset, Curve);
    }
 
    double height_mapped(const paving_sample &Sample, double HalfJoint, double CornerRadius, double BevelWidth,
-      double ElementHeight, double JointHeight, double HeightOffset) const {
+      double ElementHeight, double JointHeight, double HeightOffset, const paving_curve_sample &Curve = {}) const {
       return bevel_height(interior(Sample, HalfJoint, CornerRadius), BevelWidth, ElementHeight, JointHeight,
-         HeightOffset);
+         HeightOffset, Curve);
    }
 
    // Bevelled height at signed distance Interior from the element edge.
 
    double bevel_height(double Interior, double BevelWidth, double ElementHeight, double JointHeight,
-      double HeightOffset) const {
+      double HeightOffset, const paving_curve_sample &Curve = {}) const {
       if (Interior <= 0) return JointHeight;
       const double element = ElementHeight + HeightOffset;
       if (BevelWidth <= 0) return element;
-      const double t = gez_ease(m_params.BevelProfile, std::min(Interior / BevelWidth, 1.0));
+      const double u = std::min(Interior / BevelWidth, 1.0);
+      const double t = Curve.eval(u);
       return std::lerp(JointHeight, element, t);
    }
 

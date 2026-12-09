@@ -58,7 +58,7 @@ filter_operation describe_filter_operation(const extFilterEffect *Effect)
       case CLASSID::PERCENTILEFX:   return describe_percentilefx(Effect);
       case CLASSID::RADIALBLURFX:   return describe_radialblurfx(Effect);
       case CLASSID::REFRACTIONFX:   return describe_refractionfx(Effect);
-      case CLASSID::REMAPFX:        return { .Inputs = SINGLE, .LocalCoordinates = true };
+      case CLASSID::REMAPFX:        return describe_remapfx(Effect);
       case CLASSID::SCATTERFX:      return describe_scatterfx(Effect);
       case CLASSID::SOURCEFX:       return describe_sourcefx(Effect);
       case CLASSID::SYMMETRYFX:     return describe_symmetryfx(Effect);
@@ -119,11 +119,11 @@ bool supports_filter_input(filter_surface_format Format, const filter_input_cont
 // Validate an assignment before replacing the existing binding.  Format-preserving effects use RGBA8 for
 // standard sources and inherit the format of referenced sources, resolved by a single backwards scan.
 
-ERR validate_filter_input_format(const extFilterEffect *Effect, const filter_input_contract &Contract,
+static ERR validate_producer_format(const std::vector<extFilterEffect *> &Effects,
+   std::vector<extFilterEffect *>::const_iterator Start, const filter_input_contract &Contract,
    objFilterEffect *Reference)
 {
-   const auto &effects = Effect->Filter->Effects;
-   for (auto pos = std::ranges::find(effects, Effect); pos != effects.begin();) {
+   for (auto pos = Start; pos != Effects.begin();) {
       const auto producer = *--pos;
       if (producer != Reference) continue;
       const auto operation = describe_filter_operation(producer);
@@ -140,4 +140,20 @@ ERR validate_filter_input_format(const extFilterEffect *Effect, const filter_inp
       Reference = producer->Input;
    }
    return ERR::InvalidValue;
+}
+
+ERR validate_filter_input_format(const extFilterEffect *Effect, const filter_input_contract &Contract,
+   objFilterEffect *Reference)
+{
+   const auto &effects = Effect->Filter->Effects;
+   return validate_producer_format(effects, std::ranges::find(effects, Effect), Contract, Reference);
+}
+
+// As for validate_filter_input_format(), for a producer that may lie anywhere in the filter, such as the producer of
+// a FilterCurve parameter map.
+
+ERR validate_filter_producer_format(const extVectorFilter *Filter, const filter_input_contract &Contract,
+   objFilterEffect *Reference)
+{
+   return validate_producer_format(Filter->Effects, Filter->Effects.end(), Contract, Reference);
 }

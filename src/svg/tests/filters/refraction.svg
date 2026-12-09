@@ -91,7 +91,7 @@ Each tile is a 220 x 220 filter region in its own user space. -->
     <filter id="blocks" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
       color-interpolation-filters="sRGB">
       <xvg:fePaving layout="stack" mode="height" elementSize="55 55" jointWidth="3" bevelWidth="10"
-        bevelProfile="circleOut" xvg:outputMode="height" result="height"/>
+        bevelProfile="CircleOut" xvg:outputMode="height" result="height"/>
       <xvg:feRefraction in="SourceGraphic" heightMap="height" heightScale="30" thickness="4" insideIOR="1.5"
         edgeMode="clamp" result="refracted"/>
       <xvg:feLighting in="height" in2="refracted" surfaceScale="10" diffuseConstant="0.5" specularConstant="0.5"

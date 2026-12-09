@@ -28,7 +28,7 @@ individual threads.</li>
 <li><code>DIRECTION</code>: The unit tangent of the top yarn, as a <code>VECTOR_F32</code> surface that can steer <class name="FlowFX">FlowFX</class> fibres.  This
 requires <code>OutputMode = VECTOR</code>, and is <code>(0, 0)</code> in the pores.</li>
 </list>
-<p><fl>Twist</fl>, <fl>TwistPlies</fl> and <fl>TwistDepth</fl> cut helical ply grooves along each yarn, and <fl>FibreDepth</fl> and <fl>FibreScale</fl> add fine spun striations.  <fl>Slub</fl> thickens and thins each yarn irregularly along its length, and <fl>Wobble</fl> lets the yarn centres wander for a hand-woven look.  Ply grooves, fibres, <fl>Crimp</fl> and <fl>Profile</fl> shape the relief and the shading, so in <code>COLOUR</code> content they have no effect when <fl>Shading</fl> is 0.  When yarns shrink below the pixel scale, the cloth fades smoothly to its area-weighted mean colour or height instead of producing moiré patterns.</p>
+<p><fl>Twist</fl>, <fl>TwistPlies</fl> and <fl>TwistDepth</fl> cut helical ply grooves along each yarn, and <fl>FibreDepth</fl> and <fl>FibreScale</fl> add fine spun striations.  <fl>Slub</fl> thickens and thins each yarn irregularly along its length, and <fl>Wobble</fl> lets the yarn centres wander for a hand-woven look.  Ply grooves, fibres, <fl>Crimp</fl> and the yarn cross-section shape relief and shading. In <code>COLOUR</code> content they have no effect when <fl>Shading</fl> is 0.  When yarns shrink below the pixel scale, the cloth fades smoothly to its area-weighted mean colour or height instead of producing moiré patterns.</p>
 <p>In <code>IMAGE</code> <fl>OutputMode</fl>, <code>HEIGHT</code>, <code>MASK</code> and <code>ID</code> content are clamped to [0, 1] and drawn in opaque greyscale, or through <fl>ColourMap</fl> or <fl>Stops</fl>.  Set <fl>OutputMode</fl> to <code>HEIGHT</code> for an unclamped floating-point surface that feeds <class name="LightingFX">LightingFX</class> without 8-bit terracing.  <code>COLOUR</code> content cannot be combined with a numeric <fl>OutputMode</fl>.</p>
 <p><fl>PeriodX</fl> and <fl>PeriodY</fl> repeat the cloth, including all seeded variation, after a whole number of yarns, so that a single period can be repeated seamlessly by <class name="TileFX">TileFX</class>.</p>
 <p>For fuzzy wool, flannel or brushed cotton, render a second WeaveFX with the same pattern settings in <code>DIRECTION</code> content and bind it as the <class name="FlowFX" field="FieldFilter">FlowFX.FieldFilter</class> of a <class name="FlowFX">FlowFX</class> in <code>INPUT_VECTOR</code> <class name="FlowFX" field="FieldMode">FlowFX.FieldMode</class>.  Short, fine strands then grow along each yarn, turn where the top yarn changes from warp to weft, and stop in the open pores. Draw the strands in <code>COLOUR</code> content as a translucent layer over the cloth, or light the <class name="FlowFX">FlowFX</class> height with <class name="LightingFX">LightingFX</class> using the <code>COLOUR</code> weave as the albedo for a densely brushed nap.</p>
@@ -307,12 +307,22 @@ requires <code>OutputMode = VECTOR</code>, and is <code>(0, 0)</code> in the por
 
     <field>
       <name>Profile</name>
-      <comment>Cross-section shape of each yarn.</comment>
-      <access read="R" write="S">Read/Set</access>
-      <type lookup="FLP">FLP</type>
+      <comment>Shapes each yarn's cross-section for relief and colour shading.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type>STRING</type>
       <description>
-<p><code>CYLINDER</code> (the default) gives round yarns.  <code>PARABOLA</code>, <code>COSINE</code> and <code>LINEAR</code> give progressively softer or more pointed crests, and <code>FLAT</code> gives flat tape-like yarns.  Shapes the relief of <code>HEIGHT</code> content and the shading of <code>COLOUR</code> content.</p>
-<types lookup="FLP"/>
+<p>Maps distance from the yarn edge (0) to its centre (1) to a height fraction.  <code>Cylinder</code> gives round yarns, <code>Parabola</code> and <code>Cosine</code> give smooth arches, <code>Linear</code> gives pointed crests, and <code>Flat</code> gives tape-like yarns.</p>
+<p>Assign a preset, expression or <code>#name</code> reference to a filter-owned <class name="FilterCurve">FilterCurve</class>.  Reading returns the canonical expression.  An empty string selects the default cylinder.  Requires scene compliance <code>NONE</code>.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>ProfileCurve</name>
+      <comment>Provides direct access to the <class name="FilterCurve">FilterCurve</class> used by <fl>Profile</fl>.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type class="FilterCurve">*FilterCurve</type>
+      <description>
+<p>Assign a shared curve.  Assign NULL to restore the default cylinder.</p>
       </description>
     </field>
 
@@ -520,14 +530,6 @@ requires <code>OutputMode = VECTOR</code>, and is <code>(0, 0)</code> in the por
 
   </fields>
   <types>
-    <constants lookup="FLP" comment="Cross-section height profiles for FlowFX strands and WeaveFX yarns.">
-      <const name="COSINE">Raised cosine arch 0.5 * (1 + cos(pi * d)).</const>
-      <const name="CYLINDER">Semicircular ridge sqrt(1 - d^2); produces natural cylindrical highlights under LightingFX.</const>
-      <const name="FLAT">Constant height across the strand width with an anti-aliased edge.</const>
-      <const name="LINEAR">Triangular tent ridge 1 - |d|.</const>
-      <const name="PARABOLA">Smooth parabolic arch 1 - d^2.</const>
-    </constants>
-
     <constants lookup="FOM" comment="Output modes for numerical filter effects.">
       <const name="HEIGHT">Produce a single-component SCALAR_F32 floating-point surface for numerical filter inputs.</const>
       <const name="IMAGE">Produce the usual RGBA8 colour image.</const>

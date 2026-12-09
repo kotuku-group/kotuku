@@ -1,0 +1,812 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" width="1024" height="2450"
+  viewBox="0 0 1140 2728">
+  <!-- Created in 2026 by Paul Manias.  Freely distributable under the deed of CC0 1.0 Universal -->
+  <title>Filter curves</title>
+  <desc>A gallery of FilterCurve expressions plotted by a filter, followed by the effects that accept curves: tone
+    curves, gradient ramps, noise octaves, cellular octaves, contour bevels, paving bevels and yarn cross-sections.
+    The last row shares one curve definition between two primitives and drives its parameters with maps.</desc>
+
+  <!-- A FilterCurve maps an input t in [0, 1] to an output in [0, 1].  Curves are written as expressions that compose
+       generators such as Wave() and Bias() with operations such as Repeat() and Mul(), or as presets such as
+       'cylinder'.  Kōtuku primitives take the curve in a plain attribute (profile, octaveProfile, bevelProfile,
+       edgeProfile).  Standard SVG primitives need the xvg: prefix: xvg:profile on feComponentTransfer and
+       xvg:octaveProfile on feTurbulence.  A <xvg:curve> element inside a filter defines a named curve that any of its
+       primitives can reference as #name, and <xvg:param> children map curve parameters to an upstream result.
+       Curves are a Kōtuku extension and are ignored when the scene enforces SVG1 or SVG2 compliance.
+
+       Every gallery plot is drawn by the same four primitives.  The plotted rectangle is filled with a horizontal
+       black-to-white ramp, so each pixel's channels hold t.  feComponentTransfer applies the curve to give f(t).  An
+       feImage of a vertical ramp gives 1 - y, and an arithmetic composite yields f(t) - y.  The gradient map turns
+       positive differences into the filled area under the curve.  The dashed diagonal is the identity curve. -->
+
+  <style>
+    .title { font-size: 22px; font-weight: bold; fill: #f0f0f0; }
+    .heading { font-size: 16px; font-weight: bold; fill: #e8e8e8; }
+    .note { font-size: 13px; fill: #a8b0b8; }
+    .expr { font-family: 'Source Code Pro', monospace; font-size: 11px; fill: #d8e4f0; }
+    .label { font-family: 'Source Code Pro', monospace; font-size: 12px; fill: #d8e4f0; }
+    .panel { fill: #1c2026; stroke: #3a4048; }
+  </style>
+
+  <defs>
+    <!-- Shared plotting resources -->
+
+    <linearGradient id="t_ramp">
+      <stop offset="0" stop-color="#000000"/>
+      <stop offset="1" stop-color="#ffffff"/>
+    </linearGradient>
+    <linearGradient id="height_ramp" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#000000"/>
+      <stop offset="1" stop-color="#ffffff"/>
+    </linearGradient>
+    <rect id="height_field" width="160" height="100" fill="url(#height_ramp)"/>
+
+    <linearGradient id="plot_ramp">
+      <stop offset="0" stop-color="#1c2026"/>
+      <stop offset="1" stop-color="#4fb3ff"/>
+    </linearGradient>
+
+    <g id="plot_frame" fill="none">
+      <path d="M0 100 L160 0" stroke="#ffffff" stroke-opacity="0.35" stroke-dasharray="3 3"/>
+      <path d="M0 50 H160 M80 0 V100" stroke="#ffffff" stroke-opacity="0.08"/>
+      <rect width="160" height="100" stroke="#3a4048"/>
+    </g>
+
+    <filter id="plot1" class="plot" filterUnits="userSpaceOnUse" x="0" y="0" width="160" height="100"
+      color-interpolation-filters="sRGB">
+      <feComponentTransfer xvg:profile="Linear()" result="curve"/>
+      <feImage href="#height_field" width="160" height="100" result="height"/>
+      <feComposite in="curve" in2="height" operator="arithmetic" k2="1" k3="1" k4="-1" result="area"/>
+      <xvg:feGradientMap in="area" inputMax="0.01" href="#plot_ramp"/>
+    </filter>
+
+    <filter id="plot2" class="plot" filterUnits="userSpaceOnUse" x="0" y="0" width="160" height="100"
+      color-interpolation-filters="sRGB">
+      <feComponentTransfer xvg:profile="Bias(0.6)" result="curve"/>
+      <feImage href="#height_field" width="160" height="100" result="height"/>
+      <feComposite in="curve" in2="height" operator="arithmetic" k2="1" k3="1" k4="-1" result="area"/>
+      <xvg:feGradientMap in="area" inputMax="0.01" href="#plot_ramp"/>
+    </filter>
+
+    <filter id="plot3" class="plot" filterUnits="userSpaceOnUse" x="0" y="0" width="160" height="100"
+      color-interpolation-filters="sRGB">
+      <feComponentTransfer xvg:profile="Gain(0.7)" result="curve"/>
+      <feImage href="#height_field" width="160" height="100" result="height"/>
+      <feComposite in="curve" in2="height" operator="arithmetic" k2="1" k3="1" k4="-1" result="area"/>
+      <xvg:feGradientMap in="area" inputMax="0.01" href="#plot_ramp"/>
+    </filter>
+
+    <filter id="plot4" class="plot" filterUnits="userSpaceOnUse" x="0" y="0" width="160" height="100"
+      color-interpolation-filters="sRGB">
+      <feComponentTransfer xvg:profile="Gamma(-0.4)" result="curve"/>
+      <feImage href="#height_field" width="160" height="100" result="height"/>
+      <feComposite in="curve" in2="height" operator="arithmetic" k2="1" k3="1" k4="-1" result="area"/>
+      <xvg:feGradientMap in="area" inputMax="0.01" href="#plot_ramp"/>
+    </filter>
+
+    <filter id="plot5" class="plot" filterUnits="userSpaceOnUse" x="0" y="0" width="160" height="100"
+      color-interpolation-filters="sRGB">
+      <feComponentTransfer xvg:profile="CircularArc(sector=1)" result="curve"/>
+      <feImage href="#height_field" width="160" height="100" result="height"/>
+      <feComposite in="curve" in2="height" operator="arithmetic" k2="1" k3="1" k4="-1" result="area"/>
+      <xvg:feGradientMap in="area" inputMax="0.01" href="#plot_ramp"/>
+    </filter>
+
+    <filter id="plot6" class="plot" filterUnits="userSpaceOnUse" x="0" y="0" width="160" height="100"
+      color-interpolation-filters="sRGB">
+      <feComponentTransfer xvg:profile="Ease(type=cubic-in-out)" result="curve"/>
+      <feImage href="#height_field" width="160" height="100" result="height"/>
+      <feComposite in="curve" in2="height" operator="arithmetic" k2="1" k3="1" k4="-1" result="area"/>
+      <xvg:feGradientMap in="area" inputMax="0.01" href="#plot_ramp"/>
+    </filter>
+
+    <filter id="plot7" class="plot" filterUnits="userSpaceOnUse" x="0" y="0" width="160" height="100"
+      color-interpolation-filters="sRGB">
+      <feComponentTransfer xvg:profile="Step(threshold=0.45, smooth=0.3)" result="curve"/>
+      <feImage href="#height_field" width="160" height="100" result="height"/>
+      <feComposite in="curve" in2="height" operator="arithmetic" k2="1" k3="1" k4="-1" result="area"/>
+      <xvg:feGradientMap in="area" inputMax="0.01" href="#plot_ramp"/>
+    </filter>
+
+    <filter id="plot8" class="plot" filterUnits="userSpaceOnUse" x="0" y="0" width="160" height="100"
+      color-interpolation-filters="sRGB">
+      <feComponentTransfer xvg:profile="Stairs(steps=5, smooth=0.25)" result="curve"/>
+      <feImage href="#height_field" width="160" height="100" result="height"/>
+      <feComposite in="curve" in2="height" operator="arithmetic" k2="1" k3="1" k4="-1" result="area"/>
+      <xvg:feGradientMap in="area" inputMax="0.01" href="#plot_ramp"/>
+    </filter>
+
+    <filter id="plot9" class="plot" filterUnits="userSpaceOnUse" x="0" y="0" width="160" height="100"
+      color-interpolation-filters="sRGB">
+      <feComponentTransfer xvg:profile="Impulse(width=0.8, plateau=0.4)" result="curve"/>
+      <feImage href="#height_field" width="160" height="100" result="height"/>
+      <feComposite in="curve" in2="height" operator="arithmetic" k2="1" k3="1" k4="-1" result="area"/>
+      <xvg:feGradientMap in="area" inputMax="0.01" href="#plot_ramp"/>
+    </filter>
+
+    <filter id="plot10" class="plot" filterUnits="userSpaceOnUse" x="0" y="0" width="160" height="100"
+      color-interpolation-filters="sRGB">
+      <feComponentTransfer xvg:profile="Gaussian(width=0.6)" result="curve"/>
+      <feImage href="#height_field" width="160" height="100" result="height"/>
+      <feComposite in="curve" in2="height" operator="arithmetic" k2="1" k3="1" k4="-1" result="area"/>
+      <xvg:feGradientMap in="area" inputMax="0.01" href="#plot_ramp"/>
+    </filter>
+
+    <filter id="plot11" class="plot" filterUnits="userSpaceOnUse" x="0" y="0" width="160" height="100"
+      color-interpolation-filters="sRGB">
+      <feComponentTransfer xvg:profile="Wave(wave=triangle, frequency=0.04)" result="curve"/>
+      <feImage href="#height_field" width="160" height="100" result="height"/>
+      <feComposite in="curve" in2="height" operator="arithmetic" k2="1" k3="1" k4="-1" result="area"/>
+      <xvg:feGradientMap in="area" inputMax="0.01" href="#plot_ramp"/>
+    </filter>
+
+    <filter id="plot12" class="plot" filterUnits="userSpaceOnUse" x="0" y="0" width="160" height="100"
+      color-interpolation-filters="sRGB">
+      <feComponentTransfer xvg:profile="Noise(scale=2, details=0.3)" result="curve"/>
+      <feImage href="#height_field" width="160" height="100" result="height"/>
+      <feComposite in="curve" in2="height" operator="arithmetic" k2="1" k3="1" k4="-1" result="area"/>
+      <xvg:feGradientMap in="area" inputMax="0.01" href="#plot_ramp"/>
+    </filter>
+
+    <filter id="plot13" class="plot" filterUnits="userSpaceOnUse" x="0" y="0" width="160" height="100"
+      color-interpolation-filters="sRGB">
+      <feComponentTransfer xvg:profile="Table(0.1, 0.9, 0.3, 0.7, 0.5)" result="curve"/>
+      <feImage href="#height_field" width="160" height="100" result="height"/>
+      <feComposite in="curve" in2="height" operator="arithmetic" k2="1" k3="1" k4="-1" result="area"/>
+      <xvg:feGradientMap in="area" inputMax="0.01" href="#plot_ramp"/>
+    </filter>
+
+    <filter id="plot14" class="plot" filterUnits="userSpaceOnUse" x="0" y="0" width="160" height="100"
+      color-interpolation-filters="sRGB">
+      <feComponentTransfer xvg:profile="Table(0.2, 0.8, 0.4, 1, 0.6, discrete=true)" result="curve"/>
+      <feImage href="#height_field" width="160" height="100" result="height"/>
+      <feComposite in="curve" in2="height" operator="arithmetic" k2="1" k3="1" k4="-1" result="area"/>
+      <xvg:feGradientMap in="area" inputMax="0.01" href="#plot_ramp"/>
+    </filter>
+
+    <filter id="plot15" class="plot" filterUnits="userSpaceOnUse" x="0" y="0" width="160" height="100"
+      color-interpolation-filters="sRGB">
+      <feComponentTransfer xvg:profile="Bezier(0.1, 0.9, 0.9, 0.1)" result="curve"/>
+      <feImage href="#height_field" width="160" height="100" result="height"/>
+      <feComposite in="curve" in2="height" operator="arithmetic" k2="1" k3="1" k4="-1" result="area"/>
+      <xvg:feGradientMap in="area" inputMax="0.01" href="#plot_ramp"/>
+    </filter>
+
+    <filter id="plot16" class="plot" filterUnits="userSpaceOnUse" x="0" y="0" width="160" height="100"
+      color-interpolation-filters="sRGB">
+      <feComponentTransfer xvg:profile="ThreePoint(x=0.25, y=0.75)" result="curve"/>
+      <feImage href="#height_field" width="160" height="100" result="height"/>
+      <feComposite in="curve" in2="height" operator="arithmetic" k2="1" k3="1" k4="-1" result="area"/>
+      <xvg:feGradientMap in="area" inputMax="0.01" href="#plot_ramp"/>
+    </filter>
+
+    <filter id="plot17" class="plot" filterUnits="userSpaceOnUse" x="0" y="0" width="160" height="100"
+      color-interpolation-filters="sRGB">
+      <feComponentTransfer xvg:profile="Wave(wave=saw, avariance=0.6, variation=4)" result="curve"/>
+      <feImage href="#height_field" width="160" height="100" result="height"/>
+      <feComposite in="curve" in2="height" operator="arithmetic" k2="1" k3="1" k4="-1" result="area"/>
+      <xvg:feGradientMap in="area" inputMax="0.01" href="#plot_ramp"/>
+    </filter>
+
+    <filter id="plot18" class="plot" filterUnits="userSpaceOnUse" x="0" y="0" width="160" height="100"
+      color-interpolation-filters="sRGB">
+      <feComponentTransfer xvg:profile="Wave(wave=square, frequency=0.04, shape=0.5)" result="curve"/>
+      <feImage href="#height_field" width="160" height="100" result="height"/>
+      <feComposite in="curve" in2="height" operator="arithmetic" k2="1" k3="1" k4="-1" result="area"/>
+      <xvg:feGradientMap in="area" inputMax="0.01" href="#plot_ramp"/>
+    </filter>
+
+    <filter id="plot19" class="plot" filterUnits="userSpaceOnUse" x="0" y="0" width="160" height="100"
+      color-interpolation-filters="sRGB">
+      <feComponentTransfer xvg:profile="Repeat(Gaussian(), 3)" result="curve"/>
+      <feImage href="#height_field" width="160" height="100" result="height"/>
+      <feComposite in="curve" in2="height" operator="arithmetic" k2="1" k3="1" k4="-1" result="area"/>
+      <xvg:feGradientMap in="area" inputMax="0.01" href="#plot_ramp"/>
+    </filter>
+
+    <filter id="plot20" class="plot" filterUnits="userSpaceOnUse" x="0" y="0" width="160" height="100"
+      color-interpolation-filters="sRGB">
+      <feComponentTransfer xvg:profile="Repeat(Ease(type=out), 3, mirror=true)" result="curve"/>
+      <feImage href="#height_field" width="160" height="100" result="height"/>
+      <feComposite in="curve" in2="height" operator="arithmetic" k2="1" k3="1" k4="-1" result="area"/>
+      <xvg:feGradientMap in="area" inputMax="0.01" href="#plot_ramp"/>
+    </filter>
+
+    <filter id="plot21" class="plot" filterUnits="userSpaceOnUse" x="0" y="0" width="160" height="100"
+      color-interpolation-filters="sRGB">
+      <feComponentTransfer xvg:profile="Phase(Impulse(), phase=0.5)" result="curve"/>
+      <feImage href="#height_field" width="160" height="100" result="height"/>
+      <feComposite in="curve" in2="height" operator="arithmetic" k2="1" k3="1" k4="-1" result="area"/>
+      <xvg:feGradientMap in="area" inputMax="0.01" href="#plot_ramp"/>
+    </filter>
+
+    <filter id="plot22" class="plot" filterUnits="userSpaceOnUse" x="0" y="0" width="160" height="100"
+      color-interpolation-filters="sRGB">
+      <feComponentTransfer xvg:profile="Blend(Step(), Wave(), percentage=0.4)" result="curve"/>
+      <feImage href="#height_field" width="160" height="100" result="height"/>
+      <feComposite in="curve" in2="height" operator="arithmetic" k2="1" k3="1" k4="-1" result="area"/>
+      <xvg:feGradientMap in="area" inputMax="0.01" href="#plot_ramp"/>
+    </filter>
+
+    <filter id="plot23" class="plot" filterUnits="userSpaceOnUse" x="0" y="0" width="160" height="100"
+      color-interpolation-filters="sRGB">
+      <feComponentTransfer xvg:profile="Mul(Wave(frequency=0.08), Gaussian())" result="curve"/>
+      <feImage href="#height_field" width="160" height="100" result="height"/>
+      <feComposite in="curve" in2="height" operator="arithmetic" k2="1" k3="1" k4="-1" result="area"/>
+      <xvg:feGradientMap in="area" inputMax="0.01" href="#plot_ramp"/>
+    </filter>
+
+    <filter id="plot24" class="plot" filterUnits="userSpaceOnUse" x="0" y="0" width="160" height="100"
+      color-interpolation-filters="sRGB">
+      <feComponentTransfer xvg:profile="Remap(Wave(frequency=0.02), Stairs())" result="curve"/>
+      <feImage href="#height_field" width="160" height="100" result="height"/>
+      <feComposite in="curve" in2="height" operator="arithmetic" k2="1" k3="1" k4="-1" result="area"/>
+      <xvg:feGradientMap in="area" inputMax="0.01" href="#plot_ramp"/>
+    </filter>
+
+    <!-- Tone curves.  feComponentTransfer accepts xvg:profile in place of its transfer functions.  By default the
+         curve is applied to each channel; xvg:preserveColour remaps luminance and keeps the channel ratios, so the
+         S-curve adds contrast without the saturation shift. -->
+
+    <filter id="tone_none" filterUnits="userSpaceOnUse" x="0" y="0" width="340" height="150"
+      color-interpolation-filters="sRGB">
+      <feOffset/>
+    </filter>
+    <filter id="tone_channels" filterUnits="userSpaceOnUse" x="0" y="0" width="340" height="150"
+      color-interpolation-filters="sRGB">
+      <feComponentTransfer xvg:profile="Gain(0.5)"/>
+    </filter>
+    <filter id="tone_luminance" filterUnits="userSpaceOnUse" x="0" y="0" width="340" height="150"
+      color-interpolation-filters="sRGB">
+      <feComponentTransfer xvg:profile="Gain(0.5)" xvg:preserveColour="true"/>
+    </filter>
+
+    <!-- Gradient map profiles.  The curve remaps the normalised input before the colour ramp is sampled, turning a
+         smooth height field into terraces or raising the sea level without editing the ramp. -->
+
+    <filter id="ramp_none" filterUnits="userSpaceOnUse" x="0" y="0" width="340" height="150"
+      color-interpolation-filters="sRGB">
+      <xvg:feFractalNoise seed="7" type="fractalNoise" baseFrequency="0.012" numOctaves="5" normalise="true"
+        xvg:outputMode="height" result="height"/>
+      <xvg:feGradientMap in="height" inputMin="0.2" inputMax="0.8" href="#terrain_ramp"/>
+    </filter>
+    <filter id="ramp_stairs" filterUnits="userSpaceOnUse" x="0" y="0" width="340" height="150"
+      color-interpolation-filters="sRGB">
+      <xvg:feFractalNoise seed="7" type="fractalNoise" baseFrequency="0.012" numOctaves="5" normalise="true"
+        xvg:outputMode="height" result="height"/>
+      <xvg:feGradientMap in="height" inputMin="0.2" inputMax="0.8" href="#terrain_ramp"
+        profile="Stairs(steps=8, smooth=0.2)"/>
+    </filter>
+    <filter id="ramp_bands" filterUnits="userSpaceOnUse" x="0" y="0" width="340" height="150"
+      color-interpolation-filters="sRGB">
+      <xvg:feFractalNoise seed="7" type="fractalNoise" baseFrequency="0.012" numOctaves="5" normalise="true"
+        xvg:outputMode="height" result="height"/>
+      <xvg:feGradientMap in="height" inputMin="0.2" inputMax="0.8" href="#terrain_ramp" profile="Bias(-0.2)"/>
+    </filter>
+
+    <linearGradient id="terrain_ramp">
+      <stop offset="0" stop-color="#0d2a4a"/>
+      <stop offset="0.42" stop-color="#2f7fa8"/>
+      <stop offset="0.48" stop-color="#d8c890"/>
+      <stop offset="0.6" stop-color="#5a8a3c"/>
+      <stop offset="0.8" stop-color="#7a6248"/>
+      <stop offset="1" stop-color="#f4f4f4"/>
+    </linearGradient>
+
+    <!-- Noise octave profiles.  Each octave is shaped before the octaves are summed.  On feTurbulence the attribute
+         needs the xvg: prefix; xvg:feFractalNoise takes it unprefixed.  Inverted peaks on turbulence octaves leave
+         thin dark creases, which the colour matrix and transfer functions turn into marble veins. -->
+
+    <filter id="noise_none" filterUnits="userSpaceOnUse" x="0" y="0" width="340" height="150"
+      color-interpolation-filters="sRGB">
+      <xvg:feFractalNoise seed="3" type="fractalNoise" baseFrequency="0.01" numOctaves="4" normalise="true"
+        xvg:outputMode="height" result="height"/>
+      <xvg:feGradientMap in="height" inputMin="0.25" inputMax="0.75" colormap="cmap:mako"/>
+    </filter>
+    <filter id="noise_peaks" filterUnits="userSpaceOnUse" x="0" y="0" width="340" height="150"
+      color-interpolation-filters="sRGB">
+      <xvg:feFractalNoise seed="3" type="fractalNoise" baseFrequency="0.01" numOctaves="4" normalise="true"
+        octaveProfile="peaks" xvg:outputMode="height" result="height"/>
+      <xvg:feGradientMap in="height" colormap="cmap:mako"/>
+    </filter>
+    <filter id="noise_marble" filterUnits="userSpaceOnUse" x="0" y="0" width="340" height="150"
+      color-interpolation-filters="sRGB">
+      <feTurbulence seed="3" type="turbulence" baseFrequency="0.01" numOctaves="4"
+        xvg:octaveProfile="Invert(peaks)"/>
+      <feColorMatrix type="matrix" values="1 0 0 0 0  1 0 0 0 0  1 0 0 0 0  0 0 0 0 1"/>
+      <feComponentTransfer>
+        <feFuncR type="table" tableValues="0.22 0.55 0.93 0.96"/>
+        <feFuncG type="table" tableValues="0.2 0.52 0.9 0.94"/>
+        <feFuncB type="table" tableValues="0.19 0.48 0.85 0.9"/>
+      </feComponentTransfer>
+    </filter>
+
+    <!-- Cellular octave profiles.  The curve receives each octave's value clamped to [0, 1]. -->
+
+    <filter id="cells_none" filterUnits="userSpaceOnUse" x="0" y="0" width="340" height="150"
+      color-interpolation-filters="sRGB">
+      <xvg:feCellular seed="4" mode="f1" cellSize="40" numOctaves="2" colormap="cmap:rocket"/>
+    </filter>
+    <filter id="cells_rings" filterUnits="userSpaceOnUse" x="0" y="0" width="340" height="150"
+      color-interpolation-filters="sRGB">
+      <xvg:feCellular seed="4" mode="f1" cellSize="40" numOctaves="2" octaveProfile="Wave(frequency=0.04)"
+        colormap="cmap:rocket"/>
+    </filter>
+    <filter id="cells_domes" filterUnits="userSpaceOnUse" x="0" y="0" width="340" height="150"
+      color-interpolation-filters="sRGB">
+      <xvg:feCellular seed="4" mode="f1" cellSize="40" numOctaves="2" octaveProfile="Invert(Ease(type=circle-in))"
+        colormap="cmap:rocket"/>
+    </filter>
+
+    <!-- Contour bevels.  In inside mode the contour is a height field that rises from the edge of the silhouette.
+         The profile shapes that rise into a chamfer, a rounded pillow or a stepped terrace. -->
+
+    <filter id="bevel_none" filterUnits="userSpaceOnUse" x="0" y="0" width="340" height="150"
+      color-interpolation-filters="sRGB">
+      <xvg:feContour in="SourceAlpha" mode="inside" range="18" units="normalised" result="height"/>
+      <xvg:feLighting in="height" in2="SourceGraphic" surfaceScale="16" diffuseConstant="1" specularConstant="0.5"
+        specularExponent="24" ambient="#505050" result="lit">
+        <feDistantLight azimuth="225" elevation="40"/>
+      </xvg:feLighting>
+      <feComposite in="lit" in2="SourceAlpha" operator="in"/>
+    </filter>
+    <filter id="bevel_pillow" filterUnits="userSpaceOnUse" x="0" y="0" width="340" height="150"
+      color-interpolation-filters="sRGB">
+      <xvg:feContour in="SourceAlpha" mode="inside" range="18" units="normalised" profile="cylinder"
+        result="height"/>
+      <xvg:feLighting in="height" in2="SourceGraphic" surfaceScale="16" diffuseConstant="1" specularConstant="0.5"
+        specularExponent="24" ambient="#505050" result="lit">
+        <feDistantLight azimuth="225" elevation="40"/>
+      </xvg:feLighting>
+      <feComposite in="lit" in2="SourceAlpha" operator="in"/>
+    </filter>
+    <filter id="bevel_terrace" filterUnits="userSpaceOnUse" x="0" y="0" width="340" height="150"
+      color-interpolation-filters="sRGB">
+      <xvg:feContour in="SourceAlpha" mode="inside" range="18" units="normalised"
+        profile="Stairs(steps=3, smooth=0.35)" result="height"/>
+      <xvg:feLighting in="height" in2="SourceGraphic" surfaceScale="16" diffuseConstant="1" specularConstant="0.5"
+        specularExponent="24" ambient="#505050" result="lit">
+        <feDistantLight azimuth="225" elevation="40"/>
+      </xvg:feLighting>
+      <feComposite in="lit" in2="SourceAlpha" operator="in"/>
+    </filter>
+
+    <!-- Paving bevels.  bevelProfile shapes the bevel of each element in height mode.  A table that overshoots and
+         settles leaves a raised rim around a recessed face. -->
+
+    <filter id="paving_linear" filterUnits="userSpaceOnUse" x="0" y="0" width="340" height="150"
+      color-interpolation-filters="sRGB">
+      <xvg:fePaving seed="31" layout="running" mode="height" elementSize="96 44" jointWidth="5" bevelWidth="16"
+        xvg:outputMode="height" result="height"/>
+      <xvg:feLighting in="height" in2="SourceGraphic" surfaceScale="16" diffuseConstant="1" specularConstant="0.35"
+        specularExponent="18" ambient="#2c2c2c">
+        <feDistantLight azimuth="225" elevation="38"/>
+      </xvg:feLighting>
+    </filter>
+    <filter id="paving_round" filterUnits="userSpaceOnUse" x="0" y="0" width="340" height="150"
+      color-interpolation-filters="sRGB">
+      <xvg:fePaving seed="31" layout="running" mode="height" elementSize="96 44" jointWidth="5" bevelWidth="16"
+        bevelProfile="CircleOut" xvg:outputMode="height" result="height"/>
+      <xvg:feLighting in="height" in2="SourceGraphic" surfaceScale="16" diffuseConstant="1" specularConstant="0.35"
+        specularExponent="18" ambient="#2c2c2c">
+        <feDistantLight azimuth="225" elevation="38"/>
+      </xvg:feLighting>
+    </filter>
+    <filter id="paving_lip" filterUnits="userSpaceOnUse" x="0" y="0" width="340" height="150"
+      color-interpolation-filters="sRGB">
+      <xvg:fePaving seed="31" layout="running" mode="height" elementSize="96 44" jointWidth="5" bevelWidth="16"
+        bevelProfile="Table(0, 1, 0.6, 0.6)" xvg:outputMode="height" result="height"/>
+      <xvg:feLighting in="height" in2="SourceGraphic" surfaceScale="16" diffuseConstant="1" specularConstant="0.35"
+        specularExponent="18" ambient="#2c2c2c">
+        <feDistantLight azimuth="225" elevation="38"/>
+      </xvg:feLighting>
+    </filter>
+
+    <!-- Yarn cross-sections.  The profile maps the distance from the yarn edge (0) to its centre (1) to a height. -->
+
+    <filter id="weave_cylinder" filterUnits="userSpaceOnUse" x="0" y="0" width="340" height="150"
+      color-interpolation-filters="sRGB">
+      <xvg:feWeave seed="3" pattern="plain" warpSpacing="24" weftSpacing="24" warpWidth="90%" weftWidth="85%"
+        profile="cylinder" content="height" xvg:outputMode="height" result="height"/>
+      <feFlood flood-color="#3c5f8a" result="dye"/>
+      <xvg:feLighting in="height" in2="dye" surfaceScale="5" diffuseConstant="1" specularConstant="0.3"
+        specularExponent="16" ambient="#404040">
+        <feDistantLight azimuth="225" elevation="42"/>
+      </xvg:feLighting>
+    </filter>
+    <filter id="weave_ribbed" filterUnits="userSpaceOnUse" x="0" y="0" width="340" height="150"
+      color-interpolation-filters="sRGB">
+      <xvg:feWeave seed="3" pattern="plain" warpSpacing="24" weftSpacing="24" warpWidth="90%" weftWidth="85%"
+        profile="Mul(cylinder, Wave(frequency=0.03, minimum=0.6))" content="height" xvg:outputMode="height"
+        result="height"/>
+      <feFlood flood-color="#3c5f8a" result="dye"/>
+      <xvg:feLighting in="height" in2="dye" surfaceScale="5" diffuseConstant="1" specularConstant="0.3"
+        specularExponent="16" ambient="#404040">
+        <feDistantLight azimuth="225" elevation="42"/>
+      </xvg:feLighting>
+    </filter>
+    <filter id="weave_tape" filterUnits="userSpaceOnUse" x="0" y="0" width="340" height="150"
+      color-interpolation-filters="sRGB">
+      <xvg:feWeave seed="3" pattern="plain" warpSpacing="24" weftSpacing="24" warpWidth="90%" weftWidth="85%"
+        profile="Step(threshold=0.2, smooth=0.3)" content="height" xvg:outputMode="height" result="height"/>
+      <feFlood flood-color="#3c5f8a" result="dye"/>
+      <xvg:feLighting in="height" in2="dye" surfaceScale="5" diffuseConstant="1" specularConstant="0.3"
+        specularExponent="16" ambient="#404040">
+        <feDistantLight azimuth="225" elevation="42"/>
+      </xvg:feLighting>
+    </filter>
+
+    <!-- Shared curves and parameter maps.  <xvg:curve> defines the 'chirp' curve once.  Its frequency is driven per
+         pixel by a horizontal ramp, so the wave tightens from left to right.  The same curve is plotted on the left and
+         reshapes radial distance into rings on the right.  The second curve, 'grain', has its phase driven by noise,
+         which warps rings in the way that knots distort wood grain.  A parameter map's source must precede every
+         primitive that reads the curve. -->
+
+    <linearGradient id="map_ramp" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="1060" y2="0">
+      <stop offset="0" stop-color="#000000"/>
+      <stop offset="1" stop-color="#ffffff"/>
+    </linearGradient>
+    <rect id="map_field" width="1060" height="150" fill="url(#map_ramp)"/>
+
+    <linearGradient id="chirp_t" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="340" y2="0">
+      <stop offset="0" stop-color="#000000"/>
+      <stop offset="1" stop-color="#ffffff"/>
+    </linearGradient>
+    <linearGradient id="chirp_height" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#000000"/>
+      <stop offset="1" stop-color="#ffffff"/>
+    </linearGradient>
+    <rect id="chirp_plot_t" width="340" height="150" fill="url(#chirp_t)"/>
+    <rect id="chirp_plot_height" width="340" height="150" fill="url(#chirp_height)"/>
+
+    <!-- Each feImage source is drawn where it is used.  An x or y offset on feImage would move the image, and
+         renderers differ in whether they apply it to referenced elements. -->
+
+    <radialGradient id="ring_distance" gradientUnits="userSpaceOnUse" cx="530" cy="75" r="190">
+      <stop offset="0" stop-color="#000000"/>
+      <stop offset="1" stop-color="#ffffff"/>
+    </radialGradient>
+    <radialGradient id="wood_distance" gradientUnits="userSpaceOnUse" cx="890" cy="75" r="190">
+      <stop offset="0" stop-color="#000000"/>
+      <stop offset="1" stop-color="#ffffff"/>
+    </radialGradient>
+    <g id="ring_fields">
+      <rect x="360" width="340" height="150" fill="url(#ring_distance)"/>
+      <rect x="720" width="340" height="150" fill="url(#wood_distance)"/>
+    </g>
+
+    <linearGradient id="wood_ramp">
+      <stop offset="0" stop-color="#5a3418"/>
+      <stop offset="0.5" stop-color="#a86a32"/>
+      <stop offset="1" stop-color="#e0b47a"/>
+    </linearGradient>
+
+    <filter id="shared" filterUnits="userSpaceOnUse" x="0" y="0" width="1060" height="150"
+      color-interpolation-filters="sRGB">
+      <xvg:curve id="chirp" expression="Wave(wave=triangle, frequency=0.02)">
+        <xvg:param target="frequency" in="ramp" min="0.01" max="0.15" channel="red"/>
+      </xvg:curve>
+      <xvg:curve id="grain" expression="Wave(wave=sine, frequency=0.1)">
+        <xvg:param target="phase" in="knots" min="-1" max="1" channel="red"/>
+      </xvg:curve>
+
+      <feImage href="#map_field" result="ramp"/>
+      <feImage href="#ring_fields" result="distance"/>
+
+      <!-- Left: plot of the chirp curve, using the gallery's technique -->
+      <feImage href="#chirp_plot_t" result="plot_t"/>
+      <feImage href="#chirp_plot_height" result="plot_height"/>
+      <feComponentTransfer in="plot_t" x="0" width="340" xvg:profile="#chirp" result="plot_curve"/>
+      <feComposite in="plot_curve" in2="plot_height" x="0" width="340" operator="arithmetic" k2="1" k3="1" k4="-1"
+        result="plot_area"/>
+      <xvg:feGradientMap in="plot_area" x="0" width="340" inputMax="0.012" href="#plot_ramp" result="plot"/>
+
+      <!-- Centre: the chirp curve turns radial distance into rings -->
+      <xvg:feGradientMap in="distance" x="360" width="340" profile="#chirp" colormap="cmap:viridis" result="rings"/>
+
+      <!-- Right: noise drives the phase of the grain curve -->
+      <xvg:feFractalNoise x="720" width="340" seed="11" type="fractalNoise" baseFrequency="0.02" numOctaves="2"
+        normalise="true" xvg:outputMode="height" result="knots"/>
+      <xvg:feGradientMap in="distance" x="720" width="340" profile="#grain" href="#wood_ramp" result="wood"/>
+
+      <feMerge>
+        <feMergeNode in="plot"/>
+        <feMergeNode in="rings"/>
+        <feMergeNode in="wood"/>
+      </feMerge>
+    </filter>
+
+    <path id="badge" fill-rule="evenodd" d="M56 25 H284 A26 26 0 0 1 310 51 V99 A26 26 0 0 1 284 125 H56
+      A26 26 0 0 1 30 99 V51 A26 26 0 0 1 56 25 Z M80 47 A28 28 0 1 0 80 103 A28 28 0 1 0 80 47 Z"/>
+  </defs>
+
+  <rect width="1140" height="2728" fill="#101418"/>
+  <text class="title" x="40" y="44">Filter curves</text>
+  <text class="note" x="40" y="68">FilterCurve expressions plotted by a filter, then applied by the effects that accept
+    them.</text>
+
+  <g transform="translate(0 92)">
+  <text class="heading" x="40" y="18">Generators</text>
+  <text class="note" x="40" y="36">Each generator maps t in [0, 1] to [0, 1].  Every parameter has a default.</text>
+  <g transform="translate(40 48)">
+    <rect width="160" height="100" fill="url(#t_ramp)" filter="url(#plot1)"/>
+    <use href="#plot_frame"/>
+    <text class="expr" y="116">Linear()</text>
+  </g>
+  <g transform="translate(220 48)">
+    <rect width="160" height="100" fill="url(#t_ramp)" filter="url(#plot2)"/>
+    <use href="#plot_frame"/>
+    <text class="expr" y="116">Bias(0.6)</text>
+  </g>
+  <g transform="translate(400 48)">
+    <rect width="160" height="100" fill="url(#t_ramp)" filter="url(#plot3)"/>
+    <use href="#plot_frame"/>
+    <text class="expr" y="116">Gain(0.7)</text>
+  </g>
+  <g transform="translate(580 48)">
+    <rect width="160" height="100" fill="url(#t_ramp)" filter="url(#plot4)"/>
+    <use href="#plot_frame"/>
+    <text class="expr" y="116">Gamma(-0.4)</text>
+  </g>
+  <g transform="translate(760 48)">
+    <rect width="160" height="100" fill="url(#t_ramp)" filter="url(#plot5)"/>
+    <use href="#plot_frame"/>
+    <text class="expr" y="116">CircularArc(sector=1)</text>
+  </g>
+  <g transform="translate(940 48)">
+    <rect width="160" height="100" fill="url(#t_ramp)" filter="url(#plot6)"/>
+    <use href="#plot_frame"/>
+    <text class="expr" y="116">Ease(type=cubic-in-out)</text>
+  </g>
+  <g transform="translate(40 198)">
+    <rect width="160" height="100" fill="url(#t_ramp)" filter="url(#plot7)"/>
+    <use href="#plot_frame"/>
+    <text class="expr" y="116">Step(threshold=0.45,</text>
+    <text class="expr" y="129">smooth=0.3)</text>
+  </g>
+  <g transform="translate(220 198)">
+    <rect width="160" height="100" fill="url(#t_ramp)" filter="url(#plot8)"/>
+    <use href="#plot_frame"/>
+    <text class="expr" y="116">Stairs(steps=5,</text>
+    <text class="expr" y="129">smooth=0.25)</text>
+  </g>
+  <g transform="translate(400 198)">
+    <rect width="160" height="100" fill="url(#t_ramp)" filter="url(#plot9)"/>
+    <use href="#plot_frame"/>
+    <text class="expr" y="116">Impulse(width=0.8,</text>
+    <text class="expr" y="129">plateau=0.4)</text>
+  </g>
+  <g transform="translate(580 198)">
+    <rect width="160" height="100" fill="url(#t_ramp)" filter="url(#plot10)"/>
+    <use href="#plot_frame"/>
+    <text class="expr" y="116">Gaussian(width=0.6)</text>
+  </g>
+  <g transform="translate(760 198)">
+    <rect width="160" height="100" fill="url(#t_ramp)" filter="url(#plot11)"/>
+    <use href="#plot_frame"/>
+    <text class="expr" y="116">Wave(wave=triangle,</text>
+    <text class="expr" y="129">frequency=0.04)</text>
+  </g>
+  <g transform="translate(940 198)">
+    <rect width="160" height="100" fill="url(#t_ramp)" filter="url(#plot12)"/>
+    <use href="#plot_frame"/>
+    <text class="expr" y="116">Noise(scale=2,</text>
+    <text class="expr" y="129">details=0.3)</text>
+  </g>
+  <text class="heading" x="40" y="366">Tables, Bézier curves and waves</text>
+  <text class="note" x="40" y="384">A wave has 100 × frequency cycles, and avariance jitters the amplitude of each.</text>
+  <g transform="translate(40 396)">
+    <rect width="160" height="100" fill="url(#t_ramp)" filter="url(#plot13)"/>
+    <use href="#plot_frame"/>
+    <text class="expr" y="116">Table(0.1, 0.9, 0.3, 0.7,</text>
+    <text class="expr" y="129">0.5)</text>
+  </g>
+  <g transform="translate(220 396)">
+    <rect width="160" height="100" fill="url(#t_ramp)" filter="url(#plot14)"/>
+    <use href="#plot_frame"/>
+    <text class="expr" y="116">Table(0.2, 0.8, 0.4, 1,</text>
+    <text class="expr" y="129">0.6, discrete=true)</text>
+  </g>
+  <g transform="translate(400 396)">
+    <rect width="160" height="100" fill="url(#t_ramp)" filter="url(#plot15)"/>
+    <use href="#plot_frame"/>
+    <text class="expr" y="116">Bezier(0.1, 0.9, 0.9, 0.1)</text>
+  </g>
+  <g transform="translate(580 396)">
+    <rect width="160" height="100" fill="url(#t_ramp)" filter="url(#plot16)"/>
+    <use href="#plot_frame"/>
+    <text class="expr" y="116">ThreePoint(x=0.25, y=0.75)</text>
+  </g>
+  <g transform="translate(760 396)">
+    <rect width="160" height="100" fill="url(#t_ramp)" filter="url(#plot17)"/>
+    <use href="#plot_frame"/>
+    <text class="expr" y="116">Wave(wave=saw,</text>
+    <text class="expr" y="129">avariance=0.6,</text>
+    <text class="expr" y="142">variation=4)</text>
+  </g>
+  <g transform="translate(940 396)">
+    <rect width="160" height="100" fill="url(#t_ramp)" filter="url(#plot18)"/>
+    <use href="#plot_frame"/>
+    <text class="expr" y="116">Wave(wave=square,</text>
+    <text class="expr" y="129">frequency=0.04, shape=0.5)</text>
+  </g>
+  <text class="heading" x="40" y="564">Operations</text>
+  <text class="note" x="40" y="582">Operations take child curves as positional arguments.  An omitted child is the identity.</text>
+  <g transform="translate(40 594)">
+    <rect width="160" height="100" fill="url(#t_ramp)" filter="url(#plot19)"/>
+    <use href="#plot_frame"/>
+    <text class="expr" y="116">Repeat(Gaussian(), 3)</text>
+  </g>
+  <g transform="translate(220 594)">
+    <rect width="160" height="100" fill="url(#t_ramp)" filter="url(#plot20)"/>
+    <use href="#plot_frame"/>
+    <text class="expr" y="116">Repeat(Ease(type=out), 3,</text>
+    <text class="expr" y="129">mirror=true)</text>
+  </g>
+  <g transform="translate(400 594)">
+    <rect width="160" height="100" fill="url(#t_ramp)" filter="url(#plot21)"/>
+    <use href="#plot_frame"/>
+    <text class="expr" y="116">Phase(Impulse(),</text>
+    <text class="expr" y="129">phase=0.5)</text>
+  </g>
+  <g transform="translate(580 594)">
+    <rect width="160" height="100" fill="url(#t_ramp)" filter="url(#plot22)"/>
+    <use href="#plot_frame"/>
+    <text class="expr" y="116">Blend(Step(), Wave(),</text>
+    <text class="expr" y="129">percentage=0.4)</text>
+  </g>
+  <g transform="translate(760 594)">
+    <rect width="160" height="100" fill="url(#t_ramp)" filter="url(#plot23)"/>
+    <use href="#plot_frame"/>
+    <text class="expr" y="116">Mul(Wave(frequency=0.08),</text>
+    <text class="expr" y="129">Gaussian())</text>
+  </g>
+  <g transform="translate(940 594)">
+    <rect width="160" height="100" fill="url(#t_ramp)" filter="url(#plot24)"/>
+    <use href="#plot_frame"/>
+    <text class="expr" y="116">Remap(Wave(frequency=0.02),</text>
+    <text class="expr" y="129">Stairs())</text>
+  </g>
+
+  </g>
+
+  <g transform="translate(0 846)">
+    <text class="title" x="40" y="22">Curves in effects</text>
+
+    <g transform="translate(0 40)">
+      <text class="heading" x="40" y="18">Tone curve: feComponentTransfer xvg:profile</text>
+      <text class="note" x="40" y="36">An S-curve on each channel, then on luminance with xvg:preserveColour.</text>
+      <g transform="translate(40 48)">
+        <image href="townsville.jpg" width="340" height="150" preserveAspectRatio="xMidYMid slice"
+          filter="url(#tone_none)"/>
+        <text class="label" y="168">original</text>
+      </g>
+      <g transform="translate(400 48)">
+        <image href="townsville.jpg" width="340" height="150" preserveAspectRatio="xMidYMid slice"
+          filter="url(#tone_channels)"/>
+        <text class="label" y="168">xvg:profile="Gain(0.5)"</text>
+      </g>
+      <g transform="translate(760 48)">
+        <image href="townsville.jpg" width="340" height="150" preserveAspectRatio="xMidYMid slice"
+          filter="url(#tone_luminance)"/>
+        <text class="label" y="168">+ xvg:preserveColour="true"</text>
+      </g>
+    </g>
+
+    <g transform="translate(0 270)">
+      <text class="heading" x="40" y="18">Ramp position: xvg:feGradientMap profile</text>
+      <text class="note" x="40" y="36">The same height field and colour ramp, with the input reshaped.</text>
+      <g transform="translate(40 48)">
+        <rect width="340" height="150" filter="url(#ramp_none)"/>
+        <text class="label" y="168">no profile</text>
+      </g>
+      <g transform="translate(400 48)">
+        <rect width="340" height="150" filter="url(#ramp_stairs)"/>
+        <text class="label" y="168">profile="Stairs(steps=8, smooth=0.2)"</text>
+      </g>
+      <g transform="translate(760 48)">
+        <rect width="340" height="150" filter="url(#ramp_bands)"/>
+        <text class="label" y="168">profile="Bias(-0.2)"</text>
+      </g>
+    </g>
+
+    <g transform="translate(0 500)">
+      <text class="heading" x="40" y="18">Noise octaves: octaveProfile</text>
+      <text class="note" x="40" y="36">Each octave is shaped before it is summed.  On feTurbulence, use
+        xvg:octaveProfile.</text>
+      <g transform="translate(40 48)">
+        <rect width="340" height="150" filter="url(#noise_none)"/>
+        <text class="label" y="168">no profile</text>
+      </g>
+      <g transform="translate(400 48)">
+        <rect width="340" height="150" filter="url(#noise_peaks)"/>
+        <text class="label" y="168">octaveProfile="peaks"</text>
+      </g>
+      <g transform="translate(760 48)">
+        <rect width="340" height="150" filter="url(#noise_marble)"/>
+        <text class="label" y="168">xvg:octaveProfile="Invert(peaks)"</text>
+      </g>
+    </g>
+
+    <g transform="translate(0 730)">
+      <text class="heading" x="40" y="18">Cellular octaves: xvg:feCellular octaveProfile</text>
+      <text class="note" x="40" y="36">Nearest-feature distance per octave, reshaped into rings or domes.</text>
+      <g transform="translate(40 48)">
+        <rect width="340" height="150" filter="url(#cells_none)"/>
+        <text class="label" y="168">no profile</text>
+      </g>
+      <g transform="translate(400 48)">
+        <rect width="340" height="150" filter="url(#cells_rings)"/>
+        <text class="label" y="168">Wave(frequency=0.04)</text>
+      </g>
+      <g transform="translate(760 48)">
+        <rect width="340" height="150" filter="url(#cells_domes)"/>
+        <text class="label" y="168">Invert(Ease(type=circle-in))</text>
+      </g>
+    </g>
+
+    <g transform="translate(0 960)">
+      <text class="heading" x="40" y="18">Contour bevels: xvg:feContour profile</text>
+      <text class="note" x="40" y="36">The inside distance is the bevel height.  The profile sets its
+        cross-section.</text>
+      <g transform="translate(40 48)">
+        <use href="#badge" fill="#c8a040" filter="url(#bevel_none)"/>
+        <text class="label" y="168">no profile (chamfer)</text>
+      </g>
+      <g transform="translate(400 48)">
+        <use href="#badge" fill="#c8a040" filter="url(#bevel_pillow)"/>
+        <text class="label" y="168">profile="cylinder"</text>
+      </g>
+      <g transform="translate(760 48)">
+        <use href="#badge" fill="#c8a040" filter="url(#bevel_terrace)"/>
+        <text class="label" y="168">Stairs(steps=3, smooth=0.35)</text>
+      </g>
+    </g>
+
+    <g transform="translate(0 1190)">
+      <text class="heading" x="40" y="18">Paving bevels: xvg:fePaving bevelProfile</text>
+      <text class="note" x="40" y="36">Bevel cross-sections from the edge of each brick to its face.</text>
+      <g transform="translate(40 48)">
+        <rect width="340" height="150" fill="#a84a36" filter="url(#paving_linear)"/>
+        <text class="label" y="168">no curve (linear)</text>
+      </g>
+      <g transform="translate(400 48)">
+        <rect width="340" height="150" fill="#a84a36" filter="url(#paving_round)"/>
+        <text class="label" y="168">bevelProfile="CircleOut"</text>
+      </g>
+      <g transform="translate(760 48)">
+        <rect width="340" height="150" fill="#a84a36" filter="url(#paving_lip)"/>
+        <text class="label" y="168">bevelProfile="Table(0, 1, 0.6, 0.6)"</text>
+      </g>
+    </g>
+
+    <g transform="translate(0 1420)">
+      <text class="heading" x="40" y="18">Yarn cross-sections: xvg:feWeave profile</text>
+      <text class="note" x="40" y="36">A cylinder preset, then curve expressions for ribbed and flat tape yarns.</text>
+      <g transform="translate(40 48)">
+        <rect width="340" height="150" filter="url(#weave_cylinder)"/>
+        <text class="label" y="168">profile="cylinder"</text>
+      </g>
+      <g transform="translate(400 48)">
+        <rect width="340" height="150" filter="url(#weave_ribbed)"/>
+        <text class="label" y="168">Mul(cylinder, Wave(…))</text>
+      </g>
+      <g transform="translate(760 48)">
+        <rect width="340" height="150" filter="url(#weave_tape)"/>
+        <text class="label" y="168">Step(threshold=0.2, smooth=0.3)</text>
+      </g>
+    </g>
+
+    <g transform="translate(0 1650)">
+      <text class="heading" x="40" y="18">Shared curves and parameter maps: &lt;xvg:curve&gt; and &lt;xvg:param&gt;</text>
+      <text class="note" x="40" y="36">One filter.  'chirp' is plotted, then used for rings; its frequency follows a
+        horizontal ramp.  Noise drives the phase of 'grain'.</text>
+      <g transform="translate(40 48)">
+        <rect width="1060" height="150" filter="url(#shared)"/>
+        <text class="label" y="168">profile="#chirp"</text>
+        <text class="label" x="360" y="168">profile="#chirp"</text>
+        <text class="label" x="720" y="168">profile="#grain"</text>
+      </g>
+    </g>
+  </g>
+</svg>

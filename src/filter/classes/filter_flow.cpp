@@ -129,7 +129,6 @@ class extFlowFX : public extFilterEffect {
    FLM Mode = FLM::STREAMLINES;
    FLD FieldMode = FLD::CURL;
    MCH FieldChannel = MCH::LUMINANCE;
-   FLP Profile = FLP::CYLINDER;
    FLC CombineMode = FLC::MAX;
    FLK Content = FLK::HEIGHT;
    FOM OutputMode = FOM::HEIGHT;
@@ -149,6 +148,9 @@ class extFlowFX : public extFilterEffect {
          .Interpolation = filter_interpolation::BILINEAR, .Edge = FEM::CLAMP, .WholeProducer = true } }
    }};
    filter_named_input &FieldInput = MapInputs[0];
+   extFilterCurve *ProfileCurve = nullptr;
+   enum : uint16_t { PROFILE };
+   static const std::array<filter_curve_slot, 1> CurveSlots;
 
    static bool slot_active(const extFilterEffect *Effect, size_t Slot) {
       if (Slot != 0) return false;
@@ -163,6 +165,12 @@ class extFlowFX : public extFilterEffect {
       .Params = glFlowParams,
       .ParamActive = [](const extFilterEffect *Effect, uint16_t ParamID) {
          return (ParamID < FLOW_PARAM_TAPER) or (((const extFlowFX *)Effect)->Mode IS FLM::STREAMLINES);
+      },
+      .Curves = CurveSlots,
+      .CurveActive = [](const extFilterEffect *Effect, uint16_t Slot) {
+         const auto self = (const extFlowFX *)Effect;
+         return (self->Mode IS FLM::STREAMLINES) or
+            ((self->Mode IS FLM::FOLDS) and (self->Content IS FLK::HEIGHT));
       }
    };
 
@@ -177,6 +185,12 @@ class extFlowFX : public extFilterEffect {
       FilterExtension = &Extension;
    }
 };
+
+const std::array<filter_curve_slot, 1> extFlowFX::CurveSlots {
+   make_filter_curve_slot<extFlowFX, &extFlowFX::ProfileCurve>("Profile", "profile", PROFILE)
+};
+
+using FLOWFX_Profile = filter_curve_fields<extFlowFX::PROFILE>;
 
 //********************************************************************************************************************
 
@@ -527,12 +541,45 @@ struct flow_capsule_rows {
    }
 };
 
+//********************************************************************************************************************
+// Stock curves can use the original analytic profiles.  Compare compiled parameters so edits and mapped values
+// take effect even when the curve was originally assigned as a preset.
+
+std::optional<FLP> flow_profile_preset(const filter_curve_sampler &Curve)
+{
+   if (not Curve.Program) return FLP::CYLINDER;
+   if (Curve.Spatial or (Curve.Program->Nodes.size() != 1)) return std::nullopt;
+
+   using namespace filter_curve;
+   const auto &root = Curve.Program->Nodes.front();
+   auto params = program::make_node(root.Op).Params;
+   if (root.Op IS curve_op::LINEAR) {
+      if (root.Params IS params) return FLP::LINEAR;
+      params[idx::LIN_MINIMUM] = 1.0;
+      if (root.Params IS params) return FLP::FLAT;
+   }
+   else if (root.Op IS curve_op::EASE) {
+      params[idx::W_SHAPE] = root.Params[idx::W_SHAPE];
+      if (root.Params IS params) {
+         switch (int(params[idx::W_SHAPE])) {
+            case int(GEZ::OUT):        return FLP::PARABOLA;
+            case int(GEZ::CIRCLE_OUT): return FLP::CYLINDER;
+            case EASE_COSINE:          return FLP::COSINE;
+         }
+      }
+   }
+   return std::nullopt;
+}
+
+//********************************************************************************************************************
 // Walks the portion of one capsule in a band.  Periodic reseeding of the projection limits roundoff even for long
 // segments.  Blocks start on the scene subpixel grid so partial redraws use the same anchors.
 
+constexpr FLP FLOW_CUSTOM_PROFILE = FLP(-1);
+
 template<bool Tapered, FLP Profile, class Fn>
 static void flow_scan_capsule(const flow_segment &Seg, int Top, int Bottom, int Width, int64_t SceneSubX,
-   flow_ease_fn Ease, const Fn &Visit)
+   flow_ease_fn Ease, const Fn &Visit, const filter_curve_sampler &Curve, int64_t SceneSubY, int Subsampling)
 {
    if (Seg.Radius <= 0.0f) return;
    const auto dx = double(Seg.BX) - Seg.AX, dy = double(Seg.BY) - Seg.AY;
@@ -589,7 +636,18 @@ static void flow_scan_capsule(const flow_segment &Seg, int Top, int Bottom, int 
                const double alpha = std::min(1.0, (r + 0.5) - d) * coverage;
                if (alpha <= 0.0) continue;
 
-               const double h = flow_profile_height<Profile>(d * inv_r) * prep.Peak * tau;
+               double profile;
+               if constexpr (Profile IS FLOW_CUSTOM_PROFILE) {
+                  const double t = 1.0 - d * inv_r;
+                  if (Curve.Spatial) {
+                     const auto sx = int64_t(std::floor(double(SceneSubX + x) / Subsampling));
+                     const auto sy = int64_t(std::floor(double(SceneSubY + y) / Subsampling));
+                     profile = Curve.eval_pixel(t, sx, sy);
+                  }
+                  else profile = Curve.eval(t);
+               }
+               else profile = flow_profile_height<Profile>(d * inv_r);
+               const double h = profile * prep.Peak * tau;
                Visit(row + x, float(h), float(alpha));
             }
          }
@@ -906,13 +964,19 @@ static ERR draw_flow_folds(flow_draw_context &Ctx)
    envelope_params.WavelengthY = fold_length;
    envelope_params.Octaves = 1;
    const flow_field_sampler envelope(envelope_params);
+   filter_curve_sampler profile;
+   if (Self->ProfileCurve) {
+      if (auto error = prepare_curve_sampler(Self, extFlowFX::PROFILE, profile); error != ERR::Okay) return error;
+   }
+   const auto preset = flow_profile_preset(profile);
+   const auto cross_section = preset.value_or(FLP::CYLINDER);
    const flow_fold_shaper shaper = {
       .Envelope = &envelope,
       .SeedBase = flow_seed_base(int64_t(uint64_t(Self->Seed) + 3)),
       .FoldLength = fold_length,
       .HeightJitter = std::clamp(Self->HeightJitter, 0.0, 1.0),
-      .Profile = Self->Profile,
-      .Mean = flow_fold_mean(Self->Profile)
+      .Profile = cross_section,
+      .Mean = (not preset and not profile.Spatial) ? profile.mean_pixel(0, 0) : flow_fold_mean(cross_section)
    };
    const auto &strength_map = maps[FLOW_PARAM_FIELD_STRENGTH];
    const auto &spacing_map = maps[FLOW_PARAM_STRAND_WIDTH];
@@ -980,8 +1044,14 @@ static ERR draw_flow_folds(flow_draw_context &Ctx)
                      const double coverage = maps[FLOW_PARAM_DENSITY].sample_pixel(scene_x, scene_y);
                      const double pitch_ratio =
                         (speed > FLOW_CURL_EPSILON) ? (1.0 / speed) : FLOW_FOLD_MAX_PITCH_GAIN;
-                     writer.scalar<Output>(row, X,
-                        float(peak * shaper.height(PX, PY, phase, pitch_ratio, coverage, fade)));
+                     auto local = shaper;
+                     double ridge = -1.0;
+                     if (not preset) {
+                        if (profile.Spatial) local.Mean = profile.mean_pixel(scene_x, scene_y);
+                        ridge = profile.eval_pixel(1.0 - 2.0 * std::abs(phase - std::round(phase)), scene_x, scene_y);
+                     }
+                     writer.scalar<Output>(row, X, float(peak * local.height(PX, PY, phase, pitch_ratio,
+                        coverage, fade, ridge)));
                   }
                });
             }
@@ -1612,7 +1682,12 @@ static ERR draw_flow_streamlines(flow_draw_context &Ctx)
    const auto ease = ((taper_map.Constant < 1.0) or
       (taper_map.Bound and (std::min(taper_map.Min, taper_map.Max) < 1.0))) ? flow_easing(Self->Easing) : nullptr;
    const int64_t scene_sub_x = (int64_t(render.VectorClip.left) * ss) - halo_sub;
-   const FLP profile = Self->Profile;
+   const int64_t scene_sub_y = (int64_t(render.VectorClip.top) * ss) - halo_sub;
+   filter_curve_sampler profile_curve;
+   if (Self->ProfileCurve) {
+      if (auto error = prepare_curve_sampler(Self, extFlowFX::PROFILE, profile_curve); error != ERR::Okay) return error;
+   }
+   const auto preset = flow_profile_preset(profile_curve);
 
    // Strand colours for COLOUR content, looked up by strand ID.  Without a ramp, strands are drawn in greyscale.
 
@@ -1782,11 +1857,13 @@ static ERR draw_flow_streamlines(flow_draw_context &Ctx)
       auto scan = [&](const flow_segment &Seg, const auto &Visit) {
          if constexpr (Tapered) {
             if (Seg.Taper IS 1.0) {
-               flow_scan_capsule<false, Profile>(Seg, sub_top, sub_bottom, sub_width, scene_sub_x, ease, Visit);
+               flow_scan_capsule<false, Profile>(Seg, sub_top, sub_bottom, sub_width, scene_sub_x, ease, Visit,
+                  profile_curve, scene_sub_y, ss);
                return;
             }
          }
-         flow_scan_capsule<Tapered, Profile>(Seg, sub_top, sub_bottom, sub_width, scene_sub_x, ease, Visit);
+         flow_scan_capsule<Tapered, Profile>(Seg, sub_top, sub_bottom, sub_width, scene_sub_x, ease, Visit,
+            profile_curve, scene_sub_y, ss);
       };
 
       if (fast_max) {
@@ -1884,7 +1961,11 @@ static ERR draw_flow_streamlines(flow_draw_context &Ctx)
       }
    };
    auto render_profile = [&]<bool Tapered>() {
-      switch (profile) {
+      if (not preset) {
+         render_bands.template operator()<Tapered, FLOW_CUSTOM_PROFILE>();
+         return;
+      }
+      switch (*preset) {
          case FLP::FLAT:     render_bands.template operator()<Tapered, FLP::FLAT>(); break;
          case FLP::PARABOLA: render_bands.template operator()<Tapered, FLP::PARABOLA>(); break;
          case FLP::COSINE:   render_bands.template operator()<Tapered, FLP::COSINE>(); break;
@@ -2607,8 +2688,8 @@ spacing approaches the pixel scale, as streamline cost grows with the number of 
 
 `FOLDS` raises cloth-like folds whose crests follow the streamlines of the `CURL` field, as a height map for
 @DisplacementFX or @LightingFX.  It contours the stream function of the field at every pixel, so it traces nothing and
-is the cheapest mode.  The surface rests at the mean height of the #Profile, which is where flat cloth sits, and folds
-rise and dip around it within `[0, PeakHeight]`.  The controls are:
+is the cheapest mode.  The surface rests at the mean height of the cross-section, which is where flat cloth sits.
+Folds rise and dip around it within `[0, PeakHeight]`.  The controls are:
 
 <list type="bullet">
 <li>#StrandWidth: the spacing between fold crests where the field moves at the speed of the base flow.  Folds crowd
@@ -2778,23 +2859,20 @@ static ERR FLOWFX_SET_Persistence(extFlowFX *Self, double Value)
 /*********************************************************************************************************************
 
 -FIELD-
-Profile: Selects the cross-section height profile of each strand.
-Lookup: FLP
+Profile: Shapes the cross-section of each strand or fold.
 
-`CYLINDER` (the default) gives a semicircular ridge with natural cylindrical highlights under @LightingFX.  `PARABOLA`
-and `COSINE` give smooth arches, `LINEAR` gives a triangular ridge, and `FLAT` gives a constant height with an
-anti-aliased edge, which suits masks.  In `FOLDS` mode it is the cross-section of each fold, from crest to crest.
-Ignored in `LIC` mode.
+Maps distance from the edge (0) to the crest (1) to a height fraction in `STREAMLINES` and `FOLDS` modes.  In
+`STREAMLINES` the height can also determine which overlapping strand supplies the ID or direction.
+`Cylinder` gives a semicircular ridge, `Parabola` and `Cosine` give smooth arches, `Linear` gives a triangular ridge,
+and `Flat` gives a constant height.
 
-*********************************************************************************************************************/
+Assign a preset, expression or `#name` reference to a filter-owned @FilterCurve.  Reading returns the canonical
+expression.  An empty string selects the default cylinder.  Requires scene compliance `NONE`.
 
-static ERR FLOWFX_SET_Profile(extFlowFX *Self, FLP Value)
-{
-   if ((int(Value) < int(FLP::CYLINDER)) or (int(Value) > int(FLP::FLAT))) return ERR::OutOfRange;
-   return update_flow(Self, Self->Profile, Value);
-}
+-FIELD-
+ProfileCurve: Provides direct access to the @FilterCurve used by #Profile.
 
-/*********************************************************************************************************************
+Assign a shared curve.  Assign NULL to restore the default cylinder.
 
 -FIELD-
 Seed: Selects the built-in field, strand placement and per-strand variation.
@@ -3026,7 +3104,6 @@ ERR flow_xml(const extFilterEffect &Base, filter_xml_element &Element)
    choice("mode", Effect.Mode, FLM::STREAMLINES, clFlowFXFLM);
    choice("fieldMode", Effect.FieldMode, FLD::CURL, clFlowFXFLD);
    choice("fieldChannel", Effect.FieldChannel, MCH::LUMINANCE, clFlowFXMCH);
-   choice("profile", Effect.Profile, FLP::CYLINDER, clFlowFXFLP);
    choice("combineMode", Effect.CombineMode, FLC::MAX, clFlowFXFLC);
    choice("content", Effect.Content, FLK::HEIGHT, clFlowFXFLK);
    choice("xvg:outputMode", Effect.OutputMode, FOM::HEIGHT, clFlowFXFOM);
@@ -3098,7 +3175,6 @@ static const FieldArray clFlowFXFields[] = {
    { "Mode",          FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, FLOWFX_SET_Mode, &clFlowFXFLM },
    { "FieldMode",     FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, FLOWFX_SET_FieldMode, &clFlowFXFLD },
    { "FieldChannel",  FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, FLOWFX_SET_FieldChannel, &clFlowFXMCH },
-   { "Profile",       FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, FLOWFX_SET_Profile, &clFlowFXFLP },
    { "CombineMode",   FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, FLOWFX_SET_CombineMode, &clFlowFXFLC },
    { "Content",       FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, FLOWFX_SET_Content, &clFlowFXFLK },
    { "OutputMode",    FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, FLOWFX_SET_OutputMode, &clFlowFXFOM },
@@ -3114,6 +3190,8 @@ static const FieldArray clFlowFXFields[] = {
    // Virtual fields
    { "FieldFilter",   FDF_VIRTUAL|FDF_OBJECT|FDF_RW|FDF_PURE, FLOWFX_GET_FieldFilter, FLOWFX_SET_FieldFilter, CLASSID::FILTEREFFECT },
    { "FieldType",     FDF_VIRTUAL|FDF_INT|FDF_LOOKUP|FDF_RW|FDF_PURE, FLOWFX_GET_FieldType, FLOWFX_SET_FieldType, &clFlowFXVSF },
+   { "ProfileCurve",  FDF_VIRTUAL|FDF_OBJECT|FDF_RW|FDF_PURE, FLOWFX_Profile::get_curve, FLOWFX_Profile::set_curve, CLASSID::FILTERCURVE },
+   { "Profile",       FDF_VIRTUAL|FDF_CPPSTRING|FDF_RW, FLOWFX_Profile::get_expression, FLOWFX_Profile::set_expression },
    { "XMLDef",        FDF_VIRTUAL|FDF_CPPSTRING|FDF_STORE|FDF_R|FDF_PURE, FILTEREFFECT_GET_XMLDef },
    END_FIELD
 };

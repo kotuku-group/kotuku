@@ -95,7 +95,8 @@ static ERR filter_step_reach(const filter_step &Step, step_reach &Reach)
 
    Reach = { sampling.X, sampling.Y, sampling.EntireRegion };
    for (const auto &input : Step.Inputs) {
-      if ((input.Role != filter_input_role::NAMED) and (input.Role != filter_input_role::PARAMETER)) continue;
+      if ((input.Role != filter_input_role::NAMED) and (input.Role != filter_input_role::PARAMETER) and
+          (input.Role != filter_input_role::CURVE_PARAM)) continue;
       const auto &reach = input.Contract.Sampling;
       if (not valid(reach)) {
          return filter_input_error(Step.Effect, input.Role, input.Slot, ERR::InvalidValue,
@@ -107,7 +108,8 @@ static ERR filter_step_reach(const filter_step &Step, step_reach &Reach)
       Reach.X = std::max(Reach.X, reach.X);
       Reach.Y = std::max(Reach.Y, reach.Y);
       Reach.EntireRegion = Reach.EntireRegion or reach.EntireRegion;
-      Reach.PointSampled = Reach.PointSampled or ((input.Role IS filter_input_role::PARAMETER) and
+      Reach.PointSampled = Reach.PointSampled or (((input.Role IS filter_input_role::PARAMETER) or
+         (input.Role IS filter_input_role::CURVE_PARAM)) and
          (input.Contract.Interpolation IS filter_interpolation::BILINEAR));
       Reach.StandardField = Reach.StandardField or ((input.Role IS filter_input_role::NAMED) and
          (input.Source != VSF::REFERENCE));
@@ -460,7 +462,8 @@ static ERR include_radial_inputs(filter_render_context &Render, TClipRectangle<d
             continue;
          }
 
-         const bool map = (input.Role IS filter_input_role::NAMED) or (input.Role IS filter_input_role::PARAMETER);
+         const bool map = (input.Role IS filter_input_role::NAMED) or (input.Role IS filter_input_role::PARAMETER) or
+            (input.Role IS filter_input_role::CURVE_PARAM);
          const double reach_x = reach.X + (map ? map_x : 0);
          const double reach_y = reach.Y + (map ? map_y : 0);
          auto read = TClipRectangle<double>{

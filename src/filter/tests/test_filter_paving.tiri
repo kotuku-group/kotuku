@@ -3,7 +3,7 @@
    module vector as mVec
 
 -- Field defaults, setter validation, draw-time rules, COLOUR / HEIGHT / MASK / ID modes, ElementMap / JointMap
--- bindings, colour-space behaviour, bevel profiles, caching and XML serialisation of PavingFX.
+-- bindings, colour-space behaviour, bevel and edge curves, caching and XML serialisation of PavingFX.
 
 SIZE <const> = 64
 
@@ -89,14 +89,14 @@ end
    assert(near(fx.elementWidth, 0.25, 1e-6) and near(fx.elementHeight, 0.125, 1e-6), 'Element size defaults')
    assert((fx.originX is 0) and (fx.originY is 0), 'Origin defaults')
    assert(near(fx.jointWidth, 0.01, 1e-6) and near(fx.bevelWidth, 0.01, 1e-6) and (fx.cornerRadius is 0) and
-      (fx.edgeSoftness is 0) and (fx.edgeProfile is GEZ_LINEAR), 'Joint, bevel, corner radius and edge defaults')
+      (fx.edgeSoftness is 0), 'Joint, bevel, corner radius and edge softness defaults')
    assert((fx.angle is 0) and (fx.rowOffset is 0.5), 'Angle and row offset defaults')
    assert((fx.elementHeightValue is 1.0) and (fx.jointHeightValue is 0.0), 'Height value defaults')
    assert((fx.hueJitter is 0) and (fx.chromaJitter is 0) and (fx.lightJitter is 0) and
       (fx.heightJitter is 0), 'Jitter defaults')
    assert((fx.layout is LAY_RUNNING) and (fx.mode is LMD_COLOUR) and (fx.fillMode is LFM_LOCAL), 'Enum defaults')
-   assert((fx.bevelProfile is GEZ_LINEAR) and (fx.outputMode is FOM_IMAGE) and (fx.resampleMethod is VSM_BILINEAR),
-      'Profile and output defaults')
+   assert((fx.bevelCurve is nil) and (fx.edgeCurve is nil), 'Curves default to linear')
+   assert((fx.outputMode is FOM_IMAGE) and (fx.resampleMethod is VSM_BILINEAR), 'Output defaults')
    assert((fx.periodX is 0) and (fx.periodY is 0), 'Period defaults')
    assert((fx.elementMap is nil) and (fx.jointMap is nil), 'Map defaults')
 
@@ -139,10 +139,6 @@ end
    assert(fx.mode is LMD_ID, 'Mode ID must be selectable by name')
    fx.fillMode = 'Continuous'
    assert(fx.fillMode is LFM_CONTINUOUS, 'FillMode CONTINUOUS must be selectable by name')
-   fx.bevelProfile = 'CircleOut'
-   assert(fx.bevelProfile is GEZ_CIRCLE_OUT, 'BevelProfile must be selectable by name')
-   fx.edgeProfile = 'CubicInOut'
-   assert(fx.edgeProfile is GEZ_CUBIC_IN_OUT, 'EdgeProfile must be selectable by name')
    fx.outputMode = 'Height'
    assert(fx.outputMode is FOM_HEIGHT, 'OutputMode HEIGHT must be selectable by name')
    fx.resampleMethod = 'Neighbour'
@@ -177,7 +173,6 @@ end
       { 'heightJitter', -0.01, ERR_OutOfRange }, { 'heightJitter', 100.1, ERR_OutOfRange },
       { 'layout', LAY_ASHLAR + 1, ERR_OutOfRange }, { 'layout', -1, ERR_OutOfRange },
       { 'mode', 4, ERR_OutOfRange }, { 'fillMode', 2, ERR_OutOfRange },
-      { 'bevelProfile', 10, ERR_OutOfRange }, { 'edgeProfile', 10, ERR_OutOfRange },
       { 'outputMode', FOM_NATIVE, ERR_OutOfRange },
       { 'resampleMethod', VSM_AUTO, ERR_OutOfRange }, { 'resampleMethod', VSM_BICUBIC, ERR_OutOfRange },
       { 'periodX', -1, ERR_OutOfRange }, { 'periodY', 1048577, ERR_OutOfRange },
@@ -324,7 +319,7 @@ end
       { 'originY', 3 },
       { 'jointWidth', 4 },
       { 'edgeSoftness', 3 },
-      { 'edgeProfile', GEZ_IN_OUT },
+      { 'edgeProfile', 'InOut' },
       { 'angle', 18 },
       { 'rowOffset', 0.25 },
       { 'hueJitter', 60 },
@@ -339,7 +334,7 @@ end
       { 'periodY', 2 },
       { 'mode', LMD_HEIGHT },
       { 'bevelWidth', 4 },
-      { 'bevelProfile', GEZ_CIRCLE_OUT },
+      { 'bevelProfile', 'CircleOut' },
       { 'elementHeightValue', 0.8 },
       { 'jointHeightValue', 0.2 },
       { 'heightJitter', 0.3 },
@@ -557,7 +552,7 @@ end
 
 ----------------------------------------------------------------------------------------------------------------------
 
-@Test function ZeroJointWidthHasNoMortarHaloAndBevelProfilesDiffer()
+@Test function ZeroJointWidthHasNoMortarHaloAndBevelCurvesDiffer()
    -- Red and blue rotated CHECKER with bright green JointColour and JointWidth=0: green must stay 0 everywhere.
    local scene <close>, filter = pavingScene()
    filter.new('PavingFX', {
@@ -579,20 +574,20 @@ end
       layout=LAY_STACK, elementWidth=64, elementHeight=64, jointWidth=0, bevelWidth=16, mode=LMD_HEIGHT
    })
 
-   bfx.bevelProfile = GEZ_CIRCLE_IN
+   bfx.bevelProfile = 'CircleIn'
    local in_bmp <close> = drawScene(bscene)
    local h_in = pixel(in_bmp, 7, 32).red
 
-   bfx.bevelProfile = GEZ_LINEAR
+   bfx.bevelProfile = 'Linear'
    local lin_bmp <close> = drawScene(bscene)
    local h_lin = pixel(lin_bmp, 7, 32).red
 
-   bfx.bevelProfile = GEZ_CIRCLE_OUT
+   bfx.bevelProfile = 'CircleOut'
    local out_bmp <close> = drawScene(bscene)
    local h_out = pixel(out_bmp, 7, 32).red
 
    assert((h_in < h_lin) and (h_lin < h_out),
-      f'Bevel profiles must satisfy CIRCLE_IN ({h_in}) < LINEAR ({h_lin}) < CIRCLE_OUT ({h_out})')
+      f'Bevel curves must satisfy CIRCLE_IN ({h_in}) < LINEAR ({h_lin}) < CIRCLE_OUT ({h_out})')
 end
 
 ----------------------------------------------------------------------------------------------------------------------
@@ -669,7 +664,7 @@ end
    -- EdgeProfile shapes the ramp.  IN_OUT maps pixel 4's coverage of 15/16 to 0.98877, and pixel 1's combined
    -- coverage of 3/4 to 0.84375.  Both neighbours are red, so pixel 1 is 0.84375 red in COLOUR mode.
 
-   fx.edgeProfile = GEZ_IN_OUT
+   fx.edgeProfile = 'InOut'
    local shaped_mask <close> = drawScene(scene)
    assert(near(pixel(shaped_mask, 4, 32).red, 255 * 0.98877, 2) and
       near(pixel(shaped_mask, 1, 32).red, 255 * 0.84375, 2),
@@ -686,7 +681,7 @@ end
 
    fx.mode = LMD_HEIGHT
    local soft_height <close> = drawScene(scene)
-   fx.{ edgeSoftness=0, edgeProfile=GEZ_LINEAR }
+   fx.{ edgeSoftness=0, edgeProfile='' }
    local hard_height <close> = drawScene(scene)
    assert(signature(soft_height) is signature(hard_height), 'EdgeSoftness and EdgeProfile must not alter HEIGHT')
 end
@@ -853,4 +848,30 @@ end
          end
       end
    end
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Test function ClearingCurvesRestoresLinearTransitions()
+   local scene <close>, filter = pavingScene()
+   local fx = filter.new('PavingFX', { layout=LAY_STACK, elementWidth=32, elementHeight=32, jointWidth=2,
+      bevelWidth=10, edgeSoftness=5, mode=LMD_HEIGHT })
+   local bevel_linear <close> = drawScene(scene)
+   fx.bevelProfile = 'CubicIn'
+   local bevel_shaped <close> = drawScene(scene)
+   assert(pixel(bevel_shaped, 4, 8).red < pixel(bevel_linear, 4, 8).red,
+      'CubicIn must lower the height inside the bevel')
+   fx.bevelProfile = ''
+   local bevel_restored <close> = drawScene(scene)
+   assert(signature(bevel_restored) is signature(bevel_linear), 'Clearing BevelProfile must restore the linear bevel')
+
+   fx.mode = LMD_MASK
+   local edge_linear <close> = drawScene(scene)
+   fx.edgeProfile = 'InOut'
+   local edge_shaped <close> = drawScene(scene)
+   assert(pixel(edge_shaped, 2, 8).red > pixel(edge_linear, 2, 8).red,
+      'InOut must raise partial coverage above the ramp midpoint')
+   fx.edgeProfile = ''
+   local edge_restored <close> = drawScene(scene)
+   assert(signature(edge_restored) is signature(edge_linear), 'Clearing EdgeProfile must restore linear coverage')
 end

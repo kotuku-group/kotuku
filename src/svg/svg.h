@@ -199,6 +199,7 @@ class extSVG : public objSVG {
    std::map<OBJECTID, DropShadowEffects> DropShadows;
    // Results visible while parsing a single filter.
    ankerl::unordered_dense::map<std::string, objFilterEffect *> Effects;
+   SVGStringLookupMap<OBJECTID> CurveIDs; // Authored IDs of curve definitions in the filter being parsed
    double SVGVersion;
    double AnimEpoch;  // Epoch time for the animations, measured on the animation clock.
    double PausedTime = 0; // Total seconds spent deactivated; excluded from the animation clock
@@ -405,7 +406,7 @@ private:
    ERR  parse_fe_radial_blur(objVectorFilter *, XTag &) noexcept;
    ERR  parse_fe_refraction(objVectorFilter *, XTag &) noexcept;
    ERR  parse_fe_scatter(objVectorFilter *, XTag &) noexcept;
-   bool parse_fe_param_maps(objVectorFilter *, objFilterEffect *, const XTag &) noexcept;
+   bool parse_fe_param_maps(objVectorFilter *, Object *, const XTag &) noexcept;
    ERR  parse_fe_source(objVectorFilter *, XTag &, std::string_view) noexcept;
    ERR  parse_fe_symmetry(objVectorFilter *, XTag &) noexcept;
    ERR  parse_fe_tile(objVectorFilter *, XTag &) noexcept;
@@ -448,7 +449,6 @@ inline constexpr auto SVF_baseFrequency       = kt::strhash("baseFrequency");
 inline constexpr auto SVF_baseProfile         = kt::strhash("baseProfile");
 inline constexpr auto SVF_begin               = kt::strhash("begin");
 inline constexpr auto SVF_bevel               = kt::strhash("bevel");
-inline constexpr auto SVF_bevelProfile        = kt::strhash("bevelProfile");
 inline constexpr auto SVF_bevelWidth          = kt::strhash("bevelWidth");
 inline constexpr auto SVF_bias                = kt::strhash("bias");
 inline constexpr auto SVF_blink               = kt::strhash("blink");
@@ -518,7 +518,6 @@ inline constexpr auto SVF_dur                 = kt::strhash("dur");
 inline constexpr auto SVF_dx                  = kt::strhash("dx");
 inline constexpr auto SVF_dy                  = kt::strhash("dy");
 inline constexpr auto SVF_edgeMode            = kt::strhash("edgeMode");
-inline constexpr auto SVF_edgeProfile         = kt::strhash("edgeProfile");
 inline constexpr auto SVF_edgeSoftness        = kt::strhash("edgeSoftness");
 inline constexpr auto SVF_elementColor        = kt::strhash("elementColor");
 inline constexpr auto SVF_elementColour       = kt::strhash("elementColour");
@@ -696,6 +695,7 @@ inline constexpr auto SVF_kotuku_feWeave      = kt::strhash("xvg:feWeave");
 inline constexpr auto SVF_kotuku_particle     = kt::strhash("xvg:particle");
 inline constexpr auto SVF_kotuku_guidePath    = kt::strhash("xvg:guidePath");
 inline constexpr auto SVF_kotuku_param        = kt::strhash("xvg:param");
+inline constexpr auto SVF_kotuku_curve        = kt::strhash("xvg:curve");
 inline constexpr auto SVF_kotuku_pathTransition = kt::strhash("xvg:pathTransition");
 inline constexpr auto SVF_kotuku_shape        = kt::strhash("xvg:shape");
 inline constexpr auto SVF_kotuku_spiral       = kt::strhash("xvg:spiral");

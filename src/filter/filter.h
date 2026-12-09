@@ -18,7 +18,7 @@ extern OBJECTPTR clRemapFX, clLightingFX, clDisplacementFX, clCellularFX, clPavi
 extern OBJECTPTR clHalftoneFX;
 extern OBJECTPTR clGradientMapFX, clMathFX, clLookupFX, clScatterFX, clFlowFX, clWeaveFX;
 extern OBJECTPTR clRefractionFX, clEdgeFX, clPercentileFX, clChannelFX, clSymmetryFX, clMotionBlurFX;
-extern OBJECTPTR clRadialBlurFX;
+extern OBJECTPTR clRadialBlurFX, clFilterCurve;
 
 extern ERR init_blurfx(void);
 extern OBJECTPTR clGaborFX;
@@ -35,6 +35,7 @@ extern ERR init_convolvefx(void);
 extern ERR init_displacementfx(void);
 extern ERR init_edgefx(void);
 extern ERR init_filter(void);
+extern ERR init_filtercurve(void);
 extern ERR init_filtereffect(void);
 extern ERR init_floodfx(void);
 extern ERR init_flowfx(void);
@@ -100,7 +101,7 @@ struct filter_surface {
 //********************************************************************************************************************
 // Enumerations that describe how effects consume their inputs.
 
-enum class filter_input_role { INPUT, MIX, MERGE, NAMED, PARAMETER, PARTICLE };
+enum class filter_input_role { INPUT, MIX, MERGE, NAMED, PARAMETER, PARTICLE, CURVE_PARAM };
 enum class filter_inputs { GENERATOR, SINGLE, DUAL, MERGE, SCATTER };
 enum class filter_input_kind { IMAGE, SCALAR_MAP, VECTOR_MAP, ANY };
 enum class filter_access { POINTWISE, BOUNDED, FULL_INPUT };
@@ -210,6 +211,21 @@ struct filter_param_desc {
 };
 
 //********************************************************************************************************************
+// A FilterCurve slot declared by an effect extension, such as RemapFX.Profile.  Get() returns the bound curve or null.
+// Set() binds a curve, or detaches it when passed null; use attach_filter_curve() rather than calling it directly, so
+// that the curve's consumer list stays current.
+
+class extFilterCurve;
+
+struct filter_curve_slot {
+   CSTRING Name;          // Field name, e.g. "Profile".  Also the key prefix that SetKey() forwards to the curve.
+   CSTRING XMLName;       // SVG attribute name, e.g. "profile"
+   uint16_t CurveSlotID;  // Unique within the effect class; encoded in filter_input::Slot for CURVE_PARAM inputs
+   extFilterCurve * (*Get)(const extFilterEffect *);
+   void (*Set)(extFilterEffect *, extFilterCurve *);
+};
+
+//********************************************************************************************************************
 // Optional extension for effects that declare named inputs or parameter maps, or produce numerical output.
 
 struct filter_effect_extension {
@@ -222,6 +238,10 @@ struct filter_effect_extension {
    bool (*ParamsActive)(const extFilterEffect *) = nullptr; // Optional guard for the current effect settings
    bool (*ParamActive)(const extFilterEffect *, uint16_t ParamID) = nullptr; // Optional guard for individual maps
    ERR (*ValidateParam)(const extFilterEffect *, uint16_t ParamID, const Unit &Min, const Unit &Max) = nullptr;
+   std::span<const filter_curve_slot> Curves = {}; // FilterCurve slots read by the effect
+   // Optional.  Returns false for a curve slot that the effect's current settings do not read.
+   bool (*CurveActive)(const extFilterEffect *, uint16_t CurveSlotID) = nullptr;
+   bool (*CurvesAllowed)(const extFilterEffect *) = nullptr; // Optional effect-level compliance check
 };
 
 enum class filter_alpha { STRAIGHT, PREMULTIPLIED };
@@ -740,6 +760,85 @@ struct filter_param_sampler {
 };
 
 //********************************************************************************************************************
+// FilterCurve support.  A curve's parameter maps are planned as CURVE_PARAM inputs of every step that reads the
+// curve, with Slot encoding the effect's curve slot and the index of the map in the curve's MapBindings.
+
+#include "filter_curve_eval.h"
+
+constexpr size_t encode_curve_input(uint16_t CurveSlotID, size_t MapIndex)
+{
+   return (size_t(CurveSlotID) << 16) | MapIndex;
+}
+
+constexpr uint16_t curve_input_slot(size_t Slot) { return uint16_t(Slot >> 16); }
+constexpr size_t curve_input_map(size_t Slot) { return Slot & 0xffff; }
+
+struct filter_curve_binding {
+   filter_curve::param_ref Ref;  // The mapped parameter
+   filter_param_binding Binding; // Consumer is null; Desc carries the parameter's limits
+};
+
+class extFilterCurve : public objFilterCurve {
+   public:
+   using create = kt::Create<extFilterCurve>;
+
+   std::shared_ptr<const filter_curve::program> Program; // Immutable; replaced on every edit
+   std::vector<filter_curve_binding> MapBindings;        // Parameter maps in map slot order
+   std::vector<OBJECTID> Consumers;                      // Effects that read the curve through a slot
+   std::string ExpressionText;                           // Canonical expression of Program
+   extVectorFilter *Filter = nullptr;                    // Set while registered in a filter's Curves list
+   extVectorFilter *MapFilter = nullptr;                 // Set while registered in a filter's MappedCurves list
+   uint64_t EditRevision = 1;                            // Monotonic edit counter for step cache keys
+   bool Implicit = false;                                // Created by an effect's expression field
+
+   extFilterCurve(objMetaClass *ClassPtr, OBJECTID ObjectID) noexcept;
+   ~extFilterCurve();
+};
+
+// Evaluates a curve slot for one draw.  Prepared once per draw by prepare_curve_sampler(); a sampler without maps
+// reads the curve's lookup table where it is accurate enough, so callers can branch on Spatial outside of pixel loops.
+// Coordinates are scene device pixels, as for filter_param_sampler.
+
+struct filter_curve_sampler {
+   std::shared_ptr<const filter_curve::program> Program; // Null if no curve is bound, which is the identity
+   std::vector<filter_param_sampler> Maps;               // Parallel to the curve's MapBindings
+   bool Spatial = false;                                 // True if any parameter is mapped
+
+   double eval(double T) const {
+      return Program ? Program->evaluate_static(T) : filter_curve::clamp01(T);
+   }
+
+   double eval_pixel(double T, int64_t X, int64_t Y) const {
+      if (not Spatial) return eval(T);
+      std::array<double, filter_curve::MAX_MAPS> mapped;
+      for (size_t i = 0; i < Maps.size(); i++) mapped[i] = Maps[i].sample_pixel(X, Y);
+      return Program->evaluate(T, mapped.data());
+   }
+
+   double eval_point(double T, double X, double Y) const {
+      if (not Spatial) return eval(T);
+      std::array<double, filter_curve::MAX_MAPS> mapped;
+      for (size_t i = 0; i < Maps.size(); i++) mapped[i] = Maps[i].sample_point(X, Y);
+      return Program->evaluate(T, mapped.data());
+   }
+
+   // Area average of a cross-section for subpixel folds and yarns.  Read mapped parameters once per pixel.
+   double mean_pixel(int64_t X, int64_t Y) const {
+      constexpr int samples = 128;
+      std::array<double, filter_curve::MAX_MAPS> mapped;
+      if (Spatial) {
+         for (size_t i = 0; i < Maps.size(); i++) mapped[i] = Maps[i].sample_pixel(X, Y);
+      }
+      double sum = 0.0;
+      for (int i = 0; i < samples; i++) {
+         const double t = (double(i) + 0.5) / samples;
+         sum += Spatial ? Program->evaluate(t, mapped.data()) : eval(t);
+      }
+      return sum / samples;
+   }
+};
+
+//********************************************************************************************************************
 // SSE2 detection is shared via link/simd.h.  Filter effects use FILTER_SSE2 to guard their SIMD rendering
 // paths, falling back to scalar code on other architectures.
 
@@ -964,6 +1063,7 @@ filter_operation describe_filter_operation(const extFilterEffect *);
 filter_input_kind filter_input_kind_of(filter_surface_format);
 bool supports_filter_input(filter_surface_format, const filter_input_contract &);
 ERR validate_filter_input_format(const extFilterEffect *, const filter_input_contract &, objFilterEffect *);
+ERR validate_filter_producer_format(const extVectorFilter *, const filter_input_contract &, objFilterEffect *);
 
 // filter_params.cpp
 std::span<const filter_param_binding> active_filter_params(const extFilterEffect *);
@@ -972,10 +1072,64 @@ const filter_param_binding * active_filter_param(const extFilterEffect *, uint16
 filter_input_contract filter_param_contract(const filter_param_binding &);
 ERR set_filter_param(extFilterEffect *, std::string_view, std::string_view);
 ERR get_filter_param(extFilterEffect *, std::string_view, std::string &);
-ERR resolve_filter_param_key(extVectorFilter *, std::string_view &, extFilterEffect *&);
+struct filter_key_route {
+   extFilterEffect *Effect = nullptr; // The effect that handles the key, or null
+   extFilterCurve *Curve = nullptr;   // The filter-owned curve that handles the key, or null
+   std::string_view Key;              // The remainder of the key for the handler
+   bool CurveSlot = false;            // Key starts with one of the effect's curve slot names
+};
+
+ERR resolve_filter_key(extVectorFilter *, std::string_view, filter_key_route &);
 const filter_param_desc * find_filter_param(const extFilterEffect *, std::string_view);
 ERR parse_filter_decimal(std::string_view, double &);
+ERR parse_filter_param_binding(extVectorFilter *, std::string_view, filter_param_binding &);
+void format_filter_param_binding(const filter_param_binding &, std::string &);
 void write_filter_param_xml_attributes(const filter_param_binding &, filter_xml_element &);
+
+// classes/filter_curve.cpp
+extVectorFilter * curve_filter(const extFilterCurve *);
+const filter_curve_slot * find_filter_curve_slot(const extFilterEffect *, std::string_view);
+const filter_curve_slot * find_filter_curve_slot(const extFilterEffect *, uint16_t);
+extFilterCurve * filter_effect_curve(const extFilterEffect *, uint16_t);
+ERR attach_filter_curve(extFilterEffect *, uint16_t, extFilterCurve *);
+ERR find_filter_curve(const extVectorFilter *, std::string_view, extFilterCurve *&);
+ERR set_filter_curve_key(extFilterCurve *, std::string_view, std::string_view);
+ERR get_filter_curve_key(extFilterCurve *, std::string_view, std::string &);
+void clear_curve_references(extVectorFilter *, objFilterEffect *);
+void release_filter_curves(extVectorFilter *);
+void register_filter_curve(extVectorFilter *, extFilterCurve *);
+ERR prepare_curve_sampler(extFilterEffect *, uint16_t, filter_curve_sampler &);
+ERR set_effect_curve(extFilterEffect *, uint16_t, objFilterCurve *);
+ERR set_effect_curve_expression(extFilterEffect *, uint16_t, std::string_view);
+
+template<class T, extFilterCurve *T::*Member>
+constexpr filter_curve_slot make_filter_curve_slot(CSTRING Name, CSTRING XMLName, uint16_t ID)
+{
+   return { Name, XMLName, ID,
+      [](const extFilterEffect *Effect) { return ((const T *)Effect)->*Member; },
+      [](extFilterEffect *Effect, extFilterCurve *Curve) { ((T *)Effect)->*Member = Curve; } };
+}
+
+template<uint16_t Slot> struct filter_curve_fields {
+   static ERR get_curve(extFilterEffect *Self, objFilterCurve **Value) {
+      *Value = find_filter_curve_slot(Self, Slot)->Get(Self);
+      return ERR::Okay;
+   }
+
+   static ERR set_curve(extFilterEffect *Self, objFilterCurve *Value) {
+      return set_effect_curve(Self, Slot, Value);
+   }
+
+   static ERR get_expression(extFilterEffect *Self, std::string_view &Value) {
+      const auto curve = find_filter_curve_slot(Self, Slot)->Get(Self);
+      Value = curve ? std::string_view(curve->ExpressionText) : std::string_view();
+      return ERR::Okay;
+   }
+
+   static ERR set_expression(extFilterEffect *Self, const std::string_view &Value) {
+      return set_effect_curve_expression(Self, Slot, Value);
+   }
+};
 
 // classes/filter_effect.cpp
 ERR FILTEREFFECT_SET_Input(extFilterEffect *, extFilterEffect *);
@@ -1031,6 +1185,7 @@ filter_operation describe_halftonefx(const extFilterEffect *);
 filter_operation describe_percentilefx(const extFilterEffect *);
 filter_operation describe_radialblurfx(const extFilterEffect *);
 filter_operation describe_refractionfx(const extFilterEffect *);
+filter_operation describe_remapfx(const extFilterEffect *);
 filter_operation describe_scatterfx(const extFilterEffect *);
 filter_operation describe_sourcefx(const extFilterEffect *);
 filter_operation describe_symmetryfx(const extFilterEffect *);
@@ -1049,6 +1204,7 @@ void scatterfx_particle_source_rect(const extFilterEffect *, size_t, const filte
 std::pair<double, double> scatter_map_reach(const extFilterEffect *, const filter_render_context &);
 
 bool flowfx_param_needs_neighbours(const extFilterEffect *, uint16_t);
+std::optional<FLP> flow_profile_preset(const filter_curve_sampler &);
 std::pair<double, double> gabor_map_reach(const extFilterEffect *, const filter_render_context &);
 std::pair<double, double> cellstructure_map_reach(const extFilterEffect *, const filter_render_context &);
 std::pair<double, double> flow_map_reach(const extFilterEffect *, const filter_render_context &, bool);
@@ -1135,6 +1291,7 @@ void filter_percentile_unit_tests(int &, int &);
 void filter_channel_unit_tests(int &, int &);
 void filter_symmetry_unit_tests(int &, int &);
 void filter_cache_unit_tests(int &, int &);
+void filter_curve_unit_tests(int &, int &);
 #endif
 
 //********************************************************************************************************************

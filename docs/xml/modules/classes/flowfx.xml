@@ -291,7 +291,7 @@
       <type lookup="FLM">FLM</type>
       <description>
 <p><code>STREAMLINES</code> (the default) traces discrete strands from a seeding lattice and draws a height profile across each one, which suits hair, fur and coarse fibres.  <code>LIC</code> smears a fine seeded grain along the field at every pixel, which suits brushed metal, silk and dense undercoat where strands would be smaller than a pixel.  Prefer <code>LIC</code> when strand spacing approaches the pixel scale, as streamline cost grows with the number of strands and steps.</p>
-<p><code>FOLDS</code> raises cloth-like folds whose crests follow the streamlines of the <code>CURL</code> field, as a height map for <class name="DisplacementFX">DisplacementFX</class> or <class name="LightingFX">LightingFX</class>.  It contours the stream function of the field at every pixel, so it traces nothing and is the cheapest mode.  The surface rests at the mean height of the <fl>Profile</fl>, which is where flat cloth sits, and folds rise and dip around it within <code>[0, PeakHeight]</code>.  The controls are:</p>
+<p><code>FOLDS</code> raises cloth-like folds whose crests follow the streamlines of the <code>CURL</code> field, as a height map for <class name="DisplacementFX">DisplacementFX</class> or <class name="LightingFX">LightingFX</class>.  It contours the stream function of the field at every pixel, so it traces nothing and is the cheapest mode.  The surface rests at the mean height of the cross-section, which is where flat cloth sits. Folds rise and dip around it within <code>[0, PeakHeight]</code>.  The controls are:</p>
 <list type="bullet">
 <li><fl>StrandWidth</fl>: the spacing between fold crests where the field moves at the speed of the base flow.  Folds crowd
 together and become shallower where the flow is faster, and spread out and deepen where it is slower, as buckled cloth
@@ -391,12 +391,22 @@ them, and <code>LINEAR</code> sharp pleats.</li>
 
     <field>
       <name>Profile</name>
-      <comment>Selects the cross-section height profile of each strand.</comment>
-      <access read="R" write="S">Read/Set</access>
-      <type lookup="FLP">FLP</type>
+      <comment>Shapes the cross-section of each strand or fold.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type>STRING</type>
       <description>
-<p><code>CYLINDER</code> (the default) gives a semicircular ridge with natural cylindrical highlights under <class name="LightingFX">LightingFX</class>.  <code>PARABOLA</code> and <code>COSINE</code> give smooth arches, <code>LINEAR</code> gives a triangular ridge, and <code>FLAT</code> gives a constant height with an anti-aliased edge, which suits masks.  In <code>FOLDS</code> mode it is the cross-section of each fold, from crest to crest. Ignored in <code>LIC</code> mode.</p>
-<types lookup="FLP"/>
+<p>Maps distance from the edge (0) to the crest (1) to a height fraction in <code>STREAMLINES</code> and <code>FOLDS</code> modes.  In <code>STREAMLINES</code> the height can also determine which overlapping strand supplies the ID or direction. <code>Cylinder</code> gives a semicircular ridge, <code>Parabola</code> and <code>Cosine</code> give smooth arches, <code>Linear</code> gives a triangular ridge, and <code>Flat</code> gives a constant height.</p>
+<p>Assign a preset, expression or <code>#name</code> reference to a filter-owned <class name="FilterCurve">FilterCurve</class>.  Reading returns the canonical expression.  An empty string selects the default cylinder.  Requires scene compliance <code>NONE</code>.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>ProfileCurve</name>
+      <comment>Provides direct access to the <class name="FilterCurve">FilterCurve</class> used by <fl>Profile</fl>.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type class="FilterCurve">*FilterCurve</type>
+      <description>
+<p>Assign a shared curve.  Assign NULL to restore the default cylinder.</p>
       </description>
     </field>
 
@@ -556,14 +566,6 @@ them, and <code>LINEAR</code> sharp pleats.</li>
       <const name="FOLDS">Raise cloth-like folds that run along the streamlines of the CURL field, evaluated per pixel.</const>
       <const name="LIC">Convolve a high-frequency noise field along the flow field per pixel for ultra-fine grain.</const>
       <const name="STREAMLINES">Trace discrete curves from a seeded lattice and splat analytical height profiles.</const>
-    </constants>
-
-    <constants lookup="FLP" comment="Cross-section height profiles for FlowFX strands and WeaveFX yarns.">
-      <const name="COSINE">Raised cosine arch 0.5 * (1 + cos(pi * d)).</const>
-      <const name="CYLINDER">Semicircular ridge sqrt(1 - d^2); produces natural cylindrical highlights under LightingFX.</const>
-      <const name="FLAT">Constant height across the strand width with an anti-aliased edge.</const>
-      <const name="LINEAR">Triangular tent ridge 1 - |d|.</const>
-      <const name="PARABOLA">Smooth parabolic arch 1 - d^2.</const>
     </constants>
 
     <constants lookup="FLS" comment="Strand stacking orders for FlowFX.">

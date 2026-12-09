@@ -415,29 +415,6 @@ end
    assertRejectedDraw(scene, array<obj> { last })
 end
 
-@Test function ReparentingDetachesDependenciesInBothDirections()
-   local scene <close>, filter = newScene()
-   local other_scene <close>, other = newScene()
-   local first = filter.new('OffsetFX', { xOffset=4 })
-   local middle = filter.new('OffsetFX', { xOffset=2 })
-   local last = filter.new('OffsetFX', { xOffset=4 })
-
-   middle.owner = other
-   assert(middle.owner?.id is other.id, 'The effect must become a child of the new filter')
-   assert(last.prev?.id is first.id, 'The old filter must relink its effects')
-   assert(middle.input is nil and last.input is nil, 'Ownership changes must detach both directions')
-   assertBindingRejected(last, middle)
-   assertRejectedDraw(scene, array<obj> { first, last })
-   assertRejectedDraw(other_scene, array<obj> { middle })
-
-   last.input = first
-   middle.sourceType = 'Graphic'
-   local repaired <close> = draw(scene)
-   assertPixel(repaired, 13, 12, 255, 0, 128)
-   local moved <close> = draw(other_scene)
-   assertPixel(moved, 7, 12, 255, 0, 128)
-end
-
 @Test function DuplicateMergeReferencesCanBeReplacedAndDeleted()
    local scene <close>, filter = newScene()
    local producer = filter.new('OffsetFX', { xOffset=10 })

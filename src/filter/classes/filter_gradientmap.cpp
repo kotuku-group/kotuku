@@ -17,6 +17,7 @@ folded into `[0, 1]` according to #SpreadMethod (`PAD`, `REPEAT` or `REFLECT`), 
 The `CLIP` spread method leaves samples outside `[0, 1]` transparent instead.  Setting #InputMin greater than
 #InputMax inverts the input domain; equal values are rejected at draw time with `ERR::InvalidValue`.
 
+An optional #Profile remaps the resulting position before the ramp is sampled.
 The ramp itself is shaped as it is by @Gradient: #Gamma remaps the ramp position, #Easing shapes the transition
 between each pair of stops, and #Resolution reduces the ramp to bands of averaged colour.
 
@@ -70,12 +71,21 @@ class extGradientMapFX : public extFilterEffect {
       } }
    }};
    filter_named_input &GradientInput = MapInputs[0];
-   filter_effect_extension Extension = { std::span(MapInputs), filter_surface_format::RGBA8, nullptr };
+   extFilterCurve *ProfileCurve = nullptr;
+   enum : uint16_t { PROFILE };
+   static const std::array<filter_curve_slot, 1> CurveSlots;
+   filter_effect_extension Extension = { .Inputs = MapInputs, .Curves = CurveSlots };
 
    extGradientMapFX(objMetaClass *ClassPtr, OBJECTID ObjectID) noexcept : extFilterEffect(ClassPtr, ObjectID) {
       FilterExtension = &Extension;
    }
 };
+
+const std::array<filter_curve_slot, 1> extGradientMapFX::CurveSlots {
+   make_filter_curve_slot<extGradientMapFX, &extGradientMapFX::ProfileCurve>("Profile", "profile", PROFILE)
+};
+
+using GRADIENTMAPFX_Profile = filter_curve_fields<extGradientMapFX::PROFILE>;
 
 //********************************************************************************************************************
 
@@ -576,41 +586,49 @@ static ERR GRADIENTMAPFX_Draw(extGradientMapFX *Self, struct acDraw *Args)
    gradientmap_ramp ramp;
    if (auto error = ramp.prepare(Self, linear_rgb); error != ERR::Okay) return error;
    const bool encode_linear = linear_rgb or ramp.LinearOutput;
+   filter_curve_sampler curve;
+   if (Self->ProfileCurve) {
+      if (auto error = prepare_curve_sampler(Self, extGradientMapFX::PROFILE, curve); error != ERR::Okay) return error;
+   }
+
+   const auto position = [&](double Scalar) {
+      return gradientmap_position(Scalar, input_min, input_max, inv_span, repeat, offset, spread, reverse);
+   };
+   const auto profiled = [&](double T, int X, int Y) {
+      return (curve.Program and (T != GRADIENTMAP_CLIPPED)) ?
+         curve.eval_pixel(T, source.OriginX + X, source.OriginY + Y) : T;
+   };
 
    if (source.Format IS filter_surface_format::SCALAR_F32) {
       const auto &valid = source.Valid;
       const int x_begin = std::clamp(valid.left, clip.Left, clip.Right);
       const int x_end = std::clamp(valid.right, clip.Left, clip.Right);
 
-      for (int y = clip.Top; y < clip.Bottom; y++) {
-         auto dest = (uint32_t *)(target->Data + std::ptrdiff_t(y) * target->LineWidth);
-         if ((y < valid.top) or (y >= valid.bottom) or (x_begin >= x_end)) {
-            std::fill(dest + clip.Left, dest + clip.Right, 0u);
-            continue;
-         }
-
-         if (clip.Left < x_begin) std::fill(dest + clip.Left, dest + x_begin, 0u);
-
-         const auto src_row = (const float *)source.row(y);
-         for (int x = x_begin; x < x_end; x++) {
-            const float raw = src_row[x];
-            if (not std::isfinite(raw)) {
-               dest[x] = 0u;
+      filter_rows(clip.Right - clip.Left, clip.Top, clip.Bottom, [&](int Start, int End) {
+         for (int y = Start; y < End; y++) {
+            auto dest = (uint32_t *)(target->Data + std::ptrdiff_t(y) * target->LineWidth);
+            if ((y < valid.top) or (y >= valid.bottom) or (x_begin >= x_end)) {
+               std::fill(dest + clip.Left, dest + clip.Right, 0u);
                continue;
             }
-            const double t = gradientmap_position(double(raw), input_min, input_max, inv_span,
-               repeat, offset, spread, reverse);
-            if (t IS GRADIENTMAP_CLIPPED) {
-               dest[x] = 0u;
-               continue;
-            }
-            const auto rc = ramp.sample(t);
-            const double out_a = gradientmap_alpha(alpha_mode, 1.0, rc.a);
-            dest[x] = gradientmap_encode_pixel(rc, out_a, encode_linear, dR, dG, dB, dA);
-         }
+            std::fill(dest + clip.Left, dest + x_begin, 0u);
 
-         if (x_end < clip.Right) std::fill(dest + x_end, dest + clip.Right, 0u);
-      }
+            const auto src_row = (const float *)source.row(y);
+            for (int x = x_begin; x < x_end; x++) {
+               const float raw = src_row[x];
+               const double t = std::isfinite(raw) ? position(raw) : GRADIENTMAP_CLIPPED;
+               if (t IS GRADIENTMAP_CLIPPED) dest[x] = 0u;
+               else {
+                  const auto rc = ramp.sample(profiled(t, x, y));
+                  const double out_a = gradientmap_alpha(alpha_mode, 1.0, rc.a);
+                  dest[x] = gradientmap_encode_pixel(rc, out_a, encode_linear, dR, dG, dB, dA);
+               }
+            }
+
+            std::fill(dest + x_end, dest + clip.Right, 0u);
+         }
+      });
+
       return ERR::Okay;
    }
 
@@ -641,9 +659,9 @@ static ERR GRADIENTMAPFX_Draw(extGradientMapFX *Self, struct acDraw *Args)
    }
 
    uint32_t empty_pixel = 0u;
-   if (alpha_mode IS GMA::RAMP) {
-      const double t0 = gradientmap_position(0.0, input_min, input_max, inv_span, repeat, offset, spread, reverse);
-      const auto rc0 = ramp.sample(t0);
+   const double t0 = position(0.0);
+   if ((alpha_mode IS GMA::RAMP) and (not curve.Spatial)) {
+      const auto rc0 = ramp.sample(profiled(t0, 0, 0));
       empty_pixel = gradientmap_encode_pixel(rc0, rc0.a, encode_linear, dR, dG, dB, dA);
    }
 
@@ -651,7 +669,12 @@ static ERR GRADIENTMAPFX_Draw(extGradientMapFX *Self, struct acDraw *Args)
    const int x_begin = std::clamp(valid.left, clip.Left, clip.Right);
    const int x_end = std::clamp(valid.right, clip.Left, clip.Right);
 
-   if (Self->Channel != MCH::LUMINANCE) {
+   const bool luminance = Self->Channel IS MCH::LUMINANCE;
+   const bool alpha_channel = Self->Channel IS MCH::ALPHA;
+   const uint8_t chan_pos = (Self->Channel IS MCH::RED) ? sR :
+      ((Self->Channel IS MCH::GREEN) ? sG : ((Self->Channel IS MCH::BLUE) ? sB : sA));
+
+   if ((not luminance) and (not curve.Spatial)) {
       struct lut_entry {
          uint32_t Pixel;
          double RampAlpha;
@@ -659,11 +682,10 @@ static ERR GRADIENTMAPFX_Draw(extGradientMapFX *Self, struct acDraw *Args)
       };
 
       std::array<lut_entry, 256> lut;
-      const bool alpha_channel = Self->Channel IS MCH::ALPHA;
       for (int i = 0; i < 256; i++) {
          const double s = alpha_channel ? (double(i) * (1.0 / 255.0)) : to_channel[i];
-         const double t = gradientmap_position(s, input_min, input_max, inv_span, repeat, offset, spread, reverse);
-         const auto rc = ramp.sample(t);
+         const double t = position(s);
+         const auto rc = ramp.sample(profiled(t, 0, 0));
          const bool clipped = t IS GRADIENTMAP_CLIPPED;
          if (alpha_mode IS GMA::RAMP) {
             lut[i] = { gradientmap_encode_pixel(rc, rc.a, encode_linear, dR, dG, dB, dA), rc.a, clipped };
@@ -672,9 +694,6 @@ static ERR GRADIENTMAPFX_Draw(extGradientMapFX *Self, struct acDraw *Args)
             lut[i] = { gradientmap_encode_rgb(rc, encode_linear, dR, dG, dB, dA), rc.a, clipped };
          }
       }
-
-      const uint8_t chan_pos = (Self->Channel IS MCH::RED) ? sR :
-         ((Self->Channel IS MCH::GREEN) ? sG : ((Self->Channel IS MCH::BLUE) ? sB : sA));
 
       for (int y = clip.Top; y < clip.Bottom; y++) {
          auto dest = (uint32_t *)(target->Data + std::ptrdiff_t(y) * target->LineWidth);
@@ -721,38 +740,49 @@ static ERR GRADIENTMAPFX_Draw(extGradientMapFX *Self, struct acDraw *Args)
       return ERR::Okay;
    }
 
-   for (int y = clip.Top; y < clip.Bottom; y++) {
-      auto dest = (uint32_t *)(target->Data + std::ptrdiff_t(y) * target->LineWidth);
-      if ((y < valid.top) or (y >= valid.bottom) or (x_begin >= x_end)) {
-         std::fill(dest + clip.Left, dest + clip.Right, empty_pixel);
-         continue;
-      }
-
-      if (clip.Left < x_begin) std::fill(dest + clip.Left, dest + x_begin, empty_pixel);
-
-      const auto src_row = straight_source.row(y);
-      for (int x = x_begin; x < x_end; x++) {
-         const auto sp = src_row + std::ptrdiff_t(x) * 4;
-         const uint8_t a = sp[sA];
-         if (not a) {
-            dest[x] = empty_pixel;
+   filter_rows(clip.Right - clip.Left, clip.Top, clip.Bottom, [&](int Start, int End) {
+      const auto empty_at = [&](int X, int Y) {
+         if ((alpha_mode != GMA::RAMP) or (not curve.Spatial)) return empty_pixel;
+         const auto rc = ramp.sample(profiled(t0, X, Y));
+         return gradientmap_encode_pixel(rc, rc.a, encode_linear, dR, dG, dB, dA);
+      };
+      for (int y = Start; y < End; y++) {
+         auto dest = (uint32_t *)(target->Data + std::ptrdiff_t(y) * target->LineWidth);
+         auto fill_empty = [&](int Left, int Right) {
+            if ((alpha_mode IS GMA::RAMP) and curve.Spatial) {
+               for (int x = Left; x < Right; x++) dest[x] = empty_at(x, y);
+            }
+            else std::fill(dest + Left, dest + Right, empty_pixel);
+         };
+         if ((y < valid.top) or (y >= valid.bottom) or (x_begin >= x_end)) {
+            fill_empty(clip.Left, clip.Right);
             continue;
          }
 
-         const double in_a = double(a) * (1.0 / 255.0);
-         const double s = 0.2126 * to_linear[sp[sR]] + 0.7152 * to_linear[sp[sG]] + 0.0722 * to_linear[sp[sB]];
-         const double t = gradientmap_position(s, input_min, input_max, inv_span, repeat, offset, spread, reverse);
-         if (t IS GRADIENTMAP_CLIPPED) {
-            dest[x] = 0u;
-            continue;
+         fill_empty(clip.Left, x_begin);
+         const auto src_row = straight_source.row(y);
+         for (int x = x_begin; x < x_end; x++) {
+            const auto sp = src_row + std::ptrdiff_t(x) * 4;
+            const double in_a = double(sp[sA]) * (1.0 / 255.0);
+            if (in_a IS 0.0) {
+               dest[x] = empty_at(x, y);
+               continue;
+            }
+            const double s = luminance ?
+               (0.2126 * to_linear[sp[sR]] + 0.7152 * to_linear[sp[sG]] + 0.0722 * to_linear[sp[sB]]) :
+               (alpha_channel ? in_a : to_channel[sp[chan_pos]]);
+            const double t = position(s);
+            if (t IS GRADIENTMAP_CLIPPED) dest[x] = 0u;
+            else {
+               const auto rc = ramp.sample(profiled(t, x, y));
+               const double out_a = gradientmap_alpha(alpha_mode, in_a, rc.a);
+               dest[x] = gradientmap_encode_pixel(rc, out_a, encode_linear, dR, dG, dB, dA);
+            }
          }
-         const auto rc = ramp.sample(t);
-         const double out_a = gradientmap_alpha(alpha_mode, in_a, rc.a);
-         dest[x] = gradientmap_encode_pixel(rc, out_a, encode_linear, dR, dG, dB, dA);
-      }
 
-      if (x_end < clip.Right) std::fill(dest + x_end, dest + clip.Right, empty_pixel);
-   }
+         fill_empty(x_end, clip.Right);
+      }
+   });
 
    return ERR::Okay;
 }
@@ -989,6 +1019,19 @@ static ERR GRADIENTMAPFX_SET_Offset(extGradientMapFX *Self, double Value)
 /*********************************************************************************************************************
 
 -FIELD-
+Profile: Remaps the normalised input position before the colour ramp is sampled.
+
+Assign an expression, preset, or `#name` reference to a @FilterCurve owned by this filter.  Reading returns the
+canonical expression.  Assign an empty string to clear it.  Profiles require scene compliance `NONE`.
+
+-FIELD-
+ProfileCurve: Provides direct access to the @FilterCurve used by #Profile.
+
+Assign a curve to share it with other effects.  Assign NULL to clear the profile.
+
+-END-
+
+-FIELD-
 Repeat: Frequency multiplier applied to the normalised input scalar before #Offset and #SpreadMethod.
 
 Must be finite and strictly positive; defaults to 1.0.
@@ -1188,6 +1231,8 @@ static const FieldArray clGradientMapFXFields[] = {
    { "Reverse",       FDF_INT|FDF_RW, nullptr, GRADIENTMAPFX_SET_Reverse },
    // Virtual fields
    { "Gradient",      FDF_VIRTUAL|FDF_OBJECT|FDF_RW|FDF_PURE, GRADIENTMAPFX_GET_Gradient, GRADIENTMAPFX_SET_Gradient, CLASSID::FILTEREFFECT },
+   { "Profile",       FDF_VIRTUAL|FDF_CPPSTRING|FDF_RW, GRADIENTMAPFX_Profile::get_expression, GRADIENTMAPFX_Profile::set_expression },
+   { "ProfileCurve",  FDF_VIRTUAL|FDF_OBJECT|FDF_RW|FDF_PURE, GRADIENTMAPFX_Profile::get_curve, GRADIENTMAPFX_Profile::set_curve, CLASSID::FILTERCURVE },
    { "XMLDef",        FDF_VIRTUAL|FDF_CPPSTRING|FDF_STORE|FDF_R|FDF_PURE, FILTEREFFECT_GET_XMLDef },
    END_FIELD
 };

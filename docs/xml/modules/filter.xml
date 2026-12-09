@@ -25,6 +25,7 @@
       <class>CustomFX</class>
       <class>DisplacementFX</class>
       <class>EdgeFX</class>
+      <class>FilterCurve</class>
       <class>FilterEffect</class>
       <class>FloodFX</class>
       <class>FlowFX</class>

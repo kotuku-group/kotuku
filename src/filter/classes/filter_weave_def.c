@@ -19,15 +19,6 @@ static const struct FieldDef clWeaveFXWVK[] = {
    { nullptr, 0 }
 };
 
-static const struct FieldDef clWeaveFXFLP[] = {
-   { "Cylinder", 0x00000000 },
-   { "Parabola", 0x00000001 },
-   { "Cosine", 0x00000002 },
-   { "Linear", 0x00000003 },
-   { "Flat", 0x00000004 },
-   { nullptr, 0 }
-};
-
 static const struct FieldDef clWeaveFXLFM[] = {
    { "Local", 0x00000000 },
    { "Continuous", 0x00000001 },

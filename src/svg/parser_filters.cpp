@@ -17,27 +17,27 @@ static void apply_primitive_colour_space(objFilterEffect *Effect, const XTag &Ta
 // Kōtuku primitives accept unprefixed resolution attributes.  Standard SVG primitives require the Kōtuku namespace.
 // Both attributes are ignored in SVG1 and SVG2 scenes.
 
+static const std::string * find_filter_extension_attrib(extSVG *Self, const XTag &Tag, std::string_view Name)
+{
+   if ((Tag.NamespaceID IS glKotukuSVGNamespace) or (Tag.NamespaceID IS glKotukuNamespace)) {
+      if (const auto value = Tag.attrib(Name)) return value;
+   }
+   return find_kotuku_attrib(Self, Tag, Name);
+}
+
 static void apply_primitive_resolution(extSVG *Self, objFilterEffect *Effect, const XTag &Tag) noexcept
 {
    if (Self->Scene and (Self->Scene->Compliance != VSC::NONE)) return;
 
-   const bool kotuku = (Tag.NamespaceID IS glKotukuSVGNamespace) or (Tag.NamespaceID IS glKotukuNamespace);
-   auto find_attrib = [&](std::string_view Name) -> const std::string * {
-      if (kotuku) {
-         if (const auto value = Tag.attrib(Name)) return value;
-      }
-      return find_kotuku_attrib(Self, Tag, Name);
-   };
-
    kt::Log log(__FUNCTION__);
-   if (const auto value = find_attrib("resolutionScale")) {
+   if (const auto value = find_filter_extension_attrib(Self, Tag, "resolutionScale")) {
       const auto number = kt::font_traits::parse_number(kt::font_traits::trim(std::string_view(*value)));
       if ((not number) or (Effect->setResolutionScale(*number) != ERR::Okay)) {
          log.warning("Invalid resolutionScale '%s' on %s.", value->c_str(), Tag.name());
       }
    }
 
-   if (const auto value = find_attrib("scaleFilter")) {
+   if (const auto value = find_filter_extension_attrib(Self, Tag, "scaleFilter")) {
       const auto name = kt::font_traits::trim(std::string_view(*value));
       std::optional<VSM> method;
       if (iequals(name, "auto")) method = VSM::AUTO;
@@ -51,10 +51,82 @@ static void apply_primitive_resolution(extSVG *Self, objFilterEffect *Effect, co
    }
 }
 
+static void apply_primitive_profiles(extSVG *Self, objFilterEffect *Effect, const XTag &Tag) noexcept
+{
+   if (Self->Scene and (Self->Scene->Compliance != VSC::NONE)) return;
+
+   kt::Log log(__FUNCTION__);
+   auto write_profile = [&](std::string_view Field, const std::string *Value) {
+      if (not Value) return ERR::Okay;
+      const auto field = FindField(Effect, kt::fieldhash(Field), nullptr);
+      if (not field) return ERR::FieldNotFound;
+      const auto expression = kt::font_traits::trim(std::string_view(*Value));
+      ERR error;
+      if (expression.starts_with('#')) {
+         const auto reference = Self->CurveIDs.find(expression.substr(1));
+         error = (reference IS Self->CurveIDs.end()) ? ERR::Search :
+            Effect->set(field, '#' + std::to_string(reference->second));
+      }
+      else error = Effect->set(field, expression);
+      if (error != ERR::Okay) {
+         log.warning("Invalid %.*s on %s at line %d: %s.", int(Field.size()), Field.data(), Tag.name(),
+            Tag.LineNo, GetErrorMsg(error));
+      }
+      return error;
+   };
+   auto assign = [&](std::string_view Field, std::string_view Attribute) {
+      write_profile(Field, find_filter_extension_attrib(Self, Tag, Attribute));
+   };
+
+   switch (Effect->classID()) {
+      case CLASSID::TURBULENCEFX:
+         if (const auto value = find_filter_extension_attrib(Self, Tag, "octaveProfile")) {
+            auto noise = (objTurbulenceFX *)Effect;
+            FXC compliance;
+            if ((noise->getCompliance(compliance) IS ERR::Okay) and (svg_tag_hash(Tag) IS SVF_feTurbulence)) {
+               noise->setCompliance(FXC::INHERIT);
+               if (write_profile("OctaveProfile", value) != ERR::Okay) noise->setCompliance(compliance);
+            }
+            else write_profile("OctaveProfile", value);
+         }
+         break;
+      case CLASSID::CELLULARFX:
+         assign("OctaveProfile", "octaveProfile");
+         break;
+      case CLASSID::CONTOURFX:
+      case CLASSID::FLOWFX:
+      case CLASSID::GRADIENTMAPFX:
+      case CLASSID::WEAVEFX:
+         assign("Profile", "profile");
+         break;
+      case CLASSID::REMAPFX:
+         assign("Profile", "profile");
+         if (const auto value = find_kotuku_attrib(Self, Tag, "preserveColour") ?
+             find_kotuku_attrib(Self, Tag, "preserveColour") : find_kotuku_attrib(Self, Tag, "preserveColor")) {
+            const bool enabled = iequals(*value, "true") or (*value IS "1");
+            const bool disabled = iequals(*value, "false") or (*value IS "0");
+            if (enabled or disabled) {
+               if (const auto field = FindField(Effect, kt::fieldhash("PreserveColour"), nullptr)) {
+                  Effect->set(field, enabled);
+               }
+            }
+            else log.warning("Invalid preserveColour on %s at line %d.", Tag.name(), Tag.LineNo);
+         }
+         break;
+      case CLASSID::PAVINGFX:
+         assign("BevelProfile", "bevelProfile");
+         assign("EdgeProfile", "edgeProfile");
+         break;
+      default:
+         break;
+   }
+}
+
 static void apply_primitive_attributes(extSVG *Self, objFilterEffect *Effect, const XTag &Tag) noexcept
 {
    apply_primitive_colour_space(Effect, Tag);
    apply_primitive_resolution(Self, Effect, Tag);
+   apply_primitive_profiles(Self, Effect, Tag);
 }
 
 static void parse_filter_resampling(extSVG *Self, const XTag &Tag, auto *Effect)
@@ -1231,7 +1303,7 @@ static bool read_effect_period(std::string_view Value, int &Period, int Max = 1 
 //********************************************************************************************************************
 // Read all declarations before applying them so a duplicate target leaves the constant field in effect.
 
-bool svgState::parse_fe_param_maps(objVectorFilter *Filter, objFilterEffect *Effect, const XTag &Tag) noexcept
+bool svgState::parse_fe_param_maps(objVectorFilter *Filter, Object *Target, const XTag &Tag) noexcept
 {
    if (Self->Scene and (Self->Scene->Compliance != VSC::NONE)) return false;
 
@@ -1247,6 +1319,7 @@ bool svgState::parse_fe_param_maps(objVectorFilter *Filter, objFilterEffect *Eff
    };
 
    ankerl::unordered_dense::map<std::string, param_map> maps;
+   const bool is_curve = Target->classID() IS CLASSID::FILTERCURVE;
 
    kt::Log log(__FUNCTION__);
 
@@ -1282,8 +1355,20 @@ bool svgState::parse_fe_param_maps(objVectorFilter *Filter, objFilterEffect *Eff
 
       if (target.empty()) continue;
 
-      std::string key(target);
-      for (auto &c : key) c = char(std::tolower(uint8_t(c)));
+      std::string key;
+
+      if (is_curve) {
+         if (auto error = ((objFilterCurve *)Target)->resolveKey(target, key); error != ERR::Okay) {
+            log.warning("Invalid <%s> target '%.*s' at line %d: %s.", child.name(), int(target.size()),
+               target.data(), child.LineNo, GetErrorMsg(error));
+            continue;
+         }
+      }
+      else {
+         key = target;
+         for (auto &c : key) c = char(std::tolower(uint8_t(c)));
+      }
+
       auto [position, inserted] = maps.try_emplace(std::move(key), map);
 
       if (not inserted) {
@@ -1298,7 +1383,7 @@ bool svgState::parse_fe_param_maps(objVectorFilter *Filter, objFilterEffect *Eff
       if (not map.Valid) continue;
 
       std::string existing;
-      if (acGetKey(Effect, map.Values[TARGET], existing) IS ERR::Okay) {
+      if ((not is_curve) and (acGetKey(Target, map.Values[TARGET], existing) IS ERR::Okay)) {
          log.warning("Duplicate <xvg:param> target '%.*s' at line %d.", int(map.Values[TARGET].size()),
             map.Values[TARGET].data(), map.Line);
          duplicates.push_back(map.Values[TARGET]);
@@ -1309,7 +1394,9 @@ bool svgState::parse_fe_param_maps(objVectorFilter *Filter, objFilterEffect *Eff
       std::string specification = "in=";
 
       if ((source IS "SourceGraphic") or (source IS "SourceAlpha") or (source IS "BackgroundImage") or
-          (source IS "BackgroundAlpha")) specification += source;
+          (source IS "BackgroundAlpha")) {
+         specification += source;
+      }
       else {
          const auto producer = Self->Effects.find(std::string(source));
          if ((producer IS Self->Effects.end()) or (producer->second->Owner != Filter)) {
@@ -1328,15 +1415,15 @@ bool svgState::parse_fe_param_maps(objVectorFilter *Filter, objFilterEffect *Eff
          specification += map.Values[i];
       }
 
-      if (auto error = acSetKey(Effect, map.Values[TARGET], specification); error != ERR::Okay) {
+      if (auto error = acSetKey(Target, map.Values[TARGET], specification); error != ERR::Okay) {
          log.warning("Invalid parameter map for '%s' at line %d: %s.", key.c_str(), map.Line, GetErrorMsg(error));
       }
    }
 
-   for (const auto target : duplicates) acSetKey(Effect, target, "none");
+   for (const auto target : duplicates) acSetKey(Target, target, "none");
 
    std::string bound;
-   return (acGetKey(Effect, "", bound) IS ERR::Okay) and (not bound.empty());
+   return (acGetKey(Target, "", bound) IS ERR::Okay) and (not bound.empty());
 }
 
 //********************************************************************************************************************
@@ -1589,7 +1676,8 @@ template<class FX> ERR svgState::parse_fe_cellular(objVectorFilter *Filter, XTag
 
          default: {
             const auto &name = Tag.Attribs[a].Name;
-            if ((name IS "outputMode") or (kotuku_attrib(Self, Tag, name) IS "outputMode")) {
+            const auto qualified = kotuku_attrib(Self, Tag, name);
+            if ((name IS "outputMode") or (qualified IS "outputMode")) {
                if (iequals("height", val)) fx->setOutputMode(FOM::HEIGHT);
                else if (iequals("image", val)) fx->setOutputMode(FOM::IMAGE);
                else valid = false;
@@ -1598,7 +1686,9 @@ template<class FX> ERR svgState::parse_fe_cellular(objVectorFilter *Filter, XTag
                field_source = kt::font_traits::trim(std::string_view(val));
                valid = not field_source.empty();
             }
-            else valid = read_cellular_attribute(fx, name_hash, val);
+            else if (structure or ((name != "octaveProfile") and (qualified != "octaveProfile"))) {
+               valid = read_cellular_attribute(fx, name_hash, val);
+            }
             break;
          }
       }
@@ -1633,7 +1723,7 @@ template<class FX> ERR svgState::parse_fe_cellular(objVectorFilter *Filter, XTag
 // and leave the field's default in place.
 
 //********************************************************************************************************************
-// Reads a GEZ easing name, as used by the xvg:fePaving profiles and xvg:feGradientMap.  Matching is case-insensitive.
+// Reads a GEZ easing name for xvg:feGradientMap.  Matching is case-insensitive.
 
 static std::optional<GEZ> read_easing(std::string_view Value) noexcept
 {
@@ -1758,16 +1848,6 @@ ERR svgState::parse_fe_paving(objVectorFilter *Filter, XTag &Tag) noexcept
          case SVF_bevelWidth:   valid = set_unit(val, &objPavingFX::setBevelWidth); break;
          case SVF_cornerRadius: valid = set_unit(val, &objPavingFX::setCornerRadius); break;
          case SVF_edgeSoftness: valid = set_unit(val, &objPavingFX::setEdgeSoftness); break;
-
-         case SVF_bevelProfile:
-            if (auto profile = read_easing(val)) fx->setBevelProfile(*profile);
-            else valid = false;
-            break;
-
-         case SVF_edgeProfile:
-            if (auto profile = read_easing(val)) fx->setEdgeProfile(*profile);
-            else valid = false;
-            break;
 
          case SVF_angle:           valid = set_number(val, &objPavingFX::setAngle); break;
          case SVF_rowOffset:       valid = set_number(val, &objPavingFX::setRowOffset); break;
@@ -2395,7 +2475,6 @@ ERR svgState::parse_fe_flow(objVectorFilter *Filter, XTag &Tag) noexcept
          case SVF_mode:
          case strhash("fieldMode"):
          case strhash("fieldChannel"):
-         case strhash("profile"):
          case strhash("combineMode"):
          case strhash("content"):
          case strhash("easing"):
@@ -2714,7 +2793,6 @@ ERR svgState::parse_fe_weave(objVectorFilter *Filter, XTag &Tag) noexcept
             }
             [[fallthrough]];
          case strhash("pattern"):
-         case strhash("profile"):
          case SVF_fillMode:
          case SVF_resampleMethod:
          case strhash("outputMode"): {
@@ -5087,6 +5165,30 @@ void svgState::scan_effect_animations(XTag &Tag, objFilterEffect *Effect) noexce
 
 //********************************************************************************************************************
 
+static bool is_filter_curve_tag(const XTag &Tag)
+{
+   return Tag.isTag() and ((Tag.NamespaceID IS glKotukuSVGNamespace) or (Tag.NamespaceID IS glKotukuNamespace)) and
+      (svg_tag_hash(Tag) IS SVF_kotuku_curve);
+}
+
+static objFilterCurve * parse_filter_curve(objVectorFilter *Filter, const XTag &Tag)
+{
+   const auto name = Tag.attrib("id");
+   const auto expression = Tag.attrib("expression");
+   if ((not name) or name->empty() or (not expression)) {
+      kt::Log(__FUNCTION__).warning("Expected id and expression on %s at line %d.", Tag.name(), Tag.LineNo);
+      return nullptr;
+   }
+
+   kt::Create<objFilterCurve> curve;
+   if (not curve.ok()) return nullptr;
+   if (curve->setName(*name) != ERR::Okay) return nullptr;
+   if (curve->setOwner(Filter) != ERR::Okay) return nullptr;
+   if (curve->setExpression(*expression) != ERR::Okay) return nullptr;
+   if (curve->init() != ERR::Okay) return nullptr;
+   return curve.detach();
+}
+
 void svgState::proc_filter(XTag &Tag) noexcept
 {
    kt::Log log(__FUNCTION__);
@@ -5170,11 +5272,30 @@ void svgState::proc_filter(XTag &Tag) noexcept
          SetName(filter, id);
 
          auto outer_results = std::move(Self->Effects);
+         auto outer_curve_ids = std::move(Self->CurveIDs);
          Self->Effects.clear();
+         Self->CurveIDs.clear();
          scan_definition_animations(Tag, filter);
 
+         // Create the resources before binding any primitives.  Their map producers are known after this filter
+         // has registered its results.
+         std::vector<std::pair<const XTag *, objFilterCurve *>> curves;
+         if (Self->Scene->Compliance IS VSC::NONE) {
+            for (auto &child : Tag.Children) {
+               if (not is_filter_curve_tag(child)) continue;
+               const auto name = child.attrib("id");
+               if (name and Self->CurveIDs.contains(*name)) {
+                  log.warning("Duplicate curve '%s' at line %d.", name->c_str(), child.LineNo);
+               }
+               else if (auto curve = parse_filter_curve(filter, child)) {
+                  Self->CurveIDs.emplace(*name, curve->UID);
+                  curves.emplace_back(&child, curve);
+               }
+            }
+         }
+
          for (auto &child : Tag.Children) {
-            if (not child.isTag() or is_value_animation(svg_tag_hash(child))) continue;
+            if (not child.isTag() or is_filter_curve_tag(child) or is_value_animation(svg_tag_hash(child))) continue;
             log.trace("Parsing filter element '%s'", child.name());
 
             switch(svg_tag_hash(child)) {
@@ -5364,9 +5485,12 @@ void svgState::proc_filter(XTag &Tag) noexcept
             }
          }
 
+         for (const auto &[tag, curve] : curves) parse_fe_param_maps(filter, curve, *tag);
+
          auto &results = Self->FilterResults[filter->UID];
          for (const auto &[name, effect] : Self->Effects) results.emplace(name, effect->UID);
          Self->Effects = std::move(outer_results);
+         Self->CurveIDs = std::move(outer_curve_ids);
 
          if (!Self->Cloning) Self->Scene->addDef(id, filter);
 

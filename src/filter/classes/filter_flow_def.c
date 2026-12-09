@@ -15,15 +15,6 @@ static const struct FieldDef clFlowFXFLD[] = {
    { nullptr, 0 }
 };
 
-static const struct FieldDef clFlowFXFLP[] = {
-   { "Cylinder", 0x00000000 },
-   { "Parabola", 0x00000001 },
-   { "Cosine", 0x00000002 },
-   { "Linear", 0x00000003 },
-   { "Flat", 0x00000004 },
-   { nullptr, 0 }
-};
-
 static const struct FieldDef clFlowFXFLC[] = {
    { "Max", 0x00000000 },
    { "Over", 0x00000001 },

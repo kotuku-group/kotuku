@@ -131,6 +131,26 @@
     </field>
 
     <field>
+      <name>OctaveCurve</name>
+      <comment>Provides direct access to the <class name="FilterCurve">FilterCurve</class> used by <fl>OctaveProfile</fl>.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type class="FilterCurve">*FilterCurve</type>
+      <description>
+<p>Assign a shared curve or NULL to clear the profile.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>OctaveProfile</name>
+      <comment>Shapes each cellular noise octave before weighted accumulation.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type>STRING</type>
+      <description>
+<p>The curve receives the octave value clamped to the unit interval.  Assign an expression, preset or a <code>#name</code> reference to a filter-owned <class name="FilterCurve">FilterCurve</class>.  Reading returns the canonical expression.  Assign an empty string to restore the original octave values.  Requires scene compliance <code>NONE</code>.</p>
+      </description>
+    </field>
+
+    <field>
       <name>Octaves</name>
       <comment>The number of independently seeded layers.</comment>
       <access read="R" write="S">Read/Set</access>

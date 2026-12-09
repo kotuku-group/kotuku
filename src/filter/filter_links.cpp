@@ -16,6 +16,13 @@ ERR filter_input_error(const extFilterEffect *Effect, filter_input_role Role, si
       return Error;
    }
 
+   if (Role IS filter_input_role::CURVE_PARAM) {
+      const auto slot = find_filter_curve_slot(Effect, curve_input_slot(Slot));
+      log.warning("%s #%d %s map[%zu]: %s (producer #%d).", class_name, Effect->UID, slot ? slot->Name : "Curve",
+         curve_input_map(Slot), Reason, Producer);
+      return Error;
+   }
+
    if ((Role IS filter_input_role::MERGE) or (Role IS filter_input_role::PARAMETER) or
        (Role IS filter_input_role::PARTICLE)) {
       const auto field = (Role IS filter_input_role::MERGE) ? "SourceList" :
@@ -138,6 +145,7 @@ void unlink_filter_effect(extFilterEffect *Effect)
       effect_modified(Binding.Consumer);
       return true;
    });
+   clear_curve_references(filter, Effect);
 
    // Free the removed effect's cached results.  Any that are pinned by an aborted draw age out of the cache.
 
