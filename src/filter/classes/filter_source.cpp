@@ -505,9 +505,9 @@ static const FieldArray clSourceFXFields[] = {
 
 //********************************************************************************************************************
 
-ERR init_sourcefx(void)
+ERR init_sourcefx(OBJECTPTR &Class)
 {
-   clSourceFX = objMetaClass::create::global(
+   Class = objMetaClass::create::global(
       fl::BaseClassID(CLASSID::FILTEREFFECT),
       fl::ClassID(CLASSID::SOURCEFX),
       fl::Name("SourceFX"),
@@ -517,7 +517,7 @@ ERR init_sourcefx(void)
       fl::Size(sizeof(extSourceFX)),
       fl::Path(MOD_PATH));
 
-   return clSourceFX ? ERR::Okay : ERR::AddClass;
+   return Class ? ERR::Okay : ERR::AddClass;
 }
 
 //********************************************************************************************************************

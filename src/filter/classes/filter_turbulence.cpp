@@ -1440,9 +1440,9 @@ static const FieldArray clTurbulenceFXFields[] = {
 
 //********************************************************************************************************************
 
-ERR init_turbulencefx(void)
+ERR init_turbulencefx(OBJECTPTR &Class)
 {
-   clTurbulenceFX = objMetaClass::create::global(
+   Class = objMetaClass::create::global(
       fl::BaseClassID(CLASSID::FILTEREFFECT),
       fl::ClassID(CLASSID::TURBULENCEFX),
       fl::Name("TurbulenceFX"),
@@ -1452,7 +1452,7 @@ ERR init_turbulencefx(void)
       fl::Size(sizeof(extTurbulenceFX)),
       fl::Path(MOD_PATH));
 
-   return clTurbulenceFX ? ERR::Okay : ERR::AddClass;
+   return Class ? ERR::Okay : ERR::AddClass;
 }
 
 //********************************************************************************************************************

@@ -264,6 +264,7 @@ end
    xml = filter.effectXML
    assert(xml.find('in2="SourceAlpha"', 0, true) and xml.find('in3="SourceGraphic"', 0, true),
       f'A ternary operator must export in2 and in3: {xml}')
+   assert(b.xmlDef.find('in3="SourceGraphic"', 0, true), f'XMLDef must include the third operand: {b.xmlDef}')
 end
 
 -- POSITION generates pixel-centre positions normalised to its subregion.  It reads no operands, exports no input and

@@ -22,7 +22,6 @@ class filter_cache_hasher {
       Hi = hi ^ (lo << 13);
    }
 
-   void mix_i64(int64_t Value) noexcept { mix_u64(uint64_t(Value)); }
    void mix_u32(uint32_t Value) noexcept { mix_u64(uint64_t(Value)); }
    void mix_i32(int32_t Value) noexcept { mix_u64(uint64_t(uint32_t(Value))); }
    void mix_bool(bool Value) noexcept { mix_u64(Value ? 1ULL : 0ULL); }
@@ -147,10 +146,6 @@ class filter_step_cache {
    filter_cache_entry * insert(const filter_cache_key &Key, OBJECTID EffectUID, const TClipRectangle<int> &VectorClip,
       filter_surface *Surface, const filter_surface_view &View, size_t InitialPins = 0,
       filter_surface **EvictedFreeList = nullptr) noexcept;
-
-   void pin(filter_cache_entry *Entry) noexcept {
-      if (Entry) Entry->PinCount++;
-   }
 
    void unpin(filter_cache_entry *Entry) noexcept {
       if (Entry and (Entry->PinCount > 0)) Entry->PinCount--;

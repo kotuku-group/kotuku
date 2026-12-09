@@ -97,6 +97,9 @@ static constexpr std::array glScatterParams {
       filter_param_kind::DOUBLE, filter_param_cadence::POINT, 0.0, SCATTER_MAX_ASPECT, FEM::CLAMP }
 };
 
+static ERR bind_scatter_xml(const extFilterEffect &Effect, filter_xml_element &Element,
+   const filter_positions &Positions, size_t Consumer, std::span<filter_xml_element> Graph);
+
 class extScatterFX : public extFilterEffect {
    public:
    static constexpr CLASSID CLASS_ID = CLASSID::SCATTERFX;
@@ -140,11 +143,14 @@ class extScatterFX : public extFilterEffect {
    std::vector<objFilterEffect *> Producers; // Resolved EffectID of each REFERENCE entry, otherwise null
 
    std::array<filter_named_input, 1> MapInputs = {{
-      { "Background", { .ContributesRegion = false, .Optional = true, .ValidateProducerFormat = true } }
+      { "Background", { .ContributesRegion = false, .Optional = true, .ValidateProducerFormat = true },
+         "background" }
    }};
    filter_named_input &BackgroundInput = MapInputs[0];
    filter_effect_extension Extension = {
-      std::span(MapInputs), filter_surface_format::RGBA8, nullptr, glScatterParams
+      .Inputs = MapInputs,
+      .Params = glScatterParams,
+      .BindXML = bind_scatter_xml
    };
 
    extScatterFX(objMetaClass *ClassPtr, OBJECTID ObjectID) noexcept : extFilterEffect(ClassPtr, ObjectID) {
@@ -2126,9 +2132,9 @@ static const FieldArray clScatterFXFields[] = {
 
 //********************************************************************************************************************
 
-ERR init_scatterfx(void)
+ERR init_scatterfx(OBJECTPTR &Class)
 {
-   clScatterFX = objMetaClass::create::global(
+   Class = objMetaClass::create::global(
       fl::BaseClassID(CLASSID::FILTEREFFECT),
       fl::ClassID(CLASSID::SCATTERFX),
       fl::Name("ScatterFX"),
@@ -2138,20 +2144,10 @@ ERR init_scatterfx(void)
       fl::Size(sizeof(extScatterFX)),
       fl::Path(MOD_PATH));
 
-   return clScatterFX ? ERR::Okay : ERR::AddClass;
+   return Class ? ERR::Okay : ERR::AddClass;
 }
 
 //********************************************************************************************************************
-
-filter_operation describe_scatterfx(const extFilterEffect *Effect)
-{
-   return {
-      .Inputs = filter_inputs::SCATTER,
-      .Format = ((const extScatterFX *)Effect)->OutputMode IS FOM::HEIGHT ?
-                filter_surface_format::SCALAR_F32 : filter_surface_format::RGBA8,
-      .NumericClipValue = 0.0f
-   };
-}
 
 void clear_scatterfx_references(extFilterEffect *Effect, objFilterEffect *Producer)
 {
@@ -2195,8 +2191,11 @@ void scatterfx_particle_source_rect(const extFilterEffect *Effect, size_t Index,
 // Maps are sampled at the centres of drawn particles and at the centres of any neighbours that can block them.
 // Include the anti-aliased fringe and allow one more pixel for bilinear sampling.
 
-std::pair<double, double> scatter_map_reach(const extFilterEffect *Base, const filter_render_context &Render)
+static std::pair<double, double> scatter_map_reach(const extFilterEffect *Base,
+   const filter_render_context &Render, bool PointSampled, bool)
 {
+   if (not PointSampled) return {};
+
    const auto &effect = *(const extScatterFX *)Base;
    const bool bounding_box = Render.PrimitiveUnits IS VUNIT::BOUNDING_BOX;
    const double scale_x = bounding_box ? Render.ClientBounds.width() : 1.0;
@@ -2219,21 +2218,30 @@ std::pair<double, double> scatter_map_reach(const extFilterEffect *Base, const f
    return { radius * std::hypot(to_scene.sx, to_scene.shx) + 3, radius * std::hypot(to_scene.shy, to_scene.sy) + 3 };
 }
 
+//********************************************************************************************************************
+
+filter_operation describe_scatterfx(const extFilterEffect *Effect)
+{
+   return {
+      .Inputs = filter_inputs::SCATTER,
+      .Format = ((const extScatterFX *)Effect)->OutputMode IS FOM::HEIGHT ?
+                filter_surface_format::SCALAR_F32 : filter_surface_format::RGBA8,
+      .NumericClipValue = 0.0f,
+      .PointReach = scatter_map_reach
+   };
+}
+
 #ifdef UNIT_TESTS
 #include "../filter_oklch.h"
 #include "../tests/unit_filter_scatter.cpp"
 #endif
 
-ERR bind_scatter_xml(const extFilterEffect &Base, filter_xml_element &Element, const filter_positions &Positions,
-   size_t Consumer, std::span<filter_xml_element> Graph)
+static ERR bind_scatter_xml(const extFilterEffect &Effect, filter_xml_element &Element,
+   const filter_positions &Positions, size_t Consumer, std::span<filter_xml_element> Graph)
 {
-   const auto &effect = (const extScatterFX &)Base;
-   const auto &background = effect.BackgroundInput;
-   if (background.Source != VSF::NONE) {
-      if (auto error = bind_filter_xml_input(Element, "background", background.Source, background.Reference,
-          Positions, Consumer, Graph); error != ERR::Okay) return error;
-   }
+   if (not Effect.Filter) return ERR::InvalidState;
 
+   const auto &effect = (const extScatterFX &)Effect;
    for (size_t i = 0; i < effect.Particles.size(); i++) {
       const auto &particle = effect.Particles[i];
       auto &node = Element.child("xvg:particle");

@@ -145,6 +145,14 @@ static ERR parse_filter_param_endpoint(std::string_view Token, const filter_para
 
 static constexpr char glParamWhitespace[] = " \t\r\n\f\v";
 
+static std::string_view trim_param_whitespace(std::string_view Value)
+{
+   const auto first = Value.find_first_not_of(glParamWhitespace);
+   if (first IS std::string_view::npos) return {};
+   const auto last = Value.find_last_not_of(glParamWhitespace);
+   return Value.substr(first, last - first + 1);
+}
+
 // Parses a parameter map definition into Binding.  Binding.Desc must be set.  If Binding.Consumer is set, the producer
 // must be an earlier live sibling of the consumer; otherwise, as for FilterCurve maps, it may be any live effect of
 // Filter, and the planner checks the order for each step that reads the map.
@@ -225,8 +233,7 @@ static ERR parse_filter_param(extVectorFilter *Filter, std::string_view Value, f
 ERR parse_filter_param_binding(extVectorFilter *Filter, std::string_view Value, filter_param_binding &Binding)
 {
    if ((not Filter) or (not Binding.Desc)) return ERR::NullArgs;
-   Value = Value.substr(0, Value.find_last_not_of(glParamWhitespace) + 1);
-   Value.remove_prefix(std::min(Value.size(), Value.find_first_not_of(glParamWhitespace)));
+   Value = trim_param_whitespace(Value);
    if (Value.empty()) return ERR::Syntax;
    return parse_filter_param(Filter, Value, Binding);
 }
@@ -243,8 +250,7 @@ ERR set_filter_param(extFilterEffect *Effect, std::string_view Key, std::string_
    auto &maps = filter->ParamMaps;
    const auto bindings = filter_param_bindings(Effect);
    const auto binding = std::ranges::find(bindings, desc, &filter_param_binding::Desc);
-   Value = Value.substr(0, Value.find_last_not_of(glParamWhitespace) + 1);
-   Value.remove_prefix(std::min(Value.size(), Value.find_first_not_of(glParamWhitespace)));
+   Value = trim_param_whitespace(Value);
    if (Value.empty() or kt::iequals(Value, "none")) {
       if (binding IS bindings.end()) return ERR::Okay;
       maps.erase(binding);
@@ -343,6 +349,22 @@ void format_filter_param_binding(const filter_param_binding &Binding, std::strin
 }
 
 //********************************************************************************************************************
+// Resolves a slot.path key.  NoSupport lets the caller try other key forms; FieldNotSet means the slot is unbound.
+
+ERR resolve_effect_curve_key(const extFilterEffect *Effect, std::string_view Key, extFilterCurve *&Curve,
+   std::string_view &Path)
+{
+   const auto dot = Key.find('.');
+   if (dot IS std::string_view::npos) return ERR::NoSupport;
+   const auto slot = find_filter_curve_slot(Effect, Key.substr(0, dot));
+   if (not slot) return ERR::NoSupport;
+   Curve = slot->Get(Effect);
+   if (not Curve) return ERR::FieldNotSet;
+   Path = Key.substr(dot + 1);
+   return ERR::Okay;
+}
+
+//********************************************************************************************************************
 // Routes a VectorFilter key to the object that handles it.  The key is tried in the following order:
 //
 //   1. <effect>.<param>, splitting at the last full stop, for a parameter map of the effect.  Effect names that
@@ -371,13 +393,8 @@ ERR resolve_filter_key(extVectorFilter *Filter, std::string_view Key, filter_key
    for (auto dot = Key.find('.'); dot < split; dot = Key.find('.', dot + 1)) {
       extFilterEffect *candidate;
       if (find_filter_effect(Filter, Key.substr(0, dot), candidate) != ERR::Okay) continue;
-      const auto rest = Key.substr(dot + 1);
-      const auto slot_end = rest.find('.');
-      if ((slot_end IS std::string_view::npos) or (not find_filter_curve_slot(candidate, rest.substr(0, slot_end)))) {
-         continue;
-      }
-      Route = { .Effect = candidate, .Key = rest, .CurveSlot = true };
-      return ERR::Okay;
+      const auto error = resolve_effect_curve_key(candidate, Key.substr(dot + 1), Route.Curve, Route.Key);
+      if (error != ERR::NoSupport) return error;
    }
 
    for (auto dot = Key.find('.'); dot != std::string_view::npos; dot = Key.find('.', dot + 1)) {

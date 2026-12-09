@@ -113,7 +113,7 @@ class extGaborFX : public extFilterEffect {
 
    filter_named_input FieldInput { "Field", { .Kind = filter_input_kind::VECTOR_MAP, .ContributesRegion = false,
       .Optional = true, .XChannel = filter_map_channel::RED, .YChannel = filter_map_channel::GREEN,
-      .Interpolation = filter_interpolation::BILINEAR, .Edge = FEM::CLAMP, .WholeProducer = true } };
+      .Interpolation = filter_interpolation::BILINEAR, .Edge = FEM::CLAMP, .WholeProducer = true }, "field" };
 
    filter_effect_extension Extension {
       .Inputs = { &FieldInput, 1 },
@@ -966,9 +966,9 @@ static const FieldArray clGaborFXFields[] = {
 
 //********************************************************************************************************************
 
-ERR init_gaborfx(void)
+ERR init_gaborfx(OBJECTPTR &Class)
 {
-   clGaborFX = objMetaClass::create::global(
+   Class = objMetaClass::create::global(
       fl::BaseClassID(CLASSID::FILTEREFFECT),
       fl::ClassID(CLASSID::GABORFX),
       fl::Name("GaborFX"),
@@ -978,7 +978,25 @@ ERR init_gaborfx(void)
       fl::Size(sizeof(extGaborFX)),
       fl::Path(MOD_PATH));
 
-   return clGaborFX ? ERR::Okay : ERR::AddClass;
+   return Class ? ERR::Okay : ERR::AddClass;
+}
+
+//********************************************************************************************************************
+// Distance in scene pixels by which a parameter map must extend beyond the drawn area to reach every impulse centre.
+
+static std::pair<double, double> gabor_map_reach(const extFilterEffect *Base,
+   const filter_render_context &Render, bool, bool)
+{
+   const auto &fx = *(const extGaborFX *)Base;
+   primitive_frame frame;
+   if (not frame.init(Render)) return {};
+   const auto domain = frame.map(Render.FilterRegion);
+   const double diagonal = filter_render_context::normalised_diagonal(domain.width(), domain.height());
+   const double radius = resolve_unit(fx.Wavelength, diagonal) * fx.KernelCycles;
+   const auto transform = frame.transform(Render.ToScene);
+   const double pixel = fx.Mode IS GBM::GABOR ? std::sqrt(0.5 * gabor::LOG20) : 0;
+   return { std::hypot(radius * std::hypot(transform.sx, transform.shx), pixel) + 1,
+      std::hypot(radius * std::hypot(transform.shy, transform.sy), pixel) + 1 };
 }
 
 //********************************************************************************************************************
@@ -1003,23 +1021,7 @@ filter_operation describe_gaborfx(const extFilterEffect *Effect)
       },
       .Format = ((const extGaborFX *)Effect)->OutputMode IS FOM::HEIGHT ?
                 filter_surface_format::SCALAR_F32 : filter_surface_format::RGBA8,
-      .LocalCoordinates = true
+      .LocalCoordinates = true,
+      .PointReach = gabor_map_reach
    };
-}
-
-//********************************************************************************************************************
-// Distance in scene pixels by which a parameter map must extend beyond the drawn area to reach every impulse centre.
-
-std::pair<double, double> gabor_map_reach(const extFilterEffect *Base, const filter_render_context &Render)
-{
-   const auto &fx = *(const extGaborFX *)Base;
-   primitive_frame frame;
-   if (not frame.init(Render)) return {};
-   const auto domain = frame.map(Render.FilterRegion);
-   const double diagonal = filter_render_context::normalised_diagonal(domain.width(), domain.height());
-   const double radius = resolve_unit(fx.Wavelength, diagonal) * fx.KernelCycles;
-   const auto transform = frame.transform(Render.ToScene);
-   const double pixel = fx.Mode IS GBM::GABOR ? std::sqrt(0.5 * gabor::LOG20) : 0;
-   return { std::hypot(radius * std::hypot(transform.sx, transform.shx), pixel) + 1,
-      std::hypot(radius * std::hypot(transform.shy, transform.sy), pixel) + 1 };
 }

@@ -174,9 +174,9 @@ class extWeaveFX : public extFilterEffect {
 
    std::array<filter_named_input, 2> MapInputs = {{
       { "WarpMap", { .ContributesRegion = false, .Optional = true, .ValidateProducerFormat = true,
-         .WholeProducer = true } },
+         .WholeProducer = true }, "warpMap", true },
       { "WeftMap", { .ContributesRegion = false, .Optional = true, .ValidateProducerFormat = true,
-         .WholeProducer = true } }
+         .WholeProducer = true }, "weftMap", true }
    }};
 
    static bool slot_active(const extFilterEffect *Effect, size_t Slot) {
@@ -1671,9 +1671,9 @@ static const FieldArray clWeaveFXFields[] = {
 
 //********************************************************************************************************************
 
-ERR init_weavefx(void)
+ERR init_weavefx(OBJECTPTR &Class)
 {
-   clWeaveFX = objMetaClass::create::global(
+   Class = objMetaClass::create::global(
       fl::BaseClassID(CLASSID::FILTEREFFECT),
       fl::ClassID(CLASSID::WEAVEFX),
       fl::Name("WeaveFX"),
@@ -1683,7 +1683,7 @@ ERR init_weavefx(void)
       fl::Size(sizeof(extWeaveFX)),
       fl::Path(MOD_PATH));
 
-   return clWeaveFX ? ERR::Okay : ERR::AddClass;
+   return Class ? ERR::Okay : ERR::AddClass;
 }
 
 //********************************************************************************************************************
@@ -1694,10 +1694,7 @@ filter_operation describe_weavefx(const extFilterEffect *Effect)
       .Inputs = filter_inputs::GENERATOR,
       .Format = ((const extWeaveFX *)Effect)->Extension.Format,
       .NumericClipValue = 0.0f,
-      .LocalCoordinates = true
+      .LocalCoordinates = true,
+      .ViewportOffsetKeyed = true
    };
 }
-
-#ifdef UNIT_TESTS
-#include "../tests/unit_filter_weave.cpp"
-#endif

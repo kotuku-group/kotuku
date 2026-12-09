@@ -741,9 +741,9 @@ static const FieldArray clRadialBlurFXFields[] = {
 
 //********************************************************************************************************************
 
-ERR init_radialblurfx(void)
+ERR init_radialblurfx(OBJECTPTR &Class)
 {
-   clRadialBlurFX = objMetaClass::create::global(
+   Class = objMetaClass::create::global(
       fl::BaseClassID(CLASSID::FILTEREFFECT),
       fl::ClassID(CLASSID::RADIALBLURFX),
       fl::Name("RadialBlurFX"),
@@ -753,7 +753,7 @@ ERR init_radialblurfx(void)
       fl::Size(sizeof(extRadialBlurFX)),
       fl::Path(MOD_PATH));
 
-   return clRadialBlurFX ? ERR::Okay : ERR::AddClass;
+   return Class ? ERR::Okay : ERR::AddClass;
 }
 
 //********************************************************************************************************************

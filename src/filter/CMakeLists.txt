@@ -78,12 +78,16 @@ set (filter_sources
 if (UNIT_TESTS)
    list (APPEND filter_sources
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_contour.cpp"
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_derivatives.cpp"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_gabor.cpp"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_sampling.cpp"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_halftone.cpp"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_motionblur.cpp"
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_percentile.cpp"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_radialblur.cpp"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_resample.cpp"
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_symmetry.cpp"
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_weave.cpp"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_cache.cpp")
 endif ()
 

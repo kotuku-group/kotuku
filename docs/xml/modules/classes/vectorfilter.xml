@@ -215,11 +215,11 @@ check filter.mtEvaluate(64, 64, nil, field)
 
     <field>
       <name>Inherit</name>
-      <comment>Inherit attributes from a VectorFilter referenced here.</comment>
+      <comment>Reference to another VectorFilter for attribute inheritance.</comment>
       <access read="R" write="S">Read/Set</access>
       <type class="VectorFilter">*VectorFilter</type>
       <description>
-<p>Attributes can be inherited from another filter by referencing that gradient in this field.  This feature is provided primarily for the purpose of simplifying SVG compatibility and its use may result in an unnecessary performance penalty.</p>
+<p>This field is provided for SVG filter compatibility.</p>
       </description>
     </field>
 

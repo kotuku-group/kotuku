@@ -203,7 +203,7 @@ ERR acquire_numeric_target(extVectorFilter *Filter, filter_step &Step)
    size_t bytes;
    int stride;
 
-   const size_t pixel_bytes = filter_components(Step.Format) * sizeof(float);
+   const size_t pixel_bytes = filter_pixel_bytes(Step.Format);
    if (auto error = filter_surface_size(clip.width(), clip.height(), pixel_bytes, bytes, stride); error != ERR::Okay) {
       return error;
    }

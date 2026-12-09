@@ -7806,7 +7806,7 @@ class objVectorFilter : public Object {
    Unit   Width;                 // The width of the filter area.  Can be expressed as a fixed or scaled coordinate.
    Unit   Height;                // The height of the filter area.  Can be expressed as a fixed or scaled coordinate.
    double Opacity;               // The opacity of the filter.
-   objVectorFilter * Inherit;    // Inherit attributes from a VectorFilter referenced here.
+   objVectorFilter * Inherit;    // Reference to another VectorFilter for attribute inheritance.
    int    ResX;                  // Stores the requested horizontal filter resolution for compatibility.
    int    ResY;                  // Stores the requested vertical filter resolution for compatibility.
    VUNIT  Units;                 // Defines the coordinate system for X, Y, Width and Height.

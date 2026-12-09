@@ -172,8 +172,7 @@ filter_cache_key compute_step_cache_key(const filter_render_context &Render, con
    hasher.mix_bool(Render.Bounded);
    hasher.mix_rect(Step.RequiredOutput);
    hasher.mix_bool(Step.CaptureInputs);
-   if (Render.LocalCoordinates and Step.Effect and Step.Effect->Class and
-       (Step.Effect->classID() IS CLASSID::WEAVEFX)) {
+   if (Render.LocalCoordinates and Step.Operation.ViewportOffsetKeyed) {
       hasher.mix_i32(Render.ViewportOffsetX);
       hasher.mix_i32(Render.ViewportOffsetY);
    }

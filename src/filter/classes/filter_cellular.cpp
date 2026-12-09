@@ -805,9 +805,9 @@ static const FieldArray clCellularFXFields[] = {
 
 //********************************************************************************************************************
 
-ERR init_cellularfx(void)
+ERR init_cellularfx(OBJECTPTR &Class)
 {
-   clCellularFX = objMetaClass::create::global(
+   Class = objMetaClass::create::global(
       fl::BaseClassID(CLASSID::FILTEREFFECT),
       fl::ClassID(CLASSID::CELLULARFX),
       fl::Name("CellularFX"),
@@ -817,7 +817,7 @@ ERR init_cellularfx(void)
       fl::Size(sizeof(extCellularFX)),
       fl::Path(MOD_PATH));
 
-   return clCellularFX ? ERR::Okay : ERR::AddClass;
+   return Class ? ERR::Okay : ERR::AddClass;
 }
 
 //********************************************************************************************************************
