@@ -102,11 +102,12 @@ configure_file (tiri_keywords.h.in tiri_keywords.h @ONLY)
 foreach (SCINTILLA_TEST document render scroll repaint keyboard clipboard margins highlighting
       completion hidpi mouse drag_drop changes diagnostics policy)
    flute_test (scintilla_${SCINTILLA_TEST}
-      "${PROJECT_SOURCE_DIR}/src/scintilla/tests/test_scintilla_${SCINTILLA_TEST}.tiri")
+      "${PROJECT_SOURCE_DIR}/src/scintilla/tests/test_scintilla_${SCINTILLA_TEST}.tiri" LABELS suite_graphics)
 endforeach ()
 
-flute_test (scintilla_v5_lifecycle "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_lifecycle.tiri")
-flute_test (scintilla_v5_rendering "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_rendering.tiri")
-flute_test (scintilla_v5_input "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_input.tiri")
-flute_test (scintilla_v5_lexer_state "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_lexers.tiri")
-flute_test (scintilla_lexer_configuration "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_lexer_configuration.tiri")
+flute_test (scintilla_v5_lifecycle "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_lifecycle.tiri" LABELS suite_graphics)
+flute_test (scintilla_v5_rendering "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_rendering.tiri" LABELS suite_graphics)
+flute_test (scintilla_v5_input "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_input.tiri" LABELS suite_graphics)
+flute_test (scintilla_v5_lexer_state "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_lexers.tiri" LABELS suite_graphics)
+flute_test (scintilla_lexer_configuration "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_lexer_configuration.tiri"
+   LABELS suite_graphics)

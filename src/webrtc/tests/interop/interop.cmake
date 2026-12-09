@@ -76,7 +76,7 @@ if (BUILD_TESTS)
                   "${CMAKE_CURRENT_BINARY_DIR}/interop/sctp_${DTLS_ROLE}.json"
                WORKING_DIRECTORY "${CMAKE_INSTALL_PREFIX}")
             set_tests_properties (webrtc_native_sctp_${DTLS_ROLE} PROPERTIES
-               LABELS webrtc_interop TIMEOUT 30 RUN_SERIAL TRUE
+               LABELS "webrtc_interop;suite_network" TIMEOUT 30 RUN_SERIAL TRUE
                ENVIRONMENT "NODE_PATH=${WEBRTC_INTEROP_NODE_PATH}")
          endforeach ()
       endif ()
@@ -88,7 +88,7 @@ if (BUILD_TESTS)
             "${CMAKE_CURRENT_BINARY_DIR}/interop/public_channels_interop.json"
          WORKING_DIRECTORY "${CMAKE_INSTALL_PREFIX}")
       set_tests_properties (webrtc_public_channels_interop PROPERTIES
-         LABELS webrtc_interop TIMEOUT 180 RUN_SERIAL TRUE
+         LABELS "webrtc_interop;suite_network" TIMEOUT 180 RUN_SERIAL TRUE
          ENVIRONMENT "NODE_PATH=${WEBRTC_INTEROP_NODE_PATH}")
 
       if (WEBRTC_CHROME_EXECUTABLE)
@@ -109,7 +109,7 @@ if (WEBRTC_BROWSER_AVAILABLE)
       "${WEBRTC_ORIGO}"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/interop/mdns_signalling.tiri"
       "${WEBRTC_CHROME_EXECUTABLE}" "${CMAKE_CURRENT_BINARY_DIR}/interop/mdns.json")
-   set_tests_properties (webrtc_mdns_interop PROPERTIES LABELS webrtc_mdns_interop
+   set_tests_properties (webrtc_mdns_interop PROPERTIES LABELS "webrtc_mdns_interop;suite_network"
       TIMEOUT 120 RUN_SERIAL TRUE ENVIRONMENT "NODE_PATH=${WEBRTC_INTEROP_NODE_PATH}")
 
    add_test (NAME webrtc_mdns_channels_interop COMMAND "${NODE_EXECUTABLE}"
@@ -117,7 +117,7 @@ if (WEBRTC_BROWSER_AVAILABLE)
       "${WEBRTC_ORIGO}"
       "${PROJECT_SOURCE_DIR}/examples/webrtc/signalling.tiri"
       "${WEBRTC_CHROME_EXECUTABLE}" "${CMAKE_CURRENT_BINARY_DIR}/interop/mdns_channels.json" MDNS)
-   set_tests_properties (webrtc_mdns_channels_interop PROPERTIES LABELS webrtc_mdns_interop
+   set_tests_properties (webrtc_mdns_channels_interop PROPERTIES LABELS "webrtc_mdns_interop;suite_network"
       TIMEOUT 120 RUN_SERIAL TRUE ENVIRONMENT "NODE_PATH=${WEBRTC_INTEROP_NODE_PATH}")
 endif ()
 
@@ -144,7 +144,7 @@ if (BUILD_TESTS AND TARGET test_webrtc_public_turn AND WEBRTC_TURN_SERVER AND WE
    endif ()
    add_test (NAME webrtc_turn_integration COMMAND "${Python3_EXECUTABLE}"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/interop/run_turn_fixture.py" ${TURN_FIXTURE_ARGS})
-   set_tests_properties (webrtc_turn_integration PROPERTIES LABELS webrtc_turn_integration
+   set_tests_properties (webrtc_turn_integration PROPERTIES LABELS "webrtc_turn_integration;suite_network"
       TIMEOUT 480 RUN_SERIAL TRUE ENVIRONMENT "NODE_PATH=${WEBRTC_INTEROP_NODE_PATH}")
 
    # Direct-path loss and TLS shutdown stress use the LD_PRELOAD interposer built by the module CMakeLists.
@@ -156,7 +156,8 @@ if (BUILD_TESTS AND TARGET test_webrtc_public_turn AND WEBRTC_TURN_SERVER AND WE
          "${CMAKE_CURRENT_SOURCE_DIR}/tests/interop/test_linux_tls_shutdown.py"
          --origo "${WEBRTC_ORIGO}" --openssl "${OPENSSL_EXECUTABLE}"
          --evidence "${CMAKE_CURRENT_BINARY_DIR}/interop/tls_shutdown")
-      set_tests_properties (webrtc_tls_shutdown_stress PROPERTIES LABELS webrtc TIMEOUT 180 RUN_SERIAL TRUE)
+      set_tests_properties (webrtc_tls_shutdown_stress PROPERTIES
+         LABELS "webrtc;suite_network" TIMEOUT 180 RUN_SERIAL TRUE)
    endif ()
 endif ()
 
@@ -182,7 +183,7 @@ if (WEBRTC_TEST_RELAY_NAMESPACE)
       --origo "${WEBRTC_ORIGO}" --public-turn "${PUBLIC_TURN_PROGRAM}"
       --chrome "${WEBRTC_CHROME_EXECUTABLE}"
       --evidence "${CMAKE_CURRENT_BINARY_DIR}/interop/firewall")
-   set_tests_properties (webrtc_firewall_relay PROPERTIES LABELS webrtc_topology
+   set_tests_properties (webrtc_firewall_relay PROPERTIES LABELS "webrtc_topology;suite_network"
       TIMEOUT 1150 RUN_SERIAL TRUE ENVIRONMENT "NODE_PATH=${WEBRTC_INTEROP_NODE_PATH}")
 endif ()
 
@@ -193,7 +194,7 @@ if (WEBRTC_TEST_DNS_NAMESPACE)
    find_package (Python3 COMPONENTS Interpreter REQUIRED)
    add_test (NAME webrtc_dns_teardown COMMAND "${Python3_EXECUTABLE}"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/interop/test_linux_dns_close.py" --probe "${PUBLIC_TURN_PROGRAM}")
-   set_tests_properties (webrtc_dns_teardown PROPERTIES LABELS webrtc TIMEOUT 45
+   set_tests_properties (webrtc_dns_teardown PROPERTIES LABELS "webrtc;suite_network" TIMEOUT 45
       WORKING_DIRECTORY "${CMAKE_INSTALL_PREFIX}")
 endif ()
 
@@ -205,11 +206,11 @@ if (WEBRTC_TEST_INTERFACE_NAMESPACE)
    add_test (NAME webrtc_interface_notifications COMMAND "${WEBRTC_ORIGO}"
       "${FLUTE_SCRIPT}" "file=${CMAKE_CURRENT_SOURCE_DIR}/tests/interop/test_interface_notifications.tiri"
       "monitor=$<TARGET_FILE:test_webrtc_interface_monitor>" --log-warning --gfx-driver=headless)
-   set_tests_properties (webrtc_interface_notifications PROPERTIES LABELS webrtc TIMEOUT 30)
+   set_tests_properties (webrtc_interface_notifications PROPERTIES LABELS "webrtc;suite_network" TIMEOUT 30)
    add_test (NAME webrtc_ipv6_path_removal COMMAND "${Python3_EXECUTABLE}"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/interop/test_linux_path_removal.py" --probe "${PUBLIC_TURN_PROGRAM}"
       --evidence "${CMAKE_CURRENT_BINARY_DIR}/interop/ipv6_path_removal")
-   set_tests_properties (webrtc_ipv6_path_removal PROPERTIES LABELS webrtc_topology TIMEOUT 95
+   set_tests_properties (webrtc_ipv6_path_removal PROPERTIES LABELS "webrtc_topology;suite_network" TIMEOUT 95
       WORKING_DIRECTORY "${CMAKE_INSTALL_PREFIX}")
 endif ()
 
@@ -225,24 +226,27 @@ if (WEBRTC_TEST_WINDOWS_NOTIFICATIONS)
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/interop/test_windows_notifications.py"
       --monitor "$<TARGET_FILE:test_webrtc_interface_monitor>"
       --origo "${WEBRTC_ORIGO}")
-   set_tests_properties (webrtc_windows_notifications PROPERTIES LABELS webrtc TIMEOUT 180 RUN_SERIAL TRUE)
+   set_tests_properties (webrtc_windows_notifications PROPERTIES
+      LABELS "webrtc;suite_network" TIMEOUT 180 RUN_SERIAL TRUE)
    add_test (NAME webrtc_windows_path_removal COMMAND "${Python3_EXECUTABLE}"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/interop/test_windows_path_removal.py"
       --probe "${PUBLIC_TURN_PROGRAM}"
       --evidence "${CMAKE_CURRENT_BINARY_DIR}/interop/windows_path_removal")
-   set_tests_properties (webrtc_windows_path_removal PROPERTIES LABELS webrtc TIMEOUT 120 RUN_SERIAL TRUE)
+   set_tests_properties (webrtc_windows_path_removal PROPERTIES
+      LABELS "webrtc;suite_network" TIMEOUT 120 RUN_SERIAL TRUE)
    add_test (NAME webrtc_windows_dns_close COMMAND "${Python3_EXECUTABLE}"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/interop/test_windows_dns_close.py"
       --probe "${PUBLIC_TURN_PROGRAM}")
-   set_tests_properties (webrtc_windows_dns_close PROPERTIES LABELS webrtc TIMEOUT 90 RUN_SERIAL TRUE)
+   set_tests_properties (webrtc_windows_dns_close PROPERTIES LABELS "webrtc;suite_network" TIMEOUT 90 RUN_SERIAL TRUE)
    add_test (NAME webrtc_windows_dns_capacity COMMAND "${Python3_EXECUTABLE}"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/interop/test_windows_dns_close.py"
       --probe "${PUBLIC_TURN_PROGRAM}" --capacity)
-   set_tests_properties (webrtc_windows_dns_capacity PROPERTIES LABELS webrtc TIMEOUT 90 RUN_SERIAL TRUE)
+   set_tests_properties (webrtc_windows_dns_capacity PROPERTIES
+      LABELS "webrtc;suite_network" TIMEOUT 90 RUN_SERIAL TRUE)
    add_test (NAME webrtc_windows_dns_free COMMAND "${Python3_EXECUTABLE}"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/interop/test_windows_dns_close.py"
       --probe "${PUBLIC_TURN_PROGRAM}" --destroy)
-   set_tests_properties (webrtc_windows_dns_free PROPERTIES LABELS webrtc TIMEOUT 90 RUN_SERIAL TRUE)
+   set_tests_properties (webrtc_windows_dns_free PROPERTIES LABELS "webrtc;suite_network" TIMEOUT 90 RUN_SERIAL TRUE)
 endif ()
 
 # --------------------------------------------------------------------------------------------------------------------

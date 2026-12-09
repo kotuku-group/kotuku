@@ -50,6 +50,22 @@
       }
     },
     {
+      "name": "ci",
+      "displayName": "CI modular FastBuild",
+      "generator": "Unix Makefiles",
+      "binaryDir": "${sourceDir}/build/ci",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "FastBuild",
+        "CMAKE_INSTALL_PREFIX": "${sourceDir}/install/ci",
+        "RUN_ANYWHERE": true,
+        "KOTUKU_STATIC": false,
+        "BUILD_DEFS": false,
+        "BUILD_TESTING": true,
+        "BUILD_TESTS": true,
+        "UNIT_TESTS": false
+      }
+    },
+    {
       "name": "release-package",
       "displayName": "Release package build",
       "description": "Windows-only packaging; the project enables CPack only on Windows.",
@@ -128,6 +144,38 @@
     }
   ],
   "testPresets": [
+    {
+      "name": "ci",
+      "description": "Run the gating CI suite after installation.",
+      "configurePreset": "ci",
+      "configuration": "FastBuild",
+      "output": {
+        "outputOnFailure": true
+      },
+      "filter": {
+        "exclude": {
+          "name": "(audio|http|network_udp_broadcast_multicast)",
+          "label": "^desktop$"
+        }
+      }
+    },
+    {
+      "name": "ci-http",
+      "description": "Run the advisory HTTP CI suite after installation.",
+      "configurePreset": "ci",
+      "configuration": "FastBuild",
+      "output": {
+        "outputOnFailure": true
+      },
+      "filter": {
+        "include": {
+          "name": "(http)"
+        },
+        "exclude": {
+          "label": "^desktop$"
+        }
+      }
+    },
     {
       "name": "agents",
       "description": "Install the latest build first. Use -L TEST_LABEL to select a test label.",
