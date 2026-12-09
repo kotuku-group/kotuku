@@ -6351,27 +6351,27 @@ class objScatterFX : public objFilterEffect {
    // Customised field getting
 
    inline ERR getBkgdColour(struct FRGB * &Value) noexcept {
-      Value = ((struct FRGB *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 208));
+      Value = ((struct FRGB *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 216));
       return ERR::Okay;
    }
 
    inline ERR getTint(struct FRGB * &Value) noexcept {
-      Value = ((struct FRGB *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 224));
+      Value = ((struct FRGB *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 232));
       return ERR::Okay;
    }
 
    inline ERR getBlendMode(OP &Value) noexcept {
-      Value = *((OP *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 240));
+      Value = *((OP *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 248));
       return ERR::Okay;
    }
 
    inline ERR getResampleMethod(VSM &Value) noexcept {
-      Value = *((VSM *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 244));
+      Value = *((VSM *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 252));
       return ERR::Okay;
    }
 
    inline ERR getOutputMode(FOM &Value) noexcept {
-      Value = *((FOM *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 260));
+      Value = *((FOM *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 268));
       return ERR::Okay;
    }
 
@@ -6495,18 +6495,23 @@ class objScatterFX : public objFilterEffect {
       return ERR::Okay;
    }
 
+   inline ERR getSpacing(double &Value) noexcept {
+      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 208));
+      return ERR::Okay;
+   }
+
    inline ERR getLayers(int &Value) noexcept {
-      Value = *((int *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 248));
+      Value = *((int *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 256));
       return ERR::Okay;
    }
 
    inline ERR getPeriodX(int &Value) noexcept {
-      Value = *((int *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 252));
+      Value = *((int *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 260));
       return ERR::Okay;
    }
 
    inline ERR getPeriodY(int &Value) noexcept {
-      Value = *((int *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 256));
+      Value = *((int *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 264));
       return ERR::Okay;
    }
 
@@ -6564,7 +6569,7 @@ class objScatterFX : public objFilterEffect {
    }
 
    inline ERR setCellWidth(const Unit Value) noexcept {
-      auto field = &this->Class->Dictionary[51];
+      auto field = &this->Class->Dictionary[52];
       return field->WriteValue(this, field, FD_UNIT, &Value);
    }
 
@@ -6639,7 +6644,7 @@ class objScatterFX : public objFilterEffect {
    }
 
    inline ERR setLightJitter(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[50];
+      auto field = &this->Class->Dictionary[51];
       return field->WriteValue(this, field, FD_DOUBLE, &Value);
    }
 
@@ -6660,6 +6665,11 @@ class objScatterFX : public objFilterEffect {
 
    inline ERR setLayerOpacity(const double Value) noexcept {
       auto field = &this->Class->Dictionary[35];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setSpacing(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[50];
       return field->WriteValue(this, field, FD_DOUBLE, &Value);
    }
 
