@@ -611,6 +611,20 @@ fields.</li>
 <p>Filter primitives with mappable controls accept <code>xvg:param</code> children in <code>http://www.kotuku.dev/xmlns/svg</code>.  The unprefixed <code>target</code> attribute names the control.  Set <code>in</code> to the <code>result</code> of an earlier primitive or to <code>SourceGraphic</code>, <code>SourceAlpha</code>, <code>BackgroundImage</code> or <code>BackgroundAlpha</code>.  The required <code>min</code> and <code>max</code> values correspond to a source sample of 0 and 1 respectively. Length controls accept percentages.  The optional <code>channel</code>, <code>transfer</code> and <code>edge</code> attributes use the same values as <class name="FilterEffect" method="SetKey">FilterEffect.SetKey()</class>.  Each target can be mapped once per primitive.  Invalid declarations leave the constant field value in effect.</p>
 <p>On <code>feGaussianBlur</code>, use <code>sx</code> and <code>sy</code> to vary the standard deviations.  On <code>feConvolveMatrix</code>, use <code>unitX</code> and <code>unitY</code> to vary the spacing of the matrix taps.  On <code>xvg:feLighting</code>, use <code>anisotropy</code>, <code>anisotropyAngle</code> and <code>metalness</code> to vary the material in combined lighting.</p>
 <p>The SVG parser ignores these children in <code>SVG1</code> and <code>SVG2</code> scenes.  <class name="VectorFilter" field="EffectXML">VectorFilter.EffectXML</class> includes parameter maps and the result names of their referenced producers.</p>
+<p>Two attributes control the pixel grid of a filter primitive.  Use unprefixed attribute names on Kōtuku primitives such as <code>xvg:feContour</code>.  On standard SVG primitives such as <code>feTurbulence</code>, qualify the attributes with the Kōtuku SVG namespace, for example <code>xvg:resolutionScale</code> and <code>xvg:scaleFilter</code>.</p>
+<list type="bullet">
+<li><code>resolutionScale</code> accepts a number from 0.125 to 4.0.  The default of 1.0 uses the composition's pixel grid.
+Smaller values run low-frequency primitives such as wide blurs on a coarser grid at a fraction of the cost, while
+larger values supersample fine detail.  Sets <class name="FilterEffect" field="ResolutionScale">FilterEffect.ResolutionScale</class>.</li>
+<li><code>scaleFilter</code> selects the kernel that adapts inputs from other resolutions to the primitive's grid.  It accepts
+<code>auto</code> (the default), <code>neighbour</code> (or <code>neighbor</code>), <code>bilinear</code> and <code>bicubic</code>.  Sets <class name="FilterEffect" field="ScaleFilter">FilterEffect.ScaleFilter</class>.</li>
+</list>
+<p>Inputs are converted between resolutions automatically, and a scaled final primitive is resolved to the composition's pixel grid.  When a filter shares a supersampled <code>SourceGraphic</code> or <code>SourceAlpha</code> capture, lower-resolution primitives read it with <code>auto</code> to preserve pixel coverage.  The parser ignores both attributes in <code>SVG1</code> and <code>SVG2</code> scenes, and logs a warning for invalid values. <class name="VectorFilter" field="EffectXML">VectorFilter.EffectXML</class> writes them only when they differ from the defaults.</p>
+<pre>&lt;filter id=&quot;glow&quot; x=&quot;-50%&quot; y=&quot;-50%&quot; width=&quot;200%&quot; height=&quot;200%&quot;&gt;
+  &lt;feGaussianBlur in=&quot;SourceAlpha&quot; stdDeviation=&quot;32&quot; xvg:resolutionScale=&quot;0.25&quot; result=&quot;halo&quot;/&gt;
+  &lt;feMerge&gt;&lt;feMergeNode in=&quot;halo&quot;/&gt;&lt;feMergeNode in=&quot;SourceGraphic&quot;/&gt;&lt;/feMerge&gt;
+&lt;/filter&gt;
+</pre>
 <p>The <code>xvg:feGradientMap</code> element maps a floating-point scalar field (<code>SCALAR_F32</code>) or a selected channel or luminance of an RGBA8 image through a colour ramp with <class name="GradientMapFX">GradientMapFX</class>.  Its own attributes are unprefixed:</p>
 <list type="bullet">
 <li><code>in</code>: the primary input surface, following standard SVG filter rules (<code>SourceGraphic</code>, <code>SourceAlpha</code>,

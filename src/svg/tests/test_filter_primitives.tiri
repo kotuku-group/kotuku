@@ -7276,3 +7276,163 @@ end
    local after <close> = draw(saved, 64)
    assert(imageDifference(before, after) is 0, 'Saved SVG must reproduce the mapped stripes')
 end
+
+-- resolutionScale and scaleFilter apply to any primitive, render as the API settings, are written by
+-- EffectXML and XMLDef only when they differ from the defaults, and survive a round trip.
+
+global function scaledFX(SVG:obj!, Class:str!):obj
+   local _, filter = check SVG.scene.mtFindDef('f')
+   return obj.find(filter.children(Class)[0])
+end
+
+global RESOLUTION_BLUR = '<feGaussianBlur in="SourceGraphic" stdDeviation="4" ' ..
+   'xvg:resolutionScale="0.5" xvg:scaleFilter="bicubic" result="halo"/>' ..
+   '<feMerge><feMergeNode in="halo"/><feMergeNode in="SourceGraphic"/></feMerge>'
+-- A user-space region lets the blurred halo extend beyond the opaque rectangle.
+global RESOLUTION_UNITS = 'filterUnits="userSpaceOnUse"'
+global RESOLUTION_CONTENT = '<rect x="16" y="16" width="32" height="20" fill="#d04020" filter="url(#f)"/>'
+
+@Test global function ResolutionAttributesSetFields()
+   local svg <close> = document(RESOLUTION_BLUR, RESOLUTION_CONTENT, 64, KOTUKU_NS, RESOLUTION_UNITS)
+   assert(svg.scene.compliance is VSC_NONE, 'The Kotuku namespace must permit resolution scaling')
+   local blur = scaledFX(svg, 'BlurFX')
+   assert(blur.resolutionScale is 0.5, f'Expected a resolution scale of 0.5, got {blur.resolutionScale}')
+   assert(blur.scaleFilter is VSM_BICUBIC, f'Expected the bicubic scale filter, got {blur.scaleFilter}')
+   local merge = scaledFX(svg, 'MergeFX')
+   assert((merge.resolutionScale is 1) and (merge.scaleFilter is VSM_AUTO),
+      'Primitives without the attributes must keep the defaults')
+
+   for _, case in array<table> {
+      { attrib='xvg:scaleFilter="neighbor"', scale=1, filter=VSM_NEIGHBOUR },
+      { attrib='xvg:scaleFilter="Neighbour"', scale=1, filter=VSM_NEIGHBOUR },
+      { attrib='xvg:scaleFilter="bilinear" xvg:resolutionScale=" 2 "', scale=2, filter=VSM_BILINEAR },
+      { attrib='xvg:resolutionScale="0.125"', scale=0.125, filter=VSM_AUTO },
+      { attrib='xvg:resolutionScale="4"', scale=4, filter=VSM_AUTO },
+      { attrib='xvg:resolutionScale="1.0000001"', scale=1, filter=VSM_AUTO }
+   } do
+      local doc <close> = document(f'<feFlood flood-color="red" {case.attrib}/>', nil, 64, KOTUKU_NS)
+      local flood = scaledFX(doc, 'FloodFX')
+      assert((flood.resolutionScale is case.scale) and (flood.scaleFilter is case.filter),
+         f'{case.attrib} gave scale {flood.resolutionScale} and filter {flood.scaleFilter}')
+   end
+end
+
+@Test global function ResolutionAttributesRenderAsTheAPI()
+   local svg <close> = document(RESOLUTION_BLUR, RESOLUTION_CONTENT, 64, KOTUKU_NS, RESOLUTION_UNITS)
+   local doc <close> = draw(svg, 64)
+
+   local plain_blur = RESOLUTION_BLUR.replace(' xvg:resolutionScale="0.5" xvg:scaleFilter="bicubic"', '')
+   local plain <close> = document(plain_blur, RESOLUTION_CONTENT, 64, KOTUKU_NS, RESOLUTION_UNITS)
+   local full <close> = draw(plain, 64)
+   assert(imageDifference(doc, full) > 0, 'A half-resolution blur must differ from the full-resolution blur')
+
+   scaledFX(plain, 'BlurFX').{ resolutionScale=0.5, scaleFilter=VSM_BICUBIC }
+   local api <close> = draw(plain, 64)
+   local diff = imageDifference(doc, api)
+   assert(diff is 0, f'The attributes must render as the API settings (max difference {diff})')
+end
+
+@Test global function ResolutionAttributeNamespaces()
+   local ns = KOTUKU_NS .. ' xmlns:k="http://www.kotuku.dev/xmlns/svg"'
+   local standard <close> = document('<feTurbulence resolutionScale="0.5" scaleFilter="bicubic"/>', nil, 64, ns)
+   local noise = turbulenceFX(standard)
+   assert((noise.resolutionScale is 1) and (noise.scaleFilter is VSM_AUTO),
+      'Standard primitives require a Kōtuku namespace on the attributes')
+
+   local qualified <close> = document('<feTurbulence k:resolutionScale="0.5" k:scaleFilter="bicubic"/>', nil, 64, ns)
+   noise = turbulenceFX(qualified)
+   assert((noise.resolutionScale is 0.5) and (noise.scaleFilter is VSM_BICUBIC),
+      'A prefix bound to the Kōtuku namespace must work on standard primitives')
+
+   local custom <close> = document('<k:feFractalNoise resolutionScale="0.5" scaleFilter="bicubic"/>', nil, 64, ns)
+   noise = turbulenceFX(custom)
+   assert((noise.resolutionScale is 0.5) and (noise.scaleFilter is VSM_BICUBIC),
+      'Kōtuku primitives accept unprefixed resolution attributes')
+
+   local xml = effectXML(custom)
+   assert(xml.find(' resolutionScale="0.5"', 0, true) and xml.find(' scaleFilter="bicubic"', 0, true),
+      f'EffectXML must use unprefixed resolution attributes on Kōtuku primitives: {xml}')
+   local noise_def = noise.xmlDef
+   assert(noise_def.find(' resolutionScale="0.5"', 0, true) and noise_def.find(' scaleFilter="bicubic"', 0, true),
+      f'XMLDef must use unprefixed resolution attributes on Kōtuku primitives: {noise_def}')
+
+   local saved <close> = obj.new('svg', { statement=saveFilterDocument(custom) })
+   assert(effectXML(saved) is xml, 'Saving and reloading must preserve the Kōtuku primitive and its settings')
+
+   local prefixed <close> = document('<xvg:feFractalNoise xvg:resolutionScale="0.5" xvg:scaleFilter="bicubic"/>',
+      nil, 64, KOTUKU_NS)
+   assert(effectXML(prefixed) is xml, 'Qualified attributes on Kōtuku primitives must still load')
+end
+
+@Test global function ResolutionAttributesRoundTrip()
+   local svg <close> = document(RESOLUTION_BLUR, RESOLUTION_CONTENT, 64, KOTUKU_NS, RESOLUTION_UNITS)
+   local before <close> = draw(svg, 64)
+   local xml = effectXML(svg)
+   assert(xml.find('xvg:resolutionScale="0.5"', 0, true), f'EffectXML lost the resolution scale: {xml}')
+   assert(xml.find('xvg:scaleFilter="bicubic"', 0, true), f'EffectXML lost the scale filter: {xml}')
+   local blur_def = scaledFX(svg, 'BlurFX').xmlDef
+   assert(blur_def.find('xvg:resolutionScale="0.5"', 0, true) and blur_def.find('xvg:scaleFilter="bicubic"', 0, true),
+      f'XMLDef must include non-default resolution settings: {blur_def}')
+
+   local merge_start = xml.find('<feMerge', 0, true)
+   assert(merge_start and (not xml.find('xvg:resolutionScale', merge_start, true)) and
+      (not xml.find('xvg:scaleFilter', merge_start, true)), f'Defaults must be omitted on export: {xml}')
+
+   local loaded <close> = document(xml, RESOLUTION_CONTENT, 64, KOTUKU_NS, RESOLUTION_UNITS)
+   assert(effectXML(loaded) is xml, 'EffectXML must round-trip identically')
+   local after <close> = draw(loaded, 64)
+   assert(imageDifference(before, after) is 0, 'The reloaded filter must render identically')
+
+   local saved <close> = obj.new('svg', { statement=saveFilterDocument(svg) })
+   local blur = scaledFX(saved, 'BlurFX')
+   assert((blur.resolutionScale is 0.5) and (blur.scaleFilter is VSM_BICUBIC),
+      'A saved SVG document must retain the resolution settings')
+   local resaved <close> = draw(saved, 64)
+   assert(imageDifference(before, resaved) is 0, 'The saved SVG must render identically')
+
+   -- A scale that is not a short decimal must still round-trip exactly.
+   local third <close> = document('<feGaussianBlur stdDeviation="3" xvg:resolutionScale="0.3333333333333333"/>',
+      RESOLUTION_CONTENT, 64, KOTUKU_NS, RESOLUTION_UNITS)
+   local third_xml = effectXML(third)
+   local third_loaded <close> = document(third_xml, RESOLUTION_CONTENT, 64, KOTUKU_NS, RESOLUTION_UNITS)
+   assert(scaledFX(third_loaded, 'BlurFX').resolutionScale is scaledFX(third, 'BlurFX').resolutionScale,
+      f'The resolution scale must round-trip exactly: {third_xml}')
+end
+
+@Test global function InvalidResolutionAttributesKeepDefaults()
+   for attrib in values(array<str> { 'xvg:resolutionScale="0"', 'xvg:resolutionScale="-1"',
+      'xvg:resolutionScale="0.05"', 'xvg:resolutionScale="8"', 'xvg:resolutionScale="half"',
+      'xvg:resolutionScale="NaN"', 'xvg:resolutionScale=""', 'xvg:scaleFilter="lanczos"',
+      'xvg:scaleFilter="3"', 'xvg:scaleFilter=""' }) do
+      local svg <close> = document(f'<feGaussianBlur stdDeviation="2" {attrib}/>', RESOLUTION_CONTENT, 64,
+         KOTUKU_NS, RESOLUTION_UNITS)
+      local blur = scaledFX(svg, 'BlurFX')
+      assert((blur.resolutionScale is 1) and (blur.scaleFilter is VSM_AUTO),
+         f'{attrib} must leave the defaults, got {blur.resolutionScale} and {blur.scaleFilter}')
+      local bmp <close> = draw(svg, 64)
+   end
+end
+
+@Test global function StrictScenesIgnoreResolutionAttributes()
+   for compliance in values(array<str> { 'svg1', 'svg2' }) do
+      local svg <close> = document(RESOLUTION_BLUR, RESOLUTION_CONTENT, 64,
+         KOTUKU_NS .. f' xvg:compliance="{compliance}"', RESOLUTION_UNITS)
+      assert(svg.scene.compliance != VSC_NONE, f'The {compliance} scene must remain strict')
+      local blur = scaledFX(svg, 'BlurFX')
+      assert((blur.resolutionScale is 1) and (blur.scaleFilter is VSM_AUTO),
+         f'A {compliance} scene must ignore the resolution attributes')
+      local bmp <close> = draw(svg, 64)
+      assert(mGfx.ReadRGBPixel(bmp, 30, 25).alpha is 255, f'The {compliance} scene must still draw the filter')
+      assert(not effectXML(svg).find('xvg:', 0, true), f'A {compliance} export must not gain resolution attributes')
+   end
+end
+
+@Test global function DropShadowStagesShareTheResolution()
+   local svg <close> = document('<feDropShadow stdDeviation="3" dx="2" dy="2" xvg:resolutionScale="0.5"/>',
+      RESOLUTION_CONTENT, 64, KOTUKU_NS, RESOLUTION_UNITS)
+   for stage in values(array<str> { 'BlurFX', 'OffsetFX', 'FloodFX', 'CompositeFX', 'MergeFX' }) do
+      assert(scaledFX(svg, stage).resolutionScale is 0.5, f'The {stage} stage must run at the shadow resolution')
+   end
+   local bmp <close> = draw(svg, 64)
+   assert(mGfx.ReadRGBPixel(bmp, 30, 25).alpha is 255, 'The drop shadow must keep its source graphic')
+end

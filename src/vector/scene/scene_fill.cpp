@@ -102,6 +102,31 @@ void SceneRenderer::render_height_fill(VectorState &State, extVector &Vector, ag
 
 //********************************************************************************************************************
 
+void SceneRenderer::render_fills(VectorState &State, extVector &Vector)
+{
+   auto paint = [&](agg::rasterizer_scanline_aa<> &Raster) {
+      render_fill(State, Vector, Raster, Vector.Fill);
+      if (Vector.ExtFill) {
+         for (auto &fill : *Vector.ExtFill) render_fill(State, Vector, Raster, fill);
+      }
+   };
+
+   if (not scaled_capture()) {
+      paint(*Vector.FillRaster);
+      return;
+   }
+
+   auto transform = Vector.Transform * mSceneToDevice;
+   Vector.BasePath.approximation_scale(transform.scale());
+   agg::conv_transform path(Vector.BasePath, transform);
+   agg::rasterizer_scanline_aa<> raster;
+   raster.gamma(text_fill_gamma(&Vector));
+   raster.add_path(path);
+   paint(raster);
+}
+
+//********************************************************************************************************************
+
 void SceneRenderer::render_fill(VectorState &State, extVector &Vector, agg::rasterizer_scanline_aa<> &Raster, extPainter &Painter)
 {
    if (mHeightTarget) {

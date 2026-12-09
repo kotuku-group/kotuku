@@ -902,6 +902,31 @@ and `metalness` to vary the material in combined lighting.
 The SVG parser ignores these children in `SVG1` and `SVG2` scenes.  @VectorFilter.EffectXML includes parameter
 maps and the result names of their referenced producers.
 
+Two attributes control the pixel grid of a filter primitive.  Use unprefixed attribute names on Kōtuku primitives
+such as `xvg:feContour`.  On standard SVG primitives such as `feTurbulence`, qualify the attributes with the Kōtuku
+SVG namespace, for example `xvg:resolutionScale` and `xvg:scaleFilter`.
+
+<list type="bullet">
+<li>`resolutionScale` accepts a number from 0.125 to 4.0.  The default of 1.0 uses the composition's pixel grid.
+Smaller values run low-frequency primitives such as wide blurs on a coarser grid at a fraction of the cost, while
+larger values supersample fine detail.  Sets @FilterEffect.ResolutionScale.</li>
+<li>`scaleFilter` selects the kernel that adapts inputs from other resolutions to the primitive's grid.  It accepts
+`auto` (the default), `neighbour` (or `neighbor`), `bilinear` and `bicubic`.  Sets @FilterEffect.ScaleFilter.</li>
+</list>
+
+Inputs are converted between resolutions automatically, and a scaled final primitive is resolved to the composition's
+pixel grid.  When a filter shares a supersampled `SourceGraphic` or `SourceAlpha` capture, lower-resolution
+primitives read it with `auto` to preserve pixel coverage.  The parser ignores both attributes in `SVG1` and
+`SVG2` scenes, and logs a warning for invalid values.
+@VectorFilter.EffectXML writes them only when they differ from the defaults.
+
+<pre>
+&lt;filter id="glow" x="-50%" y="-50%" width="200%" height="200%"&gt;
+  &lt;feGaussianBlur in="SourceAlpha" stdDeviation="32" xvg:resolutionScale="0.25" result="halo"/&gt;
+  &lt;feMerge&gt;&lt;feMergeNode in="halo"/&gt;&lt;feMergeNode in="SourceGraphic"/&gt;&lt;/feMerge&gt;
+&lt;/filter&gt;
+</pre>
+
 The `xvg:feGradientMap` element maps a floating-point scalar field (`SCALAR_F32`) or a selected channel or luminance
 of an RGBA8 image through a colour ramp with @GradientMapFX.  Its own attributes are unprefixed:
 

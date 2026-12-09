@@ -247,9 +247,9 @@ inline int filter_unpremultiply(int Component, int Alpha)
 }
 
 //********************************************************************************************************************
-// A read-only view of an intermediate result.  Valid is half-open in local coordinates, Origin locates (0,0) in scene
-// device pixels, and Stride is in bytes.  Bitmap, Encoding and Alpha describe RGBA8 only.  Numerical rows hold one
-// float or two interleaved floats per pixel.
+// A read-only view of an intermediate result.  Valid is half-open in local coordinates, Origin locates (0,0) in
+// the step's pixel grid, and Stride is in bytes.  Bitmap, Encoding and Alpha describe RGBA8 only.  Numerical rows
+// hold one float or two interleaved floats per pixel.
 
 struct filter_surface_view {
    const objBitmap *Bitmap = nullptr;     // Adapter for bitmap-based readers.  Null for numerical surfaces.
@@ -261,6 +261,7 @@ struct filter_surface_view {
    TClipRectangle<int> Valid = { 0 };           // Half-open region of initialised pixels in local coordinates
    filter_surface_format Format = filter_surface_format::RGBA8; // Pixel format of Data
    bool NormalMap = false; // RGBA8 stores signed normal components as data rather than colour
+   double Scale = 1.0;    // Pixel density relative to the base device grid
 
    const uint8_t * row(int Y) const { return Data + std::ptrdiff_t(Y) * Stride; }
 };
@@ -321,6 +322,9 @@ struct filter_step {
    filter_operation Operation;           // Input arrangement and sampling reach of the effect's class
    std::span<const filter_input> Inputs; // This step's bindings within filter_plan::Inputs
    filter_surface_format Format = filter_surface_format::RGBA8; // Format of Result
+   double Scale = 1.0;
+   VSM ScaleFilter = VSM::AUTO;
+   TClipRectangle<int> StepClip = { 0 };       // Processing rectangle on this step's pixel grid
    TClipRectangle<double> Subregion = { 0.0 }; // Client user coordinates.
    TClipRectangle<double> RequiredOutput = { 0.0 }; // Scene pixels needed by consumers during radial blur planning.
    bool CaptureInputs = false;         // This step is an upstream dependency of a required radial blur
@@ -350,7 +354,9 @@ struct filter_standard_source {
 struct filter_plan {
    std::vector<filter_step> Steps;   // One step per effect, in authored order
    std::vector<filter_input> Inputs; // Bindings for all steps; reserved in advance so that spans remain valid
+   const filter_step *SourceCaptureStep = nullptr; // Highest-resolution reader of scene colour or alpha.
    filter_step *Final = nullptr;     // The last step, which supplies the filter's output
+   bool Scaled = false;             // At least one step uses a different grid from the composition
    // Standard sources from VSF::GRAPHIC to VSF::BKGD_ALPHA.  Index with standard_source().
    std::array<filter_standard_source, size_t(VSF::BKGD_ALPHA) - size_t(VSF::GRAPHIC) + 1> StandardSources;
 
@@ -360,13 +366,51 @@ struct filter_plan {
 };
 
 //********************************************************************************************************************
+// A native capture is already on its largest reader's grid.  Smaller readers integrate its area coverage.
+
+inline bool is_client_source(VSF Source)
+{
+   return (Source IS VSF::GRAPHIC) or (Source IS VSF::ALPHA);
+}
+
+inline VSM filter_input_scale_method(const filter_plan &Plan, const filter_step &Step, const filter_input &Input)
+{
+   return (Plan.SourceCaptureStep and is_client_source(Input.Source)) ? VSM::AUTO : Step.ScaleFilter;
+}
+
+//********************************************************************************************************************
+// Geometry for one device grid.  User-space geometry is shared by all grids.
+
+struct filter_render_frame {
+   TClipRectangle<int> VectorClip = { 0 };      // Processing rectangle; left and top are the bitmap origin
+   TClipRectangle<double> FilterClip = { 0.0 }; // Full filter bounds in this grid
+   agg::trans_affine ToScene;                   // Client user coordinates to this grid
+   agg::trans_affine Transform;                 // Client user coordinates to local bitmap coordinates
+   agg::trans_affine Inverse;
+   int BitmapStride = 0;
+   size_t BitmapBytes = 0;
+   double Scale = 1.0;
+};
+
+struct filter_adapted_input {
+   const uint8_t *Data; // Original storage, held by its producer or standard source until released
+   filter_surface_format Format;
+   VCS ColourSpace;
+   VSM Method;
+   double TargetScale;
+   TClipRectangle<int> TargetClip;
+   filter_surface *Surface; // Owned by AdaptedInputs when shared across steps; nullptr if on WorkingSurfaces
+   filter_surface_view View;
+};
+
+//********************************************************************************************************************
 // State for a filter draw in progress.  It lives on the stack of render_filter() or render_filter_offscene() and is
 // reachable from effects through extVectorFilter::Render for the duration of the draw.
 //
 // An off-scene draw has no client vector or viewport.  Its user space maps one-to-one to the scene pixels of an
 // output area of PageWidth x PageHeight at (0,0), which also serves as the client bounds.
 
-struct filter_render_context {
+struct filter_render_context : filter_render_frame {
    extVector *ClientVector;           // The vector that the filter is applied to; null for an off-scene draw
    extVectorViewport *ClientViewport; // The client's nearest viewport; null for an off-scene draw
    objBitmap *BkgdBitmap;             // Destination bitmap; null unless SourceGraphic or a background source is read
@@ -375,6 +419,7 @@ struct filter_render_context {
    const vector_render_services *Services; // Vector module functions, supplied with the render request
    uint64_t Revision;                 // Filter GraphRevision when the draw started.  A mismatch aborts the draw.
    int PageWidth = 0, PageHeight = 0; // Visible area in scene pixels: the client's page or the off-scene output
+   agg::trans_affine SceneToDevice; // The enclosing capture grid, identity for a normal draw.
    const objBitmap *SourceBitmap = nullptr; // Off-scene SourceGraphic content at scene (0,0), or null if transparent
    bool Bounded = false;  // Limit processing to the page and margin, and tiles, even where effects need more
    bool Expanded = false; // True if processing includes extra input coverage that a bounded retry can omit
@@ -386,8 +431,7 @@ struct filter_render_context {
    int ViewportOffsetX = 0, ViewportOffsetY = 0; // Local origin relative to the viewport's whole-pixel origin
    filter_plan Plan;
    const filter_step *ActiveStep = nullptr;           // Step currently drawing, otherwise null
-   TClipRectangle<int> VectorClip = { 0 };            // Processing rectangle in scene pixels.  Left/top are the bitmap origin.
-   TClipRectangle<double> FilterClip = { 0.0 };       // Full filter bounds in scene pixels, before processing limits.
+   filter_render_frame BaseFrame;                    // Canonical composition and standard-source geometry
    TClipRectangle<double> ClientBounds = { 0.0 };     // Unrounded bounds of the subtree in client user coordinates.
    TClipRectangle<double> ClientPathBounds = { 0.0 }; // Client path alone in user coordinates.
    TClipRectangle<double> SceneBounds = { 0.0 };   // Unrounded subtree bounds in scene coordinates for per-axis units.
@@ -397,16 +441,19 @@ struct filter_render_context {
    double ContainerWidth = 0, ContainerHeight = 0; // Fixed viewport dimensions used by legacy filter region lengths.
    VUNIT FilterUnits, PrimitiveUnits; // Filter settings captured at the start of the draw
    VFA AspectRatio;                // Filter setting captured at the start of the draw
-   agg::trans_affine ToScene;      // Client user coordinates to scene coordinates.
-   agg::trans_affine Transform;    // Client user coordinates to local bitmap coordinates.
-   agg::trans_affine Inverse;      // Local bitmap coordinates to client user coordinates.
    filter_surface *WorkingSurfaces = nullptr;     // Scratch and converted inputs, released after each step
-   int BitmapStride = 0;                          // Row stride of RGBA8 surfaces covering VectorClip
-   size_t BitmapBytes = 0;                        // Size of RGBA8 surfaces covering VectorClip
+   std::vector<filter_adapted_input> AdaptedInputs;
    size_t LiveBytes = 0, PeakLiveBytes = 0;       // Checked-out surface storage, enforced by MAX_FILTER_SURFACE_BYTES
    size_t LiveSurfaces = 0, PeakLiveSurfaces = 0; // Checked-out surface count
    size_t Allocations = 0, AllocatedBytes = 0, Reuses = 0; // Storage statistics for diagnostic logging
    size_t CacheHits = 0, CacheMisses = 0;         // Step cache statistics for diagnostic logging
+
+   TClipRectangle<double> device_bounds(const TClipRectangle<double> &Bounds) const {
+      return { Bounds.left * SceneToDevice.sx + SceneToDevice.tx, Bounds.top * SceneToDevice.sy + SceneToDevice.ty,
+         Bounds.right * SceneToDevice.sx + SceneToDevice.tx, Bounds.bottom * SceneToDevice.sy + SceneToDevice.ty };
+   }
+
+   TClipRectangle<double> page_bounds() const { return device_bounds({ 0, 0, double(PageWidth), double(PageHeight) }); }
 
    TClipRectangle<int> scratch_clip() const { return { 0, 0, VectorClip.width(), VectorClip.height() }; }
 
@@ -434,6 +481,25 @@ struct filter_render_context {
 
    std::pair<double, double> axis_scales() const { return axis_scales(ToScene); }
    double uniform_scale() const { return uniform_scale(ToScene); }
+};
+
+//********************************************************************************************************************
+// Installs a planned step's geometry, or the base geometry, until scope exit.
+
+class step_render_frame {
+   filter_render_frame &Active;
+   std::optional<filter_render_frame> Saved;
+
+   void switch_frame(filter_render_context &, const filter_step *);
+
+public:
+   ERR Error = ERR::Okay;
+   step_render_frame(filter_render_context &Render, const filter_step *Step = nullptr) : Active(Render) {
+      if ((Step ? Step->Scale : 1.0) != Active.Scale) switch_frame(Render, Step);
+   }
+   ~step_render_frame() { if (Saved) Active = *Saved; }
+   step_render_frame(const step_render_frame &) = delete;
+   step_render_frame & operator=(const step_render_frame &) = delete;
 };
 
 using filter_positions = std::unordered_map<objFilterEffect *, size_t>;
@@ -855,16 +921,22 @@ ERR acquire_filter_surface(extVectorFilter *, size_t, filter_surface *&,
 void release_filter_surface(extVectorFilter *, filter_surface *&);
 void release_filter_surfaces(extVectorFilter *, filter_surface *&, const filter_surface * = nullptr);
 ERR bind_filter_bitmap(extVectorFilter *, filter_surface &, objBitmap *&, CSTRING = "dummy_fx_bitmap",
-   const uint8_t * = nullptr);
-ERR acquire_filter_bitmap(extVectorFilter *, filter_surface *&, objBitmap *&, CSTRING = "dummy_fx_bitmap");
+   const uint8_t * = nullptr, bool = true);
+ERR acquire_filter_bitmap(extVectorFilter *, filter_surface *&, objBitmap *&, CSTRING = "dummy_fx_bitmap",
+   bool = true);
 ERR get_filter_bitmap(extVectorFilter *, filter_surface *&, objBitmap *&);
 ERR filter_surface_size(int, int, size_t, size_t &, int &);
 ERR acquire_numeric_target(extVectorFilter *, filter_step &);
 ERR get_numeric_target(extFilterEffect *, filter_surface_view &, float *&);
 void consume_filter_source(extVectorFilter *, filter_standard_source &);
+void release_adapted_inputs(extVectorFilter *, const uint8_t * = nullptr);
+BS::thread_pool<> * filter_thread_pool();
+void shutdown_filter_thread_pool();
 
 // filter_inputs.cpp
 ERR read_filter_input(extFilterEffect *, const filter_input &, filter_surface_view &);
+ERR adapt_filter_surface(extVectorFilter *, const filter_surface_view &, VSM, VCS, filter_surface *&,
+   filter_surface_view &);
 ERR standard_source_digest(extVectorFilter *, VSF, filter_cache_key &);
 ERR get_source_view(extFilterEffect *, filter_surface_view &, filter_input_role, size_t = 0);
 ERR get_source_bitmap(extFilterEffect *, const objBitmap **, filter_input_role, size_t = 0);
@@ -876,7 +948,7 @@ ERR get_named_filter_bitmap(extFilterEffect *, std::string_view, filter_surface_
 ERR working_input(extFilterEffect *, const filter_surface_view &, CS, filter_alpha, filter_surface_view &);
 ERR premultiplied_input(extFilterEffect *, const filter_surface_view &, CS, filter_surface_view &);
 ERR draw_filter_capture(const extVectorFilter *, extVectorScene *, extVector *, objBitmap *, int, int,
-   height_target * = nullptr);
+   height_target * = nullptr, const agg::trans_affine & = {});
 
 // filter_links.cpp
 ERR filter_input_error(const extFilterEffect *, filter_input_role, size_t, ERR, CSTRING, OBJECTID = 0);
@@ -1049,6 +1121,7 @@ void filter_pptbf_unit_tests(int &, int &);
 void filter_contour_unit_tests(int &, int &);
 void filter_gabor_unit_tests(int &, int &);
 void filter_radialblur_unit_tests(int &, int &);
+void filter_resample_unit_tests(int &, int &);
 void filter_halftone_unit_tests(int &, int &);
 void filter_derivative_unit_tests(int &, int &);
 void filter_lookup_unit_tests(int &, int &);
@@ -1220,21 +1293,36 @@ inline int filter_row_workers(int Width, int Height, size_t Cost = 1)
    return std::max(int(count), 1);
 }
 
-// Calls Function(Start, End) for blocks of the rows StartY to EndY, in parallel if filter_row_workers() permits.  Each
-// call must write only to its own rows.  Nothing is called if the area is empty.
+// Calls Function(Start, End) for blocks of the rows StartY to EndY, in parallel if Workers permits.  Each call must
+// write only to its own rows.  Nothing is called if the area is empty.  Nested calls from worker threads run inline.
+
+inline thread_local bool tlFilterWorker = false;
+
+template <class FUNCTION>
+inline void filter_rows_limited(int Width, int StartY, int EndY, const FUNCTION &Function, int Workers)
+{
+   if ((Width <= 0) or (EndY <= StartY)) return;
+
+   if ((Workers < 2) or tlFilterWorker) {
+      Function(StartY, EndY);
+      return;
+   }
+
+   if (auto pool = filter_thread_pool(); pool) {
+      pool->submit_blocks(StartY, EndY, [&](int Start, int End) {
+         tlFilterWorker = true;
+         auto reset = kt::Defer([]() { tlFilterWorker = false; });
+         Function(Start, End);
+      }, Workers).wait();
+   }
+   else Function(StartY, EndY);
+}
 
 template <class FUNCTION>
 inline void filter_rows(int Width, int StartY, int EndY, const FUNCTION &Function, size_t Cost = 1)
 {
    if ((Width <= 0) or (EndY <= StartY)) return;
-
-   const int workers = filter_row_workers(Width, EndY - StartY, Cost);
-   if (workers < 2) Function(StartY, EndY);
-   else {
-      BS::thread_pool pool(workers);
-      pool.detach_blocks(StartY, EndY, Function);
-      pool.wait();
-   }
+   filter_rows_limited(Width, StartY, EndY, Function, filter_row_workers(Width, EndY - StartY, Cost));
 }
 
 template<class T>

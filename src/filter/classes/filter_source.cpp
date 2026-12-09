@@ -144,8 +144,12 @@ static ERR SOURCEFX_Draw(extSourceFX *Self, struct acDraw *Args)
    if (source->Scene != filter->Scene) return ERR::Mismatch;
 
    auto scene = Self->Scene;
-   if ((render.PageWidth != scene->PageWidth) or (render.PageHeight != scene->PageHeight)) {
-      if (auto error = acResize(scene, render.PageWidth, render.PageHeight, 0); error != ERR::Okay) return error;
+   // The capture transform and target are already relative to the step's bitmap origin.
+   const bool scaled = (step->Scale != 1.0) or (render.SceneToDevice.sx != 1.0);
+   const int width_px = scaled ? render.VectorClip.width() : render.PageWidth;
+   const int height_px = scaled ? render.VectorClip.height() : render.PageHeight;
+   if ((width_px != scene->PageWidth) or (height_px != scene->PageHeight)) {
+      if (auto error = acResize(scene, width_px, height_px, 0); error != ERR::Okay) return error;
    }
 
    // Use the current primitive subregion and filter transform to place the source.  A source subtree may contain

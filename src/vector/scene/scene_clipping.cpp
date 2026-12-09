@@ -287,22 +287,29 @@ static TClipRectangle<double> get_clip_mask_bounds(extVectorClip &Clip, const ag
 // keeps the mask proportional to the clip rather than to its position in the scene.  scene_alpha_mask offsets reads
 // by the origin and treats pixels outside the buffer as fully clipped.
 
-void SceneRenderer::ClipBuffer::resize_bitmap(int Width, int Height, int OriginX, int OriginY)
+void SceneRenderer::ClipBuffer::resize_bitmap(SceneRenderer &Render, const TClipRectangle<double> &Bounds)
 {
-   m_origin_x = OriginX;
-   m_origin_y = OriginY;
-   Width -= OriginX;
-   Height -= OriginY;
-   if ((Width <= 0) or (Height <= 0)) Width = Height = 1;
+   auto bounds = Render.device_bounds(Bounds);
+   bounds = { std::floor(bounds.left), std::floor(bounds.top), bounds.right + 2, bounds.bottom + 2 };
+   if (Render.scaled_capture()) {
+      const auto &clip = Render.mRenderBase.clip_box();
+      // The mask's rendering buffer excludes its trailing padding pixel.
+      bounds.shrinking({ double(clip.x1), double(clip.y1), double(clip.x2) + 2, double(clip.y2) + 2 });
+   }
 
-   if (Width > 8192)  Width = 8192;
-   if (Height > 8192) Height = 8192;
+   if (bounds.valid()) {
+      m_origin_x = int(bounds.left);
+      m_origin_y = int(bounds.top);
+      m_width = int(bounds.right) - m_origin_x;
+      m_height = int(bounds.bottom) - m_origin_y;
+      if (not Render.scaled_capture()) {
+         m_width = std::min(m_width, 8192);
+         m_height = std::min(m_height, 8192);
+      }
+   }
+   else m_width = m_height = 1;
 
-   m_bitmap.resize(Width * Height);
-   std::fill(m_bitmap.begin(), m_bitmap.end(), 0);
-
-   m_width  = Width;
-   m_height = Height;
+   m_bitmap.assign(size_t(m_width) * m_height, 0);
 }
 
 //********************************************************************************************************************
@@ -315,10 +322,9 @@ void SceneRenderer::ClipBuffer::draw_viewport(SceneRenderer &Render)
 
    // The mask is derived entirely from the viewport's generated path, so PathTimestamp is the key invalidator.
 
-   if (use_cached_mask(vp->Transform, 0, 0)) return;
+   if ((not Render.scaled_capture()) and use_cached_mask(vp->Transform, 0, 0)) return;
 
-   resize_bitmap(int(vp->vpBounds.right) + 2, int(vp->vpBounds.bottom) + 2,
-      int(std::floor(vp->vpBounds.left)), int(std::floor(vp->vpBounds.top)));
+   resize_bitmap(Render, vp->vpBounds);
 
    m_renderer.attach(m_bitmap.data(), m_width-1, m_height-1, m_width);
    agg::pixfmt_gray8 pixf(m_renderer);
@@ -330,7 +336,7 @@ void SceneRenderer::ClipBuffer::draw_viewport(SceneRenderer &Render)
 
    if (!vp->BasePath.empty()) {
       agg::scanline32_p8 sl;
-      agg::trans_affine origin;
+      auto origin = Render.mSceneToDevice;
       origin.translate(-m_origin_x, -m_origin_y);
       agg::conv_transform<agg::path_storage, agg::trans_affine> final_path(vp->BasePath, origin);
 
@@ -339,7 +345,7 @@ void SceneRenderer::ClipBuffer::draw_viewport(SceneRenderer &Render)
       agg::render_scanlines(rasterizer, sl, solid);
    }
 
-   store_cached_mask(vp->Transform, 0, 0);
+   if (not Render.scaled_capture()) store_cached_mask(vp->Transform, 0, 0);
 }
 
 //********************************************************************************************************************
@@ -400,23 +406,22 @@ static bool configure_clip_viewport(extVectorClip &Clip, extVector *Shape, const
 
 //********************************************************************************************************************
 
-void SceneRenderer::ClipBuffer::draw_userspace(SceneRenderer &Scene)
+void SceneRenderer::ClipBuffer::draw_userspace(SceneRenderer &Render)
 {
    const auto transform = clip_userspace_transform(*m_shape, *m_clip);
 
    auto parent_width  = get_parent_width(m_shape);
    auto parent_height = get_parent_height(m_shape);
 
-   if (use_cached_mask(transform, parent_width, parent_height)) return;
+   if ((not Render.scaled_capture()) and use_cached_mask(transform, parent_width, parent_height)) return;
    if (not configure_clip_viewport(*m_clip, m_shape, transform, parent_width, parent_height)) return;
 
    const auto bounds = get_clip_mask_bounds(*m_clip, agg::trans_affine());
-   m_clip->Bounds = bounds;
+   if (not Render.scaled_capture()) m_clip->Bounds = bounds;
 
    if (bounds.left > bounds.right) return; // Return if no paths were defined.
 
-   resize_bitmap(int(bounds.right) + 2, int(bounds.bottom) + 2,
-      int(std::floor(bounds.left)), int(std::floor(bounds.top)));
+   resize_bitmap(Render, bounds);
 
    // Every child vector of the VectorClip that exports a path will be rendered to the mask.
 
@@ -425,26 +430,25 @@ void SceneRenderer::ClipBuffer::draw_userspace(SceneRenderer &Scene)
    agg::renderer_base<agg::pixfmt_gray8> rb(pixf);
    agg::rasterizer_scanline_aa<> rasterizer;
 
-   draw_clips(Scene, (extVector *)m_clip->Viewport->Child, rasterizer, rb, agg::trans_affine());
-   store_cached_mask(transform, parent_width, parent_height);
+   draw_clips(Render, (extVector *)m_clip->Viewport->Child, rasterizer, rb, Render.mSceneToDevice);
+   if (not Render.scaled_capture()) store_cached_mask(transform, parent_width, parent_height);
 }
 
 //********************************************************************************************************************
 
 void SceneRenderer::ClipBuffer::draw_bounding_box(SceneRenderer &Render)
 {
-   const auto transform = m_shape->Transform;
+   auto transform = m_shape->Transform;
 
-   if (use_cached_mask(transform, 0, 0)) return;
+   if ((not Render.scaled_capture()) and use_cached_mask(transform, 0, 0)) return;
    if (not configure_clip_viewport(*m_clip, m_shape, transform)) return;
 
    const auto bounds = get_clip_mask_bounds(*m_clip, transform);
-   m_clip->Bounds = bounds;
+   if (not Render.scaled_capture()) m_clip->Bounds = bounds;
 
    if (bounds.left > bounds.right) return; // Return if no paths were defined.
 
-   resize_bitmap(int(bounds.right) + 2, int(bounds.bottom) + 2,
-      int(std::floor(bounds.left)), int(std::floor(bounds.top)));
+   resize_bitmap(Render, bounds);
 
    // Every child vector of the VectorClip that exports a path will be rendered to the mask.
 
@@ -453,8 +457,8 @@ void SceneRenderer::ClipBuffer::draw_bounding_box(SceneRenderer &Render)
    agg::renderer_base<agg::pixfmt_gray8> rb(pixf);
    agg::rasterizer_scanline_aa<> rasterizer;
 
-   draw_clips(Render, (extVector *)m_clip->Viewport->Child, rasterizer, rb, transform);
-   store_cached_mask(transform, 0, 0);
+   draw_clips(Render, (extVector *)m_clip->Viewport->Child, rasterizer, rb, transform * Render.mSceneToDevice);
+   if (not Render.scaled_capture()) store_cached_mask(transform, 0, 0);
 }
 
 //********************************************************************************************************************

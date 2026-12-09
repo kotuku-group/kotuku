@@ -108,7 +108,7 @@ static ERR resolve_contour_range(const extContourFX &Effect, const filter_render
    const double unit_scale = (Render.PrimitiveUnits IS VUNIT::BOUNDING_BOX) ?
       filter_render_context::normalised_diagonal(Render.ClientBounds.width(), Render.ClientBounds.height()) : 1.0;
    const double length = Effect.Range.Value * (Effect.Range.scaled() ? region : unit_scale);
-   const auto [sx, sy] = filter_render_context::axis_scales(Render.Transform);
+   const auto [sx, sy] = Render.axis_scales();
    Pixels = length * std::max(sx, sy);
 
    if (not std::isfinite(Pixels)) return ERR::OutOfRange;
@@ -576,8 +576,11 @@ static ERR CONTOURFX_Draw(extContourFX *Self, struct acDraw *Args)
    // The working area contains the output.
 
    const bool signed_mode = Self->Mode IS CNM::SIGNED;
-   const float scale = (normalised and not normalise_during_transform and not distance.empty()) ?
-      float(1.0 / range_px) : 1.0f;
+   float scale = 1.0f;
+   if (output_mode IS FOM::SCALAR) {
+      if (not normalised) scale = float(1.0 / step->Scale);
+      else if (not normalise_during_transform) scale = float(1.0 / range_px);
+   }
    const float img_scale = bitmap ? float((signed_mode ? 0.5 : 1.0) /
       (normalise_during_transform ? 1.0 : range_px)) : 1.0f;
    const float img_bias = signed_mode ? 0.5f : 0.0f;
@@ -810,7 +813,8 @@ the range.
 The value is expressed in @VectorFilter.PrimitiveUnits and converted to render pixels by the larger scale of the
 client's transform.  In bounding box units it is a multiple of the normalised diagonal of the client's bounding box.
 A percentage refers to the normalised diagonal of the filter region.  The value must be finite and greater than zero,
-and defaults to 32.  A draw fails with `ERR::OutOfRange` if the range exceeds 4096 render pixels.
+and defaults to 32.  A draw fails with `ERR::OutOfRange` if the range exceeds 4096 pixels at the effect's
+@FilterEffect.ResolutionScale.
 
 *********************************************************************************************************************/
 
@@ -870,9 +874,9 @@ static ERR CONTOURFX_SET_Threshold(extContourFX *Self, double Value)
 Units: Selects the units of the output distances.
 Lookup: CNU
 
-The default is `PIXELS`, which outputs distances in render pixels, so that contour widths set on downstream effects
-do not change with #Range.  `NORMALISED` divides distances by the range in render pixels, giving values in `[-1, 1]` in
-`SIGNED` mode and `[0, 1]` in other modes.  This field only affects `SCALAR` output.
+The default is `PIXELS`, which outputs distances in base render pixels.  A contour width set on a downstream effect
+keeps the same units at any @FilterEffect.ResolutionScale or #Range.  `NORMALISED` divides distances by the range,
+giving values in `[-1, 1]` in `SIGNED` mode and `[0, 1]` in other modes.  This field only affects `SCALAR` output.
 
 -FIELD-
 XMLDef: Describes the primitive using the @FilterEffect.XMLDef format.

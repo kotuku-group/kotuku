@@ -77,6 +77,15 @@ ERR prepare_filter_plan(extVectorFilter *Filter, filter_plan &Plan, bool SceneOu
          return ERR::InvalidState;
       }
 
+      if (effect->ResolutionScale != 1.0) {
+         if (Filter->Scene and (Filter->Scene->Compliance != VSC::NONE)) {
+            log.warning("%s #%d requires scene Compliance NONE for ResolutionScale.", effect->className(),
+               effect->UID);
+            return ERR::NoSupport;
+         }
+         Plan.Scaled = true;
+      }
+
       const auto prev = i ? effects[i - 1] : nullptr;
       const auto next = (i + 1 < effects.size()) ? effects[i + 1] : nullptr;
       if ((effect->Prev != prev) or (effect->Next != next)) {
@@ -109,7 +118,8 @@ ERR prepare_filter_plan(extVectorFilter *Filter, filter_plan &Plan, bool SceneOu
          }
       }
 
-      Plan.Steps.push_back({ .Effect = effect, .Operation = operation, .Inputs = {}, .Format = format });
+      Plan.Steps.push_back({ .Effect = effect, .Operation = operation, .Inputs = {}, .Format = format,
+         .Scale = effect->ResolutionScale, .ScaleFilter = effect->ScaleFilter });
       if ((format != filter_surface_format::RGBA8) and
           (CheckAction(effect, AC::Draw) != ERR::True)) {
          log.warning("Numerical filter effect #%d requires a Draw action.", effect->UID);

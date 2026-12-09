@@ -112,22 +112,6 @@ static ERR drag_callback(extVectorViewport *Viewport, const InputEvent *Events)
    return ERR::Okay;
 }
 
-/*********************************************************************************************************************
--ACTION-
-Clear: Free all child objects contained by the viewport.
--END-
-*********************************************************************************************************************/
-
-static ERR VECTORVIEWPORT_Clear(extVectorViewport *Self)
-{
-   kt::vector<ChildEntry> list;
-   if (!ListChildren(Self->UID, &list)) {
-      for (unsigned i=0; i < list.size(); i++) FreeObject(list[i].ObjectID);
-   }
-
-   return ERR::Okay;
-}
-
 //********************************************************************************************************************
 
 static void detach_viewport_subtree(extVectorViewport *View)
@@ -190,6 +174,22 @@ extVectorViewport::~extVectorViewport()
       FreeResource(vpBuffer);
       if (Scene) ((extVectorScene *)Scene)->BufferCount--;
    }
+}
+
+/*********************************************************************************************************************
+-ACTION-
+Clear: Free all child objects contained by the viewport.
+-END-
+*********************************************************************************************************************/
+
+static ERR VECTORVIEWPORT_Clear(extVectorViewport *Self)
+{
+   kt::vector<ChildEntry> list;
+   if (!ListChildren(Self->UID, &list)) {
+      for (unsigned i=0; i < list.size(); i++) FreeObject(list[i].ObjectID);
+   }
+
+   return ERR::Okay;
 }
 
 //********************************************************************************************************************

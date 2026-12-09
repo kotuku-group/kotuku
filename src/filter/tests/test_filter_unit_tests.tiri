@@ -113,3 +113,8 @@ end
    local passed, total = mod.test('filter', 'filter:cache')
    assert((total > 0) and (passed is total), f'Passed {passed} of {total} filter:cache unit tests.')
 end
+
+@Test function ResampleUnitTests()
+   local passed, total = mod.test('filter', 'filter:resample')
+   assert((total > 0) and (passed is total), f'Passed {passed} of {total} filter:resample unit tests.')
+end

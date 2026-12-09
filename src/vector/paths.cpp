@@ -3,7 +3,6 @@
 
 extern void morph_text_geometry(extVectorText *, const agg::trans_single_path &, double);
 extern double text_morph_y_offset(extVectorText *, VMF);
-static const int * text_fill_gamma(extVector *Vector);
 
 // A mild coverage boost compensates for the light appearance of small text under linear-light blending.
 // The immutable table is shared by scene fills, cached glyph coverage and direct outline drawing.

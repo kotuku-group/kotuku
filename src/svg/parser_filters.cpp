@@ -13,6 +13,50 @@ static void apply_primitive_colour_space(objFilterEffect *Effect, const XTag &Ta
    }
 }
 
+//********************************************************************************************************************
+// Kōtuku primitives accept unprefixed resolution attributes.  Standard SVG primitives require the Kōtuku namespace.
+// Both attributes are ignored in SVG1 and SVG2 scenes.
+
+static void apply_primitive_resolution(extSVG *Self, objFilterEffect *Effect, const XTag &Tag) noexcept
+{
+   if (Self->Scene and (Self->Scene->Compliance != VSC::NONE)) return;
+
+   const bool kotuku = (Tag.NamespaceID IS glKotukuSVGNamespace) or (Tag.NamespaceID IS glKotukuNamespace);
+   auto find_attrib = [&](std::string_view Name) -> const std::string * {
+      if (kotuku) {
+         if (const auto value = Tag.attrib(Name)) return value;
+      }
+      return find_kotuku_attrib(Self, Tag, Name);
+   };
+
+   kt::Log log(__FUNCTION__);
+   if (const auto value = find_attrib("resolutionScale")) {
+      const auto number = kt::font_traits::parse_number(kt::font_traits::trim(std::string_view(*value)));
+      if ((not number) or (Effect->setResolutionScale(*number) != ERR::Okay)) {
+         log.warning("Invalid resolutionScale '%s' on %s.", value->c_str(), Tag.name());
+      }
+   }
+
+   if (const auto value = find_attrib("scaleFilter")) {
+      const auto name = kt::font_traits::trim(std::string_view(*value));
+      std::optional<VSM> method;
+      if (iequals(name, "auto")) method = VSM::AUTO;
+      else if (iequals(name, "neighbour") or iequals(name, "neighbor")) method = VSM::NEIGHBOUR;
+      else if (iequals(name, "bilinear")) method = VSM::BILINEAR;
+      else if (iequals(name, "bicubic")) method = VSM::BICUBIC;
+
+      if ((not method) or (Effect->setScaleFilter(*method) != ERR::Okay)) {
+         log.warning("Invalid scaleFilter '%s' on %s.", value->c_str(), Tag.name());
+      }
+   }
+}
+
+static void apply_primitive_attributes(extSVG *Self, objFilterEffect *Effect, const XTag &Tag) noexcept
+{
+   apply_primitive_colour_space(Effect, Tag);
+   apply_primitive_resolution(Self, Effect, Tag);
+}
+
 static void parse_filter_resampling(extSVG *Self, const XTag &Tag, auto *Effect)
 {
    if (const auto value = find_kotuku_attrib(Self, Tag, "resampleMethod")) {
@@ -77,7 +121,7 @@ ERR svgState::parse_fe_blur(objVectorFilter *Filter, XTag &Tag) noexcept
    }
 
    fx->setEdgeMode(mirror_edge ? FEM::MIRROR : edge_mode);
-   apply_primitive_colour_space(fx, Tag);
+   apply_primitive_attributes(Self, fx, Tag);
    if (!fx->init()) {
       parse_fe_param_maps(Filter, fx, Tag);
       scan_effect_animations(Tag, fx);
@@ -149,7 +193,7 @@ ERR svgState::parse_fe_drop_shadow(objVectorFilter *Filter, XTag &Tag) noexcept
        (mask->setMix(offset) != ERR::Okay) or (mask->setOperator(OP::IN) != ERR::Okay)) return ERR::InvalidValue;
    for (auto effect : { (objFilterEffect *)blur, (objFilterEffect *)offset, (objFilterEffect *)flood,
        (objFilterEffect *)mask, (objFilterEffect *)output }) {
-      apply_primitive_colour_space(effect, Tag);
+      apply_primitive_attributes(Self, effect, Tag);
       if ((effect != output) and (effect->init() != ERR::Okay)) return ERR::Init;
    }
    const std::array layers {
@@ -193,7 +237,7 @@ ERR svgState::parse_fe_offset(objVectorFilter *Filter, XTag &Tag) noexcept
    }
 
    parse_filter_resampling(Self, Tag, fx);
-   apply_primitive_colour_space(fx, Tag);
+   apply_primitive_attributes(Self, fx, Tag);
    if (!fx->init()) {
       scan_effect_animations(Tag, fx);
       if (not result_name.empty()) parse_result(Self, fx, result_name);
@@ -254,7 +298,7 @@ ERR svgState::parse_fe_tile(objVectorFilter *Filter, XTag &Tag) noexcept
    }
 
    parse_filter_resampling(Self, Tag, fx);
-   apply_primitive_colour_space(fx, Tag);
+   apply_primitive_attributes(Self, fx, Tag);
    if (!fx->init()) {
       scan_effect_animations(Tag, fx);
       if (not result_name.empty()) parse_result(Self, fx, result_name);
@@ -372,7 +416,7 @@ ERR svgState::parse_fe_merge(objVectorFilter *Filter, XTag &Tag) noexcept
       return log.warning(error);
    }
 
-   apply_primitive_colour_space(fx, Tag);
+   apply_primitive_attributes(Self, fx, Tag);
 
    if (!fx->init()) {
       scan_effect_animations(Tag, fx);
@@ -486,7 +530,7 @@ ERR svgState::parse_fe_colour_matrix(objVectorFilter *Filter, XTag &Tag) noexcep
       }
    }
 
-   apply_primitive_colour_space(fx, Tag);
+   apply_primitive_attributes(Self, fx, Tag);
    if (!fx->init()) {
       scan_effect_animations(Tag, fx);
       if (not result_name.empty()) parse_result(Self, fx, result_name);
@@ -600,7 +644,7 @@ ERR svgState::parse_fe_convolve_matrix(objVectorFilter *Filter, XTag &Tag) noexc
       }
    }
 
-   apply_primitive_colour_space(fx, Tag);
+   apply_primitive_attributes(Self, fx, Tag);
    if (!fx->init()) {
       parse_fe_param_maps(Filter, fx, Tag);
       scan_effect_animations(Tag, fx);
@@ -870,6 +914,7 @@ ERR svgState::parse_fe_lighting(objVectorFilter *Filter, XTag &Tag, LT Type) noe
                else if (read_light_colour(val, rgb)) fx->setAmbient(rgb);
                else log.warning("Invalid ambient colour '%s'", val.c_str());
             }
+            else if ((local IS "resolutionScale") or (local IS "scaleFilter")) { } // Shared primitive attributes
             else log.warning("Unknown %s attribute %s", Tag.name(), Tag.Attribs[a].Name.c_str());
          }
       }
@@ -1030,7 +1075,7 @@ ERR svgState::parse_fe_lighting(objVectorFilter *Filter, XTag &Tag, LT Type) noe
       return light_error;
    }
 
-   apply_primitive_colour_space(fx, Tag);
+   apply_primitive_attributes(Self, fx, Tag);
    if (!fx->init()) {
       if (combined) parse_fe_param_maps(Filter, fx, Tag);
       scan_effect_animations(Tag, fx);
@@ -1142,7 +1187,7 @@ ERR svgState::parse_fe_displacement_map(objVectorFilter *Filter, XTag &Tag) noex
       }
    }
 
-   apply_primitive_colour_space(fx, Tag);
+   apply_primitive_attributes(Self, fx, Tag);
 
    if (!fx->init()) {
       scan_effect_animations(Tag, fx);
@@ -1563,7 +1608,7 @@ template<class FX> ERR svgState::parse_fe_cellular(objVectorFilter *Filter, XTag
 
    if constexpr (structure) bind_direction_field(fx, Tag, field_source);
 
-   apply_primitive_colour_space(fx, Tag);
+   apply_primitive_attributes(Self, fx, Tag);
    if (!fx->init()) {
       parse_fe_param_maps(Filter, fx, Tag);
       scan_effect_animations(Tag, fx);
@@ -1799,7 +1844,7 @@ ERR svgState::parse_fe_paving(objVectorFilter *Filter, XTag &Tag) noexcept
       if (not valid) log.warning("Invalid %s '%s' on %s.", Tag.Attribs[a].Name.c_str(), val.c_str(), Tag.name());
    }
 
-   apply_primitive_colour_space(fx, Tag);
+   apply_primitive_attributes(Self, fx, Tag);
    if (!fx->init()) {
       parse_fe_param_maps(Filter, fx, Tag);
       scan_effect_animations(Tag, fx);
@@ -1968,7 +2013,7 @@ ERR svgState::parse_fe_halftone(objVectorFilter *Filter, XTag &Tag) noexcept
       if (not valid) log.warning("Invalid %s '%s' on %s.", attrib.Name.c_str(), attrib.Value.c_str(), Tag.name());
    }
 
-   apply_primitive_colour_space(fx, Tag);
+   apply_primitive_attributes(Self, fx, Tag);
    if (auto error = fx->init(); error != ERR::Okay) {
       FreeResource(fx);
       return error;
@@ -2245,7 +2290,7 @@ ERR svgState::parse_fe_scatter(objVectorFilter *Filter, XTag &Tag) noexcept
       }
    }
 
-   apply_primitive_colour_space(fx, Tag);
+   apply_primitive_attributes(Self, fx, Tag);
    if (!fx->init()) {
       parse_fe_param_maps(Filter, fx, Tag);
       scan_effect_animations(Tag, fx);
@@ -2426,7 +2471,7 @@ ERR svgState::parse_fe_flow(objVectorFilter *Filter, XTag &Tag) noexcept
 
    bind_direction_field(fx, Tag, field_source);
 
-   apply_primitive_colour_space(fx, Tag);
+   apply_primitive_attributes(Self, fx, Tag);
    if (auto error = fx->init(); error != ERR::Okay) {
       FreeResource(fx);
       return error;
@@ -2558,7 +2603,7 @@ ERR svgState::parse_fe_gabor(objVectorFilter *Filter, XTag &Tag) noexcept
 
    bind_direction_field(fx, Tag, field_source);
 
-   apply_primitive_colour_space(fx, Tag);
+   apply_primitive_attributes(Self, fx, Tag);
    if (auto error = fx->init(); error != ERR::Okay) {
       FreeResource(fx);
       return error;
@@ -2751,7 +2796,7 @@ ERR svgState::parse_fe_weave(objVectorFilter *Filter, XTag &Tag) noexcept
       }
    }
 
-   apply_primitive_colour_space(fx, Tag);
+   apply_primitive_attributes(Self, fx, Tag);
    if (auto error = fx->init(); error != ERR::Okay) {
       FreeResource(fx);
       return error;
@@ -2960,7 +3005,7 @@ ERR svgState::parse_fe_gradient_map(objVectorFilter *Filter, XTag &Tag) noexcept
       if (not valid) log.warning("Invalid %s '%s' on %s.", Tag.Attribs[a].Name.c_str(), val.c_str(), Tag.name());
    }
 
-   apply_primitive_colour_space(fx, Tag);
+   apply_primitive_attributes(Self, fx, Tag);
    if (!fx->init()) {
       scan_effect_animations(Tag, fx);
       if (not result_name.empty()) parse_result(Self, fx, result_name);
@@ -3133,7 +3178,7 @@ ERR svgState::parse_fe_math(objVectorFilter *Filter, XTag &Tag) noexcept
       if (not valid) log.warning("Invalid %s '%s' on %s.", Tag.Attribs[a].Name.c_str(), val.c_str(), Tag.name());
    }
 
-   apply_primitive_colour_space(fx, Tag);
+   apply_primitive_attributes(Self, fx, Tag);
    if (!fx->init()) {
       scan_effect_animations(Tag, fx);
       if (not result_name.empty()) parse_result(Self, fx, result_name);
@@ -3305,7 +3350,7 @@ ERR svgState::parse_fe_channel(objVectorFilter *Filter, XTag &Tag) noexcept
       else log.warning("Invalid channel '%s' on %s.", channel_name->c_str(), Tag.name());
    }
 
-   apply_primitive_colour_space(fx, Tag);
+   apply_primitive_attributes(Self, fx, Tag);
    if (!fx->init()) {
       scan_effect_animations(Tag, fx);
       if (not result_name.empty()) parse_result(Self, fx, result_name);
@@ -3411,7 +3456,7 @@ ERR svgState::parse_fe_lookup(objVectorFilter *Filter, XTag &Tag) noexcept
       }
    }
 
-   apply_primitive_colour_space(fx, Tag);
+   apply_primitive_attributes(Self, fx, Tag);
    if (!fx->init()) {
       scan_effect_animations(Tag, fx);
       if (not result_name.empty()) parse_result(Self, fx, result_name);
@@ -3543,7 +3588,7 @@ ERR svgState::parse_fe_refraction(objVectorFilter *Filter, XTag &Tag) noexcept
       }
    }
 
-   apply_primitive_colour_space(fx, Tag);
+   apply_primitive_attributes(Self, fx, Tag);
    if (auto error = fx->init(); error != ERR::Okay) {
       FreeResource(fx);
       return error;
@@ -3661,7 +3706,7 @@ ERR svgState::parse_fe_symmetry(objVectorFilter *Filter, XTag &Tag) noexcept
       }
    }
 
-   apply_primitive_colour_space(fx, Tag);
+   apply_primitive_attributes(Self, fx, Tag);
    if (auto error = fx->init(); error != ERR::Okay) {
       FreeResource(fx);
       return error;
@@ -3773,7 +3818,7 @@ ERR svgState::parse_fe_contour(objVectorFilter *Filter, XTag &Tag) noexcept
       if (not valid) log.warning("Invalid %s '%s' on %s.", Tag.Attribs[a].Name.c_str(), val.c_str(), Tag.name());
    }
 
-   apply_primitive_colour_space(fx, Tag);
+   apply_primitive_attributes(Self, fx, Tag);
    if (auto error = fx->init(); error != ERR::Okay) {
       FreeResource(fx);
       return error;
@@ -3892,7 +3937,7 @@ ERR svgState::parse_fe_edge(objVectorFilter *Filter, XTag &Tag) noexcept
       if (not valid) log.warning("Invalid %s '%s' on %s.", Tag.Attribs[a].Name.c_str(), val.c_str(), Tag.name());
    }
 
-   apply_primitive_colour_space(fx, Tag);
+   apply_primitive_attributes(Self, fx, Tag);
    if (auto error = fx->init(); error != ERR::Okay) {
       FreeResource(fx);
       return error;
@@ -3967,7 +4012,7 @@ ERR svgState::parse_fe_motion_blur(objVectorFilter *Filter, XTag &Tag) noexcept
       if (not valid) log.warning("Invalid %s '%s' on %s.", Tag.Attribs[a].Name.c_str(), val.c_str(), Tag.name());
    }
 
-   apply_primitive_colour_space(fx, Tag);
+   apply_primitive_attributes(Self, fx, Tag);
    if (auto error = fx->init(); error != ERR::Okay) {
       FreeResource(fx);
       return error;
@@ -4046,7 +4091,7 @@ ERR svgState::parse_fe_radial_blur(objVectorFilter *Filter, XTag &Tag) noexcept
       if (not valid) log.warning("Invalid %s '%s' on %s.", Tag.Attribs[a].Name.c_str(), val.c_str(), Tag.name());
    }
 
-   apply_primitive_colour_space(fx, Tag);
+   apply_primitive_attributes(Self, fx, Tag);
    if (auto error = fx->init(); error != ERR::Okay) {
       FreeResource(fx);
       return error;
@@ -4154,7 +4199,7 @@ ERR svgState::parse_fe_percentile(objVectorFilter *Filter, XTag &Tag) noexcept
    if (radius_x_override.defined()) fx->setRadiusX(radius_x_override);
    if (radius_y_override.defined()) fx->setRadiusY(radius_y_override);
 
-   apply_primitive_colour_space(fx, Tag);
+   apply_primitive_attributes(Self, fx, Tag);
    if (auto error = fx->init(); error != ERR::Okay) {
       FreeResource(fx);
       return error;
@@ -4270,7 +4315,7 @@ ERR svgState::parse_fe_component_xfer(objVectorFilter *Filter, XTag &Tag) noexce
       else log.warning("Unrecognised feComponentTransfer child node '%s'", child.name());
    }
 
-   apply_primitive_colour_space(fx, Tag);
+   apply_primitive_attributes(Self, fx, Tag);
    if (!fx->init()) {
       scan_effect_animations(Tag, fx);
       if (not result_name.empty()) parse_result(Self, fx, result_name);
@@ -4421,7 +4466,7 @@ ERR svgState::parse_fe_composite(objVectorFilter *Filter, XTag &Tag) noexcept
       else fx->setMixType(VSF::GRAPHIC);
    }
 
-   apply_primitive_colour_space(fx, Tag);
+   apply_primitive_attributes(Self, fx, Tag);
 
    if (!fx->init()) {
       scan_effect_animations(Tag, fx);
@@ -4475,7 +4520,7 @@ ERR svgState::parse_fe_flood(objVectorFilter *Filter, XTag &Tag) noexcept
       }
    }
 
-   apply_primitive_colour_space(fx, Tag);
+   apply_primitive_attributes(Self, fx, Tag);
    if (!fx->init()) {
       scan_effect_animations(Tag, fx);
       if (not result_name.empty()) parse_result(Self, fx, result_name);
@@ -4541,7 +4586,7 @@ ERR svgState::parse_fe_turbulence(objVectorFilter *Filter, XTag &Tag) noexcept
       }
    }
 
-   apply_primitive_colour_space(fx, Tag);
+   apply_primitive_attributes(Self, fx, Tag);
    if (!fx->init()) {
       if (parse_fe_param_maps(Filter, fx, Tag)) {
          if (auto error = fx->setCompliance(FXC::NONE); error != ERR::Okay) {
@@ -4698,7 +4743,7 @@ ERR svgState::parse_fe_fractal_noise(objVectorFilter *Filter, XTag &Tag) noexcep
       if (not valid) log.warning("Invalid %s '%s' on %s.", Tag.Attribs[a].Name.c_str(), val.c_str(), Tag.name());
    }
 
-   apply_primitive_colour_space(fx, Tag);
+   apply_primitive_attributes(Self, fx, Tag);
    if (!fx->init()) {
       parse_fe_param_maps(Filter, fx, Tag);
       scan_effect_animations(Tag, fx);
@@ -4778,7 +4823,7 @@ ERR svgState::parse_fe_morphology(objVectorFilter *Filter, XTag &Tag) noexcept
       }
    }
 
-   apply_primitive_colour_space(fx, Tag);
+   apply_primitive_attributes(Self, fx, Tag);
    if (!fx->init()) {
       scan_effect_animations(Tag, fx);
       if (not result_name.empty()) parse_result(Self, fx, result_name);
@@ -4879,7 +4924,7 @@ ERR svgState::parse_fe_source(objVectorFilter *Filter, XTag &Tag, std::string_vi
    if (error IS ERR::Okay) error = resolve_filter_source(Tag, Reference);
    if (error IS ERR::Okay) error = fx->setSourceName(uri_name(Reference));
    if (error IS ERR::Okay) {
-      apply_primitive_colour_space(fx, Tag);
+      apply_primitive_attributes(Self, fx, Tag);
       error = fx->init();
    }
    if (error IS ERR::Okay) {
@@ -4974,7 +5019,7 @@ ERR svgState::parse_fe_image(objVectorFilter *Filter, XTag &Tag) noexcept
    }
 
    parse_filter_resampling(Self, Tag, fx);
-   if (error IS ERR::Okay) apply_primitive_colour_space(fx, Tag);
+   if (error IS ERR::Okay) apply_primitive_attributes(Self, fx, Tag);
    if (error IS ERR::Okay) error = fx->init();
    if (error != ERR::Okay) {
       FreeResource(fx);

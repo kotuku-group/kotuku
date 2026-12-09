@@ -106,6 +106,7 @@ struct filter_surface;
 class filter_step_cache;
 class extVectorViewport;
 class extVectorClip;
+extern const int * text_fill_gamma(extVector *);
 
 struct ColourMapHash {
    using is_avalanching = void;
@@ -741,6 +742,7 @@ struct filter_render_request {
    int BkgdOriginX = 0, BkgdOriginY = 0;  // Scene device-pixel position of BkgdBitmap (0,0)
    const vector_render_services *Services = nullptr;
    bool *NeedsBackdrop = nullptr;        // Allows a height capture to retry with a colour backdrop.
+   agg::trans_affine SceneToDevice;       // Maps scene coordinates to the capture grid for nested filters.
 };
 
 // The caller holds the filter lock through rendering and composition, and must call finish_composition() after a
@@ -797,9 +799,10 @@ class extFilterEffect : public objFilterEffect {
    const filter_effect_extension *FilterExtension = nullptr; // Optional, owned by the derived effect.
    // Preserve the base size and the starting offset of derived fields.
    alignas(TClipRectangle<double>) VCS ColourSpace = VCS::INHERIT; // INHERIT uses the parent filter's ColourSpace
+   VSM ScaleFilter = VSM::AUTO;
    uint64_t EditRevision = 1; // Monotonic edit counter for DAG step cache invalidation
    int64_t TestDrawCount = 0; // Used by filter tests built with UNIT_TESTS
-   uint8_t Reserved[sizeof(TClipRectangle<double>) - 24];
+   double ResolutionScale = 1.0;
 
    extFilterEffect(objMetaClass *ClassPtr, OBJECTID ObjectID) noexcept : objFilterEffect(ClassPtr, ObjectID) {
       SourceType = VSF::PREVIOUS; // Use previous effect as input, or SourceGraphic if no previous effect.
@@ -974,6 +977,7 @@ struct filter_capture {
    extVector *Root; // Draw only this branch under the private viewport.
    ERR Error = ERR::Okay;
    height_target *HeightTarget = nullptr; // Non-null when capturing directly into a SCALAR_F32 float target.
+   agg::trans_affine SceneToDevice;       // Uniform scale and translation applied during rasterisation.
 };
 
 class extVectorScene : public objVectorScene {
@@ -2052,23 +2056,29 @@ void configure_stroke(extVector &Vector, T &Stroke)
 //********************************************************************************************************************
 
 template <class Function>
-auto with_stroke_outline(extVector &Vector, Function Inspect)
+auto with_stroke_outline(extVector &Vector, const agg::trans_affine &Transform, Function Inspect)
 {
    const auto inspect_stroke = [&](auto &Stroke) {
       configure_stroke(Vector, Stroke);
-      Stroke.approximation_scale(Vector.Transform.max_scale());
+      Stroke.approximation_scale(Transform.max_scale());
       agg::conv_transform<std::remove_reference_t<decltype(Stroke)>, agg::trans_affine> outline(
-         Stroke, Vector.Transform);
+         Stroke, Transform);
       return Inspect(outline);
    };
 
-   Vector.BasePath.approximation_scale(Vector.Transform.scale());
+   Vector.BasePath.approximation_scale(Transform.scale());
    if (Vector.DashArray) {
       Vector.DashArray->path.attach(Vector.BasePath);
       return inspect_stroke(Vector.DashArray->stroke);
    }
    agg::conv_stroke<agg::path_storage> stroke(Vector.BasePath);
    return inspect_stroke(stroke);
+}
+
+template <class Function>
+auto with_stroke_outline(extVector &Vector, Function Inspect)
+{
+   return with_stroke_outline(Vector, Vector.Transform, Inspect);
 }
 
 //********************************************************************************************************************

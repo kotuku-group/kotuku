@@ -160,6 +160,12 @@ static ERR VECTORFILTER_GetKey(extVectorFilter *Self, struct acGetKey *Args)
    if ((not Args) or (not Args->Value)) return ERR::NullArgs;
    auto &value = *Args->Value;
    auto key = Args->Key;
+   #ifdef UNIT_TESTS
+      if (key IS "@test-cache-bytes") {
+         value = std::to_string(Self->StepCache ? Self->StepCache->bytes() : 0);
+         return ERR::Okay;
+      }
+   #endif
    if (key.empty()) {
       value.clear();
       for (const auto &binding : Self->ParamMaps) {
@@ -336,6 +342,21 @@ static ERR VECTORFILTER_SET_ColourSpace(extVectorFilter *Self, VCS Value)
    return ERR::Okay;
 }
 
+static void write_filter_xml_resolution(filter_xml_element &Element, const extFilterEffect &Effect)
+{
+   const bool kotuku = Element.Name.starts_with("xvg:");
+   const auto resolution_scale = kotuku ? "resolutionScale" : "xvg:resolutionScale";
+   const auto scale_filter = kotuku ? "scaleFilter" : "xvg:scaleFilter";
+   if (Effect.ResolutionScale != 1.0) Element.attribute(resolution_scale, Effect.ResolutionScale);
+
+   switch (Effect.ScaleFilter) {
+      case VSM::NEIGHBOUR: Element.attribute(scale_filter, "neighbour"); break;
+      case VSM::BILINEAR:  Element.attribute(scale_filter, "bilinear"); break;
+      case VSM::BICUBIC:   Element.attribute(scale_filter, "bicubic"); break;
+      default: break;
+   }
+}
+
 static ERR describe_filter_xml(extFilterEffect *Effect, filter_xml_element &Element)
 {
    ERR error = ERR::Okay;
@@ -379,6 +400,7 @@ static ERR describe_filter_xml(extFilterEffect *Effect, filter_xml_element &Elem
    if (error != ERR::Okay) return error;
 
    write_filter_xml_subregion(Element, *Effect);
+   write_filter_xml_resolution(Element, *Effect);
    return ERR::Okay;
 }
 

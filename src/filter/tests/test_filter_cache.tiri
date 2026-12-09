@@ -105,6 +105,34 @@ function heightFilter(Scene:obj, Settings:table):<obj, array<obj>>
    return filter, array<obj> { map, noise, maths, ramp }
 end
 
+@Test function ScaledSceneOutputsCacheNativeResults()
+   local scene <close> = makeScene()
+   local page = makeViewport(scene)
+   local filter = makeFilter(scene)
+   check scene.mtAddDef('scaled', filter)
+   page.new('VectorRectangle', { width=SIZE, height=SIZE, filter='url(#scaled)' })
+   local flood = filter.new('FloodFX', { colour='red', resolutionScale=0.5 })
+   local final = filter.new('OffsetFX', { input=flood, resolutionScale=0.5 })
+   local expect = watch(array<obj> { flood, final })
+   local cold <close> = draw(scene)
+   expect(array<int> {1, 1}, 'Cold scaled draw')
+   assert(pixel(cold, 20, 20) is 0xff0000ff, 'Composition covers the base grid')
+
+   local warm <close> = draw(scene)
+   expect(array<int> {0, 0}, 'Warm scaled draw')
+   assert(samePixels(cold, warm), 'Resolving a cached native surface gives the same scene pixels')
+
+   final.scaleFilter = VSM_NEIGHBOUR
+   local edited <close> = draw(scene)
+   expect(array<int> {0, 1}, 'Kernel edit invalidates the final step')
+   assert(samePixels(edited, cold), 'Nearest resolving preserves a constant colour')
+
+   final.resolutionScale = 2
+   local supersampled <close> = draw(scene)
+   expect(array<int> {0, 1}, 'Scale edit invalidates the final step')
+   assert(samePixels(supersampled, cold), 'Supersampling preserves a constant colour')
+end
+
 @Test function ScalarStagesSurviveDownstreamEdits()
    local scene <close> = makeScene()
    local filter, steps = heightFilter(scene, {})

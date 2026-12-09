@@ -76,7 +76,8 @@ filter_surface_view filter_view(const filter_render_context &Render, const objBi
    return { Bitmap, Bitmap->Data, Bitmap->Width, Bitmap->Height, Bitmap->LineWidth,
       Render.VectorClip.left, Render.VectorClip.top, Bitmap->ColourSpace,
       ((Bitmap->Flags & BMF::PREMUL) != BMF::NIL) ? filter_alpha::PREMULTIPLIED : filter_alpha::STRAIGHT,
-      { Bitmap->Clip.Left, Bitmap->Clip.Top, Bitmap->Clip.Right, Bitmap->Clip.Bottom } };
+      { Bitmap->Clip.Left, Bitmap->Clip.Top, Bitmap->Clip.Right, Bitmap->Clip.Bottom },
+      filter_surface_format::RGBA8, false, Render.Scale };
 }
 
 //********************************************************************************************************************

@@ -187,7 +187,8 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     "MINUS|SUBTRACT: The input colour value is subtracted from the mix.",
     "OVERLAY: Combines the multiply and screen blend modes, with the mix determining tonal strength.")
 
-  klass('FilterEffect', { src='classes/filter_effect.cpp', output='classes/filter_effect_def.c', references={ 'VSF', 'VCS' }, extended=true }, [[
+  klass('FilterEffect', { src='classes/filter_effect.cpp', output='classes/filter_effect_def.c',
+    references={ 'VSF', 'VCS', 'VSM' }, extended=true }, [[
     obj(FilterEffect) Next  # Next filter in the chain.
     obj(FilterEffect) Prev  # Previous filter in the chain.
     obj(Bitmap) Target      # Target bitmap for rendering the effect.
@@ -200,6 +201,8 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     int(VSF) SourceType     # Desired source input.
     int(VSF) MixType        # Optional input for mixing.
     ~int(VCS) ColourSpace
+    ~double ResolutionScale
+    ~int(VSM) ScaleFilter
   ]])
 
   structdef('MergeSource', { comment='Input source declaration for MergeFX' }, [[
