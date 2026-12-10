@@ -756,6 +756,33 @@ static std::optional<MCH> read_map_channel(std::string_view Value) noexcept
 }
 
 //********************************************************************************************************************
+// Reads the three components of a xvg:matcapAxis value, separated by white-space or commas.  The components must be
+// finite and at least one must be non-zero.
+
+static std::optional<std::array<double, 3>> read_matcap_axis(std::string_view Value) noexcept
+{
+   constexpr std::string_view separators = " \t\r\n,";
+   std::array<double, 3> axis;
+   size_t count = 0;
+   while (true) {
+      const auto start = Value.find_first_not_of(separators);
+      if (start IS std::string_view::npos) break;
+      Value.remove_prefix(start);
+      const auto end = Value.find_first_of(separators);
+      if (count >= axis.size()) return std::nullopt;
+      auto number = kt::font_traits::parse_number(Value.substr(0, end));
+      if (not number) return std::nullopt;
+      axis[count++] = *number;
+      if (end IS std::string_view::npos) break;
+      Value.remove_prefix(end);
+   }
+
+   if (count != axis.size()) return std::nullopt;
+   if ((axis[0] IS 0) and (axis[1] IS 0) and (axis[2] IS 0)) return std::nullopt;
+   return axis;
+}
+
+//********************************************************************************************************************
 // Reads the space-separated feature names of a xvg:features attribute.  Unknown names are skipped with a warning.
 
 static LFX read_lighting_features(std::string_view Value) noexcept
@@ -955,8 +982,44 @@ ERR svgState::parse_fe_lighting(objVectorFilter *Filter, XTag &Tag, LT Type) noe
                const auto mode = kt::font_traits::trim(std::string_view(val));
                if (iequals(mode, "reflect")) fx->setMatcapMode(MTC::REFLECT);
                else if (iequals(mode, "light")) fx->setMatcapMode(MTC::LIGHT);
+               else if (iequals(mode, "environment")) fx->setMatcapMode(MTC::ENVIRONMENT);
                else log.warning("Invalid matcapMode '%s' on %s.", val.c_str(), Tag.name());
             }
+            else if ((combined and (local IS "matcapProjection")) or (local IS "combinedMatcapProjection")) {
+               const auto projection = kt::font_traits::trim(std::string_view(val));
+               if (iequals(projection, "sphere")) fx->setMatcapProjection(MTP::SPHERE);
+               else if (iequals(projection, "equirectangular")) fx->setMatcapProjection(MTP::EQUIRECTANGULAR);
+               else log.warning("Invalid matcapProjection '%s' on %s.", val.c_str(), Tag.name());
+            }
+            else if ((combined and (local IS "matcapBrightness")) or (local IS "combinedMatcapBrightness")) {
+               set_light_number("matcapBrightness", val, &objLightingFX::setMatcapBrightness);
+            }
+            else if ((combined and (local IS "matcapSaturation")) or (local IS "combinedMatcapSaturation")) {
+               set_light_number("matcapSaturation", val, &objLightingFX::setMatcapSaturation);
+            }
+            else if ((combined and (local IS "matcapRotation")) or (local IS "combinedMatcapRotation")) {
+               set_light_number("matcapRotation", val, &objLightingFX::setMatcapRotation);
+            }
+            else if ((combined and (local IS "matcapAxis")) or (local IS "combinedMatcapAxis")) {
+               // The non-zero components are set first, because the axis can never pass through a zero vector.
+               if (auto axis = read_matcap_axis(val)) {
+                  const auto [ x, y, z ] = *axis;
+                  for (const bool zeros : { false, true }) {
+                     if ((x IS 0) IS zeros) fx->setMatcapAxisX(x);
+                     if ((y IS 0) IS zeros) fx->setMatcapAxisY(y);
+                     if ((z IS 0) IS zeros) fx->setMatcapAxisZ(z);
+                  }
+               }
+               else log.warning("Invalid matcapAxis '%s' on %s.", val.c_str(), Tag.name());
+            }
+            else if ((combined and (local IS "reflectivity")) or (local IS "combinedReflectivity")) {
+               set_light_number("reflectivity", val, &objLightingFX::setReflectivity);
+            }
+            else if ((combined and (local IS "reflectionBlur")) or (local IS "combinedReflectionBlur")) {
+               set_light_number("reflectionBlur", val, &objLightingFX::setReflectionBlur);
+            }
+            else if (local IS "aoRadius") set_light_number("aoRadius", val, &objLightingFX::setAORadius);
+            else if (local IS "aoStrength") set_light_number("aoStrength", val, &objLightingFX::setAOStrength);
             else if (local IS "albedo") parse_input_mix(Self, fx, val);
             else if ((combined and (local IS "matcap")) or (local IS "combinedMatcap")) {
                // '#name' refers to the result of an earlier primitive; any other value is a path.

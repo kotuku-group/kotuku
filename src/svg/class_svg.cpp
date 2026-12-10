@@ -295,6 +295,11 @@ constant is calibrated, and pixels that the map does not cover use it.  Sets @Li
 effect on `feDiffuseLighting`.</li>
 <li>`xvg:roughnessChannel`: `R` (the default), `G`, `B`, `A` or `luminance`, the channel of the roughness map to
 read.  Packed ORM maps store roughness in `G`.  Sets @LightingFX.RoughnessChannel.</li>
+<li>`xvg:aoStrength`: 0 or greater, default 0.  Darkens the ambient light and the matcap in hollows of the height
+map, by tracing the horizon around each pixel; 0 disables it.  Sets @LightingFX.AOStrength.  It has no effect on
+`feSpecularLighting`.</li>
+<li>`xvg:aoRadius`: 0 or greater, default 16.  The distance searched for occluding heights, in primitive units.
+Sets @LightingFX.AORadius.</li>
 </list>
 
 The light source elements `feDistantLight`, `fePointLight` and `feSpotLight` accept these attributes, which set the
@@ -302,7 +307,9 @@ light's options with @LightingFX.SetLightOptions():
 
 <list type="bullet">
 <li>`xvg:colour`: the colour of this light, in the syntax of `lighting-color`.  If it is omitted the light takes
-the primitive's `lighting-color`, which defaults to white.</li>
+the primitive's `lighting-color`, which defaults to white.  On `xvg:feLighting` the channels of `rgb()` can be
+negative, as in `rgb(-50% -50% -50%)`, for a fill light that removes light from the surfaces that face it.  The
+standard elements limit each channel to 0 - 1.</li>
 <li>`xvg:intensity`: a multiplier of the light's colour, 0 or greater, default 1.  Zero turns off the light's
 direct light.</li>
 <li>`xvg:range`: for point and spot lights, the distance at which the light fades to nothing, in the units of its
@@ -369,8 +376,40 @@ refers to the primitive with `result="name"`, which must precede this element.  
 its primitive subregion, so that a matcap can be built from floods, turbulence, an image or a blur in the same
 filter.  Sets @LightingFX.MatcapEffect.</li>
 <li>`matcapMode`: `reflect` (the default) adds the matcap to the specular light as a reflection.  `light` uses it as
-the diffuse light instead, as a lit sphere for painted, toon and clay looks.  Sets @LightingFX.MatcapMode.</li>
+the diffuse light instead, as a lit sphere for painted, toon and clay looks.  `environment` uses it for both: it
+lights non-metallic surfaces from the directions that they face, alongside the light sources, and adds the
+reflection.  Sets @LightingFX.MatcapMode.</li>
+<li>`matcapProjection`: `sphere` (the default) reads the matcap as an image of a sphere.  `equirectangular` reads
+it as a 360 by 180 degree panorama, as used for environment maps, which covers every direction.  Sets
+@LightingFX.MatcapProjection.</li>
+<li>`matcapBrightness`: 0 or greater, default 1.  Multiplies the matcap's light; values above 1 suit dim
+environments.  Sets @LightingFX.MatcapBrightness.</li>
+<li>`matcapSaturation`: 0 or greater, default 1.  0 makes the matcap grey and values above 1 strengthen its colours.
+Sets @LightingFX.MatcapSaturation.</li>
+<li>`matcapRotation`: an angle in degrees, default 0.  Rotates a sphere matcap around the view axis, or a panorama
+around `matcapAxis`.  Sets @LightingFX.MatcapRotation.</li>
+<li>`matcapAxis`: three numbers, separated by spaces or commas, that give the X, Y and Z of the axis around which a
+panorama rotates.  At least one must be non-zero.  The default is `0 1 0`, which turns the panorama around the
+vertical.  Sets @LightingFX.MatcapAxisX, @LightingFX.MatcapAxisY and @LightingFX.MatcapAxisZ.</li>
+<li>`reflectivity`: 0 or greater, default 1.  Multiplies the matcap's reflection, but not the highlights of the
+light sources; use `specularConstant` for those.  Sets @LightingFX.Reflectivity.</li>
+<li>`reflectionBlur`: 0 to 1, default 0.  Blurs the matcap's reflection, from a sharp mirror at 0 to the broadest
+blur at 1, for rough and satin surfaces.  Sets @LightingFX.ReflectionBlur.</li>
+<li>`aoStrength` and `aoRadius`: darken the ambient light and the matcap in hollows of the height map.  They are
+described with the lighting extensions above.</li>
 </list>
+
+The material settings `metalness`, `anisotropy`, `anisotropyAngle`, `specularConstant`, `reflectivity` and
+`reflectionBlur` can also vary from pixel to pixel, through the `xvg:param` children that are described later in
+this section.
+
+<pre>
+&lt;feImage href="studio.png" result="env"/&gt;
+&lt;xvg:feLighting in="height" in2="albedo" surfaceScale="10" matcap="#env" matcapMode="environment"
+    matcapProjection="equirectangular" matcapBrightness="2.5" reflectionBlur="0.25" aoStrength="0.8"&gt;
+  &lt;xvg:param target="reflectivity" in="shine" min="0" max="1"/&gt;
+&lt;/xvg:feLighting&gt;
+</pre>
 
 The element accepts any number of light source elements, which light the surface together in document order.
 Their light is added before the result is limited to full strength, so a key light and fill lights can share one
@@ -903,8 +942,8 @@ values as @FilterEffect.SetKey().  Each target can be mapped once per primitive.
 constant field value in effect.
 
 On `feGaussianBlur`, use `sx` and `sy` to vary the standard deviations.  On `feConvolveMatrix`, use `unitX`
-and `unitY` to vary the spacing of the matrix taps.  On `xvg:feLighting`, use `anisotropy`, `anisotropyAngle`
-and `metalness` to vary the material in combined lighting.
+and `unitY` to vary the spacing of the matrix taps.  On `xvg:feLighting`, use `anisotropy`, `anisotropyAngle`,
+`metalness`, `specularConstant`, `reflectivity` and `reflectionBlur` to vary the material in combined lighting.
 
 The SVG parser ignores these children in `SVG1` and `SVG2` scenes.  @VectorFilter.EffectXML includes parameter
 maps and the result names of their referenced producers.

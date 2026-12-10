@@ -259,14 +259,18 @@ static ERR FILTEREFFECT_SetKey(extFilterEffect *Self, struct acSetKey *Args)
    if (not Args) return ERR::NullArgs;
    auto filter = Self->Filter;
    if (not filter) return ERR::InvalidState;
+
    if (auto error = filter->lock(0); error != ERR::Okay) return error;
    const auto unlock = kt::Defer([&]() { filter->unlock(); });
+
    extFilterCurve *curve;
    std::string_view path;
+
    if (auto error = resolve_effect_curve_key(Self, Args->Key, curve, path); error != ERR::NoSupport) {
       if (error != ERR::Okay) return error;
       return set_filter_curve_key(curve, path, Args->Value);
    }
+
    return set_filter_param(Self, Args->Key, Args->Value);
 }
 

@@ -2112,8 +2112,7 @@ static ERR FLOWFX_Draw(extFlowFX *Self, struct acDraw *Args)
    const double orig_y = domain.top + filter_length(Self->OriginY, domain_h, Self->OriginY.Value);
    const double step_len = filter_length(Self->StepLength, domain_diag, Self->StepLength.Value);
    const double strand_w = filter_length(Self->StrandWidth, domain_diag, Self->StrandWidth.Value);
-   const double separation = (lic or folds) ? 0.0 :
-      filter_length(Self->MinSeparation, strand_w, Self->MinSeparation.Value);
+   const double separation = (lic or folds) ? 0.0 : filter_length(Self->MinSeparation, strand_w, Self->MinSeparation.Value);
    if (not std::isfinite(separation)) return ERR::OutOfRange;
 
    if ((not region.valid()) or (cell_w <= 0.0) or (cell_h <= 0.0) or (wave_x <= 0.0) or (wave_y <= 0.0) or
@@ -2123,8 +2122,10 @@ static ERR FLOWFX_Draw(extFlowFX *Self, struct acDraw *Args)
    }
 
    const bool mapped = not planned_filter_params(Self).empty();
-   const std::array constants { Self->Density, strand_w, Self->Angle, Self->FieldStrength, Self->PeakHeight,
-      Self->Taper, Self->WidthJitter, Self->HeightJitter };
+   const std::array constants {
+      Self->Density, strand_w, Self->Angle, Self->FieldStrength, Self->PeakHeight,
+      Self->Taper, Self->WidthJitter, Self->HeightJitter
+   };
    std::array<filter_param_sampler, glFlowParams.size()> maps;
    for (const auto &param : glFlowParams) {
       const auto id = param.ParamID;
@@ -3225,7 +3226,6 @@ ERR init_flowfx(OBJECTPTR &Class)
 }
 
 //********************************************************************************************************************
-
 // A contributing strand can read maps at its seed and the field at any point on its trace.  LIC reads maps at the
 // output pixel and the external field along the kernel.  Include the pixel footprint and bilinear fringe.
 
@@ -3251,10 +3251,11 @@ static std::pair<double, double> flow_map_reach(const extFilterEffect *Base,
       double min_width, max_width;
       param_range_bounds(&effect, FLOW_PARAM_STRAND_WIDTH,
          filter_length(effect.StrandWidth, diagonal, effect.StrandWidth.Value), min_width, max_width, diagonal);
+
       double min_jitter, max_jitter;
       param_range_bounds(&effect, FLOW_PARAM_WIDTH_JITTER, effect.WidthJitter, min_jitter, max_jitter);
-      const double radius = 0.5 * (1.0 + max_jitter) * max_width *
-         filter_render_context::uniform_scale(to_scene);
+
+      const double radius = 0.5 * (1.0 + max_jitter) * max_width * filter_render_context::uniform_scale(to_scene);
       fringe += std::max(0.5, radius);
       if (StandardField) reach *= 2.0;
    }
@@ -3270,10 +3271,12 @@ filter_operation describe_flowfx(const extFilterEffect *Effect)
 {
    const auto flow = (const extFlowFX *)Effect;
    auto format = filter_surface_format::SCALAR_F32;
+
    if ((flow->Content IS FLK::DIRECTION) or (flow->OutputMode IS FOM::VECTOR)) {
       format = filter_surface_format::VECTOR_F32;
    }
    else if (flow->OutputMode IS FOM::IMAGE) format = filter_surface_format::RGBA8;
+
    return {
       .Inputs = filter_inputs::GENERATOR,
       .Sampling = [](const filter_step &Step) { return ((const extFlowFX *)Step.Effect)->sampling(); },

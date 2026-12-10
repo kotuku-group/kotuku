@@ -191,11 +191,18 @@ constant is calibrated, and pixels that the map does not cover use it.  Sets <cl
 effect on <code>feDiffuseLighting</code>.</li>
 <li><code>xvg:roughnessChannel</code>: <code>R</code> (the default), <code>G</code>, <code>B</code>, <code>A</code> or <code>luminance</code>, the channel of the roughness map to
 read.  Packed ORM maps store roughness in <code>G</code>.  Sets <class name="LightingFX" field="RoughnessChannel">LightingFX.RoughnessChannel</class>.</li>
+<li><code>xvg:aoStrength</code>: 0 or greater, default 0.  Darkens the ambient light and the matcap in hollows of the height
+map, by tracing the horizon around each pixel; 0 disables it.  Sets <class name="LightingFX" field="AOStrength">LightingFX.AOStrength</class>.  It has no effect on
+<code>feSpecularLighting</code>.</li>
+<li><code>xvg:aoRadius</code>: 0 or greater, default 16.  The distance searched for occluding heights, in primitive units.
+Sets <class name="LightingFX" field="AORadius">LightingFX.AORadius</class>.</li>
 </list>
 <p>The light source elements <code>feDistantLight</code>, <code>fePointLight</code> and <code>feSpotLight</code> accept these attributes, which set the light's options with <class name="LightingFX" method="SetLightOptions">LightingFX.SetLightOptions()</class>:</p>
 <list type="bullet">
 <li><code>xvg:colour</code>: the colour of this light, in the syntax of <code>lighting-color</code>.  If it is omitted the light takes
-the primitive's <code>lighting-color</code>, which defaults to white.</li>
+the primitive's <code>lighting-color</code>, which defaults to white.  On <code>xvg:feLighting</code> the channels of <code>rgb()</code> can be
+negative, as in <code>rgb(-50% -50% -50%)</code>, for a fill light that removes light from the surfaces that face it.  The
+standard elements limit each channel to 0 - 1.</li>
 <li><code>xvg:intensity</code>: a multiplier of the light's colour, 0 or greater, default 1.  Zero turns off the light's
 direct light.</li>
 <li><code>xvg:range</code>: for point and spot lights, the distance at which the light fades to nothing, in the units of its
@@ -240,8 +247,35 @@ refers to the primitive with <code>result=&quot;name&quot;</code>, which must pr
 its primitive subregion, so that a matcap can be built from floods, turbulence, an image or a blur in the same
 filter.  Sets <class name="LightingFX" field="MatcapEffect">LightingFX.MatcapEffect</class>.</li>
 <li><code>matcapMode</code>: <code>reflect</code> (the default) adds the matcap to the specular light as a reflection.  <code>light</code> uses it as
-the diffuse light instead, as a lit sphere for painted, toon and clay looks.  Sets <class name="LightingFX" field="MatcapMode">LightingFX.MatcapMode</class>.</li>
+the diffuse light instead, as a lit sphere for painted, toon and clay looks.  <code>environment</code> uses it for both: it
+lights non-metallic surfaces from the directions that they face, alongside the light sources, and adds the
+reflection.  Sets <class name="LightingFX" field="MatcapMode">LightingFX.MatcapMode</class>.</li>
+<li><code>matcapProjection</code>: <code>sphere</code> (the default) reads the matcap as an image of a sphere.  <code>equirectangular</code> reads
+it as a 360 by 180 degree panorama, as used for environment maps, which covers every direction.  Sets
+<class name="LightingFX" field="MatcapProjection">LightingFX.MatcapProjection</class>.</li>
+<li><code>matcapBrightness</code>: 0 or greater, default 1.  Multiplies the matcap's light; values above 1 suit dim
+environments.  Sets <class name="LightingFX" field="MatcapBrightness">LightingFX.MatcapBrightness</class>.</li>
+<li><code>matcapSaturation</code>: 0 or greater, default 1.  0 makes the matcap grey and values above 1 strengthen its colours.
+Sets <class name="LightingFX" field="MatcapSaturation">LightingFX.MatcapSaturation</class>.</li>
+<li><code>matcapRotation</code>: an angle in degrees, default 0.  Rotates a sphere matcap around the view axis, or a panorama
+around <code>matcapAxis</code>.  Sets <class name="LightingFX" field="MatcapRotation">LightingFX.MatcapRotation</class>.</li>
+<li><code>matcapAxis</code>: three numbers, separated by spaces or commas, that give the X, Y and Z of the axis around which a
+panorama rotates.  At least one must be non-zero.  The default is <code>0 1 0</code>, which turns the panorama around the
+vertical.  Sets <class name="LightingFX" field="MatcapAxisX">LightingFX.MatcapAxisX</class>, <class name="LightingFX" field="MatcapAxisY">LightingFX.MatcapAxisY</class> and <class name="LightingFX" field="MatcapAxisZ">LightingFX.MatcapAxisZ</class>.</li>
+<li><code>reflectivity</code>: 0 or greater, default 1.  Multiplies the matcap's reflection, but not the highlights of the
+light sources; use <code>specularConstant</code> for those.  Sets <class name="LightingFX" field="Reflectivity">LightingFX.Reflectivity</class>.</li>
+<li><code>reflectionBlur</code>: 0 to 1, default 0.  Blurs the matcap's reflection, from a sharp mirror at 0 to the broadest
+blur at 1, for rough and satin surfaces.  Sets <class name="LightingFX" field="ReflectionBlur">LightingFX.ReflectionBlur</class>.</li>
+<li><code>aoStrength</code> and <code>aoRadius</code>: darken the ambient light and the matcap in hollows of the height map.  They are
+described with the lighting extensions above.</li>
 </list>
+<p>The material settings <code>metalness</code>, <code>anisotropy</code>, <code>anisotropyAngle</code>, <code>specularConstant</code>, <code>reflectivity</code> and <code>reflectionBlur</code> can also vary from pixel to pixel, through the <code>xvg:param</code> children that are described later in this section.</p>
+<pre>&lt;feImage href=&quot;studio.png&quot; result=&quot;env&quot;/&gt;
+&lt;xvg:feLighting in=&quot;height&quot; in2=&quot;albedo&quot; surfaceScale=&quot;10&quot; matcap=&quot;#env&quot; matcapMode=&quot;environment&quot;
+    matcapProjection=&quot;equirectangular&quot; matcapBrightness=&quot;2.5&quot; reflectionBlur=&quot;0.25&quot; aoStrength=&quot;0.8&quot;&gt;
+  &lt;xvg:param target=&quot;reflectivity&quot; in=&quot;shine&quot; min=&quot;0&quot; max=&quot;1&quot;/&gt;
+&lt;/xvg:feLighting&gt;
+</pre>
 <p>The element accepts any number of light source elements, which light the surface together in document order. Their light is added before the result is limited to full strength, so a key light and fill lights can share one primitive.  <code>desc</code>, <code>title</code> and <code>metadata</code> children are ignored, and without a light source the default light is used.  The standard lighting primitives keep the SVG rule of one light source, their first child; combine separate primitives with <code>feComposite</code> to light a standard document with several sources.  The element is drawn whatever the document's compliance, but other renderers do not draw it.</p>
 <pre>&lt;xvg:feLighting in=&quot;SourceAlpha&quot; in2=&quot;paint&quot; surfaceScale=&quot;6&quot; specularConstant=&quot;0.6&quot; specularExponent=&quot;24&quot;&gt;
   &lt;feDistantLight azimuth=&quot;225&quot; elevation=&quot;40&quot;/&gt;
@@ -616,7 +650,7 @@ fields.</li>
 &lt;/filter&gt;
 </pre>
 <p>Filter primitives with mappable controls accept <code>xvg:param</code> children in <code>http://www.kotuku.dev/xmlns/svg</code>.  The unprefixed <code>target</code> attribute names the control.  Set <code>in</code> to the <code>result</code> of an earlier primitive or to <code>SourceGraphic</code>, <code>SourceAlpha</code>, <code>BackgroundImage</code> or <code>BackgroundAlpha</code>.  The required <code>min</code> and <code>max</code> values correspond to a source sample of 0 and 1 respectively. Length controls accept percentages.  The optional <code>channel</code>, <code>transfer</code> and <code>edge</code> attributes use the same values as <class name="FilterEffect" method="SetKey">FilterEffect.SetKey()</class>.  Each target can be mapped once per primitive.  Invalid declarations leave the constant field value in effect.</p>
-<p>On <code>feGaussianBlur</code>, use <code>sx</code> and <code>sy</code> to vary the standard deviations.  On <code>feConvolveMatrix</code>, use <code>unitX</code> and <code>unitY</code> to vary the spacing of the matrix taps.  On <code>xvg:feLighting</code>, use <code>anisotropy</code>, <code>anisotropyAngle</code> and <code>metalness</code> to vary the material in combined lighting.</p>
+<p>On <code>feGaussianBlur</code>, use <code>sx</code> and <code>sy</code> to vary the standard deviations.  On <code>feConvolveMatrix</code>, use <code>unitX</code> and <code>unitY</code> to vary the spacing of the matrix taps.  On <code>xvg:feLighting</code>, use <code>anisotropy</code>, <code>anisotropyAngle</code>, <code>metalness</code>, <code>specularConstant</code>, <code>reflectivity</code> and <code>reflectionBlur</code> to vary the material in combined lighting.</p>
 <p>The SVG parser ignores these children in <code>SVG1</code> and <code>SVG2</code> scenes.  <class name="VectorFilter" field="EffectXML">VectorFilter.EffectXML</class> includes parameter maps and the result names of their referenced producers.</p>
 <p>Within a filter, <code>&lt;xvg:curve id=&quot;rings&quot; expression=&quot;Wave(frequency=0.05)&quot;/&gt;</code> defines a shared <class name="FilterCurve">FilterCurve</class>.  Effects can reference it with <code>#rings</code> or supply an inline expression or preset.  Use <code>octaveProfile</code> for cellular noise and <code>profile</code> for gradient maps, contours, flow and weave.  Paving accepts <code>bevelProfile</code> and <code>edgeProfile</code>.  On standard primitives use <code>xvg:octaveProfile</code> for <code>feTurbulence</code> and <code>xvg:profile</code> for <code>feComponentTransfer</code>.  The latter accepts <code>xvg:preserveColour=&quot;true&quot;</code> for luminance remapping.</p>
 <p>Curve definitions may include <code>xvg:param</code> children.  The target is a curve parameter path, for example <code>wave.shape</code>.  The source must precede each effect that reads the curve.  The parser reads curve definitions and these attributes in scenes with <code>NONE</code> compliance.  <class name="VectorFilter" field="EffectXML">VectorFilter.EffectXML</class> exports shared definitions once per filter, together with their parameter maps.</p>
