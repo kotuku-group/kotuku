@@ -127,6 +127,12 @@ end
    check filter.mtRenderTo(target, nil)
    assert(rgba(target, 1, 0) is '0,0,255,255', 'Reset must seed from the current input at full strength')
    expectFrame(feedback, 1)
+
+   feedback.decay = 0.9999
+   for _ in {0 to 255} do
+      check filter.mtRenderTo(target, nil)
+   end
+   assert(rgba(target, 1, 0) is '0,0,0,0', 'Near-unity decay must eventually clear an opaque retained image')
 end
 
 @Test function NumericFramesPauseResetAndDecay()
@@ -180,6 +186,15 @@ end
       expectFrame(feedback, 0)
       expectSamples(1, 0.25, 0.125)
       expectFrame(feedback, 1)
+
+      local decay = 0.9999
+      feedback.decay = decay
+      assert(feedback.decay is decay, 'Feedback must preserve the requested decay')
+      local samples = evaluate(filter, 4, 2, components)
+      assert(math.abs(samples[0] - 0.25 * decay) < 1e-7, 'Near-unity decay must scale the first component')
+      if components is 2 then
+         assert(math.abs(samples[1] - 0.125 * decay) < 1e-7, 'Near-unity decay must scale the second component')
+      end
    end
 end
 

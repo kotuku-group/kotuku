@@ -35,21 +35,28 @@
       </feMerge>
     </filter>
 
-    <!-- The previous frame rises by a pixel and is swept sideways by a static field of eddies -->
+    <!-- The previous frame rises by one user-space unit and is swept sideways by a static field of eddies.
+         Bilinear sampling preserves fractional motion, and a finer grid keeps more of the plume at small scales.
+         The loop retains the finer frame before it is downsampled for display. -->
 
     <filter id="smoke" filterUnits="userSpaceOnUse" x="0" y="0" width="288" height="222"
       color-interpolation-filters="sRGB">
-      <feTurbulence type="fractalNoise" baseFrequency="0.035 0.022" numOctaves="2" seed="4" result="eddies"/>
-      <xvg:feFeedback in="none" decay="0.993" result="history"/>
-      <feOffset in="history" dy="-1" result="rising">
+      <feTurbulence type="fractalNoise" baseFrequency="0.035 0.022" numOctaves="2" seed="4"
+        xvg:resolutionScale="2" result="eddies"/>
+      <xvg:feFeedback in="none" source="smokeFrame" decay="0.993" resizeMode="resample" resolutionScale="2"
+        result="history"/>
+      <feOffset in="history" dy="-1" xvg:resampleMethod="2" xvg:resolutionScale="2" result="rising">
         <animate attributeName="dx" values="-0.6;0.6;-0.6" dur="7s" repeatCount="indefinite"/>
       </feOffset>
       <feDisplacementMap in="rising" in2="eddies" scale="5" xChannelSelector="R" yChannelSelector="G"
-        result="curl"/>
-      <feGaussianBlur in="curl" stdDeviation="0.45" result="spread"/>
-      <feMerge>
+        xvg:resolutionScale="2" result="curl"/>
+      <feGaussianBlur in="curl" stdDeviation="0.45" xvg:resolutionScale="2" result="spread"/>
+      <feMerge xvg:resolutionScale="2" result="smokeFrame">
         <feMergeNode in="spread"/>
         <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+      <feMerge>
+        <feMergeNode in="smokeFrame"/>
       </feMerge>
     </filter>
 
@@ -119,7 +126,7 @@
     <filter id="bleed" filterUnits="userSpaceOnUse" x="0" y="0" width="288" height="222"
       color-interpolation-filters="sRGB">
       <feTurbulence type="fractalNoise" baseFrequency="0.5 0.12" numOctaves="2" seed="7" result="fibres"/>
-      <xvg:feFeedback in="none" source="drawn" decay="0.9985" result="line"/>
+      <xvg:feFeedback in="none" source="drawn" decay="0.99" result="line"/>
       <feMerge result="drawn">
         <feMergeNode in="line"/>
         <feMergeNode in="SourceGraphic"/>

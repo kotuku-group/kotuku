@@ -75,7 +75,7 @@ bool test_colour_decay(kt::Log &Log)
    std::array<rgba, 3> output{};
    CHECK(copy_overlap(state, target(output, 3, 1), 0, 0, { .Decay = 0.5 }), "Fade straight alpha");
    CHECK(output[0] IS (rgba{ 17, 192, 220, 101 }), "Straight RGB is preserved and alpha rounds up");
-   CHECK(output[1] IS pixels[1], "Half of the smallest non-zero alpha rounds up");
+   CHECK(output[1] IS rgba{}, "The smallest non-zero alpha must decay to zero");
    CHECK(output[2] IS rgba{}, "Clear fully transparent RGB");
    CHECK(copy_overlap(state, target(output, 3, 1), 0, 0, { .Decay = 0.25 }), "Fade low alpha to zero");
    CHECK((output[1] IS rgba{}) and (output[2] IS rgba{}), "Clear pixels that round down to zero alpha");
@@ -88,6 +88,24 @@ bool test_colour_decay(kt::Log &Log)
    CHECK(copy_overlap(state, target(output, 3, 1), 0, 0, { .Decay = 0.5, .AlphaByte = 0, .BlueByte = 1 }),
       "Decay a normal map with swizzled channels");
    CHECK(output[0] IS (rgba{ 128, 192, 128, 192 }), "Blend the encoded normal toward (0, 0, 1)");
+   return true;
+}
+
+bool test_premultiplied_decay(kt::Log &Log)
+{
+   auto state = make_state(format::RGBA8, 1, 1);
+   state.Alpha = filter_alpha::PREMULTIPLIED;
+   const rgba seed{ 255, 128, 0, 255 };
+   std::memcpy(state.Data.get(), seed.data(), sizeof(seed));
+   std::array<rgba, 1> output{};
+   const auto view = target(output, 1, 1);
+
+   for (int alpha = 254; alpha >= 0; --alpha) {
+      CHECK(copy_overlap(state, view, 0, 0, { .Decay = 0.9999 }), "Fade premultiplied colour");
+      const rgba expected{ uint8_t(alpha), uint8_t((alpha + 1) / 2), 0, uint8_t(alpha) };
+      CHECK(output[0] IS expected, "Premultiplied red and green must track alpha at %d", alpha);
+      std::memcpy(state.Data.get(), output.data(), sizeof(seed));
+   }
    return true;
 }
 
@@ -114,7 +132,9 @@ bool test_decay_lookup_rounding(kt::Log &Log)
                      "Apply RGBA8 decay");
                   for (size_t i = 0; i < pixels.size(); ++i) {
                      const auto &pixel = pixels[i];
-                     const auto alpha = uint8_t(pixel[alpha_byte] * decay + 0.5);
+                     const auto source_alpha = pixel[alpha_byte];
+                     auto alpha = uint8_t(source_alpha * decay + 0.5);
+                     if ((not normal_map) and alpha and (alpha IS source_alpha)) --alpha;
                      rgba expected{};
                      if (alpha) {
                         for (int c = 0; c < 4; ++c) {
@@ -124,7 +144,8 @@ bool test_decay_lookup_rounding(kt::Log &Log)
                               expected[c] = uint8_t(std::lerp(neutral, double(pixel[c]), decay) + 0.5);
                            }
                            else if (alpha_mode IS filter_alpha::PREMULTIPLIED) {
-                              expected[c] = uint8_t(pixel[c] * decay + 0.5);
+                              const auto scaled = std::round(double(pixel[c]) * alpha / source_alpha);
+                              expected[c] = uint8_t(std::min(scaled, double(alpha)));
                            }
                            else expected[c] = pixel[c];
                         }
@@ -359,9 +380,9 @@ bool test_resize_matches_sampler(kt::Log &Log)
 void filter_feedback_unit_tests(int &Passed, int &Total)
 {
    kt::Log log(__FUNCTION__);
-   for (auto test : { test_geometry, test_exact_copy, test_colour_decay, test_decay_lookup_rounding,
-         test_numeric_decay, test_overlap, test_parallel_decay, test_colour_resize, test_numeric_resize,
-         test_resize_matches_sampler }) {
+   for (auto test : { test_geometry, test_exact_copy, test_colour_decay, test_premultiplied_decay,
+         test_decay_lookup_rounding, test_numeric_decay, test_overlap, test_parallel_decay, test_colour_resize,
+         test_numeric_resize, test_resize_matches_sampler }) {
       ++Total;
       if (test(log)) ++Passed;
    }
