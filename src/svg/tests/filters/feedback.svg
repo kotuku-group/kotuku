@@ -119,7 +119,7 @@
     <filter id="bleed" filterUnits="userSpaceOnUse" x="0" y="0" width="288" height="222"
       color-interpolation-filters="sRGB">
       <feTurbulence type="fractalNoise" baseFrequency="0.5 0.12" numOctaves="2" seed="7" result="fibres"/>
-      <xvg:feFeedback in="none" source="drawn" decay="0.9985" result="line"/>
+      <xvg:feFeedback in="none" source="drawn" decay="1" result="line"/>
       <feMerge result="drawn">
         <feMergeNode in="line"/>
         <feMergeNode in="SourceGraphic"/>

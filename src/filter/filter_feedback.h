@@ -73,6 +73,7 @@ struct target_view {
 struct options {
    double Decay = 1.0;
    int AlphaByte = 3, BlueByte = 2;
+   uint64_t Frame = 0; // Successful capture count; zero selects ordinary nearest rounding.
 };
 
 namespace detail {
@@ -110,7 +111,16 @@ inline void with_rgba_decay(const filter_feedback_state &State, const options &O
 {
    const int alpha_byte = Options.AlphaByte;
    std::array<uint8_t, 256> scale_lut;
-   for (size_t i = 0; i < scale_lut.size(); ++i) scale_lut[i] = uint8_t(i * Options.Decay + 0.5);
+   // Nearest rounding can leave a nonzero byte unchanged forever.  For those entries only, use a common,
+   // deterministic threshold that visits the unit interval over successive captures.  Equal pixels stay equal,
+   // premultiplied channels retain their ordering, and paused draws keep the same threshold.
+   const uint32_t phase = uint32_t(Options.Frame) * 0x9e3779b9u;
+   const double threshold = Options.Frame ? (double(phase) + 0.5) / 4294967296.0 : 1.0;
+   for (size_t i = 0; i < scale_lut.size(); ++i) {
+      const double scaled = i * Options.Decay;
+      const auto rounded = uint8_t(scaled + 0.5);
+      scale_lut[i] = ((rounded IS i) and (double(i) - scaled > threshold)) ? rounded - 1 : rounded;
+   }
 
    if (State.NormalMap) {
       const int blue_byte = Options.BlueByte;

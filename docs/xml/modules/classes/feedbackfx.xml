@@ -74,7 +74,7 @@
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
       <description>
-<p>Decay is applied to the retained frame each time that it is output, in the range <code>[0, 1]</code>.  The default of <code>1.0</code> outputs the frame unaltered.  Images fade towards transparency without darkening their colour, and normal maps fade towards a flat surface.  Numerical surfaces are multiplied by the Decay, so a value repeatedly fed back decays geometrically.</p>
+<p>Decay is applied to the retained frame each time that it is output, in the range <code>[0, 1]</code>.  The default of <code>1.0</code> outputs the frame unaltered.  Images fade towards transparency without darkening their colour, and normal maps fade towards a flat surface.  For eight-bit alpha, losses that would otherwise round away are spread over successive retained frames.  Numerical surfaces are multiplied by the Decay, so a value repeatedly fed back decays geometrically.</p>
       </description>
     </field>
 

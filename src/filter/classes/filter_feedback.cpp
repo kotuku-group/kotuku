@@ -253,7 +253,8 @@ static ERR FEEDBACKFX_Draw(extFeedbackFX *Self, struct acDraw *Args)
    Self->OutputNormalMap = false;
 
    filter_feedback::target_view target;
-   filter_feedback::options options = { .Decay = Self->Decay };
+   filter_feedback::options options = { .Decay = Self->Decay,
+      .Frame = uint64_t(Self->FrameCount.load(std::memory_order_relaxed)) };
 
    if (step->Format IS filter_surface_format::RGBA8) {
       const auto bitmap = Self->Target;
@@ -360,8 +361,8 @@ Decay: Scales the retained frame as it is output.
 
 Decay is applied to the retained frame each time that it is output, in the range `[0, 1]`.  The default of `1.0`
 outputs the frame unaltered.  Images fade towards transparency without darkening their colour, and normal maps fade
-towards a flat surface.  Numerical surfaces are multiplied by the Decay, so a value repeatedly fed back decays
-geometrically.
+towards a flat surface.  For eight-bit alpha, losses that would otherwise round away are spread over successive
+retained frames.  Numerical surfaces are multiplied by the Decay, so a value repeatedly fed back decays geometrically.
 
 *********************************************************************************************************************/
 

@@ -129,6 +129,42 @@ end
    expectFrame(feedback, 1)
 end
 
+@Test function SlowImageDecayDoesNotStall()
+   local scene <close> = makeScene()
+   local filter = makeFilter(scene)
+   local seed = filter.new('FloodFX', { colour='#e04020' })
+   local feedback = filter.new('FeedbackFX', { input=seed, decay=0.9985 })
+   local target <close> = makeTarget()
+   local expected = 255 * (0.9985 ** 240)
+
+   for pass in {0 to 2} do
+      local previous = 255
+      for frame in {0 to 241} do
+         check filter.mtRenderTo(target, nil)
+         local pixel = mGfx.ReadRGBPixel(target, 1, 0)
+         assert(pixel.alpha <= previous and pixel.alpha > 0, 'Retained alpha must decrease monotonically')
+         assert(pixel.red is 224 and pixel.green is 64 and pixel.blue is 32, 'Straight colour must not fade')
+         assert(rgba(target, 1, 0) is rgba(target, 2, 1), 'A uniform region must stay uniform')
+         previous = pixel.alpha
+      end
+      assert(math.abs(previous - expected) <= 3, f'Slow fade stalled or decayed too fast: {previous}')
+      expectFrame(feedback, 241)
+
+      if pass is 0 then
+         feedback.paused = 1
+         check filter.mtRenderTo(target, nil)
+         local paused = rgba(target, 1, 0)
+         for draw in {0 to 4} do
+            check filter.mtRenderTo(target, nil)
+            assert(rgba(target, 1, 0) is paused, 'Paused output must keep the same quantisation phase')
+         end
+         expectFrame(feedback, 241)
+         feedback.paused = 0
+         check feedback.acReset()
+      end
+   end
+end
+
 @Test function NumericFramesPauseResetAndDecay()
    for mode in values(array<int> { FOM_SCALAR, FOM_VECTOR }) do
       local scene <close> = makeScene()

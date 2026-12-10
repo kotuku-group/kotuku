@@ -140,6 +140,30 @@ bool test_decay_lookup_rounding(kt::Log &Log)
    return true;
 }
 
+bool test_temporal_decay_resamples_uniformly(kt::Log &Log)
+{
+   auto state = make_state(format::RGBA8, 1, 1);
+   state.Alpha = filter_alpha::PREMULTIPLIED;
+   const rgba pixel{ 48, 190, 230, 255 };
+   std::memcpy(state.Data.get(), pixel.data(), sizeof(pixel));
+   std::array<rgba, 1> copied;
+   std::array<rgba, 4> resized;
+
+   CHECK(copy_overlap(state, target(copied, 1, 1), 0, 0, { .Decay = 0.9985, .Frame = 1 }),
+      "A shallow loss may be deferred for one frame");
+   CHECK(copied[0] IS pixel, "First phase leaves these channel values unchanged");
+
+   const options opts{ .Decay = 0.9985, .Frame = 2 };
+   CHECK(copy_overlap(state, target(copied, 1, 1), 0, 0, opts), "Apply the next phase to the retained pixel");
+   CHECK(resample(state, target(resized, 2, 2), opts), "Apply the same phase after resizing");
+   const rgba expected{ 48, 189, 229, 254 };
+   CHECK(copied[0] IS expected, "The next phase releases sub-byte alpha and colour loss");
+   for (const auto &sample : resized) {
+      CHECK(sample IS expected, "All resized pixels agree with the direct copy");
+   }
+   return true;
+}
+
 bool test_numeric_decay(kt::Log &Log)
 {
    const auto nan = std::numeric_limits<float>::quiet_NaN(), inf = std::numeric_limits<float>::infinity();
@@ -360,7 +384,7 @@ void filter_feedback_unit_tests(int &Passed, int &Total)
 {
    kt::Log log(__FUNCTION__);
    for (auto test : { test_geometry, test_exact_copy, test_colour_decay, test_decay_lookup_rounding,
-         test_numeric_decay, test_overlap, test_parallel_decay, test_colour_resize, test_numeric_resize,
+         test_temporal_decay_resamples_uniformly, test_numeric_decay, test_overlap, test_parallel_decay, test_colour_resize, test_numeric_resize,
          test_resize_matches_sampler }) {
       ++Total;
       if (test(log)) ++Passed;
