@@ -28,7 +28,7 @@
 
     </filter>
 
-    <pattern id="pidMaterialsTerrazzoScatter" patternUnits="userSpaceOnUse" width="144" height="144" viewBox="0 0 144 144">
+    <pattern id="pidMaterialsTerrazzo" patternUnits="userSpaceOnUse" width="144" height="144" viewBox="0 0 144 144">
       <g filter="url(#fxTerrazzoScatter)">
         <path fill="param(slate) #566564" d="M2 15 11 3 23 4 30 13 25 25 9 23Z"/>
         <path fill="param(clay) #be7d6f" d="M34 12 43 4 57 7 62 20 56 25 40 22Z"/>
@@ -40,5 +40,5 @@
     </pattern>
   </defs>
 
-  <rect width="100%" height="100%" fill="url(#pidMaterialsTerrazzoScatter)"/>
+  <rect width="100%" height="100%" fill="url(#pidMaterialsTerrazzo)"/>
 </svg>
