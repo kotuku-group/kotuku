@@ -14,6 +14,11 @@ struct entry {
    OP Operator;
    std::string_view Name;
    kind Kind;
+   std::string_view FontName = {};
+
+   constexpr std::string_view font_name() const noexcept {
+      return FontName.empty() ? Name : FontName;
+   }
 };
 
 inline constexpr entry glOperators[] = {
@@ -46,12 +51,12 @@ inline constexpr entry glOperators[] = {
    { OP::PIN_LIGHT,       "pin-light",     kind::EXTENDED_BLEND },
    { OP::HUE,             "hue",           kind::BLEND_SVG2 },
    { OP::SATURATION,      "saturation",    kind::BLEND_SVG2 },
-   { OP::COLOUR,          "color",         kind::BLEND_SVG2 },
+   { OP::COLOUR,          "color",         kind::BLEND_SVG2, "colour" },
    { OP::LUMINOSITY,      "luminosity",    kind::BLEND_SVG2 },
    { OP::HARD_MIX,        "hard-mix",      kind::EXTENDED_BLEND },
    { OP::DIVIDE,          "divide",        kind::EXTENDED_BLEND },
-   { OP::DARKER_COLOUR,   "darker-color",  kind::EXTENDED_BLEND },
-   { OP::LIGHTER_COLOUR,  "lighter-color", kind::EXTENDED_BLEND },
+   { OP::DARKER_COLOUR,   "darker-color",  kind::EXTENDED_BLEND, "darker-colour" },
+   { OP::LIGHTER_COLOUR,  "lighter-color", kind::EXTENDED_BLEND, "lighter-colour" },
    { OP::CLEAR,           "clear",         kind::EXTENDED_COMPOSITE },
    { OP::COPY,            "copy",          kind::EXTENDED_COMPOSITE },
    { OP::DEST,            "dest",          kind::EXTENDED_COMPOSITE },
@@ -79,7 +84,6 @@ inline constexpr alias glAliases[] = {
    { "normal", OP::OVER },
    { "colour-dodge", OP::DODGE },
    { "colour-burn", OP::BURN },
-   { "colour", OP::COLOUR },
    { "dodge", OP::DODGE, true },
    { "burn", OP::BURN, true },
    { "hardLight", OP::HARD_LIGHT, true },
@@ -95,11 +99,7 @@ inline constexpr alias glAliases[] = {
    { "linearLight", OP::LINEAR_LIGHT, true },
    { "pinLight", OP::PIN_LIGHT, true },
    { "hardMix", OP::HARD_MIX, true },
-   { "darker-colour", OP::DARKER_COLOUR, true },
-   { "darkerColor", OP::DARKER_COLOUR, true },
    { "darkerColour", OP::DARKER_COLOUR, true },
-   { "lighter-colour", OP::LIGHTER_COLOUR, true },
-   { "lighterColor", OP::LIGHTER_COLOUR, true },
    { "lighterColour", OP::LIGHTER_COLOUR, true },
    { "destOver", OP::DEST_OVER, true },
    { "destIn", OP::DEST_IN, true },
@@ -107,14 +107,24 @@ inline constexpr alias glAliases[] = {
    { "destAtop", OP::DEST_ATOP, true }
 };
 
+inline constexpr alias glSVGExtensionAliases[] = {
+   { "darkerColor", OP::DARKER_COLOUR },
+   { "lighterColor", OP::LIGHTER_COLOUR }
+};
+
 inline std::optional<OP> read(std::string_view Name, bool Extensions = true) noexcept
 {
    for (const auto &op : glOperators) {
-      if (op.Name IS Name) return op.Operator;
+      if ((op.Name IS Name) or (op.font_name() IS Name)) return op.Operator;
    }
 
    for (const auto &alias : glAliases) {
       if ((alias.Name IS Name) and ((not alias.Extension) or Extensions)) return alias.Operator;
+   }
+   if (Extensions) {
+      for (const auto &alias : glSVGExtensionAliases) {
+         if (alias.Name IS Name) return alias.Operator;
+      }
    }
    return std::nullopt;
 }

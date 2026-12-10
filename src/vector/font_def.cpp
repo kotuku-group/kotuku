@@ -213,19 +213,18 @@ static std::optional<std::string> normalise_features(std::string_view Value)
 static std::optional<std::string> normalise_blend(std::string_view Value)
 {
    const auto name = ft::normalise(Value);
-   auto op = composite_modes::read(name);
-   if (not op) {
-      const auto matches = [&](const auto &Entry) { return ft::normalise(Entry.Name) IS name; };
-      const auto entry = std::ranges::find_if(composite_modes::glOperators, matches);
-      if (entry != std::end(composite_modes::glOperators)) op = entry->Operator;
-      else {
-         const auto alias = std::ranges::find_if(composite_modes::glAliases, matches);
-         if (alias != std::end(composite_modes::glAliases)) op = alias->Operator;
-      }
+   const auto entry = std::ranges::find_if(composite_modes::glOperators,
+      [&](const auto &Entry) { return ft::normalise(Entry.font_name()) IS name; });
+   OP op;
+   if (entry != std::end(composite_modes::glOperators)) op = entry->Operator;
+   else {
+      const auto alias = std::ranges::find_if(composite_modes::glAliases,
+         [&](const auto &Alias) { return ft::normalise(Alias.Name) IS name; });
+      if (alias IS std::end(composite_modes::glAliases)) return std::nullopt;
+      op = alias->Operator;
    }
 
-   if (not op) return std::nullopt;
-   switch (*op) {
+   switch (op) {
       case OP::OVER:       return "normal";
       case OP::DODGE:      return "dodge";
       case OP::BURN:       return "burn";
@@ -234,10 +233,10 @@ static std::optional<std::string> normalise_blend(std::string_view Value)
       default: break;
    }
 
-   const auto &entry = composite_modes::glOperators[int(*op)];
+   const auto &mode = composite_modes::glOperators[int(op)];
    using enum composite_modes::kind;
-   if ((entry.Kind IS COMPOSITE) or (entry.Kind IS EXTENDED_COMPOSITE)) return std::nullopt;
-   return std::string(entry.Name);
+   if ((mode.Kind IS COMPOSITE) or (mode.Kind IS EXTENDED_COMPOSITE)) return std::nullopt;
+   return std::string(mode.font_name());
 }
 
 static std::optional<std::string> one_of(std::string_view Value, std::initializer_list<std::string_view> Choices)
