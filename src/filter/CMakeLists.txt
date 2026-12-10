@@ -82,6 +82,7 @@ if (UNIT_TESTS)
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_gabor.cpp"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_sampling.cpp"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_halftone.cpp"
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_lighting.cpp"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_motionblur.cpp"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_percentile.cpp"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_radialblur.cpp"

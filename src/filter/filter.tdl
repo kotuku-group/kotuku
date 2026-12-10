@@ -34,7 +34,12 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
 
   enums("MTC", { type="int", start=0, comment="Uses of the matcap of LightingFX's COMBINED type; refer to LightingFX.MatcapMode." },
     "REFLECT: Add the matcap to the specular light as a reflection of the environment.  This is the default.",
-    "LIGHT: Use the matcap as the diffuse light, in place of the diffuse light of the light sources.")
+    "LIGHT: Use the matcap as the diffuse light, in place of the diffuse light of the light sources.",
+    "ENVIRONMENT: Add diffuse irradiance and specular reflection from the environment alongside the light sources.")
+
+  enums("MTP", { type="int", start=0, comment="Projection of the image supplied to LightingFX as a matcap." },
+    "SPHERE: An orthographic image of a lit sphere.  This is the default.",
+    "EQUIRECTANGULAR: A 360 by 180 degree longitude-latitude panorama.")
 
   flags("LFX", { comment="Enhanced lighting features for the LightingFX class.  These apply only when the enhanced pipeline is in use; refer to LightingFX.Features." },
     "DEQUANTISE: Smooth areas that vary by no more than one alpha level, removing the terraces of 8-bit heights.",
@@ -769,7 +774,7 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
   klass('LightingFX', {
     base='FilterEffect', src='classes/filter_lighting.cpp', output='classes/filter_lighting_def.c',
     comment='Lighting filter support class.', extended=true,
-    references={ 'LT', 'LFX', 'LOF', 'NMC', 'MCH', 'MTC', 'LightOptions', 'LightGeometry', 'LS' }
+    references={ 'LT', 'LFX', 'LOF', 'NMC', 'MCH', 'MTC', 'MTP', 'LightOptions', 'LightGeometry', 'LS' }
   }, [[
     ~struct(FRGB) Colour
     ~int(LT) Type
@@ -779,6 +784,17 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     ~int(MCH) OcclusionChannel
     ~int(MCH) RoughnessChannel
     ~int(MTC) MatcapMode
+    ~int(MTP) MatcapProjection
+    ~double MatcapAxisX
+    ~double MatcapAxisY
+    ~double MatcapAxisZ
+    ~double MatcapBrightness
+    ~double MatcapRotation
+    ~double MatcapSaturation
+    ~double ReflectionBlur
+    ~double Reflectivity
+    ~double AORadius
+    ~double AOStrength
   ]])
 
   klass('LookupFX', {

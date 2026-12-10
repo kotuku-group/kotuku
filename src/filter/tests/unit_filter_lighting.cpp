@@ -1,0 +1,309 @@
+#include "../filter_ao.h"
+#include "../filter_lighting_env.h"
+#include "unit_filter_check.h"
+
+#include <cstring>
+#include <thread>
+
+namespace {
+
+using namespace lighting_env;
+
+constexpr direction FRONT = { 0, 0, 1 }, BACK = { 0, 0, -1 }, RIGHT = { 1, 0, 0 }, LEFT = { -1, 0, 0 };
+constexpr direction ZENITH = { 0, -1, 0 }, NADIR = { 0, 1, 0 };
+
+bool near(float Actual, float Expected)
+{
+   return std::abs(Actual - Expected) < 1e-6f;
+}
+
+bool near_direction(const direction &Actual, const direction &Expected)
+{
+   return near(Actual[0], Expected[0]) and near(Actual[1], Expected[1]) and near(Actual[2], Expected[2]);
+}
+
+//********************************************************************************************************************
+
+bool test_projection(kt::Log &Log)
+{
+   constexpr int width = 16, height = 8;
+   std::array<float, width * height * 4> image{};
+   for (int y=0; y < height; ++y) {
+      for (int x=0; x < width; ++x) {
+         const auto index = std::size_t(y * width + x) * 4;
+         image[index] = (x + 0.5f) / width;
+         image[index + 1] = float(y) / (height - 1);
+      }
+   }
+
+   env_pyramid env;
+   CHECK(build_env_pyramid(env, image, width, height, { .Equirectangular = true }), "Build a coordinate panorama");
+   const auto front = sample_env_equirect(env, FRONT);
+   CHECK(near(front[0], 0.5f) and near(front[1], 0.5f), "+Z samples the middle");
+   CHECK(near(sample_env_equirect(env, RIGHT)[0], 0.75f), "+X samples a positive quarter turn");
+   CHECK(near(sample_env_equirect(env, LEFT)[0], 0.25f), "-X samples a negative quarter turn");
+   CHECK(near(sample_env_equirect(env, ZENITH)[1], 0), "-Y samples the first row");
+   CHECK(near(sample_env_equirect(env, NADIR)[1], 1), "+Y samples the last row");
+   CHECK(near(sample_env_equirect(env, BACK)[0], 0.5f), "-Z blends the first and last columns at the seam");
+
+   const float diagonal = std::sqrt(0.5f);
+   CHECK(near_direction(reflection_direction({ diagonal, 0, diagonal }), RIGHT), "Reflection uses the fixed +Z view");
+   const auto panorama_right = sample_env_equirect(env, RIGHT);
+   set_rotation(env, 90);
+   CHECK(sample_env_equirect(env, FRONT) IS panorama_right, "Yaw moves +Z to +X in the panorama");
+   set_rotation(env, 360);
+   CHECK((not env.Rotated) and (sample_env_equirect(env, FRONT) IS front), "Full rotation preserves sampling");
+
+   CHECK(build_env_pyramid(env, image, width, height), "Build a sphere map");
+   const auto right = sample_env_sphere(env, RIGHT);
+   CHECK(near(right[0], 1.0f - 0.5f / width) and near(right[1], 0.5f), "Sphere samples edge columns without wrapping");
+   const auto sphere_bottom = sample_env_sphere(env, NADIR);
+   set_rotation(env, 90, 1, 0, 0);
+   CHECK(sample_env_sphere(env, RIGHT) IS sphere_bottom, "Sphere rotates its XY projection around view Z");
+
+   const float nan = std::numeric_limits<float>::quiet_NaN();
+   const float inf = std::numeric_limits<float>::infinity();
+   CHECK(sample_env_sphere(env, { nan, 0, 1 }) IS texel{}, "Invalid sphere direction returns black");
+   CHECK(sample_env_equirect(env, { 0, 0, inf }) IS texel{}, "Invalid panorama direction returns black");
+   CHECK(sample_env_diffuse(env, FRONT) IS texel{}, "Absent irradiance returns black");
+   return true;
+}
+
+bool test_rotation(kt::Log &Log)
+{
+   CHECK(make_axis_angle_matrix(1, 2, 3, 0) IS IDENTITY, "Zero rotation is exactly identity");
+   CHECK(make_axis_angle_matrix(1, 2, 3, 360) IS IDENTITY, "Full rotation is exactly identity");
+   CHECK(make_axis_angle_matrix(0, 0, 0, 90) IS IDENTITY, "A zero axis is ignored");
+   const auto yaw = make_axis_angle_matrix(0, 1, 0, 180);
+   CHECK(near_direction(lighting_env::detail::rotate(yaw, FRONT), BACK), "180 degree yaw");
+   const auto pitch = make_axis_angle_matrix(3, 0, 0, 90);
+   CHECK(near_direction(lighting_env::detail::rotate(pitch, FRONT), ZENITH), "90 degree pitch normalises the axis");
+   const auto tilted = make_axis_angle_matrix(1, 1, 1, 120);
+   CHECK(near_direction(lighting_env::detail::rotate(tilted, RIGHT), NADIR), "120 degree rotation cycles the axes");
+   const auto matrix = make_axis_angle_matrix(1e-300, 2e-300, 3e-300, 62.4);
+   for (int i=0; i < 3; ++i) {
+      for (int j=0; j < 3; ++j) {
+         float dot = 0;
+         for (int k=0; k < 3; ++k) dot += matrix[i * 3 + k] * matrix[j * 3 + k];
+         CHECK(near(dot, i IS j ? 1.0f : 0.0f), "Rotation rows %d and %d are orthonormal", i, j);
+      }
+   }
+   return true;
+}
+
+bool test_exposure_and_energy(kt::Log &Log)
+{
+   constexpr texel colour = { 0.19f, 0.47f, 0.91f, 0 };
+   constexpr int width = 33, height = 17;
+   std::array<float, width * height * 4> image;
+   for (std::size_t i=0; i < image.size(); i += 4) std::copy(colour.begin(), colour.end(), image.begin() + i);
+   env_pyramid env;
+   CHECK(build_env_pyramid(env, image, width, height), "Build the unblurred sphere");
+   CHECK((env.LevelCount IS 1) and (env.DiffuseLevel < 0), "Unused blur and diffuse levels are omitted");
+   CHECK(sample_env_sphere(env, FRONT) IS colour, "Default exposure preserves the uploaded colour");
+   CHECK((not build_env_pyramid(env, image, width + 1, height)) and (sample_env_sphere(env, FRONT) IS colour),
+      "A short source leaves the current environment usable");
+
+   for (bool panorama : { false, true }) {
+      CHECK(build_env_pyramid(env, image, width, height, { .Equirectangular = panorama, .NeedsDiffuse = true }),
+         "Build all levels from a constant map with odd dimensions");
+      for (int i=0; i <= env.DiffuseLevel; ++i) {
+         const auto &level = env.Levels[i];
+         for (std::size_t j=0; j < std::size_t(level.Width) * level.Height * 4; j += 4) {
+            const auto pixel = env.Texels.get() + level.Offset + j;
+            CHECK(std::equal(colour.begin(), colour.end(), pixel), "Constant colour changed at level %d", i);
+         }
+      }
+      CHECK(sample_env_diffuse(env, NADIR) IS colour, "Irradiance preserves the energy of a constant environment");
+   }
+
+   CHECK(build_env_pyramid(env, colour, 1, 1, { .Brightness = 0 }), "Build a darkened map");
+   CHECK(sample_env_sphere(env, FRONT) IS texel{}, "Zero brightness extinguishes the source");
+   CHECK(build_env_pyramid(env, colour, 1, 1, { .Brightness = 3.75f }), "Build a brightened map");
+   const auto bright = sample_env_sphere(env, FRONT);
+   CHECK(near(bright[0], colour[0] * 3.75f) and near(bright[1], colour[1] * 3.75f) and
+      near(bright[2], colour[2] * 3.75f), "Brightness preserves values above one");
+   CHECK(build_env_pyramid(env, colour, 1, 1, { .Saturation = 0 }), "Build a desaturated map");
+   const float luma = (0.2126f * colour[0]) + (0.7152f * colour[1]) + (0.0722f * colour[2]);
+   const auto grey = sample_env_sphere(env, FRONT);
+   CHECK(near(grey[0], luma) and (grey[0] IS grey[1]) and (grey[1] IS grey[2]), "Zero saturation produces luma");
+   CHECK(build_env_pyramid(env, colour, 1, 1, { .Saturation = 2 }), "Build a more saturated map");
+   const auto saturated = sample_env_sphere(env, FRONT);
+   CHECK((saturated[0] IS 0) and near(saturated[2], luma + 2.0f * (colour[2] - luma)),
+      "Saturation boosts chroma and floors negative channels");
+   return true;
+}
+
+bool test_blur_and_diffuse(kt::Log &Log)
+{
+   constexpr int width = 64, height = 32;
+   std::array<float, width * height * 4> image{};
+   for (int y=0; y < height; ++y) {
+      for (int x=0; x < width; ++x) {
+         const auto pixel = image.data() + std::size_t(y * width + x) * 4;
+         pixel[0] = float((x / 4 + y / 4) % 2);
+         pixel[1] = y < height / 2 ? 1.0f : 0.0f;
+         pixel[2] = x < width / 2 ? 1.0f : 0.0f;
+      }
+   }
+
+   env_pyramid env;
+   CHECK(build_env_pyramid(env, image, width, height, { .Equirectangular = true, .NeedsDiffuse = true }),
+      "Build directional panorama with a checkerboard");
+   double previous = 1;
+   for (float blur : { 0.0f, 0.125f, 0.25f, 0.5f, 0.75f, 1.0f }) {
+      double variance = 0;
+      for (int y=0; y < height; ++y) {
+         for (int x=0; x < width; ++x) {
+            const auto dir = lighting_env::detail::spherical_direction((x + 0.5) / width, (y + 0.5) / height);
+            const double value = sample_env_equirect(env, dir, blur)[0] - 0.5;
+            variance += value * value;
+         }
+      }
+      variance /= width * height;
+      CHECK(variance <= previous + 1e-10, "Increasing blur must smooth the checkerboard (blur %.3f)", blur);
+      if (blur IS 0.125f) CHECK(variance < 0.23 and variance > 0.05, "Fractional LOD blends both levels");
+      const auto seam = sample_env_equirect(env, BACK, blur);
+      CHECK(sample_env_equirect(env, { -0.0f, 0, -1 }, blur) IS seam, "Both sides agree exactly at the seam");
+      const auto left = sample_env_equirect(env, { -0.0000001f, 0, -1 }, blur);
+      const auto right = sample_env_equirect(env, { 0.0000001f, 0, -1 }, blur);
+      for (int c=0; c < 3; ++c) {
+         CHECK(std::abs(left[c] - right[c]) < 3e-6f, "Longitude is continuous near the seam at blur %.3f", blur);
+      }
+      previous = variance;
+   }
+   CHECK(previous < 1e-6, "Maximum blur removes the checkerboard");
+
+   const auto north = sample_env_diffuse(env, ZENITH);
+   const auto south = sample_env_diffuse(env, NADIR);
+   CHECK(north[1] > south[1] + 0.3f, "Diffuse convolution retains broad directional lighting");
+   set_rotation(env, 180, 1, 0, 0);
+   CHECK(near(sample_env_diffuse(env, ZENITH)[1], south[1]), "Diffuse irradiance rotates with the source");
+   CHECK(sample_env_diffuse(env, { 0, std::numeric_limits<float>::infinity(), 0 }) IS texel{},
+      "Invalid irradiance direction returns black");
+   return true;
+}
+
+bool test_pyramid_edges(kt::Log &Log)
+{
+   constexpr int side = 16;
+   std::array<float, side * side * 4> image{};
+   for (int y=0; y < side; ++y) image[y * side * 4] = 1.0f;
+   env_pyramid sphere, panorama;
+   CHECK(build_env_pyramid(sphere, image, side, side, { .NeedsPyramid = true }), "Build a sphere pyramid");
+   CHECK(build_env_pyramid(panorama, image, side, side, { .Equirectangular = true, .NeedsPyramid = true }),
+      "Build a panorama pyramid");
+
+   const auto &level = panorama.Levels[1];
+   const std::size_t middle_row = std::size_t(level.Height / 2) * level.Width * 4;
+   const std::size_t last_column = std::size_t(level.Width - 1) * 4;
+   const auto sphere_mip = sphere.Texels.get() + sphere.Levels[1].Offset;
+   const auto panorama_mip = panorama.Texels.get() + level.Offset;
+   CHECK(sphere_mip[middle_row + last_column] IS 0, "The sphere kernel clamps at the edges");
+   CHECK(panorama_mip[middle_row + last_column] > 0.1f, "The panorama kernel blurs across the longitude seam");
+   CHECK(panorama_mip[0] < panorama_mip[middle_row], "The panorama kernel blends towards the row mean near the poles");
+   return true;
+}
+
+//********************************************************************************************************************
+
+constexpr auto serial_rows = [](int Count, auto Work) { Work(0, Count); };
+
+bool test_ao_shapes(kt::Log &Log)
+{
+   using namespace heightfield_ao;
+   constexpr int side = 25, centre = side / 2;
+   std::array<float, side * side> heights{}, output;
+   const field map{ heights.data(), side, side, side, output.data(), -2, 5 };
+   compute_heightfield_ao(map, 0.1, 10, 1, serial_rows);
+   CHECK(std::ranges::all_of(output, [](float V) { return V IS 1; }), "Flat height field has no occlusion");
+
+   for (int y=0; y < side; ++y) {
+      for (int x=0; x < side; ++x) {
+         if ((std::abs(x - centre) >= 4) or (std::abs(y - centre) >= 4)) heights[y * side + x] = 48;
+      }
+   }
+   compute_heightfield_ao(map, 0.1, 3, 1, serial_rows);
+   const int floor = centre * side + centre;
+   CHECK(output[floor] IS 1.0f, "A short radius does not reach the walls");
+   compute_heightfield_ao(map, 0.1, 10, 0.5, serial_rows);
+   const float weak = output[floor];
+   compute_heightfield_ao(map, 0.1, 10, 1, serial_rows);
+   const float strong = output[floor];
+   CHECK((weak < 1) and (strong < weak) and (strong > 0), "A pit darkens monotonically with AO strength");
+   for (auto &height : heights) height *= 2;
+   compute_heightfield_ao(map, 0.1, 10, 1, serial_rows);
+   CHECK(output[floor] < strong, "A deeper pit produces more occlusion");
+   compute_heightfield_ao(map, 0.1, 10, 0, serial_rows);
+   CHECK(output[floor] IS 1.0f, "Zero strength disables AO");
+
+   heights.fill(0);
+   for (int y=0; y < side; ++y) heights[y * side + centre] = 96;
+   compute_heightfield_ao(map, 0.1, 10, 1, serial_rows);
+   CHECK(output[floor] IS 1.0f, "The ridge top has an unobstructed horizon");
+   CHECK(output[floor + 1] < 1.0f, "The ridge casts occlusion beside its base");
+   return true;
+}
+
+bool test_ao_clip_and_rows(kt::Log &Log)
+{
+   using namespace heightfield_ao;
+   constexpr int width = 48, height = 42, stride = width + 3;
+   constexpr int crop_x = 3, crop_y = 5, crop_w = 42, crop_h = 34;
+   constexpr int halo = 11;
+   std::array<float, stride * height> heights{};
+   std::array<float, width * height> full, threaded;
+   std::array<float, crop_w * crop_h> clipped;
+
+   for (int y=0; y < height; ++y) {
+      for (int x=0; x < width; ++x) heights[y * stride + x] = float((x * x + 5 * y + x * y) % 79);
+   }
+   field map{ heights.data(), stride, width, height, full.data(), -89, -15 };
+   compute_heightfield_ao(map, 0.2, 10.25, 1, serial_rows);
+   const auto concurrent_rows = [](int Count, auto Work) {
+      const int middle = Count / 2;
+      std::jthread worker([&] { Work(middle, Count); });
+      Work(0, middle);
+   };
+   map.Output = threaded.data();
+   compute_heightfield_ao(map, 0.2, 10.25, 1, concurrent_rows);
+   CHECK(std::memcmp(full.data(), threaded.data(), full.size() * sizeof(float)) IS 0,
+      "Concurrent and serial rows produce bit-for-bit identical occlusion");
+
+   const field crop{ heights.data() + crop_y * stride + crop_x, stride, crop_w, crop_h, clipped.data(),
+      map.SceneX + crop_x, map.SceneY + crop_y };
+   compute_heightfield_ao(crop, 0.2, 10.25, 1, concurrent_rows);
+   bool has_occlusion = false;
+   for (int y=halo; y < crop_h - halo; ++y) {
+      const auto a = full.data() + (y + crop_y) * width + crop_x + halo;
+      const auto b = clipped.data() + y * crop_w + halo;
+      const int count = crop_w - 2 * halo;
+      CHECK(std::memcmp(a, b, count * sizeof(float)) IS 0, "Cropped AO differs at row %d", y);
+      has_occlusion |= std::ranges::any_of(std::span(b, count), [](float V) { return V < 1; });
+   }
+   CHECK(has_occlusion, "The crop comparison includes occluded pixels");
+   return true;
+}
+
+} // namespace
+
+void filter_lighting_env_unit_tests(int &Passed, int &Total)
+{
+   kt::Log log("FilterLightingEnvTests");
+   for (auto test : { test_projection, test_rotation, test_exposure_and_energy, test_blur_and_diffuse,
+         test_pyramid_edges }) {
+      ++Total;
+      if (test(log)) ++Passed;
+   }
+}
+
+void filter_lighting_ao_unit_tests(int &Passed, int &Total)
+{
+   kt::Log log("FilterLightingAOTests");
+   for (auto test : { test_ao_shapes, test_ao_clip_and_rows }) {
+      ++Total;
+      if (test(log)) ++Passed;
+   }
+}
+
+#undef CHECK

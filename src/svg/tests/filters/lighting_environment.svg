@@ -1,0 +1,443 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+LightingFX environment lighting on xvg:feLighting.
+
+Every cell reflects or is lit by the same procedural 360 x 180 degree panorama, which the filter draws with feImage
+and binds through matcap="#env" with matcapProjection="equirectangular".  The panorama has a blue sky with a sun, a
+pale horizon with a warm panel straight ahead (the centre of the image), a red panel to the left, a cyan panel to the
+right and a dark ground.
+
+Row 1: environment reflections on chrome domes.  The unrotated panorama; the same turned 120 degrees around the
+vertical by matcapRotation; and turned 70 degrees around a tilted matcapAxis.
+
+Row 2: material controls.  Satin metal with reflectionBlur, matcapBrightness and matcapSaturation; a hammered steel
+plate whose reflectionBlur is mapped by xvg:param from sharp on the left to blurred on the right; and a chrome android
+head whose facial contours and machined panel seams are driven by an RGB normalMap that warps the room reflection.
+
+Row 3: filter interactions with environment lighting.  A dark rippling water surface refracting submerged pool tiles
+while mirror-reflecting the room; glossy brushed metal combining xvg:feFlow (mode="lic") and cylindrical curvature
+under the sunset panorama; and a crystal glass lens built with xvg:feMath combining xvg:feRefraction with Fresnel
+reflections of the dusk room.
+-->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" width="1024" height="768"
+  viewBox="0 0 1024 768">
+  <defs>
+    <!-- The panorama, 2:1, in the filter's user space.  u = 0.5 (x = 170) faces the viewer, the top edge is the
+      zenith and the bottom edge the nadir. -->
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0a1a48"/>
+      <stop offset="0.42" stop-color="#5d8fd4"/>
+      <stop offset="0.5" stop-color="#f4ead0"/>
+      <stop offset="0.52" stop-color="#7a6648"/>
+      <stop offset="1" stop-color="#1e1a14"/>
+    </linearGradient>
+
+    <radialGradient id="sun_glow">
+      <stop offset="0" stop-color="#fffbe8"/>
+      <stop offset="0.35" stop-color="#fff4c0" stop-opacity="0.9"/>
+      <stop offset="1" stop-color="#fff4c0" stop-opacity="0"/>
+    </radialGradient>
+
+    <g id="panorama">
+      <rect width="340" height="170" fill="url(#sky)"/>
+      <circle cx="225" cy="38" r="22" fill="url(#sun_glow)"/>
+      <rect x="152" y="58" width="36" height="22" fill="#ffb050"/>
+      <rect x="72" y="62" width="26" height="20" fill="#e83030"/>
+      <rect x="242" y="62" width="26" height="20" fill="#30d8e8"/>
+      <path d="M0 84 h340 M20 70 v14 M60 74 v10 M120 70 v14 M210 72 v12 M300 70 v14 M330 74 v10" stroke="#30281c"
+        stroke-width="3"/>
+    </g>
+
+  <!-- Golden hour / sunset -->
+  <image id="pan_sunset" href="pan_room.svg" width="512" height="256">
+    <param name="tint" value="#e7c885"/>
+    <param name="brightness" value="0.96"/>
+    <param name="saturation" value="1.15"/>
+    <param name="skyTop" value="#8fb0dc"/>
+    <param name="skyMid" value="#ffe0b2"/>
+    <param name="skyHorizon" value="#ffbb8e"/>
+    <param name="windowGlow" value="#ffdeb9"/>
+    <param name="lampGlow" value="0.45"/>
+    <param name="lampColor" value="#ffe0a3"/>
+  </image>
+
+  <!-- Blue hour / dusk -->
+  <image id="pan_dusk" href="pan_room.svg" width="512" height="256">
+    <param name="tint" value="#8aa6d4"/>
+    <param name="brightness" value="0.62"/>
+    <param name="saturation" value="1.15"/>
+    <param name="daylight" value="0.45"/>
+    <param name="skyTop" value="#1a2f56"/>
+    <param name="skyMid" value="#3d6194"/>
+    <param name="skyHorizon" value="#d98962"/>
+    <param name="windowGlow" value="#7ca0d6"/>
+    <param name="lampGlow" value="0.95"/>
+    <param name="lampColor" value="#ffd68a"/>
+  </image>
+
+    <!-- Hemisphere alpha sampled at equal polar angles to capture the steep rim -->
+    <radialGradient id="hemisphere" easing="circleIn">
+      <stop offset="0" stop-color="white" stop-opacity="1"/>
+      <stop offset="1" stop-color="white" stop-opacity="0"/>
+    </radialGradient>
+    <circle id="dome" cx="170" cy="127" r="110" fill="url(#hemisphere)"/>
+
+    <!-- Chrome android head (cell 6): silhouette, albedo, glowing eyes, and sculpted RGB normal map -->
+    <clipPath id="android_clip">
+      <path d="M131 254 L136 202 C121 188 111 169 107 148 L98 144 C93 136 93 114 98 106 L104 103
+        C104 52 132 18 170 18 C208 18 236 52 236 103 L242 106 C247 114 247 136 242 144 L233 148
+        C229 169 219 188 204 202 L209 254 Z"/>
+    </clipPath>
+
+    <g id="android_albedo" clip-path="url(#android_clip)">
+      <!-- Polished silver-chrome face and neck -->
+      <rect width="340" height="254" fill="#edf1f5"/>
+      <!-- Darker titanium neck & ear pods for metallic contrast -->
+      <rect x="126" y="202" width="88" height="52" fill="#aeb7c2"/>
+      <!-- Soft cast shadow from chin onto upper neck -->
+      <ellipse cx="170" cy="212" rx="38" ry="12" fill="#505864" fill-opacity="0.55"/>
+      <rect x="92" y="102" width="16" height="46" rx="4" fill="#c0c8d2"/>
+      <rect x="232" y="102" width="16" height="46" rx="4" fill="#c0c8d2"/>
+      <!-- Dark recessed eye sockets -->
+      <path d="M116 112 Q137 100 157 113 Q137 125 116 112 Z" fill="#18222c"/>
+      <path d="M224 112 Q203 100 183 113 Q203 125 224 112 Z" fill="#18222c"/>
+      <!-- Subtle dark mouth line & machined faceplate seams -->
+      <path d="M150 175 Q170 179 190 175" fill="none" stroke="#505862" stroke-width="1.5"/>
+      <path d="M170 18 V76 M108 92 Q132 82 152 94 M232 92 Q208 82 188 94
+        M112 146 L138 164 L144 202 M228 146 L202 164 L196 202"
+        fill="none" stroke="#808892" stroke-width="1.0" stroke-opacity="0.45"/>
+    </g>
+
+    <!-- Luminous cyan android eye slits composited over the chrome reflection -->
+    <g id="android_eyes">
+      <path d="M123 112 Q138 106 152 113 Q138 119 123 112 Z" fill="#5ce8ff80"/>
+      <ellipse cx="138" cy="112" rx="6" ry="2.4" fill="#e6fcff"/>
+      <path d="M217 112 Q202 106 188 113 Q202 119 217 112 Z" fill="#5ce8ff80"/>
+      <ellipse cx="202" cy="112" rx="6" ry="2.4" fill="#e6fcff"/>
+    </g>
+
+    <!-- Smooth 3-axis ellipsoid RGB normal base (R=Nx, G=Ny, B=Nz) -->
+    <linearGradient id="head_nx" x1="94" y1="0" x2="246" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#080000"/>
+      <stop offset="0.5" stop-color="#800000"/>
+      <stop offset="1" stop-color="#f80000"/>
+    </linearGradient>
+    <linearGradient id="head_ny" x1="0" y1="18" x2="0" y2="218" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#000e00"/>
+      <stop offset="0.52" stop-color="#008000"/>
+      <stop offset="1" stop-color="#00f200"/>
+    </linearGradient>
+    <radialGradient id="head_nz" cx="170" cy="118" r="96" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#0000ff"/>
+      <stop offset="0.72" stop-color="#0000d8"/>
+      <stop offset="1" stop-color="#000088"/>
+    </radialGradient>
+    <rect id="android_nx" width="340" height="254" fill="url(#head_nx)"/>
+    <rect id="android_ny" width="340" height="254" fill="url(#head_ny)"/>
+    <rect id="android_nz" width="340" height="254" fill="url(#head_nz)"/>
+
+    <!-- Sculpted RGB facial contour normals (softly blurred and blended over the ellipsoid base) -->
+    <g id="android_features">
+      <!-- Brow ridge: upper slope facing up, overhang facing down -->
+      <path d="M114 96 Q142 84 170 92 Q198 84 226 96 L222 103 Q196 93 170 99 Q144 93 118 103 Z"
+        fill="#8022e8" fill-opacity="0.75"/>
+      <path d="M116 102 Q142 93 170 100 Q198 93 224 102 L220 110 Q196 103 170 107 Q144 103 120 110 Z"
+        fill="#80e0c8" fill-opacity="0.75"/>
+
+      <!-- Recessed eye sockets (concave orbital walls) -->
+      <ellipse cx="137" cy="113" rx="22" ry="11" fill="#8080ff" fill-opacity="0.35"/>
+      <path d="M116 112 Q137 101 158 112" fill="none" stroke="#80d8d0" stroke-width="5" stroke-opacity="0.8"/>
+      <path d="M116 114 Q137 125 158 114" fill="none" stroke="#8032e0" stroke-width="5" stroke-opacity="0.8"/>
+      <ellipse cx="203" cy="113" rx="22" ry="11" fill="#8080ff" fill-opacity="0.35"/>
+      <path d="M182 112 Q203 101 224 112" fill="none" stroke="#80d8d0" stroke-width="5" stroke-opacity="0.8"/>
+      <path d="M182 114 Q203 125 224 114" fill="none" stroke="#8032e0" stroke-width="5" stroke-opacity="0.8"/>
+
+      <!-- Sculpted nose: left/right planes, slender bridge, nose underside -->
+      <path d="M167 104 L156 152 L166 156 L170 104 Z" fill="#1c7ce0" fill-opacity="0.85"/>
+      <path d="M173 104 L184 152 L174 156 L170 104 Z" fill="#e47ce0" fill-opacity="0.85"/>
+      <path d="M167 104 L173 104 L174 150 L166 150 Z" fill="#8074ff" fill-opacity="0.8"/>
+      <path d="M158 152 Q170 162 182 152 L177 159 Q170 164 163 159 Z" fill="#80ecc0" fill-opacity="0.85"/>
+
+      <!-- High android cheekbones & lower cheek hollows -->
+      <ellipse cx="128" cy="134" rx="18" ry="10" transform="rotate(-18 128 134)" fill="#3844e8" fill-opacity="0.65"/>
+      <ellipse cx="212" cy="134" rx="18" ry="10" transform="rotate(18 212 134)" fill="#c844e8" fill-opacity="0.65"/>
+      <ellipse cx="132" cy="156" rx="16" ry="14" fill="#5094d8" fill-opacity="0.45"/>
+      <ellipse cx="208" cy="156" rx="16" ry="14" fill="#b094d8" fill-opacity="0.45"/>
+
+      <!-- Sculpted metallic lips & chin -->
+      <path d="M148 172 Q170 165 192 172 Q170 176 148 172 Z" fill="#8048f0" fill-opacity="0.8"/>
+      <path d="M150 177 Q170 183 190 177 Q170 187 150 177 Z" fill="#80d4d8" fill-opacity="0.8"/>
+      <path d="M152 185 Q170 191 188 185" fill="none" stroke="#803ce0" stroke-width="5" stroke-opacity="0.7"/>
+      <ellipse cx="170" cy="199" rx="18" ry="12" fill="#8088ff" fill-opacity="0.65"/>
+      <path d="M152 206 Q170 218 188 206" fill="none" stroke="#80e8c0" stroke-width="6" stroke-opacity="0.8"/>
+
+      <!-- Cylindrical neck normals below jaw -->
+      <rect x="130" y="204" width="80" height="50" fill="url(#head_nx)" fill-opacity="0.65"/>
+      <rect x="130" y="204" width="80" height="50" fill="#0080ff" fill-opacity="0.45"/>
+    </g>
+
+    <!-- Crisp machined android panel seam bevels -->
+    <g id="android_seams">
+      <path d="M169 18 V76" fill="none" stroke="#2080d8" stroke-width="1.6"/>
+      <path d="M171 18 V76" fill="none" stroke="#e080d8" stroke-width="1.6"/>
+      <path d="M112 146 L138 164 L144 202" fill="none" stroke="#30b8d8" stroke-width="1.8"/>
+      <path d="M228 146 L202 164 L196 202" fill="none" stroke="#d0b8d8" stroke-width="1.8"/>
+      <path d="M108 92 Q132 82 152 94 M232 92 Q208 82 188 94" fill="none" stroke="#80d8d0" stroke-width="1.6"/>
+    </g>
+
+    <!-- Dark submerged pool tiles for cell 7 reflective water refraction -->
+    <pattern id="pool_tiles" patternUnits="userSpaceOnUse" width="34" height="34">
+      <rect width="34" height="34" fill="#071018"/>
+      <rect x="2" y="2" width="30" height="30" rx="3" fill="#0f2030"/>
+      <rect x="4" y="4" width="12" height="12" rx="2" fill="#183248" fill-opacity="0.6"/>
+    </pattern>
+    <g id="dark_pool">
+      <rect width="340" height="254" fill="url(#pool_tiles)"/>
+      <circle cx="96" cy="148" r="34" fill="#1a4252" fill-opacity="0.7"/>
+      <circle cx="242" cy="96" r="28" fill="#274456" fill-opacity="0.65"/>
+      <ellipse cx="182" cy="196" rx="46" ry="26" fill="#143545" fill-opacity="0.7"/>
+    </g>
+
+    <!-- Crisp architectural grid backdrop magnified by cell 9 crystal glass lens -->
+    <pattern id="lens_grid" patternUnits="userSpaceOnUse" width="24" height="24">
+      <rect width="24" height="24" fill="#17202c"/>
+      <path d="M0 0.75 H24 M0.75 0 V24" stroke="#2c3c50" stroke-width="1.5" fill="none"/>
+    </pattern>
+    <g id="glass_backdrop">
+      <rect width="340" height="254" fill="url(#lens_grid)"/>
+      <circle cx="170" cy="127" r="56" fill="none" stroke="#d98236" stroke-width="8"/>
+      <rect x="142" y="99" width="56" height="56" rx="8" fill="#248f84"/>
+      <circle cx="170" cy="127" r="14" fill="#e8dcc8"/>
+    </g>
+
+    <!-- 1: Chrome dome reflecting the panorama -->
+    <filter id="c1" filterUnits="userSpaceOnUse" x="0" y="0" width="340" height="254">
+      <feImage href="pan_room.svg" x="0" y="0" width="340" height="170" result="env"/>
+      <feComponentTransfer in="SourceAlpha" result="mask"><feFuncA type="linear" slope="255"/></feComponentTransfer>
+      <feFlood flood-color="#f0f0f0"/>
+      <feComposite in2="mask" operator="in" result="albedo"/>
+      <feImage href="#dome" x="0" y="0" width="340" height="254" xvg:outputMode="height" result="height"/>
+      <xvg:feLighting in="height" in2="albedo" surfaceScale="110" specularConstant="0" metalness="1"
+        matcap="#env" matcapProjection="equirectangular"/>
+    </filter>
+
+    <!-- 2: The panorama turned 120 degrees around the vertical, so the cyan panel swings to the front -->
+    <filter id="c2" filterUnits="userSpaceOnUse" x="0" y="0" width="340" height="254">
+      <feImage href="#pan_sunset" x="0" y="0" width="340" height="170" result="env" xvg:viewBox="0 0 512 256"/>
+      <feComponentTransfer in="SourceAlpha" result="mask"><feFuncA type="linear" slope="255"/></feComponentTransfer>
+      <feFlood flood-color="#f0f0f0"/>
+      <feComposite in2="mask" operator="in" result="albedo"/>
+      <feImage href="#dome" x="0" y="0" width="340" height="254" xvg:outputMode="height" result="height"/>
+      <xvg:feLighting in="height" in2="albedo" surfaceScale="110" specularConstant="0" metalness="1"
+        matcap="#env" matcapProjection="equirectangular" matcapRotation="120"/>
+    </filter>
+
+    <!-- 3: The panorama turned 70 degrees around a tilted axis, which tips the horizon -->
+    <filter id="c3" filterUnits="userSpaceOnUse" x="0" y="0" width="340" height="254">
+      <feImage href="#pan_dusk" x="0" y="0" width="340" height="170" result="env" xvg:viewBox="0 0 512 256"/>
+      <feComponentTransfer in="SourceAlpha" result="mask"><feFuncA type="linear" slope="255"/></feComponentTransfer>
+      <feFlood flood-color="#f0f0f0"/>
+      <feComposite in2="mask" operator="in" result="albedo"/>
+      <feImage href="#dome" x="0" y="0" width="340" height="254" xvg:outputMode="height" result="height"/>
+      <xvg:feLighting in="height" in2="albedo" surfaceScale="110" specularConstant="0" metalness="1"
+        matcap="#env" matcapProjection="equirectangular" matcapRotation="70" matcapAxis="0.4 0.3 1"/>
+    </filter>
+
+    <!-- 4: Satin gold: a blurred, brightened and desaturated reflection, with a broad analytic highlight -->
+    <filter id="c4" filterUnits="userSpaceOnUse" x="0" y="0" width="340" height="254">
+      <feImage href="#panorama" x="0" y="0" width="340" height="170" result="env"/>
+      <feComponentTransfer in="SourceAlpha" result="mask"><feFuncA type="linear" slope="255"/></feComponentTransfer>
+      <feFlood flood-color="#e8b850"/>
+      <feComposite in2="mask" operator="in" result="albedo"/>
+      <feImage href="#dome" x="0" y="0" width="340" height="254" xvg:outputMode="height" result="height"/>
+      <xvg:feLighting in="height" in2="albedo" surfaceScale="110" specularConstant="0.4" specularExponent="12"
+        metalness="1" matcap="#env" matcapProjection="equirectangular" reflectionBlur="0.55" matcapBrightness="1.8"
+        matcapSaturation="0.3">
+        <feDistantLight azimuth="300" elevation="55"/>
+      </xvg:feLighting>
+    </filter>
+
+    <!-- 5: Hammered steel whose reflection blur is mapped from sharp (left) to blurred (right) -->
+    <filter id="c5" filterUnits="userSpaceOnUse" x="0" y="0" width="340" height="254">
+      <feImage href="pan_room.svg" x="0" y="0" width="340" height="170" result="env"/>
+
+      <feTurbulence type="turbulence" baseFrequency="0.03" numOctaves="1" seed="7"/>
+
+      <feComponentTransfer result="relief">
+        <feFuncA type="gamma" amplitude="1" exponent="0.5"/>
+      </feComponentTransfer>
+
+      <feGaussianBlur in="relief" stdDeviation="1.5" result="height" xvg:outputMode="height"/>
+
+      <xvg:feLighting in="height" in2="SourceGraphic" surfaceScale="3" specularConstant=".05" metalness="1"
+        matcap="#env" matcapProjection="equirectangular" matcapBrightness="1.3" matcapRotation="-50">
+      </xvg:feLighting>
+    </filter>
+
+    <!-- 6: Chrome android head: an RGB normalMap built from a 3-axis ellipsoid, sculpted facial contours and
+      machined panel seams warps the room reflection across polished chrome -->
+    <filter id="c6" filterUnits="userSpaceOnUse" x="0" y="0" width="340" height="254"
+      color-interpolation-filters="sRGB">
+      <feImage href="pan_room.svg" x="0" y="0" width="340" height="170" result="env"/>
+      <feImage href="#android_nx" x="0" y="0" width="340" height="254" result="nx"/>
+      <feImage href="#android_ny" x="0" y="0" width="340" height="254" result="ny"/>
+      <feImage href="#android_nz" x="0" y="0" width="340" height="254" result="nz"/>
+      <feComposite in="nx" in2="ny" operator="arithmetic" k2="1" k3="1" result="nxy"/>
+      <feComposite in="nxy" in2="nz" operator="arithmetic" k2="1" k3="1" result="base_normals"/>
+      <feImage href="#android_features" x="0" y="0" width="340" height="254" result="feat_raw"/>
+      <feGaussianBlur in="feat_raw" stdDeviation="4.2" result="feat_soft"/>
+      <feImage href="#android_seams" x="0" y="0" width="340" height="254" result="seams_raw"/>
+      <feGaussianBlur in="seams_raw" stdDeviation="0.9" result="seams_soft"/>
+      <feMerge result="normals">
+        <feMergeNode in="base_normals"/>
+        <feMergeNode in="feat_soft"/>
+        <feMergeNode in="seams_soft"/>
+      </feMerge>
+      <xvg:feLighting in="SourceAlpha" in2="SourceGraphic" surfaceScale="0" normalMap="normals"
+        diffuseConstant="0.1" specularConstant="0.45" specularExponent="60" metalness="1"
+        matcap="#env" matcapProjection="equirectangular" matcapRotation="-45" matcapBrightness="1.1" result="chrome">
+        <feDistantLight azimuth="225" elevation="50"/>
+      </xvg:feLighting>
+      <feImage href="#android_eyes" x="0" y="0" width="340" height="254" result="eyes"/>
+      <feGaussianBlur in="eyes" stdDeviation="2.5" result="eye_glow"/>
+      <feMerge>
+        <feMergeNode in="chrome"/>
+        <feMergeNode in="eye_glow"/>
+        <feMergeNode in="eyes"/>
+      </feMerge>
+    </filter>
+
+    <!-- 7: Dark rippling water surface: smooth wide-angle wave bowl from xvg:feMath + subtle feTurbulence ripples
+      drive both xvg:feRefraction of the submerged pool tiles and a clear wavy reflection of the room -->
+    <filter id="c7" filterUnits="userSpaceOnUse" x="0" y="0" width="340" height="254"
+      color-interpolation-filters="sRGB">
+      <feImage href="pan_room.svg" x="0" y="0" width="340" height="170" result="env"/>
+      <xvg:feMath operator="position" xvg:outputMode="vector" result="pos"/>
+      <xvg:feMath in="pos" operator="vecX" result="u"/>
+      <xvg:feMath in="pos" operator="vecY" result="v"/>
+      <xvg:feMath in="u" operator="multiply" valueB="3.141593" result="pu"/>
+      <xvg:feMath in="v" operator="multiply" valueB="3.141593" result="pv"/>
+      <xvg:feMath in="pu" operator="sin" result="su"/>
+      <xvg:feMath in="pv" operator="sin" result="sv"/>
+      <xvg:feMath in="su" in2="sv" operator="multiply" result="bowl"/>
+      <feTurbulence type="fractalNoise" baseFrequency="0.016 0.028" numOctaves="2" seed="7" xvg:outputMode="height"
+        result="ripples"/>
+      <xvg:feMath in="ripples" operator="multiply" valueB="0.042" result="ripples_scaled"/>
+      <xvg:feMath in="bowl" in2="ripples_scaled" operator="add" result="height"/>
+      <xvg:feRefraction in="SourceGraphic" heightMap="ripples" heightScale="44" thickness="8" insideIOR="1.33"
+        edgeMode="mirror" result="refracted"/>
+      <xvg:feLighting in="height" in2="refracted" surfaceScale="110" diffuseConstant="0.4" specularConstant="0.4"
+        specularExponent="75" ambient="#16222c" matcap="#env" matcapMode="reflect"
+        matcapProjection="equirectangular" matcapRotation="0" reflectivity="0.78" reflectionBlur="0.01"
+        fresnel="0.50" matcapBrightness="1.15">
+        <feDistantLight azimuth="225" elevation="50"/>
+      </xvg:feLighting>
+    </filter>
+
+    <!-- 8: Glossy brushed metal: xvg:feFlow (mode="lic") micro-grooves combined with a smooth sine cylinder from
+      xvg:feMath so the sunset panorama sweeps cleanly across the brushed grain -->
+    <filter id="c8" filterUnits="userSpaceOnUse" x="0" y="0" width="340" height="254"
+      color-interpolation-filters="sRGB">
+      <feImage href="#pan_sunset" x="0" y="0" width="340" height="170" xvg:viewBox="0 0 512 256" result="env"/>
+
+      <xvg:feMath operator="position" xvg:outputMode="vector" result="pos"/>
+      <xvg:feMath in="pos" operator="vecX" result="u"/>
+      <xvg:feMath in="u" operator="multiply" valueB="3.141593" result="phase"/>
+      <xvg:feMath in="phase" operator="sin" result="arch"/>
+      <xvg:feFlow seed="5" mode="lic" angle="-8" fieldStrength="0.06" wavelengthX="100%" wavelengthY="100%"
+        steps="55" stepLength="0.5%" strandWidth="0.28%" xvg:outputMode="height" result="brush"/>
+      <xvg:feMath in="brush" operator="multiply" valueB="0.018" result="grain"/>
+      <xvg:feMath in="arch" in2="grain" operator="add" result="height"/>
+
+      <feFlood flood-color="#b8c0ca" result="albedo"/>
+
+      <xvg:feLighting in="height" in2="albedo" surfaceScale="55" diffuseConstant="0.25" specularConstant="0.7"
+        specularExponent="36" metalness="1" matcap="#env" matcapProjection="equirectangular"
+        reflectionBlur="0.20" matcapBrightness="1.0">
+        <feDistantLight azimuth="250" elevation="42"/>
+      </xvg:feLighting>
+    </filter>
+
+    <!-- 9: Crystal glass lens: spherical cap built with xvg:feMath drives both xvg:feRefraction magnifying the
+      grid backdrop and Fresnel reflections of the dusk room across the curved glass surface -->
+    <filter id="c9" filterUnits="userSpaceOnUse" x="0" y="0" width="340" height="254"
+      color-interpolation-filters="sRGB">
+      <feImage href="#pan_dusk" x="0" y="0" width="340" height="170" xvg:viewBox="0 0 512 256" result="env"/>
+      <feImage href="#dome" x="0" y="0" width="340" height="254" xvg:outputMode="height" result="lens"/>
+      <xvg:feRefraction in="SourceGraphic" heightMap="lens" heightScale="150" thickness="6" insideIOR="1.5"
+        edgeMode="clamp" result="refracted"/>
+      <xvg:feLighting in="lens" in2="refracted" surfaceScale="110" diffuseConstant="0.55" specularConstant="0.5"
+        specularExponent="80" ambient="#323c48" matcap="#env" matcapMode="reflect"
+        matcapProjection="equirectangular" matcapRotation="0" reflectivity="0.90" reflectionBlur="0.01"
+        fresnel="0.32" matcapBrightness="1.55">
+        <feDistantLight azimuth="225" elevation="55"/>
+      </xvg:feLighting>
+    </filter>
+  </defs>
+
+  <rect width="1024" height="768" fill="#d8d8d8"/>
+
+  <g transform="translate(0 0)">
+    <rect width="340" height="254" fill="#808080"/>
+    <g filter="url(#c1)">
+      <use href="#dome"/>
+    </g>
+  </g>
+
+  <g transform="translate(342 0)">
+    <rect width="340" height="254" fill="#808080"/>
+    <g filter="url(#c2)">
+      <use href="#dome"/>
+    </g>
+  </g>
+
+  <g transform="translate(684 0)">
+    <rect width="340" height="254" fill="#808080"/>
+    <g filter="url(#c3)">
+      <use href="#dome"/>
+    </g>
+  </g>
+
+  <g transform="translate(0 257)">
+    <rect width="340" height="254" fill="#808080"/>
+    <g filter="url(#c4)">
+      <use href="#dome"/>
+    </g>
+  </g>
+
+  <g transform="translate(342 257)">
+    <rect width="340" height="254" fill="#808080"/>
+    <g filter="url(#c5)">
+      <rect width="340" height="254" fill="#c8ccd0"/>
+    </g>
+  </g>
+
+  <g transform="translate(684 257)">
+    <rect width="340" height="254" fill="#2c323b"/>
+    <g filter="url(#c6)">
+      <use href="#android_albedo"/>
+    </g>
+  </g>
+
+  <g transform="translate(0 514)">
+    <rect width="340" height="254" fill="#808080"/>
+    <g filter="url(#c7)">
+      <use href="#dark_pool"/>
+    </g>
+  </g>
+
+  <g transform="translate(342 514)">
+    <rect width="340" height="254" fill="#808080"/>
+    <g filter="url(#c8)">
+      <rect width="340" height="254" fill="#cfd4dc"/>
+    </g>
+  </g>
+
+  <g transform="translate(684 514)">
+    <rect width="340" height="254" fill="#808080"/>
+    <g filter="url(#c9)">
+      <use href="#glass_backdrop"/>
+    </g>
+  </g>
+</svg>

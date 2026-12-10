@@ -13,6 +13,8 @@ void filter_unit_tests(std::string_view Options, int &Passed, int &Total)
    if (Options.empty() or (Options IS "filter:radialblur")) filter_radialblur_unit_tests(Passed, Total);
    if (Options.empty() or (Options IS "filter:resample")) filter_resample_unit_tests(Passed, Total);
    if (Options.empty() or (Options IS "filter:halftone")) filter_halftone_unit_tests(Passed, Total);
+   if (Options.empty() or (Options IS "filter:lighting_env")) filter_lighting_env_unit_tests(Passed, Total);
+   if (Options.empty() or (Options IS "filter:lighting_ao")) filter_lighting_ao_unit_tests(Passed, Total);
    if (Options.empty() or (Options IS "filter:convolve")) filter_convolve_unit_tests(Passed, Total);
    if (Options.empty() or (Options IS "filter:sampling")) filter_sampling_unit_tests(Passed, Total);
    if (Options.empty() or (Options IS "filter:derivatives")) filter_derivative_unit_tests(Passed, Total);

@@ -124,6 +124,7 @@ struct lit_surface {
    const float *curve;   // Padded heights from which curvature is measured
    const float *shadow;  // Fraction of the light reaching each pixel, unpadded, or nullptr
    const float *raised;  // As shadow, with the light raised by the wrap angle, or nullptr if it is unshadowed
+   const float *heightfield_ao; // Visibility of indirect light across the heightfield, unpadded, or nullptr
    const uint8_t *albedo; // First pixel of the albedo for the combined type, or nullptr if it is opaque white
    const float *albedo_lut; // Converts a stored albedo channel to the filter's colour space, 0 - 1
    int albedo_stride;    // Bytes per row of the albedo
@@ -556,13 +557,29 @@ static void colour_table(std::array<float, 256> &Table, bool LinearSource, bool 
 }
 
 //********************************************************************************************************************
-// Converts the matcap to premultiplied RGB in the filter's colour space, for sample_matcap(), with four floats per
-// texel.  The source is read in full on each draw, so that changes to a client's bitmap or to the producer of
-// MatcapEffect are seen.  A bitmap without an alpha channel is opaque.
+// Builds the environment in the filter's working colour space.  A file-backed image can be retained until its
+// source or prefilter settings change.  Client bitmaps and effect results are uploaded on every draw.
 
-ERR extLightingFX::prepare_matcap()
+ERR extLightingFX::prepare_matcap(lighting_env::env_pyramid &DrawEnv, bool Blur)
 {
-   MatcapTexels = nullptr;
+   const lighting_env::env_options options {
+      .Equirectangular = MatcapProjection IS MTP::EQUIRECTANGULAR,
+      .NeedsPyramid = Blur or (MatcapMode IS MTC::ENVIRONMENT),
+      .NeedsDiffuse = MatcapMode IS MTC::ENVIRONMENT,
+      .Brightness = MatcapBrightness,
+      .Saturation = MatcapSaturation
+   };
+   const bool cache = MatcapImage and (not MatcapExposed.load(std::memory_order_relaxed));
+   auto &env = cache ? MatcapCache : DrawEnv;
+   const auto finish = [&] {
+      lighting_env::set_rotation(env, MatcapRotation, MatcapAxis.x, MatcapAxis.y, MatcapAxis.z);
+      MatcapEnv = &env;
+   };
+   if (cache and MatcapCache.Texels and (MatcapCacheLinear IS Linear) and (MatcapCacheOptions IS options)) {
+      finish();
+      return ERR::Okay;
+   }
+   MatcapCache = {};
 
    const uint8_t *data;
    int stride, width, height;
@@ -575,8 +592,9 @@ ERR extLightingFX::prepare_matcap()
 
       const auto input = planned_named_input(this, MatcapEffect.Name);
       if ((not input) or (not input->Producer)) return ERR::InvalidState;
+      const auto &transform = Filter->Render->Transform;
       auto bounds = input->Producer->Subregion;
-      if ((not bounds.valid()) or (not transform_filter_region(bounds, Filter->Render->Transform))) return ERR::Okay;
+      if ((not bounds.valid()) or (not transform_filter_region(bounds, transform))) return ERR::Okay;
 
       filter_surface_view view;
       if (auto error = get_named_filter_bitmap(this, MatcapEffect.Name, view); error != ERR::Okay) return error;
@@ -587,9 +605,26 @@ ERR extLightingFX::prepare_matcap()
       const auto &valid = view.Valid;
       const auto clamp_x = [&](double X) { return int(std::clamp(X, double(valid.left), double(valid.right))); };
       const auto clamp_y = [&](double Y) { return int(std::clamp(Y, double(valid.top), double(valid.bottom))); };
-      const TClipRectangle<int> frame = { clamp_x(std::floor(bounds.left)), clamp_y(std::floor(bounds.top)),
+      TClipRectangle<int> frame = { clamp_x(std::floor(bounds.left)), clamp_y(std::floor(bounds.top)),
          clamp_x(std::ceil(bounds.right)), clamp_y(std::ceil(bounds.bottom)) };
       if (not frame.valid()) return ERR::Okay;
+
+      // A fractional viewport transform leaves partial coverage or cleared pixels at the primitive's edges.
+      // Wrapping those pixels into a panorama makes a dark longitude seam.  Use fully covered texels on each
+      // axis when available, keeping the original extent for a subpixel strip.
+
+      if (options.Equirectangular and (transform.shx IS 0) and (transform.shy IS 0)) {
+         const int left = clamp_x(std::ceil(bounds.left)), right = clamp_x(std::floor(bounds.right));
+         const int top = clamp_y(std::ceil(bounds.top)), bottom = clamp_y(std::floor(bounds.bottom));
+         if (left < right) {
+            frame.left = left;
+            frame.right = right;
+         }
+         if (top < bottom) {
+            frame.top = top;
+            frame.bottom = bottom;
+         }
+      }
 
       data      = view.row(frame.top) + std::ptrdiff_t(frame.left) * 4;
       stride    = view.Stride;
@@ -616,41 +651,43 @@ ERR extLightingFX::prepare_matcap()
       fmt       = bmp->ColourFormat;
    }
 
-   float *texels;
-   if (auto error = get_filter_scratch(this, size_t(width) * height * 4, texels); error != ERR::Okay) return error;
-
    std::array<float, 256> lut;
    colour_table(lut, linear, Linear);
 
    const uint8_t R = fmt->RedPos>>3, G = fmt->GreenPos>>3, B = fmt->BluePos>>3, A = fmt->AlphaPos>>3;
+   const auto upload = [&](std::span<float> Level) {
+      float *out = Level.data();
+      for (int y=0; y < height; y++) {
+         const uint8_t *pixel = data + (std::ptrdiff_t(y) * stride);
+         for (int x=0; x < width; x++, pixel += 4, out += 4) {
+            const int alpha = has_alpha ? pixel[A] : 255;
+            out[3] = 0;
+            if (not alpha) {
+               out[0] = out[1] = out[2] = 0;
+               continue;
+            }
 
-   float *out = texels;
-   for (int y=0; y < height; y++) {
-      const uint8_t *pixel = data + (std::ptrdiff_t(y) * stride);
-      for (int x=0; x < width; x++, pixel += 4, out += 4) {
-         const int alpha = has_alpha ? pixel[A] : 255;
-         out[3] = 0;
-         if (not alpha) {
-            out[0] = out[1] = out[2] = 0;
-            continue;
+            int r = pixel[R], g = pixel[G], b = pixel[B];
+            if ((premul) and (alpha < 255)) {
+               r = filter_unpremultiply(r, alpha);
+               g = filter_unpremultiply(g, alpha);
+               b = filter_unpremultiply(b, alpha);
+            }
+            const float level = float(alpha) * (1.0f / 255.0f);
+            out[0] = lut[r] * level;
+            out[1] = lut[g] * level;
+            out[2] = lut[b] * level;
          }
-
-         int r = pixel[R], g = pixel[G], b = pixel[B];
-         if ((premul) and (alpha < 255)) {
-            r = filter_unpremultiply(r, alpha);
-            g = filter_unpremultiply(g, alpha);
-            b = filter_unpremultiply(b, alpha);
-         }
-         const float level = float(alpha) * (1.0f / 255.0f);
-         out[0] = lut[r] * level;
-         out[1] = lut[g] * level;
-         out[2] = lut[b] * level;
       }
-   }
+   };
 
-   MatcapTexels = texels;
-   MatcapWidth  = width;
-   MatcapHeight = height;
+   const size_t limit = (MAX_FILTER_SURFACE_BYTES - Filter->Render->LiveBytes) / sizeof(float);
+   if (not lighting_env::build_env_pyramid(env, width, height, options, limit, upload)) return ERR::AllocMemory;
+   if (cache) {
+      MatcapCacheOptions = options;
+      MatcapCacheLinear = Linear;
+   }
+   finish();
    return ERR::Okay;
 }
 
@@ -733,7 +770,7 @@ inline void extLightingFX::enhanced_lights(const lit_surface &Surface, const poi
    const double surface_z = double(Height) * (1.0 / 255.0) * Surface.spot_height;
    const double indirect = Indirect;
    const double kd = Material.Active ? Constant * (1.0 - Material.Metalness) : Constant;
-   const double ks = SpecularConstant * Gain;
+   const double ks = Material.SpecularConstant * Gain;
    double dr = 0, dg = 0, db = 0, sr = 0, sg = 0, sb = 0;
    double key_nl = 1.0; // N.L of the key light, for a LIGHT matcap
 
@@ -799,18 +836,18 @@ inline void extLightingFX::enhanced_lights(const lit_surface &Surface, const poi
    }
 
    if (Material.Active) {
-      apply_reflectance(Mean, Albedo, indirect, Material.Metalness, sr, sg, sb);
+      apply_reflectance(Mean, Albedo, indirect, Material, sr, sg, sb);
 
       if (LitSphere) {
          const auto &key = Surface.lights.front();
-         alignas(16) float light[4];
-         sample_matcap(Normal, light);
+         const auto light = sample_matcap(Normal, 0, false);
          const double shadow = key.shadow ? double(key.shadow[offset]) : 1.0;
          const double scale = kd * indirect * lit_sphere_shadow(shadow, key_nl, key.wrap_blend);
          dr = light[0] * scale;
          dg = light[1] * scale;
          db = light[2] * scale;
       }
+      else add_environment_diffuse(Normal, kd, indirect, dr, dg, db);
    }
 
    write_lit(Albedo, indirect, dr, dg, db, sr, sg, sb, Output, R, G, B, A);
@@ -1069,14 +1106,19 @@ void extLightingFX::render_enhanced(int StartY, int EndY, const lit_surface &Sur
          continue;
       }
 
-      // Cavity is the occlusion from curvature alone.  Light is reduced by both cavity and shadow.  Indirect light,
-      // which is the ambient light and the matcap, is reduced by the cavity and the ambient occlusion map.
+      // Cavity is the occlusion from curvature alone.  Direct light is reduced by cavity and shadow.  Ambient
+      // light and the matcap are reduced by cavity, the occlusion map and heightfield AO.
 
       const float *h = row_of(Surface.heights, y);
       const float *cavity = cur.occlusion + 1;
       const float *indirect = cavity;
       if (Surface.occlusion) {
          occlusion_row(Surface, y, cavity, indirect_row, Width);
+         indirect = indirect_row;
+      }
+      if (Surface.heightfield_ao) {
+         const auto ao = Surface.heightfield_ao + (std::ptrdiff_t(y) * Width);
+         for (int x=0; x < Width; ++x) indirect_row[x] = indirect[x] * ao[x];
          indirect = indirect_row;
       }
       const float *shadow = Surface.shadow ? Surface.shadow + (y * Width) : nullptr;
@@ -1088,9 +1130,13 @@ void extLightingFX::render_enhanced(int StartY, int EndY, const lit_surface &Sur
          if (not Surface.material_maps) return *Surface.material;
          const auto &maps = *Surface.material_maps;
          const auto sx = Surface.scene_x + X, sy = Surface.scene_y + y;
+         const double specular = maps[LIGHTING_PARAM_SPECULAR_CONSTANT].sample_pixel(sx, sy);
          return lighting_material(maps[LIGHTING_PARAM_METALNESS].sample_pixel(sx, sy),
             maps[LIGHTING_PARAM_ANISOTROPY].sample_pixel(sx, sy),
-            maps[LIGHTING_PARAM_ANISOTROPY_ANGLE].sample_pixel(sx, sy), Surface.other_material_terms);
+            maps[LIGHTING_PARAM_ANISOTROPY_ANGLE].sample_pixel(sx, sy), specular,
+            maps[LIGHTING_PARAM_REFLECTIVITY].sample_pixel(sx, sy),
+            maps[LIGHTING_PARAM_REFLECTION_BLUR].sample_pixel(sx, sy),
+            Surface.other_material_terms or (specular != Surface.material->SpecularConstant));
       };
 
       if (not Surface.lights.empty()) { // Several lights; only the COMBINED type accepts them
@@ -1171,8 +1217,8 @@ float extLightingFX::sharpen_weight(double UnitSize) const
 //
 // Beyond that shared support, shadows read up to the length of the longest shadow of a distant light, limited to
 // MAX_SHADOW_LENGTH, and a ranged light reads twice its range.  The nearest sample to the light normalises its
-// attenuation, and any two samples within the light's sphere are no further apart than its diameter, so heights within
-// that distance of a lit pixel are required.  The larger of the two reaches is added.
+// attenuation, and any two samples within the light's sphere are no further apart than its diameter.  Heightfield
+// AO reads up to its trace radius.  The longest of these distances is added to the shared support.
 
 double extLightingFX::reach(filter_surface_format PrimaryFormat) const
 {
@@ -1206,7 +1252,16 @@ double extLightingFX::reach(filter_surface_format PrimaryFormat) const
       }
    }
 
-   return result + std::max(shadow_reach, range_reach);
+   return result + std::max({ shadow_reach, range_reach, std::ceil(ao_radius()) });
+}
+
+//********************************************************************************************************************
+// AO is read only by the enhanced path, where it modulates ambient light and the matcap.
+
+double extLightingFX::ao_radius() const
+{
+   if ((AOStrength <= 0) or (AORadius <= 0) or (MapHeight <= 0) or (not has_indirect_light())) return 0;
+   return std::min(heightfield_ao::MAX_AO_RADIUS, scaled_range(AORadius));
 }
 
 //********************************************************************************************************************
@@ -1238,6 +1293,7 @@ ERR extLightingFX::draw_enhanced(const filter_surface_view &Source, const filter
    const bool wide = (not scalar) and ((Features & LFX::DEQUANTISE_WIDE) != LFX::NIL);
    const bool legacy = (not scalar) and ((Features & LFX::DEQUANTISE) != LFX::NIL);
    const bool dequantise = wide or legacy;
+   const bool combined = Type IS LT::COMBINED;
 
    // The diffuse and specular output functions expect each channel of the light in the range 0 - 1, and apply the
    // intensity to the light's strength.  A spot light only scales the colour down, so limiting it here is sufficient.
@@ -1249,10 +1305,13 @@ ERR extLightingFX::draw_enhanced(const filter_surface_view &Source, const filter
       auto &light = Prepared[i];
       light.colour = record.HasColour ? (Linear ? record.LinearColour : record.Colour) : LightColour;
 
-      if (Type IS LT::COMBINED) {
-         light.colour.Red   = std::max(0.0f, float(light.colour.Red * record.Intensity));
-         light.colour.Green = std::max(0.0f, float(light.colour.Green * record.Intensity));
-         light.colour.Blue  = std::max(0.0f, float(light.colour.Blue * record.Intensity));
+      if (combined) {
+         constexpr double channel_limit = std::numeric_limits<float>::max();
+         const auto channel = [&](double Value) {
+            return float(std::clamp(Value * record.Intensity, -channel_limit, channel_limit));
+         };
+         if ((MatcapMode IS MTC::ENVIRONMENT) and (not Configured)) light.colour = { 0, 0, 0, 1 };
+         else light.colour = { channel(light.colour.Red), channel(light.colour.Green), channel(light.colour.Blue), 1 };
          light.strength = Constant;
       }
       else {
@@ -1268,14 +1327,15 @@ ERR extLightingFX::draw_enhanced(const filter_surface_view &Source, const filter
    const bool multiple = Prepared.size() > 1;
    Strength = first.strength;
    WrapScale = 1.0 / (1.0 + Wrap);
-   const bool combined = Type IS LT::COMBINED;
    const bool other_material_terms = combined and ((Fresnel != 0) or (Wrap != 0) or has_matcap());
    const lighting_material material(combined ? Metalness : 0.0, combined ? Anisotropy : 0.0,
-      AnisotropyAngle, other_material_terms);
+      AnisotropyAngle, SpecularConstant, Reflectivity, ReflectionBlur, other_material_terms);
    const bool mapped_material = combined and has_param_maps(this);
    std::array<filter_param_sampler, glLightingParams.size()> material_maps;
    if (mapped_material) {
-      const std::array values { Anisotropy, AnisotropyAngle, Metalness };
+      const std::array values {
+         Anisotropy, AnisotropyAngle, Metalness, SpecularConstant, Reflectivity, ReflectionBlur
+      };
       for (const auto &param : glLightingParams) {
          const auto id = param.ParamID;
          if (auto error = prepare_param_sampler(this, id, values[id], material_maps[id]); error != ERR::Okay) {
@@ -1301,11 +1361,27 @@ ERR extLightingFX::draw_enhanced(const filter_surface_view &Source, const filter
 
    // The matcap's colour, for the combined type.
 
-   MatcapTexels = nullptr;
+   lighting_env::env_pyramid draw_env;
+   size_t environment_bytes = 0;
+   auto &render = *Filter->Render;
+   MatcapEnv = nullptr;
+   const auto reset_env = kt::Defer([&]() {
+      render.LiveBytes -= environment_bytes;
+      MatcapEnv = nullptr;
+   });
    if (combined and has_matcap()) {
-      if (auto error = prepare_matcap(); error != ERR::Okay) return error;
+      const bool blur = (MatcapMode != MTC::LIGHT) and ((ReflectionBlur > 0) or
+         active_filter_param(this, LIGHTING_PARAM_REFLECTION_BLUR));
+      if (auto error = prepare_matcap(draw_env, blur); error != ERR::Okay) return error;
+      if (MatcapEnv) {
+         const size_t bytes = MatcapEnv->FloatCount * sizeof(float);
+         if (bytes > MAX_FILTER_SURFACE_BYTES - render.LiveBytes) return ERR::AllocMemory;
+         environment_bytes = bytes;
+         render.LiveBytes += bytes;
+         render.PeakLiveBytes = std::max(render.PeakLiveBytes, render.LiveBytes);
+      }
    }
-   LitSphere = (MatcapTexels) and (MatcapMode IS MTC::LIGHT);
+   LitSphere = MatcapEnv and (MatcapMode IS MTC::LIGHT);
 
    float *raw;
    if (auto error = get_filter_scratch(this, size, raw); error != ERR::Okay) return error;
@@ -1466,6 +1542,13 @@ ERR extLightingFX::draw_enhanced(const filter_surface_view &Source, const filter
 
    const bool shadows = ((Features & LFX::SHADOWS) != LFX::NIL) and (SpotHeight > 0);
    const float *surface_heights = heights + (LIGHT_PAD * stride) + LIGHT_PAD;
+   float *ao = nullptr;
+   const double radius = ao_radius();
+   if ((radius > 1.0) and (SpotHeight > 0) and (has_ambient() or MatcapEnv)) {
+      if (auto error = get_filter_scratch(this, size_t(Width) * Height, ao); error != ERR::Okay) return error;
+      const heightfield_ao::field field{ surface_heights, stride, Width, Height, ao, scene_x, scene_y };
+      heightfield_ao::compute_heightfield_ao(field, SpotHeight * (1.0 / 255.0), radius, AOStrength, for_rows);
+   }
 
    for (size_t i=0; i < Prepared.size(); i++) {
       auto &light = Prepared[i];
@@ -1617,6 +1700,7 @@ ERR extLightingFX::draw_enhanced(const filter_surface_view &Source, const filter
 
    lit_surface surface = {
       .heights = heights, .detail = detail, .curve = curve, .shadow = first.shadow, .raised = first.raised,
+      .heightfield_ao = ao,
       .albedo = nullptr, .albedo_lut = albedo_lut.data(), .albedo_stride = 0, .albedo_width = 0, .albedo_height = 0,
       .albedo_premul = false, .stride = stride, .height = Height, .normal = NormalHeight,
       .curvature = MapHeight * (1.0 / 255.0) * UnitSize * UnitSize, .sharpen = sharpen_weight(UnitSize),
@@ -1624,7 +1708,7 @@ ERR extLightingFX::draw_enhanced(const filter_surface_view &Source, const filter
       .spot_height = SpotHeight, .width = Width, .normal_map = Normals,
       .normal_strength = NormalStrength, .flip_normal_y = NormalConvention IS NMC::Y_UP,
       // The map is skipped without indirect light to occlude.  With a strength of zero it would change nothing.
-      .occlusion = ((has_ambient() or MatcapTexels) and (OcclusionStrength > 0)) ? Occlusion : nullptr,
+      .occlusion = ((has_ambient() or MatcapEnv) and (OcclusionStrength > 0)) ? Occlusion : nullptr,
       .occlusion_strength = OcclusionStrength, .roughness = Roughness,
       .scene_x = scene_x, .scene_y = scene_y,
       .material = &material, .material_maps = mapped_material ? &material_maps : nullptr,

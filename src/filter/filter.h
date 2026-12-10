@@ -1241,6 +1241,8 @@ void filter_gabor_unit_tests(int &, int &);
 void filter_radialblur_unit_tests(int &, int &);
 void filter_resample_unit_tests(int &, int &);
 void filter_halftone_unit_tests(int &, int &);
+void filter_lighting_env_unit_tests(int &, int &);
+void filter_lighting_ao_unit_tests(int &, int &);
 void filter_derivative_unit_tests(int &, int &);
 void filter_lookup_unit_tests(int &, int &);
 void filter_refraction_unit_tests(int &, int &);

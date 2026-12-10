@@ -2,6 +2,7 @@
 -- with the light along each axis, so the row and column gradients and both slope signs are exercised.
 
    include 'vector', 'filter', 'display'
+   module core as mSys
    module display as mGfx
    module vector as mVector
 
@@ -574,9 +575,10 @@ end
 -- is Scale / 48.  The albedo is a flood, kd is 0 and the specular exponent is 1, so that under an overhead light the
 -- specular light is ks x F x N.z.
 
-function renderRamp(Scale:num!, Elevation:num!, Fields:table!, Albedo:str, Content:str):obj
-   local scene <close> = obj.new('VectorScene', { pageWidth=PAGE, pageHeight=PAGE, compliance=VSC_NONE })
+function rampLightingScene(Scale:num!, Elevation:num, Fields:table!, Albedo:str, Content:str):<obj, obj>
+   local scene = obj.new('VectorScene', { pageWidth=PAGE, pageHeight=PAGE, compliance=VSC_NONE })
    scene.new('VectorViewport', { width='100%', height='100%', colourSpace=VCS_SRGB })
+   local source = Elevation is nil ? '' : f'<feDistantLight azimuth="0" elevation="{Elevation}"/>'
    obj.new('svg', { target=scene, statement=
       '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" ' ..
       f'width="{PAGE}" height="{PAGE}"><defs><linearGradient id="ramp">' ..
@@ -584,13 +586,17 @@ function renderRamp(Scale:num!, Elevation:num!, Fields:table!, Albedo:str, Conte
       f'<filter id="fx" filterUnits="userSpaceOnUse" x="0" y="0" width="{PAGE}" height="{PAGE}" ' ..
       f'color-interpolation-filters="sRGB"><feFlood flood-color="{Albedo ?? "white"}" result="albedo"/>' ..
       f'<xvg:feLighting in="SourceAlpha" in2="albedo" surfaceScale="{Scale}" diffuseConstant="0" ' ..
-      f'specularExponent="1"><feDistantLight azimuth="0" elevation="{Elevation}"/></xvg:feLighting></filter>' ..
+      f'specularExponent="1">{source}</xvg:feLighting></filter>' ..
       '</defs>' .. (Content ?? f'<rect width="{PAGE}" height="{PAGE}" fill="url(#ramp)" filter="url(#fx)"/>') ..
       '</svg>' })
    local _, filter = check scene.mtFindDef('fx')
    local light = obj.find(filter.children('LightingFX')[0])
    for k, v in Fields do light[k] = v end
+   return scene, light
+end
 
+function renderRamp(Scale:num!, Elevation:num!, Fields:table!, Albedo:str, Content:str):obj
+   local scene <close>, _ = rampLightingScene(Scale, Elevation, Fields, Albedo, Content)
    local bmp = obj.new('bitmap', { width=PAGE, height=PAGE, bitsPerPixel=32, bkgd='0,0,0,255', blendMode=BLM_NONE })
    bmp.acClear()
    scene.bitmap = bmp
@@ -721,11 +727,12 @@ end
 MATCAP <const> = 33
 MATCAP_CENTRE <const> = 16
 
-function newMatcap(Paint:func!):obj
-   local bmp = obj.new('bitmap', { width=MATCAP, height=MATCAP, bitsPerPixel=32, flags=BMF_ALPHA_CHANNEL })
+function newMatcap(Paint:func!, Width:num, Height:num):obj
+   local w, h = Width ?? MATCAP, Height ?? MATCAP
+   local bmp = obj.new('bitmap', { width=w, height=h, bitsPerPixel=32, flags=BMF_ALPHA_CHANNEL })
    local rgb = struct<RGB8> { }
-   for y in {0 to MATCAP} do
-      for x in {0 to MATCAP} do
+   for y in {0 to h} do
+      for x in {0 to w} do
          local c = Paint(x, y)
          rgb.{ red=c[0], green=c[1], blue=c[2], alpha=c[3] }
          mGfx.DrawRGBPixel(bmp, x, y, rgb)
@@ -895,8 +902,9 @@ function sceneLight(Scene:obj!):obj
    return obj.find(filter.children('LightingFX')[0])
 end
 
-function drawScene(Scene:obj!):obj
-   local bmp = obj.new('bitmap', { width=PAGE, height=PAGE, bitsPerPixel=32, bkgd='0,0,0,255', blendMode=BLM_NONE })
+function drawScene(Scene:obj!, Width:num):obj
+   local bmp = obj.new('bitmap', { width=Width ?? PAGE, height=PAGE, bitsPerPixel=32, bkgd='0,0,0,255',
+      blendMode=BLM_NONE })
    bmp.acClear()
    Scene.bitmap = bmp
    check Scene.acDraw()
@@ -1420,14 +1428,16 @@ end
    assert(light.matcapMode is MTC_REFLECT, f'MatcapMode must default to REFLECT (got {light.matcapMode})')
    light.matcapMode = 'Light'
    assert(light.matcapMode is MTC_LIGHT, f'MatcapMode must accept LIGHT by name (got {light.matcapMode})')
-   for _, value in array<int> { -1, 2 } do
+   light.matcapMode = 'Environment'
+   assert(light.matcapMode is MTC_ENVIRONMENT, 'MatcapMode must accept ENVIRONMENT by name')
+   for _, value in array<int> { -1, 3 } do
       try
          light.matcapMode = value
       except e when ERR_OutOfRange
       success
          raise f'MatcapMode must reject {value}'
       end
-      assert(light.matcapMode is MTC_LIGHT, 'A rejected MatcapMode must leave the value unchanged')
+      assert(light.matcapMode is MTC_ENVIRONMENT, 'A rejected MatcapMode must leave the value unchanged')
    end
 end
 
@@ -2409,4 +2419,450 @@ end
       end
    end
    assert(d_max - d_min > 60, f'Quarter-turned diffuse lighting must not flatten (span {d_max - d_min})')
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Environment lighting and heightfield ambient occlusion.
+
+SURFACE_LIGHTING_DEFAULTS <const> = {
+   matcapMode=MTC_REFLECT, matcapProjection=MTP_SPHERE, matcapBrightness=1, matcapSaturation=1, matcapRotation=0,
+   matcapAxisX=0, matcapAxisY=1, matcapAxisZ=0, reflectivity=1, reflectionBlur=0, aoRadius=16, aoStrength=0
+}
+
+@Test function SurfaceLightingFieldsHaveDefaultsAndLimits()
+   local light <close> = obj.new('LightingFX')
+   for field, value in SURFACE_LIGHTING_DEFAULTS do
+      assert(light[field] is value, f'{field} defaults to {value}, got {light[field]}')
+   end
+   assert(light.specularConstant is 1, 'SpecularConstant keeps its existing default')
+
+   for _, field in array<str> { 'matcapBrightness', 'matcapSaturation', 'matcapRotation', 'matcapAxisX',
+      'matcapAxisY', 'matcapAxisZ', 'reflectivity', 'reflectionBlur', 'aoRadius', 'aoStrength', 'specularConstant' } do
+      local initial = light[field]
+      for _, value in array<double> { math.huge, -math.huge, 0/0 } do
+         assert(light.set(field, value) is ERR_OutOfRange, f'{field} must reject {value}')
+      end
+      assert(light[field] is initial, f'Rejecting {field} must preserve its value')
+   end
+
+   for _, field in array<str> { 'matcapBrightness', 'matcapSaturation', 'reflectivity', 'reflectionBlur',
+      'aoRadius', 'aoStrength', 'specularConstant' } do
+      assert(light.set(field, -0.01) is ERR_OutOfRange, f'{field} must reject negative values')
+      light[field] = 0
+      assert(light[field] is 0, f'{field} must accept zero')
+      light[field] = field is 'reflectionBlur' ? 1 : 2.5
+      local accepted = light[field]
+      assert(accepted is (field is 'reflectionBlur' ? 1 : 2.5), f'{field} must read back the assigned value')
+      assert(light.set(field, -1) is ERR_OutOfRange and light[field] is accepted, f'{field} must retain its value')
+   end
+   assert(light.set('reflectionBlur', 1.01) is ERR_OutOfRange and light.reflectionBlur is 1,
+      'ReflectionBlur must reject values above one')
+   light.matcapProjection = 'Equirectangular'
+   for _, value in array<int> { -1, 2 } do
+      assert(light.set('matcapProjection', value) is ERR_OutOfRange and light.matcapProjection is MTP_EQUIRECTANGULAR,
+         f'MatcapProjection must reject {value} and retain EQUIRECTANGULAR')
+   end
+   assert(light.set('matcapAxisY', 0) is ERR_OutOfRange and light.matcapAxisY is 1,
+      'The last non-zero axis component must be preserved')
+   light.{ matcapAxisZ=2, matcapAxisX=-1, matcapAxisY=0, matcapRotation=-90 }
+   assert(light.matcapAxisX is -1 and light.matcapAxisY is 0 and light.matcapAxisZ is 2
+      and light.matcapRotation is -90, 'A finite tilted axis and a negative rotation must read back')
+end
+
+@Test function SurfaceLightingDefaultsPreserveBaselinePixels()
+   for _, compliance in array<int> { VSC_NONE, VSC_SVG1, VSC_SVG2 } do
+      for _, type in array<int> { LT_DIFFUSE, LT_SPECULAR } do
+         local explicit = { type=type }
+         for field, value in SURFACE_LIGHTING_DEFAULTS do explicit[field] = value end
+         local baseline <close> = renderFeatures(compliance, nil, { type=type })
+         local neutral <close> = renderFeatures(compliance, nil, explicit)
+         assert(maxChannelDifference(baseline, neutral) is 0, f'Lighting type {type}, compliance {compliance}')
+      end
+   end
+   local baseline <close> = combinedBlock()
+   local neutral <close> = combinedBlock(SURFACE_LIGHTING_DEFAULTS)
+   assert(maxChannelDifference(baseline, neutral) is 0, 'The new defaults preserve combined shading')
+
+   local matcap <close> = quadrantMatcap()
+   local fields = { matcap=matcap, specularConstant=0 }
+   local legacy <close> = renderDome(fields)
+   for field, value in SURFACE_LIGHTING_DEFAULTS do fields[field] = value end
+   local sphere <close> = renderDome(fields)
+   assert(maxChannelDifference(legacy, sphere) is 0, 'The new defaults preserve the legacy matcap')
+end
+
+-- Assign an independent colour to the principal direction of every panorama texel.
+
+PANORAMA_WIDTH <const> = 64
+PANORAMA_HEIGHT <const> = PANORAMA_WIDTH / 2
+AXIS_COLOURS <const> = {
+   right={ 255, 0, 0, 255 }, left={ 0, 255, 0, 255 }, up={ 0, 0, 255, 255 },
+   down={ 255, 255, 0, 255 }, front={ 255, 0, 255, 255 }, back={ 0, 255, 255, 255 }
+}
+
+function directionMatcap():obj
+   return newMatcap(function(X:num!, Y:num!):table
+      local longitude = (((X + 0.5) / PANORAMA_WIDTH) - 0.5) * 2 * math.pi
+      local polar = (Y + 0.5) * math.pi / PANORAMA_HEIGHT
+      local x, y, z = math.sin(polar) * math.sin(longitude), -math.cos(polar),
+         math.sin(polar) * math.cos(longitude)
+      local ax, ay, az = math.abs(x), math.abs(y), math.abs(z)
+      if ax > ay and ax > az then return x > 0 ? AXIS_COLOURS.right : AXIS_COLOURS.left end
+      if ay > az then return y > 0 ? AXIS_COLOURS.down : AXIS_COLOURS.up end
+      return z > 0 ? AXIS_COLOURS.front : AXIS_COLOURS.back
+   end, PANORAMA_WIDTH, PANORAMA_HEIGHT)
+end
+
+function assertMatcapColour(Bitmap:obj!, X:num!, Y:num!, Expected:table!, Label:str!)
+   local p = rgba(Bitmap, X, Y)
+   assert(p.red is Expected[0] and p.green is Expected[1] and p.blue is Expected[2] and p.alpha is Expected[3],
+      f'{Label} at {X},{Y} got {p.red},{p.green},{p.blue},{p.alpha}')
+end
+
+@Test function PanoramaFollowsTheReflectionVector()
+   local panorama <close> = directionMatcap()
+   local fields = { matcap=panorama, matcapProjection=MTP_EQUIRECTANGULAR, specularConstant=0, features=0 }
+   local regular <close> = renderDome(fields)
+   local c, slope, rim = PAGE / 2, 28, 39
+   assertMatcapColour(regular, c, c, AXIS_COLOURS.front, '+Z reflection at the dome centre')
+   assertMatcapColour(regular, c + slope, c, AXIS_COLOURS.right, '+X reflection on the right slope')
+   assertMatcapColour(regular, c - slope, c, AXIS_COLOURS.left, '-X reflection on the left slope')
+   assertMatcapColour(regular, c, c - slope, AXIS_COLOURS.up, '-Y reflection on the upper slope')
+   assertMatcapColour(regular, c, c + slope, AXIS_COLOURS.down, '+Y reflection on the lower slope')
+   assertMatcapColour(regular, c - rim, c, AXIS_COLOURS.back, '-Z reflection on the left of the seam')
+   assertMatcapColour(regular, c + rim, c, AXIS_COLOURS.back, '-Z reflection on the right of the seam')
+
+   fields.matcapRotation = 90
+   local yaw <close> = renderDome(fields)
+   assertMatcapColour(yaw, c, c, AXIS_COLOURS.right, '90-degree yaw sends +Z to +X')
+   fields.matcapRotation = 180
+   local half <close> = renderDome(fields)
+   assertMatcapColour(half, c, c, AXIS_COLOURS.back, '180-degree yaw sends +Z to -Z')
+   fields.matcapRotation = 360
+   local full <close> = renderDome(fields)
+   assert(maxChannelDifference(regular, full) is 0, 'A complete turn must preserve the panorama')
+
+   fields.matcapRotation = 90
+   local pitched <close>, light = rampLightingScene(DOME_RADIUS / 2, 90, fields, nil, domeContent())
+   light.{ matcapAxisX=1, matcapAxisY=0 }
+   local pitch <close> = drawScene(pitched)
+   assertMatcapColour(pitch, c, c, AXIS_COLOURS.up, '90-degree pitch sends +Z to -Y')
+end
+
+@Test function SphereMatcapRotatesAroundTheViewAxis()
+   local quadrants <close> = quadrantMatcap()
+   local sphere <close> = renderDome({ matcap=quadrants, matcapRotation=90, specularConstant=0, features=0 })
+   local c, d = PAGE / 2, 18
+   assertMatcapColour(sphere, c - d, c - d, { 0, 255, 0, 255 }, 'The upper-left slope reads green')
+   assertMatcapColour(sphere, c + d, c - d, { 255, 255, 0, 255 }, 'The upper-right slope reads yellow')
+   assertMatcapColour(sphere, c + d, c + d, { 0, 0, 255, 255 }, 'The lower-right slope reads blue')
+   assertMatcapColour(sphere, c - d, c + d, { 255, 0, 0, 255 }, 'The lower-left slope reads red')
+end
+
+-- Keep the same scene for redraw checks.  The flat height is opaque across the page and the map is white on
+-- the right half.  Pixels outside the map take the lighting field's scalar fallback.
+
+function flatEnvironmentScene(Fields:table!, Space:num):<obj, obj, obj>
+   local scene = obj.new('VectorScene', { pageWidth=PAGE, pageHeight=PAGE, compliance=VSC_NONE })
+   local root = scene.new('VectorViewport', { width=PAGE, height=PAGE, colourSpace=VCS_SRGB })
+   local filter = scene.new('VectorFilter', { units=VUNIT_USERSPACE, primitiveUnits=VUNIT_USERSPACE,
+      width=PAGE, height=PAGE, colourSpace=Space ?? VCS_SRGB })
+   local height = filter.new('FloodFX', { colour='white' })
+   filter.new('FloodFX', { name='mask', colour='white', x=PAGE / 2, width=PAGE / 2, height=PAGE })
+   local light = filter.new('LightingFX', { type=LT_COMBINED, features=0, input=height })
+   for field, value in Fields do light[field] = value end
+   check scene.mtAddDef('fx', filter)
+   root.new('VectorRectangle', { width=PAGE, height=PAGE, fill='white', filter='url(#fx)' })
+   return scene, light, filter
+end
+
+@Test function PanoramaSeamIgnoresFractionalViewportCoverage()
+   local panorama <close> = newMatcap((X, Y) => { 255, 0, 0, 192 }, 32, 16)
+   local scene <close> = obj.new('VectorScene', { pageWidth=PAGE, pageHeight=PAGE, compliance=VSC_NONE })
+   local root = scene.new('VectorViewport', { width=PAGE, height=PAGE, colourSpace=VCS_SRGB })
+   local _, matrix = check root.mtNewMatrix(false)
+   local filter = scene.new('VectorFilter', { units=VUNIT_USERSPACE, primitiveUnits=VUNIT_USERSPACE,
+      width=64, height=64, colourSpace=VCS_SRGB })
+   local image = filter.new('ImageFX', { bitmap=panorama, x=0, y=0, width=32, height=16 })
+   local height = filter.new('FloodFX', { colour='white' })
+   filter.new('LightingFX', { type=LT_COMBINED, input=height, features=0, constant=0, specularConstant=0,
+      matcapEffect=image, matcapProjection=MTP_EQUIRECTANGULAR, matcapRotation=180 })
+   check scene.mtAddDef('fx', filter)
+   root.new('VectorRectangle', { width=64, height=64, fill='white', filter='url(#fx)' })
+
+   -- The flat surface, with a half-turn of the panorama, reflects the longitude seam at every interior pixel.
+   -- Rescale the parent viewport so the left edge has under half a pixel of coverage and the right edge has more.
+   local aligned <close> = drawScene(scene)
+   local expected = rgba(aligned, 40, 40).red
+   assert(math.abs(expected - 192) <= 1, f'The panorama alpha must modulate the reflection (got {expected})')
+   check mVector.ParseTransform(matrix, 'translate(0.75 0) scale(1.125)')
+   local resized <close> = drawScene(scene)
+   local actual = rgba(resized, 40, 40).red
+   assert(math.abs(actual - expected) <= 1,
+      f'The fractional viewport must preserve the seam colour (expected {expected}, got {actual})')
+end
+
+@Test function MatcapExposurePreservesHDRUntilOutput()
+   local matcap <close> = newMatcap((X, Y) => { 180, 100, 80, 255 })
+   local scene <close>, light = flatEnvironmentScene({ matcap=matcap, constant=0, specularConstant=0 }, VCS_LINEAR_RGB)
+   local original <close> = drawScene(scene)
+   assertPixel(original, 20, { red=180, green=100, blue=80, alpha=255 }, 'Neutral exposure')
+   light.matcapBrightness = 0
+   local dark <close> = drawScene(scene)
+   assertPixel(dark, 20, { red=0, green=0, blue=0, alpha=255 }, 'Zero exposure')
+
+   light.matcapBrightness = 3
+   local bright <close> = drawScene(scene)
+   assertPixel(bright, 20, { red=255, green=toCode(3 * toLinear(100)), blue=toCode(3 * toLinear(80)), alpha=255 },
+      'Three times the linear brightness')
+   light.reflectivity = 0.5
+   local dimmed <close> = drawScene(scene)
+   assertPixel(dimmed, 20, { red=toCode(1.5 * toLinear(180)), green=toCode(1.5 * toLinear(100)),
+      blue=toCode(1.5 * toLinear(80)), alpha=255 }, 'Reflectivity attenuates the HDR value before output clamping')
+
+   light.{ matcapBrightness=1, reflectivity=1, matcapSaturation=0 }
+   local grey <close> = drawScene(scene)
+   local code = toCode(0.2126 * toLinear(180) + 0.7152 * toLinear(100) + 0.0722 * toLinear(80))
+   local p = rgba(grey, 20, PAGE / 2)
+   assert(p.red is p.green and p.red is p.blue and math.abs(p.red - code) <= 1, f'Desaturation must give grey {code}')
+end
+
+function reflectionVariance(Bitmap:obj!):num
+   local sum, squares, count = 0, 0, 0
+   for y in {24 to 72} do
+      for x in {24 to 72} do
+         local v = mGfx.ReadRGBPixel(Bitmap, x, y).red
+         sum += v
+         squares += v * v
+         count++
+      end
+   end
+   return (squares / count) - (sum / count) ** 2
+end
+
+@Test function RougherReflectionsLoseHighFrequencyContrast()
+   local stripes <close> = newMatcap((X, Y) => (X % 16 < 8) ? { 255, 0, 0, 255 } : { 0, 0, 0, 255 }, 128, 64)
+   local fields = { matcap=stripes, matcapProjection=MTP_EQUIRECTANGULAR, specularConstant=0, features=0 }
+   local sharp <close> = renderDome(fields)
+   fields.reflectionBlur = 0.5
+   local soft <close> = renderDome(fields)
+   fields.reflectionBlur = 1
+   local rough <close> = renderDome(fields)
+   local v0, v1, v2 = reflectionVariance(sharp), reflectionVariance(soft), reflectionVariance(rough)
+   assert(v0 > 1000 and v1 < 0.75 * v0 and v2 < 0.75 * v1,
+      f'Expected successively less contrast at blur 0, 0.5, 1, got {v0}, {v1}, {v2}')
+end
+
+@Test function ParameterMapsControlSeparateReflectionAndHighlightTerms()
+   local panorama <close> = newMatcap((X, Y) => X < 40 ? { 96, 0, 0, 255 } : { 0, 128, 0, 255 },
+      PANORAMA_WIDTH, PANORAMA_HEIGHT)
+   local scene <close>, light = flatEnvironmentScene({ matcap=panorama, matcapProjection=MTP_EQUIRECTANGULAR,
+      matcapMode=MTC_ENVIRONMENT, constant=0, reflectivity=0, specularConstant=0 })
+   assert(light.acSetKey('Reflectivity', 'mask -0.01 1') is ERR_OutOfRange, 'Mapped reflectivity is non-negative')
+   assert(light.acSetKey('SpecularConstant', 'mask 0 -1') is ERR_OutOfRange, 'Mapped highlights are non-negative')
+   assert(light.acSetKey('ReflectionBlur', 'mask 0 1.01') is ERR_OutOfRange, 'Mapped blur is at most one')
+   check light.acSetKey('Reflectivity', 'mask 0 1')
+   local reflection <close> = drawScene(scene)
+   assertPixel(reflection, 24, { red=0, green=0, blue=0, alpha=255 }, 'The left half has no reflection')
+   assertPixel(reflection, 72, { red=96, green=0, blue=0, alpha=255 }, 'The unmasked half reflects the panorama')
+
+   check light.acSetKey('Reflectivity', 'none')
+   light.reflectivity = 1
+   check light.acSetKey('SpecularConstant', 'mask 0 0.25')
+   check light.mtSetDistantLight(0, 90)
+   local highlight <close> = drawScene(scene)
+   assertPixel(highlight, 24, { red=96, green=0, blue=0, alpha=255 }, 'The reflection survives zero analytic strength')
+   assertPixel(highlight, 72, { red=160, green=64, blue=64, alpha=255 }, 'The mapped highlight adds to the reflection')
+
+   check light.acSetKey('SpecularConstant', 'none')
+   check light.acSetKey('ReflectionBlur', 'mask 0 1')
+   local varied <close> = drawScene(scene)
+   local sharp, blurred = rgba(varied, 24, PAGE / 2), rgba(varied, 72, PAGE / 2)
+   assert(sharp.red is 96 and sharp.green is 0, 'The left half keeps the sharp mirror reflection')
+   assert(blurred.red < 80 and blurred.green > 20, 'The right half takes radiance from neighbouring longitudes')
+end
+
+@Test function EnvironmentLightsADielectricWithoutAnalyticLights()
+   local panorama <close> = newMatcap((X, Y) => Y < PANORAMA_HEIGHT / 2 ? { 80, 40, 24, 255 } : { 20, 10, 6, 255 },
+      PANORAMA_WIDTH, PANORAMA_HEIGHT)
+   local fields = { matcap=panorama, matcapProjection=MTP_EQUIRECTANGULAR, matcapMode=MTC_ENVIRONMENT,
+      reflectivity=0, constant=1, features=0 }
+   local scene <close>, light = rampLightingScene(DOME_RADIUS / 2, nil, fields, 'rgb(102,153,204)', domeContent())
+   local diffuse <close> = drawScene(scene)
+   local c = PAGE / 2
+   local upper, lower = rgba(diffuse, c, c - 26), rgba(diffuse, c, c + 26)
+   assert(lower.red > 4 and upper.red > lower.red + 5,
+      f'With zero lights, the dome shades towards the bright hemisphere ({upper.red}, {lower.red})')
+
+   light.reflectivity = 1
+   local both <close> = drawScene(scene)
+   local irradiance = rgba(diffuse, c, c)
+   assertPixel(both, c, { red=irradiance.red + 50, green=irradiance.green + 25, blue=irradiance.blue + 15,
+      alpha=255 }, 'A dielectric adds the untinted reflection to the irradiance')
+
+   light.metalness = 1
+   local metal <close> = drawScene(scene)
+   assertPixel(metal, c, { red=20, green=15, blue=12, alpha=255 }, 'A metal reflects the panorama in its albedo')
+   light.reflectivity = 0
+   local dark <close> = drawScene(scene)
+   assertPixel(dark, c, { red=0, green=0, blue=0, alpha=255 }, 'A metal receives no diffuse irradiance')
+
+   light.{ metalness=0, specularConstant=0, intensity=0.125 }
+   check light.mtSetDistantLight(0, 90)
+   local single <close> = drawScene(scene)
+   assertPixel(single, c, { red=irradiance.red + 13, green=irradiance.green + 19, blue=irradiance.blue + 26,
+      alpha=255 }, 'One overhead light adds to the environment')
+   check light.mtAddDistantLight(0, 90)
+   check light.mtSetLightOptions(1, lightOptions({ intensity=0.125 }))
+   local multiple <close> = drawScene(scene)
+   assertPixel(multiple, c, { red=irradiance.red + 26, green=irradiance.green + 38, blue=irradiance.blue + 51,
+      alpha=255 }, 'Two overhead lights add to the same irradiance')
+end
+
+WELL_WIDTH <const> = 128
+
+function lightingWellScene():<obj, obj>
+   local scene = obj.new('VectorScene', { pageWidth=WELL_WIDTH, pageHeight=PAGE, compliance=VSC_NONE })
+   local root = scene.new('VectorViewport', { width=WELL_WIDTH, height=PAGE, colourSpace=VCS_SRGB })
+   local filter = scene.new('VectorFilter', { units=VUNIT_USERSPACE, primitiveUnits=VUNIT_USERSPACE,
+      width=WELL_WIDTH, height=PAGE, colourSpace=VCS_SRGB })
+   local light = filter.new('LightingFX', { type=LT_COMBINED, features=0, constant=0, specularConstant=0, scale=32,
+      ambient=struct<FRGB> { red=1, green=1, blue=1, alpha=1 } })
+   filter.new('OffsetFX', { input=light })
+   check scene.mtAddDef('fx', filter)
+   local well = root.new('VectorGroup', { filter='url(#fx)' })
+   well.new('VectorRectangle', { width=WELL_WIDTH, height=PAGE, fill='rgba(255,255,255,0.2)' })
+   well.new('VectorRectangle', { x=20, width=16, height=PAGE, fill='white' })
+   well.new('VectorRectangle', { x=100, width=20, height=PAGE, fill='white' })
+   well.new('VectorRectangle', { x=36, y=4, width=64, height=10, fill='white' })
+   well.new('VectorRectangle', { x=36, y=82, width=64, height=10, fill='white' })
+   return scene, light
+end
+
+@Test function HeightfieldAOReachesAcrossClipsAndInvalidatesTheDAG()
+   local scene <close>, light = lightingWellScene()
+   local baseline <close> = drawScene(scene)
+   light.aoRadius = 24
+   light.aoStrength = 0
+   local disabled <close> = drawScene(scene)
+   assert(maxChannelDifference(baseline, disabled) is 0, 'Zero strength preserves all pixels at a different radius')
+
+   light.{ aoRadius=8, aoStrength=2 }
+   local narrow <close> = drawScene(scene)
+   light.aoRadius = 24
+   local wide <close> = drawScene(scene)
+   local y = PAGE / 2
+   assert(rgba(narrow, 94, y).red < rgba(baseline, 94, y).red - 8, 'A nearby wall darkens the basin floor')
+   assert(rgba(narrow, 86, y).red is rgba(baseline, 86, y).red, 'The short radius cannot see the wall at 86')
+   assert(rgba(wide, 86, y).red < rgba(narrow, 86, y).red - 8, 'Increasing the radius reaches farther into the floor')
+   assert(rgba(wide, 68, y).red is rgba(baseline, 68, y).red, 'The centre lies outside the reach of the walls')
+
+   local full <close> = drawScene(scene, WELL_WIDTH)
+   local clipped <close> = drawScene(scene)
+   assert(maxChannelDifference(full, clipped) is 0 and maxChannelDifference(wide, clipped) is 0,
+      'The clipped draw must use the same heights and scene-anchored sampling as the full draw')
+   light.aoStrength = 0
+   local restored <close> = drawScene(scene)
+   assert(maxChannelDifference(baseline, restored) is 0, 'Disabling AO restores the original DAG result')
+end
+
+@Test function SignedFillSubtractsBeforeEncoding()
+   local fields = { constant=1, specularConstant=0, features=0 }
+   local white = struct<FRGB> { red=1, green=1, blue=1, alpha=1 }
+   local key_light = { kind='distant', azimuth=0, elevation=45,
+      options={ colour=array<double> { 0.75, 0.75, 0.75 } } }
+   local positive_fill = { kind='distant', azimuth=180, elevation=45,
+      options={ colour=array<double> { 0.5, 0.5, 0.5 } } }
+   local negative_fill = { kind='distant', azimuth=180, elevation=45,
+      options={ colour=array<double> { -0.5, -0.5, -0.5 } } }
+
+   for _, space in array<int> { VCS_SRGB, VCS_LINEAR_RGB } do
+      local key <close> = renderLights(array<table> { key_light }, fields, space, white)
+      local magnitude <close> = renderLights(array<table> { positive_fill }, fields, space, white)
+      local pair <close> = renderLights(array<table> { key_light, negative_fill }, fields, space, white)
+      local darkened, clamped = 0, 0
+      for x in {4 to PAGE - 4} do
+         local a, b = rgba(key, x, PAGE / 2).red, rgba(magnitude, x, PAGE / 2).red
+         local expected = space is VCS_SRGB ? math.max(0, a - b) : toCode(math.max(0, toLinear(a) - toLinear(b)))
+         local result = rgba(pair, x, PAGE / 2)
+         assert(result.alpha is 255 and result.red is result.green and result.red is result.blue,
+            f'Signed grey light preserves opaque neutral output at {x}')
+         assert(math.abs(result.red - expected) <= 2, f'Expected subtractive light {expected} at {x}, got {result.red}')
+         if b > 8 and a > b + 8 and result.red < a then darkened++ end
+         if b > a + 8 and result.red is 0 then clamped++ end
+      end
+      assert(darkened > 20 and clamped > 0, f'Colour space {space} must darken lit pixels and clamp one slope to zero')
+   end
+
+   local scene <close>, light = flatEnvironmentScene({})
+   check light.mtSetDistantLight(0, 45)
+   local error = light.mtSetLightOptions(0, lightOptions({ intensity=-1, colour=negative_fill.options.colour }))
+   assert(error is ERR_OutOfRange, 'A negative fill colour still requires non-negative intensity')
+end
+
+@Test function FileMatcapAndItsDAGFollowSettingChanges()
+   local image_module:obj
+   try
+      image_module = obj.new('Module', { name='image' })
+   end
+   if not image_module then
+      print('The Image module is required for the file-backed matcap test')
+      return
+   end
+
+   local path = f'temp:lighting_matcap_{processing.task().id}_{mSys.PreciseTime()}.png'
+   defer mSys.DeleteFile(path) end
+   local panorama <close> = newMatcap((X, Y) => X < 40 ? { 96, 16, 0, 255 } : { 0, 128, 32, 255 },
+      PANORAMA_WIDTH, PANORAMA_HEIGHT)
+   do
+      local image <close> = obj.new('Image', { width=PANORAMA_WIDTH, height=PANORAMA_HEIGHT, bitsPerPixel=32,
+         flags='New' })
+      check panorama.mtCopyArea(image.bitmap, nil, 0, 0, PANORAMA_WIDTH, PANORAMA_HEIGHT, 0, 0)
+      local file <close> = obj.new('File', { path=path, flags=FL_NEW|FL_WRITE })
+      check image.acSaveImage(file)
+   end
+
+   local fields = { matcapPath=path, matcapProjection=MTP_EQUIRECTANGULAR, constant=0, specularConstant=0 }
+   local scene <close>, light, filter = flatEnvironmentScene(fields)
+   local output = filter.new('OffsetFX', { input=light })
+   fields.matcapPath = nil
+   fields.matcap = panorama
+   local reference <close>, direct = flatEnvironmentScene(fields)
+   local baseline <close> = drawScene(scene)
+   local counter_error, count = output.acGetKey('@test-draw-count')
+   local repeated <close> = drawScene(scene)
+   assertPixel(baseline, 20, { red=96, green=16, blue=0, alpha=255 }, 'The file supplies the expected colour')
+   assert(maxChannelDifference(baseline, repeated) is 0, 'The warm file-backed draw preserves the original result')
+   if counter_error is ERR_Okay then
+      local _, warm_count = check output.acGetKey('@test-draw-count')
+      assert(warm_count is count, 'An unchanged file-backed matcap must keep the downstream cache hit')
+   end
+
+   for _, item in array<table> {
+      { 'matcapRotation', 90 }, { 'matcapBrightness', 0.5 }, { 'matcapSaturation', 0 },
+      { 'reflectionBlur', 1 }, { 'reflectivity', 0.5 }
+   } do
+      local field, value = item[0], item[1]
+      light[field] = value
+      direct[field] = value
+      if counter_error is ERR_Okay then _, count = check output.acGetKey('@test-draw-count') end
+      local changed <close> = drawScene(scene)
+      local uncached <close> = drawScene(reference)
+      assert(maxChannelDifference(baseline, changed) > 8, f'{field} must invalidate the warm DAG result')
+      assert(maxChannelDifference(changed, uncached) is 0, f'The file-backed {field} result must match a fresh bitmap')
+      if counter_error is ERR_Okay then
+         local _, changed_count = check output.acGetKey('@test-draw-count')
+         assert(tonumber(changed_count) is tonumber(count) + 1, f'Changing {field} redraws the downstream effect')
+      end
+      light[field] = SURFACE_LIGHTING_DEFAULTS[field]
+      direct[field] = SURFACE_LIGHTING_DEFAULTS[field]
+      local restored <close> = drawScene(scene)
+      assert(maxChannelDifference(baseline, restored) is 0, f'Restoring {field} must restore the original result')
+   end
+
+   local exposed = light.matcap
+   local _, blue = check exposed.mtGetColour(0, 0, 255, 255)
+   check exposed.mtDrawRectangle(0, 0, exposed.width, exposed.height, blue, BAF_FILL)
+   local edited <close> = drawScene(scene)
+   assertPixel(edited, 20, { red=0, green=0, blue=255, alpha=255 }, 'The next draw observes edits to the exposed file')
 end
