@@ -8,11 +8,13 @@
 // "filter:convolve" tests clipped convolution rows, "filter:motionblur" tests directional blur,
 // "filter:radialblur" tests zoom and spin blur, and
 // "filter:halftone" tests halftone lattice geometry and dot rendering.
+// "filter:composite" tests the float compositing and blending kernels.
 // An empty option runs every suite.
 
 #ifdef UNIT_TESTS
 void filter_unit_tests(std::string_view Options, int &Passed, int &Total)
 {
+   if (Options.empty() or (Options IS "filter:composite")) filter_composite_unit_tests(Passed, Total);
    if (Options.empty() or (Options IS "filter:motionblur")) filter_motionblur_unit_tests(Passed, Total);
    if (Options.empty() or (Options IS "filter:radialblur")) filter_radialblur_unit_tests(Passed, Total);
    if (Options.empty() or (Options IS "filter:halftone")) filter_halftone_unit_tests(Passed, Total);

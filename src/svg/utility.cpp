@@ -1473,6 +1473,7 @@ static ERR parse_svg(extSVG *Self, std::string_view Path, std::string_view Buffe
    reset_animation_matrices(Self);
    Self->ValueAnimations.clear();
    Self->Animations.clear();
+   Self->CompositeTargets.clear();
    Self->Animatrix.clear();
    Self->TagInstances.clear();
    Self->AnimEpoch = Self->LastAnimTime = Self->PausedTime = 0;

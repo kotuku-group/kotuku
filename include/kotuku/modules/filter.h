@@ -309,7 +309,7 @@ enum class EOM : int {
    NORMAL = 3,
 };
 
-// Operators for CompositionFX.
+// Operators for CompositeFX.
 
 enum class OP : int {
    NIL = 0,
@@ -336,6 +336,39 @@ enum class OP : int {
    MINUS = 20,
    SUBTRACT = 20,
    OVERLAY = 21,
+   LINEAR_BURN = 22,
+   LINEAR_DODGE = 23,
+   VIVID_LIGHT = 24,
+   LINEAR_LIGHT = 25,
+   PIN_LIGHT = 26,
+   HUE = 27,
+   SATURATION = 28,
+   COLOUR = 29,
+   COLOR = 29,
+   LUMINOSITY = 30,
+   HARD_MIX = 31,
+   DIVIDE = 32,
+   DARKER_COLOUR = 33,
+   DARKER_COLOR = 33,
+   LIGHTER_COLOUR = 34,
+   LIGHTER_COLOR = 34,
+   CLEAR = 35,
+   COPY = 36,
+   DEST = 37,
+   DEST_OVER = 38,
+   DEST_IN = 39,
+   DEST_OUT = 40,
+   DEST_ATOP = 41,
+};
+
+// Alpha handling for CompositeFX image blends.
+
+enum class CAM : int {
+   NIL = 0,
+   STANDARD = 0,
+   PRESERVE_MIX = 1,
+   PRESERVE_INPUT = 2,
+   OPAQUE = 3,
 };
 
 // Remap transfer function.
@@ -1721,12 +1754,22 @@ class objCompositeFX : public objFilterEffect {
    }
 
    inline ERR getAmountMask(objFilterEffect * &Value) noexcept {
-      auto field = &this->Class->Dictionary[24];
+      auto field = &this->Class->Dictionary[26];
       return field->GetValue(this, &Value);
    }
 
    inline ERR getOutputMode(FOM &Value) noexcept {
-      auto field = &this->Class->Dictionary[23];
+      auto field = &this->Class->Dictionary[25];
+      return field->GetValue(this, &Value);
+   }
+
+   inline ERR getMaskChannel(MCH &Value) noexcept {
+      auto field = &this->Class->Dictionary[24];
+      return field->GetValue(this, &Value);
+   }
+
+   inline ERR getAlphaMode(CAM &Value) noexcept {
+      auto field = &this->Class->Dictionary[21];
       return field->GetValue(this, &Value);
    }
 
@@ -1759,22 +1802,32 @@ class objCompositeFX : public objFilterEffect {
    // Customised field setting
 
    inline ERR setOperator(const OP Value) noexcept {
-      auto field = &this->Class->Dictionary[22];
+      auto field = &this->Class->Dictionary[23];
       return field->WriteValue(this, field, FD_INT, &Value);
    }
 
    inline ERR setAmount(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[21];
+      auto field = &this->Class->Dictionary[22];
       return field->WriteValue(this, field, FD_DOUBLE, &Value);
    }
 
    inline ERR setAmountMask(objFilterEffect * Value) noexcept {
-      auto field = &this->Class->Dictionary[24];
+      auto field = &this->Class->Dictionary[26];
       return field->WriteValue(this, field, 0x08100309, Value);
    }
 
    inline ERR setOutputMode(const FOM Value) noexcept {
-      auto field = &this->Class->Dictionary[23];
+      auto field = &this->Class->Dictionary[25];
+      return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
+   inline ERR setMaskChannel(const MCH Value) noexcept {
+      auto field = &this->Class->Dictionary[24];
+      return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
+   inline ERR setAlphaMode(const CAM Value) noexcept {
+      auto field = &this->Class->Dictionary[21];
       return field->WriteValue(this, field, FD_INT, &Value);
    }
 
@@ -1789,7 +1842,7 @@ class objCompositeFX : public objFilterEffect {
    }
 
    inline ERR setK3(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[25];
+      auto field = &this->Class->Dictionary[27];
       return field->WriteValue(this, field, FD_DOUBLE, &Value);
    }
 

@@ -3,6 +3,12 @@
 
    include 'filter'
 
+@Test function CompositeUnitTests()
+   local passed, total = mod.test('filter', 'filter:composite')
+   assert(total > 0, 'No filter:composite unit tests were run. Enable UNIT_TESTS when building the module.')
+   assert(passed is total, f'Passed {passed} of {total} filter:composite unit tests. Use --log-api for details.')
+end
+
 @Test function SamplingUnitTests()
    local passed, total = mod.test('filter', 'filter:sampling')
    assert(total > 0, 'No filter:sampling unit tests were run; the module must be built with UNIT_TESTS=ON.')

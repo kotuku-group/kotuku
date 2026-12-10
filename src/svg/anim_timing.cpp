@@ -33,6 +33,14 @@ static void prepare_value_animations(extSVG *SVG)
    // Resolve forward references now that all renderable targets have been instantiated.
    SVG->Animations.remove_if([SVG](auto &Record) {
       return std::visit([SVG](auto &Anim) {
+         if constexpr (std::is_same_v<std::remove_cvref_t<decltype(Anim)>, anim_composite>) {
+            if (Anim.target_tag) {
+               const auto target = SVG->CompositeTargets.find(Anim.target_tag);
+               if (target IS SVG->CompositeTargets.end()) return true;
+               Anim.target_vector = target->second.first;
+               Anim.base = target->second.second;
+            }
+         }
          if (Anim.target_vector) return false;
          OBJECTPTR target;
          if (Anim.target_ref.empty() or (SVG->Scene->findDef(Anim.target_ref, &target) != ERR::Okay)) return true;
@@ -232,6 +240,7 @@ static void render_frame(extSVG *SVG, double Time)
    }
 
    apply_light_animations(SVG);
+   apply_composite_animations(SVG);
 
    for (auto &record : SVG->Animations) {
       if (auto motion = std::get_if<anim_motion>(&record)) {

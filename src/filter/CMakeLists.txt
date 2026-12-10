@@ -71,6 +71,7 @@ set (filter_sources
 if (UNIT_TESTS)
    list (APPEND filter_sources
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_sampling.cpp"
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_composite.cpp"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_halftone.cpp"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_motionblur.cpp"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_radialblur.cpp")
@@ -120,5 +121,6 @@ flute_test(filter_gradientmap "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_gra
 flute_test(filter_halftone "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_halftone.tiri")
 flute_test(filter_math "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_math.tiri")
 flute_test(filter_colour_space "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_colour_space.tiri")
+flute_test(filter_composite "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_composite.tiri")
 flute_test(filter_lighting "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_lighting.tiri")
 flute_test(filter_pipeline "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_pipeline.tiri")

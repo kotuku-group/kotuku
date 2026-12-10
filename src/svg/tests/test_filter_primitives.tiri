@@ -3627,7 +3627,7 @@ end
    assert(fx.set('amount', 1.5) is ERR_InvalidValue, 'Out-of-range strengths must be rejected')
    local intermediate <close> = draw(svg, 64)
    local p = mGfx.ReadRGBPixel(intermediate, 20, 20)
-   assert((math.abs(p.red - 85) <= 1) and (math.abs(p.blue - 170) <= 1) and (p.alpha is 96),
+   assert((math.abs(p.red - 85) <= 1) and (math.abs(p.blue - 170) <= 1) and (p.alpha is 95),
       f'Expected a premultiplied interpolation, got {p.red},{p.blue},{p.alpha}')
 
    fx.amount = 0
@@ -3635,7 +3635,7 @@ end
    assertRGBA(mGfx.ReadRGBPixel(base, 20, 20), 0, 0, 255, 127, 'Zero strength must return the backdrop')
    fx.amount = 1
    local full <close> = draw(svg, 64)
-   assertRGBA(mGfx.ReadRGBPixel(full, 20, 20), 255, 0, 0, 64, 'Full strength must return the IN result')
+   assertRGBA(mGfx.ReadRGBPixel(full, 20, 20), 255, 0, 0, 63, 'Full strength must return the IN result')
 end
 
 @Test function CompositeAmountMaskAcceptsAlphaAndScalarSurfaces()
@@ -3666,6 +3666,209 @@ end
    fx.amountMask = nil
    local cleared <close> = draw(svg, 64)
    assertRGBA(mGfx.ReadRGBPixel(cleared, 40, 20), 255, 0, 0, 255, 'Clearing the mask must restore full strength')
+end
+
+@Test global function CompositeExportRespectsSceneCompliance()
+   local svg <close> = document([[<feFlood flood-color="red" result="red"/>
+      <feFlood flood-color="blue" flood-opacity=".5" result="blue"/>
+      <feBlend in="red" in2="blue" mode="screen"/>]], nil, 64, KOTUKU_NS)
+   local _, filter = check svg.scene.mtFindDef('f')
+   local fx = obj.find(filter.children('CompositeFX')[0])
+   local exporter <close> = obj.new('svg', { target=svg.scene })
+   local file <close> = obj.new('file', { flags=FL_WRITE|FL_NEW|FL_BUFFER })
+
+   fx.alphaMode = CAM_PRESERVE_MIX
+   local bmp <close> = draw(svg, 64)
+   assertRGBA(mGfx.ReadRGBPixel(bmp, 20, 20), 255, 0, 255, 127, 'The blend must preserve mix alpha')
+   assert(fx.set('operator', OP_COPY) is ERR_NoSupport, 'Copy requires standard alpha')
+   assert(fx.set('outputMode', FOM_HEIGHT) is ERR_NoSupport, 'Height requires standard alpha')
+   assert(fx.set('operator', 999) is ERR_OutOfRange, 'Invalid operator')
+   assert(fx.set('maskChannel', 999) is ERR_OutOfRange, 'Invalid mask channel')
+   assert(fx.set('alphaMode', 999) is ERR_OutOfRange, 'Invalid alpha mode')
+   for field in values(array<str> { 'k1', 'k2', 'k3', 'k4' }) do
+      assert(fx.set(field, 0/0) is ERR_InvalidValue, f'{field} must reject NaN')
+      assert(fx.set(field, 1/0) is ERR_InvalidValue, f'{field} must reject infinity')
+   end
+   fx.maskChannel = MCH_LUMINANCE
+   local xml = effectXML(svg)
+   assert(xml.find('xvg:maskChannel="luminance"') and xml.find('xvg:alphaMode="preserveMix"'), xml)
+
+   svg.scene.compliance = VSC_SVG2
+   assert(exporter.acSaveToObject(file, 0) is ERR_NoSupport, 'Strict SVG2 must reject extension fields on export')
+   assert(file.size is 0, 'Rejected output must leave the destination unwritten')
+   local strict_draw <close> = draw(svg, 64)
+   assert(imageDifference(bmp, strict_draw) is 0, 'Compliance must leave the scene renderer unrestricted')
+   fx.alphaMode = CAM_STANDARD
+   fx.maskChannel = MCH_ALPHA
+   fx.operator = OP_COLOUR
+   assert(saveFilterDocument(svg).find('mode="color"'), 'SVG2 must save standard Color blending')
+
+   svg.scene.compliance = VSC_SVG1
+   assert(exporter.acSaveToObject(file, 0) is ERR_NoSupport, 'SVG1 must reject SVG2-only modes')
+   svg.scene.compliance = VSC_NONE
+   fx.operator = OP_COPY
+   assert(fx.set('alphaMode', CAM_OPAQUE) is ERR_NoSupport, 'Copy cannot be made opaque')
+   assert(saveFilterDocument(svg).find('xvg:operator="copy"'), 'Extended SVG must save Copy as an operator')
+   fx.operator = OP_PIN_LIGHT
+   assert(saveFilterDocument(svg).find('xvg:mode="pin-light"'), 'Extended SVG must save Pin Light as a mode')
+end
+
+
+@Test global function CompositeSVGNamesRespectCompliance()
+   local inputs = '<feFlood flood-color="green"/><feFlood flood-color="blue"/>'
+   for entry in values(array<table> {
+      { 'hue', OP_HUE, 'hue' }, { 'saturation', OP_SATURATION, 'saturation' },
+      { 'color', OP_COLOUR, 'color' }, { 'colour', OP_COLOUR, 'color' },
+      { 'luminosity', OP_LUMINOSITY, 'luminosity' }
+   }) do
+      local markup = inputs .. f'<feBlend mode="{entry[0]}"/>'
+      for ns in values(array<str> { '', KOTUKU_NS }) do
+         local svg <close> = document(markup, nil, 64, ns)
+         local _, filter = check svg.scene.mtFindDef('f')
+         local fx = obj.find(filter.children('CompositeFX')[0])
+         assert(fx.operator is entry[1], f'Expected operator for {entry[0]}')
+         local xml = effectXML(svg)
+         local text = saveFilterDocument(svg)
+         assert(text.find(f'mode="{entry[2]}"'), 'Export must use the standard spelling')
+         local restored <close> = obj.new('svg', { statement=text })
+         assert(effectXML(restored) is xml, 'Saving and reloading must preserve the standard colour blend')
+         local before <close> = draw(svg, 64)
+         local after <close> = draw(restored, 64)
+         assert(imageDifference(before, after) is 0, f'Reloading {entry[0]} must preserve its pixels')
+      end
+      local strict <close> = document(markup, nil, 64, KOTUKU_NS .. ' xvg:compliance="svg1"')
+      local _, filter = check strict.scene.mtFindDef('f')
+      assert(#filter.children('CompositeFX') is 0, f'SVG1 must reject {entry[0]}')
+   end
+
+   for primitive in values(array<str> {
+      '<feBlend mode="plus"/>', '<feBlend mode="contrast"/>', '<feBlend mode="invert"/>',
+      '<feBlend mode="linear-dodge"/>', '<feComposite operator="copy"/>', '<feComposite operator="hue"/>'
+   }) do
+      local strict <close> = document(inputs .. primitive, nil, 64)
+      local _, filter = check strict.scene.mtFindDef('f')
+      assert(#filter.children('CompositeFX') is 0, f'Strict SVG2 must reject {primitive}')
+   end
+
+   local ignored <close> = document(inputs .. '<feBlend mode="multiply" xvg:mode="plus" xvg:amount=".25" ' ..
+      'xvg:amountMask="missing" xvg:alphaMode="opaque" xvg:maskChannel="green" xvg:outputMode="height"/>',
+      nil, 64, KOTUKU_NS .. ' xvg:compliance="svg2"')
+   local _, filter = check ignored.scene.mtFindDef('f')
+   local fx = obj.find(filter.children('CompositeFX')[0])
+   assert((fx.operator is OP_MULTIPLY) and (fx.amount is 1) and (fx.amountMask is nil) and
+      (fx.alphaMode is CAM_STANDARD) and (fx.maskChannel is MCH_ALPHA) and (fx.outputMode is FOM_IMAGE),
+      'Strict SVG2 must ignore namespaced CompositeFX controls')
+
+   local unbound <close> = document(inputs ..
+      '<feBlend xmlns:other="http://example.com/svg" mode="multiply" other:mode="plus"/>', nil, 64, KOTUKU_NS)
+   local _, unbound_filter = check unbound.scene.mtFindDef('f')
+   assert(obj.find(unbound_filter.children('CompositeFX')[0]).operator is OP_MULTIPLY,
+      'Only a prefix bound to the Kōtuku namespace may override a mode')
+end
+
+@Test global function CompositeExtensionModesRoundTrip()
+   local inputs = '<feFlood flood-color="red" result="src"/><feFlood flood-color="blue" result="mix"/>'
+   for entry in values(array<table> {
+      { 'linearBurn', OP_LINEAR_BURN, 'linear-burn' }, { 'linearDodge', OP_LINEAR_DODGE, 'linear-dodge' },
+      { 'vividLight', OP_VIVID_LIGHT, 'vivid-light' }, { 'linearLight', OP_LINEAR_LIGHT, 'linear-light' },
+      { 'pinLight', OP_PIN_LIGHT, 'pin-light' }, { 'hardMix', OP_HARD_MIX, 'hard-mix' },
+      { 'divide', OP_DIVIDE, 'divide' }, { 'darkerColour', OP_DARKER_COLOUR, 'darker-color' },
+      { 'lighter-colour', OP_LIGHTER_COLOUR, 'lighter-color' },
+      { 'clear', OP_CLEAR, 'clear' }, { 'copy', OP_COPY, 'copy' }, { 'dest', OP_DEST, 'dest' },
+      { 'destOver', OP_DEST_OVER, 'dest-over' }, { 'destIn', OP_DEST_IN, 'dest-in' },
+      { 'destOut', OP_DEST_OUT, 'dest-out' }, { 'destAtop', OP_DEST_ATOP, 'dest-atop' }
+   }) do
+      local is_operator = entry[1] >= OP_CLEAR
+      local tag = is_operator ? 'feComposite' : 'feBlend'
+      local attr = is_operator ? 'operator' : 'mode'
+      local effect = f'<{tag} in="src" in2="mix" {attr}="over" k:{attr}="{entry[0]}"/>'
+      local svg <close> = document(inputs .. effect, nil, 64, 'xmlns:k="http://www.kotuku.dev/xmlns/svg"')
+      local _, filter = check svg.scene.mtFindDef('f')
+      assert(obj.find(filter.children('CompositeFX')[0]).operator is entry[1], f'Import of {entry[0]}')
+      local xml = effectXML(svg)
+      assert(xml.find(f'xvg:{attr}="{entry[2]}"'), f'Expected the canonical spelling of {entry[0]}')
+      local saved <close> = obj.new('svg', { statement=saveFilterDocument(svg) })
+      assert(effectXML(saved) is xml, f'Save and reload must preserve {entry[0]}')
+   end
+
+   local svg <close> = document(inputs .. '<feBlend in="src" in2="mix" mode="pin-light"/>', nil, 64, KOTUKU_NS)
+   local _, filter = check svg.scene.mtFindDef('f')
+   assert(obj.find(filter.children('CompositeFX')[0]).operator is OP_PIN_LIGHT,
+      'Extended documents also accept unprefixed Kōtuku mode names')
+end
+
+@Test global function CompositeMaskAndAlphaAttributesRoundTrip()
+   local effects = [[<feFlood flood-color="red" flood-opacity=".25" result="src"/>
+      <feFlood flood-color="blue" flood-opacity=".5" result="mix"/>
+      <feFlood flood-color="#008000" result="mask"/>
+      <feBlend in="src" in2="mix" mode="screen" xvg:amountMask="mask" xvg:maskChannel="green"
+         xvg:alphaMode="preserve-input" xvg:amount=".5"/>]]
+   local svg <close> = document(effects, nil, 64, KOTUKU_NS)
+   local _, filter = check svg.scene.mtFindDef('f')
+   local fx = obj.find(filter.children('CompositeFX')[0])
+   assert((fx.alphaMode is CAM_PRESERVE_INPUT) and (fx.maskChannel is MCH_GREEN) and (fx.amount is 0.5),
+      'Import must apply alpha policy, mask channel and amount')
+   assert(fx.amountMask.id is filter.children('FloodFX')[2], 'Import must bind the named mask')
+   local xml = effectXML(svg)
+   assert(xml.find('xvg:alphaMode="preserveInput"') and xml.find('xvg:maskChannel="green"'),
+      'Export must canonicalise the attribute values')
+   local saved <close> = obj.new('svg', { statement=saveFilterDocument(svg) })
+   assert(effectXML(saved) is xml, 'The attributes must survive save and reload')
+   local original <close> = draw(svg, 64)
+   local reloaded <close> = draw(saved, 64)
+   assert(imageDifference(original, reloaded) is 0, 'Reload must preserve the rendered blend')
+end
+
+@Test global function CompositeModesAnimateDiscretely()
+   local svg <close> = document([[<feFlood flood-color="blue" result="src"/>
+      <feFlood flood-color="#00ff00" result="mix"/>
+      <feBlend in="src" in2="mix" mode="multiply">
+         <animate attributeName="mode" values="hue;color;luminosity" keyTimes="0;0.25;0.75" begin="1s" dur="4s"/>
+         <set attributeName="mode" to="saturation" begin="2.5s" dur=".5s"/>
+      </feBlend>]], nil, 64)
+   local _, filter = check svg.scene.mtFindDef('f')
+   local fx = obj.find(filter.children('CompositeFX')[0])
+   for at in values(array<table> {
+      {0, OP_MULTIPLY}, {1, OP_HUE}, {2, OP_COLOUR}, {2.5, OP_SATURATION}, {3, OP_COLOUR},
+      {4, OP_LUMINOSITY}, {5, OP_MULTIPLY}, {1, OP_HUE}, {0, OP_MULTIPLY}
+   }) do
+      check svg.acSeek(at[0], SEEK_START)
+      assert(fx.operator is at[1], f'Expected operator {at[1]} at {at[0]}s, got {fx.operator}')
+      if at[1] is OP_LUMINOSITY then
+         local bmp <close> = draw(svg, 64)
+         local p = mGfx.ReadRGBPixel(bmp, 20, 20)
+         assert((p.red is 0) and (math.abs(p.green - 48) <= 1) and (p.blue is 0),
+            'The timeline change must reach the rendered composite')
+      end
+   end
+end
+
+@Test global function CompositeAnimationsResolveReferencesAndRespectCompliance()
+   local inputs = '<feFlood flood-color="red" result="src"/><feFlood flood-color="blue" result="mix"/>'
+   local effects = inputs .. [[
+      <set href="#pd" attributeName="xvg:operator" to="copy" begin="2s" dur="1s"/>
+      <feComposite id="pd" in="src" in2="mix" operator="over"/>
+   ]]
+   local content = [[<animate href="#pd" attributeName="xvg:operator" values="clear;destAtop"
+      begin="3s" dur="2s" fill="freeze"/>]]
+   local svg <close> = document(effects, content, 64, KOTUKU_NS)
+   local _, filter = check svg.scene.mtFindDef('f')
+   local fx = obj.find(filter.children('CompositeFX')[0])
+   for at in values(array<table> { {0, OP_OVER}, {2, OP_COPY}, {3, OP_CLEAR},
+      {4, OP_DEST_ATOP}, {6, OP_DEST_ATOP}, {1, OP_OVER} }) do
+      check svg.acSeek(at[0], SEEK_START)
+      assert(fx.operator is at[1], f'Referenced operator animation at {at[0]}s returned {fx.operator}')
+   end
+
+   local strict <close> = document(inputs .. [[
+      <feBlend in="src" in2="mix" mode="multiply">
+         <animate attributeName="mode" values="multiply;plus" dur="2s"/>
+         <set attributeName="xvg:mode" to="screen" dur="2s"/>
+      </feBlend>]], nil, 64, KOTUKU_NS .. ' xvg:compliance="svg2"')
+   local _, strict_filter = check strict.scene.mtFindDef('f')
+   check strict.acSeek(1.5, SEEK_START)
+   assert(obj.find(strict_filter.children('CompositeFX')[0]).operator is OP_MULTIPLY,
+      'Strict SVG2 must ignore animations of Kōtuku modes and attributes')
 end
 
 @Test function WeightedMergeLayersReplaceLegacyBindingsAndRoundTrip()

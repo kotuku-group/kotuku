@@ -321,3 +321,35 @@ end
       end
    end
 end
+
+@Test function TranslucentCompositeUsesStraightWorkingColour()
+   local source_alpha = 63 / 255
+   local mix_alpha = 127 / 255
+   local source_only = source_alpha * (1 - mix_alpha)
+   local mix_only = mix_alpha * (1 - source_alpha)
+   local overlap = source_alpha * mix_alpha
+   for name, cs in COLOUR_SPACES do
+      local linear = cs is VCS_LINEAR_RGB
+      local encode = function(Value:num):num return linear ? toSRGB(Value) : Value end
+      local r = linear ? toLinear(188 / 255) : 188 / 255
+      local b = linear ? toLinear(137 / 255) : 137 / 255
+      local alpha = source_only + mix_only + overlap
+      local p = render(cs, function(Filter:obj)
+         local src = Filter.new('FloodFX', { colour=struct<FRGB> { red=188/255, green=1, blue=0, alpha=0.25 } })
+         local mix = Filter.new('FloodFX', { colour=struct<FRGB> { red=137/255, green=0, blue=1, alpha=0.5 } })
+         Filter.new('CompositeFX', { input=src, mix=mix, operator=OP_MULTIPLY })
+      end, solid('white'), BLM_NONE)
+      assert(near(p.red, 255 * encode((r * source_only + b * mix_only + r * b * overlap) / alpha)) and
+         near(p.green, 255 * encode(source_only / alpha)) and near(p.blue, 255 * encode(mix_only / alpha)) and
+         near(p.alpha, 255 * alpha), f'{name} translucent multiply returned {fmt(p)}')
+
+      p = render(cs, function(Filter:obj)
+         local src = Filter.new('FloodFX', { colour=struct<FRGB> { red=1, green=0, blue=0, alpha=0.25 } })
+         local mix = Filter.new('FloodFX', { colour=struct<FRGB> { red=0, green=0, blue=1, alpha=0.5 } })
+         Filter.new('CompositeFX', { input=src, mix=mix, operator=OP_XOR })
+      end, solid('white'), BLM_NONE)
+      alpha = source_only + mix_only
+      assert(near(p.red, 255 * encode(source_only / alpha)) and near(p.blue, 255 * encode(mix_only / alpha)) and
+         near(p.alpha, 255 * alpha), f'{name} translucent XOR returned {fmt(p)}')
+   end
+end

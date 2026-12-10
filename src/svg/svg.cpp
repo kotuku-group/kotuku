@@ -40,6 +40,7 @@ https://www.w3.org/Graphics/SVG/Test/Overview.html
 #include "svg_def.c"
 #include <katana.h>
 #include "../link/base64.h"
+#include "../link/composite_modes.h"
 #include "../link/filter_resource.h"
 #include "../xml/uri_utils.h"
 
@@ -176,7 +177,8 @@ class extSVG : public objSVG {
    objXML *XML;
    std::string Folder;
    // NB: Pointer stability is a container requirement
-   std::list<std::variant<anim_transform, anim_motion, anim_value, anim_light>> Animations;
+   std::list<std::variant<anim_transform, anim_motion, anim_value, anim_light, anim_composite>> Animations;
+   ankerl::unordered_dense::map<int, std::pair<OBJECTID, OP>> CompositeTargets; // XML tag ID to effect and base operator.
    ankerl::unordered_dense::map<OBJECTID, svgAnimState> Animatrix; // For animated transforms, a vector may have one matrix only.
    std::vector<std::unique_ptr<svgLink>> Links;
    std::vector<svgInherit> Inherit;

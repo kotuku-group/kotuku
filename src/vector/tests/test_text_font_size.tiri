@@ -1,4 +1,4 @@
-   include 'vector'
+   include 'vector', 'filter'
 
 -- VectorText resolves FontSize to a whole number of pixels.  Physical units convert at the fixed 96 DPI reference
 -- and are rounded to the nearest pixel rather than truncated.
@@ -64,4 +64,19 @@ end
    large = tinyText(viewport, '6pt', 'lineHeight=1.45').lineSpacing
    assert(small is 10, f'1.45 x 7px must give a pitch of 10, got {small}')
    assert(large is 12, f'1.45 x 8px must give a pitch of 12, got {large}')
+end
+
+@Test function TextBlendStyleBuildsTheRequestedComposite()
+   local scene <close> = obj.new('VectorScene', { pageWidth=100, pageHeight=100 })
+   local view = scene.new('VectorViewport')
+   local text = tinyText(view, '8px', 'blend=hue')
+   for entry in values(array<table> {
+      { 'hue', OP_HUE }, { 'colour', OP_COLOUR }, { 'linearBurn', OP_LINEAR_BURN },
+      { 'lighter-colour', OP_LIGHTER_COLOUR }, { 'soft-light', OP_SOFT_LIGHT }
+   }) do
+      text.mergeStyle = f'blend={entry[0]}'
+      local filter = obj.find(scene.children('VectorFilter')[0])
+      local fx = obj.find(filter.children('CompositeFX')[0])
+      assert(fx.operator is entry[1], f'Text blend {entry[0]} produced operator {fx.operator}')
+   end
 end

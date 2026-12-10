@@ -14,6 +14,7 @@
 #include <span>
 #include <vector>
 #include "../cellular_noise.h"
+#include "../composite_blend.h"
 #include "agg_color_rgba.h"
 #include "../../vector/gradient_oklab.h"
 
@@ -348,94 +349,34 @@ inline double scatter_edge_coverage(double T, double Width)
 }
 
 //********************************************************************************************************************
-// Compositing of one premultiplied RGBA source pixel S onto a premultiplied destination D, in place.  Every mode
-// leaves D unchanged when the source alpha is zero, so that the transparent parts of a particle's bounds have no
-// effect.  The separable modes follow the W3C Compositing and Blending specification, with B(Cb, Cs) evaluated on
-// unpremultiplied colours.
+// Composite a particle pixel onto a premultiplied band.  A transparent source leaves the band unchanged.
 
-enum class scatter_mode : int {
-   OVER, ATOP, MULTIPLY, SCREEN, DARKEN, LIGHTEN, OVERLAY, HARD_LIGHT, SOFT_LIGHT, DODGE, BURN, DIFFERENCE,
-   EXCLUSION, PLUS, MINUS
-};
-
-namespace scatter_blend {
-
-inline float multiply(float Cb, float Cs) { return Cb * Cs; }
-inline float screen(float Cb, float Cs) { return Cb + Cs - (Cb * Cs); }
-
-inline float hard_light(float Cb, float Cs)
+template<composite_blend::OP Mode> inline void scatter_composite(float *Dest, const float *Src)
 {
-   if (Cs <= 0.5f) return multiply(Cb, 2.0f * Cs);
-   return screen(Cb, (2.0f * Cs) - 1.0f);
-}
+   using enum composite_blend::OP;
 
-inline float soft_light(float Cb, float Cs)
-{
-   if (Cs <= 0.5f) return Cb - ((1.0f - (2.0f * Cs)) * Cb * (1.0f - Cb));
-   const float d = (Cb <= 0.25f) ? ((((16.0f * Cb) - 12.0f) * Cb) + 4.0f) * Cb : std::sqrt(Cb);
-   return Cb + (((2.0f * Cs) - 1.0f) * (d - Cb));
-}
+   if constexpr ((Mode IS OVER) or (Mode IS ATOP) or (Mode IS PLUS) or (Mode IS MINUS)) {
+      const float sa = Src[3], da = Dest[3];
+      if (sa <= 0) return;
 
-inline float dodge(float Cb, float Cs)
-{
-   if (Cb <= 0) return 0;
-   if (Cs >= 1) return 1;
-   return std::min(1.0f, Cb / (1.0f - Cs));
-}
-
-inline float burn(float Cb, float Cs)
-{
-   if (Cb >= 1) return 1;
-   if (Cs <= 0) return 0;
-   return 1.0f - std::min(1.0f, (1.0f - Cb) / Cs);
-}
-
-template<scatter_mode MODE> inline float separable(float Cb, float Cs)
-{
-   if constexpr (MODE IS scatter_mode::MULTIPLY) return multiply(Cb, Cs);
-   else if constexpr (MODE IS scatter_mode::SCREEN) return screen(Cb, Cs);
-   else if constexpr (MODE IS scatter_mode::DARKEN) return std::min(Cb, Cs);
-   else if constexpr (MODE IS scatter_mode::LIGHTEN) return std::max(Cb, Cs);
-   else if constexpr (MODE IS scatter_mode::OVERLAY) return hard_light(Cs, Cb);
-   else if constexpr (MODE IS scatter_mode::HARD_LIGHT) return hard_light(Cb, Cs);
-   else if constexpr (MODE IS scatter_mode::SOFT_LIGHT) return soft_light(Cb, Cs);
-   else if constexpr (MODE IS scatter_mode::DODGE) return dodge(Cb, Cs);
-   else if constexpr (MODE IS scatter_mode::BURN) return burn(Cb, Cs);
-   else if constexpr (MODE IS scatter_mode::DIFFERENCE) return std::abs(Cb - Cs);
-   else return Cb + Cs - (2.0f * Cb * Cs); // EXCLUSION
-}
-
-} // namespace scatter_blend
-
-template<scatter_mode MODE> inline void scatter_composite(float *D, const float *S)
-{
-   const float sa = S[3], da = D[3];
-   if (sa <= 0) return;
-
-   if constexpr (MODE IS scatter_mode::OVER) {
-      const float inverse = 1.0f - sa;
-      for (int c = 0; c < 4; c++) D[c] = S[c] + (D[c] * inverse);
-   }
-   else if constexpr (MODE IS scatter_mode::ATOP) {
-      const float inverse = 1.0f - sa;
-      for (int c = 0; c < 3; c++) D[c] = (S[c] * da) + (D[c] * inverse);
-   }
-   else if constexpr (MODE IS scatter_mode::PLUS) {
-      for (int c = 0; c < 4; c++) D[c] = std::min(1.0f, S[c] + D[c]);
-   }
-   else if constexpr (MODE IS scatter_mode::MINUS) {
-      for (int c = 0; c < 3; c++) D[c] = std::max(0.0f, D[c] - S[c]);
-      D[3] = std::max(da, sa);
-   }
-   else {
-      const float inverse_s = 1.0f - sa, inverse_d = 1.0f - da, both = sa * da;
-      for (int c = 0; c < 3; c++) {
-         const float cs = std::clamp(S[c] / sa, 0.0f, 1.0f);
-         const float cb = (da > 0) ? std::clamp(D[c] / da, 0.0f, 1.0f) : 0.0f;
-         D[c] = (inverse_s * D[c]) + (inverse_d * S[c]) + (both * scatter_blend::separable<MODE>(cb, cs));
+      if constexpr (Mode IS OVER) {
+         const float inverse = 1.0f - sa;
+         for (int c=0; c < 4; c++) Dest[c] = Src[c] + (Dest[c] * inverse);
       }
-      D[3] = sa + da - both;
+      else if constexpr (Mode IS ATOP) {
+         const float inverse = 1.0f - sa;
+         for (int c=0; c < 3; c++) Dest[c] = (Src[c] * da) + (Dest[c] * inverse);
+      }
+      else if constexpr (Mode IS PLUS) {
+         for (int c=0; c < 4; c++) Dest[c] = std::min(1.0f, Src[c] + Dest[c]);
+      }
+      else if constexpr (Mode IS MINUS) {
+         for (int c=0; c < 3; c++) Dest[c] = std::max(0.0f, Dest[c] - Src[c]);
+         // ScatterFX keeps the greater coverage when particles subtract colour.
+         Dest[3] = std::max(da, sa);
+      }
    }
+   else composite_blend::blend_over_premultiplied<Mode>(Dest, Src);
 }
 
 //********************************************************************************************************************

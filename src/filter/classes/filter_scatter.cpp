@@ -67,6 +67,7 @@ oriented rectangles; and the extra cost of generating neighbour candidates.
 *********************************************************************************************************************/
 
 #include "scatter_pattern.h"
+#include "../../link/composite_modes.h"
 
 // Parameters that can be mapped.  Each is sampled once at a particle's centre, before its random variation.
 
@@ -446,7 +447,7 @@ static inline bool scatter_sample_particle(const scatter_band &Band, const scatt
 //********************************************************************************************************************
 // Composites one particle onto the rows of a band.
 
-template<scatter_mode MODE>
+template<composite_blend::OP MODE>
 static void scatter_draw_particle(const scatter_band &Band, const scatter_instance &Instance,
    const scatter_motif &Motif)
 {
@@ -522,29 +523,44 @@ static void scatter_draw_height(const scatter_band &Band, const scatter_instance
    }
 }
 
-static void scatter_draw_particle(scatter_mode Mode, const scatter_band &Band, const scatter_instance &Instance,
-   const scatter_motif &Motif)
-{
-   switch (Mode) {
-      case scatter_mode::OVER:       scatter_draw_particle<scatter_mode::OVER>(Band, Instance, Motif); break;
-      case scatter_mode::ATOP:       scatter_draw_particle<scatter_mode::ATOP>(Band, Instance, Motif); break;
-      case scatter_mode::MULTIPLY:   scatter_draw_particle<scatter_mode::MULTIPLY>(Band, Instance, Motif); break;
-      case scatter_mode::SCREEN:     scatter_draw_particle<scatter_mode::SCREEN>(Band, Instance, Motif); break;
-      case scatter_mode::DARKEN:     scatter_draw_particle<scatter_mode::DARKEN>(Band, Instance, Motif); break;
-      case scatter_mode::LIGHTEN:    scatter_draw_particle<scatter_mode::LIGHTEN>(Band, Instance, Motif); break;
-      case scatter_mode::OVERLAY:    scatter_draw_particle<scatter_mode::OVERLAY>(Band, Instance, Motif); break;
-      case scatter_mode::HARD_LIGHT: scatter_draw_particle<scatter_mode::HARD_LIGHT>(Band, Instance, Motif); break;
-      case scatter_mode::SOFT_LIGHT: scatter_draw_particle<scatter_mode::SOFT_LIGHT>(Band, Instance, Motif); break;
-      case scatter_mode::DODGE:      scatter_draw_particle<scatter_mode::DODGE>(Band, Instance, Motif); break;
-      case scatter_mode::BURN:       scatter_draw_particle<scatter_mode::BURN>(Band, Instance, Motif); break;
-      case scatter_mode::DIFFERENCE: scatter_draw_particle<scatter_mode::DIFFERENCE>(Band, Instance, Motif); break;
-      case scatter_mode::EXCLUSION:  scatter_draw_particle<scatter_mode::EXCLUSION>(Band, Instance, Motif); break;
-      case scatter_mode::PLUS:       scatter_draw_particle<scatter_mode::PLUS>(Band, Instance, Motif); break;
-      case scatter_mode::MINUS:      scatter_draw_particle<scatter_mode::MINUS>(Band, Instance, Motif); break;
-   }
-}
+using scatter_particle_draw = void (*)(const scatter_band &, const scatter_instance &, const scatter_motif &);
 
-static bool scatter_blend_mode(OP, scatter_mode &);
+static scatter_particle_draw scatter_blend_mode(OP Value)
+{
+#define SCATTER_MODE(Name) case OP::Name: return scatter_draw_particle<composite_blend::OP::Name>
+   switch (Value) {
+      SCATTER_MODE(OVER);
+      SCATTER_MODE(ATOP);
+      SCATTER_MODE(MULTIPLY);
+      SCATTER_MODE(SCREEN);
+      SCATTER_MODE(DARKEN);
+      SCATTER_MODE(LIGHTEN);
+      SCATTER_MODE(OVERLAY);
+      SCATTER_MODE(HARD_LIGHT);
+      SCATTER_MODE(SOFT_LIGHT);
+      SCATTER_MODE(DODGE);
+      SCATTER_MODE(BURN);
+      SCATTER_MODE(DIFFERENCE);
+      SCATTER_MODE(EXCLUSION);
+      SCATTER_MODE(PLUS);
+      SCATTER_MODE(MINUS);
+      SCATTER_MODE(LINEAR_BURN);
+      SCATTER_MODE(LINEAR_DODGE);
+      SCATTER_MODE(VIVID_LIGHT);
+      SCATTER_MODE(LINEAR_LIGHT);
+      SCATTER_MODE(PIN_LIGHT);
+      SCATTER_MODE(HARD_MIX);
+      SCATTER_MODE(DIVIDE);
+      SCATTER_MODE(HUE);
+      SCATTER_MODE(SATURATION);
+      SCATTER_MODE(COLOUR);
+      SCATTER_MODE(LUMINOSITY);
+      SCATTER_MODE(DARKER_COLOUR);
+      SCATTER_MODE(LIGHTER_COLOUR);
+      default: return nullptr;
+   }
+#undef SCATTER_MODE
+}
 
 /*********************************************************************************************************************
 -ACTION-
@@ -579,10 +595,10 @@ static ERR SCATTERFX_Draw(extScatterFX *Self, struct acDraw *Args)
 
    if (step->Inputs.size() < Self->Particles.size() + Self->MapInputs.size()) return ERR::InvalidState;
 
-   scatter_mode blend_mode;
-   if (not scatter_blend_mode(Self->BlendMode, blend_mode)) return ERR::InvalidState;
-   if (scalar and (blend_mode != scatter_mode::OVER) and (blend_mode != scatter_mode::PLUS) and
-       (blend_mode != scatter_mode::LIGHTEN)) {
+   const auto blend_mode = Self->BlendMode;
+   const auto draw_particle = scatter_blend_mode(blend_mode);
+   if (not draw_particle) return ERR::InvalidState;
+   if (scalar and (blend_mode != OP::OVER) and (blend_mode != OP::PLUS) and (blend_mode != OP::LIGHTEN)) {
       log.warning("#%d: HEIGHT output supports the OVER, PLUS and LIGHTEN blend modes only.", Self->UID);
       return ERR::NoSupport;
    }
@@ -1050,7 +1066,7 @@ static ERR SCATTERFX_Draw(extScatterFX *Self, struct acDraw *Args)
       }
 
       const scatter_band band = { Buffer, top, bottom, width, nearest, linear_rgb };
-      const bool maximum = blend_mode IS scatter_mode::LIGHTEN;
+      const bool maximum = blend_mode IS OP::LIGHTEN;
       for (size_t e = band_start[Band]; e < band_start[Band + 1]; e++) {
          const auto &instance = instances[entries[e]];
          if (maximum) scatter_draw_height<true>(band, instance, motifs[instance.Motif]);
@@ -1109,7 +1125,7 @@ static ERR SCATTERFX_Draw(extScatterFX *Self, struct acDraw *Args)
       const scatter_band band = { Buffer, top, bottom, width, nearest, linear_rgb };
       for (size_t e = band_start[Band]; e < band_start[Band + 1]; e++) {
          const auto &instance = instances[entries[e]];
-         scatter_draw_particle(blend_mode, band, instance, motifs[instance.Motif]);
+         draw_particle(band, instance, motifs[instance.Motif]);
       }
 
       // Encode the band to the target in straight sRGB.  Pixel centres outside of the primitive subregion are
@@ -1289,46 +1305,22 @@ unchanged where a particle is transparent:
 
 <types type="Operator">
 <type name="OVER">Draws the particle over the destination.</type>
-<type name="ATOP">Draws the particle only where the destination is opaque, preserving the destination's alpha.</type>
+<type name="ATOP">Draws the particle within the destination's coverage, preserving the destination's alpha.</type>
 <type name="MULTIPLY, SCREEN, DARKEN, LIGHTEN, OVERLAY, HARD_LIGHT, SOFT_LIGHT, DODGE, BURN, DIFFERENCE, EXCLUSION">The separable blend modes of the W3C Compositing and Blending specification.  The result is drawn over the destination with the combined alpha of both.</type>
+<type name="LINEAR_BURN, LINEAR_DODGE, VIVID_LIGHT, LINEAR_LIGHT, PIN_LIGHT, HARD_MIX, DIVIDE">Apply the corresponding @CompositeFX blend per channel where the particle overlaps the destination.</type>
+<type name="HUE, SATURATION, COLOUR, LUMINOSITY, DARKER_COLOUR, LIGHTER_COLOUR">Use the corresponding @CompositeFX blend on the whole RGB colour where the particle overlaps the destination.</type>
 <type name="PLUS">Adds the particle to the destination, clamping each channel to 1.</type>
 <type name="MINUS">Subtracts the particle's colour from the destination's colour.  The result's alpha is the greater of the two alphas, so particles do not cut transparent holes.</type>
 </types>
 
-`IN`, `OUT`, `XOR`, `ARITHMETIC`, `INVERT`, `INVERT_RGB` and `CONTRAST` fail with `ERR::NoSupport`, because they would
-alter the destination outside of each particle.
+Other operators return `ERR::NoSupport`.  `HEIGHT` output accepts `OVER`, `PLUS` and `LIGHTEN`.
 
 *********************************************************************************************************************/
 
-static bool scatter_blend_mode(OP Value, scatter_mode &Mode)
-{
-   switch (Value) {
-      case OP::OVER:       Mode = scatter_mode::OVER; return true;
-      case OP::ATOP:       Mode = scatter_mode::ATOP; return true;
-      case OP::MULTIPLY:   Mode = scatter_mode::MULTIPLY; return true;
-      case OP::SCREEN:     Mode = scatter_mode::SCREEN; return true;
-      case OP::DARKEN:     Mode = scatter_mode::DARKEN; return true;
-      case OP::LIGHTEN:    Mode = scatter_mode::LIGHTEN; return true;
-      case OP::OVERLAY:    Mode = scatter_mode::OVERLAY; return true;
-      case OP::HARD_LIGHT: Mode = scatter_mode::HARD_LIGHT; return true;
-      case OP::SOFT_LIGHT: Mode = scatter_mode::SOFT_LIGHT; return true;
-      case OP::DODGE:      Mode = scatter_mode::DODGE; return true;
-      case OP::BURN:       Mode = scatter_mode::BURN; return true;
-      case OP::DIFFERENCE: Mode = scatter_mode::DIFFERENCE; return true;
-      case OP::EXCLUSION:  Mode = scatter_mode::EXCLUSION; return true;
-      case OP::PLUS:       Mode = scatter_mode::PLUS; return true;
-      case OP::MINUS:      Mode = scatter_mode::MINUS; return true;
-      default:             return false;
-   }
-}
-
 static ERR SCATTERFX_SET_BlendMode(extScatterFX *Self, OP Value)
 {
-   scatter_mode mode;
-   if (not scatter_blend_mode(Value, mode)) {
-      if ((int(Value) < int(OP::OVER)) or (int(Value) > int(OP::OVERLAY))) return ERR::OutOfRange;
-      return ERR::NoSupport;
-   }
+   if ((Value < OP::OVER) or (Value > OP::DEST_ATOP)) return ERR::OutOfRange;
+   if (not scatter_blend_mode(Value)) return ERR::NoSupport;
    return update_effect(Self, Self->BlendMode, Value);
 }
 
@@ -1970,23 +1962,14 @@ ERR scatter_xml(const extFilterEffect &Base, filter_xml_element &Element)
    if (Effect.LayerScale != 0.5) Element.attribute("layerScale", Effect.LayerScale);
    if (Effect.LayerOpacity != 0.5) Element.attribute("layerOpacity", Effect.LayerOpacity);
 
-   switch (Effect.BlendMode) {
-      case OP::OVER:       break;
-      case OP::ATOP:       Element.attribute("blendMode", "atop"); break;
-      case OP::MULTIPLY:   Element.attribute("blendMode", "multiply"); break;
-      case OP::SCREEN:     Element.attribute("blendMode", "screen"); break;
-      case OP::DARKEN:     Element.attribute("blendMode", "darken"); break;
-      case OP::LIGHTEN:    Element.attribute("blendMode", "lighten"); break;
-      case OP::OVERLAY:    Element.attribute("blendMode", "overlay"); break;
-      case OP::HARD_LIGHT: Element.attribute("blendMode", "hard-light"); break;
-      case OP::SOFT_LIGHT: Element.attribute("blendMode", "soft-light"); break;
-      case OP::DODGE:      Element.attribute("blendMode", "colour-dodge"); break;
-      case OP::BURN:       Element.attribute("blendMode", "colour-burn"); break;
-      case OP::DIFFERENCE: Element.attribute("blendMode", "difference"); break;
-      case OP::EXCLUSION:  Element.attribute("blendMode", "exclusion"); break;
-      case OP::PLUS:       Element.attribute("blendMode", "plus"); break;
-      case OP::MINUS:      Element.attribute("blendMode", "minus"); break;
-      default:             return ERR::NoSupport;
+   if (Effect.BlendMode != OP::OVER) {
+      if (not scatter_blend_mode(Effect.BlendMode)) return ERR::NoSupport;
+
+      auto name = composite_modes::glOperators[int(Effect.BlendMode)].Name;
+      // Preserve the spelling of these blend names in existing ScatterFX exports.
+      if (Effect.BlendMode IS OP::DODGE) name = "colour-dodge";
+      else if (Effect.BlendMode IS OP::BURN) name = "colour-burn";
+      Element.attribute("blendMode", name);
    }
 
    if ((Effect.PeriodX != 0) or (Effect.PeriodY != 0)) {

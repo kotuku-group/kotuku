@@ -3439,17 +3439,8 @@ ERR svgState::parse_fe_scatter(objVectorFilter *Filter, XTag &Tag) noexcept
          case strhash("layers"):            valid = set_integer(val, &objScatterFX::setLayers); break;
 
          case strhash("blendMode"): {
-            const auto text = kt::font_traits::trim(std::string_view(val));
-            static constexpr std::pair<std::string_view, OP> modes[] = {
-               { "normal", OP::OVER }, { "over", OP::OVER }, { "atop", OP::ATOP }, { "multiply", OP::MULTIPLY },
-               { "screen", OP::SCREEN }, { "darken", OP::DARKEN }, { "lighten", OP::LIGHTEN },
-               { "overlay", OP::OVERLAY }, { "hard-light", OP::HARD_LIGHT }, { "soft-light", OP::SOFT_LIGHT },
-               { "colour-dodge", OP::DODGE }, { "colour-burn", OP::BURN },
-               { "color-dodge", OP::DODGE }, { "color-burn", OP::BURN }, { "difference", OP::DIFFERENCE },
-               { "exclusion", OP::EXCLUSION }, { "plus", OP::PLUS }, { "minus", OP::MINUS }
-            };
-            const auto mode = std::ranges::find(modes, text, &std::pair<std::string_view, OP>::first);
-            valid = (mode != std::end(modes)) and (fx->setBlendMode(mode->second) IS ERR::Okay);
+            const auto mode = composite_modes::read(kt::font_traits::trim(std::string_view(val)));
+            valid = mode and (fx->setBlendMode(*mode) IS ERR::Okay);
             break;
          }
 
@@ -5389,101 +5380,145 @@ ERR svgState::parse_fe_component_xfer(objVectorFilter *Filter, XTag &Tag) noexce
 
 //********************************************************************************************************************
 
+// The href of a composite animation is a local reference to an authored filter primitive.
+
+static const std::string * composite_animation_href(const XTag &Tag)
+{
+   const auto href = Tag.attrib("href");
+   return href ? href : Tag.attrib("xlink:href");
+}
+
+static const XTag * composite_animation_target(extSVG *Self, const std::string &Href)
+{
+   const auto ref = trim_ws(Href);
+   if (not ref.starts_with('#')) return nullptr;
+   const auto it = Self->IDs.find(ref.substr(1));
+   if (it IS Self->IDs.end()) return nullptr;
+   const auto tag = it->second;
+   if (svg_tag_is(*tag, SVF_feBlend) or svg_tag_is(*tag, SVF_feComposite)) return tag;
+   return nullptr;
+}
+
+static ERR parse_composite_animation(extSVG *Self, XTag &Tag, const XTag &Target, OBJECTID TargetUID, OP Base)
+{
+   kt::Log log(__FUNCTION__);
+   const auto compliance = Self->Scene->Compliance;
+   const bool extended = compliance IS VSC::NONE;
+   const bool blend = svg_tag_is(Target, SVF_feBlend);
+   const auto attribute = Tag.attrib("attributeName");
+   if (not attribute) return ERR::FieldNotSet;
+
+   auto name = trim_ws(*attribute);
+   if ((name.find(':') != std::string_view::npos)) {
+      if (not extended) return ERR::NoSupport;
+      name = kotuku_attrib(Self, Tag, name);
+   }
+   if (extended ? ((name != "mode") and (name != "operator")) : (name != (blend ? "mode" : "operator"))) {
+      return ERR::NoSupport;
+   }
+
+   anim_composite anim { Self, TargetUID };
+   anim.target_tag = TargetUID ? 0 : Target.ID;
+   anim.base = Base;
+   for (size_t i=1; i < Tag.Attribs.size(); ++i) {
+      const auto &attr = Tag.Attribs[i];
+      if (not attr.Value.empty()) {
+         if (auto error = set_anim_property(anim, Tag, strhash(attr.Name), attr.Value); error != ERR::Okay) {
+            return error;
+         }
+      }
+   }
+   anim.non_interpolating = svg_tag_is(Tag, SVF_set);
+   anim.calc_mode = CMODE::DISCRETE;
+   if (not anim.prepare(compliance, blend)) return log.warning(ERR::InvalidValue);
+
+   Self->Animations.emplace_back(std::move(anim));
+   Self->AnimTimingDirty = true;
+   return ERR::Okay;
+}
+
+static std::optional<ERR> parse_composite_animation_href(extSVG *Self, XTag &Tag)
+{
+   if (const auto href = composite_animation_href(Tag)) {
+      if (const auto target = composite_animation_target(Self, *href)) {
+         return parse_composite_animation(Self, Tag, *target, 0, OP::OVER);
+      }
+   }
+   return std::nullopt;
+}
+
+static std::optional<CAM> read_composite_alpha_mode(std::string_view Value)
+{
+   Value = trim_ws(Value);
+   if (Value IS "standard") return CAM::STANDARD;
+   if ((Value IS "preserveMix") or (Value IS "preserve-mix")) return CAM::PRESERVE_MIX;
+   if ((Value IS "preserveInput") or (Value IS "preserve-input")) return CAM::PRESERVE_INPUT;
+   if (Value IS "opaque") return CAM::OPAQUE;
+   return std::nullopt;
+}
+
 ERR svgState::parse_fe_composite(objVectorFilter *Filter, XTag &Tag) noexcept
 {
    kt::Log log(__FUNCTION__);
-   objCompositeFX *fx;
+   const auto compliance = Self->Scene->Compliance;
+   const bool extended = compliance IS VSC::NONE;
+   const bool blend = svg_tag_is(Tag, SVF_feBlend);
+   const CSTRING attribute = blend ? "mode" : "operator";
+   const CSTRING other_attribute = blend ? "operator" : "mode";
+   const std::string * value = nullptr;
+   if (extended) {
+      value = find_kotuku_attrib(Self, Tag, attribute);
+      if (not value) value = find_kotuku_attrib(Self, Tag, other_attribute);
+   }
+   if (not value) value = Tag.attrib(attribute);
+   if ((not value) and extended) value = Tag.attrib(other_attribute);
 
+   OP op = OP::OVER;
+   if (value) {
+      const auto parsed = composite_modes::read_svg(trim_ws(*value), compliance, blend);
+      if (not parsed) {
+         log.warning("Composite %s '%s' is invalid for this element or SVG compliance level.",
+            attribute, value->c_str());
+         return ERR::InvalidValue;
+      }
+      op = *parsed;
+   }
+
+   objCompositeFX *fx;
    if (NewObject(CLASSID::COMPOSITEFX, &fx) != ERR::Okay) return ERR::NewObject;
    SetOwner(fx, Filter);
+   auto cleanup = kt::Defer([&]() { if (fx) FreeResource(fx); });
+   if (auto error = fx->setOperator(op); error != ERR::Okay) return error;
 
-   const auto extension_mode = find_kotuku_attrib(Self, Tag, "mode");
    std::string result_name;
-   for (int a=1; a < std::ssize(Tag.Attribs); a++) {
-      auto &val = Tag.Attribs[a].Value;
+   for (size_t i=1; i < Tag.Attribs.size(); ++i) {
+      const auto &attrib = Tag.Attribs[i];
+      const auto &val = attrib.Value;
       if (val.empty()) continue;
 
-      const auto &name = Tag.Attribs[a].Name;
-      if (extension_mode and (name IS "mode")) continue;
-      auto hash = strhash(name);
-      if (const auto local = kotuku_attrib(Self, Tag, name); not local.empty()) {
-         switch (strhash(local)) {
-            case SVF_mode:
-            case SVF_k1:
-            case SVF_k2:
-            case SVF_k3:
-            case SVF_k4: hash = strhash(local); break;
-         }
+      auto name = std::string_view(attrib.Name);
+      if ((name.find(':') != std::string_view::npos)) {
+         if (not extended) continue;
+         name = kotuku_attrib(Self, Tag, name);
+         if ((name != "k1") and (name != "k2") and (name != "k3") and (name != "k4")) continue;
       }
-      switch (hash) {
-         case SVF_mode:
-         case SVF_operator: {
-            switch (strhash(val)) {
-               // SVG Operator types
-               case SVF_normal:
-               case SVF_over:       fx->setOperator(OP::OVER); break;
-               case SVF_in:         fx->setOperator(OP::IN); break;
-               case SVF_out:        fx->setOperator(OP::OUT); break;
-               case SVF_atop:       fx->setOperator(OP::ATOP); break;
-               case SVF_xor:        fx->setOperator(OP::XOR); break;
-               case SVF_arithmetic: fx->setOperator(OP::ARITHMETIC); break;
-               // SVG Mode types
-               case SVF_screen:   fx->setOperator(OP::SCREEN); break;
-               case SVF_multiply: fx->setOperator(OP::MULTIPLY); break;
-               case SVF_lighten:  fx->setOperator(OP::LIGHTEN); break;
-               case SVF_darken:   fx->setOperator(OP::DARKEN); break;
-               // Kotuku modes
-               case SVF_invertRGB:  fx->setOperator(OP::INVERT_RGB); break;
-               case SVF_invert:     fx->setOperator(OP::INVERT); break;
-               case SVF_contrast:   fx->setOperator(OP::CONTRAST); break;
-               case strhash("colour-dodge"):
-               case strhash("color-dodge"):
-               case SVF_dodge:      fx->setOperator(OP::DODGE); break;
-               case strhash("colour-burn"):
-               case strhash("color-burn"):
-               case SVF_burn:       fx->setOperator(OP::BURN); break;
-               case strhash("hard-light"):
-               case SVF_hardLight:  fx->setOperator(OP::HARD_LIGHT); break;
-               case strhash("soft-light"):
-               case SVF_softLight:  fx->setOperator(OP::SOFT_LIGHT); break;
-               case SVF_difference: fx->setOperator(OP::DIFFERENCE); break;
-               case SVF_exclusion:  fx->setOperator(OP::EXCLUSION); break;
-               case SVF_plus:       fx->setOperator(OP::PLUS); break;
-               case SVF_minus:      fx->setOperator(OP::MINUS); break;
-               case SVF_overlay:    fx->setOperator(OP::OVERLAY); break;
-               default:
-                  log.warning("Composite operator '%s' not recognised.", val.c_str());
-                  FreeResource(fx);
-                  return ERR::InvalidValue;
-            }
-            break;
-         }
 
-         case SVF_k1: {
-            double k1;
-            read_numseq(val, { &k1 });
-            fx->setK1(k1);
-            break;
-         }
-
-         case SVF_k2: {
-            double k2;
-            read_numseq(val, { &k2 });
-            fx->setK2(k2);
-            break;
-         }
-
-         case SVF_k3: {
-            double k3;
-            read_numseq(val, { &k3 });
-            fx->setK3(k3);
-            break;
-         }
-
+      switch (strhash(name)) {
+         case SVF_k1:
+         case SVF_k2:
+         case SVF_k3:
          case SVF_k4: {
-            double k4;
-            read_numseq(val, { &k4 });
-            fx->setK4(k4);
+            if ((not extended) and (op != OP::ARITHMETIC)) break;
+            const auto number = kt::font_traits::parse_number(val);
+            if (not number) {
+               log.warning("Invalid composite coefficient '%s'.", val.c_str());
+               break;
+            }
+
+            if (name IS "k1") fx->setK1(*number);
+            else if (name IS "k2") fx->setK2(*number);
+            else if (name IS "k3") fx->setK3(*number);
+            else fx->setK4(*number);
             break;
          }
 
@@ -5497,29 +5532,43 @@ ERR svgState::parse_fe_composite(objVectorFilter *Filter, XTag &Tag) noexcept
       }
    }
 
-   if (const auto amount = find_kotuku_attrib(Self, Tag, "amount")) {
-      const auto number = kt::font_traits::parse_number(*amount);
-      if ((not number) or (fx->setAmount(*number) != ERR::Okay)) {
-         FreeResource(fx);
-         return log.warning(ERR::InvalidValue);
+   if (extended) {
+      if (const auto amount = find_kotuku_attrib(Self, Tag, "amount")) {
+         const auto number = kt::font_traits::parse_number(*amount);
+         if ((not number) or (fx->setAmount(*number) != ERR::Okay)) return log.warning(ERR::InvalidValue);
+      }
+
+      if (const auto output = find_kotuku_attrib(Self, Tag, "outputMode")) {
+         if (iequals(*output, "height")) fx->setOutputMode(FOM::HEIGHT);
+         else if (not iequals(*output, "image")) log.warning("Invalid composite outputMode '%s'.", output->c_str());
+      }
+
+      if (const auto mask = find_kotuku_attrib(Self, Tag, "amountMask")) {
+         const auto input = Self->Effects.find(*mask);
+         if ((input IS Self->Effects.end()) or (fx->setAmountMask(input->second) != ERR::Okay)) {
+            log.warning("Invalid composite amount mask '%s'.", mask->c_str());
+            return ERR::InvalidValue;
+         }
+      }
+
+      if (const auto channel = find_kotuku_attrib(Self, Tag, "maskChannel")) {
+         const auto selection = read_map_channel(*channel);
+         if ((not selection) or (fx->setMaskChannel(*selection) != ERR::Okay)) {
+            log.warning("Invalid composite mask channel '%s'.", channel->c_str());
+            return ERR::InvalidValue;
+         }
+      }
+
+      if (const auto alpha = find_kotuku_attrib(Self, Tag, "alphaMode")) {
+         const auto mode = read_composite_alpha_mode(*alpha);
+         if ((not mode) or (fx->setAlphaMode(*mode) != ERR::Okay)) {
+            log.warning("Invalid composite alpha mode '%s'.", alpha->c_str());
+            return ERR::InvalidValue;
+         }
       }
    }
 
-   if (const auto output = find_kotuku_attrib(Self, Tag, "outputMode")) {
-      if (iequals(*output, "height")) fx->setOutputMode(FOM::HEIGHT);
-      else if (not iequals(*output, "image")) log.warning("Invalid composite outputMode '%s'.", output->c_str());
-   }
-
-   if (const auto mask = find_kotuku_attrib(Self, Tag, "amountMask")) {
-      const auto input = Self->Effects.find(*mask);
-      if ((input IS Self->Effects.end()) or (fx->setAmountMask(input->second) != ERR::Okay)) {
-         log.warning("Invalid composite amount mask '%s'.", mask->c_str());
-         FreeResource(fx);
-         return ERR::InvalidValue;
-      }
-   }
-
-   // SVG's second input has the same default as 'in': the previous result, or SourceGraphic.
+   // The second input defaults to the previous result or SourceGraphic, just as the first one does.
 
    if (fx->MixType IS VSF::NIL) {
       if (fx->Prev) fx->setMix(fx->Prev);
@@ -5527,15 +5576,19 @@ ERR svgState::parse_fe_composite(objVectorFilter *Filter, XTag &Tag) noexcept
    }
 
    apply_primitive_colour_space(fx, Tag);
+   if (auto error = fx->init(); error != ERR::Okay) return log.warning(error);
 
-   if (!fx->init()) {
-      if (!result_name.empty()) parse_result(Self, fx, result_name);
-      return ERR::Okay;
+   if (not result_name.empty()) parse_result(Self, fx, result_name);
+   if (Tag.attrib("id")) Self->CompositeTargets.insert_or_assign(Tag.ID, std::pair(fx->UID, op));
+
+   for (auto &child : Tag.Children) {
+      if ((not svg_tag_is(child, SVF_animate)) and (not svg_tag_is(child, SVF_set))) continue;
+      if (composite_animation_href(child)) parse_composite_animation_href(Self, child);
+      else parse_composite_animation(Self, child, Tag, fx->UID, op);
    }
-   else {
-      FreeResource(fx);
-      return ERR::Init;
-   }
+
+   fx = nullptr; // The filter owns the initialised primitive.
+   return ERR::Okay;
 }
 
 //********************************************************************************************************************
@@ -6188,6 +6241,8 @@ void svgState::proc_filter(XTag &Tag) noexcept
                case SVF_feDropShadow:        log.warning("Support for feDropShadow not yet implemented."); break;
                case SVF_feBlend:             // Blend and composite share the same code.
                case SVF_feComposite:         parse_fe_composite(filter, child); break;
+               case SVF_animate:
+               case SVF_set:                 parse_composite_animation_href(Self, child); break;
                case SVF_feFlood:             parse_fe_flood(filter, child); break;
                case SVF_feTurbulence:        parse_fe_turbulence(filter, child); break;
                case SVF_feMorphology:        parse_fe_morphology(filter, child); break;
@@ -7048,6 +7103,8 @@ ERR svgState::proc_defs(XTag &Tag, OBJECTPTR Parent) noexcept
          case SVF_pattern:         state.proc_pattern(child); break;
          case SVF_image:           state.proc_def_image(child); break;
          case SVF_filter:          state.proc_filter(child); break;
+         case SVF_animate:
+         case SVF_set:             parse_composite_animation_href(Self, child); break;
          case SVF_clipPath:        state.proc_clippath(child); break;
          case SVF_mask:            state.proc_mask(child); break;
          case SVF_kotuku_transition: state.proc_pathtransition(child); break;
@@ -7878,6 +7935,8 @@ ERR svgState::proc_animate_transform(XTag &Tag, OBJECTPTR Parent) noexcept
 
 ERR svgState::proc_animate(XTag &Tag, XTag &ParentTag, OBJECTPTR Parent) noexcept
 {
+   if (const auto result = parse_composite_animation_href(Self, Tag)) return *result;
+
    kt::Log log(__FUNCTION__);
 
    auto &new_anim = Self->Animations.emplace_back(anim_value { Self, Parent->UID, &ParentTag });
@@ -7912,6 +7971,8 @@ ERR svgState::proc_animate(XTag &Tag, XTag &ParentTag, OBJECTPTR Parent) noexcep
 
 ERR svgState::proc_set(XTag &Tag, XTag &ParentTag, OBJECTPTR Parent) noexcept
 {
+   if (const auto result = parse_composite_animation_href(Self, Tag)) return *result;
+
    auto &new_anim = Self->Animations.emplace_back(anim_value { Self, Parent->UID, &ParentTag });
    auto &anim = std::get<anim_value>(new_anim);
    set_animation_target(anim, Tag);

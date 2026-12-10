@@ -1,4 +1,4 @@
-   include 'vector', 'filter'
+   include 'svg', 'vector', 'filter'
    module display as mGfx
    module vector as mVec
 
@@ -193,6 +193,7 @@ end
       { 'flipY', -0.01, ERR_OutOfRange }, { 'flipY', 1.01, ERR_OutOfRange }, { 'flipY', inf, ERR_InvalidValue },
       { 'blendMode', OP_XOR, ERR_NoSupport }, { 'blendMode', OP_ARITHMETIC, ERR_NoSupport },
       { 'blendMode', OP_IN, ERR_NoSupport }, { 'blendMode', OP_CONTRAST, ERR_NoSupport },
+      { 'blendMode', OP_CLEAR, ERR_NoSupport }, { 'blendMode', OP_DEST_ATOP + 1, ERR_OutOfRange },
       { 'resampleMethod', VSM_BICUBIC, ERR_NoSupport },
       { 'bkgdType', VSF_FILL, ERR_NoSupport },
       { 'outputMode', FOM_NATIVE, ERR_OutOfRange }, { 'outputMode', FOM_VECTOR, ERR_OutOfRange }
@@ -992,7 +993,12 @@ end
       { OP_DARKEN, 128, 0, 0 }, { OP_LIGHTEN, 255, 128, 128 }, { OP_OVERLAY, 255, 0, 0 },
       { OP_HARD_LIGHT, 255, 0, 0 }, { OP_SOFT_LIGHT, 180, 64, 64 }, { OP_DODGE, 255, 128, 128 },
       { OP_BURN, 128, 0, 0 }, { OP_DIFFERENCE, 128, 128, 128 }, { OP_EXCLUSION, 128, 128, 128 },
-      { OP_PLUS, 255, 128, 128 }, { OP_MINUS, 0, 128, 128 }
+      { OP_PLUS, 255, 128, 128 }, { OP_MINUS, 0, 128, 128 },
+      { OP_LINEAR_BURN, 128, 0, 0 }, { OP_LINEAR_DODGE, 255, 128, 128 }, { OP_VIVID_LIGHT, 255, 0, 0 },
+      { OP_LINEAR_LIGHT, 255, 0, 0 }, { OP_PIN_LIGHT, 255, 0, 0 }, { OP_HARD_MIX, 255, 0, 0 },
+      { OP_DIVIDE, 128, 255, 255 }, { OP_HUE, 128, 128, 128 }, { OP_SATURATION, 128, 128, 128 },
+      { OP_COLOUR, 255, 73, 73 }, { OP_LUMINOSITY, 77, 77, 77 }, { OP_DARKER_COLOUR, 255, 0, 0 },
+      { OP_LIGHTER_COLOUR, 128, 128, 128 }
    }
 
    for _, entry in expected do
@@ -1022,6 +1028,57 @@ end
    local r, g, b, a = rgba(render(scene), 8, 8)
    -- Premultiplied (0.5, 0.5, 0.5) minus (1, 0, 0) leaves (0, 0.5, 0.5) at the particle's full alpha.
    assert((r is 0) and near(g, 128) and near(b, 128) and (a is 255), f'MINUS keeps the greater alpha: {r},{g},{b},{a}')
+end
+
+--********************************************************************************************************************
+-- A translucent motif over a translucent background retains its operator and pixels through EffectXML.
+
+@Test function ExtendedBlendModesRoundTrip()
+   local function document(Effects:str, Space:str):obj
+      local svg = obj.new('SVG', { statement='<svg xmlns="http://www.w3.org/2000/svg" ' ..
+         'xmlns:xvg="http://www.kotuku.dev/xmlns/svg" width="64" height="64">' ..
+         '<filter id="f" filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse" ' ..
+         f'x="0" y="0" width="64" height="64" color-interpolation-filters="{Space}">{Effects}</filter>' ..
+         '<rect width="64" height="64" filter="url(#f)"/></svg>' })
+      svg.scene.{ pageWidth=64, pageHeight=64 }
+      return svg
+   end
+
+   local cases = {
+      { OP_LINEAR_BURN, 'linear-burn', 'linearBurn' }, { OP_LINEAR_DODGE, 'linear-dodge' },
+      { OP_VIVID_LIGHT, 'vivid-light' }, { OP_LINEAR_LIGHT, 'linear-light' }, { OP_PIN_LIGHT, 'pin-light' },
+      { OP_HARD_MIX, 'hard-mix' }, { OP_DIVIDE, 'divide' }, { OP_HUE, 'hue' }, { OP_SATURATION, 'saturation' },
+      { OP_COLOUR, 'color', 'colour' }, { OP_LUMINOSITY, 'luminosity' },
+      { OP_DARKER_COLOUR, 'darker-color', 'darker-colour' }, { OP_LIGHTER_COLOUR, 'lighter-color' }
+   }
+
+   for _, space in { 'sRGB', 'linearRGB' } do
+      for _, entry in cases do
+         local mode, name, authored = entry[0], entry[1], entry[2] ?? entry[1]
+         local effects = '<feFlood x="0" y="0" width="4" height="4" flood-color="#c82080" ' ..
+            'flood-opacity="0.25" result="motif"/>' ..
+            f'<xvg:feScatter blendMode="{authored}" cellSize="16" size="8" jitter="0" sizeJitter="0" ' ..
+            'rotationJitter="0" backgroundColour="rgb(68 153 204 / 0.5)">' ..
+            '<xvg:particle in="motif"/></xvg:feScatter>'
+         local svg <close> = document(effects, space)
+         local _, filter = check svg.scene.mtFindDef('f')
+         assert(obj.find(filter.children('ScatterFX')[0]).blendMode is mode, f'{authored} must select {mode}')
+         local xml:str = filter.effectXML
+         assert(xml.find(f'blendMode="{name}"', 0, true), f'{authored} must export as {name}: {xml}')
+
+         local restored <close> = document(xml, space)
+         local _, reloaded_filter = check restored.scene.mtFindDef('f')
+         assert(reloaded_filter.effectXML is xml, f'{name} must re-export identically')
+         local before, after = render(svg.scene), render(restored.scene)
+         local _, _, _, alpha = rgba(before, 8, 8)
+         assert(near(alpha, 159), f'{space} {name} must combine the two alphas, got {alpha}')
+         for y in {0 to 16} do
+            for x in {0 to 16} do
+               assert(at(before, x, y) is at(after, x, y), f'{space} {name} changed at {x},{y} after reloading')
+            end
+         end
+      end
+   end
 end
 
 --********************************************************************************************************************

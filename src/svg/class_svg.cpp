@@ -401,9 +401,32 @@ and an image's alpha.  Supply the albedo through a separate image input.
 &lt;/filter&gt;
 </pre>
 
-`xvg:outputMode="height"` on `feComposite` or `feBlend` combines two heights in floating point; refer to
+SVG2 documents support `feBlend` modes `hue`, `saturation`, `color` and `luminosity`.  The `mode` of `feBlend` and
+`operator` of `feComposite` can be animated discretely with `animate` or `set`.
+
+Documents that permit Kōtuku extensions can select extra blend modes with `xvg:mode` on `feBlend`.  Examples
+include `linear-burn`, `linear-dodge`, `vivid-light`, `linear-light`, `pin-light`, `hard-mix`, `divide`,
+`darker-color` and `lighter-color`.  Use `xvg:operator` on `feComposite` for `clear`, `copy`, `dest`, `dest-over`,
+`dest-in`, `dest-out` or `dest-atop`.  The controls below apply to both elements in the Kōtuku namespace.
+
+<list type="bullet">
+<li>`xvg:amount` sets the strength between 0 and 1.  The default is 1.</li>
+<li>`xvg:amountMask` names an earlier result that scales the strength.</li>
+<li>`xvg:maskChannel` selects `alpha` (the default), `red`, `green`, `blue` or `luminance` on an image mask.
+A native scalar mask supplies its value directly.</li>
+<li>`xvg:alphaMode` is `standard` by default.  A colour blend can select `preserveMix`, `preserveInput` or `opaque`.
+Refer to @CompositeFX.AlphaMode for supported combinations.</li>
+</list>
+
+The example below cross-fades from `in2` to `in` using premultiplied colour and alpha.
+
+<pre>
+&lt;feComposite in="paint" in2="base" xvg:operator="copy" xvg:amountMask="mask" xvg:maskChannel="luminance"/&gt;
+</pre>
+
+`xvg:outputMode="height"` on `feComposite` or `feBlend` combines two heights in floating point.  Refer to
 @CompositeFX.OutputMode for the operators.  A shape can then be smoothed and given sharp relief afterwards, without
-quantising the smooth height to 8 bits in between:
+quantising the smooth height to 8 bits in between.
 
 <pre>
 &lt;feGaussianBlur in="SourceAlpha" stdDeviation="2.5" xvg:outputMode="height" result="smooth"/&gt;
@@ -666,8 +689,9 @@ use the former `Variation` suffix for the size, rotation and aspect jitter attri
 horizontal axis.  Set @ScatterFX.FlipX and @ScatterFX.FlipY.</li>
 <li>`layers`: the number of progressively smaller layers, 1 to 8.  Sets @ScatterFX.Layers.</li>
 <li>`blendMode`: `normal` (or `over`, the default), `atop`, `multiply`, `screen`, `darken`, `lighten`, `overlay`,
-`hard-light`, `soft-light`, `color-dodge`, `color-burn`, `difference`, `exclusion`, `plus` or `minus`.  Sets
-@ScatterFX.BlendMode.</li>
+`hard-light`, `soft-light`, `color-dodge`, `color-burn`, `difference`, `exclusion`, `plus`, `minus`, `linear-burn`,
+`linear-dodge`, `vivid-light`, `linear-light`, `pin-light`, `hard-mix`, `divide`, `hue`, `saturation`, `color`,
+`luminosity`, `darker-color` or `lighter-color`.  Sets @ScatterFX.BlendMode.</li>
 <li>`period`: whole numbers of cells after which the scatter repeats horizontally and, optionally, vertically.  The
 vertical period defaults to the horizontal one.  Sets @ScatterFX.PeriodX and @ScatterFX.PeriodY.</li>
 <li>`resampleMethod`: `bilinear` (the default), `neighbour` (or `neighbor`) or `auto`.  Sets
@@ -2504,6 +2528,7 @@ content.
 
 #include "anim_metrics.cpp"
 #include "anim_light.cpp"
+#include "anim_composite.cpp"
 #include "anim_timing.cpp"
 #include "anim_parsing.cpp"
 #include "anim_motion.cpp"

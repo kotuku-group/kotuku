@@ -249,6 +249,21 @@ public:
    void apply(LightGeometry &);
 };
 
+// A discrete operator animation on an feBlend or feComposite primitive.
+
+class anim_composite : public anim_base {
+public:
+   int target_tag = 0; // XML tag ID for an explicit href, which can be a forward reference.
+   OP base = OP::OVER;
+   bool applied = false;
+   std::vector<std::optional<OP>> samples; // An empty sample lets lower-priority animations contribute.
+
+   using anim_base::anim_base;
+
+   bool prepare(VSC, bool);
+   std::optional<OP> sample() const;
+};
+
 //********************************************************************************************************************
 
 template <class T = float> double get_angle(kt::POINT<T> &A, kt::POINT<T> &B) {

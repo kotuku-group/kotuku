@@ -5,28 +5,16 @@
 
 #include <cassert>
 #include <math.h>
+#include "srgb_transfer.h"
 
 class rgb_to_linear {
 private:
    inline static uint8_t conv_r2l(double Value) {
-      if (Value <= 0.04045) Value /= 12.92;
-      else Value = std::pow((Value + 0.055) / 1.055, 2.4);
-      return int((Value * 255.0) + 0.5);
+      return int((srgb_transfer::to_linear(Value) * 255.0) + 0.5);
    }
 
    inline static uint16_t conv_r2l16(double Value) {
-      if (Value <= 0.04045) Value /= 12.92;
-      else Value = std::pow((Value + 0.055) / 1.055, 2.4);
-      return int((Value * 65535.0) + 0.5);
-   }
-
-   inline static uint8_t conv_l2r(double Value) {
-      int ix;
-
-      if (Value < 0.0031308) ix = int(((Value * 12.92) * 255.0) + 0.5);
-      else ix = int(((std::pow(Value, 1.0 / 2.4) * 1.055 - 0.055) * 255.0) + 0.5);
-
-      return (ix < 0) ? 0 : (ix > 255) ? 255 : ix;
+      return int((srgb_transfer::to_linear(Value) * 65535.0) + 0.5);
    }
 
 public:
@@ -34,12 +22,11 @@ public:
       // Initialise conversion tables
       for (int i=0; i < 256; i++) {
          r2l[i] = conv_r2l((double)i * (1.0 / 255.0));
-         l2r[i] = conv_l2r((double)i * (1.0 / 255.0));
+         l2r[i] = srgb_transfer::encode_byte(double(i) * (1.0 / 255.0));
          r2l16[i] = conv_r2l16((double)i * (1.0 / 255.0));
       }
 
-      // Sample the centre of each 12-bit bucket so every sRGB byte survives a 16-bit round trip.
-      for (int i=0; i < 4096; i++) l2r16[i] = conv_l2r((double((i << 4) + 8)) * (1.0 / 65535.0));
+      for (unsigned i=0; i < 4096; i++) l2r16[i] = srgb_transfer::encode_linear_bucket(i);
 
       #ifndef NDEBUG
          for (int i=0; i < 256; i++) {

@@ -8,6 +8,7 @@
 #include <bs_thread_pool.h>
 #include "filter_sampling.h"
 #include "../link/filter_resource.h"
+#include "../link/srgb_transfer.h"
 
 extern OBJECTPTR clVectorFilter, clFilterEffect, clImageFX, clSourceFX, clBlurFX, clColourFX, clCompositeFX;
 extern OBJECTPTR clConvolveFX, clFloodFX, clMergeFX, clMorphologyFX, clOffsetFX, clTileFX, clTurbulenceFX;
@@ -413,12 +414,12 @@ inline bool read_numeric_sample(const filter_surface_view &Source, int X, int Y,
 
 inline double filter_srgb_to_linear_unclamped(double Value)
 {
-   return (Value <= 0.04045) ? (Value / 12.92) : std::pow((Value + 0.055) / 1.055, 2.4);
+   return srgb_transfer::to_linear(Value);
 }
 
 inline double filter_linear_to_srgb_unclamped(double Value)
 {
-   return (Value <= 0.0031308) ? (Value * 12.92) : ((std::pow(Value, 1.0 / 2.4) * 1.055) - 0.055);
+   return srgb_transfer::to_srgb(Value);
 }
 
 inline double filter_srgb_to_linear(double Value)
@@ -968,6 +969,7 @@ ERR bind_lighting_xml(const extFilterEffect &, filter_xml_element &, const filte
 inline constexpr CSTRING glFilterSurfaceTestClass = "FilterSurfaceTestFX";
 
 void filter_sampling_unit_tests(int &, int &);
+void filter_composite_unit_tests(int &, int &);
 void filter_convolve_unit_tests(int &, int &);
 void filter_motionblur_unit_tests(int &, int &);
 void filter_radialblur_unit_tests(int &, int &);

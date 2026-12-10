@@ -258,7 +258,20 @@ the diffuse light instead, as a lit sphere for painted, toon and clay looks.  Se
   &lt;/xvg:feLighting&gt;
 &lt;/filter&gt;
 </pre>
-<p><code>xvg:outputMode=&quot;height&quot;</code> on <code>feComposite</code> or <code>feBlend</code> combines two heights in floating point; refer to <class name="CompositeFX" field="OutputMode">CompositeFX.OutputMode</class> for the operators.  A shape can then be smoothed and given sharp relief afterwards, without quantising the smooth height to 8 bits in between:</p>
+<p>SVG2 documents support <code>feBlend</code> modes <code>hue</code>, <code>saturation</code>, <code>color</code> and <code>luminosity</code>.  The <code>mode</code> of <code>feBlend</code> and <code>operator</code> of <code>feComposite</code> can be animated discretely with <code>animate</code> or <code>set</code>.</p>
+<p>Documents that permit Kōtuku extensions can select extra blend modes with <code>xvg:mode</code> on <code>feBlend</code>.  Examples include <code>linear-burn</code>, <code>linear-dodge</code>, <code>vivid-light</code>, <code>linear-light</code>, <code>pin-light</code>, <code>hard-mix</code>, <code>divide</code>, <code>darker-color</code> and <code>lighter-color</code>.  Use <code>xvg:operator</code> on <code>feComposite</code> for <code>clear</code>, <code>copy</code>, <code>dest</code>, <code>dest-over</code>, <code>dest-in</code>, <code>dest-out</code> or <code>dest-atop</code>.  The controls below apply to both elements in the Kōtuku namespace.</p>
+<list type="bullet">
+<li><code>xvg:amount</code> sets the strength between 0 and 1.  The default is 1.</li>
+<li><code>xvg:amountMask</code> names an earlier result that scales the strength.</li>
+<li><code>xvg:maskChannel</code> selects <code>alpha</code> (the default), <code>red</code>, <code>green</code>, <code>blue</code> or <code>luminance</code> on an image mask.
+A native scalar mask supplies its value directly.</li>
+<li><code>xvg:alphaMode</code> is <code>standard</code> by default.  A colour blend can select <code>preserveMix</code>, <code>preserveInput</code> or <code>opaque</code>.
+Refer to <class name="CompositeFX" field="AlphaMode">CompositeFX.AlphaMode</class> for supported combinations.</li>
+</list>
+<p>The example below cross-fades from <code>in2</code> to <code>in</code> using premultiplied colour and alpha.</p>
+<pre>&lt;feComposite in=&quot;paint&quot; in2=&quot;base&quot; xvg:operator=&quot;copy&quot; xvg:amountMask=&quot;mask&quot; xvg:maskChannel=&quot;luminance&quot;/&gt;
+</pre>
+<p><code>xvg:outputMode=&quot;height&quot;</code> on <code>feComposite</code> or <code>feBlend</code> combines two heights in floating point.  Refer to <class name="CompositeFX" field="OutputMode">CompositeFX.OutputMode</class> for the operators.  A shape can then be smoothed and given sharp relief afterwards, without quantising the smooth height to 8 bits in between.</p>
 <pre>&lt;feGaussianBlur in=&quot;SourceAlpha&quot; stdDeviation=&quot;2.5&quot; xvg:outputMode=&quot;height&quot; result=&quot;smooth&quot;/&gt;
 &lt;feTurbulence type=&quot;fractalNoise&quot; baseFrequency=&quot;0.06&quot; xvg:outputMode=&quot;height&quot; result=&quot;marks&quot;/&gt;
 &lt;feComposite in=&quot;smooth&quot; in2=&quot;marks&quot; operator=&quot;arithmetic&quot; k2=&quot;1&quot; k3=&quot;0.03&quot; xvg:outputMode=&quot;height&quot;
@@ -445,8 +458,9 @@ use the former <code>Variation</code> suffix for the size, rotation and aspect j
 horizontal axis.  Set <class name="ScatterFX" field="FlipX">ScatterFX.FlipX</class> and <class name="ScatterFX" field="FlipY">ScatterFX.FlipY</class>.</li>
 <li><code>layers</code>: the number of progressively smaller layers, 1 to 8.  Sets <class name="ScatterFX" field="Layers">ScatterFX.Layers</class>.</li>
 <li><code>blendMode</code>: <code>normal</code> (or <code>over</code>, the default), <code>atop</code>, <code>multiply</code>, <code>screen</code>, <code>darken</code>, <code>lighten</code>, <code>overlay</code>,
-<code>hard-light</code>, <code>soft-light</code>, <code>color-dodge</code>, <code>color-burn</code>, <code>difference</code>, <code>exclusion</code>, <code>plus</code> or <code>minus</code>.  Sets
-<class name="ScatterFX" field="BlendMode">ScatterFX.BlendMode</class>.</li>
+<code>hard-light</code>, <code>soft-light</code>, <code>color-dodge</code>, <code>color-burn</code>, <code>difference</code>, <code>exclusion</code>, <code>plus</code>, <code>minus</code>, <code>linear-burn</code>,
+<code>linear-dodge</code>, <code>vivid-light</code>, <code>linear-light</code>, <code>pin-light</code>, <code>hard-mix</code>, <code>divide</code>, <code>hue</code>, <code>saturation</code>, <code>color</code>,
+<code>luminosity</code>, <code>darker-color</code> or <code>lighter-color</code>.  Sets <class name="ScatterFX" field="BlendMode">ScatterFX.BlendMode</class>.</li>
 <li><code>period</code>: whole numbers of cells after which the scatter repeats horizontally and, optionally, vertically.  The
 vertical period defaults to the horizontal one.  Sets <class name="ScatterFX" field="PeriodX">ScatterFX.PeriodX</class> and <class name="ScatterFX" field="PeriodY">ScatterFX.PeriodY</class>.</li>
 <li><code>resampleMethod</code>: <code>bilinear</code> (the default), <code>neighbour</code> (or <code>neighbor</code>) or <code>auto</code>.  Sets
@@ -455,7 +469,7 @@ vertical period defaults to the horizontal one.  Sets <class name="ScatterFX" fi
 the particles for effects such as <code>feDiffuseLighting</code>.  The <code>background</code> then supplies the base height and can name
 a height result.  The unprefixed <code>outputMode</code> is also accepted.  Sets <class name="ScatterFX" field="OutputMode">ScatterFX.OutputMode</class>.</li>
 </list>
-<p>The shared <code>x</code>, <code>y</code>, <code>width</code>, <code>height</code>, <code>result</code> and <code>color-interpolation-filters</code> attributes apply as they do to standard primitives.  The particle controls listed in <class name="ScatterFX">ScatterFX</class> accept <code>xvg:param</code> children, including <code>sizeJitter</code>, <code>rotationJitter</code> and <code>aspectJitter</code>.  An invalid value is reported and the field keeps its default.  A <code>period</code> that does not divide evenly into every layer can only be checked when the filter is drawn, and the element then draws nothing.  Other renderers do not draw the element.</p>
+<p>The shared <code>x</code>, <code>y</code>, <code>width</code>, <code>height</code>, <code>result</code> and <code>color-interpolation-filters</code> attributes apply as they do to standard primitives.  The particle controls listed in <class name="ScatterFX">ScatterFX</class> accept <code>xvg:param</code> children, including <code>sizeJitter</code>, <code>rotationJitter</code> and <code>aspectJitter</code>.  An invalid value is reported and the field keeps its default. A <code>period</code> that does not divide evenly into every layer can only be checked when the filter is drawn, and the element then draws nothing.  Other renderers do not draw the element.</p>
 <pre>&lt;filter id=&quot;terrazzo&quot; xmlns:xvg=&quot;http://www.kotuku.dev/xmlns/svg&quot;&gt;
   &lt;feFlood flood-color=&quot;#c8563c&quot; x=&quot;0&quot; y=&quot;0&quot; width=&quot;12&quot; height=&quot;9&quot; result=&quot;chip&quot;/&gt;
   &lt;feFlood flood-color=&quot;#3c6e8c&quot; x=&quot;0&quot; y=&quot;0&quot; width=&quot;7&quot; height=&quot;7&quot; result=&quot;fleck&quot;/&gt;
