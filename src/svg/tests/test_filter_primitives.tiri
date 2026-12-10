@@ -491,12 +491,13 @@ end
    assert(mGfx.ReadRGBPixel(bmp, 20, 20).red is 255, 'The initial filter must render')
 
    blur.edgeMode = FEM_REPEAT
-   filter.subscribe('NewChild', function() check blur.acMoveToBack() end)
+   assert(blur.input, 'The blur must start with a reference to the flood effect')
+   check filter.subscribe('NewChild', function() blur.input = nil end)
    defer filter.unsubscribe('NewChild') end
 
    check bmp.acClear()
    check svg.scene.acDraw()
-   assert(blur.prev is nil, 'The scratch allocation callback must move the blur to the start of the filter')
+   assert(blur.input is nil, 'The scratch allocation callback must clear the blur input')
    assert(mGfx.ReadRGBPixel(bmp, 20, 20).red is 0, 'The interrupted filter draw must leave no output')
 end
 

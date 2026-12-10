@@ -489,6 +489,25 @@ end
    assertPixel(repaired, 18, 12, 0, 0, 0)
 end
 
+@Test function ReorderingDuringDrawKeepsThePipelineIntact()
+   local scene <close>, filter = newScene()
+   local first = filter.new('OffsetFX', { xOffset=4 })
+   local last = filter.new('OffsetFX', { xOffset=6 })
+   local front_error, back_error
+
+   check first.subscribe('Draw', function()
+      front_error = first.acMoveToFront()
+      back_error = last.acMoveToBack()
+   end)
+   defer first.unsubscribe('Draw') end
+
+   local bmp <close> = draw(scene)
+   assert(front_error is ERR_InUse, 'MoveToFront must return ERR_InUse during rendering')
+   assert(back_error is ERR_InUse, 'MoveToBack must return ERR_InUse during rendering')
+   assert(first.next?.id is last.id and last.prev?.id is first.id, 'Rejected moves must preserve effect order')
+   assertPixel(bmp, 15, 12, 255, 0, 128)
+end
+
 @Test function FilterDestructionDetachesLockedEffects()
    local scene <close>, filter = newScene()
    local locked = filter.new('OffsetFX', { xOffset=4 })

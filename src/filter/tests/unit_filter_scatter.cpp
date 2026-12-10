@@ -375,7 +375,7 @@ bool test_premultiplied_sampling(kt::Log &Log)
 }
 
 //********************************************************************************************************************
-// HEIGHT reads the same alpha through its single-channel sampler for each addressing and rounding mode.
+// HEIGHT retains floating-point alpha for each addressing mode, regardless of colour conversion.
 
 bool test_alpha_sampling(kt::Log &Log)
 {
@@ -391,14 +391,16 @@ bool test_alpha_sampling(kt::Log &Log)
 
    for (bool resolved : { false, true }) {
       if (resolved) motif.Resolver.emplace(3.0, 0.6, -0.5, 0.35, 2.0, -0.5, FEM::CLAMP);
-      for (bool converted : { false, true }) {
-         motif.ConvertEncoding = converted;
-         for (double y : { -1.0, 0.0, 0.5, 1.0, 1.125, 2.25 }) {
-            for (double x : { -1.75, 0.0, 0.125, 0.5, 1.5, 2.0, 2.5, 4.0 }) {
-               float rgba[4];
-               motif.read<true>(rgba, x, y);
-               CHECK(motif.read_alpha<true>(x, y) IS rgba[3], "Nearest alpha differs at %g,%g", x, y);
-               motif.read<false>(rgba, x, y);
+      for (double y : { -1.0, 0.0, 0.5, 1.0, 1.125, 2.25 }) {
+         for (double x : { -1.75, 0.0, 0.125, 0.5, 1.5, 2.0, 2.5, 4.0 }) {
+            motif.ConvertEncoding = false;
+            float rgba[4];
+            motif.read<true>(rgba, x, y);
+            const float nearest = rgba[3];
+            motif.read<false>(rgba, x, y);
+            for (bool converted : { false, true }) {
+               motif.ConvertEncoding = converted;
+               CHECK(motif.read_alpha<true>(x, y) IS nearest, "Nearest alpha differs at %g,%g", x, y);
                CHECK(std::abs(motif.read_alpha<false>(x, y) - rgba[3]) < 1e-7f,
                   "Bilinear alpha differs at %g,%g", x, y);
             }

@@ -581,10 +581,13 @@ class scatter_halo_grid {
    }
 
    public:
-   // Generate(I, J, Append) emits the footprints of one unwrapped cell.
+   // Generate(I, J, Append) emits the footprints of one unwrapped cell.  ExpectedPerCell is a hint for uniform
+   // density with active motifs.  For other layers, extrapolate only if the first cells average at least one
+   // footprint per cell, and cap the estimate because coverage can vary across the halo.
 
    template<class GENERATE>
-   bool build(const scatter_layer &Layer, const scatter_cell_range &Range, GENERATE &&Generate) {
+   bool build(const scatter_layer &Layer, const scatter_cell_range &Range, GENERATE &&Generate,
+      double ExpectedPerCell = 0.0) {
       const auto range = Range;
       m_range = { 0, -1, 0, -1 };
       m_footprints.clear();
@@ -596,7 +599,7 @@ class scatter_halo_grid {
 
       const size_t cells = size_t(range.count());
       m_cell_offsets.reserve(cells + 1);
-      m_footprints.reserve(cells);
+      constexpr size_t sample_cells = 64, max_sample_reserve = 8192;
       bool overflow = false;
       auto append = [&](const scatter_footprint &Footprint) {
          if (m_footprints.size() < SCATTER_MAX_HALO_CANDIDATES) m_footprints.push_back(Footprint);
@@ -607,6 +610,14 @@ class scatter_halo_grid {
             m_cell_offsets.push_back(uint32_t(m_footprints.size()));
             Generate(i, j, append);
             if (overflow) return false;
+            if ((m_cell_offsets.size() IS sample_cells) and (not m_footprints.empty()) and
+                ((ExpectedPerCell > 0.0) or (m_footprints.size() >= sample_cells))) {
+               const double estimate = ExpectedPerCell > 0.0 ?
+                  std::min(std::ceil(double(cells) * ExpectedPerCell), double(SCATTER_MAX_HALO_CANDIDATES)) :
+                  std::min(std::ceil(double(m_footprints.size()) * double(cells) / sample_cells),
+                     double(max_sample_reserve));
+               m_footprints.reserve(size_t(estimate));
+            }
          }
       }
       m_cell_offsets.push_back(uint32_t(m_footprints.size()));

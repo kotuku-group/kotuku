@@ -356,34 +356,15 @@ struct scatter_motif {
    }
 
    template<bool Nearest, bool Resolved> float alpha_sample(double X, double Y) const {
-      auto alpha_at = [&](int64_t TX, int64_t TY) {
-         const auto pixel = tap<Resolved>(TX, TY);
-         return pixel ? pixel[Image.A] : 0;
-      };
-      if constexpr (not Nearest) {
-         if (not ConvertEncoding) {
-            float alpha;
-            bilinear<Resolved, 1>(&alpha, X, Y);
-            return alpha;
-         }
-      }
-
-      if (not filter_addressable(X, Y)) return 0.0f;
       if constexpr (Nearest) {
-         return float(alpha_at(int64_t(std::nearbyint(X)), int64_t(std::nearbyint(Y)))) * (1.0f / 255.0f);
+         if (not filter_addressable(X, Y)) return 0.0f;
+         const auto pixel = tap<Resolved>(int64_t(std::nearbyint(X)), int64_t(std::nearbyint(Y)));
+         return pixel ? float(pixel[Image.A]) * (1.0f / 255.0f) : 0.0f;
       }
       else {
-         // The mixed-encoding RGBA path interpolates and rounds the alpha byte before converting colour.
-
-         const auto x = int64_t(std::floor(X)), y = int64_t(std::floor(Y));
-         const double tx = X - double(x), ty = Y - double(y);
-         const int a00 = alpha_at(x, y);
-         if ((tx IS 0.0) and (ty IS 0.0)) return float(a00) * (1.0f / 255.0f);
-         const double w00 = a00 * (1.0 - tx) * (1.0 - ty);
-         const double w10 = alpha_at(x + 1, y) * tx * (1.0 - ty);
-         const double w01 = alpha_at(x, y + 1) * (1.0 - tx) * ty;
-         const double w11 = alpha_at(x + 1, y + 1) * tx * ty;
-         return float(std::lrint(w00 + w10 + w01 + w11)) * (1.0f / 255.0f);
+         float alpha;
+         bilinear<Resolved, 1>(&alpha, X, Y);
+         return alpha;
       }
    }
 
@@ -831,20 +812,50 @@ template<bool MAXIMUM>
 static void scatter_draw_height(const scatter_band &Band, const scatter_instance &Instance,
    const scatter_motif &Motif)
 {
-   auto render = [&]<bool Nearest>() {
+   auto render = [&]<bool Nearest>(const auto &Sample) {
       scatter_rasterise<1, Nearest>(Band, Instance, [&](float *Dest, double U, double V, double SX, double SY,
           float Coverage) {
-         float alpha;
-         scatter_sample_particle<Nearest, 1>(Instance, Motif, U, V, SX, SY, &alpha);
-         const float height = alpha * Coverage * Instance.Opacity;
+         const float height = Sample(U, V, SX, SY) * Coverage * Instance.Opacity;
          if (not (height > 0)) return;
          if constexpr (MAXIMUM) *Dest = std::max(*Dest, height);
          else *Dest += height;
       });
    };
 
-   if (Band.Nearest) render.template operator()<true>();
-   else render.template operator()<false>();
+   if (Band.Nearest) {
+      render.template operator()<true>([&](double, double, double SX, double SY) {
+         return Motif.read_alpha<true>(SX, SY);
+      });
+   }
+   else if ((not Instance.Mip) or (Instance.MipLower IS 0)) {
+      render.template operator()<false>([&](double U, double V, double SX, double SY) {
+         float alpha;
+         scatter_sample_particle<false, 1>(Instance, Motif, U, V, SX, SY, &alpha);
+         return alpha;
+      });
+   }
+   else {
+      // Both samples come from mipmaps.  The rasteriser only needs UV coordinates for this particle.
+
+      const auto &lower = Motif.Mips[Instance.MipLower];
+      const auto &upper = Motif.Mips[Instance.MipUpper];
+      auto draw_mips = [&]<bool Mix>() {
+         render.template operator()<false>([&](double U, double V, double, double) {
+            const double u = Instance.FlipX ? 1.0 - U : U;
+            const double v = Instance.FlipY ? 1.0 - V : V;
+            float alpha;
+            scatter_mip_sample<1>(lower, u, v, &alpha);
+            if constexpr (Mix) {
+               float next_alpha;
+               scatter_mip_sample<1>(upper, u, v, &next_alpha);
+               alpha += (next_alpha - alpha) * Instance.MipMix;
+            }
+            return alpha;
+         });
+      };
+      if (Instance.MipMix > 0) draw_mips.template operator()<true>();
+      else draw_mips.template operator()<false>();
+   }
 }
 
 static void scatter_draw_particle(scatter_mode Mode, const scatter_band &Band, const scatter_instance &Instance,
@@ -1403,6 +1414,11 @@ static ERR SCATTERFX_Draw(extScatterFX *Self, struct acDraw *Args)
          };
 
          auto has_pixels = [&](uint32_t Motif) { return motifs[Motif].HasPixels; };
+         double footprints_per_cell = mapped ? 0.0 : Self->Density;
+         for (size_t m = 0; (m < motif_count) and (footprints_per_cell > 0.0); m++) {
+            if ((weights[m] > 0.0) and (not has_pixels(uint32_t(m)))) footprints_per_cell = 0.0;
+         }
+
          for (int l = 0; (l < layer_count) and (not overflow); l++) {
             const auto &layer = layers[l];
             const auto &range = ranges[l];
@@ -1414,7 +1430,7 @@ static ERR SCATTERFX_Draw(extScatterFX *Self, struct acDraw *Args)
                   cellular_wrap(J, period_y[l]), max_candidates, Self->Spacing, params, has_pixels, Append);
             };
             if (not halo.build(layer, halo_range, scatter_buffered_cells<scatter_footprint>(halo_range, work,
-                footprints))) {
+                footprints), footprints_per_cell)) {
                log.warning("#%d: The overlap halo for layer %d exceeds %zu candidate footprints.", Self->UID, l,
                   SCATTER_MAX_HALO_CANDIDATES);
                return ERR::OutOfRange;

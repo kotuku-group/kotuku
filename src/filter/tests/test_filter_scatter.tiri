@@ -1659,6 +1659,29 @@ end
    end
 end
 
+@Test function HeightInterpolationIgnoresColourSpace()
+   local scene <close>, filter = makeScene()
+   local left = flood(filter, colour(1, 0, 0, 64.5 / 255), { 0, 0, 1, 1 })
+   local right = flood(filter, colour(1, 0, 0, 65.5 / 255), { 1, 0, 1, 1 })
+   local sources = {
+      struct<MergeSource> { sourceType=VSF_REFERENCE, effect=left },
+      struct<MergeSource> { sourceType=VSF_REFERENCE, effect=right }
+   }
+   local motif = filter.new('MergeFX', { sourceList=sources, x=0, y=0, width=2, height=1 })
+   local fx = filter.new('ScatterFX', gridFields(8, 4))
+   fx.{ outputMode=FOM_HEIGHT, resampleMethod=VSM_BILINEAR, particles={ particle(motif) } }
+
+   local samples = array<float, PIXELS>
+   local index = 3 * SIZE + 3
+   check filter.mtEvaluate(SIZE, SIZE, nil, samples)
+   local srgb_height = samples[index]
+   assert(math.abs(srgb_height - 64.25 / 255) < 1e-7, 'HEIGHT must preserve fractional alpha')
+
+   fx.colourSpace = VCS_LINEAR_RGB
+   check filter.mtEvaluate(SIZE, SIZE, nil, samples)
+   assert(samples[index] is srgb_height, 'Changing only the working colour space must preserve HEIGHT samples')
+end
+
 @Test function HeightMipmapsAverageMotifAlpha()
    local scene <close>, filter = makeScene()
    local layers = {}
