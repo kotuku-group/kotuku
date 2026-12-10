@@ -572,6 +572,41 @@ end
    assert(changed, 'A different seed must change the result')
 end
 
+-- The full draw has enough particle work for multiple workers.  The clipped draw uses one band buffer.
+
+@Test function ReflectedSubregionAndBandScheduling()
+   local function draw(Page:num):obj
+      local scene <close>, filter = makeScene({ page=Page, transform='matrix(-4,0,0,4,256,0)' })
+      local motif = flood(filter, colour(1, 0.25, 0, 0.7), { 0, 0, 4, 4 })
+      local fx = filter.new('ScatterFX', gridFields(8, 10))
+      fx.{ x=1.375, y=0.625, width=62, height=63, bkgdColour=colour(0.1, 0.3, 0.5, 0.25) }
+      fx.particles = { particle(motif) }
+      return drawScene(scene)
+   end
+
+   local full <close> = draw(256)
+   local clipped <close> = draw(80)
+
+   -- Reflection maps the included left edge to x=250.5 and the excluded right edge to x=2.5.
+
+   assert(mGfx.ReadRGBPixel(full, 250, 10).alpha > 0, 'The reflected left edge must be included')
+   assert(mGfx.ReadRGBPixel(full, 251, 10).alpha is 0, 'The pixel beyond the reflected left edge must be clear')
+   assert(mGfx.ReadRGBPixel(full, 2, 10).alpha is 0, 'The reflected right edge must be excluded')
+   assert(mGfx.ReadRGBPixel(full, 3, 10).alpha > 0, 'The pixel inside the reflected right edge must draw')
+   assert(mGfx.ReadRGBPixel(full, 10, 2).alpha > 0, 'The top edge must be included')
+   assert(mGfx.ReadRGBPixel(full, 10, 254).alpha is 0, 'The bottom edge must be excluded')
+
+   for y in {0 to clipped.height} do
+      for x in {0 to clipped.width} do
+         local pixel = mGfx.ReadRGBPixel(full, x, y)
+         local r, g, b, a = pixel.red, pixel.green, pixel.blue, pixel.alpha
+         pixel = mGfx.ReadRGBPixel(clipped, x, y)
+         assert((pixel.red is r) and (pixel.green is g) and (pixel.blue is b) and (pixel.alpha is a),
+            f'Clipped draw differs from full draw at {x},{y}')
+      end
+   end
+end
+
 @Test function SpacingClipInvariance()
    local function draw(Page:num, Spacing:num):table
       local scene <close>, filter = makeScene({ page=Page, transform='translate(-9,-5)' })
@@ -1622,6 +1657,53 @@ end
          assert(at(varied, x, y) is at(pixels, x, y), f'Colour controls changed the height at {x},{y}')
       end
    end
+end
+
+@Test function HeightInterpolationIgnoresColourSpace()
+   local scene <close>, filter = makeScene()
+   local left = flood(filter, colour(1, 0, 0, 64.5 / 255), { 0, 0, 1, 1 })
+   local right = flood(filter, colour(1, 0, 0, 65.5 / 255), { 1, 0, 1, 1 })
+   local sources = {
+      struct<MergeSource> { sourceType=VSF_REFERENCE, effect=left },
+      struct<MergeSource> { sourceType=VSF_REFERENCE, effect=right }
+   }
+   local motif = filter.new('MergeFX', { sourceList=sources, x=0, y=0, width=2, height=1 })
+   local fx = filter.new('ScatterFX', gridFields(8, 4))
+   fx.{ outputMode=FOM_HEIGHT, resampleMethod=VSM_BILINEAR, particles={ particle(motif) } }
+
+   local samples = array<float, PIXELS>
+   local index = 3 * SIZE + 3
+   check filter.mtEvaluate(SIZE, SIZE, nil, samples)
+   local srgb_height = samples[index]
+   assert(math.abs(srgb_height - 64.25 / 255) < 1e-7, 'HEIGHT must preserve fractional alpha')
+
+   fx.colourSpace = VCS_LINEAR_RGB
+   check filter.mtEvaluate(SIZE, SIZE, nil, samples)
+   assert(samples[index] is srgb_height, 'Changing only the working colour space must preserve HEIGHT samples')
+end
+
+@Test function HeightMipmapsAverageMotifAlpha()
+   local scene <close>, filter = makeScene()
+   local layers = {}
+   for x in {0 to 16} do
+      local alpha = (x % 2 is 0) ? 64 / 255 : 192 / 255
+      local stripe = flood(filter, colour(1, 0, 1, alpha), { x, 0, 1, 16 })
+      layers[x] = struct<MergeSource> { sourceType=VSF_REFERENCE, effect=stripe }
+   end
+   local motif = filter.new('MergeFX', { sourceList=layers, x=0, y=0, width=16, height=16 })
+   local fx = filter.new('ScatterFX', gridFields(8, 2))
+   fx.{ outputMode=FOM_HEIGHT, resampleMethod=VSM_BILINEAR, particles={ particle(motif) } }
+
+   local samples = array<float, PIXELS>
+   local index = 3 * SIZE + 3
+   check filter.mtEvaluate(SIZE, SIZE, nil, samples)
+   assert(math.abs(samples[index] - 128 / 255) < 1e-6, 'HEIGHT mipmaps must average the two alpha values')
+
+   fx.resampleMethod = VSM_NEIGHBOUR
+   check filter.mtEvaluate(SIZE, SIZE, nil, samples)
+   local height = samples[index]
+   assert((math.abs(height - 64 / 255) < 1e-6) or (math.abs(height - 192 / 255) < 1e-6),
+      'A nearest HEIGHT sample must keep the alpha of one stripe')
 end
 
 @Test function HeightBackgroundSuppliesTheBase()

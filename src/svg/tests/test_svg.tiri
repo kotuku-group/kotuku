@@ -428,8 +428,8 @@ end
 @Test global function MoonSurface()        hashTestSVG('filters/moon-surface.svg', 0x7331e439) end
 @Test global function Cellular()           hashTestSVG('filters/cellular.svg', 0x85319a08, false, 980) end
 @Test global function FractalNoise()       hashTestSVG('filters/fractal_noise.svg', 0xc8f30fd0) end
-@Test global function Scatter()            hashTestSVG('filters/scatter.svg', 0xd5ee4c48) end
-@Test global function ScatterLight()       hashTestSVG('filters/scatter_light.svg', 0xea102c07) end
+@Test global function Scatter()            hashTestSVG('filters/scatter.svg', 0xa837cea5) end
+@Test global function ScatterLight()       hashTestSVG('filters/scatter_light.svg', 0x836d73ca) end
 @Test global function Halftone()           hashTestSVG('filters/halftone.svg', 0x6f5c0f92, true) end
 @Test global function Gabor()              hashTestSVG('filters/gabor.svg', 0xf5d060f3, true) end
 

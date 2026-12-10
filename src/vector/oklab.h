@@ -14,15 +14,21 @@ struct LinearRGB {
 
 // Convert via the LMS cube-root space.
 
-inline Lab from_linear_rgb(double R, double G, double B)
+template<class CUBE_ROOT>
+inline Lab from_linear_rgb(double R, double G, double B, const CUBE_ROOT &CubeRoot)
 {
-   const double l = std::cbrt(0.4122214708 * R + 0.5363325363 * G + 0.0514459929 * B);
-   const double m = std::cbrt(0.2119034982 * R + 0.6806995451 * G + 0.1073969566 * B);
-   const double s = std::cbrt(0.0883024619 * R + 0.2817188376 * G + 0.6299787005 * B);
+   const double l = CubeRoot(0.4122214708 * R + 0.5363325363 * G + 0.0514459929 * B);
+   const double m = CubeRoot(0.2119034982 * R + 0.6806995451 * G + 0.1073969566 * B);
+   const double s = CubeRoot(0.0883024619 * R + 0.2817188376 * G + 0.6299787005 * B);
 
    return { 0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s,
             1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
             0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s };
+}
+
+inline Lab from_linear_rgb(double R, double G, double B)
+{
+   return from_linear_rgb(R, G, B, [](double Value) { return std::cbrt(Value); });
 }
 
 inline LinearRGB to_linear_rgb(const Lab &Colour)
