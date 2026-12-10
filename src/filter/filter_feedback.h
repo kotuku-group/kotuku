@@ -104,13 +104,19 @@ inline bool valid_transfer(const filter_feedback_state &State, const target_view
 }
 
 // Select the pixel operation once, then keep its lookup tables alive until the row workers have finished.
+// Callers handle decay of zero and one separately.
 
 template<class Transfer>
 inline void with_rgba_decay(const filter_feedback_state &State, const options &Options, const Transfer &Apply)
 {
    const int alpha_byte = Options.AlphaByte;
-   std::array<uint8_t, 256> scale_lut;
-   for (size_t i = 0; i < scale_lut.size(); ++i) scale_lut[i] = uint8_t(i * Options.Decay + 0.5);
+   std::array<uint8_t, 256> scale_lut, alpha_lut;
+   scale_lut[0] = alpha_lut[0] = 0;
+   for (size_t i = 1; i < scale_lut.size(); ++i) {
+      scale_lut[i] = uint8_t(i * Options.Decay + 0.5);
+      // Colour images must fade even when rounding would leave their alpha unchanged.
+      alpha_lut[i] = std::min(scale_lut[i], uint8_t(i - 1));
+   }
 
    if (State.NormalMap) {
       const int blue_byte = Options.BlueByte;
@@ -126,6 +132,7 @@ inline void with_rgba_decay(const filter_feedback_state &State, const options &O
          z_lut[i] = uint8_t(std::lerp(neutral_z, double(i), Options.Decay) + 0.5);
       }
       Apply([&](uint8_t *Target, const uint8_t *Source) {
+         // Normal-map consumers use zero coverage to mark a missing direction.
          const auto alpha = scale_lut[Source[alpha_byte]];
          if (not alpha) std::memset(Target, 0, 4);
          else {
@@ -138,18 +145,21 @@ inline void with_rgba_decay(const filter_feedback_state &State, const options &O
    }
    else if (State.Alpha IS filter_alpha::PREMULTIPLIED) {
       Apply([&](uint8_t *Target, const uint8_t *Source) {
-         if (not scale_lut[Source[alpha_byte]]) std::memset(Target, 0, 4);
+         const auto source_alpha = Source[alpha_byte];
+         const auto alpha = alpha_lut[source_alpha];
+         if (not alpha) std::memset(Target, 0, 4);
          else {
-            Target[0] = scale_lut[Source[0]];
-            Target[1] = scale_lut[Source[1]];
-            Target[2] = scale_lut[Source[2]];
-            Target[3] = scale_lut[Source[3]];
+            // Scale with the quantised alpha ratio to keep colour and coverage in proportion.
+            for (int c = 0; c < 4; ++c) {
+               const int component = std::min(Source[c], source_alpha);
+               Target[c] = uint8_t((component * alpha + source_alpha / 2) / source_alpha);
+            }
          }
       });
    }
    else {
       Apply([&](uint8_t *Target, const uint8_t *Source) {
-         const auto alpha = scale_lut[Source[alpha_byte]];
+         const auto alpha = alpha_lut[Source[alpha_byte]];
          if (not alpha) std::memset(Target, 0, 4);
          else {
             uint32_t pixel;

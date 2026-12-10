@@ -27,6 +27,21 @@ effect with the `xvg:feFeedback` element.  Refer to the @SVG class for its attri
 
 -END-
 
+Future work:
+
+- Multi-substep execution (`VectorFilter.Step(Count)` or `FeedbackFX.Substeps`): Advance a feedback loop $k$ internal
+  iterations per draw without copying intermediate frames to a display target (ideal for running 4–8
+  reaction-diffusion or fluid-advection sub-steps per 60 Hz frame).
+
+- Direct buffer seeding / snapshot readback API: Methods on `FeedbackFX` to upload an initial `objBitmap` /
+  `array<float>` state directly or snapshot the retained buffer without triggering a full filter draw.
+
+- `RGBA_F32` HDR interop: Extend `filter_feedback_state` and `FOM` to retain `RGBA_F32` HDR trails and
+  bloom accumulation buffers without 8-bit banding.
+
+- Per-frame `DeltaTime` / `FrameIndex` exposure:** optional built-in uniforms or parameter bindings for time-varying
+  forces and framerate-independent decay ($d^{\Delta t}$).
+
 *********************************************************************************************************************/
 
 #include <atomic>
