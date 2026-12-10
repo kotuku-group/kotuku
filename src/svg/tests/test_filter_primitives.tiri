@@ -5115,9 +5115,9 @@ end
 
    local particles <close> = document('<feFlood result="a"/><xvg:feScatter>' ..
       '<xvg:particle in="a" weight="-1" rect="0 0 4"/><xvg:particle in="a" weight="x" rect="0 0 0 4"/>' ..
-      '<xvg:particle in="a" rect="1 2 3 4 5"/><particle in="a"/></xvg:feScatter>', nil, 64, KOTUKU_NS)
+      '<particle in="a" rect="1 2 3 4 5"/></xvg:feScatter>', nil, 64, KOTUKU_NS)
    local list = scatterFX(particles).particles
-   assert(#list is 3, f'Only xvg:particle children declare particles, got {#list}')
+   assert(#list is 3, f'Expected three particles, got {#list}')
    for i in {0 to 3} do
       assert((list[i].weight is 1) and (list[i].width is 0) and (list[i].height is 0),
          f'Invalid weights and rectangles must keep their defaults ({i})')
@@ -5136,11 +5136,13 @@ end
 
 @Test global function ScatterRequiresKotukuNamespace()
    local declarations = 'xmlns:k="http://www.kotuku.dev/xmlns/svg" xmlns:foreign="urn:foreign"'
-   local svg <close> = document('<feScatter seed="1"/><foreign:feScatter seed="2"/>' ..
-      '<k:feScatter seed="3"><foreign:particle in="SourceGraphic"/><k:particle/></k:feScatter>', nil, 64,
-      declarations)
-   assert(effectXML(svg) is '<xvg:feScatter seed="3"><xvg:particle in="SourceGraphic"/></xvg:feScatter>',
-      f'Only elements bound to the Kotuku namespace must be parsed: {effectXML(svg)}')
+   local svg <close> = document('<feScatter seed="1"/><foreign:feScatter seed="2"/><particle/>' ..
+      '<k:feScatter seed="3"><foreign:particle/><k:particle/><particle rect="1 2 3 4" weight="2"/>' ..
+      '<particle xmlns="" weight="3"/></k:feScatter>', nil, 64, declarations)
+   local expected = '<xvg:feScatter seed="3"><xvg:particle in="SourceGraphic"/>' ..
+      '<xvg:particle in="SourceGraphic" rect="1 2 3 4" weight="2"/>' ..
+      '<xvg:particle in="SourceGraphic" weight="3"/></xvg:feScatter>'
+   assert(effectXML(svg) is expected, f'Expected one scatter effect with three particles: {effectXML(svg)}')
 end
 
 -- An unknown particle input leaves the effect without particles, so the filter is rejected as for feMerge.
@@ -7565,4 +7567,168 @@ end
       'Both paving curves must round-trip')
    local copied <close> = document(xml, nil, 32, KOTUKU_NS)
    assert(effectXML(copied) is xml, 'Reloading must preserve all profile attributes')
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- xvg:feFeedback.  Each scene draw retains a frame, so these tests draw a document once per frame.
+
+-- Adds 0.25 to the retained scalar on each frame and displays the sum as an opaque grey.  The source follows the
+-- element that retains it.
+
+FEEDBACK_ACCUMULATOR <const> = '<xvg:feFeedback in="none" source="acc" outputMode="scalar" result="prev"/>' ..
+   '<xvg:feMath in="prev" valueB="0.25" result="acc"/>' ..
+   '<xvg:feMath in="acc" valueB="0" xvg:outputMode="image" alphaMode="opaque"/>'
+
+global function feedbackDocument(Effects:str, Attribs:str):obj
+   return document(Effects, '<rect width="16" height="16" fill="white" filter="url(#f)"/>', 16,
+      f'{KOTUKU_NS} {Attribs ?? ""}')
+end
+
+global function feedbackEffect(SVG:obj!, Index:num):obj
+   local _, filter = check SVG.scene.mtFindDef('f')
+   return obj.find(filter.children('FeedbackFX')[Index ?? 0])
+end
+
+-- Draws the document once per frame and returns the red channel at the centre of each frame.
+
+global function feedbackFrames(SVG:obj!, Count:num!):str
+   local result = array<str> { }
+   for _ in {0 to Count} do
+      local bmp <close> = draw(SVG, 16)
+      result.push(tostring(mGfx.ReadRGBPixel(bmp, 8, 8).red))
+   end
+   return result.concat(',')
+end
+
+@Test global function FeedbackAccumulatesFromALaterSource()
+   local svg <close> = feedbackDocument(FEEDBACK_ACCUMULATOR)
+   local _, filter = check svg.scene.mtFindDef('f')
+   local feedback = feedbackEffect(svg)
+   local accumulator = obj.find(filter.children('MathFX')[0])
+   assert(feedback.feedbackSource?.id is accumulator.id, 'source must resolve to the later result')
+   assert((feedback.sourceType is VSF_NONE) and (feedback.outputMode is FOM_SCALAR),
+      'in="none" and outputMode="scalar" must set the seed and format')
+
+   local frames = feedbackFrames(svg, 3)
+   assert(frames is '64,128,191', f'Each draw must add to the retained frame, got {frames}')
+   assert(feedback.frameCount is 3, f'Three draws must retain three frames, got {feedback.frameCount}')
+
+   local effects:str = FEEDBACK_ACCUMULATOR.replace('result="prev"', 'paused="true" result="prev"')
+   local paused <close> = feedbackDocument(effects)
+   frames = feedbackFrames(paused, 3)
+   assert(frames is '64,64,64', f'A paused element must output its seed on every draw, got {frames}')
+   assert(feedbackEffect(paused).frameCount is 0, 'A paused element must not retain a frame')
+
+   effects = FEEDBACK_ACCUMULATOR.replace('result="prev"', 'decay="0.5" result="prev"')
+   local decayed <close> = feedbackDocument(effects)
+   frames = feedbackFrames(decayed, 2)
+   assert(frames is '64,96', f'decay must scale the retained frame, got {frames}')
+end
+
+-- Class attributes are unprefixed or in the Kotuku namespace, and keywords are matched without regard to case.
+
+@Test global function FeedbackAttributesSetFields()
+   local svg <close> = feedbackDocument('<xvg:feFeedback in="SourceGraphic" decay=" 0.25 " paused="true" ' ..
+      'resizeMode="Resample" coordinateSpace="scene" outputMode="colour"/>' ..
+      '<xvg:feFeedback in="none" xvg:decay="0.5" xvg:paused="1" xvg:resizeMode="preserve" ' ..
+      'xvg:coordinateSpace="local" xvg:outputMode="height"/>' ..
+      '<xvg:feFeedback in="none" outputMode="vector" paused="false"/>' ..
+      '<xvg:feFeedback outputMode="native" resizeMode="reset"/>')
+
+   local first = feedbackEffect(svg, 0)
+   assert((first.decay is 0.25) and (first.paused is 1) and (first.resizeMode is FBR_RESAMPLE) and
+      (first.coordinateSpace is FBC_SCENE) and (first.outputMode is FOM_IMAGE) and (first.sourceType is VSF_GRAPHIC),
+      'Unprefixed attributes must set every field')
+
+   local second = feedbackEffect(svg, 1)
+   assert((second.decay is 0.5) and (second.paused is 1) and (second.resizeMode is FBR_PRESERVE) and
+      (second.coordinateSpace is FBC_LOCAL) and (second.outputMode is FOM_SCALAR) and (second.sourceType is VSF_NONE),
+      'Attributes in the Kotuku namespace must set every field')
+
+   local third = feedbackEffect(svg, 2)
+   assert((third.outputMode is FOM_VECTOR) and (third.paused is 0), 'vector and false must be recognised')
+
+   local fourth = feedbackEffect(svg, 3)
+   assert((fourth.outputMode is FOM_NATIVE) and (fourth.resizeMode is FBR_RESET) and
+      (fourth.sourceType is VSF_REFERENCE), 'native and reset must be recognised, and in must default to the previous')
+end
+
+-- Invalid values are reported and leave the defaults in place.  An unknown or self-referencing source leaves the
+-- final result to be retained, and the filter still draws.
+
+@Test global function FeedbackInvalidAttributesKeepDefaults()
+   local svg <close> = feedbackDocument('<xvg:feFeedback in="none" decay="1.5" paused="maybe" ' ..
+      'resizeMode="stretch" coordinateSpace="world" outputMode="rgb" source="missing" result="prev"/>' ..
+      '<xvg:feFeedback in="prev" decay="NaN" source="self" result="self"/>')
+
+   local first = feedbackEffect(svg, 0)
+   local second = feedbackEffect(svg, 1)
+   assert((first.decay is 1) and (first.paused is 0) and (first.resizeMode is FBR_RESET) and
+      (first.coordinateSpace is FBC_LOCAL) and (first.outputMode is FOM_NATIVE), 'Invalid values must keep defaults')
+   assert((first.feedbackSource is nil) and (second.feedbackSource is nil) and (second.decay is 1),
+      'Unknown and self-referencing sources must not be bound')
+   assert(effectXML(svg) is '<xvg:feFeedback in="none" result="effect0"/><xvg:feFeedback in="effect0"/>',
+      f'Only the valid attributes must be exported: {effectXML(svg)}')
+
+   local bmp <close> = draw(svg, 16)
+   assert((first.frameCount is 1) and (second.frameCount is 1), 'Both elements must retain the final result')
+end
+
+-- EffectXML writes the source as a result reference that can name a later primitive.  The reloaded document must
+-- export identical XML and render the same sequence of frames.
+
+@Test global function FeedbackEffectXMLRoundTrips()
+   local effects = '<xvg:feFeedback in="none" outputMode="scalar" source="prev" xvg:paused="false" result="older"/>' ..
+      '<xvg:feFeedback in="none" outputMode="scalar" source="acc" decay="0.5" resizeMode="resample" ' ..
+      'coordinateSpace="scene" result="prev"/>' ..
+      '<xvg:feMath in="prev" in2="older" operator="add" result="sum"/>' ..
+      '<xvg:feMath in="sum" valueB="0.25" result="acc"/>' ..
+      '<xvg:feMath in="acc" valueB="0" xvg:outputMode="image" alphaMode="opaque"/>'
+
+   local svg <close> = feedbackDocument(effects)
+   local xml = effectXML(svg)
+   assert(xml.startsWith('<xvg:feFeedback in="none" source="effect1" result="effect0" outputMode="scalar"/>' ..
+      '<xvg:feFeedback in="none" source="effect3" result="effect1" outputMode="scalar" decay="0.5" ' ..
+      'resizeMode="resample" coordinateSpace="scene"/>'), f'Sources must be exported as result references: {xml}')
+   assert(feedbackEffect(svg, 1).xmlDef is 'xvg:feFeedback source="effect3" outputMode="scalar" decay="0.5" ' ..
+      'resizeMode="resample" coordinateSpace="scene"', f'Unexpected XMLDef: {feedbackEffect(svg, 1).xmlDef}')
+
+   local loaded <close> = feedbackDocument(xml)
+   assert(effectXML(loaded) is xml, f'The reloaded filter must export the same XML: {effectXML(loaded)}')
+   assert(feedbackEffect(loaded, 0).feedbackSource?.id is feedbackEffect(loaded, 1).id,
+      'The reloaded forward source must resolve')
+
+   local expected = feedbackFrames(svg, 4)
+   local actual = feedbackFrames(loaded, 4)
+   assert(expected is '64,96,143,183', f'Unexpected two-tap frames: {expected}')
+   assert(actual is expected, f'The reloaded filter must render the same frames: {actual} vs {expected}')
+end
+
+-- The element is a Kotuku extension.  Without the namespace it is not recognised, and a compliant scene does not
+-- draw a filter that contains it.
+
+@Test global function FeedbackRequiresKotukuExtensions()
+   local plain <close> = feedbackDocument('<feFeedback in="none"/><feFlood flood-color="red"/>')
+   local _, filter = check plain.scene.mtFindDef('f')
+   assert(#filter.children('FeedbackFX') is 0, 'feFeedback in the SVG namespace must not create a FeedbackFX')
+
+   local strict <close> = feedbackDocument(FEEDBACK_ACCUMULATOR, 'xvg:compliance="svg2"')
+   local bmp <close> = draw(strict, 16)
+   local feedback = feedbackEffect(strict)
+   assert((feedback.frameCount is 0) and (feedback.hasState is 0), 'An SVG2 scene must not retain a frame')
+end
+
+@Test global function FeedbackAttributesAnimate()
+   local svg <close> = feedbackDocument('<xvg:feFeedback in="none">' ..
+      '<animate attributeName="decay" from="0" to="1" dur="2s"/>' ..
+      '<set attributeName="paused" to="true" dur="2s"/>' ..
+      '<set attributeName="coordinateSpace" to="scene" dur="2s"/></xvg:feFeedback>')
+   local feedback = feedbackEffect(svg)
+   for time in values(array<double> { 1, 3, 1 }) do
+      check svg.acSeek(time, SEEK_START)
+      local active = time < 2
+      assert(math.abs(feedback.decay - (active ? 0.5 : 1)) < 1e-6, f'decay at {time}: {feedback.decay}')
+      assert(feedback.paused is (active ? 1 : 0), f'paused at {time}: {feedback.paused}')
+      assert(feedback.coordinateSpace is (active ? FBC_SCENE : FBC_LOCAL), f'coordinateSpace at {time}')
+   end
 end

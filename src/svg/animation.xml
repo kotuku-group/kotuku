@@ -783,6 +783,14 @@
       <auto-fields ns="any" unit-context="primitive-diag" exclude="XMLDef,Next,Prev,Target,Input,Mix,Compliance"/>
     </element>
 
+    <!-- The feedback source can name a later result, which only the parser resolves. -->
+    <element name="feFeedback" class="FeedbackFX" base-class="FilterEffect" ns="xvg" spec="xvg" target-kind="object" eval-order="definition">
+      <include group="filter-primitive"/>
+      <include group="filter-in"/>
+      <auto-fields ns="any" unit-context="primitive-diag" exclude="XMLDef,Next,Prev,Target,Input,Mix,Compliance,FeedbackSource,Paused"/>
+      <attr name="paused" field="Paused" codec="bool" ns="any"/>
+    </element>
+
     <element name="feFlow" class="FlowFX" base-class="FilterEffect" ns="xvg" spec="xvg" target-kind="object" eval-order="definition">
       <include group="filter-primitive"/>
       <include group="filter-in"/>

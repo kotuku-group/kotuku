@@ -784,7 +784,8 @@ class extVectorFilter : public objVectorFilter {
    filter_surface *LastOutput = nullptr;
    std::unique_ptr<filter_step_cache> StepCache; // Intermediate results retained between draws; created on demand
    uint64_t CacheNonce = 0; // Source of unique keys for volatile steps
-   size_t SurfaceBytes = 0; // All owned storage: live, idle (FreeSurfaces), cached and LastOutput
+   size_t SurfaceBytes = 0; // All owned storage: live, idle (FreeSurfaces), cached, LastOutput and feedback frames
+   size_t FeedbackBytes = 0; // Frames retained by FeedbackFX effects, also counted by SurfaceBytes
    bool Composing = false;
 
    const filter_interface *Interface = nullptr; // Assigned by the module that implements the class

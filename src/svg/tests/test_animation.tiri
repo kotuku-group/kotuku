@@ -3622,7 +3622,10 @@ end
       <defs xmlns:xvg="http://www.kotuku.dev/xmlns/svg">
          <filter id="phase2_scatter"><xvg:feScatter>
             <xvg:particle in="SourceGraphic" weight="2"/>
-            <xvg:particle id="phase2_particle" in="SourceGraphic" weight="3"/>
+            <particle id="phase2_particle" in="SourceGraphic" weight="3"/>
+            <particle in="SourceGraphic" weight="4">
+               <animate attributeName="weight" from="4" to="6" dur="2s"/>
+            </particle>
          </xvg:feScatter></filter>
          <xvg:transition id="phase2_transition">
             <stop offset="0" transform="translate(0)"/>
@@ -3641,6 +3644,7 @@ end
       local particles = effect.particles
       nearValue(particles[0].weight, 2, f'First particle at {time}')
       nearValue(particles[1].weight, time is 1 and 4 or 3, f'Second particle at {time}')
+      nearValue(particles[2].weight, time is 1 and 5 or 4, f'Third particle at {time}')
       assert(transition.xmlDef.find(time is 1 and 'offset="0.5"' or 'offset="0.25"') != nil,
          f'Transition stop at {time}: {transition.xmlDef}')
    end

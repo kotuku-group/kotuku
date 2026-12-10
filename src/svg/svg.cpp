@@ -126,6 +126,7 @@ static uint32_t svg_tag_hash(const XTag &Tag) noexcept
          case SVF_feChannel:      return SVF_kotuku_feChannel;
          case SVF_feContour:      return SVF_kotuku_feContour;
          case SVF_feEdge:         return SVF_kotuku_feEdge;
+         case SVF_feFeedback:     return SVF_kotuku_feFeedback;
          case SVF_feFlow:         return SVF_kotuku_feFlow;
          case SVF_feGabor:        return SVF_kotuku_feGabor;
          case SVF_feFractalNoise: return SVF_kotuku_feFractalNoise;

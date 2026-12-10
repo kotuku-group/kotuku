@@ -823,6 +823,59 @@ subregion.  The <code>feConvolveMatrix</code> keywords <code>none</code>, <code>
   &lt;/filter&gt;
 &lt;/defs&gt;
 </pre>
+<p>The <code>xvg:feFeedback</code> element outputs the frame that its filter retained at the end of the previous draw, with <class name="FeedbackFX">FeedbackFX</class>.  This creates effects that evolve from one draw to the next, such as motion trails, ink diffusion and ripple simulations.  Its attributes are unprefixed:</p>
+<list type="bullet">
+<li><code>in</code>: the seed, which is output until a frame has been retained and again after a reset.  It defaults to the
+previous result, or <code>SourceGraphic</code> for the first primitive.  <code>none</code> seeds a transparent image or a field of zeros.
+Sets <class name="FilterEffect" field="Input">FilterEffect.Input</class>.</li>
+<li><code>source</code>: the <code>result</code> name of the primitive whose output is retained at the end of each draw.  Unlike <code>in</code>,
+it can name a later primitive, because the frame is captured once the draw has completed.  If a name is reused,
+the last primitive that declares it is retained.  Without <code>source</code>, or if the name is unknown, the final result of
+the filter is retained.  The source must produce the same format as the element.  Sets
+<class name="FeedbackFX" field="FeedbackSource">FeedbackFX.FeedbackSource</class>.</li>
+<li><code>outputMode</code>: <code>native</code> (the default) uses the format of <code>in</code>, or an image if <code>in</code> is a standard source.  <code>image</code>,
+<code>scalar</code> (or <code>height</code>) and <code>vector</code> retain a colour image, a scalar field or a vector field.  Sets
+<class name="FeedbackFX" field="OutputMode">FeedbackFX.OutputMode</class>.</li>
+<li><code>decay</code>: a number from <code>0</code> to <code>1</code> that scales the retained frame each time it is output.  The default of <code>1</code>
+outputs the frame unaltered.  Images fade towards transparency without darkening their colours, and fields are
+multiplied by the value.  Sets <class name="FeedbackFX" field="Decay">FeedbackFX.Decay</class>.</li>
+<li><code>paused</code>: <code>true</code> outputs the retained frame on every draw without retaining a new one.  The default is
+<code>false</code>.  Sets <class name="FeedbackFX" field="Paused">FeedbackFX.Paused</class>.</li>
+<li><code>resizeMode</code>: <code>reset</code> (the default) reseeds the frame when the size, scale or rotation of the draw changes.
+<code>preserve</code> keeps the overlapping pixels and seeds newly exposed ones, and <code>resample</code> stretches the retained frame
+to the new size.  Sets <class name="FeedbackFX" field="ResizeMode">FeedbackFX.ResizeMode</class>.</li>
+<li><code>coordinateSpace</code>: <code>local</code> (the default) anchors the frame to the filter region, so that it moves with the
+element.  <code>scene</code> anchors it to the page, so that a moving element leaves a trail in place.  Sets
+<class name="FeedbackFX" field="CoordinateSpace">FeedbackFX.CoordinateSpace</class>.</li>
+</list>
+<p>The class attributes also accept the <code>xvg:</code> prefix.  The shared <code>x</code>, <code>y</code>, <code>width</code>, <code>height</code>, <code>result</code> and <code>color-interpolation-filters</code> attributes apply as they do to standard primitives.  The default subregion is the filter region rather than the subregion of <code>in</code>, so a small seed does not confine the simulation.  Invalid attribute values log a warning and retain their defaults.  In SVG1 and SVG2 compliance modes, a filter that contains the element is not drawn.  Other renderers do not draw the element.</p>
+<p>Each draw advances the effect by one frame, so the rate of change follows the rate at which the document is redrawn.  Each element with an animated filter should use its own filter, because the filter retains a single frame regardless of how many elements refer to it.  The retained frame is not saved with the document.</p>
+<p>The first filter below leaves a fading trail behind a moving element.  Its filter region covers the page, because the trail is only drawn within the region and a region relative to the element moves with it.  The second advances a ripple simulation by one step per draw, starting from a small drop at the centre.  It keeps the two previous height fields, with <code>prev2</code> retaining <code>prev1</code> and <code>prev1</code> retaining the next state of the wave, and lights the result.</p>
+<pre>&lt;defs xmlns:xvg=&quot;http://www.kotuku.dev/xmlns/svg&quot;&gt;
+  &lt;filter id=&quot;trail&quot; filterUnits=&quot;userSpaceOnUse&quot; x=&quot;0&quot; y=&quot;0&quot; width=&quot;100%&quot; height=&quot;100%&quot;&gt;
+    &lt;xvg:feFeedback in=&quot;none&quot; decay=&quot;0.9&quot; coordinateSpace=&quot;scene&quot; result=&quot;history&quot;/&gt;
+    &lt;feMerge&gt;
+      &lt;feMergeNode in=&quot;history&quot;/&gt;
+      &lt;feMergeNode in=&quot;SourceGraphic&quot;/&gt;
+    &lt;/feMerge&gt;
+  &lt;/filter&gt;
+  &lt;filter id=&quot;ripples&quot;&gt;
+    &lt;xvg:feMath in=&quot;none&quot; valueA=&quot;1&quot; valueB=&quot;0&quot; x=&quot;48%&quot; y=&quot;48%&quot; width=&quot;4%&quot; height=&quot;4%&quot; result=&quot;drop&quot;/&gt;
+    &lt;xvg:feFeedback in=&quot;none&quot; outputMode=&quot;scalar&quot; source=&quot;prev1&quot; result=&quot;prev2&quot;/&gt;
+    &lt;xvg:feFeedback in=&quot;drop&quot; outputMode=&quot;scalar&quot; source=&quot;wave&quot; result=&quot;prev1&quot;/&gt;
+    &lt;feConvolveMatrix in=&quot;prev1&quot; order=&quot;3&quot; kernelMatrix=&quot;0 1 0 1 -4 1 0 1 0&quot; divisor=&quot;1&quot; edgeMode=&quot;none&quot;
+      result=&quot;laplacian&quot;/&gt;
+    &lt;xvg:feMath in=&quot;prev1&quot; valueB=&quot;2&quot; operator=&quot;multiply&quot; result=&quot;twice&quot;/&gt;
+    &lt;xvg:feMath in=&quot;twice&quot; in2=&quot;prev2&quot; operator=&quot;subtract&quot; result=&quot;step&quot;/&gt;
+    &lt;xvg:feMath in=&quot;laplacian&quot; valueB=&quot;0.25&quot; operator=&quot;multiply&quot; result=&quot;spread&quot;/&gt;
+    &lt;xvg:feMath in=&quot;step&quot; in2=&quot;spread&quot; operator=&quot;add&quot; result=&quot;sum&quot;/&gt;
+    &lt;xvg:feMath in=&quot;sum&quot; valueB=&quot;0.99&quot; operator=&quot;multiply&quot; result=&quot;wave&quot;/&gt;
+    &lt;feDiffuseLighting in=&quot;wave&quot; surfaceScale=&quot;4&quot;&gt;
+      &lt;feDistantLight azimuth=&quot;225&quot; elevation=&quot;45&quot;/&gt;
+    &lt;/feDiffuseLighting&gt;
+  &lt;/filter&gt;
+&lt;/defs&gt;
+</pre>
 <p>The <code>xvg:feRefraction</code> element refracts its input through a transparent surface defined by a height field, with <class name="RefractionFX">RefractionFX</class>.  The slope of the surface bends each viewing ray by Snell's law, so a raised dome magnifies like a convex lens and ripples distort like the surface of water.  Its attributes are unprefixed:</p>
 <list type="bullet">
 <li><code>in</code>: the colour image beneath the surface, as for standard primitives.  Sets <class name="FilterEffect" field="Input">FilterEffect.Input</class>.</li>

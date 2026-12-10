@@ -33,6 +33,7 @@ ERR init_convolvefx(OBJECTPTR &);
 ERR init_customfx(OBJECTPTR &);
 ERR init_displacementfx(OBJECTPTR &);
 ERR init_edgefx(OBJECTPTR &);
+ERR init_feedbackfx(OBJECTPTR &);
 ERR init_filter(OBJECTPTR &);
 ERR init_filtercurve(OBJECTPTR &);
 ERR init_filtereffect(OBJECTPTR &);
@@ -103,7 +104,8 @@ static struct filter_class_registration {
    { init_flowfx },
    { init_weavefx },
    { init_edgefx },
-   { init_symmetryfx }
+   { init_symmetryfx },
+   { init_feedbackfx }
 };
 
 static OBJECTPTR modDisplay = nullptr;

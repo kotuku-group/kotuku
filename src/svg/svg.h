@@ -258,6 +258,10 @@ class extSVG : public objSVG {
    double anim_clock() const;
 };
 
+// Each xvg:feFeedback with a 'source' attribute, resolved once the filter's results are known.
+
+using feedback_sources = std::vector<std::pair<objFeedbackFX *, std::string>>;
+
 struct svgState {
    std::string m_colour;       // currentColor value, initialised to SVG.Colour
    OBJECTID m_style_parent = 0;
@@ -386,6 +390,7 @@ private:
    ERR  parse_fe_displacement_map(objVectorFilter *, XTag &) noexcept;
    ERR  parse_fe_contour(objVectorFilter *, XTag &) noexcept;
    ERR  parse_fe_edge(objVectorFilter *, XTag &) noexcept;
+   ERR  parse_fe_feedback(objVectorFilter *, XTag &, feedback_sources &) noexcept;
    ERR  parse_fe_flood(objVectorFilter *, XTag &) noexcept;
    ERR  parse_fe_flow(objVectorFilter *, XTag &) noexcept;
    void bind_direction_field(objFilterEffect *, XTag &, std::string_view) noexcept;
@@ -557,6 +562,7 @@ inline constexpr auto SVF_feDropShadow        = kt::strhash("feDropShadow");
 inline constexpr auto SVF_feEdge              = kt::strhash("feEdge");
 inline constexpr auto SVF_feFlood             = kt::strhash("feFlood");
 inline constexpr auto SVF_feFlow              = kt::strhash("feFlow");
+inline constexpr auto SVF_feFeedback          = kt::strhash("feFeedback");
 inline constexpr auto SVF_feGabor             = kt::strhash("feGabor");
 inline constexpr auto SVF_feGaussianBlur      = kt::strhash("feGaussianBlur");
 inline constexpr auto SVF_feGradientMap       = kt::strhash("feGradientMap");
@@ -675,6 +681,7 @@ inline constexpr auto SVF_kotuku_feCellStructure = kt::strhash("xvg:feCellStruct
 inline constexpr auto SVF_kotuku_feChannel    = kt::strhash("xvg:feChannel");
 inline constexpr auto SVF_kotuku_feContour    = kt::strhash("xvg:feContour");
 inline constexpr auto SVF_kotuku_feEdge       = kt::strhash("xvg:feEdge");
+inline constexpr auto SVF_kotuku_feFeedback   = kt::strhash("xvg:feFeedback");
 inline constexpr auto SVF_kotuku_feFlow       = kt::strhash("xvg:feFlow");
 inline constexpr auto SVF_kotuku_feFractalNoise = kt::strhash("xvg:feFractalNoise");
 inline constexpr auto SVF_kotuku_feGabor      = kt::strhash("xvg:feGabor");

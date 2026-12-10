@@ -129,6 +129,11 @@ end
    assert((total > 0) and (passed is total), f'Passed {passed} of {total} filter:resample unit tests.')
 end
 
+@Test function FeedbackUnitTests()
+   local passed, total = mod.test('filter', 'filter:feedback')
+   assert((total > 0) and (passed is total), f'Passed {passed} of {total} filter:feedback unit tests.')
+end
+
 @Test function CurveUnitTests()
    local passed, total = mod.test('filter', 'filter:curve')
    assert(total > 0, 'No filter:curve unit tests were run; the module must be built with UNIT_TESTS=ON.')

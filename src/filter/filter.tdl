@@ -88,6 +88,15 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     "NATIVE: BlurFX preserves its input format, including scalar and vector floats.",
     "VECTOR: Produce a two-component VECTOR_F32 floating-point surface.")
 
+  enums("FBR", { type="int", start=0, comment="Geometry change policies for FeedbackFX." },
+    "RESET: Discard the retained frame and seed the next frame from the input.",
+    "PRESERVE: Keep the overlapping pixels of the retained frame and seed newly exposed pixels from the input.",
+    "RESAMPLE: Bilinearly resample the retained frame to the new dimensions.")
+
+  enums("FBC", { type="int", start=0, comment="Coordinate anchoring of the frame retained by FeedbackFX." },
+    "LOCAL: Anchor retained pixels to the filter region, so that the frame moves with the client vector.",
+    "SCENE: Anchor retained pixels to the scene's device pixels, leaving trails in place as the client moves.")
+
   enums("TB", { type="int", start=0, "Function identifier for TurbulenceFX." },
     "TURBULENCE: Use the standard turbulence function.",
     "NOISE: Use the fractal noise function.",
@@ -724,6 +733,17 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     ~int(FDM) Method
     ~int(EOM) OutputMode
     ~int(FEM) EdgeMode
+  ]])
+
+  klass('FeedbackFX', {
+    base='FilterEffect', src='classes/filter_feedback.cpp', output='classes/filter_feedback_def.c',
+    comment='Retains a frame of the pipeline for use by the next draw.', extended=true,
+    references={ 'FOM', 'FBR', 'FBC' }
+  }, [[
+    ~int(FOM) OutputMode
+    ~int(FBR) ResizeMode
+    ~int(FBC) CoordinateSpace
+    ~obj(FilterEffect) FeedbackSource
   ]])
 
   klass('FloodFX', {

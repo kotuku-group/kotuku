@@ -1,0 +1,176 @@
+<?xml version="1.0"?>
+<?xml-stylesheet type="text/xsl" href="class.xsl"?>
+
+<book>
+  <info>
+    <name>FeedbackFX</name>
+    <type>class</type>
+    <module>Filter</module>
+    <comment>Feeds a frame of the pipeline back into the next draw.</comment>
+    <version>1</version>
+    <id>4008139b</id>
+    <idstring>FEEDBACKFX</idstring>
+    <category>Graphics</category>
+    <copyright>Paul Manias © 2010-2026</copyright>
+    <description>
+<p>FeedbackFX retains a frame of the filter pipeline at the end of each successful draw and outputs it on the next one. This allows stateful effects that evolve over successive draws, such as motion trails, ink diffusion, ripple simulations and progressive reaction-diffusion.</p>
+<p>The frame retained is the result of the <fl>FeedbackSource</fl> effect, or the final result of the filter if <fl>FeedbackSource</fl> is not set.  The source can follow the FeedbackFX in the pipeline, because it is read only once the draw has completed.  A draw that fails or is repeated by the renderer leaves the retained frame unchanged.</p>
+<p>Until a frame has been retained, the effect outputs its <class name="FilterEffect" field="Input">FilterEffect.Input</class>, which seeds the first frame. If <class name="FilterEffect" field="SourceType">FilterEffect.SourceType</class> is <code>NONE</code>, the first frame is transparent for images and zero for numerical surfaces. A frame is also seeded from the <class name="FilterEffect" field="Input">FilterEffect.Input</class> after <action>Reset</action> or a change of format.  <fl>CoordinateSpace</fl> controls alignment and <fl>ResizeMode</fl> controls how the frame adapts to a change in dimensions or transform.</p>
+<p>Retained frames count towards the storage that a <class name="VectorFilter">VectorFilter</class> may hold between draws.  A frame that would exceed that limit causes the draw to fail with <code>ERR::AllocMemory</code>, leaving the previous frame in place.</p>
+<p>Each animated vector should use its own <class name="VectorFilter">VectorFilter</class>, because a FeedbackFX holds a single frame regardless of how many vectors use the filter.</p>
+<p>FeedbackFX is a Kōtuku extension that requires a <class name="VectorScene" field="Compliance">VectorScene.Compliance</class> of <code>NONE</code>.  SVG documents can use the effect with the <code>xvg:feFeedback</code> element.  Refer to the <class name="SVG">SVG</class> class for its attributes.</p></description>
+    <source>
+      <file path="classes/">filter_feedback.cpp</file>
+    </source>
+  </info>
+
+  <actions>
+    <action>
+      <name>Draw</name>
+      <comment>Draws object graphics to drawable areas.</comment>
+      <prototype>ERR acDraw(*Object, DOUBLE X, DOUBLE Y, DOUBLE Width, DOUBLE Height)</prototype>
+      <tiriPrototype>err = Object.acDraw(X:num, Y:num, Width:num, Height:num)</tiriPrototype>
+      <input>
+        <param type="INT" name="X">The X position of the region to be drawn.</param>
+        <param type="INT" name="Y">The Y position of the region to be drawn.</param>
+        <param type="INT" name="Width">The width of the region to be drawn.</param>
+        <param type="INT" name="Height">The height of the region to be drawn.</param>
+      </input>
+    </action>
+
+    <action>
+      <name>Reset</name>
+      <comment>Discards the retained frame.</comment>
+      <prototype>ERR acReset(*Object)</prototype>
+      <tiriPrototype>err = Object.acReset()</tiriPrototype>
+      <description>
+<p>Reset releases the retained frame and sets <fl>FrameCount</fl> to zero.  The next draw is seeded from the <class name="FilterEffect" field="Input">FilterEffect.Input</class>.</p>
+      </description>
+      <result>
+        <error code="Okay">Operation successful.</error>
+        <error code="InUse">The parent filter is drawing.</error>
+        <error code="TimeOut">The parent VectorFilter is locked by another thread.</error>
+      </result>
+    </action>
+
+  </actions>
+
+  <fields>
+    <field>
+      <name>CoordinateSpace</name>
+      <comment>Anchors the retained frame to the filter region or to the scene.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="FBC">FBC</type>
+      <description>
+<p><code>LOCAL</code>, the default, anchors the retained frame to the filter region, so that the frame moves with the client vector.  The full filter region is processed where its surface can be allocated.</p>
+<p><code>SCENE</code> anchors the retained frame to the scene's device pixels, so that a moving vector leaves its trail in place. Pixels that the retained frame does not cover are seeded from the <class name="FilterEffect" field="Input">FilterEffect.Input</class>.</p>
+<types lookup="FBC"/>
+      </description>
+    </field>
+
+    <field>
+      <name>Decay</name>
+      <comment>Scales the retained frame as it is output.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>Decay is applied to the retained frame each time that it is output, in the range <code>[0, 1]</code>.  The default of <code>1.0</code> outputs the frame unaltered.  Images fade towards transparency without darkening their colour, and normal maps fade towards a flat surface.  Numerical surfaces are multiplied by the Decay, so a value repeatedly fed back decays geometrically.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>FeedbackSource</name>
+      <comment>The effect whose result is retained at the end of each draw.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type class="FilterEffect">*FilterEffect</type>
+      <description>
+<p>FeedbackSource names an effect of the same filter whose result is retained for the next draw.  It may precede or follow the FeedbackFX.  If it is not set, the final result of the filter is retained.  The source must produce the same format as the FeedbackFX and use the same <class name="FilterEffect" field="ResolutionScale">FilterEffect.ResolutionScale</class>, otherwise the filter fails to draw with <code>ERR::NoSupport</code>.  A final effect can only be retained at a ResolutionScale of <code>1.0</code>.</p>
+<p>The reference is cleared if the source is removed from the filter.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>FrameCount</name>
+      <comment>The number of frames retained since the effect was created or reset.</comment>
+      <access read="G">Get</access>
+      <type>INT64</type>
+      <description>
+<p>FrameCount is zero until a draw has retained a frame.  It increases by one with each successful draw.  A change of format or a geometry change that resets the frame restarts the count at one.  The count stays fixed while the effect is <fl>Paused</fl>.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>HasState</name>
+      <comment>True if a retained frame is resident.</comment>
+      <access read="G">Get</access>
+      <type>INT</type>
+    </field>
+
+    <field>
+      <name>OutputMode</name>
+      <comment>Selects the format of the retained frame.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="FOM">FOM</type>
+      <description>
+<p><code>NATIVE</code>, the default, uses the format of the <class name="FilterEffect" field="Input">FilterEffect.Input</class>, or <code>IMAGE</code> if the input is unset or a standard source.  <code>IMAGE</code> retains an RGBA8 image.  <code>SCALAR</code> and <code>VECTOR</code> retain <code>SCALAR_F32</code> and <code>VECTOR_F32</code> surfaces, and require an <class name="FilterEffect" field="Input">FilterEffect.Input</class> of the same format if one is set.</p>
+<types lookup="FOM"/>
+      </description>
+    </field>
+
+    <field>
+      <name>Paused</name>
+      <comment>Outputs the retained frame without retaining a new one.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>INT</type>
+      <description>
+<p>While Paused is true, the effect outputs the retained frame on every draw, subject to <fl>Decay</fl>, and <fl>FrameCount</fl> does not change.  If no frame has been retained, the <class name="FilterEffect" field="Input">FilterEffect.Input</class> is output.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>ResizeMode</name>
+      <comment>Selects how the retained frame adapts to a change of geometry.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="FBR">FBR</type>
+      <description>
+<p>ResizeMode applies when the dimensions of the draw, or the scale or rotation of the client, change between draws. <code>RESET</code>, the default, seeds a new frame from the <class name="FilterEffect" field="Input">FilterEffect.Input</class>.  <code>PRESERVE</code> copies overlapping pixels in the chosen <fl>CoordinateSpace</fl> and seeds newly exposed pixels.  If the grid scale or linear transform changes, <code>PRESERVE</code> seeds a new frame.  <code>RESAMPLE</code> bilinearly maps the retained frame across the new dimensions.</p>
+<p>The preserved or resampled frame is subject to <fl>Decay</fl>.  A change of format always reseeds the frame.</p>
+<types lookup="FBR"/>
+      </description>
+    </field>
+
+    <field>
+      <name>XMLDef</name>
+      <comment>Describes the primitive using the <class name="FilterEffect" field="XMLDef">FilterEffect.XMLDef</class> format.</comment>
+      <access read="G">Get</access>
+      <type>STRING</type>
+      <description>
+<p>The element is <code>xvg:feFeedback</code>, with unprefixed attributes named after the fields.  Fields at their default values are omitted.  <class name="VectorFilter" field="EffectXML">VectorFilter.EffectXML</class> writes the <fl>FeedbackSource</fl> as a <code>source</code> reference, which may name a later primitive.  The retained frame is not serialised.</p>
+      </description>
+      <tags>caller-owns-result</tags>
+    </field>
+
+  </fields>
+  <types>
+    <constants lookup="FBC" comment="Coordinate anchoring of the frame retained by FeedbackFX.">
+      <const name="LOCAL">Anchor retained pixels to the filter region, so that the frame moves with the client vector.</const>
+      <const name="SCENE">Anchor retained pixels to the scene's device pixels, leaving trails in place as the client moves.</const>
+    </constants>
+
+    <constants lookup="FBR" comment="Geometry change policies for FeedbackFX.">
+      <const name="PRESERVE">Keep the overlapping pixels of the retained frame and seed newly exposed pixels from the input.</const>
+      <const name="RESAMPLE">Bilinearly resample the retained frame to the new dimensions.</const>
+      <const name="RESET">Discard the retained frame and seed the next frame from the input.</const>
+    </constants>
+
+    <constants lookup="FOM" comment="Output modes for numerical filter effects.">
+      <const name="HEIGHT">Produce a single-component SCALAR_F32 floating-point surface for numerical filter inputs.</const>
+      <const name="IMAGE">Produce the usual RGBA8 colour image.</const>
+      <const name="NATIVE">BlurFX preserves its input format, including scalar and vector floats.</const>
+      <const name="VECTOR">Produce a two-component VECTOR_F32 floating-point surface.</const>
+    </constants>
+
+  </types>
+  <structs>
+  </structs>
+</book>

@@ -25,6 +25,7 @@ class objDisplacementFX;
 class objCustomFX;
 class objContourFX;
 class objEdgeFX;
+class objFeedbackFX;
 class objFloodFX;
 class objFlowFX;
 class objGradientMapFX;
@@ -175,6 +176,23 @@ enum class FOM : int {
    SCALAR = 1,
    NATIVE = 2,
    VECTOR = 3,
+};
+
+// Geometry change policies for FeedbackFX.
+
+enum class FBR : int {
+   NIL = 0,
+   RESET = 0,
+   PRESERVE = 1,
+   RESAMPLE = 2,
+};
+
+// Coordinate anchoring of the frame retained by FeedbackFX.
+
+enum class FBC : int {
+   NIL = 0,
+   LOCAL = 0,
+   SCENE = 1,
 };
 
 enum class TB : int {
@@ -3361,6 +3379,116 @@ class objEdgeFX : public objFilterEffect {
    inline ERR setHeightScale(const Unit Value) noexcept {
       auto field = &this->Class->Dictionary[20];
       return field->WriteValue(this, field, FD_UNIT, &Value);
+   }
+
+};
+
+// FeedbackFX class definition
+
+#define VER_FEEDBACKFX (1.000000)
+
+class objFeedbackFX : public objFilterEffect {
+   public:
+   static constexpr CLASSID CLASS_ID = CLASSID::FEEDBACKFX;
+   static constexpr CSTRING CLASS_NAME = "FeedbackFX";
+
+   using create = kt::Create<objFeedbackFX>;
+   objFeedbackFX(objMetaClass *pClass, OBJECTID pUID) noexcept : objFilterEffect(pClass, pUID) {}
+
+   // Action stubs
+
+   inline ERR draw() noexcept { return Action(AC::Draw, this, nullptr); }
+   inline ERR drawArea(int X, int Y, int Width, int Height) noexcept {
+      struct acDraw args = { X, Y, Width, Height };
+      return Action(AC::Draw, this, &args);
+   }
+   inline ERR reset() noexcept { return Action(AC::Reset, this, nullptr); }
+   inline ERR init() noexcept { return InitObject(this); }
+
+   // Customised field getting
+
+   inline ERR getOutputMode(FOM &Value) noexcept {
+      Value = *((FOM *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 8));
+      return ERR::Okay;
+   }
+
+   inline ERR getResizeMode(FBR &Value) noexcept {
+      Value = *((FBR *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 12));
+      return ERR::Okay;
+   }
+
+   inline ERR getCoordinateSpace(FBC &Value) noexcept {
+      Value = *((FBC *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 16));
+      return ERR::Okay;
+   }
+
+   inline ERR getFeedbackSource(objFilterEffect * &Value) noexcept {
+      auto field = &this->Class->Dictionary[24];
+      return field->GetValue(this, &Value);
+   }
+
+   inline ERR getDecay(double &Value) noexcept {
+      Value = *((double *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 0));
+      return ERR::Okay;
+   }
+
+   inline ERR getPaused(int &Value) noexcept {
+      Value = *((int *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 20));
+      return ERR::Okay;
+   }
+
+   inline ERR getFrameCount(int64_t &Value) noexcept {
+      auto field = &this->Class->Dictionary[25];
+      SetObjectContext(this, field, AC::NIL);
+      auto error = field->GetValue(this, &Value);
+      RestoreObjectContext();
+      return error;
+   }
+
+   inline ERR getHasState(int &Value) noexcept {
+      auto field = &this->Class->Dictionary[23];
+      SetObjectContext(this, field, AC::NIL);
+      auto error = field->GetValue(this, &Value);
+      RestoreObjectContext();
+      return error;
+   }
+
+   inline ERR getXMLDef(std::string &Value) noexcept {
+      auto field = &this->Class->Dictionary[7];
+      return field->GetValue(this, &Value);
+   }
+
+
+   // Customised field setting
+
+   inline ERR setOutputMode(const FOM Value) noexcept {
+      auto field = &this->Class->Dictionary[22];
+      return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
+   inline ERR setResizeMode(const FBR Value) noexcept {
+      auto field = &this->Class->Dictionary[26];
+      return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
+   inline ERR setCoordinateSpace(const FBC Value) noexcept {
+      auto field = &this->Class->Dictionary[21];
+      return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
+   inline ERR setFeedbackSource(objFilterEffect * Value) noexcept {
+      auto field = &this->Class->Dictionary[24];
+      return field->WriteValue(this, field, 0x08100309, Value);
+   }
+
+   inline ERR setDecay(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[20];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
+   inline ERR setPaused(const int Value) noexcept {
+      auto field = &this->Class->Dictionary[27];
+      return field->WriteValue(this, field, FD_INT, &Value);
    }
 
 };

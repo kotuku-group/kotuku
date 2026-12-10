@@ -50,6 +50,58 @@ static ERR diagnose_filter_order(const filter_plan &Plan, const extFilterEffect 
 }
 
 //********************************************************************************************************************
+// Resolves the frame that each FeedbackFX retains at the end of the draw.  The capture is not an input of the
+// FeedbackFX step, so it can name a later effect without forming a cycle in the single-frame graph.  It holds a
+// consumer count on its source until commit_filter_feedback() runs, or until an aborted draw releases every step.
+//
+// Commit happens after the final result has been resolved, which adapts a scaled final step to the composition grid.
+// A final step can only be captured on the composition grid for this reason.
+
+static ERR plan_feedback_captures(filter_plan &Plan, const filter_positions &Positions)
+{
+   kt::Log log("FilterPlan");
+
+   for (auto &step : Plan.Steps) {
+      const auto effect = step.Effect;
+      if (effect->classID() != CLASSID::FEEDBACKFX) continue;
+
+      objFilterEffect *source_effect;
+      bool paused;
+      feedbackfx_capture_settings(effect, source_effect, paused);
+
+      auto source = Plan.Final;
+      if (source_effect) {
+         if (source_effect IS effect) {
+            log.warning("%s #%d FeedbackSource: self-reference.", effect->className(), effect->UID);
+            return ERR::Recursion;
+         }
+
+         const auto position = Positions.find(source_effect);
+         if ((position IS Positions.end()) or (source_effect->Owner != effect->Filter) or
+             source_effect->collecting()) {
+            log.warning("%s #%d FeedbackSource: reference must name a live sibling (producer #%d).",
+               effect->className(), effect->UID, source_effect->UID);
+            return ERR::InvalidValue;
+         }
+         source = &Plan.Steps[position->second];
+      }
+
+      if ((source->Format != step.Format) or (source->Scale != step.Scale) or
+          ((source IS Plan.Final) and (source->Scale != 1.0))) {
+         log.warning("%s #%d FeedbackSource: effect #%d does not match the format and resolution of the frame.",
+            effect->className(), effect->UID, source->Effect->UID);
+         return ERR::NoSupport;
+      }
+
+      if (paused) continue;
+      Plan.FeedbackCaptures.push_back({ &step, source });
+      source->Consumers++;
+   }
+
+   return ERR::Okay;
+}
+
+//********************************************************************************************************************
 // Validates the filter's effects and builds the draw plan.  The first pass checks each effect, sizes the input
 // array and enforces the resource limits.  The second pass resolves every input binding, counts consumers for
 // producers and standard sources, and detects references that do not precede their consumer.
@@ -75,6 +127,11 @@ ERR prepare_filter_plan(extVectorFilter *Filter, filter_plan &Plan, bool SceneOu
          log.warning("%s #%d is not an initialised, live child of filter #%d.", effect->className(), effect->UID,
             Filter->UID);
          return ERR::InvalidState;
+      }
+
+      if ((effect->classID() IS CLASSID::FEEDBACKFX) and Filter->Scene and (Filter->Scene->Compliance != VSC::NONE)) {
+         log.warning("%s #%d requires scene Compliance NONE.", effect->className(), effect->UID);
+         return ERR::NoSupport;
       }
 
       if (effect->ResolutionScale != 1.0) {
@@ -247,7 +304,8 @@ ERR prepare_filter_plan(extVectorFilter *Filter, filter_plan &Plan, bool SceneOu
          case filter_inputs::SINGLE:
             if (auto error = add_input(effect->SourceType, effect->Input, filter_input_role::INPUT, 0,
                 { .Kind = operation.Primary, .ContributesRegion = operation.InputRegion,
-                  .Optional = operation.PrimaryOptional }); error != ERR::Okay) {
+                  .Optional = operation.PrimaryOptional, .NativeOnly = operation.PrimaryNativeOnly });
+                error != ERR::Okay) {
                return error;
             }
 
@@ -325,5 +383,5 @@ ERR prepare_filter_plan(extVectorFilter *Filter, filter_plan &Plan, bool SceneOu
    }
 
    if (forward_input) return diagnose_filter_order(Plan, forward_consumer, *forward_input);
-   return ERR::Okay;
+   return plan_feedback_captures(Plan, positions);
 }

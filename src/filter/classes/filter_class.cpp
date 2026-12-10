@@ -88,6 +88,7 @@ extVectorFilter::~extVectorFilter()
    for (auto effect : detached) {
       ids.push_back(effect->UID);
       clear_filter_references(effect);
+      release_feedbackfx_state(effect);
       effect->Filter = nullptr;
       effect->Prev   = effect->Next = nullptr;
       effect->Target = nullptr;
@@ -99,6 +100,7 @@ extVectorFilter::~extVectorFilter()
    if (StepCache) StepCache->clear();
    auto surfaces = std::exchange(FreeSurfaces, nullptr);
    SurfaceBytes = 0;
+   FeedbackBytes = 0;
    auto source_scene = std::exchange(SourceScene, nullptr);
    while (surfaces) {
       auto slot = surfaces;
@@ -161,6 +163,14 @@ static ERR VECTORFILTER_GetKey(extVectorFilter *Self, struct acGetKey *Args)
    #ifdef UNIT_TESTS
       if (key IS "@test-cache-bytes") {
          value = std::to_string(Self->StepCache ? Self->StepCache->bytes() : 0);
+         return ERR::Okay;
+      }
+      if (key IS "@test-feedback-bytes") {
+         value = std::to_string(Self->FeedbackBytes);
+         return ERR::Okay;
+      }
+      if (key IS "@test-surface-bytes") {
+         value = std::to_string(Self->SurfaceBytes);
          return ERR::Okay;
       }
    #endif
@@ -393,6 +403,7 @@ static ERR describe_filter_xml(extFilterEffect *Effect, filter_xml_element &Elem
       case CLASSID::CONVOLVEFX:     error = convolve_xml(*Effect, Element); break;
       case CLASSID::DISPLACEMENTFX: error = displacement_xml(*Effect, Element); break;
       case CLASSID::EDGEFX:         error = edge_xml(*Effect, Element); break;
+      case CLASSID::FEEDBACKFX:     error = feedback_xml(*Effect, Element); break;
       case CLASSID::FLOODFX:        error = flood_xml(*Effect, Element); break;
       case CLASSID::GABORFX:        error = gabor_xml(*Effect, Element); break;
       case CLASSID::FLOWFX:         error = flow_xml(*Effect, Element); break;
@@ -466,11 +477,35 @@ ERR bind_filter_xml_input(filter_xml_element &Element, CSTRING Attribute, VSF So
 }
 
 //********************************************************************************************************************
+// A FeedbackFX source is read after the draw, so unlike an input it can follow its consumer.  An unset source
+// retains the final result and is omitted.
+
+static ERR bind_feedback_xml(const extFilterEffect &Effect, filter_xml_element &Element,
+   const filter_positions &Positions, size_t Consumer, std::span<filter_xml_element> Graph)
+{
+   objFilterEffect *source;
+   bool paused;
+   feedbackfx_capture_settings(&Effect, source, paused);
+   if (not source) return ERR::Okay;
+
+   const auto position = Positions.find(source);
+   if ((position IS Positions.end()) or (position->second IS Consumer)) return ERR::InvalidValue;
+   const auto name = "effect" + std::to_string(position->second);
+   if (not Graph.empty()) Graph[position->second].Result = name;
+   Element.attribute("source", name);
+   return ERR::Okay;
+}
+
+//********************************************************************************************************************
 // Writes the same named attributes and child bindings for a single primitive and for the complete pipeline.
 
 static ERR bind_filter_xml_inputs(const extFilterEffect &Effect, filter_xml_element &Element,
    const filter_positions &Positions, size_t Consumer, std::span<filter_xml_element> Graph = {})
 {
+   if (Effect.Class->ClassID IS CLASSID::FEEDBACKFX) {
+      return bind_feedback_xml(Effect, Element, Positions, Consumer, Graph);
+   }
+
    const auto extension = Effect.FilterExtension;
    if (not extension) return ERR::Okay;
 
@@ -631,6 +666,7 @@ ERR FILTEREFFECT_GET_XMLDef(extFilterEffect *Self, std::string &Value)
       return Input.Source IS VSF::REFERENCE;
    });
    if (has_input_references or (not bindings.empty()) or
+       (Self->Filter and (Self->classID() IS CLASSID::FEEDBACKFX)) or
        (Self->Filter and extension and (extension->BindXML or (not extension->Curves.empty())))) {
       if (not Self->Filter) return ERR::InvalidState;
       positions = filter_xml_positions(Self->Filter->Effects);
