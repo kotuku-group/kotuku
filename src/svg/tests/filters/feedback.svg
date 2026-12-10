@@ -146,9 +146,10 @@
       <circle cx="201" cy="196" r="0.8"/><circle cx="257" cy="72" r="0.6"/><circle cx="18" cy="129" r="0.7"/>
       <circle cx="240" cy="148" r="0.5"/><circle cx="116" cy="102" r="0.5"/>
     </g>
+
     <g filter="url(#comets)">
       <circle r="5" fill="#ffd46b">
-        <animateMotion dur="4s" repeatCount="indefinite"
+        <animateMotion dur="8s" repeatCount="indefinite"
           path="M144 111m-110 0a110 70 0 1 0 220 0a110 70 0 1 0 -220 0"/>
       </circle>
       <circle r="4" fill="#6be3ff">

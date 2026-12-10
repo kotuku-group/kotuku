@@ -295,6 +295,38 @@ end
    end
 end
 
+@Test function UncoveredAndSkippedFramesAreCleared()
+   for format in values(array<int> { FOM_IMAGE, FOM_SCALAR, FOM_VECTOR }) do
+      local scene <close> = makeScene()
+      local filter = makeFilter(scene)
+      local image = format is FOM_IMAGE
+      local components = image ? 4 : ((format is FOM_VECTOR) ? 2 : 1)
+      local seed = image ? filter.new('FloodFX', { colour='white' }) :
+         filter.new('MathFX', { sourceType=VSF_NONE, valueA={1, 1}, valueB={0}, outputMode=format })
+      local feedback = filter.new('FeedbackFX', { input=seed, outputMode=format, resizeMode=FBR_PRESERVE })
+
+      -- Prime a large target and the surface pool, then replace the retained frame with a smaller one.
+      evaluate(filter, 4, 3, components)
+      evaluate(filter, 2, 2, components)
+      feedback.sourceType = VSF_NONE
+      local grown = evaluate(filter, 4, 3, components)
+      for y in {0 to 3} do
+         for x in {0 to 4} do
+            local expected = (x < 2 and y < 2) ? 1 : 0
+            for c in {0 to components} do
+               assert(grown[(y * 4 + x) * components + c] is expected,
+                  f'Format {format}, pixel ({x},{y}), component {c} must be {expected}')
+            end
+         end
+      end
+
+      feedback.width = 0
+      local blank = evaluate(filter, 4, 3, components)
+      assert(blank.all(Value => Value is 0), f'Format {format} must output zero when its Draw is skipped')
+      expectFrame(feedback, 4)
+   end
+end
+
 @Test function CoordinateSpaceFollowsClientOrScene()
    for space in values(array<int> { FBC_LOCAL, FBC_SCENE }) do
       local scene <close> = makeScene(8, 4)
@@ -469,6 +501,76 @@ function testCounter(Object:obj, Key:str):num
    return tonumber(value)
 end
 
+@Test function PausedFeedbackCachesRetainedFrames()
+   local scene <close> = makeScene()
+   local filter = makeFilter(scene)
+   local seed = filter.new('FeedbackFX', { sourceType=VSF_NONE, outputMode=FOM_SCALAR })
+   local feedback = filter.new('FeedbackFX', { input=seed, outputMode=FOM_SCALAR })
+   local sum = filter.new('MathFX', { input=feedback, valueB={0.25}, outputMode=FOM_SCALAR })
+
+   assert(evaluate(filter, 4, 2, 1)[0] is 0.25, 'Retain the initial sum')
+   feedback.paused = 1
+   assert(evaluate(filter, 4, 2, 1)[0] is 0.5, 'Warm the cache with the paused frame')
+   local counters = sum.acGetKey('@test-draw-count') is ERR_Okay
+   local count = counters ? testCounter(sum, '@test-draw-count') : 0
+   assert(evaluate(filter, 4, 2, 1)[0] is 0.5, 'The fully covered target ignores changes to its volatile seed')
+   if counters then
+      assert(testCounter(sum, '@test-draw-count') is count, 'The downstream step must reuse its cached result')
+   end
+   expectFrame(seed, 3)
+   expectFrame(feedback, 1)
+
+   feedback.decay = 0.5
+   assert(evaluate(filter, 4, 2, 1)[0] is 0.375, 'A decay edit must invalidate the cached result')
+   check feedback.acReset()
+   assert(evaluate(filter, 4, 2, 1)[0] is 0.625, 'Reset must expose the current upstream seed')
+   assert(evaluate(filter, 4, 2, 1)[0] is 0.875, 'The volatile seed prevents stale hits while no frame is retained')
+   expectFrame(feedback, 0)
+
+   feedback.paused = 0
+   assert(evaluate(filter, 4, 2, 1)[0] is 1.125, 'Resume must retain the new frame')
+   feedback.paused = 1
+   assert(evaluate(filter, 4, 2, 1)[0] is 0.8125, 'Pause again must read the newer retained pixels')
+   expectFrame(feedback, 1)
+end
+
+@Test function PausedFeedbackTracksSeedInExposedStrips()
+   local scene <close> = makeScene()
+   local filter = makeFilter(scene)
+   local feedback = filter.new('FeedbackFX', { sourceType=VSF_GRAPHIC, resizeMode=FBR_PRESERVE })
+   local final = filter.new('OffsetFX', { input=feedback })
+   local source <close> = makeTarget(4, 3)
+   local small <close> = makeTarget(2, 2)
+   local large <close> = makeTarget(4, 3)
+
+   local _, red = check source.mtGetColour(255, 0, 0, 255)
+   check source.mtDrawRectangle(0, 0, 4, 3, red, BAF_FILL)
+   check filter.mtRenderTo(small, source)
+   feedback.paused = 1
+
+   local _, green = check source.mtGetColour(0, 255, 0, 255)
+   check source.mtDrawRectangle(0, 0, 4, 3, green, BAF_FILL)
+   check filter.mtRenderTo(large, source)
+   local counters = final.acGetKey('@test-draw-count') is ERR_Okay
+   local count = counters ? testCounter(final, '@test-draw-count') : 0
+   check filter.mtRenderTo(large, source)
+   if counters then
+      assert(testCounter(final, '@test-draw-count') is count, 'Identical exposed seed pixels allow a cache hit')
+   end
+   assert(rgba(large, 3, 2) is '0,255,0,255', 'The first expanded frame seeds the exposed corner')
+
+   local _, blue = check source.mtGetColour(0, 0, 255, 255)
+   check source.mtDrawRectangle(0, 0, 4, 3, blue, BAF_FILL)
+   check filter.mtRenderTo(large, source)
+   for y in {0 to 3} do
+      for x in {0 to 4} do
+         local expected = (x < 2 and y < 2) ? '255,0,0,255' : '0,0,255,255'
+         assert(rgba(large, x, y) is expected, f'Retained and newly seeded pixels must be correct at ({x},{y})')
+      end
+   end
+   expectFrame(feedback, 1)
+end
+
 @Test function FlowAdvectionReusesTheStaticField()
    local width, height = 8, 4
    local scene <close> = makeScene(width, height)
@@ -622,7 +724,7 @@ end
    check scene.mtAddDef('trail', filter)
    local rect = viewport.new('VectorRectangle', { x=1, y=1, width=1, height=1, fill='red', filter='url(#trail)' })
    local feedback = filter.new('FeedbackFX', { sourceType=VSF_NONE, decay=0.5, coordinateSpace=FBC_SCENE })
-   filter.new('CompositeFX', { sourceType=VSF_GRAPHIC, mix=feedback, operator=OP_OVER })
+   local composite = filter.new('CompositeFX', { sourceType=VSF_GRAPHIC, mix=feedback, operator=OP_OVER })
    local bitmap <close> = makeTarget(8, 4)
 
    for frame in {0 into 2} do
@@ -644,5 +746,16 @@ end
    drawScene(scene, bitmap)
    assert(rgba(bitmap, 1, 1) is '0,0,0,0' and rgba(bitmap, 3, 1) is '0,0,0,0', 'Reset must clear both old stamps')
    assert(rgba(bitmap, 5, 1) is '255,0,0,255', 'The live rectangle must start a fresh trail')
+   expectFrame(feedback, 1)
+
+   feedback.paused = 1
+   drawScene(scene, bitmap)
+   local counters = composite.acGetKey('@test-draw-count') is ERR_Okay
+   local count = counters ? testCounter(composite, '@test-draw-count') : 0
+   drawScene(scene, bitmap)
+   if counters then
+      assert(testCounter(composite, '@test-draw-count') is count, 'Scene composition must reuse the paused pipeline')
+   end
+   assert(rgba(bitmap, 5, 1) is '255,0,0,255', 'The cached scene result must compose correctly')
    expectFrame(feedback, 1)
 end

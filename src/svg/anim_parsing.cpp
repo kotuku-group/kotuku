@@ -286,58 +286,30 @@ static ERR set_anim_property(anim_base &Anim, const XTag &Tag, uint32_t Hash, co
          break;
       }
 
-      // Takes a semicolon-separated list of floating point values between 0 and 1 and indicates how far along
-      // the motion path the object shall move at the moment in time specified by corresponding 'keyTimes'
-      // value. Distance calculations use the user agent's distance along the path algorithm. Each progress
-      // value in the list corresponds to a value in the 'keyTimes' attribute list.
+      // Key times are non-decreasing fractions of the duration.  Motion key points give the fraction of the
+      // path length at each key time and can run backwards.  Keep the existing clamped keyTimes for callers
+      // that accept partial lists, while reporting invalid entries to callers that require matching pairs.
 
-      case SVF_keyPoints: {
-         Anim.key_points.clear();
-         int s, v = 0;
-         while (v < std::ssize(Value)) {
-            while (v < std::ssize(Value) and (Value[v] <= 0x20)) v++;
-            for (s=v; s < std::ssize(Value) and (Value[s] != ';'); s++);
-            std::string_view val = Value.substr(v, s-v);
-            double fv = 0;
-            auto [ ptr, error ] = std::from_chars(val.data(), val.data() + val.size(), fv);
-            if ((error IS std::errc()) and (ptr IS val.data() + val.size())) {
-               fv = std::clamp(fv, 0.0, 1.0);
-               Anim.key_points.push_back(fv);
-            }
-            v = s;
-            if ((v < std::ssize(Value)) and (Value[v] IS ';')) v++;
-         }
-         break;
-      }
-
-      // A semicolon-separated list of time values used to control the pacing of the animation. Each time in the
-      // list corresponds to a value in the 'values' attribute list, and defines when the value is used in the
-      // animation function. Each time value in the 'keyTimes' list is specified as a floating point value between
-      // 0 and 1 (inclusive), representing a proportional offset into the simple duration of the animation
-      // element.
-      //
-      // For animations specified with a 'values' list, the 'keyTimes' attribute if specified must have exactly as
-      // many values as there are in the 'values' attribute. For from/to/by animations, the 'keyTimes' attribute
-      // if specified must have two values.
-      //
-      // Each successive time value must be greater than or equal to the preceding time value.
-
+      case SVF_keyPoints:
       case SVF_keyTimes: {
-         Anim.timing.clear();
-         int s, v = 0;
-         double last_val = 0.0;
-         while (v < std::ssize(Value)) {
-            while (v < std::ssize(Value) and (Value[v] <= 0x20)) v++;
-            for (s=v; s < std::ssize(Value) and (Value[s] != ';'); s++);
-            std::string_view val = Value.substr(v, s-v);
-            if (auto value = kt::font_traits::parse_number(val)) {
-               last_val = std::clamp(*value, last_val, 1.0);
-               Anim.timing.push_back(last_val);
+         const bool times = Hash IS SVF_keyTimes;
+         auto &entries = times ? Anim.timing : Anim.key_points;
+         auto remaining = kt::font_traits::trim(Value);
+         bool valid = true;
+         entries.clear();
+         while (not remaining.empty()) {
+            const auto separator = remaining.find(';');
+            const double minimum = times and not entries.empty() ? entries.back() : 0.0;
+            if (auto value = kt::font_traits::parse_number(remaining.substr(0, separator))) {
+               if ((*value < minimum) or (*value > 1.0)) valid = false;
+               entries.push_back(std::clamp(*value, minimum, 1.0));
             }
-            v = s;
-            if ((v < std::ssize(Value)) and (Value[v] IS ';')) v++;
+            else valid = false;
+
+            if (separator IS std::string_view::npos) break;
+            remaining.remove_prefix(separator + 1);
          }
-         break;
+         return valid ? ERR::Okay : ERR::InvalidValue;
       }
 
       // A set of Bezier control points associated with the 'keyTimes' list, defining a cubic Bezier function

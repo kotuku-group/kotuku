@@ -122,17 +122,19 @@ static std::string animation_path(objVectorPath &Path)
 
 double anim_motion::get_total_dist()
 {
-   if (total_dist != 0) return total_dist;
+   if ((total_dist != 0) or (not distances.empty())) return total_dist;
 
-   distances.clear();
-   total_dist = 0;
    if (not points.empty()) {
-      auto prev = points[0];
-      for (auto &pt : points) {
-         auto delta = prev - pt;
-         total_dist += delta;
+      auto next_subpath = subpath_starts.begin();
+      distances.push_back(0);
+      for (size_t i = 1; i < points.size(); ++i) {
+         if ((next_subpath != subpath_starts.end()) and (i IS *next_subpath)) ++next_subpath;
+         else {
+            const auto &from = points[i - 1];
+            const auto &to = points[i];
+            total_dist += std::hypot(double(to.x) - from.x, double(to.y) - from.y);
+         }
          distances.push_back(total_dist);
-         prev = pt;
       }
    }
    else if (not values.empty()) {
@@ -338,14 +340,23 @@ double anim_base::interpolate_numeric(double From, double To, double Progress, d
 }
 
 //********************************************************************************************************************
+// Normalising a decimal boundary (e.g. 3.3s / 10s) can round just below its key time.
+
+static double key_time_progress(double Seek) noexcept
+{
+   return std::clamp(Seek + 8 * DBL_EPSILON * Seek, 0.0, 1.0);
+}
+
+//********************************************************************************************************************
 // Select the interval between two consecutive values and its local progress (Count >= 2).
 
 size_t anim_base::value_interval(size_t Count, double &Progress) const noexcept
 {
    if ((timing.size() IS Count) and (calc_mode != CMODE::PACED)) {
+      const double boundary = key_time_progress(seek);
       size_t index = 0;
-      while ((index + 2 < Count) and (seek >= timing[index+1])) index++;
-      Progress = interval_seek(seek, timing[index], timing[index+1]);
+      while ((index + 2 < Count) and (boundary >= timing[index+1])) index++;
+      Progress = interval_seek(std::max(seek, timing[index]), timing[index], timing[index+1]);
       return index;
    }
 
@@ -360,8 +371,7 @@ size_t anim_base::value_interval(size_t Count, double &Progress) const noexcept
 
 size_t anim_base::discrete_index(size_t Count) const noexcept
 {
-   // Normalising a decimal boundary (e.g. 3.3s / 10s) can round just below its key time.
-   const double progress = std::clamp(seek + 8 * DBL_EPSILON * seek, 0.0, 1.0);
+   const double progress = key_time_progress(seek);
    if (timing.size() IS Count) {
       return std::upper_bound(timing.begin() + 1, timing.end(), progress) - timing.begin() - 1;
    }

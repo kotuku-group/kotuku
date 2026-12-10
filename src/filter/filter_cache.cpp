@@ -133,6 +133,9 @@ filter_cache_key compute_step_cache_key(const filter_render_context &Render, con
    if (Step.Effect) {
       hasher.mix_i32(Step.Effect->UID);
       hasher.mix_u64(Step.Effect->EditRevision);
+      if (Step.Effect->Class and (Step.Effect->classID() IS CLASSID::FEEDBACKFX)) {
+         hasher.mix_u64(feedbackfx_state_revision(Step.Effect));
+      }
    }
    else {
       hasher.mix_i32(0);

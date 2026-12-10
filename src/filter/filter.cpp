@@ -41,7 +41,9 @@ void filter_unit_tests(std::string_view Options, int &Passed, int &Total)
 static bool normal_map_result(const filter_step &Step)
 {
    if (Step.Operation.NormalMap) return true;
-   if (Step.Effect->classID() IS CLASSID::FEEDBACKFX) return feedbackfx_is_normal_map(Step.Effect);
+   if (Step.Effect->classID() IS CLASSID::FEEDBACKFX) {
+      return Step.Subregion.valid() and feedbackfx_is_normal_map(Step.Effect);
+   }
    if (Step.Operation.PropagatesNormalMap and (not Step.Inputs.empty())) {
       if (auto producer = Step.Inputs.front().Producer; producer) return producer->Result.NormalMap;
    }
@@ -176,17 +178,20 @@ struct filter_pass_cache {
 // Keys include geometry, the edit revision and the keys of bound inputs.  If Digests is set, standard sources
 // are captured before lookup so their content can be included.
 
-static ERR compute_filter_step_key(extVectorFilter *Self, filter_step &Step, filter_pass_cache &Caching, bool Digests)
+static ERR compute_filter_step_key(extVectorFilter *Self, filter_step &Step, filter_pass_cache &Caching, bool Digests,
+   bool ReadsInputs = true)
 {
    auto &keys = Caching.InputKeys;
    keys.clear();
-   for (const auto &input : Step.Inputs) {
-      filter_cache_key key;
-      if (auto producer = input.Producer; producer) key = producer->CacheKey;
-      else if (Digests and (input.Source >= VSF::GRAPHIC) and (input.Source <= VSF::BKGD_ALPHA)) {
-         if (auto error = standard_source_digest(Self, input.Source, key); error != ERR::Okay) return error;
+   if (ReadsInputs) {
+      for (const auto &input : Step.Inputs) {
+         filter_cache_key key;
+         if (auto producer = input.Producer; producer) key = producer->CacheKey;
+         else if (Digests and (input.Source >= VSF::GRAPHIC) and (input.Source <= VSF::BKGD_ALPHA)) {
+            if (auto error = standard_source_digest(Self, input.Source, key); error != ERR::Okay) return error;
+         }
+         keys.push_back(key);
       }
-      keys.push_back(key);
    }
    Step.CacheKey = compute_step_cache_key(*Self->Render, Step, effect_colour_space(Step.Effect), keys);
    return ERR::Okay;
@@ -253,10 +258,13 @@ static ERR execute_filter_step(extVectorFilter *Self, filter_step &Step, filter_
    // A step that is not cacheable, or that reads such a step, has a unique key so that its consumers always miss.
    // A content-keyed step is always drawn, and its key is completed from its output.
 
+   // A paused frame that covers the target is independent of its seed, even when that input is volatile.
+   const bool reads_inputs = (not Step.Operation.Cacheable) or (effect->classID() != CLASSID::FEEDBACKFX) or
+      feedbackfx_uses_seed(Step, render);
    Step.Volatile = (not Step.Operation.Cacheable) or has_filter_draw_subscribers(effect) or
-      std::ranges::any_of(Step.Inputs, [](const filter_input &Input) {
+      (reads_inputs and std::ranges::any_of(Step.Inputs, [](const filter_input &Input) {
          return Input.Producer and Input.Producer->Volatile;
-      });
+      }));
    auto cacheable = [&]() {
       return cache and (not Step.Volatile) and (not Step.Operation.ContentKeyed) and
          ((not render.CacheFinalOnly) or final);
@@ -266,7 +274,8 @@ static ERR execute_filter_step(extVectorFilter *Self, filter_step &Step, filter_
       if (auto error = compute_subregion(render, Step); error != ERR::Okay) return error;
 
       if (Step.Volatile) Step.CacheKey = filter_cache_key::nonce(++Self->CacheNonce);
-      else if (auto error = compute_filter_step_key(Self, Step, Caching, cacheable() and Step.Subregion.valid());
+      else if (auto error = compute_filter_step_key(Self, Step, Caching, cacheable() and Step.Subregion.valid(),
+            reads_inputs);
           error != ERR::Okay) {
          return error;
       }
@@ -307,20 +316,30 @@ static ERR execute_filter_step(extVectorFilter *Self, filter_step &Step, filter_
          return error;
       }
       if (filter_graph_changed(Self, render)) return Log.warning(ERR::InvalidState);
-      if (auto error = bind_filter_bitmap(Self, *Step.Surface, target); error != ERR::Okay) return error;
+      if (auto error = bind_filter_bitmap(Self, *Step.Surface, target, "dummy_fx_bitmap", nullptr, false);
+          error != ERR::Okay) return error;
    }
    else if (auto error = acquire_numeric_target(Self, Step); error != ERR::Okay) return error;
    if (filter_graph_changed(Self, render)) return Log.warning(ERR::InvalidState);
-   effect->Target = target;
 
    // Earlier draw and bitmap allocation callbacks can edit this primitive's dimensions.  An edit also changes the
    // key, so it is computed again.
 
    if (auto error = compute_subregion(render, Step); error != ERR::Okay) return error;
 
-   if (has_filter_draw_subscribers(effect)) Step.Volatile = true;
+   // An empty primitive still produces a cleared result.  Draw subscribers can also inspect a failed draw.
+   const bool subscribers = has_filter_draw_subscribers(effect);
+   if ((not Step.Operation.WritesFullTarget) or (not Step.Subregion.valid()) or subscribers) {
+      const auto &surface = *Step.Surface;
+      if (target) std::memset(surface.Data.get(), 0, surface.Bytes);
+      else std::fill_n((float *)surface.Data.get(), surface.Bytes / sizeof(float), Step.Operation.NumericClipValue);
+   }
+   effect->Target = target;
+
+   if (subscribers) Step.Volatile = true;
    if (cache and (not Step.Volatile)) {
-      if (auto error = compute_filter_step_key(Self, Step, Caching, cacheable() and Step.Subregion.valid());
+      if (auto error = compute_filter_step_key(Self, Step, Caching, cacheable() and Step.Subregion.valid(),
+            reads_inputs);
           error != ERR::Okay) return error;
       if (filter_graph_changed(Self, render)) return Log.warning(ERR::InvalidState);
    }

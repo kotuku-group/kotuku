@@ -120,8 +120,7 @@ void release_filter_surfaces(extVectorFilter *Self, filter_surface *&List, const
 }
 
 //********************************************************************************************************************
-// Every bitmap exposes a fully initialised, tightly packed RGBA8 rectangle.  Initialise it from the supplied
-// pixels when copying a result.  New targets start clear because effects may blend or write only a subregion.
+// Binds a tightly packed RGBA8 rectangle.  Copy the supplied pixels or clear the storage if requested.
 
 ERR bind_filter_bitmap(extVectorFilter *Self, filter_surface &Surface, objBitmap *&Bitmap,
    CSTRING Name, const uint8_t *Pixels, bool Clear)
@@ -193,8 +192,8 @@ ERR filter_surface_size(int Width, int Height, size_t PixelBytes, size_t &Bytes,
 }
 
 //********************************************************************************************************************
-// Acquires the output surface for a numerical effect and fills it with the effect's clipping value.  This also
-// supplies the result when drawing is skipped for an empty primitive subregion.
+// Acquires the output surface for a numerical effect and describes its layout.  The caller initialises the pixels
+// before drawing effects that require a cleared target or when skipping an empty primitive subregion.
 
 ERR acquire_numeric_target(extVectorFilter *Filter, filter_step &Step)
 {
@@ -210,8 +209,6 @@ ERR acquire_numeric_target(extVectorFilter *Filter, filter_step &Step)
 
    if (auto error = acquire_filter_surface(Filter, bytes, Step.Surface, filter_surface_storage::NUMERICAL);
        error != ERR::Okay) return error;
-
-   std::fill_n((float *)Step.Surface->Data.get(), bytes / sizeof(float), Step.Operation.NumericClipValue);
 
    Step.Result = {
       .Data = Step.Surface->Data.get(),

@@ -184,6 +184,7 @@ public:
    VectorMatrix *matrix = nullptr;
    kt::GuardedObject<objVector> path; // Client provided path sequence
    std::vector<kt::POINT<float>> points;
+   std::vector<size_t> subpath_starts;
    std::vector<float> angles; // Precalc'd angles for rotation along paths
    int path_timestamp = 0;
 
@@ -192,8 +193,9 @@ public:
    }
 
    void perform();
-   void precalc_angles();
+   void precalc_angles(bool SeparateSubpaths);
    double get_total_dist();
+   size_t distance_interval(double Fraction, double &Progress);
 
    bool is_valid() {
       if (values.size() >= 2) return true;
