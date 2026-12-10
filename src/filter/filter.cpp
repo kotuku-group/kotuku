@@ -1,3 +1,4 @@
+#include "filter_feedback.h"
 
 //#define EXPORT_FILTER_BITMAP
 
@@ -12,6 +13,7 @@ void filter_unit_tests(std::string_view Options, int &Passed, int &Total)
    if (Options.empty() or (Options IS "filter:motionblur")) filter_motionblur_unit_tests(Passed, Total);
    if (Options.empty() or (Options IS "filter:radialblur")) filter_radialblur_unit_tests(Passed, Total);
    if (Options.empty() or (Options IS "filter:resample")) filter_resample_unit_tests(Passed, Total);
+   if (Options.empty() or (Options IS "filter:feedback")) filter_feedback_unit_tests(Passed, Total);
    if (Options.empty() or (Options IS "filter:halftone")) filter_halftone_unit_tests(Passed, Total);
    if (Options.empty() or (Options IS "filter:lighting_env")) filter_lighting_env_unit_tests(Passed, Total);
    if (Options.empty() or (Options IS "filter:lighting_ao")) filter_lighting_ao_unit_tests(Passed, Total);
@@ -39,6 +41,7 @@ void filter_unit_tests(std::string_view Options, int &Passed, int &Total)
 static bool normal_map_result(const filter_step &Step)
 {
    if (Step.Operation.NormalMap) return true;
+   if (Step.Effect->classID() IS CLASSID::FEEDBACKFX) return feedbackfx_is_normal_map(Step.Effect);
    if (Step.Operation.PropagatesNormalMap and (not Step.Inputs.empty())) {
       if (auto producer = Step.Inputs.front().Producer; producer) return producer->Result.NormalMap;
    }
@@ -111,13 +114,14 @@ static void unpin_cached_result(extVectorFilter *Self, filter_cache_entry *&Entr
 
 //********************************************************************************************************************
 // Applies the retention policy at the end of a draw.  Idle slots are limited to the larger of Live (storage the
-// caller still holds) and Retain, as cached results are retained in addition.  The idle slots and the cache then
-// share MAX_RETAINED_FILTER_BYTES, with the least recently used cache entries evicted after the idle slots.
+// caller still holds) and Retain, as cached results and feedback frames are retained in addition.  The idle slots
+// and the cache then share what feedback frames leave of MAX_RETAINED_FILTER_BYTES, with the least recently used
+// cache entries evicted after the idle slots.  Feedback frames are live state and are never evicted.
 
 static void trim_retained_storage(extVectorFilter *Self, size_t Live, size_t Retain)
 {
    const size_t cached = Self->StepCache ? Self->StepCache->bytes() : 0;
-   trim_filter_surfaces(Self, std::max(Live, Retain) + cached);
+   trim_filter_surfaces(Self, std::max(Live, Retain) + cached + Self->FeedbackBytes);
    trim_filter_surfaces(Self, std::max(Live, MAX_RETAINED_FILTER_BYTES));
 }
 
@@ -394,6 +398,20 @@ static ERR execute_filter_step(extVectorFilter *Self, filter_step &Step, filter_
 }
 
 //********************************************************************************************************************
+// Retains the prepared frames, then releases the results that were held for them.  Called after the pass succeeds.
+
+static void commit_filter_feedback(extVectorFilter *Self, std::span<filter_feedback_frame> Frames)
+{
+   auto &plan = Self->Render->Plan;
+   commit_feedbackfx_captures(Self, Frames);
+
+   for (const auto &capture : std::exchange(plan.FeedbackCaptures, {})) {
+      auto source = capture.SourceStep;
+      if ((not --source->Consumers) and (source != plan.Final)) release_filter_result(Self, *source);
+   }
+}
+
+//********************************************************************************************************************
 // Scene composition needs a writable bitmap.  Cache storage is private, so restore or save a snapshot as needed.
 
 static ERR resolve_final_output(extVectorFilter *Self, const filter_offscene_request *OffScene,
@@ -468,10 +486,22 @@ static ERR resolve_final_output(extVectorFilter *Self, const filter_offscene_req
 
    if (filter_graph_changed(Self, render)) return Log.warning(ERR::InvalidState);
 
+   // Prepare captures before delivery.  A bounded retry may need to read the destination as its source bitmap.
+   std::vector<filter_feedback_frame> feedback_frames;
+   const bool captures_feedback = not plan.FeedbackCaptures.empty();
+   if (captures_feedback) {
+      if (auto error = prepare_feedbackfx_captures(Self, feedback_frames); error != ERR::Okay) return error;
+      if (filter_graph_changed(Self, render)) return Log.warning(ERR::InvalidState);
+   }
+
    if (OffScene) {
       if (auto error = OffScene->Deliver(*plan.Final); error != ERR::Okay) return error;
       if (filter_graph_changed(Self, render)) return Log.warning(ERR::InvalidState);
+   }
 
+   if (captures_feedback) commit_filter_feedback(Self, feedback_frames);
+
+   if (OffScene) {
       for (auto effect : Self->Effects) effect->Target = nullptr;
       release_filter_surface(Self, plan.Final->Surface);
       unpin_cached_result(Self, plan.Final->CacheEntry);
@@ -491,6 +521,7 @@ static ERR resolve_final_output(extVectorFilter *Self, const filter_offscene_req
    Self->LastOutput = std::exchange(final.Surface, nullptr);
    Self->Composing = true;
    Output = { out, result.OriginX + render.OutputOffsetX, result.OriginY + render.OutputOffsetY, Self->Opacity };
+   if (captures_feedback) trim_retained_storage(Self, final_bytes, retain);
    return ERR::Okay;
 }
 
@@ -694,12 +725,12 @@ ERR render_filter_offscene(extVectorFilter *Self, const filter_offscene_request 
 }
 
 //********************************************************************************************************************
-// Ends the composition that follows a successful render_filter().  An oversized final surface is freed immediately
-// rather than retained for the next draw.
+// Ends the composition that follows a successful render_filter().  Keep the final surface only when it fits in
+// the retained budget alongside the feedback frames.
 
 static void finish_filter_composition(extVectorFilter *Self)
 {
-   if (Self->LastOutput and (Self->LastOutput->Bytes > MAX_RETAINED_FILTER_BYTES)) {
+   if (Self->LastOutput and (Self->LastOutput->Bytes > MAX_RETAINED_FILTER_BYTES - Self->FeedbackBytes)) {
       for (auto effect : Self->Effects) effect->Target = nullptr;
       auto slot = std::exchange(Self->LastOutput, nullptr);
       Self->SurfaceBytes -= slot->Bytes;

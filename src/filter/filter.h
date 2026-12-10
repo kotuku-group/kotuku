@@ -101,6 +101,7 @@ struct filter_operation {
    bool InputRegion = true;           // The Input binding contributes to the default primitive subregion
    filter_input_kind Secondary = filter_input_kind::IMAGE; // Contract kind of the Mix binding of DUAL effects
    bool PrimaryOptional = false;      // Allow SourceType == VSF::NONE on Input
+   bool PrimaryNativeOnly = false;    // A numerical Input requires a native producer rather than RGBA8 map channels
    bool SecondaryOptional = false;    // Allow MixType == VSF::NONE on Mix
    float NumericClipValue = INVALID_FILTER_SAMPLE; // Fill value for unrendered or clipped numerical pixels
    bool NormalMap = false;                         // True if an RGBA8 result stores signed normal components as data
@@ -337,12 +338,22 @@ struct filter_standard_source {
 };
 
 //********************************************************************************************************************
+// A FeedbackFX frame to be retained once the draw has succeeded.  The capture holds one consumer count on
+// SourceStep, so that its result outlives the step loop.
+
+struct filter_feedback_capture {
+   filter_step *FeedbackStep = nullptr; // The FeedbackFX step whose retained frame is replaced
+   filter_step *SourceStep = nullptr;   // The step whose result becomes the retained frame
+};
+
+//********************************************************************************************************************
 // The validated pipeline for a single draw, built by prepare_filter_plan().  Steps follow the effect order and their
 // Inputs spans index into the shared Inputs array.
 
 struct filter_plan {
    std::vector<filter_step> Steps;   // One step per effect, in authored order
    std::vector<filter_input> Inputs; // Bindings for all steps; reserved in advance so that spans remain valid
+   std::vector<filter_feedback_capture> FeedbackCaptures; // Frames retained after a successful draw
    const filter_step *SourceCaptureStep = nullptr; // Highest-resolution reader of scene colour or alpha.
    filter_step *Final = nullptr;     // The last step, which supplies the filter's output
    bool Scaled = false;             // At least one step uses a different grid from the composition
@@ -1158,6 +1169,7 @@ filter_operation describe_compositefx(const extFilterEffect *);
 filter_operation describe_convolvefx(const extFilterEffect *);
 filter_operation describe_displacementfx(const extFilterEffect *);
 filter_operation describe_edgefx(const extFilterEffect *);
+filter_operation describe_feedbackfx(const extFilterEffect *);
 filter_operation describe_flowfx(const extFilterEffect *);
 filter_operation describe_imagefx(const extFilterEffect *);
 filter_operation describe_lightingfx(const extFilterEffect *);
@@ -1181,6 +1193,11 @@ filter_operation describe_weavefx(const extFilterEffect *);
 void clear_mergefx_references(extFilterEffect *, objFilterEffect *);
 size_t mergefx_layer_count(const extFilterEffect *);
 void mergefx_layer_input(const extFilterEffect *, size_t, VSF &, objFilterEffect *&);
+
+void clear_feedbackfx_references(extFilterEffect *, objFilterEffect *);
+void feedbackfx_capture_settings(const extFilterEffect *, objFilterEffect *&, bool &);
+bool feedbackfx_is_normal_map(const extFilterEffect *);
+void release_feedbackfx_state(extFilterEffect *);
 
 void clear_scatterfx_references(extFilterEffect *, objFilterEffect *);
 size_t scatterfx_particle_count(const extFilterEffect *);
@@ -1206,6 +1223,7 @@ ERR composite_xml(const extFilterEffect &, filter_xml_element &);
 ERR convolve_xml(const extFilterEffect &, filter_xml_element &);
 ERR displacement_xml(const extFilterEffect &, filter_xml_element &);
 ERR edge_xml(const extFilterEffect &, filter_xml_element &);
+ERR feedback_xml(const extFilterEffect &, filter_xml_element &);
 ERR flood_xml(const extFilterEffect &, filter_xml_element &);
 ERR gabor_xml(const extFilterEffect &, filter_xml_element &);
 ERR flow_xml(const extFilterEffect &, filter_xml_element &);
@@ -1240,6 +1258,7 @@ void filter_contour_unit_tests(int &, int &);
 void filter_gabor_unit_tests(int &, int &);
 void filter_radialblur_unit_tests(int &, int &);
 void filter_resample_unit_tests(int &, int &);
+void filter_feedback_unit_tests(int &, int &);
 void filter_halftone_unit_tests(int &, int &);
 void filter_lighting_env_unit_tests(int &, int &);
 void filter_lighting_ao_unit_tests(int &, int &);

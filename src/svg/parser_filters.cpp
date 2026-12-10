@@ -2169,9 +2169,14 @@ ERR svgState::parse_fe_halftone(objVectorFilter *Filter, XTag &Tag) noexcept
 
 //********************************************************************************************************************
 // <xvg:feScatter> places copies of motifs across its subregion with ScatterFX.  Motifs are declared by
-// <xvg:particle> children, each reading an input like feMergeNode (the previous result if 'in' is absent).  Invalid
-// attribute values are reported and leave the field's default in place.  An unknown particle input leaves the
-// effect without particles, so the filter fails to draw rather than silently dropping a motif.
+// <particle> or <xvg:particle> children, each reading the previous result if 'in' is absent.  Invalid attribute
+// values leave the field's default in place.  An unknown particle input leaves the effect without particles.
+
+static bool is_scatter_particle(const XTag &Tag, uint32_t Hash) noexcept
+{
+   return (Hash IS SVF_particle) or ((Hash IS SVF_kotuku_particle) and
+      ((Tag.NamespaceID IS glKotukuNamespace) or (Tag.NamespaceID IS glKotukuSVGNamespace)));
+}
 
 ERR svgState::parse_fe_scatter(objVectorFilter *Filter, XTag &Tag) noexcept
 {
@@ -2366,8 +2371,7 @@ ERR svgState::parse_fe_scatter(objVectorFilter *Filter, XTag &Tag) noexcept
       if (not child.isTag()) continue;
       const auto hash = svg_tag_hash(child);
       if ((hash IS SVF_kotuku_param) or is_value_animation(hash)) continue;
-      if ((hash != SVF_kotuku_particle) or ((child.NamespaceID != glKotukuNamespace) and
-          (child.NamespaceID != glKotukuSVGNamespace))) {
+      if (not is_scatter_particle(child, hash)) {
          log.warning("Unrecognised %s child node '%s'", Tag.name(), child.name());
          continue;
       }
@@ -3601,6 +3605,101 @@ ERR svgState::parse_fe_lookup(objVectorFilter *Filter, XTag &Tag) noexcept
    apply_primitive_attributes(Self, fx, Tag);
    if (!fx->init()) {
       scan_effect_animations(Tag, fx);
+      if (not result_name.empty()) parse_result(Self, fx, result_name);
+      return ERR::Okay;
+   }
+   else {
+      FreeResource(fx);
+      return ERR::Init;
+   }
+}
+
+//********************************************************************************************************************
+// <xvg:feFeedback> outputs the frame that FeedbackFX retained from the previous draw.  Class attributes are
+// unprefixed, and also accept the Kōtuku namespace.  'source' normally names a later result, so it is added to
+// Sources for resolution once every primitive of the filter has been parsed.  Invalid values are reported and leave
+// the field's default in place.
+
+ERR svgState::parse_fe_feedback(objVectorFilter *Filter, XTag &Tag, feedback_sources &Sources) noexcept
+{
+   kt::Log log(__FUNCTION__);
+   objFeedbackFX *fx;
+
+   if (NewObject(CLASSID::FEEDBACKFX, &fx) != ERR::Okay) return ERR::NewObject;
+   SetOwner(fx, Filter);
+
+   std::string result_name, source_name;
+   for (int a = 1; a < std::ssize(Tag.Attribs); a++) {
+      auto &val = Tag.Attribs[a].Value;
+      if (val.empty()) continue;
+
+      bool valid = true;
+      switch (strhash(Tag.Attribs[a].Name)) {
+         case SVF_in:
+            if (val IS "none") fx->setSourceType(VSF::NONE);
+            else parse_input_source(Self, fx, val);
+            break;
+
+         case SVF_x:      fx->setX(SVGUnit(val)); break;
+         case SVF_y:      fx->setY(SVGUnit(val)); break;
+         case SVF_width:  fx->setWidth(SVGUnit(val)); break;
+         case SVF_height: fx->setHeight(SVGUnit(val)); break;
+         case SVF_result: result_name = val; break;
+
+         default: {
+            const auto &name = Tag.Attribs[a].Name;
+            const auto local = kotuku_attrib(Self, Tag, name);
+            const auto text = kt::font_traits::trim(std::string_view(val));
+
+            switch (strhash(local.empty() ? std::string_view(name) : local)) {
+               case strhash("source"): source_name = text; break;
+
+               case SVF_decay: {
+                  const auto number = kt::font_traits::parse_number(text);
+                  valid = number and (fx->setDecay(*number) IS ERR::Okay);
+                  break;
+               }
+
+               case strhash("paused"):
+                  if (iequals("true", text) or (text IS "1")) fx->setPaused(1);
+                  else if (iequals("false", text) or (text IS "0")) fx->setPaused(0);
+                  else valid = false;
+                  break;
+
+               case strhash("outputMode"):
+                  if (iequals("native", text)) fx->setOutputMode(FOM::NATIVE);
+                  else if (iequals("image", text) or iequals("colour", text) or iequals("color", text)) {
+                     fx->setOutputMode(FOM::IMAGE);
+                  }
+                  else if (iequals("scalar", text) or iequals("height", text)) fx->setOutputMode(FOM::SCALAR);
+                  else if (iequals("vector", text)) fx->setOutputMode(FOM::VECTOR);
+                  else valid = false;
+                  break;
+
+               case strhash("resizeMode"):
+                  if (iequals("reset", text)) fx->setResizeMode(FBR::RESET);
+                  else if (iequals("preserve", text)) fx->setResizeMode(FBR::PRESERVE);
+                  else if (iequals("resample", text)) fx->setResizeMode(FBR::RESAMPLE);
+                  else valid = false;
+                  break;
+
+               case strhash("coordinateSpace"):
+                  if (iequals("local", text)) fx->setCoordinateSpace(FBC::LOCAL);
+                  else if (iequals("scene", text)) fx->setCoordinateSpace(FBC::SCENE);
+                  else valid = false;
+                  break;
+            }
+            break;
+         }
+      }
+
+      if (not valid) log.warning("Invalid %s '%s' on %s.", Tag.Attribs[a].Name.c_str(), val.c_str(), Tag.name());
+   }
+
+   apply_primitive_attributes(Self, fx, Tag);
+   if (!fx->init()) {
+      scan_effect_animations(Tag, fx);
+      if (not source_name.empty()) Sources.emplace_back(fx, std::move(source_name));
       if (not result_name.empty()) parse_result(Self, fx, result_name);
       return ERR::Okay;
    }
@@ -5187,9 +5286,15 @@ void svgState::scan_effect_animations(XTag &Tag, objFilterEffect *Effect) noexce
    int layer = 0, particle = 0, light = 0, stop = 0;
    for (auto &child : Tag.Children) {
       if (not child.isTag()) continue;
-      switch (svg_tag_hash(child)) {
+      const auto hash = svg_tag_hash(child);
+      switch (hash) {
          case SVF_feMergeNode: scan_definition_animations(child, Effect, layer++); break;
-         case SVF_kotuku_particle: scan_definition_animations(child, Effect, particle++); break;
+         case SVF_particle:
+         case SVF_kotuku_particle:
+            if ((Effect->classID() IS CLASSID::SCATTERFX) and is_scatter_particle(child, hash)) {
+               scan_definition_animations(child, Effect, particle++, {}, SVF_kotuku_particle);
+            }
+            break;
          case kt::strhash("feFuncR"): case kt::strhash("feFuncG"):
          case kt::strhash("feFuncB"): case kt::strhash("feFuncA"):
             scan_definition_animations(child, Effect);
@@ -5358,6 +5463,7 @@ void svgState::proc_filter(XTag &Tag) noexcept
             }
          }
 
+         feedback_sources feedback;
          for (auto &child : Tag.Children) {
             if (not child.isTag() or is_filter_curve_tag(child) or is_value_animation(svg_tag_hash(child))) continue;
             log.trace("Parsing filter element '%s'", child.name());
@@ -5513,6 +5619,14 @@ void svgState::proc_filter(XTag &Tag) noexcept
                   log.warning("Filter element '%s' not recognised.", child.name());
                   break;
 
+               case SVF_kotuku_feFeedback:
+                  if ((child.NamespaceID IS glKotukuNamespace) or (child.NamespaceID IS glKotukuSVGNamespace)) {
+                     parse_fe_feedback(filter, child, feedback);
+                     break;
+                  }
+                  log.warning("Filter element '%s' not recognised.", child.name());
+                  break;
+
                case SVF_kotuku_feMotionBlur:
                   if ((child.NamespaceID IS glKotukuNamespace) or (child.NamespaceID IS glKotukuSVGNamespace)) {
                      parse_fe_motion_blur(filter, child);
@@ -5546,6 +5660,20 @@ void svgState::proc_filter(XTag &Tag) noexcept
                default:
                   log.warning("Filter element '%s' not recognised.", child.name());
                   break;
+            }
+         }
+
+         // A feedback source is read after the draw, so it can name any result in the filter.  A reused name refers
+         // to the last primitive that declared it.  An unknown name leaves the final result to be retained, as an
+         // unknown 'in' reference falls back to its default.
+
+         for (const auto &[effect, name] : feedback) {
+            const auto source = Self->Effects.find(name);
+            const auto error = (source IS Self->Effects.end()) ? ERR::Search :
+               effect->setFeedbackSource(source->second);
+            if (error != ERR::Okay) {
+               log.warning("Invalid feedback source '%s' in filter '%s': %s", name.c_str(), id.c_str(),
+                  GetErrorMsg(error));
             }
          }
 

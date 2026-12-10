@@ -11,19 +11,19 @@
       <xvg:feScatter xvg:resolutionScale="2" resampleMethod="neighbour" seed="134" cellSize="8" period="18"
         jitter=".82" density=".39" spacing=".45" size="3" sizeJitter=".58" aspectJitter=".35" opacity=".72"
         backgroundColour="param(matrix) #ded2c0" result="chips">
-        <xvg:particle in="SourceGraphic" rect="0 0 32 28" weight="3"/>
-        <xvg:particle in="SourceGraphic" rect="32 0 32 28" weight="2"/>
-        <xvg:particle in="SourceGraphic" rect="64 0 32 28" weight="3"/>
-        <xvg:particle in="SourceGraphic" rect="96 0 32 28" weight="3"/>
+        <particle in="SourceGraphic" rect="0 0 32 28" weight="3"/>
+        <particle in="SourceGraphic" rect="32 0 32 28" weight="2"/>
+        <particle in="SourceGraphic" rect="64 0 32 28" weight="3"/>
+        <particle in="SourceGraphic" rect="96 0 32 28" weight="3"/>
       </xvg:feScatter>
 
       <xvg:feScatter xvg:resolutionScale="2" resampleMethod="neighbour" seed="37" cellSize="12" period="12"
         jitter=".94" density=".78" spacing=".7" size="8.7" sizeJitter=".50" aspectJitter=".23" flipX=".5"
         lightJitter=".018"  background="chips">
-        <xvg:particle in="SourceGraphic" rect="0 0 32 28" weight="3"/>
-        <xvg:particle in="SourceGraphic" rect="32 0 32 28" weight="2"/>
-        <xvg:particle in="SourceGraphic" rect="64 0 32 28" weight="3"/>
-        <xvg:particle in="SourceGraphic" rect="96 0 32 28" weight="3"/>
+        <particle in="SourceGraphic" rect="0 0 32 28" weight="3"/>
+        <particle in="SourceGraphic" rect="32 0 32 28" weight="2"/>
+        <particle in="SourceGraphic" rect="64 0 32 28" weight="3"/>
+        <particle in="SourceGraphic" rect="96 0 32 28" weight="3"/>
       </xvg:feScatter>
 
     </filter>

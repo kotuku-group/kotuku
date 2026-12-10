@@ -36,6 +36,7 @@ filter_operation describe_filter_operation(const extFilterEffect *Effect)
          };
       case CLASSID::DISPLACEMENTFX: return describe_displacementfx(Effect);
       case CLASSID::EDGEFX:         return describe_edgefx(Effect);
+      case CLASSID::FEEDBACKFX:     return describe_feedbackfx(Effect);
       case CLASSID::FLOODFX:        return { .Inputs = GENERATOR, .LocalCoordinates = true };
       case CLASSID::FLOWFX:         return describe_flowfx(Effect);
       case CLASSID::GRADIENTMAPFX:

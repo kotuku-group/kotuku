@@ -51,6 +51,7 @@ set (filter_sources
    "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_custom.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_displacement.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_edge.cpp"
+   "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_feedback.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_flood.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_flow.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/classes/filter_gradientmap.cpp"
@@ -87,6 +88,7 @@ if (UNIT_TESTS)
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_percentile.cpp"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_radialblur.cpp"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_resample.cpp"
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_feedback.cpp"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_symmetry.cpp"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_weave.cpp"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_cache.cpp")
@@ -143,6 +145,7 @@ flute_test(filter_colour_space "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_co
 flute_test(filter_lighting "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_lighting.tiri" LABELS suite_graphics)
 flute_test(filter_pipeline "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_pipeline.tiri" LABELS suite_graphics)
 flute_test(filter_offscene "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_offscene.tiri" LABELS suite_graphics)
+flute_test(filter_feedback "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_feedback.tiri" LABELS suite_graphics)
 flute_test(filter_resolution "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_resolution.tiri" LABELS suite_graphics)
 if (UNIT_TESTS)
    flute_test(filter_cache "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_cache.tiri" LABELS suite_graphics)

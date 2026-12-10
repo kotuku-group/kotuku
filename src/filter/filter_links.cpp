@@ -104,6 +104,7 @@ void clear_filter_references(extFilterEffect *Effect, objFilterEffect *Producer)
 
    if (Effect->classID() IS CLASSID::MERGEFX) clear_mergefx_references(Effect, Producer);
    if (Effect->classID() IS CLASSID::SCATTERFX) clear_scatterfx_references(Effect, Producer);
+   if (Effect->classID() IS CLASSID::FEEDBACKFX) clear_feedbackfx_references(Effect, Producer);
 
    if (auto extension = Effect->FilterExtension; extension) {
       for (auto &input : extension->Inputs) {
@@ -131,13 +132,15 @@ void update_filter_links(extVectorFilter *Filter)
 }
 
 //********************************************************************************************************************
-// Removes an effect from its filter and clears all references to it held by the remaining effects.
+// Removes an effect from its filter and clears all references to it held by the remaining effects.  A retained
+// feedback frame is released while its storage is still charged to the filter.
 
 void unlink_filter_effect(extFilterEffect *Effect)
 {
    auto filter = Effect->Filter;
    if (not filter) return;
 
+   release_feedbackfx_state(Effect);
    std::erase(filter->Effects, Effect);
    for (auto consumer : filter->Effects) clear_filter_references(consumer, Effect);
    std::erase_if(filter->ParamMaps, [&](const filter_param_binding &Binding) {
