@@ -352,9 +352,8 @@ linear RGB is better suited for producing high quality results at a cost of spee
 
 Intermediate images are always stored in sRGB encoding.  When `LINEAR_RGB` is selected, effects that honour this
 setting decode their inputs, process them in linear RGB and encode the result for storage.  These are @BlurFX,
-@ColourFX, @ConvolveFX, @DisplacementFX (for the displacement map), @LightingFX, @MergeFX, @MorphologyFX, @RemapFX
-and the `ARITHMETIC` operator of @CompositeFX.  The other @CompositeFX operators that mix colour components always do so
-in linear RGB.
+@ColourFX, @CompositeFX, @ConvolveFX, @DisplacementFX (for the displacement map), @LightingFX, @MergeFX,
+@MorphologyFX, @RemapFX and @ScatterFX.
 Colours that are input values, such as the colour of a @FloodFX, are stored as given and are not converted.
 
 This setting applies only to the processing of effects within the pipeline.  The composite of the filter's output into

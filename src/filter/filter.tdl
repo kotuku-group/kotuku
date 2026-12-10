@@ -57,8 +57,8 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     "NO_SHADOWS: The light casts no shadows.")
 
   enums("EM", { type="int", start=1, "Edge mode options for the convolve effect." },
-    "DUPLICATE: The input image is extended along its borders by duplicating the color values at its edges.",
-    "WRAP: The input image is extended by taking the color values from the opposite edge of the image.",
+    "DUPLICATE: The input image is extended along its borders by duplicating the colour values at its edges.",
+    "WRAP: The input image is extended by taking the colour values from the opposite edge of the image.",
     "NONE: The input image is extended with colour values of zero.")
 
   -- NB: There is a code dependency on the CMP order for RGBA being maintained at 0, 1, 2, 3.
@@ -177,7 +177,7 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     'GRADIENT: Output the signed gradient vector as a floating-point vector map.',
     'NORMAL: Output a surface normal map encoded as a colour image.')
 
-   enums('OP', { type='int', start=0, comment='Operators for CompositionFX.' },
+   enums('OP', { type='int', start=0, comment='Operators for CompositeFX.' },
     "OVER: The Porter-Duff 'over' operator, this is the default operation for standard alpha blending.",
     "IN: The Porter-Duff 'in' operator; the input alpha channel has priority and the mix channel is secondary.",
     "OUT: The Porter-Duff 'out' operator; the mix alpha channel is inversed with the input channel.",
@@ -197,9 +197,35 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     "SOFT_LIGHT: Apply a softer variant of `HARD_LIGHT`, subtly darkening or lightening the mix from the input colour.",
     "DIFFERENCE: Output the difference between the input and mix colours.",
     "EXCLUSION: Produce the difference between the mix and input values around a reference point of mid-grey.",
-    "PLUS: Add the input and mix colour values together.",
+    "PLUS: Add the premultiplied colours and alpha, clamping the result.",
     "MINUS|SUBTRACT: The input colour value is subtracted from the mix.",
-    "OVERLAY: Combines the multiply and screen blend modes, with the mix determining tonal strength.")
+    "OVERLAY: Combines the multiply and screen blend modes, with the mix determining tonal strength.",
+    "LINEAR_BURN: Add the channels and subtract one, clamping to zero.",
+    "LINEAR_DODGE: Add the channels, clamping to one, and composite with source-over alpha.",
+    "VIVID_LIGHT: Apply colour burn or colour dodge with doubled contrast according to the input.",
+    "LINEAR_LIGHT: Increase or decrease the mix channel according to the input, clamping to the channel range.",
+    "PIN_LIGHT: Limit the mix channel to a minimum or maximum according to the input.",
+    "HUE: Combine input hue with mix saturation and luminosity.",
+    "SATURATION: Combine input saturation with mix hue and luminosity.",
+    "COLOUR: Combine input hue and saturation with mix luminosity.",
+    "LUMINOSITY: Combine input luminosity with mix hue and saturation.",
+    "HARD_MIX: Threshold the sum of the two channels at one.",
+    "DIVIDE: Divide the mix channel by the input channel, clamping to one.",
+    "DARKER_COLOUR: Select the entire colour with lower luminosity.",
+    "LIGHTER_COLOUR: Select the entire colour with higher luminosity.",
+    "CLEAR: Output transparent black.",
+    "COPY: Output the input. Use Amount to cross-fade from the mix to the input.",
+    "DEST: Output the mix.",
+    "DEST_OVER: Place the mix over the input.",
+    "DEST_IN: Mask the mix with the input alpha.",
+    "DEST_OUT: Remove the input's coverage from the mix.",
+    "DEST_ATOP: Place the mix atop the input.")
+
+   enums('CAM', { type='int', start=0, comment='Alpha handling for CompositeFX image blends.' },
+    "STANDARD: Use the operator's default alpha behaviour.",
+    "PRESERVE_MIX: Use the mix alpha and clip the blend to the mix silhouette.",
+    "PRESERVE_INPUT: Use the input alpha and clip the blend to the input silhouette.",
+    "OPAQUE: Blend the straight colours and output opaque alpha.")
 
   klass('FilterEffect', { src='classes/filter_effect.cpp', output='classes/filter_effect_def.c',
     references={ 'VSF', 'VCS', 'VSM' }, extended=true }, [[
@@ -652,12 +678,14 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
 
   klass('CompositeFX', {
     base='FilterEffect', src='classes/filter_composite.cpp', output='classes/filter_composite_def.c',
-    comment='Composite filter support class.', extended=true, references={ 'OP', 'FOM' }
+    comment='Composite filter support class.', extended=true, references={ 'OP', 'FOM', 'MCH', 'CAM' }
   }, [[
     ~int(OP) Operator
     ~double Amount
     ~obj(FilterEffect) AmountMask
     ~int(FOM) OutputMode
+    ~int(MCH) MaskChannel
+    ~int(CAM) AlphaMode
   ]])
 
   methods('ConvolveFX', 'CVX', {

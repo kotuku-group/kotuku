@@ -82,6 +82,7 @@ if (UNIT_TESTS)
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_derivatives.cpp"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_gabor.cpp"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_sampling.cpp"
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_composite.cpp"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_halftone.cpp"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_lighting.cpp"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_motionblur.cpp"
@@ -142,6 +143,7 @@ flute_test(filter_gradientmap "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_gra
 flute_test(filter_halftone "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_halftone.tiri" LABELS suite_graphics)
 flute_test(filter_math "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_math.tiri" LABELS suite_graphics)
 flute_test(filter_colour_space "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_colour_space.tiri" LABELS suite_graphics)
+flute_test(filter_composite "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_composite.tiri" LABELS suite_graphics)
 flute_test(filter_lighting "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_lighting.tiri" LABELS suite_graphics)
 flute_test(filter_pipeline "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_pipeline.tiri" LABELS suite_graphics)
 flute_test(filter_offscene "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_offscene.tiri" LABELS suite_graphics)

@@ -440,9 +440,32 @@ and an image's alpha.  Supply the albedo through a separate image input.
 &lt;/filter&gt;
 </pre>
 
-`xvg:outputMode="height"` on `feComposite` or `feBlend` combines two heights in floating point; refer to
+SVG2 documents support `feBlend` modes `hue`, `saturation`, `colour` and `luminosity`.  The `mode` of `feBlend` and
+`operator` of `feComposite` can be animated discretely with `animate` or `set`.
+
+Documents that permit Kōtuku extensions can select extra blend modes with `xvg:mode` on `feBlend`.  Examples
+include `linear-burn`, `linear-dodge`, `vivid-light`, `linear-light`, `pin-light`, `hard-mix`, `divide`,
+`darker-colour` and `lighter-colour`.  Use `xvg:operator` on `feComposite` for `clear`, `copy`, `dest`, `dest-over`,
+`dest-in`, `dest-out` or `dest-atop`.  The controls below apply to both elements in the Kōtuku namespace.
+
+<list type="bullet">
+<li>`xvg:amount` sets the strength between 0 and 1.  The default is 1.</li>
+<li>`xvg:amountMask` names an earlier result that scales the strength.</li>
+<li>`xvg:maskChannel` selects `alpha` (the default), `red`, `green`, `blue` or `luminance` on an image mask.
+A native scalar mask supplies its value directly.</li>
+<li>`xvg:alphaMode` is `standard` by default.  A colour blend can select `preserveMix`, `preserveInput` or `opaque`.
+Refer to @CompositeFX.AlphaMode for supported combinations.</li>
+</list>
+
+The example below cross-fades from `in2` to `in` using premultiplied colour and alpha.
+
+<pre>
+&lt;feComposite in="paint" in2="base" xvg:operator="copy" xvg:amountMask="mask" xvg:maskChannel="luminance"/&gt;
+</pre>
+
+`xvg:outputMode="height"` on `feComposite` or `feBlend` combines two heights in floating point.  Refer to
 @CompositeFX.OutputMode for the operators.  A shape can then be smoothed and given sharp relief afterwards, without
-quantising the smooth height to 8 bits in between:
+quantising the smooth height to 8 bits in between.
 
 <pre>
 &lt;feGaussianBlur in="SourceAlpha" stdDeviation="2.5" xvg:outputMode="height" result="smooth"/&gt;
@@ -598,7 +621,7 @@ several octaves and a fractional `lacunarity`.  Other renderers do not draw the 
 <pre>
 &lt;filter id="ridges" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"&gt;
   &lt;xvg:feFractalNoise type="ridged" baseFrequency="0.02" numOctaves="5" lacunarity="2.2" persistence="0.6"
-      normalise="true" colormap="cmap:magma"/&gt;
+      normalise="true" colourmap="cmap:magma"/&gt;
 &lt;/filter&gt;
 </pre>
 
@@ -609,7 +632,7 @@ mode.  Its own attributes are unprefixed:
 <list type="bullet">
 <li>`layout`: `running` (the default), `stack`, `basketWeave`, `herringbone`, `checker`, `flemish`, `hexagon`,
 `octagon` or `ashlar`.  Sets @PavingFX.Layout.</li>
-<li>`mode`: `colour` (or `color`, the default), `height`, `mask` or `id`.  Sets @PavingFX.Mode.</li>
+<li>`mode`: `colour`, `height`, `mask` or `id`.  Sets @PavingFX.Mode.</li>
 <li>`seed`: a 64-bit integer that selects deterministic per-element appearance and height variation, and the stone
 widths in `ashlar`.  Sets @PavingFX.Seed.</li>
 <li>`elementSize`: the nominal element width and optional height before rotation.  The height defaults to the width,
@@ -630,7 +653,7 @@ Requires scene compliance `NONE`.  These attributes set @PavingFX.BevelProfile a
 @PavingFX.JointHeightValue, @PavingFX.HueJitter, @PavingFX.ChromaJitter, @PavingFX.LightJitter and
 @PavingFX.HeightJitter.  Existing documents can use the former `Variation` suffix for these four attributes and
 parameter targets.</li>
-<li>`elementColor`, `jointColor` and `alternateColor`: SVG colours (including `currentColor`) that set
+<li>`elementColour`, `jointColour` and `alternateColour`: SVG colours (including `currentColour`) that set
 @PavingFX.ElementColour, @PavingFX.JointColour and @PavingFX.AlternateColour.</li>
 <li>`elementMap` and `jointMap`: names of earlier filter results sampled inside elements and joints in `colour` mode.
 Sets @PavingFX.ElementMap and @PavingFX.JointMap.</li>
@@ -639,7 +662,7 @@ Sets @PavingFX.ElementMap and @PavingFX.JointMap.</li>
 <li>`period`: whole numbers of pattern lattice units after which per-element variation repeats horizontally and,
 optionally, vertically.  The vertical period defaults to the horizontal one.  Sets @PavingFX.PeriodX and
 @PavingFX.PeriodY.</li>
-<li>`colormap`: a named colour map such as `cmap:viridis` for scalar `IMAGE` output.  Child `stop` elements define a
+<li>`colourmap`: a named colour map such as `cmap:viridis` for scalar `IMAGE` output.  Child `stop` elements define a
 custom colour ramp instead.</li>
 </list>
 
@@ -654,8 +677,8 @@ renderers do not draw the element.
 
 <pre>
 &lt;filter id="bricks" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"&gt;
-  &lt;xvg:fePaving seed="7" elementSize="48 24" jointWidth="3" bevelWidth="4" elementColor="#b25a42"
-      jointColor="#c8c0b4" hueJitter="8" lightJitter="0.06" result="albedo"/&gt;
+  &lt;xvg:fePaving seed="7" elementSize="48 24" jointWidth="3" bevelWidth="4" elementColour="#b25a42"
+      jointColour="#c8c0b4" hueJitter="8" lightJitter="0.06" result="albedo"/&gt;
   &lt;xvg:fePaving seed="7" mode="height" elementSize="48 24" jointWidth="3" bevelWidth="4" bevelProfile="CircleOut"
       heightJitter="0.15" outputMode="height" result="height"/&gt;
   &lt;xvg:feLighting in="height" in2="albedo" surfaceScale="10" specularConstant="0.2"&gt;
@@ -689,8 +712,8 @@ clockwise degrees to the dot rotation. `modulation` ranges from uniform dots at 
 length constant and varies thickness with tone.</li>
 <li>`strokeWidth` sets the dot outline width (zero fills dots). `dotOffset` gives displacement along the
 primitive X and Y axes after tone and parameter sampling (default `0 0`).</li>
-<li>`inkColor` and `paperColor` set the dot and background colours (default black and transparent respectively).
-`colorSource` is `ink` (default) or `sample`, which uses input colour and alpha. `shade` mixes the dot colour
+<li>`inkColour` and `paperColour` set the dot and background colours (default black and transparent respectively).
+`colourSource` is `ink` (default) or `sample`, which uses input colour and alpha. `shade` mixes the dot colour
 towards the paper by its value times one minus tone (default `0`). `opacity` multiplies dot opacity (default `1`).
 The spellings `inkColour`, `paperColour` and `colourSource` are also accepted.</li>
 <li>`order` sets the draw order for overlapping dots with `lattice` (default), `largestFirst` or
@@ -709,7 +732,7 @@ or `opacity` to vary controls at the swirled cell centre before displacement.
 <pre>
 &lt;filter id="halftone" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"&gt;
   &lt;xvg:feHalftone in="SourceGraphic" lattice="hexagonal" spacing="12" angle="15"
-      inkColor="#22324b" paperColor="#f5e9d1"/&gt;
+      inkColour="#22324b" paperColour="#f5e9d1"/&gt;
 &lt;/filter&gt;
 </pre>
 
@@ -733,7 +756,7 @@ fails to draw.  The element's own attributes are unprefixed:
 <list type="bullet">
 <li>`background`: `SourceGraphic`, `SourceAlpha`, `BackgroundImage`, `BackgroundAlpha` or the name of an earlier
 `result`, drawn beneath the particles.  Sets @ScatterFX.BkgdFilter or @ScatterFX.BkgdType.</li>
-<li>`backgroundColor` and `tint`: SVG colours (including `currentColor`) that set @ScatterFX.BkgdColour and
+<li>`backgroundColour` and `tint`: SVG colours (including `currentColour`) that set @ScatterFX.BkgdColour and
 @ScatterFX.Tint.  The background colour is transparent by default and the alpha of the tint is ignored.</li>
 <li>`seed`: a 64-bit integer that selects placement, motif choice, variation and stacking order.  Sets
 @ScatterFX.Seed.</li>
@@ -758,8 +781,9 @@ Overlap checks can reduce the number of particles drawn for a given `density`.</
 horizontal axis.  Set @ScatterFX.FlipX and @ScatterFX.FlipY.</li>
 <li>`layers`: the number of progressively smaller layers, 1 to 8.  Sets @ScatterFX.Layers.</li>
 <li>`blendMode`: `normal` (or `over`, the default), `atop`, `multiply`, `screen`, `darken`, `lighten`, `overlay`,
-`hard-light`, `soft-light`, `color-dodge`, `color-burn`, `difference`, `exclusion`, `plus` or `minus`.  Sets
-@ScatterFX.BlendMode.</li>
+`hard-light`, `soft-light`, `colour-dodge`, `colour-burn`, `difference`, `exclusion`, `plus`, `minus`, `linear-burn`,
+`linear-dodge`, `vivid-light`, `linear-light`, `pin-light`, `hard-mix`, `divide`, `hue`, `saturation`, `colour`,
+`luminosity`, `darker-colour` or `lighter-colour`.  Sets @ScatterFX.BlendMode.</li>
 <li>`period`: whole numbers of cells after which the scatter repeats horizontally and, optionally, vertically.  The
 vertical period defaults to the horizontal one.  Sets @ScatterFX.PeriodX and @ScatterFX.PeriodY.</li>
 <li>`resampleMethod`: `bilinear` (the default), `neighbour` (or `neighbor`) or `auto`.  Sets
@@ -780,7 +804,7 @@ the element then draws nothing.  Other renderers do not draw the element.
   &lt;feFlood flood-color="#c8563c" x="0" y="0" width="12" height="9" result="chip"/&gt;
   &lt;feFlood flood-color="#3c6e8c" x="0" y="0" width="7" height="7" result="fleck"/&gt;
   &lt;xvg:feScatter seed="4" cellSize="16" size="12" sizeJitter="0.4" aspectJitter="0.3" spacing="1" layers="2"
-      backgroundColor="#ece6da"&gt;
+      backgroundColour="#ece6da"&gt;
     &lt;xvg:particle in="chip" weight="2"/&gt;
     &lt;xvg:particle in="fleck"/&gt;
   &lt;/xvg:feScatter&gt;
@@ -797,7 +821,7 @@ lengths in X, Y order.  One value applies to both axes.
 To steer the stripes, set `field` to an earlier result or standard input and choose `fieldMode="angle"` or
 `fieldMode="vector"`.  Use `fieldChannel` to select the angle channel and `fieldStrength` to blend with the base
 direction.  The `xvg:param` targets are `angle`, `wavelength`, `wavelengthJitter` and `phase`.  Image output
-accepts a `colorMap` attribute or gradient stops.  For a scalar surface use `xvg:outputMode="height"`.
+accepts a `colourMap` attribute or gradient stops.  For a scalar surface use `xvg:outputMode="height"`.
 
 <pre>
 &lt;xvg:feGabor mode="phasor" seed="7" wavelength="8" angle="15" profile="flat" stripeWidth="0.45"/&gt;
@@ -819,7 +843,7 @@ field.  Sets @FlowFX.FieldChannel.</li>
 `cosine`, `linear` or `flat`.  Sets @FlowFX.Profile.</li>
 <li>`combineMode`: `max` (the default), `over` or `add`.  Sets @FlowFX.CombineMode.</li>
 <li>`content`: `height` (the default), `id`, `direction`, `coverage` or `colour`.  Sets @FlowFX.Content.</li>
-<li>`colormap`: a named colourmap such as `cmap:viridis` for `colour` content.  Sets @FlowFX.ColourMap.  Child `stop`
+<li>`colourmap`: a named colourmap such as `cmap:viridis` for `colour` content.  Sets @FlowFX.ColourMap.  Child `stop`
 elements set @FlowFX.Stops instead.</li>
 <li>`easing`: `linear` (the default), `in`, `out`, `inOut`, `cubicIn`, `cubicOut`, `cubicInOut`, `circleIn`,
 `circleOut` or `circleInOut`, which shapes the change in width set by `taper`.  Sets @FlowFX.Easing.</li>
@@ -871,7 +895,7 @@ takes no primary input.  Its own attributes are unprefixed:
 `1100/0110/0011/1001`.  Sets @WeaveFX.Draft.</li>
 <li>`floatOver`, `floatUnder`, `twillStep` and `chevronWidth`: integers that tune the pattern, where 0 selects the
 pattern default.  Set the corresponding @WeaveFX fields.</li>
-<li>`content`: `colour` (or `color`, the default), `height`, `mask`, `id` or `direction`.  Sets
+<li>`content`: `colour`, `height`, `mask`, `id` or `direction`.  Sets
 @WeaveFX.Content.</li>
 <li>`outputMode`: `image` (the default), `height` or `vector`.  `vector` is required with `direction` content.
 The unprefixed `outputMode` is also accepted.  Sets @WeaveFX.OutputMode.</li>
@@ -884,7 +908,7 @@ and `originY` to its height.</li>
 @WeaveFX.WarpWidth and @WeaveFX.WeftWidth.</li>
 <li>`wobbleScale`: the wavelength of the yarn wander.  Percentages refer to the normalised diagonal of the filter
 region.  Sets @WeaveFX.WobbleScale.</li>
-<li>`warpColour`, `weftColour` and `gapColour`, or the `Color` spellings: CSS colours, including `currentColor`.
+<li>`warpColour`, `weftColour` and `gapColour`: CSS colours, including `currentColor`.
 Set @WeaveFX.WarpColour, @WeaveFX.WeftColour and @WeaveFX.GapColour.</li>
 <li>`warpMap` and `weftMap`: the `result` names of earlier primitives that texture the yarns in `colour` content.
 Set @WeaveFX.WarpMap and @WeaveFX.WeftMap.</li>
@@ -908,7 +932,7 @@ children.  An invalid value is reported and the field keeps its default.  Other 
 <pre>
 &lt;filter id="denim" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"&gt;
   &lt;xvg:feWeave pattern="twill" floatOver="3" floatUnder="1" warpSpacing="4" weftSpacing="4"
-      warpColor="#2b4a7a" weftColor="#e8e2d4" twist="1.5" slub="0.2" seed="3"/&gt;
+      warpColour="#2b4a7a" weftColour="#e8e2d4" twist="1.5" slub="0.2" seed="3"/&gt;
 &lt;/filter&gt;
 </pre>
 
@@ -917,7 +941,7 @@ result in the `field` of an `xvg:feFlow` with `fieldMode="inputVector"`.  The fi
 
 <pre>
 &lt;filter id="wool" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"&gt;
-  &lt;xvg:feWeave pattern="twill" warpSpacing="6" weftSpacing="6" warpColor="#6e2a2a" weftColor="#4e1c1c"
+  &lt;xvg:feWeave pattern="twill" warpSpacing="6" weftSpacing="6" warpColour="#6e2a2a" weftColour="#4e1c1c"
       result="cloth"/&gt;
   &lt;xvg:feWeave pattern="twill" warpSpacing="6" weftSpacing="6" content="direction" outputMode="vector"
       result="yarns"/&gt;
@@ -994,7 +1018,7 @@ effect or `SourceGraphic`.</li>
 <li>`channel`: selects the scalar extracted from an RGBA8 input: `luminance` (the default, linear Rec. 709 luminance),
 `R` (or `red`), `G` (or `green`), `B` (or `blue`) or `A` (or `alpha`).  Ignored for `SCALAR_F32` inputs.  Sets
 @GradientMapFX.Channel.</li>
-<li>`colormap`: a named colour map such as `cmap:viridis`.  Sets @GradientMapFX.ColourMap.</li>
+<li>`colourmap`: a named colour map such as `cmap:viridis`.  Sets @GradientMapFX.ColourMap.</li>
 <li>`gradient`: the name of an earlier RGBA8 filter `result` in the same filter whose horizontal centre row supplies
 the colour ramp.  Sets @GradientMapFX.Gradient.</li>
 <li>`href` and `xlink:href`: a fragment reference (`#id`) to a named stop-based gradient element (`linearGradient`,
@@ -1003,7 +1027,7 @@ colourmap reference.  Resolved at parse time by following gradient `href` inheri
 stops or colourmap into @GradientMapFX.  When both are present, `href` takes precedence over `xlink:href`.</li>
 <li>Child `stop` elements: standard SVG `&lt;stop offset="..." stop-color="..." stop-opacity="..."/&gt;` elements
 defining explicit ramp stops.  When at least two valid stops (or a single solid-colour stop) are present, they replace
-any ramp selected by `href`, `colormap` or `gradient`.  Sets @GradientMapFX.Stops.</li>
+any ramp selected by `href`, `colourmap` or `gradient`.  Sets @GradientMapFX.Stops.</li>
 <li>`inputMin` and `inputMax`: finite numbers defining the input scalar range mapped to ramp positions 0 and 1
 (defaults `0` and `1`).  Setting `inputMin` greater than `inputMax` inverts the domain; equal values fail at draw
 time.  Sets @GradientMapFX.InputMin and @GradientMapFX.InputMax.</li>
@@ -1015,7 +1039,7 @@ time.  Sets @GradientMapFX.InputMin and @GradientMapFX.InputMax.</li>
 outside the input range transparent.  Sets @GradientMapFX.SpreadMethod.</li>
 <li>`alphaMode`: `multiply` (the default), `input` or `ramp`.  Sets @GradientMapFX.AlphaMode.</li>
 <li>`interpolation`: `default` (the default, following `color-interpolation-filters`), `oklab`, `oklch` or
-`pigment`.  Applies to stop-based ramps; ignored for `colormap` and `gradient` strips.  Sets
+`pigment`.  Applies to stop-based ramps; ignored for `colourmap` and `gradient` strips.  Sets
 @GradientMapFX.Interpolation.</li>
 <li>`hueMethod`: `shorter` (the default), `longer`, `increasing` or `decreasing`.  Selects the hue arc when
 `interpolation="oklch"`.  Sets @GradientMapFX.HueMethod.</li>

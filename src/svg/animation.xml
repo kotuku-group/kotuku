@@ -143,31 +143,6 @@
       <map svg="A" kotuku="ALPHA"/>
     </enum>
 
-    <enum name="OP_SVG" kotuku="OP" auto="none">
-      <map svg="over" kotuku="OVER"/>
-      <map svg="in" kotuku="IN"/>
-      <map svg="out" kotuku="OUT"/>
-      <map svg="atop" kotuku="ATOP"/>
-      <map svg="xor" kotuku="XOR"/>
-      <map svg="arithmetic" kotuku="ARITHMETIC"/>
-      <map svg="screen" kotuku="SCREEN"/>
-      <map svg="multiply" kotuku="MULTIPLY"/>
-      <map svg="lighten" kotuku="LIGHTEN"/>
-      <map svg="darken" kotuku="DARKEN"/>
-      <map svg="overlay" kotuku="OVERLAY"/>
-      <map svg="dodge" kotuku="DODGE"/>
-      <map svg="burn" kotuku="BURN"/>
-      <map svg="difference" kotuku="DIFFERENCE"/>
-      <map svg="exclusion" kotuku="EXCLUSION"/>
-      <map svg="hard-light" kotuku="HARD_LIGHT"/>
-      <map svg="soft-light" kotuku="SOFT_LIGHT"/>
-      <map svg="plus" kotuku="PLUS"/>
-      <map svg="minus" kotuku="MINUS"/>
-      <map svg="normal" kotuku="OVER"/>
-      <map svg="color-dodge" kotuku="DODGE"/>
-      <map svg="color-burn" kotuku="BURN"/>
-    </enum>
-
     <enum name="RFT_SVG" kotuku="RFT" auto="none">
       <map svg="identity" kotuku="IDENTITY"/>
       <map svg="discrete" kotuku="DISCRETE"/>
@@ -619,7 +594,8 @@
       <attr name="in2" codec="filter-input" ns="any">
         <input type-field="MixType" ref-field="Mix" allow-none="true" allow-paint="true"/>
       </attr>
-      <attr name="operator" field="Operator" codec="enum" enum="OP_SVG"/>
+      <attr name="operator" aliases="mode" field="Operator" codec="custom" ns="any"
+            hook="apply_composite_operator" read-hook="read_composite_operator"/>
       <attr name="k1" field="K1"/>
       <attr name="k2" field="K2"/>
       <attr name="k3" field="K3"/>
@@ -632,7 +608,8 @@
       <attr name="in2" codec="filter-input" ns="any">
         <input type-field="MixType" ref-field="Mix" allow-none="true" allow-paint="true"/>
       </attr>
-      <attr name="mode" field="Operator" codec="enum" enum="OP_SVG"/>
+      <attr name="mode" aliases="operator" field="Operator" codec="custom" ns="any"
+            hook="apply_composite_operator" read-hook="read_composite_operator"/>
     </element>
 
     <element name="feFlood" class="FloodFX" base-class="FilterEffect" target-kind="object" eval-order="definition">

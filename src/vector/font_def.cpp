@@ -3,19 +3,14 @@
 #define PRV_VECTOR_MODULE
 #include <kotuku/main.h>
 #include <kotuku/modules/vector.h>
+#include "../link/composite_modes.h"
 #include "font_def.h"
 #include <algorithm>
-#include <array>
 #include <charconv>
 #include <cmath>
 #include <limits>
 
 namespace ft = kt::font_traits;
-
-static constexpr std::array<std::string_view, 17> BLEND_MODES = {
-   "normal", "screen", "multiply", "lighten", "darken", "invert", "contrast", "dodge", "burn", "hardlight",
-   "softlight", "difference", "exclusion", "plus", "minus", "overlay", "over"
-};
 
 //********************************************************************************************************************
 
@@ -213,18 +208,35 @@ static std::optional<std::string> normalise_features(std::string_view Value)
    return result;
 }
 
-// Returns the canonical name of a blend mode.  CSS spellings of the Porter-Duff and separable modes are accepted.
+// Font definitions accept the usual case and separator variations
 
 static std::optional<std::string> normalise_blend(std::string_view Value)
 {
-   auto name = ft::normalise(Value);
-   if ((name IS "colourburn") or (name IS "colorburn")) name = "burn";
-   else if ((name IS "colourdodge") or (name IS "colordodge")) name = "dodge";
-   else if (name IS "subtract") name = "minus";
-   else if (name IS "over") name = "normal";
+   const auto name = ft::normalise(Value);
+   const auto entry = std::ranges::find_if(composite_modes::glOperators,
+      [&](const auto &Entry) { return ft::normalise(Entry.Name) IS name; });
+   OP op;
+   if (entry != std::end(composite_modes::glOperators)) op = entry->Operator;
+   else {
+      const auto alias = std::ranges::find_if(composite_modes::glAliases,
+         [&](const auto &Alias) { return ft::normalise(Alias.Name) IS name; });
+      if (alias IS std::end(composite_modes::glAliases)) return std::nullopt;
+      op = alias->Operator;
+   }
 
-   if (std::ranges::find(BLEND_MODES, std::string_view(name)) IS BLEND_MODES.end()) return std::nullopt;
-   return name;
+   switch (op) {
+      case OP::OVER:       return "normal";
+      case OP::DODGE:      return "dodge";
+      case OP::BURN:       return "burn";
+      case OP::HARD_LIGHT: return "hardlight";
+      case OP::SOFT_LIGHT: return "softlight";
+      default: break;
+   }
+
+   const auto &mode = composite_modes::glOperators[int(op)];
+   using enum composite_modes::kind;
+   if ((mode.Kind IS COMPOSITE) or (mode.Kind IS EXTENDED_COMPOSITE)) return std::nullopt;
+   return std::string(mode.Name);
 }
 
 static std::optional<std::string> one_of(std::string_view Value, std::initializer_list<std::string_view> Choices)

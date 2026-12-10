@@ -170,6 +170,8 @@ static bool apply_aspect_ratio(extSVG *, Object *, const AnimTarget &, const Ani
    const AnimSample &) noexcept;
 static bool apply_clip_units(extSVG *, Object *, const AnimTarget &, const AnimAttrDesc &,
    const AnimSample &) noexcept;
+static bool apply_composite_operator(extSVG *, Object *, const AnimTarget &, const AnimAttrDesc &,
+   const AnimSample &) noexcept;
 static bool apply_dash_array(extSVG *, Object *, const AnimTarget &, const AnimAttrDesc &,
    const AnimSample &) noexcept;
 static bool apply_definition_transform(extSVG *, Object *, const AnimTarget &, const AnimAttrDesc &,
@@ -229,6 +231,8 @@ static bool read_animated_class(extSVG *, Object *, const AnimTarget &, const An
 static bool read_aspect_ratio(extSVG *, Object *, const AnimTarget &, const AnimAttrDesc &,
    std::string &) noexcept;
 static bool read_clip_units(extSVG *, Object *, const AnimTarget &, const AnimAttrDesc &,
+   std::string &) noexcept;
+static bool read_composite_operator(extSVG *, Object *, const AnimTarget &, const AnimAttrDesc &,
    std::string &) noexcept;
 static bool read_definition_transform(extSVG *, Object *, const AnimTarget &, const AnimAttrDesc &,
    std::string &) noexcept;

@@ -292,7 +292,20 @@ described with the lighting extensions above.</li>
   &lt;/xvg:feLighting&gt;
 &lt;/filter&gt;
 </pre>
-<p><code>xvg:outputMode=&quot;height&quot;</code> on <code>feComposite</code> or <code>feBlend</code> combines two heights in floating point; refer to <class name="CompositeFX" field="OutputMode">CompositeFX.OutputMode</class> for the operators.  A shape can then be smoothed and given sharp relief afterwards, without quantising the smooth height to 8 bits in between:</p>
+<p>SVG2 documents support <code>feBlend</code> modes <code>hue</code>, <code>saturation</code>, <code>colour</code> and <code>luminosity</code>.  The <code>mode</code> of <code>feBlend</code> and <code>operator</code> of <code>feComposite</code> can be animated discretely with <code>animate</code> or <code>set</code>.</p>
+<p>Documents that permit Kōtuku extensions can select extra blend modes with <code>xvg:mode</code> on <code>feBlend</code>.  Examples include <code>linear-burn</code>, <code>linear-dodge</code>, <code>vivid-light</code>, <code>linear-light</code>, <code>pin-light</code>, <code>hard-mix</code>, <code>divide</code>, <code>darker-colour</code> and <code>lighter-colour</code>.  Use <code>xvg:operator</code> on <code>feComposite</code> for <code>clear</code>, <code>copy</code>, <code>dest</code>, <code>dest-over</code>, <code>dest-in</code>, <code>dest-out</code> or <code>dest-atop</code>.  The controls below apply to both elements in the Kōtuku namespace.</p>
+<list type="bullet">
+<li><code>xvg:amount</code> sets the strength between 0 and 1.  The default is 1.</li>
+<li><code>xvg:amountMask</code> names an earlier result that scales the strength.</li>
+<li><code>xvg:maskChannel</code> selects <code>alpha</code> (the default), <code>red</code>, <code>green</code>, <code>blue</code> or <code>luminance</code> on an image mask.
+A native scalar mask supplies its value directly.</li>
+<li><code>xvg:alphaMode</code> is <code>standard</code> by default.  A colour blend can select <code>preserveMix</code>, <code>preserveInput</code> or <code>opaque</code>.
+Refer to <class name="CompositeFX" field="AlphaMode">CompositeFX.AlphaMode</class> for supported combinations.</li>
+</list>
+<p>The example below cross-fades from <code>in2</code> to <code>in</code> using premultiplied colour and alpha.</p>
+<pre>&lt;feComposite in=&quot;paint&quot; in2=&quot;base&quot; xvg:operator=&quot;copy&quot; xvg:amountMask=&quot;mask&quot; xvg:maskChannel=&quot;luminance&quot;/&gt;
+</pre>
+<p><code>xvg:outputMode=&quot;height&quot;</code> on <code>feComposite</code> or <code>feBlend</code> combines two heights in floating point.  Refer to <class name="CompositeFX" field="OutputMode">CompositeFX.OutputMode</class> for the operators.  A shape can then be smoothed and given sharp relief afterwards, without quantising the smooth height to 8 bits in between.</p>
 <pre>&lt;feGaussianBlur in=&quot;SourceAlpha&quot; stdDeviation=&quot;2.5&quot; xvg:outputMode=&quot;height&quot; result=&quot;smooth&quot;/&gt;
 &lt;feTurbulence type=&quot;fractalNoise&quot; baseFrequency=&quot;0.06&quot; xvg:outputMode=&quot;height&quot; result=&quot;marks&quot;/&gt;
 &lt;feComposite in=&quot;smooth&quot; in2=&quot;marks&quot; operator=&quot;arithmetic&quot; k2=&quot;1&quot; k3=&quot;0.03&quot; xvg:outputMode=&quot;height&quot;
@@ -389,14 +402,14 @@ instead.</li>
 <p>Unlike <code>feTurbulence</code>, the defaults are those of <class name="TurbulenceFX">TurbulenceFX</class>, so <code>baseFrequency</code> is 0 and <code>numOctaves</code> is 1 when omitted.  The shared <code>x</code>, <code>y</code>, <code>width</code>, <code>height</code>, <code>result</code> and <code>color-interpolation-filters</code> attributes apply as they do to standard primitives.  <code>xvg:outputMode=&quot;height&quot;</code> produces a floating-point height result, and the unprefixed <code>outputMode</code> is also accepted.  An invalid value is reported and the field keeps its default.  Some combinations can only be checked when the filter is drawn, and the element then draws nothing: <code>stitchTiles=&quot;stitch&quot;</code> with a <code>period</code>, either of them with an <code>angle</code> that is not a multiple of 360, and either of them or a <code>phasePeriod</code> with several octaves and a fractional <code>lacunarity</code>.  Other renderers do not draw the element.  When a scene is saved, a <class name="TurbulenceFX">TurbulenceFX</class> that uses no extensions is written as <code>feTurbulence</code>; see <class name="TurbulenceFX" field="XMLDef">TurbulenceFX.XMLDef</class>.</p>
 <pre>&lt;filter id=&quot;ridges&quot; xmlns:xvg=&quot;http://www.kotuku.dev/xmlns/svg&quot;&gt;
   &lt;xvg:feFractalNoise type=&quot;ridged&quot; baseFrequency=&quot;0.02&quot; numOctaves=&quot;5&quot; lacunarity=&quot;2.2&quot; persistence=&quot;0.6&quot;
-      normalise=&quot;true&quot; colormap=&quot;cmap:magma&quot;/&gt;
+      normalise=&quot;true&quot; colourmap=&quot;cmap:magma&quot;/&gt;
 &lt;/filter&gt;
 </pre>
 <p>The <code>xvg:fePaving</code> element generates structured brickwork, paving, tile and checker arrangements with <class name="PavingFX">PavingFX</class>.  It takes no primary input, though it can sample earlier filter results as optional element or joint textures in <code>colour</code> mode.  Its own attributes are unprefixed:</p>
 <list type="bullet">
 <li><code>layout</code>: <code>running</code> (the default), <code>stack</code>, <code>basketWeave</code>, <code>herringbone</code>, <code>checker</code>, <code>flemish</code>, <code>hexagon</code>,
 <code>octagon</code> or <code>ashlar</code>.  Sets <class name="PavingFX" field="Layout">PavingFX.Layout</class>.</li>
-<li><code>mode</code>: <code>colour</code> (or <code>color</code>, the default), <code>height</code>, <code>mask</code> or <code>id</code>.  Sets <class name="PavingFX" field="Mode">PavingFX.Mode</class>.</li>
+<li><code>mode</code>: <code>colour</code>, <code>height</code>, <code>mask</code> or <code>id</code>.  Sets <class name="PavingFX" field="Mode">PavingFX.Mode</class>.</li>
 <li><code>seed</code>: a 64-bit integer that selects deterministic per-element appearance and height variation, and the stone
 widths in <code>ashlar</code>.  Sets <class name="PavingFX" field="Seed">PavingFX.Seed</class>.</li>
 <li><code>elementSize</code>: the nominal element width and optional height before rotation.  The height defaults to the width,
@@ -417,7 +430,7 @@ Requires scene compliance <code>NONE</code>.  These attributes set <class name="
 <class name="PavingFX" field="JointHeightValue">PavingFX.JointHeightValue</class>, <class name="PavingFX" field="HueJitter">PavingFX.HueJitter</class>, <class name="PavingFX" field="ChromaJitter">PavingFX.ChromaJitter</class>, <class name="PavingFX" field="LightJitter">PavingFX.LightJitter</class> and
 <class name="PavingFX" field="HeightJitter">PavingFX.HeightJitter</class>.  Existing documents can use the former <code>Variation</code> suffix for these four attributes and
 parameter targets.</li>
-<li><code>elementColor</code>, <code>jointColor</code> and <code>alternateColor</code>: SVG colours (including <code>currentColor</code>) that set
+<li><code>elementColour</code>, <code>jointColour</code> and <code>alternateColour</code>: SVG colours (including <code>currentColour</code>) that set
 <class name="PavingFX" field="ElementColour">PavingFX.ElementColour</class>, <class name="PavingFX" field="JointColour">PavingFX.JointColour</class> and <class name="PavingFX" field="AlternateColour">PavingFX.AlternateColour</class>.</li>
 <li><code>elementMap</code> and <code>jointMap</code>: names of earlier filter results sampled inside elements and joints in <code>colour</code> mode.
 Sets <class name="PavingFX" field="ElementMap">PavingFX.ElementMap</class> and <class name="PavingFX" field="JointMap">PavingFX.JointMap</class>.</li>
@@ -426,13 +439,13 @@ Sets <class name="PavingFX" field="ElementMap">PavingFX.ElementMap</class> and <
 <li><code>period</code>: whole numbers of pattern lattice units after which per-element variation repeats horizontally and,
 optionally, vertically.  The vertical period defaults to the horizontal one.  Sets <class name="PavingFX" field="PeriodX">PavingFX.PeriodX</class> and
 <class name="PavingFX" field="PeriodY">PavingFX.PeriodY</class>.</li>
-<li><code>colormap</code>: a named colour map such as <code>cmap:viridis</code> for scalar <code>IMAGE</code> output.  Child <code>stop</code> elements define a
+<li><code>colourmap</code>: a named colour map such as <code>cmap:viridis</code> for scalar <code>IMAGE</code> output.  Child <code>stop</code> elements define a
 custom colour ramp instead.</li>
 </list>
 <p>The shared <code>x</code>, <code>y</code>, <code>width</code>, <code>height</code>, <code>result</code> and <code>color-interpolation-filters</code> attributes apply as they do to standard primitives.  <code>xvg:outputMode=&quot;height&quot;</code> produces a floating-point scalar result for enhanced lighting and other numerical consumers.  The unprefixed <code>outputMode</code> is also accepted.  An invalid value is reported and the field keeps its default.  Some combinations can only be checked when the filter is drawn, and the element then draws nothing: <code>mode=&quot;colour&quot;</code> with <code>xvg:outputMode=&quot;height&quot;</code>, <code>basketWeave</code> or <code>herringbone</code> with a non-integer width-to-height ratio below 2, a <code>period</code> with an <code>angle</code> that is not a multiple of 360, <code>running</code> with a vertical <code>period</code> where <code>periodY * rowOffset</code> is not an integer, and <code>checker</code> or <code>basketWeave</code> with an odd non-zero <code>period</code>.  Other renderers do not draw the element.</p>
 <pre>&lt;filter id=&quot;bricks&quot; xmlns:xvg=&quot;http://www.kotuku.dev/xmlns/svg&quot;&gt;
-  &lt;xvg:fePaving seed=&quot;7&quot; elementSize=&quot;48 24&quot; jointWidth=&quot;3&quot; bevelWidth=&quot;4&quot; elementColor=&quot;#b25a42&quot;
-      jointColor=&quot;#c8c0b4&quot; hueJitter=&quot;8&quot; lightJitter=&quot;0.06&quot; result=&quot;albedo&quot;/&gt;
+  &lt;xvg:fePaving seed=&quot;7&quot; elementSize=&quot;48 24&quot; jointWidth=&quot;3&quot; bevelWidth=&quot;4&quot; elementColour=&quot;#b25a42&quot;
+      jointColour=&quot;#c8c0b4&quot; hueJitter=&quot;8&quot; lightJitter=&quot;0.06&quot; result=&quot;albedo&quot;/&gt;
   &lt;xvg:fePaving seed=&quot;7&quot; mode=&quot;height&quot; elementSize=&quot;48 24&quot; jointWidth=&quot;3&quot; bevelWidth=&quot;4&quot; bevelProfile=&quot;CircleOut&quot;
       heightJitter=&quot;0.15&quot; outputMode=&quot;height&quot; result=&quot;height&quot;/&gt;
   &lt;xvg:feLighting in=&quot;height&quot; in2=&quot;albedo&quot; surfaceScale=&quot;10&quot; specularConstant=&quot;0.2&quot;&gt;
@@ -463,8 +476,8 @@ clockwise degrees to the dot rotation. <code>modulation</code> ranges from unifo
 length constant and varies thickness with tone.</li>
 <li><code>strokeWidth</code> sets the dot outline width (zero fills dots). <code>dotOffset</code> gives displacement along the
 primitive X and Y axes after tone and parameter sampling (default <code>0 0</code>).</li>
-<li><code>inkColor</code> and <code>paperColor</code> set the dot and background colours (default black and transparent respectively).
-<code>colorSource</code> is <code>ink</code> (default) or <code>sample</code>, which uses input colour and alpha. <code>shade</code> mixes the dot colour
+<li><code>inkColour</code> and <code>paperColour</code> set the dot and background colours (default black and transparent respectively).
+<code>colourSource</code> is <code>ink</code> (default) or <code>sample</code>, which uses input colour and alpha. <code>shade</code> mixes the dot colour
 towards the paper by its value times one minus tone (default <code>0</code>). <code>opacity</code> multiplies dot opacity (default <code>1</code>).
 The spellings <code>inkColour</code>, <code>paperColour</code> and <code>colourSource</code> are also accepted.</li>
 <li><code>order</code> sets the draw order for overlapping dots with <code>lattice</code> (default), <code>largestFirst</code> or
@@ -475,7 +488,7 @@ floating-point coverage for consumers such as <code>xvg:feLighting</code>.</li>
 <p>Use <code>xvg:param</code> children with <code>dotScale</code>, <code>dotAngle</code>, <code>modulation</code>, <code>dotOffsetX</code>, <code>dotOffsetY</code>, <code>shade</code> or <code>opacity</code> to vary controls at the swirled cell centre before displacement.</p>
 <pre>&lt;filter id=&quot;halftone&quot; xmlns:xvg=&quot;http://www.kotuku.dev/xmlns/svg&quot;&gt;
   &lt;xvg:feHalftone in=&quot;SourceGraphic&quot; lattice=&quot;hexagonal&quot; spacing=&quot;12&quot; angle=&quot;15&quot;
-      inkColor=&quot;#22324b&quot; paperColor=&quot;#f5e9d1&quot;/&gt;
+      inkColour=&quot;#22324b&quot; paperColour=&quot;#f5e9d1&quot;/&gt;
 &lt;/filter&gt;
 </pre>
 <p>The <code>xvg:feScatter</code> element places copies of one or more motifs across its subregion with <class name="ScatterFX">ScatterFX</class>, for terrazzo, aggregate, foliage, flakes, confetti and debris.  It takes no primary input.  Each motif is declared by an <code>xvg:particle</code> child with the following unprefixed attributes:</p>
@@ -492,7 +505,7 @@ source is used by default.</li>
 <list type="bullet">
 <li><code>background</code>: <code>SourceGraphic</code>, <code>SourceAlpha</code>, <code>BackgroundImage</code>, <code>BackgroundAlpha</code> or the name of an earlier
 <code>result</code>, drawn beneath the particles.  Sets <class name="ScatterFX" field="BkgdFilter">ScatterFX.BkgdFilter</class> or <class name="ScatterFX" field="BkgdType">ScatterFX.BkgdType</class>.</li>
-<li><code>backgroundColor</code> and <code>tint</code>: SVG colours (including <code>currentColor</code>) that set <class name="ScatterFX" field="BkgdColour">ScatterFX.BkgdColour</class> and
+<li><code>backgroundColour</code> and <code>tint</code>: SVG colours (including <code>currentColour</code>) that set <class name="ScatterFX" field="BkgdColour">ScatterFX.BkgdColour</class> and
 <class name="ScatterFX" field="Tint">ScatterFX.Tint</class>.  The background colour is transparent by default and the alpha of the tint is ignored.</li>
 <li><code>seed</code>: a 64-bit integer that selects placement, motif choice, variation and stacking order.  Sets
 <class name="ScatterFX" field="Seed">ScatterFX.Seed</class>.</li>
@@ -517,8 +530,9 @@ Overlap checks can reduce the number of particles drawn for a given <code>densit
 horizontal axis.  Set <class name="ScatterFX" field="FlipX">ScatterFX.FlipX</class> and <class name="ScatterFX" field="FlipY">ScatterFX.FlipY</class>.</li>
 <li><code>layers</code>: the number of progressively smaller layers, 1 to 8.  Sets <class name="ScatterFX" field="Layers">ScatterFX.Layers</class>.</li>
 <li><code>blendMode</code>: <code>normal</code> (or <code>over</code>, the default), <code>atop</code>, <code>multiply</code>, <code>screen</code>, <code>darken</code>, <code>lighten</code>, <code>overlay</code>,
-<code>hard-light</code>, <code>soft-light</code>, <code>color-dodge</code>, <code>color-burn</code>, <code>difference</code>, <code>exclusion</code>, <code>plus</code> or <code>minus</code>.  Sets
-<class name="ScatterFX" field="BlendMode">ScatterFX.BlendMode</class>.</li>
+<code>hard-light</code>, <code>soft-light</code>, <code>colour-dodge</code>, <code>colour-burn</code>, <code>difference</code>, <code>exclusion</code>, <code>plus</code>, <code>minus</code>, <code>linear-burn</code>,
+<code>linear-dodge</code>, <code>vivid-light</code>, <code>linear-light</code>, <code>pin-light</code>, <code>hard-mix</code>, <code>divide</code>, <code>hue</code>, <code>saturation</code>, <code>colour</code>,
+<code>luminosity</code>, <code>darker-colour</code> or <code>lighter-colour</code>.  Sets <class name="ScatterFX" field="BlendMode">ScatterFX.BlendMode</class>.</li>
 <li><code>period</code>: whole numbers of cells after which the scatter repeats horizontally and, optionally, vertically.  The
 vertical period defaults to the horizontal one.  Sets <class name="ScatterFX" field="PeriodX">ScatterFX.PeriodX</class> and <class name="ScatterFX" field="PeriodY">ScatterFX.PeriodY</class>.</li>
 <li><code>resampleMethod</code>: <code>bilinear</code> (the default), <code>neighbour</code> (or <code>neighbor</code>) or <code>auto</code>.  Sets
@@ -532,14 +546,14 @@ a height result.  The unprefixed <code>outputMode</code> is also accepted.  Sets
   &lt;feFlood flood-color=&quot;#c8563c&quot; x=&quot;0&quot; y=&quot;0&quot; width=&quot;12&quot; height=&quot;9&quot; result=&quot;chip&quot;/&gt;
   &lt;feFlood flood-color=&quot;#3c6e8c&quot; x=&quot;0&quot; y=&quot;0&quot; width=&quot;7&quot; height=&quot;7&quot; result=&quot;fleck&quot;/&gt;
   &lt;xvg:feScatter seed=&quot;4&quot; cellSize=&quot;16&quot; size=&quot;12&quot; sizeJitter=&quot;0.4&quot; aspectJitter=&quot;0.3&quot; spacing=&quot;1&quot; layers=&quot;2&quot;
-      backgroundColor=&quot;#ece6da&quot;&gt;
+      backgroundColour=&quot;#ece6da&quot;&gt;
     &lt;xvg:particle in=&quot;chip&quot; weight=&quot;2&quot;/&gt;
     &lt;xvg:particle in=&quot;fleck&quot;/&gt;
   &lt;/xvg:feScatter&gt;
 &lt;/filter&gt;
 </pre>
 <p>The <code>xvg:feGabor</code> element generates oriented grain or stripes with <class name="GaborFX">GaborFX</class>.  Set <code>mode</code> to <code>gabor</code> (default), <code>phasor</code>, <code>phase</code> or <code>amplitude</code>.  Set the stripe spacing with <code>wavelength</code>, its direction in degrees with <code>angle</code>, and the kernel radius in wavelengths with <code>kernelCycles</code>.  Use <code>seed</code>, <code>density</code>, <code>angleJitter</code> and <code>wavelengthJitter</code> to vary the impulses.  In phasor mode, <code>profile</code> and <code>stripeWidth</code> control the stripe cross-section.  The <code>phase</code> offset is in turns.  The <code>origin</code> and <code>period</code> attributes each accept one or two lengths in X, Y order.  One value applies to both axes.</p>
-<p>To steer the stripes, set <code>field</code> to an earlier result or standard input and choose <code>fieldMode=&quot;angle&quot;</code> or <code>fieldMode=&quot;vector&quot;</code>.  Use <code>fieldChannel</code> to select the angle channel and <code>fieldStrength</code> to blend with the base direction.  The <code>xvg:param</code> targets are <code>angle</code>, <code>wavelength</code>, <code>wavelengthJitter</code> and <code>phase</code>.  Image output accepts a <code>colorMap</code> attribute or gradient stops.  For a scalar surface use <code>xvg:outputMode=&quot;height&quot;</code>.</p>
+<p>To steer the stripes, set <code>field</code> to an earlier result or standard input and choose <code>fieldMode=&quot;angle&quot;</code> or <code>fieldMode=&quot;vector&quot;</code>.  Use <code>fieldChannel</code> to select the angle channel and <code>fieldStrength</code> to blend with the base direction.  The <code>xvg:param</code> targets are <code>angle</code>, <code>wavelength</code>, <code>wavelengthJitter</code> and <code>phase</code>.  Image output accepts a <code>colourMap</code> attribute or gradient stops.  For a scalar surface use <code>xvg:outputMode=&quot;height&quot;</code>.</p>
 <pre>&lt;xvg:feGabor mode=&quot;phasor&quot; seed=&quot;7&quot; wavelength=&quot;8&quot; angle=&quot;15&quot; profile=&quot;flat&quot; stripeWidth=&quot;0.45&quot;/&gt;
 </pre>
 <p>The <code>xvg:feFlow</code> element traces fibres along a direction field with <class name="FlowFX">FlowFX</class>, for hair, fur, felt, wool, wood grain, brushed metal and silk.  It takes no primary input.  Its own attributes are unprefixed:</p>
@@ -556,7 +570,7 @@ field.  Sets <class name="FlowFX" field="FieldChannel">FlowFX.FieldChannel</clas
 <code>cosine</code>, <code>linear</code> or <code>flat</code>.  Sets <class name="FlowFX" field="Profile">FlowFX.Profile</class>.</li>
 <li><code>combineMode</code>: <code>max</code> (the default), <code>over</code> or <code>add</code>.  Sets <class name="FlowFX" field="CombineMode">FlowFX.CombineMode</class>.</li>
 <li><code>content</code>: <code>height</code> (the default), <code>id</code>, <code>direction</code>, <code>coverage</code> or <code>colour</code>.  Sets <class name="FlowFX" field="Content">FlowFX.Content</class>.</li>
-<li><code>colormap</code>: a named colourmap such as <code>cmap:viridis</code> for <code>colour</code> content.  Sets <class name="FlowFX" field="ColourMap">FlowFX.ColourMap</class>.  Child <code>stop</code>
+<li><code>colourmap</code>: a named colourmap such as <code>cmap:viridis</code> for <code>colour</code> content.  Sets <class name="FlowFX" field="ColourMap">FlowFX.ColourMap</class>.  Child <code>stop</code>
 elements set <class name="FlowFX" field="Stops">FlowFX.Stops</class> instead.</li>
 <li><code>easing</code>: <code>linear</code> (the default), <code>in</code>, <code>out</code>, <code>inOut</code>, <code>cubicIn</code>, <code>cubicOut</code>, <code>cubicInOut</code>, <code>circleIn</code>,
 <code>circleOut</code> or <code>circleInOut</code>, which shapes the change in width set by <code>taper</code>.  Sets <class name="FlowFX" field="Easing">FlowFX.Easing</class>.</li>
@@ -598,7 +612,7 @@ and <class name="FlowFX" field="PeriodY">FlowFX.PeriodY</class>.</li>
 <code>1100/0110/0011/1001</code>.  Sets <class name="WeaveFX" field="Draft">WeaveFX.Draft</class>.</li>
 <li><code>floatOver</code>, <code>floatUnder</code>, <code>twillStep</code> and <code>chevronWidth</code>: integers that tune the pattern, where 0 selects the
 pattern default.  Set the corresponding <class name="WeaveFX">WeaveFX</class> fields.</li>
-<li><code>content</code>: <code>colour</code> (or <code>color</code>, the default), <code>height</code>, <code>mask</code>, <code>id</code> or <code>direction</code>.  Sets
+<li><code>content</code>: <code>colour</code>, <code>height</code>, <code>mask</code>, <code>id</code> or <code>direction</code>.  Sets
 <class name="WeaveFX" field="Content">WeaveFX.Content</class>.</li>
 <li><code>outputMode</code>: <code>image</code> (the default), <code>height</code> or <code>vector</code>.  <code>vector</code> is required with <code>direction</code> content.
 The unprefixed <code>outputMode</code> is also accepted.  Sets <class name="WeaveFX" field="OutputMode">WeaveFX.OutputMode</class>.</li>
@@ -611,7 +625,7 @@ and <code>originY</code> to its height.</li>
 <class name="WeaveFX" field="WarpWidth">WeaveFX.WarpWidth</class> and <class name="WeaveFX" field="WeftWidth">WeaveFX.WeftWidth</class>.</li>
 <li><code>wobbleScale</code>: the wavelength of the yarn wander.  Percentages refer to the normalised diagonal of the filter
 region.  Sets <class name="WeaveFX" field="WobbleScale">WeaveFX.WobbleScale</class>.</li>
-<li><code>warpColour</code>, <code>weftColour</code> and <code>gapColour</code>, or the <code>Color</code> spellings: CSS colours, including <code>currentColor</code>.
+<li><code>warpColour</code>, <code>weftColour</code> and <code>gapColour</code>: CSS colours, including <code>currentColor</code>.
 Set <class name="WeaveFX" field="WarpColour">WeaveFX.WarpColour</class>, <class name="WeaveFX" field="WeftColour">WeaveFX.WeftColour</class> and <class name="WeaveFX" field="GapColour">WeaveFX.GapColour</class>.</li>
 <li><code>warpMap</code> and <code>weftMap</code>: the <code>result</code> names of earlier primitives that texture the yarns in <code>colour</code> content.
 Set <class name="WeaveFX" field="WarpMap">WeaveFX.WarpMap</class> and <class name="WeaveFX" field="WeftMap">WeaveFX.WeftMap</class>.</li>
@@ -629,12 +643,12 @@ fields.</li>
 <p>Choice values are matched without regard to case.  The shared <code>x</code>, <code>y</code>, <code>width</code>, <code>height</code>, <code>result</code> and <code>color-interpolation-filters</code> attributes apply as they do to standard primitives.  <code>warpWidth</code>, <code>weftWidth</code>, <code>crimp</code>, <code>twistDepth</code>, <code>fibreDepth</code>, <code>slub</code>, <code>wobble</code>, <code>peakHeight</code>, <code>gapHeight</code> and <code>shading</code> can be mapped with <code>xvg:param</code> children.  An invalid value is reported and the field keeps its default.  Other renderers do not draw the element.</p>
 <pre>&lt;filter id=&quot;denim&quot; xmlns:xvg=&quot;http://www.kotuku.dev/xmlns/svg&quot;&gt;
   &lt;xvg:feWeave pattern=&quot;twill&quot; floatOver=&quot;3&quot; floatUnder=&quot;1&quot; warpSpacing=&quot;4&quot; weftSpacing=&quot;4&quot;
-      warpColor=&quot;#2b4a7a&quot; weftColor=&quot;#e8e2d4&quot; twist=&quot;1.5&quot; slub=&quot;0.2&quot; seed=&quot;3&quot;/&gt;
+      warpColour=&quot;#2b4a7a&quot; weftColour=&quot;#e8e2d4&quot; twist=&quot;1.5&quot; slub=&quot;0.2&quot; seed=&quot;3&quot;/&gt;
 &lt;/filter&gt;
 </pre>
 <p>For a fuzzy nap, repeat the weave settings with <code>content=&quot;direction&quot;</code> and <code>outputMode=&quot;vector&quot;</code>, and name the result in the <code>field</code> of an <code>xvg:feFlow</code> with <code>fieldMode=&quot;inputVector&quot;</code>.  The fibres follow each yarn of the weave:</p>
 <pre>&lt;filter id=&quot;wool&quot; xmlns:xvg=&quot;http://www.kotuku.dev/xmlns/svg&quot;&gt;
-  &lt;xvg:feWeave pattern=&quot;twill&quot; warpSpacing=&quot;6&quot; weftSpacing=&quot;6&quot; warpColor=&quot;#6e2a2a&quot; weftColor=&quot;#4e1c1c&quot;
+  &lt;xvg:feWeave pattern=&quot;twill&quot; warpSpacing=&quot;6&quot; weftSpacing=&quot;6&quot; warpColour=&quot;#6e2a2a&quot; weftColour=&quot;#4e1c1c&quot;
       result=&quot;cloth&quot;/&gt;
   &lt;xvg:feWeave pattern=&quot;twill&quot; warpSpacing=&quot;6&quot; weftSpacing=&quot;6&quot; content=&quot;direction&quot; outputMode=&quot;vector&quot;
       result=&quot;yarns&quot;/&gt;
@@ -676,7 +690,7 @@ effect or <code>SourceGraphic</code>.</li>
 <li><code>channel</code>: selects the scalar extracted from an RGBA8 input: <code>luminance</code> (the default, linear Rec. 709 luminance),
 <code>R</code> (or <code>red</code>), <code>G</code> (or <code>green</code>), <code>B</code> (or <code>blue</code>) or <code>A</code> (or <code>alpha</code>).  Ignored for <code>SCALAR_F32</code> inputs.  Sets
 <class name="GradientMapFX" field="Channel">GradientMapFX.Channel</class>.</li>
-<li><code>colormap</code>: a named colour map such as <code>cmap:viridis</code>.  Sets <class name="GradientMapFX" field="ColourMap">GradientMapFX.ColourMap</class>.</li>
+<li><code>colourmap</code>: a named colour map such as <code>cmap:viridis</code>.  Sets <class name="GradientMapFX" field="ColourMap">GradientMapFX.ColourMap</class>.</li>
 <li><code>gradient</code>: the name of an earlier RGBA8 filter <code>result</code> in the same filter whose horizontal centre row supplies
 the colour ramp.  Sets <class name="GradientMapFX" field="Gradient">GradientMapFX.Gradient</class>.</li>
 <li><code>href</code> and <code>xlink:href</code>: a fragment reference (<code>#id</code>) to a named stop-based gradient element (<code>linearGradient</code>,
@@ -685,7 +699,7 @@ colourmap reference.  Resolved at parse time by following gradient <code>href</c
 stops or colourmap into <class name="GradientMapFX">GradientMapFX</class>.  When both are present, <code>href</code> takes precedence over <code>xlink:href</code>.</li>
 <li>Child <code>stop</code> elements: standard SVG <code>&lt;stop offset=&quot;...&quot; stop-color=&quot;...&quot; stop-opacity=&quot;...&quot;/&gt;</code> elements
 defining explicit ramp stops.  When at least two valid stops (or a single solid-colour stop) are present, they replace
-any ramp selected by <code>href</code>, <code>colormap</code> or <code>gradient</code>.  Sets <class name="GradientMapFX" field="Stops">GradientMapFX.Stops</class>.</li>
+any ramp selected by <code>href</code>, <code>colourmap</code> or <code>gradient</code>.  Sets <class name="GradientMapFX" field="Stops">GradientMapFX.Stops</class>.</li>
 <li><code>inputMin</code> and <code>inputMax</code>: finite numbers defining the input scalar range mapped to ramp positions 0 and 1
 (defaults <code>0</code> and <code>1</code>).  Setting <code>inputMin</code> greater than <code>inputMax</code> inverts the domain; equal values fail at draw
 time.  Sets <class name="GradientMapFX" field="InputMin">GradientMapFX.InputMin</class> and <class name="GradientMapFX" field="InputMax">GradientMapFX.InputMax</class>.</li>
@@ -697,7 +711,7 @@ time.  Sets <class name="GradientMapFX" field="InputMin">GradientMapFX.InputMin<
 outside the input range transparent.  Sets <class name="GradientMapFX" field="SpreadMethod">GradientMapFX.SpreadMethod</class>.</li>
 <li><code>alphaMode</code>: <code>multiply</code> (the default), <code>input</code> or <code>ramp</code>.  Sets <class name="GradientMapFX" field="AlphaMode">GradientMapFX.AlphaMode</class>.</li>
 <li><code>interpolation</code>: <code>default</code> (the default, following <code>color-interpolation-filters</code>), <code>oklab</code>, <code>oklch</code> or
-<code>pigment</code>.  Applies to stop-based ramps; ignored for <code>colormap</code> and <code>gradient</code> strips.  Sets
+<code>pigment</code>.  Applies to stop-based ramps; ignored for <code>colourmap</code> and <code>gradient</code> strips.  Sets
 <class name="GradientMapFX" field="Interpolation">GradientMapFX.Interpolation</class>.</li>
 <li><code>hueMethod</code>: <code>shorter</code> (the default), <code>longer</code>, <code>increasing</code> or <code>decreasing</code>.  Selects the hue arc when
 <code>interpolation=&quot;oklch&quot;</code>.  Sets <class name="GradientMapFX" field="HueMethod">GradientMapFX.HueMethod</class>.</li>

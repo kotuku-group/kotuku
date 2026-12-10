@@ -220,9 +220,9 @@
     </constants>
 
     <constants lookup="EM">
-      <const name="DUPLICATE">The input image is extended along its borders by duplicating the color values at its edges.</const>
+      <const name="DUPLICATE">The input image is extended along its borders by duplicating the colour values at its edges.</const>
       <const name="NONE">The input image is extended with colour values of zero.</const>
-      <const name="WRAP">The input image is extended by taking the color values from the opposite edge of the image.</const>
+      <const name="WRAP">The input image is extended by taking the colour values from the opposite edge of the image.</const>
     </constants>
 
   </types>
