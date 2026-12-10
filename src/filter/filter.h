@@ -111,6 +111,7 @@ struct filter_operation {
    bool PropagatesNormalMap = false; // Preserve normal-map data from the primary producer
    bool ViewportOffsetKeyed = false; // Include the viewport offset when caching in local coordinates
    bool PointReachIncludesSampling = false; // Samples can contribute to output at a distance of Sampling
+   bool WritesFullTarget = false; // Draw initialises every pixel, including those outside the primitive subregion
    bool (*ClampsInput)(const extFilterEffect *) = nullptr; // Primary input can read its nearest edge off-page
    // Additional reach on the step grid for bilinear point maps or named bindings to standard sources.
    std::pair<double, double> (*PointReach)(const extFilterEffect *, const filter_render_context &,
@@ -1197,6 +1198,8 @@ void mergefx_layer_input(const extFilterEffect *, size_t, VSF &, objFilterEffect
 void clear_feedbackfx_references(extFilterEffect *, objFilterEffect *);
 void feedbackfx_capture_settings(const extFilterEffect *, objFilterEffect *&, bool &);
 bool feedbackfx_is_normal_map(const extFilterEffect *);
+bool feedbackfx_uses_seed(const filter_step &, const filter_render_context &);
+uint64_t feedbackfx_state_revision(const extFilterEffect *);
 void release_feedbackfx_state(extFilterEffect *);
 
 void clear_scatterfx_references(extFilterEffect *, objFilterEffect *);

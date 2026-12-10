@@ -26,6 +26,8 @@ unless otherwise documented.
 
 *********************************************************************************************************************/
 
+#include "../trace_options.h"
+
 static ankerl::unordered_dense::map<extVector *, FUNCTION> glResizeSubscriptions; // Temporary cache for holding subscriptions.
 static std::mutex glResizeLock;
 
@@ -1010,16 +1012,18 @@ static ERR VECTOR_Trace(extVector *Self, struct vec::Trace *Args)
    agg::path_storage local_path;
    agg::path_storage *path = &Self->BasePath;
    agg::trans_affine transform;
+   const bool include_close = Args->Callback.isC() and (Args->Transform IS vector_trace::UNTRANSFORMED_WITH_CLOSE);
+   const bool apply_transform = Args->Transform and (not include_close);
 
    if (Self->classID() IS CLASSID::VECTORVIEWPORT) {
-      if (not Args->Transform) {
+      if (not apply_transform) {
          auto view = (extVectorViewport *)Self;
          local_path.rect(view->vpFixedWidth, view->vpFixedHeight);
          local_path.translate(view->FinalX, view->FinalY);
          path = &local_path;
       }
    }
-   else if (Args->Transform) transform = Self->Transform;
+   else if (apply_transform) transform = Self->Transform;
 
    path->rewind(0);
    path->approximation_scale(Args->Scale);
@@ -1031,11 +1035,20 @@ static ERR VECTOR_Trace(extVector *Self, struct vec::Trace *Args)
 
    if (Args->Callback.isC()) {
       auto routine = ((ERR (*)(extVector *, int, int, double, double, APTR))(Args->Callback.Routine));
+      POINT<double> start = {};
 
       kt::SwitchContext context(ParentContext());
 
       do {
          cmd = t_path.vertex(&x, &y);
+         if (include_close) {
+            if (agg::is_move_to(cmd)) start = { x, y };
+            else if (agg::is_close(cmd)) {
+               cmd = agg::path_cmd_line_to;
+               x = start.x;
+               y = start.y;
+            }
+         }
          if (agg::is_vertex(cmd)) {
             if (routine(Self, index++, cmd, x, y, Args->Callback.Meta) IS ERR::Terminate) return ERR::Okay;
          }
@@ -1253,6 +1266,7 @@ static ERR VECTOR_SET_DashArray(extVector *Self, const std::span<const double> &
    kt::Log log;
 
    Self->DashArray.reset();
+   mark_dirty(Self, RC::FINAL_PATH);
 
    if (Array.size() > 0) {
       int total;
@@ -1294,7 +1308,6 @@ static ERR VECTOR_SET_DashArray(extVector *Self, const std::span<const double> &
       else return ERR::AllocMemory;
    }
 
-   mark_buffers_for_refresh(Self);
    return ERR::Okay;
 }
 
@@ -1310,12 +1323,13 @@ negative then the shift will be to the right.
 
 static ERR VECTOR_SET_DashOffset(extVector *Self, double Value)
 {
+   if (Self->DashOffset IS Value) return ERR::Okay;
    Self->DashOffset = Value;
    if (Self->DashArray) {
-      if (Self->DashOffset > 0) Self->DashArray->path.dash_start(Self->DashOffset);
-      else Self->DashArray->path.dash_start(Self->DashArray->path.dash_length() + Self->DashOffset);
+      auto &path = Self->DashArray->path;
+      path.dash_start(Value < 0 ? path.dash_length() + Value : Value);
+      mark_dirty(Self, RC::FINAL_PATH);
    }
-   mark_buffers_for_refresh(Self);
    return ERR::Okay;
 }
 

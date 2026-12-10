@@ -2858,6 +2858,8 @@ ERR svgState::proc_animate_motion(XTag &Tag, OBJECTPTR Parent) noexcept
    auto &new_anim = Self->Animations.emplace_back(anim_motion { Self, Parent->UID });
    auto &anim = std::get<anim_motion>(new_anim);
    set_animation_target(anim, Tag);
+   const bool has_key_points = bool(Tag.attrib("keyPoints"));
+   bool invalid_keyframes = false;
 
    for (int a=1; a < std::ssize(Tag.Attribs); a++) {
       auto &value = Tag.Attribs[a].Value;
@@ -2898,9 +2900,26 @@ ERR svgState::proc_animate_motion(XTag &Tag, OBJECTPTR Parent) noexcept
 
          case SVF_origin: break; // Officially serves no purpose.
 
+         case SVF_keyPoints:
+         case SVF_keyTimes:
+            if (set_anim_property(anim, Tag, hash, value) != ERR::Okay) invalid_keyframes = true;
+            break;
+
          default:
             set_anim_property(anim, Tag, hash, value);
             break;
+      }
+   }
+
+   if (has_key_points and (anim.calc_mode != CMODE::PACED)) {
+      const auto count = anim.key_points.size();
+      if (invalid_keyframes or (count IS 0) or (anim.timing.size() != count) or (anim.timing.front() != 0.0) or
+          ((anim.calc_mode != CMODE::DISCRETE) and ((count < 2) or (anim.timing.back() != 1.0))) or
+          ((anim.calc_mode IS CMODE::SPLINE) and (anim.spline_paths.size() != count - 1))) {
+         Self->Animations.pop_back();
+         kt::Log log(__FUNCTION__);
+         log.warning("Invalid keyPoints, keyTimes or keySplines in <animateMotion> at line %d.", Tag.LineNo);
+         return ERR::InvalidValue;
       }
    }
 

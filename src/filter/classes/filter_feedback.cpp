@@ -48,6 +48,7 @@ class extFeedbackFX : public extFilterEffect {
 
    objFilterEffect *FeedbackSource = nullptr;
    filter_feedback_state State;  // The frame retained by the last successful draw
+   uint64_t StateRevision = 0; // Retained pixels and metadata used by the step cache while paused
    std::atomic_int64_t FrameCount = 0; // Status read independently of the parent filter lock
    bool OutputNormalMap = false; // The last draw output normal map data
 
@@ -97,47 +98,143 @@ static feedback_transfer feedback_frame_transfer(const extFeedbackFX &Effect, in
 }
 
 //********************************************************************************************************************
-// Copies the Input into the target, which is already transparent or zero.  Non-finite numerical samples, such as the
-// clip value outside a producer's subregion, are written as zero so that they cannot spread through a feedback loop.
+// Resolve which pixels are retained on the current grid.  The renderer uses the same layout when deciding whether
+// the seed contributes to a paused result's cache key.
 
-static ERR seed_feedback_frame(extFeedbackFX *Self, const filter_step &Step,
-   const filter_feedback::target_view &Target, int OriginX, int OriginY)
+struct feedback_draw_layout {
+   feedback_transfer Transfer;
+   int64_t OffsetX = 0, OffsetY = 0;
+   TClipRectangle<int> Retained = { 0 };
+
+   bool needs_seed(int Width, int Height) const {
+      return (Transfer IS feedback_transfer::SEED) or ((Transfer IS feedback_transfer::COPY) and
+         ((Retained.width() != Width) or (Retained.height() != Height)));
+   }
+};
+
+static feedback_draw_layout feedback_layout(const extFeedbackFX &Effect, const filter_step &Step,
+   const filter_render_context &Render)
 {
-   filter_surface_view input;
-   auto error = get_source_view(Self, input, filter_input_role::INPUT);
-   if (error IS ERR::Continue) return ERR::Okay;
-   if (error != ERR::Okay) return error;
-   if (input.Format != Step.Format) return ERR::NoSupport;
+   const auto &state = Effect.State;
+   const auto &clip = Render.VectorClip;
+   feedback_draw_layout layout{ feedback_frame_transfer(Effect, clip.width(), clip.height(), Step.Format,
+      Render.Scale, feedback_linear(Render)) };
+   if (layout.Transfer != feedback_transfer::COPY) return layout;
 
-   if (input.Format IS filter_surface_format::RGBA8) {
-      filter_surface_view source;
-      if (auto error = working_input(Self, input, CS::SRGB, filter_alpha::STRAIGHT, source); error != ERR::Okay) {
-         return error;
-      }
-      input = source;
+   layout.OffsetX = int64_t(state.OriginX) - clip.left;
+   layout.OffsetY = int64_t(state.OriginY) - clip.top;
+   if (Effect.CoordinateSpace IS FBC::LOCAL) {
+      layout.OffsetX += int64_t(feedback_filter_origin(Render.FilterClip.left)) - state.FilterOriginX;
+      layout.OffsetY += int64_t(feedback_filter_origin(Render.FilterClip.top)) - state.FilterOriginY;
    }
 
-   Self->OutputNormalMap = input.NormalMap;
+   const auto right = layout.OffsetX + state.Width, bottom = layout.OffsetY + state.Height;
+   if ((right <= 0) or (bottom <= 0) or (layout.OffsetX >= clip.width()) or (layout.OffsetY >= clip.height())) {
+      return { feedback_transfer::SEED };
+   }
+   layout.Retained = {
+      int(std::max<int64_t>(0, layout.OffsetX)), int(std::max<int64_t>(0, layout.OffsetY)),
+      int(std::min<int64_t>(clip.width(), right)), int(std::min<int64_t>(clip.height(), bottom))
+   };
+   return layout;
+}
 
-   const auto pixel_bytes = filter_pixel_bytes(input.Format);
+//********************************************************************************************************************
+// Split an area around a contained rectangle into disjoint strips.
+
+static std::array<TClipRectangle<int>, 4> feedback_border(const TClipRectangle<int> &Area,
+   const TClipRectangle<int> &Interior)
+{
+   if (not Interior.valid()) return { Area, { 0 }, { 0 }, { 0 } };
+   return { TClipRectangle<int>{ Area.left, Area.top, Area.right, Interior.top },
+      { Area.left, Interior.bottom, Area.right, Area.bottom },
+      { Area.left, Interior.top, Interior.left, Interior.bottom },
+      { Interior.right, Interior.top, Area.right, Interior.bottom } };
+}
+
+static void clear_feedback_rect(const filter_feedback::target_view &Target, size_t PixelBytes,
+   const TClipRectangle<int> &Rect)
+{
+   if (not Rect.valid()) return;
+   const size_t bytes = size_t(Rect.width()) * PixelBytes;
+   if (Rect.width() IS Target.Width) std::memset(Target.row(Rect.top), 0, bytes * Rect.height());
+   else {
+      const size_t start = size_t(Rect.left) * PixelBytes;
+      for (int y = Rect.top; y < Rect.bottom; ++y) std::memset(Target.row(y) + start, 0, bytes);
+   }
+}
+
+//********************************************************************************************************************
+// Convert just the copied seed pixels with the bitmap's normal rounding and restore the target descriptor.
+
+static ERR convert_feedback_seed(objBitmap &Target, const filter_surface_view &Input,
+   const TClipRectangle<int> &Rect)
+{
+   const auto clip = Target.Clip;
+   const auto flags = Target.Flags;
+   const auto encoding = Target.ColourSpace;
+   auto restore = kt::Defer([&]() {
+      Target.Clip = clip;
+      Target.Flags = flags;
+      Target.ColourSpace = encoding;
+   });
+
+   Target.Clip = { Rect.left, Rect.top, Rect.right, Rect.bottom };
+   Target.ColourSpace = Input.Encoding;
+   if (Input.Alpha IS filter_alpha::PREMULTIPLIED) {
+      Target.Flags |= BMF::PREMUL;
+      if (auto error = Target.demultiply(); error != ERR::Okay) return error;
+   }
+   return Input.Encoding IS CS::SRGB ? ERR::Okay : Target.convertToRGB();
+}
+
+//********************************************************************************************************************
+// Seed only the exposed strips.  Missing input and non-finite numerical values are filled with zero.
+
+static ERR seed_feedback_frame(extFeedbackFX *Self, const filter_step &Step,
+   const filter_feedback::target_view &Target, int OriginX, int OriginY, const TClipRectangle<int> &Retained)
+{
+   const auto pixel_bytes = filter_pixel_bytes(Step.Format);
+   filter_surface_view input;
+   const auto error = get_source_view(Self, input, filter_input_role::INPUT);
+   if ((error != ERR::Okay) and (error != ERR::Continue)) return error;
+   if ((error IS ERR::Okay) and (input.Format != Step.Format)) return ERR::NoSupport;
+
+   const bool image = Step.Format IS filter_surface_format::RGBA8;
+   const bool convert = image and ((input.Encoding != CS::SRGB) or (input.Alpha != filter_alpha::STRAIGHT));
+   Self->OutputNormalMap = input.NormalMap and (not convert);
    const int64_t dx = int64_t(input.OriginX) - OriginX, dy = int64_t(input.OriginY) - OriginY;
-   const int64_t left = std::max<int64_t>(input.Valid.left + dx, 0);
-   const int64_t top = std::max<int64_t>(input.Valid.top + dy, 0);
-   const int64_t right = std::min<int64_t>(input.Valid.right + dx, Target.Width);
-   const int64_t bottom = std::min<int64_t>(input.Valid.bottom + dy, Target.Height);
-   if ((left >= right) or (top >= bottom)) return ERR::Okay;
+   const TClipRectangle<int> valid{
+      int(std::clamp<int64_t>(input.Valid.left + dx, 0, Target.Width)),
+      int(std::clamp<int64_t>(input.Valid.top + dy, 0, Target.Height)),
+      int(std::clamp<int64_t>(input.Valid.right + dx, 0, Target.Width)),
+      int(std::clamp<int64_t>(input.Valid.bottom + dy, 0, Target.Height))
+   };
 
-   const size_t row_bytes = size_t(right - left) * pixel_bytes;
-   for (int64_t y = top; y < bottom; y++) {
-      const auto source = input.row(int(y - dy)) + size_t(left - dx) * pixel_bytes;
-      const auto target = Target.row(int(y)) + size_t(left) * pixel_bytes;
-      if (input.Format IS filter_surface_format::RGBA8) std::memcpy(target, source, row_bytes);
-      else {
-         const auto samples = (const float *)source;
-         const auto output = (float *)target;
-         for (size_t i = 0; i < row_bytes / sizeof(float); i++) {
-            output[i] = std::isfinite(samples[i]) ? samples[i] : 0.0f;
+   for (const auto &strip : feedback_border({ 0, 0, Target.Width, Target.Height }, Retained)) {
+      if (not strip.valid()) continue;
+      auto covered = strip;
+      covered.shrinking(valid);
+      for (const auto &blank : feedback_border(strip, covered)) clear_feedback_rect(Target, pixel_bytes, blank);
+      if (not covered.valid()) continue;
+
+      const size_t bytes = size_t(covered.width()) * pixel_bytes;
+      const size_t source_offset = size_t(covered.left - dx) * pixel_bytes;
+      const size_t target_offset = size_t(covered.left) * pixel_bytes;
+      for (int y = covered.top; y < covered.bottom; ++y) {
+         const auto source = input.row(int(y - dy)) + source_offset;
+         const auto target = Target.row(y) + target_offset;
+         if (image) std::memcpy(target, source, bytes);
+         else {
+            const auto samples = (const float *)source;
+            const auto output = (float *)target;
+            for (size_t i = 0; i < bytes / sizeof(float); ++i) {
+               output[i] = std::isfinite(samples[i]) ? samples[i] : 0.0f;
+            }
          }
+      }
+      if (convert) {
+         if (auto error = convert_feedback_seed(*Self->Target, input, covered); error != ERR::Okay) return error;
       }
    }
    return ERR::Okay;
@@ -175,32 +272,21 @@ static ERR FEEDBACKFX_Draw(extFeedbackFX *Self, struct acDraw *Args)
    }
 
    const auto &state = Self->State;
-   const int origin_x = render.VectorClip.left, origin_y = render.VectorClip.top;
-   const auto transfer = feedback_frame_transfer(*Self, target.Width, target.Height, step->Format,
-      render.Scale, feedback_linear(render));
-   if (transfer IS feedback_transfer::SEED) return seed_feedback_frame(Self, *step, target, origin_x, origin_y);
-   if (transfer IS feedback_transfer::RESAMPLE) {
+   const auto layout = feedback_layout(*Self, *step, render);
+   if (layout.Transfer IS feedback_transfer::RESAMPLE) {
       Self->OutputNormalMap = state.NormalMap;
       return filter_feedback::resample(state, target, options) ? ERR::Okay : ERR::InvalidState;
    }
 
-   int64_t offset_x = int64_t(state.OriginX) - origin_x;
-   int64_t offset_y = int64_t(state.OriginY) - origin_y;
-   if (Self->CoordinateSpace IS FBC::LOCAL) {
-      offset_x += int64_t(feedback_filter_origin(render.FilterClip.left)) - state.FilterOriginX;
-      offset_y += int64_t(feedback_filter_origin(render.FilterClip.top)) - state.FilterOriginY;
-   }
-
-   const auto right = offset_x + state.Width, bottom = offset_y + state.Height;
-   if ((right <= 0) or (bottom <= 0) or (offset_x >= target.Width) or (offset_y >= target.Height)) {
-      return seed_feedback_frame(Self, *step, target, origin_x, origin_y);
-   }
-   if ((offset_x > 0) or (offset_y > 0) or (right < target.Width) or (bottom < target.Height)) {
-      if (auto error = seed_feedback_frame(Self, *step, target, origin_x, origin_y); error != ERR::Okay) return error;
+   if (layout.needs_seed(target.Width, target.Height)) {
+      const auto error = seed_feedback_frame(Self, *step, target, render.VectorClip.left, render.VectorClip.top,
+         layout.Retained);
+      if ((error != ERR::Okay) or (layout.Transfer IS feedback_transfer::SEED)) return error;
    }
 
    Self->OutputNormalMap = state.NormalMap;
-   return filter_feedback::copy_overlap(state, target, offset_x, offset_y, options) ? ERR::Okay : ERR::InvalidState;
+   return filter_feedback::copy_overlap(state, target, layout.OffsetX, layout.OffsetY, options) ?
+      ERR::Okay : ERR::InvalidState;
 }
 
 /*********************************************************************************************************************
@@ -492,7 +578,8 @@ filter_operation describe_feedbackfx(const extFilterEffect *Effect)
       .PrimaryOptional = true,
       .PrimaryNativeOnly = true,
       .NumericClipValue = 0.0f,
-      .Cacheable = false
+      .Cacheable = bool(self->Paused),
+      .WritesFullTarget = true
    };
 }
 
@@ -516,6 +603,17 @@ bool feedbackfx_is_normal_map(const extFilterEffect *Effect)
    return ((const extFeedbackFX *)Effect)->OutputNormalMap;
 }
 
+bool feedbackfx_uses_seed(const filter_step &Step, const filter_render_context &Render)
+{
+   const auto layout = feedback_layout(*(const extFeedbackFX *)Step.Effect, Step, Render);
+   return layout.needs_seed(Render.VectorClip.width(), Render.VectorClip.height());
+}
+
+uint64_t feedbackfx_state_revision(const extFilterEffect *Effect)
+{
+   return ((const extFeedbackFX *)Effect)->StateRevision;
+}
+
 //********************************************************************************************************************
 // Frees the retained frame of a FeedbackFX, crediting its storage to the filter.  Other effects are ignored.
 
@@ -529,6 +627,7 @@ void release_feedbackfx_state(extFilterEffect *Effect)
       filter->SurfaceBytes -= state.Bytes;
    }
    state = {};
+   ++self->StateRevision;
    self->FrameCount.store(0, std::memory_order_relaxed);
 }
 
@@ -591,16 +690,23 @@ ERR prepare_feedbackfx_captures(extVectorFilter *Filter, std::vector<filter_feed
 }
 
 //********************************************************************************************************************
-// Applies the prepared replacements after delivery succeeds.  A frame that keeps its size is overwritten in place.
+// Applies the prepared replacements after delivery succeeds.  A sole capture can trade equal-sized buffers with
+// its source just before the source slot goes back to the free list.  A scene's final result is still in use.
 
 void commit_feedbackfx_captures(extVectorFilter *Filter, std::span<filter_feedback_frame> Frames)
 {
+   const auto &render = *Filter->Render;
    for (auto &frame : Frames) {
       const auto effect = (extFeedbackFX *)frame.Capture.FeedbackStep->Effect;
       auto &state = effect->State;
-      const auto &source = frame.Capture.SourceStep->Result;
+      const auto step = frame.Capture.SourceStep;
+      auto &source = step->Result;
+      const auto surface = step->Surface;
       const bool continued = feedback_frame_transfer(*effect, source.Width, source.Height, source.Format,
          source.Scale, frame.Linear) != feedback_transfer::SEED;
+      const bool swap_storage = (not frame.Data) and (not step->CacheEntry) and (step->Consumers IS 1) and
+         ((step != render.Plan.Final) or (not render.ClientVector)) and surface and (surface->Bytes IS frame.Bytes) and
+         (source.Stride IS frame.Stride) and (source.Data IS surface->Data.get());
 
       if (frame.Data) {
          Filter->FeedbackBytes = Filter->FeedbackBytes - state.Bytes + frame.Bytes;
@@ -609,9 +715,20 @@ void commit_feedbackfx_captures(extVectorFilter *Filter, std::span<filter_feedba
          state.Bytes = frame.Bytes;
       }
 
-      const auto row_bytes = size_t(frame.Stride);
-      for (int y = 0; y < source.Height; y++) {
-         std::memcpy(state.Data.get() + size_t(y) * row_bytes, source.row(y), row_bytes);
+      if (swap_storage) {
+         state.Data.swap(surface->Data);
+         source.Data = surface->Data.get();
+         if (auto bitmap = surface->BitmapID ? (objBitmap *)GetObjectPtr(surface->BitmapID) : nullptr; bitmap) {
+            bitmap->Data = surface->Data.get();
+            bitmap->CreatorMeta = bitmap->Data;
+         }
+      }
+      else if (source.Stride IS frame.Stride) std::memcpy(state.Data.get(), source.Data, frame.Bytes);
+      else {
+         const auto row_bytes = size_t(frame.Stride);
+         for (int y = 0; y < source.Height; ++y) {
+            std::memcpy(state.Data.get() + size_t(y) * row_bytes, source.row(y), row_bytes);
+         }
       }
 
       state.Width         = source.Width;
@@ -627,6 +744,7 @@ void commit_feedbackfx_captures(extVectorFilter *Filter, std::span<filter_feedba
       state.NormalMap     = source.NormalMap;
       state.Scale         = source.Scale;
       state.Linear        = frame.Linear;
+      ++effect->StateRevision;
 
       const auto count = continued ? effect->FrameCount.load(std::memory_order_relaxed) : 0;
       if (count < std::numeric_limits<int64_t>::max()) {

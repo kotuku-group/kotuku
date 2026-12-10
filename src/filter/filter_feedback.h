@@ -103,36 +103,129 @@ inline bool valid_transfer(const filter_feedback_state &State, const target_view
       (uintptr_t(State.Data.get()) % alignof(float) IS 0) and (uintptr_t(Target.Data.data()) % alignof(float) IS 0);
 }
 
-inline void decay_rgba(uint8_t *Target, const uint8_t *Source, const filter_feedback_state &State,
-   const options &Options)
+// Select the pixel operation once, then keep its lookup tables alive until the row workers have finished.
+
+template<class Transfer>
+inline void with_rgba_decay(const filter_feedback_state &State, const options &Options, const Transfer &Apply)
 {
-   const auto alpha = uint8_t(Source[Options.AlphaByte] * Options.Decay + 0.5);
-   for (int c = 0; c < 4; ++c) {
-      if (not alpha) Target[c] = 0;
-      else if (c IS Options.AlphaByte) Target[c] = alpha;
-      else if (State.NormalMap) {
-         const int neutral = NORMAL_MAP_CENTRE + ((c IS Options.BlueByte) ? NORMAL_MAP_RANGE : 0);
-         Target[c] = uint8_t(std::lerp(double(neutral), double(Source[c]), Options.Decay) + 0.5);
+   const int alpha_byte = Options.AlphaByte;
+   std::array<uint8_t, 256> scale_lut;
+   for (size_t i = 0; i < scale_lut.size(); ++i) scale_lut[i] = uint8_t(i * Options.Decay + 0.5);
+
+   if (State.NormalMap) {
+      const int blue_byte = Options.BlueByte;
+      int xy[2], count = 0;
+      for (int c = 0; c < 4; ++c) {
+         if ((c != alpha_byte) and (c != blue_byte)) xy[count++] = c;
       }
-      else if (State.Alpha IS filter_alpha::PREMULTIPLIED) Target[c] = uint8_t(Source[c] * Options.Decay + 0.5);
-      else Target[c] = Source[c];
+      const int x_byte = xy[0], y_byte = xy[1];
+      std::array<uint8_t, 256> xy_lut, z_lut;
+      constexpr double neutral_z = NORMAL_MAP_CENTRE + NORMAL_MAP_RANGE;
+      for (size_t i = 0; i < xy_lut.size(); ++i) {
+         xy_lut[i] = uint8_t(std::lerp(double(NORMAL_MAP_CENTRE), double(i), Options.Decay) + 0.5);
+         z_lut[i] = uint8_t(std::lerp(neutral_z, double(i), Options.Decay) + 0.5);
+      }
+      Apply([&](uint8_t *Target, const uint8_t *Source) {
+         const auto alpha = scale_lut[Source[alpha_byte]];
+         if (not alpha) std::memset(Target, 0, 4);
+         else {
+            Target[alpha_byte] = alpha;
+            Target[blue_byte] = z_lut[Source[blue_byte]];
+            Target[x_byte] = xy_lut[Source[x_byte]];
+            Target[y_byte] = xy_lut[Source[y_byte]];
+         }
+      });
+   }
+   else if (State.Alpha IS filter_alpha::PREMULTIPLIED) {
+      Apply([&](uint8_t *Target, const uint8_t *Source) {
+         if (not scale_lut[Source[alpha_byte]]) std::memset(Target, 0, 4);
+         else {
+            Target[0] = scale_lut[Source[0]];
+            Target[1] = scale_lut[Source[1]];
+            Target[2] = scale_lut[Source[2]];
+            Target[3] = scale_lut[Source[3]];
+         }
+      });
+   }
+   else {
+      Apply([&](uint8_t *Target, const uint8_t *Source) {
+         const auto alpha = scale_lut[Source[alpha_byte]];
+         if (not alpha) std::memset(Target, 0, 4);
+         else {
+            uint32_t pixel;
+            std::memcpy(&pixel, Source, sizeof(pixel));
+            std::memcpy(Target, &pixel, sizeof(pixel));
+            Target[alpha_byte] = alpha;
+         }
+      });
    }
 }
 
-template<class Sample>
-inline void resample_rows(const filter_feedback_state &State, const target_view &Target, size_t PixelBytes,
-   const Sample &Read)
+struct resize_axis_sample {
+   int First, Second;
+   double Fraction;
+};
+
+inline resize_axis_sample resize_axis(int Index, int Size, double Ratio)
+{
+   const double centre = filter_pixel_centre(Index) * Ratio - 0.5;
+   const int first = int(std::floor(centre));
+   return { std::max(first, 0), std::min(first + 1, Size - 1), centre - first };
+}
+
+template<size_t PixelBytes, class Sample>
+inline void resample_rows(const filter_feedback_state &State, const target_view &Target, const Sample &Read)
 {
    const double ratio_x = double(State.Width) / Target.Width, ratio_y = double(State.Height) / Target.Height;
    filter_rows(Target.Width, 0, Target.Height, [&](int Start, int End) {
       for (int y = Start; y < End; ++y) {
          auto dst = Target.row(y);
-         const double sy = filter_pixel_centre(y) * ratio_y - 0.5;
+         const auto vertical = resize_axis(y, State.Height, ratio_y);
+         const auto row0 = State.Data.get() + size_t(vertical.First) * State.Stride;
+         const auto row1 = State.Data.get() + size_t(vertical.Second) * State.Stride;
          for (int x = 0; x < Target.Width; ++x, dst += PixelBytes) {
-            Read(dst, filter_pixel_centre(x) * ratio_x - 0.5, sy);
+            const auto horizontal = resize_axis(x, State.Width, ratio_x);
+            const size_t first = size_t(horizontal.First) * PixelBytes;
+            const size_t second = size_t(horizontal.Second) * PixelBytes;
+            Read(dst, row0 + first, row0 + second, row1 + first, row1 + second,
+               horizontal.Fraction, vertical.Fraction);
          }
       }
    }, 8);
+}
+
+template<int Components>
+inline void resample_numeric(const filter_feedback_state &State, const target_view &Target, float Decay)
+{
+   resample_rows<Components * sizeof(float)>(State, Target, [Decay](uint8_t *Data, const uint8_t *P00,
+       const uint8_t *P10, const uint8_t *P01, const uint8_t *P11, double TX, double TY) {
+      double sum[Components] = {}, total = 0.0;
+      auto accumulate = [&](const uint8_t *Tap, double Weight) {
+         if (Weight IS 0.0) return;
+         const auto sample = (const float *)Tap;
+         for (int c = 0; c < Components; ++c) {
+            if (not std::isfinite(sample[c])) return;
+         }
+
+         total += Weight;
+         for (int c = 0; c < Components; ++c) sum[c] += Weight * sample[c];
+      };
+
+      accumulate(P00, (1.0 - TX) * (1.0 - TY));
+      accumulate(P10, TX * (1.0 - TY));
+      accumulate(P01, (1.0 - TX) * TY);
+      accumulate(P11, TX * TY);
+
+      const auto output = (float *)Data;
+      if (total > 0.0) {
+         for (int c = 0; c < Components; ++c) {
+            // Even four valid weights can sum to slightly less or more than one in double precision.
+            const auto sample = float(total IS 1.0 ? sum[c] : sum[c] / total) + 0.0f;
+            output[c] = sample * Decay;
+         }
+      }
+      else std::fill_n(output, Components, 0.0f);
+   });
 }
 
 } // namespace detail
@@ -171,22 +264,29 @@ inline bool copy_overlap(const filter_feedback_state &State, const target_view &
       return true;
    }
 
-   filter_rows(width, 0, height, [&](int Start, int End) {
-      for (int y = Start; y < End; ++y) {
-         const auto src = source + size_t(y) * State.Stride;
-         const auto dst = target + size_t(y) * Target.Stride;
-         if (State.Format IS filter_surface_format::RGBA8) {
-            for (size_t i = 0; i < row_bytes; i += 4) detail::decay_rgba(dst + i, src + i, State, Options);
-         }
-         else {
-            const auto samples = (const float *)src;
-            const auto output = (float *)dst;
+   if (State.Format IS filter_surface_format::RGBA8) {
+      detail::with_rgba_decay(State, Options, [&](const auto &DecayPixel) {
+         filter_rows(width, 0, height, [&](int Start, int End) {
+            for (int y = Start; y < End; ++y) {
+               const auto src = source + size_t(y) * State.Stride;
+               const auto dst = target + size_t(y) * Target.Stride;
+               for (size_t i = 0; i < row_bytes; i += 4) DecayPixel(dst + i, src + i);
+            }
+         });
+      });
+   }
+   else {
+      const float decay = float(Options.Decay);
+      filter_rows(width, 0, height, [&](int Start, int End) {
+         for (int y = Start; y < End; ++y) {
+            const auto samples = (const float *)(source + size_t(y) * State.Stride);
+            const auto output = (float *)(target + size_t(y) * Target.Stride);
             for (size_t i = 0; i < row_bytes / sizeof(float); ++i) {
-               output[i] = std::isfinite(samples[i]) ? samples[i] * float(Options.Decay) : 0.0f;
+               output[i] = std::isfinite(samples[i]) ? samples[i] * decay : 0.0f;
             }
          }
-      }
-   });
+      });
+   }
    return true;
 }
 
@@ -204,26 +304,26 @@ inline bool resample(const filter_feedback_state &State, const target_view &Targ
    }
 
    if (State.Format IS filter_surface_format::RGBA8) {
-      const filter_rgba_sampler sampler{ State.Data.get(), State.Stride, 0, 0, State.Width, State.Height };
       const int straight_alpha = ((State.Alpha IS filter_alpha::STRAIGHT) and (not State.NormalMap)) ?
          Options.AlphaByte : -1;
-      detail::resample_rows(State, Target, 4, [&](uint8_t *Data, double X, double Y) {
-         sampler.sample<filter_interpolation::BILINEAR, FEM::CLAMP>(Data, X, Y, FEM::CLAMP, straight_alpha);
-         if (Options.Decay != 1.0) detail::decay_rgba(Data, Data, State, Options);
-         else if ((not State.NormalMap) and (not Data[Options.AlphaByte])) std::memset(Data, 0, 4);
+      auto resize = [&](const auto &FinishPixel) {
+         detail::resample_rows<4>(State, Target, [&](uint8_t *Data, const uint8_t *P00, const uint8_t *P10,
+             const uint8_t *P01, const uint8_t *P11, double TX, double TY) {
+            if ((straight_alpha >= 0) and (TX IS 0.0) and (TY IS 0.0)) std::memcpy(Data, P00, 4);
+            else filter_rgba_sampler::blend(Data, P00, P10, P01, P11, TX, TY, straight_alpha);
+            FinishPixel(Data, Data);
+         });
+      };
+      if (Options.Decay != 1.0) detail::with_rgba_decay(State, Options, resize);
+      else if (State.NormalMap) resize([](uint8_t *, const uint8_t *) { });
+      else resize([alpha_byte = Options.AlphaByte](uint8_t *Target, const uint8_t *) {
+         if (not Target[alpha_byte]) std::memset(Target, 0, 4);
       });
    }
-   else {
-      const int components = filter_components(State.Format);
-      const filter_float_sampler sampler{ State.Data.get(), State.Stride, components, 0, 0, State.Width, State.Height };
-      detail::resample_rows(State, Target, size_t(components) * sizeof(float), [&](uint8_t *Data, double X, double Y) {
-         auto output = (float *)Data;
-         if (sampler.sample<filter_interpolation::BILINEAR>(output, X, Y, FEM::CLAMP)) {
-            for (int c = 0; c < components; ++c) output[c] *= float(Options.Decay);
-         }
-         else std::fill_n(output, components, 0.0f);
-      });
+   else if (State.Format IS filter_surface_format::SCALAR_F32) {
+      detail::resample_numeric<1>(State, Target, float(Options.Decay));
    }
+   else detail::resample_numeric<2>(State, Target, float(Options.Decay));
    return true;
 }
 

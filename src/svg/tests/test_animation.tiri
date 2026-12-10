@@ -573,6 +573,142 @@ end
    end
 end
 
+@Test global function SeekRendersMotionAtKeyPoints()
+   local svg <close> = seekDocument([[
+      <circle cx="10" cy="20" r="3" fill="red">
+         <animateMotion path="M0 0 H100" dur="2s" calcMode="linear" fill="freeze"
+            keyPoints="0; 1; 1" keyTimes="0; 0.5; 1"/>
+      </circle>
+   ]])
+   local bmp = svg.scene.bitmap
+   for frame in values(array<table> { {0, 10}, {0.5, 60}, {1, 110}, {1.5, 110}, {2, 110}, {0.5, 60} }) do
+      local time, x = frame[0], frame[1]
+      check svg.acSeek(time, SEEK_START)
+      check bmp.acClear()
+      check svg.scene.acDraw()
+      local green = mGfx.ReadRGBPixel(bmp, x, 20).green
+      assert(green is 0, f'Expected red circle at x={x} at {time}s, got green channel {green}')
+      local blank_x = x is 110 ? 60 : 110
+      assert(mGfx.ReadRGBPixel(bmp, blank_x, 20).green is 255, f'Expected white background at x={blank_x} at {time}s')
+   end
+end
+
+@Test global function MotionKeyPointsUseDistanceAndCalculationMode()
+   local svg <close> = seekDocument([[
+      <defs><path id="keypoint_path" d="M0 0 H20 V80"/></defs>
+      <rect id="keypoint_ref" width="1" height="1">
+         <animateMotion dur="2s" calcMode="linear" keyPoints="0; 1 ;0" keyTimes="0;0.5;1">
+            <mpath href="#keypoint_path"/>
+         </animateMotion>
+      </rect>
+      <rect id="keypoint_values" width="1" height="1">
+         <animateMotion dur="2s" calcMode="linear" values="0 0;20 0;20 80"
+            keyPoints="0;0.2;0.5;0.8;1" keyTimes="0;0.5;0.5;0.5;1"/>
+      </rect>
+      <rect id="keypoint_discrete" width="1" height="1">
+         <animateMotion dur="2s" calcMode="discrete" path="M0 0 H100" fill="freeze"
+            keyPoints="0.2;0.8" keyTimes="0;0.5"/>
+      </rect>
+      <rect id="keypoint_spline" width="1" height="1">
+         <animateMotion dur="2s" calcMode="spline" from="0 0" to="100 0"
+            keyPoints="0;0;1" keyTimes="0;0.5;1" keySplines="0 0 1 1;0 1 1 1"/>
+      </rect>
+      <rect id="keypoint_paced" width="1" height="1">
+         <animateMotion dur="2s" path="M0 0 H100" keyPoints="0;1;1" keyTimes="0;1"/>
+      </rect>
+   ]])
+   for time in values(array<double> { 0, 0.5, 1, 1.5, 0.5 }) do
+      check svg.acSeek(time, SEEK_START)
+      local _, ref_x, ref_y = check obj.find('keypoint_ref').mtGetBoundary(0)
+      local distance = (1 - math.abs(1 - time)) * 100
+      nearValue(ref_x, math.min(distance, 20), f'Motion path x at {time}')
+      nearValue(ref_y, math.max(distance - 20, 0), f'Motion path y at {time}')
+      local _, values_x, values_y = check obj.find('keypoint_values').mtGetBoundary(0)
+      nearValue(values_x, math.min(time, 1) * 20, f'Motion values x at {time}')
+      nearValue(values_y, time < 1 ? 0 : 60 + (time - 1) * 20, f'Motion values y at {time}')
+      local _, discrete_x = check obj.find('keypoint_discrete').mtGetBoundary(0)
+      nearValue(discrete_x, time < 1 ? 20 : 80, f'Discrete motion x at {time}')
+      local _, spline_x = check obj.find('keypoint_spline').mtGetBoundary(0)
+      assert(math.abs(spline_x - (time > 1 ? 87.5 : 0)) < 0.1, f'Spline motion x at {time}, got {spline_x}')
+      local _, paced_x = check obj.find('keypoint_paced').mtGetBoundary(0)
+      nearValue(paced_x, 50 * time, f'Paced motion x at {time}')
+   end
+end
+
+@Test global function MotionKeyPointsFollowDrawnSubpaths()
+   local svg <close> = seekDocument([[
+      <defs><path id="closed_keypoint_path" d="M0 0 H10 V10 Z"/></defs>
+      <rect id="split_motion" width="1" height="1">
+         <animateMotion dur="2s" calcMode="linear" path="M0 0 H10 M100 0 H110"
+            keyPoints="0;1" keyTimes="0;1"/>
+      </rect>
+      <rect id="closed_motion" width="1" height="1">
+         <animateMotion dur="2s" calcMode="linear" fill="freeze" keyPoints="0;1" keyTimes="0;1">
+            <mpath href="#closed_keypoint_path"/>
+         </animateMotion>
+      </rect>
+   ]])
+   local split = obj.find('split_motion')
+   local closed = obj.find('closed_motion')
+   for frame in values(array<table> { {0.5, 5}, {1.5, 105}, {0.5, 5} }) do
+      local time, expected_x = frame[0], frame[1]
+      check svg.acSeek(time, SEEK_START)
+      local _, x = check split.mtGetBoundary(0)
+      nearValue(x, expected_x, f'Disconnected subpath at {time}s')
+   end
+
+   check svg.acSeek(1.5, SEEK_START)
+   local _, x, y = check closed.mtGetBoundary(0)
+   local expected = (20 + 10 * math.sqrt(2)) / (4 * math.sqrt(2))
+   nearValue(x, expected, 'Closing segment X')
+   nearValue(y, expected, 'Closing segment Y')
+   check svg.acSeek(2, SEEK_START)
+   local _, end_x, end_y = check closed.mtGetBoundary(0)
+   nearValue(end_x, 0, 'Closed path endpoint X')
+   nearValue(end_y, 0, 'Closed path endpoint Y')
+end
+
+@Test global function MotionKeyPointsJumpAtRepeatedDecimalKeyTime()
+   local svg <close> = seekDocument([[
+      <rect id="decimal_motion" width="1" height="1">
+         <animateMotion dur="10s" calcMode="linear" path="M0 0 H100"
+            keyPoints="0;0;1;1" keyTimes="0;0.33;0.33;1"/>
+      </rect>
+   ]])
+   local rect = obj.find('decimal_motion')
+   for frame in values(array<table> { {3.29, 0}, {3.3, 100}, {3.31, 100}, {3.29, 0} }) do
+      local time, expected_x = frame[0], frame[1]
+      check svg.acSeek(time, SEEK_START)
+      local _, x = check rect.mtGetBoundary(0)
+      nearValue(x, expected_x, f'Repeated decimal key time at {time}s')
+   end
+end
+
+@Test global function InvalidMotionKeyPointsDisableOnlyThatAnimation()
+   local svg <close> = seekDocument([[
+      <rect id="keypoint_mismatch" x="5" width="1" height="1">
+         <animateMotion dur="2s" calcMode="linear" path="M0 0 H100" keyPoints="0;1;1" keyTimes="0;1"/>
+      </rect>
+      <rect id="keypoint_no_times" x="5" width="1" height="1">
+         <animateMotion dur="2s" calcMode="linear" path="M0 0 H100" keyPoints="0;1"/>
+      </rect>
+      <rect id="keypoint_bad_time" x="5" width="1" height="1">
+         <animateMotion dur="2s" calcMode="linear" path="M0 0 H100" keyPoints="0;1" keyTimes="0;bad;1"/>
+      </rect>
+      <rect id="keypoint_bad_spline" x="5" width="1" height="1">
+         <animateMotion dur="2s" calcMode="spline" path="M0 0 H100" keyPoints="0;1" keyTimes="0;1"/>
+      </rect>
+      <rect id="keypoint_valid_neighbour" x="5" width="1" height="1">
+         <animateMotion dur="2s" path="M0 0 H100"/>
+      </rect>
+   ]])
+   check svg.acSeek(1, SEEK_START)
+   for name in values(array<str> { 'mismatch', 'no_times', 'bad_time', 'bad_spline', 'valid_neighbour' }) do
+      local _, x = check obj.find('keypoint_' .. name).mtGetBoundary(0)
+      nearValue(x, name is 'valid_neighbour' ? 55 : 5, f'Motion with {name}')
+   end
+end
+
 @Test global function SeekPreservesPlaybackState()
    local svg <close> = seekDocument([[
       <rect id="seek_playing" width="1" height="1">
@@ -2668,6 +2804,39 @@ end
       local dash = time is 4 ? '1 2' : f'{2+2*time} {4+time}'
       local static <close> = layoutDocument(scene(box, dash, ''))
       nearValue(renderDifference(svg, static), 0, f'Viewport and dash layout at {time}')
+   end
+end
+
+@Test global function AnimatedDashOffsetRebuildsStroke()
+   local svg <close> = seekDocument([[
+      <path d="M20 20 H180" fill="none" stroke="black" stroke-width="4"
+         stroke-dasharray="720" stroke-dashoffset="720">
+         <animate attributeName="stroke-dashoffset" from="720" to="0" dur="3s" fill="freeze"/>
+      </path>
+   ]])
+   local bmp = svg.scene.bitmap
+   for time in values(array<double> { 0, 1, 2, 3, 0 }) do
+      check svg.acSeek(time, SEEK_START)
+      check bmp.acClear()
+      check svg.scene.acDraw()
+      local red = mGfx.ReadRGBPixel(bmp, 100, 20).red
+      assert(red is (time is 0 ? 255 : 0), f'Unexpected stroke pixel at {time}s, red channel {red}')
+   end
+end
+
+@Test global function AnimatedDashArrayRebuildsStroke()
+   local svg <close> = seekDocument([[
+      <path d="M20 20 H180" fill="none" stroke="black" stroke-width="4" stroke-dasharray="4 36">
+         <animate attributeName="stroke-dasharray" from="4 36" to="36 4" dur="2s"/>
+      </path>
+   ]])
+   local bmp = svg.scene.bitmap
+   for time in values(array<double> { 0, 1, 2, 1 }) do
+      check svg.acSeek(time, SEEK_START)
+      check bmp.acClear()
+      check svg.scene.acDraw()
+      local red = mGfx.ReadRGBPixel(bmp, 30, 20).red
+      assert(red is (time is 1 ? 0 : 255), f'Unexpected stroke pixel at {time}s, red channel {red}')
    end
 end
 

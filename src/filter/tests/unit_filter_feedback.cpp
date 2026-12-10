@@ -91,6 +91,55 @@ bool test_colour_decay(kt::Log &Log)
    return true;
 }
 
+bool test_decay_lookup_rounding(kt::Log &Log)
+{
+   auto state = make_state(format::RGBA8, 256, 1);
+   std::array<rgba, 256> pixels, output;
+   for (size_t i = 0; i < pixels.size(); ++i) {
+      pixels[i] = { uint8_t(i), uint8_t(255 - i), uint8_t(i ^ 0x55), uint8_t(i ^ 0xaa) };
+   }
+   std::memcpy(state.Data.get(), pixels.data(), sizeof(pixels));
+   const auto view = target(output, 256, 1);
+
+   for (const double decay : { 0.001, 0.25, std::nextafter(0.5, 0.0), 0.5, 0.9, std::nextafter(1.0, 0.0) }) {
+      for (const auto alpha_mode : { filter_alpha::STRAIGHT, filter_alpha::PREMULTIPLIED }) {
+         state.Alpha = alpha_mode;
+         for (const bool normal_map : { false, true }) {
+            state.NormalMap = normal_map;
+            for (int alpha_byte = 0; alpha_byte < 4; ++alpha_byte) {
+               const int blue_byte = (alpha_byte + 1) % 4;
+               const options opts{ decay, alpha_byte, blue_byte };
+               for (const auto resize : { false, true }) {
+                  CHECK((resize ? resample(state, view, opts) : copy_overlap(state, view, 0, 0, opts)),
+                     "Apply RGBA8 decay");
+                  for (size_t i = 0; i < pixels.size(); ++i) {
+                     const auto &pixel = pixels[i];
+                     const auto alpha = uint8_t(pixel[alpha_byte] * decay + 0.5);
+                     rgba expected{};
+                     if (alpha) {
+                        for (int c = 0; c < 4; ++c) {
+                           if (c IS alpha_byte) expected[c] = alpha;
+                           else if (normal_map) {
+                              const double neutral = NORMAL_MAP_CENTRE + ((c IS blue_byte) ? NORMAL_MAP_RANGE : 0);
+                              expected[c] = uint8_t(std::lerp(neutral, double(pixel[c]), decay) + 0.5);
+                           }
+                           else if (alpha_mode IS filter_alpha::PREMULTIPLIED) {
+                              expected[c] = uint8_t(pixel[c] * decay + 0.5);
+                           }
+                           else expected[c] = pixel[c];
+                        }
+                     }
+                     CHECK(output[i] IS expected, "Pixel %zu, decay %.17g, alpha %d, mode %d, normal %d, resize %d",
+                        i, decay, alpha_byte, int(alpha_mode), int(normal_map), int(resize));
+                  }
+               }
+            }
+         }
+      }
+   }
+   return true;
+}
+
 bool test_numeric_decay(kt::Log &Log)
 {
    const auto nan = std::numeric_limits<float>::quiet_NaN(), inf = std::numeric_limits<float>::infinity();
@@ -242,13 +291,77 @@ bool test_numeric_resize(kt::Log &Log)
    return true;
 }
 
+bool test_resize_matches_sampler(kt::Log &Log)
+{
+   constexpr int src_width = 8, src_height = 6, width = 13, height = 9;
+   auto coordinate = [](int Index, int SrcSize, int DstSize) {
+      return filter_pixel_centre(Index) * (double(SrcSize) / DstSize) - 0.5;
+   };
+
+   auto image = make_state(format::RGBA8, src_width, src_height, 4);
+   for (int y = 0; y < src_height; ++y) {
+      auto row = image.Data.get() + size_t(y) * image.Stride;
+      for (int x = 0; x < src_width; ++x) {
+         const rgba pixel{ uint8_t(29 * x + 5 * y), uint8_t(27 * y + x), uint8_t(43 * x + 37 * y),
+            uint8_t((x + y) % 3 ? 31 * x + 43 * y : 0) };
+         std::memcpy(row + 4 * x, pixel.data(), pixel.size());
+      }
+   }
+   const filter_rgba_sampler colours{ image.Data.get(), image.Stride, 0, 0, src_width, src_height };
+   std::array<rgba, width * height> pixels;
+   for (int mode : { 0, 1, 2 }) {
+      image.Alpha = mode IS 1 ? filter_alpha::PREMULTIPLIED : filter_alpha::STRAIGHT;
+      image.NormalMap = mode IS 2;
+      CHECK(resample(image, target(pixels, width, height), { .AlphaByte = 1, .BlueByte = 0 }), "Resize RGBA8");
+      for (int y = 0; y < height; ++y) {
+         for (int x = 0; x < width; ++x) {
+            rgba expected;
+            colours.sample<filter_interpolation::BILINEAR, FEM::CLAMP>(expected.data(),
+               coordinate(x, src_width, width), coordinate(y, src_height, height), FEM::CLAMP, mode IS 0 ? 1 : -1);
+            if ((not image.NormalMap) and (not expected[1])) expected.fill(0);
+            CHECK(pixels[y * width + x] IS expected, "RGBA8 sample (%d, %d), mode %d", x, y, mode);
+         }
+      }
+   }
+
+   for (auto surface_format : { format::SCALAR_F32, format::VECTOR_F32 }) {
+      const int components = filter_components(surface_format);
+      auto state = make_state(surface_format, src_width, src_height, 4);
+      const auto nan = std::numeric_limits<float>::quiet_NaN();
+      for (int y = 0; y < src_height; ++y) {
+         auto row = (float *)(state.Data.get() + size_t(y) * state.Stride);
+         for (int i = 0; i < src_width * components; ++i) {
+            row[i] = (i + y) % 7 ? float((i - 4) * (y - 2)) * 0.12345f : nan;
+         }
+      }
+
+      const filter_float_sampler numeric{ state.Data.get(), state.Stride, components, 0, 0, src_width, src_height };
+      std::array<float, 2 * width * height> output;
+      const target_view view{ { (uint8_t *)output.data(), sizeof(output) }, width, height, 4 * width * components };
+      constexpr float decay = 0.625f;
+      CHECK(resample(state, view, { .Decay = decay }), "Resize numeric format %d", int(surface_format));
+      for (int y = 0; y < height; ++y) {
+         for (int x = 0; x < width; ++x) {
+            pair expected;
+            const bool valid = numeric.sample<filter_interpolation::BILINEAR>(expected.data(),
+               coordinate(x, src_width, width), coordinate(y, src_height, height), FEM::CLAMP);
+            for (int c = 0; c < components; ++c) expected[c] = valid ? expected[c] * decay : 0.0f;
+            CHECK(std::memcmp(output.data() + (y * width + x) * components, expected.data(),
+               components * sizeof(float)) IS 0, "Numeric sample (%d, %d), format %d", x, y, int(surface_format));
+         }
+      }
+   }
+   return true;
+}
+
 } // namespace
 
 void filter_feedback_unit_tests(int &Passed, int &Total)
 {
    kt::Log log(__FUNCTION__);
-   for (auto test : { test_geometry, test_exact_copy, test_colour_decay, test_numeric_decay, test_overlap,
-         test_parallel_decay, test_colour_resize, test_numeric_resize }) {
+   for (auto test : { test_geometry, test_exact_copy, test_colour_decay, test_decay_lookup_rounding,
+         test_numeric_decay, test_overlap, test_parallel_decay, test_colour_resize, test_numeric_resize,
+         test_resize_matches_sampler }) {
       ++Total;
       if (test(log)) ++Passed;
    }
