@@ -6,6 +6,12 @@
 
 glWhite = struct<RGB8> { red = 255, green = 255, blue = 255, alpha = 255 }
 
+local glAnimationFolder
+
+@BeforeAll function setupAnimationFixtures(State:table)
+   glAnimationFolder = State.folder .. 'animation/'
+end
+
 function seekDocument(Body:str!):obj
    local svg = obj.new('svg', { statement=
       '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200">' .. Body .. '</svg>' })
@@ -231,6 +237,249 @@ end
    nearValue(obj.find('seek_new_clock').x, 2, 'Reparsed document duration')
 end
 
+@Test global function W3Elem78RestartsAcrossShapeGroupAndLink()
+   local svg <close> = obj.new('svg', { path=glAnimationFolder .. 'w3-animate-elem-78-t.svg' })
+   local bmp <close> = obj.new('bitmap', { width=480, height=360, bitsPerPixel=32 })
+   svg.scene.bitmap = bmp
+   svg.scene.pageWidth = 480
+   svg.scene.pageHeight = 360
+   for time in values(array<double> { 0.25, 1.25, 2.25, 4.25, 1.25 }) do
+      check svg.acSeek(time, SEEK_START)
+      check bmp.acClear()
+      check svg.scene.acDraw()
+      local active = time % 2 < 1
+      for y in values(array<int> { 79, 279 }) do -- Direct fill and fill through currentColor.
+         for x in values(array<int> { 174, 284, 394 }) do
+            local pixel = mGfx.ReadRGBPixel(bmp, active ? x + 30 : x, y)
+            assert(pixel.red is (active ? 255 : 204) and pixel.green is (active ? 165 : 0) and
+               pixel.blue is (active ? 0 : 102), f'Unexpected colour at column {x}, row {y}, time {time}')
+            pixel = mGfx.ReadRGBPixel(bmp, active ? x : x + 30, y)
+            assert(pixel.red is 204 and pixel.green is 204 and pixel.blue is 204,
+               f'Expected grey reference in the vacated position at column {x}, row {y}, time {time}')
+         end
+      end
+   end
+end
+
+-- Clock and syncbase end lists from the first three timing cases in W3 animate-elem-63-t.
+
+@Test global function ExplicitEndLists()
+   local svg <close> = seekDocument([[
+      <rect id="end_list_shape" x="6" y="8" width="1" height="1">
+         <set id="end_list_set" attributeName="x" to="34" begin="1s; 4s" end="2s; 5s" dur="indefinite"/>
+         <set attributeName="y" to="34" begin="1s; 4s" end="clock.begin+2s; clock.begin + 5s" dur="indefinite"/>
+         <set attributeName="width" to="3" begin="end_list_set.end" dur=".5s"/>
+         <set id="clock" attributeName="height" to="2" dur="1s"/>
+      </rect>
+      <rect id="end_repeat_shape" width="1" height="1">
+         <set attributeName="x" to="34" begin="1s; 4s" end="repeatBase.repeat(2);repeatBase.repeat(5)"/>
+         <set id="repeatBase" attributeName="height" to="2" dur="1s" repeatCount="6"/>
+      </rect>
+   ]])
+   local shape = obj.find('end_list_shape')
+   local repeated = obj.find('end_repeat_shape')
+   nearValue(svg.duration, 6, 'Document ends after the repeat source finishes')
+   for time in values(array<double> { 0, 1, 1.99, 2, 2.5, 4, 5, 5.5, 1.5, 4.5 }) do
+      check svg.acSeek(time, SEEK_START)
+      local active = (time >= 1 and time < 2) or (time >= 4 and time < 5)
+      local after_end = (time >= 2 and time < 2.5) or (time >= 5 and time < 5.5)
+      nearValue(shape.x, active ? 34 : 6, f'Offset ends at {time}')
+      nearValue(shape.y, active ? 34 : 8, f'Syncbase ends at {time}')
+      nearValue(repeated.x, active ? 34 : 0, f'Repeat ends at {time}')
+      nearValue(shape.width, after_end ? 3 : 1, f'Dependent start at {time}')
+   end
+end
+
+@Test global function RepeatBasedStarts()
+   local svg <close> = seekDocument([[
+      <rect id="repeat_start_shape" width="1" height="1">
+         <set id="repeat_start_source" attributeName="width" to="2" dur="1s" repeatCount="4"/>
+         <set attributeName="x" to="34" begin="repeat_start_source.repeat(3)" dur="indefinite"/>
+         <set attributeName="y" to="34" begin="repeat_start_source.repeat(3) + 2s" dur="indefinite"/>
+         <set attributeName="height" to="2" dur=".5s"
+            begin="repeat_start_source.repeat(2); repeat_start_source.repeat(3); repeat_start_source.repeat(4)"/>
+      </rect>
+   ]])
+   local shape = obj.find('repeat_start_shape')
+   for time in values(array<double> { 0, 2, 2.99, 3, 4, 4.99, 5, 6, 2.5 }) do
+      check svg.acSeek(time, SEEK_START)
+      nearValue(shape.x, time >= 3 ? 34 : 0, f'Repeat start at {time}')
+      nearValue(shape.y, time >= 5 ? 34 : 0, f'Offset repeat start at {time}')
+      nearValue(shape.height, (time is 2 or time is 3) ? 2 : 1, f'Repeat start list at {time}')
+   end
+end
+
+@Test global function RestartsAfterLastRepeatEnd()
+   local svg <close> = seekDocument([[
+      <rect id="repeat_end_restart" width="1" height="1">
+         <set id="repeat_source" attributeName="y" to="20" dur="1s" repeatCount="4"/>
+         <set attributeName="x" to="10" begin="0s;3s" dur="3s" end="repeat_source.repeat(2)"/>
+      </rect>
+   ]])
+   local shape = obj.find('repeat_end_restart')
+   nearValue(svg.duration, 6, 'The last interval ends at its natural duration')
+   for sample in values({ {1, 10}, {2, 0}, {3.5, 10}, {6, 0}, {1.5, 10} }) do
+      check svg.acSeek(sample[0], SEEK_START)
+      nearValue(shape.x, sample[1], f'Repeat-triggered end at {sample[0]}')
+   end
+end
+
+@Test global function EndDependsOnDependentBegin()
+   local svg <close> = seekDocument([[
+      <rect id="begin_end_dependencies" width="1" height="1">
+         <set attributeName="width" to="3" begin="first.end" dur=".5s"/>
+         <set id="second" attributeName="y" to="20" begin="first.begin+1s" dur="1s"/>
+         <set id="first" attributeName="x" to="10" dur="5s" end="second.begin+1s"/>
+      </rect>
+   ]])
+   local shape = obj.find('begin_end_dependencies')
+   nearValue(svg.duration, 2.5, 'Duration includes the interval downstream of the resolved end')
+   for sample in values({ {.5, 10, 0, 1}, {1.5, 10, 20, 1}, {2.25, 0, 0, 3}, {2.5, 0, 0, 1} }) do
+      check svg.acSeek(sample[0], SEEK_START)
+      nearValue(shape.x, sample[1], f'Independent begin at {sample[0]}')
+      nearValue(shape.y, sample[2], f'Dependent begin at {sample[0]}')
+      nearValue(shape.width, sample[3], f'Dependent end at {sample[0]}')
+   end
+end
+
+@Test global function ExplicitEndsFreezeAtInterruptedSample()
+   local svg <close> = seekDocument([[
+      <rect id="end_freeze_shape" x="9" width="1" height="1">
+         <animate attributeName="x" from="0" to="100" dur="10s" fill="freeze" restart="whenNotActive"
+            begin="1s; 2s; 4s; 12s" end="clock.end + 6s; 3s; 3s"/>
+         <set id="clock" attributeName="height" to="2" dur="1s"/>
+      </rect>
+   ]])
+   local shape = obj.find('end_freeze_shape')
+   nearValue(svg.duration, 7, 'Starts beyond the last explicit end cannot create another interval')
+   for sample in values({ {0, 9}, {2.5, 15}, {3, 20}, {3.5, 20}, {4, 0}, {6, 20}, {7, 30}, {13, 30}, {2, 10} }) do
+      check svg.acSeek(sample[0], SEEK_START)
+      nearValue(shape.x, sample[1], f'Frozen interval at {sample[0]}')
+   end
+end
+
+@Test global function SelfRestartsAfterExplicitEnd()
+   local svg <close> = seekDocument([[
+      <rect id="end_self_shape" width="1" height="1">
+         <animate id="pulse" attributeName="x" from="0" to="40" dur="4s" fill="freeze"
+            begin="0s; pulse.end + 1s" end="2s; 3.5s; indefinite"/>
+         <set attributeName="y" to="5" begin="pulse.end" dur=".5s"/>
+      </rect>
+   ]])
+   local shape = obj.find('end_self_shape')
+   for sample in values({ {1, 10, 0}, {2, 20, 5}, {3, 0, 0}, {3.5, 5, 5}, {4.5, 0, 0},
+                          {8.5, 40, 5}, {9.5, 0, 0}, {3.25, 2.5, 0} }) do
+      check svg.acSeek(sample[0], SEEK_START)
+      nearValue(shape.x, sample[1], f'Self restart after clipped end at {sample[0]}')
+      nearValue(shape.y, sample[2], f'Dependent interval at {sample[0]}')
+   end
+end
+
+@Test global function ExplicitEndsOnRecurringIntervals()
+   local svg <close> = seekDocument([[
+      <rect id="end_recurring_shape" width="1" height="1">
+         <set id="ticks" attributeName="height" to="2" dur="1s" begin="0s;ticks.end+1s"/>
+         <animate id="clipped" attributeName="x" from="0" to="100" dur="10s" fill="freeze"
+            begin="ticks.begin" end="ticks.end"/>
+         <set attributeName="y" to="5" begin="clipped.end" dur=".5s"/>
+      </rect>
+      <rect id="shared_end_shape" width="1" height="1">
+         <animate attributeName="x" from="0" to="100" dur="10s" begin="ticks.begin" end="ticks.begin+2s"
+            restart="whenNotActive"/>
+      </rect>
+   ]])
+   local shape = obj.find('end_recurring_shape')
+   local shared = obj.find('shared_end_shape')
+   for time in values(array<double> { 0.5, 1, 2, 2.25, 1000000000.5, 1000000001.25, 1.25 }) do
+      check svg.acSeek(time, SEEK_START)
+      local phase = time % 2
+      nearValue(shape.x, math.min(phase, 1) * 10, f'Clipped recurring interval at {time}')
+      nearValue(shape.y, phase >= 1 and phase < 1.5 ? 5 : 0, f'Clipped recurring end at {time}')
+      nearValue(shared.x, phase * 10, f'Shared recurring boundary at {time}')
+   end
+end
+
+@Test global function EndRelativeRestarts()
+   local svg <close> = seekDocument([[
+      <rect id="recurring_shape" width="1" height="1">
+         <set id="recurring_set" attributeName="x" to="10" begin="0s; recurring_set.end + 1s" dur="1s"/>
+         <set attributeName="y" to="20" begin="recurring_set.end + 0.25s" dur="0.5s"/>
+      </rect>
+   ]])
+   assert(svg.duration is -1, 'A recurring start gives the document indefinite duration')
+   local shape = obj.find('recurring_shape')
+   for time in values(array<double> { 0, 1, 1.25, 1.75, 2, 1000001.5, 4.5, 0 }) do
+      check svg.acSeek(time, SEEK_START)
+      local phase = time % 2
+      nearValue(shape.x, phase < 1 ? 10 : 0, f'Self restart at {time}')
+      nearValue(shape.y, phase >= 1.25 and phase < 1.75 ? 20 : 0, f'Dependent start at {time}')
+   end
+   local once <close> = seekDocument([[<rect id="no_restart" width="1" height="1">
+      <set id="once_only" attributeName="x" to="10" begin="0s; once_only.end" dur="1s" restart="never"/>
+      </rect>]])
+   assert(once.duration is 1, 'restart="never" keeps a finite duration')
+   check once.acSeek(2, SEEK_START)
+   nearValue(obj.find('no_restart').x, 0, 'Removed single interval')
+end
+
+@Test global function RecurringSyncbaseHonoursRestartPolicy()
+   local svg <close> = seekDocument([[
+      <rect id="recurring_policy" width="1" height="1">
+         <set id="pulse" attributeName="x" to="1" begin="0s; pulse.end" dur="1s"/>
+         <animate id="slow" attributeName="y" from="10" to="12" begin="pulse.begin" dur="2s"
+            restart="whenNotActive"/>
+         <set attributeName="width" to="3" begin="slow.end" dur="0.25s"/>
+      </rect>
+   ]])
+   local shape = obj.find('recurring_policy')
+   for time in values(array<double> { 0, 1.5, 2, 4.1, 0.5 }) do
+      check svg.acSeek(time, SEEK_START)
+      nearValue(shape.y, 10 + time % 2, f'Accepted begin at {time}')
+      nearValue(shape.width, time >= 2 and time % 2 < 0.25 ? 3 : 1, f'Accepted end at {time}')
+   end
+end
+
+@Test global function SelfRestartsBetweenExplicitStarts()
+   local svg <close> = seekDocument([[
+      <rect id="multi_start_shape" width="1" height="1">
+         <set id="multi_pulse" attributeName="x" to="10" begin="0s;10s;1000000000s;multi_pulse.end+1s"
+            dur="1s"/>
+         <set attributeName="y" to="20" begin="multi_pulse.end" dur="0.25s"/>
+         <set id="inactive_pulse" attributeName="width" to="3" begin="0s;4.5s;inactive_pulse.end+1s"
+            dur="1s" restart="whenNotActive"/>
+      </rect>
+   ]])
+   local shape = obj.find('multi_start_shape')
+   for time in values(array<double> { 0.25, 2.25, 3.125, 4.75, 5.25, 10.25, 12.25, 999999999.125, 2.25 }) do
+      check svg.acSeek(time, SEEK_START)
+      local phase = time % 2
+      nearValue(shape.x, phase < 1 ? 10 : 0, f'Recurring start at {time}')
+      nearValue(shape.y, phase >= 1 and phase < 1.25 ? 20 : 0, f'Recurring end at {time}')
+      nearValue(shape.width, phase < 1 ? 3 : 1, f'Non-interrupting restart at {time}')
+   end
+end
+
+@Test global function ExplicitStartInterruptsRecurringInterval()
+   local svg <close> = seekDocument([[
+      <rect id="interrupted_pulse_shape" width="1" height="1">
+         <animate id="interrupted_pulse" attributeName="x" from="0" to="10"
+            begin="0s;4.5s;interrupted_pulse.end" dur="1s"/>
+         <set attributeName="y" to="20" begin="interrupted_pulse.end" dur=".25s"/>
+      </rect>
+   ]])
+   local shape = obj.find('interrupted_pulse_shape')
+   nearValue(svg.duration, -1, 'A recurring tail has indefinite duration')
+   check svg.acSeek(4.25, SEEK_START)
+   nearValue(shape.x, 2.5, 'The earlier recurring interval is active')
+   nearValue(shape.y, 0, 'The next end has yet to occur')
+   check svg.acSeek(4.625, SEEK_START)
+   nearValue(shape.x, 1.25, 'The explicit start replaces the current interval')
+   nearValue(shape.y, 20, 'The interrupted end triggers the dependent set')
+   check svg.acSeek(5.625, SEEK_START)
+   nearValue(shape.x, 1.25, 'Restarts follow the explicit start')
+   nearValue(shape.y, 20, 'The shifted recurring end triggers the dependent set')
+end
+
 @Test global function SeekRejectsIndefiniteDurationAndInvalidArguments()
    for timing in values(array<str> {
       'dur="1s" repeatCount="indefinite"', 'dur="indefinite"', 'dur="1s" begin="indefinite"',
@@ -281,6 +530,182 @@ end
       local _, motion_x = check obj.find('seek_motion').mtGetBoundary(0)
       nearValue(transform_x, time >= 2 and time < 6 ? 1 + (time - 2) * 5 : 6, f'Transform at {time}')
       nearValue(motion_x, 7 + math.clamp(time - 2, 0, 4) * 5, f'Motion at {time}')
+   end
+end
+
+@Test global function SeekResolvesMotionPathReferences()
+   local svg <close> = seekDocument([[
+      <defs>
+         <path id="motion_definition" d="M10 0 H50"/>
+         <path id="unused_motion_definition" d="M0 0 H10"/>
+      </defs>
+      <rect id="mpath_first" width="1" height="1">
+         <animateMotion dur="4s" path="M0 0 H1"><mpath href="#motion_definition"/></animateMotion>
+      </rect>
+      <rect id="mpath_second" x="2" width="1" height="1">
+         <animateMotion dur="4s">
+            <mpath xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="#motion_definition"/>
+         </animateMotion>
+      </rect>
+      <rect id="mpath_forward" width="1" height="1">
+         <animateMotion dur="4s"><mpath href="#visible_motion_path"/></animateMotion>
+      </rect>
+      <rect id="mpath_fallback" width="1" height="1">
+         <animateMotion dur="4s" path="M5 0 H25"><mpath href="#missing_motion_path"/></animateMotion>
+      </rect>
+      <path id="visible_motion_path" visibility="visible" d="M60 0 H100"/>
+   ]])
+   local _, hidden = check svg.scene.mtFindDef('motion_definition')
+   assert(hidden.visibility is VIS_HIDDEN, 'Motion path definitions must stay hidden')
+   assert(svg.scene.mtFindDef('unused_motion_definition') is ERR_Search, 'Only referenced paths should be created')
+   local _, visible = check svg.scene.mtFindDef('visible_motion_path')
+   assert(visible.visibility is VIS_VISIBLE, 'Forward references must reuse the visible path')
+
+   for time in values(array<double> { 1, 3, 1 }) do
+      check svg.acSeek(time, SEEK_START)
+      for name, expected in {
+         mpath_first = 10 + time * 10, mpath_second = 12 + time * 10,
+         mpath_forward = 60 + time * 10, mpath_fallback = 5 + time * 5
+      } do
+         local _, x = check obj.find(name).mtGetBoundary(0)
+         nearValue(x, expected, f'{name} position at {time}')
+      end
+   end
+end
+
+@Test global function SeekRendersMotionAtKeyPoints()
+   local svg <close> = seekDocument([[
+      <circle cx="10" cy="20" r="3" fill="red">
+         <animateMotion path="M0 0 H100" dur="2s" calcMode="linear" fill="freeze"
+            keyPoints="0; 1; 1" keyTimes="0; 0.5; 1"/>
+      </circle>
+   ]])
+   local bmp = svg.scene.bitmap
+   for frame in values(array<table> { {0, 10}, {0.5, 60}, {1, 110}, {1.5, 110}, {2, 110}, {0.5, 60} }) do
+      local time, x = frame[0], frame[1]
+      check svg.acSeek(time, SEEK_START)
+      check bmp.acClear()
+      check svg.scene.acDraw()
+      local green = mGfx.ReadRGBPixel(bmp, x, 20).green
+      assert(green is 0, f'Expected red circle at x={x} at {time}s, got green channel {green}')
+      local blank_x = x is 110 ? 60 : 110
+      assert(mGfx.ReadRGBPixel(bmp, blank_x, 20).green is 255, f'Expected white background at x={blank_x} at {time}s')
+   end
+end
+
+@Test global function MotionKeyPointsUseDistanceAndCalculationMode()
+   local svg <close> = seekDocument([[
+      <defs><path id="keypoint_path" d="M0 0 H20 V80"/></defs>
+      <rect id="keypoint_ref" width="1" height="1">
+         <animateMotion dur="2s" calcMode="linear" keyPoints="0; 1 ;0" keyTimes="0;0.5;1">
+            <mpath href="#keypoint_path"/>
+         </animateMotion>
+      </rect>
+      <rect id="keypoint_values" width="1" height="1">
+         <animateMotion dur="2s" calcMode="linear" values="0 0;20 0;20 80"
+            keyPoints="0;0.2;0.5;0.8;1" keyTimes="0;0.5;0.5;0.5;1"/>
+      </rect>
+      <rect id="keypoint_discrete" width="1" height="1">
+         <animateMotion dur="2s" calcMode="discrete" path="M0 0 H100" fill="freeze"
+            keyPoints="0.2;0.8" keyTimes="0;0.5"/>
+      </rect>
+      <rect id="keypoint_spline" width="1" height="1">
+         <animateMotion dur="2s" calcMode="spline" from="0 0" to="100 0"
+            keyPoints="0;0;1" keyTimes="0;0.5;1" keySplines="0 0 1 1;0 1 1 1"/>
+      </rect>
+      <rect id="keypoint_paced" width="1" height="1">
+         <animateMotion dur="2s" path="M0 0 H100" keyPoints="0;1;1" keyTimes="0;1"/>
+      </rect>
+   ]])
+   for time in values(array<double> { 0, 0.5, 1, 1.5, 0.5 }) do
+      check svg.acSeek(time, SEEK_START)
+      local _, ref_x, ref_y = check obj.find('keypoint_ref').mtGetBoundary(0)
+      local distance = (1 - math.abs(1 - time)) * 100
+      nearValue(ref_x, math.min(distance, 20), f'Motion path x at {time}')
+      nearValue(ref_y, math.max(distance - 20, 0), f'Motion path y at {time}')
+      local _, values_x, values_y = check obj.find('keypoint_values').mtGetBoundary(0)
+      nearValue(values_x, math.min(time, 1) * 20, f'Motion values x at {time}')
+      nearValue(values_y, time < 1 ? 0 : 60 + (time - 1) * 20, f'Motion values y at {time}')
+      local _, discrete_x = check obj.find('keypoint_discrete').mtGetBoundary(0)
+      nearValue(discrete_x, time < 1 ? 20 : 80, f'Discrete motion x at {time}')
+      local _, spline_x = check obj.find('keypoint_spline').mtGetBoundary(0)
+      assert(math.abs(spline_x - (time > 1 ? 87.5 : 0)) < 0.1, f'Spline motion x at {time}, got {spline_x}')
+      local _, paced_x = check obj.find('keypoint_paced').mtGetBoundary(0)
+      nearValue(paced_x, 50 * time, f'Paced motion x at {time}')
+   end
+end
+
+@Test global function MotionKeyPointsFollowDrawnSubpaths()
+   local svg <close> = seekDocument([[
+      <defs><path id="closed_keypoint_path" d="M0 0 H10 V10 Z"/></defs>
+      <rect id="split_motion" width="1" height="1">
+         <animateMotion dur="2s" calcMode="linear" path="M0 0 H10 M100 0 H110"
+            keyPoints="0;1" keyTimes="0;1"/>
+      </rect>
+      <rect id="closed_motion" width="1" height="1">
+         <animateMotion dur="2s" calcMode="linear" fill="freeze" keyPoints="0;1" keyTimes="0;1">
+            <mpath href="#closed_keypoint_path"/>
+         </animateMotion>
+      </rect>
+   ]])
+   local split = obj.find('split_motion')
+   local closed = obj.find('closed_motion')
+   for frame in values(array<table> { {0.5, 5}, {1.5, 105}, {0.5, 5} }) do
+      local time, expected_x = frame[0], frame[1]
+      check svg.acSeek(time, SEEK_START)
+      local _, x = check split.mtGetBoundary(0)
+      nearValue(x, expected_x, f'Disconnected subpath at {time}s')
+   end
+
+   check svg.acSeek(1.5, SEEK_START)
+   local _, x, y = check closed.mtGetBoundary(0)
+   local expected = (20 + 10 * math.sqrt(2)) / (4 * math.sqrt(2))
+   nearValue(x, expected, 'Closing segment X')
+   nearValue(y, expected, 'Closing segment Y')
+   check svg.acSeek(2, SEEK_START)
+   local _, end_x, end_y = check closed.mtGetBoundary(0)
+   nearValue(end_x, 0, 'Closed path endpoint X')
+   nearValue(end_y, 0, 'Closed path endpoint Y')
+end
+
+@Test global function MotionKeyPointsJumpAtRepeatedDecimalKeyTime()
+   local svg <close> = seekDocument([[
+      <rect id="decimal_motion" width="1" height="1">
+         <animateMotion dur="10s" calcMode="linear" path="M0 0 H100"
+            keyPoints="0;0;1;1" keyTimes="0;0.33;0.33;1"/>
+      </rect>
+   ]])
+   local rect = obj.find('decimal_motion')
+   for frame in values(array<table> { {3.29, 0}, {3.3, 100}, {3.31, 100}, {3.29, 0} }) do
+      local time, expected_x = frame[0], frame[1]
+      check svg.acSeek(time, SEEK_START)
+      local _, x = check rect.mtGetBoundary(0)
+      nearValue(x, expected_x, f'Repeated decimal key time at {time}s')
+   end
+end
+
+@Test global function InvalidMotionKeyPointsDisableOnlyThatAnimation()
+   local svg <close> = seekDocument([[
+      <rect id="keypoint_mismatch" x="5" width="1" height="1">
+         <animateMotion dur="2s" calcMode="linear" path="M0 0 H100" keyPoints="0;1;1" keyTimes="0;1"/>
+      </rect>
+      <rect id="keypoint_no_times" x="5" width="1" height="1">
+         <animateMotion dur="2s" calcMode="linear" path="M0 0 H100" keyPoints="0;1"/>
+      </rect>
+      <rect id="keypoint_bad_time" x="5" width="1" height="1">
+         <animateMotion dur="2s" calcMode="linear" path="M0 0 H100" keyPoints="0;1" keyTimes="0;bad;1"/>
+      </rect>
+      <rect id="keypoint_bad_spline" x="5" width="1" height="1">
+         <animateMotion dur="2s" calcMode="spline" path="M0 0 H100" keyPoints="0;1" keyTimes="0;1"/>
+      </rect>
+      <rect id="keypoint_valid_neighbour" x="5" width="1" height="1">
+         <animateMotion dur="2s" path="M0 0 H100"/>
+      </rect>
+   ]])
+   check svg.acSeek(1, SEEK_START)
+   for name in values(array<str> { 'mismatch', 'no_times', 'bad_time', 'bad_spline', 'valid_neighbour' }) do
+      local _, x = check obj.find('keypoint_' .. name).mtGetBoundary(0)
+      nearValue(x, name is 'valid_neighbour' ? 55 : 5, f'Motion with {name}')
    end
 end
 
@@ -423,7 +848,7 @@ end
          <rect id="motion_frozen" x="2" width="1" height="1">
             <animateMotion from="0 0" to="20 0" dur="0.02s" max="0.01s" fill="freeze"/>
          </rect>
-         <g opacity="0.25">
+         <g id="group_opacity" opacity="0.25">
             <animate attributeName="opacity" from="0.4" to="0.9" dur="0.03s"/>
             <rect id="group_child" width="1" height="1"/>
             <rect id="group_override" width="1" height="1" opacity="0.6"/>
@@ -443,6 +868,7 @@ end
    local negative = obj.find('negative_offset')
    local series = obj.find('series')
    local priority = obj.find('priority')
+   local group = obj.find('group_opacity')
    local child = obj.find('group_child')
    local override = obj.find('group_override')
    local paint = obj.find('paint_restore')
@@ -459,11 +885,11 @@ end
          if time >= begin and time < begin + 0.02 then expected_series = 10 + (time - begin) * 1000 end
       end
       local expected_priority = time >= 0.03 and time < 0.08 ? 300 + (time - 0.03) * 2000 : 100 + time * 100
-      local expected_child = time < 0.03 ? 0.4 + time / 0.03 * 0.5 : 1
+      local expected_group = time < 0.03 ? 0.4 + time / 0.03 * 0.5 : 0.25
       max_error = math.max(max_error, math.abs(loop.x - time * 1000),
          math.abs(dependent.x - expected_dependent), math.abs(negative.x - expected_negative),
          math.abs(series.x - expected_series), math.abs(priority.x - expected_priority),
-         math.abs(child.opacity - expected_child))
+         math.abs(group.opacity - expected_group))
       frame_count += 1
    end
    check svg.acActivate()
@@ -474,8 +900,9 @@ end
    check svg.acDeactivate()
    assert(clock.x >= 0.25 and frame_count >= 3, 'Expected document time and frame callbacks to advance')
    assert(max_error < 0.00001, f'Playback diverged from the analytical timeline by {max_error}')
-   assert(child.opacity is 1, f'A group effect must restore its child base value, got {child.opacity}')
-   assert(math.abs(override.opacity - 0.6) < 0.00001, 'Group animation must respect child-defined attributes')
+   nearValue(group.opacity, 0.25, 'Removing the group animation restores group opacity')
+   nearValue(child.opacity, 1, 'The child retains its default opacity')
+   nearValue(override.opacity, 0.6, 'The child retains its explicit opacity')
    assert(paint.fill is original_paint, 'Removing a colour animation must restore its original paint server')
    assert(cycle.x is 9, 'A syncbase cycle must remain unresolved')
    assert(math.abs(obj.find('fractional').x - 25) < 0.00001, 'A fractional repeat must freeze at its partial end')
@@ -661,14 +1088,14 @@ end
    local inherited = obj.find('inherited')
    local frozen = obj.find('frozen')
    local set_removed = obj.find('set_removed')
-   local base_visibility = set_removed.visibility
+   local base_flags = set_removed.flags
    local frame_count = 0
-   local first_opacity, first_visibility
+   local first_opacity, first_flags
    svg.frameCallback = function(SVG)
       frame_count += 1
       if frame_count is 1 then
          first_opacity = removed.opacity
-         first_visibility = set_removed.visibility
+         first_flags = set_removed.flags
       end
    end
 
@@ -681,7 +1108,7 @@ end
 
    assert(frame_count >= 3, f'Expected at least three frame callbacks, got {frame_count}')
    assert(first_opacity is 0.5, f'First callback must see the animated value, got {first_opacity}')
-   assert(first_visibility != base_visibility, 'The set animation must change display during its active interval')
+   assert(first_flags != base_flags, 'The set animation must change display during its active interval')
    assert(math.abs(removed.opacity - 0.25) < 0.00001,
       f'fill="remove" must restore the original opacity, got {removed.opacity}')
    assert(math.abs(removed.fillOpacity - 0.3) < 0.00001,
@@ -693,7 +1120,7 @@ end
    assert(math.abs(inherited.fillOpacity - 0.35) < 0.00001,
       f'The inherited fill opacity must be restored, got {inherited.fillOpacity}')
    assert(frozen.opacity is 0.75, f'fill="freeze" must keep the final opacity, got {frozen.opacity}')
-   assert(set_removed.visibility is base_visibility, 'fill="remove" must restore display after the set animation')
+   assert(set_removed.flags is base_flags, 'fill="remove" must restore display after the set animation')
 end
 
 ----------------------------------------------------------------------------------------------------------------------
@@ -1004,6 +1431,745 @@ function feedPointer(Type:num!, Value0:num!, Value1:num!)
    processing.sleep(0)
 end
 
+----------------------------------------------------------------------------------------------------------------------
+-- Exercise SVG event timing on a surface with the document clock stopped.
+
+local function inputDocument(Body:str, Fixture:str):<obj, obj>
+   local surface = obj.new('Surface', { x=50, y=50, width=480, height=360 })
+   local scene = surface.new('VectorScene', { surface=surface })
+   local svg
+   if Fixture then
+      svg = obj.new('svg', { target=scene, path=glAnimationFolder .. 'w3-animate-' .. Fixture .. '-t.svg' })
+   else
+      svg = obj.new('svg', { target=scene, statement=
+         '<svg xmlns="http://www.w3.org/2000/svg" width="480" height="360">' .. Body .. '</svg>' })
+   end
+   check surface.acShow()
+   check surface.acFocus()
+   check surface.acDraw()
+   processing.sleep(0)
+   obj.find('SystemPointer').surface = surface.id
+   feedPointer(JET_ABS_XY, surface.absX + 475, surface.absY + 355)
+   feedPointer(JET_LMB, 0, 0)
+   return surface, svg
+end
+
+local function movePointer(Surface:obj!, X:num!, Y:num!)
+   feedPointer(JET_ABS_XY, Surface.absX + X, Surface.absY + Y)
+end
+
+local function clickAt(Surface:obj!, X:num!, Y:num!)
+   movePointer(Surface, X, Y)
+   feedPointer(JET_LMB, 1, 0)
+   feedPointer(JET_LMB, 0, 0)
+end
+
+local function animationKey(Code:num!, Unicode:num!, Qualifiers:num!)
+   local ev = array<int, 6>
+   ev[0] = ('keypress').hash()
+   ev[1] = (EVG_IO << 24) | (('keyboard').hash() & 0xffffff)
+   ev[2] = Qualifiers
+   ev[3] = Code
+   ev[4] = Unicode
+   check mSys.BroadcastEvent(ev, 24)
+   processing.sleep(0)
+end
+
+local function typeAnimationKey(Code:num!, Unicode:num!)
+   animationKey(Code, Unicode, KQ_PRESSED)
+   animationKey(Code, Unicode, KQ_RELEASED)
+end
+
+local function drawInputDocument(SVG:obj!, Bitmap:obj!)
+   SVG.scene.bitmap = Bitmap
+   check Bitmap.acClear()
+   check SVG.scene.acDraw()
+end
+
+@Test global function ClickFadesGroupAndStandaloneShape()
+   local surface <close>, svg <close> = inputDocument([=[
+      <defs><filter id="fade_blur"><feGaussianBlur stdDeviation="1"/></filter></defs>
+      <rect id="fade_on" x="350" y="10" width="30" height="30"/>
+      <rect id="fade_off" x="400" y="10" width="30" height="30"/>
+      <g id="fade_group" opacity="0">
+         <animate attributeName="opacity" begin="fade_on.click" to="1" dur="1s" fill="freeze"/>
+         <animate attributeName="opacity" begin="fade_off.click" to="0" dur="1s" fill="freeze"/>
+         <rect x="20" y="20" width="40" height="40" filter="url(#fade_blur)"/>
+         <rect x="80" y="20" width="40" height="40" filter="url(#fade_blur)" opacity="0.5"/>
+      </g>
+      <rect x="140" y="20" width="40" height="40" opacity="0">
+         <animate attributeName="opacity" begin="fade_on.click" to="1" dur="1s" fill="freeze"/>
+         <animate attributeName="opacity" begin="fade_off.click" to="0" dur="1s" fill="freeze"/>
+      </rect>
+   ]=])
+   local bitmap <close> = obj.new('bitmap', { width=480, height=360, bitsPerPixel=32, bkgd=glWhite })
+   local group = obj.find('fade_group')
+   local function sample(Time:num!, Opacity:num!)
+      check svg.acSeek(Time, SEEK_START)
+      nearValue(group.opacity, Opacity, f'Group opacity at {Time}s')
+      drawInputDocument(svg, bitmap)
+      for x, base in { [40]=1, [100]=0.5, [160]=1 } do
+         local pixel = mGfx.ReadRGBPixel(bitmap, x, 40)
+         local expected = 255 * (1 - base * Opacity)
+         assert(math.abs(pixel.red - expected) <= 2, f'At {Time}s, pixel {x} expected {expected}, got {pixel.red}')
+      end
+   end
+
+   sample(1, 0)
+   clickAt(surface, 365, 25)
+   sample(1.5, 0.5)
+   sample(2, 1)
+   clickAt(surface, 415, 25)
+   sample(2.5, 0.5)
+   sample(3, 0)
+end
+
+@Test global function ClickRevealsNestedGroupControls()
+   local surface <close>, svg <close> = inputDocument([[
+      <rect id="show_controls" width="30" height="30"/>
+      <rect id="hide_controls" x="40" width="30" height="30"/>
+      <g visibility="hidden">
+         <set attributeName="visibility" begin="show_controls.click" to="visible" fill="freeze"/>
+         <set attributeName="visibility" begin="hide_controls.click" to="hidden" fill="freeze"/>
+         <rect x="100" y="60" width="30" height="30"/>
+         <g><g>
+            <rect id="nested_control" x="140" y="60" width="30" height="30"/>
+            <rect x="180" y="60" width="30" height="30" visibility="visible"/>
+            <rect x="220" y="60" width="30" height="30" visibility="hidden"/>
+         </g></g>
+      </g>
+      <rect id="control_result" x="260" y="60" width="30" height="30">
+         <set attributeName="opacity" begin="nested_control.click" to="0.5"/>
+      </rect>
+   ]])
+   local bitmap <close> = obj.new('bitmap', { width=480, height=360, bitsPerPixel=32, bkgd=glWhite })
+   local result = obj.find('control_result')
+   local function checkControls(Visible:bool!)
+      drawInputDocument(svg, bitmap)
+      local expected = Visible ? 0 : 255
+      assert(mGfx.ReadRGBPixel(bitmap, 115, 75).red is expected, 'The direct child follows group visibility')
+      assert(mGfx.ReadRGBPixel(bitmap, 155, 75).red is expected, 'The nested control follows group visibility')
+      assert(mGfx.ReadRGBPixel(bitmap, 195, 75).red is 0, 'The explicitly visible descendant stays visible')
+      assert(mGfx.ReadRGBPixel(bitmap, 235, 75).red is 255, 'The explicitly hidden descendant stays hidden')
+   end
+
+   check svg.acSeek(1, SEEK_START)
+   checkControls(false)
+   clickAt(surface, 155, 75)
+   assert(result.opacity is 1, 'The hidden control cannot be clicked')
+   clickAt(surface, 15, 15)
+   checkControls(true)
+   clickAt(surface, 155, 75)
+   assert(result.opacity is 0.5, 'The revealed control receives clicks')
+   check svg.acSeek(2, SEEK_START)
+   clickAt(surface, 55, 15)
+   checkControls(false)
+end
+
+@Test global function PointerEventsFollowClipGeometry()
+   local surface <close>, svg <close> = inputDocument([=[
+      <defs>
+         <clipPath id="split_user_clip">
+            <rect x="10" y="10" width="20" height="40"/>
+            <rect x="90" y="10" width="20" height="40"/>
+         </clipPath>
+         <clipPath id="split_box_clip" clipPathUnits="objectBoundingBox">
+            <path clip-rule="evenodd" d="M0 0 H1 V1 H0 Z M.2 .05 H.8 V.95 H.2 Z"/>
+         </clipPath>
+         <clipPath id="ancestor_clip"><rect x="10" y="10" width="100" height="20"/></clipPath>
+      </defs>
+      <rect id="behind_clip" x="10" y="10" width="100" height="40">
+         <set attributeName="opacity" to="0.5" begin="click"/>
+      </rect>
+      <rect id="user_clipped" x="10" y="10" width="100" height="40" clip-path="url(#split_user_clip)">
+         <set attributeName="opacity" to="0.5" begin="click"/>
+      </rect>
+      <g transform="translate(150 0)" clip-path="url(#ancestor_clip)">
+         <rect id="nested_clipped" x="10" y="10" width="100" height="40" clip-path="url(#split_box_clip)">
+            <set attributeName="opacity" to="0.5" begin="click"/>
+         </rect>
+      </g>]=])
+   local user_clipped = obj.find('user_clipped')
+   local nested_clipped = obj.find('nested_clipped')
+   check svg.acSeek(1, SEEK_START)
+   clickAt(surface, 60, 30)
+   assert(user_clipped.opacity is 1, 'The gap between user-space clip shapes should exclude input')
+   assert(obj.find('behind_clip').opacity is 0.5, 'The shape behind the gap should receive input')
+   clickAt(surface, 20, 30)
+   assert(user_clipped.opacity is 0.5, 'The visible part of the user-space clip should receive input')
+   clickAt(surface, 170, 40)
+   assert(nested_clipped.opacity is 1, 'The ancestor clip should exclude input even inside the child clip')
+   clickAt(surface, 210, 20)
+   assert(nested_clipped.opacity is 1, 'The gap in the transformed bounding-box clip should pass through input')
+   clickAt(surface, 170, 20)
+   assert(nested_clipped.opacity is 0.5, 'The intersection of both clips should receive input')
+end
+
+@Test global function EventOffsetsUsePartialAndFullClocks()
+   local surface <close>, svg <close> = inputDocument([=[
+      <rect id="clock_offset_target" x="10" y="10" width="60" height="60">
+         <set attributeName="opacity" to="0.5" begin="click + 00:02" end="click + 00:00:03.5"/>
+      </rect>]=])
+   local target = obj.find('clock_offset_target')
+   check svg.acSeek(1, SEEK_START)
+   clickAt(surface, 30, 30)
+   check svg.acSeek(2.5, SEEK_START)
+   assert(target.opacity is 1, 'The two-second begin offset should still be pending')
+   check svg.acSeek(3, SEEK_START)
+   assert(target.opacity is 0.5, 'The partial-clock begin should fire two seconds after the click')
+   check svg.acSeek(4.5, SEEK_START)
+   assert(target.opacity is 1, 'The full-clock end should fire three and a half seconds after the click')
+end
+
+@Test global function SVGViewportReceivesNativeInputSubscriptions()
+   local surface <close>, svg <close> = inputDocument('<rect width="20" height="20"/>')
+   local viewport = svg.viewport
+   local presses = 0
+   check viewport.mtSubscribeInput(JTYPE_BUTTON, function(Vector, Event)
+      if Event.value > 0 then presses++ end
+   end)
+   check surface.acDraw()
+   clickAt(surface, 175, 40)
+   assert(presses is 1, 'The unpainted SVG viewport should receive clicks through an explicit subscription')
+
+   viewport.pointerEvents = VPE_NONE
+   check surface.acDraw()
+   clickAt(surface, 175, 40)
+   assert(presses is 1, 'An explicit pointer-events mode of none should suppress viewport input')
+end
+
+@Test global function W3ClickUsesTheExplicitTargetGroup()
+   local surface <close>, svg <close> = inputDocument(nil, 'elem-52')
+   local bitmap <close> = obj.new('bitmap', { width=480, height=360, bitsPerPixel=32 })
+   local function yellowAt(X)
+      local pixel = mGfx.ReadRGBPixel(bitmap, X, 70)
+      return pixel.red is 255 and pixel.green is 255 and pixel.blue is 0
+   end
+
+   check svg.acSeek(1, SEEK_START)
+   movePointer(surface, 40, 70)
+   feedPointer(JET_LMB, 1, 0)
+   movePointer(surface, 390, 70)
+   feedPointer(JET_LMB, 0, 0)
+   clickAt(surface, 390, 70)
+   drawInputDocument(svg, bitmap)
+   assert(not yellowAt(40) and not yellowAt(140) and not yellowAt(240) and not yellowAt(390),
+      'A release on D must not click A, and clicking D must not trigger any group')
+
+   clickAt(surface, 40, 70)
+   clickAt(surface, 140, 70)
+   clickAt(surface, 240, 70)
+   drawInputDocument(svg, bitmap)
+   assert(yellowAt(40) and not yellowAt(140) and not yellowAt(240), 'A must change at the release time')
+   check svg.acSeek(3, SEEK_START)
+   drawInputDocument(svg, bitmap)
+   assert(yellowAt(140) and not yellowAt(240), 'B must change after two seconds')
+   check svg.acSeek(5, SEEK_START)
+   drawInputDocument(svg, bitmap)
+   assert(yellowAt(240) and not yellowAt(390), 'C must change after four seconds while D is unchanged')
+end
+
+@Test global function W3ScopedClicksAndAccessKeyBegins()
+   do
+      local surface <close>, svg <close> = inputDocument(nil, 'elem-60')
+      local bitmap <close> = obj.new('bitmap', { width=480, height=360, bitsPerPixel=32 })
+      check svg.acSeek(3, SEEK_START)
+      clickAt(surface, 320, 130)
+      typeAnimationKey(KEY_A, 97)
+      drawInputDocument(svg, bitmap)
+      for y in values(array<int> { 130, 230 }) do
+         assert(mGfx.ReadRGBPixel(bitmap, 320, y).green is 255, f'The zero-offset begin at row {y} must apply')
+         assert(mGfx.ReadRGBPixel(bitmap, 344, y).red is 255, f'The delayed begin at row {y} must wait')
+      end
+      check svg.acSeek(5, SEEK_START)
+      drawInputDocument(svg, bitmap)
+      for y in values(array<int> { 130, 230 }) do
+         assert(mGfx.ReadRGBPixel(bitmap, 344, y).green is 255, f'The two-second delay at row {y} must elapse')
+      end
+   end
+
+   local surface <close>, svg <close> = inputDocument(nil, 'elem-61')
+   local pointer_target = obj.find('setFourTarget')
+   local key_target = obj.find('setFiveTarget')
+   local mixed_target = obj.find('setSixTarget')
+   check svg.acSeek(1, SEEK_START)
+   nearValue(mixed_target.x, 34, 'Clock begin in a mixed list')
+   check svg.acSeek(2, SEEK_START)
+   clickAt(surface, 250, 220)
+   typeAnimationKey(KEY_A, 97)
+   typeAnimationKey(KEY_B, 98)
+   nearValue(pointer_target.x, 34, 'ID-scoped click begin')
+   nearValue(key_target.x, 34, 'Access key begin')
+   nearValue(mixed_target.x, 34, 'Access key in a mixed list')
+   check svg.acSeek(6, SEEK_START)
+   nearValue(pointer_target.x, 34, 'Second click instance from one trigger')
+   nearValue(key_target.x, 34, 'Second access-key instance from one trigger')
+end
+
+@Test global function W3EventEndsUseOffsetsAndClockLists()
+   do
+      local surface <close>, svg <close> = inputDocument(nil, 'elem-62')
+      local target = obj.find('setThreeTarget')
+      check svg.acSeek(3, SEEK_START)
+      nearValue(target.fillColour.red, 1, 'An interval with an unresolved event end is active')
+      clickAt(surface, 320, 130)
+      nearValue(target.fillColour.red, 0.2, 'Click end restores the base immediately')
+      check svg.acSeek(2, SEEK_START)
+      nearValue(target.fillColour.red, 1, 'A backward seek removes the recorded end')
+   end
+
+   local surface <close>, svg <close> = inputDocument(nil, 'elem-63')
+   local pointer_target = obj.find('setFourTarget')
+   local key_target = obj.find('setFiveTarget')
+   local mixed_target = obj.find('setSixTarget')
+   check svg.acSeek(1.5, SEEK_START)
+   clickAt(surface, 290, 220)
+   typeAnimationKey(KEY_A, 97)
+   typeAnimationKey(KEY_B, 98)
+   nearValue(pointer_target.x, 34, 'An end before the begin is skipped in favour of the positive offset')
+   nearValue(key_target.x, 34, 'An access-key end uses the same offset rules')
+   nearValue(mixed_target.x, -6, 'An access key can end a clock-started interval')
+   check svg.acSeek(6.5, SEEK_START)
+   nearValue(pointer_target.x, -6, 'Delayed click end')
+   nearValue(key_target.x, -6, 'Delayed access-key end')
+
+   check svg.acSeek(0, SEEK_START)
+   check svg.acSeek(6, SEEK_START)
+   clickAt(surface, 290, 220)
+   typeAnimationKey(KEY_A, 97)
+   nearValue(pointer_target.x, -6, 'A negative click offset can end the effect immediately')
+   nearValue(key_target.x, -6, 'A negative key offset can end the effect immediately')
+   check svg.acSeek(3, SEEK_START)
+   nearValue(pointer_target.x, 34, 'Seeking before the trigger discards its negative-offset end')
+   nearValue(key_target.x, 34, 'Seeking before the key press discards its negative-offset end')
+end
+
+@Test global function EventHistoryUsesTriggerTimeAndUpdatesDuration()
+   local surface <close>, svg <close> = inputDocument([[
+      <rect id="history_button" width="60" height="60"/>
+      <rect id="history_delayed" x="70" width="10" height="10">
+         <set id="delayed" attributeName="x" to="100" begin="history_button.click + 5s" dur="1s"/>
+      </rect>
+      <rect id="history_early" x="80" width="10" height="10">
+         <set attributeName="x" to="110" begin="history_button.click - 5s" dur="1s" fill="freeze"/>
+      </rect>
+      <rect id="history_end" x="90" width="10" height="10">
+         <set id="ended" attributeName="x" to="120" end="access-key(é) - 5s; accessKey(é) + 5s"/>
+         <set attributeName="y" to="10" begin="ended.end" dur="1s" fill="freeze"/>
+      </rect>
+   ]])
+   local delayed = obj.find('history_delayed')
+   local early = obj.find('history_early')
+   local ended = obj.find('history_end')
+
+   check svg.acSeek(2, SEEK_START)
+   clickAt(surface, 20, 20)
+   check svg.acSeek(6, SEEK_START)
+   check svg.acSeek(3, SEEK_START)
+   check svg.acSeek(7, SEEK_START)
+   nearValue(delayed.x, 100, 'A future instance survives a seek later than its trigger')
+   check svg.acSeek(1, SEEK_START)
+   check svg.acSeek(7, SEEK_START)
+   nearValue(delayed.x, 70, 'Seeking before the trigger discards the future instance')
+
+   check svg.acSeek(6, SEEK_START)
+   clickAt(surface, 20, 20)
+   animationKey(KEY_E, 101, KQ_PRESSED)
+   animationKey(KEY_E, 233, KQ_PRESSED | KQ_REPEAT)
+   animationKey(KEY_E, 233, KQ_RELEASED)
+   nearValue(ended.x, 120, 'Other Unicode values, repeats and releases must leave the effect active')
+   typeAnimationKey(KEY_E, 233)
+   nearValue(svg.position, 6, 'Events preserve the paused position')
+   nearValue(early.x, 110, 'Negative-offset begin is sampled immediately')
+   nearValue(ended.x, 90, 'Negative-offset Unicode end restores the base immediately')
+   nearValue(ended.y, 10, 'A dependent syncbase sees the recorded end')
+   nearValue(svg.duration, 12, 'Duration includes the delayed begin and its simple duration')
+
+   check svg.acSeek(3, SEEK_START)
+   nearValue(early.x, 80, 'The earlier resolved begin is removed when its trigger is discarded')
+   nearValue(ended.x, 120, 'Seeking before the trigger restores the open interval')
+   nearValue(ended.y, 0, 'The dependent effect is removed when its source end is discarded')
+   assert(svg.duration is -1, 'Discarding the triggers restores indefinite duration')
+end
+
+@Test global function EventTimingAppliesToTransformAndMotion()
+   local surface <close>, svg <close> = inputDocument([[
+      <rect id="event_matrix_button" width="30" height="30"/>
+      <rect id="event_transform" x="60" y="70" width="10" height="10">
+         <animateTransform attributeName="transform" type="translate" from="0 0" to="40 0" dur="4s"
+            begin="event_matrix_button.mousedown" end="accessKey(a)"/>
+      </rect>
+      <rect id="event_motion" x="60" y="90" width="10" height="10">
+         <animateMotion from="0 0" to="40 0" dur="4s" begin="accessKey(b)" end="event_matrix_button.mouseup"/>
+      </rect>
+   ]])
+   local transform = obj.find('event_transform')
+   local motion = obj.find('event_motion')
+   check svg.acSeek(1, SEEK_START)
+   movePointer(surface, 15, 15)
+   feedPointer(JET_LMB, 1, 0)
+   typeAnimationKey(KEY_B, 98)
+   check svg.acSeek(3, SEEK_START)
+   local _, transform_x:num = check transform.mtGetBoundary(0)
+   local _, motion_x:num = check motion.mtGetBoundary(0)
+   nearValue(transform_x, 80, 'Mouse press begins transform timing')
+   nearValue(motion_x, 80, 'Access key begins motion timing')
+   typeAnimationKey(KEY_A, 97)
+   feedPointer(JET_LMB, 0, 0)
+   _, transform_x = check transform.mtGetBoundary(0)
+   _, motion_x = check motion.mtGetBoundary(0)
+   nearValue(transform_x, 60, 'Access key ends transform timing immediately')
+   nearValue(motion_x, 60, 'Mouse release ends motion timing immediately')
+end
+
+@Test global function W3AnimatedPointerEventsToggleBothWays()
+   local surface <close>, svg <close> = inputDocument(nil, 'interact-pevents-02')
+   local circle = obj.find('c12')
+   local rectangle = obj.find('r11')
+   local on_button = obj.find('on')
+   local off_button = obj.find('off')
+
+   check svg.acSeek(1, SEEK_START)
+   local _, circle_left, circle_top, _, circle_height = check circle.mtGetBoundary(0)
+   local _, rect_left, _, rect_width = check rectangle.mtGetBoundary(0)
+   local overlap_x = math.floor((circle_left + rect_left + rect_width) * 0.5)
+   local overlap_y = math.floor(circle_top + circle_height * 0.5)
+   movePointer(surface, overlap_x, overlap_y)
+   nearValue(circle.fillColour.red, 1, 'Circle receives hover at the overlap')
+   nearValue(rectangle.fillColour.red, 85 / 255, 'Circle occludes the rectangle')
+
+   for i in {0 to 4} do
+      local is_on = i % 2 is 1
+      check svg.acSeek(2 + i, SEEK_START)
+      movePointer(surface, is_on ? 385 : 415, 75)
+      feedPointer(JET_LMB, 1, 0)
+      for id in values(array<str> { 'c10', 'c11', 'c12' }) do
+         assert(obj.find(id).pointerEvents is (is_on ? VPE_ALL : VPE_NONE), f'{id} must toggle on the press')
+      end
+      assert(obj.find('all').visibility is (is_on ? VIS_VISIBLE : VIS_HIDDEN), 'ALL label must update immediately')
+      assert(obj.find('none').visibility is (is_on ? VIS_HIDDEN : VIS_VISIBLE), 'NONE label must update immediately')
+      nearValue(on_button.strokeWidth, is_on ? 3 : 1, 'On button stroke after press')
+      nearValue(off_button.strokeWidth, is_on ? 1 : 3, 'Off button stroke after press')
+      feedPointer(JET_LMB, 0, 0)
+      movePointer(surface, overlap_x, overlap_y)
+      nearValue(circle.fillColour.red, is_on ? 1 : 153 / 255, 'Toggle changes circle hit eligibility')
+      nearValue(rectangle.fillColour.red, is_on ? 85 / 255 : 1, 'Next hover reaches the enabled shape')
+   end
+
+   check svg.acSeek(8, SEEK_START)
+   clickAt(surface, 415, 75)
+   clickAt(surface, 385, 75)
+   assert(circle.pointerEvents is VPE_NONE, 'Later binding wins when on and off start at the same time')
+end
+
+@Test global function W3UseDefinitionEventsAndAncestors()
+   local surface <close>, svg <close> = inputDocument(nil, 'interact-events-01')
+   local bitmap <close> = obj.new('bitmap', { width=480, height=360, bitsPerPixel=32 })
+   for i in {0 to 4} do
+      local y = 55 + 70 * i
+      check svg.acSeek(2 * i + 1, SEEK_START)
+      movePointer(surface, 54, y)
+      drawInputDocument(svg, bitmap)
+      for row in {0 to 4} do
+         local pixel = mGfx.ReadRGBPixel(bitmap, 54, 55 + 70 * row)
+         assert(pixel.blue is 255 and pixel.red is 0, f'Hover over instance {i} must animate shared instance {row}')
+      end
+      if i > 0 then
+         local pixel = mGfx.ReadRGBPixel(bitmap, 31, y)
+         assert(pixel.blue is (i is 3 ? 255 : 0), f'Unexpected stroke for hovered instance {i}: blue={pixel.blue}')
+      end
+      if i is 3 then
+         feedPointer(JET_LMB, 1, 0)
+         drawInputDocument(svg, bitmap)
+         assert(mGfx.ReadRGBPixel(bitmap, 31, y).blue is 0, 'The use descendant must trigger mousedown')
+         check svg.acSeek(8, SEEK_START)
+         feedPointer(JET_LMB, 0, 0)
+         drawInputDocument(svg, bitmap)
+         assert(mGfx.ReadRGBPixel(bitmap, 31, y).blue is 255, 'The use descendant must trigger mouseup')
+      end
+      movePointer(surface, 5, y)
+      drawInputDocument(svg, bitmap)
+      assert(mGfx.ReadRGBPixel(bitmap, 54, y).red is 255, 'Leaving the instance must end shared hover')
+   end
+end
+
+@Test global function W3PointerEventsShapeGeometry()
+   local function shapeHits(Fixture, Fill, Stroke)
+      local surface <close>, svg <close> = inputDocument(nil, Fixture)
+      local bitmap <close> = obj.new('bitmap', { width=480, height=360, bitsPerPixel=32, bkgd=glWhite })
+      local time = 1
+      for row in {0 to 5} do
+         local y = 70 + row * 50
+         for col in {0 to 4} do
+            local x = 25 + col * 50
+            for edge in {0 to 2} do
+               check svg.acSeek(time, SEEK_START)
+               time += 1
+               movePointer(surface, 5, y)
+               check svg.acSeek(time, SEEK_START)
+               time += 1
+               movePointer(surface, x + (edge is 0 ? 15 : -3), y)
+               drawInputDocument(svg, bitmap)
+               local pixel = mGfx.ReadRGBPixel(bitmap, 18, y)
+               local expected = (edge is 0 ? Fill : Stroke)[row].sub(col, col + 1) is '1'
+               assert((pixel.green < 200) is expected,
+                  f'{Fixture} row {row}, column {col}, stroke {edge}: {pixel.green}')
+            end
+         end
+      end
+   end
+
+   shapeHits('interact-pevents-03', array<str> { '1010', '1010', '1110', '0000', '1110' },
+      array<str> { '1010', '1010', '0000', '1110', '1110' })
+   shapeHits('interact-pevents-04', array<str> { '1011', '1111', '0000', '1111', '0000' },
+      array<str> { '1011', '0000', '1111', '1111', '0000' })
+end
+
+@Test global function W3PointerEventsTextGeometry()
+   local surface <close>, svg <close> = inputDocument(nil, 'interact-pevents-01')
+   local groups = array<str> { 'first-line', 'second-line', 'third-line', 'fourth-line' }
+   local expected = array<str> { '1111111110', '1111111110', '0000011110', '0011101110' }
+   local time = 1
+   for row, id in groups do
+      local _, group = check svg.scene.mtFindDef(id)
+      local children = group.children('VectorText')
+      assert(#children is 10, f'{id} must have ten text targets')
+      for col, child in children do
+         local text = obj.find(child)
+         local _, x, y, width, height = check text.mtGetBoundary(0)
+         check svg.acSeek(time, SEEK_START)
+         time += 1
+         movePointer(surface, math.floor(x + width * 0.5), math.floor(y + height * 0.5))
+         local hit = expected[row].sub(col, col + 1) is '1'
+         assert((text.fillColour.green > 0) is hit, f'Unexpected pointer hit in {id}, column {col}')
+      end
+   end
+end
+
+@Test global function PositionedTextPointerEventsUseCharacterCells()
+   local surface <close>, svg <close> = inputDocument([=[
+      <rect id="behind_text_gap" x="40" y="70" width="100" height="40">
+         <set attributeName="opacity" to="0.5" begin="click"/>
+      </rect>
+      <text id="positioned_text_cells" x="10 150" y="100" font-size="32">OO
+         <set attributeName="opacity" to="0.5" begin="click" dur="1s"/>
+      </text>
+      <g transform="translate(420 30) rotate(90)">
+         <text id="rotated_text_cells" x="10 150" y="100" font-size="32">OO
+            <set attributeName="opacity" to="0.5" begin="click"/>
+         </text>
+      </g>]=])
+   local text = obj.find('positioned_text_cells')
+   local rotated = obj.find('rotated_text_cells')
+   check svg.acSeek(1, SEEK_START)
+   clickAt(surface, 80, 90)
+   assert(text.opacity is 1, 'A gap between positioned characters should exclude pointer hits')
+   assert(obj.find('behind_text_gap').opacity is 0.5, 'Input should reach the shape underneath the text gap')
+   clickAt(surface, 22, 85)
+   assert(text.opacity is 0.5, 'The cell of the first character should receive pointer hits')
+   check svg.acSeek(2, SEEK_START)
+   clickAt(surface, 162, 85)
+   assert(text.opacity is 0.5, 'The cell of the second character should receive pointer hits')
+   clickAt(surface, 335, 110)
+   assert(rotated.opacity is 1, 'The gap should follow the text transform')
+   clickAt(surface, 335, 52)
+   assert(rotated.opacity is 0.5, 'The character cell should follow the text transform')
+end
+
+@Test global function BitmapTextPointerCellsFollowTabStops()
+   local surface <close>, svg <close> = inputDocument([=[
+      <text id="bitmap_tab" x="20" y="100" font-family="Clean" font-size="12">OO
+         <set attributeName="opacity" to="0.5" begin="click"/>
+      </text>]=])
+   local text = obj.find('bitmap_tab')
+   text.string = 'O\tO'
+   local bitmap <close> = obj.new('bitmap', { width=480, height=360, bitsPerPixel=32, bkgd=glWhite })
+   drawInputDocument(svg, bitmap)
+   local hit_x, hit_y = 0, 0
+   for x in {20 + math.floor(text.textWidth * 0.75) to 20 + text.textWidth} do
+      for y in {80 to 101} do
+         if mGfx.ReadRGBPixel(bitmap, x, y).red is 0 then
+            hit_x, hit_y = x, y
+            break
+         end
+      end
+      if hit_x > 0 then break end
+   end
+   assert(hit_x > 0, 'The second bitmap glyph should be painted after the tab stop')
+   check surface.acDraw()
+   check svg.acSeek(1, SEEK_START)
+   clickAt(surface, hit_x, hit_y)
+   assert(text.opacity is 0.5, 'The cell should receive a click on the glyph after the tab')
+end
+
+@Test global function StretchedTextPointerCellsFollowGuideBends()
+   local surface <close>, svg <close> = inputDocument([=[
+      <defs><path id="cell_guide" d="M 50 130 L 75 130 L 75 260"/></defs>
+      <text id="bent_cell" font-family="Noto Sans" font-size="80">
+         <textPath xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="#cell_guide" method="stretch">H</textPath>
+         <set attributeName="opacity" to="0.5" begin="click"/>
+      </text>]=])
+   local text = obj.find('bent_cell')
+   local bitmap <close> = obj.new('bitmap', { width=480, height=360, bitsPerPixel=32, bkgd=glWhite })
+   drawInputDocument(svg, bitmap)
+   assert(mGfx.ReadRGBPixel(bitmap, 58, 78).red < 128, 'The first part of the glyph should be painted here')
+   check surface.acDraw()
+   check svg.acSeek(1, SEEK_START)
+   clickAt(surface, 95, 116)
+   assert(text.opacity is 1, 'Space outside both segments should exclude pointer hits')
+   clickAt(surface, 58, 78)
+   assert(text.opacity is 0.5, 'A click on the first part of the glyph should hit the stretched cell')
+end
+
+@Test global function PointerEventsTracksGroupAnimationAndClassBase()
+   local surface <close>, svg <close> = inputDocument([[
+      <defs>
+         <rect id="pointer_use_default" width="30" height="30"/>
+         <rect id="pointer_use_other" width="30" height="30" fill="blue"/>
+      </defs>
+      <use id="pointer_use" href="#pointer_use_default" x="300" pointer-events="none">
+         <set attributeName="href" to="#pointer_use_other" begin="2s" dur="4s"/>
+         <set attributeName="pointer-events" to="all" begin="2s" dur="3s"/>
+      </use>
+      <rect id="pointer_use_observer" x="340" y="40" width="10" height="10">
+         <set attributeName="opacity" to="0.5" begin="pointer_use.click"/>
+      </rect>
+      <style>.ignore { pointer-events: none } .accept { pointer-events: visibleFill }</style>
+      <g id="pointer_group" pointer-events="none">
+         <animate attributeName="pointer-events" values="none;all;none" calcMode="discrete" dur="6s"/>
+         <rect id="pointer_inherit" width="30" height="30" fill="none">
+            <set attributeName="opacity" to="0.25" begin="click"/>
+         </rect>
+         <rect id="pointer_override" x="40" width="30" height="30" pointer-events="fill" fill="none">
+            <set attributeName="opacity" to="0.25" begin="click"/>
+         </rect>
+      </g>
+      <rect id="pointer_class" x="80" width="30" height="30" class="ignore" fill="none">
+         <set attributeName="class" to="accept" begin="2s" dur="4s"/>
+         <set attributeName="pointer-events" to="all" begin="1s" dur="3s"/>
+      </rect>
+      <rect id="pointer_transparent" x="120" width="30" height="30" fill="rgba(0,0,0,0)">
+         <set attributeName="opacity" to="0.5" begin="click"/>
+      </rect>
+      <rect id="pointer_display" x="160" width="30" height="30" pointer-events="all" display="none">
+         <set attributeName="opacity" to="0.5" begin="click"/>
+      </rect>
+      <rect id="pointer_transformed" width="20" height="20" stroke-width="8" fill="none"
+         transform="matrix(0,2,-3,0,240,50)" pointer-events="stroke">
+         <set attributeName="opacity" to="0.5" begin="click"/>
+      </rect>
+   ]])
+   local inherited = obj.find('pointer_inherit')
+   local overridden = obj.find('pointer_override')
+   local styled = obj.find('pointer_class')
+   check svg.acSeek(0, SEEK_START)
+   clickAt(surface, 15, 15)
+   clickAt(surface, 55, 15)
+   clickAt(surface, 135, 15)
+   clickAt(surface, 315, 15)
+   nearValue(obj.find('pointer_use_observer').opacity, 1, 'The use instance inherits the host mode')
+   clickAt(surface, 175, 15)
+   clickAt(surface, 248, 70)
+   nearValue(obj.find('pointer_transformed').opacity, 0.5, 'A transformed unpainted stroke extends beyond the fill')
+   nearValue(inherited.opacity, 1, 'A child inherits none')
+   nearValue(overridden.opacity, 0.25, 'An explicit child overrides none')
+   nearValue(obj.find('pointer_transparent').opacity, 0.5, 'Transparent fill is painted')
+   nearValue(obj.find('pointer_display').opacity, 1, 'Display none prevents pointer routing')
+   assert(styled.pointerEvents is VPE_NONE, 'The original class supplies pointer-events')
+
+   check svg.acSeek(2, SEEK_START)
+   assert(inherited.pointerEvents is VPE_INHERIT, 'The discrete animation leaves inheritance live')
+   clickAt(surface, 15, 15)
+   nearValue(inherited.opacity, 0.25, 'Animating a group changes the hit eligibility of its child')
+   clickAt(surface, 315, 15)
+   nearValue(obj.find('pointer_use_observer').opacity, 0.5, 'The selected use instance follows the animated mode')
+   assert(styled.pointerEvents is VPE_ALL, 'An active event-mode effect supersedes the new class')
+   check svg.acSeek(4, SEEK_START)
+   assert(styled.pointerEvents is VPE_VISIBLE_FILL, 'Expiration restores the current class value')
+   check svg.acSeek(0.5, SEEK_START)
+   assert(styled.pointerEvents is VPE_NONE, 'Seeking restores the original class value')
+end
+
+@Test global function ContainerHoverSurvivesSiblingCrossings()
+   local surface <close>, svg <close> = inputDocument([[
+      <filter id="sibling_blur"><feGaussianBlur stdDeviation="0.5"/></filter>
+      <g id="siblings" filter="url(#sibling_blur)">
+         <rect width="20" height="20"/>
+         <rect x="20" width="20" height="20"/>
+      </g>
+      <rect id="sibling_observer" width="10" height="10" y="40">
+         <set attributeName="opacity" to="0.5" begin="siblings.mouseover" end="siblings.mouseout"/>
+         <set attributeName="x" to="20" begin="siblings.mouseover" dur="1s"/>
+      </rect>
+   ]])
+   local observer = obj.find('sibling_observer')
+   check svg.acSeek(1, SEEK_START)
+   movePointer(surface, 10, 10)
+   nearValue(observer.opacity, 0.5, 'Entering a descendant enters the group')
+   check svg.acSeek(2, SEEK_START)
+   movePointer(surface, 30, 10)
+   nearValue(observer.opacity, 0.5, 'Moving between descendants does not leave the group')
+   nearValue(observer.x, 0, 'Moving between descendants does not restart the group hover')
+   check svg.acSeek(3, SEEK_START)
+   movePointer(surface, 50, 10)
+   nearValue(observer.opacity, 1, 'Leaving all descendants ends the effect')
+end
+
+@Test global function EventBindingsRefreshAfterParseSymbolAndDataFeed()
+   local surface <close>, svg <close> = inputDocument([[
+      <defs><symbol id="events_symbol">
+         <rect id="symbol_button" width="30" height="30">
+            <set attributeName="opacity" to="0.25" begin="click;accessKey(a)"/>
+         </rect>
+      </symbol></defs>
+   ]])
+   check svg.mtParseSymbol('events_symbol', svg.viewport)
+   check surface.acDraw()
+   clickAt(surface, 15, 15)
+   nearValue(svg.position, 0, 'Input before activation samples time zero')
+   local old_button = obj.find('symbol_button')
+   nearValue(old_button.opacity, 0.25, 'ParseSymbol attaches the new descendant input binding')
+
+   check svg.acDataFeed(nil, DATA_XML, [[<svg xmlns="http://www.w3.org/2000/svg" width="480" height="360">
+      <rect id="replacement_button" x="50" width="30" height="30">
+         <set attributeName="opacity" to="0.75" begin="click;accessKey(b)"/>
+      </rect></svg>]])
+   check surface.acDraw()
+   check svg.acSeek(1, SEEK_START)
+   local frames = 0
+   svg.frameCallback = function(SVG) frames++ end
+   clickAt(surface, 15, 15)
+   typeAnimationKey(KEY_A, 97)
+   assert(frames is 0, 'Reparse detaches pointer and keyboard subscriptions of the old document')
+   typeAnimationKey(KEY_B, 98)
+   nearValue(obj.find('replacement_button').opacity, 0.75, 'Reparse registers the new access key')
+   assert(frames is 1, 'The new subscription requests one frame')
+end
+
+@Test global function AnimationInputCanReenterAFrameCallback()
+   local surface <close>, svg <close> = inputDocument([[
+      <rect id="callback_button" width="30" height="30">
+         <set attributeName="pointer-events" to="none" begin="mousedown"/>
+      </rect>
+      <rect id="callback_observer" x="60" width="30" height="30">
+         <set attributeName="opacity" to="0.5" begin="accessKey(a)"/>
+      </rect>
+   ]])
+   check svg.acSeek(2, SEEK_START)
+   movePointer(surface, 15, 15)
+   local callbacks = 0
+   svg.frameCallback = function(SVG)
+      callbacks++
+      typeAnimationKey(KEY_A, 97)
+      nearValue(obj.find('callback_observer').opacity, 0.5, 'Nested input applies its effect within the callback')
+   end
+   feedPointer(JET_LMB, 1, 0)
+   feedPointer(JET_LMB, 0, 0)
+   assert(callbacks is 1, 'Nested renders must avoid recursive frame notification')
+   assert(obj.find('callback_button').pointerEvents is VPE_NONE, 'The captured button can lose eligibility')
+   nearValue(svg.position, 2, 'Re-entrant input preserves the paused clock')
+end
+
 @Test global function DurationFollowsEventInstances()
    local surface <close> = obj.new('Surface', { x=50, y=50, width=200, height=200 })
    local scene = surface.new('VectorScene', { surface=surface })
@@ -1033,6 +2199,7 @@ end
    feedPointer(JET_LMB, 1, 0)
    feedPointer(JET_LMB, 0, 0)
 
+   nearValue(obj.find('event_target').x, 20, 'The fragment link applies its first sample immediately')
    nearValue(svg.position, 2, 'Recording an event must not move the paused clock')
    for attempt in {0 to 3} do
       assert(svg.duration is 5, f'A recorded begin at 2s must resolve the duration to 5, got {svg.duration}')
@@ -1396,4 +2563,1506 @@ end
       nearValue(base[0].x, time < 2 ? 3 + time * 2 : 3, f'Move-only path x at {time}')
       nearValue(base[0].y, time < 2 ? 4 + time * 2 : 4, f'Move-only path y at {time}')
    end
+end
+
+@Test global function DiscreteKeyframeBoundaries()
+   local svg <close> = seekDocument([[
+      <rect id="steps" x="7" width="30" height="11" fill-rule="nonzero" visibility="visible">
+         <animate attributeName="x" calcMode="discrete" to="74" dur="8s" keyTimes="0;.25" fill="freeze"/>
+         <animate attributeName="width" calcMode="discrete" values="300;255;180;30" keyTimes="0;.2;.4;.6"
+            dur="10s" fill="freeze"/>
+         <animate attributeName="height" calcMode="discrete" values="210;177;121;10" dur="8s"/>
+         <animate attributeName="fill-rule" values="nonzero;evenodd;nonzero;evenodd" dur="8s"/>
+         <animate attributeName="visibility" values="hidden;visible;hidden" keyTimes="0;.5;1" dur="8s" fill="freeze"/>
+         <animate attributeName="stroke-linecap" values="butt;round;square;square" keyTimes="0;.33;.66;1"
+            dur="10s" fill="freeze"/>
+         <animate attributeName="stroke-linejoin" values="miter;round;bevel;bevel" keyTimes="0;.33;.66;1"
+            dur="10s" fill="freeze"/>
+      </rect>
+      <circle id="steps_circle" cx="50" r="2">
+         <animate attributeName="cx" calcMode="discrete" values="50;173;297;420" dur="8s" fill="freeze"/>
+      </circle>
+   ]])
+   local rect = obj.find('steps')
+   local heights = array<int> { 210, 177, 121, 10 }
+   local widths = array<int> { 300, 255, 180, 30 }
+   local positions = array<int> { 50, 173, 297, 420 }
+   local caps = array<int> { VLC_BUTT, VLC_ROUND, VLC_SQUARE }
+   local joins = array<int> { VLJ_MITER, VLJ_ROUND, VLJ_BEVEL }
+   for edge in values(array<double> { 2, 3.3, 4, 6, 6.6, 8, 10 }) do
+      for offset in values(array<double> { -0.01, 0, 0.01, -0.01 }) do
+         local time = edge + offset
+         check svg.acSeek(time, SEEK_START)
+         local index = math.min(3, math.floor(time / 2))
+         nearValue(rect.width, widths[index], f'Discrete width at {time}')
+         nearValue(rect.height, time < 8 ? heights[index] : 11, f'Discrete height at {time}')
+         nearValue(rect.x, time < 2 ? 7 : 74, f'Discrete to-only x at {time}')
+         nearValue(obj.find('steps_circle').cx, positions[index], f'Discrete cx at {time}')
+         local stroke_index = time < 3.3 ? 0 : (time < 6.6 ? 1 : 2)
+         nearValue(rect.lineCap, caps[stroke_index], f'Line cap at {time}')
+         nearValue(rect.lineJoin, joins[stroke_index], f'Line join at {time}')
+         nearValue(rect.fillRule, time < 8 and index % 2 is 1 ? VFR_EVEN_ODD : VFR_NON_ZERO, f'Fill rule at {time}')
+         nearValue(rect.visibility, time >= 4 and time < 8 ? VIS_VISIBLE : VIS_HIDDEN, f'Visibility at {time}')
+      end
+   end
+end
+
+@Test global function DiscreteWidthAccumulatesFinalKeyframe()
+   local svg <close> = seekDocument([[
+      <rect id="repeat_width" width="5" height="5">
+         <animate attributeName="width" calcMode="discrete" values="10;30" dur="2s" repeatCount="2" accumulate="sum"/>
+      </rect>
+   ]])
+   local rect = obj.find('repeat_width')
+   for time in values(array<double> { 2.1, 1.99, 2, 3, 2.1 }) do
+      check svg.acSeek(time, SEEK_START)
+      local expected = time < 2 ? 30 : (time < 3 ? 40 : 60)
+      nearValue(rect.width, expected, f'Accumulated discrete width at {time}')
+   end
+end
+
+@Test global function FiniteSetsApplyAtBegin()
+   local svg <close> = seekDocument([[
+      <rect id="set_target" x="7" width="5" height="5" fill="red" stroke="blue">
+         <set attributeName="x" to="74" begin="2s" dur="4s"/>
+         <set attributeName="fill" to="blue" begin="2s" dur="4s"/>
+         <set attributeName="stroke" to="red" begin="2s" dur="4s" fill="freeze"/>
+      </rect>
+   ]])
+   local rect = obj.find('set_target')
+   for time in values(array<double> { 1.99, 2, 2.01, 1.99, 5.99, 6, 6.01, 5.99, 0 }) do
+      check svg.acSeek(time, SEEK_START)
+      local active = time >= 2 and time < 6
+      nearValue(rect.x, active ? 74 : 7, f'Set x at {time}')
+      nearValue(rect.fillColour.blue, active ? 1 : 0, f'Set fill at {time}')
+      nearValue(rect.strokeColour.red, time >= 2 ? 1 : 0, f'Set stroke at {time}')
+   end
+end
+
+@Test global function WidthInterpolationForms()
+   local forms = array<str> { 'from="30" to="300"', 'from="30" by="270"', 'by="270"', 'to="300"',
+      'values="30;300"', 'values="30;120;210;300"' }
+   local body = [[<rect id="spline_width" width="30" height="10">
+      <animate attributeName="width" calcMode="spline" values="300;255;180;30" keyTimes="0;.25;.5;1"
+         keySplines="0,0,1,1;0,0,1,1;1,0,0,1" dur="8s" fill="freeze"/></rect>]]
+   for index, form in forms do
+      body ..= f'<rect id="width_{index}" width="30" height="10">'
+      body ..= f'<animate attributeName="width" {form} begin="2s" dur="3s" fill="freeze"/></rect>'
+   end
+   local svg <close> = seekDocument(body)
+   for time in values(array<double> { 0, 1, 1.99, 2, 2.01, 1.99, 3, 3.99, 4, 4.01, 3.99, 5, 8, 9, 2 }) do
+      check svg.acSeek(time, SEEK_START)
+      for index in forms do
+         nearValue(obj.find(f'width_{index}').width, 30 + math.clamp(time - 2, 0, 3) * 90,
+            f'Width form {index} at {time}')
+      end
+      local width = obj.find('spline_width').width
+      if time <= 2 then nearValue(width, 300 - time * 22.5, f'First spline at {time}')
+      elseif time <= 4 then nearValue(width, 255 - (time - 2) * 37.5, f'Second spline at {time}')
+      elseif time >= 8 then nearValue(width, 30, f'Frozen spline at {time}')
+      else assert(width <= 180 and width > 180 - (time - 4) * 37.5, f'Final spline at {time}: {width}') end
+   end
+end
+
+local function layoutDocument(Body:str!):obj
+   local svg = obj.new('svg', { statement=
+      '<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48"><rect width="48" height="48" fill="white"/>' ..
+      Body .. '</svg>' })
+   svg.scene.{ pageWidth=LIGHT_PAGE, pageHeight=LIGHT_PAGE }
+   return svg
+end
+
+@Test global function TextAnimationMatchesStaticLayout()
+   local svg <close> = layoutDocument([[
+      <animate href="#phase_group" attributeName="font-family" values="Noto Sans;Noto Serif" keyTimes="0;.25" dur="4s"/>
+      <g id="phase_group" fill="red" font-family="Noto Sans" font-size="12">
+         <a><set attributeName="font-style" to="italic" begin="1s" dur="2s"/>
+            <g><text id="phase_text" x="23" y="25">Ab<animate attributeName="font-size" values="9pt;24px;16" dur="4s"/>
+               <animate attributeName="font-weight" values="normal;bold" dur="4s"/>
+               <animate attributeName="text-anchor" values="middle;end" dur="4s"/>
+            </text></g>
+            <g font-family="Noto Sans" font-style="normal"><text x="2" y="42">Cd</text></g>
+         </a>
+      </g>]])
+   for time in values(array<double> { 0, 1, 2, 3, 4, 1.5 }) do
+      check svg.acSeek(time, SEEK_START)
+      local family = (time >= 1 and time < 4) ? 'Noto Serif' : 'Noto Sans'
+      local slope = (time >= 1 and time < 3) ? 'italic' : 'normal'
+      local size = time >= 4 ? 12 : (time <= 2 ? 12 + time * 6 : 24 - (time - 2) * 4)
+      local weight = (time >= 2 and time < 4) ? 700 : 400
+      local anchor = time >= 4 ? 'start' : (time >= 2 ? 'end' : 'middle')
+      local text = obj.find('phase_text')
+      assert(text.face is family and text.weight is weight, f'Text face and weight at {time}')
+      nearValue(tonumber(text.fontSize), size, f'Text size at {time}')
+      local static <close> = layoutDocument(f'<g fill="red"><text x="23" y="25" font-family="{family}" ' ..
+         f'font-style="{slope}" font-weight="{weight}" font-size="{size}" text-anchor="{anchor}">Ab</text>' ..
+         '<text x="2" y="42" font-family="Noto Sans" font-size="12">Cd</text></g>')
+      nearValue(renderDifference(svg, static), 0, f'Text layout and child overrides at {time}')
+   end
+end
+
+@Test global function NestedViewportAnimationMatchesStaticFit()
+   local function viewport(Ratio:str, Animation:str):str
+      return f'<svg width="40" height="20" viewBox="0 0 10 10" preserveAspectRatio="{Ratio}">' ..
+         Animation .. '<rect x="1" y="1" width="4" height="6" fill="red"/></svg>'
+   end
+   local svg <close> = layoutDocument(viewport('xMaxYMid meet',
+      '<animate attributeName="preserveAspectRatio" values="xMinYMid meet;none" dur="4s"/>'))
+   for time in values(array<double> { 1, 2, 4, 0 }) do
+      check svg.acSeek(time, SEEK_START)
+      local ratio = time >= 4 ? 'xMaxYMid meet' : (time >= 2 ? 'none' : 'xMinYMid meet')
+      local static <close> = layoutDocument(viewport(ratio, ''))
+      nearValue(renderDifference(svg, static), 0, f'Nested viewport fitting at {time}')
+   end
+end
+
+@Test global function TimedTranslationsSwitchAndScale()
+   local svg <close> = layoutDocument([[
+      <switch>
+         <title>Animated switch</title>
+         <animateTransform attributeName="transform" type="translate" values="0;10;30" keyTimes="0;.25;1" dur="4s"/>
+         <rect id="phase_switch" width="2" height="2"/>
+         <rect id="phase_unused" width="2" height="2"/>
+         <animateTransform attributeName="transform" type="translate" values="0;4;8" dur="3s"
+            calcMode="discrete" additive="sum"/>
+      </switch>
+      <rect id="phase_scale" width="8" height="8" transform="translate(5 0)">
+         <animateTransform attributeName="transform" type="scale" begin="1s" dur="2s" by="1" fill="freeze"/>
+      </rect>
+      <text id="phase_size" font-size="10">A<animate attributeName="font-size" from="10" to="13.5pt" dur="4s"/></text>]])
+   assert(obj.find('phase_unused') is nil, 'Only the selected switch branch should be instantiated')
+   for time in values(array<double> { 0, 0.99, 1, 2, 3, 4, 1 }) do
+      check svg.acSeek(time, SEEK_START)
+      local _, x = check obj.find('phase_switch').mtGetBoundary(0)
+      local linear = time >= 4 ? 0 : (time < 1 ? time * 10 : 10 + (time - 1) * 20 / 3)
+      nearValue(x, linear + (time < 3 ? math.floor(time) * 4 : 0), f'Switch position at {time}')
+      local _, left, top, width = check obj.find('phase_scale').mtGetBoundary(0)
+      nearValue(left, 5, f'Underlying translation during scale at {time}')
+      nearValue(width, (time < 1 or time >= 3) ? 8 : (time - 1) * 4, f'Scaled width at {time}')
+      local size = tonumber(obj.find('phase_size').fontSize)
+      nearValue(size, time >= 4 ? 10 : math.floor(10.5 + 2 * time), f'Endpoint font size at {time}')
+   end
+end
+
+@Test global function GroupAnimationRespectsResolvedFontShorthand()
+   local svg <close> = layoutDocument([[
+      <g font-size="12"><set attributeName="font-size" to="18" begin="1s" dur="2s"/>
+         <text id="size_inherit" font="inherit">A</text>
+         <a font="unset"><text id="size_unset">B</text></a>
+         <text id="size_override" font="inherit" font-size="14">C</text>
+         <text id="size_last_shorthand" font-size="14" font="inherit">D</text>
+         <g font="10px serif"><text id="size_fixed" font-size="inherit">E</text></g>
+      </g>]])
+   for time in values(array<double> { 0, 1, 3, 2 }) do
+      check svg.acSeek(time, SEEK_START)
+      local size = (time >= 1 and time < 3) ? 18 : 12
+      for id in values(array<str> { 'size_inherit', 'size_unset', 'size_last_shorthand' }) do
+         nearValue(tonumber(obj.find(id).fontSize), size, f'{id} at {time}')
+      end
+      nearValue(tonumber(obj.find('size_override').fontSize), 14, f'Explicit longhand at {time}')
+      nearValue(tonumber(obj.find('size_fixed').fontSize), 10, f'Explicit ancestor shorthand at {time}')
+   end
+end
+
+@Test global function RelativeFontWeightUsesTargetParent()
+   local svg <close> = layoutDocument([[
+      <set href="#relative_text" attributeName="font-weight" to="bolder" begin="1s" dur="2s"/>
+      <g font-weight="400"><text id="relative_text" font-weight="700">A</text>
+         <text id="static_bolder" font-weight="bolder">A</text></g>
+      <g font-weight="800"><g font-weight="300">
+         <animate attributeName="font-weight" values="lighter;bolder" begin="1s" dur="2s"/>
+         <a><text id="relative_group">B</text></a></g>
+         <text id="static_lighter" font-weight="lighter">B</text>
+         <text id="static_heavier" font-weight="bolder">B</text></g>]])
+   for time in values(array<double> { 0, 1, 2, 3, 1 }) do
+      check svg.acSeek(time, SEEK_START)
+      local active = time >= 1 and time < 3
+      local weight = active ? obj.find('static_bolder').weight : 700
+      nearValue(obj.find('relative_text').weight, weight, f'Referenced text weight at {time}')
+      local group_weight = active ? obj.find(time < 2 ? 'static_lighter' : 'static_heavier').weight : 300
+      nearValue(obj.find('relative_group').weight, group_weight, f'Inherited group weight at {time}')
+   end
+end
+
+@Test global function AnimatedViewBoxAndDashLists()
+   local function scene(Box:str, Dashes:str, Effects:str):str
+      return f'<svg id="list_view" width="48" height="48" viewBox="{Box}">' ..
+         f'<path id="list_stroke" d="M0 12 H48" stroke="red" stroke-width="3" stroke-dasharray="{Dashes}"/>' ..
+         Effects .. '</svg>'
+   end
+   local svg <close> = layoutDocument(scene('0 0 48 48', '1 2', [[
+      <animate href="#list_view" attributeName="viewBox" values="0 0 48 48;4 8 24 24;4 8 24 24"
+         keyTimes="0;.5;1" dur="4s"/>
+      <animate href="#list_stroke" attributeName="stroke-dasharray" values="2 4;10 8" dur="4s"/>]]))
+   local view = obj.find('list_view')
+   local stroke = obj.find('list_stroke')
+   for time in values(array<double> { 1, 2, 4, 0 }) do
+      check svg.acSeek(time, SEEK_START)
+      nearValue(view.viewWidth, time is 1 ? 36 : (time is 2 ? 24 : 48), f'View width at {time}')
+      nearValue(stroke.dashArray[1], time is 4 ? 2 : 4+time, f'Second dash at {time}')
+      local box = time is 1 ? '2 4 36 36' : (time is 2 ? '4 8 24 24' : '0 0 48 48')
+      local dash = time is 4 ? '1 2' : f'{2+2*time} {4+time}'
+      local static <close> = layoutDocument(scene(box, dash, ''))
+      nearValue(renderDifference(svg, static), 0, f'Viewport and dash layout at {time}')
+   end
+end
+
+@Test global function AnimatedDashOffsetRebuildsStroke()
+   local svg <close> = seekDocument([[
+      <path d="M20 20 H180" fill="none" stroke="black" stroke-width="4"
+         stroke-dasharray="720" stroke-dashoffset="720">
+         <animate attributeName="stroke-dashoffset" from="720" to="0" dur="3s" fill="freeze"/>
+      </path>
+   ]])
+   local bmp = svg.scene.bitmap
+   for time in values(array<double> { 0, 1, 2, 3, 0 }) do
+      check svg.acSeek(time, SEEK_START)
+      check bmp.acClear()
+      check svg.scene.acDraw()
+      local red = mGfx.ReadRGBPixel(bmp, 100, 20).red
+      assert(red is (time is 0 ? 255 : 0), f'Unexpected stroke pixel at {time}s, red channel {red}')
+   end
+end
+
+@Test global function AnimatedDashArrayRebuildsStroke()
+   local svg <close> = seekDocument([[
+      <path d="M20 20 H180" fill="none" stroke="black" stroke-width="4" stroke-dasharray="4 36">
+         <animate attributeName="stroke-dasharray" from="4 36" to="36 4" dur="2s"/>
+      </path>
+   ]])
+   local bmp = svg.scene.bitmap
+   for time in values(array<double> { 0, 1, 2, 1 }) do
+      check svg.acSeek(time, SEEK_START)
+      check bmp.acClear()
+      check svg.scene.acDraw()
+      local red = mGfx.ReadRGBPixel(bmp, 30, 20).red
+      assert(red is (time is 1 ? 0 : 255), f'Unexpected stroke pixel at {time}s, red channel {red}')
+   end
+end
+
+@Test global function PacedPolygonLists()
+   local function polygon(Points:str, Animation:str):str
+      return f'<g transform="scale(.25)"><polygon points="{Points}">{Animation}</polygon></g>'
+   end
+   local original = '10,10 40,10 40,40 10,40'
+   local frames = original .. ';10,50 40,50 40,80 10,80;10,130 40,130 40,160 10,160;' ..
+      '10,130 68.28,130 68.28,188.28 10,188.28'
+   local svg <close> = layoutDocument(polygon(original,
+      f'<animate attributeName="points" calcMode="paced" values="{frames}" dur="8s" fill="freeze"/>'))
+   -- The last leg moves two vertices by 28.28 and one along the diagonal.
+   local distance = 160 + 320 + (2 + math.sqrt(2)) * 28.28
+   for offset in values(array<double> { 80, 160, 320, 480, distance, 80 }) do
+      check svg.acSeek(8 * offset / distance, SEEK_START)
+      local y = 10 + math.min(offset, 480) / 4
+      local side = offset > 480 ? 58.28 : 30
+      local static <close> = layoutDocument(polygon(f'10,{y} {10+side},{y} {10+side},{y+side} 10,{y+side}', ''))
+      nearValue(renderDifference(svg, static), 0, f'Paced polygon after vertex distance {offset}')
+   end
+end
+
+@Test global function InvalidCoordinateListIsAtomic()
+   local body = '<polygon points="2,2 22,2 2,22">'
+   local svg <close> = layoutDocument(body .. [[<animate attributeName="points" dur="4s"
+      values="5,5 35,5 5,35;6,6 36,6 6,36;7,7 37,7"/></polygon>]])
+   local static <close> = layoutDocument(body .. '</polygon>')
+   for time in values(array<double> { 1, 3, 0 }) do
+      check svg.acSeek(time, SEEK_START)
+      nearValue(renderDifference(svg, static), 0, f'Incompatible final keyframe at {time}')
+   end
+end
+
+
+@Test global function LinearPolygonRemoval()
+   local original = '<polygon points="1,2 9,2 1,6">'
+   local svg <close> = layoutDocument(original .. [[<animate attributeName="points" from="2,4 20,4 3,22"
+      to="8,12 30,6 5,34" dur="4s"/></polygon>]])
+   for time in values(array<double> { 2, 4, 2 }) do
+      check svg.acSeek(time, SEEK_START)
+      local shape = time is 4 ? original : '<polygon points="5,8 25,5 4,28">'
+      local static <close> = layoutDocument(shape .. '</polygon>')
+      nearValue(renderDifference(svg, static), 0, f'Linear polygon at {time}')
+   end
+end
+
+@Test global function RootViewBoxRestoresImplicitMapping()
+   local svg <close> = obj.new('svg', { statement=[[<svg id="view_root" xmlns="http://www.w3.org/2000/svg"
+      width="48" height="48"><rect width="10" height="10"/>
+      <animate href="#view_root" attributeName="viewBox" values="0 0 48 48;12 8 24 24" begin="1s" dur="2s"/>
+      </svg>]] })
+   local view = svg.viewport
+   local original = view.viewWidth
+   for time in values(array<double> { 2, 3, 2, 0 }) do
+      check svg.acSeek(time, SEEK_START)
+      nearValue(view.viewWidth, time is 2 ? 36 : original, f'Root source width at {time}')
+      nearValue(view.viewX, time is 2 ? 6 : 0, f'Root source origin at {time}')
+   end
+end
+
+@Test global function PositionedTextMatchesSeparateGlyphs()
+   local group = '<g font-size="14" text-anchor="middle" transform="translate(24 23) scale(.5)">'
+   local svg <close> = layoutDocument(group .. [[<text id="position_list_text" x="-25 25" y="0 10">12</text>
+      <animate href="#position_list_text" attributeName="x" values="-35 5;-5 5;-5 35;-35 35;-35 5" dur="4s"/>
+      <animate href="#position_list_text" attributeName="y" values="-15 -15;-15 15;15 15;15 -15;-15 -15" dur="4s"/>
+      </g>]])
+   local text = obj.find('position_list_text')
+   local function frame(Time:num, X1:num, Y1:num, X2:num, Y2:num)
+      check svg.acSeek(Time, SEEK_START)
+      nearValue(text.x, X1, f'First x at {Time}')
+      nearValue(text.charX[1], X2, f'Second x at {Time}')
+      nearValue(text.y, Y1, f'First y at {Time}')
+      nearValue(text.charY[1], Y2, f'Second y at {Time}')
+      local static <close> = layoutDocument(group ..
+         f'<text x="{X1}" y="{Y1}">1</text><text x="{X2}" y="{Y2}">2</text></g>')
+      nearValue(renderDifference(svg, static), 0, f'Individual glyph positions at {Time}')
+   end
+   frame(0, -35, -15, 5, -15)
+   frame(.5, -20, -15, 5, 0)
+   frame(1.5, -5, 0, 20, 15)
+   frame(3, -35, 15, 35, -15)
+   frame(4, -25, 0, 25, 10)
+   frame(.5, -20, -15, 5, 0)
+end
+
+@Test global function TextPositionListLengthChanges()
+   local svg <close> = layoutDocument([[<text id="length_list_text" x="2,18,30" y="16" font-size="10">ÄBC
+      <set attributeName="x" to="5" begin="1s" dur="2s"/>
+      <animate attributeName="x" values="8 20;12 22;13" dur="4s"/></text>]])
+   local text = obj.find('length_list_text')
+   for time in values(array<double> { 0, 1, 3, 2, 0 }) do
+      check svg.acSeek(time, SEEK_START)
+      local scalar = time >= 1 and time < 3
+      local positions = text.charX
+      nearValue(text.x, scalar ? 5 : 2, f'Scalar origin at {time}')
+      if scalar then assert(not positions or #positions is 0, 'Scalar set clears the remaining positions')
+      else
+         assert(#positions is 3, 'Restore all three positions')
+         nearValue(positions[2], 30, 'Third code point')
+      end
+      local body = scalar ? '<text x="5" y="16">ÄBC</text>' :
+         '<text x="2" y="16">Ä</text><text x="18" y="16">B</text><text x="30" y="16">C</text>'
+      local static <close> = layoutDocument('<g font-size="10">' .. body .. '</g>')
+      nearValue(renderDifference(svg, static), 0, f'Scalar set and malformed list at {time}')
+   end
+end
+
+@Test global function SparseCharacterPositionFields()
+   local svg <close> = layoutDocument('<text id="field_positions" font-size="10" x="2" y="12">ÄBC</text>')
+   local text = obj.find('field_positions')
+   local nan = 0.0 / 0.0
+   text.charX = array<double> { 6, nan, 32 }
+   text.charY = array<double> { 20, nan, 35 }
+   local static <close> = layoutDocument('<g font-size="10"><text x="6" y="20">ÄB</text>' ..
+      '<text x="32" y="35">C</text></g>')
+   nearValue(renderDifference(svg, static), 0, 'Absolute first position, natural second advance, and third reset')
+end
+
+@Test global function IncompatibleDashSampleFallsBack()
+   local function sample(Intermediate:bool)
+      local svg <close> = layoutDocument([[<path id="fallback_dash" d="M0 12H48" stroke-dasharray="1 2">
+         <set attributeName="stroke-dasharray" to="2 4 6 8" dur="2s"/>
+         <animate attributeName="stroke-dasharray" to="6 8 10 12" dur="4s"/>
+         </path>]])
+      local path = obj.find('fallback_dash')
+      if Intermediate then
+         check svg.acSeek(1.5, SEEK_START)
+         nearValue(path.dashArray[0], 3.5, 'Compatible temporary base')
+      end
+      check svg.acSeek(3, SEEK_START)
+      nearValue(path.dashArray[0], 1, 'Restore original dash after incompatible sample')
+   end
+   sample(false)
+   sample(true)
+end
+
+@Test global function DiscreteDashListsSwitchWholeValues()
+   local svg <close> = layoutDocument([[<path id="discrete_dash" d="M0 12H48" stroke-dasharray="1 2">
+      <animate attributeName="stroke-dasharray" values="none;3 4;none" calcMode="discrete" dur="3s"/></path>]])
+   local path = obj.find('discrete_dash')
+   for time in values(array<double> { 0, 1, 2, 3, 1, 0 }) do
+      check svg.acSeek(time, SEEK_START)
+      local dash = path.dashArray
+      if time is 0 or time is 2 then assert(not dash or #dash is 0, f'Solid stroke at {time}')
+      else nearValue(dash[0], time is 1 ? 3 : 1, f'Dash length at {time}') end
+   end
+end
+
+@Test global function TextPercentagesUseNestedViewport()
+   local svg <close> = layoutDocument([[<svg width="50%" height="25%">
+      <text id="scaled_positions" x="0 50%" y="0 50%">AB</text></svg>]])
+   local text = obj.find('scaled_positions')
+   nearValue(text.charX[1], 12, 'Half of nested viewport width')
+   nearValue(text.charY[1], 6, 'Half of nested viewport height')
+end
+
+@Test global function TextPercentagesFollowAnimatedViewBox()
+   local svg <close> = layoutDocument([[<svg viewBox="0 0 48 48" width="48" height="48">
+      <text id="live_positions" x="0" y="12">AB
+         <animate attributeName="x" values="0% 8;100% 16" dur="4s"/></text>
+      <animate attributeName="viewBox" values="0 0 48 48;0 0 24 24" dur="4s"/></svg>]])
+   local text = obj.find('live_positions')
+   for time in values(array<double> { 2, 3, 1, 4, 2 }) do
+      check svg.acSeek(time, SEEK_START)
+      local progress = time is 4 ? 0 : time / 4
+      nearValue(text.x, progress * (48 - 24 * progress), f'Current viewport at {time}')
+      if time != 4 then nearValue(text.charX[1], 8 + 8 * progress, 'Absolute coordinate in mixed list') end
+   end
+end
+
+@Test global function IncompatibleFrozenDashUsesCurrentLowerEffect()
+   local svg <close> = layoutDocument([[<path id="frozen_dash_fallback" d="M0 12H48" stroke-dasharray="1 2">
+      <animate attributeName="stroke-dasharray" values="2 4;10 12" dur="8s"/>
+      <animate attributeName="stroke-dasharray" to="3 4 5 6" dur="2s" fill="freeze"/></path>]])
+   local path = obj.find('frozen_dash_fallback')
+   for time in values(array<double> { 1, 3, 6, 2 }) do
+      check svg.acSeek(time, SEEK_START)
+      nearValue(path.dashArray[0], 2 + time, f'Lower animation sampled at document time {time}')
+   end
+end
+
+-- Isolated definition switches from elem-91-t. Compare the same live consumer across the boundary and on rewind.
+
+local function checkDefinitionSwitch(Body:str!, Attribute:str!, Base:str!, Destination:str!, Freeze:bool)
+   local function document(Value:str!, Animation:str!):obj
+      return layoutDocument(Body.replace('{value}', Value).replace('{animation}', Animation))
+   end
+   local fill = Freeze and 'freeze' or 'remove'
+   local mode = Attribute is 'color' ? ' calcMode="discrete"' : ''
+   local svg <close> = document(Base,
+      f'<animate attributeName="{Attribute}" to="{Destination}"{mode} begin="2s" dur="2s" fill="{fill}"/>')
+   local before <close> = document(Base, '')
+   local after <close> = document(Destination, '')
+   assert(renderDifference(before, after) > 32, f'{Attribute} must visibly change the consumer')
+   for time in values(array<double> { 0, 2, 2.99, 3, 3.5, 4, 5, 3.25, 1 }) do
+      check svg.acSeek(time, SEEK_START)
+      local changed = time >= 3 and (Freeze or time < 4)
+      if Attribute is 'spreadMethod' then
+         local _, gradient = check svg.scene.mtFindDef('g')
+         assert(gradient.spreadMethod is (changed and VSPREAD_PAD or VSPREAD_REFLECT), f'Gradient spread at {time}')
+      elseif Attribute is 'clipPathUnits' then
+         local _, clip = check svg.scene.mtFindDef('c')
+         assert(clip.units is (changed and VUNIT_USERSPACE or VUNIT_BOUNDING_BOX), f'Clip units at {time}')
+      end
+      nearValue(renderDifference(svg, changed and after or before), 0, f'{Attribute} at {time}')
+   end
+end
+
+@Test global function LinearGradientSpreadAnimation()
+   checkDefinitionSwitch([[
+      <linearGradient id="g" x1="1" x2="2" spreadMethod="{value}">
+         <stop offset="0" stop-color="red"/><stop offset="1" stop-color="blue"/>{animation}
+      </linearGradient>
+      <rect x="4" y="4" width="32" height="32" fill="url(#g)"/>]], 'spreadMethod', 'reflect', 'pad', true)
+end
+
+@Test global function PaddedGradientWithCoincidentStartStops()
+   local svg <close> = layoutDocument([[
+      <linearGradient id="edge" gradientUnits="userSpaceOnUse" x1="8.5" x2="24.5" spreadMethod="reflect">
+         <stop offset="0" stop-color="red"/><stop offset="0" stop-color="blue"/><stop offset="1" stop-color="blue"/>
+         <animate attributeName="spreadMethod" to="pad" begin="2s" dur="2s" fill="freeze"/>
+      </linearGradient>
+      <rect width="48" height="48" fill="url(#edge)" fill-opacity=".5"/>]])
+   local bmp <close> = obj.new('bitmap', { width=48, height=48, bitsPerPixel=32 })
+   svg.scene.bitmap = bmp
+   for time in values(array<double> { 2.99, 3, 5, 1 }) do
+      check svg.acSeek(time, SEEK_START)
+      check svg.scene.acDraw()
+      for x in values(array<int> { 7, 8, 9 }) do
+         local p = mGfx.ReadRGBPixel(bmp, x, 20)
+         local red = time >= 3 and x < 8
+         assert(p.green > 120 and p.green < 136 and (red ? p.red is 255 : p.blue is 255) and
+            (red ? p.blue : p.red) is p.green, f'Unexpected gradient colour at x={x}, time={time}')
+      end
+   end
+end
+
+@Test global function PaddedSingleStopGradientUsesGamutMapping()
+   for interpolation in values({ 'oklab', 'oklch' }) do
+      local svg <close> = layoutDocument([[
+         <linearGradient id="edge" gradientUnits="userSpaceOnUse" x1="8.5" x2="24.5"
+            color-interpolation="]] .. interpolation .. [[">
+            <stop offset="0" stop-color="color(display-p3 0 1 0)"/>
+         </linearGradient>
+         <rect width="48" height="48" fill="url(#edge)"/>]])
+      local bmp <close> = obj.new('bitmap', { width=48, height=48, bitsPerPixel=32 })
+      svg.scene.bitmap = bmp
+      check svg.scene.acDraw()
+      local pad = mGfx.ReadRGBPixel(bmp, 7, 20)
+      local red, green, blue = pad.red, pad.green, pad.blue
+      local start = mGfx.ReadRGBPixel(bmp, 8, 20)
+      assert(start.green > 240 and red is start.red and green is start.green and blue is start.blue,
+         f'A single-stop {interpolation} gradient must stay solid across its start')
+   end
+end
+
+@Test global function ClipPathUnitsAnimation()
+   checkDefinitionSwitch([[
+      <clipPath id="c" clipPathUnits="{value}"><rect width="1" height="1"/>{animation}</clipPath>
+      <rect x="4" y="4" width="32" height="32" fill="green" clip-path="url(#c)"/>]],
+      'clipPathUnits', 'objectBoundingBox', 'userSpaceOnUse', false)
+end
+
+@Test global function ClipPathAnimationCanTransformAReferencedVector()
+   local body = [[<defs><clipPath id="clip"><rect width="48" height="48"/>{animation}</clipPath></defs>
+      <rect id="moving" width="8" height="8" clip-path="url(#clip)" transform="translate({x} 0)"/>]]
+   local function document(X:str!, Animation:str!):obj
+      return layoutDocument(body.replace('{x}', X).replace('{animation}', Animation))
+   end
+   local base <close> = document('0', '')
+   local halfway <close> = document('10', '')
+   local animated <close> = document('0', [[<animateTransform href="#moving" attributeName="transform"
+      type="translate" from="0 0" to="20 0" dur="2s"/>]])
+   assert(renderDifference(base, halfway) > 0, 'Moving the rectangle must change the rendering')
+   for time in values(array<double> { 1, 3, 1 }) do
+      check animated.acSeek(time, SEEK_START)
+      nearValue(renderDifference(animated, time is 1 and halfway or base), 0, f'Referenced transform at {time}')
+   end
+end
+
+@Test global function CompositeNamedInputAnimation()
+   checkDefinitionSwitch([[
+      <filter id="f" x="0" y="0" width="1" height="1">
+         <feFlood flood-color="#ccc" result="off"/><feFlood flood-color="#c06" result="on"/>
+         <feComposite in="{value}" in2="SourceGraphic">{animation}</feComposite>
+      </filter>
+      <rect x="4" y="4" width="32" height="32" filter="url(#f)"/>]], 'in', 'on', 'off', true)
+end
+
+@Test global function CompositeInputRestoresImplicitSource()
+   local body = [[
+      <filter id="f" x="0" y="0" width="1" height="1">
+         <feFlood flood-color="red" result="colour"/><feFlood flood-color="blue"/>
+         <feComposite {input} in2="SourceGraphic" result="colour">{animation}</feComposite>
+      </filter>
+      <rect x="4" y="4" width="32" height="32" fill="green" filter="url(#f)"/>]]
+   local function document(Input:str!, Animation:str!):obj
+      return layoutDocument(body.replace('{input}', Input).replace('{animation}', Animation))
+   end
+   local svg <close> = document('', [[
+      <animate attributeName="in" values="colour;SourceGraphic" keyTimes="0;.25" begin="1s" dur="4s"/>
+      <set attributeName="in" to="colour" begin="3s" dur="1s"/>]])
+   local implicit <close> = document('', '')
+   local named <close> = document('in="colour"', '')
+   local graphic <close> = document('in="SourceGraphic"', '')
+   assert(renderDifference(implicit, named) > 32 and renderDifference(named, graphic) > 32,
+      'The implicit, preceding named and standard inputs should render distinct colours')
+   local _, filter = check svg.scene.mtFindDef('f')
+   local composite = obj.find(filter.children('CompositeFX')[0])
+   for time in values(array<double> { 0, 1, 2, 3, 4, 5, 3, 0 }) do
+      check svg.acSeek(time, SEEK_START)
+      local expected = implicit
+      if time is 1 or time is 3 then expected = named
+      elseif time is 2 or time is 4 then expected = graphic end
+      if expected is graphic then
+         assert(composite.sourceType is VSF_GRAPHIC and not composite.input, f'Standard input at {time}')
+      else
+         assert(composite.sourceType is VSF_REFERENCE and composite.input, f'Referenced input at {time}')
+      end
+      nearValue(renderDifference(svg, expected), 0, f'Composite input at {time}')
+   end
+end
+
+@Test global function DisplayHidesEntireGroup()
+   checkDefinitionSwitch([[<g display="{value}">{animation}<g>
+      <rect display="inline" width="36" height="36" fill="green"/>
+      <rect display="none" width="24" height="24" fill="red"/></g></g>]], 'display', 'none', 'inline', false)
+end
+
+@Test global function AnimatedClassRematchesDescendants()
+   checkDefinitionSwitch([[<style>.on {fill:#c06} .off {fill:#ccc}
+      .on > .child {stroke:blue} .off .child {stroke:green}</style>
+      <g class="{value}">{animation}<rect class="child" x="4" y="4" width="32" height="32" stroke-width="6"/>
+      <rect width="10" height="10" style="fill:orange"/></g>]], 'class', 'on', 'off', false)
+end
+
+@Test global function AnimatedColourReachesDependentPaints()
+   checkDefinitionSwitch([[<g color="{value}" fill="currentColor">{animation}
+      <rect x="4" y="4" width="32" height="32" stroke="currentColor" stroke-width="6"/>
+      <rect width="14" height="14" fill="yellow"/><g color="blue"><rect x="20" width="10" height="10"
+      fill="currentColor"/></g></g>]], 'color', 'red', 'green', false)
+end
+
+@Test global function AnimatedCurrentColorInheritsOnColor()
+   local svg <close> = layoutDocument([[<g color="green">
+      <set attributeName="color" to="blue" begin="2s" dur="1s"/>
+      <rect width="24" height="24" color="red" fill="currentColor">
+         <set attributeName="color" to="currentColor" begin="1s" dur="2s"/></rect>
+      <rect x="24" width="24" height="24" color="red" fill="currentColor">
+         <animate attributeName="color" from="currentColor" to="currentColor" begin="1s" dur="2s"/></rect>
+      </g>]])
+   local function reference(Colour:str!):obj
+      return layoutDocument(f'<rect width="48" height="24" fill="{Colour}"/>')
+   end
+   local red <close> = reference('red')
+   local green <close> = reference('green')
+   local blue <close> = reference('blue')
+   for time in values(array<double> { 0, 1, 1.5, 2.5, 3, 1.5, 0 }) do
+      check svg.acSeek(time, SEEK_START)
+      local expected = time < 1 or time >= 3 ? red : (time < 2 ? green : blue)
+      nearValue(renderDifference(svg, expected), 0, f'Inherited currentColor at {time}')
+   end
+end
+
+@Test global function AnimatedFillPreservesEmbeddedImage()
+   -- A one-pixel orange PNG gives the image a paint distinct from both group colours.
+   local png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4v5QBAARLAaU/Dnq2AAAAAElFTkSuQmCC'
+   local image = f'<image width="24" height="24" href="data:image/png;base64,{png}"/>'
+   local body = image .. '<rect x="24" width="24" height="24"/>'
+   local svg <close> = layoutDocument('<g fill="red">' .. body ..
+      '<set attributeName="fill" to="blue" begin="1s" dur="1s"/></g>')
+   local red <close> = layoutDocument('<g fill="red">' .. body .. '</g>')
+   local blue <close> = layoutDocument('<g fill="blue">' .. body .. '</g>')
+   for time in values(array<double> { 0, 1, 2, 1, 0 }) do
+      check svg.acSeek(time, SEEK_START)
+      nearValue(renderDifference(svg, time is 1 ? blue : red), 0, f'Image and animated sibling at {time}')
+   end
+end
+
+@Test global function AnimatedFillResolvesInheritedEndpoints()
+   local svg <close> = layoutDocument([[<g fill="green">
+      <rect width="32" height="32" fill="red"><animateColor attributeName="fill"
+         from="red" to="inherit" dur="2s" fill="freeze"/></rect>
+      <rect x="32" width="16" height="32" fill="blue"><animate attributeName="fill"
+         from="inherit" to="red" dur="2s" fill="freeze"/></rect></g>]])
+   local start <close> = layoutDocument([[<rect width="32" height="32" fill="red"/>
+      <rect x="32" width="16" height="32" fill="green"/>]])
+   local finish <close> = layoutDocument([[<rect width="32" height="32" fill="green"/>
+      <rect x="32" width="16" height="32" fill="red"/>]])
+   for time in values(array<double> { 0, 2, 4, 0 }) do
+      check svg.acSeek(time, SEEK_START)
+      nearValue(renderDifference(svg, time is 0 and start or finish), 0, f'Inherited paint at {time}')
+   end
+end
+
+@Test global function GradientStopsFollowDefinitionGroup()
+   local body = [[<defs><linearGradient id="alias" href="#paint"/><g color="red" stop-color="yellow" stop-opacity="0.5">
+      <set attributeName="color" to="green" begin="1s" dur="2s"/>
+      <set attributeName="stop-color" to="blue" begin="1s" dur="2s"/>
+      <set attributeName="stop-opacity" to="1" begin="1s" dur="2s"/>
+      <g><linearGradient id="paint" stop-color="inherit" stop-opacity="inherit">
+         <stop offset="0" stop-color="currentColor" stop-opacity="1"/>
+         <stop offset=".5" stop-color="inherit" stop-opacity="inherit"/>
+         <stop offset="1" stop-color="orange" stop-opacity=".8"/></linearGradient></g>
+      </g></defs><g color="purple"><rect width="48" height="48" fill="url(#{id})"/></g>]]
+   local function reference(First:str!, Middle:str!, Alpha:str!):obj
+      return layoutDocument(([[<defs><linearGradient id="paint"><stop offset="0" stop-color="{First}"/>
+         <stop offset=".5" stop-color="{Middle}" stop-opacity="{Alpha}"/>
+         <stop offset="1" stop-color="orange" stop-opacity=".8"/></linearGradient></defs>
+         <rect width="48" height="48" fill="url(#paint)"/>]])
+         .replace('{First}', First).replace('{Middle}', Middle).replace('{Alpha}', Alpha))
+   end
+   local base <close> = reference('red', 'yellow', '0.5')
+   local active <close> = reference('green', 'blue', '1')
+   assert(renderDifference(base, active) > 32, 'Gradient references must differ')
+   for id in values(array<str> { 'paint', 'alias' }) do
+      local svg <close> = layoutDocument(body.replace('{id}', id))
+      for time in values(array<double> { 0, 1, 2, 3, 2, 0 }) do
+         check svg.acSeek(time, SEEK_START)
+         local expected = time >= 1 and time < 3 ? active : base
+         nearValue(renderDifference(svg, expected), 0, f'Gradient {id} stop ramp at {time}')
+      end
+   end
+end
+
+@Test global function AnimatedClassOnRectangle()
+   checkDefinitionSwitch([[<style>.on {fill:#c06} .off {fill:#ccc}</style>
+      <rect width="36" height="36" stroke="black" class="{value}">{animation}</rect>]], 'class', 'on', 'off', true)
+end
+
+@Test global function PaintEndpointsFollowAnimatedAncestor()
+   local svg <close> = layoutDocument([[<a color="red" fill="currentColor">
+      <rect width="24" height="24" fill="blue"><animate attributeName="fill" from="blue" to="inherit"
+         dur="1s" fill="freeze"/></rect>
+      <rect x="24" width="24" height="24" fill="yellow" stroke="currentColor" stroke-width="4"/>
+      <set attributeName="color" to="green" begin="1s" dur="2s"/></a>]])
+   local function reference(Colour:str!):obj
+      return layoutDocument(([[<rect width="24" height="24" fill="{colour}"/>
+         <rect x="24" width="24" height="24" fill="yellow" stroke="{colour}" stroke-width="4"/>]])
+         .replace('{colour}', Colour))
+   end
+   local red <close> = reference('red')
+   local green <close> = reference('green')
+   for time in values(array<double> { 1, 2, 3, 1 }) do
+      check svg.acSeek(time, SEEK_START)
+      nearValue(renderDifference(svg, time < 3 ? green : red), 0, f'Live inherited endpoint at {time}')
+   end
+end
+
+@Test global function ClassSuppliesUnderlyingOpacity()
+   local svg <close> = layoutDocument([[<style>.off {opacity:.25} .on {opacity:.75}</style>
+      <rect id="class_opacity" class="off" width="24" height="24">
+         <set attributeName="class" to="on" begin="1s" dur="4s"/>
+         <set attributeName="opacity" to="1" begin="2s" dur="1s"/></rect>]])
+   local rect = obj.find('class_opacity')
+   for time in values(array<double> { 0, 1, 2, 3, 5, 3, 0 }) do
+      check svg.acSeek(time, SEEK_START)
+      local underlying = time >= 1 and time < 5 ? 0.75 : 0.25
+      nearValue(rect.opacity, time is 2 ? 1 : underlying, f'Class supplies underlying opacity at {time}')
+   end
+end
+
+@Test global function ClassSuppliesUnderlyingGeometry()
+   local svg <close> = layoutDocument([[<style>.wide { width:20px; x:5px }
+      .wide circle { cx:6px; r:4px } .wide > .auto-size { width:15px }</style>
+      <g id="class_geometry_group"><set attributeName="class" to="wide" begin="1s" dur="4s"/>
+         <rect class="wide" id="class_geometry_rect" width="10" height="10">
+            <set attributeName="class" to="narrow" begin="5s" dur="1s"/>
+            <set attributeName="width" to="30" begin="2s" dur="1s"/>
+         </rect>
+         <circle id="class_geometry_circle" cy="10" r="2"/>
+         <rect class="auto-size" id="class_geometry_auto" height="8"/>
+         <rect id="class_geometry_sibling" height="8"/>
+      </g>]])
+   local rect = obj.find('class_geometry_rect')
+   local circle = obj.find('class_geometry_circle')
+   local auto_size = obj.find('class_geometry_auto')
+   local sibling = obj.find('class_geometry_sibling')
+   local default_width = sibling.width
+   for time in values(array<double> { 0, 1, 2, 3, 5, 6, 5.5, 2, 0 }) do
+      check svg.acSeek(time, SEEK_START)
+      local wide = time < 5 or time >= 6
+      local group_wide = time >= 1 and time < 5
+      nearValue(rect.width, time is 2 ? 30 : (wide ? 20 : 10), f'Class width at {time}')
+      nearValue(rect.x, wide ? 5 : 0, f'Class x at {time}')
+      nearValue(circle.cx, group_wide ? 6 : 0, f'Descendant cx at {time}')
+      nearValue(circle.radius, group_wide ? 4 : 2, f'Descendant radius at {time}')
+      nearValue(auto_size.width, group_wide ? 15 : default_width, f'Automatic width at {time}')
+      nearValue(sibling.width, default_width, f'Unmatched sibling width at {time}')
+   end
+end
+
+@Test global function AnimatedUseHrefMatchesStaticInstances()
+   -- 39-t switches between two shapes. 91-t starts from the underlying href and freezes the destination.
+   local defs = [[<defs><g id="left"><rect width="12" height="22"/></g>
+      <symbol id="right" viewBox="0 0 24 24"><rect x="12" width="12" height="12" fill="green"/></symbol></defs>]]
+   local function use(Ref, X, Effect)
+      return f'<use href="#{Ref}" x="{X}" y="4" width="24" height="24" fill="blue">{Effect}</use>'
+   end
+   local svg <close> = layoutDocument(defs .. use('left', 0,
+      '<animate attributeName="xlink:href" from="#right" to="#left" begin="1s" dur="2s"/>' ..
+      '<set attributeName="href" to="#right" begin="4s" dur="1s"/>') ..
+      use('right', 24, '<animate attributeName="href" to="#left" begin="2s" dur="2s" fill="freeze"/>'))
+   for time in values(array<double> { 0, 1, 1.9, 2, 3, 4, 5, 1, 4, 0 }) do
+      local first = ((time >= 1 and time < 2) or time is 4) ? 'right' : 'left'
+      local second = time >= 3 ? 'left' : 'right'
+      local static <close> = layoutDocument(defs .. use(first, 0, '') .. use(second, 24, ''))
+      check svg.acSeek(time, SEEK_START)
+      nearValue(renderDifference(svg, static), 0, f'Use instance selection at {time}')
+   end
+end
+
+@Test global function AnimatedImageHrefMatchesStaticSources()
+   local orange = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4v5QBAARLAaU/Dnq2AAAAAElFTkSuQmCC'
+   local blue = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgaPgPAAIDAYAkYfWXAAAAAElFTkSuQmCC'
+   local function image(Png, X)
+      return f'<image id="img{X}" x="{X}" width="20" height="36" href="data:image/png;base64,{Png}"/>'
+   end
+   local svg <close> = layoutDocument(f'<set href="#img0" attributeName="xlink:href" begin="1s" dur="2s" ' ..
+      f'to="data:image/png;base64,{blue}"/>' .. image(orange, 0) .. image(orange, 24))
+   local before <close> = layoutDocument(image(orange, 0) .. image(orange, 24))
+   local during <close> = layoutDocument(image(blue, 0) .. image(orange, 24))
+   assert(renderDifference(before, during) > 0, 'Static image sources must render distinct pixels')
+   for time in values(array<double> { 0, 1, 1.5, 3, 1, 0 }) do
+      check svg.acSeek(time, SEEK_START)
+      nearValue(renderDifference(svg, (time >= 1 and time < 3) ? during : before), 0, f'Image source at {time}')
+   end
+end
+
+@Test global function AnimatedUseHrefPreservesPaintAnimation()
+   local defs = [[<defs>
+      <rect id="small" width="12" height="22"/>
+      <symbol id="large"><rect width="24" height="22"/><rect x="24" width="12" height="22" fill="green"/></symbol>
+   </defs>]]
+   local svg <close> = layoutDocument(defs .. [[
+      <use href="#small" fill="blue" width="48" height="48">
+         <set attributeName="href" to="#large" begin="1s" dur="3s"/>
+         <set attributeName="fill" to="red" begin="2s" dur="1s"/>
+      </use>
+   ]])
+   for time in values(array<double> { 0, 1, 2, 3, 4, 2, 0 }) do
+      local ref = (time >= 1 and time < 4) ? 'large' : 'small'
+      local fill = time is 2 ? 'red' : 'blue'
+      local static <close> = layoutDocument(defs .. f'<use href="#{ref}" fill="{fill}" width="48" height="48"/>')
+      check svg.acSeek(time, SEEK_START)
+      nearValue(renderDifference(svg, static), 0, f'Use paint and href at {time}')
+   end
+end
+
+@Test global function AnimatedUseHrefResolvesInstanceParameters()
+   local defs = [[<defs>
+      <rect id="small" width="12" height="22" fill="blue"/>
+      <rect id="large" width="24" height="22" fill="red"/>
+      <symbol id="template"><use href="#small">
+         <set attributeName="href" to="param(destination) #small" begin="1s" dur="2s"/>
+      </use></symbol>
+   </defs>]]
+   local svg <close> = layoutDocument(defs .. [[
+      <use href="#template" width="48" height="48"><param name="destination" value="#large"/></use>
+      <use href="#template" y="24" width="48" height="48"/>
+   ]])
+   for time in values(array<double> { 0, 1, 3, 1 }) do
+      local ref = time is 1 ? 'large' : 'small'
+      local static <close> = layoutDocument(defs .. f'<use href="#{ref}"/><use href="#small" y="24"/>')
+      check svg.acSeek(time, SEEK_START)
+      nearValue(renderDifference(svg, static), 0, f'Instance parameter endpoint at {time}')
+   end
+end
+
+@Test global function AnimatedLinkHrefActivatesSelectedDestination()
+   local surface <close> = obj.new('Surface', { x=50, y=50, width=100, height=100 })
+   local scene = surface.new('VectorScene', { surface=surface })
+   local svg <close> = obj.new('svg', { target=scene, statement=[[
+      <svg xmlns="http://www.w3.org/2000/svg" width="100" height="100">
+         <a href="#first"><rect width="40" height="40" fill="blue"/>
+            <set attributeName="xlink:href" to="#second" begin="2s" dur="2s"/>
+            <animate attributeName="href" from="#first" to="#second" begin="5s" dur="2s"/>
+         </a>
+         <rect id="href_destination" x="5" y="50" width="5" height="5">
+            <set id="first" attributeName="x" to="10" begin="indefinite" dur="0.5s"/>
+            <set id="second" attributeName="x" to="30" begin="indefinite" dur="0.5s"/>
+         </rect>
+      </svg>
+   ]] })
+   surface.acShow()
+   surface.acDraw()
+   processing.sleep(0)
+   local pointer = obj.find('SystemPointer')
+   pointer.surface = surface.id
+   defer
+      feedPointer(JET_LMB, 0, 0)
+      pointer.surface = 0
+   end
+   for time in values(array<double> { 1, 2, 4, 5, 6, 7, 2.5, 0.5 }) do
+      check svg.acSeek(time, SEEK_START)
+      feedPointer(JET_ABS_XY, surface.absX + 20, surface.absY + 20)
+      feedPointer(JET_LMB, 1, 0)
+      feedPointer(JET_LMB, 0, 0)
+      check svg.acSeek(time + 0.1, SEEK_START)
+      local second = (time >= 2 and time < 4) or time is 6
+      nearValue(obj.find('href_destination').x, second ? 30 : 10, f'Activated link destination at {time}')
+   end
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Attributes dispatched through the generated animation tables (animation.xml).  Each animated document is compared
+-- with a static document that declares the expected sample.
+
+local function checkStaticSamples(Animated:str!, Static:func!, Times:array<any>, Description:str!)
+   local svg <close> = layoutDocument(Animated)
+   for time in values(Times) do
+      check svg.acSeek(time, SEEK_START)
+      local static <close> = layoutDocument(Static(time))
+      nearValue(renderDifference(svg, static), 0, f'{Description} at {time}')
+   end
+end
+
+@Test global function AnimatedRectCornerRadii()
+   local function rect(RX, RY, Animation)
+      return f'<rect x="4" y="4" width="40" height="40" rx="{RX}" ry="{RY}" fill="red">{Animation}</rect>'
+   end
+   checkStaticSamples(rect(0, 0, '<animate attributeName="rx" from="0" to="16" dur="4s"/>' ..
+      '<animate attributeName="ry" values="4;20" dur="4s"/>'),
+      (Time => Time >= 4 ? rect(0, 0, '') : rect(Time * 4, 4 + Time * 4, '')),
+      array<double> { 0, 1, 2, 3, 4 }, 'Rectangle corner radii')
+end
+
+@Test global function AnimatedLengthUnits()
+   -- Percentages interpolate as percentages; mixed keyframes resolve against the viewport.  Physical units use
+   -- 96 DPI: 0.25in and 0.635cm are both 24px.
+   local function rects(W1, H1, Y2, W2)
+      return f'<rect width="{W1}" height="{H1}" fill="red"/>' ..
+         f'<rect x="24" y="{Y2}" width="{W2}" height="4" fill="blue"/>'
+   end
+   local animated = '<rect width="25%" height="0.25in" fill="red">' ..
+      '<animate attributeName="width" from="25%" to="75%" dur="4s"/>' ..
+      '<animate attributeName="height" from="0.25in" to="0.5in" dur="4s"/></rect>' ..
+      '<rect x="24" y="40" width="0.635cm" height="4" fill="blue">' ..
+      '<animate attributeName="y" from="25%" to="0" dur="4s"/>' ..
+      '<animate attributeName="width" from="0.635cm" to="12px" dur="4s"/></rect>'
+   checkStaticSamples(animated, function(Time:num):str
+      if Time >= 4 then return rects('25%', 24, 40, 24) end
+      return rects(f'{25 + Time * 12.5}%', 24 + Time * 6, 12 - Time * 3, 24 - Time * 3)
+   end, array<double> { 0, 2, 3, 4 }, 'Length units')
+end
+
+@Test global function AnimatedRootViewportMixedLengths()
+   local svg <close> = obj.new('svg', { statement=[[
+      <svg xmlns="http://www.w3.org/2000/svg" width="200" height="100">
+         <animate attributeName="width" from="50%" to="100px" dur="4s"/>
+         <animate attributeName="height" from="25%" to="60px" dur="4s"/>
+         <rect width="50" height="50"/>
+      </svg>]] })
+   svg.scene.{ pageWidth=300, pageHeight=120 }
+   for time in values(array<double> { 0, 2, 4, 2 }) do
+      check svg.acSeek(time, SEEK_START)
+      nearValue(svg.viewport.width, time >= 4 ? 200 : 150 - 12.5 * time, f'Root viewport width at {time}')
+      nearValue(svg.viewport.height, time >= 4 ? 100 : 30 + 7.5 * time, f'Root viewport height at {time}')
+   end
+end
+
+@Test global function AnimatedUseViewportSize()
+   local defs = '<defs><symbol id="sym" viewBox="0 0 10 10"><rect width="10" height="10" fill="green"/></symbol></defs>'
+   local function use(W, H, Animation)
+      return f'<use href="#sym" x="4" y="4" width="{W}" height="{H}">{Animation}</use>'
+   end
+   checkStaticSamples(defs .. use(8, 40, '<animate attributeName="width" from="8" to="40" dur="4s"/>' ..
+      '<animate attributeName="height" values="40;8" dur="4s"/>'),
+      (Time => defs .. (Time >= 4 and use(8, 40, '') or use(8 + Time * 8, 40 - Time * 8, ''))),
+      array<double> { 0, 1, 2, 4 }, 'Use viewport size')
+end
+
+@Test global function AnimatedUseGeometryFollowsHref()
+   local defs = [[<defs>
+      <symbol id="first" viewBox="0 0 10 10"><rect width="10" height="10" fill="green"/></symbol>
+      <symbol id="second" viewBox="0 0 10 10"><rect width="10" height="10" fill="red"/></symbol>
+   </defs>]]
+   local function use(Ref, X, W, Animation)
+      return defs .. f'<use href="#{Ref}" x="{X}" y="4" width="{W}" height="40">{Animation}</use>'
+   end
+   local animated = use('first', 4, 8, [[
+      <animate attributeName="x" from="4" to="12" dur="4s"/>
+      <animate attributeName="width" from="8" to="32" dur="4s"/>
+      <set attributeName="href" to="#second" begin="1s" dur="4s"/>
+   ]])
+   checkStaticSamples(animated, function(Time:num):str
+      local ref = Time >= 1 and Time < 5 ? 'second' : 'first'
+      return use(ref, Time < 4 ? 4 + 2 * Time : 4, Time < 4 ? 8 + 6 * Time : 8, '')
+   end, array<double> { 0, 1, 2, 4, 5, 2, 0 }, 'Use geometry and href')
+end
+
+@Test global function AnimatedTextSpacing()
+   local function text(Letter, Word, Animation)
+      return f'<text x="2" y="30" font-family="Noto Sans" font-size="10" fill="black" ' ..
+         f'letter-spacing="{Letter}" word-spacing="{Word}">a b c{Animation}</text>'
+   end
+   checkStaticSamples(text(0, 0, '<animate attributeName="letter-spacing" from="0" to="4" dur="4s"/>' ..
+      '<animate attributeName="word-spacing" from="0" to="8" dur="4s"/>'),
+      (Time => Time >= 4 and text(0, 0, '') or text(Time, Time * 2, '')),
+      array<double> { 0, 2, 3, 4 }, 'Text spacing')
+end
+
+@Test global function AnimatedTextDecoration()
+   local function text(Decoration, Animation)
+      return f'<text x="2" y="30" font-family="Noto Sans" font-size="16" fill="black" ' ..
+         f'text-decoration="{Decoration}">Abc{Animation}</text>'
+   end
+   local svg <close> = layoutDocument(text('none', ''))
+   local underlined <close> = layoutDocument(text('underline', ''))
+   assert(renderDifference(svg, underlined) > 32, 'An underline must be visible')
+   checkStaticSamples(text('none', '<set attributeName="text-decoration" to="underline" begin="1s" dur="1s"/>' ..
+      '<set attributeName="text-decoration" to="line-through" begin="2s" dur="1s"/>'),
+      (Time => text(Time >= 1 and Time < 2 and 'underline' or (Time >= 2 and Time < 3 and 'line-through' or 'none'),
+         '')),
+      array<double> { 0, 1, 2, 3, 1.5 }, 'Text decoration')
+end
+
+@Test global function AnimatedTextComponentLists()
+   -- VectorText stores dx, dy and rotate without rendering them, so the interpolated components are read back.
+   local svg <close> = seekDocument([[
+      <text id="components" x="4" y="30" font-family="Noto Sans" font-size="12" dx="1 1 1" dy="0 0 0" rotate="5">Abc
+         <animate attributeName="dx" from="0 0 0" to="4 8 12" dur="4s"/>
+         <animate attributeName="dy" values="0 0 0;-4 4 -8" dur="4s"/>
+         <animate attributeName="rotate" from="0 0 0" to="20 40 -20" dur="4s"/>
+      </text>]])
+   local text = obj.find('components')
+   for time in values(array<double> { 0, 2, 3, 4, 1 }) do
+      check svg.acSeek(time, SEEK_START)
+      local expect = {
+         dx = time >= 4 and array<double> { 1, 1, 1 } or array<double> { time, time * 2, time * 3 },
+         dy = time >= 4 and array<double> { 0, 0, 0 } or array<double> { -time, time, -time * 2 },
+         rotate = time >= 4 and array<double> { 5 } or array<double> { time * 5, time * 10, -time * 5 }
+      }
+      for name, wanted in expect do
+         local actual = text[name]
+         assert(#actual is #wanted, f'{name} length at {time}: expected {#wanted}, got {#actual}')
+         for i, value in wanted do nearValue(actual[i], value, f'{name}[{i}] at {time}') end
+      end
+   end
+end
+
+@Test global function AnimatedClipMaskAndFilterSwitch()
+   local defs = '<defs><clipPath id="clip"><rect width="24" height="24"/></clipPath>' ..
+      '<mask id="mask"><rect x="24" width="24" height="48" fill="white"/></mask>' ..
+      '<filter id="flood" x="0" y="0" width="1" height="1"><feFlood flood-color="blue"/></filter></defs>'
+   for attribute in values(array<str> { 'clip-path', 'mask', 'filter' }) do
+      local ref = attribute is 'clip-path' ? 'url(#clip)' : (attribute is 'mask' ? 'url(#mask)' : 'url(#flood)')
+      local function rect(Value, Animation)
+         return f'<rect x="4" y="4" width="40" height="40" fill="red" {attribute}="{Value}">{Animation}</rect>'
+      end
+      local plain <close> = layoutDocument(defs .. rect('none', ''))
+      local switched <close> = layoutDocument(defs .. rect(ref, ''))
+      assert(renderDifference(plain, switched) > 32, f'{attribute} must visibly change the rectangle')
+      checkStaticSamples(defs .. rect('none', f'<set attributeName="{attribute}" to="{ref}" begin="1s" dur="1s"/>' ..
+         f'<set attributeName="{attribute}" to="none" begin="3s" dur="1s"/>'),
+         (Time => defs .. rect((Time >= 1 and Time < 2) and ref or 'none', '')),
+         array<double> { 0, 1, 2, 3, 1.5, 0 }, f'{attribute} switching')
+      checkStaticSamples(defs .. rect(ref, f'<set attributeName="{attribute}" to="none" begin="1s" dur="1s"/>'),
+         (Time => defs .. rect((Time >= 1 and Time < 2) and 'none' or ref, '')),
+         array<double> { 0, 1, 2, 1.5 }, f'{attribute} removal')
+   end
+end
+
+@Test global function AnimatedClipAndMaskShareAnEffectStack()
+   local defs = [[<defs>
+      <mask id="base"><rect width="12" height="48" fill="white"/></mask>
+      <clipPath id="clip"><rect x="12" width="12" height="48"/></clipPath>
+      <mask id="override"><rect x="24" width="12" height="48" fill="white"/></mask>
+   </defs>]]
+   local function rect(Attribute, Ref, Animation)
+      return defs .. f'<rect width="48" height="48" fill="red" {Attribute}="url(#{Ref})">{Animation}</rect>'
+   end
+   local animated = rect('mask', 'base', [[
+      <set attributeName="clip-path" to="url(#clip)" begin="1s" dur="4s"/>
+      <set attributeName="mask" to="url(#override)" begin="2s" dur="1s"/>
+   ]])
+   checkStaticSamples(animated, function(Time:num):str
+      if Time >= 2 and Time < 3 then return rect('mask', 'override', '') end
+      if Time >= 1 and Time < 5 then return rect('clip-path', 'clip', '') end
+      return rect('mask', 'base', '')
+   end, array<double> { 0, 1, 2, 3, 5, 2, 5, 0 }, 'Clip and mask precedence')
+
+   local styled = defs .. [[<style>.clipped { clip-path: url(#clip); }</style>
+      <rect width="48" height="48" fill="red" mask="url(#base)">
+         <set attributeName="class" to="clipped" begin="1s" dur="4s"/>
+         <set attributeName="mask" to="url(#override)" begin="2s" dur="1s"/>
+      </rect>]]
+   checkStaticSamples(styled, function(Time:num):str
+      if Time >= 2 and Time < 3 then return rect('mask', 'override', '') end
+      if Time >= 1 and Time < 5 then return rect('clip-path', 'clip', '') end
+      return rect('mask', 'base', '')
+   end, array<double> { 0, 1, 2, 3, 5, 3, 0 }, 'Clip and mask after CSS class changes')
+end
+
+@Test global function FilterPrimitiveAnimationsMatchStaticControls()
+   local body = [[
+      <defs><filter id="filter_phase2" x="0" y="0" width="48" height="48" filterUnits="userSpaceOnUse">
+         <feGaussianBlur id="blur_phase2" stdDeviation="{blur}" result="soft"/>
+         <feOffset in="soft" dx="{offset}"/>
+      </filter>{external}</defs>
+      <rect x="8" y="8" width="12" height="12" fill="#b34" filter="url(#filter_phase2)"/>]]
+   local function document(Blur:str!, Offset:str!, Animation:str!):obj
+      return layoutDocument(body.replace('{blur}', Blur).replace('{offset}', Offset).replace('{external}', Animation))
+   end
+   local base <close> = document('1', '0', '')
+   local halfway <close> = document('3 5', '3', '')
+   local svg <close> = document('1', '0', [[
+      <animate href="#blur_phase2" attributeName="stdDeviation" from="1" to="5 9" dur="2s"/>
+      <set href="#unused_phase2" attributeName="dx" to="8"/>]])
+   local offset <close> = layoutDocument(body.replace('{blur}', '1').replace('{offset}', '0')
+      .replace('{external}', '<animate href="#blur_phase2" attributeName="stdDeviation" from="1" to="5 9" dur="2s"/>')
+      .replace('<feOffset in="soft" dx="0"/>',
+         '<feOffset in="soft" dx="0"><animate attributeName="dx" from="0" to="6" dur="2s"/></feOffset>'))
+   assert(renderDifference(base, halfway) > 0, 'The static controls must render differently')
+   for time in values(array<double> { 1, 3, 1, 0 }) do
+      check offset.acSeek(time, SEEK_START)
+      nearValue(renderDifference(offset, time is 1 and halfway or base), 0, f'Filter rendering at {time}')
+   end
+   check svg.acSeek(1, SEEK_START)
+   local _, filter = check svg.scene.mtFindDef('filter_phase2')
+   local blur = obj.find(filter.children('BlurFX')[0])
+   nearValue(blur.sx, 3, 'Explicit blur X')
+   nearValue(blur.sy, 5, 'Explicit blur Y')
+end
+
+@Test global function StopsAnimateIndependentlyOnSharedPaintServer()
+   local body = [[<defs><linearGradient id="phase2_gradient" x2="{x2}">
+      <stop offset="0" stop-color="{first}"/>
+      <stop id="phase2_stop" offset="{middle}" stop-color="green" stop-opacity="{alpha}">{nested}</stop>
+      <stop offset="1" stop-color="blue"/>
+   </linearGradient>{external}</defs>
+   <rect width="24" height="48" fill="url(#phase2_gradient)"/>
+   <rect x="24" width="24" height="48" fill="url(#phase2_gradient)"/>]]
+   local function document(X2:str!, Middle:str!, Alpha:str!, Nested:str!, External:str!):obj
+      return layoutDocument(body.replace('{x2}', X2).replace('{middle}', Middle).replace('{alpha}', Alpha)
+         .replace('{first}', 'red').replace('{nested}', Nested).replace('{external}', External))
+   end
+   local base <close> = document('50%', '25%', '1', '', '')
+   local sampled <close> = document('75%', '50%', '.5', '', '')
+   local animated <close> = document('50%', '25%', '1',
+      '<animate attributeName="offset" from="25%" to="75%" dur="2s"/>', [[
+      <animate href="#phase2_stop" attributeName="stop-opacity" from="1" to="0" dur="2s"/>
+      <animate href="#phase2_gradient" attributeName="x2" from="50%" to="100%" dur="2s"/>]])
+   assert(renderDifference(base, sampled) > 0, 'The stop and geometry controls must render differently')
+   for time in values(array<double> { 1, 2, 1, 0 }) do
+      check animated.acSeek(time, SEEK_START)
+      nearValue(renderDifference(animated, time is 1 and sampled or base), 0, f'Animated gradient at {time}')
+   end
+end
+
+@Test global function RemapAndMergeChildrenUseSeparateTargets()
+   local body = [[<defs><filter id="phase2_remap">
+      <feFlood flood-color="#408080" result="base"/>
+      <feComponentTransfer in="base" result="tone">
+         <feFuncR id="phase2_red" type="linear" slope="{red}"/>
+         <feFuncG type="linear" slope="{green}">{green_animation}</feFuncG>
+      </feComponentTransfer>
+      <feMerge><feMergeNode in="{layer}">{layer_animation}</feMergeNode></feMerge>
+   </filter>{external}</defs><rect x="5" y="5" width="32" height="32" filter="url(#phase2_remap)"/>]]
+   local function document(Red:str!, Green:str!, Layer:str!, External:str!, Func:str!, Merge:str!):obj
+      return layoutDocument(body.replace('{red}', Red).replace('{green}', Green).replace('{layer}', Layer)
+         .replace('{external}', External).replace('{green_animation}', Func).replace('{layer_animation}', Merge))
+   end
+   local base <close> = document('1', '1', 'base', '', '', '')
+   local sampled <close> = document('2', '.5', 'tone', '', '', '')
+   local animated <close> = document('1', '1', 'base',
+      '<animate href="#phase2_red" attributeName="slope" from="1" to="3" dur="2s"/>',
+      '<animate attributeName="slope" from="1" to="0" dur="2s"/>', '<set attributeName="in" to="tone" dur="2s"/>')
+   assert(renderDifference(base, sampled) > 0, 'The remap and merge controls must render differently')
+   for time in values(array<double> { 1, 3, 1 }) do
+      check animated.acSeek(time, SEEK_START)
+      nearValue(renderDifference(animated, time is 1 and sampled or base), 0, f'Remap and merge at {time}')
+   end
+end
+
+@Test global function XvgEffectAndParameterAnimationsUseLiveFields()
+   local svg <close> = layoutDocument([[
+      <defs xmlns:xvg="http://www.kotuku.dev/xmlns/svg"><filter id="phase2_cellular">
+         <xvg:feCellular angle="0" jitter="0.5">
+            <animate attributeName="angle" from="0" to="90" dur="2s"/>
+            <xvg:param id="phase2_param" target="jitter" in="SourceAlpha" min="0.2" max="0.6"/>
+         </xvg:feCellular>
+         </filter>
+         <animate href="#phase2_param" attributeName="max" from="0.6" to="1" dur="2s"/>
+      </defs><rect width="40" height="40" filter="url(#phase2_cellular)"/>]])
+   local _, filter = check svg.scene.mtFindDef('phase2_cellular')
+   local effect = obj.find(filter.children('CellularFX')[0])
+   for time in values(array<double> { 1, 3, 1 }) do
+      check svg.acSeek(time, SEEK_START)
+      nearValue(effect.angle, time is 1 and 45 or 0, f'Cellular angle at {time}')
+      local _, binding = check effect.acGetKey('jitter')
+      assert(binding.find(time is 1 and 'max=0.8' or 'max=0.6') != nil, f'Parameter binding at {time}: {binding}')
+   end
+end
+
+@Test global function PatternTransformAndWidthAnimate()
+   local body = [[<defs><pattern id="phase2_pattern" patternUnits="userSpaceOnUse"
+      width="{width}" height="8" patternTransform="{transform}">
+         <rect width="2" height="8" fill="blue"/>{animation}
+      </pattern></defs><rect width="48" height="48" fill="url(#phase2_pattern)"/>]]
+   local function document(Width:str!, Transform:str!, Animation:str!):obj
+      return layoutDocument(body.replace('{width}', Width).replace('{transform}', Transform)
+         .replace('{animation}', Animation))
+   end
+   local base <close> = document('4', 'translate(0 0)', '')
+   local halfway <close> = document('8', 'translate(1 0)', '')
+   local animated <close> = document('4', 'translate(0 0)', [[
+      <animate attributeName="width" from="4" to="12" dur="2s"/>
+      <animateTransform attributeName="patternTransform" type="translate" from="0 0" to="2 0" dur="2s"/>]])
+   assert(renderDifference(base, halfway) > 0, 'The pattern controls must render differently')
+   for time in values(array<double> { 1, 3, 1 }) do
+      check animated.acSeek(time, SEEK_START)
+      nearValue(renderDifference(animated, time is 1 and halfway or base), 0, f'Pattern rendering at {time}')
+   end
+end
+
+@Test global function DropShadowAnimatesItsComponentEffects()
+   local body = [[<defs><filter id="phase2_shadow" x="0" y="0" width="48" height="48" filterUnits="userSpaceOnUse">
+      <feDropShadow dx="{dx}" dy="4" stdDeviation="{blur}" flood-color="#1248a0" flood-opacity="{alpha}">
+         {animation}
+      </feDropShadow>
+   </filter></defs><rect x="8" y="8" width="12" height="12" fill="#641" filter="url(#phase2_shadow)"/>]]
+   local function document(DX:str!, Blur:str!, Alpha:str!, Animation:str!):obj
+      return layoutDocument(body.replace('{dx}', DX).replace('{blur}', Blur).replace('{alpha}', Alpha)
+         .replace('{animation}', Animation))
+   end
+   local base <close> = document('1', '1', '.5', '')
+   local halfway <close> = document('5', '2', '.75', '')
+   local animated <close> = document('1', '1', '.5', [[
+      <animate attributeName="dx" from="1" to="9" dur="2s"/>
+      <animate attributeName="stdDeviation" from="1" to="3" dur="2s"/>
+      <animate attributeName="flood-opacity" from=".5" to="1" dur="2s"/>]])
+   local expanded <close> = layoutDocument([[
+      <defs><filter id="phase2_expanded" x="0" y="0" width="48" height="48" filterUnits="userSpaceOnUse">
+         <feGaussianBlur in="SourceGraphic" stdDeviation="1" result="blur"/>
+         <feOffset in="blur" dx="1" dy="4" result="offset"/>
+         <feFlood flood-color="#1248a0" flood-opacity=".5" result="ink"/>
+         <feComposite in="ink" in2="offset" operator="in" result="shadow"/>
+         <feMerge><feMergeNode in="shadow"/><feMergeNode in="SourceGraphic"/></feMerge>
+      </filter></defs><rect x="8" y="8" width="12" height="12" fill="#641" filter="url(#phase2_expanded)"/>]])
+   nearValue(renderDifference(base, expanded), 0, 'The static drop shadow matches its primitive expansion')
+   assert(renderDifference(base, halfway) > 0, 'The drop shadow controls must render differently')
+   for time in values(array<double> { 1, 3, 1 }) do
+      check animated.acSeek(time, SEEK_START)
+      nearValue(renderDifference(animated, time is 1 and halfway or base), 0, f'Drop shadow at {time}')
+   end
+end
+
+@Test global function ParticleAndTransitionStopsRestoreIndependently()
+   local svg <close> = layoutDocument([[
+      <defs xmlns:xvg="http://www.kotuku.dev/xmlns/svg">
+         <filter id="phase2_scatter"><xvg:feScatter>
+            <xvg:particle in="SourceGraphic" weight="2"/>
+            <particle id="phase2_particle" in="SourceGraphic" weight="3"/>
+            <particle in="SourceGraphic" weight="4">
+               <animate attributeName="weight" from="4" to="6" dur="2s"/>
+            </particle>
+         </xvg:feScatter></filter>
+         <xvg:transition id="phase2_transition">
+            <stop offset="0" transform="translate(0)"/>
+            <stop id="phase2_transition_stop" offset=".25" transform="translate(2)"/>
+            <stop offset="1" transform="translate(4)"/>
+         </xvg:transition>
+         <animate href="#phase2_particle" attributeName="weight" from="3" to="5" dur="2s"/>
+         <animate href="#phase2_transition_stop" attributeName="offset" from=".25" to=".75" dur="2s"/>
+      </defs>
+      <rect width="40" height="40" fill="blue" filter="url(#phase2_scatter)"/>]])
+   local _, filter = check svg.scene.mtFindDef('phase2_scatter')
+   local effect = obj.find(filter.children('ScatterFX')[0])
+   local _, transition = check svg.scene.mtFindDef('phase2_transition')
+   for time in values(array<double> { 1, 3, 1 }) do
+      check svg.acSeek(time, SEEK_START)
+      local particles = effect.particles
+      nearValue(particles[0].weight, 2, f'First particle at {time}')
+      nearValue(particles[1].weight, time is 1 and 4 or 3, f'Second particle at {time}')
+      nearValue(particles[2].weight, time is 1 and 5 or 4, f'Third particle at {time}')
+      assert(transition.xmlDef.find(time is 1 and 'offset="0.5"' or 'offset="0.25"') != nil,
+         f'Transition stop at {time}: {transition.xmlDef}')
+   end
+end
+
+@Test global function FilterSubregionRestoresItsImplicitBounds()
+   local body = [[<defs><filter id="phase2_region" x="0" y="0" width="48" height="48" filterUnits="userSpaceOnUse">
+      <feFlood flood-color="red" {width}>{animation}</feFlood>
+   </filter></defs><rect width="48" height="48" filter="url(#phase2_region)"/>]]
+   local function document(Width:str!, Animation:str!):obj
+      return layoutDocument(body.replace('{width}', Width).replace('{animation}', Animation))
+   end
+   local base <close> = document('', '')
+   local narrow <close> = document('width="12"', '')
+   local animated <close> = document('', '<set attributeName="width" to="12" dur="2s"/>')
+   assert(renderDifference(base, narrow) > 0, 'Explicit and implicit primitive regions must render differently')
+   for time in values(array<double> { 1, 3, 1 }) do
+      check animated.acSeek(time, SEEK_START)
+      nearValue(renderDifference(animated, time is 1 and narrow or base), 0, f'Primitive region at {time}')
+   end
+end
+
+@Test global function StopColourAlphaAndOpacityCompose()
+   local body = [[<defs><linearGradient id="phase2_alpha">
+      <stop offset="0" stop-color="{colour}" stop-opacity="{opacity}">{animation}</stop>
+      <stop offset="1" stop-color="blue"/>
+   </linearGradient></defs><rect width="48" height="48" fill="url(#phase2_alpha)"/>]]
+   local function document(Colour:str!, Opacity:str!, Animation:str!):obj
+      return layoutDocument(body.replace('{colour}', Colour).replace('{opacity}', Opacity)
+         .replace('{animation}', Animation))
+   end
+   local base <close> = document('rgba(255,0,0,0.5)', '.8', '')
+   local sampled <close> = document('rgba(0,255,0,0.75)', '.4', '')
+   local animated <close> = document('rgba(255,0,0,0.5)', '.8', [[
+      <set attributeName="stop-color" to="rgba(0,255,0,0.75)" dur="2s"/>
+      <animate attributeName="stop-opacity" from=".8" to="0" dur="2s"/>]])
+   assert(renderDifference(base, sampled) > 0, 'The translucent stop controls must render differently')
+   for time in values(array<double> { 1, 3, 1 }) do
+      check animated.acSeek(time, SEEK_START)
+      nearValue(renderDifference(animated, time is 1 and sampled or base), 0, f'Translucent stop at {time}')
+   end
+end
+
+@Test global function GradientAnimateTransformInterpolatesRotationAngles()
+   local body = [[<defs><linearGradient id="phase2_rotation" gradientTransform="{transform}">
+      <stop offset="0" stop-color="red"/><stop offset="1" stop-color="blue"/>{animated}
+   </linearGradient></defs><rect x="8" y="8" width="32" height="32" fill="url(#phase2_rotation)"/>]]
+   local function document(Transform:str!, Animated:str!):obj
+      return layoutDocument(body.replace('{transform}', Transform).replace('{animated}', Animated))
+   end
+   local base <close> = document('rotate(0 .5 .5)', '')
+   local sampled <close> = document('rotate(45 .5 .5)', '')
+   local animated <close> = document('rotate(0 .5 .5)', [[
+      <animateTransform attributeName="gradientTransform" type="rotate" from="0 .5 .5" to="90 .5 .5" dur="2s"/>]])
+   local explicit <close> = layoutDocument(body.replace('{transform}', 'rotate(0 .5 .5)').replace('{animated}', '')
+      .replace('</linearGradient>', [[</linearGradient>
+         <animateTransform href="#phase2_rotation" attributeName="gradientTransform" type="rotate"
+            from="0 .5 .5" to="90 .5 .5" dur="2s"/>]]))
+   assert(renderDifference(base, sampled) > 0, 'Rotating the gradient changes the fill')
+   for time in values(array<double> { 1, 3, 1 }) do
+      check animated.acSeek(time, SEEK_START)
+      check explicit.acSeek(time, SEEK_START)
+      nearValue(renderDifference(animated, time is 1 and sampled or base), 0, f'Gradient rotation at {time}')
+      nearValue(renderDifference(explicit, animated), 0, f'Explicit gradient rotation at {time}')
+   end
+end
+
+@Test global function GradientAdditiveTransformsComposeWithTheUnderlyingMatrix()
+   local body = [[<defs><linearGradient id="additive" gradientTransform="{transform}">
+      <stop offset="0" stop-color="red"/><stop offset="1" stop-color="blue"/>{animation}
+   </linearGradient></defs><rect width="48" height="48" fill="url(#additive)"/>]]
+   local function document(Transform:str!, Animation:str!):str
+      return body.replace('{transform}', Transform).replace('{animation}', Animation)
+   end
+   checkStaticSamples(document('translate(.25 0)', [[
+      <animateTransform attributeName="gradientTransform" type="translate" from="0 0" to=".5 0"
+         additive="sum" dur="2s"/>]]),
+      (Time => document(Time is 1 ? 'translate(.5 0)' : 'translate(.25 0)', '')),
+      array<double> { 1, 3, 1, 0 }, 'Additive gradient translation')
+
+   checkStaticSamples(document('translate(.25 0)', [[
+      <animateTransform attributeName="gradientTransform" type="translate" by=".5 0" additive="sum" dur="2s"/>]]),
+      (Time => document(Time is 1 ? 'translate(.5 0)' : 'translate(.25 0)', '')),
+      array<double> { 0, 1, 3 }, 'Additive gradient translation by a delta')
+
+   checkStaticSamples(document('scale(.5)', [[
+      <animateTransform attributeName="gradientTransform" type="scale" from="1" to="3" dur="4s"/>
+      <animateTransform attributeName="gradientTransform" type="translate" values="0 0;.25 0"
+         calcMode="discrete" additive="sum" dur="2s" fill="freeze"/>]]), function(Time:num!):str
+      local scale = Time < 4 ? 1 + Time / 2 : .5
+      local translate = Time < 1 ? 0 : .25
+      return document(f'scale({scale}) translate({translate} 0)', '')
+   end, array<double> { 0, 1, 3, 4, 3, 0 }, 'Frozen additive gradient transform')
+end
+
+@Test global function StopAnimationsFollowDocumentOrder()
+   local body = [[<defs><linearGradient id="ordered">
+      {before}<stop id="first" offset="0" stop-color="{colour}">{nested}</stop>{after}
+      <stop offset="1" stop-color="blue"/></linearGradient></defs>
+      <rect width="48" height="48" fill="url(#ordered)"/>]]
+   local function document(Colour:str!, Before:str!, Nested:str!, After:str!):str
+      return body.replace('{colour}', Colour).replace('{before}', Before).replace('{nested}', Nested)
+         .replace('{after}', After)
+   end
+   local explicit = '<set href="#first" attributeName="stop-color" to="yellow" dur="2s"/>'
+   local nested = '<set attributeName="stop-color" to="green" dur="2s"/>'
+   for explicit_last in values({ false, true }) do
+      local animated = explicit_last ? document('red', '', nested, explicit) : document('red', explicit, nested, '')
+      local active_colour = explicit_last ? 'yellow' : 'green'
+      checkStaticSamples(animated, (Time => document(Time < 2 ? active_colour : 'red', '', '', '')),
+         array<double> { 1, 3, 1 }, 'Stop animation document order')
+   end
+end
+
+@Test global function StopAnimationRestoresLiveInheritedOpacity()
+   local body = [[<defs><g stop-opacity=".25">{ancestor}
+      <linearGradient id="inherited" stop-opacity="inherit">
+         <stop offset="0" stop-color="rgba(255,0,0,.5)" stop-opacity="{opacity}">{animation}</stop>
+         <stop offset="1" stop-color="blue"/>
+      </linearGradient></g></defs><rect width="48" height="48" fill="url(#inherited)"/>]]
+   local function document(Opacity:str!, Ancestor:str!, Animation:str!):str
+      return body.replace('{opacity}', Opacity).replace('{ancestor}', Ancestor).replace('{animation}', Animation)
+   end
+   local animated = document('inherit', '<set attributeName="stop-opacity" to=".75" begin="1s" dur="3s"/>',
+      '<set attributeName="stop-opacity" to=".5" begin=".5s" dur="1.5s"/>')
+   checkStaticSamples(animated, function(Time:num!):str
+      local opacity = Time < .5 or Time >= 4 ? '.25' : Time < 2 ? '.5' : '.75'
+      return document(opacity, '', '')
+   end, array<double> { 0, .75, 1.5, 2.5, 4, 2.5, 1.5 }, 'Inherited stop opacity')
+end
+
+@Test global function AnimatedStopOffsetsClampAgainstTheSampledRamp()
+   local body = [[<defs><linearGradient id="offsets"><stop offset="0" stop-color="red"/>
+      <stop offset="{offset}" stop-color="yellow">{animation}</stop>
+      <stop offset="30%" stop-color="green"/><stop offset="1" stop-color="blue"/>
+   </linearGradient></defs><rect width="48" height="48" fill="url(#offsets)"/>]]
+   local function document(Offset:str!, Animation:str!):str
+      return body.replace('{offset}', Offset).replace('{animation}', Animation)
+   end
+   checkStaticSamples(document('70%', '<set attributeName="offset" to="20%" dur="2s"/>'),
+      (Time => document(Time < 2 ? '20%' : '70%', '')),
+      array<double> { 1, 3, 1 }, 'Stop offsets following a sampled stop')
+end
+
+@Test global function AnimatedFilterImageFindsFragmentDefinitions()
+   local body = [[<defs><rect id="red" width="20" height="20" fill="red"/>
+      <rect id="blue" width="20" height="20" fill="blue"/><rect id="green" width="20" height="20" fill="green"/>
+      <filter id="fragment_filter"><feImage id="fragment_source" href="#{source}">{nested}</feImage></filter>
+      {external}</defs><rect x="4" y="4" width="20" height="20" filter="url(#fragment_filter)"/>]]
+   local function document(Source:str!, Nested:str!, External:str!):str
+      return body.replace('{source}', Source).replace('{nested}', Nested).replace('{external}', External)
+   end
+   local animation = '<animate {target} attributeName="href" values="#blue;#green" dur="2s"/>'
+   for external in values({ false, true }) do
+      local animated = external ? document('red', '', animation.replace('{target}', 'href="#fragment_source"')) :
+         document('red', animation.replace('{target}', ''), '')
+      checkStaticSamples(animated, function(Time:num!):str
+         return document(Time < 1 ? 'blue' : Time < 2 ? 'green' : 'red', '', '')
+      end, array<double> { .5, 1.5, 3, .5 }, 'Animated filter image source')
+   end
+end
+
+@Test global function ConvolutionPreserveAlphaAppliesAndRestores()
+   local svg <close> = seekDocument([[<defs><filter id="animated_convolve">
+      <feConvolveMatrix order="1" kernelMatrix="1" preserveAlpha="false">
+         <animate attributeName="preserveAlpha" values=" true ; 0 ; 1 " calcMode="discrete" begin="1s" dur="3s"/>
+      </feConvolveMatrix>
+   </filter></defs><rect width="48" height="48" filter="url(#animated_convolve)"/>]])
+   local _, filter = check svg.scene.mtFindDef('animated_convolve')
+   local convolve = obj.find(filter.children('ConvolveFX')[0])
+   for time in values(array<double> { 0, 1.5, 2.5, 3.5, 4, 1.5, 0 }) do
+      check svg.acSeek(time, SEEK_START)
+      local enabled = time is 1.5 or time is 3.5
+      nearValue(convolve.preserveAlpha, enabled ? 1 : 0, f'Convolution preserveAlpha at {time}')
+   end
+end
+
+@Test global function GradientMixedLengthsFollowActiveUnits()
+   local function document(Units:str!, X2:str!, Y2:str!, Animation:str!):obj
+      local body = [[
+         <svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 100 60"
+            preserveAspectRatio="none">
+            <defs><linearGradient id="mixed_gradient" gradientUnits="{units}" x2="{x2}" y2="{y2}">
+               <stop offset="0" stop-color="red"/><stop offset="1" stop-color="blue"/>{animation}
+            </linearGradient></defs>
+            <rect width="100" height="60" fill="url(#mixed_gradient)"/>
+         </svg>]]
+      local svg = obj.new('svg', { statement=body.replace('{units}', Units).replace('{x2}', X2).replace('{y2}', Y2)
+         .replace('{animation}', Animation) })
+      svg.scene.{ pageWidth=LIGHT_PAGE, pageHeight=LIGHT_PAGE }
+      return svg
+   end
+   local base <close> = document('objectBoundingBox', '100%', '100%', '')
+   local bbox <close> = document('objectBoundingBox', '.875', '.825', '')
+   local sampled <close> = document('userSpaceOnUse', '50.25', '30.15', '')
+   local animated <close> = document('objectBoundingBox', '100%', '100%', [[
+      <animate attributeName="x2" from="100%" to=".5" dur="2s"/>
+      <animate attributeName="y2" from="100%" to=".3" dur="2s"/>
+      <set attributeName="gradientUnits" to="userSpaceOnUse" begin="1s" dur="1s"/>]])
+   assert(renderDifference(base, sampled) > 0 and renderDifference(base, bbox) > 0,
+      'The static gradient controls must render differently')
+   for time in values(array<double> { 1, 2, 1, .5, 0 }) do
+      check animated.acSeek(time, SEEK_START)
+      local expected = time is 1 ? sampled : (time is .5 ? bbox : base)
+      nearValue(renderDifference(animated, expected), 0, f'Mixed gradient length at {time}')
+   end
+end
+
+@Test global function GradientMixedRadiusUsesAverageViewportSize()
+   local function document(RadiusAttribute:str!, Animation:str!):obj
+      local body = [[<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 80 40"
+         preserveAspectRatio="none"><defs>
+            <radialGradient id="mixed_radius" gradientUnits="userSpaceOnUse"{radius}>
+               <stop offset="0" stop-color="red"/><stop offset="1" stop-color="blue"/>{animation}
+            </radialGradient>
+         </defs><rect width="80" height="40" fill="url(#mixed_radius)"/></svg>]]
+      local svg = obj.new('svg', { statement=body.replace('{radius}', RadiusAttribute)
+         .replace('{animation}', Animation) })
+      svg.scene.{ pageWidth=LIGHT_PAGE, pageHeight=LIGHT_PAGE }
+      return svg
+   end
+   local base <close> = document('', '')
+   local sampled <close> = document(' r="25"', '')
+   local animated <close> = document('', '<animate attributeName="r" from="50%" to="20" dur="2s"/>')
+   assert(renderDifference(base, sampled) > 0, 'The static radius controls must render differently')
+   for time in values(array<double> { 1, 2, 1 }) do
+      check animated.acSeek(time, SEEK_START)
+      nearValue(renderDifference(animated, time is 1 ? sampled : base), 0, f'Mixed gradient radius at {time}')
+   end
+end
+
+@Test global function DiamondGradientMixedRadiusPreservesRenderedSpan()
+   local function document(Radius:str!, Animation:str!):obj
+      return layoutDocument('<defs><diamondGradient id="diamond" gradientUnits="userSpaceOnUse" r="' ..
+         Radius .. '"><stop offset="0" stop-color="red"/><stop offset="1" stop-color="blue"/>' ..
+         Animation .. '</diamondGradient></defs><rect width="48" height="48" fill="url(#diamond)"/>')
+   end
+   local percent <close> = document('75%', '<animate attributeName="r" from="50%" to="75%" begin="1s" dur="2s"/>')
+   local mixed <close> = document('25%', [[<animate attributeName="r" from="50%" to="30" begin="1s"
+      dur="2s" fill="freeze"/>]])
+   local fixed <close> = document('30', '')
+
+   check percent.acSeek(1, SEEK_START)
+   check mixed.acSeek(1, SEEK_START)
+   assert(renderDifference(percent, fixed) > 32, 'The radius controls must render differently')
+   -- Equivalent spans can differ slightly after the renderer quantises the two coordinate scales.
+   local diff = renderDifference(mixed, percent)
+   assert(diff <= 3, f'The shared 50% endpoint must preserve the rendered span, got a channel difference of {diff}')
+
+   check mixed.acSeek(3, SEEK_START)
+   nearValue(renderDifference(mixed, fixed), 0, 'Mixed diamond radius at the fixed endpoint')
 end

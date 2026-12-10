@@ -1,39 +1,63 @@
+#include "../vector/agg/include/agg_basics.h"
+#include "../vector/trace_options.h"
+
 //********************************************************************************************************************
-// Rotation angles are pre-calculated once.
+// Smooth rotation angles within each subpath while keeping tangents on either side of a move independent.
 
-void anim_motion::precalc_angles()
+void anim_motion::precalc_angles(bool SeparateSubpaths)
 {
-   if (points.size() < 2) return;
+   angles.assign(points.size(), 0.0f);
+   std::vector<double> tangents(points.size());
+   auto smooth = [&](size_t Start, size_t End) {
+      if (End - Start < 2) return;
+      tangents[Start] = get_angle(points[Start], points[Start + 1]);
+      for (size_t i = Start + 1; i + 1 < End; ++i) tangents[i] = get_angle(points[i - 1], points[i]);
+      tangents[End - 1] = tangents[End - 2];
 
-   // Start by calculating all angles from point to point.
+      angles[Start] = float(tangents[Start]);
+      for (size_t i = Start + 1; i + 1 < End; ++i) {
+         angles[i] = float((tangents[i] + tangents[i - 1] + tangents[i + 1]) / 3.0);
+      }
+      angles[End - 1] = float(tangents[End - 1]);
+   };
 
-   std::vector<double> precalc(points.size());
-   POINT prev = points[0];
-   precalc[0] = get_angle(points[0], points[1]);
-   for (int i=1; i < std::ssize(points)-1; i++) {
-      precalc[i] = get_angle(prev, points[i]);
-      prev = points[i];
+   size_t start = 0;
+   if (SeparateSubpaths) {
+      for (const auto next : subpath_starts) {
+         smooth(start, next);
+         start = next;
+      }
    }
-   precalc[points.size()-1] = precalc[points.size()-2];
-
-   // Average out the angle for each point so that they have a smoother flow.
-
-   angles.clear();
-   angles.reserve(precalc.size());
-   angles.push_back(precalc[0]);
-   for (int i=1; i < std::ssize(precalc)-1; i++) {
-      angles.push_back((precalc[i] + precalc[i-1] + precalc[i+1]) / 3);
-   }
-   angles.push_back(precalc.back());
+   smooth(start, points.size());
 }
 
 //********************************************************************************************************************
 
 static ERR motion_callback(objVector *Vector, int Index, int Cmd, double X, double Y, anim_motion &Motion)
 {
+   if (agg::is_move_to(Cmd) and (not Motion.points.empty())) Motion.subpath_starts.push_back(Motion.points.size());
    Motion.points.push_back(kt::POINT<float> { float(X), float(Y) });
    return ERR::Okay;
-};
+}
+
+//********************************************************************************************************************
+
+size_t anim_motion::distance_interval(double Fraction, double &Progress)
+{
+   const double length = get_total_dist();
+   if (length IS 0.0) {
+      Progress = 0.0;
+      return 0;
+   }
+
+   // A leading move can share distance zero with the start of the first drawable segment.
+   const double position = length * Fraction;
+   const auto end = position IS 0.0 ? std::upper_bound(distances.begin() + 1, distances.end(), position) :
+      std::lower_bound(distances.begin() + 1, distances.end(), position);
+   const size_t index = std::min(size_t(end - distances.begin() - 1), distances.size() - 2);
+   Progress = interval_seek(position, distances[index], distances[index + 1]);
+   return index;
+}
 
 //********************************************************************************************************************
 
@@ -46,6 +70,18 @@ void anim_motion::perform()
    kt::ScopedObjectLock<objVector> vector(target_vector, 1000);
    if (!vector.granted()) return;
 
+   const bool keyed = (not key_points.empty()) and (calc_mode != CMODE::PACED);
+   const bool by_distance = keyed or (calc_mode IS CMODE::PACED);
+   if (keyed) {
+      if (calc_mode IS CMODE::DISCRETE) seek_to = key_points[discrete_index(key_points.size())];
+      else {
+         const auto index = value_interval(key_points.size(), seek_to);
+         if (calc_mode IS CMODE::SPLINE) seek_to = spline_seek(spline_paths[index], seek_to);
+         seek_to = std::lerp(key_points[index], key_points[index + 1], seek_to);
+      }
+   }
+   const double distance_fraction = seek_to;
+
    // Note that the order of processing here is important, and matches the priorities documented for SVG's
    // animateMotion property.
 
@@ -53,71 +89,54 @@ void anim_motion::perform()
       int new_timestamp;
       vector->getPathTimestamp(new_timestamp);
 
-      if ((points.empty()) or (path_timestamp != new_timestamp)) {
+      if ((points.size() < 2) or (path_timestamp != new_timestamp)) {
          // Trace the path and store its points.  Transforms are completely ignored when pulling the path from
          // an external source.
 
          auto call = C_FUNCTION(motion_callback, this);
 
          points.clear();
+         subpath_starts.clear();
+         const int trace_options = by_distance ? vector_trace::UNTRANSFORMED_WITH_CLOSE : 0;
          if (mpath) {
             double display_scale;
             vector->getDisplayScale(display_scale);
-            if ((mpath->trace(call, display_scale, false) != ERR::Okay) or (points.size() < 2)) return;
+            if (mpath->trace(call, display_scale, trace_options) != ERR::Okay) return;
          }
-         else if ((path->trace(call, 1.0, false) != ERR::Okay) or (points.size() < 2)) return;
+         else if (path->trace(call, 1.0, trace_options) != ERR::Okay) return;
+         if (points.size() < 2) return;
 
          vector->getPathTimestamp(path_timestamp);
          total_dist = 0;
          distances.clear();
 
          if ((auto_rotate IS ART::AUTO) or (auto_rotate IS ART::AUTO_REVERSE)) {
-            precalc_angles();
+            precalc_angles(by_distance);
          }
       }
 
-      if (calc_mode IS CMODE::PACED) {
-         const auto dist = get_total_dist();
-         const auto dist_pos = seek * dist;
-
-         // Use the distances array to determine the correct index.
-
-         int i;
-         for (i=0; (i < std::ssize(distances)-1) and (distances[i+1] < dist_pos); i++);
-
-         a = points[i];
-         b = points[i+1];
-
-         seek_to = interval_seek(dist_pos, distances[i], distances[i+1]);
-
-         if ((auto_rotate IS ART::AUTO) or (auto_rotate IS ART::AUTO_REVERSE)) {
-            angle = (angles[i] * (1.0 - seek_to)) + (angles[i+1] * seek_to);
-            if (auto_rotate IS ART::AUTO_REVERSE) angle += 180.0;
-         }
+      size_t index;
+      if (by_distance) {
+         index = distance_interval(distance_fraction, seek_to);
       }
       else { // CMODE::LINEAR: Interpolate between the two values
-         int i = int((std::ssize(points)-1) * seek);
-         if (i >= std::ssize(points)-1) i = std::ssize(points) - 2;
-
-         a = points[i];
-         b = points[i+1];
-
+         index = std::min(size_t((points.size() - 1) * seek), points.size() - 2);
          seek_to = mod_seek(seek, points.size());
+      }
 
-         if ((auto_rotate IS ART::AUTO) or (auto_rotate IS ART::AUTO_REVERSE)) {
-            angle = (angles[i] * (1.0 - seek_to)) + (angles[i+1] * seek_to);
-            if (auto_rotate IS ART::AUTO_REVERSE) angle += 180.0;
-         }
+      a = points[index];
+      b = points[index + 1];
+      if ((auto_rotate IS ART::AUTO) or (auto_rotate IS ART::AUTO_REVERSE)) {
+         angle = (angles[index] * (1.0 - seek_to)) + (angles[index + 1] * seek_to);
+         if (auto_rotate IS ART::AUTO_REVERSE) angle += 180.0;
       }
    }
-   else if (not values.empty()) {
+   else if (values.size() >= 2) {
       // Values are x,y coordinate pairs.
 
       int i;
-      if (calc_mode IS CMODE::PACED) {
-         const auto dist_pos = seek * get_total_dist();
-         for (i=0; (i < std::ssize(distances)-1) and (distances[i+1] < dist_pos); i++);
-         seek_to = interval_seek(dist_pos, distances[i], distances[i+1]);
+      if (by_distance) {
+         i = int(distance_interval(distance_fraction, seek_to));
       }
       else if (calc_mode IS CMODE::SPLINE) {
          if (spline_paths.empty()) return;
@@ -181,7 +200,8 @@ void anim_motion::perform()
    if (angle != -1) vec::Rotate(matrix, angle, 0, 0);
    else if (auto_rotate IS ART::FIXED) vec::Rotate(matrix, rotate, 0, 0);
 
-   if (calc_mode IS CMODE::DISCRETE) {
+   // For keyed discrete motion the distance fraction has already been selected.  Sample that position on the path.
+   if ((calc_mode IS CMODE::DISCRETE) and (not keyed)) {
       if (seek_to < 0.5) vec::Translate(matrix, a.x, a.y);
       else vec::Translate(matrix, b.x, b.y);
    }

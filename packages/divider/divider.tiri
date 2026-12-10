@@ -72,10 +72,9 @@ gui.divider = function(Options:table)
    -- The strip colour is the window's line stroke, blended towards the window background.
 
    function stripColour(Theme:table!):str
-      colour = gui.strToRGB(Theme.window.stroke.stroke)
-      colour = colour.interpolate(gui.strToRGB(Theme.window.bkgd.fill), 0.85)
-      colour.a = 255
-      return tostring(colour)
+      colour = gui.colour(Theme.window.stroke.stroke)
+      colour = colour.interpolate(gui.colour(Theme.window.bkgd.fill), 0.85)
+      return tostring(gui.nrgb(colour.r, colour.g, colour.b, 1))
    end
 
    using self do

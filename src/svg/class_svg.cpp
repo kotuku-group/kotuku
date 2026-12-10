@@ -295,6 +295,11 @@ constant is calibrated, and pixels that the map does not cover use it.  Sets @Li
 effect on `feDiffuseLighting`.</li>
 <li>`xvg:roughnessChannel`: `R` (the default), `G`, `B`, `A` or `luminance`, the channel of the roughness map to
 read.  Packed ORM maps store roughness in `G`.  Sets @LightingFX.RoughnessChannel.</li>
+<li>`xvg:aoStrength`: 0 or greater, default 0.  Darkens the ambient light and the matcap in hollows of the height
+map, by tracing the horizon around each pixel; 0 disables it.  Sets @LightingFX.AOStrength.  It has no effect on
+`feSpecularLighting`.</li>
+<li>`xvg:aoRadius`: 0 or greater, default 16.  The distance searched for occluding heights, in primitive units.
+Sets @LightingFX.AORadius.</li>
 </list>
 
 The light source elements `feDistantLight`, `fePointLight` and `feSpotLight` accept these attributes, which set the
@@ -302,7 +307,9 @@ light's options with @LightingFX.SetLightOptions():
 
 <list type="bullet">
 <li>`xvg:colour`: the colour of this light, in the syntax of `lighting-color`.  If it is omitted the light takes
-the primitive's `lighting-color`, which defaults to white.</li>
+the primitive's `lighting-color`, which defaults to white.  On `xvg:feLighting` the channels of `rgb()` can be
+negative, as in `rgb(-50% -50% -50%)`, for a fill light that removes light from the surfaces that face it.  The
+standard elements limit each channel to 0 - 1.</li>
 <li>`xvg:intensity`: a multiplier of the light's colour, 0 or greater, default 1.  Zero turns off the light's
 direct light.</li>
 <li>`xvg:range`: for point and spot lights, the distance at which the light fades to nothing, in the units of its
@@ -369,8 +376,40 @@ refers to the primitive with `result="name"`, which must precede this element.  
 its primitive subregion, so that a matcap can be built from floods, turbulence, an image or a blur in the same
 filter.  Sets @LightingFX.MatcapEffect.</li>
 <li>`matcapMode`: `reflect` (the default) adds the matcap to the specular light as a reflection.  `light` uses it as
-the diffuse light instead, as a lit sphere for painted, toon and clay looks.  Sets @LightingFX.MatcapMode.</li>
+the diffuse light instead, as a lit sphere for painted, toon and clay looks.  `environment` uses it for both: it
+lights non-metallic surfaces from the directions that they face, alongside the light sources, and adds the
+reflection.  Sets @LightingFX.MatcapMode.</li>
+<li>`matcapProjection`: `sphere` (the default) reads the matcap as an image of a sphere.  `equirectangular` reads
+it as a 360 by 180 degree panorama, as used for environment maps, which covers every direction.  Sets
+@LightingFX.MatcapProjection.</li>
+<li>`matcapBrightness`: 0 or greater, default 1.  Multiplies the matcap's light; values above 1 suit dim
+environments.  Sets @LightingFX.MatcapBrightness.</li>
+<li>`matcapSaturation`: 0 or greater, default 1.  0 makes the matcap grey and values above 1 strengthen its colours.
+Sets @LightingFX.MatcapSaturation.</li>
+<li>`matcapRotation`: an angle in degrees, default 0.  Rotates a sphere matcap around the view axis, or a panorama
+around `matcapAxis`.  Sets @LightingFX.MatcapRotation.</li>
+<li>`matcapAxis`: three numbers, separated by spaces or commas, that give the X, Y and Z of the axis around which a
+panorama rotates.  At least one must be non-zero.  The default is `0 1 0`, which turns the panorama around the
+vertical.  Sets @LightingFX.MatcapAxisX, @LightingFX.MatcapAxisY and @LightingFX.MatcapAxisZ.</li>
+<li>`reflectivity`: 0 or greater, default 1.  Multiplies the matcap's reflection, but not the highlights of the
+light sources; use `specularConstant` for those.  Sets @LightingFX.Reflectivity.</li>
+<li>`reflectionBlur`: 0 to 1, default 0.  Blurs the matcap's reflection, from a sharp mirror at 0 to the broadest
+blur at 1, for rough and satin surfaces.  Sets @LightingFX.ReflectionBlur.</li>
+<li>`aoStrength` and `aoRadius`: darken the ambient light and the matcap in hollows of the height map.  They are
+described with the lighting extensions above.</li>
 </list>
+
+The material settings `metalness`, `anisotropy`, `anisotropyAngle`, `specularConstant`, `reflectivity` and
+`reflectionBlur` can also vary from pixel to pixel, through the `xvg:param` children that are described later in
+this section.
+
+<pre>
+&lt;feImage href="studio.png" result="env"/&gt;
+&lt;xvg:feLighting in="height" in2="albedo" surfaceScale="10" matcap="#env" matcapMode="environment"
+    matcapProjection="equirectangular" matcapBrightness="2.5" reflectionBlur="0.25" aoStrength="0.8"&gt;
+  &lt;xvg:param target="reflectivity" in="shine" min="0" max="1"/&gt;
+&lt;/xvg:feLighting&gt;
+</pre>
 
 The element accepts any number of light source elements, which light the surface together in document order.
 Their light is added before the result is limited to full strength, so a key light and fill lights can share one
@@ -473,7 +512,7 @@ defaults to X.  Sets @CellularFX.OriginX and @CellularFX.OriginY.</li>
 @CellularFX.Angle, @CellularFX.Jitter, @CellularFX.HeightMin, @CellularFX.HeightMax, @CellularFX.Persistence and
 @CellularFX.Lacunarity.</li>
 <li>`numOctaves`: the number of layers, 1 to 12.  Sets @CellularFX.Octaves.</li>
-<li>`mode`: `f1` (the default), `f2`, `f2-f1`, `weighted`, `peaks` or `cell`.  Sets @CellularFX.WorleyMode.</li>
+<li>`mode`: `f1` (the default), `f2`, `f2-f1`, `weighted`, `peaks`, `cell` or `cell-radius` (Euclidean).  Sets @CellularFX.WorleyMode.</li>
 <li>`metric`: `euclidean` (the default), `manhattan` or `chebyshev`.  Sets @CellularFX.WorleyMetric.</li>
 <li>`period`: whole numbers of cells after which the pattern repeats horizontally and, optionally, vertically.  The
 vertical period defaults to the horizontal one.  Sets @CellularFX.PeriodX and @CellularFX.PeriodY.</li>
@@ -493,6 +532,54 @@ nothing: `mode="cell"` with more than one octave, a `period` with an `angle` tha
   &lt;xvg:feCellular seed="11" mode="f2-f1" cellSize="18%" outputMode="height" result="height"/&gt;
   &lt;xvg:feLighting in="height" in2="SourceGraphic" surfaceScale="12" specularConstant="0.3"&gt;
     &lt;feDistantLight azimuth="225" elevation="40"/&gt;
+  &lt;/xvg:feLighting&gt;
+&lt;/filter&gt;
+</pre>
+
+The `xvg:feCellStructure` source element renders the 2020 point process texture basis function with
+@CellStructureFX. Its attributes use the unprefixed lower-camel-case field names.
+
+<list type="bullet">
+<li>`tiling` selects a reference preset. In preset order the values are `regular`, `regular-subdivided`,
+`regular-relaxed`, `regular-subdivided-relaxed`, `brick`, `staggered`, `irregular`, `irregular-subdivided`,
+`irregular-x`, `irregular-x-subdivided`, `cross-2`, `cross-2-subdivided`, `cross-3`, `cross-3-subdivided`,
+`bisquare`, `bisquare-subdivided`, `pavement` and `pavement-subdivided`. `jitter` moves points within the tiles.</li>
+<li>`resolution`, `angle`, `rescaleX`, `shiftX` and `shiftY` transform the full filter raster.
+`warpAmplitude`, `warpGain` and `warpFrequency` control its four turbulence octaves. `period` sets whole numbers of
+lattice units, up to 8192, after which the pattern repeats horizontally and, optionally, vertically (defaulting to the
+horizontal period), setting @CellStructureFX.PeriodX and @CellStructureFX.PeriodY.</li>
+<li>`windowShape` selects `normalised-exponential`, `exponential`, `triangle` or `box`.
+`cellularBlend`, `tileBlend`, `windowNorm`, `windowArity`, `smoothness` and `windowDecay` shape the window.</li>
+<li>`featureMixture` selects `constant`, `signed-gabor`, `positive-gabor`, `priority`, `neighbour-max` or
+`markov-placeholder` or `reserved-placeholder`. `featureMinKernels` and `featureMaxKernels` set the count range.
+The other reference feature attributes are `featureNorm`, `featureCorrelation`, `featureAnisotropy`, `featureDecay`,
+`featureDecayVariation`, `featureCycles`, `featureInversion`, `featureThickness`, `featureCurvature` and
+`featureOrientation`. Cycles are measured along the carrier radius and orientation spread is in degrees.</li>
+<li>`featureAngle`, `carrierPhase` and `carrierPhaseJitter` are optional controls for the base stripe direction
+and phase. An earlier result or standard source named in `field` can steer the stripes. Use `fieldMode`
+(`none`, `vector` or `angle`), `fieldChannel` and `fieldStrength` to control how it is read.</li>
+<li>`mode` selects `intensity`, `structure`, `cell-distance` or `cell-id`. `threshold` and `thresholdSoftness`
+control the structure preview. `colormap` or child `stop` elements supply an optional colour ramp.</li>
+</list>
+
+The default is a pure cellular window over the regular preset, with jitter 0.8, resolution 20, an exponential
+window shape, arity 3, smoothness 0.5, window decay 1 and the constant feature mixture. The full filter region gives
+the raster origin and size. At one device pixel per user unit, its first pixel maps to reference pixel (0, 0), with
+rows increasing downwards. Set explicit user-space filter bounds to reproduce an upstream settings file.
+
+The `xvg:param` targets are `cellularBlend`, `smoothness`, `threshold`, `featureDecay`, `featureAnisotropy` and
+`featureCycles`. Common filter primitive attributes include `x`, `y`, `width`, `height`, `result` and
+`color-interpolation-filters`. `xvg:outputMode="height"` passes the unclamped scalar field to numeric consumers
+or to @VectorFilter.Evaluate(). The unprefixed `outputMode` is also accepted. Invalid attributes keep their default.
+Reversed kernel bounds, a `period` combined with an `angle` that is not a multiple of 360, an incompatible vertical
+period for `brick` or `staggered`, or samples outside the supported lattice range fail when drawn.
+
+<pre>
+&lt;filter id="cobbles" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"&gt;
+  &lt;xvg:feCellStructure tiling="irregular" resolution="24" smoothness="1" featureMixture="positive-gabor"
+      featureCorrelation="1" featureDecay="0.5" xvg:outputMode="height" result="height"/&gt;
+  &lt;xvg:feLighting in="height" in2="SourceGraphic" surfaceScale="10"&gt;
+    &lt;feDistantLight azimuth="225" elevation="45"/&gt;
   &lt;/xvg:feLighting&gt;
 &lt;/filter&gt;
 </pre>
@@ -558,8 +645,9 @@ Y defaults to X.  Sets @PavingFX.OriginX and @PavingFX.OriginY.</li>
 @PavingFX.CornerRadius.</li>
 <li>`edgeSoftness`: the width of the fringe over which elements blend into joints (default `0`, a one-pixel edge).
 Sets @PavingFX.EdgeSoftness.</li>
-<li>`bevelProfile` and `edgeProfile`: `linear` (the default), `in`, `out`, `inOut`, `cubicIn`, `cubicOut`,
-`cubicInOut`, `circleIn`, `circleOut` or `circleInOut`.  Sets @PavingFX.BevelProfile and @PavingFX.EdgeProfile.</li>
+<li>`bevelProfile` and `edgeProfile` shape the bevel height and element coverage, respectively.  Each accepts a
+@FilterCurve expression, preset or `#name` reference to a curve in the same filter.  The default is linear.
+Requires scene compliance `NONE`.  These attributes set @PavingFX.BevelProfile and @PavingFX.EdgeProfile.</li>
 <li>`angle`, `rowOffset`, `elementHeight`, `jointHeight`, `hueJitter`, `chromaJitter`, `lightJitter` and
 `heightJitter`: numbers that set @PavingFX.Angle, @PavingFX.RowOffset, @PavingFX.ElementHeightValue,
 @PavingFX.JointHeightValue, @PavingFX.HueJitter, @PavingFX.ChromaJitter, @PavingFX.LightJitter and
@@ -591,7 +679,7 @@ renderers do not draw the element.
 &lt;filter id="bricks" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"&gt;
   &lt;xvg:fePaving seed="7" elementSize="48 24" jointWidth="3" bevelWidth="4" elementColor="#b25a42"
       jointColor="#c8c0b4" hueJitter="8" lightJitter="0.06" result="albedo"/&gt;
-  &lt;xvg:fePaving seed="7" mode="height" elementSize="48 24" jointWidth="3" bevelWidth="4" bevelProfile="circleOut"
+  &lt;xvg:fePaving seed="7" mode="height" elementSize="48 24" jointWidth="3" bevelWidth="4" bevelProfile="CircleOut"
       heightJitter="0.15" outputMode="height" result="height"/&gt;
   &lt;xvg:feLighting in="height" in2="albedo" surfaceScale="10" specularConstant="0.2"&gt;
     &lt;feDistantLight azimuth="225" elevation="45"/&gt;
@@ -683,6 +771,10 @@ of the filter region.  The default is `10%`.  Sets @ScatterFX.Size.</li>
 @ScatterFX.SizeJitter, @ScatterFX.Rotation, @ScatterFX.RotationJitter, @ScatterFX.AspectJitter,
 @ScatterFX.Opacity, @ScatterFX.TintAmount, @ScatterFX.LayerScale and @ScatterFX.LayerOpacity.  Existing documents can
 use the former `Variation` suffix for the size, rotation and aspect jitter attributes.</li>
+<li>`spacing`: a uniform footprint multiplier from 0 to 4 that sets @ScatterFX.Spacing.  The default, 0, disables
+overlap prevention.  At 1, particle rectangles within each layer may touch along their edges and have separate
+interiors.  Positive values below 1 protect the inner part of each motif, and values above 1 add a proportional gap.
+Overlap checks can reduce the number of particles drawn for a given `density`.</li>
 <li>`hueJitter`, `chromaJitter` and `lightJitter`: numbers that vary each particle's colour in OKLCH, setting
 @ScatterFX.HueJitter (degrees), @ScatterFX.ChromaJitter and @ScatterFX.LightJitter.</li>
 <li>`flipX` and `flipY`: probabilities from 0 to 1 that each particle is mirrored about its own vertical or
@@ -702,7 +794,7 @@ a height result.  The unprefixed `outputMode` is also accepted.  Sets @ScatterFX
 </list>
 
 The shared `x`, `y`, `width`, `height`, `result` and `color-interpolation-filters` attributes apply as they do to
-standard primitives.  The particle controls listed in @ScatterFX accept `xvg:param` children, including
+standard primitives.  Particle controls documented as mappable in @ScatterFX accept `xvg:param` children, including
 `sizeJitter`, `rotationJitter` and `aspectJitter`.  An invalid value is reported and the field keeps its default.
 A `period` that does not divide evenly into every layer can only be checked when the filter is drawn, and
 the element then draws nothing.  Other renderers do not draw the element.
@@ -711,12 +803,28 @@ the element then draws nothing.  Other renderers do not draw the element.
 &lt;filter id="terrazzo" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"&gt;
   &lt;feFlood flood-color="#c8563c" x="0" y="0" width="12" height="9" result="chip"/&gt;
   &lt;feFlood flood-color="#3c6e8c" x="0" y="0" width="7" height="7" result="fleck"/&gt;
-  &lt;xvg:feScatter seed="4" cellSize="16" size="12" sizeJitter="0.4" aspectJitter="0.3" layers="2"
+  &lt;xvg:feScatter seed="4" cellSize="16" size="12" sizeJitter="0.4" aspectJitter="0.3" spacing="1" layers="2"
       backgroundColor="#ece6da"&gt;
     &lt;xvg:particle in="chip" weight="2"/&gt;
     &lt;xvg:particle in="fleck"/&gt;
   &lt;/xvg:feScatter&gt;
 &lt;/filter&gt;
+</pre>
+
+The `xvg:feGabor` element generates oriented grain or stripes with @GaborFX.  Set `mode` to `gabor` (default),
+`phasor`, `phase` or `amplitude`.  Set the stripe spacing with `wavelength`, its direction in degrees with `angle`,
+and the kernel radius in wavelengths with `kernelCycles`.  Use `seed`, `density`, `angleJitter` and
+`wavelengthJitter` to vary the impulses.  In phasor mode, `profile` and `stripeWidth` control the stripe
+cross-section.  The `phase` offset is in turns.  The `origin` and `period` attributes each accept one or two
+lengths in X, Y order.  One value applies to both axes.
+
+To steer the stripes, set `field` to an earlier result or standard input and choose `fieldMode="angle"` or
+`fieldMode="vector"`.  Use `fieldChannel` to select the angle channel and `fieldStrength` to blend with the base
+direction.  The `xvg:param` targets are `angle`, `wavelength`, `wavelengthJitter` and `phase`.  Image output
+accepts a `colorMap` attribute or gradient stops.  For a scalar surface use `xvg:outputMode="height"`.
+
+<pre>
+&lt;xvg:feGabor mode="phasor" seed="7" wavelength="8" angle="15" profile="flat" stripeWidth="0.45"/&gt;
 </pre>
 
 The `xvg:feFlow` element traces fibres along a direction field with @FlowFX, for hair, fur, felt, wool, wood grain,
@@ -731,7 +839,8 @@ the field at every pixel, or `folds`, which raises cloth-like folds along the `c
 @FlowFX.FieldType.</li>
 <li>`fieldChannel`: `red`, `green`, `blue`, `alpha` or `luminance` (the default), read as an angle from an image
 field.  Sets @FlowFX.FieldChannel.</li>
-<li>`profile`: `cylinder` (the default), `parabola`, `cosine`, `linear` or `flat`.  Sets @FlowFX.Profile.</li>
+<li>`profile`: a curve expression, a `#name` reference or a preset such as `cylinder` (the default), `parabola`,
+`cosine`, `linear` or `flat`.  Sets @FlowFX.Profile.</li>
 <li>`combineMode`: `max` (the default), `over` or `add`.  Sets @FlowFX.CombineMode.</li>
 <li>`content`: `height` (the default), `id`, `direction`, `coverage` or `colour`.  Sets @FlowFX.Content.</li>
 <li>`colormap`: a named colourmap such as `cmap:viridis` for `colour` content.  Sets @FlowFX.ColourMap.  Child `stop`
@@ -790,7 +899,8 @@ pattern default.  Set the corresponding @WeaveFX fields.</li>
 @WeaveFX.Content.</li>
 <li>`outputMode`: `image` (the default), `height` or `vector`.  `vector` is required with `direction` content.
 The unprefixed `outputMode` is also accepted.  Sets @WeaveFX.OutputMode.</li>
-<li>`profile`: `cylinder` (the default), `parabola`, `cosine`, `linear` or `flat`.  Sets @WeaveFX.Profile.</li>
+<li>`profile`: a curve expression, a `#name` reference or a preset such as `cylinder` (the default), `parabola`,
+`cosine`, `linear` or `flat`.  Sets @WeaveFX.Profile.</li>
 <li>`warpSpacing`, `weftSpacing`, `originX` and `originY`: lengths that set the corresponding @WeaveFX fields.
 Percentages in `warpSpacing` and `originX` refer to the width of the filter region and percentages in `weftSpacing`
 and `originY` to its height.</li>
@@ -856,11 +966,47 @@ values as @FilterEffect.SetKey().  Each target can be mapped once per primitive.
 constant field value in effect.
 
 On `feGaussianBlur`, use `sx` and `sy` to vary the standard deviations.  On `feConvolveMatrix`, use `unitX`
-and `unitY` to vary the spacing of the matrix taps.  On `xvg:feLighting`, use `anisotropy`, `anisotropyAngle`
-and `metalness` to vary the material in combined lighting.
+and `unitY` to vary the spacing of the matrix taps.  On `xvg:feLighting`, use `anisotropy`, `anisotropyAngle`,
+`metalness`, `specularConstant`, `reflectivity` and `reflectionBlur` to vary the material in combined lighting.
 
 The SVG parser ignores these children in `SVG1` and `SVG2` scenes.  @VectorFilter.EffectXML includes parameter
 maps and the result names of their referenced producers.
+
+Within a filter, <code>&lt;xvg:curve id="rings" expression="Wave(frequency=0.05)"/&gt;</code> defines a shared
+@FilterCurve.  Effects can reference it with `#rings` or supply an inline expression or preset.  Use
+`octaveProfile` for cellular noise and `profile` for gradient maps, contours, flow and weave.  Paving accepts
+`bevelProfile` and `edgeProfile`.  On standard primitives use `xvg:octaveProfile` for `feTurbulence` and
+`xvg:profile` for `feComponentTransfer`.  The latter accepts `xvg:preserveColour="true"` for luminance remapping.
+
+Curve definitions may include `xvg:param` children.  The target is a curve parameter path, for example
+`wave.shape`.  The source must precede each effect that reads the curve.  The parser reads curve definitions
+and these attributes in scenes with `NONE` compliance.  @VectorFilter.EffectXML exports shared definitions
+once per filter, together with their parameter maps.
+
+Two attributes control the pixel grid of a filter primitive.  Use unprefixed attribute names on Kōtuku primitives
+such as `xvg:feContour`.  On standard SVG primitives such as `feTurbulence`, qualify the attributes with the Kōtuku
+SVG namespace, for example `xvg:resolutionScale` and `xvg:scaleFilter`.
+
+<list type="bullet">
+<li>`resolutionScale` accepts a number from 0.125 to 4.0.  The default of 1.0 uses the composition's pixel grid.
+Smaller values run low-frequency primitives such as wide blurs on a coarser grid at a fraction of the cost, while
+larger values supersample fine detail.  Sets @FilterEffect.ResolutionScale.</li>
+<li>`scaleFilter` selects the kernel that adapts inputs from other resolutions to the primitive's grid.  It accepts
+`auto` (the default), `neighbour` (or `neighbor`), `bilinear` and `bicubic`.  Sets @FilterEffect.ScaleFilter.</li>
+</list>
+
+Inputs are converted between resolutions automatically, and a scaled final primitive is resolved to the composition's
+pixel grid.  When a filter shares a supersampled `SourceGraphic` or `SourceAlpha` capture, lower-resolution
+primitives read it with `auto` to preserve pixel coverage.  The parser ignores both attributes in `SVG1` and
+`SVG2` scenes, and logs a warning for invalid values.
+@VectorFilter.EffectXML writes them only when they differ from the defaults.
+
+<pre>
+&lt;filter id="glow" x="-50%" y="-50%" width="200%" height="200%"&gt;
+  &lt;feGaussianBlur in="SourceAlpha" stdDeviation="32" xvg:resolutionScale="0.25" result="halo"/&gt;
+  &lt;feMerge&gt;&lt;feMergeNode in="halo"/&gt;&lt;feMergeNode in="SourceGraphic"/&gt;&lt;/feMerge&gt;
+&lt;/filter&gt;
+</pre>
 
 The `xvg:feGradientMap` element maps a floating-point scalar field (`SCALAR_F32`) or a selected channel or luminance
 of an RGBA8 image through a colour ramp with @GradientMapFX.  Its own attributes are unprefixed:
@@ -1057,6 +1203,78 @@ position of each pixel.
 &lt;/defs&gt;
 </pre>
 
+The `xvg:feFeedback` element outputs the frame that its filter retained at the end of the previous draw, with
+@FeedbackFX.  This creates effects that evolve from one draw to the next, such as motion trails, ink diffusion and
+ripple simulations.  Its attributes are unprefixed:
+
+<list type="bullet">
+<li>`in`: the seed, which is output until a frame has been retained and again after a reset.  It defaults to the
+previous result, or `SourceGraphic` for the first primitive.  `none` seeds a transparent image or a field of zeros.
+Sets @FilterEffect.Input.</li>
+<li>`source`: the `result` name of the primitive whose output is retained at the end of each draw.  Unlike `in`,
+it can name a later primitive, because the frame is captured once the draw has completed.  If a name is reused,
+the last primitive that declares it is retained.  Without `source`, or if the name is unknown, the final result of
+the filter is retained.  The source must produce the same format as the element.  Sets
+@FeedbackFX.FeedbackSource.</li>
+<li>`outputMode`: `native` (the default) uses the format of `in`, or an image if `in` is a standard source.  `image`,
+`scalar` (or `height`) and `vector` retain a colour image, a scalar field or a vector field.  Sets
+@FeedbackFX.OutputMode.</li>
+<li>`decay`: a number from `0` to `1` that scales the retained frame each time it is output.  The default of `1`
+outputs the frame unaltered.  Images fade towards transparency without darkening their colours, and fields are
+multiplied by the value.  Sets @FeedbackFX.Decay.</li>
+<li>`paused`: `true` outputs the retained frame on every draw without retaining a new one.  The default is
+`false`.  Sets @FeedbackFX.Paused.</li>
+<li>`resizeMode`: `reset` (the default) reseeds the frame when the size, scale or rotation of the draw changes.
+`preserve` keeps the overlapping pixels and seeds newly exposed ones, and `resample` stretches the retained frame
+to the new size.  Sets @FeedbackFX.ResizeMode.</li>
+<li>`coordinateSpace`: `local` (the default) anchors the frame to the filter region, so that it moves with the
+element.  `scene` anchors it to the page, so that a moving element leaves a trail in place.  Sets
+@FeedbackFX.CoordinateSpace.</li>
+</list>
+
+The class attributes also accept the `xvg:` prefix.  The shared `x`, `y`, `width`, `height`, `result` and
+`color-interpolation-filters` attributes apply as they do to standard primitives.  The default subregion is the
+filter region rather than the subregion of `in`, so a small seed does not confine the simulation.  Invalid
+attribute values log a warning and retain their defaults.  In SVG1 and SVG2 compliance modes, a filter that
+contains the element is not drawn.  Other renderers do not draw the element.
+
+Each draw advances the effect by one frame, so the rate of change follows the rate at which the document is
+redrawn.  Each element with an animated filter should use its own filter, because the filter retains a single frame
+regardless of how many elements refer to it.  The retained frame is not saved with the document.
+
+The first filter below leaves a fading trail behind a moving element.  Its filter region covers the page, because
+the trail is only drawn within the region and a region relative to the element moves with it.  The second advances
+a ripple simulation by one step per draw, starting from a small drop at the centre.  It keeps the two previous
+height fields, with `prev2` retaining `prev1` and `prev1` retaining the next state of the wave, and lights the
+result.
+
+<pre>
+&lt;defs xmlns:xvg="http://www.kotuku.dev/xmlns/svg"&gt;
+  &lt;filter id="trail" filterUnits="userSpaceOnUse" x="0" y="0" width="100%" height="100%"&gt;
+    &lt;xvg:feFeedback in="none" decay="0.9" coordinateSpace="scene" result="history"/&gt;
+    &lt;feMerge&gt;
+      &lt;feMergeNode in="history"/&gt;
+      &lt;feMergeNode in="SourceGraphic"/&gt;
+    &lt;/feMerge&gt;
+  &lt;/filter&gt;
+  &lt;filter id="ripples"&gt;
+    &lt;xvg:feMath in="none" valueA="1" valueB="0" x="48%" y="48%" width="4%" height="4%" result="drop"/&gt;
+    &lt;xvg:feFeedback in="none" outputMode="scalar" source="prev1" result="prev2"/&gt;
+    &lt;xvg:feFeedback in="drop" outputMode="scalar" source="wave" result="prev1"/&gt;
+    &lt;feConvolveMatrix in="prev1" order="3" kernelMatrix="0 1 0 1 -4 1 0 1 0" divisor="1" edgeMode="none"
+      result="laplacian"/&gt;
+    &lt;xvg:feMath in="prev1" valueB="2" operator="multiply" result="twice"/&gt;
+    &lt;xvg:feMath in="twice" in2="prev2" operator="subtract" result="step"/&gt;
+    &lt;xvg:feMath in="laplacian" valueB="0.25" operator="multiply" result="spread"/&gt;
+    &lt;xvg:feMath in="step" in2="spread" operator="add" result="sum"/&gt;
+    &lt;xvg:feMath in="sum" valueB="0.99" operator="multiply" result="wave"/&gt;
+    &lt;feDiffuseLighting in="wave" surfaceScale="4"&gt;
+      &lt;feDistantLight azimuth="225" elevation="45"/&gt;
+    &lt;/feDiffuseLighting&gt;
+  &lt;/filter&gt;
+&lt;/defs&gt;
+</pre>
+
 The `xvg:feRefraction` element refracts its input through a transparent surface defined by a height field, with
 @RefractionFX.  The slope of the surface bends each viewing ray by Snell's law, so a raised dome magnifies like a
 convex lens and ripples distort like the surface of water.  Its attributes are unprefixed:
@@ -1192,6 +1410,101 @@ own paint with it, so that the embossed relief is mirrored with the pattern.
     &lt;xvg:feLighting in="height" in2="SourceGraphic" surfaceScale="12" specularConstant="0.3"&gt;
       &lt;feDistantLight azimuth="225" elevation="40"/&gt;
     &lt;/xvg:feLighting&gt;
+  &lt;/filter&gt;
+&lt;/defs&gt;
+</pre>
+
+The `xvg:feContour` element measures the distance from each pixel to the outline of a silhouette with @ContourFX.
+A single distance field can draw outlines, glows, inset shadows, concentric contour bands and bevels through other
+primitives, without re-rasterising the geometry.  Its attributes are unprefixed:
+
+<list type="bullet">
+<li>`in`: the silhouette, as for standard primitives.  Floating-point scalar inputs, such as those from
+`xvg:outputMode="height"`, are read directly.  Sets @FilterEffect.Input.</li>
+<li>`range`: the greatest distance measured, as a positive length.  Distances beyond it are clamped.  A percentage
+refers to the normalised diagonal of the filter region.  The default is `32`.  Sets @ContourFX.Range.</li>
+<li>`threshold`: the mask value that separates the inside of the silhouette from the outside.  The default is
+`0.5`.  Sets @ContourFX.Threshold.</li>
+<li>`mode`: `signed` (the default) is negative inside the silhouette and positive outside it.  `inside` and `outside`
+measure one side only and are zero on the other, and `unsigned` is non-negative on both sides.  Sets
+@ContourFX.Mode.</li>
+<li>`precision`: `antiAliased` (the default) locates the boundary to sub-pixel accuracy from anti-aliased coverage.
+`binary` classifies pixels by the threshold alone.  Sets @ContourFX.Precision.</li>
+<li>`units`: `pixels` (the default) outputs distances in render pixels.  `normalised` divides them by the range.
+`normalized` is also accepted.  Sets @ContourFX.Units.</li>
+<li>`channel`: the channel of a colour input that supplies the mask: `R`, `G`, `B`, `A` (the default) or
+`luminance`.  The long names `red`, `green`, `blue` and `alpha` are also accepted.  Sets @ContourFX.Channel.</li>
+<li>`edgeMode`: `transparent` (the default) treats everything beyond the input as outside the silhouette, and
+`clamp` extends the edge of the input.  The `feConvolveMatrix` keywords `none` and `duplicate` are accepted as
+aliases.  `repeat` and `mirror` are not supported.  Sets @ContourFX.EdgeMode.</li>
+<li>`outputMode`: `scalar` (the default) produces the distance as a floating-point scalar map, and `vector` produces
+the unit direction away from the nearest boundary as a floating-point vector map.  Neither can be the last primitive
+of a filter.  `image` produces a colour preview with the boundary at mid-grey in `signed` mode.  `height` is accepted
+as an alias of `scalar`, and `xvg:outputMode` is also accepted.  Sets @ContourFX.OutputMode.</li>
+<li>`colormap`: a named colour ramp for `image` output, such as `cmap:viridis`.  `colourmap`, `colorMap` and
+`colourMap` are also accepted.  Child `stop` elements define a custom ramp instead.  Sets @ContourFX.ColourMap and
+@ContourFX.Stops.</li>
+</list>
+
+The shared `x`, `y`, `width`, `height`, `result` and `color-interpolation-filters` attributes apply as they do to
+standard primitives.  Invalid attribute values log a warning and retain their defaults.  Other renderers do not draw
+the element.
+
+The scalar output is usually shaped by `xvg:feGradientMap`, which draws bands, outlines and glows from ranges of
+distance, and by `xvg:feMath`, whose `smoothstep` operator turns the inner distances into a bevel height for
+`xvg:feLighting`.  Because `xvg:feMath` produces a floating-point map, use `xvg:feGradientMap` to produce masks for
+`feComposite`.
+
+Distances in `pixels` are measured in render pixels, so they change with the scale of the client.  Use `normalised`
+units for thresholds that must meet the clamped end of the range, such as a fade at the edge of the bands: a
+normalised distance is the same at any uniform scale.
+
+The first filter below draws concentric contour bands around a wordmark and a lit bevel inside it, from one field.
+Its distances are normalised, so the bands repeat every 12 units of the 48 unit range and the bevel is 14 units wide.
+The second draws a white outline 3 pixels wide and a glow fading over 16 pixels.  The third steers `xvg:feFlow`
+strands around the silhouette by turning the vector output through 90 degrees.
+
+<pre>
+&lt;defs xmlns:xvg="http://www.kotuku.dev/xmlns/svg"&gt;
+  &lt;filter id="chisel"&gt;
+    &lt;xvg:feContour in="SourceAlpha" range="48" units="normalised" result="sdf"/&gt;
+    &lt;xvg:feGradientMap in="sdf" inputMin="0" inputMax="1" repeat="4" spreadMethod="repeat"
+      colormap="cmap:mako" result="bands"/&gt;
+    &lt;xvg:feGradientMap in="sdf" inputMin="0.8" inputMax="1" result="fade"&gt;
+      &lt;stop offset="0" stop-color="white"/&gt;
+      &lt;stop offset="1" stop-color="white" stop-opacity="0"/&gt;
+    &lt;/xvg:feGradientMap&gt;
+    &lt;feComposite in="bands" in2="fade" operator="in" result="contours"/&gt;
+    &lt;xvg:feMath in="sdf" operator="smoothstep" valueB="0" valueC="-0.29" result="bevel"/&gt;
+    &lt;xvg:feLighting in="bevel" in2="SourceGraphic" surfaceScale="18" specularConstant="0.6"&gt;
+      &lt;feDistantLight azimuth="225" elevation="38"/&gt;
+    &lt;/xvg:feLighting&gt;
+    &lt;feComposite in2="SourceAlpha" operator="in" result="letters"/&gt;
+    &lt;feMerge&gt;&lt;feMergeNode in="contours"/&gt;&lt;feMergeNode in="letters"/&gt;&lt;/feMerge&gt;
+  &lt;/filter&gt;
+  &lt;filter id="halo"&gt;
+    &lt;xvg:feContour in="SourceAlpha" range="16" mode="outside" result="sdf"/&gt;
+    &lt;xvg:feGradientMap in="sdf" inputMin="0" inputMax="16" result="glow"&gt;
+      &lt;stop offset="0" stop-color="#8ecae6"/&gt;
+      &lt;stop offset="1" stop-color="#8ecae6" stop-opacity="0"/&gt;
+    &lt;/xvg:feGradientMap&gt;
+    &lt;xvg:feGradientMap in="sdf" inputMin="0.01" inputMax="3" spreadMethod="clip" result="outline"&gt;
+      &lt;stop offset="0" stop-color="white"/&gt;
+      &lt;stop offset="1" stop-color="white"/&gt;
+    &lt;/xvg:feGradientMap&gt;
+    &lt;feMerge&gt;
+      &lt;feMergeNode in="glow"/&gt;&lt;feMergeNode in="SourceGraphic"/&gt;&lt;feMergeNode in="outline"/&gt;
+    &lt;/feMerge&gt;
+  &lt;/filter&gt;
+  &lt;filter id="stream"&gt;
+    &lt;xvg:feContour in="SourceAlpha" range="120" mode="outside" outputMode="vector" result="normal"/&gt;
+    &lt;xvg:feMath in="normal" operator="vecX" result="gx"/&gt;
+    &lt;xvg:feMath in="normal" operator="vecY" result="gy"/&gt;
+    &lt;xvg:feMath in="gy" operator="negate" result="ngy"/&gt;
+    &lt;xvg:feMath in="ngy" in2="gx" operator="pack" xvg:outputMode="vector" result="tangent"/&gt;
+    &lt;xvg:feFlow fieldMode="inputVector" field="tangent" fieldStrength="1" cellWidth="4%" cellHeight="4%"
+      steps="40" combineMode="over" content="colour" outputMode="image" result="strands"/&gt;
+    &lt;feMerge&gt;&lt;feMergeNode in="strands"/&gt;&lt;feMergeNode in="SourceGraphic"/&gt;&lt;/feMerge&gt;
   &lt;/filter&gt;
 &lt;/defs&gt;
 </pre>
@@ -1565,17 +1878,10 @@ static ERR SVG_Activate(extSVG *Self)
 
 /*********************************************************************************************************************
 -ACTION-
-Deactivate: Halts all SVG animation playback and suspends frame processing.
+Deactivate: Pauses automatic SVG animation playback.
 
-This action immediately terminates any active animation playback, stopping all animation timers and suspending
-frame processing.  The SVG document will remain visible in its current state, but no further animation updates will
-occur until the object is reactivated.
-
-The deactivation process is immediate and does not affect the underlying scene graph structure.  Animation sequences
-can be resumed from their current positions by calling the #Activate() action again.
-
-This action is particularly useful for implementing pause functionality or conserving system resources when
-animations are not required.
+This action stops the animation timer and freezes the document clock.  #Seek() and user input can still update
+the displayed frame.  Call #Activate() to resume playback from the paused position.
 
 -END-
 *********************************************************************************************************************/
@@ -1605,9 +1911,9 @@ position until #Activate() is called.
 
 The document duration is the latest resolved animation end, as reported by #Duration.  If any animation has an
 unresolved or indefinite end, `SEEK::END` and `SEEK::RELATIVE` return `ERR::NoSupport`.  Start and current positions
-remain available.  Seeking backwards discards recorded event-triggered begins after the new position.  Documents
-without animations return success without rendering or invoking the callback.  The selected time can be read back
-from #Position.
+remain available.  Seeking backwards discards event-triggered begin and end instances whose input occurred after
+the new position.  Documents without animations return success without rendering or invoking the callback.
+Read #Position to obtain the selected time.
 
 -ERRORS-
 Okay
@@ -1800,6 +2106,7 @@ static ERR SVG_ParseSymbol(extSVG *Self, struct svg::ParseSymbol *Args)
       state.process_children(*symbol.tag, Args->Viewport);
       Self->AnimTimingDirty = true;
       prepare_value_animations(Self);
+      prepare_animation_input(Self);
       resolve_animations(Self);
       return ERR::Okay;
    }
@@ -2228,12 +2535,12 @@ uses for `SEEK::END` and `SEEK::RELATIVE`, accounting for begin offsets, multipl
 documents whose animations all end at or before zero, report `0`.
 
 A value of `-1` indicates that at least one animation has an indefinite or unresolved end, for instance an indefinite
-repeat without a finite bound, a begin that waits on a user event, a missing syncbase reference or a timing cycle.  In
+repeat without a finite bound, an interval that waits on user input, a missing syncbase reference or a timing cycle.  In
 this state `SEEK::END` and `SEEK::RELATIVE` are unavailable, while absolute and current seeking remain supported.
 Clients should only enable a proportional scrubber when the duration is greater than zero.
 
 The value is a snapshot of the resolved timing and does not count down during playback.  It can change when a symbol
-is instantiated through #ParseSymbol(), when a user event records a new begin instance, when a seek backwards
+is instantiated through #ParseSymbol(), when user input records a begin or end instance, when a seek backwards
 discards a recorded event instance, and when a new document is parsed.  Future event instances are not predicted.
 
 Reading this field does not start playback, render a frame or alter the #Position.
@@ -2527,20 +2834,27 @@ content.
 *********************************************************************************************************************/
 
 #include "anim_metrics.cpp"
-#include "anim_light.cpp"
-#include "anim_composite.cpp"
-#include "anim_timing.cpp"
 #include "anim_parsing.cpp"
 #include "anim_motion.cpp"
 #include "anim_transform.cpp"
-#include "anim_value.cpp"
+
 #include "gradients.cpp"
+#include "parser_css.cpp"
 #include "parser.cpp"
+#include "parser_filters.cpp"
+#include "anim_value.cpp"
+#include "anim_generated.cpp"
+#include "anim_dispatch.cpp"
+#include "anim_style.cpp"
+#include "anim_timing.cpp"
+#include "anim_input.cpp"
 
 //********************************************************************************************************************
 
 extSVG::~extSVG()
 {
+   clear_animation_input(this);
+
    if (AnimationTimer) {
       UpdateTimer(AnimationTimer, 0);
       if (Scene) UnsubscribeAction(Scene, AC::Free);

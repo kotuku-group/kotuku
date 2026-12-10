@@ -209,34 +209,99 @@ bool test_profiles_and_taper(kt::Log &Log)
 //********************************************************************************************************************
 // RK2 midpoint streamline integrator: straight lines and circular vortex accuracy.
 
+static flow_vec2 vortex_direction(double X, double Y)
+{
+   const double r = std::hypot(X, Y);
+   return (r > 1e-9) ? flow_vec2 { -Y / r, X / r } : flow_vec2 { 0.0, 1.0 };
+}
+
 bool test_rk2_integrator(kt::Log &Log)
 {
    std::vector<flow_vertex> poly;
-   auto horiz = [](double, double) -> flow_vec2 { return { 1.0, 0.0 }; };
+   int samples = 0;
+   auto horiz = [&](double, double) -> flow_vec2 {
+      samples++;
+      return { 1.0, 0.0 };
+   };
 
    flow_trace_streamline(10.0, 5.0, 4, 2.0, true, horiz, poly);
    CHECK(poly.size() IS 5, "Expected 5 vertices, got %zu", poly.size());
-   CHECK(std::abs(poly.front().X - 6.0) < 1e-12 and std::abs(poly.back().X - 14.0) < 1e-12,
-      "Bidirectional horizontal span must be [6, 14]");
-   CHECK(std::abs(poly[2].X - 10.0) < 1e-12 and poly[2].T IS 0.0, "Bidirectional seed must be centred at index 2");
-   CHECK((poly.front().T IS -1.0) and (std::abs(poly[1].T + 0.5) < 1e-12) and (poly.back().T IS 1.0),
-      "Bidirectional taper positions must run from -1 at the backward tip to 1 at the forward tip");
+   CHECK(samples IS 9, "Straight tracing must share one seed sample and use two samples per step");
+   for (size_t i = 0; i < poly.size(); i++) {
+      CHECK((poly[i].X IS (6.0 + 2.0 * double(i))) and (poly[i].Y IS 5.0)
+         and (poly[i].T IS (0.5 * double(i) - 1.0)), "Bidirectional straight vertex %zu changed", i);
+   }
 
    flow_trace_streamline(10.0, 5.0, 4, 2.0, false, horiz, poly);
    CHECK(poly.size() IS 5, "Forward trace must have 5 vertices");
-   CHECK(std::abs(poly.front().X - 10.0) < 1e-12 and std::abs(poly.back().X - 18.0) < 1e-12,
-      "Forward horizontal span must be [10, 18]");
-   CHECK((poly.front().T IS 0.0) and (poly.back().T IS 1.0), "Forward taper positions must run from 0 to 1");
+   for (size_t i = 0; i < poly.size(); i++) {
+      CHECK((poly[i].X IS (10.0 + 2.0 * double(i))) and (poly[i].Y IS 5.0)
+         and (poly[i].T IS (0.25 * double(i))), "Forward straight vertex %zu changed", i);
+   }
 
-   // Circular vortex field: (-y/r, x/r).  Starting at (10, 0), RK2 keeps radius close to 10.
-   auto vortex = [](double X, double Y) -> flow_vec2 {
-      const double r = std::hypot(X, Y);
-      return (r > 1e-9) ? flow_vec2 { -Y / r, X / r } : flow_vec2 { 0.0, 1.0 };
-   };
-   flow_trace_streamline(10.0, 0.0, 20, 0.5, false, vortex, poly);
+   flow_trace_streamline(10.0, 0.0, 20, 0.5, false, vortex_direction, poly);
+   CHECK(poly.size() IS 21, "A gently curving vortex must use one segment per step");
    const double end_r = std::hypot(poly.back().X, poly.back().Y);
    CHECK(std::abs(end_r - 10.0) < 0.01, "RK2 vortex radius drift too large: %g", end_r);
 
+   return true;
+}
+
+//********************************************************************************************************************
+// Tight turns add vertices, preserve overall length and taper, and reduce drift from the circular path.
+
+bool test_adaptive_vortex(kt::Log &Log)
+{
+   constexpr int STEPS = 9;
+   constexpr double RADIUS = 2.0, STEP_LENGTH = 1.5;
+   std::vector<flow_vertex> poly;
+   flow_trace_streamline(RADIUS, 0.0, STEPS, STEP_LENGTH, true, vortex_direction, poly);
+   CHECK((poly.size() > STEPS + 1) and (poly.size() <= STEPS * FLOW_MAX_SUBDIV + 1),
+      "Unexpected vertex count for the tight vortex: %zu", poly.size());
+   CHECK((poly.front().T IS -1.0) and (poly.back().T IS 1.0), "Taper must span both halves of the vortex");
+
+   double arc_length = 0.0, adaptive_drift = 0.0;
+   for (size_t i = 0; i < poly.size(); i++) {
+      const auto &vertex = poly[i];
+      adaptive_drift = std::max(adaptive_drift, std::abs(std::hypot(vertex.X, vertex.Y) - RADIUS));
+      if (i > 0) {
+         const auto &prev = poly[i - 1];
+         CHECK(vertex.T > prev.T, "Taper must strictly increase at vertex %zu", i);
+         arc_length += std::hypot(vertex.X - prev.X, vertex.Y - prev.Y);
+      }
+   }
+   CHECK(std::abs(arc_length - STEPS * STEP_LENGTH) < 1e-12, "Subdivision changed strand length: %g", arc_length);
+
+   flow_vec2 fixed { RADIUS, 0.0 };
+   double fixed_drift = 0.0;
+   for (int i = 0; i < STEPS - (STEPS / 2); i++) {
+      const auto start = vortex_direction(fixed.X, fixed.Y);
+      const auto mid = vortex_direction(fixed.X + 0.5 * STEP_LENGTH * start.X, fixed.Y + 0.5 * STEP_LENGTH * start.Y);
+      fixed.X += STEP_LENGTH * mid.X;
+      fixed.Y += STEP_LENGTH * mid.Y;
+      fixed_drift = std::max(fixed_drift, std::abs(std::hypot(fixed.X, fixed.Y) - RADIUS));
+   }
+   CHECK(adaptive_drift < 0.1 * fixed_drift, "Adaptive radial drift %g exceeds 10%% of fixed-step drift %g",
+      adaptive_drift, fixed_drift);
+   return true;
+}
+
+//********************************************************************************************************************
+// The midpoint and end each turn four degrees from the start, in opposite directions.
+
+bool test_adaptive_inflection(kt::Log &Log)
+{
+   auto inflection = [](double X, double) -> flow_vec2 {
+      double angle = 0.0;
+      if (X > 0.75) angle = -4.0;
+      else if (X > 0.25) angle = 4.0;
+      angle *= FLOW_DEG_TO_RAD;
+      return { std::cos(angle), std::sin(angle) };
+   };
+   std::vector<flow_vertex> poly;
+   flow_trace_streamline(0.0, 0.0, 1, 1.0, false, inflection, poly);
+   CHECK(poly.size() > 2, "The midpoint-to-end turn must trigger subdivision");
+   CHECK((poly.front().T IS 0.0) and (poly.back().T IS 1.0), "Forward subdivision must preserve the taper span");
    return true;
 }
 
@@ -270,6 +335,29 @@ bool test_streamline_separation(kt::Log &Log)
    CHECK((poly.front().T IS -1.0) and (poly.back().T IS 1.0), "Taper must span the surviving trace");
    flow_trace_streamline(1.0, 0.0, 8, 2.0, true, horizontal, poly, clear);
    CHECK(poly.empty(), "A seed within the spacing limit must be rejected");
+   return true;
+}
+
+//********************************************************************************************************************
+// Indexed lines stop both halves inside their first macro step, with two surviving substeps on either side.
+
+bool test_adaptive_separation(kt::Log &Log)
+{
+   flow_separation spacing(0.1);
+   for (const double y : { -1.0, 1.0 }) {
+      const std::array<flow_vertex, 2> blocker { flow_vertex{ 0.0, y, 0.0 }, flow_vertex{ 4.0, y, 1.0 } };
+      CHECK(spacing.add(blocker), "The separating line must fit in the index");
+   }
+
+   std::vector<flow_vertex> poly;
+   auto clear = [&](double AX, double AY, double BX, double BY) {
+      return spacing.allows({ { AX, AY }, { BX, BY } });
+   };
+   flow_trace_streamline(2.0, 0.0, 9, 1.5, true, vortex_direction, poly, clear);
+   CHECK(poly.size() IS 5, "The curved trace must stop after two clear substeps in each direction");
+   for (size_t i = 0; i < poly.size(); i++) {
+      CHECK(std::abs(poly[i].T - (0.5 * double(i) - 1.0)) < 1e-12, "Wrong taper at surviving vertex %zu", i);
+   }
    return true;
 }
 
@@ -997,7 +1085,10 @@ void filter_flow_unit_tests(int &Passed, int &Total)
       { "direction_modes", flow_tests::test_direction_modes },
       { "profiles_and_taper", flow_tests::test_profiles_and_taper },
       { "rk2_integrator", flow_tests::test_rk2_integrator },
+      { "adaptive_vortex", flow_tests::test_adaptive_vortex },
+      { "adaptive_inflection", flow_tests::test_adaptive_inflection },
       { "streamline_separation", flow_tests::test_streamline_separation },
+      { "adaptive_separation", flow_tests::test_adaptive_separation },
       { "dense_streamline_separation", flow_tests::test_dense_streamline_separation },
       { "seeding_and_order", flow_tests::test_seeding_and_order },
       { "blend_direction", flow_tests::test_blend_direction },

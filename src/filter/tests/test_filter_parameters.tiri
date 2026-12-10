@@ -161,19 +161,18 @@ end
    check producer.acSetKey('Jitter', 'consumer 0 1')
    assert(rejected(scene), 'A cycle through parameter maps must be rejected')
 
-   -- Moving the producer to another filter detaches both sides of the binding.
+   -- Deleting the producer detaches both sides of the binding.
 
-   producer.owner = other
-   local err, value = getKey(producer, '')
-   assert((value ?? '') is '', f'The moved producer must lose its own bindings, got {value}')
-   assert(consumer.acGetKey('Jitter') is ERR_Search, 'The consumer must lose its binding to the moved producer')
+   producer.free()
+   assert(consumer.acGetKey('Jitter') is ERR_Search, 'The consumer must lose its binding to the deleted producer')
    assert(not rejected(scene), 'The detached consumer must draw')
 
    check consumer.acSetKey('Jitter', 'SourceAlpha 0 1 alpha')
    assert(not rejected(scene), 'A standard source must be accepted as a producer')
-   check filter.acClear()
-   err, value = getKey(filter, '')
-   assert((value ?? '') is '', f'Clearing the filter must remove its parameter table, got {value}')
+   consumer.free()
+   local err, value = getKey(filter, '')
+   assert((err is ERR_Okay) and ((value ?? '') is ''),
+      f'Deleting the last mapped effect must remove its binding, got {value}')
 end
 
 ----------------------------------------------------------------------------------------------------------------------

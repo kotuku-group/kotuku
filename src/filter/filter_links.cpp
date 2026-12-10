@@ -16,6 +16,13 @@ ERR filter_input_error(const extFilterEffect *Effect, filter_input_role Role, si
       return Error;
    }
 
+   if (Role IS filter_input_role::CURVE_PARAM) {
+      const auto slot = find_filter_curve_slot(Effect, curve_input_slot(Slot));
+      log.warning("%s #%d %s map[%zu]: %s (producer #%d).", class_name, Effect->UID, slot ? slot->Name : "Curve",
+         curve_input_map(Slot), Reason, Producer);
+      return Error;
+   }
+
    if ((Role IS filter_input_role::MERGE) or (Role IS filter_input_role::PARAMETER) or
        (Role IS filter_input_role::PARTICLE)) {
       const auto field = (Role IS filter_input_role::MERGE) ? "SourceList" :
@@ -97,6 +104,7 @@ void clear_filter_references(extFilterEffect *Effect, objFilterEffect *Producer)
 
    if (Effect->classID() IS CLASSID::MERGEFX) clear_mergefx_references(Effect, Producer);
    if (Effect->classID() IS CLASSID::SCATTERFX) clear_scatterfx_references(Effect, Producer);
+   if (Effect->classID() IS CLASSID::FEEDBACKFX) clear_feedbackfx_references(Effect, Producer);
 
    if (auto extension = Effect->FilterExtension; extension) {
       for (auto &input : extension->Inputs) {
@@ -105,6 +113,7 @@ void clear_filter_references(extFilterEffect *Effect, objFilterEffect *Producer)
             if (input.Contract.Optional and (input.Source IS VSF::REFERENCE)) input.Source = VSF::NONE;
          }
       }
+      detach_filter_curves(Effect, Producer);
    }
 }
 
@@ -123,13 +132,15 @@ void update_filter_links(extVectorFilter *Filter)
 }
 
 //********************************************************************************************************************
-// Removes an effect from its filter and clears all references to it held by the remaining effects.
+// Removes an effect from its filter and clears all references to it held by the remaining effects.  A retained
+// feedback frame is released while its storage is still charged to the filter.
 
 void unlink_filter_effect(extFilterEffect *Effect)
 {
    auto filter = Effect->Filter;
    if (not filter) return;
 
+   release_feedbackfx_state(Effect);
    std::erase(filter->Effects, Effect);
    for (auto consumer : filter->Effects) clear_filter_references(consumer, Effect);
    std::erase_if(filter->ParamMaps, [&](const filter_param_binding &Binding) {
@@ -138,6 +149,11 @@ void unlink_filter_effect(extFilterEffect *Effect)
       effect_modified(Binding.Consumer);
       return true;
    });
+   clear_curve_references(filter, Effect);
+
+   // Free the removed effect's cached results.  Any that are pinned by an aborted draw age out of the cache.
+
+   if (filter->StepCache) filter->SurfaceBytes -= filter->StepCache->evict_effect(Effect->UID);
 
    Effect->Filter = nullptr;
    Effect->Prev = Effect->Next = nullptr;

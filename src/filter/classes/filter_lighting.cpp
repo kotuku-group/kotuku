@@ -1,29 +1,7 @@
 /*********************************************************************************************************************
 
-The light-source rendering code is copyright 2012 The Android Open Source Project.  The use of that source code is
-governed as follows.
-
-Copyright (c) 2011 Google Inc. All rights reserved.
-
-Redistribution and use in source and binary forms, with or without modification, are permitted provided that the
-following conditions are met:
-
-* Redistributions of source code must retain the above copyright  notice, this list of conditions and the following
-disclaimer.
-
-* Redistributions in binary form must reproduce the above copyright notice, this list of conditions and the
-following disclaimer in the documentation and/or other materials provided with the distribution.
-
-* Neither the name of the copyright holder nor the names of its contributors may be used to endorse or promote
-products derived from this software without specific prior written permission.
-
-THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES,
-INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
-DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
-SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
-SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY,
-WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE
-USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+The source code of the Kotuku project is made publicly available under the terms described in the LICENSE.TXT file
+that is distributed with this package.  Please refer to it for further information on licensing.
 
 **********************************************************************************************************************
 
@@ -211,6 +189,8 @@ terms and several light sources; refer to the SVG class for details.
 
 *********************************************************************************************************************/
 
+#include "../filter_ao.h"
+#include "../filter_lighting_env.h"
 #include "../filter_local_shadows.h"
 
 #ifdef _MSC_VER
@@ -288,6 +268,7 @@ constexpr LFX DEFAULT_FEATURES = LFX::DETAIL|LFX::SHARPEN|LFX::SPECULAR_AA;
 constexpr double DEFAULT_CAVITY   = 0.25; // Occlusion per unit of curvature
 constexpr double DEFAULT_DETAIL   = 1.5;  // Slope multiplier for fine detail
 constexpr double DEFAULT_PENUMBRA = 2.0;  // Degrees either side of the light's elevation
+constexpr double DEFAULT_AO_RADIUS = 16.0; // Heightfield AO ray length, in primitive units
 
 // Limits of the Exponent field, which also bound the exponents derived from a roughness map.
 
@@ -318,6 +299,22 @@ static double exponent_roughness(double Exponent)
 struct albedo_sample {
    float r, g, b, a;
 };
+
+// Reuse the sRGB transfer function on magnitudes so subtractive lights use the same curve as positive lights.
+
+static inline float signed_srgb_to_linear(float Value)
+{
+   const float magnitude = glLinearRGB.f_convert(std::abs(Value));
+   return std::copysign(std::min(magnitude, std::numeric_limits<float>::max()), Value);
+}
+
+static inline FRGB linear_light_colour(FRGB Colour)
+{
+   Colour.Red = signed_srgb_to_linear(Colour.Red);
+   Colour.Green = signed_srgb_to_linear(Colour.Green);
+   Colour.Blue = signed_srgb_to_linear(Colour.Blue);
+   return Colour;
+}
 
 // A configured light source.  Geometry is in the filter's primitive units.  The first light of an effect also holds the
 // value of the Intensity field.  An effect that has no configured light uses the implicit light, a distant light whose
@@ -429,7 +426,8 @@ struct lit_light {
 //********************************************************************************************************************
 
 enum lighting_param : uint16_t {
-   LIGHTING_PARAM_ANISOTROPY, LIGHTING_PARAM_ANISOTROPY_ANGLE, LIGHTING_PARAM_METALNESS
+   LIGHTING_PARAM_ANISOTROPY, LIGHTING_PARAM_ANISOTROPY_ANGLE, LIGHTING_PARAM_METALNESS,
+   LIGHTING_PARAM_SPECULAR_CONSTANT, LIGHTING_PARAM_REFLECTIVITY, LIGHTING_PARAM_REFLECTION_BLUR
 };
 
 static constexpr std::array glLightingParams {
@@ -439,18 +437,29 @@ static constexpr std::array glLightingParams {
       filter_param_kind::DOUBLE, filter_param_cadence::PIXEL,
       -std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity() },
    filter_param_desc { "Metalness", "metalness", LIGHTING_PARAM_METALNESS,
+      filter_param_kind::DOUBLE, filter_param_cadence::PIXEL, 0.0, 1.0 },
+   filter_param_desc { "SpecularConstant", "specularConstant", LIGHTING_PARAM_SPECULAR_CONSTANT,
+      filter_param_kind::DOUBLE, filter_param_cadence::PIXEL, 0.0, std::numeric_limits<double>::infinity() },
+   filter_param_desc { "Reflectivity", "reflectivity", LIGHTING_PARAM_REFLECTIVITY,
+      filter_param_kind::DOUBLE, filter_param_cadence::PIXEL, 0.0, std::numeric_limits<double>::infinity() },
+   filter_param_desc { "ReflectionBlur", "reflectionBlur", LIGHTING_PARAM_REFLECTION_BLUR,
       filter_param_kind::DOUBLE, filter_param_cadence::PIXEL, 0.0, 1.0 }
 };
 
 struct lighting_material {
    double Metalness;
+   double SpecularConstant, Reflectivity;
+   float ReflectionBlur;
    double BrushX = 1.0, BrushY = 0.0;
    double AlongScale = 1.0, AcrossScale = 1.0;
    bool Anisotropic;
    bool Active;
 
-   lighting_material(double Metalness, double Anisotropy, double Angle, bool OtherTerms) :
-      Metalness(Metalness), Anisotropic(Anisotropy > 0.0), Active(OtherTerms or Anisotropic or (Metalness > 0.0)) {
+   lighting_material(double Metalness, double Anisotropy, double Angle, double SpecularConstant, double Reflectivity,
+      double ReflectionBlur, bool OtherTerms) :
+      Metalness(Metalness), SpecularConstant(SpecularConstant), Reflectivity(Reflectivity),
+      ReflectionBlur(float(ReflectionBlur)), Anisotropic(Anisotropy > 0.0),
+      Active(OtherTerms or Anisotropic or (Metalness > 0.0)) {
       if (Anisotropic) {
          // Keep the geometric mean of the exponents and limit the stretch to a factor of ten.
          AcrossScale = 1.0 - (0.9 * Anisotropy);
@@ -461,6 +470,9 @@ struct lighting_material {
       }
    }
 };
+
+static ERR bind_lighting_xml(const extFilterEffect &Effect, filter_xml_element &Element,
+   const filter_positions &Positions, size_t Consumer, std::span<filter_xml_element> Graph);
 
 class extLightingFX : public extFilterEffect {
    public:
@@ -499,6 +511,8 @@ class extLightingFX : public extFilterEffect {
    double Anisotropy = 0;              // COMBINED: stretches the highlight across the brush direction, 0 - 1
    double AnisotropyAngle = 0;         // COMBINED: direction of the brushing in degrees, measured as an azimuth
    bool   WrapShadows = false;         // True if wrapped faces take shadows from the raised light, set per draw
+   double AORadius = DEFAULT_AO_RADIUS; // Maximum heightfield AO ray length, in primitive units
+   double AOStrength = 0;              // Multiplier of the heightfield AO on indirect light
 
    // MATCAP (COMBINED type only).  The matcap is a bitmap, from MatcapImage or the client, or the result of the
    // effect bound to the MatcapEffect slot.  Only one source is set at a time.
@@ -507,22 +521,29 @@ class extLightingFX : public extFilterEffect {
    std::string MatcapPath;              // Path used to load the image
    std::string MatcapRef;               // Document-relative path supplied by the SVG parser
    bool   MatcapPinned = false;         // True if Matcap is a client bitmap that holds our strong pin
-   const float *MatcapTexels = nullptr; // Premultiplied RGB0 in the filter's colour space, or nullptr; per draw
-   int    MatcapWidth = 0, MatcapHeight = 0; // Dimensions of MatcapTexels, set per draw
-   MTC    MatcapMode = MTC::REFLECT;   // The matcap is a reflection, or the diffuse light
-   bool   LitSphere = false;           // True if MatcapTexels is the diffuse light, set per draw
+   std::atomic_bool MatcapExposed = false; // Reading the loaded bitmap gives the client access to change it
+   MTC    MatcapMode = MTC::REFLECT;
+   MTP    MatcapProjection = MTP::SPHERE;
+   point3 MatcapAxis = { 0, 1, 0 };
+   double MatcapBrightness = 1.0, MatcapSaturation = 1.0, MatcapRotation = 0;
+   double Reflectivity = 1.0, ReflectionBlur = 0;
+   lighting_env::env_pyramid MatcapCache;
+   lighting_env::env_options MatcapCacheOptions;
+   bool   MatcapCacheLinear = false;
+   const lighting_env::env_pyramid *MatcapEnv = nullptr; // Prepared environment for this draw
+   bool   LitSphere = false;                            // True if MatcapEnv replaces direct diffuse light
 
    // Named input slots.  The planner keeps their order, and the members below refer to them by name.
 
    std::array<filter_named_input, 4> MapInputs = {{
-      { "NormalMap", { .ContributesRegion = false, .Optional = true } },
+      { "NormalMap", { .ContributesRegion = false, .Optional = true }, "xvg:normalMap", true },
       { "OcclusionMap", { .Kind = filter_input_kind::SCALAR_MAP, .ContributesRegion = false, .Optional = true,
          .XChannel = filter_map_channel::RED, .Transfer = filter_map_transfer::STORED, .Fallback = { 1.0f, 0.0f },
-         .TransparentFallback = true } },
+         .TransparentFallback = true }, "xvg:occlusionMap", true },
       // The fallback is replaced per draw with the roughness of the Exponent field (see exponent_roughness()).
       { "RoughnessMap", { .Kind = filter_input_kind::SCALAR_MAP, .ContributesRegion = false, .Optional = true,
          .XChannel = filter_map_channel::RED, .Transfer = filter_map_transfer::STORED, .Fallback = { 0.0f, 0.0f },
-         .TransparentFallback = true } },
+         .TransparentFallback = true }, "xvg:roughnessMap", true },
       // Every output pixel can read any part of the matcap, so the producer's entire subregion must be rendered.
       { "Matcap", { .ContributesRegion = false, .Optional = true, .WholeProducer = true } }
    }};
@@ -536,7 +557,8 @@ class extLightingFX : public extFilterEffect {
       .Params = glLightingParams,
       .ParamsActive = [](const extFilterEffect *Effect) {
          return ((const extLightingFX *)Effect)->Type IS LT::COMBINED;
-      }
+      },
+      .BindXML = bind_lighting_xml
    };
 
    // Only the COMBINED type reads the matcap, so a binding on another type is ignored when planning.
@@ -569,6 +591,8 @@ class extLightingFX : public extFilterEffect {
       Matcap = nullptr;
       MatcapPath.clear();
       MatcapRef.clear();
+      MatcapCache = {};
+      MatcapExposed.store(false, std::memory_order_relaxed);
    }
 
    // Clears the binding of MatcapEffect, which the matcap bitmap replaces.
@@ -681,19 +705,21 @@ class extLightingFX : public extFilterEffect {
    inline void enhanced_material(const point3 &, const point3 &, double, double, const point3 &, const FRGB &,
       const albedo_sample &, uint8_t *, uint8_t, uint8_t, uint8_t, uint8_t, double, double, double, double,
       const lighting_material &);
-   LIGHT_INLINE void apply_reflectance(const point3 &, const albedo_sample &, double, double, double &, double &,
-      double &);
+   LIGHT_INLINE void apply_reflectance(const point3 &, const albedo_sample &, double, const lighting_material &,
+      double &, double &, double &);
+   inline void add_environment_diffuse(const point3 &, double, double, double &, double &, double &) const;
    LIGHT_INLINE void write_lit(const albedo_sample &, double, double, double, double, double, double, double,
       uint8_t *, uint8_t, uint8_t, uint8_t, uint8_t);
    inline void enhanced_lights(const struct lit_surface &, const point3 &, const point3 &, double, double,
       const albedo_sample &, int, int, float, float, float, uint8_t *, uint8_t, uint8_t, uint8_t, uint8_t,
       const lighting_material &);
-   inline void sample_matcap(const point3 &, float *) const;
+   inline lighting_env::texel sample_matcap(const point3 &, float, bool) const;
    inline uint8_t encode_channel(double, bool);
    template <bool SPECULAR, class LIGHT> void render_svg_rows(int, int, const objBitmap *, const map_height &, int,
       int, LIGHT);
    void render_svg(int, int, const objBitmap *, const lit_light &, double, const map_height &, int, int);
    double reach(filter_surface_format) const;
+   double ao_radius() const;
 
    // The number of lights that a draw renders.  Only the COMBINED type accepts more than one; the guard covers a
    // type that was changed by direct access to the field.
@@ -754,8 +780,11 @@ class extLightingFX : public extFilterEffect {
    // An active map requires positive strength and indirect light from the ambient colour or the combined matcap.
 
    bool reads_occlusion() const {
-      return OcclusionMap.Reference and (OcclusionStrength > 0) and
-         (has_ambient() or ((Type IS LT::COMBINED) and has_matcap()));
+      return OcclusionMap.Reference and (OcclusionStrength > 0) and has_indirect_light();
+   }
+
+   bool has_indirect_light() const {
+      return has_ambient() or ((Type IS LT::COMBINED) and has_matcap());
    }
 
    // A roughness map varies the specular highlight, so only the specular and combined types read it.
@@ -815,7 +844,7 @@ class extLightingFX : public extFilterEffect {
    ERR draw_enhanced(const filter_surface_view &, const filter_surface_view *, const filter_surface_view *,
       const filter_map_view *, const filter_map_view *, std::span<lit_light>, double, const map_height &, double, int,
       int);
-   ERR prepare_matcap();
+   ERR prepare_matcap(lighting_env::env_pyramid &, bool);
    template <class DELTA, class COLOUR, class FALLOFF>
    void render_enhanced(int, int, const struct lit_surface &, int, float *, DELTA, COLOUR, FALLOFF);
 };
@@ -1022,32 +1051,15 @@ LIGHT_INLINE void extLightingFX::enhanced_specular(const point3 &Normal, const p
 // in image orientation, so the top of the matcap colours faces that turn towards the top of the image.  The result is
 // premultiplied by the matcap's alpha.
 
-// Texels are stored as four floats, red, green, blue and an unused fourth, so that the channels can be interpolated
-// together as one vector.
+// A sphere looks up the surface normal.  A panorama looks up either the reflected view or the normal, depending on
+// whether it is supplying specular or diffuse light.
 
-inline void extLightingFX::sample_matcap(const point3 &Normal, float *Result) const
+inline lighting_env::texel extLightingFX::sample_matcap(const point3 &Normal, float Blur, bool Reflect) const
 {
-   if ((not std::isfinite(Normal.x)) or (not std::isfinite(Normal.y))) {
-      std::fill_n(Result, 4, 0.0f);
-      return;
-   }
-
-   const int last_x = MatcapWidth - 1, last_y = MatcapHeight - 1;
-   const float u = std::clamp((float(Normal.x) * 0.5f) + 0.5f, 0.0f, 1.0f) * float(last_x);
-   const float v = std::clamp((float(Normal.y) * 0.5f) + 0.5f, 0.0f, 1.0f) * float(last_y);
-   const int x0 = int(u), y0 = int(v);
-   const int x1 = std::min(x0 + 1, last_x), y1 = std::min(y0 + 1, last_y);
-   const float fx = u - float(x0), fy = v - float(y0);
-
-   const float *r0 = MatcapTexels + (std::ptrdiff_t(y0) * MatcapWidth * 4);
-   const float *r1 = MatcapTexels + (std::ptrdiff_t(y1) * MatcapWidth * 4);
-   const float *t00 = r0 + (x0 * 4), *t01 = r0 + (x1 * 4);
-   const float *t10 = r1 + (x0 * 4), *t11 = r1 + (x1 * 4);
-   for (int c=0; c < 4; c++) {
-      const float top = t00[c] + ((t01[c] - t00[c]) * fx);
-      const float bottom = t10[c] + ((t11[c] - t10[c]) * fx);
-      Result[c] = top + ((bottom - top) * fy);
-   }
+   const lighting_env::direction direction{ float(Normal.x), float(Normal.y), float(Normal.z) };
+   if (not MatcapEnv->Equirectangular) return lighting_env::sample_env_sphere(*MatcapEnv, direction, Blur);
+   return lighting_env::sample_env_equirect(*MatcapEnv,
+      Reflect ? lighting_env::reflection_direction(direction) : direction, Blur);
 }
 
 //********************************************************************************************************************
@@ -1083,13 +1095,14 @@ inline void extLightingFX::enhanced_ambient(const point3 &Normal, const point3 &
 // is weighted by the albedo's coverage separately.
 
 LIGHT_INLINE void extLightingFX::apply_reflectance(const point3 &Mean, const albedo_sample &Albedo, double Indirect,
-   double Metalness, double &SR, double &SG, double &SB)
+   const lighting_material &Material, double &SR, double &SG, double &SB)
 {
+   const double metalness = Material.Metalness;
    const double coverage = Albedo.a;
    const double base = (Fresnel > 0) ? Fresnel : 1.0;
-   double fr = base + (Metalness * ((Albedo.r * coverage) - base));
-   double fg = base + (Metalness * ((Albedo.g * coverage) - base));
-   double fb = base + (Metalness * ((Albedo.b * coverage) - base));
+   double fr = base + (metalness * ((Albedo.r * coverage) - base));
+   double fg = base + (metalness * ((Albedo.g * coverage) - base));
+   double fb = base + (metalness * ((Albedo.b * coverage) - base));
    double grazing = 0;
 
    if (Fresnel > 0) {
@@ -1105,14 +1118,13 @@ LIGHT_INLINE void extLightingFX::apply_reflectance(const point3 &Mean, const alb
    SG *= fg;
    SB *= fb;
 
-   if ((MatcapTexels) and (not LitSphere) and (coverage > 0)) {
-      alignas(16) float matcap[4];
-      sample_matcap(Mean, matcap);
+   if (MatcapEnv and (not LitSphere) and (coverage > 0) and (Material.Reflectivity > 0)) {
+      const auto matcap = sample_matcap(Mean, Material.ReflectionBlur, true);
 
-      const double weight = Indirect * coverage;
-      double cr = base + (Metalness * (Albedo.r - base));
-      double cg = base + (Metalness * (Albedo.g - base));
-      double cb = base + (Metalness * (Albedo.b - base));
+      const double weight = (Indirect * coverage) * Material.Reflectivity;
+      double cr = base + (metalness * (Albedo.r - base));
+      double cg = base + (metalness * (Albedo.g - base));
+      double cb = base + (metalness * (Albedo.b - base));
 
       cr += (1.0 - cr) * grazing;
       cg += (1.0 - cg) * grazing;
@@ -1121,6 +1133,21 @@ LIGHT_INLINE void extLightingFX::apply_reflectance(const point3 &Mean, const alb
       SG += matcap[1] * cg * weight;
       SB += matcap[2] * cb * weight;
    }
+}
+
+//********************************************************************************************************************
+// The irradiance is an additional indirect diffuse light.  The albedo is applied when writing the result.
+
+inline void extLightingFX::add_environment_diffuse(const point3 &Normal, double KD, double Indirect,
+   double &DR, double &DG, double &DB) const
+{
+   if ((not MatcapEnv) or (MatcapEnv->DiffuseLevel < 0) or (KD <= 0) or (Indirect <= 0)) return;
+   const lighting_env::direction direction{ float(Normal.x), float(Normal.y), float(Normal.z) };
+   const auto light = lighting_env::sample_env_diffuse(*MatcapEnv, direction);
+   const double scale = KD * Indirect;
+   DR += light[0] * scale;
+   DG += light[1] * scale;
+   DB += light[2] * scale;
 }
 
 //********************************************************************************************************************
@@ -1197,11 +1224,11 @@ inline void extLightingFX::enhanced_material(const point3 &Normal, const point3 
    const point3 half_dir = point3::half_vector(STL);
 
    const double nl = Normal.dot(STL);
+   const double kd = Constant * (1.0 - Material.Metalness);
    double dr, dg, db;
    if (LitSphere) {
-      alignas(16) float light[4];
-      sample_matcap(Normal, light);
-      const double scale = Constant * (1.0 - Material.Metalness) * Cavity * lit_sphere_shadow(Shadow, nl, WrapBlend);
+      const auto light = sample_matcap(Normal, 0, false);
+      const double scale = kd * Cavity * lit_sphere_shadow(Shadow, nl, WrapBlend);
       dr = light[0] * scale;
       dg = light[1] * scale;
       db = light[2] * scale;
@@ -1214,18 +1241,19 @@ inline void extLightingFX::enhanced_material(const point3 &Normal, const point3 
       }
 
       const double lit = std::max(0.0, (nl + Wrap) * WrapScale);
-      const double diffuse = Constant * (1.0 - Material.Metalness) * lit * diffuse_occlusion;
+      const double diffuse = kd * lit * diffuse_occlusion;
       dr = diffuse * Light.Red;
       dg = diffuse * Light.Green;
       db = diffuse * Light.Blue;
+      add_environment_diffuse(Normal, kd, Cavity, dr, dg, db);
    }
 
    const double exponent = Material.Anisotropic ? anisotropic_exponent(Mean, half_dir, Exponent, Material) : Exponent;
-   const double specular = SpecularConstant * Gain * std::pow(std::max(0.0, Mean.dot(half_dir)), exponent) *
+   const double specular = Material.SpecularConstant * Gain * std::pow(std::max(0.0, Mean.dot(half_dir)), exponent) *
       Occlusion;
 
    double sr = specular * Light.Red, sg = specular * Light.Green, sb = specular * Light.Blue;
-   apply_reflectance(Mean, Albedo, Cavity, Material.Metalness, sr, sg, sb);
+   apply_reflectance(Mean, Albedo, Cavity, Material, sr, sg, sb);
    write_lit(Albedo, Cavity, dr, dg, db, sr, sg, sb, Output, R, G, B, A);
 }
 
@@ -1372,6 +1400,10 @@ ERR extLightingFX::draw()
 
    Linear = effect_colour_space(this) IS VCS::LINEAR_RGB;
    LightColour = Linear ? LinearColour : Colour;
+   if (Linear and (Type != LT::COMBINED) and ((Colour.Red < 0) or (Colour.Green < 0) or (Colour.Blue < 0))) {
+      LightColour = Colour;
+      glLinearRGB.convert(LightColour);
+   }
 
    const double scale = Filter->Render->uniform_scale();
 
@@ -1651,7 +1683,8 @@ the light is changed, so the light is unchanged if an error is returned.
 
 <list type="bullet">
 <li>`Colour` replaces the effect's #Colour for this light if `Flags` includes `COLOUR`.  It is in the same colour space
-as #Colour, and its alpha is ignored.  Without the flag the light uses the effect's #Colour.</li>
+as #Colour, and its alpha is ignored.  Without the flag the light uses the effect's #Colour.  Negative colour
+channels subtract light in the `COMBINED` type.</li>
 <li>`Intensity` multiplies the light's colour, as #Intensity does for the first light.  It must be zero or greater.</li>
 <li>`Range` is the distance at which a point or spot light fades to nothing, in the units of its z coordinate.  Zero
 means that the light is unlimited.  A distant light cannot have a range.</li>
@@ -1711,8 +1744,7 @@ static ERR LIGHTINGFX_SetLightOptions(extLightingFX *Self, struct lt::SetLightOp
    light.HasColour = has_colour;
    if (has_colour) {
       light.Colour = { options.Colour.Red, options.Colour.Green, options.Colour.Blue, 1.0f };
-      light.LinearColour = light.Colour;
-      glLinearRGB.convert(light.LinearColour);
+      light.LinearColour = linear_light_colour(light.Colour);
    }
    else light.Colour = light.LinearColour = { 1.0f, 1.0f, 1.0f, 1.0f };
 
@@ -2041,6 +2073,50 @@ static ERR LIGHTINGFX_SET_AnisotropyAngle(extLightingFX *Self, double Value)
 /*********************************************************************************************************************
 
 -FIELD-
+AORadius: Maximum distance for heightfield ambient occlusion.
+
+The radius is measured in primitive units and is limited to 128 device pixels when rendered.  The default is 16.
+The value must be finite and non-negative.  The enhanced pipeline traces the radius when #AOStrength is positive.
+
+*********************************************************************************************************************/
+
+static ERR LIGHTINGFX_GET_AORadius(extLightingFX *Self, double &Value)
+{
+   Value = Self->AORadius;
+   return ERR::Okay;
+}
+
+static ERR LIGHTINGFX_SET_AORadius(extLightingFX *Self, double Value)
+{
+   if ((not std::isfinite(Value)) or (Value < 0)) return ERR::OutOfRange;
+   return update_effect(Self, Self->AORadius, Value);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+AOStrength: Scales heightfield ambient occlusion of indirect light.
+
+The enhanced pipeline traces the heightfield within #AORadius to darken ambient and matcap light.  The value
+must be finite and non-negative.  The default of 0 disables tracing.
+
+*********************************************************************************************************************/
+
+static ERR LIGHTINGFX_GET_AOStrength(extLightingFX *Self, double &Value)
+{
+   Value = Self->AOStrength;
+   return ERR::Okay;
+}
+
+static ERR LIGHTINGFX_SET_AOStrength(extLightingFX *Self, double Value)
+{
+   if ((not std::isfinite(Value)) or (Value < 0)) return ERR::OutOfRange;
+   return update_effect(Self, Self->AOStrength, Value);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
 Cavity: Strength of the darkening applied to creases and pits by the `CAVITY` feature.
 
 Concave areas of the surface receive less light in proportion to their curvature, multiplied by this value.  The
@@ -2080,8 +2156,7 @@ static ERR LIGHTINGFX_SET_Colour(extLightingFX *Self, FRGB *Value)
    if (Value) Self->Colour = *Value;
    else Self->Colour.Alpha = 0;
 
-   Self->LinearColour = Self->Colour;
-   glLinearRGB.convert(Self->LinearColour);
+   Self->LinearColour = linear_light_colour(Self->Colour);
    effect_modified(Self);
    return ERR::Okay;
 }
@@ -2289,7 +2364,8 @@ and, if #Fresnel is set, it is weak where the surface faces the viewer and stron
 the albedo's alpha, reduced by the `CAVITY` feature, and is not affected by shadows or by the light.  To show the
 reflection alone, set #SpecularConstant to zero.  The diffuse and specular types ignore the matcap.
 
-Set #MatcapMode to `LIGHT` to use the matcap as the diffuse light instead of as a reflection.
+Use #MatcapProjection to select an equirectangular panorama.  Set #MatcapMode to `LIGHT` for diffuse light alone
+or to `ENVIRONMENT` for both diffuse irradiance and specular reflection.
 
 Setting this field to a bitmap replaces any matcap that was loaded from #MatcapPath or bound with #MatcapEffect, and
 clears both of those fields.  The bitmap must be initialised and use 32 bits per pixel; otherwise
@@ -2306,6 +2382,7 @@ cannot be written by #XMLDef.
 
 static ERR LIGHTINGFX_GET_Matcap(extLightingFX *Self, objBitmap **Value)
 {
+   if (Self->MatcapImage) Self->MatcapExposed.store(true, std::memory_order_relaxed);
    *Value = Self->Matcap;
    return ERR::Okay;
 }
@@ -2445,7 +2522,7 @@ static ERR LIGHTINGFX_SET_MatcapEffect(extLightingFX *Self, objFilterEffect *Val
 /*********************************************************************************************************************
 
 -FIELD-
-MatcapMode: Selects whether the #Matcap of the `COMBINED` type is a reflection or the diffuse light.
+MatcapMode: Selects how the #Matcap lights the surface of the `COMBINED` type.
 
 In `REFLECT` mode, the default, the matcap is added to the specular light as a reflection of an environment (refer to
 #Matcap).
@@ -2469,7 +2546,9 @@ Disable the `SHADOWS` and `LOCAL_SHADOWS` features to light the surface with the
 The specular light, #Fresnel and #Anisotropy are unchanged, so the light sources still add highlights.  Set
 #SpecularConstant to zero to remove them.  The matcap is not also used as a reflection in this mode.
 
-The field has no effect without a matcap, and the diffuse and specular types ignore it.
+In `ENVIRONMENT` mode, the matcap adds both diffuse irradiance and specular reflection.  Configured light sources
+still contribute their own diffuse light and highlights.  The irradiance is reduced by #Metalness.  The reflection
+is scaled by #Reflectivity and can be softened with #ReflectionBlur.
 
 *********************************************************************************************************************/
 
@@ -2481,8 +2560,163 @@ static ERR LIGHTINGFX_GET_MatcapMode(extLightingFX *Self, MTC &Value)
 
 static ERR LIGHTINGFX_SET_MatcapMode(extLightingFX *Self, MTC Value)
 {
-   if ((Value != MTC::REFLECT) and (Value != MTC::LIGHT)) return ERR::OutOfRange;
+   if ((Value != MTC::REFLECT) and (Value != MTC::LIGHT) and (Value != MTC::ENVIRONMENT)) return ERR::OutOfRange;
    return update_effect(Self, Self->MatcapMode, Value);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+MatcapProjection: Selects the projection of #Matcap for the `COMBINED` type.
+Lookup: MTP
+
+*********************************************************************************************************************/
+
+static ERR LIGHTINGFX_GET_MatcapProjection(extLightingFX *Self, MTP &Value)
+{
+   Value = Self->MatcapProjection;
+   return ERR::Okay;
+}
+
+static ERR LIGHTINGFX_SET_MatcapProjection(extLightingFX *Self, MTP Value)
+{
+   if ((Value != MTP::SPHERE) and (Value != MTP::EQUIRECTANGULAR)) return ERR::OutOfRange;
+   return update_effect(Self, Self->MatcapProjection, Value);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+MatcapAxisX: X component of the rotation axis for an equirectangular matcap.
+
+The component must be finite and defaults to 0.  When changing the axis, set a new non-zero component before
+clearing the last non-zero component.  The axis is normalised when used.
+
+*********************************************************************************************************************/
+
+static ERR LIGHTINGFX_GET_MatcapAxisX(extLightingFX *Self, double &Value)
+{
+   Value = Self->MatcapAxis.x;
+   return ERR::Okay;
+}
+
+static ERR LIGHTINGFX_SET_MatcapAxisX(extLightingFX *Self, double Value)
+{
+   if (not std::isfinite(Value)) return ERR::OutOfRange;
+   if ((Value IS 0) and (Self->MatcapAxis.y IS 0) and (Self->MatcapAxis.z IS 0)) return ERR::OutOfRange;
+   return update_effect(Self, Self->MatcapAxis.x, Value);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+MatcapAxisY: Y component of the rotation axis for an equirectangular matcap.
+
+The component must be finite and defaults to 1.  When changing the axis, set a new non-zero component before
+clearing the last non-zero component.  The axis is normalised when used.
+
+*********************************************************************************************************************/
+
+static ERR LIGHTINGFX_GET_MatcapAxisY(extLightingFX *Self, double &Value)
+{
+   Value = Self->MatcapAxis.y;
+   return ERR::Okay;
+}
+
+static ERR LIGHTINGFX_SET_MatcapAxisY(extLightingFX *Self, double Value)
+{
+   if (not std::isfinite(Value)) return ERR::OutOfRange;
+   if ((Value IS 0) and (Self->MatcapAxis.x IS 0) and (Self->MatcapAxis.z IS 0)) return ERR::OutOfRange;
+   return update_effect(Self, Self->MatcapAxis.y, Value);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+MatcapAxisZ: Z component of the rotation axis for an equirectangular matcap.
+
+The component must be finite and defaults to 0.  When changing the axis, set a new non-zero component before
+clearing the last non-zero component.  The axis is normalised when used.
+
+*********************************************************************************************************************/
+
+static ERR LIGHTINGFX_GET_MatcapAxisZ(extLightingFX *Self, double &Value)
+{
+   Value = Self->MatcapAxis.z;
+   return ERR::Okay;
+}
+
+static ERR LIGHTINGFX_SET_MatcapAxisZ(extLightingFX *Self, double Value)
+{
+   if (not std::isfinite(Value)) return ERR::OutOfRange;
+   if ((Value IS 0) and (Self->MatcapAxis.x IS 0) and (Self->MatcapAxis.y IS 0)) return ERR::OutOfRange;
+   return update_effect(Self, Self->MatcapAxis.z, Value);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+MatcapBrightness: Scales the brightness of #Matcap in the filter colour space.
+
+The value must be finite and non-negative.  The default is 1.  Values above 1 preserve highlights above the
+display range until the lighting output is encoded.
+
+*********************************************************************************************************************/
+
+static ERR LIGHTINGFX_GET_MatcapBrightness(extLightingFX *Self, double &Value)
+{
+   Value = Self->MatcapBrightness;
+   return ERR::Okay;
+}
+
+static ERR LIGHTINGFX_SET_MatcapBrightness(extLightingFX *Self, double Value)
+{
+   if ((not std::isfinite(Value)) or (Value < 0)) return ERR::OutOfRange;
+   return update_effect(Self, Self->MatcapBrightness, Value);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+MatcapRotation: Rotates the #Matcap lookup direction by an angle in degrees.
+
+Sphere matcaps rotate around the view axis.  Equirectangular matcaps rotate around #MatcapAxisX, #MatcapAxisY
+and #MatcapAxisZ, which default to rotation around the Y axis.  The angle must be finite and defaults to 0.
+
+*********************************************************************************************************************/
+
+static ERR LIGHTINGFX_GET_MatcapRotation(extLightingFX *Self, double &Value)
+{
+   Value = Self->MatcapRotation;
+   return ERR::Okay;
+}
+
+static ERR LIGHTINGFX_SET_MatcapRotation(extLightingFX *Self, double Value)
+{
+   if (not std::isfinite(Value)) return ERR::OutOfRange;
+   return update_effect(Self, Self->MatcapRotation, Value);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+MatcapSaturation: Scales the colour saturation of #Matcap.
+
+The value must be finite and non-negative.  The default is 1.  A value of 0 gives greyscale, and values above 1
+increase saturation.
+
+*********************************************************************************************************************/
+
+static ERR LIGHTINGFX_GET_MatcapSaturation(extLightingFX *Self, double &Value)
+{
+   Value = Self->MatcapSaturation;
+   return ERR::Okay;
+}
+
+static ERR LIGHTINGFX_SET_MatcapSaturation(extLightingFX *Self, double Value)
+{
+   if ((not std::isfinite(Value)) or (Value < 0)) return ERR::OutOfRange;
+   return update_effect(Self, Self->MatcapSaturation, Value);
 }
 
 /*********************************************************************************************************************
@@ -2753,6 +2987,50 @@ static ERR LIGHTINGFX_SET_Penumbra(extLightingFX *Self, double Value)
 /*********************************************************************************************************************
 
 -FIELD-
+ReflectionBlur: Softens specular reflections from #Matcap.
+
+The value ranges from 0 (the default, sharp) to 1 (the greatest blur).  It can be driven by a parameter map.
+#RoughnessMap continues to control the highlights of configured light sources.
+
+*********************************************************************************************************************/
+
+static ERR LIGHTINGFX_GET_ReflectionBlur(extLightingFX *Self, double &Value)
+{
+   Value = Self->ReflectionBlur;
+   return ERR::Okay;
+}
+
+static ERR LIGHTINGFX_SET_ReflectionBlur(extLightingFX *Self, double Value)
+{
+   if ((not std::isfinite(Value)) or (Value < 0) or (Value > 1.0)) return ERR::OutOfRange;
+   return update_effect(Self, Self->ReflectionBlur, Value);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+Reflectivity: Scales specular reflections from #Matcap.
+
+The default is 1.  The value must be finite and non-negative and can be driven by a parameter map.  A value
+of 0 suppresses the matcap reflection.
+
+*********************************************************************************************************************/
+
+static ERR LIGHTINGFX_GET_Reflectivity(extLightingFX *Self, double &Value)
+{
+   Value = Self->Reflectivity;
+   return ERR::Okay;
+}
+
+static ERR LIGHTINGFX_SET_Reflectivity(extLightingFX *Self, double Value)
+{
+   if ((not std::isfinite(Value)) or (Value < 0)) return ERR::OutOfRange;
+   return update_effect(Self, Self->Reflectivity, Value);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
 RoughnessChannel: Selects the channel of #RoughnessMap that supplies the roughness.
 
 The default is `RED`, which suits greyscale maps.  Packed ORM maps, as used by glTF, store roughness in the green
@@ -2986,18 +3264,23 @@ attributes when they differ from their defaults.  These include `xvg:features` f
 `xvg:occlusionStrength` for #OcclusionChannel and #OcclusionStrength, `xvg:roughnessChannel` for
 #RoughnessChannel, and `xvg:ambient` for #Ambient.  The
 `COMBINED` type also writes `metalness`, `fresnel`, `wrap`, `anisotropy` and `anisotropyAngle` for #Metalness, #Fresnel,
-#Wrap, #Anisotropy and #AnisotropyAngle when they are not zero, and `matcapMode="light"` if #MatcapMode is `LIGHT`.
-The standard elements carry these settings as `xvg:combinedMetalness` and similar.  An SVG-loaded matcap keeps its
-original relative reference so the image can be reloaded from the same document folder.  For API-loaded images #MatcapPath must be
-document-relative.  A matcap supplied as a #Matcap bitmap returns `ERR::NoSupport` during serialisation.  A
-#MatcapEffect binding is written by @VectorFilter.EffectXML as `xvg:matcap="#name"`, or `xvg:combinedMatcap` on the
-standard elements, where `name` is the producer's result.  The attributes
-of `xvg:feLighting` and `xvg:feNormalMap` are written without the prefix because the elements are in the Kōtuku
-namespace.  The document must declare the prefix, for example `xmlns:xvg="http://www.kotuku.dev/xmlns/svg"`.
+#Wrap, #Anisotropy and #AnisotropyAngle when they are not zero, `matcapMode` if #MatcapMode is not `REFLECT`, and
+`matcapProjection`, `matcapBrightness`, `matcapSaturation`, `matcapRotation`, `matcapAxis`, `reflectivity` and
+`reflectionBlur` for #MatcapProjection, #MatcapBrightness, #MatcapSaturation, #MatcapRotation, the three
+`MatcapAxis` fields, #Reflectivity and #ReflectionBlur when they differ from their defaults.  The `matcapAxis` value
+lists the X, Y and Z components.  The standard elements carry these settings as `xvg:combinedMetalness` and similar.
+#AORadius and #AOStrength are written as `xvg:aoRadius` and `xvg:aoStrength` when they differ from their defaults.
+An SVG-loaded matcap keeps its original relative reference so the image can be reloaded from the same document folder.
+For API-loaded images #MatcapPath must be document-relative.  A matcap supplied as a #Matcap bitmap returns
+`ERR::NoSupport` during serialisation.  A #MatcapEffect binding is written by @VectorFilter.EffectXML as
+`xvg:matcap="#name"`, or `xvg:combinedMatcap` on the standard elements, where `name` is the producer's result.  The
+attributes of `xvg:feLighting` and `xvg:feNormalMap` are written without the prefix because the elements are in the
+Kōtuku namespace.  The document must declare the prefix, for example `xmlns:xvg="http://www.kotuku.dev/xmlns/svg"`.
 
 Each light is written as a child element, in the order in which the lights were added.  The options of
 #SetLightOptions() are written on the light's element as `xvg:colour`, `xvg:intensity`, `xvg:range` and
-`xvg:shadows`, when they differ from their defaults.  The intensity of the first light is #Intensity.
+`xvg:shadows`, when they differ from their defaults.  A colour with negative channels is written as `rgb()` with
+negative values, which the SVG parser reads back unchanged.  The intensity of the first light is #Intensity.
 
 @VectorFilter.EffectXML includes primary, albedo and named map bindings and assigns result names to referenced effects.
 
@@ -3077,9 +3360,43 @@ ERR lighting_xml(const extFilterEffect &Base, filter_xml_element &Element)
       if (not safe_filter_path(reference)) return ERR::NoSupport;
       Element.attribute(combined ? "matcap" : prefix + "combinedMatcap", reference);
    }
-   if (Effect.MatcapMode IS MTC::LIGHT) {
-      Element.attribute(combined ? "matcapMode" : prefix + "combinedMatcapMode", "light");
+   if (Effect.MatcapMode != MTC::REFLECT) {
+      Element.attribute(combined ? "matcapMode" : prefix + "combinedMatcapMode",
+         (Effect.MatcapMode IS MTC::LIGHT) ? "light" : "environment");
    }
+
+   // The remaining environment settings apply only to the COMBINED type, as do the attributes above.
+
+   auto combined_attribute = [&](std::string_view Name, std::string_view CombinedName, double Value) {
+      Element.attribute(combined ? std::string(Name) : prefix + std::string(CombinedName), Value);
+   };
+
+   if (Effect.MatcapProjection IS MTP::EQUIRECTANGULAR) {
+      Element.attribute(combined ? "matcapProjection" : prefix + "combinedMatcapProjection", "equirectangular");
+   }
+   if (Effect.MatcapBrightness != 1.0) {
+      combined_attribute("matcapBrightness", "combinedMatcapBrightness", Effect.MatcapBrightness);
+   }
+   if (Effect.MatcapSaturation != 1.0) {
+      combined_attribute("matcapSaturation", "combinedMatcapSaturation", Effect.MatcapSaturation);
+   }
+   if (Effect.MatcapRotation != 0) {
+      combined_attribute("matcapRotation", "combinedMatcapRotation", Effect.MatcapRotation);
+   }
+   const auto &axis = Effect.MatcapAxis;
+   if ((axis.x != 0) or (axis.y != 1.0) or (axis.z != 0)) {
+      Element.attribute(combined ? "matcapAxis" : prefix + "combinedMatcapAxis",
+         Element.number(axis.x) + ' ' + Element.number(axis.y) + ' ' + Element.number(axis.z));
+   }
+   if (Effect.Reflectivity != 1.0) combined_attribute("reflectivity", "combinedReflectivity", Effect.Reflectivity);
+   if (Effect.ReflectionBlur != 0) {
+      combined_attribute("reflectionBlur", "combinedReflectionBlur", Effect.ReflectionBlur);
+   }
+   if (Effect.AORadius != DEFAULT_AO_RADIUS) Element.attribute(prefix + "aoRadius", Effect.AORadius);
+   if (Effect.AOStrength != 0) Element.attribute(prefix + "aoStrength", Effect.AOStrength);
+
+   // A light child would become a configured light when the SVG is read back.
+   if (combined and (Effect.MatcapMode IS MTC::ENVIRONMENT) and (not Effect.Configured)) return ERR::Okay;
 
    const auto &first_light = Effect.Lights.front();
    if (normal and (not Effect.Configured) and (first_light.Intensity IS 1.0) and
@@ -3130,6 +3447,8 @@ static const FieldArray clLightingFXFields[] = {
    { "Penumbra",          FDF_VIRTUAL|FDF_DOUBLE|FDF_RW|FDF_PURE, LIGHTINGFX_GET_Penumbra, LIGHTINGFX_SET_Penumbra },
    { "Ambient",           FDF_VIRTUAL|FDF_STRUCT|FDF_RW|FDF_PURE, LIGHTINGFX_GET_Ambient, LIGHTINGFX_SET_Ambient, "FRGB" },
    { "Intensity",         FDF_VIRTUAL|FDF_DOUBLE|FDF_RW|FDF_PURE, LIGHTINGFX_GET_Intensity, LIGHTINGFX_SET_Intensity },
+   { "AORadius",          FDF_VIRTUAL|FDF_DOUBLE|FDF_RW|FDF_PURE, LIGHTINGFX_GET_AORadius, LIGHTINGFX_SET_AORadius },
+   { "AOStrength",        FDF_VIRTUAL|FDF_DOUBLE|FDF_RW|FDF_PURE, LIGHTINGFX_GET_AOStrength, LIGHTINGFX_SET_AOStrength },
    { "SpecularConstant",  FDF_VIRTUAL|FDF_DOUBLE|FDF_RW|FDF_PURE, LIGHTINGFX_GET_SpecularConstant, LIGHTINGFX_SET_SpecularConstant },
    { "Metalness",         FDF_VIRTUAL|FDF_DOUBLE|FDF_RW|FDF_PURE, LIGHTINGFX_GET_Metalness, LIGHTINGFX_SET_Metalness },
    { "Fresnel",           FDF_VIRTUAL|FDF_DOUBLE|FDF_RW|FDF_PURE, LIGHTINGFX_GET_Fresnel, LIGHTINGFX_SET_Fresnel },
@@ -3140,6 +3459,15 @@ static const FieldArray clLightingFXFields[] = {
    { "MatcapEffect",      FDF_VIRTUAL|FDF_OBJECT|FDF_RW|FDF_PURE, LIGHTINGFX_GET_MatcapEffect, LIGHTINGFX_SET_MatcapEffect, CLASSID::FILTEREFFECT },
    { "MatcapPath",        FDF_VIRTUAL|FDF_CPPSTRING|FDF_RW|FDF_PURE, LIGHTINGFX_GET_MatcapPath, LIGHTINGFX_SET_MatcapPath },
    { "MatcapMode",        FDF_VIRTUAL|FDF_INT|FDF_LOOKUP|FDF_RW|FDF_PURE, LIGHTINGFX_GET_MatcapMode, LIGHTINGFX_SET_MatcapMode, &clLightingFXMTC },
+   { "MatcapProjection",  FDF_VIRTUAL|FDF_INT|FDF_LOOKUP|FDF_RW|FDF_PURE, LIGHTINGFX_GET_MatcapProjection, LIGHTINGFX_SET_MatcapProjection, &clLightingFXMTP },
+   { "MatcapAxisX",       FDF_VIRTUAL|FDF_DOUBLE|FDF_RW|FDF_PURE, LIGHTINGFX_GET_MatcapAxisX, LIGHTINGFX_SET_MatcapAxisX },
+   { "MatcapAxisY",       FDF_VIRTUAL|FDF_DOUBLE|FDF_RW|FDF_PURE, LIGHTINGFX_GET_MatcapAxisY, LIGHTINGFX_SET_MatcapAxisY },
+   { "MatcapAxisZ",       FDF_VIRTUAL|FDF_DOUBLE|FDF_RW|FDF_PURE, LIGHTINGFX_GET_MatcapAxisZ, LIGHTINGFX_SET_MatcapAxisZ },
+   { "MatcapBrightness",  FDF_VIRTUAL|FDF_DOUBLE|FDF_RW|FDF_PURE, LIGHTINGFX_GET_MatcapBrightness, LIGHTINGFX_SET_MatcapBrightness },
+   { "MatcapRotation",    FDF_VIRTUAL|FDF_DOUBLE|FDF_RW|FDF_PURE, LIGHTINGFX_GET_MatcapRotation, LIGHTINGFX_SET_MatcapRotation },
+   { "MatcapSaturation",  FDF_VIRTUAL|FDF_DOUBLE|FDF_RW|FDF_PURE, LIGHTINGFX_GET_MatcapSaturation, LIGHTINGFX_SET_MatcapSaturation },
+   { "ReflectionBlur",    FDF_VIRTUAL|FDF_DOUBLE|FDF_RW|FDF_PURE, LIGHTINGFX_GET_ReflectionBlur, LIGHTINGFX_SET_ReflectionBlur },
+   { "Reflectivity",      FDF_VIRTUAL|FDF_DOUBLE|FDF_RW|FDF_PURE, LIGHTINGFX_GET_Reflectivity, LIGHTINGFX_SET_Reflectivity },
    { "MatcapRef",         FDF_SYSTEM|FDF_VIRTUAL|FDF_CPPSTRING|FDF_W|FDF_PURE, nullptr, LIGHTINGFX_SET_MatcapRef },
    { "NormalMap",         FDF_VIRTUAL|FDF_OBJECT|FDF_RW|FDF_PURE, LIGHTINGFX_GET_NormalMap, LIGHTINGFX_SET_NormalMap, CLASSID::FILTEREFFECT },
    { "NormalConvention",  FDF_VIRTUAL|FDF_INT|FDF_LOOKUP|FDF_RW|FDF_PURE, LIGHTINGFX_GET_NormalConvention, LIGHTINGFX_SET_NormalConvention, &clLightingFXNMC },
@@ -3155,9 +3483,9 @@ static const FieldArray clLightingFXFields[] = {
 
 //********************************************************************************************************************
 
-ERR init_lightingfx(void)
+ERR init_lightingfx(OBJECTPTR &Class)
 {
-   clLightingFX = objMetaClass::create::global(
+   Class = objMetaClass::create::global(
       fl::BaseClassID(CLASSID::FILTEREFFECT),
       fl::ClassID(CLASSID::LIGHTINGFX),
       fl::Name("LightingFX"),
@@ -3168,7 +3496,7 @@ ERR init_lightingfx(void)
       fl::Size(sizeof(extLightingFX)),
       fl::Path(MOD_PATH));
 
-   return clLightingFX ? ERR::Okay : ERR::AddClass;
+   return Class ? ERR::Okay : ERR::AddClass;
 }
 
 //********************************************************************************************************************
@@ -3186,29 +3514,25 @@ filter_operation describe_lightingfx(const extFilterEffect *Effect)
          return ((const extLightingFX *)Step.Effect)->sampling(format);
       },
       .Primary = primary,
-      .NormalMap = (lighting->Type IS LT::NORMAL)
+      .NormalMap = (lighting->Type IS LT::NORMAL),
+      .ContentKeyed = (lighting->Type IS LT::COMBINED) and lighting->Matcap,
+      .LocalCoordinates = true
    };
 }
 
-ERR bind_lighting_xml(const extFilterEffect &Base, filter_xml_element &Element, const filter_positions &Positions,
-   size_t Consumer, std::span<filter_xml_element> Graph)
+static ERR bind_lighting_xml(const extFilterEffect &Effect, filter_xml_element &Element,
+   const filter_positions &Positions, size_t Consumer, std::span<filter_xml_element> Graph)
 {
-   const auto lighting = (const extLightingFX *)&Base;
-   const bool combined = lighting->Type IS LT::COMBINED;
-   const CSTRING attributes[] = { "xvg:normalMap", "xvg:occlusionMap", "xvg:roughnessMap",
-      combined ? "xvg:matcap" : "xvg:combinedMatcap" };
-   const auto inputs = Base.FilterExtension->Inputs;
-
-   if (inputs.size() != std::size(attributes)) return ERR::NoSupport;
-
-   for (size_t slot = 0; slot < inputs.size(); slot++) {
-      const auto &input = inputs[slot];
-      if (input.Source IS VSF::NONE) continue;
-      if (input.Source != VSF::REFERENCE) return ERR::NoSupport;
-      // The matcap attribute also accepts a path, so its result reference takes a '#' prefix.
-      const std::string_view prefix = (&input IS &lighting->MatcapEffect) ? "#" : "";
-      if (auto error = bind_filter_xml_input(Element, attributes[slot], input.Source, input.Reference, Positions,
-          Consumer, Graph, prefix); error != ERR::Okay) return error;
+   const auto &lighting = (const extLightingFX &)Effect;
+   if ((not Graph.empty()) and (not lighting.reads_albedo()) and (lighting.MixType != VSF::NONE)) {
+      if (auto error = bind_filter_xml_input(Element, "xvg:albedo", lighting.MixType, lighting.Mix, Positions,
+          Consumer, Graph); error != ERR::Okay) return error;
    }
-   return ERR::Okay;
+
+   const auto &matcap = lighting.MatcapEffect;
+   if (matcap.Source IS VSF::NONE) return ERR::Okay;
+   if (matcap.Source != VSF::REFERENCE) return ERR::NoSupport;
+   // The matcap attribute also accepts a path, so its result reference takes a '#' prefix.
+   const auto attribute = (lighting.Type IS LT::COMBINED) ? "xvg:matcap" : "xvg:combinedMatcap";
+   return bind_filter_xml_input(Element, attribute, matcap.Source, matcap.Reference, Positions, Consumer, Graph, "#");
 }

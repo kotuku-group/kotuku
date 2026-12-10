@@ -375,7 +375,7 @@ end
    fx.coordinates = map
 
    local def:str = fx.xmlDef
-   for attrib in values(array<str> { 'xChannelSelector="B"', 'yChannelSelector="luminance"',
+   for attrib in values(array<str> { 'coordinates="effect0"', 'xChannelSelector="B"', 'yChannelSelector="luminance"',
       'coordinateMode="primitive"', 'scaleX="2"', 'scaleY="-1"', 'offsetX="0.25"', 'offsetY="1"',
       'edgeMode="mirror"', 'image-rendering="optimizeSpeed"' }) do
       assert(def.find(attrib, 0, true), f'XMLDef must include {attrib}: {def}')
@@ -393,9 +393,9 @@ end
    assert(xml.find('xMap="effect0"', 0, true) and xml.find('yMap="effect0"', 0, true),
       f'EffectXML must reference both scalar maps: {xml}')
 
-   -- Only non-default values are written.
-   fx.{ xChannel=MCH_RED, yChannel=MCH_GREEN, coordinateMode=LCM_NORMALISED, scaleX=1, scaleY=1, offsetX=0,
-      offsetY=0, edgeMode=FEM_TRANSPARENT, resampleMethod=VSM_BILINEAR }
+   -- Only non-default values and bound maps are written.
+   fx.{ xMap=nil, yMap=nil, xChannel=MCH_RED, yChannel=MCH_GREEN, coordinateMode=LCM_NORMALISED, scaleX=1, scaleY=1,
+      offsetX=0, offsetY=0, edgeMode=FEM_TRANSPARENT, resampleMethod=VSM_BILINEAR }
    assert(fx.xmlDef is 'xvg:feLookup', f'Default XMLDef: {fx.xmlDef}')
 end
 

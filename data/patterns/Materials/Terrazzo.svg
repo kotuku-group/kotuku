@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" width="432" height="288" viewBox="0 0 432 288">
+  <!-- SPDX-License-Identifier: CC0-1.0 -->
+  <title>Terrazzo Scatter</title>
+  <desc>Polished aggregate with coarse chips and fine flecks scattered from four angular motifs. Parameters: matrix, slate, clay, sage, chalk.</desc>
+
+  <defs>
+    <filter id="fxTerrazzoScatter" filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse"
+        x="0" y="0" width="144" height="144" color-interpolation-filters="sRGB">
+
+      <!-- Smaller flecks in background -->
+      <xvg:feScatter xvg:resolutionScale="2" resampleMethod="neighbour" seed="134" cellSize="8" period="18"
+        jitter=".82" density=".39" spacing=".45" size="3" sizeJitter=".58" aspectJitter=".35" opacity=".72"
+        backgroundColour="param(matrix) #ded2c0" result="chips">
+        <particle in="SourceGraphic" rect="0 0 32 28" weight="3"/>
+        <particle in="SourceGraphic" rect="32 0 32 28" weight="2"/>
+        <particle in="SourceGraphic" rect="64 0 32 28" weight="3"/>
+        <particle in="SourceGraphic" rect="96 0 32 28" weight="3"/>
+      </xvg:feScatter>
+
+      <xvg:feScatter xvg:resolutionScale="2" resampleMethod="neighbour" seed="37" cellSize="12" period="12"
+        jitter=".94" density=".78" spacing=".7" size="8.7" sizeJitter=".50" aspectJitter=".23" flipX=".5"
+        lightJitter=".018"  background="chips">
+        <particle in="SourceGraphic" rect="0 0 32 28" weight="3"/>
+        <particle in="SourceGraphic" rect="32 0 32 28" weight="2"/>
+        <particle in="SourceGraphic" rect="64 0 32 28" weight="3"/>
+        <particle in="SourceGraphic" rect="96 0 32 28" weight="3"/>
+      </xvg:feScatter>
+
+    </filter>
+
+    <pattern id="pidMaterialsTerrazzo" patternUnits="userSpaceOnUse" width="144" height="144" viewBox="0 0 144 144">
+      <g filter="url(#fxTerrazzoScatter)">
+        <path fill="param(slate) #566564" d="M2 15 11 3 23 4 30 13 25 25 9 23Z"/>
+        <path fill="param(clay) #be7d6f" d="M34 12 43 4 57 7 62 20 56 25 40 22Z"/>
+        <path fill="param(sage) #9aa491" d="M66 16 73 6 86 2 93 10 91 20 77 25 69 24Z"/>
+        <path fill="param(chalk) #f7eee0" d="M98 9 109 3 125 7 126 19 114 25 102 21Z"/>
+        <path fill="#fff" opacity=".13" d="M2 15 11 3 23 4 17 12Z M66 16 73 6 86 2 82 10 72 18Z M98 9 109 3 125 7 114 9Z"/>
+        <path fill="#352d29" opacity=".13" d="M34 12 40 22 56 25 52 18Z M66 16 69 24 77 25 72 18Z"/>
+      </g>
+    </pattern>
+  </defs>
+
+  <rect width="100%" height="100%" fill="url(#pidMaterialsTerrazzo)"/>
+</svg>

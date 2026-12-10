@@ -1,0 +1,625 @@
+<?xml version="1.0"?>
+<?xml-stylesheet type="text/xsl" href="class.xsl"?>
+
+<book>
+  <info>
+    <name>CellStructureFX</name>
+    <type>class</type>
+    <module>Filter</module>
+    <comment>Generates point process texture basis functions for paving, cobbles, tiles and similar cell textures.</comment>
+    <version>1</version>
+    <id>bef37ba7</id>
+    <idstring>CELLSTRUCTUREFX</idstring>
+    <category>Graphics</category>
+    <copyright>Paul Manias © 2010-2026</copyright>
+    <description>
+<p>CellStructureFX is a source effect that takes no input.  It implements the point process texture basis function (PPTBF) of Guehl et al. (2020) and follows the arithmetic of the authors' reference implementation, so parameter sets taken from that work reproduce the reference values.  The function is built from three parts:</p>
+<list type="bullet">
+<li>A point process divides the plane into cells around feature points.  <fl>Tiling</fl> selects one of 18 reference
+presets, from square grids to bricks, herringbone bars and pavements, and <fl>Jitter</fl> moves each point away from the
+centre of its tile.</li>
+<li>A window weights each cell around its point.  <fl>CellularBlend</fl> blends a regular window, chosen by <fl>WindowShape</fl>,
+with a cellular window that follows the cell boundary.  <fl>TileBlend</fl>, <fl>WindowNorm</fl>, <fl>WindowArity</fl>, <fl>Smoothness</fl> and
+<fl>WindowDecay</fl> shape the cellular window.</li>
+<li>Features fill each cell with a pattern.  <fl>FeatureMixture</fl> selects how the features are combined.  The default,
+<code>CONSTANT</code>, produces the window alone.  The Gabor and kernel mixtures place between <fl>FeatureMinKernels</fl> and
+<fl>FeatureMaxKernels</fl> oscillating kernels in each cell, shaped by the other Feature fields and by <fl>CarrierPhase</fl> and
+<fl>CarrierPhaseJitter</fl>.</li>
+</list>
+<p>The pattern is evaluated on a raster that covers the full filter region, whatever the primitive subregion and whichever part is drawn, so clipped, partial and full redraws produce identical values.  The raster width divided by <fl>Resolution</fl> gives the number of lattice units across the region.  <fl>ShiftX</fl>, <fl>ShiftY</fl>, <fl>Angle</fl> and <fl>RescaleX</fl> position the lattice, and <fl>WarpAmplitude</fl>, <fl>WarpGain</fl> and <fl>WarpFrequency</fl> distort it with four octaves of turbulence.  The effect has no seed.  Its random values come from fixed reference tables, so use <fl>ShiftX</fl> and <fl>ShiftY</fl> to select a different part of the pattern.</p>
+<p>When the pattern is not periodic, the raster is measured in device pixels.  A lattice unit therefore spans <fl>Resolution</fl> device pixels, and scaling the vector changes the number of cells that cover it rather than their size on screen.  Setting <fl>PeriodX</fl> or <fl>PeriodY</fl> makes the pattern repeat seamlessly after a whole number of lattice units.  A periodic raster is measured in user units instead, so a lattice unit spans <fl>Resolution</fl> user units, the cells scale with the vector and tiled subregions stay seamless at any zoom.  This also applies when the filter uses bounding-box primitive units.  A periodic pattern cannot be rotated, and the <code>BRICK</code> and <code>STAGGERED</code> presets restrict <fl>PeriodY</fl>.</p>
+<p><fl>Mode</fl> selects the result.  <code>INTENSITY</code>, the default, outputs the continuous basis function.  <code>STRUCTURE</code> applies <fl>Threshold</fl> and <fl>ThresholdSoftness</fl> to preview the binary structure.  <code>CELL_DISTANCE</code> and <code>CELL_ID</code> are diagnostics that show the window profile and a seeded value for each owning cell.</p>
+<p>To steer the kernels, set <fl>FieldMode</fl> to <code>VECTOR</code> or <code>ANGLE</code> and supply a direction field through <fl>FieldFilter</fl> or <fl>FieldType</fl>.  The field is sampled at each kernel centre and blended with <fl>FeatureAngle</fl> according to <fl>FieldStrength</fl>. Steering only applies in the <code>INTENSITY</code> and <code>STRUCTURE</code> modes, with the <code>SIGNED_GABOR</code>, <code>POSITIVE_GABOR</code>, <code>PRIORITY</code> and <code>NEIGHBOUR_MAX</code> mixtures.</p>
+<p>In <code>IMAGE</code> mode, values are clamped to [0, 1] and drawn as opaque greyscale, or through the colour ramp of <fl>ColourMap</fl> or <fl>Stops</fl>.  Set <fl>OutputMode</fl> to <code>HEIGHT</code> to produce an unclamped floating-point scalar field for numerical inputs, such as the height map of an enhanced <class name="LightingFX">LightingFX</class> or the amount mask of a <class name="CompositeFX">CompositeFX</class>.  Prefer <code>HEIGHT</code> for lighting, because the 8-bit greyscale of <code>IMAGE</code> output produces visible terraces.</p>
+<p>Greyscale output is written in the effect's colour space.  In a linear RGB filter, which is the SVG default, values are therefore treated as linear light and appear brighter once they are converted for display.  Draw the effect in an sRGB filter to display values directly.  Colour ramps are drawn as authored in either colour space.</p>
+<p>Samples are taken once at each pixel centre.  The exception is <code>STRUCTURE</code> mode with <code>IMAGE</code> output and a <fl>ThresholdSoftness</fl> of 0, which averages four subpixel threshold tests to antialias the edges.</p>
+<p>Some combinations of fields can only be checked when the effect is drawn, because fields may be set in any order. Refer to <action>Draw</action> for the conditions that cause it to fail.</p>
+<p>SVG documents can use the effect with the <code>xvg:feCellStructure</code> element.  Refer to the <class name="SVG">SVG</class> class for its attributes.  <fl>CellularBlend</fl>, <fl>Smoothness</fl>, <fl>Threshold</fl>, <fl>FeatureDecay</fl>, <fl>FeatureAnisotropy</fl> and <fl>FeatureCycles</fl> can also be varied per pixel through parameter maps configured with <class name="FilterEffect" method="SetKey">FilterEffect.SetKey()</class> or <code>xvg:param</code> child elements.</p></description>
+    <source>
+      <file path="classes/">filter_cellstructure.cpp</file>
+    </source>
+  </info>
+
+  <actions>
+    <action>
+      <name>Draw</name>
+      <comment>Renders the effect to the current filter surface.</comment>
+      <prototype>ERR acDraw(*Object, DOUBLE X, DOUBLE Y, DOUBLE Width, DOUBLE Height)</prototype>
+      <tiriPrototype>err = Object.acDraw(X:num, Y:num, Width:num, Height:num)</tiriPrototype>
+      <input>
+        <param type="INT" name="X">The X position of the region to be drawn.</param>
+        <param type="INT" name="Y">The Y position of the region to be drawn.</param>
+        <param type="INT" name="Width">The width of the region to be drawn.</param>
+        <param type="INT" name="Height">The height of the region to be drawn.</param>
+      </input>
+      <description>
+<p>Draw returns <code>ERR::InvalidValue</code> if <fl>FeatureMinKernels</fl> exceeds <fl>FeatureMaxKernels</fl>, if a periodic pattern is rotated by an <fl>Angle</fl> that is not a multiple of 360, or if <fl>PeriodY</fl> is incompatible with <code>BRICK</code> (odd) or <code>STAGGERED</code> (not a multiple of 3). It returns <code>ERR::OutOfRange</code> if a covered sample exceeds the supported lattice bounds and <code>ERR::FieldNotSet</code> if active field steering has no source. It returns <code>ERR::AllocMemory</code> if a worker cannot allocate its kernel cache. Setters accept the kernel bounds in either order before drawing.</p>
+      </description>
+    </action>
+
+  </actions>
+
+  <fields>
+    <field>
+      <name>Angle</name>
+      <comment>Rotates the texture in the reference model, in degrees.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>Rotation takes place after the raster shift and turbulence. Defaults to 0. The range is [-3600, 3600].</p>
+      </description>
+    </field>
+
+    <field>
+      <name>CarrierPhase</name>
+      <comment>Offsets the oscillating carrier, in turns.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>A full turn moves the carrier by one cycle. Defaults to 0. The range is [-16, 16].</p>
+      </description>
+    </field>
+
+    <field>
+      <name>CarrierPhaseJitter</name>
+      <comment>Adds seeded phase variation to the oscillating carrier, in turns.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>Each kernel draws a signed offset in this range. Defaults to 0. The range is [0, 1].</p>
+      </description>
+    </field>
+
+    <field>
+      <name>CellularBlend</name>
+      <comment>Blends the regular and cellular windows.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>A value of 0 uses the regular window alone. A value of 1, the default, uses the cellular window alone. The range is [0, 1].</p>
+      </description>
+    </field>
+
+    <field>
+      <name>ColourMap</name>
+      <comment>Draws <code>IMAGE</code> output through a pre-defined colour ramp.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>STRING</type>
+      <description>
+<p>Setting a colourmap replaces custom <fl>Stops</fl>.  Set an empty string to clear the ramp and draw in greyscale.  <code>HEIGHT</code> output ignores the ramp.  Unknown names fail with <code>ERR::NotFound</code>.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>FeatureAngle</name>
+      <comment>Sets the base stripe direction in tile coordinates, in degrees.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>Zero aligns straight stripes with the tile X axis. Positive angles turn towards the tile Y axis. <fl>FeatureOrientation</fl> adds a seeded deviation. Defaults to 0. The range is [-3600, 3600].</p>
+      </description>
+    </field>
+
+    <field>
+      <name>FeatureAnisotropy</name>
+      <comment>Stretches the kernel across its stripe direction.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>The transverse coordinate is divided by 2 raised to this value, affecting stripe spacing and the envelope. Defaults to 0. The range is [0, 16].</p>
+      </description>
+    </field>
+
+    <field>
+      <name>FeatureCorrelation</name>
+      <comment>Controls kernel placement within each tile.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>At 0, the default, kernel centres are scattered within the tile. At 1 they coincide with the jittered seed. The range is [0, 1].</p>
+      </description>
+    </field>
+
+    <field>
+      <name>FeatureCurvature</name>
+      <comment>Curves the carrier from straight stripes towards rings.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>At 1 the carrier is circular when <fl>FeatureAnisotropy</fl> is 0. Defaults to 0. The range is [0, 1].</p>
+      </description>
+    </field>
+
+    <field>
+      <name>FeatureCycles</name>
+      <comment>Sets the cycles per unit of carrier radius.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>The unit is measured in half-tile coordinates before <fl>FeatureAnisotropy</fl>. A reference frequency of 8 corresponds to 4 cycles. The default of 0 gives a flat carrier. The range is [0, 64].</p>
+      </description>
+    </field>
+
+    <field>
+      <name>FeatureDecay</name>
+      <comment>Controls the exponential decay of the feature kernels.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>Defaults to 1. A value of 0 gives a flat envelope. <fl>WindowShape</fl> and <fl>Tiling</fl> also set the decay footprint. The range is [0, 128].</p>
+      </description>
+    </field>
+
+    <field>
+      <name>FeatureDecayVariation</name>
+      <comment>Adds seeded variation to kernel decay.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>The decay of each kernel is multiplied by a seeded factor between 1 and 1 plus this value. Defaults to 0. The range is [0, 16].</p>
+      </description>
+    </field>
+
+    <field>
+      <name>FeatureInversion</name>
+      <comment>Blends the cell response with its complement.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>A value of 0 preserves the response, 0.5 gives an even blend, and 1 inverts it. The complement receives a weight of sin²(value × π/2). Applies to the signed and positive mixtures and the Markov fallback. The range is [0, 1].</p>
+      </description>
+    </field>
+
+    <field>
+      <name>FeatureMaxKernels</name>
+      <comment>Sets the upper bound used to draw the number of kernels per cell.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>INT</type>
+      <description>
+<p>Set the same value as <fl>FeatureMinKernels</fl> for a fixed count. In the positive mixture, this bound also determines the normalisation divisor. Valid values range from 0 to 20. Defaults to 1.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>FeatureMinKernels</name>
+      <comment>Sets the minimum number of kernels per cell.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>INT</type>
+      <description>
+<p>The seeded draw interpolates from this value to <fl>FeatureMaxKernels</fl> and truncates the result. Valid values range from 0 to 20. Defaults to 1.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>FeatureMixture</name>
+      <comment>Selects how the reference kernels combine across cells.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="CSF">CSF</type>
+      <description>
+<p><code>CONSTANT</code>, the default, produces the window alone. <code>SIGNED_GABOR</code> sums signed kernel amplitudes and remaps around 0.5. <code>POSITIVE_GABOR</code> divides the positive sum by max(1, floor(<fl>FeatureMaxKernels</fl> / 2)). <code>PRIORITY</code> takes the highest priority eligible kernel. <code>NEIGHBOUR_MAX</code> takes the strongest kernel response. These two modes bypass window weighting and inversion. <code>MARKOV_PLACEHOLDER</code> reproduces the reference fallback, a constant per-cell response with inversion. <code>RESERVED_PLACEHOLDER</code> uses one for cells with a non-zero drawn kernel count and zero elsewhere, then applies inversion.</p>
+<types lookup="CSF"/>
+      </description>
+    </field>
+
+    <field>
+      <name>FeatureNorm</name>
+      <comment>Selects the distance norm for the kernel envelope.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>The range from 1 to 3 passes through Manhattan, Euclidean and Chebyshev distances. Defaults to Euclidean. The range is [1, 3].</p>
+      </description>
+    </field>
+
+    <field>
+      <name>FeatureOrientation</name>
+      <comment>Sets the seeded angular spread around <fl>FeatureAngle</fl>, in degrees.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>Each kernel rotates by a seeded angle drawn between minus and plus this value. Defaults to 0. The range is [0, 360].</p>
+      </description>
+    </field>
+
+    <field>
+      <name>FeatureThickness</name>
+      <comment>Controls the thickness of the stripes.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>Smaller values sharpen the carrier peaks. Defaults to 1. The range is [0, 1].</p>
+      </description>
+    </field>
+
+    <field>
+      <name>FieldChannel</name>
+      <comment>Selects the channel read as an angle from an image field.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="MCH">MCH</type>
+      <description>
+<p>Used when <fl>FieldMode</fl> is <code>ANGLE</code> and the field is an <code>RGBA8</code> image.  Accepts <code>RED</code>, <code>GREEN</code>, <code>BLUE</code>, <code>ALPHA</code> and <code>LUMINANCE</code> (the default).  The channel value in [0, 1) maps to [0, 360) degrees.  Ignored for <code>SCALAR_F32</code> fields and in other field modes.</p>
+<types lookup="MCH"/>
+      </description>
+    </field>
+
+    <field>
+      <name>FieldFilter</name>
+      <comment>Optional earlier effect that supplies the direction field.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type class="FilterEffect">*FilterEffect</type>
+      <description>
+<p>Bind an earlier effect in the same filter to orient the kernels when <fl>FieldMode</fl> is <code>VECTOR</code> or <code>ANGLE</code>.  The whole result of the producer is computed, even when only part of the CellStructureFX is drawn.  Setting a non-null producer sets <fl>FieldType</fl> to <code>REFERENCE</code>, and setting <code>NULL</code> sets it to <code>NONE</code>.</p>
+<p>The field is sampled at each kernel centre.  A kernel can reach the drawn area from a centre that lies several cells outside it, and samples beyond the edge of the producer read its clamped edge.  The field does not contribute to the default primitive subregion.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>FieldMode</name>
+      <comment>Selects how a direction field orients the feature kernels.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="GBF">GBF</type>
+      <description>
+<p><code>NONE</code>, the default, uses <fl>FeatureAngle</fl> alone.  <code>VECTOR</code> reads a <code>VECTOR_F32</code> direction, or the red and green channels of an <code>RGBA8</code> image decoded as <code>(2R - 1, 2G - 1)</code>.  <code>ANGLE</code> reads a <code>SCALAR_F32</code> value, or the <fl>FieldChannel</fl> of an image, as an angle in turns: [0, 1) covers [0, 360) degrees clockwise from the positive X axis. Vectors are sampled bilinearly, and angles are interpolated as unit vectors so that they do not sweep across the 0/360 degree wrap.  Set the field source with <fl>FieldFilter</fl> or <fl>FieldType</fl>.</p>
+<p>The field is sampled at each kernel centre, mapped through the inverse unwarped model transform. It blends with <fl>FeatureAngle</fl> in primitive coordinates, then <fl>FeatureOrientation</fl> adds its seeded deviation. The direction follows the straight stripe axis. Steering applies to intensity and structure in kernel mixtures.</p>
+<types lookup="GBF"/>
+      </description>
+    </field>
+
+    <field>
+      <name>FieldStrength</name>
+      <comment>Blends the supplied direction field with <fl>FeatureAngle</fl>.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>The default of 1 follows the field. Zero uses the base direction. With vector input, influence is also weighted by the vector length. A zero vector preserves the base direction. The range is [0, 1].</p>
+      </description>
+    </field>
+
+    <field>
+      <name>FieldType</name>
+      <comment>Selects a standard source or earlier effect as the direction field.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type lookup="VSF">VSF</type>
+      <description>
+<p>Defaults to <code>NONE</code>.  Setting a standard source (<code>GRAPHIC</code>, <code>ALPHA</code>, <code>BKGD</code> or <code>BKGD_ALPHA</code>) reads the field from that source and clears <fl>FieldFilter</fl>.  Setting <code>REFERENCE</code> requires <fl>FieldFilter</fl> to be bound before drawing.  Other values fail with <code>ERR::NoSupport</code>.  Only used when <fl>FieldMode</fl> is <code>VECTOR</code> or <code>ANGLE</code>.</p>
+<types lookup="VSF"/>
+      </description>
+    </field>
+
+    <field>
+      <name>Jitter</name>
+      <comment>Moves feature points from their tile centres towards seeded positions.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>Defaults to 0.8. Relaxed tilings place their points using the reference relaxation process. The range is [0, 1].</p>
+      </description>
+    </field>
+
+    <field>
+      <name>Mode</name>
+      <comment>Selects the intensity, preview structure, or an owning-cell diagnostic.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="CSM">CSM</type>
+      <description>
+<p><code>INTENSITY</code> is the default. <code>STRUCTURE</code> applies <fl>Threshold</fl> and <fl>ThresholdSoftness</fl>. <code>CELL_DISTANCE</code> reports the owning-cell boundary profile before decay, with 1 at the seed and 0 at the boundary. <code>CELL_ID</code> gives a stable seeded greyscale value per cell.</p>
+<types lookup="CSM"/>
+      </description>
+    </field>
+
+    <field>
+      <name>OutputMode</name>
+      <comment>Selects an image or a floating-point scalar result.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="FOM">FOM</type>
+      <description>
+<p><code>IMAGE</code>, the default, draws clamped greyscale or colour-mapped pixels.  <code>HEIGHT</code> writes the unclamped field values to a scalar surface for numerical inputs and ignores the colour ramp.  Use <class name="VectorFilter" method="Evaluate">VectorFilter.Evaluate()</class> to read a final height field directly or connect it to a numerical input for an image filter. The supported formats are <code>IMAGE</code> and <code>HEIGHT</code>.</p>
+<types lookup="FOM"/>
+      </description>
+    </field>
+
+    <field>
+      <name>PeriodX</name>
+      <comment>Repeats the pattern horizontally after this number of lattice units.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>INT</type>
+      <description>
+<p>Each preset repeats after one lattice unit, so a positive value wraps the point process, warp turbulence and direction-field lookup every <code>PeriodX</code> units along X with no seam. The value must lie in the range [0, 8192], and 0, the default, disables horizontal repetition. A periodic pattern cannot be rotated.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>PeriodY</name>
+      <comment>Repeats the pattern vertically after this number of lattice units.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>INT</type>
+      <description>
+<p>The value must lie in the range [0, 8192], and 0, the default, disables vertical repetition. <code>BRICK</code> requires an even PeriodY and <code>STAGGERED</code> requires a multiple of 3. See <fl>PeriodX</fl>.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>RescaleX</name>
+      <comment>Divides the rotated lattice X coordinate.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>Defaults to 1. The range is [0.0001, 10000].</p>
+      </description>
+    </field>
+
+    <field>
+      <name>Resolution</name>
+      <comment>Sets the reference sampling scale, in pixels.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>INT</type>
+      <description>
+<p>The full raster width divided by Resolution gives the lattice zoom. Defaults to 20. Valid values range from 1 to 65,535.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>ShiftX</name>
+      <comment>Translates the sampling position along X.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>The unit is one full raster width. Defaults to 0. The reference parameter-generation workflow uses 10. The range is [-8192, 8192].</p>
+      </description>
+    </field>
+
+    <field>
+      <name>ShiftY</name>
+      <comment>Translates the sampling position along Y.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>The unit is one full raster height. Defaults to 0. The reference parameter-generation workflow uses 10. The range is [-8192, 8192].</p>
+      </description>
+    </field>
+
+    <field>
+      <name>Smoothness</name>
+      <comment>Rounds the cellular window boundary in two stages.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>From 0 to 1, interpolates from the polygon to a chord between edge midpoints. From 1 to 2, interpolates from the chord to a quadratic curve. Defaults to 0.5. The range is [0, 2].</p>
+      </description>
+    </field>
+
+    <field>
+      <name>Stops</name>
+      <comment>Draws <code>IMAGE</code> output through a custom colour ramp.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>kt::vector&lt;GradientStop&gt;</type>
+      <description>
+<p>The clamped value of each sample selects a colour from the gradient defined by the stops.  At least two stops are required, or the setter fails with <code>ERR::InvalidValue</code>.</p>
+<p>Setting stops replaces any named <fl>ColourMap</fl>.  Set an empty array to clear the ramp and draw in greyscale.  <code>HEIGHT</code> output ignores the ramp.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>Threshold</name>
+      <comment>Sets the raw cutoff for the structure preview.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>Used when <fl>Mode</fl> is <code>STRUCTURE</code>. Values at or above the cutoff are included. Defaults to 0.5. The range is [0, 1].</p>
+      </description>
+    </field>
+
+    <field>
+      <name>ThresholdSoftness</name>
+      <comment>Sets the width of the transition around <fl>Threshold</fl>.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>A positive value applies a smooth transition. At the default of 0, height output uses one binary sample per pixel and image output averages four subpixel threshold samples. The range is [0, 1].</p>
+      </description>
+    </field>
+
+    <field>
+      <name>TileBlend</name>
+      <comment>Blends Voronoi ownership with distance to the pavement edges.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>A value of 0, the default, uses <fl>WindowNorm</fl> around the jittered seeds. A value of 1 follows the tiles. The range is [0, 1].</p>
+      </description>
+    </field>
+
+    <field>
+      <name>Tiling</name>
+      <comment>Selects one of the 18 reference point-process presets.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="CST">CST</type>
+      <description>
+<p>Defaults to <code>REGULAR</code> (preset 0). Subdivision and relaxation belong to the preset.</p>
+<types lookup="CST"/>
+      </description>
+    </field>
+
+    <field>
+      <name>WarpAmplitude</name>
+      <comment>Sets the initial amplitude of the reference turbulence.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>Displacements use normalised raster coordinates and four value-noise octaves. Defaults to 0. The range is [0, 16].</p>
+      </description>
+    </field>
+
+    <field>
+      <name>WarpFrequency</name>
+      <comment>Scales the input coordinates of the turbulence.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>Defaults to 0.75. The range is [0, 64].</p>
+      </description>
+    </field>
+
+    <field>
+      <name>WarpGain</name>
+      <comment>Multiplies the turbulence amplitude between successive octaves.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>Defaults to 0.4. The range is [0, 4].</p>
+      </description>
+    </field>
+
+    <field>
+      <name>WindowArity</name>
+      <comment>Controls the angular resolution of the cellular boundary.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>The number of sectors is 2 raised to the nearest integer arity. Defaults to 3. The range is [1, 10].</p>
+      </description>
+    </field>
+
+    <field>
+      <name>WindowDecay</name>
+      <comment>Controls the exponential falloff of the cellular window.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>Defaults to 1. A decay of 0 gives a linear profile from seed to boundary. The range is [0, 128].</p>
+      </description>
+    </field>
+
+    <field>
+      <name>WindowNorm</name>
+      <comment>Selects the distance norm used for window weights and ownership.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>The range from 1 to 3 passes through Manhattan, Euclidean and Chebyshev distances. Defaults to Euclidean. The range is [1, 3].</p>
+      </description>
+    </field>
+
+    <field>
+      <name>WindowShape</name>
+      <comment>Selects the regular window and its footprint.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="CSW">CSW</type>
+      <description>
+<p>Shape 0 divides the weighted sum by the sum of window weights. Shape 1, the default, omits this normalisation. Shapes 2 and 3 use a triangle or a box. The footprint also scales feature decay.</p>
+<types lookup="CSW"/>
+      </description>
+    </field>
+
+    <field>
+      <name>XMLDef</name>
+      <comment>Describes the primitive using the <class name="FilterEffect" field="XMLDef">FilterEffect.XMLDef</class> format.</comment>
+      <access read="G">Get</access>
+      <type>STRING</type>
+      <tags>caller-owns-result</tags>
+    </field>
+
+  </fields>
+  <types>
+    <constants lookup="CSF" comment="Reference feature mixtures.">
+      <const name="CONSTANT">A constant feature value of one.</const>
+      <const name="MARKOV_PLACEHOLDER">Reference fallback with constant features and inversion.</const>
+      <const name="NEIGHBOUR_MAX">Maximum kernel value across neighbouring cells.</const>
+      <const name="POSITIVE_GABOR">Positive stringed Gabor.</const>
+      <const name="PRIORITY">Highest-priority qualifying kernel across neighbouring cells.</const>
+      <const name="RESERVED_PLACEHOLDER">Reference fallback for viewer IDs 6 through 8.</const>
+      <const name="SIGNED_GABOR">Signed stringed Gabor.</const>
+    </constants>
+
+    <constants lookup="CSM" comment="Output derived by CellStructureFX.">
+      <const name="CELL_DISTANCE">Owning-cell boundary profile.</const>
+      <const name="CELL_ID">Seeded value that is constant within the owning cell.</const>
+      <const name="INTENSITY">Continuous basis function.</const>
+      <const name="STRUCTURE">Threshold preview.</const>
+    </constants>
+
+    <constants lookup="CST" comment="Reference point-process tiling presets.">
+      <const name="BISQUARE">Large and small interlocking squares.</const>
+      <const name="BISQUARE_SUBDIVIDED">Subdivided bisquare tiling.</const>
+      <const name="BRICK">Rows offset by half a tile.</const>
+      <const name="CROSS_2">Interlocking 2:1 herringbone bars.</const>
+      <const name="CROSS_2_SUBDIVIDED">Subdivided interlocking 2:1 bars.</const>
+      <const name="CROSS_3">Interlocking 3:1 herringbone bars.</const>
+      <const name="CROSS_3_SUBDIVIDED">Subdivided interlocking 3:1 bars.</const>
+      <const name="IRREGULAR">Irregular rows and columns.</const>
+      <const name="IRREGULAR_SUBDIVIDED">Subdivided irregular grid.</const>
+      <const name="IRREGULAR_X">Uniform rows of irregular width.</const>
+      <const name="IRREGULAR_X_SUBDIVIDED">Subdivided irregular-width grid.</const>
+      <const name="PAVEMENT">Interlocking squares and rectangles.</const>
+      <const name="PAVEMENT_SUBDIVIDED">Subdivided squares and rectangles.</const>
+      <const name="REGULAR">Square grid.</const>
+      <const name="REGULAR_RELAXED">Relaxed fully subdivided square grid.</const>
+      <const name="REGULAR_SUBDIVIDED">Subdivided square grid.</const>
+      <const name="REGULAR_SUBDIVIDED_RELAXED">Relaxed partly subdivided square grid.</const>
+      <const name="STAGGERED">Rows offset by successive thirds of a tile.</const>
+    </constants>
+
+    <constants lookup="CSW" comment="Regular window and footprint.">
+      <const name="BOX">Box support.</const>
+      <const name="EXPONENTIAL">Radial exponential.</const>
+      <const name="NORMALISED_EXPONENTIAL">Normalised radial exponential.</const>
+      <const name="TRIANGLE">Radial triangle.</const>
+    </constants>
+
+    <constants lookup="FOM" comment="Output modes for numerical filter effects.">
+      <const name="HEIGHT">Produce a single-component SCALAR_F32 floating-point surface for numerical filter inputs.</const>
+      <const name="IMAGE">Produce the usual RGBA8 colour image.</const>
+      <const name="NATIVE">BlurFX preserves its input format, including scalar and vector floats.</const>
+      <const name="VECTOR">Produce a two-component VECTOR_F32 floating-point surface.</const>
+    </constants>
+
+    <constants lookup="GBF" comment="Orientation field for GaborFX and CellStructureFX kernels.">
+      <const name="ANGLE">Angle in turns.</const>
+      <const name="NONE">Fixed direction.</const>
+      <const name="VECTOR">Direction vector.</const>
+    </constants>
+
+    <constants lookup="MCH" comment="Channel selection for scalar maps, such as height, ambient occlusion and roughness maps.">
+      <const name="ALPHA">The alpha channel.</const>
+      <const name="BLUE">The blue channel.</const>
+      <const name="GREEN">The green channel, which is the roughness channel of a packed ORM map.</const>
+      <const name="LUMINANCE">The luminance of the stored red, green and blue values, weighted 0.2126, 0.7152 and 0.0722.</const>
+      <const name="RED">The red channel.  This is the default, and the occlusion channel of a packed ORM map.</const>
+    </constants>
+
+    <constants lookup="VSF" comment="Filter source types.">
+      <const name="ALPHA">As for <code>GRAPHIC</code> except that only the alpha channel is used.</const>
+      <const name="BKGD">An image snapshot of the SVG document under the filter region at the time that the filter element was invoked.</const>
+      <const name="BKGD_ALPHA">As for <code>BKGD</code> but only the alpha channel is used.</const>
+      <const name="FILL">The value of the fill property on the target element for the filter effect.</const>
+      <const name="GRAPHIC">Represents the graphics elements that were the original input into the filter element.</const>
+      <const name="IGNORE">The filter does not require an input source.</const>
+      <const name="PREVIOUS">Use the previous effect as input, or source graphic if no previous effect.</const>
+      <const name="REFERENCE">This value is an assigned name for the filter primitive in the form of a custom-ident. If supplied, then graphics that result from processing this filter primitive can be referenced by an in attribute on a subsequent filter primitive within the same filter element. If no value is provided, the output will only be available for re-use as the implicit input into the next filter primitive if that filter primitive provides no value for its in attribute.</const>
+      <const name="STROKE">The value of the stroke property on the target element for the filter effect.</const>
+    </constants>
+
+  </types>
+  <structs>
+  </structs>
+</book>

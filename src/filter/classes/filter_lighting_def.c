@@ -46,6 +46,13 @@ static const struct FieldDef clLightingFXMCH[] = {
 static const struct FieldDef clLightingFXMTC[] = {
    { "Reflect", 0x00000000 },
    { "Light", 0x00000001 },
+   { "Environment", 0x00000002 },
+   { nullptr, 0 }
+};
+
+static const struct FieldDef clLightingFXMTP[] = {
+   { "Sphere", 0x00000000 },
+   { "Equirectangular", 0x00000001 },
    { nullptr, 0 }
 };
 

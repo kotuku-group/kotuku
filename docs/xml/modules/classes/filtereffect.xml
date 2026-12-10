@@ -17,7 +17,8 @@
 <p>The documented fields and actions here are integral to all effects that utilise this class.</p>
 <p>The <fl>Target</fl> bitmap is available while the effect renders and while a later effect still needs its result. After the last consumer finishes, the renderer clears <fl>Target</fl> and can reuse the storage.  The final effect's target remains available through scene composition and can be retained internally until the next draw.</p>
 <p>For effects that support parameter maps, use <code>SetKey</code> with a case-insensitive parameter name.  A binding takes <code>in=source min=value max=value</code> with optional <code>channel</code>, <code>transfer</code> and <code>edge</code> settings.  The positional form is <code>source min max [channel] [transfer] [edge]</code>. Use <code>SourceGraphic</code>, <code>SourceAlpha</code>, <code>BackgroundImage</code> or <code>BackgroundAlpha</code>, or identify an earlier effect by its unique name or numeric object ID prefixed with <code>#</code>.</p>
-<p>The map interpolates between the two endpoints.  Length parameters accept percentages.  Pass an empty value or <code>none</code> to restore the constant field value.  <code>GetKey</code> returns the canonical binding or lists the configured parameters when the key is empty.</p></description>
+<p>The map interpolates between the two endpoints.  Length parameters accept percentages.  Pass an empty value or <code>none</code> to restore the constant field value.  <code>GetKey</code> returns the canonical binding or lists the configured parameters when the key is empty.</p>
+<p>Effects that read a <class name="FilterCurve">FilterCurve</class> through a curve slot, such as a <code>Profile</code> field, forward keys of the form <code>slot.path</code> to the bound curve, e.g. <code>Profile.min.wave.shape</code>.</p></description>
     <source>
       <file path="classes/">filter_effect.cpp</file>
     </source>
@@ -37,12 +38,14 @@
 <p>GetKey reports the parameter maps configured with <action>SetKey</action>.  Name a mappable parameter in the Key to retrieve its binding in canonical key-value form, for example <code>in=#4021 min=0 max=10% channel=red</code>.  The <code>in</code>, <code>min</code> and <code>max</code> settings are always present.  The <code>channel</code>, <code>transfer</code> and <code>edge</code> settings are included only when they differ from their defaults. Standard sources are reported by their full names, such as <code>SourceGraphic</code>, and references to other effects are reported by numeric object ID prefixed with <code>#</code>.  The result can be passed back to <action>SetKey</action> unchanged.</p>
 <p>Parameter names are case-insensitive and accept either the field name or the SVG attribute name of the parameter, e.g. <code>JointWidth</code> or <code>jointWidth</code>.</p>
 <p>Pass an empty Key to retrieve a comma-separated list of the parameters that currently have a binding, e.g. <code>JointWidth,HueJitter</code>.  The list uses field names and is empty if no parameters are bound.</p>
+<p>If the effect reads a <class name="FilterCurve">FilterCurve</class> through a curve slot, a Key of the form <code>slot.path</code> is forwarded to <class name="FilterCurve" method="GetKey">FilterCurve.GetKey()</class> for the curve bound to the slot, e.g. <code>Profile.rings.shape</code>.</p>
       </description>
       <result>
         <error code="Okay">Operation successful.</error>
         <error code="Search">The named parameter has no binding.</error>
         <error code="NoSupport">The effect does not support a parameter map for the named parameter.</error>
         <error code="TimeOut">The parent VectorFilter is locked by another thread, e.g. while it is being drawn.</error>
+        <error code="FieldNotSet">The named curve slot has no curve.</error>
         <error code="InvalidState">The effect is not attached to a live VectorFilter.</error>
         <error code="NullArgs">Function call missing argument value(s)</error>
       </result>
@@ -88,6 +91,7 @@ SourceGraphic 2 12 red stored clamp</pre>
 </types>
 <p>Option names and values, other than standard source names, are case-insensitive.  A new binding replaces any existing binding for the same parameter.  Pass an empty Value or <code>none</code> to remove the binding and restore the constant field value.  Removing a binding that does not exist is not an error.</p>
 <p>Bindings cannot be changed while the parent filter is rendering.  A successful change marks the effect as modified so that the filter is redrawn.  Use <action>GetKey</action> to read a binding back in canonical form.</p>
+<p>If the effect reads a <class name="FilterCurve">FilterCurve</class> through a curve slot, a Key of the form <code>slot.path</code> is forwarded to <class name="FilterCurve" method="SetKey">FilterCurve.SetKey()</class> for the curve bound to the slot, e.g. <code>Profile.min.wave.shape</code>.  The slot name is case-insensitive.  Keys without a full stop, or whose first part does not name a curve slot, are parameter names.</p>
       </description>
       <result>
         <error code="Okay">Operation successful.</error>
@@ -97,6 +101,7 @@ SourceGraphic 2 12 red stored clamp</pre>
         <error code="TimeOut">The parent VectorFilter is locked by another thread, e.g. while it is being drawn.</error>
         <error code="OutOfRange">An endpoint lies outside the parameter's permitted range.</error>
         <error code="ArrayFull">The filter has reached its limit of parameter bindings.</error>
+        <error code="FieldNotSet">The named curve slot has no curve.</error>
         <error code="Syntax">The Value is malformed, a setting is repeated, or a mandatory setting is missing.</error>
         <error code="InvalidState">The effect is not attached to a live VectorFilter.</error>
         <error code="NullArgs">The Key is empty.</error>
@@ -178,6 +183,33 @@ SourceGraphic 2 12 red stored clamp</pre>
     </field>
 
     <field>
+      <name>ResolutionScale</name>
+      <comment>Sets the pixel density at which this effect runs.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>The default is 1.0, which uses the composition's pixel grid.  Use a smaller scale for a coarse intermediate or a larger scale for supersampling.  The accepted range is 0.125 to 4.0, inclusive.  Values within 0.000001 of 1.0 are rounded to 1.0.</p>
+<p>Rendering at other scales requires <class name="VectorScene" field="Compliance">VectorScene.Compliance</class> to be <code>NONE</code>.  The renderer adapts inputs to the effect's grid according to <fl>ScaleFilter</fl> and resolves the final result to the composition's pixel grid.</p>
+<p>Lengths given in user space, such as blur deviations and lighting coordinates, keep their size in the scene at any scale.  Effects that default to device pixels do not: <class name="ConvolveFX">ConvolveFX</class> without <class name="ConvolveFX" field="UnitX">ConvolveFX.UnitX</class> and <class name="ConvolveFX" field="UnitY">ConvolveFX.UnitY</class>, and <class name="PercentileFX">PercentileFX</class> without <class name="PercentileFX" field="RadiusX">PercentileFX.RadiusX</class> and <class name="PercentileFX" field="RadiusY">PercentileFX.RadiusY</class>, cover a larger part of the scene when the scale is reduced.  Set explicit lengths if the footprint must not change with the scale.  <class name="ContourFX">ContourFX</class> returns <code>PIXELS</code> distances in composition pixels at any scale.</p>
+<p>Reducing the scale to 0.5 cuts the work and memory of a step by about four times, which suits wide blurs, deep distance fields and smooth procedural textures.  Each doubling of the scale quadruples the step's memory use.</p>
+<p>In SVG, set <code>resolutionScale</code> on Kōtuku filter primitives and <code>xvg:resolutionScale</code> on standard SVG filter primitives.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>ScaleFilter</name>
+      <comment>Selects the kernel for adapting inputs from other resolutions.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type lookup="VSM">VSM</type>
+      <description>
+<p><code>AUTO</code> and <code>BILINEAR</code> average source pixel coverage when reducing resolution and use bilinear interpolation when increasing it.  <code>NEIGHBOUR</code> selects the nearest source pixel.  <code>BICUBIC</code> uses the Catmull-Rom kernel. The default is <code>AUTO</code>.  The final effect also uses this kernel when resolving to the composition's pixel grid. The setter accepts only these four <code>VSM</code> values.</p>
+<p>When a scene filter shares a supersampled <code>SourceGraphic</code> or <code>SourceAlpha</code> capture, lower-resolution effects read that capture with <code>AUTO</code> to preserve pixel coverage.</p>
+<p>In SVG, set <code>scaleFilter</code> on Kōtuku filter primitives and <code>xvg:scaleFilter</code> on standard SVG filter primitives. The attribute accepts <code>auto</code>, <code>neighbour</code> (or <code>neighbor</code>), <code>bilinear</code> and <code>bicubic</code>.</p>
+<types lookup="VSM"/>
+      </description>
+    </field>
+
+    <field>
       <name>SourceType</name>
       <comment>Specifies an input source for the effect algorithm, if required.</comment>
       <access read="R" write="S">Read/Set</access>
@@ -222,7 +254,8 @@ SourceGraphic 2 12 red stored clamp</pre>
       <access read="G">Get</access>
       <type>STRING</type>
       <description>
-<p>For most primitives the string contains the element name and attributes, without angle brackets.  Lighting and component transfer return complete elements.  Merge and wave function also return complete elements when they have child nodes, as do primitives with <code>xvg:param</code> children.  Use <class name="VectorFilter" field="EffectXML">VectorFilter.EffectXML</class> for a complete pipeline with input and result attributes.  Merge nodes and parameter maps use result names from that fragment.</p>
+<p>For most primitives the string contains the element name and attributes, without angle brackets.  Lighting, component transfer and primitives with child nodes return complete elements.</p>
+<p>Named inputs, merge layers and parameter maps use the same result names as <class name="VectorFilter" field="EffectXML">VectorFilter.EffectXML</class>.  Use that field to export the complete pipeline with its primary and secondary inputs and result declarations.</p>
 <p>Expressions specific to Kōtuku use the Kōtuku XML namespace.  Declare the <code>kotuku</code> prefix and, for image references, the <code>xlink</code> prefix on the enclosing document.  Unsupported effects and resources return <code>ERR::NoSupport</code>.</p>
       </description>
       <tags>caller-owns-result</tags>
@@ -256,6 +289,22 @@ SourceGraphic 2 12 red stored clamp</pre>
       <const name="PREVIOUS">Use the previous effect as input, or source graphic if no previous effect.</const>
       <const name="REFERENCE">This value is an assigned name for the filter primitive in the form of a custom-ident. If supplied, then graphics that result from processing this filter primitive can be referenced by an in attribute on a subsequent filter primitive within the same filter element. If no value is provided, the output will only be available for re-use as the implicit input into the next filter primitive if that filter primitive provides no value for its in attribute.</const>
       <const name="STROKE">The value of the stroke property on the target element for the filter effect.</const>
+    </constants>
+
+    <constants lookup="VSM">
+      <const name="AUTO">Selects a resampling method automatically.  The choice depends on the operation.</const>
+      <const name="BESSEL">Uses a broad Bessel filter that can preserve detail during resampling, but is slower than the smaller-kernel methods.</const>
+      <const name="BICUBIC">Produces a similar result to <code>BILINEAR</code> at a slightly higher CPU cost and a marginally sharper after-effect.</const>
+      <const name="BILINEAR">Bilinear is a common algorithm that produces a reasonable quality image quickly.</const>
+      <const name="BLACKMAN">Five times slower than <code>BILINEAR</code>, the final result will be less sharp than SINC.</const>
+      <const name="GAUSSIAN">Uses a Gaussian filter that softens the result, reducing aliasing at the cost of sharp edge detail.</const>
+      <const name="KAISER">Uses a Kaiser-windowed filter, giving smooth interpolation with low ringing and a cost close to <code>BILINEAR</code>.</const>
+      <const name="LANCZOS">This well known algorithm may serve as a point of comparison for evaluating the results of other methods.  It shares characteristics with <code>SINC</code> and <code>BLACKMAN</code>.</const>
+      <const name="MITCHELL">Uses a Mitchell-Netravali filter, balancing sharpness and smoothness at a cost similar to <code>BICUBIC</code>.</const>
+      <const name="NEIGHBOUR">Nearest neighbour is the fastest sampler at the cost of poor quality.</const>
+      <const name="QUADRIC">Uses a quadratic filter with a modest kernel, giving smoother results than <code>BILINEAR</code> with limited extra cost.</const>
+      <const name="SINC">Five times slower than <code>BILINEAR</code>, the final result is of very good quality.</const>
+      <const name="SPLINE16">About twice as slow as <code>BILINEAR</code>, this method samples a 4x4 area and produces a considerably better result, and is a good choice for enlarging images without producing artifacts when contrasting colours are present.</const>
     </constants>
 
   </types>

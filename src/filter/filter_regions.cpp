@@ -1,5 +1,56 @@
 // Sampling reach, clip regions and primitive subregions.
 
+#include "filter_resample.h"
+
+//********************************************************************************************************************
+// Install the active grid and its local bitmap transform.
+
+void step_render_frame::switch_frame(filter_render_context &Render, const filter_step *Step)
+{
+   auto frame = Render.BaseFrame;
+   if (Step) {
+      frame.Scale = Step->Scale;
+      frame.VectorClip = Step->StepClip;
+      frame.FilterClip = filter_resample::scaled_grid_bounds(Render.BaseFrame.FilterClip, frame.Scale);
+      frame.ToScene.scale(frame.Scale);
+      frame.Transform = frame.ToScene;
+      frame.Transform.translate(-double(frame.VectorClip.left), -double(frame.VectorClip.top));
+      frame.Inverse = frame.Transform;
+      if ((not finite_region(frame.FilterClip)) or (not invert_filter_transform(frame.Inverse))) {
+         Error = ERR::InvalidValue;
+         return;
+      }
+      frame.BitmapStride = frame.VectorClip.width() * 4;
+      frame.BitmapBytes = size_t(frame.BitmapStride) * frame.VectorClip.height();
+   }
+
+   Saved = Active;
+   Active = frame;
+}
+
+//********************************************************************************************************************
+// A transition adds the source kernel's reach and room for the target grid's rounded edges, in base device pixels.
+
+static double resampling_reach(double SourceScale, double TargetScale, VSM Method)
+{
+   if (SourceScale IS TargetScale) return 0.0;
+   const int halo = filter_resample::resample_halo(SourceScale, TargetScale, Method);
+   return std::ceil(double(halo) / SourceScale + 1.0 / TargetScale);
+}
+
+static double input_scale(const filter_plan &Plan, const filter_input &Input)
+{
+   if (Input.Producer) return Input.Producer->Scale;
+   if (Plan.SourceCaptureStep and is_client_source(Input.Source)) return Plan.SourceCaptureStep->Scale;
+   return 1.0;
+}
+
+static TClipRectangle<double> expand_filter_clip(const TClipRectangle<double> &Clip, double Reach)
+{
+   if ((Reach <= 0.0) or (not Clip.valid())) return Clip;
+   return { Clip.left - Reach, Clip.top - Reach, Clip.right + Reach, Clip.bottom + Reach };
+}
+
 //********************************************************************************************************************
 // The sampling margin of one step: its own reach, or that of a wider named or parameter input.
 
@@ -10,9 +61,26 @@ struct step_reach {
    bool StandardField = false; // A named input reads a standard source
 };
 
+template<class Measure>
+static auto measure_on_step_grid(const filter_step &Step, const Measure &MeasureReach)
+{
+   if (Step.Scale IS 1.0) return MeasureReach();
+
+   auto &render = *Step.Effect->Filter->Render;
+   const auto to_scene = render.ToScene;
+   const auto filter_clip = render.FilterClip;
+   auto restore = kt::Defer([&]() {
+      render.ToScene = to_scene;
+      render.FilterClip = filter_clip;
+   });
+   render.ToScene.scale(Step.Scale);
+   render.FilterClip = filter_resample::scaled_grid_bounds(filter_clip, Step.Scale);
+   return MeasureReach();
+}
+
 static ERR filter_step_reach(const filter_step &Step, step_reach &Reach)
 {
-   const auto sampling = Step.Operation.Sampling(Step);
+   const auto sampling = measure_on_step_grid(Step, [&]() { return Step.Operation.Sampling(Step); });
    const auto valid = [](const filter_sampling &Sampling) {
       const bool unbounded = Sampling.Access IS filter_access::FULL_INPUT;
       return (Sampling.X >= 0) and (Sampling.Y >= 0) and
@@ -27,7 +95,8 @@ static ERR filter_step_reach(const filter_step &Step, step_reach &Reach)
 
    Reach = { sampling.X, sampling.Y, sampling.EntireRegion };
    for (const auto &input : Step.Inputs) {
-      if ((input.Role != filter_input_role::NAMED) and (input.Role != filter_input_role::PARAMETER)) continue;
+      if ((input.Role != filter_input_role::NAMED) and (input.Role != filter_input_role::PARAMETER) and
+          (input.Role != filter_input_role::CURVE_PARAM)) continue;
       const auto &reach = input.Contract.Sampling;
       if (not valid(reach)) {
          return filter_input_error(Step.Effect, input.Role, input.Slot, ERR::InvalidValue,
@@ -39,10 +108,15 @@ static ERR filter_step_reach(const filter_step &Step, step_reach &Reach)
       Reach.X = std::max(Reach.X, reach.X);
       Reach.Y = std::max(Reach.Y, reach.Y);
       Reach.EntireRegion = Reach.EntireRegion or reach.EntireRegion;
-      Reach.PointSampled = Reach.PointSampled or ((input.Role IS filter_input_role::PARAMETER) and
+      Reach.PointSampled = Reach.PointSampled or (((input.Role IS filter_input_role::PARAMETER) or
+         (input.Role IS filter_input_role::CURVE_PARAM)) and
          (input.Contract.Interpolation IS filter_interpolation::BILINEAR));
       Reach.StandardField = Reach.StandardField or ((input.Role IS filter_input_role::NAMED) and
          (input.Source != VSF::REFERENCE));
+   }
+   if (Step.Scale != 1.0) {
+      Reach.X /= Step.Scale;
+      Reach.Y /= Step.Scale;
    }
    return ERR::Okay;
 }
@@ -53,13 +127,13 @@ static ERR filter_step_reach(const filter_step &Step, step_reach &Reach)
 static std::pair<double, double> filter_point_reach(const filter_render_context &Render, const filter_step &Step,
    const step_reach &Reach)
 {
-   const auto class_id = Step.Effect->classID();
-   if (Reach.PointSampled and (class_id IS CLASSID::PAVINGFX)) return paving_map_reach(Step.Effect, Render);
-   if (Reach.PointSampled and (class_id IS CLASSID::SCATTERFX)) return scatter_map_reach(Step.Effect, Render);
-   if ((Reach.PointSampled or Reach.StandardField) and (class_id IS CLASSID::FLOWFX)) {
-      return flow_map_reach(Step.Effect, Render, Reach.StandardField);
-   }
-   return {};
+   const auto measure = Step.Operation.PointReach;
+   if ((not measure) or ((not Reach.PointSampled) and (not Reach.StandardField))) return {};
+
+   const auto [x, y] = measure_on_step_grid(Step, [&]() {
+      return measure(Step.Effect, Render, Reach.PointSampled, Reach.StandardField);
+   });
+   return { x / Step.Scale, y / Step.Scale };
 }
 
 //********************************************************************************************************************
@@ -77,8 +151,18 @@ static ERR filter_reach(const filter_render_context &Render, double &ReachX, dou
 
       ReachX += reach.X;
       ReachY += reach.Y;
+      if (Render.Plan.Scaled) {
+         double transition = 0;
+         for (const auto &input : step.Inputs) {
+            if (input.Source IS VSF::NONE) continue;
+            const auto method = filter_input_scale_method(Render.Plan, step, input);
+            transition = std::max(transition, resampling_reach(input_scale(Render.Plan, input), step.Scale, method));
+         }
+         ReachX += transition;
+         ReachY += transition;
+      }
       EntireRegion = EntireRegion or reach.EntireRegion;
-      if (step.Effect->classID() IS CLASSID::HALFTONEFX) {
+      if (step.Operation.PointReachIncludesSampling) {
          // Displaced dots can cover page pixels while sampling their original centres outside the page margin.
          PointReachX += reach.X;
          PointReachY += reach.Y;
@@ -88,6 +172,12 @@ static ERR filter_reach(const filter_render_context &Render, double &ReachX, dou
          PointReachX += x;
          PointReachY += y;
       }
+   }
+   if (Render.Plan.Scaled) {
+      const auto &final = *Render.Plan.Final;
+      const double transition = resampling_reach(final.Scale, 1.0, final.ScaleFilter);
+      ReachX += transition;
+      ReachY += transition;
    }
    return ERR::Okay;
 }
@@ -132,13 +222,7 @@ static bool tile_reads_in_place(const filter_render_context &Render, const filte
 
 static bool clamps_filter_input(const filter_step &Step)
 {
-   switch (Step.Effect->classID()) {
-      case CLASSID::PERCENTILEFX: return percentilefx_clamps_edge(Step.Effect);
-      case CLASSID::CONVOLVEFX: return convolvefx_clamps_mapped_edge(Step.Effect);
-      case CLASSID::EDGEFX: return edgefx_clamps_mapped_edge(Step.Effect);
-      case CLASSID::MOTIONBLURFX: return motionblurfx_clamps_edge(Step.Effect);
-      default: return false;
-   }
+   return Step.Operation.ClampsInput and Step.Operation.ClampsInput(Step.Effect);
 }
 
 static std::pair<double, double> clamp_filter_axis(double Start, double End, double Min, double Max)
@@ -225,21 +309,15 @@ static bool include_whole_inputs(filter_render_context &Render, const TClipRecta
       if ((not step.Subregion.valid()) or (not is_scatter(step))) continue;
       const size_t particle_count = scatterfx_particle_count(step.Effect);
 
-      double unit_ox = 0, unit_oy = 0, unit_width = 1, unit_height = 1;
-      if (Render.PrimitiveUnits IS VUNIT::BOUNDING_BOX) {
-         unit_ox = Render.ClientBounds.left;
-         unit_oy = Render.ClientBounds.top;
-         unit_width = Render.ClientBounds.width();
-         unit_height = Render.ClientBounds.height();
-         if ((unit_width <= 0) or (unit_height <= 0)) continue;
-      }
+      primitive_frame frame;
+      if (not frame.init(Render)) continue;
 
       for (size_t i = 0; (i < particle_count) and (i < step.Inputs.size()); i++) {
          const auto &input = step.Inputs[i];
          if ((input.Role != filter_input_role::PARTICLE) or (input.Producer) or (input.Source IS VSF::NONE) or
              (input.Source IS VSF::REFERENCE)) continue;
          TClipRectangle<double> read;
-         scatterfx_particle_source_rect(step.Effect, i, Render, unit_ox, unit_oy, unit_width, unit_height, read);
+         scatterfx_particle_source_rect(step.Effect, i, Render, frame.X, frame.Y, frame.Width, frame.Height, read);
          include_if_fits(area_bounds(read));
       }
    }
@@ -301,13 +379,19 @@ static ERR include_radial_inputs(filter_render_context &Render, TClipRectangle<d
    })) return ERR::Okay;
 
    for (auto &step : steps) step.Subregion = resolve_subregion(Render, step);
-   const auto scene = Render.ClientViewport->Scene;
-   Render.Plan.Final->RequiredOutput = { 0, 0, double(scene->PageWidth), double(scene->PageHeight) };
-   Render.Plan.Final->RequiredOutput.shrinking(Render.FilterClip);
+   auto &required = Render.Plan.Final->RequiredOutput;
+   required = Render.FilterClip;
+   if (not Render.LocalCoordinates) {
+      const auto final = Render.Plan.Final;
+      const double margin = resampling_reach(final->Scale, 1.0, final->ScaleFilter);
+      required.shrinking(expand_filter_clip(Render.page_bounds(), margin));
+   }
 
    auto capture = Clip;
-   auto require = [&](const filter_input &Input, TClipRectangle<double> Read, bool Capture) {
+   auto require = [&](const filter_step &Step, const filter_input &Input, TClipRectangle<double> Read, bool Capture) {
       if (not Read.valid()) return;
+      const auto method = filter_input_scale_method(Render.Plan, Step, Input);
+      Read = expand_filter_clip(Read, resampling_reach(input_scale(Render.Plan, Input), Step.Scale, method));
       Read = { std::floor(Read.left), std::floor(Read.top), std::ceil(Read.right), std::ceil(Read.bottom) };
       Read.shrinking(Render.FilterClip);
       if (not Read.valid()) return;
@@ -333,7 +417,7 @@ static ERR include_radial_inputs(filter_render_context &Render, TClipRectangle<d
          TClipRectangle<double> read;
          if (auto error = radialblurfx_source_read(Render, step, output, read); error != ERR::Okay) return error;
          capture.expanding(output);
-         require(step.Inputs.front(), read, true);
+         require(step, step.Inputs.front(), read, true);
          for (const auto &input : step.Inputs.subspan(1)) {
             auto map_read = output;
             if (input.Producer) {
@@ -343,7 +427,7 @@ static ERR include_radial_inputs(filter_render_context &Render, TClipRectangle<d
                if (input.Contract.WholeProducer) map_read = source;
                else map_read.shrinking(source);
             }
-            require(input, map_read, true);
+            require(step, input, map_read, true);
          }
          continue;
       }
@@ -358,7 +442,8 @@ static ERR include_radial_inputs(filter_render_context &Render, TClipRectangle<d
             continue;
          }
 
-         const bool map = (input.Role IS filter_input_role::NAMED) or (input.Role IS filter_input_role::PARAMETER);
+         const bool map = (input.Role IS filter_input_role::NAMED) or (input.Role IS filter_input_role::PARAMETER) or
+            (input.Role IS filter_input_role::CURVE_PARAM);
          const double reach_x = reach.X + (map ? map_x : 0);
          const double reach_y = reach.Y + (map ? map_y : 0);
          auto read = TClipRectangle<double>{
@@ -390,7 +475,7 @@ static ERR include_radial_inputs(filter_render_context &Render, TClipRectangle<d
             if (class_id IS CLASSID::OFFSETFX) read = offsetfx_source_read(step.Effect, output);
             read.shrinking(source);
          }
-         require(input, read, step.CaptureInputs);
+         require(step, input, read, step.CaptureInputs);
       }
    }
 
@@ -416,10 +501,135 @@ static bool surface_clip_in_range(const TClipRectangle<double> &Clip)
 }
 
 //********************************************************************************************************************
+// All producers on the same grid share a clip, including the largest halo needed by a consumer of that grid.
+// The base clip already includes the resampling reach and is also used for standard sources and composition.
+
+static ERR prepare_step_clips(filter_render_context &Render)
+{
+   auto &plan = Render.Plan;
+   if (not plan.Scaled) {
+      for (auto &step : plan.Steps) step.StepClip = Render.VectorClip;
+      return ERR::Okay;
+   }
+
+   std::unordered_map<double, int> halos;
+   auto include = [&](double Source, double Target, VSM Method) {
+      if ((Source IS 1.0) or (Source IS Target)) return;
+      auto &halo = halos[Source];
+      halo = std::max(halo, filter_resample::resample_halo(Source, Target, Method));
+   };
+   include(plan.Final->Scale, 1.0, plan.Final->ScaleFilter);
+   for (const auto &step : plan.Steps) {
+      for (const auto &input : step.Inputs) {
+         include(input_scale(plan, input), step.Scale, filter_input_scale_method(plan, step, input));
+      }
+   }
+
+   const auto &clip = Render.VectorClip;
+   const TClipRectangle<double> base{ double(clip.left), double(clip.top), double(clip.right), double(clip.bottom) };
+   const auto bounded = [](double Value) {
+      return int(std::clamp(Value, double(std::numeric_limits<int>::min()), double(std::numeric_limits<int>::max())));
+   };
+   const auto &limits = Render.FilterClip;
+   const TClipRectangle<int> limit{ bounded(limits.left), bounded(limits.top),
+      bounded(limits.right), bounded(limits.bottom) };
+
+   for (auto &step : plan.Steps) {
+      if (step.Scale IS 1.0) {
+         step.StepClip = Render.VectorClip;
+         continue;
+      }
+
+      const auto grid = filter_resample::scaled_grid_bounds(base, step.Scale);
+      if (surface_clip_in_range(grid)) {
+         const auto scaled = filter_resample::scaled_step_clip(clip, limit, step.Scale, halos[step.Scale]);
+         const auto width = int64_t(scaled.right) - scaled.left;
+         const auto height = int64_t(scaled.bottom) - scaled.top;
+         if (scaled.valid() and (width <= 0xffff) and (height <= 0xffff)) {
+            size_t bytes;
+            int stride;
+            const size_t pixel_bytes = filter_pixel_bytes(step.Format);
+            if (filter_surface_size(int(width), int(height), pixel_bytes, bytes, stride) IS ERR::Okay) {
+               step.StepClip = scaled;
+               continue;
+            }
+         }
+      }
+      kt::Log("FilterGeometry").warning("%s #%d exceeds the surface limits at scale %g.",
+         step.Effect->className(), step.Effect->UID, step.Scale);
+      return ERR::AllocMemory;
+   }
+   return ERR::Okay;
+}
+
+//********************************************************************************************************************
+// A scene filter can render its entire region once and composite it at any whole-pixel offset. The backdrop is
+// stationary in the scene. SourceGraphic and SourceAlpha can move, with their captured pixels checked on each draw.
+
+static bool can_render_filter_locally(filter_render_context &Render, const TClipRectangle<double> &Region)
+{
+   if ((not Render.ClientVector) or (not Render.PreferLocalCoordinates) or
+       (not surface_clip_in_range(Region))) return false;
+   auto visible = Region;
+   visible.shrinking(Render.page_bounds());
+   if (not visible.valid()) return false;
+   const auto &plan = Render.Plan;
+   if (Render.Plan.standard_source(VSF::BKGD).Consumers or Render.Plan.standard_source(VSF::BKGD_ALPHA).Consumers) {
+      return false;
+   }
+
+   size_t total = 0;
+   bool final_only = false;
+   for (const auto &step : plan.Steps) {
+      if ((not step.Operation.LocalCoordinates) or (not step.Operation.Cacheable) or step.Operation.ContentKeyed) {
+         return false;
+      }
+      if (has_filter_draw_subscribers(step.Effect)) return false;
+      size_t bytes;
+      int stride;
+      const size_t pixel_bytes = filter_pixel_bytes(step.Format);
+      const TClipRectangle<double> local{ 0.0, 0.0, Region.width(), Region.height() };
+      const auto clip = (step.Scale IS 1.0) ? local : filter_resample::scaled_grid_bounds(local, step.Scale);
+      if ((not surface_clip_in_range(clip)) or
+          (filter_surface_size(int(clip.width()), int(clip.height()), pixel_bytes, bytes, stride) != ERR::Okay)) {
+         return false;
+      }
+      if ((&step IS plan.Final) and (bytes > MAX_CACHED_STEP_BYTES)) return false;
+      if (bytes > MAX_FILTER_SURFACE_BYTES - total) return false;
+      total += bytes;
+      final_only = final_only or (bytes > MAX_CACHED_STEP_BYTES) or (total > MAX_RETAINED_FILTER_BYTES);
+   }
+   if (final_only and (Render.Plan.standard_source(VSF::GRAPHIC).Consumers or
+       Render.Plan.standard_source(VSF::ALPHA).Consumers)) return false;
+   if (plan.SourceCaptureStep) {
+      const auto clip = filter_resample::scaled_grid_bounds({ 0, 0, Region.width(), Region.height() },
+         plan.SourceCaptureStep->Scale);
+      size_t bytes;
+      int stride;
+      if (filter_surface_size(int(clip.width()), int(clip.height()), 4, bytes, stride) != ERR::Okay) return false;
+      if (bytes > MAX_FILTER_SURFACE_BYTES - total) return false;
+      total += bytes;
+      if (Render.Plan.standard_source(VSF::ALPHA).Consumers) {
+         if (bytes > MAX_FILTER_SURFACE_BYTES - total) return false;
+         total += bytes;
+      }
+   }
+   if (plan.Final->Scale != 1.0) {
+      size_t bytes;
+      int stride;
+      if (filter_surface_size(int(Region.width()), int(Region.height()), 4, bytes, stride) != ERR::Okay) return false;
+      if (bytes > MAX_FILTER_SURFACE_BYTES - total) return false;
+   }
+   Render.CacheFinalOnly = final_only;
+   return true;
+}
+
+//********************************************************************************************************************
 // Computes the processing rectangle in scene device pixels.  The filter region is extended by the pipeline's
 // sampling reach.  Effects that need the whole filter region use it directly when its processing surface fits.
 // Otherwise the processing rectangle is limited to the visible page plus a bounded margin, the source tiles and the
 // subregions of whole inputs that fit.  Off-centre parameter reads can extend the page margin when space allows.
+// The output area of an off-scene draw stands in for the page.
 
 ERR set_clip_region(extVectorFilter *Self)
 {
@@ -433,8 +643,8 @@ ERR set_clip_region(extVectorFilter *Self)
 
       if (not finite_region(bounds)) return ERR::InvalidValue;
 
-      if (not bounds.valid()) {
-         bounds = viewport->vpBounds;
+      if ((not bounds.valid()) and viewport) {
+         bounds = render.device_bounds(viewport->vpBounds);
          transform = false;
       }
 
@@ -470,8 +680,21 @@ ERR set_clip_region(extVectorFilter *Self)
    if (not finite_region(region)) return ERR::InvalidValue;
    if (not region.valid()) return ERR::NothingDone;
 
-   const double page_width = viewport->Scene->PageWidth, page_height = viewport->Scene->PageHeight;
-   if ((page_width <= 0) or (page_height <= 0)) return ERR::NothingDone;
+   const auto page = render.page_bounds();
+   if (not page.valid()) return ERR::NothingDone;
+
+   auto &plan = render.Plan;
+   if (render.ClientVector and plan.Scaled) {
+      double scale = 1.0;
+      for (const auto &step : plan.Steps) {
+         if ((step.Scale > scale) and std::ranges::any_of(step.Inputs, [](const filter_input &Input) {
+            return is_client_source(Input.Source);
+         })) {
+            plan.SourceCaptureStep = &step;
+            scale = step.Scale;
+         }
+      }
+   }
 
    render.FilterClip = region;
 
@@ -492,23 +715,44 @@ ERR set_clip_region(extVectorFilter *Self)
    const auto fits_expansion = [&](const TClipRectangle<double> &Clip) {
       return (not render.Bounded) and allocatable(Clip);
    };
-   const bool whole_region = entire_region and fits_expansion(region);
-   const double max_margin = std::max(page_width, page_height);
+   render.LocalCoordinates = can_render_filter_locally(render, region);
+   const bool whole_region = render.LocalCoordinates or (entire_region and fits_expansion(region));
+   const double max_margin = std::max(page.width(), page.height());
    const double margin_x = std::ceil(std::min(reach_x, max_margin));
    const double margin_y = std::ceil(std::min(reach_y, max_margin));
    auto clip = region;
    render.Expanded = whole_region;
    if (not whole_region) {
-      clip.shrinking({ -margin_x, -margin_y, page_width + margin_x, page_height + margin_y });
+      clip.shrinking({ std::floor(page.left - margin_x), std::floor(page.top - margin_y),
+         std::ceil(page.right + margin_x), std::ceil(page.bottom + margin_y) });
       if (not clip.valid()) return ERR::NothingDone;
       if (include_whole_inputs(render, region, margin_x, margin_y, clip, fits_expansion)) render.Expanded = true;
+   }
+
+   if (render.LocalCoordinates) {
+      // Keeping the original pixel phase in ToScene distinguishes fractional moves and changes of scale.
+      render.OutputOffsetX = int(clip.left);
+      render.OutputOffsetY = int(clip.top);
+      const auto viewport_bounds = render.device_bounds(viewport->vpBounds);
+      const double viewport_x = std::floor(viewport_bounds.left);
+      const double viewport_y = std::floor(viewport_bounds.top);
+      const TClipRectangle<double> relative = {
+         clip.left - viewport_x, clip.top - viewport_y, clip.right - viewport_x, clip.bottom - viewport_y
+      };
+      if (finite_region(relative) and surface_clip_in_range(relative)) {
+         render.ViewportOffsetX = int(relative.left);
+         render.ViewportOffsetY = int(relative.top);
+      }
+      render.ToScene.translate(-clip.left, -clip.top);
+      clip = render.FilterClip = { 0, 0, clip.width(), clip.height() };
    }
 
    if (auto error = include_radial_inputs(render, clip, fits_expansion); error != ERR::Okay) return error;
    if ((not whole_region) and ((point_reach_x > 0) or (point_reach_y > 0))) {
       const double map_x = margin_x + std::ceil(point_reach_x), map_y = margin_y + std::ceil(point_reach_y);
       auto map_clip = region;
-      map_clip.shrinking({ -map_x, -map_y, page_width + map_x, page_height + map_y });
+      map_clip.shrinking({ std::floor(page.left - map_x), std::floor(page.top - map_y),
+         std::ceil(page.right + map_x), std::ceil(page.bottom + map_y) });
       map_clip.expanding(clip);
       if ((map_clip.as_array() != clip.as_array()) and fits_expansion(map_clip)) {
          clip = map_clip;
@@ -530,7 +774,8 @@ ERR set_clip_region(extVectorFilter *Self)
       return ERR::InvalidValue;
    }
 
-   return ERR::Okay;
+   if (render.Plan.Scaled) render.BaseFrame = render;
+   return prepare_step_clips(render);
 }
 
 //********************************************************************************************************************

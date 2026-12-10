@@ -102,6 +102,31 @@ void SceneRenderer::render_height_fill(VectorState &State, extVector &Vector, ag
 
 //********************************************************************************************************************
 
+void SceneRenderer::render_fills(VectorState &State, extVector &Vector)
+{
+   auto paint = [&](agg::rasterizer_scanline_aa<> &Raster) {
+      render_fill(State, Vector, Raster, Vector.Fill);
+      if (Vector.ExtFill) {
+         for (auto &fill : *Vector.ExtFill) render_fill(State, Vector, Raster, fill);
+      }
+   };
+
+   if (not scaled_capture()) {
+      paint(*Vector.FillRaster);
+      return;
+   }
+
+   auto transform = Vector.Transform * mSceneToDevice;
+   Vector.BasePath.approximation_scale(transform.scale());
+   agg::conv_transform path(Vector.BasePath, transform);
+   agg::rasterizer_scanline_aa<> raster;
+   raster.gamma(text_fill_gamma(&Vector));
+   raster.add_path(path);
+   paint(raster);
+}
+
+//********************************************************************************************************************
+
 void SceneRenderer::render_fill(VectorState &State, extVector &Vector, agg::rasterizer_scanline_aa<> &Raster, extPainter &Painter)
 {
    if (mHeightTarget) {
@@ -2162,6 +2187,7 @@ static void fill_gradient(VectorState &State, const TClipRectangle<double> &Boun
       typedef agg::span_gradient<agg::rgba8, interpolator_type, Method, color_array_type> span_gradient_type;
 
       span_gradient_type span_gradient(span_interpolator, SpreadMethod, *Table, SpanA, SpanB);
+      if (Gradient.SpreadMethod IS VSPREAD::PAD) span_gradient.before_start(Table->before_start);
 
       // Spans are clipped to RenderBase before colours are generated, so a zoomed gradient only pays for its visible
       // pixels.

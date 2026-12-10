@@ -671,9 +671,9 @@ static const FieldArray clSymmetryFXFields[] = {
 
 //********************************************************************************************************************
 
-ERR init_symmetryfx(void)
+ERR init_symmetryfx(OBJECTPTR &Class)
 {
-   clSymmetryFX = objMetaClass::create::global(
+   Class = objMetaClass::create::global(
       fl::BaseClassID(CLASSID::FILTEREFFECT),
       fl::ClassID(CLASSID::SYMMETRYFX),
       fl::Name("SymmetryFX"),
@@ -683,7 +683,7 @@ ERR init_symmetryfx(void)
       fl::Size(sizeof(extSymmetryFX)),
       fl::Path(MOD_PATH));
 
-   return clSymmetryFX ? ERR::Okay : ERR::AddClass;
+   return Class ? ERR::Okay : ERR::AddClass;
 }
 
 //********************************************************************************************************************
@@ -697,7 +697,3 @@ filter_operation describe_symmetryfx(const extFilterEffect *Effect)
       .InputRegion = false
    };
 }
-
-#ifdef UNIT_TESTS
-#include "../tests/unit_filter_symmetry.cpp"
-#endif

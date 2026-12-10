@@ -140,9 +140,9 @@ static const FieldArray clFloodFXFields[] = {
 
 //********************************************************************************************************************
 
-ERR init_floodfx(void)
+ERR init_floodfx(OBJECTPTR &Class)
 {
-   clFloodFX = objMetaClass::create::global(
+   Class = objMetaClass::create::global(
       fl::BaseClassID(CLASSID::FILTEREFFECT),
       fl::ClassID(CLASSID::FLOODFX),
       fl::Name("FloodFX"),
@@ -152,9 +152,5 @@ ERR init_floodfx(void)
       fl::Size(sizeof(extFloodFX)),
       fl::Path(MOD_PATH));
 
-   return clFloodFX ? ERR::Okay : ERR::AddClass;
+   return Class ? ERR::Okay : ERR::AddClass;
 }
-
-#ifdef UNIT_TESTS
-#include "../tests/unit_filter_derivatives.cpp"
-#endif

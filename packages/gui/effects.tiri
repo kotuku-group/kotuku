@@ -14,7 +14,9 @@
 -- and icon padding can accommodate it.  The region always extends by at least glFilterExtent.  A blur of radius r
 -- reaches 2r, because its kernel extends to twice the radius.
 --
--- Future candidates: halo(), inset()
+-- The halo(), inset() and border() effects measure distances from the edge with ContourFX, rather than approximating
+-- them with a blur.  They measure the silhouette of the target (SourceAlpha), not the output of earlier effects, so
+-- that the shading and blur of an effect such as emboss() cannot move the edge.  They are drawn with that output.
 
    include 'vector', 'filter'
 
@@ -157,6 +159,24 @@ function addTextureLayers(Viewport:obj!, Colour:table!, Layers:array<table>!)
          addPath(layer.shapes.slice({start to #layer.shapes}), fill)
       end
    end
+end
+
+-- Adds a ContourFX that measures the distance to the edge of Input, or of the silhouette of the target if there is
+-- none, up to Range.  Normalised units divide the distance by the range, so that a ramp over [0, 1] covers the range at any display
+-- scale.
+
+function effectContour(Ctx:table!, Mode:num!, Range:num!, Input:obj, Units:num):obj
+   options = { mode=Mode, range=math.max(math.abs(Range), 1e-6), units=(Units is nil) ? CNU_NORMALISED : Units }
+   if Input then options.input = Input else options.sourceType = 'Alpha' end
+   return Ctx.filter.new('ContourFX', options)
+end
+
+function effectStop(Offset:num!, Colour:table!, Alpha:num!):struct<GradientStop>
+   stop = struct<GradientStop>
+   stop.offset = Offset
+   stop.rgb.red, stop.rgb.green, stop.rgb.blue = Colour.r, Colour.g, Colour.b
+   stop.rgb.alpha = Colour.a * math.clamp(Alpha, 0, 1)
+   return stop
 end
 
 gui.effects = {
@@ -562,6 +582,119 @@ gui.effects = {
       end
    },
 
+   -- A halo of colour that fades out over radius from the edge of the path, drawn under it.  Unlike glow(), the
+   -- halo is measured by a distance field, so it keeps the shape of sharp corners and thin strokes and its full
+   -- strength reaches the edge.  The radius is relative to the bounding box.  Opacity sets the alpha at the edge.
+
+   halo = {
+      kind   = 'filter',
+      params = array<table> {
+         { name='colour',  type='colour', default='#ffffff' },
+         { name='radius',  type='num', default=0.06 },
+         { name='opacity', type='num', default=0.9 }
+      },
+      extent = function(Args:table!):num
+         return math.abs(Args.radius)
+      end,
+      build = function(Ctx:table!, Args:table!):obj
+         filter = Ctx.filter
+         source = Ctx.input
+         halo = effectContour(Ctx, CNM_OUTSIDE, Args.radius)
+         glow = filter.new('GradientMapFX', {
+            input=halo, inputMin=0, inputMax=1, easing=GEZ_IN_OUT,
+            stops=array<struct<GradientStop>> {
+               effectStop(0, Args.colour, Args.opacity), effectStop(1, Args.colour, 0)
+            }
+         })
+         over = { operator=OP_OVER, mix=glow }
+         if source then over.input = source else over.sourceType = 'Graphic' end
+         return filter.new('CompositeFX', over)
+      end
+   },
+
+   -- An inset shadow inside the edge of the path, fading out over depth.  The shadow is cast by the path offset by
+   -- (x,y), so an offset darkens the edges that face away from it, as with an inset box-shadow in CSS.  All distances
+   -- are relative to the bounding box.  Opacity sets the alpha at the edge.
+
+   inset = {
+      kind   = 'filter',
+      params = array<table> {
+         { name='colour',  type='colour', default='#000000' },
+         { name='depth',   type='num', default=0.05 },
+         { name='x',       type='num', default=0 },
+         { name='y',       type='num', default=0 },
+         { name='opacity', type='num', default=0.6 }
+      },
+      build = function(Ctx:table!, Args:table!):obj
+         filter = Ctx.filter
+         source = Ctx.input
+
+         cast = nil
+         if Args.x != 0 or Args.y != 0 then
+            cast = filter.new('OffsetFX', { sourceType='Alpha', xOffset=Args.x, yOffset=Args.y })
+         end
+
+         depth = effectContour(Ctx, CNM_INSIDE, Args.depth, cast)
+         shade = filter.new('GradientMapFX', {
+            input=depth, inputMin=0, inputMax=1, easing=GEZ_OUT,
+            stops=array<struct<GradientStop>> {
+               effectStop(0, Args.colour, Args.opacity), effectStop(1, Args.colour, 0)
+            }
+         })
+
+         -- Earlier effects can extend past the path.  Clip the shade to the path before blending over those effects.
+
+         if source then
+            shade = filter.new('CompositeFX', { operator=OP_IN, input=shade, mixType='Alpha' })
+         end
+         atop = { operator=OP_ATOP, input=shade }
+         if source then atop.mix = source else atop.mixType = 'Graphic' end
+         return filter.new('CompositeFX', atop)
+      end
+   },
+
+   -- An outline of colour around the outside of the path, drawn under it.  Unlike outline(), which strokes each
+   -- vector, the border follows the silhouette of the target, so overlapping shapes share one border.  The width is
+   -- relative to the bounding box.
+   --
+   -- The difference between the two clamped distances grows by one per pixel beyond the outline.  Where the
+   -- difference is positive, the nearer field has already reached the outline width in pixels, so it can be used
+   -- to convert the width of the fade to pixels.  Use up to one pixel of that fade at any display scale.
+
+   border = {
+      kind   = 'filter',
+      params = array<table> {
+         { name='colour', type='colour', default='#000000' },
+         { name='width',  type='num', default=0.02 }
+      },
+      extent = function(Args:table!):num
+         return math.abs(Args.width) * 1.5 -- Allows for the anti-aliased edge of a narrow outline
+      end,
+      build = function(Ctx:table!, Args:table!):obj
+         filter = Ctx.filter
+         source = Ctx.input
+         width = math.max(math.abs(Args.width), 1e-6)
+         margin = 0.25
+         near = effectContour(Ctx, CNM_OUTSIDE, width, nil, CNU_PIXELS)
+         far  = effectContour(Ctx, CNM_OUTSIDE, width + margin, nil, CNU_PIXELS)
+         beyond = filter.new('MathFX', { input=far, mix=near, operator=MTH_SUBTRACT })
+         margin_pixels = filter.new('MathFX', {
+            input=near, mixType=VSF_NONE, valueB={ margin / width }, operator=MTH_MULTIPLY
+         })
+         fade_width = filter.new('MathFX', { input=margin_pixels, mixType=VSF_NONE, operator=MTH_MIN })
+         fade = filter.new('MathFX', {
+            input=beyond, mix=fade_width, operator=MTH_DIVIDE, domainPolicy=MDP_ZERO
+         })
+         line = filter.new('GradientMapFX', {
+            input=fade, inputMin=0, inputMax=1,
+            stops=array<struct<GradientStop>> { effectStop(0, Args.colour, 1), effectStop(1, Args.colour, 0) }
+         })
+         over = { operator=OP_OVER, mix=line }
+         if source then over.input = source else over.sourceType = 'Graphic' end
+         return filter.new('CompositeFX', over)
+      end
+   },
+
    -- Strokes the paths in colour.  The width is a fraction of the view box diagonal, so it scales with the target.  A
    -- path with its own stroke takes the colour and keeps its width.  The stroke is centred on the path, so half of
    -- its width covers the fill.
@@ -609,7 +742,7 @@ function effectArg(Spec:str!, Call:table!, Param:table!, Token:table!):<any, str
       if not hex then
          effectError(Spec, Token.pos, f'{Call.name}() expects a colour for "{Param.name}"')
       end
-      return gui.strToRGB(hex), hex
+      return gui.colour(hex), hex
    elseif Param.type is 'enum' then
       if Token.kind != 'name' or not (Token.text in Param.values) then
          names = ''
@@ -730,7 +863,7 @@ function effectFill(Spec:str!, Call:table!):table
    else
       canonical = f'fill({colours[0]},{colours[1]})'
       return {
-         key=effectKey(canonical), config={ first=gui.strToRGB(colours[0]), last=gui.strToRGB(colours[1]) },
+         key=effectKey(canonical), config={ first=gui.colour(colours[0]), last=gui.colour(colours[1]) },
          canonical=canonical
       }
    end
@@ -800,7 +933,7 @@ end
 ----------------------------------------------------------------------------------------------------------------------
 -- Split a spec into calls.  Each call records its name, its positional and named argument tokens, and their positions
 -- so that later errors can refer to them.  A token is { kind, text, value, pos }, where kind is 'name', 'number' or
--- 'colour'.  Colour calls such as 'rgb(255 255 0)' are kept verbatim for gui.strToRGB().
+-- 'colour'.  Colour calls such as 'rgb(255 255 0)' are kept verbatim for gui.colour().
 
 function parseIconCalls(Spec:str!):array<table>
    pos = 0

@@ -941,10 +941,10 @@ static ERR TIRI_Query(extTiri *Self)
    if (not Self->MainChunkRef) {
       if (auto error = prepare_compilation(Self); error != ERR::Okay) return error;
 
-      std::optional<std::string> cache_fallback_source;
-      if (auto error = prepare_query_cache(Self, cache_fallback_source); error != ERR::Okay) return error;
+      ScriptCacheLookup lookup;
+      if (auto error = prepare_query_cache(Self, lookup); error != ERR::Okay) return error;
 
-      auto error = load_statement_with_cache_fallback(Self, cache_fallback_source);
+      auto error = load_statement_with_cache_fallback(Self, lookup);
       if (error != ERR::Okay) {
          log.warning("%s", Self->ErrorMessage.c_str());
          return error;
@@ -953,7 +953,7 @@ static ERR TIRI_Query(extTiri *Self)
       lua_pushvalue(Self->Lua, -1);
       Self->MainChunkRef = luaL_ref(Self->Lua, LUA_REGISTRYINDEX);
 
-      publish_pending_cache(Self);
+      publish_pending_cache(Self, lookup.Reason);
 
       return ERR::Okay;
    }
@@ -1348,6 +1348,7 @@ static ERR run_script(extTiri *Self)
 
       // Capture callback results before conversion or nested message dispatch can overwrite Results.
       // An explicit sink selects a payload contract; otherwise a native callback returns an ERR code.
+
       bool explicit_result = false;
       for (int i = 0; Self->ProcArgs and (i < Self->TotalArgs); ++i) {
          const auto &arg = Self->ProcArgs[i];
@@ -1364,6 +1365,7 @@ static ERR run_script(extTiri *Self)
             }
          }
       }
+
       ERR callback_error = ERR::Okay;
       if (native_callback and (not explicit_result) and (results > 0) and
           (lua_type(Self->Lua, -results) IS LUA_TNUMBER)) {
@@ -1373,9 +1375,11 @@ static ERR run_script(extTiri *Self)
             callback_error = ERR(int(value));
          }
       }
+
       ERR error = ERR::Okay;
       if (results > 0) {
          kt::vector<std::string> array;
+
          array.resize(results);
          for (int i=0; i < results; i++) {
             size_t size;
@@ -1383,6 +1387,7 @@ static ERR run_script(extTiri *Self)
             if (str) array[i] = std::string_view(str, size);
             else Self->Error = error = ERR::LimitedSuccess;
          }
+
          Self->setResults(array);
          lua_pop(Self->Lua, results);  // pop returned values
       }

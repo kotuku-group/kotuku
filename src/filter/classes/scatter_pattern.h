@@ -9,8 +9,11 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
+#include <bit>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <span>
 #include <vector>
 #include "../cellular_noise.h"
@@ -21,8 +24,10 @@
 constexpr size_t SCATTER_MAX_PARTICLES = 128;       // Maximum entries in ScatterFX.Particles
 constexpr double SCATTER_MAX_DENSITY = 16.0;        // Maximum candidates per cell per layer
 constexpr double SCATTER_MAX_ASPECT = 0.95;         // Maximum AspectJitter
+constexpr double SCATTER_MAX_SPACING = 4.0;         // Maximum footprint scale
 constexpr int64_t SCATTER_MAX_CELLS = 1000000;      // Maximum cells enumerated in one draw, across all layers
 constexpr size_t SCATTER_MAX_INSTANCES = 250000;    // Maximum particles drawn in one draw
+constexpr size_t SCATTER_MAX_HALO_CANDIDATES = 1000000; // Maximum active footprints in a layer's halo
 constexpr int SCATTER_MAX_LAYERS = 8;               // Maximum ScatterFX.Layers
 constexpr int SCATTER_MAX_PERIOD = 1048576;         // Maximum PeriodX and PeriodY, in base cells
 constexpr double SCATTER_MIN_LAYER_SCALE = 0.1;     // Minimum LayerScale
@@ -164,17 +169,29 @@ struct scatter_layer {
    double FlipY = 0;           // Probability of mirroring a particle vertically, [0, 1]
    double OpacityScale;        // Multiplies the local opacity; LayerOpacity^L
    int Layer = 0;
+   bool PreciseCentres = false;
 };
 
-// Values that can vary across the plane, evaluated once at each candidate's centre.  The colour jitters are OKLCH
-// offsets: hue in degrees, chroma and lightness in OKLCH units.
+// The geometry and appearance maps are sampled independently after density accepts a candidate.  The colour
+// jitters are OKLCH offsets: hue in degrees, chroma and lightness in OKLCH units.
 
-struct scatter_local {
-   double Density, Size, Rotation, Opacity, TintAmount;
-   double HueJitter = 0, ChromaJitter = 0, LightJitter = 0;
+struct scatter_local_geometry {
+   double Size, Rotation, Opacity;
    double SizeJitter;          // [0, 1]
    double RotationJitter;      // Degrees, >= 0
    double AspectJitter;        // [0, SCATTER_MAX_ASPECT]
+};
+
+struct scatter_local_appearance {
+   double TintAmount;
+   double HueJitter, ChromaJitter, LightJitter;
+};
+
+template<class DENSITY, class GEOMETRY, class APPEARANCE>
+struct scatter_parameters {
+   DENSITY Density;            // May map its arguments to the coordinate system of the other samplers
+   GEOMETRY Geometry;
+   APPEARANCE Appearance;
 };
 
 // Width and height of a motif's source rectangle, used for its aspect ratio.
@@ -183,9 +200,17 @@ struct scatter_extent {
    double Width, Height;
 };
 
-// An accepted candidate.
+// The stacking keys carried by drawn candidates.  Only these fields are retained for sorting.
 
-struct scatter_candidate {
+struct scatter_sort_key {
+   uint64_t ZKey;        // Stacking key
+   int64_t I, J;         // Cell indices
+   int64_t WI, WJ;       // Wrapped cell indices that keyed the cell
+   uint32_t K;           // Candidate index within the cell
+   int Layer;
+};
+
+struct scatter_candidate : scatter_sort_key {
    double X, Y;          // Centre in primitive units
    double Width, Height; // Drawn dimensions in primitive units, before rotation
    double Angle;         // Clockwise rotation in degrees
@@ -195,12 +220,7 @@ struct scatter_candidate {
    double Chroma;        // OKLCH chroma offset, [-ChromaJitter, ChromaJitter]
    double Light;         // OKLCH lightness offset, [-LightJitter, LightJitter]
    double HueUnit;       // The unscaled hue draw in [0, 1), which picks the hue of neutral colours
-   uint64_t ZKey;        // Stacking key
-   int64_t I, J;         // Cell indices
-   int64_t WI, WJ;       // Wrapped cell indices that keyed the cell
-   uint32_t K;           // Candidate index within the cell
    uint32_t Motif;       // Selected Particles entry
-   int Layer;
    bool HueVaried;       // True if HueJitter was non-zero, so that neutral colours take the hue HueUnit
    bool ColourVaried;    // True if any colour jitter was non-zero
    bool FlipX, FlipY;    // True if the motif is mirrored about its own vertical or horizontal axis
@@ -235,55 +255,45 @@ inline double scatter_max_radius(double MaxSize, double SizeJitter)
    return 0.5 * std::sqrt(2.0) * std::max(0.0, MaxSize) * (1.0 + std::max(0.0, SizeJitter));
 }
 
-//********************************************************************************************************************
-// Generates the accepted candidates of cell (I, J), keyed by the wrapped indices (WI, WJ).  Local(X, Y) returns the
-// scatter_local values at a candidate centre, and Visit receives each accepted candidate.  Candidates with an empty
-// size or no opacity are still accepted, so the caller decides whether to draw them.
+// Cancel the lattice origin against the whole-cell displacement before adding the subcell offset.
 
-template<class LOCAL, class VISIT>
-inline void scatter_cell(const scatter_layer &Layer, const scatter_weights &Weights,
+inline double scatter_centre(double Origin, double Pitch, int64_t Cell, double Offset, bool Precise)
+{
+   if (Precise) return std::fma(0.5 + Offset, Pitch, std::fma(double(Cell), Pitch, Origin));
+   return Origin + (double(Cell) + 0.5 + Offset) * Pitch;
+}
+
+//********************************************************************************************************************
+// Generates the geometry and identity shared by drawn candidates and halo footprints.  Density maps the sample
+// coordinates and evaluates acceptance first.  Visit receives the candidate, its key, the mapped sample position
+// and the jitter offsets in cell units.
+
+template<class PARAMETERS, class VISIT>
+inline void scatter_cell_geometry(const scatter_layer &Layer, const scatter_weights &Weights,
    std::span<const scatter_extent> Extents, int64_t I, int64_t J, int64_t WI, int64_t WJ, int Candidates,
-   LOCAL &&Local, VISIT &&Visit)
+   const PARAMETERS &Params, VISIT &&Visit)
 {
    if (Weights.empty()) return;
    const uint64_t cell_key = cellular_cell_key(Layer.Seed, WI, WJ);
    for (int k = 0; k < Candidates; k++) {
       const uint64_t key = scatter_candidate_key(cell_key, k);
+      const double offset_x = (scatter_unit(key, SCATTER_U_X) - 0.5) * Layer.Jitter;
+      const double offset_y = (scatter_unit(key, SCATTER_U_Y) - 0.5) * Layer.Jitter;
       scatter_candidate c;
-      c.X = Layer.OriginX + (double(I) + 0.5 + (scatter_unit(key, SCATTER_U_X) - 0.5) * Layer.Jitter) *
-         Layer.CellWidth;
-      c.Y = Layer.OriginY + (double(J) + 0.5 + (scatter_unit(key, SCATTER_U_Y) - 0.5) * Layer.Jitter) *
-         Layer.CellHeight;
+      c.X = scatter_centre(Layer.OriginX, Layer.CellWidth, I, offset_x, Layer.PreciseCentres);
+      c.Y = scatter_centre(Layer.OriginY, Layer.CellHeight, J, offset_y, Layer.PreciseCentres);
 
-      const scatter_local local = Local(c.X, c.Y);
-      if (not scatter_accept(k, local.Density, scatter_unit(key, SCATTER_U_DENSITY))) continue;
+      double sample_x = c.X, sample_y = c.Y;
+      const double density = Params.Density(sample_x, sample_y);
+      if (not scatter_accept(k, density, scatter_unit(key, SCATTER_U_DENSITY))) continue;
 
+      const auto local = Params.Geometry(sample_x, sample_y);
       c.Motif = Weights.select(scatter_unit(key, SCATTER_U_MOTIF));
       const scatter_extent extent = (c.Motif < Extents.size()) ? Extents[c.Motif] : scatter_extent { 0, 0 };
       scatter_dimensions(local.Size * Layer.SizeScale, local.SizeJitter, local.AspectJitter, extent,
          scatter_unit(key, SCATTER_U_SIZE), scatter_unit(key, SCATTER_U_ASPECT), c.Width, c.Height);
       c.Angle = local.Rotation + (2.0 * scatter_unit(key, SCATTER_U_ROTATION) - 1.0) * local.RotationJitter;
       c.Opacity = std::clamp(local.Opacity, 0.0, 1.0) * Layer.OpacityScale;
-      c.TintAmount = std::clamp(local.TintAmount, 0.0, 1.0);
-
-      // Colour draws use their own indices, so enabling colour variation leaves every other decision unchanged.
-
-      c.HueVaried = local.HueJitter != 0.0;
-      c.ColourVaried = c.HueVaried or (local.ChromaJitter != 0.0) or (local.LightJitter != 0.0);
-      if (c.ColourVaried) {
-         c.HueUnit = scatter_unit(key, SCATTER_U_HUE);
-         c.Hue = ((2.0 * c.HueUnit) - 1.0) * local.HueJitter;
-         c.Chroma = ((2.0 * scatter_unit(key, SCATTER_U_CHROMA)) - 1.0) * local.ChromaJitter;
-         c.Light = ((2.0 * scatter_unit(key, SCATTER_U_LIGHT)) - 1.0) * local.LightJitter;
-      }
-      else c.Hue = c.Chroma = c.Light = c.HueUnit = 0.0;
-
-      // Mirroring draws also use their own indices.  A draw below the probability flips the motif, so a probability
-      // of 0 never flips and 1 always flips.
-
-      c.FlipX = scatter_unit(key, SCATTER_U_FLIP_X) < Layer.FlipX;
-      c.FlipY = scatter_unit(key, SCATTER_U_FLIP_Y) < Layer.FlipY;
-
       c.ZKey = scatter_z_key(key);
       c.I = I;
       c.J = J;
@@ -291,8 +301,96 @@ inline void scatter_cell(const scatter_layer &Layer, const scatter_weights &Weig
       c.WJ = WJ;
       c.K = uint32_t(k);
       c.Layer = Layer.Layer;
-      Visit(c);
+      Visit(c, key, sample_x, sample_y, offset_x, offset_y);
    }
+}
+
+// Completes a candidate from its original appearance draws.  The same draws are used for spaced and unspaced
+// candidates, independent of how their geometry was obtained.
+
+inline void scatter_complete_candidate(scatter_candidate &Candidate, const scatter_layer &Layer, uint64_t Key,
+   const scatter_local_appearance &Values)
+{
+   Candidate.TintAmount = std::clamp(Values.TintAmount, 0.0, 1.0);
+   Candidate.HueVaried = Values.HueJitter != 0.0;
+   Candidate.ColourVaried = Candidate.HueVaried or (Values.ChromaJitter != 0.0) or (Values.LightJitter != 0.0);
+   if (Candidate.ColourVaried) {
+      Candidate.HueUnit = scatter_unit(Key, SCATTER_U_HUE);
+      Candidate.Hue = ((2.0 * Candidate.HueUnit) - 1.0) * Values.HueJitter;
+      Candidate.Chroma = ((2.0 * scatter_unit(Key, SCATTER_U_CHROMA)) - 1.0) * Values.ChromaJitter;
+      Candidate.Light = ((2.0 * scatter_unit(Key, SCATTER_U_LIGHT)) - 1.0) * Values.LightJitter;
+   }
+   else Candidate.Hue = Candidate.Chroma = Candidate.Light = Candidate.HueUnit = 0.0;
+
+   Candidate.FlipX = scatter_unit(Key, SCATTER_U_FLIP_X) < Layer.FlipX;
+   Candidate.FlipY = scatter_unit(Key, SCATTER_U_FLIP_Y) < Layer.FlipY;
+}
+
+// Generates the full candidates of cell (I, J).  The caller decides whether their size and opacity allow drawing.
+
+template<class PARAMETERS, class VISIT>
+inline void scatter_cell(const scatter_layer &Layer, const scatter_weights &Weights,
+   std::span<const scatter_extent> Extents, int64_t I, int64_t J, int64_t WI, int64_t WJ, int Candidates,
+   const PARAMETERS &Params, VISIT &&Visit)
+{
+   scatter_cell_geometry(Layer, Weights, Extents, I, J, WI, WJ, Candidates, Params,
+      [&](scatter_candidate &Candidate, uint64_t Key, double X, double Y, double, double) {
+         scatter_complete_candidate(Candidate, Layer, Key, Params.Appearance(X, Y));
+         Visit(Candidate);
+      });
+}
+
+//********************************************************************************************************************
+// Scaled oriented rectangle of one active candidate, with the unscaled geometry needed to draw a survivor.
+
+struct scatter_footprint {
+   double X, Y;
+   double OffsetX, OffsetY; // Jitter relative to the cell centre, in cell units
+   double HalfW, HalfH;
+   double Cos, Sin;
+   double Radius;
+   uint64_t ZKey;
+   int64_t I, J;
+   int64_t WI, WJ;
+   uint32_t K;
+   uint32_t Motif = 0;
+   double Width = 0, Height = 0, Angle = 0, Opacity = 0;
+
+   void restore(scatter_candidate &Candidate, int Layer) const {
+      scatter_sort_key &key = Candidate;
+      key = { ZKey, I, J, WI, WJ, K, Layer };
+      Candidate.X = X;
+      Candidate.Y = Y;
+      Candidate.Width = Width;
+      Candidate.Height = Height;
+      Candidate.Angle = Angle;
+      Candidate.Opacity = Opacity;
+      Candidate.Motif = Motif;
+   }
+};
+
+template<class PARAMETERS, class ACTIVE, class VISIT>
+inline void scatter_cell_footprints(const scatter_layer &Layer, const scatter_weights &Weights,
+   std::span<const scatter_extent> Extents, int64_t I, int64_t J, int64_t WI, int64_t WJ, int Candidates,
+   double Spacing, const PARAMETERS &Params, ACTIVE &&Active, VISIT &&Visit)
+{
+   if (not (Spacing > 0)) return;
+   auto emit = [&](const scatter_candidate &C, uint64_t, double, double, double OffsetX, double OffsetY) {
+      if ((not (C.Width > 0)) or (not (C.Height > 0)) or (not (C.Opacity > 0)) or (not Active(C.Motif))) return;
+
+      // Keep active footprints representable even when the spacing factor is subnormal.
+
+      constexpr double minimum = std::numeric_limits<double>::denorm_min();
+      const double half_w = std::max((0.5 * C.Width) * Spacing, minimum);
+      const double half_h = std::max((0.5 * C.Height) * Spacing, minimum);
+      const double angle = C.Angle * agg::pi / 180.0;
+      const double radius = std::hypot(half_w, half_h);
+      if ((not std::isfinite(radius)) or (not std::isfinite(angle)) or (not std::isfinite(C.X)) or
+          (not std::isfinite(C.Y))) return;
+      Visit(scatter_footprint { C.X, C.Y, OffsetX, OffsetY, half_w, half_h, std::cos(angle), std::sin(angle), radius,
+         C.ZKey, C.I, C.J, C.WI, C.WJ, C.K, C.Motif, C.Width, C.Height, C.Angle, C.Opacity });
+   };
+   scatter_cell_geometry(Layer, Weights, Extents, I, J, WI, WJ, Candidates, Params, emit);
 }
 
 //********************************************************************************************************************
@@ -309,10 +407,19 @@ struct scatter_cell_range {
 inline bool scatter_cells(const scatter_layer &Layer, double MinX, double MinY, double MaxX, double MaxY,
    double Radius, scatter_cell_range &Range)
 {
-   const double i0 = std::floor((MinX - Radius - Layer.OriginX) / Layer.CellWidth);
-   const double i1 = std::floor((MaxX + Radius - Layer.OriginX) / Layer.CellWidth);
-   const double j0 = std::floor((MinY - Radius - Layer.OriginY) / Layer.CellHeight);
-   const double j1 = std::floor((MaxY + Radius - Layer.OriginY) / Layer.CellHeight);
+   auto locate = [&](double Position, double Origin, double Pitch) {
+      const double cell = std::floor((Position - Origin) / Pitch);
+      if ((not Layer.PreciseCentres) or (not std::isfinite(cell)) or
+          (std::abs(cell) > CELLULAR_LATTICE_LIMIT + 1.0)) return cell;
+
+      // The first division can round onto a cell boundary at large lattice indices.
+
+      return cell + std::floor((Position - std::fma(cell, Pitch, Origin)) / Pitch);
+   };
+   const double i0 = locate(MinX - Radius, Layer.OriginX, Layer.CellWidth);
+   const double i1 = locate(MaxX + Radius, Layer.OriginX, Layer.CellWidth);
+   const double j0 = locate(MinY - Radius, Layer.OriginY, Layer.CellHeight);
+   const double j1 = locate(MaxY + Radius, Layer.OriginY, Layer.CellHeight);
    for (double v : { i0, i1, j0, j1 }) {
       if ((not std::isfinite(v)) or (std::abs(v) > CELLULAR_LATTICE_LIMIT)) return false;
    }
@@ -322,10 +429,227 @@ inline bool scatter_cells(const scatter_layer &Layer, double MinX, double MinY, 
 }
 
 //********************************************************************************************************************
+// Higher stacking keys win conflicts.  Only wrapped indices break hash ties, so priority repeats with the lattice.
+
+inline bool scatter_higher_priority(const scatter_footprint &A, const scatter_footprint &B)
+{
+   if (A.ZKey != B.ZKey) return A.ZKey > B.ZKey;
+   if (A.WI != B.WI) return A.WI > B.WI;
+   if (A.WJ != B.WJ) return A.WJ > B.WJ;
+   return A.K > B.K;
+}
+
+inline bool scatter_same_wrapped_candidate(const scatter_footprint &A, const scatter_footprint &B)
+{
+   return (A.WI IS B.WI) and (A.WJ IS B.WJ) and (A.K IS B.K);
+}
+
+//********************************************************************************************************************
+// Touching counts as separation.  Reject distant pairs with the circumcircles, then project onto each box's axes.
+
+inline bool scatter_obb_overlap(const scatter_footprint &A, const scatter_footprint &B, double DX, double DY)
+{
+   const double reach = A.Radius + B.Radius;
+   const double reach_sq = reach * reach;
+   if ((DX * DX + DY * DY >= reach_sq) and (reach_sq >= std::numeric_limits<double>::min()) and
+       std::isfinite(reach_sq)) return false;
+
+   const double cos_delta = std::abs(A.Cos * B.Cos + A.Sin * B.Sin);
+   const double sin_delta = std::abs(A.Cos * B.Sin - A.Sin * B.Cos);
+   return (std::abs(DX * A.Cos + DY * A.Sin) < A.HalfW + B.HalfW * cos_delta + B.HalfH * sin_delta) and
+      (std::abs(DY * A.Cos - DX * A.Sin) < A.HalfH + B.HalfW * sin_delta + B.HalfH * cos_delta) and
+      (std::abs(DX * B.Cos + DY * B.Sin) < B.HalfW + A.HalfW * cos_delta + A.HalfH * sin_delta) and
+      (std::abs(DY * B.Cos - DX * B.Sin) < B.HalfH + A.HalfW * sin_delta + A.HalfH * cos_delta);
+}
+
+//********************************************************************************************************************
+// A layer's active footprints, indexed by row-major cell offsets for drawing and by a tree of actual footprint
+// bounds for overlap tests.  Neighbours can block candidates even if they are themselves blocked.
+
+class scatter_halo_grid {
+   struct bounds {
+      double Left = std::numeric_limits<double>::infinity(), Right = -Left;
+      double Top = Left, Bottom = Right;
+
+      void include(const bounds &Other) {
+         Left = std::min(Left, Other.Left);
+         Top = std::min(Top, Other.Top);
+         Right = std::max(Right, Other.Right);
+         Bottom = std::max(Bottom, Other.Bottom);
+      }
+
+      bool intersects(const bounds &Other) const {
+         return (Left <= Other.Right) and (Right >= Other.Left) and (Top <= Other.Bottom) and (Bottom >= Other.Top);
+      }
+   };
+
+   struct node {
+      bounds Area;
+      uint64_t HighestKey = 0;
+      uint32_t RightChild = 0; // The left child immediately follows its parent.
+      uint32_t FirstCell = 0;
+      uint16_t Columns = 0, Rows = 0;
+   };
+
+   scatter_cell_range m_range = { 0, -1, 0, -1 };
+   uint32_t m_width = 0;
+   std::vector<scatter_footprint> m_footprints;
+   std::vector<uint32_t> m_cell_offsets;
+   std::vector<node> m_nodes;
+
+   std::span<const scatter_footprint> row(uint32_t First, uint32_t Columns) const {
+      const uint32_t start = m_cell_offsets[First];
+      return std::span<const scatter_footprint>(m_footprints).subspan(start, m_cell_offsets[First + Columns] - start);
+   }
+
+   bounds footprint_bounds(const scatter_layer &Layer, const scatter_footprint &Footprint) const {
+      const double x = double(Footprint.I - m_range.I0) + 0.5 + Footprint.OffsetX;
+      const double y = double(Footprint.J - m_range.J0) + 0.5 + Footprint.OffsetY;
+      const double half_x = (std::abs(Footprint.Cos) * Footprint.HalfW + std::abs(Footprint.Sin) * Footprint.HalfH) /
+         Layer.CellWidth;
+      const double half_y = (std::abs(Footprint.Sin) * Footprint.HalfW + std::abs(Footprint.Cos) * Footprint.HalfH) /
+         Layer.CellHeight;
+
+      // Round the broad-phase bounds outwards in this halo's local cell coordinates.  The narrow phase still
+      // uses cell-relative deltas, including when testing images that touch across periodic edges.
+
+      constexpr double epsilon = 8.0 * std::numeric_limits<double>::epsilon();
+      const double reach_x = half_x + epsilon * (std::abs(x) + half_x + 1.0);
+      const double reach_y = half_y + epsilon * (std::abs(y) + half_y + 1.0);
+      return { x - reach_x, x + reach_x, y - reach_y, y + reach_y };
+   }
+
+   uint32_t build_node(const scatter_layer &Layer, uint32_t First, uint32_t Columns, uint32_t Rows) {
+      const uint32_t index = uint32_t(m_nodes.size());
+      m_nodes.emplace_back();
+      node branch;
+      if (Columns * Rows <= 8) {
+         branch.FirstCell = First;
+         branch.Columns = uint16_t(Columns);
+         branch.Rows = uint16_t(Rows);
+         for (uint32_t y = 0; y < Rows; y++) {
+            for (const auto &footprint : row(First + y * m_width, Columns)) {
+               branch.Area.include(footprint_bounds(Layer, footprint));
+               branch.HighestKey = std::max(branch.HighestKey, footprint.ZKey);
+            }
+         }
+      }
+      else {
+         uint32_t left;
+         if ((Columns > 1) and ((Rows IS 1) or (Columns * Layer.CellWidth >= Rows * Layer.CellHeight))) {
+            const uint32_t mid = Columns / 2;
+            left = build_node(Layer, First, mid, Rows);
+            branch.RightChild = build_node(Layer, First + mid, Columns - mid, Rows);
+         }
+         else {
+            const uint32_t mid = Rows / 2;
+            left = build_node(Layer, First, Columns, mid);
+            branch.RightChild = build_node(Layer, First + mid * m_width, Columns, Rows - mid);
+         }
+         branch.Area = m_nodes[left].Area;
+         branch.Area.include(m_nodes[branch.RightChild].Area);
+         branch.HighestKey = std::max(m_nodes[left].HighestKey, m_nodes[branch.RightChild].HighestKey);
+      }
+      m_nodes[index] = branch;
+      return index;
+   }
+
+   bool blocked_by_node(uint32_t Index, const scatter_layer &Layer, const scatter_footprint &Candidate,
+      const bounds &Area) const {
+      const auto &branch = m_nodes[Index];
+      if ((branch.HighestKey < Candidate.ZKey) or (not branch.Area.intersects(Area))) return false;
+      if (branch.RightChild) {
+         const uint32_t left = Index + 1, right = branch.RightChild;
+         if (m_nodes[right].HighestKey > m_nodes[left].HighestKey) {
+            return blocked_by_node(right, Layer, Candidate, Area) or blocked_by_node(left, Layer, Candidate, Area);
+         }
+         return blocked_by_node(left, Layer, Candidate, Area) or blocked_by_node(right, Layer, Candidate, Area);
+      }
+
+      for (uint32_t y = 0; y < branch.Rows; y++) {
+         for (const auto &neighbour : row(branch.FirstCell + y * m_width, branch.Columns)) {
+            const int64_t di = neighbour.I - Candidate.I, dj = neighbour.J - Candidate.J;
+            if ((di IS 0) and (dj IS 0) and (neighbour.K IS Candidate.K)) continue;
+            if ((not scatter_higher_priority(neighbour, Candidate)) and
+                (not scatter_same_wrapped_candidate(neighbour, Candidate))) continue;
+
+            const double dx = (double(di) + (neighbour.OffsetX - Candidate.OffsetX)) * Layer.CellWidth;
+            const double dy = (double(dj) + (neighbour.OffsetY - Candidate.OffsetY)) * Layer.CellHeight;
+            if (scatter_obb_overlap(Candidate, neighbour, dx, dy)) return true;
+         }
+      }
+      return false;
+   }
+
+   public:
+   // Generate(I, J, Append) emits the footprints of one unwrapped cell.  ExpectedPerCell is a hint for uniform
+   // density with active motifs.  For other layers, extrapolate only if the first cells average at least one
+   // footprint per cell, and cap the estimate because coverage can vary across the halo.
+
+   template<class GENERATE>
+   bool build(const scatter_layer &Layer, const scatter_cell_range &Range, GENERATE &&Generate,
+      double ExpectedPerCell = 0.0) {
+      const auto range = Range;
+      m_range = { 0, -1, 0, -1 };
+      m_footprints.clear();
+      m_cell_offsets.clear();
+      m_nodes.clear();
+      constexpr int64_t limit = int64_t(CELLULAR_LATTICE_LIMIT);
+      if ((range.I0 < -limit) or (range.I1 > limit) or (range.J0 < -limit) or (range.J1 > limit) or
+          (range.I1 < range.I0) or (range.J1 < range.J0) or (range.count() > double(SCATTER_MAX_CELLS))) return false;
+
+      const size_t cells = size_t(range.count());
+      m_cell_offsets.reserve(cells + 1);
+      constexpr size_t sample_cells = 64, max_sample_reserve = 8192;
+      bool overflow = false;
+      auto append = [&](const scatter_footprint &Footprint) {
+         if (m_footprints.size() < SCATTER_MAX_HALO_CANDIDATES) m_footprints.push_back(Footprint);
+         else overflow = true;
+      };
+      for (int64_t j = range.J0; j <= range.J1; j++) {
+         for (int64_t i = range.I0; i <= range.I1; i++) {
+            m_cell_offsets.push_back(uint32_t(m_footprints.size()));
+            Generate(i, j, append);
+            if (overflow) return false;
+            if ((m_cell_offsets.size() IS sample_cells) and (not m_footprints.empty()) and
+                ((ExpectedPerCell > 0.0) or (m_footprints.size() >= sample_cells))) {
+               const double estimate = ExpectedPerCell > 0.0 ?
+                  std::min(std::ceil(double(cells) * ExpectedPerCell), double(SCATTER_MAX_HALO_CANDIDATES)) :
+                  std::min(std::ceil(double(m_footprints.size()) * double(cells) / sample_cells),
+                     double(max_sample_reserve));
+               m_footprints.reserve(size_t(estimate));
+            }
+         }
+      }
+      m_cell_offsets.push_back(uint32_t(m_footprints.size()));
+      m_range = range;
+      m_width = uint32_t(range.I1 - range.I0 + 1);
+      if (not m_footprints.empty()) {
+         m_nodes.reserve(cells / 2 + 1);
+         build_node(Layer, 0, m_width, uint32_t(range.J1 - range.J0 + 1));
+      }
+      return true;
+   }
+
+   std::span<const scatter_footprint> cell(int64_t I, int64_t J) const {
+      if ((I < m_range.I0) or (I > m_range.I1) or (J < m_range.J0) or (J > m_range.J1)) return {};
+      return row(uint32_t(J - m_range.J0) * m_width + uint32_t(I - m_range.I0), 1);
+   }
+
+   size_t footprint_count() const { return m_footprints.size(); }
+
+   // An overlapping periodic image blocks both copies.  Its stacking key equals the candidate's key.
+
+   bool blocked(const scatter_layer &Layer, const scatter_footprint &Candidate) const {
+      return (not m_nodes.empty()) and blocked_by_node(0, Layer, Candidate, footprint_bounds(Layer, Candidate));
+   }
+};
+
+//********************************************************************************************************************
 // Stacking order within a layer.  The key depends only on the seed, the wrapped cell and the candidate index, so the
 // order is the same for every clip.  The unwrapped indices only separate hash ties.
 
-inline bool scatter_before(const scatter_candidate &A, const scatter_candidate &B)
+inline bool scatter_before(const scatter_sort_key &A, const scatter_sort_key &B)
 {
    if (A.Layer != B.Layer) return A.Layer < B.Layer;
    if (A.ZKey != B.ZKey) return A.ZKey < B.ZKey;
@@ -424,6 +748,54 @@ inline scatter_colour_shift scatter_prepare_shift(const scatter_candidate &Candi
    };
 }
 
+//********************************************************************************************************************
+// Cube roots for the clipped colours tested during gamut mapping.  Interpolate the normalised mantissa over
+// [1, 2] and restore the exponent separately to retain precision down to black.
+
+struct scatter_cube_root_table {
+   static_assert(std::numeric_limits<double>::is_iec559 and (std::numeric_limits<double>::digits IS 53));
+   static constexpr size_t Steps = 512;
+   std::array<double, Steps + 1> Mantissa;
+   std::array<double, 1025> Scale = {};
+
+   scatter_cube_root_table() {
+      for (size_t i = 0; i <= Steps; i++) Mantissa[i] = std::cbrt(1.0 + double(i) / Steps);
+      for (size_t i = 1; i < Scale.size(); i++) Scale[i] = std::exp2((double(i) - 1023.0) / 3.0);
+   }
+
+   double operator()(double Value) const {
+      const auto bits = std::bit_cast<uint64_t>(Value);
+      const auto exponent = bits >> 52;
+      if ((bits << 1) IS 0) return Value;
+      if ((exponent IS 0) or (exponent >= Scale.size())) return std::cbrt(Value);
+      constexpr uint64_t one = std::bit_cast<uint64_t>(1.0);
+      constexpr uint64_t mantissa_mask = (uint64_t(1) << 52) - 1;
+      const double position = (std::bit_cast<double>((bits & mantissa_mask) | one) - 1.0) * Steps;
+      const auto i = size_t(position);
+      const double root = Mantissa[i] + (Mantissa[i + 1] - Mantissa[i]) * (position - double(i));
+      return root * Scale[exponent];
+   }
+};
+
+inline const scatter_cube_root_table glScatterCubeRoot;
+
+inline double scatter_gamut_distance(const oklab::Lab &Current, const agg::rgba &Clipped, double JND, double Epsilon)
+{
+   const auto lab = oklab::from_linear_rgb(Clipped.r, Clipped.g, Clipped.b, glScatterCubeRoot);
+   const double dl = Current.l - lab.l, da = Current.a - lab.a, db = Current.b - lab.b;
+   const double distance = std::sqrt((dl * dl) + (da * da) + (db * db));
+
+   // The interpolated roots affect Delta E by less than 1e-6.  Resolve close calls using the exact metric so that
+   // the accelerated mapper follows the same chroma search as the reference.
+
+   constexpr double error = 1e-6;
+   if ((std::abs(distance - JND) <= error) or (std::abs(distance - (JND - Epsilon)) <= error)) {
+      const auto exact = oklab::from_linear_rgb(Clipped.r, Clipped.g, Clipped.b);
+      return std::hypot(Current.l - exact.l, Current.a - exact.a, Current.b - exact.b);
+   }
+   return distance;
+}
+
 // Shifts a straight linear RGB colour in place.  Input channels are clamped to [0, 1] and so is the result.
 
 inline void scatter_shift_colour(const scatter_colour_shift &Shift, double &R, double &G, double &B)
@@ -431,7 +803,7 @@ inline void scatter_shift_colour(const scatter_colour_shift &Shift, double &R, d
    const auto lab = oklab::from_linear_rgb(std::clamp(R, 0.0, 1.0), std::clamp(G, 0.0, 1.0),
       std::clamp(B, 0.0, 1.0));
    const double l = std::clamp(lab.l + Shift.Light, 0.0, 1.0);
-   const double base_c = std::hypot(lab.a, lab.b);
+   const double base_c = std::sqrt((lab.a * lab.a) + (lab.b * lab.b));
 
    double c, ca, sa;
    if (base_c < 1e-6) { // Neutral
@@ -449,7 +821,7 @@ inline void scatter_shift_colour(const scatter_colour_shift &Shift, double &R, d
       sa = (ub * Shift.HueCos) + (ua * Shift.HueSin);
    }
 
-   const auto result = map_oklab_to_linear_rgb({ l, c * ca, c * sa }, 1.0);
+   const auto result = map_oklab_to_linear_rgb({ l, c * ca, c * sa }, 1.0, 0.02, scatter_gamut_distance);
    R = std::clamp(result.r, 0.0, 1.0);
    G = std::clamp(result.g, 0.0, 1.0);
    B = std::clamp(result.b, 0.0, 1.0);

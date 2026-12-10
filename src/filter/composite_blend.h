@@ -299,8 +299,10 @@ inline void blend_over_premultiplied(float *Dest, const float *Src) noexcept
    }
 
    const auto unpremultiply = [](const float *Pixel, float Alpha) {
-      return rgba { std::clamp(Pixel[0] / Alpha, 0.0f, 1.0f), std::clamp(Pixel[1] / Alpha, 0.0f, 1.0f),
-         std::clamp(Pixel[2] / Alpha, 0.0f, 1.0f), Alpha };
+      // A double reciprocal stays finite even when the float alpha is subnormal.
+      const double inverse = 1.0 / Alpha;
+      const auto channel = [&](int Index) { return std::clamp(float(Pixel[Index] * inverse), 0.0f, 1.0f); };
+      return rgba { channel(0), channel(1), channel(2), Alpha };
    };
    const auto blended = detail::blend_colour<Op>(unpremultiply(Src, as), unpremultiply(Dest, ab));
    const float inverse_s = 1.0f - as, inverse_b = 1.0f - ab, overlap = as * ab;

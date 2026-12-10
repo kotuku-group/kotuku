@@ -105,7 +105,7 @@ end
 -- and chroma.  A colour that already passes is returned unchanged.
 
 function ensureContrast(Colour:str, Bkgd:table):str
-   rgb = gui.strToRGB(Colour)
+   rgb = gui.colour(Colour)
    if contrast(rgb, Bkgd) >= TEXT_CONTRAST then return Colour end
 
    lch    = rgb.toOKLCH()
@@ -115,7 +115,7 @@ function ensureContrast(Colour:str, Bkgd:table):str
    while (contrast(rgb, Bkgd) < TEXT_CONTRAST) and (l > 0) and (l < 1) do
       l = math.clamp(l + step, 0, 1)
       result = string.format('oklch(%.3f %.3f %.3f)', l, lch.okc, lch.okh)
-      rgb = gui.strToRGB(result)
+      rgb = gui.colour(result)
    end
    return result
 end
@@ -130,7 +130,7 @@ function windowTokens(Tokens:table, Theme:table):table
    if fill is nil then return result end
 
    try
-      bkgd = gui.strToRGB(fill)
+      bkgd = gui.colour(fill)
       for key in values(array<str> { 'fg0', 'fg1', 'fg2', 'fg3' }) do
          result[key] = ensureContrast(Tokens[key], bkgd)
       end
@@ -147,7 +147,7 @@ function paletteTint(Palette:table):<num, num>
    if not Palette?.bkgd then return nil end
 
    try
-      lch = gui.strToRGB(Palette.bkgd).toOKLCH()
+      lch = gui.colour(Palette.bkgd).toOKLCH()
       return lch.okh, math.min(lch.okc / TINT_REFERENCE, TINT_MAX_SCALE)
    except ex
       msg(f'Palette bkgd colour "{Palette.bkgd}" is not a plain colour; the neutral tokens are untinted.')
@@ -162,10 +162,8 @@ end
 function tint(Tokens:table, Keys:array<str>, Hue:num, Scale:num):nil
    for key in values(Keys) do
       if not Tokens[key] then raise f'Missing key "{key}"' end
-      lch = gui.strToRGB(Tokens[key]).toOKLCH()
-      lch.okh = Hue
-      lch.okc *= Scale
-      Tokens[key] = tostring(lch)
+      lch = gui.colour(Tokens[key]).toOKLCH()
+      Tokens[key] = tostring(gui.oklch(lch.okl, lch.okc * Scale, Hue, lch.a))
    end
 end
 
@@ -193,8 +191,9 @@ function themeTokens(Scheme:str, Palette:table):table
    if hue != nil then tint(t, NEUTRAL_KEYS, hue, scale) end
    if not Palette?.prime then return t end
 
-   soft = gui.strToRGB(t.panel).interpolate(gui.strToRGB(Palette.prime), ACCENT_SOFT_MIX[Scheme])
-   t.accentSoft = tostring(soft.toOKLCH())
+   soft = gui.colour(t.panel, 'srgb').interpolate(gui.colour(Palette.prime), ACCENT_SOFT_MIX[Scheme])
+   soft.colourspace = 'oklch'
+   t.accentSoft = tostring(soft)
    return t
 end
 

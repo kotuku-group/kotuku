@@ -1,33 +1,5 @@
 /*********************************************************************************************************************
 
-This code was originally ported from Javascript.  The source code license follows.
-
-**********************************************************************************************************************
-
-ColourMatrix Class v2.1
-released under MIT License (X11)
-http://www.opensource.org/licenses/mit-license.php
-
-Author: Mario Klingemann
-http://www.quasimondo.com
-
-Copyright (c) 2008 Mario Klingemann
-
-Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the Software without restriction, including without limitation the
-rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to
-permit persons to whom the Software is furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all copies or substantial portions of the
-Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE
-WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS
-OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
-OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-
-**********************************************************************************************************************
-
 -CLASS-
 ColourFX: Support for applying colour transformation effects.
 
@@ -39,9 +11,9 @@ of premultiplied colour values, those values are automatically converted into no
 this operation.
 
 The matrix is applied in the effect's colour space, which is the parent @VectorFilter's ColourSpace unless
-@FilterEffect.ColourSpace overrides it.  If set to
-`LINEAR_RGB` (the SVG default) then pixel values are converted to linear RGB prior to transformation and back to
-sRGB on output, otherwise the transformation is performed directly on the sRGB values.
+@FilterEffect.ColourSpace overrides it.  If set to `LINEAR_RGB` (the SVG default) then pixel values are converted to
+linear RGB prior to transformation and back to sRGB on output, otherwise the transformation is performed directly on
+the sRGB values.
 
 *********************************************************************************************************************/
 
@@ -406,10 +378,12 @@ static ERR build_colour_matrix(CM Mode, const MATRIX &Values, MATRIX &Result)
    }
 
    // Keep the sum of four byte products and the offset within the range of a double.
+
    constexpr double max_coefficient = std::numeric_limits<double>::max() / 2048.0;
    for (double coefficient : matrix.matrix) {
       if (not (std::abs(coefficient) <= max_coefficient)) return ERR::OutOfRange;
    }
+
    Result = matrix.matrix;
    return ERR::Okay;
 }
@@ -457,6 +431,7 @@ static ERR set_colour_adjustment(extColourFX *Self, CM Mode, std::span<const dou
       auto error = build_colour_matrix(Mode, values, Self->Matrix);
       if (error != ERR::Okay) return error;
    }
+
    Self->Mode = Mode;
    Self->Values = values;
    Self->TotalValues = Values.size();
@@ -550,25 +525,28 @@ ERR colour_xml(const extFilterEffect &Base, filter_xml_element &Element)
    Element.Name = "feColorMatrix";
    int standard_count = 0;
    bool extension = false;
+
    switch (Effect.Mode) {
-      case CM::MATRIX: Element.attribute("type", "matrix"); standard_count = CM_SIZE; break;
-      case CM::SATURATE: Element.attribute("type", "saturate"); standard_count = 1; break;
-      case CM::HUE_ROTATE: Element.attribute("type", "hueRotate"); standard_count = 1; break;
+      case CM::MATRIX:          Element.attribute("type", "matrix"); standard_count = CM_SIZE; break;
+      case CM::SATURATE:        Element.attribute("type", "saturate"); standard_count = 1; break;
+      case CM::HUE_ROTATE:      Element.attribute("type", "hueRotate"); standard_count = 1; break;
       case CM::LUMINANCE_ALPHA: Element.attribute("type", "luminanceToAlpha"); break;
-      case CM::CONTRAST: Element.attribute("xvg:type", "contrast"); extension = true; break;
-      case CM::BRIGHTNESS: Element.attribute("xvg:type", "brightness"); extension = true; break;
-      case CM::HUE: Element.attribute("xvg:type", "hue"); extension = true; break;
-      case CM::DESATURATE: Element.attribute("xvg:type", "desaturate"); extension = true; break;
-      case CM::COLOURISE: Element.attribute("xvg:type", "colourise"); extension = true; break;
-      case CM::NONE: Element.attribute("xvg:type", "none"); extension = true; break;
-      default: return ERR::InvalidValue;
+      case CM::CONTRAST:        Element.attribute("xvg:type", "contrast"); extension = true; break;
+      case CM::BRIGHTNESS:      Element.attribute("xvg:type", "brightness"); extension = true; break;
+      case CM::HUE:             Element.attribute("xvg:type", "hue"); extension = true; break;
+      case CM::DESATURATE:      Element.attribute("xvg:type", "desaturate"); extension = true; break;
+      case CM::COLOURISE:       Element.attribute("xvg:type", "colourise"); extension = true; break;
+      case CM::NONE:            Element.attribute("xvg:type", "none"); extension = true; break;
+      default:                  return ERR::InvalidValue;
    }
 
    if (standard_count) Element.list("values", std::span(Effect.Values.data(), size_t(standard_count)));
+
    if (extension or (Effect.TotalValues != standard_count)) {
       // Preserve the authored array length, including entries unused by the selected mode.
       Element.list("xvg:values", std::span(Effect.Values.data(), size_t(Effect.TotalValues)));
    }
+
    return ERR::Okay;
 }
 
@@ -585,9 +563,9 @@ static const FieldArray clColourFXFields[] = {
 
 //********************************************************************************************************************
 
-ERR init_colourfx(void)
+ERR init_colourfx(OBJECTPTR &Class)
 {
-   clColourFX = objMetaClass::create::global(
+   Class = objMetaClass::create::global(
       fl::BaseClassID(CLASSID::FILTEREFFECT),
       fl::ClassID(CLASSID::COLOURFX),
       fl::Name("ColourFX"),
@@ -598,5 +576,5 @@ ERR init_colourfx(void)
       fl::Size(sizeof(extColourFX)),
       fl::Path(MOD_PATH));
 
-   return clColourFX ? ERR::Okay : ERR::AddClass;
+   return Class ? ERR::Okay : ERR::AddClass;
 }

@@ -223,7 +223,8 @@ narrower.  A shadow can be cast from anywhere in the filter region, so the effec
 <p>This method sets the options of the light at Index, where 0 is the first light that was configured with a light method.  All of the options in the <st>LightOptions</st> structure are applied together.  The options are validated before the light is changed, so the light is unchanged if an error is returned.</p>
 <list type="bullet">
 <li><code>Colour</code> replaces the effect's <fl>Colour</fl> for this light if <code>Flags</code> includes <code>COLOUR</code>.  It is in the same colour space
-as <fl>Colour</fl>, and its alpha is ignored.  Without the flag the light uses the effect's <fl>Colour</fl>.</li>
+as <fl>Colour</fl>, and its alpha is ignored.  Without the flag the light uses the effect's <fl>Colour</fl>.  Negative colour
+channels subtract light in the <code>COMBINED</code> type.</li>
 <li><code>Intensity</code> multiplies the light's colour, as <fl>Intensity</fl> does for the first light.  It must be zero or greater.</li>
 <li><code>Range</code> is the distance at which a point or spot light fades to nothing, in the units of its z coordinate.  Zero
 means that the light is unlimited.  A distant light cannot have a range.</li>
@@ -278,6 +279,26 @@ feature, and point and spot lights with <code>LOCAL_SHADOWS</code>; refer to <fl
   </methods>
 
   <fields>
+    <field>
+      <name>AORadius</name>
+      <comment>Maximum distance for heightfield ambient occlusion.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>The radius is measured in primitive units and is limited to 128 device pixels when rendered.  The default is 16. The value must be finite and non-negative.  The enhanced pipeline traces the radius when <fl>AOStrength</fl> is positive.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>AOStrength</name>
+      <comment>Scales heightfield ambient occlusion of indirect light.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>The enhanced pipeline traces the heightfield within <fl>AORadius</fl> to darken ambient and matcap light.  The value must be finite and non-negative.  The default of 0 disables tracing.</p>
+      </description>
+    </field>
+
     <field>
       <name>Ambient</name>
       <comment>Ambient light added to the diffuse and combined types.</comment>
@@ -417,10 +438,50 @@ feature, and point and spot lights with <code>LOCAL_SHADOWS</code>; refer to <fl
 <p>A matcap ('material capture') is an image of a sphere that reflects an environment.  When the <code>COMBINED</code> type has a matcap, each pixel adds the colour of the point on the sphere that faces the same way as the surface to its specular light, so that the surface reflects the environment.  Matcaps produce reflections that the light model cannot, such as those of chrome, glass, glazed ceramic or brushed metal.</p>
 <p>The surface normal indexes the image directly: a flat surface takes the colour at the centre of the image, and a surface that faces up, down, left or right takes the colour at the middle of the top, bottom, left or right edge.  The corners of the image are never read, so the area outside the sphere is unused.  The image is sampled with bilinear filtering, using the same anti-aliased normal as the specular highlight.  Its alpha channel scales the reflection, so a translucent matcap gives a weaker reflection.  A 32-bit bitmap without an alpha channel is treated as opaque.</p>
 <p>The reflection is multiplied by the reflectance of the surface, so it takes the albedo's colour as <fl>Metalness</fl> rises and, if <fl>Fresnel</fl> is set, it is weak where the surface faces the viewer and strong at grazing angles.  It is weighted by the albedo's alpha, reduced by the <code>CAVITY</code> feature, and is not affected by shadows or by the light.  To show the reflection alone, set <fl>SpecularConstant</fl> to zero.  The diffuse and specular types ignore the matcap.</p>
-<p>Set <fl>MatcapMode</fl> to <code>LIGHT</code> to use the matcap as the diffuse light instead of as a reflection.</p>
+<p>Use <fl>MatcapProjection</fl> to select an equirectangular panorama.  Set <fl>MatcapMode</fl> to <code>LIGHT</code> for diffuse light alone or to <code>ENVIRONMENT</code> for both diffuse irradiance and specular reflection.</p>
 <p>Setting this field to a bitmap replaces any matcap that was loaded from <fl>MatcapPath</fl> or bound with <fl>MatcapEffect</fl>, and clears both of those fields.  The bitmap must be initialised and use 32 bits per pixel; otherwise <code>ERR::InvalidValue</code> is returned and the field is unchanged.  The bitmap is pinned until it is replaced or the effect is freed, so an attempt to free it earlier is deferred.  Changes to its content are used on the next draw of the filter.  Set the field to <code>NULL</code>, or <fl>MatcapPath</fl> to an empty string, to remove the matcap from any of these sources.</p>
 <p>To build the matcap from other effects in the same filter, bind the last of them to <fl>MatcapEffect</fl> instead.</p>
 <p>When the matcap was loaded from <fl>MatcapPath</fl>, reading this field returns the loaded bitmap.  A client-supplied bitmap cannot be written by <fl>XMLDef</fl>.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>MatcapAxisX</name>
+      <comment>X component of the rotation axis for an equirectangular matcap.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>The component must be finite and defaults to 0.  When changing the axis, set a new non-zero component before clearing the last non-zero component.  The axis is normalised when used.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>MatcapAxisY</name>
+      <comment>Y component of the rotation axis for an equirectangular matcap.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>The component must be finite and defaults to 1.  When changing the axis, set a new non-zero component before clearing the last non-zero component.  The axis is normalised when used.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>MatcapAxisZ</name>
+      <comment>Z component of the rotation axis for an equirectangular matcap.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>The component must be finite and defaults to 0.  When changing the axis, set a new non-zero component before clearing the last non-zero component.  The axis is normalised when used.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>MatcapBrightness</name>
+      <comment>Scales the brightness of <fl>Matcap</fl> in the filter colour space.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>The value must be finite and non-negative.  The default is 1.  Values above 1 preserve highlights above the display range until the lighting output is encoded.</p>
       </description>
     </field>
 
@@ -439,7 +500,7 @@ feature, and point and spot lights with <code>LOCAL_SHADOWS</code>; refer to <fl
 
     <field>
       <name>MatcapMode</name>
-      <comment>Selects whether the <fl>Matcap</fl> of the <code>COMBINED</code> type is a reflection or the diffuse light.</comment>
+      <comment>Selects how the <fl>Matcap</fl> lights the surface of the <code>COMBINED</code> type.</comment>
       <access read="G" write="S">Get/Set</access>
       <type lookup="MTC">MTC</type>
       <description>
@@ -449,7 +510,7 @@ feature, and point and spot lights with <code>LOCAL_SHADOWS</code>; refer to <fl
 </pre>
 <p>A flat surface therefore takes the albedo multiplied by <fl>Constant</fl> and the colour at the centre of the matcap.  The light's <fl>Colour</fl> and <fl>Intensity</fl> do not affect it, and <fl>Wrap</fl> has no effect.  The occlusion is that of the ambient light, from the <code>CAVITY</code> feature and <fl>OcclusionMap</fl>, multiplied by the shadows of the first light, which serves as the key light.  The shadows are faded out on faces that turn away from the key light, which would otherwise be shadowed by their own slope, so that the matcap's own shading is kept and only shadows cast onto faces that face the light remain. Disable the <code>SHADOWS</code> and <code>LOCAL_SHADOWS</code> features to light the surface with the matcap alone.</p>
 <p>The specular light, <fl>Fresnel</fl> and <fl>Anisotropy</fl> are unchanged, so the light sources still add highlights.  Set <fl>SpecularConstant</fl> to zero to remove them.  The matcap is not also used as a reflection in this mode.</p>
-<p>The field has no effect without a matcap, and the diffuse and specular types ignore it.</p>
+<p>In <code>ENVIRONMENT</code> mode, the matcap adds both diffuse irradiance and specular reflection.  Configured light sources still contribute their own diffuse light and highlights.  The irradiance is reduced by <fl>Metalness</fl>.  The reflection is scaled by <fl>Reflectivity</fl> and can be softened with <fl>ReflectionBlur</fl>.</p>
 <types lookup="MTC"/>
       </description>
     </field>
@@ -462,6 +523,36 @@ feature, and point and spot lights with <code>LOCAL_SHADOWS</code>; refer to <fl
       <description>
 <p>Set this field to the path of an image file that the <class name="Image">Image</class> class supports to use it as the <fl>Matcap</fl>.  The image is loaded immediately and converted to 32 bits per pixel with an alpha channel.  If it cannot be loaded, the error is returned and the current matcap, if any, is kept.  A successful load replaces a matcap that was bound with <fl>MatcapEffect</fl>.  Setting the field to an empty string removes the matcap.  Setting <fl>Matcap</fl> or <fl>MatcapEffect</fl> clears this field.</p>
 <p>Matcaps are usually square images of 256 x 256 pixels or more.  Refer to <fl>Matcap</fl> for details of how the image is used.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>MatcapProjection</name>
+      <comment>Selects the projection of <fl>Matcap</fl> for the <code>COMBINED</code> type.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type lookup="MTP">MTP</type>
+      <description>
+<types lookup="MTP"/>
+      </description>
+    </field>
+
+    <field>
+      <name>MatcapRotation</name>
+      <comment>Rotates the <fl>Matcap</fl> lookup direction by an angle in degrees.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>Sphere matcaps rotate around the view axis.  Equirectangular matcaps rotate around <fl>MatcapAxisX</fl>, <fl>MatcapAxisY</fl> and <fl>MatcapAxisZ</fl>, which default to rotation around the Y axis.  The angle must be finite and defaults to 0.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>MatcapSaturation</name>
+      <comment>Scales the colour saturation of <fl>Matcap</fl>.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>The value must be finite and non-negative.  The default is 1.  A value of 0 gives greyscale, and values above 1 increase saturation.</p>
       </description>
     </field>
 
@@ -570,6 +661,26 @@ feature, and point and spot lights with <code>LOCAL_SHADOWS</code>; refer to <fl
     </field>
 
     <field>
+      <name>ReflectionBlur</name>
+      <comment>Softens specular reflections from <fl>Matcap</fl>.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>The value ranges from 0 (the default, sharp) to 1 (the greatest blur).  It can be driven by a parameter map. <fl>RoughnessMap</fl> continues to control the highlights of configured light sources.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>Reflectivity</name>
+      <comment>Scales specular reflections from <fl>Matcap</fl>.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>The default is 1.  The value must be finite and non-negative and can be driven by a parameter map.  A value of 0 suppresses the matcap reflection.</p>
+      </description>
+    </field>
+
+    <field>
       <name>RoughnessChannel</name>
       <comment>Selects the channel of <fl>RoughnessMap</fl> that supplies the roughness.</comment>
       <access read="G" write="S">Get/Set</access>
@@ -666,8 +777,8 @@ feature, and point and spot lights with <code>LOCAL_SHADOWS</code>; refer to <fl
       <access read="G">Get</access>
       <type>STRING</type>
       <description>
-<p>The result is a complete element.  The lighting types use <code>feDiffuseLighting</code>, <code>feSpecularLighting</code> or <code>xvg:feLighting</code> and include their light sources.  The <code>NORMAL</code> type uses <code>xvg:feNormalMap</code> and includes the primitive subregion and surface settings.  Settings that SVG cannot express are written as <code>xvg:</code> attributes when they differ from their defaults.  These include <code>xvg:features</code> for <fl>Features</fl>, <code>xvg:cavity</code>, <code>xvg:detail</code> and <code>xvg:penumbra</code> for <fl>Cavity</fl>, <fl>Detail</fl> and <fl>Penumbra</fl>, <code>xvg:normalConvention</code> and <code>xvg:normalStrength</code> for <fl>NormalConvention</fl> and <fl>NormalStrength</fl>, <code>xvg:occlusionChannel</code> and <code>xvg:occlusionStrength</code> for <fl>OcclusionChannel</fl> and <fl>OcclusionStrength</fl>, <code>xvg:roughnessChannel</code> for <fl>RoughnessChannel</fl>, and <code>xvg:ambient</code> for <fl>Ambient</fl>.  The <code>COMBINED</code> type also writes <code>metalness</code>, <code>fresnel</code>, <code>wrap</code>, <code>anisotropy</code> and <code>anisotropyAngle</code> for <fl>Metalness</fl>, <fl>Fresnel</fl>, <fl>Wrap</fl>, <fl>Anisotropy</fl> and <fl>AnisotropyAngle</fl> when they are not zero, and <code>matcapMode=&quot;light&quot;</code> if <fl>MatcapMode</fl> is <code>LIGHT</code>. The standard elements carry these settings as <code>xvg:combinedMetalness</code> and similar.  An SVG-loaded matcap keeps its original relative reference so the image can be reloaded from the same document folder.  For API-loaded images <fl>MatcapPath</fl> must be document-relative.  A matcap supplied as a <fl>Matcap</fl> bitmap returns <code>ERR::NoSupport</code> during serialisation.  A <fl>MatcapEffect</fl> binding is written by <class name="VectorFilter" field="EffectXML">VectorFilter.EffectXML</class> as <code>xvg:matcap=&quot;#name&quot;</code>, or <code>xvg:combinedMatcap</code> on the standard elements, where <code>name</code> is the producer's result.  The attributes of <code>xvg:feLighting</code> and <code>xvg:feNormalMap</code> are written without the prefix because the elements are in the Kōtuku namespace.  The document must declare the prefix, for example <code>xmlns:xvg=&quot;http://www.kotuku.dev/xmlns/svg&quot;</code>.</p>
-<p>Each light is written as a child element, in the order in which the lights were added.  The options of <method>SetLightOptions</method> are written on the light's element as <code>xvg:colour</code>, <code>xvg:intensity</code>, <code>xvg:range</code> and <code>xvg:shadows</code>, when they differ from their defaults.  The intensity of the first light is <fl>Intensity</fl>.</p>
+<p>The result is a complete element.  The lighting types use <code>feDiffuseLighting</code>, <code>feSpecularLighting</code> or <code>xvg:feLighting</code> and include their light sources.  The <code>NORMAL</code> type uses <code>xvg:feNormalMap</code> and includes the primitive subregion and surface settings.  Settings that SVG cannot express are written as <code>xvg:</code> attributes when they differ from their defaults.  These include <code>xvg:features</code> for <fl>Features</fl>, <code>xvg:cavity</code>, <code>xvg:detail</code> and <code>xvg:penumbra</code> for <fl>Cavity</fl>, <fl>Detail</fl> and <fl>Penumbra</fl>, <code>xvg:normalConvention</code> and <code>xvg:normalStrength</code> for <fl>NormalConvention</fl> and <fl>NormalStrength</fl>, <code>xvg:occlusionChannel</code> and <code>xvg:occlusionStrength</code> for <fl>OcclusionChannel</fl> and <fl>OcclusionStrength</fl>, <code>xvg:roughnessChannel</code> for <fl>RoughnessChannel</fl>, and <code>xvg:ambient</code> for <fl>Ambient</fl>.  The <code>COMBINED</code> type also writes <code>metalness</code>, <code>fresnel</code>, <code>wrap</code>, <code>anisotropy</code> and <code>anisotropyAngle</code> for <fl>Metalness</fl>, <fl>Fresnel</fl>, <fl>Wrap</fl>, <fl>Anisotropy</fl> and <fl>AnisotropyAngle</fl> when they are not zero, <code>matcapMode</code> if <fl>MatcapMode</fl> is not <code>REFLECT</code>, and <code>matcapProjection</code>, <code>matcapBrightness</code>, <code>matcapSaturation</code>, <code>matcapRotation</code>, <code>matcapAxis</code>, <code>reflectivity</code> and <code>reflectionBlur</code> for <fl>MatcapProjection</fl>, <fl>MatcapBrightness</fl>, <fl>MatcapSaturation</fl>, <fl>MatcapRotation</fl>, the three <code>MatcapAxis</code> fields, <fl>Reflectivity</fl> and <fl>ReflectionBlur</fl> when they differ from their defaults.  The <code>matcapAxis</code> value lists the X, Y and Z components.  The standard elements carry these settings as <code>xvg:combinedMetalness</code> and similar. <fl>AORadius</fl> and <fl>AOStrength</fl> are written as <code>xvg:aoRadius</code> and <code>xvg:aoStrength</code> when they differ from their defaults. An SVG-loaded matcap keeps its original relative reference so the image can be reloaded from the same document folder. For API-loaded images <fl>MatcapPath</fl> must be document-relative.  A matcap supplied as a <fl>Matcap</fl> bitmap returns <code>ERR::NoSupport</code> during serialisation.  A <fl>MatcapEffect</fl> binding is written by <class name="VectorFilter" field="EffectXML">VectorFilter.EffectXML</class> as <code>xvg:matcap=&quot;#name&quot;</code>, or <code>xvg:combinedMatcap</code> on the standard elements, where <code>name</code> is the producer's result.  The attributes of <code>xvg:feLighting</code> and <code>xvg:feNormalMap</code> are written without the prefix because the elements are in the Kōtuku namespace.  The document must declare the prefix, for example <code>xmlns:xvg=&quot;http://www.kotuku.dev/xmlns/svg&quot;</code>.</p>
+<p>Each light is written as a child element, in the order in which the lights were added.  The options of <method>SetLightOptions</method> are written on the light's element as <code>xvg:colour</code>, <code>xvg:intensity</code>, <code>xvg:range</code> and <code>xvg:shadows</code>, when they differ from their defaults.  A colour with negative channels is written as <code>rgb()</code> with negative values, which the SVG parser reads back unchanged.  The intensity of the first light is <fl>Intensity</fl>.</p>
 <p><class name="VectorFilter" field="EffectXML">VectorFilter.EffectXML</class> includes primary, albedo and named map bindings and assigns result names to referenced effects.</p>
       </description>
       <tags>caller-owns-result</tags>
@@ -714,8 +825,14 @@ feature, and point and spot lights with <code>LOCAL_SHADOWS</code>; refer to <fl
     </constants>
 
     <constants lookup="MTC" comment="Uses of the matcap of LightingFX's COMBINED type; refer to LightingFX.MatcapMode.">
+      <const name="ENVIRONMENT">Add diffuse irradiance and specular reflection from the environment alongside the light sources.</const>
       <const name="LIGHT">Use the matcap as the diffuse light, in place of the diffuse light of the light sources.</const>
       <const name="REFLECT">Add the matcap to the specular light as a reflection of the environment.  This is the default.</const>
+    </constants>
+
+    <constants lookup="MTP" comment="Projection of the image supplied to LightingFX as a matcap.">
+      <const name="EQUIRECTANGULAR">A 360 by 180 degree longitude-latitude panorama.</const>
+      <const name="SPHERE">An orthographic image of a lit sphere.  This is the default.</const>
     </constants>
 
     <constants lookup="NMC" comment="Axis conventions for normal maps read by LightingFX and DisplacementFX.">

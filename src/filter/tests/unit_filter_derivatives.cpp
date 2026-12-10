@@ -1,8 +1,7 @@
 /*********************************************************************************************************************
 
 Unit tests for scalar height extraction and derivatives, including transformed spacing and missing taps.  Also
-checks required named inputs in the filter planner.  Included by classes/filter_flood.cpp and run through MODTest()
-with the option "filter:derivatives".
+checks required named inputs in the filter planner.  Run through MODTest() with the option "filter:derivatives".
 
 *********************************************************************************************************************/
 
@@ -21,11 +20,13 @@ constexpr auto KERNELS = std::array { FDM::SOBEL, FDM::SCHARR, FDM::CENTRAL };
 struct derivative_fixture {
    extVectorScene::create Scene { fl::PageWidth(16), fl::PageHeight(16) };
    extVectorFilter *Filter = Scene.ok() ? extVectorFilter::create::local(fl::Owner(Scene->UID)) : nullptr;
-   extFloodFX *Effect = Filter ? extFloodFX::create::local(fl::Owner(Filter->UID)) : nullptr;
+   extFilterEffect *Effect = nullptr;
    filter_render_context Render = {};
    filter_step Step = {};
 
    derivative_fixture() {
+      if (not Filter) return;
+      Effect = (extFilterEffect *)(objFilterEffect *)objFloodFX::create::local(fl::Owner(Filter->UID));
       if (not Effect) return;
       Step.Effect = Effect;
       Render.ActiveStep = &Step;

@@ -115,7 +115,7 @@ turned through 90 degrees with xvg:feMath; and the cellular normal map on a clie
     <filter id="blocks" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
       color-interpolation-filters="sRGB">
       <xvg:fePaving layout="stack" mode="height" elementSize="55 55" jointWidth="3" bevelWidth="14"
-        bevelProfile="circleOut" outputMode="height" result="height"/>
+        bevelProfile="CircleOut" outputMode="height" result="height"/>
 
       <xvg:feEdge in="height" outputMode="normal" heightScale="14" result="normals"/>
 

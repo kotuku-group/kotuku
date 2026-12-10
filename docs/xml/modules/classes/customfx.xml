@@ -1,0 +1,192 @@
+<?xml version="1.0"?>
+<?xml-stylesheet type="text/xsl" href="class.xsl"?>
+
+<book>
+  <info>
+    <name>CustomFX</name>
+    <type>class</type>
+    <module>Filter</module>
+    <comment>Draws a filter primitive with an embedded client function.</comment>
+    <version>1</version>
+    <id>cedc21f2</id>
+    <idstring>CUSTOMFX</idstring>
+    <category>Graphics</category>
+    <copyright>Paul Manias © 2010-2026</copyright>
+    <description>
+<p>The CustomFX class produces its result by calling a client function, allowing a way to implement effects that the standard filter primitives do not provide.  Assign the function to <fl>DrawCallback</fl> before initialisation.  It is called each time the filter is rendered, with read access to the effect's input image and a target <class name="Bitmap">Bitmap</class> that receives the result.  Like other effects, a CustomFX must be owned by a <class name="VectorFilter">VectorFilter</class>.</p>
+<p>The input is selected with <class name="FilterEffect" field="Input">FilterEffect.Input</class> and follows the normal rules for an implicit input: the result of the previous effect, or <code>SourceGraphic</code> for the first effect.  The input must be an RGBA image.  A numerical map, such as the <code>HEIGHT</code> output of <class name="TurbulenceFX">TurbulenceFX</class>, causes the filter to fail.  Unlike most effects, the input does not contribute to the default primitive subregion, which therefore covers the entire filter region.</p>
+<p>Values that control the drawing can be declared as instance parameters through <fl>ParameterDef</fl>.  Parameters are read and written with <action>GetKey</action> and <action>SetKey</action>, both from the client and from within the callback.  Changing a value causes the filter to be redrawn.</p>
+<p>The following example declares a parameter and fills the target rectangle with a colour derived from it:</p>
+<pre>module display as mGfx
+
+local effect = filter.new('CustomFX', {
+   parameterDef = [[
+      &lt;parameters&gt;
+         &lt;param name=&quot;Gain&quot; type=&quot;number&quot; default=&quot;1&quot; min=&quot;0&quot; max=&quot;4&quot;/&gt;
+      &lt;/parameters&gt;
+   ]],
+   drawCallback = function(Effect, Source, Target, Left, Top, Right, Bottom)
+      local red = tonumber(Effect.getKey('Gain')) * 40
+      local colour = struct&lt;RGB8&gt; { red=red, green=32, blue=64, alpha=255 }
+      for y in {Top to Bottom} do
+         for x in {Left to Right} do
+            mGfx.DrawRGBPixel(Target, x, y, colour)
+         end
+      end
+   end
+})
+
+effect.acSetKey('Gain', '2')</pre>
+<p>A filter that contains a CustomFX cannot be serialised: reading <class name="VectorFilter" field="EffectXML">VectorFilter.EffectXML</class> or the <class name="FilterEffect" field="XMLDef">FilterEffect.XMLDef</class> of the CustomFX fails with <code>ERR::NoSupport</code>.</p></description>
+    <source>
+      <file path="classes/">filter_custom.cpp</file>
+    </source>
+  </info>
+
+  <actions>
+    <action>
+      <name>Draw</name>
+      <comment>Invokes the drawing function during a filter render.</comment>
+      <prototype>ERR acDraw(*Object, DOUBLE X, DOUBLE Y, DOUBLE Width, DOUBLE Height)</prototype>
+      <tiriPrototype>err = Object.acDraw(X:num, Y:num, Width:num, Height:num)</tiriPrototype>
+      <input>
+        <param type="INT" name="X">The X position of the region to be drawn.</param>
+        <param type="INT" name="Y">The Y position of the region to be drawn.</param>
+        <param type="INT" name="Width">The width of the region to be drawn.</param>
+        <param type="INT" name="Height">The height of the region to be drawn.</param>
+      </input>
+      <description>
+<p>Draw is called by the <class name="VectorFilter">VectorFilter</class> while it renders the effect.  It calls <fl>DrawCallback</fl> once with the effect's input image and target bitmap.  It is not called if the primitive subregion is empty or lies entirely outside the visible area.  Calling Draw outside of a filter render fails with <code>ERR::InvalidState</code>.</p>
+<p>If a Tiri callback raises an error or a C++ callback returns an error, the filter fails for that draw and the filtered vector is not drawn.  Buffered viewports do not cache the failed result, so the filter is drawn again on the next redraw.</p>
+      </description>
+      <result>
+        <error code="Okay">Operation successful.</error>
+        <error code="FieldNotSet"><fl>DrawCallback</fl> has not been set.</error>
+        <error code="InvalidState">The effect is not being rendered, the callback context has terminated.</error>
+        <error code="Recursion">Draw was called from within the active callback.</error>
+      </result>
+    </action>
+
+    <action>
+      <name>GetKey</name>
+      <comment>Reads the canonical value of an instance parameter.</comment>
+      <prototype>ERR acGetKey(*Object, std::string_view Key, std::string &amp;Value)</prototype>
+      <tiriPrototype>err, str = Object.acGetKey(Key:str)</tiriPrototype>
+      <input>
+        <param type="STRVIEW" name="Key">The name of a key value.</param>
+        <param type="STRING" name="Value">Pointer to a buffer space large enough to hold the retrieved value.</param>
+      </input>
+      <description>
+<p>Returns the current value of a parameter declared in <fl>ParameterDef</fl>.  Names are case-insensitive.  Values are returned in canonical form: numbers in their shortest exact decimal form (e.g. <code>1.25</code> or <code>4</code>), booleans as <code>true</code> or <code>false</code>, and strings exactly as they were set.</p>
+<p>A Key that does not name a declared parameter is passed to <class name="FilterEffect" method="GetKey">FilterEffect.GetKey()</class>, so parameter maps can still be read, and an empty Key lists the bound parameter maps.</p>
+      </description>
+      <result>
+        <error code="Okay">Operation successful.</error>
+        <error code="NullArgs">Function call missing argument value(s)</error>
+      </result>
+    </action>
+
+    <action>
+      <name>Refresh</name>
+      <comment>Invalidates the scene's buffered output for this effect.</comment>
+      <prototype>ERR acRefresh(*Object)</prototype>
+      <tiriPrototype>err = Object.acRefresh()</tiriPrototype>
+      <description>
+<p>Buffered viewports reuse the output of an unchanged filter, so the <fl>DrawCallback</fl> is not called again until the effect is modified.  Parameter changes through <action>SetKey</action> invalidate the output automatically.  Call Refresh when the callback's output depends on other state, such as a captured script variable, C++ client data or an external resource.  Refresh invalidates the output for the next scheduled draw.</p>
+      </description>
+      <result>
+        <error code="Okay">Operation successful.</error>
+        <error code="TimeOut">The <class name="VectorFilter">VectorFilter</class> is locked by another thread, e.g. while it is being drawn.</error>
+        <error code="InvalidState">The effect is not attached to a <class name="VectorFilter">VectorFilter</class>.</error>
+      </result>
+    </action>
+
+    <action>
+      <name>SetKey</name>
+      <comment>Updates a declared instance parameter.</comment>
+      <prototype>ERR acSetKey(*Object, std::string_view Key, std::string_view Value)</prototype>
+      <tiriPrototype>err = Object.acSetKey(Key:str, Value:str)</tiriPrototype>
+      <input>
+        <param type="STRVIEW" name="Key">The name of the target key.</param>
+        <param type="STRVIEW" name="Value">The string value to associate with Key.</param>
+      </input>
+      <description>
+<p>Sets the value of a parameter declared in <fl>ParameterDef</fl>.  Names are case-insensitive.  The Value is validated against the parameter's declared type and stored in canonical form, as reported by <action>GetKey</action>:</p>
+<list type="bullet">
+<li><b>number</b> values are decimal numbers with an optional sign and exponent, e.g. <code>+.125E1</code>.  Surrounding
+whitespace is ignored.  Units, percentages, hexadecimal notation, <code>nan</code> and <code>inf</code> are rejected.  The value must lie
+within the declared <code>min</code> and <code>max</code> limits, which are inclusive.</li>
+<li><b>boolean</b> values are <code>true</code> or <code>false</code> in any case.  Surrounding whitespace is ignored.</li>
+<li><b>string</b> values are stored verbatim, including whitespace.  An empty string is a valid value.</li>
+</list>
+<p>The filter is redrawn if the canonical value differs from the current value; setting an equivalent value, such as <code>3.0</code> in place of <code>3</code>, has no effect.  A rejected value leaves the current value unchanged.  The effect must be owned by its <class name="VectorFilter">VectorFilter</class> when SetKey is called.</p>
+<p>A Key that does not name a declared parameter is passed to <class name="FilterEffect" method="SetKey">FilterEffect.SetKey()</class>, which binds parameter maps.</p>
+      </description>
+      <result>
+        <error code="Okay">Operation successful.</error>
+        <error code="TimeOut">The <class name="VectorFilter">VectorFilter</class> is locked by another thread, e.g. while it is being drawn.</error>
+        <error code="OutOfRange">A number is outside the parameter's declared limits.</error>
+        <error code="InvalidState">The effect is not attached to its <class name="VectorFilter">VectorFilter</class>, or is being destroyed.</error>
+        <error code="NullArgs">Function call missing argument value(s)</error>
+        <error code="InvalidValue">The Value is not valid for the parameter's type.</error>
+      </result>
+    </action>
+
+  </actions>
+
+  <fields>
+    <field>
+      <name>DrawCallback</name>
+      <comment>The function that renders the primitive.</comment>
+      <access read="G" write="I">Get/Init</access>
+      <type>FUNCTION</type>
+      <description>
+<p>Set DrawCallback before initialisation.  The Tiri prototype is:</p>
+<pre>function(Effect, Source, Target, Left, Top, Right, Bottom)</pre>
+<p>Register a C++ function using <code>C_FUNCTION(Routine, Meta)</code>.  The C++ prototype is:</p>
+<pre>ERR Routine(objCustomFX *Effect, const objBitmap *Source, objBitmap *Target,
+   int Left, int Top, int Right, int Bottom, APTR Meta);</pre>
+<types type="Parameter">
+<type name="Effect">The CustomFX being drawn.  Use it to read instance parameters with <action>GetKey</action>.</type>
+<type name="Source">A <class name="Bitmap">Bitmap</class> holding the complete input image.  It is 32-bit sRGB with straight (not premultiplied) alpha, regardless of the filter's colour space.  Treat it as read-only.</type>
+<type name="Target">The <class name="Bitmap">Bitmap</class> that receives the result.  It uses the same pixel format and coordinate system as the Source, and is fully transparent when the callback is called.</type>
+<type name="Left">The left edge of the rectangle to draw, in Target coordinates.</type>
+<type name="Top">The top edge of the rectangle to draw.</type>
+<type name="Right">The right edge of the rectangle to draw.  This edge is exclusive.</type>
+<type name="Bottom">The bottom edge of the rectangle to draw.  This edge is exclusive.</type>
+<type name="Meta">C++ only.  The optional client data supplied when registering the function.</type>
+</types>
+<p>The rectangle is the primitive subregion, clipped to the filter region and the visible area of the target.  Pixels drawn outside of it are discarded.  The Source covers the whole filter region rather than only the rectangle, so neighbouring pixels can be sampled.  Both bitmaps are borrowed for the duration of the callback.</p>
+<p>Return <code>ERR::Okay</code> from a C++ callback to commit the result or return an error to fail the draw.  The C++ callback runs synchronously on the rendering thread with the object context captured at registration.  A Tiri callback signals failure by returning or raising an error.</p>
+<p>Changes to the filter's structure made by the callback, such as freeing an effect, cancel the current draw. The new structure is used on the next draw.  Calling Draw() on the effect or its scene from within the callback fails with <code>ERR::Recursion</code>.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>ParameterDef</name>
+      <comment>Declares the instance's parameters in XML.</comment>
+      <access read="G" write="I">Get/Init</access>
+      <type>STRING</type>
+      <description>
+<p>ParameterDef declares named values that control the effect, which are then read and written with <action>GetKey</action> and <action>SetKey</action>.  Each instance keeps its own values.  The declaration can only be set before initialisation, and an empty string declares no parameters.</p>
+<p>The XML consists of a single <code>parameters</code> element without attributes, optionally preceded by an XML declaration.  It contains only <code>param</code> elements, each of which declares one parameter:</p>
+<pre>&lt;parameters&gt;
+   &lt;param name=&quot;Gain&quot; type=&quot;number&quot; default=&quot;1&quot; min=&quot;0&quot; max=&quot;4&quot;/&gt;
+   &lt;param name=&quot;Invert&quot; type=&quot;boolean&quot; default=&quot;false&quot;/&gt;
+   &lt;param name=&quot;Label&quot; type=&quot;string&quot; default=&quot;Title&quot;/&gt;
+&lt;/parameters&gt;</pre>
+<types type="Attribute">
+<type name="name">Required.  Starts with a letter or underscore, followed by letters, digits or underscores.  Names must be unique, ignoring case.</type>
+<type name="type">Required.  One of <code>number</code>, <code>boolean</code> or <code>string</code>.</type>
+<type name="default">Required.  The initial value, which must be valid for the type.</type>
+<type name="min">Optional, <code>number</code> only.  The inclusive lower limit.</type>
+<type name="max">Optional, <code>number</code> only.  The inclusive upper limit, which must not be less than <code>min</code>.</type>
+</types>
+<p>Values follow the rules described for <action>SetKey</action>.  Standard XML entities in attribute values are decoded.  Any other content, such as text, other elements, or unknown or repeated attributes, is rejected with <code>ERR::InvalidValue</code>.  A default outside of the declared limits, or a <code>min</code> greater than <code>max</code>, is rejected with <code>ERR::OutOfRange</code>.  Malformed XML is rejected with the parser's error.  A rejected declaration leaves the previous declaration in effect.</p>
+      </description>
+    </field>
+
+  </fields>
+  <structs>
+  </structs>
+</book>

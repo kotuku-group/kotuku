@@ -33,7 +33,7 @@ diamond inserts in `OCTAGON`) or an upstream #ElementMap, separated by joints us
 Edges between elements and joints are analytically anti-aliased when #JointWidth is positive.  #EdgeSoftness
 widens that transition, and #EdgeProfile shapes it.  For thin joints, coverage includes the elements on either
 side of the joint and caps the sampling footprint at the scale of the layout.</li>
-<li>`HEIGHT`: Produces a bevelled relief field rising from #JointHeightValue in joints to `#ElementHeightValue` plus
+<li>`HEIGHT`: Produces a bevelled relief field rising from #JointHeightValue in joints to #ElementHeightValue plus
 seeded #HeightJitter on element interiors, shaped across #BevelWidth by #BevelProfile.</li>
 <li>`MASK`: Produces element coverage in [0, 1], with analytic edge anti-aliasing when #JointWidth is positive,
 widened by #EdgeSoftness and shaped by #EdgeProfile.</li>
@@ -60,8 +60,6 @@ SVG documents can use the effect with the `xvg:fePaving` element.  Refer to the 
 -END-
 
 TODO: Mortar recession noise and per-element random UV offset/flip for `ElementMap` in `LOCAL` mode.
-
-Custom piecewise-linear `BevelProfile` curves once a shared filter `Profile` type is introduced.
 
 *********************************************************************************************************************/
 
@@ -141,8 +139,6 @@ class extPavingFX : public extFilterEffect {
    LAY Layout = LAY::RUNNING;
    LMD Mode = LMD::COLOUR;
    LFM FillMode = LFM::LOCAL;
-   GEZ BevelProfile = GEZ::LINEAR;
-   GEZ EdgeProfile = GEZ::LINEAR;
    FOM OutputMode = FOM::IMAGE;
    VSM ResampleMethod = VSM::BILINEAR;
    int PeriodX = 0;
@@ -150,16 +146,27 @@ class extPavingFX : public extFilterEffect {
 
    // Named input slots.  ElementMap reads its entire producer when FillMode is LOCAL.
    std::array<filter_named_input, 2> MapInputs = {{
-      { "ElementMap", { .ContributesRegion = false, .Optional = true, .WholeProducer = true } },
-      { "JointMap",   { .ContributesRegion = false, .Optional = true } }
+      { "ElementMap", { .ContributesRegion = false, .Optional = true, .WholeProducer = true }, "elementMap", true },
+      { "JointMap",   { .ContributesRegion = false, .Optional = true }, "jointMap", true }
    }};
    filter_named_input &ElementMap = MapInputs[0];
    filter_named_input &JointMap   = MapInputs[1];
+   extFilterCurve *BevelCurve = nullptr;
+   extFilterCurve *EdgeCurve = nullptr;
+   enum : uint16_t { BEVEL_CURVE, EDGE_CURVE };
+   static const std::array<filter_curve_slot, 2> CurveSlots;
    filter_effect_extension Extension = {
-      std::span(MapInputs), filter_surface_format::RGBA8, &slot_active, glPavingParams, nullptr,
-      [](const extFilterEffect *Effect, uint16_t ParamID) {
+      .Inputs = MapInputs,
+      .Active = &slot_active,
+      .Params = glPavingParams,
+      .ParamActive = [](const extFilterEffect *Effect, uint16_t ParamID) {
          const auto mode = ((const extPavingFX *)Effect)->Mode;
          return (ParamID != PAVING_PARAM_EDGE_SOFTNESS) or (mode IS LMD::MASK) or (mode IS LMD::COLOUR);
+      },
+      .Curves = CurveSlots,
+      .CurveActive = [](const extFilterEffect *Effect, uint16_t Slot) {
+         const auto mode = ((const extPavingFX *)Effect)->Mode;
+         return (Slot IS BEVEL_CURVE) ? (mode IS LMD::HEIGHT) : ((mode IS LMD::MASK) or (mode IS LMD::COLOUR));
       }
    };
 
@@ -168,22 +175,20 @@ class extPavingFX : public extFilterEffect {
    }
 
    std::unique_ptr<GradientColours> Colours;
-   objBitmap *Bitmap = nullptr;
-   bool Dirty = true;
-   agg::trans_affine CacheTransform;
-   TClipRectangle<double> CacheRegion = {};
-   TClipRectangle<double> CacheDomain = {};
-   VCS CacheColourSpace = VCS::INHERIT;
 
    extPavingFX(objMetaClass *ClassPtr, OBJECTID ObjectID) noexcept : extFilterEffect(ClassPtr, ObjectID) {
       SourceType = VSF::NONE;
       FilterExtension = &Extension;
    }
-
-   ~extPavingFX() {
-      if (Bitmap) FreeResource(Bitmap);
-   }
 };
+
+const std::array<filter_curve_slot, 2> extPavingFX::CurveSlots {
+   make_filter_curve_slot<extPavingFX, &extPavingFX::BevelCurve>("BevelProfile", "bevelProfile", BEVEL_CURVE),
+   make_filter_curve_slot<extPavingFX, &extPavingFX::EdgeCurve>("EdgeProfile", "edgeProfile", EDGE_CURVE)
+};
+
+using PAVINGFX_Bevel = filter_curve_fields<extPavingFX::BEVEL_CURVE>;
+using PAVINGFX_Edge = filter_curve_fields<extPavingFX::EDGE_CURVE>;
 
 //********************************************************************************************************************
 
@@ -477,8 +482,6 @@ static ERR PAVINGFX_Draw(extPavingFX *Self, struct acDraw *Args)
       .ChromaJitter       = Self->ChromaJitter,
       .LightJitter        = Self->LightJitter,
       .HeightJitter       = Self->HeightJitter,
-      .BevelProfile       = Self->BevelProfile,
-      .EdgeProfile        = Self->EdgeProfile,
       .Seed               = Self->Seed,
       .PeriodX            = Self->PeriodX,
       .PeriodY            = Self->PeriodY
@@ -546,7 +549,6 @@ static ERR PAVINGFX_Draw(extPavingFX *Self, struct acDraw *Args)
       double unused;
       param_range_bounds(Self, PAVING_PARAM_CORNER_RADIUS, corner_r, unused, max_corner, diagonal);
       param_range_bounds(Self, PAVING_PARAM_EDGE_SOFTNESS, edge_soft, unused, max_softness, diagonal);
-      Self->Dirty = true;
    }
 
    if (not mapped) {
@@ -574,6 +576,7 @@ static ERR PAVINGFX_Draw(extPavingFX *Self, struct acDraw *Args)
    }
    if (not sampler.lattice_fits(min_qx, min_qy, max_qx, max_qy)) return ERR::OutOfRange;
 
+   const auto target = Self->Target;
    const bool linear_rgb = effect_colour_space(Self) IS VCS::LINEAR_RGB;
    const bool colour_mode = Self->Mode IS LMD::COLOUR;
    const bool has_upstream = (not scalar) and colour_mode and
@@ -585,26 +588,19 @@ static ERR PAVINGFX_Draw(extPavingFX *Self, struct acDraw *Args)
           error != ERR::Okay) return error;
       if (auto error = prepare_paving_map(Self, Self->JointMap, false, linear_rgb, joint_map);
           error != ERR::Okay) return error;
-      Self->Dirty = true;
-   }
-
-   objBitmap *dest_bitmap = Self->Target;
-   const bool use_cache = (not scalar) and (not has_upstream) and (not mapped);
-
-   if (use_cache) {
-      if (auto error = prepare_cache_bitmap(Self->Bitmap, "paving_bmp", width, height, Self->Dirty);
-          error != ERR::Okay) return error;
-
-      if ((not Self->CacheTransform.is_equal(sampling, 0.0)) or (Self->CacheColourSpace != effect_colour_space(Self)) or
-          (Self->CacheRegion.as_array() != region.as_array()) or (Self->CacheDomain.as_array() != domain.as_array())) {
-         Self->Dirty = true;
-      }
-
-      if (not Self->Dirty) return gfx::CopyArea(Self->Bitmap, Self->Target, BAF::NIL, 0, 0, width, height, 0, 0);
-      dest_bitmap = Self->Bitmap;
    }
 
    const auto colours = Self->Colours.get();
+   filter_curve_sampler bevel_curve, edge_curve;
+   if (auto curve = live_filter_curve(Self->BevelCurve)) {
+      if (auto error = prepare_curve_sampler(Self, extPavingFX::BEVEL_CURVE, bevel_curve, curve);
+          error != ERR::Okay) return error;
+   }
+   if (auto curve = live_filter_curve(Self->EdgeCurve)) {
+      if (auto error = prepare_curve_sampler(Self, extPavingFX::EDGE_CURVE, edge_curve, curve);
+          error != ERR::Okay) return error;
+   }
+   const int origin_x = render.VectorClip.left, origin_y = render.VectorClip.top;
    const bool varied = params.colour_varied();
    const bool hue_varied = params.HueJitter != 0.0;
    const bool height_varied = params.HeightJitter != 0.0;
@@ -625,7 +621,8 @@ static ERR PAVINGFX_Draw(extPavingFX *Self, struct acDraw *Args)
       filter_srgb_to_linear(Self->AlternateColour.Green), filter_srgb_to_linear(Self->AlternateColour.Blue));
 
    filter_rows(width, 0, height, [=, &sampler, &elem_map, &joint_map, &joint_w_map, &bevel_w_map, &elem_h_map,
-      &joint_h_map, &hue_var_map, &chroma_var_map, &light_var_map, &height_var_map, &corner_map, &softness_map]
+      &joint_h_map, &hue_var_map, &chroma_var_map, &light_var_map, &height_var_map, &corner_map, &softness_map,
+      &bevel_curve, &edge_curve]
       (int Start, int End) {
       auto element_scene_centre = [&](const paving_sample &Element) -> std::pair<double, double> {
          auto c = sampler.element_centre(Element);
@@ -638,15 +635,19 @@ static ERR PAVINGFX_Draw(extPavingFX *Self, struct acDraw *Args)
          return std::array { joint_w_map.sample_point(sx, sy) * 0.5, corner_map.sample_point(sx, sy),
             softness_map.sample_point(sx, sy) };
       };
-      auto coverage_of = [&](const paving_sample &Sample, auto Visit) {
+      auto coverage_of = [&](const paving_sample &Sample, int X, int Y, auto Visit) {
+         const paving_curve_sample edge = { edge_curve.Program ? &edge_curve : nullptr, origin_x + X, origin_y + Y };
          if (mapped_coverage) return sampler.visit_coverage_mapped(Sample, min_joint_w, max_joint_w,
-            max_corner, max_softness, aa_x, aa_y, style_of, Visit);
-         return sampler.visit_coverage(Sample, Visit);
+            max_corner, max_softness, aa_x, aa_y, style_of, Visit, edge);
+         return sampler.visit_coverage(Sample, Visit, edge);
       };
 
-      auto eval_scalar = [&](const paving_sample &Sample) -> double {
+      auto eval_scalar = [&](const paving_sample &Sample, int X, int Y) -> double {
          switch (mode) {
             case LMD::HEIGHT: {
+               const paving_curve_sample bevel = {
+                  bevel_curve.Program ? &bevel_curve : nullptr, origin_x + X, origin_y + Y
+               };
                if (any_height_mapped) {
                   const auto [sx, sy] = element_scene_centre(Sample);
                   const double hj = joint_w_map.Bound ? joint_w_map.sample_point(sx, sy) * 0.5 : joint_w * 0.5;
@@ -658,13 +659,13 @@ static ERR PAVINGFX_Draw(extPavingFX *Self, struct acDraw *Args)
                      height_var_map.sample_point(sx, sy) : params.HeightJitter;
                   const double dz = (hv != 0.0) ?
                      sampler.variation(sampler.element_key(Sample), 0.0, 0.0, 0.0, hv).Height : 0.0;
-                  return sampler.height_mapped(Sample, hj, corner, bw, eh, jh, dz);
+                  return sampler.height_mapped(Sample, hj, corner, bw, eh, jh, dz, bevel);
                }
                const double dz = height_varied ? sampler.variation(sampler.element_key(Sample)).Height : 0.0;
-               return sampler.height(Sample, dz);
+               return sampler.height(Sample, dz, bevel);
             }
             case LMD::MASK:
-               return coverage_of(Sample, [](const paving_sample &, double) {});
+               return coverage_of(Sample, X, Y, [](const paving_sample &, double) {});
             case LMD::ID:
                if (joint_w_map.Bound or corner_map.Bound) {
                   const auto [hj, corner, softness] = style_of(Sample);
@@ -690,20 +691,20 @@ static ERR PAVINGFX_Draw(extPavingFX *Self, struct acDraw *Args)
                   continue;
                }
                pattern.transform(&px, &py);
-               row[x] = float(eval_scalar(sampler.locate(px, py)));
+               row[x] = float(eval_scalar(sampler.locate(px, py), x, y));
             }
          }
          return;
       }
 
-      const uint8_t a = dest_bitmap->ColourFormat->AlphaPos>>3;
-      const uint8_t r = dest_bitmap->ColourFormat->RedPos>>3;
-      const uint8_t g = dest_bitmap->ColourFormat->GreenPos>>3;
-      const uint8_t b = dest_bitmap->ColourFormat->BluePos>>3;
+      const uint8_t a = target->ColourFormat->AlphaPos>>3;
+      const uint8_t r = target->ColourFormat->RedPos>>3;
+      const uint8_t g = target->ColourFormat->GreenPos>>3;
+      const uint8_t b = target->ColourFormat->BluePos>>3;
 
       if (not colour_mode) {
          for (int y=Start; y < End; ++y) {
-            auto row = dest_bitmap->Data + std::ptrdiff_t(y) * dest_bitmap->LineWidth;
+            auto row = target->Data + std::ptrdiff_t(y) * target->LineWidth;
             for (int x=0; x < width; ++x) {
                auto pixel = row + std::ptrdiff_t(x) * 4;
                double px, py;
@@ -713,7 +714,7 @@ static ERR PAVINGFX_Draw(extPavingFX *Self, struct acDraw *Args)
                   continue;
                }
                pattern.transform(&px, &py);
-               const double value = eval_scalar(sampler.locate(px, py));
+               const double value = eval_scalar(sampler.locate(px, py), x, y);
                if (colours) write_colour_ramp_pixel(*colours, value, pixel, r, g, b, a);
                else {
                   const auto level = uint8_t(std::lround(std::clamp(value, 0.0, 1.0) * 255.0));
@@ -778,7 +779,7 @@ static ERR PAVINGFX_Draw(extPavingFX *Self, struct acDraw *Args)
       };
 
       for (int y=Start; y < End; ++y) {
-         auto row = dest_bitmap->Data + std::ptrdiff_t(y) * dest_bitmap->LineWidth;
+         auto row = target->Data + std::ptrdiff_t(y) * target->LineWidth;
          for (int x=0; x < width; ++x) {
             auto pixel = row + std::ptrdiff_t(x) * 4;
             double px, py;
@@ -809,7 +810,7 @@ static ERR PAVINGFX_Draw(extPavingFX *Self, struct acDraw *Args)
                else accumulate(colour, Weight);
             };
 
-            const double coverage = coverage_of(sample, visit_colour);
+            const double coverage = coverage_of(sample, x, y, visit_colour);
 
             if (coverage <= 0.0) out = eval_joint(x, y);
             else if (not full_element) {
@@ -826,28 +827,14 @@ static ERR PAVINGFX_Draw(extPavingFX *Self, struct acDraw *Args)
       }
    }, PROCEDURAL_PIXEL_COST);
 
-   if (scalar or (not use_cache)) return ERR::Okay;
-
-   Self->CacheTransform = sampling;
-   Self->CacheRegion = region;
-   Self->CacheDomain = domain;
-   Self->CacheColourSpace = effect_colour_space(Self);
-   Self->Dirty = false;
-   return gfx::CopyArea(Self->Bitmap, Self->Target, BAF::NIL, 0, 0, width, height, 0, 0);
+   return ERR::Okay;
 }
 
 //********************************************************************************************************************
-// Field updates invalidate the cached image and notify the scene only when the value changes.
-
-static void paving_modified(extPavingFX *Self)
-{
-   Self->Dirty = true;
-   effect_modified(Self);
-}
 
 template <class T> static ERR update_paving(extPavingFX *Self, T &Field, T Value)
 {
-   if (filter_assign(Field, Value)) paving_modified(Self);
+   if (filter_assign(Field, Value)) effect_modified(Self);
    return ERR::Okay;
 }
 
@@ -910,21 +897,17 @@ static ERR PAVINGFX_SET_Angle(extPavingFX *Self, double Value)
 /*********************************************************************************************************************
 
 -FIELD-
-BevelProfile: Shapes the height transition across #BevelWidth.
-Lookup: GEZ
+BevelCurve: Provides direct access to the @FilterCurve used by #BevelProfile.
 
-Selects the easing curve used to interpolate from #JointHeightValue to the element interior height in `HEIGHT` mode.
-Defaults to `LINEAR`.
+Assign a curve to share it with other effects.  Assign NULL to clear the curve.
 
-*********************************************************************************************************************/
+-FIELD-
+BevelProfile: Shapes the bevel of each element in `HEIGHT` mode.
 
-static ERR PAVINGFX_SET_BevelProfile(extPavingFX *Self, GEZ Value)
-{
-   if ((int(Value) < int(GEZ::LINEAR)) or (int(Value) > int(GEZ::CIRCLE_IN_OUT))) return ERR::OutOfRange;
-   return update_paving(Self, Self->BevelProfile, Value);
-}
-
-/*********************************************************************************************************************
+Assign an expression, preset, or `#name` reference to a @FilterCurve owned by this filter.  The curve maps the
+normalised distance into the bevel to the fraction of the element height above the joint height.  Reading returns
+the canonical expression.  Assign an empty string to restore the default linear bevel.  Requires scene compliance
+`NONE`.
 
 -FIELD-
 BevelWidth: Width of the bevel transition inside each element edge, in pattern units.
@@ -968,7 +951,7 @@ greyscale output.  Unknown names fail with `ERR::NotFound`.
 static ERR PAVINGFX_SET_ColourMap(extPavingFX *Self, const std::string_view &Value)
 {
    if (auto error = set_colour_ramp_map(*Self, Value); error != ERR::Okay) return error;
-   paving_modified(Self);
+   effect_modified(Self);
    return ERR::Okay;
 }
 
@@ -991,13 +974,30 @@ static ERR PAVINGFX_SET_CornerRadius(extPavingFX *Self, Unit &Value)
 /*********************************************************************************************************************
 
 -FIELD-
+EdgeCurve: Provides direct access to the @FilterCurve used by #EdgeProfile.
+
+Assign a curve to share it with other effects.  Assign NULL to clear the curve.
+
+-FIELD-
+EdgeProfile: Shapes partial element coverage in `MASK` and `COLOUR` modes.
+
+Assign an expression, preset, or `#name` reference to a @FilterCurve owned by this filter.  The curve is applied
+to the coverage between a fully covered element and a joint, including antialiased edges.  Reading returns the
+canonical expression.  Assign an empty string to restore the default linear coverage.  Requires scene compliance
+`NONE`.
+
+Where a thin joint is covered by more than one element, the curve shapes their combined coverage and each element
+keeps its share of the result.  When #EdgeSoftness is narrower than an output pixel, the curve shapes the one-pixel
+anti-aliasing ramp.
+
+-FIELD-
 EdgeSoftness: Width of the fringe over which elements blend into their joints, in pattern units.
 
 By default, element edges are anti-aliased across one output pixel, which leaves a hard boundary between elements and
 joints when the pattern is magnified.  EdgeSoftness sets a minimum width for that transition.  Element coverage then
 ramps from 0 to 1 across a band of this width, centred on the element edge and shaped by #EdgeProfile, so that in
 `COLOUR` mode the element colour blends into the joint colour.  The same widened coverage is produced in `MASK` mode.
-`HEIGHT` and `ID` modes are unaffected; shape the relief with #BevelWidth instead.
+Use #BevelWidth and #BevelProfile to shape the relief in `HEIGHT` mode.
 
 The value must be finite and non-negative.  A percentage refers to the normalised diagonal of the filter region.
 Defaults to 0, which keeps the one-pixel edge.  The band is limited to the shortest element dimension.  If it is
@@ -1009,31 +1009,6 @@ the colour transition with the bevelled relief.
 static ERR PAVINGFX_SET_EdgeSoftness(extPavingFX *Self, Unit &Value)
 {
    return update_paving_unit(Self, Self->EdgeSoftness, Value, false, true);
-}
-
-/*********************************************************************************************************************
-
--FIELD-
-EdgeProfile: Shapes the coverage transition between elements and joints.
-Lookup: GEZ
-
-Selects the easing curve applied to element coverage across the edge in `COLOUR` and `MASK` modes.  With the default
-`LINEAR` profile, coverage ramps evenly across the band set by #EdgeSoftness.  `IN_OUT`, `CUBIC_IN_OUT` and
-`CIRCLE_IN_OUT` hold the element and joint colours longer at either side and blend more steeply through the middle.
-These profiles preserve 50% coverage wherever the linear ramp yields 50%.  The `IN` profiles keep joint colour over
-more of the band so that the fringe falls on the element side of the edge, and the `OUT` profiles move it into the
-joint instead.
-
-Where a thin joint is covered by more than one element, the profile shapes their combined coverage and each element
-keeps its share of the result.  When #EdgeSoftness is narrower than an output pixel, the profile shapes the one-pixel
-anti-aliasing ramp instead.  `HEIGHT` and `ID` modes are unaffected; see #BevelProfile for the relief.
-
-*********************************************************************************************************************/
-
-static ERR PAVINGFX_SET_EdgeProfile(extPavingFX *Self, GEZ Value)
-{
-   if ((int(Value) < int(GEZ::LINEAR)) or (int(Value) > int(GEZ::CIRCLE_IN_OUT))) return ERR::OutOfRange;
-   return update_paving(Self, Self->EdgeProfile, Value);
 }
 
 /*********************************************************************************************************************
@@ -1099,10 +1074,7 @@ static ERR PAVINGFX_GET_ElementMap(extPavingFX *Self, objFilterEffect **Value)
 
 static ERR PAVINGFX_SET_ElementMap(extPavingFX *Self, objFilterEffect *Value)
 {
-   if (auto error = set_named_filter_input(Self, Self->ElementMap.Name, Value ? VSF::REFERENCE : VSF::NONE, Value);
-       error != ERR::Okay) return error;
-   Self->Dirty = true;
-   return ERR::Okay;
+   return set_named_filter_input(Self, Self->ElementMap.Name, Value ? VSF::REFERENCE : VSF::NONE, Value);
 }
 
 /*********************************************************************************************************************
@@ -1139,7 +1111,7 @@ static ERR PAVINGFX_SET_FillMode(extPavingFX *Self, LFM Value)
       Self->FillMode = Value;
       Self->ElementMap.Contract.WholeProducer = (Value IS LFM::LOCAL);
       if (Self->Filter) Self->Filter->GraphRevision++;
-      paving_modified(Self);
+      effect_modified(Self);
    }
    return ERR::Okay;
 }
@@ -1222,10 +1194,7 @@ static ERR PAVINGFX_GET_JointMap(extPavingFX *Self, objFilterEffect **Value)
 
 static ERR PAVINGFX_SET_JointMap(extPavingFX *Self, objFilterEffect *Value)
 {
-   if (auto error = set_named_filter_input(Self, Self->JointMap.Name, Value ? VSF::REFERENCE : VSF::NONE, Value);
-       error != ERR::Okay) return error;
-   Self->Dirty = true;
-   return ERR::Okay;
+   return set_named_filter_input(Self, Self->JointMap.Name, Value ? VSF::REFERENCE : VSF::NONE, Value);
 }
 
 /*********************************************************************************************************************
@@ -1292,7 +1261,7 @@ static ERR PAVINGFX_SET_Mode(extPavingFX *Self, LMD Value)
    if (Self->Mode != Value) {
       Self->Mode = Value;
       if (Self->Filter) Self->Filter->GraphRevision++;
-      paving_modified(Self);
+      effect_modified(Self);
    }
    return ERR::Okay;
 }
@@ -1345,7 +1314,7 @@ static ERR PAVINGFX_SET_OutputMode(extPavingFX *Self, FOM Value)
       Self->Extension.Format = (Value IS FOM::HEIGHT) ?
          filter_surface_format::SCALAR_F32 : filter_surface_format::RGBA8;
       if (Self->Filter) Self->Filter->GraphRevision++;
-      paving_modified(Self);
+      effect_modified(Self);
    }
    return ERR::Okay;
 }
@@ -1442,7 +1411,7 @@ ramp and restore greyscale output.
 static ERR PAVINGFX_SET_Stops(extPavingFX *Self, std::span<const GradientStop> &Value)
 {
    if (auto error = set_colour_ramp_stops(*Self, Value); error != ERR::Okay) return error;
-   paving_modified(Self);
+   effect_modified(Self);
    return ERR::Okay;
 }
 
@@ -1500,12 +1469,6 @@ ERR paving_xml(const extFilterEffect &Base, filter_xml_element &Element)
    if (Effect.EdgeSoftness.Value != 0) {
       Element.attribute("edgeSoftness", format_filter_xml_unit(Element, Effect.EdgeSoftness));
    }
-
-   static constexpr std::string_view profiles[] = {
-      "linear", "in", "out", "inOut", "cubicIn", "cubicOut", "cubicInOut", "circleIn", "circleOut", "circleInOut"
-   };
-   if (Effect.BevelProfile != GEZ::LINEAR) Element.attribute("bevelProfile", profiles[int(Effect.BevelProfile)]);
-   if (Effect.EdgeProfile != GEZ::LINEAR) Element.attribute("edgeProfile", profiles[int(Effect.EdgeProfile)]);
 
    if (Effect.Angle != 0) Element.attribute("angle", Effect.Angle);
    if (Effect.RowOffset != 0.5) Element.attribute("rowOffset", Effect.RowOffset);
@@ -1569,8 +1532,6 @@ static const FieldArray clPavingFXFields[] = {
    { "Layout",             FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, PAVINGFX_SET_Layout, &clPavingFXLAY },
    { "Mode",               FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, PAVINGFX_SET_Mode, &clPavingFXLMD },
    { "FillMode",           FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, PAVINGFX_SET_FillMode, &clPavingFXLFM },
-   { "BevelProfile",       FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, PAVINGFX_SET_BevelProfile, &clPavingFXGEZ },
-   { "EdgeProfile",        FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, PAVINGFX_SET_EdgeProfile, &clPavingFXGEZ },
    { "OutputMode",         FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, PAVINGFX_SET_OutputMode, &clPavingFXFOM },
    { "ResampleMethod",     FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, PAVINGFX_SET_ResampleMethod, &clPavingFXVSM },
    { "PeriodX",            FDF_INT|FDF_RW, nullptr, PAVINGFX_SET_PeriodX },
@@ -1578,15 +1539,19 @@ static const FieldArray clPavingFXFields[] = {
    // Virtual fields
    { "ElementMap",         FDF_VIRTUAL|FDF_OBJECT|FDF_RW|FDF_PURE, PAVINGFX_GET_ElementMap, PAVINGFX_SET_ElementMap, CLASSID::FILTEREFFECT },
    { "JointMap",           FDF_VIRTUAL|FDF_OBJECT|FDF_RW|FDF_PURE, PAVINGFX_GET_JointMap, PAVINGFX_SET_JointMap, CLASSID::FILTEREFFECT },
+   { "BevelProfile",       FDF_VIRTUAL|FDF_CPPSTRING|FDF_RW, PAVINGFX_Bevel::get_expression, PAVINGFX_Bevel::set_expression },
+   { "BevelCurve",         FDF_VIRTUAL|FDF_OBJECT|FDF_RW|FDF_PURE, PAVINGFX_Bevel::get_curve, PAVINGFX_Bevel::set_curve, CLASSID::FILTERCURVE },
+   { "EdgeProfile",        FDF_VIRTUAL|FDF_CPPSTRING|FDF_RW, PAVINGFX_Edge::get_expression, PAVINGFX_Edge::set_expression },
+   { "EdgeCurve",          FDF_VIRTUAL|FDF_OBJECT|FDF_RW|FDF_PURE, PAVINGFX_Edge::get_curve, PAVINGFX_Edge::set_curve, CLASSID::FILTERCURVE },
    { "XMLDef",             FDF_VIRTUAL|FDF_CPPSTRING|FDF_STORE|FDF_R|FDF_PURE, FILTEREFFECT_GET_XMLDef },
    END_FIELD
 };
 
 //********************************************************************************************************************
 
-ERR init_pavingfx(void)
+ERR init_pavingfx(OBJECTPTR &Class)
 {
-   clPavingFX = objMetaClass::create::global(
+   Class = objMetaClass::create::global(
       fl::BaseClassID(CLASSID::FILTEREFFECT),
       fl::ClassID(CLASSID::PAVINGFX),
       fl::Name("PavingFX"),
@@ -1596,22 +1561,16 @@ ERR init_pavingfx(void)
       fl::Size(sizeof(extPavingFX)),
       fl::Path(MOD_PATH));
 
-   return clPavingFX ? ERR::Okay : ERR::AddClass;
+   return Class ? ERR::Okay : ERR::AddClass;
 }
 
 //********************************************************************************************************************
 
-filter_operation describe_pavingfx(const extFilterEffect *Effect)
+static std::pair<double, double> paving_map_reach(const extFilterEffect *Base,
+   const filter_render_context &Render, bool PointSampled, bool)
 {
-   return {
-      .Inputs = filter_inputs::GENERATOR,
-      .Format = ((const extPavingFX *)Effect)->OutputMode IS FOM::HEIGHT ?
-                filter_surface_format::SCALAR_F32 : filter_surface_format::RGBA8
-   };
-}
+   if (not PointSampled) return {};
 
-std::pair<double, double> paving_map_reach(const extFilterEffect *Base, const filter_render_context &Render)
-{
    const auto &effect = *(const extPavingFX *)Base;
    const bool bounding_box = Render.PrimitiveUnits IS VUNIT::BOUNDING_BOX;
    const double scale_x = bounding_box ? Render.ClientBounds.width() : 1.0;
@@ -1642,4 +1601,17 @@ std::pair<double, double> paving_map_reach(const extFilterEffect *Base, const fi
          fringe * (std::abs(to_scene.sx) + std::abs(to_scene.shx)),
       1.5 * (std::abs(to_scene.shy) * width + std::abs(to_scene.sy) * height) + 1 +
          fringe * (std::abs(to_scene.shy) + std::abs(to_scene.sy)) };
+}
+
+//********************************************************************************************************************
+
+filter_operation describe_pavingfx(const extFilterEffect *Effect)
+{
+   return {
+      .Inputs = filter_inputs::GENERATOR,
+      .Format = ((const extPavingFX *)Effect)->OutputMode IS FOM::HEIGHT ?
+                filter_surface_format::SCALAR_F32 : filter_surface_format::RGBA8,
+      .LocalCoordinates = true,
+      .PointReach = paving_map_reach
+   };
 }

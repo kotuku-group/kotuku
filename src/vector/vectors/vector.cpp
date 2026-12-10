@@ -26,6 +26,8 @@ unless otherwise documented.
 
 *********************************************************************************************************************/
 
+#include "../trace_options.h"
+
 static ankerl::unordered_dense::map<extVector *, FUNCTION> glResizeSubscriptions; // Temporary cache for holding subscriptions.
 static std::mutex glResizeLock;
 
@@ -245,7 +247,7 @@ static ERR VECTOR_Focus(extVector *Self)
 
    for (auto node=Self; node; node=(extVector *)node->Parent) {
       if (node->Class->BaseClassID != CLASSID::VECTOR) break;
-      if (((node->Flags & VF::DISABLED) != VF::NIL) or (node->Visibility IS VIS::HIDDEN) or
+      if (((node->Flags & (VF::DISABLED|VF::DISPLAY_NONE)) != VF::NIL) or (node->Visibility IS VIS::HIDDEN) or
           (node->Visibility IS VIS::COLLAPSE)) return ERR::NothingDone;
    }
 
@@ -843,6 +845,7 @@ static ERR VECTOR_SubscribeInput(extVector *Self, struct vec::SubscribeInput *Ar
 
    if ((not Args) or (not Args->Callback.defined())) return log.warning(ERR::NullArgs);
 
+   const bool had_pointer_cells = needs_text_pointer_cells(Self);
    if (Args->Mask != JTYPE::NIL) {
       if ((!Self->Scene) or (!Self->Scene->SurfaceID)) return ERR::FieldNotSet;
 
@@ -866,6 +869,7 @@ static ERR VECTOR_SubscribeInput(extVector *Self, struct vec::SubscribeInput *Ar
       Self->InputSubscriptions->emplace_back(Args->Callback, mask);
       retained_callback = true;
       update_input_subscription_state(Self);
+      sync_text_pointer_cells(Self, had_pointer_cells);
       mark_input_boundary_dirty(Self);
    }
    else if (Self->InputSubscriptions) { // Remove existing subscriptions for this callback
@@ -878,6 +882,7 @@ static ERR VECTOR_SubscribeInput(extVector *Self, struct vec::SubscribeInput *Ar
       }
 
       update_input_subscription_state(Self);
+      sync_text_pointer_cells(Self, had_pointer_cells);
       mark_input_boundary_dirty(Self);
    }
 
@@ -1007,16 +1012,18 @@ static ERR VECTOR_Trace(extVector *Self, struct vec::Trace *Args)
    agg::path_storage local_path;
    agg::path_storage *path = &Self->BasePath;
    agg::trans_affine transform;
+   const bool include_close = Args->Callback.isC() and (Args->Transform IS vector_trace::UNTRANSFORMED_WITH_CLOSE);
+   const bool apply_transform = Args->Transform and (not include_close);
 
    if (Self->classID() IS CLASSID::VECTORVIEWPORT) {
-      if (not Args->Transform) {
+      if (not apply_transform) {
          auto view = (extVectorViewport *)Self;
          local_path.rect(view->vpFixedWidth, view->vpFixedHeight);
          local_path.translate(view->FinalX, view->FinalY);
          path = &local_path;
       }
    }
-   else if (Args->Transform) transform = Self->Transform;
+   else if (apply_transform) transform = Self->Transform;
 
    path->rewind(0);
    path->approximation_scale(Args->Scale);
@@ -1028,11 +1035,20 @@ static ERR VECTOR_Trace(extVector *Self, struct vec::Trace *Args)
 
    if (Args->Callback.isC()) {
       auto routine = ((ERR (*)(extVector *, int, int, double, double, APTR))(Args->Callback.Routine));
+      POINT<double> start = {};
 
       kt::SwitchContext context(ParentContext());
 
       do {
          cmd = t_path.vertex(&x, &y);
+         if (include_close) {
+            if (agg::is_move_to(cmd)) start = { x, y };
+            else if (agg::is_close(cmd)) {
+               cmd = agg::path_cmd_line_to;
+               x = start.x;
+               y = start.y;
+            }
+         }
          if (agg::is_vertex(cmd)) {
             if (routine(Self, index++, cmd, x, y, Args->Callback.Meta) IS ERR::Terminate) return ERR::Okay;
          }
@@ -1193,7 +1209,9 @@ It is a pre-requisite that the associated @VectorScene has been linked to a @Sur
 
 static ERR VECTOR_SET_Cursor(extVector *Self, PTC Value)
 {
+   const bool had_pointer_cells = needs_text_pointer_cells(Self);
    Self->Cursor = Value;
+   sync_text_pointer_cells(Self, had_pointer_cells);
    mark_input_boundary_dirty(Self);
 
    if (Self->initialised()) {
@@ -1248,6 +1266,7 @@ static ERR VECTOR_SET_DashArray(extVector *Self, const std::span<const double> &
    kt::Log log;
 
    Self->DashArray.reset();
+   mark_dirty(Self, RC::FINAL_PATH);
 
    if (Array.size() > 0) {
       int total;
@@ -1289,7 +1308,6 @@ static ERR VECTOR_SET_DashArray(extVector *Self, const std::span<const double> &
       else return ERR::AllocMemory;
    }
 
-   mark_buffers_for_refresh(Self);
    return ERR::Okay;
 }
 
@@ -1305,12 +1323,13 @@ negative then the shift will be to the right.
 
 static ERR VECTOR_SET_DashOffset(extVector *Self, double Value)
 {
+   if (Self->DashOffset IS Value) return ERR::Okay;
    Self->DashOffset = Value;
    if (Self->DashArray) {
-      if (Self->DashOffset > 0) Self->DashArray->path.dash_start(Self->DashOffset);
-      else Self->DashArray->path.dash_start(Self->DashArray->path.dash_length() + Self->DashOffset);
+      auto &path = Self->DashArray->path;
+      path.dash_start(Value < 0 ? path.dash_length() + Value : Value);
+      mark_dirty(Self, RC::FINAL_PATH);
    }
-   mark_buffers_for_refresh(Self);
    return ERR::Okay;
 }
 
@@ -1350,15 +1369,22 @@ static std::size_t find_painter_separator(std::string_view IRI)
 // Read a single painter and its optional SVG fallback colour, e.g. 'url(#thing) rgb(values)'.  The fallback colour
 // is only applied to paint server references (the renderer draws it beneath them), and unreadable fallbacks are
 // ignored.  On return, Next refers to the
-// remaining content, which is either empty or starts with a painter separator.
+// remaining content, which is either empty or starts with a painter separator. Painted includes transparent paint.
 
 static ERR read_painter_layer(objVectorScene *Scene, std::string_view IRI, VectorPainter &Painter,
-   std::string_view &Next, bool &Fallback)
+   std::string_view &Next, bool &Fallback, bool &Painted)
 {
-   Fallback = false;
+   Fallback = Painted = false;
    if (auto error = vec::ReadPainter(Scene, IRI, &Painter, &Next); error != ERR::Okay) {
       Next = std::string_view();
       return error;
+   }
+
+   auto name = IRI.find_first_not_of(" \t\r\n");
+   if (name != std::string_view::npos) {
+      const auto token = IRI.substr(name);
+      const auto end = token.find_first_of(" \t\r\n,;");
+      Painted = not iequals(token.substr(0, end), "none");
    }
 
    if ((not Next.empty()) and (not Next.starts_with(';')) and (not Next.starts_with(','))) {
@@ -1384,13 +1410,15 @@ static ERR read_painter_layer(objVectorScene *Scene, std::string_view IRI, Vecto
 // more than one painter is readable.
 
 static ERR read_fill_painters(objVectorScene *Scene, std::string_view Value, extPainter &Fill,
-   std::unique_ptr<std::vector<extPainter>> &ExtFill)
+   std::unique_ptr<std::vector<extPainter>> &ExtFill, bool &Painted)
 {
    kt::Log log(__FUNCTION__);
 
    std::string_view next;
    bool fallback;
-   if (auto error = read_painter_layer(Scene, Value, Fill, next, fallback); error != ERR::Okay) return error;
+   if (auto error = read_painter_layer(Scene, Value, Fill, next, fallback, Painted); error != ERR::Okay) {
+      return error;
+   }
    if (next.empty()) return ERR::Okay;
 
    const char separator = next[0];
@@ -1413,12 +1441,14 @@ static ERR read_fill_painters(objVectorScene *Scene, std::string_view Value, ext
 
       const auto layer = next;
       extPainter painter{};
-      if (read_painter_layer(Scene, layer, painter, next, fallback) != ERR::Okay) {
+      bool painted;
+      if (read_painter_layer(Scene, layer, painter, next, fallback, painted) != ERR::Okay) {
          next = layer.substr(find_painter_separator(layer));
          fallback = false;
          continue;
       }
 
+      Painted |= painted;
       if (not ExtFill) ExtFill = std::make_unique<std::vector<extPainter>>();
       ExtFill->push_back(std::move(painter));
    }
@@ -1472,7 +1502,9 @@ static ERR VECTOR_SET_Fill(extVector *Self, const std::string_view &Value)
 
    if (Value.empty()) return ERR::Okay;
 
-   if (auto error = read_fill_painters(Self->Scene, Value, Self->Fill, Self->ExtFill); !error) {
+   bool painted;
+   if (auto error = read_fill_painters(Self->Scene, Value, Self->Fill, Self->ExtFill, painted); !error) {
+      Self->FillPainted = painted;
       Self->FillString = Value;
 
       // If the raster filler doesn't exist for this vector then we'll need to regenerate it.
@@ -1980,6 +2012,40 @@ static ERR VECTOR_SET_PaintOrder(extVector *Self, VPO Value)
 /*********************************************************************************************************************
 
 -FIELD-
+PointerEvents: Selects the geometry eligible for pointer input.
+
+`AUTO` uses the native hit path.  The SVG modes select fill geometry, stroke geometry or both, and can require
+visibility or paint.  Transparent paint counts as paint.  `INHERIT` follows the live parent chain and uses
+`VISIBLE_PAINTED` if no SVG mode is specified by an ancestor.
+
+This field affects scene pointer routing.  #PointInPath() continues to query the vector's path.
+
+-END-
+
+*********************************************************************************************************************/
+
+static ERR VECTOR_GET_PointerEvents(extVector *Self, VPE &Value)
+{
+   Value = Self->pointer_events();
+   return ERR::Okay;
+}
+
+static ERR VECTOR_SET_PointerEvents(extVector *Self, VPE Value)
+{
+   if ((Value < VPE::AUTO) or (Value > VPE::NONE)) return ERR::InvalidValue;
+   const auto previous = Self->pointer_events();
+   if (previous != Value) {
+      const bool had_pointer_cells = needs_text_pointer_cells(Self);
+      Self->InputPointerEvents = uint16_t(Value);
+      sync_text_pointer_cells(Self, had_pointer_cells);
+      mark_input_boundary_dirty(Self);
+   }
+   return ERR::Okay;
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
 Parent: The parent of the vector, or NULL if this is the top-most vector.
 
 The Parent value will refer to the owner of the vector within its respective branch.  To check if the vector is at the
@@ -2228,6 +2294,18 @@ static ERR VECTOR_GET_Sequence(extVector *Self, std::string &Value)
    return ERR::Okay;
 }
 
+//********************************************************************************************************************
+
+static void refresh_stroke_paint(extVector *Vector)
+{
+   const bool stroked = Vector->is_stroked();
+   if (stroked != Vector->Stroked) {
+      Vector->Stroked = stroked;
+      mark_dirty(Vector, RC::FINAL_PATH);
+   }
+   else mark_buffers_for_refresh(Vector);
+}
+
 /*********************************************************************************************************************
 
 -FIELD-
@@ -2241,17 +2319,18 @@ the ~ReadPainter() function in the Vector module.  Please refer to it for furthe
 static ERR VECTOR_SET_Stroke(extVector *Self, const std::string_view &Value)
 {
    Self->StrokeString.clear();
+   Self->StrokePainted = false;
    Self->Stroke.reset();
 
    if (not Value.empty()) {
       Self->StrokeString = Value;
       std::string_view next;
-      bool fallback;
-      read_painter_layer(Self->Scene, Self->StrokeString, Self->Stroke, next, fallback);
+      bool fallback, painted;
+      read_painter_layer(Self->Scene, Self->StrokeString, Self->Stroke, next, fallback, painted);
+      Self->StrokePainted = painted;
    }
 
-   Self->Stroked = Self->is_stroked();
-   mark_buffers_for_refresh(Self);
+   refresh_stroke_paint(Self);
    return ERR::Okay;
 }
 
@@ -2279,8 +2358,7 @@ static ERR VECTOR_SET_StrokeColour(extVector *Self, struct FRGB *Value)
    if (Value) Self->Stroke.Colour = *Value;
    else Self->Stroke.Colour.Alpha = 0;
 
-   Self->Stroked = Self->is_stroked();
-   mark_buffers_for_refresh(Self);
+   refresh_stroke_paint(Self);
    return ERR::Okay;
 }
 
@@ -2300,8 +2378,7 @@ static ERR VECTOR_SET_StrokeOpacity(extVector *Self, double Value)
 {
    if ((Value >= 0) and (Value <= 1.0)) {
       Self->StrokeOpacity = Value;
-      Self->Stroked = Self->is_stroked();
-      mark_buffers_for_refresh(Self);
+      refresh_stroke_paint(Self);
       return ERR::Okay;
    }
    else return ERR::OutOfRange;
@@ -2660,6 +2737,8 @@ static const FieldArray clVectorFields[] = {
    { "Matrices",     FDF_VIRTUAL|FDF_POINTER|FDF_STRUCT|FDF_R|FDF_PURE, VECTOR_GET_Matrices, nullptr, "VectorMatrix" },
    { "PaintOrder",   FDF_VIRTUAL|FDF_INT|FDF_LOOKUP|FDF_RW|FDF_PURE, VECTOR_GET_PaintOrder, VECTOR_SET_PaintOrder,
      &clVectorVPO },
+   { "PointerEvents", FDF_VIRTUAL|FDF_INT|FDF_LOOKUP|FDF_RW|FDF_PURE, VECTOR_GET_PointerEvents,
+     VECTOR_SET_PointerEvents, &clVectorVPE },
    { "ResizeEvent",  FDF_VIRTUAL|FDF_FUNCTION|FDF_W,            nullptr, VECTOR_SET_ResizeEvent },
    { "Sequence",     FDF_VIRTUAL|FDF_CPPSTRING|FDF_STORE|FDF_R, VECTOR_GET_Sequence },
    { "StrokeColour", FDF_VIRTUAL|FDF_STRUCT|FD_RW|FDF_PURE,     VECTOR_GET_StrokeColour, VECTOR_SET_StrokeColour, "FRGB" },

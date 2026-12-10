@@ -33,7 +33,7 @@ const filter_param_binding * active_filter_param(const extFilterEffect *Effect, 
    return (binding != maps.end()) ? &*binding : nullptr;
 }
 
-static const filter_param_desc * find_filter_param(const extFilterEffect *Effect, std::string_view Name)
+const filter_param_desc * find_filter_param(const extFilterEffect *Effect, std::string_view Name)
 {
    if (not Effect->FilterExtension) return nullptr;
    const auto params = Effect->FilterExtension->Params;
@@ -112,6 +112,21 @@ filter_input_contract filter_param_contract(const filter_param_binding &Binding)
    };
 }
 
+ERR parse_filter_decimal(std::string_view Token, double &Number)
+{
+   if (Token.starts_with('+')) {
+      Token.remove_prefix(1);
+      if (Token.starts_with('-')) return ERR::Syntax;
+   }
+   if (Token.empty()) return ERR::Syntax;
+   const auto end = Token.data() + Token.size();
+   const auto parsed = std::from_chars(Token.data(), end, Number);
+   if (parsed.ptr != end) return ERR::Syntax;
+   if (parsed.ec IS std::errc::result_out_of_range) return ERR::OutOfRange;
+   if (parsed.ec != std::errc()) return ERR::Syntax;
+   return std::isfinite(Number) ? ERR::Okay : ERR::InvalidValue;
+}
+
 static ERR parse_filter_param_endpoint(std::string_view Token, const filter_param_desc &Desc, Unit &Value)
 {
    const bool scaled = Token.ends_with('%');
@@ -120,18 +135,8 @@ static ERR parse_filter_param_endpoint(std::string_view Token, const filter_para
       Token.remove_suffix(1);
    }
 
-   if (Token.starts_with('+')) {
-      Token.remove_prefix(1);
-      if (Token.starts_with('-')) return ERR::Syntax;
-   }
-   if (Token.empty()) return ERR::Syntax;
    double number;
-   const auto end = Token.data() + Token.size();
-   const auto parsed = std::from_chars(Token.data(), end, number);
-   if (parsed.ptr != end) return ERR::Syntax;
-   if (parsed.ec IS std::errc::result_out_of_range) return ERR::OutOfRange;
-   if (parsed.ec != std::errc()) return ERR::Syntax;
-   if (not std::isfinite(number)) return ERR::InvalidValue;
+   if (auto error = parse_filter_decimal(Token, number); error != ERR::Okay) return error;
    if (scaled) number /= 100.0;
    if ((number < Desc.MinLimit) or (number > Desc.MaxLimit)) return ERR::OutOfRange;
    Value = Unit(number, scaled ? FD_SCALED : 0);
@@ -140,7 +145,19 @@ static ERR parse_filter_param_endpoint(std::string_view Token, const filter_para
 
 static constexpr char glParamWhitespace[] = " \t\r\n\f\v";
 
-static ERR parse_filter_param(std::string_view Value, filter_param_binding &Binding)
+static std::string_view trim_param_whitespace(std::string_view Value)
+{
+   const auto first = Value.find_first_not_of(glParamWhitespace);
+   if (first IS std::string_view::npos) return {};
+   const auto last = Value.find_last_not_of(glParamWhitespace);
+   return Value.substr(first, last - first + 1);
+}
+
+// Parses a parameter map definition into Binding.  Binding.Desc must be set.  If Binding.Consumer is set, the producer
+// must be an earlier live sibling of the consumer; otherwise, as for FilterCurve maps, it may be any live effect of
+// Filter, and the planner checks the order for each step that reads the map.
+
+static ERR parse_filter_param(extVectorFilter *Filter, std::string_view Value, filter_param_binding &Binding)
 {
    enum option { IN, MIN, MAX, CHANNEL, TRANSFER, EDGE, COUNT };
    constexpr std::array<std::string_view, COUNT> keys { "in", "min", "max", "channel", "transfer", "edge" };
@@ -200,13 +217,25 @@ static ERR parse_filter_param(std::string_view Value, filter_param_binding &Bind
 
    auto effect = Binding.Consumer;
    extFilterEffect *producer;
-   auto error = find_filter_effect(effect->Filter, tokens[IN], producer);
+   auto error = find_filter_effect(Filter, tokens[IN], producer);
    if (error != ERR::Okay) return error;
-   if ((error = check_filter_reference(effect, producer, filter_input_role::PARAMETER, Binding.Desc->ParamID)) !=
-       ERR::Okay) return error;
    Binding.Source = VSF::REFERENCE;
    Binding.Reference = producer;
+   if (not effect) {
+      if ((producer->Owner != Filter) or producer->collecting()) return ERR::InvalidValue;
+      return validate_filter_producer_format(Filter, filter_param_contract(Binding), producer);
+   }
+   if ((error = check_filter_reference(effect, producer, filter_input_role::PARAMETER, Binding.Desc->ParamID)) !=
+       ERR::Okay) return error;
    return validate_filter_input_format(effect, filter_param_contract(Binding), producer);
+}
+
+ERR parse_filter_param_binding(extVectorFilter *Filter, std::string_view Value, filter_param_binding &Binding)
+{
+   if ((not Filter) or (not Binding.Desc)) return ERR::NullArgs;
+   Value = trim_param_whitespace(Value);
+   if (Value.empty()) return ERR::Syntax;
+   return parse_filter_param(Filter, Value, Binding);
 }
 
 ERR set_filter_param(extFilterEffect *Effect, std::string_view Key, std::string_view Value)
@@ -221,15 +250,14 @@ ERR set_filter_param(extFilterEffect *Effect, std::string_view Key, std::string_
    auto &maps = filter->ParamMaps;
    const auto bindings = filter_param_bindings(Effect);
    const auto binding = std::ranges::find(bindings, desc, &filter_param_binding::Desc);
-   Value = Value.substr(0, Value.find_last_not_of(glParamWhitespace) + 1);
-   Value.remove_prefix(std::min(Value.size(), Value.find_first_not_of(glParamWhitespace)));
+   Value = trim_param_whitespace(Value);
    if (Value.empty() or kt::iequals(Value, "none")) {
       if (binding IS bindings.end()) return ERR::Okay;
       maps.erase(binding);
    }
    else {
       filter_param_binding parsed { .Consumer = Effect, .Desc = desc };
-      if (auto error = parse_filter_param(Value, parsed); error != ERR::Okay) return error;
+      if (auto error = parse_filter_param(filter, Value, parsed); error != ERR::Okay) return error;
       if (const auto validate = Effect->FilterExtension->ValidateParam) {
          if (auto error = validate(Effect, desc->ParamID, parsed.Min, parsed.Max); error != ERR::Okay) return error;
       }
@@ -298,26 +326,87 @@ ERR get_filter_param(extFilterEffect *Effect, std::string_view Key, std::string 
    if (not desc) return ERR::NoSupport;
    const auto binding = std::ranges::find(bindings, desc, &filter_param_binding::Desc);
    if (binding IS bindings.end()) return ERR::Search;
+   format_filter_param_binding(*binding, Value);
+   return ERR::Okay;
+}
+
+// Formats a binding in the canonical key-value form that parse_filter_param_binding() accepts.
+
+void format_filter_param_binding(const filter_param_binding &Binding, std::string &Value)
+{
    Value = "in=";
-   if (binding->Reference) {
+   if (Binding.Reference) {
       Value += '#';
-      Value += std::to_string(binding->Reference->UID);
+      Value += std::to_string(Binding.Reference->UID);
    }
-   else Value += glParamSources[size_t(binding->Source) - size_t(VSF::GRAPHIC)];
-   write_filter_param_attributes(*binding, [&](std::string_view Name, std::string_view Setting) {
+   else Value += glParamSources[size_t(Binding.Source) - size_t(VSF::GRAPHIC)];
+   write_filter_param_attributes(Binding, [&](std::string_view Name, std::string_view Setting) {
       Value += ' ';
       Value += Name;
       Value += '=';
       Value += Setting;
    });
+}
+
+//********************************************************************************************************************
+// Resolves a slot.path key.  NoSupport lets the caller try other key forms; FieldNotSet means the slot is unbound.
+
+ERR resolve_effect_curve_key(const extFilterEffect *Effect, std::string_view Key, extFilterCurve *&Curve,
+   std::string_view &Path)
+{
+   const auto dot = Key.find('.');
+   if (dot IS std::string_view::npos) return ERR::NoSupport;
+   const auto slot = find_filter_curve_slot(Effect, Key.substr(0, dot));
+   if (not slot) return ERR::NoSupport;
+   Curve = slot->Get(Effect);
+   if (not Curve) return ERR::FieldNotSet;
+   Path = Key.substr(dot + 1);
    return ERR::Okay;
 }
 
-ERR resolve_filter_param_key(extVectorFilter *Filter, std::string_view &Key, extFilterEffect *&Effect)
+//********************************************************************************************************************
+// Routes a VectorFilter key to the object that handles it.  The key is tried in the following order:
+//
+//   1. <effect>.<param>, splitting at the last full stop, for a parameter map of the effect.  Effect names that
+//      contain full stops therefore keep working as before.
+//   2. <effect>.<slot>.<curve key>, splitting at each full stop from the left, where <slot> names one of the effect's
+//      curve slots.  The key is forwarded to the curve bound to the slot.
+//   3. <curve>.<curve key>, splitting at each full stop from the left, where <curve> names a FilterCurve owned by
+//      the filter.
+//
+// If nothing other than the effect of the first form matches, the effect is returned so that it can report the
+// unknown parameter.  Otherwise the error of the first form is returned.
+
+ERR resolve_filter_key(extVectorFilter *Filter, std::string_view Key, filter_key_route &Route)
 {
+   Route = {};
    const auto split = Key.rfind('.');
-   if ((split IS std::string_view::npos) or (split + 1 IS Key.size())) return ERR::NullArgs;
-   const auto error = find_filter_effect(Filter, Key.substr(0, split), Effect);
-   Key.remove_prefix(split + 1);
-   return error;
+   if ((split IS std::string_view::npos) or (split IS 0) or (split + 1 IS Key.size())) return ERR::NullArgs;
+
+   extFilterEffect *effect;
+   const auto flat_error = find_filter_effect(Filter, Key.substr(0, split), effect);
+   if ((flat_error IS ERR::Okay) and find_filter_param(effect, Key.substr(split + 1))) {
+      Route = { .Effect = effect, .Key = Key.substr(split + 1) };
+      return ERR::Okay;
+   }
+
+   for (auto dot = Key.find('.'); dot < split; dot = Key.find('.', dot + 1)) {
+      extFilterEffect *candidate;
+      if (find_filter_effect(Filter, Key.substr(0, dot), candidate) != ERR::Okay) continue;
+      const auto error = resolve_effect_curve_key(candidate, Key.substr(dot + 1), Route.Curve, Route.Key);
+      if (error != ERR::NoSupport) return error;
+   }
+
+   for (auto dot = Key.find('.'); dot != std::string_view::npos; dot = Key.find('.', dot + 1)) {
+      extFilterCurve *curve;
+      if (find_filter_curve(Filter, Key.substr(0, dot), curve) != ERR::Okay) continue;
+      Route = { .Curve = curve, .Key = Key.substr(dot + 1) };
+      return ERR::Okay;
+   }
+
+   if (flat_error IS ERR::Okay) {
+      Route = { .Effect = effect, .Key = Key.substr(split + 1) };
+      return ERR::Okay;
+   }
+   return flat_error;
 }

@@ -426,6 +426,11 @@ endfunction ()
 
 function (flute_test name path)
    if (BUILD_TESTS)
+      cmake_parse_arguments (PARSE_ARGV 2 FLUTE "" "" "LABELS")
+      if (FLUTE_UNPARSED_ARGUMENTS)
+         message (FATAL_ERROR "flute_test(${name}): unexpected arguments: ${FLUTE_UNPARSED_ARGUMENTS}")
+      endif ()
+      list (PREPEND FLUTE_LABELS ${name})
       if (RUN_ANYWHERE)
          set (FLUTE_EXE "${CMAKE_INSTALL_PREFIX}/origo")
       else ()
@@ -435,7 +440,10 @@ function (flute_test name path)
       add_test (NAME ${name}
          COMMAND "${FLUTE_EXE}" "--no-crash-handler" "--log-warning" "--gfx-driver=headless" "${FLUTE_SCRIPT}" "file=${FLUTE_FULL_PATH}"
          WORKING_DIRECTORY "${CMAKE_INSTALL_PREFIX}")
-      set_tests_properties(${name} PROPERTIES LABELS ${name})
+      set_tests_properties(${name} PROPERTIES LABELS "${FLUTE_LABELS}")
+      if ("suite_network" IN_LIST FLUTE_LABELS)
+         set_tests_properties(${name} PROPERTIES RESOURCE_LOCK network)
+      endif ()
    endif ()
 endfunction ()
 

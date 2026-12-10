@@ -99,8 +99,49 @@ end
    assert(passed is total, f'Passed {passed} of {total} halftone unit tests. Use --log-api for details.')
 end
 
+@Test function LightingEnvironmentUnitTests()
+   local passed, total = mod.test('filter', 'filter:lighting_env')
+   assert((total > 0) and (passed is total), f'Passed {passed} of {total} lighting environment unit tests.')
+end
+
+@Test function LightingAmbientOcclusionUnitTests()
+   local passed, total = mod.test('filter', 'filter:lighting_ao')
+   assert((total > 0) and (passed is total), f'Passed {passed} of {total} lighting ambient occlusion unit tests.')
+end
+
 @Test function RadialBlurUnitTests()
    local passed, total = mod.test('filter', 'filter:radialblur')
    assert(total > 0, 'No radial blur unit tests were run. Enable UNIT_TESTS when building the module.')
    assert(passed is total, f'Passed {passed} of {total} radial blur unit tests. Use --log-api for details.')
+end
+
+@Test function GaborUnitTests()
+   local passed, total = mod.test('filter', 'filter:gabor')
+   assert((total > 0) and (passed is total), f'Passed {passed} of {total} filter:gabor unit tests.')
+end
+
+@Test function ContourUnitTests()
+   local passed, total = mod.test('filter', 'filter:contour')
+   assert((total > 0) and (passed is total), f'Passed {passed} of {total} filter:contour unit tests.')
+end
+
+@Test function CacheUnitTests()
+   local passed, total = mod.test('filter', 'filter:cache')
+   assert((total > 0) and (passed is total), f'Passed {passed} of {total} filter:cache unit tests.')
+end
+
+@Test function ResampleUnitTests()
+   local passed, total = mod.test('filter', 'filter:resample')
+   assert((total > 0) and (passed is total), f'Passed {passed} of {total} filter:resample unit tests.')
+end
+
+@Test function FeedbackUnitTests()
+   local passed, total = mod.test('filter', 'filter:feedback')
+   assert((total > 0) and (passed is total), f'Passed {passed} of {total} filter:feedback unit tests.')
+end
+
+@Test function CurveUnitTests()
+   local passed, total = mod.test('filter', 'filter:curve')
+   assert(total > 0, 'No filter:curve unit tests were run; the module must be built with UNIT_TESTS=ON.')
+   assert(passed is total, f'Passed {passed} of {total} filter:curve unit tests.  Use --log-api for details.')
 end

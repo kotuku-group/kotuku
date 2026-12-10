@@ -1,0 +1,240 @@
+<?xml version="1.0"?>
+<?xml-stylesheet type="text/xsl" href="class.xsl"?>
+
+<book>
+  <info>
+    <name>FilterCurve</name>
+    <type>class</type>
+    <module>Filter</module>
+    <comment>Defines a reusable curve profile that filter effects use to reshape values.</comment>
+    <version>1</version>
+    <id>8830f82c</id>
+    <idstring>FILTERCURVE</idstring>
+    <category>Graphics</category>
+    <copyright>Paul Manias © 2010-2026</copyright>
+    <description>
+<p>A FilterCurve maps an input value in the range 0 to 1 to an output value in the same range.  Curves shape noise octaves, gradient transitions, bevel cross-sections and tonal adjustments, and a single curve can be shared by any number of effects.  The curve is defined by its <fl>Expression</fl>, which composes curve generators and operations, e.g. <code>Min(rings:Wave(frequency=0.05), falloff:Bias(bias=0.4))</code>.</p>
+<p>A curve can be created without an owner for direct evaluation with <method>Evaluate</method> and <method>Sample</method>.  To assign a curve to an effect, initialise it as a child of the consuming <class name="VectorFilter">VectorFilter</class> or one of its effects.  When sharing an effect-owned curve, initialise the owning effect before assigning the curve to another effect.  The curve retains its owner after initialisation.  Parameter maps require a curve that belongs to a filter, either directly or through an effect.</p>
+<header>Expressions</header>
+<p>An expression is a function call or a preset name.  Calls take positional arguments, followed by optional named arguments in any order.  Child curves are positional and fill the operation's child slots in order, and numeric arguments fill the node's parameters in the order listed below.  Every parameter has a default, so <code>Wave()</code> and <code>Wave(frequency=0.5)</code> are both valid.  Names, parameters, enumeration values and presets are case-insensitive, and hyphens and underscores in them are ignored, so <code>CircleInOut</code> and <code>circle-in-out</code> are equivalent.  A call may be preceded by a label, as in <code>rings:Wave()</code>, which gives the node a unique name for addressing its parameters.  Labels cannot be function names.</p>
+<p>Generators map their input <code>t</code> to an output in the range 0 to 1.  Generators that declare <code>start</code> and <code>end</code> first map that window of <code>t</code> to the range 0 to 1, and those that declare <code>minimum</code>, <code>maximum</code> and <code>invert</code> optionally invert the shaped value before scaling it to the output range.</p>
+<types type="Generator">
+<type name="Linear(start=0, end=1, minimum=0, maximum=1, invert=false)">The identity curve.</type>
+<type name="Bias(bias=0, ...)">Schlick bias.  Positive values in the range -1 to 1 bow the curve upwards and negative
+values bow it downwards.  Accepts the window and output parameters of Linear.</type>
+<type name="Gain(gain=0, ...)">Schlick gain, an S-curve that is symmetric about 0.5.  Positive values steepen the
+middle and negative values flatten it.</type>
+<type name="Gamma(gamma=0, ...)">A power curve with the exponent <code>2^(-4 * gamma)</code>.</type>
+<type name="CircularArc(sector=0.5, ...)">A circular arc through (0, 0) and (1, 1).  A sector of 1 is a quarter
+circle, and the arc flattens to a straight line as the sector approaches 0.</type>
+<type name="Ease(type=linear, ...)">An easing curve: <code>linear</code>, <code>in</code>, <code>out</code>,
+<code>in-out</code>, <code>cubic-in</code>, <code>cubic-out</code>, <code>cubic-in-out</code>,
+<code>circle-in</code>, <code>circle-out</code>, <code>circle-in-out</code> or <code>cosine</code>.  These match the
+easing of gradients exactly.</type>
+<type name="Step(threshold=0.5, smooth=0, shape=0, linear=false, invert=false)">A transition from 0 to 1 centred on
+the threshold.  The smooth parameter sets the width of the transition, shaped by a bias and a smoothstep unless linear
+is true.</type>
+<type name="Stairs(steps=4, threshold=0.5, smooth=0, start, end, minimum, maximum, linear=false, invert=false)">Quantises
+the input into the given number of steps, each of which rises with a Step transition.</type>
+<type name="Impulse(position=0, width=0.5, plateau=0, balance=0.5, shape1=0, shape2=0, smooth=false, minimum, maximum, invert)">A
+bump centred at <code>0.5 + 0.5 * position</code>.  The plateau is the flat-topped fraction of the width, balance
+divides the remainder between the rising and falling flanks, and the shapes bias each flank.</type>
+<type name="Gaussian(width=1, minimum, maximum, invert)">A bell curve centred at 0.5, with a standard deviation of one
+sixth of the width.</type>
+<type name="Wave(wave=sine, frequency=0.05, phase=0, shape=0, avariance=0, fvariance=0, variation=1, minimum, maximum, invert)">A
+periodic <code>sine</code>, <code>triangle</code>, <code>saw</code> or <code>square</code> wave with
+<code>100 * frequency</code> cycles over the input range.  The phase shifts the wave by a fraction of a cycle, and the
+shape skews each cycle.  The variance parameters jitter the amplitude and length of each cycle, seeded by the
+variation.</type>
+<type name="Noise(scale=1, roughness=0.5, details=0.5, amplitude=0.5, periodic=true, variation=1, minimum, maximum)">Fractal
+gradient noise.  The scale sets the size of the features, details the number of octaves and roughness the weight of
+each octave relative to the last.  A periodic curve matches in value and slope at 0 and 1.</type>
+<type name="Table(v0, v1, ..., discrete=false)">Interpolates two or more values in the range 0 to 1, spaced evenly
+over the input range.  A discrete table steps between the values instead.</type>
+<type name="Bezier(x1, y1, x2, y2, ..., continuation=hold)">A cubic Bezier through (0, 0) and (1, 1), or a sequence of
+explicit anchor and handle coordinates.  See <fl>Expression</fl> for segment layout and continuation modes.</type>
+<type name="ThreePoint(x=0.5, y=0.5, start=0, end=1)">A smooth curve through (0, start), (x, y) and (1, end).</type>
+</types>
+<p>Operations reshape or combine other curves.  An omitted child curve is the identity.</p>
+<types type="Operation">
+<type name="Invert(source, invert=true)">Inverts the source curve.</type>
+<type name="Phase(source, phase=0, phasemax=1)">Shifts the input of the source curve by <code>phase * phasemax</code>,
+wrapping at the end of the range.</type>
+<type name="Repeat(source, repeat=1, mirror=false)">Repeats the source curve.  Mirroring reverses every other
+repetition.</type>
+<type name="Fade(source, fadefrom=0, fadeto=1, percentage=0.5)">Blends the source curve towards a straight line from
+fadefrom to fadeto.</type>
+<type name="Blend(sourcea, sourceb, percentage=0.5)">Blends between two curves.</type>
+<type name="Math(sourcea, sourceb, operation=min)">Combines two curves with <code>min</code>, <code>max</code>,
+<code>add</code>, <code>subtract</code>, <code>multiply</code>, <code>divide</code>, <code>difference</code> or
+<code>average</code>.  The shorthands <code>Min(a, b)</code>, <code>Max(a, b)</code>, <code>Add(a, b)</code>,
+<code>Sub(a, b)</code> and <code>Mul(a, b)</code> are also accepted.</type>
+<type name="RemapAmplitude(source, remap)">Passes the output of the source curve through the remap curve.</type>
+<type name="Switch(source1, ..., source12, selector=1)">Selects one of up to 12 curves by number.</type>
+</types>
+<p>The following presets can be used in place of a call: <code>linear</code>, <code>identity</code>, <code>smooth</code>, <code>peaks</code>, <code>plateaus</code>, <code>stairs</code>, <code>cosine</code>, <code>cylinder</code>, <code>parabola</code> and <code>flat</code>, and each of the easing names accepted by <code>Ease()</code>.  The <code>cosine</code>, <code>cylinder</code>, <code>parabola</code> and <code>flat</code> presets reproduce the strand profiles of <class name="FlowFX">FlowFX</class>, measured from the edge of the strand at 0 to its centre at 1.</p>
+<p>Authored expressions are limited to 16384 bytes.  Canonical expressions may be up to 524288 bytes so that expanded expressions can be read back.  Both forms are limited to 256 nodes and 32 levels of nesting below the root.</p>
+<header>Parameter keys</header>
+<p>Each parameter of a curve can be read and written with <action>GetKey</action> and <action>SetKey</action> through a dot-separated path that ends with the parameter name.  A labelled node is addressed by its label alone, e.g. <code>rings.frequency</code>.  Other nodes are addressed from the root through their type names, e.g. <code>min.wave.frequency</code>.  If siblings share a type, an index selects between them, e.g. <code>blend.wave[1].frequency</code>.  Child slot names and indices are also accepted, e.g. <code>blend.b.frequency</code> or <code>blend.1.frequency</code>.  The path can be omitted if the curve has a single node, e.g. <code>frequency</code> for <code>Wave()</code>.  The values of a Table are named <code>v0</code>, <code>v1</code> and so on.</p>
+<p>Numeric parameters can also be driven by a parameter map, which replaces the constant value of the parameter with a value that varies by pixel.  The map is defined in the same form as for <class name="FilterEffect" method="SetKey">FilterEffect.SetKey()</class>, e.g. <code>in=noise min=-1 max=1 channel=red</code>, and the producer can be any effect of the curve's filter.  Each step that reads the curve then depends on the producer, which must precede it.  Pixels without a map sample use the constant value.</p>
+<p>Curves are a Kōtuku extension, and filters that use them require a <class name="VectorScene" field="Compliance">VectorScene.Compliance</class> of <code>NONE</code>.</p></description>
+    <source>
+      <file path="classes/">filter_curve.cpp</file>
+    </source>
+  </info>
+
+  <actions>
+    <action>
+      <name>Clear</name>
+      <comment>Resets the curve to the identity curve, removing all parameter maps.</comment>
+      <prototype>ERR acClear(*Object)</prototype>
+      <tiriPrototype>err = Object.acClear()</tiriPrototype>
+    </action>
+
+    <action>
+      <name>GetKey</name>
+      <comment>Reads a curve parameter or its parameter map.</comment>
+      <prototype>ERR acGetKey(*Object, std::string_view Key, std::string &amp;Value)</prototype>
+      <tiriPrototype>err, str = Object.acGetKey(Key:str)</tiriPrototype>
+      <input>
+        <param type="STRVIEW" name="Key">The name of a key value.</param>
+        <param type="STRING" name="Value">Pointer to a buffer space large enough to hold the retrieved value.</param>
+      </input>
+      <description>
+<p>GetKey returns the value of the parameter that the Key addresses, as described in the class documentation.  If the parameter is driven by a parameter map, the map is returned in the canonical form described for <class name="FilterEffect" method="GetKey">FilterEffect.GetKey()</class>, e.g. <code>in=#4021 min=-1 max=1</code>.  Otherwise the value is returned as a number, <code>true</code> or <code>false</code>, or an enumeration name such as <code>triangle</code>.</p>
+<p>Pass an empty Key to retrieve a comma-separated list of the canonical path of every parameter, e.g. <code>min.operation,rings.wave,rings.frequency,...</code>.  Each entry can be used as a Key.</p>
+      </description>
+      <result>
+        <error code="Okay">Operation successful.</error>
+        <error code="Search">The Key does not address a parameter.</error>
+        <error code="TimeOut">The curve's VectorFilter is locked by another thread, e.g. while it is being drawn.</error>
+        <error code="Syntax">The Key is malformed.</error>
+        <error code="NullArgs">Function call missing argument value(s)</error>
+        <error code="InvalidValue">A type name in the Key matches more than one sibling.</error>
+      </result>
+    </action>
+
+    <action>
+      <name>SetKey</name>
+      <comment>Sets a curve parameter, or binds a parameter map to it.</comment>
+      <prototype>ERR acSetKey(*Object, std::string_view Key, std::string_view Value)</prototype>
+      <tiriPrototype>err = Object.acSetKey(Key:str, Value:str)</tiriPrototype>
+      <input>
+        <param type="STRVIEW" name="Key">The name of the target key.</param>
+        <param type="STRVIEW" name="Value">The string value to associate with Key.</param>
+      </input>
+      <description>
+<p>SetKey changes the parameter that the Key addresses, as described in the class documentation.  The Value is either a constant or a parameter map:</p>
+<list type="bullet">
+<li>A constant is a number, <code>true</code> or <code>false</code>, or an enumeration name such as
+<code>triangle</code>.  It must lie within the parameter's range, and replaces any parameter map of the parameter.</li>
+<li>A parameter map takes the form described for <class name="FilterEffect" method="SetKey">FilterEffect.SetKey()</class>, e.g. <code>in=noise min=-1 max=1</code> or
+<code>noise -1 1</code>, and is recognised by its spaces or equals signs.  Only numeric parameters can be mapped, and
+the endpoints must lie within the parameter's range.  The curve must belong to a <class name="VectorFilter">VectorFilter</class> or to an effect within
+one, and the producer can be any effect of that filter.</li>
+</list>
+<p>Pass an empty Value or <code>none</code> to remove a parameter map, restoring the parameter's constant value. Removing a map that does not exist is not an error.</p>
+<p>Changes cannot be made while the curve's filter is rendering.  A successful change marks every effect that reads the curve as modified, so that the filter is redrawn.  Changing the <fl>Expression</fl> removes all parameter maps.</p>
+      </description>
+      <result>
+        <error code="Okay">Operation successful.</error>
+        <error code="InUse">The curve's VectorFilter is currently rendering.</error>
+        <error code="Search">The Key does not address a parameter, or the &lt;code&gt;in&lt;/code&gt; setting names an unknown effect.</error>
+        <error code="NoSupport">The parameter cannot be mapped, or the producer's output format is incompatible.</error>
+        <error code="TimeOut">The curve's VectorFilter is locked by another thread, e.g. while it is being drawn.</error>
+        <error code="OutOfRange">The value or a map endpoint lies outside the parameter's range.</error>
+        <error code="ArrayFull">The curve has reached its limit of 32 parameter maps or its canonical expression would be too long.</error>
+        <error code="Syntax">The Key or Value is malformed.</error>
+        <error code="InvalidState">A parameter map was given for a curve that does not belong to a VectorFilter.</error>
+        <error code="NullArgs">Function call missing argument value(s)</error>
+        <error code="InvalidValue">A type name in the Key matches more than one sibling, or the Value is invalid.</error>
+      </result>
+    </action>
+
+  </actions>
+
+  <methods>
+    <method>
+      <name>Evaluate</name>
+      <comment>Computes the curve's output for an input value.</comment>
+      <prototype>ERR fc::Evaluate(OBJECTPTR Object, DOUBLE X, DOUBLE * Result)</prototype>
+      <tiriPrototype>err, Result:num = Evaluate(X:num)</tiriPrototype>
+      <input>
+        <param type="DOUBLE" name="X">The input value, from 0 to 1.</param>
+        <param type="DOUBLE *" name="Result">The output of the curve.</param>
+      </input>
+      <description>
+<p>Evaluate returns the output of the curve for input <code>X</code>, which is clamped to the range 0 to 1.  Parameters that are driven by parameter maps use their constant values.  The result lies in the range 0 to 1.</p>
+      </description>
+      <result>
+        <error code="Okay">Operation successful.</error>
+        <error code="NullArgs">Function call missing argument value(s)</error>
+      </result>
+    </method>
+
+    <method>
+      <name>ResolveKey</name>
+      <comment>Resolves a curve parameter key to its canonical path.</comment>
+      <prototype>ERR fc::ResolveKey(OBJECTPTR Object, STRVIEW Key, STRING * Result)</prototype>
+      <tiriPrototype>err, Result:str = ResolveKey(Key:str)</tiriPrototype>
+      <input>
+        <param type="STRVIEW" name="Key">The parameter path to resolve.</param>
+        <param type="STRING *" name="Result">The canonical parameter path is returned here.</param>
+      </input>
+      <description>
+<p>ResolveKey resolves <code>Key</code> using the same rules as <action>GetKey</action> and <action>SetKey</action>, returning the canonical dot-separated parameter path in <code>Result</code> (for example, <code>bias</code> resolves to <code>bias.bias</code>).  This is useful for canonicalising key aliases before comparing or deduplicating bindings.</p>
+      </description>
+      <result>
+        <error code="Okay">Operation successful.</error>
+        <error code="Search">The Key does not address a parameter.</error>
+        <error code="TimeOut">The curve's VectorFilter is locked by another thread, e.g. while it is being drawn.</error>
+        <error code="Syntax">The Key is malformed.</error>
+        <error code="NullArgs">Function call missing argument value(s)</error>
+        <error code="InvalidValue">A type name in the Key matches more than one sibling.</error>
+      </result>
+      <tags>mutates-input</tags>
+    </method>
+
+    <method>
+      <name>Sample</name>
+      <comment>Evaluates the curve at evenly spaced inputs.</comment>
+      <prototype>ERR fc::Sample(OBJECTPTR Object, std::span&lt;double&gt; Values, DOUBLE Min, DOUBLE Max)</prototype>
+      <tiriPrototype>err = Sample(Values:array, Min:num, Max:num)</tiriPrototype>
+      <input>
+        <param type="std::span&lt;double&gt;" name="Values">Receives the samples.</param>
+        <param type="DOUBLE" name="Min">The first input value.</param>
+        <param type="DOUBLE" name="Max">The last input value.</param>
+      </input>
+      <description>
+<p>Sample fills <code>Values</code> with the output of the curve at inputs spaced evenly from <code>Min</code> to <code>Max</code> inclusive, which suits plotting the curve and building lookup tables.  A single value is sampled at <code>Min</code>.  If <code>Min</code> and <code>Max</code> are equal, as when both are omitted, the range 0 to 1 is used.  Inputs are clamped to the range 0 to 1, and parameters that are driven by parameter maps use their constant values.</p>
+      </description>
+      <result>
+        <error code="Okay">Operation successful.</error>
+        <error code="Args"><code>Values</code> is empty.</error>
+        <error code="NullArgs">Function call missing argument value(s)</error>
+        <error code="InvalidValue"><code>Min</code> or <code>Max</code> is not finite.</error>
+      </result>
+      <tags>mutates-input</tags>
+    </method>
+
+  </methods>
+
+  <fields>
+    <field>
+      <name>Expression</name>
+      <comment>The curve definition.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type>STRING</type>
+      <description>
+<p>The Expression defines the curve with the language described in the class documentation, e.g. <code>Min(rings:Wave(frequency=0.05), falloff:Bias(bias=0.4))</code> or a preset such as <code>smooth</code>.  An empty expression is the identity curve.</p>
+<p>Reading the Expression returns the curve in canonical form: presets are expanded, child curves are positional, and only the parameters that differ from their defaults are listed, including any changes made with <action>SetKey</action>.  The canonical form can be assigned to another curve to copy it, excluding parameter maps.</p>
+<p>Assigning an Expression removes all parameter maps.  An invalid expression is rejected and the curve is unchanged.</p>
+<p><code>Bezier(x1, y1, x2, y2)</code> defines a cubic through (0, 0) and (1, 1) with two control handles.  For explicit endpoints and multiple segments, supply the first anchor as a pair of coordinates followed by six values per segment, in the order first handle, second handle, end anchor.  Coordinates range from 0 to 1.  Anchors must increase in X, and each handle's X must lie between the adjacent anchors.  For input outside the explicit endpoints, set <code>continuation</code> to <code>hold</code> (the default), <code>linear</code>, <code>repeat</code> or <code>mirror</code>.</p>
+<p><code>ThreePoint(x, y, start, end)</code> defines a smooth curve through (0, start), (x, y) and (1, end).  All coefficients are in the unit interval.  The middle X lies between 0.000001 and 0.999999.  The defaults give a straight line.</p>
+      </description>
+    </field>
+
+  </fields>
+  <structs>
+  </structs>
+</book>

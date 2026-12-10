@@ -1,0 +1,162 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<!-- Stringed Gabor carriers, kernel mixtures and filter pipelines, beside a classical Gabor baseline. -->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+  xmlns:xvg="http://www.kotuku.dev/xmlns/svg" width="980" height="740" viewBox="0 0 980 740">
+  <defs>
+    <!-- Row 1: carriers -->
+
+    <filter id="classical-gabor" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feGabor mode="gabor" seed="17" wavelength="13" kernelCycles="2.5" density="18"
+        angle="25" angleJitter="38"/>
+    </filter>
+
+    <filter id="straight" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="linearRGB">
+      <xvg:feCellStructure shiftX="9.146" shiftY="7.25" jitter="0.02" cellularBlend="0.19" smoothness="0.63"
+      windowDecay="0.15" featureCorrelation="0.69" featureDecay="0.52" featureCycles="2" featureThickness="0.49"
+      featureCurvature="0.02" featureAngle="6.8" featureOrientation="146" resolution="33" featureMaxKernels="2"
+      tiling="cross-3" windowShape="box" featureMixture="positive-gabor" mode="cell-id" colormap="cmap:inferno"/>
+    </filter>
+
+    <filter id="curved" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="linearRGB">
+      <xvg:feCellStructure resolution="27" shiftX="0.043" shiftY="0.057" windowShape="normalised-exponential"
+        cellularBlend="0" featureMixture="positive-gabor" featureMinKernels="2" featureMaxKernels="4"
+        featureCycles="60" featureAnisotropy="1" featureCorrelation="0.6" featureDecay="3"
+        featureDecayVariation="0.5" featureThickness="0.55" featureCurvature="0.45" featureOrientation="90"/>
+    </filter>
+
+    <!-- Kernels stretched three times along X share the tile's X axis, so their curved carriers form the long
+         growth rings of sawn timber.  Seeded carrier phases vary the ring spacing from one kernel to the next. -->
+
+    <filter id="wood-grain" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feCellStructure tiling="brick" resolution="60" rescaleX="6" jitter="0.5" cellularBlend="0"
+        featureMixture="positive-gabor" featureCycles="6" featureCurvature="0.5" featureThickness="0.5"
+        featureDecay="0.3" featureAngle="0" featureOrientation="3" carrierPhaseJitter="0.5" warpAmplitude="0.01">
+        <stop offset="0" stop-color="#3b2210"/>
+        <stop offset="0.5" stop-color="#9a6131"/>
+        <stop offset="1" stop-color="#e9bf86"/>
+      </xvg:feCellStructure>
+    </filter>
+
+    <!-- Row 2: mixtures -->
+
+    <filter id="rough" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <!-- The fill of the target provides the base for the roughness effect -->
+      <xvg:feCellStructure result="effect0" angle="-37.1" shiftX="1.586" shiftY="2.895" rescaleX="1.36" jitter="0"
+        cellularBlend="0.31" smoothness="0.42" windowArity="6" windowDecay="2.45" featureNorm="1"
+        featureCorrelation="0.39" featureDecay="0.87" featureDecayVariation="2.74" featureCycles="8.17"
+        featureThickness="0" featureCurvature="0.39" featureAngle="85.2" resolution="40" featureMinKernels="16"
+        featureMaxKernels="16" tiling="irregular-x-subdivided" featureMixture="neighbour-max" xvg:outputMode="height"/>
+
+        <xvg:feLighting in="effect0" in2="SourceGraphic" surfaceScale="3" diffuseConstant="0.8" specularConstant="0.4"
+        specularExponent="30" ambient="rgb(48 48 48)">
+          <feDistantLight azimuth="225" elevation="50"/>
+        </xvg:feLighting>
+    </filter>
+
+    <!-- A fully inverted signed mixture of ring carriers, centred on the seeds of rounded cellular windows. -->
+
+    <filter id="inverted" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feCellStructure tiling="regular-relaxed" resolution="34" smoothness="1.5" featureMixture="signed-gabor"
+        featureMinKernels="1" featureMaxKernels="2" featureCorrelation="1" featureCycles="2" featureCurvature="1"
+        featureInversion="1" colormap="cmap:icefire"/>
+    </filter>
+
+    <filter id="denim" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feCellStructure angle="31.5" shiftX="8.34" shiftY="8.988" jitter="0.19" cellularBlend="0.52"
+      smoothness="1.49" windowArity="4" windowDecay="0.41" featureCorrelation="0.4" featureDecay="0.21"
+      featureDecayVariation="2.55" featureCycles="6.08" featureThickness="0.36" featureCurvature="0.92"
+      featureAngle="33" featureOrientation="7.4" carrierPhaseJitter="0.66" resolution="15" featureMinKernels="4"
+      featureMaxKernels="7" tiling="brick" windowShape="box" featureMixture="positive-gabor">
+        <stop offset="0" stop-color="rgb(27 42 74)"/>
+        <stop offset="0.5" stop-color="rgb(70 103 158)"/>
+        <stop offset="1" stop-color="rgb(223 231 242)"/>
+      </xvg:feCellStructure>
+    </filter>
+
+    <filter id="sparkle" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+  <xvg:feCellStructure result="effect0" angle="36.3" shiftX="7.603" shiftY="8.917" jitter="0.57" smoothness="1.75" windowNorm="2.38" windowDecay="1.17" featureNorm="1.19" featureCorrelation="0.94" featureAnisotropy="0.09" featureDecay="2.38" featureDecayVariation="0.22" featureThickness="0.78" featureCurvature="0.89" featureAngle="116.6" warpAmplitude="0.033" warpGain="0.57" warpFrequency="2.06" resolution="43" featureMinKernels="4" featureMaxKernels="6" tiling="brick" windowShape="triangle" featureMixture="neighbour-max" xvg:outputMode="height"/><xvg:feLighting in="effect0" in2="SourceGraphic" surfaceScale="3" diffuseConstant="0.8" specularConstant="0.4" specularExponent="30" ambient="rgb(48 48 48)"><feDistantLight azimuth="225" elevation="50"/></xvg:feLighting>
+    </filter>
+
+    <!-- Row 3: Gabor kernels in the filter pipeline -->
+
+    <filter id="fingerprint" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feCellStructure shiftX="0.02" tiling="staggered" resolution="92" featureMixture="positive-gabor"
+        featureMaxKernels="4" featureMinKernels="4" featureCorrelation="0.7" featureDecay="0.65"
+        featureCycles="6" featureThickness="0.55" featureCurvature="0.25" angle="-14.658877"
+        jitter="0.193231" cellularBlend="0.697823" tileBlend="0.492098" smoothness="0.5"
+        featureAnisotropy="2" mode="structure" threshold="0.18"/>
+
+    </filter>
+
+    <!-- The carrier frequency increases from 0 to 16 cycles across the tile. -->
+
+    <linearGradient id="ramp_x">
+      <stop stop-color="black"/><stop offset="1" stop-color="white"/>
+    </linearGradient>
+
+    <rect id="map_x" width="220" height="220" fill="url(#ramp_x)"/>
+
+    <filter id="sweep" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <feImage href="#map_x" width="220" height="220" result="x"/>
+      <xvg:feCellStructure shiftX="1" tiling="regular" resolution="33" featureMixture="positive-gabor"
+        featureCorrelation="1" featureDecay="0.8" featureCycles="2" featureThickness="0.55" jitter="0.7"
+        cellularBlend="0.6" smoothness="1" colormap="cmap:viridis" featureOrientation="90">
+        <xvg:param target="featureCycles" in="x" min="0" max="16"/>
+      </xvg:feCellStructure>
+    </filter>
+
+    <filter id="weave" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+
+      <xvg:feCellStructure tiling="regular" resolution="44" jitter="0" cellularBlend="0"
+        windowShape="normalised-exponential" featureMixture="positive-gabor" featureCorrelation="1"
+        featureCycles="2" featureThickness="0.4" featureAngle="0" result="weft">
+        <stop offset="0" stop-color="#1b2a4a"/>
+        <stop offset="1" stop-color="#6f8fc9"/>
+      </xvg:feCellStructure>
+    </filter>
+
+    <filter id="relief" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+
+      <xvg:feCellStructure result="effect0" angle="13.4" shiftX="2.069" shiftY="8.475" jitter="0.83"
+        smoothness="1.79" windowArity="4" windowNorm="1.32" windowDecay="0.64" featureNorm="2.79"
+        featureCorrelation="0.7" featureDecay="2.62" featureDecayVariation="2.78" featureCycles="2.22"
+        featureThickness="0.83" featureCurvature="0.05" featureAngle="138.1" featureOrientation="110.9"
+        warpAmplitude="0.045" warpGain="0.31" warpFrequency="2.32" resolution="19" featureMinKernels="2"
+        featureMaxKernels="5" tiling="irregular-x" windowShape="normalised-exponential" xvg:outputMode="height"/>
+
+        <xvg:feLighting in="effect0" in2="SourceGraphic" surfaceScale="3" diffuseConstant="0.8"
+        specularConstant="0.4" specularExponent="30" ambient="rgb(48 48 48)">
+          <feDistantLight azimuth="225" elevation="50"/>
+      </xvg:feLighting>
+    </filter>
+  </defs>
+
+  <rect width="100%" height="100%" fill="#808080"/>
+
+  <g transform="translate(20 20)"><rect width="220" height="220" filter="url(#classical-gabor)"/></g>
+  <g transform="translate(260 20)"><rect width="220" height="220" filter="url(#straight)"/></g>
+  <g transform="translate(500 20)"><rect width="220" height="220" filter="url(#curved)"/></g>
+  <g transform="translate(740 20)"><rect width="220" height="220" filter="url(#wood-grain)"/></g>
+  <g transform="translate(20 260)"><rect width="220" height="220" fill="#9fb58a" filter="url(#rough)"/></g>
+  <g transform="translate(260 260)"><rect width="220" height="220" filter="url(#inverted)"/></g>
+  <g transform="translate(500 260)"><rect width="220" height="220" filter="url(#denim)"/></g>
+  <g transform="translate(740 260)"><rect width="220" height="220" fill="#8a9aa4" filter="url(#sparkle)"/></g>
+  <g transform="translate(20 500)"><rect width="220" height="220" filter="url(#fingerprint)"/></g>
+  <g transform="translate(260 500)"><rect width="220" height="220" filter="url(#sweep)"/></g>
+  <g transform="translate(500 500)"><rect width="220" height="220" filter="url(#weave)"/></g>
+  <g transform="translate(740 500)"><rect width="220" height="220" fill="#8a9aa4" filter="url(#relief)"/></g>
+</svg>

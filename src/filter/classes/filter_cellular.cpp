@@ -19,6 +19,10 @@ nearest features, `WEIGHTED` and `PEAKS` combine distances with the seeded featu
 #HeightMax, and `CELL` gives each cell a constant seeded value in [0, 1).  Values are not normalised against the
 drawn area, and the range of each mode is described in #WorleyMode.
 
+`CELL_RADIUS` gives the fraction of the distance from the nearest seed to its cell boundary along the ray through
+the sample.  It requires the Euclidean metric.  Thresholding a single octave at 0.7 retains a similar outline
+at 70% of each cell's radius when selecting values below the threshold.
+
 #Octaves sums independently seeded layers, each sampled #Lacunarity times more finely than the last and weighted by
 #Persistence.  The sum is divided by the total weight, so several octaves stay within the range of a single octave.
 #PeriodX and #PeriodY make the pattern repeat after a whole number of cells.
@@ -34,8 +38,9 @@ is displayed as 135 rather than 64.  Draw the effect in an sRGB filter to displa
 drawn as authored in either colour space.
 
 Some combinations of fields can only be checked when the effect is drawn, because fields may be set in any order.
-`CELL` with more than one octave, a period with an #Angle that is not a multiple of 360, and a periodic octave
-stack with a non-integer #Lacunarity each cause the effect to draw nothing.  `Draw` then logs a warning and returns
+`CELL_RADIUS` with a non-Euclidean metric, `CELL` with more than one octave, a period with an #Angle that is not a multiple
+of 360, and a periodic octave stack with a non-integer #Lacunarity each cause the effect to draw nothing.
+`Draw` then logs a warning and returns
 `ERR::InvalidValue`.  `Draw` also returns `ERR::OutOfRange` if the lattice coordinates of the drawn area would
 exceed 2^52, beyond which cell positions are not exact.
 
@@ -95,15 +100,12 @@ class extCellularFX : public extFilterEffect {
    int PeriodY = 0;
    FOM OutputMode = FOM::IMAGE;
 
-   filter_effect_extension Extension = { {}, filter_surface_format::RGBA8, nullptr, glCellularParams };
+   extFilterCurve *OctaveCurve = nullptr;
+   enum : uint16_t { OCTAVE_PROFILE };
+   static const std::array<filter_curve_slot, 1> CurveSlots;
+   filter_effect_extension Extension = { .Params = glCellularParams, .Curves = CurveSlots };
 
    std::unique_ptr<GradientColours> Colours;
-   objBitmap *Bitmap = nullptr;
-   bool Dirty = true;
-   agg::trans_affine CacheTransform;
-   TClipRectangle<double> CacheRegion = {};
-   TClipRectangle<double> CacheDomain = {};
-   VCS CacheColourSpace = VCS::INHERIT;
 
    cellular_params params() const {
       return {
@@ -125,11 +127,13 @@ class extCellularFX : public extFilterEffect {
       SourceType = VSF::NONE;
       FilterExtension = &Extension;
    }
-
-   ~extCellularFX() {
-      if (Bitmap) FreeResource(Bitmap);
-   }
 };
+
+const std::array<filter_curve_slot, 1> extCellularFX::CurveSlots {
+   make_filter_curve_slot<extCellularFX, &extCellularFX::OctaveCurve>("OctaveProfile", "octaveProfile", OCTAVE_PROFILE)
+};
+
+using CELLULARFX_Profile = filter_curve_fields<extCellularFX::OCTAVE_PROFILE>;
 
 //********************************************************************************************************************
 // Builds the transform from primitive units to base lattice units.  Domain is the filter region in primitive units.
@@ -165,6 +169,9 @@ static ERR validate_cellular(const extCellularFX *Self, const cellular_params &P
    if (cellular_check(Params) != ERR::Okay) {
       if ((Params.Mode IS cellular_mode::CELL) and (Params.Octaves > 1)) {
          log.warning("#%d: The CELL mode supports one octave only.", Self->UID);
+      }
+      else if ((Params.Mode IS cellular_mode::CELL_RADIUS) and (Params.Metric != WLM::EUCLIDEAN)) {
+         log.warning("#%d: CELL_RADIUS requires the Euclidean metric.", Self->UID);
       }
       else log.warning("#%d: A periodic octave stack requires an integer Lacunarity.", Self->UID);
       return ERR::InvalidValue;
@@ -254,35 +261,26 @@ static ERR CELLULARFX_Draw(extCellularFX *Self, struct acDraw *Args)
           error != ERR::Okay) return error;
       if (auto error = prepare_param_sampler(Self, CELL_PARAM_PERSISTENCE, Self->Persistence, persistence_map);
           error != ERR::Okay) return error;
-      Self->Dirty = true;
    }
 
-   objBitmap *dest_bitmap = Self->Target;
-   const bool use_cache = (not scalar) and (not mapped);
-
-   if (use_cache) {
-      if (auto error = prepare_cache_bitmap(Self->Bitmap, "cellular_bmp", width, height, Self->Dirty);
-          error != ERR::Okay) return error;
-
-      if ((not Self->CacheTransform.is_equal(sampling, 0.0)) or (Self->CacheColourSpace != effect_colour_space(Self)) or
-          (Self->CacheRegion.as_array() != region.as_array()) or (Self->CacheDomain.as_array() != domain.as_array())) {
-         Self->Dirty = true;
-      }
-
-      if (not Self->Dirty) return gfx::CopyArea(Self->Bitmap, Self->Target, BAF::NIL, 0, 0, width, height, 0, 0);
-      dest_bitmap = Self->Bitmap;
-   }
-
+   const auto target = Self->Target;
    const bool linear_rgb = effect_colour_space(Self) IS VCS::LINEAR_RGB;
    const auto colours = Self->Colours.get();
    const int origin_px = render.VectorClip.left;
    const int origin_py = render.VectorClip.top;
+   filter_curve_sampler profile;
+   if (auto curve = live_filter_curve(Self->OctaveCurve)) {
+      if (auto error = prepare_curve_sampler(Self, extCellularFX::OCTAVE_PROFILE, profile, curve);
+          error != ERR::Okay) {
+         return error;
+      }
+   }
 
-   filter_rows(width, 0, height, [=, &sampler, &jitter_map, &height_min_map, &height_max_map, &persistence_map]
-      (int start, int end) {
+   filter_rows(width, 0, height,
+      [=, &sampler, &jitter_map, &height_min_map, &height_max_map, &persistence_map, &profile](int Start, int End) {
       // Calls WritePixel(X, Y, Covered, Value) for each pixel in the band.  Value is meaningless when uncovered.
       auto draw_band = [&](auto WritePixel) {
-         for (int y=start; y < end; ++y) {
+         for (int y = Start; y < End; ++y) {
             const int sy = origin_py + y;
             for (int x=0; x < width; ++x) {
                double px, py;
@@ -292,7 +290,16 @@ static ERR CELLULARFX_Draw(extCellularFX *Self, struct acDraw *Args)
                double value = 0;
                if (covered) {
                   lattice.transform(&px, &py);
-                  if (mapped) {
+                  if (profile.Program) {
+                     const int sx = origin_px + x;
+                     value = sampler.sample(px, py,
+                        mapped ? jitter_map.sample_pixel(sx, sy) : params.Jitter,
+                        mapped ? height_min_map.sample_pixel(sx, sy) : params.HeightMin,
+                        mapped ? height_max_map.sample_pixel(sx, sy) : params.HeightMax,
+                        mapped ? persistence_map.sample_pixel(sx, sy) : params.Persistence,
+                        [&](double Sample) { return profile.eval_pixel(Sample, sx, sy); });
+                  }
+                  else if (mapped) {
                      const int sx = origin_px + x;
                      value = sampler.sample(px, py,
                         jitter_map.sample_pixel(sx, sy),
@@ -314,12 +321,12 @@ static ERR CELLULARFX_Draw(extCellularFX *Self, struct acDraw *Args)
          });
       }
       else {
-         const uint8_t a = dest_bitmap->ColourFormat->AlphaPos>>3;
-         const uint8_t r = dest_bitmap->ColourFormat->RedPos>>3;
-         const uint8_t g = dest_bitmap->ColourFormat->GreenPos>>3;
-         const uint8_t b = dest_bitmap->ColourFormat->BluePos>>3;
+         const uint8_t a = target->ColourFormat->AlphaPos>>3;
+         const uint8_t r = target->ColourFormat->RedPos>>3;
+         const uint8_t g = target->ColourFormat->GreenPos>>3;
+         const uint8_t b = target->ColourFormat->BluePos>>3;
          draw_band([&](int X, int Y, bool Covered, double Value) {
-            auto pixel = dest_bitmap->Data + std::ptrdiff_t(Y) * dest_bitmap->LineWidth + std::ptrdiff_t(X) * 4;
+            auto pixel = target->Data + std::ptrdiff_t(Y) * target->LineWidth + std::ptrdiff_t(X) * 4;
             if (not Covered) {
                pixel[r] = pixel[g] = pixel[b] = pixel[a] = 0;
                return;
@@ -335,30 +342,16 @@ static ERR CELLULARFX_Draw(extCellularFX *Self, struct acDraw *Args)
       }
    }, PROCEDURAL_PIXEL_COST);
 
-   if (scalar or (not use_cache)) return ERR::Okay;
-
-   Self->CacheTransform = sampling;
-   Self->CacheRegion = region;
-   Self->CacheDomain = domain;
-   Self->CacheColourSpace = effect_colour_space(Self);
-   Self->Dirty = false;
-   return gfx::CopyArea(Self->Bitmap, Self->Target, BAF::NIL, 0, 0, width, height, 0, 0);
+   return ERR::Okay;
 }
 
 //********************************************************************************************************************
-// Field updates invalidate the cached image and notify the scene only when the value changes.
-
-static void cellular_modified(extCellularFX *Self)
-{
-   Self->Dirty = true;
-   effect_modified(Self);
-}
 
 template <class T> static ERR update_cellular(extCellularFX *Self, T &Field, T Value)
 {
    if (Field != Value) {
       Field = Value;
-      cellular_modified(Self);
+      effect_modified(Self);
    }
    return ERR::Okay;
 }
@@ -376,7 +369,7 @@ static ERR update_cellular_unit(extCellularFX *Self, Unit &Field, const Unit &Va
    if (Positive and (Value.Value <= 0)) return ERR::OutOfRange;
    if ((Field.Value != Value.Value) or (Field.scaled() != Value.scaled())) {
       Field = Unit(Value.Value, Value.scaled() ? FD_SCALED : 0);
-      cellular_modified(Self);
+      effect_modified(Self);
    }
    return ERR::Okay;
 }
@@ -447,7 +440,7 @@ output ignores the ramp.  Unknown names fail with `ERR::NotFound`.
 static ERR CELLULARFX_SET_ColourMap(extCellularFX *Self, const std::string_view &Value)
 {
    if (auto error = set_colour_ramp_map(*Self, Value); error != ERR::Okay) return error;
-   cellular_modified(Self);
+   effect_modified(Self);
    return ERR::Okay;
 }
 
@@ -531,6 +524,18 @@ static ERR CELLULARFX_SET_Octaves(extCellularFX *Self, int Value)
 /*********************************************************************************************************************
 
 -FIELD-
+OctaveCurve: Provides direct access to the @FilterCurve used by #OctaveProfile.
+
+Assign a shared curve or NULL to clear the profile.
+
+-FIELD-
+OctaveProfile: Shapes each cellular noise octave before weighted accumulation.
+
+The curve receives the octave value clamped to the unit interval.  Assign an expression, preset or a
+`#name` reference to a filter-owned @FilterCurve.  Reading returns the canonical expression.  Assign an
+empty string to restore the original octave values.  Requires scene compliance `NONE`.
+
+-FIELD-
 OriginX: The horizontal origin of the lattice, relative to the left edge of the filter region.
 
 A percentage refers to the width of the filter region.  The value must be finite and defaults to 0.  Moving the
@@ -578,7 +583,7 @@ static ERR CELLULARFX_SET_OutputMode(extCellularFX *Self, FOM Value)
       Self->Extension.Format = (Value IS FOM::HEIGHT) ?
          filter_surface_format::SCALAR_F32 : filter_surface_format::RGBA8;
       if (Self->Filter) Self->Filter->GraphRevision++;
-      cellular_modified(Self);
+      effect_modified(Self);
    }
 
    return ERR::Okay;
@@ -661,7 +666,7 @@ output ignores the ramp.
 static ERR CELLULARFX_SET_Stops(extCellularFX *Self, std::span<const GradientStop> &Value)
 {
    if (auto error = set_colour_ramp_stops(*Self, Value); error != ERR::Okay) return error;
-   cellular_modified(Self);
+   effect_modified(Self);
    return ERR::Okay;
 }
 
@@ -699,13 +704,14 @@ regular grid (Jitter 0), `F1` reaches about 0.707, 1 or 0.5 at cell corners unde
 metrics, and `F2` is 1 at a cell centre under every metric.  `WEIGHTED` and `PEAKS` may be negative.  `IMAGE` output
 clamps every mode to [0, 1]; use a colour ramp, @RemapFX or `HEIGHT` output to work with other ranges.
 
-The `CELL` mode supports one octave only.
+`CELL_RADIUS` gives 0 at the seed and 1 on its Euclidean Voronoi boundary.  With several octaves the result
+is the amplitude-weighted mean of the individual radius fields.  The `CELL` mode supports one octave only.
 
 *********************************************************************************************************************/
 
 static ERR CELLULARFX_SET_WorleyMode(extCellularFX *Self, WLF Value)
 {
-   if ((int(Value) < int(WLF::F1)) or (int(Value) > int(WLF::CELL))) return ERR::OutOfRange;
+   if ((int(Value) < int(WLF::F1)) or (int(Value) > int(WLF::CELL_RADIUS))) return ERR::OutOfRange;
    return update_cellular(Self, Self->WorleyMode, Value);
 }
 
@@ -744,7 +750,7 @@ ERR cellular_xml(const extFilterEffect &Base, filter_xml_element &Element)
    if (Effect.Angle != 0) Element.attribute("angle", Effect.Angle);
    if (Effect.Jitter != 1.0) Element.attribute("jitter", Effect.Jitter);
 
-   static constexpr std::string_view modes[] = { "f1", "f2-f1", "f2", "weighted", "peaks", "cell" };
+   static constexpr std::string_view modes[] = { "f1", "f2-f1", "f2", "weighted", "peaks", "cell", "cell-radius" };
    if (Effect.WorleyMode != WLF::F1) Element.attribute("mode", modes[int(Effect.WorleyMode)]);
 
    static constexpr std::string_view metrics[] = { "euclidean", "manhattan", "chebyshev" };
@@ -790,15 +796,18 @@ static const FieldArray clCellularFXFields[] = {
    { "PeriodX",      FDF_INT|FDF_RW, nullptr, CELLULARFX_SET_PeriodX },
    { "PeriodY",      FDF_INT|FDF_RW, nullptr, CELLULARFX_SET_PeriodY },
    { "OutputMode",   FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, CELLULARFX_SET_OutputMode, &clCellularFXFOM },
-   { "XMLDef",       FDF_VIRTUAL|FDF_CPPSTRING|FDF_STORE|FDF_R|FDF_PURE, FILTEREFFECT_GET_XMLDef },
+   // Virtual fields
+   { "OctaveProfile", FDF_VIRTUAL|FDF_CPPSTRING|FDF_RW, CELLULARFX_Profile::get_expression, CELLULARFX_Profile::set_expression },
+   { "OctaveCurve",   FDF_VIRTUAL|FDF_OBJECT|FDF_RW|FDF_PURE, CELLULARFX_Profile::get_curve, CELLULARFX_Profile::set_curve, CLASSID::FILTERCURVE },
+   { "XMLDef",        FDF_VIRTUAL|FDF_CPPSTRING|FDF_STORE|FDF_R|FDF_PURE, FILTEREFFECT_GET_XMLDef },
    END_FIELD
 };
 
 //********************************************************************************************************************
 
-ERR init_cellularfx(void)
+ERR init_cellularfx(OBJECTPTR &Class)
 {
-   clCellularFX = objMetaClass::create::global(
+   Class = objMetaClass::create::global(
       fl::BaseClassID(CLASSID::FILTEREFFECT),
       fl::ClassID(CLASSID::CELLULARFX),
       fl::Name("CellularFX"),
@@ -808,7 +817,7 @@ ERR init_cellularfx(void)
       fl::Size(sizeof(extCellularFX)),
       fl::Path(MOD_PATH));
 
-   return clCellularFX ? ERR::Okay : ERR::AddClass;
+   return Class ? ERR::Okay : ERR::AddClass;
 }
 
 //********************************************************************************************************************
@@ -818,6 +827,7 @@ filter_operation describe_cellularfx(const extFilterEffect *Effect)
    return {
       .Inputs = filter_inputs::GENERATOR,
       .Format = ((const extCellularFX *)Effect)->OutputMode IS FOM::HEIGHT ?
-                filter_surface_format::SCALAR_F32 : filter_surface_format::RGBA8
+                filter_surface_format::SCALAR_F32 : filter_surface_format::RGBA8,
+      .LocalCoordinates = true
    };
 }

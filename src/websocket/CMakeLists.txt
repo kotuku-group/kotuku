@@ -14,11 +14,11 @@ target_sources (${MOD} PRIVATE "${MOD}.cpp" ws_frame.cpp ws_utf8.cpp ws_handshak
 if (UNIT_TESTS)
    target_sources (${MOD} PRIVATE tests/unit_protocol.cpp)
    target_compile_definitions (${MOD} PRIVATE UNIT_TESTS)
-   flute_test (websocket_unit_tests "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_unit_tests.tiri")
+   flute_test (websocket_unit_tests "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_unit_tests.tiri" LABELS suite_network)
 endif ()
 
 foreach (TEST_NAME client server adoption loopback tls)
-   flute_test (websocket_${TEST_NAME} "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_${TEST_NAME}.tiri")
+   flute_test (websocket_${TEST_NAME} "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_${TEST_NAME}.tiri" LABELS suite_network)
 endforeach ()
 
 # OpenSSL trusts the self-signed localhost fixture through SSL_CERT_FILE, so that test_tls.tiri can verify server

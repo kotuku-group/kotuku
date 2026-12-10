@@ -1,0 +1,100 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+  xmlns:xvg="http://www.kotuku.dev/xmlns/svg" width="980" height="740" viewBox="0 0 980 740">
+  <defs>
+    <!-- Row 1 -->
+
+    <filter id="filter-a" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feCellStructure angle="22.3" shiftX="3.044" shiftY="3.73" rescaleX="0.1" jitter="1" cellularBlend="0.25" tileBlend="0.17" windowNorm="1.94" featureNorm="2.61" featureCorrelation="0.68" featureAnisotropy="4" featureDecay="6.31" featureCycles="16" featureThickness="0.88" featureAngle="2.7" carrierPhaseJitter="0.48" resolution="86" featureMinKernels="6" featureMaxKernels="20" tiling="staggered" featureMixture="neighbour-max"/>
+    </filter>
+
+    <filter id="filter-b" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="linearRGB">
+      <xvg:feCellStructure shiftX="7.699" shiftY="9.486" rescaleX="1.53" jitter="0.4" smoothness="1.64" windowArity="4" windowNorm="1.14" windowDecay="1.3" featureCorrelation="0.01" featureAnisotropy="1.26" featureDecay="0.94" featureDecayVariation="2.86" featureCycles="1.23" featureThickness="0.12" featureCurvature="0.24" featureAngle="163.2" featureOrientation="15.1" carrierPhaseJitter="0.19" warpAmplitude="0.036" warpGain="0.55" warpFrequency="2.17" resolution="39" featureMinKernels="2" featureMaxKernels="6" tiling="regular-subdivided-relaxed" windowShape="triangle" featureMixture="neighbour-max"/>
+    </filter>
+
+    <filter id="filter-c" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="linearRGB">
+      <xvg:feCellStructure angle="-39.6" shiftX="1.586" shiftY="4.518" jitter="0.98" cellularBlend="0" tileBlend="0.18" featureCorrelation="0.33" featureAnisotropy="2.92" featureDecay="0.27" featureDecayVariation="1.38" featureCycles="3.86" featureInversion="0.85" featureThickness="0.54" featureCurvature="0.69" featureAngle="84.9" warpAmplitude="0.01" warpGain="0.6" warpFrequency="1.51" resolution="38" featureMaxKernels="4" tiling="irregular-x" featureMixture="positive-gabor"><stop offset="0" stop-color="rgb(26 5 5)"/><stop offset="0.5" stop-color="rgb(163 38 15)"/><stop offset="1" stop-color="rgb(255 209 102)"/></xvg:feCellStructure>
+    </filter>
+
+    <filter id="filter-d" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feCellStructure angle="-23.5" shiftX="3.141" shiftY="6.76" jitter="0.26" cellularBlend="0.27" tileBlend="0.96" smoothness="1.2" windowArity="6" windowNorm="1.65" windowDecay="1.57" featureCorrelation="0.28" featureAnisotropy="2.79" featureDecay="2.41" featureCycles="4.24" featureThickness="0.12" featureCurvature="0.25" featureAngle="139.7" carrierPhaseJitter="0.42" warpAmplitude="0.046" warpGain="0.24" warpFrequency="1.13" resolution="15" featureMinKernels="3" featureMaxKernels="7" tiling="brick" windowShape="normalised-exponential" featureMixture="neighbour-max" mode="cell-id"><stop offset="0" stop-color="rgb(6 26 51)"/><stop offset="0.5" stop-color="rgb(31 111 139)"/><stop offset="1" stop-color="rgb(191 234 242)"/></xvg:feCellStructure>
+    </filter>
+
+    <!-- Row 2 -->
+
+    <filter id="filter-e" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feCellStructure result="effect0" angle="27" shiftX="5.705" shiftY="4.064" rescaleX="1.1" jitter="0.55"
+      cellularBlend="0.32" tileBlend="0.01" smoothness="0.32" windowArity="5" windowDecay="2.28"
+      featureCorrelation="0.76" featureDecay="0.41" featureDecayVariation="1.11" featureCycles="12.21"
+      featureThickness="0.61" featureCurvature="0.71" featureAngle="106.9" featureOrientation="133.1"
+      carrierPhaseJitter="0.51" resolution="30" featureMaxKernels="4" tiling="pavement-subdivided"
+      windowShape="triangle" featureMixture="signed-gabor" xvg:outputMode="height"/>
+      <xvg:feLighting in="effect0" in2="SourceGraphic" surfaceScale="3" diffuseConstant="0.8" specularConstant="0.4"
+      specularExponent="30" ambient="rgb(48 48 48)">
+        <feDistantLight azimuth="225" elevation="50"/>
+      </xvg:feLighting>
+    </filter>
+
+    <filter id="filter-f" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feCellStructure angle="-1.9" shiftX="6.575" shiftY="5.384" rescaleX="1.15" jitter="0.84" cellularBlend="0.74"
+      smoothness="1.74" windowDecay="1.53" featureNorm="1.43" featureCorrelation="0.37" featureAnisotropy="2.11"
+      featureDecay="0.8" featureDecayVariation="2.13" featureThickness="0.8" featureCurvature="0.44" featureAngle="119.1"
+      featureOrientation="32.5" resolution="60" featureMinKernels="3" featureMaxKernels="7" tiling="regular-subdivided"
+      windowShape="triangle" featureMixture="signed-gabor" colormap="cmap:magma"/>
+    </filter>
+
+    <filter id="filter-g" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feCellStructure result="effect0" shiftX="5.373" shiftY="2.056" rescaleX="1.12" jitter="0.97" smoothness="1.41" windowDecay="1.25" featureCorrelation="0.12" featureDecay="2.76" featureCycles="3.35" featureThickness="0.39" featureCurvature="0.16" featureAngle="155.5" resolution="35" featureMinKernels="4" featureMaxKernels="6" tiling="cross-2" windowShape="normalised-exponential" featureMixture="signed-gabor" xvg:outputMode="height"/><xvg:feLighting in="effect0" in2="SourceGraphic" surfaceScale="3" diffuseConstant="0.8" specularConstant="0.4" specularExponent="30" ambient="rgb(48 48 48)"><feDistantLight azimuth="225" elevation="50"/></xvg:feLighting>
+    </filter>
+
+    <filter id="filter-h" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feCellStructure angle="43.2" shiftX="1.27" shiftY="2.05" jitter="0.27" cellularBlend="0.81" smoothness="1.85" windowArity="6" windowDecay="0.82" featureCorrelation="0.76" featureAnisotropy="1.55" featureDecay="2.29" featureDecayVariation="1.76" featureCycles="0.91" featureThickness="0.2" featureCurvature="0.85" featureAngle="38.9" warpAmplitude="0.096" warpGain="0.82" warpFrequency="2.68" threshold="0.64" resolution="70" featureMinKernels="4" featureMaxKernels="6" tiling="cross-3-subdivided" windowShape="triangle" mode="structure"/>
+    </filter>
+
+    <!-- Row 3 -->
+
+    <filter id="filter-i" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feCellStructure angle="43.2" shiftX="1.27" shiftY="2.05" jitter="0.27" cellularBlend="0.81" smoothness="1.85" windowArity="6" windowDecay="0.82" featureCorrelation="0.76" featureAnisotropy="1.55" featureDecay="2.29" featureDecayVariation="1.76" featureCycles="0.91" featureThickness="0.2" featureCurvature="0.85" featureAngle="38.9" threshold="0.64" resolution="70" featureMinKernels="4" featureMaxKernels="6" tiling="cross-3-subdivided" windowShape="triangle" mode="structure"/>
+    </filter>
+
+    <filter id="filter-j" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feCellStructure angle="43.2" shiftX="1.27" shiftY="2.05" jitter="0.27" cellularBlend="0.96" tileBlend="0.39" smoothness="0" windowArity="3.04" windowDecay="0.12" featureCorrelation="0.76" featureAnisotropy="1.55" featureDecay="2.29" featureDecayVariation="1.76" featureCycles="0.91" featureThickness="0.2" featureCurvature="0.85" featureAngle="38.9" warpAmplitude="0.133" warpGain="1.18" warpFrequency="1.6" threshold="0.76" resolution="70" featureMinKernels="4" featureMaxKernels="6" tiling="cross-3-subdivided" windowShape="box" mode="cell-id" colormap="cmap:crest"/>
+    </filter>
+
+    <filter id="filter-k" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feCellStructure angle="23.2" shiftX="6.177" shiftY="1.211" cellularBlend="0" windowNorm="2.53" featureNorm="2.17" featureCorrelation="0.29" featureAnisotropy="0.29" featureDecay="1.11" featureCycles="2.13" featureInversion="0.06" featureCurvature="0.06" featureAngle="147.7" carrierPhaseJitter="0.97" warpAmplitude="0.015" warpGain="0.48" warpFrequency="2.11" threshold="0.48" thresholdSoftness="0.5" resolution="68" featureMinKernels="14" featureMaxKernels="14" tiling="regular-subdivided-relaxed" featureMixture="positive-gabor" mode="structure" colormap="cmap:rocket"/>
+    </filter>
+
+    <filter id="filter-l" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feCellStructure result="effect0" angle="40" shiftX="6.954" jitter="0" cellularBlend="0.46" tileBlend="0.65" smoothness="0.92" windowArity="4" windowNorm="2.19" windowDecay="1.57" featureNorm="2.14" featureCorrelation="0.42" featureAnisotropy="2.45" featureDecay="3.25" featureDecayVariation="0.11" featureCycles="5.49" featureThickness="0.53" featureCurvature="0.6" featureAngle="97.3" carrierPhaseJitter="0.77" resolution="58" featureMaxKernels="11" tiling="pavement" featureMixture="neighbour-max" mode="cell-distance" xvg:outputMode="height"/><xvg:feLighting in="effect0" in2="SourceGraphic" surfaceScale="3" diffuseConstant="0.8" specularConstant="0.4" specularExponent="30" ambient="rgb(48 48 48)"><feDistantLight azimuth="225" elevation="50"/></xvg:feLighting>
+    </filter>
+  </defs>
+
+  <rect width="100%" height="100%" fill="#808080"/>
+
+  <g transform="translate(20 20)"><rect width="220" height="220" filter="url(#filter-a)"/> </g>
+  <g transform="translate(260 20)"><rect width="220" height="220" filter="url(#filter-b)"/></g>
+  <g transform="translate(500 20)"><rect width="220" height="220" filter="url(#filter-c)"/></g>
+  <g transform="translate(740 20)"><rect width="220" height="220" filter="url(#filter-d)"/></g>
+  <g transform="translate(20 260)"><rect width="220" height="220" fill="#9fb58a" filter="url(#filter-e)"/></g>
+  <g transform="translate(260 260)"><rect width="220" height="220" filter="url(#filter-f)"/></g>
+  <g transform="translate(500 260)"><rect width="220" height="220" fill="#9fb58a" filter="url(#filter-g)"/></g>
+  <g transform="translate(740 260)"><rect width="220" height="220" filter="url(#filter-h)"/></g>
+  <g transform="translate(20 500)"><rect width="220" height="220" filter="url(#filter-i)"/></g>
+  <g transform="translate(260 500)"><rect width="220" height="220" filter="url(#filter-j)"/></g>
+  <g transform="translate(500 500)"><rect width="220" height="220" filter="url(#filter-k)"/></g>
+  <g transform="translate(740 500)"><rect width="220" height="220" fill="#a8a2c4" filter="url(#filter-l)"/></g>
+</svg>

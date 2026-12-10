@@ -24,4 +24,4 @@ target_sources (${MOD} PRIVATE "font.cpp" ${FT_SOURCE})
 target_link_libraries (${MOD} PUBLIC unicode)
 target_link_libraries (${MOD} PRIVATE ${MATH_LINK} freetype)
 
-flute_test(${MOD} "${CMAKE_CURRENT_SOURCE_DIR}/tests/font_tests.tiri")
+flute_test(${MOD} "${CMAKE_CURRENT_SOURCE_DIR}/tests/font_tests.tiri" LABELS suite_graphics)

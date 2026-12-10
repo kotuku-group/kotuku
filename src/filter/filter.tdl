@@ -34,7 +34,12 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
 
   enums("MTC", { type="int", start=0, comment="Uses of the matcap of LightingFX's COMBINED type; refer to LightingFX.MatcapMode." },
     "REFLECT: Add the matcap to the specular light as a reflection of the environment.  This is the default.",
-    "LIGHT: Use the matcap as the diffuse light, in place of the diffuse light of the light sources.")
+    "LIGHT: Use the matcap as the diffuse light, in place of the diffuse light of the light sources.",
+    "ENVIRONMENT: Add diffuse irradiance and specular reflection from the environment alongside the light sources.")
+
+  enums("MTP", { type="int", start=0, comment="Projection of the image supplied to LightingFX as a matcap." },
+    "SPHERE: An orthographic image of a lit sphere.  This is the default.",
+    "EQUIRECTANGULAR: A 360 by 180 degree longitude-latitude panorama.")
 
   flags("LFX", { comment="Enhanced lighting features for the LightingFX class.  These apply only when the enhanced pipeline is in use; refer to LightingFX.Features." },
     "DEQUANTISE: Smooth areas that vary by no more than one alpha level, removing the terraces of 8-bit heights.",
@@ -83,9 +88,14 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     "NATIVE: BlurFX preserves its input format, including scalar and vector floats.",
     "VECTOR: Produce a two-component VECTOR_F32 floating-point surface.")
 
-  enums("WFN", { type="int", start=0, comment="WaveFunctionFX normalisation." },
-    "MAXIMUM: Scales the largest generated sample to one. This is the default.",
-    "RAW: Preserve the magnitude of the generated samples.")
+  enums("FBR", { type="int", start=0, comment="Geometry change policies for FeedbackFX." },
+    "RESET: Discard the retained frame and seed the next frame from the input.",
+    "PRESERVE: Keep the overlapping pixels of the retained frame and seed newly exposed pixels from the input.",
+    "RESAMPLE: Bilinearly resample the retained frame to the new dimensions.")
+
+  enums("FBC", { type="int", start=0, comment="Coordinate anchoring of the frame retained by FeedbackFX." },
+    "LOCAL: Anchor retained pixels to the filter region, so that the frame moves with the client vector.",
+    "SCENE: Anchor retained pixels to the scene's device pixels, leaving trails in place as the client moves.")
 
   enums("TB", { type="int", start=0, "Function identifier for TurbulenceFX." },
     "TURBULENCE: Use the standard turbulence function.",
@@ -98,7 +108,6 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     "NONE: Kotuku extensions to the standard are permitted.",
     "SVG1: SVG 1.1 restrictions apply.",
     "SVG2: SVG 2 restrictions apply.")
-
 
   enums("VFA", { type="int", comment="Define the aspect ratio for VectorFilter unit scaling." },
      "MEET: Scale X/Y values independently and in relation to the width/height of the bounding box.",
@@ -218,7 +227,8 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     "PRESERVE_INPUT: Use the input alpha and clip the blend to the input silhouette.",
     "OPAQUE: Blend the straight colours and output opaque alpha.")
 
-  klass('FilterEffect', { src='classes/filter_effect.cpp', output='classes/filter_effect_def.c', references={ 'VSF', 'VCS' }, extended=true }, [[
+  klass('FilterEffect', { src='classes/filter_effect.cpp', output='classes/filter_effect_def.c',
+    references={ 'VSF', 'VCS', 'VSM' }, extended=true }, [[
     obj(FilterEffect) Next  # Next filter in the chain.
     obj(FilterEffect) Prev  # Previous filter in the chain.
     obj(Bitmap) Target      # Target bitmap for rendering the effect.
@@ -231,6 +241,8 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     int(VSF) SourceType     # Desired source input.
     int(VSF) MixType        # Optional input for mixing.
     ~int(VCS) ColourSpace
+    ~double ResolutionScale
+    ~int(VSM) ScaleFilter
   ]])
 
   structdef('MergeSource', { comment='Input source declaration for MergeFX' }, [[
@@ -451,7 +463,7 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     'INPUT_VECTOR: Sample a 2D direction vector from FieldFilter (VECTOR_F32 or RG channels).',
     'INPUT_ANGLE: Sample a scalar angle from FieldFilter (SCALAR_F32 or FieldChannel mapped to [0, 360) degrees).')
 
-  enums('FLP', { type='int', start=0, comment='Cross-section height profiles for FlowFX strands and WeaveFX yarns.' },
+  enums('FLP', { type='int', start=0, comment='Analytic cross-section height profiles.' },
     'CYLINDER: Semicircular ridge sqrt(1 - d^2); produces natural cylindrical highlights under LightingFX.',
     'PARABOLA: Smooth parabolic arch 1 - d^2.',
     'COSINE: Raised cosine arch 0.5 * (1 + cos(pi * d)).',
@@ -534,6 +546,27 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     ~int(FOM) OutputMode
   ]])
 
+  enums('GBM', { type='int', start=0, comment='Output derived from the complex Gabor sum.' },
+    'GABOR: Normalised real component.', 'PHASOR: Profile of the phase.', 'PHASE: Phase in turns.',
+    'AMPLITUDE: Normalised envelope.')
+
+  enums('GBF', { type='int', start=0, comment='Orientation field for GaborFX and CellStructureFX kernels.' },
+    'NONE: Fixed direction.', 'VECTOR: Direction vector.', 'ANGLE: Angle in turns.')
+
+  klass('GaborFX', {
+    base='FilterEffect', src='classes/filter_gabor.cpp', output='classes/filter_gabor_def.c',
+    comment='Sparse-convolution Gabor noise generator.', extended=true, references={ 'GBM', 'GBF', 'FLP', 'MCH', 'VSF', 'FOM' }
+  }, [[
+    ~vector(struct(GradientStop)) Stops
+    ~int(GBF) FieldMode
+    ~int(MCH) FieldChannel
+    ~obj(FilterEffect) FieldFilter
+    ~int(VSF) FieldType
+    ~int(GBM) Mode
+    ~int(FLP) Profile
+    ~int(FOM) OutputMode
+  ]])
+
   klass('CellularFX', {
     base='FilterEffect', src='classes/filter_cellular.cpp', output='classes/filter_cellular_def.c',
     comment='Cellular noise filter support class.', extended=true, references={ 'WLF', 'WLM', 'FOM' }
@@ -542,6 +575,66 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     ~int(WLF) WorleyMode
     ~int(WLM) WorleyMetric
     ~int(FOM) OutputMode
+    ~string OctaveProfile
+    ~obj(FilterCurve) OctaveCurve
+  ]])
+
+  enums('CST', { type='int', start=0, comment='Reference point-process tiling presets.' },
+    'REGULAR: Square grid.',
+    'REGULAR_SUBDIVIDED: Subdivided square grid.',
+    'REGULAR_RELAXED: Relaxed fully subdivided square grid.',
+    'REGULAR_SUBDIVIDED_RELAXED: Relaxed partly subdivided square grid.',
+    'BRICK: Rows offset by half a tile.',
+    'STAGGERED: Rows offset by successive thirds of a tile.',
+    'IRREGULAR: Irregular rows and columns.',
+    'IRREGULAR_SUBDIVIDED: Subdivided irregular grid.',
+    'IRREGULAR_X: Uniform rows of irregular width.',
+    'IRREGULAR_X_SUBDIVIDED: Subdivided irregular-width grid.',
+    'CROSS_2: Interlocking 2:1 herringbone bars.',
+    'CROSS_2_SUBDIVIDED: Subdivided interlocking 2:1 bars.',
+    'CROSS_3: Interlocking 3:1 herringbone bars.',
+    'CROSS_3_SUBDIVIDED: Subdivided interlocking 3:1 bars.',
+    'BISQUARE: Large and small interlocking squares.',
+    'BISQUARE_SUBDIVIDED: Subdivided bisquare tiling.',
+    'PAVEMENT: Interlocking squares and rectangles.',
+    'PAVEMENT_SUBDIVIDED: Subdivided squares and rectangles.')
+
+  enums('CSW', { type='int', start=0, comment='Regular window and footprint.' },
+    'NORMALISED_EXPONENTIAL: Normalised radial exponential.',
+    'EXPONENTIAL: Radial exponential.',
+    'TRIANGLE: Radial triangle.',
+    'BOX: Box support.')
+
+  enums('CSF', { type='int', start=0, comment='Reference feature mixtures.' },
+    'CONSTANT: A constant feature value of one.',
+    'SIGNED_GABOR: Signed stringed Gabor.',
+    'POSITIVE_GABOR: Positive stringed Gabor.',
+    'PRIORITY: Highest-priority qualifying kernel across neighbouring cells.',
+    'NEIGHBOUR_MAX: Maximum kernel value across neighbouring cells.',
+    'MARKOV_PLACEHOLDER: Reference fallback with constant features and inversion.',
+    'RESERVED_PLACEHOLDER: Reference fallback for viewer IDs 6 through 8.')
+
+  enums('CSM', { type='int', start=0, comment='Output derived by CellStructureFX.' },
+    'INTENSITY: Continuous basis function.',
+    'STRUCTURE: Threshold preview.',
+    'CELL_DISTANCE: Owning-cell boundary profile.',
+    'CELL_ID: Seeded value that is constant within the owning cell.')
+
+  klass('CellStructureFX', {
+    base='FilterEffect', src='classes/filter_cellstructure.cpp', output='classes/filter_cellstructure_def.c',
+    comment='PPTBF cellular texture generator.', extended=true,
+    references={ 'CST', 'CSM', 'CSF', 'CSW', 'FOM', 'GBF', 'MCH', 'VSF' }
+  }, [[
+    ~vector(struct(GradientStop)) Stops
+    ~int(CST) Tiling
+    ~int(CSW) WindowShape
+    ~int(CSF) FeatureMixture
+    ~int(CSM) Mode
+    ~int(FOM) OutputMode
+    ~int(GBF) FieldMode
+    ~int(MCH) FieldChannel
+    ~obj(FilterEffect) FieldFilter
+    ~int(VSF) FieldType
   ]])
 
   methods('ColourFX', 'CFX', {
@@ -618,6 +711,45 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     ~int(FEM) EdgeMode
   ]])
 
+  klass('CustomFX', {
+    base='FilterEffect', src='classes/filter_custom.cpp', output='classes/filter_custom_def.c',
+    comment='Embedded drawing effect.', extended=true
+  }, [[
+    ~func DrawCallback       # Synchronous Tiri or C++ drawing function.
+    ~string ParameterDef     # XML declarations for instance parameters.
+  ]])
+
+  enums('CNM', { type='int', start=0, comment='Distance modes for ContourFX.' },
+    'SIGNED: Negative inside the silhouette, zero on its boundary and positive outside.  This is the default.',
+    'INSIDE: Non-negative distance to the boundary inside the silhouette, and zero outside.',
+    'OUTSIDE: Non-negative distance to the boundary outside the silhouette, and zero inside.',
+    'UNSIGNED: Non-negative distance to the boundary on both sides of it.')
+
+  enums('CNE', { type='int', start=0, comment='Boundary precision for ContourFX.' },
+    'ANTI_ALIASED: Locate the boundary to sub-pixel accuracy from anti-aliased coverage or a smooth field.  This is the default.',
+    'BINARY: Classify each pixel by the threshold and place the boundary midway between pixel centres.')
+
+  enums('CNU', { type='int', start=0, comment='Units of the distances output by ContourFX.' },
+    'PIXELS: Distances in render pixels.  This is the default.',
+    'NORMALISED: Distances divided by the resolved range.')
+
+  klass('ContourFX', {
+    base='FilterEffect', src='classes/filter_contour.cpp', output='classes/filter_contour_def.c',
+    comment='Euclidean signed distance field filter support class.', extended=true,
+    references={ 'CNM', 'CNE', 'CNU', 'MCH', 'FEM', 'FOM' }
+  }, [[
+    ~vector(struct(GradientStop)) Stops
+    ~double Threshold
+    ~int(CNM) Mode
+    ~int(CNE) Precision
+    ~int(CNU) Units
+    ~int(MCH) Channel
+    ~int(FEM) EdgeMode
+    ~int(FOM) OutputMode
+    ~string Profile
+    ~obj(FilterCurve) ProfileCurve
+  ]])
+
   klass('EdgeFX', {
     base='FilterEffect', src='classes/filter_edge.cpp', output='classes/filter_edge_def.c',
     comment='Edge detection and surface derivative filter support class.', extended=true,
@@ -631,6 +763,17 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     ~int(FEM) EdgeMode
   ]])
 
+  klass('FeedbackFX', {
+    base='FilterEffect', src='classes/filter_feedback.cpp', output='classes/filter_feedback_def.c',
+    comment='Retains a frame of the pipeline for use by the next draw.', extended=true,
+    references={ 'FOM', 'FBR', 'FBC' }
+  }, [[
+    ~int(FOM) OutputMode
+    ~int(FBR) ResizeMode
+    ~int(FBC) CoordinateSpace
+    ~obj(FilterEffect) FeedbackSource
+  ]])
+
   klass('FloodFX', {
     base='FilterEffect', src='classes/filter_flood.cpp', output='classes/filter_flood_def.c',
     comment='Flood filter support class.', extended=true
@@ -641,7 +784,7 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
   klass('FlowFX', {
     base='FilterEffect', src='classes/filter_flow.cpp', output='classes/filter_flow_def.c',
     comment='Directional flow-field streamline and fibre filter support class.', extended=true,
-    references={ 'FLM', 'FLD', 'FLP', 'FLC', 'FLK', 'VSF', 'MCH', 'FOM', 'GEZ', 'FLS', 'FLF' }
+    references={ 'FLM', 'FLD', 'FLC', 'FLK', 'VSF', 'MCH', 'FOM', 'GEZ', 'FLS', 'FLF' }
   }, [[
     ~vector(struct(GradientStop)) Stops
     ~int(FLM) Mode
@@ -649,13 +792,14 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     ~obj(FilterEffect) FieldFilter
     ~int(VSF) FieldType
     ~int(MCH) FieldChannel
-    ~int(FLP) Profile
     ~int(FLC) CombineMode
     ~int(FLK) Content
     ~int(FOM) OutputMode
     ~int(GEZ) Easing
     ~int(FLS) Stacking
     ~int(FLF) Flags
+    ~obj(FilterCurve) ProfileCurve
+    ~string Profile
   ]])
 
   klass('GradientMapFX', {
@@ -671,12 +815,14 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     ~int(GHM) HueMethod
     ~int(GEZ) Easing
     ~obj(FilterEffect) Gradient
+    ~string Profile
+    ~obj(FilterCurve) ProfileCurve
   ]])
 
   klass('LightingFX', {
     base='FilterEffect', src='classes/filter_lighting.cpp', output='classes/filter_lighting_def.c',
     comment='Lighting filter support class.', extended=true,
-    references={ 'LT', 'LFX', 'LOF', 'NMC', 'MCH', 'MTC', 'LightOptions', 'LightGeometry', 'LS' }
+    references={ 'LT', 'LFX', 'LOF', 'NMC', 'MCH', 'MTC', 'MTP', 'LightOptions', 'LightGeometry', 'LS' }
   }, [[
     ~struct(FRGB) Colour
     ~int(LT) Type
@@ -686,6 +832,17 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     ~int(MCH) OcclusionChannel
     ~int(MCH) RoughnessChannel
     ~int(MTC) MatcapMode
+    ~int(MTP) MatcapProjection
+    ~double MatcapAxisX
+    ~double MatcapAxisY
+    ~double MatcapAxisZ
+    ~double MatcapBrightness
+    ~double MatcapRotation
+    ~double MatcapSaturation
+    ~double ReflectionBlur
+    ~double Reflectivity
+    ~double AORadius
+    ~double AOStrength
   ]])
 
   klass('LookupFX', {
@@ -797,7 +954,7 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
   klass('PavingFX', {
     base='FilterEffect', src='classes/filter_paving.cpp', output='classes/filter_paving_def.c',
     comment='Procedural masonry, paving, tile and checker filter class.', extended=true,
-    references={ 'LAY', 'LMD', 'LFM', 'GEZ', 'FOM', 'VSM' }
+    references={ 'LAY', 'LMD', 'LFM', 'FOM', 'VSM' }
   }, [[
     ~vector(struct(GradientStop)) Stops
     ~struct(FRGB) ElementColour
@@ -806,12 +963,14 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     ~int(LAY) Layout
     ~int(LMD) Mode
     ~int(LFM) FillMode
-    ~int(GEZ) BevelProfile
-    ~int(GEZ) EdgeProfile
     ~int(FOM) OutputMode
     ~int(VSM) ResampleMethod
     ~obj(FilterEffect) ElementMap
     ~obj(FilterEffect) JointMap
+    ~string BevelProfile
+    ~obj(FilterCurve) BevelCurve
+    ~string EdgeProfile
+    ~obj(FilterCurve) EdgeCurve
   ]])
 
   klass('PercentileFX', {
@@ -867,12 +1026,16 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
 
   klass('RemapFX', {
     base='FilterEffect', src='classes/filter_remap.cpp', output='classes/filter_remap_def.c',
-    comment='Remap filter support class.', extended=true
+    comment='Remap filter support class.', references={ 'FXC' }, extended=true
   }, [[
     ~struct(RemapTransfer) RedTransfer
     ~struct(RemapTransfer) GreenTransfer
     ~struct(RemapTransfer) BlueTransfer
     ~struct(RemapTransfer) AlphaTransfer
+    ~int(FXC) Compliance
+    ~int PreserveColour
+    ~string Profile
+    ~obj(FilterCurve) ProfileCurve
   ]])
 
   klass('ScatterFX', {
@@ -925,37 +1088,47 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     ~int(TB) Type
     ~int(FXC) Compliance
     ~int(FOM) OutputMode
-  ]])
-
-  klass('WaveFunctionFX', {
-    base='FilterEffect', src='classes/filter_wavefunction.cpp', output='classes/filter_wavefunction_def.c',
-    comment='WaveFunction filter support class.', references={ 'FOM', 'WFN', 'VSM' }, extended=true
-  }, [[
-    ~vector(struct(GradientStop)) Stops
-    ~int(ARF) AspectRatio
-    ~int(FOM) OutputMode
-    ~int(WFN) Normalisation
-    ~int(VSM) ResampleMethod
+    ~string OctaveProfile
+    ~obj(FilterCurve) OctaveCurve
   ]])
 
   klass('WeaveFX', {
     base='FilterEffect', src='classes/filter_weave.cpp', output='classes/filter_weave_def.c',
     comment='Procedural woven textile filter support class.', extended=true,
-    references={ 'WVP', 'WVK', 'FLP', 'LFM', 'FOM', 'VSM' }
+    references={ 'WVP', 'WVK', 'LFM', 'FOM', 'VSM' }
   }, [[
     ~vector(struct(GradientStop)) Stops
     ~struct(FRGB) WarpColour
     ~struct(FRGB) WeftColour
     ~struct(FRGB) GapColour
     ~int(WVP) Pattern
-    ~int(FLP) Profile
     ~int(WVK) Content
     ~int(FOM) OutputMode
     ~int(LFM) FillMode
     ~int(VSM) ResampleMethod
     ~obj(FilterEffect) WarpMap
     ~obj(FilterEffect) WeftMap
+    ~obj(FilterCurve) ProfileCurve
+    ~string Profile
   ]])
+
+  methods('FilterCurve', 'FC', {
+    { id=1, name='Evaluate' },
+    { id=2, name='Sample' },
+    { id=3, name='ResolveKey' }
+  })
+
+  klass('FilterCurve', {
+    src='classes/filter_curve.cpp', output='classes/filter_curve_def.c',
+    comment='Composable 1D curve profiles for filter effects.', extended=true
+  }, [[
+    ~string Expression # The curve expression in canonical form.
+  ]])
+
+  methods('VectorFilter', 'VF', {
+    { id=1, name='RenderTo' },
+    { id=2, name='Evaluate' }
+  })
 
   klass('VectorFilter', { src='classes/filter_class.cpp', output='classes/filter_def.c', extended=true }, [[
     unit X                    # Left-most position of filter area
@@ -963,7 +1136,7 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     unit Width                # Width of filter area
     unit Height               # Height of filter area
     double Opacity            # Level of opacity from 0 - 1.0
-    obj(VectorFilter) Inherit # Reference to another pattern from which to inherit attributes
+    obj(VectorFilter) Inherit # Reference to another VectorFilter for attribute inheritance
     int ResX                  # Requested horizontal filter resolution (compatibility only)
     int ResY                  # Requested vertical filter resolution (compatibility only)
     int(VUNIT) Units          # VUNIT constant

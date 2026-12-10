@@ -314,7 +314,7 @@ gui.toolbar = function(Options:table)
             item.{ x = x, y = y, width = cell_size, height = cell_size }
 
             if item.icon then
-               item.icon.{ x = x + &_cellMargin - item.iconMargin, y = y + &_cellMargin - item.iconMargin }
+               item.icon.{ x = x + &_cellMargin - item.iconMargin, y = math.round(y + &_cellMargin - item.iconMargin) }
                item.icon.acMoveToFront()
             elseif item.displayName?? then
                -- The text is hosted by its own group so that gui.applyIconTheme() styles it without affecting

@@ -1338,10 +1338,7 @@ static ERR OBJECT_SetOwner(OBJECTPTR Self, OBJECTID OwnerID)
 
    if (OwnerID) {
       ScopedObjectLock new_owner(OwnerID);
-      if (new_owner.granted()) {
-         SetOwner(Self, *new_owner);
-         return ERR::Okay;
-      }
+      if (new_owner.granted()) return SetOwner(Self, *new_owner);
       else return log.warning(ERR::ExclusiveDenied);
    }
    else return log.warning(ERR::NullArgs);

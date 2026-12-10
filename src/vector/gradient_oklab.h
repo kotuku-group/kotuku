@@ -21,7 +21,9 @@ inline double extended_srgb_to_linear(double Value)
 // CSS Color 4, Binary Search Gamut Mapping with Local MINDE.
 // https://www.w3.org/TR/css-color-4/#binsearch
 
-inline agg::rgba map_oklab_to_linear_rgb(const oklab::Lab &Colour, double Alpha, double JND = 0.02)
+template<class DISTANCE>
+inline agg::rgba map_oklab_to_linear_rgb(const oklab::Lab &Colour, double Alpha, double JND,
+   const DISTANCE &Distance)
 {
    constexpr double epsilon = 0.0001;
 
@@ -38,16 +40,11 @@ inline agg::rgba map_oklab_to_linear_rgb(const oklab::Lab &Colour, double Alpha,
       return { std::clamp(RGB.r, 0.0, 1.0), std::clamp(RGB.g, 0.0, 1.0),
          std::clamp(RGB.b, 0.0, 1.0), Alpha };
    };
-   auto delta = [](const oklab::Lab &Current, const agg::rgba &Clipped) {
-      const auto lab = oklab::from_linear_rgb(Clipped.r, Clipped.g, Clipped.b);
-      return std::hypot(Current.l - lab.l, Current.a - lab.a, Current.b - lab.b);
-   };
-
    const auto rgb = oklab::to_linear_rgb(Colour);
    if (in_gamut(rgb)) return { rgb.r, rgb.g, rgb.b, Alpha };
 
    auto clipped = clip(rgb);
-   if (delta(Colour, clipped) < JND) return clipped;
+   if (Distance(Colour, clipped, JND, epsilon) < JND) return clipped;
 
    const double chroma = std::hypot(Colour.a, Colour.b);
    if (not std::isfinite(chroma)) return clipped;
@@ -65,7 +62,7 @@ inline agg::rgba map_oklab_to_linear_rgb(const oklab::Lab &Colour, double Alpha,
       }
 
       clipped = clip(candidate);
-      const double difference = delta(current, clipped);
+      const double difference = Distance(current, clipped, JND, epsilon);
       if (difference < JND) {
          if (JND - difference < epsilon) return clipped;
          min_in_gamut = false;
@@ -74,6 +71,15 @@ inline agg::rgba map_oklab_to_linear_rgb(const oklab::Lab &Colour, double Alpha,
       else max_chroma = mid;
    }
    return clipped;
+}
+
+inline agg::rgba map_oklab_to_linear_rgb(const oklab::Lab &Colour, double Alpha, double JND = 0.02)
+{
+   return map_oklab_to_linear_rgb(Colour, Alpha, JND, [](const oklab::Lab &Current, const agg::rgba &Clipped,
+       double, double) {
+      const auto lab = oklab::from_linear_rgb(Clipped.r, Clipped.g, Clipped.b);
+      return std::hypot(Current.l - lab.l, Current.a - lab.a, Current.b - lab.b);
+   });
 }
 
 // Prepare an OKLab / OKLCH segment once, borrowing powerless hues before applying the CSS hue-arc rules.

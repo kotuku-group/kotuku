@@ -999,7 +999,9 @@ the impact on performance.  The default value is `3`.
 static ERR CONVOLVEFX_SET_MatrixColumns(extConvolveFX *Self, int Value)
 {
    if (Value <= 0) return ERR::InvalidValue;
+   if (Self->MatrixColumns IS Value) return ERR::Okay;
    Self->MatrixColumns = Value;
+   effect_modified(Self);
    return ERR::Okay;
 }
 
@@ -1017,7 +1019,9 @@ the impact on performance.  The default value is 3.
 static ERR CONVOLVEFX_SET_MatrixRows(extConvolveFX *Self, int Value)
 {
    if (Value <= 0) return ERR::InvalidValue;
+   if (Self->MatrixRows IS Value) return ERR::Okay;
    Self->MatrixRows = Value;
+   effect_modified(Self);
    return ERR::Okay;
 }
 
@@ -1196,9 +1200,9 @@ static const FieldArray clConvolveFXFields[] = {
 
 //********************************************************************************************************************
 
-ERR init_convolvefx(void)
+ERR init_convolvefx(OBJECTPTR &Class)
 {
-   clConvolveFX = objMetaClass::create::global(
+   Class = objMetaClass::create::global(
       fl::BaseClassID(CLASSID::FILTEREFFECT),
       fl::ClassID(CLASSID::CONVOLVEFX),
       fl::Name("ConvolveFX"),
@@ -1209,23 +1213,21 @@ ERR init_convolvefx(void)
       fl::Size(sizeof(extConvolveFX)),
       fl::Path(MOD_PATH));
 
-   return clConvolveFX ? ERR::Okay : ERR::AddClass;
+   return Class ? ERR::Okay : ERR::AddClass;
 }
 
 //********************************************************************************************************************
-
-bool convolvefx_clamps_mapped_edge(const extFilterEffect *Effect)
-{
-   const auto effect = (const extConvolveFX *)Effect;
-   return (effect->EdgeMode IS EM::DUPLICATE) and has_param_maps(Effect);
-}
 
 filter_operation describe_convolvefx(const extFilterEffect *Effect)
 {
    return {
       .Inputs = filter_inputs::SINGLE,
       .Sampling = [](const filter_step &Step) { return ((const extConvolveFX *)Step.Effect)->sampling(); },
-      .InputFormat = true
+      .InputFormat = true,
+      .ClampsInput = [](const extFilterEffect *Effect) {
+         const auto effect = (const extConvolveFX *)Effect;
+         return (effect->EdgeMode IS EM::DUPLICATE) and has_param_maps(Effect);
+      }
    };
 }
 

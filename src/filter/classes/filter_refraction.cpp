@@ -80,7 +80,7 @@ class extRefractionFX : public extFilterEffect {
    filter_named_input HeightInput = { "HeightMap", {
       .Kind = filter_input_kind::SCALAR_MAP,
       .ValidateProducerFormat = true
-   } };
+   }, "heightMap" };
 
    filter_effect_extension Extension = {
       .Inputs = std::span(&HeightInput, 1),
@@ -598,9 +598,9 @@ static const FieldArray clRefractionFXFields[] = {
 
 //********************************************************************************************************************
 
-ERR init_refractionfx(void)
+ERR init_refractionfx(OBJECTPTR &Class)
 {
-   clRefractionFX = objMetaClass::create::global(
+   Class = objMetaClass::create::global(
       fl::BaseClassID(CLASSID::FILTEREFFECT),
       fl::ClassID(CLASSID::REFRACTIONFX),
       fl::Name("RefractionFX"),
@@ -610,7 +610,7 @@ ERR init_refractionfx(void)
       fl::Size(sizeof(extRefractionFX)),
       fl::Path(MOD_PATH));
 
-   return clRefractionFX ? ERR::Okay : ERR::AddClass;
+   return Class ? ERR::Okay : ERR::AddClass;
 }
 
 //********************************************************************************************************************

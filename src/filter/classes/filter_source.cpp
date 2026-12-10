@@ -144,10 +144,12 @@ static ERR SOURCEFX_Draw(extSourceFX *Self, struct acDraw *Args)
    if (source->Scene != filter->Scene) return ERR::Mismatch;
 
    auto scene = Self->Scene;
-   const auto client_scene = render.ClientViewport->Scene;
-   if ((client_scene->PageWidth != scene->PageWidth) or (client_scene->PageHeight != scene->PageHeight)) {
-      if (auto error = acResize(scene, client_scene->PageWidth, client_scene->PageHeight, 0);
-          error != ERR::Okay) return error;
+   // The capture transform and target are already relative to the step's bitmap origin.
+   const bool scaled = (step->Scale != 1.0) or (render.SceneToDevice.sx != 1.0);
+   const int width_px = scaled ? render.VectorClip.width() : render.PageWidth;
+   const int height_px = scaled ? render.VectorClip.height() : render.PageHeight;
+   if ((width_px != scene->PageWidth) or (height_px != scene->PageHeight)) {
+      if (auto error = acResize(scene, width_px, height_px, 0); error != ERR::Okay) return error;
    }
 
    // Use the current primitive subregion and filter transform to place the source.  A source subtree may contain
@@ -178,13 +180,15 @@ static ERR SOURCEFX_Draw(extSourceFX *Self, struct acDraw *Args)
       if ((not std::isfinite(width)) or (not std::isfinite(height)) or (width <= 0) or (height <= 0)) {
          return ERR::InvalidDimension;
       }
-
-      transform.premultiply(agg::trans_affine_translation(x, y));
-      x = y = 0;
    }
 
-   if (auto error = scene->Viewport->setX(x); error != ERR::Okay) return error;
-   if (auto error = scene->Viewport->setY(y); error != ERR::Okay) return error;
+   // The origin is in filter user space.  The viewport position would be applied after the transform, i.e. in
+   // device pixels, so the origin is folded into the transform to scale and rotate with the client.
+
+   transform.premultiply(agg::trans_affine_translation(x, y));
+
+   if (auto error = scene->Viewport->setX(0); error != ERR::Okay) return error;
+   if (auto error = scene->Viewport->setY(0); error != ERR::Okay) return error;
    if (auto error = scene->Viewport->setWidth(width); error != ERR::Okay) return error;
    if (auto error = scene->Viewport->setHeight(height); error != ERR::Okay) return error;
    if (auto error = scene->Viewport->setAspectRatio(aspect); error != ERR::Okay) return error;
@@ -501,9 +505,9 @@ static const FieldArray clSourceFXFields[] = {
 
 //********************************************************************************************************************
 
-ERR init_sourcefx(void)
+ERR init_sourcefx(OBJECTPTR &Class)
 {
-   clSourceFX = objMetaClass::create::global(
+   Class = objMetaClass::create::global(
       fl::BaseClassID(CLASSID::FILTEREFFECT),
       fl::ClassID(CLASSID::SOURCEFX),
       fl::Name("SourceFX"),
@@ -513,7 +517,7 @@ ERR init_sourcefx(void)
       fl::Size(sizeof(extSourceFX)),
       fl::Path(MOD_PATH));
 
-   return clSourceFX ? ERR::Okay : ERR::AddClass;
+   return Class ? ERR::Okay : ERR::AddClass;
 }
 
 //********************************************************************************************************************
@@ -523,6 +527,9 @@ filter_operation describe_sourcefx(const extFilterEffect *Effect)
    return {
       .Inputs = filter_inputs::GENERATOR,
       .Format = ((const extSourceFX *)Effect)->OutputMode IS FOM::HEIGHT ?
-                filter_surface_format::SCALAR_F32 : filter_surface_format::RGBA8
+                filter_surface_format::SCALAR_F32 : filter_surface_format::RGBA8,
+      // The source branch can change without notifying the filter, so it is drawn on every pass.  Consumers are
+      // keyed by a digest of the output and still benefit from the step cache.
+      .ContentKeyed = true
    };
 }

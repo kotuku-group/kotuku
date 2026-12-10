@@ -15,16 +15,22 @@
     </source>
     <classes>
       <class>BlurFX</class>
+      <class>CellStructureFX</class>
       <class>CellularFX</class>
       <class>ChannelFX</class>
       <class>ColourFX</class>
       <class>CompositeFX</class>
+      <class>ContourFX</class>
       <class>ConvolveFX</class>
+      <class>CustomFX</class>
       <class>DisplacementFX</class>
       <class>EdgeFX</class>
+      <class>FeedbackFX</class>
+      <class>FilterCurve</class>
       <class>FilterEffect</class>
       <class>FloodFX</class>
       <class>FlowFX</class>
+      <class>GaborFX</class>
       <class>GradientMapFX</class>
       <class>HalftoneFX</class>
       <class>ImageFX</class>
@@ -46,7 +52,6 @@
       <class>TileFX</class>
       <class>TurbulenceFX</class>
       <class>VectorFilter</class>
-      <class>WaveFunctionFX</class>
       <class>WeaveFX</class>
     </classes>
   </info>

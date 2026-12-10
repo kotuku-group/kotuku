@@ -1,5 +1,5 @@
 // Colour ramps for source effects that draw a scalar value through a named ColourMap or custom Stops, as used by
-// CellularFX, TurbulenceFX and WaveFunctionFX.
+// CellularFX and TurbulenceFX.
 //
 // An effect that supports a ramp declares the exported fields `std::string ColourMap` and
 // `kt::vector<GradientStop> Stops`, and the private `std::unique_ptr<GradientColours> Colours`, which holds the

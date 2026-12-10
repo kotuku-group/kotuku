@@ -27,6 +27,15 @@ static const struct FieldDef clVectorFilterAspectRatio[] = {
    { nullptr, 0 }
 };
 
+FDEF maRenderTo[] = { { "Target", FD_OBJECTPTR }, { "Source", FD_OBJECTPTR }, { 0, 0 } };
+FDEF maEvaluate[] = { { "Width", FD_INT }, { "Height", FD_INT }, { "Source", FD_OBJECTPTR }, { "Samples", FDF_SPAN|FD_MUTABLE|FD_FLOAT }, { 0, 0 } };
+
+static const struct MethodEntry clVectorFilterMethods[] = {
+   { AC(-1), (APTR)VECTORFILTER_RenderTo, "RenderTo", maRenderTo, sizeof(struct vf::RenderTo) },
+   { AC(-2), (APTR)VECTORFILTER_Evaluate, "Evaluate", maEvaluate, sizeof(struct vf::Evaluate) },
+   { AC::NIL, 0, 0, 0, 0 }
+};
+
 static ERR VECTORFILTER_New(extVectorFilter *Self) {
    new (Self) extVectorFilter(Self->Class, Self->UID);
    return ERR::Okay;
@@ -38,7 +47,6 @@ static ERR VECTORFILTER_Free(extVectorFilter *Self) {
 }
 
 static const struct ActionArray clVectorFilterActions[] = {
-   { AC::Clear, VECTORFILTER_Clear },
    { AC::Free, VECTORFILTER_Free },
    { AC::GetKey, VECTORFILTER_GetKey },
    { AC::Init, VECTORFILTER_Init },

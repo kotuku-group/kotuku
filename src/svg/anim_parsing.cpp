@@ -13,13 +13,80 @@ static ERR parse_spline(APTR Path, int Index, int Command, double X, double Y, a
 
 //********************************************************************************************************************
 
-static double parse_begin(anim_base &Anim, std::string_view Value)
+static std::optional<double> parse_timing_offset(std::string_view Value)
+{
+   Value = trim_ws(Value);
+   if (Value.empty()) return 0.0;
+   if ((Value.front() != '+') and (Value.front() != '-')) return std::nullopt;
+   const bool negative = Value.front() IS '-';
+   Value = trim_ws(Value.substr(1));
+   if (Value.empty() or (Value.front() IS '-')) return std::nullopt;
+   double number;
+   const auto [end, error] = std::from_chars(Value.data(), Value.data() + Value.size(), number);
+   if (error != std::errc() or not std::isfinite(number)) return std::nullopt;
+   const auto unit = Value.substr(end - Value.data());
+   if (unit.starts_with(':')) {
+      if (auto offset = read_clock_tail(unit.substr(1), number); offset and std::isfinite(*offset)) {
+         return negative ? -*offset : *offset;
+      }
+   }
+   else if (unit.empty() or (unit IS "s") or (unit IS "ms") or (unit IS "min") or (unit IS "h")) {
+      const auto offset = read_time(Value) * (negative ? -1 : 1);
+      if (std::isfinite(offset)) return offset;
+   }
+   return std::nullopt;
+}
+
+//********************************************************************************************************************
+
+static std::optional<anim_timeline::event_ref> parse_timing_event(std::string_view Value)
+{
+   for (auto prefix : { std::string_view("accessKey("), std::string_view("access-key(") }) {
+      if (not Value.starts_with(prefix)) continue;
+      auto key = Value.substr(prefix.size());
+      int length;
+      const auto code = UTF8ReadValue(key, &length);
+      if (not code or (key.size() <= size_t(length)) or (key[length] != ')')) return std::nullopt;
+      if (auto offset = parse_timing_offset(key.substr(length + 1))) {
+         return anim_timeline::event_ref { ANIM_EVENT::ACCESS_KEY, {}, code, *offset };
+      }
+      return std::nullopt;
+   }
+
+   for (const auto &[name, kind] : {
+      std::pair(std::string_view("click"), ANIM_EVENT::CLICK),
+      { "mousedown", ANIM_EVENT::MOUSE_DOWN }, { "mouseup", ANIM_EVENT::MOUSE_UP },
+      { "mouseover", ANIM_EVENT::MOUSE_OVER }, { "mouseout", ANIM_EVENT::MOUSE_OUT } }) {
+      const auto position = Value.rfind(name);
+      if (position IS std::string_view::npos) continue;
+      if (position and ((position IS 1) or (Value[position-1] != '.'))) continue;
+      if (auto offset = parse_timing_offset(Value.substr(position + name.size()))) {
+         auto id = position ? Value.substr(0, position-1) : std::string_view();
+         return anim_timeline::event_ref { kind, std::string(id), 0, *offset };
+      }
+   }
+   return std::nullopt;
+}
+
+//********************************************************************************************************************
+
+static double parse_timing_instance(anim_base &Anim, std::string_view Value, bool Begin)
 {
    while (!Value.empty() and (Value.front() <= 0x20)) Value.remove_prefix(1);
    while (!Value.empty() and (Value.back() <= 0x20)) Value.remove_suffix(1);
 
    const double indefinite = std::numeric_limits<double>::infinity();
-   if (Value.empty() or (Value IS "indefinite")) return indefinite;
+   if (Value.empty()) return indefinite;
+   if (Value IS "indefinite") {
+      if (not Begin) Anim.open_end = true;
+      return indefinite;
+   }
+
+   if (auto event = parse_timing_event(Value)) {
+      (Begin ? Anim.begin_events : Anim.end_events).push_back(std::move(*event));
+      if (not Begin) Anim.open_end = true;
+      return indefinite;
+   }
 
    auto position = Value.rfind(".begin");
    const auto end_position = Value.rfind(".end");
@@ -28,60 +95,66 @@ static double parse_begin(anim_base &Anim, std::string_view Value)
 
    if (end) position = end_position;
 
+   auto suffix = position + (end ? 4 : 6);
+   int repeat = 0;
+   const auto at = Value.rfind(".repeat(");
+   if (at != std::string_view::npos and (position IS std::string_view::npos or at > position)) {
+      position = at;
+      const char *last = Value.data() + Value.size();
+      auto [ptr, error] = std::from_chars(Value.data() + at + 8, last, repeat);
+      if (error != std::errc() or repeat < 1 or ptr IS last or *ptr != ')') return indefinite;
+      suffix = ptr + 1 - Value.data();
+   }
+
    if (position != std::string_view::npos) {
-      auto offset = Value.substr(position + (end ? 4 : 6));
-
-      while (!offset.empty() and (offset.front() <= 0x20)) offset.remove_prefix(1);
-      double seconds = 0;
-
-      if (!offset.empty()) {
-         if ((offset.front() != '+') and (offset.front() != '-')) return indefinite;
-         const bool negative = offset.front() IS '-';
-         offset.remove_prefix(1);
-         seconds = read_time(offset) * (negative ? -1 : 1);
-      }
-
-      Anim.begin_refs.push_back({ std::string(Value.substr(0, position)), seconds, end });
+      auto offset = parse_timing_offset(Value.substr(suffix));
+      if (not offset) return indefinite;
+      auto &refs = Begin ? Anim.begin_refs : Anim.end_refs;
+      refs.push_back({ std::string(Value.substr(0, position)), *offset, end, repeat });
+      if (repeat and not Begin) Anim.open_end = true;
       return indefinite;
    }
 
-   if (Value.starts_with("access-key")) Anim.begin_on_key = true;
-   else if (Value.ends_with("click")) Anim.begin_on_click = true;
-   else if ((Value.front() >= '0' and Value.front() <= '9') or
+   if ((Value.front() >= '0' and Value.front() <= '9') or
       (Value.front() IS '.') or (Value.front() IS '-') or (Value.front() IS '+')) {
       if (Value.front() IS '+') Value.remove_prefix(1);
       return read_time(Value);
    }
 
+   if (not Begin) Anim.open_end = true;
    return indefinite;
 }
 
 //********************************************************************************************************************
-// An explicit target may be declared later in the document or skipped by conditional processing.
-
-static void set_animation_target(anim_base &Anim, const XTag &Tag)
+static const std::string * animation_href(const XTag &Tag)
 {
    const auto attribs = Tag.Attribs | std::views::drop(1) | std::views::reverse;
    const auto href = std::ranges::find_if(attribs, [](const XMLAttrib &Attrib) {
       return (Attrib.Name IS "href") or (Attrib.Name IS "xlink:href");
    });
-   if (href IS attribs.end()) return;
+   return href IS attribs.end() ? nullptr : &href->Value;
+}
 
-   const auto ref = uri_name(href->Value);
-   OBJECTPTR target;
-   if ((not ref.empty()) and (Anim.svg->Scene->findDef(ref, &target) IS ERR::Okay)) {
-      Anim.target_vector = target->UID;
+//********************************************************************************************************************
+// An explicit target may be declared later in the document or skipped by conditional processing.
+
+static void set_animation_target(anim_base &Anim, const XTag &Tag, XTag **TargetTag = nullptr)
+{
+   auto href = animation_href(Tag);
+   if (not href) return;
+
+   const auto ref = uri_name(*href);
+   if (TargetTag) {
+      if (auto tag = find_href_tag(Anim.svg, ref)) *TargetTag = tag;
    }
-   else {
-      Anim.target_vector = 0;
-      Anim.target_ref = ref;
-   }
+   Anim.target_vector = 0;
+   Anim.target_ref = ref;
 }
 
 //********************************************************************************************************************
 // Set common animation properties.
 
-static ERR set_anim_property(anim_base &Anim, XTag &Tag, uint32_t Hash, const std::string_view Value)
+static ERR set_anim_property(anim_base &Anim, const XTag &Tag, uint32_t Hash, const std::string_view Value)
 {
    switch (Hash) {
       case SVF_id:
@@ -128,25 +201,32 @@ static ERR set_anim_property(anim_base &Anim, XTag &Tag, uint32_t Hash, const st
          Anim.by = Value;
          break;
 
-      case SVF_begin: {
-         // Preserve offset and syncbase instances independently; neither is mutated during playback.
-         Anim.begin_series.clear();
-         Anim.begin_refs.clear();
-         Anim.begin_offset = std::numeric_limits<double>::infinity();
+      case SVF_begin:
+      case SVF_end: {
+         const bool begin = Hash IS SVF_begin;
+         auto &series = begin ? Anim.begin_series : Anim.end_series;
+         series.clear();
+         (begin ? Anim.begin_refs : Anim.end_refs).clear();
+         (begin ? Anim.begin_events : Anim.end_events).clear();
+         if (begin) Anim.begin_offset = std::numeric_limits<double>::infinity();
+         else Anim.open_end = false;
          for (size_t start=0; start < Value.size(); ) {
+            auto first = Value.find_first_not_of(" \t\r\n", start);
             auto end = Value.find(';', start);
+            if ((first != std::string_view::npos) and (end != std::string_view::npos)) {
+               const auto entry = Value.substr(first);
+               if ((entry.starts_with("accessKey(;)")) or (entry.starts_with("access-key(;)"))) {
+                  end = Value.find(';', end + 1);
+               }
+            }
             if (end IS std::string_view::npos) end = Value.size();
-            const double begin = parse_begin(Anim, Value.substr(start, end - start));
-            if (std::isfinite(begin)) Anim.begin_series.push_back(begin);
+            const auto value = Value.substr(start, end - start);
+            const double instance = parse_timing_instance(Anim, value, begin);
+            if (std::isfinite(instance)) series.push_back(instance);
             start = end + 1;
          }
          break;
       }
-
-      case SVF_end:
-         // The animation ends when one of the triggers is reached.  A semi-colon list of multiple values is permitted
-         // and documented as the 'end-value-list'.  End is paired with 'begin' and should be parsed in the same way.
-         break;
 
       case SVF_dur: // 4s, 02:33, 12:10:53, 45min, 4ms, 12.93, 1h, 'media', 'indefinite'
          if ("media" IS Value) Anim.duration = -1; // Does not apply to animation
@@ -206,58 +286,30 @@ static ERR set_anim_property(anim_base &Anim, XTag &Tag, uint32_t Hash, const st
          break;
       }
 
-      // Takes a semicolon-separated list of floating point values between 0 and 1 and indicates how far along
-      // the motion path the object shall move at the moment in time specified by corresponding 'keyTimes'
-      // value. Distance calculations use the user agent's distance along the path algorithm. Each progress
-      // value in the list corresponds to a value in the 'keyTimes' attribute list.
+      // Key times are non-decreasing fractions of the duration.  Motion key points give the fraction of the
+      // path length at each key time and can run backwards.  Keep the existing clamped keyTimes for callers
+      // that accept partial lists, while reporting invalid entries to callers that require matching pairs.
 
-      case SVF_keyPoints: {
-         Anim.key_points.clear();
-         int s, v = 0;
-         while (v < std::ssize(Value)) {
-            while (v < std::ssize(Value) and (Value[v] <= 0x20)) v++;
-            for (s=v; s < std::ssize(Value) and (Value[s] != ';'); s++);
-            std::string_view val = Value.substr(v, s-v);
-            double fv = 0;
-            auto [ ptr, error ] = std::from_chars(val.data(), val.data() + val.size(), fv);
-            if ((error IS std::errc()) and (ptr IS val.data() + val.size())) {
-               fv = std::clamp(fv, 0.0, 1.0);
-               Anim.key_points.push_back(fv);
-            }
-            v = s;
-            if ((v < std::ssize(Value)) and (Value[v] IS ';')) v++;
-         }
-         break;
-      }
-
-      // A semicolon-separated list of time values used to control the pacing of the animation. Each time in the
-      // list corresponds to a value in the 'values' attribute list, and defines when the value is used in the
-      // animation function. Each time value in the 'keyTimes' list is specified as a floating point value between
-      // 0 and 1 (inclusive), representing a proportional offset into the simple duration of the animation
-      // element.
-      //
-      // For animations specified with a 'values' list, the 'keyTimes' attribute if specified must have exactly as
-      // many values as there are in the 'values' attribute. For from/to/by animations, the 'keyTimes' attribute
-      // if specified must have two values.
-      //
-      // Each successive time value must be greater than or equal to the preceding time value.
-
+      case SVF_keyPoints:
       case SVF_keyTimes: {
-         Anim.timing.clear();
-         int s, v = 0;
-         double last_val = 0.0;
-         while (v < std::ssize(Value)) {
-            while (v < std::ssize(Value) and (Value[v] <= 0x20)) v++;
-            for (s=v; s < std::ssize(Value) and (Value[s] != ';'); s++);
-            std::string_view val = Value.substr(v, s-v);
-            if (auto value = kt::font_traits::parse_number(val)) {
-               last_val = std::clamp(*value, last_val, 1.0);
-               Anim.timing.push_back(last_val);
+         const bool times = Hash IS SVF_keyTimes;
+         auto &entries = times ? Anim.timing : Anim.key_points;
+         auto remaining = kt::font_traits::trim(Value);
+         bool valid = true;
+         entries.clear();
+         while (not remaining.empty()) {
+            const auto separator = remaining.find(';');
+            const double minimum = times and not entries.empty() ? entries.back() : 0.0;
+            if (auto value = kt::font_traits::parse_number(remaining.substr(0, separator))) {
+               if ((*value < minimum) or (*value > 1.0)) valid = false;
+               entries.push_back(std::clamp(*value, minimum, 1.0));
             }
-            v = s;
-            if ((v < std::ssize(Value)) and (Value[v] IS ';')) v++;
+            else valid = false;
+
+            if (separator IS std::string_view::npos) break;
+            remaining.remove_prefix(separator + 1);
          }
-         break;
+         return valid ? ERR::Okay : ERR::InvalidValue;
       }
 
       // A set of Bezier control points associated with the 'keyTimes' list, defining a cubic Bezier function
@@ -295,6 +347,7 @@ static ERR set_anim_property(anim_base &Anim, XTag &Tag, uint32_t Hash, const st
          }
 
          // Convert the splines into bezier paths and generate a point-based path in advance.
+
          for (auto &sp : Anim.splines) {
             APTR path;
             if (vec::GeneratePath("", &path) IS ERR::Okay) {

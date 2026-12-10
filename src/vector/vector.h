@@ -86,7 +86,9 @@ extern OBJECTPTR clVectorImage, clVectorPattern, clVector;
 extern OBJECTPTR clVectorSpiral, clVectorShape, clVectorTransition;
 extern OBJECTPTR glVectorModule;
 
-typedef agg::pod_auto_array<agg::rgba8, 256> GRADIENT_TABLE;
+struct GRADIENT_TABLE : agg::pod_auto_array<agg::rgba8, 256> {
+   agg::rgba8 before_start; // Pad colour below zero, independent of coincident stops at zero.
+};
 namespace agg { class gradient_contour; }
 namespace agg { class gradient_sdf; }
 namespace agg { class gradient_worley; }
@@ -96,13 +98,16 @@ extern const int * small_text_gamma();
 class extVector;
 class extVectorScene;
 class extFilterEffect;
+class extFilterCurve;
 class extVectorFilter;
 struct filter_effect_extension;
 struct filter_param_desc;
 struct filter_render_context;
 struct filter_surface;
+class filter_step_cache;
 class extVectorViewport;
 class extVectorClip;
+extern const int * text_fill_gamma(extVector *);
 
 struct ColourMapHash {
    using is_avalanching = void;
@@ -240,9 +245,13 @@ public:
    TClipRectangle<double> bounds; // Collision boundary
    double x, y; // Absolute X,Y without collision
    bool pass_through; // True if input events should drop through (the cursor will still apply, if defined)
+   bool svg_mode;
+   int path_timestamp = 0;
+   TClipRectangle<double> routing_clip = { 0, 0, 0, 0 };
 
-   InputBoundary(OBJECTID pV, PTC pC, TClipRectangle<double> &pBounds, double p5, double p6, bool pPass = false) :
-      vector_id(pV), cursor(pC), bounds(pBounds), x(p5), y(p6), pass_through(pPass) {};
+   InputBoundary(OBJECTID VectorID, PTC Cursor, const TClipRectangle<double> &Bounds, double X, double Y,
+      bool PassThrough = false, bool SVGMode = false) :
+      vector_id(VectorID), cursor(Cursor), bounds(Bounds), x(X), y(Y), pass_through(PassThrough), svg_mode(SVGMode) {};
 };
 
 //********************************************************************************************************************
@@ -734,6 +743,7 @@ struct filter_render_request {
    int BkgdOriginX = 0, BkgdOriginY = 0;  // Scene device-pixel position of BkgdBitmap (0,0)
    const vector_render_services *Services = nullptr;
    bool *NeedsBackdrop = nullptr;        // Allows a height capture to retry with a colour backdrop.
+   agg::trans_affine SceneToDevice;       // Maps scene coordinates to the capture grid for nested filters.
 };
 
 // The caller holds the filter lock through rendering and composition, and must call finish_composition() after a
@@ -768,16 +778,20 @@ class extVectorFilter : public objVectorFilter {
    std::atomic_uint64_t GraphRevision = 0;
    std::vector<extFilterEffect *> Effects; // Authoritative order of owned effects.
    std::vector<filter_param_binding> ParamMaps; // Grouped by consumer UID.
+   std::vector<extFilterCurve *> Curves;        // FilterCurve children, in creation order.
+   std::vector<extFilterCurve *> MappedCurves;  // Curves with maps from this filter, including effect-owned curves.
    filter_surface *FreeSurfaces = nullptr;
    filter_surface *LastOutput = nullptr;
-   size_t SurfaceBytes = 0;
+   std::unique_ptr<filter_step_cache> StepCache; // Intermediate results retained between draws; created on demand
+   uint64_t CacheNonce = 0; // Source of unique keys for volatile steps
+   size_t SurfaceBytes = 0; // All owned storage: live, idle (FreeSurfaces), cached, LastOutput and feedback frames
+   size_t FeedbackBytes = 0; // Frames retained by FeedbackFX effects, also counted by SurfaceBytes
    bool Composing = false;
 
    const filter_interface *Interface = nullptr; // Assigned by the module that implements the class
 
    extVectorFilter(objMetaClass *ClassPtr, OBJECTID ObjectID) noexcept; // Defined by the implementing module
    ~extVectorFilter();
-
 };
 
 class extFilterEffect : public objFilterEffect {
@@ -788,7 +802,10 @@ class extFilterEffect : public objFilterEffect {
    const filter_effect_extension *FilterExtension = nullptr; // Optional, owned by the derived effect.
    // Preserve the base size and the starting offset of derived fields.
    alignas(TClipRectangle<double>) VCS ColourSpace = VCS::INHERIT; // INHERIT uses the parent filter's ColourSpace
-   uint8_t Reserved[sizeof(TClipRectangle<double>) - sizeof(VCS)];
+   VSM ScaleFilter = VSM::AUTO;
+   uint64_t EditRevision = 1; // Monotonic edit counter for DAG step cache invalidation
+   int64_t TestDrawCount = 0; // Used by filter tests built with UNIT_TESTS
+   double ResolutionScale = 1.0;
 
    extFilterEffect(objMetaClass *ClassPtr, OBJECTID ObjectID) noexcept : objFilterEffect(ClassPtr, ObjectID) {
       SourceType = VSF::PREVIOUS; // Use previous effect as input, or SourceGraphic if no previous effect.
@@ -887,6 +904,9 @@ class extVector : public objVector {
    uint16_t  ValidState:1;         // Can be set to false during path generation if the shape is invalid
    uint16_t  RequiresRedraw:1;
    uint16_t  InputSubscriptionsDirty:1 = 0; // InputSubscriptions holds cleared entries awaiting compaction
+   uint16_t  InputPointerEvents:4 = uint16_t(VPE::AUTO);
+   uint16_t  FillPainted:1 = false;
+   uint16_t  StrokePainted:1 = false;
    RC    Dirty;
    uint8_t   PaintOrder = 0;       // A VPO value, stored as a byte to avoid growing the structure
 
@@ -913,6 +933,7 @@ class extVector : public objVector {
    void reset_fill() {
       Fill.reset();
       ExtFill.reset();
+      FillPainted = false;
    }
 
    // Methods
@@ -920,6 +941,8 @@ class extVector : public objVector {
    double fixed_stroke_width();
 
    inline bool dirty() { return (Dirty & RC::DIRTY) != RC::NIL; }
+
+   inline VPE pointer_events() const { return VPE(InputPointerEvents); }
 
    inline VectorMatrix * matrices() { return Matrices.empty() ? nullptr : &Matrices.front(); }
 
@@ -957,6 +980,7 @@ struct filter_capture {
    extVector *Root; // Draw only this branch under the private viewport.
    ERR Error = ERR::Okay;
    height_target *HeightTarget = nullptr; // Non-null when capturing directly into a SCALAR_F32 float target.
+   agg::trans_affine SceneToDevice;       // Uniform scale and translation applied during rasterisation.
 };
 
 class extVectorScene : public objVectorScene {
@@ -964,8 +988,8 @@ class extVectorScene : public objVectorScene {
    using create = kt::Create<extVectorScene>;
 
    double ActiveVectorX, ActiveVectorY; // X,Y location of the active vector.
-   agg::rendering_buffer *Buffer; // AGG representation of the target bitmap
-   int KeyHandle; // Keyboard focus adapter
+   agg::rendering_buffer *Buffer;       // AGG representation of the target bitmap
+   int KeyHandle;                       // Keyboard focus adapter
    int KeyDefaultHandle = 0;
    ankerl::unordered_dense::map<std::string, OBJECTPTR> Defs;
    std::unordered_map<std::string, OBJECTPTR> DatabasePaints;
@@ -975,15 +999,15 @@ class extVectorScene : public objVectorScene {
    ankerl::unordered_dense::map<extVector *, JTYPE> InputSubscriptions;
    std::set<extVector *, TabOrderedVector> KeyboardSubscriptions;
    std::deque<InputEvent> PendingInput; // Input received by scene_input_events() and not yet processed, oldest first
-   uint32_t InputGeneration = 0; // Incremented when input changes pointer state; detects nested dispatch
+   uint32_t InputGeneration = 0;        // Incremented when input changes pointer state; detects nested dispatch
    std::vector<class InputBoundary> InputBoundaries; // Defined on the fly each time that the scene is rendered.  Used to manage input events and cursor changes.
    ankerl::unordered_dense::map<extVectorViewport *, ankerl::unordered_dense::map<extVector *, FUNCTION>> ResizeSubscriptions;
-   OBJECTID ButtonLock; // The vector currently holding a button lock
-   OBJECTID ActiveVector; // The most recent vector to have received an input movement event.
-   OBJECTID LastFocusID; // The foreground vector that held the focus when the scene last lost it.
-   OBJECTID DropTargetID; // The viewport receiving the drop that is currently being delivered.
+   OBJECTID ButtonLock;      // The vector currently holding a button lock
+   OBJECTID ActiveVector;    // The most recent vector to have received an input movement event.
+   OBJECTID LastFocusID;     // The foreground vector that held the focus when the scene last lost it.
+   OBJECTID DropTargetID;    // The viewport receiving the drop that is currently being delivered.
    OBJECTID DragHoverID = 0; // Hover target, independently of normal pointer capture.
-   double DropX, DropY; // Drop coordinates relative to DropTargetID, captured before delivery.
+   double DropX, DropY;      // Drop coordinates relative to DropTargetID, captured before delivery.
    int InputHandle;
    PTC Cursor; // Current cursor image
    // Definitions and effects are permitted to access ShareVersion without a prior object lock.
@@ -992,7 +1016,7 @@ class extVectorScene : public objVectorScene {
    bool SubtreeDirty; // True if any vector in this scene's tree has been marked dirty since the last completed draw.
    bool ProcessingMessages;
    bool BorderlessSurface;
-   bool DropRouting; // True if the scene is the drop router for its surface.
+   bool DropRouting;    // True if the scene is the drop router for its surface.
    uint8_t BufferCount; // Active tally of viewports that are buffered.
    filter_capture *FilterCapture = nullptr; // Set only while drawing the raw content for a filter.
    int RenderOriginX = 0, RenderOriginY = 0; // Scene coordinates that map to (0,0) of the target bitmap.
@@ -1400,6 +1424,12 @@ inline static bool has_input_boundary(const extVector *Vector)
    return has_input_subscriptions(Vector) or (Vector->Cursor != PTC::NIL);
 }
 
+inline static bool needs_text_pointer_cells(const extVector *Vector)
+{
+   return (Vector->Class->ClassID IS CLASSID::VECTORTEXT) and
+      (Vector->pointer_events() != VPE::AUTO) and has_input_boundary(Vector);
+}
+
 inline static void update_input_subscription_state(extVector *Vector)
 {
    JTYPE mask = JTYPE::NIL;
@@ -1481,6 +1511,7 @@ inline static void filter_modified(extVectorFilter *Filter)
 
 inline static void effect_modified(extFilterEffect *Effect)
 {
+   Effect->EditRevision++;
    if (Effect->initialised()) {
       auto scene = Effect->Filter->Scene;
       if (scene->HostScene) ((extVectorScene *)scene->HostScene)->ShareVersion++;
@@ -2027,6 +2058,34 @@ void configure_stroke(extVector &Vector, T &Stroke)
 
 //********************************************************************************************************************
 
+template <class Function>
+auto with_stroke_outline(extVector &Vector, const agg::trans_affine &Transform, Function Inspect)
+{
+   const auto inspect_stroke = [&](auto &Stroke) {
+      configure_stroke(Vector, Stroke);
+      Stroke.approximation_scale(Transform.max_scale());
+      agg::conv_transform<std::remove_reference_t<decltype(Stroke)>, agg::trans_affine> outline(
+         Stroke, Transform);
+      return Inspect(outline);
+   };
+
+   Vector.BasePath.approximation_scale(Transform.scale());
+   if (Vector.DashArray) {
+      Vector.DashArray->path.attach(Vector.BasePath);
+      return inspect_stroke(Vector.DashArray->stroke);
+   }
+   agg::conv_stroke<agg::path_storage> stroke(Vector.BasePath);
+   return inspect_stroke(stroke);
+}
+
+template <class Function>
+auto with_stroke_outline(extVector &Vector, Function Inspect)
+{
+   return with_stroke_outline(Vector, Vector.Transform, Inspect);
+}
+
+//********************************************************************************************************************
+
 inline static int get_utf8(const std::string_view &Value, uint32_t &Unicode, std::size_t Index = 0)
 {
    int len, code;
@@ -2089,6 +2148,9 @@ extern double glDisplayVDPI, glDisplayHDPI, glDisplayDPI;
 
 extern void set_text_final_xy(extVectorText *);
 extern void align_raster_text(extVectorText *);
+extern void sync_text_pointer_cells(extVector *, bool);
+extern TClipRectangle<double> text_cell_bounds(extVectorText *);
+extern bool text_cell_hit(const extVectorText *, double, double);
 
 namespace vec {
 extern ERR DrawPath(objBitmap * Bitmap, APTR Path, double StrokeWidth, OBJECTPTR StrokeStyle, OBJECTPTR FillStyle);

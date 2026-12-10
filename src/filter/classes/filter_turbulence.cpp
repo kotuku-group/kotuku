@@ -114,8 +114,17 @@ class extTurbulenceFX : public extFilterEffect {
    int    PeriodY = 0;
    int    PhasePeriod = 0;
    double Phase = 0;
+   extFilterCurve *OctaveCurve = nullptr;
+   enum : uint16_t { OCTAVE_PROFILE };
+   static const std::array<filter_curve_slot, 1> CurveSlots;
    filter_effect_extension Extension = {
-      {}, filter_surface_format::RGBA8, nullptr, glTurbulenceParams, &params_active, &param_active
+      .Params = glTurbulenceParams,
+      .ParamsActive = &params_active,
+      .ParamActive = &param_active,
+      .Curves = CurveSlots,
+      .CurvesAllowed = [](const extFilterEffect *Effect) {
+         return ((const extTurbulenceFX *)Effect)->Compliance <= FXC::NONE;
+      }
    };
    std::unique_ptr<GradientColours> Colours;
 
@@ -132,14 +141,8 @@ class extTurbulenceFX : public extFilterEffect {
          (not self->PeriodX) and (not self->PeriodY) and (not self->PhasePeriod);
    }
 
-   objBitmap *Bitmap = nullptr;
    double Gradient[GSIZE][LSIZE][GSUBSIZE];
    int    Lattice[LSIZE];
-   bool   Dirty = true;
-   agg::trans_affine CacheTransform;
-   agg::trans_affine CacheDomain;
-   TClipRectangle<double> CacheRegion = {};
-   VCS CacheColourSpace = VCS::INHERIT;
 
    // Phase animation samples a third lattice axis.  Layer k hashes to the 2-D gradients shifted by ZOffset[k], with
    // an additional z component from GradientZ.  ZOffset[0] is zero, so the layer at z = 0 is the 2-D noise.
@@ -256,10 +259,11 @@ class extTurbulenceFX : public extFilterEffect {
 
    // Animated sums sample noise3() at Z, which is scaled by the lacunarity per octave like X and Y.
 
-   template <bool Periodic = false, bool Animated = false>
+   template <bool Periodic, bool Animated, bool Shaped>
    double noise_sum(uint8_t Channel, double X, double Y, double FrequencyX, double FrequencyY,
       int StitchWidth, int StitchHeight, int WrapX, int WrapY, int PeriodX, int PeriodY, double Z,
-      int ZPeriod, double OctavePersistence, double OctaveLacunarity) const {
+      int ZPeriod, double OctavePersistence, double OctaveLacunarity, const filter_curve_sampler &Curve,
+      int SX, int SY) const {
       double sum = 0.0;
       double vx = X * FrequencyX;
       double vy = Y * FrequencyY;
@@ -279,7 +283,12 @@ class extTurbulenceFX : public extFilterEffect {
          }
          else if constexpr (Periodic) noise = noise2<true>(Channel, vx, vy, false, 0, 0, 0, 0, PeriodX, PeriodY);
          else noise = noise2(Channel, vx, vy, Stitch, StitchWidth, StitchHeight, WrapX, WrapY);
-         switch (Type) {
+         if constexpr (Shaped) {
+            const double value = Curve.eval_pixel(0.5 + 0.5 * NOISE_SCALE * noise, SX, SY);
+            const bool centred = (Type IS TB::NOISE) or (Type IS TB::BILLOW);
+            sum += (centred ? 2.0 * value - 1.0 : value) * ratio;
+         }
+         else switch (Type) {
             case TB::NOISE:  sum += noise * ratio; break;
             case TB::BILLOW: sum += (2.0 * NOISE_SCALE * fabs(noise) - 1.0) * ratio; break;
             case TB::RIDGED: {
@@ -334,15 +343,18 @@ class extTurbulenceFX : public extFilterEffect {
       return std::clamp(channel, 0, 255);
    }
 
-   ~extTurbulenceFX() {
-      if (Bitmap) FreeResource(Bitmap);
-   }
-
    extTurbulenceFX(objMetaClass *ClassPtr, OBJECTID ObjectID) noexcept : extFilterEffect(ClassPtr, ObjectID) {
       SourceType = VSF::NONE;
       FilterExtension = &Extension;
    }
 };
+
+const std::array<filter_curve_slot, 1> extTurbulenceFX::CurveSlots {
+   make_filter_curve_slot<extTurbulenceFX, &extTurbulenceFX::OctaveCurve>(
+      "OctaveProfile", "octaveProfile", OCTAVE_PROFILE)
+};
+
+using TURBULENCEFX_Profile = filter_curve_fields<extTurbulenceFX::OCTAVE_PROFILE>;
 
 //********************************************************************************************************************
 
@@ -364,7 +376,7 @@ inline int random(int lSeed)
 // Returns the name of the first extension field that is not at its default value, or nullptr if the effect uses no
 // Kotuku extensions.
 
-static CSTRING turbulence_extension(const extTurbulenceFX *Self)
+static CSTRING turbulence_extension(const extTurbulenceFX *Self, bool IncludeProfile = true)
 {
    if ((Self->Type IS TB::BILLOW) or (Self->Type IS TB::RIDGED)) return "Type";
    if (Self->Persistence != 0.5) return "Persistence";
@@ -381,6 +393,7 @@ static CSTRING turbulence_extension(const extTurbulenceFX *Self)
    if (Self->PhasePeriod) return "PhasePeriod";
    if (not Self->ColourMap.empty()) return "ColourMap";
    if (not Self->Stops.empty()) return "Stops";
+   if (IncludeProfile and live_filter_curve(Self->OctaveCurve)) return "OctaveProfile";
    return nullptr;
 }
 
@@ -515,6 +528,11 @@ static ERR TURBULENCEFX_Draw(extTurbulenceFX *Self, struct acDraw *Args)
    }
 
    const bool mapped = not planned_filter_params(Self).empty();
+   filter_curve_sampler octave_curve;
+   if (auto curve = live_filter_curve(Self->OctaveCurve)) {
+      if (auto error = prepare_curve_sampler(Self, extTurbulenceFX::OCTAVE_PROFILE, octave_curve, curve);
+          error != ERR::Okay) return error;
+   }
    filter_param_sampler persistence_map, phase_map, lacunarity_map;
    if (mapped) {
       if (auto error = prepare_param_sampler(Self, TURB_PARAM_PERSISTENCE, Self->Persistence, persistence_map);
@@ -523,25 +541,9 @@ static ERR TURBULENCEFX_Draw(extTurbulenceFX *Self, struct acDraw *Args)
           error != ERR::Okay) return error;
       if (auto error = prepare_param_sampler(Self, TURB_PARAM_LACUNARITY, Self->Lacunarity, lacunarity_map);
           error != ERR::Okay) return error;
-      Self->Dirty = true;
    }
 
-   objBitmap *dest_bitmap = Self->Target;
-   const bool use_cache = (not scalar) and (not mapped);
-
-   if (use_cache) {
-      if (auto error = prepare_cache_bitmap(Self->Bitmap, "turbulence_bmp", width, height, Self->Dirty);
-          error != ERR::Okay) return error;
-
-      if ((not Self->CacheTransform.is_equal(sampling, 0.0)) or (not Self->CacheDomain.is_equal(domain, 0.0)) or
-          (Self->CacheColourSpace != effect_colour_space(Self)) or
-          (Self->CacheRegion.left != region.left) or (Self->CacheRegion.top != region.top) or
-          (Self->CacheRegion.right != region.right) or (Self->CacheRegion.bottom != region.bottom)) Self->Dirty = true;
-
-      if (not Self->Dirty) return gfx::CopyArea(Self->Bitmap, Self->Target, BAF::NIL, 0, 0, width, height, 0, 0);
-      dest_bitmap = Self->Bitmap;
-   }
-
+   const auto target = Self->Target;
    const bool linear_rgb = effect_colour_space(Self) IS VCS::LINEAR_RGB;
    double fx = Self->FX, fy = Self->FY;
    int stitch_width = 0, stitch_height = 0, wrap_x = PerlinN, wrap_y = PerlinN;
@@ -639,11 +641,12 @@ static ERR TURBULENCEFX_Draw(extTurbulenceFX *Self, struct acDraw *Args)
    const int origin_px = render.VectorClip.left;
    const int origin_py = render.VectorClip.top;
 
-   filter_rows(width, 0, height, [=, &persistence_map, &phase_map, &lacunarity_map](int start, int end) {
+   auto draw_rows = [&]<bool Shaped>(int Start, int End) {
       auto render = [&](auto WritePixel) {
-         for (int y=start; y < end; ++y) {
+         for (int y = Start; y < End; ++y) {
             const int sy = origin_py + y;
             for (int x=0; x < width; ++x) {
+               const int sx = origin_px + x;
                double px, py;
                map_filter_pixel_centre(sampling, x, y, px, py);
                const bool covered = (px >= region.left) and (px < region.right) and
@@ -657,7 +660,6 @@ static ERR TURBULENCEFX_Draw(extTurbulenceFX *Self, struct acDraw *Args)
                bool pixel_animated = animated;
                turbulence_mapping pixel_mapping = mapping;
                if (covered and mapped) {
-                  const int sx = origin_px + x;
                   if (persistence_map.Bound) {
                      pixel_persistence = std::clamp(persistence_map.sample_pixel(sx, sy), 0.0, 1.0);
                      if (Self->Normalise) {
@@ -680,22 +682,23 @@ static ERR TURBULENCEFX_Draw(extTurbulenceFX *Self, struct acDraw *Args)
                auto sum = [&](uint8_t Channel) {
                   if (pixel_animated) {
                      if (periodic) {
-                        return Self->noise_sum<true, true>(Channel, px, py, fx, fy, 0, 0, 0, 0,
+                        return Self->noise_sum<true, true, Shaped>(Channel, px, py, fx, fy, 0, 0, 0, 0,
                            Self->PeriodX, Self->PeriodY, pixel_phase, phase_period, pixel_persistence,
-                           pixel_lacunarity);
+                           pixel_lacunarity, octave_curve, sx, sy);
                      }
 
-                     return Self->noise_sum<false, true>(Channel, px, py, fx, fy, stitch_width, stitch_height,
-                        wrap_x, wrap_y, 0, 0, pixel_phase, phase_period, pixel_persistence, pixel_lacunarity);
+                     return Self->noise_sum<false, true, Shaped>(Channel, px, py, fx, fy, stitch_width, stitch_height,
+                        wrap_x, wrap_y, 0, 0, pixel_phase, phase_period, pixel_persistence, pixel_lacunarity,
+                        octave_curve, sx, sy);
                   }
 
                   if (periodic) {
-                     return Self->noise_sum<true>(Channel, px, py, fx, fy, 0, 0, 0, 0,
-                        Self->PeriodX, Self->PeriodY, 0, 0, pixel_persistence, pixel_lacunarity);
+                     return Self->noise_sum<true, false, Shaped>(Channel, px, py, fx, fy, 0, 0, 0, 0,
+                        Self->PeriodX, Self->PeriodY, 0, 0, pixel_persistence, pixel_lacunarity, octave_curve, sx, sy);
                   }
 
-                  return Self->noise_sum(Channel, px, py, fx, fy, stitch_width, stitch_height, wrap_x, wrap_y,
-                     0, 0, 0, 0, pixel_persistence, pixel_lacunarity);
+                  return Self->noise_sum<false, false, Shaped>(Channel, px, py, fx, fy, stitch_width, stitch_height,
+                     wrap_x, wrap_y, 0, 0, 0, 0, pixel_persistence, pixel_lacunarity, octave_curve, sx, sy);
                };
 
                WritePixel(x, y, covered, sum, pixel_mapping);
@@ -712,12 +715,12 @@ static ERR TURBULENCEFX_Draw(extTurbulenceFX *Self, struct acDraw *Args)
       }
       else {
          const auto colours = Self->Colours.get();
-         const uint8_t a = dest_bitmap->ColourFormat->AlphaPos>>3;
-         const uint8_t r = dest_bitmap->ColourFormat->RedPos>>3;
-         const uint8_t g = dest_bitmap->ColourFormat->GreenPos>>3;
-         const uint8_t b = dest_bitmap->ColourFormat->BluePos>>3;
+         const uint8_t a = target->ColourFormat->AlphaPos>>3;
+         const uint8_t r = target->ColourFormat->RedPos>>3;
+         const uint8_t g = target->ColourFormat->GreenPos>>3;
+         const uint8_t b = target->ColourFormat->BluePos>>3;
          render([&](int X, int Y, bool Covered, auto Sum, const turbulence_mapping &PixelMapping) {
-            auto pixel = dest_bitmap->Data + std::ptrdiff_t(Y) * dest_bitmap->LineWidth + std::ptrdiff_t(X) * 4;
+            auto pixel = target->Data + std::ptrdiff_t(Y) * target->LineWidth + std::ptrdiff_t(X) * 4;
             if (not Covered) {
                pixel[r] = pixel[g] = pixel[b] = pixel[a] = 0;
                return;
@@ -738,14 +741,18 @@ static ERR TURBULENCEFX_Draw(extTurbulenceFX *Self, struct acDraw *Args)
             pixel[a] = Self->image_channel(Sum(3), PixelMapping);
          });
       }
-   }, PROCEDURAL_PIXEL_COST);
-   if (scalar or (not use_cache)) return ERR::Okay;
-   Self->CacheTransform = sampling;
-   Self->CacheDomain = domain;
-   Self->CacheRegion = region;
-   Self->CacheColourSpace = effect_colour_space(Self);
-   Self->Dirty = false;
-   return gfx::CopyArea(Self->Bitmap, Self->Target, BAF::NIL, 0, 0, width, height, 0, 0);
+   };
+
+   if (octave_curve.Program) {
+      filter_rows(width, 0, height, [&](int Start, int End) { draw_rows.operator()<true>(Start, End); },
+         PROCEDURAL_PIXEL_COST);
+   }
+   else {
+      filter_rows(width, 0, height, [&](int Start, int End) { draw_rows.operator()<false>(Start, End); },
+         PROCEDURAL_PIXEL_COST);
+   }
+
+   return ERR::Okay;
 }
 
 //********************************************************************************************************************
@@ -818,14 +825,6 @@ static ERR TURBULENCEFX_Init(extTurbulenceFX *Self)
 }
 
 //********************************************************************************************************************
-
-static void turbulence_modified(extTurbulenceFX *Self)
-{
-   Self->Dirty = true;
-   effect_modified(Self);
-}
-
-//********************************************************************************************************************
 // Writes an extension field.  Once initialised with an explicit SVG compliance, only the default value is accepted.
 
 template <class T> static ERR update_extension(extTurbulenceFX *Self, T &Field, T Value, T Default)
@@ -833,7 +832,7 @@ template <class T> static ERR update_extension(extTurbulenceFX *Self, T &Field, 
    if ((Value != Default) and Self->initialised() and svg_compliance(Self->Compliance)) return ERR::NoSupport;
    if (Field != Value) {
       Field = Value;
-      turbulence_modified(Self);
+      effect_modified(Self);
    }
    return ERR::Okay;
 }
@@ -847,7 +846,7 @@ static ERR update_origin(extTurbulenceFX *Self, Unit &Field, const Unit &Value)
    if ((Value.Value != 0) and Self->initialised() and svg_compliance(Self->Compliance)) return ERR::NoSupport;
    if ((Field.Value != Value.Value) or (Field.scaled() != Value.scaled())) {
       Field = Unit(Value.Value, Value.scaled() ? FD_SCALED : 0);
-      turbulence_modified(Self);
+      effect_modified(Self);
    }
    return ERR::Okay;
 }
@@ -909,7 +908,7 @@ static ERR TURBULENCEFX_SET_ColourMap(extTurbulenceFX *Self, const std::string_v
 {
    if ((not Value.empty()) and Self->initialised() and svg_compliance(Self->Compliance)) return ERR::NoSupport;
    if (auto error = set_colour_ramp_map(*Self, Value); error != ERR::Okay) return error;
-   turbulence_modified(Self);
+   effect_modified(Self);
    return ERR::Okay;
 }
 
@@ -923,7 +922,8 @@ The default, `INHERIT`, uses the @VectorScene.Compliance of the scene that owns 
 no scene.  An explicit value always overrides the scene.
 
 The extension fields are #Persistence, #Lacunarity, #Normalise, #Amplitude, #Offset, #OriginX, #OriginY, #Angle,
-#PeriodX, #PeriodY, #Phase, #PhasePeriod, #ColourMap, #Stops and the `BILLOW` and `RIDGED` values of #Type.  When the
+#PeriodX, #PeriodY, #Phase, #PhasePeriod, #ColourMap, #Stops, #OctaveProfile and the `BILLOW` and `RIDGED` values
+of #Type.  When the
 compliance is `SVG1` or `SVG2`, each extension field must remain at its default:
 
 <list type="bullet">
@@ -947,7 +947,7 @@ static ERR TURBULENCEFX_SET_Compliance(extTurbulenceFX *Self, FXC Value)
    if (Self->Compliance != Value) {
       Self->Compliance = Value;
       if (Self->Filter) Self->Filter->GraphRevision++;
-      turbulence_modified(Self);
+      effect_modified(Self);
    }
    return ERR::Okay;
 }
@@ -965,7 +965,7 @@ static ERR TURBULENCEFX_SET_FX(extTurbulenceFX *Self, double Value)
 {
    if ((not std::isfinite(Value)) or (Value < 0)) return ERR::InvalidValue;
    Self->FX = Value;
-   turbulence_modified(Self);
+   effect_modified(Self);
    return ERR::Okay;
 }
 
@@ -982,7 +982,7 @@ static ERR TURBULENCEFX_SET_FY(extTurbulenceFX *Self, double Value)
 {
    if ((not std::isfinite(Value)) or (Value < 0)) return ERR::InvalidValue;
    Self->FY = Value;
-   turbulence_modified(Self);
+   effect_modified(Self);
    return ERR::Okay;
 }
 
@@ -1028,6 +1028,19 @@ static ERR TURBULENCEFX_SET_Normalise(extTurbulenceFX *Self, int Value)
 /*********************************************************************************************************************
 
 -FIELD-
+OctaveCurve: Provides direct access to the @FilterCurve used by #OctaveProfile.
+
+Assign a curve to share it with other effects.  Assign NULL to clear the profile.
+
+-FIELD-
+OctaveProfile: Defines the response curve applied to each noise octave before summing.
+
+Assign an expression, preset, or `#name` reference to a @FilterCurve owned by this filter.  Reading returns the
+canonical expression.  The curve receives the signed Perlin sample mapped to the range 0 to 1.  Its output is
+centred on zero for `NOISE` and `BILLOW` and used directly for `TURBULENCE` and `RIDGED`.  Clear the field with an
+empty string to restore the default shaping for #Type.  The effect and its scene both require `NONE` compliance.
+
+-FIELD-
 Octaves: The numOctaves parameter for the noise function.
 
 Defaults to 1.  Runtime writes accept values from 0 to 30.
@@ -1038,7 +1051,7 @@ static ERR TURBULENCEFX_SET_Octaves(extTurbulenceFX *Self, int Value)
 {
    if (Self->initialised() and ((Value < 0) or (Value > 30))) return ERR::OutOfRange;
    Self->Octaves = Value;
-   turbulence_modified(Self);
+   effect_modified(Self);
    return ERR::Okay;
 }
 
@@ -1205,7 +1218,7 @@ static ERR TURBULENCEFX_SET_Seed(extTurbulenceFX *Self, int Value)
    if (Self->Seed IS Value) return ERR::Okay;
    Self->Seed = Value;
    if (Self->initialised()) build_turbulence_lattice(Self);
-   turbulence_modified(Self);
+   effect_modified(Self);
    return ERR::Okay;
 }
 
@@ -1231,7 +1244,7 @@ cases, copy the lattice vector from the opposite edge of the active area.
 static ERR TURBULENCEFX_SET_Stitch(extTurbulenceFX *Self, int Value)
 {
    Self->Stitch = Value;
-   turbulence_modified(Self);
+   effect_modified(Self);
    return ERR::Okay;
 }
 
@@ -1255,7 +1268,7 @@ static ERR TURBULENCEFX_SET_Stops(extTurbulenceFX *Self, std::span<const Gradien
 {
    if ((not Value.empty()) and Self->initialised() and svg_compliance(Self->Compliance)) return ERR::NoSupport;
    if (auto error = set_colour_ramp_stops(*Self, Value); error != ERR::Okay) return error;
-   turbulence_modified(Self);
+   effect_modified(Self);
    return ERR::Okay;
 }
 
@@ -1289,7 +1302,7 @@ static ERR TURBULENCEFX_SET_Type(extTurbulenceFX *Self, TB Value)
    if (Self->initialised() and svg_compliance(Self->Compliance) and
        ((Value IS TB::BILLOW) or (Value IS TB::RIDGED))) return ERR::NoSupport;
    Self->Type = Value;
-   turbulence_modified(Self);
+   effect_modified(Self);
    return ERR::Okay;
 }
 
@@ -1342,7 +1355,8 @@ ERR turbulence_xml(const extFilterEffect &Base, filter_xml_element &Element)
 {
    const auto &Effect = (const extTurbulenceFX &)Base;
    const bool extended = (Effect.Compliance IS FXC::NONE) or
-      ((turbulence_compliance(&Effect) IS VSC::NONE) and (turbulence_extension(&Effect) or has_param_maps(&Effect)));
+      ((turbulence_compliance(&Effect) IS VSC::NONE) and
+       (turbulence_extension(&Effect, false) or has_param_maps(&Effect)));
 
    if (not extended) {
       Element.Name = "feTurbulence";
@@ -1396,37 +1410,39 @@ ERR turbulence_xml(const extFilterEffect &Base, filter_xml_element &Element)
 #include "filter_turbulence_def.c"
 
 static const FieldArray clTurbulenceFXFields[] = {
-   { "FX",          FDF_DOUBLE|FDF_RW,         nullptr, TURBULENCEFX_SET_FX },
-   { "FY",          FDF_DOUBLE|FDF_RW,         nullptr, TURBULENCEFX_SET_FY },
-   { "Octaves",     FDF_INT|FDF_RW,            nullptr, TURBULENCEFX_SET_Octaves },
-   { "Seed",        FDF_INT|FDF_RW,            nullptr, TURBULENCEFX_SET_Seed },
-   { "Stitch",      FDF_INT|FDF_RW,            nullptr, TURBULENCEFX_SET_Stitch },
-   { "Type",        FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, TURBULENCEFX_SET_Type, &clTurbulenceFXTB },
-   { "OutputMode",  FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, TURBULENCEFX_SET_OutputMode, &clTurbulenceFXFOM },
-   { "Compliance",  FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, TURBULENCEFX_SET_Compliance, &clTurbulenceFXFXC },
-   { "Persistence", FDF_DOUBLE|FDF_RW,     nullptr, TURBULENCEFX_SET_Persistence },
-   { "Lacunarity",  FDF_DOUBLE|FDF_RW,     nullptr, TURBULENCEFX_SET_Lacunarity },
-   { "Amplitude",   FDF_DOUBLE|FDF_RW,     nullptr, TURBULENCEFX_SET_Amplitude },
-   { "Offset",      FDF_DOUBLE|FDF_RW,     nullptr, TURBULENCEFX_SET_Offset },
-   { "OriginX",     FDF_UNIT|FDF_RW,       nullptr, TURBULENCEFX_SET_OriginX },
-   { "OriginY",     FDF_UNIT|FDF_RW,       nullptr, TURBULENCEFX_SET_OriginY },
-   { "Angle",       FDF_DOUBLE|FDF_RW,     nullptr, TURBULENCEFX_SET_Angle },
-   { "ColourMap",   FDF_CPPSTRING|FDF_RW,  nullptr, TURBULENCEFX_SET_ColourMap },
-   { "Stops",       FDF_VECTOR|FDF_STRUCT|FDF_RW, nullptr, TURBULENCEFX_SET_Stops, "GradientStop" },
-   { "Normalise",   FDF_INT|FDF_RW,        nullptr, TURBULENCEFX_SET_Normalise },
-   { "PeriodX",     FDF_INT|FDF_RW,        nullptr, TURBULENCEFX_SET_PeriodX },
-   { "PeriodY",     FDF_INT|FDF_RW,        nullptr, TURBULENCEFX_SET_PeriodY },
-   { "PhasePeriod", FDF_INT|FDF_RW,        nullptr, TURBULENCEFX_SET_PhasePeriod },
-   { "Phase",       FDF_DOUBLE|FDF_RW,     nullptr, TURBULENCEFX_SET_Phase },
-   { "XMLDef",      FDF_VIRTUAL|FDF_CPPSTRING|FDF_STORE|FDF_R|FDF_PURE,      FILTEREFFECT_GET_XMLDef },
+   { "FX",            FDF_DOUBLE|FDF_RW, nullptr, TURBULENCEFX_SET_FX },
+   { "FY",            FDF_DOUBLE|FDF_RW, nullptr, TURBULENCEFX_SET_FY },
+   { "Octaves",       FDF_INT|FDF_RW, nullptr, TURBULENCEFX_SET_Octaves },
+   { "Seed",          FDF_INT|FDF_RW, nullptr, TURBULENCEFX_SET_Seed },
+   { "Stitch",        FDF_INT|FDF_RW, nullptr, TURBULENCEFX_SET_Stitch },
+   { "Type",          FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, TURBULENCEFX_SET_Type, &clTurbulenceFXTB },
+   { "OutputMode",    FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, TURBULENCEFX_SET_OutputMode, &clTurbulenceFXFOM },
+   { "Compliance",    FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, TURBULENCEFX_SET_Compliance, &clTurbulenceFXFXC },
+   { "Persistence",   FDF_DOUBLE|FDF_RW, nullptr, TURBULENCEFX_SET_Persistence },
+   { "Lacunarity",    FDF_DOUBLE|FDF_RW, nullptr, TURBULENCEFX_SET_Lacunarity },
+   { "Amplitude",     FDF_DOUBLE|FDF_RW, nullptr, TURBULENCEFX_SET_Amplitude },
+   { "Offset",        FDF_DOUBLE|FDF_RW, nullptr, TURBULENCEFX_SET_Offset },
+   { "OriginX",       FDF_UNIT|FDF_RW, nullptr, TURBULENCEFX_SET_OriginX },
+   { "OriginY",       FDF_UNIT|FDF_RW, nullptr, TURBULENCEFX_SET_OriginY },
+   { "Angle",         FDF_DOUBLE|FDF_RW, nullptr, TURBULENCEFX_SET_Angle },
+   { "ColourMap",     FDF_CPPSTRING|FDF_RW, nullptr, TURBULENCEFX_SET_ColourMap },
+   { "Stops",         FDF_VECTOR|FDF_STRUCT|FDF_RW, nullptr, TURBULENCEFX_SET_Stops, "GradientStop" },
+   { "Normalise",     FDF_INT|FDF_RW, nullptr, TURBULENCEFX_SET_Normalise },
+   { "PeriodX",       FDF_INT|FDF_RW, nullptr, TURBULENCEFX_SET_PeriodX },
+   { "PeriodY",       FDF_INT|FDF_RW, nullptr, TURBULENCEFX_SET_PeriodY },
+   { "PhasePeriod",   FDF_INT|FDF_RW, nullptr, TURBULENCEFX_SET_PhasePeriod },
+   { "Phase",         FDF_DOUBLE|FDF_RW, nullptr, TURBULENCEFX_SET_Phase },
+   { "OctaveProfile", FDF_VIRTUAL|FDF_CPPSTRING|FDF_RW, TURBULENCEFX_Profile::get_expression, TURBULENCEFX_Profile::set_expression },
+   { "OctaveCurve",   FDF_VIRTUAL|FDF_OBJECT|FDF_RW|FDF_PURE, TURBULENCEFX_Profile::get_curve, TURBULENCEFX_Profile::set_curve, CLASSID::FILTERCURVE },
+   { "XMLDef",        FDF_VIRTUAL|FDF_CPPSTRING|FDF_STORE|FDF_R|FDF_PURE,      FILTEREFFECT_GET_XMLDef },
    END_FIELD
 };
 
 //********************************************************************************************************************
 
-ERR init_turbulencefx(void)
+ERR init_turbulencefx(OBJECTPTR &Class)
 {
-   clTurbulenceFX = objMetaClass::create::global(
+   Class = objMetaClass::create::global(
       fl::BaseClassID(CLASSID::FILTEREFFECT),
       fl::ClassID(CLASSID::TURBULENCEFX),
       fl::Name("TurbulenceFX"),
@@ -1436,7 +1452,7 @@ ERR init_turbulencefx(void)
       fl::Size(sizeof(extTurbulenceFX)),
       fl::Path(MOD_PATH));
 
-   return clTurbulenceFX ? ERR::Okay : ERR::AddClass;
+   return Class ? ERR::Okay : ERR::AddClass;
 }
 
 //********************************************************************************************************************
@@ -1446,6 +1462,7 @@ filter_operation describe_turbulencefx(const extFilterEffect *Effect)
    return {
       .Inputs = filter_inputs::GENERATOR,
       .Format = ((const extTurbulenceFX *)Effect)->OutputMode IS FOM::HEIGHT ?
-                filter_surface_format::SCALAR_F32 : filter_surface_format::RGBA8
+                filter_surface_format::SCALAR_F32 : filter_surface_format::RGBA8,
+      .LocalCoordinates = true
    };
 }

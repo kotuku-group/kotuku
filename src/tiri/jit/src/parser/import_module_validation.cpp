@@ -347,6 +347,7 @@ ERR ImportModuleValidationSession::ensure_validated(
       }
       else if (not tiri::check_compatibility_records(records, tiri::runtime_versions(), &failure)) {
          node->Lookup.Cached.CacheHit = false;
+         node->Lookup.Cached.CacheMissReason = "version-clash";
          node->Lookup.Cached.Diagnostic = std::format(
             "unsatisfied {} dependency '{}' for '{}': running version {} fails comparison {}",
             failure.Domain, failure.Constraint->Original, failure.Owner, failure.Running->Text,
@@ -356,6 +357,7 @@ ERR ImportModuleValidationSession::ensure_validated(
 
    if (node->Lookup.Cached.CacheHit and not this->link_references(*node, payload)) {
       node->Lookup.Cached.CacheHit = false;
+      node->Lookup.Cached.CacheMissReason = "dependency-change";
       node->Lookup.Cached.Payload.clear();
    }
 

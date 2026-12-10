@@ -14,20 +14,20 @@ read from the rendered result of that source, so every particle of an entry shar
 selected at random in proportion to their weights.
 
 Particles are placed on a lattice of cells of #CellWidth by #CellHeight, anchored at #OriginX and #OriginY.  Each
-cell receives #Density particles on average, each displaced at random within its cell by up to #Jitter.  The
+cell receives #Density candidates on average, each displaced at random within its cell by up to #Jitter.  The
 longest side of each particle is #Size, varied by #SizeJitter, and the motif's aspect ratio is preserved unless
 #AspectJitter is set.  #Rotation and #RotationJitter turn each particle about its centre, and #FlipX and #FlipY
 mirror a random share of the particles so that asymmetric motifs appear in both orientations.  #Opacity, #Tint and
 #TintAmount control each particle's appearance, and #HueJitter, #ChromaJitter and #LightJitter vary each particle's
 colour in the OKLCH colour space, so that a single motif can yield natural variation in foliage, minerals and
-confetti.  Overlapping particles are stacked in a random order that is fixed by #Seed.
+confetti.  #Spacing controls overlap within each layer.  Overlapping particles are stacked in a random order that
+is fixed by #Seed.
 
 #Density, #Size, #Rotation, #Opacity, #TintAmount, #HueJitter, #ChromaJitter, #LightJitter, #SizeJitter,
 #RotationJitter and #AspectJitter accept parameter maps through @FilterEffect.SetKey().  For example,
-`fx.acSetKey('Density', 'noise 0 3')` binds the particle density.  Each map is sampled once at a
+`fx.acSetKey('Density', 'noise 0 3')` binds the particle density.  Each map is sampled at a
 particle's centre, before the particle's random variation is applied, so a particle is never cut by a change in the
-map.  Raising the mapped density adds particles without moving existing ones.  Percentages in a mapped size refer to
-the normalised diagonal of the filter region, as for #Size.
+map.  Percentages in a mapped size refer to the normalised diagonal of the filter region, as for #Size.
 
 Particles are drawn over #BkgdFilter, which can be an earlier effect or a standard source, or over the solid
 #BkgdColour, which is transparent by default.
@@ -36,8 +36,8 @@ Set #OutputMode to `HEIGHT` to produce a floating-point height map instead of a 
 aggregate, pebbles and flakes can be lit directly by @LightingFX.  Each particle contributes the alpha of its motif as
 its height, and overlapping particles stack.  See #OutputMode.
 
-All placement decisions are a function of #Seed and the cell coordinates alone, so clipped, partial and full
-redraws produce identical pixels.
+Particle placement and overlap decisions are deterministic, so clipped, partial and full redraws produce identical
+pixels.
 
 Lengths are in primitive units.  Percentages in #CellWidth and #OriginX refer to the width of the filter region, and
 percentages in #CellHeight and #OriginY refer to its height.  Percentages in #Size refer to the normalised diagonal of
@@ -47,22 +47,11 @@ primitive subregion, which is the filter region unless X, Y, Width and Height ar
 In SVG, the effect is declared with the `xvg:feScatter` element, its motifs with `xvg:particle` children and its
 parameter maps with `xvg:param` children.  See #XMLDef and the @SVG class for the attributes.
 
-Rendering cost grows with the number of particles and the area each one covers.  The draw fails with
-`ERR::OutOfRange` rather than dropping particles if more than one million cells or 250,000 particles would be
-processed.
+Rendering cost grows with the number of particles and the area each one covers.  Draw fails with `ERR::OutOfRange`
+if more than one million cells or 250,000 drawn particles would be processed.  With #Spacing, each layer may use
+up to one million candidate footprints.
 
 -END-
-
-TODO: Optional overlap prevention through a minimum particle distance (for example a `Spacing` field, as a fraction of
-each particle's radius).  Candidates are generated per cell with no knowledge of their neighbours, so overlap can
-currently only be avoided with `Density <= 1` and `sqrt(2) * Size * (1 + SizeJitter) <= (1 - Jitter) * cell`.  A
-clip-invariant implementation would generate every candidate in the surrounding cells (enough to cover the largest
-possible particle reach) and reject a candidate whose footprint comes within the minimum distance of a neighbour with
-a higher priority, using the existing per-candidate hash (such as the stacking key) as the priority, in the manner of
-hash-ordered Poisson disc sampling.  Points to resolve: rejection removes particles, so the effective density falls
-below `Density` and changes where parameter maps vary the density or size; whether the test spans all `Layers` or only
-particles of the same layer; periodic wrapping of neighbour cells; distance measured between bounding circles or
-oriented rectangles; and the extra cost of generating neighbour candidates.
 
 *********************************************************************************************************************/
 
@@ -109,6 +98,9 @@ static constexpr std::array glScatterParams {
       filter_param_kind::DOUBLE, filter_param_cadence::POINT, 0.0, SCATTER_MAX_ASPECT, FEM::CLAMP }
 };
 
+static ERR bind_scatter_xml(const extFilterEffect &Effect, filter_xml_element &Element,
+   const filter_positions &Positions, size_t Consumer, std::span<filter_xml_element> Graph);
+
 class extScatterFX : public extFilterEffect {
    public:
    static constexpr CLASSID CLASS_ID = CLASSID::SCATTERFX;
@@ -138,6 +130,7 @@ class extScatterFX : public extFilterEffect {
    double FlipY = 0.0;
    double LayerScale = 0.5;
    double LayerOpacity = 0.5;
+   double Spacing = 0.0;
    FRGB BkgdColour = { 0.0f, 0.0f, 0.0f, 0.0f };
    FRGB Tint = { 1.0f, 1.0f, 1.0f, 1.0f };
    OP BlendMode = OP::OVER;
@@ -151,11 +144,14 @@ class extScatterFX : public extFilterEffect {
    std::vector<objFilterEffect *> Producers; // Resolved EffectID of each REFERENCE entry, otherwise null
 
    std::array<filter_named_input, 1> MapInputs = {{
-      { "Background", { .ContributesRegion = false, .Optional = true, .ValidateProducerFormat = true } }
+      { "Background", { .ContributesRegion = false, .Optional = true, .ValidateProducerFormat = true },
+         "background" }
    }};
    filter_named_input &BackgroundInput = MapInputs[0];
    filter_effect_extension Extension = {
-      std::span(MapInputs), filter_surface_format::RGBA8, nullptr, glScatterParams
+      .Inputs = MapInputs,
+      .Params = glScatterParams,
+      .BindXML = bind_scatter_xml
    };
 
    extScatterFX(objMetaClass *ClassPtr, OBJECTID ObjectID) noexcept : extFilterEffect(ClassPtr, ObjectID) {
@@ -187,9 +183,15 @@ struct scatter_image {
 };
 
 static ERR scatter_prepare_image(extScatterFX *Self, const filter_surface_view &Raw, bool WorkingLinear,
-   scatter_image &Image)
+   scatter_image &Image, bool AlphaOnly = false)
 {
    if ((not Raw.Bitmap) or (Raw.Bitmap->BytesPerPixel != 4)) return ERR::InvalidState;
+
+   if (AlphaOnly) {
+      Image.View = Raw;
+      Image.A = Raw.Bitmap->ColourFormat->AlphaPos >> 3;
+      return ERR::Okay;
+   }
 
    filter_surface_view view;
    if (auto error = working_input(Self, Raw, Raw.Encoding, filter_alpha::STRAIGHT, view); error != ERR::Okay) {
@@ -216,8 +218,33 @@ static ERR scatter_prepare_image(extScatterFX *Self, const filter_surface_view &
 }
 
 //********************************************************************************************************************
-// A mipmap level of a motif, in premultiplied float RGBA of the working colour space.  Level 0 is not stored: it is
-// read directly from the motif's source.
+// Bilinear interpolation of four premultiplied RGBA or alpha taps, shared by source pixels and mip levels.
+
+template<int Channels = 4>
+static inline void scatter_bilerp(const float *P00, const float *P10, const float *P01, const float *P11,
+   float TX, float TY, float *Output)
+{
+#ifdef FILTER_SSE2
+   if constexpr (Channels IS 4) {
+      const auto tx = _mm_set1_ps(TX), ty = _mm_set1_ps(TY);
+      const auto p00 = _mm_loadu_ps(P00), p10 = _mm_loadu_ps(P10);
+      const auto p01 = _mm_loadu_ps(P01), p11 = _mm_loadu_ps(P11);
+      const auto top = _mm_add_ps(p00, _mm_mul_ps(_mm_sub_ps(p10, p00), tx));
+      const auto bottom = _mm_add_ps(p01, _mm_mul_ps(_mm_sub_ps(p11, p01), tx));
+      _mm_storeu_ps(Output, _mm_add_ps(top, _mm_mul_ps(_mm_sub_ps(bottom, top), ty)));
+      return;
+   }
+#endif
+   for (int c = 0; c < Channels; c++) {
+      const float top = P00[c] + ((P10[c] - P00[c]) * TX);
+      const float bottom = P01[c] + ((P11[c] - P01[c]) * TX);
+      Output[c] = top + ((bottom - top) * TY);
+   }
+}
+
+//********************************************************************************************************************
+// A mipmap level of a motif, in premultiplied float RGBA of the working colour space or float alpha for HEIGHT.
+// Level 0 is read directly from the source.
 
 struct scatter_mip {
    const float *Data = nullptr;
@@ -237,25 +264,113 @@ struct scatter_motif {
    std::vector<scatter_mip> Mips;    // Dimensions of every level; data for levels 1+ once built
    bool NeedsMips = false;           // True if a particle samples a level above 0
    bool HasPixels = false;
+   bool ConvertEncoding = false;    // Colour conversion follows source-space bilinear sampling
 
-   // Reads the motif at a sample index as straight-alpha bytes.
-
-   void read(uint8_t *Bytes, double X, double Y, bool Nearest) const {
-      if (Resolver) Sampler.sample(Bytes, X, Y, *Resolver, Nearest, Image.A);
-      else if (Nearest) Sampler.sample<filter_interpolation::NEAREST, FEM::CLAMP>(Bytes, X, Y, FEM::CLAMP, Image.A);
-      else Sampler.sample<filter_interpolation::BILINEAR, FEM::CLAMP>(Bytes, X, Y, FEM::CLAMP, Image.A);
+   bool has_alpha() const {
+      for (int y = Sampler.Top; y < Sampler.Bottom; y++) {
+         const auto row = Image.View.row(y);
+         for (int x = Sampler.Left; x < Sampler.Right; x++) {
+            if (row[std::ptrdiff_t(x) * 4 + Image.A] and ((not Resolver) or Resolver->inside(x, y))) return true;
+         }
+      }
+      return false;
    }
 
-   // Reads the motif at a sample index as premultiplied working-space RGBA.
+   template<int Channels = 4> void decode(const uint8_t *Pixel, float *Output) const {
+      const float alpha = float(Pixel[Image.A]) * (1.0f / 255.0f);
+      if constexpr (Channels IS 4) {
+         Output[0] = Image.ToWorking[Pixel[Image.R]] * alpha;
+         Output[1] = Image.ToWorking[Pixel[Image.G]] * alpha;
+         Output[2] = Image.ToWorking[Pixel[Image.B]] * alpha;
+      }
+      Output[Channels - 1] = alpha;
+   }
 
-   void read(float *Output, double X, double Y, bool Nearest) const {
+   template<bool Resolved> const uint8_t * tap(int64_t X, int64_t Y) const {
+      if constexpr (Resolved) {
+         if (Resolver->resolve(X, Y, Sampler.Left, Sampler.Top, Sampler.Right, Sampler.Bottom)) {
+            return Sampler.pixel(X, Y);
+         }
+         return nullptr;
+      }
+      else return Sampler.pixel(X, Y, FEM::CLAMP);
+   }
+
+   // Interpolates premultiplied source taps in the working colour space.
+
+   template<bool Resolved, int Channels = 4> void bilinear(float *Output, double X, double Y) const {
+      if (not filter_addressable(X, Y)) {
+         std::fill_n(Output, Channels, 0.0f);
+         return;
+      }
+
+      float taps[4][Channels];
+      if constexpr (Resolved) {
+         const auto x = int64_t(std::floor(X)), y = int64_t(std::floor(Y));
+         auto read_tap = [&](int64_t TX, int64_t TY, float *Value) {
+            if (const auto pixel = tap<true>(TX, TY)) decode<Channels>(pixel, Value);
+            else std::fill_n(Value, Channels, 0.0f);
+         };
+         read_tap(x, y, taps[0]);
+         const float tx = float(X - double(x)), ty = float(Y - double(y));
+         if ((tx IS 0) and (ty IS 0)) {
+            std::copy_n(taps[0], Channels, Output);
+            return;
+         }
+         read_tap(x + 1, y, taps[1]);
+         read_tap(x, y + 1, taps[2]);
+         read_tap(x + 1, y + 1, taps[3]);
+         scatter_bilerp<Channels>(taps[0], taps[1], taps[2], taps[3], tx, ty, Output);
+      }
+      else {
+         X = std::clamp(X, double(Sampler.Left), double(Sampler.Right - 1));
+         Y = std::clamp(Y, double(Sampler.Top), double(Sampler.Bottom - 1));
+         const int x = int(std::floor(X)), y = int(std::floor(Y));
+         const auto pixel = Sampler.Data + std::ptrdiff_t(y) * Sampler.Stride + std::ptrdiff_t(x) * 4;
+         const int dx = (x < Sampler.Right - 1) ? 4 : 0, dy = (y < Sampler.Bottom - 1) ? Sampler.Stride : 0;
+         decode<Channels>(pixel, taps[0]);
+         decode<Channels>(pixel + dx, taps[1]);
+         decode<Channels>(pixel + dy, taps[2]);
+         decode<Channels>(pixel + dy + dx, taps[3]);
+         scatter_bilerp<Channels>(taps[0], taps[1], taps[2], taps[3], float(X - x), float(Y - y), Output);
+      }
+   }
+
+   template<bool Nearest> void read(float *Output, double X, double Y) const {
+      if constexpr (not Nearest) {
+         if (not ConvertEncoding) {
+            if (Resolver) bilinear<true>(Output, X, Y);
+            else bilinear<false>(Output, X, Y);
+            return;
+         }
+      }
+
+      // A nonlinear conversion must follow interpolation to preserve the appearance of mixed-encoding motifs.
+
       uint8_t bytes[4];
-      read(bytes, X, Y, Nearest);
-      const float alpha = float(bytes[Image.A]) * (1.0f / 255.0f);
-      Output[0] = Image.ToWorking[bytes[Image.R]] * alpha;
-      Output[1] = Image.ToWorking[bytes[Image.G]] * alpha;
-      Output[2] = Image.ToWorking[bytes[Image.B]] * alpha;
-      Output[3] = alpha;
+      if (Resolver) Sampler.sample(bytes, X, Y, *Resolver, Nearest, Image.A);
+      else {
+         constexpr auto interpolation = Nearest ? filter_interpolation::NEAREST : filter_interpolation::BILINEAR;
+         Sampler.sample<interpolation, FEM::CLAMP>(bytes, X, Y, FEM::CLAMP, Image.A);
+      }
+      decode(bytes, Output);
+   }
+
+   template<bool Nearest, bool Resolved> float alpha_sample(double X, double Y) const {
+      if constexpr (Nearest) {
+         if (not filter_addressable(X, Y)) return 0.0f;
+         const auto pixel = tap<Resolved>(int64_t(std::nearbyint(X)), int64_t(std::nearbyint(Y)));
+         return pixel ? float(pixel[Image.A]) * (1.0f / 255.0f) : 0.0f;
+      }
+      else {
+         float alpha;
+         bilinear<Resolved, 1>(&alpha, X, Y);
+         return alpha;
+      }
+   }
+
+   template<bool Nearest> float read_alpha(double X, double Y) const {
+      return Resolver ? alpha_sample<Nearest, true>(X, Y) : alpha_sample<Nearest, false>(X, Y);
    }
 };
 
@@ -266,14 +381,13 @@ struct scatter_instance {
    agg::trans_affine ToSample; // Local pixel coordinates to sample indices of the motif
    double FootprintU, FootprintV; // Width of one pixel in UV units, for edge anti-aliasing
    float Opacity;
-   scatter_colour_shift Shift; // OKLCH variation, if Colour is true
    float TintR, TintG, TintB;  // Multipliers in the working colour space
    float MipMix;               // Weight of MipUpper relative to MipLower
    int Left, Top, Right, Bottom; // Half-open pixel bounds, clipped to the bitmap
    uint32_t Motif;
+   uint32_t ShiftIndex = 0;   // One-based index of an optional OKLCH shift
    int8_t MipLower, MipUpper;  // Mipmap levels, if Mip is true
    bool Mip;                   // True if the particle is minified enough to sample mipmaps
-   bool Colour;                // True if the particle's colour is shifted in OKLCH
    bool FlipX, FlipY;          // Reflections to apply when sampling mipmaps
 };
 
@@ -284,25 +398,23 @@ struct scatter_band {
    int Top, Bottom, Width;
    bool Nearest;
    bool LinearRGB;             // True if the working colour space is linear RGB
+   int OriginX;                // Pixel grid origin for scanline stepping
 };
 
 //********************************************************************************************************************
 // Bilinear sample of a mipmap level at a UV position, clamped to the level's edge texels.
 
+template<int Channels = 4>
 static void scatter_mip_sample(const scatter_mip &Level, double U, double V, float *Output)
 {
    const double x = std::clamp((U * Level.Width) - 0.5, 0.0, double(Level.Width - 1));
    const double y = std::clamp((V * Level.Height) - 0.5, 0.0, double(Level.Height - 1));
    const int x0 = int(x), y0 = int(y);
    const int x1 = std::min(x0 + 1, Level.Width - 1), y1 = std::min(y0 + 1, Level.Height - 1);
-   const float tx = float(x - double(x0)), ty = float(y - double(y0));
-   const auto row0 = Level.Data + std::ptrdiff_t(y0) * Level.Width * 4;
-   const auto row1 = Level.Data + std::ptrdiff_t(y1) * Level.Width * 4;
-   for (int c = 0; c < 4; c++) {
-      const float top = row0[x0 * 4 + c] + ((row0[x1 * 4 + c] - row0[x0 * 4 + c]) * tx);
-      const float bottom = row1[x0 * 4 + c] + ((row1[x1 * 4 + c] - row1[x0 * 4 + c]) * tx);
-      Output[c] = top + ((bottom - top) * ty);
-   }
+   const auto row0 = Level.Data + std::ptrdiff_t(y0) * Level.Width * Channels;
+   const auto row1 = Level.Data + std::ptrdiff_t(y1) * Level.Width * Channels;
+   scatter_bilerp<Channels>(row0 + x0 * Channels, row0 + x1 * Channels, row1 + x0 * Channels, row1 + x1 * Channels,
+      float(x - x0), float(y - y0), Output);
 }
 
 //********************************************************************************************************************
@@ -328,13 +440,14 @@ static void scatter_plan_mips(scatter_motif &Motif)
 // Builds mipmap levels 1 and above.  Level 1 averages the source at the centres of the level 0 texels it covers, and
 // each further level box filters the one before it.  Storage is charged to the draw's surface budget.
 
+template<int Channels>
 static ERR scatter_build_mips(extScatterFX *Self, scatter_motif &Motif)
 {
    if (Motif.Mips.size() < 2) return ERR::Okay;
 
    size_t total = 0;
    for (size_t l = 1; l < Motif.Mips.size(); l++) {
-      total += size_t(Motif.Mips[l].Width) * size_t(Motif.Mips[l].Height) * 4;
+      total += size_t(Motif.Mips[l].Width) * size_t(Motif.Mips[l].Height) * Channels;
    }
 
    float *data;
@@ -344,127 +457,318 @@ static ERR scatter_build_mips(extScatterFX *Self, scatter_motif &Motif)
    for (size_t l = 1; l < Motif.Mips.size(); l++) {
       auto &level = Motif.Mips[l];
       level.Data = data;
-      data += size_t(level.Width) * size_t(level.Height) * 4;
+      data += size_t(level.Width) * size_t(level.Height) * Channels;
    }
 
-   // Level 1, from the source.
-
-   auto dest = (float *)Motif.Mips[1].Data;
-   for (int y = 0; y < Motif.Mips[1].Height; y++) {
-      for (int x = 0; x < Motif.Mips[1].Width; x++, dest += 4) {
-         float sum[4] = { 0, 0, 0, 0 };
-         int count = 0;
-         for (int ty = y * 2; ty < std::min(y * 2 + 2, base_h); ty++) {
-            for (int tx = x * 2; tx < std::min(x * 2 + 2, base_w); tx++) {
-               double sx = (double(tx) + 0.5) / double(base_w), sy = (double(ty) + 0.5) / double(base_h);
-               Motif.UVToSample.transform(&sx, &sy);
-               float texel[4];
-               Motif.read(texel, sx, sy, false);
-               for (int c = 0; c < 4; c++) sum[c] += texel[c];
-               count++;
-            }
-         }
-         const float scale = 1.0f / float(std::max(count, 1));
-         for (int c = 0; c < 4; c++) dest[c] = sum[c] * scale;
-      }
-   }
-
-   // Further levels, from the level before.
-
-   for (size_t l = 2; l < Motif.Mips.size(); l++) {
-      const auto &src = Motif.Mips[l - 1];
-      auto out = (float *)Motif.Mips[l].Data;
-      for (int y = 0; y < Motif.Mips[l].Height; y++) {
-         for (int x = 0; x < Motif.Mips[l].Width; x++, out += 4) {
-            float sum[4] = { 0, 0, 0, 0 };
+   auto box_level = [](const scatter_mip &Level, int Width, int Height, const auto &Read) {
+      auto out = (float *)Level.Data;
+      for (int y = 0; y < Level.Height; y++) {
+         for (int x = 0; x < Level.Width; x++, out += Channels) {
+            float sum[Channels] = {};
             int count = 0;
-            for (int ty = y * 2; ty < std::min(y * 2 + 2, src.Height); ty++) {
-               for (int tx = x * 2; tx < std::min(x * 2 + 2, src.Width); tx++) {
-                  const auto texel = src.Data + (std::ptrdiff_t(ty) * src.Width + tx) * 4;
-                  for (int c = 0; c < 4; c++) sum[c] += texel[c];
+            for (int ty = y * 2; ty < std::min(y * 2 + 2, Height); ty++) {
+               for (int tx = x * 2; tx < std::min(x * 2 + 2, Width); tx++) {
+                  float texel[Channels];
+                  Read(tx, ty, texel);
+                  for (int c = 0; c < Channels; c++) sum[c] += texel[c];
                   count++;
                }
             }
-            const float scale = 1.0f / float(std::max(count, 1));
-            for (int c = 0; c < 4; c++) out[c] = sum[c] * scale;
+            const float scale = 1.0f / float(count);
+            for (int c = 0; c < Channels; c++) out[c] = sum[c] * scale;
          }
       }
+   };
+
+   // Axis-aligned unit steps with integer sample centres can box filter the source texels directly.  Fractional
+   // alignment, scaling and transformed regions use their mapped level 0 sample positions.
+
+   const auto &map = Motif.UVToSample;
+   const double x0 = map.tx + std::copysign(0.5, map.sx), y0 = map.ty + std::copysign(0.5, map.sy);
+   if ((not Motif.Resolver) and (std::abs(map.sx) IS base_w) and (std::abs(map.sy) IS base_h) and
+       filter_addressable(x0, y0) and (x0 IS std::floor(x0)) and (y0 IS std::floor(y0))) {
+      const int dx = (map.sx < 0) ? -1 : 1, dy = (map.sy < 0) ? -1 : 1;
+      box_level(Motif.Mips[1], base_w, base_h, [&](int X, int Y, float *Output) {
+         const auto pixel = Motif.Sampler.pixel(int64_t(x0) + X * dx, int64_t(y0) + Y * dy, FEM::CLAMP);
+         Motif.decode<Channels>(pixel, Output);
+      });
+   }
+   else {
+      box_level(Motif.Mips[1], base_w, base_h, [&](int X, int Y, float *Output) {
+         double sx = (double(X) + 0.5) / base_w, sy = (double(Y) + 0.5) / base_h;
+         map.transform(&sx, &sy);
+         if constexpr (Channels IS 1) *Output = Motif.read_alpha<false>(sx, sy);
+         else Motif.read<false>(Output, sx, sy);
+      });
+   }
+
+   for (size_t l = 2; l < Motif.Mips.size(); l++) {
+      const auto &src = Motif.Mips[l - 1];
+      box_level(Motif.Mips[l], src.Width, src.Height, [&](int X, int Y, float *Output) {
+         std::copy_n(src.Data + (std::ptrdiff_t(Y) * src.Width + X) * Channels, Channels, Output);
+      });
    }
 
    return ERR::Okay;
 }
 
 //********************************************************************************************************************
-// Samples a particle at a pixel centre as premultiplied working-space RGBA and computes its edge coverage there.
-// Returns false if the pixel centre lies outside of the particle.
+// Intersect a continuous scanline interval with the bounds of one UV axis.  X is a pixel index and Origin is the
+// value at the centre of pixel zero.  The caller expands the support and insets the interior for round-off.
 
-static inline bool scatter_sample_particle(const scatter_band &Band, const scatter_instance &Instance,
-   const scatter_motif &Motif, double PX, double PY, float *Output, float &Coverage)
+struct scatter_span {
+   double First, Last;
+
+   void intersect(double Origin, double Step, double Inverse, double Min, double Max) {
+      if ((Min > Max) or ((Step IS 0) and ((Origin < Min) or (Origin > Max)))) {
+         Last = -std::numeric_limits<double>::infinity();
+      }
+      else if (Step != 0) {
+         const double lo = std::isfinite(Inverse) ? (Min - Origin) * Inverse : (Min - Origin) / Step;
+         const double hi = std::isfinite(Inverse) ? (Max - Origin) * Inverse : (Max - Origin) / Step;
+         First = std::max(First, (Step > 0) ? lo : hi);
+         Last = std::min(Last, (Step > 0) ? hi : lo);
+      }
+   }
+
+   bool valid() const { return First <= Last; }
+};
+
+//********************************************************************************************************************
+// Draws the portions of each row that intersect the particle.  The full-coverage span skips the edge calculation.
+
+template<int Channels, bool Nearest, class PIXEL>
+static void scatter_rasterise(const scatter_band &Band, const scatter_instance &Instance, const PIXEL &Plot)
 {
    const auto &uv = Instance.ToUV;
    const auto &st = Instance.ToSample;
-   const double u = (uv.sx * PX) + (uv.shx * PY) + uv.tx;
-   const double v = (uv.shy * PX) + (uv.sy * PY) + uv.ty;
+   const double inv_du = (uv.sx != 0) ? 1.0 / uv.sx : 0.0;
+   const double inv_dv = (uv.shy != 0) ? 1.0 / uv.shy : 0.0;
+   const double half_u = Nearest ? 0.0 : 0.5 * Instance.FootprintU;
+   const double half_v = Nearest ? 0.0 : 0.5 * Instance.FootprintV;
+   if ((not std::isfinite(half_u)) or (not std::isfinite(half_v))) return;
+   const double inv_u = (half_u > 0) ? 1.0 / Instance.FootprintU : 0.0;
+   const double inv_v = (half_v > 0) ? 1.0 / Instance.FootprintV : 0.0;
+   const int y0 = std::max(Band.Top, Instance.Top), y1 = std::min(Band.Bottom, Instance.Bottom);
+   const double right = Instance.Right - 1;
 
-   double coverage;
-   if (Band.Nearest) {
-      if ((u < 0) or (u >= 1) or (v < 0) or (v >= 1)) return false;
-      coverage = 1.0;
-   }
-   else {
-      coverage = scatter_edge_coverage(u, Instance.FootprintU);
-      if (coverage <= 0) return false;
-      coverage *= scatter_edge_coverage(v, Instance.FootprintV);
-      if (coverage <= 0) return false;
-   }
+   auto edge = [](double T, double Half, double Width, double InvWidth) {
+      if (not (Half > 0) or not std::isfinite(InvWidth)) return scatter_edge_coverage(T, Width);
+      const double low = std::max(T - Half, 0.0), high = std::min(T + Half, 1.0);
+      return std::clamp((high - low) * InvWidth, 0.0, 1.0);
+   };
 
-   if (Instance.Mip) {
-      const double sample_u = Instance.FlipX ? 1.0 - u : u;
-      const double sample_v = Instance.FlipY ? 1.0 - v : v;
-      if (Instance.MipLower IS 0) {
-         const double sx = (st.sx * PX) + (st.shx * PY) + st.tx;
-         const double sy = (st.shy * PX) + (st.sy * PY) + st.ty;
-         Motif.read(Output, sx, sy, false);
+   for (int y = y0; y < y1; y++) {
+      const double py = filter_pixel_centre(y);
+      const double uy = uv.shx * py, vy = uv.sy * py;
+      const double u0 = (uv.sx * 0.5) + uy + uv.tx, v0 = (uv.shy * 0.5) + vy + uv.ty;
+      constexpr double roundoff = 8 * std::numeric_limits<double>::epsilon();
+      const double eu = roundoff * (1.0 + std::abs(uy) + std::abs(uv.tx) + std::abs(uv.sx) * right);
+      const double ev = roundoff * (1.0 + std::abs(vy) + std::abs(uv.ty) + std::abs(uv.shy) * right);
+      scatter_span support { double(Instance.Left), right };
+      support.intersect(u0, uv.sx, inv_du, -half_u - eu, 1.0 + half_u + eu);
+      support.intersect(v0, uv.shy, inv_dv, -half_v - ev, 1.0 + half_v + ev);
+      if (not support.valid()) continue;
+      const int first = int(std::ceil(support.First)), end = int(std::floor(support.Last)) + 1;
+      if (first >= end) continue;
+
+      scatter_span interior { double(first), double(end - 1) };
+      interior.intersect(u0, uv.sx, inv_du, half_u + eu, 1.0 - half_u - eu);
+      interior.intersect(v0, uv.shy, inv_dv, half_v + ev, 1.0 - half_v - ev);
+
+      auto dest = Band.Buffer + (std::ptrdiff_t(y - Band.Top) * Band.Width + first) * Channels;
+      const double sample_row_x = st.shx * py, sample_row_y = st.sy * py;
+      double u, v, sx, sy;
+      auto seed = [&](int X) {
+         const double px = filter_pixel_centre(X);
+         u = (uv.sx * px) + uy + uv.tx;
+         v = (uv.shy * px) + vy + uv.ty;
+         sx = (st.sx * px) + sample_row_x + st.tx;
+         sy = (st.shy * px) + sample_row_y + st.ty;
+      };
+      auto step = [&]() {
+         u += uv.sx;
+         v += uv.shy;
+         sx += st.sx;
+         sy += st.shy;
+      };
+
+      // Align the DDA restart to the pixel grid.  A clip through a block uses the same preceding steps.
+
+      constexpr int block_size = 16;
+      const int phase = int((uint32_t(first) + uint32_t(Band.OriginX)) % block_size);
+      int next_block = first + block_size - phase;
+      if constexpr (not Nearest) {
+         seed(first - phase);
+         for (int i = 0; i < phase; i++) step();
       }
-      else scatter_mip_sample(Motif.Mips[Instance.MipLower], sample_u, sample_v, Output);
 
-      if (Instance.MipMix > 0) {
-         float upper[4];
-         scatter_mip_sample(Motif.Mips[Instance.MipUpper], sample_u, sample_v, upper);
-         for (int c = 0; c < 4; c++) Output[c] += (upper[c] - Output[c]) * Instance.MipMix;
+      auto draw = [&]<bool Interior>(int Left, int Right) {
+         int x = Left;
+         while (x < Right) {
+            if constexpr (not Nearest) {
+               if (x IS next_block) {
+                  seed(x);
+                  next_block += block_size;
+               }
+            }
+
+            const int block_end = Nearest ? Right : std::min(Right, next_block);
+            for (; x < block_end; x++, dest += Channels) {
+               if constexpr (Nearest) {
+                  // Evaluate point samples directly to preserve exact source and coverage ties.
+
+                  const double centre = filter_pixel_centre(x);
+                  if constexpr (not Interior) {
+                     const double nu = (uv.sx * centre) + uy + uv.tx;
+                     const double nv = (uv.shy * centre) + vy + uv.ty;
+                     if ((nu < 0) or (nu >= 1) or (nv < 0) or (nv >= 1)) continue;
+                  }
+                  Plot(dest, 0.0, 0.0, (st.sx * centre) + sample_row_x + st.tx,
+                     (st.shy * centre) + sample_row_y + st.ty, 1.0f);
+               }
+               else {
+                  float coverage = 1.0f;
+                  if constexpr (not Interior) {
+                     const double cu = edge(u, half_u, Instance.FootprintU, inv_u);
+                     const double cv = edge(v, half_v, Instance.FootprintV, inv_v);
+                     coverage = float(cu * cv);
+                  }
+                  if (coverage > 0) Plot(dest, u, v, sx, sy, coverage);
+                  step();
+               }
+            }
+         }
+      };
+
+      if (interior.valid()) {
+         const int middle = int(std::ceil(interior.First));
+         const int after = std::max(middle, int(std::floor(interior.Last)) + 1);
+         draw.template operator()<false>(first, middle);
+         draw.template operator()<true>(middle, after);
+         draw.template operator()<false>(after, end);
       }
+      else draw.template operator()<false>(first, end);
    }
-   else {
-      const double sx = (st.sx * PX) + (st.shx * PY) + st.tx;
-      const double sy = (st.shy * PX) + (st.sy * PY) + st.ty;
-      Motif.read(Output, sx, sy, Band.Nearest);
-   }
-
-   Coverage = float(coverage);
-   return true;
 }
+
+//********************************************************************************************************************
+// Samples a particle as premultiplied working-space RGBA or alpha alone for HEIGHT.
+
+template<bool Nearest, int Channels = 4>
+static inline void scatter_sample_particle(const scatter_instance &Instance, const scatter_motif &Motif,
+   double U, double V, double SX, double SY, float *Output)
+{
+   auto read_texel = [&]() {
+      if constexpr (Channels IS 1) *Output = Motif.read_alpha<Nearest>(SX, SY);
+      else Motif.read<Nearest>(Output, SX, SY);
+   };
+   if (Nearest or not Instance.Mip) {
+      read_texel();
+      return;
+   }
+
+   const double sample_u = Instance.FlipX ? 1.0 - U : U;
+   const double sample_v = Instance.FlipY ? 1.0 - V : V;
+   if (Instance.MipLower IS 0) read_texel();
+   else scatter_mip_sample<Channels>(Motif.Mips[Instance.MipLower], sample_u, sample_v, Output);
+
+   if (Instance.MipMix > 0) {
+      float upper[Channels];
+      scatter_mip_sample<Channels>(Motif.Mips[Instance.MipUpper], sample_u, sample_v, upper);
+      for (int c = 0; c < Channels; c++) Output[c] += (upper[c] - Output[c]) * Instance.MipMix;
+   }
+}
+
+//********************************************************************************************************************
+// The common OVER path has a rectangular motif and no colour jitter.  Choose the base and upper samplers once per
+// particle.  The loop works on premultiplied RGBA in four lanes on SSE2 targets.
+
+static void scatter_draw_over(const scatter_band &Band, const scatter_instance &Instance, const scatter_motif &Motif)
+{
+   const float tint[4] = { Instance.TintR, Instance.TintG, Instance.TintB, 1.0f };
+   const auto &mips = Motif.Mips;
+   const double u_shift = Instance.FlipX ? 1.0 : 0.0, v_shift = Instance.FlipY ? 1.0 : 0.0;
+   const double u_scale = Instance.FlipX ? -1.0 : 1.0, v_scale = Instance.FlipY ? -1.0 : 1.0;
+
+   auto render = [&]<bool Base, bool Mix>() {
+      const auto *lower_level = Base ? nullptr : &mips[Instance.MipLower];
+      const auto *upper_level = Mix ? &mips[Instance.MipUpper] : nullptr;
+      const float mix = Instance.MipMix;
+      scatter_rasterise<4, false>(Band, Instance, [&](float *Dest, double U, double V, double SX, double SY,
+          float Coverage) {
+         const double u = (U * u_scale) + u_shift, v = (V * v_scale) + v_shift;
+         float src[4];
+         if constexpr (Base) Motif.bilinear<false>(src, SX, SY);
+         else scatter_mip_sample(*lower_level, u, v, src);
+         if constexpr (Mix) {
+            float upper[4];
+            scatter_mip_sample(*upper_level, u, v, upper);
+            for (int c = 0; c < 4; c++) src[c] += (upper[c] - src[c]) * mix;
+         }
+         const float scale = Coverage * Instance.Opacity;
+         const float alpha = src[3] * scale;
+         if (not (alpha > 0)) return;
+#ifdef FILTER_SSE2
+         const auto colour = _mm_mul_ps(_mm_loadu_ps(src), _mm_mul_ps(_mm_loadu_ps(tint), _mm_set1_ps(scale)));
+         const auto background = _mm_mul_ps(_mm_loadu_ps(Dest), _mm_set1_ps(1.0f - alpha));
+         _mm_storeu_ps(Dest, _mm_add_ps(colour, background));
+#else
+         for (int c = 0; c < 4; c++) src[c] *= tint[c] * scale;
+         scatter_composite<composite_blend::OP::OVER>(Dest, src);
+#endif
+      });
+   };
+
+   if (not Instance.Mip) render.template operator()<true, false>();
+   else if (Instance.MipLower IS 0) render.template operator()<true, true>();
+   else if (Instance.MipMix > 0) render.template operator()<false, true>();
+   else render.template operator()<false, false>();
+}
+
+//********************************************************************************************************************
+// Continuous sRGB transfer tables for premultiplied samples after unpremultiplication and tinting.  Interpolation
+// keeps fractional channel values through the colour shift and subsequent compositing.
+
+struct scatter_transfer_table {
+   static constexpr int Steps = 2048;
+   std::array<float, Steps + 1> Values;
+
+   explicit scatter_transfer_table(double (*Convert)(double)) {
+      for (int i = 0; i <= Steps; i++) Values[i] = float(Convert(double(i) / Steps));
+   }
+
+   double operator()(double Value) const {
+      if (not (Value > 0.0)) return 0.0;
+      if (Value >= 1.0) return 1.0;
+      const double position = Value * Steps;
+      const int i = int(position);
+      const double low = Values[i], high = Values[i + 1];
+      return low + (high - low) * (position - i);
+   }
+};
+
+static const scatter_transfer_table glScatterDecodeSRGB(filter_srgb_to_linear_unclamped);
+static const scatter_transfer_table glScatterEncodeSRGB(filter_linear_to_srgb_unclamped);
 
 //********************************************************************************************************************
 // Composites one particle onto the rows of a band.
 
 template<composite_blend::OP MODE>
 static void scatter_draw_particle(const scatter_band &Band, const scatter_instance &Instance,
-   const scatter_motif &Motif)
+   const scatter_motif &Motif, const scatter_colour_shift *Shift)
 {
-   const int y0 = std::max(Band.Top, Instance.Top), y1 = std::min(Band.Bottom, Instance.Bottom);
+   auto render = [&]<bool Nearest>() {
+      scatter_rasterise<4, Nearest>(Band, Instance, [&](float *Dest, double U, double V, double SX, double SY,
+          float Coverage) {
+         float src[4];
+         scatter_sample_particle<Nearest>(Instance, Motif, U, V, SX, SY, src);
 
-   for (int y = y0; y < y1; y++) {
-      const double py = filter_pixel_centre(y);
-      auto dest = Band.Buffer + (std::ptrdiff_t(y - Band.Top) * Band.Width + Instance.Left) * 4;
-      for (int x = Instance.Left; x < Instance.Right; x++, dest += 4) {
-         float src[4], coverage;
-         if (not scatter_sample_particle(Band, Instance, Motif, filter_pixel_centre(x), py, src, coverage)) continue;
-
-         const float scale = coverage * Instance.Opacity;
+         const float scale = Coverage * Instance.Opacity;
          const float alpha = src[3] * scale;
-         if (not (alpha > 0)) continue;
+         if (not (alpha > 0)) return;
 
-         if (Instance.Colour) {
+         if (Shift) {
             // The tinted colour is shifted in OKLCH, which requires straight linear RGB.
 
             const double inverse = 1.0 / double(src[3]);
@@ -472,15 +776,15 @@ static void scatter_draw_particle(const scatter_band &Band, const scatter_instan
             double g = double(src[1]) * inverse * Instance.TintG;
             double b = double(src[2]) * inverse * Instance.TintB;
             if (not Band.LinearRGB) {
-               r = filter_srgb_to_linear(r);
-               g = filter_srgb_to_linear(g);
-               b = filter_srgb_to_linear(b);
+               r = glScatterDecodeSRGB(r);
+               g = glScatterDecodeSRGB(g);
+               b = glScatterDecodeSRGB(b);
             }
-            scatter_shift_colour(Instance.Shift, r, g, b);
+            scatter_shift_colour(*Shift, r, g, b);
             if (not Band.LinearRGB) {
-               r = filter_linear_to_srgb(r);
-               g = filter_linear_to_srgb(g);
-               b = filter_linear_to_srgb(b);
+               r = glScatterEncodeSRGB(r);
+               g = glScatterEncodeSRGB(g);
+               b = glScatterEncodeSRGB(b);
             }
             src[0] = float(r) * alpha;
             src[1] = float(g) * alpha;
@@ -492,9 +796,12 @@ static void scatter_draw_particle(const scatter_band &Band, const scatter_instan
             src[2] *= Instance.TintB * scale;
          }
          src[3] = alpha;
-         scatter_composite<MODE>(dest, src);
-      }
-   }
+         scatter_composite<MODE>(Dest, src);
+      });
+   };
+
+   if (Band.Nearest) render.template operator()<true>();
+   else render.template operator()<false>();
 }
 
 //********************************************************************************************************************
@@ -506,30 +813,69 @@ template<bool MAXIMUM>
 static void scatter_draw_height(const scatter_band &Band, const scatter_instance &Instance,
    const scatter_motif &Motif)
 {
-   const int y0 = std::max(Band.Top, Instance.Top), y1 = std::min(Band.Bottom, Instance.Bottom);
+   auto render = [&]<bool Nearest>(const auto &Sample) {
+      scatter_rasterise<1, Nearest>(Band, Instance, [&](float *Dest, double U, double V, double SX, double SY,
+          float Coverage) {
+         const float height = Sample(U, V, SX, SY) * Coverage * Instance.Opacity;
+         if (not (height > 0)) return;
+         if constexpr (MAXIMUM) *Dest = std::max(*Dest, height);
+         else *Dest += height;
+      });
+   };
 
-   for (int y = y0; y < y1; y++) {
-      const double py = filter_pixel_centre(y);
-      auto dest = Band.Buffer + std::ptrdiff_t(y - Band.Top) * Band.Width + Instance.Left;
-      for (int x = Instance.Left; x < Instance.Right; x++, dest++) {
-         float src[4], coverage;
-         if (not scatter_sample_particle(Band, Instance, Motif, filter_pixel_centre(x), py, src, coverage)) continue;
+   if (Band.Nearest) {
+      render.template operator()<true>([&](double, double, double SX, double SY) {
+         return Motif.read_alpha<true>(SX, SY);
+      });
+   }
+   else if ((not Instance.Mip) or (Instance.MipLower IS 0)) {
+      render.template operator()<false>([&](double U, double V, double SX, double SY) {
+         float alpha;
+         scatter_sample_particle<false, 1>(Instance, Motif, U, V, SX, SY, &alpha);
+         return alpha;
+      });
+   }
+   else {
+      // Both samples come from mipmaps.  The rasteriser only needs UV coordinates for this particle.
 
-         const float height = src[3] * coverage * Instance.Opacity;
-         if (not (height > 0)) continue;
-         if constexpr (MAXIMUM) *dest = std::max(*dest, height);
-         else *dest += height;
-      }
+      const auto &lower = Motif.Mips[Instance.MipLower];
+      const auto &upper = Motif.Mips[Instance.MipUpper];
+      auto draw_mips = [&]<bool Mix>() {
+         render.template operator()<false>([&](double U, double V, double, double) {
+            const double u = Instance.FlipX ? 1.0 - U : U;
+            const double v = Instance.FlipY ? 1.0 - V : V;
+            float alpha;
+            scatter_mip_sample<1>(lower, u, v, &alpha);
+            if constexpr (Mix) {
+               float next_alpha;
+               scatter_mip_sample<1>(upper, u, v, &next_alpha);
+               alpha += (next_alpha - alpha) * Instance.MipMix;
+            }
+            return alpha;
+         });
+      };
+      if (Instance.MipMix > 0) draw_mips.template operator()<true>();
+      else draw_mips.template operator()<false>();
    }
 }
 
-using scatter_particle_draw = void (*)(const scatter_band &, const scatter_instance &, const scatter_motif &);
+static void scatter_draw_particle_over(const scatter_band &Band, const scatter_instance &Instance,
+   const scatter_motif &Motif, const scatter_colour_shift *Shift)
+{
+   if ((not Band.Nearest) and (not Shift) and (not Motif.Resolver) and (not Motif.ConvertEncoding)) {
+      scatter_draw_over(Band, Instance, Motif);
+   }
+   else scatter_draw_particle<composite_blend::OP::OVER>(Band, Instance, Motif, Shift);
+}
+
+using scatter_particle_draw = void (*)(const scatter_band &, const scatter_instance &, const scatter_motif &,
+   const scatter_colour_shift *);
 
 static scatter_particle_draw scatter_blend_mode(OP Value)
 {
 #define SCATTER_MODE(Name) case OP::Name: return scatter_draw_particle<composite_blend::OP::Name>
    switch (Value) {
-      SCATTER_MODE(OVER);
+      case OP::OVER: return scatter_draw_particle_over;
       SCATTER_MODE(ATOP);
       SCATTER_MODE(MULTIPLY);
       SCATTER_MODE(SCREEN);
@@ -562,6 +908,61 @@ static scatter_particle_draw scatter_blend_mode(OP Value)
 #undef SCATTER_MODE
 }
 
+//********************************************************************************************************************
+// A row-major cell visitor for expensive front-end passes.  Worker tasks fill disjoint chunks of a bounded batch.
+// The calling thread consumes their results in the original cell and candidate order.
+
+template<class ITEM, class GENERATE>
+static auto scatter_buffered_cells(const scatter_cell_range &Range, size_t Work, const GENERATE &Generate)
+{
+   struct chunk {
+      std::vector<ITEM> Items;
+      std::vector<uint32_t> Offsets;
+   };
+
+   constexpr size_t min_parallel_work = 100000;
+   constexpr int batch_cells = 8192;
+   constexpr size_t max_workers = 16;
+   const size_t workers = (tlFilterWorker or (Work < min_parallel_work)) ? 0 : std::min({
+      size_t(std::thread::hardware_concurrency()), Work / MIN_PIXELS_PER_WORKER, max_workers });
+   const int columns = int(Range.I1 - Range.I0 + 1), cells = int(Range.count());
+
+   return [=, chunks = std::vector<chunk>(workers > 1 ? workers : 0), first = 0, last = 0, per_chunk = 0]
+      (int64_t I, int64_t J, const auto &Append) mutable {
+      if (chunks.empty()) {
+         Generate(I, J, Append);
+         return;
+      }
+
+      const int index = int(J - Range.J0) * columns + int(I - Range.I0);
+      if ((index < first) or (index >= last)) {
+         first = index;
+         last = std::min(cells, first + batch_cells);
+         per_chunk = (last - first + int(chunks.size()) - 1) / int(chunks.size());
+         const int active = (last - first + per_chunk - 1) / per_chunk;
+         filter_rows_limited(1, 0, active, [&](int Start, int End) {
+            for (int task = Start; task < End; task++) {
+               auto &output = chunks[task];
+               output.Items.clear();
+               const int begin = first + task * per_chunk, end = std::min(last, begin + per_chunk);
+               output.Offsets.resize(size_t(end - begin) + 1);
+               auto emit = [&](const ITEM &Item) { output.Items.push_back(Item); };
+               for (int cell = begin; cell < end; cell++) {
+                  output.Offsets[cell - begin] = uint32_t(output.Items.size());
+                  Generate(Range.I0 + cell % columns, Range.J0 + cell / columns, emit);
+               }
+               output.Offsets.back() = uint32_t(output.Items.size());
+            }
+         }, active);
+      }
+
+      const int offset = index - first;
+      const auto &output = chunks[offset / per_chunk];
+      const int local = offset % per_chunk;
+      for (uint32_t i = output.Offsets[local]; i < output.Offsets[local + 1]; i++) Append(output.Items[i]);
+   };
+}
+
 /*********************************************************************************************************************
 -ACTION-
 Draw: Render the effect to the target bitmap.
@@ -569,7 +970,9 @@ Draw: Render the effect to the target bitmap.
 Draw fails with `ERR::FieldNotSet` if #Particles is empty, with `ERR::InvalidValue` if #PeriodX or #PeriodY is not a
 whole number of cells in every layer, and with `ERR::OutOfRange` if the lattice coordinates of the drawn area exceed
 2^52, if more than one million cells would be enumerated across all layers, or if more than 250,000 particles would
-be drawn.  In `HEIGHT` #OutputMode, a #BlendMode other than `OVER`, `PLUS` or `LIGHTEN` fails with `ERR::NoSupport`.
+be drawn.  When #Spacing is enabled, the cell limit includes neighbouring cells examined for overlap, and the draw
+also fails with `ERR::OutOfRange` if a layer requires more than one million candidate footprints.
+In `HEIGHT` #OutputMode, a #BlendMode other than `OVER`, `PLUS` or `LIGHTEN` fails with `ERR::NoSupport`.
 -END-
 *********************************************************************************************************************/
 
@@ -696,6 +1099,7 @@ static ERR SCATTERFX_Draw(extScatterFX *Self, struct acDraw *Args)
 
    const bool linear_rgb = effect_colour_space(Self) IS VCS::LINEAR_RGB;
    const bool nearest = Self->ResampleMethod IS VSM::NEIGHBOUR;
+   const bool spaced = Self->Spacing > 0;
 
    // Prepare the motif of every active particle entry.  Dormant entries are planned as unset inputs.
 
@@ -719,7 +1123,11 @@ static ERR SCATTERFX_Draw(extScatterFX *Self, struct acDraw *Args)
       }
 
       auto &motif = motifs[m];
-      if (auto error = scatter_prepare_image(Self, raw, linear_rgb, motif.Image); error != ERR::Okay) return error;
+      if (auto error = scatter_prepare_image(Self, raw, linear_rgb, motif.Image, scalar); error != ERR::Okay) {
+         return error;
+      }
+
+      motif.ConvertEncoding = (motif.Image.View.Encoding IS CS::LINEAR_RGB) != linear_rgb;
 
       // The source rectangle in client user coordinates.
 
@@ -756,8 +1164,8 @@ static ERR SCATTERFX_Draw(extScatterFX *Self, struct acDraw *Args)
          if (not frame.valid()) continue;
          motif.Sampler = { view.Data, view.Stride, frame.left, frame.top, frame.right, frame.bottom };
       }
-      if (not nearest) scatter_plan_mips(motif);
-      motif.HasPixels = true;
+      motif.HasPixels = (not spaced) or motif.has_alpha();
+      if (motif.HasPixels and (not nearest)) scatter_plan_mips(motif);
    }
 
    scatter_weights selector;
@@ -808,8 +1216,9 @@ static ERR SCATTERFX_Draw(extScatterFX *Self, struct acDraw *Args)
    // Enumerate the cells of every layer whose particles can reach the pixel centres of the processing bitmap that
    // lie inside the primitive subregion.
 
-   std::vector<scatter_candidate> candidates;
    std::vector<scatter_instance> instances;
+   std::vector<scatter_colour_shift> colour_shifts;
+   std::vector<uint32_t> order;
 
    const int max_candidates = scatter_max_candidates(max_density);
    const bool draws_particles = (max_candidates > 0) and (max_size > 0) and (max_opacity > 0) and
@@ -828,7 +1237,7 @@ static ERR SCATTERFX_Draw(extScatterFX *Self, struct acDraw *Args)
          std::hypot(to_primitive.shx, to_primitive.sy));
 
       std::array<scatter_layer, SCATTER_MAX_LAYERS> layers;
-      std::array<scatter_cell_range, SCATTER_MAX_LAYERS> ranges;
+      std::array<scatter_cell_range, SCATTER_MAX_LAYERS> ranges, halo_ranges;
       double total_cells = 0;
       for (int l = 0; l < layer_count; l++) {
          const double scale = std::pow(Self->LayerScale, double(l));
@@ -843,38 +1252,63 @@ static ERR SCATTERFX_Draw(extScatterFX *Self, struct acDraw *Args)
             .FlipX             = Self->FlipX,
             .FlipY             = Self->FlipY,
             .OpacityScale      = std::pow(Self->LayerOpacity, double(l)),
-            .Layer             = l
+            .Layer             = l,
+            .PreciseCentres    = spaced
          };
 
-         const double radius = scatter_max_radius(max_size * scale, max_size_jitter) + 1.5 * pixel;
+         const double particle_radius = scatter_max_radius(max_size * scale, max_size_jitter);
+         const double radius = particle_radius + 1.5 * pixel;
          if (not scatter_cells(layers[l], samples.left, samples.top, samples.right, samples.bottom, radius,
              ranges[l])) {
             log.warning("#%d: Lattice coordinates of the drawn area exceed 2^52.", Self->UID);
             return ERR::OutOfRange;
          }
-         total_cells += ranges[l].count();
+         if (spaced) {
+            const double conflict_radius = std::max(particle_radius * Self->Spacing,
+               std::numeric_limits<double>::denorm_min());
+            const double halo_radius = radius + 2.0 * conflict_radius;
+            if (not scatter_cells(layers[l], samples.left, samples.top, samples.right, samples.bottom, halo_radius,
+                halo_ranges[l])) {
+               log.warning("#%d: Lattice coordinates of the overlap halo exceed 2^52.", Self->UID);
+               return ERR::OutOfRange;
+            }
+            total_cells += halo_ranges[l].count();
+         }
+         else total_cells += ranges[l].count();
       }
 
       if (total_cells > double(SCATTER_MAX_CELLS)) {
-         log.warning("#%d: The drawn area spans %.0f cells, exceeding the limit of %" PRId64 ".", Self->UID,
+         log.warning("#%d: The scatter requires %.0f cells, exceeding the limit of %" PRId64 ".", Self->UID,
             total_cells, SCATTER_MAX_CELLS);
          return ERR::OutOfRange;
       }
 
-      const scatter_local constants = { Self->Density, size, Self->Rotation, Self->Opacity, Self->TintAmount,
-         Self->HueJitter, Self->ChromaJitter, Self->LightJitter, Self->SizeJitter, Self->RotationJitter,
-         Self->AspectJitter };
-      auto local = [&](double X, double Y) -> scatter_local {
-         if (not mapped) return constants;
-         to_scene.transform(&X, &Y);
-         return { density_map.sample_point(X, Y), size_map.sample_point(X, Y), rotation_map.sample_point(X, Y),
-            opacity_map.sample_point(X, Y), tint_map.sample_point(X, Y), hue_map.sample_point(X, Y),
-            chroma_map.sample_point(X, Y), light_map.sample_point(X, Y), size_jitter_map.sample_point(X, Y),
-            rotation_jitter_map.sample_point(X, Y), aspect_jitter_map.sample_point(X, Y) };
+      const scatter_local_geometry geometry = { size, Self->Rotation, Self->Opacity, Self->SizeJitter,
+         Self->RotationJitter, Self->AspectJitter };
+      const scatter_local_appearance appearance = { Self->TintAmount, Self->HueJitter, Self->ChromaJitter,
+         Self->LightJitter };
+      const auto params = scatter_parameters {
+         [&](double &X, double &Y) {
+            if (not mapped) return Self->Density;
+            to_scene.transform(&X, &Y);
+            return density_map.sample_point(X, Y);
+         },
+         [&](double X, double Y) -> scatter_local_geometry {
+            if (not mapped) return geometry;
+            return { size_map.sample_point(X, Y), rotation_map.sample_point(X, Y), opacity_map.sample_point(X, Y),
+               size_jitter_map.sample_point(X, Y), rotation_jitter_map.sample_point(X, Y),
+               aspect_jitter_map.sample_point(X, Y) };
+         },
+         [&](double X, double Y) -> scatter_local_appearance {
+            if (not mapped) return appearance;
+            return { tint_map.sample_point(X, Y), hue_map.sample_point(X, Y), chroma_map.sample_point(X, Y),
+               light_map.sample_point(X, Y) };
+         }
       };
+      std::vector<scatter_sort_key> keys;
       bool overflow = false;
 
-      auto visit = [&](const scatter_candidate &Candidate) {
+      auto visit = [&](const scatter_candidate &Candidate, const scatter_footprint *Footprint = nullptr) {
          if ((Candidate.Width <= 0) or (Candidate.Height <= 0) or (Candidate.Opacity <= 0)) return;
          auto &motif = motifs[Candidate.Motif];
          if (not motif.HasPixels) return;
@@ -882,7 +1316,15 @@ static ERR SCATTERFX_Draw(extScatterFX *Self, struct acDraw *Args)
          agg::trans_affine uv_to_local;
          uv_to_local.translate(-0.5, -0.5);
          uv_to_local.scale(Candidate.Width, Candidate.Height);
-         if (Candidate.Angle != 0) uv_to_local.rotate(Candidate.Angle * agg::pi / 180.0);
+         if (Candidate.Angle != 0) {
+            if (Footprint) {
+               const double c = Footprint->Cos, s = Footprint->Sin;
+               const double x = uv_to_local.tx, y = uv_to_local.ty;
+               uv_to_local = { Candidate.Width * c, Candidate.Width * s, -Candidate.Height * s, Candidate.Height * c,
+                  (x * c) - (y * s), (x * s) + (y * c) };
+            }
+            else uv_to_local.rotate(Candidate.Angle * agg::pi / 180.0);
+         }
          uv_to_local.translate(Candidate.X, Candidate.Y);
          uv_to_local *= to_local;
          if (not finite_transform(uv_to_local)) return;
@@ -953,26 +1395,87 @@ static ERR SCATTERFX_Draw(extScatterFX *Self, struct acDraw *Args)
          instance.TintR = float(1.0 - t + t * tint_r);
          instance.TintG = float(1.0 - t + t * tint_g);
          instance.TintB = float(1.0 - t + t * tint_b);
-         instance.Colour = (not scalar) and Candidate.ColourVaried;
-         if (instance.Colour) instance.Shift = scatter_prepare_shift(Candidate);
+         if ((not scalar) and Candidate.ColourVaried) {
+            colour_shifts.push_back(scatter_prepare_shift(Candidate));
+            instance.ShiftIndex = uint32_t(colour_shifts.size());
+         }
          instance.Left = int(left);
          instance.Top = int(top);
          instance.Right = int(right);
          instance.Bottom = int(bottom);
          instance.Motif = Candidate.Motif;
          instances.push_back(instance);
-         candidates.push_back(Candidate);
+         keys.push_back(Candidate);
       };
 
       // Cells are keyed by their indices wrapped to the layer's period, so that the scatter repeats.
 
-      for (int l = 0; (l < layer_count) and (not overflow); l++) {
-         const auto &range = ranges[l];
-         for (int64_t j = range.J0; (j <= range.J1) and (not overflow); j++) {
-            const int64_t wj = cellular_wrap(j, period_y[l]);
-            for (int64_t i = range.I0; (i <= range.I1) and (not overflow); i++) {
-               scatter_cell(layers[l], selector, extents, i, j, cellular_wrap(i, period_x[l]), wj, max_candidates,
-                  local, visit);
+      if (not spaced) {
+         for (int l = 0; (l < layer_count) and (not overflow); l++) {
+            const auto &range = ranges[l];
+            const size_t work = mapped ? size_t(range.count()) * size_t(max_candidates) : 0;
+            auto generate = scatter_buffered_cells<scatter_candidate>(range, work,
+               [&](int64_t I, int64_t J, const auto &Append) {
+                  scatter_cell(layers[l], selector, extents, I, J, cellular_wrap(I, period_x[l]),
+                     cellular_wrap(J, period_y[l]), max_candidates, params, Append);
+               });
+            for (int64_t j = range.J0; (j <= range.J1) and (not overflow); j++) {
+               for (int64_t i = range.I0; (i <= range.I1) and (not overflow); i++) {
+                  generate(i, j, visit);
+               }
+            }
+         }
+      }
+      else {
+         struct survivor {
+            scatter_candidate Candidate;
+            const scatter_footprint *Footprint;
+         };
+
+         auto has_pixels = [&](uint32_t Motif) { return motifs[Motif].HasPixels; };
+         double footprints_per_cell = mapped ? 0.0 : Self->Density;
+         for (size_t m = 0; (m < motif_count) and (footprints_per_cell > 0.0); m++) {
+            if ((weights[m] > 0.0) and (not has_pixels(uint32_t(m)))) footprints_per_cell = 0.0;
+         }
+
+         for (int l = 0; (l < layer_count) and (not overflow); l++) {
+            const auto &layer = layers[l];
+            const auto &range = ranges[l];
+            const auto &halo_range = halo_ranges[l];
+            scatter_halo_grid halo;
+            const size_t work = mapped ? size_t(halo_range.count()) * size_t(max_candidates) : 0;
+            auto footprints = [&](int64_t I, int64_t J, const auto &Append) {
+               scatter_cell_footprints(layer, selector, extents, I, J, cellular_wrap(I, period_x[l]),
+                  cellular_wrap(J, period_y[l]), max_candidates, Self->Spacing, params, has_pixels, Append);
+            };
+            if (not halo.build(layer, halo_range, scatter_buffered_cells<scatter_footprint>(halo_range, work,
+                footprints), footprints_per_cell)) {
+               log.warning("#%d: The overlap halo for layer %d exceeds %zu candidate footprints.", Self->UID, l,
+                  SCATTER_MAX_HALO_CANDIDATES);
+               return ERR::OutOfRange;
+            }
+
+            auto survivors = scatter_buffered_cells<survivor>(range, halo.footprint_count(),
+               [&](int64_t I, int64_t J, const auto &Append) {
+                  for (const auto &footprint : halo.cell(I, J)) {
+                     if (halo.blocked(layer, footprint)) continue;
+                     survivor item;
+                     item.Footprint = &footprint;
+                     auto &candidate = item.Candidate;
+                     footprint.restore(candidate, l);
+                     const auto cell_key = cellular_cell_key(layer.Seed, footprint.WI, footprint.WJ);
+                     const auto key = scatter_candidate_key(cell_key, footprint.K);
+                     double x = candidate.X, y = candidate.Y;
+                     if (mapped) to_scene.transform(&x, &y);
+                     scatter_complete_candidate(candidate, layer, key, params.Appearance(x, y));
+                     Append(item);
+                  }
+               });
+            auto visit_survivor = [&](const survivor &Item) { visit(Item.Candidate, Item.Footprint); };
+            for (int64_t j = range.J0; (j <= range.J1) and (not overflow); j++) {
+               for (int64_t i = range.I0; (i <= range.I1) and (not overflow); i++) {
+                  survivors(i, j, visit_survivor);
+               }
             }
          }
       }
@@ -981,20 +1484,21 @@ static ERR SCATTERFX_Draw(extScatterFX *Self, struct acDraw *Args)
          log.warning("#%d: More than %zu particles would be drawn.", Self->UID, SCATTER_MAX_INSTANCES);
          return ERR::OutOfRange;
       }
+
+      // Stack the particles by layer and stacking key, then release the keys before rasterisation.
+
+      order.resize(instances.size());
+      for (size_t i = 0; i < order.size(); i++) order[i] = uint32_t(i);
+      std::sort(order.begin(), order.end(), [&](uint32_t A, uint32_t B) {
+         return scatter_before(keys[A], keys[B]);
+      });
    }
 
    for (auto &motif : motifs) {
       if (not motif.NeedsMips) continue;
-      if (auto error = scatter_build_mips(Self, motif); error != ERR::Okay) return error;
+      const auto error = scalar ? scatter_build_mips<1>(Self, motif) : scatter_build_mips<4>(Self, motif);
+      if (error != ERR::Okay) return error;
    }
-
-   // Stack the particles in a clip-invariant order: by layer, then by each layer's random stacking key.
-
-   std::vector<uint32_t> order(instances.size());
-   for (size_t i = 0; i < order.size(); i++) order[i] = uint32_t(i);
-   std::sort(order.begin(), order.end(), [&](uint32_t A, uint32_t B) {
-      return scatter_before(candidates[A], candidates[B]);
-   });
 
    // Bin the particles into horizontal bands, preserving the stacking order in each band.
 
@@ -1002,8 +1506,10 @@ static ERR SCATTERFX_Draw(extScatterFX *Self, struct acDraw *Args)
    const int band_height = std::min(SCATTER_BAND_HEIGHT, height);
    const int bands = (height + band_height - 1) / band_height;
 
+   size_t work_pixels = size_t(width) * size_t(height);
    std::vector<size_t> band_start(size_t(bands) + 1, 0);
    for (const auto &instance : instances) {
+      work_pixels += size_t(instance.Right - instance.Left) * size_t(instance.Bottom - instance.Top);
       for (int b = instance.Top / band_height; b <= (instance.Bottom - 1) / band_height; b++) band_start[b + 1]++;
    }
    for (int b = 0; b < bands; b++) band_start[b + 1] += band_start[b];
@@ -1020,12 +1526,14 @@ static ERR SCATTERFX_Draw(extScatterFX *Self, struct acDraw *Args)
       }
    }
 
-   // One premultiplied float RGBA band buffer per worker, or a single height channel in HEIGHT mode, limited to 64MB
-   // in total.
+   // Estimate work from output pixels and particle bounding boxes.  Each worker gets one band buffer, with a
+   // combined limit of 64 MB and enough work per worker to justify queueing the draw.
 
    const size_t band_floats = size_t(width) * size_t(band_height) * (scalar ? 1 : 4);
-   int threads = std::clamp(int(std::thread::hardware_concurrency()), 1, bands);
-   threads = std::clamp(int((64 * 1024 * 1024) / (band_floats * sizeof(float))), 1, threads);
+   const size_t max_buffers = (64 * 1024 * 1024) / (band_floats * sizeof(float));
+   const size_t workers = std::min({ size_t(bands), size_t(std::thread::hardware_concurrency()), max_buffers,
+      work_pixels / MIN_PIXELS_PER_WORKER });
+   const int threads = tlFilterWorker ? 1 : int(std::max(size_t(1), workers));
 
    float *buffers;
    if (auto error = get_filter_scratch(Self, band_floats * size_t(threads), buffers); error != ERR::Okay) {
@@ -1034,38 +1542,68 @@ static ERR SCATTERFX_Draw(extScatterFX *Self, struct acDraw *Args)
 
    // Pixel centres outside of the primitive subregion are cleared.
 
+   const bool axis_aligned = (to_primitive.shx IS 0) and (to_primitive.shy IS 0);
+   TClipRectangle<int> pixel_region;
+   if (axis_aligned) {
+      // Search using the same transform and comparisons as the general path, including reflected edges.
+
+      auto clip_axis = [&](bool Horizontal, int Size, double Scale, double Min, double Max) {
+         const bool reflected = Scale < 0;
+         auto find_edge = [&](double Edge) {
+            int first = 0, last = Size;
+            while (first < last) {
+               const int mid = first + (last - first) / 2;
+               double px, py;
+               map_filter_pixel_centre(to_primitive, Horizontal ? mid : 0, Horizontal ? 0 : mid, px, py);
+               const double value = Horizontal ? px : py;
+               if (reflected ? (value >= Edge) : (value < Edge)) first = mid + 1;
+               else last = mid;
+            }
+            return first;
+         };
+         return std::pair { find_edge(reflected ? Max : Min), find_edge(reflected ? Min : Max) };
+      };
+      const auto [left, right] = clip_axis(true, width, to_primitive.sx, region.left, region.right);
+      const auto [top, bottom] = clip_axis(false, height, to_primitive.sy, region.top, region.bottom);
+      pixel_region = { left, top, right, bottom };
+   }
+
    auto inside_region = [&](int X, int Y) {
+      if (axis_aligned) return pixel_region.hit_test(X, Y);
       double px, py;
       map_filter_pixel_centre(to_primitive, X, Y, px, py);
-      return (px >= region.left) and (px < region.right) and (py >= region.top) and (py < region.bottom);
-   };
-
-   // The base height of a pixel in HEIGHT mode.  Pixels outside of the background, and invalid samples, are zero.
-
-   const float base_constant = std::clamp(Self->BkgdColour.Alpha, 0.0f, 1.0f);
-   auto base_height = [&](int X, int Y) -> float {
-      if (not has_background) return base_constant;
-      if ((X < base.Valid.left) or (X >= base.Valid.right) or (Y < base.Valid.top) or (Y >= base.Valid.bottom)) {
-         return 0.0f;
-      }
-      if (base.Format IS filter_surface_format::RGBA8) {
-         return float(base.row(Y)[std::ptrdiff_t(X) * 4 + (base.Bitmap->ColourFormat->AlphaPos >> 3)]) *
-            (1.0f / 255.0f);
-      }
-      filter_map_value value;
-      return read_numeric_sample(base, X, Y, value) ? value[0] : 0.0f;
+      return region.hit_test(px, py);
    };
 
    auto render_heights = [&](float *Buffer, int Band) {
       const int top = Band * band_height;
       const int bottom = std::min(height, top + band_height);
 
-      for (int y = top; y < bottom; y++) {
-         auto dest = Buffer + std::ptrdiff_t(y - top) * width;
-         for (int x = 0; x < width; x++) dest[x] = base_height(x, y);
+      // Initialise the base height.  Pixels outside the background and invalid scalar samples are zero.
+
+      std::fill_n(Buffer, size_t(bottom - top) * size_t(width), has_background ? 0.0f : bkgd_alpha);
+      if (has_background) {
+         auto valid = base.Valid;
+         valid.shrinking({ 0, top, width, bottom });
+         if (valid.valid()) {
+            const bool rgba = base.Format IS filter_surface_format::RGBA8;
+            const int alpha_offset = rgba ? (base.Bitmap->ColourFormat->AlphaPos >> 3) : 0;
+            for (int y = valid.top; y < valid.bottom; y++) {
+               auto dest = Buffer + std::ptrdiff_t(y - top) * width;
+               const auto row = base.row(y);
+               if (rgba) {
+                  for (int x = valid.left; x < valid.right; x++) {
+                     dest[x] = row[std::ptrdiff_t(x) * 4 + alpha_offset] * (1.0f / 255.0f);
+                  }
+               }
+               else {
+                  for (int x = valid.left; x < valid.right; x++) dest[x] = filter_height_sample<true>(row, x, 0);
+               }
+            }
+         }
       }
 
-      const scatter_band band = { Buffer, top, bottom, width, nearest, linear_rgb };
+      const scatter_band band = { Buffer, top, bottom, width, nearest, linear_rgb, render.VectorClip.left };
       const bool maximum = blend_mode IS OP::LIGHTEN;
       for (size_t e = band_start[Band]; e < band_start[Band + 1]; e++) {
          const auto &instance = instances[entries[e]];
@@ -1099,7 +1637,8 @@ static ERR SCATTERFX_Draw(extScatterFX *Self, struct acDraw *Args)
       for (int y = top; y < bottom; y++) {
          auto dest = Buffer + std::ptrdiff_t(y - top) * width * 4;
          if (not has_background) {
-            for (int x = 0; x < width; x++, dest += 4) std::copy_n(bkgd_colour.data(), 4, dest);
+            if (bkgd_alpha IS 0) std::memset(dest, 0, size_t(width) * 4 * sizeof(float));
+            else for (int x = 0; x < width; x++, dest += 4) std::copy_n(bkgd_colour.data(), 4, dest);
             continue;
          }
 
@@ -1122,10 +1661,11 @@ static ERR SCATTERFX_Draw(extScatterFX *Self, struct acDraw *Args)
 
       // Composite the band's particles in stacking order.
 
-      const scatter_band band = { Buffer, top, bottom, width, nearest, linear_rgb };
+      const scatter_band band = { Buffer, top, bottom, width, nearest, linear_rgb, render.VectorClip.left };
       for (size_t e = band_start[Band]; e < band_start[Band + 1]; e++) {
          const auto &instance = instances[entries[e]];
-         draw_particle(band, instance, motifs[instance.Motif]);
+         const auto shift = instance.ShiftIndex ? &colour_shifts[instance.ShiftIndex - 1] : nullptr;
+         draw_particle(band, instance, motifs[instance.Motif], shift);
       }
 
       // Encode the band to the target in straight sRGB.  Pixel centres outside of the primitive subregion are
@@ -1143,8 +1683,9 @@ static ERR SCATTERFX_Draw(extScatterFX *Self, struct acDraw *Args)
                continue;
             }
 
+            const float inv_alpha = 1.0f / alpha;
             auto encode = [&](float Premultiplied) -> uint8_t {
-               const double value = std::clamp(double(Premultiplied) / double(alpha), 0.0, 1.0);
+               const double value = std::clamp(double(Premultiplied) * inv_alpha, 0.0, 1.0);
                if (linear_rgb) return glLinearRGB.invert16(uint16_t(std::lround(value * 65535.0)));
                return uint8_t(std::lround(value * 255.0));
             };
@@ -1156,20 +1697,19 @@ static ERR SCATTERFX_Draw(extScatterFX *Self, struct acDraw *Args)
       }
    };
 
-   if (threads <= 1) {
-      for (int band = 0; band < bands; band++) render_band(buffers, band);
+   if (auto pool = (threads > 1) ? filter_thread_pool() : nullptr; pool) {
+      std::atomic<int> next_band{0};
+      pool->submit_sequence(0, threads, [&](int Worker) {
+         tlFilterWorker = true;
+         auto reset = kt::Defer([]() { tlFilterWorker = false; });
+         auto buffer = buffers + band_floats * size_t(Worker);
+         for (int band = next_band.fetch_add(1, std::memory_order_relaxed); band < bands;
+              band = next_band.fetch_add(1, std::memory_order_relaxed)) {
+            render_band(buffer, band);
+         }
+      }).wait();
    }
-   else {
-      BS::thread_pool pool(threads);
-      for (int worker = 0; worker < threads; worker++) {
-         pool.detach_task([&, worker]() {
-            for (int band = worker; band < bands; band += threads) {
-               render_band(buffers + band_floats * size_t(worker), band);
-            }
-         });
-      }
-      pool.wait();
-   }
+   else for (int band = 0; band < bands; band++) render_band(buffers, band);
 
    return ERR::Okay;
 }
@@ -1374,11 +1914,12 @@ static ERR SCATTERFX_SET_ChromaJitter(extScatterFX *Self, double Value)
 /*********************************************************************************************************************
 
 -FIELD-
-Density: Expected number of particles per cell.
+Density: Expected number of candidate particles per cell.
 
-The value must lie in [0, 16] and defaults to 1.  A whole number gives exactly that many particles in every cell, and
-the fractional part gives the probability of one more.  Raising the density only adds particles, so existing
-particles keep their positions.  A value of 0 draws the background alone.
+The value must lie in [0, 16] and defaults to 1.  A whole number gives exactly that many candidates in every cell, and
+the fractional part gives the probability of one more.  When #Spacing is enabled, competing candidates reduce the
+number of particles drawn.  Raising the density preserves candidate positions and can change which particles survive.
+A value of 0 draws the background alone.
 
 *********************************************************************************************************************/
 
@@ -1866,6 +2407,32 @@ static ERR SCATTERFX_SET_SizeJitter(extScatterFX *Self, double Value)
 /*********************************************************************************************************************
 
 -FIELD-
+Spacing: Removes particles whose scaled footprints overlap, controlling overlap within each layer.
+
+Each particle's footprint is its rotated bounding rectangle, scaled about its centre by this factor.  A candidate is
+removed if its footprint overlaps the footprint of any candidate stacked above it in the same layer, so the topmost
+particles always survive.  Footprints that only touch do not overlap.  Every higher candidate is tested, including
+those that are themselves removed, so the result is a sparse spacing rather than the tightest packing.
+
+A value of 1 prevents the bounding rectangles of particles from overlapping, although a motif that does not fill its
+rectangle will leave visible gaps.  Lower values permit partial overlap, and higher values enforce a gap; two
+particles of equal size and orientation that sit side by side are separated by at least `Spacing - 1` times their
+width.  Particles in different #Layers never compete, and fully transparent particles and motifs without pixels
+neither compete nor block others.
+
+The value must lie in [0, 4] and defaults to 0, which disables overlap tests so that all candidates are drawn.
+Enabling spacing increases the cost of drawing, because neighbouring cells must be examined for every drawn cell.
+
+*********************************************************************************************************************/
+
+static ERR SCATTERFX_SET_Spacing(extScatterFX *Self, double Value)
+{
+   return update_scatter_range(Self, Self->Spacing, Value, 0.0, SCATTER_MAX_SPACING);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
 Tint: Colour that multiplies the colour of each particle.
 
 Stored in straight sRGB RGBA format with components clamped to [0, 1].  The alpha component is ignored.  Defaults to
@@ -1943,6 +2510,7 @@ ERR scatter_xml(const extFilterEffect &Base, filter_xml_element &Element)
    if (Effect.Rotation != 0) Element.attribute("rotation", Effect.Rotation);
    if (Effect.RotationJitter != 180.0) Element.attribute("rotationJitter", Effect.RotationJitter);
    if (Effect.AspectJitter != 0) Element.attribute("aspectJitter", Effect.AspectJitter);
+   if (Effect.Spacing != 0.0) Element.attribute("spacing", Effect.Spacing);
    if (Effect.FlipX != 0) Element.attribute("flipX", Effect.FlipX);
    if (Effect.FlipY != 0) Element.attribute("flipY", Effect.FlipY);
    if (Effect.Opacity != 1.0) Element.attribute("opacity", Effect.Opacity);
@@ -2010,6 +2578,7 @@ static const FieldArray clScatterFXFields[] = {
    { "FlipY",             FDF_DOUBLE|FDF_RW, nullptr, SCATTERFX_SET_FlipY },
    { "LayerScale",        FDF_DOUBLE|FDF_RW, nullptr, SCATTERFX_SET_LayerScale },
    { "LayerOpacity",      FDF_DOUBLE|FDF_RW, nullptr, SCATTERFX_SET_LayerOpacity },
+   { "Spacing",           FDF_DOUBLE|FDF_RW, nullptr, SCATTERFX_SET_Spacing },
    { "BkgdColour",        FDF_STRUCT|FDF_RW, nullptr, SCATTERFX_SET_BkgdColour, "FRGB" },
    { "Tint",              FDF_STRUCT|FDF_RW, nullptr, SCATTERFX_SET_Tint, "FRGB" },
    { "BlendMode",         FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, SCATTERFX_SET_BlendMode, &clScatterFXOP },
@@ -2028,9 +2597,9 @@ static const FieldArray clScatterFXFields[] = {
 
 //********************************************************************************************************************
 
-ERR init_scatterfx(void)
+ERR init_scatterfx(OBJECTPTR &Class)
 {
-   clScatterFX = objMetaClass::create::global(
+   Class = objMetaClass::create::global(
       fl::BaseClassID(CLASSID::FILTEREFFECT),
       fl::ClassID(CLASSID::SCATTERFX),
       fl::Name("ScatterFX"),
@@ -2040,20 +2609,10 @@ ERR init_scatterfx(void)
       fl::Size(sizeof(extScatterFX)),
       fl::Path(MOD_PATH));
 
-   return clScatterFX ? ERR::Okay : ERR::AddClass;
+   return Class ? ERR::Okay : ERR::AddClass;
 }
 
 //********************************************************************************************************************
-
-filter_operation describe_scatterfx(const extFilterEffect *Effect)
-{
-   return {
-      .Inputs = filter_inputs::SCATTER,
-      .Format = ((const extScatterFX *)Effect)->OutputMode IS FOM::HEIGHT ?
-                filter_surface_format::SCALAR_F32 : filter_surface_format::RGBA8,
-      .NumericClipValue = 0.0f
-   };
-}
 
 void clear_scatterfx_references(extFilterEffect *Effect, objFilterEffect *Producer)
 {
@@ -2094,11 +2653,14 @@ void scatterfx_particle_source_rect(const extFilterEffect *Effect, size_t Index,
    }
 }
 
-// A drawn particle's centre lies within its largest radius of the pixels that it covers, plus the anti-aliased fringe
-// added to its bounds.  Allow one more pixel for the bilinear sampling of the map at that centre.
+// Maps are sampled at the centres of drawn particles and at the centres of any neighbours that can block them.
+// Include the anti-aliased fringe and allow one more pixel for bilinear sampling.
 
-std::pair<double, double> scatter_map_reach(const extFilterEffect *Base, const filter_render_context &Render)
+static std::pair<double, double> scatter_map_reach(const extFilterEffect *Base,
+   const filter_render_context &Render, bool PointSampled, bool)
 {
+   if (not PointSampled) return {};
+
    const auto &effect = *(const extScatterFX *)Base;
    const bool bounding_box = Render.PrimitiveUnits IS VUNIT::BOUNDING_BOX;
    const double scale_x = bounding_box ? Render.ClientBounds.width() : 1.0;
@@ -2112,7 +2674,7 @@ std::pair<double, double> scatter_map_reach(const extFilterEffect *Base, const f
       min_size, max_size, diagonal);
    double min_jitter, max_jitter;
    param_range_bounds(&effect, SCATTER_PARAM_SIZE_JITTER, effect.SizeJitter, min_jitter, max_jitter);
-   const double radius = scatter_max_radius(max_size, max_jitter);
+   const double radius = scatter_max_radius(max_size, max_jitter) * (1.0 + 2.0 * effect.Spacing);
    if ((not std::isfinite(radius)) or (radius <= 0)) return {};
 
    agg::trans_affine to_scene;
@@ -2121,21 +2683,30 @@ std::pair<double, double> scatter_map_reach(const extFilterEffect *Base, const f
    return { radius * std::hypot(to_scene.sx, to_scene.shx) + 3, radius * std::hypot(to_scene.shy, to_scene.sy) + 3 };
 }
 
+//********************************************************************************************************************
+
+filter_operation describe_scatterfx(const extFilterEffect *Effect)
+{
+   return {
+      .Inputs = filter_inputs::SCATTER,
+      .Format = ((const extScatterFX *)Effect)->OutputMode IS FOM::HEIGHT ?
+                filter_surface_format::SCALAR_F32 : filter_surface_format::RGBA8,
+      .NumericClipValue = 0.0f,
+      .PointReach = scatter_map_reach
+   };
+}
+
 #ifdef UNIT_TESTS
 #include "../filter_oklch.h"
 #include "../tests/unit_filter_scatter.cpp"
 #endif
 
-ERR bind_scatter_xml(const extFilterEffect &Base, filter_xml_element &Element, const filter_positions &Positions,
-   size_t Consumer, std::span<filter_xml_element> Graph)
+static ERR bind_scatter_xml(const extFilterEffect &Effect, filter_xml_element &Element,
+   const filter_positions &Positions, size_t Consumer, std::span<filter_xml_element> Graph)
 {
-   const auto &effect = (const extScatterFX &)Base;
-   const auto &background = effect.BackgroundInput;
-   if (background.Source != VSF::NONE) {
-      if (auto error = bind_filter_xml_input(Element, "background", background.Source, background.Reference,
-          Positions, Consumer, Graph); error != ERR::Okay) return error;
-   }
+   if (not Effect.Filter) return ERR::InvalidState;
 
+   const auto &effect = (const extScatterFX &)Effect;
    for (size_t i = 0; i < effect.Particles.size(); i++) {
       const auto &particle = effect.Particles[i];
       auto &node = Element.child("xvg:particle");

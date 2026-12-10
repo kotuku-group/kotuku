@@ -858,9 +858,9 @@ static const FieldArray clPercentileFXFields[] = {
 
 //********************************************************************************************************************
 
-ERR init_percentilefx(void)
+ERR init_percentilefx(OBJECTPTR &Class)
 {
-   clPercentileFX = objMetaClass::create::global(
+   Class = objMetaClass::create::global(
       fl::BaseClassID(CLASSID::FILTEREFFECT),
       fl::ClassID(CLASSID::PERCENTILEFX),
       fl::Name("PercentileFX"),
@@ -870,7 +870,7 @@ ERR init_percentilefx(void)
       fl::Size(sizeof(extPercentileFX)),
       fl::Path(MOD_PATH));
 
-   return clPercentileFX ? ERR::Okay : ERR::AddClass;
+   return Class ? ERR::Okay : ERR::AddClass;
 }
 
 //********************************************************************************************************************
@@ -881,15 +881,9 @@ filter_operation describe_percentilefx(const extFilterEffect *Effect)
       .Inputs = filter_inputs::SINGLE,
       .Sampling = [](const filter_step &Step) { return ((const extPercentileFX *)Step.Effect)->sampling(); },
       .Primary = filter_input_kind::SCALAR_MAP,
-      .InputFormat = true
+      .InputFormat = true,
+      .ClampsInput = [](const extFilterEffect *Effect) {
+         return ((const extPercentileFX *)Effect)->EdgeMode IS FEM::CLAMP;
+      }
    };
 }
-
-bool percentilefx_clamps_edge(const extFilterEffect *Effect)
-{
-   return ((const extPercentileFX *)Effect)->EdgeMode IS FEM::CLAMP;
-}
-
-#ifdef UNIT_TESTS
-#include "../tests/unit_filter_percentile.cpp"
-#endif

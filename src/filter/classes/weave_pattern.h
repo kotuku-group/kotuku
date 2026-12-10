@@ -217,6 +217,9 @@ struct weave_geometry {
    uint64_t Seed = 0;
    double Slub = 0.0, TwistDepth = 0.0, FibreDepth = 0.0, FibreScale = 6.0;
    int TwistPlies = 2;
+   const filter_curve_sampler *ProfileCurve = nullptr;
+   int SceneX = 0, SceneY = 0;
+   double ProfileMean = 0.0;
 };
 
 struct weave_yarn {
@@ -416,7 +419,9 @@ inline weave_yarn sample_weave_yarn(const weave_pattern &Pattern, const weave_ge
    if (yarn.Coverage <= 0.0) return yarn;
 
    const double v = std::clamp(2.0 * Offset / width, -1.0, 1.0);
-   yarn.CrossHeight = flow_profile_height(Geometry.Profile, std::abs(v));
+   yarn.CrossHeight = Geometry.ProfileCurve ?
+      Geometry.ProfileCurve->eval_pixel(1.0 - std::abs(v), Geometry.SceneX, Geometry.SceneY) :
+      flow_profile_height(Geometry.Profile, std::abs(v));
    if (detailed and (yarn.CrossHeight > 0.0)) {
       yarn.CrossHeight *= weave_detail_height(Geometry, Detail, key, Along, v, width, across_pixel, along_pixel);
    }
@@ -455,6 +460,11 @@ inline double weave_mean_profile(FLP Profile)
    return 0.0;
 }
 
+inline double weave_mean_profile(const weave_geometry &Geometry)
+{
+   return Geometry.ProfileCurve ? Geometry.ProfileMean : weave_mean_profile(Geometry.Profile);
+}
+
 struct weave_minification {
    double WarpBlend, WeftBlend, SubsampleBlend, WarpOver;
    double WarpLift, WeftLift;
@@ -468,9 +478,9 @@ struct weave_minification {
       SubsampleBlend(weave_smoothstep(0.25, 0.5, std::max(Geometry.PixelX, Geometry.PixelY))),
       WarpOver(WarpOverFraction),
       WarpLift(1.0 - Geometry.Crimp * (1.0 - WarpOver)), WeftLift(1.0 - Geometry.Crimp * WarpOver),
-      Warp { .Index = 0, .Coverage = Geometry.WarpWidth, .Height = weave_mean_profile(Geometry.Profile) * WarpLift,
+      Warp { .Index = 0, .Coverage = Geometry.WarpWidth, .Height = weave_mean_profile(Geometry) * WarpLift,
          .Averaged = true },
-      Weft { .Index = 0, .Coverage = Geometry.WeftWidth, .Height = weave_mean_profile(Geometry.Profile) * WeftLift,
+      Weft { .Index = 0, .Coverage = Geometry.WeftWidth, .Height = weave_mean_profile(Geometry) * WeftLift,
          .Averaged = true } { }
 
    // True if either yarn family is fine enough to blend toward its mean.

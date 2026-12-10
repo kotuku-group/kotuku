@@ -245,6 +245,8 @@ class extVectorText : public extVector {
    using create = kt::Create<extVectorText>;
 
    std::vector<TextLine> txLines;
+   std::vector<std::array<agg::point_d, 4>> txPointerCells;
+   TClipRectangle<double> txPointerBounds = TCR_EXPANDING;
    FUNCTION txOnChange;
    FUNCTION txOnCursorMove;
    int txCursorUpdateDepth = 0;
@@ -261,6 +263,7 @@ class extVectorText : public extVector {
    double txStartOffset; // TODO
    double txSpacing; // TODO
    double txXOffset, txYOffset; // X,Y adjustment for ensuring that the cursor is visible.
+   std::vector<double> txCharX, txCharY; // Absolute coordinates indexed by Unicode code point.
    std::vector<double> txDX, txDY; // A series of spacing adjustments that apply on a per-character level.
    std::vector<double> txRotate; // A series of angles that will rotate each individual character.
    objFont *txBitmapFont;
@@ -301,6 +304,10 @@ class extVectorText : public extVector {
 
    bool needs_caret_geometry() const {
       return (txFlags & (VTXF::EDITABLE|VTXF::SELECTABLE)) != VTXF::NIL;
+   }
+
+   bool needs_pointer_cells() const {
+      return (pointer_events() != VPE::AUTO) and has_input_boundary(this);
    }
 
    // The distance between baselines, given the natural pitch of the font.  A lineHeight with no unit is a multiple of
@@ -434,7 +441,7 @@ class extVectorText : public extVector {
 
 //********************************************************************************************************************
 
-static const int * text_fill_gamma(extVector *Vector)
+const int * text_fill_gamma(extVector *Vector)
 {
    if (Vector->classID() != CLASSID::VECTORTEXT) return nullptr;
    auto font = ((extVectorText *)Vector)->txHandle;
@@ -1158,6 +1165,52 @@ static ERR TEXT_GET_DisplaySize(extVectorText *Self, int *Value)
 }
 
 /*********************************************************************************************************************
+-FIELD-
+CharX: Absolute X coordinates for individual characters in straight outline text.
+
+Index by Unicode code point in #String, counting line breaks.  An entry overrides #X for the corresponding
+character in user coordinates.  NaN or a missing entry leaves that axis at its current pen position.  Positions
+apply at shaping cluster boundaries in unwrapped text.
+
+*********************************************************************************************************************/
+
+static ERR TEXT_GET_CharX(extVectorText *Self, std::span<double> &Array)
+{
+   Array = Self->txCharX;
+   return ERR::Okay;
+}
+
+static ERR TEXT_SET_CharX(extVectorText *Self, std::span<const double> &Array)
+{
+   Self->txCharX.assign(Array.begin(), Array.end());
+   reset_path(Self);
+   return ERR::Okay;
+}
+
+/*********************************************************************************************************************
+-FIELD-
+CharY: Absolute Y coordinates for individual characters in straight outline text.
+
+Index by Unicode code point in #String, counting line breaks.  An entry overrides #Y for the corresponding
+character in user coordinates.  NaN or a missing entry leaves that axis at its current pen position.  Positions
+apply at shaping cluster boundaries in unwrapped text.
+
+*********************************************************************************************************************/
+
+static ERR TEXT_GET_CharY(extVectorText *Self, std::span<double> &Array)
+{
+   Array = Self->txCharY;
+   return ERR::Okay;
+}
+
+static ERR TEXT_SET_CharY(extVectorText *Self, std::span<const double> &Array)
+{
+   Self->txCharY.assign(Array.begin(), Array.end());
+   reset_path(Self);
+   return ERR::Okay;
+}
+
+/*********************************************************************************************************************
 
 -FIELD-
 DX: Adjusts horizontal spacing on a per-character basis.
@@ -1285,7 +1338,9 @@ static ERR TEXT_SET_Fill(extVectorText *Self, const std::string_view &Value)
       return ERR::Okay;
    }
 
-   if (auto error = read_fill_painters(Self->Scene, Value, Self->Fill, Self->ExtFill); !error) {
+   bool painted;
+   if (auto error = read_fill_painters(Self->Scene, Value, Self->Fill, Self->ExtFill, painted); !error) {
+      Self->FillPainted = painted;
       Self->FillString = Value;
 
       // Bitmap font reset/redraw required
@@ -2565,6 +2620,7 @@ static void calc_caret_position(TextLine &Line, agg::trans_affine &Transform, do
 struct TextGap {
    unsigned vertex; // First path vertex of the word that follows the gap
    size_t column;   // Entry in TextLine::chars of the word that follows the gap
+   size_t cell;     // First pointer cell of the word that follows the gap
 };
 
 struct TextRow {
@@ -2576,7 +2632,122 @@ struct TextRow {
    std::vector<TextGap> gaps = {};    // Only recorded for justified text
    double baseline = 0;
    double visible_width = 0;          // Advance to the last glyph with an outline, excluding trailing whitespace
+   size_t first_cell = 0, end_cell = 0;
 };
+
+//********************************************************************************************************************
+
+static void add_text_cell(extVectorText *Vector, const agg::trans_affine &Transform, double Width,
+   double Top, double Bottom)
+{
+   if ((Width <= 0) or (not Vector->needs_pointer_cells())) return;
+
+   auto &cell = Vector->txPointerCells.emplace_back(std::array<agg::point_d, 4> {
+      agg::point_d(0, Top), agg::point_d(Width, Top), agg::point_d(Width, Bottom), agg::point_d(0, Bottom)
+   });
+   for (auto &point : cell) Transform.transform(&point.x, &point.y);
+}
+
+void sync_text_pointer_cells(extVector *Self, bool HadPointerCells)
+{
+   if (Self->classID() != CLASSID::VECTORTEXT) return;
+
+   auto text = (extVectorText *)Self;
+   const bool needs = text->needs_pointer_cells();
+   if (needs IS HadPointerCells) return;
+   if (needs) reset_path(Self);
+   else {
+      text->txPointerCells.clear();
+      text->txPointerCells.shrink_to_fit();
+      text->txPointerBounds = TCR_EXPANDING;
+   }
+}
+
+static void merge_text_cells(extVectorText *Vector)
+{
+   auto &cells = Vector->txPointerCells;
+   if (cells.size() < 2) return;
+
+   auto is_axis_rect = [](const std::array<agg::point_d, 4> &Cell) {
+      return (Cell[0].y IS Cell[1].y) and (Cell[2].y IS Cell[3].y) and
+             (Cell[0].x IS Cell[3].x) and (Cell[1].x IS Cell[2].x) and
+             (Cell[0].x <= Cell[1].x) and (Cell[0].y <= Cell[2].y);
+   };
+
+   size_t out = 0;
+   bool prev_rect = is_axis_rect(cells[0]);
+   for (size_t i=1; i < cells.size(); i++) {
+      const auto &next = cells[i];
+      const bool next_rect = is_axis_rect(next);
+      auto &prev = cells[out];
+      if (prev_rect and next_rect and
+          (std::abs(prev[0].y - next[0].y) <= 1e-6) and
+          (std::abs(prev[2].y - next[2].y) <= 1e-6) and
+          (next[0].x <= prev[1].x + 1e-6) and
+          (next[1].x >= prev[0].x - 1e-6)) {
+         const double left = std::min(prev[0].x, next[0].x);
+         const double right = std::max(prev[1].x, next[1].x);
+         prev[0].x = prev[3].x = left;
+         prev[1].x = prev[2].x = right;
+      }
+      else {
+         if (++out != i) cells[out] = next;
+         prev_rect = next_rect;
+      }
+   }
+   cells.resize(out + 1);
+}
+
+static void update_text_cell_bounds(extVectorText *Vector)
+{
+   auto bounds = TCR_EXPANDING;
+   for (const auto &cell : Vector->txPointerCells) {
+      for (const auto &point : cell) bounds.expanding({ point.x, point.y, point.x, point.y });
+   }
+   Vector->txPointerBounds = bounds;
+}
+
+TClipRectangle<double> text_cell_bounds(extVectorText *Vector)
+{
+   if (not Vector->txPointerBounds.valid()) return { -1, -1, -1, -1 };
+
+   const auto &source = Vector->txPointerBounds;
+   const auto &transform = Vector->Transform;
+   if ((transform.shx IS 0) and (transform.shy IS 0)) {
+      const auto a = transform.transform({ source.left, source.top });
+      const auto b = transform.transform({ source.right, source.bottom });
+      return { std::min(a.x, b.x), std::min(a.y, b.y), std::max(a.x, b.x), std::max(a.y, b.y) };
+   }
+
+   const std::array<agg::point_d, 4> corners {
+      transform.transform({ source.left, source.top }),
+      transform.transform({ source.right, source.top }),
+      transform.transform({ source.right, source.bottom }),
+      transform.transform({ source.left, source.bottom })
+   };
+   auto bounds = TCR_EXPANDING;
+   for (const auto &point : corners) bounds.expanding({ point.x, point.y, point.x, point.y });
+   return bounds;
+}
+
+bool text_cell_hit(const extVectorText *Vector, double X, double Y)
+{
+   if (Vector->txPointerCells.empty() or (Vector->Transform.determinant() IS 0)) return false;
+   Vector->Transform.inverse_transform(&X, &Y);
+   if (not Vector->txPointerBounds.hit_test(X, Y)) return false;
+
+   for (const auto &cell : Vector->txPointerCells) {
+      bool inside = false;
+      auto previous = cell.back();
+      for (const auto &point : cell) {
+         if (((point.y > Y) != (previous.y > Y)) and
+             (X < point.x + (previous.x - point.x) * (Y - point.y) / (previous.y - point.y))) inside = not inside;
+         previous = point;
+      }
+      if (inside) return true;
+   }
+   return false;
+}
 
 //********************************************************************************************************************
 // Justification adjusts individual words, which isn't possible for bitmap fonts because they draw whole lines.
@@ -2627,24 +2798,33 @@ static void shift_text_range(agg::path_storage *Path, unsigned FirstVertex, unsi
 }
 
 //********************************************************************************************************************
+static void shift_text_cells(extVectorText *Vector, size_t First, size_t End, double Shift)
+{
+   for (auto index = First; index < End; index++) {
+      for (auto &point : Vector->txPointerCells[index]) point.x += Shift;
+   }
+}
+
+//********************************************************************************************************************
 // Stretches each soft-wrapped row to the inline size by dividing the spare width across its gaps.  Each word's shift
 // is derived from the total so that rounding errors cannot accumulate along the row.  Whitespace trailing the row
 // moves with the last word.
 
-static void justify_text_rows(std::vector<TextRow> &Rows, double InlineSize, agg::path_storage &Path)
+static void justify_text_rows(extVectorText *Vector, std::vector<TextRow> &Rows, agg::path_storage &Path)
 {
    for (auto &row : Rows) {
-      const auto spare = InlineSize - row.width;
+      const auto spare = Vector->txInlineSize - row.width;
       if ((not row.soft_wrapped) or row.gaps.empty() or (spare <= 0)) continue;
 
       for (size_t g=0; g < row.gaps.size(); g++) {
          const bool last = g + 1 IS row.gaps.size();
+         const auto shift = spare * double(g + 1) / double(row.gaps.size());
          shift_text_range(&Path, row.gaps[g].vertex, last ? row.end_vertex : row.gaps[g + 1].vertex, *row.line,
-            row.gaps[g].column, last ? row.end_char : row.gaps[g + 1].column,
-            spare * double(g + 1) / double(row.gaps.size()));
+            row.gaps[g].column, last ? row.end_char : row.gaps[g + 1].column, shift);
+         shift_text_cells(Vector, row.gaps[g].cell, last ? row.end_cell : row.gaps[g + 1].cell, shift);
       }
       if (row.visible_width > 0) row.visible_width += spare;
-      row.width = InlineSize;
+      row.width = Vector->txInlineSize;
    }
 }
 
@@ -2657,6 +2837,7 @@ static void align_text_rows(extVectorText *Vector, std::vector<TextRow> &Rows, d
       const auto shift = row_alignment_shift(Vector, Block, row.width);
       if (shift IS 0) continue;
       shift_text_range(Path, row.first_vertex, row.end_vertex, *row.line, row.first_char, row.end_char, shift);
+      shift_text_cells(Vector, row.first_cell, row.end_cell, shift);
    }
 }
 
@@ -3628,8 +3809,7 @@ static void rebuild_selection(extVectorText *Self)
 }
 
 //********************************************************************************************************************
-// The generic guide-path morph runs after generate_text().  Keep editing geometry in the same coordinates
-// as the morphed glyphs before rebuilding the child overlay.
+// The generic guide-path morph runs after generate_text().  Map pointer cells and editing geometry along the guide.
 
 double text_morph_y_offset(extVectorText *Self, VMF Flags)
 {
@@ -3638,7 +3818,82 @@ double text_morph_y_offset(extVectorText *Self, VMF Flags)
    return (Flags & VMF::Y_MID) != VMF::NIL ? -bounds.top - bounds.height() * 0.5 : -bounds.top;
 }
 
-void morph_text_carets(extVectorText *Self, const agg::trans_single_path &Transform, double YOffset)
+//********************************************************************************************************************
+// A cell can cross several guide segments.  Clip it in input coordinates so each piece is mapped by one affine
+// transform.  Transform both sides of each split independently because the guide's normal changes at the joint.
+
+static std::span<const agg::point_d> clip_text_cell(std::span<const agg::point_d> Cell, double Edge, bool KeepRight,
+   std::array<agg::point_d, 6> &Output)
+{
+   size_t count = 0;
+   auto previous = Cell.back();
+   for (const auto &point : Cell) {
+      if (((previous.x < Edge) and (point.x > Edge)) or ((previous.x > Edge) and (point.x < Edge))) {
+         const double fraction = (Edge - previous.x) / (point.x - previous.x);
+         Output[count++] = { Edge, std::lerp(previous.y, point.y, fraction) };
+      }
+      if (KeepRight ? point.x >= Edge : point.x <= Edge) Output[count++] = point;
+      previous = point;
+   }
+   return { Output.data(), count };
+}
+
+static void morph_text_cells(extVectorText *Self, const agg::trans_single_path &Transform, double YOffset)
+{
+   if (Self->txPointerCells.empty()) return;
+
+   const double infinity = std::numeric_limits<double>::infinity();
+   const unsigned count = Transform.segment_count();
+   unsigned cached_index = ~0u;
+   agg::trans_single_path::segment cached_segment { -infinity, infinity, {} };
+   auto get_segment = [&](unsigned Index) -> const agg::trans_single_path::segment & {
+      if (Index != cached_index) {
+         cached_segment = count ? Transform.preserved_segment(Index) :
+            agg::trans_single_path::segment { -infinity, infinity, {} };
+         cached_index = Index;
+      }
+      return cached_segment;
+   };
+
+   decltype(Self->txPointerCells) morphed;
+   morphed.reserve(Self->txPointerCells.size());
+   for (const auto &cell : Self->txPointerCells) {
+      const auto [left, right] = std::ranges::minmax_element(cell, {}, &agg::point_d::x);
+      unsigned index = 0;
+      if (count) {
+         if ((cached_index < count) and (left->x >= cached_segment.start) and (left->x < cached_segment.end)) {
+            index = cached_index;
+         }
+         else index = Transform.preserved_segment_index(left->x);
+      }
+
+      for (; ; ++index) {
+         const auto &segment = get_segment(index);
+         std::array<agg::point_d, 6> after_start, before_end, transformed;
+         std::span<const agg::point_d> piece(cell);
+         if (segment.start > left->x) piece = clip_text_cell(piece, segment.start, true, after_start);
+         if (segment.end < right->x) piece = clip_text_cell(piece, segment.end, false, before_end);
+
+         for (size_t i=0; i < piece.size(); i++) {
+            transformed[i] = { piece[i].x, piece[i].y + YOffset };
+            segment.affine.transform(&transformed[i].x, &transformed[i].y);
+         }
+
+         // Clipping can leave up to six vertices.  Store a fan of quads, repeating the last vertex for a triangle.
+         for (size_t i=1; i + 1 < piece.size(); i+=2) {
+            morphed.push_back({ transformed[0], transformed[i], transformed[i + 1],
+               transformed[std::min(i + 2, piece.size() - 1)] });
+         }
+         if ((segment.end >= right->x) or (index + 1 >= count)) break;
+      }
+   }
+   Self->txPointerCells.swap(morphed);
+   update_text_cell_bounds(Self);
+}
+
+//********************************************************************************************************************
+
+void morph_text_geometry(extVectorText *Self, const agg::trans_single_path &Transform, double YOffset)
 {
    if (((Self->txFlags & glTextDecorationFlags) != VTXF::NIL) and Self->BasePath.total_vertices()) {
       Self->Bounds.expanding(get_bounds(Self->BasePath));
@@ -3653,6 +3908,8 @@ void morph_text_carets(extVectorText *Self, const agg::trans_single_path &Transf
          Transform.transform(&caret.x2, &caret.y2);
       }
    }
+
+   morph_text_cells(Self, Transform, YOffset);
 
    Self->txCursor.reset_vector(Self);
    rebuild_selection(Self);
@@ -4024,6 +4281,8 @@ static const FieldArray clTextFields[] = {
    { "Descent",       FDF_VIRTUAL|FDF_INT|FDF_R, TEXT_GET_Descent },
    { "DisplayHeight", FDF_VIRTUAL|FDF_INT|FDF_R, TEXT_GET_DisplayHeight },
    { "DisplaySize",   FDF_VIRTUAL|FDF_INT|FDF_R, TEXT_GET_DisplaySize },
+   { "CharX",         FDF_VIRTUAL|FDF_ARRAY|FDF_DOUBLE|FDF_RW|FDF_PURE, TEXT_GET_CharX, TEXT_SET_CharX },
+   { "CharY",         FDF_VIRTUAL|FDF_ARRAY|FDF_DOUBLE|FDF_RW|FDF_PURE, TEXT_GET_CharY, TEXT_SET_CharY },
    { "DX",            FDF_VIRTUAL|FDF_ARRAY|FDF_DOUBLE|FDF_RW|FDF_PURE, TEXT_GET_DX, TEXT_SET_DX },
    { "DY",            FDF_VIRTUAL|FDF_ARRAY|FDF_DOUBLE|FDF_RW|FDF_PURE, TEXT_GET_DY, TEXT_SET_DY },
    { "InlineSize",    FDF_VIRTUAL|FDF_DOUBLE|FDF_RW|FDF_PURE, TEXT_GET_InlineSize, TEXT_SET_InlineSize },

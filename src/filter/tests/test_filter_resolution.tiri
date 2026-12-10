@@ -1,0 +1,558 @@
+-- Per-step resolution across scene composition, off-scene rendering and mixed-scale filter inputs.
+
+   include 'filter', 'vector'
+   module display as mGfx
+
+SIZE <const> = 64
+
+function makeFilter(Width:num, Height:num):<obj, obj>
+   local width = Width ?? SIZE
+   local height = Height ?? SIZE
+   local scene = obj.new('VectorScene', { pageWidth=width, pageHeight=height, compliance=VSC_NONE })
+   local filter = scene.new('VectorFilter', { units=VUNIT_USERSPACE, primitiveUnits=VUNIT_USERSPACE,
+      x=0, y=0, width=width, height=height, colourSpace=VCS_SRGB })
+   return scene, filter
+end
+
+function makeBitmap(Width:num, Height:num):obj
+   local bitmap = obj.new('Bitmap', { width=Width, height=Height, bitsPerPixel=32, flags=BMF_ALPHA_CHANNEL,
+      bkgd='0,0,0,0', blendMode=BLM_NONE })
+   local _, transparent = check bitmap.mtGetColour(0, 0, 0, 0)
+   check bitmap.mtDrawRectangle(0, 0, Width, Height, transparent, BAF_FILL)
+   return bitmap
+end
+
+function render(Filter:obj, Source:obj, Width:num, Height:num):obj
+   local output = makeBitmap(Width ?? SIZE, Height ?? SIZE)
+   check Filter.mtRenderTo(output, Source)
+   return output
+end
+
+function draw(Scene:obj, Clip:table):obj
+   local output = makeBitmap(Scene.pageWidth, Scene.pageHeight)
+   if Clip then check output.mtSetClipRegion(Clip.left, Clip.top, Clip.right, Clip.bottom) end
+   Scene.bitmap = output
+   defer Scene.bitmap = nil end
+   check Scene.acDraw()
+   return output
+end
+
+function evaluate(Filter:obj, Components:num, Source:obj):array<float>
+   local samples = array<float, (SIZE * SIZE * Components)>
+   check Filter.mtEvaluate(SIZE, SIZE, Source, samples)
+   return samples
+end
+
+function paint(Bitmap:obj, X:num, Y:num, Width:num, Height:num, R:num, G:num, B:num)
+   local _, colour = check Bitmap.mtGetColour(R, G, B, 255)
+   check Bitmap.mtDrawRectangle(X, Y, Width, Height, colour, BAF_FILL)
+end
+
+function rgba(Bitmap:obj, X:num, Y:num):num
+   local pixel = mGfx.ReadRGBPixel(Bitmap, X, Y)
+   return pixel.red * 0x1000000 + pixel.green * 0x10000 + pixel.blue * 0x100 + pixel.alpha
+end
+
+function alpha(Bitmap:obj, X:num, Y:num):num
+   return mGfx.ReadRGBPixel(Bitmap, X, Y).alpha
+end
+
+function compare(Actual:obj, Expected:obj, Label:str, Clip:table)
+   local clip = Clip ?? { left=0, top=0, right=Actual.width, bottom=Actual.height }
+   for y in {clip.top to clip.bottom} do
+      for x in {clip.left to clip.right} do
+         assert(rgba(Actual, x, y) is rgba(Expected, x, y), f'{Label} differs at ({x}, {y})')
+      end
+   end
+end
+
+function expectError(Call:func, Expected:num, Label:str)
+   local error = ERR_Okay
+   try
+      Call()
+   except e
+      error = e.code
+   end
+   assert(error is Expected, f'{Label}: expected error {Expected}, got {error}')
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Test function DefaultsValidationAndBaseGridIdentity()
+   local scene <close>, filter = makeFilter()
+   local effect = filter.new('OffsetFX', { sourceType=VSF_GRAPHIC })
+   assert(effect.resolutionScale is 1 and effect.scaleFilter is VSM_AUTO, 'Effects default to 1x and AUTO')
+   for _, value in array<double> { 0, -1, 0 / 0 } do
+      expectError(function() effect.resolutionScale = value end, ERR_InvalidValue, 'Invalid scale')
+   end
+   for _, value in array<double> { 0.05, 8 } do
+      expectError(function() effect.resolutionScale = value end, ERR_OutOfRange, 'Out-of-range scale')
+   end
+   expectError(function() effect.scaleFilter = VSM_LANCZOS end, ERR_OutOfRange, 'Unsupported kernel')
+   assert(effect.resolutionScale is 1 and effect.scaleFilter is VSM_AUTO, 'Rejected values preserve both settings')
+
+   local source <close> = makeBitmap(SIZE, SIZE)
+   paint(source, 7, 11, 13, 17, 230, 40, 72)
+   local implicit <close> = render(filter, source)
+   effect.{ resolutionScale=1.0000005, scaleFilter=VSM_BICUBIC }
+   assert(effect.resolutionScale is 1, 'A near-one scale snaps to the base grid')
+   local explicit <close> = render(filter, source)
+   compare(implicit, source, 'Implicit 1x')
+   compare(explicit, implicit, 'Explicit 1x with bicubic selected')
+
+   local target <close> = makeBitmap(SIZE, SIZE)
+   effect.resolutionScale = 0.5
+   for _, compliance in array<int> { VSC_SVG1, VSC_SVG2 } do
+      scene.compliance = compliance
+      assert(filter.mtRenderTo(target, source) is ERR_NoSupport, 'Strict SVG compliance rejects non-default scales')
+   end
+   scene.compliance = VSC_NONE
+   check filter.mtRenderTo(target, source)
+end
+
+@Test function DownsampledBlurAndSameScaleChain()
+   local scene <close>, filter = makeFilter()
+   local source <close> = makeBitmap(SIZE, SIZE)
+   paint(source, 20, 20, 24, 24, 255, 255, 255)
+   local blur = filter.new('BlurFX', { sourceType=VSF_GRAPHIC, sx=5, sy=5 })
+   local full <close> = render(filter, source)
+   for _, scale in array<double> { 0.5, 0.25 } do
+      blur.resolutionScale = scale
+      local proxy <close> = render(filter, source)
+      assert(alpha(proxy, 16, 31) > 0, f'Blur at {scale} must produce a halo')
+      for x in {8 to 56} do
+         assert(math.abs(alpha(proxy, x, 31) - alpha(full, x, 31)) <= 25,
+            f'Blur profile at {scale} differs at x={x}')
+      end
+      local first <close> = filter.new('OffsetFX', { input=blur, resolutionScale=scale })
+      local second <close> = filter.new('OffsetFX', { input=first, resolutionScale=scale })
+      local chained <close> = render(filter, source)
+      compare(chained, proxy, f'Same-scale chain at {scale}')
+   end
+end
+
+@Test function ContourDistancesUseBasePixels()
+   local scene <close>, filter = makeFilter()
+   local source <close> = makeBitmap(SIZE, SIZE)
+   paint(source, 16, 0, 32, SIZE, 255, 255, 255)
+   local contour = filter.new('ContourFX', { sourceType=VSF_ALPHA, precision=CNE_BINARY, range=16, units=CNU_PIXELS })
+   local full = evaluate(filter, 1, source)
+   contour.resolutionScale = 0.5
+   local proxy = evaluate(filter, 1, source)
+   contour.units = CNU_NORMALISED
+   local normalised = evaluate(filter, 1, source)
+   for _, x in array<int> { 4, 8, 13, 15, 16, 21, 26, 37, 52, 58 } do
+      local i = 32 * SIZE + x
+      assert(math.abs(proxy[i] - full[i]) < 0.5, f'Pixel distance at x={x}: {proxy[i]} vs {full[i]}')
+      assert(math.abs(normalised[i] - proxy[i] / 16) < 1e-6, f'Normalised distance at x={x}')
+   end
+
+   contour.{ units=CNU_PIXELS, range=5000 }
+   local empty = evaluate(filter, 1)
+   assert(empty[0] is 5000, 'A 5000-base-pixel range fits the half-scale transform')
+   contour.resolutionScale = 1
+   assert(filter.mtEvaluate(SIZE, SIZE, nil, empty) is ERR_OutOfRange, 'The limit is checked in step pixels')
+end
+
+@Test function FinalResolveSupportsEveryFormat()
+   local scene <close>, filter = makeFilter()
+   local viewport = scene.new('VectorViewport', { width=SIZE, height=SIZE, colourSpace=VCS_SRGB })
+   check scene.mtAddDef('scaled', filter)
+   viewport.new('VectorRectangle', { width=SIZE, height=SIZE, filter='url(#scaled)' })
+   local flood = filter.new('FloodFX', { colour='#ff0080' })
+   for _, scale in array<double> { 0.5, 2 } do
+      flood.resolutionScale = scale
+      local composed <close> = draw(scene)
+      local rendered <close> = render(filter)
+      assert(rgba(composed, 51, 53) is 0xff0080ff, f'Scene composition at {scale}')
+      compare(rendered, composed, f'RenderTo at {scale}')
+      local samples = evaluate(filter, 4)
+      assert(samples[0] is 1 and samples[1] is 0 and samples[3] is 1, f'RGBA Evaluate at {scale}')
+
+      local numeric <close> = filter.new('MathFX', { sourceType=VSF_NONE, valueA={0.375}, valueB={0},
+         resolutionScale=scale })
+      local scalar = evaluate(filter, 1)
+      for i, value in scalar do assert(value is 0.375, f'Scalar sample {i} at {scale}') end
+      numeric.{ valueA={0.125, -0.75}, valueB={0, 0}, outputMode=FOM_VECTOR }
+      local vectors = evaluate(filter, 2)
+      for i in {0 to SIZE * SIZE} do
+         assert(vectors[i * 2] is 0.125 and vectors[i * 2 + 1] is -0.75, f'Vector sample {i} at {scale}')
+      end
+   end
+end
+
+@Test function NativeSourceSupersamplingFeedsContourAndEdge()
+   local scene <close>, filter = makeFilter()
+   local viewport = scene.new('VectorViewport', { width=SIZE, height=SIZE })
+   local branch = viewport.new('VectorGroup', {})
+   branch.new('VectorRectangle', { x=40, y=20, width=12, height=20, fill='white' })
+   branch.new('VectorRectangle', { x=56.5, y=20, width=0.5, height=20, fill='white' })
+   local capture = filter.new('SourceFX', { source=branch, resolutionScale=2 })
+   local supersampled <close> = render(filter)
+   assert(alpha(supersampled, 45, 29) is 255, 'SourceFX must capture beyond the base page midpoint')
+   assert(math.abs(alpha(supersampled, 56, 29) - 128) <= 1, 'The far-edge half-pixel stroke retains its coverage')
+
+   local nested = scene.new('VectorFilter', { units=VUNIT_USERSPACE, primitiveUnits=VUNIT_USERSPACE,
+      x=0, y=0, width=SIZE, height=SIZE, colourSpace=VCS_SRGB })
+   check scene.mtAddDef('source-capture', nested)
+   nested.new('OffsetFX', { sourceType=VSF_GRAPHIC })
+   branch.filter = 'url(#source-capture)'
+   local filtered <close> = render(filter)
+   compare(filtered, supersampled, 'Nested filter sees the full supersampled page')
+
+   capture.outputMode = FOM_HEIGHT
+   local heights = evaluate(filter, 1)
+   assert(heights[29 * SIZE + 45] is 1 and math.abs(heights[29 * SIZE + 56] - 0.5) < 0.01,
+      'Native height capture also covers the supersampled target')
+   local contour = filter.new('ContourFX', { input=capture, range=8, resolutionScale=2, precision=CNE_BINARY })
+   local field = evaluate(filter, 1)
+   assert(field[29 * SIZE + 45] < -4.9 and field[29 * SIZE + 36] > 3, 'The distance field locates the far-side block')
+   local edge = filter.new('EdgeFX', { input=contour, resolutionScale=2, outputMode=EOM_NORMAL })
+   local background = filter.new('FloodFX', { colour='#000000' })
+   filter.new('CompositeFX', { input=edge, mix=background, operator=OP_OVER })
+   local composite <close> = render(filter)
+   assert(rgba(composite, 43, 30) != rgba(composite, 49, 30), 'The two sides retain opposing contour normals')
+end
+
+@Test function SourceAlphaContourRetainsASubpixelStroke()
+   local scene <close>, filter = makeFilter()
+   local viewport = scene.new('VectorViewport', { width=SIZE, height=SIZE, colourSpace=VCS_SRGB })
+   check scene.mtAddDef('stroke-contour', filter)
+   local path = viewport.new('VectorPath', { sequence='M17,8 L17,35', stroke='white', strokeWidth=0.75 })
+   local plain <close> = draw(scene)
+   assert(alpha(plain, 16, 21) > 0 and alpha(plain, 16, 21) < 128, 'The stroke straddles a base-grid pixel edge')
+
+   path.filter = 'url(#stroke-contour)'
+   local contour = filter.new('ContourFX', { sourceType=VSF_ALPHA, precision=CNE_BINARY, range=4,
+      outputMode=FOM_IMAGE })
+   local base <close> = draw(scene)
+   contour.resolutionScale = 2
+   local sharp <close> = draw(scene)
+
+   assert(rgba(base, 16, 21) is rgba(base, 26, 21), 'The base-grid threshold misses the stroke')
+   for x in {16 to 18} do
+      assert(math.abs(mGfx.ReadRGBPixel(sharp, x, 21).red - 128) <= 1,
+         f'The native 2x alpha capture locates the stroke contour at pixel {x}')
+   end
+   assert(rgba(sharp, 26, 21) is rgba(base, 26, 21), 'Pixels beyond the contour range remain unchanged')
+
+   path.filter = ''
+   local restored <close> = draw(scene)
+   compare(restored, plain, 'Unfiltered stroke after supersampled capture')
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Test function MixedSourceReadersUseAreaCoverage()
+   local scene <close>, filter = makeFilter()
+   local viewport = scene.new('VectorViewport', { width=SIZE, height=SIZE, colourSpace=VCS_SRGB })
+   check scene.mtAddDef('mixed-source-grids', filter)
+   local branch = viewport.new('VectorGroup', { filter='url(#mixed-source-grids)' })
+   branch.new('VectorRectangle', { x=16, y=8, width=0.5, height=24, fill='red' })
+   filter.new('OffsetFX', { sourceType=VSF_GRAPHIC, resolutionScale=2 })
+
+   local reader = filter.new('OffsetFX', { sourceType=VSF_GRAPHIC, scaleFilter=VSM_NEIGHBOUR })
+   local base <close> = draw(scene)
+   assert(math.abs(alpha(base, 16, 18) - 128) <= 1 and alpha(base, 17, 18) is 0,
+      'The half-pixel fill retains its coverage at 1x even with nearest selected')
+   assert(mGfx.ReadRGBPixel(base, 16, 18).red is 255, 'SourceGraphic preserves straight colour at the edge')
+
+   reader.{ sourceType=VSF_ALPHA, resolutionScale=0.5 }
+   local proxy <close> = draw(scene)
+   assert(math.abs(alpha(proxy, 16, 18) - 64) <= 1 and math.abs(alpha(proxy, 17, 18) - 64) <= 1,
+      'SourceAlpha shares the native capture and integrates coverage at half resolution')
+   assert(mGfx.ReadRGBPixel(proxy, 16, 18).red is 0, 'SourceAlpha drops the captured RGB channels')
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Test function SupersampledCapturePreservesBufferedMasksAndNestedFilters()
+   local scene <close>, filter = makeFilter()
+   filter.{ x=29, y=11, width=32, height=42 }
+   local viewport = scene.new('VectorViewport', { width=SIZE, height=SIZE, colourSpace=VCS_SRGB })
+   check scene.mtAddDef('scaled-buffer', filter)
+   filter.new('OffsetFX', { sourceType=VSF_GRAPHIC, resolutionScale=2 })
+   local branch = viewport.new('VectorGroup', { filter='url(#scaled-buffer)' })
+   local buffered = branch.new('VectorViewport', { width=SIZE, height=SIZE, buffered=true })
+   local clip = scene.new('VectorClip', { units=VUNIT_USERSPACE })
+   clip.viewport.new('VectorRectangle', { x=32, y=13, width=15.5, height=24 })
+   buffered.mask = clip
+   local child = buffered.new('VectorGroup', {})
+   child.new('VectorRectangle', { x=43, y=18, width=13, height=10, fill='red' })
+
+   local plain <close> = draw(scene)
+   assert(alpha(plain, 46, 22) is 255 and alpha(plain, 48, 22) is 0, 'The mask clips the buffered capture')
+   assert(math.abs(alpha(plain, 47, 22) - 128) <= 1, 'The partial mask pixel retains half coverage')
+
+   local nested = scene.new('VectorFilter', { units=VUNIT_USERSPACE, primitiveUnits=VUNIT_USERSPACE,
+      x=0, y=0, width=SIZE, height=SIZE, colourSpace=VCS_SRGB })
+   check scene.mtAddDef('nested-buffer-source', nested)
+   nested.new('OffsetFX', { sourceType=VSF_GRAPHIC })
+   child.filter = 'url(#nested-buffer-source)'
+   local filtered <close> = draw(scene)
+   compare(filtered, plain, 'Nested filter uses the enclosing capture grid')
+end
+
+@Test function LargeBufferedViewportPreservesGroupOpacityDuringCapture()
+   local scene <close>, filter = makeFilter()
+   filter.{ x=5, y=6, width=48, height=45 }
+   local viewport = scene.new('VectorViewport', { width=SIZE, height=SIZE, colourSpace=VCS_SRGB })
+   check scene.mtAddDef('buffered-opacity', filter)
+   local offset = filter.new('OffsetFX', { sourceType=VSF_GRAPHIC })
+   local branch = viewport.new('VectorGroup', { filter='url(#buffered-opacity)' })
+   local buffered = branch.new('VectorViewport', { width=2100, height=2100, buffered=true, opacity=0.5 })
+   buffered.new('VectorRectangle', { x=8, y=8, width=24, height=24, fill='red' })
+   buffered.new('VectorRectangle', { x=16, y=16, width=24, height=24, fill='red' })
+
+   local base <close> = draw(scene)
+   offset.resolutionScale = 2
+   local scaled <close> = draw(scene)
+   local single = alpha(scaled, 12, 12)
+   assert(math.abs(single - alpha(base, 12, 12)) <= 1, 'Capture preserves viewport opacity')
+   assert(alpha(scaled, 20, 20) is single, 'Overlapping children receive viewport opacity once')
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+function textEdges(PageScale:num, EffectScale:num):obj
+   local scene <close>, filter = makeFilter(SIZE * PageScale, SIZE * PageScale)
+   filter.{ x=7, y=9, width=48, height=44 }
+   local viewport = scene.new('VectorViewport', { width=SIZE * PageScale, height=SIZE * PageScale,
+      viewWidth=SIZE, viewHeight=SIZE, colourSpace=VCS_SRGB })
+   check scene.mtAddDef('text-edges', filter)
+   local branch = viewport.new('VectorGroup', { filter='url(#text-edges)' })
+   branch.new('VectorText', { x=15.25, y=29.5, face='Noto Sans', fontSize=7, string='Fine text', fill='white' })
+   local edge = filter.new('EdgeFX', { sourceType=VSF_GRAPHIC, channel=MCH_ALPHA,
+      unitX=0.5, unitY=0.5, resolutionScale=EffectScale })
+   filter.new('GradientMapFX', { input=edge, resolutionScale=EffectScale })
+   return draw(scene)
+end
+
+@Requires(font)
+@Test function SourceGraphicTextEdgesMatchNativeDoubleSize()
+   local base <close> = textEdges(1, 1)
+   local sharp <close> = textEdges(1, 2)
+   local reference <close> = textEdges(2, 1)
+   local base_error = 0
+   local sharp_error = 0
+   for y in {19 to 34} do
+      for x in {12 to 47} do
+         local sum = 0
+         for dy in {0 to 2} do
+            for dx in {0 to 2} do
+               sum += mGfx.ReadRGBPixel(reference, 2 * x + dx, 2 * y + dy).red
+            end
+         end
+         local expected = sum / 4
+         base_error += math.abs(mGfx.ReadRGBPixel(base, x, y).red - expected)
+         sharp_error += math.abs(mGfx.ReadRGBPixel(sharp, x, y).red - expected)
+      end
+   end
+   assert(base_error > 100 and sharp_error < base_error * 0.25,
+      f'2x text edges should approach the double-size reference (base error {base_error}, 2x error {sharp_error})')
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Test function ProceduralProxiesFeedColourAndLighting()
+   for _, class_name in array<str> { 'TurbulenceFX', 'CellularFX' } do
+      local scene <close>, filter = makeFilter()
+      local generator = filter.new(class_name, { outputMode=FOM_HEIGHT, resolutionScale=0.5, seed=7 })
+      if class_name is 'TurbulenceFX' then
+         generator.{ fx=0.058, fy=0.07, octaves=2 }
+      else
+         generator.{ cellWidth=16, cellHeight=16 }
+      end
+      local ramp = filter.new('GradientMapFX', { input=generator })
+      local colour <close> = render(filter)
+      local first = rgba(colour, 3, 7)
+      local varies = false
+      for x in {5 to 58} do
+         assert(alpha(colour, x, 7) is 255, f'{class_name} covers the base grid')
+         if rgba(colour, x, 7) != first then varies = true end
+      end
+      assert(varies, f'{class_name} produces varying height samples for the ramp')
+
+      local light = filter.new('LightingFX', { type=LT_COMBINED, input=generator, mix=ramp, scale=8,
+         constant=1, specularConstant=0, features=LFX_CAVITY | LFX_SHADOWS })
+      check light.mtSetDistantLight(25, 35)
+      local lit <close> = render(filter)
+      assert(alpha(lit, 35, 37) is 255 and rgba(lit, 35, 37) != rgba(colour, 35, 37),
+         f'{class_name} drives enhanced lighting across the scale boundary')
+   end
+end
+
+@Test function LocalShadowsAndCavityUseTheScaledGrid()
+   local scene <close>, filter = makeFilter()
+   local ground = filter.new('MathFX', { sourceType=VSF_NONE, valueA={0.2}, valueB={0}, resolutionScale=0.5 })
+   local source <close> = makeBitmap(SIZE, SIZE)
+   paint(source, 26, 20, 16, 24, 255, 255, 255)
+   local block = filter.new('MathFX', { sourceType=VSF_ALPHA, channel=MCH_ALPHA, valueB={0}, resolutionScale=0.5 })
+   local height = filter.new('MathFX', { input=ground, mix=block, operator=MTH_MAX, resolutionScale=0.5 })
+   local light = filter.new('LightingFX', { input=height, type=LT_COMBINED, constant=1, specularConstant=0,
+      scale=20, resolutionScale=2, features=LFX_LOCAL_SHADOWS | LFX_CAVITY, cavity=1 })
+   check light.mtSetPointLight(62, 32, 40)
+   local shaded <close> = render(filter, source)
+   light.features = LFX_LOCAL_SHADOWS
+   local shadow_only <close> = render(filter, source)
+   light.features = 0
+   local open <close> = render(filter, source)
+   local shadow = mGfx.ReadRGBPixel(shadow_only, 20, 32).red
+   local direct = mGfx.ReadRGBPixel(open, 20, 32).red
+   assert(direct > 0 and shadow < direct, f'The raised block casts a scaled local shadow, {shadow} vs {direct}')
+   local cavity_changes_edge = false
+   for x in {24 to 50} do
+      if rgba(shaded, x, 32) != rgba(shadow_only, x, 32) then cavity_changes_edge = true end
+   end
+   assert(cavity_changes_edge, 'Cavity changes the shading around the raised block on the scaled grid')
+end
+
+@Test function BitmapTilesAndNamedLookupMapsCrossBothDirections()
+   local scene <close>, filter = makeFilter()
+   local source <close> = makeBitmap(8, 8)
+   paint(source, 0, 0, 4, 8, 255, 0, 0)
+   paint(source, 4, 0, 4, 8, 0, 0, 255)
+   local image = filter.new('ImageFX', { bitmap=source, width=16, height=16, resolutionScale=2,
+      resampleMethod=VSM_NEIGHBOUR })
+   local tile = filter.new('TileFX', { input=image, resolutionScale=0.5 })
+   local tiled <close> = render(filter)
+   assert(rgba(tiled, 36, 28) is 0xff0000ff and rgba(tiled, 44, 28) is 0x0000ffff,
+      'The half-scale tile repeats the two halves of the supersampled ImageFX')
+
+   local map = filter.new('MathFX', { sourceType=VSF_NONE, valueA={52.5 / SIZE}, valueB={0} })
+   local lookup = filter.new('LookupFX', { input=tile, xMap=map, resampleMethod=VSM_NEIGHBOUR })
+   for _, scale in array<double> { 0.5, 1 } do
+      lookup.resolutionScale = scale
+      map.resolutionScale = (scale is 1) ? 0.5 : 1
+      local result <close> = render(filter)
+      assert(rgba(result, 11, 23) is 0xff0000ff and rgba(result, 55, 27) is 0xff0000ff,
+         f'A named X map from scale {map.resolutionScale} selects the red tile column at scale {scale}')
+   end
+end
+
+@Test function CustomCallbacksReceiveMatchingScaledBitmaps()
+   local scene <close>, filter = makeFilter()
+   local flood = filter.new('FloodFX', { colour='red', resolutionScale=2 })
+   local draws = 0
+   local custom = filter.new('CustomFX', { input=flood, resolutionScale=0.5,
+      drawCallback=function(Effect, Source, Target, Left, Top, Right, Bottom)
+         draws++
+         assert(Source.width is SIZE / 2 and Target.width is Source.width and Target.height is Source.height,
+            'The callback receives aligned input and output bitmaps at its own resolution')
+         assert(Left is 0 and Top is 0 and Right is SIZE / 2 and Bottom is SIZE / 2, 'Callback pixel bounds')
+         assert(rgba(Source, 21, 21) is 0xff0000ff, 'The adapted input contains the upstream pixels')
+         paint(Target, Left, Top, Right - Left, Bottom - Top, 0, draws * 40, 0)
+      end })
+   filter.new('OffsetFX', { input=custom })
+   for pass in {1 into 2} do
+      local output <close> = render(filter)
+      assert(draws is pass and rgba(output, 54, 59) is ((pass * 40 << 16) | 255),
+         'Each draw resolves the latest callback result to the base grid')
+   end
+end
+
+@Test function ParameterBoundsAndBlurKernelsAcrossScales()
+   local scene <close>, filter = makeFilter()
+   local source <close> = makeBitmap(SIZE, SIZE)
+   paint(source, 12, 28, 4, 8, 255, 0, 0)
+   paint(source, 44, 28, 4, 8, 255, 0, 0)
+   local map = filter.new('FloodFX', { colour='white', x=32, width=32 })
+   local motion = filter.new('MotionBlurFX', { sourceType=VSF_GRAPHIC, length=0 })
+   for _, scale in array<double> { 0.5, 1 } do
+      map.resolutionScale = (scale is 1) ? 0.5 : 1
+      motion.resolutionScale = scale
+      check motion.acSetKey('Length', 'none')
+      local reference <close> = render(filter, source)
+      check motion.acSetKey('Length', f'#{map.id} 0 12 alpha stored transparent')
+      local result <close> = render(filter, source)
+      assert(alpha(result, 13, 31) is alpha(reference, 13, 31), 'The unmapped half keeps its constant length')
+      local spread, before = alpha(result, 42, 31), alpha(reference, 42, 31)
+      assert(spread > before, f'The mapped half spreads at {scale}: {spread} vs {before}')
+   end
+
+   local radial = filter.new('RadialBlurFX', { input=motion, mode=RBM_ZOOM, zoom=0.4, cx=32, cy=32,
+      resolutionScale=0.5 })
+   local result <close> = render(filter, source)
+   assert(alpha(result, 44, 31) > 0 and alpha(result, 2, 2) is 0, 'Radial blur resolves the adapted motion result')
+   local cropped <close> = render(filter, source, 49, 41)
+   compare(cropped, result, 'Scaled radial footprint across output extents')
+end
+
+@Test function PointSampledMapsMatchAcrossOutputExtents()
+   local scene <close>, filter = makeFilter()
+   local source <close> = makeBitmap(SIZE, SIZE)
+   paint(source, 32, 0, 32, SIZE, 255, 255, 255)
+   local paving = filter.new('PavingFX', { layout=LAY_STACK, mode=LMD_HEIGHT, elementWidth=16, elementHeight=16,
+      jointWidth=2, bevelWidth=2, elementHeightValue=0.5, jointHeightValue=0, resolutionScale=0.5 })
+   check paving.acSetKey('ElementHeightValue', 'SourceGraphic 0.3 0.9 alpha stored clamp')
+   local full <close> = render(filter, source)
+   local part <close> = render(filter, source, 43, 35)
+   local left = mGfx.ReadRGBPixel(full, 8, 8).red
+   local right = mGfx.ReadRGBPixel(full, 40, 8).red
+   assert(math.abs(left - 77) <= 1 and math.abs(right - 230) <= 1,
+      'Element centres sample their respective halves of the base-grid source')
+   compare(part, full, 'Point-sampled paving across output extents')
+end
+
+-- A reduced page changes the available processing extent.  The bitmap clip also starts at an odd scene origin.
+
+function clippedPipeline(Scale:num, PageWidth:num, PageHeight:num, Clip:table):obj
+   local scene <close>, filter = makeFilter(PageWidth, PageHeight)
+   filter.{ x=-7, y=-5, width=96, height=88 }
+   local viewport = scene.new('VectorViewport', { width=96, height=88, colourSpace=VCS_SRGB })
+   check scene.mtAddDef('resolution-clip', filter)
+   local group = viewport.new('VectorGroup', { filter='url(#resolution-clip)' })
+   group.new('VectorRectangle', { x=-3, y=2, width=80, height=65, fill='#4080bf' })
+   group.new('VectorEllipse', { cx=18.3, cy=23.2, radius=8.4, fill='#ff8020' })
+   group.new('VectorRectangle', { x=47, y=33, width=8, height=22, fill='red' })
+   local offset = filter.new('OffsetFX', { sourceType=VSF_GRAPHIC, resolutionScale=Scale, xOffset=2 })
+   filter.new('OffsetFX', { input=offset, yOffset=1 })
+   return draw(scene, Clip)
+end
+
+@Test function OddOriginPartialDrawsMatchTheFullDraw()
+   local clip = { left=17, top=13, right=53, bottom=47 }
+   for _, scale in array<double> { 0.5, 0.25, 0.75, 1.5, 2, 4 } do
+      local full <close> = clippedPipeline(scale, 72, 68)
+      local partial <close> = clippedPipeline(scale, 53, 47, clip)
+      assert(alpha(full, 29, 35) is 255, 'The full draw covers the comparison region')
+      compare(partial, full, f'Odd-origin partial draw at {scale}', clip)
+      assert(alpha(partial, 16, 18) is 0, 'Draw must respect the bitmap clip')
+   end
+end
+
+function drawCount(Effect:obj):num
+   local _, result = check Effect.acGetKey('@test-draw-count')
+   return tonumber(result)
+end
+
+function cacheBytes(Filter:obj):num
+   local _, result = check Filter.acGetKey('@test-cache-bytes')
+   return tonumber(result)
+end
+
+@Test function NativeCacheFootprintAndInvalidation()
+   local scene <close>, filter = makeFilter()
+   local error = filter.acGetKey('@test-cache-bytes')
+   if error is ERR_NullArgs then return end -- The cache probe is available in UNIT_TESTS builds.
+   check error
+   local proxy = filter.new('FloodFX', { colour='red', resolutionScale=0.5 })
+   local full_scene <close>, full_filter = makeFilter()
+   full_filter.new('FloodFX', { colour='red' })
+   local full <close> = render(full_filter)
+   local cold <close> = render(filter)
+   assert(cacheBytes(filter) is (SIZE / 2) ** 2 * 4, 'The cache holds a native half-scale surface')
+   assert(cacheBytes(filter) * 4 is cacheBytes(full_filter), 'Half scale uses a quarter of the base cache storage')
+   compare(cold, full, 'Cold proxy resolve')
+   local warm <close> = render(filter)
+   compare(warm, cold, 'Warm proxy resolve')
+   assert(drawCount(proxy) is 1, 'Warm half-scale result is a cache hit')
+   proxy.scaleFilter = VSM_NEIGHBOUR
+   local kernel_edit <close> = render(filter)
+   compare(kernel_edit, cold, 'Kernel edit on a constant colour')
+   assert(drawCount(proxy) is 2, 'Editing the kernel invalidates the cached result')
+   proxy.resolutionScale = 2
+   local scale_edit <close> = render(filter)
+   compare(scale_edit, cold, 'Scale edit on a constant colour')
+   assert(drawCount(proxy) is 3, 'Editing scale invalidates the cached result')
+end

@@ -482,6 +482,7 @@ end
    local exml = filter.effectXML
    assert(exml.find('result="effect0"') and exml.find('gradient="effect0"'),
       f'EffectXML must bind gradient="effect0": {exml}')
+   assert(fx.xmlDef.find('gradient="effect0"'), f'XMLDef must bind gradient="effect0": {fx.xmlDef}')
 
    -- Interpolation and HueMethod XMLDef emission rules
    local flt2 = scene.new('VectorFilter', { units=VUNIT_USERSPACE, width=SIZE, height=SIZE })

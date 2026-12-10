@@ -136,24 +136,30 @@ static void parse_result(extSVG *Self, objFilterEffect *Effect, std::string Valu
 
 //********************************************************************************************************************
 
-static void parse_input_source(extSVG *Self, objFilterEffect *Effect, const std::string Input)
+static VSF standard_filter_input(const std::string_view Input)
 {
    switch (strhash(Input)) {
-      case SVF_SourceGraphic:   Effect->setSourceType(VSF::GRAPHIC); break;
-      case SVF_SourceAlpha:     Effect->setSourceType(VSF::ALPHA); break;
-      case SVF_BackgroundImage: Effect->setSourceType(VSF::BKGD); break;
-      case SVF_BackgroundAlpha: Effect->setSourceType(VSF::BKGD_ALPHA); break;
-      case SVF_FillPaint:       Effect->setSourceType(VSF::FILL); break;
-      case SVF_StrokePaint:     Effect->setSourceType(VSF::STROKE); break;
-      default:  {
-         if (Self->Effects.contains(Input)) Effect->setInput(Self->Effects[Input]);
-         else {
-            kt::Log().warning("Unrecognised input '%s'", Input.c_str());
-            Effect->setSourceType(VSF::REFERENCE);
-         }
-         break;
-      }
+      case SVF_SourceGraphic:   return VSF::GRAPHIC;
+      case SVF_SourceAlpha:     return VSF::ALPHA;
+      case SVF_BackgroundImage: return VSF::BKGD;
+      case SVF_BackgroundAlpha: return VSF::BKGD_ALPHA;
+      case SVF_FillPaint:       return VSF::FILL;
+      case SVF_StrokePaint:     return VSF::STROKE;
+      default:                  return VSF::REFERENCE;
    }
+}
+
+static void parse_input_source(extSVG *Self, objFilterEffect *Effect, const std::string Input)
+{
+   const auto type = standard_filter_input(Input);
+   if (type IS VSF::REFERENCE) {
+      if (auto it = Self->Effects.find(Input); it != Self->Effects.end()) {
+         Effect->setInput(it->second);
+         return;
+      }
+      kt::Log().warning("Unrecognised input '%s'", Input.c_str());
+   }
+   Effect->setSourceType(type);
 }
 
 static void parse_input_mix(extSVG *Self, objFilterEffect *Effect, const std::string Input)
@@ -208,11 +214,13 @@ static std::vector<Transition> process_transition_stops(extSVG *Self, const objX
             else if (iequals("transform", name)) {
                stop.Transform = value;
             }
-            else log.warning("Unable to process stop attribute '%s'", name.c_str());
+            else if (name != "id") log.warning("Unable to process stop attribute '%s'", name.c_str());
          }
          stops.emplace_back(stop);
       }
-      else log.warning("Unknown element in transition, '%s'", scan.name());
+      else if (scan.isTag() and not is_value_animation(svg_tag_hash(scan))) {
+         log.warning("Unknown element in transition, '%s'", scan.name());
+      }
    }
 
    return stops;
@@ -298,44 +306,45 @@ static XTag * find_href_tag(extSVG *Self, std::string_view Ref)
 **  45min   = 45 minutes
 **  30s     = 30 seconds
 **  5ms     = 5 milliseconds
-**  12.467  = 12
+**  12.467  = 12 seconds and 467 milliseconds
 */
 
-static double read_time(const std::string_view Value)
+static std::optional<double> read_clock_tail(std::string_view Tail, double First)
 {
-   std::array<double, 3> units;
+   const auto end = Tail.data() + Tail.size();
+   double second;
+   const auto [next, error] = std::from_chars(Tail.data(), end, second);
+   if ((error != std::errc()) or (second < 0) or (second >= 60) or not std::isfinite(second)) return std::nullopt;
 
-   std::size_t i = 0;
-   while ((i < Value.size()) and (unsigned(Value[i]) <= 0x20)) i++;
+   const auto partial = std::abs(First) * 60 + second;
+   if (next IS end) return std::copysign(partial, First); // mm:ss
+   if (*next != ':') return std::nullopt;
 
-   double num;
-   auto [ v, error ] = std::from_chars(Value.data() + i, Value.data() + Value.size(), num);
-
-   if (error IS std::errc()) {
-      units[0] = num;
-
-      if (v[0] IS ':') {
-         v++;
-         units[1] = strtod(v, (char **)&v);
-
-         if (v[0] IS ':') {
-            v++;
-            units[2] = strtod(v, (char **)&v);
-
-            // hh:nn:ss
-            return (units[0] * 60 * 60) + (units[1] * 60) + units[2];
-         }
-         else { // hh:nn
-            return (units[0] * 60 * 60) + (units[1] * 60);
-         }
-      }
-      else if (Value.ends_with("h")) return units[0] * 60 * 60;
-      else if (Value.ends_with("min")) return units[0] * 60;
-      else if (Value.ends_with("ms")) return double(units[0]) / 1000.0;
-      else if (Value.ends_with("s")) return units[0];
-      else return units[0];
+   double seconds;
+   const auto [last, result] = std::from_chars(next + 1, end, seconds);
+   if ((result != std::errc()) or (last != end) or (seconds < 0) or (seconds >= 60) or not std::isfinite(seconds)) {
+      return std::nullopt;
    }
-   else return 0;
+   return std::copysign(partial * 60 + seconds, First); // hh:mm:ss
+}
+
+static double read_time(std::string_view Value)
+{
+   while (not Value.empty() and (unsigned(Value.front()) <= 0x20)) Value.remove_prefix(1);
+   while (not Value.empty() and (unsigned(Value.back()) <= 0x20)) Value.remove_suffix(1);
+   if (Value.empty()) return 0;
+
+   const auto end = Value.data() + Value.size();
+   double number;
+   const auto [next, error] = std::from_chars(Value.data(), end, number);
+   if (error != std::errc()) return 0;
+   if ((next != end) and (*next IS ':')) {
+      return read_clock_tail(Value.substr(next - Value.data() + 1), number).value_or(0.0);
+   }
+   if (Value.ends_with("h")) return number * 3600;
+   if (Value.ends_with("min")) return number * 60;
+   if (Value.ends_with("ms")) return number / 1000;
+   return number;
 }
 
 //********************************************************************************************************************
@@ -1171,7 +1180,7 @@ public:
 class TagInstance {
    extSVG *m_svg;
    std::list<XTag>::iterator m_copy;
-   size_t m_animations = 0;
+   size_t m_animations = 0, m_targets = 0;
    bool m_copied = false;
 
 public:
@@ -1182,6 +1191,7 @@ public:
       m_copy = Self->TagInstances.emplace(Self->TagInstances.end(), Tag);
       tag = &*m_copy;
       m_animations = Self->Animations.size();
+      m_targets = Self->AnimationTargets.size();
       m_copied = true;
    }
 
@@ -1191,7 +1201,8 @@ public:
    }
 
    ~TagInstance() {
-      if ((m_copied) and (m_svg->Animations.size() IS m_animations)) m_svg->TagInstances.erase(m_copy);
+      if (m_copied and (m_svg->Animations.size() IS m_animations) and
+          (m_svg->AnimationTargets.size() IS m_targets)) m_svg->TagInstances.erase(m_copy);
    }
 
    TagInstance(const TagInstance &) = delete;
@@ -1465,16 +1476,57 @@ static ERR parse_svg(extSVG *Self, std::string_view Path, std::string_view Buffe
    if (not Path.empty()) log.branch("Path: %.*s [Log-level reduced]", int(Path.size()), Path.data());
    else log.branch("Path: <xml-statement> [Log-level reduced]");
 
+   // Image loads re-enter this parser synchronously.  Track the active files on this thread using their resolved
+   // paths, with any SVG parameter query removed.
+
+   std::string_view file, query;
+   const bool has_query = split_svg_query(Path, file, query);
+   if (has_query) Path = file;
+
+   static thread_local std::vector<std::string> glActivePaths;
+   std::string resolved_path;
+   if (not Path.empty()) {
+      if (ResolvePath(Path, RSF::NIL, &resolved_path) != ERR::Okay) resolved_path = Path;
+      if (std::ranges::find(glActivePaths, resolved_path) != glActivePaths.end()) {
+         log.warning("Recursive SVG image reference to '%s'.", resolved_path.c_str());
+         return ERR::Recursion;
+      }
+   }
+
+   glActivePaths.push_back(std::move(resolved_path));
+   struct PopActivePath {
+      std::vector<std::string> &Paths;
+      ~PopActivePath() { Paths.pop_back(); }
+   } pop_active_path{ glActivePaths };
+
 #ifndef DEBUG
    AdjustLogLevel(1);
 #endif
 
    // Animation records can retain pointers into the XML tree.  Discard them before replacing that tree.
+   clear_animation_input(Self);
+   Self->InputNodes.clear();
+   Self->PressedInputPath.clear();
+   Self->HoveredInputPath.clear();
+   Self->Links.clear();
    reset_animation_matrices(Self);
+   Self->GradientParents.clear();
+   Self->LiveStyles.clear();
+   Self->HrefChoices.clear();
+   Self->LiveHrefs.clear();
+   Self->StyleSources.clear();
+   Self->StyleSource.clear();
+   Self->TrackStyles = Self->PaintsDirty = false;
    Self->ValueAnimations.clear();
    Self->Animations.clear();
-   Self->CompositeTargets.clear();
    Self->Animatrix.clear();
+   Self->AnimationTargets.clear();
+   Self->FilterResults.clear();
+   Self->EffectInputs.clear();
+   Self->LightSettings.clear();
+   Self->TransitionStops.clear();
+   Self->AnimatedStops.clear();
+   Self->DropShadows.clear();
    Self->TagInstances.clear();
    Self->AnimEpoch = Self->LastAnimTime = Self->PausedTime = 0;
    if (Self->PauseStart) Self->PauseStart = double(PreciseTime()) / 1000000.0;
@@ -1487,16 +1539,12 @@ static ERR parse_svg(extSVG *Self, std::string_view Path, std::string_view Buffe
    Self->UseCustomProps.clear();
    Self->HasCustomProps = false;
    Self->TextContent.clear();
+   Self->TextCascade.clear();
    Self->AutoscaleWidth  = Unit();
    Self->AutoscaleHeight = Unit();
    if (Self->XML) { FreeResource(Self->XML); Self->XML = nullptr; }
 
-   // Parameters can be passed in the query string of an SVG path, e.g. "button.svg?color=red&label=OK"
-
-   if (std::string_view file, query; split_svg_query(Path, file, query)) {
-      parse_query_params(Self, query);
-      Path = file;
-   }
+   if (has_query) parse_query_params(Self, query);
 
    Self->ParsedParams = Self->QueryParams;
    for (auto &[name, value] : Self->Params) Self->ParsedParams[name] = value;
@@ -1554,12 +1602,21 @@ static ERR parse_svg(extSVG *Self, std::string_view Path, std::string_view Buffe
                // are out-of-order.
 
                parse_ids(Self, scan);
+               collect_href_choices(Self, scan);
 
                state.process_tag(scan, scan, Self->Target ? Self->Target : Self->Scene, sibling);
             }
          }
 
+         for (auto &[id, style] : Self->LiveStyles) {
+            if (style.gradient) {
+               auto parent = Self->GradientParents.find(style.tag.ID);
+               if (parent != Self->GradientParents.end()) style.parent = parent->second;
+            }
+         }
+         refresh_animated_paints(Self);
          prepare_value_animations(Self);
+         prepare_animation_input(Self);
          resolve_animations(Self);
 
          // Support for inheritance

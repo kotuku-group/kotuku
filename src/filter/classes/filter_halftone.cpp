@@ -131,7 +131,7 @@ class extHalftoneFX : public extFilterEffect {
 
    filter_named_input ToneInput { "ToneMap", { .Kind = filter_input_kind::SCALAR_MAP,
       .ContributesRegion = false, .Optional = true, .Interpolation = filter_interpolation::BILINEAR,
-      .ValidateProducerFormat = true } };
+      .ValidateProducerFormat = true }, "toneMap" };
    filter_effect_extension Extension { .Inputs = std::span(&ToneInput, 1), .Params = glHalftoneParams };
    std::atomic_flag WarnedRadialCell = {};
    filter_sampling sampling() const;
@@ -1325,9 +1325,9 @@ static const FieldArray clHalftoneFXFields[] = {
 
 //********************************************************************************************************************
 
-ERR init_halftonefx(void)
+ERR init_halftonefx(OBJECTPTR &Class)
 {
-   clHalftoneFX = objMetaClass::create::global(
+   Class = objMetaClass::create::global(
       fl::BaseClassID(CLASSID::FILTEREFFECT),
       fl::ClassID(CLASSID::HALFTONEFX),
       fl::Name("HalftoneFX"),
@@ -1337,7 +1337,7 @@ ERR init_halftonefx(void)
       fl::Size(sizeof(extHalftoneFX)),
       fl::Path(MOD_PATH));
 
-   return clHalftoneFX ? ERR::Okay : ERR::AddClass;
+   return Class ? ERR::Okay : ERR::AddClass;
 }
 
 filter_operation describe_halftonefx(const extFilterEffect *Effect)
@@ -1350,6 +1350,7 @@ filter_operation describe_halftonefx(const extFilterEffect *Effect)
       .Primary = uses_primary ? filter_input_kind::IMAGE : filter_input_kind::ANY,
       .Format = halftone.Extension.Format,
       .PrimaryOptional = not uses_primary,
-      .NumericClipValue = 0.0f
+      .NumericClipValue = 0.0f,
+      .PointReachIncludesSampling = true
    };
 }

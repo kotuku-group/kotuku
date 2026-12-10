@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg">
-  <!-- Created in 2026 by Paul Manias.  Freely distributable under the deed of CC0 1.0 Universal -->
+  <!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
   <title>Bricks</title>
   <desc>Weathered clay bricks in running bond with varied kiln-fired colours, mottled and pitted faces, rounded
     bevelled arrises and sandy recessed mortar.  Lighting comes from the upper left.  Parameters: brick and
@@ -47,12 +47,12 @@
            S-curve edge fringe blends the clay into the mortar inside the 3.5 unit bevel. -->
       <xvg:fePaving layout="running" seed="19" elementSize="72 32" rowOffset="0.5" origin="16 16" period="6 8"
         jointWidth="5" fillMode="continuous" elementMap="clayTex" jointMap="mortarTex" cornerRadius="4"
-        edgeSoftness="3" edgeProfile="inOut" hueJitter="5.5" chromaJitter="0.02" lightJitter="0.06"
+        edgeSoftness="3" edgeProfile="InOut" hueJitter="5.5" chromaJitter="0.02" lightJitter="0.06"
         result="albedo"/>
 
       <!-- Floating-point height field: gentle S-curve brick bevels with clay undulation and pitted micro-relief. -->
       <xvg:fePaving layout="running" mode="height" seed="19" elementSize="72 32" rowOffset="0.5" origin="16 16"
-        period="6 8" jointWidth="5" bevelWidth="3.5" bevelProfile="cubicInOut" elementHeight="1.0" cornerRadius="4"
+        period="6 8" jointWidth="5" bevelWidth="3.5" bevelProfile="CubicInOut" elementHeight="1.0" cornerRadius="4"
         jointHeight="0.0" heightJitter="0.50" xvg:outputMode="height" result="pavingHeight"/>
 
       <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.125" numOctaves="3" seed="43"

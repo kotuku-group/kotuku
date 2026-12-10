@@ -1,18 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- CellularFX through xvg:feCellular.
 
-Row 1: the F1, F2, F2-F1 and WEIGHTED modes.  F1 is the plain greyscale distance field; the others use colour ramps
-because their ranges extend past 1.
-Row 2: the PEAKS and CELL modes, then F1 under the Manhattan metric with anisotropic cells and under the Chebyshev
-metric with a rotated, half-jittered lattice.
-Row 3: a four-octave stack, a 55 x 55 periodic subregion repeated by feTile (no seams may be visible), F2-F1 output as
-a height field for lighting, and a regular (jitter 0) lattice rotated by 45 degrees.
-
-Each tile is a 220 x 220 filter region in its own user space, so the default cell size of 12.5% gives eight cells
-across. -->
-
-<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" width="980" height="740"
-  viewBox="0 0 980 740">
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" width="980" height="980"
+  viewBox="0 0 980 980">
   <defs>
     <filter id="f1" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
       color-interpolation-filters="sRGB">
@@ -90,6 +79,45 @@ across. -->
       <xvg:feCellular seed="12" jitter="0" angle="45" cellSize="20%" origin="110 110" mode="f2"
         colormap="cmap:flare"/>
     </filter>
+
+    <filter id="radius" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feCellular seed="13" mode="cell-radius" cellSize="20%"/>
+    </filter>
+
+    <filter id="radius-inset" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feCellular seed="13" mode="cell-radius" cellSize="20%">
+        <stop offset="0" stop-color="#efcc8e"/>
+        <stop offset="0.69" stop-color="#efcc8e"/>
+        <stop offset="0.71" stop-color="#394043"/>
+        <stop offset="1" stop-color="#394043"/>
+      </xvg:feCellular>
+    </filter>
+
+    <filter id="radius-contours" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feCellular seed="13" mode="cell-radius" cellSize="20%">
+        <stop offset="0" stop-color="#173f46"/>
+        <stop offset="0.30" stop-color="#173f46"/>
+        <stop offset="0.33" stop-color="#e0f0c8"/>
+        <stop offset="0.36" stop-color="#173f46"/>
+        <stop offset="0.63" stop-color="#173f46"/>
+        <stop offset="0.66" stop-color="#e0f0c8"/>
+        <stop offset="0.69" stop-color="#173f46"/>
+        <stop offset="0.96" stop-color="#173f46"/>
+        <stop offset="1" stop-color="#75bca9"/>
+      </xvg:feCellular>
+    </filter>
+
+    <filter id="radius-relief" filterUnits="userSpaceOnUse" x="0" y="0" width="220" height="220"
+      color-interpolation-filters="sRGB">
+      <xvg:feCellular seed="13" mode="cell-radius" cellSize="20%" xvg:outputMode="height" result="radiusHeight"/>
+      <xvg:feLighting in="radiusHeight" in2="SourceGraphic" surfaceScale="14" diffuseConstant="1"
+        specularConstant="0.2" specularExponent="12" ambient="#303030">
+        <feDistantLight azimuth="225" elevation="40"/>
+      </xvg:feLighting>
+    </filter>
   </defs>
 
   <rect width="100%" height="100%" fill="#808080"/>
@@ -108,4 +136,9 @@ across. -->
   <g transform="translate(260 500)"><rect width="220" height="220" filter="url(#periodic)"/></g>
   <g transform="translate(500 500)"><rect width="220" height="220" fill="#b8a080" filter="url(#stone)"/></g>
   <g transform="translate(740 500)"><rect width="220" height="220" filter="url(#lattice)"/></g>
+
+  <g transform="translate(20 740)"><rect width="220" height="220" filter="url(#radius)"/></g>
+  <g transform="translate(260 740)"><rect width="220" height="220" filter="url(#radius-inset)"/></g>
+  <g transform="translate(500 740)"><rect width="220" height="220" filter="url(#radius-contours)"/></g>
+  <g transform="translate(740 740)"><rect width="220" height="220" fill="#c5a488" filter="url(#radius-relief)"/></g>
 </svg>

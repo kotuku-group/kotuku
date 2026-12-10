@@ -1,5 +1,10 @@
 /*********************************************************************************************************************
 
+The source code of the Kotuku project is made publicly available under the terms described in the LICENSE.TXT file
+that is distributed with this package.  Please refer to it for further information on licensing.
+
+**********************************************************************************************************************
+
 -CLASS-
 LookupFX: Samples its input at coordinates supplied by coordinate maps.
 
@@ -94,7 +99,7 @@ class extLookupFX : public extFilterEffect {
          .Fallback = { INVALID_FILTER_SAMPLE, 0.0f },
          .TransparentFallback = true,
          .InvalidFallback = true
-      } },
+      }, "xMap", true },
       { "YMap", {
          .Kind = filter_input_kind::SCALAR_MAP,
          .Optional = true,
@@ -102,7 +107,7 @@ class extLookupFX : public extFilterEffect {
          .Fallback = { INVALID_FILTER_SAMPLE, 0.0f },
          .TransparentFallback = true,
          .InvalidFallback = true
-      } },
+      }, "yMap", true },
       { "Coordinates", {
          .Kind = filter_input_kind::VECTOR_MAP,
          .Optional = true,
@@ -111,7 +116,7 @@ class extLookupFX : public extFilterEffect {
          .Fallback = { INVALID_FILTER_SAMPLE, INVALID_FILTER_SAMPLE },
          .TransparentFallback = true,
          .InvalidFallback = true
-      } }
+      }, "coordinates", true }
    }};
 
    filter_named_input &XMapInput = MapInputs[0];
@@ -785,9 +790,9 @@ static const FieldArray clLookupFXFields[] = {
 
 //********************************************************************************************************************
 
-ERR init_lookupfx(void)
+ERR init_lookupfx(OBJECTPTR &Class)
 {
-   clLookupFX = objMetaClass::create::global(
+   Class = objMetaClass::create::global(
       fl::BaseClassID(CLASSID::FILTEREFFECT),
       fl::ClassID(CLASSID::LOOKUPFX),
       fl::Name("LookupFX"),
@@ -797,7 +802,7 @@ ERR init_lookupfx(void)
       fl::Size(sizeof(extLookupFX)),
       fl::Path(MOD_PATH));
 
-   return clLookupFX ? ERR::Okay : ERR::AddClass;
+   return Class ? ERR::Okay : ERR::AddClass;
 }
 
 //********************************************************************************************************************
@@ -808,24 +813,11 @@ filter_operation describe_lookupfx(const extFilterEffect *Effect)
       .Inputs = filter_inputs::SINGLE,
       .Sampling = [](const filter_step &Step) { return ((const extLookupFX *)Step.Effect)->sampling(); },
       .InputFormat = true,
-      .InputRegion = false
+      .InputRegion = false,
+      .PropagatesNormalMap = true
    };
 }
 
 #ifdef UNIT_TESTS
 #include "../tests/unit_filter_lookup.cpp"
 #endif
-
-ERR bind_lookup_xml(const extFilterEffect &Base, filter_xml_element &Element, const filter_positions &Positions,
-   size_t Consumer, std::span<filter_xml_element> Graph)
-{
-   const auto lookup = (const extLookupFX *)&Base;
-   for (const auto &[attribute, map] : { std::pair { "xMap", &lookup->XMapInput },
-       std::pair { "yMap", &lookup->YMapInput }, std::pair { "coordinates", &lookup->CoordinatesInput } }) {
-      if (map->Source IS VSF::NONE) continue;
-      if (map->Source != VSF::REFERENCE) return ERR::NoSupport;
-      if (auto error = bind_filter_xml_input(Element, attribute, map->Source, map->Reference, Positions,
-          Consumer, Graph); error != ERR::Okay) return error;
-   }
-   return ERR::Okay;
-}

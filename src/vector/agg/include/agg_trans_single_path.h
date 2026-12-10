@@ -13,6 +13,7 @@
 #pragma once
 
 #include "agg_basics.h"
+#include "agg_trans_affine.h"
 #include "agg_vertex_sequence.h"
 
 namespace agg
@@ -54,6 +55,17 @@ namespace agg
         //--------------------------------------------------------------------
         double total_length() const;
         void transform(double *x, double *y) const;
+
+        // In preserve_x_scale mode each segment is affine over [start, end) in input coordinates.
+        struct segment {
+            double start;
+            double end;
+            trans_affine affine;
+        };
+
+        unsigned segment_count() const { return m_status IS ready ? m_src_vertices.size() - 1 : 0; }
+        unsigned preserved_segment_index(double X) const;
+        segment preserved_segment(unsigned Index) const;
 
       private:
         vertex_storage m_src_vertices;

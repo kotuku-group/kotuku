@@ -1,0 +1,834 @@
+-- ContourFX signed distance fields: field validation, distance modes, precision, units, channels, scalar inputs,
+-- image and vector output, clip invariance, pipeline composition and reuse of the field by the step cache.
+
+   include 'vector', 'filter'
+   module display as mGfx
+   module vector as mVec
+
+W <const> = 16
+H <const> = 8
+PAGE <const> = 64
+
+-- An off-scene filter in user space, covering an output area of Width x Height pixels.
+
+function makeFilter(Width:num, Height:num, ColourSpace:num):<obj, obj>
+   local scene = obj.new('VectorScene', { pageWidth=Width, pageHeight=Height, compliance=VSC_NONE })
+   local filter = scene.new('VectorFilter', { units=VUNIT_USERSPACE, primitiveUnits=VUNIT_USERSPACE,
+      x=0, y=0, width=Width, height=Height, colourSpace=ColourSpace ?? VCS_SRGB })
+   return scene, filter
+end
+
+-- A source bitmap painted pixel by pixel.  Paint(X, Y) returns the red, green, blue and alpha bytes of a pixel.
+
+function paint(Width:num, Height:num, Paint:func):obj
+   local bitmap = obj.new('Bitmap', { width=Width, height=Height, bitsPerPixel=32, flags=BMF_ALPHA_CHANNEL,
+      blendMode=BLM_NONE })
+   for y in {0 to Height} do
+      for x in {0 to Width} do
+         local r, g, b, a = Paint(x, y)
+         local _, colour = bitmap.mtGetColour(r, g, b, a)
+         check bitmap.mtDrawRectangle(x, y, 1, 1, colour, BAF_FILL)
+      end
+   end
+   return bitmap
+end
+
+-- An opaque white rectangle covering pixels 4 to 9 horizontally and 2 to 5 vertically, on transparent black.
+
+function rectangleMask():obj
+   return paint(W, H, function(X, Y)
+      if (X >= 4) and (X < 10) and (Y >= 2) and (Y < 6) then return 255, 255, 255, 255 end
+      return 0, 0, 0, 0
+   end)
+end
+
+-- An anti-aliased disc with box-filtered coverage, measured by supersampling each boundary pixel.
+
+function discMask(Size:num, CX:num, CY:num, Radius:num):obj
+   local n = 16
+   return paint(Size, Size, function(X, Y)
+      local d = math.sqrt((X + 0.5 - CX)**2 + (Y + 0.5 - CY)**2) - Radius
+      local coverage = 0
+      if d < -1 then coverage = 1
+      elseif d < 1 then
+         for sy in {0 to n} do
+            for sx in {0 to n} do
+               local px = X + (sx + 0.5) / n - CX
+               local py = Y + (sy + 0.5) / n - CY
+               if px * px + py * py < Radius * Radius then coverage += 1 end
+            end
+         end
+         coverage /= n * n
+      end
+      return 255, 255, 255, math.floor(coverage * 255 + 0.5)
+   end)
+end
+
+function evaluate(Filter:obj, Width:num, Height:num, Source:obj, Components:num):array<float>
+   local samples = array<float, (Width * Height * (Components ?? 1))>
+   check Filter.mtEvaluate(Width, Height, Source, samples)
+   return samples
+end
+
+function near(A:num, B:num, Tolerance:num):bool
+   return math.abs(A - B) <= (Tolerance ?? 1e-5)
+end
+
+function expectSample(Field:array<float>, X:num, Y:num, Expected:num, Label:str, Tolerance:num)
+   local value = Field[Y * W + X]
+   assert(near(value, Expected, Tolerance), f'{Label} at ({X}, {Y}): expected {Expected}, got {value}')
+end
+
+function stop(Offset:num, R:num, G:num, B:num):struct<GradientStop>
+   local s = struct<GradientStop>
+   s.offset = Offset
+   s.rgb.red = R
+   s.rgb.green = G
+   s.rgb.blue = B
+   s.rgb.alpha = 1
+   return s
+end
+
+-- Read the test-only Draw counter without subscribing, so that the effect remains eligible for caching.
+-- Allow the initial probe to return nil in builds that omit the counter.
+
+function drawCount(Effect:obj, Probe:bool):num
+   local error, count = Effect.acGetKey('@test-draw-count')
+   if Probe and error is ERR_NoSupport then return nil end
+   check error
+   return assert(tonumber(count), 'Invalid test draw count')
+end
+
+-- A scene whose client is a group with a disc, a thin diagonal bar and a block that crosses the left page edge.
+
+function makeScene():<obj, obj, obj>
+   local scene = obj.new('VectorScene', { pageWidth=PAGE, pageHeight=PAGE, compliance=VSC_NONE })
+   local root = scene.new('VectorViewport', { width=PAGE, height=PAGE, colourSpace=VCS_SRGB })
+   local filter = scene.new('VectorFilter', { units=VUNIT_USERSPACE, primitiveUnits=VUNIT_USERSPACE,
+      x=0, y=0, width=PAGE, height=PAGE, colourSpace=VCS_SRGB })
+   check scene.mtAddDef('fx', filter)
+   local group = root.new('VectorGroup', { filter='url(#fx)' })
+   local disc = group.new('VectorEllipse', { cx=22.3, cy=27.6, radius=13.4, fill='white' })
+   group.new('VectorPolygon', { points='34,6 58,52 59.2,51.4 35.2,5.4', fill='white' })
+   group.new('VectorRectangle', { x=-10, y=48.3, width=19.6, height=9.5, fill='white' })
+   return scene, filter, disc
+end
+
+function draw(Scene:obj):obj
+   local bitmap = obj.new('Bitmap', { width=PAGE, height=PAGE, bitsPerPixel=32, flags=BMF_ALPHA_CHANNEL,
+      bkgd='0,0,0,0', blendMode=BLM_NONE })
+   check bitmap.acClear()
+   Scene.bitmap = bitmap
+   check Scene.acDraw()
+   Scene.bitmap = nil
+   return bitmap
+end
+
+function packed(Bitmap:obj, X:num, Y:num):num
+   local p = mGfx.ReadRGBPixel(Bitmap, X, Y)
+   return (p.alpha << 24) | (p.red << 16) | (p.green << 8) | p.blue
+end
+
+function samePixels(A:obj, B:obj):bool
+   for y in {0 to A.height} do
+      for x in {0 to A.width} do
+         if packed(A, x, y) != packed(B, x, y) then return false end
+      end
+   end
+   return true
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Test function DefaultsAndValidation()
+   local scene <close>, filter = makeFilter(W, H)
+   local fx = filter.new('ContourFX', {})
+   assert(fx.range is 32 and fx.threshold is 0.5, 'Default range and threshold')
+   assert(fx.mode is CNM_SIGNED and fx.precision is CNE_ANTI_ALIASED and fx.units is CNU_PIXELS,
+      'Default mode, precision and units')
+   assert(fx.channel is MCH_ALPHA and fx.edgeMode is FEM_TRANSPARENT and fx.outputMode is FOM_SCALAR,
+      'Default channel, edge mode and output')
+   assert(fx.xmlDef is 'xvg:feContour', f'A default effect has no attributes, got {fx.xmlDef}')
+
+   assert(fx.set('range', 0) is ERR_OutOfRange, 'Zero range')
+   assert(fx.set('range', -1) is ERR_OutOfRange, 'Negative range')
+   assert(fx.set('range', 1 / 0) is ERR_InvalidValue, 'Infinite range')
+   assert(fx.set('range', 0 / 0) is ERR_InvalidValue, 'NaN range')
+   assert(fx.set('threshold', 0 / 0) is ERR_InvalidValue, 'NaN threshold')
+   assert(fx.set('threshold', -1 / 0) is ERR_InvalidValue, 'Infinite threshold')
+   check fx.set('threshold', -2.5)
+   assert(fx.threshold is -2.5, 'Any finite threshold is accepted for floating-point inputs')
+
+   for _, name in ipairs({ 'mode', 'precision', 'units', 'channel' }) do
+      assert(fx.set(name, -1) is ERR_OutOfRange, f'Unknown {name}')
+      assert(fx.set(name, 10) is ERR_OutOfRange, f'Unknown {name}')
+   end
+   assert(fx.set('edgeMode', FEM_REPEAT) is ERR_OutOfRange, 'REPEAT edges are unsupported')
+   assert(fx.set('edgeMode', FEM_MIRROR) is ERR_OutOfRange, 'MIRROR edges are unsupported')
+   assert(fx.set('outputMode', FOM_NATIVE) is ERR_OutOfRange, 'NATIVE output is unsupported')
+   assert(fx.set('colourMap', 'cmap:nothing') is ERR_NotFound, 'Unknown colourmap')
+   try
+      fx.stops = array<struct<GradientStop>> { stop(0, 1, 0, 0) }
+      assert(false, 'A single stop must be rejected')
+   except e
+      assert(e.code is ERR_InvalidValue, f'A single stop must fail with InvalidValue, got {e.code}')
+   end
+   assert(fx.range is 32 and fx.edgeMode is FEM_TRANSPARENT and fx.outputMode is FOM_SCALAR,
+      'Rejected values keep the previous settings')
+
+   fx.{ range='10%', threshold=0.25, mode=CNM_UNSIGNED, precision=CNE_BINARY, units=CNU_NORMALISED,
+      channel=MCH_RED, edgeMode=FEM_CLAMP, outputMode=FOM_IMAGE, colourMap='cmap:viridis' }
+   local xml = fx.xmlDef
+   for _, part in ipairs({ 'range="10%"', 'threshold="0.25"', 'mode="unsigned"', 'precision="binary"',
+      'units="normalised"', 'channel="R"', 'edgeMode="clamp"', 'outputMode="image"', 'colormap="cmap:viridis"' }) do
+      assert(xml.find(part), f'XMLDef should contain {part}: {xml}')
+   end
+end
+
+@Test function RangeLimitFailsTheDraw()
+   local scene <close>, filter = makeFilter(W, H)
+   local fx = filter.new('ContourFX', { sourceType=VSF_ALPHA, range=4097 })
+   local source <close> = rectangleMask()
+   local field = array<float, (W * H)>
+   assert(filter.mtEvaluate(W, H, source, field) != ERR_Okay, 'A range beyond 4096 render pixels must fail')
+   fx.range = 4096
+   check filter.mtEvaluate(W, H, source, field)
+end
+
+@Test function TinyRangesNormaliseBeforeNarrowing()
+   local scene <close>, filter = makeFilter(W, H)
+   local source <close> = rectangleMask()
+   local fx = filter.new('ContourFX', {
+      sourceType=VSF_ALPHA, precision=CNE_BINARY, range=1e-50, units=CNU_NORMALISED
+   })
+
+   for range in values(array<double> { 1e-40, 1e-50, 1e-300 }) do
+      fx.{ range=range, mode=CNM_SIGNED, outputMode=FOM_SCALAR }
+      local field = evaluate(filter, W, H, source)
+      expectSample(field, 3, 3, 1, 'Normalised exterior at tiny range')
+      expectSample(field, 4, 3, -1, 'Normalised interior at tiny range')
+
+      fx.mode = CNM_OUTSIDE
+      field = evaluate(filter, W, H, source)
+      expectSample(field, 4, 3, 0, 'The inactive side remains zero')
+
+      fx.outputMode = FOM_IMAGE
+      local rgba = evaluate(filter, W, H, source, 4)
+      assert(rgba[(3 * W + 3) * 4] is 1 and rgba[(3 * W + 4) * 4] is 0,
+         'The preview displays the clamped exterior as white and the inactive interior as black')
+   end
+end
+
+@Test function ExtremeFiniteThresholdsStillClassifyTheMask()
+   local scene <close>, filter = makeFilter(W, H)
+   local source <close> = rectangleMask()
+   local fx = filter.new('ContourFX', { sourceType=VSF_ALPHA, edgeMode=FEM_CLAMP, range=4, threshold=1e100 })
+
+   local field = evaluate(filter, W, H, source)
+   expectSample(field, 5, 3, 4, 'Every sample is below a large positive threshold')
+
+   fx.threshold = -1e100
+   field = evaluate(filter, W, H, source)
+   expectSample(field, 2, 3, -4, 'Every sample is above a large negative threshold')
+end
+
+-- Binary distances step by whole pixels from 0.5 at the boundary, so every mode can be checked exactly.
+
+@Test function DistanceModesAndUnits()
+   local scene <close>, filter = makeFilter(W, H)
+   local fx = filter.new('ContourFX', { sourceType=VSF_ALPHA, precision=CNE_BINARY, range=4 })
+   local source <close> = rectangleMask()
+
+   local cases = {
+      { mode=CNM_SIGNED,   outside=1.5, inside=-1.5, edgeOut=0.5, edgeIn=-0.5, far=4 },
+      { mode=CNM_INSIDE,   outside=0,   inside=1.5,  edgeOut=0,   edgeIn=0.5,  far=0 },
+      { mode=CNM_OUTSIDE,  outside=1.5, inside=0,    edgeOut=0.5, edgeIn=0,    far=4 },
+      { mode=CNM_UNSIGNED, outside=1.5, inside=1.5,  edgeOut=0.5, edgeIn=0.5,  far=4 }
+   }
+   for _, case in ipairs(cases) do
+      local mode, outside, inside, edge_out, edge_in, far = case.mode, case.outside, case.inside, case.edgeOut,
+         case.edgeIn, case.far
+      fx.{ mode=mode, units=CNU_PIXELS }
+      local field = evaluate(filter, W, H, source)
+      local label = f'Mode {mode}'
+      expectSample(field, 2, 3, outside, label)
+      expectSample(field, 5, 3, inside, label)
+      expectSample(field, 3, 3, edge_out, label)
+      expectSample(field, 4, 3, edge_in, label)
+      expectSample(field, 15, 3, far, f'{label} clamps to the range')
+      expectSample(field, 6, 0, outside, f'{label} vertical')
+
+      fx.units = CNU_NORMALISED
+      field = evaluate(filter, W, H, source)
+      expectSample(field, 2, 3, outside / 4, f'{label} normalised')
+      expectSample(field, 5, 3, inside / 4, f'{label} normalised')
+      expectSample(field, 15, 3, far / 4, f'{label} normalised clamp')
+   end
+end
+
+-- A mask with no boundary is at the full range.  A full input has a boundary at the edge of the input unless the
+-- edge is clamped.
+
+@Test function EmptyAndFullMasks()
+   local scene <close>, filter = makeFilter(W, H)
+   local fx = filter.new('ContourFX', { sourceType=VSF_ALPHA, range=3 })
+   local empty <close> = paint(W, H, function() return 0, 0, 0, 0 end)
+   local full <close> = paint(W, H, function() return 255, 255, 255, 255 end)
+
+   for _, precision in ipairs({ CNE_BINARY, CNE_ANTI_ALIASED }) do
+      fx.precision = precision
+      local expected_empty = { [CNM_SIGNED]=3, [CNM_INSIDE]=0, [CNM_OUTSIDE]=3, [CNM_UNSIGNED]=3 }
+      local expected_full = { [CNM_SIGNED]=-3, [CNM_INSIDE]=3, [CNM_OUTSIDE]=0, [CNM_UNSIGNED]=3 }
+      for mode, value in pairs(expected_empty) do
+         fx.{ mode=mode, edgeMode=FEM_TRANSPARENT }
+         local field = evaluate(filter, W, H, empty)
+         for i, sample in field do
+            assert(sample is value, f'Empty mask, mode {mode}, precision {precision}: sample {i} is {sample}')
+         end
+
+         fx.edgeMode = FEM_CLAMP
+         field = evaluate(filter, W, H, full)
+         for i, sample in field do
+            assert(sample is expected_full[mode],
+               f'Clamped full mask, mode {mode}, precision {precision}: sample {i} is {sample}')
+         end
+      end
+   end
+
+   fx.{ mode=CNM_SIGNED, precision=CNE_BINARY, edgeMode=FEM_TRANSPARENT }
+   local field = evaluate(filter, W, H, full)
+   expectSample(field, 0, 4, -0.5, 'The edge of a transparent input is a boundary')
+   expectSample(field, 2, 4, -2.5, 'Distance from the edge of a transparent input')
+   expectSample(field, 8, 4, -3, 'The middle of a full input is clamped')
+end
+
+-- Anti-aliased coverage locates the boundary of a disc to a small fraction of a pixel, where binary classification
+-- has errors of up to half a pixel.
+
+@Test function AntiAliasedDiscMatchesTheAnalyticDistance()
+   local size = 48
+   local cx, cy, radius = 24.3, 23.6, 14.2
+   local scene <close>, filter = makeFilter(size, size)
+   local fx = filter.new('ContourFX', { sourceType=VSF_ALPHA, range=16 })
+   local source <close> = discMask(size, cx, cy, radius)
+
+   local function maxError(Precision:num):num
+      fx.precision = Precision
+      local field = evaluate(filter, size, size, source)
+      local worst = 0
+      for y in {0 to size} do
+         for x in {0 to size} do
+            local exact = math.sqrt((x + 0.5 - cx)**2 + (y + 0.5 - cy)**2) - radius
+            if math.abs(exact) < 8 then
+               worst = math.max(worst, math.abs(field[y * size + x] - exact))
+            end
+         end
+      end
+      return worst
+   end
+
+   local aa = maxError(CNE_ANTI_ALIASED)
+   local binary = maxError(CNE_BINARY)
+   assert(aa < 0.06, f'Anti-aliased error within 8 px of the boundary is {aa}')
+   assert(binary > 0.2, f'Binary error should show the pixel staircase, got {binary}')
+end
+
+-- Colour inputs read the mask from Channel.  The rectangle is opaque white on opaque black, so only alpha lacks it.
+
+@Test function ChannelsSelectTheMask()
+   local scene <close>, filter = makeFilter(W, H)
+   local fx = filter.new('ContourFX', { sourceType=VSF_GRAPHIC, precision=CNE_BINARY, range=4, edgeMode=FEM_CLAMP })
+   local source <close> = paint(W, H, function(X, Y)
+      if (X >= 4) and (X < 10) and (Y >= 2) and (Y < 6) then return 255, 255, 255, 255 end
+      return 0, 0, 0, 255
+   end)
+
+   for _, channel in ipairs({ MCH_RED, MCH_GREEN, MCH_BLUE, MCH_LUMINANCE }) do
+      fx.channel = channel
+      local field = evaluate(filter, W, H, source)
+      expectSample(field, 2, 3, 1.5, f'Channel {channel} outside')
+      expectSample(field, 5, 3, -1.5, f'Channel {channel} inside')
+   end
+
+   fx.channel = MCH_ALPHA
+   local field = evaluate(filter, W, H, source)
+   for i, sample in field do
+      assert(sample is -4, f'An opaque alpha channel is inside everywhere: sample {i} is {sample}')
+   end
+end
+
+-- A floating-point input is read directly.  A linear ramp crosses each threshold between pixels, where the
+-- anti-aliased boundary is interpolated exactly.  Clamping the edges stops the edges of the input being boundaries.
+
+@Test function ScalarInputLocatesThresholdCrossings()
+   local width = 32
+   local scene <close>, filter = makeFilter(width, H)
+   local position = filter.new('MathFX', { sourceType=VSF_NONE, operator=MTH_POSITION, outputMode=FOM_VECTOR })
+   local ramp = filter.new('MathFX', { input=position, operator=MTH_VEC_X })
+   local fx = filter.new('ContourFX', { input=ramp, range=40, edgeMode=FEM_CLAMP })
+
+   for _, threshold in ipairs({ 0.3, 0.5, 0.7 }) do
+      fx.threshold = threshold
+      local field = evaluate(filter, width, H, nil)
+      local crossing = threshold * width - 0.5
+      for x in {0 to width} do
+         local value = field[3 * width + x]
+         assert(near(value, crossing - x, 2e-3),
+            f'Threshold {threshold} at x={x}: expected {crossing - x}, got {value}')
+      end
+   end
+
+   fx.{ threshold=0.5, precision=CNE_BINARY }
+   local field = evaluate(filter, width, H, nil)
+   assert(field[3 * width + 15] is 0.5 and field[3 * width + 16] is -0.5,
+      'Binary precision centres the boundary between the pixels that straddle the threshold')
+end
+
+-- Image output maps the normalised distance to [0, 1], with the boundary at 0.5 in SIGNED mode.  Greyscale is linear
+-- light in a LINEAR_RGB filter, as for other generated images, while ramp colours are written as authored.
+
+function greyLevel(Value:num, Space:num):num
+   if Space is VCS_LINEAR_RGB then
+      Value = (Value <= 0.0031308) ? Value * 12.92 : 1.055 * Value**(1 / 2.4) - 0.055
+   end
+   return math.floor(Value * 255 + 0.5)
+end
+
+function nearLevel(A:num, B:num):bool
+   return math.abs(A - B) <= 1
+end
+
+@Test function ImageOutputDrawsGreyscaleAndRamps()
+   for _, space in ipairs({ VCS_SRGB, VCS_LINEAR_RGB }) do
+      local scene <close>, filter = makeFilter(W, H, space)
+      local fx = filter.new('ContourFX', { sourceType=VSF_ALPHA, precision=CNE_BINARY, range=4,
+         outputMode=FOM_IMAGE })
+      local source <close> = rectangleMask()
+
+      local function rgba(Field:array<float>, X:num, Y:num):<num, num, num, num>
+         local o = (Y * W + X) * 4
+         return math.floor(Field[o] * 255 + 0.5), math.floor(Field[o + 1] * 255 + 0.5),
+            math.floor(Field[o + 2] * 255 + 0.5), Field[o + 3]
+      end
+
+      local function expectGrey(Field:array<float>, X:num, Y:num, Value:num, Label:str)
+         local r, g, b, a = rgba(Field, X, Y)
+         local level = greyLevel(Value, space)
+         assert(nearLevel(r, level) and g is r and b is r and a is 1,
+            f'{space}: {Label} should be grey {level}, got {r},{g},{b},{a}')
+      end
+
+      local field = evaluate(filter, W, H, source, 4)
+      expectGrey(field, 2, 3, 0.6875, 'distance 1.5 of 4')
+      expectGrey(field, 5, 3, 0.3125, 'distance -1.5 of 4')
+      expectGrey(field, 15, 3, 1, 'the clamped distance')
+
+      fx.mode = CNM_INSIDE
+      field = evaluate(filter, W, H, source, 4)
+      expectGrey(field, 5, 3, 0.375, 'inside distance 1.5 of 4')
+      expectGrey(field, 2, 3, 0, 'the unmeasured side')
+
+      fx.{ mode=CNM_SIGNED, stops=array<struct<GradientStop>> { stop(0, 0, 0, 0), stop(1, 1, 0, 0) } }
+      field = evaluate(filter, W, H, source, 4)
+      local r, g, b, a = rgba(field, 2, 3)
+      assert(r is 175 and g is 0 and b is 0 and a is 1, f'{space}: custom stops ramp to red, got {r},{g},{b},{a}')
+
+      fx.colourMap = 'cmap:viridis'
+      assert(#fx.stops is 0, 'A colourmap replaces the stops')
+      field = evaluate(filter, W, H, source, 4)
+      local outer = { rgba(field, 15, 3) }
+      local inner = { rgba(field, 5, 3) }
+      assert((outer[0] != outer[1]) and (inner[1] != inner[2]), f'{space}: viridis is not greyscale')
+      assert(outer[1] > inner[1], f'{space}: viridis brightens with distance')
+
+      fx.colourMap = ''
+      field = evaluate(filter, W, H, source, 4)
+      expectGrey(field, 2, 3, 0.6875, 'clearing the ramp restores greyscale')
+   end
+end
+
+-- A filter region that extends beyond the page is processed over the page and the effect's reach.  Content that lies
+-- partly or wholly off the page must still give the distances of a draw that processes the whole region.  The small
+-- scene draws the region at -64 to 128 on a 64 pixel page, and the large scene draws it entirely on a 192 pixel page,
+-- translated by whole pixels.  Off-page discs bring boundaries to within, at and beyond the range of the page edge.
+
+function offPageScene(Page:num, Offset:num, Transform:str):<obj, obj>
+   local scene = obj.new('VectorScene', { pageWidth=Page, pageHeight=Page, compliance=VSC_NONE })
+   local root = scene.new('VectorViewport', { width=Page, height=Page, colourSpace=VCS_SRGB })
+   local filter = scene.new('VectorFilter', { units=VUNIT_USERSPACE, primitiveUnits=VUNIT_USERSPACE,
+      x=-64, y=-64, width=192, height=192, colourSpace=VCS_SRGB })
+   check scene.mtAddDef('fx', filter)
+   local group = root.new('VectorGroup', { filter='url(#fx)' })
+   local _, matrix = check group.mtNewMatrix(false)
+   check mVec.ParseTransform(matrix, f'translate({Offset},{Offset}) {Transform}')
+   group.new('VectorEllipse', { cx=-4.3, cy=30.6, radius=13.4, fill='white' })
+   group.new('VectorPolygon', { points='20,-30 44,16 45.2,15.4 21.2,-30.6', fill='white' })
+   group.new('VectorRectangle', { x=55.4, y=40.3, width=30, height=9.5, fill='white' })
+   group.new('VectorEllipse', { cx=12, cy=76.4, radius=4, fill='white' })
+   group.new('VectorEllipse', { cx=30, cy=77.8, radius=3.2, fill='white' })
+   group.new('VectorEllipse', { cx=50, cy=81.3, radius=5, fill='white' })
+   return scene, filter
+end
+
+function drawPage(Scene:obj):obj
+   local bitmap = obj.new('Bitmap', { width=Scene.pageWidth, height=Scene.pageHeight, bitsPerPixel=32,
+      flags=BMF_ALPHA_CHANNEL, bkgd='0,0,0,0', blendMode=BLM_NONE })
+   check bitmap.acClear()
+   Scene.bitmap = bitmap
+   check Scene.acDraw()
+   Scene.bitmap = nil
+   return bitmap
+end
+
+@Test function OffPageContentMatchesAWholeRegionDraw()
+   for _, transform in ipairs({ '', 'rotate(25 32 32)' }) do
+      local small <close>, small_filter = offPageScene(PAGE, 0, transform)
+      local large <close>, large_filter = offPageScene(192, 64, transform)
+      local effects = {}
+      for _, filter in ipairs({ small_filter, large_filter }) do
+         local fx = filter.new('ContourFX', { sourceType=VSF_ALPHA, range=10 })
+         filter.new('GradientMapFX', { input=fx, inputMin=0, inputMax=0.75, spreadMethod=VSPREAD_REPEAT })
+         table.insert(effects, fx)
+      end
+      for _, precision in ipairs({ CNE_ANTI_ALIASED, CNE_BINARY }) do
+         for _, mode in ipairs({ CNM_SIGNED, CNM_INSIDE, CNM_OUTSIDE, CNM_UNSIGNED }) do
+            for _, edge in ipairs({ FEM_TRANSPARENT, FEM_CLAMP }) do
+               for _, fx in ipairs(effects) do fx.{ precision=precision, mode=mode, edgeMode=edge } end
+               local partial <close> = drawPage(small)
+               local whole <close> = drawPage(large)
+               for y in {0 to PAGE} do
+                  for x in {0 to PAGE} do
+                     assert(packed(partial, x, y) is packed(whole, x + 64, y + 64),
+                        f'Off-page content for transform={transform}, precision={precision}, mode={mode}, ' ..
+                        f'edge={edge} differs at ({x}, {y})')
+                  end
+               end
+            end
+         end
+      end
+   end
+end
+
+-- One field feeds a contour ramp and a lit bevel, which are multiplied together.  Editing either branch reuses the
+-- field, while editing the field or the client recomputes it.
+
+@Test function OneFieldFeedsContoursAndBevelAndIsReused()
+   local scene <close>, filter, disc = makeScene()
+   local field = filter.new('ContourFX', { sourceType=VSF_ALPHA, range=24 })
+   local contours = filter.new('GradientMapFX', { input=field, inputMin=0, inputMax=8, repeat=3,
+      spreadMethod=VSPREAD_REPEAT, colourMap='cmap:viridis' })
+   local bevel = filter.new('MathFX', { input=field, operator=MTH_SMOOTHSTEP, valueB={0}, valueC={-6} })
+   local light = filter.new('LightingFX', { type=LT_COMBINED, scale=6, input=bevel })
+   check light.mtSetDistantLight(225, 38)
+   filter.new('CompositeFX', { input=light, mix=contours, operator=OP_MULTIPLY })
+
+   local effects = array<obj> { field, contours, bevel, light }
+   local counts = array<int, 4>
+   local first_count = drawCount(field, true)
+   local function expect(Expected:array<int>, Pass:str)
+      if first_count is nil then return end
+      for i, effect in effects do
+         local total = drawCount(effect)
+         assert(total - counts[i] is Expected[i],
+            f'{Pass}, effect {i + 1}: expected {Expected[i]} draws, got {total - counts[i]}')
+         counts[i] = total
+      end
+   end
+   if first_count != nil then
+      counts[0] = first_count
+      for i in {1 to #effects} do counts[i] = drawCount(effects[i]) end
+   end
+
+   local cold = draw(scene)
+   defer cold.free() end
+   expect(array<int> {1, 1, 1, 1}, 'Cold draw')
+   assert(packed(cold, 22, 27) != packed(cold, 32, 27), 'The bevel slope is lit differently from its flat top')
+   assert(packed(cold, 40, 27) != packed(cold, 50, 10), 'The contour bands vary with distance')
+
+   do
+      local warm <close> = draw(scene)
+      expect(array<int> {0, 0, 0, 0}, 'Warm draw')
+      assert(samePixels(cold, warm), 'A warm draw reproduces the cold pixels')
+   end
+
+   contours.inputMax = 12
+   local ramp_edit <close> = draw(scene)
+   expect(array<int> {0, 1, 0, 0}, 'Contour ramp edit')
+   assert(not samePixels(cold, ramp_edit), 'The ramp edit changes the result')
+
+   bevel.valueC = {-10}
+   local bevel_edit <close> = draw(scene)
+   expect(array<int> {0, 0, 1, 1}, 'Bevel profile edit')
+
+   field.range = 20
+   local range_edit <close> = draw(scene)
+   expect(array<int> {1, 1, 1, 1}, 'Range edit')
+
+   disc.radius = 12
+   local geometry_edit <close> = draw(scene)
+   expect(array<int> {1, 1, 1, 1}, 'Client geometry edit')
+   assert(not samePixels(range_edit, geometry_edit), 'The geometry edit changes the result')
+
+   -- The edited pipeline matches a fresh one with the same settings.
+
+   local fresh_scene <close>, fresh_filter, fresh_disc = makeScene()
+   fresh_disc.radius = 12
+   local f = fresh_filter.new('ContourFX', { sourceType=VSF_ALPHA, range=20 })
+   local c = fresh_filter.new('GradientMapFX', { input=f, inputMin=0, inputMax=12, repeat=3,
+      spreadMethod=VSPREAD_REPEAT, colourMap='cmap:viridis' })
+   local b = fresh_filter.new('MathFX', { input=f, operator=MTH_SMOOTHSTEP, valueB={0}, valueC={-10} })
+   local l = fresh_filter.new('LightingFX', { type=LT_COMBINED, scale=6, input=b })
+   check l.mtSetDistantLight(225, 38)
+   fresh_filter.new('CompositeFX', { input=l, mix=c, operator=OP_MULTIPLY })
+   local reference <close> = draw(fresh_scene)
+   assert(samePixels(geometry_edit, reference), 'The cached pipeline matches a fresh filter')
+end
+
+-- Each output mode can be selected after the effect is planned, and each can be reused from the cache.
+
+@Test function OutputModeEditsReplanTheFilter()
+   local scene <close>, filter = makeFilter(W, H)
+   local fx = filter.new('ContourFX', { sourceType=VSF_ALPHA, precision=CNE_BINARY, range=4 })
+   local source <close> = rectangleMask()
+   local scalar = evaluate(filter, W, H, source)
+   expectSample(scalar, 2, 3, 1.5, 'Scalar output')
+
+   fx.outputMode = FOM_VECTOR
+   local vector = evaluate(filter, W, H, source, 2)
+   local o = (3 * W + 2) * 2
+   assert(vector[o] is -1 and vector[o + 1] is 0,
+      f'Left of the rectangle points left, got ({vector[o]}, {vector[o + 1]})')
+
+   fx.outputMode = FOM_IMAGE
+   local image = evaluate(filter, W, H, source, 4)
+   assert(near(image[(3 * W + 2) * 4], 175 / 255), 'Image output')
+
+   fx.outputMode = FOM_SCALAR
+   local again = evaluate(filter, W, H, source)
+   for i, value in again do
+      assert(value is scalar[i], f'Returning to scalar output reproduces sample {i}')
+   end
+end
+
+-- MathFX reads the render-pixel gradient as a signed vector.  Check its components and length independently.
+
+@Test function CircleGradientsAreRadialAndUnitLength()
+   local size, centre, radius = 49, 24.5, 14.2
+   local scene <close>, filter = makeFilter(size, size)
+   local source <close> = discMask(size, centre, centre, radius)
+   local contour = filter.new('ContourFX', { sourceType=VSF_ALPHA, range=8, outputMode=FOM_VECTOR })
+   local math_fx = filter.new('MathFX', { input=contour })
+
+   for _, operator in ipairs({ MTH_LENGTH, MTH_VEC_X, MTH_VEC_Y }) do
+      math_fx.operator = operator
+      local field = evaluate(filter, size, size, source)
+      for y in {0 to size} do
+         for x in {0 to size} do
+            local dx, dy = x + 0.5 - centre, y + 0.5 - centre
+            local radius_at_pixel = math.sqrt(dx * dx + dy * dy)
+            local distance = math.abs(radius_at_pixel - radius)
+            -- Symmetric diagonal fits can have distinct, equally close points inside the rasterised circle.
+            local diagonal_inside = radius_at_pixel < radius and math.abs(dx) is math.abs(dy)
+            if distance > 8.1 then
+               assert(field[y * size + x] is 0, f'A clamped vector must be zero at ({x},{y})')
+            elseif distance < 7.9 and not diagonal_inside then
+               local expected = (operator is MTH_LENGTH) ? 1 :
+                  ((operator is MTH_VEC_X) ? dx : dy) / radius_at_pixel
+               local value = field[y * size + x]
+               local tolerance = (operator is MTH_LENGTH) ? 1e-5 : 0.025
+               assert(near(value, expected, tolerance),
+                  f'Circle gradient operator {operator} at ({x},{y}): expected {expected}, got {value}')
+            end
+         end
+      end
+   end
+end
+
+@Test function RectangleGradientsRespectDistanceModes()
+   local scene <close>, filter = makeFilter(W, H)
+   local source <close> = paint(W, H, function(X, Y)
+      if X >= 5 and X < 11 and Y >= 2 and Y < 6 then return 255, 255, 255, 255 end
+      return 0, 0, 0, 0
+   end)
+   local contour = filter.new('ContourFX', { sourceType=VSF_ALPHA, range=3.5, outputMode=FOM_VECTOR })
+   local math_fx = filter.new('MathFX', { input=contour })
+
+   for _, precision in ipairs({ CNE_BINARY, CNE_ANTI_ALIASED }) do
+      contour.precision = precision
+      for _, mode in ipairs({ CNM_SIGNED, CNM_INSIDE, CNM_OUTSIDE, CNM_UNSIGNED }) do
+         contour.mode = mode
+         local inside = (mode is CNM_SIGNED) ? -1 : ((mode is CNM_OUTSIDE) ? 0 : 1)
+         local outside = (mode is CNM_INSIDE) ? 0 : -1
+         local samples = {
+            { x=5, y=3, gx=inside, gy=0 },
+            { x=4, y=3, gx=outside, gy=0 },
+            { x=7, y=2, gx=0, gy=inside },
+            { x=7, y=1, gx=0, gy=outside }
+         }
+         for _, operator in ipairs({ MTH_LENGTH, MTH_VEC_X, MTH_VEC_Y }) do
+            math_fx.operator = operator
+            local field = evaluate(filter, W, H, source)
+            local label = f'Mode {mode}, precision {precision}, operator {operator}'
+            for _, sample in ipairs(samples) do
+               local expected = (operator is MTH_LENGTH) ? math.abs(sample.gx + sample.gy) :
+                  ((operator is MTH_VEC_X) ? sample.gx : sample.gy)
+               expectSample(field, sample.x, sample.y, expected, label)
+            end
+            expectSample(field, 1, 3, 0, f'{label}, at the range limit')
+            if precision is CNE_BINARY then
+               expectSample(field, 6, 3, 0, f'{label}, at a medial-axis tie')
+            end
+         end
+      end
+   end
+end
+
+-- The signed gradient of a horizontal half-plane is (0, 1) everywhere within range, including inside it.
+
+function halfPlaneMask(Size:num):obj
+   return paint(Size, Size, function(X, Y)
+      if Y < Size / 2 then return 255, 255, 255, 255 end
+      return 0, 0, 0, 0
+   end)
+end
+
+@Test function ContourVectorsDriveFlow()
+   local size = 32
+   local scene <close>, filter = makeFilter(size, size)
+   local source <close> = halfPlaneMask(size)
+   local contour = filter.new('ContourFX', { sourceType=VSF_ALPHA, edgeMode=FEM_CLAMP, range=size,
+      outputMode=FOM_VECTOR })
+   local flow = filter.new('FlowFX', { mode=FLM_LIC, content=FLK_DIRECTION, outputMode=FOM_VECTOR,
+      fieldMode=FLD_INPUT_VECTOR, fieldFilter=contour, angle=0 })
+   local field = evaluate(filter, size, size, source, 2)
+
+   for i in {0 to size * size} do
+      assert(near(field[2 * i], 0) and near(field[2 * i + 1], 1),
+         f'Flow direction at sample {i} should follow the vertical contour normal')
+   end
+
+   flow.fieldStrength = 0
+   field = evaluate(filter, size, size, source, 2)
+   assert(near(field[0], 1) and near(field[1], 0), 'Without field strength Flow follows its base angle')
+end
+
+@Test function ContourVectorsDriveGabor()
+   local size = 32
+   local scene <close>, filter = makeFilter(size, size)
+   local source <close> = halfPlaneMask(size)
+   local contour = filter.new('ContourFX', { sourceType=VSF_ALPHA, edgeMode=FEM_CLAMP, range=size,
+      outputMode=FOM_VECTOR })
+   local gabor = filter.new('GaborFX', { angle=90, wavelength=5, outputMode=FOM_HEIGHT })
+   local vertical = evaluate(filter, size, size, source)
+   gabor.{ angle=0, fieldMode=GBF_VECTOR, fieldFilter=contour }
+   local steered = evaluate(filter, size, size, source)
+   gabor.fieldMode = GBF_NONE
+   local horizontal = evaluate(filter, size, size, source)
+
+   local differs = false
+   for i, value in steered do
+      assert(near(value, vertical[i]), f'Contour normals and a fixed vertical angle differ at sample {i}')
+      differs = differs or not near(value, horizontal[i])
+   end
+   assert(differs, 'The contour field changes the Gabor pattern from the horizontal baseline')
+end
+
+@Test function ContourVectorsDriveDisplacement()
+   local scene <close>, filter = makeFilter(W, H)
+   local source <close> = rectangleMask()
+   local contour = filter.new('ContourFX', { sourceType=VSF_ALPHA, precision=CNE_BINARY, range=4,
+      outputMode=FOM_VECTOR })
+   local displacement = filter.new('DisplacementFX', { sourceType=VSF_GRAPHIC, vectorMap=contour, scale=2 })
+
+   local image = evaluate(filter, W, H, source, 4)
+   local inside_alpha = (3 * W + 4) * 4 + 3
+   local outside_alpha = (3 * W + 3) * 4 + 3
+   assert(image[inside_alpha] is 0, 'The left-facing normal at x=4 samples transparent x=2')
+   displacement.scale = -2
+   image = evaluate(filter, W, H, source, 4)
+   assert(image[outside_alpha] is 1, 'Reversing the scale at x=3 samples opaque x=5')
+end
+
+-- A full-bleed client extends past both the page and the true input edges of the filter region.
+
+@Test function FullBleedVectorsUseTheFilterEdgeMode()
+   local scene <close> = obj.new('VectorScene', { pageWidth=PAGE, pageHeight=PAGE, compliance=VSC_NONE })
+   local root = scene.new('VectorViewport', { width=PAGE, height=PAGE, colourSpace=VCS_SRGB })
+   local filter = scene.new('VectorFilter', { units=VUNIT_USERSPACE, primitiveUnits=VUNIT_USERSPACE,
+      x=-20, y=-20, width=68, height=68, colourSpace=VCS_SRGB })
+   check scene.mtAddDef('fx', filter)
+   root.new('VectorRectangle', { x=-40, y=-40, width=128, height=128, fill='white', filter='url(#fx)' })
+   local contour = filter.new('ContourFX', { sourceType=VSF_ALPHA, range=8, outputMode=FOM_VECTOR })
+   filter.new('MathFX', { input=contour, operator=MTH_LENGTH, outputMode=FOM_IMAGE })
+
+   local black, white = (255 << 24), (255 << 24) | 0xffffff
+   for _, left in ipairs({ -20, -2 }) do
+      filter.{ x=left, width=48 - left }
+      for _, precision in ipairs({ CNE_BINARY, CNE_ANTI_ALIASED }) do
+         contour.{ precision=precision, edgeMode=FEM_TRANSPARENT }
+         local transparent <close> = drawPage(scene)
+         assert(packed(transparent, 47, 24) is white, 'The true right edge is an exterior boundary')
+         local expected = (left is -2) ? white : black
+         assert(packed(transparent, 0, 24) is expected, 'The gradient sees the true off-page input boundary')
+
+         contour.edgeMode = FEM_CLAMP
+         local clamped <close> = drawPage(scene)
+         assert(packed(clamped, 47, 24) is black, 'Clamping suppresses the inward edge at the input boundary')
+         assert(packed(clamped, 0, 24) is black, 'Clamping preserves the full-bleed mask at the page edge')
+      end
+   end
+end
+
+@Test function BoundingBoxRangeAndTransformedGradientAreInRenderPixels()
+   local scene <close> = obj.new('VectorScene', { pageWidth=PAGE, pageHeight=PAGE, compliance=VSC_NONE })
+   local root = scene.new('VectorViewport', { width=PAGE, height=PAGE, colourSpace=VCS_SRGB })
+   local filter = scene.new('VectorFilter', { units=VUNIT_USERSPACE, primitiveUnits=VUNIT_BOUNDING_BOX,
+      x=-64, y=-64, width=128, height=128, colourSpace=VCS_SRGB })
+   check scene.mtAddDef('fx', filter)
+   local rectangle = root.new('VectorRectangle', { x=-10, y=-8, width=20, height=16, fill='white',
+      filter='url(#fx)' })
+   local _, matrix = check rectangle.mtNewMatrix(false)
+   check mVec.ParseTransform(matrix, 'translate(28 28) rotate(30) scale(2 1)')
+   local contour = filter.new('ContourFX', { sourceType=VSF_ALPHA, range=0.2, outputMode=FOM_VECTOR })
+   local math_fx = filter.new('MathFX', { input=contour, operator=MTH_VEC_X, outputMode=FOM_IMAGE })
+
+   -- The right edge is centred at (45.32, 38).  Range is about 7.24 px after scaling, with outward normal
+   -- (cos(30), sin(30)).  These two pixels are about 5 and 9 px away along that normal.
+   for _, sample in ipairs({ { MTH_VEC_X, math.sqrt(3) / 2 }, { MTH_VEC_Y, 0.5 }, { MTH_LENGTH, 1 } }) do
+      math_fx.operator = sample[0]
+      local bitmap <close> = drawPage(scene)
+      local active = mGfx.ReadRGBPixel(bitmap, 49, 40)
+      local red = active.red / 255
+      assert(active.alpha is 255 and near(red, sample[1], 0.025),
+         f'Transformed gradient operator {sample[0]}: expected {sample[1]}, got {red}')
+      local clamped = mGfx.ReadRGBPixel(bitmap, 53, 42)
+      assert(clamped.alpha is 255 and clamped.red is 0, 'The gradient ends at the scaled bounding-box range')
+   end
+end
+
+@Test function VectorSurfaceIsCachedAcrossConsumerEdits()
+   local scene <close>, filter, disc = makeScene()
+   local contour = filter.new('ContourFX', { sourceType=VSF_ALPHA, range=12, outputMode=FOM_VECTOR })
+   local math_fx = filter.new('MathFX', { input=contour, operator=MTH_VEC_X, outputMode=FOM_IMAGE })
+   local initial_count = drawCount(contour, true)
+   local first <close> = draw(scene)
+   local warm <close> = draw(scene)
+   if initial_count != nil then
+      assert(drawCount(contour) is initial_count + 1, 'A repeated draw reuses the vector surface')
+   end
+   assert(samePixels(first, warm), 'A cached vector surface produces the same pixels')
+
+   math_fx.operator = MTH_VEC_Y
+   local edited <close> = draw(scene)
+   if initial_count != nil then
+      assert(drawCount(contour) is initial_count + 1, 'A consumer edit reuses the vector surface')
+   end
+   assert(not samePixels(first, edited), 'The consumer reads the other component of the cached field')
+
+   disc.radius = 10
+   local changed <close> = draw(scene)
+   if initial_count != nil then
+      assert(drawCount(contour) is initial_count + 2, 'A client edit regenerates the vector surface')
+   end
+   assert(not samePixels(edited, changed), 'The regenerated field follows the edited client')
+end

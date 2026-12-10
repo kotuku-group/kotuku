@@ -7,6 +7,7 @@ static const struct FieldDef clCellularFXWLF[] = {
    { "Weighted", 0x00000003 },
    { "Peaks", 0x00000004 },
    { "Cell", 0x00000005 },
+   { "CellRadius", 0x00000006 },
    { nullptr, 0 }
 };
 

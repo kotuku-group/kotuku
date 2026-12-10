@@ -14,6 +14,7 @@ static const struct FieldDef clVectorFlags[] = {
    { "JoinPaths", 0x00000004 },
    { "Isolated", 0x00000008 },
    { "StickToBack", 0x00000010 },
+   { "DisplayNone", 0x00000020 },
    { nullptr, 0 }
 };
 
@@ -115,6 +116,21 @@ static const struct FieldDef clVectorVPO[] = {
    { "StrokeMarkersFill", 0x00000003 },
    { "MarkersFillStroke", 0x00000004 },
    { "MarkersStrokeFill", 0x00000005 },
+   { nullptr, 0 }
+};
+
+static const struct FieldDef clVectorVPE[] = {
+   { "Auto", 0x00000000 },
+   { "Inherit", 0x00000001 },
+   { "VisiblePainted", 0x00000002 },
+   { "VisibleFill", 0x00000003 },
+   { "VisibleStroke", 0x00000004 },
+   { "Visible", 0x00000005 },
+   { "Painted", 0x00000006 },
+   { "Fill", 0x00000007 },
+   { "Stroke", 0x00000008 },
+   { "All", 0x00000009 },
+   { "None", 0x0000000a },
    { nullptr, 0 }
 };
 

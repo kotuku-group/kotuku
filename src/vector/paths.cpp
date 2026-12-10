@@ -1,9 +1,8 @@
 
 #include "agg_trans_single_path.h"
 
-extern void morph_text_carets(extVectorText *, const agg::trans_single_path &, double);
+extern void morph_text_geometry(extVectorText *, const agg::trans_single_path &, double);
 extern double text_morph_y_offset(extVectorText *, VMF);
-static const int * text_fill_gamma(extVector *Vector);
 
 // A mild coverage boost compensates for the light appearance of small text under linear-light blending.
 // The immutable table is shared by scene fills, cached glyph coverage and direct outline drawing.
@@ -324,7 +323,7 @@ void gen_vector_path(extVector *Vector)
 
                   Vector->BasePath.transform(trans_path); // Apply manipulation to the base path.
                   if (Vector->classID() IS CLASSID::VECTORTEXT) {
-                     morph_text_carets((extVectorText *)Vector, trans_path, caret_y_offset);
+                     morph_text_geometry((extVectorText *)Vector, trans_path, caret_y_offset);
                   }
                }
             }
@@ -380,22 +379,7 @@ void gen_vector_path(extVector *Vector)
          }
          else Vector->StrokeRaster->reset();
 
-         if (Vector->DashArray) {
-            Vector->BasePath.approximation_scale(Vector->Transform.scale());
-            Vector->DashArray->path.attach(Vector->BasePath);
-            configure_stroke(*Vector, Vector->DashArray->stroke);
-            Vector->DashArray->stroke.approximation_scale(Vector->Transform.max_scale());
-            agg::conv_transform<agg::conv_stroke<agg::conv_dash<agg::path_storage>>, agg::trans_affine> stroke_path(Vector->DashArray->stroke, Vector->Transform);
-            Vector->StrokeRaster->add_path(stroke_path);
-         }
-         else {
-            Vector->BasePath.approximation_scale(Vector->Transform.scale());
-            agg::conv_stroke<agg::path_storage> stroked_path(Vector->BasePath);
-            configure_stroke(*Vector, stroked_path);
-            stroked_path.approximation_scale(Vector->Transform.max_scale()); // Transformed after tessellation
-            agg::conv_transform<agg::conv_stroke<agg::path_storage>, agg::trans_affine> stroke_path(stroked_path, Vector->Transform);
-            Vector->StrokeRaster->add_path(stroke_path);
-         }
+         with_stroke_outline(*Vector, [&](auto &Outline) { Vector->StrokeRaster->add_path(Outline); });
       }
       else if (Vector->StrokeRaster) {
          Vector->StrokeRaster.reset();

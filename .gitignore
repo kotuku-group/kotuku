@@ -45,6 +45,12 @@
 !.agents/skills/**/agents/openai.yaml
 /projects/*
 
+# CI helper scripts
+!/.github/
+/.github/*
+!/.github/scripts/
+/.github/scripts/__pycache__/
+
 /install/
 /extras/
 /temp/

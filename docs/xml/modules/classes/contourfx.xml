@@ -1,0 +1,231 @@
+<?xml version="1.0"?>
+<?xml-stylesheet type="text/xsl" href="class.xsl"?>
+
+<book>
+  <info>
+    <name>ContourFX</name>
+    <type>class</type>
+    <module>Filter</module>
+    <comment>Computes the Euclidean distance from each pixel to the boundary of a silhouette.</comment>
+    <version>1</version>
+    <id>ca45edbc</id>
+    <idstring>CONTOURFX</idstring>
+    <category>Graphics</category>
+    <copyright>Paul Manias © 2010-2026</copyright>
+    <description>
+<p>ContourFX measures how far each pixel lies from the outline of the shape in <class name="FilterEffect" field="Input">FilterEffect.Input</class>.  The input is a mask: pixels at or above <fl>Threshold</fl> are inside the shape, and other pixels are outside it.  For a colour input, <fl>Channel</fl> selects the component that supplies the mask, which is alpha by default.  A floating-point input, such as the output of an effect with an <code>OutputMode</code> of <code>HEIGHT</code>, is read directly.</p>
+<p>The result is a signed distance field.  By default distances are negative inside the shape, zero on its boundary and positive outside it.  <fl>Mode</fl> can restrict the field to one side of the boundary, or make it unsigned.  Distances are measured in render pixels and are clamped to <fl>Range</fl>, and <fl>Units</fl> can normalise them to a fraction of the range.</p>
+<p>A single distance field can drive several effects at once.  <class name="GradientMapFX">GradientMapFX</class> can draw it as concentric contour bands, outlines and glows.  <class name="MathFX">MathFX</class> can shape it into a bevel profile for <class name="LightingFX">LightingFX</class>.  Because the field is computed once, changing the downstream effects does not require it to be computed again.</p>
+<p><fl>Precision</fl> selects how the boundary is located.  The default of <code>ANTI_ALIASED</code> reconstructs the boundary to sub-pixel accuracy from anti-aliased coverage, so that curves and diagonals produce smooth contours.  <code>BINARY</code> classifies each pixel by the threshold alone and places the boundary midway between pixel centres.</p>
+<p><fl>OutputMode</fl> selects what is produced.  <code>SCALAR</code>, the default, outputs the distance as a floating-point scalar map. <code>VECTOR</code> outputs the unit direction away from the nearest boundary as a floating-point vector map.  <code>IMAGE</code> outputs a greyscale or colour-mapped preview of the field.  Floating-point maps cannot be the final effect of a filter.</p>
+<p>Distances are measured with an isotropic metric in render pixels.  A non-uniform client transform produces circular contours on the display rather than elliptical contours in the client's user space.</p></description>
+    <source>
+      <file path="classes/">filter_contour.cpp</file>
+    </source>
+  </info>
+
+  <actions>
+    <action>
+      <name>Draw</name>
+      <comment>Render the distance field of the input to the effect's result.</comment>
+      <prototype>ERR acDraw(*Object, DOUBLE X, DOUBLE Y, DOUBLE Width, DOUBLE Height)</prototype>
+      <tiriPrototype>err = Object.acDraw(X:num, Y:num, Width:num, Height:num)</tiriPrototype>
+      <input>
+        <param type="INT" name="X">The X position of the region to be drawn.</param>
+        <param type="INT" name="Y">The Y position of the region to be drawn.</param>
+        <param type="INT" name="Width">The width of the region to be drawn.</param>
+        <param type="INT" name="Height">The height of the region to be drawn.</param>
+      </input>
+    </action>
+
+  </actions>
+
+  <fields>
+    <field>
+      <name>Channel</name>
+      <comment>Selects the channel of a colour input that supplies the mask.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="MCH">MCH</type>
+      <description>
+<p>The default is <code>ALPHA</code>, which measures the outline of a shape on a transparent background.  The red, green and blue channels are read as stored, in the range 0 to 1, and <code>LUMINANCE</code> is computed in linear light.  Fully transparent pixels give a mask value of zero.  This field is ignored for floating-point inputs.</p>
+<types lookup="MCH"/>
+      </description>
+    </field>
+
+    <field>
+      <name>ColourMap</name>
+      <comment>Draws <code>IMAGE</code> output through a pre-defined colour ramp.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>STRING</type>
+      <description>
+<p>The normalised distance of each pixel selects a colour from the named colourmap.  The following colourmaps from the matplotlib and seaborn projects are supported: <code>cmap:crest</code>, <code>cmap:flare</code>, <code>cmap:icefire</code>, <code>cmap:inferno</code>, <code>cmap:magma</code>, <code>cmap:mako</code>, <code>cmap:plasma</code>, <code>cmap:rocket</code>, <code>cmap:viridis</code>.  Refer to <fl>OutputMode</fl> for the mapping of distances to the ramp.</p>
+<p>Setting a colourmap replaces custom <fl>Stops</fl>.  Set an empty string to clear the ramp and draw in greyscale.  Other output modes ignore the ramp.  Unknown names fail with <code>ERR::NotFound</code>.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>EdgeMode</name>
+      <comment>Controls the mask beyond the input's region.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="FEM">FEM</type>
+      <description>
+<p>The region is the primitive subregion of <class name="FilterEffect" field="Input">FilterEffect.Input</class>, or the filter region for a standard source.  The default is <code>TRANSPARENT</code>, which treats everything beyond the input as outside the silhouette, so a shape that touches the edge of the input has a boundary there.  <code>CLAMP</code> extends the edge of the input instead, so that a shape that fills the input to its edge has no boundary at that edge.  <code>REPEAT</code> and <code>MIRROR</code> are unsupported.</p>
+<types lookup="FEM"/>
+      </description>
+    </field>
+
+    <field>
+      <name>Mode</name>
+      <comment>Selects the sign and the sides of the boundary that are measured.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="CNM">CNM</type>
+      <description>
+<p>The default is <code>SIGNED</code>, which outputs negative distances inside the silhouette and positive distances outside it, in the range <code>[-Range, Range]</code>.  <code>INSIDE</code> outputs distances inside the silhouette and zero outside it, which can serve directly as the height of a bevel.  <code>OUTSIDE</code> outputs distances outside the silhouette and zero inside it, for outlines and glows.  <code>UNSIGNED</code> outputs non-negative distances on both sides, for strokes centred on the boundary. The one-sided modes compute a single distance transform and so are faster.</p>
+<p>An empty mask is at the full range from any boundary, as is a full mask, subject to the side that each mode measures.</p>
+<types lookup="CNM"/>
+      </description>
+    </field>
+
+    <field>
+      <name>OutputMode</name>
+      <comment>Selects what the effect produces from the distance field.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="FOM">FOM</type>
+      <description>
+<p><code>SCALAR</code>, the default, outputs the distance as a floating-point scalar map in the units selected by <fl>Units</fl>.  <code>VECTOR</code> outputs the unit vector pointing away from the nearest boundary as a floating-point vector map.  The vector points outward in <code>SIGNED</code> mode, and away from the boundary in the other modes.  It is zero where the distance is clamped to the range, where two boundaries are equally near, and on the side that a one-sided mode does not measure.</p>
+<p><code>IMAGE</code> outputs an opaque preview, which can be the final result of a filter.  Distances are normalised to the range and mapped to <code>[0, 1]</code>, with the boundary at 0.5 in <code>SIGNED</code> mode and at 0 in other modes.  The value is drawn in greyscale, or through <fl>ColourMap</fl> or <fl>Stops</fl> if either is set.  <code>NATIVE</code> is unsupported.</p>
+<types lookup="FOM"/>
+      </description>
+    </field>
+
+    <field>
+      <name>Precision</name>
+      <comment>Selects how precisely the boundary is located.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="CNE">CNE</type>
+      <description>
+<p>The default is <code>ANTI_ALIASED</code>, which reconstructs the boundary to sub-pixel accuracy from anti-aliased coverage, or from a smooth floating-point field.  Contours of curves and diagonals are smooth and are accurate to a small fraction of a pixel.  Coverage reconstruction applies when <fl>Threshold</fl> is 0.5; other thresholds interpolate the crossing of the threshold between pixels.</p>
+<p><code>BINARY</code> classifies each pixel by <fl>Threshold</fl> and places the boundary midway between the centres of neighbouring inside and outside pixels, so that distances step by whole pixels from 0.5.  It is faster, and suits pixel art and masks without anti-aliasing.</p>
+<types lookup="CNE"/>
+      </description>
+    </field>
+
+    <field>
+      <name>Profile</name>
+      <comment>Reshapes the normalised distance before encoding the result.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type>STRING</type>
+      <description>
+<p>The curve receives the magnitude divided by <fl>Range</fl>, with signed distances mapped from −1 to 1 into 0 to 1. Scalar output converts the result back to the requested <fl>Units</fl> and sign convention.  Image output uses the result as its ramp position.  Vector output uses the unshaped gradient.  Assign an expression, preset or a <code>#name</code> reference to a filter-owned <class name="FilterCurve">FilterCurve</class>.  Requires scene compliance <code>NONE</code>.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>ProfileCurve</name>
+      <comment>Provides direct access to the <class name="FilterCurve">FilterCurve</class> used by <fl>Profile</fl>.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type class="FilterCurve">*FilterCurve</type>
+      <description>
+<p>Assign a shared curve or NULL to clear the profile.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>Range</name>
+      <comment>The greatest distance that is measured.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>UNIT</type>
+      <description>
+<p>Distances beyond the range are clamped to it.  The range also sets how far beyond the output area the input is read, so a large range costs memory and time on partial redraws.  The time taken to compute a full field does not depend on the range.</p>
+<p>The value is expressed in <class name="VectorFilter" field="PrimitiveUnits">VectorFilter.PrimitiveUnits</class> and converted to render pixels by the larger scale of the client's transform.  In bounding box units it is a multiple of the normalised diagonal of the client's bounding box. A percentage refers to the normalised diagonal of the filter region.  The value must be finite and greater than zero, and defaults to 32.  A draw fails with <code>ERR::OutOfRange</code> if the range exceeds 4096 pixels at the effect's <class name="FilterEffect" field="ResolutionScale">FilterEffect.ResolutionScale</class>.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>Stops</name>
+      <comment>Draws <code>IMAGE</code> output through a custom colour ramp.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>kt::vector&lt;GradientStop&gt;</type>
+      <description>
+<p>The normalised distance of each pixel selects a colour from the gradient defined by the stops.  At least two stops are required, or the setter fails with <code>ERR::InvalidValue</code>.</p>
+<p>Setting stops replaces any named <fl>ColourMap</fl>.  Set an empty array to clear the ramp and draw in greyscale.  Other output modes ignore the ramp.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>Threshold</name>
+      <comment>The mask value that separates the inside of the silhouette from the outside.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <description>
+<p>Pixels with a mask value at or above the threshold are inside the silhouette.  The default of 0.5 places the boundary along the middle of an anti-aliased edge.  The value must be finite.  Colour inputs supply mask values from 0 to 1, so a threshold in that range is required to find a boundary in them.  Floating-point inputs can use any threshold.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>Units</name>
+      <comment>Selects the units of the output distances.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="CNU">CNU</type>
+      <description>
+<p>The default is <code>PIXELS</code>, which outputs distances in base render pixels.  A contour width set on a downstream effect keeps the same units at any <class name="FilterEffect" field="ResolutionScale">FilterEffect.ResolutionScale</class> or <fl>Range</fl>.  <code>NORMALISED</code> divides distances by the range, giving values in <code>[-1, 1]</code> in <code>SIGNED</code> mode and <code>[0, 1]</code> in other modes.  This field only affects <code>SCALAR</code> output.</p>
+<types lookup="CNU"/>
+      </description>
+    </field>
+
+    <field>
+      <name>XMLDef</name>
+      <comment>Describes the primitive using the <class name="FilterEffect" field="XMLDef">FilterEffect.XMLDef</class> format.</comment>
+      <access read="G">Get</access>
+      <type>STRING</type>
+      <description>
+<p>The element is <code>xvg:feContour</code>, with unprefixed attributes named after the fields.  Fields at their default values are omitted.  A colour ramp is written as a <code>colormap</code> attribute or as child <code>stop</code> elements.  Use <class name="VectorFilter" field="EffectXML">VectorFilter.EffectXML</class> to include the <code>in</code> reference.</p>
+      </description>
+      <tags>caller-owns-result</tags>
+    </field>
+
+  </fields>
+  <types>
+    <constants lookup="CNE" comment="Boundary precision for ContourFX.">
+      <const name="ANTI_ALIASED">Locate the boundary to sub-pixel accuracy from anti-aliased coverage or a smooth field.  This is the default.</const>
+      <const name="BINARY">Classify each pixel by the threshold and place the boundary midway between pixel centres.</const>
+    </constants>
+
+    <constants lookup="CNM" comment="Distance modes for ContourFX.">
+      <const name="INSIDE">Non-negative distance to the boundary inside the silhouette, and zero outside.</const>
+      <const name="OUTSIDE">Non-negative distance to the boundary outside the silhouette, and zero inside.</const>
+      <const name="SIGNED">Negative inside the silhouette, zero on its boundary and positive outside.  This is the default.</const>
+      <const name="UNSIGNED">Non-negative distance to the boundary on both sides of it.</const>
+    </constants>
+
+    <constants lookup="CNU" comment="Units of the distances output by ContourFX.">
+      <const name="NORMALISED">Distances divided by the resolved range.</const>
+      <const name="PIXELS">Distances in render pixels.  This is the default.</const>
+    </constants>
+
+    <constants lookup="FEM" comment="Filter input edge addressing modes.">
+      <const name="CLAMP">Extend the nearest edge sample.</const>
+      <const name="MIRROR">Reflect alternating copies of the input, repeating the edge sample at each join.</const>
+      <const name="REPEAT">Wrap samples to the opposite edge.</const>
+      <const name="TRANSPARENT">Sample transparent black outside the input.</const>
+    </constants>
+
+    <constants lookup="FOM" comment="Output modes for numerical filter effects.">
+      <const name="HEIGHT">Produce a single-component SCALAR_F32 floating-point surface for numerical filter inputs.</const>
+      <const name="IMAGE">Produce the usual RGBA8 colour image.</const>
+      <const name="NATIVE">BlurFX preserves its input format, including scalar and vector floats.</const>
+      <const name="VECTOR">Produce a two-component VECTOR_F32 floating-point surface.</const>
+    </constants>
+
+    <constants lookup="MCH" comment="Channel selection for scalar maps, such as height, ambient occlusion and roughness maps.">
+      <const name="ALPHA">The alpha channel.</const>
+      <const name="BLUE">The blue channel.</const>
+      <const name="GREEN">The green channel, which is the roughness channel of a packed ORM map.</const>
+      <const name="LUMINANCE">The luminance of the stored red, green and blue values, weighted 0.2126, 0.7152 and 0.0722.</const>
+      <const name="RED">The red channel.  This is the default, and the occlusion channel of a packed ORM map.</const>
+    </constants>
+
+  </types>
+  <structs>
+  </structs>
+</book>

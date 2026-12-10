@@ -142,7 +142,15 @@ private:
    objBitmap          *mBitmap;
    height_target      *mHeightTarget = nullptr;
    int mBitmapOriginX, mBitmapOriginY;
+   agg::trans_affine mSceneToDevice;
    std::vector<class InputBoundary> mInputBounds; // Records boundaries for input events and cursor changes.
+
+   bool scaled_capture() const { return mSceneToDevice.sx != 1.0; }
+
+   TClipRectangle<double> device_bounds(const TClipRectangle<double> &Bounds) const {
+      return { Bounds.left * mSceneToDevice.sx + mSceneToDevice.tx, Bounds.top * mSceneToDevice.sy + mSceneToDevice.ty,
+         Bounds.right * mSceneToDevice.sx + mSceneToDevice.tx, Bounds.bottom * mSceneToDevice.sy + mSceneToDevice.ty };
+   }
 
 public:
    // The ClipBuffer is used to hold any alpha-masks that are generated as the scene is rendered.
@@ -168,12 +176,12 @@ public:
       void draw(SceneRenderer &);
       void draw_viewport(SceneRenderer &);
       void draw_clips(SceneRenderer &, extVector *, agg::rasterizer_scanline_aa<> &,
-         agg::renderer_base<agg::pixfmt_gray8> &, const agg::trans_affine &, double = 1.0);
+         agg::renderer_base<agg::pixfmt_gray8> &, const agg::trans_affine &, double = 1.0, VIS = VIS::VISIBLE);
       void draw_bounding_box(SceneRenderer &);
       void draw_userspace(SceneRenderer &);
       bool use_cached_mask(const agg::trans_affine &, double, double);
       void store_cached_mask(const agg::trans_affine &, double, double);
-      void resize_bitmap(int, int, int = 0, int = 0);
+      void resize_bitmap(SceneRenderer &, const TClipRectangle<double> &);
       scene_alpha_mask mask() { return scene_alpha_mask(m_renderer, m_origin_x, m_origin_y); }
    };
 
@@ -189,6 +197,7 @@ private:
    }
 
    void render_fill(VectorState &, extVector &, agg::rasterizer_scanline_aa<> &, extPainter &);
+   void render_fills(VectorState &, extVector &);
    void render_stroke(VectorState &, extVector &);
    void render_height_solid(agg::rasterizer_scanline_aa<> &, double, bool);
    void render_height_gradient(const TClipRectangle<double> &, const agg::trans_affine &, double, double,
@@ -203,8 +212,10 @@ private:
    template<class Fn> void render_height_fallback(const char *, extVector &, Fn &&);
    void copy_filter_bitmap(const filter_render_result &, BLM, double);
    bool shape_intersects_clip(extVector *);
+   void add_shape_input_boundary(extVector *, const VectorState &);
+   void collect_svg_input_branch(extVector *, VectorState, bool);
    void draw_vectors(extVector *, VectorState &, bool = true);
-   static const agg::trans_affine build_fill_transform(extVector &, bool,  VectorState &);
+   agg::trans_affine build_fill_transform(extVector &, bool, VectorState &);
 
 public:
    extVectorScene *Scene; // The top-level VectorScene performing the draw.
@@ -368,19 +379,21 @@ using span_reflect_xy = span_wrap<wrap_mode_reflect_auto_pow2, wrap_mode_reflect
 
 // Return the correct transformation matrix for a fill operation.  Requires that the vector's path has been generated.
 
-const agg::trans_affine SceneRenderer::build_fill_transform(extVector &Vector, bool Userspace,  VectorState &State)
+agg::trans_affine SceneRenderer::build_fill_transform(extVector &Vector, bool Userspace, VectorState &State)
 {
    if (Vector.dirty()) { // Sanity check: If the path is dirty then this function has been called out-of-sequence.
       DEBUG_BREAK
    }
 
-   if (Userspace) { // Userspace: The vector's (x,y) position is ignored, but its transforms and all parent transforms will apply.
-      agg::trans_affine transform;
+   // User-space paint uses the vector and parent transforms without its (x,y) position.
+   auto transform = Vector.Transform;
+   if (Userspace) {
+      transform.reset();
       apply_transforms(Vector, transform);
       apply_parent_transforms(get_parent(&Vector), transform);
-      return transform;
    }
-   else return Vector.Transform; // Default BoundingBox: The vector's position, transforms, and parent transforms apply.
+   if (scaled_capture()) transform *= mSceneToDevice;
+   return transform;
 }
 
 //********************************************************************************************************************
@@ -797,6 +810,7 @@ void SceneRenderer::draw(objBitmap *Bitmap, objVectorViewport *Viewport)
 
    mObjectCount = 0;
    mHeightTarget = nullptr;
+   mSceneToDevice = Scene->FilterCapture ? Scene->FilterCapture->SceneToDevice : agg::trans_affine();
    while (not mClipStack.empty()) mClipStack.pop();
 
    if ((not Bitmap) and Scene->FilterCapture and Scene->FilterCapture->HeightTarget) {
@@ -880,11 +894,11 @@ void SceneRenderer::draw(objBitmap *Bitmap, objVectorViewport *Viewport)
       mInputBounds.reserve(Scene->InputBoundaries.size());
 
       VectorState state;
-      if (mBitmapOriginX < 0) state.mClip.left = mBitmapOriginX;
-      if (mBitmapOriginY < 0) state.mClip.top = mBitmapOriginY;
+      state.mClip.left = std::min(0.0, (mBitmapOriginX - mSceneToDevice.tx) / mSceneToDevice.sx);
+      state.mClip.top = std::min(0.0, (mBitmapOriginY - mSceneToDevice.ty) / mSceneToDevice.sy);
       draw_vectors((extVector *)Viewport, state);
 
-      Scene->InputBoundaries = std::move(mInputBounds);
+      if (not scaled_capture()) Scene->InputBoundaries = std::move(mInputBounds);
       Scene->SubtreeDirty = false;
    }
 }
@@ -893,9 +907,9 @@ void SceneRenderer::draw(objBitmap *Bitmap, objVectorViewport *Viewport)
 // Points StrokeRaster at the scene's shared gamma table (the scene rebuilds the table only when its
 // Gamma value changes).
 
-static void apply_stroke_gamma(extVector &Vector)
+static void apply_stroke_gamma(extVector &Vector, agg::rasterizer_scanline_aa<> &Raster)
 {
-   Vector.StrokeRaster->gamma(((extVectorScene *)Vector.Scene)->gamma_table());
+   Raster.gamma(((extVectorScene *)Vector.Scene)->gamma_table());
 }
 
 //********************************************************************************************************************
@@ -903,7 +917,7 @@ void SceneRenderer::render_height_stroke(VectorState &State, extVector &Vector)
 {
    auto &raster = *Vector.StrokeRaster;
 
-   apply_stroke_gamma(Vector);
+   apply_stroke_gamma(Vector, raster);
    raster.filling_rule(agg::fill_non_zero);
 
    if (Vector.Bounds.valid()) {
@@ -959,9 +973,15 @@ void SceneRenderer::render_stroke(VectorState &State, extVector &Vector)
       return;
    }
 
-   auto &raster = *Vector.StrokeRaster;
-
-   apply_stroke_gamma(Vector);
+   auto raster_ptr = Vector.StrokeRaster.get();
+   std::optional<agg::rasterizer_scanline_aa<>> capture_raster;
+   if (scaled_capture()) {
+      raster_ptr = &capture_raster.emplace();
+      with_stroke_outline(Vector, Vector.Transform * mSceneToDevice,
+         [&](auto &Outline) { raster_ptr->add_path(Outline); });
+   }
+   auto &raster = *raster_ptr;
+   apply_stroke_gamma(Vector, raster);
 
    // SVG requires stroke outlines to be rasterised with the non-zero rule regardless of the vector's FillRule;
    // stroke geometry legitimately self-overlaps (joins, dashes, crossings) and even-odd would punch holes in it.
@@ -1006,10 +1026,9 @@ void SceneRenderer::render_stroke(VectorState &State, extVector &Vector)
       }
 
       if (Vector.Stroke.Image) {
-         double stroke_width = Vector.fixed_stroke_width() * Vector.Transform.scale();
-         if (stroke_width < 1) stroke_width = 1;
-
          auto transform = Vector.Transform;
+         if (scaled_capture()) transform *= mSceneToDevice;
+         double stroke_width = std::max(1.0, Vector.fixed_stroke_width() * transform.scale());
          Vector.BasePath.approximation_scale(transform.scale());
          agg::conv_transform<agg::path_storage, agg::trans_affine> stroke_path(Vector.BasePath, transform);
 
@@ -1125,8 +1144,9 @@ bool SceneRenderer::shape_intersects_clip(extVector *Shape)
 
    auto &clip = mRenderBase.clip_box();
    auto intersects_clip = [&]() {
-      return (bounds.right >= double(clip.x1)) and (bounds.bottom >= double(clip.y1)) and
-         (bounds.left <= double(clip.x2)) and (bounds.top <= double(clip.y2));
+      const auto device = device_bounds(bounds);
+      return (device.right >= double(clip.x1)) and (device.bottom >= double(clip.y1)) and
+         (device.left <= double(clip.x2)) and (device.top <= double(clip.y2));
    };
    if (intersects_clip()) return true;
 
@@ -1139,6 +1159,98 @@ bool SceneRenderer::shape_intersects_clip(extVector *Shape)
    if (Shape->StrokeRaster) expand_distal_bounds(bounds, *Shape, Shape->Stroke, view_width(), view_height());
 
    return intersects_clip();
+}
+
+//********************************************************************************************************************
+// SVG candidates include both geometries so a callback can change the effective mode between input events.
+
+void SceneRenderer::add_shape_input_boundary(extVector *Shape, const VectorState &State)
+{
+   if (not has_input_boundary(Shape)) return;
+
+   const bool svg_mode = Shape->pointer_events() != VPE::AUTO;
+   TClipRectangle<double> bounds { -1, -1, -1, -1 };
+   if (svg_mode and (Shape->classID() IS CLASSID::VECTORTEXT)) {
+      bounds = text_cell_bounds((extVectorText *)Shape);
+   }
+   else if (not Shape->BasePath.empty()) {
+      if (Shape->Transform.is_normal()) bounds = Shape;
+      else {
+         auto path = Shape->Bounds.as_path(Shape->Transform);
+         bounds = get_bounds(path);
+      }
+
+      if (svg_mode and (Shape->classID() != CLASSID::VECTORTEXT) and (Shape->fixed_stroke_width() > 0)) {
+         const auto outline = with_stroke_outline(*Shape, [](auto &Outline) { return get_bounds(Outline); });
+         if (outline.valid()) bounds.expanding(outline);
+      }
+   }
+
+   const double abs_x = bounds.left;
+   const double abs_y = bounds.top;
+
+   const auto clip = mRenderBase.clip_box();
+   TClipRectangle<double> routing_clip { double(clip.x1), double(clip.y1), double(clip.x2), double(clip.y2) };
+   if (svg_mode) {
+      // AGG's render clip includes its right and bottom pixels.
+      routing_clip.right++;
+      routing_clip.bottom++;
+      routing_clip.shrinking(State.mClip);
+   }
+   else if (not mClipStack.empty()) {
+      auto &top = mClipStack.top();
+      if (top.m_clip and top.m_clip->Bounds.valid()) routing_clip.shrinking(top.m_clip->Bounds);
+   }
+   bounds.shrinking(routing_clip);
+
+   auto &boundary = mInputBounds.emplace_back(Shape->UID, Shape->Cursor, bounds, abs_x, abs_y,
+      not has_input_subscriptions(Shape), svg_mode);
+   boundary.path_timestamp = Shape->PathTimestamp;
+   boundary.routing_clip = routing_clip;
+}
+
+//********************************************************************************************************************
+
+static void apply_viewport_clip(extVectorViewport *View, VectorState &State, ARF AspectRatio)
+{
+   if (View->vpOverflowX != VOF::INHERIT) State.mOverflowX = View->vpOverflowX;
+   if (View->vpOverflowY != VOF::INHERIT) State.mOverflowY = View->vpOverflowY;
+   const bool slice = (AspectRatio & ARF::SLICE) != ARF::NIL;
+   if (slice or (State.mOverflowX IS VOF::HIDDEN) or (State.mOverflowX IS VOF::SCROLL)) {
+      State.mClip.left = std::max(State.mClip.left, View->vpBounds.left);
+      State.mClip.right = std::min(State.mClip.right, View->vpBounds.right);
+   }
+   if (slice or (State.mOverflowY IS VOF::HIDDEN) or (State.mOverflowY IS VOF::SCROLL)) {
+      State.mClip.top = std::max(State.mClip.top, View->vpBounds.top);
+      State.mClip.bottom = std::min(State.mClip.bottom, View->vpBounds.bottom);
+   }
+}
+
+//********************************************************************************************************************
+// Collect SVG geometry for branches skipped by the drawing traversal. Filters draw their children in a separate
+// renderer, and display animations can reveal a hidden branch before the next draw.
+
+void SceneRenderer::collect_svg_input_branch(extVector *Shape, VectorState State, bool InViewport)
+{
+   if (Shape->collecting() or (Shape->baseClassID() != CLASSID::VECTOR)) return;
+   if (Shape->dirty()) gen_vector_path(Shape);
+   if (not Shape->ValidState) return;
+
+   if (Shape->classID() IS CLASSID::VECTORVIEWPORT) {
+      auto view = (extVectorViewport *)Shape;
+      apply_viewport_clip(view, State, viewport_source(view).AspectRatio);
+      if (view->vpClip) State.mClip.shrinking(view->vpBounds);
+      InViewport = true;
+   }
+   else if (InViewport and Shape->GeneratePath and (Shape->pointer_events() != VPE::AUTO)) {
+      add_shape_input_boundary(Shape, State);
+   }
+
+   if (State.mClip.valid()) {
+      for (auto child = (extVector *)Shape->Child; child; child = (extVector *)child->Next) {
+         collect_svg_input_branch(child, State, InViewport);
+      }
+   }
 }
 
 //********************************************************************************************************************
@@ -1240,13 +1352,19 @@ void SceneRenderer::draw_vectors(extVector *CurrentVector, VectorState &ParentSt
          continue;
       }
       else if (not shape->Scene) continue;
+      else if ((shape->Flags & VF::DISPLAY_NONE) != VF::NIL) {
+         if (Scene->SurfaceID and (shape->pointer_events() != VPE::AUTO)) {
+            collect_svg_input_branch(shape, state, mView != nullptr);
+         }
+         continue;
+      }
 
       if (shape->dirty()) gen_vector_path(shape);
       else log.trace("%s: #%d, Dirty: NO, ParentView: #%d", shape->Class->ClassName.c_str(), shape->UID, shape->ParentView ? shape->ParentView->UID : 0);
 
       if (shape->RequiresRedraw) {
          state.mDirty = true; // Carry-forward dirty marker for children
-         shape->RequiresRedraw = false;
+         if (not scaled_capture()) shape->RequiresRedraw = false;
       }
 
       // Groups and inheriting viewports must still be traversed when hidden so that a descendant can explicitly
@@ -1254,11 +1372,16 @@ void SceneRenderer::draw_vectors(extVector *CurrentVector, VectorState &ParentSt
 
       if (shape->Visibility != VIS::INHERIT) state.mVisible = shape->Visibility;
 
+      const bool svg_input = shape->pointer_events() != VPE::AUTO;
       const bool inherited_viewport = (shape->classID() IS CLASSID::VECTORVIEWPORT) and
-         (shape->Visibility IS VIS::INHERIT);
+         ((shape->Visibility IS VIS::INHERIT) or svg_input);
       if ((shape->classID() != CLASSID::VECTORGROUP) and
           ((not shape->ValidState) or ((state.mVisible != VIS::VISIBLE) and (not inherited_viewport)))) {
          log.trace("%s: #%d, Not Visible", get_name(shape), shape->UID);
+         if ((not scaled_capture()) and svg_input and mView and shape->ValidState and shape->GeneratePath) {
+            validate_clip_mask(shape);
+            add_shape_input_boundary(shape, state);
+         }
          continue;
       }
 
@@ -1271,6 +1394,7 @@ void SceneRenderer::draw_vectors(extVector *CurrentVector, VectorState &ParentSt
 
       auto filter = (extVectorFilter *)shape->Filter;
       if (filter and ((not Scene->FilterCapture) or (Scene->FilterCapture->SuppressedFilter != filter))) {
+         if (svg_input and Scene->SurfaceID) collect_svg_input_branch(shape, state, mView != nullptr);
          #ifdef DBG_DRAW
             log.traceBranch("Rendering filter for %s.", get_name(shape));
          #endif
@@ -1298,7 +1422,8 @@ void SceneRenderer::draw_vectors(extVector *CurrentVector, VectorState &ParentSt
                state.mColourSpace,
                mBitmapOriginX, mBitmapOriginY,
                &services,
-               mHeightTarget ? &mHeightTarget->NeedsBackdrop : nullptr
+               mHeightTarget ? &mHeightTarget->NeedsBackdrop : nullptr,
+               mSceneToDevice
             };
 
             error = container ? filter->Interface->render(filter, request, output) : ERR::InvalidState;
@@ -1345,6 +1470,7 @@ void SceneRenderer::draw_vectors(extVector *CurrentVector, VectorState &ParentSt
       int save_origin_y = 0;
       int isolated_x = 0, isolated_y = 0;
       uint8_t *isolated_data = nullptr;
+      filter_bitmap capture_isolation;
       if ((shape->Flags & VF::ISOLATED) != VF::NIL) {
          if (mHeightTarget) {
             render_height_fallback("isolated group", *shape, [&]() {
@@ -1353,17 +1479,25 @@ void SceneRenderer::draw_vectors(extVector *CurrentVector, VectorState &ParentSt
             continue;
          }
 
-         if (not shape->IsolatedBuffer) shape->IsolatedBuffer.reset(new (std::nothrow) filter_bitmap);
-         if (shape->IsolatedBuffer) {
+         auto isolation = &capture_isolation;
+         if (not scaled_capture()) {
+            if (not shape->IsolatedBuffer) shape->IsolatedBuffer.reset(new (std::nothrow) filter_bitmap);
+            isolation = shape->IsolatedBuffer.get();
+         }
+         if (isolation) {
             auto &clip_box = mRenderBase.clip_box();
             isolated_x = clip_box.x1;
             isolated_y = clip_box.y1;
             TClipRectangle<int> isolated_clip(0, 0, clip_box.x2 + 1 - isolated_x, clip_box.y2 + 1 - isolated_y);
 
-            bmpBkgd = shape->IsolatedBuffer->get_bitmap(isolated_clip.right, isolated_clip.bottom, isolated_clip, false,
+            bmpBkgd = isolation->get_bitmap(isolated_clip.right, isolated_clip.bottom, isolated_clip, false,
                shape->UID, "isolated_bkgd");
          }
 
+         if ((not bmpBkgd) and scaled_capture()) {
+            Scene->FilterCapture->Error = ERR::AllocMemory;
+            return;
+         }
          if (bmpBkgd) {
             bmpBkgd->ColourSpace = mBitmap->ColourSpace;
             bmpBkgd->BlendMode   = mBitmap->BlendMode;
@@ -1396,25 +1530,10 @@ void SceneRenderer::draw_vectors(extVector *CurrentVector, VectorState &ParentSt
             Scene->FilterCapture->Root : nullptr;
          auto child = capture_root ? capture_root : (extVector *)view->Child;
          if (child or has_input_boundary(shape) or has_fill_pattern) {
-            if (view->vpOverflowX != VOF::INHERIT) state.mOverflowX = view->vpOverflowX;
-            if (view->vpOverflowY != VOF::INHERIT) state.mOverflowY = view->vpOverflowY;
-
             auto save_clip = state.mClip;
             auto clip = state.mClip;
-
             auto source = viewport_source(view);
-
-            if ((state.mOverflowX IS VOF::HIDDEN) or (state.mOverflowX IS VOF::SCROLL) or
-                ((source.AspectRatio & ARF::SLICE) != ARF::NIL)) {
-               if (view->vpBounds.left > state.mClip.left) state.mClip.left = view->vpBounds.left;
-               if (view->vpBounds.right < state.mClip.right) state.mClip.right = view->vpBounds.right;
-            }
-
-            if ((state.mOverflowY IS VOF::HIDDEN) or (state.mOverflowY IS VOF::SCROLL) or
-                ((source.AspectRatio & ARF::SLICE) != ARF::NIL)) {
-               if (view->vpBounds.top > state.mClip.top) state.mClip.top = view->vpBounds.top;
-               if (view->vpBounds.bottom < state.mClip.bottom) state.mClip.bottom = view->vpBounds.bottom;
-            }
+            apply_viewport_clip(view, state, source.AspectRatio);
 
             #ifdef DBG_DRAW
                log.traceBranch("Viewport #%d clip region (%.2f %.2f %.2f %.2f)", shape->UID, state.mClip.left, state.mClip.top, state.mClip.right, state.mClip.bottom);
@@ -1437,10 +1556,11 @@ void SceneRenderer::draw_vectors(extVector *CurrentVector, VectorState &ParentSt
                // as doubles until the comparison with the render clip makes conversion to int safe.
 
                auto save_rb_clip = mRenderBase.clip_box();
-               const double clip_right  = std::ceil(state.mClip.right) - 1.0;
-               const double clip_bottom = std::ceil(state.mClip.bottom) - 1.0;
-               if (state.mClip.left > save_rb_clip.x1) mRenderBase.m_clip_box.x1 = state.mClip.left;
-               if (state.mClip.top  > save_rb_clip.y1) mRenderBase.m_clip_box.y1 = state.mClip.top;
+               const auto device_clip = device_bounds(state.mClip);
+               const double clip_right  = std::ceil(device_clip.right) - 1.0;
+               const double clip_bottom = std::ceil(device_clip.bottom) - 1.0;
+               if (device_clip.left > save_rb_clip.x1) mRenderBase.m_clip_box.x1 = device_clip.left;
+               if (device_clip.top  > save_rb_clip.y1) mRenderBase.m_clip_box.y1 = device_clip.top;
                if (clip_right  < save_rb_clip.x2) mRenderBase.m_clip_box.x2 = int(clip_right);
                if (clip_bottom < save_rb_clip.y2) mRenderBase.m_clip_box.y2 = int(clip_bottom);
 
@@ -1454,9 +1574,13 @@ void SceneRenderer::draw_vectors(extVector *CurrentVector, VectorState &ParentSt
 
                // For viewports that read user input, we record the collision box for the cursor.
 
-               if ((state.mVisible IS VIS::VISIBLE) and has_input_boundary(shape)) {
+               if ((not scaled_capture()) and ((state.mVisible IS VIS::VISIBLE) or svg_input) and
+                   has_input_boundary(shape)) {
                   clip.shrinking(view);
-                  mInputBounds.emplace_back(shape->UID, view->Cursor, clip, view->vpBounds.left, view->vpBounds.top);
+                  auto &boundary = mInputBounds.emplace_back(shape->UID, view->Cursor, clip, view->vpBounds.left,
+                     view->vpBounds.top, false, svg_input);
+                  boundary.path_timestamp = shape->PathTimestamp;
+                  boundary.routing_clip = state.mClip;
                }
 
                if (mBitmap and (state.mVisible IS VIS::VISIBLE) and ((Scene->Flags & VPF::OUTLINE_VIEWPORTS) != VPF::NIL)) {
@@ -1492,8 +1616,10 @@ void SceneRenderer::draw_vectors(extVector *CurrentVector, VectorState &ParentSt
                         auto render_tiled = [&]() {
                            const TClipRectangle<double> bounds(0, 0, view->vpFixedWidth, view->vpFixedHeight);
                            agg::rasterizer_scanline_aa<> raster;
-                           raster.add_path(view->BasePath);
-                           fill_pattern(state, bounds, &view->BasePath, view->Scene->SampleMethod, view->Transform,
+                           agg::conv_transform path(view->BasePath, mSceneToDevice);
+                           raster.add_path(path);
+                           auto transform = view->Transform * mSceneToDevice;
+                           fill_pattern(state, bounds, &view->BasePath, view->Scene->SampleMethod, transform,
                               view->vpFixedWidth, view->vpFixedHeight, *Pattern, mRenderBase, raster,
                               state.mOpacity * view->FillOpacity, this);
                         };
@@ -1530,68 +1656,86 @@ void SceneRenderer::draw_vectors(extVector *CurrentVector, VectorState &ParentSt
                   // composited with a 1:1 copy.  Children are drawn in device coordinates and therefore already
                   // include the viewport's transform, including any scaling inherited from its parents.
 
-                  const int buffer_left   = int(std::floor(view->vpBounds.left));
-                  const int buffer_top    = int(std::floor(view->vpBounds.top));
-                  const int buffer_width  = int(std::ceil(view->vpBounds.right)) - buffer_left;
-                  const int buffer_height = int(std::ceil(view->vpBounds.bottom)) - buffer_top;
+                  const bool capture = scaled_capture();
+                  const bool buffered = view->vpBuffered and (state.mVisible IS VIS::VISIBLE);
+                  auto bounds = device_bounds(view->vpBounds);
+                  if (capture and buffered) {
+                     // The temporary buffer only needs to cover the pixels the capture can composite.
+                     const auto &clip_box = mRenderBase.clip_box();
+                     bounds.shrinking({ double(clip_box.x1), double(clip_box.y1),
+                        double(clip_box.x2) + 1.0, double(clip_box.y2) + 1.0 });
+                     if (not bounds.valid()) bounds = { 0.0 };
+                  }
+                  const int buffer_left   = int(std::floor(bounds.left));
+                  const int buffer_top    = int(std::floor(bounds.top));
+                  const int buffer_width  = int(std::ceil(bounds.right)) - buffer_left;
+                  const int buffer_height = int(std::ceil(bounds.bottom)) - buffer_top;
 
                   // Hidden inheriting viewports traverse children directly so their visibility overrides apply
                   // without reusing a bitmap cached while the viewport was visible.
 
-                  if ((view->vpBuffered) and (state.mVisible IS VIS::VISIBLE) and
-                      (buffer_width > 0) and (buffer_height > 0) and
-                      (int64_t(buffer_width) * int64_t(buffer_height) < MAX_AREA)) {
+                  if (buffered and (buffer_width > 0) and (buffer_height > 0) and
+                      (capture or (int64_t(buffer_width) * int64_t(buffer_height) < MAX_AREA))) {
                      auto render_buffered = [&]() {
                      // In buffered mode, children will be drawn to an independent bitmap that is permanently
                      // cached.
 
-                     bool redraw = view->vpRefreshBuffer or state.mDirty;
-                     view->vpRefreshBuffer = false;
+                     bool redraw = capture or view->vpRefreshBuffer or state.mDirty;
+                     if (not capture) view->vpRefreshBuffer = false;
 
                      if ((not redraw) and (view->vpSeenShareVersion != Scene->ShareVersion)) redraw = true;
 
-                     // Content is rendered at a sub-pixel phase, so a fractional move requires a redraw.  Whole-pixel
-                     // moves, such as scrolling, reuse the buffer.
+                     // A scaled capture draws into a temporary viewport buffer to preserve group compositing.
+                     // A normal draw can reuse its buffer across whole-pixel moves.
 
                      const double phase_x = view->vpBounds.left - buffer_left;
                      const double phase_y = view->vpBounds.top - buffer_top;
                      if ((phase_x != view->vpBufferPhaseX) or (phase_y != view->vpBufferPhaseY)) redraw = true;
 
-                     if (view->vpBuffer) {
-                        if ((view->vpBuffer->Width != buffer_width) or (view->vpBuffer->Height != buffer_height)) {
-                           view->vpBuffer->resize(buffer_width, buffer_height);
+                     auto buffer = capture ? nullptr : view->vpBuffer;
+                     auto release_buffer = kt::Defer([&]() { if (capture and buffer) FreeResource(buffer); });
+                     if (buffer) {
+                        if ((buffer->Width != buffer_width) or (buffer->Height != buffer_height)) {
+                           buffer->resize(buffer_width, buffer_height);
                            redraw = true;
                         }
                      }
                      else {
-                        view->vpBuffer = objBitmap::create::local(fl::Name("vp_buffer"),
+                        buffer = objBitmap::create::local(fl::Name("vp_buffer"),
                            fl::Owner(view->UID),
                            fl::Width(buffer_width),
                            fl::Height(buffer_height),
                            fl::BitsPerPixel(32),
                            fl::Flags(BMF::ALPHA_CHANNEL));
+                        if (not buffer) {
+                           if (auto target = Scene->FilterCapture) target->Error = ERR::AllocMemory;
+                           return;
+                        }
+                        if (not capture) view->vpBuffer = buffer;
                         redraw = true;
                      }
 
                      // The buffer adopts the target's encoding and preference, and its content inherits the
                      // resolved colour space, so that content blends as it would if drawn directly.
 
-                     if ((view->vpBuffer->BlendMode != mBitmap->BlendMode) or
-                         (view->vpBuffer->ColourSpace != mBitmap->ColourSpace) or
+                     if ((buffer->BlendMode != mBitmap->BlendMode) or
+                         (buffer->ColourSpace != mBitmap->ColourSpace) or
                          (view->vpBufferColourSpace != state.mColourSpace)) {
-                        view->vpBuffer->BlendMode   = mBitmap->BlendMode;
-                        view->vpBuffer->ColourSpace = mBitmap->ColourSpace;
-                        view->vpBufferColourSpace   = state.mColourSpace;
+                        buffer->BlendMode   = mBitmap->BlendMode;
+                        buffer->ColourSpace = mBitmap->ColourSpace;
+                        if (not capture) view->vpBufferColourSpace = state.mColourSpace;
                         redraw = true;
                      }
 
                      if (redraw) {
                         // Changes made by a drawing callback must invalidate this buffer on the next draw.
                         const auto share_version = Scene->ShareVersion.load();
-                        view->vpBuffer->BkgdIndex = 0;
-                        view->vpBuffer->clear();
-                        view->vpBufferPhaseX = phase_x;
-                        view->vpBufferPhaseY = phase_y;
+                        buffer->BkgdIndex = 0;
+                        buffer->clear();
+                        if (not capture) {
+                           view->vpBufferPhaseX = phase_x;
+                           view->vpBufferPhaseY = phase_y;
+                        }
 
                         // A new state is allocated for drawing the children.  Clipping to the bitmap is enforced with
                         // the overflow values.
@@ -1610,11 +1754,11 @@ void SceneRenderer::draw_vectors(extVector *CurrentVector, VectorState &ParentSt
                         // The vector paths will target the coordinate space of their parents, so we
                         // make adjustments to the bitmap to orient to (0,0).
 
-                        mBitmap = view->vpBuffer;
+                        mBitmap = buffer;
                         mBitmapOriginX = buffer_left;
                         mBitmapOriginY = buffer_top;
                         auto save_data = mBitmap->offset(-mBitmapOriginX, -mBitmapOriginY);
-                        mFormat.setBitmap(*view->vpBuffer);
+                        mFormat.setBitmap(*buffer);
 
                         // The inherited clip box is inclusive and can extend beyond the buffer, e.g. to the right
                         // edge of the viewport's bounds.  Drawing must never reach outside the buffer's memory.
@@ -1637,11 +1781,15 @@ void SceneRenderer::draw_vectors(extVector *CurrentVector, VectorState &ParentSt
                         // Cache the freshly-generated boundaries on the viewport so that they can be re-used on
                         // subsequent frames that skip re-rendering this buffered viewport.
 
-                        if (mInputBounds.size() > ib_size) {
-                           if (not view->vpInputBounds) view->vpInputBounds = std::make_unique<std::vector<InputBoundary>>();
-                           view->vpInputBounds->assign(mInputBounds.begin() + ib_size, mInputBounds.end());
+                        if (not capture) {
+                           if (mInputBounds.size() > ib_size) {
+                              if (not view->vpInputBounds) {
+                                 view->vpInputBounds = std::make_unique<std::vector<InputBoundary>>();
+                              }
+                              view->vpInputBounds->assign(mInputBounds.begin() + ib_size, mInputBounds.end());
+                           }
+                           else if (view->vpInputBounds) view->vpInputBounds->clear();
                         }
-                        else if (view->vpInputBounds) view->vpInputBounds->clear();
 
                         mBitmap->Data = save_data;
 
@@ -1651,7 +1799,7 @@ void SceneRenderer::draw_vectors(extVector *CurrentVector, VectorState &ParentSt
                         mBitmapOriginX = save_origin_x;
                         mBitmapOriginY = save_origin_y;
 
-                        view->vpSeenShareVersion = share_version;
+                        if (not capture) view->vpSeenShareVersion = share_version;
 
                         //save_bitmap(view->vpBuffer, std::string("viewport"));
                      }
@@ -1664,24 +1812,23 @@ void SceneRenderer::draw_vectors(extVector *CurrentVector, VectorState &ParentSt
                      // Draw the cached bitmap buffer.  The buffer is in device pixels, so it is copied 1:1 at its
                      // origin and masked by the viewport's path.
 
-                     view->BasePath.approximation_scale(view->Transform.scale());
-
                      agg::trans_affine_translation transform(-buffer_left, -buffer_top);
 
                      agg::rasterizer_scanline_aa<> raster;
-                     raster.add_path(view->BasePath);
+                     agg::conv_transform path(view->BasePath, mSceneToDevice);
+                     raster.add_path(path);
 
                      mFormat.setBlendMode(composite_blend_mode(state.mBlendMode));
 
                      if (not mClipStack.empty()) {
                         auto alpha_mask = mClipStack.top().mask();
                         agg::scanline_u8_am<scene_alpha_mask> masked_scanline(alpha_mask);
-                        drawBitmap(masked_scanline, VSM::AUTO, mRenderBase, raster, view->vpBuffer, VSPREAD::CLIP, view->Opacity,
-                           &transform);
+                        drawBitmap(masked_scanline, VSM::AUTO, mRenderBase, raster, buffer, VSPREAD::CLIP,
+                           view->Opacity, &transform);
                      }
                      else {
                         agg::scanline_u8 scanline;
-                        drawBitmap(scanline, VSM::AUTO, mRenderBase, raster, view->vpBuffer, VSPREAD::CLIP, view->Opacity,
+                        drawBitmap(scanline, VSM::AUTO, mRenderBase, raster, buffer, VSPREAD::CLIP, view->Opacity,
                            &transform);
                      }
                      };
@@ -1689,7 +1836,7 @@ void SceneRenderer::draw_vectors(extVector *CurrentVector, VectorState &ParentSt
                      if (mHeightTarget) render_height_fallback("buffered viewport", *view, render_buffered);
                      else render_buffered();
                   }
-                  else draw_vectors(child, state, not capture_root);
+                  else if ((not capture) or (not buffered)) draw_vectors(child, state, not capture_root);
                }
 
                if (view->ClipMask) mClipStack.pop();
@@ -1726,17 +1873,17 @@ void SceneRenderer::draw_vectors(extVector *CurrentVector, VectorState &ParentSt
             const bool render_path = shape_intersects_clip(shape);
 
             if (render_path) {
+               const double approximation = shape->BasePath.approximation_scale();
+               auto restore_path = kt::Defer([&]() {
+                  if (scaled_capture()) shape->BasePath.approximation_scale(approximation);
+               });
+
                // The PaintOrder field determines the stage sequence.  All fill painters form one stage.
 
                for (auto stage : shape->paint_stages()) {
                   switch (stage) {
                      case PAINT_STAGE::FILL:
-                        if (shape->FillRaster) {
-                           render_fill(state, *shape, *shape->FillRaster, shape->Fill);
-                           if (shape->ExtFill) {
-                              for (auto &fill : *shape->ExtFill) render_fill(state, *shape, *shape->FillRaster, fill);
-                           }
-                        }
+                        if (shape->FillRaster) render_fills(state, *shape);
                         break;
 
                      case PAINT_STAGE::STROKE:
@@ -1748,39 +1895,7 @@ void SceneRenderer::draw_vectors(extVector *CurrentVector, VectorState &ParentSt
                }
             }
 
-            if (has_input_boundary(shape)) {
-               // If the vector receives user input events then we record the collision box for the mouse cursor.
-
-               TClipRectangle b;
-
-               if (not shape->BasePath.empty()) {
-                  if (shape->Transform.is_normal()) b = shape;
-                  else {
-                     auto path = shape->Bounds.as_path(shape->Transform);
-                     b = get_bounds(path);
-                  }
-
-                  // Clipping masks can reduce the boundary further.
-
-                  if (not mClipStack.empty()) {
-                     auto &top = mClipStack.top();
-                     if ((top.m_clip) and (top.m_clip->Bounds.valid())) {
-                        // NB: This hasn't had much testing and doesn't consider nested clips.
-                        // The Clip bounds should be post-transform
-                        b.shrinking(top.m_clip->Bounds);
-                     }
-                  }
-               }
-               else b = { -1, -1, -1, -1 };
-
-               const double abs_x = b.left;
-               const double abs_y = b.top;
-
-               TClipRectangle<double> rb_bounds = { double(mRenderBase.xmin()), double(mRenderBase.ymin()), double(mRenderBase.xmax()), double(mRenderBase.ymax()) };
-               b.shrinking(rb_bounds);
-
-               mInputBounds.emplace_back(shape->UID, shape->Cursor, b, abs_x, abs_y, has_input_subscriptions(shape) ? false : true);
-            }
+            if (not scaled_capture()) add_shape_input_boundary(shape, state);
          } // if: shape->GeneratePath
 
          if (shape->Child) draw_vectors((extVector *)shape->Child, state);

@@ -81,7 +81,7 @@
       <type lookup="FXC">FXC</type>
       <description>
 <p>The default, <code>INHERIT</code>, uses the <class name="VectorScene" field="Compliance">VectorScene.Compliance</class> of the scene that owns the filter, or <code>NONE</code> if there is no scene.  An explicit value always overrides the scene.</p>
-<p>The extension fields are <fl>Persistence</fl>, <fl>Lacunarity</fl>, <fl>Normalise</fl>, <fl>Amplitude</fl>, <fl>Offset</fl>, <fl>OriginX</fl>, <fl>OriginY</fl>, <fl>Angle</fl>, <fl>PeriodX</fl>, <fl>PeriodY</fl>, <fl>Phase</fl>, <fl>PhasePeriod</fl>, <fl>ColourMap</fl>, <fl>Stops</fl> and the <code>BILLOW</code> and <code>RIDGED</code> values of <fl>Type</fl>.  When the compliance is <code>SVG1</code> or <code>SVG2</code>, each extension field must remain at its default:</p>
+<p>The extension fields are <fl>Persistence</fl>, <fl>Lacunarity</fl>, <fl>Normalise</fl>, <fl>Amplitude</fl>, <fl>Offset</fl>, <fl>OriginX</fl>, <fl>OriginY</fl>, <fl>Angle</fl>, <fl>PeriodX</fl>, <fl>PeriodY</fl>, <fl>Phase</fl>, <fl>PhasePeriod</fl>, <fl>ColourMap</fl>, <fl>Stops</fl>, <fl>OctaveProfile</fl> and the <code>BILLOW</code> and <code>RIDGED</code> values of <fl>Type</fl>.  When the compliance is <code>SVG1</code> or <code>SVG2</code>, each extension field must remain at its default:</p>
 <list type="bullet">
 <li>Initialisation fails with <code>ERR::InvalidValue</code> if the compliance is set explicitly and an extension field is in
 use.</li>
@@ -134,6 +134,26 @@ with <code>ERR::InvalidValue</code>.</li>
       <type>INT</type>
       <description>
 <p>If <code>TRUE</code>, the sum of the octaves is divided by the sum of their weights, <code>Persistence^0 + ... + Persistence^(Octaves-1)</code>, before it is mapped.  This keeps several octaves within the range of a single octave, so that changing <fl>Octaves</fl> or <fl>Persistence</fl> does not change the overall contrast.  Defaults to <code>FALSE</code>.  This is a Kōtuku extension; see <fl>Compliance</fl>.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>OctaveCurve</name>
+      <comment>Provides direct access to the <class name="FilterCurve">FilterCurve</class> used by <fl>OctaveProfile</fl>.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type class="FilterCurve">*FilterCurve</type>
+      <description>
+<p>Assign a curve to share it with other effects.  Assign NULL to clear the profile.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>OctaveProfile</name>
+      <comment>Defines the response curve applied to each noise octave before summing.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type>STRING</type>
+      <description>
+<p>Assign an expression, preset, or <code>#name</code> reference to a <class name="FilterCurve">FilterCurve</class> owned by this filter.  Reading returns the canonical expression.  The curve receives the signed Perlin sample mapped to the range 0 to 1.  Its output is centred on zero for <code>NOISE</code> and <code>BILLOW</code> and used directly for <code>TURBULENCE</code> and <code>RIDGED</code>.  Clear the field with an empty string to restore the default shaping for <fl>Type</fl>.  The effect and its scene both require <code>NONE</code> compliance.</p>
       </description>
     </field>
 

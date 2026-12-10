@@ -20,6 +20,9 @@
 
 constexpr int FLOW_MAX_OCTAVES = 8;
 constexpr int FLOW_MAX_STEPS = 256;
+constexpr int FLOW_MAX_SUBDIV_DEPTH = 2;
+constexpr int FLOW_MAX_SUBDIV = 1 << FLOW_MAX_SUBDIV_DEPTH;
+constexpr double FLOW_SUBDIV_COS_THRESHOLD = 0.9961946980917455; // cos(5 degrees)
 constexpr double FLOW_MAX_DENSITY = 16.0;
 constexpr double FLOW_MAX_WIDTH_JITTER = 0.95;
 constexpr double FLOW_MAX_TAPER = 1.0;
@@ -536,7 +539,8 @@ struct flow_fold_shaper {
    // Phase is the stream value divided by the spacing, with crests at whole phases.  PitchRatio is the local crest
    // spacing over the nominal spacing.  Fade blends the cross-section to its mean as folds approach the pixel scale.
 
-   double height(double X, double Y, double Phase, double PitchRatio, double Coverage, double Fade) const {
+   double height(double X, double Y, double Phase, double PitchRatio, double Coverage, double Fade,
+      double Ridge = -1.0) const {
       const double lower = std::floor(Phase);
       if (not (std::abs(lower) < FLOW_LATTICE_LIMIT)) return Mean;
       const auto n = int64_t(lower);
@@ -547,7 +551,8 @@ struct flow_fold_shaper {
       double amplitude = a0 + ((a1 - a0) * w);
       amplitude *= std::clamp(PitchRatio, 0.0, FLOW_FOLD_MAX_PITCH_GAIN) / FLOW_FOLD_MAX_PITCH_GAIN;
       amplitude *= 1.0 - Fade;
-      return Mean + (amplitude * (flow_fold_ridge(Profile, Phase) - Mean));
+      const double ridge = (Ridge >= 0.0) ? Ridge : flow_fold_ridge(Profile, Phase);
+      return Mean + (amplitude * (ridge - Mean));
    }
 };
 
@@ -562,10 +567,9 @@ inline double flow_fold_mean(FLP Profile)
 }
 
 //********************************************************************************************************************
-// RK2 midpoint streamline integrator.  Traces forward and (optionally) backward from (SeedX, SeedY) so the returned
-// polyline has Steps + 1 vertices ordered from backward tip to forward tip.  T is the signed position relative to the
-// seed for tapering: 0 at the seed, -1 at the backward tip and 1 at the forward tip, so a forward-only trace runs from
-// 0 to 1.
+// RK2 midpoint streamline integrator for a unit direction field.  Each step can split into up to FLOW_MAX_SUBDIV
+// segments while covering the same arc length.  Vertices run from the backward tip (if present) to the forward tip.
+// T is the signed position for tapering: 0 at the seed, -1 at the backward tip and 1 at the forward tip.
 
 struct flow_vertex {
    double X = 0.0;
@@ -586,61 +590,64 @@ inline void flow_trace_streamline(double SeedX, double SeedY, int Steps, double 
    }
 
    const int bwd_steps = Bidirectional ? (Steps / 2) : 0;
-   const int fwd_steps = Steps - bwd_steps;
-   int first = 0, last = Steps;
-   Out.resize(size_t(Steps) + 1);
+   const flow_vec2 v_start = Field(SeedX, SeedY);
+   Out.push_back({ SeedX, SeedY, 0.0 });
 
-   // Place seed at index bwd_steps.
-   Out[bwd_steps] = { SeedX, SeedY, 0.0 };
+   auto trace_half = [&](int Count, double Sign) {
+      const size_t first = Out.size();
+      double px = SeedX, py = SeedY;
+      flow_vec2 v_cur = v_start;
 
-   // Backward pass: fill indices bwd_steps - 1 down to 0.
-   double px = SeedX, py = SeedY;
-   for (int s = 1; s <= bwd_steps; s++) {
-      const flow_vec2 v1 = Field(px, py);
-      const flow_vec2 v2 = Field(px - (0.5 * StepLength * v1.X), py - (0.5 * StepLength * v1.Y));
-      const int idx = bwd_steps - s;
-      const double x = px - StepLength * v2.X, y = py - StepLength * v2.Y;
+      auto trace_substep = [&](const auto &TraceSubstep, double H, double T0, double T1, int Depth) -> bool {
+         const double h = Sign * H;
+         const flow_vec2 v_mid = Field(px + (0.5 * h * v_cur.X), py + (0.5 * h * v_cur.Y));
+         const double nx = px + (h * v_mid.X), ny = py + (h * v_mid.Y);
+         const flow_vec2 v_end = Field(nx, ny);
+
+         if (Depth < FLOW_MAX_SUBDIV_DEPTH) {
+            const double d1 = (v_cur.X * v_mid.X) + (v_cur.Y * v_mid.Y);
+            const double d2 = (v_mid.X * v_end.X) + (v_mid.Y * v_end.Y);
+            const double d3 = (v_cur.X * v_end.X) + (v_cur.Y * v_end.Y);
+            if (not ((d1 >= FLOW_SUBDIV_COS_THRESHOLD) and (d2 >= FLOW_SUBDIV_COS_THRESHOLD) and
+                     (d3 >= FLOW_SUBDIV_COS_THRESHOLD))) {
+               const double t_mid = 0.5 * (T0 + T1);
+               return TraceSubstep(TraceSubstep, 0.5 * H, T0, t_mid, Depth + 1) and
+                      TraceSubstep(TraceSubstep, 0.5 * H, t_mid, T1, Depth + 1);
+            }
+         }
+
+         if constexpr (separated) {
+            if (not Accept(px, py, nx, ny)) return false;
+         }
+
+         Out.push_back({ nx, ny, T1 });
+         px = nx;
+         py = ny;
+         v_cur = v_end;
+         return true;
+      };
+
+      double t0 = 0.0;
+      for (int s = 0; s < Count; s++) {
+         const double t1 = Sign * double(s + 1) / double(Count);
+         if (not trace_substep(trace_substep, StepLength, t0, t1, 0)) break;
+         t0 = t1;
+      }
+
       if constexpr (separated) {
-         if (not Accept(px, py, x, y)) {
-            first = idx + 1;
-            break;
+         // Taper the surviving half proportionally to the distance traced before it was blocked.
+         if ((Out.size() > first) and (Out.back().T != Sign)) {
+            const double tip = std::abs(Out.back().T);
+            for (size_t i = first; i < Out.size(); i++) Out[i].T /= tip;
          }
       }
-      px = x;
-      py = y;
-      Out[idx] = { px, py, -double(s) / double(bwd_steps) };
-   }
+   };
 
-   // Forward pass: fill indices bwd_steps + 1 up to Steps.
-   px = SeedX;
-   py = SeedY;
-   for (int s = 1; s <= fwd_steps; s++) {
-      const flow_vec2 v1 = Field(px, py);
-      const flow_vec2 v2 = Field(px + (0.5 * StepLength * v1.X), py + (0.5 * StepLength * v1.Y));
-      const int idx = bwd_steps + s;
-      const double x = px + StepLength * v2.X, y = py + StepLength * v2.Y;
-      if constexpr (separated) {
-         if (not Accept(px, py, x, y)) {
-            last = idx - 1;
-            break;
-         }
-      }
-      px = x;
-      py = y;
-      Out[idx] = { px, py, double(s) / double(fwd_steps) };
+   if (bwd_steps > 0) {
+      trace_half(bwd_steps, -1.0);
+      std::reverse(Out.begin(), Out.end());
    }
-
-   if constexpr (separated) {
-      // Taper each surviving half all the way to its new tip.
-      if (first > 0) {
-         for (int i = first; i < bwd_steps; i++) Out[i].T = double(i - bwd_steps) / double(bwd_steps - first);
-      }
-      if (last < Steps) {
-         for (int i = bwd_steps + 1; i <= last; i++) Out[i].T = double(i - bwd_steps) / double(last - bwd_steps);
-      }
-      Out.resize(size_t(last) + 1);
-      Out.erase(Out.begin(), Out.begin() + first);
-   }
+   trace_half(Steps - bwd_steps, 1.0);
 }
 
 //********************************************************************************************************************

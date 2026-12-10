@@ -102,7 +102,7 @@ end
       { 'heightMax', 4.01, ERR_OutOfRange }, { 'octaves', 0, ERR_OutOfRange }, { 'octaves', 13, ERR_OutOfRange },
       { 'persistence', 1.5, ERR_OutOfRange }, { 'lacunarity', 0.99, ERR_OutOfRange },
       { 'lacunarity', 8.01, ERR_OutOfRange }, { 'periodX', -1, ERR_OutOfRange },
-      { 'periodY', 1048577, ERR_OutOfRange }, { 'worleyMode', 6, ERR_OutOfRange },
+      { 'periodY', 1048577, ERR_OutOfRange }, { 'worleyMode', 7, ERR_OutOfRange },
       { 'worleyMetric', 3, ERR_OutOfRange }, { 'outputMode', FOM_NATIVE, ERR_OutOfRange },
       { 'colourMap', 'cmap:unknown', ERR_NotFound }
    }
@@ -137,6 +137,8 @@ end
 
    local repairs = {
       { function() end, function() fx.octaves = 1 end },
+      { function() fx.{ worleyMode=WLF_CELL_RADIUS, worleyMetric=WLM_MANHATTAN } end,
+         function() fx.worleyMetric = WLM_EUCLIDEAN end },
       { function() fx.{ periodX=4, angle=45 } end, function() fx.angle = 360 end },
       { function() fx.{ worleyMode=WLF_F1, octaves=3, lacunarity=2.5 } end, function() fx.lacunarity = 3 end }
    }
@@ -171,6 +173,34 @@ end
       local p = pixel(bitmap, x, y)
       assert((p.red is p.green) and (p.green is p.blue) and (p.alpha is 255), f'Pixel {x},{y} must be opaque grey')
       assert(math.abs(p.red - expected) <= 1, f'Pixel {x},{y} was {p.red}, expected {expected}')
+   end
+end
+
+@Test function CellRadiusMeasuresTheFirstBoundaryAlongTheRay()
+   local scene <close>, filter = cellScene()
+   local fx = filter.new('CellularFX', { worleyMode='CellRadius', cellWidth=16, cellHeight=16, seed=7 })
+   assert(fx.worleyMode is WLF_CELL_RADIUS)
+   local jittered <close> = drawCells(scene)
+
+   -- Reference values from bisecting each ray until its nearest seed changes in a 19 x 19 lattice.
+   -- At (0,0) and (34,27) the seed across that boundary is not the second closest to the sample.
+   for _, sample in { { 0, 0, 175 }, { 15, 8, 80 }, { 34, 27, 179 }, { 40, 9, 143 }, { 62, 52, 204 } } do
+      local value = pixel(jittered, sample[0], sample[1]).red
+      assert(math.abs(value - sample[2]) <= 1, f'Radius at {sample[0]},{sample[1]} was {value}, expected {sample[2]}')
+   end
+
+   fx.{ jitter=0, originX=0.5, originY=0.5 }
+   local regular <close> = drawCells(scene)
+   for _, sample in { { 8, 8, 0 }, { 4, 8, 128 }, { 4, 4, 128 }, { 16, 8, 255 }, { 16, 16, 255 } } do
+      assert(math.abs(pixel(regular, sample[0], sample[1]).red - sample[2]) <= 1)
+   end
+
+   fx.{ jitter=1, periodX=1, periodY=2, octaves=2 }
+   local periodic <close> = drawCells(scene)
+   for y in {0 to 32 by 3} do
+      for x in {0 to 48 by 3} do
+         assert(pixel(periodic, x, y).red is pixel(periodic, x + 16, y + 32).red)
+      end
    end
 end
 

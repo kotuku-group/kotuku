@@ -44,18 +44,75 @@ static ERR diagnose_filter_order(const filter_plan &Plan, const extFilterEffect 
          }
       }
    }
+
    return filter_input_error(Consumer, Forward.Role, Forward.Slot, ERR::InvalidValue,
       "producer must precede its consumer", Forward.Producer->Effect->UID);
+}
+
+//********************************************************************************************************************
+// Resolves the frame that each FeedbackFX retains at the end of the draw.  The capture is not an input of the
+// FeedbackFX step, so it can name a later effect without forming a cycle in the single-frame graph.  It holds a
+// consumer count on its source until commit_filter_feedback() runs, or until an aborted draw releases every step.
+//
+// Commit happens after the final result has been resolved, which adapts a scaled final step to the composition grid.
+// A final step can only be captured on the composition grid for this reason.
+
+static ERR plan_feedback_captures(filter_plan &Plan, const filter_positions &Positions)
+{
+   kt::Log log("FilterPlan");
+
+   for (auto &step : Plan.Steps) {
+      const auto effect = step.Effect;
+      if (effect->classID() != CLASSID::FEEDBACKFX) continue;
+
+      objFilterEffect *source_effect;
+      bool paused;
+      feedbackfx_capture_settings(effect, source_effect, paused);
+
+      auto source = Plan.Final;
+      if (source_effect) {
+         if (source_effect IS effect) {
+            log.warning("%s #%d FeedbackSource: self-reference.", effect->className(), effect->UID);
+            return ERR::Recursion;
+         }
+
+         const auto position = Positions.find(source_effect);
+         if ((position IS Positions.end()) or (source_effect->Owner != effect->Filter) or
+             source_effect->collecting()) {
+            log.warning("%s #%d FeedbackSource: reference must name a live sibling (producer #%d).",
+               effect->className(), effect->UID, source_effect->UID);
+            return ERR::InvalidValue;
+         }
+         source = &Plan.Steps[position->second];
+      }
+
+      if ((source->Format != step.Format) or (source->Scale != step.Scale) or
+          ((source IS Plan.Final) and (source->Scale != 1.0))) {
+         log.warning("%s #%d FeedbackSource: effect #%d does not match the format and resolution of the frame.",
+            effect->className(), effect->UID, source->Effect->UID);
+         return ERR::NoSupport;
+      }
+
+      if (paused) continue;
+      Plan.FeedbackCaptures.push_back({ &step, source });
+      source->Consumers++;
+   }
+
+   return ERR::Okay;
 }
 
 //********************************************************************************************************************
 // Validates the filter's effects and builds the draw plan.  The first pass checks each effect, sizes the input
 // array and enforces the resource limits.  The second pass resolves every input binding, counts consumers for
 // producers and standard sources, and detects references that do not precede their consumer.
+//
+// Scene composition requires an RGBA8 final result.  Set SceneOutput to false to permit a numerical final step, as
+// for an off-scene draw.
 
-ERR prepare_filter_plan(extVectorFilter *Filter, filter_plan &Plan)
+ERR prepare_filter_plan(extVectorFilter *Filter, filter_plan &Plan, bool SceneOutput)
 {
-   kt::Log log("FilterPlan");
+   kt::Log log(__FUNCTION__);
+
    const auto &effects = Filter->Effects;
    if (effects.size() > MAX_FILTER_EFFECTS) return log.warning(ERR::ArrayFull);
    filter_positions positions;
@@ -70,6 +127,20 @@ ERR prepare_filter_plan(extVectorFilter *Filter, filter_plan &Plan)
          log.warning("%s #%d is not an initialised, live child of filter #%d.", effect->className(), effect->UID,
             Filter->UID);
          return ERR::InvalidState;
+      }
+
+      if ((effect->classID() IS CLASSID::FEEDBACKFX) and Filter->Scene and (Filter->Scene->Compliance != VSC::NONE)) {
+         log.warning("%s #%d requires scene Compliance NONE.", effect->className(), effect->UID);
+         return ERR::NoSupport;
+      }
+
+      if (effect->ResolutionScale != 1.0) {
+         if (Filter->Scene and (Filter->Scene->Compliance != VSC::NONE)) {
+            log.warning("%s #%d requires scene Compliance NONE for ResolutionScale.", effect->className(),
+               effect->UID);
+            return ERR::NoSupport;
+         }
+         Plan.Scaled = true;
       }
 
       const auto prev = i ? effects[i - 1] : nullptr;
@@ -88,6 +159,7 @@ ERR prepare_filter_plan(extVectorFilter *Filter, filter_plan &Plan)
       if (operation.InputFormat) {
          // A valid producer precedes its consumer, so its format is already known.  An invalid reference keeps the
          // RGBA8 default.  Keep explicit format restrictions for the binding check below.
+
          auto input_format = filter_surface_format::RGBA8;
          if (effect->SourceType IS VSF::REFERENCE) {
             if (auto producer = positions.find(effect->Input); (producer != positions.end()) and
@@ -95,6 +167,7 @@ ERR prepare_filter_plan(extVectorFilter *Filter, filter_plan &Plan)
                input_format = Plan.Steps[producer->second].Format;
             }
          }
+
          if ((operation.Primary IS filter_input_kind::IMAGE) or
              supports_filter_input(input_format, { .Kind = operation.Primary })) {
             format = input_format;
@@ -102,7 +175,8 @@ ERR prepare_filter_plan(extVectorFilter *Filter, filter_plan &Plan)
          }
       }
 
-      Plan.Steps.push_back({ .Effect = effect, .Operation = operation, .Inputs = {}, .Format = format });
+      Plan.Steps.push_back({ .Effect = effect, .Operation = operation, .Inputs = {}, .Format = format,
+         .Scale = effect->ResolutionScale, .ScaleFilter = effect->ScaleFilter });
       if ((format != filter_surface_format::RGBA8) and
           (CheckAction(effect, AC::Draw) != ERR::True)) {
          log.warning("Numerical filter effect #%d requires a Draw action.", effect->UID);
@@ -128,13 +202,28 @@ ERR prepare_filter_plan(extVectorFilter *Filter, filter_plan &Plan)
          const auto map_count = size_t(std::ranges::distance(planned_filter_params(effect)));
          if (map_count > MAX_FILTER_INPUTS - input_count) return log.warning(ERR::ArrayFull);
          input_count += map_count;
+
+         for (const auto &slot : extension->Curves) {
+            const auto curve = slot.Get(effect);
+            if (not curve) continue;
+            if ((Filter->Scene and (Filter->Scene->Compliance != VSC::NONE)) or
+                (extension->CurvesAllowed and (not extension->CurvesAllowed(effect)))) {
+               log.warning("%s #%d %s requires Compliance NONE.", effect->className(), effect->UID, slot.Name);
+               return ERR::NoSupport;
+            }
+            if (auto owner = curve_filter(curve); owner and (owner != Filter)) return ERR::InvalidValue;
+            if (extension->CurveActive and (not extension->CurveActive(effect, slot.CurveSlotID))) continue;
+            if (curve->MapBindings.size() > MAX_FILTER_INPUTS - input_count) return log.warning(ERR::ArrayFull);
+            input_count += curve->MapBindings.size();
+         }
       }
    }
 
    Plan.Inputs.reserve(input_count);
    Plan.Final = &Plan.Steps.back();
-   if (Plan.Final->Format != filter_surface_format::RGBA8) {
-      log.warning("Final filter effect #%d requires an RGBA8 result for scene composition.", Plan.Final->Effect->UID);
+   if (SceneOutput and (Plan.Final->Format != filter_surface_format::RGBA8)) {
+      log.warning("Final filter effect #%d produces a numerical result; an RGBA8 image is required.",
+         Plan.Final->Effect->UID);
       return ERR::NoSupport;
    }
 
@@ -149,7 +238,8 @@ ERR prepare_filter_plan(extVectorFilter *Filter, filter_plan &Plan)
 
       auto add_input = [&](VSF Type, objFilterEffect *Reference, filter_input_role Role, size_t Slot = 0,
                            const filter_input_contract &Contract = {}) -> ERR {
-         if ((Role != filter_input_role::PARAMETER) and (Contract.Kind != filter_input_kind::IMAGE) and
+         if ((Role != filter_input_role::PARAMETER) and (Role != filter_input_role::CURVE_PARAM) and
+             (Contract.Kind != filter_input_kind::IMAGE) and
              (Contract.Kind != filter_input_kind::ANY) and
              ((not std::isfinite(Contract.Fallback[0])) or (not std::isfinite(Contract.Fallback[1])))) {
             const bool permitted = Contract.InvalidFallback and
@@ -209,13 +299,16 @@ ERR prepare_filter_plan(extVectorFilter *Filter, filter_plan &Plan)
       switch (operation.Inputs) {
          case filter_inputs::GENERATOR:
             break;
+
          case filter_inputs::DUAL:
          case filter_inputs::SINGLE:
             if (auto error = add_input(effect->SourceType, effect->Input, filter_input_role::INPUT, 0,
                 { .Kind = operation.Primary, .ContributesRegion = operation.InputRegion,
-                  .Optional = operation.PrimaryOptional }); error != ERR::Okay) {
+                  .Optional = operation.PrimaryOptional, .NativeOnly = operation.PrimaryNativeOnly });
+                error != ERR::Okay) {
                return error;
             }
+
             if (operation.Inputs IS filter_inputs::DUAL) {
                if (auto error = add_input(effect->MixType, effect->Mix, filter_input_role::MIX, 0,
                    { .Kind = operation.Secondary, .Optional = operation.SecondaryOptional }); error != ERR::Okay) {
@@ -223,6 +316,7 @@ ERR prepare_filter_plan(extVectorFilter *Filter, filter_plan &Plan)
                }
             }
             break;
+
          case filter_inputs::MERGE: {
             const size_t count = mergefx_layer_count(effect);
             for (size_t j = 0; j < count; j++) {
@@ -235,6 +329,7 @@ ERR prepare_filter_plan(extVectorFilter *Filter, filter_plan &Plan)
             }
             break;
          }
+
          case filter_inputs::SCATTER: {
             // Dormant entries are planned as unset inputs, so that they consume no bindings or surfaces.
             const size_t count = scatterfx_particle_count(effect);
@@ -254,14 +349,26 @@ ERR prepare_filter_plan(extVectorFilter *Filter, filter_plan &Plan)
          for (const auto &binding : planned_filter_params(effect)) {
             const auto id = binding.Desc->ParamID;
             auto contract = filter_param_contract(binding);
-            if ((effect->classID() IS CLASSID::FLOWFX) and flowfx_param_needs_neighbours(effect, id)) {
-               // The fold phase gradient reads neighbouring map pixels.
-               contract.Sampling.Access = filter_access::BOUNDED;
-               contract.Sampling.X = contract.Sampling.Y = 1;
-            }
+            if (extension->ParamSampling) extension->ParamSampling(effect, id, contract.Sampling);
+
             if (auto error = add_input(binding.Source, binding.Reference, filter_input_role::PARAMETER, id, contract);
                 error != ERR::Okay) return error;
          }
+
+         // Curve parameter maps precede the named inputs, which planned_named_input() expects at the end.
+
+         for (const auto &slot : extension->Curves) {
+            const auto curve = filter_effect_curve(effect, slot.CurveSlotID);
+            if (not curve) continue;
+            for (size_t map = 0; map < curve->MapBindings.size(); map++) {
+               const auto &binding = curve->MapBindings[map].Binding;
+               if (auto error = add_input(binding.Source, binding.Reference, filter_input_role::CURVE_PARAM,
+                   encode_curve_input(slot.CurveSlotID, map), filter_param_contract(binding)); error != ERR::Okay) {
+                  return error;
+               }
+            }
+         }
+
          for (size_t slot = 0; slot < extension->Inputs.size(); slot++) {
             const auto &input = extension->Inputs[slot];
             const bool active = (not extension->Active) or extension->Active(effect, slot);
@@ -276,5 +383,5 @@ ERR prepare_filter_plan(extVectorFilter *Filter, filter_plan &Plan)
    }
 
    if (forward_input) return diagnose_filter_order(Plan, forward_consumer, *forward_input);
-   return ERR::Okay;
+   return plan_feedback_captures(Plan, positions);
 }

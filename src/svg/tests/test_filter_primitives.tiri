@@ -491,12 +491,13 @@ end
    assert(mGfx.ReadRGBPixel(bmp, 20, 20).red is 255, 'The initial filter must render')
 
    blur.edgeMode = FEM_REPEAT
-   filter.subscribe('NewChild', function() blur.owner = svg.scene end)
+   assert(blur.input, 'The blur must start with a reference to the flood effect')
+   check filter.subscribe('NewChild', function() blur.input = nil end)
    defer filter.unsubscribe('NewChild') end
 
    check bmp.acClear()
    check svg.scene.acDraw()
-   assert(blur.owner?.id is svg.scene.id, 'The scratch allocation callback must move the blur out of the filter')
+   assert(blur.input is nil, 'The scratch allocation callback must clear the blur input')
    assert(mGfx.ReadRGBPixel(bmp, 20, 20).red is 0, 'The interrupted filter draw must leave no output')
 end
 
@@ -3399,30 +3400,6 @@ end
    assert(imageDifference(updated, reloaded) is 0, 'The reloaded kernel must render the same pixels')
 end
 
-@Test function WaveAndVectorSourcesSurviveSaveAndReload()
-   local effects = [[
-      <feImage href="#wave_source" preserveAspectRatio="none" result="shape"/>
-      <xvg:feWaveFunction n="3" l="2" m="1" scale=".2" resolution="24"
-            preserveAspectRatio="xMinYMin meet" result="custom">
-         <stop offset="0" stop-color="#001022"/>
-         <stop offset=".45" stop-color="rgb(18 24 251 / .8)"/>
-         <stop offset="1" stop-color="#ffeebb"/>
-      </xvg:feWaveFunction>
-      <xvg:feWaveFunction n="2" l="1" m="0" scale=".33" resolution="20"
-            colormap="cmap:rocket" x="12" y="10" width="16" height="27" result="mapped"/>
-      <feMerge><feMergeNode in="custom"/><feMergeNode in="mapped"/><feMergeNode in="shape"/></feMerge>]]
-   local content = '<defs><g id="wave_source"><rect x="8" y="8" width="6" height="26" fill="red"/></g></defs>' ..
-      '<rect width="64" height="64" filter="url(#f)"/>'
-   local svg <close> = document(effects, content, 64, KOTUKU_NS, 'filterUnits="userSpaceOnUse"')
-   local original <close> = draw(svg, 64)
-   local saved = saveFilterDocument(svg)
-   assert(saved.find('xlink:href="#wave_source"', 0, true), 'The vector source must keep its definition reference')
-   local restored <close> = obj.new('svg', { statement=saved })
-   assert(effectXML(restored) is effectXML(svg), 'Wave settings, gradient stops and the vector source must reload')
-   local reloaded <close> = draw(restored, 64)
-   assert(imageDifference(original, reloaded) is 0, 'The wave and vector sources must render identically after reload')
-end
-
 -- The main chunk of this file is at Tiri's limit of 200 locals, so the CellularFX tests are declared global.
 --
 -- Every feCellular attribute is written by XMLDef only when it differs from the default, and the written settings
@@ -3437,20 +3414,23 @@ end
       <feDistantLight azimuth="45" elevation="40"/>
    </xvg:feLighting>
    <xvg:feCellular seed="4" mode="cell" colormap="cmap:rocket" x="4" y="6" width="20" height="30" result="cells"/>
+   <xvg:feCellular mode="cell-radius" x="40" y="50" width="16" height="10" result="radii"/>
    <xvg:feCellular seed="5" mode="peaks" period="4 2" cellSize="8" x="30" y="8" width="30" height="40"
       result="ramp">
       <stop offset="0" stop-color="#102030"/>
       <stop offset="0.5" stop-color="#40a0c0"/>
       <stop offset="1" stop-color="#e0f4ff"/>
    </xvg:feCellular>
-   <feMerge><feMergeNode in="lit"/><feMergeNode in="cells"/><feMergeNode in="ramp"/></feMerge>]]
+   <feMerge><feMergeNode in="lit"/><feMergeNode in="radii"/><feMergeNode in="cells"/><feMergeNode in="ramp"/>
+   </feMerge>]]
    local svg <close> = document(effects, nil, 64, KOTUKU_NS, 'filterUnits="userSpaceOnUse"')
    local original <close> = draw(svg, 64)
    local xml = effectXML(svg)
    for _, expected in array<str> { 'seed="-9007199254740993"', 'cellSize="25% 12"', 'origin="3 4.5"',
       'angle="30"', 'jitter="0.5"', 'mode="f2-f1"', 'metric="manhattan"', 'heightMin="-1"', 'heightMax="2"',
       'numOctaves="3"', 'persistence="0.25"', 'lacunarity="3"', 'xvg:outputMode="height"', 'mode="cell"',
-      'colormap="cmap:rocket"', 'mode="peaks"', 'period="4 2"', 'cellSize="8"', '<stop offset="0.5"' } do
+      'colormap="cmap:rocket"', 'mode="cell-radius"', 'mode="peaks"', 'period="4 2"', 'cellSize="8"',
+      '<stop offset="0.5"' } do
       assert(xml.find(expected, 0, true), f'XMLDef must write {expected}: {xml}')
    end
 
@@ -3464,6 +3444,124 @@ end
    diff = imageDifference(original, draw(restored, 64))
    assert(diff is 0, f'The saved cellular effects must render identically after reload (max difference {diff})')
    assert(mGfx.ReadRGBPixel(original, 10, 20).alpha is 255, 'The merged cellular result must be drawn')
+end
+
+@Test global function CellStructureMapsKeepTheirUnits()
+   local units = 'filterUnits="userSpaceOnUse"'
+   local producer = '<feFlood flood-color="white" result="control"/>'
+   local effect = '<xvg:feCellStructure resolution="16" featureMixture="positive-gabor" featureMaxKernels="3"'
+   local attributes = ' featureCycles="2.5" featureDecay="0.6" featureAnisotropy="1.2"'
+   local bindings = [[
+         <xvg:param target="featureCycles" in="control" min="0" max="2.5" channel="red"/>
+         <xvg:param target="featureDecay" in="control" min="0" max="0.6" channel="red"/>
+         <xvg:param target="featureAnisotropy" in="control" min="0" max="1.2" channel="red"/>
+      </xvg:feCellStructure>]]
+   local mapped <close> = document(producer .. effect .. '>' .. bindings, nil, 64, KOTUKU_NS, units)
+   local constant <close> = document(producer .. effect .. attributes .. '/>', nil, 64, KOTUKU_NS, units)
+   local plain <close> = document(producer .. effect .. '/>', nil, 64, KOTUKU_NS, units)
+   local image <close> = draw(mapped, 64)
+   assert(imageDifference(image, draw(plain, 64)) > 0, 'Maps must change the stripe spacing and envelope')
+   assert(imageDifference(image, draw(constant, 64)) is 0, 'Map endpoints must match the same constants')
+   local xml = effectXML(mapped)
+   for name in values(array<str> { 'featureCycles', 'featureDecay', 'featureAnisotropy' }) do
+      assert(xml.find(f'target="{name}" in="effect0"', 0, true), f'XML must preserve the {name} map')
+   end
+   local saved <close> = obj.new('SVG', { statement=saveFilterDocument(mapped) })
+   assert(effectXML(saved) is xml, 'The mapped SVG must preserve the bindings')
+   assert(imageDifference(image, draw(saved, 64)) is 0, 'Mapped output must survive SVG save and reload')
+end
+
+@Test global function CellStructureRasterOrigin()
+   local svg <close> = obj.new('SVG', { statement=[[<svg xmlns="http://www.w3.org/2000/svg"
+         xmlns:xvg="http://www.kotuku.dev/xmlns/svg" width="30" height="20">
+      <filter id="a" filterUnits="userSpaceOnUse" x="0" y="0" width="19" height="11">
+         <xvg:feCellStructure xvg:outputMode="height"/>
+      </filter>
+      <filter id="b" filterUnits="userSpaceOnUse" x="7" y="4" width="19" height="11">
+         <xvg:feCellStructure xvg:outputMode="height"/>
+      </filter></svg>]] })
+   local _, a = check svg.scene.mtFindDef('a')
+   local _, b = check svg.scene.mtFindDef('b')
+   local zero = array<float, 600>
+   local shifted = array<float, 600>
+   check a.mtEvaluate(30, 20, nil, zero)
+   check b.mtEvaluate(30, 20, nil, shifted)
+   assert(zero.any(Value => Value > 0), 'The default must produce non-zero samples')
+   for y in {0 to 11} do
+      for x in {0 to 19} do
+         assert(zero[y * 30 + x] is shifted[(y + 4) * 30 + x + 7], f'Raster origin shifted the pattern at {x},{y}')
+      end
+   end
+end
+
+@Test global function CellStructureAnimationUsesCanonicalFields()
+   local effects = [[<xvg:feCellStructure featureMixture="positive-gabor" featureCycles="1">
+      <animate attributeName="featureCycles" from="1" to="5" dur="2s" fill="freeze"/>
+      <animate attributeName="shiftY" from="0" to="0.6" dur="2s" fill="freeze"/>
+   </xvg:feCellStructure>]]
+   local units = 'filterUnits="userSpaceOnUse"'
+   local svg <close> = document(effects, nil, 64, KOTUKU_NS, units)
+   local expected <close> = document('<xvg:feCellStructure featureMixture="positive-gabor" ' ..
+      'featureCycles="3" shiftY="0.3"/>', nil, 64, KOTUKU_NS, units)
+   check svg.acSeek(0, SEEK_START)
+   local first <close> = draw(svg, 64)
+   check svg.acSeek(1, SEEK_START)
+   local current <close> = draw(svg, 64)
+   assert(imageDifference(first, current) > 0, 'Animating PPTBF fields must refresh the cached image')
+   assert(imageDifference(current, draw(expected, 64)) is 0, 'Animated fields must use the same units as setters')
+end
+
+@Test global function CellStructureAttributeDefaultsAndAliases()
+   local defaults = [[<xvg:feCellStructure resolution="20" shiftX="0" shiftY="0" angle="0" rescaleX="1"
+      tiling="regular" jitter="0.8" windowShape="exponential" windowArity="3" windowNorm="2" windowDecay="1"
+      cellularBlend="1" tileBlend="0" smoothness="0.5" featureMixture="constant" featureMinKernels="1"
+      featureMaxKernels="1" featureCycles="0" featureInversion="0" warpAmplitude="0" warpGain="0.4"
+      warpFrequency="0.75" period="0" fieldMode="none" fieldChannel="luminance" fieldStrength="1" outputMode="image"/>]]
+   local plain <close> = document(defaults, nil, 64, KOTUKU_NS)
+   assert(effectXML(plain) is '<xvg:feCellStructure/>', 'Explicit defaults must serialise as an empty element')
+   local ns = 'xmlns:k="http://www.kotuku.dev/xmlns/svg" xmlns:foreign="urn:foreign"'
+   for _, attr in { 'colourMap', 'colormap' } do
+      local svg <close> = document('<feCellStructure/><foreign:feCellStructure/>' ..
+         f'<k:feCellStructure {attr}="cmap:rocket" mode="cell-id" k:outputMode="height"/>', nil, 64, ns)
+      assert(effectXML(svg) is '<xvg:feCellStructure mode="cell-id" xvg:outputMode="height" colormap="cmap:rocket"/>',
+         f'Namespace and colour map aliases must produce canonical XML: {effectXML(svg)}')
+   end
+end
+
+@Test global function CellStructureRejectsInvalidAttributesAndCombinations()
+   local invalid = [[<xvg:feCellStructure tiling="diagonal" resolution="1.5" angle="30deg" jitter="1.1"
+      shiftX="nan" shiftY="50%" rescaleX="0" cellularBlend="2" tileBlend="-1" smoothness="2.1"
+      windowShape="rounded" windowArity="11" windowDecay="-1" featureMixture="sum" featureMinKernels="2.5"
+      featureMaxKernels="21" featureDecay="-1" featureOrientation="361" featureCycles="2px" featureInversion="2"
+      carrierPhase="0.5turn" carrierPhaseJitter="nan" warpGain="-1" period="8193" xvg:outputMode="vector" colorMap="cmap:unknown"
+      fieldMode="sideways" fieldChannel="cyan" field="missing">
+      <xvg:param target="smoothness" in="missing" min="0" max="2"/>
+      <xvg:param target="featureCycles" in="SourceGraphic" min="0" max="65"/>
+   </xvg:feCellStructure>]]
+   local svg <close> = document(invalid, nil, 64, KOTUKU_NS)
+   assert(effectXML(svg) is '<xvg:feCellStructure/>', f'Invalid attributes changed the effect: {effectXML(svg)}')
+
+   local bad = '<xvg:feCellStructure featureMinKernels="9" featureMaxKernels="2" xvg:outputMode="height"/>'
+   local ordered <close> = document(bad, nil, 64, KOTUKU_NS, 'filterUnits="userSpaceOnUse"')
+   local _, filter = check ordered.scene.mtFindDef('f')
+   local samples = array<float, (64 * 64)>
+   assert(filter.mtEvaluate(64, 64, nil, samples) is ERR_InvalidValue, 'Reversed kernel bounds must fail on draw')
+
+   local square <close> = document('<xvg:feCellStructure period="2"/>', nil, 64, KOTUKU_NS)
+   assert(effectXML(square) is '<xvg:feCellStructure period="2"/>', f'Square period XML: {effectXML(square)}')
+   local rect_period <close> = document('<xvg:feCellStructure period="2 4"/>', nil, 64, KOTUKU_NS)
+   assert(effectXML(rect_period) is '<xvg:feCellStructure period="2 4"/>', f'Rect period XML: {effectXML(rect_period)}')
+
+   local direct_svg <close> = document('<xvg:feCellStructure tiling="irregular" resolution="16" period="2" ' ..
+      'warpAmplitude="0.05" featureMixture="positive-gabor" featureCycles="1.5"/>', nil, 64, KOTUKU_NS,
+      'filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse"')
+   local tiled_svg <close> = document('<xvg:feCellStructure tiling="irregular" resolution="16" period="2" ' ..
+      'warpAmplitude="0.05" featureMixture="positive-gabor" featureCycles="1.5" width="32" height="32" result="t"/>' ..
+      '<feTile in="t" x="0" y="0" width="64" height="64"/>', nil, 64, KOTUKU_NS,
+      'filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse"')
+   local direct_img <close> = draw(direct_svg, 64)
+   local tiled_img <close> = draw(tiled_svg, 64)
+   assert(imageDifference(direct_img, tiled_img) is 0, 'Periodic SVG feCellStructure must match its feTile repeat')
 end
 
 -- A default feCellular writes no attributes, and invalid or out-of-range attributes are rejected without changing
@@ -4267,21 +4365,20 @@ end
       f'Only the element bound to the Kotuku namespace must be parsed: {effectXML(svg)}')
 end
 
--- Every attribute, child stop, colour map, and elementMap/jointMap binding round-trips through EffectXML and an
--- SVG save/reload to produce identical markup and pixels.
+-- XMLDef preserves both texture map bindings.  EffectXML and SVG save/reload preserve the markup and pixels.
 
 @Test global function PavingXMLDefRoundTrips()
    local effects = [[
    <xvg:feCellular seed="3" cellSize="16" colormap="cmap:flare" result="brickTex"/>
    <feFlood flood-color="#383430" result="mortarTex"/>
    <xvg:fePaving layout="herringbone" seed="-9007199254740993" elementSize="16 8" origin="3 4.5" jointWidth="2"
-      bevelWidth="3" cornerRadius="1.5" edgeSoftness="1.25" bevelProfile="circleOut" edgeProfile=" cubicInOut "
+      bevelWidth="3" cornerRadius="1.5" edgeSoftness="1.25" bevelProfile="CircleOut" edgeProfile=" CubicInOut "
       angle="30" elementColor="#c05030"
       jointColor="#302820" alternateColor="#506070" hueJitter="15" chromaJitter="0.05" lightJitter="0.1"
       fillMode="continuous" resampleMethod="neighbour" elementMap="brickTex" jointMap="mortarTex" x="0" y="0"
       width="32" height="32" result="mapped"/>
    <xvg:fePaving layout="running" mode="height" seed="11" elementSize="25% 12" rowOffset="0.25" elementHeight="1.5"
-      jointHeight="-0.25" heightJitter="0.2" bevelProfile="cubicInOut" xvg:outputMode="height" result="height"/>
+      jointHeight="-0.25" heightJitter="0.2" bevelProfile="CubicInOut" xvg:outputMode="height" result="height"/>
    <xvg:feLighting in="height" in2="mapped" surfaceScale="6" diffuseConstant="1" result="lit">
       <feDistantLight azimuth="45" elevation="40"/>
    </xvg:feLighting>
@@ -4301,17 +4398,21 @@ end
       (mapped.jointMap.id is filter.children('FloodFX')[0]),
       'elementMap and jointMap must bind to their earlier filter results')
 
+   local definition = mapped.xmlDef
+   assert(definition.find('elementMap="effect0"', 0, true) and definition.find('jointMap="effect1"', 0, true),
+      f'PavingFX.XMLDef must reference both texture map producers: {definition}')
+
    local original <close> = draw(svg, 64)
    local xml = effectXML(svg)
    for _, expected in array<str> { 'layout="herringbone"', 'seed="-9007199254740993"', 'elementSize="16 8"',
       'origin="3 4.5"', 'jointWidth="2"', 'bevelWidth="3"', 'cornerRadius="1.5"', 'edgeSoftness="1.25"',
-      'bevelProfile="circleOut"', 'edgeProfile="cubicInOut"',
+      'bevelProfile="Ease(type=circle-out)"', 'edgeProfile="Ease(type=cubic-in-out)"',
       'angle="30"', 'elementColour="rgb(192 80 48)"', 'jointColour="rgb(48 40 32)"',
       'alternateColour="rgb(80 96 112)"',
       'hueJitter="15"', 'chromaJitter="0.05"', 'lightJitter="0.1"', 'fillMode="continuous"',
-      'resampleMethod="neighbour"', 'elementMap="', 'jointMap="', 'mode="height"', 'elementSize="25% 12"',
-      'rowOffset="0.25"', 'elementHeight="1.5"', 'jointHeight="-0.25"', 'heightJitter="0.2"',
-      'bevelProfile="cubicInOut"', 'xvg:outputMode="height"', 'layout="checker"', 'mode="id"',
+      'resampleMethod="neighbour"', 'elementMap="effect0"', 'jointMap="effect1"', 'mode="height"',
+      'elementSize="25% 12"', 'rowOffset="0.25"', 'elementHeight="1.5"', 'jointHeight="-0.25"', 'heightJitter="0.2"',
+      'bevelProfile="Ease(type=cubic-in-out)"', 'xvg:outputMode="height"', 'layout="checker"', 'mode="id"',
       'elementSize="12"', 'period="4 2"', 'colormap="cmap:viridis"', 'layout="basketWeave"', 'mode="mask"',
       '<stop offset="0.5"' } do
       assert(xml.find(expected, 0, true), f'XMLDef must write {expected}: {xml}')
@@ -4417,7 +4518,7 @@ end
       'origin="32 32"'
    local albedo = f'<xvg:fePaving {common} elementColor="#b06848" jointColor="#4a443c" hueJitter="10" ' ..
       'lightJitter="0.08" result="albedo"/>'
-   local height = f'<xvg:fePaving {common} mode="height" bevelProfile="circleOut" heightJitter="0.2" ' ..
+   local height = f'<xvg:fePaving {common} mode="height" bevelProfile="CircleOut" heightJitter="0.2" ' ..
       'xvg:outputMode="height" result="height"/>'
    local lighting = '<xvg:feLighting in="height" in2="albedo" surfaceScale="10" diffuseConstant="1" ' ..
       'specularConstant="0.25" specularExponent="16" ambient="#303030">' ..
@@ -5197,6 +5298,7 @@ end
 @Test global function ScatterRejectsInvalidAttributes()
    local svg <close> = document('<xvg:feScatter/>', nil, 64, KOTUKU_NS)
    assert(effectXML(svg) is '<xvg:feScatter/>', f'A default element must write no attributes: {effectXML(svg)}')
+   assert(scatterFX(svg).xmlDef is 'xvg:feScatter', 'A default XMLDef must omit spacing')
 
    local invalid <close> = document('<xvg:feScatter background="missing" backgroundColor="bogus" tint="none" ' ..
       'seed="1.5" cellSize="0" origin="1 2 3" size="-1" density="17" jitter="2" sizeJitter="-0.1" ' ..
@@ -5208,16 +5310,17 @@ end
 
    for attr in values(array<str> { 'cellSize="16 0"', 'cellSize="16 bad"', 'cellSize="8pxjunk"', 'origin="3 bad"',
       'size="4pxjunk"', 'layers="2.5"', 'layers="0"', 'blendMode="arithmetic"', 'blendMode="in"', 'period="4 -1"',
-      'period="4 1048577"', 'xvg:outputMode="vector"', 'outputMode="native"' }) do
+      'period="4 1048577"', 'xvg:outputMode="vector"', 'outputMode="native"', 'spacing="-1"', 'spacing="5"',
+      'spacing="bogus"', 'spacing="80%"', 'spacing="nan"', 'spacing="inf"' }) do
       local malformed <close> = document(f'<xvg:feScatter {attr}/>', nil, 64, KOTUKU_NS)
       assert(effectXML(malformed) is '<xvg:feScatter/>', f'{attr} must leave every default in place')
    end
 
    local particles <close> = document('<feFlood result="a"/><xvg:feScatter>' ..
       '<xvg:particle in="a" weight="-1" rect="0 0 4"/><xvg:particle in="a" weight="x" rect="0 0 0 4"/>' ..
-      '<xvg:particle in="a" rect="1 2 3 4 5"/><particle in="a"/></xvg:feScatter>', nil, 64, KOTUKU_NS)
+      '<particle in="a" rect="1 2 3 4 5"/></xvg:feScatter>', nil, 64, KOTUKU_NS)
    local list = scatterFX(particles).particles
-   assert(#list is 3, f'Only xvg:particle children declare particles, got {#list}')
+   assert(#list is 3, f'Expected three particles, got {#list}')
    for i in {0 to 3} do
       assert((list[i].weight is 1) and (list[i].width is 0) and (list[i].height is 0),
          f'Invalid weights and rectangles must keep their defaults ({i})')
@@ -5236,11 +5339,13 @@ end
 
 @Test global function ScatterRequiresKotukuNamespace()
    local declarations = 'xmlns:k="http://www.kotuku.dev/xmlns/svg" xmlns:foreign="urn:foreign"'
-   local svg <close> = document('<feScatter seed="1"/><foreign:feScatter seed="2"/>' ..
-      '<k:feScatter seed="3"><foreign:particle in="SourceGraphic"/><k:particle/></k:feScatter>', nil, 64,
-      declarations)
-   assert(effectXML(svg) is '<xvg:feScatter seed="3"><xvg:particle in="SourceGraphic"/></xvg:feScatter>',
-      f'Only elements bound to the Kotuku namespace must be parsed: {effectXML(svg)}')
+   local svg <close> = document('<feScatter seed="1"/><foreign:feScatter seed="2"/><particle/>' ..
+      '<k:feScatter seed="3"><foreign:particle/><k:particle/><particle rect="1 2 3 4" weight="2"/>' ..
+      '<particle xmlns="" weight="3"/></k:feScatter>', nil, 64, declarations)
+   local expected = '<xvg:feScatter seed="3"><xvg:particle in="SourceGraphic"/>' ..
+      '<xvg:particle in="SourceGraphic" rect="1 2 3 4" weight="2"/>' ..
+      '<xvg:particle in="SourceGraphic" weight="3"/></xvg:feScatter>'
+   assert(effectXML(svg) is expected, f'Expected one scatter effect with three particles: {effectXML(svg)}')
 end
 
 -- An unknown particle input leaves the effect without particles, so the filter is rejected as for feMerge.
@@ -5253,6 +5358,20 @@ end
    assertRGBA(mGfx.ReadRGBPixel(bmp, 20, 20), 0, 0, 0, 255, 'An unresolved particle input must invalidate the filter')
 end
 
+@Test global function ScatterSpacingRoundTrips()
+   for _, spacing in { 0, 0.8, 1, 4 } do
+      local source = f'<xvg:feScatter spacing="{spacing}"/>'
+      local expected = (spacing is 0) ? 'xvg:feScatter' : f'xvg:feScatter spacing="{spacing}"'
+      local svg <close> = document(source, nil, 64, KOTUKU_NS)
+      local fx = scatterFX(svg)
+      assert(fx.spacing is spacing, f'Spacing {spacing} must parse')
+      assert(effectXML(svg) is f'<{expected}/>', f'EffectXML must write canonical spacing: {effectXML(svg)}')
+      assert(fx.xmlDef is expected, f'XMLDef must write canonical spacing: {fx.xmlDef}')
+      local restored <close> = document(f'<{fx.xmlDef}/>', nil, 64, KOTUKU_NS)
+      assert(scatterFX(restored).spacing is spacing, f'XMLDef must round-trip spacing {spacing}')
+   end
+end
+
 -- Every attribute, particle and background binding round-trips through EffectXML and an SVG save/reload to produce
 -- identical markup and pixels.
 
@@ -5261,7 +5380,7 @@ end
    <feFlood flood-color="#d04020" x="0" y="0" width="8" height="5" result="chip"/>
    <feFlood flood-color="#204060" result="ground"/>
    <xvg:feScatter background="ground" seed="-9007199254740993" cellSize="16 12" origin="3 4.5" density="1.5"
-      jitter="0.75" size="10" sizeJitter="0.3" rotation="15" rotationJitter="40" aspectJitter="0.25"
+      jitter="0.75" size="10" sizeJitter="0.3" rotation="15" rotationJitter="40" aspectJitter="0.25" spacing="0.8"
       flipX="0.5" flipY="0.25" opacity="0.9" tint="#80ff80" tintAmount="0.5" hueJitter="25" chromaJitter="0.04"
       lightJitter="0.12" layers="2" layerScale="0.75" layerOpacity="0.6" blendMode="screen" resampleMethod="neighbour"
       x="0" y="0" width="32" height="64" result="left">
@@ -5289,7 +5408,7 @@ end
    local xml = effectXML(svg)
    for _, expected in array<str> { 'background="effect1"', 'seed="-9007199254740993"', 'cellSize="16 12"',
       'origin="3 4.5"', 'density="1.5"', 'jitter="0.75"', 'size="10"', 'sizeJitter="0.3"', 'rotation="15"',
-      'rotationJitter="40"', 'aspectJitter="0.25"', 'flipX="0.5"', 'flipY="0.25"', 'opacity="0.9"',
+      'rotationJitter="40"', 'aspectJitter="0.25"', 'spacing="0.8"', 'flipX="0.5"', 'flipY="0.25"', 'opacity="0.9"',
       'tint="rgb(128 255 128)"',
       'tintAmount="0.5"', 'hueJitter="25"', 'chromaJitter="0.04"', 'lightJitter="0.12"', 'layers="2"',
       'layerScale="0.75"', 'layerOpacity="0.6"', 'blendMode="screen"',
@@ -5541,7 +5660,7 @@ end
    for attribute in values(array<str> {
       'field="effect0"', 'fieldMode="inputVector"', 'seed="-5000000000"', 'xvg:outputMode="image"',
       'cellWidth="12.5%"', 'cellHeight="6"', 'stepLength="1.25"', 'minSeparation="160%"', 'bidirectional="false"',
-      'profile="cosine"', 'layers="2"', 'layerScale="0.6"',
+      'profile="Ease(type=cosine)"', 'layers="2"', 'layerScale="0.6"',
       'combineMode="add"', 'x="2" y="2" width="60" height="60"',
       '<xvg:param target="strandWidth" in="effect1"'
    }) do
@@ -5670,7 +5789,7 @@ end
       'warpColour="rgb(51 85 153)"', 'weftColour="rgb(224 208 176)"', 'gapColour="rgb(0 0 0 / 0.50',
       'fillMode="local"', 'resampleMethod="neighbour"', 'shading="0.5"', 'seed="-9007199254740993"',
       'hueJitter="10"', 'chromaJitter="0.02"', 'lightJitter="0.1"', 'pattern="custom"',
-      'draft="1100/0110/0011/1001"', 'content="height"', 'xvg:outputMode="height"', 'profile="parabola"',
+      'draft="1100/0110/0011/1001"', 'content="height"', 'xvg:outputMode="height"', 'profile="Ease(type=out)"',
       'peakHeight="2"', 'gapHeight="-0.5"', 'periodX="4"', 'periodY="4"', 'pattern="herringbone"',
       'chevronWidth="6"', 'content="mask"', '<stop offset="1"', 'pattern="satin"', 'content="id"',
       'colormap="cmap:viridis"' } do
@@ -6209,6 +6328,168 @@ end
    local plain <close> = obj.new('svg', { statement='<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64">' ..
       '<filter id="f"><feEdge in="SourceAlpha"/></filter></svg>' })
    assert(edgeFX(plain) is nil, 'feEdge without the Kotuku namespace must be ignored')
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- xvg:feContour, declared global because of the 200-local limit.  CONTOUR_SQUARE is an opaque square from 16 to 48 on
+-- a transparent background, so the pixel centre at x = 8.5 lies 7.5 pixels outside its left edge and the centre at
+-- x = 20.5 lies 4.5 pixels inside it.  Float outputs cannot end a filter, so they are viewed through
+-- xvg:feGradientMap.
+
+global CONTOUR_SQUARE = '<g filter="url(#f)"><rect width="64" height="64" fill="none"/>' ..
+   '<rect x="16" y="16" width="32" height="32" fill="white"/></g>'
+
+global function contourDocument(Effects:str, Attribs:str):obj
+   return document(Effects, CONTOUR_SQUARE, 64, f'{KOTUKU_NS} {Attribs ?? ""}', 'filterUnits="userSpaceOnUse"')
+end
+
+global function contourFX(SVG:obj!):obj
+   local _, filter = check SVG.scene.mtFindDef('f')
+   local ids = filter.children('ContourFX')
+   if (not ids) or (#ids is 0) then return nil end
+   return obj.find(ids[0])
+end
+
+global function contourGrey(SVG:obj!, X:num, Y:num):num
+   local bmp <close> = draw(SVG, 64)
+   local p = mGfx.ReadRGBPixel(bmp, X, Y)
+   assert((p.red is p.green) and (p.green is p.blue) and (p.alpha is 255),
+      f'Expected an opaque grey at {X},{Y}, got {p.red},{p.green},{p.blue},{p.alpha}')
+   return p.red
+end
+
+global function contourRoundTrip(Effects:str, Label:str):str
+   local svg <close> = contourDocument(Effects)
+   local original <close> = draw(svg, 64)
+   local xml = effectXML(svg)
+   local loaded <close> = document(xml, CONTOUR_SQUARE, 64, KOTUKU_NS, 'filterUnits="userSpaceOnUse"')
+   local diff = imageDifference(original, draw(loaded, 64))
+   assert(diff is 0, f'{Label}: EffectXML must re-parse to an identical render (max difference {diff}): {xml}')
+   assert(effectXML(loaded) is xml, f'{Label}: the reloaded filter must export the same XML: {effectXML(loaded)}')
+
+   local saved <close> = obj.new('svg', { statement=saveFilterDocument(svg) })
+   diff = imageDifference(original, draw(saved, 64))
+   assert(diff is 0, f'{Label}: the saved document must render identically (max difference {diff})')
+   return xml
+end
+
+@Test global function ContourParsesAttributesAndAliases()
+   local svg <close> = contourDocument('<xvg:feContour in="SourceGraphic" range="12" threshold="0.25" ' ..
+      'mode="inside" precision="binary" units="normalised" channel="G" edgeMode="duplicate" outputMode="image" ' ..
+      'colormap="cmap:viridis" x="2" y="3" width="40" height="50" result="sdf"/>')
+   local fx = contourFX(svg)
+   assert(fx, 'xvg:feContour must create a ContourFX')
+   assert(fx.range is 12, f'range: {fx.range}')
+   assert(fx.threshold is 0.25, f'threshold: {fx.threshold}')
+   assert(fx.mode is CNM_INSIDE, 'mode="inside"')
+   assert(fx.precision is CNE_BINARY, 'precision="binary"')
+   assert(fx.units is CNU_NORMALISED, 'units="normalised"')
+   assert(fx.channel is MCH_GREEN, 'channel="G"')
+   assert(fx.edgeMode is FEM_CLAMP, 'duplicate is an alias of clamp')
+   assert(fx.outputMode is FOM_IMAGE, 'outputMode="image"')
+   assert(fx.colourMap is 'cmap:viridis', f'colormap: {fx.colourMap}')
+   assert((fx.x is 2) and (fx.y is 3) and (fx.width is 40) and (fx.height is 50), 'Subregion attributes')
+
+   for _, case in array<table> {
+      { attrib='range="5%"', field='range', value=0.05 },
+      { attrib='mode="Outside"', field='mode', value=CNM_OUTSIDE },
+      { attrib='mode="unsigned"', field='mode', value=CNM_UNSIGNED },
+      { attrib='precision="antiAliased"', field='precision', value=CNE_ANTI_ALIASED },
+      { attrib='units="normalized"', field='units', value=CNU_NORMALISED },
+      { attrib='units="pixels"', field='units', value=CNU_PIXELS },
+      { attrib='channel="luminance"', field='channel', value=MCH_LUMINANCE },
+      { attrib='edgeMode="none"', field='edgeMode', value=FEM_TRANSPARENT },
+      { attrib='edgeMode="clamp"', field='edgeMode', value=FEM_CLAMP },
+      { attrib='outputMode="vector"', field='outputMode', value=FOM_VECTOR },
+      { attrib='xvg:outputMode="image"', field='outputMode', value=FOM_IMAGE },
+      { attrib='outputMode="height"', field='outputMode', value=FOM_SCALAR },
+      { attrib='colourMap="cmap:magma"', field='colourMap', value='cmap:magma' },
+      { attrib='colorMap="cmap:mako"', field='colourMap', value='cmap:mako' }
+   } do
+      local doc <close> = contourDocument(f'<xvg:feContour in="SourceGraphic" {case.attrib}/>')
+      assert(contourFX(doc)[case.field] is case.value, f'{case.attrib} must set {case.field}')
+   end
+
+   local stops <close> = contourDocument('<xvg:feContour in="SourceAlpha" outputMode="image">' ..
+      '<stop offset="0" stop-color="red"/><stop offset="1" stop-color="blue"/></xvg:feContour>')
+   assert(#contourFX(stops).stops is 2, 'Child stop elements must set Stops')
+end
+
+-- With a range of 16, IMAGE output maps the signed distance d to 0.5 + d / 32.  The binary boundary lies midway
+-- between pixel centres, so the distances at the sample points are exact.
+
+@Test global function ContourRendersTheSquareDistance()
+   local svg <close> = contourDocument('<xvg:feContour in="SourceAlpha" range="16" precision="binary" ' ..
+      'outputMode="image"/>')
+   local outside = contourGrey(svg, 8, 32)
+   local inside = contourGrey(svg, 20, 32)
+   assert(math.abs(outside - math.round(255 * (0.5 + 7.5 / 32))) <= 1, f'7.5 px outside: {outside}')
+   assert(math.abs(inside - math.round(255 * (0.5 - 4.5 / 32))) <= 1, f'4.5 px inside: {inside}')
+
+   -- The scalar output in pixels, viewed through a gradient map over [-16, 16], matches the image preview.
+
+   local scalar <close> = contourDocument('<xvg:feContour in="SourceAlpha" range="16" precision="binary"/>' ..
+      '<xvg:feGradientMap inputMin="-16" inputMax="16"/>')
+   assert(math.abs(contourGrey(scalar, 8, 32) - outside) <= 1, 'Scalar and image outputs must agree outside')
+   assert(math.abs(contourGrey(scalar, 20, 32) - inside) <= 1, 'Scalar and image outputs must agree inside')
+end
+
+@Test global function ContourRoundTrips()
+   local length = '<xvg:feMath operator="length" result="len"/><xvg:feGradientMap in="len"/>'
+   for _, case in array<table> {
+      { effects='<xvg:feContour in="SourceAlpha" result="sdf"/><xvg:feGradientMap in="sdf" inputMin="-32" ' ..
+         'inputMax="32"/>', label='Defaults' },
+      { effects='<xvg:feContour in="SourceGraphic" range="25%" threshold="0.3" mode="inside" precision="binary" ' ..
+         'units="normalised" channel="luminance" edgeMode="clamp"/><xvg:feGradientMap/>', label='Attributes' },
+      { effects='<xvg:feContour in="SourceAlpha" range="20" mode="unsigned" xvg:outputMode="vector"/>' .. length,
+         label='Vector' },
+      { effects='<xvg:feContour in="SourceAlpha" range="20" outputMode="image" colormap="cmap:inferno"/>',
+         label='Colour map' },
+      { effects='<xvg:feContour in="SourceAlpha" range="20" outputMode="image" x="4" y="4" width="56" ' ..
+         'height="56"><stop offset="0" stop-color="#ff0000"/><stop offset="1" stop-color="#0000ff"/>' ..
+         '</xvg:feContour>', label='Stops' }
+   } do
+      contourRoundTrip(case.effects, case.label)
+   end
+
+   local svg <close> = contourDocument('<xvg:feContour in="SourceGraphic" range="25%" threshold="0.3" ' ..
+      'mode="inside" precision="binary" units="normalized" channel="luminance" edgeMode="duplicate" ' ..
+      'xvg:outputMode="vector"/><xvg:feMath operator="length"/><xvg:feGradientMap/>')
+   local xml = effectXML(svg)
+   for attr in values(array<str> { 'range="25%"', 'threshold="0.3"', 'mode="inside"', 'precision="binary"',
+      'units="normalised"', 'channel="luminance"', 'edgeMode="clamp"', 'outputMode="vector"' }) do
+      assert(xml.find(attr, 0, true), f'Missing {attr} in {xml}')
+   end
+end
+
+@Test global function ContourInvalidAttributesKeepDefaults()
+   local svg <close> = contourDocument('<xvg:feContour in="SourceAlpha" range="-4" threshold="nan" mode="both" ' ..
+      'precision="exact" units="metres" channel="purple" edgeMode="wrap" outputMode="native" colormap="cmap:none"/>' ..
+      '<xvg:feGradientMap/>')
+   local fx = contourFX(svg)
+   assert(fx, 'Invalid attributes must not prevent the ContourFX from being created')
+   local xml = effectXML(svg)
+   assert(xml.startsWith('<xvg:feContour in="SourceAlpha" result="effect0"/>'),
+      f'Invalid attributes must keep the defaults: {xml}')
+
+   for value in values(array<str> { '0', '12abc', 'inf', '' }) do
+      local doc <close> = contourDocument(f'<xvg:feContour in="SourceAlpha" range="{value}"/><xvg:feGradientMap/>')
+      assert(contourFX(doc).range is 32, f'range="{value}" must keep the default')
+   end
+   local repeat_mode <close> = contourDocument('<xvg:feContour in="SourceAlpha" edgeMode="repeat"/>' ..
+      '<xvg:feGradientMap/>')
+   assert(contourFX(repeat_mode).edgeMode is FEM_TRANSPARENT, 'Unsupported edge modes must keep the default')
+end
+
+@Test global function ContourRequiresKotukuNamespace()
+   local default_ns <close> = contourDocument('<feContour xmlns="http://www.kotuku.dev/xmlns/svg" ' ..
+      'in="SourceAlpha" range="16" precision="binary" outputMode="image"/>')
+   assert(contourFX(default_ns), 'feContour in the Kotuku default namespace must be recognised')
+   assert(contourGrey(default_ns, 8, 32) > 128, 'The default-namespace contour must draw')
+
+   local plain <close> = obj.new('svg', { statement='<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64">' ..
+      '<filter id="f"><feContour in="SourceAlpha"/></filter></svg>' })
+   assert(contourFX(plain) is nil, 'feContour without the Kotuku namespace must be ignored')
 end
 
 ----------------------------------------------------------------------------------------------------------------------
@@ -7172,4 +7453,485 @@ end
    local fixed <close> = percentileDocument('<feConvolveMatrix in="SourceGraphic" order="2 1" targetX="1" ' ..
       'kernelMatrix="0 1" kernelUnitLength="1.5 1"/>')
    assert(imageDifference(draw(mapped, 64), draw(fixed, 64)) is 0, 'Uniform mapped spacing must match the fixed grid')
+end
+
+@Test global function GaborSVGDefaultsAndNamespace()
+   local ns = 'xmlns:k="http://www.kotuku.dev/xmlns/svg" xmlns:foreign="urn:foreign"'
+   local svg <close> = document('<feGabor seed="1"/><foreign:feGabor seed="2"/>' ..
+      '<k:feGabor period="4 -1" wavelength="0" origin="3 junk" outputMode="vector" profile="7"/>', nil, 64, ns)
+   assert(effectXML(svg) is '<xvg:feGabor/>', f'Invalid settings must preserve the defaults: {effectXML(svg)}')
+
+   local height <close> = document('<k:feGabor outputMode="height" colorMap="cmap:viridis" period="25%" ' ..
+      'field="SourceAlpha" fieldMode="angle"/>', nil, 64, ns)
+   local xml = effectXML(height)
+   for attr in values(array<str> { 'xvg:outputMode="height"', 'colormap="cmap:viridis"', 'period="25% 25%"',
+         'field="SourceAlpha"', 'fieldMode="angle"' }) do
+      assert(xml.find(attr, 0, true), f'Missing {attr} in {xml}')
+   end
+end
+
+@Test global function GaborSVGFieldAndParametersRoundTrip()
+   local units = 'filterUnits="userSpaceOnUse"'
+   local producer = '<feTurbulence type="fractalNoise" baseFrequency="0.06" result="noise"/>'
+   local effect = [[<xvg:feGabor field="noise" fieldMode="angle" fieldChannel="red" fieldStrength="0.5"
+      seed="-9007199254740993" wavelength="12.5%" kernelCycles="3" density="16" angle="20" angleJitter="8"
+      wavelengthJitter="0.25" phase="0.25" profile="flat" mode="phasor" stripeWidth="0.5" origin="-2 3%"
+      period="64 100%" color-interpolation-filters="sRGB">
+      <stop offset="0" stop-color="blue"/><stop offset="1" stop-color="white"/>]]
+   local param = '<xvg:param target="phase" in="noise" min="0" max="1" channel="green"/>'
+   local plain <close> = document(producer .. effect .. '</xvg:feGabor>', nil, 64, KOTUKU_NS, units)
+   local mapped <close> = document(producer .. effect .. param .. '</xvg:feGabor>', nil, 64, KOTUKU_NS, units)
+   local xml = effectXML(mapped)
+   for attr in values(array<str> { 'field="effect0"', 'fieldMode="angle"', 'fieldChannel="red"', 'fieldStrength="0.5"',
+      'seed="-9007199254740993"', 'wavelength="12.5%"', 'kernelCycles="3"', 'density="16"', 'angle="20"',
+      'angleJitter="8"', 'wavelengthJitter="0.25"', 'phase="0.25"', 'profile="flat"', 'mode="phasor"',
+      'stripeWidth="0.5"', 'origin="-2 3%"', 'period="64 100%"', '<stop ', '<xvg:param target="phase" in="effect0"' }) do
+      assert(xml.find(attr, 0, true), f'Missing {attr} in {xml}')
+   end
+   local _, filter = check mapped.scene.mtFindDef('f')
+   local fx = obj.find(filter.children('GaborFX')[0])
+   assert(fx.xmlDef.startsWith('<xvg:feGabor field="effect0"') and fx.xmlDef.endsWith('</xvg:feGabor>'),
+      f'Primitive XMLDef must preserve the bound field and children: {fx.xmlDef}')
+   local before <close> = draw(mapped, 64)
+   local constant <close> = draw(plain, 64)
+   assert(imageDifference(before, constant) > 0, 'The phase map must change the pixels')
+   local loaded <close> = document(xml, nil, 64, KOTUKU_NS, units)
+   assert(effectXML(loaded) is xml, 'GaborFX EffectXML must round-trip identically')
+   local saved <close> = obj.new('svg', { statement=saveFilterDocument(mapped) })
+   local after <close> = draw(saved, 64)
+   assert(imageDifference(before, after) is 0, 'Saved SVG must reproduce the mapped stripes')
+end
+
+-- resolutionScale and scaleFilter apply to any primitive, render as the API settings, are written by
+-- EffectXML and XMLDef only when they differ from the defaults, and survive a round trip.
+
+global function scaledFX(SVG:obj!, Class:str!):obj
+   local _, filter = check SVG.scene.mtFindDef('f')
+   return obj.find(filter.children(Class)[0])
+end
+
+global RESOLUTION_BLUR = '<feGaussianBlur in="SourceGraphic" stdDeviation="4" ' ..
+   'xvg:resolutionScale="0.5" xvg:scaleFilter="bicubic" result="halo"/>' ..
+   '<feMerge><feMergeNode in="halo"/><feMergeNode in="SourceGraphic"/></feMerge>'
+-- A user-space region lets the blurred halo extend beyond the opaque rectangle.
+global RESOLUTION_UNITS = 'filterUnits="userSpaceOnUse"'
+global RESOLUTION_CONTENT = '<rect x="16" y="16" width="32" height="20" fill="#d04020" filter="url(#f)"/>'
+
+@Test global function ResolutionAttributesSetFields()
+   local svg <close> = document(RESOLUTION_BLUR, RESOLUTION_CONTENT, 64, KOTUKU_NS, RESOLUTION_UNITS)
+   assert(svg.scene.compliance is VSC_NONE, 'The Kotuku namespace must permit resolution scaling')
+   local blur = scaledFX(svg, 'BlurFX')
+   assert(blur.resolutionScale is 0.5, f'Expected a resolution scale of 0.5, got {blur.resolutionScale}')
+   assert(blur.scaleFilter is VSM_BICUBIC, f'Expected the bicubic scale filter, got {blur.scaleFilter}')
+   local merge = scaledFX(svg, 'MergeFX')
+   assert((merge.resolutionScale is 1) and (merge.scaleFilter is VSM_AUTO),
+      'Primitives without the attributes must keep the defaults')
+
+   for _, case in array<table> {
+      { attrib='xvg:scaleFilter="neighbor"', scale=1, filter=VSM_NEIGHBOUR },
+      { attrib='xvg:scaleFilter="Neighbour"', scale=1, filter=VSM_NEIGHBOUR },
+      { attrib='xvg:scaleFilter="bilinear" xvg:resolutionScale=" 2 "', scale=2, filter=VSM_BILINEAR },
+      { attrib='xvg:resolutionScale="0.125"', scale=0.125, filter=VSM_AUTO },
+      { attrib='xvg:resolutionScale="4"', scale=4, filter=VSM_AUTO },
+      { attrib='xvg:resolutionScale="1.0000001"', scale=1, filter=VSM_AUTO }
+   } do
+      local doc <close> = document(f'<feFlood flood-color="red" {case.attrib}/>', nil, 64, KOTUKU_NS)
+      local flood = scaledFX(doc, 'FloodFX')
+      assert((flood.resolutionScale is case.scale) and (flood.scaleFilter is case.filter),
+         f'{case.attrib} gave scale {flood.resolutionScale} and filter {flood.scaleFilter}')
+   end
+end
+
+@Test global function ResolutionAttributesRenderAsTheAPI()
+   local svg <close> = document(RESOLUTION_BLUR, RESOLUTION_CONTENT, 64, KOTUKU_NS, RESOLUTION_UNITS)
+   local doc <close> = draw(svg, 64)
+
+   local plain_blur = RESOLUTION_BLUR.replace(' xvg:resolutionScale="0.5" xvg:scaleFilter="bicubic"', '')
+   local plain <close> = document(plain_blur, RESOLUTION_CONTENT, 64, KOTUKU_NS, RESOLUTION_UNITS)
+   local full <close> = draw(plain, 64)
+   assert(imageDifference(doc, full) > 0, 'A half-resolution blur must differ from the full-resolution blur')
+
+   scaledFX(plain, 'BlurFX').{ resolutionScale=0.5, scaleFilter=VSM_BICUBIC }
+   local api <close> = draw(plain, 64)
+   local diff = imageDifference(doc, api)
+   assert(diff is 0, f'The attributes must render as the API settings (max difference {diff})')
+end
+
+@Test global function ResolutionAttributeNamespaces()
+   local ns = KOTUKU_NS .. ' xmlns:k="http://www.kotuku.dev/xmlns/svg"'
+   local standard <close> = document('<feTurbulence resolutionScale="0.5" scaleFilter="bicubic"/>', nil, 64, ns)
+   local noise = turbulenceFX(standard)
+   assert((noise.resolutionScale is 1) and (noise.scaleFilter is VSM_AUTO),
+      'Standard primitives require a Kōtuku namespace on the attributes')
+
+   local qualified <close> = document('<feTurbulence k:resolutionScale="0.5" k:scaleFilter="bicubic"/>', nil, 64, ns)
+   noise = turbulenceFX(qualified)
+   assert((noise.resolutionScale is 0.5) and (noise.scaleFilter is VSM_BICUBIC),
+      'A prefix bound to the Kōtuku namespace must work on standard primitives')
+
+   local custom <close> = document('<k:feFractalNoise resolutionScale="0.5" scaleFilter="bicubic"/>', nil, 64, ns)
+   noise = turbulenceFX(custom)
+   assert((noise.resolutionScale is 0.5) and (noise.scaleFilter is VSM_BICUBIC),
+      'Kōtuku primitives accept unprefixed resolution attributes')
+
+   local xml = effectXML(custom)
+   assert(xml.find(' resolutionScale="0.5"', 0, true) and xml.find(' scaleFilter="bicubic"', 0, true),
+      f'EffectXML must use unprefixed resolution attributes on Kōtuku primitives: {xml}')
+   local noise_def = noise.xmlDef
+   assert(noise_def.find(' resolutionScale="0.5"', 0, true) and noise_def.find(' scaleFilter="bicubic"', 0, true),
+      f'XMLDef must use unprefixed resolution attributes on Kōtuku primitives: {noise_def}')
+
+   local saved <close> = obj.new('svg', { statement=saveFilterDocument(custom) })
+   assert(effectXML(saved) is xml, 'Saving and reloading must preserve the Kōtuku primitive and its settings')
+
+   local prefixed <close> = document('<xvg:feFractalNoise xvg:resolutionScale="0.5" xvg:scaleFilter="bicubic"/>',
+      nil, 64, KOTUKU_NS)
+   assert(effectXML(prefixed) is xml, 'Qualified attributes on Kōtuku primitives must still load')
+end
+
+@Test global function ResolutionAttributesRoundTrip()
+   local svg <close> = document(RESOLUTION_BLUR, RESOLUTION_CONTENT, 64, KOTUKU_NS, RESOLUTION_UNITS)
+   local before <close> = draw(svg, 64)
+   local xml = effectXML(svg)
+   assert(xml.find('xvg:resolutionScale="0.5"', 0, true), f'EffectXML lost the resolution scale: {xml}')
+   assert(xml.find('xvg:scaleFilter="bicubic"', 0, true), f'EffectXML lost the scale filter: {xml}')
+   local blur_def = scaledFX(svg, 'BlurFX').xmlDef
+   assert(blur_def.find('xvg:resolutionScale="0.5"', 0, true) and blur_def.find('xvg:scaleFilter="bicubic"', 0, true),
+      f'XMLDef must include non-default resolution settings: {blur_def}')
+
+   local merge_start = xml.find('<feMerge', 0, true)
+   assert(merge_start and (not xml.find('xvg:resolutionScale', merge_start, true)) and
+      (not xml.find('xvg:scaleFilter', merge_start, true)), f'Defaults must be omitted on export: {xml}')
+
+   local loaded <close> = document(xml, RESOLUTION_CONTENT, 64, KOTUKU_NS, RESOLUTION_UNITS)
+   assert(effectXML(loaded) is xml, 'EffectXML must round-trip identically')
+   local after <close> = draw(loaded, 64)
+   assert(imageDifference(before, after) is 0, 'The reloaded filter must render identically')
+
+   local saved <close> = obj.new('svg', { statement=saveFilterDocument(svg) })
+   local blur = scaledFX(saved, 'BlurFX')
+   assert((blur.resolutionScale is 0.5) and (blur.scaleFilter is VSM_BICUBIC),
+      'A saved SVG document must retain the resolution settings')
+   local resaved <close> = draw(saved, 64)
+   assert(imageDifference(before, resaved) is 0, 'The saved SVG must render identically')
+
+   -- A scale that is not a short decimal must still round-trip exactly.
+   local third <close> = document('<feGaussianBlur stdDeviation="3" xvg:resolutionScale="0.3333333333333333"/>',
+      RESOLUTION_CONTENT, 64, KOTUKU_NS, RESOLUTION_UNITS)
+   local third_xml = effectXML(third)
+   local third_loaded <close> = document(third_xml, RESOLUTION_CONTENT, 64, KOTUKU_NS, RESOLUTION_UNITS)
+   assert(scaledFX(third_loaded, 'BlurFX').resolutionScale is scaledFX(third, 'BlurFX').resolutionScale,
+      f'The resolution scale must round-trip exactly: {third_xml}')
+end
+
+@Test global function InvalidResolutionAttributesKeepDefaults()
+   for attrib in values(array<str> { 'xvg:resolutionScale="0"', 'xvg:resolutionScale="-1"',
+      'xvg:resolutionScale="0.05"', 'xvg:resolutionScale="8"', 'xvg:resolutionScale="half"',
+      'xvg:resolutionScale="NaN"', 'xvg:resolutionScale=""', 'xvg:scaleFilter="lanczos"',
+      'xvg:scaleFilter="3"', 'xvg:scaleFilter=""' }) do
+      local svg <close> = document(f'<feGaussianBlur stdDeviation="2" {attrib}/>', RESOLUTION_CONTENT, 64,
+         KOTUKU_NS, RESOLUTION_UNITS)
+      local blur = scaledFX(svg, 'BlurFX')
+      assert((blur.resolutionScale is 1) and (blur.scaleFilter is VSM_AUTO),
+         f'{attrib} must leave the defaults, got {blur.resolutionScale} and {blur.scaleFilter}')
+      local bmp <close> = draw(svg, 64)
+   end
+end
+
+@Test global function StrictScenesIgnoreResolutionAttributes()
+   for compliance in values(array<str> { 'svg1', 'svg2' }) do
+      local svg <close> = document(RESOLUTION_BLUR, RESOLUTION_CONTENT, 64,
+         KOTUKU_NS .. f' xvg:compliance="{compliance}"', RESOLUTION_UNITS)
+      assert(svg.scene.compliance != VSC_NONE, f'The {compliance} scene must remain strict')
+      local blur = scaledFX(svg, 'BlurFX')
+      assert((blur.resolutionScale is 1) and (blur.scaleFilter is VSM_AUTO),
+         f'A {compliance} scene must ignore the resolution attributes')
+      local bmp <close> = draw(svg, 64)
+      assert(mGfx.ReadRGBPixel(bmp, 30, 25).alpha is 255, f'The {compliance} scene must still draw the filter')
+      assert(not effectXML(svg).find('xvg:', 0, true), f'A {compliance} export must not gain resolution attributes')
+   end
+end
+
+@Test global function DropShadowStagesShareTheResolution()
+   local svg <close> = document('<feDropShadow stdDeviation="3" dx="2" dy="2" xvg:resolutionScale="0.5"/>',
+      RESOLUTION_CONTENT, 64, KOTUKU_NS, RESOLUTION_UNITS)
+   for stage in values(array<str> { 'BlurFX', 'OffsetFX', 'FloodFX', 'CompositeFX', 'MergeFX' }) do
+      assert(scaledFX(svg, stage).resolutionScale is 0.5, f'The {stage} stage must run at the shadow resolution')
+   end
+   local bmp <close> = draw(svg, 64)
+   assert(mGfx.ReadRGBPixel(bmp, 30, 25).alpha is 255, 'The drop shadow must keep its source graphic')
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Test global function SharedFilterCurvesRoundTripWithMaps()
+   local effects = [[
+      <feFlood flood-color="white" width="16" result="map"/>
+      <feFlood flood-color="#804020" result="source"/>
+      <feComponentTransfer in="source" xvg:profile="#shared" xvg:preserveColour="true" result="tone"/>
+      <xvg:feGradientMap in="tone" profile="#shared"/>
+      <xvg:curve id="shared" expression="ThreePoint(y=0.25)">
+         <xvg:param target="threepoint.y" in="map" min="0.25" max="0.75" channel="red"/>
+      </xvg:curve>]]
+   local svg <close> = document(effects, nil, 32, KOTUKU_NS, 'filterUnits="userSpaceOnUse"')
+   local _, filter = check svg.scene.mtFindDef('f')
+   local tone = obj.find(filter.children('RemapFX')[0])
+   local gradient = obj.find(filter.children('GradientMapFX')[0])
+   assert(tone.profileCurve and tone.profileCurve.id is gradient.profileCurve.id,
+      'Both primitives must reference the same curve even when it follows them')
+   assert(tone.preserveColour is 1, 'The component transfer must preserve luminance ratios')
+   local _, binding = check tone.profileCurve.acGetKey('threepoint.y')
+   assert(binding.startsWith('in=#'), 'The curve must bind the authored producer result')
+   assert(tone.xmlDef.find('<xvg:curve id="shared"', 0, true), 'XMLDef must include a referenced curve definition')
+
+   local xml = effectXML(svg)
+   assert(xml.startsWith('<xvg:curve id="shared"'), 'Shared definitions must be emitted before the primitives')
+   assert(xml.count('<xvg:curve ') is 1, 'The shared curve must be emitted once')
+   assert(xml.find('target="threepoint.y" in="effect0"', 0, true), 'Curve maps must use the export result name')
+   assert(xml.find('xvg:profile="#shared"', 0, true), 'Standard primitives must qualify the curve attribute')
+   assert(xml.find('profile="#shared"', 0, true), 'The primitives must reference the serialised curve')
+   local original <close> = draw(svg, 32)
+   assert(mGfx.ReadRGBPixel(original, 4, 8).red != mGfx.ReadRGBPixel(original, 24, 8).red,
+      'The upstream map must change the remap and colour ramp positions')
+
+   local fragment <close> = document(xml, nil, 32, KOTUKU_NS, 'filterUnits="userSpaceOnUse"')
+   local restored <close> = obj.new('svg', { statement=saveFilterDocument(svg) })
+   for _, loaded in array<obj> { fragment, restored } do
+      assert(effectXML(loaded) is xml, 'The named curve and its bindings must round-trip')
+      local image <close> = draw(loaded, 32)
+      assert(imageDifference(original, image) is 0, 'Reloading the filter must preserve its pixels')
+   end
+end
+
+@Test global function LongFilterCurveRoundTripsThroughSVG()
+   local lookup = 'Table(' .. ('0,').rep(1023) .. '1)'
+   local expression = 'Switch(' .. (lookup .. ',').rep(5) .. lookup .. ')'
+   local svg <close> = document(f'<xvg:curve id="large" expression="{expression}"/>', nil, 32, KOTUKU_NS)
+   local xml = effectXML(svg)
+   assert(xml.find('id="large"', 0, true) and (#xml > 16384), 'The canonical curve must exceed the authored limit')
+
+   local loaded <close> = document(xml, nil, 32, KOTUKU_NS)
+   assert(effectXML(loaded) is xml, 'The long canonical curve must survive SVG reload')
+end
+
+@Test global function FilterCurveMapAliasesCountAsDuplicateTargets()
+   local effects = [[
+      <xvg:curve id="tone" expression="Bias(bias=0.25)">
+         <xvg:param target="bias" in="SourceGraphic" min="0" max="1"/>
+         <xvg:param target="BIAS.BIAS" in="SourceAlpha" min="-1" max="1"/>
+         <xvg:param target="maximum" in="SourceAlpha" min="0" max="1"/>
+      </xvg:curve>
+      <feComponentTransfer xvg:profile="#tone"/>]]
+   local svg <close> = document(effects, nil, 32, KOTUKU_NS)
+   local _, filter = check svg.scene.mtFindDef('f')
+   local curve = obj.find(filter.children('FilterCurve')[0])
+   local _, bias = check curve.acGetKey('bias')
+   local _, maximum = check curve.acGetKey('maximum')
+   assert(bias is '0.25', 'Both aliases must be discarded so the scalar remains in effect')
+   assert(maximum.startsWith('in=SourceAlpha'), 'The map for a different parameter must remain')
+   assert(effectXML(svg).count('<xvg:param ') is 1, 'Only the map for maximum must be exported')
+end
+
+@Test global function CurveAttributesRespectComplianceAndNamespaces()
+   local effects = [[
+      <bogus:curve id="invalid" expression="In"/>
+      <xvg:curve id="local-rings" expression="Invert()"/>
+      <feTurbulence baseFrequency="0.1" octaveProfile="#invalid" xvg:octaveProfile="#local-rings"/>
+      <feComponentTransfer profile="In" bogus:profile="In"/>]]
+   local xmlns = KOTUKU_NS .. ' xmlns:bogus="https://example.invalid/not-kotuku"'
+   local svg <close> = document(effects, nil, 32, xmlns)
+   local _, filter = check svg.scene.mtFindDef('f')
+   local turbulence = obj.find(filter.children('TurbulenceFX')[0])
+   local remap = obj.find(filter.children('RemapFX')[0])
+   assert(turbulence.octaveCurve and turbulence.octaveProfile is 'Invert(Linear())',
+      'A qualified standard attribute must recognise its curve')
+   assert(effectXML(svg).find('xvg:octaveProfile="#local_rings"', 0, true),
+      'A standard turbulence primitive must export a qualified profile')
+   assert(not remap.profileCurve, 'A standard primitive must ignore unqualified and unrelated namespaced profiles')
+   assert(#filter.children('FilterCurve') is 1, 'Only the Kotuku namespace can declare shared curves')
+   for mode in values(array<str> { 'svg1', 'svg2' }) do
+      local strict <close> = document(effects, nil, 32, xmlns .. f' xvg:compliance="{mode}"')
+      assert(not effectXML(strict).find('xvg:', 0, true), f'{mode} must omit the curve definitions and profiles')
+   end
+
+   local curves = [[
+      <xvg:feCellular octaveProfile="ThreePoint(y=0.25)" result="cells"/>
+      <xvg:feContour in="cells" profile="In" result="contour"/>
+      <xvg:feFlow profile="Bezier(0, 1, 1, 0)" result="flow"/>
+      <xvg:feWeave profile="flat" result="weave"/>
+      <xvg:fePaving bevelProfile="CircleIn" edgeProfile="CircleOut"/>]]
+   local custom <close> = document(curves, nil, 32, KOTUKU_NS)
+   local xml = effectXML(custom)
+   assert(xml.find('octaveProfile="ThreePoint(y=0.25)"', 0, true), 'Cellular curves must round-trip')
+   assert(xml.find('profile="Bezier(0, 1, 1, 0)"', 0, true), 'Flow curves must round-trip')
+   assert(xml.find('profile="Ease(type=in)"', 0, true), 'Contour curves must round-trip')
+   assert(xml.find('profile="Linear(minimum=1)"', 0, true), 'Weave curve presets must round-trip')
+   assert(xml.find('bevelProfile="Ease(type=circle-in)" edgeProfile="Ease(type=circle-out)"', 0, true),
+      'Both paving curves must round-trip')
+   local copied <close> = document(xml, nil, 32, KOTUKU_NS)
+   assert(effectXML(copied) is xml, 'Reloading must preserve all profile attributes')
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- xvg:feFeedback.  Each scene draw retains a frame, so these tests draw a document once per frame.
+
+-- Adds 0.25 to the retained scalar on each frame and displays the sum as an opaque grey.  The source follows the
+-- element that retains it.
+
+FEEDBACK_ACCUMULATOR <const> = '<xvg:feFeedback in="none" source="acc" outputMode="scalar" result="prev"/>' ..
+   '<xvg:feMath in="prev" valueB="0.25" result="acc"/>' ..
+   '<xvg:feMath in="acc" valueB="0" xvg:outputMode="image" alphaMode="opaque"/>'
+
+global function feedbackDocument(Effects:str, Attribs:str):obj
+   return document(Effects, '<rect width="16" height="16" fill="white" filter="url(#f)"/>', 16,
+      f'{KOTUKU_NS} {Attribs ?? ""}')
+end
+
+global function feedbackEffect(SVG:obj!, Index:num):obj
+   local _, filter = check SVG.scene.mtFindDef('f')
+   return obj.find(filter.children('FeedbackFX')[Index ?? 0])
+end
+
+-- Draws the document once per frame and returns the red channel at the centre of each frame.
+
+global function feedbackFrames(SVG:obj!, Count:num!):str
+   local result = array<str> { }
+   for _ in {0 to Count} do
+      local bmp <close> = draw(SVG, 16)
+      result.push(tostring(mGfx.ReadRGBPixel(bmp, 8, 8).red))
+   end
+   return result.concat(',')
+end
+
+@Test global function FeedbackAccumulatesFromALaterSource()
+   local svg <close> = feedbackDocument(FEEDBACK_ACCUMULATOR)
+   local _, filter = check svg.scene.mtFindDef('f')
+   local feedback = feedbackEffect(svg)
+   local accumulator = obj.find(filter.children('MathFX')[0])
+   assert(feedback.feedbackSource?.id is accumulator.id, 'source must resolve to the later result')
+   assert((feedback.sourceType is VSF_NONE) and (feedback.outputMode is FOM_SCALAR),
+      'in="none" and outputMode="scalar" must set the seed and format')
+
+   local frames = feedbackFrames(svg, 3)
+   assert(frames is '64,128,191', f'Each draw must add to the retained frame, got {frames}')
+   assert(feedback.frameCount is 3, f'Three draws must retain three frames, got {feedback.frameCount}')
+
+   local effects:str = FEEDBACK_ACCUMULATOR.replace('result="prev"', 'paused="true" result="prev"')
+   local paused <close> = feedbackDocument(effects)
+   frames = feedbackFrames(paused, 3)
+   assert(frames is '64,64,64', f'A paused element must output its seed on every draw, got {frames}')
+   assert(feedbackEffect(paused).frameCount is 0, 'A paused element must not retain a frame')
+
+   effects = FEEDBACK_ACCUMULATOR.replace('result="prev"', 'decay="0.5" result="prev"')
+   local decayed <close> = feedbackDocument(effects)
+   frames = feedbackFrames(decayed, 2)
+   assert(frames is '64,96', f'decay must scale the retained frame, got {frames}')
+end
+
+-- Class attributes are unprefixed or in the Kotuku namespace, and keywords are matched without regard to case.
+
+@Test global function FeedbackAttributesSetFields()
+   local svg <close> = feedbackDocument('<xvg:feFeedback in="SourceGraphic" decay=" 0.25 " paused="true" ' ..
+      'resizeMode="Resample" coordinateSpace="scene" outputMode="colour"/>' ..
+      '<xvg:feFeedback in="none" xvg:decay="0.5" xvg:paused="1" xvg:resizeMode="preserve" ' ..
+      'xvg:coordinateSpace="local" xvg:outputMode="height"/>' ..
+      '<xvg:feFeedback in="none" outputMode="vector" paused="false"/>' ..
+      '<xvg:feFeedback outputMode="native" resizeMode="reset"/>')
+
+   local first = feedbackEffect(svg, 0)
+   assert((first.decay is 0.25) and (first.paused is 1) and (first.resizeMode is FBR_RESAMPLE) and
+      (first.coordinateSpace is FBC_SCENE) and (first.outputMode is FOM_IMAGE) and (first.sourceType is VSF_GRAPHIC),
+      'Unprefixed attributes must set every field')
+
+   local second = feedbackEffect(svg, 1)
+   assert((second.decay is 0.5) and (second.paused is 1) and (second.resizeMode is FBR_PRESERVE) and
+      (second.coordinateSpace is FBC_LOCAL) and (second.outputMode is FOM_SCALAR) and (second.sourceType is VSF_NONE),
+      'Attributes in the Kotuku namespace must set every field')
+
+   local third = feedbackEffect(svg, 2)
+   assert((third.outputMode is FOM_VECTOR) and (third.paused is 0), 'vector and false must be recognised')
+
+   local fourth = feedbackEffect(svg, 3)
+   assert((fourth.outputMode is FOM_NATIVE) and (fourth.resizeMode is FBR_RESET) and
+      (fourth.sourceType is VSF_REFERENCE), 'native and reset must be recognised, and in must default to the previous')
+end
+
+-- Invalid values are reported and leave the defaults in place.  An unknown or self-referencing source leaves the
+-- final result to be retained, and the filter still draws.
+
+@Test global function FeedbackInvalidAttributesKeepDefaults()
+   local svg <close> = feedbackDocument('<xvg:feFeedback in="none" decay="1.5" paused="maybe" ' ..
+      'resizeMode="stretch" coordinateSpace="world" outputMode="rgb" source="missing" result="prev"/>' ..
+      '<xvg:feFeedback in="prev" decay="NaN" source="self" result="self"/>')
+
+   local first = feedbackEffect(svg, 0)
+   local second = feedbackEffect(svg, 1)
+   assert((first.decay is 1) and (first.paused is 0) and (first.resizeMode is FBR_RESET) and
+      (first.coordinateSpace is FBC_LOCAL) and (first.outputMode is FOM_NATIVE), 'Invalid values must keep defaults')
+   assert((first.feedbackSource is nil) and (second.feedbackSource is nil) and (second.decay is 1),
+      'Unknown and self-referencing sources must not be bound')
+   assert(effectXML(svg) is '<xvg:feFeedback in="none" result="effect0"/><xvg:feFeedback in="effect0"/>',
+      f'Only the valid attributes must be exported: {effectXML(svg)}')
+
+   local bmp <close> = draw(svg, 16)
+   assert((first.frameCount is 1) and (second.frameCount is 1), 'Both elements must retain the final result')
+end
+
+-- EffectXML writes the source as a result reference that can name a later primitive.  The reloaded document must
+-- export identical XML and render the same sequence of frames.
+
+@Test global function FeedbackEffectXMLRoundTrips()
+   local effects = '<xvg:feFeedback in="none" outputMode="scalar" source="prev" xvg:paused="false" result="older"/>' ..
+      '<xvg:feFeedback in="none" outputMode="scalar" source="acc" decay="0.5" resizeMode="resample" ' ..
+      'coordinateSpace="scene" result="prev"/>' ..
+      '<xvg:feMath in="prev" in2="older" operator="add" result="sum"/>' ..
+      '<xvg:feMath in="sum" valueB="0.25" result="acc"/>' ..
+      '<xvg:feMath in="acc" valueB="0" xvg:outputMode="image" alphaMode="opaque"/>'
+
+   local svg <close> = feedbackDocument(effects)
+   local xml = effectXML(svg)
+   assert(xml.startsWith('<xvg:feFeedback in="none" source="effect1" result="effect0" outputMode="scalar"/>' ..
+      '<xvg:feFeedback in="none" source="effect3" result="effect1" outputMode="scalar" decay="0.5" ' ..
+      'resizeMode="resample" coordinateSpace="scene"/>'), f'Sources must be exported as result references: {xml}')
+   assert(feedbackEffect(svg, 1).xmlDef is 'xvg:feFeedback source="effect3" outputMode="scalar" decay="0.5" ' ..
+      'resizeMode="resample" coordinateSpace="scene"', f'Unexpected XMLDef: {feedbackEffect(svg, 1).xmlDef}')
+
+   local loaded <close> = feedbackDocument(xml)
+   assert(effectXML(loaded) is xml, f'The reloaded filter must export the same XML: {effectXML(loaded)}')
+   assert(feedbackEffect(loaded, 0).feedbackSource?.id is feedbackEffect(loaded, 1).id,
+      'The reloaded forward source must resolve')
+
+   local expected = feedbackFrames(svg, 4)
+   local actual = feedbackFrames(loaded, 4)
+   assert(expected is '64,96,143,183', f'Unexpected two-tap frames: {expected}')
+   assert(actual is expected, f'The reloaded filter must render the same frames: {actual} vs {expected}')
+end
+
+-- The element is a Kotuku extension.  Without the namespace it is not recognised, and a compliant scene does not
+-- draw a filter that contains it.
+
+@Test global function FeedbackRequiresKotukuExtensions()
+   local plain <close> = feedbackDocument('<feFeedback in="none"/><feFlood flood-color="red"/>')
+   local _, filter = check plain.scene.mtFindDef('f')
+   assert(#filter.children('FeedbackFX') is 0, 'feFeedback in the SVG namespace must not create a FeedbackFX')
+
+   local strict <close> = feedbackDocument(FEEDBACK_ACCUMULATOR, 'xvg:compliance="svg2"')
+   local bmp <close> = draw(strict, 16)
+   local feedback = feedbackEffect(strict)
+   assert((feedback.frameCount is 0) and (feedback.hasState is 0), 'An SVG2 scene must not retain a frame')
+end
+
+@Test global function FeedbackAttributesAnimate()
+   local svg <close> = feedbackDocument('<xvg:feFeedback in="none">' ..
+      '<animate attributeName="decay" from="0" to="1" dur="2s"/>' ..
+      '<set attributeName="paused" to="true" dur="2s"/>' ..
+      '<set attributeName="coordinateSpace" to="scene" dur="2s"/></xvg:feFeedback>')
+   local feedback = feedbackEffect(svg)
+   for time in values(array<double> { 1, 3, 1 }) do
+      check svg.acSeek(time, SEEK_START)
+      local active = time < 2
+      assert(math.abs(feedback.decay - (active ? 0.5 : 1)) < 1e-6, f'decay at {time}: {feedback.decay}')
+      assert(feedback.paused is (active ? 1 : 0), f'paused at {time}: {feedback.paused}')
+      assert(feedback.coordinateSpace is (active ? FBC_SCENE : FBC_LOCAL), f'coordinateSpace at {time}')
+   end
 end

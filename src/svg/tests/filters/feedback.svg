@@ -1,0 +1,284 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+  xmlns:xvg="http://www.kotuku.dev/xmlns/svg" width="960" height="570" viewBox="0 0 960 570">
+  <title>Temporal feedback</title>
+  <desc>Six filters that retain their output from one draw to the next: fading comet trails, smoke rising through
+    eddies, a zooming colour tunnel, raindrops rippling over pool tiles, ink folded by a curl-noise flow and a pen line
+    bleeding into paper.  Each frame advances the effects by one step, so view the document as an animation.</desc>
+
+  <defs>
+    <radialGradient id="ember">
+      <stop stop-color="#fff2d4"/>
+      <stop offset="0.5" stop-color="#d9d4cf" stop-opacity="0.5"/>
+      <stop offset="1" stop-color="#b9b6b8" stop-opacity="0"/>
+    </radialGradient>
+
+    <linearGradient id="night" x2="0" y2="100%">
+      <stop stop-color="#0b0d24"/>
+      <stop offset="1" stop-color="#26214a"/>
+    </linearGradient>
+
+    <linearGradient id="dusk" x2="0" y2="100%">
+      <stop stop-color="#1d2230"/>
+      <stop offset="1" stop-color="#3f3640"/>
+    </linearGradient>
+
+    <!-- The trail decays to transparency on each draw and is merged beneath the moving source -->
+
+    <filter id="comets" filterUnits="userSpaceOnUse" x="0" y="0" width="288" height="222"
+      color-interpolation-filters="sRGB">
+      <xvg:feFeedback in="none" decay="0.93" result="history"/>
+      <feGaussianBlur in="history" stdDeviation="0.35" result="glow"/>
+      <feMerge>
+        <feMergeNode in="glow"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+
+    <!-- The previous frame rises by one user-space unit and is swept sideways by a static field of eddies.
+         Bilinear sampling preserves fractional motion, and a finer grid keeps more of the plume at small scales.
+         The loop retains the finer frame before it is downsampled for display. -->
+
+    <filter id="smoke" filterUnits="userSpaceOnUse" x="0" y="0" width="288" height="222"
+      color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" baseFrequency="0.035 0.022" numOctaves="2" seed="4"
+        xvg:resolutionScale="2" result="eddies"/>
+      <xvg:feFeedback in="none" source="smokeFrame" decay="0.993" resizeMode="resample" resolutionScale="2"
+        result="history"/>
+      <feOffset in="history" dy="-1" xvg:resampleMethod="2" xvg:resolutionScale="2" result="rising">
+        <animate attributeName="dx" values="-0.6;0.6;-0.6" dur="7s" repeatCount="indefinite"/>
+      </feOffset>
+      <feDisplacementMap in="rising" in2="eddies" scale="5" xChannelSelector="R" yChannelSelector="G"
+        xvg:resolutionScale="2" result="curl"/>
+      <feGaussianBlur in="curl" stdDeviation="0.45" xvg:resolutionScale="2" result="spread"/>
+      <feMerge xvg:resolutionScale="2" result="smokeFrame">
+        <feMergeNode in="spread"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+      <feMerge>
+        <feMergeNode in="smokeFrame"/>
+      </feMerge>
+    </filter>
+
+    <!-- Each frame is enlarged about the centre and its hue is rotated, so earlier frames recede outwards.  The
+         source flashes every 0.12 seconds, which separates the echoes -->
+
+    <filter id="tunnel" filterUnits="userSpaceOnUse" x="0" y="0" width="288" height="222"
+      color-interpolation-filters="sRGB">
+      <xvg:feFeedback in="none" decay="0.97" result="history"/>
+      <xvg:feLookup in="history" scaleX="0.96" offsetX="0.02" scaleY="0.96" offsetY="0.02" result="zoomed"/>
+      <feColorMatrix in="zoomed" type="hueRotate" values="6" result="tinted"/>
+      <feMerge>
+        <feMergeNode in="tinted"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+
+    <!-- A two-step wave equation: prev2 retains prev1 and prev1 retains the new wave.  Raindrops in the source are
+         added to the height field, which refracts and lights the tiles beneath it -->
+
+    <filter id="rain" filterUnits="userSpaceOnUse" x="0" y="0" width="288" height="222"
+      color-interpolation-filters="sRGB">
+      <xvg:fePaving layout="stack" elementSize="24 24" origin="-6 -4" jointWidth="2" bevelWidth="1.5"
+        elementColor="#4fb3c8" jointColor="#e3efe9" lightJitter="0.12" hueJitter="0.02" seed="9" result="tiles"/>
+      <xvg:feMath in="SourceAlpha" channel="A" operator="multiply" valueB="0.5" result="drops"/>
+      <xvg:feFeedback in="none" outputMode="scalar" source="prev1" result="prev2"/>
+      <xvg:feFeedback in="none" outputMode="scalar" source="wave" result="prev1"/>
+      <feConvolveMatrix in="prev1" order="3" kernelMatrix="0 1 0 1 -4 1 0 1 0" divisor="1" edgeMode="none"
+        result="laplacian"/>
+      <xvg:feMath in="prev1" operator="multiply" valueB="2" result="twice"/>
+      <xvg:feMath in="twice" in2="prev2" operator="subtract" result="inertia"/>
+      <xvg:feMath in="laplacian" operator="multiply" valueB="0.4" result="spread"/>
+      <xvg:feMath in="inertia" in2="spread" operator="add" result="sum"/>
+      <xvg:feMath in="sum" in2="drops" operator="add" result="splash"/>
+      <xvg:feMath in="splash" operator="multiply" valueB="0.985" result="wave"/>
+      <xvg:feRefraction in="tiles" heightMap="wave" heightScale="6" thickness="10" insideIOR="1.33"
+        edgeMode="clamp" result="refracted"/>
+      <xvg:feLighting in="wave" in2="refracted" surfaceScale="3" diffuseConstant="1" specularConstant="0.6"
+        specularExponent="30" ambient="#5c6a70">
+        <feDistantLight azimuth="235" elevation="50"/>
+      </xvg:feLighting>
+    </filter>
+
+    <!-- Curl noise: turning the slope of a noise field by 90 degrees gives a flow without sources or sinks, so the
+         retained ink is folded along its contours instead of pooling -->
+
+    <filter id="marble" filterUnits="userSpaceOnUse" x="0" y="0" width="288" height="222"
+      color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" baseFrequency="0.012" numOctaves="2" seed="11" xvg:outputMode="height"
+        result="stream"/>
+      <xvg:feEdge in="stream" outputMode="gradient" strength="160" result="slope"/>
+      <xvg:feMath in="slope" operator="vecX" result="slopeX"/>
+      <xvg:feMath in="slope" operator="vecY" result="slopeY"/>
+      <xvg:feMath in="slopeY" operator="negate" result="flowX"/>
+      <xvg:feMath in="flowX" in2="slopeX" operator="pack" outputMode="vector" result="flow"/>
+      <xvg:feFeedback in="none" decay="0.998" result="ink"/>
+      <feDisplacementMap in="ink" scale="1" xvg:vectorMap="flow" result="stirred"/>
+      <feMerge>
+        <feMergeNode in="stirred"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+
+    <!-- Two loops: "line" keeps every position of the nib, and "wet" is wicked along the paper fibres and diffused on
+         each draw.  The line is merged into the wet ink each time, so the bleed spreads from it and settles -->
+
+    <filter id="bleed" filterUnits="userSpaceOnUse" x="0" y="0" width="288" height="222"
+      color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" baseFrequency="0.5 0.12" numOctaves="2" seed="7" result="fibres"/>
+      <xvg:feFeedback in="none" source="drawn" decay="0.99" result="line"/>
+      <feMerge result="drawn">
+        <feMergeNode in="line"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+      <xvg:feFeedback in="none" source="bled" decay="0.97" result="wet"/>
+      <feDisplacementMap in="wet" in2="fibres" scale="1.2" xChannelSelector="R" yChannelSelector="B"
+        result="wicked"/>
+      <feGaussianBlur in="wicked" stdDeviation="0.4" result="spread"/>
+      <feMerge result="bled">
+        <feMergeNode in="spread"/>
+        <feMergeNode in="drawn"/>
+      </feMerge>
+    </filter>
+  </defs>
+
+  <rect width="960" height="570" fill="#f2eee6"/>
+
+  <!-- Comet trails -->
+
+  <g transform="translate(32 32)">
+    <rect width="288" height="222" fill="url(#night)"/>
+    <g fill="#c8c9e8">
+      <circle cx="31" cy="27" r="0.8"/><circle cx="92" cy="181" r="0.6"/><circle cx="148" cy="44" r="0.7"/>
+      <circle cx="201" cy="196" r="0.8"/><circle cx="257" cy="72" r="0.6"/><circle cx="18" cy="129" r="0.7"/>
+      <circle cx="240" cy="148" r="0.5"/><circle cx="116" cy="102" r="0.5"/>
+    </g>
+
+    <g filter="url(#comets)">
+      <circle r="5" fill="#ffd46b">
+        <animateMotion dur="8s" repeatCount="indefinite"
+          path="M144 111m-110 0a110 70 0 1 0 220 0a110 70 0 1 0 -220 0"/>
+      </circle>
+      <circle r="4" fill="#6be3ff">
+        <animateMotion dur="2.6s" repeatCount="indefinite"
+          path="M144 111m-70 0a70 85 0 1 1 140 0a70 85 0 1 1 -140 0"/>
+      </circle>
+      <circle r="3.5" fill="#ff6bb5">
+        <animateMotion dur="5.5s" repeatCount="indefinite"
+          path="M30 111C30 20 258 202 258 111S30 202 30 111Z"/>
+      </circle>
+    </g>
+  </g>
+
+  <!-- Rising smoke -->
+
+  <g transform="translate(336 32)">
+    <rect width="288" height="222" fill="url(#dusk)"/>
+    <path d="M126 222L140 196H148L162 222Z" fill="#14161f"/>
+    <g filter="url(#smoke)">
+      <circle cy="190" r="6" fill="url(#ember)">
+        <animate attributeName="cx" values="140;148;141;146;140" dur="3s" repeatCount="indefinite"/>
+        <animate attributeName="r" values="7;10;6;9;7" dur="1.7s" repeatCount="indefinite"/>
+      </circle>
+    </g>
+    <circle cx="144" cy="194" r="2.2" fill="#ff8f3c"/>
+  </g>
+
+  <!-- Zoom tunnel -->
+
+  <g transform="translate(640 32)">
+    <rect width="288" height="222" fill="#120d1c"/>
+    <g filter="url(#tunnel)">
+      <animate attributeName="opacity" values="1;0;0;0" calcMode="discrete" dur="0.12s" repeatCount="indefinite"/>
+      <rect x="-14" y="-14" width="28" height="28" rx="5" fill="none" stroke="#ff5f6d" stroke-width="3"
+        transform="translate(144 111)">
+        <animateTransform attributeName="transform" type="rotate" from="0 0 0" to="360 0 0" dur="3s"
+          additive="sum" repeatCount="indefinite"/>
+      </rect>
+      <circle cx="144" cy="111" r="3" fill="#ffe17a"/>
+    </g>
+  </g>
+
+  <!-- Rain on tiles -->
+
+  <g transform="translate(32 304)">
+    <g filter="url(#rain)">
+      <rect width="288" height="222" fill="none"/>
+      <circle r="0">
+        <animate attributeName="r" values="3;0;0" keyTimes="0;0.08;1" dur="1.1s" repeatCount="indefinite"/>
+        <animate attributeName="cx" values="72;201;139;48;233" calcMode="discrete" dur="5.5s"
+          repeatCount="indefinite"/>
+        <animate attributeName="cy" values="64;150;102;171;46" calcMode="discrete" dur="5.5s"
+          repeatCount="indefinite"/>
+      </circle>
+      <circle r="0">
+        <animate attributeName="r" values="3;0;0" keyTimes="0;0.08;1" dur="1.3s" begin="0.5s"
+          repeatCount="indefinite"/>
+        <animate attributeName="cx" values="181;96;252;30;160;118" calcMode="discrete" dur="7.8s" begin="0.5s"
+          repeatCount="indefinite"/>
+        <animate attributeName="cy" values="88;41;181;95;196;140" calcMode="discrete" dur="7.8s" begin="0.5s"
+          repeatCount="indefinite"/>
+      </circle>
+      <circle r="0">
+        <animate attributeName="r" values="2.5;0;0" keyTimes="0;0.08;1" dur="0.9s" begin="0.2s"
+          repeatCount="indefinite"/>
+        <animate attributeName="cx" values="236;114;22;178" calcMode="discrete" dur="3.6s" begin="0.2s"
+          repeatCount="indefinite"/>
+        <animate attributeName="cy" values="118;190;36;24" calcMode="discrete" dur="3.6s" begin="0.2s"
+          repeatCount="indefinite"/>
+      </circle>
+    </g>
+  </g>
+
+  <!-- Marbled ink -->
+
+  <g transform="translate(336 304)">
+    <rect width="288" height="222" fill="#f6efdd"/>
+    <g filter="url(#marble)">
+      <rect width="288" height="222" fill="none"/>
+      <circle cx="100" cy="111" r="5" fill="#24406e">
+        <animate attributeName="r" values="3;6;3" dur="1.9s" repeatCount="indefinite"/>
+      </circle>
+      <circle cx="188" cy="111" r="5" fill="#b8323f">
+        <animate attributeName="r" values="6;3;6" dur="2.3s" repeatCount="indefinite"/>
+      </circle>
+      <circle cx="144" cy="70" r="4" fill="#1f7a6d">
+        <animate attributeName="r" values="2.5;5;2.5" dur="1.7s" repeatCount="indefinite"/>
+      </circle>
+      <circle cx="60" cy="40" r="3" fill="#5b3a7a">
+        <animate attributeName="r" values="2;4;2" dur="2.6s" repeatCount="indefinite"/>
+      </circle>
+      <circle cx="232" cy="180" r="3" fill="#24406e">
+        <animate attributeName="r" values="4;2;4" dur="2.4s" repeatCount="indefinite"/>
+      </circle>
+      <circle cx="144" cy="152" r="4" fill="#d79a2b">
+        <animate attributeName="r" values="5;2.5;5" dur="2.1s" repeatCount="indefinite"/>
+      </circle>
+    </g>
+  </g>
+
+  <!-- Ink bleed -->
+
+  <g transform="translate(640 304)">
+    <rect width="288" height="222" fill="#f4ecd8"/>
+    <g filter="url(#bleed)">
+      <rect width="288" height="222" fill="none"/>
+      <!-- Only the nib is drawn: the line exists in the retained frame alone -->
+      <circle r="2.2" fill="#1f2a5a">
+        <animate attributeName="r" values="2.2;2.2;0;0" keyTimes="0;0.7;0.71;1" dur="8s" repeatCount="indefinite"/>
+        <animateMotion dur="8s" keyPoints="0;1;1" keyTimes="0;0.7;1" calcMode="linear" repeatCount="indefinite"
+          path="M38 150C52 92 74 64 86 74S70 150 80 152 116 92 126 98 112 146 124 148 150 112 160 116 150 150
+            164 150 190 108 200 112 190 152 206 150C226 146 236 96 250 90"/>
+      </circle>
+    </g>
+  </g>
+
+  <g fill="#25243b" font-family="DejaVu Sans" font-size="16" font-weight="bold">
+    <text x="32" y="278">Comet trails</text>
+    <text x="336" y="278">Rising smoke</text>
+    <text x="640" y="278">Zoom tunnel</text>
+    <text x="32" y="550">Rain on tiles</text>
+    <text x="336" y="550">Marbled ink</text>
+    <text x="640" y="550">Ink bleed</text>
+  </g>
+</svg>

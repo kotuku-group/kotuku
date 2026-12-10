@@ -1022,9 +1022,9 @@ static const FieldArray clBlurFXFields[] = {
 
 //********************************************************************************************************************
 
-ERR init_blurfx(void)
+ERR init_blurfx(OBJECTPTR &Class)
 {
-   clBlurFX = objMetaClass::create::global(
+   Class = objMetaClass::create::global(
       fl::BaseClassID(CLASSID::FILTEREFFECT),
       fl::ClassID(CLASSID::BLURFX),
       fl::Name("BlurFX"),
@@ -1034,7 +1034,7 @@ ERR init_blurfx(void)
       fl::Size(sizeof(extBlurFX)),
       fl::Path(MOD_PATH));
 
-   return clBlurFX ? ERR::Okay : ERR::AddClass;
+   return Class ? ERR::Okay : ERR::AddClass;
 }
 
 //********************************************************************************************************************

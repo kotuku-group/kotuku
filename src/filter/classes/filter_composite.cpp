@@ -35,7 +35,7 @@ class extCompositeFX : public extFilterEffect {
    OP Operator = OP::OVER;
    FOM OutputMode = FOM::IMAGE;
    filter_named_input AmountMask { "AmountMask", { .Kind = filter_input_kind::SCALAR_MAP,
-      .ContributesRegion = false, .Optional = true } };
+      .ContributesRegion = false, .Optional = true }, "xvg:amountMask" };
    filter_effect_extension Extension { std::span(&AmountMask, 1) }; // Format follows OutputMode
 
    MCH MaskChannel = MCH::ALPHA;
@@ -634,9 +634,9 @@ static const FieldArray clCompositeFXFields[] = {
 
 //********************************************************************************************************************
 
-ERR init_compositefx(void)
+ERR init_compositefx(OBJECTPTR &Class)
 {
-   clCompositeFX = objMetaClass::create::global(
+   Class = objMetaClass::create::global(
       fl::BaseClassID(CLASSID::FILTEREFFECT),
       fl::ClassID(CLASSID::COMPOSITEFX),
       fl::Name("CompositeFX"),
@@ -646,7 +646,7 @@ ERR init_compositefx(void)
       fl::Size(sizeof(extCompositeFX)),
       fl::Path(MOD_PATH));
 
-   return clCompositeFX ? ERR::Okay : ERR::AddClass;
+   return Class ? ERR::Okay : ERR::AddClass;
 }
 
 //********************************************************************************************************************
@@ -658,8 +658,9 @@ filter_operation describe_compositefx(const extFilterEffect *Effect)
          .Inputs = filter_inputs::DUAL,
          .Primary = filter_input_kind::SCALAR_MAP,
          .Format = filter_surface_format::SCALAR_F32,
-         .Secondary = filter_input_kind::SCALAR_MAP
+         .Secondary = filter_input_kind::SCALAR_MAP,
+         .LocalCoordinates = true
       };
    }
-   return { filter_inputs::DUAL };
+   return { .Inputs = filter_inputs::DUAL, .LocalCoordinates = true };
 }

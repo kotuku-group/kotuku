@@ -132,7 +132,7 @@ end
    assertPixel(bmp, 21, 12, 0, 255, 255)
 end
 
-@Test function DeleteRepairAndClear()
+@Test function DeleteRepairAndRebuild()
    local scene <close>, filter = newScene()
    local producer = filter.new('OffsetFX', { xOffset=4 })
    local consumer = filter.new('OffsetFX', { input=producer, xOffset=6 })
@@ -163,9 +163,11 @@ end
 
    for iteration in {0 to 2} do
       local ids = array<int> { replacement.id, consumer.id, composite.id }
-      check filter.acClear()
+      composite.free()
+      consumer.free()
+      replacement.free()
       for id in values(ids) do
-         assert(obj.find(id) is nil, f'Clear must free effect {id}')
+         assert(obj.find(id) is nil, f'Effect {id} must be freed before rebuilding')
       end
       replacement = filter.new('OffsetFX', { xOffset=2 + iteration })
       consumer = filter.new('OffsetFX', { xOffset=3 })
@@ -184,6 +186,59 @@ end
 
    local bmp <close> = draw(scene)
    assertPixel(bmp, 15, 12, 0, 255, 127)
+end
+
+@Test function DrawSubscriberInvalidatesCachedConsumers()
+   local scene <close>, filter = newScene()
+   local flood = filter.new('FloodFX', { colour='red' })
+   filter.new('OffsetFX', { input=flood })
+
+   local initial <close> = draw(scene)
+   assertPixel(initial, 4, 4, 255, 0, 255)
+
+   do
+      local calls = 0
+      local blue = struct<RGB8> { blue=255, alpha=255 }
+      check flood.subscribe('Draw', function()
+         calls++
+         mGfx.DrawRGBPixel(flood.target, 4, 4, blue)
+      end)
+      defer flood.unsubscribe('Draw') end
+
+      for frame in {0 to 1} do
+         local observed <close> = draw(scene)
+         assert(calls is frame + 1, 'Draw subscribers must run on warm renders')
+         assertPixel(observed, 4, 4, 0, 255, 255)
+      end
+   end
+
+   local unsubscribed <close> = draw(scene)
+   assertPixel(unsubscribed, 4, 4, 255, 0, 255)
+end
+
+@Test function PublishedTargetWritesLeaveCachedPixelsIntact()
+   local scene <close>, filter = newScene()
+   local flood = filter.new('FloodFX', { colour='red' })
+   local initial <close> = draw(scene)
+   assertPixel(initial, 4, 4, 255, 0, 255)
+   local original_target = flood.target
+
+   for frame in {0 to 1} do
+      check flood.target.acClear()
+      local redrawn <close> = draw(scene)
+      assertPixel(redrawn, 4, 4, 255, 0, 255)
+   end
+
+   flood.colour = 'blue'
+   local edited <close> = draw(scene)
+   assertPixel(edited, 4, 4, 0, 255, 255)
+   check original_target.acClear()
+   local redrawn <close> = draw(scene)
+   assertPixel(redrawn, 4, 4, 0, 255, 255)
+
+   filter.new('OffsetFX', { input=flood, xOffset=1 })
+   local extended <close> = draw(scene)
+   assertPixel(extended, 4, 4, 0, 255, 255)
 end
 
 @Test function LongChainReusesReleasedTargets()
@@ -288,10 +343,9 @@ end
    filter.{ width=8192, height=4097 }
    assertRejectedDraw(scene, array<obj> { effect })
 
-   check filter.acClear()
    scene.{ pageWidth=SIZE, pageHeight=SIZE }
    filter.{ width=SIZE, height=SIZE }
-   filter.new('OffsetFX', { xOffset=6 })
+   effect.xOffset = 6
    local repaired <close> = draw(scene)
    assertPixel(repaired, 11, 12, 255, 0, 128)
    assertPixel(repaired, 5, 12, 0, 0, 0)
@@ -360,29 +414,6 @@ end
    assert(last.input is nil and last.mix is nil, 'Deletion must detach dormant references')
    last.mixType = 'Reference'
    assertRejectedDraw(scene, array<obj> { last })
-end
-
-@Test function ReparentingDetachesDependenciesInBothDirections()
-   local scene <close>, filter = newScene()
-   local other_scene <close>, other = newScene()
-   local first = filter.new('OffsetFX', { xOffset=4 })
-   local middle = filter.new('OffsetFX', { xOffset=2 })
-   local last = filter.new('OffsetFX', { xOffset=4 })
-
-   middle.owner = other
-   assert(middle.owner?.id is other.id, 'The effect must become a child of the new filter')
-   assert(last.prev?.id is first.id, 'The old filter must relink its effects')
-   assert(middle.input is nil and last.input is nil, 'Ownership changes must detach both directions')
-   assertBindingRejected(last, middle)
-   assertRejectedDraw(scene, array<obj> { first, last })
-   assertRejectedDraw(other_scene, array<obj> { middle })
-
-   last.input = first
-   middle.sourceType = 'Graphic'
-   local repaired <close> = draw(scene)
-   assertPixel(repaired, 13, 12, 255, 0, 128)
-   local moved <close> = draw(other_scene)
-   assertPixel(moved, 7, 12, 255, 0, 128)
 end
 
 @Test function DuplicateMergeReferencesCanBeReplacedAndDeleted()
@@ -458,7 +489,26 @@ end
    assertPixel(repaired, 18, 12, 0, 0, 0)
 end
 
-@Test function ClearDetachesEffectsWithDeferredDestruction()
+@Test function ReorderingDuringDrawKeepsThePipelineIntact()
+   local scene <close>, filter = newScene()
+   local first = filter.new('OffsetFX', { xOffset=4 })
+   local last = filter.new('OffsetFX', { xOffset=6 })
+   local front_error, back_error
+
+   check first.subscribe('Draw', function()
+      front_error = first.acMoveToFront()
+      back_error = last.acMoveToBack()
+   end)
+   defer first.unsubscribe('Draw') end
+
+   local bmp <close> = draw(scene)
+   assert(front_error is ERR_InUse, 'MoveToFront must return ERR_InUse during rendering')
+   assert(back_error is ERR_InUse, 'MoveToBack must return ERR_InUse during rendering')
+   assert(first.next?.id is last.id and last.prev?.id is first.id, 'Rejected moves must preserve effect order')
+   assertPixel(bmp, 15, 12, 255, 0, 128)
+end
+
+@Test function FilterDestructionDetachesLockedEffects()
    local scene <close>, filter = newScene()
    local locked = filter.new('OffsetFX', { xOffset=4 })
    local last = filter.new('OffsetFX', { xOffset=6 })
@@ -467,15 +517,13 @@ end
       assertPixel(bmp, 15, 12, 255, 0, 128)
    end
 
-   local last_id = last.id
+   local locked_id, last_id = locked.id, last.id
    with locked do
-      check filter.acClear()
-      assert(obj.find(last_id) is nil, 'Unlocked effects must be freed during Clear')
-      filter.new('OffsetFX', { xOffset=2 })
-      local rebuilt <close> = draw(scene)
-      assertPixel(rebuilt, 7, 12, 255, 0, 128)
-      assertPixel(rebuilt, 15, 12, 0, 0, 0)
+      filter.free()
+      assert(obj.find(last_id) is nil, 'Destroying the filter must free unlocked effects immediately')
+      assert(locked.prev is nil and locked.next is nil, 'Destroying the filter must detach locked effects')
    end
+   assert(obj.find(locked_id) is nil, 'The locked effect must be freed on unlock')
 end
 
 @Test function DeletionDuringTargetAllocationDiscardsThePlan()

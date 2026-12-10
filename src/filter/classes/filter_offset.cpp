@@ -164,9 +164,9 @@ static const FieldArray clOffsetFXFields[] = {
 
 //********************************************************************************************************************
 
-ERR init_offsetfx(void)
+ERR init_offsetfx(OBJECTPTR &Class)
 {
-   clOffsetFX = objMetaClass::create::global(
+   Class = objMetaClass::create::global(
       fl::BaseClassID(CLASSID::FILTEREFFECT),
       fl::ClassID(CLASSID::OFFSETFX),
       fl::Name("OffsetFX"),
@@ -176,7 +176,7 @@ ERR init_offsetfx(void)
       fl::Size(sizeof(extOffsetFX)),
       fl::Path(MOD_PATH));
 
-   return clOffsetFX ? ERR::Okay : ERR::AddClass;
+   return Class ? ERR::Okay : ERR::AddClass;
 }
 
 //********************************************************************************************************************

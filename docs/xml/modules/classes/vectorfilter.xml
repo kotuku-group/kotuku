@@ -19,9 +19,11 @@
 <p>Filter pipelines are constructed from effects based on the <class name="FilterEffect">FilterEffect</class> class, such as <class name="CompositeFX">CompositeFX</class> and <class name="FloodFX">FloodFX</class>. Construct a new pipeline by creating effect objects and placing them under the ownership of the VectorFilter that will be supporting them.  The VectorFilter will detect the filter objects and they will be processed in the order in which they are added.  It is most optimal to create each pipeline in advance, and a new VectorFilter object should be created for each pipeline as necessary.</p>
 <p>Each reference must name an earlier effect owned by the same filter.  Before drawing the pipeline, the renderer validates the inputs and effect order.  If validation fails, it logs the affected effect and omits the filter's output.  The last effect supplies the rendered result.  Use <class name="MergeFX">MergeFX</class> to combine multiple branches.</p>
 <p>For effects that support parameter maps, use <code>SetKey</code> with <code>effect.parameter</code>.  Identify the effect by its unique object name or by its numeric object ID prefixed with <code>#</code>. <code>GetKey</code> returns the canonical binding.  Pass an empty key to list configured bindings by effect ID.</p>
+<p><class name="FilterCurve">FilterCurve</class> objects owned by the filter define reusable curve profiles that effects can share.  Their parameters are addressed through the filter with <code>curve.path</code>, and through an effect's curve slot with <code>effect.slot.path</code>, e.g. <code>noise.OctaveProfile.rings.frequency</code>.</p>
 <p>The filter's output is composited into the target with the blend mode resolved for the client vector, as described for <class name="Vector" field="ColourSpace">Vector.ColourSpace</class>, and the filter's <fl>Opacity</fl> is applied at the same time.  The filter's own <fl>ColourSpace</fl> governs effect processing only and does not affect how the output is composited.</p>
 <p>Effects can read content that lies beyond the edges of the page, within the filter region, so a filtered vector that touches or crosses a page edge is processed as if the page were larger.  Samples outside of the filter region are transparent black.  The output is clipped to the page and any clipping imposed by container viewports.</p>
 <p>If the processing region or the pipeline exceeds an internal resource limit, the renderer logs the failure and omits the filter output.  Processing margins are preserved for successful renders.</p>
+<p>A pipeline can also be drawn independently of any vector.  <method>RenderTo</method> draws the result into a bitmap, and <method>Evaluate</method> reads it as floating point samples, which includes the scalar fields and vector maps produced by numerical effects.  These methods allow a filter to serve as a general purpose image and field processor, for instance to bake textures, height maps and distance fields in advance.</p>
 <p>It is important to note that filter effects are CPU intensive tasks and real-time performance may be disappointing. If this is an issue, consider pre-rendering the filter effects in advance and caching the results in memory or files.</p>
 <p>It is a requirement that VectorFilter objects are owned by the <class name="VectorScene">VectorScene</class> they are targeting.</p></description>
     <source>
@@ -31,15 +33,8 @@
 
   <actions>
     <action>
-      <name>Clear</name>
-      <comment>Removes all filter effects and releases their working storage.</comment>
-      <prototype>ERR acClear(*Object)</prototype>
-      <tiriPrototype>err = Object.acClear()</tiriPrototype>
-    </action>
-
-    <action>
       <name>GetKey</name>
-      <comment>Read the parameter maps bound to the filter's effects.</comment>
+      <comment>Read the parameter maps bound to the filter's effects, or the parameters of its curves.</comment>
       <prototype>ERR acGetKey(*Object, std::string_view Key, std::string &amp;Value)</prototype>
       <tiriPrototype>err, str = Object.acGetKey(Key:str)</tiriPrototype>
       <input>
@@ -47,14 +42,16 @@
         <param type="STRING" name="Value">Pointer to a buffer space large enough to hold the retrieved value.</param>
       </input>
       <description>
-<p>GetKey reports parameter maps on behalf of the filter's effects, so that a binding can be read without first acquiring the effect.  The Key takes the form <code>effect.parameter</code>, where the effect is identified by its unique object name or by its numeric object ID prefixed with <code>#</code>, e.g. <code>bricks.JointWidth</code> or <code>#4021.jointWidth</code>.  The Key is split at its last full stop, so effect names that contain a full stop are permitted.  Effect names and parameter names are case-insensitive.</p>
+<p>GetKey reports parameter maps on behalf of the filter's effects, so that a binding can be read without first acquiring the effect.  The Key takes the form <code>effect.parameter</code>, where the effect is identified by its unique object name or by its numeric object ID prefixed with <code>#</code>, e.g. <code>bricks.JointWidth</code> or <code>#4021.jointWidth</code>.  The Key is first split at its last full stop, so effect names that contain a full stop are permitted.  Effect names and parameter names are case-insensitive.</p>
 <p>The binding is returned in the canonical form described for <class name="FilterEffect" method="GetKey">FilterEffect.GetKey()</class>, e.g. <code>in=SourceGraphic min=2 max=12</code>.</p>
-<p>Pass an empty Key to retrieve a comma-separated list of every binding in the filter, e.g. <code>#4021.JointWidth,#4021.HueJitter,#4025.Jitter</code>.  Each entry names the effect by object ID and the parameter by field name, and can be used as a Key.  The list is empty if no parameters are bound.</p>
+<p>Curve parameters are read with the key forms described for <action>SetKey</action>, and are returned as described for <class name="FilterCurve" method="GetKey">FilterCurve.GetKey()</class>.</p>
+<p>Pass an empty Key to retrieve a comma-separated list of every binding in the filter, e.g. <code>#4021.JointWidth,#4021.HueJitter,#4025.Jitter</code>.  Each entry names the effect by object ID and the parameter by field name, and can be used as a Key.  The parameter maps of the filter's curves follow, each named by the curve's object ID and the canonical path of the parameter, e.g. <code>#4030.rings.shape</code>.  The list is empty if no parameters are bound.</p>
       </description>
       <result>
         <error code="Okay">Operation successful.</error>
         <error code="Search">No effect matches the reference, or the named parameter has no binding.</error>
         <error code="NoSupport">The effect does not support a parameter map for the named parameter.</error>
+        <error code="FieldNotSet">The effect's curve slot has no curve.</error>
         <error code="NullArgs">The Key has no full stop, or the effect or parameter part is empty.</error>
         <error code="InvalidValue">The effect name is ambiguous, or the object ID does not refer to an effect of this filter.</error>
       </result>
@@ -62,7 +59,7 @@
 
     <action>
       <name>SetKey</name>
-      <comment>Bind a parameter map to a parameter of one of the filter's effects, or remove an existing binding.</comment>
+      <comment>Bind a parameter map to a parameter of one of the filter's effects, or configure one of its curves.</comment>
       <prototype>ERR acSetKey(*Object, std::string_view Key, std::string_view Value)</prototype>
       <tiriPrototype>err = Object.acSetKey(Key:str, Value:str)</tiriPrototype>
       <input>
@@ -70,10 +67,11 @@
         <param type="STRVIEW" name="Value">The string value to associate with Key.</param>
       </input>
       <description>
-<p>SetKey configures parameter maps on behalf of the filter's effects, which is convenient when the effects are identified by name.  The Key takes the form <code>effect.parameter</code>, where the effect is identified by its unique object name or by its numeric object ID prefixed with <code>#</code>, e.g. <code>bricks.JointWidth</code> or <code>#4021.jointWidth</code>.  The Key is split at its last full stop, so effect names that contain a full stop are permitted.  Effect names and parameter names are case-insensitive.</p>
+<p>SetKey configures parameter maps on behalf of the filter's effects, which is convenient when the effects are identified by name.  The Key takes the form <code>effect.parameter</code>, where the effect is identified by its unique object name or by its numeric object ID prefixed with <code>#</code>, e.g. <code>bricks.JointWidth</code> or <code>#4021.jointWidth</code>.  The Key is first split at its last full stop, so effect names that contain a full stop are permitted.  Effect names and parameter names are case-insensitive.</p>
 <p>The Value and the behaviour of the binding are identical to <class name="FilterEffect" method="SetKey">FilterEffect.SetKey()</class>, which describes the settings in full.  For example, the following binds the joint width of a paving effect to the red channel of an earlier effect:</p>
 <pre>filter.acSetKey('bricks.JointWidth', 'in=noise min=1 max=6 channel=red')</pre>
 <p>Pass an empty Value or <code>none</code> to remove the binding.  Use <action>GetKey</action> to read a binding back in canonical form.</p>
+<p>If the Key does not name a parameter map of an effect, it can address the parameters of a <class name="FilterCurve">FilterCurve</class> in one of two forms.  <code>effect.slot.path</code> forwards <code>slot.path</code> to <class name="FilterEffect" method="SetKey">FilterEffect.SetKey()</class>, which passes the path to the curve bound to the named curve slot of the effect, e.g. <code>noise.OctaveProfile.rings.frequency</code>. <code>curve.path</code> addresses a curve owned by the filter by its name or by its numeric object ID prefixed with <code>#</code>.  The path and the Value are interpreted as described for <class name="FilterCurve" method="SetKey">FilterCurve.SetKey()</class>.</p>
       </description>
       <result>
         <error code="Okay">Operation successful.</error>
@@ -81,6 +79,7 @@
         <error code="Search">No effect matches the reference, or the &lt;code&gt;in&lt;/code&gt; setting names an unknown effect.</error>
         <error code="NoSupport">The effect does not support a parameter map for the named parameter.</error>
         <error code="OutOfRange">An endpoint lies outside the parameter's permitted range.</error>
+        <error code="FieldNotSet">The effect's curve slot has no curve.</error>
         <error code="Syntax">The Value is malformed.</error>
         <error code="NullArgs">The Key has no full stop, or the effect or parameter part is empty.</error>
         <error code="InvalidValue">The effect reference is ambiguous or not an effect of this filter, or the Value is invalid.</error>
@@ -88,6 +87,78 @@
     </action>
 
   </actions>
+
+  <methods>
+    <method>
+      <name>Evaluate</name>
+      <comment>Computes the pipeline's result as an array of floating point samples, without a scene.</comment>
+      <prototype>ERR vf::Evaluate(OBJECTPTR Object, INT Width, INT Height, objBitmap * Source, std::span&lt;float&gt; Samples)</prototype>
+      <tiriPrototype>err = Evaluate(Width:num, Height:num, Source:obj, Samples:array)</tiriPrototype>
+      <input>
+        <param type="INT" name="Width">Width of the output area in pixels, from 1 to 65535.</param>
+        <param type="INT" name="Height">Height of the output area in pixels, from 1 to 65535.</param>
+        <param type="objBitmap *" name="Source">Optional packed 32-bit bitmap for <code>SourceGraphic</code> and <code>SourceAlpha</code>, aligned to the top-left.</param>
+        <param type="std::span&lt;float&gt;" name="Samples">Receives the result, in rows of <code>Width</code> pixels.</param>
+      </input>
+      <description>
+<p>Evaluate draws the pipeline off-scene, as described for <method>RenderTo</method>, over an output area of <code>Width</code> x <code>Height</code> pixels, and copies the result of the last effect into <code>Samples</code>.  This is the means of reading numerical results such as scalar fields and vector maps, and the last effect can produce any result format.</p>
+<p>Samples are stored in rows from the top-left of the output area, with <code>Width</code> pixels per row and no padding.  The number of floats per pixel depends on the result format of the last effect:</p>
+<list type="bullet">
+<li>A scalar field stores one float per pixel.</li>
+<li>A vector map stores two floats per pixel, X followed by Y.</li>
+<li>An RGBA image stores four floats per pixel in red, green, blue and alpha order.  The values range from 0 to 1, with
+straight alpha and sRGB encoded colour.</li>
+</list>
+<p><code>Samples</code> must hold exactly <code>Width * Height</code> times the number of floats per pixel.  Image pixels that lie outside of the filter region or the last effect's subregion are transparent black.  Numerical pixels outside of those areas hold the last effect's clipping value, which is NaN for most effects and zero for effects that fill their output, such as <class name="FlowFX">FlowFX</class> and <class name="ScatterFX">ScatterFX</class>.</p>
+<p>The following reads a 64 x 64 scalar field:</p>
+<pre>local field = array&lt;float, 64 * 64&gt;
+check filter.mtEvaluate(64, 64, nil, field)
+</pre>
+      </description>
+      <result>
+        <error code="Okay">Operation successful.</error>
+        <error code="Args"><code>Samples</code> does not hold exactly the number of floats that the result requires.</error>
+        <error code="OutOfRange"><code>Width</code> or <code>Height</code> is outside of the permitted range.</error>
+        <error code="FieldNotSet">The filter has no effects.</error>
+        <error code="AllocMemory">The output area exceeds the filter's storage limits.</error>
+        <error code="NotInitialised">The filter has not been initialised.</error>
+        <error code="NullArgs">Function call missing argument value(s)</error>
+        <error code="InvalidObject"><code>Source</code> is not a packed 32-bit bitmap with 8-bit channels.</error>
+        <error code="Recursion">The filter is already drawing.</error>
+      </result>
+      <tags>mutates-input</tags>
+    </method>
+
+    <method>
+      <name>RenderTo</name>
+      <comment>Draws the pipeline into a bitmap, without a scene.</comment>
+      <prototype>ERR vf::RenderTo(OBJECTPTR Object, objBitmap * Target, objBitmap * Source)</prototype>
+      <tiriPrototype>err = RenderTo(Target:obj, Source:obj)</tiriPrototype>
+      <input>
+        <param type="objBitmap *" name="Target">A packed 32-bit bitmap that receives the result.  Its dimensions define the output area.</param>
+        <param type="objBitmap *" name="Source">Optional.  A packed 32-bit bitmap that supplies <code>SourceGraphic</code> and <code>SourceAlpha</code>.</param>
+      </input>
+      <description>
+<p>RenderTo draws the filter pipeline independently of any vector, and replaces the content of <code>Target</code> with the result. This allows a filter to be used as a general purpose image processor, for instance to bake textures, height maps and normal maps in advance.  The filter must be initialised, but it does not need to be referenced by a vector and the <class name="VectorScene">VectorScene</class> that owns it is not drawn.</p>
+<p>The dimensions of <code>Target</code> define the output area, and the user space of the pipeline maps one-to-one to its pixels from the top-left corner.  The output area also serves as the bounding box of the client, so the default filter region of an SVG filter extends 10% beyond each side of the bitmap.  Effects are processed as they would be for a vector at (0, 0) of the same size on a page with the dimensions of <code>Target</code>, including processing margins beyond its edges.</p>
+<p>If a <code>Source</code> bitmap is provided, its pixels supply <code>SourceGraphic</code> and <code>SourceAlpha</code>, aligned to the top-left of the output area.  Its clipping region is respected and its colour space and alpha representation are converted as necessary.  Without a <code>Source</code>, <code>SourceGraphic</code> is transparent.  <code>BackgroundImage</code> and <code>BackgroundAlpha</code> are always transparent.  <code>Source</code> and <code>Target</code> can refer to the same bitmap.</p>
+<p>Every pixel within the clipping region of <code>Target</code> is replaced, including transparent results.  The <fl>Opacity</fl> of the filter is not applied.  The colour space and premultiplied state of <code>Target</code> are respected.</p>
+<p>The last effect must produce an image.  Use <method>Evaluate</method> to read pipelines that produce numerical results.</p>
+      </description>
+      <result>
+        <error code="Okay">Operation successful.</error>
+        <error code="NoSupport">The last effect produces a numerical result.</error>
+        <error code="OutOfRange">The dimensions of <code>Target</code> are outside of the permitted range.</error>
+        <error code="FieldNotSet">The filter has no effects.</error>
+        <error code="AllocMemory">The output area exceeds the filter's storage limits.</error>
+        <error code="NotInitialised">The filter has not been initialised.</error>
+        <error code="NullArgs">Function call missing argument value(s)</error>
+        <error code="InvalidObject"><code>Target</code> or <code>Source</code> is not a packed 32-bit bitmap with 8-bit channels.</error>
+        <error code="Recursion">The filter is already drawing.</error>
+      </result>
+    </method>
+
+  </methods>
 
   <fields>
     <field>
@@ -124,7 +195,7 @@
       <access read="G">Get</access>
       <type>STRING</type>
       <description>
-<p>The fragment contains complete elements in pipeline order, including primitive bounds, input references and any required Kōtuku extensions.  Embed it in an SVG filter element with the required Kōtuku and XLink namespace declarations.  Result names are derived from the authored pipeline order and are local to this fragment. Parameter maps are included as <code>xvg:param</code> children, with the same result names used for their sources.</p>
+<p>The fragment contains complete elements in pipeline order, including primitive bounds, input references and any required Kōtuku extensions.  Embed it in an SVG filter element with the required Kōtuku and XLink namespace declarations.  Result names are derived from the authored pipeline order and are local to this fragment. Parameter maps are included as <code>xvg:param</code> children, with the same result names used for their sources. Shared curves are included as <code>xvg:curve</code> definitions before the primitives that reference them.</p>
 <p>An unsupported effect or resource returns <code>ERR::NoSupport</code>.  File-backed resources must have a document-relative reference.  A vector source must be a named definition in the filter's scene.  A broken input binding returns an error.  An empty filter produces an empty fragment.</p>
       </description>
       <tags>caller-owns-result</tags>
@@ -144,11 +215,11 @@
 
     <field>
       <name>Inherit</name>
-      <comment>Inherit attributes from a VectorFilter referenced here.</comment>
+      <comment>Reference to another VectorFilter for attribute inheritance.</comment>
       <access read="R" write="S">Read/Set</access>
       <type class="VectorFilter">*VectorFilter</type>
       <description>
-<p>Attributes can be inherited from another filter by referencing that gradient in this field.  This feature is provided primarily for the purpose of simplifying SVG compatibility and its use may result in an unnecessary performance penalty.</p>
+<p>This field is provided for SVG filter compatibility.</p>
       </description>
     </field>
 

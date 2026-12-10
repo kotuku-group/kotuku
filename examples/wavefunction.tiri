@@ -1,43 +1,215 @@
 #!/usr/bin/env origo
 --[[
-WaveFunction Demonstration
+This WaveFunction renderer demonstrates how to implement a custom filter in Tiri and integrate with other filtering
+effects.  This is generally not performant enough for live rendering, but satisfactory for generating stored texture
+maps.
 --]]
 
    import 'gui', 'gui/window', 'gui/combobox', 'gui/slider'
-   include 'vector'
+   include 'vector', 'filter'
 
-   local win, viewport, waveFunction, waveVP, rect, filter, text
-   config = { n = 3, l = 2, m = 1, scale = 0.2 }
+   BOHR_RADIUS <const> = 5.29177210903e-11 * 1e12 -- Picometres
+   local cache = { resolution = 0 }
 
-function updateText()
-   text.string = 'L: ' .. config.l .. ' < N\nM: -L >= ' .. config.m .. ' <= L\nN: ' .. config.n .. '\nScale: ' .. string.format('%.2f', config.scale)
+----------------------------------------------------------------------------------------------------------------------
+-- The Laguerre polynomial supplies the radial nodes and the Legendre polynomial supplies the angular nodes.
+
+function associated_laguerre(Degree, Alpha, X)
+   if Degree is 0 then return 1 end
+
+   local previous, current = 1, 1 + Alpha - X
+   for i in {2 to Degree + 1} do
+      local next_value = ((2 * i - 1 + Alpha - X) * current - (i - 1 + Alpha) * previous) / i
+      previous, current = current, next_value
+   end
+   return current
+end
+
+function associated_legendre(Degree, Order, X)
+   -- Match std::assoc_legendre, whose diagonal term has no Condon-Shortley phase.
+   local diagonal = 1
+   local sine = math.sqrt(math.max(0, 1 - X * X))
+   for i in {0 to Order} do
+      diagonal *= (2 * i + 1) * sine
+   end
+   if Degree is Order then return diagonal end
+
+   local previous, current = diagonal, X * (2 * Order + 1) * diagonal
+   for i in {Order + 2 to Degree + 1} do
+      local next_value = ((2 * i - 1) * X * current - (i + Order - 1) * previous) / (i - Order)
+      previous, current = current, next_value
+   end
+   return current
+end
+
+function factorial(Value)
+   local result = 1
+   for i in {1 to Value + 1} do result *= i end
+   return result
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+function wave_parameters(Effect)
+   local n = math.floor(tonumber(Effect.getKey('N')))
+   local l = math.min(math.floor(tonumber(Effect.getKey('L'))), n - 1)
+   local m = math.min(math.floor(tonumber(Effect.getKey('M'))), l)
+   return n, l, m, tonumber(Effect.getKey('Scale'))
+end
+
+function compute_wavefunction(Resolution, N, L, M, Scale)
+   local half = Resolution / 2
+   local count = half * half
+   local samples = array.new('double', count)
+   local radius = N * Scale * BOHR_RADIUS
+   local radial_factor = math.sqrt((2 / radius) ** 3 * factorial(N - L - 1) / (2 * N * factorial(N + L)))
+   local angular_factor = (-1) ** M * math.sqrt(
+      (2 * L + 1) * factorial(L - M) / (4 * math.pi * factorial(L + M)))
+
+   -- As in WaveFunctionFX, generate one quadrant with a half-sample bias at the centre.
+   local peak = 0
+   for y in {0 to half} do
+      local py = -2 * (half - y)
+      for x in {0 to half} do
+         local px = -2 * (half - x)
+         local r = math.sqrt(px * px + py * py)
+         local p = 2 * r / radius
+         local laguerre = associated_laguerre(N - L - 1, 2 * L + 1, p)
+         local radial = radial_factor * math.exp(-p * 0.5) * p ** L * laguerre
+         local theta = math.atan2(px, py)
+         local magnitude = math.abs(radial * angular_factor * associated_legendre(L, M, math.cos(theta)))
+         samples[y * half + x] = magnitude
+         peak = math.max(peak, magnitude)
+      end
+   end
+
+   local greys = array.new('byte', count)
+   local divisor = peak > 0 ? peak : 1
+   for i in {0 to count} do
+      greys[i] = math.min(samples[i] / divisor, 1) * 255
+   end
+   return greys
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Map a pixel centre back into the square grid, folding both halves onto the stored quadrant.
+
+function sample_position(Pixel, Offset, Zoom, Resolution)
+   local position = (Pixel + 0.5 - Offset) / Zoom - 0.5
+   return math.max(0, math.min(position, Resolution - 1 - position, Resolution / 2 - 1))
+end
+
+function draw_wavefunction(Effect, Source, Target, Left, Top, Right, Bottom)
+   local width, height = Right - Left, Bottom - Top
+   local resolution = math.floor(math.min(width, height) / 2) * 2
+   if resolution < 2 then return end
+
+   local n, l, m, scale = wave_parameters(Effect)
+   if cache.resolution != resolution or cache.n != n or cache.l != l or cache.m != m or cache.scale != scale then
+      cache = { resolution = resolution, n = n, l = l, m = m, scale = scale,
+         greys = compute_wavefunction(resolution, n, l, m, scale) }
+   end
+
+   -- Centre and slice the square plot to fill the rectangle, as the original ARF_SLICE setting did.
+   local zoom = math.max(width, height) / resolution
+   local half = resolution / 2
+   local greys = cache.greys
+   local stride = Target.lineWidth
+   local format = Target.colourFormat
+   local red, green, blue = format.redPos / 8, format.greenPos / 8, format.bluePos / 8
+   local row = array.new('byte', width * 4)
+   row.fill(255)
+
+   if zoom is 1 then
+      -- An even square maps pixel centres directly onto the stored quadrant.
+      for y in {0 to height} do
+         local base = math.min(y, resolution - 1 - y) * half
+         for x in {0 to width} do
+            local grey = greys[base + math.min(x, resolution - 1 - x)]
+            local pixel = x * 4
+            row[pixel + red], row[pixel + green], row[pixel + blue] = grey, grey, grey
+         end
+
+         check Target.acSeek((Top + y) * stride + Left * 4, SEEK_START)
+         check Target.acWrite(row)
+      end
+      return
+   end
+
+   local x_offset = math.round((width - resolution * zoom) / 2)
+   local y_offset = math.round((height - resolution * zoom) / 2)
+   local left_columns = array.new('int', width)
+   local right_columns = array.new('int', width)
+   local weights = array.new('double', width)
+   for x in {0 to width} do
+      local sx = sample_position(x, x_offset, zoom, resolution)
+      local x0 = math.floor(sx)
+      left_columns[x] = x0
+      right_columns[x] = math.min(x0 + 1, half - 1)
+      weights[x] = sx - x0
+   end
+
+   for y in {0 to height} do
+      local sy = sample_position(y, y_offset, zoom, resolution)
+      local y0 = math.floor(sy)
+      local y1 = math.min(y0 + 1, half - 1)
+      local fy = sy - y0
+      local top_row, bottom_row = y0 * half, y1 * half
+
+      for x in {0 to width} do
+         local x0, x1, fx = left_columns[x], right_columns[x], weights[x]
+         local upper = greys[top_row + x0] * (1 - fx) + greys[top_row + x1] * fx
+         local lower = greys[bottom_row + x0] * (1 - fx) + greys[bottom_row + x1] * fx
+         local grey = upper * (1 - fy) + lower * fy + 0.5 -- Byte stores truncate.
+         local pixel = x * 4
+         row[pixel + red], row[pixel + green], row[pixel + blue] = grey, grey, grey
+      end
+
+      check Target.acSeek((Top + y) * stride + Left * 4, SEEK_START)
+      check Target.acWrite(row)
+   end
 end
 
 ----------------------------------------------------------------------------------------------------------------------
 
    win = gui.window({ title='Wave Function Demo', insideWidth=1024, insideHeight=800 })
-
-   viewport = win.clientViewport({
-      aspectRatio = ARF_MEET
-   })
+   viewport = win.clientViewport({ aspectRatio=ARF_MEET })
 
    filter = viewport.scene.new('VectorFilter', {
-      x = 0, y = 0, width = 1, height = 1, units = VUNIT_BOUNDING_BOX
+      x=0, y=0, width=1, height=1, units=VUNIT_BOUNDING_BOX
    })
 
-   waveFunction = filter.new('WaveFunctionFX', {
-      n = config.n, l = config.l, m = config.m, scale = config.scale,
-      colourMap = 'cmap:plasma', resolution = 0,
-      aspectRatio = ARF_X_MID|ARF_Y_MID|ARF_SLICE
+   wave_function = filter.new('CustomFX', {
+      parameterDef = [[
+         <parameters>
+            <param name="N" type="number" default="3" min="1" max="10"/>
+            <param name="L" type="number" default="2" min="0" max="10"/>
+            <param name="M" type="number" default="1" min="0" max="10"/>
+            <param name="Scale" type="number" default="0.2" min="0.05" max="2"/>
+         </parameters>
+      ]],
+      drawCallback = draw_wavefunction
    })
 
-   viewport.scene.mtAddDef('wavefunction', filter)
+   colour_map = filter.new('GradientMapFX', { channel=MCH_RED, colourMap='cmap:plasma' })
+   check viewport.scene.mtAddDef('wavefunction', filter)
 
-   waveVP = viewport.new('VectorViewport', { x = 0, y = 20, xOffset = 0, yOffset=0, overflow='hidden' })
-   rect = waveVP.new('VectorRectangle', { x = 0, y = 0, width='100%', height='100%', filter='url(#wavefunction)' })
-   text = waveVP.new('VectorText', { x=10, y=30, string='N', fill='white', face='Source Sans Pro', fontSize=14 })
+   wave_vp = viewport.new('VectorViewport', { x=0, y=20, xOffset=0, yOffset=0, overflow='hidden', buffered=true })
+   rect = wave_vp.new('VectorRectangle', { x=0, y=0, width='100%', height='100%', filter='url(#wavefunction)' })
+   text = wave_vp.new('VectorText', { x=10, y=30, string='N', fill='white', face='Source Sans Pro', fontSize=14 })
 
-   cmbColours = gui.combobox({
+function update_text()
+   local n, l, m, scale = wave_parameters(wave_function)
+   text.string = f'N: {n}\nL: {l}\nM: {m}\n' .. string.format('Scale: %.2f', scale)
+end
+
+function set_parameter(Name, Value)
+   check wave_function.acSetKey(Name, tostring(Value))
+   update_text()
+   check wave_vp.scene.surface.mtScheduleRedraw()
+end
+
+   cmb_colours = gui.combobox({
       target = viewport,
       label  = 'Colour Map:',
       text   = 'Plasma',
@@ -48,95 +220,66 @@ end
          { label='Flare' }, { label='Crest' }, { label='Viridis' }, { label='Plasma' }, { label='Inferno' } },
       events = {
          activate = function(Item:table!)
-            waveFunction.colourMap = 'cmap:' .. Item.label.lower()
-            waveVP.scene.surface.mtScheduleRedraw()
+            colour_map.colourMap = 'cmap:' .. Item.label.lower()
+            check wave_vp.scene.surface.mtScheduleRedraw()
          end
       }
    })
 
-   slL = gui.slider({
+   sl_l = gui.slider({
       target = viewport,
       label  = 'L:',
-      value  = waveFunction.l,
+      value  = tonumber(wave_function.getKey('L')),
       min    = 1,
       max    = 10,
-      x      = cmbColours.viewport.x + cmbColours.viewport.width + 10,
+      x      = cmb_colours.viewport.x + cmb_colours.viewport.width + 10,
       y      = 10,
       events = {
-         activate = function(Value)
-            config.l = math.floor(Value + 0.5)
-            waveFunction.l = config.l
-            waveFunction.n = config.n
-            waveFunction.m = config.m
-            updateText()
-            waveVP.scene.surface.mtScheduleRedraw()
-         end
+         activate = function(Value) set_parameter('L', math.round(Value)) end
       }
    })
 
-   slM = gui.slider({
+   sl_m = gui.slider({
       target = viewport,
       label  = 'M:',
-      value  = waveFunction.m,
+      value  = tonumber(wave_function.getKey('M')),
       min    = 0,
       max    = 10,
-      x      = slL.viewport.x + slL.viewport.width + 10,
+      x      = sl_l.viewport.x + sl_l.viewport.width + 10,
       y      = 10,
       events = {
-         activate = function(Value)
-            config.m = math.floor(Value + 0.5)
-            waveFunction.l = config.l
-            waveFunction.n = config.n
-            waveFunction.m = config.m
-            updateText()
-            waveVP.scene.surface.mtScheduleRedraw()
-         end
+         activate = function(Value) set_parameter('M', math.round(Value)) end
       }
    })
 
-   slN = gui.slider({
+   sl_n = gui.slider({
       target = viewport,
       label  = 'N:',
-      value  = waveFunction.n,
+      value  = tonumber(wave_function.getKey('N')),
       min    = 2,
       max    = 10,
-      x      = slM.viewport.x + slM.viewport.width + 10,
+      x      = sl_m.viewport.x + sl_m.viewport.width + 10,
       y      = 10,
       events = {
-         activate = function(Value)
-            config.n = math.floor(Value + 0.5)
-            waveFunction.l = config.l
-            waveFunction.n = config.n
-            waveFunction.m = config.m
-            updateText()
-            waveVP.scene.surface.mtScheduleRedraw()
-         end
+         activate = function(Value) set_parameter('N', math.round(Value)) end
       }
    })
 
-   slScale = gui.slider({
+   sl_scale = gui.slider({
       target = viewport,
       label  = 'Scale:',
-      value  = waveFunction.scale,
+      value  = tonumber(wave_function.getKey('Scale')),
       min    = 0.05,
       max    = 2,
-      x      = slN.viewport.x + slN.viewport.width + 10,
+      x      = sl_n.viewport.x + sl_n.viewport.width + 10,
       y      = 10,
       events = {
-         activate = function(Value)
-            config.scale = Value
-            waveFunction.l = config.l
-            waveFunction.n = config.n
-            waveFunction.m = config.m
-            waveFunction.scale = config.scale
-            updateText()
-            waveVP.scene.surface.mtScheduleRedraw()
-         end
+         activate = function(Value) set_parameter('Scale', Value) end
       }
    })
 
-   waveVP.y = cmbColours.viewport.y + cmbColours.viewport.height + 12
-   updateText()
+   wave_vp.y = cmb_colours.viewport.y + cmb_colours.viewport.height + 12
+   update_text()
 
    win.show()
    processing.sleep()

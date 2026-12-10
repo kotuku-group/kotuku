@@ -11,32 +11,47 @@ filter_operation describe_filter_operation(const extFilterEffect *Effect)
    const auto class_id = ((extFilterEffect *)Effect)->classID();
 
 #ifdef UNIT_TESTS
-   if (class_id IS CLASSID(kt::strihash(glFilterSurfaceTestClass))) return { GENERATOR };
+   // Test effects run arbitrary closures, so they are drawn on every pass in the same way as CustomFX.
+   if (class_id IS CLASSID(kt::strihash(glFilterSurfaceTestClass))) return { .Inputs = GENERATOR, .Cacheable = false };
 #endif
 
    switch (class_id) {
       case CLASSID::BLURFX:         return describe_blurfx(Effect);
+      case CLASSID::GABORFX:        return describe_gaborfx(Effect);
       case CLASSID::CELLULARFX:     return describe_cellularfx(Effect);
+      case CLASSID::CELLSTRUCTUREFX: return describe_cellstructurefx(Effect);
+      case CLASSID::CONTOURFX:       return describe_contourfx(Effect);
       case CLASSID::CHANNELFX:      return describe_channelfx(Effect);
-      case CLASSID::COLOURFX:       return { SINGLE };
+      case CLASSID::COLOURFX:       return { .Inputs = SINGLE, .LocalCoordinates = true };
       case CLASSID::COMPOSITEFX:    return describe_compositefx(Effect);
       case CLASSID::CONVOLVEFX:     return describe_convolvefx(Effect);
+      case CLASSID::CUSTOMFX:
+         return {
+            .Inputs = SINGLE,
+            .Sampling = [](const filter_step &) -> filter_sampling {
+               return { filter_access::FULL_INPUT, filter_sampling::UNBOUNDED, filter_sampling::UNBOUNDED, true };
+            },
+            .InputRegion = false,
+            .Cacheable = false
+         };
       case CLASSID::DISPLACEMENTFX: return describe_displacementfx(Effect);
       case CLASSID::EDGEFX:         return describe_edgefx(Effect);
-      case CLASSID::FLOODFX:        return { GENERATOR };
+      case CLASSID::FEEDBACKFX:     return describe_feedbackfx(Effect);
+      case CLASSID::FLOODFX:        return { .Inputs = GENERATOR, .LocalCoordinates = true };
       case CLASSID::FLOWFX:         return describe_flowfx(Effect);
       case CLASSID::GRADIENTMAPFX:
          return {
             .Inputs = SINGLE,
             .Primary = filter_input_kind::SCALAR_MAP,
-            .Format = filter_surface_format::RGBA8
+            .Format = filter_surface_format::RGBA8,
+            .LocalCoordinates = true
          };
       case CLASSID::HALFTONEFX:     return describe_halftonefx(Effect);
       case CLASSID::IMAGEFX:        return describe_imagefx(Effect);
       case CLASSID::LIGHTINGFX:     return describe_lightingfx(Effect);
       case CLASSID::LOOKUPFX:       return describe_lookupfx(Effect);
       case CLASSID::MATHFX:         return describe_mathfx(Effect);
-      case CLASSID::MERGEFX:        return { MERGE };
+      case CLASSID::MERGEFX:        return { .Inputs = MERGE, .LocalCoordinates = true };
       case CLASSID::MORPHOLOGYFX:   return describe_morphfx(Effect);
       case CLASSID::MOTIONBLURFX:   return describe_motionblurfx(Effect);
       case CLASSID::OFFSETFX:       return describe_offsetfx(Effect);
@@ -44,7 +59,7 @@ filter_operation describe_filter_operation(const extFilterEffect *Effect)
       case CLASSID::PERCENTILEFX:   return describe_percentilefx(Effect);
       case CLASSID::RADIALBLURFX:   return describe_radialblurfx(Effect);
       case CLASSID::REFRACTIONFX:   return describe_refractionfx(Effect);
-      case CLASSID::REMAPFX:        return { SINGLE };
+      case CLASSID::REMAPFX:        return describe_remapfx(Effect);
       case CLASSID::SCATTERFX:      return describe_scatterfx(Effect);
       case CLASSID::SOURCEFX:       return describe_sourcefx(Effect);
       case CLASSID::SYMMETRYFX:     return describe_symmetryfx(Effect);
@@ -52,22 +67,24 @@ filter_operation describe_filter_operation(const extFilterEffect *Effect)
          return {
             .Inputs = SINGLE,
             .InputFormat = true,
-            .InputRegion = false
+            .InputRegion = false,
+            .LocalCoordinates = true,
+            .PropagatesNormalMap = true
          };
       case CLASSID::TURBULENCEFX:   return describe_turbulencefx(Effect);
-      case CLASSID::WAVEFUNCTIONFX: return describe_wavefunctionfx(Effect);
       case CLASSID::WEAVEFX:        return describe_weavefx(Effect);
 
       default:
          return {
-            SINGLE,
-            [](const filter_step &) -> filter_sampling {
+            .Inputs = SINGLE,
+            .Sampling = [](const filter_step &) -> filter_sampling {
                return {
                   filter_access::FULL_INPUT,
                   filter_sampling::UNBOUNDED,
                   filter_sampling::UNBOUNDED
                };
-            }
+            },
+            .Cacheable = false
          };
    }
 }
@@ -104,11 +121,11 @@ bool supports_filter_input(filter_surface_format Format, const filter_input_cont
 // Validate an assignment before replacing the existing binding.  Format-preserving effects use RGBA8 for
 // standard sources and inherit the format of referenced sources, resolved by a single backwards scan.
 
-ERR validate_filter_input_format(const extFilterEffect *Effect, const filter_input_contract &Contract,
+static ERR validate_producer_format(const std::vector<extFilterEffect *> &Effects,
+   std::vector<extFilterEffect *>::const_iterator Start, const filter_input_contract &Contract,
    objFilterEffect *Reference)
 {
-   const auto &effects = Effect->Filter->Effects;
-   for (auto pos = std::ranges::find(effects, Effect); pos != effects.begin();) {
+   for (auto pos = Start; pos != Effects.begin();) {
       const auto producer = *--pos;
       if (producer != Reference) continue;
       const auto operation = describe_filter_operation(producer);
@@ -125,4 +142,20 @@ ERR validate_filter_input_format(const extFilterEffect *Effect, const filter_inp
       Reference = producer->Input;
    }
    return ERR::InvalidValue;
+}
+
+ERR validate_filter_input_format(const extFilterEffect *Effect, const filter_input_contract &Contract,
+   objFilterEffect *Reference)
+{
+   const auto &effects = Effect->Filter->Effects;
+   return validate_producer_format(effects, std::ranges::find(effects, Effect), Contract, Reference);
+}
+
+// As for validate_filter_input_format(), for a producer that may lie anywhere in the filter, such as the producer of
+// a FilterCurve parameter map.
+
+ERR validate_filter_producer_format(const extVectorFilter *Filter, const filter_input_contract &Contract,
+   objFilterEffect *Reference)
+{
+   return validate_producer_format(Filter->Effects, Filter->Effects.end(), Contract, Reference);
 }

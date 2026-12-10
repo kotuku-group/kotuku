@@ -45,6 +45,7 @@ to find pixels inside transformed input regions, or if the required input pixels
 #include <memory>
 #include <new>
 #include <optional>
+#include "../filter_resample.h"
 #include "../radial_blur.h"
 
 static constexpr size_t RADIAL_BLUR_MAX_WORK = 1024u * 1024u * 1024u;
@@ -191,14 +192,14 @@ static TClipRectangle<double> radial_blur_footprint(const radial_blur::kernel &K
 // Returns the source pixels needed by the blur's consumers, including reads beyond the processing rectangle.  The
 // kernel schedule is still determined by the full logical filter region.
 
-static TClipRectangle<double> radial_blur_read(const filter_render_context &Render, const filter_step &Step,
-   const radial_blur::kernel &Kernel, const TClipRectangle<double> &Output)
+static TClipRectangle<double> radial_blur_read(const filter_render_context &Render, const filter_render_frame &Frame,
+   const filter_step &Step, const radial_blur::kernel &Kernel, const TClipRectangle<double> &Output)
 {
    const auto &effect = *(const extRadialBlurFX *)Step.Effect;
    const auto producer = Step.Inputs.front().Producer;
    auto domain = producer ? producer->Subregion : Render.FilterRegion;
    domain.shrinking(Render.FilterRegion);
-   const auto source = filter_producer_region(Render.ToScene, domain, Render.FilterClip);
+   const auto source = filter_producer_region(Frame.ToScene, domain, Frame.FilterClip);
    if (not source.valid()) return { 0.0 };
 
    auto subregion = Step.Subregion;
@@ -221,9 +222,9 @@ static TClipRectangle<double> radial_blur_read(const filter_render_context &Rend
       return area;
    }
 
-   if (filter_resolves_taps(Render.ToScene, effect.EdgeMode)) {
+   if (filter_resolves_taps(Frame.ToScene, effect.EdgeMode)) {
       if (not contains(source, area)) return source;
-      const auto resolver = filter_region_resolver(Render.ToScene, domain, 0, 0, effect.EdgeMode, Step.Format);
+      const auto resolver = filter_region_resolver(Frame.ToScene, domain, 0, 0, effect.EdgeMode, Step.Format);
       for (const double x : { area.left, area.right - 1.0 }) {
          for (const double y : { area.top, area.bottom - 1.0 }) {
             if (not resolver.inside(int64_t(x), int64_t(y))) return source;
@@ -249,10 +250,20 @@ ERR radialblurfx_source_read(const filter_render_context &Render, const filter_s
    if (not taps) return ERR::AllocMemory;
    const auto &effect = *(const extRadialBlurFX *)Step.Effect;
    radial_blur::geometry geometry;
-   if (auto error = effect.kernel(*taps, Render.ToScene, geometry); error != ERR::Okay) {
+   filter_render_frame frame = Render;
+   auto output = Output;
+   if (Step.Scale != 1.0) {
+      frame.ToScene.scale(Step.Scale);
+      frame.FilterClip = filter_resample::scaled_grid_bounds(Render.FilterClip, Step.Scale);
+      output = filter_resample::scaled_grid_bounds(output, Step.Scale);
+   }
+   if (auto error = effect.kernel(*taps, frame.ToScene, geometry); error != ERR::Okay) {
       return (error IS ERR::NothingDone) ? ERR::Okay : error;
    }
-   Read = radial_blur_read(Render, Step, *taps, Output);
+   Read = radial_blur_read(Render, frame, Step, *taps, output);
+   if (Step.Scale != 1.0) {
+      Read = { Read.left / Step.Scale, Read.top / Step.Scale, Read.right / Step.Scale, Read.bottom / Step.Scale };
+   }
    return ERR::Okay;
 }
 
@@ -263,7 +274,7 @@ static ERR check_radial_blur_capture(const filter_render_context &Render, const 
    const radial_blur::kernel &Kernel, const filter_blur::rect &Output)
 {
    const auto &clip = Render.VectorClip;
-   const auto required = radial_blur_read(Render, Step, Kernel, {
+   const auto required = radial_blur_read(Render, Render, Step, Kernel, {
       double(clip.left) + Output.left, double(clip.top) + Output.top,
       double(clip.left) + Output.right, double(clip.top) + Output.bottom
    });
@@ -500,6 +511,7 @@ static ERR RADIALBLURFX_Draw(extRadialBlurFX *Self, struct acDraw *Args)
 
    const auto &scene_clip = render.VectorClip;
    auto required = step->RequiredOutput;
+   if (step->Scale != 1.0) required = filter_resample::scaled_grid_bounds(required, step->Scale);
    required.shrinking({ double(scene_clip.left), double(scene_clip.top), double(scene_clip.right),
       double(scene_clip.bottom) });
    if (not required.valid()) return ERR::Okay;
@@ -729,9 +741,9 @@ static const FieldArray clRadialBlurFXFields[] = {
 
 //********************************************************************************************************************
 
-ERR init_radialblurfx(void)
+ERR init_radialblurfx(OBJECTPTR &Class)
 {
-   clRadialBlurFX = objMetaClass::create::global(
+   Class = objMetaClass::create::global(
       fl::BaseClassID(CLASSID::FILTEREFFECT),
       fl::ClassID(CLASSID::RADIALBLURFX),
       fl::Name("RadialBlurFX"),
@@ -741,7 +753,7 @@ ERR init_radialblurfx(void)
       fl::Size(sizeof(extRadialBlurFX)),
       fl::Path(MOD_PATH));
 
-   return clRadialBlurFX ? ERR::Okay : ERR::AddClass;
+   return Class ? ERR::Okay : ERR::AddClass;
 }
 
 //********************************************************************************************************************
@@ -751,6 +763,7 @@ filter_operation describe_radialblurfx(const extFilterEffect *Effect)
    return {
       .Inputs = filter_inputs::SINGLE,
       .Sampling = [](const filter_step &Step) { return ((const extRadialBlurFX *)Step.Effect)->sampling(); },
-      .InputFormat = true
+      .InputFormat = true,
+      .LocalCoordinates = true
    };
 }

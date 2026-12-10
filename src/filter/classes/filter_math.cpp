@@ -1,5 +1,10 @@
 /*********************************************************************************************************************
 
+The source code of the Kotuku project is made publicly available under the terms described in the LICENSE.TXT file
+that is distributed with this package.  Please refer to it for further information on licensing.
+
+**********************************************************************************************************************
+
 -CLASS-
 MathFX: Pointwise mathematical field and colour filter effect.
 
@@ -145,15 +150,16 @@ class extMathFX : public extFilterEffect {
          .Kind = filter_input_kind::ANY,
          .ContributesRegion = true,
          .Optional = true
-      } }
+      }, "in3" }
    }};
 
    filter_named_input &ThirdInput = MapInputs[0];
 
    filter_effect_extension Extension = {
-      std::span(MapInputs),
-      filter_surface_format::SCALAR_F32,
-      math_input_active
+      .Inputs = MapInputs,
+      .Format = filter_surface_format::SCALAR_F32,
+      .Active = math_input_active,
+      .XMLActiveOnly = true
    };
 
    extMathFX(objMetaClass *ClassPtr, OBJECTID ObjectID) noexcept : extFilterEffect(ClassPtr, ObjectID) {
@@ -1062,9 +1068,9 @@ static const FieldArray clMathFXFields[] = {
 
 //********************************************************************************************************************
 
-ERR init_mathfx(void)
+ERR init_mathfx(OBJECTPTR &Class)
 {
-   clMathFX = objMetaClass::create::global(
+   Class = objMetaClass::create::global(
       fl::BaseClassID(CLASSID::FILTEREFFECT),
       fl::ClassID(CLASSID::MATHFX),
       fl::Name("MathFX"),
@@ -1074,7 +1080,7 @@ ERR init_mathfx(void)
       fl::Size(sizeof(extMathFX)),
       fl::Path(MOD_PATH));
 
-   return clMathFX ? ERR::Okay : ERR::AddClass;
+   return Class ? ERR::Okay : ERR::AddClass;
 }
 
 //********************************************************************************************************************
@@ -1089,32 +1095,7 @@ filter_operation describe_mathfx(const extFilterEffect *Effect)
       .Format = math_output_format(math->OutputMode),
       .Secondary = filter_input_kind::ANY,
       .PrimaryOptional = true,
-      .SecondaryOptional = true
+      .SecondaryOptional = true,
+      .LocalCoordinates = (math->DomainPolicy != MDP::ERROR)
    };
-}
-
-ERR bind_math_xml(extFilterEffect *Effect, filter_xml_element &Element, const filter_positions &Positions,
-   size_t Consumer, std::span<filter_xml_element> Graph)
-{
-   // Unset operands fall back to constants.  An explicit in="none" prevents the implicit previous result.
-   const auto math = (const extMathFX *)Effect;
-   const int arity = math_operator_arity(math->Operator);
-
-   // A generating operator reads no operands, so its input is not exported.
-   if (arity >= 1) {
-      if (Effect->SourceType IS VSF::NONE) Element.attribute("in", "none");
-      else if (auto error = bind_filter_xml_input(Element, "in", Effect->SourceType, Effect->Input, Positions,
-          Consumer, Graph); error != ERR::Okay) return error;
-   }
-
-   if ((arity >= 2) and (Effect->MixType != VSF::NONE)) {
-      if (auto error = bind_filter_xml_input(Element, "in2", Effect->MixType, Effect->Mix, Positions,
-          Consumer, Graph); error != ERR::Okay) return error;
-   }
-
-   if ((arity >= 3) and (math->ThirdInput.Source != VSF::NONE)) {
-      if (auto error = bind_filter_xml_input(Element, "in3", math->ThirdInput.Source, math->ThirdInput.Reference,
-          Positions, Consumer, Graph); error != ERR::Okay) return error;
-   }
-   return ERR::Okay;
 }

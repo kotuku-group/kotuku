@@ -1,0 +1,239 @@
+-- Verifies 32-bit sRGB and BAF::LINEAR blending in CopyArea() against a reference of its formula, for every pairing
+-- of source and destination alpha.  Source alpha follows the x axis and destination alpha the y axis of a 256x256 grid,
+-- so opaque, empty and translucent destinations are all covered.  Each mode is blitted whole and in vertical strips
+-- of 1 to 17 pixels, so that every pixel is also produced by the scalar tail of the SIMD loops at least once.
+--
+-- The reference divides exactly, so the comparison is exact (see docs/plans/graphics/2_display_vectorisation.md).
+
+   module display as mGfx
+
+GRID <const> = 256
+STRIPS = array<int> { 256, 1, 3, 4, 5, 15, 16, 17 }
+
+-- Colours derived from the grid position.  Green is 255 in both bitmaps to exercise the clamp at the top of the
+-- range, and blue blends a dark source onto varied destination values.
+
+function srcRed(X:num, Y:num):num return ((X * 7) + (Y * 3)) & 255 end
+function destRed(X:num, Y:num):num return ((X * 29) + (Y * 101) + 17) & 255 end
+function destBlue(X:num, Y:num):num return ((X * 5) ^ (Y * 11)) & 255 end
+
+-- Reference blend of a single channel onto a destination of alpha DA, for source alpha A.  Opaque and empty
+-- destinations use the (S*A + D*(255-A) + 255)>>8 formula; translucent destinations use straight-alpha source-over.
+
+function blendChannel(S:num, D:num, A:num, DA:num):num
+   local inv = 255 - A
+   if (DA is 255) or (DA is 0) then return ((S * A) + (D * inv) + 255) >> 8 end
+   local final_alpha = 255 - ((inv * (255 - DA)) >> 8)
+   local divisor = 255 * final_alpha
+   local value = math.floor(((S * 255 * A) + (D * inv * DA) + (divisor >> 1)) / divisor)
+   return math.min(255, value)
+end
+
+-- Conversion tables built with the same double arithmetic as glLinearRGB (src/link/linear_rgb.h), which are an
+-- 8-bit and a 16-bit sRGB to linear table, and their inverses.
+
+function toLinear(V:num):num
+   if V <= 0.04045 then return V / 12.92 end
+   return ((V + 0.055) / 1.055) ** 2.4
+end
+
+function toSRGB(V:num):num
+   local ix
+   if V < 0.0031308 then
+      ix = math.floor((V * 12.92 * 255) + 0.5)
+   else
+      ix = math.floor(((((V ** (1 / 2.4)) * 1.055) - 0.055) * 255) + 0.5)
+   end
+   return math.clamp(ix, 0, 255)
+end
+
+global glR2L   = array<int, 256>
+global glR2L16 = array<int, 256>
+global glL2R   = array<int, 256>
+global glL2R16 = array<int, 4096>
+
+for i in {0 to 256} do
+   local v = i * (1 / 255)
+   glR2L[i]   = math.floor((toLinear(v) * 255) + 0.5)
+   glR2L16[i] = math.floor((toLinear(v) * 65535) + 0.5)
+   glL2R[i]   = toSRGB(v)
+end
+
+for i in {0 to 4096} do glL2R16[i] = toSRGB(((i << 4) + 8) * (1 / 65535)) end
+
+-- The BAF::LINEAR form of blendChannel().  Opaque and empty destinations blend 8-bit linear values; translucent
+-- destinations weight 16-bit linear values by alpha, and the quotient selects one of 4096 inverse entries.
+
+function linearChannel(S:num, D:num, A:num, DA:num):num
+   local inv = 255 - A
+   if (DA is 255) or (DA is 0) then return glL2R[((glR2L[S] * A) + (glR2L[D] * inv) + 255) >> 8] end
+   local src_weight, dest_weight = 255 * A, inv * DA
+   local divisor = src_weight + dest_weight
+   local value = math.floor(((glR2L16[S] * src_weight) + (glR2L16[D] * dest_weight) + (divisor >> 1)) / divisor)
+   return glL2R16[math.min(65535, value) >> 4]
+end
+
+function blendAlpha(A:num, DA:num):num
+   return 255 - (((255 - A) * (255 - DA)) >> 8)
+end
+
+-- Returns the expected destination pixel for source alpha X over destination alpha Y.  Alpha overrides the source
+-- alpha if it is set.
+
+function expected(X:num, Y:num, Copy:bool, Opacity:num, Linear:bool, Alpha:num):<num, num, num, num>
+   local sr, sg, sb, sa = srcRed(X, Y), 255, 0, (Alpha is nil) ? X : Alpha
+   local dr, dg, db, da = destRed(X, Y), 255, destBlue(X, Y), Y
+
+   if Copy and (da is 0) then return sr, sg, sb, sa end
+   if sa is 0 then return dr, dg, db, da end
+
+   local a = sa
+   if Opacity < 255 then
+      a = ((sa * Opacity) + 255) >> 8
+   elseif sa is 255 then
+      return sr, sg, sb, 255
+   end
+
+   if Linear then
+      return linearChannel(sr, dr, a, da), linearChannel(sg, dg, a, da), linearChannel(sb, db, a, da),
+         blendAlpha(a, da)
+   end
+   return blendChannel(sr, dr, a, da), blendChannel(sg, dg, a, da), blendChannel(sb, db, a, da), blendAlpha(a, da)
+end
+
+function newGrid():obj
+   return obj.new('Bitmap', { width=GRID, height=GRID, bitsPerPixel=32, flags=BMF_ALPHA_CHANNEL })
+end
+
+-- The sparse source keeps 0 to 4 pixels of each aligned group of eight, at positions that move from row to row, and
+-- empties the rest.  The BAF::LINEAR kernel blends a group with one such pixel by itself, and the rest as a group.
+
+function isSparse(X:num, Y:num):bool return ((X + Y) % 8) < (Y % 5) end
+
+global glSource, glSparse, glDestination, glPristine
+
+@BeforeAll function init()
+   glSource      = newGrid()
+   glSparse      = newGrid()
+   glPristine    = newGrid()
+   glDestination = newGrid()
+
+   local rgb = struct<RGB8> { }
+   for y in {0 to GRID} do
+      for x in {0 to GRID} do
+         rgb.{ red=srcRed(x, y), green=255, blue=0, alpha=x }
+         mGfx.DrawRGBPixel(glSource, x, y, rgb)
+         if not isSparse(x, y) then rgb.alpha = 0 end
+         mGfx.DrawRGBPixel(glSparse, x, y, rgb)
+         rgb.{ red=destRed(x, y), green=255, blue=destBlue(x, y), alpha=y }
+         mGfx.DrawRGBPixel(glPristine, x, y, rgb)
+      end
+   end
+end
+
+@AfterAll function cleanup()
+   glSource      = nil
+   glSparse      = nil
+   glPristine    = nil
+   glDestination = nil
+end
+
+-- Blits the grid in strips of Strip pixels with the given flags and opacity, then compares every pixel against the
+-- reference.  Sparse selects the sparse source.  Returns the number of mismatches and a description of the first.
+
+function blendGrid(Flags:num, Opacity:num, Strip:num, Sparse:bool):<num, str>
+   check mGfx.CopyArea(glPristine, glDestination, 0, 0, 0, GRID, GRID, 0, 0)
+
+   local source = Sparse ? glSparse : glSource
+   source.opacity = Opacity
+   for x in {0 to GRID by Strip} do
+      check mGfx.CopyArea(source, glDestination, Flags, x, 0, math.min(Strip, GRID - x), GRID, x, 0)
+   end
+
+   local format = glDestination.colourFormat
+   local r_pos, g_pos = format.redPos >> 3, format.greenPos >> 3
+   local b_pos, a_pos = format.bluePos >> 3, format.alphaPos >> 3
+   local line_width = glDestination.lineWidth
+   local pixels <view> = glDestination.data
+   local copy = (Flags & BAF_COPY) != 0
+   local linear = (Flags & BAF_LINEAR) != 0
+   local mismatches = 0
+   local first = ''
+
+   for y in {0 to GRID} do
+      for x in {0 to GRID} do
+         local i = (y * line_width) + (x * 4)
+         local r, g, b, a = pixels[i + r_pos], pixels[i + g_pos], pixels[i + b_pos], pixels[i + a_pos]
+         local alpha = (Sparse and (not isSparse(x, y))) ? 0 : nil
+         local er, eg, eb, ea = expected(x, y, copy, Opacity, linear, alpha)
+         if (r != er) or (g != eg) or (b != eb) or (a != ea) then
+            if mismatches is 0 then
+               first = f'source alpha {x}, destination alpha {y}, strip {Strip}: got {r},{g},{b},{a}, ' ..
+                  f'expected {er},{eg},{eb},{ea}'
+            end
+            mismatches++
+         end
+      end
+   end
+   return mismatches, first
+end
+
+function checkMode(Flags:num, Opacity:num, Name:str, Sparse:bool)
+   for _, strip in STRIPS do
+      local mismatches, first = blendGrid(Flags, Opacity, strip, Sparse)
+      assert(mismatches is 0, f'{Name}: {mismatches} pixels differ from the reference; first at {first}')
+   end
+end
+
+@Test function BlendMatchesReference()
+   checkMode(BAF_BLEND, 255, 'BAF::BLEND')
+end
+
+@Test function BlendCopyMatchesReference()
+   checkMode(BAF_BLEND|BAF_COPY, 255, 'BAF::BLEND|BAF::COPY')
+end
+
+@Test function BlendWithOpacityMatchesReference()
+   checkMode(BAF_BLEND, 160, 'BAF::BLEND with Opacity 160')
+   checkMode(BAF_BLEND, 1, 'BAF::BLEND with Opacity 1')
+end
+
+-- BAF::LINEAR has an AVX2 kernel for groups of eight pixels, so the strips of 15 to 17 and 256 pixels run it and the
+-- narrower strips run the scalar loop.
+
+@Test function LinearBlendMatchesReference()
+   checkMode(BAF_BLEND|BAF_LINEAR, 255, 'BAF::BLEND|BAF::LINEAR')
+end
+
+@Test function LinearBlendCopyMatchesReference()
+   checkMode(BAF_BLEND|BAF_COPY|BAF_LINEAR, 255, 'BAF::BLEND|BAF::COPY|BAF::LINEAR')
+end
+
+@Test function LinearBlendWithOpacityMatchesReference()
+   checkMode(BAF_BLEND|BAF_LINEAR, 160, 'BAF::BLEND|BAF::LINEAR with Opacity 160')
+   checkMode(BAF_BLEND|BAF_LINEAR, 1, 'BAF::BLEND|BAF::LINEAR with Opacity 1')
+end
+
+@Test function LinearSparseGroupsMatchReference()
+   checkMode(BAF_BLEND|BAF_LINEAR, 255, 'Sparse BAF::BLEND|BAF::LINEAR', true)
+   checkMode(BAF_BLEND|BAF_COPY|BAF_LINEAR, 255, 'Sparse BAF::BLEND|BAF::COPY|BAF::LINEAR', true)
+   checkMode(BAF_BLEND|BAF_LINEAR, 160, 'Sparse BAF::BLEND|BAF::LINEAR with Opacity 160', true)
+end
+
+-- An opaque source pixel replaces the destination and a zero-alpha source leaves it unchanged, whatever the
+-- destination alpha.  The grid comparison covers this too; this test reports it on its own.
+
+@Test function OpaqueAndEmptySourcesAreExact()
+   blendGrid(BAF_BLEND, 255, 256)
+   local format = glDestination.colourFormat
+   local pixels <view> = glDestination.data
+   local line_width = glDestination.lineWidth
+   local r_pos, a_pos = format.redPos >> 3, format.alphaPos >> 3
+   for y in {0 to GRID} do
+      local empty = (y * line_width) + r_pos
+      local opaque = (y * line_width) + (255 * 4)
+      assert(pixels[empty] is destRed(0, y), f'A zero-alpha source changed the destination at alpha {y}')
+      assert(pixels[opaque + r_pos] is srcRed(255, y), f'An opaque source was not copied at alpha {y}')
+      assert(pixels[opaque + a_pos] is 255, f'An opaque source did not produce alpha 255 at alpha {y}')
+   end
+end

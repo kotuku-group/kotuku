@@ -1,0 +1,518 @@
+   include 'vector', 'filter'
+   module display as mGfx
+
+-- Off-scene evaluation with VectorFilter.RenderTo() and VectorFilter.Evaluate().  The pipeline runs without a client
+-- vector: user space maps one-to-one to the output pixels, and the output area is the client's bounding box.
+
+WIDTH <const> = 8
+HEIGHT <const> = 4
+
+-- A filter in user space.  The filter region defaults to the full output area.
+
+function makeFilter(Scene:obj, Width:num, Height:num):obj
+   return Scene.new('VectorFilter', {
+      units=VUNIT_USERSPACE, primitiveUnits=VUNIT_USERSPACE, x=0, y=0, width=Width ?? WIDTH,
+      height=Height ?? HEIGHT, colourSpace=VCS_SRGB
+   })
+end
+
+function makeScene():obj
+   return obj.new('VectorScene', { pageWidth=WIDTH, pageHeight=HEIGHT, compliance=VSC_NONE })
+end
+
+-- A 32-bit target pre-filled with opaque blue, so that untouched pixels can be detected.
+
+function makeTarget(Width:num, Height:num):obj
+   local bitmap = obj.new('Bitmap', { width=Width ?? WIDTH, height=Height ?? HEIGHT, bitsPerPixel=32,
+      flags=BMF_ALPHA_CHANNEL, bkgd='0,0,255,255', blendMode=BLM_NONE })
+   check bitmap.acClear()
+   return bitmap
+end
+
+-- ReadRGBPixel() reuses its result, so the channels are copied.
+
+function pixel(Bitmap:obj, X:num, Y:num):table
+   local p = mGfx.ReadRGBPixel(Bitmap, X, Y)
+   return { red=p.red, green=p.green, blue=p.blue, alpha=p.alpha }
+end
+
+function rgba(P:table):str
+   return f'{P.red},{P.green},{P.blue},{P.alpha}'
+end
+
+function fill(Bitmap:obj, X:num, Y:num, Width:num, Height:num, R:num, G:num, B:num, A:num)
+   local _, colour = Bitmap.mtGetColour(R, G, B, A)
+   check Bitmap.mtDrawRectangle(X, Y, Width, Height, colour, BAF_FILL)
+end
+
+-- A transparent source with an opaque red pixel at (1, 1).  Unblended drawing is used so that the clear writes zero
+-- alpha.
+
+function makeSource():obj
+   local bitmap = obj.new('Bitmap', { width=WIDTH, height=HEIGHT, bitsPerPixel=32, flags=BMF_ALPHA_CHANNEL,
+      blendMode=BLM_NONE })
+   fill(bitmap, 0, 0, WIDTH, HEIGHT, 0, 0, 0, 0)
+   fill(bitmap, 1, 1, 1, 1, 255, 0, 0, 255)
+   return bitmap
+end
+
+function floats(Count:num):array<float>
+   return array<float, Count>
+end
+
+function isNaN(Value:num):bool
+   return Value != Value
+end
+
+@Test function ResolutionFieldsValidateAndRespectCompliance()
+   local scene <close> = makeScene()
+   local filter = makeFilter(scene)
+   local flood = filter.new('FloodFX', { colour='red' })
+   assert(flood.resolutionScale is 1 and flood.scaleFilter is VSM_AUTO, 'New effects use the base grid and AUTO')
+   flood.resolutionScale = 0.999999
+   assert(flood.resolutionScale is 1, 'Scales close to one snap to the base grid')
+   try
+      flood.resolutionScale = 0
+      raise 'A zero scale must be rejected'
+   except e when ERR_InvalidValue
+   end
+   try
+      flood.resolutionScale = 8
+      raise 'An out-of-range scale must be rejected'
+   except e when ERR_OutOfRange
+   end
+   try
+      flood.scaleFilter = VSM_LANCZOS
+      raise 'An unsupported scale filter must be rejected'
+   except e when ERR_OutOfRange
+   end
+   assert(flood.resolutionScale is 1 and flood.scaleFilter is VSM_AUTO, 'Failed updates preserve the settings')
+
+   flood.resolutionScale = 0.5
+   local target <close> = makeTarget()
+   for mode in values(array<int> { VSC_SVG1, VSC_SVG2 }) do
+      scene.compliance = mode
+      assert(filter.mtRenderTo(target, nil) is ERR_NoSupport, 'Strict SVG compliance rejects scaled rendering')
+   end
+   scene.compliance = VSC_NONE
+   check filter.mtRenderTo(target, nil)
+   assert(rgba(pixel(target, 1, 1)) is '255,0,0,255', 'The same filter renders with compliance NONE')
+end
+
+@Test function OversizedScaledSurfacesFailCleanly()
+   local scene <close> = makeScene()
+   local filter = makeFilter(scene, 17000, 1)
+   local flood = filter.new('FloodFX', { colour='red', resolutionScale=4 })
+   local target <close> = makeTarget(17000, 1)
+   assert(filter.mtRenderTo(target, nil) is ERR_AllocMemory, 'A step wider than the bitmap limit must fail')
+   flood.resolutionScale = 1
+   check filter.mtRenderTo(target, nil)
+   assert(rgba(pixel(target, 16999, 0)) is '255,0,0,255', 'A smaller scale renders after the failed draw')
+end
+
+@Test function ScaledInputsAndFinalOutputsUseTheCorrectGrids()
+   local scene <close> = makeScene()
+   local filter = makeFilter(scene)
+   local source <close> = makeSource()
+   local target <close> = makeTarget()
+   local step = filter.new('OffsetFX', { sourceType=VSF_GRAPHIC, resolutionScale=0.5 })
+   check filter.mtRenderTo(target, source)
+   assert(rgba(pixel(target, 0, 0)) is '255,0,0,64', 'The standard source is captured at 1x and averaged to half size')
+   assert(rgba(pixel(target, 2, 0)) is '255,0,0,16', 'The final output is reconstructed on the base grid')
+
+   local chain = filter.new('OffsetFX', { input=step, resolutionScale=0.5 })
+   filter.new('OffsetFX', { input=chain })
+   local samples = floats(WIDTH * HEIGHT * 4)
+   check filter.mtEvaluate(WIDTH, HEIGHT, source, samples)
+   assert(samples[0] is 1 and math.abs(samples[3] - 64 / 255) < 1e-6,
+      'A same-scale chain feeding a base-scale consumer gives the same colour and coverage')
+   assert(samples[4 * 3 + 3] is 0, 'Samples outside the reconstruction footprint are transparent')
+end
+
+@Test function ScaledNumericOutputsPreserveComponentsAndClipping()
+   local scene <close> = makeScene()
+   local filter = makeFilter(scene)
+   local producer = filter.new('MathFX', { sourceType=VSF_NONE, valueA={0.25}, valueB={0},
+      resolutionScale=0.5, width=4 })
+   local heights = floats(WIDTH * HEIGHT)
+   check filter.mtEvaluate(WIDTH, HEIGHT, nil, heights)
+   assert(heights[3] is 0.25 and isNaN(heights[4]), 'Scalar resolve preserves values and the primitive subregion')
+
+   producer.{ valueA={0.25, -0.5}, valueB={0, 0}, outputMode=FOM_VECTOR }
+   filter.new('MathFX', { input=producer, valueB={0, 0}, outputMode=FOM_VECTOR, resolutionScale=2 })
+   local vectors = floats(WIDTH * HEIGHT * 2)
+   check filter.mtEvaluate(WIDTH, HEIGHT, nil, vectors)
+   assert(vectors[6] is 0.25 and vectors[7] is -0.5, 'Both vector components survive a scale transition and resolve')
+   assert(isNaN(vectors[8]) and isNaN(vectors[9]), 'Vector resolve preserves the clipping value')
+end
+
+@Test function FractionalChainsMatchAcrossOutputExtents()
+   local scene <close> = makeScene()
+   local filter = makeFilter(scene, 128, 12)
+   local source <close> = makeTarget(128, 12)
+   for x in {0 to 128 by 5} do
+      fill(source, x, 0, 1, 12, 255, 0, 0, 255)
+   end
+   local producer = filter.new('OffsetFX', { sourceType=VSF_GRAPHIC, resolutionScale=0.33 })
+   filter.new('OffsetFX', { input=producer, resolutionScale=0.75, scaleFilter=VSM_BICUBIC })
+   local full <close> = makeTarget(128, 12)
+   local cropped <close> = makeTarget(53, 7)
+   check filter.mtRenderTo(full, source)
+   check filter.mtRenderTo(cropped, source)
+   for y in {0 to cropped.height} do
+      for x in {0 to cropped.width} do
+         assert(rgba(pixel(cropped, x, y)) is rgba(pixel(full, x, y)), f'Scaled output differs at ({x},{y})')
+      end
+   end
+end
+
+@Test function ScaledRadialBlurCapturesTheSameFootprintAcrossOutputExtents()
+   local scene <close> = makeScene()
+   local filter = makeFilter(scene, 128, 64)
+   local source <close> = makeTarget(128, 64)
+   for x in {0 to 128 by 9} do
+      fill(source, x, 0, 1, 64, 255, 0, 0, 255)
+   end
+   local blur = filter.new('RadialBlurFX', { sourceType=VSF_GRAPHIC, cx=51, cy=24, zoom=0.4, edgeMode=FEM_CLAMP })
+   filter.new('OffsetFX', { input=blur, resolutionScale=0.75, xOffset=5, scaleFilter=VSM_BICUBIC })
+   for scale in values(array<double> { 0.33, 0.5, 1, 2 }) do
+      blur.resolutionScale = scale
+      local full <close> = makeTarget(128, 64)
+      local cropped <close> = makeTarget(53, 47)
+      check filter.mtRenderTo(full, source)
+      check filter.mtRenderTo(cropped, source)
+      for y in {0 to cropped.height} do
+         for x in {0 to cropped.width} do
+            assert(rgba(pixel(full, x, y)) is rgba(pixel(cropped, x, y)),
+               f'Radial blur at scale {scale} differs at ({x},{y})')
+         end
+      end
+   end
+end
+
+@Test function ScaledParameterMapsRespectProducerBounds()
+   local scene <close> = makeScene()
+   local filter = makeFilter(scene, 16, 8)
+   local source <close> = makeTarget(16, 8)
+   fill(source, 0, 0, 16, 8, 0, 0, 0, 0)
+   fill(source, 2, 4, 1, 1, 255, 0, 0, 255)
+   fill(source, 11, 4, 1, 1, 255, 0, 0, 255)
+   local map = filter.new('FloodFX', { colour='white', x=8, width=8, resolutionScale=0.5 })
+   local blur = filter.new('MotionBlurFX', { sourceType=VSF_GRAPHIC, length=0 })
+   check blur.acSetKey('Length', f'#{map.id} 0 6 alpha stored transparent')
+   local target <close> = makeTarget(16, 8)
+   check filter.mtRenderTo(target, source)
+   assert(pixel(target, 2, 4).alpha is 255 and pixel(target, 3, 4).alpha is 0,
+      'Outside the producer subregion the parameter uses its constant fallback')
+   assert(pixel(target, 11, 4).alpha < 255 and pixel(target, 12, 4).alpha > 0,
+      'Inside the producer subregion the resampled parameter controls the blur')
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Evaluate() returns numerical results at full precision, in rows from the top-left of the output area.
+
+@Test function EvaluateReadsAScalarField()
+   local scene <close> = makeScene()
+   local filter = makeFilter(scene)
+   filter.new('MathFX', { sourceType=VSF_NONE, valueA={0.123456}, valueB={0} })
+
+   local field = floats(WIDTH * HEIGHT)
+   check filter.mtEvaluate(WIDTH, HEIGHT, nil, field)
+   for i, value in field do
+      assert(math.abs(value - 0.123456) < 1e-6, f'Sample {i} should be 0.123456, got {value}')
+   end
+end
+
+@Test function EvaluateInterleavesVectorComponents()
+   local scene <close> = makeScene()
+   local filter = makeFilter(scene)
+   filter.new('MathFX', { sourceType=VSF_NONE, valueA={0.25, -0.5}, valueB={0, 0}, outputMode=FOM_VECTOR })
+
+   local field = floats(WIDTH * HEIGHT * 2)
+   check filter.mtEvaluate(WIDTH, HEIGHT, nil, field)
+   for i in {0 to WIDTH * HEIGHT} do
+      assert(field[i * 2] is 0.25 and field[i * 2 + 1] is -0.5,
+         f'Pixel {i} should be (0.25, -0.5), got ({field[i * 2]}, {field[i * 2 + 1]})')
+   end
+end
+
+-- An image result is returned as straight, sRGB encoded RGBA in the range 0 to 1, independent of pixel layout.
+
+@Test function EvaluateReadsImagesAsStraightRGBA()
+   local scene <close> = makeScene()
+   local filter = makeFilter(scene)
+   filter.new('FloodFX', { colour='#ff330080' })
+
+   local pixels = floats(WIDTH * HEIGHT * 4)
+   check filter.mtEvaluate(WIDTH, HEIGHT, nil, pixels)
+   for i in {0 to WIDTH * HEIGHT} do
+      local o = i * 4
+      assert(pixels[o] is 1 and math.abs(pixels[o + 1] - 0.2) < 1e-6 and pixels[o + 2] is 0 and
+         math.abs(pixels[o + 3] - 128 / 255) < 1e-6,
+         f'Pixel {i} should be straight (1, 0.2, 0, 0.502), got ({pixels[o]}, {pixels[o + 1]}, ' ..
+         f'{pixels[o + 2]}, {pixels[o + 3]})')
+   end
+end
+
+-- Outside of the filter region, numerical samples hold the effect's clipping value, which is NaN for MathFX, and
+-- image pixels are transparent.
+
+@Test function SamplesOutsideTheFilterRegionAreClipped()
+   local scene <close> = makeScene()
+   local filter = makeFilter(scene, 4, HEIGHT)
+   local math_fx = filter.new('MathFX', { sourceType=VSF_NONE, valueA={0.5}, valueB={0} })
+
+   local field = floats(WIDTH * HEIGHT)
+   check filter.mtEvaluate(WIDTH, HEIGHT, nil, field)
+   for y in {0 to HEIGHT} do
+      for x in {0 to WIDTH} do
+         local value = field[y * WIDTH + x]
+         if x < 4 then
+            assert(value is 0.5, f'({x}, {y}) is inside the region and should be 0.5, got {value}')
+         else
+            assert(isNaN(value), f'({x}, {y}) is outside the region and should be NaN, got {value}')
+         end
+      end
+   end
+
+   filter.new('FloodFX', { colour='#00ff00' })
+   local pixels = floats(WIDTH * HEIGHT * 4)
+   check filter.mtEvaluate(WIDTH, HEIGHT, nil, pixels)
+   assert(pixels[(1 * WIDTH + 2) * 4 + 3] is 1, 'Image pixels inside the region must be opaque')
+   for c in {0 to 4} do
+      local value = pixels[(1 * WIDTH + 6) * 4 + c]
+      assert(value is 0, f'Image pixels outside the region must be transparent black, channel {c} is {value}')
+   end
+end
+
+-- A filter region that misses the output still produces a result: transparent pixels or the numerical clip value.
+-- Neither method may leave the caller's earlier contents in place.
+
+@Test function RegionsOutsideTheOutputAreEmpty()
+   local scene <close> = makeScene()
+   local filter = makeFilter(scene)
+   filter.x = 100
+   filter.new('MathFX', { sourceType=VSF_NONE, valueA={0.5}, valueB={0} })
+
+   local field = floats(WIDTH * HEIGHT)
+   field.fill(7)
+   check filter.mtEvaluate(WIDTH, HEIGHT, nil, field)
+   for i in {0 to WIDTH * HEIGHT} do
+      assert(isNaN(field[i]), f'Scalar sample {i} must be NaN, got {field[i]}')
+   end
+
+   filter.new('FloodFX', { colour='#00ff00' })
+   local pixels = floats(WIDTH * HEIGHT * 4)
+   pixels.fill(7)
+   check filter.mtEvaluate(WIDTH, HEIGHT, nil, pixels)
+   for i in {0 to WIDTH * HEIGHT * 4} do
+      assert(pixels[i] is 0, f'Image sample {i} must be transparent, got {pixels[i]}')
+   end
+
+   local target <close> = makeTarget()
+   check filter.mtRenderTo(target, nil)
+   for y in {0 to HEIGHT} do
+      for x in {0 to WIDTH} do
+         assert(rgba(pixel(target, x, y)) is '0,0,0,0', f'({x}, {y}) must be cleared, got {rgba(pixel(target, x, y))}')
+      end
+   end
+end
+
+@Test function EvaluateRejectsInvalidArguments()
+   local scene <close> = makeScene()
+   local filter = makeFilter(scene)
+   assert(filter.mtEvaluate(WIDTH, HEIGHT, nil, floats(WIDTH * HEIGHT)) is ERR_FieldNotSet,
+      'A filter without effects has nothing to evaluate')
+
+   filter.new('MathFX', { sourceType=VSF_NONE, valueA={1}, valueB={0} })
+   assert(filter.mtEvaluate(WIDTH, HEIGHT, nil, floats(WIDTH * HEIGHT - 1)) is ERR_Args,
+      'Too few samples must be rejected')
+   assert(filter.mtEvaluate(WIDTH, HEIGHT, nil, floats(WIDTH * HEIGHT * 2)) is ERR_Args,
+      'A vector-sized array must be rejected for a scalar result')
+   assert(filter.mtEvaluate(0, HEIGHT, nil, array<float, 0>) is ERR_OutOfRange, 'A zero width must be rejected')
+   assert(filter.mtEvaluate(65536, 1, nil, array<float, 1>) is ERR_OutOfRange, 'Widths over 65535 are rejected')
+
+   local source <close> = obj.new('Bitmap', { width=WIDTH, height=HEIGHT, bitsPerPixel=24 })
+   assert(filter.mtEvaluate(WIDTH, HEIGHT, source, floats(WIDTH * HEIGHT)) is ERR_InvalidObject,
+      'A source must have 32-bit pixels')
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- RenderTo() replaces every pixel of the target, including those outside of the filter region.
+
+@Test function RenderToReplacesTheTarget()
+   local scene <close> = makeScene()
+   local filter = makeFilter(scene, 4, HEIGHT)
+   filter.new('FloodFX', { colour='#ff000080' })
+
+   local target <close> = makeTarget()
+   check filter.mtRenderTo(target, nil)
+   assert(rgba(pixel(target, 1, 1)) is '255,0,0,128', f'Flooded pixel, got {rgba(pixel(target, 1, 1))}')
+   assert(pixel(target, 6, 1).alpha is 0, f'Pixels outside the region must be cleared, got {rgba(pixel(target, 6, 1))}')
+end
+
+-- With bounding box units, the output area is the client's bounds, so the default SVG region covers the whole target.
+
+@Test function BoundingBoxUnitsUseTheOutputArea()
+   local scene <close> = makeScene()
+   local filter = scene.new('VectorFilter', { colourSpace=VCS_SRGB })
+   filter.new('FloodFX', { colour='#00ff00' })
+
+   local target <close> = makeTarget(16, 12)
+   check filter.mtRenderTo(target, nil)
+   for _, xy in { {0, 0}, {15, 0}, {0, 11}, {15, 11}, {8, 6} } do
+      local p = pixel(target, xy[0], xy[1])
+      assert(rgba(p) is '0,255,0,255', f'({xy[0]}, {xy[1]}) should be flooded, got {rgba(p)}')
+   end
+
+   -- A region of half the bounding box covers the top-left quarter.
+
+   filter.{ x=0, y=0, width=0.5, height=0.5 }
+   check filter.mtRenderTo(target, nil)
+   assert(pixel(target, 7, 5).alpha is 255, 'The top-left quarter should be flooded')
+   assert(pixel(target, 8, 5).alpha is 0, 'Pixels right of the quarter should be clear')
+   assert(pixel(target, 7, 6).alpha is 0, 'Pixels below the quarter should be clear')
+end
+
+-- The Source bitmap supplies SourceGraphic and SourceAlpha at the output's top-left.
+
+@Test function SourceSuppliesSourceGraphic()
+   local scene <close> = makeScene()
+   local filter = makeFilter(scene)
+   filter.new('OffsetFX', { sourceType=VSF_GRAPHIC, xOffset=2, yOffset=1 })
+
+   local source <close> = makeSource()
+   local target <close> = makeTarget()
+   check filter.mtRenderTo(target, source)
+   assert(rgba(pixel(target, 3, 2)) is '255,0,0,255',
+      f'The source pixel moves to (3, 2), got {rgba(pixel(target, 3, 2))}')
+   assert(pixel(target, 1, 1).alpha is 0, 'The original position is transparent after the offset')
+
+   filter.new('OffsetFX', { sourceType=VSF_ALPHA, xOffset=0, yOffset=0 })
+   check filter.mtRenderTo(target, source)
+   assert(rgba(pixel(target, 1, 1)) is '0,0,0,255', f'SourceAlpha is opaque black, got {rgba(pixel(target, 1, 1))}')
+
+   check filter.mtRenderTo(target, nil)
+   assert(pixel(target, 1, 1).alpha is 0, 'Without a source, SourceGraphic is transparent')
+end
+
+@Test function SourceClipStaysWithinBitmapBounds()
+   local scene <close> = makeScene()
+   local filter = makeFilter(scene)
+   filter.new('OffsetFX', { sourceType=VSF_GRAPHIC, xOffset=0, yOffset=0 })
+
+   local source <close> = makeTarget(2, 2)
+   source.{ clipRight=3, clipBottom=1 }
+
+   local target <close> = makeTarget()
+   check filter.mtRenderTo(target, source)
+   assert(rgba(pixel(target, 1, 0)) is '0,0,255,255', 'The last pixel within the source bounds is copied')
+   assert(pixel(target, 2, 0).alpha is 0, 'The oversized clip must not copy a pixel from the next source row')
+   assert(pixel(target, 0, 1).alpha is 0, 'The source clip still excludes the second row')
+end
+
+-- The source is read before the target is written, so the two can be the same bitmap.
+
+@Test function SourceCanBeTheTarget()
+   local scene <close> = makeScene()
+   local filter = makeFilter(scene)
+   filter.new('OffsetFX', { sourceType=VSF_GRAPHIC, xOffset=1, yOffset=0 })
+
+   local bitmap <close> = makeSource()
+   check filter.mtRenderTo(bitmap, bitmap)
+   assert(rgba(pixel(bitmap, 2, 1)) is '255,0,0,255', f'The pixel moves to (2, 1), got {rgba(pixel(bitmap, 2, 1))}')
+   assert(pixel(bitmap, 1, 1).alpha is 0, 'The original pixel is replaced')
+end
+
+-- A linear source is converted to sRGB when read, and a linear target receives linear values.
+
+@Test function ColourSpacesAreConverted()
+   local scene <close> = makeScene()
+   local filter = makeFilter(scene)
+   filter.new('OffsetFX', { sourceType=VSF_GRAPHIC, xOffset=0, yOffset=0 })
+
+   local source <close> = makeSource()
+   fill(source, 0, 0, 1, 1, 0, 0, 0, 255) -- Black is identical in both encodings
+   source.colourSpace = CS_LINEAR_RGB
+   fill(source, 2, 2, 1, 1, 128, 128, 128, 255)
+
+   local samples = floats(WIDTH * HEIGHT * 4)
+   check filter.mtEvaluate(WIDTH, HEIGHT, source, samples)
+   local srgb = samples[(2 * WIDTH + 2) * 4]
+   assert(math.abs(srgb * 255 - 188) <= 1, f'Linear 128 reads as sRGB 188, got {srgb * 255}')
+
+   local target <close> = makeTarget()
+   target.colourSpace = CS_LINEAR_RGB
+   check filter.mtRenderTo(target, source)
+   local p = pixel(target, 2, 2)
+   assert(math.abs(p.red - 128) <= 1, f'A linear target receives the linear value, got {rgba(p)}')
+end
+
+@Test function RenderToRejectsInvalidArguments()
+   local scene <close> = makeScene()
+   local filter = makeFilter(scene)
+   local target <close> = makeTarget()
+   assert(filter.mtRenderTo(target, nil) is ERR_FieldNotSet, 'A filter without effects has nothing to render')
+
+   filter.new('MathFX', { sourceType=VSF_NONE, valueA={1}, valueB={0} })
+   assert(filter.mtRenderTo(target, nil) is ERR_NoSupport, 'A numerical result cannot be rendered to a bitmap')
+   assert(pixel(target, 0, 0).blue is 255, 'A rejected render leaves the target unchanged')
+
+   filter.new('FloodFX', { colour='#ffffff' })
+   local rgb <close> = obj.new('Bitmap', { width=WIDTH, height=HEIGHT, bitsPerPixel=24 })
+   assert(filter.mtRenderTo(rgb, nil) is ERR_InvalidObject, 'A target must have 32-bit pixels')
+   assert(filter.mtRenderTo(nil, nil) is ERR_NullArgs, 'A target is required')
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Off-scene draws share the filter's storage with scene draws, and must not disturb them.
+
+@Test function SceneDrawsAreUnaffected()
+   local scene <close> = makeScene()
+   local root = scene.new('VectorViewport', { width=WIDTH, height=HEIGHT, colourSpace=VCS_SRGB })
+   local filter = makeFilter(scene)
+   check scene.mtAddDef('fx', filter)
+   filter.new('OffsetFX', { sourceType=VSF_GRAPHIC, xOffset=2, yOffset=0 })
+   root.new('VectorRectangle', { x=0, y=0, width=2, height=2, fill='rgb(0,255,0)', filter='url(#fx)' })
+
+   local function drawScene():obj
+      local bitmap = makeTarget()
+      scene.bitmap = bitmap
+      check scene.acDraw()
+      scene.bitmap = nil
+      return bitmap
+   end
+
+   local before = drawScene()
+   assert(rgba(pixel(before, 2, 0)) is '0,255,0,255',
+      f'The scene draw offsets the client, got {rgba(pixel(before, 2, 0))}')
+
+   local source <close> = makeSource()
+   local target <close> = makeTarget()
+   check filter.mtRenderTo(target, source)
+   assert(rgba(pixel(target, 3, 1)) is '255,0,0,255', 'The off-scene draw reads its own source')
+
+   local after = drawScene()
+   for y in {0 to HEIGHT} do
+      for x in {0 to WIDTH} do
+         assert(rgba(pixel(after, x, y)) is rgba(pixel(before, x, y)),
+            f'({x}, {y}) differs after an off-scene draw: {rgba(pixel(after, x, y))} vs {rgba(pixel(before, x, y))}')
+      end
+   end
+end
+
+-- A numerical pipeline that cannot be composited into a scene can still be evaluated off-scene, with its producers
+-- reading SourceGraphic.
+
+@Test function NumericalPipelinesReadTheSource()
+   local scene <close> = makeScene()
+   local filter = makeFilter(scene)
+   filter.new('MathFX', { sourceType=VSF_GRAPHIC, operator=MTH_MULTIPLY, valueB={2}, outputMode=FOM_SCALAR,
+      channel=MCH_ALPHA })
+
+   local source <close> = makeSource()
+   local field = floats(WIDTH * HEIGHT)
+   check filter.mtEvaluate(WIDTH, HEIGHT, source, field)
+   assert(field[1 * WIDTH + 1] is 2, f'Opaque source alpha doubled is 2, got {field[1 * WIDTH + 1]}')
+   assert(field[0] is 0, f'Transparent source alpha doubled is 0, got {field[0]}')
+end

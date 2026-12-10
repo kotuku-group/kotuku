@@ -35,9 +35,9 @@ requires `OutputMode = VECTOR`, and is `(0, 0)` in the pores.</li>
 
 #Twist, #TwistPlies and #TwistDepth cut helical ply grooves along each yarn, and #FibreDepth and #FibreScale add fine
 spun striations.  #Slub thickens and thins each yarn irregularly along its length, and #Wobble lets the yarn centres
-wander for a hand-woven look.  Ply grooves, fibres, #Crimp and #Profile shape the relief and the shading, so in `COLOUR`
-content they have no effect when #Shading is 0.  When yarns shrink below the pixel scale, the cloth fades smoothly to
-its area-weighted mean colour or height instead of producing moiré patterns.
+wander for a hand-woven look.  Ply grooves, fibres, #Crimp and the yarn cross-section shape relief and shading.
+In `COLOUR` content they have no effect when #Shading is 0.  When yarns shrink below the pixel scale, the cloth
+fades smoothly to its area-weighted mean colour or height instead of producing moiré patterns.
 
 In `IMAGE` #OutputMode, `HEIGHT`, `MASK` and `ID` content are clamped to [0, 1] and drawn in opaque greyscale, or
 through #ColourMap or #Stops.  Set #OutputMode to `HEIGHT` for an unclamped floating-point surface that feeds
@@ -47,7 +47,7 @@ through #ColourMap or #Stops.  Set #OutputMode to `HEIGHT` for an unclamped floa
 single period can be repeated seamlessly by @TileFX.
 
 For fuzzy wool, flannel or brushed cotton, render a second WeaveFX with the same pattern settings in `DIRECTION`
-content and bind it as the @FlowFX.FieldFilter of a @FlowFX in `INPUT_VECTOR` #FlowFX.FieldMode.  Short, fine
+content and bind it as the @FlowFX.FieldFilter of a @FlowFX in `INPUT_VECTOR` @FlowFX.FieldMode.  Short, fine
 strands then grow along each yarn, turn where the top yarn changes from warp to weft, and stop in the open pores.
 Draw the strands in `COLOUR` content as a translucent layer over the cloth, or light the @FlowFX height with
 @LightingFX using the `COLOUR` weave as the albedo for a densely brushed nap.
@@ -160,7 +160,6 @@ class extWeaveFX : public extFilterEffect {
    FRGB WeftColour = WEAVE_WEFT_COLOUR;
    FRGB GapColour = WEAVE_GAP_COLOUR;
    WVP Pattern = WVP::PLAIN;
-   FLP Profile = FLP::CYLINDER;
    WVK Content = WVK::COLOUR;
    FOM OutputMode = FOM::IMAGE;
    LFM FillMode = LFM::CONTINUOUS;
@@ -175,38 +174,43 @@ class extWeaveFX : public extFilterEffect {
 
    std::array<filter_named_input, 2> MapInputs = {{
       { "WarpMap", { .ContributesRegion = false, .Optional = true, .ValidateProducerFormat = true,
-         .WholeProducer = true } },
+         .WholeProducer = true }, "warpMap", true },
       { "WeftMap", { .ContributesRegion = false, .Optional = true, .ValidateProducerFormat = true,
-         .WholeProducer = true } }
+         .WholeProducer = true }, "weftMap", true }
    }};
 
    static bool slot_active(const extFilterEffect *Effect, size_t Slot) {
       return ((const extWeaveFX *)Effect)->Content IS WVK::COLOUR;
    }
 
+   extFilterCurve *ProfileCurve = nullptr;
+   enum : uint16_t { PROFILE };
+   static const std::array<filter_curve_slot, 1> CurveSlots;
    filter_effect_extension Extension = {
-      std::span(MapInputs), filter_surface_format::RGBA8, slot_active, glWeaveParams
+      .Inputs = MapInputs,
+      .Active = slot_active,
+      .Params = glWeaveParams,
+      .Curves = CurveSlots,
+      .CurveActive = [](const extFilterEffect *Effect, uint16_t Slot) {
+         const auto content = ((const extWeaveFX *)Effect)->Content;
+         return (content IS WVK::HEIGHT) or (content IS WVK::COLOUR);
+      }
    };
 
    weave_draft LiftDraft;
    std::unique_ptr<GradientColours> Colours;
-   objBitmap *Bitmap = nullptr;
-   bool Dirty = true;
-   agg::trans_affine CacheTransform;
-   TClipRectangle<double> CacheRegion = {};
-   TClipRectangle<double> CacheDomain = {};
-   TClipRectangle<int> CacheClip = {};
-   VCS CacheColourSpace = VCS::INHERIT;
 
    extWeaveFX(objMetaClass *ClassPtr, OBJECTID ObjectID) noexcept : extFilterEffect(ClassPtr, ObjectID) {
       SourceType = VSF::NONE;
       FilterExtension = &Extension;
    }
-
-   ~extWeaveFX() {
-      if (Bitmap) FreeResource(Bitmap);
-   }
 };
+
+const std::array<filter_curve_slot, 1> extWeaveFX::CurveSlots {
+   make_filter_curve_slot<extWeaveFX, &extWeaveFX::ProfileCurve>("Profile", "profile", PROFILE)
+};
+
+using WEAVEFX_Profile = filter_curve_fields<extWeaveFX::PROFILE>;
 
 //********************************************************************************************************************
 
@@ -313,6 +317,7 @@ struct weave_map_source {
          if (Nearest) Sampler.sample<filter_interpolation::NEAREST>(rgba, x, y, edge, A);
          else Sampler.sample<filter_interpolation::BILINEAR>(rgba, x, y, edge, A);
       }
+
       constexpr double inv = 1.0 / 255.0;
       return { rgba[R] * inv, rgba[G] * inv, rgba[B] * inv, rgba[A] * inv };
    }
@@ -522,21 +527,25 @@ static ERR WEAVEFX_Draw(extWeaveFX *Self, struct acDraw *Args)
    if ((not std::isfinite(warp_spacing)) or (not std::isfinite(weft_spacing)) or
        (warp_spacing <= 0.0) or (weft_spacing <= 0.0)) return log.warning(ERR::InvalidValue);
 
-   // Sample at scene pixel centres so shifting the clip origin cannot change the pattern's rounding.
+   // Keep sample rounding stable when the clip changes or the entire viewport pans by whole pixels.
 
    const double angle = std::fmod(Self->Angle, 360.0);
    const double radians = angle * agg::pi / 180.0;
    const auto primitive_to_scene = frame.transform(render.ToScene);
+   auto primitive_to_viewport = primitive_to_scene;
+   primitive_to_viewport.translate(render.ViewportOffsetX, render.ViewportOffsetY);
+   const int sample_x = clip.left + render.ViewportOffsetX, sample_y = clip.top + render.ViewportOffsetY;
 
    agg::trans_affine to_pattern;
    if (angle != 0.0) to_pattern.rotate(radians);
    to_pattern.translate(domain.left + resolve_unit(Self->OriginX, domain.width()),
       domain.top + resolve_unit(Self->OriginY, domain.height()));
-   to_pattern *= primitive_to_scene;
+   to_pattern *= primitive_to_viewport;
    if (not invert_filter_transform(to_pattern)) return log.warning(ERR::InvalidValue);
 
    to_pattern.scale(1.0 / warp_spacing, 1.0 / weft_spacing);
-   TClipRectangle<double> samples = { double(clip.left), double(clip.top), double(clip.right), double(clip.bottom) };
+   TClipRectangle<double> samples = { double(sample_x), double(sample_y),
+      double(sample_x) + width, double(sample_y) + height };
    if (not transform_filter_region(samples, to_pattern)) return log.warning(ERR::InvalidValue);
    constexpr double limit = WEAVE_LATTICE_LIMIT - 1.0; // Includes room for wobble beyond a subsample.
    if ((samples.left <= -limit) or (samples.right >= limit) or (samples.top <= -limit) or (samples.bottom >= limit)) {
@@ -545,6 +554,14 @@ static ERR WEAVEFX_Draw(extWeaveFX *Self, struct acDraw *Args)
 
    const uint64_t seed = uint64_t(Self->Seed);
    const bool use_relief = relief or (colour and (bounds(WEAVE_PARAM_SHADING, Self->Shading).second > 0.0));
+   filter_curve_sampler profile;
+   if (use_relief) {
+      if (auto curve = live_filter_curve(Self->ProfileCurve)) {
+         if (auto error = prepare_curve_sampler(Self, extWeaveFX::PROFILE, profile, curve);
+             error != ERR::Okay) return error;
+      }
+   }
+   const auto preset = flow_profile_preset(profile);
    auto width_ratio = [](const Unit &Width, double Spacing) {
       return std::min(1.0, Width.scaled() ? Width.Value : Width.Value / Spacing);
    };
@@ -553,7 +570,7 @@ static ERR WEAVEFX_Draw(extWeaveFX *Self, struct acDraw *Args)
       .WeftWidth = width_ratio(Self->WeftWidth, weft_spacing),
       .PixelX = std::hypot(to_pattern.sx, to_pattern.shx),
       .PixelY = std::hypot(to_pattern.shy, to_pattern.sy),
-      .Profile = use_relief ? Self->Profile : FLP::FLAT,
+      .Profile = use_relief ? preset.value_or(FLP::CYLINDER) : FLP::FLAT,
       .Crimp = use_relief ? Self->Crimp : 0.0,
       .PeriodX = Self->PeriodX,
       .PeriodY = Self->PeriodY,
@@ -562,7 +579,9 @@ static ERR WEAVEFX_Draw(extWeaveFX *Self, struct acDraw *Args)
       .TwistDepth = use_relief ? Self->TwistDepth : 0.0,
       .FibreDepth = use_relief ? Self->FibreDepth : 0.0,
       .FibreScale = Self->FibreScale,
-      .TwistPlies = Self->TwistPlies
+      .TwistPlies = Self->TwistPlies,
+      .ProfileCurve = preset ? nullptr : &profile,
+      .ProfileMean = (not preset and not profile.Spatial) ? profile.mean_pixel(0, 0) : 0.0
    };
 
    const bool mapped = colour and (Self->MapInputs[0].Reference or Self->MapInputs[1].Reference);
@@ -580,29 +599,8 @@ static ERR WEAVEFX_Draw(extWeaveFX *Self, struct acDraw *Args)
       }
    }
 
-   const auto colour_space = effect_colour_space(Self);
-   const bool linear_rgb = colour_space IS VCS::LINEAR_RGB;
-   const bool use_cache = (not numeric) and (not mapped) and (not param_mapped) and
-      (render.BitmapBytes <= MAX_RETAINED_FILTER_BYTES);
-   if (param_mapped) Self->Dirty = true; // A producer can change without notifying this effect.
-   objBitmap *dest_bitmap = Self->Target;
-   auto copy_cached = [&]() {
-      return gfx::CopyArea(Self->Bitmap, Self->Target, BAF::NIL, 0, 0, width, height, 0, 0);
-   };
-
-   if (use_cache) {
-      if (auto error = prepare_cache_bitmap(Self->Bitmap, "weave_bmp", width, height, Self->Dirty);
-          error != ERR::Okay) return error;
-
-      if ((not Self->CacheTransform.is_equal(to_pattern, 0.0)) or (Self->CacheColourSpace != colour_space) or
-          (Self->CacheClip.as_array() != clip.as_array()) or (Self->CacheRegion.as_array() != region.as_array()) or
-          (Self->CacheDomain.as_array() != domain.as_array())) Self->Dirty = true;
-
-      if (not Self->Dirty) return copy_cached();
-      dest_bitmap = Self->Bitmap;
-   }
-
-   const weave_writer writer(dest_bitmap, floats, layout, linear_rgb);
+   const bool linear_rgb = effect_colour_space(Self) IS VCS::LINEAR_RGB;
+   const weave_writer writer(Self->Target, floats, layout, linear_rgb);
    const weave_base_colour warp(Self->WarpColour), weft(Self->WeftColour);
    auto gap = weave_base_colour(Self->GapColour).working(linear_rgb);
    gap.R *= gap.A;
@@ -679,7 +677,7 @@ static ERR WEAVEFX_Draw(extWeaveFX *Self, struct acDraw *Args)
       };
    };
 
-   const bool fixed_mean = (not mapped) and (not param_mapped) and
+   const bool fixed_mean = (not mapped) and (not param_mapped) and (not profile.Spatial) and
       (raster.Minification.WarpBlend >= 1.0) and (raster.Minification.WeftBlend >= 1.0);
    const auto mean_colour = (fixed_mean and colour) ?
       raster.filtered({ 0.0, 0.0 }, colour_sampler(colour_params)) : weave_rgba{};
@@ -711,8 +709,19 @@ static ERR WEAVEFX_Draw(extWeaveFX *Self, struct acDraw *Args)
 
    auto write_mapped_pixel = [&](int X, int Y, const flow_vec2 &Point) {
       const int sx = clip.left + X, sy = clip.top + Y;
-      auto value = [&](weave_param ID) { return maps[ID].sample_pixel(sx, sy); };
       weave_geometry local = geometry;
+      local.SceneX = sx;
+      local.SceneY = sy;
+      if (profile.Spatial and weave_minification::minified(local)) local.ProfileMean = profile.mean_pixel(sx, sy);
+
+      if (not param_mapped) {
+         const weave_raster pixel_raster { pattern, local, raster.Warp, raster.Weft, wobble, to_pattern,
+            weave_minification(warp_over, local), Self->Wobble };
+         write_pixel(X, Y, Point, pixel_raster, colour_params, Self->PeakHeight, Self->GapHeight, height_jitter);
+         return;
+      }
+
+      auto value = [&](weave_param ID) { return maps[ID].sample_pixel(sx, sy); };
       local.WarpWidth = std::clamp(value(WEAVE_PARAM_WARP_WIDTH) / warp_spacing, 0.0, 1.0);
       local.WeftWidth = std::clamp(value(WEAVE_PARAM_WEFT_WIDTH) / weft_spacing, 0.0, 1.0);
       local.Slub = value(WEAVE_PARAM_SLUB);
@@ -736,8 +745,8 @@ static ERR WEAVEFX_Draw(extWeaveFX *Self, struct acDraw *Args)
       for (int y = Start; y < End; y++) {
          for (int x = 0; x < width; x++) {
             flow_vec2 point;
-            map_filter_pixel_centre(to_pattern, clip.left + x, clip.top + y, point.X, point.Y);
-            if (param_mapped) write_mapped_pixel(x, y, point);
+            map_filter_pixel_centre(to_pattern, sample_x + x, sample_y + y, point.X, point.Y);
+            if (param_mapped or profile.Spatial) write_mapped_pixel(x, y, point);
             else write_pixel(x, y, point, raster, colour_params, Self->PeakHeight, Self->GapHeight, height_jitter);
          }
       }
@@ -745,29 +754,14 @@ static ERR WEAVEFX_Draw(extWeaveFX *Self, struct acDraw *Args)
 
    filter_rows(width, 0, height, draw_rows, PROCEDURAL_PIXEL_COST);
 
-   if (not use_cache) return ERR::Okay;
-
-   Self->CacheTransform = to_pattern;
-   Self->CacheRegion = region;
-   Self->CacheDomain = domain;
-   Self->CacheClip = clip;
-   Self->CacheColourSpace = colour_space;
-   Self->Dirty = false;
-   return copy_cached();
+   return ERR::Okay;
 }
 
 //********************************************************************************************************************
-// Field updates invalidate the cached image and notify the scene only when the value changes.
-
-static void weave_modified(extWeaveFX *Self)
-{
-   Self->Dirty = true;
-   effect_modified(Self);
-}
 
 template <class T> static ERR update_weave(extWeaveFX *Self, T &Field, T Value)
 {
-   if (filter_assign(Field, Value)) weave_modified(Self);
+   if (filter_assign(Field, Value)) effect_modified(Self);
    return ERR::Okay;
 }
 
@@ -861,7 +855,7 @@ Setting a colourmap replaces custom #Stops.  Set an empty string to restore grey
 static ERR WEAVEFX_SET_ColourMap(extWeaveFX *Self, const std::string_view &Value)
 {
    if (auto error = set_colour_ramp_map(*Self, Value); error != ERR::Okay) return error;
-   weave_modified(Self);
+   effect_modified(Self);
    return ERR::Okay;
 }
 
@@ -888,7 +882,7 @@ static ERR WEAVEFX_SET_Content(extWeaveFX *Self, WVK Value)
       Self->Content = Value;
       update_weave_format(Self);
       if (Self->Filter) Self->Filter->GraphRevision++;
-      weave_modified(Self);
+      effect_modified(Self);
    }
    return ERR::Okay;
 }
@@ -930,7 +924,7 @@ static ERR WEAVEFX_SET_Draft(extWeaveFX *Self, const std::string_view &Value)
    }
    Self->Draft = Value;
    Self->LiftDraft = draft;
-   weave_modified(Self);
+   effect_modified(Self);
    return ERR::Okay;
 }
 
@@ -1135,7 +1129,7 @@ static ERR WEAVEFX_SET_OutputMode(extWeaveFX *Self, FOM Value)
       Self->OutputMode = Value;
       update_weave_format(Self);
       if (Self->Filter) Self->Filter->GraphRevision++;
-      weave_modified(Self);
+      effect_modified(Self);
    }
    return ERR::Okay;
 }
@@ -1211,22 +1205,18 @@ static ERR WEAVEFX_SET_PeriodY(extWeaveFX *Self, int Value)
 /*********************************************************************************************************************
 
 -FIELD-
-Profile: Cross-section shape of each yarn.
-Lookup: FLP
+Profile: Shapes each yarn's cross-section for relief and colour shading.
 
-`CYLINDER` (the default) gives round yarns.  `PARABOLA`, `COSINE` and `LINEAR` give progressively softer or more
-pointed crests, and `FLAT` gives flat tape-like yarns.  Shapes the relief of `HEIGHT` content and the shading of
-`COLOUR` content.
+Maps distance from the yarn edge (0) to its centre (1) to a height fraction.  `Cylinder` gives round yarns,
+`Parabola` and `Cosine` give smooth arches, `Linear` gives pointed crests, and `Flat` gives tape-like yarns.
 
-*********************************************************************************************************************/
+Assign a preset, expression or `#name` reference to a filter-owned @FilterCurve.  Reading returns the canonical
+expression.  An empty string selects the default cylinder.  Requires scene compliance `NONE`.
 
-static ERR WEAVEFX_SET_Profile(extWeaveFX *Self, FLP Value)
-{
-   if ((Value < FLP::CYLINDER) or (Value > FLP::FLAT)) return ERR::OutOfRange;
-   return update_weave(Self, Self->Profile, Value);
-}
+-FIELD-
+ProfileCurve: Provides direct access to the @FilterCurve used by #Profile.
 
-/*********************************************************************************************************************
+Assign a shared curve.  Assign NULL to restore the default cylinder.
 
 -FIELD-
 ResampleMethod: Selects the interpolation used to sample #WarpMap and #WeftMap.
@@ -1304,7 +1294,7 @@ the ramp.
 static ERR WEAVEFX_SET_Stops(extWeaveFX *Self, std::span<const GradientStop> &Value)
 {
    if (auto error = set_colour_ramp_stops(*Self, Value); error != ERR::Okay) return error;
-   weave_modified(Self);
+   effect_modified(Self);
    return ERR::Okay;
 }
 
@@ -1404,10 +1394,7 @@ static ERR WEAVEFX_GET_WarpMap(extWeaveFX *Self, objFilterEffect **Value)
 
 static ERR WEAVEFX_SET_WarpMap(extWeaveFX *Self, objFilterEffect *Value)
 {
-   if (auto error = set_named_filter_input(Self, Self->MapInputs[0].Name, Value ? VSF::REFERENCE : VSF::NONE, Value);
-       error != ERR::Okay) return error;
-   Self->Dirty = true;
-   return ERR::Okay;
+   return set_named_filter_input(Self, Self->MapInputs[0].Name, Value ? VSF::REFERENCE : VSF::NONE, Value);
 }
 
 /*********************************************************************************************************************
@@ -1475,10 +1462,7 @@ static ERR WEAVEFX_GET_WeftMap(extWeaveFX *Self, objFilterEffect **Value)
 
 static ERR WEAVEFX_SET_WeftMap(extWeaveFX *Self, objFilterEffect *Value)
 {
-   if (auto error = set_named_filter_input(Self, Self->MapInputs[1].Name, Value ? VSF::REFERENCE : VSF::NONE, Value);
-       error != ERR::Okay) return error;
-   Self->Dirty = true;
-   return ERR::Okay;
+   return set_named_filter_input(Self, Self->MapInputs[1].Name, Value ? VSF::REFERENCE : VSF::NONE, Value);
 }
 
 /*********************************************************************************************************************
@@ -1543,10 +1527,6 @@ static ERR WEAVEFX_SET_WobbleScale(extWeaveFX *Self, Unit &Value)
    return update_weave_unit(Self, Self->WobbleScale, Value, 0.0);
 }
 
-//********************************************************************************************************************
-
-#include "filter_weave_def.c"
-
 /*********************************************************************************************************************
 
 -FIELD-
@@ -1558,6 +1538,8 @@ children for the colour ramp.  Fields at their default values are omitted.
 -END-
 
 *********************************************************************************************************************/
+
+#include "filter_weave_def.c"
 
 ERR weave_xml(const extFilterEffect &Base, filter_xml_element &Element)
 {
@@ -1591,7 +1573,6 @@ ERR weave_xml(const extFilterEffect &Base, filter_xml_element &Element)
    choice("pattern", Effect.Pattern, WVP::PLAIN, clWeaveFXWVP);
    choice("content", Effect.Content, WVK::COLOUR, clWeaveFXWVK);
    choice("xvg:outputMode", Effect.OutputMode, FOM::IMAGE, clWeaveFXFOM);
-   choice("profile", Effect.Profile, FLP::CYLINDER, clWeaveFXFLP);
    if (not Effect.Draft.empty()) Element.attribute("draft", Effect.Draft);
    number("floatOver", Effect.FloatOver, 0);
    number("floatUnder", Effect.FloatUnder, 0);
@@ -1635,6 +1616,8 @@ ERR weave_xml(const extFilterEffect &Base, filter_xml_element &Element)
    return colour_ramp_xml(Effect, Element);
 }
 
+//********************************************************************************************************************
+
 static const FieldArray clWeaveFXFields[] = {
    { "ColourMap",       FDF_CPPSTRING|FDF_RW, nullptr, WEAVEFX_SET_ColourMap },
    { "Draft",           FDF_CPPSTRING|FDF_RW, nullptr, WEAVEFX_SET_Draft },
@@ -1666,7 +1649,6 @@ static const FieldArray clWeaveFXFields[] = {
    { "WeftColour",      FDF_STRUCT|FDF_RW, nullptr, WEAVEFX_SET_WeftColour, "FRGB" },
    { "GapColour",       FDF_STRUCT|FDF_RW, nullptr, WEAVEFX_SET_GapColour, "FRGB" },
    { "Pattern",         FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, WEAVEFX_SET_Pattern, &clWeaveFXWVP },
-   { "Profile",         FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, WEAVEFX_SET_Profile, &clWeaveFXFLP },
    { "Content",         FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, WEAVEFX_SET_Content, &clWeaveFXWVK },
    { "OutputMode",      FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, WEAVEFX_SET_OutputMode, &clWeaveFXFOM },
    { "FillMode",        FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, WEAVEFX_SET_FillMode, &clWeaveFXLFM },
@@ -1679,17 +1661,19 @@ static const FieldArray clWeaveFXFields[] = {
    { "PeriodX",         FDF_INT|FDF_RW, nullptr, WEAVEFX_SET_PeriodX },
    { "PeriodY",         FDF_INT|FDF_RW, nullptr, WEAVEFX_SET_PeriodY },
    // Virtual fields
-   { "WarpMap",       FDF_VIRTUAL|FDF_OBJECT|FDF_RW|FDF_PURE, WEAVEFX_GET_WarpMap, WEAVEFX_SET_WarpMap, CLASSID::FILTEREFFECT },
-   { "WeftMap",       FDF_VIRTUAL|FDF_OBJECT|FDF_RW|FDF_PURE, WEAVEFX_GET_WeftMap, WEAVEFX_SET_WeftMap, CLASSID::FILTEREFFECT },
-   { "XMLDef",        FDF_VIRTUAL|FDF_CPPSTRING|FDF_STORE|FDF_R|FDF_PURE, FILTEREFFECT_GET_XMLDef },
+   { "WarpMap",         FDF_VIRTUAL|FDF_OBJECT|FDF_RW|FDF_PURE, WEAVEFX_GET_WarpMap, WEAVEFX_SET_WarpMap, CLASSID::FILTEREFFECT },
+   { "WeftMap",         FDF_VIRTUAL|FDF_OBJECT|FDF_RW|FDF_PURE, WEAVEFX_GET_WeftMap, WEAVEFX_SET_WeftMap, CLASSID::FILTEREFFECT },
+   { "ProfileCurve",    FDF_VIRTUAL|FDF_OBJECT|FDF_RW|FDF_PURE, WEAVEFX_Profile::get_curve, WEAVEFX_Profile::set_curve, CLASSID::FILTERCURVE },
+   { "Profile",         FDF_VIRTUAL|FDF_CPPSTRING|FDF_RW, WEAVEFX_Profile::get_expression, WEAVEFX_Profile::set_expression },
+   { "XMLDef",          FDF_VIRTUAL|FDF_CPPSTRING|FDF_STORE|FDF_R|FDF_PURE, FILTEREFFECT_GET_XMLDef },
    END_FIELD
 };
 
 //********************************************************************************************************************
 
-ERR init_weavefx(void)
+ERR init_weavefx(OBJECTPTR &Class)
 {
-   clWeaveFX = objMetaClass::create::global(
+   Class = objMetaClass::create::global(
       fl::BaseClassID(CLASSID::FILTEREFFECT),
       fl::ClassID(CLASSID::WEAVEFX),
       fl::Name("WeaveFX"),
@@ -1699,7 +1683,7 @@ ERR init_weavefx(void)
       fl::Size(sizeof(extWeaveFX)),
       fl::Path(MOD_PATH));
 
-   return clWeaveFX ? ERR::Okay : ERR::AddClass;
+   return Class ? ERR::Okay : ERR::AddClass;
 }
 
 //********************************************************************************************************************
@@ -1709,10 +1693,8 @@ filter_operation describe_weavefx(const extFilterEffect *Effect)
    return {
       .Inputs = filter_inputs::GENERATOR,
       .Format = ((const extWeaveFX *)Effect)->Extension.Format,
-      .NumericClipValue = 0.0f
+      .NumericClipValue = 0.0f,
+      .LocalCoordinates = true,
+      .ViewportOffsetKeyed = true
    };
 }
-
-#ifdef UNIT_TESTS
-#include "../tests/unit_filter_weave.cpp"
-#endif

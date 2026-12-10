@@ -60,7 +60,7 @@ In SVG, the effect is declared with the `xvg:feFlow` element and its parameter m
 
 *********************************************************************************************************************/
 
-#include "flow_field.h"
+#include "flow_direction_field.h"
 #include "../filter_colour_ramp.h"
 #include <atomic>
 #include <numeric>
@@ -129,7 +129,6 @@ class extFlowFX : public extFilterEffect {
    FLM Mode = FLM::STREAMLINES;
    FLD FieldMode = FLD::CURL;
    MCH FieldChannel = MCH::LUMINANCE;
-   FLP Profile = FLP::CYLINDER;
    FLC CombineMode = FLC::MAX;
    FLK Content = FLK::HEIGHT;
    FOM OutputMode = FOM::HEIGHT;
@@ -146,9 +145,12 @@ class extFlowFX : public extFilterEffect {
    std::array<filter_named_input, 1> MapInputs = {{
       { "Field", { .Kind = filter_input_kind::VECTOR_MAP, .ContributesRegion = false, .Optional = true,
          .XChannel = filter_map_channel::RED, .YChannel = filter_map_channel::GREEN,
-         .Interpolation = filter_interpolation::BILINEAR, .Edge = FEM::CLAMP, .WholeProducer = true } }
+         .Interpolation = filter_interpolation::BILINEAR, .Edge = FEM::CLAMP, .WholeProducer = true }, "field" }
    }};
    filter_named_input &FieldInput = MapInputs[0];
+   extFilterCurve *ProfileCurve = nullptr;
+   enum : uint16_t { PROFILE };
+   static const std::array<filter_curve_slot, 1> CurveSlots;
 
    static bool slot_active(const extFilterEffect *Effect, size_t Slot) {
       if (Slot != 0) return false;
@@ -163,6 +165,21 @@ class extFlowFX : public extFilterEffect {
       .Params = glFlowParams,
       .ParamActive = [](const extFilterEffect *Effect, uint16_t ParamID) {
          return (ParamID < FLOW_PARAM_TAPER) or (((const extFlowFX *)Effect)->Mode IS FLM::STREAMLINES);
+      },
+      .Curves = CurveSlots,
+      .CurveActive = [](const extFilterEffect *Effect, uint16_t Slot) {
+         const auto self = (const extFlowFX *)Effect;
+         return (self->Mode IS FLM::STREAMLINES) or
+            ((self->Mode IS FLM::FOLDS) and (self->Content IS FLK::HEIGHT));
+      },
+      .ParamSampling = [](const extFilterEffect *Effect, uint16_t ParamID, filter_sampling &Sampling) {
+         // The fold phase gradient reads neighbouring map pixels.
+         if ((((const extFlowFX *)Effect)->Mode IS FLM::FOLDS) and
+             ((ParamID IS FLOW_PARAM_ANGLE) or (ParamID IS FLOW_PARAM_FIELD_STRENGTH) or
+              (ParamID IS FLOW_PARAM_STRAND_WIDTH))) {
+            Sampling.Access = filter_access::BOUNDED;
+            Sampling.X = Sampling.Y = 1;
+         }
       }
    };
 
@@ -177,6 +194,12 @@ class extFlowFX : public extFilterEffect {
       FilterExtension = &Extension;
    }
 };
+
+const std::array<filter_curve_slot, 1> extFlowFX::CurveSlots {
+   make_filter_curve_slot<extFlowFX, &extFlowFX::ProfileCurve>("Profile", "profile", PROFILE)
+};
+
+using FLOWFX_Profile = filter_curve_fields<extFlowFX::PROFILE>;
 
 //********************************************************************************************************************
 
@@ -203,33 +226,6 @@ static void update_flow_format(extFlowFX *Self)
    else Self->Extension.Format = filter_surface_format::SCALAR_F32;
 }
 
-// Vectors are interpolated bilinearly by the map view.  Angles are read at the nearest pixel centres and
-// interpolated as unit vectors by flow_direction_field, which avoids a false sweep across the 0/360 degree wrap.
-
-static void update_flow_field_contract(extFlowFX *Self)
-{
-   auto &contract = Self->FieldInput.Contract;
-   contract.Edge = FEM::CLAMP;
-   if (Self->FieldMode IS FLD::INPUT_ANGLE) {
-      contract.Kind = filter_input_kind::SCALAR_MAP;
-      contract.XChannel = map_channel(Self->FieldChannel);
-      contract.Interpolation = filter_interpolation::NEAREST;
-   }
-   else {
-      contract.Kind = filter_input_kind::VECTOR_MAP;
-      contract.XChannel = filter_map_channel::RED;
-      contract.YChannel = filter_map_channel::GREEN;
-      contract.Interpolation = filter_interpolation::BILINEAR;
-   }
-}
-
-//********************************************************************************************************************
-// Unit vectors of decoded INPUT_ANGLE samples, which keep trigonometry out of the tracing loops.  Straight RGBA8
-// channels are decoded through a table of the 256 byte values.  Other maps are decoded once per source pixel.  Both
-// hold the exact values that sample_angle() would otherwise compute.  Invalid samples are NaN and are skipped.
-
-constexpr double FLOW_ANGLE_INDEX_LIMIT = 0x1p40; // Lattice coordinates indexed exactly by the decoded table
-
 static flow_vec2 flow_angle_unit(double Turns)
 {
    if (not std::isfinite(Turns)) {
@@ -239,103 +235,6 @@ static flow_vec2 flow_angle_unit(double Turns)
    return { std::cos(theta), std::sin(theta) };
 }
 
-struct flow_angle_table {
-   std::array<flow_vec2, 256> Units;  // Unit vector of each channel byte, for RGBA8 Data
-   flow_vec2 Fallback;                // Unit vector of the contract fallback, for empty RGBA8 pixels
-   const flow_vec2 *Pixels = nullptr; // Decoded unit vectors over the valid region, row by row
-   filter_surface *Storage = nullptr; // Checked-out storage for Pixels
-   const uint8_t *Data = nullptr;     // RGBA8 source pixels decoded through Units
-   std::ptrdiff_t Stride = 0;         // Source row stride in bytes
-   int Channel = 0, Alpha = 0;        // Byte offsets of the angle channel and alpha in an RGBA8 pixel
-   bool CheckEmpty = false;           // Colour channels of pixels with zero alpha read as the fallback
-   TClipRectangle<int> Valid = { 0 }; // Half-open source region, in local source pixels
-   int64_t OriginX = 0, OriginY = 0;  // Scene position of source pixel (0, 0)
-
-   bool active() const { return Pixels or Data; }
-
-   // Source pixel (X, Y), clamped to the valid region in the manner of FEM::CLAMP.
-
-   flow_vec2 unit(int64_t X, int64_t Y) const {
-      const int x = int(std::clamp(X, int64_t(Valid.left), int64_t(Valid.right) - 1));
-      const int y = int(std::clamp(Y, int64_t(Valid.top), int64_t(Valid.bottom) - 1));
-      if (Pixels) return Pixels[(std::ptrdiff_t(y - Valid.top) * Valid.width()) + (x - Valid.left)];
-      const uint8_t *pixel = Data + (std::ptrdiff_t(y) * Stride) + (std::ptrdiff_t(x) * 4);
-      if (CheckEmpty and (not pixel[Alpha])) return Fallback;
-      return Units[pixel[Channel]];
-   }
-};
-
-//********************************************************************************************************************
-// Unit flow direction at a point in primitive coordinates, from the built-in noise field or an external map.  The
-// external map is sampled at the scene pixel that the point projects to.  Vectors and angles are expressed in
-// primitive coordinates (angles clockwise from +X), and are blended with the base direction by the field strength.
-
-struct flow_direction_field {
-   const flow_field_sampler *Builtin = nullptr; // Built-in CURL or PERLIN_ANGLE field
-   const filter_map_view *Map = nullptr;        // External INPUT_VECTOR or INPUT_ANGLE field
-   const flow_angle_table *Angles = nullptr;    // Decoded INPUT_ANGLE samples, if prepared
-   agg::trans_affine ToScene;                   // Primitive coordinates to scene pixels
-   bool Angle = false;                          // The map holds angles in [0, 1) rather than vectors
-   bool Encoded = false;                        // RGBA8 vector channels store (v + 1) / 2
-
-   flow_vec2 operator()(double X, double Y, const flow_base_direction &Base, double FieldStrength) const {
-      if (Builtin) return Builtin->eval_direction(X, Y, Base, FieldStrength);
-      if (FieldStrength <= 0.0) return Base.Unit;
-
-      double sx = X, sy = Y;
-      ToScene.transform(&sx, &sy);
-      if (Angle) return flow_blend_direction(Base.Unit, sample_angle(sx, sy), FieldStrength);
-
-      const auto value = Map->sample(sx, sy);
-      double vx = value[0], vy = value[1];
-      if (Encoded) {
-         vx = (2.0 * vx) - 1.0;
-         vy = (2.0 * vy) - 1.0;
-      }
-      return flow_blend_vector(Base.Unit, { vx, vy }, FieldStrength);
-   }
-
-   // Bilinear blend of the unit vectors of the four angle samples around scene point (SX, SY).
-
-   flow_vec2 sample_angle(double SX, double SY) const {
-      const double x = SX - 0.5, y = SY - 0.5;
-      if ((not (std::abs(x) < FLOW_LATTICE_LIMIT)) or (not (std::abs(y) < FLOW_LATTICE_LIMIT))) return { };
-      const double fx = std::floor(x), fy = std::floor(y);
-      const double tx = x - fx, ty = y - fy;
-
-      flow_vec2 sum;
-      if (Angles and (std::abs(fx) < FLOW_ANGLE_INDEX_LIMIT) and (std::abs(fy) < FLOW_ANGLE_INDEX_LIMIT)) {
-         // Integer lattice indices are exact here, matching the nearest-pixel taps of the map view.
-         const int64_t ix = int64_t(fx) - Angles->OriginX, iy = int64_t(fy) - Angles->OriginY;
-         for (int j = 0; j < 2; j++) {
-            for (int i = 0; i < 2; i++) {
-               const double weight = (i ? tx : (1.0 - tx)) * (j ? ty : (1.0 - ty));
-               if (weight <= 0.0) continue;
-               const auto unit = Angles->unit(ix + i, iy + j);
-               if (std::isnan(unit.X)) continue;
-               sum.X += weight * unit.X;
-               sum.Y += weight * unit.Y;
-            }
-         }
-         return sum;
-      }
-
-      for (int j = 0; j < 2; j++) {
-         for (int i = 0; i < 2; i++) {
-            const double weight = (i ? tx : (1.0 - tx)) * (j ? ty : (1.0 - ty));
-            if (weight <= 0.0) continue;
-            const double turns = Map->sample(fx + double(i) + 0.5, fy + double(j) + 0.5)[0];
-            if (not std::isfinite(turns)) continue;
-            const double theta = turns * FLOW_TWO_PI;
-            sum.X += weight * std::cos(theta);
-            sum.Y += weight * std::sin(theta);
-         }
-      }
-      return sum;
-   }
-};
-
-//********************************************************************************************************************
 // A projected streamline segment in local device coordinates, ready for banded capsule splatting.  (TX, TY) is the
 // unit tangent of the segment in primitive coordinates.  TA and TB are the seed-relative taper positions of its ends,
 // and TMin is the strand's backward tip: -1 for a bidirectional trace and 0 for a forward-only trace.
@@ -651,12 +550,45 @@ struct flow_capsule_rows {
    }
 };
 
+//********************************************************************************************************************
+// Stock curves can use the original analytic profiles.  Compare compiled parameters so edits and mapped values
+// take effect even when the curve was originally assigned as a preset.
+
+std::optional<FLP> flow_profile_preset(const filter_curve_sampler &Curve)
+{
+   if (not Curve.Program) return FLP::CYLINDER;
+   if (Curve.Spatial or (Curve.Program->Nodes.size() != 1)) return std::nullopt;
+
+   using namespace filter_curve;
+   const auto &root = Curve.Program->Nodes.front();
+   auto params = program::make_node(root.Op).Params;
+   if (root.Op IS curve_op::LINEAR) {
+      if (root.Params IS params) return FLP::LINEAR;
+      params[idx::LIN_MINIMUM] = 1.0;
+      if (root.Params IS params) return FLP::FLAT;
+   }
+   else if (root.Op IS curve_op::EASE) {
+      params[idx::W_SHAPE] = root.Params[idx::W_SHAPE];
+      if (root.Params IS params) {
+         switch (int(params[idx::W_SHAPE])) {
+            case int(GEZ::OUT):        return FLP::PARABOLA;
+            case int(GEZ::CIRCLE_OUT): return FLP::CYLINDER;
+            case EASE_COSINE:          return FLP::COSINE;
+         }
+      }
+   }
+   return std::nullopt;
+}
+
+//********************************************************************************************************************
 // Walks the portion of one capsule in a band.  Periodic reseeding of the projection limits roundoff even for long
 // segments.  Blocks start on the scene subpixel grid so partial redraws use the same anchors.
 
+constexpr FLP FLOW_CUSTOM_PROFILE = FLP(-1);
+
 template<bool Tapered, FLP Profile, class Fn>
 static void flow_scan_capsule(const flow_segment &Seg, int Top, int Bottom, int Width, int64_t SceneSubX,
-   flow_ease_fn Ease, const Fn &Visit)
+   flow_ease_fn Ease, const Fn &Visit, const filter_curve_sampler &Curve, int64_t SceneSubY, int Subsampling)
 {
    if (Seg.Radius <= 0.0f) return;
    const auto dx = double(Seg.BX) - Seg.AX, dy = double(Seg.BY) - Seg.AY;
@@ -713,7 +645,18 @@ static void flow_scan_capsule(const flow_segment &Seg, int Top, int Bottom, int 
                const double alpha = std::min(1.0, (r + 0.5) - d) * coverage;
                if (alpha <= 0.0) continue;
 
-               const double h = flow_profile_height<Profile>(d * inv_r) * prep.Peak * tau;
+               double profile;
+               if constexpr (Profile IS FLOW_CUSTOM_PROFILE) {
+                  const double t = 1.0 - d * inv_r;
+                  if (Curve.Spatial) {
+                     const auto sx = int64_t(std::floor(double(SceneSubX + x) / Subsampling));
+                     const auto sy = int64_t(std::floor(double(SceneSubY + y) / Subsampling));
+                     profile = Curve.eval_pixel(t, sx, sy);
+                  }
+                  else profile = Curve.eval(t);
+               }
+               else profile = flow_profile_height<Profile>(d * inv_r);
+               const double h = profile * prep.Peak * tau;
                Visit(row + x, float(h), float(alpha));
             }
          }
@@ -1030,13 +973,20 @@ static ERR draw_flow_folds(flow_draw_context &Ctx)
    envelope_params.WavelengthY = fold_length;
    envelope_params.Octaves = 1;
    const flow_field_sampler envelope(envelope_params);
+   filter_curve_sampler profile;
+   if (auto curve = live_filter_curve(Self->ProfileCurve)) {
+      if (auto error = prepare_curve_sampler(Self, extFlowFX::PROFILE, profile, curve);
+          error != ERR::Okay) return error;
+   }
+   const auto preset = flow_profile_preset(profile);
+   const auto cross_section = preset.value_or(FLP::CYLINDER);
    const flow_fold_shaper shaper = {
       .Envelope = &envelope,
       .SeedBase = flow_seed_base(int64_t(uint64_t(Self->Seed) + 3)),
       .FoldLength = fold_length,
       .HeightJitter = std::clamp(Self->HeightJitter, 0.0, 1.0),
-      .Profile = Self->Profile,
-      .Mean = flow_fold_mean(Self->Profile)
+      .Profile = cross_section,
+      .Mean = (not preset and not profile.Spatial) ? profile.mean_pixel(0, 0) : flow_fold_mean(cross_section)
    };
    const auto &strength_map = maps[FLOW_PARAM_FIELD_STRENGTH];
    const auto &spacing_map = maps[FLOW_PARAM_STRAND_WIDTH];
@@ -1104,8 +1054,14 @@ static ERR draw_flow_folds(flow_draw_context &Ctx)
                      const double coverage = maps[FLOW_PARAM_DENSITY].sample_pixel(scene_x, scene_y);
                      const double pitch_ratio =
                         (speed > FLOW_CURL_EPSILON) ? (1.0 / speed) : FLOW_FOLD_MAX_PITCH_GAIN;
-                     writer.scalar<Output>(row, X,
-                        float(peak * shaper.height(PX, PY, phase, pitch_ratio, coverage, fade)));
+                     auto local = shaper;
+                     double ridge = -1.0;
+                     if (not preset) {
+                        if (profile.Spatial) local.Mean = profile.mean_pixel(scene_x, scene_y);
+                        ridge = profile.eval_pixel(1.0 - 2.0 * std::abs(phase - std::round(phase)), scene_x, scene_y);
+                     }
+                     writer.scalar<Output>(row, X, float(peak * local.height(PX, PY, phase, pitch_ratio,
+                        coverage, fade, ridge)));
                   }
                });
             }
@@ -1372,7 +1328,7 @@ static ERR draw_flow_streamlines(flow_draw_context &Ctx)
    };
 
    std::vector<flow_vertex> poly;
-   poly.reserve(size_t(FLOW_MAX_STEPS) + 1);
+   poly.reserve(size_t(FLOW_MAX_STEPS) * FLOW_MAX_SUBDIV + 1);
    std::vector<flow_segment> segments;
    std::vector<flow_strand_seed> strands;
    std::vector<flow_strand_order> strand_order;
@@ -1606,18 +1562,19 @@ static ERR draw_flow_streamlines(flow_draw_context &Ctx)
             }
          }
          else {
-            // Reuse bounded output slots for successive batches.  A strand emits at most Steps segments, so all
-            // worker storage can be allocated before dispatch and projection never grows a buffer on a worker.
+            // Size each chunk for maximum subdivision and allocate its segment slots before dispatch.
 
             const size_t max_steps = std::ranges::max_element(strands, {}, &flow_strand_seed::Steps)->Steps;
-            const size_t chunk_size = std::min(MIN_STEPS_PER_WORKER, MAX_BATCH_SEGMENTS / workers) / max_steps;
-            const size_t chunk_capacity = chunk_size * max_steps;
+            const size_t max_strand_segments = max_steps * FLOW_MAX_SUBDIV;
+            const size_t chunk_size = std::max<size_t>(1,
+               std::min(MIN_STEPS_PER_WORKER, MAX_BATCH_SEGMENTS / workers) / max_strand_segments);
+            const size_t chunk_capacity = chunk_size * max_strand_segments;
             const size_t batch_size = workers * chunk_size;
             auto batch = std::unique_ptr<flow_segment[]>(new (std::nothrow) flow_segment[workers * chunk_capacity]);
             if (not batch) return ERR::AllocMemory;
             std::vector<std::vector<flow_vertex>> traces(workers);
-            for (auto &trace : traces) trace.reserve(max_steps + 1);
-            std::vector<size_t> counts(workers);
+            for (auto &trace : traces) trace.reserve(max_strand_segments + 1);
+            std::array<size_t, MAX_TRACE_WORKERS> counts;
 
             BS::thread_pool pool(workers);
             for (size_t first = 0; first < strands.size(); first += batch_size) {
@@ -1735,7 +1692,13 @@ static ERR draw_flow_streamlines(flow_draw_context &Ctx)
    const auto ease = ((taper_map.Constant < 1.0) or
       (taper_map.Bound and (std::min(taper_map.Min, taper_map.Max) < 1.0))) ? flow_easing(Self->Easing) : nullptr;
    const int64_t scene_sub_x = (int64_t(render.VectorClip.left) * ss) - halo_sub;
-   const FLP profile = Self->Profile;
+   const int64_t scene_sub_y = (int64_t(render.VectorClip.top) * ss) - halo_sub;
+   filter_curve_sampler profile_curve;
+   if (auto curve = live_filter_curve(Self->ProfileCurve)) {
+      if (auto error = prepare_curve_sampler(Self, extFlowFX::PROFILE, profile_curve, curve);
+          error != ERR::Okay) return error;
+   }
+   const auto preset = flow_profile_preset(profile_curve);
 
    // Strand colours for COLOUR content, looked up by strand ID.  Without a ramp, strands are drawn in greyscale.
 
@@ -1905,11 +1868,13 @@ static ERR draw_flow_streamlines(flow_draw_context &Ctx)
       auto scan = [&](const flow_segment &Seg, const auto &Visit) {
          if constexpr (Tapered) {
             if (Seg.Taper IS 1.0) {
-               flow_scan_capsule<false, Profile>(Seg, sub_top, sub_bottom, sub_width, scene_sub_x, ease, Visit);
+               flow_scan_capsule<false, Profile>(Seg, sub_top, sub_bottom, sub_width, scene_sub_x, ease, Visit,
+                  profile_curve, scene_sub_y, ss);
                return;
             }
          }
-         flow_scan_capsule<Tapered, Profile>(Seg, sub_top, sub_bottom, sub_width, scene_sub_x, ease, Visit);
+         flow_scan_capsule<Tapered, Profile>(Seg, sub_top, sub_bottom, sub_width, scene_sub_x, ease, Visit,
+            profile_curve, scene_sub_y, ss);
       };
 
       if (fast_max) {
@@ -2007,7 +1972,11 @@ static ERR draw_flow_streamlines(flow_draw_context &Ctx)
       }
    };
    auto render_profile = [&]<bool Tapered>() {
-      switch (profile) {
+      if (not preset) {
+         render_bands.template operator()<Tapered, FLOW_CUSTOM_PROFILE>();
+         return;
+      }
+      switch (*preset) {
          case FLP::FLAT:     render_bands.template operator()<Tapered, FLP::FLAT>(); break;
          case FLP::PARABOLA: render_bands.template operator()<Tapered, FLP::PARABOLA>(); break;
          case FLP::COSINE:   render_bands.template operator()<Tapered, FLP::COSINE>(); break;
@@ -2143,8 +2112,7 @@ static ERR FLOWFX_Draw(extFlowFX *Self, struct acDraw *Args)
    const double orig_y = domain.top + filter_length(Self->OriginY, domain_h, Self->OriginY.Value);
    const double step_len = filter_length(Self->StepLength, domain_diag, Self->StepLength.Value);
    const double strand_w = filter_length(Self->StrandWidth, domain_diag, Self->StrandWidth.Value);
-   const double separation = (lic or folds) ? 0.0 :
-      filter_length(Self->MinSeparation, strand_w, Self->MinSeparation.Value);
+   const double separation = (lic or folds) ? 0.0 : filter_length(Self->MinSeparation, strand_w, Self->MinSeparation.Value);
    if (not std::isfinite(separation)) return ERR::OutOfRange;
 
    if ((not region.valid()) or (cell_w <= 0.0) or (cell_h <= 0.0) or (wave_x <= 0.0) or (wave_y <= 0.0) or
@@ -2154,8 +2122,10 @@ static ERR FLOWFX_Draw(extFlowFX *Self, struct acDraw *Args)
    }
 
    const bool mapped = not planned_filter_params(Self).empty();
-   const std::array constants { Self->Density, strand_w, Self->Angle, Self->FieldStrength, Self->PeakHeight,
-      Self->Taper, Self->WidthJitter, Self->HeightJitter };
+   const std::array constants {
+      Self->Density, strand_w, Self->Angle, Self->FieldStrength, Self->PeakHeight,
+      Self->Taper, Self->WidthJitter, Self->HeightJitter
+   };
    std::array<filter_param_sampler, glFlowParams.size()> maps;
    for (const auto &param : glFlowParams) {
       const auto id = param.ParamID;
@@ -2460,7 +2430,7 @@ static ERR FLOWFX_SET_FieldChannel(extFlowFX *Self, MCH Value)
    if ((int(Value) < int(MCH::RED)) or (int(Value) > int(MCH::LUMINANCE))) return ERR::OutOfRange;
    if (Self->FieldChannel != Value) {
       Self->FieldChannel = Value;
-      update_flow_field_contract(Self);
+      set_flow_field_contract(Self->FieldInput.Contract, Self->FieldMode IS FLD::INPUT_ANGLE, Self->FieldChannel);
       if (Self->Filter) Self->Filter->GraphRevision++;
       effect_modified(Self);
    }
@@ -2514,7 +2484,7 @@ static ERR FLOWFX_SET_FieldMode(extFlowFX *Self, FLD Value)
    if ((int(Value) < int(FLD::CURL)) or (int(Value) > int(FLD::INPUT_ANGLE))) return ERR::OutOfRange;
    if (Self->FieldMode != Value) {
       Self->FieldMode = Value;
-      update_flow_field_contract(Self);
+      set_flow_field_contract(Self->FieldInput.Contract, Self->FieldMode IS FLD::INPUT_ANGLE, Self->FieldChannel);
       if (Self->Filter) Self->Filter->GraphRevision++;
       effect_modified(Self);
    }
@@ -2730,8 +2700,8 @@ spacing approaches the pixel scale, as streamline cost grows with the number of 
 
 `FOLDS` raises cloth-like folds whose crests follow the streamlines of the `CURL` field, as a height map for
 @DisplacementFX or @LightingFX.  It contours the stream function of the field at every pixel, so it traces nothing and
-is the cheapest mode.  The surface rests at the mean height of the #Profile, which is where flat cloth sits, and folds
-rise and dip around it within `[0, PeakHeight]`.  The controls are:
+is the cheapest mode.  The surface rests at the mean height of the cross-section, which is where flat cloth sits.
+Folds rise and dip around it within `[0, PeakHeight]`.  The controls are:
 
 <list type="bullet">
 <li>#StrandWidth: the spacing between fold crests where the field moves at the speed of the base flow.  Folds crowd
@@ -2901,23 +2871,20 @@ static ERR FLOWFX_SET_Persistence(extFlowFX *Self, double Value)
 /*********************************************************************************************************************
 
 -FIELD-
-Profile: Selects the cross-section height profile of each strand.
-Lookup: FLP
+Profile: Shapes the cross-section of each strand or fold.
 
-`CYLINDER` (the default) gives a semicircular ridge with natural cylindrical highlights under @LightingFX.  `PARABOLA`
-and `COSINE` give smooth arches, `LINEAR` gives a triangular ridge, and `FLAT` gives a constant height with an
-anti-aliased edge, which suits masks.  In `FOLDS` mode it is the cross-section of each fold, from crest to crest.
-Ignored in `LIC` mode.
+Maps distance from the edge (0) to the crest (1) to a height fraction in `STREAMLINES` and `FOLDS` modes.  In
+`STREAMLINES` the height can also determine which overlapping strand supplies the ID or direction.
+`Cylinder` gives a semicircular ridge, `Parabola` and `Cosine` give smooth arches, `Linear` gives a triangular ridge,
+and `Flat` gives a constant height.
 
-*********************************************************************************************************************/
+Assign a preset, expression or `#name` reference to a filter-owned @FilterCurve.  Reading returns the canonical
+expression.  An empty string selects the default cylinder.  Requires scene compliance `NONE`.
 
-static ERR FLOWFX_SET_Profile(extFlowFX *Self, FLP Value)
-{
-   if ((int(Value) < int(FLP::CYLINDER)) or (int(Value) > int(FLP::FLAT))) return ERR::OutOfRange;
-   return update_flow(Self, Self->Profile, Value);
-}
+-FIELD-
+ProfileCurve: Provides direct access to the @FilterCurve used by #Profile.
 
-/*********************************************************************************************************************
+Assign a shared curve.  Assign NULL to restore the default cylinder.
 
 -FIELD-
 Seed: Selects the built-in field, strand placement and per-strand variation.
@@ -3149,7 +3116,6 @@ ERR flow_xml(const extFilterEffect &Base, filter_xml_element &Element)
    choice("mode", Effect.Mode, FLM::STREAMLINES, clFlowFXFLM);
    choice("fieldMode", Effect.FieldMode, FLD::CURL, clFlowFXFLD);
    choice("fieldChannel", Effect.FieldChannel, MCH::LUMINANCE, clFlowFXMCH);
-   choice("profile", Effect.Profile, FLP::CYLINDER, clFlowFXFLP);
    choice("combineMode", Effect.CombineMode, FLC::MAX, clFlowFXFLC);
    choice("content", Effect.Content, FLK::HEIGHT, clFlowFXFLK);
    choice("xvg:outputMode", Effect.OutputMode, FOM::HEIGHT, clFlowFXFOM);
@@ -3221,7 +3187,6 @@ static const FieldArray clFlowFXFields[] = {
    { "Mode",          FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, FLOWFX_SET_Mode, &clFlowFXFLM },
    { "FieldMode",     FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, FLOWFX_SET_FieldMode, &clFlowFXFLD },
    { "FieldChannel",  FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, FLOWFX_SET_FieldChannel, &clFlowFXMCH },
-   { "Profile",       FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, FLOWFX_SET_Profile, &clFlowFXFLP },
    { "CombineMode",   FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, FLOWFX_SET_CombineMode, &clFlowFXFLC },
    { "Content",       FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, FLOWFX_SET_Content, &clFlowFXFLK },
    { "OutputMode",    FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, FLOWFX_SET_OutputMode, &clFlowFXFOM },
@@ -3237,15 +3202,17 @@ static const FieldArray clFlowFXFields[] = {
    // Virtual fields
    { "FieldFilter",   FDF_VIRTUAL|FDF_OBJECT|FDF_RW|FDF_PURE, FLOWFX_GET_FieldFilter, FLOWFX_SET_FieldFilter, CLASSID::FILTEREFFECT },
    { "FieldType",     FDF_VIRTUAL|FDF_INT|FDF_LOOKUP|FDF_RW|FDF_PURE, FLOWFX_GET_FieldType, FLOWFX_SET_FieldType, &clFlowFXVSF },
+   { "ProfileCurve",  FDF_VIRTUAL|FDF_OBJECT|FDF_RW|FDF_PURE, FLOWFX_Profile::get_curve, FLOWFX_Profile::set_curve, CLASSID::FILTERCURVE },
+   { "Profile",       FDF_VIRTUAL|FDF_CPPSTRING|FDF_RW, FLOWFX_Profile::get_expression, FLOWFX_Profile::set_expression },
    { "XMLDef",        FDF_VIRTUAL|FDF_CPPSTRING|FDF_STORE|FDF_R|FDF_PURE, FILTEREFFECT_GET_XMLDef },
    END_FIELD
 };
 
 //********************************************************************************************************************
 
-ERR init_flowfx(void)
+ERR init_flowfx(OBJECTPTR &Class)
 {
-   clFlowFX = objMetaClass::create::global(
+   Class = objMetaClass::create::global(
       fl::BaseClassID(CLASSID::FILTEREFFECT),
       fl::ClassID(CLASSID::FLOWFX),
       fl::Name("FlowFX"),
@@ -3255,38 +3222,15 @@ ERR init_flowfx(void)
       fl::Size(sizeof(extFlowFX)),
       fl::Path(MOD_PATH));
 
-   return clFlowFX ? ERR::Okay : ERR::AddClass;
+   return Class ? ERR::Okay : ERR::AddClass;
 }
 
 //********************************************************************************************************************
-
-filter_operation describe_flowfx(const extFilterEffect *Effect)
-{
-   const auto flow = (const extFlowFX *)Effect;
-   auto format = filter_surface_format::SCALAR_F32;
-   if ((flow->Content IS FLK::DIRECTION) or (flow->OutputMode IS FOM::VECTOR)) {
-      format = filter_surface_format::VECTOR_F32;
-   }
-   else if (flow->OutputMode IS FOM::IMAGE) format = filter_surface_format::RGBA8;
-   return {
-      .Inputs = filter_inputs::GENERATOR,
-      .Sampling = [](const filter_step &Step) { return ((const extFlowFX *)Step.Effect)->sampling(); },
-      .Format = format,
-      .NumericClipValue = 0.0f
-   };
-}
-
-bool flowfx_param_needs_neighbours(const extFilterEffect *Effect, uint16_t ParamID)
-{
-   return (((const extFlowFX *)Effect)->Mode IS FLM::FOLDS) and
-      ((ParamID IS FLOW_PARAM_ANGLE) or (ParamID IS FLOW_PARAM_FIELD_STRENGTH) or (ParamID IS FLOW_PARAM_STRAND_WIDTH));
-}
-
 // A contributing strand can read maps at its seed and the field at any point on its trace.  LIC reads maps at the
 // output pixel and the external field along the kernel.  Include the pixel footprint and bilinear fringe.
 
-std::pair<double, double> flow_map_reach(const extFilterEffect *Base, const filter_render_context &Render,
-   bool StandardField)
+static std::pair<double, double> flow_map_reach(const extFilterEffect *Base,
+   const filter_render_context &Render, bool, bool StandardField)
 {
    const auto &effect = *(const extFlowFX *)Base;
    const bool bounding_box = Render.PrimitiveUnits IS VUNIT::BOUNDING_BOX;
@@ -3307,10 +3251,11 @@ std::pair<double, double> flow_map_reach(const extFilterEffect *Base, const filt
       double min_width, max_width;
       param_range_bounds(&effect, FLOW_PARAM_STRAND_WIDTH,
          filter_length(effect.StrandWidth, diagonal, effect.StrandWidth.Value), min_width, max_width, diagonal);
+
       double min_jitter, max_jitter;
       param_range_bounds(&effect, FLOW_PARAM_WIDTH_JITTER, effect.WidthJitter, min_jitter, max_jitter);
-      const double radius = 0.5 * (1.0 + max_jitter) * max_width *
-         filter_render_context::uniform_scale(to_scene);
+
+      const double radius = 0.5 * (1.0 + max_jitter) * max_width * filter_render_context::uniform_scale(to_scene);
       fringe += std::max(0.5, radius);
       if (StandardField) reach *= 2.0;
    }
@@ -3318,6 +3263,28 @@ std::pair<double, double> flow_map_reach(const extFilterEffect *Base, const filt
 
    return { reach * std::hypot(to_scene.sx, to_scene.shx) + fringe,
       reach * std::hypot(to_scene.shy, to_scene.sy) + fringe };
+}
+
+//********************************************************************************************************************
+
+filter_operation describe_flowfx(const extFilterEffect *Effect)
+{
+   const auto flow = (const extFlowFX *)Effect;
+   auto format = filter_surface_format::SCALAR_F32;
+
+   if ((flow->Content IS FLK::DIRECTION) or (flow->OutputMode IS FOM::VECTOR)) {
+      format = filter_surface_format::VECTOR_F32;
+   }
+   else if (flow->OutputMode IS FOM::IMAGE) format = filter_surface_format::RGBA8;
+
+   return {
+      .Inputs = filter_inputs::GENERATOR,
+      .Sampling = [](const filter_step &Step) { return ((const extFlowFX *)Step.Effect)->sampling(); },
+      .Format = format,
+      .NumericClipValue = 0.0f,
+      .LocalCoordinates = true,
+      .PointReach = flow_map_reach
+   };
 }
 
 #ifdef UNIT_TESTS

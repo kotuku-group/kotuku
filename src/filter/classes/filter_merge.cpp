@@ -1,5 +1,10 @@
 /*********************************************************************************************************************
 
+The source code of the Kotuku project is made publicly available under the terms described in the LICENSE.TXT file
+that is distributed with this package.  Please refer to it for further information on licensing.
+
+**********************************************************************************************************************
+
 -CLASS-
 MergeFX: Combines multiple effects in sequence.
 
@@ -24,6 +29,9 @@ its vector description on top.
 
 *********************************************************************************************************************/
 
+static ERR bind_merge_xml(const extFilterEffect &Effect, filter_xml_element &Element,
+   const filter_positions &Positions, size_t Consumer, std::span<filter_xml_element> Graph);
+
 class extMergeFX : public extFilterEffect {
    public:
    static constexpr CLASSID CLASS_ID = CLASSID::MERGEFX;
@@ -33,8 +41,11 @@ class extMergeFX : public extFilterEffect {
    std::vector<MergeLayer> Layers;
    std::vector<MergeSource> SourceList;
 
+   static constexpr filter_effect_extension Extension = { .BindXML = bind_merge_xml };
+
    extMergeFX(objMetaClass *ClassPtr, OBJECTID ObjectID) noexcept : extFilterEffect(ClassPtr, ObjectID) {
       SourceType = VSF::IGNORE;
+      FilterExtension = &Extension;
    }
 };
 
@@ -258,9 +269,9 @@ static const FieldArray clMergeFXFields[] = {
 
 //********************************************************************************************************************
 
-ERR init_mergefx(void)
+ERR init_mergefx(OBJECTPTR &Class)
 {
-   clMergeFX = objMetaClass::create::global(
+   Class = objMetaClass::create::global(
       fl::BaseClassID(CLASSID::FILTEREFFECT),
       fl::ClassID(CLASSID::MERGEFX),
       fl::Name("MergeFX"),
@@ -270,7 +281,7 @@ ERR init_mergefx(void)
       fl::Size(sizeof(extMergeFX)),
       fl::Path(MOD_PATH));
 
-   return clMergeFX ? ERR::Okay : ERR::AddClass;
+   return Class ? ERR::Okay : ERR::AddClass;
 }
 
 //********************************************************************************************************************
@@ -300,10 +311,12 @@ void mergefx_layer_input(const extFilterEffect *Effect, size_t Index, VSF &Sourc
    Producer = active ? merge->SourceList[Index].Effect : nullptr;
 }
 
-ERR bind_merge_xml(const extFilterEffect &Base, filter_xml_element &Element, const filter_positions &Positions,
-   size_t Consumer, std::span<filter_xml_element> Graph)
+static ERR bind_merge_xml(const extFilterEffect &Effect, filter_xml_element &Element,
+   const filter_positions &Positions, size_t Consumer, std::span<filter_xml_element> Graph)
 {
-   const auto &effect = (const extMergeFX &)Base;
+   if (not Effect.Filter) return ERR::InvalidState;
+
+   const auto &effect = (const extMergeFX &)Effect;
    for (size_t i = 0; i < effect.Layers.size(); i++) {
       const auto &layer = effect.Layers[i];
       const auto &source = effect.SourceList[i];
