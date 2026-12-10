@@ -24,6 +24,26 @@ static const struct FieldDef clCompositeFXOP[] = {
    { "Minus", 0x00000014 },
    { "Subtract", 0x00000014 },
    { "Overlay", 0x00000015 },
+   { "LinearBurn", 0x00000016 },
+   { "LinearDodge", 0x00000017 },
+   { "VividLight", 0x00000018 },
+   { "LinearLight", 0x00000019 },
+   { "PinLight", 0x0000001a },
+   { "Hue", 0x0000001b },
+   { "Saturation", 0x0000001c },
+   { "Colour", 0x0000001d },
+   { "Luminosity", 0x0000001e },
+   { "HardMix", 0x0000001f },
+   { "Divide", 0x00000020 },
+   { "DarkerColour", 0x00000021 },
+   { "LighterColour", 0x00000022 },
+   { "Clear", 0x00000023 },
+   { "Copy", 0x00000024 },
+   { "Dest", 0x00000025 },
+   { "DestOver", 0x00000026 },
+   { "DestIn", 0x00000027 },
+   { "DestOut", 0x00000028 },
+   { "DestAtop", 0x00000029 },
    { nullptr, 0 }
 };
 
@@ -33,6 +53,23 @@ static const struct FieldDef clCompositeFXFOM[] = {
    { "Scalar", 0x00000001 },
    { "Native", 0x00000002 },
    { "Vector", 0x00000003 },
+   { nullptr, 0 }
+};
+
+static const struct FieldDef clCompositeFXMCH[] = {
+   { "Red", 0x00000000 },
+   { "Green", 0x00000001 },
+   { "Blue", 0x00000002 },
+   { "Alpha", 0x00000003 },
+   { "Luminance", 0x00000004 },
+   { nullptr, 0 }
+};
+
+static const struct FieldDef clCompositeFXCAM[] = {
+   { "Standard", 0x00000000 },
+   { "PreserveMix", 0x00000001 },
+   { "PreserveInput", 0x00000002 },
+   { "Opaque", 0x00000003 },
    { nullptr, 0 }
 };
 

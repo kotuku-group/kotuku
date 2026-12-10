@@ -91,6 +91,7 @@ where large glyphs were oriented around sharp corners.  The process would look s
 #include "../font_def.h"
 #include "../text_shaping.h"
 #include "../opentype.h"
+#include "../../link/composite_modes.h"
 
 const int DEFAULT_WEIGHT = 400;
 
@@ -2883,14 +2884,7 @@ extern void align_raster_text(extVectorText *Vector)
 
 static OP blend_operator(std::string_view Name)
 {
-   static const std::pair<std::string_view, OP> MODES[] = {
-      { "screen", OP::SCREEN }, { "multiply", OP::MULTIPLY }, { "lighten", OP::LIGHTEN }, { "darken", OP::DARKEN },
-      { "invert", OP::INVERT }, { "contrast", OP::CONTRAST }, { "dodge", OP::DODGE }, { "burn", OP::BURN },
-      { "hardlight", OP::HARD_LIGHT }, { "softlight", OP::SOFT_LIGHT }, { "difference", OP::DIFFERENCE },
-      { "exclusion", OP::EXCLUSION }, { "plus", OP::PLUS }, { "minus", OP::MINUS }, { "overlay", OP::OVERLAY }
-   };
-   for (auto & [ name, op ] : MODES) if (name IS Name) return op;
-   return OP::OVER;
+   return composite_modes::read(Name).value_or(OP::OVER);
 }
 
 //********************************************************************************************************************

@@ -260,3 +260,24 @@ end
    assert((p.red is 255) and (p.alpha is 255), f'An unbound mask must leave the composite opaque, got {p.alpha}')
    assert(draws is 2, f'Each successful draw must notify once, got {draws}')
 end
+
+@Test function HeightCompositeUsesSelectedImageMaskChannel()
+   local scene <close>, filter = makeScene()
+   local src = filter.new('MathFX', { sourceType=VSF_NONE, valueA={2}, valueB={0} })
+   local mix = filter.new('MathFX', { sourceType=VSF_NONE, valueA={-1}, valueB={0} })
+   local scalar = filter.new('MathFX', { sourceType=VSF_NONE, valueA={0.25}, valueB={0} })
+   local mask = filter.new('FloodFX', { colour='0,1,0,1' })
+   local fx = filter.new('CompositeFX', { input=src, mix=mix, operator=OP_LINEAR_LIGHT, outputMode=FOM_HEIGHT,
+      amountMask=mask })
+   local chain = newCheck(filter)
+   assert(fx.maskChannel is MCH_ALPHA, 'The default mask channel must be alpha')
+   assert(sampleIs(scene, chain, fx, 2, 1, {2}) is 'pass', 'Linear Light must retain height values above one')
+   fx.maskChannel = MCH_RED
+   assert(sampleIs(scene, chain, fx, 2, 1, {-1}) is 'pass', 'Red reads zero strength from an opaque green mask')
+   fx.maskChannel = MCH_GREEN
+   assert(sampleIs(scene, chain, fx, 2, 1, {2}) is 'pass', 'Green reads full strength')
+   fx.amountMask = scalar
+   assert(sampleIs(scene, chain, fx, 2, 1, {-0.25}) is 'pass', 'Native masks provide their scalar value directly')
+   fx.operator = OP_COLOUR
+   assert(rejected(scene), 'Colour must reject height output')
+end

@@ -638,6 +638,51 @@ static bool read_vector_filter(extSVG *, Object *Target, const AnimTarget &, con
    return true;
 }
 
+// Use the same names and compliance rules as the static parser for discrete composite animations.
+
+static bool apply_composite_operator(extSVG *SVG, Object *Target, const AnimTarget &Loc, const AnimAttrDesc &,
+   const AnimSample &Sample) noexcept
+{
+   const auto compliance = SVG->Scene->Compliance;
+   if (not Sample.anim) {
+      const auto op = composite_modes::read(Sample.value);
+      return op and (((objCompositeFX *)Target)->setOperator(*op) IS ERR::Okay);
+   }
+
+   const auto &anim = *Sample.anim;
+   const auto &name = anim.target_attrib;
+   if (name.find(':') != std::string::npos) {
+      XTag *source;
+      if ((compliance != VSC::NONE) or (SVG->XML->getTag(anim.source_tag_id, &source) != ERR::Okay) or
+          kotuku_attrib(SVG, *source, name).empty()) return false;
+   }
+
+   const bool blend = Loc.tag_hash IS SVF_feBlend;
+   if ((compliance != VSC::NONE) and (name != (blend ? "mode" : "operator"))) return false;
+   const auto read = [&](std::string_view Value) { return read_svg_composite_operator(Value, compliance, blend); };
+   if (not anim.non_interpolating) {
+      if (anim.values.empty()) {
+         if ((not read(anim.to)) or ((not anim.from.empty()) and (not read(anim.from)))) return false;
+      }
+      else if (not std::ranges::all_of(anim.values, [&](const auto &Value) { return read(Value).has_value(); })) {
+         return false;
+      }
+   }
+   const auto op = read(Sample.anim->get_string());
+   return op and (((objCompositeFX *)Target)->setOperator(*op) IS ERR::Okay);
+}
+
+static bool read_composite_operator(extSVG *, Object *Target, const AnimTarget &Loc, const AnimAttrDesc &,
+   std::string &Out) noexcept
+{
+   OP op;
+   ((objCompositeFX *)Target)->getOperator(op);
+   if ((op < OP::OVER) or (op > OP::DEST_ATOP)) return false;
+   if ((op IS OP::OVER) and (Loc.tag_hash IS SVF_feBlend)) Out = "normal";
+   else Out = composite_modes::glOperators[int(op)].Name;
+   return true;
+}
+
 //********************************************************************************************************************
 // Lists and paths keep their dedicated samplers.  Restoration uses the static attribute parser.
 

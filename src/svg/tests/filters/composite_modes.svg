@@ -1,0 +1,654 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- CompositeFX showcase for feComposite and feBlend.
+
+Each box is a 300 x 40 filter region in its own user space, labelled with the attribute that selects the feature.
+Blend rows blend a colour ramp (in, SourceGraphic) with tree.jpg (in2).  Porter-Duff rows composite a blue rounded
+rectangle (in, SourceGraphic) with an orange one (in2).  A checkerboard shows through wherever the result is
+transparent.
+
+Standard SVG modes use unprefixed attributes.  Kōtuku extensions use the xvg namespace, so browsers fall back to
+normal or over for those boxes. -->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+  xmlns:xvg="http://www.kotuku.dev/xmlns/svg" width="1000" height="1730" viewBox="0 0 1000 1730">
+  <style>
+    .title { font-size: 18px; font-weight: bold; fill: #1d2433; }
+    .subtitle { font-size: 12px; fill: #4a5568; }
+    .section { font-size: 14px; font-weight: bold; fill: #1d2433; }
+    .note { font-size: 11px; font-weight: normal; fill: #6b7280; }
+    .label { font-size: 11px; fill: #374151; }
+    .rule { stroke: #c7ccd4; stroke-width: 1; }
+    .frame { fill: none; stroke: #9aa3ae; stroke-width: 0.5; }
+  </style>
+
+  <defs>
+    <pattern id="checker" patternUnits="userSpaceOnUse" width="16" height="16">
+      <rect width="16" height="16" fill="#ffffff"/>
+      <rect width="8" height="8" fill="#d9dde3"/>
+      <rect x="8" y="8" width="8" height="8" fill="#d9dde3"/>
+    </pattern>
+
+    <linearGradient id="ramp" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#000000"/>
+      <stop offset="0.2" stop-color="#e63946"/>
+      <stop offset="0.4" stop-color="#808080"/>
+      <stop offset="0.6" stop-color="#1d4ed8"/>
+      <stop offset="0.8" stop-color="#ffd60a"/>
+      <stop offset="1" stop-color="#ffffff"/>
+    </linearGradient>
+
+    <linearGradient id="stripe_grad" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="50" y2="0"
+      spreadMethod="reflect">
+      <stop offset="0" stop-color="#000000"/>
+      <stop offset="1" stop-color="#ffffff"/>
+    </linearGradient>
+
+    <rect id="stripe_mask" width="300" height="40" fill="url(#stripe_grad)"/>
+    <rect id="pd_mix" y="4" width="180" height="32" rx="8" fill="#ff8c42"/>
+
+    <!-- Filters -->
+
+    <filter id="pd_over" filterUnits="userSpaceOnUse" x="0" y="0" width="300" height="40" color-interpolation-filters="sRGB">
+      <feImage xlink:href="#pd_mix" x="0" y="0" width="300" height="40" result="mix"/>
+      <feComposite in="SourceGraphic" in2="mix" operator="over"/>
+    </filter>
+    <filter id="pd_dest_over" filterUnits="userSpaceOnUse" x="0" y="0" width="300" height="40" color-interpolation-filters="sRGB">
+      <feImage xlink:href="#pd_mix" x="0" y="0" width="300" height="40" result="mix"/>
+      <feComposite in="SourceGraphic" in2="mix" xvg:operator="dest-over"/>
+    </filter>
+    <filter id="pd_copy" filterUnits="userSpaceOnUse" x="0" y="0" width="300" height="40" color-interpolation-filters="sRGB">
+      <feImage xlink:href="#pd_mix" x="0" y="0" width="300" height="40" result="mix"/>
+      <feComposite in="SourceGraphic" in2="mix" xvg:operator="copy"/>
+    </filter>
+    <filter id="pd_in" filterUnits="userSpaceOnUse" x="0" y="0" width="300" height="40" color-interpolation-filters="sRGB">
+      <feImage xlink:href="#pd_mix" x="0" y="0" width="300" height="40" result="mix"/>
+      <feComposite in="SourceGraphic" in2="mix" operator="in"/>
+    </filter>
+    <filter id="pd_dest_in" filterUnits="userSpaceOnUse" x="0" y="0" width="300" height="40" color-interpolation-filters="sRGB">
+      <feImage xlink:href="#pd_mix" x="0" y="0" width="300" height="40" result="mix"/>
+      <feComposite in="SourceGraphic" in2="mix" xvg:operator="dest-in"/>
+    </filter>
+    <filter id="pd_dest" filterUnits="userSpaceOnUse" x="0" y="0" width="300" height="40" color-interpolation-filters="sRGB">
+      <feImage xlink:href="#pd_mix" x="0" y="0" width="300" height="40" result="mix"/>
+      <feComposite in="SourceGraphic" in2="mix" xvg:operator="dest"/>
+    </filter>
+    <filter id="pd_out" filterUnits="userSpaceOnUse" x="0" y="0" width="300" height="40" color-interpolation-filters="sRGB">
+      <feImage xlink:href="#pd_mix" x="0" y="0" width="300" height="40" result="mix"/>
+      <feComposite in="SourceGraphic" in2="mix" operator="out"/>
+    </filter>
+    <filter id="pd_dest_out" filterUnits="userSpaceOnUse" x="0" y="0" width="300" height="40" color-interpolation-filters="sRGB">
+      <feImage xlink:href="#pd_mix" x="0" y="0" width="300" height="40" result="mix"/>
+      <feComposite in="SourceGraphic" in2="mix" xvg:operator="dest-out"/>
+    </filter>
+    <filter id="pd_clear" filterUnits="userSpaceOnUse" x="0" y="0" width="300" height="40" color-interpolation-filters="sRGB">
+      <feImage xlink:href="#pd_mix" x="0" y="0" width="300" height="40" result="mix"/>
+      <feComposite in="SourceGraphic" in2="mix" xvg:operator="clear"/>
+    </filter>
+    <filter id="pd_atop" filterUnits="userSpaceOnUse" x="0" y="0" width="300" height="40" color-interpolation-filters="sRGB">
+      <feImage xlink:href="#pd_mix" x="0" y="0" width="300" height="40" result="mix"/>
+      <feComposite in="SourceGraphic" in2="mix" operator="atop"/>
+    </filter>
+    <filter id="pd_dest_atop" filterUnits="userSpaceOnUse" x="0" y="0" width="300" height="40" color-interpolation-filters="sRGB">
+      <feImage xlink:href="#pd_mix" x="0" y="0" width="300" height="40" result="mix"/>
+      <feComposite in="SourceGraphic" in2="mix" xvg:operator="dest-atop"/>
+    </filter>
+    <filter id="pd_xor" filterUnits="userSpaceOnUse" x="0" y="0" width="300" height="40" color-interpolation-filters="sRGB">
+      <feImage xlink:href="#pd_mix" x="0" y="0" width="300" height="40" result="mix"/>
+      <feComposite in="SourceGraphic" in2="mix" operator="xor"/>
+    </filter>
+    <filter id="pd_arithmetic1" filterUnits="userSpaceOnUse" x="0" y="0" width="300" height="40" color-interpolation-filters="sRGB">
+      <feImage xlink:href="#pd_mix" x="0" y="0" width="300" height="40" result="mix"/>
+      <feComposite in="SourceGraphic" in2="mix" operator="arithmetic" k1="0" k2="0.5" k3="0.5" k4="0"/>
+    </filter>
+    <filter id="pd_arithmetic2" filterUnits="userSpaceOnUse" x="0" y="0" width="300" height="40" color-interpolation-filters="sRGB">
+      <feImage xlink:href="#pd_mix" x="0" y="0" width="300" height="40" result="mix"/>
+      <feComposite in="SourceGraphic" in2="mix" operator="arithmetic" k1="1" k2="0" k3="0" k4="0"/>
+    </filter>
+    <filter id="pd_arithmetic3" filterUnits="userSpaceOnUse" x="0" y="0" width="300" height="40" color-interpolation-filters="sRGB">
+      <feImage xlink:href="#pd_mix" x="0" y="0" width="300" height="40" result="mix"/>
+      <feComposite in="SourceGraphic" in2="mix" operator="arithmetic" k1="0" k2="1" k3="-1" k4="0"/>
+    </filter>
+    <filter id="bl_normal" filterUnits="userSpaceOnUse" x="0" y="0" width="300" height="40" color-interpolation-filters="sRGB">
+      <feImage xlink:href="tree.jpg" x="0" y="0" width="300" height="40" preserveAspectRatio="xMidYMid slice" result="bkgd"/>
+      <feBlend in="SourceGraphic" in2="bkgd" mode="normal"/>
+    </filter>
+    <filter id="bl_multiply" filterUnits="userSpaceOnUse" x="0" y="0" width="300" height="40" color-interpolation-filters="sRGB">
+      <feImage xlink:href="tree.jpg" x="0" y="0" width="300" height="40" preserveAspectRatio="xMidYMid slice" result="bkgd"/>
+      <feBlend in="SourceGraphic" in2="bkgd" mode="multiply"/>
+    </filter>
+    <filter id="bl_screen" filterUnits="userSpaceOnUse" x="0" y="0" width="300" height="40" color-interpolation-filters="sRGB">
+      <feImage xlink:href="tree.jpg" x="0" y="0" width="300" height="40" preserveAspectRatio="xMidYMid slice" result="bkgd"/>
+      <feBlend in="SourceGraphic" in2="bkgd" mode="screen"/>
+    </filter>
+    <filter id="bl_darken" filterUnits="userSpaceOnUse" x="0" y="0" width="300" height="40" color-interpolation-filters="sRGB">
+      <feImage xlink:href="tree.jpg" x="0" y="0" width="300" height="40" preserveAspectRatio="xMidYMid slice" result="bkgd"/>
+      <feBlend in="SourceGraphic" in2="bkgd" mode="darken"/>
+    </filter>
+    <filter id="bl_lighten" filterUnits="userSpaceOnUse" x="0" y="0" width="300" height="40" color-interpolation-filters="sRGB">
+      <feImage xlink:href="tree.jpg" x="0" y="0" width="300" height="40" preserveAspectRatio="xMidYMid slice" result="bkgd"/>
+      <feBlend in="SourceGraphic" in2="bkgd" mode="lighten"/>
+    </filter>
+    <filter id="bl_overlay" filterUnits="userSpaceOnUse" x="0" y="0" width="300" height="40" color-interpolation-filters="sRGB">
+      <feImage xlink:href="tree.jpg" x="0" y="0" width="300" height="40" preserveAspectRatio="xMidYMid slice" result="bkgd"/>
+      <feBlend in="SourceGraphic" in2="bkgd" mode="overlay"/>
+    </filter>
+    <filter id="bl_color_dodge" filterUnits="userSpaceOnUse" x="0" y="0" width="300" height="40" color-interpolation-filters="sRGB">
+      <feImage xlink:href="tree.jpg" x="0" y="0" width="300" height="40" preserveAspectRatio="xMidYMid slice" result="bkgd"/>
+      <feBlend in="SourceGraphic" in2="bkgd" mode="color-dodge"/>
+    </filter>
+    <filter id="bl_color_burn" filterUnits="userSpaceOnUse" x="0" y="0" width="300" height="40" color-interpolation-filters="sRGB">
+      <feImage xlink:href="tree.jpg" x="0" y="0" width="300" height="40" preserveAspectRatio="xMidYMid slice" result="bkgd"/>
+      <feBlend in="SourceGraphic" in2="bkgd" mode="color-burn"/>
+    </filter>
+    <filter id="bl_hard_light" filterUnits="userSpaceOnUse" x="0" y="0" width="300" height="40" color-interpolation-filters="sRGB">
+      <feImage xlink:href="tree.jpg" x="0" y="0" width="300" height="40" preserveAspectRatio="xMidYMid slice" result="bkgd"/>
+      <feBlend in="SourceGraphic" in2="bkgd" mode="hard-light"/>
+    </filter>
+    <filter id="bl_soft_light" filterUnits="userSpaceOnUse" x="0" y="0" width="300" height="40" color-interpolation-filters="sRGB">
+      <feImage xlink:href="tree.jpg" x="0" y="0" width="300" height="40" preserveAspectRatio="xMidYMid slice" result="bkgd"/>
+      <feBlend in="SourceGraphic" in2="bkgd" mode="soft-light"/>
+    </filter>
+    <filter id="bl_difference" filterUnits="userSpaceOnUse" x="0" y="0" width="300" height="40" color-interpolation-filters="sRGB">
+      <feImage xlink:href="tree.jpg" x="0" y="0" width="300" height="40" preserveAspectRatio="xMidYMid slice" result="bkgd"/>
+      <feBlend in="SourceGraphic" in2="bkgd" mode="difference"/>
+    </filter>
+    <filter id="bl_exclusion" filterUnits="userSpaceOnUse" x="0" y="0" width="300" height="40" color-interpolation-filters="sRGB">
+      <feImage xlink:href="tree.jpg" x="0" y="0" width="300" height="40" preserveAspectRatio="xMidYMid slice" result="bkgd"/>
+      <feBlend in="SourceGraphic" in2="bkgd" mode="exclusion"/>
+    </filter>
+    <filter id="bl_hue" filterUnits="userSpaceOnUse" x="0" y="0" width="300" height="40" color-interpolation-filters="sRGB">
+      <feImage xlink:href="tree.jpg" x="0" y="0" width="300" height="40" preserveAspectRatio="xMidYMid slice" result="bkgd"/>
+      <feBlend in="SourceGraphic" in2="bkgd" mode="hue"/>
+    </filter>
+    <filter id="bl_saturation" filterUnits="userSpaceOnUse" x="0" y="0" width="300" height="40" color-interpolation-filters="sRGB">
+      <feImage xlink:href="tree.jpg" x="0" y="0" width="300" height="40" preserveAspectRatio="xMidYMid slice" result="bkgd"/>
+      <feBlend in="SourceGraphic" in2="bkgd" mode="saturation"/>
+    </filter>
+    <filter id="bl_color" filterUnits="userSpaceOnUse" x="0" y="0" width="300" height="40" color-interpolation-filters="sRGB">
+      <feImage xlink:href="tree.jpg" x="0" y="0" width="300" height="40" preserveAspectRatio="xMidYMid slice" result="bkgd"/>
+      <feBlend in="SourceGraphic" in2="bkgd" mode="color"/>
+    </filter>
+    <filter id="bl_luminosity" filterUnits="userSpaceOnUse" x="0" y="0" width="300" height="40" color-interpolation-filters="sRGB">
+      <feImage xlink:href="tree.jpg" x="0" y="0" width="300" height="40" preserveAspectRatio="xMidYMid slice" result="bkgd"/>
+      <feBlend in="SourceGraphic" in2="bkgd" mode="luminosity"/>
+    </filter>
+    <filter id="bl_darker_colour" filterUnits="userSpaceOnUse" x="0" y="0" width="300" height="40" color-interpolation-filters="sRGB">
+      <feImage xlink:href="tree.jpg" x="0" y="0" width="300" height="40" preserveAspectRatio="xMidYMid slice" result="bkgd"/>
+      <feBlend in="SourceGraphic" in2="bkgd" xvg:mode="darker-colour"/>
+    </filter>
+    <filter id="bl_lighter_colour" filterUnits="userSpaceOnUse" x="0" y="0" width="300" height="40" color-interpolation-filters="sRGB">
+      <feImage xlink:href="tree.jpg" x="0" y="0" width="300" height="40" preserveAspectRatio="xMidYMid slice" result="bkgd"/>
+      <feBlend in="SourceGraphic" in2="bkgd" xvg:mode="lighter-colour"/>
+    </filter>
+    <filter id="bl_linear_burn" filterUnits="userSpaceOnUse" x="0" y="0" width="300" height="40" color-interpolation-filters="sRGB">
+      <feImage xlink:href="tree.jpg" x="0" y="0" width="300" height="40" preserveAspectRatio="xMidYMid slice" result="bkgd"/>
+      <feBlend in="SourceGraphic" in2="bkgd" xvg:mode="linear-burn"/>
+    </filter>
+    <filter id="bl_linear_dodge" filterUnits="userSpaceOnUse" x="0" y="0" width="300" height="40" color-interpolation-filters="sRGB">
+      <feImage xlink:href="tree.jpg" x="0" y="0" width="300" height="40" preserveAspectRatio="xMidYMid slice" result="bkgd"/>
+      <feBlend in="SourceGraphic" in2="bkgd" xvg:mode="linear-dodge"/>
+    </filter>
+    <filter id="bl_linear_light" filterUnits="userSpaceOnUse" x="0" y="0" width="300" height="40" color-interpolation-filters="sRGB">
+      <feImage xlink:href="tree.jpg" x="0" y="0" width="300" height="40" preserveAspectRatio="xMidYMid slice" result="bkgd"/>
+      <feBlend in="SourceGraphic" in2="bkgd" xvg:mode="linear-light"/>
+    </filter>
+    <filter id="bl_vivid_light" filterUnits="userSpaceOnUse" x="0" y="0" width="300" height="40" color-interpolation-filters="sRGB">
+      <feImage xlink:href="tree.jpg" x="0" y="0" width="300" height="40" preserveAspectRatio="xMidYMid slice" result="bkgd"/>
+      <feBlend in="SourceGraphic" in2="bkgd" xvg:mode="vivid-light"/>
+    </filter>
+    <filter id="bl_pin_light" filterUnits="userSpaceOnUse" x="0" y="0" width="300" height="40" color-interpolation-filters="sRGB">
+      <feImage xlink:href="tree.jpg" x="0" y="0" width="300" height="40" preserveAspectRatio="xMidYMid slice" result="bkgd"/>
+      <feBlend in="SourceGraphic" in2="bkgd" xvg:mode="pin-light"/>
+    </filter>
+    <filter id="bl_hard_mix" filterUnits="userSpaceOnUse" x="0" y="0" width="300" height="40" color-interpolation-filters="sRGB">
+      <feImage xlink:href="tree.jpg" x="0" y="0" width="300" height="40" preserveAspectRatio="xMidYMid slice" result="bkgd"/>
+      <feBlend in="SourceGraphic" in2="bkgd" xvg:mode="hard-mix"/>
+    </filter>
+    <filter id="bl_divide" filterUnits="userSpaceOnUse" x="0" y="0" width="300" height="40" color-interpolation-filters="sRGB">
+      <feImage xlink:href="tree.jpg" x="0" y="0" width="300" height="40" preserveAspectRatio="xMidYMid slice" result="bkgd"/>
+      <feBlend in="SourceGraphic" in2="bkgd" xvg:mode="divide"/>
+    </filter>
+    <filter id="bl_plus" filterUnits="userSpaceOnUse" x="0" y="0" width="300" height="40" color-interpolation-filters="sRGB">
+      <feImage xlink:href="tree.jpg" x="0" y="0" width="300" height="40" preserveAspectRatio="xMidYMid slice" result="bkgd"/>
+      <feBlend in="SourceGraphic" in2="bkgd" xvg:mode="plus"/>
+    </filter>
+    <filter id="bl_minus" filterUnits="userSpaceOnUse" x="0" y="0" width="300" height="40" color-interpolation-filters="sRGB">
+      <feImage xlink:href="tree.jpg" x="0" y="0" width="300" height="40" preserveAspectRatio="xMidYMid slice" result="bkgd"/>
+      <feBlend in="SourceGraphic" in2="bkgd" xvg:mode="minus"/>
+    </filter>
+    <filter id="bl_invert" filterUnits="userSpaceOnUse" x="0" y="0" width="300" height="40" color-interpolation-filters="sRGB">
+      <feImage xlink:href="tree.jpg" x="0" y="0" width="300" height="40" preserveAspectRatio="xMidYMid slice" result="bkgd"/>
+      <feBlend in="SourceGraphic" in2="bkgd" xvg:mode="invert"/>
+    </filter>
+    <filter id="bl_invertRGB" filterUnits="userSpaceOnUse" x="0" y="0" width="300" height="40" color-interpolation-filters="sRGB">
+      <feImage xlink:href="tree.jpg" x="0" y="0" width="300" height="40" preserveAspectRatio="xMidYMid slice" result="bkgd"/>
+      <feBlend in="SourceGraphic" in2="bkgd" xvg:mode="invertRGB"/>
+    </filter>
+    <filter id="bl_contrast" filterUnits="userSpaceOnUse" x="0" y="0" width="300" height="40" color-interpolation-filters="sRGB">
+      <feImage xlink:href="tree.jpg" x="0" y="0" width="300" height="40" preserveAspectRatio="xMidYMid slice" result="bkgd"/>
+      <feBlend in="SourceGraphic" in2="bkgd" xvg:mode="contrast"/>
+    </filter>
+    <filter id="cam_standard" filterUnits="userSpaceOnUse" x="0" y="0" width="300" height="40" color-interpolation-filters="sRGB">
+      <feImage xlink:href="tree.jpg" x="0" y="0" width="200" height="40" preserveAspectRatio="xMidYMid slice" result="bkgd"/>
+      <feBlend in="SourceGraphic" in2="bkgd" mode="multiply" xvg:alphaMode="standard"/>
+    </filter>
+    <filter id="cam_preserveMix" filterUnits="userSpaceOnUse" x="0" y="0" width="300" height="40" color-interpolation-filters="sRGB">
+      <feImage xlink:href="tree.jpg" x="0" y="0" width="200" height="40" preserveAspectRatio="xMidYMid slice" result="bkgd"/>
+      <feBlend in="SourceGraphic" in2="bkgd" mode="multiply" xvg:alphaMode="preserveMix"/>
+    </filter>
+    <filter id="cam_preserveInput" filterUnits="userSpaceOnUse" x="0" y="0" width="300" height="40" color-interpolation-filters="sRGB">
+      <feImage xlink:href="tree.jpg" x="0" y="0" width="200" height="40" preserveAspectRatio="xMidYMid slice" result="bkgd"/>
+      <feBlend in="SourceGraphic" in2="bkgd" mode="multiply" xvg:alphaMode="preserveInput"/>
+    </filter>
+    <filter id="cam_opaque" filterUnits="userSpaceOnUse" x="0" y="0" width="300" height="40" color-interpolation-filters="sRGB">
+      <feImage xlink:href="tree.jpg" x="0" y="0" width="200" height="40" preserveAspectRatio="xMidYMid slice" result="bkgd"/>
+      <feBlend in="SourceGraphic" in2="bkgd" mode="multiply" xvg:alphaMode="opaque"/>
+    </filter>
+    <filter id="amount_half" filterUnits="userSpaceOnUse" x="0" y="0" width="300" height="40" color-interpolation-filters="sRGB">
+      <feImage xlink:href="tree.jpg" x="0" y="0" width="300" height="40" preserveAspectRatio="xMidYMid slice" result="bkgd"/>
+      <feBlend in="SourceGraphic" in2="bkgd" mode="difference" xvg:amount="0.5"/>
+    </filter>
+    <filter id="amount_mask" filterUnits="userSpaceOnUse" x="0" y="0" width="300" height="40" color-interpolation-filters="sRGB">
+      <feImage xlink:href="tree.jpg" x="0" y="0" width="300" height="40" preserveAspectRatio="xMidYMid slice" result="bkgd"/>
+      <feImage xlink:href="#stripe_mask" x="0" y="0" width="300" height="40" result="stripes"/>
+      <feBlend in="SourceGraphic" in2="bkgd" mode="difference" xvg:amountMask="stripes" xvg:maskChannel="luminance"/>
+    </filter>
+    <filter id="lin_multiply" filterUnits="userSpaceOnUse" x="0" y="0" width="300" height="40" color-interpolation-filters="linearRGB">
+      <feImage xlink:href="tree.jpg" x="0" y="0" width="300" height="40" preserveAspectRatio="xMidYMid slice" result="bkgd"/>
+      <feBlend in="SourceGraphic" in2="bkgd" mode="multiply"/>
+    </filter>
+    <filter id="lin_overlay" filterUnits="userSpaceOnUse" x="0" y="0" width="300" height="40" color-interpolation-filters="linearRGB">
+      <feImage xlink:href="tree.jpg" x="0" y="0" width="300" height="40" preserveAspectRatio="xMidYMid slice" result="bkgd"/>
+      <feBlend in="SourceGraphic" in2="bkgd" mode="overlay"/>
+    </filter>
+    <filter id="lin_hue" filterUnits="userSpaceOnUse" x="0" y="0" width="300" height="40" color-interpolation-filters="linearRGB">
+      <feImage xlink:href="tree.jpg" x="0" y="0" width="300" height="40" preserveAspectRatio="xMidYMid slice" result="bkgd"/>
+      <feBlend in="SourceGraphic" in2="bkgd" mode="hue"/>
+    </filter>
+    <filter id="height_overlay" filterUnits="userSpaceOnUse" x="0" y="0" width="300" height="40" color-interpolation-filters="sRGB">
+      <xvg:feFractalNoise seed="3" type="fractalNoise" baseFrequency="0.02" numOctaves="3" normalise="true" xvg:outputMode="height" result="ha"/>
+      <xvg:feFractalNoise seed="17" type="fractalNoise" baseFrequency="0.06" numOctaves="2" normalise="true" xvg:outputMode="height" result="hb"/>
+      <feBlend in="ha" in2="hb" mode="overlay" xvg:outputMode="height" result="height"/>
+      <xvg:feGradientMap in="height" colormap="cmap:viridis"/>
+    </filter>
+    <filter id="height_linear_light" filterUnits="userSpaceOnUse" x="0" y="0" width="300" height="40" color-interpolation-filters="sRGB">
+      <xvg:feFractalNoise seed="3" type="fractalNoise" baseFrequency="0.02" numOctaves="3" normalise="true" xvg:outputMode="height" result="ha"/>
+      <xvg:feFractalNoise seed="17" type="fractalNoise" baseFrequency="0.06" numOctaves="2" normalise="true" xvg:outputMode="height" result="hb"/>
+      <feBlend in="ha" in2="hb" xvg:mode="linear-light" xvg:outputMode="height" result="height"/>
+      <xvg:feGradientMap in="height" colormap="cmap:viridis"/>
+    </filter>
+    <filter id="height_hard_mix" filterUnits="userSpaceOnUse" x="0" y="0" width="300" height="40" color-interpolation-filters="sRGB">
+      <xvg:feFractalNoise seed="3" type="fractalNoise" baseFrequency="0.02" numOctaves="3" normalise="true" xvg:outputMode="height" result="ha"/>
+      <xvg:feFractalNoise seed="17" type="fractalNoise" baseFrequency="0.06" numOctaves="2" normalise="true" xvg:outputMode="height" result="hb"/>
+      <feBlend in="ha" in2="hb" xvg:mode="hard-mix" xvg:outputMode="height" result="height"/>
+      <xvg:feGradientMap in="height" colormap="cmap:viridis"/>
+    </filter>
+  </defs>
+
+  <rect width="100%" height="100%" fill="#f4f4f2"/>
+
+  <text x="30" y="34" class="title">CompositeFX: feComposite and feBlend</text>
+  <text x="30" y="54" class="subtitle">Porter-Duff operators, W3C and extended blend modes, alpha modes, amount
+    masks and height-map output</text>
+
+  <!-- Inputs -->
+  <text x="30" y="88" class="section">Inputs</text>
+  <text x="970" y="88" class="note" text-anchor="end">in = SourceGraphic, in2 = backdrop</text>
+  <line x1="30" y1="94" x2="970" y2="94" class="rule"/>
+  <g transform="translate(30,106)">
+    <rect width="300" height="40" fill="url(#ramp)"/>
+    <rect width="300" height="40" class="frame"/>
+    <text y="54" class="label">in: colour ramp (blend rows)</text>
+  </g>
+  <g transform="translate(350,106)">
+    <image xlink:href="tree.jpg" width="300" height="40" preserveAspectRatio="xMidYMid slice"/>
+    <rect width="300" height="40" class="frame"/>
+    <text y="54" class="label">in2: tree.jpg (blend rows)</text>
+  </g>
+  <g transform="translate(670,106)">
+    <rect width="300" height="40" fill="url(#checker)"/>
+    <use xlink:href="#pd_mix"/>
+    <rect x="120" y="4" width="180" height="32" rx="8" fill="#3a86ff" opacity="0.6"/>
+    <rect width="300" height="40" class="frame"/>
+    <text y="54" class="label">in: blue, in2: orange (Porter-Duff rows)</text>
+  </g>
+
+  <!-- Porter-Duff operators -->
+  <text x="30" y="196" class="section">Porter-Duff operators</text>
+  <text x="970" y="196" class="note" text-anchor="end">feComposite; extensions use xvg:operator</text>
+  <line x1="30" y1="202" x2="970" y2="202" class="rule"/>
+  <g transform="translate(30,214)">
+    <rect width="300" height="40" fill="url(#checker)"/>
+    <rect x="120" y="4" width="180" height="32" rx="8" fill="#3a86ff" filter="url(#pd_over)"/>
+    <rect width="300" height="40" class="frame"/>
+    <text y="54" class="label">operator=&quot;over&quot;</text>
+  </g>
+  <g transform="translate(350,214)">
+    <rect width="300" height="40" fill="url(#checker)"/>
+    <rect x="120" y="4" width="180" height="32" rx="8" fill="#3a86ff" filter="url(#pd_dest_over)"/>
+    <rect width="300" height="40" class="frame"/>
+    <text y="54" class="label">xvg:operator=&quot;dest-over&quot;</text>
+  </g>
+  <g transform="translate(670,214)">
+    <rect width="300" height="40" fill="url(#checker)"/>
+    <rect x="120" y="4" width="180" height="32" rx="8" fill="#3a86ff" filter="url(#pd_copy)"/>
+    <rect width="300" height="40" class="frame"/>
+    <text y="54" class="label">xvg:operator=&quot;copy&quot;</text>
+  </g>
+  <g transform="translate(30,280)">
+    <rect width="300" height="40" fill="url(#checker)"/>
+    <rect x="120" y="4" width="180" height="32" rx="8" fill="#3a86ff" filter="url(#pd_in)"/>
+    <rect width="300" height="40" class="frame"/>
+    <text y="54" class="label">operator=&quot;in&quot;</text>
+  </g>
+  <g transform="translate(350,280)">
+    <rect width="300" height="40" fill="url(#checker)"/>
+    <rect x="120" y="4" width="180" height="32" rx="8" fill="#3a86ff" filter="url(#pd_dest_in)"/>
+    <rect width="300" height="40" class="frame"/>
+    <text y="54" class="label">xvg:operator=&quot;dest-in&quot;</text>
+  </g>
+  <g transform="translate(670,280)">
+    <rect width="300" height="40" fill="url(#checker)"/>
+    <rect x="120" y="4" width="180" height="32" rx="8" fill="#3a86ff" filter="url(#pd_dest)"/>
+    <rect width="300" height="40" class="frame"/>
+    <text y="54" class="label">xvg:operator=&quot;dest&quot;</text>
+  </g>
+  <g transform="translate(30,346)">
+    <rect width="300" height="40" fill="url(#checker)"/>
+    <rect x="120" y="4" width="180" height="32" rx="8" fill="#3a86ff" filter="url(#pd_out)"/>
+    <rect width="300" height="40" class="frame"/>
+    <text y="54" class="label">operator=&quot;out&quot;</text>
+  </g>
+  <g transform="translate(350,346)">
+    <rect width="300" height="40" fill="url(#checker)"/>
+    <rect x="120" y="4" width="180" height="32" rx="8" fill="#3a86ff" filter="url(#pd_dest_out)"/>
+    <rect width="300" height="40" class="frame"/>
+    <text y="54" class="label">xvg:operator=&quot;dest-out&quot;</text>
+  </g>
+  <g transform="translate(670,346)">
+    <rect width="300" height="40" fill="url(#checker)"/>
+    <rect x="120" y="4" width="180" height="32" rx="8" fill="#3a86ff" filter="url(#pd_clear)"/>
+    <rect width="300" height="40" class="frame"/>
+    <text y="54" class="label">xvg:operator=&quot;clear&quot;</text>
+  </g>
+  <g transform="translate(30,412)">
+    <rect width="300" height="40" fill="url(#checker)"/>
+    <rect x="120" y="4" width="180" height="32" rx="8" fill="#3a86ff" filter="url(#pd_atop)"/>
+    <rect width="300" height="40" class="frame"/>
+    <text y="54" class="label">operator=&quot;atop&quot;</text>
+  </g>
+  <g transform="translate(350,412)">
+    <rect width="300" height="40" fill="url(#checker)"/>
+    <rect x="120" y="4" width="180" height="32" rx="8" fill="#3a86ff" filter="url(#pd_dest_atop)"/>
+    <rect width="300" height="40" class="frame"/>
+    <text y="54" class="label">xvg:operator=&quot;dest-atop&quot;</text>
+  </g>
+  <g transform="translate(670,412)">
+    <rect width="300" height="40" fill="url(#checker)"/>
+    <rect x="120" y="4" width="180" height="32" rx="8" fill="#3a86ff" filter="url(#pd_xor)"/>
+    <rect width="300" height="40" class="frame"/>
+    <text y="54" class="label">operator=&quot;xor&quot;</text>
+  </g>
+  <g transform="translate(30,478)">
+    <rect width="300" height="40" fill="url(#checker)"/>
+    <rect x="120" y="4" width="180" height="32" rx="8" fill="#3a86ff" filter="url(#pd_arithmetic1)"/>
+    <rect width="300" height="40" class="frame"/>
+    <text y="54" class="label">operator=&quot;arithmetic&quot; k2=0.5 k3=0.5</text>
+  </g>
+  <g transform="translate(350,478)">
+    <rect width="300" height="40" fill="url(#checker)"/>
+    <rect x="120" y="4" width="180" height="32" rx="8" fill="#3a86ff" filter="url(#pd_arithmetic2)"/>
+    <rect width="300" height="40" class="frame"/>
+    <text y="54" class="label">operator=&quot;arithmetic&quot; k1=1</text>
+  </g>
+  <g transform="translate(670,478)">
+    <rect width="300" height="40" fill="url(#checker)"/>
+    <rect x="120" y="4" width="180" height="32" rx="8" fill="#3a86ff" filter="url(#pd_arithmetic3)"/>
+    <rect width="300" height="40" class="frame"/>
+    <text y="54" class="label">operator=&quot;arithmetic&quot; k2=1 k3=-1</text>
+  </g>
+
+  <!-- Separable blend modes -->
+  <text x="30" y="568" class="section">Separable blend modes</text>
+  <text x="970" y="568" class="note" text-anchor="end">feBlend, SVG 1.1 and SVG 2</text>
+  <line x1="30" y1="574" x2="970" y2="574" class="rule"/>
+  <g transform="translate(30,586)">
+    <rect width="300" height="40" fill="url(#ramp)" filter="url(#bl_normal)"/>
+    <rect width="300" height="40" class="frame"/>
+    <text y="54" class="label">mode=&quot;normal&quot;</text>
+  </g>
+  <g transform="translate(350,586)">
+    <rect width="300" height="40" fill="url(#ramp)" filter="url(#bl_multiply)"/>
+    <rect width="300" height="40" class="frame"/>
+    <text y="54" class="label">mode=&quot;multiply&quot;</text>
+  </g>
+  <g transform="translate(670,586)">
+    <rect width="300" height="40" fill="url(#ramp)" filter="url(#bl_screen)"/>
+    <rect width="300" height="40" class="frame"/>
+    <text y="54" class="label">mode=&quot;screen&quot;</text>
+  </g>
+  <g transform="translate(30,652)">
+    <rect width="300" height="40" fill="url(#ramp)" filter="url(#bl_darken)"/>
+    <rect width="300" height="40" class="frame"/>
+    <text y="54" class="label">mode=&quot;darken&quot;</text>
+  </g>
+  <g transform="translate(350,652)">
+    <rect width="300" height="40" fill="url(#ramp)" filter="url(#bl_lighten)"/>
+    <rect width="300" height="40" class="frame"/>
+    <text y="54" class="label">mode=&quot;lighten&quot;</text>
+  </g>
+  <g transform="translate(670,652)">
+    <rect width="300" height="40" fill="url(#ramp)" filter="url(#bl_overlay)"/>
+    <rect width="300" height="40" class="frame"/>
+    <text y="54" class="label">mode=&quot;overlay&quot;</text>
+  </g>
+  <g transform="translate(30,718)">
+    <rect width="300" height="40" fill="url(#ramp)" filter="url(#bl_color_dodge)"/>
+    <rect width="300" height="40" class="frame"/>
+    <text y="54" class="label">mode=&quot;color-dodge&quot;</text>
+  </g>
+  <g transform="translate(350,718)">
+    <rect width="300" height="40" fill="url(#ramp)" filter="url(#bl_color_burn)"/>
+    <rect width="300" height="40" class="frame"/>
+    <text y="54" class="label">mode=&quot;color-burn&quot;</text>
+  </g>
+  <g transform="translate(670,718)">
+    <rect width="300" height="40" fill="url(#ramp)" filter="url(#bl_hard_light)"/>
+    <rect width="300" height="40" class="frame"/>
+    <text y="54" class="label">mode=&quot;hard-light&quot;</text>
+  </g>
+  <g transform="translate(30,784)">
+    <rect width="300" height="40" fill="url(#ramp)" filter="url(#bl_soft_light)"/>
+    <rect width="300" height="40" class="frame"/>
+    <text y="54" class="label">mode=&quot;soft-light&quot;</text>
+  </g>
+  <g transform="translate(350,784)">
+    <rect width="300" height="40" fill="url(#ramp)" filter="url(#bl_difference)"/>
+    <rect width="300" height="40" class="frame"/>
+    <text y="54" class="label">mode=&quot;difference&quot;</text>
+  </g>
+  <g transform="translate(670,784)">
+    <rect width="300" height="40" fill="url(#ramp)" filter="url(#bl_exclusion)"/>
+    <rect width="300" height="40" class="frame"/>
+    <text y="54" class="label">mode=&quot;exclusion&quot;</text>
+  </g>
+
+  <!-- Non-separable blend modes -->
+  <text x="30" y="874" class="section">Non-separable blend modes</text>
+  <text x="970" y="874" class="note" text-anchor="end">feBlend, SVG 2 and xvg:mode extensions</text>
+  <line x1="30" y1="880" x2="970" y2="880" class="rule"/>
+  <g transform="translate(30,892)">
+    <rect width="300" height="40" fill="url(#ramp)" filter="url(#bl_hue)"/>
+    <rect width="300" height="40" class="frame"/>
+    <text y="54" class="label">mode=&quot;hue&quot;</text>
+  </g>
+  <g transform="translate(350,892)">
+    <rect width="300" height="40" fill="url(#ramp)" filter="url(#bl_saturation)"/>
+    <rect width="300" height="40" class="frame"/>
+    <text y="54" class="label">mode=&quot;saturation&quot;</text>
+  </g>
+  <g transform="translate(670,892)">
+    <rect width="300" height="40" fill="url(#ramp)" filter="url(#bl_color)"/>
+    <rect width="300" height="40" class="frame"/>
+    <text y="54" class="label">mode=&quot;color&quot;</text>
+  </g>
+  <g transform="translate(30,958)">
+    <rect width="300" height="40" fill="url(#ramp)" filter="url(#bl_luminosity)"/>
+    <rect width="300" height="40" class="frame"/>
+    <text y="54" class="label">mode=&quot;luminosity&quot;</text>
+  </g>
+  <g transform="translate(350,958)">
+    <rect width="300" height="40" fill="url(#ramp)" filter="url(#bl_darker_colour)"/>
+    <rect width="300" height="40" class="frame"/>
+    <text y="54" class="label">xvg:mode=&quot;darker-colour&quot;</text>
+  </g>
+  <g transform="translate(670,958)">
+    <rect width="300" height="40" fill="url(#ramp)" filter="url(#bl_lighter_colour)"/>
+    <rect width="300" height="40" class="frame"/>
+    <text y="54" class="label">xvg:mode=&quot;lighter-colour&quot;</text>
+  </g>
+
+  <!-- Extended blend modes -->
+  <text x="30" y="1048" class="section">Extended blend modes</text>
+  <text x="970" y="1048" class="note" text-anchor="end">feBlend with xvg:mode</text>
+  <line x1="30" y1="1054" x2="970" y2="1054" class="rule"/>
+  <g transform="translate(30,1066)">
+    <rect width="300" height="40" fill="url(#ramp)" filter="url(#bl_linear_burn)"/>
+    <rect width="300" height="40" class="frame"/>
+    <text y="54" class="label">xvg:mode=&quot;linear-burn&quot;</text>
+  </g>
+  <g transform="translate(350,1066)">
+    <rect width="300" height="40" fill="url(#ramp)" filter="url(#bl_linear_dodge)"/>
+    <rect width="300" height="40" class="frame"/>
+    <text y="54" class="label">xvg:mode=&quot;linear-dodge&quot;</text>
+  </g>
+  <g transform="translate(670,1066)">
+    <rect width="300" height="40" fill="url(#ramp)" filter="url(#bl_linear_light)"/>
+    <rect width="300" height="40" class="frame"/>
+    <text y="54" class="label">xvg:mode=&quot;linear-light&quot;</text>
+  </g>
+  <g transform="translate(30,1132)">
+    <rect width="300" height="40" fill="url(#ramp)" filter="url(#bl_vivid_light)"/>
+    <rect width="300" height="40" class="frame"/>
+    <text y="54" class="label">xvg:mode=&quot;vivid-light&quot;</text>
+  </g>
+  <g transform="translate(350,1132)">
+    <rect width="300" height="40" fill="url(#ramp)" filter="url(#bl_pin_light)"/>
+    <rect width="300" height="40" class="frame"/>
+    <text y="54" class="label">xvg:mode=&quot;pin-light&quot;</text>
+  </g>
+  <g transform="translate(670,1132)">
+    <rect width="300" height="40" fill="url(#ramp)" filter="url(#bl_hard_mix)"/>
+    <rect width="300" height="40" class="frame"/>
+    <text y="54" class="label">xvg:mode=&quot;hard-mix&quot;</text>
+  </g>
+  <g transform="translate(30,1198)">
+    <rect width="300" height="40" fill="url(#ramp)" filter="url(#bl_divide)"/>
+    <rect width="300" height="40" class="frame"/>
+    <text y="54" class="label">xvg:mode=&quot;divide&quot;</text>
+  </g>
+  <g transform="translate(350,1198)">
+    <rect width="300" height="40" fill="url(#ramp)" filter="url(#bl_plus)"/>
+    <rect width="300" height="40" class="frame"/>
+    <text y="54" class="label">xvg:mode=&quot;plus&quot;</text>
+  </g>
+  <g transform="translate(670,1198)">
+    <rect width="300" height="40" fill="url(#ramp)" filter="url(#bl_minus)"/>
+    <rect width="300" height="40" class="frame"/>
+    <text y="54" class="label">xvg:mode=&quot;minus&quot;</text>
+  </g>
+  <g transform="translate(30,1264)">
+    <rect width="300" height="40" fill="url(#ramp)" filter="url(#bl_invert)"/>
+    <rect width="300" height="40" class="frame"/>
+    <text y="54" class="label">xvg:mode=&quot;invert&quot;</text>
+  </g>
+  <g transform="translate(350,1264)">
+    <rect width="300" height="40" fill="url(#ramp)" filter="url(#bl_invertRGB)"/>
+    <rect width="300" height="40" class="frame"/>
+    <text y="54" class="label">xvg:mode=&quot;invertRGB&quot;</text>
+  </g>
+  <g transform="translate(670,1264)">
+    <rect width="300" height="40" fill="url(#ramp)" filter="url(#bl_contrast)"/>
+    <rect width="300" height="40" class="frame"/>
+    <text y="54" class="label">xvg:mode=&quot;contrast&quot;</text>
+  </g>
+
+  <!-- Alpha modes and amount -->
+  <text x="30" y="1354" class="section">Alpha modes and amount</text>
+  <text x="970" y="1354" class="note" text-anchor="end">multiply with in2 on the left two thirds and in on the right two thirds</text>
+  <line x1="30" y1="1360" x2="970" y2="1360" class="rule"/>
+  <g transform="translate(30,1372)">
+    <rect width="300" height="40" fill="url(#checker)"/>
+    <rect x="100" width="200" height="40" fill="url(#ramp)" filter="url(#cam_standard)"/>
+    <rect width="300" height="40" class="frame"/>
+    <text y="54" class="label">xvg:alphaMode=&quot;standard&quot;</text>
+  </g>
+  <g transform="translate(350,1372)">
+    <rect width="300" height="40" fill="url(#checker)"/>
+    <rect x="100" width="200" height="40" fill="url(#ramp)" filter="url(#cam_preserveMix)"/>
+    <rect width="300" height="40" class="frame"/>
+    <text y="54" class="label">xvg:alphaMode=&quot;preserveMix&quot;</text>
+  </g>
+  <g transform="translate(670,1372)">
+    <rect width="300" height="40" fill="url(#checker)"/>
+    <rect x="100" width="200" height="40" fill="url(#ramp)" filter="url(#cam_preserveInput)"/>
+    <rect width="300" height="40" class="frame"/>
+    <text y="54" class="label">xvg:alphaMode=&quot;preserveInput&quot;</text>
+  </g>
+  <g transform="translate(30,1438)">
+    <rect width="300" height="40" fill="url(#checker)"/>
+    <rect x="100" width="200" height="40" fill="url(#ramp)" filter="url(#cam_opaque)"/>
+    <rect width="300" height="40" class="frame"/>
+    <text y="54" class="label">xvg:alphaMode=&quot;opaque&quot;</text>
+  </g>
+  <g transform="translate(350,1438)">
+    <rect width="300" height="40" fill="url(#ramp)" filter="url(#amount_half)"/>
+    <rect width="300" height="40" class="frame"/>
+    <text y="54" class="label">difference, xvg:amount=&quot;0.5&quot;</text>
+  </g>
+  <g transform="translate(670,1438)">
+    <rect width="300" height="40" fill="url(#ramp)" filter="url(#amount_mask)"/>
+    <rect width="300" height="40" class="frame"/>
+    <text y="54" class="label">difference, xvg:amountMask + maskChannel=&quot;luminance&quot;</text>
+  </g>
+
+  <!-- Linear RGB working space -->
+  <text x="30" y="1528" class="section">Linear RGB working space</text>
+  <text x="970" y="1528" class="note" text-anchor="end">color-interpolation-filters="linearRGB"; compare with the sRGB rows above</text>
+  <line x1="30" y1="1534" x2="970" y2="1534" class="rule"/>
+  <g transform="translate(30,1546)">
+    <rect width="300" height="40" fill="url(#ramp)" filter="url(#lin_multiply)"/>
+    <rect width="300" height="40" class="frame"/>
+    <text y="54" class="label">mode=&quot;multiply&quot;, linearRGB</text>
+  </g>
+  <g transform="translate(350,1546)">
+    <rect width="300" height="40" fill="url(#ramp)" filter="url(#lin_overlay)"/>
+    <rect width="300" height="40" class="frame"/>
+    <text y="54" class="label">mode=&quot;overlay&quot;, linearRGB</text>
+  </g>
+  <g transform="translate(670,1546)">
+    <rect width="300" height="40" fill="url(#ramp)" filter="url(#lin_hue)"/>
+    <rect width="300" height="40" class="frame"/>
+    <text y="54" class="label">mode=&quot;hue&quot;, linearRGB</text>
+  </g>
+
+  <!-- Height maps -->
+  <text x="30" y="1636" class="section">Height maps</text>
+  <text x="970" y="1636" class="note" text-anchor="end">xvg:outputMode="height" on two fractal noise fields, shown through feGradientMap</text>
+  <line x1="30" y1="1642" x2="970" y2="1642" class="rule"/>
+  <g transform="translate(30,1654)">
+    <rect width="300" height="40" fill="none" filter="url(#height_overlay)"/>
+    <rect width="300" height="40" class="frame"/>
+    <text y="54" class="label">mode=&quot;overlay&quot;, height</text>
+  </g>
+  <g transform="translate(350,1654)">
+    <rect width="300" height="40" fill="none" filter="url(#height_linear_light)"/>
+    <rect width="300" height="40" class="frame"/>
+    <text y="54" class="label">xvg:mode=&quot;linear-light&quot;, height</text>
+  </g>
+  <g transform="translate(670,1654)">
+    <rect width="300" height="40" fill="none" filter="url(#height_hard_mix)"/>
+    <rect width="300" height="40" class="frame"/>
+    <text y="54" class="label">xvg:mode=&quot;hard-mix&quot;, height</text>
+  </g>
+</svg>

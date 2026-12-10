@@ -32,6 +32,7 @@ https://www.w3.org/Graphics/SVG/Test/Overview.html
 #include "svg_def.c"
 #include <katana.h>
 #include "../link/base64.h"
+#include "../link/composite_modes.h"
 #include "../link/unicode.h"
 #include "../link/filter_resource.h"
 #include "../xml/uri_utils.h"

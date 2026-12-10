@@ -98,12 +98,14 @@
 <p>Each particle is composited onto the background and the particles stacked beneath it, in the working colour space of the effect.  The default is <code>OVER</code>.  The following operators are supported, all of which leave the destination unchanged where a particle is transparent:</p>
 <types type="Operator">
 <type name="OVER">Draws the particle over the destination.</type>
-<type name="ATOP">Draws the particle only where the destination is opaque, preserving the destination's alpha.</type>
+<type name="ATOP">Draws the particle within the destination's coverage, preserving the destination's alpha.</type>
 <type name="MULTIPLY, SCREEN, DARKEN, LIGHTEN, OVERLAY, HARD_LIGHT, SOFT_LIGHT, DODGE, BURN, DIFFERENCE, EXCLUSION">The separable blend modes of the W3C Compositing and Blending specification.  The result is drawn over the destination with the combined alpha of both.</type>
+<type name="LINEAR_BURN, LINEAR_DODGE, VIVID_LIGHT, LINEAR_LIGHT, PIN_LIGHT, HARD_MIX, DIVIDE">Apply the corresponding <class name="CompositeFX">CompositeFX</class> blend per channel where the particle overlaps the destination.</type>
+<type name="HUE, SATURATION, COLOUR, LUMINOSITY, DARKER_COLOUR, LIGHTER_COLOUR">Use the corresponding <class name="CompositeFX">CompositeFX</class> blend on the whole RGB colour where the particle overlaps the destination.</type>
 <type name="PLUS">Adds the particle to the destination, clamping each channel to 1.</type>
 <type name="MINUS">Subtracts the particle's colour from the destination's colour.  The result's alpha is the greater of the two alphas, so particles do not cut transparent holes.</type>
 </types>
-<p><code>IN</code>, <code>OUT</code>, <code>XOR</code>, <code>ARITHMETIC</code>, <code>INVERT</code>, <code>INVERT_RGB</code> and <code>CONTRAST</code> fail with <code>ERR::NoSupport</code>, because they would alter the destination outside of each particle.</p>
+<p>Other operators return <code>ERR::NoSupport</code>.  <code>HEIGHT</code> output accepts <code>OVER</code>, <code>PLUS</code> and <code>LIGHTEN</code>.</p>
 <types lookup="OP"/>
       </description>
     </field>
@@ -431,28 +433,48 @@
       <const name="VECTOR">Produce a two-component VECTOR_F32 floating-point surface.</const>
     </constants>
 
-    <constants lookup="OP" comment="Operators for CompositionFX.">
+    <constants lookup="OP" comment="Operators for CompositeFX.">
       <const name="ARITHMETIC">The SVG 'arithmetic' blending algorithm.</const>
       <const name="ATOP">The Porter-Duff 'atop' operator; the mix alpha channel has priority and the input channel does not occlude.</const>
       <const name="BURN">Gives a darker result than <code>MULTIPLY</code> by increasing the contrast between the input and mix colours.</const>
+      <const name="CLEAR">Output transparent black.</const>
+      <const name="COLOUR">Combine input hue and saturation with mix luminosity.</const>
       <const name="CONTRAST">Adjust the mix contrast using the input colour values as the contrast strength.</const>
+      <const name="COPY">Output the input. Use Amount to cross-fade from the mix to the input.</const>
       <const name="DARKEN">Use the darker colour components of the mix and input values.</const>
+      <const name="DARKER_COLOUR">Select the entire colour with lower luminosity.</const>
+      <const name="DEST">Output the mix.</const>
+      <const name="DEST_ATOP">Place the mix atop the input.</const>
+      <const name="DEST_IN">Mask the mix with the input alpha.</const>
+      <const name="DEST_OUT">Remove the input's coverage from the mix.</const>
+      <const name="DEST_OVER">Place the mix over the input.</const>
       <const name="DIFFERENCE">Output the difference between the input and mix colours.</const>
+      <const name="DIVIDE">Divide the mix channel by the input channel, clamping to one.</const>
       <const name="DODGE">Gives a brighter result than <code>SCREEN</code> by decreasing the contrast between the input and mix colours.</const>
       <const name="EXCLUSION">Produce the difference between the mix and input values around a reference point of mid-grey.</const>
       <const name="HARD_LIGHT">Apply <code>MULTIPLY</code> or <code>SCREEN</code> according to the input colour, producing a high-contrast result.</const>
+      <const name="HARD_MIX">Threshold the sum of the two channels at one.</const>
+      <const name="HUE">Combine input hue with mix saturation and luminosity.</const>
       <const name="IN">The Porter-Duff 'in' operator; the input alpha channel has priority and the mix channel is secondary.</const>
       <const name="INVERT">Invert the mix colour components using the input alpha channel as the strength.</const>
       <const name="INVERT_RGB">Invert the mix colour components using the input colour channels as the per-channel strength.</const>
       <const name="LIGHTEN">Use the lighter colour components of the mix and input values.</const>
+      <const name="LIGHTER_COLOUR">Select the entire colour with higher luminosity.</const>
+      <const name="LINEAR_BURN">Add the channels and subtract one, clamping to zero.</const>
+      <const name="LINEAR_DODGE">Add the channels, clamping to one, and composite with source-over alpha.</const>
+      <const name="LINEAR_LIGHT">Increase or decrease the mix channel according to the input, clamping to the channel range.</const>
+      <const name="LUMINOSITY">Combine input luminosity with mix hue and saturation.</const>
       <const name="MINUS">The input colour value is subtracted from the mix.</const>
       <const name="MULTIPLY">Multiplies the input and mix colour components, producing a darker result unless one source is white.</const>
       <const name="OUT">The Porter-Duff 'out' operator; the mix alpha channel is inversed with the input channel.</const>
       <const name="OVER">The Porter-Duff 'over' operator, this is the default operation for standard alpha blending.</const>
       <const name="OVERLAY">Combines the multiply and screen blend modes, with the mix determining tonal strength.</const>
-      <const name="PLUS">Add the input and mix colour values together.</const>
+      <const name="PIN_LIGHT">Limit the mix channel to a minimum or maximum according to the input.</const>
+      <const name="PLUS">Add the premultiplied colours and alpha, clamping the result.</const>
+      <const name="SATURATION">Combine input saturation with mix hue and luminosity.</const>
       <const name="SCREEN">Produces a result brighter than the input.</const>
       <const name="SOFT_LIGHT">Apply a softer variant of <code>HARD_LIGHT</code>, subtly darkening or lightening the mix from the input colour.</const>
+      <const name="VIVID_LIGHT">Apply colour burn or colour dodge with doubled contrast according to the input.</const>
       <const name="XOR">The Porter-Duff 'xor' operator; blend as normal but occlusion occurs when input and mix alpha channels interact.</const>
     </constants>
 

@@ -1,0 +1,297 @@
+-- CompositeFX integration with image and native height producers.  Expected image values are derived from straight
+-- working colours and the coverage of the source-only, backdrop-only and overlap regions.
+
+   include 'vector', 'filter', 'display'
+   module display as mGfx
+
+WIDTH <const> = 8
+HEIGHT <const> = 4
+SA <const> = 63 / 255
+BA <const> = 127 / 255
+BLEND_ALPHA <const> = SA + BA - SA * BA
+
+function makeScene(Space:num):<obj, obj>
+   local scene = obj.new('VectorScene', { pageWidth=WIDTH, pageHeight=HEIGHT, compliance=VSC_NONE })
+   local root = scene.new('VectorViewport', { width=WIDTH, height=HEIGHT, colourSpace=VCS_SRGB })
+   local filter = scene.new('VectorFilter', { units=VUNIT_USERSPACE, primitiveUnits=VUNIT_USERSPACE,
+      x=0, y=0, width=WIDTH, height=HEIGHT, colourSpace=Space ?? VCS_SRGB })
+   check scene.mtAddDef('blend', filter)
+   root.new('VectorRectangle', { width=WIDTH, height=HEIGHT, filter='url(#blend)', fill='white' })
+   return scene, filter
+end
+
+function flood(Filter:obj, RGB:table, Alpha:num):obj
+   return Filter.new('FloodFX', { colour=struct<FRGB> {
+      red=RGB[0] / 255, green=RGB[1] / 255, blue=RGB[2] / 255, alpha=Alpha ?? 1 } })
+end
+
+function scalar(Filter:obj, Value:num):obj
+   return Filter.new('MathFX', { sourceType=VSF_NONE, valueA={ Value }, valueB={ 0 } })
+end
+
+function draw(Scene:obj):obj
+   local bitmap = obj.new('Bitmap', { width=WIDTH, height=HEIGHT, bitsPerPixel=32,
+      flags=BMF_ALPHA_CHANNEL, blendMode=BLM_NONE, bkgd='0,255,0,255' })
+   check bitmap.acClear()
+   Scene.bitmap = bitmap
+   check Scene.acDraw()
+   Scene.bitmap = nil
+   return bitmap
+end
+
+function sample(Scene:obj, X:num):table
+   local bitmap <close> = draw(Scene)
+   local p = mGfx.ReadRGBPixel(bitmap, X ?? 3, 1)
+   return { p.red, p.green, p.blue, p.alpha }
+end
+
+function expect(Pixel:table, R:num, G:num, B:num, A:num, Label:str)
+   local expected = { R, G, B, A }
+   for i in {0 to 4} do
+      assert(math.abs(Pixel[i] - 255 * expected[i]) <= 1,
+         f'{Label} channel {i}: got {Pixel[i]}, expected {255 * expected[i]}')
+   end
+end
+
+function toWorking(Byte:num, Space:num):num
+   local value = Byte / 255
+   if Space is VCS_SRGB then return value end
+   return (value <= 0.04045) ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4
+end
+
+function toStored(Value:num, Space:num):num
+   if Space is VCS_SRGB then return Value end
+   return (Value <= 0.0031308) ? 12.92 * Value : 1.055 * Value ** (1 / 2.4) - 0.055
+end
+
+@Test function ModernSeparableModes()
+   -- The Linear Dodge and Pin Light cases exercise the Blend5 modes identified in the Track 3 corpus audit.
+   local cases = {
+      { OP_LINEAR_BURN, (b, s) => math.max(0, b + s - 1) },
+      { OP_LINEAR_DODGE, (b, s) => math.min(1, b + s) },
+      { OP_VIVID_LIGHT, (b, s) => s < 0.5 ? math.max(0, 1 - (1 - b) / (2 * s)) : math.min(1, b / (2 - 2 * s)) },
+      { OP_LINEAR_LIGHT, (b, s) => math.max(0, math.min(1, b + 2 * s - 1)) },
+      { OP_PIN_LIGHT, (b, s) => s < 0.5 ? math.min(b, 2 * s) : math.max(b, 2 * s - 1) },
+      { OP_HARD_MIX, (b, s) => b + s >= 1 ? 1 : 0 },
+      { OP_DIVIDE, (b, s) => math.min(1, b / s) }
+   }
+   local source, backdrop = { 220, 100, 200 }, { 144, 225, 20 }
+   for space in values({ VCS_SRGB, VCS_LINEAR_RGB }) do
+      local scene <close>, filter = makeScene(space)
+      local src, mix = flood(filter, source), flood(filter, backdrop)
+      local fx = filter.new('CompositeFX', { input=src, mix=mix })
+      for _, entry in cases do
+         fx.operator = entry[0]
+         local rgb = {}
+         for c in {0 to 3} do
+            rgb[c] = toStored(entry[1](toWorking(backdrop[c], space), toWorking(source[c], space)), space)
+         end
+         expect(sample(scene), rgb[0], rgb[1], rgb[2], 1, f'Separable operator {entry[0]} space {space}')
+      end
+   end
+end
+
+@Test function ModernNonSeparableModes()
+   -- Pure red and blue have the same stored and linear endpoints.  Colour and Luminosity reproduce the structure
+   -- of a Blend5 colourise graph, with source chroma or lightness applied to a separate backdrop.
+   local cases = {
+      { OP_HUE, 0.19 / 0.89, 0.19 / 0.89, 1 }, { OP_SATURATION, 1, 0, 0 },
+      { OP_COLOUR, 0.19 / 0.89, 0.19 / 0.89, 1 }, { OP_LUMINOSITY, 0.11 / 0.30, 0, 0 },
+      { OP_DARKER_COLOUR, 0, 0, 1 }, { OP_LIGHTER_COLOUR, 1, 0, 0 }
+   }
+   for space in values({ VCS_SRGB, VCS_LINEAR_RGB }) do
+      local scene <close>, filter = makeScene(space)
+      local src, mix = flood(filter, {0, 0, 255}), flood(filter, {255, 0, 0})
+      local fx = filter.new('CompositeFX', { input=src, mix=mix })
+      for _, entry in cases do
+         fx.operator = entry[0]
+         expect(sample(scene), toStored(entry[1], space), toStored(entry[2], space), toStored(entry[3], space), 1,
+            f'Non-separable operator {entry[0]} space {space}')
+      end
+
+      src.colour = '0.5,0.5,0.5,1'
+      fx.operator = OP_SATURATION
+      local grey = toStored(0.30, space)
+      expect(sample(scene), grey, grey, grey, 1, 'A grey source removes the saturation of the red backdrop')
+
+      src.colour = '0,0,1,1'
+      mix.colour = struct<FRGB> { red=128 / 255, green=0, blue=0, alpha=1 }
+      fx.operator = OP_HUE
+      local sat = toWorking(128, space)
+      local base = toStored(0.19 * sat, space)
+      expect(sample(scene), base, base, toStored(1.19 * sat, space), 1, 'Hue adopts the backdrop saturation')
+   end
+end
+
+@Test function ModernPorterDuffOperators()
+   local cases = {
+      { OP_CLEAR, 0, 0 }, { OP_COPY, SA, 0 }, { OP_DEST, 0, BA },
+      { OP_DEST_OVER, SA * (1 - BA), BA }, { OP_DEST_IN, 0, BA * SA },
+      { OP_DEST_OUT, 0, BA * (1 - SA) }, { OP_DEST_ATOP, SA * (1 - BA), BA * SA }
+   }
+   for space in values({ VCS_SRGB, VCS_LINEAR_RGB }) do
+      local scene <close>, filter = makeScene(space)
+      local src, mix = flood(filter, {255, 0, 0}, 0.25), flood(filter, {0, 0, 255}, 0.5)
+      local fx = filter.new('CompositeFX', { input=src, mix=mix })
+      for _, entry in cases do
+         fx.operator = entry[0]
+         local red, blue = entry[1], entry[2]
+         local alpha = red + blue
+         if alpha > 0 then
+            red /= alpha
+            blue /= alpha
+         end
+         expect(sample(scene), toStored(red, space), 0, toStored(blue, space), alpha,
+            f'Porter-Duff operator {entry[0]} space {space}')
+      end
+   end
+end
+
+@Test function TranslucentLinearBlends()
+   local scene <close>, filter = makeScene(VCS_LINEAR_RGB)
+   local src, mix = flood(filter, {0, 0, 255}, 0.25), flood(filter, {255, 0, 0}, 0.5)
+   local fx = filter.new('CompositeFX', { input=src, mix=mix })
+   local src_only, mix_only, overlap = SA * (1 - BA), BA * (1 - SA), SA * BA
+   local cases = {
+      { OP_MULTIPLY, mix_only, 0, src_only, BLEND_ALPHA },
+      { OP_SCREEN, BA, 0, SA, BLEND_ALPHA },
+      { OP_OVERLAY, BA, 0, src_only, BLEND_ALPHA },
+      { OP_COLOUR, mix_only + overlap * (0.19 / 0.89), overlap * (0.19 / 0.89), SA, BLEND_ALPHA },
+      { OP_LUMINOSITY, mix_only + overlap * (0.11 / 0.30), 0, src_only, BLEND_ALPHA },
+      { OP_PLUS, BA, 0, SA, SA + BA },
+      { OP_MINUS, BA, 0, 0, BLEND_ALPHA },
+      { OP_XOR, mix_only, 0, src_only, src_only + mix_only }
+   }
+   for _, entry in cases do
+      fx.operator = entry[0]
+      local alpha = entry[4]
+      expect(sample(scene), toStored(entry[1] / alpha, VCS_LINEAR_RGB), toStored(entry[2] / alpha, VCS_LINEAR_RGB),
+         toStored(entry[3] / alpha, VCS_LINEAR_RGB), alpha, f'Translucent linear operator {entry[0]}')
+   end
+end
+
+@Test function MaskChannelsAndMaskedCopy()
+   for space in values({ VCS_SRGB, VCS_LINEAR_RGB }) do
+      local scene <close>, filter = makeScene(space)
+      local src, mix = flood(filter, {255, 0, 0}, 0.25), flood(filter, {0, 0, 255}, 0.5)
+      local image = flood(filter, {51, 102, 204})
+      local numerical = scalar(filter, 0.25)
+      local fx = filter.new('CompositeFX', { input=src, mix=mix, operator=OP_COPY, amountMask=image })
+      assert(fx.maskChannel is MCH_ALPHA, 'New effects use mask alpha')
+      expect(sample(scene), 1, 0, 0, SA, 'Opaque alpha mask selects the translucent source')
+
+      local function expectCopy(Weight:num, Label:str)
+         local red, blue = SA * Weight, BA * (1 - Weight)
+         local alpha = red + blue
+         expect(sample(scene), toStored(red / alpha, space), 0, toStored(blue / alpha, space), alpha, Label)
+      end
+      local luminance = 0.2126 * 0.2 + 0.7152 * 0.4 + 0.0722 * 0.8
+      for _, entry in { {MCH_ALPHA, 1}, {MCH_RED, 0.2}, {MCH_GREEN, 0.4}, {MCH_BLUE, 0.8},
+         {MCH_LUMINANCE, luminance} } do
+         fx.{ maskChannel=entry[0], amount=0.5, amountMask=image }
+         expectCopy(0.5 * entry[1], f'Stored image mask channel {entry[0]}')
+         fx.amountMask = numerical
+         expectCopy(0.125, f'Native scalar mask with channel {entry[0]}')
+      end
+      fx.amount = 0
+      expectCopy(0, 'Zero amount selects the backdrop')
+   end
+end
+
+@Test function AlphaPoliciesPreserveSilhouettes()
+   local scene <close>, filter = makeScene()
+   local src, mix = flood(filter, {255, 0, 0}, 0.25), flood(filter, {0, 0, 255}, 0.5)
+   src.{ x=0, width=5 }
+   mix.{ x=2, width=5 }
+   local fx = filter.new('CompositeFX', { input=src, mix=mix, operator=OP_SCREEN })
+   expect(sample(scene), SA / BLEND_ALPHA, 0, BA / BLEND_ALPHA, BLEND_ALPHA, 'Standard coverage')
+   fx.alphaMode = CAM_PRESERVE_MIX
+   expect(sample(scene), SA, 0, 1, BA, 'Backdrop silhouette overlap')
+   expect(sample(scene, 1), 0, 0, 0, 0, 'Backdrop silhouette excludes source-only pixels')
+   expect(sample(scene, 6), 0, 0, 1, BA, 'Backdrop-only area')
+   fx.alphaMode = CAM_PRESERVE_INPUT
+   expect(sample(scene), 1, 0, BA, SA, 'Source silhouette overlap')
+   expect(sample(scene, 6), 0, 0, 0, 0, 'Source silhouette excludes backdrop-only pixels')
+   expect(sample(scene, 1), 1, 0, 0, SA, 'Source-only area')
+   fx.alphaMode = CAM_OPAQUE
+   expect(sample(scene), 1, 0, 1, 1, 'Opaque blend')
+end
+
+@Test function HeightOperators()
+   local scene <close>, filter = makeScene()
+   local src, mix = scalar(filter, 0.25), scalar(filter, 0.625)
+   local fx = filter.new('CompositeFX', { input=src, mix=mix, outputMode=FOM_HEIGHT })
+   local diff = filter.new('MathFX', { input=fx, operator=MTH_SUBTRACT, valueB={0} })
+   local absolute = filter.new('MathFX', { input=diff, operator=MTH_ABS })
+   filter.new('MathFX', { input=absolute, operator=MTH_GREATER, valueB={1e-6},
+      outputMode=FOM_IMAGE, alphaMode=MAM_OPAQUE })
+   local cases = {
+      { OP_LINEAR_BURN, -0.125 }, { OP_LINEAR_DODGE, 0.875 }, { OP_VIVID_LIGHT, 0.25 },
+      { OP_LINEAR_LIGHT, 0.125 }, { OP_PIN_LIGHT, 0.5 }, { OP_HARD_MIX, 0 }, { OP_DIVIDE, 2.5 },
+      { OP_CLEAR, 0 }, { OP_COPY, 0.25 }, { OP_DEST, 0.625 }, { OP_DEST_OVER, 0.71875 },
+      { OP_DEST_IN, 0.15625 }, { OP_DEST_OUT, 0.46875 }, { OP_DEST_ATOP, 0.25 }
+   }
+   for _, entry in cases do
+      fx.operator = entry[0]
+      diff.valueB = { entry[1] }
+      expect(sample(scene), 0, 0, 0, 1, f'Height operator {entry[0]} expected {entry[1]}')
+   end
+   for mode in values({ OP_HUE, OP_SATURATION, OP_COLOUR, OP_LUMINOSITY, OP_DARKER_COLOUR, OP_LIGHTER_COLOUR }) do
+      fx.operator = mode
+      expect(sample(scene), 0, 1, 0, 1, f'Chromatic operator {mode} must reject height output')
+   end
+end
+
+@Test function RejectsInvalidSettings()
+   local scene <close>, filter = makeScene()
+   local fx = filter.new('CompositeFX', { operator=OP_MULTIPLY, mixType=VSF_GRAPHIC })
+   for _, entry in { {'operator', OP_DEST_ATOP + 1}, {'operator', -1}, {'maskChannel', 999},
+      {'alphaMode', -1}, {'alphaMode', 999} } do
+      local before = fx.get(entry[0])
+      assert(fx.set(entry[0], entry[1]) is ERR_OutOfRange, f'Invalid {entry[0]} value must fail')
+      assert(fx.get(entry[0]) is before, f'Rejecting {entry[0]} must preserve its value')
+   end
+   for field in values({ 'k1', 'k2', 'k3', 'k4' }) do
+      check fx.set(field, 0.25)
+      for bad in values({ 0/0, 1/0, -1/0 }) do
+         assert(fx.set(field, bad) is ERR_InvalidValue, f'{field} must reject non-finite values')
+         assert(fx.get(field) is 0.25, f'Rejecting {field} must preserve its coefficient')
+      end
+   end
+   for mode in values({ OP_OVER, OP_COPY, OP_PLUS, OP_ARITHMETIC }) do
+      fx.operator = mode
+      assert(fx.set('alphaMode', CAM_OPAQUE) is ERR_NoSupport, f'Operator {mode} requires standard alpha')
+   end
+   fx.{ operator=OP_MULTIPLY, alphaMode=CAM_PRESERVE_INPUT }
+   assert(fx.set('operator', OP_IN) is ERR_NoSupport, 'Porter-Duff cannot be set with nonstandard alpha')
+   assert(fx.set('outputMode', FOM_HEIGHT) is ERR_NoSupport, 'Height requires standard alpha')
+   fx.{ alphaMode=CAM_STANDARD, outputMode=FOM_HEIGHT }
+   assert(fx.set('alphaMode', CAM_PRESERVE_MIX) is ERR_NoSupport, 'Height rejects a silhouette policy')
+   local staged = filter.new('CompositeFX')
+   staged.{ operator=OP_COPY, mixType=VSF_GRAPHIC, alphaMode=CAM_OPAQUE }
+   try
+      staged.init()
+   except err when ERR_NoSupport
+      assert(err, 'Unsupported combination reported by initialisation')
+   success
+      assert(false, 'Unsupported operators must fail initialisation')
+   end
+end
+
+@Test function BetweenDrawsUsesCurrentSettings()
+   local scene <close>, filter = makeScene()
+   local src, mix = flood(filter, {255, 0, 0}), flood(filter, {0, 0, 255}, 0.5)
+   local mask = flood(filter, {0, 255, 0})
+   local fx = filter.new('CompositeFX', { input=src, mix=mix, amountMask=mask, operator=OP_SCREEN })
+   filter.new('CompositeFX', { input=fx, mix=mix, operator=OP_COPY })
+   expect(sample(scene), 1, 0, BA, 1, 'Initial result with alpha mask')
+   fx.operator = OP_MULTIPLY
+   expect(sample(scene), 1 - BA, 0, 0, 1, 'Changed operator reaches the downstream primitive')
+   fx.maskChannel = MCH_RED
+   expect(sample(scene), 0, 0, 1, BA, 'Changed mask channel is reflected in the next draw')
+   fx.maskChannel = MCH_GREEN
+   fx.alphaMode = CAM_PRESERVE_MIX
+   expect(sample(scene), 0, 0, 0, BA, 'Changed alpha policy reaches the downstream primitive')
+   fx.amount = 0.5
+   expect(sample(scene), 0, 0, 0.5, BA, 'Changed amount reaches the downstream primitive')
+end

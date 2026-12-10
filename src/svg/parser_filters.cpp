@@ -1,4 +1,32 @@
 //********************************************************************************************************************
+// Translate SVG blend spellings at the point where they enter the filter system.
+
+static std::string_view svg_blend_name(std::string_view Value) noexcept
+{
+   Value = trim_ws(Value);
+   if (Value IS "color") return "colour";
+   if (Value IS "color-dodge") return "colour-dodge";
+   if (Value IS "color-burn") return "colour-burn";
+   return Value;
+}
+
+static std::optional<OP> read_svg_composite_operator(std::string_view Value, VSC Compliance, bool Blend) noexcept
+{
+   const auto name = svg_blend_name(Value);
+   const auto op = composite_modes::read(name, Compliance IS VSC::NONE);
+   if ((not op) or (Compliance IS VSC::NONE)) return op;
+
+   using enum composite_modes::kind;
+   const auto category = composite_modes::glOperators[int(*op)].Kind;
+   if (Blend) {
+      if ((name IS "normal") or (category IS BLEND_SVG1) or
+          ((Compliance IS VSC::SVG2) and (category IS BLEND_SVG2))) return op;
+   }
+   else if ((category IS COMPOSITE) and (name != "normal")) return op;
+   return std::nullopt;
+}
+
+//********************************************************************************************************************
 // Applies color-interpolation-filters on a filter primitive, which overrides the filter's value for that primitive.
 // The property's initial value, auto, is linearRGB.  An absent or inherited value uses the filter's.
 
@@ -2322,17 +2350,8 @@ ERR svgState::parse_fe_scatter(objVectorFilter *Filter, XTag &Tag) noexcept
          case strhash("layers"):            valid = set_integer(val, &objScatterFX::setLayers); break;
 
          case strhash("blendMode"): {
-            const auto text = kt::font_traits::trim(std::string_view(val));
-            static constexpr std::pair<std::string_view, OP> modes[] = {
-               { "normal", OP::OVER }, { "over", OP::OVER }, { "atop", OP::ATOP }, { "multiply", OP::MULTIPLY },
-               { "screen", OP::SCREEN }, { "darken", OP::DARKEN }, { "lighten", OP::LIGHTEN },
-               { "overlay", OP::OVERLAY }, { "hard-light", OP::HARD_LIGHT }, { "soft-light", OP::SOFT_LIGHT },
-               { "colour-dodge", OP::DODGE }, { "colour-burn", OP::BURN },
-               { "color-dodge", OP::DODGE }, { "color-burn", OP::BURN }, { "difference", OP::DIFFERENCE },
-               { "exclusion", OP::EXCLUSION }, { "plus", OP::PLUS }, { "minus", OP::MINUS }
-            };
-            const auto mode = std::ranges::find(modes, text, &std::pair<std::string_view, OP>::first);
-            valid = (mode != std::end(modes)) and (fx->setBlendMode(mode->second) IS ERR::Okay);
+            const auto mode = composite_modes::read(svg_blend_name(val));
+            valid = mode and (fx->setBlendMode(*mode) IS ERR::Okay);
             break;
          }
 
@@ -4570,101 +4589,79 @@ ERR svgState::parse_fe_component_xfer(objVectorFilter *Filter, XTag &Tag) noexce
 
 //********************************************************************************************************************
 
+static std::optional<CAM> read_composite_alpha_mode(std::string_view Value)
+{
+   Value = trim_ws(Value);
+   if (Value IS "standard") return CAM::STANDARD;
+   if ((Value IS "preserveMix") or (Value IS "preserve-mix")) return CAM::PRESERVE_MIX;
+   if ((Value IS "preserveInput") or (Value IS "preserve-input")) return CAM::PRESERVE_INPUT;
+   if (Value IS "opaque") return CAM::OPAQUE;
+   return std::nullopt;
+}
+
 ERR svgState::parse_fe_composite(objVectorFilter *Filter, XTag &Tag) noexcept
 {
    kt::Log log(__FUNCTION__);
-   objCompositeFX *fx;
+   const auto compliance = Self->Scene->Compliance;
+   const bool extended = compliance IS VSC::NONE;
+   const bool blend = svg_tag_is(Tag, SVF_feBlend);
+   const CSTRING attribute = blend ? "mode" : "operator";
+   const CSTRING other_attribute = blend ? "operator" : "mode";
+   const std::string * value = nullptr;
+   if (extended) {
+      value = find_kotuku_attrib(Self, Tag, attribute);
+      if (not value) value = find_kotuku_attrib(Self, Tag, other_attribute);
+   }
+   if (not value) value = Tag.attrib(attribute);
+   if ((not value) and extended) value = Tag.attrib(other_attribute);
 
+   OP op = OP::OVER;
+   if (value) {
+      const auto parsed = read_svg_composite_operator(*value, compliance, blend);
+      if (not parsed) {
+         log.warning("Composite %s '%s' is invalid for this element or SVG compliance level.",
+            attribute, value->c_str());
+         return ERR::InvalidValue;
+      }
+      op = *parsed;
+   }
+
+   objCompositeFX *fx;
    if (NewObject(CLASSID::COMPOSITEFX, &fx) != ERR::Okay) return ERR::NewObject;
    SetOwner(fx, Filter);
+   auto cleanup = kt::Defer([&]() { if (fx) FreeResource(fx); });
+   if (auto error = fx->setOperator(op); error != ERR::Okay) return error;
 
-   const auto extension_mode = find_kotuku_attrib(Self, Tag, "mode");
    std::string result_name;
-   for (int a=1; a < std::ssize(Tag.Attribs); a++) {
-      auto &val = Tag.Attribs[a].Value;
+   for (size_t i=1; i < Tag.Attribs.size(); ++i) {
+      const auto &attrib = Tag.Attribs[i];
+      const auto &val = attrib.Value;
       if (val.empty()) continue;
 
-      const auto &name = Tag.Attribs[a].Name;
-      if (extension_mode and (name IS "mode")) continue;
-      auto hash = strhash(name);
-      if (const auto local = kotuku_attrib(Self, Tag, name); not local.empty()) {
-         switch (strhash(local)) {
-            case SVF_mode:
-            case SVF_k1:
-            case SVF_k2:
-            case SVF_k3:
-            case SVF_k4: hash = strhash(local); break;
-         }
+      auto name = std::string_view(attrib.Name);
+      if ((name.find(':') != std::string_view::npos)) {
+         if (not extended) continue;
+         name = kotuku_attrib(Self, Tag, name);
+         if ((name != "k1") and (name != "k2") and (name != "k3") and (name != "k4")) continue;
       }
-      switch (hash) {
-         case SVF_mode:
-         case SVF_operator: {
-            switch (strhash(val)) {
-               // SVG Operator types
-               case SVF_normal:
-               case SVF_over:       fx->setOperator(OP::OVER); break;
-               case SVF_in:         fx->setOperator(OP::IN); break;
-               case SVF_out:        fx->setOperator(OP::OUT); break;
-               case SVF_atop:       fx->setOperator(OP::ATOP); break;
-               case SVF_xor:        fx->setOperator(OP::XOR); break;
-               case SVF_arithmetic: fx->setOperator(OP::ARITHMETIC); break;
-               // SVG Mode types
-               case SVF_screen:   fx->setOperator(OP::SCREEN); break;
-               case SVF_multiply: fx->setOperator(OP::MULTIPLY); break;
-               case SVF_lighten:  fx->setOperator(OP::LIGHTEN); break;
-               case SVF_darken:   fx->setOperator(OP::DARKEN); break;
-               // Kotuku modes
-               case SVF_invertRGB:  fx->setOperator(OP::INVERT_RGB); break;
-               case SVF_invert:     fx->setOperator(OP::INVERT); break;
-               case SVF_contrast:   fx->setOperator(OP::CONTRAST); break;
-               case strhash("colour-dodge"):
-               case strhash("color-dodge"):
-               case SVF_dodge:      fx->setOperator(OP::DODGE); break;
-               case strhash("colour-burn"):
-               case strhash("color-burn"):
-               case SVF_burn:       fx->setOperator(OP::BURN); break;
-               case strhash("hard-light"):
-               case SVF_hardLight:  fx->setOperator(OP::HARD_LIGHT); break;
-               case strhash("soft-light"):
-               case SVF_softLight:  fx->setOperator(OP::SOFT_LIGHT); break;
-               case SVF_difference: fx->setOperator(OP::DIFFERENCE); break;
-               case SVF_exclusion:  fx->setOperator(OP::EXCLUSION); break;
-               case SVF_plus:       fx->setOperator(OP::PLUS); break;
-               case SVF_minus:      fx->setOperator(OP::MINUS); break;
-               case SVF_overlay:    fx->setOperator(OP::OVERLAY); break;
-               default:
-                  log.warning("Composite operator '%s' not recognised.", val.c_str());
-                  FreeResource(fx);
-                  return ERR::InvalidValue;
-            }
-            break;
-         }
 
-         case SVF_k1: {
-            double k1;
-            read_numseq(val, { &k1 });
-            fx->setK1(k1);
-            break;
-         }
-
-         case SVF_k2: {
-            double k2;
-            read_numseq(val, { &k2 });
-            fx->setK2(k2);
-            break;
-         }
-
-         case SVF_k3: {
-            double k3;
-            read_numseq(val, { &k3 });
-            fx->setK3(k3);
-            break;
-         }
-
+      switch (strhash(name)) {
+         case SVF_k1:
+         case SVF_k2:
+         case SVF_k3:
          case SVF_k4: {
-            double k4;
-            read_numseq(val, { &k4 });
-            fx->setK4(k4);
+            // An animation can switch feComposite to arithmetic after parsing.
+            if ((not extended) and blend) break;
+            const auto number = kt::font_traits::parse_number(val);
+            if (not number) {
+               log.warning("Invalid composite coefficient '%s'.", val.c_str());
+               break;
+            }
+
+            if (name IS "k1") fx->setK1(*number);
+            else if (name IS "k2") fx->setK2(*number);
+            else if (name IS "k3") fx->setK3(*number);
+            else fx->setK4(*number);
             break;
          }
 
@@ -4678,29 +4675,43 @@ ERR svgState::parse_fe_composite(objVectorFilter *Filter, XTag &Tag) noexcept
       }
    }
 
-   if (const auto amount = find_kotuku_attrib(Self, Tag, "amount")) {
-      const auto number = kt::font_traits::parse_number(*amount);
-      if ((not number) or (fx->setAmount(*number) != ERR::Okay)) {
-         FreeResource(fx);
-         return log.warning(ERR::InvalidValue);
+   if (extended) {
+      if (const auto amount = find_kotuku_attrib(Self, Tag, "amount")) {
+         const auto number = kt::font_traits::parse_number(*amount);
+         if ((not number) or (fx->setAmount(*number) != ERR::Okay)) return log.warning(ERR::InvalidValue);
+      }
+
+      if (const auto output = find_kotuku_attrib(Self, Tag, "outputMode")) {
+         if (iequals(*output, "height")) fx->setOutputMode(FOM::HEIGHT);
+         else if (not iequals(*output, "image")) log.warning("Invalid composite outputMode '%s'.", output->c_str());
+      }
+
+      if (const auto mask = find_kotuku_attrib(Self, Tag, "amountMask")) {
+         const auto input = Self->Effects.find(*mask);
+         if ((input IS Self->Effects.end()) or (fx->setAmountMask(input->second) != ERR::Okay)) {
+            log.warning("Invalid composite amount mask '%s'.", mask->c_str());
+            return ERR::InvalidValue;
+         }
+      }
+
+      if (const auto channel = find_kotuku_attrib(Self, Tag, "maskChannel")) {
+         const auto selection = read_map_channel(*channel);
+         if ((not selection) or (fx->setMaskChannel(*selection) != ERR::Okay)) {
+            log.warning("Invalid composite mask channel '%s'.", channel->c_str());
+            return ERR::InvalidValue;
+         }
+      }
+
+      if (const auto alpha = find_kotuku_attrib(Self, Tag, "alphaMode")) {
+         const auto mode = read_composite_alpha_mode(*alpha);
+         if ((not mode) or (fx->setAlphaMode(*mode) != ERR::Okay)) {
+            log.warning("Invalid composite alpha mode '%s'.", alpha->c_str());
+            return ERR::InvalidValue;
+         }
       }
    }
 
-   if (const auto output = find_kotuku_attrib(Self, Tag, "outputMode")) {
-      if (iequals(*output, "height")) fx->setOutputMode(FOM::HEIGHT);
-      else if (not iequals(*output, "image")) log.warning("Invalid composite outputMode '%s'.", output->c_str());
-   }
-
-   if (const auto mask = find_kotuku_attrib(Self, Tag, "amountMask")) {
-      const auto input = Self->Effects.find(*mask);
-      if ((input IS Self->Effects.end()) or (fx->setAmountMask(input->second) != ERR::Okay)) {
-         log.warning("Invalid composite amount mask '%s'.", mask->c_str());
-         FreeResource(fx);
-         return ERR::InvalidValue;
-      }
-   }
-
-   // SVG's second input has the same default as 'in': the previous result, or SourceGraphic.
+   // The second input defaults to the previous result or SourceGraphic, just as the first one does.
 
    if (fx->MixType IS VSF::NIL) {
       if (fx->Prev) fx->setMix(fx->Prev);
@@ -4708,16 +4719,13 @@ ERR svgState::parse_fe_composite(objVectorFilter *Filter, XTag &Tag) noexcept
    }
 
    apply_primitive_attributes(Self, fx, Tag);
+   if (auto error = fx->init(); error != ERR::Okay) return log.warning(error);
 
-   if (!fx->init()) {
-      scan_effect_animations(Tag, fx);
-      if (not result_name.empty()) parse_result(Self, fx, result_name);
-      return ERR::Okay;
-   }
-   else {
-      FreeResource(fx);
-      return ERR::Init;
-   }
+   scan_effect_animations(Tag, fx);
+   if (not result_name.empty()) parse_result(Self, fx, result_name);
+
+   fx = nullptr; // The filter owns the initialised primitive.
+   return ERR::Okay;
 }
 
 //********************************************************************************************************************
