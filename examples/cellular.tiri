@@ -3,8 +3,9 @@
 CellularFX Demonstration
 
 CellularFX generates cellular (Worley) textures.  The mode selects how the distances to the nearest features are
-turned into a value, and the metric selects how distance is measured.  The other controls shape the feature lattice
-and stack octaves of it.
+turned into a value, and the metric selects how distance is measured.  Smoothness blends features or rounds edges.
+Anisotropy stretches each cell along a seeded axis.  A ramp varies either control from zero on the left to its slider
+value on the right.  The octave profile shapes each layer before it is blended into the result.
 
 Several modes produce values outside [0, 1], which colour output clamps.  A colour map is the simplest way to bring
 them into view.  The Relief style uses the unclamped field as a height map for LightingFX instead.  The clipboard
@@ -15,11 +16,12 @@ button copies the active filter as SVG.
    include 'vector'
 
 local glWindow, glViewport, glPreview, glSurface, glSVG, glStatus, glClipboard, glStyleCombo
+local glMetricCombo, glRampCombo, glSmoothness, glAnisotropy
 
-glEffects = array<obj> -- The CellularFX of each filter, which share every setting
-glY       = 0
-glMode    = 0
-glOctaves = 1
+glEffects = array<table> -- Both previews share the controls and have their own ramp source.
+glY      = 0
+glMode   = 0
+glMetric = 0
 
 PANEL_WIDTH = gui.rpixel('360dp')
 LABEL_WIDTH = gui.rpixel('90dp')
@@ -29,9 +31,11 @@ LABEL_WIDTH = gui.rpixel('90dp')
 
 DEFS <const> = [[<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg">
 <filter id="cellular_colour" x="0" y="0" width="1" height="1">
+  <xvg:feMath operator="position" xvg:outputMode="image" alphaMode="opaque" result="ramp"/>
   <xvg:feCellular seed="1" cellSize="64"/>
 </filter>
 <filter id="cellular_relief" x="0" y="0" width="1" height="1">
+  <xvg:feMath operator="position" xvg:outputMode="image" alphaMode="opaque" result="ramp"/>
   <xvg:feCellular seed="1" cellSize="64" xvg:outputMode="height" result="height"/>
   <xvg:feLighting in="height" in2="SourceGraphic" surfaceScale="40" diffuseConstant="1" specularConstant="0.4"
       specularExponent="16" ambient="#303030">
@@ -41,19 +45,40 @@ DEFS <const> = [[<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.k
 </svg>]]
 
 MODES <const> = array<table> {
-   { label = 'F1', mode = WLF_F1, note = 'Distance to the nearest feature.  0 at each feature, rarely above 0.8.' },
+   { label = 'F1', mode = WLF_F1, smooth = true,
+     note = 'Distance to the nearest feature.  Smoothness softens the joins between cells.' },
    { label = 'F2', mode = WLF_F2, note = 'Distance to the second nearest feature.  Exceeds 1 between features.' },
    { label = 'F2 - F1', mode = WLF_F2_F1, note = 'F2 less F1.  0 on cell boundaries, for cracks and mortar.' },
-   { label = 'Weighted', mode = WLF_WEIGHTED,
+   { label = 'Weighted', mode = WLF_WEIGHTED, smooth = true,
      note = 'Nearest distance less the feature height.  Negative near tall features.' },
-   { label = 'Peaks', mode = WLF_PEAKS, note = 'Highest feature height less its distance.  Negative between peaks.' },
-   { label = 'Cell', mode = WLF_CELL, note = 'A random value in [0, 1) for each cell.  Uses one octave only.' }
+   { label = 'Peaks', mode = WLF_PEAKS, smooth = true,
+     note = 'Highest feature height less its distance.  Negative between peaks.' },
+   { label = 'Cell', mode = WLF_CELL, smooth = true,
+     note = 'A seeded value for each cell.  Multiple octaves layer independent mosaics.' },
+   { label = 'Cell Radius', mode = WLF_CELL_RADIUS, euclidean = true,
+     note = '0 at the feature and 1 on its cell border.  Uses Euclidean distance with zero anisotropy.' },
+   { label = 'Edge', mode = WLF_EDGE, smooth = true, euclidean = true,
+     note = 'Perpendicular distance to the cell border.  Choose Bevel for flat interiors and uniform cracks.' }
 }
 
 METRICS <const> = array<table> {
    { label = 'Euclidean', metric = WLM_EUCLIDEAN },
    { label = 'Manhattan', metric = WLM_MANHATTAN },
-   { label = 'Chebyshev', metric = WLM_CHEBYSHEV }
+   { label = 'Chebyshev', metric = WLM_CHEBYSHEV },
+   { label = 'Octagonal', metric = WLM_OCTAGONAL }
+}
+
+PROFILES <const> = array<table> {
+   { label = 'Raw', expression = '' },
+   { label = 'Bevel', expression = 'Linear(end=0.12)' },
+   { label = 'Wave traces', expression = 'Fade(Wave(frequency=0.12))' }
+}
+
+RAMPS <const> = array<table> {
+   { label = 'Uniform' },
+   { label = 'Smoothness', smooth = true },
+   { label = 'Anisotropy', aniso = true },
+   { label = 'Both', smooth = true, aniso = true }
 }
 
 COLOURS <const> = array<str> {
@@ -67,34 +92,65 @@ function redraw()
 end
 
 function apply(Field:str!, Value:any)
-   for _, effect in glEffects do effect[Field] = Value end
+   for _, preview in glEffects do preview.effect[Field] = Value end
    redraw()
 end
 
--- CELL mode supports a single octave, so the octave setting is held back while it is active.
+-- The red channel of the position image is the horizontal coordinate within the filter region.
+
+function applyShape()
+   local mode = MODES[glMode]
+   local ramp = RAMPS.find(Item => Item.label is glRampCombo.text.string)
+   local smoothness = mode.smooth ? glSmoothness.value : 0
+   local anisotropy = mode.euclidean ? 0 : glAnisotropy.value
+   for _, preview in glEffects do
+      local effect = preview.effect
+      effect.{
+         worleyMode = mode.mode,
+         worleyMetric = mode.euclidean ? WLM_EUCLIDEAN : METRICS[glMetric].metric,
+         smoothness = smoothness,
+         anisotropy = anisotropy
+      }
+      check effect.acSetKey('Smoothness', ramp.smooth ? f'#{preview.ramp} 0 {smoothness} red stored' : '')
+      check effect.acSetKey('Anisotropy', ramp.aniso ? f'#{preview.ramp} 0 {anisotropy} red stored' : '')
+   end
+   redraw()
+end
 
 function applyMode()
-   apply('worleyMode', MODES[glMode].mode)
-   apply('octaves', (MODES[glMode].mode is WLF_CELL) ? 1 : glOctaves)
-   glStatus.string = MODES[glMode].note
+   local mode = MODES[glMode]
+   glMetricCombo.setText(METRICS[mode.euclidean ? 0 : glMetric].label)
+   if mode.euclidean then
+      glMetricCombo.disable()
+      glAnisotropy.disable()
+   else
+      glMetricCombo.enable()
+      glAnisotropy.enable()
+   end
+   if mode.smooth then glSmoothness.enable()
+   else glSmoothness.disable() end
+
+   glRampCombo.setItems(RAMPS.filter(Item => (not Item.smooth or mode.smooth) and
+      (not Item.aniso or not mode.euclidean)))
+   if not mode.smooth and mode.euclidean then glRampCombo.disable()
+   else glRampCombo.enable() end
+
+   glStatus.string = mode.note
+   applyShape()
 end
 
 ----------------------------------------------------------------------------------------------------------------------
 
-function addSlider(Label:str!, Value:num, Min:num, Max:num, Step:num, Apply:func)
+function addSlider(Label:str!, Value:num, Min:num, Max:num, Step:num, Apply:func):table
    local slider = gui.slider({
       target = glViewport, x = glWindow.margins.left, y = glY, width = PANEL_WIDTH - (glWindow.margins.left * 2),
       step = Step, valuePos = 'in-max',
       min = Min, max = Max, value = Value, labelPos = 'in-min', label = Label,
-      events = {
-         activate = function(Position:num)
-            Apply(Position)
-            redraw()
-         end
-      }
+      events = { activate = Apply }
    })
 
    glY += slider.viewport.height + gui.sizing.widget.gap
+   return slider
 end
 
 function addCombo(Label:str!, Text:str!, Labels:array<any>, Activate:func):table
@@ -123,8 +179,9 @@ function copyToClipboard()
    local _, filter = check glViewport.scene.mtFindDef((glStyleCombo.text.string is 'Relief') ?
       'cellular_relief' : 'cellular_colour')
    glClipboard ?= obj.new('clipboard')
-   if glClipboard.mtAddText(f'<filter xmlns:xvg="http://www.kotuku.dev/xmlns/svg">{filter.effectXML}</filter>') !=
-      ERR_Okay then
+   local xml = '<filter xmlns:xvg="http://www.kotuku.dev/xmlns/svg" x="0" y="0" width="1" height="1">' ..
+      filter.effectXML .. '</filter>'
+   if glClipboard.mtAddText(xml) != ERR_Okay then
       print('The filter could not be copied to the clipboard.')
    end
 end
@@ -140,7 +197,7 @@ function buildScene()
    glSVG = obj.new('svg', { target = glPreview, statement = DEFS })
    for _, id in array<str> { 'cellular_colour', 'cellular_relief' } do
       local _, filter = check glViewport.scene.mtFindDef(id)
-      glEffects.push(obj.find(filter.children('CellularFX')[0]))
+      glEffects.push({ effect = obj.find(filter.children('CellularFX')[0]), ramp = filter.children('MathFX')[0] })
    end
 
    glSurface = glPreview.new('VectorRectangle', {
@@ -153,9 +210,17 @@ function buildScene()
       applyMode()
    end)
 
-   addCombo('Metric:', METRICS[0].label, METRICS.map(Item => Item.label), function(Item:table!)
-      apply('worleyMetric', METRICS.find(Metric => Metric.label is Item.label).metric)
+   local metric_labels = METRICS.map(Item => Item.label)
+   glMetricCombo = addCombo('Metric:', METRICS[0].label, metric_labels, function(Item:table!)
+      glMetric = metric_labels.indexOf(Item.label)
+      applyShape()
    end)
+
+   addCombo('Profile:', PROFILES[0].label, PROFILES.map(Item => Item.label), function(Item:table!)
+      apply('octaveProfile', PROFILES.find(Profile => Profile.label is Item.label).expression)
+   end)
+
+   glRampCombo = addCombo('Ramp on:', RAMPS[0].label, RAMPS.map(Item => Item.label), function() applyShape() end)
 
    addCombo('Colours:', COLOURS[0], COLOURS, function(Item:table!)
       apply('colourMap', (Item.label is 'Greyscale') ? '' : 'cmap:' .. Item.label.lower())
@@ -175,12 +240,13 @@ function buildScene()
 
    addSlider('Jitter', 1, 0, 1, nil, function(Value:num) apply('jitter', Value) end)
 
+   glSmoothness = addSlider('Smoothness', 0, 0, 1, nil, function() applyShape() end)
+
+   glAnisotropy = addSlider('Anisotropy', 0, 0, 1, nil, function() applyShape() end)
+
    addSlider('Angle', 0, 0, 90, 1, function(Value:num) apply('angle', Value) end)
 
-   addSlider('Octaves', glOctaves, 1, 6, 1, function(Value:num)
-      glOctaves = math.floor(Value)
-      applyMode()
-   end)
+   addSlider('Octaves', 1, 1, 6, 1, function(Value:num) apply('octaves', math.floor(Value)) end)
 
    addSlider('Persistence', 0.5, 0, 1, nil, function(Value:num) apply('persistence', Value) end)
 

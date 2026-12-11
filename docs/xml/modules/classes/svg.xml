@@ -330,15 +330,21 @@ defaults to X.  Sets <class name="CellularFX" field="OriginX">CellularFX.OriginX
 <li><code>angle</code>, <code>jitter</code>, <code>heightMin</code>, <code>heightMax</code>, <code>persistence</code> and <code>lacunarity</code>: numbers that set
 <class name="CellularFX" field="Angle">CellularFX.Angle</class>, <class name="CellularFX" field="Jitter">CellularFX.Jitter</class>, <class name="CellularFX" field="HeightMin">CellularFX.HeightMin</class>, <class name="CellularFX" field="HeightMax">CellularFX.HeightMax</class>, <class name="CellularFX" field="Persistence">CellularFX.Persistence</class> and
 <class name="CellularFX" field="Lacunarity">CellularFX.Lacunarity</class>.</li>
-<li><code>numOctaves</code>: the number of layers, 1 to 12.  Sets <class name="CellularFX" field="Octaves">CellularFX.Octaves</class>.</li>
-<li><code>mode</code>: <code>f1</code> (the default), <code>f2</code>, <code>f2-f1</code>, <code>weighted</code>, <code>peaks</code>, <code>cell</code> or <code>cell-radius</code> (Euclidean).  Sets <class name="CellularFX" field="WorleyMode">CellularFX.WorleyMode</class>.</li>
-<li><code>metric</code>: <code>euclidean</code> (the default), <code>manhattan</code> or <code>chebyshev</code>.  Sets <class name="CellularFX" field="WorleyMetric">CellularFX.WorleyMetric</class>.</li>
+<li><code>smoothness</code> softens contours or blends cell values, depending on the mode.  <code>anisotropy</code> stretches features
+along seeded axes.  Both range from 0 to 1 and default to 0.  They set <class name="CellularFX" field="Smoothness">CellularFX.Smoothness</class> and
+<class name="CellularFX" field="Anisotropy">CellularFX.Anisotropy</class>.</li>
+<li><code>numOctaves</code>: the number of layers, 1 to 12.  In <code>cell</code> mode, several octaves blend independently seeded cell
+values.  Sets <class name="CellularFX" field="Octaves">CellularFX.Octaves</class>.</li>
+<li><code>mode</code>: <code>f1</code> (the default), <code>f2</code>, <code>f2-f1</code>, <code>weighted</code>, <code>peaks</code>, <code>cell</code>, <code>cell-radius</code> or <code>edge</code>.
+Sets <class name="CellularFX" field="WorleyMode">CellularFX.WorleyMode</class>.</li>
+<li><code>metric</code>: <code>euclidean</code> (the default), <code>manhattan</code>, <code>chebyshev</code> or <code>octagonal</code>.
+Sets <class name="CellularFX" field="WorleyMetric">CellularFX.WorleyMetric</class>.</li>
 <li><code>period</code>: whole numbers of cells after which the pattern repeats horizontally and, optionally, vertically.  The
 vertical period defaults to the horizontal one.  Sets <class name="CellularFX" field="PeriodX">CellularFX.PeriodX</class> and <class name="CellularFX" field="PeriodY">CellularFX.PeriodY</class>.</li>
 <li><code>colormap</code>: a named colour map such as <code>cmap:viridis</code>.  Child <code>stop</code> elements define a custom colour ramp
 instead.</li>
 </list>
-<p>The shared <code>x</code>, <code>y</code>, <code>width</code>, <code>height</code>, <code>result</code> and <code>color-interpolation-filters</code> attributes apply as they do to standard primitives.  <code>xvg:outputMode=&quot;height&quot;</code> produces a floating-point height result for enhanced lighting and other numerical inputs.  The unprefixed <code>outputMode</code> is also accepted.  An invalid value is reported and the field keeps its default.  Some combinations can only be checked when the filter is drawn, and the element then draws nothing: <code>mode=&quot;cell&quot;</code> with more than one octave, a <code>period</code> with an <code>angle</code> that is not a multiple of 360, and a <code>period</code> with several octaves and a fractional <code>lacunarity</code>.  Other renderers do not draw the element.</p>
+<p>The shared <code>x</code>, <code>y</code>, <code>width</code>, <code>height</code>, <code>result</code> and <code>color-interpolation-filters</code> attributes apply as they do to standard primitives.  <code>xvg:outputMode=&quot;height&quot;</code> produces a floating-point height result for enhanced lighting and other numerical inputs.  The unprefixed <code>outputMode</code> is also accepted.  An invalid attribute value is reported and the field keeps its default.  The <code>cell-radius</code> and <code>edge</code> modes require the Euclidean metric and a constant anisotropy of zero.  Periodic patterns require an angle that is a multiple of 360 and, with several octaves, an integer lacunarity.  The element draws nothing if these requirements fail.  Rendering this extension requires Kōtuku support.</p>
 <pre>&lt;filter id=&quot;paving&quot; xmlns:xvg=&quot;http://www.kotuku.dev/xmlns/svg&quot;&gt;
   &lt;xvg:feCellular seed=&quot;11&quot; mode=&quot;f2-f1&quot; cellSize=&quot;18%&quot; outputMode=&quot;height&quot; result=&quot;height&quot;/&gt;
   &lt;xvg:feLighting in=&quot;height&quot; in2=&quot;SourceGraphic&quot; surfaceScale=&quot;12&quot; specularConstant=&quot;0.3&quot;&gt;

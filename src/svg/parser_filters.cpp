@@ -1539,6 +1539,8 @@ static bool read_cellular_attribute(objCellularFX *FX, uint32_t Name, std::strin
       case SVF_heightMax: return set_cellular_number(FX, &objCellularFX::setHeightMax, Value);
       case SVF_persistence: return set_cellular_number(FX, &objCellularFX::setPersistence, Value);
       case SVF_lacunarity: return set_cellular_number(FX, &objCellularFX::setLacunarity, Value);
+      case SVF_smoothness: return set_cellular_number(FX, &objCellularFX::setSmoothness, Value);
+      case SVF_anisotropy: return set_cellular_number(FX, &objCellularFX::setAnisotropy, Value);
       case SVF_numOctaves: {
          int octaves;
          return read_integer_value(Value, octaves) and (FX->setOctaves(octaves) IS ERR::Okay);
@@ -1552,6 +1554,7 @@ static bool read_cellular_attribute(objCellularFX *FX, uint32_t Name, std::strin
          else if (iequals("peaks", text)) FX->setWorleyMode(WLF::PEAKS);
          else if (iequals("cell", text)) FX->setWorleyMode(WLF::CELL);
          else if (iequals("cell-radius", text)) FX->setWorleyMode(WLF::CELL_RADIUS);
+         else if (iequals("edge", text)) FX->setWorleyMode(WLF::EDGE);
          else return false;
          return true;
       }
@@ -1561,6 +1564,7 @@ static bool read_cellular_attribute(objCellularFX *FX, uint32_t Name, std::strin
          if (iequals("euclidean", text)) FX->setWorleyMetric(WLM::EUCLIDEAN);
          else if (iequals("manhattan", text)) FX->setWorleyMetric(WLM::MANHATTAN);
          else if (iequals("chebyshev", text)) FX->setWorleyMetric(WLM::CHEBYSHEV);
+         else if (iequals("octagonal", text)) FX->setWorleyMetric(WLM::OCTAGONAL);
          else return false;
          return true;
       }
@@ -1631,7 +1635,7 @@ static bool read_cellular_attribute(objCellStructureFX *FX, uint32_t Name, std::
          return set_cellular_number(FX, &objCellStructureFX::setShiftX, Value);
       case strhash("shiftY"):
          return set_cellular_number(FX, &objCellStructureFX::setShiftY, Value);
-      case strhash("smoothness"):
+      case SVF_smoothness:
          return set_cellular_number(FX, &objCellStructureFX::setSmoothness, Value);
       case strhash("threshold"):
          return set_cellular_number(FX, &objCellStructureFX::setThreshold, Value);

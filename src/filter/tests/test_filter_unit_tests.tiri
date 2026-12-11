@@ -9,6 +9,11 @@
    assert(passed is total, f'Passed {passed} of {total} filter:composite unit tests. Use --log-api for details.')
 end
 
+@Test function CellularUnitTests()
+   local passed, total = mod.test('filter', 'filter:cellular')
+   assert((total > 0) and (passed is total), f'Passed {passed} of {total} filter:cellular unit tests.')
+end
+
 @Test function SamplingUnitTests()
    local passed, total = mod.test('filter', 'filter:sampling')
    assert(total > 0, 'No filter:sampling unit tests were run; the module must be built with UNIT_TESTS=ON.')
