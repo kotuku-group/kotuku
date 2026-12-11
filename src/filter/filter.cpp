@@ -492,7 +492,8 @@ static ERR resolve_final_output(extVectorFilter *Self, const filter_offscene_req
    }
 
    const size_t final_bytes = final.Surface ? final.Surface->Bytes : 0;
-   const auto retain = std::min(render.PeakLiveBytes, MAX_RETAINED_FILTER_BYTES);
+   const auto desired_retention = std::max(render.PeakLiveBytes, render.ScratchRetentionBytes);
+   const auto retain = std::min(desired_retention, MAX_RETAINED_FILTER_BYTES);
    trim_retained_storage(Self, final_bytes, retain);
    if (filter_graph_changed(Self, render)) return Log.warning(ERR::InvalidState);
 

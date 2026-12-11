@@ -146,7 +146,7 @@ struct lit_surface {
    const filter_map_view *roughness; // Roughness in scene coordinates, or nullptr to use the Exponent field
    int scene_x, scene_y;  // Scene coordinates of the first output pixel
    const lighting_material *material;
-   const std::array<filter_param_sampler, glLightingParams.size()> *material_maps;
+   const std::array<const filter_param_sampler *, glLightingParams.size()> *material_maps;
    bool other_material_terms;
 };
 
@@ -536,9 +536,15 @@ static void row_normals(float *__restrict NX, float *__restrict NY, float *__res
    for (int x=0; x < Width; ++x) {
       const float sx = NX[x], sy = NY[x];
       const float scale = 1.0f / std::sqrt((sx * sx) + (sy * sy) + 1.0f);
-      NX[x] = -sx * scale;
-      NY[x] = -sy * scale;
-      NZ[x] = scale;
+      if (scale > 0.0f) {
+         NX[x] = -sx * scale;
+         NY[x] = -sy * scale;
+         NZ[x] = scale;
+      }
+      else { // Extreme heights or scales can overflow the slope calculation.
+         NX[x] = NY[x] = 0.0f;
+         NZ[x] = 1.0f;
+      }
    }
 }
 
@@ -560,7 +566,7 @@ static void colour_table(std::array<float, 256> &Table, bool LinearSource, bool 
 // Builds the environment in the filter's working colour space.  A file-backed image can be retained until its
 // source or prefilter settings change.  Client bitmaps and effect results are uploaded on every draw.
 
-ERR extLightingFX::prepare_matcap(lighting_env::env_pyramid &DrawEnv, bool Blur)
+ERR extLightingFX::prepare_matcap(lighting_env::env_pyramid &DrawEnv, bool Blur, size_t &WorkBytes)
 {
    const lighting_env::env_options options {
       .Equirectangular = MatcapProjection IS MTP::EQUIRECTANGULAR,
@@ -575,7 +581,7 @@ ERR extLightingFX::prepare_matcap(lighting_env::env_pyramid &DrawEnv, bool Blur)
       lighting_env::set_rotation(env, MatcapRotation, MatcapAxis.x, MatcapAxis.y, MatcapAxis.z);
       MatcapEnv = &env;
    };
-   if (cache and MatcapCache.Texels and (MatcapCacheLinear IS Linear) and (MatcapCacheOptions IS options)) {
+   if (cache and MatcapCache.Texels and (MatcapCacheLinear IS Linear) and MatcapCacheOptions.satisfies(options)) {
       finish();
       return ERR::Okay;
    }
@@ -655,9 +661,9 @@ ERR extLightingFX::prepare_matcap(lighting_env::env_pyramid &DrawEnv, bool Blur)
    colour_table(lut, linear, Linear);
 
    const uint8_t R = fmt->RedPos>>3, G = fmt->GreenPos>>3, B = fmt->BluePos>>3, A = fmt->AlphaPos>>3;
-   const auto upload = [&](std::span<float> Level) {
-      float *out = Level.data();
-      for (int y=0; y < height; y++) {
+   const auto upload = [&](std::span<float> Rows, int Start, int End) {
+      float *out = Rows.data();
+      for (int y=Start; y < End; ++y) {
          const uint8_t *pixel = data + (std::ptrdiff_t(y) * stride);
          for (int x=0; x < width; x++, pixel += 4, out += 4) {
             const int alpha = has_alpha ? pixel[A] : 255;
@@ -681,12 +687,38 @@ ERR extLightingFX::prepare_matcap(lighting_env::env_pyramid &DrawEnv, bool Blur)
       }
    };
 
+   // Keep cacheable texels across draws.  Uncached texels use the draw's working surfaces, and the temporary
+   // convolution buffer returns to the same pool as soon as all mip levels are ready.
+   filter_surface *work_surface = nullptr;
+   const auto release_work = kt::Defer([&] { release_filter_surface(Filter, work_surface); });
+   ERR allocation_error = ERR::AllocMemory;
+   const auto allocate = [&](lighting_env::env_pyramid &Next, size_t Count, float *&Work, size_t WorkSize) {
+      if (cache) {
+         if (not Next.allocate_texels(Count)) return false;
+      }
+      else if (auto error = get_filter_scratch(this, Count, Next.Texels); error != ERR::Okay) {
+         allocation_error = error;
+         return false;
+      }
+      if (WorkSize) {
+         if (auto error = acquire_filter_surface(Filter, WorkSize * sizeof(float), work_surface); error != ERR::Okay) {
+            allocation_error = error;
+            return false;
+         }
+         Work = (float *)work_surface->Data.get();
+      }
+      return true;
+   };
+   const auto for_rows = [](int Width, int Height, const auto &Work) { filter_rows(Width, 0, Height, Work); };
    const size_t limit = (MAX_FILTER_SURFACE_BYTES - Filter->Render->LiveBytes) / sizeof(float);
-   if (not lighting_env::build_env_pyramid(env, width, height, options, limit, upload)) return ERR::AllocMemory;
+   if (not lighting_env::build_env_pyramid(env, width, height, options, limit, allocate, upload, for_rows)) {
+      return allocation_error;
+   }
    if (cache) {
       MatcapCacheOptions = options;
       MatcapCacheLinear = Linear;
    }
+   else if (work_surface) WorkBytes = work_surface->Bytes;
    finish();
    return ERR::Okay;
 }
@@ -746,9 +778,16 @@ static void row_toksvig(const float *__restrict X0, const float *__restrict X1, 
       const float sum = std::sqrt((sx * sx) + (sy * sy) + (sz * sz));
       const float length = std::min(sum / 16.0f, 1.0f);
       Factor[x] = length / (length + (exponent * (1.0f - length)));
-      MX[x] = sx / sum;
-      MY[x] = sy / sum;
-      MZ[x] = sz / sum;
+      if (sum > 0.0f) {
+         MX[x] = sx / sum;
+         MY[x] = sy / sum;
+         MZ[x] = sz / sum;
+      }
+      else { // Opposing normals can cancel.  Use the centre's direction for reflection in that case.
+         MX[x] = X1[x];
+         MY[x] = Y1[x];
+         MZ[x] = Z1[x];
+      }
    }
 }
 
@@ -1127,16 +1166,25 @@ void extLightingFX::render_enhanced(int StartY, int EndY, const lit_surface &Sur
          Surface.albedo + (std::ptrdiff_t(y) * Surface.albedo_stride) : nullptr;
 
       auto material_at = [&](int X) {
-         if (not Surface.material_maps) return *Surface.material;
+         auto material = *Surface.material;
+         if (not Surface.material_maps) return material;
          const auto &maps = *Surface.material_maps;
          const auto sx = Surface.scene_x + X, sy = Surface.scene_y + y;
-         const double specular = maps[LIGHTING_PARAM_SPECULAR_CONSTANT].sample_pixel(sx, sy);
-         return lighting_material(maps[LIGHTING_PARAM_METALNESS].sample_pixel(sx, sy),
-            maps[LIGHTING_PARAM_ANISOTROPY].sample_pixel(sx, sy),
-            maps[LIGHTING_PARAM_ANISOTROPY_ANGLE].sample_pixel(sx, sy), specular,
-            maps[LIGHTING_PARAM_REFLECTIVITY].sample_pixel(sx, sy),
-            maps[LIGHTING_PARAM_REFLECTION_BLUR].sample_pixel(sx, sy),
-            Surface.other_material_terms or (specular != Surface.material->SpecularConstant));
+         if (const auto map = maps[LIGHTING_PARAM_METALNESS]) material.Metalness = map->sample_pixel(sx, sy);
+         if (const auto map = maps[LIGHTING_PARAM_ANISOTROPY]) material.set_anisotropy(map->sample_pixel(sx, sy));
+         if (const auto map = maps[LIGHTING_PARAM_ANISOTROPY_ANGLE]; map and material.Anisotropic) {
+            material.set_brush_angle(map->sample_pixel(sx, sy));
+         }
+         if (const auto map = maps[LIGHTING_PARAM_SPECULAR_CONSTANT]) {
+            material.SpecularConstant = map->sample_pixel(sx, sy);
+         }
+         if (const auto map = maps[LIGHTING_PARAM_REFLECTIVITY]) material.Reflectivity = map->sample_pixel(sx, sy);
+         if (const auto map = maps[LIGHTING_PARAM_REFLECTION_BLUR]) {
+            material.ReflectionBlur = float(map->sample_pixel(sx, sy));
+         }
+         material.Active = Surface.other_material_terms or material.Anisotropic or (material.Metalness > 0.0) or
+            (material.SpecularConstant != Surface.material->SpecularConstant);
+         return material;
       };
 
       if (not Surface.lights.empty()) { // Several lights; only the COMBINED type accepts them
@@ -1328,19 +1376,25 @@ ERR extLightingFX::draw_enhanced(const filter_surface_view &Source, const filter
    Strength = first.strength;
    WrapScale = 1.0 / (1.0 + Wrap);
    const bool other_material_terms = combined and ((Fresnel != 0) or (Wrap != 0) or has_matcap());
-   const lighting_material material(combined ? Metalness : 0.0, combined ? Anisotropy : 0.0,
+   lighting_material material(combined ? Metalness : 0.0, combined ? Anisotropy : 0.0,
       AnisotropyAngle, SpecularConstant, Reflectivity, ReflectionBlur, other_material_terms);
    const bool mapped_material = combined and has_param_maps(this);
    std::array<filter_param_sampler, glLightingParams.size()> material_maps;
+   std::array<const filter_param_sampler *, glLightingParams.size()> bound_material_maps{};
    if (mapped_material) {
       const std::array values {
          Anisotropy, AnisotropyAngle, Metalness, SpecularConstant, Reflectivity, ReflectionBlur
       };
       for (const auto &param : glLightingParams) {
          const auto id = param.ParamID;
-         if (auto error = prepare_param_sampler(this, id, values[id], material_maps[id]); error != ERR::Okay) {
-            return error;
-         }
+         auto &map = material_maps[id];
+         if (auto error = prepare_param_sampler(this, id, values[id], map); error != ERR::Okay) return error;
+         if (map.Bound and map.Map.Source.Data) bound_material_maps[id] = &map;
+      }
+      // An amount map can enable anisotropy even when its constant is zero.
+      if (bound_material_maps[LIGHTING_PARAM_ANISOTROPY] and (not bound_material_maps[LIGHTING_PARAM_ANISOTROPY_ANGLE])
+          and (not material.Anisotropic)) {
+         material.set_brush_angle(AnisotropyAngle);
       }
    }
 
@@ -1362,7 +1416,7 @@ ERR extLightingFX::draw_enhanced(const filter_surface_view &Source, const filter
    // The matcap's colour, for the combined type.
 
    lighting_env::env_pyramid draw_env;
-   size_t environment_bytes = 0;
+   size_t environment_bytes = 0, environment_work_bytes = 0;
    auto &render = *Filter->Render;
    MatcapEnv = nullptr;
    const auto reset_env = kt::Defer([&]() {
@@ -1372,9 +1426,13 @@ ERR extLightingFX::draw_enhanced(const filter_surface_view &Source, const filter
    if (combined and has_matcap()) {
       const bool blur = (MatcapMode != MTC::LIGHT) and ((ReflectionBlur > 0) or
          active_filter_param(this, LIGHTING_PARAM_REFLECTION_BLUR));
-      if (auto error = prepare_matcap(draw_env, blur); error != ERR::Okay) return error;
-      if (MatcapEnv) {
-         const size_t bytes = MatcapEnv->FloatCount * sizeof(float);
+      if (auto error = prepare_matcap(draw_env, blur, environment_work_bytes); error != ERR::Okay) return error;
+      if (MatcapEnv IS &MatcapCache) { // Scratch-owned texels are already accounted for by get_filter_scratch().
+         // A retained pyramid can supply a sharp draw using only its base level.
+         const auto &base = MatcapEnv->Levels[0];
+         const size_t count = (blur or MatcapEnv->HasDiffuse) ?
+            MatcapEnv->FloatCount : size_t(base.Width) * base.Height * 4;
+         const size_t bytes = count * sizeof(float);
          if (bytes > MAX_FILTER_SURFACE_BYTES - render.LiveBytes) return ERR::AllocMemory;
          environment_bytes = bytes;
          render.LiveBytes += bytes;
@@ -1711,7 +1769,7 @@ ERR extLightingFX::draw_enhanced(const filter_surface_view &Source, const filter
       .occlusion = ((has_ambient() or MatcapEnv) and (OcclusionStrength > 0)) ? Occlusion : nullptr,
       .occlusion_strength = OcclusionStrength, .roughness = Roughness,
       .scene_x = scene_x, .scene_y = scene_y,
-      .material = &material, .material_maps = mapped_material ? &material_maps : nullptr,
+      .material = &material, .material_maps = mapped_material ? &bound_material_maps : nullptr,
       .other_material_terms = other_material_terms
    };
 
@@ -1755,5 +1813,10 @@ ERR extLightingFX::draw_enhanced(const filter_surface_view &Source, const filter
       else render_enhanced(Start, End, surface, Width, buffer, surface_delta, colour, unlimited);
    });
 
+   // The convolution buffer is idle while shading.  Include it alongside shading scratch when retaining slots
+   // for the next rebuild, without charging it against the live working set for the whole lighting step.
+   if (environment_work_bytes) {
+      render.ScratchRetentionBytes = std::max(render.ScratchRetentionBytes, render.LiveBytes + environment_work_bytes);
+   }
    return ERR::Okay;
 }

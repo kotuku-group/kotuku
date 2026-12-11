@@ -4,6 +4,7 @@
 
 #include <cstring>
 #include <thread>
+#include <vector>
 
 namespace {
 
@@ -99,7 +100,7 @@ bool test_exposure_and_energy(kt::Log &Log)
    for (std::size_t i=0; i < image.size(); i += 4) std::copy(colour.begin(), colour.end(), image.begin() + i);
    env_pyramid env;
    CHECK(build_env_pyramid(env, image, width, height), "Build the unblurred sphere");
-   CHECK((env.LevelCount IS 1) and (env.DiffuseLevel < 0), "Unused blur and diffuse levels are omitted");
+   CHECK((env.LevelCount IS 1) and (not env.HasDiffuse), "Unused blur levels and diffuse coefficients are omitted");
    CHECK(sample_env_sphere(env, FRONT) IS colour, "Default exposure preserves the uploaded colour");
    CHECK((not build_env_pyramid(env, image, width + 1, height)) and (sample_env_sphere(env, FRONT) IS colour),
       "A short source leaves the current environment usable");
@@ -107,10 +108,11 @@ bool test_exposure_and_energy(kt::Log &Log)
    for (bool panorama : { false, true }) {
       CHECK(build_env_pyramid(env, image, width, height, { .Equirectangular = panorama, .NeedsDiffuse = true }),
          "Build all levels from a constant map with odd dimensions");
-      for (int i=0; i <= env.DiffuseLevel; ++i) {
+      CHECK(env.HasDiffuse, "Diffuse coefficients are prepared when requested");
+      for (int i=0; i < env.LevelCount; ++i) {
          const auto &level = env.Levels[i];
          for (std::size_t j=0; j < std::size_t(level.Width) * level.Height * 4; j += 4) {
-            const auto pixel = env.Texels.get() + level.Offset + j;
+            const auto pixel = env.Texels + level.Offset + j;
             CHECK(std::equal(colour.begin(), colour.end(), pixel), "Constant colour changed at level %d", i);
          }
       }
@@ -134,6 +136,21 @@ bool test_exposure_and_energy(kt::Log &Log)
    return true;
 }
 
+bool test_cache_options(kt::Log &Log)
+{
+   constexpr env_options sharp{ .Equirectangular = true };
+   constexpr env_options blurred{ .Equirectangular = true, .NeedsPyramid = true };
+   CHECK(blurred.satisfies(sharp) and blurred.satisfies(blurred), "A pyramid serves both sharp and blurred draws");
+   CHECK(sharp.satisfies(sharp) and (not sharp.satisfies(blurred)), "A base-only cache cannot serve a blurred draw");
+   CHECK(not blurred.satisfies({ .NeedsPyramid = true }), "A projection change requires a rebuild");
+   CHECK(not blurred.satisfies({ .Equirectangular = true, .Brightness = 2 }), "Exposure requires a rebuild");
+   CHECK(not blurred.satisfies({ .Equirectangular = true, .Saturation = 0 }), "Saturation requires a rebuild");
+   constexpr env_options diffuse{ .Equirectangular = true, .NeedsPyramid = true, .NeedsDiffuse = true };
+   CHECK((not blurred.satisfies(diffuse)) and (not diffuse.satisfies(sharp)),
+      "Irradiance must match the requested mode");
+   return true;
+}
+
 bool test_blur_and_diffuse(kt::Log &Log)
 {
    constexpr int width = 64, height = 32;
@@ -143,7 +160,8 @@ bool test_blur_and_diffuse(kt::Log &Log)
          const auto pixel = image.data() + std::size_t(y * width + x) * 4;
          pixel[0] = float((x / 4 + y / 4) % 2);
          pixel[1] = y < height / 2 ? 1.0f : 0.0f;
-         pixel[2] = x < width / 2 ? 1.0f : 0.0f;
+         const auto dir = lighting_env::detail::spherical_direction((x + 0.5) / width, (y + 0.5) / height);
+         pixel[2] = dir[0] * dir[0];
       }
    }
 
@@ -177,8 +195,20 @@ bool test_blur_and_diffuse(kt::Log &Log)
    const auto north = sample_env_diffuse(env, ZENITH);
    const auto south = sample_env_diffuse(env, NADIR);
    CHECK(north[1] > south[1] + 0.3f, "Diffuse convolution retains broad directional lighting");
+   CHECK(sample_env_diffuse(env, RIGHT)[2] > sample_env_diffuse(env, FRONT)[2] + 0.1f,
+      "Diffuse convolution retains the quadratic band");
    set_rotation(env, 180, 1, 0, 0);
    CHECK(near(sample_env_diffuse(env, ZENITH)[1], south[1]), "Diffuse irradiance rotates with the source");
+   const auto normal = lighting_env::detail::spherical_direction(0.7, 0.35);
+   const auto rotation = make_axis_angle_matrix(2, 3, -1, 67);
+   set_rotation(env, 0);
+   const auto rotated_normal = lighting_env::detail::rotate(rotation, normal);
+   const auto expected = sample_env_diffuse(env, rotated_normal);
+   set_rotation(env, 67, 2, 3, -1);
+   const auto actual = sample_env_diffuse(env, normal);
+   for (int c=0; c < 3; ++c) {
+      CHECK(near(actual[c], expected[c]), "Rotating diffuse coefficients agrees with rotating the normal");
+   }
    CHECK(sample_env_diffuse(env, { 0, std::numeric_limits<float>::infinity(), 0 }) IS texel{},
       "Invalid irradiance direction returns black");
    return true;
@@ -197,11 +227,56 @@ bool test_pyramid_edges(kt::Log &Log)
    const auto &level = panorama.Levels[1];
    const std::size_t middle_row = std::size_t(level.Height / 2) * level.Width * 4;
    const std::size_t last_column = std::size_t(level.Width - 1) * 4;
-   const auto sphere_mip = sphere.Texels.get() + sphere.Levels[1].Offset;
-   const auto panorama_mip = panorama.Texels.get() + level.Offset;
+   const auto sphere_mip = sphere.Texels + sphere.Levels[1].Offset;
+   const auto panorama_mip = panorama.Texels + level.Offset;
    CHECK(sphere_mip[middle_row + last_column] IS 0, "The sphere kernel clamps at the edges");
    CHECK(panorama_mip[middle_row + last_column] > 0.1f, "The panorama kernel blurs across the longitude seam");
    CHECK(panorama_mip[0] < panorama_mip[middle_row], "The panorama kernel blends towards the row mean near the poles");
+   return true;
+}
+
+bool test_parallel_pyramid(kt::Log &Log)
+{
+   constexpr env_options options{ .Equirectangular = true, .NeedsDiffuse = true, .Brightness = 1.5, .Saturation = 0.7 };
+   const auto concurrent_rows = [](int, int Height, const auto &Work) {
+      if (Height <= 1) Work(0, Height);
+      else {
+         const int middle = Height / 2;
+         std::jthread worker([&] { Work(middle, Height); });
+         Work(0, middle);
+      }
+   };
+
+   for (const auto &[width, height] : { std::pair{ 64, 32 }, { 65, 33 }, { 3, 33 }, { 1, 33 }, { 65, 1 } }) {
+      const auto size = std::size_t(width) * height * 4;
+      std::vector<float> image(size), texels(size * 3), work(size);
+      for (std::size_t i=0; i < size; i += 4) {
+         image[i] = float(i % 23) / 23;
+         image[i + 1] = float(i % 17) / 17;
+         image[i + 2] = float(i % 11) / 11;
+      }
+      const auto allocate = [&](env_pyramid &Env, std::size_t Count, float *&Work, std::size_t WorkSize) {
+         if ((Count > texels.size()) or (WorkSize > work.size())) return false;
+         Env.Texels = texels.data();
+         Work = work.data();
+         return true;
+      };
+      const auto upload = [&](std::span<float> Rows, int Start, int) {
+         std::copy_n(image.data() + std::size_t(Start) * width * 4, Rows.size(), Rows.data());
+      };
+      env_pyramid expected, actual;
+      for (int draw=0; draw < 2; ++draw) {
+         CHECK(build_env_pyramid(expected, image, width, height, options), "Build a serial reference");
+         CHECK(build_env_pyramid(actual, width, height, options, texels.size() + work.size(), allocate, upload,
+            concurrent_rows), "Build a parallel pyramid in reusable storage");
+         CHECK((actual.Texels IS texels.data()) and (not actual.OwnedTexels), "The parallel build borrows storage");
+         CHECK((actual.FloatCount IS expected.FloatCount) and
+            std::equal(actual.Texels, actual.Texels + actual.FloatCount, expected.Texels),
+            "Serial and parallel texels agree for a %d x %d image", width, height);
+         CHECK(actual.Diffuse IS expected.Diffuse, "Serial and parallel diffuse coefficients agree");
+         image[0] = 0.99f;
+      }
+   }
    return true;
 }
 
@@ -290,8 +365,8 @@ bool test_ao_clip_and_rows(kt::Log &Log)
 void filter_lighting_env_unit_tests(int &Passed, int &Total)
 {
    kt::Log log("FilterLightingEnvTests");
-   for (auto test : { test_projection, test_rotation, test_exposure_and_energy, test_blur_and_diffuse,
-         test_pyramid_edges }) {
+   for (auto test : { test_projection, test_rotation, test_exposure_and_energy, test_cache_options,
+         test_blur_and_diffuse, test_pyramid_edges, test_parallel_pyramid }) {
       ++Total;
       if (test(log)) ++Passed;
    }
