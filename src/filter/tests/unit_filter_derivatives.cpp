@@ -5,7 +5,7 @@ checks required named inputs in the filter planner.  Run through MODTest() with 
 
 *********************************************************************************************************************/
 
-#include "../filter_derivatives.h"
+#include "filter_derivatives.h"
 
 #include "unit_filter_check.h"
 

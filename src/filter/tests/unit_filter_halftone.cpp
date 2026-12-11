@@ -1,4 +1,4 @@
-#include "../halftone_screen.h"
+#include "halftone_screen.h"
 #include "unit_filter_check.h"
 
 namespace {

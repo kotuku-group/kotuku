@@ -5,7 +5,7 @@ Chamber vertices and mirror normals are defined independently of the folding alg
 
 *********************************************************************************************************************/
 
-#include "../symmetry_fold.h"
+#include "symmetry_fold.h"
 
 #include "unit_filter_check.h"
 

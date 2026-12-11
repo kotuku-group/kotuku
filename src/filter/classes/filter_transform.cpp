@@ -37,7 +37,7 @@ features.  Refer to the @SVG class for their attributes.
 
 *********************************************************************************************************************/
 
-#include "../filter_resample.h"
+#include "filter_resample.h"
 
 static constexpr std::array<double, 6> glTransformIdentity { 1, 0, 0, 1, 0, 0 };
 static constexpr double glTransformParamLimit = std::numeric_limits<double>::infinity();

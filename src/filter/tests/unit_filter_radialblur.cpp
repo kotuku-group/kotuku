@@ -1,7 +1,7 @@
 #include <array>
 #include <limits>
 #include <numbers>
-#include "../radial_blur.h"
+#include "radial_blur.h"
 #include "unit_filter_check.h"
 
 namespace {

@@ -45,7 +45,7 @@ Future work:
 *********************************************************************************************************************/
 
 #include <atomic>
-#include "../filter_feedback.h"
+#include "filter_feedback.h"
 
 class extFeedbackFX : public extFilterEffect {
    public:

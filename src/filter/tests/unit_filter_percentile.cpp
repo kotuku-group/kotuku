@@ -1,4 +1,4 @@
-#include "../percentile_rank.h"
+#include "percentile_rank.h"
 
 #include <random>
 

@@ -64,7 +64,7 @@ TODO: Mortar recession noise and per-element random UV offset/flip for `ElementM
 *********************************************************************************************************************/
 
 #include "paving_pattern.h"
-#include "../filter_colour_ramp.h"
+#include "filter_colour_ramp.h"
 
 enum paving_param : uint16_t {
    PAVING_PARAM_JOINT_WIDTH,

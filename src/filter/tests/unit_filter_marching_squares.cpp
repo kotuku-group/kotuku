@@ -5,7 +5,7 @@ Run through MODTest() with the option "filter:marching_squares".
 
 *********************************************************************************************************************/
 
-#include "../marching_squares.h"
+#include "marching_squares.h"
 #include "unit_filter_check.h"
 
 #include <numbers>

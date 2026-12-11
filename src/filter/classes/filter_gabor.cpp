@@ -61,10 +61,10 @@ Future work:
 
 *********************************************************************************************************************/
 
-#include "../gabor_noise.h"
+#include "gabor_noise.h"
 #include "gabor_profile.h"
 #include "flow_direction_field.h"
-#include "../filter_colour_ramp.h"
+#include "filter_colour_ramp.h"
 
 enum gabor_param : uint16_t { GABOR_ANGLE, GABOR_WAVELENGTH, GABOR_WAVELENGTH_JITTER, GABOR_PHASE };
 

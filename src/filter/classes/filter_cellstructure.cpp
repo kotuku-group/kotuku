@@ -67,8 +67,8 @@ be varied per pixel through parameter maps configured with @FilterEffect.SetKey(
 
 *********************************************************************************************************************/
 
-#include "../pptbf.h"
-#include "../filter_colour_ramp.h"
+#include "pptbf.h"
+#include "filter_colour_ramp.h"
 #include "flow_direction_field.h"
 
 #include <atomic>

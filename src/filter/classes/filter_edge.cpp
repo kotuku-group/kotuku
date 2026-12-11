@@ -44,7 +44,7 @@ TODO: Shared 8-bit height dequantisation with `LightingFX` and `RefractionFX` fo
 
 *********************************************************************************************************************/
 
-#include "../filter_derivatives.h"
+#include "filter_derivatives.h"
 
 enum edge_param : uint16_t {
    EDGE_PARAM_STRENGTH, EDGE_PARAM_ANGLE, EDGE_PARAM_HEIGHT_SCALE, EDGE_PARAM_UNIT_X, EDGE_PARAM_UNIT_Y
@@ -712,6 +712,6 @@ filter_operation describe_edgefx(const extFilterEffect *Effect)
 }
 
 #ifdef UNIT_TESTS
-#include "../tests/unit_filter_scene.h"
+#include "unit_filter_scene.h"
 #include "../tests/unit_filter_edge.cpp"
 #endif

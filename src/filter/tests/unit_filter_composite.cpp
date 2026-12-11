@@ -1,6 +1,6 @@
 // Exercises the standalone compositing kernels through MODTest("filter:composite").
 
-#include "../composite_blend.h"
+#include "composite_blend.h"
 #include "unit_filter_check.h"
 
 namespace {

@@ -2718,7 +2718,7 @@ filter_operation describe_scatterfx(const extFilterEffect *Effect)
 }
 
 #ifdef UNIT_TESTS
-#include "../filter_oklch.h"
+#include "filter_oklch.h"
 #include "../tests/unit_filter_scatter.cpp"
 #endif
 

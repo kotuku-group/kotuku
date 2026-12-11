@@ -41,9 +41,9 @@ Future work:
 
 *********************************************************************************************************************/
 
-#include "../signed_distance.h"
-#include "../filter_derivatives.h"
-#include "../filter_colour_ramp.h"
+#include "signed_distance.h"
+#include "filter_derivatives.h"
+#include "filter_colour_ramp.h"
 
 // Coordinate and area limits for a distance transform. The draw's storage limit also applies to its workspace.
 

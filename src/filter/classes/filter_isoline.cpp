@@ -26,9 +26,9 @@ between partial redraws.
 
 *********************************************************************************************************************/
 
-#include "../marching_squares.h"
-#include "../filter_derivatives.h"
-#include "../filter_colour_ramp.h"
+#include "marching_squares.h"
+#include "filter_derivatives.h"
+#include "filter_colour_ramp.h"
 
 #include "agg_conv_curve.h"
 

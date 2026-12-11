@@ -2,7 +2,7 @@
 #include <map>
 #include <numbers>
 #include <vector>
-#include "../motion_blur.h"
+#include "motion_blur.h"
 #include "unit_filter_check.h"
 
 namespace {

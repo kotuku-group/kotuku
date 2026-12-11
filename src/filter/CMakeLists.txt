@@ -6,7 +6,7 @@ set (INC_MOD_FILTER TRUE PARENT_SCOPE)
 idl_gen ("${MOD}.tdl" NAME ${MOD}_defs OUTPUT "${INCLUDE_OUTPUT}/modules/filter.h"
    DEPENDS "${PROJECT_SOURCE_DIR}/src/vector/vector_constants.tdl")
 
-idl_compile ("${MOD}.tdl" NAME ${MOD}_idl OUTPUT "${CMAKE_CURRENT_SOURCE_DIR}/idl.h"
+idl_compile ("${MOD}.tdl" NAME ${MOD}_idl OUTPUT "${CMAKE_CURRENT_SOURCE_DIR}/include/idl.h"
    DEPENDS "${PROJECT_SOURCE_DIR}/src/vector/vector_constants.tdl")
 
 add_library (${MOD})
@@ -101,13 +101,14 @@ endif ()
 target_sources (${MOD} PRIVATE ${filter_sources})
 
 target_include_directories (${MOD} PRIVATE
+   "${CMAKE_CURRENT_SOURCE_DIR}/include"
    "${PROJECT_SOURCE_DIR}/src/vector"
    "${PROJECT_SOURCE_DIR}/src/vector/agg/include")
 
 # vector.h has no include guard and the filter sources do not include it, so it is always the precompiled header.
 
 target_precompile_headers (${MOD} PRIVATE
-   "${PROJECT_SOURCE_DIR}/src/vector/vector.h" "filter.h")
+   "${PROJECT_SOURCE_DIR}/src/vector/vector.h" "include/filter.h")
 
 target_link_libraries (${MOD} PRIVATE vector_common linear_rgb unicode ${MATH_LINK})
 

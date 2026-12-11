@@ -61,7 +61,7 @@ In SVG, the effect is declared with the `xvg:feFlow` element and its parameter m
 *********************************************************************************************************************/
 
 #include "flow_direction_field.h"
-#include "../filter_colour_ramp.h"
+#include "filter_colour_ramp.h"
 #include <atomic>
 #include <numeric>
 

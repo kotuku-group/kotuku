@@ -5,7 +5,7 @@ Included by classes/filter_channel.cpp and run through MODTest() with the option
 
 *********************************************************************************************************************/
 
-#include "../channel_colour.h"
+#include "channel_colour.h"
 
 #include "unit_filter_check.h"
 

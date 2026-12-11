@@ -58,7 +58,7 @@ Future work
 
 #include <bit>
 #include <optional>
-#include "../percentile_rank.h"
+#include "percentile_rank.h"
 
 static constexpr size_t PERCENTILE_MAX_WORK = 256u * 1024u * 1024u;
 

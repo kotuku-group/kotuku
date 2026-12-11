@@ -57,7 +57,7 @@ UnitX/Y is considerably smaller than a device pixel.
 
 #include <array>
 #include <optional>
-#include "../filter_blur_sampling.h"
+#include "filter_blur_sampling.h"
 
 constexpr int MAX_DIM = 9; // Maximum matrix dimension for convolution filter effects.
 
