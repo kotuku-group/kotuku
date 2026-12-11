@@ -61,6 +61,7 @@
       <comment>Left analog stick value for X axis, between -1.0 and 1.0.</comment>
       <access read="R">Read</access>
       <type>DOUBLE</type>
+      <range min="-1" minInclusive="1" max="1" maxInclusive="1">[-1,1]</range>
     </field>
 
     <field>
@@ -68,6 +69,7 @@
       <comment>Left analog stick value for Y axis, between -1.0 and 1.0.</comment>
       <access read="R">Read</access>
       <type>DOUBLE</type>
+      <range min="-1" minInclusive="1" max="1" maxInclusive="1">[-1,1]</range>
     </field>
 
     <field>
@@ -75,6 +77,7 @@
       <comment>Left trigger value between 0.0 and 1.0.</comment>
       <access read="R">Read</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="1" maxInclusive="1">[0,1]</range>
     </field>
 
     <field>
@@ -95,6 +98,7 @@
       <comment>Right analog stick value for X axis, between -1.0 and 1.0.</comment>
       <access read="R">Read</access>
       <type>DOUBLE</type>
+      <range min="-1" minInclusive="1" max="1" maxInclusive="1">[-1,1]</range>
     </field>
 
     <field>
@@ -102,6 +106,7 @@
       <comment>Right analog stick value for Y axis, between -1.0 and 1.0.</comment>
       <access read="R">Read</access>
       <type>DOUBLE</type>
+      <range min="-1" minInclusive="1" max="1" maxInclusive="1">[-1,1]</range>
     </field>
 
     <field>
@@ -109,6 +114,7 @@
       <comment>Right trigger value between 0.0 and 1.0.</comment>
       <access read="R">Read</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="1" maxInclusive="1">[0,1]</range>
     </field>
 
     <field>
@@ -116,6 +122,7 @@
       <comment>Reports the number of controller ports that should be scanned.</comment>
       <access read="G">Get</access>
       <type>INT</type>
+      <range min="0" minInclusive="1">[0,)</range>
       <description>
 <p>Port values range from zero to <code>TotalPorts - 1</code>.  Some platforms, including Linux and Windows, may expose sparse controller indices, so an individual port in that range can fail to query if its device is not currently connected. Windows DirectInput mappings support two sticks, two triggers, the first POV hat and the first 12 common gamepad buttons.  Additional or specialist controls are ignored.</p>
       </description>

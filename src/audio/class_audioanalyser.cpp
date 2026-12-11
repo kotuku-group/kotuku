@@ -287,6 +287,7 @@ static ERR AUDIOANALYSER_Init(extAudioAnalyser *Self)
 
 -FIELD-
 ChannelIndex: The channel of the processing layout that the spectrum and waveform measure.
+Range: [-1,63]
 
 The range is -1 to 63 and the default is -1, which measures the mean of every channel.  Zero is the first channel of
 the processing layout.  This is unrelated to the #AudioEffect.Channel field, which selects the channel set.  This

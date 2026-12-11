@@ -96,6 +96,7 @@ static ERR FLOODFX_SET_Colour(extFloodFX *Self, FRGB *Value)
 
 -FIELD-
 Opacity: Modifies the opacity of the flood colour.
+Range: [0,1]
 
 *********************************************************************************************************************/
 

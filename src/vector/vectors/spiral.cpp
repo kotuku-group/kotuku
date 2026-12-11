@@ -220,6 +220,7 @@ static void generate_spiral(extVectorSpiral *Vector, agg::path_storage &Path)
 
 -FIELD-
 Thickness: Expands the spiral centreline into a closed ribbon.
+Range: [0,)
 
 Zero (the default) keeps the original open spiral.  A positive value specifies the full width of a constant-width
 ribbon centred on the sampled spiral.  Fixed values use local user units; percentages are resolved against the
@@ -319,6 +320,7 @@ static ERR VECTORSPIRAL_SET_CY(extVectorSpiral *Self, Unit &Value)
 
 -FIELD-
 Decay: Multiplies the radial spacing after each revolution.
+Range: (0,)
 
 The default value of `1.0` leaves the spacing unchanged.  Values between `0.0` and `1.0` multiply the spacing between
 successive turns, so `0.5` halves it each revolution.  Values above `1.0` expand the spacing; `2.0` doubles it each
@@ -342,6 +344,7 @@ static ERR VECTORSPIRAL_SET_Decay(extVectorSpiral *Self, double Value)
 
 -FIELD-
 LoopLimit: Used to limit the number of loops produced by the spiral path generator.
+Range: [0,)
 
 The LoopLimit can be used to impose a limit on the total number of loops that are performed by the spiral path
 generator.  It can be used as an alternative to, or conjunction with the #Radius value to limit the final spiral size.
@@ -366,6 +369,7 @@ static ERR VECTORSPIRAL_SET_LoopLimit(extVectorSpiral *Self, double Value)
 
 -FIELD-
 Spacing: Declares the amount of empty space between each loop of the spiral.
+Range: [0,)
 
 Spacing tightly controls the computation of the spiral path, ensuring that a specific amount of empty space is left
 between each loop.  The space is declared in pixel units.
@@ -389,6 +393,7 @@ static ERR VECTORSPIRAL_SET_Spacing(extVectorSpiral *Self, double Value)
 
 -FIELD-
 Height: The height (vertical diameter) of the spiral.
+Range: [0,)
 
 The height of the spiral is expressed as `Radius * 2.0`.
 
@@ -412,6 +417,7 @@ static ERR VECTORSPIRAL_SET_Height(extVectorSpiral *Self, Unit &Value)
 
 -FIELD-
 Offset: Offset the starting coordinate of the spiral by this value.
+Range: [0,)
 
 The generation of a spiral's path can be offset by specifying a positive value in the Offset field.  By default the
 Offset is set to zero.
@@ -432,6 +438,7 @@ static ERR VECTORSPIRAL_SET_Offset(extVectorSpiral *Self, double Value)
 
 -FIELD-
 PathLength: Calibrates the user agent's distance-along-a-path calculations with that of the author.
+Range: [0,)
 
 The author's computation of the total length of the path, in user units. This value is used to calibrate the user
 agent's own distance-along-a-path calculations with that of the author. The user agent will scale all
@@ -459,6 +466,7 @@ static ERR VECTORSPIRAL_SET_PathLength(extVectorSpiral *Self, int Value)
 
 -FIELD-
 Radius: Clamps the radius of the spiral.  Expressed as a fixed or scaled coordinate.
+Range: [0,)
 
 The maximum radius of the spiral is defined here as either a fixed value or a percentage of the viewport's normalised
 diagonal.  If zero, preference is given to #LoopLimit.
@@ -477,6 +485,7 @@ static ERR VECTORSPIRAL_SET_Radius(extVectorSpiral *Self, Unit &Value)
 
 -FIELD-
 Step: Determines the angle between sampled points in the spiral's path.
+Range: [0.1,180]
 
 The default Step is `1.0` degree.  Values are clamped to the range `0.1` to `180.0` degrees.  Using larger values will
 create a spiral with jagged corners due to the reduction in vertices.  A positive #Tolerance overrides Step.
@@ -497,6 +506,7 @@ static ERR VECTORSPIRAL_SET_Step(extVectorSpiral *Self, double Value)
 
 -FIELD-
 StartTurn: The absolute turn at which the spiral begins.
+Range: [0,)
 
 Defaults to zero.  Fractional turns are supported; radial growth and orientation remain relative to turn zero.
 The value must be finite and non-negative.  An interval whose end precedes StartTurn produces an empty path.
@@ -516,6 +526,7 @@ static ERR VECTORSPIRAL_SET_StartTurn(extVectorSpiral *Self, double Value)
 
 -FIELD-
 EndTurn: The absolute turn at which the spiral ends.
+Range: [0,)
 
 A positive value clips the original spiral without restarting radial growth.  Zero (the default) disables this
 limit.  Values must be finite and non-negative.  The earliest of EndTurn, #LoopLimit and #Radius determines the end.
@@ -535,6 +546,7 @@ static ERR VECTORSPIRAL_SET_EndTurn(extVectorSpiral *Self, double Value)
 
 -FIELD-
 Tolerance: Enables adaptive sampling with a maximum local-coordinate error.
+Range: [0,)
 
 Zero (the default) uses fixed angular sampling controlled by #Step.  A positive value replaces Step with adaptive
 sampling, bounding the distance between the ideal spiral and each line segment in local user units, before transforms.
@@ -556,6 +568,7 @@ static ERR VECTORSPIRAL_SET_Tolerance(extVectorSpiral *Self, double Value)
 
 -FIELD-
 Width: The width (horizontal diameter) of the spiral.
+Range: [0,)
 
 The width of the spiral is expressed as `Radius * 2.0`.
 -END-

@@ -53,6 +53,7 @@
       <comment>Maximum fractional random squeeze of one axis of each particle.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="0.95" maxInclusive="1">[0,0.95]</range>
       <description>
 <p>Each particle shrinks either its height or its width by a random fraction of up to this value, so that the motif's proportions vary while its longest side never exceeds the varied <fl>Size</fl>.  The value must lie in [0, 0.95] and defaults to 0, which preserves the motif's aspect ratio.</p>
       </description>
@@ -115,6 +116,7 @@
       <comment>Vertical spacing of the placement lattice.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>UNIT</type>
+      <range min="0" minInclusive="0">(0,)</range>
       <description>
 <p>The value must be finite and greater than zero.  A percentage refers to the height of the filter region.  Defaults to <code>12.5%</code>.</p>
       </description>
@@ -125,6 +127,7 @@
       <comment>Horizontal spacing of the placement lattice.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>UNIT</type>
+      <range min="0" minInclusive="0">(0,)</range>
       <description>
 <p>The value must be finite and greater than zero.  A percentage refers to the width of the filter region.  Defaults to <code>12.5%</code>.</p>
       </description>
@@ -135,6 +138,7 @@
       <comment>Maximum random OKLCH chroma offset of each particle.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="0.4" maxInclusive="1">[0,0.4]</range>
       <description>
 <p>Each particle's colour receives a random chroma offset in <code>[-ChromaJitter, +ChromaJitter]</code>, applied in the OKLCH colour space after <fl>Tint</fl>.  Chroma does not fall below zero.  Gamut mapping reduces chroma as needed and clips colours near the sRGB gamut boundary.  Neutral (grey) motifs stay neutral unless <fl>HueJitter</fl> is also set.  The value must lie in [0, 0.4] and defaults to 0.  See <fl>HueJitter</fl> for the cost of colour variation.</p>
       </description>
@@ -145,6 +149,7 @@
       <comment>Expected number of candidate particles per cell.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="16" maxInclusive="1">[0,16]</range>
       <description>
 <p>The value must lie in [0, 16] and defaults to 1.  A whole number gives exactly that many candidates in every cell, and the fractional part gives the probability of one more.  When <fl>Spacing</fl> is enabled, competing candidates reduce the number of particles drawn.  Raising the density preserves candidate positions and can change which particles survive. A value of 0 draws the background alone.</p>
       </description>
@@ -155,6 +160,7 @@
       <comment>Probability that a particle is mirrored horizontally.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="1" maxInclusive="1">[0,1]</range>
       <description>
 <p>Each particle is reflected about its own vertical axis with this probability, before <fl>Rotation</fl> and <fl>RotationJitter</fl> turn it, so asymmetric motifs such as leaves, footprints and scratches appear in both orientations.  A value of 0.5 gives the greatest variety.  The value must lie in [0, 1] and defaults to 0, which never mirrors.</p>
 <p>The mirroring of <fl>FlipX</fl> and <fl>FlipY</fl> is drawn from <fl>Seed</fl> independently of placement, so enabling it never moves a particle or changes its motif, size, rotation or colour.  It does not add to the cost of drawing.</p>
@@ -168,6 +174,7 @@
       <comment>Probability that a particle is mirrored vertically.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="1" maxInclusive="1">[0,1]</range>
       <description>
 <p>Each particle is reflected about its own horizontal axis with this probability, before <fl>Rotation</fl> and <fl>RotationJitter</fl> turn it.  The value must lie in [0, 1] and defaults to 0, which never mirrors.  See <fl>FlipX</fl> for how mirroring interacts with rotation.</p>
       </description>
@@ -178,6 +185,7 @@
       <comment>Maximum random OKLCH hue rotation of each particle, in degrees.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="180" maxInclusive="1">[0,180]</range>
       <description>
 <p>Each particle's colour is rotated by a random angle in <code>[-HueJitter, +HueJitter]</code> around the OKLCH hue circle, after <fl>Tint</fl> is applied.  Every pixel of a particle receives the same offset, so a motif keeps its internal shading while copies of it differ in hue.  Neutral (grey) colours have no hue to rotate; when <fl>HueJitter</fl> is non-zero they are given a random hue instead, which is only visible if <fl>ChromaJitter</fl> is also set.  The value must lie in [0, 180] and defaults to 0.</p>
 <p>The offsets of <fl>HueJitter</fl>, <fl>ChromaJitter</fl> and <fl>LightJitter</fl> are drawn from <fl>Seed</fl> independently of placement, so enabling them never moves a particle or changes its motif.  Colour variation converts each drawn pixel to OKLCH and back, which makes particles noticeably more expensive to draw.</p>
@@ -189,6 +197,7 @@
       <comment>Random displacement of each particle within its cell.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="1" maxInclusive="1">[0,1]</range>
       <description>
 <p>The value must lie in [0, 1] and defaults to 1.  At 0, particles are centred in their cells, giving a regular grid. At 1, a particle's centre can lie anywhere in its cell.</p>
       </description>
@@ -199,6 +208,7 @@
       <comment>Multiplies particle opacity between consecutive layers.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="1" maxInclusive="1">[0,1]</range>
       <description>
 <p>Particles of layer <code>L</code> have their opacity multiplied by <code>LayerOpacity^L</code>, so finer layers can fade into the coarser layers beneath them.  The value must lie in [0, 1] and defaults to 0.5.  It has no effect unless <fl>Layers</fl> is greater than 1.</p>
       </description>
@@ -209,6 +219,7 @@
       <comment>Multiplies cell size and particle size between consecutive layers.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0.1" minInclusive="1" max="1" maxInclusive="1">[0.1,1]</range>
       <description>
 <p>The value must lie in [0.1, 1] and defaults to 0.5, which halves the cells and particles of each successive layer. It has no effect unless <fl>Layers</fl> is greater than 1.  If <fl>PeriodX</fl> or <fl>PeriodY</fl> is set, the period of every layer must be a whole number of that layer's cells; see <fl>PeriodX</fl>.</p>
       </description>
@@ -219,6 +230,7 @@
       <comment>Number of progressively smaller scatter layers.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>INT</type>
+      <range min="1" minInclusive="1" max="8" maxInclusive="1">[1,8]</range>
       <description>
 <p>Each layer scatters particles independently over its own lattice.  Layer <code>L</code> multiplies <fl>CellWidth</fl>, <fl>CellHeight</fl> and <fl>Size</fl> by <code>LayerScale^L</code> and particle opacity by <code>LayerOpacity^L</code>.  Layers are composited from the coarsest (layer 0) to the finest, so smaller particles lie on top.  Adding a layer never moves the particles of existing layers.</p>
 <p>The value must lie in [1, 8] and defaults to 1.  Rendering cost grows quickly with each layer, because a layer with half the cell size has four times as many cells.</p>
@@ -230,6 +242,7 @@
       <comment>Maximum random OKLCH lightness offset of each particle.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="1" maxInclusive="1">[0,1]</range>
       <description>
 <p>Each particle's colour receives a random lightness offset in <code>[-LightJitter, +LightJitter]</code>, applied in the OKLCH colour space after <fl>Tint</fl>, with the result clamped to [0, 1].  The value must lie in [0, 1] and defaults to 0.  See <fl>HueJitter</fl> for the cost of colour variation.</p>
       </description>
@@ -240,6 +253,7 @@
       <comment>Multiplies the opacity of every particle.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="1" maxInclusive="1">[0,1]</range>
       <description>
 <p>The value must lie in [0, 1] and defaults to 1.  The background is not affected.</p>
       </description>
@@ -304,6 +318,7 @@
       <comment>Repeats the scatter horizontally after this number of cells.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>INT</type>
+      <range min="0" minInclusive="1" max="1048576" maxInclusive="1">[0,1048576]</range>
       <description>
 <p>When set, the particles of each cell are repeated every <code>PeriodX</code> cells across the lattice, so the output tiles seamlessly with a horizontal period of <code>PeriodX * CellWidth</code> primitive units, measured from <fl>OriginX</fl>.  Particles that cross the period boundary reappear at the opposite edge.  Feed the result to <class name="TileFX">TileFX</class> with a tile of that size to repeat it efficiently.</p>
 <p>The value counts cells of the base layer, must lie in [0, 1048576] and defaults to 0, which disables horizontal repetition.  With several <fl>Layers</fl>, <code>PeriodX / LayerScale^L</code> must be a whole number for every layer <code>L</code>, which is always true for the default <fl>LayerScale</fl> of 0.5.  Otherwise drawing fails with <code>ERR::InvalidValue</code>.</p>
@@ -315,6 +330,7 @@
       <comment>Repeats the scatter vertically after this number of cells.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>INT</type>
+      <range min="0" minInclusive="1" max="1048576" maxInclusive="1">[0,1048576]</range>
       <description>
 <p>The value counts cells of the base layer, must lie in [0, 1048576] and defaults to 0, which disables vertical repetition.  The vertical period is <code>PeriodY * CellHeight</code> primitive units, measured from <fl>OriginY</fl>.  See <fl>PeriodX</fl>.</p>
       </description>
@@ -346,6 +362,7 @@
       <comment>Maximum random rotation of each particle away from <fl>Rotation</fl>, in degrees.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1">[0,)</range>
       <description>
 <p>Each particle is rotated by a random angle within <code>±RotationJitter</code> of <fl>Rotation</fl>.  The value must be finite and zero or greater.  Defaults to 180, which gives every orientation.</p>
       </description>
@@ -366,6 +383,7 @@
       <comment>Nominal length of the longest side of each particle.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>UNIT</type>
+      <range min="0" minInclusive="1">[0,)</range>
       <description>
 <p>The motif's aspect ratio is preserved, so its shorter side is scaled in proportion.  The value must be finite and zero or greater.  A percentage refers to the normalised diagonal of the filter region.  Defaults to <code>10%</code>.  A value of 0 draws no particles.</p>
       </description>
@@ -376,6 +394,7 @@
       <comment>Maximum fractional random change in the size of each particle.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="1" maxInclusive="1">[0,1]</range>
       <description>
 <p>Each particle's size is multiplied by a random factor in <code>1 ± SizeJitter</code>.  The value must lie in [0, 1] and defaults to 0.25.</p>
       </description>
@@ -386,6 +405,7 @@
       <comment>Removes particles whose scaled footprints overlap, controlling overlap within each layer.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="4" maxInclusive="1">[0,4]</range>
       <description>
 <p>Each particle's footprint is its rotated bounding rectangle, scaled about its centre by this factor.  A candidate is removed if its footprint overlaps the footprint of any candidate stacked above it in the same layer, so the topmost particles always survive.  Footprints that only touch do not overlap.  Every higher candidate is tested, including those that are themselves removed, so the result is a sparse spacing rather than the tightest packing.</p>
 <p>A value of 1 prevents the bounding rectangles of particles from overlapping, although a motif that does not fill its rectangle will leave visible gaps.  Lower values permit partial overlap, and higher values enforce a gap; two particles of equal size and orientation that sit side by side are separated by at least <code>Spacing - 1</code> times their width.  Particles in different <fl>Layers</fl> never compete, and fully transparent particles and motifs without pixels neither compete nor block others.</p>
@@ -408,6 +428,7 @@
       <comment>Strength of the <fl>Tint</fl> applied to each particle.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="1" maxInclusive="1">[0,1]</range>
       <description>
 <p>The value must lie in [0, 1] and defaults to 0.  At 0 particles keep the colours of their motif, and at 1 the motif colours are multiplied by <fl>Tint</fl>.</p>
       </description>

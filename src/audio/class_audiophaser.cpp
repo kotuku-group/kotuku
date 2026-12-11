@@ -253,18 +253,21 @@ static ERR AUDIOPHASER_Init(extAudioPhaser *Self)
 
 -FIELD-
 Centre: The frequency at the geometric centre of the sweep, in hertz.
+Range: [100,4000]
 
 The range is 100 to 4000 Hz and the default is 800 Hz.  This field mirrors the `centre` schema key.  To change it
 together with other parameters in a single step, use @AudioEffect.Batch().
 
 -FIELD-
 Depth: How far the sweep travels either side of the centre, as a percentage of two octaves.
+Range: [0,100]
 
 The range is 0 to 100% and the default is 60%.  Zero holds the notches still.  This field mirrors the `depth` schema
 key.  To change it together with other parameters in a single step, use @AudioEffect.Batch().
 
 -FIELD-
 Feedback: The signed proportion of the filtered signal fed back into the filters, as a percentage.
+Range: [-80,80]
 
 The range is -80 to 80% and the default is 20%.  Higher magnitudes give stronger resonance; negative values move the
 resonant peaks.  This field mirrors the `feedback` schema key.  To change it together with other parameters in a single
@@ -272,6 +275,7 @@ step, use @AudioEffect.Batch().
 
 -FIELD-
 Mix: The proportion of the filtered signal in the output, as a percentage.
+Range: [0,100]
 
 The range is 0 to 100% and the default is 50%.  Zero leaves the input unchanged and 50% gives the deepest notches.  This
 field mirrors the `mix` schema key.  To change it together with other parameters in a single step, use
@@ -279,6 +283,7 @@ field mirrors the `mix` schema key.  To change it together with other parameters
 
 -FIELD-
 Rate: The frequency of the sweep, in hertz.
+Range: [0.02,10]
 
 The range is 0.02 to 10 Hz and the default is 0.4 Hz.  This field mirrors the `rate` schema key.  To change it together
 with other parameters in a single step, use @AudioEffect.Batch().

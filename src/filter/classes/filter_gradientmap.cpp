@@ -882,6 +882,7 @@ static ERR GRADIENTMAPFX_SET_Easing(extGradientMapFX *Self, GEZ Value)
 
 -FIELD-
 Gamma: Applies a gamma curve to the ramp position.
+Range: (0,)
 
 Gamma remaps each ramp position `t` to `t^Gamma` after #SpreadMethod and #Reverse, and before #Easing and
 #Resolution, matching @Gradient.Gamma.  Values greater than `1.0` bias the ramp toward the first colour, while values
@@ -1034,6 +1035,7 @@ Assign a curve to share it with other effects.  Assign NULL to clear the profile
 
 -FIELD-
 Repeat: Frequency multiplier applied to the normalised input scalar before #Offset and #SpreadMethod.
+Range: (0,)
 
 Must be finite and strictly positive; defaults to 1.0.
 
@@ -1050,6 +1052,7 @@ static ERR GRADIENTMAPFX_SET_Repeat(extGradientMapFX *Self, double Value)
 
 -FIELD-
 Resolution: Reduces the ramp to bands of averaged colour.
+Range: [0,1]
 
 By default the ramp is continuous.  Reducing Resolution to a fraction between 0 and 1.0 divides a 256-entry table
 into blocks of `max(1, floor((1 - Resolution) * 256))` entries, giving about `1 / (1 - Resolution)` bands, and

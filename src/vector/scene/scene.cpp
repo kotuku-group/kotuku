@@ -1237,9 +1237,11 @@ access to established definitions and vectors in the main.
 
 -FIELD-
 PageHeight: The height of the page that contains the vector.
+Range: [1,)
 
 This value defines the pixel height of the page that contains the vector scene graph.  If the `RESIZE` #Flags
-option is used then the viewport will be scaled to fit within the page.
+option is used then the viewport will be scaled to fit within the page.  When changed, values below `1` are clamped
+to `1`.
 
 *********************************************************************************************************************/
 
@@ -1258,9 +1260,11 @@ static ERR SET_PageHeight(extVectorScene *Self, int Value)
 
 -FIELD-
 PageWidth: The width of the page that contains the vector.
+Range: [1,)
 
 This value defines the pixel width of the page that contains the vector scene graph.  If the `RESIZE` #Flags
-option is used then the viewport will be scaled to fit within the page.
+option is used then the viewport will be scaled to fit within the page.  When changed, values below `1` are clamped
+to `1`.
 
 *********************************************************************************************************************/
 

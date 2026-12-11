@@ -1399,6 +1399,7 @@ static ERR VECTORPATH_SET_Commands(extVectorPath *Self, std::span<const PathComm
 /*********************************************************************************************************************
 -FIELD-
 PathLength: Calibrates the user agent's distance-along-a-path calculations with that of the author.
+Range: [0,)
 
 The author's computation of the total length of the path, in user units. This value is used to calibrate the user
 agent's own distance-along-a-path calculations with that of the author. The user agent will scale all
@@ -1757,6 +1758,7 @@ static ERR VECTORPATH_SET_Sequence(extVectorPath *Self, const std::string_view &
 /*********************************************************************************************************************
 -FIELD-
 TotalCommands: The total number of points defined in the path sequence.
+Range: [0,1000000]
 
 The total number of points defined in the path #Sequence is reflected in this field.  Modifying the total directly is
 permitted.  Expansion creates zero-initialised entries with no coordinate modes.  The maximum is one million entries.

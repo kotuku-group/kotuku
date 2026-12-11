@@ -51,6 +51,7 @@ static ERR GRADIENTDISTAL_Init(extGradientDistal *Self)
 /*********************************************************************************************************************
 -FIELD-
 InnerRadius: The size of the inner radius for distal gradients.
+Range: [0,)
 
 The InnerRadius defines the extent of the interior fade-out for distal gradients.  If zero, the interior of the
 target shape is fully rendered.
@@ -71,6 +72,7 @@ static ERR GRADIENTDISTAL_SET_InnerRadius(extGradientDistal *Self, Unit &Value)
 /*********************************************************************************************************************
 -FIELD-
 Radius: Exterior margin around the target path.
+Range: [0,)
 
 The Radius value controls how much exterior padding is added around the target path so that the exterior half of the
 signed distance colour ramp remains visible.
@@ -92,6 +94,7 @@ static ERR GRADIENTDISTAL_SET_Radius(extGradientDistal *Self, Unit &Value)
 
 -FIELD-
 Floor: Colour ramp floor for distal gradients.
+Range: [0,)
 
 The Floor value is used as the floor for distal gradient colour values.  It has a valid range of `0 &lt;= Floor &lt;
 Multiplier`; the constraint against #Multiplier is enforced at initialisation.
@@ -110,9 +113,10 @@ static ERR GRADIENTDISTAL_SET_Floor(extGradientDistal *Self, double Value)
 /*********************************************************************************************************************
 -FIELD-
 Multiplier: Colour ramp multiplier for distal gradients.
+Range: [0.01,10]
 
-The Multiplier value acts as a multiplier for distal gradient colour values.  It has a valid range of `.01 &lt;
-Multiplier &lt; 10`.
+The Multiplier value acts as a multiplier for distal gradient colour values.  At initialisation, #Floor must be less
+than Multiplier.
 
 -END-
 *********************************************************************************************************************/

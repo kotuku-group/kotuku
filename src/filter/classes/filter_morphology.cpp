@@ -689,6 +689,7 @@ static ERR MORPHOLOGYFX_SET_Operator(extMorphologyFX *Self, MOP Value)
 
 -FIELD-
 RadiusX: X radius value.
+Range: [0,)
 
 The horizontal radius of the kernel, in the filter's primitive units.  Fractional values are permitted.  A
 value of zero disables the effect on this axis; the input is copied unchanged if both radii resolve to less than one
@@ -710,6 +711,7 @@ static ERR MORPHOLOGYFX_SET_RadiusX(extMorphologyFX *Self, double Value)
 
 -FIELD-
 RadiusY: Y radius value.
+Range: [0,)
 
 The vertical radius of the kernel, in the filter's primitive units.  Fractional values are permitted.  A
 value of zero disables the effect on this axis; the input is copied unchanged if both radii resolve to less than one

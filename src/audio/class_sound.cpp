@@ -1235,6 +1235,7 @@ static ERR SOUND_GET_Header(extSound *Self, std::span<uint8_t> &Array)
 /*********************************************************************************************************************
 -FIELD-
 Length: Indicates the total byte-length of sample data.
+Range: [0,)
 
 This field specifies the length of the sample data in bytes.  To get the length of the sample in seconds, divide this
 value by the #BytesPerSecond field.
@@ -1491,6 +1492,7 @@ static ERR SOUND_SET_OnStop(extSound *Self, FUNCTION *Value)
 /*********************************************************************************************************************
 -FIELD-
 Pan: Determines the horizontal position of a sound when played through stereo speakers.
+Range: [-1,1]
 
 The Pan field adjusts the "horizontal position" of a sample that is being played through stereo speakers.
 The default value for this field is zero, which plays the sound through both speakers at an equal level.  The minimum
@@ -1531,6 +1533,7 @@ with the `SDF::NEW` flag, it is not necessary to define a file source.
 
 -FIELD-
 Playback: The playback frequency of the sound sample can be defined here.
+Range: [0,192000]
 
 Set this field to define the exact frequency of a sample's playback.  The playback frequency can be modified at
 any time, including during audio playback if real-time adjustments to a sample's audio output rate is desired.
@@ -1600,11 +1603,12 @@ static ERR SOUND_SET_Position(extSound *Self, int64_t Value)
 
 -FIELD-
 Priority: The priority of a sound in relation to other sound samples being played.
+Range: [-100,100]
 
 The playback priority of the sample is defined here. This helps to determine if the sample should be played when all
 available mixing channels are busy. Naturally, higher priorities are played over samples with low priorities.
 
-The minimum priority value allowed is -100, the maximum is 100.
+Values outside the range -100 to 100 are clamped.
 
 *********************************************************************************************************************/
 
@@ -1729,6 +1733,7 @@ adapts to changing conditions and provides the best balance for most application
 
 -FIELD-
 Volume: The volume to use when playing the sound sample.
+Range: [0,1]
 
 The field specifies the volume of a sound as a linear amplitude multiplier in the range 0 (silent) to 1.0 (unity
 gain).  Finite values outside this range are clamped, and non-finite values are rejected with `OutOfRange`.  Setting

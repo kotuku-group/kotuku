@@ -63,6 +63,7 @@
       <comment>The maximum random deviation of each impulse from the base direction, in degrees.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="90" maxInclusive="1">[0,90]</range>
       <description>
 <p>Each impulse is rotated by a random amount of up to AngleJitter degrees either side of <fl>Angle</fl>.  The value must lie in the range [0, 90] and defaults to 0.  Low values give a natural variation to grain and brushed finishes, and 90 covers every orientation, which gives isotropic noise.</p>
       </description>
@@ -84,6 +85,7 @@
       <comment>The mean number of kernels that overlap each point.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="1" minInclusive="1" max="256" maxInclusive="1">[1,256]</range>
       <description>
 <p>The value must lie in the range [1, 256] and defaults to 32.  <code>GABOR</code> and <code>AMPLITUDE</code> output is normalised against the density, so changing it does not change the contrast.  Low values give a sparse texture in which individual kernels can be seen, and high values give a more uniform texture.  The cost of each pixel is roughly proportional to the density.</p>
       </description>
@@ -128,6 +130,7 @@
       <comment>Blends the field direction with the base <fl>Angle</fl>.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="1" maxInclusive="1">[0,1]</range>
       <description>
 <p>A value of 1, the default, follows the field, and 0 ignores it and gives the straight stripes of <fl>Angle</fl>.  The value must lie in the range [0, 1].</p>
 <p>Intermediate values add the field to the base direction in proportion to the field's local strength.  A <code>VECTOR</code> field pulls in proportion to its length, so a unit vector pulls as strongly as the base direction.  Angles read in <code>ANGLE</code> mode are unit vectors.</p>
@@ -150,6 +153,7 @@
       <comment>The radius of each kernel's window, in base wavelengths.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0.5" minInclusive="1" max="16" maxInclusive="1">[0.5,16]</range>
       <description>
 <p>The value must lie in the range [0.5, 16] and defaults to 2.  Each kernel is a sinusoid inside a Gaussian window that falls to zero at this radius.  Low values hold few crests per kernel and give short, broken grain with a broad range of frequencies.  High values give long, coherent stripes with a narrow range of frequencies.</p>
 <p>The lattice cells that hold the impulses measure one radius across, so the cost of a pixel does not depend on this value.  A large radius does increase the area around the drawn region that must be considered, and the margin that parameter maps and direction fields are read from.</p>
@@ -205,6 +209,7 @@
       <comment>Repeats the pattern horizontally after this distance.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>UNIT</type>
+      <range min="0" minInclusive="1">[0,)</range>
       <description>
 <p>The pattern repeats exactly every PeriodX from <fl>OriginX</fl>, with no seam, at any <fl>Angle</fl>.  A percentage refers to the width of the filter region.  The value must be finite and not negative, and 0, the default, disables horizontal repetition.</p>
 <p>Parameter maps and direction fields are sampled within the first tile, so every copy of an impulse matches the original.  If a periodic pattern reads a field or a bilinear parameter map from a standard source, the whole filter region is computed on each draw.</p>
@@ -216,6 +221,7 @@
       <comment>Repeats the pattern vertically after this distance.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>UNIT</type>
+      <range min="0" minInclusive="1">[0,)</range>
       <description>
 <p>A percentage refers to the height of the filter region.  The value must be finite and not negative, and 0, the default, disables vertical repetition.  See <fl>PeriodX</fl>.</p>
       </description>
@@ -269,6 +275,7 @@
       <comment>The fraction of each <code>PHASOR</code> period that is covered by the raised <fl>Profile</fl>.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="0" max="1" maxInclusive="1">(0,1]</range>
       <description>
 <p>The value must be greater than 0 and no more than 1, and defaults to 1.  The rest of each period has a height of 0, so lower values give narrow stripes separated by flat gaps.  With the <code>FLAT</code> profile the value is the fraction of the area that is covered.  Ignored in other modes.</p>
       </description>
@@ -279,6 +286,7 @@
       <comment>The base spacing between crests.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>UNIT</type>
+      <range min="0" minInclusive="0">(0,)</range>
       <description>
 <p>The value must be finite and greater than zero.  A percentage refers to the normalised diagonal of the filter region, <code>sqrt((width^2 + height^2) / 2)</code>.  The default is 4%.  <fl>WavelengthJitter</fl> varies the wavelength of each impulse around this value.</p>
 <p>This field accepts a parameter map, which is sampled once at the centre of each impulse.  Percentages in a mapped wavelength also refer to the normalised diagonal.</p>
@@ -290,6 +298,7 @@
       <comment>The maximum random variation of each impulse's wavelength, in octaves.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="2" maxInclusive="1">[0,2]</range>
       <description>
 <p>Each impulse scales <fl>Wavelength</fl> by <code>2^u</code>, where <code>u</code> is chosen at random in the range [-WavelengthJitter, WavelengthJitter].  The value must lie in the range [0, 2] and defaults to 0.  A jitter of 1 allows wavelengths from half to double the base value.</p>
 <p>This field accepts a parameter map, which is sampled once at the centre of each impulse.</p>

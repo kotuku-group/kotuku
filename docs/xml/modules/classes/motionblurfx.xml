@@ -88,6 +88,7 @@
       <comment>The full length of the blur along its direction.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>UNIT</type>
+      <range min="0" minInclusive="1">[0,)</range>
       <description>
 <p>The length spans the whole support, so each pixel is spread over half the length either side of it.  The value is expressed in <class name="VectorFilter" field="PrimitiveUnits">VectorFilter.PrimitiveUnits</class>.  In bounding box units it is a fraction of the normalised diagonal of the client's bounding box.  A percentage refers to the normalised diagonal of the filter region.  The default is <code>5%</code>.</p>
 <p>A length of zero copies the input unchanged.  Negative values are rejected with <code>ERR::OutOfRange</code>, and non-finite or undefined values with <code>ERR::InvalidValue</code>.  This field accepts per-pixel parameter maps.  Each map endpoint uses the same unit rules as the field, so a range can mix an unscaled length and a percentage.</p>
@@ -99,6 +100,7 @@
       <comment>The length of the blur across its direction, relative to <fl>Length</fl>.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="1" maxInclusive="1">[0,1]</range>
       <description>
 <p>The default of 0 blurs along a line.  Values up to 1 also blur across the line, with a support length of <code>Spread * Length</code>.  A value of 1 gives equal support lengths in both directions.  Non-finite values are rejected with <code>ERR::InvalidValue</code> and values outside the range 0 to 1 with <code>ERR::OutOfRange</code>.</p>
       </description>

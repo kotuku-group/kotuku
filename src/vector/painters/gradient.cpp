@@ -328,6 +328,7 @@ static ERR GRADIENT_SET_Interpolation(extGradient *Self, GCI Value)
 
 -FIELD-
 Gamma: Applies a gamma curve to the gradient ramp.
+Range: (0,)
 
 Gamma remaps the completed colour ramp before #Resolution is applied.  Values greater than `1.0` bias the ramp toward
 the first colour, while values between `0.0` and `1.0` bias it toward the last colour.  A value of `1.0` leaves the
@@ -429,6 +430,7 @@ static ERR GRADIENT_SET_NumericID(extGradient *Self, int Value)
 
 -FIELD-
 Resolution: Affects the rate of change for colours in the gradient.
+Range: [0,1]
 
 By default, the colours generated for a gradient will be spaced for a smooth transition between stops that maximise
 resolution.  The resolution can be reduced by setting the Resolution value to a fraction between 0 and 1.0.

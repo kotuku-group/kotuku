@@ -863,6 +863,7 @@ Assign a shared curve or NULL to clear the profile.
 
 -FIELD-
 Range: The greatest distance that is measured.
+Range: (0,)
 
 Distances beyond the range are clamped to it.  The range also sets how far beyond the output area the input is read,
 so a large range costs memory and time on partial redraws.  The time taken to compute a full field does not depend on

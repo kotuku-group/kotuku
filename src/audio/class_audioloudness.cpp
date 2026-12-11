@@ -272,12 +272,14 @@ static ERR AUDIOLOUDNESS_Init(extAudioLoudness *Self)
 
 -FIELD-
 Gate: The loudness, in LUFS, below which the gain is held rather than adjusted.
+Range: [-90,-30]
 
 The range is -90 to -30 LUFS and the default is -70 LUFS.  This field mirrors the `gate` schema key.  To change it
 together with other parameters in a single step, use @AudioEffect.Batch().
 
 -FIELD-
 Link: Applies one gain to every channel.
+Range: [0,1]
 
 Set to 1 (the default) to apply one gain to every channel, or 0 to level each channel independently, which can move the
 stereo image.  This field mirrors the `link` schema key.  To change it together with other parameters in a single step,
@@ -285,24 +287,28 @@ use @AudioEffect.Batch().
 
 -FIELD-
 MaxBoost: The maximum gain, in decibels, applied to quiet material.
+Range: [0,24]
 
 The range is 0 to 24 dB and the default is 12 dB.  Zero prevents any boost.  This field mirrors the `max_boost` schema
 key.  To change it together with other parameters in a single step, use @AudioEffect.Batch().
 
 -FIELD-
 MaxCut: The maximum attenuation, in decibels, applied to loud material.
+Range: [0,24]
 
 The range is 0 to 24 dB and the default is 12 dB.  Zero prevents any cut.  This field mirrors the `max_cut` schema key.
 To change it together with other parameters in a single step, use @AudioEffect.Batch().
 
 -FIELD-
 Response: The time constant, in milliseconds, with which the gain moves towards its target.
+Range: [500,30000]
 
 The range is 500 to 30000 ms and the default is 3000 ms.  This field mirrors the `response` schema key.  To change it
 together with other parameters in a single step, use @AudioEffect.Batch().
 
 -FIELD-
 Target: The short-term loudness, in LUFS, that the leveller aims for.
+Range: [-36,-6]
 
 The range is -36 to -6 LUFS and the default is -16 LUFS.  This field mirrors the `target` schema key.  To change it
 together with other parameters in a single step, use @AudioEffect.Batch().

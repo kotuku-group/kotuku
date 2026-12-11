@@ -467,6 +467,7 @@ static ERR AUDIOSPLITTER_SetBranch(extAudioSplitter *Self, struct split::SetBran
 
 -FIELD-
 LatencyBudget: The fixed delay, in milliseconds, within which the latencies of all branches are aligned.
+Range: [0,100]
 
 Every branch is delayed so that its output emerges exactly LatencyBudget milliseconds after its input, rounded up to
 whole frames at the output rate, regardless of the latency of the effects in the branch.  This keeps the branches

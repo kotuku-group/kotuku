@@ -65,6 +65,7 @@ with a cellular window that follows the cell boundary.  <fl>TileBlend</fl>, <fl>
       <comment>Rotates the texture in the reference model, in degrees.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="-3600" minInclusive="1" max="3600" maxInclusive="1">[-3600,3600]</range>
       <description>
 <p>Rotation takes place after the raster shift and turbulence. Defaults to 0. The range is [-3600, 3600].</p>
       </description>
@@ -75,6 +76,7 @@ with a cellular window that follows the cell boundary.  <fl>TileBlend</fl>, <fl>
       <comment>Offsets the oscillating carrier, in turns.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="-16" minInclusive="1" max="16" maxInclusive="1">[-16,16]</range>
       <description>
 <p>A full turn moves the carrier by one cycle. Defaults to 0. The range is [-16, 16].</p>
       </description>
@@ -85,6 +87,7 @@ with a cellular window that follows the cell boundary.  <fl>TileBlend</fl>, <fl>
       <comment>Adds seeded phase variation to the oscillating carrier, in turns.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="1" maxInclusive="1">[0,1]</range>
       <description>
 <p>Each kernel draws a signed offset in this range. Defaults to 0. The range is [0, 1].</p>
       </description>
@@ -95,6 +98,7 @@ with a cellular window that follows the cell boundary.  <fl>TileBlend</fl>, <fl>
       <comment>Blends the regular and cellular windows.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="1" maxInclusive="1">[0,1]</range>
       <description>
 <p>A value of 0 uses the regular window alone. A value of 1, the default, uses the cellular window alone. The range is [0, 1].</p>
       </description>
@@ -115,6 +119,7 @@ with a cellular window that follows the cell boundary.  <fl>TileBlend</fl>, <fl>
       <comment>Sets the base stripe direction in tile coordinates, in degrees.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="-3600" minInclusive="1" max="3600" maxInclusive="1">[-3600,3600]</range>
       <description>
 <p>Zero aligns straight stripes with the tile X axis. Positive angles turn towards the tile Y axis. <fl>FeatureOrientation</fl> adds a seeded deviation. Defaults to 0. The range is [-3600, 3600].</p>
       </description>
@@ -125,6 +130,7 @@ with a cellular window that follows the cell boundary.  <fl>TileBlend</fl>, <fl>
       <comment>Stretches the kernel across its stripe direction.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="16" maxInclusive="1">[0,16]</range>
       <description>
 <p>The transverse coordinate is divided by 2 raised to this value, affecting stripe spacing and the envelope. Defaults to 0. The range is [0, 16].</p>
       </description>
@@ -135,6 +141,7 @@ with a cellular window that follows the cell boundary.  <fl>TileBlend</fl>, <fl>
       <comment>Controls kernel placement within each tile.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="1" maxInclusive="1">[0,1]</range>
       <description>
 <p>At 0, the default, kernel centres are scattered within the tile. At 1 they coincide with the jittered seed. The range is [0, 1].</p>
       </description>
@@ -145,6 +152,7 @@ with a cellular window that follows the cell boundary.  <fl>TileBlend</fl>, <fl>
       <comment>Curves the carrier from straight stripes towards rings.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="1" maxInclusive="1">[0,1]</range>
       <description>
 <p>At 1 the carrier is circular when <fl>FeatureAnisotropy</fl> is 0. Defaults to 0. The range is [0, 1].</p>
       </description>
@@ -155,6 +163,7 @@ with a cellular window that follows the cell boundary.  <fl>TileBlend</fl>, <fl>
       <comment>Sets the cycles per unit of carrier radius.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="64" maxInclusive="1">[0,64]</range>
       <description>
 <p>The unit is measured in half-tile coordinates before <fl>FeatureAnisotropy</fl>. A reference frequency of 8 corresponds to 4 cycles. The default of 0 gives a flat carrier. The range is [0, 64].</p>
       </description>
@@ -165,6 +174,7 @@ with a cellular window that follows the cell boundary.  <fl>TileBlend</fl>, <fl>
       <comment>Controls the exponential decay of the feature kernels.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="128" maxInclusive="1">[0,128]</range>
       <description>
 <p>Defaults to 1. A value of 0 gives a flat envelope. <fl>WindowShape</fl> and <fl>Tiling</fl> also set the decay footprint. The range is [0, 128].</p>
       </description>
@@ -175,6 +185,7 @@ with a cellular window that follows the cell boundary.  <fl>TileBlend</fl>, <fl>
       <comment>Adds seeded variation to kernel decay.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="16" maxInclusive="1">[0,16]</range>
       <description>
 <p>The decay of each kernel is multiplied by a seeded factor between 1 and 1 plus this value. Defaults to 0. The range is [0, 16].</p>
       </description>
@@ -185,6 +196,7 @@ with a cellular window that follows the cell boundary.  <fl>TileBlend</fl>, <fl>
       <comment>Blends the cell response with its complement.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="1" maxInclusive="1">[0,1]</range>
       <description>
 <p>A value of 0 preserves the response, 0.5 gives an even blend, and 1 inverts it. The complement receives a weight of sin²(value × π/2). Applies to the signed and positive mixtures and the Markov fallback. The range is [0, 1].</p>
       </description>
@@ -195,6 +207,7 @@ with a cellular window that follows the cell boundary.  <fl>TileBlend</fl>, <fl>
       <comment>Sets the upper bound used to draw the number of kernels per cell.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>INT</type>
+      <range min="0" minInclusive="1" max="20" maxInclusive="1">[0,20]</range>
       <description>
 <p>Set the same value as <fl>FeatureMinKernels</fl> for a fixed count. In the positive mixture, this bound also determines the normalisation divisor. Valid values range from 0 to 20. Defaults to 1.</p>
       </description>
@@ -205,6 +218,7 @@ with a cellular window that follows the cell boundary.  <fl>TileBlend</fl>, <fl>
       <comment>Sets the minimum number of kernels per cell.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>INT</type>
+      <range min="0" minInclusive="1" max="20" maxInclusive="1">[0,20]</range>
       <description>
 <p>The seeded draw interpolates from this value to <fl>FeatureMaxKernels</fl> and truncates the result. Valid values range from 0 to 20. Defaults to 1.</p>
       </description>
@@ -226,6 +240,7 @@ with a cellular window that follows the cell boundary.  <fl>TileBlend</fl>, <fl>
       <comment>Selects the distance norm for the kernel envelope.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="1" minInclusive="1" max="3" maxInclusive="1">[1,3]</range>
       <description>
 <p>The range from 1 to 3 passes through Manhattan, Euclidean and Chebyshev distances. Defaults to Euclidean. The range is [1, 3].</p>
       </description>
@@ -236,6 +251,7 @@ with a cellular window that follows the cell boundary.  <fl>TileBlend</fl>, <fl>
       <comment>Sets the seeded angular spread around <fl>FeatureAngle</fl>, in degrees.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="360" maxInclusive="1">[0,360]</range>
       <description>
 <p>Each kernel rotates by a seeded angle drawn between minus and plus this value. Defaults to 0. The range is [0, 360].</p>
       </description>
@@ -246,6 +262,7 @@ with a cellular window that follows the cell boundary.  <fl>TileBlend</fl>, <fl>
       <comment>Controls the thickness of the stripes.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="1" maxInclusive="1">[0,1]</range>
       <description>
 <p>Smaller values sharpen the carrier peaks. Defaults to 1. The range is [0, 1].</p>
       </description>
@@ -290,6 +307,7 @@ with a cellular window that follows the cell boundary.  <fl>TileBlend</fl>, <fl>
       <comment>Blends the supplied direction field with <fl>FeatureAngle</fl>.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="1" maxInclusive="1">[0,1]</range>
       <description>
 <p>The default of 1 follows the field. Zero uses the base direction. With vector input, influence is also weighted by the vector length. A zero vector preserves the base direction. The range is [0, 1].</p>
       </description>
@@ -311,6 +329,7 @@ with a cellular window that follows the cell boundary.  <fl>TileBlend</fl>, <fl>
       <comment>Moves feature points from their tile centres towards seeded positions.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="1" maxInclusive="1">[0,1]</range>
       <description>
 <p>Defaults to 0.8. Relaxed tilings place their points using the reference relaxation process. The range is [0, 1].</p>
       </description>
@@ -343,6 +362,7 @@ with a cellular window that follows the cell boundary.  <fl>TileBlend</fl>, <fl>
       <comment>Repeats the pattern horizontally after this number of lattice units.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>INT</type>
+      <range min="0" minInclusive="1" max="8192" maxInclusive="1">[0,8192]</range>
       <description>
 <p>Each preset repeats after one lattice unit, so a positive value wraps the point process, warp turbulence and direction-field lookup every <code>PeriodX</code> units along X with no seam. The value must lie in the range [0, 8192], and 0, the default, disables horizontal repetition. A periodic pattern cannot be rotated.</p>
       </description>
@@ -353,6 +373,7 @@ with a cellular window that follows the cell boundary.  <fl>TileBlend</fl>, <fl>
       <comment>Repeats the pattern vertically after this number of lattice units.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>INT</type>
+      <range min="0" minInclusive="1" max="8192" maxInclusive="1">[0,8192]</range>
       <description>
 <p>The value must lie in the range [0, 8192], and 0, the default, disables vertical repetition. <code>BRICK</code> requires an even PeriodY and <code>STAGGERED</code> requires a multiple of 3. See <fl>PeriodX</fl>.</p>
       </description>
@@ -363,6 +384,7 @@ with a cellular window that follows the cell boundary.  <fl>TileBlend</fl>, <fl>
       <comment>Divides the rotated lattice X coordinate.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0.0001" minInclusive="1" max="10000" maxInclusive="1">[0.0001,10000]</range>
       <description>
 <p>Defaults to 1. The range is [0.0001, 10000].</p>
       </description>
@@ -373,6 +395,7 @@ with a cellular window that follows the cell boundary.  <fl>TileBlend</fl>, <fl>
       <comment>Sets the reference sampling scale, in pixels.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>INT</type>
+      <range min="1" minInclusive="1" max="65535" maxInclusive="1">[1,65535]</range>
       <description>
 <p>The full raster width divided by Resolution gives the lattice zoom. Defaults to 20. Valid values range from 1 to 65,535.</p>
       </description>
@@ -383,6 +406,7 @@ with a cellular window that follows the cell boundary.  <fl>TileBlend</fl>, <fl>
       <comment>Translates the sampling position along X.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="-8192" minInclusive="1" max="8192" maxInclusive="1">[-8192,8192]</range>
       <description>
 <p>The unit is one full raster width. Defaults to 0. The reference parameter-generation workflow uses 10. The range is [-8192, 8192].</p>
       </description>
@@ -393,6 +417,7 @@ with a cellular window that follows the cell boundary.  <fl>TileBlend</fl>, <fl>
       <comment>Translates the sampling position along Y.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="-8192" minInclusive="1" max="8192" maxInclusive="1">[-8192,8192]</range>
       <description>
 <p>The unit is one full raster height. Defaults to 0. The reference parameter-generation workflow uses 10. The range is [-8192, 8192].</p>
       </description>
@@ -403,6 +428,7 @@ with a cellular window that follows the cell boundary.  <fl>TileBlend</fl>, <fl>
       <comment>Rounds the cellular window boundary in two stages.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="2" maxInclusive="1">[0,2]</range>
       <description>
 <p>From 0 to 1, interpolates from the polygon to a chord between edge midpoints. From 1 to 2, interpolates from the chord to a quadratic curve. Defaults to 0.5. The range is [0, 2].</p>
       </description>
@@ -424,6 +450,7 @@ with a cellular window that follows the cell boundary.  <fl>TileBlend</fl>, <fl>
       <comment>Sets the raw cutoff for the structure preview.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="1" maxInclusive="1">[0,1]</range>
       <description>
 <p>Used when <fl>Mode</fl> is <code>STRUCTURE</code>. Values at or above the cutoff are included. Defaults to 0.5. The range is [0, 1].</p>
       </description>
@@ -434,6 +461,7 @@ with a cellular window that follows the cell boundary.  <fl>TileBlend</fl>, <fl>
       <comment>Sets the width of the transition around <fl>Threshold</fl>.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="1" maxInclusive="1">[0,1]</range>
       <description>
 <p>A positive value applies a smooth transition. At the default of 0, height output uses one binary sample per pixel and image output averages four subpixel threshold samples. The range is [0, 1].</p>
       </description>
@@ -444,6 +472,7 @@ with a cellular window that follows the cell boundary.  <fl>TileBlend</fl>, <fl>
       <comment>Blends Voronoi ownership with distance to the pavement edges.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="1" maxInclusive="1">[0,1]</range>
       <description>
 <p>A value of 0, the default, uses <fl>WindowNorm</fl> around the jittered seeds. A value of 1 follows the tiles. The range is [0, 1].</p>
       </description>
@@ -465,6 +494,7 @@ with a cellular window that follows the cell boundary.  <fl>TileBlend</fl>, <fl>
       <comment>Sets the initial amplitude of the reference turbulence.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="16" maxInclusive="1">[0,16]</range>
       <description>
 <p>Displacements use normalised raster coordinates and four value-noise octaves. Defaults to 0. The range is [0, 16].</p>
       </description>
@@ -475,6 +505,7 @@ with a cellular window that follows the cell boundary.  <fl>TileBlend</fl>, <fl>
       <comment>Scales the input coordinates of the turbulence.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="64" maxInclusive="1">[0,64]</range>
       <description>
 <p>Defaults to 0.75. The range is [0, 64].</p>
       </description>
@@ -485,6 +516,7 @@ with a cellular window that follows the cell boundary.  <fl>TileBlend</fl>, <fl>
       <comment>Multiplies the turbulence amplitude between successive octaves.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="4" maxInclusive="1">[0,4]</range>
       <description>
 <p>Defaults to 0.4. The range is [0, 4].</p>
       </description>
@@ -495,6 +527,7 @@ with a cellular window that follows the cell boundary.  <fl>TileBlend</fl>, <fl>
       <comment>Controls the angular resolution of the cellular boundary.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="1" minInclusive="1" max="10" maxInclusive="1">[1,10]</range>
       <description>
 <p>The number of sectors is 2 raised to the nearest integer arity. Defaults to 3. The range is [1, 10].</p>
       </description>
@@ -505,6 +538,7 @@ with a cellular window that follows the cell boundary.  <fl>TileBlend</fl>, <fl>
       <comment>Controls the exponential falloff of the cellular window.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="128" maxInclusive="1">[0,128]</range>
       <description>
 <p>Defaults to 1. A decay of 0 gives a linear profile from seed to boundary. The range is [0, 128].</p>
       </description>
@@ -515,6 +549,7 @@ with a cellular window that follows the cell boundary.  <fl>TileBlend</fl>, <fl>
       <comment>Selects the distance norm used for window weights and ownership.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="1" minInclusive="1" max="3" maxInclusive="1">[1,3]</range>
       <description>
 <p>The range from 1 to 3 passes through Manhattan, Euclidean and Chebyshev distances. Defaults to Euclidean. The range is [1, 3].</p>
       </description>

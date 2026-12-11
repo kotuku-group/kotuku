@@ -745,6 +745,7 @@ static ERR MOTIONBLURFX_SET_Kernel(extMotionBlurFX *Self, MBK Value)
 
 -FIELD-
 Length: The full length of the blur along its direction.
+Range: [0,)
 
 The length spans the whole support, so each pixel is spread over half the length either side of it.  The value is
 expressed in @VectorFilter.PrimitiveUnits.  In bounding box units it is a fraction of the normalised diagonal of the
@@ -773,6 +774,7 @@ static ERR MOTIONBLURFX_SET_Length(extMotionBlurFX *Self, Unit &Value)
 
 -FIELD-
 Spread: The length of the blur across its direction, relative to #Length.
+Range: [0,1]
 
 The default of 0 blurs along a line.  Values up to 1 also blur across the line, with a support length of
 `Spread * Length`.  A value of 1 gives equal support lengths in both directions.  Non-finite values are rejected

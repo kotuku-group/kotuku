@@ -377,6 +377,7 @@ static ERR SET_PeerName(extNetSocket *Self, const std::string_view &Value)
 /*********************************************************************************************************************
 -FIELD-
 DispatchSuspended: Temporarily suppresses socket input and output dispatch during protocol handover.
+Range: [0,1]
 
 Set to one while replacing callbacks and consuming an already-read protocol prefix, then restore zero before returning
 from the incoming handler.  Bytes remain queued while suspended.  This gate does not authorise reading further bytes

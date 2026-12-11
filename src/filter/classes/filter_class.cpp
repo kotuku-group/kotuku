@@ -734,6 +734,7 @@ static ERR VECTORFILTER_GET_EffectXML(extVectorFilter *Self, std::string &Value)
 
 -FIELD-
 Height: The height of the filter area.  Can be expressed as a fixed or scaled coordinate.
+Range: (0,)
 
 The height of the filter area is expressed here as a fixed or scaled coordinate.  The #Width and Height effectively
 restrain the working space for the effect processing, making them an important consideration for efficiency.
@@ -778,9 +779,10 @@ static ERR VECTORFILTER_SET_Inherit(extVectorFilter *Self, extVectorFilter *Valu
 /*********************************************************************************************************************
 -FIELD-
 Opacity: The opacity of the filter.
+Range: [0,1]
 
 The opacity of the filter is defined as a value between 0.0 and 1.0, with 1.0 being fully opaque.  The default value
-is 1.0.
+is 1.0.  Values outside this range are clamped.
 
 *********************************************************************************************************************/
 
@@ -840,6 +842,7 @@ static ERR VECTORFILTER_SET_Units(extVectorFilter *Self, VUNIT Value)
 
 -FIELD-
 Width: The width of the filter area.  Can be expressed as a fixed or scaled coordinate.
+Range: (0,)
 
 The width of the filter area is expressed here as a fixed or scaled coordinate.  The Width and #Height effectively
 restrain the working space for the effect processing, making them an important consideration for efficiency.

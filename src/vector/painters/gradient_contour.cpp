@@ -36,6 +36,7 @@ static ERR GRADIENTCONTOUR_Init(extGradientContour *Self)
 /*********************************************************************************************************************
 -FIELD-
 Floor: Colour ramp floor for contour gradients.
+Range: [0,)
 
 The Floor value is used as the floor for contour gradient colour values.  It has a valid range of `0 &lt;= Floor &lt;
 Multiplier`; the constraint against #Multiplier is enforced at initialisation.
@@ -53,9 +54,10 @@ static ERR GRADIENTCONTOUR_SET_Floor(extGradientContour *Self, double Value)
 /*********************************************************************************************************************
 -FIELD-
 Multiplier: Colour ramp multiplier for contour gradients.
+Range: [0.01,10]
 
-The Multiplier value acts as a multiplier for contour gradient colour values.  It has a valid range of `.01 <
-Multiplier < 10`.
+The Multiplier value acts as a multiplier for contour gradient colour values.  At initialisation, #Floor must be less
+than Multiplier.
 
 -END-
 *********************************************************************************************************************/

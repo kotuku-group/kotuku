@@ -206,6 +206,7 @@ check filter.mtEvaluate(64, 64, nil, field)
       <comment>The height of the filter area.  Can be expressed as a fixed or scaled coordinate.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>UNIT</type>
+      <range min="0" minInclusive="0">(0,)</range>
       <description>
 <p>The height of the filter area is expressed here as a fixed or scaled coordinate.  The <fl>Width</fl> and Height effectively restrain the working space for the effect processing, making them an important consideration for efficiency.</p>
 <p>The coordinate system for the width and height depends on the value for <fl>Units</fl>.  In bounding-box mode, the <fl>AspectRatio</fl> determines whether the value is relative to the bounding box or its normalised diagonal.</p>
@@ -228,8 +229,9 @@ check filter.mtEvaluate(64, 64, nil, field)
       <comment>The opacity of the filter.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="1" maxInclusive="1">[0,1]</range>
       <description>
-<p>The opacity of the filter is defined as a value between 0.0 and 1.0, with 1.0 being fully opaque.  The default value is 1.0.</p>
+<p>The opacity of the filter is defined as a value between 0.0 and 1.0, with 1.0 being fully opaque.  The default value is 1.0.  Values outside this range are clamped.</p>
       </description>
     </field>
 
@@ -280,6 +282,7 @@ check filter.mtEvaluate(64, 64, nil, field)
       <comment>The width of the filter area.  Can be expressed as a fixed or scaled coordinate.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>UNIT</type>
+      <range min="0" minInclusive="0">(0,)</range>
       <description>
 <p>The width of the filter area is expressed here as a fixed or scaled coordinate.  The Width and <fl>Height</fl> effectively restrain the working space for the effect processing, making them an important consideration for efficiency.</p>
 <p>The coordinate system for the width and height depends on the value for <fl>Units</fl>.  In bounding-box mode, the <fl>AspectRatio</fl> determines whether the value is relative to the bounding box or its normalised diagonal.</p>

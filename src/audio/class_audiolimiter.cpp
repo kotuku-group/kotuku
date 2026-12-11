@@ -223,18 +223,21 @@ static ERR AUDIOLIMITER_Init(extAudioLimiter *Self)
 
 -FIELD-
 Ceiling: The greatest permitted output sample magnitude, in dBFS.
+Range: [-24,0]
 
 The range is -24 to 0 dBFS and the default is -1 dBFS.  This field mirrors the `ceiling` schema key.  To change it
 together with other parameters in a single step, use @AudioEffect.Batch().
 
 -FIELD-
 Gain: Gain, in decibels, applied to the input before peak detection.
+Range: [-24,24]
 
 The range is -24 to 24 dB and the default is 0 dB.  The limiter holds the result below the #Ceiling.  This field mirrors
 the `gain` schema key.  To change it together with other parameters in a single step, use @AudioEffect.Batch().
 
 -FIELD-
 Release: The time constant, in milliseconds, with which gain reduction recovers after a peak has passed.
+Range: [5,1000]
 
 The range is 5 to 1000 ms and the default is 100 ms.  This field mirrors the `release` schema key.  To change it
 together with other parameters in a single step, use @AudioEffect.Batch().

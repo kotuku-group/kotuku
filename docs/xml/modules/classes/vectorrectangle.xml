@@ -65,6 +65,7 @@
       <comment>Specifies the size of rounded corners on the horizontal axis.</comment>
       <access read="G" write="S">Get/Set</access>
       <type>UNIT</type>
+      <range min="0" minInclusive="1" max="1000" maxInclusive="1">[0,1000]</range>
       <description>
 <p>The corners of a rectangle can be rounded by setting the CornerX and CornerY values.  Each value is interpreted as a radius along the relevant axis.  A value of zero (the default) turns off this feature.</p>
       </description>
@@ -75,6 +76,7 @@
       <comment>Specifies the size of rounded corners on the vertical axis.</comment>
       <access read="G" write="S">Get/Set</access>
       <type>UNIT</type>
+      <range min="0" minInclusive="1" max="1000" maxInclusive="1">[0,1000]</range>
       <description>
 <p>The corners of a rectangle can be rounded by setting the CornerX and CornerY values.  Each value is interpreted as a radius along the relevant axis.  A value of zero (the default) turns off this feature.</p>
       </description>

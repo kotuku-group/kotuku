@@ -300,6 +300,7 @@ static ERR COMPOSITEFX_Init(extCompositeFX *Self)
 
 -FIELD-
 Amount: Strength of the compositing operation.
+Range: [0,1]
 
 The Amount interpolates between the @FilterEffect.Mix source and the fully composited result.  A value of 1, the
 default, gives the unmodified result of the #Operator and a value of 0 passes the Mix source through unchanged.

@@ -119,6 +119,7 @@ read from that producer instead.</li>
       <comment>Multiplies the size of every dot.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="9" maxInclusive="1">[0,9]</range>
       <description>
 <p>At the default of 1, dots at full tone have their nominal size, at which adjacent circles touch and <code>CELL</code> shapes fill their cells.  Values above 1 enlarge the dots so that they overlap, and 0 draws no dots.  For <code>LINE</code> dots, the scale applies to both the length and the thickness.  The value must lie between 0 and 9, otherwise <code>ERR::OutOfRange</code> is returned, and non-finite values are rejected with <code>ERR::InvalidValue</code>.  This field accepts per-dot parameter maps.</p>
       </description>
@@ -129,6 +130,7 @@ read from that producer instead.</li>
       <comment>Exponent applied to the tone after polarity.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="0">(0,)</range>
       <description>
 <p>The tone, which ranges from 0 to 1, is raised to the power of Gamma before it is used to size the dot.  Values above 1 reduce mid-tone dots and values below 1 enlarge them, while tones of 0 and 1 are unchanged.  The default of 1 leaves the tone unchanged.  Non-finite values are rejected with <code>ERR::InvalidValue</code>, and values of zero or less with <code>ERR::OutOfRange</code>.</p>
       </description>
@@ -181,6 +183,7 @@ read from that producer instead.</li>
       <comment>Controls how strongly the tone affects the dot size.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="1" maxInclusive="1">[0,1]</range>
       <description>
 <p>At the default of 1, dot size follows the tone fully.  At 0, every drawn dot has the same size, set by <fl>DotScale</fl>, and the tone only decides whether a dot is drawn through <fl>ThresholdMin</fl> and <fl>ThresholdMax</fl>.  Values in between interpolate the size factor linearly.  The value must lie between 0 and 1, otherwise <code>ERR::OutOfRange</code> is returned, and non-finite values are rejected with <code>ERR::InvalidValue</code>.  This field accepts per-dot parameter maps.</p>
       </description>
@@ -191,6 +194,7 @@ read from that producer instead.</li>
       <comment>Multiplies the opacity of each dot.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="1" maxInclusive="1">[0,1]</range>
       <description>
 <p>The value is applied to the alpha of the ink, or of the sampled colour if <fl>ColourSource</fl> is <code>SAMPLE</code>.  In <code>HEIGHT</code> output it scales the coverage that is written.  The default is 1, and 0 draws no dots.  The value must lie between 0 and 1, otherwise <code>ERR::OutOfRange</code> is returned, and non-finite values are rejected with <code>ERR::InvalidValue</code>.  This field accepts per-dot parameter maps.</p>
       </description>
@@ -275,6 +279,7 @@ read from that producer instead.</li>
       <comment>Mixes the colour of lighter-toned dots towards the paper colour.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="1" maxInclusive="1">[0,1]</range>
       <description>
 <p>Each dot's colour is interpolated towards <fl>PaperColour</fl> by Shade multiplied by one minus the tone.  Dots at full tone keep their colour, while low-tone dots take on more of the paper colour, which softens highlights.  Only the colour is mixed; the dot's alpha is unchanged.  The default of 0 disables shading.  The value must lie between 0 and 1, otherwise <code>ERR::OutOfRange</code> is returned, and non-finite values are rejected with <code>ERR::InvalidValue</code>.  This field accepts per-dot parameter maps.</p>
       </description>
@@ -296,6 +301,7 @@ read from that producer instead.</li>
       <comment>The distance between adjacent dot centres.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>UNIT</type>
+      <range min="0" minInclusive="0">(0,)</range>
       <description>
 <p>Spacing sets the lattice pitch, which controls the coarseness of the screen.  The value is expressed in <class name="VectorFilter" field="PrimitiveUnits">VectorFilter.PrimitiveUnits</class>, and a percentage refers to the normalised diagonal of the filter region.  The default is <code>1.5%</code>.  Values of zero or less are rejected with <code>ERR::OutOfRange</code> and non-finite values with <code>ERR::InvalidValue</code>. Very small spacings over a large area can cause drawing to fail with <code>ERR::AllocMemory</code>.</p>
       </description>
@@ -306,6 +312,7 @@ read from that producer instead.</li>
       <comment>Draws the outline of each dot at this width instead of filling it.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>UNIT</type>
+      <range min="0" minInclusive="1">[0,)</range>
       <description>
 <p>The default of 0 fills the dots.  A positive width draws a stroke centred on the edge of each dot, so the stroke extends half its width either side of the edge.  The width is expressed in <class name="VectorFilter" field="PrimitiveUnits">VectorFilter.PrimitiveUnits</class>, and a percentage refers to the normalised diagonal of the filter region.  Negative values are rejected with <code>ERR::OutOfRange</code> and non-finite values with <code>ERR::InvalidValue</code>.</p>
       </description>
@@ -326,6 +333,7 @@ read from that producer instead.</li>
       <comment>The distance from the origin at which the swirl falls to zero.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>UNIT</type>
+      <range min="0" minInclusive="1">[0,)</range>
       <description>
 <p>The twist applied by <fl>Swirl</fl> decreases linearly from the origin and stops at this radius, beyond which the screen is not affected.  The radius is expressed in <class name="VectorFilter" field="PrimitiveUnits">VectorFilter.PrimitiveUnits</class>, and a percentage refers to the normalised diagonal of the filter region.  The default is <code>50%</code>.  A radius of 0 disables the swirl.  Negative values are rejected with <code>ERR::OutOfRange</code> and non-finite values with <code>ERR::InvalidValue</code>.</p>
       </description>
@@ -336,6 +344,7 @@ read from that producer instead.</li>
       <comment>The highest tone that produces a dot.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="1" maxInclusive="1">[0,1]</range>
       <description>
 <p>Dots whose tone is above this value are not drawn.  The tone is compared after <fl>Polarity</fl>, <fl>Gamma</fl> and alpha are applied.  The value must lie between 0 and 1, otherwise <code>ERR::OutOfRange</code> is returned.  A value less than <fl>ThresholdMin</fl> is rejected with <code>ERR::InvalidValue</code>.  The default is 1.</p>
       </description>
@@ -346,6 +355,7 @@ read from that producer instead.</li>
       <comment>The lowest tone that produces a dot.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="1" maxInclusive="1">[0,1]</range>
       <description>
 <p>Dots whose tone is below this value are not drawn.  Together with <fl>ThresholdMax</fl>, this limits the screen to a band of tones; for example, a ThresholdMin of 0.1 removes the smallest dots from highlights.  The tone is compared after <fl>Polarity</fl>, <fl>Gamma</fl> and alpha are applied.  The value must lie between 0 and 1, otherwise <code>ERR::OutOfRange</code> is returned. A value greater than <fl>ThresholdMax</fl> is rejected with <code>ERR::InvalidValue</code>.  The default is 0.</p>
       </description>

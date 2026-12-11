@@ -39,6 +39,7 @@ static ERR GRADIENTDIAMOND_SET_CY(extGradientDiamond *Self, Unit &Value)
 /*********************************************************************************************************************
 -FIELD-
 Radius: The radius of the gradient.
+Range: [0,)
 
 The radius of the diamond gradient can be defined as a fixed unit or scaled relative to its container.  A default
 radius of 50% applies if this field is not set.

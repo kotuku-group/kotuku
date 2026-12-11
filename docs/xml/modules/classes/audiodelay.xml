@@ -60,6 +60,7 @@ echoes.</li>
       <comment>The high-frequency loss applied to every repeat, as a percentage.</comment>
       <access read="G" write="S">Get/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="100" maxInclusive="1">[0,100]</range>
       <description>
 <p>The range is 0 to 100% and the default is 25%.  The first echo is never filtered.  This field mirrors the <code>damping</code> schema key.  To change it together with other parameters in a single step, use <class name="AudioEffect" method="Batch">AudioEffect.Batch()</class>.</p>
       </description>
@@ -70,6 +71,7 @@ echoes.</li>
       <comment>The level of each repeat relative to the previous one, as a percentage.</comment>
       <access read="G" write="S">Get/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="95" maxInclusive="1">[0,95]</range>
       <description>
 <p>The range is 0 to 95% and the default is 30%.  Zero produces a single echo.  This field mirrors the <code>feedback</code> schema key.  To change it together with other parameters in a single step, use <class name="AudioEffect" method="Batch">AudioEffect.Batch()</class>.</p>
       </description>
@@ -80,6 +82,7 @@ echoes.</li>
       <comment>The proportion of echoes in the output, as a percentage.</comment>
       <access read="G" write="S">Get/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="100" maxInclusive="1">[0,100]</range>
       <description>
 <p>The range is 0 to 100% and the default is 25%.  Zero leaves the input unchanged.  This field mirrors the <code>mix</code> schema key.  To change it together with other parameters in a single step, use <class name="AudioEffect" method="Batch">AudioEffect.Batch()</class>.</p>
       </description>
@@ -101,6 +104,7 @@ echoes.</li>
       <comment>The interval between echoes, in milliseconds.</comment>
       <access read="G" write="S">Get/Set</access>
       <type>DOUBLE</type>
+      <range min="1" minInclusive="1" max="2000" maxInclusive="1">[1,2000]</range>
       <description>
 <p>The range is 1 to 2000 ms and the default is 250 ms.  Fractions of a millisecond are honoured.  This field mirrors the <code>time</code> schema key.  To change it together with other parameters in a single step, use <class name="AudioEffect" method="Batch">AudioEffect.Batch()</class>.</p>
       </description>

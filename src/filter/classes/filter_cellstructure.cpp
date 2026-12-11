@@ -502,6 +502,7 @@ static ERR update_cellstructure_range(extCellStructureFX *Self, double &Field, d
 
 -FIELD-
 Angle: Rotates the texture in the reference model, in degrees.
+Range: [-3600,3600]
 
 Rotation takes place after the raster shift and turbulence. Defaults to 0. The range is [-3600, 3600].
 
@@ -516,6 +517,7 @@ static ERR CELLSTRUCTUREFX_SET_Angle(extCellStructureFX *Self, double Value)
 
 -FIELD-
 CarrierPhase: Offsets the oscillating carrier, in turns.
+Range: [-16,16]
 
 A full turn moves the carrier by one cycle. Defaults to 0. The range is [-16, 16].
 
@@ -530,6 +532,7 @@ static ERR CELLSTRUCTUREFX_SET_CarrierPhase(extCellStructureFX *Self, double Val
 
 -FIELD-
 CarrierPhaseJitter: Adds seeded phase variation to the oscillating carrier, in turns.
+Range: [0,1]
 
 Each kernel draws a signed offset in this range. Defaults to 0. The range is [0, 1].
 
@@ -544,6 +547,7 @@ static ERR CELLSTRUCTUREFX_SET_CarrierPhaseJitter(extCellStructureFX *Self, doub
 
 -FIELD-
 CellularBlend: Blends the regular and cellular windows.
+Range: [0,1]
 
 A value of 0 uses the regular window alone. A value of 1, the default, uses the cellular window alone. The range is
 [0, 1].
@@ -577,6 +581,7 @@ static ERR CELLSTRUCTUREFX_SET_ColourMap(extCellStructureFX *Self, const std::st
 
 -FIELD-
 FeatureAngle: Sets the base stripe direction in tile coordinates, in degrees.
+Range: [-3600,3600]
 
 Zero aligns straight stripes with the tile X axis. Positive angles turn towards the tile Y axis.
 #FeatureOrientation adds a seeded deviation. Defaults to 0. The range is [-3600, 3600].
@@ -592,6 +597,7 @@ static ERR CELLSTRUCTUREFX_SET_FeatureAngle(extCellStructureFX *Self, double Val
 
 -FIELD-
 FeatureAnisotropy: Stretches the kernel across its stripe direction.
+Range: [0,16]
 
 The transverse coordinate is divided by 2 raised to this value, affecting stripe spacing and the envelope.
 Defaults to 0. The range is [0, 16].
@@ -608,6 +614,7 @@ static ERR CELLSTRUCTUREFX_SET_FeatureAnisotropy(extCellStructureFX *Self, doubl
 
 -FIELD-
 FeatureCorrelation: Controls kernel placement within each tile.
+Range: [0,1]
 
 At 0, the default, kernel centres are scattered within the tile. At 1 they coincide with the jittered seed. The
 range is [0, 1].
@@ -623,6 +630,7 @@ static ERR CELLSTRUCTUREFX_SET_FeatureCorrelation(extCellStructureFX *Self, doub
 
 -FIELD-
 FeatureCurvature: Curves the carrier from straight stripes towards rings.
+Range: [0,1]
 
 At 1 the carrier is circular when #FeatureAnisotropy is 0. Defaults to 0. The range is [0, 1].
 
@@ -637,6 +645,7 @@ static ERR CELLSTRUCTUREFX_SET_FeatureCurvature(extCellStructureFX *Self, double
 
 -FIELD-
 FeatureCycles: Sets the cycles per unit of carrier radius.
+Range: [0,64]
 
 The unit is measured in half-tile coordinates before #FeatureAnisotropy. A reference frequency of 8
 corresponds to 4 cycles. The default of 0 gives a flat carrier. The range is [0, 64].
@@ -653,6 +662,7 @@ static ERR CELLSTRUCTUREFX_SET_FeatureCycles(extCellStructureFX *Self, double Va
 
 -FIELD-
 FeatureDecay: Controls the exponential decay of the feature kernels.
+Range: [0,128]
 
 Defaults to 1. A value of 0 gives a flat envelope. #WindowShape and #Tiling also set the decay footprint. The range
 is [0, 128].
@@ -669,6 +679,7 @@ static ERR CELLSTRUCTUREFX_SET_FeatureDecay(extCellStructureFX *Self, double Val
 
 -FIELD-
 FeatureDecayVariation: Adds seeded variation to kernel decay.
+Range: [0,16]
 
 The decay of each kernel is multiplied by a seeded factor between 1 and 1 plus this value. Defaults to 0. The range
 is [0, 16].
@@ -684,6 +695,7 @@ static ERR CELLSTRUCTUREFX_SET_FeatureDecayVariation(extCellStructureFX *Self, d
 
 -FIELD-
 FeatureInversion: Blends the cell response with its complement.
+Range: [0,1]
 
 A value of 0 preserves the response, 0.5 gives an even blend, and 1 inverts it. The complement receives
 a weight of sin²(value × π/2). Applies to the signed and positive mixtures and the Markov fallback. The range is [0, 1].
@@ -699,6 +711,7 @@ static ERR CELLSTRUCTUREFX_SET_FeatureInversion(extCellStructureFX *Self, double
 
 -FIELD-
 FeatureMaxKernels: Sets the upper bound used to draw the number of kernels per cell.
+Range: [0,20]
 
 Set the same value as #FeatureMinKernels for a fixed count. In the positive mixture, this bound also
 determines the normalisation divisor. Valid values range from 0 to 20. Defaults to 1.
@@ -715,6 +728,7 @@ static ERR CELLSTRUCTUREFX_SET_FeatureMaxKernels(extCellStructureFX *Self, int V
 
 -FIELD-
 FeatureMinKernels: Sets the minimum number of kernels per cell.
+Range: [0,20]
 
 The seeded draw interpolates from this value to #FeatureMaxKernels and truncates the result.
 Valid values range from 0 to 20. Defaults to 1.
@@ -752,6 +766,7 @@ static ERR CELLSTRUCTUREFX_SET_FeatureMixture(extCellStructureFX *Self, CSF Valu
 
 -FIELD-
 FeatureNorm: Selects the distance norm for the kernel envelope.
+Range: [1,3]
 
 The range from 1 to 3 passes through Manhattan, Euclidean and Chebyshev distances. Defaults to Euclidean. The range
 is [1, 3].
@@ -767,6 +782,7 @@ static ERR CELLSTRUCTUREFX_SET_FeatureNorm(extCellStructureFX *Self, double Valu
 
 -FIELD-
 FeatureOrientation: Sets the seeded angular spread around #FeatureAngle, in degrees.
+Range: [0,360]
 
 Each kernel rotates by a seeded angle drawn between minus and plus this value. Defaults to 0. The range is [0, 360].
 
@@ -781,6 +797,7 @@ static ERR CELLSTRUCTUREFX_SET_FeatureOrientation(extCellStructureFX *Self, doub
 
 -FIELD-
 FeatureThickness: Controls the thickness of the stripes.
+Range: [0,1]
 
 Smaller values sharpen the carrier peaks. Defaults to 1. The range is [0, 1].
 
@@ -873,6 +890,7 @@ static ERR CELLSTRUCTUREFX_SET_FieldMode(extCellStructureFX *Self, GBF Value)
 
 -FIELD-
 FieldStrength: Blends the supplied direction field with #FeatureAngle.
+Range: [0,1]
 
 The default of 1 follows the field. Zero uses the base direction. With vector input, influence is also
 weighted by the vector length. A zero vector preserves the base direction. The range is [0, 1].
@@ -922,6 +940,7 @@ static ERR CELLSTRUCTUREFX_SET_FieldType(extCellStructureFX *Self, VSF Value)
 
 -FIELD-
 Jitter: Moves feature points from their tile centres towards seeded positions.
+Range: [0,1]
 
 Defaults to 0.8. Relaxed tilings place their points using the reference relaxation process. The range is [0, 1].
 
@@ -982,6 +1001,7 @@ static ERR CELLSTRUCTUREFX_SET_OutputMode(extCellStructureFX *Self, FOM Value)
 
 -FIELD-
 PeriodX: Repeats the pattern horizontally after this number of lattice units.
+Range: [0,8192]
 
 Each preset repeats after one lattice unit, so a positive value wraps the point process, warp turbulence and
 direction-field lookup every `PeriodX` units along X with no seam. The value must lie in the range [0, 8192], and 0,
@@ -999,6 +1019,7 @@ static ERR CELLSTRUCTUREFX_SET_PeriodX(extCellStructureFX *Self, int Value)
 
 -FIELD-
 PeriodY: Repeats the pattern vertically after this number of lattice units.
+Range: [0,8192]
 
 The value must lie in the range [0, 8192], and 0, the default, disables vertical repetition. `BRICK` requires an even
 PeriodY and `STAGGERED` requires a multiple of 3. See #PeriodX.
@@ -1015,6 +1036,7 @@ static ERR CELLSTRUCTUREFX_SET_PeriodY(extCellStructureFX *Self, int Value)
 
 -FIELD-
 RescaleX: Divides the rotated lattice X coordinate.
+Range: [0.0001,10000]
 
 Defaults to 1. The range is [0.0001, 10000].
 
@@ -1029,6 +1051,7 @@ static ERR CELLSTRUCTUREFX_SET_RescaleX(extCellStructureFX *Self, double Value)
 
 -FIELD-
 Resolution: Sets the reference sampling scale, in pixels.
+Range: [1,65535]
 
 The full raster width divided by Resolution gives the lattice zoom. Defaults to 20.
 Valid values range from 1 to 65,535.
@@ -1045,6 +1068,7 @@ static ERR CELLSTRUCTUREFX_SET_Resolution(extCellStructureFX *Self, int Value)
 
 -FIELD-
 ShiftX: Translates the sampling position along X.
+Range: [-8192,8192]
 
 The unit is one full raster width. Defaults to 0. The reference parameter-generation workflow uses 10. The range is
 [-8192, 8192].
@@ -1060,6 +1084,7 @@ static ERR CELLSTRUCTUREFX_SET_ShiftX(extCellStructureFX *Self, double Value)
 
 -FIELD-
 ShiftY: Translates the sampling position along Y.
+Range: [-8192,8192]
 
 The unit is one full raster height. Defaults to 0. The reference parameter-generation workflow uses 10. The range
 is [-8192, 8192].
@@ -1075,6 +1100,7 @@ static ERR CELLSTRUCTUREFX_SET_ShiftY(extCellStructureFX *Self, double Value)
 
 -FIELD-
 Smoothness: Rounds the cellular window boundary in two stages.
+Range: [0,2]
 
 From 0 to 1, interpolates from the polygon to a chord between edge midpoints. From 1 to 2, interpolates
 from the chord to a quadratic curve. Defaults to 0.5. The range is [0, 2].
@@ -1111,6 +1137,7 @@ static ERR CELLSTRUCTUREFX_SET_Stops(extCellStructureFX *Self, std::span<const G
 
 -FIELD-
 Threshold: Sets the raw cutoff for the structure preview.
+Range: [0,1]
 
 Used when #Mode is `STRUCTURE`. Values at or above the cutoff are included. Defaults to 0.5. The range is [0, 1].
 
@@ -1126,6 +1153,7 @@ static ERR CELLSTRUCTUREFX_SET_Threshold(extCellStructureFX *Self, double Value)
 
 -FIELD-
 ThresholdSoftness: Sets the width of the transition around #Threshold.
+Range: [0,1]
 
 A positive value applies a smooth transition. At the default of 0, height output uses one binary sample
 per pixel and image output averages four subpixel threshold samples. The range is [0, 1].
@@ -1141,6 +1169,7 @@ static ERR CELLSTRUCTUREFX_SET_ThresholdSoftness(extCellStructureFX *Self, doubl
 
 -FIELD-
 TileBlend: Blends Voronoi ownership with distance to the pavement edges.
+Range: [0,1]
 
 A value of 0, the default, uses #WindowNorm around the jittered seeds. A value of 1 follows the tiles. The range is
 [0, 1].
@@ -1172,6 +1201,7 @@ static ERR CELLSTRUCTUREFX_SET_Tiling(extCellStructureFX *Self, CST Value)
 
 -FIELD-
 WarpAmplitude: Sets the initial amplitude of the reference turbulence.
+Range: [0,16]
 
 Displacements use normalised raster coordinates and four value-noise octaves. Defaults to 0. The range is [0, 16].
 
@@ -1186,6 +1216,7 @@ static ERR CELLSTRUCTUREFX_SET_WarpAmplitude(extCellStructureFX *Self, double Va
 
 -FIELD-
 WarpFrequency: Scales the input coordinates of the turbulence.
+Range: [0,64]
 
 Defaults to 0.75. The range is [0, 64].
 
@@ -1200,6 +1231,7 @@ static ERR CELLSTRUCTUREFX_SET_WarpFrequency(extCellStructureFX *Self, double Va
 
 -FIELD-
 WarpGain: Multiplies the turbulence amplitude between successive octaves.
+Range: [0,4]
 
 Defaults to 0.4. The range is [0, 4].
 
@@ -1214,6 +1246,7 @@ static ERR CELLSTRUCTUREFX_SET_WarpGain(extCellStructureFX *Self, double Value)
 
 -FIELD-
 WindowArity: Controls the angular resolution of the cellular boundary.
+Range: [1,10]
 
 The number of sectors is 2 raised to the nearest integer arity. Defaults to 3. The range is [1, 10].
 
@@ -1228,6 +1261,7 @@ static ERR CELLSTRUCTUREFX_SET_WindowArity(extCellStructureFX *Self, double Valu
 
 -FIELD-
 WindowDecay: Controls the exponential falloff of the cellular window.
+Range: [0,128]
 
 Defaults to 1. A decay of 0 gives a linear profile from seed to boundary. The range is [0, 128].
 
@@ -1242,6 +1276,7 @@ static ERR CELLSTRUCTUREFX_SET_WindowDecay(extCellStructureFX *Self, double Valu
 
 -FIELD-
 WindowNorm: Selects the distance norm used for window weights and ownership.
+Range: [1,3]
 
 The range from 1 to 3 passes through Manhattan, Euclidean and Chebyshev distances. Defaults to Euclidean. The range
 is [1, 3].

@@ -265,6 +265,7 @@ static ERR AUDIOSTEREO_Init(extAudioStereo *Self)
 
 -FIELD-
 Balance: The left-right balance, as a percentage.
+Range: [-100,100]
 
 The range is -100 to 100% and the default is 0%.  Negative values attenuate the right channel and positive values
 attenuate the left.  This field mirrors the `balance` schema key.  To change it together with other parameters in a
@@ -272,36 +273,42 @@ single step, use @AudioEffect.Batch().
 
 -FIELD-
 BassWidth: The level of the difference between the channels below the crossover, as a percentage.
+Range: [0,200]
 
 The range is 0 to 200% and the default is 0%.  Zero gives mono bass.  Ignored unless #Split is set.  This field mirrors
 the `bass_width` schema key.  To change it together with other parameters in a single step, use @AudioEffect.Batch().
 
 -FIELD-
 Crossover: The frequency, in hertz, below which #BassWidth applies instead of #Width.
+Range: [40,1000]
 
 The range is 40 to 1000 Hz and the default is 150 Hz.  Ignored unless #Split is set.  This field mirrors the `crossover`
 schema key.  To change it together with other parameters in a single step, use @AudioEffect.Batch().
 
 -FIELD-
 Gain: The output trim, in decibels.
+Range: [-24,12]
 
 The range is -24 to 12 dB and the default is 0 dB.  This field mirrors the `gain` schema key.  To change it together
 with other parameters in a single step, use @AudioEffect.Batch().
 
 -FIELD-
 Split: Applies a separate width below the crossover frequency.
+Range: [0,1]
 
 Set to 1 to apply #BassWidth instead of #Width below the #Crossover frequency.  The default is 0.  This field mirrors
 the `split` schema key.  To change it together with other parameters in a single step, use @AudioEffect.Batch().
 
 -FIELD-
 Swap: Exchanges the left and right channels before the width is applied.
+Range: [0,1]
 
 Set to 1 to exchange the channels.  The default is 0.  This field mirrors the `swap` schema key.  To change it together
 with other parameters in a single step, use @AudioEffect.Batch().
 
 -FIELD-
 Width: The level of the difference between the channels, as a percentage.
+Range: [0,200]
 
 The range is 0 to 200% and the default is 100%.  Zero gives mono output and 100% leaves the image unchanged.  This field
 mirrors the `width` schema key.  To change it together with other parameters in a single step, use @AudioEffect.Batch().

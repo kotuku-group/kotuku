@@ -299,6 +299,7 @@ initially fill the internal write buffer, thereafter it will be called whenever 
       <comment>Temporarily suppresses socket input and output dispatch during protocol handover.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>INT</type>
+      <range min="0" minInclusive="1" max="1" maxInclusive="1">[0,1]</range>
       <description>
 <p>Set to one while replacing callbacks and consuming an already-read protocol prefix, then restore zero before returning from the incoming handler.  Bytes remain queued while suspended.  This gate does not authorise reading further bytes or pumping messages inside a handover notification.</p>
       </description>

@@ -243,18 +243,21 @@ static ERR AUDIOPITCHSHIFT_Init(extAudioPitchShift *Self)
 
 -FIELD-
 Gain: The output trim, in decibels.
+Range: [-24,12]
 
 The range is -24 to 12 dB and the default is 0 dB.  This field mirrors the `gain` schema key.  To change it together
 with other parameters in a single step, use @AudioEffect.Batch().
 
 -FIELD-
 Mix: The blend of the latency-aligned dry input and the shifted signal, as a percentage.
+Range: [0,100]
 
 The range is 0 to 100% and the default is 100%.  100% outputs only the shifted signal.  This field mirrors the `mix`
 schema key.  To change it together with other parameters in a single step, use @AudioEffect.Batch().
 
 -FIELD-
 Semitones: The pitch offset in semitones.
+Range: [-12,12]
 
 The range is -12 to 12 and the default is 0.  Fractional values detune by cents, so 0.1 detunes by ten cents.  Zero
 leaves the pitch unchanged.  This field mirrors the `semitones` schema key.  To change it together with other parameters

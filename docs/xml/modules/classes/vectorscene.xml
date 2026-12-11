@@ -274,8 +274,9 @@ distant lights.  <code>SVG1</code> and <code>SVG2</code> use the exact algorithm
       <comment>The height of the page that contains the vector.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>INT</type>
+      <range min="1" minInclusive="1">[1,)</range>
       <description>
-<p>This value defines the pixel height of the page that contains the vector scene graph.  If the <code>RESIZE</code> <fl>Flags</fl> option is used then the viewport will be scaled to fit within the page.</p>
+<p>This value defines the pixel height of the page that contains the vector scene graph.  If the <code>RESIZE</code> <fl>Flags</fl> option is used then the viewport will be scaled to fit within the page.  When changed, values below <code>1</code> are clamped to <code>1</code>.</p>
       </description>
     </field>
 
@@ -284,8 +285,9 @@ distant lights.  <code>SVG1</code> and <code>SVG2</code> use the exact algorithm
       <comment>The width of the page that contains the vector.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>INT</type>
+      <range min="1" minInclusive="1">[1,)</range>
       <description>
-<p>This value defines the pixel width of the page that contains the vector scene graph.  If the <code>RESIZE</code> <fl>Flags</fl> option is used then the viewport will be scaled to fit within the page.</p>
+<p>This value defines the pixel width of the page that contains the vector scene graph.  If the <code>RESIZE</code> <fl>Flags</fl> option is used then the viewport will be scaled to fit within the page.  When changed, values below <code>1</code> are clamped to <code>1</code>.</p>
       </description>
     </field>
 

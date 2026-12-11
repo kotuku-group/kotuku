@@ -811,6 +811,7 @@ static ERR WEAVEFX_SET_Angle(extWeaveFX *Self, double Value)
 
 -FIELD-
 ChevronWidth: Warp columns in each half of a `HERRINGBONE` chevron.
+Range: [2,64]
 
 The twill reverses direction every ChevronWidth warp yarns.  Accepts 2 to 64, and defaults to 4.  Other patterns ignore
 this value.
@@ -826,6 +827,7 @@ static ERR WEAVEFX_SET_ChevronWidth(extWeaveFX *Self, int Value)
 
 -FIELD-
 ChromaJitter: Maximum OKLCH chroma variation for each yarn.
+Range: [0,0.4]
 
 Each yarn shifts its colour's chroma by a seeded amount of up to this value, clipped to the sRGB gamut.  Accepts 0 to
 0.4, and defaults to 0.  Applies to `COLOUR` content.
@@ -891,6 +893,7 @@ static ERR WEAVEFX_SET_Content(extWeaveFX *Self, WVK Value)
 
 -FIELD-
 Crimp: Depth of the over-and-under undulation of each yarn.
+Range: [0,1]
 
 A yarn rises where it crosses over another and dips where it passes under, with a smooth transition between.  0
 gives coplanar yarns and 1 the full undulation.  Accepts 0 to 1, and defaults to 0.5.  This control accepts a
@@ -932,6 +935,7 @@ static ERR WEAVEFX_SET_Draft(extWeaveFX *Self, const std::string_view &Value)
 
 -FIELD-
 FibreDepth: Depth of fine spun striations along each yarn.
+Range: [0,1]
 
 Accepts 0 to 1, and defaults to 0.  #FibreScale sets the number of striations across a yarn, and #Twist turns them
 around it.  This control accepts a parameter map.
@@ -947,6 +951,7 @@ static ERR WEAVEFX_SET_FibreDepth(extWeaveFX *Self, double Value)
 
 -FIELD-
 FibreScale: Number of fibre striations across the width of a yarn.
+Range: (0,64]
 
 Accepts values greater than 0 up to 64, and defaults to 6.  Has no effect unless #FibreDepth is greater than 0.
 
@@ -981,6 +986,7 @@ static ERR WEAVEFX_SET_FillMode(extWeaveFX *Self, LFM Value)
 
 -FIELD-
 FloatOver: Number of crossings for which a warp yarn stays on top.
+Range: [0,32]
 
 For `TWILL` and `HERRINGBONE`, the consecutive warp-over crossings (default 2).  For `SATIN`, the length of a float,
 which is one less than the harness count (default 4 for a 5-harness satin), and at least 3.  For `BASKET`, the size of
@@ -997,6 +1003,7 @@ static ERR WEAVEFX_SET_FloatOver(extWeaveFX *Self, int Value)
 
 -FIELD-
 FloatUnder: Number of crossings for which a warp yarn stays underneath.
+Range: [0,32]
 
 For `TWILL` and `HERRINGBONE`, the consecutive warp-under crossings (default 2).  For `BASKET`, the size of each weft
 group (default 2).  Accepts 0 to 32, where 0 selects the pattern default.
@@ -1042,6 +1049,7 @@ static ERR WEAVEFX_SET_GapHeight(extWeaveFX *Self, double Value)
 
 -FIELD-
 HeightJitter: Maximum relative height variation for each yarn.
+Range: [0,1]
 
 Each yarn's crest height is scaled by a seeded factor between `1 - HeightJitter` and `1 + HeightJitter`.  Accepts 0 to
 1, and defaults to 0.
@@ -1057,6 +1065,7 @@ static ERR WEAVEFX_SET_HeightJitter(extWeaveFX *Self, double Value)
 
 -FIELD-
 HueJitter: Maximum OKLCH hue variation for each yarn, in degrees.
+Range: [0,180]
 
 Accepts 0 to 180, and defaults to 0.  Applies to `COLOUR` content.
 
@@ -1071,6 +1080,7 @@ static ERR WEAVEFX_SET_HueJitter(extWeaveFX *Self, double Value)
 
 -FIELD-
 LightJitter: Maximum OKLCH lightness variation for each yarn.
+Range: [0,1]
 
 Accepts 0 to 1, and defaults to 0.  Applies to `COLOUR` content.
 
@@ -1157,6 +1167,7 @@ static ERR WEAVEFX_SET_Pattern(extWeaveFX *Self, WVP Value)
 
 -FIELD-
 PeakHeight: Crest height of the yarns.
+Range: [0,)
 
 Used by `HEIGHT` content.  The value must be finite and at least 0, and defaults to 1.  This control accepts a parameter
 map.
@@ -1174,6 +1185,7 @@ static ERR WEAVEFX_SET_PeakHeight(extWeaveFX *Self, double Value)
 
 -FIELD-
 PeriodX: Horizontal repeat period, in warp yarns.
+Range: [0,1048576]
 
 The cloth, including all seeded variation, repeats after this many warp yarns.  It must be a whole multiple of the
 pattern's horizontal repeat, and the cloth cannot be rotated.  Accepts 0 to 1048576, where 0 disables the
@@ -1190,6 +1202,7 @@ static ERR WEAVEFX_SET_PeriodX(extWeaveFX *Self, int Value)
 
 -FIELD-
 PeriodY: Vertical repeat period, in weft yarns.
+Range: [0,1048576]
 
 The cloth, including all seeded variation, repeats after this many weft yarns.  It must be a whole multiple of the
 pattern's vertical repeat, and the cloth cannot be rotated.  Accepts 0 to 1048576, where 0 disables the vertical
@@ -1253,6 +1266,7 @@ static ERR WEAVEFX_SET_Seed(extWeaveFX *Self, int64_t Value)
 
 -FIELD-
 Shading: Strength of the built-in shading in `COLOUR` content.
+Range: [0,1]
 
 Darkens yarn edges, the dips under crossings and ply grooves to give the cloth depth.  Set 0 for flat albedo
 colours, for example as the albedo of a @LightingFX lit by `HEIGHT` content.  Accepts 0 to 1, and defaults to 0.35.
@@ -1269,6 +1283,7 @@ static ERR WEAVEFX_SET_Shading(extWeaveFX *Self, double Value)
 
 -FIELD-
 Slub: Irregular thickening and thinning along each yarn.
+Range: [0,0.75]
 
 Simulates the slubs of linen, raw silk and burlap.  Accepts 0 to 0.75, and defaults to 0.  This control accepts a
 parameter map.
@@ -1302,6 +1317,7 @@ static ERR WEAVEFX_SET_Stops(extWeaveFX *Self, std::span<const GradientStop> &Va
 
 -FIELD-
 TwillStep: Diagonal step of a twill, or the move number of a satin.
+Range: [-31,31]
 
 For `TWILL` and `HERRINGBONE`, the number of warps that the pattern shifts on each weft.  Positive values give a Z
 (right-hand) twill and negative values an S (left-hand) twill, and the default is 1.  For `SATIN`, the move number,
@@ -1320,6 +1336,7 @@ static ERR WEAVEFX_SET_TwillStep(extWeaveFX *Self, int Value)
 
 -FIELD-
 Twist: Helical ply turns for each yarn spacing along a yarn.
+Range: [-16,16]
 
 Positive values give a Z twist and negative values an S twist.  Accepts -16 to 16, and defaults to 0.  The twist is
 visible through the ply grooves set by #TwistDepth and the fibres set by #FibreDepth.
@@ -1335,6 +1352,7 @@ static ERR WEAVEFX_SET_Twist(extWeaveFX *Self, double Value)
 
 -FIELD-
 TwistDepth: Depth of the ply grooves of twisted yarns.
+Range: [0,1]
 
 Relative to the height of a yarn.  Accepts 0 to 1, and defaults to 0.25.  Has no effect unless #Twist is non-zero.
 This control accepts a parameter map.
@@ -1350,6 +1368,7 @@ static ERR WEAVEFX_SET_TwistDepth(extWeaveFX *Self, double Value)
 
 -FIELD-
 TwistPlies: Number of plies twisted into each yarn.
+Range: [1,6]
 
 Accepts 1 to 6, and defaults to 2.  Has no effect unless #Twist is non-zero.
 
@@ -1401,6 +1420,7 @@ static ERR WEAVEFX_SET_WarpMap(extWeaveFX *Self, objFilterEffect *Value)
 
 -FIELD-
 WarpSpacing: Distance between neighbouring warp yarns.
+Range: (0,)
 
 Percentages refer to the width of the filter region.  The value must be finite and greater than 0, and defaults to
 `4%`.
@@ -1417,6 +1437,7 @@ static ERR WEAVEFX_SET_WarpSpacing(extWeaveFX *Self, Unit &Value)
 
 -FIELD-
 WarpWidth: Diameter of the warp yarns.
+Range: [0,)
 
 Percentages refer to the resolved #WarpSpacing.  Widths beyond the spacing are clamped to it, and 0 omits the warp
 yarns.  The value must be finite and at least 0, and defaults to `80%`.  This control accepts a parameter map, which
@@ -1469,6 +1490,7 @@ static ERR WEAVEFX_SET_WeftMap(extWeaveFX *Self, objFilterEffect *Value)
 
 -FIELD-
 WeftSpacing: Distance between neighbouring weft yarns.
+Range: (0,)
 
 Percentages refer to the height of the filter region.  The value must be finite and greater than 0, and defaults to
 `4%`.
@@ -1485,6 +1507,7 @@ static ERR WEAVEFX_SET_WeftSpacing(extWeaveFX *Self, Unit &Value)
 
 -FIELD-
 WeftWidth: Diameter of the weft yarns.
+Range: [0,)
 
 Percentages refer to the resolved #WeftSpacing.  Widths beyond the spacing are clamped to it, and 0 omits the weft
 yarns.  The value must be finite and at least 0, and defaults to `80%`.  This control accepts a parameter map.
@@ -1500,6 +1523,7 @@ static ERR WEAVEFX_SET_WeftWidth(extWeaveFX *Self, Unit &Value)
 
 -FIELD-
 Wobble: Lateral wander of the yarn centres, as a fraction of the yarn spacing.
+Range: [0,0.5]
 
 Bends the yarns smoothly for the irregularity of hand-woven cloth.  #WobbleScale sets the wavelength of the wander.
 Accepts 0 to 0.5, and defaults to 0.  This control accepts a parameter map.
@@ -1515,6 +1539,7 @@ static ERR WEAVEFX_SET_Wobble(extWeaveFX *Self, double Value)
 
 -FIELD-
 WobbleScale: Wavelength of the #Wobble wander.
+Range: (0,)
 
 Percentages refer to the normalised diagonal of the filter region.  The value must be finite and greater than 0, and
 defaults to `25%`.

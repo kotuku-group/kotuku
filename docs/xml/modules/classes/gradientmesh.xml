@@ -27,8 +27,9 @@
       <comment>The number of columns represented by the flat Patches array.</comment>
       <access read="G" write="S">Get/Set</access>
       <type>INT</type>
+      <range min="1" minInclusive="1">[1,)</range>
       <description>
-<p>Columns stores the column count for the mesh grid while <fl>Patches</fl> remains a flat row-major array.  The row and column counts must multiply to the number of patch records when both dimensions and patches are present.</p>
+<p>Columns stores the column count for the mesh grid while <fl>Patches</fl> remains a flat row-major array.  The row and column counts must multiply to the number of patch records when both dimensions and patches are present.  Reading this field returns zero when no mesh has been defined.</p>
       </description>
     </field>
 
@@ -61,8 +62,9 @@
       <comment>The number of rows represented by the flat Patches array.</comment>
       <access read="G" write="S">Get/Set</access>
       <type>INT</type>
+      <range min="1" minInclusive="1">[1,)</range>
       <description>
-<p>Rows stores the row count for the mesh grid while <fl>Patches</fl> remains a flat row-major array.  When valid row and column metadata is supplied, SVG export can preserve standard meshgradient shared-edge syntax across multiple rows.  If no metadata is supplied, assigning <fl>Patches</fl> defaults to a single-row mesh for simple programmatic use.</p>
+<p>Rows stores the row count for the mesh grid while <fl>Patches</fl> remains a flat row-major array.  When valid row and column metadata is supplied, SVG export can preserve standard meshgradient shared-edge syntax across multiple rows.  If no metadata is supplied, assigning <fl>Patches</fl> defaults to a single-row mesh for simple programmatic use.  Reading this field returns zero when no mesh has been defined.</p>
       </description>
     </field>
 

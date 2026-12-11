@@ -252,9 +252,10 @@ static ERR VECTORPATTERN_SET_Matrices(extVectorPattern *Self, const std::span<co
 
 -FIELD-
 Opacity: The opacity of the pattern.
+Range: [0,1]
 
 The opacity of the pattern is defined as a value between 0.0 and 1.0, with 1.0 being fully opaque.  The default value
-is 1.0.
+is 1.0.  Values outside the range are clamped to the nearest limit.
 
 *********************************************************************************************************************/
 

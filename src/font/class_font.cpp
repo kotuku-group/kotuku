@@ -409,9 +409,10 @@ Reflects the maximum bitmap height for the selected font at the current point si
 
 -FIELD-
 Opacity: Determines the level of translucency applied to a font.
+Range: [0,100]
 
 Determines the translucency level of the font fill colour.  The default setting is `100`, meaning fully opaque.
-Lower values blend the glyphs with the destination #Bitmap.
+Lower values blend the glyphs with the destination #Bitmap.  Values outside this range are clamped.
 
 Please note that the use of translucency will always have an impact on the time it normally takes to draw a font.
 
@@ -441,8 +442,9 @@ field to `NULL` or use an alpha value of zero to disable outlining.
 
 -FIELD-
 Point: The point size of a font.
+Range: [1,)
 
-Defines the requested font size in points.
+Defines the requested font size in points.  Values below 1 are clamped to 1.
 
 When setting the point size of a bitmap font, the system will try and find the closest matching value for the requested
 point size.  For instance, if you request a fixed font at point 11 and the closest size is point 8, the system will

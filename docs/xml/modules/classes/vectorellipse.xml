@@ -115,6 +115,7 @@
       <type>INT</type>
       <description>
 <p>Setting a value in Vertices will limit the total number of vertices that are generated for the ellipse.  This feature is useful for generating common convex geometrical shapes such as triangles, polygons, hexagons and so forth; because their vertices will always touch the sides of an elliptical area.</p>
+<p>Set Vertices to <code>0</code> for automatic tessellation, or to a value from <code>3</code> to <code>4095</code> to set a fixed vertex count.</p>
 <p>Please note that this feature is not part of the SVG standard.</p>
       </description>
     </field>

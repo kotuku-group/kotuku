@@ -2540,6 +2540,7 @@ static ERR GET_ResolvedPath(extFile *Self, std::string_view &Value)
 /*********************************************************************************************************************
 -FIELD-
 Size: The byte size of a file.
+Range: [0,)
 
 The current byte size of a file is indicated by this field.  If the file object represents a folder, the Size value
 will be zero.  You can also truncate a file by setting the Size; this will result in the current read/write

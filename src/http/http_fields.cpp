@@ -28,11 +28,12 @@ static ERR SET_AuthCallback(extHTTP *Self, FUNCTION *Value)
 
 -FIELD-
 BufferSize: Indicates the preferred buffer size for data operations.
+Range: [16384,65535]
 
 The default buffer size for HTTP data operations is indicated here.  It affects the size of the temporary buffer that
 is used for storing outgoing data (`PUT` and `POST` operations).
 
-Note that the actual buffer size may not reflect the exact size that you set here.
+Values outside this range are clamped.  The actual buffer size may not reflect the exact size that you set here.
 
 *********************************************************************************************************************/
 

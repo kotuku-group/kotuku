@@ -284,6 +284,7 @@ feature, and point and spot lights with <code>LOCAL_SHADOWS</code>; refer to <fl
       <comment>Maximum distance for heightfield ambient occlusion.</comment>
       <access read="G" write="S">Get/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1">[0,)</range>
       <description>
 <p>The radius is measured in primitive units and is limited to 128 device pixels when rendered.  The default is 16. The value must be finite and non-negative.  The enhanced pipeline traces the radius when <fl>AOStrength</fl> is positive.</p>
       </description>
@@ -294,6 +295,7 @@ feature, and point and spot lights with <code>LOCAL_SHADOWS</code>; refer to <fl
       <comment>Scales heightfield ambient occlusion of indirect light.</comment>
       <access read="G" write="S">Get/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1">[0,)</range>
       <description>
 <p>The enhanced pipeline traces the heightfield within <fl>AORadius</fl> to darken ambient and matcap light.  The value must be finite and non-negative.  The default of 0 disables tracing.</p>
       </description>
@@ -316,6 +318,7 @@ feature, and point and spot lights with <code>LOCAL_SHADOWS</code>; refer to <fl
       <comment>Stretches the highlights of the <code>COMBINED</code> type across a brush direction.</comment>
       <access read="G" write="S">Get/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="1" maxInclusive="1">[0,1]</range>
       <description>
 <p>Brushed and machined metals are covered in fine parallel grooves.  The surface varies across the grooves but not along them, so a highlight is drawn out into a streak at right angles to the brushing, as on a brushed steel panel or across the circular grooves of a disc.  This field sets the strength of the effect and <fl>AnisotropyAngle</fl> sets the direction of the brushing.</p>
 <p>At 0, the default, highlights are round.  At a value <code>a</code>, the specular exponent is divided by <code>1 - 0.9a</code> along the brush direction and multiplied by it across, so a highlight is <code>1 / (1 - 0.9a)</code> times as long as it is wide: about twice at 0.55 and ten times at 1.  Between the two directions the exponent blends with the squared cosine of the angle from the brush direction, measured in the plane of the surface.  The geometric mean of the two exponents is <fl>Exponent</fl>, so the area of a highlight changes little with this field.  Exponents from a <fl>RoughnessMap</fl> and the widening of the <code>SPECULAR_AA</code> feature are stretched in the same way.</p>
@@ -340,6 +343,7 @@ feature, and point and spot lights with <code>LOCAL_SHADOWS</code>; refer to <fl
       <comment>Strength of the darkening applied to creases and pits by the <code>CAVITY</code> feature.</comment>
       <access read="G" write="S">Get/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1">[0,)</range>
       <description>
 <p>Concave areas of the surface receive less light in proportion to their curvature, multiplied by this value.  The light is never reduced below 40% of its unoccluded level.  The default is 0.25, and a value of 0 has the same effect as disabling <code>CAVITY</code> in <fl>Features</fl>.  The value must be zero or greater.</p>
 <p>This field has no effect unless the enhanced pipeline is in use; refer to <fl>Features</fl>.</p>
@@ -372,6 +376,7 @@ feature, and point and spot lights with <code>LOCAL_SHADOWS</code>; refer to <fl
       <comment>Strength of the relief given to fine detail by the <code>DETAIL</code> feature.</comment>
       <access read="G" write="S">Get/Set</access>
       <type>DOUBLE</type>
+      <range min="1" minInclusive="1">[1,)</range>
       <description>
 <p>The slope of fine detail, meaning features of a few kernel units, is multiplied by this value before the surface is lit.  Steep slopes are compressed so that strong values do not turn small features into hard edges.  Broad shapes are not affected.  The default is 1.5, and a value of 1 has the same effect as disabling <code>DETAIL</code> in <fl>Features</fl>.  The value must be 1 or greater.</p>
 <p>This field has no effect unless the enhanced pipeline is in use; refer to <fl>Features</fl>.</p>
@@ -383,6 +388,7 @@ feature, and point and spot lights with <code>LOCAL_SHADOWS</code>; refer to <fl
       <comment>Exponent for specular lighting, larger is more &quot;shiny&quot;.  Ranges from 1.0 to 128.0.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="1" minInclusive="1" max="128" maxInclusive="1">[1,128]</range>
       <description>
 <p>This field defines the exponent value for specular lighting, within a range of 1.0 to 128.0.  The larger the value, shinier the end result.</p>
 <p>If a <fl>RoughnessMap</fl> is bound, the map supplies the exponent of each pixel and this field is the reference exponent at which the specular constant is calibrated.  Pixels that the map does not cover use this exponent.</p>
@@ -409,6 +415,7 @@ feature, and point and spot lights with <code>LOCAL_SHADOWS</code>; refer to <fl
       <comment>Reflectance at normal incidence for the <code>COMBINED</code> type, which enables a Fresnel term.</comment>
       <access read="G" write="S">Get/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="1" maxInclusive="1">[0,1]</range>
       <description>
 <p>Real surfaces reflect more light at grazing angles than when they are seen head on.  When this field is set, the specular light of the <code>COMBINED</code> type is multiplied by a reflectance that equals this value where the surface faces the viewer and rises towards 1 as the surface turns away, using Schlick's approximation.  As the viewer is always directly in front of the content, the angle is that between the shading normal and the viewer, so the term brightens the highlights of steep slopes and edges.  It is a facing-ratio term rather than a microfacet one: the microfacet form depends on the angle between the light and the viewer, which is constant over the image for a distant light.  A highlight peaks where the surface turns no more than 45 degrees from the viewer, where the reflectance is still close to this value, so on the highlight alone the term chiefly affects the broad highlights of low exponents.</p>
 <p>The term is most visible with a <fl>Matcap</fl>, whose reflection is also multiplied by the reflectance.  The reflection is then faint where the surface faces the viewer and strong towards its edges, as on glazed ceramic, varnish and glass.</p>
@@ -422,6 +429,7 @@ feature, and point and spot lights with <code>LOCAL_SHADOWS</code>; refer to <fl
       <comment>Multiplies the colour of the light.</comment>
       <access read="G" write="S">Get/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1">[0,)</range>
       <description>
 <p>The light's <fl>Colour</fl> is multiplied by this value.  For the diffuse and specular types, the light is limited to full strength before it is coloured, as it is for <fl>Constant</fl>, so a value above 1 brightens the light only until it reaches full strength.  For the <code>COMBINED</code> type the light is not limited until the result is written, so a value above 1 can make an albedo brighter while it keeps its colour.</p>
 <p>The default is 1.  The value must be zero or greater.  It has no effect when the scene's Compliance is <code>SVG1</code> or <code>SVG2</code>, unless the <fl>Type</fl> is <code>COMBINED</code>.</p>
@@ -480,6 +488,7 @@ feature, and point and spot lights with <code>LOCAL_SHADOWS</code>; refer to <fl
       <comment>Scales the brightness of <fl>Matcap</fl> in the filter colour space.</comment>
       <access read="G" write="S">Get/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1">[0,)</range>
       <description>
 <p>The value must be finite and non-negative.  The default is 1.  Values above 1 preserve highlights above the display range until the lighting output is encoded.</p>
       </description>
@@ -551,6 +560,7 @@ feature, and point and spot lights with <code>LOCAL_SHADOWS</code>; refer to <fl
       <comment>Scales the colour saturation of <fl>Matcap</fl>.</comment>
       <access read="G" write="S">Get/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1">[0,)</range>
       <description>
 <p>The value must be finite and non-negative.  The default is 1.  A value of 0 gives greyscale, and values above 1 increase saturation.</p>
       </description>
@@ -561,6 +571,7 @@ feature, and point and spot lights with <code>LOCAL_SHADOWS</code>; refer to <fl
       <comment>Blends the <code>COMBINED</code> type from a dielectric surface (0) to a metal (1).</comment>
       <access read="G" write="S">Get/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="1" maxInclusive="1">[0,1]</range>
       <description>
 <p>A dielectric surface, such as paint or plastic, scatters diffuse light in the colour of its albedo and reflects specular light in the colour of the light.  A metal has no diffuse light and reflects in the colour of its albedo. This field blends between the two: the diffuse light is multiplied by <code>1 - Metalness</code>, and the colour of the specular light is blended from the light's colour towards the albedo's.  Ambient light is unchanged, as it stands in for the reflection of the surroundings, which a metal colours with its albedo.</p>
 <p>As a metal's highlights take the albedo's colour, they do not extend over transparent areas of the albedo.  If <fl>Fresnel</fl> is set, the reflectance at normal incidence blends from <fl>Fresnel</fl> to the albedo's colour, and the highlights of a metal still turn white at grazing angles.</p>
@@ -611,6 +622,7 @@ feature, and point and spot lights with <code>LOCAL_SHADOWS</code>; refer to <fl
       <comment>Scales the relief of <fl>NormalMap</fl>.</comment>
       <access read="G" write="S">Get/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1">[0,)</range>
       <description>
 <p>The X and Y components of each normal are multiplied by this value before the normal is normalised.  The default of 1 uses the map as supplied, 0 flattens it so that every mapped pixel faces the viewer, and values above 1 exaggerate it. The value must be zero or greater.  The field has no effect unless <fl>NormalMap</fl> is set.</p>
       </description>
@@ -644,6 +656,7 @@ feature, and point and spot lights with <code>LOCAL_SHADOWS</code>; refer to <fl
       <comment>Scales the effect of <fl>OcclusionMap</fl>.</comment>
       <access read="G" write="S">Get/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1">[0,)</range>
       <description>
 <p>The occlusion <code>ao</code> read from the map is applied as <code>1 + OcclusionStrength * (ao - 1)</code>.  The default of 1 uses the map as supplied, 0 disables it, and values in between reduce its effect.  Values above 1 deepen the occlusion, and the result is limited to zero.  The value must be zero or greater.</p>
       </description>
@@ -654,6 +667,7 @@ feature, and point and spot lights with <code>LOCAL_SHADOWS</code>; refer to <fl
       <comment>Width of the soft edge of shadows cast by the <code>SHADOWS</code> feature, in degrees.</comment>
       <access read="G" write="S">Get/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1">[0,)</range>
       <description>
 <p>A point on the surface passes from light into shadow as the elevation at which the surface hides the light rises through the light's own elevation.  The transition is smoothed over this many degrees either side of the light's elevation, so the shadow's edge widens with distance from the area that casts it.  The width is limited to half of the light's elevation.  The default is 2, and a value of 0 produces hard shadows.  The value must be zero or greater.</p>
 <p>This field has no effect unless the enhanced pipeline is in use; refer to <fl>Features</fl>.</p>
@@ -665,6 +679,7 @@ feature, and point and spot lights with <code>LOCAL_SHADOWS</code>; refer to <fl
       <comment>Softens specular reflections from <fl>Matcap</fl>.</comment>
       <access read="G" write="S">Get/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="1" maxInclusive="1">[0,1]</range>
       <description>
 <p>The value ranges from 0 (the default, sharp) to 1 (the greatest blur).  It can be driven by a parameter map. <fl>RoughnessMap</fl> continues to control the highlights of configured light sources.</p>
       </description>
@@ -675,6 +690,7 @@ feature, and point and spot lights with <code>LOCAL_SHADOWS</code>; refer to <fl
       <comment>Scales specular reflections from <fl>Matcap</fl>.</comment>
       <access read="G" write="S">Get/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1">[0,)</range>
       <description>
 <p>The default is 1.  The value must be finite and non-negative and can be driven by a parameter map.  A value of 0 suppresses the matcap reflection.</p>
       </description>
@@ -719,6 +735,7 @@ feature, and point and spot lights with <code>LOCAL_SHADOWS</code>; refer to <fl
       <comment>The ks value of the <code>COMBINED</code> type.</comment>
       <access read="G" write="S">Get/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1">[0,)</range>
       <description>
 <p>For the <code>COMBINED</code> type, this field specifies the ks value of the Phong lighting model, and <fl>Constant</fl> specifies kd. It is not used by the diffuse and specular types, for which <fl>Constant</fl> is the only constant.  The default is 1, and the value must be zero or greater.</p>
       </description>
@@ -740,6 +757,7 @@ feature, and point and spot lights with <code>LOCAL_SHADOWS</code>; refer to <fl
       <comment>The intended distance in current filter units for dx in the surface normal calculation formulas.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="0">(0,)</range>
       <description>
 <p>Indicates the intended distance in current filter units (i.e. as determined by the value of <class name="VectorFilter" field="PrimitiveUnits">VectorFilter.PrimitiveUnits</class>) for dx in the surface normal calculation formulas.  This is equivalent to the first value of the SVG <code>kernelUnitLength</code> attribute.</p>
 <p>If <fl>UnitX</fl> is not specified, the kernel unit is one unit of the client vector's coordinate system, regardless of <class name="VectorFilter" field="PrimitiveUnits">VectorFilter.PrimitiveUnits</class>.  The appearance of the lighting then depends on the size of the bump map in those units: the same graphic will look flatter when it is drawn larger in its own coordinate system, but not when it is magnified by a parent transform.</p>
@@ -753,6 +771,7 @@ feature, and point and spot lights with <code>LOCAL_SHADOWS</code>; refer to <fl
       <comment>The intended distance in current filter units for dy in the surface normal calculation formulas.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="0">(0,)</range>
       <description>
 <p>Indicates the intended distance in current filter units (i.e. as determined by the value of <class name="VectorFilter" field="PrimitiveUnits">VectorFilter.PrimitiveUnits</class>) for dy in the surface normal calculation formulas.  This is equivalent to the second value of the SVG <code>kernelUnitLength</code> attribute.  The value must be greater than zero.  Refer to <fl>UnitX</fl> for further details.</p>
       </description>
@@ -763,6 +782,7 @@ feature, and point and spot lights with <code>LOCAL_SHADOWS</code>; refer to <fl
       <comment>Extends the diffuse light of the <code>COMBINED</code> type past the terminator.</comment>
       <access read="G" write="S">Get/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="1" maxInclusive="1">[0,1]</range>
       <description>
 <p>Wrap lighting softens the transition from light to shade, as on wax, paper and skin, where light scattered within the material reaches areas that face slightly away from the light.  The diffuse term <code>N.L</code> is replaced with <code>(N.L + Wrap) / (1 + Wrap)</code>, so that faces turned up to <code>asin(Wrap)</code> past the terminator receive some light.</p>
 <p>Unlike the other lighting extensions, a non-zero value changes the brightness of flat surfaces: a flat surface under a distant light at elevation E receives <code>(sin E + Wrap) / (1 + Wrap)</code> of the diffuse light instead of <code>sin E</code>.</p>

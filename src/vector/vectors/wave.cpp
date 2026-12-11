@@ -682,6 +682,7 @@ static ERR VECTORWAVE_SET_Envelope(extVectorWave *Self, WVE Value)
 /*********************************************************************************************************************
 -FIELD-
 Frequency: Defines the wave frequency at the start of the wave.
+Range: (0,)
 
 The frequency determines the distance between each individual wave that is generated.  The default
 value for the frequency is 1.0.  Shortening the frequency to a value closer to 0 will bring the waves closer together.
@@ -703,6 +704,7 @@ static ERR VECTORWAVE_SET_Frequency(extVectorWave *Self, double Value)
 /*********************************************************************************************************************
 -FIELD-
 FrequencyEnd: Defines the wave frequency at the end of the wave.
+Range: (0,)
 
 When FrequencyEnd differs from #Frequency, the wave performs a frequency sweep between the start and end points.  The
 frequency is interpolated across the wave using the selected #Envelope, and the phase is integrated from that
@@ -725,6 +727,7 @@ static ERR VECTORWAVE_SET_FrequencyEnd(extVectorWave *Self, double Value)
 /*********************************************************************************************************************
 -FIELD-
 Noise: Perturbs the generated wave path with deterministic noise.
+Range: [0,1]
 
 The Noise value ranges from `0.0` to `1.0`.  A value of `0.0` applies no noise and preserves the unperturbed wave,
 while `1.0` applies the strongest perturbation.

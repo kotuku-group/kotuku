@@ -587,8 +587,9 @@
       <comment>Defines the height of the display.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>INT</type>
+      <range min="1" minInclusive="1">[1,)</range>
       <description>
-<p>This field defines the visible display viewport height.  If the height exceeds allowable limits, it is restricted to a value that the display driver can handle.</p>
+<p>This field defines the visible display viewport height.  If the height exceeds allowable limits, it is restricted to a value that the display driver can handle.  Setting a non-positive height leaves the field unchanged.</p>
 <p>If the display is hosted, the height reflects the internal height of the host window.  On some hosted systems, the true height of the window can be calculated by reading the <fl>TopMargin</fl> and <fl>BottomMargin</fl> fields.</p>
       </description>
     </field>
@@ -692,8 +693,9 @@
       <comment>Determines the level of translucency applied to the display window (hosted displays only).</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="1" maxInclusive="1">[0,1]</range>
       <description>
-<p>This field determines the translucency level applied to a hosted display window, expressed as a normalised value.  The default setting is 1, which makes the display fully opaque.  Lower values make the window more transparent where the host platform supports translucent windows.</p>
+<p>This field determines the translucency level applied to a hosted display window, expressed as a normalised value.  The default setting is 1, which makes the display fully opaque.  Lower values make the window more transparent where the host platform supports translucent windows.  Values outside the range are clamped to the nearest limit.</p>
       </description>
     </field>
 
@@ -773,6 +775,7 @@
       <comment>The total number of resolutions supported by the display.</comment>
       <access read="G">Get</access>
       <type>INT</type>
+      <range min="0" minInclusive="1">[0,)</range>
     </field>
 
     <field>
@@ -792,6 +795,7 @@
       <comment>Defines the width of the display.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>INT</type>
+      <range min="1" minInclusive="1">[1,)</range>
       <description>
 <p>This field defines the visible display viewport width.  If the width exceeds allowable limits, it is restricted to a value that the display driver can handle.</p>
 <p>If the display is hosted, the width reflects the internal width of the host window.  On some hosted systems, the true width of the window can be calculated by reading the <fl>LeftMargin</fl> and <fl>RightMargin</fl> fields.</p>

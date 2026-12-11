@@ -574,6 +574,7 @@ The vertical counterpart of #SourceCX.
 
 -FIELD-
 SourceScale: Magnification of the source fragment.
+Range: (0,)
 
 A value of 2 doubles the size of the motif in each chamber, and 0.5 shows twice as much of the input.  The value must
 be finite and greater than zero, and defaults to 1.

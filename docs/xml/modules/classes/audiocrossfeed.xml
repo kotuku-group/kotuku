@@ -56,6 +56,7 @@ the opposite ear.</li>
       <comment>The level of the opposite channel's contribution, as a percentage.</comment>
       <access read="G" write="S">Get/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="50" maxInclusive="1">[0,50]</range>
       <description>
 <p>The range is 0 to 50% and the default is 20%.  Zero disables the crossfeed.  This field mirrors the <code>amount</code> schema key. To change it together with other parameters in a single step, use <class name="AudioEffect" method="Batch">AudioEffect.Batch()</class>.</p>
       </description>
@@ -66,6 +67,7 @@ the opposite ear.</li>
       <comment>The low-pass corner of the crossfed signal, in hertz.</comment>
       <access read="G" write="S">Get/Set</access>
       <type>DOUBLE</type>
+      <range min="100" minInclusive="1" max="2000" maxInclusive="1">[100,2000]</range>
       <description>
 <p>The range is 100 to 2000 Hz and the default is 700 Hz.  Lower values leave only the bass in the opposite ear.  This field mirrors the <code>cutoff</code> schema key.  To change it together with other parameters in a single step, use <class name="AudioEffect" method="Batch">AudioEffect.Batch()</class>.</p>
       </description>
@@ -76,6 +78,7 @@ the opposite ear.</li>
       <comment>The additional delay of the crossfed signal, in milliseconds.</comment>
       <access read="G" write="S">Get/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="1" maxInclusive="1">[0,1]</range>
       <description>
 <p>The range is 0 to 1 ms and the default is 0.3 ms.  This field mirrors the <code>delay</code> schema key.  To change it together with other parameters in a single step, use <class name="AudioEffect" method="Batch">AudioEffect.Batch()</class>.</p>
       </description>
@@ -86,6 +89,7 @@ the opposite ear.</li>
       <comment>The output trim, in decibels.</comment>
       <access read="G" write="S">Get/Set</access>
       <type>DOUBLE</type>
+      <range min="-12" minInclusive="1" max="12" maxInclusive="1">[-12,12]</range>
       <description>
 <p>The range is -12 to 12 dB and the default is 0 dB.  This field mirrors the <code>gain</code> schema key.  To change it together with other parameters in a single step, use <class name="AudioEffect" method="Batch">AudioEffect.Batch()</class>.</p>
       </description>

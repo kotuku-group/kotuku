@@ -68,6 +68,7 @@ same gain.</li>
       <comment>The loudness, in LUFS, below which the gain is held rather than adjusted.</comment>
       <access read="G" write="S">Get/Set</access>
       <type>DOUBLE</type>
+      <range min="-90" minInclusive="1" max="-30" maxInclusive="1">[-90,-30]</range>
       <description>
 <p>The range is -90 to -30 LUFS and the default is -70 LUFS.  This field mirrors the <code>gate</code> schema key.  To change it together with other parameters in a single step, use <class name="AudioEffect" method="Batch">AudioEffect.Batch()</class>.</p>
       </description>
@@ -78,6 +79,7 @@ same gain.</li>
       <comment>Applies one gain to every channel.</comment>
       <access read="G" write="S">Get/Set</access>
       <type>INT</type>
+      <range min="0" minInclusive="1" max="1" maxInclusive="1">[0,1]</range>
       <description>
 <p>Set to 1 (the default) to apply one gain to every channel, or 0 to level each channel independently, which can move the stereo image.  This field mirrors the <code>link</code> schema key.  To change it together with other parameters in a single step, use <class name="AudioEffect" method="Batch">AudioEffect.Batch()</class>.</p>
       </description>
@@ -88,6 +90,7 @@ same gain.</li>
       <comment>The maximum gain, in decibels, applied to quiet material.</comment>
       <access read="G" write="S">Get/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="24" maxInclusive="1">[0,24]</range>
       <description>
 <p>The range is 0 to 24 dB and the default is 12 dB.  Zero prevents any boost.  This field mirrors the <code>max_boost</code> schema key.  To change it together with other parameters in a single step, use <class name="AudioEffect" method="Batch">AudioEffect.Batch()</class>.</p>
       </description>
@@ -98,6 +101,7 @@ same gain.</li>
       <comment>The maximum attenuation, in decibels, applied to loud material.</comment>
       <access read="G" write="S">Get/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="24" maxInclusive="1">[0,24]</range>
       <description>
 <p>The range is 0 to 24 dB and the default is 12 dB.  Zero prevents any cut.  This field mirrors the <code>max_cut</code> schema key. To change it together with other parameters in a single step, use <class name="AudioEffect" method="Batch">AudioEffect.Batch()</class>.</p>
       </description>
@@ -108,6 +112,7 @@ same gain.</li>
       <comment>The time constant, in milliseconds, with which the gain moves towards its target.</comment>
       <access read="G" write="S">Get/Set</access>
       <type>DOUBLE</type>
+      <range min="500" minInclusive="1" max="30000" maxInclusive="1">[500,30000]</range>
       <description>
 <p>The range is 500 to 30000 ms and the default is 3000 ms.  This field mirrors the <code>response</code> schema key.  To change it together with other parameters in a single step, use <class name="AudioEffect" method="Batch">AudioEffect.Batch()</class>.</p>
       </description>
@@ -118,6 +123,7 @@ same gain.</li>
       <comment>The short-term loudness, in LUFS, that the leveller aims for.</comment>
       <access read="G" write="S">Get/Set</access>
       <type>DOUBLE</type>
+      <range min="-36" minInclusive="1" max="-6" maxInclusive="1">[-36,-6]</range>
       <description>
 <p>The range is -36 to -6 LUFS and the default is -16 LUFS.  This field mirrors the <code>target</code> schema key.  To change it together with other parameters in a single step, use <class name="AudioEffect" method="Batch">AudioEffect.Batch()</class>.</p>
       </description>

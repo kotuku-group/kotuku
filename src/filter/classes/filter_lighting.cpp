@@ -2010,6 +2010,7 @@ static ERR LIGHTINGFX_SET_Ambient(extLightingFX *Self, FRGB *Value)
 
 -FIELD-
 Anisotropy: Stretches the highlights of the `COMBINED` type across a brush direction.
+Range: [0,1]
 
 Brushed and machined metals are covered in fine parallel grooves.  The surface varies across the grooves but not along
 them, so a highlight is drawn out into a streak at right angles to the brushing, as on a brushed steel panel or across
@@ -2074,6 +2075,7 @@ static ERR LIGHTINGFX_SET_AnisotropyAngle(extLightingFX *Self, double Value)
 
 -FIELD-
 AORadius: Maximum distance for heightfield ambient occlusion.
+Range: [0,)
 
 The radius is measured in primitive units and is limited to 128 device pixels when rendered.  The default is 16.
 The value must be finite and non-negative.  The enhanced pipeline traces the radius when #AOStrength is positive.
@@ -2096,6 +2098,7 @@ static ERR LIGHTINGFX_SET_AORadius(extLightingFX *Self, double Value)
 
 -FIELD-
 AOStrength: Scales heightfield ambient occlusion of indirect light.
+Range: [0,)
 
 The enhanced pipeline traces the heightfield within #AORadius to darken ambient and matcap light.  The value
 must be finite and non-negative.  The default of 0 disables tracing.
@@ -2118,6 +2121,7 @@ static ERR LIGHTINGFX_SET_AOStrength(extLightingFX *Self, double Value)
 
 -FIELD-
 Cavity: Strength of the darkening applied to creases and pits by the `CAVITY` feature.
+Range: [0,)
 
 Concave areas of the surface receive less light in proportion to their curvature, multiplied by this value.  The
 light is never reduced below 40% of its unoccluded level.  The default is 0.25, and a value of 0 has the same effect
@@ -2185,6 +2189,7 @@ static ERR LIGHTINGFX_SET_Constant(extLightingFX *Self, double Value)
 
 -FIELD-
 Detail: Strength of the relief given to fine detail by the `DETAIL` feature.
+Range: [1,)
 
 The slope of fine detail, meaning features of a few kernel units, is multiplied by this value before the surface is
 lit.  Steep slopes are compressed so that strong values do not turn small features into hard edges.  Broad shapes are
@@ -2211,6 +2216,7 @@ static ERR LIGHTINGFX_SET_Detail(extLightingFX *Self, double Value)
 
 -FIELD-
 Exponent: Exponent for specular lighting, larger is more "shiny".  Ranges from 1.0 to 128.0.
+Range: [1,128]
 
 This field defines the exponent value for specular lighting, within a range of 1.0 to 128.0.  The larger the value,
 shinier the end result.
@@ -2276,6 +2282,7 @@ static ERR LIGHTINGFX_SET_Features(extLightingFX *Self, LFX Value)
 
 -FIELD-
 Fresnel: Reflectance at normal incidence for the `COMBINED` type, which enables a Fresnel term.
+Range: [0,1]
 
 Real surfaces reflect more light at grazing angles than when they are seen head on.  When this field is set, the
 specular light of the `COMBINED` type is multiplied by a reflectance that equals this value where the surface faces
@@ -2316,6 +2323,7 @@ static ERR LIGHTINGFX_SET_Fresnel(extLightingFX *Self, double Value)
 
 -FIELD-
 Intensity: Multiplies the colour of the light.
+Range: [0,)
 
 The light's #Colour is multiplied by this value.  For the diffuse and specular types, the light is limited to full
 strength before it is coloured, as it is for #Constant, so a value above 1 brightens the light only until it reaches
@@ -2657,6 +2665,7 @@ static ERR LIGHTINGFX_SET_MatcapAxisZ(extLightingFX *Self, double Value)
 
 -FIELD-
 MatcapBrightness: Scales the brightness of #Matcap in the filter colour space.
+Range: [0,)
 
 The value must be finite and non-negative.  The default is 1.  Values above 1 preserve highlights above the
 display range until the lighting output is encoded.
@@ -2701,6 +2710,7 @@ static ERR LIGHTINGFX_SET_MatcapRotation(extLightingFX *Self, double Value)
 
 -FIELD-
 MatcapSaturation: Scales the colour saturation of #Matcap.
+Range: [0,)
 
 The value must be finite and non-negative.  The default is 1.  A value of 0 gives greyscale, and values above 1
 increase saturation.
@@ -2723,6 +2733,7 @@ static ERR LIGHTINGFX_SET_MatcapSaturation(extLightingFX *Self, double Value)
 
 -FIELD-
 Metalness: Blends the `COMBINED` type from a dielectric surface (0) to a metal (1).
+Range: [0,1]
 
 A dielectric surface, such as paint or plastic, scatters diffuse light in the colour of its albedo and reflects
 specular light in the colour of the light.  A metal has no diffuse light and reflects in the colour of its albedo.
@@ -2848,6 +2859,7 @@ static ERR LIGHTINGFX_SET_NormalConvention(extLightingFX *Self, NMC Value)
 
 -FIELD-
 NormalStrength: Scales the relief of #NormalMap.
+Range: [0,)
 
 The X and Y components of each normal are multiplied by this value before the normal is normalised.  The default of 1
 uses the map as supplied, 0 flattens it so that every mapped pixel faces the viewer, and values above 1 exaggerate it.
@@ -2937,6 +2949,7 @@ static ERR LIGHTINGFX_SET_OcclusionMap(extLightingFX *Self, objFilterEffect *Val
 
 -FIELD-
 OcclusionStrength: Scales the effect of #OcclusionMap.
+Range: [0,)
 
 The occlusion `ao` read from the map is applied as `1 + OcclusionStrength * (ao - 1)`.  The default of 1 uses the map
 as supplied, 0 disables it, and values in between reduce its effect.  Values above 1 deepen the occlusion, and the
@@ -2962,6 +2975,7 @@ static ERR LIGHTINGFX_SET_OcclusionStrength(extLightingFX *Self, double Value)
 
 -FIELD-
 Penumbra: Width of the soft edge of shadows cast by the `SHADOWS` feature, in degrees.
+Range: [0,)
 
 A point on the surface passes from light into shadow as the elevation at which the surface hides the light rises
 through the light's own elevation.  The transition is smoothed over this many degrees either side of the light's
@@ -2988,6 +3002,7 @@ static ERR LIGHTINGFX_SET_Penumbra(extLightingFX *Self, double Value)
 
 -FIELD-
 ReflectionBlur: Softens specular reflections from #Matcap.
+Range: [0,1]
 
 The value ranges from 0 (the default, sharp) to 1 (the greatest blur).  It can be driven by a parameter map.
 #RoughnessMap continues to control the highlights of configured light sources.
@@ -3010,6 +3025,7 @@ static ERR LIGHTINGFX_SET_ReflectionBlur(extLightingFX *Self, double Value)
 
 -FIELD-
 Reflectivity: Scales specular reflections from #Matcap.
+Range: [0,)
 
 The default is 1.  The value must be finite and non-negative and can be driven by a parameter map.  A value
 of 0 suppresses the matcap reflection.
@@ -3115,6 +3131,7 @@ static ERR LIGHTINGFX_SET_Scale(extLightingFX *Self, double Value)
 
 -FIELD-
 SpecularConstant: The ks value of the `COMBINED` type.
+Range: [0,)
 
 For the `COMBINED` type, this field specifies the ks value of the Phong lighting model, and #Constant specifies kd.
 It is not used by the diffuse and specular types, for which #Constant is the only constant.  The default is 1, and
@@ -3165,6 +3182,7 @@ static ERR LIGHTINGFX_SET_Type(extLightingFX *Self, LT Value)
 
 -FIELD-
 UnitX: The intended distance in current filter units for dx in the surface normal calculation formulas.
+Range: (0,)
 
 Indicates the intended distance in current filter units (i.e. as determined by the value of
 @VectorFilter.PrimitiveUnits) for dx in the surface normal calculation formulas.  This is equivalent to the first
@@ -3197,6 +3215,7 @@ static ERR LIGHTINGFX_SET_UnitX(extLightingFX *Self, double Value)
 
 -FIELD-
 UnitY: The intended distance in current filter units for dy in the surface normal calculation formulas.
+Range: (0,)
 
 Indicates the intended distance in current filter units (i.e. as determined by the value of
 @VectorFilter.PrimitiveUnits) for dy in the surface normal calculation formulas.  This is equivalent to the second
@@ -3218,6 +3237,7 @@ static ERR LIGHTINGFX_SET_UnitY(extLightingFX *Self, double Value)
 
 -FIELD-
 Wrap: Extends the diffuse light of the `COMBINED` type past the terminator.
+Range: [0,1]
 
 Wrap lighting softens the transition from light to shade, as on wax, paper and skin, where light scattered within the
 material reaches areas that face slightly away from the light.  The diffuse term `N.L` is replaced with

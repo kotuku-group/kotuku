@@ -161,6 +161,7 @@
       <comment>Limits the characters allowed on each logical line during editing.</comment>
       <access read="G" write="S">Get/Set</access>
       <type>INT</type>
+      <range min="0" minInclusive="1">[0,)</range>
       <description>
 <p>CharLimit sets the maximum number of characters on each logical line, counted in UTF-8 characters rather than bytes. The limit applies to each line separately, not to the text as a whole.  Use <fl>LineLimit</fl> to restrict the number of lines.</p>
 <p>The limit applies to keyboard input and to pastes made through the <action>Clipboard</action> action.  If an edit would exceed the limit, the line is cut off at the limit and any characters past that point are discarded.  Deletions are always permitted.</p>
@@ -193,6 +194,7 @@
       <comment>The current column position of the cursor.</comment>
       <access read="G" write="S">Get/Set</access>
       <type>INT</type>
+      <range min="0" minInclusive="1">[0,)</range>
     </field>
 
     <field>
@@ -200,6 +202,7 @@
       <comment>The current line position of the cursor.</comment>
       <access read="G" write="S">Get/Set</access>
       <type>INT</type>
+      <range min="0" minInclusive="1">[0,)</range>
     </field>
 
     <field>
@@ -379,6 +382,7 @@ font size in points.  <code>none</code> uses the value of the named style or fon
       <comment>Overrides the distance between the baselines of consecutive lines.</comment>
       <access read="G" write="S">Get/Set</access>
       <type>UNIT</type>
+      <range min="0" minInclusive="1">[0,)</range>
       <description>
 <p>LineHeight replaces the font's natural line pitch.  A number is a distance in pixels and a scaled value is relative to <fl>FontSize</fl>, for example <code>145%</code> is 1.45 times the font size and follows any change to it.  The default of zero uses the natural pitch of the font.  Negative values are not permitted.</p>
 <p>The pitch is rounded to a whole number of pixels and has a minimum of 1.  The first baseline remains at <fl>Y</fl>, so the setting does not move the first line.  <fl>LineSpacing</fl> reports the resulting pitch.</p>
@@ -411,6 +415,7 @@ font size in points.  <code>none</code> uses the value of the named style or fon
       <comment>Overrides the thickness of text decoration lines.</comment>
       <access read="G" write="S">Get/Set</access>
       <type>UNIT</type>
+      <range min="0" minInclusive="1">[0,)</range>
       <description>
 <p>A number is a thickness in pixels and a scaled value is relative to <fl>FontSize</fl>.  The field corresponds to the <code>lineWeight</code> key of <fl>MergeStyle</fl>, where a scaled value uses the <code>em</code> unit.  Zero restores the font's own thickness and removes the key from <fl>MergeStyle</fl>.  Negative values are rejected with <code>ERR::OutOfRange</code>.</p>
 <p>Decorations are rendered for scalable text, including guide paths and transitions, and for straight bitmap text. Scalable text uses an explicit thickness without rounding; bitmap fonts round the thickness to whole pixels. Bitmap thickness and the default scalable thickness are at least one pixel.  Underlines grow downward from their top edge, overlines grow upward from their bottom edge, and strikeout lines retain their centre to the nearest pixel for bitmap fonts.</p>
@@ -467,6 +472,7 @@ font size in points.  <code>none</code> uses the value of the named style or fon
       <comment>Additional distance between paragraphs.</comment>
       <access read="G" write="S">Get/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1">[0,)</range>
       <description>
 <p>ParagraphSpacing adds a fixed distance in pixels after each hard line break, on top of the normal distance between baselines.  Lines created by word-wrapping are unaffected, and no space is added after the last line.  The default of zero adds no spacing.  Negative values are not permitted.</p>
 <p>The distance is rounded to a whole number of pixels when applied, so that baselines stay on the pixel grid.  It is applicable to both scalable and bitmap fonts, and has no effect on guide paths.</p>
@@ -618,6 +624,7 @@ font size in points.  <code>none</code> uses the value of the named style or fon
       <comment>Defines the level of boldness in the text.</comment>
       <access read="G" write="S">Get/Set</access>
       <type>INT</type>
+      <range min="1" minInclusive="1" max="1000" maxInclusive="1">[1,1000]</range>
       <description>
 <p>The Weight is equivalent to the CSS <code>font-weight</code> value, ranging from 1 to 1000.  The default of 400 renders text in its normal state.  Lower values such as 300 render light text, while higher values such as 700 render bold text.</p>
 <p>For variable fonts, the Weight sets the <code>wght</code> axis and takes precedence over the weight of a named <fl>FontStyle</fl>.  A <code>weight</code> descriptor in the <fl>FontStyle</fl> takes precedence over the Weight.  For other fonts, the Weight is used to choose the nearest matching file of the family.</p>

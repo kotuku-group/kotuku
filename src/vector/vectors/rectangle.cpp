@@ -304,6 +304,7 @@ static ERR VECTORRECTANGLE_SET_Corners(extVectorRectangle *Self, std::span<const
 
 -FIELD-
 CornerX: Specifies the size of rounded corners on the horizontal axis.
+Range: [0,1000]
 
 The corners of a rectangle can be rounded by setting the CornerX and CornerY values.  Each value is interpreted as a
 radius along the relevant axis.  A value of zero (the default) turns off this feature.
@@ -329,6 +330,7 @@ static ERR VECTORRECTANGLE_SET_CornerX(extVectorRectangle *Self, Unit &Value)
 
 -FIELD-
 CornerY: Specifies the size of rounded corners on the vertical axis.
+Range: [0,1000]
 
 The corners of a rectangle can be rounded by setting the CornerX and CornerY values.  Each value is interpreted as a
 radius along the relevant axis.  A value of zero (the default) turns off this feature.

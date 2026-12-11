@@ -270,18 +270,21 @@ static ERR AUDIOREVERB_Init(extAudioReverb *Self)
 
 -FIELD-
 Damping: How much faster high frequencies decay than low frequencies, as a percentage.
+Range: [0,100]
 
 The range is 0 to 100% and the default is 50%.  This field mirrors the `damping` schema key.  To change it together with
 other parameters in a single step, use @AudioEffect.Batch().
 
 -FIELD-
 Decay: The time, in milliseconds, for the reverberation to fall by 60 dB at low frequencies.
+Range: [100,20000]
 
 The range is 100 to 20000 ms and the default is 1500 ms.  This field mirrors the `decay` schema key.  To change it
 together with other parameters in a single step, use @AudioEffect.Batch().
 
 -FIELD-
 Diffusion: The density of the reflections, as a percentage.
+Range: [0,100]
 
 The range is 0 to 100% and the default is 70%.  Low values produce distinct echoes and high values a smooth wash.  This
 field mirrors the `diffusion` schema key.  To change it together with other parameters in a single step, use
@@ -289,30 +292,35 @@ field mirrors the `diffusion` schema key.  To change it together with other para
 
 -FIELD-
 EarlyLength: The time, in milliseconds, from the first to the last early reflection.
+Range: [5,100]
 
 The range is 5 to 100 ms and the default is 30 ms.  This field mirrors the `early_length` schema key.  To change it
 together with other parameters in a single step, use @AudioEffect.Batch().
 
 -FIELD-
 EarlyLevel: The level of the early reflections in the wet output, as a percentage.
+Range: [0,100]
 
 The range is 0 to 100% and the default is 0%.  Zero disables the early reflections.  This field mirrors the
 `early_level` schema key.  To change it together with other parameters in a single step, use @AudioEffect.Batch().
 
 -FIELD-
 Mix: The proportion of reverberation in the output, as a percentage.
+Range: [0,100]
 
 The range is 0 to 100% and the default is 20%.  Zero leaves the input unchanged.  This field mirrors the `mix` schema
 key.  To change it together with other parameters in a single step, use @AudioEffect.Batch().
 
 -FIELD-
 PreDelay: The gap, in milliseconds, before the input reaches the reverberation.
+Range: [0,250]
 
 The range is 0 to 250 ms and the default is 20 ms.  This field mirrors the `pre_delay` schema key.  To change it
 together with other parameters in a single step, use @AudioEffect.Batch().
 
 -FIELD-
 Size: The scale of the simulated room, as a percentage.
+Range: [0,100]
 
 The range is 0 to 100% and the default is 50%.  Larger rooms space their reflections further apart.  This field mirrors
 the `size` schema key.  To change it together with other parameters in a single step, use @AudioEffect.Batch().

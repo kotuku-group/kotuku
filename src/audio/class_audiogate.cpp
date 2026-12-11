@@ -273,18 +273,21 @@ static ERR AUDIOGATE_Init(extAudioGate *Self)
 
 -FIELD-
 Attack: The time constant, in milliseconds, with which the gate opens.
+Range: [0.1,100]
 
 The range is 0.1 to 100 ms and the default is 2 ms.  This field mirrors the `attack` schema key.  To change it together
 with other parameters in a single step, use @AudioEffect.Batch().
 
 -FIELD-
 Hold: The time, in milliseconds, for which the gate remains open after the level falls below the closing threshold.
+Range: [0,1000]
 
 The range is 0 to 1000 ms and the default is 50 ms.  This field mirrors the `hold` schema key.  To change it together
 with other parameters in a single step, use @AudioEffect.Batch().
 
 -FIELD-
 Hysteresis: How far, in decibels, the detector level must fall below the threshold before the gate closes.
+Range: [0,24]
 
 The range is 0 to 24 dB and the default is 3 dB.  This field mirrors the `hysteresis` schema key.  To change it together
 with other parameters in a single step, use @AudioEffect.Batch().
@@ -298,12 +301,14 @@ The default is `GTM::EXPANDER`.  This field mirrors the `mode` schema key, which
 
 -FIELD-
 Range: The maximum attenuation, in decibels.
+Range: [0,90]
 
 The range is 0 to 90 dB and the default is 60 dB.  Zero disables the effect.  This field mirrors the `range` schema key.
 To change it together with other parameters in a single step, use @AudioEffect.Batch().
 
 -FIELD-
 Ratio: The expansion slope below the threshold.
+Range: [1,20]
 
 The range is 1 to 20 and the default is 2.  At 2, every decibel that the signal falls below the threshold adds a decibel
 of attenuation.  A ratio of 1 disables expansion.  The ratio is ignored when #Mode is `GTM::GATE`.  This field mirrors
@@ -311,12 +316,14 @@ the `ratio` schema key.  To change it together with other parameters in a single
 
 -FIELD-
 Release: The time constant, in milliseconds, with which the gate closes.
+Range: [5,2000]
 
 The range is 5 to 2000 ms and the default is 150 ms.  This field mirrors the `release` schema key.  To change it
 together with other parameters in a single step, use @AudioEffect.Batch().
 
 -FIELD-
 Threshold: The detector level, in dBFS, at which the gate opens.
+Range: [-90,0]
 
 The range is -90 to 0 dBFS and the default is -45 dBFS.  This field mirrors the `threshold` schema key.  To change it
 together with other parameters in a single step, use @AudioEffect.Batch().

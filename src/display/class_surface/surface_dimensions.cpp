@@ -226,6 +226,7 @@ static ERR SET_MaxWidth(extSurface *Self, int Value)
 
 -FIELD-
 MinHeight: Prevents the height of a surface object from shrinking beyond a certain value.
+Range: [1,)
 
 Set `MinHeight` to limit the minimum height that can be applied through resizing.  #Resize() cannot shrink the surface
 below this value.
@@ -247,6 +248,7 @@ static ERR SET_MinHeight(extSurface *Self, int Value)
 
 -FIELD-
 MinWidth: Prevents the width of a surface object from shrinking beyond a certain value.
+Range: [1,)
 
 Set `MinWidth` to limit the minimum width that can be applied through resizing.  #Resize() cannot shrink the surface
 below this value.

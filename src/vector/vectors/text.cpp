@@ -1024,6 +1024,7 @@ static ERR TEXT_SET_CaretFill(extVectorText *Self, const std::string_view &Value
 /*********************************************************************************************************************
 -FIELD-
 CharLimit: Limits the characters allowed on each logical line during editing.
+Range: [0,)
 
 CharLimit sets the maximum number of characters on each logical line, counted in UTF-8 characters rather than bytes.
 The limit applies to each line separately, not to the text as a whole.  Use #LineLimit to restrict the number of lines.
@@ -1055,6 +1056,7 @@ static ERR TEXT_SET_CharLimit(extVectorText *Self, int Value)
 /*********************************************************************************************************************
 -FIELD-
 CursorColumn: The current column position of the cursor.
+Range: [0,)
 
 *********************************************************************************************************************/
 
@@ -1076,6 +1078,7 @@ static ERR TEXT_SET_CursorColumn(extVectorText *Self, int Value)
 /*********************************************************************************************************************
 -FIELD-
 CursorRow: The current line position of the cursor.
+Range: [0,)
 
 *********************************************************************************************************************/
 
@@ -1808,6 +1811,7 @@ static ERR TEXT_SET_LetterSpacing(extVectorText *Self, Unit &Value)
 /*********************************************************************************************************************
 -FIELD-
 LineWeight: Overrides the thickness of text decoration lines.
+Range: [0,)
 
 A number is a thickness in pixels and a scaled value is relative to #FontSize.  The field corresponds to the
 `lineWeight` key of #MergeStyle, where a scaled value uses the `em` unit.  Zero restores the font's own thickness and
@@ -1849,6 +1853,7 @@ static ERR TEXT_SET_LineWeight(extVectorText *Self, Unit &Value)
 /*********************************************************************************************************************
 -FIELD-
 LineHeight: Overrides the distance between the baselines of consecutive lines.
+Range: [0,)
 
 LineHeight replaces the font's natural line pitch.  A number is a distance in pixels and a scaled value is relative to
 #FontSize, for example `145%` is 1.45 times the font size and follows any change to it.  The default of zero uses the
@@ -1997,6 +2002,7 @@ static ERR TEXT_SET_OnCursorMove(extVectorText *Self, FUNCTION *Value)
 /*********************************************************************************************************************
 -FIELD-
 ParagraphSpacing: Additional distance between paragraphs.
+Range: [0,)
 
 ParagraphSpacing adds a fixed distance in pixels after each hard line break, on top of the normal distance between
 baselines.  Lines created by word-wrapping are unaffected, and no space is added after the last line.  The default of
@@ -2562,6 +2568,7 @@ static ERR TEXT_GET_WrappedLines(extVectorText *Self, int *Value)
 /*********************************************************************************************************************
 -FIELD-
 Weight: Defines the level of boldness in the text.
+Range: [1,1000]
 
 The Weight is equivalent to the CSS `font-weight` value, ranging from 1 to 1000.  The default of 400 renders text in
 its normal state.  Lower values such as 300 render light text, while higher values such as 700 render bold text.

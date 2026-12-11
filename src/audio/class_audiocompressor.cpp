@@ -248,24 +248,28 @@ static ERR AUDIOCOMPRESSOR_Init(extAudioCompressor *Self)
 
 -FIELD-
 Attack: The time constant, in milliseconds, with which gain reduction increases.
+Range: [0.1,200]
 
 The range is 0.1 to 200 ms and the default is 10 ms.  This field mirrors the `attack` schema key.  To change it together
 with other parameters in a single step, use @AudioEffect.Batch().
 
 -FIELD-
 Knee: The width, in decibels, of a soft transition centred on the threshold.
+Range: [0,24]
 
 The range is 0 to 24 dB and the default is 6 dB.  Zero selects a hard knee.  This field mirrors the `knee` schema key.
 To change it together with other parameters in a single step, use @AudioEffect.Batch().
 
 -FIELD-
 Makeup: Gain, in decibels, applied to the compressed signal to restore its loudness.
+Range: [-24,24]
 
 The range is -24 to 24 dB and the default is 0 dB.  This field mirrors the `makeup` schema key.  To change it together
 with other parameters in a single step, use @AudioEffect.Batch().
 
 -FIELD-
 Mix: The proportion of compressed signal in the output, as a percentage.
+Range: [0,100]
 
 The range is 0 to 100% and the default is 100%.  Lower values provide parallel compression and zero leaves the input
 unchanged.  This field mirrors the `mix` schema key.  To change it together with other parameters in a single step, use
@@ -273,18 +277,21 @@ unchanged.  This field mirrors the `mix` schema key.  To change it together with
 
 -FIELD-
 Ratio: The ratio of the input level to the output level above the threshold.
+Range: [1,20]
 
 The range is 1 to 20 and the default is 4.  A ratio of 1 disables compression.  This field mirrors the `ratio` schema
 key.  To change it together with other parameters in a single step, use @AudioEffect.Batch().
 
 -FIELD-
 Release: The time constant, in milliseconds, with which gain reduction recovers.
+Range: [5,2000]
 
 The range is 5 to 2000 ms and the default is 100 ms.  This field mirrors the `release` schema key.  To change it
 together with other parameters in a single step, use @AudioEffect.Batch().
 
 -FIELD-
 Threshold: The detector level, in dBFS, above which the signal is compressed.
+Range: [-60,0]
 
 The range is -60 to 0 dBFS and the default is -18 dBFS.  This field mirrors the `threshold` schema key.  To change it
 together with other parameters in a single step, use @AudioEffect.Batch().

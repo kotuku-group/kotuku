@@ -469,6 +469,7 @@ static ERR AUDIOEQUALISER_SET_Bands(extAudioEqualiser *Self, std::span<const Aud
 
 -FIELD-
 Gain: Output trim in decibels, applied after all bands.
+Range: [-48,48]
 
 The range is -48 to 48 dB and the default is 0 dB.  This field mirrors the `gain` schema key.  To change it together
 with other parameters in a single step, use @AudioEffect.Batch().
@@ -485,6 +486,7 @@ static ERR AUDIOEQUALISER_GET_Gain(extAudioEqualiser *Self, double *Value)
 
 -FIELD-
 ListeningLevel: The playback level, in decibels relative to the reference level, used for loudness compensation.
+Range: [-60,0]
 
 The range is -60 to 0 dB and the default is -20 dB.  Set it from the application's volume control; lower levels
 receive more bass and treble, and compensation is flat at 0 dB.  The value has no effect unless #Loudness is enabled.
@@ -503,6 +505,7 @@ static ERR AUDIOEQUALISER_GET_ListeningLevel(extAudioEqualiser *Self, double *Va
 
 -FIELD-
 Loudness: Enables equal-loudness compensation.
+Range: [0,1]
 
 Set to 1 to restore the bass and treble that the ear loses when playback is quiet, according to #ListeningLevel.  The
 default is 0 (disabled).  This field mirrors the `loudness` schema key.  To change it together with other parameters

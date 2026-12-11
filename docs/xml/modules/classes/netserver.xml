@@ -113,6 +113,7 @@
       <comment>The maximum number of connections that can be queued against the socket.</comment>
       <access read="R" write="I">Read/Init</access>
       <type>INT</type>
+      <range min="0" minInclusive="1">[0,)</range>
       <description>
 <p>Incoming TCP connections to NetServer objects are queued until they are accepted by the object.  Setting the Backlog adjusts the maximum number of connections on the queue, which otherwise defaults to 10.</p>
 <p>If the backlog is exceeded, subsequent connections to the socket should expect a connection refused error.</p>
@@ -124,6 +125,7 @@
       <comment>The maximum number of clients (unique IP addresses) that can be connected to a NetServer.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>INT</type>
+      <range min="0" minInclusive="1">[0,)</range>
       <description>
 <p>The ClientLimit value limits the maximum number of IP addresses that can be connected to the socket at any one time. For socket limits per client, see the <fl>SocketLimit</fl> field.</p>
       </description>
@@ -141,6 +143,7 @@
       <comment>The maximum number of TCP connections accepted during a one-second window.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>INT</type>
+      <range min="0" minInclusive="1">[0,)</range>
       <description>
 <p>The limit is applied independently to each NetServer and defaults to 100 connections per second.  Connections above the limit are accepted and immediately closed.  Set ConnectionRateLimit to zero to disable rate limiting.  Changing the value starts a new measurement window.  Negative values are invalid.</p>
       </description>
@@ -171,6 +174,7 @@
       <comment>The maximum number of sockets that can be connected from a single client IP address.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>INT</type>
+      <range min="0" minInclusive="1">[0,)</range>
       <description>
 <p>The SocketLimit value limits how many simultaneous ClientSocket connections may be opened by one NetClient record.</p>
       </description>

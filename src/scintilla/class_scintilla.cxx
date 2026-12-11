@@ -3390,6 +3390,7 @@ static ERR SET_FontStyle(extScintilla *Self, const std::string_view &Value)
 
 -FIELD-
 LeftMargin: The amount of white-space at the left side of the page.
+Range: [0,100]
 
 The margin is expressed in the units of the #View, and is scaled with the content if the host is scaled.
 
@@ -3626,6 +3627,7 @@ static ERR SET_Path(extScintilla *Self, const std::string_view &Value)
 
 -FIELD-
 RightMargin: Defines the amount of white-space at the right side of the page.
+Range: [0,100]
 
 The margin is expressed in the units of the #View, and is scaled with the content if the host is scaled.
 
@@ -3899,6 +3901,7 @@ static ERR SET_EOLMode(extScintilla *Self, SCEOL Value)
 
 -FIELD-
 IndentWidth: Indentation width in fixed-width character columns, independently of tab stops.
+Range: [0,200]
 
 Sets the width of one indentation level, which determines how far keyboard indentation commands indent and outdent
 lines and the spacing of #IndentationGuides.  This allows indentation to differ from #TabWidth, which continues to
@@ -3956,6 +3959,9 @@ static ERR SET_IndentationGuides(extScintilla *Self, SCGUIDE Value)
 
 -FIELD-
 TabWidth: The width of tab stops in the document, measured as fixed-width characters.
+Range: [1,200]
+
+Values greater than 200 are clamped to 200.
 
 *********************************************************************************************************************/
 

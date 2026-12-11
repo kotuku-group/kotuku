@@ -44,6 +44,7 @@ static ERR GRADIENTCONIC_SET_CY(extGradientConic *Self, Unit &Value)
 /*********************************************************************************************************************
 -FIELD-
 Radius: The radius of the gradient.
+Range: [0,)
 
 The radius of the conic gradient can be defined as a fixed unit or scaled relative to its container.  A default
 radius of 50% applies if this field is not set.
@@ -64,6 +65,7 @@ static ERR GRADIENTCONIC_SET_Radius(extGradientConic *Self, Unit &Value)
 /*********************************************************************************************************************
 -FIELD-
 Span: Defines the angular size of one conic gradient cycle.
+Range: (0,1]
 
 The span is normalised so that `1.0` equals 360 degrees.  Values smaller than `1.0` define a partial angular cycle
 for @Gradient.SpreadMethod modes that can repeat, reflect or clip the gradient.  The default value is `1.0`.

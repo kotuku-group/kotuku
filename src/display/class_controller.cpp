@@ -61,21 +61,27 @@ static ERR CONTROLLER_Query(objController *Self)
 
 -FIELD-
 LeftTrigger: Left trigger value between 0.0 and 1.0.
+Range: [0,1]
 
 -FIELD-
 RightTrigger: Right trigger value between 0.0 and 1.0.
+Range: [0,1]
 
 -FIELD-
 LeftStickX: Left analog stick value for X axis, between -1.0 and 1.0.
+Range: [-1,1]
 
 -FIELD-
 LeftStickY: Left analog stick value for Y axis, between -1.0 and 1.0.
+Range: [-1,1]
 
 -FIELD-
 RightStickX: Right analog stick value for X axis, between -1.0 and 1.0.
+Range: [-1,1]
 
 -FIELD-
 RightStickY: Right analog stick value for Y axis, between -1.0 and 1.0.
+Range: [-1,1]
 
 -FIELD-
 Buttons: Button values expressed as bit-fields.
@@ -99,6 +105,7 @@ Read #TotalPorts to get the maximum number of controller ports.
 
 -FIELD-
 TotalPorts: Reports the number of controller ports that should be scanned.
+Range: [0,)
 
 Port values range from zero to `TotalPorts - 1`.  Some platforms, including Linux and Windows, may expose sparse
 controller indices, so an individual port in that range can fail to query if its device is not currently connected.

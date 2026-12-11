@@ -415,6 +415,7 @@ static ERR CELLULARFX_SET_Angle(extCellularFX *Self, double Value)
 
 -FIELD-
 Anisotropy: Elongates the cells along individually seeded axes.
+Range: [0,1]
 
 Each feature has a seeded axis at an angle in [0, 180) degrees relative to the lattice axes.  Before applying the
 metric, the displacement from the feature is compressed along that axis and expanded across it by the same factor.
@@ -438,6 +439,7 @@ static ERR CELLULARFX_SET_Anisotropy(extCellularFX *Self, double Value)
 
 -FIELD-
 CellHeight: The vertical spacing of the base lattice.
+Range: (0,)
 
 The value must be finite and greater than zero.  A percentage refers to the height of the filter region.  The
 default is 12.5%, which gives eight rows of cells within the filter region.
@@ -455,6 +457,7 @@ static ERR CELLULARFX_SET_CellHeight(extCellularFX *Self, Unit &Value)
 
 -FIELD-
 CellWidth: The horizontal spacing of the base lattice.
+Range: (0,)
 
 The value must be finite and greater than zero.  A percentage refers to the width of the filter region.  The default
 is 12.5%, which gives eight columns of cells within the filter region.
@@ -491,6 +494,7 @@ static ERR CELLULARFX_SET_ColourMap(extCellularFX *Self, const std::string_view 
 
 -FIELD-
 HeightMax: The highest seeded feature height, for the `WEIGHTED` and `PEAKS` modes.
+Range: [-4,4]
 
 Each feature is given a height between #HeightMin and HeightMax, in cell units.  The value must lie in the range
 [-4, 4] and defaults to 1.  If HeightMax is lower than #HeightMin, the two are swapped when drawing.
@@ -506,6 +510,7 @@ static ERR CELLULARFX_SET_HeightMax(extCellularFX *Self, double Value)
 
 -FIELD-
 HeightMin: The lowest seeded feature height, for the `WEIGHTED` and `PEAKS` modes.
+Range: [-4,4]
 
 The value must lie in the range [-4, 4] and defaults to 0.  See #HeightMax.
 
@@ -520,6 +525,7 @@ static ERR CELLULARFX_SET_HeightMin(extCellularFX *Self, double Value)
 
 -FIELD-
 Jitter: The maximum displacement of each feature from its cell centre, as a fraction of the cell.
+Range: [0,1]
 
 A value of 0 places every feature at its cell centre, giving a regular grid of square or rectangular cells.  A value
 of 1, the default, allows a feature to lie anywhere within its cell.  The value must lie in the range [0, 1].
@@ -535,6 +541,7 @@ static ERR CELLULARFX_SET_Jitter(extCellularFX *Self, double Value)
 
 -FIELD-
 Lacunarity: The frequency multiplier between octaves.
+Range: [1,8]
 
 Each octave samples the lattice Lacunarity times more finely than the previous one.  The value must lie in the range
 [1, 8] and defaults to 2.  A periodic pattern of more than one octave requires an integer value, or the effect will
@@ -551,6 +558,7 @@ static ERR CELLULARFX_SET_Lacunarity(extCellularFX *Self, double Value)
 
 -FIELD-
 Octaves: The number of independently seeded layers.
+Range: [1,12]
 
 Each octave is sampled at #Lacunarity times the frequency of the previous one and weighted by #Persistence relative
 to it.  The weighted sum is divided by the total weight, so several octaves stay within the range of one.  The value
@@ -636,6 +644,7 @@ static ERR CELLULARFX_SET_OutputMode(extCellularFX *Self, FOM Value)
 
 -FIELD-
 PeriodX: Repeats the pattern horizontally after this number of base cells.
+Range: [0,1048576]
 
 The pattern repeats exactly every `PeriodX * CellWidth`, with no seam.  The value must lie in the range [0, 1048576],
 and 0, the default, disables horizontal repetition.  A periodic pattern cannot be rotated, and a periodic pattern of
@@ -653,6 +662,7 @@ static ERR CELLULARFX_SET_PeriodX(extCellularFX *Self, int Value)
 
 -FIELD-
 PeriodY: Repeats the pattern vertically after this number of base cells.
+Range: [0,1048576]
 
 The value must lie in the range [0, 1048576], and 0, the default, disables vertical repetition.  See #PeriodX.
 
@@ -668,6 +678,7 @@ static ERR CELLULARFX_SET_PeriodY(extCellularFX *Self, int Value)
 
 -FIELD-
 Persistence: The weight of each octave relative to the previous one.
+Range: [0,1]
 
 Octave `k` is weighted by `Persistence^k`.  The value must lie in the range [0, 1] and defaults to 0.5.  A value of 0
 leaves only the first octave.
@@ -697,6 +708,7 @@ static ERR CELLULARFX_SET_Seed(extCellularFX *Self, int64_t Value)
 
 -FIELD-
 Smoothness: Softens cellular contours and blends neighbouring cell values.
+Range: [0,1]
 
 A value of 0, the default, gives sharp Voronoi cells.  Higher values replace the nearest-feature selection with a
 smooth minimum over nearby features, removing the creases where cells meet.  The blending scale grows with the value

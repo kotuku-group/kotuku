@@ -1090,6 +1090,7 @@ must use the same `DATA::DEVICE_INPUT` format accepted by #DataFeed().
 
 -FIELD-
 MaxSpeed: Restricts the maximum speed of a pointer's movement.
+Range: [2,200]
 
 This field limits the maximum relative movement applied to the pointer during a single update.  Values assigned to the
 field are clamped to the supported range.

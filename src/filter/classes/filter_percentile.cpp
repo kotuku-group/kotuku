@@ -724,6 +724,7 @@ static ERR PERCENTILEFX_SET_KernelShape(extPercentileFX *Self, MKS Value)
 
 -FIELD-
 Percentile: Selects the rank of the output value within its neighbourhood.
+Range: [0,100]
 
 The value is in the range 0 to 100 and defaults to 50.  0 selects the smallest sample, 50 the median and 100 the
 largest.  For a neighbourhood of `N` samples, the sample at zero-based index `floor(Percentile / 100 * (N - 1) + 0.5)`

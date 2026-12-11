@@ -426,6 +426,7 @@ static ERR GABORFX_SET_Angle(extGaborFX *Self, double Value)
 
 -FIELD-
 AngleJitter: The maximum random deviation of each impulse from the base direction, in degrees.
+Range: [0,90]
 
 Each impulse is rotated by a random amount of up to AngleJitter degrees either side of #Angle.  The value must lie
 in the range [0, 90] and defaults to 0.  Low values give a natural variation to grain and brushed finishes, and 90
@@ -463,6 +464,7 @@ static ERR GABORFX_SET_ColourMap(extGaborFX *Self, const std::string_view &Value
 
 -FIELD-
 Density: The mean number of kernels that overlap each point.
+Range: [1,256]
 
 The value must lie in the range [1, 256] and defaults to 32.  `GABOR` and `AMPLITUDE` output is normalised against
 the density, so changing it does not change the contrast.  Low values give a sparse texture in which individual
@@ -557,6 +559,7 @@ static ERR GABORFX_SET_FieldMode(extGaborFX *Self, GBF Value)
 
 -FIELD-
 FieldStrength: Blends the field direction with the base #Angle.
+Range: [0,1]
 
 A value of 1, the default, follows the field, and 0 ignores it and gives the straight stripes of #Angle.  The value
 must lie in the range [0, 1].
@@ -610,6 +613,7 @@ static ERR GABORFX_SET_FieldType(extGaborFX *Self, VSF Value)
 
 -FIELD-
 KernelCycles: The radius of each kernel's window, in base wavelengths.
+Range: [0.5,16]
 
 The value must lie in the range [0.5, 16] and defaults to 2.  Each kernel is a sinusoid inside a Gaussian window that
 falls to zero at this radius.  Low values hold few crests per kernel and give short, broken grain with a broad range
@@ -710,6 +714,7 @@ static ERR GABORFX_SET_OutputMode(extGaborFX *Self, FOM Value)
 
 -FIELD-
 PeriodX: Repeats the pattern horizontally after this distance.
+Range: [0,)
 
 The pattern repeats exactly every PeriodX from #OriginX, with no seam, at any #Angle.  A percentage refers to the
 width of the filter region.  The value must be finite and not negative, and 0, the default, disables horizontal
@@ -732,6 +737,7 @@ static ERR GABORFX_SET_PeriodX(extGaborFX *Self, Unit &Value)
 
 -FIELD-
 PeriodY: Repeats the pattern vertically after this distance.
+Range: [0,)
 
 A percentage refers to the height of the filter region.  The value must be finite and not negative, and 0, the
 default, disables vertical repetition.  See #PeriodX.
@@ -822,6 +828,7 @@ static ERR GABORFX_SET_Stops(extGaborFX *Self, std::span<const GradientStop> &Va
 
 -FIELD-
 StripeWidth: The fraction of each `PHASOR` period that is covered by the raised #Profile.
+Range: (0,1]
 
 The value must be greater than 0 and no more than 1, and defaults to 1.  The rest of each period has a height of 0,
 so lower values give narrow stripes separated by flat gaps.  With the `FLAT` profile the value is the fraction of
@@ -840,6 +847,7 @@ static ERR GABORFX_SET_StripeWidth(extGaborFX *Self, double Value)
 
 -FIELD-
 Wavelength: The base spacing between crests.
+Range: (0,)
 
 The value must be finite and greater than zero.  A percentage refers to the normalised diagonal of the filter region,
 `sqrt((width^2 + height^2) / 2)`.  The default is 4%.  #WavelengthJitter varies the wavelength of each impulse around
@@ -859,6 +867,7 @@ static ERR GABORFX_SET_Wavelength(extGaborFX *Self, Unit &Value)
 
 -FIELD-
 WavelengthJitter: The maximum random variation of each impulse's wavelength, in octaves.
+Range: [0,2]
 
 Each impulse scales #Wavelength by `2^u`, where `u` is chosen at random in the range [-WavelengthJitter,
 WavelengthJitter].  The value must lie in the range [0, 2] and defaults to 0.  A jitter of 1 allows wavelengths

@@ -46,6 +46,7 @@
       <comment>The radius of the gradient.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>UNIT</type>
+      <range min="0" minInclusive="1">[0,)</range>
       <description>
 <p>The radius of the conic gradient can be defined as a fixed unit or scaled relative to its container.  A default radius of 50% applies if this field is not set.</p>
       </description>
@@ -56,6 +57,7 @@
       <comment>Defines the angular size of one conic gradient cycle.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="0" max="1" maxInclusive="1">(0,1]</range>
       <description>
 <p>The span is normalised so that <code>1.0</code> equals 360 degrees.  Values smaller than <code>1.0</code> define a partial angular cycle for <class name="Gradient" field="SpreadMethod">Gradient.SpreadMethod</class> modes that can repeat, reflect or clip the gradient.  The default value is <code>1.0</code>.</p>
 <p>When <class name="Gradient" field="SpreadMethod">Gradient.SpreadMethod</class> is <code>PAD</code>, Span is ignored and the conic gradient renders as a full-turn gradient.</p>

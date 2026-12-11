@@ -124,6 +124,7 @@ result can be supplied to the normal map inputs of <class name="LightingFX">Ligh
       <comment>Multiplies the measured slope.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1">[0,)</range>
       <description>
 <p>The value must be finite and not negative, and defaults to 1.  Zero gives a flat result everywhere the input is covered.  This field accepts a parameter map.</p>
       </description>

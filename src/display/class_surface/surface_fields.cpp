@@ -180,6 +180,7 @@ static ERR SET_Modal(extSurface *Self, int Value)
 /*********************************************************************************************************************
 -FIELD-
 Opacity: Defines the translucency applied when drawing a surface.
+Range: [0,1]
 
 `Opacity` is expressed as a normalised multiplier.  The default value of `1.0` draws the surface as fully opaque.  Lower
 values make the surface more transparent.  Values outside the allowable range are clipped.

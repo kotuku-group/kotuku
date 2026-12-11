@@ -236,6 +236,7 @@
       <comment>Controls which CPU cores the process can run on.</comment>
       <access read="G" write="S">Get/Set</access>
       <type>INT64</type>
+      <range min="1" minInclusive="1">[1,)</range>
       <description>
 <p>The AffinityMask field sets the CPU affinity for the current process, determining which CPU cores the process is allowed to run on. This is expressed as a bitmask where each bit represents a CPU core (bit 0 = core 0, bit 1 = core 1, etc.).</p>
 <p>Setting CPU affinity is particularly useful for benchmarking applications where consistent performance timing is required, as it prevents the OS from moving the process between different CPU cores during execution.</p>

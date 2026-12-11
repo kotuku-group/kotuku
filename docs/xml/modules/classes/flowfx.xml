@@ -73,6 +73,7 @@
       <comment>Vertical spacing of the streamline seeding lattice.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>UNIT</type>
+      <range min="0" minInclusive="0">(0,)</range>
       <description>
 <p>Percentages refer to the height of the filter region.  The value must be finite and greater than zero, and defaults to <code>4%</code>.  Each cell receives <fl>Density</fl> candidate strands on average.  <fl>PeriodY</fl> counts whole cells of this height.  Ignored in <code>LIC</code> mode, except to size the period.</p>
       </description>
@@ -83,6 +84,7 @@
       <comment>Horizontal spacing of the streamline seeding lattice.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>UNIT</type>
+      <range min="0" minInclusive="0">(0,)</range>
       <description>
 <p>Percentages refer to the width of the filter region.  The value must be finite and greater than zero, and defaults to <code>4%</code>.  Each cell receives <fl>Density</fl> candidate strands on average.  <fl>PeriodX</fl> counts whole cells of this width.  Ignored in <code>LIC</code> mode, except to size the period.</p>
       </description>
@@ -129,6 +131,7 @@
       <comment>Average number of candidate strands in each seeding cell.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="16" maxInclusive="1">[0,16]</range>
       <description>
 <p>Fractional values accept a share of the candidates, so <code>0.5</code> seeds a strand in about half of the cells.  The value must lie in [0, 16] and defaults to 1.  A density of 0 produces empty output.  Raising the density adds strands without moving existing ones.  This control accepts a parameter map, which is sampled at each candidate's seed.  Ignored in <code>LIC</code> mode.  In <code>FOLDS</code> mode it is the fraction of each fold's length that is raised, where 1 or more raises every fold along its full length, and its parameter map is sampled at each pixel.</p>
       </description>
@@ -184,6 +187,7 @@
       <comment>Blends the field direction with the base <fl>Angle</fl>.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="1" maxInclusive="1">[0,1]</range>
       <description>
 <p>A value of 1 (the default) follows the field, and 0 ignores it and gives straight parallel flow along <fl>Angle</fl>.  The value must lie in [0, 1].  This control accepts a parameter map.</p>
 <p>Intermediate values add the field to the base direction in proportion to the field's local strength, so strands bend less where the field is weak and turn smoothly where it reverses.  The built-in field pulls as strongly as the base direction at its typical strength, and an external vector pulls in proportion to its length, so a unit vector pulls as strongly as the base direction.  Angles read in <code>INPUT_ANGLE</code> mode are unit vectors.</p>
@@ -217,6 +221,7 @@
       <comment>Distance over which folds rise and subside in <code>FOLDS</code> mode.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>UNIT</type>
+      <range min="0" minInclusive="0">(0,)</range>
       <description>
 <p>Percentages refer to the normalised diagonal of the filter region.  The value must be finite and greater than zero, and defaults to <code>40%</code>.  Each fold is raised over a <fl>Density</fl> fraction of its length and subsides elsewhere, through a smooth noise of this wavelength that differs for every fold.  Short lengths give scattered, crumpled wrinkles, and long lengths give folds that run across the region.  Only <code>FOLDS</code> mode uses this field.</p>
       </description>
@@ -227,6 +232,7 @@
       <comment>Maximum fractional random variation in strand height.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="1" maxInclusive="1">[0,1]</range>
       <description>
 <p>Each strand's peak height is <fl>PeakHeight</fl> scaled by a random factor within <code>1 ± HeightJitter</code>.  The value must lie in [0, 1] and defaults to 0.15.  Ignored in <code>LIC</code> mode.  In <code>FOLDS</code> mode each fold's depth is reduced by a random fraction of up to <code>HeightJitter</code>.</p>
       </description>
@@ -237,6 +243,7 @@
       <comment>Random displacement of each strand seed within its cell.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="1" maxInclusive="1">[0,1]</range>
       <description>
 <p>A value of 0 seeds strands at the centre of each cell, giving a regular grid, and 1 (the default) places them anywhere in the cell.  The value must lie in [0, 1].  Ignored in <code>LIC</code> mode.</p>
       </description>
@@ -247,6 +254,7 @@
       <comment>Frequency multiplier between octaves of the built-in field.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="1" minInclusive="1" max="8" maxInclusive="1">[1,8]</range>
       <description>
 <p>The value must lie in [1, 8] and defaults to 2.  It must be a whole number if <fl>Octaves</fl> is greater than 1 and the output is periodic.  Ignored when <fl>FieldMode</fl> reads an external field.</p>
       </description>
@@ -257,6 +265,7 @@
       <comment>Multiplies strand and cell dimensions between consecutive layers.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0.1" minInclusive="1" max="1" maxInclusive="1">[0.1,1]</range>
       <description>
 <p>In layer <code>L</code>, counting from zero, <code>LayerScale^L</code> multiplies <fl>CellWidth</fl>, <fl>CellHeight</fl>, <fl>StepLength</fl>, <fl>StrandWidth</fl> and <fl>PeakHeight</fl>.  Mapped widths and heights are scaled after sampling the map.  <fl>Density</fl> remains the number of candidate strands per cell, so halving cell dimensions gives roughly four times as many strands.</p>
 <p>The value must lie in [0.1, 1] and defaults to 0.5.  It applies when <fl>Layers</fl> is greater than 1 in <code>STREAMLINES</code> mode. Each layer must fit a whole number of cells into any period set by <fl>PeriodX</fl> or <fl>PeriodY</fl>.</p>
@@ -268,6 +277,7 @@
       <comment>Number of independently seeded streamline layers.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>INT</type>
+      <range min="1" minInclusive="1" max="8" maxInclusive="1">[1,8]</range>
       <description>
 <p>The value must lie in [1, 8] and defaults to 1.  Each successive layer uses <fl>LayerScale</fl> to produce a finer set of strands along the same direction field.  New layers preserve the strands in existing layers.  With <code>OVER</code> compositing, finer layers lie above coarser layers and <fl>Stacking</fl> orders the strands within each layer.  <code>LIC</code> ignores this field.</p>
       </description>
@@ -278,6 +288,7 @@
       <comment>Minimum distance between streamline centre lines.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>UNIT</type>
+      <range min="0" minInclusive="1">[0,)</range>
       <description>
 <p>The value is a finite, non-negative length in primitive units.  A value of <code>100%</code> equals the resolved <fl>StrandWidth</fl> of each layer before parameter maps and <fl>WidthJitter</fl> are applied.  Fixed lengths apply equally in every layer. The default is zero, which disables separation.  <code>LIC</code> ignores this field.</p>
 <p>With a positive value, each new strand stops in either direction before coming closer than this distance to an earlier strand in the same layer.  Acceptance follows <fl>Stacking</fl> order and requires processing the full filter region.  Choose a distance at least as large as the rendered strand width to keep similarly sized strands apart. <fl>PeriodX</fl> and <fl>PeriodY</fl> still repeat the seed lattice and built-in field, while strand acceptance depends on the full region.</p>
@@ -313,6 +324,7 @@ them, and <code>LINEAR</code> sharp pleats.</li>
       <comment>Number of noise octaves in the built-in field.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>INT</type>
+      <range min="1" minInclusive="1" max="8" maxInclusive="1">[1,8]</range>
       <description>
 <p>The value must lie in [1, 8] and defaults to 2.  Each octave adds detail at <fl>Lacunarity</fl> times the frequency and <fl>Persistence</fl> times the amplitude of the previous one.  Ignored when <fl>FieldMode</fl> reads an external field.</p>
       </description>
@@ -354,6 +366,7 @@ them, and <code>LINEAR</code> sharp pleats.</li>
       <comment>Nominal peak height of the strands.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1">[0,)</range>
       <description>
 <p>Height is measured at the centre of a strand's cross-section at its seed, before <fl>HeightJitter</fl> is applied.  <fl>Taper</fl> scales it along the strand.  In <code>LIC</code> and <code>FOLDS</code> modes the output is scaled to <code>[0, PeakHeight]</code>.  The value must be finite and zero or greater, and defaults to 1.  A height of 0 produces an empty height field.  This control accepts a parameter map.</p>
       </description>
@@ -364,6 +377,7 @@ them, and <code>LINEAR</code> sharp pleats.</li>
       <comment>Horizontal repeat period, in seeding cells.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>INT</type>
+      <range min="0" minInclusive="1" max="1048576" maxInclusive="1">[0,1048576]</range>
       <description>
 <p>A value greater than 0 repeats the seed lattice and built-in field every <code>PeriodX * CellWidth</code>.  This supports seamless tiling with <class name="TileFX">TileFX</class> when <fl>MinSeparation</fl> is disabled.  The value must lie in [0, 1048576] and defaults to 0, which disables wrapping.  For a built-in field, <code>PeriodX * CellWidth</code> must be a whole multiple of <fl>WavelengthX</fl>, and <fl>Lacunarity</fl> must be a whole number if <fl>Octaves</fl> is greater than 1.  In <code>STREAMLINES</code> mode, <code>PeriodX / LayerScale^L</code> must be a whole number in [1, 1048576] for every seeding layer <code>L</code>.  Otherwise drawing fails with <code>ERR::InvalidValue</code>.</p>
       </description>
@@ -374,6 +388,7 @@ them, and <code>LINEAR</code> sharp pleats.</li>
       <comment>Vertical repeat period, in seeding cells.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>INT</type>
+      <range min="0" minInclusive="1" max="1048576" maxInclusive="1">[0,1048576]</range>
       <description>
 <p>A value greater than 0 repeats the seed lattice and built-in field every <code>PeriodY * CellHeight</code>.  The value must lie in [0, 1048576] and defaults to 0, which disables wrapping.  The same conditions as <fl>PeriodX</fl> apply to <fl>WavelengthY</fl>.</p>
       </description>
@@ -384,6 +399,7 @@ them, and <code>LINEAR</code> sharp pleats.</li>
       <comment>Amplitude multiplier between octaves of the built-in field.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="1" maxInclusive="1">[0,1]</range>
       <description>
 <p>The value must lie in [0, 1] and defaults to 0.5.  Lower values give smoother flow.  Ignored when <fl>FieldMode</fl> reads an external field.</p>
       </description>
@@ -437,6 +453,7 @@ them, and <code>LINEAR</code> sharp pleats.</li>
       <comment>Distance moved along the field at each integration step.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>UNIT</type>
+      <range min="0" minInclusive="0">(0,)</range>
       <description>
 <p>Percentages refer to the normalised diagonal of the filter region.  The value must be finite and greater than zero, and defaults to <code>1%</code>.  A strand's length is approximately <code>Steps * StepLength</code>.  Shorter steps follow tight curves more accurately at a higher cost.</p>
       </description>
@@ -447,6 +464,7 @@ them, and <code>LINEAR</code> sharp pleats.</li>
       <comment>Number of integration steps for each strand.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>INT</type>
+      <range min="1" minInclusive="1" max="256" maxInclusive="1">[1,256]</range>
       <description>
 <p>The value must lie in [1, 256] and defaults to 24.  In <code>STREAMLINES</code> mode this is the nominal number of steps in each strand, varied by <fl>StepsJitter</fl>.  In <code>LIC</code> mode it is the number of steps traced in each direction from every pixel, so the kernel covers <code>2 * Steps * StepLength</code>.  The grain is sampled at most half a grain cell apart along the trace, with extra samples interpolated between steps, so a <fl>StepLength</fl> longer than the grain costs no extra field evaluations and does not alias.</p>
       </description>
@@ -457,6 +475,7 @@ them, and <code>LINEAR</code> sharp pleats.</li>
       <comment>Maximum fractional random variation in strand length.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="1" maxInclusive="1">[0,1]</range>
       <description>
 <p>Each strand's step count is <fl>Steps</fl> scaled by a random factor within <code>1 ± StepsJitter</code>.  The value must lie in [0, 1] and defaults to 0.25.  Ignored in <code>LIC</code> mode.</p>
       </description>
@@ -478,6 +497,7 @@ them, and <code>LINEAR</code> sharp pleats.</li>
       <comment>Nominal strand diameter, the grain scale in <code>LIC</code> mode, or the fold spacing in <code>FOLDS</code> mode.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>UNIT</type>
+      <range min="0" minInclusive="0">(0,)</range>
       <description>
 <p>Percentages refer to the normalised diagonal of the filter region.  The value must be finite and greater than zero, and defaults to <code>0.8%</code>.  In <code>STREAMLINES</code> mode this is the width of each strand at its seed, its widest point, before <fl>WidthJitter</fl> is applied.  <fl>Taper</fl> sets the width at the tips.  In <code>LIC</code> mode it is the size of the grain cells smeared along the field.  In <code>FOLDS</code> mode it is the distance between fold crests where the field moves at the speed of the base flow.  This control accepts a parameter map, whose percentages also refer to the normalised diagonal.</p>
       </description>
@@ -488,6 +508,7 @@ them, and <code>LINEAR</code> sharp pleats.</li>
       <comment>Width at the tips of each strand, as a fraction of its width at the seed.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="1" maxInclusive="1">[0,1]</range>
       <description>
 <p>Each strand is at its full <fl>StrandWidth</fl> at its seed and narrows towards its tips to <code>Taper</code> times that width, following the <fl>Easing</fl> curve, which is linear by default.  Height falls in proportion to width.  A value of 0 brings strands to a fine point, which suits grass blades and hair tips, and 1 (the default) keeps them at full width and height to rounded ends.  The value must lie in [0, 1].</p>
 <p>When <fl>Bidirectional</fl> is <code>FALSE</code>, the seed is the start of the strand, so the strand narrows from one end to the other. When <code>TRUE</code> (the default), the seed lies at the middle of the strand and both halves narrow towards their tips, giving a <code>Taper</code> to <fl>StrandWidth</fl> to <code>Taper</code> progression.  Ignored in <code>LIC</code> mode.</p>
@@ -499,6 +520,7 @@ them, and <code>LINEAR</code> sharp pleats.</li>
       <comment>Horizontal wavelength of the first octave of the built-in field.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>UNIT</type>
+      <range min="0" minInclusive="0">(0,)</range>
       <description>
 <p>Percentages refer to the width of the filter region.  The value must be finite and greater than zero, and defaults to <code>25%</code>.  Larger values give broader sweeps.  Ignored when <fl>FieldMode</fl> reads an external field.</p>
       </description>
@@ -509,6 +531,7 @@ them, and <code>LINEAR</code> sharp pleats.</li>
       <comment>Vertical wavelength of the first octave of the built-in field.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>UNIT</type>
+      <range min="0" minInclusive="0">(0,)</range>
       <description>
 <p>Percentages refer to the height of the filter region.  The value must be finite and greater than zero, and defaults to <code>25%</code>.  Ignored when <fl>FieldMode</fl> reads an external field.</p>
       </description>
@@ -519,6 +542,7 @@ them, and <code>LINEAR</code> sharp pleats.</li>
       <comment>Maximum fractional random variation in strand width.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="0.95" maxInclusive="1">[0,0.95]</range>
       <description>
 <p>Each strand's width is <fl>StrandWidth</fl> scaled by a random factor within <code>1 ± WidthJitter</code>.  The value must lie in [0, 0.95] and defaults to 0.2.  Ignored in <code>LIC</code> mode.</p>
       </description>

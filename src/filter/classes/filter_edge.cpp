@@ -584,6 +584,7 @@ static ERR EDGEFX_SET_OutputMode(extEdgeFX *Self, EOM Value)
 
 -FIELD-
 Strength: Multiplies the measured slope.
+Range: [0,)
 
 The value must be finite and not negative, and defaults to 1.  Zero gives a flat result everywhere the input is
 covered.  This field accepts a parameter map.

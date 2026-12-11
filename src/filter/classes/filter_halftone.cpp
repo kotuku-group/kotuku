@@ -865,6 +865,7 @@ field accepts per-dot parameter maps, and each map endpoint uses the same unit r
 
 -FIELD-
 DotScale: Multiplies the size of every dot.
+Range: [0,9]
 
 At the default of 1, dots at full tone have their nominal size, at which adjacent circles touch and `CELL` shapes fill
 their cells.  Values above 1 enlarge the dots so that they overlap, and 0 draws no dots.  For `LINE` dots, the scale
@@ -873,6 +874,7 @@ returned, and non-finite values are rejected with `ERR::InvalidValue`.  This fie
 
 -FIELD-
 Gamma: Exponent applied to the tone after polarity.
+Range: (0,)
 
 The tone, which ranges from 0 to 1, is raised to the power of Gamma before it is used to size the dot.  Values above 1
 reduce mid-tone dots and values below 1 enlarge them, while tones of 0 and 1 are unchanged.  The default of 1 leaves
@@ -935,6 +937,7 @@ The default is `SQUARE`.  #Spacing sets the distance between adjacent dot centre
 
 -FIELD-
 Modulation: Controls how strongly the tone affects the dot size.
+Range: [0,1]
 
 At the default of 1, dot size follows the tone fully.  At 0, every drawn dot has the same size, set by #DotScale, and
 the tone only decides whether a dot is drawn through #ThresholdMin and #ThresholdMax.  Values in between interpolate
@@ -943,6 +946,7 @@ values are rejected with `ERR::InvalidValue`.  This field accepts per-dot parame
 
 -FIELD-
 Opacity: Multiplies the opacity of each dot.
+Range: [0,1]
 
 The value is applied to the alpha of the ink, or of the sampled colour if #ColourSource is `SAMPLE`.  In `HEIGHT`
 output it scales the coverage that is written.  The default is 1, and 0 draws no dots.  The value must lie between 0
@@ -1021,6 +1025,7 @@ The default is `AREA`.  Sample mode applies to the tone and to `SAMPLE` colours 
 
 -FIELD-
 Shade: Mixes the colour of lighter-toned dots towards the paper colour.
+Range: [0,1]
 
 Each dot's colour is interpolated towards #PaperColour by Shade multiplied by one minus the tone.  Dots at full tone
 keep their colour, while low-tone dots take on more of the paper colour, which softens highlights.  Only the colour is
@@ -1036,6 +1041,7 @@ The default is `CIRCLE`.  Shapes are rotated with the lattice by #Angle and #Swi
 
 -FIELD-
 Spacing: The distance between adjacent dot centres.
+Range: (0,)
 
 Spacing sets the lattice pitch, which controls the coarseness of the screen.  The value is expressed in
 @VectorFilter.PrimitiveUnits, and a percentage refers to the normalised diagonal of the filter region.  The default is
@@ -1044,6 +1050,7 @@ Very small spacings over a large area can cause drawing to fail with `ERR::Alloc
 
 -FIELD-
 StrokeWidth: Draws the outline of each dot at this width instead of filling it.
+Range: [0,)
 
 The default of 0 fills the dots.  A positive width draws a stroke centred on the edge of each dot, so the stroke
 extends half its width either side of the edge.  The width is expressed in @VectorFilter.PrimitiveUnits, and a
@@ -1071,6 +1078,7 @@ swirl.  Non-finite values are rejected with `ERR::InvalidValue`.
 
 -FIELD-
 SwirlRadius: The distance from the origin at which the swirl falls to zero.
+Range: [0,)
 
 The twist applied by #Swirl decreases linearly from the origin and stops at this radius, beyond which the screen is
 not affected.  The radius is expressed in @VectorFilter.PrimitiveUnits, and a percentage refers to the normalised
@@ -1089,6 +1097,7 @@ static ERR HALFTONEFX_SET_SwirlRadius(extHalftoneFX *Self, Unit &Value)
 
 -FIELD-
 ThresholdMin: The lowest tone that produces a dot.
+Range: [0,1]
 
 Dots whose tone is below this value are not drawn.  Together with #ThresholdMax, this limits the screen to a band of
 tones; for example, a ThresholdMin of 0.1 removes the smallest dots from highlights.  The tone is compared after
@@ -1108,6 +1117,7 @@ static ERR HALFTONEFX_SET_ThresholdMin(extHalftoneFX *Self, double Value)
 
 -FIELD-
 ThresholdMax: The highest tone that produces a dot.
+Range: [0,1]
 
 Dots whose tone is above this value are not drawn.  The tone is compared after #Polarity, #Gamma and alpha are
 applied.  The value must lie between 0 and 1, otherwise `ERR::OutOfRange` is returned.  A value less than

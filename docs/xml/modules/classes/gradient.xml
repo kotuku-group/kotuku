@@ -71,6 +71,7 @@
       <comment>Applies a gamma curve to the gradient ramp.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="0">(0,)</range>
       <description>
 <p>Gamma remaps the completed colour ramp before <fl>Resolution</fl> is applied.  Values greater than <code>1.0</code> bias the ramp toward the first colour, while values between <code>0.0</code> and <code>1.0</code> bias it toward the last colour.  A value of <code>1.0</code> leaves the gradient unchanged.</p>
       </description>
@@ -127,6 +128,7 @@
       <comment>Affects the rate of change for colours in the gradient.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="1" maxInclusive="1">[0,1]</range>
       <description>
 <p>By default, the colours generated for a gradient will be spaced for a smooth transition between stops that maximise resolution.  The resolution can be reduced by setting the Resolution value to a fraction between 0 and 1.0.</p>
 <p>This divides the 256-entry colour table into blocks of <code>max(1, floor((1 - Resolution) * 256))</code> entries, giving about <code>1 / (1 - Resolution)</code> bands, and replaces each block with the root mean square of its sRGB-encoded colours and straight alpha.</p>

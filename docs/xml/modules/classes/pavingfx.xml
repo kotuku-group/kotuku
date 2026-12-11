@@ -104,6 +104,7 @@ widened by <fl>EdgeSoftness</fl> and shaped by <fl>EdgeProfile</fl>.</li>
       <comment>Width of the bevel transition inside each element edge, in pattern units.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>UNIT</type>
+      <range min="0" minInclusive="1">[0,)</range>
       <description>
 <p>The value must be finite and non-negative.  A percentage refers to the normalised diagonal of the filter region. Defaults to <code>1%</code>.  A value of 0 produces a vertical step from <fl>JointHeightValue</fl> to the element height.</p>
       </description>
@@ -114,6 +115,7 @@ widened by <fl>EdgeSoftness</fl> and shaped by <fl>EdgeProfile</fl>.</li>
       <comment>Maximum seeded per-element OKLCH chroma offset.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="0.4" maxInclusive="1">[0,0.4]</range>
       <description>
 <p>Each element receives a deterministic offset in <code>[-ChromaJitter, +ChromaJitter]</code>.  The value must lie in the range [0, 0.4] and defaults to 0.</p>
       </description>
@@ -134,6 +136,7 @@ widened by <fl>EdgeSoftness</fl> and shaped by <fl>EdgeProfile</fl>.</li>
       <comment>Radius of circular corner rounding on each element, in pattern units.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>UNIT</type>
+      <range min="0" minInclusive="1">[0,)</range>
       <description>
 <p>The value must be finite and non-negative.  A percentage refers to the normalised diagonal of the filter region. Defaults to 0 (sharp corners).  The radius is clamped to the distance from the centre to the nearest edge after subtracting the joint inset.  Polygonal layouts approximate the circular arcs with tangent segments.</p>
       </description>
@@ -165,6 +168,7 @@ widened by <fl>EdgeSoftness</fl> and shaped by <fl>EdgeProfile</fl>.</li>
       <comment>Width of the fringe over which elements blend into their joints, in pattern units.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>UNIT</type>
+      <range min="0" minInclusive="1">[0,)</range>
       <description>
 <p>By default, element edges are anti-aliased across one output pixel, which leaves a hard boundary between elements and joints when the pattern is magnified.  EdgeSoftness sets a minimum width for that transition.  Element coverage then ramps from 0 to 1 across a band of this width, centred on the element edge and shaped by <fl>EdgeProfile</fl>, so that in <code>COLOUR</code> mode the element colour blends into the joint colour.  The same widened coverage is produced in <code>MASK</code> mode. Use <fl>BevelWidth</fl> and <fl>BevelProfile</fl> to shape the relief in <code>HEIGHT</code> mode.</p>
 <p>The value must be finite and non-negative.  A percentage refers to the normalised diagonal of the filter region. Defaults to 0, which keeps the one-pixel edge.  The band is limited to the shortest element dimension.  If it is wider than <fl>JointWidth</fl>, no part of a joint shows the pure joint colour; keeping the fringe within <fl>BevelWidth</fl> aligns the colour transition with the bevelled relief.</p>
@@ -186,6 +190,7 @@ widened by <fl>EdgeSoftness</fl> and shaped by <fl>EdgeProfile</fl>.</li>
       <comment>The nominal element thickness, before rotation.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>UNIT</type>
+      <range min="0" minInclusive="0">(0,)</range>
       <description>
 <p>The value must be finite and greater than zero.  A percentage refers to the height of the filter region.  Defaults to <code>12.5%</code>.</p>
       </description>
@@ -216,6 +221,7 @@ widened by <fl>EdgeSoftness</fl> and shaped by <fl>EdgeProfile</fl>.</li>
       <comment>The nominal element length, before rotation.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>UNIT</type>
+      <range min="0" minInclusive="0">(0,)</range>
       <description>
 <p>The value must be finite and greater than zero.  A percentage refers to the width of the filter region.  Defaults to <code>25%</code>.</p>
       </description>
@@ -237,6 +243,7 @@ widened by <fl>EdgeSoftness</fl> and shaped by <fl>EdgeProfile</fl>.</li>
       <comment>Maximum seeded per-element height offset in <code>HEIGHT</code> mode.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="100" maxInclusive="1">[0,100]</range>
       <description>
 <p>Each element's interior height is offset by a deterministic value in <code>[-HeightJitter, +HeightJitter]</code>.  The value must lie in the range [0, 100] and defaults to 0.</p>
       </description>
@@ -247,6 +254,7 @@ widened by <fl>EdgeSoftness</fl> and shaped by <fl>EdgeProfile</fl>.</li>
       <comment>Maximum seeded per-element OKLCH hue shift, in degrees.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="180" maxInclusive="1">[0,180]</range>
       <description>
 <p>Each element receives a deterministic hue offset in <code>[-HueJitter, +HueJitter]</code>.  For achromatic base colours, a positive HueJitter assigns a uniformly distributed seeded hue when combined with <fl>ChromaJitter</fl>.  The value must lie in the range [0, 180] and defaults to 0.</p>
       </description>
@@ -287,6 +295,7 @@ widened by <fl>EdgeSoftness</fl> and shaped by <fl>EdgeProfile</fl>.</li>
       <comment>Width of the gap between adjacent elements, in pattern units.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>UNIT</type>
+      <range min="0" minInclusive="1">[0,)</range>
       <description>
 <p>The value must be finite and non-negative.  A percentage refers to the normalised diagonal of the filter region. Defaults to <code>1%</code>.  A value of 0 removes joints completely without mortar halos.</p>
       </description>
@@ -308,6 +317,7 @@ widened by <fl>EdgeSoftness</fl> and shaped by <fl>EdgeProfile</fl>.</li>
       <comment>Maximum seeded per-element OKLCH lightness offset.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="1" maxInclusive="1">[0,1]</range>
       <description>
 <p>Each element receives a deterministic lightness offset in <code>[-LightJitter, +LightJitter]</code>, clamped to [0, 1]. The value must lie in the range [0, 1] and defaults to 0.</p>
       </description>
@@ -360,6 +370,7 @@ widened by <fl>EdgeSoftness</fl> and shaped by <fl>EdgeProfile</fl>.</li>
       <comment>Repeats the pattern horizontally after this number of layout cells.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>INT</type>
+      <range min="0" minInclusive="1" max="1048576" maxInclusive="1">[0,1048576]</range>
       <description>
 <p>Periods count elements for <code>RUNNING</code>, <code>STACK</code> and <code>CHECKER</code>, square macro-cells of side <code>ElementWidth</code> for <code>BASKET_WEAVE</code>, and <code>2 * ElementWidth</code> fundamental tiles for <code>HERRINGBONE</code>.  With W = <fl>ElementWidth</fl> and H = <fl>ElementHeight</fl>, the repeat cells are 1.5W by 2H for <code>FLEMISH</code>, W by 1.5H for <code>HEXAGON</code>, and W by H for <code>OCTAGON</code> and <code>ASHLAR</code>.  The value must lie in [0, 1048576], and 0, the default, disables horizontal repetition.</p>
       </description>
@@ -370,6 +381,7 @@ widened by <fl>EdgeSoftness</fl> and shaped by <fl>EdgeProfile</fl>.</li>
       <comment>Repeats the pattern vertically after this number of layout cells.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>INT</type>
+      <range min="0" minInclusive="1" max="1048576" maxInclusive="1">[0,1048576]</range>
       <description>
 <p>The value must lie in [0, 1048576], and 0, the default, disables vertical repetition.  See <fl>PeriodX</fl>.</p>
       </description>

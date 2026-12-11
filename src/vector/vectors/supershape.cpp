@@ -282,6 +282,7 @@ static void generate_supershape(extVectorShape *Vector, agg::path_storage &Path)
 /*********************************************************************************************************************
 -FIELD-
 Offset: Sets the starting radial envelope of a superspiral.
+Range: [0,)
 
 Defaults to zero.  Values must be finite and non-negative, in local user units.  Only applies when #Spiral is greater
 than one.  The offset is multiplied by the formula profile along with the growth envelope.  It does not change the
@@ -300,6 +301,7 @@ static ERR VECTORSHAPE_SET_Offset(extVectorShape *Self, double Value)
 /*********************************************************************************************************************
 -FIELD-
 Tolerance: Controls adaptive sampling error in local user units.
+Range: [0,)
 
 The default of 0.25 automatically selects samples without requiring a vertex count.  Smaller positive values produce
 finer paths.  Zero enables manual uniform sampling with #Vertices.  Positive values enable recursive refinement using
@@ -321,6 +323,7 @@ static ERR VECTORSHAPE_SET_Tolerance(extVectorShape *Self, double Value)
 /*********************************************************************************************************************
 -FIELD-
 StartAngle: Selects the beginning of the shape in degrees.
+Range: [0,)
 
 Defaults to zero.  Values must be finite and non-negative.  Angles are measured from the positive X axis, increasing
 clockwise in screen coordinates.  Radial spiral growth remains relative to the complete sweep.  A start beyond the
@@ -339,6 +342,7 @@ static ERR VECTORSHAPE_SET_StartAngle(extVectorShape *Self, double Value)
 /*********************************************************************************************************************
 -FIELD-
 EndAngle: Selects the end of the shape in degrees.
+Range: [0,)
 
 Zero (the default) uses the complete sweep specified by #Phi and #Spiral.  A positive value clips that sweep; both
 selected endpoints are included.  Values must be finite and non-negative.  Equal endpoints produce a single point.
@@ -482,6 +486,7 @@ static ERR VECTORSHAPE_SET_M(extVectorShape *Self, double Value)
 /*********************************************************************************************************************
 -FIELD-
 Mod: A special modification parameter that alters the super shape algorithm.
+Range: [0,8]
 
 The Mod field alters the super shape algorithm, sometimes in radical ways that allow entirely new shapes to be
 discovered in the super shape library.  The value that is specified will result in a formula being applied to the
@@ -560,6 +565,7 @@ static ERR VECTORSHAPE_SET_N3(extVectorShape *Self, double Value)
 /*********************************************************************************************************************
 -FIELD-
 Phi: A parameter for the super shape algorithm.
+Range: [2,)
 
 The Phi value has an impact on the length of the generated path.  If the super shape parameters form a circular path
 (whereby the last vertex meets the first) then the Phi value should not be modified.  If the path does not meet
@@ -581,6 +587,7 @@ static ERR VECTORSHAPE_SET_Phi(extVectorShape *Self, double Value)
 /*********************************************************************************************************************
 -FIELD-
 Radius: The radius of the generated shape.  Expressed as a fixed or scaled coordinate.
+Range: [0,)
 
 The Radius defines the final size of the generated shape.  It can be expressed in fixed or scaled terms and must be
 finite and non-negative.  With #Normalise enabled, the unspiralled formula is fitted by its largest sampled absolute
@@ -605,6 +612,7 @@ static ERR VECTORSHAPE_SET_Radius(extVectorShape *Self, Unit &Value)
 /*********************************************************************************************************************
 -FIELD-
 Repeat: Repeat the generated shape multiple times.
+Range: [0,511]
 
 If set to a value greater than one, the Repeat field will cause the generated shape to be replicated multiple times
 at consistent intervals leading to the center point.
@@ -626,6 +634,7 @@ static ERR VECTORSHAPE_SET_Repeat(extVectorShape *Self, int Value)
 /*********************************************************************************************************************
 -FIELD-
 Spiral: Alters the generated super shape so that it forms a spiral.
+Range: [0,)
 
 Setting the Spiral field to a value greater than one will cause the path generator to form spirals, up to the value
 specified.  For instance, a value of 5 with the default Phi generates five revolutions.
@@ -645,10 +654,11 @@ static ERR VECTORSHAPE_SET_Spiral(extVectorShape *Self, int Value)
 /*********************************************************************************************************************
 -FIELD-
 Vertices: Controls the number of angular sampling intervals for the super shape.
+Range: [3,16383]
 
 Setting the Vertices field disables the #Tolerance behaviour by setting it to zero, and enables manual mode.
 Vertices specifies uniform angular sampling intervals across the sweep.
-Low values can deliberately produce polygonal shapes.  Values must be between 3 and 16KiB.
+Low values can deliberately produce polygonal shapes.  Values must be between `3` and `16383`.
 -END-
 *********************************************************************************************************************/
 

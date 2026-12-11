@@ -571,6 +571,7 @@ the surface area first).</li>
       <comment>Prevents the height of a surface object from shrinking beyond a certain value.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>INT</type>
+      <range min="1" minInclusive="1">[1,)</range>
       <description>
 <p>Set <code>MinHeight</code> to limit the minimum height that can be applied through resizing.  <action>Resize</action> cannot shrink the surface below this value.</p>
 <p>Direct writes to <fl>Height</fl> bypass this limit.  Values less than <code>1</code> are clamped to <code>1</code>.</p>
@@ -582,6 +583,7 @@ the surface area first).</li>
       <comment>Prevents the width of a surface object from shrinking beyond a certain value.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>INT</type>
+      <range min="1" minInclusive="1">[1,)</range>
       <description>
 <p>Set <code>MinWidth</code> to limit the minimum width that can be applied through resizing.  <action>Resize</action> cannot shrink the surface below this value.</p>
 <p>Direct writes to <fl>Width</fl> bypass this limit.  Values less than <code>1</code> are clamped to <code>1</code>.</p>
@@ -604,6 +606,7 @@ the surface area first).</li>
       <comment>Defines the translucency applied when drawing a surface.</comment>
       <access read="G" write="S">Get/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="1" maxInclusive="1">[0,1]</range>
       <description>
 <p><code>Opacity</code> is expressed as a normalised multiplier.  The default value of <code>1.0</code> draws the surface as fully opaque.  Lower values make the surface more transparent.  Values outside the allowable range are clipped.</p>
 <p>Non-opaque surfaces are drawn by rendering the surface content to its internal buffer and blending it with the background graphics.  This can be costly, and the pre-copy feature may give better results for some compositions.</p>

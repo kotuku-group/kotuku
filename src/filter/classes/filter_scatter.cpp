@@ -1742,6 +1742,7 @@ static ERR update_scatter_colour(extScatterFX *Self, FRGB &Field, const FRGB *Va
 
 -FIELD-
 AspectJitter: Maximum fractional random squeeze of one axis of each particle.
+Range: [0,0.95]
 
 Each particle shrinks either its height or its width by a random fraction of up to this value, so that the motif's
 proportions vary while its longest side never exceeds the varied #Size.  The value must lie in [0, 0.95] and
@@ -1868,6 +1869,7 @@ static ERR SCATTERFX_SET_BlendMode(extScatterFX *Self, OP Value)
 
 -FIELD-
 CellHeight: Vertical spacing of the placement lattice.
+Range: (0,)
 
 The value must be finite and greater than zero.  A percentage refers to the height of the filter region.  Defaults to
 `12.5%`.
@@ -1883,6 +1885,7 @@ static ERR SCATTERFX_SET_CellHeight(extScatterFX *Self, Unit &Value)
 
 -FIELD-
 CellWidth: Horizontal spacing of the placement lattice.
+Range: (0,)
 
 The value must be finite and greater than zero.  A percentage refers to the width of the filter region.  Defaults to
 `12.5%`.
@@ -1898,6 +1901,7 @@ static ERR SCATTERFX_SET_CellWidth(extScatterFX *Self, Unit &Value)
 
 -FIELD-
 ChromaJitter: Maximum random OKLCH chroma offset of each particle.
+Range: [0,0.4]
 
 Each particle's colour receives a random chroma offset in `[-ChromaJitter, +ChromaJitter]`, applied in the OKLCH
 colour space after #Tint.  Chroma does not fall below zero.  Gamut mapping reduces chroma as needed and clips colours
@@ -1915,6 +1919,7 @@ static ERR SCATTERFX_SET_ChromaJitter(extScatterFX *Self, double Value)
 
 -FIELD-
 Density: Expected number of candidate particles per cell.
+Range: [0,16]
 
 The value must lie in [0, 16] and defaults to 1.  A whole number gives exactly that many candidates in every cell, and
 the fractional part gives the probability of one more.  When #Spacing is enabled, competing candidates reduce the
@@ -1932,6 +1937,7 @@ static ERR SCATTERFX_SET_Density(extScatterFX *Self, double Value)
 
 -FIELD-
 FlipX: Probability that a particle is mirrored horizontally.
+Range: [0,1]
 
 Each particle is reflected about its own vertical axis with this probability, before #Rotation and #RotationJitter
 turn it, so asymmetric motifs such as leaves, footprints and scratches appear in both orientations.  A value of 0.5
@@ -1958,6 +1964,7 @@ static ERR SCATTERFX_SET_FlipX(extScatterFX *Self, double Value)
 
 -FIELD-
 FlipY: Probability that a particle is mirrored vertically.
+Range: [0,1]
 
 Each particle is reflected about its own horizontal axis with this probability, before #Rotation and #RotationJitter
 turn it.  The value must lie in [0, 1] and defaults to 0, which never mirrors.  See #FlipX for how mirroring
@@ -1974,6 +1981,7 @@ static ERR SCATTERFX_SET_FlipY(extScatterFX *Self, double Value)
 
 -FIELD-
 HueJitter: Maximum random OKLCH hue rotation of each particle, in degrees.
+Range: [0,180]
 
 Each particle's colour is rotated by a random angle in `[-HueJitter, +HueJitter]` around the OKLCH hue circle, after
 #Tint is applied.  Every pixel of a particle receives the same offset, so a motif keeps its internal shading while
@@ -1996,6 +2004,7 @@ static ERR SCATTERFX_SET_HueJitter(extScatterFX *Self, double Value)
 
 -FIELD-
 Jitter: Random displacement of each particle within its cell.
+Range: [0,1]
 
 The value must lie in [0, 1] and defaults to 1.  At 0, particles are centred in their cells, giving a regular grid.
 At 1, a particle's centre can lie anywhere in its cell.
@@ -2011,6 +2020,7 @@ static ERR SCATTERFX_SET_Jitter(extScatterFX *Self, double Value)
 
 -FIELD-
 LayerOpacity: Multiplies particle opacity between consecutive layers.
+Range: [0,1]
 
 Particles of layer `L` have their opacity multiplied by `LayerOpacity^L`, so finer layers can fade into the coarser
 layers beneath them.  The value must lie in [0, 1] and defaults to 0.5.  It has no effect unless #Layers is greater
@@ -2027,6 +2037,7 @@ static ERR SCATTERFX_SET_LayerOpacity(extScatterFX *Self, double Value)
 
 -FIELD-
 Layers: Number of progressively smaller scatter layers.
+Range: [1,8]
 
 Each layer scatters particles independently over its own lattice.  Layer `L` multiplies #CellWidth, #CellHeight and
 #Size by `LayerScale^L` and particle opacity by `LayerOpacity^L`.  Layers are composited from the coarsest (layer 0)
@@ -2047,6 +2058,7 @@ static ERR SCATTERFX_SET_Layers(extScatterFX *Self, int Value)
 
 -FIELD-
 LayerScale: Multiplies cell size and particle size between consecutive layers.
+Range: [0.1,1]
 
 The value must lie in [0.1, 1] and defaults to 0.5, which halves the cells and particles of each successive layer.
 It has no effect unless #Layers is greater than 1.  If #PeriodX or #PeriodY is set, the period of every layer must be
@@ -2063,6 +2075,7 @@ static ERR SCATTERFX_SET_LayerScale(extScatterFX *Self, double Value)
 
 -FIELD-
 LightJitter: Maximum random OKLCH lightness offset of each particle.
+Range: [0,1]
 
 Each particle's colour receives a random lightness offset in `[-LightJitter, +LightJitter]`, applied in the OKLCH
 colour space after #Tint, with the result clamped to [0, 1].  The value must lie in [0, 1] and defaults to 0.  See
@@ -2079,6 +2092,7 @@ static ERR SCATTERFX_SET_LightJitter(extScatterFX *Self, double Value)
 
 -FIELD-
 Opacity: Multiplies the opacity of every particle.
+Range: [0,1]
 
 The value must lie in [0, 1] and defaults to 1.  The background is not affected.
 
@@ -2123,6 +2137,7 @@ static ERR SCATTERFX_SET_OriginY(extScatterFX *Self, Unit &Value)
 
 -FIELD-
 PeriodX: Repeats the scatter horizontally after this number of cells.
+Range: [0,1048576]
 
 When set, the particles of each cell are repeated every `PeriodX` cells across the lattice, so the output tiles
 seamlessly with a horizontal period of `PeriodX * CellWidth` primitive units, measured from #OriginX.  Particles that
@@ -2145,6 +2160,7 @@ static ERR SCATTERFX_SET_PeriodX(extScatterFX *Self, int Value)
 
 -FIELD-
 PeriodY: Repeats the scatter vertically after this number of cells.
+Range: [0,1048576]
 
 The value counts cells of the base layer, must lie in [0, 1048576] and defaults to 0, which disables vertical
 repetition.  The vertical period is `PeriodY * CellHeight` primitive units, measured from #OriginY.  See #PeriodX.
@@ -2346,6 +2362,7 @@ static ERR SCATTERFX_SET_Rotation(extScatterFX *Self, double Value)
 
 -FIELD-
 RotationJitter: Maximum random rotation of each particle away from #Rotation, in degrees.
+Range: [0,)
 
 Each particle is rotated by a random angle within `±RotationJitter` of #Rotation.  The value must be finite and
 zero or greater.  Defaults to 180, which gives every orientation.
@@ -2377,6 +2394,7 @@ static ERR SCATTERFX_SET_Seed(extScatterFX *Self, int64_t Value)
 
 -FIELD-
 Size: Nominal length of the longest side of each particle.
+Range: [0,)
 
 The motif's aspect ratio is preserved, so its shorter side is scaled in proportion.  The value must be finite and
 zero or greater.  A percentage refers to the normalised diagonal of the filter region.  Defaults to `10%`.  A value
@@ -2393,6 +2411,7 @@ static ERR SCATTERFX_SET_Size(extScatterFX *Self, Unit &Value)
 
 -FIELD-
 SizeJitter: Maximum fractional random change in the size of each particle.
+Range: [0,1]
 
 Each particle's size is multiplied by a random factor in `1 ± SizeJitter`.  The value must lie in [0, 1] and
 defaults to 0.25.
@@ -2408,6 +2427,7 @@ static ERR SCATTERFX_SET_SizeJitter(extScatterFX *Self, double Value)
 
 -FIELD-
 Spacing: Removes particles whose scaled footprints overlap, controlling overlap within each layer.
+Range: [0,4]
 
 Each particle's footprint is its rotated bounding rectangle, scaled about its centre by this factor.  A candidate is
 removed if its footprint overlaps the footprint of any candidate stacked above it in the same layer, so the topmost
@@ -2449,6 +2469,7 @@ static ERR SCATTERFX_SET_Tint(extScatterFX *Self, FRGB *Value)
 
 -FIELD-
 TintAmount: Strength of the #Tint applied to each particle.
+Range: [0,1]
 
 The value must lie in [0, 1] and defaults to 0.  At 0 particles keep the colours of their motif, and at 1 the motif
 colours are multiplied by #Tint.

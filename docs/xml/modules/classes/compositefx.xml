@@ -55,6 +55,7 @@
       <comment>Strength of the compositing operation.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="1" maxInclusive="1">[0,1]</range>
       <description>
 <p>The Amount interpolates between the <class name="FilterEffect" field="Mix">FilterEffect.Mix</class> source and the fully composited result.  A value of 1, the default, gives the unmodified result of the <fl>Operator</fl> and a value of 0 passes the Mix source through unchanged. Intermediate values blend the two with premultiplied components in the effect's colour space, so the alpha of the result is also interpolated.  The Amount applies to every operator, including <code>ARITHMETIC</code>.</p>
 <p>Use <code>COPY</code> to cross-fade from the Mix to the Input, including when both are translucent.  With <code>OVER</code>, an Amount of 1 draws the Input over the Mix.</p>

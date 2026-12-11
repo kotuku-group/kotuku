@@ -53,6 +53,7 @@ sweep of rotation in degrees.</li>
       <comment>The full angular sweep of a <code>SPIN</code> blur in degrees.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="360" maxInclusive="1">[0,360]</range>
       <description>
 <p>The sweep is centred on each pixel's own position, so an angle of 90 samples from 45 degrees before to 45 degrees after it.  Positive rotation is clockwise, with Y increasing downwards, although the symmetric sweep gives the same result in both directions.  The default of 0 copies the input unchanged.  The value must lie between 0 and 360, where 360 averages a full revolution.  This field has no effect in <code>ZOOM</code> mode.</p>
 <p>Non-finite values are rejected with <code>ERR::InvalidValue</code> and values outside the range with <code>ERR::OutOfRange</code>.</p>
@@ -118,6 +119,7 @@ sweep of rotation in degrees.</li>
       <comment>The full scale sweep of a <code>ZOOM</code> blur.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="1" maxInclusive="1">[0,1]</range>
       <description>
 <p>Each pixel averages the input over a range of scale factors about the centre, spanning <fl>Zoom</fl> and centred on 1.  For example, a value of 0.4 samples scale factors from 0.8 to 1.2, so a pixel 100 units from the centre averages the input from 80 to 120 units along its ray.  The default of 0 copies the input unchanged.  The value must lie between 0 and 1. This field has no effect in <code>SPIN</code> mode.</p>
 <p>Non-finite values are rejected with <code>ERR::InvalidValue</code> and values outside the range with <code>ERR::OutOfRange</code>.</p>

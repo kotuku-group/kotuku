@@ -1563,6 +1563,7 @@ static ERR VECTOR_SET_FillColour(extVector *Self, struct FRGB *Value)
 
 -FIELD-
 FillOpacity: The opacity to use when filling the vector.
+Range: [0,1]
 
 The FillOpacity value is used by the painting algorithm when it is rendering a filled vector.  It is multiplied with
 the #Opacity to determine a final opacity value for the render.
@@ -1806,6 +1807,7 @@ static ERR VECTOR_GET_Matrices(extVector *Self, struct VectorMatrix * &Value)
 
 -FIELD-
 MiterLimit: Imposes a limit on the ratio of the miter length to the StrokeWidth.
+Range: [1,)
 
 When two line segments meet at a sharp angle and miter joins have been specified in #LineJoin, it is possible
 for the miter to extend far beyond the thickness of the line stroking the path. The MiterLimit imposes a limit
@@ -1948,6 +1950,7 @@ static ERR VECTOR_SET_Next(extVector *Self, extVector *Value)
 
 -FIELD-
 Opacity: Defines an overall opacity for the vector's graphics.
+Range: [0,1]
 
 The overall opacity of a vector can be defined here using a value between 0 and 1.0.  The value will be multiplied
 with other opacity settings as required during rendering.  For instance, when filling a vector the opacity will be
@@ -2365,6 +2368,7 @@ static ERR VECTOR_SET_StrokeColour(extVector *Self, struct FRGB *Value)
 /*********************************************************************************************************************
 -FIELD-
 StrokeOpacity: Defines the opacity of the path stroke.
+Range: [0,1]
 
 The StrokeOpacity value expresses the opacity of a path stroke as a value between 0 and 1.0.  A value of zero would
 render the stroke invisible and the maximum value of one would render it opaque.
@@ -2387,6 +2391,7 @@ static ERR VECTOR_SET_StrokeOpacity(extVector *Self, double Value)
 /*********************************************************************************************************************
 -FIELD-
 StrokeWidth: The width to use when stroking the path.
+Range: [0,2000]
 
 The StrokeWidth defines the pixel width of a path when it is stroked.  The path will not be stroked if the value is
 zero.  A percentage can be used to define the stroke width if it should be scaled to the size of the viewbox
@@ -2425,6 +2430,7 @@ static ERR VECTOR_SET_StrokeWidth(extVector *Self, Unit &Value)
 
 -FIELD-
 TabOrder: Defines the priority of this vector within the tab order.
+Range: [1,255]
 
 If a vector maintains a keyboard subscription then it can define its priority within the tab order (the order in which
 vectors receive the focus when the user presses the tab key).  The highest priority is 1, the lowest is 255 (the default).

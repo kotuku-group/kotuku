@@ -256,18 +256,21 @@ static ERR AUDIODELAY_Init(extAudioDelay *Self)
 
 -FIELD-
 Damping: The high-frequency loss applied to every repeat, as a percentage.
+Range: [0,100]
 
 The range is 0 to 100% and the default is 25%.  The first echo is never filtered.  This field mirrors the `damping`
 schema key.  To change it together with other parameters in a single step, use @AudioEffect.Batch().
 
 -FIELD-
 Feedback: The level of each repeat relative to the previous one, as a percentage.
+Range: [0,95]
 
 The range is 0 to 95% and the default is 30%.  Zero produces a single echo.  This field mirrors the `feedback` schema
 key.  To change it together with other parameters in a single step, use @AudioEffect.Batch().
 
 -FIELD-
 Mix: The proportion of echoes in the output, as a percentage.
+Range: [0,100]
 
 The range is 0 to 100% and the default is 25%.  Zero leaves the input unchanged.  This field mirrors the `mix` schema
 key.  To change it together with other parameters in a single step, use @AudioEffect.Batch().
@@ -282,6 +285,7 @@ use @AudioEffect.Batch().
 
 -FIELD-
 Time: The interval between echoes, in milliseconds.
+Range: [1,2000]
 
 The range is 1 to 2000 ms and the default is 250 ms.  Fractions of a millisecond are honoured.  This field mirrors the
 `time` schema key.  To change it together with other parameters in a single step, use @AudioEffect.Batch().

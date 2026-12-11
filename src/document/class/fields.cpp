@@ -251,6 +251,7 @@ margins.
 
 -FIELD-
 PageWidth: Measures the page width of the document, in pixels.
+Range: (0,)
 
 The page width indicates the width of the longest document line, including left and right page margins.  Although
 the PageWidth can be pre-defined by the client, a document can override this value at any time when it is parsed.  If

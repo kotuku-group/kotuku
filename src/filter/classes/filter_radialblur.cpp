@@ -587,6 +587,7 @@ static ERR RADIALBLURFX_Draw(extRadialBlurFX *Self, struct acDraw *Args)
 
 -FIELD-
 Angle: The full angular sweep of a `SPIN` blur in degrees.
+Range: [0,360]
 
 The sweep is centred on each pixel's own position, so an angle of 90 samples from 45 degrees before to 45 degrees
 after it.  Positive rotation is clockwise, with Y increasing downwards, although the symmetric sweep gives the same
@@ -708,6 +709,7 @@ ERR radialblur_xml(const extFilterEffect &Base, filter_xml_element &Element)
 
 -FIELD-
 Zoom: The full scale sweep of a `ZOOM` blur.
+Range: [0,1]
 
 Each pixel averages the input over a range of scale factors about the centre, spanning #Zoom and centred on 1.  For
 example, a value of 0.4 samples scale factors from 0.8 to 1.2, so a pixel 100 units from the centre averages the input

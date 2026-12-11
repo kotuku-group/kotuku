@@ -244,18 +244,21 @@ static ERR AUDIOSATURATOR_Init(extAudioSaturator *Self)
 
 -FIELD-
 Drive: The gain, in decibels, applied before the transfer curve.
+Range: [0,36]
 
 The range is 0 to 36 dB and the default is 6 dB.  Higher levels give more distortion.  This field mirrors the `drive`
 schema key.  To change it together with other parameters in a single step, use @AudioEffect.Batch().
 
 -FIELD-
 Gain: The output trim, in decibels, of the processed signal.
+Range: [-36,12]
 
 The range is -36 to 12 dB and the default is -6 dB.  The dry signal is unaffected.  This field mirrors the `gain` schema
 key.  To change it together with other parameters in a single step, use @AudioEffect.Batch().
 
 -FIELD-
 Mix: The proportion of the processed signal in the output, as a percentage.
+Range: [0,100]
 
 The range is 0 to 100% and the default is 100%.  Zero outputs the dry signal, delayed by the saturator's latency.  This
 field mirrors the `mix` schema key.  To change it together with other parameters in a single step, use

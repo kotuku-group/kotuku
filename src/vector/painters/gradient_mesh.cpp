@@ -130,9 +130,11 @@ static MeshPatch record_to_mesh_patch(const MeshPatchRecord &Record)
 
 -FIELD-
 Columns: The number of columns represented by the flat Patches array.
+Range: [1,)
 
 Columns stores the column count for the mesh grid while #Patches remains a flat row-major array.  The row and column
-counts must multiply to the number of patch records when both dimensions and patches are present.
+counts must multiply to the number of patch records when both dimensions and patches are present.  Reading this field
+returns zero when no mesh has been defined.
 
 -END-
 *********************************************************************************************************************/
@@ -241,10 +243,12 @@ static ERR GRADIENTMESH_SET_Patches(extGradientMesh *Self, std::span<const MeshP
 
 -FIELD-
 Rows: The number of rows represented by the flat Patches array.
+Range: [1,)
 
 Rows stores the row count for the mesh grid while #Patches remains a flat row-major array.  When valid row and column
 metadata is supplied, SVG export can preserve standard meshgradient shared-edge syntax across multiple rows.  If no
-metadata is supplied, assigning #Patches defaults to a single-row mesh for simple programmatic use.
+metadata is supplied, assigning #Patches defaults to a single-row mesh for simple programmatic use.  Reading this field
+returns zero when no mesh has been defined.
 
 -END-
 *********************************************************************************************************************/

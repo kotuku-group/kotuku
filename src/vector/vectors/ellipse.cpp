@@ -264,6 +264,8 @@ Setting a value in Vertices will limit the total number of vertices that are gen
 is useful for generating common convex geometrical shapes such as triangles, polygons, hexagons and so forth; because
 their vertices will always touch the sides of an elliptical area.
 
+Set Vertices to `0` for automatic tessellation, or to a value from `3` to `4095` to set a fixed vertex count.
+
 Please note that this feature is not part of the SVG standard.
 
 *********************************************************************************************************************/

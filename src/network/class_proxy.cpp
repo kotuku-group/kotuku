@@ -469,6 +469,7 @@ The domain name or IP address of the proxy server must be defined here.
 
 -FIELD-
 ServerPort: The port that is used for proxy server communication.
+Range: [1,65535]
 
 The port used to communicate with the proxy server must be defined here.
 

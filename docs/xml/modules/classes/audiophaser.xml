@@ -60,6 +60,7 @@ vibrato.</li>
       <comment>The frequency at the geometric centre of the sweep, in hertz.</comment>
       <access read="G" write="S">Get/Set</access>
       <type>DOUBLE</type>
+      <range min="100" minInclusive="1" max="4000" maxInclusive="1">[100,4000]</range>
       <description>
 <p>The range is 100 to 4000 Hz and the default is 800 Hz.  This field mirrors the <code>centre</code> schema key.  To change it together with other parameters in a single step, use <class name="AudioEffect" method="Batch">AudioEffect.Batch()</class>.</p>
       </description>
@@ -70,6 +71,7 @@ vibrato.</li>
       <comment>How far the sweep travels either side of the centre, as a percentage of two octaves.</comment>
       <access read="G" write="S">Get/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="100" maxInclusive="1">[0,100]</range>
       <description>
 <p>The range is 0 to 100% and the default is 60%.  Zero holds the notches still.  This field mirrors the <code>depth</code> schema key.  To change it together with other parameters in a single step, use <class name="AudioEffect" method="Batch">AudioEffect.Batch()</class>.</p>
       </description>
@@ -80,6 +82,7 @@ vibrato.</li>
       <comment>The signed proportion of the filtered signal fed back into the filters, as a percentage.</comment>
       <access read="G" write="S">Get/Set</access>
       <type>DOUBLE</type>
+      <range min="-80" minInclusive="1" max="80" maxInclusive="1">[-80,80]</range>
       <description>
 <p>The range is -80 to 80% and the default is 20%.  Higher magnitudes give stronger resonance; negative values move the resonant peaks.  This field mirrors the <code>feedback</code> schema key.  To change it together with other parameters in a single step, use <class name="AudioEffect" method="Batch">AudioEffect.Batch()</class>.</p>
       </description>
@@ -90,6 +93,7 @@ vibrato.</li>
       <comment>The proportion of the filtered signal in the output, as a percentage.</comment>
       <access read="G" write="S">Get/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="100" maxInclusive="1">[0,100]</range>
       <description>
 <p>The range is 0 to 100% and the default is 50%.  Zero leaves the input unchanged and 50% gives the deepest notches.  This field mirrors the <code>mix</code> schema key.  To change it together with other parameters in a single step, use <class name="AudioEffect" method="Batch">AudioEffect.Batch()</class>.</p>
       </description>
@@ -100,6 +104,7 @@ vibrato.</li>
       <comment>The frequency of the sweep, in hertz.</comment>
       <access read="G" write="S">Get/Set</access>
       <type>DOUBLE</type>
+      <range min="0.02" minInclusive="1" max="10" maxInclusive="1">[0.02,10]</range>
       <description>
 <p>The range is 0.02 to 10 Hz and the default is 0.4 Hz.  This field mirrors the <code>rate</code> schema key.  To change it together with other parameters in a single step, use <class name="AudioEffect" method="Batch">AudioEffect.Batch()</class>.</p>
       </description>

@@ -73,6 +73,7 @@
       <comment>X radius value.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1">[0,)</range>
       <description>
 <p>The horizontal radius of the kernel, in the filter's primitive units.  Fractional values are permitted.  A value of zero disables the effect on this axis; the input is copied unchanged if both radii resolve to less than one pixel.</p>
       </description>
@@ -83,6 +84,7 @@
       <comment>Y radius value.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1">[0,)</range>
       <description>
 <p>The vertical radius of the kernel, in the filter's primitive units.  Fractional values are permitted.  A value of zero disables the effect on this axis; the input is copied unchanged if both radii resolve to less than one pixel.</p>
       </description>

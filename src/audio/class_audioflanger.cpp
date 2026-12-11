@@ -254,18 +254,21 @@ static ERR AUDIOFLANGER_Init(extAudioFlanger *Self)
 
 -FIELD-
 Delay: The shortest delay reached by the sweep, in milliseconds.
+Range: [0.1,5]
 
 The range is 0.1 to 5 ms and the default is 1 ms.  This field mirrors the `delay` schema key.  To change it together
 with other parameters in a single step, use @AudioEffect.Batch().
 
 -FIELD-
 Depth: How far the delay sweeps above its minimum, in milliseconds.
+Range: [0,10]
 
 The range is 0 to 10 ms and the default is 2 ms.  Zero disables the modulation.  This field mirrors the `depth` schema
 key.  To change it together with other parameters in a single step, use @AudioEffect.Batch().
 
 -FIELD-
 Feedback: The signed proportion of the delayed signal fed back into the delay, as a percentage.
+Range: [-90,90]
 
 The range is -90 to 90% and the default is 30%.  Higher magnitudes give stronger resonance; negative values give a
 hollower tone.  This field mirrors the `feedback` schema key.  To change it together with other parameters in a single
@@ -273,6 +276,7 @@ step, use @AudioEffect.Batch().
 
 -FIELD-
 Mix: The proportion of the delayed signal in the output, as a percentage.
+Range: [0,100]
 
 The range is 0 to 100% and the default is 50%.  Zero leaves the input unchanged and 50% gives the deepest notches.  This
 field mirrors the `mix` schema key.  To change it together with other parameters in a single step, use
@@ -280,6 +284,7 @@ field mirrors the `mix` schema key.  To change it together with other parameters
 
 -FIELD-
 Rate: The frequency of the delay sweep, in hertz.
+Range: [0.02,10]
 
 The range is 0.02 to 10 Hz and the default is 0.25 Hz.  This field mirrors the `rate` schema key.  To change it together
 with other parameters in a single step, use @AudioEffect.Batch().

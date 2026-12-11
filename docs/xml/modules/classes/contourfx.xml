@@ -135,6 +135,7 @@
       <comment>The greatest distance that is measured.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>UNIT</type>
+      <range min="0" minInclusive="0">(0,)</range>
       <description>
 <p>Distances beyond the range are clamped to it.  The range also sets how far beyond the output area the input is read, so a large range costs memory and time on partial redraws.  The time taken to compute a full field does not depend on the range.</p>
 <p>The value is expressed in <class name="VectorFilter" field="PrimitiveUnits">VectorFilter.PrimitiveUnits</class> and converted to render pixels by the larger scale of the client's transform.  In bounding box units it is a multiple of the normalised diagonal of the client's bounding box. A percentage refers to the normalised diagonal of the filter region.  The value must be finite and greater than zero, and defaults to 32.  A draw fails with <code>ERR::OutOfRange</code> if the range exceeds 4096 pixels at the effect's <class name="FilterEffect" field="ResolutionScale">FilterEffect.ResolutionScale</class>.</p>

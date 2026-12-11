@@ -911,6 +911,7 @@ the canonical expression.  Assign an empty string to restore the default linear 
 
 -FIELD-
 BevelWidth: Width of the bevel transition inside each element edge, in pattern units.
+Range: [0,)
 
 The value must be finite and non-negative.  A percentage refers to the normalised diagonal of the filter region.
 Defaults to `1%`.  A value of 0 produces a vertical step from #JointHeightValue to the element height.
@@ -926,6 +927,7 @@ static ERR PAVINGFX_SET_BevelWidth(extPavingFX *Self, Unit &Value)
 
 -FIELD-
 ChromaJitter: Maximum seeded per-element OKLCH chroma offset.
+Range: [0,0.4]
 
 Each element receives a deterministic offset in `[-ChromaJitter, +ChromaJitter]`.  The value must lie in the
 range [0, 0.4] and defaults to 0.
@@ -959,6 +961,7 @@ static ERR PAVINGFX_SET_ColourMap(extPavingFX *Self, const std::string_view &Val
 
 -FIELD-
 CornerRadius: Radius of circular corner rounding on each element, in pattern units.
+Range: [0,)
 
 The value must be finite and non-negative.  A percentage refers to the normalised diagonal of the filter region.
 Defaults to 0 (sharp corners).  The radius is clamped to the distance from the centre to the nearest edge after
@@ -992,6 +995,7 @@ anti-aliasing ramp.
 
 -FIELD-
 EdgeSoftness: Width of the fringe over which elements blend into their joints, in pattern units.
+Range: [0,)
 
 By default, element edges are anti-aliased across one output pixel, which leaves a hard boundary between elements and
 joints when the pattern is magnified.  EdgeSoftness sets a minimum width for that transition.  Element coverage then
@@ -1029,6 +1033,7 @@ static ERR PAVINGFX_SET_ElementColour(extPavingFX *Self, FRGB *Value)
 
 -FIELD-
 ElementHeight: The nominal element thickness, before rotation.
+Range: (0,)
 
 The value must be finite and greater than zero.  A percentage refers to the height of the filter region.  Defaults
 to `12.5%`.
@@ -1081,6 +1086,7 @@ static ERR PAVINGFX_SET_ElementMap(extPavingFX *Self, objFilterEffect *Value)
 
 -FIELD-
 ElementWidth: The nominal element length, before rotation.
+Range: (0,)
 
 The value must be finite and greater than zero.  A percentage refers to the width of the filter region.  Defaults to
 `25%`.
@@ -1120,6 +1126,7 @@ static ERR PAVINGFX_SET_FillMode(extPavingFX *Self, LFM Value)
 
 -FIELD-
 HeightJitter: Maximum seeded per-element height offset in `HEIGHT` mode.
+Range: [0,100]
 
 Each element's interior height is offset by a deterministic value in `[-HeightJitter, +HeightJitter]`.  The
 value must lie in the range [0, 100] and defaults to 0.
@@ -1135,6 +1142,7 @@ static ERR PAVINGFX_SET_HeightJitter(extPavingFX *Self, double Value)
 
 -FIELD-
 HueJitter: Maximum seeded per-element OKLCH hue shift, in degrees.
+Range: [0,180]
 
 Each element receives a deterministic hue offset in `[-HueJitter, +HueJitter]`.  For achromatic base colours,
 a positive HueJitter assigns a uniformly distributed seeded hue when combined with #ChromaJitter.  The value
@@ -1201,6 +1209,7 @@ static ERR PAVINGFX_SET_JointMap(extPavingFX *Self, objFilterEffect *Value)
 
 -FIELD-
 JointWidth: Width of the gap between adjacent elements, in pattern units.
+Range: [0,)
 
 The value must be finite and non-negative.  A percentage refers to the normalised diagonal of the filter region.
 Defaults to `1%`.  A value of 0 removes joints completely without mortar halos.
@@ -1232,6 +1241,7 @@ static ERR PAVINGFX_SET_Layout(extPavingFX *Self, LAY Value)
 
 -FIELD-
 LightJitter: Maximum seeded per-element OKLCH lightness offset.
+Range: [0,1]
 
 Each element receives a deterministic lightness offset in `[-LightJitter, +LightJitter]`, clamped to [0, 1].
 The value must lie in the range [0, 1] and defaults to 0.
@@ -1323,6 +1333,7 @@ static ERR PAVINGFX_SET_OutputMode(extPavingFX *Self, FOM Value)
 
 -FIELD-
 PeriodX: Repeats the pattern horizontally after this number of layout cells.
+Range: [0,1048576]
 
 Periods count elements for `RUNNING`, `STACK` and `CHECKER`, square macro-cells of side `ElementWidth` for
 `BASKET_WEAVE`, and `2 * ElementWidth` fundamental tiles for `HERRINGBONE`.  With W = #ElementWidth and
@@ -1341,6 +1352,7 @@ static ERR PAVINGFX_SET_PeriodX(extPavingFX *Self, int Value)
 
 -FIELD-
 PeriodY: Repeats the pattern vertically after this number of layout cells.
+Range: [0,1048576]
 
 The value must lie in [0, 1048576], and 0, the default, disables vertical repetition.  See #PeriodX.
 

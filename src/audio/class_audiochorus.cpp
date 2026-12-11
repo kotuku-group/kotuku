@@ -243,30 +243,35 @@ static ERR AUDIOCHORUS_Init(extAudioChorus *Self)
 
 -FIELD-
 Delay: The centre of the delay sweep, in milliseconds.
+Range: [10,30]
 
 The range is 10 to 30 ms and the default is 15 ms.  This field mirrors the `delay` schema key.  To change it together
 with other parameters in a single step, use @AudioEffect.Batch().
 
 -FIELD-
 Depth: How far the delay moves either side of its centre, in milliseconds.
+Range: [0,9]
 
 The range is 0 to 9 ms and the default is 3 ms.  Zero disables the modulation.  This field mirrors the `depth` schema
 key.  To change it together with other parameters in a single step, use @AudioEffect.Batch().
 
 -FIELD-
 Mix: The proportion of the delayed copy in the output, as a percentage.
+Range: [0,100]
 
 The range is 0 to 100% and the default is 35%.  Zero leaves the input unchanged.  This field mirrors the `mix` schema
 key.  To change it together with other parameters in a single step, use @AudioEffect.Batch().
 
 -FIELD-
 Rate: The frequency of the delay sweep, in hertz.
+Range: [0.05,10]
 
 The range is 0.05 to 10 Hz and the default is 0.8 Hz.  This field mirrors the `rate` schema key.  To change it together
 with other parameters in a single step, use @AudioEffect.Batch().
 
 -FIELD-
 Spread: The phase difference between the left and right sweeps, as a percentage of half a cycle.
+Range: [0,100]
 
 The range is 0 to 100% and the default is 50%.  Zero moves both channels together.  Mono output is unaffected.  This
 field mirrors the `spread` schema key.  To change it together with other parameters in a single step, use

@@ -2266,6 +2266,7 @@ static ERR FLOWFX_SET_Bidirectional(extFlowFX *Self, int Value)
 
 -FIELD-
 CellHeight: Vertical spacing of the streamline seeding lattice.
+Range: (0,)
 
 Percentages refer to the height of the filter region.  The value must be finite and greater than zero, and defaults to
 `4%`.  Each cell receives #Density candidate strands on average.  #PeriodY counts whole cells of this height.  Ignored
@@ -2282,6 +2283,7 @@ static ERR FLOWFX_SET_CellHeight(extFlowFX *Self, Unit &Value)
 
 -FIELD-
 CellWidth: Horizontal spacing of the streamline seeding lattice.
+Range: (0,)
 
 Percentages refer to the width of the filter region.  The value must be finite and greater than zero, and defaults to
 `4%`.  Each cell receives #Density candidate strands on average.  #PeriodX counts whole cells of this width.  Ignored in
@@ -2376,6 +2378,7 @@ static ERR FLOWFX_SET_Content(extFlowFX *Self, FLK Value)
 
 -FIELD-
 Density: Average number of candidate strands in each seeding cell.
+Range: [0,16]
 
 Fractional values accept a share of the candidates, so `0.5` seeds a strand in about half of the cells.  The value
 must lie in [0, 16] and defaults to 1.  A density of 0 produces empty output.  Raising the density adds strands without
@@ -2495,6 +2498,7 @@ static ERR FLOWFX_SET_FieldMode(extFlowFX *Self, FLD Value)
 
 -FIELD-
 FieldStrength: Blends the field direction with the base #Angle.
+Range: [0,1]
 
 A value of 1 (the default) follows the field, and 0 ignores it and gives straight parallel flow along #Angle.  The
 value must lie in [0, 1].  This control accepts a parameter map.
@@ -2568,6 +2572,7 @@ static ERR FLOWFX_SET_Flags(extFlowFX *Self, FLF Value)
 
 -FIELD-
 FoldLength: Distance over which folds rise and subside in `FOLDS` mode.
+Range: (0,)
 
 Percentages refer to the normalised diagonal of the filter region.  The value must be finite and greater than zero, and
 defaults to `40%`.  Each fold is raised over a #Density fraction of its length and subsides elsewhere, through a smooth
@@ -2585,6 +2590,7 @@ static ERR FLOWFX_SET_FoldLength(extFlowFX *Self, Unit &Value)
 
 -FIELD-
 HeightJitter: Maximum fractional random variation in strand height.
+Range: [0,1]
 
 Each strand's peak height is #PeakHeight scaled by a random factor within `1 ± HeightJitter`.  The value must lie in
 [0, 1] and defaults to 0.15.  Ignored in `LIC` mode.  In `FOLDS` mode each fold's depth is reduced by a random
@@ -2601,6 +2607,7 @@ static ERR FLOWFX_SET_HeightJitter(extFlowFX *Self, double Value)
 
 -FIELD-
 Jitter: Random displacement of each strand seed within its cell.
+Range: [0,1]
 
 A value of 0 seeds strands at the centre of each cell, giving a regular grid, and 1 (the default) places them
 anywhere in the cell.  The value must lie in [0, 1].  Ignored in `LIC` mode.
@@ -2616,6 +2623,7 @@ static ERR FLOWFX_SET_Jitter(extFlowFX *Self, double Value)
 
 -FIELD-
 Lacunarity: Frequency multiplier between octaves of the built-in field.
+Range: [1,8]
 
 The value must lie in [1, 8] and defaults to 2.  It must be a whole number if #Octaves is greater than 1 and the
 output is periodic.  Ignored when #FieldMode reads an external field.
@@ -2631,6 +2639,7 @@ static ERR FLOWFX_SET_Lacunarity(extFlowFX *Self, double Value)
 
 -FIELD-
 Layers: Number of independently seeded streamline layers.
+Range: [1,8]
 
 The value must lie in [1, 8] and defaults to 1.  Each successive layer uses #LayerScale to produce a finer set of
 strands along the same direction field.  New layers preserve the strands in existing layers.  With `OVER` compositing,
@@ -2648,6 +2657,7 @@ static ERR FLOWFX_SET_Layers(extFlowFX *Self, int Value)
 
 -FIELD-
 LayerScale: Multiplies strand and cell dimensions between consecutive layers.
+Range: [0.1,1]
 
 In layer `L`, counting from zero, `LayerScale^L` multiplies #CellWidth, #CellHeight, #StepLength, #StrandWidth and
 #PeakHeight.  Mapped widths and heights are scaled after sampling the map.  #Density remains the number of candidate
@@ -2667,6 +2677,7 @@ static ERR FLOWFX_SET_LayerScale(extFlowFX *Self, double Value)
 
 -FIELD-
 MinSeparation: Minimum distance between streamline centre lines.
+Range: [0,)
 
 The value is a finite, non-negative length in primitive units.  A value of `100%` equals the resolved #StrandWidth
 of each layer before parameter maps and #WidthJitter are applied.  Fixed lengths apply equally in every layer.
@@ -2733,6 +2744,7 @@ static ERR FLOWFX_SET_Mode(extFlowFX *Self, FLM Value)
 
 -FIELD-
 Octaves: Number of noise octaves in the built-in field.
+Range: [1,8]
 
 The value must lie in [1, 8] and defaults to 2.  Each octave adds detail at #Lacunarity times the frequency and
 #Persistence times the amplitude of the previous one.  Ignored when #FieldMode reads an external field.
@@ -2803,6 +2815,7 @@ static ERR FLOWFX_SET_OutputMode(extFlowFX *Self, FOM Value)
 
 -FIELD-
 PeakHeight: Nominal peak height of the strands.
+Range: [0,)
 
 Height is measured at the centre of a strand's cross-section at its seed, before #HeightJitter is applied.  #Taper
 scales it along the strand.  In `LIC` and `FOLDS` modes the output is scaled to `[0, PeakHeight]`.  The value must
@@ -2822,6 +2835,7 @@ static ERR FLOWFX_SET_PeakHeight(extFlowFX *Self, double Value)
 
 -FIELD-
 PeriodX: Horizontal repeat period, in seeding cells.
+Range: [0,1048576]
 
 A value greater than 0 repeats the seed lattice and built-in field every `PeriodX * CellWidth`.  This supports
 seamless tiling with @TileFX when #MinSeparation is disabled.  The value must lie in [0, 1048576] and defaults to 0,
@@ -2841,6 +2855,7 @@ static ERR FLOWFX_SET_PeriodX(extFlowFX *Self, int Value)
 
 -FIELD-
 PeriodY: Vertical repeat period, in seeding cells.
+Range: [0,1048576]
 
 A value greater than 0 repeats the seed lattice and built-in field every `PeriodY * CellHeight`.  The value must lie
 in [0, 1048576] and defaults to 0, which disables wrapping.  The same conditions as #PeriodX apply to #WavelengthY.
@@ -2857,6 +2872,7 @@ static ERR FLOWFX_SET_PeriodY(extFlowFX *Self, int Value)
 
 -FIELD-
 Persistence: Amplitude multiplier between octaves of the built-in field.
+Range: [0,1]
 
 The value must lie in [0, 1] and defaults to 0.5.  Lower values give smoother flow.  Ignored when #FieldMode reads an
 external field.
@@ -2927,6 +2943,7 @@ static ERR FLOWFX_SET_Stacking(extFlowFX *Self, FLS Value)
 
 -FIELD-
 StepLength: Distance moved along the field at each integration step.
+Range: (0,)
 
 Percentages refer to the normalised diagonal of the filter region.  The value must be finite and greater than zero,
 and defaults to `1%`.  A strand's length is approximately `Steps * StepLength`.  Shorter steps follow tight curves more
@@ -2943,6 +2960,7 @@ static ERR FLOWFX_SET_StepLength(extFlowFX *Self, Unit &Value)
 
 -FIELD-
 Steps: Number of integration steps for each strand.
+Range: [1,256]
 
 The value must lie in [1, 256] and defaults to 24.  In `STREAMLINES` mode this is the nominal number of steps in each
 strand, varied by #StepsJitter.  In `LIC` mode it is the number of steps traced in each direction from every pixel, so
@@ -2962,6 +2980,7 @@ static ERR FLOWFX_SET_Steps(extFlowFX *Self, int Value)
 
 -FIELD-
 StepsJitter: Maximum fractional random variation in strand length.
+Range: [0,1]
 
 Each strand's step count is #Steps scaled by a random factor within `1 ± StepsJitter`.  The value must lie in [0, 1]
 and defaults to 0.25.  Ignored in `LIC` mode.
@@ -2998,6 +3017,7 @@ static ERR FLOWFX_SET_Stops(extFlowFX *Self, std::span<const GradientStop> &Valu
 
 -FIELD-
 StrandWidth: Nominal strand diameter, the grain scale in `LIC` mode, or the fold spacing in `FOLDS` mode.
+Range: (0,)
 
 Percentages refer to the normalised diagonal of the filter region.  The value must be finite and greater than zero, and
 defaults to `0.8%`.  In `STREAMLINES` mode this is the width of each strand at its seed, its widest point, before
@@ -3016,6 +3036,7 @@ static ERR FLOWFX_SET_StrandWidth(extFlowFX *Self, Unit &Value)
 
 -FIELD-
 Taper: Width at the tips of each strand, as a fraction of its width at the seed.
+Range: [0,1]
 
 Each strand is at its full #StrandWidth at its seed and narrows towards its tips to `Taper` times that width, following
 the #Easing curve, which is linear by default.  Height falls in proportion to width.  A value of 0 brings strands to a
@@ -3037,6 +3058,7 @@ static ERR FLOWFX_SET_Taper(extFlowFX *Self, double Value)
 
 -FIELD-
 WavelengthX: Horizontal wavelength of the first octave of the built-in field.
+Range: (0,)
 
 Percentages refer to the width of the filter region.  The value must be finite and greater than zero, and defaults to
 `25%`.  Larger values give broader sweeps.  Ignored when #FieldMode reads an external field.
@@ -3052,6 +3074,7 @@ static ERR FLOWFX_SET_WavelengthX(extFlowFX *Self, Unit &Value)
 
 -FIELD-
 WavelengthY: Vertical wavelength of the first octave of the built-in field.
+Range: (0,)
 
 Percentages refer to the height of the filter region.  The value must be finite and greater than zero, and defaults to
 `25%`.  Ignored when #FieldMode reads an external field.
@@ -3067,6 +3090,7 @@ static ERR FLOWFX_SET_WavelengthY(extFlowFX *Self, Unit &Value)
 
 -FIELD-
 WidthJitter: Maximum fractional random variation in strand width.
+Range: [0,0.95]
 
 Each strand's width is #StrandWidth scaled by a random factor within `1 ± WidthJitter`.  The value must lie in [0,
 0.95] and defaults to 0.2.  Ignored in `LIC` mode.

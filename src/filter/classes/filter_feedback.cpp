@@ -372,6 +372,7 @@ static ERR FEEDBACKFX_SET_CoordinateSpace(extFeedbackFX *Self, FBC Value)
 
 -FIELD-
 Decay: Scales the retained frame as it is output.
+Range: [0,1]
 
 Decay is applied to the retained frame each time that it is output, in the range `[0, 1]`.  The default of `1.0`
 outputs the frame unaltered.  Images fade towards transparency without darkening their colour, and normal maps fade

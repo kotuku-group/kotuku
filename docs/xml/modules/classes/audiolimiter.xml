@@ -51,6 +51,7 @@ of the signal and the limiter holds the result below the ceiling.</li>
       <comment>The greatest permitted output sample magnitude, in dBFS.</comment>
       <access read="G" write="S">Get/Set</access>
       <type>DOUBLE</type>
+      <range min="-24" minInclusive="1" max="0" maxInclusive="1">[-24,0]</range>
       <description>
 <p>The range is -24 to 0 dBFS and the default is -1 dBFS.  This field mirrors the <code>ceiling</code> schema key.  To change it together with other parameters in a single step, use <class name="AudioEffect" method="Batch">AudioEffect.Batch()</class>.</p>
       </description>
@@ -61,6 +62,7 @@ of the signal and the limiter holds the result below the ceiling.</li>
       <comment>Gain, in decibels, applied to the input before peak detection.</comment>
       <access read="G" write="S">Get/Set</access>
       <type>DOUBLE</type>
+      <range min="-24" minInclusive="1" max="24" maxInclusive="1">[-24,24]</range>
       <description>
 <p>The range is -24 to 24 dB and the default is 0 dB.  The limiter holds the result below the <fl>Ceiling</fl>.  This field mirrors the <code>gain</code> schema key.  To change it together with other parameters in a single step, use <class name="AudioEffect" method="Batch">AudioEffect.Batch()</class>.</p>
       </description>
@@ -71,6 +73,7 @@ of the signal and the limiter holds the result below the ceiling.</li>
       <comment>The time constant, in milliseconds, with which gain reduction recovers after a peak has passed.</comment>
       <access read="G" write="S">Get/Set</access>
       <type>DOUBLE</type>
+      <range min="5" minInclusive="1" max="1000" maxInclusive="1">[5,1000]</range>
       <description>
 <p>The range is 5 to 1000 ms and the default is 100 ms.  This field mirrors the <code>release</code> schema key.  To change it together with other parameters in a single step, use <class name="AudioEffect" method="Batch">AudioEffect.Batch()</class>.</p>
       </description>

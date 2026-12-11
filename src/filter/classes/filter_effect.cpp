@@ -399,6 +399,7 @@ static ERR FILTEREFFECT_SET_MixType(extFilterEffect *Self, VSF Value)
 
 -FIELD-
 ResolutionScale: Sets the pixel density at which this effect runs.
+Range: [0.125,4]
 
 The default is 1.0, which uses the composition's pixel grid.  Use a smaller scale for a coarse intermediate
 or a larger scale for supersampling.  The accepted range is 0.125 to 4.0, inclusive.  Values within 0.000001

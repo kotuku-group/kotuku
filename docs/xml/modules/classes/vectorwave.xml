@@ -109,6 +109,7 @@
       <comment>Defines the wave frequency at the start of the wave.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="0">(0,)</range>
       <description>
 <p>The frequency determines the distance between each individual wave that is generated.  The default value for the frequency is 1.0.  Shortening the frequency to a value closer to 0 will bring the waves closer together. If <fl>FrequencyEnd</fl> is set to a different value, Frequency is used as the start frequency for the sweep.</p>
       </description>
@@ -119,6 +120,7 @@
       <comment>Defines the wave frequency at the end of the wave.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="0">(0,)</range>
       <description>
 <p>When FrequencyEnd differs from <fl>Frequency</fl>, the wave performs a frequency sweep between the start and end points.  The frequency is interpolated across the wave using the selected <fl>Envelope</fl>, and the phase is integrated from that interpolated frequency so the result behaves as a chirp.  If FrequencyEnd is not assigned, it follows <fl>Frequency</fl> and the wave uses a constant frequency.</p>
       </description>
@@ -139,6 +141,7 @@
       <comment>Perturbs the generated wave path with deterministic noise.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="1" maxInclusive="1">[0,1]</range>
       <description>
 <p>The Noise value ranges from <code>0.0</code> to <code>1.0</code>.  A value of <code>0.0</code> applies no noise and preserves the unperturbed wave, while <code>1.0</code> applies the strongest perturbation.</p>
       </description>

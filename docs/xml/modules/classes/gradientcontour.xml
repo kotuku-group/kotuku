@@ -26,6 +26,7 @@
       <comment>Colour ramp floor for contour gradients.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1">[0,)</range>
       <description>
 <p>The Floor value is used as the floor for contour gradient colour values.  It has a valid range of <code>0 &lt;= Floor &lt; Multiplier</code>; the constraint against <fl>Multiplier</fl> is enforced at initialisation.</p>
       </description>
@@ -36,8 +37,9 @@
       <comment>Colour ramp multiplier for contour gradients.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0.01" minInclusive="1" max="10" maxInclusive="1">[0.01,10]</range>
       <description>
-<p>The Multiplier value acts as a multiplier for contour gradient colour values.  It has a valid range of <code>.01 &lt; Multiplier &lt; 10</code>.</p>
+<p>The Multiplier value acts as a multiplier for contour gradient colour values.  At initialisation, <fl>Floor</fl> must be less than Multiplier.</p>
       </description>
     </field>
 

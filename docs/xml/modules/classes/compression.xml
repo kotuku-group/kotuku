@@ -434,8 +434,9 @@ err = cmp.mtDecompressFile('*.def', 'temp:')
       <comment>The compression level to use when compressing data.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>INT</type>
+      <range min="0" minInclusive="1" max="100" maxInclusive="1">[0,100]</range>
       <description>
-<p>The level of compression that is used when compressing data is determined by the value in this field.  Values range between 0 for no compression and 100 for maximum compression.  The speed of compression decreases with higher values, but the compression ratio will improve.</p>
+<p>The level of compression that is used when compressing data is determined by the value in this field.  Values range between 0 for no compression and 100 for maximum compression.  The speed of compression decreases with higher values, but the compression ratio will improve.  Values outside the range are clamped.</p>
       </description>
     </field>
 

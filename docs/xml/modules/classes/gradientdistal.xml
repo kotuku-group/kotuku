@@ -35,6 +35,7 @@ from zero before fading again, repeating until the parent area is filled.</li>
       <comment>Colour ramp floor for distal gradients.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1">[0,)</range>
       <description>
 <p>The Floor value is used as the floor for distal gradient colour values.  It has a valid range of <code>0 &lt;= Floor &lt; Multiplier</code>; the constraint against <fl>Multiplier</fl> is enforced at initialisation.</p>
       </description>
@@ -56,6 +57,7 @@ from zero before fading again, repeating until the parent area is filled.</li>
       <comment>The size of the inner radius for distal gradients.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>UNIT</type>
+      <range min="0" minInclusive="1">[0,)</range>
       <description>
 <p>The InnerRadius defines the extent of the interior fade-out for distal gradients.  If zero, the interior of the target shape is fully rendered.</p>
       </description>
@@ -66,8 +68,9 @@ from zero before fading again, repeating until the parent area is filled.</li>
       <comment>Colour ramp multiplier for distal gradients.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0.01" minInclusive="1" max="10" maxInclusive="1">[0.01,10]</range>
       <description>
-<p>The Multiplier value acts as a multiplier for distal gradient colour values.  It has a valid range of <code>.01 &lt; Multiplier &lt; 10</code>.</p>
+<p>The Multiplier value acts as a multiplier for distal gradient colour values.  At initialisation, <fl>Floor</fl> must be less than Multiplier.</p>
       </description>
     </field>
 
@@ -87,6 +90,7 @@ from zero before fading again, repeating until the parent area is filled.</li>
       <comment>Exterior margin around the target path.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>UNIT</type>
+      <range min="0" minInclusive="1">[0,)</range>
       <description>
 <p>The Radius value controls how much exterior padding is added around the target path so that the exterior half of the signed distance colour ramp remains visible.</p>
       </description>

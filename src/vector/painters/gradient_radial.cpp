@@ -60,6 +60,7 @@ static ERR GRADIENTRADIAL_SET_ContainFocal(extGradientRadial *Self, int Value)
 /*********************************************************************************************************************
 -FIELD-
 FocalRadius: The size of the focal radius for radial gradients.
+Range: [0,)
 
 If a radial gradient has a defined focal point by setting #FX and #FY, the FocalRadius can adjust the size of
 the focal area.  The default of zero ensures that the focal area matches that defined by #Radius.
@@ -111,6 +112,7 @@ static ERR GRADIENTRADIAL_SET_FY(extGradientRadial *Self, Unit &Value)
 /*********************************************************************************************************************
 -FIELD-
 Radius: The radius of the gradient.
+Range: [0,)
 
 The radius of the gradient can be defined as a fixed unit or scaled relative to its container.  A default radius of
 50% applies if this field is not set.

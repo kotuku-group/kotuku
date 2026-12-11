@@ -219,6 +219,7 @@ if (proxy.ok()) {
       <comment>The port that is used for proxy server communication.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>INT</type>
+      <range min="1" minInclusive="1" max="65535" maxInclusive="1">[1,65535]</range>
       <description>
 <p>The port used to communicate with the proxy server must be defined here.</p>
       </description>

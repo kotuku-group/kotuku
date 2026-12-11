@@ -91,6 +91,7 @@
       <comment>Applies a gamma curve to the ramp position.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="0">(0,)</range>
       <description>
 <p>Gamma remaps each ramp position <code>t</code> to <code>t^Gamma</code> after <fl>SpreadMethod</fl> and <fl>Reverse</fl>, and before <fl>Easing</fl> and <fl>Resolution</fl>, matching <class name="Gradient" field="Gamma">Gradient.Gamma</class>.  Values greater than <code>1.0</code> bias the ramp toward the first colour, while values between <code>0.0</code> and <code>1.0</code> bias it toward the last colour.  The value must be finite and greater than zero, or <code>ERR::OutOfRange</code> is returned.  A value of <code>1.0</code>, the default, leaves the ramp unchanged.</p>
       </description>
@@ -184,6 +185,7 @@
       <comment>Frequency multiplier applied to the normalised input scalar before <fl>Offset</fl> and <fl>SpreadMethod</fl>.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="0">(0,)</range>
       <description>
 <p>Must be finite and strictly positive; defaults to 1.0.</p>
       </description>
@@ -194,6 +196,7 @@
       <comment>Reduces the ramp to bands of averaged colour.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="1" maxInclusive="1">[0,1]</range>
       <description>
 <p>By default the ramp is continuous.  Reducing Resolution to a fraction between 0 and 1.0 divides a 256-entry table into blocks of <code>max(1, floor((1 - Resolution) * 256))</code> entries, giving about <code>1 / (1 - Resolution)</code> bands, and replaces each block with the root mean square of its colours.  The average is taken over sRGB-encoded colours and straight alpha in every colour space, matching <class name="Gradient" field="Resolution">Gradient.Resolution</class>.  Samples then take the colour of their block, giving visible bands.  A value of 0 reduces the ramp to a single colour.  Values outside <code>[0, 1]</code> return <code>ERR::OutOfRange</code>.  The default is 1.</p>
       </description>

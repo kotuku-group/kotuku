@@ -235,6 +235,7 @@ number of connections from this field.
 
 -FIELD-
 Backlog: The maximum number of connections that can be queued against the socket.
+Range: [0,)
 
 Incoming TCP connections to NetServer objects are queued until they are accepted by the object.  Setting the Backlog
 adjusts the maximum number of connections on the queue, which otherwise defaults to 10.
@@ -254,6 +255,7 @@ static ERR NETSERVER_SET_Backlog(extNetServer *Self, int Value)
 
 -FIELD-
 ClientLimit: The maximum number of clients (unique IP addresses) that can be connected to a NetServer.
+Range: [0,)
 
 The ClientLimit value limits the maximum number of IP addresses that can be connected to the socket at any one time.
 For socket limits per client, see the #SocketLimit field.
@@ -271,6 +273,7 @@ static ERR NETSERVER_SET_ClientLimit(extNetServer *Self, int Value)
 
 -FIELD-
 ConnectionRateLimit: The maximum number of TCP connections accepted during a one-second window.
+Range: [0,)
 
 The limit is applied independently to each NetServer and defaults to 100 connections per second.  Connections above
 the limit are accepted and immediately closed.  Set ConnectionRateLimit to zero to disable rate limiting.  Changing
@@ -291,6 +294,7 @@ static ERR NETSERVER_SET_ConnectionRateLimit(extNetServer *Self, int Value)
 
 -FIELD-
 SocketLimit: The maximum number of sockets that can be connected from a single client IP address.
+Range: [0,)
 
 The SocketLimit value limits how many simultaneous ClientSocket connections may be opened by one NetClient record.
 

@@ -236,12 +236,14 @@ static ERR AUDIOCROSSFEED_Init(extAudioCrossfeed *Self)
 
 -FIELD-
 Amount: The level of the opposite channel's contribution, as a percentage.
+Range: [0,50]
 
 The range is 0 to 50% and the default is 20%.  Zero disables the crossfeed.  This field mirrors the `amount` schema key.
 To change it together with other parameters in a single step, use @AudioEffect.Batch().
 
 -FIELD-
 Cutoff: The low-pass corner of the crossfed signal, in hertz.
+Range: [100,2000]
 
 The range is 100 to 2000 Hz and the default is 700 Hz.  Lower values leave only the bass in the opposite ear.  This
 field mirrors the `cutoff` schema key.  To change it together with other parameters in a single step, use
@@ -249,12 +251,14 @@ field mirrors the `cutoff` schema key.  To change it together with other paramet
 
 -FIELD-
 Delay: The additional delay of the crossfed signal, in milliseconds.
+Range: [0,1]
 
 The range is 0 to 1 ms and the default is 0.3 ms.  This field mirrors the `delay` schema key.  To change it together
 with other parameters in a single step, use @AudioEffect.Batch().
 
 -FIELD-
 Gain: The output trim, in decibels.
+Range: [-12,12]
 
 The range is -12 to 12 dB and the default is 0 dB.  This field mirrors the `gain` schema key.  To change it together
 with other parameters in a single step, use @AudioEffect.Batch().

@@ -312,6 +312,7 @@
       <comment>Restricts the maximum speed of a pointer's movement.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>INT</type>
+      <range min="2" minInclusive="1" max="200" maxInclusive="1">[2,200]</range>
       <description>
 <p>This field limits the maximum relative movement applied to the pointer during a single update.  Values assigned to the field are clamped to the supported range.</p>
       </description>

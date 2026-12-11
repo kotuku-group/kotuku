@@ -77,6 +77,7 @@
       <comment>Selects the end of the shape in degrees.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1">[0,)</range>
       <description>
 <p>Zero (the default) uses the complete sweep specified by <fl>Phi</fl> and <fl>Spiral</fl>.  A positive value clips that sweep; both selected endpoints are included.  Values must be finite and non-negative.  Equal endpoints produce a single point.</p>
       </description>
@@ -97,6 +98,7 @@
       <comment>A special modification parameter that alters the super shape algorithm.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>INT</type>
+      <range min="0" minInclusive="1" max="8" maxInclusive="1">[0,8]</range>
       <description>
 <p>The Mod field alters the super shape algorithm, sometimes in radical ways that allow entirely new shapes to be discovered in the super shape library.  The value that is specified will result in a formula being applied to the generated 'r' value.  Possible values and their effects are:</p>
 <types>
@@ -158,6 +160,7 @@
       <comment>Sets the starting radial envelope of a superspiral.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1">[0,)</range>
       <description>
 <p>Defaults to zero.  Values must be finite and non-negative, in local user units.  Only applies when <fl>Spiral</fl> is greater than one.  The offset is multiplied by the formula profile along with the growth envelope.  It does not change the starting angle.  Use <fl>StartAngle</fl> to select a later section without restarting growth.</p>
       </description>
@@ -168,6 +171,7 @@
       <comment>A parameter for the super shape algorithm.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="2" minInclusive="1">[2,)</range>
       <description>
 <p>The Phi value has an impact on the length of the generated path.  If the super shape parameters form a circular path (whereby the last vertex meets the first) then the Phi value should not be modified.  If the path does not meet itself then the Phi value should be increased until it does.  The minimum (and default) value is 2.  It is recommended that the Phi value is increased in increments of 2 until the desired effect is achieved.</p>
       </description>
@@ -178,6 +182,7 @@
       <comment>The radius of the generated shape.  Expressed as a fixed or scaled coordinate.</comment>
       <access read="G" write="S">Get/Set</access>
       <type>UNIT</type>
+      <range min="0" minInclusive="1">[0,)</range>
       <description>
 <p>The Radius defines the final size of the generated shape.  It can be expressed in fixed or scaled terms and must be finite and non-negative.  With <fl>Normalise</fl> enabled, the unspiralled formula is fitted by its largest sampled absolute X or Y extent.  With Normalise disabled, Radius multiplies the natural formula coordinates.</p>
       </description>
@@ -188,6 +193,7 @@
       <comment>Repeat the generated shape multiple times.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>INT</type>
+      <range min="0" minInclusive="1" max="511" maxInclusive="1">[0,511]</range>
       <description>
 <p>If set to a value greater than one, the Repeat field will cause the generated shape to be replicated multiple times at consistent intervals leading to the center point.</p>
 <p>The Repeat value cannot be set in conjunction with <fl>Spiral</fl>.</p>
@@ -199,6 +205,7 @@
       <comment>Alters the generated super shape so that it forms a spiral.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>INT</type>
+      <range min="0" minInclusive="1">[0,)</range>
       <description>
 <p>Setting the Spiral field to a value greater than one will cause the path generator to form spirals, up to the value specified.  For instance, a value of 5 with the default Phi generates five revolutions.</p>
       </description>
@@ -209,6 +216,7 @@
       <comment>Selects the beginning of the shape in degrees.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1">[0,)</range>
       <description>
 <p>Defaults to zero.  Values must be finite and non-negative.  Angles are measured from the positive X axis, increasing clockwise in screen coordinates.  Radial spiral growth remains relative to the complete sweep.  A start beyond the end produces an empty path.  Use Close=FALSE for an open section; repeated shapes remain closed.</p>
       </description>
@@ -219,6 +227,7 @@
       <comment>Controls adaptive sampling error in local user units.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1">[0,)</range>
       <description>
 <p>The default of 0.25 automatically selects samples without requiring a vertex count.  Smaller positive values produce finer paths.  Zero enables manual uniform sampling with <fl>Vertices</fl>.  Positive values enable recursive refinement using deviations at quarter, midpoint and three-quarter positions of each segment.  This is a sampled error criterion, not a rigorous bound for arbitrary singular or sharply varying parameters.  Values must be finite and non-negative.  Limits of 65535 samples, 262144 formula evaluations and 20 subdivision levels prevent excessive work; failure to satisfy the criterion within these limits produces an empty path.  Closing edges are not refined.</p>
       </description>
@@ -229,8 +238,9 @@
       <comment>Controls the number of angular sampling intervals for the super shape.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>INT</type>
+      <range min="3" minInclusive="1" max="16383" maxInclusive="1">[3,16383]</range>
       <description>
-<p>Setting the Vertices field disables the <fl>Tolerance</fl> behaviour by setting it to zero, and enables manual mode. Vertices specifies uniform angular sampling intervals across the sweep. Low values can deliberately produce polygonal shapes.  Values must be between 3 and 16KiB.</p>
+<p>Setting the Vertices field disables the <fl>Tolerance</fl> behaviour by setting it to zero, and enables manual mode. Vertices specifies uniform angular sampling intervals across the sweep. Low values can deliberately produce polygonal shapes.  Values must be between <code>3</code> and <code>16383</code>.</p>
       </description>
     </field>
 

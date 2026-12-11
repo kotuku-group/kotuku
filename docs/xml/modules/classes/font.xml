@@ -262,8 +262,9 @@ external leading or descent.</li>
       <comment>Determines the level of translucency applied to a font.</comment>
       <access read="G" write="S">Get/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="100" maxInclusive="1">[0,100]</range>
       <description>
-<p>Determines the translucency level of the font fill colour.  The default setting is <code>100</code>, meaning fully opaque. Lower values blend the glyphs with the destination <fl>Bitmap</fl>.</p>
+<p>Determines the translucency level of the font fill colour.  The default setting is <code>100</code>, meaning fully opaque. Lower values blend the glyphs with the destination <fl>Bitmap</fl>.  Values outside this range are clamped.</p>
 <p>Please note that the use of translucency will always have an impact on the time it normally takes to draw a font.</p>
       </description>
     </field>
@@ -294,8 +295,9 @@ external leading or descent.</li>
       <comment>The point size of a font.</comment>
       <access read="G" write="S">Get/Set</access>
       <type>DOUBLE</type>
+      <range min="1" minInclusive="1">[1,)</range>
       <description>
-<p>Defines the requested font size in points.</p>
+<p>Defines the requested font size in points.  Values below 1 are clamped to 1.</p>
 <p>When setting the point size of a bitmap font, the system will try and find the closest matching value for the requested point size.  For instance, if you request a fixed font at point 11 and the closest size is point 8, the system will drop the font to point 8.</p>
       </description>
     </field>

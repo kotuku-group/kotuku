@@ -62,6 +62,7 @@ threshold.</li>
       <comment>The time constant, in milliseconds, with which the gate opens.</comment>
       <access read="G" write="S">Get/Set</access>
       <type>DOUBLE</type>
+      <range min="0.1" minInclusive="1" max="100" maxInclusive="1">[0.1,100]</range>
       <description>
 <p>The range is 0.1 to 100 ms and the default is 2 ms.  This field mirrors the <code>attack</code> schema key.  To change it together with other parameters in a single step, use <class name="AudioEffect" method="Batch">AudioEffect.Batch()</class>.</p>
       </description>
@@ -72,6 +73,7 @@ threshold.</li>
       <comment>The time, in milliseconds, for which the gate remains open after the level falls below the closing threshold.</comment>
       <access read="G" write="S">Get/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="1000" maxInclusive="1">[0,1000]</range>
       <description>
 <p>The range is 0 to 1000 ms and the default is 50 ms.  This field mirrors the <code>hold</code> schema key.  To change it together with other parameters in a single step, use <class name="AudioEffect" method="Batch">AudioEffect.Batch()</class>.</p>
       </description>
@@ -82,6 +84,7 @@ threshold.</li>
       <comment>How far, in decibels, the detector level must fall below the threshold before the gate closes.</comment>
       <access read="G" write="S">Get/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="24" maxInclusive="1">[0,24]</range>
       <description>
 <p>The range is 0 to 24 dB and the default is 3 dB.  This field mirrors the <code>hysteresis</code> schema key.  To change it together with other parameters in a single step, use <class name="AudioEffect" method="Batch">AudioEffect.Batch()</class>.</p>
       </description>
@@ -103,6 +106,7 @@ threshold.</li>
       <comment>The maximum attenuation, in decibels.</comment>
       <access read="G" write="S">Get/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="90" maxInclusive="1">[0,90]</range>
       <description>
 <p>The range is 0 to 90 dB and the default is 60 dB.  Zero disables the effect.  This field mirrors the <code>range</code> schema key. To change it together with other parameters in a single step, use <class name="AudioEffect" method="Batch">AudioEffect.Batch()</class>.</p>
       </description>
@@ -113,6 +117,7 @@ threshold.</li>
       <comment>The expansion slope below the threshold.</comment>
       <access read="G" write="S">Get/Set</access>
       <type>DOUBLE</type>
+      <range min="1" minInclusive="1" max="20" maxInclusive="1">[1,20]</range>
       <description>
 <p>The range is 1 to 20 and the default is 2.  At 2, every decibel that the signal falls below the threshold adds a decibel of attenuation.  A ratio of 1 disables expansion.  The ratio is ignored when <fl>Mode</fl> is <code>GTM::GATE</code>.  This field mirrors the <code>ratio</code> schema key.  To change it together with other parameters in a single step, use <class name="AudioEffect" method="Batch">AudioEffect.Batch()</class>.</p>
       </description>
@@ -123,6 +128,7 @@ threshold.</li>
       <comment>The time constant, in milliseconds, with which the gate closes.</comment>
       <access read="G" write="S">Get/Set</access>
       <type>DOUBLE</type>
+      <range min="5" minInclusive="1" max="2000" maxInclusive="1">[5,2000]</range>
       <description>
 <p>The range is 5 to 2000 ms and the default is 150 ms.  This field mirrors the <code>release</code> schema key.  To change it together with other parameters in a single step, use <class name="AudioEffect" method="Batch">AudioEffect.Batch()</class>.</p>
       </description>
@@ -133,6 +139,7 @@ threshold.</li>
       <comment>The detector level, in dBFS, at which the gate opens.</comment>
       <access read="G" write="S">Get/Set</access>
       <type>DOUBLE</type>
+      <range min="-90" minInclusive="1" max="0" maxInclusive="1">[-90,0]</range>
       <description>
 <p>The range is -90 to 0 dBFS and the default is -45 dBFS.  This field mirrors the <code>threshold</code> schema key.  To change it together with other parameters in a single step, use <class name="AudioEffect" method="Batch">AudioEffect.Batch()</class>.</p>
       </description>

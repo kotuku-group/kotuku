@@ -73,6 +73,7 @@
       <comment>Scales the retained frame as it is output.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="1" maxInclusive="1">[0,1]</range>
       <description>
 <p>Decay is applied to the retained frame each time that it is output, in the range <code>[0, 1]</code>.  The default of <code>1.0</code> outputs the frame unaltered.  Images fade towards transparency without darkening their colour, and normal maps fade towards a flat surface.  Numerical surfaces are multiplied by the Decay, so a value repeatedly fed back decays geometrically.</p>
       </description>

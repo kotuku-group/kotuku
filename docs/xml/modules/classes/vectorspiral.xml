@@ -55,6 +55,7 @@
       <comment>Multiplies the radial spacing after each revolution.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="0">(0,)</range>
       <description>
 <p>The default value of <code>1.0</code> leaves the spacing unchanged.  Values between <code>0.0</code> and <code>1.0</code> multiply the spacing between successive turns, so <code>0.5</code> halves it each revolution.  Values above <code>1.0</code> expand the spacing; <code>2.0</code> doubles it each revolution.  Values must be finite and greater than zero.  For values below <code>1.0</code>, the radius approaches <code>Offset + Spacing / (1 - Decay)</code> when Spacing is set.  If Spacing is zero, a base spacing of 36 units per revolution is used.</p>
       </description>
@@ -65,6 +66,7 @@
       <comment>The absolute turn at which the spiral ends.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1">[0,)</range>
       <description>
 <p>A positive value clips the original spiral without restarting radial growth.  Zero (the default) disables this limit.  Values must be finite and non-negative.  The earliest of EndTurn, <fl>LoopLimit</fl> and <fl>Radius</fl> determines the end. The final point is included, including for fractional turns.</p>
       </description>
@@ -75,6 +77,7 @@
       <comment>The height (vertical diameter) of the spiral.</comment>
       <access read="G" write="S">Get/Set</access>
       <type>UNIT</type>
+      <range min="0" minInclusive="1">[0,)</range>
       <description>
 <p>The height of the spiral is expressed as <code>Radius * 2.0</code>.</p>
       </description>
@@ -85,6 +88,7 @@
       <comment>Used to limit the number of loops produced by the spiral path generator.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1">[0,)</range>
       <description>
 <p>The LoopLimit can be used to impose a limit on the total number of loops that are performed by the spiral path generator.  It can be used as an alternative to, or conjunction with the <fl>Radius</fl> value to limit the final spiral size.</p>
 <p>LoopLimit is an absolute turn limit measured from turn zero, including when <fl>StartTurn</fl> is non-zero. If the LoopLimit is not set, <fl>EndTurn</fl> or <fl>Radius</fl> takes precedence. When <fl>Decay</fl> makes the Radius unreachable, generation stops once radial growth is less than <code>0.01</code> units per turn.</p>
@@ -96,6 +100,7 @@
       <comment>Offset the starting coordinate of the spiral by this value.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1">[0,)</range>
       <description>
 <p>The generation of a spiral's path can be offset by specifying a positive value in the Offset field.  By default the Offset is set to zero.</p>
       </description>
@@ -106,6 +111,7 @@
       <comment>Calibrates the user agent's distance-along-a-path calculations with that of the author.</comment>
       <access read="G" write="S">Get/Set</access>
       <type>INT</type>
+      <range min="0" minInclusive="1">[0,)</range>
       <description>
 <p>The author's computation of the total length of the path, in user units. This value is used to calibrate the user agent's own distance-along-a-path calculations with that of the author. The user agent will scale all distance-along-a-path computations by the ratio of PathLength to the user agent's own computed value for total path length.</p>
       </description>
@@ -116,6 +122,7 @@
       <comment>Clamps the radius of the spiral.  Expressed as a fixed or scaled coordinate.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>UNIT</type>
+      <range min="0" minInclusive="1">[0,)</range>
       <description>
 <p>The maximum radius of the spiral is defined here as either a fixed value or a percentage of the viewport's normalised diagonal.  If zero, preference is given to <fl>LoopLimit</fl>.</p>
       </description>
@@ -136,6 +143,7 @@
       <comment>Declares the amount of empty space between each loop of the spiral.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1">[0,)</range>
       <description>
 <p>Spacing tightly controls the computation of the spiral path, ensuring that a specific amount of empty space is left between each loop.  The space is declared in pixel units.</p>
 <p>If Spacing is undeclared, the base spacing is 36 units per revolution, equivalent to an incremental rate of <code>Step * 0.1</code> when <fl>Decay</fl> is <code>1.0</code>.</p>
@@ -147,6 +155,7 @@
       <comment>The absolute turn at which the spiral begins.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1">[0,)</range>
       <description>
 <p>Defaults to zero.  Fractional turns are supported; radial growth and orientation remain relative to turn zero. The value must be finite and non-negative.  An interval whose end precedes StartTurn produces an empty path. Without an end or radius limit, one turn is generated starting here.</p>
       </description>
@@ -157,6 +166,7 @@
       <comment>Determines the angle between sampled points in the spiral's path.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0.1" minInclusive="1" max="180" maxInclusive="1">[0.1,180]</range>
       <description>
 <p>The default Step is <code>1.0</code> degree.  Values are clamped to the range <code>0.1</code> to <code>180.0</code> degrees.  Using larger values will create a spiral with jagged corners due to the reduction in vertices.  A positive <fl>Tolerance</fl> overrides Step.</p>
       </description>
@@ -167,6 +177,7 @@
       <comment>Expands the spiral centreline into a closed ribbon.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>UNIT</type>
+      <range min="0" minInclusive="1">[0,)</range>
       <description>
 <p>Zero (the default) keeps the original open spiral.  A positive value specifies the full width of a constant-width ribbon centred on the sampled spiral.  Fixed values use local user units; percentages are resolved against the normalised diagonal of the parent viewport, matching <class name="VectorWave" field="Thickness">VectorWave.Thickness</class> and <class name="Vector" field="StrokeWidth">Vector.StrokeWidth</class>.  Values must be finite and non-negative.</p>
 <p>The ribbon uses <class name="Vector" field="LineCap">Vector.LineCap</class>, <class name="Vector" field="LineJoin">Vector.LineJoin</class>, <class name="Vector" field="InnerJoin">Vector.InnerJoin</class> and the miter limits to construct its outline. Fill paints its interior and Stroke paints its boundary.  Simple self-intersection loops at tight turns are resolved by the outline generator.  Wider ribbons can overlap neighbouring turns.</p>
@@ -179,6 +190,7 @@
       <comment>Enables adaptive sampling with a maximum local-coordinate error.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1">[0,)</range>
       <description>
 <p>Zero (the default) uses fixed angular sampling controlled by <fl>Step</fl>.  A positive value replaces Step with adaptive sampling, bounding the distance between the ideal spiral and each line segment in local user units, before transforms. Smaller values produce more vertices.  Values must be finite and non-negative.  Adaptive sampling retains sub-unit segments.  Generation stops at 65535 vertices or when numerical precision prevents further progress, so extreme settings can truncate the path before its requested endpoint.</p>
       </description>
@@ -189,6 +201,7 @@
       <comment>The width (horizontal diameter) of the spiral.</comment>
       <access read="G" write="S">Get/Set</access>
       <type>UNIT</type>
+      <range min="0" minInclusive="1">[0,)</range>
       <description>
 <p>The width of the spiral is expressed as <code>Radius * 2.0</code>.</p>
       </description>

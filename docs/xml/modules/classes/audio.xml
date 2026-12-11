@@ -456,8 +456,9 @@
       <comment>The master volume to use for audio playback.</comment>
       <access read="G" write="S">Get/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="1" maxInclusive="1">[0,1]</range>
       <description>
-<p>The MasterVolume field controls the amount of volume applied to all of the audio channels.  Volume is expressed as a value between <code>0</code> and <code>1.0</code>.</p>
+<p>The MasterVolume field controls the amount of volume applied to all of the audio channels.  Volume is expressed as a value between <code>0</code> and <code>1.0</code>.  Values outside this range are clamped.</p>
       </description>
     </field>
 
@@ -466,6 +467,7 @@
       <comment>Limits the time that DSP effect chains can continue to produce output after their source audio ends.</comment>
       <access read="G" write="S">Get/Set</access>
       <type>DOUBLE</type>
+      <range min="0.01" minInclusive="1" max="300" maxInclusive="1">[0.01,300]</range>
       <description>
 <p>When the sources feeding an effect chain stop, effects such as reverbs, delays and recursive filters can continue to produce output as their internal history decays.  This drain phase continues until the chain has no pending output, or until MaxDrain seconds of drain time have elapsed.  The limit applies independently to each application chain and to the global chain, and it resets when new source audio reaches a chain.</p>
 <p>If a chain reaches the deadline while effects still have pending output, the remaining output is faded out over approximately 10 ms and discarded, and the <code>Truncated</code> result of <method>GetEffectStatus</method> is set.  The limit acts as a safety net for effects that have no finite tail, such as an <class name="AudioEqualiser">AudioEqualiser</class> with long decays or feedback that never fully settles.</p>
@@ -513,9 +515,10 @@ audio = obj.new('Audio', { outputLayout=layout })
       <comment>Determines the frequency to use for the output of audio data.</comment>
       <access read="R" write="I">Read/Init</access>
       <type>INT</type>
+      <range min="0" minInclusive="1" max="192000" maxInclusive="1">[0,192000]</range>
       <description>
 <p>The OutputRate determines the frequency of the audio data that will be output to the audio speakers.  In most cases, this value should be set to <code>44100</code> for CD quality audio.</p>
-<p>The OutputRate can only be set prior to initialisation, further attempts to set the field will be ignored.</p>
+<p>Negative values are rejected, and values above 192000 are clamped to 192000.  The OutputRate can only be set prior to initialisation; further attempts to set the field will be ignored.</p>
       </description>
     </field>
 
@@ -524,6 +527,7 @@ audio = obj.new('Audio', { outputLayout=layout })
       <comment>Defines the number of frames in each ALSA period.</comment>
       <access read="R" write="I">Read/Init</access>
       <type>INT</type>
+      <range min="32" minInclusive="1" max="16384" maxInclusive="1">[32,16384]</range>
       <description>
 <p>A frame contains one sample for every output channel.  Period duration is <code>PeriodSize / OutputRate</code> seconds, independent of bit depth and channel count.  The default ALSA request is 256 frames in three periods. Values are clamped to 32–16384 frames before activation; ALSA may negotiate a different value. After activation this field reports the negotiated period size.</p>
       </description>
@@ -534,6 +538,7 @@ audio = obj.new('Audio', { outputLayout=layout })
       <comment>Defines the number of periods that make up the internal audio buffer.</comment>
       <access read="R" write="I">Read/Init</access>
       <type>INT</type>
+      <range min="2" minInclusive="1" max="16" maxInclusive="1">[2,16]</range>
       <description>
 <p>The Periods field controls the segmentation of the internal audio buffer, directly affecting latency, performance, and audio continuity. This setting is particularly relevant for ALSA-based systems where period-based buffering is fundamental to audio driver operation.</p>
 <p>The total audio buffer is divided into discrete periods, each representing a contiguous block of audio data. The audio system processes data period by period, allowing for predictable latency characteristics and efficient interrupt handling.</p>
@@ -542,7 +547,7 @@ audio = obj.new('Audio', { outputLayout=layout })
 <li><b>Maximum</b>: 16 periods (enables extensive buffering for demanding applications)</li>
 <li><b>Recommended</b>: 3 periods (balances latency and reliability for most use cases)</li>
 </list>
-<p>Fewer periods reduce overall system latency but increase the risk of audio dropouts if processing cannot keep pace with audio consumption. More periods provide greater buffering security at the cost of increased latency.</p>
+<p>Fewer periods reduce overall system latency but increase the risk of audio dropouts if processing cannot keep pace with audio consumption.  More periods provide greater buffering security at the cost of increased latency.  Values outside the supported range are clamped.</p>
       </description>
     </field>
 
@@ -551,6 +556,7 @@ audio = obj.new('Audio', { outputLayout=layout })
       <comment>Determines the quality of the audio mixing.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>INT</type>
+      <range min="0" minInclusive="1" max="100" maxInclusive="1">[0,100]</range>
       <description>
 <p>Quality selects source resampling and integer output dither.  No profile enables post-mix smoothing. All profiles mix in 32-bit floating-point; this field does not change arithmetic precision or perform true oversampling. The default is 80. Values outside 0..100 return <code>ERR::OutOfRange</code> without changing the current profile.  Invalid saved values retain the default.</p>
 <list type="bullet">

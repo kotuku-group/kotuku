@@ -63,6 +63,7 @@
       <comment>Elongates the cells along individually seeded axes.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="1" maxInclusive="1">[0,1]</range>
       <description>
 <p>Each feature has a seeded axis at an angle in [0, 180) degrees relative to the lattice axes.  Before applying the metric, the displacement from the feature is compressed along that axis and expanded across it by the same factor. This elongates the contours without changing their area.  A value of 0, the default, leaves the contours unchanged. The contour's aspect ratio along the stretch axis increases by a factor of <code>4^Anisotropy</code>.  Because neighbouring features are stretched in different directions, boundaries between their cells may curve.</p>
 <p>The orientations are chosen by <fl>Seed</fl>, independently for each octave, and the stretch applies to every <fl>WorleyMetric</fl>.  <code>CELL_RADIUS</code> and <code>EDGE</code> modes require a constant Anisotropy of zero.  The value must be finite and lie in [0, 1].  A non-finite value returns <code>ERR::InvalidValue</code> and a finite value outside the range returns <code>ERR::OutOfRange</code>.</p>
@@ -74,6 +75,7 @@
       <comment>The vertical spacing of the base lattice.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>UNIT</type>
+      <range min="0" minInclusive="0">(0,)</range>
       <description>
 <p>The value must be finite and greater than zero.  A percentage refers to the height of the filter region.  The default is 12.5%, which gives eight rows of cells within the filter region.</p>
 <p>Distances are measured in cell units, so cells of different width and height stretch the distance metric with them.</p>
@@ -85,6 +87,7 @@
       <comment>The horizontal spacing of the base lattice.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>UNIT</type>
+      <range min="0" minInclusive="0">(0,)</range>
       <description>
 <p>The value must be finite and greater than zero.  A percentage refers to the width of the filter region.  The default is 12.5%, which gives eight columns of cells within the filter region.</p>
       </description>
@@ -106,6 +109,7 @@
       <comment>The highest seeded feature height, for the <code>WEIGHTED</code> and <code>PEAKS</code> modes.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="-4" minInclusive="1" max="4" maxInclusive="1">[-4,4]</range>
       <description>
 <p>Each feature is given a height between <fl>HeightMin</fl> and HeightMax, in cell units.  The value must lie in the range [-4, 4] and defaults to 1.  If HeightMax is lower than <fl>HeightMin</fl>, the two are swapped when drawing.</p>
       </description>
@@ -116,6 +120,7 @@
       <comment>The lowest seeded feature height, for the <code>WEIGHTED</code> and <code>PEAKS</code> modes.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="-4" minInclusive="1" max="4" maxInclusive="1">[-4,4]</range>
       <description>
 <p>The value must lie in the range [-4, 4] and defaults to 0.  See <fl>HeightMax</fl>.</p>
       </description>
@@ -126,6 +131,7 @@
       <comment>The maximum displacement of each feature from its cell centre, as a fraction of the cell.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="1" maxInclusive="1">[0,1]</range>
       <description>
 <p>A value of 0 places every feature at its cell centre, giving a regular grid of square or rectangular cells.  A value of 1, the default, allows a feature to lie anywhere within its cell.  The value must lie in the range [0, 1].</p>
       </description>
@@ -136,6 +142,7 @@
       <comment>The frequency multiplier between octaves.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="1" minInclusive="1" max="8" maxInclusive="1">[1,8]</range>
       <description>
 <p>Each octave samples the lattice Lacunarity times more finely than the previous one.  The value must lie in the range [1, 8] and defaults to 2.  A periodic pattern of more than one octave requires an integer value, or the effect will fail to draw.</p>
       </description>
@@ -166,6 +173,7 @@
       <comment>The number of independently seeded layers.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>INT</type>
+      <range min="1" minInclusive="1" max="12" maxInclusive="1">[1,12]</range>
       <description>
 <p>Each octave is sampled at <fl>Lacunarity</fl> times the frequency of the previous one and weighted by <fl>Persistence</fl> relative to it.  The weighted sum is divided by the total weight, so several octaves stay within the range of one.  The value must lie in the range [1, 12] and defaults to 1.</p>
       </description>
@@ -207,6 +215,7 @@
       <comment>Repeats the pattern horizontally after this number of base cells.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>INT</type>
+      <range min="0" minInclusive="1" max="1048576" maxInclusive="1">[0,1048576]</range>
       <description>
 <p>The pattern repeats exactly every <code>PeriodX * CellWidth</code>, with no seam.  The value must lie in the range [0, 1048576], and 0, the default, disables horizontal repetition.  A periodic pattern cannot be rotated, and a periodic pattern of several octaves requires an integer <fl>Lacunarity</fl>.</p>
       </description>
@@ -217,6 +226,7 @@
       <comment>Repeats the pattern vertically after this number of base cells.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>INT</type>
+      <range min="0" minInclusive="1" max="1048576" maxInclusive="1">[0,1048576]</range>
       <description>
 <p>The value must lie in the range [0, 1048576], and 0, the default, disables vertical repetition.  See <fl>PeriodX</fl>.</p>
       </description>
@@ -227,6 +237,7 @@
       <comment>The weight of each octave relative to the previous one.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="1" maxInclusive="1">[0,1]</range>
       <description>
 <p>Octave <code>k</code> is weighted by <code>Persistence^k</code>.  The value must lie in the range [0, 1] and defaults to 0.5.  A value of 0 leaves only the first octave.</p>
       </description>
@@ -247,6 +258,7 @@
       <comment>Softens cellular contours and blends neighbouring cell values.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="1" maxInclusive="1">[0,1]</range>
       <description>
 <p>A value of 0, the default, gives sharp Voronoi cells.  Higher values replace the nearest-feature selection with a smooth minimum over nearby features, removing the creases where cells meet.  The blending scale grows with the value and reaches a quarter of a cell at 1.  The value must be finite and lie in [0, 1].  A non-finite value returns <code>ERR::InvalidValue</code> and a finite value outside the range returns <code>ERR::OutOfRange</code>.</p>
 <p>The effect depends on <fl>WorleyMode</fl>.  <code>F1</code> and <code>WEIGHTED</code> use a smooth minimum, and <code>PEAKS</code> a smooth maximum. Smoothing lowers <code>F1</code> and <code>WEIGHTED</code> values and raises <code>PEAKS</code> values, most noticeably near cell boundaries, so <code>F1</code> can become negative.  <code>CELL</code> blends the seeded values of neighbouring cells, giving soft transitions instead of hard edges.  <code>EDGE</code> rounds the junctions where boundaries meet and flattens the profile next to each boundary, while remaining 0 on the boundary itself.  <code>F2</code>, <code>F2_F1</code> and <code>CELL_RADIUS</code> ignore Smoothness.</p>

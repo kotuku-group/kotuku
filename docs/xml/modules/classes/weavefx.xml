@@ -74,6 +74,7 @@ requires <code>OutputMode = VECTOR</code>, and is <code>(0, 0)</code> in the por
       <comment>Warp columns in each half of a <code>HERRINGBONE</code> chevron.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>INT</type>
+      <range min="2" minInclusive="1" max="64" maxInclusive="1">[2,64]</range>
       <description>
 <p>The twill reverses direction every ChevronWidth warp yarns.  Accepts 2 to 64, and defaults to 4.  Other patterns ignore this value.</p>
       </description>
@@ -84,6 +85,7 @@ requires <code>OutputMode = VECTOR</code>, and is <code>(0, 0)</code> in the por
       <comment>Maximum OKLCH chroma variation for each yarn.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="0.4" maxInclusive="1">[0,0.4]</range>
       <description>
 <p>Each yarn shifts its colour's chroma by a seeded amount of up to this value, clipped to the sRGB gamut.  Accepts 0 to 0.4, and defaults to 0.  Applies to <code>COLOUR</code> content.</p>
       </description>
@@ -117,6 +119,7 @@ requires <code>OutputMode = VECTOR</code>, and is <code>(0, 0)</code> in the por
       <comment>Depth of the over-and-under undulation of each yarn.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="1" maxInclusive="1">[0,1]</range>
       <description>
 <p>A yarn rises where it crosses over another and dips where it passes under, with a smooth transition between.  0 gives coplanar yarns and 1 the full undulation.  Accepts 0 to 1, and defaults to 0.5.  This control accepts a parameter map.</p>
       </description>
@@ -137,6 +140,7 @@ requires <code>OutputMode = VECTOR</code>, and is <code>(0, 0)</code> in the por
       <comment>Depth of fine spun striations along each yarn.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="1" maxInclusive="1">[0,1]</range>
       <description>
 <p>Accepts 0 to 1, and defaults to 0.  <fl>FibreScale</fl> sets the number of striations across a yarn, and <fl>Twist</fl> turns them around it.  This control accepts a parameter map.</p>
       </description>
@@ -147,6 +151,7 @@ requires <code>OutputMode = VECTOR</code>, and is <code>(0, 0)</code> in the por
       <comment>Number of fibre striations across the width of a yarn.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="0" max="64" maxInclusive="1">(0,64]</range>
       <description>
 <p>Accepts values greater than 0 up to 64, and defaults to 6.  Has no effect unless <fl>FibreDepth</fl> is greater than 0.</p>
       </description>
@@ -168,6 +173,7 @@ requires <code>OutputMode = VECTOR</code>, and is <code>(0, 0)</code> in the por
       <comment>Number of crossings for which a warp yarn stays on top.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>INT</type>
+      <range min="0" minInclusive="1" max="32" maxInclusive="1">[0,32]</range>
       <description>
 <p>For <code>TWILL</code> and <code>HERRINGBONE</code>, the consecutive warp-over crossings (default 2).  For <code>SATIN</code>, the length of a float, which is one less than the harness count (default 4 for a 5-harness satin), and at least 3.  For <code>BASKET</code>, the size of each warp group (default 2).  Accepts 0 to 32, where 0 selects the pattern default.</p>
       </description>
@@ -178,6 +184,7 @@ requires <code>OutputMode = VECTOR</code>, and is <code>(0, 0)</code> in the por
       <comment>Number of crossings for which a warp yarn stays underneath.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>INT</type>
+      <range min="0" minInclusive="1" max="32" maxInclusive="1">[0,32]</range>
       <description>
 <p>For <code>TWILL</code> and <code>HERRINGBONE</code>, the consecutive warp-under crossings (default 2).  For <code>BASKET</code>, the size of each weft group (default 2).  Accepts 0 to 32, where 0 selects the pattern default.</p>
       </description>
@@ -208,6 +215,7 @@ requires <code>OutputMode = VECTOR</code>, and is <code>(0, 0)</code> in the por
       <comment>Maximum relative height variation for each yarn.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="1" maxInclusive="1">[0,1]</range>
       <description>
 <p>Each yarn's crest height is scaled by a seeded factor between <code>1 - HeightJitter</code> and <code>1 + HeightJitter</code>.  Accepts 0 to 1, and defaults to 0.</p>
       </description>
@@ -218,6 +226,7 @@ requires <code>OutputMode = VECTOR</code>, and is <code>(0, 0)</code> in the por
       <comment>Maximum OKLCH hue variation for each yarn, in degrees.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="180" maxInclusive="1">[0,180]</range>
       <description>
 <p>Accepts 0 to 180, and defaults to 0.  Applies to <code>COLOUR</code> content.</p>
       </description>
@@ -228,6 +237,7 @@ requires <code>OutputMode = VECTOR</code>, and is <code>(0, 0)</code> in the por
       <comment>Maximum OKLCH lightness variation for each yarn.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="1" maxInclusive="1">[0,1]</range>
       <description>
 <p>Accepts 0 to 1, and defaults to 0.  Applies to <code>COLOUR</code> content.</p>
       </description>
@@ -280,6 +290,7 @@ requires <code>OutputMode = VECTOR</code>, and is <code>(0, 0)</code> in the por
       <comment>Crest height of the yarns.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1">[0,)</range>
       <description>
 <p>Used by <code>HEIGHT</code> content.  The value must be finite and at least 0, and defaults to 1.  This control accepts a parameter map.</p>
       </description>
@@ -290,6 +301,7 @@ requires <code>OutputMode = VECTOR</code>, and is <code>(0, 0)</code> in the por
       <comment>Horizontal repeat period, in warp yarns.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>INT</type>
+      <range min="0" minInclusive="1" max="1048576" maxInclusive="1">[0,1048576]</range>
       <description>
 <p>The cloth, including all seeded variation, repeats after this many warp yarns.  It must be a whole multiple of the pattern's horizontal repeat, and the cloth cannot be rotated.  Accepts 0 to 1048576, where 0 disables the horizontal repeat.  For a seamless tile, set the tile width to <code>PeriodX * WarpSpacing</code> with <fl>OriginX</fl> at 0.</p>
       </description>
@@ -300,6 +312,7 @@ requires <code>OutputMode = VECTOR</code>, and is <code>(0, 0)</code> in the por
       <comment>Vertical repeat period, in weft yarns.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>INT</type>
+      <range min="0" minInclusive="1" max="1048576" maxInclusive="1">[0,1048576]</range>
       <description>
 <p>The cloth, including all seeded variation, repeats after this many weft yarns.  It must be a whole multiple of the pattern's vertical repeat, and the cloth cannot be rotated.  Accepts 0 to 1048576, where 0 disables the vertical repeat.</p>
       </description>
@@ -352,6 +365,7 @@ requires <code>OutputMode = VECTOR</code>, and is <code>(0, 0)</code> in the por
       <comment>Strength of the built-in shading in <code>COLOUR</code> content.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="1" maxInclusive="1">[0,1]</range>
       <description>
 <p>Darkens yarn edges, the dips under crossings and ply grooves to give the cloth depth.  Set 0 for flat albedo colours, for example as the albedo of a <class name="LightingFX">LightingFX</class> lit by <code>HEIGHT</code> content.  Accepts 0 to 1, and defaults to 0.35. This control accepts a parameter map.</p>
       </description>
@@ -362,6 +376,7 @@ requires <code>OutputMode = VECTOR</code>, and is <code>(0, 0)</code> in the por
       <comment>Irregular thickening and thinning along each yarn.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="0.75" maxInclusive="1">[0,0.75]</range>
       <description>
 <p>Simulates the slubs of linen, raw silk and burlap.  Accepts 0 to 0.75, and defaults to 0.  This control accepts a parameter map.</p>
       </description>
@@ -382,6 +397,7 @@ requires <code>OutputMode = VECTOR</code>, and is <code>(0, 0)</code> in the por
       <comment>Diagonal step of a twill, or the move number of a satin.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>INT</type>
+      <range min="-31" minInclusive="1" max="31" maxInclusive="1">[-31,31]</range>
       <description>
 <p>For <code>TWILL</code> and <code>HERRINGBONE</code>, the number of warps that the pattern shifts on each weft.  Positive values give a Z (right-hand) twill and negative values an S (left-hand) twill, and the default is 1.  For <code>SATIN</code>, the move number, which must be coprime with the harness count and lie between 2 and the harness count less 2, in either direction.  The default picks the smallest valid move, and a 4-harness satin uses a fixed broken repeat instead.  Accepts -31 to 31, where 0 selects the pattern default.</p>
       </description>
@@ -392,6 +408,7 @@ requires <code>OutputMode = VECTOR</code>, and is <code>(0, 0)</code> in the por
       <comment>Helical ply turns for each yarn spacing along a yarn.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="-16" minInclusive="1" max="16" maxInclusive="1">[-16,16]</range>
       <description>
 <p>Positive values give a Z twist and negative values an S twist.  Accepts -16 to 16, and defaults to 0.  The twist is visible through the ply grooves set by <fl>TwistDepth</fl> and the fibres set by <fl>FibreDepth</fl>.</p>
       </description>
@@ -402,6 +419,7 @@ requires <code>OutputMode = VECTOR</code>, and is <code>(0, 0)</code> in the por
       <comment>Depth of the ply grooves of twisted yarns.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="1" maxInclusive="1">[0,1]</range>
       <description>
 <p>Relative to the height of a yarn.  Accepts 0 to 1, and defaults to 0.25.  Has no effect unless <fl>Twist</fl> is non-zero. This control accepts a parameter map.</p>
       </description>
@@ -412,6 +430,7 @@ requires <code>OutputMode = VECTOR</code>, and is <code>(0, 0)</code> in the por
       <comment>Number of plies twisted into each yarn.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>INT</type>
+      <range min="1" minInclusive="1" max="6" maxInclusive="1">[1,6]</range>
       <description>
 <p>Accepts 1 to 6, and defaults to 2.  Has no effect unless <fl>Twist</fl> is non-zero.</p>
       </description>
@@ -442,6 +461,7 @@ requires <code>OutputMode = VECTOR</code>, and is <code>(0, 0)</code> in the por
       <comment>Distance between neighbouring warp yarns.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>UNIT</type>
+      <range min="0" minInclusive="0">(0,)</range>
       <description>
 <p>Percentages refer to the width of the filter region.  The value must be finite and greater than 0, and defaults to <code>4%</code>.</p>
       </description>
@@ -452,6 +472,7 @@ requires <code>OutputMode = VECTOR</code>, and is <code>(0, 0)</code> in the por
       <comment>Diameter of the warp yarns.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>UNIT</type>
+      <range min="0" minInclusive="1">[0,)</range>
       <description>
 <p>Percentages refer to the resolved <fl>WarpSpacing</fl>.  Widths beyond the spacing are clamped to it, and 0 omits the warp yarns.  The value must be finite and at least 0, and defaults to <code>80%</code>.  This control accepts a parameter map, which can wear the cloth away or tear holes in it.</p>
       </description>
@@ -482,6 +503,7 @@ requires <code>OutputMode = VECTOR</code>, and is <code>(0, 0)</code> in the por
       <comment>Distance between neighbouring weft yarns.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>UNIT</type>
+      <range min="0" minInclusive="0">(0,)</range>
       <description>
 <p>Percentages refer to the height of the filter region.  The value must be finite and greater than 0, and defaults to <code>4%</code>.</p>
       </description>
@@ -492,6 +514,7 @@ requires <code>OutputMode = VECTOR</code>, and is <code>(0, 0)</code> in the por
       <comment>Diameter of the weft yarns.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>UNIT</type>
+      <range min="0" minInclusive="1">[0,)</range>
       <description>
 <p>Percentages refer to the resolved <fl>WeftSpacing</fl>.  Widths beyond the spacing are clamped to it, and 0 omits the weft yarns.  The value must be finite and at least 0, and defaults to <code>80%</code>.  This control accepts a parameter map.</p>
       </description>
@@ -502,6 +525,7 @@ requires <code>OutputMode = VECTOR</code>, and is <code>(0, 0)</code> in the por
       <comment>Lateral wander of the yarn centres, as a fraction of the yarn spacing.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="0.5" maxInclusive="1">[0,0.5]</range>
       <description>
 <p>Bends the yarns smoothly for the irregularity of hand-woven cloth.  <fl>WobbleScale</fl> sets the wavelength of the wander. Accepts 0 to 0.5, and defaults to 0.  This control accepts a parameter map.</p>
       </description>
@@ -512,6 +536,7 @@ requires <code>OutputMode = VECTOR</code>, and is <code>(0, 0)</code> in the por
       <comment>Wavelength of the <fl>Wobble</fl> wander.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>UNIT</type>
+      <range min="0" minInclusive="0">(0,)</range>
       <description>
 <p>Percentages refer to the normalised diagonal of the filter region.  The value must be finite and greater than 0, and defaults to <code>25%</code>.</p>
       </description>

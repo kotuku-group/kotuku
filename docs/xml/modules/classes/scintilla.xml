@@ -1075,6 +1075,7 @@ for one frame before the editor repaints.</li>
       <comment>Indentation width in fixed-width character columns, independently of tab stops.</comment>
       <access read="G" write="S">Get/Set</access>
       <type>INT</type>
+      <range min="0" minInclusive="1" max="200" maxInclusive="1">[0,200]</range>
       <description>
 <p>Sets the width of one indentation level, which determines how far keyboard indentation commands indent and outdent lines and the spacing of <fl>IndentationGuides</fl>.  This allows indentation to differ from <fl>TabWidth</fl>, which continues to control tab stops; for example, a width of 4 with tab stops at 8.  <fl>AllowTabs</fl> determines whether indentation is written with tab characters.  The default of 0 uses the <fl>TabWidth</fl> value.  Valid values range from 0 to 200.</p>
 <p><fl>AutoIndent</fl> is not affected, and continues to copy the leading whitespace of the previous line.  Changing this field does not modify existing whitespace.</p>
@@ -1097,6 +1098,7 @@ for one frame before the editor repaints.</li>
       <comment>The amount of white-space at the left side of the page.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>INT</type>
+      <range min="0" minInclusive="1" max="100" maxInclusive="1">[0,100]</range>
       <description>
 <p>The margin is expressed in the units of the <fl>View</fl>, and is scaled with the content if the host is scaled.</p>
       </description>
@@ -1200,6 +1202,7 @@ for one frame before the editor repaints.</li>
       <comment>Defines the amount of white-space at the right side of the page.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>INT</type>
+      <range min="0" minInclusive="1" max="100" maxInclusive="1">[0,100]</range>
       <description>
 <p>The margin is expressed in the units of the <fl>View</fl>, and is scaled with the content if the host is scaled.</p>
       </description>
@@ -1274,6 +1277,10 @@ for one frame before the editor repaints.</li>
       <comment>The width of tab stops in the document, measured as fixed-width characters.</comment>
       <access read="G" write="S">Get/Set</access>
       <type>INT</type>
+      <range min="1" minInclusive="1" max="200" maxInclusive="1">[1,200]</range>
+      <description>
+<p>Values greater than 200 are clamped to 200.</p>
+      </description>
     </field>
 
     <field>

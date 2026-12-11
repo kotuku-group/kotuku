@@ -1465,9 +1465,10 @@ of the InputRate shall be ignored.
 
 -FIELD-
 MasterVolume: The master volume to use for audio playback.
+Range: [0,1]
 
 The MasterVolume field controls the amount of volume applied to all of the audio channels.  Volume is expressed as
-a value between `0` and `1.0`.
+a value between `0` and `1.0`.  Values outside this range are clamped.
 
 *********************************************************************************************************************/
 
@@ -1537,11 +1538,13 @@ static ERR SET_Mute(extAudio *Self, int Value)
 
 -FIELD-
 OutputRate: Determines the frequency to use for the output of audio data.
+Range: [0,192000]
 
 The OutputRate determines the frequency of the audio data that will be output to the audio speakers.  In most cases,
 this value should be set to `44100` for CD quality audio.
 
-The OutputRate can only be set prior to initialisation, further attempts to set the field will be ignored.
+Negative values are rejected, and values above 192000 are clamped to 192000.  The OutputRate can only be set prior
+to initialisation; further attempts to set the field will be ignored.
 
 *********************************************************************************************************************/
 
@@ -1557,6 +1560,7 @@ static ERR SET_OutputRate(extAudio *Self, int Value)
 
 -FIELD-
 Periods: Defines the number of periods that make up the internal audio buffer.
+Range: [2,16]
 
 The Periods field controls the segmentation of the internal audio buffer, directly affecting latency, performance, and
 audio continuity. This setting is particularly relevant for ALSA-based systems where period-based buffering is fundamental
@@ -1572,7 +1576,8 @@ system processes data period by period, allowing for predictable latency charact
 </list>
 
 Fewer periods reduce overall system latency but increase the risk of audio dropouts if processing cannot keep pace with
-audio consumption. More periods provide greater buffering security at the cost of increased latency.
+audio consumption.  More periods provide greater buffering security at the cost of increased latency.  Values outside
+the supported range are clamped.
 
 *********************************************************************************************************************/
 
@@ -1586,6 +1591,7 @@ static ERR SET_Periods(extAudio *Self, int Value)
 
 -FIELD-
 PeriodSize: Defines the number of frames in each ALSA period.
+Range: [32,16384]
 
 A frame contains one sample for every output channel.  Period duration is `PeriodSize / OutputRate` seconds,
 independent of bit depth and channel count.  The default ALSA request is 256 frames in three periods.
@@ -1604,6 +1610,7 @@ static ERR SET_PeriodSize(extAudio *Self, int Value)
 
 -FIELD-
 Quality: Determines the quality of the audio mixing.
+Range: [0,100]
 
 Quality selects source resampling and integer output dither.  No profile enables post-mix smoothing.
 All profiles mix in 32-bit floating-point; this field does not change arithmetic precision or perform true oversampling.
@@ -2157,6 +2164,7 @@ static ERR AUDIO_GetVolumeChannels(extAudio *Self, struct snd::GetVolumeChannels
 /*********************************************************************************************************************
 -FIELD-
 MaxDrain: Limits the time that DSP effect chains can continue to produce output after their source audio ends.
+Range: [0.01,300]
 
 When the sources feeding an effect chain stop, effects such as reverbs, delays and recursive filters can continue to
 produce output as their internal history decays.  This drain phase continues until the chain has no pending output,

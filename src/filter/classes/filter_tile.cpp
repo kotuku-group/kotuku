@@ -839,6 +839,7 @@ static ERR TILEFX_SET_ResampleMethod(extTileFX *Self, VSM Value)
 
 -FIELD-
 TileHeight: The height of the source tile, and the vertical period of the lattice.
+Range: (0,)
 
 The vertical counterpart of #TileWidth.  If undefined, the height of the input's subregion is used.
 
@@ -853,6 +854,7 @@ static ERR TILEFX_SET_TileHeight(extTileFX *Self, Unit &Value)
 
 -FIELD-
 TileWidth: The width of the source tile, and the horizontal period of the lattice.
+Range: (0,)
 
 TileWidth sets the width of the rectangle that is read from the input, which is also the horizontal distance between
 copies.  Lengths and percentages are interpreted as for @FilterEffect.Width.  If undefined, the width of the input's

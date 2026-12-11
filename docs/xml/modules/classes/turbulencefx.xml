@@ -121,6 +121,7 @@ with <code>ERR::InvalidValue</code>.</li>
       <comment>The frequency multiplier between octaves.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="1" minInclusive="1" max="8" maxInclusive="1">[1,8]</range>
       <description>
 <p>Each octave samples the noise Lacunarity times more finely than the previous one.  The value must lie in the range [1, 8] and defaults to 2, the fixed multiplier of SVG.  If <fl>Stitch</fl> is enabled and there is more than one octave, the value must be an integer, otherwise <code>Draw</code> fails with <code>ERR::InvalidValue</code>.  The same applies if <fl>PeriodX</fl> or <fl>PeriodY</fl> is set.  This is a Kōtuku extension; see <fl>Compliance</fl>.</p>
 <p>Bind a parameter map with <class name="FilterEffect" method="SetKey">FilterEffect.SetKey()</class> to vary this multiplier per pixel in extended mode with two or more octaves.  This map is ignored when <fl>Stitch</fl> or any lattice period is active.</p>
@@ -214,6 +215,7 @@ with <code>ERR::InvalidValue</code>.</li>
       <comment>Repeats the noise horizontally after this number of lattice cells.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>INT</type>
+      <range min="0" minInclusive="1" max="1048576" maxInclusive="1">[0,1048576]</range>
       <description>
 <p>The first octave repeats exactly every <code>PeriodX / FX</code> primitive units, measured from <fl>OriginX</fl>, and octave <code>k</code> repeats every <code>PeriodX * Lacunarity^k</code> cells of its own lattice, so the full octave stack repeats with no seam.  Unlike <fl>Stitch</fl>, the period does not adjust the frequency or depend on the primitive subregion.</p>
 <p>The value must lie in the range [0, 1048576], and 0, the default, disables horizontal repetition.  A period cannot be combined with <fl>Stitch</fl> or a rotated domain, and a period with several octaves requires an integer <fl>Lacunarity</fl>; <code>Draw</code> fails with <code>ERR::InvalidValue</code> otherwise.  This is a Kōtuku extension; see <fl>Compliance</fl>.</p>
@@ -225,6 +227,7 @@ with <code>ERR::InvalidValue</code>.</li>
       <comment>Repeats the noise vertically after this number of lattice cells.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>INT</type>
+      <range min="0" minInclusive="1" max="1048576" maxInclusive="1">[0,1048576]</range>
       <description>
 <p>The value must lie in the range [0, 1048576], and 0, the default, disables vertical repetition.  See <fl>PeriodX</fl>.  This is a Kōtuku extension; see <fl>Compliance</fl>.</p>
       </description>
@@ -235,6 +238,7 @@ with <code>ERR::InvalidValue</code>.</li>
       <comment>The weight of each octave relative to the previous one.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="1" maxInclusive="1">[0,1]</range>
       <description>
 <p>Octave <code>k</code> is weighted by <code>Persistence^k</code>.  The value must lie in the range [0, 1] and defaults to 0.5, the fixed weight of SVG.  Lower values give smoother results, and a value of 0 leaves the first octave only.  This is a Kōtuku extension; see <fl>Compliance</fl>.</p>
       </description>
@@ -256,6 +260,7 @@ with <code>ERR::InvalidValue</code>.</li>
       <comment>Loops the <fl>Phase</fl> animation after this number of lattice cells.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>INT</type>
+      <range min="0" minInclusive="1" max="1048576" maxInclusive="1">[0,1048576]</range>
       <description>
 <p>If set, the noise at <code>Phase + PhasePeriod</code> is identical to the noise at <fl>Phase</fl>, so an animation that advances <fl>Phase</fl> from 0 to PhasePeriod loops without a seam.  Octave <code>k</code> repeats after <code>PhasePeriod * Lacunarity^k</code> cells of its own lattice.  Small periods give short loops with less variety: a period of 1 returns to its starting pattern after a single cell.</p>
 <p>The value must lie in the range [0, 1048576], and 0, the default, disables looping.  A period with several octaves requires an integer <fl>Lacunarity</fl>; <code>Draw</code> fails with <code>ERR::InvalidValue</code> otherwise.  This is a Kōtuku extension; see <fl>Compliance</fl>.</p>

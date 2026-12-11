@@ -990,6 +990,7 @@ static ERR TURBULENCEFX_SET_FY(extTurbulenceFX *Self, double Value)
 
 -FIELD-
 Lacunarity: The frequency multiplier between octaves.
+Range: [1,8]
 
 Each octave samples the noise Lacunarity times more finely than the previous one.  The value must lie in the range
 [1, 8] and defaults to 2, the fixed multiplier of SVG.  If #Stitch is enabled and there is more than one octave, the
@@ -1108,6 +1109,7 @@ static ERR TURBULENCEFX_SET_OriginY(extTurbulenceFX *Self, Unit &Value)
 
 -FIELD-
 PeriodX: Repeats the noise horizontally after this number of lattice cells.
+Range: [0,1048576]
 
 The first octave repeats exactly every `PeriodX / FX` primitive units, measured from #OriginX, and octave `k` repeats
 every `PeriodX * Lacunarity^k` cells of its own lattice, so the full octave stack repeats with no seam.  Unlike
@@ -1129,6 +1131,7 @@ static ERR TURBULENCEFX_SET_PeriodX(extTurbulenceFX *Self, int Value)
 
 -FIELD-
 PeriodY: Repeats the noise vertically after this number of lattice cells.
+Range: [0,1048576]
 
 The value must lie in the range [0, 1048576], and 0, the default, disables vertical repetition.  See #PeriodX.  This
 is a Kōtuku extension; see #Compliance.
@@ -1166,6 +1169,7 @@ static ERR TURBULENCEFX_SET_Phase(extTurbulenceFX *Self, double Value)
 
 -FIELD-
 PhasePeriod: Loops the #Phase animation after this number of lattice cells.
+Range: [0,1048576]
 
 If set, the noise at `Phase + PhasePeriod` is identical to the noise at #Phase, so an animation that advances #Phase
 from 0 to PhasePeriod loops without a seam.  Octave `k` repeats after `PhasePeriod * Lacunarity^k` cells of its own
@@ -1188,6 +1192,7 @@ static ERR TURBULENCEFX_SET_PhasePeriod(extTurbulenceFX *Self, int Value)
 
 -FIELD-
 Persistence: The weight of each octave relative to the previous one.
+Range: [0,1]
 
 Octave `k` is weighted by `Persistence^k`.  The value must lie in the range [0, 1] and defaults to 0.5, the fixed
 weight of SVG.  Lower values give smoother results, and a value of 0 leaves the first octave only.  This is a Kōtuku

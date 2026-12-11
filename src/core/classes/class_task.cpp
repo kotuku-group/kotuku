@@ -1854,6 +1854,7 @@ static ERR GET_Actions(extTask *Self, std::span<ActionEntry> &Value)
 
 -FIELD-
 AffinityMask: Controls which CPU cores the process can run on.
+Range: [1,)
 
 The AffinityMask field sets the CPU affinity for the current process, determining which CPU cores the process
 is allowed to run on. This is expressed as a bitmask where each bit represents a CPU core (bit 0 = core 0,

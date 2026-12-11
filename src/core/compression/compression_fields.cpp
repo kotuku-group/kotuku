@@ -24,10 +24,11 @@ static ERR SET_ArchiveName(extCompression *Self, std::string_view &Value)
 
 -FIELD-
 CompressionLevel: The compression level to use when compressing data.
+Range: [0,100]
 
 The level of compression that is used when compressing data is determined by the value in this field.  Values range
 between 0 for no compression and 100 for maximum compression.  The speed of compression decreases with higher values,
-but the compression ratio will improve.
+but the compression ratio will improve.  Values outside the range are clamped.
 
 *********************************************************************************************************************/
 

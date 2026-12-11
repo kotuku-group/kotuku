@@ -559,6 +559,7 @@
       <comment>The byte size of a file.</comment>
       <access read="G" write="S">Get/Set</access>
       <type>INT64</type>
+      <range min="0" minInclusive="1">[0,)</range>
       <description>
 <p>The current byte size of a file is indicated by this field.  If the file object represents a folder, the Size value will be zero.  You can also truncate a file by setting the Size; this will result in the current read/write position being set to the end of the file.</p>
       </description>

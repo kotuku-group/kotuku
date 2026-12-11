@@ -476,6 +476,7 @@ hatch pattern over a solid fill.  This format is a Kōtuku extension and is not 
       <comment>The opacity to use when filling the vector.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="1" maxInclusive="1">[0,1]</range>
       <description>
 <p>The FillOpacity value is used by the painting algorithm when it is rendering a filled vector.  It is multiplied with the <fl>Opacity</fl> to determine a final opacity value for the render.</p>
       </description>
@@ -604,6 +605,7 @@ hatch pattern over a solid fill.  This format is a Kōtuku extension and is not 
       <comment>Imposes a limit on the ratio of the miter length to the StrokeWidth.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="1" minInclusive="1">[1,)</range>
       <description>
 <p>When two line segments meet at a sharp angle and miter joins have been specified in <fl>LineJoin</fl>, it is possible for the miter to extend far beyond the thickness of the line stroking the path. The MiterLimit imposes a limit on the ratio of the miter length to the <fl>StrokeWidth</fl>. When the limit is exceeded, the join is converted from a miter to a bevel.</p>
 <p>The ratio of miter length (distance between the outer tip and the inner corner of the miter) to <fl>StrokeWidth</fl> is directly related to the angle (theta) between the segments in user space by the formula: <code>MiterLength / StrokeWidth = 1 / sin ( theta / 2 )</code>.</p>
@@ -627,6 +629,7 @@ hatch pattern over a solid fill.  This format is a Kōtuku extension and is not 
       <comment>Defines an overall opacity for the vector's graphics.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="1" maxInclusive="1">[0,1]</range>
       <description>
 <p>The overall opacity of a vector can be defined here using a value between 0 and 1.0.  The value will be multiplied with other opacity settings as required during rendering.  For instance, when filling a vector the opacity will be calculated as <code><fl>FillOpacity</fl> * Opacity</code>.</p>
       </description>
@@ -782,6 +785,7 @@ Z: Close Path
       <comment>Defines the opacity of the path stroke.</comment>
       <access read="R" write="S">Read/Set</access>
       <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="1" maxInclusive="1">[0,1]</range>
       <description>
 <p>The StrokeOpacity value expresses the opacity of a path stroke as a value between 0 and 1.0.  A value of zero would render the stroke invisible and the maximum value of one would render it opaque.</p>
 <p>Please note that thinly stroked paths may not be able to appear as fully opaque in some cases due to anti-aliased rendering.</p>
@@ -793,6 +797,7 @@ Z: Close Path
       <comment>The width to use when stroking the path.</comment>
       <access read="G" write="S">Get/Set</access>
       <type>UNIT</type>
+      <range min="0" minInclusive="1" max="2000" maxInclusive="1">[0,2000]</range>
       <description>
 <p>The StrokeWidth defines the pixel width of a path when it is stroked.  The path will not be stroked if the value is zero.  A percentage can be used to define the stroke width if it should be scaled to the size of the viewbox (along its diagonal).  Note that this incurs a slight computational penalty when drawing.</p>
 <p>The size of the stroke is also affected by scaling factors imposed by transforms and viewports.</p>
@@ -804,6 +809,7 @@ Z: Close Path
       <comment>Defines the priority of this vector within the tab order.</comment>
       <access read="G" write="S">Get/Set</access>
       <type>INT</type>
+      <range min="1" minInclusive="1" max="255" maxInclusive="1">[1,255]</range>
       <description>
 <p>If a vector maintains a keyboard subscription then it can define its priority within the tab order (the order in which vectors receive the focus when the user presses the tab key).  The highest priority is 1, the lowest is 255 (the default). When two vectors share the same priority, preference is given to the older of the two objects.  A vector that is disabled or hidden, or that has a disabled or hidden ancestor, is skipped by the tab order.</p>
       </description>

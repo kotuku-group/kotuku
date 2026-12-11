@@ -1784,9 +1784,10 @@ static ERR SET_Gamma(extDisplay *Self, std::span<const double> &Array)
 
 -FIELD-
 Height: Defines the height of the display.
+Range: [1,)
 
 This field defines the visible display viewport height.  If the height exceeds allowable limits, it is restricted to a
-value that the display driver can handle.
+value that the display driver can handle.  Setting a non-positive height leaves the field unchanged.
 
 If the display is hosted, the height reflects the internal height of the host window.  On some hosted systems, the true
 height of the window can be calculated by reading the #TopMargin and #BottomMargin fields.
@@ -2190,10 +2191,11 @@ supported by the device.  If variable refresh rates are not supported, this fiel
 
 -FIELD-
 Opacity: Determines the level of translucency applied to the display window (hosted displays only).
+Range: [0,1]
 
 This field determines the translucency level applied to a hosted display window, expressed as a normalised value.  The
 default setting is 1, which makes the display fully opaque.  Lower values make the window more transparent where the
-host platform supports translucent windows.
+host platform supports translucent windows.  Values outside the range are clamped to the nearest limit.
 
 *********************************************************************************************************************/
 
@@ -2323,6 +2325,7 @@ TotalMemory: The total amount of user accessible RAM installed on the video card
 
 -FIELD-
 TotalResolutions: The total number of resolutions supported by the display.
+Range: [0,)
 
 *********************************************************************************************************************/
 
@@ -2337,6 +2340,7 @@ static ERR GET_TotalResolutions(extDisplay *Self, int *Value)
 
 -FIELD-
 Width: Defines the width of the display.
+Range: [1,)
 
 This field defines the visible display viewport width.  If the width exceeds allowable limits, it is restricted to a
 value that the display driver can handle.

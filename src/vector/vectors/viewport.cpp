@@ -608,6 +608,7 @@ static ERR VIEW_SET_OverflowY(extVectorViewport *Self, VOF Value)
 /*********************************************************************************************************************
 -FIELD-
 ViewHeight: The height of the viewport's source area.
+Range: [0,)
 
 The area defined by (#ViewX,#ViewY) and (#ViewWidth,#ViewHeight) declare the source area covered by the viewport.  The
 rendered graphics in the source area will be repositioned and scaled to the area defined by `(X,Y)` and
@@ -645,6 +646,7 @@ static ERR VIEW_SET_ViewX(extVectorViewport *Self, double Value)
 /*********************************************************************************************************************
 -FIELD-
 ViewWidth: The width of the viewport's source area.
+Range: [0,)
 
 The area defined by (#ViewX,#ViewY) and (#ViewWidth,#ViewHeight) declare the source area covered by the viewport.  The
 rendered graphics in the source area will be repositioned and scaled to the area defined by (#X,#Y) and

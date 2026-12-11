@@ -226,6 +226,7 @@ static ERR POLY_SET_Closed(extVectorPolygon *Self, int Value)
 /*********************************************************************************************************************
 -FIELD-
 PathLength: Calibrates the user agent's distance-along-a-path calculations with that of the author.
+Range: [0,)
 
 The author's computation of the total length of the path, in user units. This value is used to calibrate the user
 agent's own distance-along-a-path calculations with that of the author. The user agent will scale all
