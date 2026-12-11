@@ -4106,6 +4106,169 @@ ERR svgState::parse_fe_contour(objVectorFilter *Filter, XTag &Tag) noexcept
 }
 
 //********************************************************************************************************************
+// Reads up to Limit finite numbers separated by whitespace or commas.  An empty list is valid.
+
+static bool read_number_list(std::string_view Value, std::vector<double> &Values, size_t Limit) noexcept
+{
+   Values.clear();
+   size_t i = 0;
+   while (i < Value.size()) {
+      while ((i < Value.size()) and ((Value[i] IS ',') or std::isspace((unsigned char)Value[i]))) i++;
+      if (i >= Value.size()) break;
+      const auto start = i;
+      while ((i < Value.size()) and (Value[i] != ',') and (not std::isspace((unsigned char)Value[i]))) i++;
+      const auto number = kt::font_traits::parse_number(Value.substr(start, i - start));
+      if ((not number) or (Values.size() >= Limit)) return false;
+      Values.push_back(*number);
+   }
+   return true;
+}
+
+//********************************************************************************************************************
+// <xvg:feIsoLine> draws contour lines and filled iso-bands of a scalar field with IsoLineFX.  Class attributes are
+// unprefixed.  Invalid values are reported and leave the field's default in place.  Child <stop> elements define a
+// colour ramp across the levels.
+
+ERR svgState::parse_fe_isoline(objVectorFilter *Filter, XTag &Tag) noexcept
+{
+   kt::Log log(__FUNCTION__);
+   objIsoLineFX *fx;
+
+   if (NewObject(CLASSID::ISOLINEFX, &fx) != ERR::Okay) return ERR::NewObject;
+   if (auto error = SetOwner(fx, Filter); error != ERR::Okay) {
+      FreeResource(fx);
+      return error;
+   }
+
+   auto set_number = [&](std::string_view Value, auto Setter) {
+      const auto number = kt::font_traits::parse_number(Value);
+      return number and ((fx->*Setter)(*number) IS ERR::Okay);
+   };
+
+   auto set_list = [&](std::string_view Value, auto Setter, size_t Limit) {
+      std::vector<double> values;
+      return read_number_list(Value, values, Limit) and ((fx->*Setter)(values) IS ERR::Okay);
+   };
+
+   auto set_choice = [&]<class Choice>(std::string_view Value, ERR (objIsoLineFX::*Setter)(Choice) noexcept,
+      std::initializer_list<std::pair<std::string_view, Choice>> Names) {
+      const auto name = std::ranges::find_if(Names, [&](auto &Name) { return iequals(Name.first, Value); });
+      return (name != Names.end()) and ((fx->*Setter)(name->second) IS ERR::Okay);
+   };
+
+   auto set_unit = [&](std::string_view Value, auto Setter) {
+      if (not valid_effect_length(Value)) return false;
+      const auto length = SVGUnit(Value);
+      return std::isfinite(length.Value) and ((fx->*Setter)(length) IS ERR::Okay);
+   };
+
+   auto set_colour = [&](std::string_view Value, auto Setter) {
+      FRGB colour;
+      if (iequals("currentColor", Value) or iequals("currentColour", Value)) {
+         if (not current_colour(Self->Scene->Viewport, colour)) return false;
+      }
+      else if (iequals("none", Value)) colour = { 0, 0, 0, 0 };
+      else {
+         VectorPainter painter;
+         if (vec::ReadPainter(nullptr, Value, &painter, nullptr) != ERR::Okay) return false;
+         colour = painter.Colour;
+      }
+      return (fx->*Setter)(colour) IS ERR::Okay;
+   };
+
+   std::string result_name;
+   for (int a = 1; a < std::ssize(Tag.Attribs); a++) {
+      auto &val = Tag.Attribs[a].Value;
+      if (val.empty()) continue;
+
+      const auto text = kt::font_traits::trim(std::string_view(val));
+      bool valid = true;
+      switch (strhash(Tag.Attribs[a].Name)) {
+         case SVF_in: parse_input_source(Self, fx, val); break;
+
+         case strhash("levels"):   valid = set_list(text, &objIsoLineFX::setLevels, 256); break;
+         case strhash("count"): {
+            const auto number = kt::font_traits::parse_number(text);
+            valid = number and (*number >= 1) and (*number <= 256) and (*number IS std::floor(*number)) and
+               (fx->setCount(int(*number)) IS ERR::Okay);
+            break;
+         }
+         case strhash("levelMin"): valid = set_number(text, &objIsoLineFX::setLevelMin); break;
+         case strhash("levelMax"): valid = set_number(text, &objIsoLineFX::setLevelMax); break;
+
+         case SVF_mode:
+            valid = set_choice(text, &objIsoLineFX::setMode,
+               { { "stroke", ILM::STROKE }, { "fill", ILM::FILL }, { "both", ILM::BOTH } });
+            break;
+
+         case strhash("strokeWidth"): valid = set_unit(text, &objIsoLineFX::setStrokeWidth); break;
+         case strhash("dashOffset"):  valid = set_unit(text, &objIsoLineFX::setDashOffset); break;
+         case strhash("dashArray"):
+            valid = iequals("none", text) ? (fx->setDashArray({}) IS ERR::Okay) :
+               set_list(text, &objIsoLineFX::setDashArray, 32);
+            break;
+
+         case strhash("strokeColor"):
+         case strhash("strokeColour"): valid = set_colour(text, &objIsoLineFX::setStrokeColour); break;
+         case strhash("fillColor"):
+         case strhash("fillColour"): valid = set_colour(text, &objIsoLineFX::setFillColour); break;
+         case strhash("backgroundColor"):
+         case strhash("backgroundColour"): valid = set_colour(text, &objIsoLineFX::setBackgroundColour); break;
+
+         case strhash("lineCap"):
+            valid = set_choice(text, &objIsoLineFX::setLineCap,
+               { { "butt", VLC::BUTT }, { "square", VLC::SQUARE }, { "round", VLC::ROUND } });
+            break;
+
+         case strhash("lineJoin"):
+            valid = set_choice(text, &objIsoLineFX::setLineJoin, { { "miter", VLJ::MITER },
+               { "miter-smart", VLJ::MITER_SMART }, { "round", VLJ::ROUND }, { "bevel", VLJ::BEVEL },
+               { "miter-round", VLJ::MITER_ROUND } });
+            break;
+
+         case strhash("miterLimit"): valid = set_number(text, &objIsoLineFX::setMiterLimit); break;
+         case strhash("tolerance"):  valid = set_number(text, &objIsoLineFX::setTolerance); break;
+         case strhash("smoothness"): valid = set_number(text, &objIsoLineFX::setSmoothness); break;
+
+         case SVF_channel: {
+            const auto channel = read_map_channel(text);
+            valid = channel and (fx->setChannel(*channel) IS ERR::Okay);
+            break;
+         }
+
+         case strhash("colorMap"):
+         case strhash("colourMap"):
+         case SVF_colormap:
+         case SVF_colourmap: valid = (fx->setColourMap(text) IS ERR::Okay); break;
+
+         case SVF_x:      fx->setX(SVGUnit(val)); break;
+         case SVF_y:      fx->setY(SVGUnit(val)); break;
+         case SVF_width:  fx->setWidth(SVGUnit(val)); break;
+         case SVF_height: fx->setHeight(SVGUnit(val)); break;
+         case SVF_result: result_name = val; break;
+      }
+
+      if (not valid) log.warning("Invalid %s '%s' on %s.", Tag.Attribs[a].Name.c_str(), val.c_str(), Tag.name());
+   }
+
+   apply_primitive_attributes(Self, fx, Tag);
+   if (auto error = fx->init(); error != ERR::Okay) {
+      FreeResource(fx);
+      return error;
+   }
+
+   scan_effect_animations(Tag, fx);
+
+   if (not result_name.empty()) parse_result(Self, fx, result_name);
+
+   if (Tag.hasChildTags()) {
+      auto stops = process_gradient_stops(Tag);
+      if (stops.size() >= 2) fx->setStops(stops);
+   }
+   return ERR::Okay;
+}
+
+//********************************************************************************************************************
 // <xvg:feEdge> measures the slope of a height field with EdgeFX.  Class attributes are unprefixed, and the shared
 // outputMode attribute also accepts the Kōtuku namespace.  Invalid values are reported and leave the field's default
 // in place.  'kernelUnitLength' sets both sample spacings; 'unitX' and 'unitY' set one each.
@@ -5752,6 +5915,14 @@ void svgState::proc_filter(XTag &Tag) noexcept
                case SVF_kotuku_feContour:
                   if ((child.NamespaceID IS glKotukuNamespace) or (child.NamespaceID IS glKotukuSVGNamespace)) {
                      parse_fe_contour(filter, child);
+                     break;
+                  }
+                  log.warning("Filter element '%s' not recognised.", child.name());
+                  break;
+
+               case SVF_kotuku_feIsoLine:
+                  if ((child.NamespaceID IS glKotukuNamespace) or (child.NamespaceID IS glKotukuSVGNamespace)) {
+                     parse_fe_isoline(filter, child);
                      break;
                   }
                   log.warning("Filter element '%s' not recognised.", child.name());

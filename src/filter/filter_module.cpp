@@ -43,6 +43,7 @@ ERR init_gaborfx(OBJECTPTR &);
 ERR init_gradientmapfx(OBJECTPTR &);
 ERR init_halftonefx(OBJECTPTR &);
 ERR init_imagefx(OBJECTPTR &);
+ERR init_isolinefx(OBJECTPTR &);
 ERR init_lightingfx(OBJECTPTR &);
 ERR init_lookupfx(OBJECTPTR &);
 ERR init_mathfx(OBJECTPTR &);
@@ -105,7 +106,8 @@ static struct filter_class_registration {
    { init_weavefx },
    { init_edgefx },
    { init_symmetryfx },
-   { init_feedbackfx }
+   { init_feedbackfx },
+   { init_isolinefx }
 };
 
 static OBJECTPTR modDisplay = nullptr;

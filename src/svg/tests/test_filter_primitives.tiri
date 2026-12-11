@@ -6552,6 +6552,153 @@ end
 end
 
 ----------------------------------------------------------------------------------------------------------------------
+-- xvg:feIsoLine, declared global because of the 200-local limit.  The effects trace the signed distance field of
+-- CONTOUR_SQUARE, whose outline runs along x = 16 between y = 16 and y = 48.
+
+global ISOLINE_FIELD = '<xvg:feContour in="SourceAlpha" result="sdf"/>'
+
+global function isolineFX(SVG:obj!):obj
+   local _, filter = check SVG.scene.mtFindDef('f')
+   local ids = filter.children('IsoLineFX')
+   if (not ids) or (#ids is 0) then return nil end
+   return obj.find(ids[0])
+end
+
+global function isolinePixel(SVG:obj!, X:num, Y:num):str
+   local bmp <close> = draw(SVG, 64)
+   local p = mGfx.ReadRGBPixel(bmp, X, Y)
+   return f'{p.red},{p.green},{p.blue},{p.alpha}'
+end
+
+@Test global function IsoLineParsesAttributesAndAliases()
+   local svg <close> = contourDocument(ISOLINE_FIELD .. '<xvg:feIsoLine in="sdf" levels="-4, 0 6" count="3" ' ..
+      'levelMin="-8" levelMax="8" mode="both" strokeWidth="2.5" strokeColor="red" fillColor="#0000ff80" ' ..
+      'backgroundColor="lime" dashArray="4 2 1" dashOffset="1.5" lineCap="butt" lineJoin="miter-round" ' ..
+      'miterLimit="6" tolerance="0.5" smoothness="0.25" channel="A" colormap="cmap:viridis" result="lines"/>')
+   local fx = isolineFX(svg)
+   assert(fx, 'xvg:feIsoLine must create an IsoLineFX')
+   local levels = fx.levels
+   assert(#levels is 3 and levels[0] is -4 and levels[1] is 0 and levels[2] is 6, 'levels')
+   assert(fx.count is 3 and fx.levelMin is -8 and fx.levelMax is 8, 'count, levelMin and levelMax')
+   assert(fx.mode is ILM_BOTH, 'mode="both"')
+   assert(fx.strokeWidth is 2.5 and fx.dashOffset is 1.5, 'strokeWidth and dashOffset')
+   assert(fx.strokeColour.red is 1 and fx.strokeColour.blue is 0, 'strokeColor')
+   assert(fx.fillColour.blue is 1 and math.abs(fx.fillColour.alpha - 128 / 255) < 0.01, 'fillColor')
+   assert(fx.backgroundColour.green is 1 and fx.backgroundColour.alpha is 1, 'backgroundColor')
+   local dashes = fx.dashArray
+   assert(#dashes is 3 and dashes[0] is 4 and dashes[2] is 1, 'dashArray')
+   assert(fx.lineCap is VLC_BUTT and fx.lineJoin is VLJ_MITER_ROUND, 'lineCap and lineJoin')
+   assert(fx.miterLimit is 6 and fx.tolerance is 0.5 and fx.smoothness is 0.25, 'miterLimit, tolerance, smoothness')
+   assert(fx.channel is MCH_ALPHA and fx.colourMap is 'cmap:viridis', 'channel and colormap')
+
+   for _, case in array<table> {
+      { attrib='mode="FILL"', field='mode', value=ILM_FILL },
+      { attrib='mode="stroke"', field='mode', value=ILM_STROKE },
+      { attrib='strokeWidth="5%"', field='strokeWidth', value=0.05 },
+      { attrib='lineCap="square"', field='lineCap', value=VLC_SQUARE },
+      { attrib='lineJoin="miter-smart"', field='lineJoin', value=VLJ_MITER_SMART },
+      { attrib='lineJoin="bevel"', field='lineJoin', value=VLJ_BEVEL },
+      { attrib='channel="luminance"', field='channel', value=MCH_LUMINANCE },
+      { attrib='colourMap="cmap:magma"', field='colourMap', value='cmap:magma' },
+      { attrib='colorMap="cmap:mako"', field='colourMap', value='cmap:mako' }
+   } do
+      local doc <close> = contourDocument(f'{ISOLINE_FIELD}<xvg:feIsoLine in="sdf" {case.attrib}/>')
+      assert(isolineFX(doc)[case.field] is case.value, f'{case.attrib} must set {case.field}')
+   end
+
+   local aliases <close> = contourDocument(ISOLINE_FIELD .. '<xvg:feIsoLine in="sdf" strokeColour="blue" ' ..
+      'fillColour="red" backgroundColour="white" dashArray="none"/>')
+   local alias = isolineFX(aliases)
+   assert(alias.strokeColour.blue is 1 and alias.fillColour.red is 1 and alias.backgroundColour.green is 1,
+      'British spellings of the colour attributes')
+   assert(#alias.dashArray is 0, 'dashArray="none" draws solid lines')
+
+   local stops <close> = contourDocument(ISOLINE_FIELD .. '<xvg:feIsoLine in="sdf" mode="fill">' ..
+      '<stop offset="0" stop-color="red"/><stop offset="1" stop-color="blue"/></xvg:feIsoLine>')
+   assert(#isolineFX(stops).stops is 2, 'Child stop elements must set Stops')
+end
+
+@Test global function IsoLineInvalidAttributesKeepDefaults()
+   local svg <close> = contourDocument(ISOLINE_FIELD .. '<xvg:feIsoLine in="sdf" levels="1 nan" count="2.5" ' ..
+      'levelMin="inf" mode="dotted" strokeWidth="-1" strokeColor="none" fillColor="nonsense" dashArray="2 -1" ' ..
+      'dashOffset="abc" lineCap="inherit" lineJoin="arcs" miterLimit="0.5" tolerance="-1" smoothness="2" ' ..
+      'channel="purple" colormap="cmap:none"/>')
+   local fx = isolineFX(svg)
+   assert(fx, 'Invalid attributes must not prevent the IsoLineFX from being created')
+   assert(effectXML(svg).find('<xvg:feIsoLine in="effect0" strokeColor="rgb(0 0 0 / 0)"/>'),
+      f'Only the transparent stroke colour is valid: {effectXML(svg)}')
+   assert(#fx.levels is 0 and fx.count is 5 and fx.mode is ILM_STROKE and fx.strokeWidth is 1,
+      'Invalid levels, count, mode and width keep the defaults')
+
+   local counts <close> = contourDocument(ISOLINE_FIELD .. '<xvg:feIsoLine in="sdf" count="0"/>')
+   assert(isolineFX(counts).count is 5, 'count="0" keeps the default')
+   local many <close> = contourDocument(ISOLINE_FIELD .. '<xvg:feIsoLine in="sdf" count="300"/>')
+   assert(isolineFX(many).count is 5, 'count="300" keeps the default')
+
+   for count in values(array<int> { 17, 31, 33, 34 }) do
+      local pattern = ('0 ').rep(count - 2) .. '1 1'
+      local doc <close> = contourDocument(ISOLINE_FIELD ..
+         f'<xvg:feIsoLine in="sdf" dashArray="{pattern}" dashOffset="1"/>')
+      assert(#isolineFX(doc).dashArray is 0, f'A {count}-entry dash pattern keeps the solid default')
+   end
+end
+
+-- With a red background and blue lines, the outline of the square is blue and the interior is red.
+
+@Test global function IsoLineRendersAndRoundTrips()
+   local svg <close> = contourDocument(ISOLINE_FIELD .. '<xvg:feIsoLine in="sdf" levels="0" strokeWidth="2" ' ..
+      'strokeColor="blue" backgroundColor="red"/>')
+   assert(isolinePixel(svg, 16, 32) is '0,0,255,255', f'The outline is blue: {isolinePixel(svg, 16, 32)}')
+   assert(isolinePixel(svg, 32, 32) is '255,0,0,255', f'The interior is red: {isolinePixel(svg, 32, 32)}')
+   assert(isolinePixel(svg, 4, 4) is '255,0,0,255', f'The exterior is red: {isolinePixel(svg, 4, 4)}')
+
+   for _, case in array<table> {
+      { effects=ISOLINE_FIELD .. '<xvg:feIsoLine in="sdf"/>', label='Defaults' },
+      { effects=ISOLINE_FIELD .. '<xvg:feIsoLine in="sdf" levels="-6 0 4.5" mode="both" strokeWidth="1.5" ' ..
+         'strokeColor="white" fillColor="#33669980" backgroundColor="black" dashArray="3 2" dashOffset="1" ' ..
+         'lineCap="butt" lineJoin="bevel" miterLimit="5" tolerance="0.1"/>', label='Attributes' },
+      { effects=ISOLINE_FIELD .. '<xvg:feIsoLine in="sdf" count="4" levelMin="-16" levelMax="16" mode="fill" ' ..
+         'colormap="cmap:inferno"/>', label='Colour map' },
+      { effects=ISOLINE_FIELD .. '<xvg:feIsoLine in="sdf" levels="-8 0 8" mode="fill" strokeWidth="4%" ' ..
+         'x="4" y="4" width="56" height="56"><stop offset="0" stop-color="#ff0000"/>' ..
+         '<stop offset="1" stop-color="#0000ff"/></xvg:feIsoLine>', label='Stops' },
+      { effects='<xvg:feIsoLine in="SourceGraphic" channel="A" levels="0.5" mode="fill" fillColor="lime"/>',
+         label='Colour input' }
+   } do
+      contourRoundTrip(case.effects, case.label)
+   end
+end
+
+-- The element is a Kotuku extension.  Without the namespace it is not recognised, and a compliant scene skips a
+-- filter that contains it.
+
+@Test global function IsoLineRequiresKotukuExtensions()
+   local plain <close> = obj.new('svg', { statement='<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64">' ..
+      '<filter id="f"><feIsoLine in="SourceAlpha"/></filter></svg>' })
+   assert(isolineFX(plain) is nil, 'feIsoLine without the Kotuku namespace must be ignored')
+
+   local effects = ISOLINE_FIELD .. '<xvg:feIsoLine in="sdf" levels="0" backgroundColor="red"/>'
+   local relaxed <close> = contourDocument(effects)
+   assert(isolinePixel(relaxed, 4, 4) is '255,0,0,255', 'The extension draws in a NONE scene')
+   local strict <close> = contourDocument(effects, 'xvg:compliance="svg2"')
+   assert(strict.scene.compliance is VSC_SVG2, 'The document must request SVG2 compliance')
+   assert(isolinePixel(strict, 4, 4) != '255,0,0,255', 'An SVG2 scene must not draw the extension')
+end
+
+@Test global function IsoLineAttributesAnimate()
+   local svg <close> = contourDocument(ISOLINE_FIELD .. '<xvg:feIsoLine in="sdf" strokeWidth="1">' ..
+      '<animate attributeName="strokeWidth" from="0" to="8" dur="2s"/>' ..
+      '<set attributeName="mode" to="fill" dur="2s"/></xvg:feIsoLine>')
+   local fx = isolineFX(svg)
+   for time in values(array<double> { 1, 3, 1 }) do
+      check svg.acSeek(time, SEEK_START)
+      local active = time < 2
+      assert(math.abs(fx.strokeWidth - (active ? 4 : 1)) < 1e-6, f'strokeWidth at {time}: {fx.strokeWidth}')
+      assert(fx.mode is (active ? ILM_FILL : ILM_STROKE), f'mode at {time}: {fx.mode}')
+   end
+end
+
+----------------------------------------------------------------------------------------------------------------------
 -- xvg:fePercentile, declared global because of the 200-local limit.  PERCENTILE_SQUARE is an opaque lime square from
 -- 16 to 48 on a transparent background, so erosion and dilation move its edges by the radius.
 

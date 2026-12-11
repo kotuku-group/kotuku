@@ -45,8 +45,9 @@ omits the filter output.  Processing margins are preserved for successful render
 
 A pipeline can also be drawn independently of any vector.  #RenderTo() draws the result into a bitmap, and
 #Evaluate() reads it as floating point samples, which includes the scalar fields and vector maps produced by numerical
-effects.  These methods allow a filter to serve as a general purpose image and field processor, for instance to bake
-textures, height maps and distance fields in advance.
+effects.  #ExtractPaths() converts scalar fields into vector contour paths at selected levels.  These methods allow
+a filter to serve as a general purpose image and field processor, for instance to bake textures, height maps and
+distance fields in advance.
 
 It is important to note that filter effects are CPU intensive tasks and real-time performance may be disappointing.
 If this is an issue, consider pre-rendering the filter effects in advance and caching the results in memory or files.
@@ -56,6 +57,8 @@ It is a requirement that VectorFilter objects are owned by the @VectorScene they
 -END-
 
 *********************************************************************************************************************/
+
+#include "../marching_squares.h"
 
 extVectorFilter::extVectorFilter(objMetaClass *ClassPtr, OBJECTID ObjectID) noexcept :
    objVectorFilter(ClassPtr, ObjectID), Interface(&glFilterInterface)
@@ -409,6 +412,7 @@ static ERR describe_filter_xml(extFilterEffect *Effect, filter_xml_element &Elem
       case CLASSID::GRADIENTMAPFX:  error = gradientmap_xml(*Effect, Element); break;
       case CLASSID::HALFTONEFX:     error = halftone_xml(*Effect, Element); break;
       case CLASSID::IMAGEFX:        error = image_xml(*Effect, Element); break;
+      case CLASSID::ISOLINEFX:      error = isoline_xml(*Effect, Element); break;
       case CLASSID::LIGHTINGFX:     error = lighting_xml(*Effect, Element); break;
       case CLASSID::LOOKUPFX:       error = lookup_xml(*Effect, Element); break;
       case CLASSID::CHANNELFX:      error = channel_xml(*Effect, Element); break;
@@ -1042,6 +1046,61 @@ static void write_offscene_bitmap(const filter_surface_view &View, objBitmap *Ta
    }
 }
 
+//********************************************************************************************************************
+// Collects commands before changing any vector.  Offsets delimit each level in a single bounded command buffer.
+// Restrict the view to valid samples within the requested area; samples outside it cannot extend a contour.
+
+static ERR extract_offscene_paths(const filter_surface_view &View, int Width, int Height,
+   std::span<const double> Levels, double Tolerance, double Smoothness, std::vector<PathCommand> &Commands,
+   std::vector<size_t> &Offsets)
+{
+   constexpr size_t max_commands = 1'000'000;
+   Offsets.assign(Levels.size() + 1, 0);
+   if (not View.Data) return ERR::Okay;
+
+   const int x0 = std::max(0, View.OriginX + View.Valid.left);
+   const int y0 = std::max(0, View.OriginY + View.Valid.top);
+   const int x1 = std::min(Width, View.OriginX + View.Valid.right);
+   const int y1 = std::min(Height, View.OriginY + View.Valid.bottom);
+   if (x1 <= x0 or y1 <= y0) return ERR::Okay;
+
+   const int width = x1 - x0, height = y1 - y0;
+   const size_t stride = size_t(View.Stride) / sizeof(float);
+   const auto data = (const float *)View.row(y0 - View.OriginY) + (x0 - View.OriginX);
+   const std::span<const float> samples(data, size_t(height - 1) * stride + width);
+   marching_squares::extract_options options { .OriginX = double(x0), .OriginY = double(y0),
+      .Tolerance = Tolerance, .Smoothness = Smoothness };
+   std::vector<marching_squares::curve_segment> segments;
+
+   for (size_t i = 0; i < Levels.size(); ++i) {
+      options.MaxVertices = max_commands - Commands.size();
+      switch (marching_squares::extract_curves(samples, width, height, stride, Levels[i], options, segments)) {
+         case marching_squares::status::OKAY: break;
+         case marching_squares::status::BUFFER_OVERFLOW: return ERR::BufferOverflow;
+         case marching_squares::status::NO_SUPPORT: return ERR::NoSupport;
+         case marching_squares::status::INVALID_ARGUMENT: return ERR::InvalidState;
+      }
+      for (const auto &segment : segments) {
+         PathCommand command = {};
+         switch (segment.Type) {
+            case marching_squares::segment_type::MOVE: command.Type = PE::Move; break;
+            case marching_squares::segment_type::LINE: command.Type = PE::Line; break;
+            case marching_squares::segment_type::CUBIC: command.Type = PE::Curve; break;
+            case marching_squares::segment_type::CLOSE: command.Type = PE::ClosePath; break;
+         }
+         command.X = segment.X;
+         command.Y = segment.Y;
+         command.X2 = segment.X2;
+         command.Y2 = segment.Y2;
+         command.X3 = segment.X3;
+         command.Y3 = segment.Y3;
+         Commands.push_back(command);
+      }
+      Offsets[i + 1] = Commands.size();
+   }
+   return ERR::Okay;
+}
+
 /*********************************************************************************************************************
 
 -METHOD-
@@ -1153,6 +1212,148 @@ static ERR VECTORFILTER_Evaluate(extVectorFilter *Self, struct vf::Evaluate *Arg
    };
 
    return render_filter_offscene(Self, request);
+}
+
+/*********************************************************************************************************************
+
+-METHOD-
+ExtractPaths: Extracts vector contour paths from a scalar-field filter pipeline, without a scene.
+
+ExtractPaths evaluates the pipeline off-scene as described for #RenderTo(), and traces the result of its last effect
+at each value in `Levels`.  The last effect must produce a scalar field.  To trace an image channel, append a
+@ChannelFX in `EXTRACT` mode.  The owning @VectorScene is not drawn, and strict SVG compliance does not prevent this
+method from evaluating an otherwise compliant pipeline.
+
+The output area maps to user coordinates from (0, 0) to (`Width`, `Height`), with samples at pixel centres.  A final
+effect with a reduced resolution is reconstructed on this grid before extraction.  Contours remain open where they
+meet the output or filter region boundary, or cells containing NaN or infinite samples.  Closed contours include a
+`ClosePath` command.  Polylines do not repeat the first vertex; a fitted loop ends its final curve at the start
+before closing.
+
+`Target` must be an initialised @VectorPath, @VectorGroup or @VectorViewport.  For a path, all levels replace its
+commands; no crossings clears the path.  For a container, one new child VectorPath is appended for every requested
+level, in the supplied order, including an empty path for a level without crossings.  Existing children are retained.
+The coordinates are authored in the target's local space; its existing placement, transforms and styling still apply.
+
+`Tolerance` controls iterative Douglas-Peucker simplification in user units.  Zero removes only redundant collinear
+vertices.  Positive `Smoothness` fits cubic Bezier curves before simplification, preserving turns over 60 degrees.
+The fitting error in user units is `max(Tolerance, 0.05) * (1 + 3 * Smoothness)`.  Smooth closed loops have matching
+first derivatives at their seam.  At most 256 levels and 1,000,000 output commands are accepted per call.  Contour
+collection is also bounded before simplification, so a complex field can exceed the limit even when the simplified
+paths would be small.
+
+Evaluation and extraction finish before the target is changed.  On failure, existing target geometry is retained;
+any children created by this call are removed.  The filter's #Opacity is not applied to the resulting geometry.
+
+<pre>
+local group = viewport.new('VectorGroup', {})
+check filter.mtExtractPaths(256, 256, source, group, array&lt;double&gt; { -4, 0, 8 }, 0.5, 0)
+</pre>
+
+-INPUT-
+int Width: Width of the evaluation area in pixels, from 1 to 65535.
+int Height: Height of the evaluation area in pixels, from 1 to 65535.
+obj(Bitmap) Source: Optional packed 32-bit bitmap for `SourceGraphic` and `SourceAlpha`, aligned to the top-left.
+obj(Vector) Target: Initialised VectorPath, VectorGroup or VectorViewport that receives the extracted paths.
+array(double) Levels: From 1 to 256 finite iso-values, in the desired output order.
+double Tolerance: Simplification tolerance in user units, at least zero.
+double Smoothness: Curve smoothing factor from 0 to 1.  Zero emits polylines; positive values fit cubic Bezier curves.
+
+-ERRORS-
+Okay
+NullArgs
+NotInitialised: The filter has not been initialised.
+FieldNotSet: The filter has no effects.
+Args: `Levels` is empty.
+OutOfRange: Dimensions, level count, tolerance or smoothness are outside their permitted ranges.
+InvalidValue: A level, tolerance or smoothness is not finite.
+InvalidObject: `Target` is not an initialised supported vector, or `Source` is not a packed 32-bit bitmap.
+NoSupport: The final effect is not scalar.
+Recursion: The filter is already drawing.
+BufferOverflow: Contour collection or output commands exceed the safety ceiling.
+AllocMemory: Evaluation exceeds the filter's storage limits.
+MarkedForDeletion
+
+-TAGS-
+mutates-input, creates-resource, copies-input
+-END-
+
+*********************************************************************************************************************/
+
+static ERR VECTORFILTER_ExtractPaths(extVectorFilter *Self, struct vf::ExtractPaths *Args)
+{
+   kt::Log log;
+
+   if (not Args or not Args->Target) return log.warning(ERR::NullArgs);
+   if (not Self->initialised()) return log.warning(ERR::NotInitialised);
+   if (Self->Effects.empty()) return log.warning(ERR::FieldNotSet);
+   if (Self->Render or Self->Composing) return log.warning(ERR::Recursion);
+   if (Args->Width < 1 or Args->Height < 1 or Args->Width > 0xffff or Args->Height > 0xffff) {
+      return log.warning(ERR::OutOfRange);
+   }
+   if (Args->Levels.empty()) return log.warning(ERR::Args);
+   if (Args->Levels.size() > 256) return log.warning(ERR::OutOfRange);
+   if (not std::isfinite(Args->Tolerance) or not std::isfinite(Args->Smoothness)) {
+      return log.warning(ERR::InvalidValue);
+   }
+   if (Args->Tolerance < 0 or Args->Smoothness < 0 or Args->Smoothness > 1) return log.warning(ERR::OutOfRange);
+   for (double level : Args->Levels) if (not std::isfinite(level)) return log.warning(ERR::InvalidValue);
+
+   auto target = Args->Target;
+   ScopedObjectAccess target_lock(target);
+   if (not target_lock.granted()) return log.warning(target_lock.error);
+   if (not target->initialised() or (target->classID() != CLASSID::VECTORPATH and
+       target->classID() != CLASSID::VECTORGROUP and target->classID() != CLASSID::VECTORVIEWPORT)) {
+      return log.warning(ERR::InvalidObject);
+   }
+   std::optional<ScopedObjectAccess> source_lock;
+   if (auto error = access_offscene_source(Args->Source, source_lock); error != ERR::Okay) return error;
+
+   filter_plan plan;
+   if (auto error = prepare_filter_plan(Self, plan, false); error != ERR::Okay) return error;
+   if (plan.Final->Format != filter_surface_format::SCALAR_F32) {
+      return log.warning(ERR::NoSupport);
+   }
+
+   // Copy caller-owned levels before drawing, since draw callbacks can edit the original array.
+
+   const std::vector<double> levels(Args->Levels.begin(), Args->Levels.end());
+   std::vector<PathCommand> commands;
+   std::vector<size_t> offsets;
+   filter_offscene_request request = {
+      .Width = Args->Width, .Height = Args->Height, .Source = Args->Source, .AnyFormat = true,
+      .Deliver = [&](const filter_step &Step) -> ERR {
+         if (Step.Format != filter_surface_format::SCALAR_F32) return ERR::InvalidState;
+         return extract_offscene_paths(Step.Result, Args->Width, Args->Height, levels, Args->Tolerance,
+            Args->Smoothness, commands, offsets);
+      }
+   };
+   if (auto error = render_filter_offscene(Self, request); error != ERR::Okay) return error;
+   if (target->collecting()) return ERR::MarkedForDeletion;
+
+   if (target->classID() IS CLASSID::VECTORPATH) {
+      return commands.empty() ? acClear(target) : ((objVectorPath *)target)->setCommandList(commands);
+   }
+
+   std::vector<OBJECTID> children;
+   children.reserve(levels.size());
+   bool committed = false;
+   auto rollback = kt::Defer([&]() {
+      if (not committed) for (auto i = children.rbegin(); i != children.rend(); ++i) FreeResource(*i);
+   });
+   for (size_t i = 0; i < levels.size(); ++i) {
+      objVectorPath::create child { fl::Owner(target->UID) };
+      if (not child.ok()) return child.error;
+      const auto level_commands = std::span<const PathCommand>(commands).subspan(offsets[i],
+         offsets[i + 1] - offsets[i]);
+      if (not level_commands.empty()) {
+         if (auto error = child->setCommandList(level_commands); error != ERR::Okay) return error;
+      }
+      children.push_back(child->UID);
+      child.detach();
+   }
+   committed = true;
+   return ERR::Okay;
 }
 
 /*********************************************************************************************************************

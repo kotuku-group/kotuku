@@ -1,0 +1,324 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Recipes that combine <xvg:feIsoLine> with other filter primitives.  Each panel is an independent filter.
+
+Row 1 (Natural materials from fields built upstream of feIsoLine):
+  1. Wood grain: xvg:feMath measures a stretched distance from an off-panel centre, xvg:feFractalNoise warps it, and
+     filled iso-bands with thin ring lines turn it into flat-sawn grain.
+  2. Agate slice: an xvg:feContour distance field of a pebble, warped by noise, filled with banded agate colours
+     around a quartz core and cropped back to the pebble.
+  3. Labyrinth: an isotropic xvg:feGabor noise traced at its mid level (reading channel="R" from RGBA8) gives
+     crisp fingerprint-like ridges.
+  4. Lace mandala: xvg:feCellular F2-F1 folded by xvg:feSymmetry into a hexagonal kaleidoscope, then filled and
+     stroked.
+
+Row 2 (Post-processing the rasterised isolines):
+  1. Neon sign: isolines of a text distance field, blurred twice with feGaussianBlur for the glow, with thin white
+     isolines on top for the hot tube cores.
+  2. Hand-inked: offset outlines drawn on a transparent background, roughened by feDisplacementMap with feTurbulence,
+     then merged onto paper.  Displacement resamples the rasterised strokes and softens them; to keep strokes
+     crisp, warp the field before xvg:feIsoLine instead, as the wood and agate recipes do.
+  3. Embossed brass: isoline strokes become a mask for xvg:feContour, whose distance field is shaped by xvg:feMath
+     into rounded ridges and lit by xvg:feLighting.
+  4. Stained glass: an F2-F1 isoline fills the panes of the cells, which are coloured by xvg:feCellular in cell
+     mode with the same seed and cell size, over the lead.
+
+Row 3 (Data and imagery):
+  1. Scientific contour plot: a sin(x) cos(y) field from xvg:feMath, filled with a diverging ramp, with dashed
+     negative levels, solid positive levels and a heavy zero line.
+  2. Photographic contours: a blurred feImage read through channel="luminance" and drawn as sepia iso-bands.
+  3. Why vectorise: the same field drawn as xvg:feGradientMap threshold bands (top) and as xvg:feIsoLine strokes
+     (bottom).  The raster bands smear where the field is flat and pinch where it is steep; the strokes keep one
+     width.
+  4. Marching ants: two dashed isolines of a shape's distance field, offset by one dash, animated through
+     dashOffset.  Still renders show the first frame. -->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" width="1040" height="820"
+  viewBox="0 0 1040 820">
+  <defs>
+    <path id="pebble" fill="#ffffff"
+      d="M100 18 C150 14 190 52 186 104 C182 156 140 186 92 182 C44 178 12 144 16 96 C20 50 54 22 100 18 Z"/>
+
+    <g id="neon_text">
+      <rect width="200" height="200" fill="none"/>
+      <text x="100" y="128" text-anchor="middle" font-family="Noto Sans" font-weight="bold" font-size="84"
+        fill="#ffffff">iso</text>
+    </g>
+
+    <g id="cloud">
+      <circle cx="72" cy="112" r="30" fill="#ffffff"/>
+      <circle cx="112" cy="88" r="36" fill="#ffffff"/>
+      <circle cx="138" cy="122" r="24" fill="#ffffff"/>
+    </g>
+
+    <g id="selection">
+      <polygon points="100,30 118,78 170,80 129,111 144,162 100,132 56,162 71,111 30,80 82,78" fill="#e9c46a"/>
+    </g>
+
+    <!-- ==================== ROW 1: Natural Materials ==================== -->
+
+    <filter id="wood" filterUnits="userSpaceOnUse" x="0" y="0" width="200" height="200"
+      color-interpolation-filters="sRGB">
+      <xvg:feMath operator="position" xvg:outputMode="vector" result="pos"/>
+      <xvg:feMath in="pos" operator="subtract" valueB="-0.4 0.35" xvg:outputMode="vector" result="d"/>
+      <xvg:feMath in="d" operator="multiply" valueB="0.45 2.4" xvg:outputMode="vector" result="stretched"/>
+      <xvg:feMath in="stretched" operator="length" result="radius"/>
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.012 0.03" numOctaves="3" seed="8" normalise="true"
+        xvg:outputMode="height" result="n"/>
+      <xvg:feMath in="n" operator="multiply" valueB="0.16" result="warp"/>
+      <xvg:feMath in="radius" in2="warp" operator="add" result="grain"/>
+      <xvg:feIsoLine in="grain" mode="fill" count="24" levelMin="0.2" levelMax="1.3" backgroundColor="#d9a86c"
+        result="bands">
+        <stop offset="0" stop-color="#d4a067"/>
+        <stop offset="0.5" stop-color="#b9804a"/>
+        <stop offset="1" stop-color="#9a6334"/>
+      </xvg:feIsoLine>
+      <xvg:feIsoLine in="grain" count="24" levelMin="0.2" levelMax="1.3" strokeWidth="0.9" strokeColor="#5a341788"
+        smoothness="0.5" result="rings"/>
+      <feMerge><feMergeNode in="bands"/><feMergeNode in="rings"/></feMerge>
+    </filter>
+
+    <filter id="agate" filterUnits="userSpaceOnUse" x="0" y="0" width="200" height="200"
+      color-interpolation-filters="sRGB">
+      <xvg:feContour in="SourceAlpha" range="90" result="sdf"/>
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.03" numOctaves="3" seed="17" normalise="true"
+        xvg:outputMode="height" result="n"/>
+      <xvg:feMath in="n" operator="multiply" valueB="16" result="warp"/>
+      <xvg:feMath in="sdf" in2="warp" operator="add" result="field"/>
+      <xvg:feIsoLine in="field" mode="both" count="16" levelMin="-56" levelMax="12" strokeWidth="0.7"
+        strokeColor="#ffffffaa" backgroundColor="#eef3f6" smoothness="0.5" result="bands">
+        <stop offset="0" stop-color="#c7d6e0"/>
+        <stop offset="0.25" stop-color="#5b7f9e"/>
+        <stop offset="0.45" stop-color="#e4ecf1"/>
+        <stop offset="0.65" stop-color="#3e5f80"/>
+        <stop offset="0.85" stop-color="#b8743c"/>
+        <stop offset="1" stop-color="#5c3218"/>
+      </xvg:feIsoLine>
+      <feComposite in="bands" in2="SourceAlpha" operator="in" result="slice"/>
+      <feFlood flood-color="#10151c" result="back"/>
+      <feMerge><feMergeNode in="back"/><feMergeNode in="slice"/></feMerge>
+    </filter>
+
+    <filter id="labyrinth" filterUnits="userSpaceOnUse" x="0" y="0" width="200" height="200"
+      color-interpolation-filters="sRGB">
+      <xvg:feGabor seed="4" wavelength="10" angleJitter="90" density="16" result="g"/>
+      <xvg:feIsoLine in="g" channel="R" levels="0.5" mode="both" fillColor="#2b2d42" strokeColor="#ef8354"
+        strokeWidth="1" backgroundColor="#edf2f4" smoothness="0.5"/>
+    </filter>
+
+    <filter id="mandala" filterUnits="userSpaceOnUse" x="0" y="0" width="200" height="200"
+      color-interpolation-filters="sRGB">
+      <xvg:feCellular seed="7" cellSize="18%" mode="f2-f1" xvg:outputMode="height" result="cells"/>
+      <xvg:feSymmetry in="cells" shape="hexagon" cellWidth="110" originX="100" originY="100" result="sym"/>
+      <xvg:feIsoLine in="sym" mode="both" count="5" levelMin="0" levelMax="0.3" strokeWidth="0.8"
+        strokeColor="#2a0f1e" colormap="cmap:rocket" backgroundColor="#120814" smoothness="0.5"/>
+    </filter>
+
+    <!-- ==================== ROW 2: Post-Processing ==================== -->
+
+    <filter id="neon" filterUnits="userSpaceOnUse" x="0" y="0" width="200" height="200"
+      color-interpolation-filters="sRGB">
+      <xvg:feContour in="SourceAlpha" range="32" result="sdf"/>
+      <xvg:feIsoLine in="sdf" levels="-2 6 14" strokeWidth="3" smoothness="0.5" result="tubes">
+        <stop offset="0" stop-color="#ff3cac"/>
+        <stop offset="1" stop-color="#2bd2ff"/>
+      </xvg:feIsoLine>
+      <xvg:feIsoLine in="sdf" levels="-2 6 14" strokeWidth="0.9" strokeColor="#ffffff" smoothness="0.5"
+        result="cores"/>
+      <feGaussianBlur in="tubes" stdDeviation="3" result="glow"/>
+      <feGaussianBlur in="tubes" stdDeviation="9" result="halo"/>
+      <feFlood flood-color="#08070f" result="wall"/>
+      <feMerge>
+        <feMergeNode in="wall"/>
+        <feMergeNode in="halo"/>
+        <feMergeNode in="glow"/>
+        <feMergeNode in="tubes"/>
+        <feMergeNode in="cores"/>
+      </feMerge>
+    </filter>
+
+    <filter id="inked" filterUnits="userSpaceOnUse" x="0" y="0" width="200" height="200"
+      color-interpolation-filters="sRGB">
+      <xvg:feContour in="SourceAlpha" range="64" result="sdf"/>
+      <xvg:feIsoLine in="sdf" levels="-16 -8 0 8 16 24 32" strokeWidth="1.3" strokeColor="#1f2a44"
+        result="lines"/>
+      <feTurbulence type="fractalNoise" baseFrequency="0.03" numOctaves="2" seed="3" result="wobble"/>
+      <feDisplacementMap in="lines" in2="wobble" scale="4" xChannelSelector="R" yChannelSelector="G"
+        result="drawn"/>
+      <feFlood flood-color="#f5efdf" result="paper"/>
+      <feMerge><feMergeNode in="paper"/><feMergeNode in="drawn"/></feMerge>
+    </filter>
+
+    <filter id="brass" filterUnits="userSpaceOnUse" x="0" y="0" width="200" height="200"
+      color-interpolation-filters="sRGB">
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.012" numOctaves="3" seed="52" normalise="true"
+        xvg:outputMode="height" result="h"/>
+      <xvg:feIsoLine in="h" count="9" levelMin="0.3" levelMax="0.7" strokeWidth="3" strokeColor="#ffffff"
+        smoothness="0.5" result="lines"/>
+      <xvg:feContour in="lines" range="6" result="ridge_sdf"/>
+      <xvg:feMath in="ridge_sdf" operator="smoothstep" valueB="2.5" valueC="-1.5" result="ridges"/>
+      <feFlood flood-color="#b08d57" result="metal"/>
+      <xvg:feLighting in="ridges" in2="metal" surfaceScale="4" diffuseConstant="0.9" specularConstant="0.9"
+        specularExponent="28" ambient="#3a3226">
+        <feDistantLight azimuth="225" elevation="40"/>
+      </xvg:feLighting>
+    </filter>
+
+    <filter id="glass" filterUnits="userSpaceOnUse" x="0" y="0" width="200" height="200"
+      color-interpolation-filters="sRGB">
+      <xvg:feCellular seed="9" cellSize="44" mode="f2-f1" xvg:outputMode="height" result="borders"/>
+      <xvg:feIsoLine in="borders" levels="0.07" mode="fill" fillColor="#ffffff" smoothness="0.6" result="panes"/>
+      <xvg:feCellular seed="9" cellSize="44" mode="cell" result="tint">
+        <stop offset="0" stop-color="#b5172f"/>
+        <stop offset="0.25" stop-color="#1d4e9e"/>
+        <stop offset="0.5" stop-color="#e3a81b"/>
+        <stop offset="0.75" stop-color="#2f8f4e"/>
+        <stop offset="1" stop-color="#6a2c8c"/>
+      </xvg:feCellular>
+      <feComposite in="tint" in2="panes" operator="in" result="glass"/>
+      <feFlood flood-color="#1b1b1d" result="lead"/>
+      <feMerge><feMergeNode in="lead"/><feMergeNode in="glass"/></feMerge>
+    </filter>
+
+    <!-- ==================== ROW 3: Data & Imagery ==================== -->
+
+    <filter id="plot" filterUnits="userSpaceOnUse" x="0" y="0" width="200" height="200"
+      color-interpolation-filters="sRGB">
+      <xvg:feMath operator="position" xvg:outputMode="vector" result="pos"/>
+      <xvg:feMath in="pos" operator="vecX" result="x"/>
+      <xvg:feMath in="pos" operator="vecY" result="y"/>
+      <xvg:feMath in="x" operator="multiply" valueB="9.42478" result="ax"/>
+      <xvg:feMath in="y" operator="multiply" valueB="6.28319" result="ay"/>
+      <xvg:feMath in="ax" operator="sin" result="sx"/>
+      <xvg:feMath in="ay" operator="cos" result="cy"/>
+      <xvg:feMath in="sx" in2="cy" operator="multiply" result="field"/>
+      <xvg:feIsoLine in="field" mode="fill" levels="-0.8 -0.6 -0.4 -0.2 0 0.2 0.4 0.6 0.8"
+        backgroundColor="#1a4f8f" result="fill">
+        <stop offset="0" stop-color="#2f6fb0"/>
+        <stop offset="0.5" stop-color="#f4f4f4"/>
+        <stop offset="1" stop-color="#b2182b"/>
+      </xvg:feIsoLine>
+      <xvg:feIsoLine in="field" levels="-0.8 -0.6 -0.4 -0.2" strokeWidth="0.9" strokeColor="#1b1b1b"
+        dashArray="4 3" lineCap="butt" result="negative"/>
+      <xvg:feIsoLine in="field" levels="0.2 0.4 0.6 0.8" strokeWidth="0.9" strokeColor="#1b1b1b" result="positive"/>
+      <xvg:feIsoLine in="field" levels="0" strokeWidth="2" strokeColor="#1b1b1b" result="zero"/>
+      <feMerge>
+        <feMergeNode in="fill"/>
+        <feMergeNode in="negative"/>
+        <feMergeNode in="positive"/>
+        <feMergeNode in="zero"/>
+      </feMerge>
+    </filter>
+
+    <filter id="photo" filterUnits="userSpaceOnUse" x="0" y="0" width="200" height="200"
+      color-interpolation-filters="sRGB">
+      <feImage href="townsville.jpg" x="0" y="0" width="200" height="200" preserveAspectRatio="xMidYMid slice"
+        result="img"/>
+      <feGaussianBlur in="img" stdDeviation="1.5" result="soft"/>
+      <xvg:feIsoLine in="soft" channel="luminance" mode="both" count="10" levelMin="0.02" levelMax="0.9"
+        strokeWidth="0.7" strokeColor="#3b2414" backgroundColor="#2a1a10" smoothness="0.5">
+        <stop offset="0" stop-color="#5a3a22"/>
+        <stop offset="0.5" stop-color="#b9875a"/>
+        <stop offset="1" stop-color="#f5e6c8"/>
+      </xvg:feIsoLine>
+    </filter>
+
+    <filter id="compare" filterUnits="userSpaceOnUse" x="0" y="0" width="200" height="200"
+      color-interpolation-filters="sRGB">
+      <xvg:feMath operator="position" xvg:outputMode="vector" result="pos"/>
+      <xvg:feMath in="pos" operator="vecX" result="x"/>
+      <xvg:feMath in="pos" operator="vecY" result="y"/>
+      <xvg:feMath in="y" operator="multiply" valueB="12.56637" result="ay"/>
+      <xvg:feMath in="ay" operator="sin" result="sy"/>
+      <xvg:feMath in="sy" operator="multiply" valueB="0.035" result="bend"/>
+      <xvg:feMath in="x" in2="bend" operator="add" result="xb"/>
+      <xvg:feMath in="xb" operator="pow" valueB="3" result="field"/>
+      <xvg:feGradientMap in="field" inputMin="0" inputMax="1" repeat="10" spreadMethod="repeat" y="0" height="100"
+        result="raster">
+        <stop offset="0" stop-color="#f4f1ea"/>
+        <stop offset="0.42" stop-color="#f4f1ea"/>
+        <stop offset="0.5" stop-color="#1b1b1b"/>
+        <stop offset="0.58" stop-color="#f4f1ea"/>
+        <stop offset="1" stop-color="#f4f1ea"/>
+      </xvg:feGradientMap>
+      <xvg:feIsoLine in="field" count="10" levelMin="0" levelMax="1" strokeWidth="1.5" strokeColor="#1b1b1b"
+        backgroundColor="#f4f1ea" y="100" height="100" result="vector"/>
+      <feMerge><feMergeNode in="raster"/><feMergeNode in="vector"/></feMerge>
+    </filter>
+
+    <filter id="ants" filterUnits="userSpaceOnUse" x="0" y="0" width="200" height="200"
+      color-interpolation-filters="sRGB">
+      <xvg:feContour in="SourceAlpha" range="16" result="sdf"/>
+      <xvg:feIsoLine in="sdf" levels="6" strokeWidth="1.5" strokeColor="#000000" lineCap="butt" dashArray="5 5"
+        result="black">
+        <animate attributeName="dashOffset" from="0" to="10" dur="0.6s" repeatCount="indefinite"/>
+      </xvg:feIsoLine>
+      <xvg:feIsoLine in="sdf" levels="6" strokeWidth="1.5" strokeColor="#ffffff" lineCap="butt" dashArray="5 5"
+        dashOffset="5" result="white">
+        <animate attributeName="dashOffset" from="5" to="15" dur="0.6s" repeatCount="indefinite"/>
+      </xvg:feIsoLine>
+      <feFlood flood-color="#3d4a5c" result="desk"/>
+      <feMerge>
+        <feMergeNode in="desk"/>
+        <feMergeNode in="SourceGraphic"/>
+        <feMergeNode in="black"/>
+        <feMergeNode in="white"/>
+      </feMerge>
+    </filter>
+  </defs>
+
+  <rect width="100%" height="100%" fill="#1e2229"/>
+
+  <!-- ==================== ROW 1 ==================== -->
+  <text x="30" y="28" fill="#e6edf3" font-family="Noto Sans" font-size="14" font-weight="bold">
+    1. Natural Materials: Fields Built Upstream with feMath, feContour, feGabor and feSymmetry
+  </text>
+
+  <g transform="translate(30 40)"><rect width="200" height="200" filter="url(#wood)"/></g>
+  <g transform="translate(288 40)"><use href="#pebble" filter="url(#agate)"/></g>
+  <g transform="translate(546 40)"><rect width="200" height="200" filter="url(#labyrinth)"/></g>
+  <g transform="translate(804 40)"><rect width="200" height="200" filter="url(#mandala)"/></g>
+
+  <g fill="#9da7b3" font-family="Noto Sans" font-size="11.5" text-anchor="middle">
+    <text x="130" y="257">Wood: feMath Radius + Noise Warp</text>
+    <text x="388" y="257">Agate: feContour + Noise, Cropped</text>
+    <text x="646" y="257">Labyrinth: feGabor at Level 0.5</text>
+    <text x="904" y="257">Mandala: feCellular + feSymmetry</text>
+  </g>
+
+  <!-- ==================== ROW 2 ==================== -->
+  <text x="30" y="298" fill="#e6edf3" font-family="Noto Sans" font-size="14" font-weight="bold">
+    2. Post-Processing: Blur, Displacement, Distance and Compositing Applied to Rasterised Isolines
+  </text>
+
+  <g transform="translate(30 310)"><use href="#neon_text" filter="url(#neon)"/></g>
+  <g transform="translate(288 310)"><use href="#cloud" filter="url(#inked)"/></g>
+  <g transform="translate(546 310)"><rect width="200" height="200" filter="url(#brass)"/></g>
+  <g transform="translate(804 310)"><rect width="200" height="200" filter="url(#glass)"/></g>
+
+  <g fill="#9da7b3" font-family="Noto Sans" font-size="11.5" text-anchor="middle">
+    <text x="130" y="527">Neon: Isolines + feGaussianBlur</text>
+    <text x="388" y="527">Inked: feDisplacementMap Wobble</text>
+    <text x="646" y="527">Brass: feContour + feLighting</text>
+    <text x="904" y="527">Stained Glass: Cell Colour in Panes</text>
+  </g>
+
+  <!-- ==================== ROW 3 ==================== -->
+  <text x="30" y="568" fill="#e6edf3" font-family="Noto Sans" font-size="14" font-weight="bold">
+    3. Data &amp; Imagery: Contour Plots, Photographs, Raster Comparison and Animation
+  </text>
+
+  <g transform="translate(30 580)"><rect width="200" height="200" filter="url(#plot)"/></g>
+  <g transform="translate(288 580)"><rect width="200" height="200" filter="url(#photo)"/></g>
+  <g transform="translate(546 580)">
+    <rect width="200" height="200" filter="url(#compare)"/>
+    <line x1="0" y1="100" x2="200" y2="100" stroke="#6cb6ff" stroke-width="1.5"/>
+  </g>
+  <g transform="translate(804 580)"><use href="#selection" filter="url(#ants)"/></g>
+
+  <g fill="#9da7b3" font-family="Noto Sans" font-size="11.5" text-anchor="middle">
+    <text x="130" y="797">Plot: Dashed Negative Levels</text>
+    <text x="388" y="797">Photo: feImage Luminance Bands</text>
+    <text x="646" y="797">feGradientMap (top) vs feIsoLine</text>
+    <text x="904" y="797">Marching Ants: Animated dashOffset</text>
+  </g>
+</svg>

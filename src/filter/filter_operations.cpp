@@ -48,6 +48,7 @@ filter_operation describe_filter_operation(const extFilterEffect *Effect)
          };
       case CLASSID::HALFTONEFX:     return describe_halftonefx(Effect);
       case CLASSID::IMAGEFX:        return describe_imagefx(Effect);
+      case CLASSID::ISOLINEFX:      return describe_isolinefx(Effect);
       case CLASSID::LIGHTINGFX:     return describe_lightingfx(Effect);
       case CLASSID::LOOKUPFX:       return describe_lookupfx(Effect);
       case CLASSID::MATHFX:         return describe_mathfx(Effect);

@@ -29,10 +29,12 @@ static const struct FieldDef clVectorFilterAspectRatio[] = {
 
 FDEF maRenderTo[] = { { "Target", FD_OBJECTPTR }, { "Source", FD_OBJECTPTR }, { 0, 0 } };
 FDEF maEvaluate[] = { { "Width", FD_INT }, { "Height", FD_INT }, { "Source", FD_OBJECTPTR }, { "Samples", FDF_SPAN|FD_MUTABLE|FD_FLOAT }, { 0, 0 } };
+FDEF maExtractPaths[] = { { "Width", FD_INT }, { "Height", FD_INT }, { "Source", FD_OBJECTPTR }, { "Target", FD_OBJECTPTR }, { "Levels", FDF_SPAN|FD_DOUBLE }, { "Tolerance", FD_DOUBLE }, { "Smoothness", FD_DOUBLE }, { 0, 0 } };
 
 static const struct MethodEntry clVectorFilterMethods[] = {
    { AC(-1), (APTR)VECTORFILTER_RenderTo, "RenderTo", maRenderTo, sizeof(struct vf::RenderTo) },
    { AC(-2), (APTR)VECTORFILTER_Evaluate, "Evaluate", maEvaluate, sizeof(struct vf::Evaluate) },
+   { AC(-3), (APTR)VECTORFILTER_ExtractPaths, "ExtractPaths", maExtractPaths, sizeof(struct vf::ExtractPaths) },
    { AC::NIL, 0, 0, 0, 0 }
 };
 

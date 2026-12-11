@@ -1,0 +1,471 @@
+-- Off-scene scalar contour extraction: validation, target atomicity, path geometry and ordered child ownership.
+
+   include 'vector', 'filter'
+   module display as mGfx
+
+SIZE <const> = 64
+CENTRE <const> = 32
+RADIUS <const> = 20
+SEED_PATH <const> = 'M1,2 L3,4'
+
+function fixture():<obj, obj, obj>
+   local scene = obj.new('VectorScene', { pageWidth=SIZE, pageHeight=SIZE, compliance=VSC_NONE })
+   local root = scene.new('VectorViewport', { width=SIZE, height=SIZE })
+   local filter = scene.new('VectorFilter', { units=VUNIT_USERSPACE, primitiveUnits=VUNIT_USERSPACE,
+      x=0, y=0, width=SIZE, height=SIZE })
+   return scene, filter, root
+end
+
+function bitmap():obj
+   local image = obj.new('Bitmap', { width=SIZE, height=SIZE, bitsPerPixel=32, flags=BMF_ALPHA_CHANNEL,
+      blendMode=BLM_NONE })
+   image.bkgdIndex = 0
+   check image.acClear()
+   return image
+end
+
+function disc():obj
+   local scene <close>, _, root = fixture()
+   root.new('VectorEllipse', { cx=CENTRE, cy=CENTRE, radius=RADIUS, fill='white' })
+   local image = bitmap()
+   scene.bitmap = image
+   check scene.acDraw()
+   scene.bitmap = nil
+   return image
+end
+
+function circleFilter(Filter:obj):obj
+   return Filter.new('ContourFX', { sourceType=VSF_GRAPHIC, mode=CNM_SIGNED, outputMode=FOM_SCALAR, range=40 })
+end
+
+function signature(Path:obj):str
+   local text = ''
+   for _, command in Path.commands do text ..= f'{command.type}:{command.x},{command.y};' end
+   return text
+end
+
+function countType(Path:obj, Type:num):num
+   local count = 0
+   for _, command in Path.commands do if command.type is Type then count++ end end
+   return count
+end
+
+function expectRadius(Path:obj, Radius:num, Tolerance:num)
+   local commands = Path.commands
+   assert(#commands >= 4 and commands[0].type is PE_Move, 'A contour starts with Move')
+   assert(commands[#commands - 1].type is PE_ClosePath, 'A circle closes with ClosePath')
+   assert(countType(Path, PE_Move) is 1 and countType(Path, PE_ClosePath) is 1, 'Exactly one closed circle')
+   for _, command in commands do
+      if command.type != PE_ClosePath then
+         assert(command.type is PE_Move or command.type is PE_Line, 'Phase 2 emits only polylines')
+         local radius = math.sqrt((command.x - CENTRE)**2 + (command.y - CENTRE)**2)
+         assert(math.abs(radius - Radius) <= (Tolerance ?? 0.2), f'Expected radius {Radius}, got {radius}')
+      end
+   end
+end
+
+function positionFilter(Filter:obj):obj
+   local position = Filter.new('MathFX', { operator=MTH_POSITION, outputMode=FOM_VECTOR })
+   return Filter.new('MathFX', { input=position, operator=MTH_VEC_X, outputMode=FOM_SCALAR })
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Test function ArgumentValidationPreservesTheTarget()
+   local scene <close>, filter, root = fixture()
+   local target = root.new('VectorPath', { sequence=SEED_PATH })
+   local before = signature(target)
+   local levels = array<double> { 0 }
+   local uninitialised = scene.new('VectorFilter')
+   assert(uninitialised.mtExtractPaths(SIZE, SIZE, nil, target, levels, 0, 0) is ERR_NotInitialised)
+   assert(filter.mtExtractPaths(SIZE, SIZE, nil, target, levels, 0, 0) is ERR_FieldNotSet)
+   circleFilter(filter)
+   assert(filter.mtExtractPaths(SIZE, SIZE, nil, nil, levels, 0, 0) is ERR_NullArgs)
+   assert(filter.mtExtractPaths(0, SIZE, nil, target, levels, 0, 0) is ERR_OutOfRange)
+   assert(filter.mtExtractPaths(SIZE, -1, nil, target, levels, 0, 0) is ERR_OutOfRange)
+   assert(filter.mtExtractPaths(65536, 1, nil, target, levels, 0, 0) is ERR_OutOfRange)
+   assert(filter.mtExtractPaths(SIZE, SIZE, nil, target, array<double>, 0, 0) is ERR_Args)
+   assert(filter.mtExtractPaths(SIZE, SIZE, nil, target, array<double, 257>, 0, 0) is ERR_OutOfRange)
+   assert(filter.mtExtractPaths(SIZE, SIZE, nil, target, levels, -1, 0) is ERR_OutOfRange)
+   assert(filter.mtExtractPaths(SIZE, SIZE, nil, target, levels, 0, -1) is ERR_OutOfRange)
+   assert(filter.mtExtractPaths(SIZE, SIZE, nil, target, levels, 0, 1.1) is ERR_OutOfRange)
+   for value in values(array<double> { 0 / 0, 1 / 0, -1 / 0 }) do
+      assert(filter.mtExtractPaths(SIZE, SIZE, nil, target, array<double> { value }, 0, 0) is ERR_InvalidValue)
+      assert(filter.mtExtractPaths(SIZE, SIZE, nil, target, levels, value, 0) is ERR_InvalidValue)
+      assert(filter.mtExtractPaths(SIZE, SIZE, nil, target, levels, 0, value) is ERR_InvalidValue)
+   end
+   local wrong_target = root.new('VectorRectangle', { width=10, height=10 })
+   assert(filter.mtExtractPaths(SIZE, SIZE, nil, wrong_target, levels, 0, 0) is ERR_InvalidObject)
+   local pending = root.new('VectorPath')
+   assert(filter.mtExtractPaths(SIZE, SIZE, nil, pending, levels, 0, 0) is ERR_InvalidObject)
+   local rgb <close> = obj.new('Bitmap', { width=SIZE, height=SIZE, bitsPerPixel=24 })
+   assert(filter.mtExtractPaths(SIZE, SIZE, rgb, target, levels, 0, 0) is ERR_InvalidObject)
+   assert(signature(target) is before, 'Every invalid call retains the original path')
+end
+
+@Test function NonScalarPipelinesAreRejected()
+   local scene <close>, filter, root = fixture()
+   local target = root.new('VectorPath', { sequence=SEED_PATH })
+   local before = signature(target)
+   filter.new('FloodFX', { colour='white' })
+   assert(filter.mtExtractPaths(SIZE, SIZE, nil, target, array<double> { 0.5 }, 0, 0) is ERR_NoSupport)
+   filter.new('MathFX', { operator=MTH_POSITION, outputMode=FOM_VECTOR })
+   assert(filter.mtExtractPaths(SIZE, SIZE, nil, target, array<double> { 0.5 }, 0, 0) is ERR_NoSupport)
+   assert(signature(target) is before, 'Image and vector formats leave the target untouched')
+end
+
+@Test function CircleOffsetsAndPolylineSimplification()
+   local scene <close>, filter, root = fixture()
+   circleFilter(filter)
+   local source <close> = disc()
+   local target = root.new('VectorPath', { sequence=SEED_PATH })
+   for level in values(array<double> { -4, 0, 8 }) do
+      check filter.mtExtractPaths(SIZE, SIZE, source, target, array<double> { level }, 0, 0)
+      expectRadius(target, RADIUS + level)
+   end
+   check filter.mtExtractPaths(SIZE, SIZE, source, target, array<double> { 0 }, 0, 0)
+   local detailed = target.totalCommands
+   check filter.mtExtractPaths(SIZE, SIZE, source, target, array<double> { 0 }, 0.5, 0)
+   expectRadius(target, RADIUS)
+   assert(target.totalCommands < detailed, 'Tolerance reduces the number of line commands')
+   check filter.mtExtractPaths(SIZE, SIZE, source, target, array<double> { 8, -4, 0 }, 0, 0)
+   assert(countType(target, PE_Move) is 3 and countType(target, PE_ClosePath) is 3, 'Concatenate all levels')
+end
+
+@Test function NoCrossingsClearsAPath()
+   local scene <close>, filter, root = fixture()
+   circleFilter(filter)
+   local source <close> = disc()
+   local target = root.new('VectorPath', { sequence=SEED_PATH })
+   check filter.mtExtractPaths(SIZE, SIZE, source, target, array<double> { 100 }, 0, 0)
+   assert(target.totalCommands is 0, 'Successful empty extraction clears the existing path')
+   target.sequence = SEED_PATH
+   check filter.mtExtractPaths(SIZE, SIZE, nil, target, array<double> { 0 }, 0, 0)
+   assert(target.totalCommands is 0, 'Without SourceGraphic the silhouette is empty')
+   target.sequence = SEED_PATH
+   filter.x = 100
+   check filter.mtExtractPaths(SIZE, SIZE, source, target, array<double> { 0 }, 0, 0)
+   assert(target.totalCommands is 0, 'An evaluation region outside the output succeeds with no paths')
+end
+
+@Test function ContainersAppendOneChildPerLevel()
+   local scene <close>, filter, root = fixture()
+   circleFilter(filter)
+   local source <close> = disc()
+   for kind in values(array<str> { 'VectorGroup', 'VectorViewport' }) do
+      local target = root.new(kind, {})
+      local original = target.new('VectorPath', { sequence=SEED_PATH })
+      local before = signature(original)
+      check filter.mtExtractPaths(SIZE, SIZE, source, target, array<double> { 8, -4, 100, 0, -4 }, 0, 0)
+      assert(target.child.id is original.id and signature(original) is before, 'Retain existing children')
+      local child:obj = original.next
+      for level in values(array<double> { 8, -4, 100, 0, -4 }) do
+         assert(child != nil and child.parent.id is target.id, 'Each result belongs to the requested target')
+         if level is 100 then assert(child.totalCommands is 0, 'Empty levels still get a child')
+         else expectRadius(child, RADIUS + level) end
+         child = child.next
+      end
+      assert(child is nil, 'Exactly one appended child for each level, including duplicates')
+   end
+end
+
+@Test function ChildPathsCanBeStyledAndRendered()
+   local scene <close>, filter, root = fixture()
+   circleFilter(filter)
+   local source <close> = disc()
+   local group = root.new('VectorGroup', {})
+   check filter.mtExtractPaths(SIZE, SIZE, source, group, array<double> { 8, 0, -4 }, 0.2, 0)
+   local child:obj = group.child
+   for colour in values(array<str> { 'red', 'lime', 'blue' }) do
+      child.{ fill=colour, stroke='none' }
+      child = child.next
+   end
+   local image <close> = bitmap()
+   scene.bitmap = image
+   check scene.acDraw()
+   scene.bitmap = nil
+   assert(mGfx.ReadRGBPixel(image, 54, 32).red is 255, 'Outer contour has its own fill')
+   assert(mGfx.ReadRGBPixel(image, 50, 32).green is 255, 'Middle contour has its own fill')
+   assert(mGfx.ReadRGBPixel(image, 32, 32).blue is 255, 'Inner contour has its own fill')
+end
+
+@Test function ScalarChannelsAndSubregionCoordinates()
+   local scene <close>, filter, root = fixture()
+   filter.{ x=8, y=6, width=32, height=40 }
+   local position = filter.new('MathFX', { operator=MTH_POSITION, outputMode=FOM_IMAGE, alphaMode=MAM_OPAQUE })
+   filter.new('ChannelFX', { input=position, operation=CHO_EXTRACT, channel=CHC_FIRST })
+   local target = root.new('VectorPath', {})
+   check filter.mtExtractPaths(SIZE, SIZE, nil, target, array<double> { 0.5 }, 0, 0)
+   local commands = target.commands
+   assert(#commands is 2 and commands[0].type is PE_Move and commands[1].type is PE_Line,
+      'A linear ramp is one open segment without a frame border')
+   for _, command in commands do assert(math.abs(command.x - 24) < 1e-5, 'Preserve the view origin') end
+   assert(math.abs(math.min(commands[0].y, commands[1].y) - 6.5) < 1e-5, 'First pixel-centre row')
+   assert(math.abs(math.max(commands[0].y, commands[1].y) - 45.5) < 1e-5, 'Last pixel-centre row')
+end
+
+@Test function ScaledFinalResultsUseTheCanonicalGrid()
+   local scene <close>, filter, root = fixture()
+   local scalar = positionFilter(filter)
+   scalar.resolutionScale = 0.5
+   local target = root.new('VectorPath', {})
+   check filter.mtExtractPaths(SIZE, SIZE, nil, target, array<double> { 0.5 }, 0, 0)
+   local commands = target.commands
+   assert(#commands is 2, 'Reconstructed linear field stays a single straight line')
+   for _, command in commands do assert(math.abs(command.x - 32) < 1e-5, 'Canonical X coordinate') end
+   assert(math.min(commands[0].y, commands[1].y) is 0.5, 'Canonical first row')
+   assert(math.max(commands[0].y, commands[1].y) is 63.5, 'Canonical last row')
+end
+
+@Test function ProceduralScalarPipelinesAndCompliance()
+   for kind in values(array<str> { 'CellularFX', 'TurbulenceFX' }) do
+      local scene <close>, filter, root = fixture()
+      if kind is 'CellularFX' then
+         filter.new(kind, { cellWidth=12, cellHeight=12, seed=7, outputMode=FOM_HEIGHT })
+      else filter.new(kind, { type=TB_NOISE, fx=0.08, fy=0.11, seed=7, outputMode=FOM_HEIGHT }) end
+      local target = root.new('VectorPath', {})
+      check filter.mtExtractPaths(SIZE, SIZE, nil, target, array<double> { 0.25, 0.5, 0.75 }, 0.1, 0)
+      assert(target.totalCommands > 0, f'{kind} height output can be traced')
+   end
+   local scene <close>, filter, root = fixture()
+   positionFilter(filter)
+   local target = root.new('VectorPath', {})
+   for compliance in values(array<int> { VSC_SVG1, VSC_SVG2 }) do
+      scene.compliance = compliance
+      check filter.mtExtractPaths(SIZE, SIZE, nil, target, array<double> { 0.5 }, 0, 0)
+      assert(target.totalCommands is 2, 'ExtractPaths adds no strict-compliance gate')
+   end
+end
+
+@Test function DrawCallbacksCannotReenterOrChangeTheRequestedLevels()
+   local scene <close>, filter, root = fixture()
+   local scalar = positionFilter(filter)
+   local target = root.new('VectorPath', {})
+   local levels = array<double> { 0.5 }
+   local recursive_error = ERR_Okay
+   check scalar.subscribe('Draw', function()
+      recursive_error = filter.mtExtractPaths(SIZE, SIZE, nil, target, levels, 0, 0)
+      levels[0] = 100
+   end)
+   defer scalar.unsubscribe('Draw') end
+   check filter.mtExtractPaths(SIZE, SIZE, nil, target, levels, 0, 0)
+   assert(recursive_error is ERR_Recursion, 'Nested extraction must be rejected before drawing')
+   assert(target.totalCommands is 2 and levels[0] is 100, 'Extraction uses a snapshot of caller-owned levels')
+end
+
+@Test function CommandOverflowDoesNotAppendChildren()
+   local scene <close>, filter, root = fixture()
+   filter.new('ChannelFX', { sourceType=VSF_GRAPHIC, channel=CHC_ALPHA })
+   local source <close> = bitmap()
+   local _, white = source.mtGetColour(255, 255, 255, 255)
+   for y in {0 to SIZE} do
+      for x in {0 to SIZE} do
+         if (x + y) % 2 is 0 then check source.mtDrawRectangle(x, y, 1, 1, white, BAF_FILL) end
+      end
+   end
+   local group = root.new('VectorGroup', {})
+   local original = group.new('VectorPath', { sequence=SEED_PATH })
+   local before = signature(original)
+   local levels = array<double, 256>
+   levels.fill(0.5)
+   assert(filter.mtExtractPaths(SIZE, SIZE, source, group, levels, 0, 0) is ERR_BufferOverflow,
+      'The combined command ceiling applies across levels')
+   assert(group.child.id is original.id and original.next is nil and signature(original) is before,
+      'A failed extraction retains existing children and appends none')
+   check filter.mtExtractPaths(SIZE, SIZE, source, group, array<double> { 0.5 }, 0, 0)
+   assert(original.next != nil, 'A small extraction succeeds after overflow')
+end
+
+@Test function FailedEvaluationLeavesThePathUntouched()
+   local scene <close>, filter, root = fixture()
+   local scalar = positionFilter(filter)
+   local target = root.new('VectorPath', { sequence=SEED_PATH })
+   local before = signature(target)
+   do
+      check scalar.subscribe('Draw', function() scalar.sourceType = VSF_NONE end)
+      defer scalar.unsubscribe('Draw') end
+      assert(filter.mtExtractPaths(SIZE, SIZE, nil, target, array<double> { 0.5 }, 0, 0) is ERR_InvalidState,
+         'An edited graph invalidates the current evaluation')
+      assert(signature(target) is before, 'No geometry is committed from a failed evaluation')
+   end
+   scalar.sourceType = VSF_REFERENCE
+   check filter.mtExtractPaths(SIZE, SIZE, nil, target, array<double> { 0.5 }, 0, 0)
+   assert(target.totalCommands is 2, 'The filter recovers after a failed evaluation')
+end
+
+-- Cubics retain the sampled silhouette, are compact enough to edit, and can be rendered by a VectorPath.
+
+@Test function SmoothContoursEmitUsableCubics()
+   local scene <close>, filter, root = fixture()
+   circleFilter(filter)
+   local source <close> = disc()
+   local path = root.new('VectorPath', { fill='white' })
+   check filter.mtExtractPaths(SIZE, SIZE, source, path, array<double> { 0 }, 0, 0)
+   local detailed = path.totalCommands
+   for smoothness in values(array<double> { 0.01, 0.5, 1 }) do
+      check filter.mtExtractPaths(SIZE, SIZE, source, path, array<double> { 0 }, 0.05, smoothness)
+      local commands = path.commands
+      assert(countType(path, PE_Curve) > 0, 'Positive Smoothness emits cubic curves')
+      assert(#commands < detailed, 'Cubic output is more compact than the sampled silhouette')
+      assert(commands[0].type is PE_Move and commands[#commands - 1].type is PE_ClosePath, 'Closed cubic outline')
+      local previous_x, previous_y = commands[0].x, commands[0].y
+      for _, command in commands do
+         if command.type is PE_Curve then
+            for step in {0 to 33} do
+               local t = step / 32
+               local v = 1 - t
+               local x = v**3 * previous_x + 3 * v**2 * t * command.x2 + 3 * v * t**2 * command.x3 + t**3 * command.x
+               local y = v**3 * previous_y + 3 * v**2 * t * command.y2 + 3 * v * t**2 * command.y3 + t**3 * command.y
+               local radius = math.sqrt((x - CENTRE)**2 + (y - CENTRE)**2)
+               assert(math.abs(radius - RADIUS) < 0.7, f'Fitted circle stays near its silhouette: radius {radius}')
+            end
+         end
+         if command.type != PE_ClosePath then previous_x, previous_y = command.x, command.y end
+      end
+      local image <close> = bitmap()
+      scene.bitmap = image
+      check scene.acDraw()
+      scene.bitmap = nil
+      assert(mGfx.ReadRGBPixel(image, CENTRE, CENTRE).alpha is 255, 'Cubic outline fills its centre')
+      assert(mGfx.ReadRGBPixel(image, 4, 4).alpha is 0, 'Cubic outline leaves the outside clear')
+   end
+   local group = root.new('VectorGroup', {})
+   check filter.mtExtractPaths(SIZE, SIZE, source, group, array<double> { -4, 0, 8 }, 0.05, 0.5)
+   local child:obj = group.child
+   for _ in {0 to 3} do
+      assert(child != nil and countType(child, PE_Curve) > 0, 'Every level receives fitted curves')
+      child = child.next
+   end
+   assert(child is nil, 'One cubic path per requested level')
+end
+
+@Test function SmoothingKeepsSquareCornersAndOpenEndpoints()
+   local scene <close>, filter, root = fixture()
+   positionFilter(filter)
+   local path = root.new('VectorPath', {})
+   check filter.mtExtractPaths(SIZE, SIZE, nil, path, array<double> { 0.5 }, 0, 1)
+   local commands = path.commands
+   assert(#commands is 2 and commands[1].type is PE_Line, 'A straight field remains an exact line')
+   assert(commands[0].x is 32 and commands[1].x is 32, 'Open line retains its X coordinate')
+   assert(math.min(commands[0].y, commands[1].y) is 0.5 and math.max(commands[0].y, commands[1].y) is 63.5,
+      'Open endpoints stay on the canonical sample centres')
+
+   local source_scene <close>, _, source_root = fixture()
+   source_root.new('VectorRectangle', { x=12, y=12, width=40, height=40, fill='white' })
+   local source <close> = bitmap()
+   source_scene.bitmap = source
+   check source_scene.acDraw()
+   source_scene.bitmap = nil
+   local contour = circleFilter(filter)
+   contour.sourceType = VSF_GRAPHIC
+   check filter.mtExtractPaths(SIZE, SIZE, source, path, array<double> { 0 }, 0.05, 1)
+   local vertices = path.commands
+   for _, corner in ipairs({ { 12, 12 }, { 52, 12 }, { 52, 52 }, { 12, 52 } }) do
+      local nearest = 100
+      for _, command in vertices do
+         if command.type != PE_ClosePath then
+            nearest = math.min(nearest, math.sqrt((command.x - corner[0])**2 + (command.y - corner[1])**2))
+         end
+      end
+      assert(nearest <= 0.51, f'The square corner {corner[0]},{corner[1]} remains anchored')
+   end
+end
+
+@Test function SmoothAnalyticCircleHasMatchingSeamDerivatives()
+   local scene <close>, filter, root = fixture()
+   local position = filter.new('MathFX', { operator=MTH_POSITION, outputMode=FOM_VECTOR })
+   local centred = filter.new('MathFX', { input=position, operator=MTH_SUBTRACT, valueB={ 0.5, 0.5 },
+      outputMode=FOM_VECTOR })
+   filter.new('MathFX', { input=centred, operator=MTH_LENGTH, outputMode=FOM_SCALAR })
+   local path = root.new('VectorPath', {})
+   check filter.mtExtractPaths(SIZE, SIZE, nil, path, array<double> { 0.3 }, 0.05, 0.5)
+   local commands = path.commands
+   local seam = commands[0]
+   local first = commands[1]
+   local last = commands[#commands - 2]
+   assert(first.type is PE_Curve and last.type is PE_Curve, 'Both sides of the smooth seam are cubic')
+   assert(math.abs(last.x - seam.x) < 1e-10 and math.abs(last.y - seam.y) < 1e-10, 'Cubic loop endpoint closes exactly')
+   local dx = (first.x2 - seam.x) - (last.x - last.x3)
+   local dy = (first.y2 - seam.y) - (last.y - last.y3)
+   assert(math.sqrt(dx**2 + dy**2) < 1e-10, 'The first derivatives match across the closed-loop seam')
+   for _, command in commands do
+      if command.type != PE_ClosePath then
+         local radius = math.sqrt((command.x - CENTRE)**2 + (command.y - CENTRE)**2)
+         assert(math.abs(radius - 0.3 * SIZE) < 0.02, 'Curve endpoints lie on the interpolated analytic circle')
+      end
+   end
+end
+
+-- Exercise extracted geometry in a different scene, both as a filled path and as the contents of a VectorClip.
+-- Coverage must agree, including holes and smoothed curves, within two alpha units for mask quantisation.
+
+function renderExtracted(Filter:obj, Source:obj, Level:num, Smoothness:num, Mask:bool):<obj, num>
+   local scene <close>, _, root = fixture()
+   local target:obj
+   if Mask then
+      local clip = scene.new('VectorClip', { units=VUNIT_USERSPACE })
+      target = clip.viewport.new('VectorPath', { fill='white', stroke='none' })
+      root.new('VectorRectangle', { width=SIZE, height=SIZE, fill='white', mask=clip })
+   else target = root.new('VectorPath', { fill='white', stroke='none' }) end
+   check Filter.mtExtractPaths(SIZE, SIZE, Source, target, array<double> { Level }, 0.05, Smoothness)
+   local moves = countType(target, PE_Move)
+   local image = bitmap()
+   scene.bitmap = image
+   check scene.acDraw()
+   scene.bitmap = nil
+   return image, moves
+end
+
+function alphaArea(Image:obj):num
+   local area = 0
+   for y in {0 to SIZE} do
+      for x in {0 to SIZE} do area += mGfx.ReadRGBPixel(Image, x, y).alpha / 255 end
+   end
+   return area
+end
+
+function verifyExtractedMasks(Source:obj, Levels:array<double>, Holes:bool)
+   local scene <close>, filter = fixture()
+   circleFilter(filter)
+   for smoothness in values(array<double> { 0, 0.5 }) do
+      local previous_area = 0
+      for level in values(Levels) do
+         local rendered <close>, moves = renderExtracted(filter, Source, level, smoothness, false)
+         local masked <close> = renderExtracted(filter, Source, level, smoothness, true)
+         local area = alphaArea(rendered)
+         assert(area > previous_area, f'Increasing level {level} expands the extracted silhouette')
+         previous_area = area
+         if Holes and level is 0 then assert(moves >= 2, 'The glyph retains both its outside and counter contours') end
+         local source_error = 0
+         for y in {0 to SIZE} do
+            for x in {0 to SIZE} do
+               local a = mGfx.ReadRGBPixel(rendered, x, y).alpha
+               local b = mGfx.ReadRGBPixel(masked, x, y).alpha
+               assert(math.abs(a - b) <= 2,
+                  f'Clip/path alpha {b}/{a} at ({x},{y}), level {level}, smoothness {smoothness}')
+               if level is 0 then source_error += math.abs(a - mGfx.ReadRGBPixel(Source, x, y).alpha) / 255 end
+            end
+         end
+         if level is 0 then
+            assert(source_error < alphaArea(Source) * 0.08,
+               f'Zero-level geometry follows the source, including holes: coverage error {source_error}')
+         end
+      end
+   end
+end
+
+@Test function ShapeOffsetsRenderAsPathsAndClipMasks()
+   local source <close> = disc()
+   verifyExtractedMasks(source, array<double> { -4, 0, 8 }, false)
+end
+
+@Test function TextOffsetsRenderAsPathsAndClipMasks()
+   local scene <close>, _, root = fixture()
+   root.new('VectorText', { x=10, y=50, string='O', face='DejaVu Sans', fontSize=48, fill='white' })
+   local source <close> = bitmap()
+   scene.bitmap = source
+   check scene.acDraw()
+   scene.bitmap = nil
+   assert(alphaArea(source) > 100, 'The source must contain the rendered glyph')
+   verifyExtractedMasks(source, array<double> { -1, 0, 2 }, true)
+end

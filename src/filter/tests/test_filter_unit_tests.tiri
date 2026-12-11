@@ -130,6 +130,12 @@ end
    assert((total > 0) and (passed is total), f'Passed {passed} of {total} filter:contour unit tests.')
 end
 
+@Test function MarchingSquaresUnitTests()
+   local passed, total = mod.test('filter', 'filter:marching_squares')
+   assert(total > 0, 'No Marching Squares unit tests were run. Enable UNIT_TESTS when building the module.')
+   assert(passed is total, f'Passed {passed} of {total} Marching Squares unit tests. Use --log-api for details.')
+end
+
 @Test function CacheUnitTests()
    local passed, total = mod.test('filter', 'filter:cache')
    assert((total > 0) and (passed is total), f'Passed {passed} of {total} filter:cache unit tests.')

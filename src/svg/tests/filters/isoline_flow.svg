@@ -1,0 +1,230 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Visual demonstration of vectorised path extraction from scalar fields via <xvg:feIsoLine>.
+
+xvg:feIsoLine traces iso-levels of a scalar field with Marching Squares, chains the crossings into contours, then
+simplifies or curve-fits them before stroking and filling them with anti-aliased vector rasterisation.  Stroke widths
+stay uniform however steep or flat the field is, unlike threshold bands drawn with xvg:feGradientMap.
+
+Each row reads left-to-right as a live four-stage filter pipeline:
+
+Row 1 (Distance field offsets from a shape):
+  1. The source emblem: a circle, a star and a rounded bar.
+  2. xvg:feContour signed distance field of the emblem (negative inside, positive outside).
+  3. xvg:feIsoLine stroking eight inset and outset levels, coloured by the same ramp as Stage 2.
+  4. Die-cut sticker from one xvg:feIsoLine in "both" mode: the fill masks the field outside the 12 px offset and a
+     dashed stroke marks the cut line, with the emblem merged on top.
+
+Row 2 (Topographic map from a fractal height field):
+  1. xvg:feFractalNoise height field.
+  2. xvg:feIsoLine contour lines, coloured by level.
+  3. xvg:feIsoLine filled iso-bands with hypsometric tints (deep water to snow).
+  4. The iso-bands lit by the height field through xvg:feLighting, with thin contours and heavier index contours.
+
+Row 3 (Simplification and curve fitting on a cellular field):
+  1. xvg:feCellular F1 height field.
+  2. Exact Marching Squares contours (tolerance="0").
+  3. Douglas-Peucker simplification at 6 px (tolerance="6") with mitred joins, giving low-poly facets.
+  4. Cubic Bezier fitting (smoothness="1") over filled iso-bands.  The fitting error budget is
+     max(tolerance, 0.05) * (1 + 3 * smoothness), here 1 px at the default tolerance of 0.25.  Larger budgets turn
+     the small loops around the cell centres into rounded triangles. -->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" width="1040" height="820"
+  viewBox="0 0 1040 820">
+  <defs>
+    <!-- Row 1 source shape.  Its parts merge in the outer offsets and separate in the inner ones. -->
+    <g id="emblem">
+      <circle cx="68" cy="80" r="34" fill="#e76f51"/>
+      <polygon points="138,40 147,64 172,65 152,81 159,105 138,91 117,105 124,81 104,65 129,64" fill="#e9c46a"/>
+      <rect x="46" y="128" width="108" height="30" rx="10" fill="#2a9d8f"/>
+    </g>
+
+    <!-- ==================== ROW 1: Distance Field Offsets ==================== -->
+
+    <filter id="r1_s2" filterUnits="userSpaceOnUse" x="0" y="0" width="200" height="200"
+      color-interpolation-filters="sRGB">
+      <xvg:feContour in="SourceAlpha" range="48" result="sdf"/>
+      <xvg:feGradientMap in="sdf" inputMin="-48" inputMax="48" colormap="cmap:icefire"/>
+    </filter>
+
+    <filter id="r1_s3" filterUnits="userSpaceOnUse" x="0" y="0" width="200" height="200"
+      color-interpolation-filters="sRGB">
+      <xvg:feContour in="SourceAlpha" range="48" result="sdf"/>
+      <xvg:feIsoLine in="sdf" levels="-16 -8 0 8 16 24 32 40" strokeWidth="1.5" colormap="cmap:icefire"
+        backgroundColor="#10151c"/>
+    </filter>
+
+    <filter id="r1_s4" filterUnits="userSpaceOnUse" x="0" y="0" width="200" height="200"
+      color-interpolation-filters="sRGB">
+      <xvg:feContour in="SourceAlpha" range="48" result="sdf"/>
+      <xvg:feIsoLine in="sdf" levels="12" mode="both" fillColor="#10151c" backgroundColor="#f4f1ea"
+        strokeWidth="1.5" strokeColor="#d62828" dashArray="6 4" lineCap="butt" result="plate"/>
+      <feMerge>
+        <feMergeNode in="plate"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+
+    <!-- ==================== ROW 2: Topographic Map ==================== -->
+
+    <filter id="r2_s1" filterUnits="userSpaceOnUse" x="0" y="0" width="200" height="200"
+      color-interpolation-filters="sRGB">
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.01" numOctaves="4" seed="41" normalise="true"
+        xvg:outputMode="height" result="h"/>
+      <xvg:feGradientMap in="h" inputMin="0.3" inputMax="0.7">
+        <stop offset="0" stop-color="#14181f"/>
+        <stop offset="1" stop-color="#edf2f7"/>
+      </xvg:feGradientMap>
+    </filter>
+
+    <filter id="r2_s2" filterUnits="userSpaceOnUse" x="0" y="0" width="200" height="200"
+      color-interpolation-filters="sRGB">
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.01" numOctaves="4" seed="41" normalise="true"
+        xvg:outputMode="height" result="h"/>
+      <xvg:feIsoLine in="h" count="10" levelMin="0.3" levelMax="0.7" strokeWidth="1.25" colormap="cmap:viridis"
+        backgroundColor="#10151c"/>
+    </filter>
+
+    <filter id="r2_s3" filterUnits="userSpaceOnUse" x="0" y="0" width="200" height="200"
+      color-interpolation-filters="sRGB">
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.01" numOctaves="4" seed="41" normalise="true"
+        xvg:outputMode="height" result="h"/>
+      <xvg:feIsoLine in="h" mode="fill" count="10" levelMin="0.3" levelMax="0.7" backgroundColor="#1d3f6e">
+        <stop offset="0" stop-color="#2f6aa3"/>
+        <stop offset="0.2" stop-color="#8cc0de"/>
+        <stop offset="0.24" stop-color="#4f8a3c"/>
+        <stop offset="0.5" stop-color="#b5c76b"/>
+        <stop offset="0.72" stop-color="#b58a4f"/>
+        <stop offset="0.9" stop-color="#7d5a3c"/>
+        <stop offset="1" stop-color="#f4f4f0"/>
+      </xvg:feIsoLine>
+    </filter>
+
+    <filter id="r2_s4" filterUnits="userSpaceOnUse" x="0" y="0" width="200" height="200"
+      color-interpolation-filters="sRGB">
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.01" numOctaves="4" seed="41" normalise="true"
+        xvg:outputMode="height" result="h"/>
+      <xvg:feIsoLine in="h" mode="fill" count="10" levelMin="0.3" levelMax="0.7" backgroundColor="#1d3f6e"
+        result="bands">
+        <stop offset="0" stop-color="#2f6aa3"/>
+        <stop offset="0.2" stop-color="#8cc0de"/>
+        <stop offset="0.24" stop-color="#4f8a3c"/>
+        <stop offset="0.5" stop-color="#b5c76b"/>
+        <stop offset="0.72" stop-color="#b58a4f"/>
+        <stop offset="0.9" stop-color="#7d5a3c"/>
+        <stop offset="1" stop-color="#f4f4f0"/>
+      </xvg:feIsoLine>
+      <xvg:feLighting in="h" in2="bands" surfaceScale="40" diffuseConstant="1" specularConstant="0.15"
+        specularExponent="16" ambient="#4a4a4a" result="lit">
+        <feDistantLight azimuth="225" elevation="45"/>
+      </xvg:feLighting>
+      <xvg:feIsoLine in="h" count="10" levelMin="0.3" levelMax="0.7" strokeWidth="0.6" strokeColor="#2b1d0e99"
+        result="lines"/>
+      <xvg:feIsoLine in="h" levels="0.4 0.6" strokeWidth="1.4" strokeColor="#2b1d0ecc" result="index"/>
+      <feMerge>
+        <feMergeNode in="lit"/>
+        <feMergeNode in="lines"/>
+        <feMergeNode in="index"/>
+      </feMerge>
+    </filter>
+
+    <!-- ==================== ROW 3: Simplification & Curve Fitting ==================== -->
+
+    <filter id="r3_s1" filterUnits="userSpaceOnUse" x="0" y="0" width="200" height="200"
+      color-interpolation-filters="sRGB">
+      <xvg:feCellular seed="23" cellSize="80" mode="f1" xvg:outputMode="height" result="c"/>
+      <xvg:feGradientMap in="c" inputMin="0" inputMax="0.85" colormap="cmap:mako"/>
+    </filter>
+
+    <filter id="r3_s2" filterUnits="userSpaceOnUse" x="0" y="0" width="200" height="200"
+      color-interpolation-filters="sRGB">
+      <xvg:feCellular seed="23" cellSize="80" mode="f1" xvg:outputMode="height" result="c"/>
+      <xvg:feIsoLine in="c" count="7" levelMin="0" levelMax="0.84" tolerance="0" strokeWidth="1.5"
+        colormap="cmap:mako" backgroundColor="#10151c"/>
+    </filter>
+
+    <filter id="r3_s3" filterUnits="userSpaceOnUse" x="0" y="0" width="200" height="200"
+      color-interpolation-filters="sRGB">
+      <xvg:feCellular seed="23" cellSize="80" mode="f1" xvg:outputMode="height" result="c"/>
+      <xvg:feIsoLine in="c" count="7" levelMin="0" levelMax="0.84" tolerance="6" strokeWidth="1.5"
+        lineJoin="miter" colormap="cmap:mako" backgroundColor="#10151c"/>
+    </filter>
+
+    <filter id="r3_s4" filterUnits="userSpaceOnUse" x="0" y="0" width="200" height="200"
+      color-interpolation-filters="sRGB">
+      <xvg:feCellular seed="23" cellSize="80" mode="f1" xvg:outputMode="height" result="c"/>
+      <xvg:feIsoLine in="c" mode="both" count="7" levelMin="0" levelMax="0.84" smoothness="1"
+        strokeWidth="1.5" strokeColor="#f1faee" colormap="cmap:mako" backgroundColor="#0b0d14"/>
+    </filter>
+
+    <!-- Reusable flow arrow connecting adjacent stages -->
+    <g id="flow_arrow">
+      <line x1="6" y1="0" x2="36" y2="0" stroke="#6cb6ff" stroke-width="2.5" stroke-linecap="round"/>
+      <polygon points="34,-6 46,0 34,6" fill="#6cb6ff"/>
+    </g>
+  </defs>
+
+  <rect width="100%" height="100%" fill="#1e2229"/>
+
+  <!-- ==================== ROW 1 ==================== -->
+  <text x="30" y="28" fill="#e6edf3" font-family="Noto Sans" font-size="14" font-weight="bold">
+    1. Distance Field Offsets: Shape -&gt; feContour SDF -&gt; Inset &amp; Outset Isolines -&gt; Die-Cut Sticker
+  </text>
+
+  <g transform="translate(30 40)">
+    <rect width="200" height="200" fill="#10151c"/>
+    <use href="#emblem"/>
+  </g>
+  <use href="#flow_arrow" x="234" y="140"/>
+  <g transform="translate(288 40)"><use href="#emblem" filter="url(#r1_s2)"/></g>
+  <use href="#flow_arrow" x="492" y="140"/>
+  <g transform="translate(546 40)"><use href="#emblem" filter="url(#r1_s3)"/></g>
+  <use href="#flow_arrow" x="750" y="140"/>
+  <g transform="translate(804 40)"><use href="#emblem" filter="url(#r1_s4)"/></g>
+
+  <g fill="#9da7b3" font-family="Noto Sans" font-size="11.5" text-anchor="middle">
+    <text x="130" y="257">A: Source Emblem</text>
+    <text x="388" y="257">B: Signed Distance (from A)</text>
+    <text x="646" y="257">C: Levels -16..40 step 8 (from B)</text>
+    <text x="904" y="257">D: Fill + Dashed Cut at 12 px</text>
+  </g>
+
+  <!-- ==================== ROW 2 ==================== -->
+  <text x="30" y="298" fill="#e6edf3" font-family="Noto Sans" font-size="14" font-weight="bold">
+    2. Topographic Map: FractalNoise Height -&gt; Contour Lines -&gt; Filled Iso-Bands -&gt; Lit Relief with Index Contours
+  </text>
+
+  <g transform="translate(30 310)"><rect width="200" height="200" filter="url(#r2_s1)"/></g>
+  <use href="#flow_arrow" x="234" y="410"/>
+  <g transform="translate(288 310)"><rect width="200" height="200" filter="url(#r2_s2)"/></g>
+  <use href="#flow_arrow" x="492" y="410"/>
+  <g transform="translate(546 310)"><rect width="200" height="200" filter="url(#r2_s3)"/></g>
+  <use href="#flow_arrow" x="750" y="410"/>
+  <g transform="translate(804 310)"><rect width="200" height="200" filter="url(#r2_s4)"/></g>
+
+  <g fill="#9da7b3" font-family="Noto Sans" font-size="11.5" text-anchor="middle">
+    <text x="130" y="527">A: feFractalNoise (height)</text>
+    <text x="388" y="527">B: 10 Isolines, Viridis Ramp</text>
+    <text x="646" y="527">C: mode="fill" Hypsometric Tints</text>
+    <text x="904" y="527">D: Bands + feLighting + Contours</text>
+  </g>
+
+  <!-- ==================== ROW 3 ==================== -->
+  <text x="30" y="568" fill="#e6edf3" font-family="Noto Sans" font-size="14" font-weight="bold">
+    3. Simplification &amp; Curve Fitting: Cellular F1 -&gt; Exact Contours -&gt; Douglas-Peucker Facets -&gt; Bezier Fit
+  </text>
+
+  <g transform="translate(30 580)"><rect width="200" height="200" filter="url(#r3_s1)"/></g>
+  <use href="#flow_arrow" x="234" y="680"/>
+  <g transform="translate(288 580)"><rect width="200" height="200" filter="url(#r3_s2)"/></g>
+  <use href="#flow_arrow" x="492" y="680"/>
+  <g transform="translate(546 580)"><rect width="200" height="200" filter="url(#r3_s3)"/></g>
+  <use href="#flow_arrow" x="750" y="680"/>
+  <g transform="translate(804 580)"><rect width="200" height="200" filter="url(#r3_s4)"/></g>
+
+  <g fill="#9da7b3" font-family="Noto Sans" font-size="11.5" text-anchor="middle">
+    <text x="130" y="797">A: feCellular F1 (height)</text>
+    <text x="388" y="797">B: Exact (tolerance 0)</text>
+    <text x="646" y="797">C: tolerance 6, Mitred Joins</text>
+    <text x="904" y="797">D: smoothness 1, mode="both"</text>
+  </g>
+</svg>

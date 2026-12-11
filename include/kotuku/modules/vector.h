@@ -165,6 +165,28 @@ enum class WLM : int {
    OCTAGONAL = 3,
 };
 
+// Options for the look of line joins.
+
+enum class VLJ : int {
+   NIL = 0,
+   MITER = 0,
+   MITER_SMART = 1,
+   ROUND = 2,
+   BEVEL = 3,
+   MITER_ROUND = 4,
+   INHERIT = 5,
+};
+
+// Line-cap options.
+
+enum class VLC : int {
+   NIL = 0,
+   BUTT = 1,
+   SQUARE = 2,
+   ROUND = 3,
+   INHERIT = 4,
+};
+
 // Options for drawing arcs.
 
 enum class ARC : uint32_t {
@@ -281,28 +303,6 @@ enum class VOF : int {
    HIDDEN = 1,
    SCROLL = 2,
    INHERIT = 3,
-};
-
-// Options for the look of line joins.
-
-enum class VLJ : int {
-   NIL = 0,
-   MITER = 0,
-   MITER_SMART = 1,
-   ROUND = 2,
-   BEVEL = 3,
-   MITER_ROUND = 4,
-   INHERIT = 5,
-};
-
-// Line-cap options.
-
-enum class VLC : int {
-   NIL = 0,
-   BUTT = 1,
-   SQUARE = 2,
-   ROUND = 3,
-   INHERIT = 4,
 };
 
 // Inner join options for angled lines.

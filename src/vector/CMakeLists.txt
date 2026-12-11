@@ -14,9 +14,9 @@ idl_gen ("${MOD}.tdl" NAME ${MOD}_defs OUTPUT "${INCLUDE_OUTPUT}/modules/vector.
 idl_compile ("${MOD}.tdl" NAME ${MOD}_idl OUTPUT "${CMAKE_CURRENT_SOURCE_DIR}/idl.h"
    DEPENDS ${vector_tdl_dependencies})
 
-# Vector and Filter share affine transforms and curve flattening for AGG path iteration, as well as aspect ratio
-# support, colour maps, colour ramps and the pixel format.  Keep these implementations independent of Vector module
-# globals.  The static archive supplies one copy to a static build and a local copy to each modular library.
+# Vector and Filter share affine transforms, curve flattening, dashing and stroking for AGG path iteration, as well as
+# aspect ratio support, colour maps, colour ramps and the pixel format.  Keep these implementations independent of
+# Vector module globals.  The static archive supplies one copy to a static build and a local copy to each modular library.
 
 add_library (vector_common STATIC)
 
@@ -31,7 +31,9 @@ target_sources (vector_common PRIVATE
    "${CMAKE_CURRENT_SOURCE_DIR}/pixfmt.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/painters/gradient_colours.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/agg/src/agg_curves.cpp"
-   "${CMAKE_CURRENT_SOURCE_DIR}/agg/src/agg_trans_affine.cpp")
+   "${CMAKE_CURRENT_SOURCE_DIR}/agg/src/agg_trans_affine.cpp"
+   "${CMAKE_CURRENT_SOURCE_DIR}/agg/src/agg_vcgen_dash.cpp"
+   "${CMAKE_CURRENT_SOURCE_DIR}/agg/src/agg_vcgen_stroke.cpp")
 
 target_include_directories (vector_common PRIVATE
    "${PROJECT_SOURCE_DIR}/include"
@@ -82,9 +84,7 @@ set (vector_sources
 set (vector_agg_sources
    "${CMAKE_CURRENT_SOURCE_DIR}/agg/src/agg_bezier_arc.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/agg/src/agg_vcgen_contour.cpp"
-   "${CMAKE_CURRENT_SOURCE_DIR}/agg/src/agg_vcgen_dash.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/agg/src/agg_vcgen_smooth_poly1.cpp"
-   "${CMAKE_CURRENT_SOURCE_DIR}/agg/src/agg_vcgen_stroke.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/agg/src/agg_image_filters.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/agg/src/agg_line_aa_basics.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/agg/src/agg_line_profile_aa.cpp"
